@@ -28,7 +28,15 @@ Resume-safe: json/.../<model>/<split>/done.json holds the weights + manifest sha
 
   python -m HighOrderIntegration.ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.training_artefacts run
          [--models n3_v3,n2_v3,n2_v3_loop1] [--device cuda] [--dry-run] [--force] [--sample K] [--settings-file FILE]
-Exit codes: 0 ok; 1 a check failed (band table / record counts / constants); 3 --device cuda without a GPU."""
+Data root (incident 22 Oct, job 1903680): the v3 records live in <bundle>/data/Step1_NoML_Step2_NNcorrection_Step3_NNest/
+<split>/<family>/<run>/{passes.npz, records.npz, meta.json} (the root the data / train jobs write and read through HOI_DATA).
+The artefacts job ran with HOI_DATA empty, so paths.DATA fell back to <bundle>/data and data._runs('train') looked in
+<bundle>/data/train: absent -> ZERO runs, silently, for every v3 net. Now: data root = --data-root, else HOI_DATA when set, else
+<HOI_ROOT or bundle>/data/<PKG> (data_root()); and a PREFLIGHT, before any figure, counts every model's runs per split in that
+root (the files its loader reads: passes.npz for N_2, records.npz for N_3) and exits 2 naming the empty (model, split) and
+the folder it looked in when any count is 0.
+Exit codes: 0 ok; 1 a check failed (band table / record counts / constants); 2 preflight: a model has no data in the root;
+3 --device cuda without a GPU."""
 import os, sys, json, time, hashlib, numpy as np
 from ... import paths
 from .. import artefact_vis as AV
@@ -820,12 +828,45 @@ def compare_n2(names=COMPARE, device='cpu', root=None, log=print, force=False):
     return nw
 
 # ----------------------------------------------------------------------------------------------------------------- driver
+def data_root(arg=None):
+    """the v3 data root: --data-root, else HOI_DATA (when set and non-empty), else <paths.ROOT>/data/<PKG>"""
+    return os.path.abspath(arg or os.environ.get('HOI_DATA') or os.path.join(paths.ROOT, 'data', PKG))
+
+def preflight(models, log=print):
+    """{(model, split): runs found} for every present model, through data._runs (the loaders' own walk) on the manifest's
+    split list / M / families, counting only runs holding the file the model's loader reads. Nothing is plotted here."""
+    counts = {}
+    for name in models:
+        d, mp, wp = model_files(name)
+        if not os.path.exists(mp) or not os.path.exists(wp): continue
+        meta = json.load(open(mp)); dd = meta.get('data') or {}; need = 'passes.npz' if meta.get('kind') == 'N2' else 'records.npz'
+        for split in SPLITS:
+            n = 0; where = []
+            for sp in str(dd.get(split) or '').split(','):
+                if not sp.strip(): continue
+                where.append(paths.data_dir(sp.strip()))
+                n += sum(1 for _, _, rd, _ in (D._runs(sp.strip(), dd.get('families'), dd.get('M')) or []) if os.path.exists(os.path.join(rd, need)))
+            counts[(name, split)] = n
+            log(f"preflight {name}/{split}: {n} runs with {need} under {', '.join(where) or '(no split in the manifest)'}")
+    return counts
+
 def code_shas():
     here = os.path.dirname(os.path.abspath(__file__))
     return {f: sha256(os.path.join(here, f)) for f in ('training_artefacts.py', 'train.py', 'features.py', 'models.py', 'data.py')}
 
-def run(models=MODELS, device='cuda', dry=False, force=False, K=12, settings_file=None, root=None, log=print):
+def run(models=MODELS, device='cuda', dry=False, force=False, K=12, settings_file=None, root=None, log=print, data=None):
     rc = 0
+    paths.DATA = data_root(data); log(f"data root {paths.DATA}")      # paths.data_dir reads DATA at call time
+    if not dry and device.startswith('cuda'):
+        import torch
+        if not torch.cuda.is_available():
+            log('!!!!!!!! NO GPU: --device cuda but torch.cuda.is_available() is False; nothing run (use a GPU node) !!!!!!!!'); return 3
+    counts = preflight(models, log)
+    empty = sorted(k for k, n in counts.items() if n == 0)
+    if empty:
+        log('!!!!!!!! PREFLIGHT FAILED: no data for ' + ', '.join(f'{m}/{s}' for m, s in empty) + f' under the data root {paths.DATA} '
+            '(expected <root>/<split>/<family>/<run>/; give --data-root or HOI_DATA = the v3 data root). Nothing plotted. !!!!!!!!')
+        return 2
     import torch
     if dry:
         log(f"DRY RUN  commit {commit()}  torch {torch.__version__}  cuda available {torch.cuda.is_available()}  results root {root or paths.RESULTS}")
@@ -887,9 +928,10 @@ def main(argv=None):
     ap.add_argument('cmd', choices=['run']); ap.add_argument('--models', nargs='+', default=[','.join(MODELS)], help='space- and/or comma-separated')
     ap.add_argument('--device', default='cuda'); ap.add_argument('--dry-run', action='store_true'); ap.add_argument('--force', action='store_true')
     ap.add_argument('--sample', type=int, default=12); ap.add_argument('--settings-file', default=None)
+    ap.add_argument('--data-root', default=None, help='the v3 data root (default HOI_DATA, else <bundle>/data/' + PKG + ')')
     o = ap.parse_args(sys.argv[1:] if argv is None else argv)
     models = [m for item in o.models for m in item.split(',') if m]
-    return run(models, o.device.lower(), o.dry_run, o.force, o.sample, o.settings_file)
+    return run(models, o.device.lower(), o.dry_run, o.force, o.sample, o.settings_file, data=o.data_root)
 
 if __name__ == '__main__':
     sys.exit(main())

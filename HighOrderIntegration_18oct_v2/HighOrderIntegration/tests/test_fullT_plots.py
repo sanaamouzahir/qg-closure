@@ -66,11 +66,11 @@ def test_compare_naming_lines_labels_colours_and_empty_skip(tmp_path, figs, caps
     files = FP.compare_plots(_cells(KW) + _cells(KW_EMPTY, stable=False), 'compare_T1_M32', png, pdf)
     root = tmp_path / 'cost_v1' / 'compare_T1_M32'
     stem = f"cost_v1_F3__{_physics(KW)}__N32"
-    assert sorted(os.path.basename(f) for f in files) == [stem + '.pdf', stem + '.png']
+    assert sorted(os.path.basename(f) for f in files if os.path.basename(f).startswith('cost_v1_')) == [stem + '.pdf', stem + '.png']
     assert os.path.isfile(root / 'png' / (stem + '.png')) and os.path.isfile(root / 'pdf' / (stem + '.pdf'))
     assert os.listdir(root / 'png') == [stem + '.png']                       # the all-unstable setting: no figure written
     assert 'figure not written' in capsys.readouterr().out
-    drawn = [f for f in figs if f._suptitle is not None]; assert len(figs) == 2 and len(drawn) == 1; fig = drawn[0]
+    drawn = [f for f in figs if f._suptitle is not None]; cost = [f for f in figs if f.get_size_inches()[0] == 7.4]; assert len(cost) == 2 and len(drawn) == 1; fig = drawn[0]   # + the order figure (fig_order)
     want = {FP.ARM_LABELS[a] for a in ARMS} | set(SHOWN.values())
     _no_codes(fig)
     for ax in fig.axes:
@@ -91,7 +91,7 @@ def test_val_vs_base_and_legend_drop(tmp_path, figs):
     for r in rows:
         if r['arm'] == 'NE': r['Cmeas'] = np.nan                               # NE: no finite Cmeas -> not in the Cmeas legend
     files = E.figure(rows, 'fig_val_M32', png_dir=str(tmp_path / 'png'), pdf_dir=str(tmp_path / 'pdf'))
-    assert [os.path.basename(f) for f in files if f.endswith('.png')] == [f"cost_v1_F3__{_physics(KW)}__N32.png"]
+    assert [os.path.basename(f) for f in files if f.endswith('.png') and os.path.basename(f).startswith('cost_v1_')] == [f"cost_v1_F3__{_physics(KW)}__N32.png"]
     fig = figs[0]; a0, a1 = fig.axes[:2]
     assert {l.get_label() for l in _lines(a0)} == {FP.ARM_LABELS['est'], FP.ARM_LABELS['NEloop']}       # base: err_vs_base 0, not drawable
     assert {l.get_label() for l in _lines(a1)} == {FP.ARM_LABELS[k] for k in ('est', 'NE', 'NEloop')}

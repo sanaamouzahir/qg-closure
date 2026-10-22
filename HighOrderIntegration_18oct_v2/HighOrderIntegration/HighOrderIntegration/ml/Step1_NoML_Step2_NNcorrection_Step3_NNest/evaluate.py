@@ -986,7 +986,8 @@ def compare(rows, group, M, comparators, csv_prefix=None, png_dir=None, pdf_dir=
                           label=r.get('label'), err=_x(r, 'err', np.inf), stable=bool(r.get('stable')), rejected_regime=bool(r.get('rejected_regime')),
                           Cmeas=_x(r, 'Cmeas') if new else np.nan, Cmeas_def=BG.LEDGER_DEF if new else BG.OLD_DEF,
                           Cmeas_source=r.get('Cmeas_source') if new else BG.OLD_DEF, Cmeas_olddef=cm, Cmeas_olddef_source=src,
-                          wall=_x(r, 'wall'), wall_def=WALL_DEF_CMP, node=r.get('node'),
+                          wall=_x(r, 'wall'), wall_def=WALL_DEF_CMP, node=r.get('node'), sigma=_x(r, 'sigma'), dt_cap=_x(r, 'dt_cap'),
+                          ref_floor=_x(r, 'ref_floor'), git_hash=r.get('git_hash'),
                           threads=f"{r.get('threads_omp')}/torch={r.get('threads_torch') or '-'}", **(_cost_cols(r) if new else {})))
     cells.sort(key=lambda c: (c['family'], c['setting'], c['kind'] != 'v3_arm', str(c['method']), _x(c, 'Nt', 0.0)))
     if print_: print(f'compare {group} M={M}: {len(arm_rows) - nskip} arm rows, {len(comp) - ncomp_skip} comparator rows joined '
@@ -1036,7 +1037,7 @@ def compare(rows, group, M, comparators, csv_prefix=None, png_dir=None, pdf_dir=
     if png_dir or pdf_dir:
         stem = os.path.basename(csv_prefix) if csv_prefix else f'compare_{group}_M{M}'
         from . import fullT_plots as FP                               # Sanaa ruling 22 Oct: the comparator plots + the v3 arms
-        w = FP.compare_plots(cells, stem, png_dir=png_dir, pdf_dir=pdf_dir)
+        w = FP.compare_plots(cells, stem, png_dir=png_dir, pdf_dir=pdf_dir, group=group)
         if print_: print(f'wrote {len(w)} figure files -> {FP.out_root(stem, png_dir, pdf_dir)}')
     return tables
 

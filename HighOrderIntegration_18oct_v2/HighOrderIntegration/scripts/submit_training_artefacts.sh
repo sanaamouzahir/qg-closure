@@ -7,13 +7,16 @@
 #   stage -1  import gate : benchmark.vis_import_gate --job B --require-torch-cuda (torch must import; the B modules check cuda)
 #   stage 1   v3 artefacts: <v3 module> run --device cuda [--models ...] [--settings-file F]
 #   stage 2   v2 artefacts: <v2 module> run [--models ...] [--settings-file F]
-#   exit code = max of the two stages (both always run; each is resume-safe)
+#   exit code = max of the two stages (both run unless --only; each is resume-safe)
+#   v3 data root: --data-root $BUNDLE/data/Step1_NoML_Step2_NNcorrection_Step3_NNest (passed explicitly; job 1903680 ran without
+#   it and loaded 0 records); the v3 module's preflight exits 2 before any plot when a model finds no run there
 # Usage (from the bundle root):
 #   bash scripts/submit_training_artefacts.sh --dry-run    # print the ONE qsub line, gate (--torch-optional), both modules --dry-run
 #   bash scripts/submit_training_artefacts.sh              # submit
 #   ... --v3-models n2_v3,n3_v3   --v2-models predictor3_v2,estimator3_v2   (default: every model each module knows)
 #   ... --settings-file FILE      (subset for the sample-record plots, passed to both modules; default reference_fields subset)
 #   ... --force                   (passed to both modules: redo finished artefacts)
+#   ... --only v3 | --only v2     (run one stage only; default both)
 #   ... --queue ibgpu.q --slots 4 (defaults; ibamd.q is refused)
 #   VENV=<venv> ...               (default the qg-env of the comparator jobs)
 # Logs: data/training_artefacts/log/hoi_training_artefacts.<job>.log
@@ -28,6 +31,7 @@ NAME="submit_${RUN}.sh"
 BUNDLE="${HOI_BUNDLE:-$(cd "$(dirname "$0")/.." && pwd)}"
 SELF="$BUNDLE/scripts/$NAME"
 V3MOD=HighOrderIntegration.ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.training_artefacts
+V3DATA_REL=data/Step1_NoML_Step2_NNcorrection_Step3_NNest     # the v3 data root under the bundle (data / train jobs: HOI_DATA)
 V2MOD=HighOrderIntegration.ml.Step1_NNpred_Step2_NoML_Step3_NNest.training_artefacts
 GATE=HighOrderIntegration.benchmark.vis_import_gate
 LOGDIR="$BUNDLE/data/training_artefacts/log"
@@ -92,12 +96,13 @@ mod_args() {   # $1 = v3|v2 -> array MA (shared by --dry-run and the job)
   [ -n "$models" ] && MA+=(--models ${models//,/ })
   [ -n "$SETTINGS_FILE" ] && MA+=(--settings-file "$SETTINGS_FILE")
   [ "$FORCE" = 1 ] && MA+=(--force)
+  [ "$1" = v3 ] && MA+=(--data-root "$BUNDLE/$V3DATA_REL")
   return 0
 }
 
 # ---------------------------------------------------------------- job side (run by SGE)
 if [ "${MODE:-}" = job ]; then
-  V3_MODELS="$(dec "${V3_HEX:-}")"; V2_MODELS="$(dec "${V2_HEX:-}")"; SETTINGS_FILE="$(dec "${SETTINGS_HEX:-}")"; FORCE="${FORCE:-0}"
+  V3_MODELS="$(dec "${V3_HEX:-}")"; V2_MODELS="$(dec "${V2_HEX:-}")"; SETTINGS_FILE="$(dec "${SETTINGS_HEX:-}")"; FORCE="${FORCE:-0}"; ONLY="${ONLY:-}"
   THREADS=4
   source "$BUNDLE/scripts/env.sh"                 # cd to the bundle, HOI_* paths, commit, venv, $PYTHON
   export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 MPLBACKEND=Agg
@@ -105,7 +110,7 @@ if [ "${MODE:-}" = job ]; then
   PYTHON="${PYTHON:-python3}"; export PYTHON
   crlf_check; check_args
   hoi_banner "MODE=$MODE run=$RUN" "v3 models=${V3_MODELS:-all}" "v2 models=${V2_MODELS:-all}" "settings=${SETTINGS_FILE:-reference_fields subset}" \
-             "force=$FORCE" "HOI_MODELS=$HOI_MODELS" "NSLOTS=${NSLOTS:-unset}"
+             "force=$FORCE" "only=${ONLY:-both}" "v3 data root=$BUNDLE/$V3DATA_REL" "HOI_MODELS=$HOI_MODELS" "NSLOTS=${NSLOTS:-unset}"
   mkdir -p "$LOGDIR"
   echo "script   : sha256 $(sha256sum "$SELF" | cut -c1-64) $SELF (bundle copy); $(sha256sum "$0" | cut -c1-64) $0 (spooled copy)"
   echo "sha256 of the files the job runs:"; (cd "$BUNDLE" && sha256sum $PYFILES 2>&1) | sed 's/^/  /'
@@ -121,17 +126,17 @@ if [ "${MODE:-}" = job ]; then
     [ "$r" -gt "$rc" ] && rc=$r
     return 0
   }
-  mod_args v3; run_stage "1 v3 Step1_NoML_Step2_NNcorrection_Step3_NNest" "$PYTHON" -m $V3MOD run --device cuda "${MA[@]}"
-  mod_args v2; run_stage "2 v2 Step1_NNpredictor_noMLinStep2_Step3_NNestimator" "$PYTHON" -m $V2MOD run "${MA[@]}"
+  if [ "$ONLY" != v2 ]; then mod_args v3; run_stage "1 v3 Step1_NoML_Step2_NNcorrection_Step3_NNest" "$PYTHON" -m $V3MOD run --device cuda "${MA[@]}"; fi
+  if [ "$ONLY" != v3 ]; then mod_args v2; run_stage "2 v2 Step1_NNpredictor_noMLinStep2_Step3_NNestimator" "$PYTHON" -m $V2MOD run "${MA[@]}"; fi
   outputs_report "${HOI_RESULTS:-$BUNDLE/results}"
   echo "done: $(date -u '+%Y-%m-%dT%H:%M:%SZ') exit=$rc"; exit $rc
 fi
 
 # ---------------------------------------------------------------- submitter (run by hand)
 QUEUE="${QUEUE:-ibgpu.q}"; PE="${PE:-smp}"; SLOTS="${SLOTS:-4}"; DRY_RUN=0
-V3_MODELS=""; V2_MODELS=""; SETTINGS_FILE=""; FORCE=0
+V3_MODELS=""; V2_MODELS=""; SETTINGS_FILE=""; FORCE=0; ONLY=""
 VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
-usage() { sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//'; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -140,6 +145,7 @@ while [ $# -gt 0 ]; do
     --v2-models)     need "$@"; V2_MODELS="$2"; shift 2 ;;
     --settings-file) need "$@"; SETTINGS_FILE="$2"; shift 2 ;;
     --force)         FORCE=1; shift ;;
+    --only)          need "$@"; ONLY="$2"; shift 2 ;;
     --slots)         need "$@"; SLOTS="$2"; shift 2 ;;
     --pe)            need "$@"; PE="$2"; shift 2 ;;
     --queue)         need "$@"; QUEUE="$2"; shift 2 ;;
@@ -151,6 +157,8 @@ case "$QUEUE" in *ibamd.q*) die "ibamd.q is not allowed" ;; esac
 case "$QUEUE" in ibgpu.q) ;; *) die "job B runs on the GPU queue ibgpu.q (got '$QUEUE')" ;; esac
 case "$SLOTS" in ''|*[!0-9]*|0) die "--slots must be a positive integer" ;; esac
 check_args
+case "$ONLY" in ''|v3|v2) ;; *) die "--only takes v3 or v2 (got '$ONLY')" ;; esac
+[ "$ONLY" = v2 ] || [ -d "$BUNDLE/$V3DATA_REL" ] || [ "$DRY_RUN" = 1 ] || die "the v3 data root $BUNDLE/$V3DATA_REL is missing"
 [ -z "$SETTINGS_FILE" ] || SETTINGS_FILE="$(cd "$(dirname "$SETTINGS_FILE")" && pwd)/$(basename "$SETTINGS_FILE")"
 for f in "$SELF" "$BUNDLE/HighOrderIntegration/benchmark/vis_import_gate.py" \
          "$BUNDLE/HighOrderIntegration/ml/Step1_NoML_Step2_NNcorrection_Step3_NNest/training_artefacts.py" \
@@ -164,7 +172,7 @@ if [ "$DRY_RUN" = 0 ]; then
   for f in "$BUNDLE/scripts/env.sh" "$BUNDLE/DEPLOYED_COMMIT.txt"; do [ -f "$f" ] || die "$f is missing"; done
   [ -d "$BUNDLE/models" ] || die "$BUNDLE/models is missing"
 fi
-VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=4,MODE=job,SLOTS=$SLOTS,V3_HEX=$(enc "$V3_MODELS"),V2_HEX=$(enc "$V2_MODELS"),SETTINGS_HEX=$(enc "$SETTINGS_FILE"),FORCE=$FORCE"
+VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=4,MODE=job,SLOTS=$SLOTS,V3_HEX=$(enc "$V3_MODELS"),V2_HEX=$(enc "$V2_MODELS"),SETTINGS_HEX=$(enc "$SETTINGS_FILE"),FORCE=$FORCE,ONLY=$ONLY"
 Q=(qsub -N "$JOBNAME" -q "$QUEUE" -l gpu=1 -pe "$PE" "$SLOTS" -o "$LOGDIR/$JOBNAME.\$JOB_ID.log" -j y -cwd -V -v "$VARS" -terse "$SELF")
 # the ONE-job rule (Sanaa, 21 Oct): no array, no hold, no h_vmem, exactly one qsub in this file's submit path
 case " ${Q[*]} " in *" -t "*|*" -hold_jid "*|*h_vmem*) echo "ERROR: internal: the qsub line has -t, -hold_jid or h_vmem" >&2; exit 3 ;; esac
@@ -176,7 +184,8 @@ echo "  bundle   : $BUNDLE   commit $(head -1 "$BUNDLE/DEPLOYED_COMMIT.txt" 2>/d
 echo "  script   : sha256 $(sha256sum "$SELF" | cut -c1-64)"
 echo "  v3       : Step1_NoML_Step2_NNcorrection_Step3_NNest        models ${V3_MODELS:-all}  (--device cuda)"
 echo "  v2       : Step1_NNpredictor_noMLinStep2_Step3_NNestimator  models ${V2_MODELS:-all}"
-echo "  settings : ${SETTINGS_FILE:-reference_fields subset (RULING 2)}   force $FORCE"
+echo "  settings : ${SETTINGS_FILE:-reference_fields subset (RULING 2)}   force $FORCE   only ${ONLY:-both}"
+echo "  v3 data  : $BUNDLE/$V3DATA_REL   (--data-root of the v3 module)"
 echo "  slots    : -q $QUEUE -l gpu=1 -pe $PE $SLOTS (threads 4)"
 echo "  memory   : not requested (queue default)"
 echo "  venv     : $VENV$([ "$VENV_OK" = 1 ] || echo '   (not found here)')"
@@ -189,14 +198,18 @@ if [ "$DRY_RUN" = 1 ]; then
   GPY="$(gate_python)" || die "dry run: no python found for the stage(-1) import gate"
   import_gate "$GPY" dry
   drc=0
+  if [ "$ONLY" != v2 ]; then
   mod_args v3
   echo "---------------- dry run v3: $GPY -m $V3MOD run --dry-run ${MA[*]}"
   ( cd "$BUNDLE" && export HOI_MODELS="$BUNDLE/models" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MPLBACKEND=Agg
-    "$GPY" -m $V3MOD run --dry-run "${MA[@]}" ) || { echo "ERROR: v3 dry run failed" >&2; drc=2; }
+    "$GPY" -m $V3MOD run --dry-run "${MA[@]}" ) || { echo "ERROR: v3 dry run failed (exit 2 = preflight: no data in the v3 root)" >&2; drc=2; }
+  fi
+  if [ "$ONLY" != v3 ]; then
   mod_args v2
   echo "---------------- dry run v2: $GPY -m $V2MOD run --dry-run ${MA[*]}"
   ( cd "$BUNDLE" && export HOI_MODELS="$BUNDLE/models" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MPLBACKEND=Agg
     "$GPY" -m $V2MOD run --dry-run "${MA[@]}" ) || { echo "ERROR: v2 dry run failed" >&2; drc=2; }
+  fi
   echo "(dry run: nothing submitted; qsub calls that would be made: 1)"
   exit $drc
 fi
