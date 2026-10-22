@@ -67,14 +67,23 @@ KEYS (every one calls the code's own function; n = problem size, bw = half-bandw
   nn[<net>]          nets={name: (forward_fn, x)}: forward_fn(x)
   feat[<set>]        featuresets={name: (build_fn, args, inner_counts)}: median(build_fn(*args)) - sum inner_counts[k] * price[k]
                      (inner keys must already be priced -> ValueError otherwise); a negative residual is clipped to 0 with a
-                     'warning' entry, and a zero price is allowed only for such clipped feat keys."""
+                     'warning' entry, and a zero price is allowed only for such clipped feat keys.
+HANG GUARD (job 1903677, 22 Oct: stage 0 sat in uninterruptible FS sleep after gmres_small[m=1000], no output, parent waiting
+  forever). Every key and every non-key phase (build_problem, realistic_state, provenance, si_hessenberg, write_table;
+  append_write in append mode) prints an always-on heartbeat pair
+      prices <family> M=<M>: <key> ...
+      prices <family> M=<M>: <key> ... done in <X.XXX>s[  median <m> s  K=<K>]
+  and runs under a KeyWatchdog: a thread that, when one key/phase exceeds HOI_PRICE_KEY_TIMEOUT_S (default KEY_TIMEOUT_S =
+  900 s; <= 0 disables), writes 'prices <family> M=<M>: TIMEOUT <key> after <X>s (limit <L>s): exit 75' to fd 1 and fd 2 and
+  exits the process with EXIT_KEY_TIMEOUT (75). The filesystem-touching provenance (git hash, package versions) is computed
+  ONCE at the start (phase provenance) and reused at the end. Fit-priced gmres rows get one summary line."""
 import os, sys
 
 THREAD_VARS = ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')
 if __name__ == '__main__':                                       # CLI path: single thread BEFORE numpy is imported
     for _v in THREAD_VARS: os.environ[_v] = '1'
 
-import csv, json, math, time, socket, platform, datetime, types
+import csv, json, math, time, socket, platform, datetime, types, threading, contextlib
 import numpy as np
 
 N_WARM = 3; N_TRIALS = 10; MIN_BATCH_S = 0.010; K_MAX = 1 << 22
@@ -82,6 +91,71 @@ GMRES_ANCHOR_STEP = 64                                            # gmres_small 
 EXTRAP_TAG = 'extrapolated'
 G_REAL = 0.5; G_COMPLEX = 0.3021 + 0.1837j
 COLUMNS = ('key', 'median_s', 'min_s', 'max_s', 'q25_s', 'q75_s', 'K_per_batch', 'n_trials', 'n_warm', 'node', 'warning')
+
+# ------------------------------------------------------------------ hang guard (job 1903677) ----------------------------------
+KEY_TIMEOUT_ENV = 'HOI_PRICE_KEY_TIMEOUT_S'; KEY_TIMEOUT_S = 900.0; EXIT_KEY_TIMEOUT = 75
+
+def key_timeout_s(env=None):
+    """the per-key timeout (s) from HOI_PRICE_KEY_TIMEOUT_S (env: a mapping, default os.environ); unset/empty -> KEY_TIMEOUT_S"""
+    v = str((os.environ if env is None else env).get(KEY_TIMEOUT_ENV, '') or '').strip()
+    return float(v) if v else KEY_TIMEOUT_S
+
+class KeyWatchdog:
+    """per-key timeout of one (family, M) price measurement. `with wd.key(label): ...` arms it; `with wd.step(label) as info:`
+    also prints the heartbeat pair (start '<prefix><label> ...', end '<prefix><label> ... done in <X.XXX>s' + info['tail']).
+    A daemon thread polls every min(1, timeout / 4) s while a key is armed; on overrun it writes ONE TIMEOUT line to fd 1 and
+    fd 2 (os.write in a helper thread joined <= 5 s: the write itself may block on a hung FS) and calls os._exit(75). Thread
+    based, so it fires while the main thread is blocked in a syscall or a C loop. timeout <= 0 disables. The env is read at
+    construction (timeout_s=None)."""
+    def __init__(self, family, M, timeout_s=None, exit_fn=None):
+        self.family = str(family); self.M = int(M)
+        self.timeout_s = key_timeout_s() if timeout_s is None else float(timeout_s)
+        self.prefix = f'prices {self.family} M={self.M}: '
+        self.period = min(1.0, self.timeout_s / 4.0) if self.timeout_s > 0 else 1.0
+        self._exit = exit_fn or os._exit; self._stack = []; self._lock = threading.Lock(); self._thread = None
+
+    @contextlib.contextmanager
+    def key(self, label):
+        ent = (str(label), time.monotonic())
+        with self._lock:
+            self._stack.append(ent)
+            if self.timeout_s > 0 and self._thread is None:
+                self._thread = threading.Thread(target=self._poll, name=f'KeyWatchdog {self.prefix}', daemon=True); self._thread.start()
+        try: yield
+        finally:
+            with self._lock:
+                if ent in self._stack: self._stack.remove(ent)
+
+    @contextlib.contextmanager
+    def step(self, label):
+        with self.key(label):
+            t0 = time.perf_counter(); info = {}
+            print(f'{self.prefix}{label} ...', flush=True)
+            try: yield info
+            except BaseException as e:
+                print(f'{self.prefix}{label} FAILED after {time.perf_counter() - t0:.3f}s: {type(e).__name__}', flush=True); raise
+            print(f'{self.prefix}{label} ... done in {time.perf_counter() - t0:.3f}s{info.get("tail", "")}', flush=True)
+
+    def _poll(self):
+        while True:
+            time.sleep(self.period)
+            with self._lock:
+                if not self._stack: self._thread = None; return       # re-armed by the next key (under the same lock)
+                label, t0 = self._stack[-1]                            # the innermost armed key
+            el = time.monotonic() - t0
+            if el > self.timeout_s: self._fire(label, el); return
+
+    def _fire(self, label, el):
+        msg = f'{self.prefix}TIMEOUT {label} after {el:.1f}s (limit {self.timeout_s:g}s): exit {EXIT_KEY_TIMEOUT}\n'.encode('utf-8', 'replace')
+        def w():
+            for fd in (1, 2):
+                try: os.write(fd, msg)
+                except OSError: pass
+        th = threading.Thread(target=w, daemon=True); th.start(); th.join(5.0)
+        self._exit(EXIT_KEY_TIMEOUT)
+
+def _key_tail(r):
+    return f"  median {r['median_s']:.3e} s  K={r['K_per_batch']}"
 
 # ------------------------------------------------------------------ timing core ----------------------------------------------
 def time_call(fn, n_warm=None, n_trials=None, min_batch_s=None):
@@ -268,8 +342,11 @@ def measure_prices(family, M, out_root, keys=None, nets=None, featuresets=None, 
     gmres_m_cap: 'auto' (n + 1), an int, or None / 0 (no gmres rows beyond gmres_m_max). skip_keys: keys never measured
     (append mode: the keys already in the table). write=False: no table written. Returns (rows, provenance)."""
     proto = dict(n_warm=N_WARM, n_trials=N_TRIALS, min_batch_s=MIN_BATCH_S); proto.update(protocol or {})
-    eq = build_problem(family, M); fam = eq.family if ':' in family else family
-    u, t, src = realistic_state(eq, state)
+    wd = KeyWatchdog(family, M); step = wd.step                    # hang guard: heartbeat + per-key timeout (always on)
+    with step('provenance'): fsp = fs_provenance()                  # the FS-touching provenance, ONCE, at the start
+    with step('build_problem'): eq = build_problem(family, M)
+    fam = eq.family if ':' in family else family
+    with step('realistic_state'): u, t, src = realistic_state(eq, state)
     n = int(eq.n); Mi = int(getattr(eq, 'M', n)); h = float(eq.T) / 256.0 if h is None else float(h)
     rng = np.random.default_rng(seed); node = socket.gethostname()
     rows = {}; notes = {}; warnings = {}; dense_flag = []; skip = set(skip_keys or ())
@@ -277,12 +354,13 @@ def measure_prices(family, M, out_root, keys=None, nets=None, featuresets=None, 
     def add(key, fn, note='', calls=1):
         """time fn (one untimed call first, so errors surface before timing); calls = primitive calls per fn()"""
         if key in rows or key in skip or not _want(key, keys): return
-        fn()
-        r = time_call(fn, **proto)
-        for q in ('median_s', 'min_s', 'max_s', 'q25_s', 'q75_s'): r[q] = r[q] / calls
-        if not (math.isfinite(r['median_s']) and r['median_s'] > 0): raise ValueError(f'price {key}: non-finite / non-positive {r}')
-        r['key'] = key; r['node'] = node; r['warning'] = ''; rows[key] = r; notes[key] = note
-        if verbose: print(f"{key:32s} {r['median_s']:.3e} s  K={r['K_per_batch']}", flush=True)
+        with step(key) as info:
+            fn()
+            r = time_call(fn, **proto)
+            for q in ('median_s', 'min_s', 'max_s', 'q25_s', 'q75_s'): r[q] = r[q] / calls
+            if not (math.isfinite(r['median_s']) and r['median_s'] > 0): raise ValueError(f'price {key}: non-finite / non-positive {r}')
+            r['key'] = key; r['node'] = node; r['warning'] = ''; rows[key] = r; notes[key] = note
+            info['tail'] = _key_tail(r)
     s, Integ = _integrator_shim(eq)
     v = rng.standard_normal(n)
     # ---- right-hand sides and tangents
@@ -418,7 +496,7 @@ def measure_prices(family, M, out_root, keys=None, nets=None, featuresets=None, 
     if banded_L and (keys is None or any(str(k).startswith('expm_phi') for k in keys)):
         from ..integrators.linear.solvers import _augmented_phi, _SIPhi
         gamma = _SIPhi.phi_gamma; m_max = int(min(expm_m_max, n))
-        H = si_hessenberg(L * h, m_max, gamma, rng)
+        with step('si_hessenberg'): H = si_hessenberg(L * h, m_max, gamma, rng)
         for m in range(1, m_max + 1):
             Hm = H[:m, :m].copy()
             for k in kmax_set:
@@ -429,7 +507,7 @@ def measure_prices(family, M, out_root, keys=None, nets=None, featuresets=None, 
     for j in range(1, int(gmres_m_max) + 1):
         if _want(f'gmres_small[m={j}]', keys): add(f'gmres_small[m={j}]', _gmres_small_fn(j, rng), 'scipy gmres Givens block')
     cap = (max(n, Mi) + 1) if gmres_m_cap == 'auto' else int(gmres_m_cap or 0)
-    gmres_fit = _gmres_beyond(int(gmres_m_max), cap, keys, skip, rows, notes, node, proto, seed, verbose) if cap > int(gmres_m_max) else None
+    gmres_fit = _gmres_beyond(int(gmres_m_max), cap, keys, skip, rows, notes, node, proto, seed, verbose, wd=wd) if cap > int(gmres_m_max) else None
     if gmres_fit and gmres_fit.get('warning'): warnings['gmres_fit'] = gmres_fit['warning']
     # ---- networks (torch single thread when torch is in use)
     for name, (fwd, xin) in (nets or {}).items():
@@ -442,35 +520,41 @@ def measure_prices(family, M, out_root, keys=None, nets=None, featuresets=None, 
         if not _want(key, keys) or key in rows: continue
         miss = [k for k in inner if k not in rows]
         if miss: raise ValueError(f'{key}: inner keys not priced: {miss}')
-        build(*args); r = time_call(lambda: build(*args), **proto)
-        inner_s = sum(float(c) * rows[k]['median_s'] for k, c in inner.items())
-        warn = ''
-        for q in ('median_s', 'min_s', 'max_s', 'q25_s', 'q75_s'):
-            r[q] = r[q] - inner_s
-        if r['median_s'] < 0: warn = f'negative residual {r["median_s"]:.3e} s clipped to 0'
-        for q in ('median_s', 'min_s', 'max_s', 'q25_s', 'q75_s'): r[q] = max(r[q], 0.0)
-        if not all(math.isfinite(r[q]) for q in ('median_s', 'min_s', 'max_s')): raise ValueError(f'{key}: non-finite residual')
-        r.update(key=key, node=node, warning=warn); rows[key] = r; notes[key] = f'build - inner {dict(inner)}'
-        if warn: warnings[key] = warn
+        with step(key) as info:
+            build(*args); r = time_call(lambda: build(*args), **proto)
+            inner_s = sum(float(c) * rows[k]['median_s'] for k, c in inner.items())
+            warn = ''
+            for q in ('median_s', 'min_s', 'max_s', 'q25_s', 'q75_s'):
+                r[q] = r[q] - inner_s
+            if r['median_s'] < 0: warn = f'negative residual {r["median_s"]:.3e} s clipped to 0'
+            for q in ('median_s', 'min_s', 'max_s', 'q25_s', 'q75_s'): r[q] = max(r[q], 0.0)
+            if not all(math.isfinite(r[q]) for q in ('median_s', 'min_s', 'max_s')): raise ValueError(f'{key}: non-finite residual')
+            r.update(key=key, node=node, warning=warn); rows[key] = r; notes[key] = f'build - inner {dict(inner)}'
+            if warn: warnings[key] = warn
+            info['tail'] = _key_tail(r)
     prov = provenance(dict(family=fam, M=Mi, n=n, state=src, t_state=t, h=h, g_real=G_REAL, g_complex=str(G_COMPLEX),
                            protocol=proto, expm_m_max=int(expm_m_max), kmax_set=[int(k) for k in kmax_set],
                            gmres_m_max=int(gmres_m_max), gmres_m_cap=cap, gmres_fit=gmres_fit, dense=dense, dense_fallback=dense_flag,
-                           notes=notes, warnings=warnings, spec=family))
-    if write: write_table(rows, prov, fam, Mi, out_root)
+                           notes=notes, warnings=warnings, spec=family), fs=fsp)            # no filesystem access at the end
+    if write:
+        with step('write_table'): write_table(rows, prov, fam, Mi, out_root)
     return rows, prov
 
-def _gmres_beyond(m_max, cap, keys, skip, rows, notes, node, proto, seed, verbose=False):
+def _gmres_beyond(m_max, cap, keys, skip, rows, notes, node, proto, seed, verbose=False, wd=None):
     """gmres_small[m] for m in (m_max, cap]: fresh anchors (every GMRES_ANCHOR_STEP from m_max // 2, plus m_max and the cap)
     timed with the shared protocol, a least-squares fit a + b m on them (O(m): m - 1 Givens rotations), anchors > m_max
     written as measured rows, every other m priced by the fit with an 'extrapolated: ...' warning. Returns the fit record."""
     want = [m for m in range(m_max + 1, cap + 1) if f'gmres_small[m={m}]' not in skip and f'gmres_small[m={m}]' not in rows
             and _want(f'gmres_small[m={m}]', keys)]
     if not want: return None
+    wd = wd or KeyWatchdog('?', 0, timeout_s=0)
     lo = max(1, m_max // 2)
     anchors = sorted((set(range(lo, cap + 1, GMRES_ANCHOR_STEP)) | {cap, max(m_max, 1)}))
     rng = np.random.default_rng(seed + 104729); meas = {}
     for m in anchors:
-        fn = _gmres_small_fn(m, rng); fn(); meas[m] = time_call(fn, **proto)
+        with wd.step(f'gmres_small[m={m}]') as info:                 # each fit anchor: heartbeat + per-key timeout
+            fn = _gmres_small_fn(m, rng); fn(); meas[m] = time_call(fn, **proto)
+            info['tail'] = _key_tail(meas[m]) + '  (fit anchor)'
     ms = np.array(anchors, dtype=float); ys = np.array([meas[m]['median_s'] for m in anchors])
     (a, b), *_ = np.linalg.lstsq(np.vstack([np.ones_like(ms), ms]).T, ys, rcond=None)
     rel = float(np.max(np.abs(a + b * ms - ys) / ys))
@@ -493,19 +577,33 @@ def _gmres_beyond(m_max, cap, keys, skip, rows, notes, node, proto, seed, verbos
             if not (math.isfinite(v) and v > 0): raise ValueError(f'{key}: fit price {v} not > 0')
             rows[key] = dict(key=key, median_s=v, min_s=v, max_s=v, q25_s=v, q75_s=v, K_per_batch=0, n_trials=0, n_warm=0, node=node, warning=tag)
             notes[key] = EXTRAP_TAG; rec['n_extrapolated'] += 1
-    if verbose: print(f"gmres_small beyond m={m_max}: {rec['n_anchor_rows']} anchor rows, {rec['n_extrapolated']} extrapolated, to m={cap} "
-                      f"(b={b:.3e} s per m, max rel resid {rel:.2f})", flush=True)
+    print(f"{wd.prefix}gmres_small[m={m_max + 1}..{cap}] fit-priced: {rec['n_extrapolated']} extrapolated rows, "
+          f"{rec['n_anchor_rows']} anchor rows measured (a={a:.3e} s, b={b:.3e} s per m, max rel resid {rel:.2f})", flush=True)
     return rec
 
-def provenance(extra):
-    from .instrument import git_hash
-    import importlib.metadata as md
-    def ver(p):
-        try: return md.version(p)
-        except Exception: return ''
-    import scipy
-    d = dict(git_hash=git_hash(), node=socket.gethostname(), python=platform.python_version(), numpy=np.__version__,
-             scipy=scipy.__version__, torch=ver('torch'), threads={v: os.environ.get(v, '') for v in THREAD_VARS},
+_FS_PROV = None
+
+def fs_provenance():
+    """the filesystem-touching provenance fields, computed ONCE per process and cached: git_hash (instrument.git_hash:
+    DEPLOYED_COMMIT.txt / git), scipy version, torch version (sys.modules first; importlib.metadata, which scans every
+    sys.path entry, only as a fallback). measure_prices calls it at its START under the watchdog (phase provenance)."""
+    global _FS_PROV
+    if _FS_PROV is None:
+        from .instrument import git_hash
+        import scipy
+        tv = getattr(sys.modules.get('torch'), '__version__', None)
+        if tv is None:
+            try:
+                import importlib.metadata as md; tv = md.version('torch')
+            except Exception: tv = ''
+        _FS_PROV = dict(git_hash=git_hash(), scipy=scipy.__version__, torch=str(tv))
+    return dict(_FS_PROV)
+
+def provenance(extra, fs=None):
+    """provenance fields + extra; fs = fs_provenance() computed earlier (then no filesystem access here)"""
+    fs = fs_provenance() if fs is None else fs
+    d = dict(git_hash=fs['git_hash'], node=socket.gethostname(), python=platform.python_version(), numpy=np.__version__,
+             scipy=fs['scipy'], torch=fs['torch'], threads={v: os.environ.get(v, '') for v in THREAD_VARS},
              torch_threads=(sys.modules['torch'].get_num_threads() if 'torch' in sys.modules else None),
              time_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'))
     d.update(extra); return d
@@ -594,27 +692,28 @@ def append_missing(family, M, root, keys=APPEND_FIX_KEYS, reason='', protocol=No
     buf = io.StringIO(); w = csv.DictWriter(buf, fieldnames=list(COLUMNS), lineterminator=eol)
     for k in new: w.writerow({c: (repr(rows[k][c]) if isinstance(rows[k][c], float) else rows[k][c]) for c in COLUMNS})
     blob = old + buf.getvalue().encode('utf-8')
-    with open(csvp, 'rb') as fh:
-        if fh.read() != old: raise RuntimeError(f'append_missing: {csvp} changed during the measurement (another writer): nothing written')
-    _atomic_write_bytes(csvp, blob)
-    with open(csvp, 'rb') as fh: chk = fh.read()
-    if _sha256_bytes(chk[:len(old)]) != old_sha: raise AssertionError(f'append_missing: {csvp}: old rows changed after the write')
-    from .ledger import load_prices
-    tname = os.path.basename(csvp)[len('prices_'):-len(f'_M{int(M)}.csv')]
-    tab = load_prices(tname, int(M), root)                                  # duplicates / non-finite -> error
-    for k in have:
-        if k not in tab: raise AssertionError(f'append_missing: old key {k} lost')
-    tk = f"gmres_small[m={pl['gmres_m_max']}]"
-    if fit and tk in tab and fit.get('a') is not None:              # consistency: the fit at the measured edge vs the old table row
-        fit['fit_at_m_max_over_table'] = float((fit['a'] + fit['b'] * pl['gmres_m_max']) / tab[tk])
-    extrap = [k for k in new if str(rows[k].get('warning', '')).startswith(EXTRAP_TAG)]
-    new_sha = _sha256_bytes(chk)
-    entry = dict(reason=reason, keys=new, n_added=len(new), extrapolated=extrap, n_extrapolated=len(extrap), old_csv_sha256=old_sha,
-                 old_csv_bytes=len(old), new_csv_sha256=new_sha, n_keys_before=len(have), n_keys_after=len(have) + len(new),
-                 inherited={k: pl[k] for k in ('state', 'h', 'gmres_m_max', 'dense', 'spec')}, gmres_fit=fit,
-                 provenance={k: v for k, v in prov.items() if k != 'notes'}, notes={k: prov['notes'].get(k, '') for k in new})
-    doc.setdefault('appended', []).append(entry)
-    _atomic_write(jsp, lambda fh: json.dump(doc, fh, indent=1, default=str))
+    with KeyWatchdog(family, M).step('append_write'):                # hang guard: the shared-table write (heartbeat + timeout)
+        with open(csvp, 'rb') as fh:
+            if fh.read() != old: raise RuntimeError(f'append_missing: {csvp} changed during the measurement (another writer): nothing written')
+        _atomic_write_bytes(csvp, blob)
+        with open(csvp, 'rb') as fh: chk = fh.read()
+        if _sha256_bytes(chk[:len(old)]) != old_sha: raise AssertionError(f'append_missing: {csvp}: old rows changed after the write')
+        from .ledger import load_prices
+        tname = os.path.basename(csvp)[len('prices_'):-len(f'_M{int(M)}.csv')]
+        tab = load_prices(tname, int(M), root)                                  # duplicates / non-finite -> error
+        for k in have:
+            if k not in tab: raise AssertionError(f'append_missing: old key {k} lost')
+        tk = f"gmres_small[m={pl['gmres_m_max']}]"
+        if fit and tk in tab and fit.get('a') is not None:              # consistency: the fit at the measured edge vs the old table row
+            fit['fit_at_m_max_over_table'] = float((fit['a'] + fit['b'] * pl['gmres_m_max']) / tab[tk])
+        extrap = [k for k in new if str(rows[k].get('warning', '')).startswith(EXTRAP_TAG)]
+        new_sha = _sha256_bytes(chk)
+        entry = dict(reason=reason, keys=new, n_added=len(new), extrapolated=extrap, n_extrapolated=len(extrap), old_csv_sha256=old_sha,
+                     old_csv_bytes=len(old), new_csv_sha256=new_sha, n_keys_before=len(have), n_keys_after=len(have) + len(new),
+                     inherited={k: pl[k] for k in ('state', 'h', 'gmres_m_max', 'dense', 'spec')}, gmres_fit=fit,
+                     provenance={k: v for k, v in prov.items() if k != 'notes'}, notes={k: prov['notes'].get(k, '') for k in new})
+        doc.setdefault('appended', []).append(entry)
+        _atomic_write(jsp, lambda fh: json.dump(doc, fh, indent=1, default=str))
     if verbose: print(f'append {family} M={M}: +{len(new)} keys ({len(extrap)} extrapolated); old sha256 {old_sha[:12]} kept; new {new_sha[:12]}', flush=True)
     return dict(added=new, extrapolated=extrap, old_sha256=old_sha, new_sha256=new_sha, gmres_fit=fit)
 

@@ -48,6 +48,89 @@ die() { echo "ERROR: $*" >&2; exit 2; }
 # qsub -v splits its value on commas: lists travel hex-encoded
 enc() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 dec() { local h="$1" out="" c i; for ((i = 0; i < ${#h}; i += 2)); do printf -v c '%b' "\\x${h:i:2}"; out="$out$c"; done; printf '%s' "$out"; }
+# >>> stage watchdog (hang fix, 22 Oct; the SAME text in submit_Step1_NoML_Step2_NNcorrection_Step3_NNest_fullT.sh,
+# submit_Step1_NoML_Step2_NNcorrection_Step3_NNest_comparators.sh and submit_comparators_missing_prices.sh; tests/test_stage_watchdog.py
+# checks the three copies are identical). Job 1903677 hung in stage 0 (prices) in uninterruptible sleep on /gdata: no output, no
+# exit, the job waited forever. run_watched_stage <label> <cmd> runs <cmd> (bash syntax, as eval would) and returns its exit code,
+# or 124 after killing it when the SGE job log ($SGE_STDOUT_PATH, the -o file) has not changed for longer than the limit:
+#   HOI_STAGE_SILENCE_MIN  minutes (default 30)      HOI_STAGE_SILENCE_S  seconds, overrides the minutes (tests)
+#   HOI_WATCHDOG_POLL_S    seconds between two log checks (default 30)
+# The command runs in its own process group (setsid bash -c; plain bash -c where setsid is absent) with PYTHONUNBUFFERED=1, so its
+# heartbeat lines reach the log as they are printed. On a timeout: one WATCHDOG line, TERM to the group and every descendant, KILL
+# 10 s later. Every filesystem probe of the watchdog (stat of the log mtime, tail of its last line) is bounded: timeout 20, and the
+# watchdog never waits more than 25 s on a probe (a probe stuck in D state counts as silence; it never blocks the watchdog).
+# No SGE_STDOUT_PATH (or not a file): the command runs as before (eval, in a subshell) after a WARNING line.
+watchdog_limit_s() {
+  local s="${HOI_STAGE_SILENCE_S:-}" m="${HOI_STAGE_SILENCE_MIN:-30}"
+  if [ -n "$s" ]; then
+    if [[ "$s" =~ ^[0-9]+$ ]] && [ "$s" -gt 0 ]; then echo "$s"; return 0; fi
+    echo "WARNING: HOI_STAGE_SILENCE_S='$s' is not a positive integer: ignored" >&2
+  fi
+  if ! [[ "$m" =~ ^[0-9]+$ ]] || [ "$m" -le 0 ]; then echo "WARNING: HOI_STAGE_SILENCE_MIN='$m' is not a positive integer: 30 used" >&2; m=30; fi
+  echo $((m * 60))
+}
+watchdog_poll_s() { local p="${HOI_WATCHDOG_POLL_S:-30}"; [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -gt 0 ] || p=30; echo "$p"; }
+watchdog_setting() {
+  echo "price stage(s) killed (TERM, KILL 10 s later; rc 124) when the SGE job log is silent > $(watchdog_limit_s)s (HOI_STAGE_SILENCE_MIN=${HOI_STAGE_SILENCE_MIN:-30} min, HOI_STAGE_SILENCE_S=${HOI_STAGE_SILENCE_S:-unset} overrides); poll $(watchdog_poll_s)s (HOI_WATCHDOG_POLL_S); log = \$SGE_STDOUT_PATH (unset -> watchdog off)"
+}
+_wd_probe() {   # limit_s outfile cmd...: a bounded filesystem probe; rc 0 + its output in outfile only if it ended within limit_s
+  local lim="$1" of="$2" k=0 p
+  shift 2
+  if command -v timeout >/dev/null 2>&1; then timeout 20 "$@" > "$of" 2>/dev/null & else "$@" > "$of" 2>/dev/null & fi
+  p=$!
+  while kill -0 "$p" 2>/dev/null; do
+    [ "$k" -ge "$lim" ] && return 1
+    sleep 1; k=$((k + 1))
+  done
+  wait "$p"
+}
+run_watched_stage() {   # label cmd
+  local label="$1" cmd="$2" log="${SGE_STDOUT_PATH:-}" lim poll pid grp=0 last now mt sil k=0 rc tf q all nd
+  if [ -z "$log" ] || [ ! -f "$log" ]; then
+    echo "WARNING: no SGE_STDOUT_PATH: stage watchdog off (stage $label)"
+    ( eval "$cmd" ); return $?
+  fi
+  lim="$(watchdog_limit_s)"; poll="$(watchdog_poll_s)"; tf="${TMPDIR:-/tmp}/hoi_watchdog_$$_${RANDOM}"
+  echo "watchdog : stage $label: on (log $log silent > ${lim}s -> TERM / KILL, rc 124; poll ${poll}s)"
+  if command -v setsid >/dev/null 2>&1; then grp=1; PYTHONUNBUFFERED=1 setsid bash -c "$cmd" &
+  else PYTHONUNBUFFERED=1 bash -c "$cmd" &
+  fi
+  pid=$!; last=$(date +%s)
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1; k=$((k + 1))
+    [ $((k % poll)) -eq 0 ] || continue
+    kill -0 "$pid" 2>/dev/null || break
+    if _wd_probe 25 "$tf" stat -c %Y "$log"; then
+      mt="$(head -1 "$tf" 2>/dev/null)"
+      [[ "$mt" =~ ^[0-9]+$ ]] && [ "$mt" -gt "$last" ] && last="$mt"
+    fi
+    now=$(date +%s); sil=$((now - last))
+    [ "$sil" -gt "$lim" ] || continue
+    q="(log unreadable: tail did not return)"
+    _wd_probe 25 "$tf" tail -n 1 "$log" && q="$(head -c 400 "$tf" 2>/dev/null | head -1 | tr -d '\r')"
+    echo "WATCHDOG: stage $label: log silent ${sil}s > ${lim}s; last line: $q"
+    all="$pid"   # the descendants (ps -ef: PID and PPID are columns 2 and 3 on Linux and in Git Bash), collected before any kill
+    while :; do
+      nd="$(ps -ef 2>/dev/null | awk -v s=" $all " 'NR > 1 && index(s, " " $3 " ") && !index(s, " " $2 " ") { printf "%s ", $2 }')"
+      [ -n "${nd// /}" ] || break
+      all="$all $nd"
+    done
+    [ "$grp" = 1 ] && kill -TERM -- "-$pid" 2>/dev/null
+    kill -TERM $all 2>/dev/null
+    k=0; while kill -0 "$pid" 2>/dev/null && [ "$k" -lt 10 ]; do sleep 1; k=$((k + 1)); done
+    [ "$grp" = 1 ] && kill -KILL -- "-$pid" 2>/dev/null
+    kill -KILL $all 2>/dev/null
+    k=0; while kill -0 "$pid" 2>/dev/null && [ "$k" -lt 10 ]; do sleep 1; k=$((k + 1)); done
+    if kill -0 "$pid" 2>/dev/null; then echo "WATCHDOG: stage $label: pid $pid still present after KILL (uninterruptible sleep): not waited for"
+    else wait "$pid" 2>/dev/null; echo "WATCHDOG: stage $label: process group of pid $pid killed: rc 124"; fi
+    rm -f "$tf" 2>/dev/null
+    return 124
+  done
+  wait "$pid"; rc=$?
+  rm -f "$tf" 2>/dev/null
+  return $rc
+}
+# <<< stage watchdog
 
 # CRLF: this script and every .py of the package (checked at submit AND at job start)
 CR=$'\r'   # formed at top level: some bash builds drop a $'\r' written inside "$(...)"; grep -U keeps the CR on Windows builds
@@ -142,7 +225,10 @@ PY
   rc=0
   for i in "${!STAGE_NAMES[@]}"; do      # stage 0 (prices) runs ALONE, single-threaded, before the pool starts; a failure stops the job
     echo "---------------- $(date -u '+%Y-%m-%dT%H:%M:%SZ') comparators stage ${STAGE_NAMES[$i]}"; echo "+ ${STAGE_CMDS[$i]}"
-    set +e; eval "${STAGE_CMDS[$i]}"; rc=$?; set -e
+    set +e
+    if [ "${STAGE_NAMES[$i]}" = prices ]; then run_watched_stage "${STAGE_NAMES[$i]}" "${STAGE_CMDS[$i]}"; rc=$?   # stage watchdog: silent log -> rc 124
+    else eval "${STAGE_CMDS[$i]}"; rc=$?; fi
+    set -e
     echo "---------------- $(date -u '+%Y-%m-%dT%H:%M:%SZ') comparators stage ${STAGE_NAMES[$i]} exit=$rc"
     [ "$rc" -eq 0 ] || break
   done
@@ -198,6 +284,7 @@ echo "  groups   : $GROUPS_   M $MS"
 echo "  schemes  : $SCHEMES"
 echo "  slots    : -pe $PE $SLOTS on $QUEUE (pool of $SLOTS single-threaded workers: references first, then pairs)"
 echo "  stage    : $STAGE   (stage 0 = price tables, measured ALONE before the pool; prices dir $PRICE_DIR; family key ${PFK:-identity})"
+echo "  watchdog : $(watchdog_setting)"
 echo "  M=256    : $([ "$RR256" = 1 ] && echo "RERUN T1 / T5 comparators at M = 256 with the new counters" || echo "not rerun (old rows labelled 'old definition'; --rerun-256-comparators)")"
 echo "  memory   : ${VMEM:+h_vmem=$VMEM}${VMEM:-not requested (queue default)}"
 echo "  venv     : $VENV"

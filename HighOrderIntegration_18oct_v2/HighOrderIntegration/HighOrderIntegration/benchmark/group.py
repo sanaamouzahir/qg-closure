@@ -141,11 +141,65 @@ def price_needs(settings_list):
 PRICE_CLI_PROTOCOL = ('--state', 'u0', '--gmres-m-max', '1000')   # the SAME protocol as the combined job's stage 0 (scripts/submit_cost_v1_comparators_and_v2.sh)
 PRICE_THREAD_ENV = {'OMP_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1'}
 
+PRICE_SILENCE_ENV = 'HOI_PRICE_SILENCE_S'; RC_WATCHDOG = 124
+import re as _re_hb
+_HB_START = _re_hb.compile(r'^prices \S+ M=-?\d+: (.+) \.\.\.$')            # prices.KeyWatchdog.step heartbeat lines
+_HB_DONE = _re_hb.compile(r'^prices \S+ M=-?\d+: (.+) \.\.\. done in ')
+
+def price_silence_s(env=None):
+    """the parent's silence limit (s): HOI_PRICE_SILENCE_S, else the child's per-key timeout (prices.key_timeout_s; KEY_TIMEOUT_S
+    when that is disabled) + 300"""
+    from . import prices as PZ
+    e = os.environ if env is None else env
+    v = str(e.get(PRICE_SILENCE_ENV, '') or '').strip()
+    if v: return float(v)
+    kt = PZ.key_timeout_s(e)
+    return (kt if kt > 0 else PZ.KEY_TIMEOUT_S) + 300.0
+
+def run_watched(argv, env=None, silence_s=None, label='', poll_s=0.5, kill_wait_s=10.0):
+    """run argv with stdout+stderr merged into a pipe; a reader thread forwards every line to sys.stdout (flushed) and records
+    the time of the last line and the last STARTED heartbeat key (a 'prices <F> M=<M>: <key> ...' line whose '... done in' was
+    not seen). No output for > silence_s (default price_silence_s(env)) -> the child is killed (SIGKILL on POSIX, terminate on
+    Windows), rc 124. Child rc 75 (prices per-key timeout) is reported with the stuck key. Returns (rc, last started key or None)."""
+    import subprocess, threading
+    from . import prices as PZ
+    silence_s = price_silence_s(env) if silence_s is None else float(silence_s)
+    p = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, errors='replace')
+    st = dict(last=time.monotonic(), key=None); lock = threading.Lock()
+    def reader():
+        for line in p.stdout:
+            try: sys.stdout.write(line); sys.stdout.flush()
+            except Exception: pass
+            s = line.rstrip('\r\n'); md = _HB_DONE.match(s); ms = None if md else _HB_START.match(s)
+            with lock:
+                st['last'] = time.monotonic()
+                if ms: st['key'] = ms.group(1)
+                elif md and md.group(1) == st['key']: st['key'] = None
+    th = threading.Thread(target=reader, daemon=True); th.start()
+    while p.poll() is None:
+        time.sleep(poll_s)
+        with lock: quiet = time.monotonic() - st['last']; key = st['key']
+        if quiet > silence_s and p.poll() is None:
+            try:
+                if os.name == 'posix': p.kill()                        # SIGKILL
+                else: p.terminate()
+            except OSError: pass
+            try: p.wait(timeout=kill_wait_s)
+            except subprocess.TimeoutExpired: pass                     # D state: SIGKILL pending until the syscall returns
+            print(f'stage 0 (prices): WATCHDOG {label}: no output for {quiet:.0f}s; stuck key: {key or "(none started)"}; child killed', flush=True)
+            return RC_WATCHDOG, key
+    th.join(5.0)                                                       # drain the pipe (bounded: a grandchild may hold it)
+    with lock: key = st['key']
+    rc = p.returncode
+    if rc == PZ.EXIT_KEY_TIMEOUT:
+        print(f'stage 0 (prices): {label}: per-key timeout in the child (rc {rc}); stuck key: {key or "(none started)"}', flush=True)
+    return rc, key
+
 def measure_prices_stage0(needs, price_dir, mapping=None, python=None, dry_run=False, echo=print, runner=None):
     """stage 0: for every (family, M) of needs whose table is missing, run benchmark/prices.py's CLI ALONE (sequential, one
     process at a time, single-threaded env) -> <price_dir>/csv/prices_<table>_M<M>.csv; tables present are reused (same
-    protocol). Returns [(table, M, status)]; SystemExit on a failed measurement."""
-    import subprocess
+    protocol). runner(argv, env) -> rc or (rc, stuck key); default run_watched (silence watchdog). Returns
+    [(table, M, status)]; SystemExit (naming the rc and the stuck key) on a failed measurement."""
     py = python or os.environ.get('PYTHON') or sys.executable; seen = set(); out = []
     env = dict(os.environ); env.update(PRICE_THREAD_ENV)
     for fam, M in needs:
@@ -155,9 +209,12 @@ def measure_prices_stage0(needs, price_dir, mapping=None, python=None, dry_run=F
         if os.path.isfile(p): out.append((t, M, 'present')); echo(f'  prices {t} M={M}: present {p}', flush=True); continue
         argv = [py, '-m', 'HighOrderIntegration.benchmark.prices', '--family', t, '--M', str(int(M)), '--out', price_dir] + list(PRICE_CLI_PROTOCOL)
         if dry_run: out.append((t, M, 'to measure')); echo(f'  prices {t} M={M}: to measure: {" ".join(argv)}', flush=True); continue
-        echo(f'  prices {t} M={M}: measuring (alone, single thread): {" ".join(argv)}', flush=True)
-        rc = (runner or (lambda a, e: subprocess.run(a, env=e).returncode))(argv, env)
-        if rc != 0 or not os.path.isfile(p): raise SystemExit(f'stage 0 (prices): {t} M={M} failed (rc {rc}); no table at {p}')
+        echo(f'  prices {t} M={M}: measuring (alone, single thread): {" ".join(argv)}', flush=True); t0 = time.perf_counter()
+        res = (runner or (lambda a, e, lab=f'{t} M={M}': run_watched(a, e, label=lab)))(argv, env)
+        rc, key = (res[0], res[1]) if isinstance(res, tuple) else (res, None)
+        if rc != 0 or not os.path.isfile(p):
+            raise SystemExit(f'stage 0 (prices): {t} M={M} failed (rc {rc}); stuck key: {key or "(unknown: no heartbeat started)"}; no table at {p}')
+        echo(f'  prices {t} M={M}: measured in {time.perf_counter() - t0:.1f} s -> {p}', flush=True)
         out.append((t, M, 'measured'))
     return out
 
@@ -173,16 +230,26 @@ def price_arm_nets(scheme_name, problem, out_table, opts=None, nsteps=8, protoco
     of every key (the net + its real input; the builder + its real arguments + its inner ledger counts), then
     prices.time_call times them with the shared protocol (single thread; feat residual = build - inner counts x out_table prices) and the
     new rows (keys not already in out_table) are appended. Key names: ledger.net_key(net) / ledger.feat_key(fn), the run's own.
-    Returns the list of appended keys ([] when every captured key is already priced)."""
-    import copy, tempfile, re as _re
+    Returns the list of appended keys ([] when every captured key is already priced).
+    Hang guard (job 1903677): heartbeat + prices.KeyWatchdog around the registry build, the capture advance, every nn / feat
+    timing and the table write. Race guard: the csv write is APPEND-ONLY (old bytes verbatim, same line terminator, prefix
+    sha256 verified) and is refused with RuntimeError when the csv or the json changed between their read and the write."""
+    import copy, io, re as _re
     from . import ledger as LG, prices as PZ, protocols as PRO
     m = _re.match(r'^prices_(.+)_M(\d+)\.csv$', os.path.basename(out_table))
     if not m: raise ValueError(f'price_arm_nets: {out_table!r} is not .../csv/prices_<table>_M<M>.csv')
     table, M = m.group(1), int(m.group(2)); root = os.path.dirname(os.path.dirname(os.path.abspath(out_table)))
-    have = set()
-    if os.path.isfile(out_table):
-        with open(out_table, newline='') as fh: have = {r['key'] for r in csv.DictReader(fh)}
-    s = registry.REGISTRY[scheme_name](problem, backend=PRO.BACKEND, **(opts or {})); torch_threads1()
+    jp = os.path.join(root, 'json', f'prices_{table}_M{M}.json')
+    wd = PZ.KeyWatchdog(table, M); step = wd.step; arm = f'arm {scheme_name}'
+    have = set(); old_csv = None; old_json = None
+    with step(f'{arm} read table'):
+        if os.path.isfile(out_table):
+            with open(out_table, 'rb') as fh: old_csv = fh.read()
+            have = {r['key'] for r in csv.DictReader(io.StringIO(old_csv.decode('utf-8'), newline=''))}
+        if os.path.isfile(jp):
+            with open(jp, 'rb') as fh: old_json = fh.read()
+    with step(f'{arm} registry build'):
+        s = registry.REGISTRY[scheme_name](problem, backend=PRO.BACKEND, **(opts or {})); torch_threads1()
     nets, feats = {}, {}
     o_nn, o_feat, o_inf = s._nn, s._feat, getattr(s, '_nn_infer', None)
     def nn(net, x):
@@ -204,7 +271,8 @@ def price_arm_nets(scheme_name, problem, out_table, opts=None, nsteps=8, protoco
     s._nn, s._feat = nn, feat
     if o_inf is not None: s._nn_infer = nn_inf
     dt = float(problem.T) / 256.0
-    u = s.advance(problem.u0(), dt, nsteps * dt, start=PRO.START)
+    with step(f'{arm} capture advance {int(nsteps)} steps'):
+        u = s.advance(problem.u0(), dt, nsteps * dt, start=PRO.START)
     if u is None: raise RuntimeError(f'price_arm_nets: {scheme_name} advance returned None on {table} M={M}')
     want = sorted(k for k in list(nets) + list(feats) if k not in have)
     if not want: return []
@@ -213,42 +281,59 @@ def price_arm_nets(scheme_name, problem, out_table, opts=None, nsteps=8, protoco
     # the 'ref' state (inline Radau / FileNotFoundError at M >= 512 without a refcache) and (b) subtracted SCRATCH inner prices,
     # not the out_table ones the runs are priced with. Inner prices now come from out_table (PricingError when one is missing).
     proto = dict(n_warm=PZ.N_WARM, n_trials=PZ.N_TRIALS, min_batch_s=PZ.MIN_BATCH_S); proto.update(protocol or {})
-    tab = LG.load_prices(table, M, root) if os.path.isfile(out_table) else {}
+    tab = LG.load_prices(table, M, root) if old_csv is not None else {}
     lack = [kk for kk in inner_keys if kk not in tab]
     if lack: raise PricingError(f'price_arm_nets: {scheme_name}: feature inner keys not in {out_table}: {lack}')
+    with step('provenance'): fsp = PZ.fs_provenance()               # FS-touching part once, under the watchdog
     import socket; node = socket.gethostname(); Q = ('median_s', 'min_s', 'max_s', 'q25_s', 'q75_s'); rows = {}; warns = {}
     for k in want:
-        if k in nets:
-            fwd, xin = nets[k]; torch_threads1(); fwd(xin); r = PZ.time_call(lambda: fwd(xin), **proto); warn = ''
-            if not (math.isfinite(r['median_s']) and r['median_s'] > 0): raise PricingError(f'price_arm_nets: {k}: bad price {r}')
-        else:
-            build, args, inner = feats[k]; build(*args); r = PZ.time_call(lambda: build(*args), **proto)
-            inner_s = sum(float(c) * tab[kk] for kk, c in inner.items()); warn = ''
-            for q in Q: r[q] = r[q] - inner_s
-            if r['median_s'] < 0: warn = f'negative residual {r["median_s"]:.3e} s clipped to 0'; warns[k] = warn
-            for q in Q: r[q] = max(r[q], 0.0)
-            if not all(math.isfinite(r[q]) for q in Q): raise PricingError(f'price_arm_nets: {k}: non-finite residual')
-        r.update(key=k, node=node, warning=warn); rows[k] = r
+        with step(k) as info:
+            if k in nets:
+                fwd, xin = nets[k]; torch_threads1(); fwd(xin); r = PZ.time_call(lambda: fwd(xin), **proto); warn = ''
+                if not (math.isfinite(r['median_s']) and r['median_s'] > 0): raise PricingError(f'price_arm_nets: {k}: bad price {r}')
+            else:
+                build, args, inner = feats[k]; build(*args); r = PZ.time_call(lambda: build(*args), **proto)
+                inner_s = sum(float(c) * tab[kk] for kk, c in inner.items()); warn = ''
+                for q in Q: r[q] = r[q] - inner_s
+                if r['median_s'] < 0: warn = f'negative residual {r["median_s"]:.3e} s clipped to 0'; warns[k] = warn
+                for q in Q: r[q] = max(r[q], 0.0)
+                if not all(math.isfinite(r[q]) for q in Q): raise PricingError(f'price_arm_nets: {k}: non-finite residual')
+            r.update(key=k, node=node, warning=warn); rows[k] = r; info['tail'] = PZ._key_tail(r)
     prov = PZ.provenance(dict(family=table, M=M, protocol=proto, warnings=warns, torch_threads1=torch_threads1(),
-                              inner={k: dict(feats[k][2]) for k in want if k in feats}))
-    add = [rows[k] for k in want]
-    cols = list(PZ.COLUMNS); old = []
-    if os.path.isfile(out_table):
-        with open(out_table, newline='') as fh: old = list(csv.DictReader(fh))
-    tmp = f'{out_table}.tmp{os.getpid()}'; os.makedirs(os.path.dirname(out_table), exist_ok=True)
-    with open(tmp, 'w', newline='') as fh:
-        w = csv.DictWriter(fh, fieldnames=cols, restval=''); w.writeheader()
-        for r in old: w.writerow({c: r.get(c, '') for c in cols})
-        for r in add: w.writerow({c: (repr(r[c]) if isinstance(r.get(c), float) else r.get(c, '')) for c in cols})
-    os.replace(tmp, out_table)
-    jp = os.path.join(root, 'json', f'prices_{table}_M{M}.json'); doc = {}
-    if os.path.isfile(jp):
-        with open(jp) as fh: doc = json.load(fh)
-    doc.setdefault('arm_nets', []).append(dict(scheme=scheme_name, opts=opts or {}, keys=want, inner=inner_keys, provenance=prov))
-    os.makedirs(os.path.dirname(jp), exist_ok=True)
-    with open(jp + '.tmp', 'w') as fh: json.dump(doc, fh, indent=1, default=str)
-    os.replace(jp + '.tmp', jp)
+                              inner={k: dict(feats[k][2]) for k in want if k in feats}), fs=fsp)
+    with step('write_table'): _append_arm_rows(out_table, jp, old_csv, old_json, [rows[k] for k in want],
+                                               dict(scheme=scheme_name, opts=opts or {}, keys=want, inner=inner_keys, provenance=prov))
     return want
+
+def _append_arm_rows(out_table, jp, old_csv, old_json, add, entry):
+    """price_arm_nets' write: APPEND-ONLY csv (old bytes verbatim, new rows with the old line terminator; a new table gets the
+    header + CRLF rows as prices.write_table) + the json 'arm_nets' entry. RuntimeError, nothing written, when the csv or the
+    json bytes differ from the ones read at the start (another writer, e.g. prices.append_missing on the shared table)."""
+    import io
+    from . import prices as PZ
+    def now(path):
+        if not os.path.isfile(path): return None
+        with open(path, 'rb') as fh: return fh.read()
+    if now(out_table) != old_csv: raise RuntimeError(f'price_arm_nets: {out_table} changed during the measurement (another writer): nothing written')
+    if now(jp) != old_json: raise RuntimeError(f'price_arm_nets: {jp} changed during the measurement (another writer): nothing written')
+    cols = list(PZ.COLUMNS)
+    if old_csv is not None:
+        text = old_csv.decode('utf-8'); eol = '\r\n' if '\r\n' in text else '\n'
+        if not old_csv.endswith(eol.encode()): raise ValueError(f'price_arm_nets: {out_table} does not end with a line terminator')
+        hdr = next(csv.reader(io.StringIO(text, newline='')), [])
+        if tuple(hdr) != PZ.COLUMNS: raise ValueError(f'price_arm_nets: {out_table} columns {hdr} != {PZ.COLUMNS}: append-only write refused')
+    else: eol = '\r\n'
+    buf = io.StringIO(); w = csv.DictWriter(buf, fieldnames=cols, restval='', lineterminator=eol)
+    if old_csv is None: w.writeheader()
+    for r in add: w.writerow({c: (repr(r[c]) if isinstance(r.get(c), float) else r.get(c, '')) for c in cols})
+    prefix = old_csv or b''; blob = prefix + buf.getvalue().encode('utf-8')
+    PZ._atomic_write_bytes(out_table, blob)
+    chk = now(out_table)
+    if chk is None or PZ._sha256_bytes(chk[:len(prefix)]) != PZ._sha256_bytes(prefix):
+        raise AssertionError(f'price_arm_nets: {out_table}: old rows changed after the write')
+    doc = json.loads(old_json.decode('utf-8')) if old_json is not None else {}
+    doc.setdefault('arm_nets', []).append(entry)
+    PZ._atomic_write(jp, lambda fh: json.dump(doc, fh, indent=1, default=str))
 
 DENSE_CAP = {'EXPRB43': ('F5',)}; DENSE_CAP_MAX_M = 512      # (scheme, families) with a dense n x n object left: only to M = 512 (v5, 19 Oct)
 
