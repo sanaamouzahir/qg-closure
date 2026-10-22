@@ -245,7 +245,7 @@ def inloop_isolated(split, models, names, out, problem='e31', cases=None, max_st
     for s, M, lab in splits3d.runs_of(split):
         if (cases and s['case'] not in cases) or (rungs and M not in rungs):
             continue
-        f = os.path.join(out, 'inloop_one_%s.json' % lab)
+        f = os.path.join(out, RESUME_DIR, 'inloop_one_%s.json' % lab)
         if os.path.exists(f):                             # resume: this run's rows are complete (written atomically)
             rows += json.load(open(f))
             continue
@@ -295,6 +295,34 @@ def _atomic(path, text):
     os.replace(tmp, path)
 
 
+def write_tree(out, name, rows, cols, title, keys):
+    """the save tree of V:/PLAN_3D_SAVE_TREE.md: one json + md per group of rows, in out/<k1>/<k2>/{json,md}/<name>.{json,md};
+    keys = a function row -> (k1, k2) (a-priori: (case, 'N<size>'); in-loop: (arm, case)); returns the md paths"""
+    groups = {}
+    for r in rows:
+        groups.setdefault(tuple(str(k) for k in keys(r)), []).append(r)
+    paths = []
+    for g, rs in sorted(groups.items()):
+        d = os.path.join(out, *g)
+        os.makedirs(os.path.join(d, 'json'), exist_ok=True)
+        os.makedirs(os.path.join(d, 'md'), exist_ok=True)
+        _atomic(os.path.join(d, 'json', name + '.json'), json.dumps(rs, indent=1, default=str))
+        _atomic(os.path.join(d, 'md', name + '.md'), md_table(rs, cols, '%s (%s)' % (title, ', '.join(g))))
+        paths.append(os.path.join(d, 'md', name + '.md'))
+    return paths
+
+
+def _apriori_key(r):
+    return (r.get('case'), 'N%s' % r.get('N'))
+
+
+def _inloop_key(r):
+    return (r.get('arm'), r.get('case'))
+
+
+RESUME_DIR = '_runs'      # out/_runs/inloop_one_<run label>.json: the per-run resume files of the in-loop table
+
+
 def write(out, name, rows, cols, title):
     """json + md of a table, each written atomically (a killed job never leaves a half-written table)"""
     os.makedirs(out, exist_ok=True)
@@ -329,20 +357,24 @@ def _cli(a):
     cs = cs.split(',') if cs else None
     if cmd == 'apriori':
         root = opt('--root', os.environ.get('ML3D_DATA'))
+        tag = '_' + opt('--tag', '') if opt('--tag', '') else ''
         if nets['N2']:
-            print(write(out, 'apriori_N2_' + split, apriori_n2(nets['N2'], split, root, cs), N2_COLS,
-                        'Pass net, a priori, split ' + split))
+            print('\n'.join(write_tree(out, 'apriori_N2%s_%s' % (tag, split), apriori_n2(nets['N2'], split, root, cs), N2_COLS,
+                                        'Pass net %s, a priori, split %s' % (nets['N2'].meta.get('name'), split), _apriori_key)))
         if nets['N3']:
-            print(write(out, 'apriori_N3_' + split, apriori_n3(nets['N3'], split, root, cs), N3_COLS,
-                        'Estimator net, a priori, split ' + split))
+            print('\n'.join(write_tree(out, 'apriori_N3%s_%s' % (tag, split), apriori_n3(nets['N3'], split, root, cs), N3_COLS,
+                                        'Estimator net %s, a priori, split %s' % (nets['N3'].meta.get('name'), split),
+                                        _apriori_key)))
         if nets['P1']:
-            print(write(out, 'apriori_P1_' + split, apriori_p1(nets['P1'], split, root, cs), P1_COLS,
-                        'Predictor net, a priori, split ' + split))
+            print('\n'.join(write_tree(out, 'apriori_P1%s_%s' % (tag, split), apriori_p1(nets['P1'], split, root, cs), P1_COLS,
+                                        'Predictor net %s, a priori, split %s' % (nets['P1'].meta.get('name'), split),
+                                        _apriori_key)))
     elif cmd == 'inloop':                                 # one process per (setting, rung)
         rows = inloop_isolated(split, models, {k: opt('--' + k.lower(), None) for k in ('N2', 'N3', 'P1', 'N2loop')}, out,
                                problem=opt('--problem', 'e31'), cases=cs, max_steps=opt('--max-steps', 20, int),
                                arms=tuple(opt('--arms', ','.join(ARMS)).split(',')))
-        print(write(out, 'inloop_' + split, rows, LOOP_COLS, 'Nets in the loop vs the scheme without nets, split ' + split))
+        print('\n'.join(write_tree(out, 'inloop_' + split, rows, LOOP_COLS,
+                                    'Nets in the loop vs the scheme without nets, split ' + split, _inloop_key)))
     elif cmd == 'inloop-one':                             # one run in THIS process (spawned by inloop)
         from ml3d.v3 import data as D
         lab = opt('--label', None)
@@ -351,8 +383,8 @@ def _cli(a):
             raise SystemExit('inloop-one: no run %r in split %s' % (lab, split))
         rows = inloop(R, D.factory(opt('--problem', 'e31')), {k: v for k, v in nets.items() if v is not None},
                       arms=tuple(opt('--arms', ','.join(ARMS)).split(',')), max_steps=opt('--max-steps', 20, int))
-        os.makedirs(out, exist_ok=True)
-        _atomic(os.path.join(out, 'inloop_one_%s.json' % lab), json.dumps(rows, indent=1, default=str))
+        os.makedirs(os.path.join(out, RESUME_DIR), exist_ok=True)
+        _atomic(os.path.join(out, RESUME_DIR, 'inloop_one_%s.json' % lab), json.dumps(rows, indent=1, default=str))
     else:
         raise SystemExit('commands: apriori | inloop | inloop-one')
 

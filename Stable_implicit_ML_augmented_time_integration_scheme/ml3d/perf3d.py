@@ -46,10 +46,12 @@ def _fin(v):
 
 def load_rows(dirs):
     out, names = [], {}
-    for d in dirs:
-        for fn in sorted(os.listdir(d)):
-            if not fn.endswith('.json') or '__' not in fn:
-                continue
+    files = []
+    for d0 in dirs:                                      # flat (S5 rows) or the save tree <arm>/<case>/json/ (ML arms)
+        for d, _, fns in sorted(os.walk(d0)):
+            files += [(d, fn) for fn in sorted(fns) if fn.endswith('.json') and '__' in fn]
+    for d, fn in files:
+        if True:
             res = json.load(open(os.path.join(d, fn)))
             names[res.get('case')] = res.get('name') or names.get(res.get('case'))
             for r in res.get('rows', []):
@@ -139,20 +141,22 @@ def md_table(T, case):
     return '\n'.join(lines) + '\n'
 
 
-def make(dirs, out, sub='performance', price_root=None):
+def make(dirs, out, sub='performance_20261022', price_root=None):
     rows, names = load_rows(dirs)
     if price_root:
         price_rows(rows, price_root)
     T = perf_table(rows)
-    png = os.path.join(out, 'png', sub)
-    md = os.path.join(out, 'md', sub)
-    os.makedirs(png, exist_ok=True)
-    os.makedirs(md, exist_ok=True)
-    caps, files = [], []
-    tab = ['# Performance rows per case (one line per scheme and rung; never pooled)\n']
+    caps, files = {}, []
+    tab = {}
     for case in sorted({t['case'] for t in T if t['case']}):
+        # V:/PLAN_3D_SAVE_TREE.md: results/plots/performance_20261022/<case>/{png,md}
+        png = os.path.join(out, sub, case, 'png')
+        md = os.path.join(out, sub, case, 'md')
+        os.makedirs(png, exist_ok=True)
+        os.makedirs(md, exist_ok=True)
         words = names.get(case) or 'case'
-        tab.append('## %s\n\n' % words + md_table(T, case))
+        tab[case] = ['# Performance rows, %s (one line per scheme and rung; never pooled)\n' % words, md_table(T, case)]
+        caps[case] = []
         for cur in ('f', 'wall', 'Cmeas'):
             fig = fig_err_vs(T, case, cur, words)
             if fig is None:
@@ -162,7 +166,7 @@ def make(dirs, out, sub='performance', price_root=None):
             fig.savefig(p, dpi=130, bbox_inches='tight')
             _plt().close(fig)
             files.append(p)
-            caps.append('**%s.png**: %s. Error at the end time T against the RK3 reference of the case (scheme norm), '
+            caps[case].append('**%s.png**: %s. Error at the end time T against the RK3 reference of the case (scheme norm), '
                         'against %s; one line per scheme over its finished rungs (dt = M h_RK3). Comparators dashed, the '
                         'three-step scheme black, its ML arms in colour. Source rows: %s.'
                         % (stem, words, {'f': 'the count of right-hand-side evaluations',
@@ -170,10 +174,12 @@ def make(dirs, out, sub='performance', price_root=None):
                                                  'compile time excluded)',
                                          'Cmeas': 'the measured cost (ledger counts x measured prices / price of f)'}[cur],
                            ', '.join(sorted({os.path.basename(r['_src']) for r in rows if r.get('case') == case}))))
-    with open(os.path.join(md, 'captions.md'), 'w', encoding='utf-8', newline='\n') as fh:
-        fh.write('\n\n'.join(caps) + '\n')
-    with open(os.path.join(md, 'perf_rows.md'), 'w', encoding='utf-8', newline='\n') as fh:
-        fh.write('\n'.join(tab))
+    for case in caps:
+        md = os.path.join(out, sub, case, 'md')
+        with open(os.path.join(md, 'captions.md'), 'w', encoding='utf-8', newline='\n') as fh:
+            fh.write('\n\n'.join(caps[case]) + '\n')
+        with open(os.path.join(md, 'perf_rows.md'), 'w', encoding='utf-8', newline='\n') as fh:
+            fh.write('\n'.join(tab[case]))
     return files
 
 
@@ -183,7 +189,7 @@ if __name__ == '__main__':
         print(__doc__)
         sys.exit(0)
     out = a[a.index('--out') + 1] if '--out' in a else None
-    sub = a[a.index('--sub') + 1] if '--sub' in a else 'performance'
+    sub = a[a.index('--sub') + 1] if '--sub' in a else 'performance_20261022'
     pr = a[a.index('--prices') + 1] if '--prices' in a else None
     dirs = [x for i, x in enumerate(a) if not x.startswith('--') and (i == 0 or a[i - 1] not in ('--out', '--sub', '--prices'))]
     if not out or not dirs:

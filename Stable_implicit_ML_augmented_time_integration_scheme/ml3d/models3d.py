@@ -21,7 +21,9 @@ Architectures (name: [(cout, dilation), ...]; None = the net's cout, last layer 
   small  [(4, 1), (4, 1), (None, 1)]            receptive field 7 (the v2 predictor stack)
 Precision: float32 parameters and forward; infer() takes float64 (or float32) inputs, casts to float32, returns float64
 (numpy in -> numpy out; jax in -> jax out), as 1-D models.infer.
-Files: <dir>/params.pkl (pickle {'params': numpy pytree}) + <dir>/manifest.json (same fields as 1-D + framework 'jax-flax').
+Files (V:/PLAN_3D_SAVE_TREE.md: <pool>/models/nets_20261022/<model name>/): weights.pkl (pickle {'params': numpy pytree})
++ manifest.json (same fields as 1-D + framework 'jax-flax') + state/ (the per-epoch resume state, ml3d/fit3d.py; removed when
+the fit is final = a manifest with complete true is written).  A legacy params.pkl is still read.
 Every jax / flax import is inside a function: the module imports on a machine without jax (the laptop)."""
 import json
 import os
@@ -288,14 +290,28 @@ def _atomic_write(path, data, mode='wb'):
     os.replace(tmp, path)
 
 
+WEIGHTS = 'weights.pkl'
+
+
 def save_net(d, net, meta):
-    """<d>/params.pkl + <d>/manifest.json (atomic); meta is merged over net.meta; framework and name are set"""
+    """<d>/weights.pkl + <d>/manifest.json (atomic); meta is merged over net.meta; framework and name are set.  A final
+    manifest (complete true) removes the resume state <d>/state/ (the fit is over; a --resume then finds the manifest)"""
     os.makedirs(d, exist_ok=True)
     m = dict(net.meta)
     m.update(meta)
     m.update(framework=FRAMEWORK, name=os.path.basename(os.path.normpath(d)))
-    _atomic_write(os.path.join(d, 'params.pkl'), pickle.dumps({'params': tree_numpy(net.params)}, protocol=4))
+    _atomic_write(os.path.join(d, WEIGHTS), pickle.dumps({'params': tree_numpy(net.params)}, protocol=4))
     _atomic_write(os.path.join(d, 'manifest.json'), json.dumps(m, indent=1, default=_json_default), mode='w')
+    if m.get('complete') is True:
+        sd = os.path.join(d, 'state')
+        if os.path.isdir(sd):
+            for f in os.listdir(sd):
+                if f.startswith('train_state.pkl'):
+                    os.remove(os.path.join(sd, f))
+            try:
+                os.rmdir(sd)
+            except OSError:
+                pass
     net.meta = m
     net.name = m['name']
     return d
@@ -329,7 +345,8 @@ def load_net(d):
         raise ValueError('%s: framework %r, not %r' % (d, meta.get('framework'), FRAMEWORK))
     net = build(meta['kind'], meta.get('arch') if meta['kind'] != 'N3' else None, meta['cin'], meta.get('cout'),
                 meta.get('variant', 'full'), meta.get('nconst'), name=meta.get('name'))
-    with open(os.path.join(d, 'params.pkl'), 'rb') as fh:
+    wp = os.path.join(d, WEIGHTS)
+    with open(wp if os.path.exists(wp) else os.path.join(d, 'params.pkl'), 'rb') as fh:
         P = pickle.load(fh)['params']
     sa = jax.tree_util.tree_map(lambda a: tuple(np.shape(a)), P)
     sb = jax.tree_util.tree_map(lambda a: tuple(np.shape(a)), tree_numpy(net.params))

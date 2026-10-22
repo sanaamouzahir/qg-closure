@@ -84,20 +84,23 @@ The adapter is not edited (identity contract). Two defences:
 
 `tests/test_ctxguard.py` runs the same case three ways: alone, after a different context with the guard on (identical to alone: same passes, 0.0 relative), and after a different context with the guards off (passes [0, 2], deviation 2.7e-2). Agent A guards the S5 driver the same way (`experiments/S5_3d/code/kcache.py`).
 
-## Scope and splits (Sanaa, 2026-10-22)
+## Scope and splits (Sanaa's binding ruling, 2026-10-22)
 
-Only six cases are in scope: H1_64, Q1a_64, HOT_64, TGVL_64, KHr_64 and SLABprm_64. All use linear weights (upwind-5; the WENO paths stay in the code but are unused) on 64³ grids. Each case runs at its two S5 rungs over its S5 window (`splits3d.CEND`).
+Only six cases are trained or validated on: H1, Q1a, HOT, TGVL, KHr and SLABprm, linear weights (upwind-5; the WENO paths stay in the code but are unused), all training at 64³. Each run covers the case's reference window (`splits3d.CEND`) and lands exactly on T.
 
-Default design `six_case`: whole cases are held out.
+Default design `sanaa_1022` (whole cases held out):
 
-| split | cases (rungs) | why |
-|---|---|---|
-| train | H1 (113, 56.5), HOT (200, 100), TGVL (10, 5), SLABprm (10, 5) | two heater-family and two flow-family cases |
-| val | Q1a (67, 33.5), KHr (10, 5) | one case of each family whose siblings are in train |
+| split | cases (grid) | window (h_RK3 units) | stored |
+|---|---|---|---|
+| train | KHr, SLABprm, H1 (64³) | 400, 400, 3393 | fields + passes |
+| val | HOT (64³) | 31000 (the transient; env `ML3D_HOT_CEND` overrides) | fields + passes |
+| test `T_case` | Q1a, TGVL (64³) | 1010, 600 | fields + passes |
+| test `T_res` | H1, TGVL (128³) | 13500, 1200 | a-priori metrics only: step scalars + `steps_log.jsonl`, no fields |
 
-The leak audit compares physics labels (case, N); they must be disjoint.
-
-Alternative design `six_rung` (env `ML3D_SPLIT_DESIGN=six_rung`): all six cases in both splits, with whole runs split by rung (coarse rung in train, fine rung in val). The two splits share the physics by design, so this design tests generalisation across Δt only. The leak audit compares run labels (case, N, M) and reports the shared physics.
+- The 128³ references: E31 `REF__H1_128` (to c = 13500, the full H1_64 window) and `REF__TGV128` (to c = 1200 = the first half of the TGVL_64 window). h_RK3(64) = 4 h_RK3(128), so the 128³ rungs are 4 × the 64³ rungs (the same physical Δt); rungs with fewer than 4 steps in the window are dropped and recorded (`rungs_dropped`).
+- Test runs write under the data folder `test/` (`splits3d.folder`); the readers pick each group's own run labels.
+- Leak audit (`leak3d.audit`): physics labels (case, κ0, N) of train / val / every test group are pairwise disjoint. H1 at 64³ (train) and H1 at 128³ (`T_res`) are the same physics on another grid: the audit prints them as a **resolution-test pair** (allowed, intended), not a leak (`leak3d.resolution_pairs`).
+- Other designs stay selectable with `ML3D_SPLIT_DESIGN`, none by default: `six_case` (env-configured: `ML3D_VAL_CASES`, `ML3D_TEST128`), `six_rung` (rung split, run-level audit), `e31`, `p3kappa`.
 
 ## Training on full periodic fields (no crops)
 
@@ -132,30 +135,63 @@ Every array is full-grid float32. Differences from u_n (`du`, `dstar`, `d_*`) ar
 | | the scheme's own predictor | step `d_uP` | the recorded rational predictor |
 | | also kept: u_n, (Jf)_n, (Jf)_(n+1) | step `un`, `upp`, `Jf1` | the scheme |
 
-## Save spacing and storage
+## Save tree (V:/PLAN_3D_SAVE_TREE.md)
 
-Sanaa 2026-10-22:
-- K = 16 (`--save-spacing even:16`, the default).
-- Validation = both heaters (whole cases); training = Taylor-Green, Kelvin-Helmholtz, slab, hot bump.
-- Windows = the full reference windows (splits3d.CEND); the hot-bump window is configurable with ML3D_HOT_CEND, default 93000.
-- Data may go beyond the acoustic CFL 1.6 envelope.
+Pool root `ML3D_POOL` = `/orcd/pool/005/sanaamz/ml3d`:
 
-Sizes at 64^3 float32: one pass row is 28.3 MB (33.6 MB in-loop); one saved step's fields are 59.8 MB.
+```
+data/training_data_20261022/<train|val|test|train_loop|val_loop>/<case>/<run_label>/
+    passes/<key>.npy      pass rows, full fields float32: u, du, dstar, dup, delta, (corr); kappa, vel  (standard .npy)
+    passes/scalars.npz    per pass: t, k, rate, q, q_in, bound, thr = theta e_prev, refresh flags, floor flags, scales, ...
+    steps/<key>.npy       saved-step fields float32: un, d_um, d_uq, d_uP, d_u1, fn, fm, fq, alpha, upp, Jf1; kappa, vel
+    steps/scalars.npz     per accepted step (every step): e_sharp, e_bound, e_spec, the 9 features, scales, stop data, field_row
+    steps_log.jsonl       every step, the shared section-2.1 log (ml3d/stepslog.py; the probe writes the same columns)
+    trace.npz             the pass trace of the stop rule
+    meta.json             setting, rung (planned / effective M), options (rules 1d), counters, ledger, save choice, floors, sha
+models/nets_20261022/<model name>/{weights.pkl, manifest.json, state/}    state/ = the per-epoch resume state, removed when final
+results/apriori_20261022/<case>/N<size>/{json,md}
+results/inloop_20261022/<arm>/<case>/{json,md}     the in-loop table and the S5-style arm rows (+ _runs/: per-run resume files)
+results/plots/{training_20261022/<model>, fields_20261022/<case>, performance_20261022/<case>}/{png,md}
+```
+Logs: `ml3d/jobs/logs/<campaign>/` (the lane job under `training_data_20261022`, each stage also into its campaign's folder).
 
-The storage table (one set of assumptions) is in the lane's STORAGE_3D_RECONCILED.md: 126 GB base + 145 GB in-loop at K = 16.
+`steps_log.jsonl` columns (`stepslog.COLUMNS`, then the data lane's `quarter, spooled, spool_size`): t, dt, step_index, npass, q (every pass), q_med, band, e_est, e_bound, nsubfb, nLrefresh, Lrefresh_at, n_floor_bad, n_floor_pass_bad, substep_fallback, wall_s (GPU-synced), n_solves, gmres_its (= V-cycles), gmres_its_max, solve_kind, res_true_max, min_rho, min_p, min_E, acfl, drift_mass, drift_mom (3), drift_E, pred_err, stop_margin. Cheap logs only: no reference file is read, no reference error, no residual history (Sanaa 2026-10-22).
+
+## Save selection and storage
+
+- Default `--save-spacing even:16`: 16 steps evenly over [t0, T], all passes of each.
+- `--save-select strat:16` (also `--save-spacing strat:16`), OFF until Sanaa rules: the 16 saves are chosen on the fly (`v3/stratsave.py`). Quotas: 4 per time quarter, one per contraction-rate band ([0, .01), [.01, .1), [.1, .4), [.4, 1] by the step's median pass rate), saves at least Nt/(2K) steps apart, a disk spool of at most 4 candidates per (quarter, band). At each quarter's end the slots go round-robin from the rarest band; an empty band's slot goes to the nearest band (higher-q neighbour first), then by time spacing. Runs with Nt − 3 ≤ K save every step. meta.json `save_select` records the per-cell counts, the band coverage, every fill and any shortfall.
+
+Sizes at 64³ float32: one pass row 28.3 MB (33.6 MB in-loop, + corr); one saved step's fields 59.8 MB. Estimated passes per step (tight to 1e-12): H1 5, Q1a 6, HOT 4, TGVL 10, KHr 10, SLABprm 8. Saves per run = min(16, Nt − 3).
+
+| split | case | rungs M | saves per run | base | in-loop |
+|---|---|---|---|---|---|
+| train | KHr | 1, 2, 5, 10, 20, 30 | 16 ×5, 10 | 30.1 GB | 34.8 GB |
+| train | SLABprm | 1, 2, 5, 10, 20 | 16 ×5 | 22.4 GB | 25.7 GB |
+| train | H1 | 3, 28, 113, 226, 452, 754 | 16, 16, 16, 12, 5, 1 | 13.0 GB | 14.7 GB |
+| **train** | | | | **65.5 GB** | **75.1 GB** |
+| **val** | HOT (31000) | 3, 100, 500, 1000, 2000, 2450 | 16 ×4, 13, 10 | **14.7 GB** | **16.5 GB** |
+| test T_case | Q1a | 3, 17, 67, 134 | 16, 16, 12, 5 | 11.0 GB | – |
+| test T_case | TGVL | 1, 2, 5, 10, 20, 40 | 16 ×5, 12 | 30.8 GB | – |
+| **test T_case** | | | | **41.8 GB** | |
+| **test T_res** | H1, TGVL (128³) | 4 × the 64³ rungs | metrics only | **≈ 0** (scalars, logs) | |
+| **all** | | | | **121.9 GB** | **91.6 GB** (train + val) |
+
+The rungs are the current defaults (pre-probe); with `ML3D_RUNGS` overrides the totals scale with the number of runs.
 
 ## Launch and resume
 
 Every stage of `jobs/ml3d_lane.slurm` is resume-safe; resubmit THE SAME command after a kill or time-out:
 
 ```
+mkdir -p ml3d/jobs/logs/{training_data,nets,step_profile,apriori,inloop}_20261022
 STAGES="data train price apriori" sbatch ml3d/jobs/ml3d_lane.slurm
 STAGES="loopdata train_loop price inloop arms" sbatch ml3d/jobs/ml3d_lane.slurm
 ```
 
 - **Data:** finished runs are skipped; an unfinished run folder is cleared and redone.
-- **Training:** true resume from each trainer's per-epoch state.
-- **In-loop evaluation and arms:** completed runs or arms are skipped. Results live in a stable folder (`$ML3D_RESULTS`, default `<pool>/results`).
+- **Training:** true resume from each trainer's per-epoch state (`<model>/state/train_state.pkl`; a finished model has a complete manifest and no state/, and is skipped).
+- **In-loop evaluation and arms:** completed runs or arms are skipped. Results live in the stable save tree (`$ML3D_RESULTS`, default `<pool>/results`).
 - **Price stage:** `PRICE_CLI` is Agent A's trained-net price command.
 - **The in-loop arm** (`rhem3_N2loop`, `--n2loop`) loads the model retrained on base + `<split>_loop` records (manifest `data.loop` true). A base model there is refused, and every row records the manifests it loaded.
 

@@ -90,7 +90,7 @@ def run(case_name, arms, models, names, out, M=None, cend=None, repeats=3, force
     Ms = M or case.spec['M']
     import jax
     for arm in arms:
-        fout = os.path.join(out, '%s__%s.json' % (case_name, arm))
+        fout = row_path(out, arm, case_name)
         if not force and _complete(fout):
             print('== %s %s: complete, skipped (resume)' % (case_name, arm), flush=True)
             continue
@@ -124,7 +124,34 @@ def run(case_name, arms, models, names, out, M=None, cend=None, repeats=3, force
         ctxguard.assert_caches_current(case.cx.ops)
         res['wall_total_s'] = time.perf_counter() - t0w
         _dump(S5.jsonable(res), fout)
+        _md(res, fout)
     return 0
+
+
+def row_path(out, arm, case_name):
+    """V:/PLAN_3D_SAVE_TREE.md: <out = results/inloop_20261022>/<arm>/<case>/json/<case>__<arm>.json (+ md/<case>__<arm>.md)"""
+    d = os.path.join(out, arm, case_name, 'json')
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, '%s__%s.json' % (case_name, arm))
+
+
+MD_COLS = ('M', 'status', 'err_T', 'f_count', 'wall_s', 'Cmeas', 'steps', 'passes_mean', 'halvings')
+
+
+def _md(res, fout):
+    d = os.path.join(os.path.dirname(os.path.dirname(fout)), 'md')
+    os.makedirs(d, exist_ok=True)
+    L = ['### %s, arm %s (nets: %s)' % (res.get('name') or res.get('case'), res.get('scheme'),
+                                       ', '.join('%s=%s' % (k, (v or {}).get('name')) for k, v in
+                                                 (res.get('net_manifests') or {}).items())), '',
+         '| ' + ' | '.join(MD_COLS) + ' |', '|' + '---|' * len(MD_COLS)]
+    for r in res.get('rows', []):
+        L.append('| ' + ' | '.join(('%.3g' % r[c]) if isinstance(r.get(c), float) else str(r.get(c, '-')) for c in MD_COLS)
+                 + ' |')
+    tmp = os.path.join(d, os.path.basename(fout)[:-5] + '.md.tmp')
+    with open(tmp, 'w', encoding='utf-8', newline='\n') as fh:
+        fh.write('\n'.join(L) + '\n')
+    os.replace(tmp, tmp[:-4])
 
 
 def _dump(obj, path):

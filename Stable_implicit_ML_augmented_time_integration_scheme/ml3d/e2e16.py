@@ -9,7 +9,8 @@ Proves every piece is connected; the numbers are NOT results (16^3, a few steps,
   4 evaluate   a-priori tables on the validation split (band table, e_ML / e_sharp, predictor gain), and the in-loop table:
                base / N_2 / N_3 / P_1 / all arms on one validation run, err_vs_base, passes per step, counts
   python -B -m ml3d.e2e16 --out DIR [--toy] [--steps 4] [--epochs 3]
-Output: DIR/data (records), DIR/models (nets + manifests), DIR/eval (md + json tables), DIR/E2E_SUMMARY.md."""
+Output (the save tree of V:/PLAN_3D_SAVE_TREE.md under DIR): DIR/data/training_data_20261022, DIR/models/nets_20261022,
+DIR/results/{apriori,inloop}_20261022, DIR/E2E_SUMMARY.md."""
 import json
 import os
 import sys
@@ -32,7 +33,11 @@ def main(out, toy=False, steps=4, epochs=3, rungs=None, log=sys.stdout):
     fit3d.deterministic_env()
     tr, va = ('laptop_train', 'laptop_val') if toy else ('laptop16_train', 'laptop16_val')
     fac = laptop.toy_factory if toy else laptop.ctx16_factory
-    root, models, ev = os.path.join(out, 'data'), os.path.join(out, 'models'), os.path.join(out, 'eval')
+    # the save tree of V:/PLAN_3D_SAVE_TREE.md under out (= the pool root)
+    root = os.path.join(out, 'data', 'training_data_20261022')
+    models = os.path.join(out, 'models', 'nets_20261022')
+    ev = os.path.join(out, 'results', 'apriori_20261022')
+    evl = os.path.join(out, 'results', 'inloop_20261022')
     t_all = time.time()
     summ = dict(toy=toy, steps=steps, epochs=epochs, splits=[tr, va], stages={})
 
@@ -81,13 +86,14 @@ def main(out, toy=False, steps=4, epochs=3, rungs=None, log=sys.stdout):
     a2 = E.apriori_n2(nets['N2'], va, root)
     a3 = E.apriori_n3(nets['N3'], va, root)
     ap = E.apriori_p1(nets['P1'], va, root)
-    files = [E.write(ev, 'apriori_N2_' + va, a2, E.N2_COLS, 'Pass net, a priori (validation)'),
-             E.write(ev, 'apriori_N3_' + va, a3, E.N3_COLS, 'Estimator net, a priori (validation)'),
-             E.write(ev, 'apriori_P1_' + va, ap, E.P1_COLS, 'Predictor net, a priori (validation)')]
+    files = (E.write_tree(ev, 'apriori_N2_' + va, a2, E.N2_COLS, 'Pass net, a priori (validation)', E._apriori_key)
+             + E.write_tree(ev, 'apriori_N3_' + va, a3, E.N3_COLS, 'Estimator net, a priori (validation)', E._apriori_key)
+             + E.write_tree(ev, 'apriori_P1_' + va, ap, E.P1_COLS, 'Predictor net, a priori (validation)', E._apriori_key))
     sv, Mv = runs(va)[0]
-    loop = [r for r in E.inloop_isolated(va, models, {'N2': 'n2_e2e', 'N3': 'n3_e2e', 'P1': 'p1_e2e', 'N2loop': 'n2_e2e_loop'}, ev,
+    loop = [r for r in E.inloop_isolated(va, models, {'N2': 'n2_e2e', 'N3': 'n3_e2e', 'P1': 'p1_e2e', 'N2loop': 'n2_e2e_loop'}, evl,
                                           problem=prob_name, max_steps=steps, rungs=[Mv])]
-    files.append(E.write(ev, 'inloop_' + va, loop, E.LOOP_COLS, 'Nets in the loop vs the scheme without nets (validation)'))
+    files += E.write_tree(evl, 'inloop_' + va, loop, E.LOOP_COLS, 'Nets in the loop vs the scheme without nets (validation)',
+                          E._inloop_key)
     summ['stages']['evaluate'] = dict(wall_s=time.time() - t1, files=files,
                                       inloop=[{k: r.get(k) for k in E.LOOP_COLS} for r in loop])
     for r in loop:                                        # every arm row names the manifests it loaded
@@ -102,11 +108,11 @@ def main(out, toy=False, steps=4, epochs=3, rungs=None, log=sys.stdout):
         except ValueError:
             pass
         import subprocess
-        aout = os.path.join(out, 'arms')
+        aout = evl
         subprocess.run([sys.executable, '-B', '-m', 'ml3d.v3.arms', 'run', '--case', 'TGV16', '--arms', 'rhem3_N2loop',
                         '--models', models, '--n2loop', 'n2_e2e_loop', '--out', aout, '--M', '4', '--repeats', '0'],
                        cwd=SI, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'), check=True)
-        res = json.load(open(os.path.join(aout, 'TGV16__rhem3_N2loop.json')))
+        res = json.load(open(A.row_path(aout, 'rhem3_N2loop', 'TGV16')))
         man = res['rows'][0]['net_manifests']['N2loop']
         assert man['name'] == 'n2_e2e_loop' and man['loop'] is True, man
         summ['stages']['arms_loop'] = dict(row_status=res['rows'][0].get('status'), err_T=res['rows'][0].get('err_T'),

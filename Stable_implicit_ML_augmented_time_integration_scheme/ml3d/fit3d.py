@@ -274,7 +274,7 @@ def fit(net, groups, val_groups, epochs=120, lr=2e-3, wd=1e-6, batch=32, patienc
                 xla_flags=os.environ.get('XLA_FLAGS', ''))
 
 
-STATE = 'train_state.pkl'
+STATE = os.path.join('state', 'train_state.pkl')        # <model dir>/state/ (removed by models3d.save_net when final)
 
 
 def resume_setup(d, resume=False, fresh=False):
@@ -285,6 +285,19 @@ def resume_setup(d, resume=False, fresh=False):
     if resume and fresh:
         raise SystemExit('--resume and --fresh are exclusive')
     st = os.path.join(d, STATE)
+    os.makedirs(os.path.dirname(st), exist_ok=True)
+    mp = os.path.join(d, 'manifest.json')
+    if not os.path.exists(st) and os.path.exists(mp) and not fresh:
+        try:
+            with open(mp) as fh:
+                m = json.load(fh)
+        except (OSError, ValueError):
+            m = {}
+        if m.get('complete') is True:                    # final: the state was removed when the manifest was completed
+            if not resume:
+                raise SystemExit('REFUSED: %s is a finished model. Pass --resume to skip it, --fresh to retrain.' % d)
+            print('resume: %s is already complete; nothing to do' % d, flush=True)
+            return st, m
     if os.path.exists(st):
         if fresh:
             aside = st + '.replaced-' + time.strftime('%Y%m%d-%H%M%S')

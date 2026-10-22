@@ -91,30 +91,47 @@ def test_writer_reader_roundtrip():
         del S, f, r
         R.close()
         io3d.clear_run(d)
-        assert not io3d.is_finished(d) and not [x for x in os.listdir(d) if x.endswith('.bin')]
+        assert not io3d.is_finished(d) and not [x for x in os.listdir(d) if x in ('passes', 'steps', 'meta.json')]
     finally:
         shutil.rmtree(os.path.dirname(os.path.dirname(d)), ignore_errors=True)
 
 
 def test_splits_disjoint_and_sources():
-    """the default design six_case: the six linear-weight cases at 64^3, four train / two val, whole cases held out,
-    every run with its S5 rungs and window; every design leak-free at its own level (six_rung: run labels)"""
-    assert splits3d.DESIGN == 'six_case' and splits3d.LEAK_LEVEL == 'physics'
+    """the default design sanaa_1022 (Sanaa's binding ruling 2026-10-22): train KHr, SLABprm, H1 at 64^3; val HOT at 64^3
+    (window 31000); test T_case = Q1a + TGVL at 64^3 (fields), test T_res = H1 + TGVL at 128^3 (metrics only); physics labels
+    disjoint; H1 64^3 / H1 128^3 = a resolution-test pair, reported, not a leak; every design leak-free at its own level"""
+    import os
+    assert splits3d.DESIGN == 'sanaa_1022' and splits3d.LEAK_LEVEL == 'physics'
     assert leak3d.audit(verbose=False) == []
-    cases = {s['case'] for g in ('train', 'val') for s in splits3d.settings(g)}
-    assert cases == set(splits3d.SIX)
-    for g in ('train', 'val'):
+    cases = {g: {(s['case'], s['N']) for s in splits3d.settings(g)} for g in ('train', 'val', 'T_case', 'T_res')}
+    assert cases['train'] == {('KHr', 64), ('SLABprm', 64), ('H1', 64)}
+    assert cases['val'] == {('HOT', 64)}
+    assert cases['T_case'] == {('Q1a', 64), ('TGVL', 64)}
+    assert cases['T_res'] == {('H1', 128), ('TGVL', 128)}
+    assert {c for g in ('train', 'val', 'T_case') for c, _ in cases[g]} == set(splits3d.SIX)
+    assert 'T_case' in splits3d.RECORD_TEST_GROUPS and 'T_res' not in splits3d.RECORD_TEST_GROUPS
+    assert splits3d.folder('T_case') == splits3d.folder('T_res') == 'test' and splits3d.folder('train_loop') == 'train_loop'
+    for g in ('train', 'val', 'T_case'):
         for s in splits3d.settings(g):
             assert s['source'] == 'e31' and s['N'] == 64 and len(s['rungs']) >= 4 and s['cend'] and s['start'] in ('half2', 'ramp4')
-    assert not ({s['physics'] for s in splits3d.settings('train')} & {s['physics'] for s in splits3d.settings('val')})
-    # Sanaa 2026-10-22: both heaters held out; train on TG, KH, slab, hot bump; full reference windows
-    assert {s['case'] for s in splits3d.settings('val')} == {'Q1a', 'H1'}
-    assert {s['case'] for s in splits3d.settings('train')} == {'HOT', 'TGVL', 'KHr', 'SLABprm'}
+    for r in splits3d.settings('T_res'):
+        assert r['N'] == 128 and r['source'] == 'e31' and r['cend'] == splits3d.CEND_N[(r['case'], 128)]
+        assert all(round(r['cend'] / m) >= 4 for m in r['rungs'])
+        r64 = splits3d.setting(r['case'], None, 64)            # same physical dt as the 64^3 rungs (h_64 = 4 h_128)
+        assert r['rungs'] == [4 * m for m in r64['rungs'] if round(r['cend'] / (4 * m)) >= 4]
+    phys = {g: {s['physics'] for s in splits3d.settings(g)} for g in ('train', 'val', 'T_case', 'T_res')}
+    gs = list(phys)
+    for i, a in enumerate(gs):
+        for b in gs[i + 1:]:
+            assert not (phys[a] & phys[b]), (a, b)
+    pairs = leak3d.resolution_pairs()
+    assert [(a, b, x) for a, b, x in pairs] == [('train', 'T_res', ('H1_kna_N64', 'H1_kna_N128'))], pairs
+    if 'ML3D_HOT_CEND' not in os.environ:
+        assert splits3d.CEND['HOT'] == 31000
     assert splits3d.CEND['TGVL'] == 600 and splits3d.CEND['KHr'] == 400 and splits3d.CEND['SLABprm'] == 400
     assert splits3d.CEND['H1'] == 3393 and splits3d.CEND['Q1a'] == 1010
     assert splits3d.size('train') == sum(len(s['rungs']) for s in splits3d.settings('train'))
-    assert all(not splits3d.settings(t) for t in splits3d.TEST_GROUPS)
-    labs = [lab for g in ('train', 'val') for _, _, lab in splits3d.runs_of(g)]
+    labs = [lab for g in ('train', 'val', 'T_case', 'T_res') for _, _, lab in splits3d.runs_of(g)]
     assert len(labs) == len(set(labs))
     for name, d in splits3d.DESIGNS.items():             # every design is leak-free at its own level
         old = dict(splits3d.GROUPS)
@@ -137,7 +154,8 @@ def test_leak_detected():
     import copy
     G = copy.deepcopy(splits3d.GROUPS)
     try:
-        splits3d.GROUPS['val'].append(('TGVL', None, 64))     # a TRAIN case planted in val
+        tr = splits3d.GROUPS['train'][0]
+        splits3d.GROUPS['val'].append(tr)                   # a TRAIN case planted in val
         bad = leak3d.audit(verbose=False)
         assert bad and bad[0][:2] == ('train', 'val')
         try:
@@ -145,9 +163,33 @@ def test_leak_detected():
             raise AssertionError('check_training did not refuse a leak')
         except SystemExit:
             pass
+        splits3d.GROUPS.clear()
+        splits3d.GROUPS.update(copy.deepcopy(G))
+        splits3d.GROUPS['train'].append(('Q1a', None, 64))  # a TEST case planted in train
+        bad = leak3d.audit(verbose=False)
+        assert bad and bad[0][:2] == ('train', 'T_case'), bad
     finally:
         splits3d.GROUPS.clear()
         splits3d.GROUPS.update(G)
+
+
+def test_six_case_env():
+    """validation and the 128^3 heater come from the environment; bad values are refused"""
+    g = splits3d.six_case_groups({'ML3D_VAL_CASES': 'KHr,HOT', 'ML3D_TEST128': 'HOT'})
+    assert [c for c, _, _ in g['val']] == ['KHr', 'HOT'] and [c for c, _, _ in g['train']] == ['H1', 'SLABprm']
+    assert g['T_res'] == [('HOT', None, 128)] and {c for c, _, _ in g['T_case']} == {'Q1a', 'TGVL'}
+    g = splits3d.six_case_groups({})
+    assert [c for c, _, _ in g['val']] == ['KHr'] and g['T_res'] == [('H1', None, 128)]
+    assert all(N == 64 for k in ('train', 'val', 'T_case') for _, _, N in g[k])
+    for bad in ({'ML3D_VAL_CASES': 'Q1a'}, {'ML3D_VAL_CASES': 'TGVL'}, {'ML3D_VAL_CASES': 'H1,HOT,KHr,SLABprm'},
+                {'ML3D_TEST128': 'Q1a'}, {'ML3D_TEST128': 'TGVL'}):
+        try:
+            splits3d.six_case_groups(bad)
+            raise AssertionError('accepted %r' % bad)
+        except ValueError:
+            pass
+    hot = splits3d.setting('HOT', None, 128)              # HOT_128 reference to c = 12400 only: rungs with < 4 steps dropped
+    assert hot['cend'] == 12400 and all(round(12400 / m) >= 4 for m in hot['rungs']) and hot['rungs_dropped']
     root = _t3d.tmpdir()
     try:
         for sp in ('train', 'val_loop'):

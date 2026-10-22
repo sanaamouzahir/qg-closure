@@ -99,7 +99,7 @@ Orders use M_effective.
 - A rung fails when a step fails even after its sub-steps, the state is not finite, or sub-steps ran on more than 25 % of the steps. The case's ladder stops at its first failure.
 - Per rung: status, steps done, sub-step fallbacks, L refreshes, passes per step, acoustic CFL at t₀, wall. Per step: the cheap log below.
 - **Cheap logs only (Sanaa 2026-10-22).** The probe reads NO reference file: its preflight runs with `--no-refs`, its cases are built without references, and no error against the reference is computed. No extras: no estimate-versus-true-error check, no residual history of slow steps, no per-pass residual norms.
-- **Failure dumps are OFF** (`--dumps off`, passed explicitly by the job) until Sanaa rules on them; `--dumps on` writes them.
+- **Failure dumps are ON** (`--dumps on`, passed explicitly by the job; Sanaa 22 Oct); `--dumps off` disables them.
 - `probes/stability_probe_20261022/<case>/md/summary.md`: the largest completed M, the first failing M and its reason. These fix the production rungs of the data lane.
 
 ### What the probe and the cost job record, and what it costs
@@ -112,7 +112,7 @@ Orders use M_effective.
 | per step: min ρ, min p, min E; the acoustic CFL; drift of total mass, momentum (3) and energy relative to t₀ | same | cheap: 3 minima, 1 maximum, 5 sums over the grid, on the host |
 | per step: predictor error ‖u_P − u*‖ | same | cheap: one extra norm (the scheme's `step_diag` switch; never on a priced run) |
 | per step: stop-rule margin θ e_prev / bound at the accepting pass | same | cheap: values the step already has |
-| failure dump (only with `--dumps on`; default OFF): last good state, first bad state when there is one (float64), reason, pass trace | `probes/.../<case>/dumps/M<M>/` | disk only on failure (2 states of 5N³ doubles, 10 MB at 64³) |
+| failure dump (with `--dumps on`, the default): last good state, first bad state when there is one (float64), reason, pass trace | `probes/.../<case>/dumps/M<M>/` | disk only on failure (2 states of 5N³ doubles, 10 MB at 64³) |
 | per rung: compile seconds per jitted kernel (JAX monitoring events), retrace counts per kernel | `json/rung_M<M>.json` | cheap: listener on events JAX emits anyway |
 | per case process: context build seconds and its compile events, peak GPU memory | `json/summary.json` (`process`) | cheap |
 | per job, start and end: node, job, GPU model / clocks / temperature / memory / driver, jax / jaxlib / jax-fluids versions and commit, XLA flags, sha256 of every code file, the deployed commit | `logs/<campaign>/env_<job>_{start,end}.json` | cheap: one nvidia-smi call, ~100 file hashes |

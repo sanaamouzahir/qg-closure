@@ -18,7 +18,7 @@
 # Output (folder rule <what>/<campaign>/<sub>): experiments/S5_3d/probes/stability_probe_20261022/<case>/{json,md}
 #   json/rung_M<M>.json (one per rung), json/steps_M<M>.jsonl (one line per step), json/summary.json, md/summary.md
 #   (largest completed M, first failing M + reason).  NO reference file is read (preflight --no-refs; the probe builds
-#   its cases without references).  Failure dumps are OFF (--dumps off) until Sanaa rules on them.
+#   its cases without references).  Failure dumps are ON (--dumps on; Sanaa 22 Oct).
 # Ladders (code/s5_probe.py LADDERS): Taylor-Green 40..190, Kelvin-Helmholtz 30..150, slab 10..50, strong heater
 # 754..2300, weak heater 135..410, hot bump 2450..5900.
 set -u
@@ -41,7 +41,7 @@ chk $D/integrators/tests/gpu/identity_3d.py 589ca9874a75587fac8a729a88ecd4a87396
 chk $D/integrators/weights/rhem3_Q23.json be7f263fcfa4f3db6f75e35e46fdfba2eeea7a23901529178f0fa1f8b02c1596
 chk $D/integrators/weights/rhem2_E3.json f4a60f0b504bb128e9e54fa30b9e7322530b5f539b453ad45deab2a457106f9b
 chk $D/integrators/weights/SHA256.txt 8ebc6b263546db548ea85e305cf20e2e2c7ba1ea1959c8b207c962885a41865a
-chk $D/experiments/S5_3d/code/s5_probe.py 8bd861940a64fb28153c69d23285660df6d6adb8abd5ed3a349b18a06c3fb951
+chk $D/experiments/S5_3d/code/s5_probe.py 9e9b698f4a847190d169bf1be5373d4cdd5e2e2ce7633a4e14db4663889fbe81
 chk $D/experiments/S5_3d/code/kcache.py b8004f8d1ce3e3ab68730d7fdb1cb4b1d892a28fffa8ebf0a03e896b4c3ad73e
 chk $D/experiments/S5_3d/code/jaxstats.py 0ae25d120b3d6f81856c271e2d4c93a4e9315844816cbe6fc0bb66dc58c94b81
 chk $D/experiments/S5_3d/code/envsnap.py 61b2b66c890de57bf34cfc26e425ad67279dad3afbb921e1055f74c38e51b56e
@@ -57,7 +57,7 @@ export PYTHONDONTWRITEBYTECODE=1
 mkdir -p $S/probes/stability_probe_20261022 $S/logs/stability_probe_20261022
 for c in TGVL_64 KHr_64 SLABprm_64 Q1a_64 H1_64 HOT_64; do
   echo "== probe $c  $(date)"
-  timeout 120m $PY -B code/s5_probe.py --case $c --dumps off --root $S --campaign stability_probe_20261022; echo "== probe $c exit $?"
+  timeout 120m $PY -B code/s5_probe.py --case $c --dumps on --root $S --campaign stability_probe_20261022; echo "== probe $c exit $?"
 done
 $PY -B code/envsnap.py --campaign stability_probe_20261022 --tag end --root $S; echo "== env snapshot end exit $?"
 echo "== done $(date)"

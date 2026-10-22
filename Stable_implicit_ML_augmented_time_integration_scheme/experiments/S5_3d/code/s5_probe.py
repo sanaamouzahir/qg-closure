@@ -20,7 +20,7 @@ its reason.
 Outputs (folder rule <what>/<campaign>/<sub>, campaign stability_probe_20261022):
     R/probes/<campaign>/<case>/json/rung_M<M>.json     one per rung, written atomically (the finished marker)
     R/probes/<campaign>/<case>/json/steps_M<M>.jsonl   one JSON line per step of the rung (ml3d.stepslog columns + kind)
-    R/probes/<campaign>/<case>/dumps/M<M>/             only with --dumps on (default OFF), on a failing rung only:
+    R/probes/<campaign>/<case>/dumps/M<M>/             with --dumps on (default ON, Sanaa 22 Oct), on a failing rung only:
                                                         last_good.npy, first_bad.npy (when there is one), reason.json
     R/probes/<campaign>/<case>/json/summary.json, R/probes/<campaign>/<case>/md/summary.md
 Resume-safe: a rerun reads the finished rungs, does not repeat them, and stops at a recorded failure.
@@ -242,8 +242,8 @@ def main(argv=None):
     ap.add_argument("--extend", type=int, default=4, help="rungs added by x1.25 after the ladder when all complete")
     ap.add_argument("--root", default=os.path.dirname(CODE))
     ap.add_argument("--campaign", default=CAMPAIGN)
-    ap.add_argument("--dumps", choices=("on", "off"), default="off",
-                    help="failure dumps (last good / first bad state, reason, pass trace); default off")
+    ap.add_argument("--dumps", choices=("on", "off"), default="on",
+                    help="failure dumps (last good / first bad state, reason, pass trace); default on")
     ap.add_argument("--inject-nan-after", type=int, default=None, help=argparse.SUPPRESS)   # tests only
     a = ap.parse_args(argv)
     ladder = [float(x) for x in a.ladder.split(",")] if a.ladder else [float(x) for x in LADDERS[a.case]]

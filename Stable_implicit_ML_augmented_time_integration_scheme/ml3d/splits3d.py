@@ -4,9 +4,10 @@ one (setting, rung) = one generating-run window.  Whole runs go to one split (ad
 duplicates); the leak audit (ml3d/leak3d.py) checks that the PHYSICS labels (case, kappa0, N) of train / val / every test
 group are pairwise disjoint (test groups may share with each other, never with train / val).
 
-Status: PROPOSED (plan PLAN_3D_JAXFLUIDS_v1 sections 1 and 4.5, decision D2).  Two designs (DESIGNS below; env
-ML3D_SPLIT_DESIGN, default 'e31'): 'e31' = the E31 states that run today, 'p3kappa' = the plan's kappa0 sweep.  The case set and roles are the plan's; the
-RUNGS below are a proposal (4 per setting, inside each case's E31 ladder, the plan does not fix them) -- Sanaa confirms.
+Status: default design 'sanaa_1022' (Sanaa's binding ruling 2026-10-22; env ML3D_SPLIT_DESIGN picks another): train KHr,
+SLABprm, H1 (64^3); val HOT (64^3, window 31000); test T_case = Q1a + TGVL (64^3, whole cases), test T_res = H1 + TGVL at 128^3
+(metrics only).  H1 64^3 (train) / H1 128^3 (test) = a resolution-test pair, reported by the leak audit, not a leak.  The
+other designs ('six_case' env-configurable, 'six_rung', 'e31', 'p3kappa') stay selectable, none by default.
 Source of each case:
   e31   an E31 case id the production context builder already knows (e31_run_x4r2_v3.CASES31 / DXA): make_ctx31(case)
   p3    a case folder of experiments/P3_physics_variety/cases/ or P1_hotspots_thermal_wave/cases/ (JAX-Fluids setup JSON);
@@ -19,6 +20,8 @@ Groups (one generalisation axis each):
   T_res     128^3: Taylor-Green (3 kappa0), strong and weak heater (resolution; the headline grid, decision D11)
   T_unseen  64^3: isobaric slab (3 kappa0), three hot spots (2 kappa0) (unseen family)
   T_extrap  (empty in v1: a stiffer kappa0 beyond the trained range, optional)"""
+
+import os
 
 P3 = 'P3_physics_variety/cases/'
 P1 = 'P1_hotspots_thermal_wave/cases/'
@@ -63,7 +66,7 @@ E31_CASES = {
            'half2'),
     'Q1a': ('H', 'weak steady heater (E31 Q1a)', {None: {'N64': 'e31:Q1a_64', 'N128': 'e31:Q1a_128'}}, (3, 17, 67, 134),
             'half2'),
-    'HOT': ('H', 'hot conduction bump (E31 HOT)', {None: {'N64': 'e31:HOT_64'}}, (3, 100, 500, 1000, 2000, 2450), 'ramp4'),
+    'HOT': ('H', 'hot conduction bump (E31 HOT)', {None: {'N64': 'e31:HOT_64', 'N128': 'e31:HOT_128'}}, (3, 100, 500, 1000, 2000, 2450), 'ramp4'),
     'TGVL': ('S', 'Taylor-Green vortex (E31 TGVL)', {None: {'N64': 'e31:TGVL_64', 'N128': 'e31:TGVL_128'}}, (1, 2, 5, 10, 20, 40),
              'half2'),
     'TGVm': ('S', 'Taylor-Green vortex, largest-Mach state (E31 TGVm)', {None: {'N64': 'e31:TGVm_64'}}, (2, 5, 10, 20),
@@ -85,14 +88,26 @@ CASES['TGV16k025'] = ('S', 'Taylor-Green kappa0 0.025 on 16^3 (laptop wiring con
 # (night log 2026-10-22); its meta.json files are kept as the record (V:\ml3d_tmp\e2e16_ctx16).
 
 # the window of each run: c_end in units of h_RK3 from t0 = the FULL E31 reference window of the case (Sanaa 2026-10-22):
-# TGVL 600, KHr 400, SLABprm 400, H1 3393, Q1a 1010, HOT 93000 (Delta t_cond units; configurable by env ML3D_HOT_CEND,
-# e.g. 31000, until Sanaa decides).  A data run covers [t0, t0 + c_end h_RK3] in Nt = round(c_end / M) equal steps of
+# TGVL 600, KHr 400, SLABprm 400, H1 3393, Q1a 1010; HOT 31000 = the transient (Sanaa 2026-10-22; Delta t_cond units; the
+# full reference window is 93000; env ML3D_HOT_CEND overrides).  A data run covers [t0, t0 + c_end h_RK3] in Nt = round(c_end / M) equal steps of
 # dt = c_end h_RK3 / Nt (lands exactly on T; the effective M = c_end / Nt is recorded).  Default rungs (CASES above): the plan's
 # pre-probe starting points, M ~ 1-3 up through the two-step limits; the stability probe (experiments/S5_3d/s5_probe.slurm)
 # sets the top rungs, override with env ML3D_RUNGS.
-CEND = {'H1': 3393, 'Q1a': 1010, 'HOT': float(__import__('os').environ.get('ML3D_HOT_CEND', '93000')), 'TGVL': 600,
+CEND = {'H1': 3393, 'Q1a': 1010, 'HOT': float(os.environ.get('ML3D_HOT_CEND', '31000')), 'TGVL': 600,
         'KHr': 400, 'SLABprm': 400, 'TGV16': 24, 'TGV16k025': 24}
 SIX = ('H1', 'Q1a', 'HOT', 'TGVL', 'KHr', 'SLABprm')          # Sanaa 2026-10-22: these six, linear weights, 64^3
+
+# 128^3 (the T_res test group only): the E31 RK3 h/4 references (results/DH/entries/REF__<case>_128.json, status ok, ref_dir
+# /orcd/pool/005/sanaamz/E31/ref/<case>_128).  h_RK3(128) = h_RK3(64) / 4 for both heaters (H1 2.80e-6 vs 1.11e-5; HOT
+# 8.08e-9 vs 3.23e-8), so a 128^3 rung of the SAME physical dt is 4 M_64 and the window is in h_RK3(128) units:
+#   H1_128   reference to c = 13500 = the full H1_64 window (3393 h_64 = 0.0378 time units)
+#   HOT_128  reference to c = 12400 = 3100 h_64 only (1/30 of the HOT_64 window 93000): the 128^3 hot-bump test covers the
+#            early part of the window only
+#   TGVL_128 reference to c = 1200 (results/DS/entries/REF__TGV128.json, ref_dir .../E31/DS/ref/TGV128; h 1.02e-4 vs
+#            4.08e-4) = 300 h_64 = the FIRST HALF of the TGVL_64 window (600 h_64)
+CEND_N = {('H1', 128): 13500, ('HOT', 128): 12400, ('TGVL', 128): 1200}
+H_RATIO_N = {('H1', 128): 4, ('HOT', 128): 4, ('TGVL', 128): 4}  # h_RK3(64) / h_RK3(N): 128^3 rungs = 4 x the 64^3 rungs
+REF128 = ('H1', 'HOT')                                          # six_case: the heaters with a 128^3 reference set
 
 # (case, kappa0, N[, rungs]) per group.  DESIGN 'e31' (default, runnable now): train on six E31 states, validate on the other
 # state of the two families that have two (Taylor-Green, Kelvin-Helmholtz), test on 128^3 and on the unseen families.
@@ -100,13 +115,8 @@ SIX = ('H1', 'Q1a', 'HOT', 'TGVL', 'KHr', 'SLABprm')          # Sanaa 2026-10-22
 LAPTOP = {'laptop_train': [('toy', 0.05, 16), ('toy', 0.1, 16)], 'laptop_val': [('toy', 0.02, 16)],
           'laptop16_train': [('TGV16', None, 16)], 'laptop16_val': [('TGV16k025', None, 16)]}
 DESIGNS = {
-    # DEFAULT (Sanaa 2026-10-22): the six cases, linear weights (upwind-5), 64^3.  Whole CASES held out: train on four, validate
-    # on one heater-family and one flow-family case that the training set has siblings of (Q1a: the weak heater, with H1 and
-    # HOT in train; KHr: the shear layer, with TGVL and SLABprm in train).  Leak audit: physics labels (case, N) disjoint.
-    # Sanaa 2026-10-22 (binding): BOTH heaters held out for validation; train on Taylor-Green, Kelvin-Helmholtz, slab, hot bump.
-    'six_case': dict({'train': [('HOT', None, 64), ('TGVL', None, 64), ('KHr', None, 64), ('SLABprm', None, 64)],
-                      'val': [('Q1a', None, 64), ('H1', None, 64)], 'T_res': [], 'T_unseen': [], 'T_extrap': []},
-                     **LAPTOP),
+    # DEFAULT 'six_case': see six_case_groups() (env-configured; Sanaa 2026-10-22, supersedes 'both heaters in val')
+    'six_case': None,
     # ALTERNATIVE: every case in both splits, whole RUNS split by rung (train: the coarse rung, val: the fine rung of each
     # case).  The two splits share the physics (same initial state, same window, different dt), so this validates the dt
     # generalisation only.  Leak audit at the RUN level: run labels (case, N, M) disjoint (physics overlap by design, reported).
@@ -141,11 +151,68 @@ DESIGNS = {
         'laptop16_val': [('TGV16k025', None, 16)],
     },
 }
-DESIGN = __import__('os').environ.get('ML3D_SPLIT_DESIGN', 'six_case')
+REST = ('H1', 'HOT', 'KHr', 'SLABprm')                       # the train / val pool of six_case (all at 64^3)
+T_CASE = ('Q1a', 'TGVL')                                       # held out whole for testing (64^3)
+
+
+def six_case_groups(env=None):
+    """the default design (Sanaa 2026-10-22, supersedes 'both heaters in val'):
+      T_case  (test, whole cases held out, 64^3): the weak heater Q1a + Taylor-Green TGVL
+      T_res   (test, 128^3): ONE heater configuration, env ML3D_TEST128 = H1 | HOT (default H1)
+      val     env ML3D_VAL_CASES (comma list from H1, HOT, KHr, SLABprm; default 'KHr'), 64^3
+      train   the rest of H1, HOT, KHr, SLABprm, 64^3 (ALL training is at 64^3)
+    Leak audit at the physics level (case, kappa0, N) across train / val / every test group."""
+    env = os.environ if env is None else env
+    val = tuple(c.strip() for c in env.get('ML3D_VAL_CASES', 'KHr').split(',') if c.strip())
+    bad = [c for c in val if c not in REST]
+    if bad or not val:
+        raise ValueError('ML3D_VAL_CASES=%r: each validation case must be one of %s (the test cases %s are held out)'
+                         % (','.join(val), ','.join(REST), ','.join(T_CASE)))
+    train = tuple(c for c in REST if c not in val)
+    if not train:
+        raise ValueError('ML3D_VAL_CASES=%r leaves no training case' % ','.join(val))
+    t128 = env.get('ML3D_TEST128', 'H1').strip()
+    if t128 not in REF128:
+        raise ValueError('ML3D_TEST128=%r: must be one of %s (the heaters with a 128^3 reference set)' % (t128, REF128))
+    return dict({'train': [(c, None, 64) for c in train], 'val': [(c, None, 64) for c in val],
+                 'T_case': [(c, None, 64) for c in T_CASE], 'T_res': [(t128, None, 128)], 'T_unseen': [], 'T_extrap': []},
+                **LAPTOP)
+
+
+DESIGNS['six_case'] = six_case_groups()
+# DEFAULT 'sanaa_1022' (Sanaa's binding ruling, 2026-10-22; replaces six_case and 'both heaters in val'):
+#   train   KHr, SLABprm, H1 at 64^3 (ALL training at 64^3)
+#   val     the hot bump HOT at 64^3, whole case (window 31000 = the transient)
+#   T_case  the weak heater Q1a and Taylor-Green TGVL at 64^3, whole cases (a-priori metrics AND fields)
+#   T_res   the strong heater H1 and Taylor-Green TGVL at 128^3 (a-priori metrics only, no fields).  H1 at 128^3 is the
+#           SAME physics as the training H1 at 64^3 on another grid: a resolution-test pair, allowed and intended (the
+#           leak audit reports it as such; physics labels include N)
+DESIGNS['sanaa_1022'] = dict({'train': [('KHr', None, 64), ('SLABprm', None, 64), ('H1', None, 64)],
+                              'val': [('HOT', None, 64)],
+                              'T_case': [('Q1a', None, 64), ('TGVL', None, 64)],
+                              'T_res': [('H1', None, 128), ('TGVL', None, 128)], 'T_unseen': [], 'T_extrap': []}, **LAPTOP)
+DESIGN = os.environ.get('ML3D_SPLIT_DESIGN', 'sanaa_1022')
 LEAK_LEVEL = {'six_rung': 'run'}.get(DESIGN, 'physics')        # what the leak audit compares (ml3d/leak3d.py)
 GROUPS = {k: list(v) for k, v in DESIGNS[DESIGN].items()}
-TEST_GROUPS = ('T_res', 'T_unseen', 'T_extrap')
-RECORD_TEST_GROUPS = ('T_unseen',)      # 128^3 test runs store a-priori metrics only, no fields (plan section 4.3)
+TEST_GROUPS = ('T_case', 'T_res', 'T_unseen', 'T_extrap')
+RECORD_TEST_GROUPS = ('T_case', 'T_unseen',)       # test groups that store fields; T_res (128^3) stores metrics only
+for _t in TEST_GROUPS:
+    GROUPS.setdefault(_t, [])      # 128^3 test runs store a-priori metrics only, no fields (plan section 4.3)
+
+
+def folder(split):
+    """the data folder of a split (V:/PLAN_3D_SAVE_TREE.md): train | val | test | train_loop | val_loop -- every test group
+    (T_case, T_res, ...) writes under 'test' (the run labels carry case and N, so they stay distinct)"""
+    loop = split.endswith('_loop')
+    base = split[:-5] if loop else split
+    f = 'test' if base in TEST_GROUPS else base
+    return f + ('_loop' if loop else '')
+
+
+def stores_fields(split):
+    """False for the test groups that keep a-priori metrics only (T_res, 128^3): their runs write scalars + steps_log"""
+    base = split[:-5] if split.endswith('_loop') else split
+    return base not in TEST_GROUPS or base in RECORD_TEST_GROUPS
 
 
 def _k(kappa0):
@@ -163,7 +230,7 @@ def run_label(case, kappa0, N, M):
 def rung_overrides(spec=None):
     """rungs per case from env ML3D_RUNGS (or spec): 'H1:1,2,56.5,113,226;TGVL:1,3,5,10,20' -- Sanaa 2026-10-22: the data
     rungs span M ~1-3 up through the two-step limits and BEYOND them; the values come from the stability-probe job"""
-    spec = spec if spec is not None else __import__('os').environ.get('ML3D_RUNGS', '')
+    spec = spec if spec is not None else os.environ.get('ML3D_RUNGS', '')
     out = {}
     for part in [p for p in spec.split(';') if p.strip()]:
         c, _, ms = part.partition(':')
@@ -173,22 +240,33 @@ def rung_overrides(spec=None):
 
 def setting(case, kappa0, N, group=None, rung_sel=None):
     fam, desc, srcs, rungs, start = CASES[case]
-    rungs = rung_overrides().get(case, rungs)
+    ov = rung_overrides()
+    hr = H_RATIO_N.get((case, int(N)), 1)
+    if '%s_%d' % (case, int(N)) in ov:                       # an override for this grid ('H1_128:...', its own h units)
+        rungs = ov['%s_%d' % (case, int(N))]
+    else:                                                    # the case's (64^3) rungs at the same physical dt on this grid
+        rungs = tuple(m * hr for m in ov.get(case, rungs))   # (128^3: 4 x the 64^3 rung)
     if rung_sel == 'coarse':
         rungs = (max(rungs),)
     elif rung_sel == 'fine':
         rungs = (min(rungs),)
+    cend = CEND_N.get((case, int(N)), CEND.get(case))
+    dropped = [m for m in rungs if cend and round(float(cend) / m) < 4]   # < 4 steps in the reference window: no run
+    rungs = tuple(m for m in rungs if m not in dropped)
     src = srcs[kappa0].get('N%d' % int(N))
     if src is None:
         raise KeyError('no source for %s kappa0=%s N=%d' % (case, kappa0, N))
     kind, _, ref = src.partition(':')
     return dict(case=case, kappa0=kappa0, N=int(N), family=fam, description=desc, source=kind, ref=ref or None,
-                rungs=list(rungs), start=start, physics=physics_label(case, kappa0, N), group=group, cend=CEND.get(case))
+                rungs=list(rungs), start=start, physics=physics_label(case, kappa0, N), group=group,
+                cend=cend, rungs_dropped=dropped)
 
 
 def settings(split):
     """the settings of a split ('<split>_loop' = the in-loop records of the same settings)"""
     base = split[:-5] if split.endswith('_loop') else split
+    if base in TEST_GROUPS and base not in GROUPS:          # a design without that test group
+        return []
     if base not in GROUPS:
         raise KeyError('unknown split %r (known: %s)' % (split, sorted(GROUPS)))
     return [setting(g[0], g[1], g[2], base, g[3] if len(g) > 3 else None) for g in GROUPS[base]]

@@ -28,10 +28,27 @@ def audit(names=None, verbose=True, level=None):
         if not bad:
             print('leak audit (%s level, design %s): ' % (level, splits3d.DESIGN)
                   + ', '.join('%s:%d' % (s, len(phys[s])) for s in names) + ' are disjoint')
+            for a, b, pair in resolution_pairs(names):
+                print('  resolution-test pair (allowed, intended -- same physics, other grid): %s in %s <-> %s in %s'
+                      % (pair[0], a, pair[1], b))
             if level == 'run':
                 sh = splits3d.physics_labels('train') & splits3d.physics_labels('val')
                 print('  physics shared by train and val BY DESIGN (rung split): %s' % sorted(sh))
     return bad
+
+
+def resolution_pairs(names=None):
+    """(train/val group, test group, (label, label)) for every case + kappa0 that sits in train / val on one grid and in a
+    test group on ANOTHER grid: the same physics at another resolution -- a resolution test, allowed and intended"""
+    names = names or ['train', 'val'] + list(splits3d.TEST_GROUPS)
+    out = []
+    for a in [n for n in names if not n.startswith('T')]:
+        for b in [n for n in names if n.startswith('T')]:
+            for sa in splits3d.settings(a):
+                for sb in splits3d.settings(b):
+                    if (sa['case'], sa['kappa0']) == (sb['case'], sb['kappa0']) and sa['N'] != sb['N']:
+                        out.append((a, b, (sa['physics'], sb['physics'])))
+    return out
 
 
 def audit_on_disk(root, verbose=True):

@@ -11,7 +11,7 @@
   * no reference is read: no error fields, ref_err / e_ratio null on every step line;
   * a non-finite state injected after step 2 (test-only flag) fails the rung; with --dumps on it writes the dump (last_good.npy float64,
     first_bad.npy when the failing step produced a state, reason.json with the error / reason and the pass trace);
-  * the same failure with the default --dumps off writes no dump;
+  * the same failure with --dumps off writes no dump (the default is on);
   * a rung forced to fail (the sub-step threshold at its limit is simulated on a recorded row) stops the ladder.
 """
 import glob
@@ -122,12 +122,12 @@ def test_probe_16(root=None):
     print("== failure dump: %s; reason %s; files %s; %d trace lines" % (dd, rs["failure"], rs["files"],
                                                                       len(rs["pass_trace_tail"])))
     r = subprocess.run([sys.executable, "-B", PROBE, "--case", "TGV16", "--ladder", "2", "--steps", "4", "--extend", "0",
-                        "--root", root, "--campaign", "test_probe_nodump", "--inject-nan-after", "2"],
-                       capture_output=True, text=True, env=env)                  # default --dumps off: no dump
+                        "--root", root, "--campaign", "test_probe_nodump", "--inject-nan-after", "2", "--dumps", "off"],
+                       capture_output=True, text=True, env=env)                  # explicit --dumps off: no dump
     d = os.path.join(root, "probes", "test_probe_nodump", "TGV16")
     s = json.load(open(os.path.join(d, "json", "summary.json")))
     assert r.returncode == 0 and s["first_failing_M"] == 2 and not os.path.exists(os.path.join(d, "dumps")), s
-    print("== dumps off (default): failure recorded, no dump written")
+    print("== dumps off (explicit): failure recorded, no dump written")
     left = glob.glob(os.path.join(root, "**", "*.tmp.*"), recursive=True)
     assert not left, left
     print("probe ok: rungs recorded, summaries written, reruns resume, a failure stops the ladder")

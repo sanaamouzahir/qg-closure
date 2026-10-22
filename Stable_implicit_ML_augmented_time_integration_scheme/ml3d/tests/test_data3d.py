@@ -143,9 +143,13 @@ def test_fail_unconverged_switch():
     from ml3d.fields3d import Fields, synthetic_state
     from integrators.scheme import rhem2 as R2
 
+    import tempfile
+
     class W:
         def __init__(self):
             self.n = 0
+            self.n_step = 0
+            self.d = tempfile.mkdtemp(prefix='ml3d_fu_')
 
         def append_pass(self, *a, **k):
             self.n += 1

@@ -6,7 +6,8 @@ Binding plot rules (Sanaa): every title is 'Step N: ...' in words with the formu
 canvas (no file, net, arm or case identifiers: the arms are named in words, e.g. 'pass correction in the loop'); imshow
 interpolation='gaussian' ALWAYS; the 'seismic' map only for signed fields (symmetric limits), a sequential map otherwise;
 aspect preserved ('equal' on the grid); captions go to md (one captions.md per output folder of PNGs), never on the canvas;
-output folders hold PNG only: <out>/png/<sub>/*.png, <out>/md/<sub>/captions.md.
+output folders hold PNG only: <out>/<sub>/png/*.png, <out>/<sub>/md/captions.md (sub = training_20261022/<model>,
+fields_20261022/<case>, performance_20261022/<case>; V:/PLAN_3D_SAVE_TREE.md).
 
   python -B -m ml3d.plots3d all --models MODELS --root DATA --eval EVALDIR --out OUT [--names n2,n3,p1] [--split val]"""
 import json
@@ -29,6 +30,9 @@ ARM_WORDS = {'base': 'three-step scheme, no nets', 'N2': 'pass correction in the
 ARM_COLOUR = {'base': 'k', 'N2': 'C0', 'N3': 'C2', 'P1': 'C3', 'all': 'C1'}
 
 
+TRAINING, FIELDS, PERFORMANCE = 'training_20261022', 'fields_20261022', 'performance_20261022'
+
+
 def _plt():
     import matplotlib
     matplotlib.use('Agg')
@@ -39,9 +43,12 @@ def _plt():
 class Captions:
     """one captions.md per PNG folder"""
 
-    def __init__(self, out, sub):
-        self.png = os.path.join(out, 'png', sub)
-        self.md = os.path.join(out, 'md', sub)
+    def __init__(self, out, sub, md_name='captions.md'):
+        """out/<sub>/png + out/<sub>/md (V:/PLAN_3D_SAVE_TREE.md: sub = training_20261022/<model>, fields_20261022/<case>,
+        performance_20261022/<case>)"""
+        self.png = os.path.join(out, sub, 'png')
+        self.md = os.path.join(out, sub, 'md')
+        self.md_name = md_name
         os.makedirs(self.png, exist_ok=True)
         os.makedirs(self.md, exist_ok=True)
         self.items = []
@@ -54,10 +61,10 @@ class Captions:
         return p
 
     def write(self):
-        with open(os.path.join(self.md, 'captions.md'), 'w', encoding='utf-8') as fh:
+        with open(os.path.join(self.md, self.md_name), 'w', encoding='utf-8') as fh:
             for stem, cap in self.items:
                 fh.write('**%s.png**: %s\n\n' % (stem, cap))
-        return os.path.join(self.md, 'captions.md')
+        return os.path.join(self.md, self.md_name)
 
 
 # ------------------------------------------------------------------------------------------------ fields
@@ -193,19 +200,19 @@ def plot_inloop(cap, rows, stem, cost='n_f'):
 def all_plots(models, out, names=None, eval_dir=None, root=None, split=None):
     from ml3d import models3d
     files = []
-    cap = Captions(out, 'training_artefacts')
     for nm in names or sorted(os.listdir(models)):
         d = os.path.join(models, nm)
         if not models3d.is_3d_model(d):
             continue
+        cap = Captions(out, os.path.join(TRAINING, nm))
         m = models3d.load_manifest(d)
         if m.get('history'):
-            files.append(plot_history(cap, m, 'history_%d' % len(files)))
+            files.append(plot_history(cap, m, 'history'))
         if m['kind'] == 'N2':
-            f = plot_band_table(cap, m, 'band_table_%d' % len(files))
+            f = plot_band_table(cap, m, 'band_table')
             if f:
                 files.append(f)
-    cap.write()
+        cap.write()
     if root and split and names:
         n2 = [nm for nm in names if models3d.is_3d_model(os.path.join(models, nm))
               and models3d.load_manifest(os.path.join(models, nm))['kind'] == 'N2']
@@ -213,12 +220,12 @@ def all_plots(models, out, names=None, eval_dir=None, root=None, split=None):
             from ml3d.v3 import train as T
             m = models3d.load_manifest(os.path.join(models, n2[0]))
             rows = T.load_passes(split, root, per_run=3)
-            X, C, Y, Q, _ = T.build_n2(rows[:3], tuple(np.asarray(c) for c in m['consts']))
-            capi = Captions(out, 'network_inputs')
+            X, C, Y, Q, _ = T.build_n2(rows[:12], tuple(np.asarray(c) for c in m['consts']))   # pass 0 and floor rows drop out
+            capi = Captions(out, os.path.join(TRAINING, n2[0]), 'captions_network_inputs.md')
             for i in range(min(2, len(X))):
                 files.append(plot_network_inputs_n2(capi, X[i], Y[i], str(i)))
             if rows:
-                capf = Captions(out, 'fields')
+                capf = Captions(out, os.path.join(FIELDS, str(rows[0].get('case', 'case'))))
                 files.append(plot_field_views(capf, 'dstar_energy', rows[0]['dstar'][4], r'$(u^*-u^{(k)})[E]$',
                                               r'Step 2: distance of a pass iterate to the fixed point',
                                               'Energy field of u* - u^(k) (fixed point minus the pass iterate) on one stored '
@@ -226,13 +233,16 @@ def all_plots(models, out, names=None, eval_dir=None, root=None, split=None):
                 capf.write()
             capi.write()
     if eval_dir:
-        p = [f for f in os.listdir(eval_dir) if f.startswith('inloop_') and f.endswith('.json')]
+        p = [os.path.join(d, f) for d, _, fs in os.walk(eval_dir) if os.path.basename(d) == 'json'
+             for f in fs if f.startswith('inloop_') and f.endswith('.json')]   # <inloop_20261022>/<arm>/<case>/json/
         if p:
-            capp = Captions(out, 'performance')
-            rows = json.load(open(os.path.join(eval_dir, p[0])))
-            files.append(plot_inloop(capp, rows, 'inloop_nf', 'n_f'))
-            files.append(plot_inloop(capp, rows, 'inloop_wall', 'wall_s'))
-            capp.write()
+            rows = [r for f in sorted(p) for r in json.load(open(f))]
+            for case in sorted({r.get('case') for r in rows if r.get('case')}):
+                capp = Captions(out, os.path.join(PERFORMANCE, case))
+                rc = [r for r in rows if r.get('case') == case]
+                files.append(plot_inloop(capp, rc, 'inloop_nf', 'n_f'))
+                files.append(plot_inloop(capp, rc, 'inloop_wall', 'wall_s'))
+                capp.write()
     return files
 
 
