@@ -20,8 +20,10 @@ import json
 import os
 import sys
 
-EXP = os.environ.get("INTEGRATORS_EXPERIMENTS",
-                     r"C:\Users\mouza\Downloads\qg-closure\Stable_implicit_ML_augmented_time_integration_scheme\experiments")
+_OWN = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # this tree's experiments/
+EXP = os.environ.get("INTEGRATORS_EXPERIMENTS") or (
+    _OWN if os.path.isdir(os.path.join(_OWN, "P3_physics_variety")) else
+    r"C:\Users\mouza\Downloads\qg-closure\Stable_implicit_ML_augmented_time_integration_scheme\experiments")
 os.environ.setdefault("INTEGRATORS_EXPERIMENTS", EXP)
 P3 = os.path.join(EXP, "P3_physics_variety", "cases")
 CASES16 = {
@@ -106,6 +108,8 @@ def make_ctx(name, N=16, npower=40):
     ops = C.Ops(S)
     assert ops.sc is not None, ops.scalar_error
     C.install_temperature_jvp(ops.sc)
+    import kcache                                          # a second context in this process: drop the first one's
+    kcache.new_context(ops)                                # compiled energy-row / multigrid kernels (kcache.py)
     cx = Ctx16()
     cx.case_name, cx.N, cx.S, cx.ops = name, N, S, ops
     cx.gas = (ops.sc.g, ops.sc.R)

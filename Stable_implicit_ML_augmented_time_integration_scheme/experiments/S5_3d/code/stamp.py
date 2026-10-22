@@ -25,7 +25,22 @@ def stamp(slurm):
     return new
 
 
+COST_EXTRA = ["experiments/S5_3d/code/s5_cost.py", "experiments/S5_3d/code/ctx16.py", "integrators/tools/cost3d.py",
+              "integrators/tools/prices3d.py", "integrators/tests/test_price_keys3d.py", "ml3d/nnprice.py",
+              "ml3d/models3d.py", "ml3d/features3d.py", "ml3d/fields3d.py"]
+
+
+def stamp_list(slurm, files):
+    global GATED
+    keep = GATED
+    GATED = files
+    try:
+        return stamp(slurm)
+    finally:
+        GATED = keep
+
+
 if __name__ == "__main__":
-    for s in ("s5_rhem3.slurm", "s5_comparators.slurm"):
-        out = stamp(os.path.join(S5, s))
+    for s, extra in (("s5_rhem3.slurm", []), ("s5_comparators.slurm", []), ("s5_cost.slurm", COST_EXTRA)):
+        out = stamp_list(os.path.join(S5, s), GATED + extra)
         print("== %s: %d gated files stamped" % (s, len(out)))

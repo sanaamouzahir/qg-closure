@@ -1,0 +1,94 @@
+"""integrators/tools/cost3d.py: the price-coverage preflight refuses an unpriced key, informational keys are never priced,
+Cmeas / coverage arithmetic, per-GPU table lookup, grid from the case label.  Pure python (no jax).
+
+    python -B -I integrators/tests/test_cost3d.py
+"""
+import csv
+import os
+import shutil
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+SIROOT = os.path.dirname(os.path.dirname(HERE))
+if SIROOT not in sys.path:
+    sys.path.insert(0, SIROOT)
+from integrators.tools import cost3d as CO  # noqa: E402
+from integrators.tools import ledger3d as LG  # noqa: E402
+
+
+def _table(d, case, N, gpu, prices):
+    p = LG.price_table_path(d, case, N, gpu)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["key", "median_s", "gpu"])
+        for k, v in prices.items():
+            w.writerow([k, repr(v), gpu])
+    return p
+
+
+def test_coverage_and_price():
+    row = {"ledger_by_comp": {"main": {"f": 10}, "einv": {"solve_r": 4, "solve_c": 4, "vcycle_r": 30},
+                              "pass": {"axpy[n=20480]": 7}}, "wall_s": 0.5}
+    pr = {"f": 0.01, "solve_r": 0.02, "solve_c": 0.04}
+    assert CO.missing_prices(CO.counts_of(row), pr) == ["axpy[n=20480]"]
+    try:
+        CO.cost_row(row, pr)
+        raise AssertionError("an unpriced key was accepted")
+    except CO.PriceCoverageError as ex:
+        assert "axpy[n=20480]" in str(ex)
+    pr["axpy[n=20480]"] = 0.001
+    c = CO.cost_row(row, pr)
+    want = (10 * 0.01 + 4 * 0.02 + 4 * 0.04 + 7 * 0.001) / 0.01
+    assert abs(c["Cmeas"] - want) < 1e-12 and abs(c["coverage"] - want * 0.01 / 0.5) < 1e-12, c
+    assert c["n_vcycle_r"] == 30 and c["f_count"] == 10
+    flat = {"ledger": {"f": 72, "axpy[n=20480]": 144}}
+    assert CO.counts_of(flat) == {("main", "f"): 72, ("main", "axpy[n=20480]"): 144}
+    print("coverage preflight + Cmeas ok: Cmeas %.2f, coverage %.3f" % (c["Cmeas"], c["coverage"]))
+
+
+def test_iteration_scaled():
+    row = {"ledger_by_comp": {"einv": {"solve_r": 10, "vcycle_r": 120, "solve_c": 10, "vcycle_c": 60}, "main": {"f": 5}},
+           "wall_s": 1.0}
+    pr = {"f": 0.01, "solve_r": 0.06, "solve_c": 0.12}
+    c = CO.cost_row(row, pr, solve_its={"solve_r": 6, "solve_c": 6})
+    assert abs(c["solve_iteration_ratio"]["r"] - 2.0) < 1e-12 and abs(c["solve_iteration_ratio"]["c"] - 1.0) < 1e-12
+    assert abs(c["Cmeas"] - (5 + 10 * 12 + 10 * 12)) < 1e-9 and abs(c["Cmeas_per_solve"] - (5 + 60 + 120)) < 1e-9, c
+    print("iteration-scaled solve prices ok: Cmeas %.1f vs per-solve %.1f" % (c["Cmeas"], c["Cmeas_per_solve"]))
+
+
+def test_find_table():
+    d = tempfile.mkdtemp()
+    try:
+        _table(d, "TGVL_64", 64, "gpu:NVIDIA L40S", {"f": 1.0})
+        _table(d, "TGVL_64", 64, "gpu:NVIDIA H100", {"f": 0.5})
+        p = CO.find_table(d, "TGVL_64", 64, "NVIDIA L40S")
+        assert "L40S" in p, p
+        try:
+            CO.find_table(d, "TGVL_64", 64, None)
+            raise AssertionError("two GPU models accepted without a device kind")
+        except FileNotFoundError:
+            pass
+        try:
+            CO.find_table(d, "TGVL_64", 128, "NVIDIA L40S")
+            raise AssertionError("missing table accepted")
+        except FileNotFoundError:
+            pass
+        print("price table lookup per GPU model ok")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_grid():
+    assert CO.grid_of("TGVL_64") == 64 and CO.grid_of("HOT_128") == 128 and CO.grid_of("TGV16") == 16
+    print("grid from case label ok")
+
+
+if __name__ == "__main__":
+    test_coverage_and_price()
+    test_iteration_scaled()
+    test_find_table()
+    test_grid()
+    print("ALL PASS")

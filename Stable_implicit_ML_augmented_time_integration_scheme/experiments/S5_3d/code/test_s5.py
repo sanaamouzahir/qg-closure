@@ -58,6 +58,8 @@ def test_case_table():
     ent = {"H1_64": ("DH", "REF__H1_64"), "Q1a_64": ("DH", "REF__Q1a_64"), "HOT_64": ("DH", "REF__HOT_64"),
            "TGVL_64": ("DS", "REF__TGV64"), "KHr_64": ("DS", "REF__KHr_64"), "SLABprm_64": ("DS", "REF__SLABprm_64")}
     for c, sp in S.CASES.items():
+        if not sp["M"]:                                    # 128^3 twins: price tables only
+            continue
         M1, M2 = sp["M"]
         assert abs(M1 / M2 - 2.0) < 1e-12, (c, sp)
         n = sp["cend"] / M1
@@ -77,7 +79,7 @@ def test_case_table():
 
 def test_slurm():
     d = os.path.dirname(HERE)
-    for s in ("s5_rhem3.slurm", "s5_comparators.slurm"):
+    for s in ("s5_rhem3.slurm", "s5_comparators.slurm", "s5_cost.slurm"):
         p = os.path.join(d, s)
         txt = open(p, encoding="utf-8").read()
         assert "\r" not in txt, s

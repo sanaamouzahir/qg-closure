@@ -327,10 +327,14 @@ class RHEM3(R2.RHEM2):
         self.cnt.d["n_NN"] += 1
         return out
 
-    def _feat(self, fn):
+    def _feat(self, fn, key=None):
+        """one whole run-time feature build, charged as ONE key.  key: the builder's name ('feat[pass_channels]', ...),
+        given explicitly: the 1-D lambda rule (ledger3d.feat_key, the first name a lambda loads) would read the MODULE
+        alias of `lambda: F3.pass_channels(...)` and charge all three builders as 'feat[F3]', a key no price table holds"""
+        key = key or LG.feat_key(fn)
         with self.led.component("feat"):
-            out = self.timer.time(LG.feat_key(fn), fn)
-            self.led.charge(LG.feat_key(fn))
+            out = self.timer.time(key, fn)
+            self.led.charge(key)
         self.cnt.d["n_feat"] += 1
         return out
 
@@ -602,7 +606,8 @@ class RHEM3(R2.RHEM2):
                 net = self.pred_net
                 kap, spd = self.kappa(un), self.speed(un)
                 x, c, sQ = self._feat(lambda: pred_channels3(uq, um, un, fq, fm, fn, h, kap, spd,
-                                                                self.fields.dx, consts=net.meta.get("consts"), xp=xp))
+                                                                self.fields.dx, consts=net.meta.get("consts"), xp=xp),
+                                       key="feat[pred_channels3]")
                 y = self._nn(net, x, c)
                 self.cnt.d["n_MAC"] += int(net.meta["macs_per_point"]) * _cells(x)
                 uP = uQ + _bcast(xp, sQ, y) * y
@@ -717,7 +722,8 @@ class RHEM3(R2.RHEM2):
                 net = self.est_net
                 kap = self.kappa(un)
                 feats, eb, es = self._feat(lambda: est_features(alpha, h, kap, self.fields.dx, self.fields.w,
-                                                                   ewom=EWOM[0], xp=xp))
+                                                                   ewom=EWOM[0], xp=xp),
+                                                key="feat[est_features]")
                 self.cnt.d["n_MAC"] += int(net.meta["macs"])
                 import numpy as np
                 z = (np.asarray(feats, dtype=float) - np.asarray(net.meta["mu"])) / np.asarray(net.meta["sd"])
@@ -881,7 +887,8 @@ class RHEM3(R2.RHEM2):
                     kap, spd = self.kappa(u), self.speed(u)
                     dprev = None if it == 0 else st["dup_prev"]
                     x, c, sc = self._feat(lambda: pass_channels(dup, dprev, u, un, kap, spd, h, self.fields.dx,
-                                                                   consts=net.meta.get("consts"), rate=qin, xp=xp))
+                                                                   consts=net.meta.get("consts"), rate=qin, xp=xp),
+                                            key="feat[pass_channels]")
                     y = self._nn(net, x, c)
                     if self.record_passes is not None and st["pass_buf"]:
                         st["pass_buf"][-1]["vel"] = spd          # the speed the net was fed (at the iterate)

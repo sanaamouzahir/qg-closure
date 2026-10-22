@@ -50,6 +50,12 @@ CASES = {
     "HOT_64": {"M": [200, 100], "cend": 1600, "start": "ramp4", "name": "hot conduction bump 64^3 (unit dt_cond)"},
     "TGV16": {"M": [4, 2], "cend": 24, "start": "half2", "name": "Taylor-Green 16^3 (laptop wiring)"},
     "SLAB16": {"M": [4, 2], "cend": 24, "start": "half2", "name": "hot slab 16^3 (laptop wiring)"},
+    # 128^3 twins: price tables only (cost lane, s5_cost.slurm); no S5 run configuration (M empty). No slab at 128^3.
+    "TGVL_128": {"M": [], "cend": 200, "start": "half2", "name": "Taylor-Green 128^3 (prices only)"},
+    "KHr_128": {"M": [], "cend": 200, "start": "half2", "name": "Kelvin-Helmholtz 128^3 (prices only)"},
+    "H1_128": {"M": [], "cend": 9000, "start": "half2", "name": "strong heater 128^3 (prices only)"},
+    "Q1a_128": {"M": [], "cend": 2700, "start": "half2", "name": "weak heater 128^3 (prices only)"},
+    "HOT_128": {"M": [], "cend": 12400, "start": "ramp4", "name": "hot conduction bump 128^3 (prices only)"},
 }
 RK3_LADDER = [1, 1.25, 1.5, 2, 3]                              # the 3-D RK3 comparator ladder (plan section 6.1)
 REFCHK = {"H1_64": ("DH", "REFCHK8__H1_64"), "Q1a_64": ("DH", "REFCHK8__Q1a_64"), "HOT_64": ("DH", "REFCHK__HOT_64"),
@@ -91,12 +97,15 @@ class Case:
         from integrators.rhs import jaxfluids_heat as JH
         ID.check_ref_files()
         R31, cx = ID.context("e31_run_x4r2_v3", self.name)
+        import kcache
+        kcache.new_context(cx.ops)                           # stale-kernel guard for multi-context processes
         self.R31, self.cx = R31, cx
         self.u0, self.t0, self.h = cx.S.u, cx.S.t, cx.S.h_rk3
         self.prob = JH.Prob3D(cx, JH.norm_weights(R31.Z, self.u0))
         self.smax = R31.make_smax(cx)
         self.dx = [float(x) for x in cx.ops.sc.dx]
         self.info = {"h_rk3": self.h, "t0": self.t0, "dx": self.dx, "recon": cx.recon_info["flag"],
+                     "N": int(self.u0.shape[-1]),
                      "reference": R31.refs().get(R31.ref_key(self.name)), "context": "E31 (make_ctx31)"}
 
     def err(self, c, u):
@@ -145,7 +154,7 @@ class Case:
         self.prob = JH.Prob3D(cx, cx.norm_weights)
         self.smax = ctx16.smax_fn(cx)
         self.dx = cx.info["dx"]
-        self.info = dict(cx.info, recon=cx.recon_info["flag"], context="ctx16 (laptop wiring)")
+        self.info = dict(cx.info, recon=cx.recon_info["flag"], context="ctx16 (laptop wiring)", N=int(self.u0.shape[-1]))
         step = RK.make_rk3(cx.ops._f, jit=jax.jit)
         t1 = time.perf_counter()
         u, refs = self.u0, {0: self.u0}
@@ -213,7 +222,9 @@ def run_rk3(case, M, obs=None):
     prob = case.prob
     dt = M * case.h
     n = int(math.floor(case.spec["cend"] / M + 1e-9))
-    step = RK.make_rk3(prob._f, jit=jax.jit)
+    if getattr(case, "_rk3_step", None) is None:            # one jitted step per process: compiled in the warm-up run
+        case._rk3_step = RK.make_rk3(prob._f, jit=jax.jit)  # only (a new jit wrapper per run would recompile every run)
+    step = case._rk3_step
     led = LG.Ledger()
     t1 = time.perf_counter()
     u = case.u0
@@ -293,6 +304,8 @@ def cell(case, scheme, M, repeats):
     row["counts_identical_over_repeats"] = all(l == ledgers[0] for l in ledgers) if ledgers else None
     row["end_norm_identical_over_repeats"] = (len(set(hashes)) == 1) if hashes else None
     row["f_count"] = (row.get("ledger") or {}).get("f")
+    import kcache
+    row["kernel_cache_entries_checked"] = kcache.check(case.cx.ops)    # every cached kernel belongs to this context
     cT = (t - case.t0) / case.h
     row["Nt"] = int(round((t - case.t0) / dt)) if dt > 0 else None
     row["c_T"] = cT
