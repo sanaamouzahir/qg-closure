@@ -111,8 +111,10 @@ def refresh_counts(doc, M):
     nset = tot[g_r[0]]
     if not nset or tot[g_c[0]] != nset: raise Bad(f'gbtrf real/complex counts differ: {tot[g_r[0]]} / {tot[g_c[0]]}')
     nsc = einv.get(vk('scale'), 0)
-    if nsc % nset: raise Bad(f"einv scale[n] {nsc} not a multiple of the set-ups {nset}: n_diag undefined")
-    ndiag = nsc // nset
+    bw = int(lf[0][len('L_form[bw='):-1]) if lf[0].startswith('L_form[bw=') else None
+    if nsc % nset == 0: ndiag = nsc // nset
+    elif bw is not None and nsc > (2 * bw + 1) * nset: ndiag = 2 * bw + 1     # a few extra einv scales (e.g. M = 2048, Nt = 8): the full band
+    else: raise Bad(f"einv scale[n] {nsc} not a multiple of the set-ups {nset}: n_diag undefined")
     c = collections.Counter({lf[0]: REFRESH_MULTISET['L_form'], 'L_apply': REFRESH_MULTISET['L_apply'], 'f': 1, 'jv': 1,
                              vk('scale'): REFRESH_MULTISET['scale_fixed'] + ndiag, vk('axpy'): REFRESH_MULTISET['axpy'],
                              vk('caxpy'): REFRESH_MULTISET['caxpy'], vk('norm'): REFRESH_MULTISET['norm']})
