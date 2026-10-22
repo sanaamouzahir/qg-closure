@@ -63,7 +63,7 @@ def test_plot_set_and_layout():
         rows = os.path.join(d, 'rows')
         os.makedirs(rows)
         for sc, p, c0 in (('rk3', 3, 50.0), ('ark3', 2, 5.0), ('rhem3', 4, 1e3), ('rhem3_N3', 4, 1.2e3),
-                          ('rhem3_N2N3', 4, 1.1e3), ('rhem3_N2loopN3', 4, 1.05e3)):
+                          ('rhem3_N2N3', 4, 1.1e3), ('rhem3_N2loopN3', 4, 1.05e3), ('rhem3_P1', 4, 1e3)):   # exact + P1 rows given, never drawn
             for case in ('TGVL_64', 'TGVL_128'):
                 json.dump(_rows(sc, case, p, c0, h=1e-3 if case.endswith('64') else 2.5e-4), open(
                     os.path.join(rows, '%s__%s.json' % (case, sc)), 'w'))
@@ -71,8 +71,8 @@ def test_plot_set_and_layout():
         base = os.path.join(d, 'plots', 'performance_20261022')
         for case in ('TGVL_64', 'TGVL_128'):                      # F-M once per case family (coarsest grid's folder)
             pn = sorted(os.listdir(os.path.join(base, case, 'png')))
-            want = ['F-E_cost.png', 'F-E_wall.png'] + (['F-M_cost.png', 'F-M_wall.png'] if case == 'TGVL_64' else []) + ['order.png']
-            assert pn == want, pn
+            want = ['F-E_cost.png'] + (['F-M_cost.png'] if case == 'TGVL_64' else []) + ['order.png']
+            assert pn == want, pn                                 # no wall-currency figure (Sanaa 2026-10-22)
             assert 'captions.md' in os.listdir(os.path.join(base, case, 'md'))
         assert os.listdir(os.path.join(base, 'max_dt_flows_N64', 'png')) == ['F-D_S_N64.png']
         for dp, _, fns in os.walk(base):                           # PNG only in png/ folders
@@ -80,7 +80,14 @@ def test_plot_set_and_layout():
                 assert all(f.endswith('.png') for f in fns)
         o = open(os.path.join(base, 'TGVL_64', 'md', 'order.md')).read()
         assert 'SANAA + NN3' in o and '| 4' in o.replace('4.00', '4')   # p = 4 for the three-step arms
-        assert len(files) == 5 + 3 + 2
+        assert len(files) == 3 + 2 + 2 and not [f for f in files if 'wall' in os.path.basename(f)]
+        for dp, _, fns in os.walk(base):                           # no exact-arm series in any figure table / row table
+            for f in fns:
+                if f.endswith('.md'):
+                    t = open(os.path.join(dp, f), encoding='utf-8').read()
+                    assert 'SANAA exact' not in t and 'NN1' not in t, (dp, f)
+        rows_md = open(os.path.join(base, 'TGVL_64', 'md', 'F-E_cost.md'), encoding='utf-8').read()
+        assert all(w in rows_md for w in ('SANAA + NN3', 'out-of-loop', 'in-loop', 'SSP-RK3', 'ARK3'))
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

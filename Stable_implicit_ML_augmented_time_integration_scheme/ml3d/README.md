@@ -36,7 +36,7 @@ The folder names are short (`ml3d/v3`, `ml3d/v2`) because Windows has a path-len
 | v3 `evaluate.py` (a-priori / in-loop parts) | `v3/evaluate.py` · `apriori_n2`, `apriori_n3`, `apriori_p1`, `inloop`, `run_arm`, `write` | Per (case, N, rung) tables, never pooled: the band table and the Newton gain of the pass net, e_ML/e_sharp, the predictor gain against the quintic and against the recorded predictor, and the nets in the loop against the scheme without nets (err_vs_base, passes, counts) |
 | v3 `training_artefacts.py`, `benchmark/perf_plots.py` (first port) | `plots3d.py` · `plot_history`, `plot_band_table`, `plot_network_inputs_n2`, `plot_field_views`, `plot_inloop`, `all_plots` | 3-D mid-plane slices and axis means; 'Step N:' LaTeX titles; no code names; gaussian imshow; seismic only for signed fields; captions in md; PNG-only folders |
 | (laptop test bed, no 1-D twin) | `toy3d.py` (synthetic 3-D gas with the problem interface), `laptop.py` (16³ problem factories: JAX-Fluids `ctx16` contexts and the toy), `e2e16.py` (the 16³ end-to-end wiring run) | Wiring only, never a reported number |
-| `benchmark/perf_plots.py` (comparator rows) | `perf3d.py` · `load_rows`, `perf_table`, `fig_err_vs`, `make`; `v3/arms.py` · `run` (the ML arms as S5 rows: same case, reference, cell() measurement and file schema as experiments/S5_3d/code/s5_run.py) | Error at T against f, against the plain wall and against Cmeas once the rows carry it. One table per case, never pooled. The comparators are dashed, the three-step scheme is black and the ML arms are in colour |
+| `benchmark/perf_plots.py` (comparator rows) | `perf3d.py` · `load_rows`, `perf_table`, `fig_E`, `fig_M`, `fig_order`, `fig_D`, `make`; `v3/arms.py` · `run` (the ML arms as S5 rows: same case, reference, cell() measurement and file schema as experiments/S5_3d/code/s5_run.py) | The 1-D main plot set (see 'Performance plots' below): cost (C_meas; C_adj for the ML variants) only, the three ML variants against RK3 and ARK3. One table per case, never pooled |
 | (no 1-D twin) | `ctxguard.py` · `fresh_context_caches`, `assert_caches_current` | Guard against the production adapter's per-mode kernel cache: it empties the cache whenever a new case context is built in the same process. Test: `tests/test_ctxguard.py` |
 | job scripts | `jobs/ml3d_lane.slurm` (one bundled, resumable GPU job, stages data / train / apriori / loopdata / train_loop / inloop / arms, `DRYRUN=1`), `jobs/ml3d_plots.slurm` (CPU, env_plots: the lane plots and the performance plots), `jobs/make_sha.sh` (writes the sha gate list) | LF only; `bash -n` passes; experiments/S5_3d/code/dryrun_jobs.py passes; not launched |
 | `benchmark/group.price_arm_nets`, `benchmark/prices.py` net / feature rows | `nnprice.py` · `price_callables` (the hook `integrators/tools/prices3d.py` calls), `price_calls`, `write_rows`, `COLUMNS` | Keys are `nn[<name>]` and `feat[<builder>]`. Each call ends with `block_until_ready`. Protocol: 1 warm-up, then 11 timings × 3 interleaved rounds |
@@ -217,7 +217,7 @@ Rungs: the defaults are the two S5 rungs per case. Env `ML3D_RUNGS='H1:1,2,56.5,
 ## Performance plots (`perf3d.py`; the 1-D plot set)
 
 The same figures as HOI `benchmark/perf_plots.py`, per case under `results/plots/performance_20261022/<case>/{png,md}`:
-- **F-E:** cost against the error at T (one line per scheme over its stable, non-rejected rungs), in two currencies: `cost` and `wall`.
+- **F-E:** cost against the error at T (one line per scheme over its stable, non-rejected rungs). Cost only, no wall figure (Sanaa 2026-10-22).
 - **F-M:** the cost to reach |e| = 1e-3, 1e-6, 1e-8 (columns) against the grid N (the 1-D 'M' is the grid), one figure per case family in the folder of its coarsest grid.
 - **order:** the error at T against dt, with the observed order p in the legend (the 1-D fit: stable rungs with 10 × floor ≤ err ≤ 1e-2, at least 3).
 - **F-D:** the largest stable dt and the dt reaching each error level against the stiffness σ, per family and grid, in `max_dt_<flows|heaters>_N<N>/`.
@@ -228,6 +228,7 @@ Cost currency: C_adj = Cmeas − C_start − C_refresh (Agent A's `cost3d` field
 
 Colours:
 - SANAA + NN3 red, SANAA + NN2 + NN3 (out-of-loop training) blue, SANAA + NN2 + NN3 (in-loop training) green.
-- SSP-RK3 and ARK3 in the 1-D colours; SANAA exact in the 1-D rHEM3 grey.
+- SSP-RK3 and ARK3 in the 1-D colours.
+- Only these five series are drawn: no exact-scheme series and no other arm (`perf3d.PLOT_SCHEMES`).
 
 Titles: 'Step 5: …' plus the case's equation. Arms `rhem3_N2N3` and `rhem3_N2loopN3` (`v3/arms.py`) produce the two NN2 + NN3 variants.

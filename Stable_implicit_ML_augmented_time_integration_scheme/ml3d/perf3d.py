@@ -1,9 +1,9 @@
 """ml3d/perf3d.py -- the performance plots of the 3-D lane: THE SAME plot set as the 1-D performance plots (HOI
 benchmark/perf_plots.py: fig_E, fig_M, fig_order, fig_D, with the v3 legend names of
 ml/Step1_NoML_Step2_NNcorrection_Step3_NNest/fullT_plots.py), figure by figure:
-  F-E     per case and currency: the currency against the error at T, one line per scheme over its stable, non-rejected rungs
+  F-E     per case: the cost against the error at T, one line per scheme over its stable, non-rejected rungs
           (perf_plots.fig_E: x = |e(T)|, y = cost)
-  F-M     per case and currency: the cost to reach |e| = 1e-3, 1e-6, 1e-8 (one column per error level) against the grid
+  F-M     per case: the cost to reach |e| = 1e-3, 1e-6, 1e-8 (one column per error level) against the grid
           (the 1-D 'M' is the grid size; here N of N^3), by perf_plots.how_at / cost.cost_at: log-log interpolation along the
           rung ladder; solid = set by accuracy, dashed = set by stability (the coarsest stable rung already beats the level)
   order   per case: the error at T against dt, the observed order p in the legend (perf_plots.observed_order: least squares
@@ -13,13 +13,13 @@ ml/Step1_NoML_Step2_NNcorrection_Step3_NNest/fullT_plots.py), figure by figure:
           stiffness at which RK3's limit is the case's RK3 step); the grey line is then C_RK3 / sigma = h_RK3.  dt_max = the
           largest stable rung of the row ladder (rejected-regime rungs included: s5_run.stability_limits dt_max_stable, as
           the 1-D v3 arms); the probe's bisection is not read here
-Schemes and colours (fixed; Sanaa 2026-10-22):
-  SANAA + NN3 red, SANAA + NN2 + NN3 (out-of-loop training) blue, SANAA + NN2 + NN3 (in-loop training) green;
-  the comparators SSP-RK3 and ARK3 in their 1-D colours (perf_plots.HUE SSPRK3 #bcbd22, ARK3 #ff7f0e); the plain three-step
-  scheme 'SANAA exact' in the 1-D comparator-plot colour of rHEM3 (#7f7f7f); the other ML arms in their own colours.
-Currencies: 'cost' = C_adj = Cmeas - C_start - C_refresh for the three-step scheme and its ML arms, Cmeas for the comparators
-  (Sanaa 2026-10-22); 'wall' = the plain measured wall (median of the timed runs after one warm-up), every scheme.  A SANAA
-  row without C_adj (and without C_refresh to form it) has no cost point and its note says so -- never a guessed number.
+Schemes and colours (fixed; Sanaa 2026-10-22, the 1-D main plots): ONLY the three ML variants -- SANAA + NN3 red, SANAA +
+  NN2 + NN3 (out-of-loop training) blue, SANAA + NN2 + NN3 (in-loop training) green -- against the comparators SSP-RK3 and
+  ARK3 in their 1-D colours (perf_plots.HUE SSPRK3 #bcbd22, ARK3 #ff7f0e).  No exact-scheme series, no other arm
+  (PLOT_SCHEMES; every other row is left out of the figures and the tables).
+Currency (one): C_meas for the comparators, C_adj = Cmeas - C_start - C_refresh for the ML variants (Sanaa 2026-10-22); no
+  wall figure.  An ML row without C_adj (and without C_refresh to form it) has no point and its note says so -- never a guessed
+  number.
 Plot rules: titles 'Step 5: ...' plus the case's equation in LaTeX; no code names on the canvas (schemes and cases in words);
   PNG only in <out>/<sub>/<case>/png (sub = performance_20261022), captions and the tables in <out>/<sub>/<case>/md.
 
@@ -58,10 +58,11 @@ for _k in ('rhem3_N3', 'rhem3_N2N3', 'rhem3_N2loopN3'):
     LW[_k] = 2.2
 SCHEMES = ('rhem3_N3', 'rhem3_N2N3', 'rhem3_N2loopN3', 'rhem3', 'rk3', 'ark3', 'rhem3_N2', 'rhem3_N2loop', 'rhem3_P1',
            'rhem3_all')
-CUR = ('cost', 'wall')
-CUR_LABEL = {'cost': r'$C$ ($C_{\mathrm{adj}}=C_{\mathrm{meas}}-C_{\mathrm{start}}-C_{\mathrm{refresh}}$; comparators '
-                     r'$C_{\mathrm{meas}}$)',
-             'wall': r'$t_{\mathrm{wall}}\ [\mathrm{s}]$'}
+CUR = ('cost',)                                     # Sanaa 2026-10-22: cost only (no wall figures), as the 1-D main plots
+CUR_LABEL = {'cost': r'$C_{\mathrm{meas}}$ (ML variants: $C_{\mathrm{adj}}=C_{\mathrm{meas}}-C_{\mathrm{start}}-'
+                     r'C_{\mathrm{refresh}}$)'}
+# the plotted schemes (Sanaa 2026-10-22, the 1-D main plots): the three ML variants against the comparators; NO exact arm
+PLOT_SCHEMES = ('rhem3_N3', 'rhem3_N2N3', 'rhem3_N2loopN3', 'rk3', 'ark3')
 STYLE = {'mathtext.fontset': 'cm', 'font.family': 'DejaVu Sans', 'font.size': 9, 'axes.titlesize': 9.5, 'legend.fontsize': 8,
          'axes.linewidth': 0.8, 'savefig.dpi': 300}                                       # == HOI benchmark/figures.STYLE
 C_RK3 = 2.51                                                                              # == HOI figures.C_RK3
@@ -583,7 +584,7 @@ def make(dirs, out, sub='performance_20261022', price_root=None, recost=None):
     merge_recost(rows, recost)
     if price_root:
         price_rows(rows, price_root)
-    T = perf_table(rows)
+    T = [t for t in perf_table(rows) if t['scheme'] in PLOT_SCHEMES]
     files = []
     lim = stability_limits(T)
     for case in sorted({t['case'] for t in T if t['case']}):
