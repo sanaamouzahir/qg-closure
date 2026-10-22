@@ -1,0 +1,445 @@
+"""S5 driver: a time integrator (the three-step scheme, or the comparators RK3 / ARK3) on one case of the 3-D JAX-Fluids
+lane, per rung M (dt = M h_RK3): error at the common end time against the case's RK3 reference, observed order from
+adjacent rungs, the full ledger (f count first), passes / fallbacks / halvings / rho, acoustic CFL, and the walls.
+
+    python s5_run.py preflight                                              (no jax; sha of the E31 reference files)
+    python s5_run.py run --case C --scheme rhem3|rk3|ark3 --out DIR [--M a,b] [--cend c] [--repeats 3]
+    python s5_run.py table --out DIR                                        (every DIR/*.json -> DIR/S5_TABLE.md)
+Cases (one configuration each; CASES below): E31 64^3 contexts on the ORCD GPU (the E31 prelude of
+integrators/tests/gpu/identity_3d.py: e31_run_x4r2_v3 setup_process + make_ctx31, its reference registry REFS_DEFAULT +
+DXA.REFS_ADD, files <dir>/<key>/h4_<c:06d>.npy, c = multiple of h_RK3 from t0, its err_at = the scheme norm of
+the reference); and the laptop 16^3 wiring contexts of ctx16.py (TGV16, SLAB16), whose reference is the package's own
+RK3 (integrators/baseline/rk3.py) at h_RK3 / 32 computed in the same process (h / 4 is reference-limited at 16^3).
+Per (case, scheme, M): one warm-up run (cold: compiles every primitive; its wall is kept) + `repeats` timed runs; every
+wall stops after jax.block_until_ready on the end state; wall = median of the timed runs; compile_s = cold wall - wall.
+The counts (ledger) come from the first timed run and must be identical in every timed run (checked). One process per
+case (the slurm file loops); inside, every (scheme, M) is its own try / except, so a failure is a recorded row.
+"""
+import argparse
+import glob
+import json
+import math
+import os
+import sys
+import time
+import traceback
+
+DETFLAG = "--xla_gpu_deterministic_ops=true"
+assert "jax" not in sys.modules
+if DETFLAG not in os.environ.get("XLA_FLAGS", "").split():
+    os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " " + DETFLAG).strip()
+
+CODE = os.path.dirname(os.path.abspath(__file__))
+S5 = os.path.dirname(CODE)
+EXPW = os.path.dirname(S5)                                  # experiments/ of this tree (may be sparse on the laptop)
+ROOT = os.path.dirname(EXPW)
+GPU_DIR = os.path.join(ROOT, "integrators", "tests", "gpu")
+for _d in (ROOT, CODE):
+    if _d not in sys.path:
+        sys.path.insert(0, _d)
+
+# one configuration per case: rungs M (the second = the first / 2 for an observed order), the end time c_end (in units of
+# h_RK3 from t0; a reference point of the case), the start rule.  Rungs and windows chosen from the E31 ladders and the
+# reference points the E31 reference entries list (results/DH|DS/entries/REF__<case>.json 'points').
+CASES = {
+    "TGVL_64": {"M": [10, 5], "cend": 200, "start": "half2", "name": "Taylor-Green 64^3"},
+    "KHr_64": {"M": [10, 5], "cend": 200, "start": "half2", "name": "Kelvin-Helmholtz 64^3 (lowest stiffness)"},
+    "SLABprm_64": {"M": [10, 5], "cend": 200, "start": "half2", "name": "slab with pressure 64^3"},
+    "H1_64": {"M": [113, 56.5], "cend": 904, "start": "half2", "name": "strong heater 64^3"},
+    "Q1a_64": {"M": [67, 33.5], "cend": 670, "start": "half2", "name": "weak heater 64^3"},
+    "HOT_64": {"M": [200, 100], "cend": 1600, "start": "ramp4", "name": "hot conduction bump 64^3 (unit dt_cond)"},
+    "TGV16": {"M": [4, 2], "cend": 24, "start": "half2", "name": "Taylor-Green 16^3 (laptop wiring)"},
+    "SLAB16": {"M": [4, 2], "cend": 24, "start": "half2", "name": "hot slab 16^3 (laptop wiring)"},
+}
+RK3_LADDER = [1, 1.25, 1.5, 2, 3]                              # the 3-D RK3 comparator ladder (plan section 6.1)
+REFCHK = {"H1_64": ("DH", "REFCHK8__H1_64"), "Q1a_64": ("DH", "REFCHK8__Q1a_64"), "HOT_64": ("DH", "REFCHK__HOT_64"),
+          "TGVL_64": ("DS", None), "KHr_64": ("DS", None), "SLABprm_64": ("DS", None)}
+ACFL_MAX = 1.6
+REF16_SUB = 32          # 16^3 wiring reference: RK3 at h/32 (h/4 is reference-limited there: |h/4 - h/32| = 2.4e-6 at c = 1)
+
+
+def jsonable(o):
+    if isinstance(o, dict):
+        return {str(k): jsonable(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [jsonable(v) for v in o]
+    if isinstance(o, (bool, int, str)) or o is None:
+        return o
+    if isinstance(o, float):
+        return o if math.isfinite(o) else repr(o)
+    try:
+        return float(o)
+    except Exception:                                        # noqa: BLE001
+        return str(o)
+
+
+# ------------------------------------------------------------------------------------------------ contexts
+class Case:
+    """the case behind one run: prob, u0, t0, h, err(c, u), err_ref(c), smax"""
+
+    def __init__(self, name):
+        self.name = name
+        self.spec = CASES[name]
+        if name.endswith("16"):
+            self._ctx16()
+        else:
+            self._e31()
+
+    def _e31(self):
+        sys.path.insert(0, GPU_DIR)
+        import identity_3d as ID
+        from integrators.rhs import jaxfluids_heat as JH
+        ID.check_ref_files()
+        R31, cx = ID.context("e31_run_x4r2_v3", self.name)
+        self.R31, self.cx = R31, cx
+        self.u0, self.t0, self.h = cx.S.u, cx.S.t, cx.S.h_rk3
+        self.prob = JH.Prob3D(cx, JH.norm_weights(R31.Z, self.u0))
+        self.smax = R31.make_smax(cx)
+        self.dx = [float(x) for x in cx.ops.sc.dx]
+        self.info = {"h_rk3": self.h, "t0": self.t0, "dx": self.dx, "recon": cx.recon_info["flag"],
+                     "reference": R31.refs().get(R31.ref_key(self.name)), "context": "E31 (make_ctx31)"}
+
+    def err(self, c, u):
+        if hasattr(self, "R31"):
+            return self.R31.err_at(self.name, c, u)
+        uref = self.refs.get(int(round(c))) if abs(c - round(c)) < 1e-9 else None
+        if uref is None:
+            return None
+        return float(self.cx.S6.Norm(uref)(u - uref))
+
+    def err_ref(self, c):
+        """the reference's own error estimate at c: |h4 - h8| in the scheme norm (h8 file beside the h4 file), and the
+        E31 reference-check row nearest c (R, p, e_ref) when the case has one"""
+        out = {}
+        if hasattr(self, "R31"):
+            import numpy as np
+            p4 = self.R31.ref_path(self.name, c)
+            if p4 is not None:
+                p8 = os.path.join(os.path.dirname(p4), "h8_%06d.npy" % int(round(c)))
+                if os.path.exists(p8):
+                    a4, a8 = np.load(p4), np.load(p8)
+                    import jax.numpy as jnp
+                    u8 = jnp.asarray(a8)
+                    out["e_h4_vs_h8"] = float(self.R31.Z.S6.Norm(u8)(jnp.asarray(a4) - u8))
+            lane, ent = REFCHK.get(self.name, (None, None))
+            if ent:
+                pe = os.path.join(self.R31.RES, lane, "entries", ent + ".json")
+                if os.path.exists(pe):
+                    rows = (json.load(open(pe)).get("row") or {}).get("rows") or []
+                    if rows:
+                        r = min(rows, key=lambda x: abs(float(x.get("c", 0)) - c))
+                        out["refchk"] = {k: r.get(k) for k in ("c", "R", "p", "e_ref", "e_h", "e_h2", "p_le_half",
+                                                                "e_h4_vs8")}
+        else:
+            out["note"] = "own RK3 h/4 reference (laptop wiring); no h/8 check"
+        return out
+
+    def _ctx16(self):
+        import ctx16
+        from integrators.rhs import jaxfluids_heat as JH
+        from integrators.baseline import rk3 as RK
+        import jax
+        cx = ctx16.make_ctx(self.name)
+        self.cx = cx
+        self.u0, self.t0, self.h = cx.S.u, cx.S.t, cx.S.h_rk3
+        self.prob = JH.Prob3D(cx, cx.norm_weights)
+        self.smax = ctx16.smax_fn(cx)
+        self.dx = cx.info["dx"]
+        self.info = dict(cx.info, recon=cx.recon_info["flag"], context="ctx16 (laptop wiring)")
+        step = RK.make_rk3(cx.ops._f, jit=jax.jit)
+        t1 = time.perf_counter()
+        u, refs = self.u0, {0: self.u0}
+        hs = self.h / REF16_SUB
+        for c in range(1, int(self.spec["cend"]) + 1):
+            for _ in range(REF16_SUB):
+                u = step(u, hs)
+            refs[c] = u
+        jax.block_until_ready(u)
+        self.refs = refs
+        self.info["reference"] = {"src": "integrators/baseline/rk3.py at h_RK3/%d, same process" % REF16_SUB, "wall_s":
+                                  time.perf_counter() - t1}
+
+
+# ------------------------------------------------------------------------------------------------ one run of a scheme
+def _block(u):
+    from integrators.tools import ledger3d as LG
+    return LG.block(u)
+
+
+def run_rhem3(case, M, obs=None, opts=None):
+    from integrators.scheme import rhem3 as R3, march3 as M3
+    prob = case.prob
+    dt = M * case.h
+    nint = max(3, int(math.floor(case.spec["cend"] / M + 1e-9)))
+    t_end = case.t0 + nint * M * case.h
+    sch = R3.RHEM3(prob, **(opts or {}))
+    steps = []
+
+    def on_step(S, rec, u_prev):
+        prob.take()
+        steps.append(rec)
+        if obs is not None:
+            obs(S["t"], S["u"])
+
+    def on_start(S, recs):
+        prob.take()
+        if obs is not None:
+            obs(S["t"], S["u"])
+
+    t1 = time.perf_counter()
+    res = M3.march(sch, case.u0, case.t0, dt, t_end, start=case.spec["start"], on_step=on_step, on_start=on_start,
+                   on_fail=lambda ex, info: prob.take())
+    _block(res["u"])
+    wall = time.perf_counter() - t1
+    three = [r for r in steps if r.get("kind") == "three_step"]
+    rho = [x for r in three for x in (r.get("rho") or []) if x is not None]
+    out = {"status": res["status"], "halvings": len(res["halvings"]), "halving_reasons": [h["reason"] for h in
+                                                                                         res["halvings"]],
+           "dt_final": res["dt_final"], "t_end": res["t"], "n_three_step": len(three),
+           "passes_per_step": [r.get("npass") for r in three],
+           "newton_fallbacks": sum(int(r.get("n_switch", 0)) for r in three),
+           "newton_corrections": sum(int(r.get("n_corr_newton", 0)) for r in three),
+           "rho_pred_range": [min(rho), max(rho)] if rho else None,
+           "e_est": [r.get("e_est") for r in three], "counters": dict(sch.cnt.d),
+           "ledger": sch.led.totals_by_key(), "ledger_by_comp": sch.led.totals_by_comp(),
+           "retraces": sch.retrace.retraced(), "kernel_traces": dict(sch.retrace.traces)}
+    return res["u"], res["t"], wall, out
+
+
+def run_rk3(case, M, obs=None):
+    import jax
+    from integrators.baseline import rk3 as RK
+    from integrators.tools import ledger3d as LG
+    prob = case.prob
+    dt = M * case.h
+    n = int(math.floor(case.spec["cend"] / M + 1e-9))
+    step = RK.make_rk3(prob._f, jit=jax.jit)
+    led = LG.Ledger()
+    t1 = time.perf_counter()
+    u = case.u0
+    for k in range(1, n + 1):
+        u = step(u, dt)
+        led.charge("f", RK.F_PER_STEP)
+        led.charge(LG.vkey("axpy", u.size), 6)
+        if obs is not None:
+            obs(case.t0 + k * dt, u)
+    _block(u)
+    wall = time.perf_counter() - t1
+    ok = bool(jax.numpy.all(jax.numpy.isfinite(u)))
+    return u, case.t0 + n * dt, wall, {"status": "ok" if ok else "nonfinite", "steps": n, "ledger": led.totals_by_key(),
+                                       "halvings": 0}
+
+
+def run_ark3(case, M, obs=None):
+    from integrators.baseline import ark3 as A3
+    prob = case.prob
+    dt = M * case.h
+    n = int(math.floor(case.spec["cend"] / M + 1e-9))
+    sch = A3.ARK3(prob)
+
+    def on_step(k, t, u):
+        prob.take()
+        if obs is not None:
+            obs(t, u)
+
+    t1 = time.perf_counter()
+    res = A3.march(sch, case.u0, case.t0, dt, n, on_step=on_step)
+    _block(res["u"])
+    wall = time.perf_counter() - t1
+    return res["u"], res["t"], wall, {"status": res["status"], "steps": res["steps"], "counters": dict(sch.c),
+                                      "ledger": sch.led.totals_by_key(), "halvings": 0}
+
+
+RUNNERS = {"rhem3": run_rhem3, "rk3": run_rk3, "ark3": run_ark3}
+
+
+def cell(case, scheme, M, repeats):
+    """one (case, scheme, M): warm-up + timed repeats, errors at every reference point the march passes, the row"""
+    import numpy as np
+    run = RUNNERS[scheme]
+    dt = M * case.h
+    acfl = float(case.smax(case.u0)) * dt / min(case.dx)
+    row = {"case": case.name, "scheme": scheme, "M": M, "dt_over_h": M, "dt": dt, "h_rk3": case.h,
+           "acoustic_cfl_u0": acfl, "cend": case.spec["cend"]}
+    if acfl > ACFL_MAX:
+        row["status"] = "not_run:outside_envelope_acoustic_cfl"
+        return row
+    errs = {}
+
+    def obs(tt, uu):                                         # errors at every reference point the march passes
+        c = (tt - case.t0) / case.h
+        if abs(c - round(c)) < 1e-6:
+            e = case.err(int(round(c)), uu)
+            if e is not None:
+                errs[int(round(c))] = e
+
+    u, t, wall0, info0 = run(case, M, obs=obs)               # cold run: compiles; errors observed (host syncs)
+    row["wall_cold_s"] = wall0
+    row["errors"] = errs
+    walls, ledgers, hashes = [], [], []
+    for _ in range(int(repeats)):
+        u2, t2, w, info = run(case, M)
+        walls.append(w)
+        ledgers.append(info.get("ledger"))
+        hashes.append(float(np.asarray(case.prob.norm(u2))))
+        info_t = info
+    row.update(info_t if repeats else info0)
+    row["status_cold"] = info0.get("status")
+    row["t_end"] = t
+    row["walls_s"] = walls
+    row["wall_s"] = sorted(walls)[len(walls) // 2] if walls else None
+    row["cold_minus_wall_s"] = (wall0 - row["wall_s"]) if walls else None
+    row["compile_s"] = max(0.0, row["cold_minus_wall_s"]) if walls else None     # cold run = compile + one march + errors
+    row["counts_identical_over_repeats"] = all(l == ledgers[0] for l in ledgers) if ledgers else None
+    row["end_norm_identical_over_repeats"] = (len(set(hashes)) == 1) if hashes else None
+    row["f_count"] = (row.get("ledger") or {}).get("f")
+    cT = (t - case.t0) / case.h
+    row["Nt"] = int(round((t - case.t0) / dt)) if dt > 0 else None
+    row["c_T"] = cT
+    row["err_T"] = errs.get(int(round(cT))) if abs(cT - round(cT)) < 1e-6 else None
+    try:
+        row["e_ref_T"] = case.err_ref(int(round(cT)))
+    except Exception as ex:                                  # noqa: BLE001
+        row["e_ref_T"] = {"error": "%s: %s" % (type(ex).__name__, str(ex)[:200])}
+    return row
+
+
+def run_case(a):
+    os.makedirs(a.out, exist_ok=True)
+    res = {"case": a.case, "scheme": a.scheme, "rows": [], "job": os.environ.get("SLURM_JOB_ID"),
+           "node": os.environ.get("SLURMD_NODENAME")}
+    t0w = time.perf_counter()
+    try:
+        case = Case(a.case)
+        import jax
+        res.update(info=case.info, gpu=str(jax.devices()[0].device_kind), jax=jax.__version__,
+                   x64=bool(jax.config.read("jax_enable_x64")), name=case.spec["name"])
+        if a.M:
+            Ms = [float(x) if "." in x else int(x) for x in a.M.split(",")]
+        elif a.scheme == "rk3":
+            Ms = RK3_LADDER
+        else:
+            Ms = case.spec["M"]
+        if a.cend:
+            case.spec = dict(case.spec, cend=float(a.cend))
+        if a.scheme != "rk3" and not a.M:                    # the envelope (acoustic CFL <= 1.6): halve the pair if needed
+            acfl = lambda M: float(case.smax(case.u0)) * M * case.h / min(case.dx)    # noqa: E731
+            req = list(Ms)
+            while acfl(Ms[0]) > ACFL_MAX and Ms[0] > 1e-3:
+                Ms = [m / 2.0 for m in Ms]
+            res["M_requested"], res["M_used"] = req, Ms
+        for M in Ms:
+            try:
+                row = cell(case, a.scheme, M, a.repeats)
+            except Exception as ex:                          # noqa: BLE001  one rung's failure is a row
+                row = {"case": a.case, "scheme": a.scheme, "M": M, "status": "error:%s" % type(ex).__name__,
+                       "error": str(ex)[:2000], "traceback": traceback.format_exc()[-4000:]}
+            res["rows"].append(row)
+            print("== %s %s x%s: %s  err_T %s  f %s  wall %s  compile %s" % (
+                a.case, a.scheme, M, row.get("status"), row.get("err_T"), row.get("f_count"), row.get("wall_s"),
+                row.get("compile_s")), flush=True)
+            json.dump(jsonable(res), open(os.path.join(a.out, "%s__%s.json" % (a.case, a.scheme)), "w"), indent=1)
+        orders(res["rows"])
+    except Exception as ex:                                  # noqa: BLE001
+        res["status"] = "error:%s" % type(ex).__name__
+        res["error"] = str(ex)[:2000]
+        res["traceback"] = traceback.format_exc()[-4000:]
+        print("== %s %s: CASE ERROR %s" % (a.case, a.scheme, res["error"][:300]), flush=True)
+    res["wall_total_s"] = time.perf_counter() - t0w
+    json.dump(jsonable(res), open(os.path.join(a.out, "%s__%s.json" % (a.case, a.scheme)), "w"), indent=1)
+    return 0 if res.get("status") is None else 1
+
+
+def orders(rows):
+    """observed order between adjacent rungs at the END time T both reached: p = ln(e1/e2) / ln(M1/M2); no order when
+    the two rungs end at different reference times (e.g. an RK3 rung whose steps do not land on the window end)"""
+    ok = [r for r in rows if isinstance(r.get("errors"), dict) and r["errors"]]
+    for r in rows:
+        r.pop("order_vs_prev", None)
+    for r1, r2 in zip(ok, ok[1:]):
+        c1, c2 = r1.get("c_T"), r2.get("c_T")
+        if c1 is None or c2 is None or abs(c1 - c2) > 1e-6 or abs(c1 - round(c1)) > 1e-6:
+            continue
+        c = int(round(c1))
+        if str(c) in r1["errors"] and c not in r1["errors"]:
+            c = str(c)
+        if c not in r1["errors"] or c not in r2["errors"]:
+            continue
+        e1, e2 = r1["errors"][c], r2["errors"][c]
+        p = math.log(e1 / e2) / math.log(r1["M"] / r2["M"]) if e1 > 0 and e2 > 0 and r1["M"] != r2["M"] else None
+        r2["order_vs_prev"] = {"c": c, "M_prev": r1["M"], "e_prev": e1, "e": e2, "p": p}
+
+
+def table(a):
+    rows = []
+    for p in sorted(glob.glob(os.path.join(a.out, "*.json"))):
+        d = json.load(open(p))
+        orders(d.get("rows", []))
+        for r in d.get("rows", []):
+            rows.append(r)
+        if d.get("status"):
+            rows.append({"case": d.get("case"), "scheme": d.get("scheme"), "status": d["status"], "error": d.get("error")})
+    L = ["# S5: per (case, scheme, M)", "",
+         "dt = M h_RK3. Error = the scheme norm of the difference with the RK3 reference at T (end of the march). Order "
+         "p = ln(e_prev / e) / ln(M_prev / M) at the largest common reference time. Wall = median of the timed runs "
+         "after one warm-up; compile = cold wall - wall. e_ref = |h/4 - h/8| of the reference at T where it exists.",
+         "", "| case | scheme | M | dt | Nt | acoustic CFL | error at T | order | e_ref (h4-h8) | f | passes/step "
+             "(mean, max) | Newton fallbacks | halvings | rho range | wall s | compile s | status |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+
+    def g(x, f="%.3g"):
+        try:
+            return f % x
+        except TypeError:
+            return "-" if x is None else str(x)
+    for r in rows:
+        pp = [x for x in (r.get("passes_per_step") or []) if x is not None]
+        er = (r.get("e_ref_T") or {}).get("e_h4_vs_h8")
+        orr = (r.get("order_vs_prev") or {}).get("p")
+        rr = r.get("rho_pred_range")
+        L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            r.get("case"), r.get("scheme"), g(r.get("M"), "%g"), g(r.get("dt")), g(r.get("Nt"), "%d"),
+            g(r.get("acoustic_cfl_u0"), "%.2f"), g(r.get("err_T")), g(orr, "%.2f"), g(er), g(r.get("f_count"), "%d"),
+            ("%.1f, %d" % (sum(pp) / len(pp), max(pp))) if pp else "-", g(r.get("newton_fallbacks"), "%d"),
+            g(r.get("halvings"), "%d"), ("%.2g-%.2g" % tuple(rr)) if rr else "-", g(r.get("wall_s"), "%.2f"),
+            g(r.get("compile_s"), "%.1f"), r.get("status")))
+    open(os.path.join(a.out, "S5_TABLE.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
+    print("\n".join(L))
+    return 0
+
+
+def preflight():
+    sys.path.insert(0, GPU_DIR)
+    import identity_3d as ID
+    ID.check_ref_files()
+    from integrators.scheme import rhem3, march3  # noqa: F401
+    from integrators.baseline import rk3, ark3  # noqa: F401
+    from integrators.tools import ledger3d  # noqa: F401
+    assert "jax" not in sys.modules, "a module imported jax at import time"
+    print("== preflight ok: E31 reference files sha-checked; rhem3 / march3 / rk3 / ark3 / ledger3d import jax-free")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    sp.add_parser("preflight")
+    r = sp.add_parser("run")
+    r.add_argument("--case", required=True, choices=sorted(CASES))
+    r.add_argument("--scheme", default="rhem3", choices=sorted(RUNNERS))
+    r.add_argument("--M", default="")
+    r.add_argument("--cend", default="")
+    r.add_argument("--repeats", type=int, default=3)
+    r.add_argument("--out", required=True)
+    t = sp.add_parser("table")
+    t.add_argument("--out", required=True)
+    a = ap.parse_args()
+    if a.cmd == "preflight":
+        sys.exit(preflight())
+    if a.cmd == "table":
+        sys.exit(table(a))
+    sys.exit(run_case(a))
+
+
+if __name__ == "__main__":
+    main()
