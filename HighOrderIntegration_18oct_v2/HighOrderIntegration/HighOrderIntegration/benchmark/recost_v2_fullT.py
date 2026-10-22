@@ -42,7 +42,8 @@ GAP DECOMPOSITION (f-equivalents, per pair; gap = Cmeas_ML - Cmeas_exact)
   python -m HighOrderIntegration.benchmark.recost_v2_fullT plan    [--M 512,1024] [--with-2048] [--picard-rates 0.5,0.9]
   python -m HighOrderIntegration.benchmark.recost_v2_fullT prices  --out DIR --price-dir PDIR [--M ...] [--dry-run]
   python -m HighOrderIntegration.benchmark.recost_v2_fullT runs    --out DIR --price-dir PDIR --pool N [--repeats 5] [--dry-run]
-  python -m HighOrderIntegration.benchmark.recost_v2_fullT summary --out DIR [--comparator-groups T1hiM,T5hiM]
+  python -m HighOrderIntegration.benchmark.recost_v2_fullT summary --out DIR [--comparator-groups T1hiM,T5hiM] [--comparators-only]
+  (--comparators-only: only <out>/comparators/<group>/ is written, the v2 cells / summary / plots are not read or touched)
   (internal: netprices F M --price-dir PDIR ; ref F M ; cell F M arm pr Nt --out DIR --price-dir PDIR --repeats R)"""
 import os, sys, csv, json, math, time, socket, subprocess
 
@@ -354,7 +355,23 @@ def plot_rows(rows):
                  price_table=r.get('price_table', ''), price_table_sha256=r.get('price_table_sha256', ''), node=r.get('node', ''))
             for r in rows]
 
-def stage_summary(out, comparator_groups=()):
+def stage_comparator_plots(out, comparator_groups):
+    """the comparator part of `summary` only: perf_plots.plot_cost_v1 of each group's rows dir into <out>/comparators/<group>/
+    (csv/cost_v1_{cells,order,stability}.csv + png/pdf). Touches nothing of the v2 outputs. Returns the exit code."""
+    from . import perf_plots as PP
+    from .. import paths
+    rc = 0
+    for g in comparator_groups:
+        try:
+            r = PP.plot_cost_v1(paths.rows_dir(g), os.path.join(out, 'comparators', g))
+            print(f"comparator plots {g}: {len(r['tables']['cells'])} cells, {len(r['files'])} files -> {os.path.join(out, 'comparators', g)}", flush=True)
+        except Exception as e: print(f'comparator plots {g} FAILED: {type(e).__name__}: {e}', flush=True); rc = 1
+    return rc
+
+def stage_summary(out, comparator_groups=(), comparators_only=False):
+    if comparators_only:                      # missing-prices job (21 Oct): the comparator plots / tables only, v2 outputs untouched
+        if not comparator_groups: raise SystemExit('summary --comparators-only needs --comparator-groups')
+        return stage_comparator_plots(out, comparator_groups)
     rows = read_cells(out); rc = 0
     if any(k in DECLARED for r in rows for k in r): raise SystemExit('declared-currency column in the cells (never in cost-lane outputs)')
     _write(os.path.join(out, 'csv', 'v2_cells.csv'), rows)
@@ -365,15 +382,11 @@ def stage_summary(out, comparator_groups=()):
               f"wall ratio {s['wall_ratio']:.3f} (old {s['old_wall_ratio']}); gap {s['gap']:.1f} = a {s['a_extra_passes']:.1f} + b {s['b_skipped_exact_est']:.1f} "
               f"+ c {s['c_nn_feat']:.1f} + residual {s['residual_abc']:.1f}", flush=True)
     from . import perf_plots as PP
-    from .. import paths
     try:
         pr = plot_rows(rows); p = os.path.join(out, 'csv', 'v2_plot_rows.csv'); _write(p, pr)
         PP.plot_cost_v1(p, os.path.join(out, 'v2'))
     except Exception as e: print(f'v2 plots FAILED: {type(e).__name__}: {e}', flush=True); rc = 1
-    for g in comparator_groups:
-        try: PP.plot_cost_v1(paths.rows_dir(g), os.path.join(out, 'comparators', g))
-        except Exception as e: print(f'comparator plots {g} FAILED: {type(e).__name__}: {e}', flush=True); rc = 1
-    return rc
+    return max(rc, stage_comparator_plots(out, comparator_groups))
 
 # ------------------------------------------------------------------ CLI ----------------------------------------------------------
 def main(argv):
@@ -386,6 +399,7 @@ def main(argv):
     ap.add_argument('--out', default=''); ap.add_argument('--price-dir', default='')
     ap.add_argument('--pool', type=int, default=int(os.environ.get('NSLOTS') or 1)); ap.add_argument('--repeats', type=int, default=REPEATS)
     ap.add_argument('--comparator-groups', default=''); ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--comparators-only', action='store_true', help='summary: only the comparator plots / tables of --comparator-groups')
     a = ap.parse_args(argv)
     Ms = check_M(_list(a.M, int) + ([M_2048] if a.with_2048 and M_2048 not in _list(a.M, int) else []))
     prs = _list(a.picard_rates, float)
@@ -398,7 +412,7 @@ def main(argv):
     if a.cmd == 'summary' and not out: raise SystemExit('summary: --out is required')
     if a.cmd == 'prices': return stage_prices(Ms, out, pdir, dry_run=a.dry_run)
     if a.cmd == 'runs': print_plan(Ms, prs, out, pdir); return stage_runs(Ms, prs, out, pdir, max(1, a.pool), a.repeats, dry_run=a.dry_run)
-    if a.cmd == 'summary': return stage_summary(out, _list(a.comparator_groups))
+    if a.cmd == 'summary': return stage_summary(out, _list(a.comparator_groups), comparators_only=a.comparators_only)
     if a.cmd == 'netprices':
         if not pdir: raise SystemExit('netprices: --price-dir is required')
         F, M = a.args; check_M([M]); return netprices(F, int(M), pdir)

@@ -13,7 +13,9 @@ requested group with M < 512 is refused (M_MIN; the guard is not loosened). Stag
 (benchmark.group.done_path) is absent, heaviest first. A pair task is benchmark.group.run_setting(group, setting, [scheme]):
 the comparators' own code path (campaign ladder, rung rows kept on resume, bisection, failure row, done marker), so the rows
 land in paths.rows_dir(group) (HOI_RESULTS = data/comparators via scripts/env.sh) beside the T1 / T5 rows.
-Timing as the m512 comparator plan: HOI_TIMING_REPEATS=1, HOI_TIMING_WARMUP=0 (all M here are >= 512).
+Timing (Sanaa wall rule, 21 Oct): HOI_TIMING_REPEATS=3, HOI_TIMING_WARMUP=1 = 1 discarded warm-up + MEDIAN of 3 timed runs per
+rung (row wall_rule warmup1_median3; the env of every pair task, it overrides any parent value -- nnpred_nnest_runs._run_one
+merges os.environ, THREAD_ENV, then task.env). Before the missing-prices job (21 Oct) this was 1 / 0 (warmup0_median1).
 Each task is its own single-threaded process (OMP/MKL/OPENBLAS = 1) launched by benchmark.nnpred_nnest_runs.run_pool; a
 failing task is recorded and the others go on. HOI_GIT_HASH of a task = <bundle commit>+v3comparators:<sha12 of this file>.
 Outputs (--out = data/comparators/testing/Step1_NoML_Step2_NNcorrection_Step3_NNest): csv/comparators_plan.csv,
@@ -39,7 +41,7 @@ GROUPS_256 = ('T1', 'T5'); M_256 = 256          # --rerun-256-comparators: the r
 STAGES = ('all', 'prices', 'pool')
 COMP = ('ARK3', 'ARK3-NI', 'ETDRK4', 'EXPRB43', 'ROS3P', 'SDIRK3', 'BDF4', 'SSPRK3', 'rHEM3', 'SANAA5-num')
 MS = (512, 1024, 2048)
-TIMING_ENV = {'HOI_TIMING_REPEATS': '1', 'HOI_TIMING_WARMUP': '0'}
+TIMING_ENV = {'HOI_TIMING_REPEATS': '3', 'HOI_TIMING_WARMUP': '1'}          # Sanaa wall rule: 1 discarded warm-up + median of 3
 SCHEME_WEIGHT = {'ETDRK4': 4.0, 'EXPRB43': 4.0, 'BDF4': 1.5, 'SDIRK3': 1.5, 'ROS3P': 1.5}   # ordering hint only (heaviest first)
 
 def _list(spec, cast=str):

@@ -6,6 +6,8 @@ seconds with its name instead of hours in:
   scripts/submit_cost_v1_comparators_and_v2.sh                         (prices CLI, recost_v2_fullT, comparators, group, perf_plots, ledger)
   scripts/submit_Step1_NoML_Step2_NNcorrection_Step3_NNest_fullT.sh    (evaluate and everything it calls)
   scripts/submit_recost_old_bigM.sh                                    (recost_old_bigM driver + summary)
+  scripts/submit_comparators_missing_prices.sh                         (prices --append, missing_prices checks, comparators,
+                                                                       recost_v2_fullT summary --comparators-only)
 
   python -m HighOrderIntegration.benchmark.import_gate                 # static closure of the deployed files (exit 2 if a module
                                                                        # any import names is absent), then import every module
@@ -29,6 +31,7 @@ ENTRIES = [
     'HighOrderIntegration.benchmark.recost_old_bigM',            # scripts/submit_recost_old_bigM.sh (recost lane)
     'HighOrderIntegration.benchmark.recost_old_bigM_summary',
     'HighOrderIntegration.benchmark.prices',
+    'HighOrderIntegration.benchmark.missing_prices',             # scripts/submit_comparators_missing_prices.sh (cost lane fix)
     'HighOrderIntegration.benchmark.group',
     'HighOrderIntegration.benchmark.perf_plots',
     'HighOrderIntegration.benchmark.ledger',
@@ -48,6 +51,7 @@ MODULES = [
     'HighOrderIntegration.benchmark.group',
     'HighOrderIntegration.benchmark.instrument',
     'HighOrderIntegration.benchmark.ledger',
+    'HighOrderIntegration.benchmark.missing_prices',
     'HighOrderIntegration.benchmark.nnpred_nnest_runs',
     'HighOrderIntegration.benchmark.perf_plots',
     'HighOrderIntegration.benchmark.prices',

@@ -441,7 +441,7 @@ def make_group(group, root=None):
 # The older v2 path above (make_group: meas / wall / C_5 / C_1 panels) is left as it was: the running v2 job
 # (nnpred_nnest_runs stage 3) and tests/test_nnpred_nnest_runs.py read it.
 COST_V1_COLS = ('family', 'setting', 'M', 'Nt', 'dt', 'method', 'kind', 'label', 'err', 'stable', 'rejected_regime', 'Cmeas', 'Cmeas_def',
-                'Cmeas_source', 'Cmeas_olddef', 'wall', 'T_model', 'coverage', 'price_table', 'price_table_sha256', 'ledger_json', 'node')
+                'Cmeas_source', 'Cmeas_olddef', 'wall', 'wall_rule', 'T_model', 'coverage', 'price_table', 'price_table_sha256', 'ledger_json', 'node')
 COST_V1_DECLARED = ('C_5', 'C_1', 'costm', 'cost', 'cost1d', 'cost3d', 'cost_meas_noNN')
 
 def _cost_v1_rows(rows_csv):
@@ -475,7 +475,7 @@ def plot_cost_v1(rows_csv, out_root):
                           method=r.get('arm') or r.get('scheme'), kind='arm' if r.get('arm') else 'scheme', label=r.get('label'),
                           err=E._x(r, 'err', np.inf), stable=bool(r.get('stable')), rejected_regime=bool(r.get('rejected_regime')),
                           Cmeas=E._x(r, 'Cmeas'), Cmeas_def=r.get('Cmeas_def'), Cmeas_source=r.get('Cmeas_source') if r.get('Cmeas_def') == 'ledger_v1' else 'old definition',
-                          Cmeas_olddef=E._x(r, 'Cmeas_olddef'), wall=E._x(r, 'wall'), T_model=E._x(r, 'T_model'), coverage=E._x(r, 'coverage'),
+                          Cmeas_olddef=E._x(r, 'Cmeas_olddef'), wall=E._x(r, 'wall'), wall_rule=r.get('wall_rule', ''), T_model=E._x(r, 'T_model'), coverage=E._x(r, 'coverage'),
                           price_table=r.get('price_table', ''), price_table_sha256=r.get('price_table_sha256', ''), ledger_json=r.get('ledger_json', ''),
                           node=r.get('node', '')))
     cells.sort(key=lambda c: (str(c['family']), str(c['setting']), c['M'], str(c['method']), E._x(c, 'Nt', 0.0)))

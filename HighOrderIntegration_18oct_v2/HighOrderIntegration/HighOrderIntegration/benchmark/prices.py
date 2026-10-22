@@ -4,7 +4,8 @@ benchmark.ledger.load_prices.
 
 USAGE (from the bundle root; the CLI sets OMP/MKL/OPENBLAS_NUM_THREADS=1 before numpy is imported)
   python -m HighOrderIntegration.benchmark.prices --family F1 --M 512 --out DIR [--keys K1 K2 ...] [--expm-m-max 120]
-         [--kmax 1 2 3 4] [--gmres-m-max 120] [--dense auto|on|off] [--state ref|u0] [--h H]
+         [--kmax 1 2 3 4] [--gmres-m-max 120] [--gmres-m-cap auto|N] [--dense auto|on|off] [--state ref|u0] [--h H]
+  python -m HighOrderIntegration.benchmark.prices --family F1 --M 512 --out DIR --append [--keys ...] [--reason TEXT]
   --family: a family id (F1..F6, equations.FAMILIES, default constructor arguments) or a full equation spec
             'F1:S=50,kappa0=1' (benchmark.run.parse_spec; M is appended). --keys: exact keys or key prefixes ('expm_phi').
 OUTPUT  DIR/csv/prices_<family>_M<M>.csv  (columns key, median_s, min_s, max_s, q25_s, q75_s, K_per_batch, n_trials, n_warm,
@@ -45,9 +46,24 @@ KEYS (every one calls the code's own function; n = problem size, bw = half-bandw
                      work; H = a shift-and-invert Arnoldi Hessenberg of the realistic h L built with the code's own factor
                      (_si_factor = CyclicBandedFactor(shifted(1, hL, -gamma))) and MGS two passes as _arnoldi_si; at an
                      exact breakdown the basis is continued with a random orthogonalised vector. m = 1..min(expm_m_max, n).
+  AUGMENTED (EXPRB43 non-autonomous form, n + 1; cost lane fix 21 Oct, job 1903655 PricingError): the banded factor pieces
+     of shifted(1, h Ja, -g), Ja = J.embed(n + 1) + the f_t column (i, n) -> wood_setup/wood_apply[bw=B,s=S_J+1,r|c] (the f_t
+     column is one more corner column; a zero f_t, e.g. an autonomous default constructor, is replaced by a STRUCTURAL
+     non-zero column so the key the non-autonomous settings emit is priced: the Woodbury cost depends on s, not on values);
+     dense: dense_lu/dense_solve[n=N+1,r|c] of I - g h Ja (the dense augmented Jacobian, F5)
   gmres_small[m=J]   the scalar bookkeeping of inner iteration J of scipy gmres (J-1 Givens rotations + lartg + the S
                      update), copied from scipy/sparse/linalg/_isolve/iterative.py (scipy has no callable for it); the
                      cycle-end back-substitution (O(J^2) scalars) is NOT priced (solvers.gmres_charges does not charge it).
+                     m = 1..gmres_m_max measured; beyond, up to gmres_m_cap (default 'auto' = n + 1: full GMRES has
+                     restart = n, the largest system is the n + 1 augmented one), the rule is: fresh ANCHORS timed every
+                     GMRES_ANCHOR_STEP from gmres_m_max // 2 to the cap (anchors > gmres_m_max are written as measured
+                     rows), a least-squares fit a + b m on the anchors (the known O(m) scaling: m - 1 Givens rotations), and
+                     every other m in (gmres_m_max, cap] priced by the fit with warning 'extrapolated: ...' in its row
+                     (K_per_batch = n_trials = n_warm = 0). Never silent: the fit, its residual and the anchor check at
+                     m = gmres_m_max are in the json provenance (gmres_fit).
+  APPEND MODE (append_missing / CLI --append): measure only keys absent from an existing table and append them; the old
+     bytes of the csv are kept verbatim (sha256 of the old prefix verified after the write), the json gets an 'appended'
+     entry (keys, old / new sha256, provenance); the table's protocol (state, h, gmres_m_max) is inherited from its json.
   nn[<net>]          nets={name: (forward_fn, x)}: forward_fn(x)
   feat[<set>]        featuresets={name: (build_fn, args, inner_counts)}: median(build_fn(*args)) - sum inner_counts[k] * price[k]
                      (inner keys must already be priced -> ValueError otherwise); a negative residual is clipped to 0 with a
@@ -62,6 +78,8 @@ import csv, json, math, time, socket, platform, datetime, types
 import numpy as np
 
 N_WARM = 3; N_TRIALS = 10; MIN_BATCH_S = 0.010; K_MAX = 1 << 22
+GMRES_ANCHOR_STEP = 64                                            # gmres_small fit anchors beyond gmres_m_max
+EXTRAP_TAG = 'extrapolated'
 G_REAL = 0.5; G_COMPLEX = 0.3021 + 0.1837j
 COLUMNS = ('key', 'median_s', 'min_s', 'max_s', 'q25_s', 'q75_s', 'K_per_batch', 'n_trials', 'n_warm', 'node', 'warning')
 
@@ -242,20 +260,23 @@ def _want(key, keys):
     return any(key == k or base == k or key.startswith(k) for k in keys)
 
 def measure_prices(family, M, out_root, keys=None, nets=None, featuresets=None, expm_m_max=120, kmax_set=(1, 2, 3, 4),
-                   bandwidths=None, gmres_m_max=120, lstsq_m_max=10, dense='auto', state='ref', h=None, protocol=None, seed=0, verbose=False):
+                   bandwidths=None, gmres_m_max=120, lstsq_m_max=10, dense='auto', state='ref', h=None, protocol=None, seed=0, verbose=False,
+                   gmres_m_cap='auto', skip_keys=None, write=True):
     """measure the price table of (family, M); writes DIR/csv/prices_<family>_M<M>.csv + DIR/json/prices_<family>_M<M>.json.
     keys: None = all, else exact keys or prefixes. bandwidths: None = those of L and the banded Jacobian, else an iterable
     (only matching ones are measured). protocol: {'n_warm', 'n_trials', 'min_batch_s'} overrides (tests only).
-    Returns (rows, provenance)."""
+    gmres_m_cap: 'auto' (n + 1), an int, or None / 0 (no gmres rows beyond gmres_m_max). skip_keys: keys never measured
+    (append mode: the keys already in the table). write=False: no table written. Returns (rows, provenance)."""
     proto = dict(n_warm=N_WARM, n_trials=N_TRIALS, min_batch_s=MIN_BATCH_S); proto.update(protocol or {})
     eq = build_problem(family, M); fam = eq.family if ':' in family else family
     u, t, src = realistic_state(eq, state)
     n = int(eq.n); Mi = int(getattr(eq, 'M', n)); h = float(eq.T) / 256.0 if h is None else float(h)
     rng = np.random.default_rng(seed); node = socket.gethostname()
-    rows = {}; notes = {}; warnings = {}; dense_flag = []
+    rows = {}; notes = {}; warnings = {}; dense_flag = []; skip = set(skip_keys or ())
+    rng_aug = np.random.default_rng(seed + 7919)                  # inputs of the new keys: the RNG stream of the original keys is unchanged
     def add(key, fn, note='', calls=1):
         """time fn (one untimed call first, so errors surface before timing); calls = primitive calls per fn()"""
-        if key in rows or not _want(key, keys): return
+        if key in rows or key in skip or not _want(key, keys): return
         fn()
         r = time_call(fn, **proto)
         for q in ('median_s', 'min_s', 'max_s', 'q25_s', 'q75_s'): r[q] = r[q] / calls
@@ -328,6 +349,23 @@ def measure_prices(family, M, out_root, keys=None, nets=None, featuresets=None, 
         cJa = Ja * 0.37; Ia = BandedOperator.eye(na)
         add(f'op_scale[bw={int(Ja.bw)}]', lambda Ja=Ja: Ja * 0.37, 'augmented Jacobian c * Ja (only if key new)')
         add(f'op_add[bw={int(Ja.bw)}]', lambda: Ia + cJa, 'I + c Ja augmented (only if key new)')
+        # the EXPRB43 factor of the AUGMENTED Jacobian, I - g h Ja: wood_*[bw=B, s=S_J+1] (the f_t column is one more corner
+        # column). A zero f_t at this state (autonomous default constructor) -> a structural non-zero column: the settings that
+        # augment emit that key, and the Woodbury cost depends on s, not on the values.
+        ftc = np.asarray(ftn, dtype=float)
+        if not np.any(ftc):
+            ftc = 1e-3 * (1.0 + rng_aug.random(n)); notes['aug_structural_ft'] = 'f_t column zero at the state: structural non-zero column used'
+        Jas = Jn.embed(n + 1) + BandedOperator(n + 1, {}, {(i, n): ftc[i] for i in range(n)})
+        aug_flag = []
+        _banded_entries(Jas * h, 'h Ja (augmented)', rng_aug, add, notes, aug_flag)
+        if aug_flag:                                   # the augmented factor took the dense fallback: its dense keys at n + 1
+            import scipy.linalg as sla
+            notes['aug_dense_fallback'] = aug_flag; Jasd = Jas.toarray()
+            for g in (G_REAL, G_COMPLEX):
+                Ad = np.eye(na, dtype=np.result_type(Jasd, g)) - g * h * Jasd; rc = _rc(Ad.dtype); lu = sla.lu_factor(Ad)
+                b = rng_aug.standard_normal(na).astype(Ad.dtype)
+                add(f'dense_lu[n={na},{rc}]', lambda Ad=Ad: sla.lu_factor(Ad), f'lu_factor(I - g h Ja) augmented (dense fallback), g={g}')
+                add(f'dense_solve[n={na},{rc}]', lambda lu=lu, b=b: sla.lu_solve(lu, b), f'lu_solve augmented (dense fallback), g={g}')
     from ..equations.base import Equation
     if type(eq).jac is not Equation.jac and jbw is None:
         add('jac_analytic', lambda: eq.jac(u, t), 'analytic problem.jac (no tangents)')
@@ -351,6 +389,13 @@ def measure_prices(family, M, out_root, keys=None, nets=None, featuresets=None, 
             b = v.astype(Ad.dtype)
             add(f'dense_lu[n={n},{rc}]', lambda Ad=Ad: sla.lu_factor(Ad), f'lu_factor(I - g h J), g={g}')
             add(f'dense_solve[n={n},{rc}]', lambda lu=lu, b=b: sla.lu_solve(lu, b), f'lu_solve, g={g}')
+        # the EXPRB43 dense AUGMENTED Jacobian (n + 1: f_t column, zero last row): factor + solve of I - g h Ja
+        # (job 1903655: dense_lu[n=M+2] on F5, n = M + 1)
+        for g in (G_REAL, G_COMPLEX):
+            Ada = np.eye(na, dtype=np.result_type(Jad, g)) - g * h * Jad; rc = _rc(Ada.dtype); lua = sla.lu_factor(Ada)
+            ba = rng_aug.standard_normal(na).astype(Ada.dtype)
+            add(f'dense_lu[n={na},{rc}]', lambda Ada=Ada: sla.lu_factor(Ada), f'lu_factor(I - g h Ja) dense augmented, g={g}')
+            add(f'dense_solve[n={na},{rc}]', lambda lua=lua, ba=ba: sla.lu_solve(lua, ba), f'lu_solve dense augmented, g={g}')
     # ---- vector ops, transforms
     for N in sorted({n, n + 1, Mi}):
         V1 = rng.standard_normal(N); w = rng.standard_normal(N); x = rng.standard_normal(N)
@@ -383,6 +428,9 @@ def measure_prices(family, M, out_root, keys=None, nets=None, featuresets=None, 
     # ---- gmres bookkeeping
     for j in range(1, int(gmres_m_max) + 1):
         if _want(f'gmres_small[m={j}]', keys): add(f'gmres_small[m={j}]', _gmres_small_fn(j, rng), 'scipy gmres Givens block')
+    cap = (max(n, Mi) + 1) if gmres_m_cap == 'auto' else int(gmres_m_cap or 0)
+    gmres_fit = _gmres_beyond(int(gmres_m_max), cap, keys, skip, rows, notes, node, proto, seed, verbose) if cap > int(gmres_m_max) else None
+    if gmres_fit and gmres_fit.get('warning'): warnings['gmres_fit'] = gmres_fit['warning']
     # ---- networks (torch single thread when torch is in use)
     for name, (fwd, xin) in (nets or {}).items():
         if 'torch' in sys.modules:
@@ -406,10 +454,48 @@ def measure_prices(family, M, out_root, keys=None, nets=None, featuresets=None, 
         if warn: warnings[key] = warn
     prov = provenance(dict(family=fam, M=Mi, n=n, state=src, t_state=t, h=h, g_real=G_REAL, g_complex=str(G_COMPLEX),
                            protocol=proto, expm_m_max=int(expm_m_max), kmax_set=[int(k) for k in kmax_set],
-                           gmres_m_max=int(gmres_m_max), dense=dense, dense_fallback=dense_flag, notes=notes, warnings=warnings,
-                           spec=family))
-    write_table(rows, prov, fam, Mi, out_root)
+                           gmres_m_max=int(gmres_m_max), gmres_m_cap=cap, gmres_fit=gmres_fit, dense=dense, dense_fallback=dense_flag,
+                           notes=notes, warnings=warnings, spec=family))
+    if write: write_table(rows, prov, fam, Mi, out_root)
     return rows, prov
+
+def _gmres_beyond(m_max, cap, keys, skip, rows, notes, node, proto, seed, verbose=False):
+    """gmres_small[m] for m in (m_max, cap]: fresh anchors (every GMRES_ANCHOR_STEP from m_max // 2, plus m_max and the cap)
+    timed with the shared protocol, a least-squares fit a + b m on them (O(m): m - 1 Givens rotations), anchors > m_max
+    written as measured rows, every other m priced by the fit with an 'extrapolated: ...' warning. Returns the fit record."""
+    want = [m for m in range(m_max + 1, cap + 1) if f'gmres_small[m={m}]' not in skip and f'gmres_small[m={m}]' not in rows
+            and _want(f'gmres_small[m={m}]', keys)]
+    if not want: return None
+    lo = max(1, m_max // 2)
+    anchors = sorted((set(range(lo, cap + 1, GMRES_ANCHOR_STEP)) | {cap, max(m_max, 1)}))
+    rng = np.random.default_rng(seed + 104729); meas = {}
+    for m in anchors:
+        fn = _gmres_small_fn(m, rng); fn(); meas[m] = time_call(fn, **proto)
+    ms = np.array(anchors, dtype=float); ys = np.array([meas[m]['median_s'] for m in anchors])
+    (a, b), *_ = np.linalg.lstsq(np.vstack([np.ones_like(ms), ms]).T, ys, rcond=None)
+    rel = float(np.max(np.abs(a + b * ms - ys) / ys))
+    if not (math.isfinite(a) and math.isfinite(b)) or b <= 0: raise ValueError(f'gmres_small fit: non-positive slope b={b} (a={a}) on anchors {anchors}')
+    tk = f'gmres_small[m={m_max}]'
+    ratio = float(meas[m_max]['median_s'] / rows[tk]['median_s']) if (m_max in meas and tk in rows) else None
+    rec = dict(rule='least-squares a + b m on fresh anchors (the O(m) Givens scaling)', a=float(a), b=float(b), anchors=anchors,
+               anchor_step=GMRES_ANCHOR_STEP, max_rel_resid=rel, m_measured_max=m_max, cap=cap,
+               anchor_at_m_max_over_table=ratio, n_extrapolated=0, n_anchor_rows=0)
+    if rel > 0.5: rec['warning'] = f'gmres_small fit max relative residual {rel:.2f} > 0.5'
+    tag = (f'{EXTRAP_TAG}: linear fit a + b m (a={a:.3e} s, b={b:.3e} s) over {len(anchors)} measured anchors m in '
+           f'[{anchors[0]}, {anchors[-1]}], max rel resid {rel:.2f}')
+    for m in want:
+        key = f'gmres_small[m={m}]'
+        if m in meas:
+            r = dict(meas[m]); r.update(key=key, node=node, warning=''); rows[key] = r; notes[key] = 'scipy gmres Givens block (fit anchor)'
+            rec['n_anchor_rows'] += 1
+        else:
+            v = float(a + b * m)
+            if not (math.isfinite(v) and v > 0): raise ValueError(f'{key}: fit price {v} not > 0')
+            rows[key] = dict(key=key, median_s=v, min_s=v, max_s=v, q25_s=v, q75_s=v, K_per_batch=0, n_trials=0, n_warm=0, node=node, warning=tag)
+            notes[key] = EXTRAP_TAG; rec['n_extrapolated'] += 1
+    if verbose: print(f"gmres_small beyond m={m_max}: {rec['n_anchor_rows']} anchor rows, {rec['n_extrapolated']} extrapolated, to m={cap} "
+                      f"(b={b:.3e} s per m, max rel resid {rel:.2f})", flush=True)
+    return rec
 
 def provenance(extra):
     from .instrument import git_hash
@@ -443,6 +529,95 @@ def write_table(rows, prov, family, M, out_root):
     _atomic_write(jsp, lambda fh: json.dump(dict(provenance=prov, csv=os.path.basename(csvp), n_keys=len(rows)), fh, indent=1, default=str))
     return csvp, jsp
 
+# ------------------------------------------------------------------ append mode (cost lane fix, 21 Oct) ---------------------
+# job 1903655: 38 comparator pairs failed with PricingError (augmented wood_* s = S_J + 1, dense augmented dense_lu[n = n + 1],
+# gmres_small m > 1000). The shared tables are read by running jobs (v3 fullT): keys are only ADDED, the old bytes stay.
+APPEND_FIX_KEYS = ('wood_setup', 'wood_apply', 'dense_lu', 'dense_solve', 'gmres_small')
+
+def _csv_paths(root, family, M):
+    return (os.path.join(root, 'csv', f'prices_{family}_M{int(M)}.csv'), os.path.join(root, 'json', f'prices_{family}_M{int(M)}.json'))
+
+def _sha256_bytes(b):
+    import hashlib
+    return hashlib.sha256(b).hexdigest()
+
+def _atomic_write_bytes(path, blob):
+    os.makedirs(os.path.dirname(path), exist_ok=True); tmp = f'{path}.tmp{os.getpid()}'
+    with open(tmp, 'wb') as fh: fh.write(blob)
+    os.replace(tmp, path)
+
+def table_plan(family, M, root):
+    """the protocol an append inherits from the existing table: dict(state, h, gmres_m_max, dense, spec, expm_m_max, kmax_set,
+    have=[keys]); FileNotFoundError on a missing table, ValueError on an inconsistent one"""
+    csvp, jsp = _csv_paths(root, family, M)
+    if not os.path.isfile(csvp): raise FileNotFoundError(f'append_missing: no table {csvp} (append needs an existing table)')
+    with open(csvp, newline='') as fh: rd = list(csv.DictReader(fh)); cols = tuple(rd[0].keys()) if rd else ()
+    if cols and cols != COLUMNS: raise ValueError(f'append_missing: {csvp} columns {cols} != {COLUMNS}')
+    have = [r['key'] for r in rd]
+    if len(set(have)) != len(have): raise ValueError(f'append_missing: duplicate keys already in {csvp}')
+    if not os.path.isfile(jsp): raise FileNotFoundError(f'append_missing: no json {jsp}: the table protocol (state, h, gmres_m_max) cannot be inherited')
+    with open(jsp) as fh: doc = json.load(fh)
+    pv = doc.get('provenance') or {}
+    if 'h' not in pv or 'state' not in pv: raise ValueError(f'append_missing: {jsp} provenance lacks state / h: protocol cannot be inherited')
+    gm = sorted(int(k[len('gmres_small[m='):-1]) for k in have if k.startswith('gmres_small[m='))
+    gmax = 0
+    while gmax < len(gm) and gm[gmax] == gmax + 1: gmax += 1          # the contiguous measured range 1..gmax
+    gmres_m_max = int(pv.get('gmres_m_max', gmax))
+    if gmax < gmres_m_max: raise ValueError(f'append_missing: {csvp}: gmres_small rows 1..{gmax} contiguous, json says gmres_m_max {gmres_m_max}')
+    dense = pv.get('dense', 'auto'); dense = dense if dense in ('auto', 'on', 'off') else 'auto'
+    h = pv.get('h')
+    return dict(state='u0' if str(pv.get('state', 'u0')) == 'u0' else 'ref', h=None if h is None else float(h), gmres_m_max=gmres_m_max,
+                dense=dense, spec=pv.get('spec', family), expm_m_max=int(pv.get('expm_m_max', 120)),
+                kmax_set=tuple(int(k) for k in pv.get('kmax_set', (1, 2, 3, 4))), have=have, csv=csvp, json=jsp, doc=doc)
+
+def append_missing(family, M, root, keys=APPEND_FIX_KEYS, reason='', protocol=None, verbose=False, gmres_m_cap='auto'):
+    """measure the keys (exact keys / prefixes) ABSENT from the existing table <root>/csv/prices_<family>_M<M>.csv and APPEND
+    them: the old csv bytes are kept verbatim (verified after the write: the new file starts with them, sha256 recorded),
+    duplicates refused, the json gets an 'appended' entry. The table's protocol (state, h, gmres_m_max, dense) is inherited
+    from its json (table_plan). Returns dict(added, extrapolated, old_sha256, new_sha256, gmres_fit)."""
+    pl = table_plan(family, M, root); csvp, jsp, have, doc = pl['csv'], pl['json'], pl['have'], pl['doc']
+    with open(csvp, 'rb') as fh: old = fh.read()
+    old_sha = _sha256_bytes(old); text = old.decode('utf-8'); eol = '\r\n' if '\r\n' in text else '\n'
+    if not old.endswith(eol.encode()): raise ValueError(f'append_missing: {csvp} does not end with a line terminator')
+    rows, prov = measure_prices(pl['spec'], M, root, keys=list(keys), state=pl['state'], h=pl['h'], gmres_m_max=pl['gmres_m_max'],
+                                dense=pl['dense'], protocol=protocol, expm_m_max=pl['expm_m_max'], kmax_set=pl['kmax_set'],
+                                gmres_m_cap=gmres_m_cap, skip_keys=set(have), write=False, verbose=verbose)
+    hs = set(have); new = [k for k in rows if k not in hs]
+    fit = prov.get('gmres_fit')
+    if not new: return dict(added=[], extrapolated=[], old_sha256=old_sha, new_sha256=old_sha, gmres_fit=fit)
+    for k in new:
+        r = rows[k]
+        for q in ('median_s', 'min_s', 'max_s', 'q25_s', 'q75_s'):
+            if not math.isfinite(r[q]) or r[q] < 0: raise ValueError(f'append_missing: {k} {q} = {r[q]}')
+        if not (r['min_s'] <= r['median_s'] <= r['max_s']): raise ValueError(f'append_missing: {k} median outside [min, max]')
+    import io
+    buf = io.StringIO(); w = csv.DictWriter(buf, fieldnames=list(COLUMNS), lineterminator=eol)
+    for k in new: w.writerow({c: (repr(rows[k][c]) if isinstance(rows[k][c], float) else rows[k][c]) for c in COLUMNS})
+    blob = old + buf.getvalue().encode('utf-8')
+    with open(csvp, 'rb') as fh:
+        if fh.read() != old: raise RuntimeError(f'append_missing: {csvp} changed during the measurement (another writer): nothing written')
+    _atomic_write_bytes(csvp, blob)
+    with open(csvp, 'rb') as fh: chk = fh.read()
+    if _sha256_bytes(chk[:len(old)]) != old_sha: raise AssertionError(f'append_missing: {csvp}: old rows changed after the write')
+    from .ledger import load_prices
+    tname = os.path.basename(csvp)[len('prices_'):-len(f'_M{int(M)}.csv')]
+    tab = load_prices(tname, int(M), root)                                  # duplicates / non-finite -> error
+    for k in have:
+        if k not in tab: raise AssertionError(f'append_missing: old key {k} lost')
+    tk = f"gmres_small[m={pl['gmres_m_max']}]"
+    if fit and tk in tab and fit.get('a') is not None:              # consistency: the fit at the measured edge vs the old table row
+        fit['fit_at_m_max_over_table'] = float((fit['a'] + fit['b'] * pl['gmres_m_max']) / tab[tk])
+    extrap = [k for k in new if str(rows[k].get('warning', '')).startswith(EXTRAP_TAG)]
+    new_sha = _sha256_bytes(chk)
+    entry = dict(reason=reason, keys=new, n_added=len(new), extrapolated=extrap, n_extrapolated=len(extrap), old_csv_sha256=old_sha,
+                 old_csv_bytes=len(old), new_csv_sha256=new_sha, n_keys_before=len(have), n_keys_after=len(have) + len(new),
+                 inherited={k: pl[k] for k in ('state', 'h', 'gmres_m_max', 'dense', 'spec')}, gmres_fit=fit,
+                 provenance={k: v for k, v in prov.items() if k != 'notes'}, notes={k: prov['notes'].get(k, '') for k in new})
+    doc.setdefault('appended', []).append(entry)
+    _atomic_write(jsp, lambda fh: json.dump(doc, fh, indent=1, default=str))
+    if verbose: print(f'append {family} M={M}: +{len(new)} keys ({len(extrap)} extrapolated); old sha256 {old_sha[:12]} kept; new {new_sha[:12]}', flush=True)
+    return dict(added=new, extrapolated=extrap, old_sha256=old_sha, new_sha256=new_sha, gmres_fit=fit)
+
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(prog='python -m HighOrderIntegration.benchmark.prices', description=__doc__.split('\n')[0])
@@ -452,10 +627,21 @@ def main(argv=None):
     ap.add_argument('--bandwidths', type=int, nargs='*', default=None)
     ap.add_argument('--dense', choices=('auto', 'on', 'off'), default='auto'); ap.add_argument('--state', choices=('ref', 'u0'), default='ref')
     ap.add_argument('--h', type=float, default=None); ap.add_argument('--quiet', action='store_true')
+    ap.add_argument('--gmres-m-cap', default='auto', help="gmres_small beyond --gmres-m-max up to this m by the anchor fit ('auto' = n + 1, 0 = none)")
+    ap.add_argument('--append', action='store_true', help='append mode: only keys absent from the existing table (default keys: '
+                    + ' '.join(APPEND_FIX_KEYS) + '); old rows kept byte for byte; protocol inherited from the json')
+    ap.add_argument('--reason', default='', help='append mode: provenance note')
     a = ap.parse_args(argv)
     t0 = time.perf_counter()
+    cap = a.gmres_m_cap if a.gmres_m_cap == 'auto' else int(a.gmres_m_cap)
+    if a.append:
+        r = append_missing(a.family, a.M, a.out, keys=tuple(a.keys) if a.keys else APPEND_FIX_KEYS, reason=a.reason, verbose=not a.quiet, gmres_m_cap=cap)
+        print(f"prices --append {a.family} M={a.M}: +{len(r['added'])} keys ({len(r['extrapolated'])} extrapolated), "
+              f"{time.perf_counter() - t0:.1f} s, old sha256 {r['old_sha256']} kept, new {r['new_sha256']}", flush=True)
+        return
     rows, prov = measure_prices(a.family, a.M, a.out, keys=a.keys, expm_m_max=a.expm_m_max, kmax_set=tuple(a.kmax),
-                                bandwidths=a.bandwidths, gmres_m_max=a.gmres_m_max, dense=a.dense, state=a.state, h=a.h, verbose=not a.quiet)
+                                bandwidths=a.bandwidths, gmres_m_max=a.gmres_m_max, dense=a.dense, state=a.state, h=a.h, verbose=not a.quiet,
+                                gmres_m_cap=cap)
     print(f'prices: {len(rows)} keys, {time.perf_counter() - t0:.1f} s, node {prov["node"]}, git {prov["git_hash"]}', flush=True)
 
 if __name__ == '__main__': main()
