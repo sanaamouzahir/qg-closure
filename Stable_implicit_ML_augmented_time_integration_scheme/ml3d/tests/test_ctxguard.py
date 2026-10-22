@@ -47,8 +47,8 @@ def child(mode):
         from ml3d import splits3d, laptop                # iterate): the sequence that showed the cross-context error
         from ml3d.v3 import data as D
         s0 = splits3d.settings('laptop16_train')[0]
-        D.generate_run(s0, 2, 'laptop16_train', os.environ['ML3D_CTXG_OUT'] + '_data_' + mode, max_steps=4, crop=4,
-                       ncrop=1, problem=laptop.ctx16_factory, pass_first=10, pass_every=1, field_every=1)
+        D.generate_run(s0, 2, 'laptop16_train', os.environ['ML3D_CTXG_OUT'] + '_data_' + mode, max_steps=4,
+                       problem=laptop.ctx16_factory, save_spacing='even:1000')
     res, three, prob = _run_case('laptop16_val')
     from ml3d import ctxguard
     u = np.asarray(res['u'])

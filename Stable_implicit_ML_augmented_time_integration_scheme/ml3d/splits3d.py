@@ -59,19 +59,19 @@ CASES = {
 # 64^3 one, night log 2026-10-22).  ONE state per E31 case (kappa0 = None in the labels: each case is one fixed physical
 # setting of its family; the two Taylor-Green and the two Kelvin-Helmholtz states differ in Mach / stiffness).
 E31_CASES = {
-    'H1': ('H', 'strong steady heater (E31 H1)', {None: {'N64': 'e31:H1_64', 'N128': 'e31:H1_128'}}, (10, 50, 200, 653),
+    'H1': ('H', 'strong steady heater (E31 H1)', {None: {'N64': 'e31:H1_64', 'N128': 'e31:H1_128'}}, (113, 56.5),
            'half2'),
-    'Q1a': ('H', 'weak steady heater (E31 Q1a)', {None: {'N64': 'e31:Q1a_64', 'N128': 'e31:Q1a_128'}}, (5, 12, 100, 135),
+    'Q1a': ('H', 'weak steady heater (E31 Q1a)', {None: {'N64': 'e31:Q1a_64', 'N128': 'e31:Q1a_128'}}, (67, 33.5),
             'half2'),
-    'HOT': ('H', 'hot conduction bump (E31 HOT)', {None: {'N64': 'e31:HOT_64'}}, (50, 100, 200, 500), 'ramp4'),
-    'TGVL': ('S', 'Taylor-Green vortex (E31 TGVL)', {None: {'N64': 'e31:TGVL_64', 'N128': 'e31:TGVL_128'}}, (2, 5, 10, 20),
+    'HOT': ('H', 'hot conduction bump (E31 HOT)', {None: {'N64': 'e31:HOT_64'}}, (200, 100), 'ramp4'),
+    'TGVL': ('S', 'Taylor-Green vortex (E31 TGVL)', {None: {'N64': 'e31:TGVL_64', 'N128': 'e31:TGVL_128'}}, (10, 5),
              'half2'),
     'TGVm': ('S', 'Taylor-Green vortex, largest-Mach state (E31 TGVm)', {None: {'N64': 'e31:TGVm_64'}}, (2, 5, 10, 20),
              'half2'),
     'KHr': ('S', 'Kelvin-Helmholtz, lowest-stiffness state (E31 KHr)', {None: {'N64': 'e31:KHr_64', 'N128': 'e31:KHr_128'}},
-            (2, 5, 10, 20), 'half2'),
+            (10, 5), 'half2'),
     'KHm': ('S', 'Kelvin-Helmholtz, largest-Mach state (E31 KHm)', {None: {'N64': 'e31:KHm_64'}}, (2, 5, 10, 20), 'half2'),
-    'SLABprm': ('S', 'slab with pressure jump (E31 SLABprm)', {None: {'N64': 'e31:SLABprm_64'}}, (1, 2, 5, 10), 'half2'),
+    'SLABprm': ('S', 'slab with pressure jump (E31 SLABprm)', {None: {'N64': 'e31:SLABprm_64'}}, (10, 5), 'half2'),
 }
 CASES.update(E31_CASES)
 CASES['toy'] = ('T', 'synthetic 3-D gas test bed (ml3d/toy3d.py), laptop only', {0.05: {'N16': 'toy:'}, 0.1: {'N16': 'toy:'},
@@ -84,10 +84,28 @@ CASES['TGV16k025'] = ('S', 'Taylor-Green kappa0 0.025 on 16^3 (laptop wiring con
 # SLAB16 (the pressure slab on 16^3) is NOT in the splits: its width-0.05 slab is not resolved at 16^3 and the start fails
 # (night log 2026-10-22); its meta.json files are kept as the record (V:\ml3d_tmp\e2e16_ctx16).
 
-# (case, kappa0, N) per group.  DESIGN 'e31' (default, runnable now): train on six E31 states, validate on the other
+# the window of each run: c_end in units of h_RK3 from t0 (the S5 windows, experiments/S5_3d/code/s5_run.py CASES; the
+# E31 reference points), so a data run covers [t0, t0 + c_end h_RK3] with Nt = floor(c_end / M) steps
+CEND = {'H1': 904, 'Q1a': 670, 'HOT': 1600, 'TGVL': 200, 'KHr': 200, 'SLABprm': 200, 'TGV16': 24, 'TGV16k025': 24}
+SIX = ('H1', 'Q1a', 'HOT', 'TGVL', 'KHr', 'SLABprm')          # Sanaa 2026-10-22: these six, linear weights, 64^3
+
+# (case, kappa0, N[, rungs]) per group.  DESIGN 'e31' (default, runnable now): train on six E31 states, validate on the other
 # state of the two families that have two (Taylor-Green, Kelvin-Helmholtz), test on 128^3 and on the unseen families.
 # DESIGN 'p3kappa' (the plan's kappa0 sweep, section 1): needs a context builder for the P3 / P1 case folders first.
+LAPTOP = {'laptop_train': [('toy', 0.05, 16), ('toy', 0.1, 16)], 'laptop_val': [('toy', 0.02, 16)],
+          'laptop16_train': [('TGV16', None, 16)], 'laptop16_val': [('TGV16k025', None, 16)]}
 DESIGNS = {
+    # DEFAULT (Sanaa 2026-10-22): the six cases, linear weights (upwind-5), 64^3.  Whole CASES held out: train on four, validate
+    # on one heater-family and one flow-family case that the training set has siblings of (Q1a: the weak heater, with H1 and
+    # HOT in train; KHr: the shear layer, with TGVL and SLABprm in train).  Leak audit: physics labels (case, N) disjoint.
+    'six_case': dict({'train': [('H1', None, 64), ('HOT', None, 64), ('TGVL', None, 64), ('SLABprm', None, 64)],
+                      'val': [('Q1a', None, 64), ('KHr', None, 64)], 'T_res': [], 'T_unseen': [], 'T_extrap': []},
+                     **LAPTOP),
+    # ALTERNATIVE: every case in both splits, whole RUNS split by rung (train: the coarse rung, val: the fine rung of each
+    # case).  The two splits share the physics (same initial state, same window, different dt), so this validates the dt
+    # generalisation only.  Leak audit at the RUN level: run labels (case, N, M) disjoint (physics overlap by design, reported).
+    'six_rung': dict({'train': [(c, None, 64, 'coarse') for c in SIX], 'val': [(c, None, 64, 'fine') for c in SIX],
+                      'T_res': [], 'T_unseen': [], 'T_extrap': []}, **LAPTOP),
     'e31': {
         'train': [('H1', None, 64), ('Q1a', None, 64), ('HOT', None, 64), ('TGVL', None, 64), ('KHr', None, 64),
                   ('SLABprm', None, 64)],
@@ -117,7 +135,8 @@ DESIGNS = {
         'laptop16_val': [('TGV16k025', None, 16)],
     },
 }
-DESIGN = __import__('os').environ.get('ML3D_SPLIT_DESIGN', 'e31')
+DESIGN = __import__('os').environ.get('ML3D_SPLIT_DESIGN', 'six_case')
+LEAK_LEVEL = {'six_rung': 'run'}.get(DESIGN, 'physics')        # what the leak audit compares (ml3d/leak3d.py)
 GROUPS = {k: list(v) for k, v in DESIGNS[DESIGN].items()}
 TEST_GROUPS = ('T_res', 'T_unseen', 'T_extrap')
 RECORD_TEST_GROUPS = ('T_unseen',)      # 128^3 test runs store a-priori metrics only, no fields (plan section 4.3)
@@ -135,14 +154,30 @@ def run_label(case, kappa0, N, M):
     return '%s_M%g' % (physics_label(case, kappa0, N), M)
 
 
-def setting(case, kappa0, N, group=None):
+def rung_overrides(spec=None):
+    """rungs per case from env ML3D_RUNGS (or spec): 'H1:1,2,56.5,113,226;TGVL:1,3,5,10,20' -- Sanaa 2026-10-22: the data
+    rungs span M ~1-3 up through the two-step limits and BEYOND them; the values come from the stability-probe job"""
+    spec = spec if spec is not None else __import__('os').environ.get('ML3D_RUNGS', '')
+    out = {}
+    for part in [p for p in spec.split(';') if p.strip()]:
+        c, _, ms = part.partition(':')
+        out[c.strip()] = tuple(float(x) if '.' in x else int(x) for x in ms.split(',') if x.strip())
+    return out
+
+
+def setting(case, kappa0, N, group=None, rung_sel=None):
     fam, desc, srcs, rungs, start = CASES[case]
+    rungs = rung_overrides().get(case, rungs)
+    if rung_sel == 'coarse':
+        rungs = (max(rungs),)
+    elif rung_sel == 'fine':
+        rungs = (min(rungs),)
     src = srcs[kappa0].get('N%d' % int(N))
     if src is None:
         raise KeyError('no source for %s kappa0=%s N=%d' % (case, kappa0, N))
     kind, _, ref = src.partition(':')
     return dict(case=case, kappa0=kappa0, N=int(N), family=fam, description=desc, source=kind, ref=ref or None,
-                rungs=list(rungs), start=start, physics=physics_label(case, kappa0, N), group=group)
+                rungs=list(rungs), start=start, physics=physics_label(case, kappa0, N), group=group, cend=CEND.get(case))
 
 
 def settings(split):
@@ -150,7 +185,7 @@ def settings(split):
     base = split[:-5] if split.endswith('_loop') else split
     if base not in GROUPS:
         raise KeyError('unknown split %r (known: %s)' % (split, sorted(GROUPS)))
-    return [setting(c, k, N, base) for c, k, N in GROUPS[base]]
+    return [setting(g[0], g[1], g[2], base, g[3] if len(g) > 3 else None) for g in GROUPS[base]]
 
 
 def runs_of(split):

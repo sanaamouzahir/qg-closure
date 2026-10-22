@@ -13,7 +13,8 @@ Plot rules: titles 'Step 5: ...' with LaTeX; schemes and cases named in words (n
 applicable (line plots); the case's own words come from the row file's 'name'.
 
   python -B -m ml3d.perf3d DIR [DIR ...] --out OUT [--sub performance] [--prices PRICE_ROOT]
---prices: Cmeas of every row from its ledger and the (case, N, GPU model) price table under PRICE_ROOT/csv (cost3d.py)"""
+--prices: Cmeas of every row from its ledger and the (case, N, GPU model) price table found by cost3d.find_table under
+PRICE_ROOT (= experiments/S5_3d/prices/step_profile_20261022: <case>/N<size>/csv/prices3d_<case>_N<size>_<gpu>.csv)"""
 import json
 import math
 import os
@@ -29,11 +30,12 @@ if SI not in sys.path:
 SCHEME_WORDS = {'rk3': 'third-order Runge-Kutta', 'ark3': 'additive Runge-Kutta, heat implicit',
                 'rhem3': 'three-step scheme (exact)', 'rhem3_N2': 'three-step scheme + pass correction',
                 'rhem3_N3': 'three-step scheme + learned estimate', 'rhem3_P1': 'three-step scheme + learned predictor',
-                'rhem3_all': 'three-step scheme + all three nets'}
+                'rhem3_all': 'three-step scheme + all three nets',
+                'rhem3_N2loop': 'three-step scheme + pass correction retrained in the loop'}
 SCHEME_STYLE = {'rk3': ('0.45', 's', '--'), 'ark3': ('tab:brown', 'D', '--'), 'rhem3': ('k', 'o', '-'),
                 'rhem3_N2': ('C0', 'o', '-'), 'rhem3_N3': ('C2', 'o', '-'), 'rhem3_P1': ('C3', 'o', '-'),
-                'rhem3_all': ('C1', 'o', '-')}
-ORDER = ('rk3', 'ark3', 'rhem3', 'rhem3_N2', 'rhem3_N3', 'rhem3_P1', 'rhem3_all')
+                'rhem3_all': ('C1', 'o', '-'), 'rhem3_N2loop': ('C4', 'o', '-')}
+ORDER = ('rk3', 'ark3', 'rhem3', 'rhem3_N2', 'rhem3_N2loop', 'rhem3_N3', 'rhem3_P1', 'rhem3_all')
 CUR = {'f': (r'right-hand-side evaluations $n_f$', 'f'), 'wall': (r'wall time [s] (median of 3, after one warm-up)', 'wall'),
        'Cmeas': (r'measured cost $C_{\rm meas}$ [$f$-units]', 'Cmeas')}
 

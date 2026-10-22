@@ -9,16 +9,21 @@ EVERY step's Picard loop run to |delta| <= tight (1 + |u|) (pass_tight, default 
 records the achieved floor ustar_res), so u* is the step's fixed point.  With `net=<name>` the same run has that N_2 in the
 pass loop and writes to '<split>_loop'.
 Written per run (ml3d/io3d.py layout), in <root>/<split>/<case>/<run_label>/:
-  pass rows   float32 periodic crops (crop^3, ncrop per pass, origins drawn once per step) of u, dup, delta, corr, ustar, un,
-              kappa (at the iterate), vel (= the SPEED field at the iterate, recomputed here with the run's Fields so it is
-              the speed the scheme's pass net sees); scalars incl. the full-field scales of features3d.pass_scales; a pass row
+  pass rows   FULL periodic float32 fields of every pass of a SAVED step: u, du = u - u_n, dstar = u* - u (float64-formed),
+              dup, delta, corr (only with a net in the loop), kappa (at the iterate), vel (= the SPEED field at the iterate,
+              recomputed here with the run's Fields so it is the speed the pass net sees); scalars incl. the full-field
+              scales of features3d.pass_scales; a pass row
               whose fixed-point floor ustar_res (1 + |u^(0)|_w) > 1e-3 theta e_prev (absolute vs absolute) is flagged
               floor_bad (the plan's rule, D10); a pass whose floor exceeds 1e-3 q |dup_k|_w (the size of its own target)
               is flagged floor_pass_bad; the trainer excludes per --floor-rule (default both)
-              Time subsample: every step of the first `pass_first` regular steps, then 1 in `pass_every` (defaults 10, 4).
   step rows   scalars of EVERY accepted step (h, t, e_sharp, e_bound, the 9 N_3 features computed in-run by
-              features3d.est_features, e_spec, the stop diagnostics, the predictor scales s, sQ, x_max) and the float32
-              fields (un, um, uq, fn, fm, fq, uP, u1, alpha, upp, Jf1, kappa, vel) on 1 step in `field_every` (default 5)
+              features3d.est_features, e_spec, the stop diagnostics, the predictor scales s, sQ, x_max) and, on the SAVED
+              steps, the full float32 fields un, d_um, d_uq, d_uP, d_u1 (x - u_n, float64-formed), fn, fm, fq, alpha,
+              upp (= Jf_n), Jf1, kappa (at u_n), vel (speed at u_n)
+  SAVED steps --save-spacing even:K (default even:16): K steps evenly spaced over the whole window [t0, T] (the planned
+              three-step steps 0 .. Nst-1, Nst = Nt - 2 after the two start intervals), with ALL passes of each saved step;
+              early:F,E,FE = the old pattern (passes on the first F steps then 1 in E, fields on 1 in FE)
+  window      the case's S5 window: Nt = floor(c_end / M) steps of dt = M h_RK3 from t0 (splits3d.CEND); --max-steps caps it
   trace.npz   the pass trace of the stop rule (if the scheme keeps one)
   meta.json   setting, rung, dt, window, options, counters, ledger totals, the Fields constants, wall, device, code sha256,
               the loop net's manifest, record counts, finished flag (resumable: a finished run is skipped)
@@ -34,7 +39,7 @@ reason (no builder exists yet: plan section 3.2).  Envelope: acoustic CFL of u0 
                                        [--problem e31|ctx16|toy] [--inprocess] [--run-timeout S]   (one process per run)
                                        [--fallback measured|predicted] [--newton-switch 0|1] [--L-at iterate|pred]
   python -B -m ml3d.v3.data one <split> --label RUN_LABEL --root DIR [...]                         (one run, this process)
-                                       [--max-steps 40] [--limit K] [--crop 32 --ncrop 8] [--fail-unconverged]
+                                       [--max-steps N] [--limit K] [--save-spacing even:16|early:10,4,5] [--fail-unconverged]
   python -B -m ml3d.v3.data count <split> --root DIR
 Run from the SI root (so that `integrators` and `ml3d` import).  Never on a login node (jax)."""
 import hashlib
@@ -60,7 +65,11 @@ from ml3d import io3d, splits3d  # noqa: E402
 # records; decision D-B2).  Without fallback='measured' the 3-D default 'predicted' rule would apply and picard_rate would
 # be inert (Agent A's review, 2026-10-22).  Every option is recorded in meta.json (opts).
 BASE_OPTS = dict(stop_bound='exact', picard_rate=0.9, L_at='iterate', fallback='measured', newton_switch=False)
-PASS_FIRST, PASS_EVERY, FIELD_EVERY = 10, 4, 5
+# Sanaa's ruling (4), 2026-10-22: NO Newton anywhere, L re-formed once per Picard pass at the iterate -> the run options
+# come from ml3d/schemeopts.base_opts() (newton='off' once rhem3 offers it; until then the emulation above, labelled);
+# BASE_OPTS is kept as the documented fallback set
+PASS_FIRST, PASS_EVERY, FIELD_EVERY = 10, 4, 5          # the old 'early' pattern
+SAVE_SPACING = 'even:16'
 FAIL_FACTOR = 1e3      # a tight data loop counts as unconverged when its last update > FAIL_FACTOR x tight (1 + |u|)
 EWOM = F3.EWOM_RHEM3
 
@@ -77,12 +86,45 @@ def code_hash():
     return h.hexdigest()[:12]
 
 
-def keep_passes(i, first=PASS_FIRST, every=PASS_EVERY):
-    return i < first or (i % every) == 0
+class SaveSpec:
+    """which regular three-step steps (index i = 0, 1, ... after the start) keep their full fields and passes"""
+
+    def __init__(self, spec=SAVE_SPACING, nst=None):
+        self.spec = str(spec)
+        kind, _, arg = self.spec.partition(':')
+        self.kind = kind
+        if kind == 'even':
+            self.K = int(arg or 16)
+            self.nst = None if nst is None else max(int(nst), 1)
+            self.idx = set(even_indices(self.nst, self.K)) if self.nst else None
+        elif kind == 'early':
+            a = [int(x) for x in (arg or '10,4,5').split(',')]
+            self.first, self.every, self.fevery = a[0], a[1], a[2]
+        else:
+            raise ValueError('save spacing %r: even:K or early:F,E,FE' % spec)
+
+    def passes(self, i):
+        if self.kind == 'even':
+            return self.idx is None or i in self.idx
+        return i < self.first or (i % self.every) == 0
+
+    def fields(self, i):
+        if self.kind == 'even':
+            return self.idx is None or i in self.idx
+        return (i % self.fevery) == 0
+
+    def describe(self):
+        d = dict(spec=self.spec)
+        if self.kind == 'even':
+            d.update(K=self.K, planned_steps=self.nst, saved=sorted(self.idx) if self.idx else None)
+        return d
 
 
-def keep_fields(i, every=FIELD_EVERY):
-    return (i % every) == 0
+def even_indices(nst, K):
+    """K step indices evenly spaced over 0 .. nst - 1 (all of them when K >= nst)"""
+    if K >= nst:
+        return list(range(nst))
+    return sorted({int(round(x)) for x in np.linspace(0, nst - 1, K)})
 
 
 # ------------------------------------------------------------------------------------------------ the case context
@@ -93,7 +135,7 @@ def keep_fields(i, every=FIELD_EVERY):
 # asserts after each run that every cached kernel belongs to the current context (assert_caches_current); and generate /
 # evaluate run every (setting, rung) in its own process by default.
 
-def make_problem(s, M, max_steps=40):
+def make_problem(s, M, max_steps=None):
     """(prob, fields, u0, t0, dt, t_end, start rule, info) of one setting at rung M (ORCD GPU only)"""
     if s['source'] != 'e31':
         raise NotImplementedError('setting %s: source %r (%s) has no context builder in the integrators package yet '
@@ -120,8 +162,11 @@ def make_problem(s, M, max_steps=40):
     c31 = R31.CASES31.get(case, {})
     K = c31.get('K')
     nint = c31.get('nint')
-    n_win = int(K // M) if K else int(nint or 31)
-    nsteps = max(4, min(n_win, int(max_steps)))
+    if s.get('cend'):                                    # the S5 window (splits3d.CEND)
+        n_win = int(np.floor(float(s['cend']) / M + 1e-9))
+    else:
+        n_win = int(K // M) if K else int(nint or 31)
+    nsteps = max(4, n_win if not max_steps else min(n_win, int(max_steps)))
     t_end = t0 + nsteps * M * h
     acfl = JH.acoustic_cfl(R31.make_smax(cx), u0, dt, cx.ops.sc.dx)
     prob = JH.Prob3D(cx, JH.norm_weights(R31.Z, u0))
@@ -142,13 +187,13 @@ def load_loop_net(net, models):
 class _Lane:
     """the march callbacks: drain the scheme's record lists after each accepted step into the writer"""
 
-    def __init__(self, W, fields, rec, prec, pass_first, pass_every, field_every, fail_unconverged=False, tight=1e-12):
+    def __init__(self, W, fields, rec, prec, save, fail_unconverged=False, tight=1e-12):
         self.W, self.fields, self.rec, self.prec = W, fields, rec, prec
         self.fail_unconverged, self.tight = bool(fail_unconverged), float(tight)
         self.n_unconverged = 0
         self.unconverged = []
         self.i = 0
-        self.pf, self.pe, self.fe = pass_first, pass_every, field_every
+        self.save = save
         self.n_floor_bad = 0
         self.n_floor_pass_bad = 0
         self.n_pass_dropped = 0
@@ -185,8 +230,8 @@ class _Lane:
             ps = F3.pred_scales(r['uq'], r['um'], r['un'], r['fq'], r['fm'], r['fn'], r['h'], kap, spd, fl.dx, xp=xp)
             extra = dict(feats=np.asarray(feats), e_spec=float(es), s=np.asarray(ps['s']), sQ=np.asarray(ps['sQ']),
                          kmax=float(ps['kmax']), vmax=float(ps['vmax']), xmax=float(ps['xmax']), step_index=i, vel=spd)
-            self.W.append_step(r, extra, keep_fields(i, self.fe))
-        if keep_passes(i, self.pf, self.pe):
+            self.W.append_step(r, extra, self.save.fields(i))
+        if self.save.passes(i):
             p0 = [q for q in self.prec if int(q['k']) == 0]
             # ustar_res is RELATIVE (|delta| / (1 + |u^(0)|), the scheme's tight test); theta e_prev is ABSOLUTE: the floor
             # test compares absolute with absolute, |delta|_floor = ustar_res (1 + |u^(0)|_w)
@@ -210,9 +255,8 @@ class _Lane:
         self.i += 1
 
 
-def generate_run(s, M, split, root, tight=1e-12, net=None, models=None, max_steps=40, crop=32, ncrop=8, seed=0,
-                 pass_first=PASS_FIRST, pass_every=PASS_EVERY, field_every=FIELD_EVERY, verbose=True, problem=None,
-                 netobj=None, scheme_opts=None, fail_unconverged=False):
+def generate_run(s, M, split, root, tight=1e-12, net=None, models=None, max_steps=None, save_spacing=SAVE_SPACING,
+                 verbose=True, problem=None, netobj=None, scheme_opts=None, fail_unconverged=False):
     """one (setting, rung) run.  problem: a callable (s, M, max_steps) -> the make_problem tuple, to run a context other
     than the E31 builder (the 16^3 laptop context, the toy problem); netobj: an already-loaded loop net (else `net` is
     loaded from `models`); scheme_opts: extra RHEM3 options over BASE_OPTS (recorded)."""
@@ -225,24 +269,30 @@ def generate_run(s, M, split, root, tight=1e-12, net=None, models=None, max_step
     if netobj is None and net is not None:
         netobj = load_loop_net(net, models)
     return run_problem(d, dict(label=label, split=split_out, setting=s, rung=M, info=info), prob, fields, u0, t0, dt, t_end,
-                       rule, tight=tight, netobj=netobj, crop=crop, ncrop=ncrop, seed=seed, pass_first=pass_first,
-                       pass_every=pass_every, field_every=field_every, scheme_opts=scheme_opts, verbose=verbose,
-                       fail_unconverged=fail_unconverged)
+                       rule, tight=tight, netobj=netobj, save_spacing=save_spacing, scheme_opts=scheme_opts,
+                       verbose=verbose, fail_unconverged=fail_unconverged)
 
 
-def run_problem(d, meta0, prob, fields, u0, t0, dt, t_end, rule, tight=1e-12, netobj=None, crop=32, ncrop=8, seed=0,
-                pass_first=PASS_FIRST, pass_every=PASS_EVERY, field_every=FIELD_EVERY, scheme_opts=None, verbose=True,
-                fail_unconverged=False):
+def run_problem(d, meta0, prob, fields, u0, t0, dt, t_end, rule, tight=1e-12, netobj=None, save_spacing=SAVE_SPACING,
+                scheme_opts=None, verbose=True, fail_unconverged=False):
     """the generating run on a given problem: RHEM3 + march3, the records drained into the run folder d"""
     from integrators.scheme import march3, rhem3
     t0w = time.time()
     info = meta0.get('info', {})
-    opts = dict(BASE_OPTS, **(scheme_opts or {}))
-    W = io3d.RunWriter(d, crop=crop, ncrop=ncrop, seed=seed)
+    from ml3d import schemeopts
+    base, start1d, newton_mode = schemeopts.base_opts()   # ruling (4): the 1-D data lane exactly (rules='1d', ramp1d)
+    opts = dict(base, **(scheme_opts or {}))
+    if start1d:
+        rule = start1d
+    # the planned three-step steps after the start: half2 / ramp4 cover 2 intervals, the 1-D ramp1d 3 (three levels)
+    nst = int(round((t_end - t0) / dt)) - (3 if rule == 'ramp1d' else 2)
+    save = SaveSpec(save_spacing, nst)
+    W = io3d.RunWriter(d, store_corr=netobj is not None)
     meta = dict(meta0, scheme='rHEM3 (3-D, integrators/scheme/rhem3.py)',
                 opts=dict(opts, pass_tight=tight, pass_net=None if netobj is None else netobj.meta.get('name'), start=rule),
+                newton_mode=newton_mode,
                 fields=fields.describe(), code_hash=code_hash(),
-                subsample=dict(pass_first=pass_first, pass_every=pass_every, field_every=field_every),
+                save=save.describe(),
                 record_keys=dict(pass_field=io3d.PASS_FIELD_KEYS, pass_cell=io3d.PASS_CELL_KEYS, step_field=io3d.STEP_FIELD_KEYS))
     if 'not_run' in info:
         W.finalize(dict(meta, status=info['not_run'], wall=time.time() - t0w), finished=True)
@@ -250,13 +300,14 @@ def run_problem(d, meta0, prob, fields, u0, t0, dt, t_end, rule, tight=1e-12, ne
     rec, prec, trace = [], [], []
     sch = rhem3.RHEM3(prob, fields=fields, pass_net=netobj, record=rec, record_passes=prec, trace=trace, pass_tight=tight,
                       start=rule, **opts)
-    lane = _Lane(W, fields, rec, prec, pass_first, pass_every, field_every, fail_unconverged, tight)
-    status, err, halv = 'error', '', None
+    lane = _Lane(W, fields, rec, prec, save, fail_unconverged, tight)
+    status, err, halv, dt_final = 'error', '', None, float(dt)
     try:
         res = march3.march(sch, u0, t0, dt, t_end, start=rule, on_start=lane.on_start, on_step=lane.on_step,
                            on_fail=lane.on_fail)
         status = res['status']
         halv = res['halvings']
+        dt_final = float(res['dt_final'])
     except Exception as ex:                               # noqa: BLE001  recorded; the run is not finished
         err = '%s: %s' % (type(ex).__name__, str(ex)[:300])
     W.write_trace(trace)
@@ -268,9 +319,21 @@ def run_problem(d, meta0, prob, fields, u0, t0, dt, t_end, rule, tight=1e-12, ne
     meta.update(status=status, fail=err, halvings=halv, counters=dict(getattr(sch, 'cnt').d),
                 ledger=led.totals_by_key() if led is not None and hasattr(led, 'totals_by_key') else None,
                 n_floor_bad=lane.n_floor_bad, n_floor_pass_bad=lane.n_floor_pass_bad,
-                n_unconverged_steps=lane.n_unconverged, unconverged=lane.unconverged, fail_unconverged=bool(fail_unconverged), n_pass_dropped_subsample=lane.n_pass_dropped,
+                counters_1d=schemeopts.counters_1d(dict(getattr(sch, 'cnt').d)),
+                n_unconverged_steps=lane.n_unconverged, unconverged=lane.unconverged,
+                fail_unconverged=bool(fail_unconverged), n_pass_not_saved=lane.n_pass_dropped,
                 loop_net=None if netobj is None else netobj.meta, wall=time.time() - t0w, device=_device_kind(),
                 dt=float(dt), t0=float(t0), t_end=float(t_end))
+    # the rung the run ACTUALLY ran: a StepFail halves dt (the attempt leaves no records) and the march continues at
+    # dt / 2^h; the folder keeps the planned label (resume key), the actual rung and label are recorded here
+    if halv:
+        dtf = dt_final
+        M0 = float(meta0.get('rung') or 0.0)
+        meta.update(rung_planned=meta0.get('rung'), rung_actual=M0 * dtf / float(dt), dt_final=float(dtf),
+                    run_label_actual=meta0.get('label', '').rsplit('_M', 1)[0] + '_M%g' % (M0 * dtf / float(dt)))
+    else:
+        meta.update(rung_planned=meta0.get('rung'), rung_actual=meta0.get('rung'), dt_final=float(dt),
+                    run_label_actual=meta0.get('label'))
     W.finalize(meta, finished=ok)
     if verbose:
         print('  %s: %d pass / %d step / %d field records, status %s%s (%.0fs)' % (
@@ -317,7 +380,7 @@ def generate(split, root, cases=None, net=None, models=None, tight=1e-12, limit=
     return out
 
 
-_PASS_OPTS = ('max_steps', 'crop', 'ncrop', 'pass_first', 'pass_every', 'field_every')
+_PASS_OPTS = ('max_steps', 'save_spacing')
 _SCHEME_FLAGS = {'fallback': '--fallback', 'newton_switch': '--newton-switch', 'L_at': '--L-at'}
 
 
@@ -379,10 +442,8 @@ def _cli(a):
         so['newton_switch'] = opt('--newton-switch', '0') in ('1', 'true', 'True', 'on')
     if '--L-at' in a:
         so['L_at'] = opt('--L-at', 'iterate')
-    kw = dict(max_steps=opt('--max-steps', 40, int), crop=opt('--crop', 32, int), ncrop=opt('--ncrop', 8, int),
-              scheme_opts=so or None,
-              pass_first=opt('--pass-first', PASS_FIRST, int), pass_every=opt('--pass-every', PASS_EVERY, int),
-              field_every=opt('--field-every', FIELD_EVERY, int), fail_unconverged='--fail-unconverged' in a)
+    kw = dict(max_steps=opt('--max-steps', None, int), save_spacing=opt('--save-spacing', SAVE_SPACING),
+              scheme_opts=so or None, fail_unconverged='--fail-unconverged' in a)
     net, models = opt('--net', None), opt('--models', os.environ.get('ML3D_MODELS'))
     if cmd == 'generate':
         cs = opt('--cases', None)

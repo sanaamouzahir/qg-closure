@@ -7,10 +7,14 @@ the same output file <case>__<arm>.json -- so s5_run.py `table` and ml3d/perf3d.
 Arms (the scheme rhem3 with nets; nets from <models>/<name>):
   rhem3_N2   the pass-correction net in the pass loop        rhem3_N3   the learned estimate (est='ml')
   rhem3_P1   the learned predictor (pred='ml3')              rhem3_all  the three together
+  rhem3_N2loop  the IN-LOOP retrained pass net (the 1-D NEloop arm; Sanaa 2026-10-22): --n2loop NAME must be a model trained
+                on base + '<split>_loop' records (manifest data.loop true); a base model there is REFUSED (check_net_role)
+Every row records the manifest each arm loaded (row['net_manifests']: kind -> name, loop flag, features version).
 One process per case (the case context's compiled kernels are per process: ml3d/ctxguard.py).
 
   python -B -m ml3d.v3.arms run --case TGVL_64 --arms rhem3_N2,rhem3_all --models DIR --n2 NAME --n3 NAME --p1 NAME
-                                --out DIR [--M 10,5] [--cend 200] [--repeats 3]"""
+                                [--n2loop NAME] --out DIR [--M 10,5] [--cend 200] [--repeats 3] [--force]
+Resume-safe: an arm whose <case>__<arm>.json is complete (wall_total_s written, every row finished) is skipped unless --force."""
 import json
 import os
 import sys
@@ -24,7 +28,27 @@ for _d in (SI, S5CODE):
     if _d not in sys.path:
         sys.path.insert(0, _d)
 
-ARM_KW = {'rhem3_N2': ('N2',), 'rhem3_N3': ('N3',), 'rhem3_P1': ('P1',), 'rhem3_all': ('N2', 'N3', 'P1')}
+ARM_KW = {'rhem3_N2': ('N2',), 'rhem3_N3': ('N3',), 'rhem3_P1': ('P1',), 'rhem3_all': ('N2', 'N3', 'P1'),
+          'rhem3_N2loop': ('N2loop',)}
+
+
+def check_net_role(slot, meta):
+    """the in-loop arm loads the IN-LOOP retrained pass net (manifest data.loop true), the base arms a base one"""
+    loop = bool((meta.get('data') or {}).get('loop'))
+    if slot == 'N2loop' and not (meta.get('kind') == 'N2' and loop):
+        raise ValueError('the in-loop arm needs the in-loop retrained pass net (kind N2, data.loop true); %r is kind %s, '
+                         'loop %s' % (meta.get('name'), meta.get('kind'), loop))
+    if slot == 'N2' and loop:
+        raise ValueError('the base pass-net arm loaded an in-loop model %r (use rhem3_N2loop / --n2loop)' % meta.get('name'))
+    want = {'N2': 'N2', 'N2loop': 'N2', 'N3': 'N3', 'P1': 'P1'}[slot]
+    if meta.get('kind') != want:
+        raise ValueError('slot %s needs a %s net, %r is %s' % (slot, want, meta.get('name'), meta.get('kind')))
+
+
+def manifest_of(n):
+    m = n.meta
+    return dict(name=m.get('name'), kind=m.get('kind'), loop=bool((m.get('data') or {}).get('loop')),
+                features_version=m.get('features_version'), arch=m.get('arch'), variant=m.get('variant'))
 
 
 def _opts(fields, nets, arm):
@@ -33,7 +57,8 @@ def _opts(fields, nets, arm):
         n = nets.get(k)
         if n is None:
             raise ValueError('arm %s needs the %s net' % (arm, k))
-        if k == 'N2':
+        check_net_role(k, n.meta)
+        if k in ('N2', 'N2loop'):
             kw['pass_net'] = n
         elif k == 'N3':
             kw.update(est_net=n, est='ml')
@@ -42,7 +67,15 @@ def _opts(fields, nets, arm):
     return kw
 
 
-def run(case_name, arms, models, names, out, M=None, cend=None, repeats=3):
+def _complete(path):
+    try:
+        res = json.load(open(path))
+    except (OSError, ValueError):
+        return False
+    return 'wall_total_s' in res and res.get('rows') and all('status' in r for r in res['rows'])
+
+
+def run(case_name, arms, models, names, out, M=None, cend=None, repeats=3, force=False):
     import s5_run as S5
     from ml3d import ctxguard, models3d
     from ml3d.fields3d import Fields
@@ -57,29 +90,49 @@ def run(case_name, arms, models, names, out, M=None, cend=None, repeats=3):
     Ms = M or case.spec['M']
     import jax
     for arm in arms:
+        fout = os.path.join(out, '%s__%s.json' % (case_name, arm))
+        if not force and _complete(fout):
+            print('== %s %s: complete, skipped (resume)' % (case_name, arm), flush=True)
+            continue
         opts = _opts(fields, nets, arm)
+        from ml3d import schemeopts
+        base, start1d, newton_mode = schemeopts.base_opts()   # ruling (4): the 1-D data-lane rules in every arm
+        opts = dict(base, **opts)
+        if start1d:
+            case.spec = dict(case.spec, start=start1d)
+        man = {k: manifest_of(nets[k]) for k in ARM_KW[arm]}
         S5.RUNNERS[arm] = (lambda c, m, obs=None, _o=opts: S5.run_rhem3(c, m, obs=obs, opts=dict(_o, start=c.spec['start'])))
         res = dict(case=case_name, scheme=arm, rows=[], job=os.environ.get('SLURM_JOB_ID'),
                    node=os.environ.get('SLURMD_NODENAME'), info=case.info, gpu=str(jax.devices()[0].device_kind),
                    jax=jax.__version__, x64=bool(jax.config.read('jax_enable_x64')), name=case.spec['name'],
-                   nets={k: dict(name=v.meta.get('name'), kind=v.meta.get('kind'), macs=v.meta.get('macs_per_point',
-                                                                                             v.meta.get('macs')))
-                         for k, v in nets.items() if k in ARM_KW[arm]})
+                   net_manifests=man)
         for m in Ms:
             try:
                 row = S5.cell(case, arm, m, repeats)
             except Exception as ex:                          # noqa: BLE001  one rung's failure is a row
                 row = dict(case=case_name, scheme=arm, M=m, status='error:%s' % type(ex).__name__, error=str(ex)[:2000],
                            traceback=traceback.format_exc()[-4000:])
+            row['net_manifests'] = man
+            row['scheme_opts'] = {k: v for k, v in opts.items() if k != 'fields' and not hasattr(v, 'infer')}
+            row['newton_mode'] = newton_mode
+            row['counters_1d'] = schemeopts.counters_1d(row.get('counters'))
             res['rows'].append(row)
             print('== %s %s x%s: %s  err_T %s  f %s  wall %s' % (case_name, arm, m, row.get('status'), row.get('err_T'),
                                                                   row.get('f_count'), row.get('wall_s')), flush=True)
-            json.dump(S5.jsonable(res), open(os.path.join(out, '%s__%s.json' % (case_name, arm)), 'w'), indent=1)
+            _dump(S5.jsonable(res), fout)
         S5.orders(res['rows'])
         ctxguard.assert_caches_current(case.cx.ops)
         res['wall_total_s'] = time.perf_counter() - t0w
-        json.dump(S5.jsonable(res), open(os.path.join(out, '%s__%s.json' % (case_name, arm)), 'w'), indent=1)
+        _dump(S5.jsonable(res), fout)
     return 0
+
+
+def _dump(obj, path):
+    """atomic: write path.tmp then replace (a killed job never leaves a half-written row file)"""
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as fh:
+        json.dump(obj, fh, indent=1)
+    os.replace(tmp, path)
 
 
 if __name__ == '__main__':
@@ -94,6 +147,6 @@ if __name__ == '__main__':
         raise SystemExit(__doc__)
     Mv = opt('--M', None)
     sys.exit(run(opt('--case', None), opt('--arms', 'rhem3_all').split(','), opt('--models', os.environ.get('ML3D_MODELS')),
-                 {k: opt('--' + k.lower(), None) for k in ('N2', 'N3', 'P1')}, opt('--out', None),
+                 {k: opt('--' + k.lower(), None) for k in ('N2', 'N3', 'P1', 'N2loop')}, opt('--out', None),
                  M=[float(x) if '.' in x else int(x) for x in Mv.split(',')] if Mv else None, cend=opt('--cend', None),
-                 repeats=opt('--repeats', 3, int)))
+                 repeats=opt('--repeats', 3, int), force='--force' in a))

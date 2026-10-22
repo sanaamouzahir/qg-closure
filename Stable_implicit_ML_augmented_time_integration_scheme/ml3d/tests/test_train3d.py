@@ -68,8 +68,8 @@ def test_nnprice_numpy():
 def _synthetic_root():
     """a data root with one finished run in train and one in val (io3d layout), fields on the kept steps"""
     root = _t3d.tmpdir()
-    TIO._synthetic_run(os.path.join(root, 'train', 'tgv', 'tgv_k0.025_N64_M2'), N=8, steps=3, passes=3, crop=4, ncrop=2)
-    TIO._synthetic_run(os.path.join(root, 'val', 'tgv', 'tgv_k0.05_N64_M2'), N=8, steps=3, passes=3, crop=4, ncrop=2)
+    TIO._synthetic_run(os.path.join(root, 'train', 'tgv', 'tgv_k0.025_N64_M2'), N=8, steps=3, passes=3)
+    TIO._synthetic_run(os.path.join(root, 'val', 'tgv', 'tgv_k0.05_N64_M2'), N=8, steps=3, passes=3)
     return root
 
 
@@ -99,7 +99,7 @@ def test_train_smoke_jax():
         assert set(_meta_keys_1d('train_n3')) <= set(m3) and len(m3['mu']) == 9
         e2, me2 = train_est.main('e2t', root, models, per_run=None, epochs=2, device='cpu')
         assert me2['generation'] == 'v2' and me2['schedule'] == 'drop80'
-        p1, mp1 = train_pred.main('p1t', root, models, arch='small', variant='full', ncrop=2, crop=4, epochs=2, device='cpu')
+        p1, mp1 = train_pred.main('p1t', root, models, arch='small', variant='full', epochs=2, device='cpu')
         assert mp1['kind'] == 'P1' and mp1['cin'] == 32
         rows, warm = nnprice.price_calls(nnprice.net_calls([(n2, (np.zeros((17, 8, 8, 8)), np.zeros(4)))]), n_unit=2, rounds=1)
         assert list(rows) == ['nn[n2t]']

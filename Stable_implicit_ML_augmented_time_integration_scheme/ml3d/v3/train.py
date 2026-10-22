@@ -2,8 +2,8 @@
 N_3 (step-3 estimator net), from the records of ml3d/v3/data.py, with or without the in-loop records.  Port of HOI
 ml/Step1_NoML_Step2_NNcorrection_Step3_NNest/train.py (torch); same targets, weights, selection and manifest fields.
 
-N_2  sample = one 32^3 periodic crop of one pass record (the crop's channels use the FULL-field scales stored with the
-     record, so they equal the run-time channels on those cells);
+N_2  sample = one pass record on the FULL periodic grid (no crops: Sanaa 2026-10-22; ml3d/lazy3d.py builds each sample
+     from its record when its batch is drawn, and refuses any array that is not the run's full (N, N, N) grid);
      target per cell and field  y = (u* - u^(k) - dup_k) / s,  s = max(q, 1e-3) max|dup_k| (per field)
      records with the placeholder rate (q >= 0.999: pass 0 of a run's first step) are left out (1-D rule), and so are
      records whose fixed-point floor makes u* unfit as a target (--floor-rule: 'both' (default) = the plan's step rule
@@ -78,6 +78,31 @@ def load_passes(splits_csv, root, cases=None, Ns=None, per_run=None, kmax=None, 
     return out
 
 
+def load_pass_refs(splits_csv, root, cases=None, Ns=None, per_run=None, kmax=None, seed=0):
+    """the pass rows of the splits as SCALAR dicts (no fields: the samples are built lazily, ml3d/lazy3d.PassSamples) with
+    '_dir', '_i', 'N', 'case', 'label', 'split'; per_run: at most that many rows per run (seeded, among k <= kmax)"""
+    rng = np.random.default_rng(seed)
+    out = []
+    for sp in _splits(splits_csv):
+        for case, lab, d, m in io3d.runs(root, sp, cases, Ns) or []:
+            if not m.get('finished') or not m.get('n_pass_records'):
+                continue
+            R = io3d.RunReader(d)
+            k = np.array(R.arr('p_k'))
+            idx = np.arange(len(k)) if kmax is None else np.nonzero(k <= kmax)[0]
+            if per_run is not None and len(idx) > per_run:
+                idx = np.sort(rng.choice(idx, per_run, replace=False))
+            sc = {key: np.array(R.arr('p_' + key)) for key in io3d.PASS_SCALAR_KEYS if R.arr('p_' + key) is not None}
+            vc = {key: np.array(R.arr('p_' + key)) for key in io3d.PASS_VECTOR_KEYS if R.arr('p_' + key) is not None}
+            for i in idx:
+                r = {key: float(v[i]) for key, v in sc.items()}
+                r.update({key: v[i] for key, v in vc.items()})
+                r.update(_dir=d, _i=int(i), case=case, label=lab, N=m.get('setting', {}).get('N'), split=sp)
+                out.append(r)
+            R.close()
+    return out
+
+
 def load_steps(splits_csv, root, cases=None, Ns=None, per_run=None, seed=0, with_fields=False):
     """[(meta, scalars dict, [field dicts or None])] per run"""
     rng = np.random.default_rng(seed)
@@ -97,7 +122,7 @@ def load_steps(splits_csv, root, cases=None, Ns=None, per_run=None, seed=0, with
             if with_fields:
                 fl = [R.step_fields(int(fr)) if fr >= 0 else None for fr in S['field_row']]
             R.close()
-            out.append((dict(m, case=case, label=lab, split=sp), S, fl))
+            out.append((dict(m, case=case, label=lab, split=sp, _dir=d), S, fl))
     return out
 
 
@@ -165,22 +190,23 @@ def build_n2(rows, consts, kmax=None, dropped=None, floor_rule='both', q_source=
         if q_source == 'q_in':                            # the raw constant log10 q follows the q actually used
             sc['craw'] = np.concatenate([np.asarray(r['craw'], dtype=float)[:3], [np.log10(max(q, 1e-3))]])
         dx = tuple(r['dx'])
-        for j in range(r['u'].shape[0]):
-            dp = None if r['dup_prev'] is None else r['dup_prev'][j].astype(np.float64)
-            du = r['du'][j].astype(np.float64)              # u^(k) - u_n (formed in float64 at write time)
-            x, c, s = F.pass_channels(r['dup'][j].astype(np.float64), dp, du, np.zeros_like(du),
-                                      r['kappa'][j].astype(np.float64),
-                                      r['vel'][j].astype(np.float64), float(r['h']), dx, consts, rate=q, xp=np, scales=sc)
-            y = F.n2_target(r['dstar'][j].astype(np.float64), np.zeros_like(du), r['dup'][j].astype(np.float64), s, xp=np)
-            x32, c32, y32 = _cast32(x), _cast32(c), _cast32(y)
-            if x32 is None or c32 is None or y32 is None:
-                nbad += 1
-                continue
-            X.append(x32)
-            C.append(c32)
-            Y.append(y32)
-            Q.append(q)
-            Ns.append(r.get('N') or 0)
+        from ml3d.lazy3d import assert_full
+        for key in ('u', 'du', 'dstar', 'dup', 'kappa', 'vel'):
+            assert_full(r[key], r.get('N') or np.shape(r['u'])[-1], 'pass record %s' % key)
+        dp = None if r['dup_prev'] is None else r['dup_prev'].astype(np.float64)
+        du = r['du'].astype(np.float64)                     # u^(k) - u_n (formed in float64 at write time)
+        x, c, s = F.pass_channels(r['dup'].astype(np.float64), dp, du, np.zeros_like(du), r['kappa'].astype(np.float64),
+                                  r['vel'].astype(np.float64), float(r['h']), dx, consts, rate=q, xp=np, scales=sc)
+        y = F.n2_target(r['dstar'].astype(np.float64), np.zeros_like(du), r['dup'].astype(np.float64), s, xp=np)
+        x32, c32, y32 = _cast32(x), _cast32(c), _cast32(y)
+        if x32 is None or c32 is None or y32 is None:
+            nbad += 1
+            continue
+        X.append(x32)
+        C.append(c32)
+        Y.append(y32)
+        Q.append(q)
+        Ns.append(r.get('N') or 0)
     if dropped is not None:
         dropped['nonfinite'] = dropped.get('nonfinite', 0) + nbad
         dropped['floor_bad'] = dropped.get('floor_bad', 0) + nfloor
@@ -195,6 +221,37 @@ def _predict(net, X, C, chunk=16):
         cb = None if C is None else jnp.asarray(np.stack(C[i:i + chunk]))
         out.append(np.asarray(net.apply_batch(net.params, xb, cb), dtype=np.float64))
     return np.concatenate(out) if out else np.zeros((0,))
+
+
+def band_table_lazy(net, G, chunk=4):
+    """band_table over lazy groups (ml3d/lazy3d.PassSamples): the same numbers, the samples built per chunk"""
+    import jax.numpy as jnp
+    res, tot, Q, Ns = [], [], [], []
+    for g in G:
+        for i in range(0, len(g), chunk):
+            idx = np.arange(i, min(i + chunk, len(g)))
+            X, C, Y, _ = g.get(idx)
+            P = np.asarray(net.apply_batch(net.params, jnp.asarray(X), jnp.asarray(C)), dtype=np.float64)
+            for p, y in zip(P, Y):
+                res.append(float(np.mean((p - y) ** 2)))
+                tot.append(float(np.mean(np.asarray(y, dtype=np.float64) ** 2)))
+            Q += list(g.q[idx])
+            Ns += list(g.N[idx])
+    return _bands(np.array(res), np.array(tot), np.array(Q), np.array(Ns))
+
+
+def _bands(res, tot, Q, Ns):
+    out = {}
+    for N in sorted(set(Ns.tolist())) + ['all']:
+        m0 = (Ns == N) if N != 'all' else np.ones(len(Ns), bool)
+        row = {}
+        for lo, hi in BANDS:
+            m = m0 & (Q >= lo) & (Q < hi)
+            den = float(tot[m].mean()) if m.sum() else 0.0
+            row['q[%g,%g)' % (lo, hi)] = (float(1 - res[m].mean() / den) if m.sum() and den > 0 and np.isfinite(den)
+                                          else None, int(m.sum()))
+        out[str(N)] = row
+    return out
 
 
 def band_table(net, X, C, Y, Q, Ns):
@@ -228,42 +285,59 @@ def train_n2(name, root, models, arch='dil4', variant='full', train_split='train
     tr_s = ','.join([train_split] + ([train_split + '_loop'] if loop else []))
     va_s = ','.join([val_split] + ([val_split + '_loop'] if loop else []))
     print(leak3d.check_training(tr_s, va_s), file=log, flush=True)
-    tr = load_passes(tr_s, root, cases, Ns, per_run, kmax, seed)
-    va = load_passes(va_s, root, cases, Ns, per_run, kmax, seed)
+    from ml3d.lazy3d import PassSamples, by_shape
+    tr = load_pass_refs(tr_s, root, cases, Ns, per_run, kmax, seed)
+    va = load_pass_refs(va_s, root, cases, Ns, per_run, kmax, seed)
     consts = consts_n2(tr, kmax, floor_rule, q_source)
     dtr, dva = {}, {}
-    X, C, Y, Q, N_ = build_n2(tr, consts, kmax, dtr, floor_rule, q_source)
-    Xv, Cv, Yv, Qv, Nv = build_n2(va, consts, kmax, dva, floor_rule, q_source)
+
+    def keep(refs, dropped):                              # the 1-D filters on the scalars: k <= kmax, placeholder q, floor
+        out = []
+        for r in refs:
+            if (kmax is not None and int(r['k']) > kmax) or float(r['rate']) >= 0.999:
+                continue
+            if floor_excluded(r, floor_rule):
+                dropped['floor_bad'] = dropped.get('floor_bad', 0) + 1
+                continue
+            out.append(r)
+        return out
+    qf = lambda r: row_q(r, q_source)[0]                  # noqa: E731
+    G = by_shape(PassSamples, keep(tr, dtr), consts, qf)
+    Gv = by_shape(PassSamples, keep(va, dva), consts, qf)
+    dtr['nonfinite'] = sum(g.n_dropped for g in G)
+    dva['nonfinite'] = sum(g.n_dropped for g in Gv)
     print('N2 %s: dropped train %s, val %s' % (name, dtr, dva), file=log, flush=True)
-    if not X:
+    n_tr, n_va = sum(len(g) for g in G), sum(len(g) for g in Gv)
+    if not n_tr:
         raise ValueError('N2 %s: empty training set (%d rows read from %s)' % (name, len(tr), tr_s))
-    if not Xv:
+    if not n_va:
         raise ValueError('N2 %s: empty validation set (%d rows read from %s)' % (name, len(va), va_s))
-    W = np.maximum(Q, 1e-2) if rate_weight else np.ones(len(Q))
-    Wv = np.maximum(Qv, 1e-2) if rate_weight else np.ones(len(Qv))
-    Wv, W = Wv / W.mean(), W / W.mean()
-    net = models3d.build('N2', arch, X[0].shape[0], 5, variant, nconst=len(F.N2_CONSTS), seed=seed, name=name)
+    Qall = np.concatenate([g.q for g in G])
+    wmean = float(np.mean(np.maximum(Qall, 1e-2))) if rate_weight else 1.0
+    for g in G + Gv:                                      # w = max(q, 1e-2) / mean over the TRAINING samples (1-D)
+        g.w = (np.maximum(g.q, 1e-2) / wmean if rate_weight else np.ones(len(g))).astype(np.float32)
+    cin = G[0].sample(0)[0].shape[0]
+    net = models3d.build('N2', arch, cin, 5, variant, nconst=len(F.N2_CONSTS), seed=seed, name=name)
     d = _model_dir(models, name)
     st, done = fit3d.resume_setup(d, resume, fresh)
     if done is not None:
         return None, done
-    print('N2 %s (%s/%s, %d MAC/cell, RF %d): train %d crops, val %d; target rms %.3f; loop=%s rate_weight=%s' % (
-        name, arch, variant, net.meta['macs_per_point'], net.meta['receptive_field'], len(X), len(Xv),
-        float(np.sqrt(np.mean(np.concatenate([y.ravel() for y in Y]).astype(np.float64) ** 2))), loop, rate_weight),
+    print('N2 %s (%s/%s, %d MAC/cell, RF %d): train %d full-field samples, val %d; loop=%s rate_weight=%s' % (
+        name, arch, variant, net.meta['macs_per_point'], net.meta['receptive_field'], n_tr, n_va, loop, rate_weight),
         file=log, flush=True)
     os.makedirs(d, exist_ok=True)
-    info = fit3d.fit(net, fit3d.group_by_shape(X, C, Y, W), fit3d.group_by_shape(Xv, Cv, Yv, Wv), epochs, lr=2e-3, wd=1e-6,
+    info = fit3d.fit(net, G, Gv, epochs, lr=2e-3, wd=1e-6,
                      batch=32, patience=40, schedule=schedule, seed=seed, log=log, device=device, state_path=st,
                      resume=resume, config_extra=dict(kind='N2', arch=arch, variant=variant, rate_weight=rate_weight,
                                                       loop=loop, per_run=per_run, kmax=kmax))
-    bt = band_table(net, Xv, Cv, Yv, Qv, Nv)
-    meta = dict(kind='N2', arch=arch, variant=variant, cin=int(X[0].shape[0]), cout=5, nconst=len(F.N2_CONSTS),
+    bt = band_table_lazy(net, Gv)
+    meta = dict(kind='N2', arch=arch, variant=variant, cin=int(cin), cout=5, nconst=len(F.N2_CONSTS),
                 features_version=F.FEATURES_VERSION['N2'], channels=list(F.N2_CHANNELS), const_names=F.N2_CONSTS,
                 consts=(consts[0].tolist(), consts[1].tolist()), macs_per_point=net.meta['macs_per_point'],
                 target='(u*-u^(k)-dup)/s, s = max(q,1e-3) max|dup| per field',
                 loss='mse weighted by max(q,1e-2)' if rate_weight else 'mse',
-                data=dict(train=tr_s, val=va_s, cases=cases, N=Ns, per_run=per_run, kmax=kmax, loop=loop, n_train=len(X),
-                          n_val=len(Xv), n_dropped_train=dtr.get('nonfinite', 0), n_dropped_val=dva.get('nonfinite', 0),
+                data=dict(train=tr_s, val=va_s, cases=cases, N=Ns, per_run=per_run, kmax=kmax, loop=loop, n_train=n_tr,
+                          n_val=n_va, full_fields=True, n_dropped_train=dtr.get('nonfinite', 0), n_dropped_val=dva.get('nonfinite', 0),
                           n_floor_bad_train=dtr.get('floor_bad', 0), n_floor_bad_val=dva.get('floor_bad', 0), root=root,
                           floor_rule=floor_rule, q_source=q_source, n_q_in_missing_train=dtr.get('q_in_missing', 0)),
                 epochs=epochs, best_epoch=info['best_epoch'], best_val=info['best_val'], history=info['history'],

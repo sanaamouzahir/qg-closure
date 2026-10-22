@@ -10,9 +10,12 @@ import sys
 from . import splits3d
 
 
-def audit(names=None, verbose=True):
+def audit(names=None, verbose=True, level=None):
+    """pairwise disjointness of the groups: level 'physics' (default; (case, kappa0, N) labels) or 'run' ((case, kappa0, N, M)
+    labels: the design 'six_rung', whose splits share the physics by construction -- the overlap is reported, not a leak)"""
     names = names or ['train', 'val'] + list(splits3d.TEST_GROUPS)
-    phys = {s: splits3d.physics_labels(s) for s in names}
+    level = level or splits3d.LEAK_LEVEL
+    phys = {s: (splits3d.labels(s) if level == 'run' else splits3d.physics_labels(s)) for s in names}
     bad = []
     for i, a in enumerate(names):
         for b in names[i + 1:]:
@@ -23,7 +26,11 @@ def audit(names=None, verbose=True):
         for a, b, both in bad:
             print('LEAK: %s & %s = %d settings, e.g. %s' % (a, b, len(both), both[:3]))
         if not bad:
-            print('leak audit: ' + ', '.join('%s:%d' % (s, len(phys[s])) for s in names) + ' are disjoint')
+            print('leak audit (%s level, design %s): ' % (level, splits3d.DESIGN)
+                  + ', '.join('%s:%d' % (s, len(phys[s])) for s in names) + ' are disjoint')
+            if level == 'run':
+                sh = splits3d.physics_labels('train') & splits3d.physics_labels('val')
+                print('  physics shared by train and val BY DESIGN (rung split): %s' % sorted(sh))
     return bad
 
 

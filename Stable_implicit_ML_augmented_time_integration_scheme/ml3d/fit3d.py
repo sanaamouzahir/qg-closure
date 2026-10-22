@@ -73,10 +73,32 @@ def lr_at(schedule, lr0, ep, epochs):
     raise ValueError('schedule %r: one of %s' % (schedule, SCHEDULES))
 
 
+def _glen(g):
+    """samples in a group: a tuple (X, C, Y, W) of arrays, or a lazy group (ml3d/lazy3d.py: __len__, get, digest)"""
+    return len(g) if hasattr(g, 'get') else len(g[0])
+
+
+def _gbatch(g, idx):
+    """(X, C, Y, W) of the samples idx of a group (a lazy group builds them from the records now)"""
+    if hasattr(g, 'get'):
+        return g.get(idx)
+    X, C, Y, W = g
+    return X[idx], (None if C is None else C[idx]), Y[idx], W[idx]
+
+
+def _has_c(g):
+    if hasattr(g, 'get'):
+        return g.get([0])[1] is not None
+    return g[1] is not None
+
+
 def data_digest(groups):
-    """sha256 over shapes and bytes of every array of every group, in order"""
+    """sha256 over shapes and bytes of every array of every group (lazy group: its record-identity digest), in order"""
     h = hashlib.sha256()
     for g in groups:
+        if hasattr(g, 'digest'):
+            h.update(('lazy:' + g.digest()).encode())
+            continue
         for a in g:
             if a is None:
                 h.update(b'None')
@@ -120,20 +142,20 @@ def load_state(path):
 
 
 def fit(net, groups, val_groups, epochs=120, lr=2e-3, wd=1e-6, batch=32, patience=40, schedule='step3', seed=0,
-        log=None, device='auto', state_path=None, resume=False, config_extra=None, vchunk=64, stop_after=None):
+        log=None, device='auto', state_path=None, resume=False, config_extra=None, vchunk=8, stop_after=None):
     """train net.params in place (best params restored); groups / val_groups from group_by_shape.  Returns info dict
     (best_val, best_epoch, epochs_run, history [(epoch, train, val, lr)], steps, resumed_from, segments, device).
     stop_after (test hook): leave the loop after that epoch index as if the job were killed (state written, not finished)."""
     import jax
     import jax.numpy as jnp
     import optax
-    if not groups or not sum(len(g[0]) for g in groups):
+    if not groups or not sum(_glen(g) for g in groups):
         raise ValueError('fit: empty training set')
-    if not val_groups or not sum(len(g[0]) for g in val_groups):
+    if not val_groups or not sum(_glen(g) for g in val_groups):
         raise ValueError('fit: empty validation set (early stopping needs one)')
     dev = resolve_device(device)
     tx = optax.chain(optax.add_decayed_weights(wd), optax.scale_by_adam())
-    has_c = groups[0][1] is not None
+    has_c = _has_c(groups[0])
 
     def loss_fn(p, x, c, y, w):
         out = net.apply_batch(p, x, c) if has_c or net.kind != 'N3' else net.apply_batch(p, x)
@@ -158,11 +180,12 @@ def fit(net, groups, val_groups, epochs=120, lr=2e-3, wd=1e-6, batch=32, patienc
 
     def vloss(p):
         per = []
-        for X, C, Y, W in val_groups:
+        for g in val_groups:
             tot, nel = 0.0, 0
-            for i in range(0, len(X), vchunk):
-                s_, n_ = sse(p, put(X[i:i + vchunk]), put(None if C is None else C[i:i + vchunk]), put(Y[i:i + vchunk]),
-                             put(W[i:i + vchunk]))
+            n = _glen(g)
+            for i in range(0, n, vchunk):
+                X, C, Y, W = _gbatch(g, np.arange(i, min(i + vchunk, n)))
+                s_, n_ = sse(p, put(X), put(C), put(Y), put(W))
                 tot += float(s_)
                 nel += int(n_)
             per.append(tot / max(nel, 1))
@@ -212,13 +235,14 @@ def fit(net, groups, val_groups, epochs=120, lr=2e-3, wd=1e-6, batch=32, patienc
             break
         lr_ = lr_at(schedule, lr, ep, epochs)
         L, sizes = [], []
-        for X, C, Y, W in groups:
-            perm = rng.permutation(len(X))
-            for i in range(0, len(X), batch):
+        for g in groups:
+            n = _glen(g)
+            perm = rng.permutation(n)
+            for i in range(0, n, batch):
                 idx = perm[i:i + batch]
                 t += 1
-                p, s, l_ = step(p, s, put(X[idx]), put(None if C is None else C[idx]), put(Y[idx]), put(W[idx]),
-                                jnp.float32(lr_))
+                X, C, Y, W = _gbatch(g, idx)
+                p, s, l_ = step(p, s, put(X), put(C), put(Y), put(W), jnp.float32(lr_))
                 L.append(l_)
                 sizes.append(len(idx))
         La = np.array([float(x) for x in L])

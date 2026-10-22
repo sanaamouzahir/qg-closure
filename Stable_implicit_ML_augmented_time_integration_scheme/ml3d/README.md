@@ -83,3 +83,102 @@ The adapter is not edited (identity contract). Two defences:
 - `ctxguard.fresh_context_caches` empties the caches when a new context is built, and `assert_caches_current` checks after the run that every cached kernel belongs to the current context.
 
 `tests/test_ctxguard.py` runs the same case three ways: alone, after a different context with the guard on (identical to alone: same passes, 0.0 relative), and after a different context with the guards off (passes [0, 2], deviation 2.7e-2). Agent A guards the S5 driver the same way (`experiments/S5_3d/code/kcache.py`).
+
+## Scope and splits (Sanaa, 2026-10-22)
+
+Only six cases are in scope: H1_64, Q1a_64, HOT_64, TGVL_64, KHr_64 and SLABprm_64. All use linear weights (upwind-5; the WENO paths stay in the code but are unused) on 64³ grids. Each case runs at its two S5 rungs over its S5 window (`splits3d.CEND`).
+
+Default design `six_case`: whole cases are held out.
+
+| split | cases (rungs) | why |
+|---|---|---|
+| train | H1 (113, 56.5), HOT (200, 100), TGVL (10, 5), SLABprm (10, 5) | two heater-family and two flow-family cases |
+| val | Q1a (67, 33.5), KHr (10, 5) | one case of each family whose siblings are in train |
+
+The leak audit compares physics labels (case, N); they must be disjoint.
+
+Alternative design `six_rung` (env `ML3D_SPLIT_DESIGN=six_rung`): all six cases in both splits, with whole runs split by rung (coarse rung in train, fine rung in val). The two splits share the physics by design, so this design tests generalisation across Δt only. The leak audit compares run labels (case, N, M) and reports the shared physics.
+
+## Training on full periodic fields (no crops)
+
+The pass net and the predictor train on the full 64³ periodic fields. One sample is one pass row or one saved step, built from its record when its batch is drawn (`lazy3d.py`). Circular padding then wraps over the true period, exactly as at run time.
+
+A wrap-padded crop is not periodic. On it the net's output differs from the full-field output on the same cells (`tests/test_full3d.py`: up to 6.4, and still 3.5 at the crop centre). `lazy3d.assert_full` refuses any record that is not the run's full (N, N, N) grid. `io3d` keeps its crop helpers for diagnostics only.
+
+## Saved inputs per net (written by `v3/data.py` on the saved steps)
+
+Every array is full-grid float32. Differences from u_n (`du`, `dstar`, `d_*`) are formed in float64 before the cast. Scalars are float64.
+
+| net | input / target | saved as | where it comes from |
+|---|---|---|---|
+| pass net (step 2) | δu_k, the Picard increment | pass `dup` (5×N³) | `record_passes` of the scheme |
+| | δu_(k−1) | rebuilt from the previous pass row's `dup` | the same |
+| | u^(k) − u_n | pass `du` | scheme iterate − u_n |
+| | κ(u^(k)) | pass `kappa` (N³) | `Fields.kappa` at the iterate |
+| | speed(u^(k)) | pass `vel` (N³) | `Fields.speed` at the iterate (what the net sees) |
+| | h, dx, q (`rate`, `q_in`) | pass scalars | the scheme |
+| | full-field scales s_d, s_u, max κ, max speed, raw constants | pass `sd`, `su`, `kmax`, `vmax`, `craw` | `features3d.pass_scales` |
+| | target u* − u^(k) − δu_k | pass `dstar` and `dup` | the tight fixed point u* |
+| | also kept: u^(k), the applied δ, the net's correction, bound, θ·e_prev, floor flags | pass `u`, `delta`, `corr` (in-loop runs only), scalars | the scheme |
+| estimator (step 3) and v2 estimator | α (the ALPHA3 combination) | step `alpha` | the scheme record |
+| | κ(u_n), h, dx, weights w | step `kappa`, scalars, meta `fields.w` | the scheme and `Fields` |
+| | the 9 features (computed in-run) | step `feats` | `features3d.est_features` |
+| | target e_sharp / e_bound | step `e_sharp`, `e_bound` | the scheme's exact estimate and its bound |
+| predictor (step 1) and v2 predictor | u_(n−2) − u_n, u_(n−1) − u_n | step `d_uq`, `d_um` | scheme history − u_n |
+| | f_(n−2), f_(n−1), f_n | step `fq`, `fm`, `fn` | scheme history |
+| | κ(u_n), speed(u_n), h, dx | step `kappa`, `vel`, scalars | `Fields` |
+| | scales s, s_Q, x_max | step `s`, `sQ`, `xmax` | `features3d.pred_scales` |
+| | target u_(n+1) − u_n | step `d_u1` | the tight fixed point |
+| | the scheme's own predictor | step `d_uP` | the recorded rational predictor |
+| | also kept: u_n, (Jf)_n, (Jf)_(n+1) | step `un`, `upp`, `Jf1` | the scheme |
+
+## Save spacing and storage (decision for Sanaa)
+
+`--save-spacing even:K` saves K steps evenly spaced over the whole window [t0, T], each with its full fields and ALL its passes. Scalars are saved for every step. The old `early:F,E,FE` pattern stays available.
+
+Sizes at 64³ float32:
+- one pass row: 28.3 MB (33.6 MB in in-loop runs, which add `corr`);
+- one saved step's fields: 59.8 MB.
+
+Passes per step in the tight data loop are estimated as 1 + ⌈7 / −log₁₀ q⌉ (seven decades down to the 10⁻¹² fixed point), with q the geometric mean of the contraction rates measured in ORCD job 26560873:
+
+| case | rungs M | Nt | three-step steps | q | passes per step | K=8 | K=16 | K=32 |
+|---|---|---|---|---|---|---|---|---|
+| H1 | 113 / 56.5 | 8 / 16 | 6 / 14 | 0.008 | 5 | 1.2 + 1.6 GB | 1.2 + 2.8 GB | 1.2 + 2.8 GB |
+| Q1a | 67 / 33.5 | 10 / 20 | 8 / 18 | 0.019 | 6 | 1.8 + 1.8 GB | 1.8 + 3.7 GB | 1.8 + 4.1 GB |
+| HOT | 200 / 100 | 8 / 16 | 6 / 14 | 0.0004 | 4 | 1.0 + 1.4 GB | 1.0 + 2.4 GB | 1.0 + 2.4 GB |
+| TGVL | 10 / 5 | 20 / 40 | 18 / 38 | 0.16 | 10 | 2.7 + 2.7 GB | 5.5 + 5.5 GB | 6.2 + 11.0 GB |
+| KHr | 10 / 5 | 20 / 40 | 18 / 38 | 0.15 | 10 | 2.7 + 2.7 GB | 5.5 + 5.5 GB | 6.2 + 11.0 GB |
+| SLABprm | 10 / 5 | 20 / 40 | 18 / 38 | 0.07 | 8 | 2.3 + 2.3 GB | 4.6 + 4.6 GB | 5.2 + 9.2 GB |
+| **total base data** | | | | | | **24.5 GB** | **44.1 GB** | **62.1 GB** |
+
+K is capped at the number of three-step steps, so the heaters save every step for K ≥ 16. The in-loop data add about the same again (×1.15 for `corr`). Recommendation: K = 16, about 44 GB base plus about 50 GB in-loop.
+
+## Launch and resume
+
+Every stage of `jobs/ml3d_lane.slurm` is resume-safe; resubmit THE SAME command after a kill or time-out:
+
+```
+STAGES="data train price apriori" sbatch ml3d/jobs/ml3d_lane.slurm
+STAGES="loopdata train_loop price inloop arms" sbatch ml3d/jobs/ml3d_lane.slurm
+```
+
+- **Data:** finished runs are skipped; an unfinished run folder is cleared and redone.
+- **Training:** true resume from each trainer's per-epoch state.
+- **In-loop evaluation and arms:** completed runs or arms are skipped. Results live in a stable folder (`$ML3D_RESULTS`, default `<pool>/results`).
+- **Price stage:** `PRICE_CLI` is Agent A's trained-net price command.
+- **The in-loop arm** (`rhem3_N2loop`, `--n2loop`) loads the model retrained on base + `<split>_loop` records (manifest `data.loop` true). A base model there is refused, and every row records the manifests it loaded.
+
+## Scheme settings of every run (ruling 4, refined 2026-10-22)
+
+The data lane, the in-loop evaluation and every arm run the 1-D data lane's rules exactly: `RHEM3(..., rules='1d')` with the march start `ramp1d`. In detail:
+- rational predictor, and the first step uses the embedded estimate at the predictor;
+- L is re-formed at every Picard iterate, with the slow-rate L refresh (at most 3);
+- NO Newton anywhere;
+- a pass loop that does not contract triggers the 1-D substep fallback: the macro step is redone as one-step substeps h/16 … h/2 and leaves no records, nsubfb is counted, e_prev is reset, there is no halving, and the run keeps its rung;
+- the ramp start with three levels;
+- picard_rate 0.9, stop rule 'exact', θ 0.1, pass_tight 1e-12.
+
+The single source is `schemeopts.base_opts()`. Every meta.json and every row records `scheme_opts`, `newton_mode` and the 1-D counters (`counters_1d`: substep fallbacks, L refreshes, Newton switches, which must be 0). If a run nevertheless halves Δt (another option set), meta.json records `rung_planned`, `rung_actual` and `run_label_actual`. The folder keeps the planned label as the resume key.
+
+Rungs: the defaults are the two S5 rungs per case. Env `ML3D_RUNGS='H1:1,2,56.5,113;TGVL:1,3,5,10,20;…'` overrides them per case. Sanaa: the data rungs should span M ≈ 1–3 up through the two-step limits and beyond, with the values taken from the stability-probe job.

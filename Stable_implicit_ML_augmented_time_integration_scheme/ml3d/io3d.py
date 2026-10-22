@@ -1,4 +1,4 @@
-"""ml3d/io3d.py -- on-disk records of the 3-D generating runs: writer, reader, periodic crop sampler.
+"""ml3d/io3d.py -- on-disk records of the 3-D generating runs: writer and reader (FULL periodic fields).
 (1-D: HOI io/records.py write_records / read_records + the npz files of data.py; the 3-D sizes need append-as-you-go
 memmaps instead of one npz at the end.)
 
@@ -6,15 +6,15 @@ Run folder  <root>/<split>/<case>/<label>/
   meta.json             the run's meta (data.py) + 'arrays' = {name: {dtype, row_shape, rows}} + finished flag (written last)
   p_<key>.bin           pass rows, raw little-endian, fixed row shape: read with np.memmap (PassArrays below)
   s_<key>.bin           step rows (scalars and the per-field scales, EVERY accepted step)
-  f_<key>.bin           step FIELDS (float32, full 5 x N^3 or N^3) on the 1-in-`field_every` subsample; s_field_row maps a
-                        step row to its field row (-1: no fields kept)
+  f_<key>.bin           step FIELDS (float32, full 5 x N^3 or N^3) on the SAVED steps (data.py --save-spacing); s_field_row
+                        maps a step row to its field row (-1: no fields kept)
   trace.npz             the pass trace of the stop rule (TRACE_KEYS of 1-D)
-Pass rows (float32 crops, decision D6 of the plan): the state arrays of a pass (u, dup, delta, corr, ustar, un: 5 fields;
-kappa, vel = the speed field) are stored as `ncrop` periodic crops of size `crop`^3 whose origins are drawn ONCE PER STEP
-(all passes of a step share them), so dup_prev of pass k is the dup of pass k - 1 of the same step and is NOT stored
-(rebuilt by the reader; None on pass 0).  The full-field scales the features need (sd, su, kappa max, speed max, the raw
-constants: features3d.pass_scales) are stored per pass, so channels built on a crop equal the run-time channels on the
-same cells.  Scalars are float64.
+Pass rows (Sanaa's ruling 2026-10-22: FULL periodic fields, no crops -- a crop with wrap padding is not periodic, so a
+convolution over it differs from the run-time convolution at the crop's border cells): every state array of a pass is
+stored over the whole box, float32: u, du = u - u_n, dstar = u* - u (both formed in float64 first), dup, delta (5 fields)
+and corr (5 fields, only when a net was in the loop: store_corr), kappa and vel = the speed field (N^3).  dup_prev of pass
+k is the dup of pass k - 1 of the same step and is NOT stored (rebuilt by the reader; None on pass 0).  The full-field
+scales (features3d.pass_scales) are stored per pass as well.  Scalars are float64.
 Resumable: a folder whose meta.json says finished = true is skipped by the generator; an unfinished folder is cleared
 (its own files only) and the run is redone."""
 import json
@@ -22,11 +22,11 @@ import os
 
 import numpy as np
 
-PASS_FIELD_KEYS = ('u', 'du', 'dstar', 'dup', 'delta', 'corr')         # (ncrop, 5, c, c, c) float32
+PASS_FIELD_KEYS = ('u', 'du', 'dstar', 'dup', 'delta', 'corr')         # (5, N, N, N) float32 (corr: store_corr only)
 # du = u^(k) - u_n and dstar = u* - u^(k) are formed in float64 BEFORE the float32 cast: the target u* - u^(k) - dup and the
 # channel u^(k) - u_n are differences of O(1) states that agree to 1e-8..1e-12; from float32-stored states they would be
 # float32 round-off (found by the 16^3 consistency check, 2026-10-22: per-pass target ratios 10-500 instead of ~q)
-PASS_CELL_KEYS = ('kappa', 'vel')                                      # (ncrop, c, c, c) float32 (vel = speed field)
+PASS_CELL_KEYS = ('kappa', 'vel')                                      # (N, N, N) float32 (vel = speed field)
 PASS_SCALAR_KEYS = ('t', 'k', 'rate', 'bound', 'thr', 'refreshed', 't_pass', 'h', 't_step', 'npass', 'e_prev',
                     'crate_start', 'q_in', 'Lfresh', 'ustar_res', 'floor_bad', 'step_index', 'kmax', 'vmax', 'q',
                     'dup_norm', 'floor_abs', 'floor_pass_bad')
@@ -44,7 +44,9 @@ STEP_CELL_KEYS = ('kappa', 'vel')                                               
 TRACE_KEYS = ('t', 'it', 'mode', 'rate', 'nd', 'thr', 'refreshed')
 
 
-# ------------------------------------------------------------------------------------------------ crops
+# ------------------------------------------------------------------------------------------------ crops (NOT for training)
+# Diagnostics / plots only: the trainers never see a crop (tests/test_full3d.py asserts it; a wrap-padded crop is not
+# periodic, so the net's output on it differs from the run-time output at the crop's border cells).
 def crop_index(origin, size, N):
     """periodic index vectors of a crop: [(o + arange(size)) mod N per axis]"""
     return [np.mod(int(o) + np.arange(size), int(n)) for o, n in zip(origin, N)]
@@ -93,43 +95,34 @@ def _np(a):
 class RunWriter:
     """one run folder.  append_pass / append_step take the scheme's record dicts (contract) plus the writer-side extras."""
 
-    def __init__(self, d, crop=32, ncrop=8, seed=0):
-        self.d, self.crop, self.ncrop = d, int(crop), int(ncrop)
-        self.rng = np.random.default_rng(seed)
+    def __init__(self, d, store_corr=False):
+        self.d, self.store_corr = d, bool(store_corr)
         os.makedirs(d, exist_ok=True)
         clear_run(d)
         self.bins = {}
         self.n_pass = self.n_step = self.n_field = 0
-        self._origins = {}
 
     def _bin(self, name, dtype, shape):
         if name not in self.bins:
             self.bins[name] = _Bin(os.path.join(self.d, name + '.bin'), dtype, shape)
         return self.bins[name]
 
-    def step_origins(self, step_index, N):
-        """the crop origins of a step (drawn once, shared by every pass of that step)"""
-        if step_index not in self._origins:
-            self._origins = {step_index: random_origins(self.rng, N, self.ncrop)}
-        return self._origins[step_index]
-
     def append_pass(self, rec, scales, step_index, floor_bad, extra=None):
         """rec: one pass record (PASS_KEYS of the contract, full fields); scales: features3d.pass_scales of that pass"""
         N = tuple(np.shape(rec['u'])[-3:])
-        c = min(self.crop, *N)
-        org = self.step_origins(step_index, N)
         rec = dict(rec)
         if 'du' not in rec:
             rec['du'] = rec['u'] - rec['un']
         if 'dstar' not in rec:
             rec['dstar'] = rec['ustar'] - rec['u']
-        self._bin('p_origin', np.int64, (self.ncrop, 3)).append(org)
         for k in PASS_FIELD_KEYS + PASS_CELL_KEYS:
+            if k == 'corr' and not self.store_corr:
+                continue
             v = rec.get(k)
             if v is None:
                 v = np.zeros_like(_np(rec['u'])) if k in PASS_FIELD_KEYS else np.zeros(N)
-            cr = np.stack([_np(crop(v, o, c)) for o in org])
-            self._bin('p_' + k, np.float32, cr.shape).append(cr)
+            a = np.asarray(_np(v), dtype=np.float32)
+            self._bin('p_' + k, np.float32, a.shape).append(a)
         ext = dict(step_index=step_index, floor_bad=float(floor_bad), kmax=_np(scales['kmax']), vmax=_np(scales['vmax']),
                    q=_np(scales['q']))
         ext.update(extra or {})
@@ -188,7 +181,7 @@ class RunWriter:
             b.close()
         m = dict(meta)
         m.update(arrays={k: b.desc() for k, b in self.bins.items()}, n_pass_records=self.n_pass,
-                 n_step_records=self.n_step, n_field_records=self.n_field, crop=self.crop, ncrop=self.ncrop,
+                 n_step_records=self.n_step, n_field_records=self.n_field, full_fields=True, store_corr=self.store_corr,
                  finished=bool(finished))
         tmp = os.path.join(self.d, 'meta.json.tmp')
         with open(tmp, 'w') as fh:
@@ -250,13 +243,14 @@ class RunReader:
         return int(self.meta.get('n_step_records', 0))
 
     def pass_row(self, i):
-        """one pass row as a dict (copies): crops (ncrop, ...) for the field keys, dup_prev rebuilt (None on pass 0)"""
-        r = {k: np.array(self.arr('p_' + k)[i]) for k in PASS_FIELD_KEYS + PASS_CELL_KEYS}
+        """one pass row as a dict (copies): full fields (5, N, N, N) / (N, N, N), dup_prev rebuilt (None on pass 0)"""
+        r = {k: np.array(self.arr('p_' + k)[i]) for k in PASS_FIELD_KEYS + PASS_CELL_KEYS if self.arr('p_' + k) is not None}
+        if 'corr' not in r:
+            r['corr'] = np.zeros_like(r['dup'])
         for k in PASS_SCALAR_KEYS:
             r[k] = float(self.arr('p_' + k)[i])
         for k in PASS_VECTOR_KEYS:
             r[k] = np.array(self.arr('p_' + k)[i])
-        r['origin'] = np.array(self.arr('p_origin')[i])
         r['dup_prev'] = None
         if int(r['k']) > 0 and i > 0 and float(self.arr('p_step_index')[i - 1]) == r['step_index'] \
                 and int(self.arr('p_k')[i - 1]) == int(r['k']) - 1:

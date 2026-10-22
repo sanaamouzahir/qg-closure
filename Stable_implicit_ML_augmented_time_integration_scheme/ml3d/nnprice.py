@@ -86,16 +86,19 @@ def feature_calls(builders):
 
 def scheme_feature_builders(F3, state, fields, h):
     """the three run-time builders of the scheme on a realistic state dict (u, un, um, uq, f, fm, fq, dup, dup_prev,
-    alpha) with the run's Fields: feat[pass_channels], feat[est_features], feat[pred_channels3]"""
+    alpha) with the run's Fields: feat[pass_channels], feat[est_features], feat[pred_channels3].
+    Single source of every price (no double pricing): the scheme charges the kappa and speed fields as their own keys
+    ('kappa', 'speed', integrators/scheme/rhem3.RHEM3.kappa / .speed) and hands the builder the precomputed fields, so
+    the fields are computed HERE, outside the timed callables; a feat[...] price is the builder alone."""
     u, un = state['u'], state['un']
-    kap, spd = fields.kappa(u), fields.speed(u)
+    kap, spd = fields.kappa(u), fields.speed(u)               # the pass net's fields (at the iterate)
+    kap_n, spd_n = fields.kappa(un), fields.speed(un)         # the estimator's / predictor's fields (at u_n)
     return {
         'pass_channels': lambda: F3.pass_channels(state['dup'], state.get('dup_prev'), u, un, kap, spd, h, fields.dx,
                                                   rate=0.1),
-        'est_features': lambda: F3.est_features(state['alpha'], h, fields.kappa(un), fields.dx, fields.w,
-                                                ewom=F3.EWOM_RHEM3),
+        'est_features': lambda: F3.est_features(state['alpha'], h, kap_n, fields.dx, fields.w, ewom=F3.EWOM_RHEM3),
         'pred_channels3': lambda: F3.pred_channels3(state['uq'], state['um'], un, state['fq'], state['fm'], state['f'], h,
-                                                    fields.kappa(un), fields.speed(un), fields.dx),
+                                                    kap_n, spd_n, fields.dx),
     }
 
 
@@ -139,33 +142,59 @@ def realistic_state(prob, u0, h):
                 dup_prev=5e-4 * h * f0, alpha=1e-3 * h * f0)
 
 
-def price_callables(prob, u0, nets=None, h=None):
-    """{key: zero-argument callable} for integrators/tools/prices3d.build_price_table(extra=...): one call of each feature
-    builder of the scheme (feat[pass_channels], feat[est_features], feat[pred_channels3]) on the realistic state, and one
-    net.infer of each net (nn[<name>]) on that state's inputs.  nets: a list of models3d.Net3D; None -> the model folders
-    in env ML3D_PRICE_NETS (comma-separated), else UNTRAINED nets of every default architecture (a forward's cost depends
-    on the architecture only), named <kind>_<arch>_<variant>.  prob: integrators.rhs.jaxfluids_heat.Prob3D (prob.cx)."""
+def _context(prob, u0, h, fields):
     from ml3d import features3d as F3
-    from ml3d import models3d
     from ml3d.fields3d import Fields
-    fields = Fields.from_context(prob.cx, prob.w)
+    fields = fields if fields is not None else Fields.from_context(prob.cx, prob.w)
     if h is None:
         h = float(getattr(prob.cx.S, 'h_rk3', 1e-4))
     st = realistic_state(prob, u0, h)
-    b = scheme_feature_builders(F3, st, fields, h)
-    calls = feature_calls(b)
-    if nets is None:
-        env = os.environ.get('ML3D_PRICE_NETS')
-        if env:
-            nets = [models3d.load_net(p.strip()) for p in env.split(',') if p.strip()]
-        else:
-            nets = [models3d.build(k, a, variant=v or 'full', name='%s_%s_%s' % (k, a, v) if k != 'N3' else 'N3_mlp')
-                    for k, a, v in DEFAULT_NETS]
+    return F3, fields, h, scheme_feature_builders(F3, st, fields, h)
+
+
+def feature_price_calls(prob, u0, h=None, fields=None):
+    """{feat[pass_channels], feat[est_features], feat[pred_channels3]: callable}: one build each on precomputed kappa /
+    speed fields (the builders' own cost, net of the fields, which have their own keys)"""
+    _, _, _, b = _context(prob, u0, h, fields)
+    return feature_calls(b)
+
+
+def net_price_calls(prob, u0, nets, h=None, fields=None):
+    """{nn[<net name>]: callable}: one net.infer per call on the inputs the scheme gives that kind of net (N2: the pass
+    channels + constants, P1: the predictor channels + constants, N3: the 9 standardised features).  nets: models3d.Net3D
+    objects -- for the ARMS' prices, the TRAINED nets loaded from their manifests (load_trained), whose meta['name'] is the
+    key the arms charge"""
+    _, _, _, b = _context(prob, u0, h, fields)
     x2, c2, _ = b['pass_channels']()
     xp1, cp1, _ = b['pred_channels3']()
     f9, _, _ = b['est_features']()
     import numpy as _np
     z = _np.asarray(f9, dtype=_np.float64)
     args = {'N2': (x2, c2), 'P1': (xp1, cp1), 'N3': (z,)}
-    calls.update(net_calls([(n, args[n.kind]) for n in nets]))
+    return net_calls([(n, args[n.kind]) for n in nets])
+
+
+def load_trained(model_dirs):
+    """the trained nets of the arms from their model folders (manifest + weights; models3d.load_net)"""
+    from ml3d import models3d
+    return [models3d.load_net(d) for d in model_dirs]
+
+
+def untrained_default_nets():
+    """UNTRAINED nets of every default architecture (a forward's cost depends on the architecture only): the scaling
+    study and the key-coverage test; never the arms' prices (their keys are the trained nets' names)"""
+    from ml3d import models3d
+    return [models3d.build(k, a, variant=v or 'full', name='%s_%s_%s' % (k, a, v) if k != 'N3' else 'N3_mlp')
+            for k, a, v in DEFAULT_NETS]
+
+
+def price_callables(prob, u0, nets=None, h=None, fields=None):
+    """{key: zero-argument callable} for integrators/tools/prices3d (extra=...): the three feature builds (net of kappa /
+    speed) and one net.infer of each net.  nets: a list of models3d.Net3D; None -> the model folders in env
+    ML3D_PRICE_NETS (comma-separated), else untrained_default_nets()."""
+    calls = feature_price_calls(prob, u0, h=h, fields=fields)
+    if nets is None:
+        env = os.environ.get('ML3D_PRICE_NETS')
+        nets = load_trained([p.strip() for p in env.split(',') if p.strip()]) if env else untrained_default_nets()
+    calls.update(net_price_calls(prob, u0, nets, h=h, fields=fields))
     return calls

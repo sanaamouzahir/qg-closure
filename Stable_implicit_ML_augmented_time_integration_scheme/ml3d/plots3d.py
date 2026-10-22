@@ -212,14 +212,14 @@ def all_plots(models, out, names=None, eval_dir=None, root=None, split=None):
         if n2:
             from ml3d.v3 import train as T
             m = models3d.load_manifest(os.path.join(models, n2[0]))
-            rows = T.load_passes(split, root)
+            rows = T.load_passes(split, root, per_run=3)
             X, C, Y, Q, _ = T.build_n2(rows[:3], tuple(np.asarray(c) for c in m['consts']))
             capi = Captions(out, 'network_inputs')
             for i in range(min(2, len(X))):
                 files.append(plot_network_inputs_n2(capi, X[i], Y[i], str(i)))
             if rows:
                 capf = Captions(out, 'fields')
-                files.append(plot_field_views(capf, 'dstar_energy', rows[0]['dstar'][0][4], r'$(u^*-u^{(k)})[E]$',
+                files.append(plot_field_views(capf, 'dstar_energy', rows[0]['dstar'][4], r'$(u^*-u^{(k)})[E]$',
                                               r'Step 2: distance of a pass iterate to the fixed point',
                                               'Energy field of u* - u^(k) (fixed point minus the pass iterate) on one stored '
                                               'crop: three mid-plane slices (top) and the three axis means (bottom).'))

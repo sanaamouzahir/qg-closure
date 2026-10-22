@@ -24,9 +24,9 @@ def test_crop_periodic_wrap():
     assert O.shape == (50, 3) and O.min() >= 0 and np.all(O.max(0) < np.array([7, 6, 5]))
 
 
-def _synthetic_run(d, N=8, steps=3, passes=3, crop=4, ncrop=2):
+def _synthetic_run(d, N=8, steps=3, passes=3):
     fl = Fields.from_constants(5.0 / 3.0, 1.0, lambda T: 0.02 * T ** 3, (1.0 / N,) * 3, w=np.ones((5, 1, 1, 1)))
-    W = io3d.RunWriter(d, crop=crop, ncrop=ncrop, seed=1)
+    W = io3d.RunWriter(d)
     truth = []
     for i in range(steps):
         un = synthetic_state(N, 10 + i)
@@ -66,23 +66,20 @@ def test_writer_reader_roundtrip():
         for i in range(9):
             r = R.pass_row(i)
             q = truth[i // 3][0][i % 3]
-            o = r['origin']
-            assert r['u'].shape == (2, 5, 4, 4, 4) and r['kappa'].shape == (2, 4, 4, 4)
-            for j in range(2):
-                assert np.allclose(r['u'][j], io3d.crop(q['u'], o[j], 4).astype(np.float32))
-                assert np.allclose(r['dstar'][j], io3d.crop(q['ustar'] - q['u'], o[j], 4).astype(np.float32), rtol=1e-6,
-                                   atol=0.0)
-                assert np.allclose(r['du'][j], io3d.crop(q['u'] - q['un'], o[j], 4).astype(np.float32), rtol=1e-6, atol=0.0)
+            assert r['u'].shape == (5, 8, 8, 8) and r['kappa'].shape == (8, 8, 8)      # FULL periodic fields
+            assert np.allclose(r['u'], q['u'].astype(np.float32))
+            assert np.allclose(r['dstar'], (q['ustar'] - q['u']).astype(np.float32), rtol=1e-6, atol=0.0)
+            assert np.allclose(r['du'], (q['u'] - q['un']).astype(np.float32), rtol=1e-6, atol=0.0)
+            assert np.all(r['corr'] == 0.0) and 'p_corr' not in R.meta['arrays']           # no net in the loop: not stored
             if q['k'] == 0:
                 assert r['dup_prev'] is None
             else:                                         # rebuilt from the previous pass of the same step (same crops)
                 qp = truth[i // 3][0][i % 3 - 1]
-                assert np.allclose(r['dup_prev'][0], io3d.crop(qp['dup'], o[0], 4).astype(np.float32))
+                assert np.allclose(r['dup_prev'], qp['dup'].astype(np.float32))
             assert r['floor_bad'] == (1.0 if q['k'] == 0 else 0.0)
-            assert np.all(r['corr'] == 0.0) and np.isnan(r['q_in']) and r['step_index'] == i // 3
+            assert np.isnan(r['q_in']) and r['step_index'] == i // 3
             sc = F.pass_scales(q['dup'], q['u'], q['un'], q['kappa'], q['vel'], q['h'], (1 / 8.0,) * 3, rate=q['rate'])
             assert np.allclose(r['sd'], sc['sd']) and np.allclose(r['craw'], sc['craw'])
-        assert np.array_equal(R.pass_row(0)['origin'], R.pass_row(2)['origin'])   # one draw per step
         S = R.step_scalars()
         assert list(S['field_row']) == [0, -1, 1] and S['feats'].shape == (3, 9)
         assert np.allclose(S['feats'][1], truth[1][2])
@@ -100,26 +97,30 @@ def test_writer_reader_roundtrip():
 
 
 def test_splits_disjoint_and_sources():
+    """the default design six_case: the six linear-weight cases at 64^3, four train / two val, whole cases held out,
+    every run with its S5 rungs and window; every design leak-free at its own level (six_rung: run labels)"""
+    assert splits3d.DESIGN == 'six_case' and splits3d.LEAK_LEVEL == 'physics'
     assert leak3d.audit(verbose=False) == []
-    allp = {}
-    for g in ['train', 'val'] + list(splits3d.TEST_GROUPS):
+    cases = {s['case'] for g in ('train', 'val') for s in splits3d.settings(g)}
+    assert cases == set(splits3d.SIX)
+    for g in ('train', 'val'):
         for s in splits3d.settings(g):
-            assert s['source'] in ('e31', 'p3', 'p1', 'build', 'toy'), s
-            assert len(s['rungs']) == 4 and s['start'] in ('half2', 'ramp4')
-            allp.setdefault(s['physics'], set()).add(g)
-    for p, gs in allp.items():
-        assert len(gs) == 1 or all(x.startswith('T') for x in gs), (p, gs)
+            assert s['source'] == 'e31' and s['N'] == 64 and len(s['rungs']) == 2 and s['cend'] and s['start'] in ('half2', 'ramp4')
+    assert not ({s['physics'] for s in splits3d.settings('train')} & {s['physics'] for s in splits3d.settings('val')})
+    assert splits3d.size('train') == 4 * 2 and splits3d.size('val') == 2 * 2
+    assert all(not splits3d.settings(t) for t in splits3d.TEST_GROUPS)
     labs = [lab for g in ('train', 'val') for _, _, lab in splits3d.runs_of(g)]
     assert len(labs) == len(set(labs))
-    assert splits3d.size('train') == 6 * 4 and splits3d.size('val') == 2 * 4
-    assert all(s['source'] == 'e31' for g in ('train', 'val', 'T_res') for s in splits3d.settings(g))
-    for d in splits3d.DESIGNS.values():                  # every design is leak-free on its own
+    for name, d in splits3d.DESIGNS.items():             # every design is leak-free at its own level
         old = dict(splits3d.GROUPS)
         splits3d.GROUPS.clear()
         splits3d.GROUPS.update(d)
         try:
+            lvl = 'run' if name == 'six_rung' else 'physics'
             assert leak3d.audit(['train', 'val', 'laptop_train', 'laptop_val'] + list(splits3d.TEST_GROUPS),
-                                verbose=False) == []
+                                verbose=False, level=lvl) == [], name
+            if name == 'six_rung':                       # the rung split shares the physics BY DESIGN (run-level audit)
+                assert leak3d.audit(['train', 'val'], verbose=False, level='physics') != []
         finally:
             splits3d.GROUPS.clear()
             splits3d.GROUPS.update(old)
@@ -131,7 +132,7 @@ def test_leak_detected():
     import copy
     G = copy.deepcopy(splits3d.GROUPS)
     try:
-        splits3d.GROUPS['val'].append(('TGVL', None, 64))
+        splits3d.GROUPS['val'].append(('H1', None, 64))
         bad = leak3d.audit(verbose=False)
         assert bad and bad[0][:2] == ('train', 'val')
         try:
@@ -145,10 +146,10 @@ def test_leak_detected():
     root = _t3d.tmpdir()
     try:
         for sp in ('train', 'val_loop'):
-            os.makedirs(os.path.join(root, sp, 'TGVL', 'TGVL_kna_N64_M2'))
+            os.makedirs(os.path.join(root, sp, 'TGVL', 'TGVL_kna_N64_M10'))
         assert leak3d.audit_on_disk(root, verbose=False)
         shutil.rmtree(os.path.join(root, 'val_loop'))
-        os.makedirs(os.path.join(root, 'train_loop', 'TGVL', 'TGVL_kna_N64_M2'))
+        os.makedirs(os.path.join(root, 'train_loop', 'TGVL', 'TGVL_kna_N64_M10'))
         assert leak3d.audit_on_disk(root, verbose=False) == []
     finally:
         shutil.rmtree(root, ignore_errors=True)

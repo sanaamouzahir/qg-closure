@@ -19,8 +19,12 @@ EXTRA16 = {'TGV16k025': ('TGV_M0.35_dT0.5_g1.667_kappa0.025T3_mu1e-6', 'N32_t4.5
                          'Taylor-Green (Mach 0.35, kappa 0.025 T^3)')}
 
 
-def _window(h, M, max_steps):
-    nsteps = max(4, int(max_steps))
+def _window(h, M, max_steps, cend=None):
+    """dt and the window length: Nt = floor(c_end / M) (the S5 window) capped by max_steps; at least 4 intervals"""
+    n = int(cend // M) if cend else None
+    if max_steps:
+        n = int(max_steps) if n is None else min(n, int(max_steps))
+    nsteps = max(4, n or 4)
     return M * h, nsteps * M * h
 
 
@@ -28,7 +32,7 @@ def toy_factory(s, M, max_steps=6):
     from ml3d.toy3d import ToyProb3D
     P = ToyProb3D(N=int(s['N']), kappa0=float(s['kappa0']))
     h = P.h_explicit()
-    dt, span = _window(h, M, max_steps)
+    dt, span = _window(h, M, max_steps, s.get('cend'))
     info = dict(case_id='toy', h_unit=float(h), t0=0.0, M=M, dt=float(dt), t_end=float(span), source='ml3d/toy3d.py')
     return P, P.fields(), P.u0, 0.0, dt, span, s['start'], info
 
@@ -53,7 +57,7 @@ def ctx16_factory(s, M, max_steps=6):
     u0, t0, h = cx.S.u, float(cx.S.t), float(cx.S.h_rk3)
     prob = JH.Prob3D(cx, cx.norm_weights)
     fields = Fields.from_context(cx, prob.w)
-    dt, span = _window(h, M, max_steps)
+    dt, span = _window(h, M, max_steps, s.get('cend'))
     acfl = JH.acoustic_cfl(ctx16.smax_fn(cx), u0, dt, cx.ops.sc.dx)
     info = dict(case_id=name, h_rk3=h, t0=t0, M=M, dt=float(dt), t_end=float(t0 + span), acoustic_cfl_u0=float(acfl),
                 acfl_max=JH.ACFL_MAX, ctx=cx.info, source='experiments/S5_3d/code/ctx16.py')

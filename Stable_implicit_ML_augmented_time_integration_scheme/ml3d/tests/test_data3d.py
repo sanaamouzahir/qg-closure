@@ -35,15 +35,19 @@ def test_generate_records_jax():
     root = _t3d.tmpdir()
     try:
         s = _setting()
-        d, st = D.generate_run(s, 2, 'laptop_train', root, max_steps=5, crop=4, ncrop=2, problem=_factory(),
-                               pass_first=10, pass_every=1, field_every=2)
+        d, st = D.generate_run(s, 2, 'laptop_train', root, max_steps=5, problem=_factory(), save_spacing='even:2')
         assert st == 'ok', st
         assert D.generate_run(s, 2, 'laptop_train', root, problem=_factory())[1] == 'skipped (finished)'   # resumable
         R = io3d.RunReader(d)
         m = R.meta
         assert m['finished'] and m['n_pass_records'] > 0 and m['n_step_records'] >= 2 and m['n_field_records'] >= 1
-        assert m['opts']['stop_bound'] == 'exact' and m['opts']['L_at'] == 'iterate' and m['opts']['pass_tight'] == 1e-12
-        assert m['opts']['fallback'] == 'measured' and m['opts']['newton_switch'] is False and m['opts']['picard_rate'] == 0.9
+        assert m['opts']['stop_bound'] == 'exact' and m['opts']['pass_tight'] == 1e-12
+        from ml3d import schemeopts                      # ruling (4): no Newton, L at every Picard iterate
+        base, start1d, mode = schemeopts.base_opts()
+        assert all(m['opts'][k] == v for k, v in base.items()) and m['newton_mode'] == mode
+        assert m['opts'].get('rules') == '1d' or m['opts']['L_at'] == 'iterate'
+        assert all(v == 0 for k, v in m['counters_1d'].items() if 'switch' in k.lower()), m['counters_1d']
+        assert m['rung_actual'] == m['rung_planned'] == 2 and m['run_label_actual'] == m['label']
         S = R.step_scalars()
         k_rows = [R.pass_row(i) for i in range(R.n_pass)]
         assert all(np.isfinite(r['ustar_res']) and r['ustar_res'] <= 1e-11 for r in k_rows)
@@ -82,8 +86,8 @@ def test_inloop_option_and_eval_jax():
         net = models3d.build('N2', 'tiny', variant='sep', name='n2_zero')
         import jax
         net.params = jax.tree_util.tree_map(lambda a: 0.0 * a, net.params)   # a zero net: corrections 0
-        d, st = D.generate_run(s, 2, 'laptop_train', root, max_steps=4, crop=4, ncrop=2, problem=_factory(), netobj=net,
-                               pass_first=10, pass_every=1)
+        d, st = D.generate_run(s, 2, 'laptop_train', root, max_steps=4, problem=_factory(), netobj=net,
+                               save_spacing='even:1000')
         assert st == 'ok' and os.sep + 'laptop_train_loop' + os.sep in d, d
         n3 = models3d.build('N3', name='n3_t')
         n3.meta.update(mu=[0.0] * 9, sd=[1.0] * 9)
@@ -94,6 +98,39 @@ def test_inloop_option_and_eval_jax():
         assert by['N3']['n_NN'] > 0
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def test_actual_rung_after_halving_jax():
+    """a run whose steps fail (here: an unattainable tight tolerance with the fail switch on) continues at the halved dt;
+    meta.json records the planned and the ACTUAL rung and the run label of the rung it actually ran"""
+    _t3d.need_jax()
+    import json
+    from ml3d.v3 import data as D
+    root = _t3d.tmpdir()
+    try:
+        d, st = D.generate_run(_setting(), 2, 'laptop_train', root, tight=1e-30, max_steps=4, problem=_factory(),
+                               fail_unconverged=True)
+        m = json.load(open(os.path.join(d, 'meta.json')))
+        if m['halvings']:                                # dt_final = dt / 2^h (at most 3 halvings; a 4th failure ends it)
+            Ma = 2.0 * m['dt_final'] / m['dt']
+            assert Ma < 2.0 and abs(m['rung_actual'] - Ma) < 1e-12 and m['run_label_actual'].endswith('_M%g' % Ma)
+            assert m['rung_planned'] == 2 and os.path.basename(d) == m['label'] and st in ('ok_halved', 'failed_step')
+        else:
+            assert m['rung_actual'] == 2
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_save_spacing():
+    """even:K spreads the saved steps over the WHOLE window (first and last step included); K >= Nst saves every step;
+    early:F,E,FE is the old pattern"""
+    from ml3d.v3 import data as D
+    sp = D.SaveSpec('even:4', 38)
+    assert sorted(sp.idx) == [0, 12, 25, 37] and sp.passes(37) and not sp.passes(1) and sp.fields(12)
+    assert sorted(D.SaveSpec('even:16', 6).idx) == list(range(6))
+    e = D.SaveSpec('early:10,4,5', 40)
+    assert e.passes(3) and e.passes(12) and not e.passes(13) and e.fields(15) and not e.fields(16)
+    assert D.SaveSpec('even:8', 18).describe()['saved'] == [0, 2, 5, 7, 10, 12, 15, 17]
 
 
 def test_fail_unconverged_switch():
@@ -124,7 +161,7 @@ def test_fail_unconverged_switch():
                 for k in range(3)]
     for on in (False, True):
         w = W()
-        lane = D._Lane(w, fl, [], passes(1e-6), 10, 1, 1, fail_unconverged=on, tight=1e-12)
+        lane = D._Lane(w, fl, [], passes(1e-6), D.SaveSpec('even:1000', 10), fail_unconverged=on, tight=1e-12)
         if on:
             try:
                 lane.on_step({'t': 0.1}, {}, u)
@@ -134,7 +171,7 @@ def test_fail_unconverged_switch():
         else:
             lane.on_step({'t': 0.1}, {}, u)
             assert lane.n_unconverged == 1 and w.n == 3 and lane.unconverged[0]['ustar_res'] == 1e-6
-    lane = D._Lane(W(), fl, [], passes(1e-13), 10, 1, 1, fail_unconverged=True, tight=1e-12)
+    lane = D._Lane(W(), fl, [], passes(1e-13), D.SaveSpec('even:1000', 10), fail_unconverged=True, tight=1e-12)
     lane.on_step({'t': 0.1}, {}, u)                       # converged (<= FAIL_FACTOR x tight): no failure
     assert lane.n_unconverged == 0
 

@@ -153,12 +153,21 @@ def apriori_p1(net, split, root, cases=None):
 
 
 # ------------------------------------------------------------------------------------------------ in loop
-ARMS = ('base', 'N2', 'N3', 'P1', 'all')
+ARMS = ('base', 'N2', 'N3', 'P1', 'all', 'N2loop')
+ARM_SLOTS = {'base': (), 'N2': ('N2',), 'N3': ('N3',), 'P1': ('P1',), 'all': ('N2', 'N3', 'P1'), 'N2loop': ('N2loop',)}
 
 
 def _arm_kw(arm, nets):
+    """the RHEM3 options of an arm; every net checked for its role (ml3d/v3/arms.check_net_role: the 'N2loop' arm needs the
+    in-loop retrained pass net, the 'N2' arm a base one)"""
+    from ml3d.v3.arms import check_net_role
+    for k in ARM_SLOTS[arm]:
+        if nets.get(k) is not None:
+            check_net_role(k, nets[k].meta)
     n2, n3, p1 = nets.get('N2'), nets.get('N3'), nets.get('P1')
     kw = {}
+    if arm == 'N2loop' and nets.get('N2loop') is not None:
+        kw['pass_net'] = nets['N2loop']
     if arm in ('N2', 'all') and n2 is not None:
         kw['pass_net'] = n2
     if arm in ('N3', 'all') and n3 is not None:
@@ -173,7 +182,11 @@ def run_arm(prob, fields, u0, t0, dt, t_end, rule, arm, nets, scheme_opts=None):
     kw = _arm_kw(arm, nets)
     if arm != 'base' and not kw:
         return None
-    sch = rhem3.RHEM3(prob, fields=fields, start=rule, **dict(scheme_opts or {}), **kw)
+    from ml3d import schemeopts
+    base, start1d, newton_mode = schemeopts.base_opts()   # ruling (4): the 1-D data-lane rules in every arm
+    so = dict(base, **(scheme_opts or {}))
+    rule = start1d or rule
+    sch = rhem3.RHEM3(prob, fields=fields, start=rule, **so, **kw)
     t1 = time.perf_counter()
     res = march3.march(sch, u0, t0, dt, t_end, start=rule)
     wall = time.perf_counter() - t1
@@ -184,7 +197,10 @@ def run_arm(prob, fields, u0, t0, dt, t_end, rule, arm, nets, scheme_opts=None):
     np_ = [r.get('npass') or 0 for r in three]
     tot = sch.led.totals_by_key()
     c = sch.cnt.d
-    return dict(arm=arm, status=res['status'], u=res['u'], t=res['t'], steps=len(three),
+    from ml3d.v3.arms import manifest_of
+    man = {k: manifest_of(nets[k]) for k in ARM_SLOTS[arm] if nets.get(k) is not None}
+    return dict(arm=arm, net_manifests=man, scheme_opts=so, newton_mode=newton_mode, start=rule,
+                counters_1d=schemeopts.counters_1d(dict(sch.cnt.d)), status=res['status'], u=res['u'], t=res['t'], steps=len(three),
                 passes_mean=float(np.mean(np_)) if np_ else None, passes_max=int(max(np_)) if np_ else None,
                 n_f=c.get('n_f'), n_J=c.get('n_J'), solves_r=tot.get('solve_r', 0), solves_c=tot.get('solve_c', 0),
                 n_NN=c.get('n_NN', 0), n_predfb=c.get('n_predfb', 0), halvings=len(res['halvings']), wall_s=wall)
@@ -230,6 +246,9 @@ def inloop_isolated(split, models, names, out, problem='e31', cases=None, max_st
         if (cases and s['case'] not in cases) or (rungs and M not in rungs):
             continue
         f = os.path.join(out, 'inloop_one_%s.json' % lab)
+        if os.path.exists(f):                             # resume: this run's rows are complete (written atomically)
+            rows += json.load(open(f))
+            continue
         cmd = [sys.executable, '-B', '-m', 'ml3d.v3.evaluate', 'inloop-one', split, '--label', lab, '--problem', problem,
                '--out', out, '--max-steps', str(max_steps), '--arms', ','.join(arms)]
         if models:
@@ -269,12 +288,18 @@ def _fmt(v):
     return str(v)
 
 
+def _atomic(path, text):
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8', newline='\n') as fh:
+        fh.write(text)
+    os.replace(tmp, path)
+
+
 def write(out, name, rows, cols, title):
+    """json + md of a table, each written atomically (a killed job never leaves a half-written table)"""
     os.makedirs(out, exist_ok=True)
-    with open(os.path.join(out, name + '.json'), 'w') as fh:
-        json.dump(rows, fh, indent=1, default=str)
-    with open(os.path.join(out, name + '.md'), 'w', encoding='utf-8') as fh:
-        fh.write(md_table(rows, cols, title))
+    _atomic(os.path.join(out, name + '.json'), json.dumps(rows, indent=1, default=str))
+    _atomic(os.path.join(out, name + '.md'), md_table(rows, cols, title))
     return os.path.join(out, name + '.md')
 
 
@@ -299,7 +324,7 @@ def _cli(a):
     out = opt('--out', None)
     if not out:
         raise SystemExit('--out is required')
-    nets = {k: _load(models, opt('--' + k.lower(), None)) for k in ('N2', 'N3', 'P1')}
+    nets = {k: _load(models, opt('--' + k.lower(), None)) for k in ('N2', 'N3', 'P1', 'N2loop')}
     cs = opt('--cases', None)
     cs = cs.split(',') if cs else None
     if cmd == 'apriori':
@@ -314,7 +339,7 @@ def _cli(a):
             print(write(out, 'apriori_P1_' + split, apriori_p1(nets['P1'], split, root, cs), P1_COLS,
                         'Predictor net, a priori, split ' + split))
     elif cmd == 'inloop':                                 # one process per (setting, rung)
-        rows = inloop_isolated(split, models, {k: opt('--' + k.lower(), None) for k in ('N2', 'N3', 'P1')}, out,
+        rows = inloop_isolated(split, models, {k: opt('--' + k.lower(), None) for k in ('N2', 'N3', 'P1', 'N2loop')}, out,
                                problem=opt('--problem', 'e31'), cases=cs, max_steps=opt('--max-steps', 20, int),
                                arms=tuple(opt('--arms', ','.join(ARMS)).split(',')))
         print(write(out, 'inloop_' + split, rows, LOOP_COLS, 'Nets in the loop vs the scheme without nets, split ' + split))
@@ -327,8 +352,7 @@ def _cli(a):
         rows = inloop(R, D.factory(opt('--problem', 'e31')), {k: v for k, v in nets.items() if v is not None},
                       arms=tuple(opt('--arms', ','.join(ARMS)).split(',')), max_steps=opt('--max-steps', 20, int))
         os.makedirs(out, exist_ok=True)
-        with open(os.path.join(out, 'inloop_one_%s.json' % lab), 'w') as fh:
-            json.dump(rows, fh, indent=1, default=str)
+        _atomic(os.path.join(out, 'inloop_one_%s.json' % lab), json.dumps(rows, indent=1, default=str))
     else:
         raise SystemExit('commands: apriori | inloop | inloop-one')
 
