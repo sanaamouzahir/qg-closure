@@ -1,7 +1,8 @@
 """synthetic test of ml/Step1_NNpred_Step2_NoML_Step3_NNest/training_artefacts.py (vis lane, Deliverable B v2 half):
 a tiny fake data tree in the v2 datasets layout (2 runs per split, io/records.write_records), tiny random nets saved in the
 package's own pickle format (models.Net.save), manifests whose subsample / val metrics come from the same data; run; assert
-outputs, the manifest checks, the selection identity, resume markers and dry-run."""
+outputs in the artefact_vis layout (network_inputs + training_artefacts), the channel / target panel titles, the suptitles,
+check_label on every canvas text (no code names), the manifest checks, the selection identity, resume markers and dry-run."""
 import os, sys, json, types, shutil, tempfile, numpy as np
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from HighOrderIntegration import paths
@@ -77,33 +78,102 @@ def _stub_subset():
     def restore(): sys.modules.pop(m.__name__, None)
     return restore
 
+CODE_NAMES = ('predictor3', 'estimator3', 'n2_v3', 'n3_v3', 'loop1', 'v2', 'v3', 'ch0', 'rHEM3', 'F1', 'F2', 'T1hiM')
+
+def _capture(AV):
+    """wrap artefact_vis.titled_save: record every saved figure's canvas texts (suptitle, panel titles, axis labels, legends)"""
+    seen = []; orig = AV.titled_save
+    def spy(fig, path, model, split=None, dpi=110):
+        axes = [a for a in fig.get_axes() if a.get_visible()]
+        leg = [t.get_text() for a in axes if a.get_legend() is not None for t in a.get_legend().get_texts()]
+        rec = dict(path=path, model=model, split=split, titles=[a.get_title() for a in axes], ylabels=[a.get_ylabel() for a in axes],
+                   xlabels=[a.get_xlabel() for a in axes], legends=leg)
+        out = orig(fig, path, model, split, dpi=dpi)          # suptitle + Agg render check + save
+        rec['suptitle'] = fig._suptitle.get_text() if fig._suptitle is not None else None
+        seen.append(rec); return out
+    AV.titled_save = spy
+    def restore(): AV.titled_save = orig
+    return seen, restore
+
+def test_channel_labels_parse():
+    from HighOrderIntegration.ml.Step1_NNpred_Step2_NoML_Step3_NNest import training_artefacts as TA
+    from HighOrderIntegration.ml import artefact_vis as AV
+    assert len(TA.PRED_CH_LABELS) == 10 == len(TA.PRED_CH_CODE) and len(TA.EST_LABELS) == 9 == len(TA.EST_CODE)
+    for s in TA.PRED_CH_LABELS + TA.EST_LABELS + (TA.PRED_TARGET, TA.EST_TARGET, TA.F_MSE, TA.F_RMS, TA.F_RELL2, TA.F_RES, AV.EV_UNCENTRED, AV.EV_CENTRED):
+        AV.check_label(s)
+    assert '(t-2)' in TA.PRED_CH_LABELS[0] and '(t-1)' in TA.PRED_CH_LABELS[1] and 'f(t)' in TA.PRED_CH_LABELS[4]   # Sanaa: t-2, t-1, t
+
 def test_training_artefacts_v2():
     from HighOrderIntegration.ml.Step1_NNpred_Step2_NoML_Step3_NNest import training_artefacts as TA
+    from HighOrderIntegration.ml import artefact_vis as AV
     tmp = tempfile.mkdtemp(prefix='hoi_ta2_'); old = (paths.DATA, paths.MODELS, os.environ.get('HOI_RESULTS'))
     restore = _stub_subset(); stubbed = True
+    seen, unspy = _capture(AV); orig_fh = TA.find_history
     try:
         paths.MODELS = os.path.join(tmp, 'models'); os.environ['HOI_RESULTS'] = os.path.join(tmp, 'results')
         roots = _data(tmp); _nets_and_manifests(roots)
+        # history: only next to the weights (the repo's own results/training tree must not leak into the test)
+        json.dump(dict(train_val_mse=[[1.0 / (e + 1), 1.2 / (e + 1)] for e in range(6)], complete=True),
+                  open(os.path.join(os.path.dirname(paths.model_path('predictor3_v2')), 'history.json'), 'w'))
+        TA.find_history = lambda name, wdir: os.path.join(wdir, 'history.json') if os.path.isfile(os.path.join(wdir, 'history.json')) else None
         kw = dict(data_train=roots['train'], data_val=roots['val'], device='cuda')
         assert TA.run(dry_run=True, **kw) == 0
         assert TA.run(strict=True, **kw) == 0
         base = os.path.join(tmp, 'results', 'validation')
+        ta = lambda ext, name, *sub: os.path.join(base, ext, 'training_artefacts', name, *sub)
         for name in TA.MODELS_DEFAULT:
+            kind = AV.kind_of(name)
             for sp in TA.SPLITS:
-                c = json.load(open(os.path.join(base, 'json', TA.SCHEME_PKG, 'training_artefacts', name, sp, 'check.json')))
+                c = json.load(open(os.path.join(ta('json', name, sp), 'check.json')))
                 if sp == 'val': assert c['ok'], c
                 else: assert c['selection']['selection_identical'], c['selection']
-                assert os.path.getsize(os.path.join(base, 'csv', TA.SCHEME_PKG, 'training_artefacts', name, sp, 'metrics_by_family_M.csv')) > 0
-                assert os.path.isfile(os.path.join(base, 'md', TA.SCHEME_PKG, 'training_artefacts', name, sp, 'captions.md'))
-                pngs = os.listdir(os.path.join(base, 'png', TA.SCHEME_PKG, 'training_artefacts', name, sp)); assert pngs and all(f.endswith('.png') for f in pngs)
-                if name.startswith('predictor'): assert {'inputs_profiles.png', 'pred_vs_true_profiles.png', 'explained_variance_per_M.png'} <= set(pngs)
-                else: assert {'pred_vs_true__all.png', 'features_pairs__all.png', 'residual_hist__family-F1.png'} <= set(pngs)
-            p = json.load(open(os.path.join(base, 'json', TA.SCHEME_PKG, 'training_artefacts', name, 'provenance.json')))
+                assert os.path.getsize(os.path.join(ta('csv', name, sp), 'metrics_by_family_M.csv')) > 0
+                assert 'explained_variance_uncentred' in open(os.path.join(ta('csv', name, sp), 'metrics_by_M.csv')).readline()
+                assert os.path.isfile(os.path.join(ta('md', name, sp), 'captions.md'))
+                pngs = os.listdir(ta('png', name, sp)); assert pngs and all(f.endswith('.png') for f in pngs)
+                assert not {'inputs_profiles.png', 'targets_profiles.png'} & set(pngs)          # replaced by the network_inputs figures
+                if name.startswith('predictor'): assert {'pred_vs_true_profiles.png', 'explained_variance_per_M.png', 'mse_by_family_M.png', 'inputs_hist.png', 'relL2_hist.png'} <= set(pngs)
+                else: assert {'pred_vs_true__all.png', 'features_pairs__all.png', 'residual_hist__family-F1.png', 'rms_error_by_family_M.png', 'explained_variance_per_M.png'} <= set(pngs)
+                # network inputs: PNG-only folder per kind / split; one PNG per sample record (predictor) or run (estimator): <model>__<tag>.png
+                idir = os.path.join(base, 'png', 'network_inputs', kind, sp); ins = sorted(os.listdir(idir))
+                mine = [f for f in ins if f.startswith(name + '__')]
+                assert mine and all(f.endswith('.png') for f in ins), ins
+                if stubbed and sp == 'train': assert len(mine) == 1, mine                     # representative subset = the first train run only
+                else: assert len(mine) == len(RUNS[sp]), mine                                   # full pool: one per (family, M, Nt) bucket
+                icap = open(os.path.join(base, 'md', 'network_inputs', kind, sp, name + '.md'), encoding='utf-8').read()
+                assert 'channel 0' in icap and 'target' in icap and ('$s=' in icap if kind == 'predictor' else '$e_b=' in icap)
+                for f in mine:
+                    rec = [r for r in seen if r['path'] == os.path.join(idir, f)]; assert rec, f
+                    r = rec[-1]; nch = 10 if kind == 'predictor' else 9
+                    assert r['titles'] == [f'channel {j}' for j in range(nch)] + ['target'], r['titles']
+                    assert r['suptitle'] == AV.step_title(name, sp), r['suptitle']
+                    lab = TA.PRED_CH_LABELS if kind == 'predictor' else TA.EST_LABELS
+                    assert r['ylabels'] == list(lab) + [TA.PRED_TARGET if kind == 'predictor' else TA.EST_TARGET], r['ylabels']
+                    assert set(r['xlabels']) == ({'$x$'} if kind == 'predictor' else {'$t$'}), r['xlabels']
+            p = json.load(open(os.path.join(ta('json', name), 'provenance.json')))
             assert p['sha256']['weights'] and 'GPU not used' in p['forward']
-            assert 'skipped' in open(os.path.join(base, 'md', TA.SCHEME_PKG, 'training_artefacts', name, 'curves', 'training_curves.md')).read()
-        cap = open(os.path.join(base, 'md', TA.SCHEME_PKG, 'training_artefacts', 'predictor3_v2', 'train', 'captions.md')).read()
-        if stubbed: assert 'representative subset' in cap and 'F1_heater_S50' in cap and 'F2_hotspot' not in cap.split('inputs_profiles.png')[1].split('targets_profiles')[0]
-        vcap = open(os.path.join(base, 'md', TA.SCHEME_PKG, 'training_artefacts', 'predictor3_v2', 'val', 'captions.md')).read()
+            cmd = open(os.path.join(ta('md', name, 'curves'), 'training_curves.md'), encoding='utf-8').read()
+            if name.startswith('predictor'):          # synthetic history.json next to the weights -> the curves PNG
+                assert os.path.isfile(os.path.join(ta('png', name, 'curves'), 'training_curves.png')) and 'mse' in cmd, cmd
+            else: assert 'skipped' in cmd, cmd
+        # every PNG on disk went through titled_save (suptitle + Agg render check); every canvas text parses and carries no code name
+        on_disk = {os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(base, 'png')) for f in fs}
+        saved = {r['path'] for r in seen}
+        assert on_disk and on_disk <= saved, on_disk - saved
+        for r in seen:
+            assert r['suptitle'] == AV.step_title(r['model'], r['split']) and r['model'] in TA.MODELS_DEFAULT, (r['path'], r['suptitle'])
+            assert r['split'] is None or AV.SPLIT_WORDS[r['split']] in r['suptitle']
+            yl = r['ylabels']
+            if 'features_pairs' in r['path']: k = int(round(len(yl) ** 0.5)); yl = yl[::k]     # pair grid: the left column carries the labels
+            assert all(y for y in yl), (r['path'], r['ylabels'])
+            for s in r['ylabels'] + r['xlabels'] + r['titles'] + r['legends'] + [r['suptitle']]:
+                AV.check_label(s)
+                assert not any(cn in s for cn in CODE_NAMES), (r['path'], s)
+        cap = open(os.path.join(ta('md', 'predictor3_v2', 'train'), 'captions.md'), encoding='utf-8').read()
+        if stubbed: assert 'representative subset' in cap and '$s=' in cap and 'u_Q=' in cap
+        icap = open(os.path.join(base, 'md', 'network_inputs', 'predictor', 'train', 'predictor3_v2.md'), encoding='utf-8').read()
+        if stubbed: assert 'F1_heater_S50' in icap and 'F2_hotspot' not in icap.split('Files:')[1]
+        vcap = open(os.path.join(ta('md', 'predictor3_v2', 'val'), 'captions.md'), encoding='utf-8').read()
         if stubbed: assert 'FULL pool' in vcap          # val has no subset record -> loud fallback
         assert TA.run(**kw) == 0                       # resume: done markers -> skipped
         # a wrong manifest metric is reported (not fatal), --strict exits 1
@@ -111,6 +181,7 @@ def test_training_artefacts_v2():
         assert TA.run(models=('estimator3_v2',), force=True, **kw) == 0
         assert TA.run(models=('estimator3_v2',), force=True, strict=True, **kw) == 1
     finally:
+        unspy(); TA.find_history = orig_fh
         paths.DATA, paths.MODELS = old[0], old[1]
         if old[2] is None: os.environ.pop('HOI_RESULTS', None)
         else: os.environ['HOI_RESULTS'] = old[2]
@@ -118,4 +189,4 @@ def test_training_artefacts_v2():
         shutil.rmtree(tmp, ignore_errors=True)
 
 if __name__ == '__main__':
-    test_training_artefacts_v2(); print('test_training_artefacts_v2 OK')
+    test_channel_labels_parse(); test_training_artefacts_v2(); print('test_training_artefacts_v2 OK')
