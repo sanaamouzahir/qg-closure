@@ -1,14 +1,16 @@
 #!/bin/bash
 #SBATCH -p mit_normal_gpu
 #SBATCH --gres=gpu:l40s:1
+#SBATCH --exclude=node3006          # CUDA init fails on this node (21 + 22 Oct: three jobs)
 #SBATCH -c 8
 #SBATCH --mem=96G
 #SBATCH -J ml3d_lane
 #SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/ml3d/jobs/logs/training_data_20261022/%x.%j.log
 # The 3-D ML lane in ONE bundled, resumable GPU job (ORCD 5-job cap: one job, no array, no chain, no retry loop).
 # Written by the Opus code agent 2026-10-22; NOT submitted by it.  No time request: the partition default applies.
-# Log directories (Slurm does not create them), then from the SI root, e.g.
-#     mkdir -p ml3d/jobs/logs/{training_data,nets,step_profile,apriori,inloop}_20261022
+# Log directories (Slurm does not create them; in the MAIN tree), then, e.g. from the code tree:
+#     mkdir -p $HOME/Stable_implicit_ML_augmented_time_integration_scheme/ml3d/jobs/logs/{training_data,nets,step_profile,apriori,inloop}_20261022
+#     cd <code tree> && STAGES=data sbatch --export=ALL,S5_CODE_ROOT=<code tree> ml3d/jobs/ml3d_lane.slurm
 #     STAGES="data train price apriori" sbatch ml3d/jobs/ml3d_lane.slurm
 # Save tree (V:/PLAN_3D_SAVE_TREE.md), pool root POOL = ML3D_POOL (default /orcd/pool/005/sanaamz/ml3d):
 #   data      $POOL/data/training_data_20261022/<train|val|test|train_loop|val_loop>/<case>/<run_label>/
@@ -51,23 +53,32 @@
 # Gates (each a STOP, exit non-zero): sha256 of every ml3d / integrators file against ml3d/jobs/SHA256.txt (written on
 # the laptop by ml3d/jobs/make_sha.sh after the last edit), the leak audit, GPU visible to JAX.
 set -u
-D=~/Stable_implicit_ML_augmented_time_integration_scheme
-PY=$D/env/bin/python
+# CODE vs OUTPUT trees (the s5_probe.slurm pattern, 22 Oct): the code may run from a SEPARATELY deployed tree
+# (experiments/S5_3d/deploy.sh --dest s5_trees/<short>) so a running job in the main tree is never overwritten:
+#   CODE_ROOT = $S5_CODE_ROOT (default: the main tree) holds the code and the sha gate (D = CODE_ROOT, the cwd of every stage);
+#   the python env, the E31 code / X3 heat preconditioner / references (S5_EXPERIMENTS, INTEGRATORS_EXPERIMENTS), the job and
+#   stage logs and the price outputs are the MAIN tree's; the bulk data / nets / results are on the pool (ML3D_POOL).
+MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
+CODE_ROOT=${S5_CODE_ROOT:-$MAIN}
+D=$CODE_ROOT
+PY=$MAIN/env/bin/python
+export S5_EXPERIMENTS=$MAIN/experiments INTEGRATORS_EXPERIMENTS=$MAIN/experiments S5_CODE_ROOT=$CODE_ROOT
 POOL=${ML3D_POOL:-/orcd/pool/005/sanaamz/ml3d}
 export ML3D_DATA=$POOL/data/training_data_20261022 ML3D_MODELS=$POOL/models/nets_20261022
 RES=${ML3D_RESULTS:-$POOL/results}
-LOGS=$D/ml3d/jobs/logs
+LOGS=$MAIN/ml3d/jobs/logs
 STAGES=${STAGES:-"data train price apriori"}
-SAVE=${SAVE_SPACING:-even:16}
+SAVE=${SAVE_SPACING:-strat:16}       # Sanaa 2026-10-22: the stratified choice is the default (even:16 selectable)
 N2=${N2_NAME:-n2_dil4} N3=${N3_NAME:-n3_v1} P1=${P1_NAME:-p1_small} E2=${E2_NAME:-est2_v1}
 # the trained-net price stage (Agent A's s5_cost.py netprices: skips keys already priced and names without a manifest; exit
 # 2 = a case's 64^3 price table is missing (the cost job's stage 1 first), 3 = another GPU model's table or a duplicate key)
-PRICE_CLI=${PRICE_CLI:-"$PY -B experiments/S5_3d/code/s5_cost.py netprices --case TGVL_64,KHr_64,SLABprm_64,Q1a_64,H1_64,HOT_64 --models-root $ML3D_MODELS --out experiments/S5_3d"}   # --out = the S5 folder itself (campaign step_profile_20261022)
+PRICE_CLI=${PRICE_CLI:-"$PY -B experiments/S5_3d/code/s5_cost.py netprices --case TGVL_64,KHr_64,SLABprm_64,Q1a_64,H1_64,HOT_64 --models-root $ML3D_MODELS --out $MAIN/experiments/S5_3d"}   # --out = the MAIN tree's S5 folder (campaign step_profile_20261022)
 run() { echo "== $*"; if [ "${DRYRUN:-0}" = 1 ]; then return 0; fi; "$@" 2>&1 | tee -a "$SLOG"; return ${PIPESTATUS[0]}; }
 campaign() { case $1 in data|loopdata) echo training_data_20261022 ;; train|train_loop) echo nets_20261022 ;;
              price) echo step_profile_20261022 ;; apriori) echo apriori_20261022 ;; *) echo inloop_20261022 ;; esac; }
 [ "${DRYRUN:-0}" = 1 ] || cd $D
-echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-dry}  stages: $STAGES  pool $POOL  results $RES"
+echo "== code root $CODE_ROOT  (deployed: $(head -1 $CODE_ROOT/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  env $PY"
+echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-dry}  stages: $STAGES  pool $POOL  results $RES  save $SAVE"
 if [ "${DRYRUN:-0}" != 1 ]; then
   ( cd $D && sha256sum -c --quiet ml3d/jobs/SHA256.txt ) || { echo "== STOP: code differs from ml3d/jobs/SHA256.txt"; exit 4; }
   $PY -B -m ml3d.leak3d || { echo "== STOP: leak audit"; exit 6; }
@@ -84,7 +95,7 @@ for st in $STAGES; do
   [ "${DRYRUN:-0}" = 1 ] || mkdir -p $(dirname $SLOG)
   echo "== stage $st  $(date)  log $SLOG"
   case $st in
-    data)       for sp in train val T_case T_res; do
+    data)       for sp in ${DATA_SPLITS:-train val T_case T_res}; do      # DATA_SPLITS picks groups (smaller jobs)
                   run $PY -B -m ml3d.v3.data generate $sp --root $ML3D_DATA --save-spacing $SAVE
                   run $PY -B -m ml3d.v3.data count $sp --root $ML3D_DATA
                 done ;;
@@ -105,7 +116,7 @@ for st in $STAGES; do
     inloop)     run $PY -B -m ml3d.v3.evaluate inloop val $NETS --n2loop ${N2}_full_loop --out $RES/inloop_20261022 --max-steps 20 ;;
     arms)       for c in ${ARM_CASES:-TGVL_64 KHr_64 SLABprm_64 H1_64 Q1a_64 HOT_64}; do
                   run timeout 90m $PY -B -m ml3d.v3.arms run --case $c \
-                      --arms rhem3_N2,rhem3_N2loop,rhem3_N3,rhem3_P1,rhem3_all --models $ML3D_MODELS \
+                      --arms ${ARMS:-rhem3_N3,rhem3_N2N3,rhem3_N2loopN3} --models $ML3D_MODELS \
                       $NETS --n2loop ${N2}_full_loop --out $RES/inloop_20261022 --repeats 3
                 done ;;
     *)          echo "== unknown stage $st"; exit 7 ;;

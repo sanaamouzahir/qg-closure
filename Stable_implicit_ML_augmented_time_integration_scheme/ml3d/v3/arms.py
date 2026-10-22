@@ -9,6 +9,9 @@ Arms (the scheme rhem3 with nets; nets from <models>/<name>):
   rhem3_P1   the learned predictor (pred='ml3')              rhem3_all  the three together
   rhem3_N2loop  the IN-LOOP retrained pass net (the 1-D NEloop arm; Sanaa 2026-10-22): --n2loop NAME must be a model trained
                 on base + '<split>_loop' records (manifest data.loop true); a base model there is REFUSED (check_net_role)
+  rhem3_N2N3    pass net (out-of-loop training) + learned estimate     (1-D 'SANAA + NN2 + NN3 (out-of-loop training)')
+  rhem3_N2loopN3  in-loop retrained pass net + learned estimate        (1-D 'SANAA + NN2 + NN3 (in-loop training)')
+  MAIN_ARMS = rhem3_N3, rhem3_N2N3, rhem3_N2loopN3 (the three ML variants of the performance plots)
 Every row records the manifest each arm loaded (row['net_manifests']: kind -> name, loop flag, features version).
 One process per case (the case context's compiled kernels are per process: ml3d/ctxguard.py).
 
@@ -29,7 +32,10 @@ for _d in (SI, S5CODE):
         sys.path.insert(0, _d)
 
 ARM_KW = {'rhem3_N2': ('N2',), 'rhem3_N3': ('N3',), 'rhem3_P1': ('P1',), 'rhem3_all': ('N2', 'N3', 'P1'),
-          'rhem3_N2loop': ('N2loop',)}
+          'rhem3_N2loop': ('N2loop',),
+          # the 1-D v3 arm set (Sanaa 2026-10-22): SANAA + NN3, SANAA + NN2 + NN3 out-of-loop / in-loop training
+          'rhem3_N2N3': ('N2', 'N3'), 'rhem3_N2loopN3': ('N2loop', 'N3')}
+MAIN_ARMS = ('rhem3_N3', 'rhem3_N2N3', 'rhem3_N2loopN3')
 
 
 def check_net_role(slot, meta):

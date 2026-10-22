@@ -159,8 +159,8 @@ Logs: `ml3d/jobs/logs/<campaign>/` (the lane job under `training_data_20261022`,
 
 ## Save selection and storage
 
-- Default `--save-spacing even:16`: 16 steps evenly over [t0, T], all passes of each.
-- `--save-select strat:16` (also `--save-spacing strat:16`), OFF until Sanaa rules: the 16 saves are chosen on the fly (`v3/stratsave.py`). Quotas: 4 per time quarter, one per contraction-rate band ([0, .01), [.01, .1), [.1, .4), [.4, 1] by the step's median pass rate), saves at least Nt/(2K) steps apart, a disk spool of at most 4 candidates per (quarter, band). At each quarter's end the slots go round-robin from the rarest band; an empty band's slot goes to the nearest band (higher-q neighbour first), then by time spacing. Runs with Nt − 3 ≤ K save every step. meta.json `save_select` records the per-cell counts, the band coverage, every fill and any shortfall.
+- Default (Sanaa 2026-10-22): `--save-select strat:16` (also `--save-spacing strat:16`): the 16 saves are chosen on the fly (`v3/stratsave.py`). Quotas: 4 per time quarter, one per contraction-rate band ([0, .01), [.01, .1), [.1, .4), [.4, 1] by the step's median pass rate), saves at least Nt/(2K) steps apart, a disk spool of at most 4 candidates per (quarter, band). At each quarter's end the slots go round-robin from the rarest band; an empty band's slot goes to the nearest band (higher-q neighbour first), then by time spacing. Runs with Nt − 3 ≤ K save every step. meta.json `save_select` records the per-cell counts, the band coverage, every fill and any shortfall.
+- `--save-spacing even:16` stays selectable: 16 steps evenly over [t0, T], all passes of each.
 
 Sizes at 64³ float32: one pass row 28.3 MB (33.6 MB in-loop, + corr); one saved step's fields 59.8 MB. Estimated passes per step (tight to 1e-12): H1 5, Q1a 6, HOT 4, TGVL 10, KHr 10, SLABprm 8. Saves per run = min(16, Nt − 3).
 
@@ -183,11 +183,16 @@ The rungs are the current defaults (pre-probe); with `ML3D_RUNGS` overrides the 
 
 Every stage of `jobs/ml3d_lane.slurm` is resume-safe; resubmit THE SAME command after a kill or time-out:
 
+The job follows the separate-tree pattern of `experiments/S5_3d/s5_probe.slurm`: the code runs from `S5_CODE_ROOT` (a tree deployed by `experiments/S5_3d/deploy.sh --dest s5_trees/<short>`; default the main tree), while the python env, the E31 code and references, the logs and the price outputs are the main tree's, and the bulk data / nets / results are on the pool.
+
 ```
-mkdir -p ml3d/jobs/logs/{training_data,nets,step_profile,apriori,inloop}_20261022
-STAGES="data train price apriori" sbatch ml3d/jobs/ml3d_lane.slurm
-STAGES="loopdata train_loop price inloop arms" sbatch ml3d/jobs/ml3d_lane.slurm
+mkdir -p $HOME/Stable_implicit_ML_augmented_time_integration_scheme/ml3d/jobs/logs/{training_data,nets,step_profile,apriori,inloop}_20261022
+cd $HOME/s5_trees/<short>/Stable_implicit_ML_augmented_time_integration_scheme
+sbatch --export=ALL,S5_CODE_ROOT=$PWD,STAGES=data ml3d/jobs/ml3d_lane.slurm                     # data only
+sbatch --export=ALL,S5_CODE_ROOT=$PWD,STAGES="train price apriori" ml3d/jobs/ml3d_lane.slurm
+sbatch --export=ALL,S5_CODE_ROOT=$PWD,STAGES="loopdata train_loop price inloop arms" ml3d/jobs/ml3d_lane.slurm
 ```
+`DATA_SPLITS="train val"` (default `train val T_case T_res`) limits the data stage to some groups; `ARMS` (default `rhem3_N3,rhem3_N2N3,rhem3_N2loopN3`, the three ML variants) the arms stage.
 
 - **Data:** finished runs are skipped; an unfinished run folder is cleared and redone.
 - **Training:** true resume from each trainer's per-epoch state (`<model>/state/train_state.pkl`; a finished model has a complete manifest and no state/, and is skipped).
@@ -208,3 +213,21 @@ The data lane, the in-loop evaluation and every arm run the 1-D data lane's rule
 The single source is `schemeopts.base_opts()`. Every meta.json and every row records `scheme_opts`, `newton_mode` and the 1-D counters (`counters_1d`: substep fallbacks, L refreshes, Newton switches, which must be 0). If a run nevertheless halves Δt (another option set), meta.json records `rung_planned`, `rung_actual` and `run_label_actual`. The folder keeps the planned label as the resume key.
 
 Rungs: the defaults are the two S5 rungs per case. Env `ML3D_RUNGS='H1:1,2,56.5,113;TGVL:1,3,5,10,20;…'` overrides them per case. Sanaa: the data rungs should span M ≈ 1–3 up through the two-step limits and beyond, with the values taken from the stability-probe job.
+
+## Performance plots (`perf3d.py`; the 1-D plot set)
+
+The same figures as HOI `benchmark/perf_plots.py`, per case under `results/plots/performance_20261022/<case>/{png,md}`:
+- **F-E:** cost against the error at T (one line per scheme over its stable, non-rejected rungs), in two currencies: `cost` and `wall`.
+- **F-M:** the cost to reach |e| = 1e-3, 1e-6, 1e-8 (columns) against the grid N (the 1-D 'M' is the grid), one figure per case family in the folder of its coarsest grid.
+- **order:** the error at T against dt, with the observed order p in the legend (the 1-D fit: stable rungs with 10 × floor ≤ err ≤ 1e-2, at least 3).
+- **F-D:** the largest stable dt and the dt reaching each error level against the stiffness σ, per family and grid, in `max_dt_<flows|heaters>_N<N>/`.
+  - σ is the row's `sigma`, else σ_eff = C_RK3 / h_RK3.
+  - dt_max is the largest stable rung of the ladder (rejected-regime rungs included, as the 1-D v3 arms).
+
+Cost currency: C_adj = Cmeas − C_start − C_refresh (Agent A's `cost3d` fields) for the three-step scheme and its nets; Cmeas for the comparators.
+
+Colours:
+- SANAA + NN3 red, SANAA + NN2 + NN3 (out-of-loop training) blue, SANAA + NN2 + NN3 (in-loop training) green.
+- SSP-RK3 and ARK3 in the 1-D colours; SANAA exact in the 1-D rHEM3 grey.
+
+Titles: 'Step 5: …' plus the case's equation. Arms `rhem3_N2N3` and `rhem3_N2loopN3` (`v3/arms.py`) produce the two NN2 + NN3 variants.

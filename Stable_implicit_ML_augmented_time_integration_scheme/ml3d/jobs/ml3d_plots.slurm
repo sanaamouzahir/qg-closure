@@ -14,10 +14,13 @@
 # runs nothing.
 # No time request (partition default).  Resume: rerun the same command; every plot is rewritten from the records.
 set -u
-D=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
+# code may run from a separately deployed tree (S5_CODE_ROOT, the s5_probe.slurm pattern); the plot env, the price tables and
+# the logs are the MAIN tree's
+MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
+D=${S5_CODE_ROOT:-$MAIN}
 run() { echo "== $*"; if [ "${DRYRUN:-0}" = 1 ]; then return 0; fi; "$@"; }
 if [ "${DRYRUN:-0}" != 1 ]; then
-  source $D/tools/runplots/tools/plotenv.sh
+  source $MAIN/tools/runplots/tools/plotenv.sh
   cd $D
   ( sha256sum -c --quiet ml3d/jobs/SHA256.txt ) || { echo "== STOP: code differs from ml3d/jobs/SHA256.txt"; exit 4; }
 fi
@@ -29,6 +32,6 @@ INLOOP=${INLOOP:-$POOL/results/inloop_20261022} OUT=${OUT:-$POOL/results/plots}
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-dry}  out ${OUT:-unset}"
 run $PY -B -m ml3d.plots3d all --models "$MODELS" --root "$DATA" --split ${SPLIT:-val} --eval "$INLOOP" \
     --names "${NAMES:-n2_dil4_full,n2_dil4_sep,n3_v1,est2_v1,p1_small}" --out "${OUT:?}"
-run $PY -B -m ml3d.perf3d ${ROWS:?} "$INLOOP" --out "$OUT" --sub performance_20261022 --prices "${PRICES:-experiments/S5_3d/prices/step_profile_20261022}"
+run $PY -B -m ml3d.perf3d ${ROWS:?} "$INLOOP" --out "$OUT" --sub performance_20261022 --prices "${PRICES:-$MAIN/experiments/S5_3d/prices/step_profile_20261022}"
 echo "== done $(date)"
 exit 0

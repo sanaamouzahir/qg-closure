@@ -20,10 +20,10 @@ Written per run (ml3d/io3d.py layout), in <root>/<split>/<case>/<run_label>/:
               features3d.est_features, e_spec, the stop diagnostics, the predictor scales s, sQ, x_max) and, on the SAVED
               steps, the full float32 fields un, d_um, d_uq, d_uP, d_u1 (x - u_n, float64-formed), fn, fm, fq, alpha,
               upp (= Jf_n), Jf1, kappa (at u_n), vel (speed at u_n)
-  SAVED steps --save-spacing even:K (default even:16): K steps evenly spaced over the whole window [t0, T] (the planned
+  SAVED steps --save-spacing strat:16 is the DEFAULT (Sanaa 2026-10-22, below); even:K: K steps evenly spaced over the whole window [t0, T] (the planned
               three-step steps 0 .. Nst-1, Nst = Nt - 2 after the two start intervals), with ALL passes of each saved step;
               early:F,E,FE = the old pattern (passes on the first F steps then 1 in E, fields on 1 in FE);
-              strat:K (also --save-select strat:K; OFF by default until Sanaa decides) = K saves chosen ON THE FLY by
+              strat:K (also --save-select strat:K; the DEFAULT, strat:16) = K saves chosen ON THE FLY by
               stratified quotas (time quarter x contraction-rate band, min spacing Nt / 2K, a disk spool of <= 4 candidates
               per cell): ml3d/v3/stratsave.py; the choice is recorded in meta.save_select
   steps_log   steps_log.jsonl: one JSON line of cheap scalars per accepted step (ALL steps, every save mode): t, step_index,
@@ -76,7 +76,7 @@ BASE_OPTS = dict(stop_bound='exact', picard_rate=0.9, L_at='iterate', fallback='
 # come from ml3d/schemeopts.base_opts() (newton='off' once rhem3 offers it; until then the emulation above, labelled);
 # BASE_OPTS is kept as the documented fallback set
 PASS_FIRST, PASS_EVERY, FIELD_EVERY = 10, 4, 5          # the old 'early' pattern
-SAVE_SPACING = 'even:16'
+SAVE_SPACING = 'strat:16'        # Sanaa 2026-10-22: the stratified on-the-fly choice is the default (even:K selectable)
 FAIL_FACTOR = 1e3      # a tight data loop counts as unconverged when its last update > FAIL_FACTOR x tight (1 + |u|)
 EWOM = F3.EWOM_RHEM3
 LAST_LANE = None       # the last run's lane (tests read its in-run copies; keep_inrun=True)

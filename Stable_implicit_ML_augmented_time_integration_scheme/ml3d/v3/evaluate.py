@@ -153,8 +153,9 @@ def apriori_p1(net, split, root, cases=None):
 
 
 # ------------------------------------------------------------------------------------------------ in loop
-ARMS = ('base', 'N2', 'N3', 'P1', 'all', 'N2loop')
-ARM_SLOTS = {'base': (), 'N2': ('N2',), 'N3': ('N3',), 'P1': ('P1',), 'all': ('N2', 'N3', 'P1'), 'N2loop': ('N2loop',)}
+ARMS = ('base', 'N2', 'N3', 'P1', 'all', 'N2loop', 'N2N3', 'N2loopN3')
+ARM_SLOTS = {'base': (), 'N2': ('N2',), 'N3': ('N3',), 'P1': ('P1',), 'all': ('N2', 'N3', 'P1'), 'N2loop': ('N2loop',),
+             'N2N3': ('N2', 'N3'), 'N2loopN3': ('N2loop', 'N3')}
 
 
 def _arm_kw(arm, nets):
@@ -164,16 +165,16 @@ def _arm_kw(arm, nets):
     for k in ARM_SLOTS[arm]:
         if nets.get(k) is not None:
             check_net_role(k, nets[k].meta)
-    n2, n3, p1 = nets.get('N2'), nets.get('N3'), nets.get('P1')
+    if any(nets.get(k) is None for k in ARM_SLOTS[arm]):  # an arm runs only with every net it names
+        return {}
     kw = {}
-    if arm == 'N2loop' and nets.get('N2loop') is not None:
-        kw['pass_net'] = nets['N2loop']
-    if arm in ('N2', 'all') and n2 is not None:
-        kw['pass_net'] = n2
-    if arm in ('N3', 'all') and n3 is not None:
-        kw.update(est_net=n3, est='ml')
-    if arm in ('P1', 'all') and p1 is not None:
-        kw.update(pred_net=p1, pred='ml3')
+    for k in ARM_SLOTS[arm]:
+        if k in ('N2', 'N2loop'):
+            kw['pass_net'] = nets[k]
+        elif k == 'N3':
+            kw.update(est_net=nets[k], est='ml')
+        else:
+            kw.update(pred_net=nets[k], pred='ml3')
     return kw
 
 
