@@ -72,7 +72,7 @@ SAVE=${SAVE_SPACING:-strat:16}       # Sanaa 2026-10-22: the stratified choice i
 N2=${N2_NAME:-n2_dil4} N3=${N3_NAME:-n3_v1} P1=${P1_NAME:-p1_small} E2=${E2_NAME:-est2_v1}
 # the trained-net price stage (Agent A's s5_cost.py netprices: skips keys already priced and names without a manifest; exit
 # 2 = a case's 64^3 price table is missing (the cost job's stage 1 first), 3 = another GPU model's table or a duplicate key)
-PRICE_CLI=${PRICE_CLI:-"$PY -B experiments/S5_3d/code/s5_cost.py netprices --case TGVL_64,KHr_64,SLABprm_64,Q1a_64,H1_64,HOT_64 --models-root $ML3D_MODELS --out $MAIN/experiments/S5_3d"}   # --out = the MAIN tree's S5 folder (campaign step_profile_20261022)
+PRICE_CLI=${PRICE_CLI:-"$PY -B experiments/S5_3d/code/s5_cost.py netprices --case TGVL_64,KHr_64,SLABprm_64,Q1a_64,H1_64,HOT_64 --models-root $ML3D_MODELS --names ${N2}_full,${N2}_full_loop,${N2}_sep,$N3,$E2,$P1 --out $MAIN/experiments/S5_3d"}   # --out = the MAIN tree's S5 folder (campaign step_profile_20261022)
 run() { echo "== $*"; if [ "${DRYRUN:-0}" = 1 ]; then return 0; fi; "$@" 2>&1 | tee -a "$SLOG"; return ${PIPESTATUS[0]}; }
 campaign() { case $1 in data|loopdata) echo training_data_20261022 ;; train|train_loop) echo nets_20261022 ;;
              price) echo step_profile_20261022 ;; apriori) echo apriori_20261022 ;; *) echo inloop_20261022 ;; esac; }
