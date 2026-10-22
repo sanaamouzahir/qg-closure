@@ -158,23 +158,25 @@ def make_problem(s, M, max_steps=None):
     from ml3d import ctxguard
     ctxguard.fresh_context_caches(cx.ops)
     h, u0, t0 = cx.S.h_rk3, cx.S.u, cx.S.t
-    dt = M * h
     c31 = R31.CASES31.get(case, {})
     K = c31.get('K')
     nint = c31.get('nint')
-    if s.get('cend'):                                    # the S5 window (splits3d.CEND)
-        n_win = int(np.floor(float(s['cend']) / M + 1e-9))
+    if s.get('cend'):                                    # the FULL reference window (splits3d.CEND), landing exactly on T:
+        cend = float(s['cend'])                          # Nt = round(c_end / M) equal steps of dt = c_end h / Nt (rule 7)
+        n_win = max(1, int(round(cend / M)))
+        dt = cend * h / n_win
     else:
         n_win = int(K // M) if K else int(nint or 31)
+        dt = M * h
     nsteps = max(4, n_win if not max_steps else min(n_win, int(max_steps)))
-    t_end = t0 + nsteps * M * h
+    t_end = t0 + nsteps * dt
     acfl = JH.acoustic_cfl(R31.make_smax(cx), u0, dt, cx.ops.sc.dx)
     prob = JH.Prob3D(cx, JH.norm_weights(R31.Z, u0))
     fields = Fields.from_context(cx, prob.w)
-    info = dict(case_id=case, h_rk3=float(h), t0=float(t0), M=M, dt=float(dt), nsteps=nsteps, t_end=float(t_end),
-                acoustic_cfl_u0=float(acfl), acfl_max=JH.ACFL_MAX, window_K=K, nint=nint)
-    if acfl > JH.ACFL_MAX:
-        info['not_run'] = 'outside_envelope_acoustic_cfl'
+    # Sanaa 2026-10-22: data MAY go beyond the acoustic CFL 1.6 envelope -- recorded, never refused
+    info = dict(case_id=case, h_rk3=float(h), t0=float(t0), M=M, M_effective=float(dt / h), dt=float(dt), nsteps=nsteps,
+                t_end=float(t_end), acoustic_cfl_u0=float(acfl), acfl_max=JH.ACFL_MAX,
+                beyond_acoustic_envelope=bool(acfl > JH.ACFL_MAX), window_K=K, nint=nint, c_end=s.get('cend'))
     return prob, fields, u0, t0, dt, t_end, s['start'], info
 
 

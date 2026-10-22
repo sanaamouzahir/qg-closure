@@ -41,7 +41,7 @@ cd $S
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  partition ${SLURM_JOB_PARTITION}  runs ${RUNS}"
 chk() { local f=$1 want=$2 got; got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (code/stamp.py)
-chk $D/experiments/S5_3d/code/s5_run.py ccb3b067ec643a7dcae49be4bfe18ec8c21d15f1b405d8c92cc5f034ff18be53
+chk $D/experiments/S5_3d/code/s5_run.py 6b2e293f4275b58c1c47863da05a7b32acd2724b2ed24fc9415d46d00a3ce3aa
 chk $D/integrators/scheme/rhem3.py 13a14be6225c2c4e0d6c7ac3e6b95163111c51549ed92a0369a3f8eddbcc7d36
 chk $D/integrators/scheme/march3.py b22060273bce9d13cb6c5f30042672ee389bf87a6ede4eafe5a72996c55efad3
 chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
@@ -53,7 +53,7 @@ chk $D/integrators/tests/gpu/identity_3d.py 589ca9874a75587fac8a729a88ecd4a87396
 chk $D/integrators/weights/rhem3_Q23.json be7f263fcfa4f3db6f75e35e46fdfba2eeea7a23901529178f0fa1f8b02c1596
 chk $D/integrators/weights/rhem2_E3.json f4a60f0b504bb128e9e54fa30b9e7322530b5f539b453ad45deab2a457106f9b
 chk $D/integrators/weights/SHA256.txt 8ebc6b263546db548ea85e305cf20e2e2c7ba1ea1959c8b207c962885a41865a
-chk $D/experiments/S5_3d/code/s5_cost.py dd0df3f8b062318eccd504f60a75e5f3ac75a50ec1119333a5c35012877882cb
+chk $D/experiments/S5_3d/code/s5_cost.py 8dc10464b3a80da2acba2c4525fca651b6dd1fe8229044fe8d25fcc146000df2
 chk $D/experiments/S5_3d/code/ctx16.py 6aee42d18e961ee120e9fcaab7964080714bb7a53789d562a98aa85746b2b6a2
 chk $D/integrators/tools/cost3d.py 1b54c890c27fcf36740737280678a4dc38a101db4428ea047e71122ef9b59eb8
 chk $D/integrators/tools/prices3d.py afaeafeeccdccba0f50312d3482a5529e1f7d52eb389b8169c11856db2fcd014

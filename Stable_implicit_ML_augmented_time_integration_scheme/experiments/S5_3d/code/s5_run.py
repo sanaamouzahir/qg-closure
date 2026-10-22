@@ -396,7 +396,9 @@ def cell(case, scheme, M, repeats):
     row = {"case": case.name, "scheme": scheme, "M": M, "M_requested": M, "M_effective": Meff, "Nt_planned": Nt,
            "dt_over_h": Meff, "dt": dt, "last_step": dt, "h_rk3": case.h, "T": T,
            "acoustic_cfl_u0": acfl, "cend": case.spec["cend"]}
-    if acfl > ACFL_MAX:
+    # Sanaa 2026-10-22: runs MAY go beyond the acoustic CFL 1.6 envelope -- recorded, refused only with S5_ENFORCE_ACFL=1
+    row["beyond_acoustic_envelope"] = bool(acfl > ACFL_MAX)
+    if acfl > ACFL_MAX and os.environ.get("S5_ENFORCE_ACFL") == "1":
         row["status"] = "not_run:outside_envelope_acoustic_cfl"
         return row
     errs = {}
@@ -461,7 +463,7 @@ def run_case(a):
             Ms = case.spec["M"]
         if a.cend:
             case.spec = dict(case.spec, cend=float(a.cend))
-        if a.scheme != "rk3" and not a.M:                    # the envelope (acoustic CFL <= 1.6): halve the pair if needed
+        if a.scheme != "rk3" and not a.M and os.environ.get("S5_ENFORCE_ACFL") == "1":   # optional envelope halving (off: Sanaa 22 Oct)
             acfl = lambda M: float(case.smax(case.u0)) * M * case.h / min(case.dx)    # noqa: E731
             req = list(Ms)
             while acfl(Ms[0]) > ACFL_MAX and Ms[0] > 1e-3:

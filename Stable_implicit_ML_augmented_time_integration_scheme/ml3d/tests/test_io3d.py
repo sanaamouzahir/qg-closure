@@ -105,9 +105,14 @@ def test_splits_disjoint_and_sources():
     assert cases == set(splits3d.SIX)
     for g in ('train', 'val'):
         for s in splits3d.settings(g):
-            assert s['source'] == 'e31' and s['N'] == 64 and len(s['rungs']) == 2 and s['cend'] and s['start'] in ('half2', 'ramp4')
+            assert s['source'] == 'e31' and s['N'] == 64 and len(s['rungs']) >= 4 and s['cend'] and s['start'] in ('half2', 'ramp4')
     assert not ({s['physics'] for s in splits3d.settings('train')} & {s['physics'] for s in splits3d.settings('val')})
-    assert splits3d.size('train') == 4 * 2 and splits3d.size('val') == 2 * 2
+    # Sanaa 2026-10-22: both heaters held out; train on TG, KH, slab, hot bump; full reference windows
+    assert {s['case'] for s in splits3d.settings('val')} == {'Q1a', 'H1'}
+    assert {s['case'] for s in splits3d.settings('train')} == {'HOT', 'TGVL', 'KHr', 'SLABprm'}
+    assert splits3d.CEND['TGVL'] == 600 and splits3d.CEND['KHr'] == 400 and splits3d.CEND['SLABprm'] == 400
+    assert splits3d.CEND['H1'] == 3393 and splits3d.CEND['Q1a'] == 1010
+    assert splits3d.size('train') == sum(len(s['rungs']) for s in splits3d.settings('train'))
     assert all(not splits3d.settings(t) for t in splits3d.TEST_GROUPS)
     labs = [lab for g in ('train', 'val') for _, _, lab in splits3d.runs_of(g)]
     assert len(labs) == len(set(labs))
@@ -132,7 +137,7 @@ def test_leak_detected():
     import copy
     G = copy.deepcopy(splits3d.GROUPS)
     try:
-        splits3d.GROUPS['val'].append(('H1', None, 64))
+        splits3d.GROUPS['val'].append(('TGVL', None, 64))     # a TRAIN case planted in val
         bad = leak3d.audit(verbose=False)
         assert bad and bad[0][:2] == ('train', 'val')
         try:

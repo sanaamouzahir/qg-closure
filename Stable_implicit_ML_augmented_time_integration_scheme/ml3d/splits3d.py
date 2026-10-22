@@ -59,19 +59,19 @@ CASES = {
 # 64^3 one, night log 2026-10-22).  ONE state per E31 case (kappa0 = None in the labels: each case is one fixed physical
 # setting of its family; the two Taylor-Green and the two Kelvin-Helmholtz states differ in Mach / stiffness).
 E31_CASES = {
-    'H1': ('H', 'strong steady heater (E31 H1)', {None: {'N64': 'e31:H1_64', 'N128': 'e31:H1_128'}}, (113, 56.5),
+    'H1': ('H', 'strong steady heater (E31 H1)', {None: {'N64': 'e31:H1_64', 'N128': 'e31:H1_128'}}, (3, 28, 113, 226, 452, 754),
            'half2'),
-    'Q1a': ('H', 'weak steady heater (E31 Q1a)', {None: {'N64': 'e31:Q1a_64', 'N128': 'e31:Q1a_128'}}, (67, 33.5),
+    'Q1a': ('H', 'weak steady heater (E31 Q1a)', {None: {'N64': 'e31:Q1a_64', 'N128': 'e31:Q1a_128'}}, (3, 17, 67, 134),
             'half2'),
-    'HOT': ('H', 'hot conduction bump (E31 HOT)', {None: {'N64': 'e31:HOT_64'}}, (200, 100), 'ramp4'),
-    'TGVL': ('S', 'Taylor-Green vortex (E31 TGVL)', {None: {'N64': 'e31:TGVL_64', 'N128': 'e31:TGVL_128'}}, (10, 5),
+    'HOT': ('H', 'hot conduction bump (E31 HOT)', {None: {'N64': 'e31:HOT_64'}}, (3, 100, 500, 1000, 2000, 2450), 'ramp4'),
+    'TGVL': ('S', 'Taylor-Green vortex (E31 TGVL)', {None: {'N64': 'e31:TGVL_64', 'N128': 'e31:TGVL_128'}}, (1, 2, 5, 10, 20, 40),
              'half2'),
     'TGVm': ('S', 'Taylor-Green vortex, largest-Mach state (E31 TGVm)', {None: {'N64': 'e31:TGVm_64'}}, (2, 5, 10, 20),
              'half2'),
     'KHr': ('S', 'Kelvin-Helmholtz, lowest-stiffness state (E31 KHr)', {None: {'N64': 'e31:KHr_64', 'N128': 'e31:KHr_128'}},
-            (10, 5), 'half2'),
+            (1, 2, 5, 10, 20, 30), 'half2'),
     'KHm': ('S', 'Kelvin-Helmholtz, largest-Mach state (E31 KHm)', {None: {'N64': 'e31:KHm_64'}}, (2, 5, 10, 20), 'half2'),
-    'SLABprm': ('S', 'slab with pressure jump (E31 SLABprm)', {None: {'N64': 'e31:SLABprm_64'}}, (10, 5), 'half2'),
+    'SLABprm': ('S', 'slab with pressure jump (E31 SLABprm)', {None: {'N64': 'e31:SLABprm_64'}}, (1, 2, 5, 10, 20), 'half2'),
 }
 CASES.update(E31_CASES)
 CASES['toy'] = ('T', 'synthetic 3-D gas test bed (ml3d/toy3d.py), laptop only', {0.05: {'N16': 'toy:'}, 0.1: {'N16': 'toy:'},
@@ -84,9 +84,14 @@ CASES['TGV16k025'] = ('S', 'Taylor-Green kappa0 0.025 on 16^3 (laptop wiring con
 # SLAB16 (the pressure slab on 16^3) is NOT in the splits: its width-0.05 slab is not resolved at 16^3 and the start fails
 # (night log 2026-10-22); its meta.json files are kept as the record (V:\ml3d_tmp\e2e16_ctx16).
 
-# the window of each run: c_end in units of h_RK3 from t0 (the S5 windows, experiments/S5_3d/code/s5_run.py CASES; the
-# E31 reference points), so a data run covers [t0, t0 + c_end h_RK3] with Nt = floor(c_end / M) steps
-CEND = {'H1': 904, 'Q1a': 670, 'HOT': 1600, 'TGVL': 200, 'KHr': 200, 'SLABprm': 200, 'TGV16': 24, 'TGV16k025': 24}
+# the window of each run: c_end in units of h_RK3 from t0 = the FULL E31 reference window of the case (Sanaa 2026-10-22):
+# TGVL 600, KHr 400, SLABprm 400, H1 3393, Q1a 1010, HOT 93000 (Delta t_cond units; configurable by env ML3D_HOT_CEND,
+# e.g. 31000, until Sanaa decides).  A data run covers [t0, t0 + c_end h_RK3] in Nt = round(c_end / M) equal steps of
+# dt = c_end h_RK3 / Nt (lands exactly on T; the effective M = c_end / Nt is recorded).  Default rungs (CASES above): the plan's
+# pre-probe starting points, M ~ 1-3 up through the two-step limits; the stability probe (experiments/S5_3d/s5_probe.slurm)
+# sets the top rungs, override with env ML3D_RUNGS.
+CEND = {'H1': 3393, 'Q1a': 1010, 'HOT': float(__import__('os').environ.get('ML3D_HOT_CEND', '93000')), 'TGVL': 600,
+        'KHr': 400, 'SLABprm': 400, 'TGV16': 24, 'TGV16k025': 24}
 SIX = ('H1', 'Q1a', 'HOT', 'TGVL', 'KHr', 'SLABprm')          # Sanaa 2026-10-22: these six, linear weights, 64^3
 
 # (case, kappa0, N[, rungs]) per group.  DESIGN 'e31' (default, runnable now): train on six E31 states, validate on the other
@@ -98,8 +103,9 @@ DESIGNS = {
     # DEFAULT (Sanaa 2026-10-22): the six cases, linear weights (upwind-5), 64^3.  Whole CASES held out: train on four, validate
     # on one heater-family and one flow-family case that the training set has siblings of (Q1a: the weak heater, with H1 and
     # HOT in train; KHr: the shear layer, with TGVL and SLABprm in train).  Leak audit: physics labels (case, N) disjoint.
-    'six_case': dict({'train': [('H1', None, 64), ('HOT', None, 64), ('TGVL', None, 64), ('SLABprm', None, 64)],
-                      'val': [('Q1a', None, 64), ('KHr', None, 64)], 'T_res': [], 'T_unseen': [], 'T_extrap': []},
+    # Sanaa 2026-10-22 (binding): BOTH heaters held out for validation; train on Taylor-Green, Kelvin-Helmholtz, slab, hot bump.
+    'six_case': dict({'train': [('HOT', None, 64), ('TGVL', None, 64), ('KHr', None, 64), ('SLABprm', None, 64)],
+                      'val': [('Q1a', None, 64), ('H1', None, 64)], 'T_res': [], 'T_unseen': [], 'T_extrap': []},
                      **LAPTOP),
     # ALTERNATIVE: every case in both splits, whole RUNS split by rung (train: the coarse rung, val: the fine rung of each
     # case).  The two splits share the physics (same initial state, same window, different dt), so this validates the dt

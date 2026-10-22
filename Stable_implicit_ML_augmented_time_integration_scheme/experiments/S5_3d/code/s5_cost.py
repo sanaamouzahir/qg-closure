@@ -590,17 +590,21 @@ def charged_keys(case, nsteps=3):
     keys = {}
     M = case.spec["M"][-1] if case.spec["M"] else 1
     dt = M * case.h
-    t_end = case.t0 + (2 + nsteps) * dt
+    t_end = case.t0 + (3 + nsteps) * dt
 
-    def run3(tag, **kw):
+    def run3(tag, start=None, **kw):
         sch = R3.RHEM3(case.prob, **kw)
-        r = M3.march(sch, case.u0, case.t0, dt, t_end, start=case.spec["start"], on_step=lambda S, rec, u: case.prob.take(),
+        r = M3.march(sch, case.u0, case.t0, dt, t_end, start=start or case.spec["start"], on_step=lambda S, rec, u: case.prob.take(),
                      on_start=lambda S, recs: case.prob.take(), on_fail=lambda ex, info: case.prob.take())
         tot = sch.led.totals_by_key()
         keys[tag] = {"status": r["status"], "keys": sorted(tot),
                      "_totals": {"kappa": tot.get("kappa", 0), "speed": tot.get("speed", 0)}}
 
     run3("rhem3 defaults")
+    # the S5 / data-lane default: the 1-D rules with the 1-D ramp start (the ramp runs the same one-step-member Picard
+    # solve as the sub-step fallback, so its keys are those of the fallback), plain and in the tight data mode
+    run3("rhem3 1-D rules, ramp1d start", start="ramp1d", **R3.RULES_1D)
+    run3("rhem3 1-D rules, tight data mode", start="ramp1d", record_passes=[], pass_tight=1e-12, **R3.RULES_1D)
     run3("rhem3 measured fallback, L at every iterate", fallback="measured", L_at="iterate", pred="quintic")
     fields = _fields(case)
     nets = dict(pass_net=models3d.build("N2", "dil2t", variant="full", name="N2_dil2t_full"),

@@ -132,27 +132,17 @@ Every array is full-grid float32. Differences from u_n (`du`, `dstar`, `d_*`) ar
 | | the scheme's own predictor | step `d_uP` | the recorded rational predictor |
 | | also kept: u_n, (Jf)_n, (Jf)_(n+1) | step `un`, `upp`, `Jf1` | the scheme |
 
-## Save spacing and storage (decision for Sanaa)
+## Save spacing and storage
 
-`--save-spacing even:K` saves K steps evenly spaced over the whole window [t0, T], each with its full fields and ALL its passes. Scalars are saved for every step. The old `early:F,E,FE` pattern stays available.
+Sanaa 2026-10-22:
+- K = 16 (`--save-spacing even:16`, the default).
+- Validation = both heaters (whole cases); training = Taylor-Green, Kelvin-Helmholtz, slab, hot bump.
+- Windows = the full reference windows (splits3d.CEND); the hot-bump window is configurable with ML3D_HOT_CEND, default 93000.
+- Data may go beyond the acoustic CFL 1.6 envelope.
 
-Sizes at 64³ float32:
-- one pass row: 28.3 MB (33.6 MB in in-loop runs, which add `corr`);
-- one saved step's fields: 59.8 MB.
+Sizes at 64^3 float32: one pass row is 28.3 MB (33.6 MB in-loop); one saved step's fields are 59.8 MB.
 
-Passes per step in the tight data loop are estimated as 1 + ⌈7 / −log₁₀ q⌉ (seven decades down to the 10⁻¹² fixed point), with q the geometric mean of the contraction rates measured in ORCD job 26560873:
-
-| case | rungs M | Nt | three-step steps | q | passes per step | K=8 | K=16 | K=32 |
-|---|---|---|---|---|---|---|---|---|
-| H1 | 113 / 56.5 | 8 / 16 | 6 / 14 | 0.008 | 5 | 1.2 + 1.6 GB | 1.2 + 2.8 GB | 1.2 + 2.8 GB |
-| Q1a | 67 / 33.5 | 10 / 20 | 8 / 18 | 0.019 | 6 | 1.8 + 1.8 GB | 1.8 + 3.7 GB | 1.8 + 4.1 GB |
-| HOT | 200 / 100 | 8 / 16 | 6 / 14 | 0.0004 | 4 | 1.0 + 1.4 GB | 1.0 + 2.4 GB | 1.0 + 2.4 GB |
-| TGVL | 10 / 5 | 20 / 40 | 18 / 38 | 0.16 | 10 | 2.7 + 2.7 GB | 5.5 + 5.5 GB | 6.2 + 11.0 GB |
-| KHr | 10 / 5 | 20 / 40 | 18 / 38 | 0.15 | 10 | 2.7 + 2.7 GB | 5.5 + 5.5 GB | 6.2 + 11.0 GB |
-| SLABprm | 10 / 5 | 20 / 40 | 18 / 38 | 0.07 | 8 | 2.3 + 2.3 GB | 4.6 + 4.6 GB | 5.2 + 9.2 GB |
-| **total base data** | | | | | | **24.5 GB** | **44.1 GB** | **62.1 GB** |
-
-K is capped at the number of three-step steps, so the heaters save every step for K ≥ 16. The in-loop data add about the same again (×1.15 for `corr`). Recommendation: K = 16, about 44 GB base plus about 50 GB in-loop.
+The storage table (one set of assumptions) is in the lane's STORAGE_3D_RECONCILED.md: 126 GB base + 145 GB in-loop at K = 16.
 
 ## Launch and resume
 
