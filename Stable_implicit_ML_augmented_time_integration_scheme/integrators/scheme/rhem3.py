@@ -598,10 +598,10 @@ class RHEM3(R2.RHEM2):
             if pmode == "quintic":
                 uP = uQ
             elif pmode == "ml3":
-                F3 = _features3d()
+                pred_channels3 = _features3d().pred_channels3        # local name = the builder's: ledger key feat[pred_channels3]
                 net = self.pred_net
                 kap, spd = self.kappa(un), self.speed(un)
-                x, c, sQ = self._feat(lambda: F3.pred_channels3(uq, um, un, fq, fm, fn, h, kap, spd,
+                x, c, sQ = self._feat(lambda: pred_channels3(uq, um, un, fq, fm, fn, h, kap, spd,
                                                                 self.fields.dx, consts=net.meta.get("consts"), xp=xp))
                 y = self._nn(net, x, c)
                 self.cnt.d["n_MAC"] += int(net.meta["macs_per_point"]) * _cells(x)
@@ -713,10 +713,10 @@ class RHEM3(R2.RHEM2):
             e_bound = float(EWOM[0] * h * p.norm(alpha))
             e_feat = None
             if o["est"] == "ml":
-                F3 = _features3d()
+                est_features = _features3d().est_features            # local name = the builder's: ledger key feat[est_features]
                 net = self.est_net
                 kap = self.kappa(un)
-                feats, eb, es = self._feat(lambda: F3.est_features(alpha, h, kap, self.fields.dx, self.fields.w,
+                feats, eb, es = self._feat(lambda: est_features(alpha, h, kap, self.fields.dx, self.fields.w,
                                                                    ewom=EWOM[0], xp=xp))
                 self.cnt.d["n_MAC"] += int(net.meta["macs"])
                 import numpy as np
@@ -752,12 +752,13 @@ class RHEM3(R2.RHEM2):
                                     stop_fac=rec["stop_fac"], Jf1=Jfu, tight=bool(tight)))
         if self.record_passes is not None:
             ep = float(e_prev_step) if e_prev_step is not None else float("nan")
-            spd = self.speed(u) if self.fields is not None else None
+            # vel = the speed at the ITERATE u^(k) (the quantity the pass net is fed at run time); record-only, uncounted
             for q in st["pass_buf"]:
                 q.pop("t_pass0", None)
                 self.record_passes.append(dict(q, h=h, t_step=float(tn), ustar=u, un=un, dx=getattr(self.fields, "dx", None),
                                                npass=len(st["pass_buf"]), ustar_res=float(st["tight_res"]), e_prev=ep,
-                                               vel=spd if q.get("vel") is None else q["vel"],
+                                               vel=(q["vel"] if q.get("vel") is not None else
+                                                    (self.fields.speed(q["u"]) if self.fields is not None else None)),
                                                crate_start=float(crate_start)))
         S2 = {"u": u, "um": un, "uq": um, "f": fu, "fm": fn, "fq": fm, "Jf": Jfu, "t": tn1, "e_prev": e_est,
               "crate": crate, "crate_p": crate_p}
@@ -873,15 +874,17 @@ class RHEM3(R2.RHEM2):
                                                rate=float(rate), t_pass0=time.perf_counter(),
                                                Lfresh=int(self.Lpoint is u), kappa=self.kappa(u)))
                 if self.pass_net is not None:
-                    F3 = _features3d()
+                    pass_channels = _features3d().pass_channels      # local name = the builder's: ledger key feat[pass_channels]
                     net = self.pass_net
                     qin = rate if it > 0 else (st["q_meas"] if st["q_meas"] is not None else 1e-3)
                     q_in = max(float(qin), 1e-3)
                     kap, spd = self.kappa(u), self.speed(u)
                     dprev = None if it == 0 else st["dup_prev"]
-                    x, c, sc = self._feat(lambda: F3.pass_channels(dup, dprev, u, un, kap, spd, h, self.fields.dx,
+                    x, c, sc = self._feat(lambda: pass_channels(dup, dprev, u, un, kap, spd, h, self.fields.dx,
                                                                    consts=net.meta.get("consts"), rate=qin, xp=xp))
                     y = self._nn(net, x, c)
+                    if self.record_passes is not None and st["pass_buf"]:
+                        st["pass_buf"][-1]["vel"] = spd          # the speed the net was fed (at the iterate)
                     corr = _bcast(xp, sc, y) * y
                     du = dup + corr
                     st["net_corr"] = float(p.norm(corr))
