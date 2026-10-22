@@ -41,6 +41,6 @@ def stamp_list(slurm, files):
 
 
 if __name__ == "__main__":
-    for s, extra in (("s5_rhem3.slurm", []), ("s5_comparators.slurm", []), ("s5_cost.slurm", COST_EXTRA)):
+    for s, extra in (("s5_rhem3.slurm", []), ("s5_comparators.slurm", []), ("s5_cost.slurm", COST_EXTRA), ("s5_diag.slurm", [])):
         out = stamp_list(os.path.join(S5, s), GATED + extra)
         print("== %s: %d gated files stamped" % (s, len(out)))

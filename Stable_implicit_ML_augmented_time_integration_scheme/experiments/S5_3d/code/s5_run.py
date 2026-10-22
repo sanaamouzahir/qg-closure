@@ -108,6 +108,14 @@ class Case:
                      "N": int(self.u0.shape[-1]),
                      "reference": R31.refs().get(R31.ref_key(self.name)), "context": "E31 (make_ctx31)"}
 
+    def ref_state(self, c):
+        """the reference state at t0 + c h_RK3 (c integer), or None when the reference holds no file there"""
+        if abs(c - round(c)) > 1e-9:
+            return None
+        if hasattr(self, "R31"):
+            return self.R31.load_ref(self.name, int(round(c)), self.u0.shape)
+        return self.refs.get(int(round(c)))
+
     def err(self, c, u):
         if hasattr(self, "R31"):
             return self.R31.err_at(self.name, c, u)
@@ -175,7 +183,17 @@ def _block(u):
     return LG.block(u)
 
 
-def run_rhem3(case, M, obs=None, opts=None):
+def _start_summary(recs):
+    """per start sub-step: kind, part, Newton stop kind (tight / tight_floor = accepted at the residual floor), corrections"""
+    out = []
+    for r in recs or []:
+        ni = r.get("newton") or {}
+        out.append({"kind": r.get("kind"), "part": r.get("start_part"), "stop": ni.get("stop"),
+                    "n_corr": r.get("n_corr_step"), "G_final": ni.get("G_final"), "status": r.get("status")})
+    return out
+
+
+def run_rhem3(case, M, obs=None, opts=None, oracle=False):
     from integrators.scheme import rhem3 as R3, march3 as M3
     prob = case.prob
     dt = M * case.h
@@ -183,6 +201,13 @@ def run_rhem3(case, M, obs=None, opts=None):
     t_end = case.t0 + nint * M * case.h
     sch = R3.RHEM3(prob, **(opts or {}))
     steps = []
+    starts = []
+    exact_u = None
+    if oracle:                                               # the reference states at t0 + M h and t0 + 2 M h
+        u1, u2 = case.ref_state(M), case.ref_state(2 * M)
+        if u1 is None or u2 is None:
+            raise ValueError("oracle start: no reference state at c = %s and / or %s" % (M, 2 * M))
+        exact_u = (u1, u2)
 
     def on_step(S, rec, u_prev):
         prob.take()
@@ -192,19 +217,22 @@ def run_rhem3(case, M, obs=None, opts=None):
 
     def on_start(S, recs):
         prob.take()
+        starts.append(_start_summary(recs))
         if obs is not None:
             obs(S["t"], S["u"])
 
     t1 = time.perf_counter()
     res = M3.march(sch, case.u0, case.t0, dt, t_end, start=case.spec["start"], on_step=on_step, on_start=on_start,
-                   on_fail=lambda ex, info: prob.take())
+                   on_fail=lambda ex, info: prob.take(), exact_u=exact_u)
     _block(res["u"])
     wall = time.perf_counter() - t1
     three = [r for r in steps if r.get("kind") == "three_step"]
     rho = [x for r in three for x in (r.get("rho") or []) if x is not None]
     out = {"status": res["status"], "halvings": len(res["halvings"]), "halving_reasons": [h["reason"] for h in
                                                                                          res["halvings"]],
-           "dt_final": res["dt_final"], "t_end": res["t"], "n_three_step": len(three),
+           "dt_final": res["dt_final"], "M_used": res["dt_final"] / case.h, "t_end": res["t"],
+           "n_three_step": len(three), "starts": starts,
+           "stops": [r.get("stop") for r in three], "passes_at_cap": sum(1 for r in three if r.get("stop") == "cap"),
            "passes_per_step": [r.get("npass") for r in three],
            "newton_fallbacks": sum(int(r.get("n_switch", 0)) for r in three),
            "newton_corrections": sum(int(r.get("n_corr_newton", 0)) for r in three),
@@ -261,7 +289,62 @@ def run_ark3(case, M, obs=None):
                                       "ledger": sch.led.totals_by_key(), "halvings": 0}
 
 
-RUNNERS = {"rhem3": run_rhem3, "rk3": run_rk3, "ark3": run_ark3}
+def run_rhem3_tight(case, M, obs=None):
+    """diagnostic: the three-step scheme with every pass loop converged (theta = 0: stop only at |du| <= 1e-12 (1 + |u|),
+    cap 60 passes, the iterate kept at the cap and counted in passes_at_cap); start and first step tight as always"""
+    return run_rhem3(case, M, obs=obs, opts={"theta": 0.0, "newton_tol": 1e-12, "cap_action": "accept"})
+
+
+def run_rhem3_oracle(case, M, obs=None):
+    """diagnostic: the three-step scheme from the exact history (the reference states at t0, t0 + M h, t0 + 2 M h): no
+    start error; the first three-step step is tight"""
+    return run_rhem3(case, M, obs=obs, oracle=True)
+
+
+def run_rhem2(case, M, obs=None):
+    """control: the production two-step scheme (scheme/rhem2.py + scheme/march.py, every switch off) at the same rung"""
+    from integrators.scheme import addons as PA, march as PM
+    prob = case.prob
+    dt = M * case.h
+    nint = max(3, int(math.floor(case.spec["cend"] / M + 1e-9)))
+    t_end = case.t0 + nint * M * case.h
+    sch = PA.build(prob)
+    steps, starts = [], []
+
+    def on_step(S, rec, u_prev):
+        prob.take()
+        steps.append(rec)
+        if obs is not None:
+            obs(S["t"], S["u"])
+
+    def on_start(S, recs):
+        prob.take()
+        starts.append(_start_summary(recs))
+        if obs is not None:
+            obs(S["t"], S["u"])
+
+    t1 = time.perf_counter()
+    res = PM.march(sch, case.u0, case.t0, dt, t_end, start=case.spec["start"], on_step=on_step, on_start=on_start,
+                   on_fail=lambda ex, info: prob.take())
+    _block(res["u"])
+    wall = time.perf_counter() - t1
+    two = [r for r in steps if r.get("kind") == "two_step"]
+    c = sch.cnt.d
+    rho = [x for r in two for x in (r.get("rho") or []) if x is not None]
+    out = {"status": res["status"], "halvings": len(res["halvings"]), "halving_reasons": [h["reason"] for h in
+                                                                                         res["halvings"]],
+           "dt_final": res["dt_final"], "M_used": res["dt_final"] / case.h, "t_end": res["t"], "starts": starts,
+           "passes_per_step": [r.get("n_corr_step") for r in two], "stops": [r.get("stop") for r in two],
+           "newton_fallbacks": int(c.get("n_switch", 0)), "newton_corrections": int(c.get("n_corr_newton", 0)),
+           "rho_pred_range": [min(rho), max(rho)] if rho else None, "e_est": [r.get("e_est") for r in two],
+           "counters": dict(c),
+           "ledger": {"f": c["n_f"], "jv": c["n_J"] - c["n_H"], "hv": c["n_H"], "L_apply": c["n_L"],
+                      "solve_r": c["n_S_real"], "solve_c": c["n_S_cplx"]}}
+    return res["u"], res["t"], wall, out
+
+
+RUNNERS = {"rhem3": run_rhem3, "rk3": run_rk3, "ark3": run_ark3, "rhem2": run_rhem2, "rhem3_tight": run_rhem3_tight,
+           "rhem3_oracle": run_rhem3_oracle}
 
 
 def cell(case, scheme, M, repeats):
@@ -345,7 +428,9 @@ def run_case(a):
             try:
                 row = cell(case, a.scheme, M, a.repeats)
             except Exception as ex:                          # noqa: BLE001  one rung's failure is a row
-                row = {"case": a.case, "scheme": a.scheme, "M": M, "status": "error:%s" % type(ex).__name__,
+                st_ = ("n/a:no reference state for the oracle start" if "oracle start" in str(ex)
+                       else "error:%s" % type(ex).__name__)
+                row = {"case": a.case, "scheme": a.scheme, "M": M, "status": st_,
                        "error": str(ex)[:2000], "traceback": traceback.format_exc()[-4000:]}
             res["rows"].append(row)
             print("== %s %s x%s: %s  err_T %s  f %s  wall %s  compile %s" % (
@@ -370,6 +455,10 @@ def orders(rows):
     for r in rows:
         r.pop("order_vs_prev", None)
     for r1, r2 in zip(ok, ok[1:]):
+        if r1.get("halvings") or r2.get("halvings"):         # a halved rung ran at another dt: no order (n/a)
+            r2["order_vs_prev"] = {"p": None, "note": "n/a: a rung was halved (M_used %s / %s)" % (
+                r1.get("M_used", r1.get("M")), r2.get("M_used", r2.get("M")))}
+            continue
         c1, c2 = r1.get("c_T"), r2.get("c_T")
         if c1 is None or c2 is None or abs(c1 - c2) > 1e-6 or abs(c1 - round(c1)) > 1e-6:
             continue
@@ -381,6 +470,18 @@ def orders(rows):
         e1, e2 = r1["errors"][c], r2["errors"][c]
         p = math.log(e1 / e2) / math.log(r1["M"] / r2["M"]) if e1 > 0 and e2 > 0 and r1["M"] != r2["M"] else None
         r2["order_vs_prev"] = {"c": c, "M_prev": r1["M"], "e_prev": e1, "e": e2, "p": p}
+
+
+def _mcol(r):
+    """M, and the M actually run when the march halved dt ('10 (ran 5)')"""
+    M, Mu = r.get("M"), r.get("M_used")
+    if Mu is None and r.get("dt_final") and r.get("h_rk3"):
+        Mu = r["dt_final"] / r["h_rk3"]
+    if M is None:
+        return "-"
+    if r.get("halvings") and Mu is not None and abs(Mu - M) > 1e-9 * abs(M):
+        return "%g (ran %g)" % (M, Mu)
+    return "%g" % M
 
 
 def table(a):
@@ -411,8 +512,8 @@ def table(a):
         orr = (r.get("order_vs_prev") or {}).get("p")
         rr = r.get("rho_pred_range")
         L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
-            r.get("case"), r.get("scheme"), g(r.get("M"), "%g"), g(r.get("dt")), g(r.get("Nt"), "%d"),
-            g(r.get("acoustic_cfl_u0"), "%.2f"), g(r.get("err_T")), g(orr, "%.2f"), g(er), g(r.get("f_count"), "%d"),
+            r.get("case"), r.get("scheme"), _mcol(r), g(r.get("dt")), g(r.get("Nt"), "%d"),
+            g(r.get("acoustic_cfl_u0"), "%.2f"), g(r.get("err_T")), ("n/a" if (r.get("order_vs_prev") or {}).get("note") else g(orr, "%.2f")), g(er), g(r.get("f_count"), "%d"),
             ("%.1f, %d" % (sum(pp) / len(pp), max(pp))) if pp else "-", g(r.get("newton_fallbacks"), "%d"),
             g(r.get("halvings"), "%d"), ("%.2g-%.2g" % tuple(rr)) if rr else "-", g(r.get("wall_s"), "%.2f"),
             g(r.get("compile_s"), "%.1f"), r.get("status")))
