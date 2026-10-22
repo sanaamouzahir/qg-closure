@@ -13,13 +13,15 @@ module of the closure is imported (exit 2 on the first failure, named).
       --torch-optional      a missing torch is a WARNING (job A, and every dry run)
       --require-torch-cuda  torch must import (exit 2 otherwise); the CUDA device check itself is done by the B modules
   python -m HighOrderIntegration.benchmark.vis_import_gate --list [--job ...]   # print the static closure, import nothing
+      --target X.Y          (or env HOI_PY_TARGET) also reject syntax newer than X.Y (import_gate syntax pass; laptop dry run)
+First of all (also with --list) the import_gate syntax pass compiles every .py of the bundle (exit 2 listing file:line: message).
 stdlib only at module level."""
 import importlib
 import os
 import sys
 import traceback
 
-from .import_gate import PKG, _is_torch, static_closure
+from .import_gate import PKG, _is_torch, static_closure, syntax_gate, target_arg
 
 ENTRIES_A = [
     'HighOrderIntegration.benchmark.reference_fields',
@@ -58,6 +60,10 @@ def main(argv=None):
         return 2
     entries = entries_for(job)
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    # 0. syntax pass (import_gate.syntax_gate): every .py of the bundle compiles under this interpreter (+ --target X.Y grammar)
+    rc = syntax_gate(root=root, target=target_arg(argv), label='vis import gate')
+    if rc:
+        return rc
     # 1. static closure of the deployed files: every module reachable from the entries must be in the tree
     closure, missing = static_closure(root=root, entries=entries)
     # a directory without __init__.py is a namespace package (the deployed ml/Step1_NNpred_Step2_NoML_Step3_NNest/ is one):

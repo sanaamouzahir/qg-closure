@@ -48,17 +48,25 @@ die() { echo "ERROR: $*" >&2; exit 2; }
 # qsub -v splits its value on commas: lists travel hex-encoded
 enc() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 dec() { local h="$1" out="" c i; for ((i = 0; i < ${#h}; i += 2)); do printf -v c '%b' "\\x${h:i:2}"; out="$out$c"; done; printf '%s' "$out"; }
-# >>> stage watchdog (hang fix, 22 Oct; the SAME text in submit_Step1_NoML_Step2_NNcorrection_Step3_NNest_fullT.sh,
+# >>> stage watchdog (hang fix, 22 Oct; detach fix, 23 Oct; the SAME text in submit_Step1_NoML_Step2_NNcorrection_Step3_NNest_fullT.sh,
 # submit_Step1_NoML_Step2_NNcorrection_Step3_NNest_comparators.sh and submit_comparators_missing_prices.sh; tests/test_stage_watchdog.py
 # checks the three copies are identical). Job 1903677 hung in stage 0 (prices) in uninterruptible sleep on /gdata: no output, no
 # exit, the job waited forever. run_watched_stage <label> <cmd> runs <cmd> (bash syntax, as eval would) and returns its exit code,
 # or 124 after killing it when the SGE job log ($SGE_STDOUT_PATH, the -o file) has not changed for longer than the limit:
 #   HOI_STAGE_SILENCE_MIN  minutes (default 30)      HOI_STAGE_SILENCE_S  seconds, overrides the minutes (tests)
 #   HOI_WATCHDOG_POLL_S    seconds between two log checks (default 30)
-# The command runs in its own process group (setsid bash -c; plain bash -c where setsid is absent) with PYTHONUNBUFFERED=1, so its
-# heartbeat lines reach the log as they are printed. On a timeout: one WATCHDOG line, TERM to the group and every descendant, KILL
-# 10 s later. Every filesystem probe of the watchdog (stat of the log mtime, tail of its last line) is bounded: timeout 20, and the
-# watchdog never waits more than 25 s on a probe (a probe stuck in D state counts as silence; it never blocks the watchdog).
+# The command runs in its own process group with PYTHONUNBUFFERED=1, so its heartbeat lines reach the log as they are printed:
+#   job control on ($- has m; mseas ~/.bash_profile 'set -mb' runs in the SGE login shell): plain bash -c & -- a background job
+#     is already its own process-group leader; NO setsid (job 1903678: util-linux setsid FORKS when its caller leads a process
+#     group, its parent exited 0 at once, the job read 'stage 0 exit=0' after 1 s while prices kept running detached)
+#   job control off: setsid bash -c & (the child is not a group leader: setsid does not fork); plain bash -c without setsid
+# Whatever setsid does, the stage is the inner shell that writes its pid ($$) to a pid file first and its exit code to an rc file
+# last: the watchdog waits while the launcher OR that pid is alive and the rc file is absent, and returns the rc file's code (the
+# launcher's rc only when the rc file is missing and the launcher failed; rc 125 when neither says how the stage ended). A launcher
+# that exits while the stage pid lives is logged (WARNING ... detached). On a timeout: one WATCHDOG line, TERM to the group(s) and
+# every descendant of the launcher and of the stage pid, KILL 10 s later. Every filesystem probe of the watchdog (stat of the log
+# mtime, tail of its last line) is bounded: timeout 20, and the watchdog never waits more than 25 s on a probe (a probe stuck in D
+# state counts as silence; it never blocks the watchdog). The pid / rc files live under ${TMPDIR:-/tmp} (node-local on SGE).
 # No SGE_STDOUT_PATH (or not a file): the command runs as before (eval, in a subshell) after a WARNING line.
 watchdog_limit_s() {
   local s="${HOI_STAGE_SILENCE_S:-}" m="${HOI_STAGE_SILENCE_MIN:-30}"
@@ -71,7 +79,7 @@ watchdog_limit_s() {
 }
 watchdog_poll_s() { local p="${HOI_WATCHDOG_POLL_S:-30}"; [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -gt 0 ] || p=30; echo "$p"; }
 watchdog_setting() {
-  echo "price stage(s) killed (TERM, KILL 10 s later; rc 124) when the SGE job log is silent > $(watchdog_limit_s)s (HOI_STAGE_SILENCE_MIN=${HOI_STAGE_SILENCE_MIN:-30} min, HOI_STAGE_SILENCE_S=${HOI_STAGE_SILENCE_S:-unset} overrides); poll $(watchdog_poll_s)s (HOI_WATCHDOG_POLL_S); log = \$SGE_STDOUT_PATH (unset -> watchdog off)"
+  echo "price stage(s) killed (TERM, KILL 10 s later; rc 124) when the SGE job log is silent > $(watchdog_limit_s)s (HOI_STAGE_SILENCE_MIN=${HOI_STAGE_SILENCE_MIN:-30} min, HOI_STAGE_SILENCE_S=${HOI_STAGE_SILENCE_S:-unset} overrides); poll $(watchdog_poll_s)s (HOI_WATCHDOG_POLL_S); log = \$SGE_STDOUT_PATH (unset -> watchdog off); stage pid + rc via files (no setsid detach)"
 }
 _wd_probe() {   # limit_s outfile cmd...: a bounded filesystem probe; rc 0 + its output in outfile only if it ended within limit_s
   local lim="$1" of="$2" k=0 p
@@ -84,51 +92,77 @@ _wd_probe() {   # limit_s outfile cmd...: a bounded filesystem probe; rc 0 + its
   done
   wait "$p"
 }
+# the inner shell of a watched stage: pid file first, the command in a subshell (an 'exit' / 'exec' of the command cannot skip
+# the rc file), rc file last. The command and the file names travel in the environment and are unset before the command runs.
+# ONE line on purpose: the inner shell's argv is what ps -ef prints (a multi-line argv breaks its PID / PPID columns).
+_WD_INNER='printf "%s\n" "$$" > "$_WD_PF" || exit 125; _wd_c="$_WD_CMD"; _wd_r="$_WD_RF"; unset _WD_CMD _WD_PF _WD_RF; ( eval "$_wd_c" ); _wd_s=$?; printf "%s\n" "$_wd_s" > "$_wd_r"; exit "$_wd_s"'
 run_watched_stage() {   # label cmd
-  local label="$1" cmd="$2" log="${SGE_STDOUT_PATH:-}" lim poll pid grp=0 last now mt sil k=0 rc tf q all nd
+  local label="$1" cmd="$2" log="${SGE_STDOUT_PATH:-}" lim poll pid spid="" grp=0 last now mt sil k=0 g=0 rc wrc tf pf rf q all nd how det=0
   if [ -z "$log" ] || [ ! -f "$log" ]; then
     echo "WARNING: no SGE_STDOUT_PATH: stage watchdog off (stage $label)"
     ( eval "$cmd" ); return $?
   fi
-  lim="$(watchdog_limit_s)"; poll="$(watchdog_poll_s)"; tf="${TMPDIR:-/tmp}/hoi_watchdog_$$_${RANDOM}"
-  echo "watchdog : stage $label: on (log $log silent > ${lim}s -> TERM / KILL, rc 124; poll ${poll}s)"
-  if command -v setsid >/dev/null 2>&1; then grp=1; PYTHONUNBUFFERED=1 setsid bash -c "$cmd" &
-  else PYTHONUNBUFFERED=1 bash -c "$cmd" &
+  lim="$(watchdog_limit_s)"; poll="$(watchdog_poll_s)"; tf="${TMPDIR:-/tmp}/hoi_watchdog_$$_${RANDOM}"; pf="$tf.pid"; rf="$tf.rc"
+  rm -f "$pf" "$rf" 2>/dev/null
+  if [[ $- == *m* ]]; then how="job control on: background job = own process group, no setsid"; grp=1
+  elif command -v setsid >/dev/null 2>&1; then how="job control off: setsid"; grp=2
+  else how="job control off, no setsid: same process group"
+  fi
+  echo "watchdog : stage $label: on (log $log silent > ${lim}s -> TERM / KILL, rc 124; poll ${poll}s; $how)"
+  if [ "$grp" = 2 ]; then PYTHONUNBUFFERED=1 _WD_CMD="$cmd" _WD_PF="$pf" _WD_RF="$rf" setsid bash -c "$_WD_INNER" &
+  else PYTHONUNBUFFERED=1 _WD_CMD="$cmd" _WD_PF="$pf" _WD_RF="$rf" bash -c "$_WD_INNER" &
   fi
   pid=$!; last=$(date +%s)
-  while kill -0 "$pid" 2>/dev/null; do
+  while :; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      [ -f "$rf" ] && break
+      if [ -z "$spid" ] && [ -s "$pf" ]; then read -r spid < "$pf" 2>/dev/null; [[ "$spid" =~ ^[0-9]+$ ]] || spid=""; fi
+      if [ -z "$spid" ]; then g=$((g + 1)); [ "$g" -gt 10 ] && break   # the inner shell never wrote its pid (10 s grace)
+      else
+        kill -0 "$spid" 2>/dev/null || break
+        [ "$det" = 1 ] || { det=1; echo "WARNING: stage $label: launcher pid $pid exited while stage pid $spid runs (detached): watched by pid / rc file"; }
+      fi
+    fi
     sleep 1; k=$((k + 1))
+    if [ -z "$spid" ] && [ -s "$pf" ]; then read -r spid < "$pf" 2>/dev/null; [[ "$spid" =~ ^[0-9]+$ ]] || spid=""; fi
     [ $((k % poll)) -eq 0 ] || continue
-    kill -0 "$pid" 2>/dev/null || break
     if _wd_probe 25 "$tf" stat -c %Y "$log"; then
       mt="$(head -1 "$tf" 2>/dev/null)"
       [[ "$mt" =~ ^[0-9]+$ ]] && [ "$mt" -gt "$last" ] && last="$mt"
     fi
     now=$(date +%s); sil=$((now - last))
     [ "$sil" -gt "$lim" ] || continue
+    [ -f "$rf" ] && break
     q="(log unreadable: tail did not return)"
     _wd_probe 25 "$tf" tail -n 1 "$log" && q="$(head -c 400 "$tf" 2>/dev/null | head -1 | tr -d '\r')"
     echo "WATCHDOG: stage $label: log silent ${sil}s > ${lim}s; last line: $q"
-    all="$pid"   # the descendants (ps -ef: PID and PPID are columns 2 and 3 on Linux and in Git Bash), collected before any kill
-    while :; do
-      nd="$(ps -ef 2>/dev/null | awk -v s=" $all " 'NR > 1 && index(s, " " $3 " ") && !index(s, " " $2 " ") { printf "%s ", $2 }')"
+    all="$pid${spid:+ $spid}"   # the descendants (ps -ef: PID and PPID are columns 2 and 3 on Linux and in Git Bash), collected before any kill
+    g=0   # numeric PID / PPID columns only (a command line printed over several lines never matches); at most 50 generations
+    while [ "$g" -lt 50 ]; do
+      nd="$(ps -ef 2>/dev/null | awk -v s=" $all " 'NR > 1 && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && index(s, " " $3 " ") && !index(s, " " $2 " ") { printf "%s ", $2 }')"
       [ -n "${nd// /}" ] || break
-      all="$all $nd"
+      all="$all $nd"; g=$((g + 1))
     done
-    [ "$grp" = 1 ] && kill -TERM -- "-$pid" 2>/dev/null
+    [ "$grp" != 0 ] && kill -TERM -- "-$pid" 2>/dev/null; [ -n "$spid" ] && kill -TERM -- "-$spid" 2>/dev/null
     kill -TERM $all 2>/dev/null
-    k=0; while kill -0 "$pid" 2>/dev/null && [ "$k" -lt 10 ]; do sleep 1; k=$((k + 1)); done
-    [ "$grp" = 1 ] && kill -KILL -- "-$pid" 2>/dev/null
+    k=0; while { kill -0 "$pid" || { [ -n "$spid" ] && kill -0 "$spid"; }; } 2>/dev/null && [ "$k" -lt 10 ]; do sleep 1; k=$((k + 1)); done
+    [ "$grp" != 0 ] && kill -KILL -- "-$pid" 2>/dev/null; [ -n "$spid" ] && kill -KILL -- "-$spid" 2>/dev/null
     kill -KILL $all 2>/dev/null
-    k=0; while kill -0 "$pid" 2>/dev/null && [ "$k" -lt 10 ]; do sleep 1; k=$((k + 1)); done
-    if kill -0 "$pid" 2>/dev/null; then echo "WATCHDOG: stage $label: pid $pid still present after KILL (uninterruptible sleep): not waited for"
-    else wait "$pid" 2>/dev/null; echo "WATCHDOG: stage $label: process group of pid $pid killed: rc 124"; fi
-    rm -f "$tf" 2>/dev/null
+    k=0; while { kill -0 "$pid" || { [ -n "$spid" ] && kill -0 "$spid"; }; } 2>/dev/null && [ "$k" -lt 10 ]; do sleep 1; k=$((k + 1)); done
+    if { kill -0 "$pid" || { [ -n "$spid" ] && kill -0 "$spid"; }; } 2>/dev/null; then
+      echo "WATCHDOG: stage $label: pid $pid${spid:+ / stage pid $spid} still present after KILL (uninterruptible sleep): not waited for"
+    else wait "$pid" 2>/dev/null; echo "WATCHDOG: stage $label: process group of pid $pid${spid:+ (stage pid $spid)} killed: rc 124"; fi
+    rm -f "$tf" "$pf" "$rf" 2>/dev/null
     return 124
   done
-  wait "$pid"; rc=$?
-  rm -f "$tf" 2>/dev/null
-  return $rc
+  wait "$pid" 2>/dev/null; wrc=$?
+  rc=""; [ -f "$rf" ] && read -r rc < "$rf" 2>/dev/null
+  if ! [[ "$rc" =~ ^[0-9]+$ ]]; then
+    if [ "$wrc" -ne 0 ]; then rc=$wrc
+    else rc=125; echo "ERROR: stage $label: ended without its exit-code file ($rf; launcher rc 0, stage pid ${spid:-never written}): treated as failed, rc 125"; fi
+  fi
+  rm -f "$tf" "$pf" "$rf" 2>/dev/null
+  return "$rc"
 }
 # <<< stage watchdog
 
@@ -175,6 +209,8 @@ check_cost_args() {
 
 # ---------------------------------------------------------------- job side (run by SGE)
 if [ "${MODE:-}" = job ]; then
+  JC0="$-"; set +m   # job control: the mseas login profile (~/.bash_profile set -mb) turns it on in the SGE login shell
+  echo "jobctl   : shell flags at job start \$-=$JC0 (job control $([[ $JC0 == *m* ]] && echo ON || echo off)); after set +m \$-=$-"
   MS="$(dec "${MS_HEX:-}")"; GROUPS_="$(dec "${GROUPS_HEX:-}")"; SCHEMES="$(dec "${SCHEMES_HEX:-}")"
   PRICE_DIR="$(dec "${PRICE_DIR_HEX:-}")"; PFK="$(dec "${PFK_HEX:-}")"; STAGE="${STAGE:-all}"; RR256="${RR256:-0}"
   [ -n "$MS" ] && [ -n "$GROUPS_" ] && [ -n "$SCHEMES" ] && [ -n "$PRICE_DIR" ] || die "job started without MS_HEX / GROUPS_HEX / SCHEMES_HEX / PRICE_DIR_HEX"

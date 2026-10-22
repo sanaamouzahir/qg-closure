@@ -489,9 +489,11 @@ class RHEM3(RHEM2):
                 alpha = ALPHA[0] * d['Nq'] + ALPHA[1] * d['Nm'] + ALPHA[2] * d['Nn'] + ALPHA[3] * h * d['Ndn'] + ALPHA[4] * Nu + ALPHA[5] * h * Ndu; _V('axpy', self.n, 7); _V('scale', self.n)
             if self.opts.get('est', 'exact') == 'ml' and uniform and self._v3_est:
                 # v3 N_3 (features E-9 of the v3 package; same 9 scalars as the v2 est_features). Its 3 FFTs are not counted separately
-                # (the v3 features take no counters): their time is inside t_feat (nfeat), never double-priced
+                # (the v3 features take no counters): the whole build is timed and priced as ONE key, feat[_ef_v3] (ledger.feat_key of
+                # this lambda: its first loaded name), never double-priced. Called through the lambda (as the _pc_v3 pass site) so the
+                # key differs from the v2 builder's feat[est_features] (FFTs counted, residual priced): same __name__, different cost
                 from ...ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.features import est_features as _ef_v3
-                feats, eb, es = self._feat(_ef_v3, alpha, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0), ewom=self.EWom[0])
+                feats, eb, es = self._feat(lambda: _ef_v3(alpha, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0), ewom=self.EWom[0]))
                 net, meta = self._ml_est; self.c.nMAC += meta['macs']; self.c._mac_extra += 12 * alpha.size      # MLP forward pass only (Sanaa ruling 19 Oct); _mac_extra: decision_work only
                 self.e_prev = float(eb * 10 ** min(0.0, self._nn_infer(net, (feats - np.asarray(meta['mu'])) / np.asarray(meta['sd'])))); self.e_log.append((tn1, self.e_prev))
                 if (self._nest % int(self.opts.get('est_check', 32))) == 0:

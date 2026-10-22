@@ -219,38 +219,132 @@ def measure_prices_stage0(needs, price_dir, mapping=None, python=None, dry_run=F
     return out
 
 ML_SCHEME_TOKENS = ('-ML', 'mlEst', 'mlPred', '-est', 'NN')     # scheme names whose registry builder may load nets / feature builders
+ML_OPT_KEYS = ('est', 'est_model', 'pred', 'pred_model', 'pass_net', 'ndot', 'ndot_model', 'ndot_path')   # arm options that can load a net
+_ML_ATTR_NOT_NET = ('_ml_diag', '_ml_off')                      # '_ml_*' scheme attributes that are bookkeeping, not (net, meta)
 
 def is_ml_scheme(name):
     return any(t in str(name) for t in ML_SCHEME_TOKENS)
 
-def price_arm_nets(scheme_name, problem, out_table, opts=None, nsteps=8, protocol=None):
-    """the nn[<net_key>] / feat[<feat_key>] prices of one arm, APPENDED to the (family, M) price table out_table
-    (<dir>/csv/prices_<table>_M<M>.csv). The arm is built through the registry as the run builds it (opts = its arm options),
-    advanced nsteps constant steps from problem.u0() with Integrator._nn / _nn_infer / _feat wrapped to CAPTURE the first call
-    of every key (the net + its real input; the builder + its real arguments + its inner ledger counts), then
-    prices.time_call times them with the shared protocol (single thread; feat residual = build - inner counts x out_table prices) and the
-    new rows (keys not already in out_table) are appended. Key names: ledger.net_key(net) / ledger.feat_key(fn), the run's own.
-    Returns the list of appended keys ([] when every captured key is already priced).
-    Hang guard (job 1903677): heartbeat + prices.KeyWatchdog around the registry build, the capture advance, every nn / feat
-    timing and the table write. Race guard: the csv write is APPEND-ONLY (old bytes verbatim, same line terminator, prefix
-    sha256 verified) and is refused with RuntimeError when the csv or the json changed between their read and the write."""
-    import copy, io, re as _re
-    from . import ledger as LG, prices as PZ, protocols as PRO
-    m = _re.match(r'^prices_(.+)_M(\d+)\.csv$', os.path.basename(out_table))
-    if not m: raise ValueError(f'price_arm_nets: {out_table!r} is not .../csv/prices_<table>_M<M>.csv')
-    table, M = m.group(1), int(m.group(2)); root = os.path.dirname(os.path.dirname(os.path.abspath(out_table)))
-    jp = os.path.join(root, 'json', f'prices_{table}_M{M}.json')
-    wd = PZ.KeyWatchdog(table, M); step = wd.step; arm = f'arm {scheme_name}'
-    have = set(); old_csv = None; old_json = None
-    with step(f'{arm} read table'):
-        if os.path.isfile(out_table):
-            with open(out_table, 'rb') as fh: old_csv = fh.read()
-            have = {r['key'] for r in csv.DictReader(io.StringIO(old_csv.decode('utf-8'), newline=''))}
-        if os.path.isfile(jp):
-            with open(jp, 'rb') as fh: old_json = fh.read()
-    with step(f'{arm} registry build'):
-        s = registry.REGISTRY[scheme_name](problem, backend=PRO.BACKEND, **(opts or {})); torch_threads1()
-    nets, feats = {}, {}
+# ---- static enumeration of an arm's nn[...] / feat[...] keys (netprices fix lane, 22 Oct; job 1903678) ----
+# The keys come ONLY from ledger.net_key(<the loaded net object>) and ledger.feat_key(<the builder the call site passes to
+# Integrator._feat>). For a call site that passes the builder itself (self._feat(est_features, ...)) that is feat_key(fn); for a
+# site that passes a lambda (self._feat(lambda: _pc_v3(...))) it is feat_key of THAT lambda's code object, found in the
+# scheme class's own bytecode: every '<lambda>' code nested in the class's methods whose first loaded name (feat_key's rule)
+# is an alias bound by an `from X import Y as alias` that resolves to the builder object. No key name is written here.
+def _code_tree(co, aliases=None):
+    """yield (code, alias map {name: (module, level, attr)} visible in it) for co and every code nested in it (inner imports
+    shadow outer ones)"""
+    import dis
+    amap = dict(aliases or {}); ins = list(dis.get_instructions(co)); mod = None; lev = 0
+    for i, x in enumerate(ins):
+        if x.opname == 'IMPORT_NAME':
+            mod = x.argval; lev = next((y.argval for y in reversed(ins[max(0, i - 2):i]) if y.opname == 'LOAD_CONST' and isinstance(y.argval, int)), 0)
+        elif x.opname == 'IMPORT_FROM' and mod is not None and i + 1 < len(ins) and ins[i + 1].opname.startswith('STORE_'):
+            amap[ins[i + 1].argval] = (mod, lev, x.argval)
+    yield co, amap
+    for c in co.co_consts:
+        if hasattr(c, 'co_code'): yield from _code_tree(c, amap)
+
+def _resolve_alias(entry, package):
+    import importlib
+    mod, lev, attr = entry
+    try: m = importlib.import_module(('.' * lev) + mod if lev else mod, package=package if lev else None)
+    except ImportError: return None
+    return getattr(m, attr, None)
+
+def _lambda_feat_keys(cls, fn):
+    """feat_key of every '<lambda>' code in cls's methods (whole MRO) whose first loaded name resolves to the builder fn"""
+    from types import SimpleNamespace
+    from . import ledger as LG
+    out = set(); seen = set()
+    for k in cls.__mro__:
+        pkg = (k.__module__ or '').rpartition('.')[0]
+        for v in vars(k).values():
+            co = getattr(getattr(v, '__func__', v), '__code__', None)
+            if co is None or id(co) in seen: continue
+            seen.add(id(co))
+            for c, amap in _code_tree(co):
+                if c.co_name != '<lambda>': continue
+                key = LG.feat_key(SimpleNamespace(__name__='<lambda>', __code__=c)); alias = key[len('feat['):-1]
+                ent = amap.get(alias)
+                if ent is None or ent[2] != getattr(fn, '__name__', None): continue
+                if _resolve_alias(ent, pkg) is fn: out.add(key)
+    return out
+
+def _ml_sites(s):
+    """[(net, [(form, builder)], what)] of the ML call sites a built scheme CAN reach (form 'direct' | 'lambda'), from its loaded
+    nets and options exactly as rhem2.py / rhem3.py branch: est -> est_features (v2 ml.features direct; the v3 package's via lambda);
+    pred ml3 -> pred_channels3 (pred_inputs3 lambda for a REG_FEATURES predictor); RHEM2 pred ml / auto -> pred_channels2,
+    ml1 -> pred_channels; pass_net -> pass_channels lambda (v2, or the v3 package's); pred ml-np -> np_channels lambda;
+    ndot ml -> ndot_inputs. ValueError on an '_ml_*' net attribute this table does not know (a new ML site: extend it)."""
+    from ..integrators.sanaa.rhem3 import RHEM3
+    out = []; d = vars(s)
+    def v2f():
+        from ..ml import features as F2; return F2
+    def v3f():
+        from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import features as F3; return F3
+    known = {'_ml_est', '_ml_pred', '_ml_pass', '_ml_np'} | set(_ML_ATTR_NOT_NET)
+    unk = [a for a in d if a.startswith('_ml_') and a not in known]
+    if unk: raise ValueError(f'arm_price_keys: {type(s).__name__} has ML attribute(s) {unk} not in group._ml_sites (a new ML call site: add it)')
+    if d.get('_ml_est') is not None:
+        out.append((d['_ml_est'][0], [('lambda', v3f().est_features) if d.get('_v3_est') else ('direct', v2f().est_features)], 'estimator'))
+    if d.get('_ml_pred') is not None:
+        net, meta = d['_ml_pred']; F2 = v2f()
+        if isinstance(s, RHEM3): b = [('lambda', F2.pred_inputs3)] if meta.get('features') == F2.REG_FEATURES else [('direct', F2.pred_channels3)]
+        else: b = [('direct', F2.pred_channels2 if s.opts.get('pred') in ('ml', 'auto') else F2.pred_channels)]
+        out.append((net, b, 'predictor'))
+    if d.get('_ml_pass') is not None:
+        out.append((d['_ml_pass'][0], [('lambda', (v3f() if d.get('_v3_pass') else v2f()).pass_channels)], 'pass net'))
+    if d.get('_ml_np') is not None:
+        out.append((d['_ml_np'][0], [('lambda', v2f().np_channels)], 'N-predictor net'))
+    if d.get('_ndot') is not None:
+        out.append((d['_ndot'], [('direct', v2f().ndot_inputs)], 'Ndot net'))
+    return out
+
+def static_arm_sites(s):
+    """{key: sorted list of what produces it} for a BUILT scheme's reachable ML call sites (no step taken): an nn key -> the
+    site ('estimator', ...), a feat key -> '<module>.<builder>' of the builder object. ValueError when a lambda site of the
+    _ml_sites table is not found in the scheme's bytecode (table stale)."""
+    from . import ledger as LG
+    out = {}
+    for net, builders, what in _ml_sites(s):
+        out.setdefault(LG.net_key(net), set()).add(what)
+        for form, fn in builders:
+            src = f'{fn.__module__}.{fn.__name__}'
+            if form == 'direct': out.setdefault(LG.feat_key(fn), set()).add(src); continue
+            lk = _lambda_feat_keys(type(s), fn)
+            if not lk: raise ValueError(f'arm_price_keys: {type(s).__name__}: no lambda call site of {src} ({what}) in the scheme bytecode')
+            for k in lk: out.setdefault(k, set()).add(src)
+    return {k: sorted(v) for k, v in out.items()}
+
+def static_arm_keys(s):
+    """the sorted nn[...] / feat[...] keys of a BUILT scheme's reachable ML call sites (static_arm_sites' keys)"""
+    return sorted(static_arm_sites(s))
+
+def arm_static_sites(scheme_name, problem, opts=None):
+    """static_arm_sites of the arm built through the registry on problem (no step); {} for a non-ML arm"""
+    if not _needs_build(scheme_name, opts): return {}
+    return static_arm_sites(_build_arm(scheme_name, problem, opts))
+
+def _needs_build(scheme_name, opts):
+    return is_ml_scheme(scheme_name) or any(k in (opts or {}) for k in ML_OPT_KEYS)
+
+def _build_arm(scheme_name, problem, opts):
+    from . import protocols as PRO
+    s = registry.REGISTRY[scheme_name](problem, backend=PRO.BACKEND, **(opts or {})); torch_threads1(); return s
+
+# capture drives: (nsteps, dt = T / div). D1 is the b5777177 capture (8 steps of T/256). A key enumerated statically but not
+# met in D1 (a conditional branch: pass net only on a Picard pass, ...) is driven by the next drives: longer runs and larger
+# steps (more corrections per step, more Picard passes). Every price is still timed on a REAL input of that call site (the
+# captured net input / builder arguments). A key no drive reaches -> PricingError naming it (never priced on a made-up input).
+CAPTURE_DRIVES = ((8, 256), (32, 64), (32, 16))
+
+def _capture(s, problem, nsteps, div, nets, feats, keep_failure=False):
+    """wrap s._nn / _nn_infer / _feat to record the FIRST call of every key not yet in nets / feats (the net + a copy of its
+    real input; the builder + copies of its real arguments + its inner ledger counts), advance nsteps steps of T/div from
+    problem.u0(). keep_failure: an exception / None of the advance is tolerated (the captures made before it are kept)."""
+    import copy
+    from . import ledger as LG, protocols as PRO
     o_nn, o_feat, o_inf = s._nn, s._feat, getattr(s, '_nn_infer', None)
     def nn(net, x):
         k = LG.net_key(net)
@@ -270,12 +364,78 @@ def price_arm_nets(scheme_name, problem, out_table, opts=None, nsteps=8, protoco
         return out
     s._nn, s._feat = nn, feat
     if o_inf is not None: s._nn_infer = nn_inf
-    dt = float(problem.T) / 256.0
-    with step(f'{arm} capture advance {int(nsteps)} steps'):
-        u = s.advance(problem.u0(), dt, nsteps * dt, start=PRO.START)
-    if u is None: raise RuntimeError(f'price_arm_nets: {scheme_name} advance returned None on {table} M={M}')
-    want = sorted(k for k in list(nets) + list(feats) if k not in have)
+    dt = float(problem.T) / float(div)
+    try: u = s.advance(problem.u0(), dt, nsteps * dt, start=PRO.START)
+    except Exception:
+        if not keep_failure: raise
+        u = None
+    if u is None and not keep_failure: raise RuntimeError(f'capture: advance returned None ({nsteps} steps of T/{div})')
+    return nets, feats
+
+def _arm_keys(scheme_name, problem, opts=None, step=None, label='', drives=None, want_all=False, nets=None, feats=None, first=1):
+    """(static keys, captured nets, captured feats): build through the registry, enumerate statically, run the first drive;
+    with want_all, the further drives until every static key is captured (or the drives are exhausted). nets / feats: dicts
+    to add to (captures already made are kept); first: the number of the first drive (drives after D1 tolerate a failed advance)"""
+    from contextlib import nullcontext
+    step = step or (lambda _l: nullcontext({})); nets = {} if nets is None else nets; feats = {} if feats is None else feats
+    if not _needs_build(scheme_name, opts): return [], nets, feats
+    with step(f'{label} registry build'): s = _build_arm(scheme_name, problem, opts)
+    static = static_arm_keys(s)                     # empty for a capture-only arm (no _ml_* site): D1 still runs
+    for i, (n, div) in enumerate(CAPTURE_DRIVES if drives is None else drives):    # () = static only, no step
+        if i > 0:
+            if not want_all or all(k in nets or k in feats for k in static): break
+            with step(f'{label} registry build (drive {first + i})'): s = _build_arm(scheme_name, problem, opts)
+        j = first + i
+        with step(f'{label} capture advance {int(n)} steps' + ('' if j == 1 else f' of T/{int(div)} (drive {j})')): _capture(s, problem, n, div, nets, feats, keep_failure=j > 1)
+    return static, nets, feats
+
+def arm_price_keys(scheme_name, problem, opts=None, nsteps=8, capture=True):
+    """sorted list of every nn[...] / feat[...] key the arm (scheme_name + opts, built through registry.REGISTRY exactly as
+    the run builds it) CAN emit on problem: static enumeration of the scheme's reachable ML call sites (static_arm_keys:
+    ledger.net_key of the loaded nets, ledger.feat_key of the builders the call sites pass, conditional branches included)
+    UNION the keys captured by a short advance (capture=True: nsteps steps of T/256 from u0, the b5777177 capture).
+    [] for a non-ML arm (not group.is_ml_scheme and no ML option: not even built)."""
+    static, nets, feats = _arm_keys(scheme_name, problem, opts, drives=((int(nsteps), 256),) if capture else ())
+    return sorted(set(static) | set(nets) | set(feats))
+
+def price_arm_nets(scheme_name, problem, out_table, opts=None, nsteps=8, protocol=None):
+    """the nn[<net_key>] / feat[<feat_key>] prices of one arm, APPENDED to the (family, M) price table out_table
+    (<dir>/csv/prices_<table>_M<M>.csv): EVERY key of arm_price_keys (static enumeration UNION capture) that the table lacks.
+    The arm is built through the registry as the run builds it (opts = its arm options) and advanced from problem.u0() with
+    Integrator._nn / _nn_infer / _feat wrapped to CAPTURE the first call of every key (the net + its real input; the builder +
+    its real arguments + its inner ledger counts): drive D1 = nsteps steps of T/256; a key enumerated statically but not met in
+    D1 (a conditional branch) is driven by CAPTURE_DRIVES' further drives (longer runs, larger steps); a key that no drive
+    reaches -> PricingError naming it (every price is timed on a real input of its call site, never a made-up one).
+    prices.time_call times them with the shared protocol (single thread; feat residual = build - inner counts x out_table
+    prices; an inner key missing from out_table -> PricingError). Key names: ledger.net_key(net) / ledger.feat_key(fn), the
+    run's own. Returns the list of appended keys ([] when every key is already priced; D1 still runs, its keys are checked).
+    Hang guard (job 1903677): heartbeat + prices.KeyWatchdog around the registry build, every capture advance, every nn / feat
+    timing and the table write. Race guard: the csv write is APPEND-ONLY (old bytes verbatim, same line terminator, prefix
+    sha256 verified) and is refused with RuntimeError when the csv or the json changed between their read and the write."""
+    import io, re as _re
+    from . import ledger as LG, prices as PZ
+    m = _re.match(r'^prices_(.+)_M(\d+)\.csv$', os.path.basename(out_table))
+    if not m: raise ValueError(f'price_arm_nets: {out_table!r} is not .../csv/prices_<table>_M<M>.csv')
+    table, M = m.group(1), int(m.group(2)); root = os.path.dirname(os.path.dirname(os.path.abspath(out_table)))
+    jp = os.path.join(root, 'json', f'prices_{table}_M{M}.json')
+    wd = PZ.KeyWatchdog(table, M); step = wd.step; arm = f'arm {scheme_name}'
+    have = set(); old_csv = None; old_json = None
+    with step(f'{arm} read table'):
+        if os.path.isfile(out_table):
+            with open(out_table, 'rb') as fh: old_csv = fh.read()
+            have = {r['key'] for r in csv.DictReader(io.StringIO(old_csv.decode('utf-8'), newline=''))}
+        if os.path.isfile(jp):
+            with open(jp, 'rb') as fh: old_json = fh.read()
+    drives = ((int(nsteps), CAPTURE_DRIVES[0][1]),) + tuple(CAPTURE_DRIVES[1:])
+    static, nets, feats = _arm_keys(scheme_name, problem, opts, step=step, label=arm, drives=drives[:1])
+    if all(k in have for k in set(static) | set(nets) | set(feats)): return []
+    if any(k not in have and k not in nets and k not in feats for k in static):    # a missing static key not met in D1
+        _arm_keys(scheme_name, problem, opts, step=step, label=arm, drives=drives[1:], want_all=True, nets=nets, feats=feats, first=2)
+    allk = set(static) | set(nets) | set(feats)
+    want = sorted(k for k in allk if k not in have)
     if not want: return []
+    unmet = [k for k in want if k not in nets and k not in feats]
+    if unmet: raise PricingError(f'price_arm_nets: {scheme_name} {opts or {}}: key(s) {unmet} enumerated statically but not reached by any capture drive {drives} on {table} M={M}: no real input to time them')
     inner_keys = sorted({kk for k, (_, _, inner) in feats.items() if k in want for kk in inner})
     # B7 fix (21 Oct): time directly with the shared protocol. The old path re-ran measure_prices in a scratch dir, which (a) took
     # the 'ref' state (inline Radau / FileNotFoundError at M >= 512 without a refcache) and (b) subtracted SCRATCH inner prices,
@@ -302,7 +462,7 @@ def price_arm_nets(scheme_name, problem, out_table, opts=None, nsteps=8, protoco
     prov = PZ.provenance(dict(family=table, M=M, protocol=proto, warnings=warns, torch_threads1=torch_threads1(),
                               inner={k: dict(feats[k][2]) for k in want if k in feats}), fs=fsp)
     with step('write_table'): _append_arm_rows(out_table, jp, old_csv, old_json, [rows[k] for k in want],
-                                               dict(scheme=scheme_name, opts=opts or {}, keys=want, inner=inner_keys, provenance=prov))
+                                               dict(scheme=scheme_name, opts=opts or {}, keys=want, inner=inner_keys, static=sorted(static), provenance=prov))
     return want
 
 def _append_arm_rows(out_table, jp, old_csv, old_json, add, entry):

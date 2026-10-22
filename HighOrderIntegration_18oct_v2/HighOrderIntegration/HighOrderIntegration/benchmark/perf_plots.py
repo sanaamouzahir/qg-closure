@@ -449,6 +449,7 @@ def _cost_v1_rows(rows_csv):
     from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
     srcs = rows_csv if isinstance(rows_csv, (list, tuple)) else [rows_csv]; out = []
     for src in srcs:
+        if isinstance(src, dict): out.append(dict(src)); continue     # an in-memory row (ml/.../fullT_plots: the v3 arms + comparators)
         if os.path.isdir(src):
             for fn in sorted(os.listdir(src)):
                 if fn.endswith('.csv'): out += E.read_rows(os.path.join(src, fn))
@@ -462,11 +463,20 @@ def _setting_of(r):
     lab = str(r.get('label', '')); i = lab.rfind('_Nt'); j = lab.rfind('_t')
     return lab[:i] + lab[j:] if i >= 0 and j > i else lab
 
-def plot_cost_v1(rows_csv, out_root):
-    """rows (CSV path / rows dir / list) -> <out_root>/csv/cost_v1_cells.csv (one line per (family, setting, M, Nt, method)),
-    cost_v1_order.csv, cost_v1_stability.csv, and per (family, setting, M) the figure err vs Cmeas | err vs wall in
-    <out_root>/png/ and <out_root>/pdf/ (stem cost_v1_<family>__<setting>__N<M>). Cmeas = the new (ledger_v1) definition only:
-    old-definition rows have Cmeas empty (Cmeas_olddef kept in the table, never plotted). Returns dict(tables=..., files=[...])."""
+def plot_cost_v1(rows_csv, out_root, hue=None, title=None, xlabel=None, skip_empty=False, legend_per_panel=False, ylabels=None):
+    """rows (CSV path / rows dir / row dict, or a list of these) -> <out_root>/csv/cost_v1_cells.csv (one line per (family,
+    setting, M, Nt, method)), cost_v1_order.csv, cost_v1_stability.csv, and per (family, setting, M) the figure err vs Cmeas | err
+    vs wall in <out_root>/png/ and <out_root>/pdf/ (stem cost_v1_<family>__<setting>__N<M>). Cmeas = the new (ledger_v1) definition
+    only: old-definition rows have Cmeas empty (Cmeas_olddef kept in the table, never plotted). Returns dict(tables=..., files=[...],
+    skipped=[...]).
+    Optional (the v3 fullT plots, ml/.../fullT_plots.py; every default leaves the output exactly as before):
+      hue               {method: colour} drawn before HUE (extra series in their own colours)
+      title             callable (family, setting, M) -> mathtext title or None: the figure suptitle
+      xlabel            the error-axis label (default the error vs the reference at T)
+      ylabels           {'Cmeas' | 'wall': label} overriding the cost-axis labels
+      skip_empty        a figure with no finite point in any panel is not written (logged, listed in 'skipped')
+      legend_per_panel  the right panel gets its own legend when its set of drawn methods differs from the left panel's
+                        (a method with no finite point in a panel is never in that panel's legend)"""
     from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
     R = _cost_v1_rows(rows_csv); cells = []
     for r in R:
@@ -495,24 +505,40 @@ def plot_cost_v1(rows_csv, out_root):
     groups = {}
     for c in cells: groups.setdefault(key3(c), []).append(c)
     labels = {'Cmeas': r'$C_{\mathrm{meas}}$', 'wall': r'$t_{\mathrm{wall}}\ [\mathrm{s}]$'}
+    hue = dict(hue or {}); skipped = []; labels.update(ylabels or {})
     for (fam, st, M), g in sorted(groups.items(), key=lambda kv: tuple(str(x) for x in kv[0])):
-        fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.6), squeeze=False)
+        fig, axes = plt.subplots(1, 2, figsize=(7.4, 6.8) if legend_per_panel else (7.4, 3.6), squeeze=False)
         methods = sorted({c['method'] for c in g}, key=str); cm = plt.cm.tab10 if len(methods) <= 10 else plt.cm.tab20
         for k, col in enumerate(('Cmeas', 'wall')):
             ax = axes[0, k]
             for i, m in enumerate(methods):
                 h = sorted([c for c in g if c['method'] == m and c['stable'] and not c['rejected_regime'] and _fin(c['err']) and c['err'] > 0
                             and _fin(c[col]) and c[col] > 0], key=lambda c: E._x(c, 'Nt', 0.0))
-                if h: ax.loglog([c['err'] for c in h], [c[col] for c in h], marker='o', ms=3.5, lw=1.0, color=HUE.get(m, cm(i)), label=str(m))
-            ax.set_xlabel(r'$\|u_{N}-u(T)\|_2/\|u(T)\|_2$'); ax.set_ylabel(labels[col]); ax.grid(True, which='both', lw=0.3, alpha=0.5); ax.invert_xaxis()
-        if any(ax.get_legend_handles_labels()[0] for ax in axes[0]): axes[0, 0].legend(fontsize=6.5, loc='best')
+                if h: ax.loglog([c['err'] for c in h], [c[col] for c in h], marker='o', ms=3.5, lw=1.0, color=hue.get(m) or HUE.get(m, cm(i)), label=str(m))
+            ax.set_xlabel(xlabel or r'$\|u_{N}-u(T)\|_2/\|u(T)\|_2$'); ax.set_ylabel(labels[col]); ax.grid(True, which='both', lw=0.3, alpha=0.5); ax.invert_xaxis()
+        if skip_empty and not any(ax.get_legend_handles_labels()[0] for ax in axes[0]):
+            print(f'plot_cost_v1: {fam} {st} M={M}: no finite (err, cost) point of any method in either panel: figure not written', flush=True)
+            skipped.append((fam, st, M)); plt.close(fig); continue
+        lab0, lab1 = (set(ax.get_legend_handles_labels()[1]) for ax in axes[0])
+        if not legend_per_panel:
+            if any(ax.get_legend_handles_labels()[0] for ax in axes[0]): axes[0, 0].legend(fontsize=6.5, loc='best')
+        else:                                  # long plain-words labels: each panel's own legend BELOW it (never over the data), wrapped
+            import textwrap
+            for ax, lab in ((axes[0, 0], lab0), (axes[0, 1], lab1 if lab1 != lab0 else set())):
+                if lab:
+                    hs, ls = ax.get_legend_handles_labels()
+                    ax.legend(hs, [textwrap.fill(x, 44) for x in ls], fontsize=6, loc='upper left', bbox_to_anchor=(0.0, -0.2), frameon=False)
+        t = title(fam, st, M) if title else None
+        if t: fig.suptitle(t, fontsize=7.5)
         fig.tight_layout()
+        if t or legend_per_panel:              # fixed margins: the same on every matplotlib (suptitle / outside legends)
+            fig.subplots_adjust(top=(0.94 if legend_per_panel else 0.9) if t else 0.97, bottom=0.47 if legend_per_panel else fig.subplotpars.bottom)
         safe = ''.join(ch if (ch.isalnum() or ch in '._-') else '_' for ch in f'{fam}__{st}__N{M}')[:180]
         for ext in ('png', 'pdf'):
             d = os.path.join(out_root, ext); os.makedirs(d, exist_ok=True); fp = os.path.join(d, f'cost_v1_{safe}.{ext}')
             fig.savefig(fp, dpi=150); files.append(fp)
         plt.close(fig)
-    return dict(tables=tables, files=files)
+    return dict(tables=tables, files=files, skipped=skipped)
 
 if __name__ == '__main__':
     a = [x for x in sys.argv[1:]]
