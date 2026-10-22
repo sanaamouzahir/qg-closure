@@ -4,7 +4,8 @@ one (setting, rung) = one generating-run window.  Whole runs go to one split (ad
 duplicates); the leak audit (ml3d/leak3d.py) checks that the PHYSICS labels (case, kappa0, N) of train / val / every test
 group are pairwise disjoint (test groups may share with each other, never with train / val).
 
-Status: PROPOSED (plan PLAN_3D_JAXFLUIDS_v1 sections 1 and 4.5, decision D2).  The case set and roles are the plan's; the
+Status: PROPOSED (plan PLAN_3D_JAXFLUIDS_v1 sections 1 and 4.5, decision D2).  Two designs (DESIGNS below; env
+ML3D_SPLIT_DESIGN, default 'e31'): 'e31' = the E31 states that run today, 'p3kappa' = the plan's kappa0 sweep.  The case set and roles are the plan's; the
 RUNGS below are a proposal (4 per setting, inside each case's E31 ladder, the plan does not fix them) -- Sanaa confirms.
 Source of each case:
   e31   an E31 case id the production context builder already knows (e31_run_x4r2_v3.CASES31 / DXA): make_ctx31(case)
@@ -54,18 +55,70 @@ CASES = {
                  (5, 10, 20, 50), 'half2'),
 }
 
-# (case, kappa0, N) per group
-GROUPS = {
-    'train': [('heater_strong', 0.216, 64), ('heater_weak', 0.00216, 64), ('hot_bump', None, 64),
-              ('tgv', 0.025, 64), ('tgv', 0.1, 64), ('kh', 1e-3, 64), ('kh', 9e-3, 64),
-              ('slab_p', 0.216, 64), ('slab_p', 1.944, 64)],
-    'val': [('tgv', 0.05, 64), ('kh', 3e-3, 64), ('slab_p', 0.648, 64)],
-    'T_res': [('tgv', 0.025, 128), ('tgv', 0.05, 128), ('tgv', 0.1, 128), ('heater_strong', 0.216, 128),
-              ('heater_weak', 0.00216, 128)],
-    'T_unseen': [('slab_iso', 6e-5, 64), ('slab_iso', 2e-4, 64), ('slab_iso', 6e-4, 64), ('hotspots', 4.5e-6, 64),
-                 ('hotspots', 4.5e-7, 64)],
-    'T_extrap': [],
+# The E31 cases (runnable today: the production context builder knows them and RK3 references exist on ORCD for every
+# 64^3 one, night log 2026-10-22).  ONE state per E31 case (kappa0 = None in the labels: each case is one fixed physical
+# setting of its family; the two Taylor-Green and the two Kelvin-Helmholtz states differ in Mach / stiffness).
+E31_CASES = {
+    'H1': ('H', 'strong steady heater (E31 H1)', {None: {'N64': 'e31:H1_64', 'N128': 'e31:H1_128'}}, (10, 50, 200, 653),
+           'half2'),
+    'Q1a': ('H', 'weak steady heater (E31 Q1a)', {None: {'N64': 'e31:Q1a_64', 'N128': 'e31:Q1a_128'}}, (5, 12, 100, 135),
+            'half2'),
+    'HOT': ('H', 'hot conduction bump (E31 HOT)', {None: {'N64': 'e31:HOT_64'}}, (50, 100, 200, 500), 'ramp4'),
+    'TGVL': ('S', 'Taylor-Green vortex (E31 TGVL)', {None: {'N64': 'e31:TGVL_64', 'N128': 'e31:TGVL_128'}}, (2, 5, 10, 20),
+             'half2'),
+    'TGVm': ('S', 'Taylor-Green vortex, largest-Mach state (E31 TGVm)', {None: {'N64': 'e31:TGVm_64'}}, (2, 5, 10, 20),
+             'half2'),
+    'KHr': ('S', 'Kelvin-Helmholtz, lowest-stiffness state (E31 KHr)', {None: {'N64': 'e31:KHr_64', 'N128': 'e31:KHr_128'}},
+            (2, 5, 10, 20), 'half2'),
+    'KHm': ('S', 'Kelvin-Helmholtz, largest-Mach state (E31 KHm)', {None: {'N64': 'e31:KHm_64'}}, (2, 5, 10, 20), 'half2'),
+    'SLABprm': ('S', 'slab with pressure jump (E31 SLABprm)', {None: {'N64': 'e31:SLABprm_64'}}, (1, 2, 5, 10), 'half2'),
 }
+CASES.update(E31_CASES)
+CASES['toy'] = ('T', 'synthetic 3-D gas test bed (ml3d/toy3d.py), laptop only', {0.05: {'N16': 'toy:'}, 0.1: {'N16': 'toy:'},
+                                                                                 0.02: {'N16': 'toy:'}}, (2, 4), 'half2')
+
+CASES['TGV16'] = ('S', 'Taylor-Green on 16^3 (laptop wiring context, experiments/S5_3d/code/ctx16.py)',
+                  {None: {'N16': 'ctx16:TGV16'}}, (2, 4), 'half2')
+CASES['TGV16k025'] = ('S', 'Taylor-Green kappa0 0.025 on 16^3 (laptop wiring context, ctx16.py + ml3d/laptop.py)',
+                      {None: {'N16': 'ctx16:TGV16k025'}}, (2, 4), 'half2')
+# SLAB16 (the pressure slab on 16^3) is NOT in the splits: its width-0.05 slab is not resolved at 16^3 and the start fails
+# (night log 2026-10-22); its meta.json files are kept as the record (V:\ml3d_tmp\e2e16_ctx16).
+
+# (case, kappa0, N) per group.  DESIGN 'e31' (default, runnable now): train on six E31 states, validate on the other
+# state of the two families that have two (Taylor-Green, Kelvin-Helmholtz), test on 128^3 and on the unseen families.
+# DESIGN 'p3kappa' (the plan's kappa0 sweep, section 1): needs a context builder for the P3 / P1 case folders first.
+DESIGNS = {
+    'e31': {
+        'train': [('H1', None, 64), ('Q1a', None, 64), ('HOT', None, 64), ('TGVL', None, 64), ('KHr', None, 64),
+                  ('SLABprm', None, 64)],
+        'val': [('TGVm', None, 64), ('KHm', None, 64)],
+        'T_res': [('H1', None, 128), ('Q1a', None, 128), ('TGVL', None, 128), ('KHr', None, 128)],
+        'T_unseen': [('slab_iso', 6e-5, 64), ('slab_iso', 2e-4, 64), ('slab_iso', 6e-4, 64), ('hotspots', 4.5e-6, 64),
+                     ('hotspots', 4.5e-7, 64)],
+        'T_extrap': [],
+        'laptop_train': [('toy', 0.05, 16), ('toy', 0.1, 16)],
+        'laptop_val': [('toy', 0.02, 16)],
+        'laptop16_train': [('TGV16', None, 16)],
+        'laptop16_val': [('TGV16k025', None, 16)],
+    },
+    'p3kappa': {
+        'train': [('heater_strong', 0.216, 64), ('heater_weak', 0.00216, 64), ('hot_bump', None, 64),
+                  ('tgv', 0.025, 64), ('tgv', 0.1, 64), ('kh', 1e-3, 64), ('kh', 9e-3, 64),
+                  ('slab_p', 0.216, 64), ('slab_p', 1.944, 64)],
+        'val': [('tgv', 0.05, 64), ('kh', 3e-3, 64), ('slab_p', 0.648, 64)],
+        'T_res': [('tgv', 0.025, 128), ('tgv', 0.05, 128), ('tgv', 0.1, 128), ('heater_strong', 0.216, 128),
+                  ('heater_weak', 0.00216, 128)],
+        'T_unseen': [('slab_iso', 6e-5, 64), ('slab_iso', 2e-4, 64), ('slab_iso', 6e-4, 64), ('hotspots', 4.5e-6, 64),
+                     ('hotspots', 4.5e-7, 64)],
+        'T_extrap': [],
+        'laptop_train': [('toy', 0.05, 16), ('toy', 0.1, 16)],
+        'laptop_val': [('toy', 0.02, 16)],
+        'laptop16_train': [('TGV16', None, 16)],
+        'laptop16_val': [('TGV16k025', None, 16)],
+    },
+}
+DESIGN = __import__('os').environ.get('ML3D_SPLIT_DESIGN', 'e31')
+GROUPS = {k: list(v) for k, v in DESIGNS[DESIGN].items()}
 TEST_GROUPS = ('T_res', 'T_unseen', 'T_extrap')
 RECORD_TEST_GROUPS = ('T_unseen',)      # 128^3 test runs store a-priori metrics only, no fields (plan section 4.3)
 

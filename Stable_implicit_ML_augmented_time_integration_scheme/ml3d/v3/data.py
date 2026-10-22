@@ -13,7 +13,8 @@ Written per run (ml3d/io3d.py layout), in <root>/<split>/<case>/<run_label>/:
               kappa (at the iterate), vel (= the SPEED field at the iterate, recomputed here with the run's Fields so it is
               the speed the scheme's pass net sees); scalars incl. the full-field scales of features3d.pass_scales; a pass row
               whose fixed-point floor ustar_res (1 + |u^(0)|_w) > 1e-3 theta e_prev (absolute vs absolute) is flagged
-              floor_bad (excluded from targets by the trainer)
+              floor_bad (the plan's rule, D10); a pass whose floor exceeds 1e-3 q |dup_k|_w (the size of its own target)
+              is flagged floor_pass_bad; the trainer excludes per --floor-rule (default both)
               Time subsample: every step of the first `pass_first` regular steps, then 1 in `pass_every` (defaults 10, 4).
   step rows   scalars of EVERY accepted step (h, t, e_sharp, e_bound, the 9 N_3 features computed in-run by
               features3d.est_features, e_spec, the stop diagnostics, the predictor scales s, sQ, x_max) and the float32
@@ -124,6 +125,7 @@ class _Lane:
         self.i = 0
         self.pf, self.pe, self.fe = pass_first, pass_every, field_every
         self.n_floor_bad = 0
+        self.n_floor_pass_bad = 0
         self.n_pass_dropped = 0
 
     def on_start(self, S, srecs):
@@ -155,9 +157,13 @@ class _Lane:
                 q = dict(q, vel=spd)
                 sc = F3.pass_scales(q['dup'], q['u'], q['un'], q['kappa'], spd, q['h'], fl.dx, rate=q['rate'])
                 res, thr = q.get('ustar_res', float('nan')), q.get('thr', float('nan'))
-                bad = bool(np.isfinite(res) and np.isfinite(thr) and np.isfinite(nu) and res * nu > 1e-3 * thr)
+                fabs = res * nu if (np.isfinite(res) and np.isfinite(nu)) else float('nan')
+                dn = float(F3.wnorm(q['dup'], fl.w, F3.xp_of(q['dup'])))
+                bad = bool(np.isfinite(fabs) and np.isfinite(thr) and fabs > 1e-3 * thr)
+                pbad = bool(np.isfinite(fabs) and fabs > 1e-3 * max(float(q['rate']), 1e-3) * dn)
                 self.n_floor_bad += int(bad)
-                self.W.append_pass(q, sc, i, bad)
+                self.n_floor_pass_bad += int(pbad)
+                self.W.append_pass(q, sc, i, bad, extra=dict(dup_norm=dn, floor_abs=fabs, floor_pass_bad=float(pbad)))
         else:
             self.n_pass_dropped += len(self.prec)
         del self.rec[:]
@@ -166,32 +172,45 @@ class _Lane:
 
 
 def generate_run(s, M, split, root, tight=1e-12, net=None, models=None, max_steps=40, crop=32, ncrop=8, seed=0,
-                 pass_first=PASS_FIRST, pass_every=PASS_EVERY, field_every=FIELD_EVERY, verbose=True):
-    split_out = split if net is None or split.endswith('_loop') else split + '_loop'
+                 pass_first=PASS_FIRST, pass_every=PASS_EVERY, field_every=FIELD_EVERY, verbose=True, problem=None,
+                 netobj=None, scheme_opts=None):
+    """one (setting, rung) run.  problem: a callable (s, M, max_steps) -> the make_problem tuple, to run a context other
+    than the E31 builder (the 16^3 laptop context, the toy problem); netobj: an already-loaded loop net (else `net` is
+    loaded from `models`); scheme_opts: extra RHEM3 options over BASE_OPTS (recorded)."""
+    split_out = split if (net is None and netobj is None) or split.endswith('_loop') else split + '_loop'
     label = splits3d.run_label(s['case'], s['kappa0'], s['N'], M)
     d = os.path.join(root, split_out, s['case'], label)
     if io3d.is_finished(d):
         return d, 'skipped (finished)'
+    prob, fields, u0, t0, dt, t_end, rule, info = (problem or make_problem)(s, M, max_steps)
+    if netobj is None and net is not None:
+        netobj = load_loop_net(net, models)
+    return run_problem(d, dict(label=label, split=split_out, setting=s, rung=M, info=info), prob, fields, u0, t0, dt, t_end,
+                       rule, tight=tight, netobj=netobj, crop=crop, ncrop=ncrop, seed=seed, pass_first=pass_first,
+                       pass_every=pass_every, field_every=field_every, scheme_opts=scheme_opts, verbose=verbose)
+
+
+def run_problem(d, meta0, prob, fields, u0, t0, dt, t_end, rule, tight=1e-12, netobj=None, crop=32, ncrop=8, seed=0,
+                pass_first=PASS_FIRST, pass_every=PASS_EVERY, field_every=FIELD_EVERY, scheme_opts=None, verbose=True):
+    """the generating run on a given problem: RHEM3 + march3, the records drained into the run folder d"""
     from integrators.scheme import march3, rhem3
     t0w = time.time()
-    prob, fields, u0, t0, dt, t_end, rule, info = make_problem(s, M, max_steps)
+    info = meta0.get('info', {})
+    opts = dict(BASE_OPTS, **(scheme_opts or {}))
     W = io3d.RunWriter(d, crop=crop, ncrop=ncrop, seed=seed)
-    meta = dict(label=label, split=split_out, setting=s, rung=M, info=info, scheme='rHEM3 (3-D, integrators/scheme/rhem3.py)',
-                opts=dict(BASE_OPTS, pass_tight=tight, pass_net=net, start=rule), fields=fields.describe(),
-                code_hash=code_hash(), subsample=dict(pass_first=pass_first, pass_every=pass_every, field_every=field_every),
+    meta = dict(meta0, scheme='rHEM3 (3-D, integrators/scheme/rhem3.py)',
+                opts=dict(opts, pass_tight=tight, pass_net=None if netobj is None else netobj.meta.get('name'), start=rule),
+                fields=fields.describe(), code_hash=code_hash(),
+                subsample=dict(pass_first=pass_first, pass_every=pass_every, field_every=field_every),
                 record_keys=dict(pass_field=io3d.PASS_FIELD_KEYS, pass_cell=io3d.PASS_CELL_KEYS, step_field=io3d.STEP_FIELD_KEYS))
     if 'not_run' in info:
         W.finalize(dict(meta, status=info['not_run'], wall=time.time() - t0w), finished=True)
         return d, info['not_run']
-    netobj, net_meta = None, None
-    if net is not None:
-        netobj = load_loop_net(net, models)
-        net_meta = netobj.meta
     rec, prec, trace = [], [], []
     sch = rhem3.RHEM3(prob, fields=fields, pass_net=netobj, record=rec, record_passes=prec, trace=trace, pass_tight=tight,
-                      start=rule, **BASE_OPTS)
+                      start=rule, **opts)
     lane = _Lane(W, fields, rec, prec, pass_first, pass_every, field_every)
-    status, err = 'error', ''
+    status, err, halv = 'error', '', None
     try:
         res = march3.march(sch, u0, t0, dt, t_end, start=rule, on_start=lane.on_start, on_step=lane.on_step,
                            on_fail=lane.on_fail)
@@ -199,18 +218,19 @@ def generate_run(s, M, split, root, tight=1e-12, net=None, models=None, max_step
         halv = res['halvings']
     except Exception as ex:                               # noqa: BLE001  recorded; the run is not finished
         err = '%s: %s' % (type(ex).__name__, str(ex)[:300])
-        halv = None
     W.write_trace(trace)
     ok = status in ('ok', 'ok_halved')
     led = getattr(sch, 'led', None)
     meta.update(status=status, fail=err, halvings=halv, counters=dict(getattr(sch, 'cnt').d),
                 ledger=led.totals_by_key() if led is not None and hasattr(led, 'totals_by_key') else None,
-                n_floor_bad=lane.n_floor_bad, n_pass_dropped_subsample=lane.n_pass_dropped, loop_net=net_meta,
-                wall=time.time() - t0w, device=_device_kind())
+                n_floor_bad=lane.n_floor_bad, n_floor_pass_bad=lane.n_floor_pass_bad, n_pass_dropped_subsample=lane.n_pass_dropped,
+                loop_net=None if netobj is None else netobj.meta, wall=time.time() - t0w, device=_device_kind(),
+                dt=float(dt), t0=float(t0), t_end=float(t_end))
     W.finalize(meta, finished=ok)
     if verbose:
         print('  %s: %d pass / %d step / %d field records, status %s%s (%.0fs)' % (
-            label, W.n_pass, W.n_step, W.n_field, status, (' ' + err) if err else '', time.time() - t0w), flush=True)
+            meta.get('label'), W.n_pass, W.n_step, W.n_field, status, (' ' + err) if err else '', time.time() - t0w),
+            flush=True)
     return d, status
 
 

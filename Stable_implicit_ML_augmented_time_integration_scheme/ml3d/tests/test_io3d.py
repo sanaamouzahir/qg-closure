@@ -70,7 +70,9 @@ def test_writer_reader_roundtrip():
             assert r['u'].shape == (2, 5, 4, 4, 4) and r['kappa'].shape == (2, 4, 4, 4)
             for j in range(2):
                 assert np.allclose(r['u'][j], io3d.crop(q['u'], o[j], 4).astype(np.float32))
-                assert np.allclose(r['ustar'][j], io3d.crop(q['ustar'], o[j], 4).astype(np.float32))
+                assert np.allclose(r['dstar'][j], io3d.crop(q['ustar'] - q['u'], o[j], 4).astype(np.float32), rtol=1e-6,
+                                   atol=0.0)
+                assert np.allclose(r['du'][j], io3d.crop(q['u'] - q['un'], o[j], 4).astype(np.float32), rtol=1e-6, atol=0.0)
             if q['k'] == 0:
                 assert r['dup_prev'] is None
             else:                                         # rebuilt from the previous pass of the same step (same crops)
@@ -86,6 +88,7 @@ def test_writer_reader_roundtrip():
         assert np.allclose(S['feats'][1], truth[1][2])
         f = R.step_fields(1)
         assert np.allclose(f['alpha'], truth[2][1]['alpha'].astype(np.float32)) and f['vel'].shape == (8, 8, 8)
+        assert np.allclose(f['d_u1'], (truth[2][1]['u1'] - truth[2][1]['un']).astype(np.float32), rtol=1e-6, atol=0.0)
         assert R.trace()['mode'][0] == 0.0
         assert m['fields']['w'] == [1.0] * 5
         del S, f, r
@@ -101,14 +104,25 @@ def test_splits_disjoint_and_sources():
     allp = {}
     for g in ['train', 'val'] + list(splits3d.TEST_GROUPS):
         for s in splits3d.settings(g):
-            assert s['source'] in ('e31', 'p3', 'p1', 'build'), s
+            assert s['source'] in ('e31', 'p3', 'p1', 'build', 'toy'), s
             assert len(s['rungs']) == 4 and s['start'] in ('half2', 'ramp4')
             allp.setdefault(s['physics'], set()).add(g)
     for p, gs in allp.items():
         assert len(gs) == 1 or all(x.startswith('T') for x in gs), (p, gs)
     labs = [lab for g in ('train', 'val') for _, _, lab in splits3d.runs_of(g)]
     assert len(labs) == len(set(labs))
-    assert splits3d.size('train') == 36 and splits3d.size('val') == 12
+    assert splits3d.size('train') == 6 * 4 and splits3d.size('val') == 2 * 4
+    assert all(s['source'] == 'e31' for g in ('train', 'val', 'T_res') for s in splits3d.settings(g))
+    for d in splits3d.DESIGNS.values():                  # every design is leak-free on its own
+        old = dict(splits3d.GROUPS)
+        splits3d.GROUPS.clear()
+        splits3d.GROUPS.update(d)
+        try:
+            assert leak3d.audit(['train', 'val', 'laptop_train', 'laptop_val'] + list(splits3d.TEST_GROUPS),
+                                verbose=False) == []
+        finally:
+            splits3d.GROUPS.clear()
+            splits3d.GROUPS.update(old)
     assert splits3d.settings('train_loop') == splits3d.settings('train')
     assert leak3d.check_training('train,train_loop', 'val').startswith('leak audit green')
 
@@ -117,7 +131,7 @@ def test_leak_detected():
     import copy
     G = copy.deepcopy(splits3d.GROUPS)
     try:
-        splits3d.GROUPS['val'].append(('tgv', 0.025, 64))
+        splits3d.GROUPS['val'].append(('TGVL', None, 64))
         bad = leak3d.audit(verbose=False)
         assert bad and bad[0][:2] == ('train', 'val')
         try:
@@ -131,10 +145,10 @@ def test_leak_detected():
     root = _t3d.tmpdir()
     try:
         for sp in ('train', 'val_loop'):
-            os.makedirs(os.path.join(root, sp, 'tgv', 'tgv_k0.025_N64_M2'))
+            os.makedirs(os.path.join(root, sp, 'TGVL', 'TGVL_kna_N64_M2'))
         assert leak3d.audit_on_disk(root, verbose=False)
         shutil.rmtree(os.path.join(root, 'val_loop'))
-        os.makedirs(os.path.join(root, 'train_loop', 'tgv', 'tgv_k0.025_N64_M2'))
+        os.makedirs(os.path.join(root, 'train_loop', 'TGVL', 'TGVL_kna_N64_M2'))
         assert leak3d.audit_on_disk(root, verbose=False) == []
     finally:
         shutil.rmtree(root, ignore_errors=True)

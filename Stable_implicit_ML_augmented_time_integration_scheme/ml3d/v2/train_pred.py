@@ -39,15 +39,16 @@ def build_p1(groups, ncrop=4, crop=32, seed=0, dropped=None):
         if fl is None:
             continue
         for i, f in enumerate(fl):
-            if f is None or 'u1' not in f:
+            if f is None or 'd_u1' not in f:
                 continue
             g = {k: np.asarray(v, dtype=np.float64) for k, v in f.items()}
             h = float(S['h'][i])
             dx = tuple(S['dx'][i])
-            x, c, sQ = F.pred_channels3(g['uq'], g['um'], g['un'], g['fq'], g['fm'], g['fn'], h, g['kappa'], g.get('vel'),
+            z = np.zeros_like(g['d_uq'])                     # every state relative to u_n (stored differences, float64-formed)
+            x, c, sQ = F.pred_channels3(g['d_uq'], g['d_um'], z, g['fq'], g['fm'], g['fn'], h, g['kappa'], g.get('vel'),
                                         dx, xp=np)
-            uQ = F.quintic_u(g['uq'], g['um'], g['un'], g['fq'], g['fm'], g['fn'], h)
-            y = F.p1_target(g['u1'], uQ, sQ, xp=np)
+            uQ = F.quintic_u(g['d_uq'], g['d_um'], z, g['fq'], g['fm'], g['fn'], h)     # = u_Q - u_n (weights sum to 1)
+            y = F.p1_target(g['d_u1'], uQ, sQ, xp=np)
             N = x.shape[-3:]
             cs = min(crop, *N)
             for o in io3d.random_origins(rng, N, ncrop):

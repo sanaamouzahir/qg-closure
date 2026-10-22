@@ -22,15 +22,24 @@ import os
 
 import numpy as np
 
-PASS_FIELD_KEYS = ('u', 'dup', 'delta', 'corr', 'ustar', 'un')          # (ncrop, 5, c, c, c) float32
+PASS_FIELD_KEYS = ('u', 'du', 'dstar', 'dup', 'delta', 'corr')         # (ncrop, 5, c, c, c) float32
+# du = u^(k) - u_n and dstar = u* - u^(k) are formed in float64 BEFORE the float32 cast: the target u* - u^(k) - dup and the
+# channel u^(k) - u_n are differences of O(1) states that agree to 1e-8..1e-12; from float32-stored states they would be
+# float32 round-off (found by the 16^3 consistency check, 2026-10-22: per-pass target ratios 10-500 instead of ~q)
 PASS_CELL_KEYS = ('kappa', 'vel')                                      # (ncrop, c, c, c) float32 (vel = speed field)
 PASS_SCALAR_KEYS = ('t', 'k', 'rate', 'bound', 'thr', 'refreshed', 't_pass', 'h', 't_step', 'npass', 'e_prev',
-                    'crate_start', 'q_in', 'Lfresh', 'ustar_res', 'floor_bad', 'step_index', 'kmax', 'vmax', 'q')
+                    'crate_start', 'q_in', 'Lfresh', 'ustar_res', 'floor_bad', 'step_index', 'kmax', 'vmax', 'q',
+                    'dup_norm', 'floor_abs', 'floor_pass_bad')
+# floor flags (the trainer's --floor-rule picks which exclude a pass from the targets):
+#   floor_bad       the plan's rule (decision D10): |u* floor| = ustar_res (1 + |u^(0)|_w) > 1e-3 theta e_prev
+#   floor_pass_bad  the per-pass rule: |u* floor| > 1e-3 max(q, 1e-3) |dup_k|_w -- the target (u* - u - dup)/s has size
+#                   ~ q |dup| / s, so a floor above 1e-3 of q |dup| makes the target round-off dominated
 PASS_VECTOR_KEYS = {'dx': 3, 'scale': 5, 'sd': 5, 'su': 5, 'craw': 4}  # float64
 STEP_SCALAR_KEYS = ('h', 't', 'e_sharp', 'e_bound', 'e_spec', 'ncorr', 'rate0', 'npass', 'nd1', 'e_prev_used', 'theta',
                     'stop_bound', 'rate_stop', 'stop_fac', 'step_index', 'field_row', 'kmax', 'vmax', 'xmax')
 STEP_VECTOR_KEYS = {'dx': 3, 'feats': 9, 's': 5, 'sQ': 5}
-STEP_FIELD_KEYS = ('un', 'um', 'uq', 'fn', 'fm', 'fq', 'uP', 'u1', 'alpha', 'upp', 'Jf1')   # (5, N, N, N) float32
+STEP_FIELD_KEYS = ('un', 'd_um', 'd_uq', 'd_uP', 'd_u1', 'fn', 'fm', 'fq', 'alpha', 'upp', 'Jf1')   # (5, N, N, N) float32
+# d_x = x - u_n formed in float64 before the cast (same reason); u_n itself is kept for kappa / speed / plots
 STEP_CELL_KEYS = ('kappa', 'vel')                                                         # (N, N, N) float32
 TRACE_KEYS = ('t', 'it', 'mode', 'rate', 'nd', 'thr', 'refreshed')
 
@@ -104,11 +113,16 @@ class RunWriter:
             self._origins = {step_index: random_origins(self.rng, N, self.ncrop)}
         return self._origins[step_index]
 
-    def append_pass(self, rec, scales, step_index, floor_bad):
+    def append_pass(self, rec, scales, step_index, floor_bad, extra=None):
         """rec: one pass record (PASS_KEYS of the contract, full fields); scales: features3d.pass_scales of that pass"""
         N = tuple(np.shape(rec['u'])[-3:])
         c = min(self.crop, *N)
         org = self.step_origins(step_index, N)
+        rec = dict(rec)
+        if 'du' not in rec:
+            rec['du'] = rec['u'] - rec['un']
+        if 'dstar' not in rec:
+            rec['dstar'] = rec['ustar'] - rec['u']
         self._bin('p_origin', np.int64, (self.ncrop, 3)).append(org)
         for k in PASS_FIELD_KEYS + PASS_CELL_KEYS:
             v = rec.get(k)
@@ -118,6 +132,7 @@ class RunWriter:
             self._bin('p_' + k, np.float32, cr.shape).append(cr)
         ext = dict(step_index=step_index, floor_bad=float(floor_bad), kmax=_np(scales['kmax']), vmax=_np(scales['vmax']),
                    q=_np(scales['q']))
+        ext.update(extra or {})
         for k in PASS_SCALAR_KEYS:
             v = ext[k] if k in ext else rec.get(k, np.nan)
             self._bin('p_' + k, np.float64, ()).append(np.nan if v is None else float(_np(v)))
@@ -132,6 +147,10 @@ class RunWriter:
         """rec: one step record (RECORD_KEYS of the contract); extra: writer-side scalars / vectors (feats, e_spec, s, sQ,
         kmax, vmax, xmax, step_index); keep_fields: write the full float32 fields of this step"""
         fr = -1
+        rec = dict(rec)
+        for k in ('um', 'uq', 'uP', 'u1'):
+            if 'd_' + k not in rec and rec.get(k) is not None:
+                rec['d_' + k] = rec[k] - rec['un']
         if keep_fields:
             for k in STEP_FIELD_KEYS + STEP_CELL_KEYS:
                 v = rec.get(k) if k != 'vel' else extra.get('vel')

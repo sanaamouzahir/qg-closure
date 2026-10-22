@@ -6,7 +6,8 @@ N_2  sample = one 32^3 periodic crop of one pass record (the crop's channels use
      record, so they equal the run-time channels on those cells);
      target per cell and field  y = (u* - u^(k) - dup_k) / s,  s = max(q, 1e-3) max|dup_k| (per field)
      records with the placeholder rate (q >= 0.999: pass 0 of a run's first step) are left out (1-D rule), and so are
-     records flagged floor_bad (fixed-point floor > 1e-3 theta e_prev: u* not converged enough to be a target);
+     records whose fixed-point floor makes u* unfit as a target (--floor-rule: 'both' (default) = the plan's step rule
+     floor > 1e-3 theta e_prev OR the per-pass rule floor > 1e-3 q |dup_k|_w; 'step', 'pass', 'none');
      loss  mean of w (net - y)^2, w = max(q, 1e-2) / mean over the training samples (--rate-weight; unweighted otherwise);
      validation loss weighted the same way; Adam (coupled L2 1e-6), lr 2e-3, schedule 'step3' (x0.3 every epochs // 3: the
      torch StepLR of 1-D), batch 32, early stopping on the validation loss (patience 40).
@@ -104,10 +105,21 @@ def _row_scales(r, q):
     return dict(sd=r['sd'], su=r['su'], kmax=r['kmax'], vmax=r['vmax'], q=max(q, 1e-3), craw=r['craw'])
 
 
-def consts_n2(rows, kmax=None):
+FLOOR_RULES = ('both', 'step', 'pass', 'none')
+
+
+def floor_excluded(r, rule='both'):
+    """True when a pass row's fixed-point floor makes it unfit as a target (io3d floor flags; rule 'both' = the plan's
+    step rule D10 OR the per-pass rule)"""
+    st = bool(r.get('floor_bad', 0.0))
+    pa = bool(r.get('floor_pass_bad', 0.0)) if np.isfinite(r.get('floor_pass_bad', 0.0)) else False
+    return {'both': st or pa, 'step': st, 'pass': pa, 'none': False}[rule]
+
+
+def consts_n2(rows, kmax=None, floor_rule='both'):
     """(mu, sd) of the 4 constants over the training rows (raw values as stored, before standardisation)"""
     C = [r['craw'] for r in rows if (kmax is None or int(r['k']) <= kmax) and float(r['rate']) < 0.999
-         and not r['floor_bad']]
+         and not floor_excluded(r, floor_rule)]
     C = np.array(C, dtype=np.float64)
     if not len(C):
         raise ValueError('N2: no training pass records after the kmax / q < 0.999 / floor filters')
@@ -117,7 +129,7 @@ def consts_n2(rows, kmax=None):
     return C.mean(0), C.std(0) + 1e-12
 
 
-def build_n2(rows, consts, kmax=None, dropped=None):
+def build_n2(rows, consts, kmax=None, dropped=None, floor_rule='both'):
     """(X list (17, c, c, c), C list (4,), Y list (5, c, c, c), Q array, N array) -- one sample per crop"""
     X, C, Y, Q, Ns = [], [], [], [], []
     nbad = nfloor = 0
@@ -127,18 +139,18 @@ def build_n2(rows, consts, kmax=None, dropped=None):
         q = float(r['rate'])
         if q >= 0.999:
             continue
-        if r['floor_bad']:
+        if floor_excluded(r, floor_rule):
             nfloor += 1
             continue
         sc = _row_scales(r, q)
         dx = tuple(r['dx'])
         for j in range(r['u'].shape[0]):
             dp = None if r['dup_prev'] is None else r['dup_prev'][j].astype(np.float64)
-            x, c, s = F.pass_channels(r['dup'][j].astype(np.float64), dp, r['u'][j].astype(np.float64),
-                                      r['un'][j].astype(np.float64), r['kappa'][j].astype(np.float64),
+            du = r['du'][j].astype(np.float64)              # u^(k) - u_n (formed in float64 at write time)
+            x, c, s = F.pass_channels(r['dup'][j].astype(np.float64), dp, du, np.zeros_like(du),
+                                      r['kappa'][j].astype(np.float64),
                                       r['vel'][j].astype(np.float64), float(r['h']), dx, consts, rate=q, xp=np, scales=sc)
-            y = F.n2_target(r['ustar'][j].astype(np.float64), r['u'][j].astype(np.float64), r['dup'][j].astype(np.float64),
-                            s, xp=np)
+            y = F.n2_target(r['dstar'][j].astype(np.float64), np.zeros_like(du), r['dup'][j].astype(np.float64), s, xp=np)
             x32, c32, y32 = _cast32(x), _cast32(c), _cast32(y)
             if x32 is None or c32 is None or y32 is None:
                 nbad += 1
@@ -190,17 +202,17 @@ def _model_dir(models, name):
 
 def train_n2(name, root, models, arch='dil4', variant='full', train_split='train', val_split='val', cases=None, Ns=None,
              per_run=6, kmax=6, epochs=120, rate_weight=True, loop=False, seed=0, schedule='step3', device='auto',
-             resume=False, fresh=False, log=sys.stdout):
+             resume=False, fresh=False, floor_rule='both', log=sys.stdout):
     from ml3d import fit3d, models3d
     tr_s = ','.join([train_split] + ([train_split + '_loop'] if loop else []))
     va_s = ','.join([val_split] + ([val_split + '_loop'] if loop else []))
     print(leak3d.check_training(tr_s, va_s), file=log, flush=True)
     tr = load_passes(tr_s, root, cases, Ns, per_run, kmax, seed)
     va = load_passes(va_s, root, cases, Ns, per_run, kmax, seed)
-    consts = consts_n2(tr, kmax)
+    consts = consts_n2(tr, kmax, floor_rule)
     dtr, dva = {}, {}
-    X, C, Y, Q, N_ = build_n2(tr, consts, kmax, dtr)
-    Xv, Cv, Yv, Qv, Nv = build_n2(va, consts, kmax, dva)
+    X, C, Y, Q, N_ = build_n2(tr, consts, kmax, dtr, floor_rule)
+    Xv, Cv, Yv, Qv, Nv = build_n2(va, consts, kmax, dva, floor_rule)
     print('N2 %s: dropped train %s, val %s' % (name, dtr, dva), file=log, flush=True)
     if not X:
         raise ValueError('N2 %s: empty training set (%d rows read from %s)' % (name, len(tr), tr_s))
@@ -231,7 +243,8 @@ def train_n2(name, root, models, arch='dil4', variant='full', train_split='train
                 loss='mse weighted by max(q,1e-2)' if rate_weight else 'mse',
                 data=dict(train=tr_s, val=va_s, cases=cases, N=Ns, per_run=per_run, kmax=kmax, loop=loop, n_train=len(X),
                           n_val=len(Xv), n_dropped_train=dtr.get('nonfinite', 0), n_dropped_val=dva.get('nonfinite', 0),
-                          n_floor_bad_train=dtr.get('floor_bad', 0), n_floor_bad_val=dva.get('floor_bad', 0), root=root),
+                          n_floor_bad_train=dtr.get('floor_bad', 0), n_floor_bad_val=dva.get('floor_bad', 0), root=root,
+                          floor_rule=floor_rule),
                 epochs=epochs, best_epoch=info['best_epoch'], best_val=info['best_val'], history=info['history'],
                 band_table=bt, seed=seed, train_device=info['device'], xla_flags=info['xla_flags'], tf32=dict(note='JAX/XLA: no TF32 switch; XLA_FLAGS recorded', xla_flags=info['xla_flags']), schedule=schedule,
                 date=time.strftime('%Y-%m-%d %H:%M'), complete=True)
@@ -336,7 +349,7 @@ def _cli(a):
     if kind == 'N2':
         train_n2(name, root, models, opt('--arch', 'dil4'), opt('--variant', 'full'), per_run=opt('--per-run', 6, int),
                  kmax=opt('--kmax', 6, int), epochs=opt('--epochs', 120, int), rate_weight='--rate-weight' in a,
-                 loop='--loop' in a, **kw)
+                 loop='--loop' in a, floor_rule=opt('--floor-rule', 'both'), **kw)
     elif kind == 'N3':
         train_n3(name, root, models, per_run=opt('--per-run', 40, int), epochs=opt('--epochs', 400, int),
                  recompute='--recompute' in a, **kw)
