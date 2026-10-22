@@ -8,7 +8,7 @@ S5 = os.path.dirname(CODE)
 ROOT = os.path.dirname(os.path.dirname(S5))
 GATED = ["experiments/S5_3d/code/s5_run.py", "integrators/scheme/rhem3.py", "integrators/scheme/march3.py",
          "integrators/scheme/rhem2.py", "integrators/tools/ledger3d.py", "integrators/rhs/jaxfluids_heat.py",
-         "integrators/baseline/rk3.py", "integrators/baseline/ark3.py", "integrators/tests/gpu/identity_3d.py",
+         "integrators/baseline/rk3.py", "integrators/baseline/ark3.py", "integrators/tests/gpu/identity_3d.py", "experiments/S5_3d/code/e31ctx.py",
          "integrators/weights/rhem3_Q23.json", "integrators/weights/rhem2_E3.json", "integrators/weights/SHA256.txt"]
 
 

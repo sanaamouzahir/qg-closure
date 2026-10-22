@@ -96,9 +96,8 @@ class Case:
             self._e31()
 
     def _e31(self):
-        sys.path.insert(0, GPU_DIR)
-        import identity_3d as ID
-        from integrators.rhs import jaxfluids_heat as JH
+        import e31ctx as ID                                  # NOT the identity test module: its jax-not-imported assert
+        from integrators.rhs import jaxfluids_heat as JH     # broke every entry point that imports jax first (22 Oct)
         if self.use_refs:
             ID.check_ref_files()
         R31, cx = ID.context("e31_run_x4r2_v3", self.name)
@@ -594,8 +593,7 @@ def table(a):
 
 
 def preflight(refs=True):
-    sys.path.insert(0, GPU_DIR)
-    import identity_3d as ID
+    import e31ctx as ID
     if refs:
         ID.check_ref_files()
     from integrators.scheme import rhem3, march3  # noqa: F401
