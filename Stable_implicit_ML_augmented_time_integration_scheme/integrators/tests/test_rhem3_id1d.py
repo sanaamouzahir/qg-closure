@@ -1,0 +1,294 @@
+"""1-D identity of the 3-D three-step scheme (integrators/scheme/rhem3.py) against the 1-D reference
+HighOrderIntegration_18oct_v2 integrators/sanaa/rhem3.py (the SANAA-5 exact scheme), laptop CPU, numpy, no jax.
+
+    python -B -I integrators/tests/test_rhem3_id1d.py            (or pytest; HOI_ROOT = the HighOrderIntegration folder
+                                                                  of HighOrderIntegration_18oct_v2, default: the laptop path)
+Design (the reduced configuration): the 3-D code is driven through its problem interface by a 1-D HOI equation
+(xp = numpy, Euclidean dot / norm, Lmake(u) = the HOI conduction Jacobian as a dense matrix with exact dense shifted
+solves (I - g dt L) w = v, complex g for the complex pole).  Both codes start from the SAME three history levels (the
+HOI Radau reference at t0, t0 + h, t0 + 2 h) and take K steps at constant h with matching options:
+  HOI   RHEM3(eq, backend DenseExact, solver 'hybrid', pred, L_at, stop_bound 'exact', picard_rate 0.9, E1 0.1,
+        substep_fallback False, first_step 'estimate', pass_trace)
+  3-D   RHEM3(prob, pred, L_at, stop_bound 'exact', picard_rate 0.9, fallback 'measured', newton_switch False,
+        first 'estimate', cap_action 'accept', check_admissible False, trace)  = the 1-D rules
+Asserted, per step: |u_3d - u_1d| / |u_1d| <= TOL (1e-12: rounding only -- the 1-D dense back-end forms E(hL)^-1 as one
+matrix, the 3-D code applies it as two partial-fraction shifted solves) and the identical pass trace (mode, number of
+passes, refreshes) with the rates and update norms equal to rounding:
+|d nd| / |u| and |d rate| nd / |u| <= TOL (an update of size nd carries an absolute rounding error ~ eps |u|).  test_mutation_detected: a relative change of 1e-9
+of one weight of the 3-D code (EW1[0]) must break the state identity (the test is not vacuous; a 1-ulp change is below the
+rounding tolerance of a non-bitwise comparison, so the mutation size is chosen as the smallest that the tolerance can see).
+Cells: F3 Burgers-conduction (J - L = the convection part: several passes per step) with pred rational / quintic and
+L_at pred / iterate; F1 heater (non-autonomous, f_t enters) with pred rational, L_at pred.
+test_jax_variant: the same with jax.numpy arrays on the 3-D side (skipped without jax; run by tests/gpu/rhem3_3d.slurm).
+"""
+import math
+import os
+import sys
+
+import numpy as np
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+SIROOT = os.path.dirname(os.path.dirname(HERE))
+if SIROOT not in sys.path:
+    sys.path.insert(0, SIROOT)
+HOI_DEFAULT = r"C:\Users\mouza\Downloads\qg-closure\HighOrderIntegration_18oct_v2\HighOrderIntegration"
+TOL = 1e-12
+K = 10
+
+
+def hoi_root():
+    r = os.environ.get("HOI_ROOT", HOI_DEFAULT)
+    return r if os.path.isdir(os.path.join(r, "HighOrderIntegration", "integrators", "sanaa")) else None
+
+
+class SkipTest(Exception):
+    pass
+
+
+def _skip(msg):
+    if __name__ != "__main__" and "pytest" in sys.modules:
+        import pytest
+        pytest.skip(msg)
+    raise SkipTest(msg)
+
+
+def _hoi():
+    r = hoi_root()
+    if r is None:
+        _skip("HOI 1-D package not found (set HOI_ROOT)")
+    if r not in sys.path:
+        sys.path.insert(0, r)
+    from HighOrderIntegration.integrators.sanaa.rhem3 import RHEM3 as H3
+    from HighOrderIntegration.integrators.linear.solvers import DenseExact
+    from HighOrderIntegration.equations import FAMILIES
+    from HighOrderIntegration.equations.banded_operator import as_dense
+    return H3, DenseExact, FAMILIES, as_dense
+
+
+class Prob1D:
+    """a HOI 1-D equation through the 3-D problem interface (numpy or jax.numpy arrays on the scheme side)"""
+
+    def __init__(self, eq, as_dense, xp=np):
+        self.eq, self.as_dense, self.xp = eq, as_dense, xp
+        self.solves = []
+
+    def _np(self, a):
+        return np.asarray(a)
+
+    def f(self, u, t):
+        return self.xp.asarray(self.eq.f(self._np(u), t))
+
+    def jvp(self, u, v, t=None):
+        return self.xp.asarray(self.eq.jvp(self._np(u), self._np(v), t))
+
+    def hvp(self, u, v, w, t=None):
+        e = 1e-7 * (1.0 + float(np.linalg.norm(self._np(u)))) / max(float(np.linalg.norm(self._np(v))), 1e-300)
+        return (self.jvp(u + e * v, w, t) - self.jvp(u, w, t)) / e
+
+    def ft(self, u, t):
+        return self.xp.asarray(self.eq.ft(self._np(u), t))
+
+    def dot(self, a, b):
+        return float(np.dot(np.real(self._np(a)), np.real(self._np(b))))
+
+    def norm(self, a):
+        return float(np.linalg.norm(self._np(a)))
+
+    def admissible(self, u):
+        return bool(self.eq.admissible(self._np(u)))
+
+    def Lmake(self, u):
+        return _L1(self, np.asarray(self.as_dense(self.eq.L(self._np(u)))))
+
+
+class _L1:
+    def __init__(self, p, A):
+        self.p, self.A = p, A
+
+    def apply(self, v):
+        return self.p.xp.asarray(self.A @ np.asarray(v))
+
+    def solve(self, g, v, dt, cycles=None):
+        v = np.asarray(v)
+        M = np.eye(self.A.shape[0]) - (g * dt) * self.A
+        w = np.linalg.solve(M, v.astype(complex) if (np.iscomplexobj(M) or np.iscomplexobj(v)) else v)
+        self.p.solves.append({"g": "c" if isinstance(g, complex) else "r", "vcycles": 0, "fixed": False})
+        return self.p.xp.asarray(w), None
+
+
+CELLS = [
+    ("F3", dict(M=32, case="smooth", mean=1.4, amp=0.45, kappa0=0.15, n_exp=3.0), 0.04, "rational", "pred"),
+    ("F3", dict(M=32, case="smooth", mean=1.4, amp=0.45, kappa0=0.15, n_exp=3.0), 0.04, "quintic", "pred"),
+    ("F3", dict(M=32, case="smooth", mean=1.4, amp=0.45, kappa0=0.15, n_exp=3.0), 0.04, "rational", "iterate"),
+    ("F3", dict(M=32, case="smooth", mean=1.4, amp=0.45, kappa0=0.15, n_exp=3.0), 0.04, "quintic", "iterate"),
+    ("F1", dict(M=32, S=45.0, tau=0.045, width=0.42, kappa0=0.95, n_exp=1.0), 0.004, "rational", "pred"),
+]
+
+
+def run_hoi(H3, DenseExact, eq, hist, h, pred, L_at, k=K):
+    tr = []
+    s = H3(eq, backend=DenseExact, solver="hybrid", pred=pred, L_at=L_at, stop_bound="exact", picard_rate=0.9,
+           E1=0.1, substep_fallback=False, first_step="estimate", pass_trace=tr)
+    s.hist = list(hist)
+    s.dt = h
+    t = hist[-1][0]
+    us = []
+    for _ in range(k):
+        u = s.step(t, h)
+        t = t + h
+        s.hist.append((t, u))
+        s.hist = s.hist[-3:]
+        us.append(np.array(u))
+    return us, tr
+
+
+def run_3d(eq, as_dense, hist, h, pred, L_at, k=K, xp=np, mutate=None):
+    from integrators.scheme import rhem3 as P3
+    old = None
+    if mutate is not None:
+        old = P3.HEM3["EW1"][0]
+        P3.HEM3["EW1"][0] = old * (1.0 + mutate)
+    try:
+        prob = Prob1D(eq, as_dense, xp=xp)
+        tr = []
+        sch = P3.RHEM3(prob, pred=pred, L_at=L_at, stop_bound="exact", picard_rate=0.9, fallback="measured",
+                       newton_switch=False, first="estimate", cap_action="accept", check_admissible=False, trace=tr)
+        (t0, u0), (t1, u1), (t2, u2) = hist
+        S, _ = sch.exact_history(xp.asarray(u0), xp.asarray(u1), xp.asarray(u2), t0, h)
+        us, recs = [], []
+        for _ in range(k):
+            S, rec = sch.step(S, h, tight=False)
+            us.append(np.asarray(S["u"]))
+            recs.append(rec)
+        return us, tr, recs, sch
+    finally:
+        if old is not None:
+            P3.HEM3["EW1"][0] = old
+
+
+def _history(eq, h, t0=0.0):
+    return [(t0 + k * h, np.array(eq.ref_at(t0 + k * h))) for k in range(3)]
+
+
+def compare(us_a, tr_a, us_b, tr_b):
+    """(max relative state difference, trace identical?, max rel difference of the rates / norms)"""
+    dmax = max(float(np.linalg.norm(a - b) / np.linalg.norm(a)) for a, b in zip(us_a, us_b))
+    same = len(tr_a) == len(tr_b) and all(x[1] == y[1] and x[2] == y[2] and x[6] == y[6] for x, y in zip(tr_a, tr_b))
+    # rounding-scaled: an update norm nd carries an absolute rounding error ~ eps |u| (cond), so a rate nd_k / nd_{k-1}
+    # has relative error ~ eps |u| / nd: compare |d nd| / |u| and |d rate| nd / |u| (both must be at rounding level)
+    us = max(float(np.linalg.norm(a)) for a in us_a)
+    rmax = 0.0
+    for x, y in zip(tr_a, tr_b):
+        rmax = max(rmax, abs(x[4] - y[4]) / us, abs(x[3] - y[3]) * x[4] / us)
+    return dmax, same, rmax
+
+
+def _cell(fam, kw, h, pred, L_at, xp=np):
+    H3, DE, FAM, as_dense = _hoi()
+    eq = FAM[fam](**kw)
+    hist = _history(eq, h)
+    ua, ta = run_hoi(H3, DE, eq, hist, h, pred, L_at)
+    ub, tb, recs, sch = run_3d(eq, as_dense, hist, h, pred, L_at, xp=xp)
+    d, same, r = compare(ua, ta, ub, tb)
+    npass = [sum(1 for x in ta if abs(x[0] - (hist[-1][0] + j * h)) < 1e-12 * max(1.0, abs(hist[-1][0])) + 1e-15)
+             for j in range(K)]
+    return d, same, r, len(ta), npass, recs, sch
+
+
+def test_step_identity():
+    out = []
+    for fam, kw, h, pred, L_at in CELLS:
+        d, same, r, ntot, npass, recs, sch = _cell(fam, kw, h, pred, L_at)
+        out.append((fam, pred, L_at, h, d, same, r, ntot, npass))
+        print("%s pred=%-8s L_at=%-7s h=%g  max rel |du| %.3e  trace identical %s  rates/norms (rounding-scaled) %.2e  passes %d %s"
+              % (fam, pred, L_at, h, d, same, r, ntot, npass))
+        assert same, ("pass trace differs", fam, pred, L_at)
+        assert d <= TOL, ("state differs beyond rounding", fam, pred, L_at, d)
+        assert r <= TOL, ("rates / update norms differ beyond rounding", fam, pred, L_at, r)
+        assert ntot > K, ("vacuous cell: one pass per step everywhere", fam, pred, L_at, ntot)
+    return out
+
+
+def test_ledger_consistency():
+    """ledger totals agree with the scheme counters (two independent tallies of the same calls)"""
+    fam, kw, h, pred, L_at = CELLS[0]
+    H3, DE, FAM, as_dense = _hoi()
+    eq = FAM[fam](**kw)
+    hist = _history(eq, h)
+    _, _, recs, sch = run_3d(eq, as_dense, hist, h, pred, L_at, k=4)
+    tot = sch.led.totals_by_key()
+    c = sch.cnt.d
+    assert tot.get("f", 0) == c["n_f"], (tot.get("f"), c["n_f"])
+    assert tot.get("jv", 0) == c["n_J"] - c["n_H"], (tot.get("jv"), c["n_J"])
+    assert tot.get("L_apply", 0) == c["n_L"], (tot.get("L_apply"), c["n_L"])
+    assert tot.get("solve_r", 0) == c["n_S_real"] and tot.get("solve_c", 0) == c["n_S_cplx"], tot
+    assert c["n_S_real"] == c["n_S_cplx"] == c["n_actions"], c          # one real + one complex solve per action
+    assert tot.get("L_form[3d]", 0) == c["n_Lform"], (tot.get("L_form[3d]"), c["n_Lform"])
+    print("ledger == counters: f %d, jv %d, L_apply %d, solves %d + %d, L forms %d"
+          % (c["n_f"], tot.get("jv", 0), c["n_L"], c["n_S_real"], c["n_S_cplx"], c["n_Lform"]))
+
+
+def test_mutation_detected():
+    fam, kw, h, pred, L_at = CELLS[0]
+    H3, DE, FAM, as_dense = _hoi()
+    eq = FAM[fam](**kw)
+    hist = _history(eq, h)
+    ua, ta = run_hoi(H3, DE, eq, hist, h, pred, L_at)
+    ub, tb, _, _ = run_3d(eq, as_dense, hist, h, pred, L_at, mutate=1e-9)
+    d, same, r = compare(ua, ta, ub, tb)
+    print("mutation EW1[0] * (1 + 1e-9): max rel |du| %.3e (tolerance %.0e)" % (d, TOL))
+    assert d > TOL, ("a 1e-9 weight mutation was not detected: the identity test is vacuous", d)
+
+
+def test_jax_variant():
+    try:
+        import jax
+        jax.config.update("jax_enable_x64", True)
+        import jax.numpy as jnp
+    except ImportError:
+        _skip("jax not installed (ORCD GPU job runs this)")
+    fam, kw, h, pred, L_at = CELLS[1]
+    d, same, r, ntot, npass, recs, sch = _cell(fam, kw, h, pred, L_at, xp=jnp)
+    print("jax arrays: max rel |du| %.3e trace identical %s retraces %s" % (d, same, sch.retrace.retraced()))
+    assert same and d <= 1e-11, (d, same)
+    assert not sch.retrace.retraced(), sch.retrace.traces
+
+
+def test_production_rules_1d():
+    """the 3-D production configuration (defaults: start half2 by the two-step package, one tight two-step step, tight
+    first three-step step, L at the predictor, 'predicted' Newton switch, exact stop bound) on the 1-D problem: the march
+    completes without halving, and the observed order between h and h/2 against the Radau reference is >= 4.5"""
+    from integrators.scheme import rhem3 as P3, march3 as M3
+    H3, DE, FAM, as_dense = _hoi()
+    fam, kw = CELLS[0][0], CELLS[0][1]
+    eq = FAM[fam](**kw)
+    T = 0.48
+    uT = np.array(eq.ref_at(T))
+    errs = []
+    for h in (0.04, 0.02):
+        prob = Prob1D(eq, as_dense)
+        sch = P3.RHEM3(prob)
+        res = M3.march(sch, np.array(eq.u0()), 0.0, h, T)
+        assert res["status"] == "ok", (res["status"], res["halvings"])
+        assert abs(res["t"] - T) < 1e-9, res["t"]
+        errs.append(float(np.linalg.norm(res["u"] - uT) / np.linalg.norm(uT)))
+        kinds = [r.get("kind") for r in res["records"]]
+        assert kinds.count("three_step") >= 3 and "two_step" in kinds and "start_one_step" in kinds, kinds
+        tight = [r for r in res["records"] if r.get("kind") == "three_step" and r.get("tight")]
+        assert len(tight) == 1, len(tight)
+    p = math.log(errs[0] / errs[1]) / math.log(2.0)
+    print("production rules on the 1-D problem: rel err at T %.3e (h) %.3e (h/2), observed order %.2f" % (errs[0], errs[1], p))
+    assert p >= 4.5, (errs, p)
+
+
+if __name__ == "__main__":
+    test_step_identity()
+    test_ledger_consistency()
+    test_mutation_detected()
+    test_production_rules_1d()
+    try:
+        test_jax_variant()
+    except SkipTest as ex:
+        print("SKIP test_jax_variant:", ex)
+    print("ALL PASS")
