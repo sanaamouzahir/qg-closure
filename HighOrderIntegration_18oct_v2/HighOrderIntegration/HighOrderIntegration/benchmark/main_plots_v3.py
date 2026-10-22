@@ -12,8 +12,10 @@ compare_<group>_M<M>): the validation sets have no comparator.
 
   python -m HighOrderIntegration.benchmark.main_plots_v3 --root $R [--dry-run]
   python -m HighOrderIntegration.benchmark.main_plots_v3 --cost-root D --table-dir D --limits-root D --out D [--md-dir D]
+Exit 2: no test stem found under the cost root; exit 3: stems found but 0 PNG written (never a silent success).
 
-Defaults from --root R: cost-root = R/data/comparators/testing/<PKG>/cost_v1, table-dir = .../<PKG>/csv, limits-root =
+Defaults from --root R: cost-root = R/data/comparators/testing/png/<PKG> (<stem>/csv/cost_v1_*.csv), table-dir = the first of
+.../<PKG>/csv, .../csv/<PKG>, .../png/<PKG>/csv holding *_equal_error.csv, limits-root =
 R/data/comparators/testing/json/limits, out = R/data/comparators/testing/png/<PKG>_main_plots (PNG only), captions md =
 R/data/comparators/testing/md/<PKG>_main_plots/captions.md (outside the png tree)."""
 import os, re, sys, csv, json, math, argparse, collections
@@ -256,12 +258,18 @@ def main(argv=None):
     ap.add_argument('--out'); ap.add_argument('--md-dir'); ap.add_argument('--dry-run', action='store_true')
     a = ap.parse_args(argv)
     T = os.path.join(a.root, 'data', 'comparators', 'testing') if a.root else None
-    cost_root = a.cost_root or (T and os.path.join(T, PKG, 'cost_v1')); table_dir = a.table_dir or (T and os.path.join(T, PKG, 'csv'))
+    cost_root = a.cost_root or (T and os.path.join(T, 'png', PKG))     # where the fullT job's cost_v1 tables live (<stem>/csv/cost_v1_*.csv)
+    table_dir = a.table_dir or (T and next((d for d in (os.path.join(T, PKG, 'csv'), os.path.join(T, 'csv', PKG), os.path.join(T, 'png', PKG, 'csv'))
+                                             if os.path.isdir(d) and any(x.endswith('_equal_error.csv') for x in os.listdir(d))), os.path.join(T, PKG, 'csv')))
     limits_root = a.limits_root or (T and os.path.join(T, 'json', 'limits')); out = a.out or (T and os.path.join(T, 'png', f'{PKG}_main_plots'))
     md_dir = a.md_dir or (T and os.path.join(T, 'md', f'{PKG}_main_plots'))
     if not (cost_root and table_dir and limits_root and out): ap.error('--root, or all of --cost-root --table-dir --limits-root --out')
     S = stems(cost_root)
     print(f'main_plots_v3: {len(S)} test stems under {cost_root}: ' + ', '.join(s for s, _, _ in S), flush=True)
+    print(f'main_plots_v3: equal-error tables from {table_dir}; limits from {limits_root}', flush=True)
+    if not S:
+        print(f'main_plots_v3: ERROR: no compare_<group>_M<M> folder under {cost_root} (expected <stem>/csv/cost_v1_cells.csv): '
+              'nothing to plot; pass --cost-root', file=sys.stderr, flush=True); return 2
     for s, g, M in S:
         ok = [os.path.isfile(os.path.join(cost_root, s, 'csv', f'cost_v1_{t}.csv')) for t in ('cells', 'order', 'stability')]
         print(f'  {s}: cells/order/stability {ok}  equal_error {os.path.isfile(os.path.join(table_dir, s + "_equal_error.csv"))}  '
@@ -281,6 +289,9 @@ def main(argv=None):
     bad = [os.path.join(dp, x) for dp, _, fs in os.walk(out) for x in fs if not x.endswith('.png')] if os.path.isdir(out) else []
     if bad: print(f'main_plots_v3: WARNING: non-PNG files in the png tree: {bad[:5]}', flush=True)
     print('main_plots_v3: PNG written: ' + ', '.join(f'{k} {n[k]}' for k in ('cost_vs_error', 'cost_vs_M', 'order', 'max_dt')) + f' -> {out}', flush=True)
+    if sum(n.values()) == 0:
+        print(f'main_plots_v3: ERROR: {len(S)} stem(s) found but 0 PNG written (no ML-arm point in any table): check the inputs',
+              file=sys.stderr, flush=True); return 3
     return 0
 
 if __name__ == '__main__':
