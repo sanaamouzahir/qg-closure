@@ -11,10 +11,13 @@ Outputs:       <out_root>/png/<owner_group>/<family>/<label>__<field>_spacetime.
 
 Plot rules: PNG only, dpi 150, imshow interpolation='gaussian', 'seismic' with symmetric limits only when the
 field takes both signs, 'viridis' otherwise, raw units, axis labels + colorbar only (no titles, text, legends).
+Canvas text (Sanaa rulings R1/R2, 21 Oct): no code names (no family codes, no field keys); every axis / colourbar label is
+mathtext and carries its formula as the code computes it (field_labels; sources cited there). The family in words goes
+to the caption md (ml/artefact_vis.family_words).
 
-Aspect choice for the space-time maps: the axes BOX has height/width = clip(T / (x1 - x0), 0.5, 2) (set via
-ax.set_box_aspect) and the image fills the box (imshow aspect='auto'). When T/L lies in [0.5, 2] the map is at its
-true physical aspect; otherwise it is stretched in t by the factor box/(T/L), and the caption states that factor.
+Aspect choice for the space-time maps: TRUE physical aspect, always (Sanaa 21 Oct: never stretch). imshow in data
+units with aspect='equal' (one unit of t is as long as one unit of x on the page); the figure size follows T/L so a
+thin (T << L) or tall map keeps its shape; the colourbar goes below a flat map (T/L < 0.5), right of the others.
 
 CLI:
   python -m HighOrderIntegration.benchmark.reference_fields_plots plan [--out DIR] [--groups g1,g2] [--limit K]
@@ -49,6 +52,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib import cm, colors  # noqa: E402
 
+from ..ml.artefact_vis import family_words  # noqa: E402  (stdlib-only at module level; plain-words family names)
+
 FIELDS = ("u", "kappa", "vel")
 FIELD_DESC = {
     "u": "state u(x, t)",
@@ -57,7 +62,29 @@ FIELD_DESC = {
 }
 DPI = 150
 N_LINES = 5
-BOX_CLIP = (0.5, 2.0)
+FLAT = 0.5          # T/L below this: horizontal colourbar under the map (layout only; the aspect stays true)
+
+# state symbol per family, as the equation docstrings write it: equations/lowmach.py:5 (T), equations/advection.py:4
+# (theta); every other family u (equations/conduction.py:3, equations/burgers.py:3,8)
+STATE_SYMBOL = {"F5": "T", "F6": r"\theta"}
+
+
+def field_labels(fam):
+    """mathtext labels (with formula) of the plotted fields of family `fam`; no code names (rulings R1/R2).
+    u     : the state at cell centres (reference_fields.py:244)
+    kappa : eq.kappa = operators.kappa_of: kappa0 u^n (equations/operators.py:15-17; reference_fields.py:247-249)
+    vel   : F6 prescribed a(x,t) = A sin(x) e^{-nu t} (equations/advection.py:20 a_face), centred 0.5 (a_{i+1/2}+a_{i-1/2})
+            (reference_fields.py:251-255); F5 diagnostic velocity with u_x = (gamma-1)/(gamma p0) [(kappa T_x)_x + Q - <Q>],
+            zero mean (equations/lowmach.py:40-42, 69-71), centred the same way (reference_fields.py:256-260)"""
+    v = STATE_SYMBOL.get(str(fam), "u")
+    if fam == "F6":
+        vel = r"$a(x,t)=A\sin(x)\,e^{-\nu t}$"
+    elif fam == "F5":
+        vel = r"$u(x,t),\ u_x=\frac{\gamma-1}{\gamma p_0}[(\kappa T_x)_x+Q-\langle Q\rangle]$"
+    else:
+        vel = r"$a(x,t)$"
+    return {"u": r"$%s(x,t)$" % v, "kappa": r"$\kappa(%s)=\kappa_0%s^n$" % (v, v), "vel": vel,
+            "x": r"$x$", "t": r"$t$"}
 
 
 # ----------------------------------------------------------------------------------------------------------- io
@@ -153,57 +180,61 @@ def _cmap_limits(a):
     return "viridis", lo, hi, False
 
 
-def _box_aspect(x, t):
+def _phys_aspect(x, t):
     L = float(x[-1] - x[0]) if x.size > 1 else 1.0
     T = float(t[-1] - t[0]) if t.size > 1 else 1.0
-    phys = T / L if L > 0 else 1.0
-    box = float(np.clip(phys, *BOX_CLIP))
-    return phys, box, box / phys if phys > 0 else float("nan")
+    return T / L if L > 0 else 1.0
 
 
-def plot_spacetime(x, t, a, name, path):
+def plot_spacetime(x, t, a, label, path, xlabel=r"$x$", tlabel=r"$t$"):
+    """space-time map at TRUE aspect: data units, aspect='equal' (no box clip, no stretch)"""
     cmap, vmin, vmax, signed = _cmap_limits(a)
-    phys, box, stretch = _box_aspect(x, t)
-    w = 6.0
-    fig, ax = plt.subplots(figsize=(w, max(2.5, w * box * 0.9)))
+    phys = _phys_aspect(x, t)
+    flat = phys < FLAT
+    w = 6.0 if phys <= 2.0 else max(2.0, 12.0 / phys)     # tall maps: narrower page, same true aspect
+    h = w * phys
+    fig, ax = plt.subplots(figsize=(w + (0.0 if flat else 1.2), h + (1.4 if flat else 0.8)))
     im = ax.imshow(a, origin="lower", extent=[float(x[0]), float(x[-1]), float(t[0]), float(t[-1])],
-                   interpolation="gaussian", aspect="auto", cmap=cmap, vmin=vmin, vmax=vmax)
-    ax.set_box_aspect(box)
-    ax.set_xlabel("x")
-    ax.set_ylabel("t")
-    cb = fig.colorbar(im, ax=ax)
-    cb.set_label(name)
+                   interpolation="gaussian", aspect="equal", cmap=cmap, vmin=vmin, vmax=vmax)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(tlabel)
+    # colourbar axes in fixed inches (a thin true-aspect map would otherwise make a relative pad hide the x label)
+    from mpl_toolkits.axes_grid1 import make_axes_locatable, axes_size
+    div = make_axes_locatable(ax)
+    cax = (div.append_axes("bottom", size=axes_size.Fixed(0.15), pad=axes_size.Fixed(0.6)) if flat
+           else div.append_axes("right", size=axes_size.Fixed(0.18), pad=axes_size.Fixed(0.12)))
+    cb = fig.colorbar(im, cax=cax, orientation="horizontal" if flat else "vertical")
+    cb.set_label(label)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=DPI, bbox_inches="tight")
     plt.close(fig)
-    return dict(cmap=cmap, vmin=vmin, vmax=vmax, signed=signed, phys_aspect=phys, box_aspect=box,
-                stretch=stretch)
+    return dict(cmap=cmap, vmin=vmin, vmax=vmax, signed=signed, phys_aspect=phys, colorbar="below" if flat else "right of")
 
 
 def line_indices(F, n=N_LINES):
     return sorted(set(int(round(i)) for i in np.linspace(0, F - 1, min(n, F))))
 
 
-def plot_lines(x, t, u, path, ylabel="u"):
+def plot_lines(x, t, u, path, ylabel=r"$u(x,t)$", xlabel=r"$x$", tlabel=r"$t$"):
     idx = line_indices(u.shape[0])
     norm = colors.Normalize(vmin=float(t[0]), vmax=float(t[-1]) if t[-1] > t[0] else float(t[0]) + 1.0)
     cmap = matplotlib.colormaps["viridis"]
     fig, ax = plt.subplots(figsize=(6.0, 3.6))
     for i in idx:
         ax.plot(x, u[i], color=cmap(norm(float(t[i]))), lw=1.4)
-    ax.set_xlabel("x")
+    ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
     sm = cm.ScalarMappable(norm=norm, cmap=cmap)
     sm.set_array([])
     cb = fig.colorbar(sm, ax=ax)
-    cb.set_label("t")
+    cb.set_label(tlabel)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=DPI, bbox_inches="tight")
     plt.close(fig)
     return idx
 
 
-def write_video(x, t, u, path):
+def write_video(x, t, u, path, ylabel=r"$u(x,t)$", xlabel=r"$x$"):
     """mp4 of u frames via ffmpeg (caller checks availability). Frames rendered to a temp dir."""
     path.parent.mkdir(parents=True, exist_ok=True)
     lo, hi = float(np.min(u)), float(np.max(u))
@@ -213,8 +244,8 @@ def write_video(x, t, u, path):
         (ln,) = ax.plot(x, u[0], color="k", lw=1.4)
         ax.set_xlim(float(x[0]), float(x[-1]))
         ax.set_ylim(lo - pad, hi + pad)
-        ax.set_xlabel("x")
-        ax.set_ylabel("u")
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel(ylabel)
         for i in range(u.shape[0]):
             ln.set_ydata(u[i])
             fig.savefig(os.path.join(td, f"f{i:05d}.png"), dpi=100)
@@ -250,6 +281,7 @@ def plot_setting(npz_path, out_root, video=False):
     og, fam, label, pngs, md = outputs_for(npz_path, out_root, list(d["fields"]))
     made, skipped, info = [], [], {}
     desc, names, _ = _descriptions(meta)
+    lab = field_labels(meta.get("family", fam))
     for f, a in d["fields"].items():
         if a.ndim != 2 or a.shape != (t.size, x.size):
             skipped.append((pngs[f].name, f"shape {a.shape} != (F={t.size}, M={x.size})"))
@@ -259,15 +291,17 @@ def plot_setting(npz_path, out_root, video=False):
             if f == "u":
                 skipped.append((pngs["u_lines"].name, "u has non-finite values"))
             continue
-        info[f] = plot_spacetime(x, t, a, names[f], pngs[f])
+        info[f] = plot_spacetime(x, t, a, lab[f], pngs[f], lab["x"], lab["t"])
+        info[f]["label"] = lab[f]
         made.append(pngs[f].name)
         if f == "u":
-            info["u_lines_idx"] = plot_lines(x, t, a, pngs["u_lines"], ylabel=names["u"])
+            info["u_lines_idx"] = plot_lines(x, t, a, pngs["u_lines"], lab["u"], lab["x"], lab["t"])
+            info["u_lines_label"] = lab["u"]
             made.append(pngs["u_lines"].name)
     vid = None
     if video and "u" in info and shutil.which("ffmpeg"):
         vid = Path(out_root) / "video" / og / fam / f"{label}__u.mp4"
-        write_video(x, t, d["fields"]["u"], vid)
+        write_video(x, t, d["fields"]["u"], vid, lab["u"], lab["x"])
     _write_caption(md, npz_path, d, label, og, fam, pngs, made, skipped, info, vid)
     return dict(label=label, made=made, skipped=[s[0] for s in skipped])
 
@@ -284,7 +318,9 @@ def _write_caption(md, npz_path, d, label, og, fam, pngs, made, skipped, info, v
     L = []
     L.append(f"# {meta.get('label', label)}\n")
     L.append(f"- Source npz: `{npz_path.name}` (sha256 `{_sha256(npz_path)}`)")
-    L.append(f"- Family: {meta.get('family', fam)}; owner group: {meta.get('owner_group', og)}; "
+    fam_code = meta.get("family", fam)
+    L.append(f"- Family: {family_words(fam_code)} (code `{fam_code}` = folder name; the canvases carry no code names); "
+             f"owner group: {meta.get('owner_group', og)}; "
              f"all groups containing this setting: {', '.join(map(str, meta.get('groups', []))) or 'not recorded'}")
     L.append(f"- Grid: M = {M} points, x in [{float(x[0]):.6g}, {float(x[-1]):.6g}]")
     L.append(f"- Time sampling: F = {F} frames evenly spaced in [{float(t[0]):.6g}, {float(t[-1]):.6g}] "
@@ -294,7 +330,8 @@ def _write_caption(md, npz_path, d, label, og, fam, pngs, made, skipped, info, v
     L.append(f"- Fields plotted: {', '.join(d['fields']) or 'none'}; all values in raw (solver) units, "
              f"no normalisation.")
     for f in d["fields"]:
-        L.append(f"  - `{f}` (colourbar label `{names[f]}`): {desc[f]}")
+        cl = field_labels(fam_code).get(f, names[f])
+        L.append(f"  - `{f}` (colourbar label `{cl}`): {desc[f]}")
     for k in extra:
         L.append(f"  - `{k}` is stored in the npz but not plotted: {meta['fields'][k]}")
     L.append("")
@@ -307,19 +344,15 @@ def _write_caption(md, npz_path, d, label, og, fam, pngs, made, skipped, info, v
         cm_txt = (f"diverging 'seismic', symmetric limits +/-{i['vmax']:.6g} (field takes both signs)"
                   if i["signed"] else f"sequential 'viridis', limits [{i['vmin']:.6g}, {i['vmax']:.6g}] "
                                       f"(field does not change sign)")
-        if abs(i["stretch"] - 1.0) < 1e-12:
-            asp = f"true physical aspect (T/L = {i['phys_aspect']:.4g})"
-        else:
-            asp = (f"physical aspect T/L = {i['phys_aspect']:.4g} is outside [0.5, 2], so the axes box is set "
-                   f"to height/width = {i['box_aspect']:.4g}: the t direction is stretched by a factor "
-                   f"{i['stretch']:.4g} relative to x")
+        asp = (f"true physical aspect T/L = {i['phys_aspect']:.4g} (one unit of t is as long as one unit of x; "
+               f"no stretch), colourbar {i['colorbar']} the map")
         L.append(f"- `{p.name}`: space-time map of {desc[f]}; horizontal axis x, vertical axis t "
-                 f"(t = 0 at the bottom); colour = {names[f]} in raw units, {cm_txt}; gaussian display "
+                 f"(t = 0 at the bottom); colour = {i['label']} in raw units, {cm_txt}; gaussian display "
                  f"interpolation of the {F} x {M} samples; {asp}.")
     if "u_lines_idx" in info:
         idx = info["u_lines_idx"]
         ts = ", ".join(f"{float(t[k]):.6g}" for k in idx)
-        L.append(f"- `{pngs['u_lines'].name}`: {names['u']}(x) at {len(idx)} times t = {ts} (frame indices "
+        L.append(f"- `{pngs['u_lines'].name}`: {info.get('u_lines_label', names['u'])} against x at {len(idx)} times t = {ts} (frame indices "
                  f"{', '.join(map(str, idx))}, evenly spread, including t = 0 and t = T); one line per time, "
                  f"line colour = t on the 'viridis' colourbar; raw units.")
     for name, why in skipped:

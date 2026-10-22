@@ -62,7 +62,8 @@ def test_plots_and_static_rules():
         md2 = (root / "md/val/F2/F2_pos_t0.1.md").read_text(encoding="utf-8")
         assert "SKIPPED F1_signed_t0.1__vel_spacetime.png" in md1
         assert "seismic" in md1 and "viridis" in md2 and "seismic" not in md2.split("## Figures")[1].split("##")[0]
-        assert "PASSED" in md1 and "abc123" in md1 and "stretched by a factor" in md1
+        assert "PASSED" in md1 and "abc123" in md1 and "true physical aspect" in md1 and "stretched" not in md1
+        assert "heated nonlinear conduction" in md1 and r"$\kappa(T)=\kappa_0T^n$" in md5
         # resume: second run plots nothing
         r2 = rfp.run(root, pool=1, scan=True)
         assert r2["ok"] == 0 and r2["skipped_done"] == 3, r2
@@ -108,6 +109,15 @@ def test_plots_and_static_rules():
         assert re.search(r"interpolation\s*=\s*[\"']gaussian[\"']", call), call
     bad = re.findall(r"\.(set_title|suptitle|text|annotate|legend|figtext)\(", src)
     assert not bad, bad
+    # true aspect (Sanaa 21 Oct): data-unit imshow with aspect='equal', no box clip / auto stretch
+    assert re.search(r"aspect=\"equal\"", src) and "set_box_aspect" not in src and 'aspect="auto"' not in src
+    # rulings R1/R2: mathtext labels with formulas, no code names on the canvas
+    from HighOrderIntegration.ml.artefact_vis import check_label
+    for fam in ("F1", "F2", "F3", "F4", "F5", "F6", "unknown_family"):
+        for k, v in rfp.field_labels(fam).items():
+            assert v.startswith("$") and check_label(v) and not re.search(r"F[0-9]", v), (fam, k, v)
+    assert "kappa_0" in rfp.field_labels("F1")["kappa"] and "theta" in rfp.field_labels("F6")["u"]
+    assert not re.findall(r"set_[xy]label\(\s*[\"'][^$]", src) and not re.findall(r"cb\.set_label\(\s*[\"']", src)
 
 
 if __name__ == "__main__":

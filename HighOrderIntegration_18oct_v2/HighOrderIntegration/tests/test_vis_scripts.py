@@ -53,3 +53,14 @@ def test_training_artefacts_queue():
     assert '--require-torch-cuda' in code and 'run --device cuda' in code
     assert 'export HOI_MODELS="$BUNDLE/models"' in code
     assert 'HOI_DATA=' not in code, 'the v2 module reads HOI_DATA_TRAIN / HOI_DATA_VAL; never override HOI_DATA'
+
+
+def test_training_artefacts_output_layout():
+    """the script reports the vis lane v2 layout (ml/artefact_vis.py), not the old per-model folders"""
+    txt = open(B, encoding='utf-8').read()
+    assert 'validation/png/network_inputs/{predictor,N2,estimator}/<split>/' in txt
+    assert 'validation/<ext>/training_artefacts/<model>/' in txt
+    assert 'KINDS="predictor N2 estimator"' in txt and 'outputs_report "${HOI_RESULTS:-$BUNDLE/results}"' in txt
+    assert 'HighOrderIntegration/ml/artefact_vis.py' in txt
+    from HighOrderIntegration.ml import artefact_vis
+    assert set(_code(B).split('KINDS="')[1].split('"')[0].split()) == set(artefact_vis.KIND_OF.values())

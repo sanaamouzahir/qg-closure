@@ -17,6 +17,10 @@
 #   ... --queue ibgpu.q --slots 4 (defaults; ibamd.q is refused)
 #   VENV=<venv> ...               (default the qg-env of the comparator jobs)
 # Logs: data/training_artefacts/log/hoi_training_artefacts.<job>.log
+# Outputs (vis lane v2 layout, HighOrderIntegration/ml/artefact_vis.py; root = $HOI_RESULTS, else <bundle>/results):
+#   validation/png/network_inputs/{predictor,N2,estimator}/<split>/<model>__<record>.png   one PNG per sample record
+#   validation/md/network_inputs/{predictor,N2,estimator}/<split>/                         captions of those PNGs
+#   validation/<ext>/training_artefacts/<model>/...   ext = png | csv | json | md: every other figure / table
 set -e
 RUN=training_artefacts
 JOBNAME=hoi_training_artefacts
@@ -27,9 +31,26 @@ V3MOD=HighOrderIntegration.ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.training
 V2MOD=HighOrderIntegration.ml.Step1_NNpred_Step2_NoML_Step3_NNest.training_artefacts
 GATE=HighOrderIntegration.benchmark.vis_import_gate
 LOGDIR="$BUNDLE/data/training_artefacts/log"
+KINDS="predictor N2 estimator"                      # == ml/artefact_vis.KIND_OF values (network_inputs/<kind>/)
+outputs_report() {   # $1 results root: PNG counts per network_inputs/<kind>/<split>/ and per training_artefacts/<model>/ (ls check; never fatal)
+  local res="$1" k d n
+  echo "outputs under $res/validation/:"
+  for k in $KINDS; do
+    for d in "$res/validation/png/network_inputs/$k"/*/; do
+      [ -d "$d" ] || { echo "  network_inputs/$k/ : (none)"; continue; }
+      n=$(ls "$d" 2>/dev/null | grep -c '\.png$' || true); echo "  network_inputs/$k/$(basename "$d")/ : $n png"
+    done
+  done
+  for d in "$res/validation/png/training_artefacts"/*/; do
+    [ -d "$d" ] || { echo "  training_artefacts/ : (none)"; continue; }
+    n=$(find "$d" -name '*.png' 2>/dev/null | wc -l); echo "  training_artefacts/$(basename "$d")/ : $n png (+ csv/json/md under validation/<ext>/training_artefacts/$(basename "$d")/)"
+  done
+  return 0
+}
 PYFILES="HighOrderIntegration/ml/Step1_NoML_Step2_NNcorrection_Step3_NNest/training_artefacts.py
 HighOrderIntegration/ml/Step1_NNpred_Step2_NoML_Step3_NNest/training_artefacts.py HighOrderIntegration/benchmark/reference_fields.py
-HighOrderIntegration/benchmark/vis_import_gate.py HighOrderIntegration/benchmark/import_gate.py"
+HighOrderIntegration/benchmark/vis_import_gate.py HighOrderIntegration/benchmark/import_gate.py
+HighOrderIntegration/ml/artefact_vis.py"
 
 die() { echo "ERROR: $*" >&2; exit 2; }
 enc() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
@@ -102,6 +123,7 @@ if [ "${MODE:-}" = job ]; then
   }
   mod_args v3; run_stage "1 v3 Step1_NoML_Step2_NNcorrection_Step3_NNest" "$PYTHON" -m $V3MOD run --device cuda "${MA[@]}"
   mod_args v2; run_stage "2 v2 Step1_NNpredictor_noMLinStep2_Step3_NNestimator" "$PYTHON" -m $V2MOD run "${MA[@]}"
+  outputs_report "${HOI_RESULTS:-$BUNDLE/results}"
   echo "done: $(date -u '+%Y-%m-%dT%H:%M:%SZ') exit=$rc"; exit $rc
 fi
 
@@ -109,7 +131,7 @@ fi
 QUEUE="${QUEUE:-ibgpu.q}"; PE="${PE:-smp}"; SLOTS="${SLOTS:-4}"; DRY_RUN=0
 V3_MODELS=""; V2_MODELS=""; SETTINGS_FILE=""; FORCE=0
 VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
-usage() { sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//'; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -159,6 +181,8 @@ echo "  slots    : -q $QUEUE -l gpu=1 -pe $PE $SLOTS (threads 4)"
 echo "  memory   : not requested (queue default)"
 echo "  venv     : $VENV$([ "$VENV_OK" = 1 ] || echo '   (not found here)')"
 echo "  logs     : $LOGDIR/"
+echo "  outputs  : ${HOI_RESULTS:-$BUNDLE/results}/validation/png/network_inputs/{predictor,N2,estimator}/<split>/"
+echo "             ${HOI_RESULTS:-$BUNDLE/results}/validation/<ext>/training_artefacts/<model>/   (ext png|csv|json|md)"
 echo "=================================================================="
 echo "${Q[*]}"
 if [ "$DRY_RUN" = 1 ]; then
