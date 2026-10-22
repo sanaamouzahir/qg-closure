@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH -p mit_normal_gpu
 #SBATCH --gres=gpu:l40s:1
+#SBATCH --exclude=node3006          # CUDA init fails on this node (21 + 22 Oct: three jobs)
 #SBATCH -c 8
 #SBATCH --mem=96G
 #SBATCH -J s5_cost
@@ -12,8 +13,8 @@
 # tables / scaling cases / profiles are skipped, every file is written atomically.  Written by the Opus code agent
 # 2026-10-22; NOT submitted by it.
 # Log directory (Slurm does not create it):  mkdir -p experiments/S5_3d/logs/step_profile_20261022
-# then submit FROM experiments/S5_3d/:
-#     sbatch --export=ALL,S5_RUNS=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/results/26560873 s5_cost.slurm
+# then submit FROM $S5_CODE_ROOT/experiments/S5_3d/ (default: the main tree):
+#     sbatch --export=ALL,S5_CODE_ROOT=<code tree>,S5_RUNS=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/results/26560873 s5_cost.slurm
 #   (S5_RUNS = the S5 results folder to re-price; default results/rhem3, the fixed folder of s5_rhem3.slurm)
 # Output, by the folder rule <what>/<campaign>/<sub> (campaign step_profile_20261022, under experiments/S5_3d/):
 #   prices/step_profile_20261022/<case>/N<size>/{csv,json}   tables/step_profile_20261022/scaling/{md,csv}
@@ -34,13 +35,19 @@ set -u
 export XLA_FLAGS="${XLA_FLAGS:-} --xla_gpu_deterministic_ops=true"   # before any python (e31ctx / s5_run also set it)
 FAILS=""
 fail() { FAILS="$FAILS $1"; }
-D=~/Stable_implicit_ML_augmented_time_integration_scheme
-S=$D/experiments/S5_3d
-PY=$D/env/bin/python
+MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
+CODE_ROOT=${S5_CODE_ROOT:-$MAIN}               # code tree (a separate deployed tree, so a running job's code is never
+D=$CODE_ROOT                                   # overwritten); code + sha gates
+C=$CODE_ROOT/experiments/S5_3d                 # where code/ runs from
+S=$MAIN/experiments/S5_3d                      # OUTPUTS (prices/, tables/, plots/, costs/, profiles/, logs/) in the main tree
+PY=$MAIN/env/bin/python                        # the main tree's env (jax, JAX-Fluids)
+export S5_EXPERIMENTS=$MAIN/experiments INTEGRATORS_EXPERIMENTS=$MAIN/experiments   # E31 / E6 code, X3 heatpc, references
+export S5_CODE_ROOT=$CODE_ROOT
 CAMP=step_profile_20261022
 OPT="--root $S --campaign $CAMP"
 RUNS=${S5_RUNS:-$S/results/rhem3}
-cd $S
+cd $C
+echo "== code root $CODE_ROOT  (deployed: $(head -1 $CODE_ROOT/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  outputs $S"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  partition ${SLURM_JOB_PARTITION}  runs ${RUNS}"
 chk() { local f=$1 want=$2 got; got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (code/stamp.py)
