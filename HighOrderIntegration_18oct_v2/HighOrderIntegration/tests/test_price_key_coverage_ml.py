@@ -204,6 +204,9 @@ def test_conditional_branches_fire(env, fam):
         assert max(row['nNN'] for _, row, _ in st[key]['runs']) > 0 and max(row['nfeat'] for _, row, _ in st[key]['runs']) > 0
     for key, k2 in (('NE', kN2), ('NEloop', kN2l)):
         c = st[key]['counted']; pass_feats = _feats(c) - est_feats                    # the v3 pass-channel builder
+        # rules_v g6 (23 Oct): on F2 (linear) Phi-first / floor-first stop every pass before the net, so the real run counts no
+        # pass net; the price capture still reaches it (group._capture turns the pre-net tests off: test_ml_arm_counted_keys_*)
+        if fam == 'F2' and k2 not in c: assert not pass_feats, (fam, key, sorted(c)); continue
         assert k2 in c and len(pass_feats) == 1, (fam, key, sorted(k for k in c if k.startswith(ML_PREFIX)))
     assert not any(k.startswith('nn[ConvNet:') for k in st['est']['counted'])         # est arm: no pass net
     c = st['v2']['counted']; nn = [k for k in c if k.startswith('nn[')]

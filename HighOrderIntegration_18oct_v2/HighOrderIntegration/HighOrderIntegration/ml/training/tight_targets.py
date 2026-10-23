@@ -23,6 +23,7 @@ dropped, counted in the manifest)."""
 import os, sys, json, time, math, hashlib, numpy as np
 from ... import paths
 from ...integrators.registry import REGISTRY
+from ...integrators.sanaa.rhem3 import DATA_GEN_RULES_V as _DATA_RULES     # data generation keeps the legacy rules (rhem3.py)
 from ...integrators.linear.solvers import KrylovRational
 from ...integrators.linear.banded import Banded
 from ...io.naming import run_label
@@ -74,7 +75,7 @@ def tight_one(eq, scheme, backend, r, tol=TIGHT_TOL, theta=0.0):
 def _tight_try(eq, scheme, backend, r, tol, theta, newton_switch):
     h = float(r['h']); tn = float(r['t']); tm, tq = tn - h, tn - 2.0 * h
     kw = dict(newton_switch=True) if newton_switch else {}
-    s = REGISTRY[scheme](eq, backend=backend, E1=float(theta), newton_tol=float(tol), pred_given=np.asarray(r['uP'], dtype=float), substep_fallback=False, **kw)
+    s = REGISTRY[scheme](eq, backend=backend, E1=float(theta), newton_tol=float(tol), pred_given=np.asarray(r['uP'], dtype=float), substep_fallback=False, **dict(dict(rules_v=_DATA_RULES), **kw))
     s.hist = [(tq, np.array(r['uq'], dtype=float)), (tm, np.array(r['um'], dtype=float)), (tn, np.array(r['un'], dtype=float))]
     # the history's f (and J f + f_t at t_n) exactly as the production run computed them (stored): no re-evaluation
     s._fc = {float(tn): [np.array(r['fn'], dtype=float), np.array(r['upp'], dtype=float) if 'upp' in r else None], float(tm): [np.array(r['fm'], dtype=float), None], float(tq): [np.array(r['fq'], dtype=float), None]}

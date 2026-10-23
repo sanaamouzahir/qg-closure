@@ -398,6 +398,7 @@ V3_PASS_LINE = "if self.opts.get('record_passes') is not None and mode == 'picar
 V3_RATE_LINE = "if solver == 'hybrid' and rho > picard_rate:"
 V3_REFRESH_PREFIX = 'refreshed += 1; self.c.nLrefresh += 1;'     # every refresh line (the pre-net rate test's and corrected_rate's after-net one)
 V3_RATE_POST_LINE = "if not (solver == 'hybrid' and rhoD > picard_rate): break"   # pass_stop='corrected_rate': always the after-net rate test on |D_k| / |D_{k-1}| (cr_rate removed: refused)
+V3_SLOW_PREFIX = 'slow += 1'      # rules_v g6 (rule 2): a counted slow pass, no refresh (pre-net and post-net rate tests: 2 lines)
 
 _V3_LINES = []      # the anchors, snapshot ONCE per process from the imported module (an rhem3 edited mid-run cannot move them)
 
@@ -412,7 +413,7 @@ def _v3_lines_now():
     import inspect
     lines, start = inspect.getsourcelines(R3.RHEM3._step_core); out = {}
     for name, test, nexp in (('pass', lambda l: l == V3_PASS_LINE, 1), ('rate', lambda l: l == V3_RATE_LINE, 1), ('rate_post', lambda l: l == V3_RATE_POST_LINE, 1),
-                             ('refresh', lambda l: l.startswith(V3_REFRESH_PREFIX), 2)):
+                             ('refresh', lambda l: l.startswith(V3_REFRESH_PREFIX), 2), ('slow', lambda l: l.startswith(V3_SLOW_PREFIX), 2)):
         hits = [start + i for i, l in enumerate(lines) if test(l.strip())]
         if len(hits) != nexp: raise RuntimeError(f'trace anchor {name!r} found {len(hits)} times in rhem3 _step_core (expected {nexp})')
         out[name] = hits[0] if nexp == 1 else set(hits)
@@ -492,7 +493,7 @@ def attach_v3_trace(s, shadow=True):
                 crate = bool(getattr(me, '_crate_rule', False)) and v3r; drb = math.nan
                 if crate:      # corrected_rate: the scheme's bound is fac(q_D) |D_k|; base / NN2 bounds re-derived from the Phi secant
                     from ...integrators.sanaa.rhem3 import stop_factor as _sf
-                    drb = float(L['bound']); fb_ = _sf(L['rate'], L['sbound']); bb = fb_ * d; nb = bb + c
+                    drb = float(L['bound']); fb_ = _sf(L['rate'], L['sbound'], L['qcap']); bb = fb_ * d; nb = bb + c
                 p = cur['prev'] if (cur['prev'] is not None and cur['prev']['attempt'] == cur['attempt'] and cur['prev']['step'] == cur['step']) else None
                 base_ok = bb <= thr; nn2_ok = (nb if crate else float(L['bound'])) <= thr; floor_ok = float(L['nd_t']) <= tol_nu(L)
                 drop = bool(getattr(me, '_drop_corr', False)) and v3r and base_ok and me.opts.get('pass_tight') is None
@@ -519,7 +520,12 @@ def attach_v3_trace(s, shadow=True):
                          trace_c_over_d=(c / d if d > 0 else math.nan), trace_q_in_pass0_source=(getattr(me, '_q_in_pass0_source', '') if int(L['it']) == 0 else ''), trace_drate_bound=drb, trace_drate_ok=(bool(drb <= thr) if crate else ''),
                          trace_gate_q=(_fnum(getattr(me, '_gate_q', math.nan)) if gate is not None else math.nan),
                          trace_gate_on=(bool(getattr(me, '_gate_on', False)) if gate is not None else ''),
-                         trace_prestop=pre, trace_rerun_reused=bool(getattr(me, '_rerun_reused', False)))
+                         trace_prestop=pre, trace_rerun_reused=bool(getattr(me, '_rerun_reused', False)),
+                         # 23 Oct (global rules): the rule set, which pre-net skip fired (phi_first | floor_first | gate | ''), the
+                         # rule-2 slow passes so far, the start of this attempt when it is a rejected-step retry, the rule's record-only info
+                         trace_scheme_rules=str(getattr(me, 'rules_v', '')), trace_skip=str(L.get('skip', '')), trace_slow_so_far=int(L.get('slow', 0)),
+                         trace_retry_start=(str(getattr(me, '_retry_start', '')) if L.get('att', ['main'])[0] == 'retry' else ''),
+                         trace_stop_info=(json.dumps(L['stop_info'], default=str) if isinstance(L.get('stop_info'), dict) else ''))
                 rec['passes'].append(r); cur['prev'] = r
                 if shadow and mode == 'picard':
                     phi = L['u_k'] + L['dup']; cur['rows'].append(r); cur['cands'].append((phi, np.array(L['u'], dtype=float, copy=True)))
@@ -538,6 +544,8 @@ def attach_v3_trace(s, shadow=True):
                                          exception='', first_step=cur['first'], test='post-net |D_k|/|D_k-1|'))
             elif n in ln['refresh']:
                 if rec['rates'] and rec['rates'][-1]['step'] == cur['step']: rec['rates'][-1]['outcome'] = 'refresh'
+            elif n in ln['slow']:
+                if rec['rates'] and rec['rates'][-1]['step'] == cur['step']: rec['rates'][-1]['outcome'] = 'slow_pass'
         elif event == 'exception':
             et, ev = arg[0], arg[1]; msg = f'{getattr(et, "__name__", str(et))}: {str(ev)[:120]}'
             if not cur['exc'] or cur['exc'][-1] != msg: cur['exc'].append(msg)
@@ -600,6 +608,8 @@ def trace_unit(key, scheme, opts, cell):
                err=err, ref_status=rs, ref_source=refst, stable=bool(u is not None and np.isfinite(err) if rs == 'ok' else u is not None), fail=fail, trace_same=bool(same),
                **{k: c1.get(k) for k in GUARDS if k in c1}, n_trace_passes=len(rec['passes']), n_trace_steps=len(rec['steps']),
                penalty_passes=sum(x['penalty_passes'] for x in rec['steps']), commit=INS.git_hash(), node=socket.gethostname())
+    from ...benchmark import run_metrics as RM
+    run.update(RM.fields(s0))      # the run metrics (benchmark/run_metrics.py, L009) of the UNtraced run; scheme_rules, code sha, options
     tag = dict(cell=cid, arm=key); ids = ('step', 'attempt', 'k')
     pre = lambda x: {(k if (k in ids or k.startswith('trace_')) else 'trace_' + k): v for k, v in x.items()}   # every logged field: trace_*
     return dict(run=run, **{k: [dict(tag, **pre(x)) for x in rec[k]] for k in ('passes', 'rates', 'steps')})

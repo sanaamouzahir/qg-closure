@@ -1,6 +1,6 @@
 """rHEM3 stop options of 23 Oct (integrators/sanaa/rhem3.py), on the toy cells of tests/test_nn2only_trace.py (synthetic v3 nets).
 
-  (0) DEFAULTS BIT-IDENTICAL to the pinned commit a6e9ef8c (the rhem3.py of the NN2-only trace job): every production arm of
+  (0) the LEGACY option rules_v='legacy_1903709' BIT-IDENTICAL to the pinned commit a6e9ef8c (it was the default until 23 Oct) (the rhem3.py of the NN2-only trace job): every production arm of
       scripts/submit_nn2only_trace.sh (15) + the est / NE / NEdrop / NEcrX arms, on three toy cells (F3, F4, F6), at picard_rate
       0.3 (F3: refreshes) and 0.05 (F4: rejected corrections -> sub-step fallbacks): final state, every counter, the e_prev log, the ledger counts per (component, key), and
       the per-pass trace (rate, |du|, threshold, refresh count) -- all compared exactly
@@ -28,7 +28,12 @@ from HighOrderIntegration.ml.training import splits
 from HighOrderIntegration.ml.validation import fullT as FT
 from HighOrderIntegration.ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
 
-PIN = 'a6e9ef8c'           # the commit the defaults must reproduce
+PIN = 'a6e9ef8c'           # the commit the LEGACY option must reproduce
+# 23 Oct (global rules g6_20261023 are the default now): every run of this file is built with rules_v='legacy_1903709' (the
+# job 1903709 behaviour), so (0) pins the legacy option bit for bit against a6e9ef8c and (1)-(4) keep testing the legacy mechanics.
+# The pinned (old) class ignores the option; the registry reads it only to pick picard_rate 0.9 (the a6e9ef8c default). The g6
+# rules are tested in tests/test_rhem3_global_rules.py.
+def _leg(o): return dict({'rules_v': R3.RULES_LEGACY}, **dict(o))
 INF = float('inf')
 # the 15 arms of scripts/submit_nn2only_trace.sh at a6e9ef8c (TRACE_ARMS), frozen here + the est arms of the same tests
 SCRIPT_ARMS = ('base=rHEM3-base;N2=rHEM3-base:pass_net=n2_v3;N2loop=rHEM3-base:pass_net=n2_v3_loop1;N2drop=rHEM3-base:pass_net=n2_v3,pass_stop=drop_corr;'
@@ -53,7 +58,7 @@ def _eq(fam):
 
 def _full(scheme, opts, fam='F3'):
     """final state, every counter, the e_prev log, the ledger counts per (component, key), and the per-pass trace"""
-    eq = _eq(fam); s = REGISTRY[scheme](eq, backend=PR.BACKEND, **dict(opts)); s.opts['pass_trace'] = []
+    eq = _eq(fam); s = REGISTRY[scheme](eq, backend=PR.BACKEND, **_leg(opts)); s.opts['pass_trace'] = []
     try: u = s.advance(eq.u0(), eq.T / CELLS[fam][1], eq.T, start=PR.START); err = None
     except Exception as e: u, err = None, f'{type(e).__name__}: {e}'
     return u, err, SP.counter_values(s.c), list(s.e_log), dict(s.c.led.counts), list(s.opts['pass_trace'])
@@ -110,7 +115,7 @@ CR = ('rHEM3-base', dict(pass_net='n2_v3', pass_stop='corrected_rate'))
 def _w(arm, **kw): return arm[0], dict(arm[1], **kw)
 
 def _b(sc, o):
-    eq = _eq('F3'); return REGISTRY[sc](eq, backend=PR.BACKEND, **dict(o))
+    eq = _eq('F3'); return REGISTRY[sc](eq, backend=PR.BACKEND, **_leg(o))
 
 def test_1_gate_plus_inf_crate_is_base(models):
     for pr in (None, 0.3):

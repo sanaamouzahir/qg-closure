@@ -188,9 +188,12 @@ def nn_arith_overrides(counts, price_dir, table, M, models_dir=None):
         det[k] = dict(sp, n=n, b_axpy_s=b, a_axpy_s=a, price_s=ov[k])
     return ov, dict(rule=NN_ARITH_RULE, keys=det, axpy_points=len(pts))
 
-def ledger_cost_fields(led, family, M, wall, run_id, sidecar_dir, price_dir=None, mapping=None, extra=None, bk_kinds=None):
+def ledger_cost_fields(led, family, M, wall, run_id, sidecar_dir, price_dir=None, mapping=None, extra=None, bk_kinds=None, subsets=None):
     """the new-definition cost columns of one run from its Ledger (or {(comp, key): n}); writes the sidecar json
-    <sidecar_dir>/ledger_<run_id>.json (counts per component and per key, price table, sha). Raises PricingError."""
+    <sidecar_dir>/ledger_<run_id>.json (counts per component and per key, price table, sha). Raises PricingError.
+    subsets (23 Oct, run_metrics): {name: {(comp, key): n}} count subsets of the run (rhem3: 'fallback', 'retry') priced under the
+    SAME convention (bk and feat charges dropped, nets at the arithmetic price) as C_<name>_work; C_L_form = the kept L_form[...]
+    charges. counts_bk_by_kind is ALWAYS written to the sidecar (None only when the counts carry no kind split and no bk charge)."""
     from . import ledger as LG
     price_dir = price_dir or os.environ.get('HOI_PRICE_DIR', '').strip()
     if not price_dir: raise PricingError('no price dir (--price-dir / HOI_PRICE_DIR unset): the new-definition Cmeas cannot be computed')
@@ -224,6 +227,13 @@ def ledger_cost_fields(led, family, M, wall, run_id, sidecar_dir, price_dir=None
     c_nn_timed = sum(tot_k.get(k, 0) * float(prices[k]) for k in ov) / pf
     c_nn_arith = sum(tot_k.get(k, 0) * ov[k] for k in ov) / pf
     out = {k: v for k, v in pr.items() if not k.startswith('n_')}
+    out['C_L_form'] = sum(n * float(pz[k]) for (c_, k), n in kept.items() if str(k).startswith('L_form[')) / float(prices['f'])
+    sub_counts = {}
+    for nm in sorted(subsets or {}):
+        kp, _, _ = LG.split_cost(subsets[nm]); sub_counts[nm] = kp
+        miss = sorted({k for (c_, k) in kp if k not in pz})
+        if miss: raise PricingError(f'{run_id}: subset {nm!r}: unpriced keys {miss}')
+        out[f'C_{nm}_work'] = sum(n * float(pz[k]) for (c_, k), n in kp.items()) / float(prices['f'])
     out['coverage'] = LG.coverage(out['T_model'], wall) if wall is not None else float('nan')
     out.update(Cmeas_def=LEDGER_DEF, Cmeas_source=CMEAS_SOURCE_LEDGER, price_table=os.path.basename(p), price_table_sha256=sha,
                cost_convention=COST_CONVENTION, C_feat_excluded=c_fx, C_feat_excluded_unpriced=' '.join(fx_miss),
@@ -242,7 +252,10 @@ def ledger_cost_fields(led, family, M, wall, run_id, sidecar_dir, price_dir=None
                counts_by_component=by_comp, totals_by_key=tot, Cmeas=out['Cmeas'], T_model=out['T_model'], wall=wall, coverage=out['coverage'],
                cost_convention=COST_CONVENTION, excluded_components=[LG.FEAT_COMPONENT, LG.BK_COMPONENT], C_feat_excluded=c_fx,   # counts stay complete (transparency)
                C_bookkeeping_excluded=c_bk, C_bk_by_kind=c_bkk,
-               counts_bk_by_kind=({kd: {k: n for (kd2, k), n in bkk.items() if kd2 == kd} for kd in LG.BK_KINDS} if bkk is not None else None),
+               counts_bk_by_kind=({kd: {k: n for (kd2, k), n in bkk.items() if kd2 == kd} for kd in LG.BK_KINDS} if bkk is not None
+                                  else ({kd: {} for kd in LG.BK_KINDS} if not bk_tot else None)),
+               C_L_form=out['C_L_form'], subset_counts={nm: {f'{c_}|{k}': n for (c_, k), n in d.items()} for nm, d in sub_counts.items()},
+               **{f'C_{nm}_work': out[f'C_{nm}_work'] for nm in sub_counts},
                price_overrides=ov, nn_arith=ovp, C_nn_timed=c_nn_timed, C_nn_arith=c_nn_arith)
     doc.update(extra or {})
     os.makedirs(sidecar_dir, exist_ok=True)
@@ -489,6 +502,10 @@ def _capture(s, problem, nsteps, div, nets, feats, keep_failure=False):
         return out
     s._nn, s._feat = nn, feat
     if o_inf is not None: s._nn_infer = nn_inf
+    # rhem3 rules_v g6 (23 Oct): Phi-first / floor-first can stop every pass before the net (F2: linear), hiding the pass-net call
+    # site from every drive; a capture only needs a REAL input of each reachable site, so both pre-net tests are off while capturing
+    # (the test hook rhem3 reads; the captured run is never a reported run)
+    s._no_prestop = True
     dt = float(problem.T) / float(div)
     try: u = s.advance(problem.u0(), dt, nsteps * dt, start=PRO.START)
     except Exception:

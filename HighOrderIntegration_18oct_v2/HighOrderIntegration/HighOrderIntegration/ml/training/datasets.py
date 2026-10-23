@@ -29,6 +29,7 @@ production data root never receives an ndot file and the ndot root never mixes w
 import os, sys, json, time, math, numpy as np
 from ... import paths
 from ...integrators.registry import REGISTRY
+from ...integrators.sanaa.rhem3 import DATA_GEN_RULES_V as _DATA_RULES     # data generation keeps the legacy rules (rhem3.py)
 from ...integrators.linear.solvers import KrylovRational
 from ...integrators.linear.banded import Banded
 from ...io.naming import run_label
@@ -147,7 +148,7 @@ def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, re
             rp = os.path.join(d, 'records.npz')
             if os.path.exists(rp): os.remove(rp)
             if os.path.exists(os.path.join(d, 'ndot.npz')): os.remove(os.path.join(d, 'ndot.npz'))
-        rec = []; s = REGISTRY[scheme](eq, backend=backend, record=rec, **({'record_ndot': True} if ndot else {}), **sbkw); dt = eq.T / Nt; t0 = time.time(); err = ''
+        rec = []; s = REGISTRY[scheme](eq, backend=backend, record=rec, rules_v=_DATA_RULES, **({'record_ndot': True} if ndot else {}), **sbkw); dt = eq.T / Nt; t0 = time.time(); err = ''
         try: u = s.advance(eq.u0(), dt, eq.T, start='ramp')
         except Exception as e: u = None; err = f'{type(e).__name__}: {e}'[:200]
         ok = u is not None and bool(np.all(np.isfinite(u)))

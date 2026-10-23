@@ -74,6 +74,7 @@ MODULES = [
     'HighOrderIntegration.benchmark.protocols',
     'HighOrderIntegration.benchmark.recost_old_bigM',
     'HighOrderIntegration.benchmark.recost_old_bigM_summary',
+    'HighOrderIntegration.benchmark.run_metrics',
     'HighOrderIntegration.benchmark.recost_v2_fullT',
     'HighOrderIntegration.benchmark.refcache',
     'HighOrderIntegration.benchmark.stability_regions',

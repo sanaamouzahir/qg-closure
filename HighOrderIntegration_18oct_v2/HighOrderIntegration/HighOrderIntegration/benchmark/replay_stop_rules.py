@@ -69,8 +69,26 @@ REQUIRED = ('thr', 'stopped', 'stop_by', 'dc', 'fac', 'q_stop')     # passes col
 # a gated-off pass has c = 0 and its stop test is the base test, i.e. drop_c with |c| = 0)
 PASS_STOP_RULE = {None: 'current', 'drop_corr': 'drop_c', 'corrected_rate': 'crate'}
 KEY = ('cell', 'arm', 'step', 'attempt')
-QCAP = 0.9                      # rhem3.STOP_QCAP: fac = q/(1-q) with q = min(0.9, q)
-PICARD_RATE = 0.9               # the production fallback test rho > 0.9
+QCAP = 0.9                      # rhem3.STOP_QCAP_LEGACY: fac = q/(1-q) with q = min(0.9, q)  (set per trace by set_rules)
+PICARD_RATE = 0.9               # the legacy production fallback test rho > 0.9                (set per trace by set_rules)
+# 23 Oct: the rHEM3 rule set of the traced arms (runs.csv column scheme_rules, benchmark/run_metrics.py). One trace = one rule set
+# (mixed -> refused). Missing column = a pre-23-Oct trace = legacy_1903709. Values mirror integrators/sanaa/rhem3.py (no import:
+# this script imports no project module): g6 caps q at 0.98 and the slow-pass threshold is 0.98.
+RULES_PARAMS = {'legacy_1903709': dict(QCAP=0.9, PICARD_RATE=0.9), 'g6_20261023': dict(QCAP=0.98, PICARD_RATE=0.98)}
+# under g6 every net arm tests plain Phi before the net (rule 3): the ML-N rule == drop_c, corrected_rate == crate_pre
+PASS_STOP_RULE_G6 = {None: 'drop_c', 'drop_corr': 'drop_c', 'corrected_rate': 'crate_pre'}
+RULES_IN_USE = ['legacy_1903709']
+
+def set_rules(tabs):
+    """the trace's rule set -> QCAP / PICARD_RATE (module globals); returns (rules, error or None)"""
+    global QCAP, PICARD_RATE
+    vals = {str(r.get('scheme_rules', '') or 'legacy_1903709') for r in tabs.get('runs', [])} or {'legacy_1903709'}
+    vals = {('legacy_1903709' if v in ('', 'n/a', 'nan') else v) for v in vals}
+    if len(vals) > 1: return None, f'mixed scheme_rules in one trace: {sorted(vals)}'
+    v = next(iter(vals))
+    if v not in RULES_PARAMS: return None, f'unknown scheme_rules {v!r}'
+    QCAP = RULES_PARAMS[v]['QCAP']; PICARD_RATE = RULES_PARAMS[v]['PICARD_RATE']; RULES_IN_USE[0] = v
+    return v, None
 
 # ---------------------------------------------------------------- loading (numpy 2 safe: no np.float_, no object pickles)
 def _f(x):
@@ -436,6 +454,11 @@ def arm_rules(tabs, atts):
             except (ValueError, TypeError): unknown[arm] = f'arm_opts not JSON: {str(raw)[:60]}'; continue
             ps = o.get('pass_stop'); ps = None if ps in (None, '', 'None') else str(ps)
             if o.get('pass_gate') not in (None, '') and ps != 'drop_corr': unknown[arm] = f'pass_gate with pass_stop={ps!r}'; continue
+            if RULES_IN_USE[0] == 'g6_20261023':
+                if ps not in PASS_STOP_RULE_G6: unknown[arm] = f'pass_stop={ps!r} has no replay rule under g6_20261023'; continue
+                rl = PASS_STOP_RULE_G6[ps] if (o.get('pass_net') not in (None, '')) else 'current'     # no net: the base test
+                if arm in opt and opt[arm] != rl: unknown[arm] = 'runs.csv rows disagree'; continue
+                opt[arm] = rl; continue
             if ps not in PASS_STOP_RULE: unknown[arm] = f'pass_stop={ps!r} has no replay rule'; continue
             pre = o.get('pass_prestop'); pre = None if pre in (None, '', 'None') else str(pre); rl = PASS_STOP_RULE[ps]
             if pre is not None:
@@ -456,11 +479,14 @@ def arm_rules(tabs, atts):
         cands = [x for x in (opt.get(arm), (next(iter(cr)) if cr else None)) if x is not None]
         if len(set(cands)) > 1: unknown[arm] = f'arm_opts rule {opt.get(arm)} != trace_stop_rule {sorted(cr)}'; continue
         rule_ = cands[0] if cands else (inf or 'current')
-        if inf is not None and inf != rule_ and not (rule_ == 'crate_pre' and inf == 'crate'): unknown[arm] = f'declared rule {rule_} but the recorded stops say {inf}'; continue
+        if inf is not None and inf != rule_ and not (rule_ == 'crate_pre' and inf == 'crate') and not (rule_ == 'drop_c' and RULES_IN_USE[0] == 'g6_20261023'):
+            unknown[arm] = f'declared rule {rule_} but the recorded stops say {inf}'; continue
         out[arm] = rule_
     return out, unknown
 
 def run_replay(tabs, out, quantile=0.95, eps_floor=0.1, kmax_remaining=8, gates=(0.05, 0.1, 0.2), verbose=True):
+    rules_v, why = set_rules(tabs)
+    if why: print(f'FAILED: {why}', flush=True); return 2
     atts = group_attempts(tabs['passes'])
     if not atts: print('replay: no passes in the trace', flush=True); return 2
     have = set().union(*[set(r) for r in tabs['passes']])
@@ -508,7 +534,7 @@ def run_replay(tabs, out, quantile=0.95, eps_floor=0.1, kmax_remaining=8, gates=
     has_err = any(a.has_err for a in atts)
     meta = dict(n_attempts=len(atts), n_cells=len({a.cell for a in atts}), arms=sorted({a.arm for a in atts}), rules=[dict(name=R['name'], family=R['fam'], returns=R['returns'], status=R['status'], note=R['note']) for R in RULES],
                 quantile=quantile, eps_floor=eps_floor, kmax_remaining=kmax_remaining, q_gates=list(gates), true_errors_present=has_err,
-                actual_rule={arm: actual_rule(arm) for arm in sorted({a.arm for a in atts})}, n_actual_rule_checked=len(cur),
+                actual_rule={arm: actual_rule(arm) for arm in sorted({a.arm for a in atts})}, n_actual_rule_checked=len(cur), scheme_rules=rules_v, qcap=QCAP, picard_rate=PICARD_RATE,
                 n_checked_per_arm=dict(per_arm_checked),
                 current_rule_mismatches=len(mism), kappa_c={f'{c}|{a}': v for (c, a), v in kc.items()}, kappa_r={f'{c}|{a}': v for (c, a), v in kr.items()}, fields=FIELDS)
     with open(os.path.join(out, 'meta.json'), 'w') as fh: json.dump(meta, fh, indent=1)

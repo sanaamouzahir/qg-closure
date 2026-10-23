@@ -82,6 +82,22 @@ def hermite_quintic(ts, us, fs, tau):
     w = np.linalg.solve(A.T, np.array([st ** k for k in range(6)]))     # weights of the value at tau on the 6 data
     return sum(wi * r for wi, r in zip(w, rhs))
 
+def hermite_cubic_weights(t0, t1, tau):
+    """weights (a0, b0, a1, b1) of the value at tau of the cubic Hermite polynomial p with p(t_i) = u_i, p'(t_i) = f_i (i = 0, 1;
+    any spacing t0 != t1): p(tau) = a0 u0 + b0 f0 + a1 u1 + b1 f1 (the classical basis h00, h10, h01, h11 in s = (tau - t0)/H,
+    H = t1 - t0; the f weights carry the factor H). Exact for every polynomial of degree <= 3 (tests/test_rhem3_global_rules.py)."""
+    H = float(t1) - float(t0)
+    if H == 0.0: raise ValueError('hermite_cubic: t0 == t1')
+    s = (float(tau) - float(t0)) / H
+    return (2 * s ** 3 - 3 * s ** 2 + 1, H * (s ** 3 - 2 * s ** 2 + s), -2 * s ** 3 + 3 * s ** 2, H * (s ** 3 - s ** 2))
+
+def hermite_cubic(ts, us, fs, tau):
+    """value at tau of the cubic Hermite polynomial through (t_i, u_i, f_i = u'(t_i)), i = 0, 1 (ts = (t0, t1)): the action-free
+    extrapolant u_H of the rHEM3 rejected-step retry (rule 5, 23 Oct) with (t0, t1) = (t_{n-1}, t_n), tau = t_{n+1}. On a uniform
+    step it equals 5 u_{n-1} - 4 u_n + h (2 f_{n-1} + 4 f_n) (ml.features.hermite_u)."""
+    a0, b0, a1, b1 = hermite_cubic_weights(ts[0], ts[1], tau)
+    return a0 * us[0] + b0 * fs[0] + a1 * us[1] + b1 * fs[1]
+
 # Step-size controller of advance_adaptive (ML-2 lane VS, 19 Oct). The defaults ARE the frozen controller (bit-identical when
 # opts['ctrl'] is absent or {}); a scheme option ctrl={...} overrides any subset (SANAA5-VS-tuned). gain = kI, the multiplier of
 # the elementary exponent 1/(p_est+1); kP = the PI term (e_last_accepted / e)^(kP/(p_est+1)), 0 = off; fac_min/fac_max clip the

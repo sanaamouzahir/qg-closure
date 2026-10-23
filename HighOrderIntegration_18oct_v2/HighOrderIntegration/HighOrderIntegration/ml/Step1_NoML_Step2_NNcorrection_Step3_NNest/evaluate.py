@@ -84,6 +84,7 @@ from ...benchmark import protocols as PR
 from ...benchmark import step_profile as SP
 from ...equations.base import rel_err
 from ...integrators.registry import REGISTRY
+from ...benchmark import run_metrics as RM
 from ...integrators.base import Counters
 from ...io.naming import run_label
 from ..training import splits
@@ -556,12 +557,17 @@ def timed_run(eq, scheme, opts, mode, it, arm=None, vs_base=None):
     row['wall_repeats_identical'] = bool(rep_same)
     row['threads'] = _threads_field(BG.torch_threads1() if tth is None else tth) + f"/{row['wall_rule']}"   # provenance: wall rule
     # NEW definition (cost lane): the wall run's exact ledger x the shared (family, M) price table; PricingError propagates
+    # the run metrics (benchmark/run_metrics.py, ONE definition each, L009) of the reported (median-wall) run; sidecar: values + DEFS
+    rmf = RM.fields(s2); row.update(rmf); row['nnewton_start_rs'] = (s2._rs.nnewton_start if getattr(s2, '_rs', None) is not None else np.nan)
+    subs = RM.subsets(s2)
     try:
         row.update(BG.ledger_cost_fields(s2.c.led, eq.family, row['M'], wall, f"{arm or scheme}__{row['label']}", _ledger_dir(),
-                                         extra=dict(arm=arm, scheme=scheme, mode=mode)))
+                                         extra=dict(arm=arm, scheme=scheme, mode=mode, run_metrics=rmf, run_metrics_defs=RM.DEFS,
+                                                    retry_log=(s2._rs.retry_log if getattr(s2, '_rs', None) is not None else None)), subsets=subs))
     except BG.PricingError:
         if PRICES_REQUIRED: raise
         row.update(Cmeas=np.nan, Cmeas_def='', Cmeas_source=NOT_COMPUTED)
+    for nm in ('fallback', 'retry'): row.setdefault(f'C_{nm}_work', np.nan)      # not separable / not priced: an explicit NaN
     row['ledger_same_as_instrumented'] = bool(s.c.led.counts == s2.c.led.counts)
     if not same: row['reason'] = (row['reason'] + '; ' if row['reason'] else '') + 'counts/state differ between the instrumented and the wall run: tau invalid'
     if not rep_same: row['reason'] = (row['reason'] + '; ' if row['reason'] else '') + 'counts/state differ between the timed wall repeats'

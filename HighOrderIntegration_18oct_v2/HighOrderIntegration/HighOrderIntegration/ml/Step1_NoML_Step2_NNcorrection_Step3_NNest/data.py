@@ -28,6 +28,7 @@ Resumable: a run whose folder holds meta.json with finished=true is skipped.  Lo
 import os, sys, json, time, hashlib, numpy as np
 from ... import paths
 from ...integrators.registry import REGISTRY
+from ...integrators.sanaa.rhem3 import DATA_GEN_RULES_V as _DATA_RULES     # data generation keeps the legacy rules (rhem3.py)
 from ...integrators.linear.banded import Banded
 from ...io.naming import run_label
 from ...io.records import write_records
@@ -84,7 +85,7 @@ def generate_setting(family, kw, ladder, split, tight=1e-12, net=None, verbose=T
         label = run_label(eq, Nt=Nt); d = os.path.join(paths.data_dir(split_out, family), label); mp = os.path.join(d, 'meta.json')
         if os.path.exists(mp) and json.load(open(mp)).get('finished'): out.append(d); continue
         prec, rec, trace = [], [], []
-        s = REGISTRY['rHEM3'](eq, backend=Banded, record=rec, **({'pass_net': net} if net else {}))
+        s = REGISTRY['rHEM3'](eq, backend=Banded, record=rec, rules_v=_DATA_RULES, **({'pass_net': net} if net else {}))
         s.opts.update(BASE_OPTS, record_passes=prec, pass_tight=tight, pass_trace=trace); dt = eq.T / Nt; t0 = time.time()
         try: u = s.advance(eq.u0(), dt, eq.T, start='ramp'); err_msg = ''
         except Exception as e: u = None; err_msg = str(e)[:120]
