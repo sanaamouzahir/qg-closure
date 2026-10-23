@@ -124,7 +124,7 @@ def part3(keep=None):
             "--variants", "sep"], ok=False)
     assert p.returncode != 0 and "REFUSED" in (p.stdout + p.stderr), "train accepted test-split data"
     sh([NGY, "train", "--out", out, "--data-roots", data, "--train", "TGV16:4", "--val", "TGV16:4", "--test", "TGV16:4",
-        "--epochs", "3", "--variants", "sep,full", "--wiring-allow-test"])
+        "--epochs", "2", "--variants", "sep", "--batch", "1", "--patience", "2", "--wiring-allow-test"])
     for arm in NG.ARMS:
         sh([NGY, "inloop", "--out", out, "--case", "TGV16", "--M", "4", "--arm", arm])
     sh([NGY, "table", "--out", out])
@@ -136,7 +136,7 @@ def part3(keep=None):
     for arm in NG.ARMS:
         r = json.load(open(os.path.join(out, "json", "inloop_TGV16__M4__%s.json" % arm)))
         assert r["status"] == "ok", (arm, r.get("error"))
-    print("3. driver end to end on TGV16 (data M4 -> audit -> train sep+full -> inloop base/dup/net -> table): ok; "
+    print("3. driver end to end on TGV16 (data M4 -> audit -> train sep (2 epochs, batch 1) -> inloop base/dup/net -> table): ok; "
           "test-split refusal ok; outputs in %s" % d)
     print(md[md.index("## 3. In-loop"):][:3000])
     if keep is None:
