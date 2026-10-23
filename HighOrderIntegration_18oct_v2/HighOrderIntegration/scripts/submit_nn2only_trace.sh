@@ -212,7 +212,10 @@ COST_TAG="$( (unset HOI_BACKEND HOI_START HOI_FLOOR HOI_REF_INLINE HOI_DATA_TRAI
 echo "cost tag : ${COST_TAG:-NOT READ (group.COST_CONVENTION import failed): the convention check will say NOT VERIFIED}"
 STALE="$(ls "$OUT1"/csv/rows_*.csv 2>/dev/null | head -3 | tr '
 ' ' ')"
-if [ -n "$STALE" ]; then
+if [ "$COST_TAG" != nofeat_nobk_arith_v1 ]; then     # hard fail (incident 23 Oct, job 1903709): never price rows on unverified cost code
+  echo "FAILED stage 1: group.COST_CONVENTION read as '${COST_TAG:-<import failed>}', required nofeat_nobk_arith_v1 (stale benchmark/group.py?): nothing run"
+  RC1=7
+elif [ -n "$STALE" ]; then
   echo "FAILED stage 1: $OUT1/csv already holds rows files ($STALE...): evaluate would reuse those rows instead of running the arms fresh; move the folder aside first"
   RC1=6
 else
@@ -277,6 +280,7 @@ case "$RC1" in
   4) S1="PARTIAL (rc 4: compare ran on incomplete comparators)" ;;
   5) S1="PARTIAL (rc 5: a stage skipped for a missing input)" ;;
   6) S1="FAILED (rc 6: the tagged rows folder already held rows; nothing run)" ;;
+  7) S1="FAILED (rc 7: cost convention not verified (group.COST_CONVENTION); nothing run)" ;;
   *) S1="FAILED (rc $RC1)" ;;
 esac
 case "$RC2" in

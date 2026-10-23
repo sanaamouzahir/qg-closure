@@ -19,8 +19,9 @@ Cells: arm and base row both eligible (the predicate of evaluate.py:568 _below w
 rejected_regime, CSV cells parsed like evaluate._parse), and all five costs of both rows finite and > 0 (other eligible pairs
 are counted in n_dropped_nonfinite). The base arm is 'base' (--base).
 
-  python -m HighOrderIntegration.benchmark.cost_convention_breakdown --rows DIR [--base base] [--out FILE.csv]
-  (--out also writes FILE.md, same stem)
+  python -m HighOrderIntegration.benchmark.cost_convention_breakdown --rows DIR [--base base] [--out FILE.csv] [--bk-parts-optional]
+  (--out also writes FILE.md, same stem; --bk-parts-optional: rows re-priced by recost_rows from sidecars with no bk kind
+  split, the C_bk_* columns NaN everywhere: the five ratios are reported, the kind table is NaN and said so)
 Exit 0 ok; 2 no rows file / no paired cell; 3 a contract violation, named: a row of another cost convention, a required
 column missing or empty on an eligible row, a required column all-NaN over the eligible rows, bk parts not summing to
 C_bookkeeping_excluded, a duplicate (file, label, arm) row."""
@@ -74,8 +75,9 @@ def load(rows_dir):
             for r in csv.DictReader(fh): r['_file'] = os.path.basename(fp); out.append(r)
     return out
 
-def check(rows, convention):
-    """the contract checks (Fail 3, named) on the eligible rows; duplicates and convention on every row"""
+def check(rows, convention, bk_optional=False):
+    """the contract checks (Fail 3, named) on the eligible rows; duplicates and convention on every row. bk_optional: the
+    bookkeeping parts C_bk_* may be NaN on every row (rows re-priced from sidecars without the kind split, recost_rows)"""
     seen = {}
     for r in rows:
         k = (r['_file'], r.get(COL['label']), r.get(COL['arm']))
@@ -90,7 +92,7 @@ def check(rows, convention):
         if miss: raise Fail(3, f"{r['_file']} row {r.get(COL['arm'])} {r.get(COL['label'])}: missing column(s) {miss}")
         if r[COL['convention']] != convention: raise Fail(3, f"{r['_file']} row {r.get(COL['label'])}: cost convention {r[COL['convention']]!r} != {convention!r}")
     if el:
-        allnan = [COL[k] for k in NUM if not any(math.isfinite(_f(r[COL[k]])) for r in el)]
+        allnan = [COL[k] for k in NUM if not (bk_optional and k.startswith('bk_')) and not any(math.isfinite(_f(r[COL[k]])) for r in el)]
         if allnan: raise Fail(3, f'required column(s) all-NaN over the {len(el)} eligible rows: {allnan}')
     for r in el:
         B = _f(r[COL['bk']]); s = bk_parts(r)
@@ -108,11 +110,11 @@ def _med(v):
 def _ratio(a, b):
     return a / b if (math.isfinite(a) and math.isfinite(b) and b != 0) else math.nan
 
-def breakdown(rows, base='base', convention=None):
+def breakdown(rows, base='base', convention=None, bk_optional=False):
     """[dict(arm, family, M, n_cells, n_dropped_nonfinite, ratio_<conv>_median, ratio_<conv>_pooled, bk_<p>_...)] sorted"""
     if convention is None:
         from .group import COST_CONVENTION as convention
-    el = check(rows, convention)
+    el = check(rows, convention, bk_optional)
     idx = {(r['_file'], r[COL['label']], r[COL['arm']]): r for r in el}
     cells, dropped = {}, {}
     for (fl, lab, arm), r in idx.items():
@@ -149,7 +151,7 @@ def header():
 def _fmt(v):
     return f'{v:.4g}' if isinstance(v, float) else str(v)
 
-def write_md(path, res, base, rows_dir):
+def write_md(path, res, base, rows_dir, bk_note=''):
     L = [f'# Cost-convention breakdown (arm / {base})', '',
          f'Rows: `{rows_dir}`. Per arm x family x M; cells = same rows file and label, both rows stable and not rejected, all costs finite > 0.', '',
          'Conventions: (0) old = Cmeas + C_feat_excluded + C_bookkeeping_excluded + (C_nn_timed - C_nn_arith); '
@@ -159,6 +161,7 @@ def write_md(path, res, base, rows_dir):
     h = ['arm', 'family', 'M', 'n_cells', 'n_dropped_nonfinite'] + [f'ratio_{k}_{s}' for k in CONVS for s in ('median', 'pooled')]
     L += ['| ' + ' | '.join(h) + ' |', '|' + '---|' * len(h)] + ['| ' + ' | '.join(_fmt(d[c]) for c in h) + ' |' for d in res]
     L += ['', '## Bookkeeping parts (f units, like Cmeas; ratio = sum arm / sum base; share = arm part / arm old cost)', '']
+    if bk_note: L += [bk_note, '']
     h2 = ['arm', 'family', 'M'] + [c for c in header() if c.startswith('bk_')]
     L += ['| ' + ' | '.join(h2) + ' |', '|' + '---|' * len(h2)] + ['| ' + ' | '.join(_fmt(d[c]) for c in h2) + ' |' for d in res]
     with open(path, 'w', encoding='utf-8') as fh: fh.write('\n'.join(L) + '\n')
@@ -167,9 +170,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog='python -m HighOrderIntegration.benchmark.cost_convention_breakdown', description=__doc__.split('\n')[0])
     ap.add_argument('--rows', required=True); ap.add_argument('--base', default='base')
     ap.add_argument('--out', default=None, help='output csv (a .md with the same stem is written next to it)')
+    ap.add_argument('--bk-parts-optional', action='store_true',
+                    help='accept rows whose C_bk_* kind split is NaN everywhere (re-priced from sidecars without counts_bk_by_kind); the five convention ratios are unaffected')
     a = ap.parse_args(argv)
     try:
-        res = breakdown(load(a.rows), a.base)
+        res = breakdown(load(a.rows), a.base, bk_optional=a.bk_parts_optional)
     except Fail as e:
         print(f'cost_convention_breakdown: FAILED (exit {e.code}): {e}', flush=True); return e.code
     hdr = header()
@@ -181,7 +186,11 @@ def main(argv=None):
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         with open(a.out, 'w', newline='') as fh:
             w = csv.writer(fh); w.writerow(hdr); w.writerows([[d[c] for c in hdr] for d in res])
-        md = os.path.splitext(a.out)[0] + '.md'; write_md(md, res, a.base, a.rows)
+        nan_bk = all(not math.isfinite(d[f'bk_{p}_arm_f_median']) for d in res for p in PARTS)
+        note = ('Bookkeeping split by kind NOT AVAILABLE: the rows were re-priced from ledger sidecars that carry no '
+                'counts_bk_by_kind (total C_bookkeeping_excluded is exact; the kind columns are NaN).') if nan_bk else ''
+        if note: print('cost_convention_breakdown: ' + note, flush=True)
+        md = os.path.splitext(a.out)[0] + '.md'; write_md(md, res, a.base, a.rows, note)
         print(f'cost_convention_breakdown: {len(res)} (arm, family, M) lines -> {a.out} + {md}', flush=True)
     return 0
 
