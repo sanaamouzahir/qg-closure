@@ -66,7 +66,8 @@ E31_CASES = {
            'half2'),
     'Q1a': ('H', 'weak steady heater (E31 Q1a)', {None: {'N64': 'e31:Q1a_64', 'N128': 'e31:Q1a_128'}}, (3, 17, 67, 134),
             'half2'),
-    'HOT': ('H', 'hot conduction bump (E31 HOT)', {None: {'N64': 'e31:HOT_64', 'N128': 'e31:HOT_128'}}, (3, 100, 500, 1000, 2000, 2450), 'ramp4'),
+    # HOT: no M=3 rung (Sanaa ruling 2026-10-22: 31000 / 3 = 10333 steps, past the partition time limit)
+    'HOT': ('H', 'hot conduction bump (E31 HOT)', {None: {'N64': 'e31:HOT_64', 'N128': 'e31:HOT_128'}}, (100, 500, 1000, 2000, 2450), 'ramp4'),
     'TGVL': ('S', 'Taylor-Green vortex (E31 TGVL)', {None: {'N64': 'e31:TGVL_64', 'N128': 'e31:TGVL_128'}}, (1, 2, 5, 10, 20, 40),
              'half2'),
     'TGVm': ('S', 'Taylor-Green vortex, largest-Mach state (E31 TGVm)', {None: {'N64': 'e31:TGVm_64'}}, (2, 5, 10, 20),

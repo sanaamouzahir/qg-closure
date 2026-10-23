@@ -188,6 +188,9 @@ def test_six_case_env():
             raise AssertionError('accepted %r' % bad)
         except ValueError:
             pass
+    if 'ML3D_RUNGS' not in os.environ:                    # Sanaa 2026-10-22: no M=3 hot-bump rung (10333 steps)
+        assert splits3d.setting('HOT', None, 64)['rungs'] == [100, 500, 1000, 2000, 2450]
+        assert splits3d.setting('HOT', None, 128)['rungs'] == [400, 2000]
     hot = splits3d.setting('HOT', None, 128)              # HOT_128 reference to c = 12400 only: rungs with < 4 steps dropped
     assert hot['cend'] == 12400 and all(round(12400 / m) >= 4 for m in hot['rungs']) and hot['rungs_dropped']
     root = _t3d.tmpdir()
