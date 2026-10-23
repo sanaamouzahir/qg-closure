@@ -12,7 +12,8 @@ C = AT.CAMPAIGN_NN2ONLY
 RUNF = 'run_2026-10-23_rules_legacy_1903709'
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FINAL = ['base_picard_no_net', 'offline_net_old_stop', 'inloop_net_old_stop', 'offline_net_Dk_stop', 'inloop_net_Dk_stop',
-         'inloop_net_trust_weighted_ck_charge', 'inloop_net_change_in_correction_charge', 'inloop_net_Dk_stop_gate_q0p2']
+         'inloop_net_trust_weighted_ck_charge', 'inloop_net_change_in_correction_charge', 'inloop_net_eps_weighted_phi_bound',
+         'inloop_net_Dk_stop_gate_q0p2']
 VS_COMP = [k for k in AT.KIND_FOLDERS if k.endswith('_vs_comparators')]
 
 
@@ -55,10 +56,10 @@ def _rw(path, fn):
 
 
 # ------------------------------------------------------------------------------------------------ the table / names
-def test_table_is_the_final_eight():
+def test_table_is_the_final_nine():
     AT.check_table()
     assert [a['folder'] for a in AT.ARMS.values()] == FINAL
-    assert {k for k in AT.ARMS if AT.is_placeholder(k)} == {'N2loop_trust_charge', 'N2loop_drate_dc'}
+    assert {k for k in AT.ARMS if AT.is_placeholder(k)} == {'N2loop_trust_charge', 'N2loop_drate_dc', 'N2loop_eps_phi'}
 
 
 def test_check_table_refuses_duplicate_and_reserved_folders():

@@ -50,7 +50,7 @@ def _a(folder, formula, reference, spec, label=None, hue=None, net=True):
     return dict(folder=folder, formula=formula, reference=reference, spec=spec, label=label, hue=hue, net=net)
 
 # ------------------------------------------------------------------------------------------------ THE table (edit here only)
-# Sanaa's final list, 23 Oct: exactly these 8 arms (gate only at q = 0.2). spec None = placeholder (its rhem3 option is not decided / not in the bundle).
+# Sanaa's final list, 23 Oct: these 9 arms (gate only at q = 0.2; the eps-weighted Phi bound added later the same day). spec None = placeholder (its rhem3 option is not decided / not in the bundle).
 ARMS = {
     'base': _a('base_picard_no_net',
                'Plain Picard: u_{k+1} = Phi(u_k) = u_k + d_k. Stop when q/(1-q) |d_k| <= theta e_prev, q = |d_k|/|d_{k-1}|. '
@@ -73,6 +73,11 @@ ARMS = {
                           'In-loop net; stop when q_D/(1-q_D) |D_k| + 0.5 | |c_k| - |c_{k-1}| | <= theta e_prev (the D_k rule plus a '
                           'charge on the change of the net correction).', 'N2loop_Drate', None,
                           label=r'SANAA + NN2 (in-loop training), $\hat\Phi$ rate + change-in-correction charge', hue='#6a4c93'),
+    'N2loop_eps_phi': _a('inloop_net_eps_weighted_phi_bound',
+                         'In-loop net; stop when eps~ q/(1-q) |d_k| <= theta e_prev, eps~ = min(1, the larger of the net error '
+                         'ratios read off the next residual over the last two passes) (the plain-Phi Banach bound weighted by the '
+                         'measured net error; option pass_stop=eps_phi_bound).', 'N2loop', None,
+                         label=r'SANAA + NN2 (in-loop training), $\tilde\varepsilon$-weighted $\Phi$ bound', hue='#ff006e'),
     'N2loop_Drate_gate20': _a('inloop_net_Dk_stop_gate_q0p2',
                               'In-loop net, D_k stop rule, net called only when the latest Phi rate q_Phi > 0.20 (a gated-off pass is plain Picard).', 'N2loop_Drate',
                               _N2L + ',pass_stop=corrected_rate,pass_gate=0.2',
