@@ -117,6 +117,22 @@ def test_settings():
     # M = 512, 1024, 2048, on the CAMPAIGN ladder -- the ladder the existing T1 / T5 comparator rows ran (group.py runs
     # campaign_ladder() whatever the setting carries; evaluate.py uses it for every test group), so arms and comparators share Nt
     T['T1hiM'] = _hiM(T['T1']); T['T5hiM'] = _hiM(T['T5'])
+    T.update(generalisation_groups())
+    return T
+
+# NN2 generalisation test (Sanaa, 23 Oct 2026; NO retraining): five NEVER-SEEN local families (equations/reaction_transport.py,
+# F7-F11; in no training / validation split), one setting each (the class defaults, chosen for high q at coarse N_t; estimate in
+# benchmark/generalisation.py), at M = 256 (group G<name>) and M = 1024 (G<name>hiM, the T1 / T1hiM naming). Coarse rungs sit at
+# q ~ 0.4 - 0.9; Nt = 4, 6 are expected above q = 1 (the rejected-step / fallback regime). F5 is parked (Sanaa, 23 Oct).
+GEN_LADDER = (4, 6, 8, 12, 16, 32, 128)
+GEN_CASES = (('GFKPP', 'F7', {}, GEN_LADDER), ('GZELD', 'F9', {}, GEN_LADDER), ('GBL', 'F8', {}, GEN_LADDER), ('GTRAF', 'F10', {}, GEN_LADDER),
+             ('GCUBIC', 'F11', {}, GEN_LADDER))
+GEN_M_LOW = 256; GEN_M_HIGH = (1024,)
+def generalisation_groups():
+    T = {}
+    for g, fam, kw, lad in GEN_CASES:
+        T[g] = [(fam, dict(kw, M=GEN_M_LOW), lad)]
+        T[g + 'hiM'] = [(fam, dict(kw, M=M), lad) for M in GEN_M_HIGH]
     return T
 
 HIM_M = (512, 1024, 2048)

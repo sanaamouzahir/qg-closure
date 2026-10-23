@@ -86,6 +86,7 @@ MODULES = [
     'HighOrderIntegration.equations.conduction',
     'HighOrderIntegration.equations.lowmach',
     'HighOrderIntegration.equations.operators',
+    'HighOrderIntegration.equations.reaction_transport',      # F7-F11, the NN2 generalisation families (23 Oct; equations/__init__ imports it)
     'HighOrderIntegration.equations.scalar',
     'HighOrderIntegration.integrators',
     'HighOrderIntegration.integrators.base',

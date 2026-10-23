@@ -1,0 +1,369 @@
+"""benchmark/generalisation.py -- the NN2 generalisation test on NEVER-SEEN local equations (Sanaa, 23 Oct 2026): the cases, the
+q estimate per rung, the cell list, and the job-side drivers (references, evaluate with the new groups, per-case plots).
+
+QUESTION. Does the pass net NN2 fail on equations it was never trained on even when J - L is LOCAL (a reaction diagonal or a
+6/7-point upwind flux stencil, the structure of the training families F3 / F4 / F6)? Five families, equations/reaction_transport.py:
+  F7  Fisher-KPP              logistic reaction r u (1 - u)                 (u = 0 unstable)
+  F8  Buckley-Leverett        S-shaped rational flux u^2/(u^2 + a (1-u)^2)  (non-convex, shock + rarefaction)
+  F9  Zeldovich               ignition reaction r u^2 (1 - u)               (u = 0 neutral, pushed fronts)
+  F10 traffic (LWR)           flux v(x) u (1 - u), speed v (1 - 2u)         (speed changes sign with the state; x-dependent)
+  F11 cubic flux              flux u^3 / 3, u crossing 0                    (non-convex, f'' = 2u)
+Why "never seen": training = F1 / F2 (conduction + source), F3 (Burgers u^2/2, u > 0: convex, one upwind side), F4 (Burgers + the
+bistable cubic r (u-1)(u-a)(2-u)), F6 (linear transport by a PRESCRIBED a(x, t)); F5 held out. None of F7-F11 is a parameter value
+of those: other reaction polynomials (quadratic logistic, degenerate ignition) without the Burgers term; other flux functions
+(rational S-shape, concave with a state-dependent upwind side, cubic through u = 0). All five keep the family conventions (exact
+conduction Jacobian as L, upw5 transport in the remainder) so ONLY the physics is new. As on F3 / F4 (and F5) the net receives no
+velocity channel (no prescribed a_face: the speed is state-dependent) -- recorded, not changed.
+
+q ESTIMATE (documented, analytic, no simulation). The Picard pass map of rHEM3 linearised about a frozen state has the symbol
+    lambda(theta) = z_N (EW1(z_L) + EWd(z_L) (z_L + z_N)) / E(z_L)        (HEM3 coefficients, integrators/sanaa/coefficients.py)
+with z_L = -4 D sin^2(theta/2), D = kappa0 h / dx^2 (the implicit conduction) and z_N = h * (the remainder's eigenvalue): a reaction
+gives z_N = h R'(u) (theta = 0 is the worst mode: q = |0.5685 z - 0.1056 z^2|, z = h R'), a transport gives z_N = C * s(theta),
+C = max|f'(u)| h / dx, s = -F5(theta)(1 - e^{-i theta}) the upw5 flux symbol (the same frozen-coefficient symbol rhem3's
+spectral_newton experiment uses). q_sym = max over theta and over the state's R' / f' range.
+  Reaction: q_sym is the rate of the uniform relaxation mode (u ~ 1 after take-off, R'(1) = -r): expected q_map ~ q_sym there.
+  Transport: q_sym is an UPPER bound (max speed everywhere, worst mode). Consistency check against job 1903709 (L003; base q_map of
+  its cells): F3 sindecay / F4 r5 / F6 cells with q_sym 0.90-0.98 had q_map 0.66-0.84; q_sym 0.67-0.76 had q_map 0.21-0.34;
+  q_sym 0.45-0.5 had q_map 0.07-0.15. So for transport the rungs with q_sym 0.8-1.1 are the q ~ 0.4-0.9 rungs.
+Ladder Nt = 4, 6, 8, 12, 16, 32, 128 (splits.GEN_LADDER) at M = 256 and 1024; Nt = 4, 6 are expected above q = 1 (rule 6: reject ->
+retry from the uQ / uH predictor -> sub-step fallback): the stability regime, kept on purpose. M = 2048 is NOT run: 5 more price
+tables (stage 0 is sequential and alone) would take the job past ~2 h.
+
+  python -m HighOrderIntegration.benchmark.generalisation case-table           # the case table with q_sym per rung
+  python -m HighOrderIntegration.benchmark.generalisation write-cells [PATH]   # the cell list (default benchmark/generalisation_cells_20261023.json)
+  python -m HighOrderIntegration.benchmark.generalisation refs --workers N     # build every missing Radau reference (refcache.build)
+  python -m HighOrderIntegration.benchmark.generalisation evaluate <evaluate.py arguments>   # evaluate with the new groups admitted
+  python -m HighOrderIntegration.benchmark.generalisation plots --tables DIR --case FOLDER --root R --job-id J --run-date D --arms SPEC
+  python -m HighOrderIntegration.benchmark.generalisation cases                # 'folder group_low group_high family' lines (the job script)
+  python -m HighOrderIntegration.benchmark.generalisation input-audit          # equation x net channel: run-time content vs training meaning
+"""
+import os, sys, json, math, argparse
+import numpy as np
+
+CAMPAIGN = 'NN2_generalisation_high_q_test_cases'
+CELLS_FILE = 'generalisation_cells_20261023.json'
+
+# low group -> the test case (folder in words, group words for arm_tree, why J - L is local, what the velocity channel gets).
+# Order = the case order.
+CASES = {
+    'GFKPP': dict(folder='fisher_kpp_local_never_seen', words='fisher_kpp',
+                  local='J - L = r (1 - 2u): diagonal (pointwise reaction)', velocity='zeros (no transport: the F1 / F2 convention)'),
+    'GZELD': dict(folder='zeldovich_combustion_local_never_seen', words='zeldovich_combustion',
+                  local='J - L = r (2u - 3u^2): diagonal (pointwise reaction)', velocity='zeros (no transport: the F1 / F2 convention)'),
+    'GBL': dict(folder='buckley_leverett_local_never_seen', words='buckley_leverett',
+                local="J - L = -D(f'(q) upw5 .): 6-point upwind flux stencil",
+                velocity="zeros (state-dependent speed f'(u): the Burgers F3 / F4 convention)"),
+    'GTRAF': dict(folder='traffic_flow_variable_speed_local_never_seen', words='traffic_flow_variable_speed',
+                  local='J - L = -D(v (1 - 2q) upw5_sign .): 7-point upwind flux stencil, side chosen by the state',
+                  velocity='zeros (state-dependent speed v(x)(1 - 2u): the Burgers convention; the road factor v(x) alone is not '
+                           'the transport speed, so it is not fed as a_face)'),
+    'GCUBIC': dict(folder='cubic_flux_transport_local_never_seen', words='cubic_flux_transport',
+                   local='J - L = -D(q^2 upw5 .): 6-point upwind flux stencil', velocity='zeros (state-dependent speed u^2: the Burgers convention)'),
+}
+
+
+def groups():
+    """[(family, low group (M 256), high group (M 1024))] in case order"""
+    from ..ml.training import splits
+    fam = {g: f for g, f, _, _ in splits.GEN_CASES}
+    if set(fam) != set(CASES): raise KeyError(f'generalisation.CASES {sorted(CASES)} != splits.GEN_CASES {sorted(fam)}')
+    return [(fam[g], g, g + 'hiM') for g in CASES]
+
+
+def case_of_group(g):
+    for f, lo, hi in groups():
+        if g in (lo, hi): return lo
+    raise KeyError(g)
+
+
+# ------------------------------------------------------------------------------------------------ q estimate
+def q_symbol(C, D, zr=0.0, n_theta=2001):
+    """max_theta |lambda(theta)| of the rHEM3 pass map (module docstring), C = CFL (upw5 transport), D = kappa h / dx^2, zr = h R'"""
+    from ..integrators.sanaa.coefficients import HEM3
+    pv = lambda c, x: sum(ci * x ** i for i, ci in enumerate(c))
+    th = np.linspace(0.0, np.pi, n_theta)
+    F5 = (2 * np.exp(-2j * th) - 13 * np.exp(-1j * th) + 47 + 27 * np.exp(1j * th) - 3 * np.exp(2j * th)) / 60
+    zL = -4.0 * D * np.sin(th / 2) ** 2; zN = C * (-F5 * (1 - np.exp(-1j * th))) + zr
+    lam = zN * (pv(HEM3['EW1'], zL) + pv(HEM3['EWd'], zL) * (zL + zN)) / pv(HEM3['E'], zL)
+    return float(np.max(np.abs(lam)))
+
+
+def q_estimate(eq, Nt):
+    """(q_sym, kind, C, D, hR range) of one rung"""
+    h = eq.T / Nt; D = eq.k0 * h / eq.dx ** 2
+    if hasattr(eq, 'growth_bounds'):
+        lo, hi = eq.growth_bounds(); return max(q_symbol(0.0, D, h * lo), q_symbol(0.0, D, h * hi)), 'reaction', 0.0, D, (h * lo, h * hi)
+    C = eq.speed_max() * h / eq.dx
+    return q_symbol(C, D), 'transport', C, D, None
+
+
+def cells():
+    from ..ml.training import splits
+    from ..io.naming import run_label, physics_label
+    out = []
+    for f, lo, hi in groups():
+        for g in (lo, hi):
+            for fam, kw, lad in splits.settings(g):
+                eq = splits.make_equation(fam, kw)
+                for Nt in lad:
+                    q, kind, C, D, hr = q_estimate(eq, Nt)
+                    if kind.startswith('observed'):
+                        why = f'{CASES[lo]["folder"]}; ' + (f'base q_map {q:.3f} in job 1903709' if math.isfinite(q) else 'rung not run in job 1903709')
+                    else:
+                        why = (f'never-seen local ({CASES[lo]["folder"]}); q_sym {q:.2f} ({kind}: '
+                               + (f"h R' in [{hr[0]:.2f}, {hr[1]:.2f}]" if hr else f'C = {C:.2f}') + f', D = {D:.1f})')
+                    out.append(dict(group=g, M=int(kw['M']), Nt=int(Nt), label=run_label(eq, Nt=Nt), family=fam,
+                                    setting=physics_label(eq), nsteps=int(Nt) - 3, why=why, q_est=(round(q, 4) if math.isfinite(q) else None),
+                                    q_est_kind=kind, case=CASES[lo]['folder']))
+    return out
+
+
+def case_table(echo=print):
+    from ..ml.training import splits
+    echo('| case folder | equation | parameters | why J - L is local | velocity channel | M | q per rung (Nt: q) |')
+    echo('|---|---|---|---|---|---|---|')
+    for f, lo, hi in groups():
+        for g in (lo, hi):
+            for fam, kw, lad in splits.settings(g):
+                eq = splits.make_equation(fam, kw); p = dict(eq.params); p.pop('L', None)
+                qs = [(n, q_estimate(eq, n)) for n in lad]; kind = qs[0][1][1]
+                txt = ' '.join(f'{n}: ' + (f'{e[0]:.2f}' if math.isfinite(e[0]) else '-') for n, e in qs)
+                echo(f'| {CASES[lo]["folder"]} | {type(eq).__name__} ({fam}) | {p} T={eq.T:g} | {CASES[lo]["local"]} | {CASES[lo]["velocity"]} | '
+                     f'{kw["M"]} | {txt} ({kind if kind.startswith("observed") else "q_sym"}) |')
+
+
+# ------------------------------------------------------------------------------------------------ input-completeness audit
+TRAINING_MEANING = {   # the NN2 (v3, features A-N.2) channels as the TRAINING records built them (train.py: features.pass_channels,
+                       # vel = the recorded field or features.velocity_field; tables/f5_velocity_input.md section 1)
+    'dup/sd': 'Picard increment d_k / max|d_k| (every family)',
+    'dup_prev/sd': 'd_{k-1} / max|d_k|, zeros on pass 0 (every family)',
+    '(u-un)/su': '(u_k - u_n) / max|u_k - u_n| (every family; for Burgers F3 / F4 the only trace of the velocity u)',
+    'kappa/max': 'Equation.diffusivity(u) / max: kappa0 u^n of the conduction in L (F1-F4, F6; n in {0, 0.7, 1, 3}: n = 0 gives the constant 1)',
+    '|vel|/max': 'prescribed velocity |a(x, t)| / max (F6 only: |sin x|); ZEROS for F1 / F2 (no transport) AND F3 / F4 (state-dependent Burgers speed)',
+    'log10 h (std)': 'log10 of the step h, standardised by the manifest consts',
+    'log10 sigma dt (std)': 'log10(4 h max(kappa) / dx^2), the implicit conduction number, standardised',
+    'log10 C (std)': 'log10(max|vel| h / dx + 1e-12): F6 -0.6 ... 2.2; F1-F4 = -12 (no prescribed velocity), standardised',
+    'log10 q (std)': 'log10 of the contraction rate q fed to the net (secant / last measured / floor 1e-3), standardised',
+}
+
+
+def _train_ranges():
+    """(log10 h, log10 sigma dt) ranges over the TRAINING settings at u0 (splits.train_settings, every ladder rung)"""
+    from ..ml.training import splits
+    H, S = [], []
+    for fam, kw, lad in splits.train_settings():
+        eq = splits.make_equation(fam, kw); km = float(np.max(eq.diffusivity(eq.u0())))
+        for N in lad: h = eq.T / N; H.append(math.log10(h)); S.append(math.log10(4 * h * km / eq.dx ** 2))
+    return (min(H), max(H)), (min(S), max(S))
+
+
+def input_audit(echo=print):
+    """one table: equation x NN2 channel -> what the PRODUCTION feature builder (features.pass_channels / velocity_field /
+    Equation.diffusivity) feeds at run time (evaluated at u0 on every cell of this campaign; no time step), against the channel's
+    meaning in training; status MATCH / FLAG. Returns the number of FLAG rows."""
+    from ..ml.training import splits
+    from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import features as FV
+    (h0, h1), (s0, s1) = _train_ranges(); nflag = 0
+    echo('| equation | channel | fed at run time (production builder, at u0 over the campaign cells) | meaning in training | status |')
+    echo('|---|---|---|---|---|')
+    for f, lo, hi in groups():
+        rt = {}; Hs, Ss = [], []; kap = []; vel_none = True
+        for g in (lo, hi):
+            for fam, kw, lad in splits.settings(g):
+                eq = splits.make_equation(fam, kw); u = eq.u0(); k = eq.diffusivity(u); kap.append(float(np.ptp(k / k.max())))
+                for N in lad:
+                    h = eq.T / N; v = FV.velocity_field(eq, h, eq.n); vel_none = vel_none and v is None
+                    ch, _ = FV.pass_channels(np.sin(eq.x) * 1e-3, None, u + 1e-3 * np.cos(eq.x), u, k, v, h, eq.dx, None, rate=0.5)
+                    Hs.append(math.log10(h)); Ss.append(math.log10(4 * h * k.max() / eq.dx ** 2))
+                    rt.setdefault('C', set()).add(round(float(ch[7, 0]) * 3.0, 6))        # unstandardised (consts None: / 3)
+        name = f'{CASES[lo]["folder"]} ({f})'
+        rows = [('dup/sd', 'd_k / max|d_k|', 'MATCH'), ('dup_prev/sd', 'd_{k-1} / max|d_k| (zeros on pass 0)', 'MATCH'),
+                ('(u-un)/su', '(u_k - u_n) / max|u_k - u_n|', 'MATCH'),
+                ('kappa/max', f'kappa0 u^n / max of the conduction in L; spread max-min = {max(kap):.3g} (n = 0: constant 1, as F3 / F4 / F6 n = 0 in training)', 'MATCH')]
+        rows.append(('|vel|/max', ('zeros (features.velocity_field -> None: no a_face) -- ' + CASES[lo]['velocity']) if vel_none else 'NONZERO',
+                     'MATCH' if vel_none else 'FLAG (a velocity channel on a state-dependent flux: no training family had one)'))
+        rows.append(('log10 h (std)', f'{min(Hs):.2f} ... {max(Hs):.2f} (training {h0:.2f} ... {h1:.2f})', 'MATCH' if h0 <= min(Hs) and max(Hs) <= h1 else 'FLAG (outside the training range)'))
+        rows.append(('log10 sigma dt (std)', f'{min(Ss):.2f} ... {max(Ss):.2f} (training {s0:.2f} ... {s1:.2f})', 'MATCH' if s0 <= min(Ss) and max(Ss) <= s1 else 'FLAG (outside the training range)'))
+        rows.append(('log10 C (std)', f'raw {sorted(rt["C"])} (= log10 1e-12: no prescribed velocity)', 'MATCH' if rt['C'] == {-12.0} else 'FLAG'))
+        rows.append(('log10 q (std)', 'log10 of the rate rhem3 passes (same code path)', 'MATCH'))
+        for c, what, st in rows:
+            nflag += st.startswith('FLAG'); echo(f'| {name} | {c} | {what} | {TRAINING_MEANING[c]} | {st} |')
+    return nflag
+
+
+# ------------------------------------------------------------------------------------------------ install the new groups
+def install():
+    """admit the new groups in the modules that hold fixed group / title tables, in THIS process only (no file of theirs edited):
+    evaluate.GROUPS (+ every new group) and evaluate.CHECK256_GROUPS (= the new M = 256 groups only, so their references and
+    the prices stage use the M = 256 path exactly as T1 / T5); arm_tree.GROUP_WORDS (folder words); figures.EQ / SHOW (titles in
+    LaTeX, never a code name on a canvas). Refuses (AttributeError) when a table it extends is missing (an upstream rename)."""
+    from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
+    from . import arm_tree as AT, figures as FG
+    from ..equations import FAMILIES
+    for mod, name in ((E, 'GROUPS'), (E, 'CHECK256_GROUPS'), (AT, 'GROUP_WORDS'), (FG, 'EQ'), (FG, 'SHOW')):
+        if not hasattr(mod, name): raise AttributeError(f'generalisation.install: {mod.__name__}.{name} is missing (renamed upstream?)')
+    G = groups(); lows = tuple(lo for _, lo, _ in G); allg = tuple(x for _, lo, hi in G for x in (lo, hi))
+    E.GROUPS = tuple(dict.fromkeys(tuple(E.GROUPS) + allg)); E.CHECK256_GROUPS = lows
+    for f, lo, hi in G:
+        AT.GROUP_WORDS[lo] = CASES[lo]['words']
+        FG.EQ[f] = FAMILIES[f].TITLE; FG.SHOW[f] = tuple(FAMILIES[f].SHOW)
+    return E
+
+
+# ------------------------------------------------------------------------------------------------ references
+def _ref_one(args):
+    fam, kw = args
+    from ..ml.training import splits
+    from . import refcache
+    eq = splits.make_equation(fam, kw); p, how = refcache.build(eq)
+    m = refcache.install(eq)
+    return f'{fam} M={kw["M"]}: {how} -> {p} (floor {m["floor"]:.2e})'
+
+
+def refs(workers=1, echo=print):
+    """every new setting's Radau reference (refcache.build: the production compute path, rtol 1e-12 + the 1e-10 floor solve, exact
+    banded sparse Jacobian), into HOI_REF_DIR; present files are read and validated (refcache.install), never rebuilt"""
+    from ..ml.training import splits
+    todo = [(fam, kw) for _, lo, hi in groups() for g in (lo, hi) for fam, kw, _ in splits.settings(g)]
+    echo(f'references: {len(todo)} settings -> {os.environ.get("HOI_REF_DIR", "(refcache default)")}', flush=True)
+    if workers > 1:
+        from multiprocessing import Pool
+        with Pool(min(workers, len(todo))) as pool:
+            for s in pool.imap_unordered(_ref_one, todo): echo('  ' + s, flush=True)
+    else:
+        for t in todo: echo('  ' + _ref_one(t), flush=True)
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------ per-case plots
+NOTE = ('No comparator rows are used in this campaign (the comparator job never ran the families '
+        'F7-F11): every canvas in this case is this arm against the base arm only (the base arm folder: base alone).')
+VS_BASE_KINDS = ('cost_vs_error_vs_base', 'passes_per_step_vs_base', 'net_calls_per_step', 'fallbacks_vs_base', 'cost_breakdown')
+EXTRA_ML = ('order_of_accuracy_vs_base', 'largest_stable_step_vs_base')
+EXTRA_BASE = ('order_of_accuracy_base_only', 'largest_stable_step_base_only', 'cost_vs_error_base_only', 'passes_per_step_base_only')
+
+
+def _extra_png(root, campaign, key, kind, run, gw, stem):
+    from . import arm_tree as AT
+    return os.path.join(AT.arm_dir(root, 'png', campaign, key, run), kind, gw, stem + '.png')
+
+
+def extra_kinds(key, D, root, campaign, run):
+    """the order and largest-stable-step canvases against the base arm (ML arm: arm + base; base: base alone), and for the base
+    arm also cost vs error and passes per step alone. Every value is a column of the compare / rows tables (nothing recomputed)"""
+    from . import arm_plots as AP, arm_tree as AT, main_plots_v3 as MP
+    from .figures import equation_title
+    f = AP.f; who = (AT.BASE,) if key == AT.BASE else (key, AT.BASE); out = {}
+    def add(kind, p): out.setdefault(kind, []).append(p)
+    okind = 'order_of_accuracy_base_only' if key == AT.BASE else 'order_of_accuracy_vs_base'
+    skind = 'largest_stable_step_base_only' if key == AT.BASE else 'largest_stable_step_vs_base'
+    for (g, M), e in sorted(D['stems'].items()):
+        gw = AT.group_words(g, M)
+        p = {(r.get('setting'), r.get('method')): f(r.get('order')) for r in e['order']}
+        for (fam, st), meth in sorted(AP._by_setting(e['cells'], 'method').items()):
+            xs0, _ = AP._pts(meth.get(key, []), 'dt', lambda r: f(r.get('err')))
+            if not xs0: continue
+            stem, params = AP.setting_info(fam, st); ttl = equation_title(fam, params, M)
+            fig, ax = AP._single(); hs = []
+            for n in who:
+                xs, ys = AP._pts(meth.get(n, []), 'dt', lambda r: f(r.get('err')))
+                if not xs: continue
+                AP._line(ax, xs, ys, n); v = p.get((st, n), math.nan)
+                hs.append(AP._proxy(n, f'{AP.shown(n)} ($p={v:.2f}$)' if math.isfinite(v) else AP.shown(n)))
+            MP.square_log(ax); ax.set_xlabel(r'$\Delta t$'); ax.set_ylabel(AP.XERR)
+            add(okind, AP._save(fig, _extra_png(root, campaign, key, okind, run, gw, stem), ttl, hs))
+            if key == AT.BASE:
+                xs, ys = AP._pts(meth.get(key, []), 'err', lambda r: f(r.get('Cmeas')))
+                if xs:
+                    fig, ax = AP._single(); AP._line(ax, xs, ys, key); MP.square_log(ax); ax.set_xlabel(AP.XERR); ax.set_ylabel(AP.YCOST); ax.invert_xaxis()
+                    add('cost_vs_error_base_only', AP._save(fig, _extra_png(root, campaign, key, 'cost_vs_error_base_only', run, gw, stem), ttl, [AP._proxy(key)]))
+        for (fam, st), meth in sorted(AP._by_setting(e['stability'], 'method').items()):
+            def val(n):
+                rs = meth.get(n, [])
+                return (f(rs[0].get('dt_max_stable')), f(rs[0].get('unstable')) == 0) if rs else (math.nan, False)
+            if not val(key)[0] > 0: continue
+            stem, params = AP.setting_info(fam, st)
+            fig, ax = AP._single(4.0, 5.2); hs = []; got = []; lower = False
+            for i, n in enumerate(who):
+                v, lb = val(n)
+                if not v > 0: continue
+                c = AP.color_of(n); ax.plot([i], [v], ls='none', marker='o', ms=9, mew=2.0, color=c, mfc='white' if lb else c, zorder=3)
+                got.append(v); lower = lower or lb
+                hs.append(AP.Line2D([0], [0], ls='none', marker='o', ms=7, color=c, label=AP.shown(n)))
+            ax.set_yscale('log'); ax.set_xticks([]); ax.set_xlim(-0.6, len(who) - 0.4); ax.set_box_aspect(1)
+            ax.set_ylim(min(got) / 3, max(got) * 3); ax.set_ylabel(r'$\Delta t_{\max}$ (largest stable rung)'); ax.grid(True, axis='y', lw=0.3, alpha=0.5)
+            if lower: hs.append(AP.Line2D([0], [0], ls='none', marker='o', ms=7, mew=1.5, color='0.3', mfc='white', label=r'open: no unstable rung (lower bound of $\Delta t_{\max}$)'))
+            add(skind, AP._save(fig, _extra_png(root, campaign, key, skind, run, gw, stem), equation_title(fam, params, M), hs))
+        if key == AT.BASE:
+            for (fam, st), arms in sorted(AP._by_setting(e['rows'], 'arm').items()):
+                yfn = lambda r: f(r.get('passes_per_step'))
+                xs, ys = AP._pts(arms.get(key, []), 'dt', yfn, False)
+                if not xs: continue
+                stem, params = AP.setting_info(fam, st)
+                fig, ax = AP._single(); AP._line(ax, xs, ys, key); ax.set_xscale('log'); ax.set_box_aspect(1); ax.grid(True, lw=0.3, alpha=0.5)
+                ax.set_xlabel(r'$\Delta t$'); ax.set_ylabel('passes per step, start phase excluded')
+                add('passes_per_step_base_only', AP._save(fig, _extra_png(root, campaign, key, 'passes_per_step_base_only', run, gw, stem), equation_title(fam, params, M), [AP._proxy(key)]))
+    return out
+
+
+def plots(tables, case, root, job_id, run_date, arms_spec, echo=print):
+    """one test case: arm_plots (the vs-base kinds, ML arms) + the base arm's files + the extra order / stable-step canvases; README
+    note; outputs json per arm updated; 'OUTPUTS:' list. Returns the exit code (3: an arm with rows and 0 PNG)."""
+    install()
+    from . import arm_plots as AP, arm_tree as AT
+    campaign = f'{CAMPAIGN}/{case}'
+    keys = AT.arm_keys(arms_spec); ml = [k for k in keys if k != AT.BASE]
+    D = AP.load(tables)
+    rc, res = AP.run(tables, root, job_id, run_date, campaign, ml, None, 1, False, list(VS_BASE_KINDS), echo=echo)
+    rules = next(iter(D['rules']), None); conv = next(iter(D['conv']), 'unknown')
+    rn = AT.run_folder(run_date, rules)
+    if AT.BASE in keys: res = list(res) + [AP.do_arm(AT.BASE, D, root, campaign, rn, job_id, rules, conv, kinds=['none'])]
+    bad = 0; lines = ['OUTPUTS (test case %s):' % case]
+    for r in res:
+        k = r['key']; ex = extra_kinds(k, D, root, campaign, rn)
+        rd = os.path.join(AT.arm_dir(root, 'png', campaign, k), 'README.txt')
+        with open(AP.lp(rd), 'a', encoding='utf-8', newline='\n') as fh: fh.write(NOTE + '\n')
+        mp = AT.manifest_path(root, campaign, k, job_id, rn)
+        doc = json.load(open(AP.lp(mp), encoding='utf-8')) if os.path.isfile(AP.lp(mp)) else dict(arm=k)
+        files = set(doc.get('files', [])) | {os.path.abspath(p) for ps in ex.values() for p in ps}
+        pk = dict(doc.get('png_by_kind', {})); pk.update({kd: len(ps) for kd, ps in ex.items()})
+        doc.update(files=sorted(files), png_by_kind=pk, png_total=sum(pk.values()), note=NOTE)
+        AP._write_text(mp, json.dumps(doc, indent=1))
+        n = sum(1 for p in files if p.endswith('.png'))
+        lines.append(f'  {AT.folder(k)}: {n} PNG  ' + ' '.join(f'{kd} {c}' for kd, c in sorted(pk.items())))
+        for t in ('png', 'csv', 'json'): lines.append(f'    {AT.arm_dir(root, t, campaign, k, rn)}')
+        if r.get('has_rows') and n == 0: lines.append(f'  ERROR: arm {k} has rows but 0 PNG'); bad = 3
+    for s in lines: echo(s, flush=True)
+    return rc or bad
+
+
+# ------------------------------------------------------------------------------------------------ CLI
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv: print(__doc__); return 2
+    cmd, rest = argv[0], argv[1:]
+    if cmd == 'evaluate':
+        E = install(); r = E.main(rest); return int(r or 0)
+    if cmd == 'cases':
+        for f, lo, hi in groups(): print(CASES[lo]['folder'], lo, hi, f)
+        return 0
+    if cmd == 'case-table': case_table(); return 0
+    if cmd == 'input-audit': input_audit(); return 0
+    if cmd == 'write-cells':
+        p = rest[0] if rest else os.path.join(os.path.dirname(os.path.abspath(__file__)), CELLS_FILE)
+        c = cells()
+        with open(p, 'w', encoding='utf-8', newline='\n') as fh: json.dump(c, fh, indent=1); fh.write('\n')
+        print(f'{len(c)} cells -> {p}'); return 0
+    ap = argparse.ArgumentParser(prog='generalisation ' + cmd)
+    if cmd == 'refs':
+        ap.add_argument('--workers', type=int, default=1); a = ap.parse_args(rest); return refs(a.workers)
+    if cmd == 'plots':
+        for o in ('--tables', '--case', '--root', '--job-id', '--run-date', '--arms'): ap.add_argument(o, required=True)
+        a = ap.parse_args(rest)
+        if a.case not in {c['folder'] for c in CASES.values()}: ap.error(f'--case {a.case}: not a test case folder')
+        return plots(a.tables, a.case, a.root, a.job_id, a.run_date, a.arms)
+    print(f'unknown command {cmd!r}\n' + __doc__); return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())
