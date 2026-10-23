@@ -67,11 +67,11 @@ ARMS = {
     'N2loop_trust_charge': _a('inloop_net_trust_weighted_ck_charge',
                               'In-loop net; stop when EITHER the old bound q_Phi/(1-q_Phi) |d_k| + |c_k| OR '
                               'fac(q~)|D_k| + alpha_k |c_k| is <= theta e_prev, alpha_k = min(1, (|d_k|/|d_{k-1}|)/q_Phi) (the measured '
-                              'trust in the net), q~ = max(q_D, q_Phi) on passes k <= 2, else q_D.', 'N2loop', None,
+                              'trust in the net), q~ = max(q_D, q_Phi) on passes k <= 2, else q_D.', 'N2loop', _N2L + ',pass_stop=trust_charge',
                               label=r'SANAA + NN2 (in-loop training), trust-weighted $|c_k|$ charge', hue='#bc4749'),
     'N2loop_drate_dc': _a('inloop_net_change_in_correction_charge',
                           'In-loop net; stop when q_D/(1-q_D) |D_k| + 0.5 | |c_k| - |c_{k-1}| | <= theta e_prev (the D_k rule plus a '
-                          'charge on the change of the net correction).', 'N2loop_Drate', None,
+                          'charge on the change of the net correction).', 'N2loop_Drate', _N2L + ',pass_stop=drate_dc',
                           label=r'SANAA + NN2 (in-loop training), $\hat\Phi$ rate + change-in-correction charge', hue='#6a4c93'),
     'N2loop_eps_phi': _a('inloop_net_eps_weighted_phi_bound',
                          'In-loop net; stop when eps~ q/(1-q) |d_k| <= theta e_prev, eps~ = min(1, the larger of the net error '
