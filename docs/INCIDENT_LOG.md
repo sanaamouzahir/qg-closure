@@ -2110,3 +2110,15 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Root cause: two definitions grew in separate places (the row attribution and the summary), and neither output named its own.
 - Action: `evaluate.PPS_DEF` and `evaluate.PASSES_DEF` name the two definitions. Rows carry `passes_per_step_def`. The pass_limited table carries `passes` + `passes_def` (start INCLUDED) and also `passes_per_step` + `passes_per_step_def` (start EXCLUDED ratio). Test: `tests/test_passes_definitions.py`.
 - Standing rule: a quantity that has more than one definition in the pipeline is always written with its definition column next to it. Every table or plot of it names which one it uses.
+
+## 2026-10-23 [e1-land, HOI rhem3 stop options] test_nn2only_review "bit-identical to HEAD" failed on runs with identical counters
+- Symptom: `tests/test_nn2only_review.py::test_existing_arms_bit_identical_to_head` (and its pass_trace twin) flagged 'c' (counters) on every arm, base included, while the rhem3 stop-option work was in the working tree. A per-counter diff of the same runs showed zero differing counters.
+- Root cause: `_vs_head` dropped the NEW_COUNTERS fields (n_refresh_net_rerun) from the new side only. Since a6e9ef8c, HEAD carries that counter too, so the two dicts could never be equal. The check was stale, not the scheme.
+- Action: a NEW_COUNTERS field is now compared as soon as HEAD has it (a stricter check, not a weaker one). The defaults' bit-identity is proven separately against the PINNED commit a6e9ef8c (`tests/test_rhem3_stop_options.py::test_0_*`, 69 cases: state, every counter, e_prev log, ledger per (component, key), per-pass trace).
+- Standing rule: a regression check "equal to HEAD" filters added fields symmetrically, or only when HEAD lacks them. Bit-identity evidence for a refactor is taken against a pinned commit, not a moving HEAD.
+
+## 2026-10-23 [e1-land, HOI rhem3 stop options] the floor test accepted the net's correction unchecked (suspected q0 damage)
+- Symptom: tables/02_drop_gate.md. The q0 arms (pass-0 net rate input min(1, crate_p)) made the error 2-395x worse in the cells where base takes 1 pass/step. Those steps end by the floor test.
+- Root cause: under the ML-N rules the floor test is |d_k| <= tol (1 + |u_P|), on the Picard residual, while the accepted state is u_k + d_k + c_k. The net's c_k is applied but never checked. On the toy, a net pass is accepted by the floor alone (test_rhem3_stop_options::test_2_floor_net, 'legacy').
+- Action: new rhem3 option `pass_floor='net'` (default 'legacy' = unchanged). The floor is tested before the net. If it holds, the pass runs no net and applies Phi(u_k), which the floor certifies. A pass on which the net ran is never accepted by the floor. Not yet run at full T.
+- Standing rule: every acceptance test of an iteration certifies exactly the state it accepts. A term added after the test is either checked by the test or not applied.

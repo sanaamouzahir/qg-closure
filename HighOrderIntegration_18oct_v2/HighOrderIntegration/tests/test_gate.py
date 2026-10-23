@@ -133,8 +133,9 @@ def test_d_old_arms_equal_head(models, arm, monkeypatch):
     assert now[3] == old[3], f'{arm}: ledger per-key totals differ: ' + str({k: (now[3].get(k), old[3].get(k)) for k in ka if now[3].get(k) != old[3].get(k)})
 
 def test_d_gate_needs_drop(models):
+    """pass_gate needs a gateable rule: drop_corr, or (23 Oct, tests/test_rhem3_stop_options.py) corrected_rate; the plain N2 rule refuses it"""
     with pytest.raises(ValueError): _build(*_with(N2, pass_gate=0.1))
-    with pytest.raises(ValueError): _build('rHEM3-base', dict(pass_net='n2_v3', pass_stop='corrected_rate', pass_gate=0.1))
+    _build('rHEM3-base', dict(pass_net='n2_v3', pass_stop='corrected_rate', pass_gate=0.1))
 
 # ------------------------------------------------------------------------------------------------ (e) trace on == trace off
 def _qmeas_recorder(s, rec):

@@ -101,7 +101,9 @@ def _vs_head(new, old):
         if new[k]['ledtot'] != old[k]['ledtot']: bad.append('ledger per-key totals')
         # component split NOT compared: the bookkeeping ruling moves charges out of pass/pred/... into 'bk' (counting only)
         cn, co = new[k]['c'], old[k]['c']
-        if {x: v for x, v in cn.items() if x not in NEW_COUNTERS} != co: bad.append('c')
+        # a NEW_COUNTERS field is compared as soon as HEAD has it (HEAD a6e9ef8c+ carries n_refresh_net_rerun: dropping it from
+        # the new side only made this check fail on runs with identical counters)
+        if {x: v for x, v in cn.items() if x in co or x not in NEW_COUNTERS} != co: bad.append('c')
         if any(cn.get(x, 0) != 0 for x in NEW_COUNTERS): bad.append('new_counter_nonzero')
         out[k] = bad
     return out

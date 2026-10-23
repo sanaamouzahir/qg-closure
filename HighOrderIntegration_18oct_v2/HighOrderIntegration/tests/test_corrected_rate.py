@@ -299,28 +299,28 @@ def _ind(l): return len(l) - len(l.lstrip())
 
 def _strip_crate(src):
     """the working-tree rhem3.py with the corrected_rate code paths of corrections() removed: the crate_post flag, the forced
-    rho = 0, the `for _run in (0, 1)` wrapper (body dedented), its post-net rate-test / re-run tail, the stop-rate block and the
-    crate_p D-rate choice. Each anchor must match exactly once (else the test errors: update the anchors)."""
+    rho = 0 (and the floor-pass rho of pass_floor='net'), the `for _run in (0, 1)` wrapper (body dedented), its post-net
+    rate-test / re-run tail, and the corrected_rate entry of STOP_RULES (23 Oct: the stop rate / bound / carried D-rate live in
+    _rule_drate since the stop test was factored). Each anchor must match exactly once (else the test errors: update the anchors)."""
     L = src.splitlines(keepends=True); out = []; i = 0
-    hits = dict(flag=0, rho=0, loop=0, tail=0, stop=0)
+    hits = dict(flag=0, rho=0, flrho=0, loop=0, tail=0, stop=0)
     while i < len(L):
         s = L[i].strip()
         if s.startswith('crate_post = self._crate_rule'): hits['flag'] += 1; i += 1; continue
         if s.startswith('if crate_post: rho = 0.0'): hits['rho'] += 1; i += 1; continue
+        if s.startswith('if fl_on and crate_post and it > 0'): hits['flrho'] += 1; i += 1; continue
         if s.startswith('for _run in (0, 1):'):
             hits['loop'] += 1; base = _ind(L[i]); i += 1
             while i < len(L) and (not L[i].strip() or _ind(L[i]) > base):
                 t = L[i].strip()
-                if (t.startswith('if not (crate_post') or t.startswith('if pre_stop or not (crate_post')) and t.endswith('break'):
+                if (t.startswith('if not (crate_post') or t.startswith('if pre_stop or not (crate_post') or t.startswith('if pre_stop or gate_off or floor_pre or not (crate_post')) and t.endswith('break'):
                     hits['tail'] += 1; i += 1
                     while i < len(L) and (not L[i].strip() or _ind(L[i]) > base): i += 1      # the rest of the loop body = the crate tail
                     break
                 out.append((L[i][4:] if L[i].strip() else L[i]).replace('if _run == 0 and ', 'if ').replace('if (_run == 0 and ', 'if (')); i += 1
             continue
-        if s.startswith('if self._crate_rule and v3r:'):
-            base = _ind(L[i]); hits['stop'] += 1; i += 1
-            while i < len(L) and (not L[i].strip() or _ind(L[i]) > base): i += 1
-            continue
+        if s.startswith("'corrected_rate': StopRule(_rule_drate,") and s.endswith('}'):
+            hits['stop'] += 1; out.append(L[i][:_ind(L[i])] + '}' + L[i][len(L[i].rstrip('\r\n')):]); i += 1; continue
         out.append(L[i]); i += 1
     assert all(v == 1 for v in hits.values()), hits
     out = [l for l in out if not l.strip().startswith('if crate_post and it > 0: self.c.npicard += 1')]
@@ -328,9 +328,6 @@ def _strip_crate(src):
     o2 = "self.c.npicard += 0 if (crate_post and it > 0) else 1"
     assert txt.count(o2) == 1, 'npicard anchor moved'
     txt = txt.replace(o2, "self.c.npicard += 1")
-    old = "srate if (self._crate_rule and v3r) else rate"
-    assert txt.count(old) == 1, 'crate_p D-rate anchor moved'
-    txt = txt.replace(old, 'rate')
     assert 'crate_post' not in txt and '_run' not in txt.split('def _step_core')[1], 'corrected_rate code left after the strip'
     return txt
 

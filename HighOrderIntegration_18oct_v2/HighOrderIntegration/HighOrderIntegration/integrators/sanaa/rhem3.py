@@ -54,10 +54,30 @@ STOP_QCAP = 0.9                       # 'exact': the contraction rate is capped 
 #                    net re-run charged and counted in n_refresh_net_rerun; no second test, the same pass) or the failure. Needs the
 #                    v3 ML-N pass rules; refused with spectral_newton, anderson, L_at='adaptive', newton_switch (D_k would not be the
 #                    applied update / the base switch path does not exist after the net)
-# pass_gate=<q_gate> (22 Oct, with pass_stop='drop_corr' only): the net runs on a pass only when the latest Phi-secant rate q > q_gate
-#                    (pass 0: the net's own pass-0 rate, the last measured secant, 1e-3 before any); a gated-off pass is plain Picard,
-#                    charged nothing for the net, and its stop test is the base test exactly
-PASS_STOPS = (None, 'drop_corr', 'corrected_rate')
+# pass_gate=<q_gate> (22 Oct with pass_stop='drop_corr'; 23 Oct also with pass_stop='corrected_rate'): the net runs on a pass only
+#                    when the latest Phi-secant rate q_Phi > q_gate (pass 0: the net's own pass-0 rate, the last measured secant, 1e-3
+#                    before any); a gated-off pass is plain Picard (c_k = 0), charged nothing for the net, and its stop test is the
+#                    base test exactly. With corrected_rate (arm "in-loop net + D_k stop rule + drop c_k when q small"):
+#                    - the GATE decision always reads the Phi-secant q_Phi (as with drop_corr; never the D-rate);
+#                    - the STOP and the RATE (fallback / refresh) tests read ONE rate history q_D over the APPLIED updates,
+#                      q_D,k = |D_k| / |D_{k-1}|, D_j = d_j + c_j with c_j = 0 on a gated-off pass (so D_j = d_j there). The
+#                      carried norm |D_{k-1}| is whatever was applied on the previous pass, gated or not, so the history never
+#                      mixes a Phi-secant into q_D nor a D-ratio into q_Phi. On a gated-off pass q_D,k = |d_k| / |D_{k-1}| is
+#                      exactly base's rate (base's denominator is the applied update), the bound fac(q_D) |d_k| is base's bound,
+#                      and the rate test runs ONCE, before the (absent) net, at base's place (no post-net |D|-ratio test);
+#                    - pass 0: q_D = min(1, carried crate_p) (unchanged); crate_p is updated at pass 1 from q_D,1 (as corrected_rate).
+# pass_floor (23 Oct; default 'legacy' = unchanged): the round-off floor test |.| <= newton_tol (1 + |u_P|).
+#   'legacy' : nd_t <= tol nu (nd_t = |d_k| under the ML-N rules: the net's c_k is APPLIED but never checked; |D_k| under
+#              corrected_rate)
+#   'net'    : test before the net. When |d_k| <= tol nu at the start of a pass the net is not called (no features, no charge)
+#              and the pass applies Phi(u_k) = u_k + d_k; the floor then accepts that state. On a pass where the net DID run, the
+#              floor never accepts (only the rule's bound can stop it). Chosen over "also require |c_k| <= tol nu" because the
+#              floor is a certificate on the Picard residual d_k only: it certifies Phi(u_k), not Phi(u_k) + c_k, so the
+#              certified state is accepted and the net (whose output at round-off level is noise: the q0 damage) is not run at
+#              all; the alternative would keep iterating whenever the net emits |c_k| > tol nu, with no bound on the passes.
+#              Under corrected_rate a floor pass is a plain Picard pass like a gated-off one (rate test before the net, q_D as
+#              above). Needs the ML-N pass rules. The rate test of a floor pass runs at base's place (before the net).
+PASS_FLOORS = ('legacy', 'net')
 PASS_STOPS_RESERVED = ()
 
 def stop_factor(rate, bound):
@@ -69,6 +89,81 @@ def stop_factor(rate, bound):
     if not math.isfinite(q) or q < 0.0: q = STOP_QCAP
     q = min(STOP_QCAP, q)
     return q / (1.0 - q)
+
+# ---- the stop test of one correction pass, factored (23 Oct): pass_stop names a rule in STOP_RULES ------------------------
+# A rule is a pure function StopIn -> StopEval. It never changes the iterate and never charges anything itself unless it forms
+# a new vector quantity (then it charges it with _B, as bookkeeping). New candidates (R1 conservative rate, R2 partial |c_k|
+# charge, R3 Banach q/(1-q) bound with a |c_k - c_{k-1}| term, R4 theta/kappa, hybrids) are added with register_stop_rule
+# and selected by pass_stop=<name>; the pass loop is not touched.
+from collections import namedtuple
+StopIn = namedtuple('StopIn', [
+    'k',          # pass index in this attempt (0 = first correction)
+    'v3r',        # True on a Picard pass under the ML-N pass rules (else the plain base test applies: rules must defer to _rule_nn2)
+    'd', 'D',     # vectors: d_k = Phi(u_k) - u_k (Picard residual), D_k = the APPLIED update (d_k + c_k; = d_k when no net ran)
+    'c', 'c_prev',  # vectors or None: this pass's net correction c_k, the previous pass's c_{k-1} (None: no net ran on that pass)
+    'nd_d', 'nd_D', 'nc',   # |d_k|, |D_k|, |c_k| (|c_k| = 0.0 when no net ran)
+    'nd_prev',    # the previous pass's carried norm (the previous StopEval.nd_t; 0.0 before any): the rate history denominator
+    'q_phi',      # the pass rate the scheme measured before the stop: the Phi-secant under the ML-N rules (pass 0: min(1, crate_p);
+                  # a gated-off pass: |d_k| / |D_{k-1}|), base's |du_k| / |du_{k-1}| otherwise
+    'q_hist',     # list of the stop rates (StopEval.srate) of the earlier passes of this attempt (read only)
+    'crate_p',    # the carried Picard contraction rate (pass-0 rate source)
+    'theta', 'e_prev', 'sbound',   # the stop threshold is theta * e_prev; sbound = stop_bound ('q' | 'exact') for stop_factor
+    'tight',      # True when pass_tight (data lane) is on: rules must not stop early there
+    'state',      # a dict owned by the rule, fresh per attempt (corrections() call): e.g. the raw q_D of the previous pass (R1)
+    'opts'])      # the scheme's options (read only): the rule's own parameters (e.g. stop_qcut, crate_kappa), checked by StopRule.validate
+StopEval = namedtuple('StopEval', [
+    'srate',      # the stop rate (recorded as rate_stop; carried into crate_p at pass 1)
+    'fac',        # its multiplier (stop_factor)
+    'nd_t',       # the norm carried as the next pass's nd_prev (rate test AND rule): |d_k| (ML-N), |D_k| (corrected_rate)
+    'bound',      # the bound compared with theta e_prev: the step stops (accepting the applied iterate) when bound <= theta e_prev
+    'accept_phi',  # True: stop NOW and return Phi(u_k) = u_k + d_k (c_k dropped); checked before the bound
+    'q_carry',    # the rate carried into crate_p at pass 1 (None: srate). R1 / R4 carry the RAW D-rate while srate is the safe rate
+    'info'],      # None or a dict of rule-specific record-only values, exposed to the tracer as the frame local stop_info
+    defaults=(None, None))
+StopRule = namedtuple('StopRule', ['fn', 'post_rate', 'test_before_net', 'gate_ok', 'validate', 'prestop_q'], defaults=(None, None))
+# post_rate      : the rate (fallback / refresh) test runs after the net on |D_k| / |D_{k-1}| (corrected_rate's mechanics)
+# test_before_net: the base test on d_k runs before the net; when it holds the pass returns Phi(u_k) with no net call (drop_corr)
+# gate_ok        : pass_gate may be combined with this rule
+# validate       : None or validate(opts): raises ValueError on bad rule options (called once, in the constructor)
+# prestop_q      : None or prestop_q(q_phi, k, state, opts) -> the rate of the BASE test before the net (drop_corr / pass_prestop);
+#                  None = q_phi (today); state = the rule's per-attempt dict (StopIn.state)
+
+def _rule_nn2(x):
+    """pass_stop=None (production ML-N rule, 21 Oct): fac(q_Phi) |d_k| + |c_k| <= theta e_prev (triangle inequality,
+    e_{k+1} = (Phi(u_k) - u*) + c_k); off the ML-N rules: base's fac(q) |du_k|. Bit-identical to the inline code of a6e9ef8c."""
+    fac = stop_factor(x.q_phi, x.sbound); nd_t = x.nd_d if x.v3r else x.nd_D
+    bound = fac * nd_t
+    if x.v3r: bound += x.nc
+    return StopEval(x.q_phi, fac, nd_t, bound, False)
+
+def _rule_drop(x):
+    """pass_stop='drop_corr': as _rule_nn2, plus: when the BASE test fac(q_Phi) |d_k| <= theta e_prev holds, return Phi(u_k)
+    (c_k dropped); never under pass_tight"""
+    e = _rule_nn2(x)
+    return e._replace(accept_phi=bool(x.v3r and e.fac * e.nd_t <= x.theta * x.e_prev and not x.tight))
+
+def _rule_drate(x):
+    """pass_stop='corrected_rate' (Sanaa's rule): fac(q_D) |D_k| <= theta e_prev, q_D = |D_k| / |D_{k-1}| (pass 0: min(1,
+    crate_p)); carries |D_k|. Off the ML-N rules: base's test."""
+    if not x.v3r: return _rule_nn2(x)
+    srate = min(1.0, x.crate_p) if x.k == 0 else (x.nd_D / x.nd_prev if x.nd_prev > 0 else 1.0)
+    fac = stop_factor(srate, x.sbound)
+    return StopEval(srate, fac, x.nd_D, fac * x.nd_D, False)
+
+STOP_RULES = {None: StopRule(_rule_nn2, False, False, False),
+              'drop_corr': StopRule(_rule_drop, False, True, True),
+              'corrected_rate': StopRule(_rule_drate, True, False, True)}
+PASS_STOPS = tuple(STOP_RULES)
+
+def register_stop_rule(name, fn, *, post_rate=False, test_before_net=False, gate_ok=True, validate=None, prestop_q=None):
+    """add a named stop rule (pass_stop=name). fn: StopIn -> StopEval (pure; see StopIn / StopEval). post_rate=True gives it
+    corrected_rate's mechanics (rate test on |D_k|/|D_{k-1}| after the net, needs the ML-N pass rules, same refusals);
+    test_before_net=True gives it drop_corr's base test before the net. Existing names cannot be redefined."""
+    global PASS_STOPS
+    if name in STOP_RULES: raise ValueError(f'stop rule {name!r} exists')
+    if not isinstance(name, str) or not name: raise ValueError(f'stop rule name {name!r}: a non-empty string')
+    STOP_RULES[name] = StopRule(fn, bool(post_rate), bool(test_before_net), bool(gate_ok), validate, prestop_q); PASS_STOPS = tuple(STOP_RULES)
+    return STOP_RULES[name]
 
 # v3 generation (21 Oct): nets of ml/Step1_NoML_Step2_NNcorrection_Step3_NNest (PyTorch). Chosen per model when its manifest
 # names that framework; the check reads the manifest only, so torch is imported only when a v3 net is actually loaded.
@@ -138,8 +233,13 @@ class RHEM3(RHEM2):
         if sb not in STOP_BOUNDS: raise ValueError(f'stop_bound={sb!r}: one of {STOP_BOUNDS}')
         ps = self.opts.get('pass_stop')
         if ps in PASS_STOPS_RESERVED: raise NotImplementedError(f'pass_stop={ps!r} is reserved (rule under review), not implemented')
-        if ps not in PASS_STOPS: raise ValueError(f'pass_stop={ps!r}: one of {PASS_STOPS}')
-        self._drop_corr = ps == 'drop_corr'; self._crate_rule = ps == 'corrected_rate'
+        if ps not in STOP_RULES: raise ValueError(f'pass_stop={ps!r}: one of {tuple(STOP_RULES)}')
+        self._stop_rule = STOP_RULES[ps]
+        if self._stop_rule.validate is not None: self._stop_rule.validate(self.opts)
+        self._drop_corr = ps == 'drop_corr'; self._crate_rule = self._stop_rule.post_rate     # names read by fullT's trace
+        pf = self.opts.get('pass_floor', 'legacy')
+        if pf not in PASS_FLOORS: raise ValueError(f'pass_floor={pf!r}: one of {PASS_FLOORS}')
+        self._floor_net = pf == 'net'
         if 'cr_rate' in self.opts: raise ValueError("cr_rate was removed (corrected_rate: the rate test after the net only)")
         p0 = self.opts.get('pass0_q')       # pass0_q='train' (22 Oct): pass-0 net rate input q_in = min(1, crate_p), as the trainer (train.py:63, 67)
         if p0 not in (None, 'train'): raise ValueError(f"pass0_q={p0!r}: None or 'train'")
@@ -148,7 +248,7 @@ class RHEM3(RHEM2):
         if pp not in (None, 'base') or (pp is not None and not self._crate_rule): raise ValueError(f"pass_prestop={pp!r}: 'base', with pass_stop='corrected_rate' only")
         self._prestop = pp == 'base'
         g = self.opts.get('pass_gate'); self._gate = None if g is None else float(g)
-        if self._gate is not None and ps != 'drop_corr': raise ValueError(f"pass_gate={g!r} needs pass_stop='drop_corr' (got {ps!r})")
+        if self._gate is not None and not self._stop_rule.gate_ok: raise ValueError(f"pass_gate={g!r} needs pass_stop='drop_corr' or 'corrected_rate' (got {ps!r})")
         # v3 (21 Oct): a pass_net / est_model whose manifest names the v3 framework loads through the v3 package (torch, lazily);
         # every other model keeps the v2 numpy loaders below, unchanged
         self._v3_pass = self._v3_est = False
@@ -164,6 +264,7 @@ class RHEM3(RHEM2):
         # ML-N stop rules of 21 Oct (secant rate q, Picard-residual stop test, the net's term in the bound): on for a v3 pass net;
         # option pass_secant=True turns them on for a v2 pass net too (default off there: the v2 arms rHEM3-N / -NPN stay bit-identical)
         self._pass_rules = bool(self.opts.get('pass_net')) and bool(self.opts.get('pass_secant', self._v3_pass))
+        if self._floor_net and not self._pass_rules: raise ValueError("pass_floor='net' needs a pass net under the ML-N pass rules (a v3 pass_net, or pass_secant=True)")
         if self._crate_rule:              # corrected_rate: never a silent no-op, never a mixed update
             if not self._pass_rules: raise ValueError("pass_stop='corrected_rate' needs a pass net under the ML-N pass rules (a v3 pass_net, or pass_secant=True)")
             bad = [k for k, v in (('spectral_newton', self.opts.get('spectral_newton', False)), ('anderson', int(self.opts.get('anderson', 0)) > 0),
@@ -395,12 +496,18 @@ class RHEM3(RHEM2):
             d = S[0]; L = d['L']; u = uP.copy(); nu = 1.0 + np.linalg.norm(u); _V('vop', u.size); _B('norm', u.size); g = G(u); nd_prev = 0.0; mode = 'picard'; self.lin.begin_newton(Jg, None, jmv)
             refreshed = 0; m_and = int(self.opts.get('anderson', 0)); AR, AF, r_prev, F_prev = [], [], None, None
             crate_post = self._crate_rule and self._pass_rules     # corrected_rate: the rate test after the net, on Phi^ (below)
+            rule = self._stop_rule.fn; q_hist = []; c_prev = None; ntol = kw['tol'] * nu; rstate = {}     # the stop rule (STOP_RULES), its rate history, c_{k-1}, its state
+            preq = self._stop_rule.prestop_q
+            fl_on = self._floor_net and self._pass_rules and self.opts.get('pass_tight') is None     # pass_floor='net' (test before the net)
             for it in range(60):
                 self.c.nnewton += 1
                 if mode == 'picard':
                     dup = -g; ndp = np.linalg.norm(dup); rho = (ndp / nd_prev if nd_prev > 0 else 0.0) if it > 0 else 0.0
                     # rho = |d_k| / nd_prev runs along the APPLIED (net-corrected) iterates: it is not the Phi-secant, and a bad net pass can trip it
                     if crate_post: rho = 0.0          # corrected_rate: this pass's rate test runs after the net, on |D_k| / |D_{k-1}| (below)
+                    phi_secant = math.nan             # trace / record only: the Phi-secant the scheme formed on this pass (NaN: none)
+                    # pass_floor='net': a floor pass (|d_k| <= tol nu) runs no net; under corrected_rate its rate test is base's, here
+                    if fl_on and crate_post and it > 0 and ndp <= ntol: rho = ndp / nd_prev if nd_prev > 0 else 0.0
                     gate_off = False; ref0 = refreshed; gsec = None
                     if self._gate is not None and mode == 'picard':
                         # pass_gate: the decision BEFORE the rate test, on the latest Phi-secant (pass 0: the net's carried rate; after a
@@ -436,6 +543,7 @@ class RHEM3(RHEM2):
                     if it > 0 and nd_prev > 0: _B('norm', u.size)
                     if gate_off and it > 0: rate = np.linalg.norm(du) / self._last_delta if self._last_delta > 0 else 1.0     # base's rate
                     if gsec is not None and refreshed == ref0:      # the gate's secant, already formed (and charged): not formed twice
+                        phi_secant = gsec
                         if gate_off: self._q_meas = gsec
                         else: rate = gsec; self._q_meas = rate
                     elif self._pass_rules and it > 0 and not (self._gate is not None and (gate_off or getattr(self, '_gate_prev_off', False))):
@@ -446,14 +554,15 @@ class RHEM3(RHEM2):
                         # uncommitted DECISIONS.md:90, no error factor given); see docs/INCIDENT_LOG.md 2026-10-22
                         dl = self._du_prev; rate = float(np.linalg.norm(dup - self._dup_prev + dl) / max(np.linalg.norm(dl), 1e-300)); rate = min(rate, 1.0)
                         _B('axpy', u.size, 2); _B('norm', u.size, 2)
-                        self._q_meas = rate
+                        self._q_meas = rate; phi_secant = rate
                     elif self._gate is not None and self._pass_rules and it > 0:
                         self._q_meas = min(float(rate), 1.0)     # this or the previous pass gated off: the secant IS the residual ratio, as base computes it
+                        if getattr(self, '_gate_prev_off', False): phi_secant = self._q_meas     # previous update pure Picard: the ratio is the Phi-secant
                     if self.opts.get('record_passes') is not None:
                         # per-pass record (data lane): the iterate, the Picard increment, the previous increment, the rate; the applied update,
                         # the net's correction and scale, the bound, the threshold, the refresh flag and the pass wall time are filled in below; u* at the end of the step
                         self._pass_buf.append(dict(t=float(tn), k=it, u=u.copy(), dup=dup.copy(), dup_prev=(None if it == 0 else self._pass_buf[-1]['dup']), rate=float(rate), t_pass0=_pc()))
-                    pre_stop = False; self._rerun_reused = False
+                    pre_stop = False; self._rerun_reused = False; floor_pre = False
                     for _run in (0, 1):            # one pass of the net; corrected_rate may run it ONCE more after an in-pass refresh
                         sc = 0.0; corr = None; q_in = float('nan')     # q_in (record only): the rate fed to the net at this pass; NaN without a net
                         gate_open = not gate_off      # pass_gate: decided at the top of the pass (record: _gate_q, _gate_on)
@@ -461,9 +570,12 @@ class RHEM3(RHEM2):
                         # test before the net (drop_corr, incl. every gated arm; corrected_rate with pass_prestop='base'): when the BASE test
                         # fac(q_Phi) |d_k| <= theta e_prev already holds, the step stops with Phi(u_k) = u_k + d_k: no net call, no features, no
                         # charge. For drop_corr the result is bit-identical to calling the net and dropping c_k (only cheaper)
-                        if (_run == 0 and gate_open and (self._drop_corr or self._prestop) and self._pass_rules and self.opts.get('pass_tight') is None
-                                and not getattr(self, '_no_prestop', False) and stop_factor(rate, sbound) * ndp <= theta * self.e_prev):   # _no_prestop: test hook only
+                        if (_run == 0 and gate_open and (self._stop_rule.test_before_net or self._prestop) and self._pass_rules and self.opts.get('pass_tight') is None
+                                and not getattr(self, '_no_prestop', False) and stop_factor(rate if preq is None else preq(rate, it, rstate, self.opts), sbound) * ndp <= theta * self.e_prev):   # _no_prestop: test hook only
                             pre_stop = True; gate_open = False; self._net_corr = 0.0
+                        # pass_floor='net': |d_k| <= tol nu (after any refresh at the top) -> no net on this pass; Phi(u_k) is applied and the
+                        # floor accepts it below. Only before the first evaluation of the pass (a post-net refresh re-runs the net as before)
+                        if _run == 0 and fl_on and gate_open and ndp <= ntol: floor_pre = True; gate_open = False; self._net_corr = 0.0
                         if self.opts.get('pass_net') and gate_open:
                             # ML-N (Stage A, step 2a): the net corrects the Picard increment towards the Newton correction (I - Phi')^-1 dup
                             net, meta = self._ml_pass
@@ -481,7 +593,8 @@ class RHEM3(RHEM2):
                                 corr = sc * self._nn(net, ch[None, :, :])[0, 0]; q_in = float(rate); _V('scale', u.size)     # v2 net: no rate input; the rate this pass used
                             du = dup + corr; self._net_corr = float(np.linalg.norm(corr)); self.c.nMAC += meta['macs_per_point'] * self.n
                             _V('axpy', u.size); _B('norm', u.size)
-                        if pre_stop or not (crate_post and it > 0 and _run == 0): break
+                        # no post-net rate test when no net ran on the pass (gated off / floor pass: base's rate test ran at the top)
+                        if pre_stop or gate_off or floor_pre or not (crate_post and it > 0 and _run == 0): break
                         # corrected_rate: fixed-point iteration on Phi^ = Phi + NN; same a-posteriori test as base, applied to Phi^: the rate
                         # test on D_k = Phi^(u_k) - u_k = d_k + c_k, rho_D = |D_k| / |D_{k-1}| (the net call is part of evaluating Phi^, as base pays Phi)
                         rhoD = float(np.linalg.norm(du)) / nd_prev if nd_prev > 0 else 0.0; _B('norm', u.size)
@@ -497,7 +610,7 @@ class RHEM3(RHEM2):
                                 self._rerun_reused = True; break
                             du = dup; self.c.n_refresh_net_rerun += 1
                             dl = self._du_prev; rate = float(np.linalg.norm(dup - self._dup_prev + dl) / max(np.linalg.norm(dl), 1e-300)); rate = min(rate, 1.0)
-                            _B('axpy', u.size, 2); _B('norm', u.size, 2); self._q_meas = rate
+                            _B('axpy', u.size, 2); _B('norm', u.size, 2); self._q_meas = rate; phi_secant = rate
                             continue
                         raise RuntimeError('corrections do not contract')     # newton_switch is refused with corrected_rate at construction
                     if crate_post and it > 0: self.c.npicard += 1     # base's convention: a pass counts once its rate test has passed (a failed one stays charged in the ledger)
@@ -520,35 +633,43 @@ class RHEM3(RHEM2):
                 else:
                     du = self.lin.newton_solve(G, Jg, u, g, None, jmv, None); rate = min(1.0, self.crate) if it == 0 else (np.linalg.norm(du) / nd_prev if nd_prev > 0 else 1.0)
                     if it > 0 and nd_prev > 0: _B('norm', u.size)
+                D_prev = self._last_delta if it > 0 else 0.0     # |D_{k-1}| (trace / record only: D_rate below)
                 u_k = u; u = u + du; nd = np.linalg.norm(du); self._last_delta = nd; _V('axpy', u.size); _B('norm', u.size); _B('vop', u.size)   # update, its norm, isfinite
                 if mode == 'picard': self._du_prev = du          # the APPLIED update (after net / spectral / Anderson): the secant's delta_{k-1}
                 if self.opts.get('pass_trace') is not None: self.opts['pass_trace'].append((float(tn), it, mode, float(rate), float(nd), float(theta * self.e_prev), refreshed))   # Stage A evaluation (off by default)
-                srate = rate                # the rate of the stop test, the same in both bounds (first pass: min(1, carried rate))
-                fac = stop_factor(srate, sbound)
                 # ML-N stop rules (21 Oct; self._pass_rules): the bound is fac(q) |d_k| + |c_k|, d_k = Phi(u_k) - u_k the PICARD residual,
                 # q the Phi-secant; |c_k| is added in full by the triangle inequality (e_{k+1} = (Phi(u_k) - u*) + c_k), so the test is never
-                # looser than base and strictly harder on pass 0; pass_stop='drop_corr' is the zero-penalty counterfactual. The fallback
-                # rate rho (top of the pass) is measured along the net-corrected iterates
+                # looser than base and strictly harder on pass 0; pass_stop='drop_corr' is the zero-penalty counterfactual; 'corrected_rate'
+                # rate and bound on the FULL update D_k = d_k + c_k. The fallback rate rho (top of the pass) is measured along the
+                # net-corrected iterates. The rule itself: STOP_RULES[pass_stop] (module top), one pure function of StopIn
                 v3r = mode == 'picard' and self._pass_rules
-                nd_t = ndp if v3r else nd
-                bound = fac * nd_t
-                if v3r: bound += self._net_corr
-                if self._crate_rule and v3r:      # pass_stop='corrected_rate': rate and bound on the FULL update D_k = d_k + c_k
-                    srate = min(1.0, self.crate_p) if it == 0 else (nd / nd_prev if nd_prev > 0 else 1.0)
-                    fac = stop_factor(srate, sbound); nd_t = nd; bound = fac * nd
+                st = rule(StopIn(it, v3r, dup, du, corr, c_prev, ndp, nd, self._net_corr if v3r else 0.0, nd_prev, rate, q_hist, self.crate_p,
+                                 theta, self.e_prev, sbound, self.opts.get('pass_tight') is not None, rstate, self.opts))
+                srate, fac, nd_t, bound, stop_info = st.srate, st.fac, st.nd_t, st.bound, st.info     # names read by fullT's trace (frame locals)
+                # trace / record only (never read by the scheme): the Phi-secant formed on this pass (NaN: none) and the applied-update
+                # ratio |D_k| / |D_{k-1}| (NaN on pass 0); under corrected_rate srate IS D_rate, under the ML-N rules srate is the secant
+                D_rate = float(nd / D_prev) if (it > 0 and D_prev > 0) else math.nan
+                if mode != 'picard': phi_secant = math.nan
+                # the floor test (pass_floor): 'legacy' nd_t <= tol nu; 'net' only on a pass where no net ran, on |d_k| (= the applied update)
+                # (record / trace local floor_ok; the scheme applies it as: 'net' blocks the floor on a net pass (floor_block), every
+                # other pass keeps the legacy test, which there is the same: no net ran -> D_k = d_k, nd_t = |d_k|)
+                floor_block = self._floor_net and v3r and corr is not None
+                floor_ok = (not floor_block) and nd_t <= ntol
                 if self.opts.get('record_passes') is not None and mode == 'picard' and self._pass_buf and 't_pass0' in self._pass_buf[-1]:
                     self._pass_buf[-1].update(delta=du.copy(), corr=(np.zeros_like(du) if corr is None else np.asarray(corr, dtype=float).copy()), scale=float(sc), bound=float(bound),
                                               thr=float(theta * self.e_prev) if self.e_prev is not None else float('nan'), refreshed=int(refreshed), t_pass=_pc() - self._pass_buf[-1].pop('t_pass0'), q_in=float(q_in))
                 if it == 0: stop['rate0'] = float(srate); stop['nd1'] = float(nd)
                 if it == 1:
-                    if mode == 'picard': self.crate_p = max(0.3 * self.crate_p, srate if (self._crate_rule and v3r) else rate)   # corrected_rate: the D-rate
+                    if mode == 'picard': self.crate_p = max(0.3 * self.crate_p, srate if st.q_carry is None else st.q_carry)   # the rule's carried rate (ML-N: the secant; corrected_rate: the D-rate)
                     else: self.crate = max(0.3 * self.crate, rate)
+                q_hist.append(srate)
+                if mode == 'picard': c_prev = corr
                 if pre_stop:                       # stopped before the net (see above): Phi(u_k), nothing of the net computed or charged
                     if not np.all(np.isfinite(u)): raise RuntimeError('corrections diverged')
                     self._last_delta = float(nd_t)
                     stop['npass'] = it + 1; stop['e_prev_used'] = float(self.e_prev); stop['rate_stop'] = float(srate); stop['stop_fac'] = float(fac); stop['dropped_corr'] = 0.0; stop['prestop'] = 1.0; return u
-                if self._drop_corr and v3r and fac * nd_t <= theta * self.e_prev and self.opts.get('pass_tight') is None:
-                    # counterfactual pass_stop='drop_corr' (off by default): the base test holds -> return Phi(u_k), c_k dropped
+                if st.accept_phi:
+                    # the rule accepts Phi(u_k) (pass_stop='drop_corr': the base test holds), c_k dropped
                     if corr is not None: u = u_k + dup; _B('axpy', u.size); _B('vop', u.size)     # the applied update is d_k (gated off: u is already u_k + d_k)
                     self._last_delta = float(nd_t)
                     if not np.all(np.isfinite(u)): raise RuntimeError('corrections diverged')
@@ -557,6 +678,9 @@ class RHEM3(RHEM2):
                 tight = self.opts.get('pass_tight')        # data lane (Stage A): converge well past the production stop so u* is the fixed point
                 if tight is not None and self.opts.get('record_passes') is not None:
                     if nd <= tight * nu or it >= 58: self._tight_res = nd / nu; return u     # ustar_res > pass_tight: the 59-pass cap hit (recorded, not hidden)
+                elif floor_block and not bound <= theta * self.e_prev:
+                    pass                           # pass_floor='net': a pass on which the net ran is accepted by the rule's bound only
+                # the next line's text is anchored by fullT.trace (STOP_TEST, exact match): keep it verbatim
                 elif bound <= theta * self.e_prev or nd_t <= kw['tol'] * nu:
                     stop['npass'] = it + 1; stop['e_prev_used'] = float(self.e_prev); stop['rate_stop'] = float(srate); stop['stop_fac'] = float(fac); return u
                 # L refreshed at the iterate before the next correction: always ('iterate') or only when this correction did not
