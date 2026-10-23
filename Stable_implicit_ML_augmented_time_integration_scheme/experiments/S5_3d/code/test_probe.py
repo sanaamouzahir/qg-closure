@@ -84,6 +84,9 @@ def test_probe_16(root=None):
             lines_ = open(os.path.join(d, "json", "steps_M%s.jsonl" % ("%g" % r["M"]).replace(".", "p"))).read().splitlines()
             rows = [json.loads(x) for x in lines_ if x.strip()]
             assert len(rows) == 1 + r["steps_done"], (len(rows), r["steps_done"])
+            assert sum(x["nLrefresh"] for x in rows) == r["nLrefresh"], ([x["nLrefresh"] for x in rows], r["nLrefresh"])
+            assert all(x["nLrefresh"] == x["n_Lrefresh_pass"] + x["n_Lrefresh_sub"] for x in rows), rows
+            assert rows[0]["env"] and "env_snapshot" in rows[0]["env"] and r.get("env") and "peak_memory" in r
             assert rows[0]["kind"] == "start_ramp1d" and all(x["kind"] == "three_step" for x in rows[1:]), rows[0]
             for x in rows:
                 assert set(stepslog.COLUMNS) <= set(x), sorted(set(stepslog.COLUMNS) - set(x))
@@ -115,6 +118,22 @@ def test_probe_16(root=None):
             json.dump(last, open(p, "w"))
             code, lines, err = _run(root, case, ladder + ",8", 4, 1)
             assert code == 0 and not any(ln.startswith("== %s M" % case) for ln in lines), lines
+    # past the Picard limit (TGV16 M 20: the formula's passes diverge, rate > 1): every step falls back, and each
+    # fallback line carries the rejected attempt's passes (q > 1), its reason and its refreshes
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    r = subprocess.run([sys.executable, "-B", PROBE, "--case", "TGV16", "--ladder", "20", "--steps", "2", "--extend", "0",
+                        "--root", root, "--campaign", "test_probe_m20"], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr[-2000:]
+    d = os.path.join(root, "probes", "test_probe_m20", "TGV16")
+    rows = [json.loads(x) for x in open(os.path.join(d, "json", "steps_M20.jsonl")).read().splitlines() if x.strip()]
+    rj = json.load(open(os.path.join(d, "json", "rung_M20.json")))
+    fbl = [x for x in rows if x["kind"] == "fallback"]
+    assert fbl and all(x["attempt_rates"] and x["attempt_reason"] for x in fbl), rows
+    assert max(max(x["attempt_rates"]) for x in fbl) > 1.0 and all(x["q"] == x["attempt_rates"] for x in fbl)
+    assert sum(x["nLrefresh"] for x in rows) == rj["nLrefresh"], ([x["nLrefresh"] for x in rows], rj["nLrefresh"])
+    print("== TGV16 M 20: %d fallback lines; attempt rates %s; reason %s; nLrefresh per line %s (sum %d = rung %d)" % (
+        len(fbl), [round(max(x["attempt_rates"]), 2) for x in fbl], fbl[0]["attempt_reason"][:60],
+        [x["nLrefresh"] for x in rows], sum(x["nLrefresh"] for x in rows), rj["nLrefresh"]))
     # a failure (a non-finite state injected after step 2, test-only flag) -> the dump
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     r = subprocess.run([sys.executable, "-B", PROBE, "--case", "TGV16", "--ladder", "2", "--steps", "4", "--extend", "0",

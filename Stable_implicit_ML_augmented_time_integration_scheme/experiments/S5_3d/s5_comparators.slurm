@@ -26,7 +26,7 @@ echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  partition ${SLURM_JOB_P
 chk() { local f=$1 want=$2 got; got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (code/stamp.py)
 chk $D/experiments/S5_3d/code/s5_run.py 0db32318ea1d1fd269ccd0c9279a81b4da8bf2e6243644074e077ffb6472ef6a
-chk $D/integrators/scheme/rhem3.py ac6ec012a9c300e044c61d5f17d54a8a5b4dbd7fe85cfb056aa609aee85410bf
+chk $D/integrators/scheme/rhem3.py 554db49aaba73dfa7629f572022c4002e34ad637bbf505e4cb1a74b74890093c
 chk $D/integrators/scheme/march3.py e10644b43ac73ec8f088e9d844ccaa83e4361e3f9e833fcd0cfbe079633a05fd
 chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
 chk $D/integrators/tools/ledger3d.py 7f2d13e5e986e3fb270f8a607ed6254753ec3b13550015dc7c2401768f98e8f4

@@ -269,7 +269,8 @@ class _OneStepFail(Exception):
 
 class Counters3(R2.Counters):
     KEYS = R2.Counters.KEYS + ("n_pass", "n_Lrefresh", "n_Lform", "n_predfb", "n_predguard", "n_firstest", "n_NN",
-                               "n_MAC", "n_feat", "n_est_check", "n_subfb", "n_starthalve", "n_rampsteps", "n_inadm")
+                               "n_MAC", "n_feat", "n_est_check", "n_subfb", "n_starthalve", "n_rampsteps", "n_inadm",
+                               "n_Lrefresh_pass", "n_Lrefresh_sub")   # n_Lrefresh = pass (formula) + sub (start / sub-steps)
 
 
 def _size(a):
@@ -648,6 +649,17 @@ class RHEM3(R2.RHEM2):
             # GPU a RuntimeError is how XLA reports OOM / device errors, which must not be retried as sub-steps)
             self.last_bad = {"t": float(S["t"] + dt), "reason": reason, "u_bad": self._last_iter, "u_good": S["u"],
                              "passes": list((self._att or {}).get("corr") or [])}
+        # the rejected formula attempt, for the logs only (no training record; the numerics never read it): its passes
+        # (q per pass, |du|), its slow-pass refreshes, the reason it was rejected, the e_prev its stop rule used
+        lst_ = getattr(self, "_last_st", None) or {}             # set at the top of this attempt's _step_body
+        hist_ = lst_.get("hist") or []
+        attempt = {"attempt_npass": len(hist_),
+                   "attempt_rates": [float(c["rate"]) for c in hist_ if c.get("rate") is not None],
+                   "attempt_du": [float(c["du"]) for c in hist_ if c.get("du") is not None],
+                   "attempt_modes": [c.get("mode") for c in hist_],
+                   "attempt_Lrefresh_at": [list(x) for x in lst_.get("Lref_at", [])],
+                   "attempt_reason": reason, "attempt_first": S.get("e_prev") is None,
+                   "attempt_e_prev_used": (float(lst_["e_prev"]) if lst_.get("e_prev") is not None else None)}
         self._att = None
         # the rejected attempt's slow-pass refreshes are NOT the redundant refresh work of a main step (C_refresh counts
         # the accepted main steps only, as the 1-D definition; 1-D cannot separate them in a run with sub-step
@@ -677,6 +689,7 @@ class RHEM3(R2.RHEM2):
         rec = {"t": t1, "dt": dt, "status": "accepted", "kind": "three_step_substep_fallback", "t_from": S["t"],
                "substep_fallback": True, "fallback_reason": reason, "e_est": None, "npass": 0, "stop": "substeps",
                "modes": [], "rho": [], "rates": []}
+        rec.update(attempt)
         rec.update(self.cnt.diff(s0))
         rec["ledger"] = _ckeys(self.led.diff(l0))
         rec["wall_s"] = time.perf_counter() - t0w
@@ -755,6 +768,7 @@ class RHEM3(R2.RHEM2):
             if want_refresh:
                 refreshed += 1
                 self.cnt.d["n_Lrefresh"] += 1
+                self.cnt.d["n_Lrefresh_sub"] += 1                # a one-step (start ramp / sub-step) refresh
                 setup(u)
                 want_refresh = False
             nd_prev = nd
@@ -1179,6 +1193,7 @@ class RHEM3(R2.RHEM2):
                         refreshed += 1
                         st.setdefault("Lref_at", []).append((int(it), float(rho)))
                         self.cnt.d["n_Lrefresh"] += 1
+                        self.cnt.d["n_Lrefresh_pass"] += 1           # a slow-pass refresh of the formula's passes
                         # the REDUNDANT work of a slow-pass refresh (Sanaa 22 Oct, C_adj = Cmeas - C_start - C_refresh;
                         # the 1-D definition, HOI benchmark/main_plots_v3_adjusted.py:7-14 REFRESH_MULTISET: L formed
                         # again + the E^-1 set-up + r (setup), one G(u), dup = -g and its norm), all of it charged to the

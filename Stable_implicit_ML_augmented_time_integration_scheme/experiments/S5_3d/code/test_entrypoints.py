@@ -38,6 +38,9 @@ def loops(txt):
         if not m:
             continue
         var, items = m.group(1), m.group(2)
+        if items.strip() == "$PCASES":                       # s5_probe.slurm: the cases come from S5_PROBE_CASES
+            dm = re.search(r'PCASES=\$\{S5_PROBE_CASES:-"([^"]+)"\}', txt)
+            items = dm.group(1) if dm else items
         j = i + 1
         while j < len(lines) and lines[j].strip() != "done":
             body = lines[j]
@@ -60,6 +63,7 @@ def expand(cmd, var, case, root):
     else:
         c = c.replace("$" + var, case[0])
     c = c.replace("timeout 40m ", "").replace("timeout 60m ", "").replace("timeout 120m ", "")
+    c = c.replace("$(plad %s)" % case[0], "").replace("$(plad $c)", "").replace("$PSTOP", "")   # probe options (env)
     return c.split()
 
 

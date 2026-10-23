@@ -75,15 +75,16 @@ def failure_reason(row, steps):
     return None
 
 
-def next_rungs(ladder, done, extend):
+def next_rungs(ladder, done, extend, stop_at_rejected=False):
     """the rungs still to run: the given ladder, then x GROW from its last rung (at most extend more); done = {M: row}
-    of finished rungs; nothing at or above the smallest recorded failing M runs"""
+    of finished rungs; nothing at or above the smallest recorded failing M runs.  stop_at_rejected (Sanaa 22 Oct, flag
+    --stop-at-rejected): a recorded rejected-regime rung also ends the ladder (cheap probe: no long sub-stepping climb)"""
     seq = list(ladder)
     m = float(ladder[-1])
     for _ in range(int(extend)):
         m = m * GROW
         seq.append(float("%.4g" % m))
-    failed = [M for M, r in done.items() if r.get("failure")]
+    failed = [M for M, r in done.items() if r.get("failure") or (stop_at_rejected and r.get("rejected_regime"))]
     fmin = min(failed) if failed else float("inf")           # a recorded failure ends the ladder there, whatever the
     out = []                                                 # ladder given on the rerun
     for M in seq:
@@ -129,7 +130,27 @@ def failure_dump(out_dir, M, row, last_good, sch, trace):
     return d
 
 
-def run_rung(case, M, steps, out_dir=None, stats=None, inject_nan_after=None, dumps=False):
+ATTEMPT_KEYS = ("attempt_npass", "attempt_rates", "attempt_du", "attempt_modes", "attempt_Lrefresh_at",
+                "attempt_reason", "attempt_first", "attempt_e_prev_used")
+
+
+def env_ref(root, campaign):
+    """where this job's environment is recorded: logs/<campaign>/env_<job>_start.json (code/envsnap.py), the code tree
+    (S5_CODE_ROOT, else this file's tree) and its deployed commit (DEPLOY_COMMIT.txt shipped by deploy.sh)"""
+    job = os.environ.get("SLURM_JOB_ID", "nojob")
+    code_root = os.environ.get("S5_CODE_ROOT") or os.path.dirname(os.path.dirname(os.path.dirname(CODE)))
+    commit = None
+    try:
+        for ln in open(os.path.join(code_root, "DEPLOY_COMMIT.txt")):
+            if ln.startswith("commit "):
+                commit = ln.split(" ", 1)[1].strip()
+    except OSError:
+        pass
+    return {"env_snapshot": os.path.join(root, "logs", campaign, "env_%s_start.json" % job), "job_id": job,
+            "code_root": code_root, "deployed_commit": commit}
+
+
+def run_rung(case, M, steps, out_dir=None, stats=None, inject_nan_after=None, dumps=False, env=None):
     """one rung; with out_dir: the per-step log json/steps_M<M>.jsonl (one line per step, ml3d.stepslog columns + kind,
     ref_err / e_ratio always null: no reference is read) and, on failure with dumps on, the dump"""
     import jax.numpy as jnp
@@ -149,10 +170,22 @@ def run_rung(case, M, steps, out_dir=None, stats=None, inject_nan_after=None, du
         fh = open(os.path.join(out_dir, "json", "steps_M%s.jsonl" % _tag(M)), "w")   # an unfinished rung restarts
     k = [0]
 
-    def log(S, rec, kind, solves):
+    def log(S, rec, kind, solves, extra=None):
+        fb = bool(rec.get("substep_fallback"))
+        if fb:                                                    # the REJECTED formula attempt's passes are the q of
+            rec = dict(rec, rates=rec.get("attempt_rates") or [],  # this line (the fallback itself has no passes)
+                       npass=rec.get("attempt_npass", 0), Lrefresh_at=rec.get("attempt_Lrefresh_at") or [])
         row_ = st.row(S, rec, step_index=k[0], solves=solves)        # first: block + the step wall
         row_["ref_err"] = row_["e_ratio"] = None                       # no reference in the probe
-        row_["kind"] = kind
+        row_["kind"] = "fallback" if fb else kind
+        row_["n_Lrefresh_pass"] = int(rec.get("n_Lrefresh_pass", 0) or 0)   # slow-pass (formula) refreshes
+        row_["n_Lrefresh_sub"] = int(rec.get("n_Lrefresh_sub", 0) or 0)     # start / sub-step one-step refreshes
+        if fb:
+            for k_ in ATTEMPT_KEYS:
+                row_[k_] = rec.get(k_)
+            row_["fallback_reason"] = rec.get("fallback_reason")
+        if extra:
+            row_.update(extra)
         if fh is not None:
             stepslog.StepStats.write(fh, row_)
         st.end_of_lane_work()
@@ -168,7 +201,9 @@ def run_rung(case, M, steps, out_dir=None, stats=None, inject_nan_after=None, du
 
     def on_start(S, recs):
         solves = case.prob.take()
-        log(S, {"dt": dt, "npass": 0}, "start_ramp1d", solves)
+        r0 = dict((recs or [{}])[0])                              # the ramp record: its counters (its refreshes)
+        r0.update(dt=dt, npass=0)
+        log(S, r0, "start_ramp1d", solves, extra={"env": env})
         last_good.update(u=S["u"], t=float(S["t"]), k=0)
 
     row = {"case": case.name, "M": M, "dt": dt, "h_rk3": case.h, "t0": case.t0, "t_end_planned": t_end,
@@ -196,8 +231,13 @@ def run_rung(case, M, steps, out_dir=None, stats=None, inject_nan_after=None, du
                nswitch=int(c.get("n_switch", 0)), passes_mean=(sum(pp) / len(pp)) if pp else None,
                passes_max=max(pp) if pp else None, passes_per_step=pp,
                retraces=sch.retrace.retraced(), kernel_traces=dict(sch.retrace.traces))
+    row["nLrefresh_pass"] = int(c.get("n_Lrefresh_pass", 0))
+    row["nLrefresh_sub"] = int(c.get("n_Lrefresh_sub", 0))
+    row["env"] = env
     if stats is not None:
         row["compile"] = stats.take()                        # compile events of this rung (jax.monitoring)
+    import jaxstats
+    row["peak_memory"] = jaxstats.peak_memory()             # the process peak so far (JAX: peak_bytes_in_use)
     row["failure"] = failure_reason(row, steps)
     # the 1-D rejected regime (HOI benchmark/protocols.py:76): nsubfb > 0.5 nsteps, nsteps = the post-start steps
     row["nsteps"] = row["steps_done"]
@@ -272,6 +312,8 @@ def main(argv=None):
     ap.add_argument("--campaign", default=CAMPAIGN)
     ap.add_argument("--dumps", choices=("on", "off"), default="on",
                     help="failure dumps (last good / first bad state, reason, pass trace); default on")
+    ap.add_argument("--stop-at-rejected", action="store_true",
+                    help="end the ladder at the first rejected-regime rung as well as at the first failed run")
     ap.add_argument("--inject-nan-after", type=int, default=None, help=argparse.SUPPRESS)   # tests only
     a = ap.parse_args(argv)
     ladder = [float(x) for x in a.ladder.split(",")] if a.ladder else [float(x) for x in LADDERS[a.case]]
@@ -283,7 +325,7 @@ def main(argv=None):
         r = _load(p)
         if r and r.get("steps_planned") == a.steps:
             done[float(r["M"])] = r
-    todo = next_rungs(ladder, done, a.extend)
+    todo = next_rungs(ladder, done, a.extend, a.stop_at_rejected)
     for M in sorted(done):
         print("== SKIP (finished): M %g %s" % (M, done[M].get("failure") or "completed"))
     import jaxstats
@@ -293,13 +335,15 @@ def main(argv=None):
     proc = {"context_s": time.perf_counter() - t_ctx, "context_compile": stats.take() if stats else None}
     for M in todo:
         row = run_rung(case, M, a.steps, out_dir=out_dir, stats=stats, inject_nan_after=a.inject_nan_after,
-                       dumps=a.dumps == "on")
+                       dumps=a.dumps == "on", env=env_ref(a.root, a.campaign))
         S5.write_json_atomic(os.path.join(out_dir, "json", "rung_M%s.json" % _tag(M)), row)
         done[float(M)] = row
         print("== %s M %g: %s, steps %d, sub-step fallbacks %d, L refreshes %d, acoustic CFL %.2f, wall %.1f s" % (
             a.case, M, row["failure"] or "completed", row["steps_done"], row["nsubfb"], row["nLrefresh"],
             row["acoustic_cfl_t0"], row["wall_s"]), flush=True)
-        if row["failure"]:
+        if row["failure"] or (a.stop_at_rejected and row.get("rejected_regime")):
+            if not row["failure"]:
+                print("== %s M %g: rejected regime -> ladder stops here (--stop-at-rejected)" % (a.case, M), flush=True)
             break
     if todo:
         proc["peak_memory"] = jaxstats.peak_memory()
