@@ -386,7 +386,8 @@ def trace(family, arm, picard_rate, Nt=None, write=True):
 # and every counter: trace_same); error at T vs the cached Radau reference (evaluate._ref_guard: refcache read only, never built).
 # The trace is sys.settrace on rhem3 corrections() at three source lines found by text (no line numbers, nothing in the scheme):
 #   V3_PASS_LINE    every correction pass, after the update and the bound: |d_k| = |Phi(u_k) - u_k|, |c_k| = |s net_k|,
-#                   |d_k + c_k| (the applied update), the stop rate (Phi secant on the ML-N rules), the residual ratio
+#                   |d_k + c_k| (the applied update), the stop rate q_stop (q_stop_is: phi_secant on the ML-N rules, D_rate on
+#                   corrected_rate), the Phi-secant q_phi_secant and the D-rate q_drate under their own names, the residual ratio
 #                   |d_k| / |d_{k-1}|, the corrected-iteration ratio |d_k + c_k| / |d_{k-1} + c_{k-1}|, fac, the base bound
 #                   fac |d_k|, the NN2 bound fac |d_k| + |c_k|, theta e_prev, q_in, s, which test stops the pass
 #   V3_RATE_LINE    the rate test rho > picard_rate (every pass with rho, incl. the failing one)
@@ -501,13 +502,20 @@ def attach_v3_trace(s, shadow=True):
                 else: by = 'base_bound_drop_c' if drop else (('nn2_bound' if v3r else 'base_bound') if nn2_ok else ('floor' if floor_ok else ''))
                 gate = getattr(me, '_gate', None)
                 r = dict(step=cur['step'], attempt=cur['attempt'], k=int(L['it']), mode=mode, d_norm=d, c_norm=c, dc_norm=dc,
-                         q_stop=_fnum(L['srate']), q_phi_secant=(_fnum(L['srate']) if (v3r and int(L['it']) > 0) else math.nan),
+                         q_stop=_fnum(L['srate']), q_stop_is=('D_rate' if crate else 'phi_secant' if v3r else 'base_rate'),
+                         # L010 (23 Oct): the Phi-secant and the D-rate under their own names; q_phi_secant was srate, i.e. the D-rate in
+                         # corrected_rate arms. q_phi_secant = the scheme's Phi-secant of the pass (rhem3 local phi_secant when it has
+                         # one, else rate: the secant the ML-N rules test); q_drate = |D_k| / |D_{k-1}| (local D_rate, else srate on
+                         # corrected_rate, else from the traced norms)
+                         q_phi_secant=(_fnum(L['phi_secant'] if 'phi_secant' in L else L['rate']) if (v3r and int(L['it']) > 0) else math.nan),
+                         q_drate=(_fnum(L['D_rate'] if 'D_rate' in L else (L['srate'] if crate else (dc / p['dc_norm'] if p and p['dc_norm'] > 0 else math.nan)))
+                                  if (v3r and int(L['it']) > 0) else math.nan),
                          q_resid=(d / p['d_norm'] if p and p['d_norm'] > 0 else math.nan), q_corrected=(dc / p['dc_norm'] if p and p['dc_norm'] > 0 else math.nan),
                          fac=fac, base_bound=bb, nn2_bound=nb, threshold=thr, theta=th, e_prev=_fnum(ep), base_ok=bool(base_ok), nn2_ok=bool(nn2_ok) if v3r else '',
                          floor_ok=bool(floor_ok), stopped=bool(by), stop_by=by, q_in=_fnum(L.get('q_in')), s=_fnum(L.get('sc')),
                          refreshed_so_far=int(L['refreshed']), first_step=cur['first'], exception='')
                 # the step's accepted update under each rule: drop -> Phi(u_k) (|d_k|), else u_k + d_k + c_k
-                r.update(trace_applied_norm=(d if drop else dc), trace_corrected_update_norm=dc, trace_rho_fallback=r['q_resid'], trace_q_phi_secant=r['q_phi_secant'],
+                r.update(trace_applied_norm=(d if drop else dc), trace_corrected_update_norm=dc, trace_rho_fallback=r['q_resid'], trace_q_phi_secant=r['q_phi_secant'], trace_q_drate=r['q_drate'], trace_q_stop_is=r['q_stop_is'],
                          trace_c_over_d=(c / d if d > 0 else math.nan), trace_q_in_pass0_source=(getattr(me, '_q_in_pass0_source', '') if int(L['it']) == 0 else ''), trace_drate_bound=drb, trace_drate_ok=(bool(drb <= thr) if crate else ''),
                          trace_gate_q=(_fnum(getattr(me, '_gate_q', math.nan)) if gate is not None else math.nan),
                          trace_gate_on=(bool(getattr(me, '_gate_on', False)) if gate is not None else ''),

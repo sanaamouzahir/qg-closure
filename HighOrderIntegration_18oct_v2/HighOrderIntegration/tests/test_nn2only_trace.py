@@ -494,3 +494,23 @@ def test_accepted_state_test_is_bookkeeping(models):
     u, c, led, _ = _run(_build(*ARMS['base']))
     n = c['nsteps']; bk = lambda k: led.get(('bk', k), 0)
     assert bk('admissible') >= n and bk(f'norm[n={u.size}]') >= 2 * n and bk(f'vop[n={u.size}]') >= n
+
+def test_trace_secant_and_drate_distinct_columns(models):
+    """L010 (23 Oct): the trace's q_phi_secant is the Phi-secant in EVERY arm (it was srate = the D-rate in corrected_rate arms);
+    the D-rate is q_drate; q_stop_is names which one the stop test used. corrected_rate: q_drate = |D_k| / |D_{k-1}| = q_stop and
+    the trace's base bound is fac(q_phi_secant) |d_k|; ML-N (N2): q_phi_secant = q_stop."""
+    rec = _run(_build('rHEM3-base', dict(pass_net='n2_v3', pass_stop='corrected_rate')), trace=True)[3]
+    P = [p for p in rec['passes'] if p['mode'] == 'picard' and p['step'] >= 0]
+    n = differ = 0
+    for a, b in zip(P, P[1:]):
+        if (a['step'], a['attempt']) != (b['step'], b['attempt']) or b['k'] != a['k'] + 1 or b['refreshed_so_far'] != a['refreshed_so_far']: continue
+        assert b['q_stop_is'] == 'D_rate' and b['trace_q_drate'] == b['q_drate'] and b['trace_q_phi_secant'] == b['q_phi_secant']
+        assert math.isclose(b['q_drate'], b['dc_norm'] / a['dc_norm'], rel_tol=1e-12) and math.isclose(b['q_drate'], b['q_stop'], rel_tol=1e-12)
+        assert math.isfinite(b['q_phi_secant']) and math.isclose(b['base_bound'], R3.stop_factor(b['q_phi_secant'], 'exact') * b['d_norm'], rel_tol=1e-12)
+        differ += int(not math.isclose(b['q_phi_secant'], b['q_drate'], rel_tol=1e-9)); n += 1
+    assert n >= 2 and differ >= 1, (n, differ)          # the two rates are different quantities: one column cannot hold both
+    rec = _run(_build('rHEM3-base', dict(pass_net='n2_v3')), trace=True)[3]
+    Q = [p for p in rec['passes'] if p['mode'] == 'picard' and p['step'] >= 0 and p['k'] > 0]
+    assert Q and all(p['q_stop_is'] == 'phi_secant' and math.isclose(p['q_phi_secant'], p['q_stop'], rel_tol=1e-12) for p in Q)
+    assert all(p['q_stop_is'] == 'base_rate' and math.isnan(p['q_phi_secant']) and math.isnan(p['q_drate'])
+               for p in _run(_build('rHEM3-base', {}), trace=True)[3]['passes'])
