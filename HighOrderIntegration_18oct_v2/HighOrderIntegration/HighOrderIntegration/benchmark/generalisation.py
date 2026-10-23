@@ -33,7 +33,9 @@ tables (stage 0 is sequential and alone) would take the job past ~2 h.
   python -m HighOrderIntegration.benchmark.generalisation write-cells [PATH]   # the cell list (default benchmark/generalisation_cells_20261023.json)
   python -m HighOrderIntegration.benchmark.generalisation refs --workers N     # build every missing Radau reference (refcache.build)
   python -m HighOrderIntegration.benchmark.generalisation evaluate <evaluate.py arguments>   # evaluate with the new groups admitted
-  python -m HighOrderIntegration.benchmark.generalisation plots --tables DIR --case FOLDER --root R --job-id J --run-date D --arms SPEC
+  python -m HighOrderIntegration.benchmark.generalisation trace-cells <fullT trace-cells arguments>   # the stop trace, same
+  python -m HighOrderIntegration.benchmark.generalisation plots --tables DIR --case FOLDER --root R --job-id J --run-date D --run-time HHMM --arms SPEC
+  python -m HighOrderIntegration.benchmark.generalisation campaign [CASE]       # the campaign path under the model folder
   python -m HighOrderIntegration.benchmark.generalisation cases                # 'folder group_low group_high family' lines (the job script)
   python -m HighOrderIntegration.benchmark.generalisation input-audit          # equation x net channel: run-time content vs training meaning
 """
@@ -41,6 +43,17 @@ import os, sys, json, math, argparse
 import numpy as np
 
 CAMPAIGN = 'NN2_generalisation_high_q_test_cases'
+def campaign_path(case=None):
+    """the campaign level of the tree (Sanaa, 23 Oct): UNDER the model folder, a sibling of the main job's campaign folder:
+    <model>/NN2_generalisation_high_q_test_cases/<case>. arm_tree.campaign_path when that helper exists (one source), else the
+    model folder of arm_tree (MODEL, or CAMPAIGN_NN2ONLY where that is still the model folder); posix '/' joins (cluster paths)"""
+    import posixpath
+    from . import arm_tree as AT
+    if hasattr(AT, 'campaign_path') and hasattr(AT, 'GENERALISATION_CAMPAIGN'):
+        if AT.GENERALISATION_CAMPAIGN != CAMPAIGN: raise ValueError(f'arm_tree.GENERALISATION_CAMPAIGN {AT.GENERALISATION_CAMPAIGN!r} != {CAMPAIGN!r}')
+        return AT.campaign_path(AT.GENERALISATION_CAMPAIGN, case).replace(chr(92), '/')
+    model = getattr(AT, 'MODEL', AT.CAMPAIGN_NN2ONLY)
+    return posixpath.join(model, CAMPAIGN, *([case] if case else []))
 CELLS_FILE = 'generalisation_cells_20261023.json'
 
 # low group -> the test case (folder in words, group words for arm_tree, why J - L is local, what the velocity channel gets).
@@ -210,6 +223,89 @@ def install():
     return E
 
 
+# ------------------------------------------------------------------------------------------------ the arms (Sanaa, 23 Oct: 8 arms)
+# The 8 arms of the main job WITHOUT the epsilon-weighted one: every key of benchmark/arm_tree.py ARMS except ARMS_LEFT_OUT, with the
+# table's spec; the two arms whose table spec is still a placeholder get the rhem3 stop rules of commit ea95704a (register_stop_rule
+# 'trust_charge' = R2, 'drate_dc' = R3c beta 0.5) on the in-loop net, filled IN THIS PROCESS ONLY (arm_tree.py is not edited).
+ARMS_LEFT_OUT = ('N2loop_eps_phi',)
+FILL_SPECS = {'N2loop_trust_charge': 'rHEM3-base:pass_net=n2_v3_loop1,pass_stop=trust_charge',
+              'N2loop_drate_dc': 'rHEM3-base:pass_net=n2_v3_loop1,pass_stop=drate_dc'}
+
+
+def arm_specs():
+    """'k=spec;...' of the 8 arms (table order); a placeholder outside FILL_SPECS, or a FILL_SPECS arm the table already specifies
+    differently, is refused (ValueError)"""
+    from . import arm_tree as AT
+    out = []
+    for k, a in AT.ARMS.items():
+        if k in ARMS_LEFT_OUT: continue
+        sp = a['spec']
+        if k in FILL_SPECS:
+            if sp is not None and sp != FILL_SPECS[k]: raise ValueError(f'arm {k}: the table spec {sp!r} differs from {FILL_SPECS[k]!r}')
+            sp = FILL_SPECS[k]; a['spec'] = sp
+        if sp is None: raise ValueError(f'arm {k} is a placeholder in arm_tree.ARMS and not filled here')
+        out.append(f'{k}={sp}')
+    return ';'.join(out)
+
+
+def check_arms(spec, rules, echo=print):
+    """every arm CONSTRUCTED through the production path (evaluate.parse_arms -> REGISTRY[scheme](eq, backend=protocols.BACKEND,
+    **opts)) on a new equation (F8, M = 64): its pass_stop is a registered stop rule, its rule set is `rules`, and under g6 the
+    slow-pass threshold and the stop cap are 0.98 (global rule 1). Returns 0, or raises ValueError naming the arm."""
+    from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
+    from ..integrators.registry import REGISTRY
+    from ..integrators.sanaa import rhem3 as R
+    from . import protocols as PR
+    from ..equations import FAMILIES
+    arms = E.parse_arms(spec)
+    for k, (sc, o) in arms.items():
+        if sc not in REGISTRY: raise ValueError(f'arm {k}: scheme {sc!r} not in the registry')
+        if 'pass_stop' in o and o['pass_stop'] not in getattr(R, 'STOP_RULES', {o['pass_stop']: None}):
+            raise ValueError(f'arm {k}: pass_stop={o["pass_stop"]!r} is not a registered stop rule')
+        s = REGISTRY[sc](FAMILIES['F8'](M=64), backend=PR.BACKEND, **dict(o))
+        rv = getattr(s, 'rules_v', None)
+        if rv != rules: raise ValueError(f'arm {k}: rule set {rv!r}, required {rules!r}')
+        pr = float(s._picard_rate); cap = float(getattr(R, 'G6_RATE', 0.98))
+        if rules.startswith('g6') and abs(pr - 0.98) > 1e-12: raise ValueError(f'arm {k}: picard_rate {pr} != 0.98')
+        echo(f'arms OK {k}: {sc} {dict(o)} rules {rv} picard_rate {pr:g} cap {cap:g}')
+    return 0
+
+
+def check_rows(rows_dir, spec, conv, rules, echo=print):
+    """every row of rows_dir/rows_*.csv on the cost convention AND the rule set; every arm of spec has rows; no foreign arm"""
+    import glob, csv
+    from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
+    keys = set(E.parse_arms(spec)); seen = set(); n = 0
+    files = sorted(glob.glob(os.path.join(rows_dir, 'rows_*.csv')))
+    if not files: raise ValueError(f'no rows_*.csv in {rows_dir}')
+    for fp in files:
+        with open(fp, newline='') as fh:
+            for r in csv.DictReader(fh):
+                n += 1; seen.add(r.get('arm'))
+                if r.get('cost_convention') != conv: raise ValueError(f'{fp}: row {r.get("arm")} {r.get("label")} cost_convention {r.get("cost_convention")!r}')
+                if r.get('scheme_rules') != rules: raise ValueError(f'{fp}: row {r.get("arm")} {r.get("label")} scheme_rules {r.get("scheme_rules")!r}')
+    if seen != keys: raise ValueError(f'{rows_dir}: arms in rows {sorted(seen)} != arms {sorted(keys)}')
+    echo(f'rows OK: {n} rows in {len(files)} files, all on {conv} and {rules}, arms {sorted(seen)}'); return 0
+
+
+def check_trace(trace_dir, spec, rules, echo=print):
+    import csv
+    from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
+    keys = set(E.parse_arms(spec)); p = os.path.join(trace_dir, 'csv', 'runs.csv')
+    with open(p, newline='') as fh: rs = list(csv.DictReader(fh))
+    bad = [r for r in rs if r.get('scheme_rules') != rules]
+    if bad: raise ValueError(f'{p}: {len(bad)} traced runs not on {rules} (first: {bad[0].get("arm")} {bad[0].get("cell")})')
+    if {r.get('arm') for r in rs} != keys: raise ValueError(f'{p}: arms {sorted({r.get("arm") for r in rs})} != {sorted(keys)}')
+    echo(f'trace OK: {len(rs)} runs on {rules}, arms {sorted(keys)}'); return 0
+
+
+def run_folder(run_date, rules, run_time):
+    """the run folder name by arm_tree.run_folder (date + HHMM when that API takes a time, else date only)"""
+    import inspect
+    from . import arm_tree as AT
+    return AT.run_folder(run_date, rules, run_time) if len(inspect.signature(AT.run_folder).parameters) >= 3 else AT.run_folder(run_date, rules)
+
+
 # ------------------------------------------------------------------------------------------------ references
 def _ref_one(args):
     fam, kw = args
@@ -254,6 +350,7 @@ def extra_kinds(key, D, root, campaign, run):
     from . import arm_plots as AP, arm_tree as AT, main_plots_v3 as MP
     from .figures import equation_title
     f = AP.f; who = (AT.BASE,) if key == AT.BASE else (key, AT.BASE); out = {}
+    if hasattr(AP, '_ARM'): AP._ARM[0] = key        # newer arm_plots: the arm's plain-English title opens every canvas title
     def add(kind, p): out.setdefault(kind, []).append(p)
     okind = 'order_of_accuracy_base_only' if key == AT.BASE else 'order_of_accuracy_vs_base'
     skind = 'largest_stable_step_base_only' if key == AT.BASE else 'largest_stable_step_vs_base'
@@ -306,17 +403,20 @@ def extra_kinds(key, D, root, campaign, run):
     return out
 
 
-def plots(tables, case, root, job_id, run_date, arms_spec, echo=print):
+def plots(tables, case, root, job_id, run_date, run_time, arms_spec, echo=print):
     """one test case: arm_plots (the vs-base kinds, ML arms) + the base arm's files + the extra order / stable-step canvases; README
     note; outputs json per arm updated; 'OUTPUTS:' list. Returns the exit code (3: an arm with rows and 0 PNG)."""
     install()
     from . import arm_plots as AP, arm_tree as AT
-    campaign = f'{CAMPAIGN}/{case}'
+    campaign = campaign_path(case)
     keys = AT.arm_keys(arms_spec); ml = [k for k in keys if k != AT.BASE]
     D = AP.load(tables)
-    rc, res = AP.run(tables, root, job_id, run_date, campaign, ml, None, 1, False, list(VS_BASE_KINDS), echo=echo)
+    import inspect
+    kw = dict(run_time=run_time) if 'run_time' in inspect.signature(AP.run).parameters else {}
+    arm_specs()                                     # fills the two placeholder specs in this process (README / identity)
+    rc, res = AP.run(tables, root, job_id, run_date, campaign, ml, None, 1, False, list(VS_BASE_KINDS), echo=echo, **kw)
     rules = next(iter(D['rules']), None); conv = next(iter(D['conv']), 'unknown')
-    rn = AT.run_folder(run_date, rules)
+    rn = run_folder(run_date, rules, run_time)
     if AT.BASE in keys: res = list(res) + [AP.do_arm(AT.BASE, D, root, campaign, rn, job_id, rules, conv, kinds=['none'])]
     bad = 0; lines = ['OUTPUTS (test case %s):' % case]
     for r in res:
@@ -344,6 +444,23 @@ def main(argv=None):
     cmd, rest = argv[0], argv[1:]
     if cmd == 'evaluate':
         E = install(); r = E.main(rest); return int(r or 0)
+    if cmd == 'trace-cells':                         # the stop trace with the new groups admitted (pool workers fork from here)
+        install(); from ..ml.validation import fullT as FT
+        try: FT.main(['trace-cells'] + rest)
+        except SystemExit as e:
+            if isinstance(e.code, int) or e.code is None: return int(e.code or 0)
+            print(e.code, flush=True); return 2
+        return 0
+    if cmd == 'arms': print(arm_specs()); return 0
+    if cmd == 'run-folder': print(run_folder(rest[0], rest[2], rest[1])); return 0      # run-folder DATE HHMM RULES
+    if cmd in ('check-arms', 'check-rows', 'check-trace'):
+        try:
+            if cmd == 'check-arms': return check_arms(rest[0], rest[1])
+            if cmd == 'check-rows': return check_rows(*rest[:4])
+            return check_trace(*rest[:3])
+        except (ValueError, OSError) as e: print(f'{cmd}: REFUSED: {e}', flush=True); return 2
+    if cmd == 'campaign':
+        print(campaign_path(rest[0] if rest else None)); return 0
     if cmd == 'cases':
         for f, lo, hi in groups(): print(CASES[lo]['folder'], lo, hi, f)
         return 0
@@ -358,10 +475,10 @@ def main(argv=None):
     if cmd == 'refs':
         ap.add_argument('--workers', type=int, default=1); a = ap.parse_args(rest); return refs(a.workers)
     if cmd == 'plots':
-        for o in ('--tables', '--case', '--root', '--job-id', '--run-date', '--arms'): ap.add_argument(o, required=True)
+        for o in ('--tables', '--case', '--root', '--job-id', '--run-date', '--run-time', '--arms'): ap.add_argument(o, required=True)
         a = ap.parse_args(rest)
         if a.case not in {c['folder'] for c in CASES.values()}: ap.error(f'--case {a.case}: not a test case folder')
-        return plots(a.tables, a.case, a.root, a.job_id, a.run_date, a.arms)
+        return plots(a.tables, a.case, a.root, a.job_id, a.run_date, a.run_time, a.arms)
     print(f'unknown command {cmd!r}\n' + __doc__); return 2
 
 

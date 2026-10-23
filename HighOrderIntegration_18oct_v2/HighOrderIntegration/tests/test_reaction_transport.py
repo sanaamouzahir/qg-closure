@@ -168,7 +168,7 @@ def _fixture_tables(d):
         for N in (8, 16, 32, 128):
             dt = 0.25 / N; err = 3.0 * dt ** 5; cm = s * 40.0 * N
             rows.append(dict(arm=arm, label=f'x_Nt{N}', family=fam, setting=st, M=256, Nt=N, dt=dt, err=err, stable=True, rejected_regime=False,
-                             Cmeas=cm, C_f=0.75 * cm, T_f=1.0, C_L_apply=0.25 * cm, T_L_apply=1.0, C_bookkeeping_excluded=0.1 * cm,
+                             Cmeas=cm, C_pass=0.75 * cm, T_pass=1.0, C_main=0.25 * cm, T_main=1.0, C_bookkeeping_excluded=0.1 * cm,
                              passes_per_step=2.0 * s, nsubfb=0, nNN=(0 if arm == 'base' else 2 * N), nsteps=N - 3,
                              cost_convention='nofeat_nobk_arith_v1', scheme_rules='g6_20261023'))
             cells.append(dict(family=fam, setting=st, M=256, Nt=N, dt=dt, method=arm, kind='v3_arm', err=err, stable=True, rejected_regime=False, Cmeas=cm))
@@ -182,11 +182,18 @@ def test_case_plots_on_fixture(tmp_path):
     """the per-case plot driver writes PNGs for base (base alone) and the ML arm (vs base), the README note, the outputs json"""
     from HighOrderIntegration.benchmark import generalisation as G, arm_tree as AT, arm_plots as AP
     tabs = tmp_path / 'tables'; tabs.mkdir(); _fixture_tables(str(tabs)); root = tmp_path / 'testing'
-    lines = []
-    rc = G.plots(str(tabs), 'buckley_leverett_local_never_seen', str(root), 'J1', '2026-10-23',
-                 'base=rHEM3-base;N2=rHEM3-base:pass_net=n2_v3', echo=lambda s, **k: lines.append(s))
+    lines = []; titles = []; hook = lambda fig, path: titles.append((path, fig._suptitle.get_text() if fig._suptitle else ''))
+    AP._SAVE_HOOKS.append(hook)
+    try:
+        rc = G.plots(str(tabs), 'buckley_leverett_local_never_seen', str(root), 'J1', '2026-10-23', '1530',
+                     'base=rHEM3-base;N2=rHEM3-base:pass_net=n2_v3', echo=lambda s, **k: lines.append(s))
+    finally: AP._SAVE_HOOKS.remove(hook)
     assert rc == 0, lines
-    camp = f'{G.CAMPAIGN}/buckley_leverett_local_never_seen'; run = 'run_2026-10-23_rules_g6_20261023'
+    for path, t in titles:                     # every canvas title opens with the arm's plain-English name
+        k = 'base' if 'base_picard_no_net' in path else 'N2'
+        if 'title' in AT.ARMS[k]: assert t.startswith(AT.ARMS[k]['title']), (path, t)   # arm_plots versions with arm titles
+    camp = G.campaign_path('buckley_leverett_local_never_seen'); run = G.run_folder('2026-10-23', 'g6_20261023', '1530')
+    assert camp == 'Step1_NoML_Step2_NNcorrection_Step3_NNest_NN2only/NN2_generalisation_high_q_test_cases/buckley_leverett_local_never_seen', camp
     for k, kinds in (('base', G.EXTRA_BASE), ('N2', G.EXTRA_ML + ('cost_vs_error_vs_base', 'passes_per_step_vs_base', 'net_calls_per_step', 'cost_breakdown'))):
         d = AT.arm_dir(str(root), 'png', camp, k, run)
         for kd in kinds:
