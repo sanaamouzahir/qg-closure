@@ -24,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 S5 = os.path.dirname(HERE)
 ROOT = os.path.dirname(os.path.dirname(S5))
 SCRIPTS = [os.path.join(S5, s) for s in ("s5_rhem3.slurm", "s5_comparators.slurm", "s5_cost.slurm", "s5_diag.slurm",
-                                               "s5_probe.slurm")] + \
+                                               "s5_probe.slurm", "ws_warmstart.slurm")] + \
     sorted(glob.glob(os.path.join(ROOT, "ml3d", "jobs", "*.slurm")))
 PROBE = r"""
 import runpy, sys

@@ -165,7 +165,18 @@ OPTIONS = {
                                    # a diagnostic of the probe / data logs, never on a priced run)
     "pass_secant": None,           # None: secant rate rules on iff a pass net is on (1-D v3 rule)
     "start": "half2",
+    "warm_start": "off",           # 'off' | 'on' (2026-10-22, design note item (h)): each shifted solve of E^-1 starts
+                                   # from the previous solve of the same shift, role family and dt (WARM_FAMILY) instead
+                                   # of 0; same operator, preconditioner, tolerance and cap.  'off' = bit-identical
 }
+# warm start: the store a solve reads its guess from.  Key = (family, shift, dt, complex data); the family of a role:
+# a slow-pass refresh re-evaluates G at the iterate of the pass just done (its guess = that pass's solve); the first-step
+# estimate shares the estimate's store; every other role its own (start ramp, sub-steps, predictor, passes, estimate)
+WARM_FAMILY = {"refresh": "pass", "est_first": "est"}
+# the action audit: every E^-1 action and every shifted solve is tagged with the role it serves (RHEM3._role)
+AUDIT_ROLES = ("pass", "refresh", "pred", "est", "est_first", "start", "substep", "newton", "other")
+AUDIT_KEYS = ("actions", "solves_r", "solves_c", "krylov_r", "krylov_c", "vcycles_r", "vcycles_c", "Bapply_r", "Bapply_c",
+              "warm_tried_r", "warm_tried_c", "warm_used_r", "warm_used_c")
 
 
 # Sanaa 2026-10-22: the option set of every S5 arm and of the ml3d lane (data generation and runs): NO Newton anywhere,
@@ -355,6 +366,11 @@ class RHEM3(R2.RHEM2):
         self._nest = 0
         self._q_meas = None
         self.noncontract = []                            # newton 'off': every non-contraction event (t, loop, pass, rate)
+        assert o["warm_start"] in ("off", "on"), o["warm_start"]
+        self.audit = {}                                  # {role: {AUDIT_KEYS: n}} (host-side counts, numerics untouched)
+        self._rtag = []                                  # explicit role tags (sub-step fallback, first-step estimate)
+        self._ws = {}                                    # warm start: (family, shift, dt, complex) -> last solve's y
+        self._a0 = {}
         self._kern = self._build_kernels()
 
     # ------------------------------------------------------------------------------------------- kernels (jitted on jax)
@@ -411,13 +427,110 @@ class RHEM3(R2.RHEM2):
         ss = getattr(self.prob_raw, "solves", None)
         n0 = len(ss) if isinstance(ss, list) else None
         fresh = LG.setup_is_fresh(self.L, g, dt)
+        role = self._role()
+        warm = self.o["warm_start"] == "on" and not (tan and self.tcyc is not None)
         with self.led.component("einv"):
             with self.led.atomic("solve_" + kind):
-                w = self.timer.time("solve_" + kind, R2.RHEM2.solve, self, g, v, dt, tan)
+                if warm:
+                    w = self.timer.time("solve_" + kind, self._solve_warm, g, v, dt, role)
+                else:
+                    w = self.timer.time("solve_" + kind, R2.RHEM2.solve, self, g, v, dt, tan)
             ss = getattr(self.prob_raw, "solves", None)
             rec = ss[-1] if (n0 is not None and isinstance(ss, list) and len(ss) > n0) else None
             LG.charge_solve_inner(self.led, kind, rec, fresh)
+            if rec is not None and rec.get("warm") and rec.get("nA_r0"):
+                # the guess's residual b - A x0: one operator application, priced as one more GMRES iteration (an upper
+                # bound: an iteration = V-cycle + application + orthogonalisation); exact count kept in warm_resid_<kind>
+                self.led.info("gmres_it_" + kind, int(rec["nA_r0"]))
+                self.led.info("warm_resid_" + kind, int(rec["nA_r0"]))
+        a = self._audit_row(role)
+        a["solves_" + kind] += 1
+        if rec is not None:
+            its = int(rec.get("vcycles") or 0)
+            a["krylov_" + kind] += its
+            a["vcycles_" + kind] += its
+            a["Bapply_" + kind] += int(rec.get("nB") or 0)
+            if rec.get("warm"):
+                a["warm_tried_" + kind] += 1
+                a["warm_used_" + kind] += int(bool(rec.get("warm_used")))
         return w
+
+    def _solve_warm(self, g, v, dt, role):
+        """rhem2.RHEM2.solve (same counters) through L.solve_x0 with the guess of the store (warm_start 'on')"""
+        cplx = isinstance(g, complex) and g.imag != 0.0
+        cz = isinstance(g, complex) or bool(self.p.xp.iscomplexobj(v))
+        key = (WARM_FAMILY.get(role, role), complex(g), float(dt), cz)
+        fx = getattr(self.L, "solve_x0", None)
+        if fx is None:
+            raise TypeError("warm_start 'on' needs an L with solve_x0 (rhs/jaxfluids_heat.L3D)")  # not a numerical failure: never caught as one
+        prev = self._ws.get(key)
+        y, cyc = fx(g, v, dt, None if prev is None else prev[4])
+        self._ws[key] = y
+        self.cnt.d["n_S_cplx" if cplx else "n_S_real"] += 1
+        self.cnt.vcyc.append(("c" if cplx else "r", cyc))
+        return y
+
+    # ------------------------------------------------------------------------------------------- action audit
+    def _role(self):
+        """the role an E^-1 action / shifted solve serves: the sticky ledger component ('start' = the start ramp,
+        'refresh' = a slow-pass L refresh), else an explicit tag ('substep' = the one-step sub-steps of a sub-step
+        fallback, 'est_first' = the first step's estimate at the predictor), else the innermost of the ledger components
+        pass / pred / est / newton, else 'other'.  A rejected formula attempt's counts move to 'rejected_<role>'."""
+        led = self.led
+        if led._sticky:
+            return led._sticky[-1]
+        if self._rtag:
+            return self._rtag[-1]
+        for c in reversed(led._comp):
+            if c in ("pass", "pred", "est", "newton"):
+                return c
+        return "other"
+
+    def _tag(self, role):
+        """an explicit role tag for the block (popped on exit, exceptions included)"""
+        import contextlib
+
+        @contextlib.contextmanager
+        def cm():
+            self._rtag.append(role)
+            try:
+                yield
+            finally:
+                self._rtag.pop()
+        return cm()
+
+    def _audit_row(self, role):
+        a = self.audit.get(role)
+        if a is None:
+            a = self.audit[role] = {k: 0 for k in AUDIT_KEYS}
+        return a
+
+    def _audit_snap(self):
+        return {r: dict(d) for r, d in self.audit.items()}
+
+    def _audit_relabel(self, snap, prefix="rejected_"):
+        """every count since snap moves from role r to prefix + r (a rejected formula attempt)"""
+        for r in list(self.audit):
+            if r.startswith(prefix):
+                continue
+            d0 = snap.get(r, {})
+            cur = self.audit[r]
+            moved = {k: cur[k] - d0.get(k, 0) for k in AUDIT_KEYS}
+            if any(moved.values()):
+                dst = self._audit_row(prefix + r)
+                for k, n in moved.items():
+                    cur[k] -= n
+                    dst[k] += n
+
+    def action_audit(self):
+        """{role: counts} plus 'total' (every role summed)"""
+        out = {r: dict(d) for r, d in sorted(self.audit.items())}
+        tot = {k: 0 for k in AUDIT_KEYS}
+        for d in self.audit.values():
+            for k in AUDIT_KEYS:
+                tot[k] += d[k]
+        out["total"] = tot
+        return out
 
     def kappa(self, u):
         if self.fields is None:
@@ -451,6 +564,7 @@ class RHEM3(R2.RHEM2):
     # ------------------------------------------------------------------------------------------- the rational action
     def einv(self, v, dt, tan=False):
         n = _size(v)
+        self._audit_row(self._role())["actions"] += 1
         if self._den == "E3":                            # the two-step package's start members (rhem2 poles)
             out = R2.RHEM2.einv(self, v, dt, tan)
         else:
@@ -609,6 +723,7 @@ class RHEM3(R2.RHEM2):
         self._att = None
         base = {"kind": "three_step", "t": S["t"] + dt, "t_from": S["t"], "dt": dt, "tight": bool(tight)}
         if self.o["rules"] == "1d":
+            self._a0 = self._audit_snap()
             return self._step_1d(S, dt, s0, l0, t0w)
         try:
             S2, rec = self._step_body(S, dt, tight)
@@ -665,6 +780,7 @@ class RHEM3(R2.RHEM2):
         # the accepted main steps only, as the 1-D definition; 1-D cannot separate them in a run with sub-step
         # fallbacks and deducts none there): they move to 'refresh_rejected' (still in Cmeas / C_adj)
         self.led.relabel(l0, "refresh", "refresh_rejected")
+        self._audit_relabel(self._a0)                    # the action audit: the attempt's actions -> rejected_<role>
         if self.record is not None:                      # training records: accepted formula steps only
             del self.record[nrec0:]
         if self.record_passes is not None:
@@ -673,10 +789,11 @@ class RHEM3(R2.RHEM2):
         un, tt = S["u"], S["t"]
         u = un
         self._den = "Q23"
-        for frac in SUBSTEP_SIZES_1D:
-            u = self._onestep_1d(u, tt, frac * dt)
-            tt += frac * dt
-            self.cnt.d["n_rampsteps"] += 1
+        with self._tag("substep"):
+            for frac in SUBSTEP_SIZES_1D:
+                u = self._onestep_1d(u, tt, frac * dt)
+                tt += frac * dt
+                self.cnt.d["n_rampsteps"] += 1
         if not bool(xp.all(xp.isfinite(u))) or p.norm(u) > 1e6 * (1.0 + p.norm(un)):   # 1-D advance guard (base.py:246):
             raise StepFail("run failed: the sub-step result is non-finite or blown up (|u| > 1e6 (1 + |u_n|))")  # run fails
         t1 = S["t"] + dt
@@ -980,7 +1097,7 @@ class RHEM3(R2.RHEM2):
             if first:
                 d = Nvec(Sd[0] if Sd[0] is not None else setup0())
                 Sd[0] = d
-                with self.led.component("est"):
+                with self._tag("est_first"), self.led.component("est"):
                     use(d)
                     fP = self.f(uP, tn1)
                     NP_ = fP - self.Lap(uP)

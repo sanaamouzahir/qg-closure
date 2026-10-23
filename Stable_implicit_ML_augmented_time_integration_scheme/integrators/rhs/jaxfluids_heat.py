@@ -260,6 +260,116 @@ def _gmres_right(jnp, A, M, b, tol, maxit):
     return x, its, rel, nA
 
 
+# ------------------------------------------------------------------------------------------------ warm-started shifted solve
+# Added 2026-10-22 (warm-start study, design note item (h)).  OUTSIDE the verbatim classes: L3D and _gmres_right above are
+# unchanged (tests/test_rhs_verbatim.py); the warm path is a separate function attached to L3D as solve_x0 and is only
+# reached when the scheme option warm_start is 'on'.  Same operator, same preconditioner, same stopping test (TRUE
+# relative residual |b - A x| <= SOLVE_TOL |b|, the Arnoldi estimate relative to |b|), same iteration cap; the only
+# difference is the starting guess x0 for the energy-row unknown.
+def _gmres_right_x0(jnp, A, M, b, tol, maxit, x0, info):
+    """_gmres_right with a starting guess x0.  The guess costs one operator application (r0 = b - A x0, counted in nA
+    and in info['nA_r0']); it is kept only when |r0| < |b| (else x = 0, r = b: the cold start, the guess's application
+    still counted).  info: used (bool), r0_rel (|r0| / |b|, None when no guess was tried), nA_r0 (0 or 1)."""
+    import numpy as np
+    info.update(used=False, r0_rel=None, nA_r0=0)
+    bn = float(jnp.sqrt(jnp.real(jnp.vdot(b, b))))
+    if bn == 0.0:
+        return jnp.zeros_like(b), 0, 0.0, 0
+    x = jnp.zeros_like(b)
+    its, nA = 0, 0
+    rel = 1.0
+    r_first = None
+    if x0 is not None and tuple(getattr(x0, "shape", ())) == tuple(b.shape) and x0.dtype == b.dtype:
+        r0 = b - A(x0)
+        nA += 1
+        info["nA_r0"] = 1
+        r0n = float(jnp.sqrt(jnp.real(jnp.vdot(r0, r0))))
+        info["r0_rel"] = r0n / bn
+        if r0n < bn:
+            x, r_first = x0, r0
+            info["used"] = True
+    while its < maxit:
+        if r_first is not None:
+            r, r_first = r_first, None
+        else:
+            r = b - A(x) if its else b
+            nA += 1 if its else 0
+        rn = float(jnp.sqrt(jnp.real(jnp.vdot(r, r))))
+        rel = rn / bn
+        if rel <= tol:
+            break
+        V, Z = [r / rn], []
+        m = maxit - its
+        H = np.zeros((m + 1, m), dtype=complex)
+        g = np.zeros(m + 1, dtype=complex)
+        g[0] = rn
+        y = None
+        for k in range(m):
+            z = M(V[k])
+            Z.append(z)
+            wv = A(z)
+            nA += 1
+            for _ in range(2):
+                for i in range(k + 1):
+                    hik = complex(jnp.vdot(V[i], wv))
+                    H[i, k] += hik
+                    wv = wv - hik * V[i]
+            H[k + 1, k] = float(jnp.sqrt(jnp.real(jnp.vdot(wv, wv))))
+            its += 1
+            y = np.linalg.lstsq(H[:k + 2, :k + 1], g[:k + 2], rcond=None)[0]
+            est = float(np.linalg.norm(g[:k + 2] - H[:k + 2, :k + 1] @ y)) / bn
+            if est <= 0.5 * tol or H[k + 1, k] == 0.0:
+                break
+            V.append(wv / H[k + 1, k])
+        dx = Z[0] * complex(y[0])
+        for yi, zi in zip(y[1:], Z[1:]):
+            dx = dx + complex(yi) * zi
+        x = x + (dx if jnp.iscomplexobj(b) else jnp.real(dx))
+    r = b - A(x)
+    nA += 1
+    rel = float(jnp.sqrt(jnp.real(jnp.vdot(r, r)))) / bn
+    return x, its, rel, nA
+
+
+def _l3d_solve_x0(self, g, v, dt, x0=None):
+    """L3D.solve with a starting guess x0 for the energy-row unknown w (the previous solve's y[4] of the same shift).
+    x0 None: L3D.solve itself (the cold path, unchanged).  The per-solve record carries warm=True, warm_used, r0_rel,
+    nA_r0 beside the usual fields."""
+    if x0 is None:
+        return self.solve(g, v, dt)
+    jnp, jax = self.p.jnp, self.p.jax
+    t1 = time.perf_counter()
+    cplx = isinstance(g, complex)
+    c, dS = self._setup(g, dt)
+    er, kern = self.er, self.kern
+    if jnp.iscomplexobj(v):
+        c0 = er.coupling(jnp.real(v)) + 1j * er.coupling(jnp.imag(v))
+        cplx_in = True
+    else:
+        c0 = er.coupling(v)
+        cplx_in = False
+    if cplx or cplx_in:
+        c0 = c0.astype(jnp.complex128)
+    if cplx_in and not cplx:
+        c = c.astype(jnp.complex128)
+    cz = cplx or cplx_in
+    rhs = (v[4].astype(jnp.complex128) if cz else v[4]) - kern.q(er.params, c, float(dt), c0)
+    B = lambda w: kern.B(er.params, c, float(dt), w)                                     # noqa: E731
+    M = lambda r: self.erp.D * self.x3k["mg_apply"](self.erp.params, c, float(dt), dS, r)  # noqa: E731
+    info = {}
+    w, its, rel, nB = _gmres_right_x0(jnp, B, M, rhs, SOLVE_TOL, SOLVE_MAXIT, x0, info)
+    y = (v.astype(jnp.complex128) if cz else v).at[4].set(w)
+    jax.block_until_ready(y)
+    self.p.n_heat_jvp_in_solves += nB * (2 if cplx else 1) + 1
+    self.p.solves.append({"g": "c" if cplx else "r", "vcycles": int(its), "rel_true": rel, "nB": nB,
+                          "fixed": False, "wall_s": time.perf_counter() - t1, "warm": True,
+                          "warm_used": bool(info["used"]), "r0_rel": info["r0_rel"], "nA_r0": int(info["nA_r0"])})
+    return y, int(its)
+
+
+L3D.solve_x0 = _l3d_solve_x0
+
+
 # ------------------------------------------------------------------------------------------------ solve summaries, unit costs
 def _summ_solves(ss):
     out = {}
