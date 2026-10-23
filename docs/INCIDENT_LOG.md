@@ -2122,3 +2122,27 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Root cause: under the ML-N rules the floor test is |d_k| <= tol (1 + |u_P|), on the Picard residual, while the accepted state is u_k + d_k + c_k. The net's c_k is applied but never checked. On the toy, a net pass is accepted by the floor alone (test_rhem3_stop_options::test_2_floor_net, 'legacy').
 - Action: new rhem3 option `pass_floor='net'` (default 'legacy' = unchanged). The floor is tested before the net. If it holds, the pass runs no net and applies Phi(u_k), which the floor certifies. A pass on which the net ran is never accepted by the floor. Not yet run at full T.
 - Standing rule: every acceptance test of an iteration certifies exactly the state it accepts. A term added after the test is either checked by the test or not applied.
+
+## 2026-10-23 [e1-land, HOI rhem3 global rules] the in-pass L refresh was a no-op, and the rejected-step retry restarted at u_n
+- Symptom: job 1903709 trace: 2879 in-pass refreshes, 0 changed d_k (tables/refresh_noop.md); 2199 of them came just before a rejection, so "3 refreshes then reject" was "3 slow passes then reject" at the cost of L_form + E^-1 set-up + G per refresh. The retry after a rejected attempt rebuilt the operators at u_n and restarted from the same u_P.
+- Root cause: with L_at 'iterate' and an exact L(u), the routine rebuild at the end of every pass already builds L at the iterate the refresh rebuilds it at; the retry was never given a new start.
+- Action: rules_v='g6_20261023' (default; ONE bundled change, specs/DECISIONS.md 2026-10-23): no recompute (counted slow passes, 4th rejects), rate > 1 rejects at once, Phi-first and floor-first before the net in every net arm, cap and threshold 0.98, retry from u_Q or u_H with the operators at that start. rules_v='legacy_1903709' keeps the old behaviour bit for bit (pinned test). Ablation: base vs legacy in the next full-T job.
+- Standing rule: a recomputation that provably reproduces its input (same operator at the same state) is a counter, not work; a retry must change its start.
+
+## 2026-10-23 [e1-land, HOI NN2-only lane, job 1903709 fallbacks] the "L refresh" recovery was counted as a remedy but changed nothing (supplements the g6 entry above)
+- Symptom: 0 of 2879 in-pass refreshes changed d_k. "3 refreshes then reject" was therefore "3 slow passes then reject". The base F3/F4 fallbacks all sat at pass rates 0.900-0.918 and were still contracting; 46 of 56 iterates were already within tol when the step was rejected.
+- Root cause: with L_at='iterate' the routine rebuild had already built L at that iterate, and Lvar='exact', so the refresh rebuilt the same operator at the same state. Nobody had checked that the mechanism changed the state before counting it as a remedy.
+- Action: Sanaa's six rules (23 Oct; specs/DECISIONS.md 2026-10-23). Evidence (scratchpad nn2only_1903709): tables\refresh_noop.md, report\04_fallbacks_stops.md under C:\Users\mouza\AppData\Local\Temp\claude\C--Users-mouza-Downloads-qg-closure-HighOrderIntegration-18oct-v2\ef504f8c-40f7-472b-93eb-f90be56f28a3\scratchpad\nn2only_1903709\.
+- Standing rule: a recovery mechanism must be shown to change the state (the measured before/after of the quantity it acts on) before it is counted as a remedy.
+
+## 2026-10-23 [e1-land, HOI NN2-only lane, recost job] outputs not findable: PNGs in cost_v1/<cell>/png/ and order_dt_max/<run>/, <run>/png/ empty
+- Symptom: after the recost job nobody could find the figures. `<run>/png/` was empty while the PNGs sat under `<run>/cost_v1/<cell>/png/` and `order_dt_max/<run>/`. Names were opaque (cost_v1, compare_, fig_).
+- Root cause: each plotting stage chose its own output location and name, and no stage reported where it saved. A job with zero PNGs still ended as a success.
+- Action: type-first tree `testing/<type>/<campaign>/<arm>/run_<date>_rules_<tag>/` with self-explanatory names and per-arm plots. Every job prints the list of paths it wrote.
+- Standing rule: every script prints exactly where it saves. A job that writes zero PNGs where plots are expected is a failure, not a success.
+
+## 2026-10-23 [e1-land, HOI NN2-only lane, recost rows] Cmeas_def="ledger_v1" on rows whose values are nofeat_nobk_arith_v1 (L010 label defect)
+- Symptom: the recost rows (tag `..._NN2only_nobk_recost_20261023`) carry Cmeas_def="ledger_v1", but their Cmeas values are priced under nofeat_nobk_arith_v1.
+- Root cause: the re-pricing rewrote the values and the cost_convention tag but not the Cmeas_def label, which still names the old convention. The label says one thing and the number is another.
+- Action: the next package writes the correct label. The existing recost rows keep the wrong label; read their convention from `cost_convention`, not from Cmeas_def.
+- Standing rule: a re-pricing rewrites every label that names the convention, in the same step as the values. A check compares each label with the convention the values were computed under.
