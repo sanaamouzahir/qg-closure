@@ -71,6 +71,11 @@
 #                                  (group.ledger_cost_fields on the row's ledger sidecar counts): the cost columns then sit on the
 #                                  SAME price tables as the newly simulated arms; the old-price values are kept under
 #                                  <col>_seedprice (explicit), price_dir = the re-pricing dir, seed_recost = 1. Missing sidecar: FAIL
+#   ... --work-dir DIR             (absolute; OUTPUT_TREE_SPEC v2) the raw work root instead of testing/<RUN>[_<TAG>]: rows csv/, ledger
+#                                  sidecars json/ledger, base states state/, done markers json/ (evaluate derives them from the rows path)
+#   ... --log-dir DIR              (absolute) the job / stage logs (the tree's R/log/<campaign>/job_<id>) instead of <work root>/log
+#   ... --per-arm-plots            no multi-arm canvas: compare without png/pdf, no figure stage (the per-arm plots are made
+#                                  afterwards by benchmark/arm_plots.py into the type-first tree)
 #   ... --inline                   no qsub: run the job side in this shell (for an enclosing job script; never on a login node)
 #   VENV=<venv> ...                (default /gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env)
 # Every net named in --arms (keys *_net / *_model) must exist under models/ before the qsub.
@@ -86,10 +91,16 @@ SELF="$BUNDLE/scripts/$NAME"
 PKGMOD="HighOrderIntegration.ml.$RUN"
 V3DATA="$BUNDLE/data/$RUN"
 RES0="$BUNDLE/data/comparators/testing/$RUN"     # the untagged run folder (its prices/ = the shared price tables)
-set_res() {   # RES / LOGDIR / JSONDIR of the run tag (RUN_TAG empty: the untagged folder, unchanged)
-  RES="$RES0${RUN_TAG:+_$RUN_TAG}"; LOGDIR="$RES/log"; JSONDIR="$RES/json"
+set_res() {   # RES / LOGDIR / JSONDIR / PNGARGS: the ONE output-path helper of this script
+  # default (no --work-dir / --log-dir / --per-arm-plots): the run-tag folder, unchanged (RUN_TAG empty: the untagged folder).
+  # OUTPUT_TREE_SPEC 23 Oct (type-first tree, used by scripts/submit_nn2_fullT_v2.sh): --work-dir = the raw work root (rows,
+  # ledger sidecars, base states, done markers: evaluate derives json/ledger and state/ from the rows path), --log-dir = the
+  # job's R/log/<campaign>/<job id>, --per-arm-plots = no multi-arm canvas here (compare without png/pdf, no figure stage):
+  # the per-arm plots are benchmark/arm_plots.py's
+  RES="${FT_WORK_DIR:-$RES0${RUN_TAG:+_$RUN_TAG}}"; LOGDIR="${FT_LOG_DIR:-$RES/log}"; JSONDIR="$RES/json"
+  if [ "${FT_PER_ARM:-0}" = 1 ]; then PNGARGS=(); else PNGARGS=(--png-dir "$RES/png" --pdf-dir "$RES/pdf"); fi
 }
-RUN_TAG="${RUN_TAG:-}"; set_res
+RUN_TAG="${RUN_TAG:-}"; FT_WORK_DIR=""; FT_LOG_DIR=""; FT_PER_ARM="${FT_PER_ARM:-0}"; set_res   # job: FT_* re-set from the -v list below
 DEFAULT_ARMS='base=rHEM3-base;est=rHEM3-est:est_model=n3_v3,E1=0.1;NE=rHEM3-est:pass_net=n2_v3,est_model=n3_v3,E1=0.1'
 DEFAULT_TOLS='1e-4,1e-5,1e-6,1e-7,1e-8'
 DEFAULT_GROUPS='val,T1hiM,T5hiM'
@@ -406,11 +417,13 @@ plan_cell() {   # py pool group M [--allow-resolution-check-256]
   fi
   if [ "$G" != val ]; then
     A=("$py" -m "$PKGMOD.evaluate" compare "$rows" --group "$G" --M "$M" "${xf[@]}" --comparators "${CMPDIR[$G]:-<unresolved>}"
-       --csv-prefix "$RES/csv/compare_$cell" --png-dir "$RES/png" --pdf-dir "$RES/pdf")
+       --csv-prefix "$RES/csv/compare_$cell" "${PNGARGS[@]}")
     add "fullT_compare_${tg}_comp-$sc" "compare_$cell" "$lt" "$rows" "" compare
   fi
-  A=("$py" -m "$PKGMOD.evaluate" figure "$rows" "fig_$cell" --png-dir "$RES/png" --pdf-dir "$RES/pdf" "${ftol[@]}")
+  if [ "${FT_PER_ARM:-0}" != 1 ]; then   # --per-arm-plots: no all-arms figure (OUTPUT_TREE_SPEC: never several ML arms on one canvas)
+  A=("$py" -m "$PKGMOD.evaluate" figure "$rows" "fig_$cell" "${PNGARGS[@]}" "${ftol[@]}")
   add "fullT_figure_${tg}${ftol:+_tols-$st}" "figure_$cell" "$lt${ftol:+ fullT_adaptive_${tg}_tols-$st}" "$rows${ftol:+ $rtol}" "" figure
+  fi
   # ==============================================================================================================================
 }
 # --seed-base / --seed-arms (job side, with --run-tag): the untagged run's rows of the seed arms (default base) -> the tagged
@@ -509,6 +522,7 @@ if [ "${MODE:-}" = job ]; then
   GROUPS_="$(dec "${GROUPS_HEX:-}")"; ADAPT_GROUPS="$(dec "${ADAPT_HEX:-}")"; COMP="$(dec "${COMP_HEX:-}")"; RC256="${RC256:-0}"
   PRICE_DIR="$(dec "${PRICE_DIR_HEX:-}")"; PFK="$(dec "${PFK_HEX:-}")"; STAGE="${STAGE:-all}"; WITH_ADAPT="${WITH_ADAPT:-0}"
   CELLS="$(dec "${CELLS_HEX:-}")"
+  FT_WORK_DIR="$(dec "${FT_WORK_DIR_HEX:-}")"; FT_LOG_DIR="$(dec "${FT_LOG_DIR_HEX:-}")"; FT_PER_ARM="${FT_PER_ARM:-0}"; set_res
   SEED_ARMS="$(dec "${SEED_ARMS_HEX:-}")"; SEED_ARMS="${SEED_ARMS:-base}"; SEED_JOB="${SEED_JOB:-}"; SEED_RECOST="${SEED_RECOST:-0}"
   NOREF_CAP="${NOREF_CAP:-rhem3}"
   [ -n "$PRICE_DIR" ] || die "job started without PRICE_DIR_HEX"
@@ -540,7 +554,7 @@ if [ "${MODE:-}" = job ]; then
 for m in sys.argv[1:]:
     print("import   :", m, importlib.import_module(m).__version__)' $MODS || die "python import of ($MODS) failed"
   import_gate "$PYTHON" job            # stage(-1): before stage 0
-  mkdir -p "$RES/csv" "$RES/png" "$RES/pdf" "$JSONDIR" "$LOGDIR"
+  mkdir -p "$RES/csv" "$JSONDIR" "$LOGDIR"; [ "${FT_PER_ARM:-0}" = 1 ] || mkdir -p "$RES/png" "$RES/pdf"
   # provenance: commit + sha256 of every .py of the package, of the bundle copy of this script and of the copy SGE runs ($0)
   TMPD="${TMPDIR:-/tmp}"; SHAF="$TMPD/hoi_${RUN}_${KIND}_${JOB_ID:-$$}.sha"
   trap 'rm -f "$SHAF"' EXIT
@@ -664,7 +678,7 @@ GROUPS_="$DEFAULT_GROUPS"; ADAPT_GROUPS="val"; COMP="$DEFAULT_COMP"; RC256=0; LO
 STAGE=all; PRICE_DIR="$RES0/prices"; PFK=""; WITH_ADAPT=0; ADAPT_SET=0; NOREF_CAP=rhem3; SEED_BASE=0; INLINE=0; CELLS=""
 SEED_ARMS=base; SEED_JOB=""; SEED_RECOST=0
 VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
-usage() { sed -n '3,75p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,80p' "$0" | sed 's/^# \{0,1\}//'; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -695,6 +709,9 @@ while [ $# -gt 0 ]; do
     --seed-job)  need "$@"; SEED_JOB="$2"; shift 2 ;;
     --seed-recost) SEED_RECOST=1; shift ;;
     --inline)   INLINE=1; shift ;;
+    --work-dir) need "$@"; FT_WORK_DIR="$2"; shift 2 ;;
+    --log-dir)  need "$@"; FT_LOG_DIR="$2"; shift 2 ;;
+    --per-arm-plots) FT_PER_ARM=1; shift ;;
     -h|--help)  usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 2 ;;
   esac
@@ -726,6 +743,8 @@ fi
 [[ "$SEED_ARMS" =~ ^[A-Za-z0-9_.+-]+(,[A-Za-z0-9_.+-]+)*$ ]] || die "--seed-arms takes a comma list of arm keys, e.g. base,est,NE,NEloop"
 [ -z "$SEED_JOB" ] || [[ "$SEED_JOB" =~ ^[A-Za-z0-9_.-]+$ ]] || die "--seed-job takes a plain job id (got '$SEED_JOB')"
 [ "$SEED_RECOST" = 1 ] && [ "$SEED_BASE" != 1 ] && die "--seed-recost needs --seed-base / --seed-arms"
+[ -z "$FT_WORK_DIR" ] || [[ "$FT_WORK_DIR" == /* ]] || die "--work-dir must be an absolute path (got '$FT_WORK_DIR')"
+[ -z "$FT_LOG_DIR" ] || [[ "$FT_LOG_DIR" == /* ]] || die "--log-dir must be an absolute path (got '$FT_LOG_DIR')"
 set_res
 [[ "$PRICE_DIR" == /* ]] || die "--price-dir must be an absolute path (got '$PRICE_DIR')"
 [ -f "$VENV/bin/activate" ] || die "VENV='$VENV' has no bin/activate"
@@ -747,7 +766,7 @@ fi
 check_arms "$ARMS"
 if [ "$SEED_BASE" = 1 ]; then for a in ${SEED_ARMS//,/ }; do [[ ";$ARMS" == *";$a="* ]] || die "--seed-arms $a is not an arm of --arms (a seeded arm must be evaluated too)"; done; fi
 MEM=(); [ -n "$VMEM" ] && MEM=(-l "h_vmem=$VMEM")
-VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=1,MODE=job,SLOTS=$SLOTS,FORCE=$FORCE,MS_HEX=$(enc "$MS"),ARMS_HEX=$(enc "$ARMS"),TOLS_HEX=$(enc "$TOLS"),FAMILIES_HEX=$(enc "$FAMILIES"),GROUPS_HEX=$(enc "$GROUPS_"),ADAPT_HEX=$(enc "$ADAPT_GROUPS"),COMP_HEX=$(enc "$COMP"),RC256=$RC256,NOREF_CAP=$NOREF_CAP,WITH_ADAPT=$WITH_ADAPT,STAGE=$STAGE,PRICE_DIR_HEX=$(enc "$PRICE_DIR"),PFK_HEX=$(enc "$PFK"),RUN_TAG=$RUN_TAG,SEED_BASE=$SEED_BASE,SEED_ARMS_HEX=$(enc "$SEED_ARMS"),SEED_JOB=$SEED_JOB,SEED_RECOST=$SEED_RECOST,CELLS_HEX=$(enc "$CELLS")"
+VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=1,MODE=job,SLOTS=$SLOTS,FORCE=$FORCE,MS_HEX=$(enc "$MS"),ARMS_HEX=$(enc "$ARMS"),TOLS_HEX=$(enc "$TOLS"),FAMILIES_HEX=$(enc "$FAMILIES"),GROUPS_HEX=$(enc "$GROUPS_"),ADAPT_HEX=$(enc "$ADAPT_GROUPS"),COMP_HEX=$(enc "$COMP"),RC256=$RC256,NOREF_CAP=$NOREF_CAP,WITH_ADAPT=$WITH_ADAPT,STAGE=$STAGE,PRICE_DIR_HEX=$(enc "$PRICE_DIR"),PFK_HEX=$(enc "$PFK"),RUN_TAG=$RUN_TAG,SEED_BASE=$SEED_BASE,SEED_ARMS_HEX=$(enc "$SEED_ARMS"),SEED_JOB=$SEED_JOB,SEED_RECOST=$SEED_RECOST,CELLS_HEX=$(enc "$CELLS"),FT_WORK_DIR_HEX=$(enc "$FT_WORK_DIR"),FT_LOG_DIR_HEX=$(enc "$FT_LOG_DIR"),FT_PER_ARM=$FT_PER_ARM"
 Q=(qsub -N "${RUN}_${KIND}${RUN_TAG:+_$RUN_TAG}" -pe "$PE" "$SLOTS" -q "$QUEUE" "${MEM[@]}" -o "$LOGDIR/${RUN}_${KIND}${RUN_TAG:+_$RUN_TAG}.\$JOB_ID.log" -j y -cwd -V -v "$VARS" -terse "$SELF")
 # the ONE-job rule (Sanaa, 21 Oct): no array, no hold, exactly one qsub in this file's submit path
 case " ${Q[*]} " in *" -t "*|*" -hold_jid "*) echo "ERROR: internal: the qsub line has -t or -hold_jid" >&2; exit 3 ;; esac
@@ -769,7 +788,8 @@ echo "  nets     : ${NETS:-none}"
 echo "  slots    : -pe $PE $SLOTS on $QUEUE (evaluate pool of $SLOTS single-threaded workers)"
 echo "  memory   : ${VMEM:+h_vmem=$VMEM}${VMEM:-not requested (queue default)}"
 echo "  venv     : $VENV"
-echo "  results  : $RES/{csv,png,pdf,json,log}/"
+if [ "$FT_PER_ARM" = 1 ]; then echo "  results  : work root $RES/{csv,json,state}/ (rows, ledger sidecars, base states, done markers; no canvas: --per-arm-plots); log $LOGDIR/"
+else echo "  results  : $RES/{csv,png,pdf,json,log}/"; fi
 [ -n "$CELLS" ] && echo "  cells    : $CELLS ($(grep -c '"label"' "$CELLS") cells; the ladder runs ONLY these (setting, N_t) rungs, no floor stop)"
 [ -n "$RUN_TAG" ] && echo "  run tag  : $RUN_TAG (untagged folder $RES0 never written$([ "$SEED_BASE" = 1 ] && echo "; seeded: $SEED_ARMS from ${SEED_JOB:-it} in the job$([ "$SEED_RECOST" = 1 ] && echo ", re-priced on $PRICE_DIR")"))"
 echo "=================================================================="
