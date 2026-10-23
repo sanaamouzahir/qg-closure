@@ -476,11 +476,16 @@ def _attach_trace(s):
     s.step = step
     return pr
 
+# L009 (23 Oct): the two passes-per-step definitions of this module, each written next to its number (they differ by up to 31
+# passes/step in job 1903709 and the start phase differs by arm, so they can rank arms differently)
+PPS_DEF = 'passes_per_step = (nnewton - nnewton_start) / nsteps: start phase EXCLUDED'
+PASSES_DEF = 'passes = npicard / nsteps: start phase INCLUDED'
+
 def attribution_fields(c, pr):
     """the row's attribution columns: passes_per_step = (nnewton after the start) / nsteps (rhem3 counts nnewton once per
     correction pass; npicard + nnewton would double count), q_map / q_iter (Q_DEF), the fallback counts"""
     nn0 = pr['nn0'] if pr['nn0'] is not None else 0
-    out = dict(passes_per_step=(c['nnewton'] - nn0) / c['nsteps'] if c.get('nsteps') else np.nan, nnewton_start=nn0)
+    out = dict(passes_per_step=(c['nnewton'] - nn0) / c['nsteps'] if c.get('nsteps') else np.nan, nnewton_start=nn0, passes_per_step_def=PPS_DEF)
     if pr['trace'] is not None:
         qm, qi, na = _q_stats(pr['trace'][pr['tr0']:]); out.update(q_map=qm, q_iter=qi, q_attempts=na)
     else: out.update(q_map=np.nan, q_iter=np.nan, q_attempts=0)
@@ -818,7 +823,8 @@ def summarize(rows, rows_tol=None, base='base', print_=True, csv_prefix=None):
             m = [(rb, ra) for rb, ra in m if rb['passes'] > 2.5]
             if m:
                 er = np.array([_x(ra, 'err') / _x(rb, 'err') for rb, ra in m]); ern = er[~np.isnan(er)]      # pandas: NaN skipped
-                passlim.append(dict(family=fam, arm=arm, rungs=len(m), passes=_nanmean([ra['passes'] / rb['passes'] for rb, ra in m]),
+                passlim.append(dict(family=fam, arm=arm, rungs=len(m), passes=_nanmean([ra['passes'] / rb['passes'] for rb, ra in m]), passes_def=PASSES_DEF,
+                                    passes_per_step=_nanmean([_x(ra, 'passes_per_step') / _x(rb, 'passes_per_step') for rb, ra in m]), passes_per_step_def=PPS_DEF,
                                     Cmeas=_nanmean([_x(ra, 'Cmeas') / _x(rb, 'Cmeas') for rb, ra in m]),
                                     wall=_nanmean([_x(ra, 'wall') / _x(rb, 'wall') for rb, ra in m]),
                                     err_med=float(np.median(ern)) if ern.size else np.nan, err_max=float(ern.max()) if ern.size else np.nan))
