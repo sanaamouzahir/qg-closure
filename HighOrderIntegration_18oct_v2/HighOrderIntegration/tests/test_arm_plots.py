@@ -8,8 +8,8 @@ from HighOrderIntegration.benchmark import arm_plots as AP
 from HighOrderIntegration.ml.training import splits
 
 DATA = os.path.join(os.path.dirname(__file__), 'arm_plots_fixture_recost_1903713')
-C = AT.CAMPAIGN_NN2ONLY
-RUNF = 'run_2026-10-23_rules_legacy_1903709'
+C = AT.campaign_path()          # <model>/full_T_test_groups_1_and_5
+RUNF = 'run_2026-10-23_1200_rules_legacy_1903709'
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FINAL = ['base_picard_no_net', 'offline_net_old_stop', 'inloop_net_old_stop', 'offline_net_Dk_stop', 'inloop_net_Dk_stop',
          'inloop_net_trust_weighted_ck_charge', 'inloop_net_change_in_correction_charge', 'inloop_net_eps_weighted_phi_bound',
@@ -25,11 +25,17 @@ def _tables(tmp_path, edit=None):
 
 def _run(tables, root, arms=('base', 'N2loop_Drate'), **kw):
     canv = []
-    hook = lambda fig, path: canv.append((path, AP.canvas_labels(fig)))
+    def hook(fig, path):
+        fig.canvas.draw()          # tick labels are only formatted on a draw
+        ticks = [[t.get_text() for t in ax.get_yticklabels() if t.get_text() and ax.get_ylim()[0] <= t.get_position()[1] <= ax.get_ylim()[1]]
+                 for ax in fig.axes]
+        xt = [[t.get_text() for t in ax.get_xticklabels()] for ax in fig.axes]
+        leg = [t.get_text() for lg in fig.legends for t in lg.get_texts()]
+        canv.append((path, AP.canvas_labels(fig), dict(title=fig._suptitle.get_text() if fig._suptitle else '', yticks=ticks, xticks=xt, legend=leg)))
     AP._SAVE_HOOKS.append(hook)
     try:
         rc, res = AP.run(tables, str(root), 'test1', '2026-10-23', arms=list(arms) if arms else None, scheme_rules='legacy_1903709',
-                         echo=lambda s: None, **kw)
+                         echo=lambda s: None, run_time='1200', **kw)
     finally:
         AP._SAVE_HOOKS.remove(hook)
     return rc, res, canv
@@ -59,7 +65,18 @@ def _rw(path, fn):
 def test_table_is_the_final_nine():
     AT.check_table()
     assert [a['folder'] for a in AT.ARMS.values()] == FINAL
-    assert {k for k in AT.ARMS if AT.is_placeholder(k)} == {'N2loop_trust_charge', 'N2loop_drate_dc', 'N2loop_eps_phi'}
+    assert 'N2loop_eps_phi' in {k for k in AT.ARMS if AT.is_placeholder(k)}
+    assert AT.job_keys() == [k for k in AT.ARMS if k != 'N2loop_eps_phi']        # Sanaa 23 Oct: not in these zips
+
+
+def test_campaign_levels():
+    assert AT.campaign_path() == os.path.join('Step1_NoML_Step2_NNcorrection_Step3_NNest_NN2only', 'full_T_test_groups_1_and_5')
+    g = AT.campaign_path(AT.GENERALISATION_CAMPAIGN, 'lowmach')
+    assert g == os.path.join(AT.MODEL, 'NN2_generalisation_high_q_test_cases', 'lowmach')
+    p = AT.kind_dir('R', g, 'N2loop_Drate', 'cost_vs_error_vs_base', 'run_2026-10-23_1200_rules_x')
+    assert p.endswith(os.path.join('png', AT.MODEL, AT.GENERALISATION_CAMPAIGN, 'lowmach', 'inloop_net_Dk_stop', 'run_2026-10-23_1200_rules_x', 'cost_vs_error_vs_base'))
+    assert AT.log_dir('R', g, '7').endswith(os.path.join('log', AT.MODEL, AT.GENERALISATION_CAMPAIGN, 'lowmach', 'job_7'))
+    with pytest.raises(AT.TreeError): AT.campaign_path('bad name')
 
 
 def test_check_table_refuses_duplicate_and_reserved_folders():
@@ -82,12 +99,13 @@ def test_group_words_match_the_split_definitions():
 
 
 def test_specs_and_check_cli(capsys):
-    assert AT.main(['--specs']) == 3                     # two placeholders: NOT READY
-    out = capsys.readouterr()
-    assert 'NOT READY' in out.err and 'N2loop_trust_charge' in out.err
-    assert set(AT.arm_keys(out.out.strip().splitlines()[-1])) == {k for k in AT.ARMS if not AT.is_placeholder(k)}
+    rc = AT.main(['--specs']); out = capsys.readouterr()
+    ph = [k for k in AT.job_keys() if AT.is_placeholder(k)]
+    assert rc == (3 if ph else 0) and (('NOT READY' in out.err) == bool(ph))     # a placeholder among the JOB arms = NOT READY
+    assert set(AT.arm_keys(out.out.strip().splitlines()[-1])) == {k for k in AT.job_keys() if not AT.is_placeholder(k)}
+    assert 'N2loop_eps_phi' not in out.out + out.err                              # kept in the table, not in the job lists
     assert AT.main(['--check', 'N2drop=rHEM3-base']) == 2
-    assert AT.main(['--check', 'N2loop_trust_charge=x']) == 2
+    assert AT.main(['--check', 'N2loop_eps_phi=x']) == 2
     assert AT.main(['--check', 'base=rHEM3-base;N2loop_Drate=x']) == 0
 
 
@@ -99,7 +117,7 @@ def test_pps_definition_is_evaluates():
 # ------------------------------------------------------------------------------------------------ dry run
 def test_dry_run_prints_every_folder_and_writes_nothing(tmp_path):
     lines = []
-    rc, _ = AP.run(DATA, str(tmp_path / 'R'), 'test1', '2026-10-23', scheme_rules='legacy_1903709', dry_run=True, echo=lines.append)
+    rc, _ = AP.run(DATA, str(tmp_path / 'R'), 'test1', '2026-10-23', scheme_rules='legacy_1903709', dry_run=True, echo=lines.append, run_time='1200')
     assert rc == 0 and not (tmp_path / 'R').exists()
     txt = '\n'.join(lines)
     keys = [k for k in AT.ARMS if k in ('base', 'N2', 'N2loop', 'N2_Drate', 'N2loop_Drate')]
@@ -114,15 +132,21 @@ def test_tree_canvases_readme_manifest(tmp_path):
     rc, res, canv = _run(DATA, root)
     assert rc == 0, res
     pngs = _files(root, '.png')
-    assert pngs and set(p for p, _ in canv) == set(pngs), (set(p for p, _ in canv) ^ set(pngs))   # every PNG on disk went through the hook
-    pat = re.compile(re.escape(str(root)) + r'[\\/]png[\\/]' + C + r'[\\/](?P<arm>[a-z0-9A-Z_]+)[\\/]' + RUNF +
+    assert pngs and set(p for p, *_ in canv) == set(pngs), (set(p for p, *_ in canv) ^ set(pngs))   # every PNG on disk went through the hook
+    pat = re.compile(re.escape(str(root)) + r'[\\/]png[\\/]' + re.escape(C) + r'[\\/](?P<arm>[a-z0-9A-Z_]+)[\\/]' + RUNF +
                      r'[\\/](?P<kind>[a-zA-Z_]+)[\\/](?P<group>test_group_[15][a-z_]*(M\d+|all_resolutions))[\\/][^\\/]+\.png$')
     by_folder = {AT.ARMS[k]['folder']: k for k in AT.ARMS}
     kinds_seen = {}
-    for path, labs in canv:
+    for path, labs, info in canv:
         m = pat.match(path); assert m, path
         key = by_folder[m['arm']]; kind = m['kind']; kinds_seen.setdefault(key, set()).add(kind)
         assert kind in AT.kinds_for(key), (key, kind)
+        assert info['title'].splitlines()[0] == AT.ARMS[key]['title'], (path, info['title'])     # the arm opens every title
+        assert not any(re.search(r'C_[a-z]|mathrm\{(einv|est|pred|pass|main|start|newton)\}', t) for t in info['legend']), info['legend']
+        if kind == 'largest_stable_step_vs_comparators':
+            assert all(len(x) >= 3 and all(x) for x in info['xticks']), info['xticks']                # method names under the dots
+        if kind in ('cost_vs_M_at_equal_error_vs_comparators', 'largest_stable_step_vs_comparators'):
+            assert all(len(t) >= 3 for t in info['yticks']), (path, info['yticks'])                  # >= 3 labelled y values per panel
         ml = labs - set(AP.COMPARATORS)
         if kind.endswith('_vs_comparators'):
             assert key in ml and ml <= {key, 'base'}, (path, labs)       # this arm (+ base) + comparators, no other ML arm
@@ -152,7 +176,7 @@ def test_tree_canvases_readme_manifest(tmp_path):
 
 def test_default_arms_are_the_table_arms_in_the_rows(tmp_path):
     lines = []
-    rc, _ = AP.run(DATA, str(tmp_path / 'R'), 'test1', '2026-10-23', scheme_rules='legacy_1903709', dry_run=True, echo=lines.append)
+    rc, _ = AP.run(DATA, str(tmp_path / 'R'), 'test1', '2026-10-23', scheme_rules='legacy_1903709', dry_run=True, echo=lines.append, run_time='1200')
     txt = '\n'.join(lines)
     for k in ('base', 'N2', 'N2loop', 'N2_Drate', 'N2loop_Drate'): assert f'-> {AT.ARMS[k]["folder"]}' in txt
     assert 'inloop_net_Dk_stop_gate_q0p2' not in txt.split('output tree:')[0]   # not in these rows
@@ -171,9 +195,9 @@ def test_missing_comparator_is_skipped_and_listed(tmp_path):
     # M = 256: the comparators' cost is on the old definition only -> listed with that reason, never drawn against C_meas
     # M = 256: the comparators' cost is on the old definition only -> plotted as stored (not skipped)
     assert not [x for x in sk['skipped'] if x['group'] == 'T5' and x['kind'] == 'cost_vs_error_vs_comparators']
-    t5c = [labs for p, labs in canv if 'test_group_5_M256' in p and 'cost_vs_error_vs_comparators' in p]
+    t5c = [labs for p, labs, _ in canv if 'test_group_5_M256' in p and 'cost_vs_error_vs_comparators' in p]
     assert t5c and all(labs & set(AP.COMPARATORS) for labs in t5c)
-    t5 = [labs for p, labs in canv if 'test_group_1_high_resolution_M512' in p and 'cost_vs_error_vs_comparators' in p]
+    t5 = [labs for p, labs, _ in canv if 'test_group_1_high_resolution_M512' in p and 'cost_vs_error_vs_comparators' in p]
     assert t5 and all('ARK3' not in labs and 'ARK3-NI' in labs for labs in t5)
 
 
@@ -192,6 +216,34 @@ def test_equal_error_ratio_reproduces_the_table():
     assert any(AP.equal_error_ratio(t5['cells'], r['family'], r['setting'], r['arm'], r['comparator']) > 0 for r in t5['equal_error'])
 
 
+def test_breakdown_legend_in_words_and_zero_components_dropped(tmp_path):
+    rc, res, canv = _run(DATA, tmp_path / 'R', arms=('N2loop_Drate',), kinds=['cost_breakdown'])
+    assert rc == 0 and canv
+    words = set(AT.COST_COMPONENT_WORDS.values())
+    for path, labs, info in canv:
+        comp = [t for t in info['legend'] if t not in (AP.shown('base'), AP.shown('N2loop_Drate'))]
+        assert comp and set(comp) <= words, comp
+        assert AT.COST_COMPONENT_WORDS['gmres'] not in comp          # zero on every bar of these runs (no Krylov): dropped
+    with pytest.raises(AP.InputError): AP.component_words('C_unknown_part')
+
+
+def test_run_folder_never_overwritten(tmp_path):
+    root = tmp_path / 'R'
+    rc, _, _ = _run(DATA, root, arms=('N2loop_Drate',), kinds=['net_calls_per_step'])
+    assert rc == 0
+    with pytest.raises(AP.InputError, match='never overwritten'):
+        _run(DATA, root, arms=('N2loop_Drate',), kinds=['net_calls_per_step'])
+    assert AT.run_folder('2026-10-23', 'g6_20261023', '0905') == 'run_2026-10-23_0905_rules_g6_20261023'
+    with pytest.raises(AT.TreeError): AT.run_folder('2026-10-23', 'g6', '2560')
+
+
+def test_kind_with_data_but_no_png_fails(tmp_path, monkeypatch):
+    # the expected kinds come from the tables BEFORE drawing: a plotter that silently writes nothing is caught (exit 3)
+    monkeypatch.setattr(AP, 'row_kind', lambda *a, **k: ([], False))
+    rc, res, _ = _run(DATA, tmp_path / 'R', arms=('N2loop_Drate',), kinds=['passes_per_step_vs_base', 'cost_vs_error_vs_base'])
+    assert rc == 3 and 'passes_per_step_vs_base' in res[0]['expected'] and res[0]['png'].get('passes_per_step_vs_base', 0) == 0
+
+
 # ------------------------------------------------------------------------------------------------ never a silent success
 def test_zero_png_for_an_arm_with_rows_fails(tmp_path):
     def unstable(d):
@@ -205,7 +257,7 @@ def test_zero_png_for_an_arm_with_rows_fails(tmp_path):
     rc, res, _ = _run(_tables(tmp_path, unstable), tmp_path / 'R', arms=('N2',))
     assert rc == 3 and sum(res[0]['png'].values()) == 0 and res[0]['has_rows']
     assert AP.main(['--tables', str(tmp_path / 'tables'), '--root', str(tmp_path / 'R2'),
-                    '--job-id', 't', '--run-date', '2026-10-23', '--scheme-rules', 'legacy_1903709', '--arms', 'N2',
+                    '--job-id', 't', '--run-date', '2026-10-23', '--run-time', '1200', '--scheme-rules', 'legacy_1903709', '--arms', 'N2',
                     '--kinds', 'cost_vs_error_vs_base']) == 3
 
 
@@ -217,9 +269,9 @@ def test_cost_breakdown_sum_check_refuses(tmp_path):
 
 
 def test_inputs_refused(tmp_path):
-    assert AP.main(['--tables', DATA, '--root', str(tmp_path), '--job-id', 't', '--run-date', '2026-10-23',
+    assert AP.main(['--tables', DATA, '--root', str(tmp_path), '--job-id', 't', '--run-date', '2026-10-23', '--run-time', '1200',
                     '--scheme-rules', 'legacy_1903709', '--arms', 'N2drop']) == 2           # not in the table
-    assert AP.main(['--tables', str(tmp_path / 'none'), '--root', str(tmp_path), '--job-id', 't', '--run-date', '2026-10-23',
+    assert AP.main(['--tables', str(tmp_path / 'none'), '--root', str(tmp_path), '--job-id', 't', '--run-date', '2026-10-23', '--run-time', '1200',
                     '--scheme-rules', 'x']) == 2
     assert AP.main(['--tables', DATA, '--root', str(tmp_path), '--job-id', 't', '--run-date', '2026-10-23']) == 2   # no rules tag
     assert AP.main(['--tables', DATA, '--root', str(tmp_path), '--job-id', 't', '--run-date', '23 Oct', '--scheme-rules', 'x']) == 2
@@ -234,7 +286,7 @@ def test_scripts_parse_and_use_the_tree(script):
     s = open(p, encoding='utf-8', newline='').read()
     assert '\r' not in s
     if script == 'submit_nn2_fullT_v2.sh':
-        assert 'benchmark.arm_tree --specs' in s and 'benchmark.arm_plots' in s and 'main_plots_v3' not in s
+        assert 'benchmark.arm_tree' in s and 'benchmark.arm_plots' in s and 'main_plots_v3' not in s
         assert 'all_arms_side_by_side' in s and 'OUTPUTS:' in s
     else:
         assert '--work-dir' in s and '--log-dir' in s and '--per-arm-plots' in s and 'FT_WORK_DIR_HEX' in s

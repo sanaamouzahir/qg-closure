@@ -1,6 +1,8 @@
 """benchmark/arm_tree.py -- the HOI output tree (Sanaa, OUTPUT_TREE_SPEC 23 Oct 2026, version 2 as approved) and THE ONE TABLE
 arm key -> arm folder name (ARMS below). No matplotlib, no metric: paths and names only.
 
+Tree (v2.3): R/<type>/<MODEL>/<campaign>[/<equation>]/<arm>/<run>/..., the same in png, csv, json and log (log: the job's
+folder job_<id> under the campaign). Below, <campaign> stands for <MODEL>/<campaign>[/<equation>] (campaign_path).
 Every folder name says in words what it holds (no 'cost_v1', 'compare_*', 'fig_*', no version codes). R = the testing dir:
   R/png/<campaign>/<arm folder>/README.txt                                   the arm's formula in words
   R/png/<campaign>/<arm folder>/<run>/<plot kind>/<group>/<setting>.png       plots of that arm only
@@ -8,7 +10,8 @@ Every folder name says in words what it holds (no 'cost_v1', 'compare_*', 'fig_*
   R/csv/<campaign>/all_arms_side_by_side/<run>/*.csv                          cross-arm (and comparator) tables, no plots
   R/json/<campaign>/<arm folder>/<run>/{run_identity.json, outputs_<job>.json}
   R/log/<campaign>/job_<id>/*.log                                             ends with the path list + PNG counts
-<run> = run_<YYYY-MM-DD>_rules_<scheme-rules tag>, ALWAYS present (a later job never overwrites an earlier one).
+<run> = run_<YYYY-MM-DD>_<HHMM>_rules_<scheme-rules tag> (UTC), ALWAYS present; arm_plots refuses to write into an existing
+run folder (a later job never overwrites an earlier one).
 Plot kinds (KIND_FOLDERS): every arm, base included: cost_vs_error_vs_comparators, cost_vs_M_at_equal_error_vs_comparators,
 order_of_accuracy_vs_comparators, largest_stable_step_vs_comparators (canvas = this arm + base + comparators; the base arm's
 own canvas = base + comparators). ML arms also: cost_vs_error_vs_base, passes_per_step_vs_base, fallbacks_vs_base, cost_breakdown
@@ -21,17 +24,33 @@ a plot against M (cost vs M at equal error) spans every M of a group: <group wor
   python -m HighOrderIntegration.benchmark.arm_tree --table
   python -m HighOrderIntegration.benchmark.arm_tree --specs                       # the full-T --arms string (exit 3: placeholders)
   python -m HighOrderIntegration.benchmark.arm_tree --check 'k=spec;k2=spec'     # exit 2 if a key is not in the table / placeholder
-  python -m HighOrderIntegration.benchmark.arm_tree --plan --root R --job-id J --run-date D --rules TAG [--arms k1,k2]
+  python -m HighOrderIntegration.benchmark.arm_tree --plan --root R --job-id J --run-date D [--run-time HHMM] --rules TAG [--arms k1,k2]
 """
 import os, re, sys, argparse
 
-CAMPAIGN_NN2ONLY = 'Step1_NoML_Step2_NNcorrection_Step3_NNest_NN2only'
+# spec v2.3 (Sanaa, 23 Oct): R/<type>/<MODEL>/<campaign>[/<equation>]/<arm>/<run>/... -- identical in png, csv, json AND log.
+# The MODEL folder, then ONE folder per zip / campaign: the main job = MAIN_CAMPAIGN; the unseen-equations lane =
+# GENERALISATION_CAMPAIGN with an <equation> level (campaign_path(GENERALISATION_CAMPAIGN, '<equation>')).
+MODEL = 'Step1_NoML_Step2_NNcorrection_Step3_NNest_NN2only'
+MAIN_CAMPAIGN = 'full_T_test_groups_1_and_5'
+GENERALISATION_CAMPAIGN = 'NN2_generalisation_high_q_test_cases'
+
+
+def campaign_path(campaign=MAIN_CAMPAIGN, equation=None, model=MODEL):
+    """the relative campaign path every path helper takes: <model>/<campaign>[/<equation>] (each a plain name)"""
+    parts = [model, campaign] + ([equation] if equation else [])
+    for x in parts:
+        if not re.match(r'^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$', str(x)): raise TreeError(f'campaign level {x!r} is not a plain name')
+    return os.path.join(*parts)
+
+
+CAMPAIGN_NN2ONLY = os.path.join(MODEL, MAIN_CAMPAIGN)       # the default campaign path (main job)
 TYPES = ('png', 'csv', 'json', 'log')
 ALL_ARMS = 'all_arms_side_by_side'
 BASE = 'base'
 KIND_FOLDERS = {      # kind -> (folder, who is drawn); ml_only: not drawn for the base arm
     'cost_vs_error_vs_comparators': ('arm + base + comparators', False),
-    'cost_vs_M_at_equal_error_vs_comparators': ('arm + comparators (ratio arm / comparator; base its own curve set in its folder)', False),
+    'cost_vs_M_at_equal_error_vs_comparators': ('arm + base + comparators (ratios arm / comparator and base / comparator)', False),
     'order_of_accuracy_vs_comparators': ('arm + base + comparators', False),
     'largest_stable_step_vs_comparators': ('arm + base + comparators', False),
     'cost_vs_error_vs_base': ('arm + base', True),
@@ -46,8 +65,21 @@ TABLE_WORDS = {'rows': 'runs', 'cells': 'error_and_cost_per_run', 'order': 'orde
                'stability_limits': 'largest_stable_step', 'equal_error': 'cost_ratio_at_equal_error'}
 _N2 = 'rHEM3-base:pass_net=n2_v3'; _N2L = 'rHEM3-base:pass_net=n2_v3_loop1'
 
-def _a(folder, formula, reference, spec, label=None, hue=None, net=True):
-    return dict(folder=folder, formula=formula, reference=reference, spec=spec, label=label, hue=hue, net=net)
+def _a(folder, formula, reference, spec, label=None, hue=None, net=True, in_job=True):
+    return dict(folder=folder, formula=formula, reference=reference, spec=spec, label=label, hue=hue, net=net, in_job=in_job)
+
+# the canvas title of each arm (first title line of every plot in its folder; Sanaa, 23 Oct): plain English + formula
+TITLES = {
+    'base': r'Picard, no net (base)',
+    'N2': r'Offline net, old stop rule',
+    'N2loop': r'In-loop net, old stop rule',
+    'N2_Drate': r'Offline net, stop on $|D_k|$',
+    'N2loop_Drate': r'In-loop net, stop on $|D_k|$',
+    'N2loop_trust_charge': r'In-loop net, trust-weighted $|c_k|$ charge',
+    'N2loop_drate_dc': r'In-loop net, stop on $|D_k|$ + change-in-correction charge',
+    'N2loop_eps_phi': r'In-loop net, $\tilde\varepsilon$-weighted $\Phi$ bound',
+    'N2loop_Drate_gate20': r'In-loop net, stop on $|D_k|$, gate $q>0.2$',
+}
 
 # ------------------------------------------------------------------------------------------------ THE table (edit here only)
 # Sanaa's final list, 23 Oct: these 9 arms (gate only at q = 0.2; the eps-weighted Phi bound added later the same day). spec None = placeholder (its rhem3 option is not decided / not in the bundle).
@@ -77,15 +109,25 @@ ARMS = {
                          'In-loop net; stop when eps~ q/(1-q) |d_k| <= theta e_prev, eps~ = min(1, the larger of the net error '
                          'ratios read off the next residual over the last two passes) (the plain-Phi Banach bound weighted by the '
                          'measured net error; option pass_stop=eps_phi_bound).', 'N2loop', None,
-                         label=r'SANAA + NN2 (in-loop training), $\tilde\varepsilon$-weighted $\Phi$ bound', hue='#ff006e'),
+                         label=r'SANAA + NN2 (in-loop training), $\tilde\varepsilon$-weighted $\Phi$ bound', hue='#ff006e', in_job=False),   # Sanaa 23 Oct: not in these zips (kept in the table)
     'N2loop_Drate_gate20': _a('inloop_net_Dk_stop_gate_q0p2',
                               'In-loop net, D_k stop rule, net called only when the latest Phi rate q_Phi > 0.20 (a gated-off pass is plain Picard).', 'N2loop_Drate',
                               _N2L + ',pass_stop=corrected_rate,pass_gate=0.2',
                               label=r'SANAA + NN2 (in-loop training), stop on $\hat\Phi$ rate, NN2 gated at $q_\Phi>0.2$', hue='#8ab17d'),
 }
+for _k, _v in ARMS.items(): _v['title'] = TITLES[_k]      # every arm has a title (KeyError at import otherwise)
 FOLDER_RE = re.compile(r'^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$')
 KEY_RE = re.compile(r'^[A-Za-z0-9_]+$')
 DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+TIME_RE = re.compile(r'^([01]\d|2[0-3])[0-5]\d$')
+# cost-breakdown legend: ledger component (benchmark/ledger.py COMPONENTS + the integrators' own) -> plain English. One table;
+# a component missing here is refused by arm_plots (never a code name on a canvas)
+COST_COMPONENT_WORDS = {
+    'main': 'other step work', 'pass': 'Picard passes (incl. net forward)', 'newton': 'iteration vector algebra',
+    'einv': r'$E^{-1}$ setups and solves', 'est': 'error estimate', 'pred': 'predictor', 'start': 'start-up',
+    'gmres': 'Krylov iterations', 'jacbuild': 'Jacobian builds', 'precond_build': 'preconditioner builds',
+    'phi': r'$\varphi$-function evaluations', 'bookkeeping': r'bookkeeping (not in $C_{\mathrm{meas}}$)',
+}
 
 
 class TreeError(ValueError):
@@ -123,11 +165,17 @@ def folder(key):
 def is_placeholder(key): return ARMS[key]['spec'] is None
 
 
-def run_folder(run_date, rules):
-    """run_<YYYY-MM-DD>_rules_<tag>: the ALWAYS-present run level under each arm"""
+def job_keys():
+    """the arms the jobs run: in_job (an arm kept in the table but excluded from the job lists is not among them)"""
+    return [k for k, a in ARMS.items() if a['in_job']]
+
+
+def run_folder(run_date, rules, run_time):
+    """run_<YYYY-MM-DD>_<HHMM>_rules_<tag>: the ALWAYS-present run level under each arm (UTC date and time of the job)"""
     if not DATE_RE.match(str(run_date or '')): raise TreeError(f'run date {run_date!r}: YYYY-MM-DD')
+    if not TIME_RE.match(str(run_time or '')): raise TreeError(f'run time {run_time!r}: HHMM (24 h)')
     if not FOLDER_RE.match(str(rules or '')): raise TreeError(f'scheme-rules tag {rules!r} is not a plain name')
-    return f'run_{run_date}_rules_{rules}'
+    return f'run_{run_date}_{run_time}_rules_{rules}'
 
 
 def arm_dir(root, typ, campaign, key, run=None):
@@ -202,16 +250,17 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--table', action='store_true'); ap.add_argument('--check')
     ap.add_argument('--specs', action='store_true', help="print the full-T --arms string 'k=spec;...' of the table (exit 3 when an arm is a placeholder)")
-    ap.add_argument('--plan', action='store_true'); ap.add_argument('--root'); ap.add_argument('--campaign', default=CAMPAIGN_NN2ONLY)
-    ap.add_argument('--job-id'); ap.add_argument('--run-date'); ap.add_argument('--rules'); ap.add_argument('--arms')
+    ap.add_argument('--plan', action='store_true'); ap.add_argument('--root'); ap.add_argument('--campaign', default=MODEL, help='the MODEL folder')
+    ap.add_argument('--sub-campaign', default=MAIN_CAMPAIGN); ap.add_argument('--equation')
+    ap.add_argument('--job-id'); ap.add_argument('--run-date'); ap.add_argument('--run-time', help='HHMM (default now, UTC)'); ap.add_argument('--rules'); ap.add_argument('--arms')
     a = ap.parse_args(argv)
     try:
         check_table()
         if a.table:
             for line in table_lines(): print(line)
         if a.specs:
-            ph = [k for k in ARMS if is_placeholder(k)]
-            print(';'.join(f'{k}={ARMS[k]["spec"]}' for k in ARMS if not is_placeholder(k)))
+            ph = [k for k in job_keys() if is_placeholder(k)]
+            print(';'.join(f'{k}={ARMS[k]["spec"]}' for k in job_keys() if not is_placeholder(k)))
             if ph:
                 lst = ', '.join('%s (%s)' % (k, ARMS[k]['folder']) for k in ph)       # python 3.11: no same-quote nesting
                 print(f'arm_tree: NOT READY: placeholder arm(s) without a spec: {lst}', file=sys.stderr)
@@ -225,7 +274,9 @@ def main(argv=None):
             for k in ks: print(f'{k} -> {ARMS[k]["folder"]}')
         if a.plan:
             if not (a.root and a.job_id and a.run_date and a.rules): ap.error('--plan needs --root --job-id --run-date --rules')
-            print_plan(a.root, a.campaign, arm_keys(a.arms) or list(ARMS), a.job_id, run_folder(a.run_date, a.rules))
+            import datetime
+            rt = a.run_time or datetime.datetime.now(datetime.timezone.utc).strftime('%H%M')
+            print_plan(a.root, campaign_path(a.sub_campaign, a.equation, a.campaign), arm_keys(a.arms) or list(ARMS), a.job_id, run_folder(a.run_date, a.rules, rt))
     except TreeError as e:
         print(f'arm_tree: ERROR: {e}', file=sys.stderr); return 2
     return 0

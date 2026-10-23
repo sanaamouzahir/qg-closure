@@ -7,7 +7,7 @@ formula on the axis). Comparator costs are plotted as they are in the tables (no
 
   inputs (--tables: one folder with, per (group, M), the full-T job's tables):
     rows_<g>_M<M>.csv, compare_<g>_M<M>_{cells,order,stability_limits,equal_error}.csv
-  python -m HighOrderIntegration.benchmark.arm_plots --tables DIR --root R --job-id J --run-date YYYY-MM-DD
+  python -m HighOrderIntegration.benchmark.arm_plots --tables DIR --root R --job-id J --run-date YYYY-MM-DD [--run-time HHMM]
          [--scheme-rules TAG] [--campaign C] [--arms k1,k2] [--workers N] [--dry-run]
 Population on every canvas: stable, non-rejected rungs. Arms in the rows that are not in the arm table are listed and NOT
 plotted. Exit 0 ok; 2 inputs (no table, mixed cost conventions / scheme rules, an --arms key not in the table); 3 an arm with rows
@@ -125,10 +125,15 @@ def canvas_labels(fig):
     return out
 
 
+_ARM = [None]            # the arm whose folder is being drawn (set in do_arm): its plain-English title opens every canvas title
+
+
 def _save(fig, path, ttl, handles, ncol=1, bottom=0.16):
-    for h in _SAVE_HOOKS: h(fig, path)
+    head = AT.ARMS[_ARM[0]]['title'] if _ARM[0] else None
+    ttl = chr(10).join(t for t in (head, ttl) if t)
     if ttl: fig.suptitle(ttl, fontsize=8.5)
     fig.legend(handles=handles, loc='lower center', ncol=ncol, frameon=False, fontsize=7.5)
+    for h in _SAVE_HOOKS: h(fig, path)
     fig.tight_layout(rect=(0, bottom, 1, 0.95 if ttl else 1), h_pad=2.0)
     os.makedirs(lp(os.path.dirname(path)), exist_ok=True); fig.savefig(lp(path), dpi=DPI); plt.close(fig)
     return path
@@ -249,6 +254,28 @@ def ladder_kinds(key, g, M, cells, order, root, campaign, run, kinds, skips):
     return out, exp
 
 
+def tick_name(n):
+    """a method's tick label: the scheme name for a comparator; for our arms the legend name, broken into two lines"""
+    if n in COMP_HUE: return n
+    s = label(n); i = s.find(', ')
+    return s if i < 0 else s[:i] + '\n' + s[i + 2:]
+
+
+def log_ticks(ax, vals, n=4):
+    """a log y axis whose data span less than 3 decades gets explicit ticks (>= 3 labelled values) instead of the bare
+    decade ticks matplotlib would label (possibly none)"""
+    import numpy as np
+    from matplotlib.ticker import NullFormatter, NullLocator
+    v = [x for x in vals if x > 0 and math.isfinite(x)]
+    if not v: return
+    lo, hi = min(v), max(v)
+    if hi / lo >= 1000: return              # >= 3 decades: the default decade ticks already give >= 3 labels
+    if hi / lo < 1.2: lo, hi = lo / 1.1, hi * 1.1
+    t = np.geomspace(lo, hi, n)
+    ax.set_ylim(lo / 1.15, hi * 1.15); ax.yaxis.set_minor_locator(NullLocator()); ax.yaxis.set_minor_formatter(NullFormatter())
+    ax.set_yticks(t); ax.set_yticklabels([f'{x:.3g}' for x in t])
+
+
 def stable_step_kind(key, g, M, stab, root, campaign, run, skips):
     """largest_stable_step_vs_comparators: per setting, 2 x 2 panels (comparator pairs), one dot per method (this arm, base, the
     pair): dt_max_stable of the stability table (the largest stable rung of the ladder, every method alike); open dot = no
@@ -272,8 +299,9 @@ def stable_step_kind(key, g, M, stab, root, campaign, run, skips):
                 ax.plot([i], [v], ls='none', marker='o', ms=9, mew=2.0, color=color_of(n), mfc='white' if lb else color_of(n), label=n, zorder=3)
                 got.append(v); lower = lower or lb
                 if n not in drawn: drawn.append(n)
-            ax.set_yscale('log'); ax.set_xticks([]); ax.set_xlim(-0.6, len(names) - 0.4); ax.set_box_aspect(1)
-            if got: ax.set_ylim(min(got) / 3, max(got) * 3)
+            ax.set_yscale('log'); ax.set_xlim(-0.6, len(names) - 0.4); ax.set_box_aspect(1)
+            ax.set_xticks(range(len(names))); ax.set_xticklabels([tick_name(n) for n in names], rotation=30, ha='right', fontsize=6.5)
+            if got: ax.set_ylim(min(got) / 3, max(got) * 3); log_ticks(ax, got)
             ax.set_ylabel(r'$\Delta t_{\max}$ (largest stable rung)'); ax.grid(True, axis='y', lw=0.3, alpha=0.5)
         names = [n for n in _who(key) if n in drawn] + [c for c in COMPARATORS if c in drawn]
         hs = [Line2D([0], [0], ls='none', marker='o', ms=7, color=color_of(n), label=shown(n)) for n in names]
@@ -326,6 +354,7 @@ def cost_vs_M_kind(key, ee, root, campaign, run, skips):
         exp = True; fig, axes = MP.frame(); drawn = []
         Ms = sorted({M for k, pts in d.items() if k != '_params' and k[0] in _who(key) for M in pts})
         for ax, pair in zip(axes, MP.PAIRS):
+            ys_panel = []
             for n in _who(key):
                 for c, ls in zip(pair, ('-', '--')):
                     pts = d.get((n, c))
@@ -334,11 +363,12 @@ def cost_vs_M_kind(key, ee, root, campaign, run, skips):
                                                        reason='no finite equal-error ratio in the table'))
                         continue
                     xs = sorted(pts); _line(ax, xs, [pts[m] for m in xs], n, lab=f'{n} | {c}', ls=ls)
-                    drawn.append((n, c))
+                    drawn.append((n, c)); ys_panel += [pts[m] for m in xs]
             ax.set_xscale('log', base=2); ax.set_yscale('log'); ax.set_xticks(Ms); ax.set_xticklabels([str(m) for m in Ms]); ax.minorticks_off()
             ax.set_xlim(min(Ms) / 1.3, max(Ms) * 1.3); ax.set_box_aspect(1); ax.grid(True, lw=0.3, alpha=0.5); ax.set_xlabel(r'$M$')
             ax.set_title(f'solid: {pair[0]}, dashed: {pair[1]}', fontsize=8)
             ax.set_ylabel(r'$C_{\mathrm{meas}}\,/\,C_{\mathrm{meas}}^{\mathrm{comparator}}$ at equal $\|e(T)\|$', fontsize=8)
+            log_ticks(ax, ys_panel)
         if not drawn: plt.close(fig); continue
         hs = [_proxy(n) for n in _who(key) if any(x[0] == n for x in drawn)]
         out.append(_save(fig, _png(root, campaign, key, 'cost_vs_M_at_equal_error_vs_comparators', run, gw, stem),
@@ -349,7 +379,7 @@ def cost_vs_M_kind(key, ee, root, campaign, run, skips):
 # ------------------------------------------------------------------------------------------------ row kinds (ML arms only)
 ROW_KINDS = {
     'passes_per_step_vs_base': (lambda r: f(r.get('passes_per_step')), 'passes per step, start phase excluded', 'linear', False, True),
-    'fallbacks_vs_base': (lambda r: f(r.get('nsubfb')), 'steps redone as sub-steps over the run', 'symlog', False, True),
+    'fallbacks_vs_base': (lambda r: f(r.get('nsubfb')), 'steps redone as sub-steps over the run', 'integer', False, True),
     'net_calls_per_step': (lambda r: f(r.get('nNN')) / f(r.get('nsteps')) if f(r.get('nsteps')) > 0 else math.nan,
                            r'net calls per step $=n_{\mathrm{NN}}/n_{\mathrm{steps}}$', 'linear', False, False),
 }
@@ -367,7 +397,9 @@ def row_kind(key, kind, g, M, rows, root, campaign, run):
             xs, ys = _pts(arms.get(n, []), 'dt', yfn, positive)
             if xs: _line(ax, xs, ys, n); drawn.append(n)
         ax.set_xscale('log')
-        if yscale == 'symlog': ax.set_yscale('symlog', linthresh=1.0)
+        if yscale == 'integer':        # counts: integer ticks on a linear axis (0 visible)
+            from matplotlib.ticker import MaxNLocator
+            ax.yaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=3)); ax.set_ylim(bottom=-0.5)
         ax.set_box_aspect(1); ax.grid(True, which='major', lw=0.3, alpha=0.5); ax.set_xlabel(r'$\Delta t$'); ax.set_ylabel(ylab)
         out.append(_save(fig, _png(root, campaign, key, kind, run, gw, stem), equation_title(fam, params, M), [_proxy(n) for n in drawn]))
     return out, exp
@@ -381,6 +413,18 @@ def components(cols):
     cs = set(cols)
     return [c for c in cols if c.startswith('C_') and not c.endswith('_ledgerv1') and f'T_{c[2:]}' in cs
             and c[2:] not in (LG.BK_COMPONENT, LG.FEAT_COMPONENT)]
+
+
+def comp_color(col):
+    """a fixed colour per cost component (its place in arm_tree.COST_COMPONENT_WORDS), the same on every canvas"""
+    return COMP_COLORS[list(AT.COST_COMPONENT_WORDS).index(col[2:]) % len(COMP_COLORS)]
+
+
+def component_words(col):
+    """C_<component> -> its plain-English name (arm_tree.COST_COMPONENT_WORDS, the one table); an unknown one is refused"""
+    c = col[2:] if col.startswith('C_') else col
+    if c not in AT.COST_COMPONENT_WORDS: raise InputError(f'cost component {c!r} has no plain-English name in arm_tree.COST_COMPONENT_WORDS')
+    return AT.COST_COMPONENT_WORDS[c]
 
 
 def breakdown_kind(key, g, M, rows, root, campaign, run, rtol=1e-9):
@@ -397,15 +441,17 @@ def breakdown_kind(key, g, M, rows, root, campaign, run, rtol=1e-9):
         broken = [(n, r.get('label')) for n in who for r in sel[n] if abs(sum(f(r.get(c)) for c in comps) - f(r['Cmeas'])) > rtol * f(r['Cmeas'])]
         if broken: bad.append((g, M, stem, broken[:3])); continue
         dts = sorted({f(r['dt']) for n in who for r in sel[n]}, reverse=True)
+        used = [c for c in comps if any(f(r.get(c)) > 0 for n in who for r in sel[n])]     # zero on every bar: dropped
+        names_ = [component_words(c) for c in used]
         fig, ax = _single(max(5.0, 0.5 * len(dts) * 2 + 2.0), 5.8); w = 0.4; top = 1.0
         for j, n in enumerate(who):
             at = {f(r['dt']): r for r in sel[n]}; xs = [i for i, d in enumerate(dts) if d in at]
             if not xs: continue
             xb = [x + (j - 0.5) * w for x in xs]; bottom = [0.0] * len(xs); hatch = None if n == AT.BASE else '//'
-            for ci, c in enumerate(comps + ['C_bookkeeping_excluded']):
+            for ci, c in enumerate(used + ['C_bookkeeping_excluded']):
                 v = [f(at[dts[i]].get(c)) / f(at[dts[i]]['Cmeas']) for i in xs]
                 v = [x if math.isfinite(x) else 0.0 for x in v]
-                col = BK_COLOR if c == 'C_bookkeeping_excluded' else COMP_COLORS[ci % len(COMP_COLORS)]
+                col = BK_COLOR if c == 'C_bookkeeping_excluded' else comp_color(c)
                 ax.bar(xb, v, width=w * 0.95, bottom=bottom, color=col, edgecolor=color_of(n), linewidth=1.0, hatch=hatch, label=f'{n} | {c}')
                 bottom = [b + x for b, x in zip(bottom, v)]
             top = max(top, max(bottom))
@@ -413,8 +459,8 @@ def breakdown_kind(key, g, M, rows, root, campaign, run, rtol=1e-9):
         ax.set_xticks(range(len(dts))); ax.set_xticklabels([f'{d:.2g}' for d in dts], rotation=60, fontsize=7)
         ax.set_ylim(0, top * 1.05); ax.set_xlabel(r'$\Delta t$'); ax.set_ylabel(r'$C_{c}/C_{\mathrm{meas}}$')
         hs = [Patch(facecolor='white', edgecolor=color_of(n), hatch=None if n == AT.BASE else '//', label=shown(n)) for n in who]
-        hs += [Patch(facecolor=COMP_COLORS[ci % len(COMP_COLORS)], label=rf'$C_{{\mathrm{{{c[2:].replace("_", " ")}}}}}$') for ci, c in enumerate(comps)]
-        hs.append(Patch(facecolor=BK_COLOR, label=r'bookkeeping (not in $C_{\mathrm{meas}}$)'))
+        hs += [Patch(facecolor=comp_color(c), label=nm) for c, nm in zip(used, names_)]
+        hs.append(Patch(facecolor=BK_COLOR, label=AT.COST_COMPONENT_WORDS['bookkeeping']))
         out.append(_save(fig, _png(root, campaign, key, 'cost_breakdown', run, gw, stem), equation_title(fam, params, M), hs, ncol=3, bottom=0.24))
     return out, exp, bad
 
@@ -440,11 +486,12 @@ def _write_text(path, txt):
 
 def readme_text(key, conv, campaign):
     a = AT.ARMS[key]; ref = a['reference']
-    return (f'{a["folder"]}: {a["formula"]} Reference arm: {AT.ARMS[ref]["folder"] if ref else "none (this is the reference)"}. '
-            f'Full-T arm key {key}, arm spec {a["spec"] or "(placeholder: no spec yet)"}. Scheme rules: per run, in the run '
-            f'folder name (run_<date>_rules_<tag>) and json/{campaign}/{a["folder"]}/<run>/run_identity.json. Cost convention: {conv} '
-            f'(bookkeeping and feature builds excluded from C_meas; bookkeeping shown separately in cost_breakdown). Comparator '
-            f'costs are plotted as stored (not re-priced).\n')
+    rf = AT.ARMS[ref]['title'] if ref else 'none (this is the reference)'
+    return (f'{a["title"]}. {a["formula"]} Reference arm: {rf}. Each run of this arm has its own folder, named by the date, '
+            f'time and scheme rules of the job. Cost: bookkeeping and feature builds are left out of C_meas; the bookkeeping is '
+            f'shown separately in the cost breakdown. Comparator costs are plotted as stored (not re-priced).\n'
+            f'Provenance: full-T arm key {key}; arm spec {a["spec"] or "(placeholder: no spec yet)"}; cost convention {conv}; '
+            f'folder {a["folder"]}; per-run identity json/{campaign}/{a["folder"]}/<run>/run_identity.json.\n')
 
 
 def stage_tables(D, key, root, campaign, run):
@@ -458,13 +505,33 @@ def stage_tables(D, key, root, campaign, run):
     return out
 
 
+def expected_kinds(key, D, kinds):
+    """the kinds that MUST give >= 1 PNG for this arm, decided from the tables BEFORE anything is drawn (so a plotting bug that
+    writes nothing is caught): the arm has a plottable point there (and, for a vs-comparators ladder kind, some comparator too)"""
+    cost = lambda rs: _pts(rs, 'err', cost_of)[0]; order = lambda rs: _pts(rs, 'dt', lambda r: f(r.get('err')))[0]
+    exp = set()
+    for (g, M), e in D['stems'].items():
+        for (fam, st), meth in _by_setting(e['cells'], 'method').items():
+            mine = meth.get(key, []); comp = [meth.get(c, []) for c in COMPARATORS]
+            if cost(mine): exp.add('cost_vs_error_vs_base')
+            if cost(mine) and any(cost(c) for c in comp): exp.add('cost_vs_error_vs_comparators')
+            if order(mine) and any(order(c) for c in comp): exp.add('order_of_accuracy_vs_comparators')
+        if any(r.get('method') == key and f(r.get('dt_max_stable')) > 0 for r in e['stability']): exp.add('largest_stable_step_vs_comparators')
+        mine = [r for r in e['rows'] if r.get('arm') == key]
+        for k, (yfn, _, _, pos, _) in ROW_KINDS.items():
+            if _pts(mine, 'dt', yfn, pos)[0]: exp.add(k)
+        if any(_ok(r) and f(r.get('Cmeas')) > 0 and f(r.get('dt')) > 0 for r in mine): exp.add('cost_breakdown')
+    if any(k[0] == key for d in ee_cases(D).values() for k in d if k != '_params'): exp.add('cost_vs_M_at_equal_error_vs_comparators')
+    return {k for k in exp if k in kinds}
+
+
 def do_arm(key, D, root, campaign, run, job_id, rules, conv, kinds=None):
     """every plot / table / README / json of one arm; returns dict(key, files, png={kind: n}, expected={kind}, bad, has_rows)"""
     kinds = [k for k in (kinds or AT.PLOT_KINDS) if k in AT.kinds_for(key)]
-    png, exp, bad, skips = collections.Counter(), set(), [], []; files = []; del _DRAWN[:]
+    png, exp, bad, skips = collections.Counter(), set(), [], []; files = []; del _DRAWN[:]; _ARM[0] = key
+    exp = expected_kinds(key, D, kinds)           # from the data, before drawing (the plotters' own flags are not used)
     def add(kind, fs, ex):
         png[kind] += len(fs); files.extend(fs)
-        if ex: exp.add(kind)
     for (g, M), e in sorted(D['stems'].items()):
         o, ex = ladder_kinds(key, g, M, e['cells'], e['order'], root, campaign, run, kinds, skips)
         for k in kinds:
@@ -515,7 +582,7 @@ def _arm_worker(args):
 
 # ------------------------------------------------------------------------------------------------ driver
 def run(tables, root, job_id, run_date=None, campaign=AT.CAMPAIGN_NN2ONLY, arms=None, scheme_rules=None, workers=1, dry_run=False,
-        kinds=None, echo=print):
+        kinds=None, echo=print, run_time=None):
     log = []
     def say(s): log.append(s); echo(s)
     AT.check_table()
@@ -534,12 +601,16 @@ def run(tables, root, job_id, run_date=None, campaign=AT.CAMPAIGN_NN2ONLY, arms=
     rules = next(iter(D['rules']), None) or scheme_rules
     if not rules: raise InputError('the rows carry no scheme_rules column: pass --scheme-rules (e.g. legacy_1903709)')
     if D['rules'] and scheme_rules and scheme_rules != rules: raise InputError(f'--scheme-rules {scheme_rules} contradicts the rows ({rules})')
-    rn = AT.run_folder(run_date or datetime.date.today().isoformat(), rules)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    rn = AT.run_folder(run_date or now.strftime('%Y-%m-%d'), rules, run_time or now.strftime('%H%M'))
     say(f'arm_plots: tables {os.path.abspath(tables)}: (group, M) = {sorted(D["stems"])}; {len(D["arms"])} arms in the rows')
     say(f'arm_plots: cost convention {conv}; scheme rules {rules}; run folder {rn}; job {job_id}')
     for k in keys: say(f'  arm {k:22s} -> {AT.folder(k)}')
     if skipped: say(f'arm_plots: NOT PLOTTED (in the rows, not in the arm table): {", ".join(skipped)}')
     AT.print_plan(root, campaign, keys, job_id, rn, echo=say)
+    taken = [d for k in keys for t in ('png', 'csv', 'json') for d in [AT.arm_dir(root, t, campaign, k, rn)] if os.path.exists(lp(d))]
+    taken += [d for d in [AT.arm_dir(root, 'csv', campaign, AT.ALL_ARMS, rn)] if os.path.exists(lp(d))]
+    if taken: raise InputError(f'run folder {rn} exists already ({taken[0]}): never overwritten (a new --run-time or rules tag)')
     if dry_run: say('arm_plots: DRY RUN: nothing written'); return 0, []
     if workers > 1 and len(keys) > 1:
         from concurrent.futures import ProcessPoolExecutor
@@ -575,8 +646,11 @@ def run(tables, root, job_id, run_date=None, campaign=AT.CAMPAIGN_NN2ONLY, arms=
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--tables', required=True); ap.add_argument('--root', required=True, help='the testing dir R')
-    ap.add_argument('--job-id', required=True); ap.add_argument('--run-date', help='YYYY-MM-DD of the job (default today)')
-    ap.add_argument('--campaign', default=AT.CAMPAIGN_NN2ONLY)
+    ap.add_argument('--job-id', required=True); ap.add_argument('--run-date', help='YYYY-MM-DD of the job (default today, UTC)')
+    ap.add_argument('--run-time', help='HHMM of the job (default now, UTC): run folder run_<date>_<HHMM>_rules_<tag>')
+    ap.add_argument('--campaign', default=AT.MODEL, help='the MODEL folder (default %(default)s)')
+    ap.add_argument('--sub-campaign', default=AT.MAIN_CAMPAIGN, help='the campaign / zip folder inside the model folder (default %(default)s)')
+    ap.add_argument('--equation', help='equation level (the generalisation lane: <model>/<campaign>/<equation>/<arm>/...)')
     ap.add_argument('--arms', help='k1,k2 or a full-T arm spec (default: every arm of the table present in the rows)')
     ap.add_argument('--scheme-rules', help='scheme-rules tag when the rows carry none (e.g. legacy_1903709)')
     ap.add_argument('--kinds', help=f'subset of {",".join(AT.PLOT_KINDS)}'); ap.add_argument('--workers', type=int, default=1)
@@ -585,7 +659,7 @@ def main(argv=None):
     kinds = a.kinds.split(',') if a.kinds else None
     if kinds and any(k not in AT.PLOT_KINDS for k in kinds): ap.error(f'--kinds: not in {AT.PLOT_KINDS}')
     try:
-        rc, _ = run(a.tables, a.root, a.job_id, a.run_date, a.campaign, AT.arm_keys(a.arms) or None, a.scheme_rules, a.workers, a.dry_run, kinds)
+        rc, _ = run(a.tables, a.root, a.job_id, a.run_date, AT.campaign_path(a.sub_campaign, a.equation, a.campaign), AT.arm_keys(a.arms) or None, a.scheme_rules, a.workers, a.dry_run, kinds, run_time=a.run_time)
     except (InputError, AT.TreeError) as e:
         print(f'arm_plots: ERROR: {e}', file=sys.stderr, flush=True); return 2
     return rc
