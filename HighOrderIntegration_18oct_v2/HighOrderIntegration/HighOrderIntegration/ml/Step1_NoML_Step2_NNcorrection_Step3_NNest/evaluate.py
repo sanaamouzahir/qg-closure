@@ -91,6 +91,9 @@ from .data import settings_for
 from ...benchmark import group as BG      # cost lane: ledger_cost_fields, price tables, torch_threads1 (no torch import)
 
 DEFAULT_ARMS = 'base=rHEM3-base;est=rHEM3-est:est_model=n3_v3,E1=0.1;NE=rHEM3-est:pass_net=n2_v3,est_model=n3_v3,E1=0.1'   # the README v3 arms
+# NN2-only arms (22 Oct; scripts/submit_nn2only_trace.sh): the NN2 pass correction with the EXACT step 3 (no NN3) = NE without
+# its estimator: rHEM3-base + pass_net (same theta E1 = 0.1 default, same pass-net stop rules); tests/test_nn2only_arm.py
+NN2_ONLY_ARMS = 'N2=rHEM3-base:pass_net=n2_v3;N2loop=rHEM3-base:pass_net=n2_v3_loop1'
 M_MIN = 512                     # the reported resolutions (Sanaa, 21 Oct): the CLI refuses M < M_MIN
 COUNT_FIELDS = tuple(k for k in Counters.FIELDS if k not in ('cost_start', 'w_ft'))     # counts only (no price, no cost)
 
@@ -119,6 +122,41 @@ def group_settings(group, M, families=None, mode='ladder'):
     if group == 'val': return settings_for('val', [M], families)
     S = [(f, kw, l) for f, kw, l in splits.settings(group) if int(kw.get('M', 128)) == int(M) and (not families or f in families)]
     return [x for x in S if mode == 'adaptive' or not (x[2] and x[2][0] == 'tol')]
+
+# --cells (22 Oct, reduced full-T stage): a cell list json [dict(group, M, Nt, label, ...)] restricts a ladder campaign to exactly
+# those (setting, N_t) rungs. Rows are produced by the same unit / timed_run path as a group run (same rows, ledger, cost columns);
+# the floor stop is off (only the listed rung of each setting runs). Every label must resolve to a (setting, N_t) of its (group, M)
+CELLS = None                     # the --cells path of this process (None = the whole group)
+
+def load_cells(path):
+    import json as _json
+    with open(path) as fh: c = _json.load(fh)
+    c = c.get('cells', []) if isinstance(c, dict) else c
+    if not c: raise SystemExit(f'--cells {path}: no cell')
+    return c
+
+def cells_for(path, group, M, families=None, mode='ladder'):
+    """{(family, json(kwargs)): sorted N_t list} of the cells of (group, M) in the list; SystemExit naming every cell of (group, M)
+    whose label does not resolve to a setting of the group at M at that N_t"""
+    want = [c for c in load_cells(path) if str(c['group']) == str(group) and int(c['M']) == int(M)]
+    out, bad = {}, []
+    sts = [(f, kw, splits.make_equation(f, kw)) for f, kw, _ in group_settings(group, M, families, mode)]
+    for c in want:
+        hit = [(f, kw) for f, kw, eq in sts if run_label(eq, Nt=int(c['Nt'])) == c['label']]
+        if len(hit) != 1: bad.append(f"{c['group']} M={c['M']} Nt={c['Nt']} {c['label']} ({len(hit)} matches)"); continue
+        f, kw = hit[0]; out.setdefault((f, json.dumps(kw, sort_keys=True)), set()).add(int(c['Nt']))
+    if bad: raise SystemExit(f'--cells {path}: {len(bad)} label(s) do not resolve in group {group} at M={M}: ' + '; '.join(bad))
+    return {k: sorted(v) for k, v in out.items()}
+
+def check_cells(path, plan):
+    """every cell of the list resolves, and its (group, M) is in plan [(group, M)] (a cell outside the job's groups / M: refused)"""
+    cells = load_cells(path); keys = {(str(g), int(m)) for g, m in plan}
+    out = [f"{c['group']} M={c['M']} Nt={c['Nt']} {c['label']}" for c in cells if (str(c['group']), int(c['M'])) not in keys]
+    if out: raise SystemExit(f'--cells {path}: {len(out)} cell(s) outside the run plan {sorted(keys)}: ' + '; '.join(out))
+    n = 0
+    for g, m in sorted(keys): n += sum(len(v) for v in cells_for(path, g, m).values())
+    if n != len(cells): raise SystemExit(f'--cells {path}: {len(cells)} cells but {n} resolved (duplicates?)')
+    return n
 
 def campaign_items(group, lad):
     """(rungs, stop floor) of a ladder setting: a test group -> group.campaign_ladder() with group.py's floor stop; val -> its ladder"""
@@ -586,7 +624,10 @@ def _unit_star(a): return _unit(*a)
 
 def _campaign(mode, out, arms, M, per_setting, families, verbose, workers, group='val'):
     arms = parse_arms(arms) if isinstance(arms, str) else arms
-    cost_setup(out, BG.price_needs(group_settings(group, M, families, mode)))
+    cf = cells_for(CELLS, group, M, families, mode) if (CELLS and mode == 'ladder') else None
+    sts = group_settings(group, M, families, mode)
+    if cf is not None: sts = [x for x in sts if (x[0], json.dumps(x[1], sort_keys=True)) in cf]
+    cost_setup(out, BG.price_needs(sts))
     move_olddef_rows(out, verbose)
     if group == 'val': move_prez2c_val_rows(out, verbose)
     sink = RowSink(out)
@@ -606,16 +647,18 @@ def _campaign(mode, out, arms, M, per_setting, families, verbose, workers, group
                 raise SystemExit(f'evaluate {mode} {group} M={M_CHECK}: reference build FAILED for {f} {kw}: {type(e).__name__}: {e} '
                                  f'(refcache.build_ref_m256; HOI_REF_DIR={os.environ.get("HOI_REF_DIR", "(default)")} must be writable); nothing run')
     units = []
-    for f, kw, lad in group_settings(group, M, families, mode):
+    for f, kw, lad in sts:
         floor = None
         if mode == 'ladder': items, floor = campaign_items(group, lad)
         else: items = tuple(lad[1:]) if (group != 'val' and lad and lad[0] == 'tol') else tuple(per_setting)
+        if cf is not None: items, floor = tuple(cf[(f, json.dumps(kw, sort_keys=True))]), None      # --cells: the listed rungs only
         eq = splits.make_equation(f, kw)
         for key, (scheme, opts) in arms.items():
             labs = [(it, run_label(eq, Nt=it) if mode == 'ladder' else run_label(eq, tol=it)) for it in items]
             todo = [it for it, lab in labs if (key, lab) not in done]
             if floor is not None and sum(1 for _, lab in labs if (key, lab) in done and _below(done[(key, lab)], floor)) >= 2: todo = []
             if todo: units.append((mode, key, scheme, opts, f, kw, tuple(items if floor is not None else todo), M, done, verbose, None, floor, group, lad, vsb))
+    if verbose and cf is not None: print(f"{mode} group={group} M={M}: --cells {CELLS}: {sum(len(v) for v in cf.values())} cell(s) of {len(cf)} setting(s)", flush=True)
     if verbose: print(f"{mode} group={group} M={M}: {len(units)} (arm, setting) units to run, {len(done)} rows already in {out}; workers={workers}", flush=True)
     phases = [units] if vsb is None else [[u for u in units if u[1] == VAL_BASE_KEY], [u for u in units if u[1] != VAL_BASE_KEY]]
     for ph in phases:                                    # val: phase 1 = base (saves u_base(T)), phase 2 = the other arms
@@ -841,7 +884,30 @@ def _fmt(t, nd):
     return '\n'.join(['  '.join(c.rjust(w) for c, w in zip(cols, wd))] + ['  '.join(x.rjust(w) for x, w in zip(row, wd)) for row in cells])
 
 # -------------------------------------------------------------------------------------------------------------------------- figures
-LABELS = {'base': r'$\mathrm{rHEM3}$', 'est': r'$\mathrm{rHEM3}+\mathcal{N}_{3}$', 'N': r'$\mathrm{rHEM3}+\mathcal{N}_{2}$', 'NE': r'$\mathrm{rHEM3}+\mathcal{N}_{2}+\mathcal{N}_{3}$'}
+LABELS = {'base': r'$\mathrm{rHEM3}$', 'est': r'$\mathrm{rHEM3}+\mathcal{N}_{3}$', 'N': r'$\mathrm{rHEM3}+\mathcal{N}_{2}$', 'NE': r'$\mathrm{rHEM3}+\mathcal{N}_{2}+\mathcal{N}_{3}$',
+          'N2': 'SANAA + NN correction only', 'N2loop': 'SANAA + NN correction only (in-loop)',
+          # traced stop-rule arms (22 Oct, scripts/submit_nn2only_trace.sh): plain English, formulas in LaTeX
+          'NEloop': 'SANAA + NN correction + NN estimate (in-loop)',
+          'NEdrop': r'NN correction, drop $c_k$ at stop', 'NEloopdrop': r'NN correction (in-loop), drop $c_k$ at stop',
+          'NE-Drate': r'NN correction, stop on $\hat\Phi$ rate', 'NEloop-Drate': r'NN correction (in-loop), stop on $\hat\Phi$ rate',
+          'N2-Drate': r'NN correction only, stop on $\hat\Phi$ rate',
+          'N2drop': r'NN correction only, drop $c_k$ at stop',
+          'N2loopdrop': r'NN correction only (in-loop), drop $c_k$ at stop',
+          'N2loop-Drate': r'NN correction only (in-loop), stop on $\hat\Phi$ rate',
+          'N2-Drate-pre': r'NN correction only, stop on $\hat\Phi$ rate, base test first',
+          'N2loop-Drate-pre': r'NN correction only (in-loop), stop on $\hat\Phi$ rate, base test first',
+          'N2gate05': r'NN correction only, gated at $q_\Phi>0.05$',
+          'N2gate10': r'NN correction only, gated at $q_\Phi>0.1$',
+          'N2gate20': r'NN correction only, gated at $q_\Phi>0.2$',
+          'N2loopgate10': r'NN correction only (in-loop), gated at $q_\Phi>0.1$',
+          'N2-q0': r'NN correction only, first-pass rate as in training',
+          'N2loop-q0': r'NN correction only (in-loop), first-pass rate as in training',
+          'NE-Drate-pre': r'NN correction, stop on $\hat\Phi$ rate, base test first', 'NEloop-Drate-pre': r'NN correction (in-loop), stop on $\hat\Phi$ rate, base test first',
+          'NEgate05': r'NN correction gated at $q_\Phi>0.05$', 'NEgate10': r'NN correction gated at $q_\Phi>0.1$',
+          'NEgate20': r'NN correction gated at $q_\Phi>0.2$', 'NEloopgate10': r'NN correction (in-loop) gated at $q_\Phi>0.1$',
+          'NE-q0': 'NN correction, first-pass rate as in training', 'NEloop-q0': 'NN correction (in-loop), first-pass rate as in training'}
+# the stage-1 (fullT) spelling of the hyphenated arm keys ('-' -> '_', the fullT script refuses '-'): the same label
+LABELS.update({k.replace('-', '_'): v for k, v in list(LABELS.items()) if '-' in k})
 YLAB = {'Cmeas': r'$C_{\mathrm{meas}}$', 'wall': r'$t_{\mathrm{wall}}\ [\mathrm{s}]$'}
 
 def _targets(out, png_dir=None, pdf_dir=None):
@@ -1182,6 +1248,11 @@ def main(a):
     if cmd in ('ladder', 'adaptive', 'compare'): M = check_group_M(group, opt('--M', 512, int), allow, f'evaluate {cmd}')
     # z2c ruling 1: the no-build guard is lifted ONLY at M = 256 with --allow-resolution-check-256 (T1 / T5); never at M >= 512
     os.environ[REF256_ENV] = '1' if (cmd in ('ladder', 'adaptive') and allow and group in CHECK256_GROUPS and M == M_CHECK) else '0'
+    global CELLS
+    if '--cells' in a: CELLS = os.path.abspath(opt('--cells', None))
+    if cmd == 'check-cells':      # every cell resolves and lies in the plan --groups x --M (+ T1 / T5 at 256 with --allow-resolution-check-256)
+        plan = [(g, int(m)) for g in opt('--groups', group).split(',') for m in str(opt('--M', '512')).split(',')] + ([(g, M_CHECK) for g in CHECK256_GROUPS] if allow else [])
+        print(f'check-cells: {check_cells(CELLS, plan)} cells resolve in plan {plan}', flush=True); return 0
     if cmd == 'ladder': return ladder(a[1], opt('--arms', DEFAULT_ARMS), M, fam, workers=W, group=group)
     elif cmd == 'adaptive': return adaptive(a[1], opt('--arms', DEFAULT_ARMS), M, [float(x) for x in opt('--tols', '1e-4,1e-5,1e-6,1e-7,1e-8').split(',')], fam, workers=W, group=group)
     elif cmd == 'compare':

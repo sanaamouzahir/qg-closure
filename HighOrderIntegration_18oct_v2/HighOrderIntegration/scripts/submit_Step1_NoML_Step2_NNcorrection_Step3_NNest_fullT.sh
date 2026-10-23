@@ -52,9 +52,30 @@
 #                                  the SAME dir scripts/submit_cost_v1_comparators_and_v2.sh writes; tables reused, a missing one measured
 #                                  here with the same protocol)   --price-family-key 'F6=F1,...'
 #   ... --force                    rerun a stage whose done marker exists (evaluate still skips (arm, label) rows already in the CSV)
+#   ... --run-tag TAG              (default none) results in .../testing/Step1_NoML_Step2_NNcorrection_Step3_NNest_<TAG>/ instead
+#                                  (a new folder next to the untagged one, which is never written); the default --price-dir stays
+#                                  the untagged run's prices/ (shared tables)
+#   ... --seed-base                (with --run-tag) in the job, before any stage: every rows_<cell>.csv of the untagged run that has
+#                                  no tagged copy yet is copied with its 'base' rows ONLY (read only on the old folder), so the
+#                                  base arm is not re-simulated (evaluate skips (arm, label) rows already in the CSV)
+#   ... --seed-arms base,est,NE,NEloop   (with --run-tag; implies --seed-base; default base) the arms whose rows are seeded the
+#                                  same way (rows copied untouched); a requested arm absent from an old rows file: HARD FAIL.
+#                                  Every arm must also be in --arms. A tagged copy that exists already gets the missing seed arms
+#                                  appended (never overwritten)
+#   ... --cells FILE.json          (22 Oct, reduced stage) the ladder runs ONLY the listed (setting, N_t) cells of each (group, M)
+#                                  [dict(group, M, Nt, label, ...)], same rows / ledger / cost columns as the group run, no floor
+#                                  stop; every label must resolve and lie in --groups x --M (+ T1 / T5 at 256 with
+#                                  --allow-resolution-check-256), checked before the qsub and again in the job (evaluate check-cells)
+#   ... --seed-job ID              provenance: seeded_from=<ID> on every seeded row (default: the old rows csv path)
+#   ... --seed-recost              re-price every seeded row with --price-dir through the pipeline's own cost code
+#                                  (group.ledger_cost_fields on the row's ledger sidecar counts): the cost columns then sit on the
+#                                  SAME price tables as the newly simulated arms; the old-price values are kept under
+#                                  <col>_seedprice (explicit), price_dir = the re-pricing dir, seed_recost = 1. Missing sidecar: FAIL
+#   ... --inline                   no qsub: run the job side in this shell (for an enclosing job script; never on a login node)
 #   VENV=<venv> ...                (default /gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env)
 # Every net named in --arms (keys *_net / *_model) must exist under models/ before the qsub.
-# Results: $BUNDLE/data/comparators/testing/Step1_NoML_Step2_NNcorrection_Step3_NNest/{csv,png,pdf,json,log}/
+# Results: $BUNDLE/data/comparators/testing/Step1_NoML_Step2_NNcorrection_Step3_NNest[_<TAG>]/{csv,png,pdf,json,log}/
+# NN2-only arms (exact step 3, no NN3): scripts/submit_nn2only_trace.sh runs this script inline (--inline --run-tag NN2only_nobk_20261022).
 # Exit: 0 all done; 4 compare ran on incomplete comparators; 5 a stage skipped for a missing input; else the max evaluate rc.
 set -e
 RUN=Step1_NoML_Step2_NNcorrection_Step3_NNest
@@ -64,9 +85,11 @@ BUNDLE="${HOI_BUNDLE:-$(cd "$(dirname "$0")/.." && pwd)}"   # the job gets HOI_B
 SELF="$BUNDLE/scripts/$NAME"
 PKGMOD="HighOrderIntegration.ml.$RUN"
 V3DATA="$BUNDLE/data/$RUN"
-RES="$BUNDLE/data/comparators/testing/$RUN"
-LOGDIR="$RES/log"
-JSONDIR="$RES/json"
+RES0="$BUNDLE/data/comparators/testing/$RUN"     # the untagged run folder (its prices/ = the shared price tables)
+set_res() {   # RES / LOGDIR / JSONDIR of the run tag (RUN_TAG empty: the untagged folder, unchanged)
+  RES="$RES0${RUN_TAG:+_$RUN_TAG}"; LOGDIR="$RES/log"; JSONDIR="$RES/json"
+}
+RUN_TAG="${RUN_TAG:-}"; set_res
 DEFAULT_ARMS='base=rHEM3-base;est=rHEM3-est:est_model=n3_v3,E1=0.1;NE=rHEM3-est:pass_net=n2_v3,est_model=n3_v3,E1=0.1'
 DEFAULT_TOLS='1e-4,1e-5,1e-6,1e-7,1e-8'
 DEFAULT_GROUPS='val,T1hiM,T5hiM'
@@ -358,7 +381,7 @@ plan_cell() {   # py pool group M [--allow-resolution-check-256]
   [ -n "$5" ] && xf=("$5")
   pr=(--price-dir "$PRICE_DIR"); [ -n "$PFK" ] && pr+=(--price-family-key "$PFK")
   sa="$(short_sha "$ARMS")"; st="$(short_sha "$TOLS")"; sc="$(short_sha "$COMP")"
-  tl="${FAMILIES:+_fam-${FAMILIES//,/-}}"
+  tl="${FAMILIES:+_fam-${FAMILIES//,/-}}${CELLS:+_cells-$(short_sha "$(cat "$CELLS")")}"
   [ -n "$FAMILIES" ] && fam=(--families "$FAMILIES")
   cell="${G}_M$M"; rows="$RES/csv/rows_$cell.csv"; rtol="$RES/csv/rows_tol_$cell.csv"; tg="${cell}_arms-$sa${tl}_cost-ledger1"
   [ "$WITH_ADAPT" = 1 ] && case ",$ADAPT_GROUPS," in *",$G,"*) adapt=1 ;; esac      # B8: adaptive only with --with-adaptive
@@ -368,6 +391,7 @@ plan_cell() {   # py pool group M [--allow-resolution-check-256]
   # ======================= PYTHON INVOCATIONS (the only place the v3 evaluate CLI is spelled out; V3_R2_LANES item 3) =============
   lt="fullT_ladder_$tg"
   A=("$py" -m "$PKGMOD.evaluate" ladder "$rows" --M "$M" --group "$G" "${xf[@]}" --arms "$ARMS" --workers "$pool" "${fam[@]}" "${pr[@]}" --no-ref-cap "$NOREF_CAP")
+  [ -n "$CELLS" ] && A+=(--cells "$CELLS")
   add "$lt" "ladder_$cell" "" "" "" ladder
   if [ "$adapt" = 1 ]; then
     at="fullT_adaptive_${tg}_tols-$st"
@@ -389,6 +413,93 @@ plan_cell() {   # py pool group M [--allow-resolution-check-256]
   add "fullT_figure_${tg}${ftol:+_tols-$st}" "figure_$cell" "$lt${ftol:+ fullT_adaptive_${tg}_tols-$st}" "$rows${ftol:+ $rtol}" "" figure
   # ==============================================================================================================================
 }
+# --seed-base / --seed-arms (job side, with --run-tag): the untagged run's rows of the seed arms (default base) -> the tagged
+# run (read only on $RES0). For every $RES0/csv/rows_<group>_M<M>.csv: the header + the rows of the seed arms, untouched, plus
+# seeded_from / seeded_src / seeded_note (same csv module). Every requested arm must have rows in every old rows file, else the
+# job FAILS before anything is written. A tagged copy that exists already is never overwritten: the seed arms it lacks are
+# appended. --seed-recost: every seeded row is re-priced with $PRICE_DIR by group.ledger_cost_fields (the pipeline's cost code)
+# from the counts of its ledger sidecar; the old-price cost columns are kept as <col>_seedprice. The val base states
+# $RES0/state/base_uT/<label>.npy are copied when missing (a missing one is rebuilt by evaluate itself: one plain base run).
+seed_base_rows() {   # $1 python
+  [ -n "$RUN_TAG" ] || die "--seed-base needs --run-tag (the untagged rows are the source, never the target)"
+  "$1" - "$RES0" "$RES" "${SEED_ARMS:-base}" "${SEED_JOB:-}" "${SEED_RECOST:-0}" "$PRICE_DIR" "$PFK" "$BUNDLE" <<'PY'
+import csv, os, re, shutil, sys, json, hashlib, time
+src, dst, arms_s, job, recost, price_dir, pfk, bundle = sys.argv[1:9]; arms = [a for a in arms_s.split(',') if a]; recost = recost == '1'
+seeded = []
+NOTE = (f'{",".join(arms)} rows copied from the untagged run (an EARLIER job{" " + job if job else ""}): counts, error and wall from that run; '
+        'its wall times were measured in that job, so only Cmeas ratios against it are like-for-like (wall ratios are cross-job)')
+sd, dd = os.path.join(src, 'csv'), os.path.join(dst, 'csv'); os.makedirs(dd, exist_ok=True)
+files = [fn for fn in (sorted(os.listdir(sd)) if os.path.isdir(sd) else []) if re.match(r'^rows_[A-Za-z0-9]+_M\d+\.csv$', fn)]
+if not files: sys.exit(f'seed: FAILED: no rows_<group>_M<M>.csv under {sd}')
+SRC = {}
+for fn in files:                         # every requested arm in every old rows file, checked BEFORE anything is written
+    with open(os.path.join(sd, fn), newline='') as fh:
+        r = csv.DictReader(fh); SRC[fn] = (list(r.fieldnames or []), list(r))
+    have = {x.get('arm') for x in SRC[fn][1]}; miss = [a for a in arms if a not in have]
+    if miss: sys.exit(f'seed: FAILED: arm(s) {miss} have no rows in {os.path.join(sd, fn)} (arms present: {sorted(a for a in have if a)})')
+COST_OUT = None
+if recost:
+    sys.path.insert(0, bundle)
+    from HighOrderIntegration.benchmark import group as BG
+    mapping = BG.parse_family_key(pfk)
+    ledger_dst = os.path.join(dst, 'json', 'ledger_seed')
+def reprice(x):
+    """the row re-priced on price_dir from its ledger sidecar counts (group.ledger_cost_fields: the cost code of every new row)"""
+    lj = x.get('ledger_json') or ''
+    cand = [lj, os.path.join(src, 'json', 'ledger', os.path.basename(lj))] if lj else []
+    path = next((c for c in cand if c and os.path.isfile(c)), None)
+    if path is None: sys.exit(f"seed: FAILED: --seed-recost: ledger sidecar of {x.get('arm')} {x.get('label')} not found ({cand})")
+    doc = json.load(open(path))
+    counts = {(comp, key): n for comp, d in doc['counts_by_component'].items() for key, n in d.items()}
+    try: wall = float(x.get('wall'))
+    except (TypeError, ValueError): wall = None
+    fam = doc.get('family') or x.get('family'); M = int(doc.get('M') or x.get('M'))
+    new = BG.ledger_cost_fields(counts, fam, M, wall, f"seed_{x.get('arm')}__{x.get('label')}", ledger_dst, price_dir=price_dir, mapping=mapping,
+                                extra=dict(arm=x.get('arm'), seeded_from=job or path, source_ledger_json=path))
+    old = {f'{k}_seedprice': x.get(k, '') for k in new}
+    x.update(old); x.update({k: ('' if v is None else v) for k, v in new.items()}); x.update(price_dir=price_dir, seed_recost=1)
+    return list(old) + list(new) + ['price_dir', 'seed_recost']
+n = nrows = 0
+for fn in files:
+    hdr0, rows0 = SRC[fn]; src_csv = os.path.join(sd, fn); out = os.path.join(dd, fn)
+    cur_hdr, cur = [], []
+    if os.path.exists(out):
+        with open(out, newline='') as fh: r = csv.DictReader(fh); cur_hdr = list(r.fieldnames or []); cur = list(r)
+    have = {x.get('arm') for x in cur}; todo = [a for a in arms if a not in have]
+    if not todo: print(f'seed: {fn}: tagged copy holds every seed arm: kept'); continue
+    rows = [dict(x) for x in rows0 if x.get('arm') in todo]; extra = ['seeded_from', 'seeded_src', 'seeded_note']
+    for x in rows:
+        x.update(seeded_from=job or src_csv, seeded_src=src_csv, seeded_note=NOTE)
+        if recost: extra += [k for k in reprice(x) if k not in extra]
+    hdr = list(cur_hdr or hdr0)
+    for k in hdr0 + extra:
+        if k not in hdr: hdr.append(k)
+    tmp = out + '.tmp_seed'
+    with open(tmp, 'w', newline='') as fh:
+        w = csv.DictWriter(fh, fieldnames=hdr, restval=''); w.writeheader(); w.writerows(cur + rows)
+    os.replace(tmp, out); n += 1; nrows += len(rows)
+    seeded.append(dict(rows_file=fn, source=src_csv, arms=todo, rows=len(rows), appended_to_existing=bool(cur_hdr), recost=recost,
+                       source_sha256=hashlib.sha256(open(src_csv, 'rb').read()).hexdigest()))
+    print(f'seed: {fn}: {len(rows)} rows of {",".join(todo)} -> {out}{" (appended)" if cur_hdr else ""}{" (re-priced: " + price_dir + ")" if recost else ""}')
+ss, ds = os.path.join(src, 'state', 'base_uT'), os.path.join(dst, 'state', 'base_uT'); k = 0
+for fn in sorted(os.listdir(ss)) if os.path.isdir(ss) else []:
+    if fn.endswith('.npy') and not os.path.exists(os.path.join(ds, fn)):
+        os.makedirs(ds, exist_ok=True); shutil.copy2(os.path.join(ss, fn), os.path.join(ds, fn)); k += 1
+JOBS = {}                     # the job(s) that wrote the source ladder rows: their done markers (job_id, deployed commit)
+for fn in sorted(os.listdir(os.path.join(src, 'json'))) if os.path.isdir(os.path.join(src, 'json')) else []:
+    if fn.startswith('done_fullT_ladder_') and fn.endswith('.json'):
+        try: d = json.load(open(os.path.join(src, 'json', fn))); JOBS[fn] = dict(job_id=d.get('job_id'), deployed_commit=d.get('deployed_commit'), date=d.get('date'))
+        except (OSError, ValueError): JOBS[fn] = dict(error='unreadable')
+if job and JOBS and not any(str(v.get('job_id')) == job for v in JOBS.values()):
+    print(f'seed: WARNING: --seed-job {job} is not among the source done markers {sorted({str(v.get("job_id")) for v in JOBS.values()})}')
+os.makedirs(os.path.join(dst, 'json'), exist_ok=True)
+with open(os.path.join(dst, 'json', 'seeded_base.json'), 'w') as fh:
+    json.dump(dict(source_run=src, seed_arms=arms, seed_job=job, recost=recost, price_dir=(price_dir if recost else None), note=NOTE,
+                   date=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), files=seeded, states_copied=k, source_jobs=JOBS), fh, indent=1)
+print(f'seed: seeded: {",".join(arms)} from {job or src}: {nrows} rows in {n} file(s), {k} val base state(s) copied'
+      f'{"; costs re-priced on " + price_dir if recost else ""} (provenance json/seeded_base.json)')
+PY
+}
 
 # ---------------------------------------------------------------- job side (run by SGE)
 if [ "${MODE:-}" = job ]; then
@@ -397,6 +508,8 @@ if [ "${MODE:-}" = job ]; then
   MS="$(dec "${MS_HEX:-}")"; ARMS="$(dec "${ARMS_HEX:-}")"; TOLS="$(dec "${TOLS_HEX:-}")"; FAMILIES="$(dec "${FAMILIES_HEX:-}")"; FORCE="${FORCE:-0}"
   GROUPS_="$(dec "${GROUPS_HEX:-}")"; ADAPT_GROUPS="$(dec "${ADAPT_HEX:-}")"; COMP="$(dec "${COMP_HEX:-}")"; RC256="${RC256:-0}"
   PRICE_DIR="$(dec "${PRICE_DIR_HEX:-}")"; PFK="$(dec "${PFK_HEX:-}")"; STAGE="${STAGE:-all}"; WITH_ADAPT="${WITH_ADAPT:-0}"
+  CELLS="$(dec "${CELLS_HEX:-}")"
+  SEED_ARMS="$(dec "${SEED_ARMS_HEX:-}")"; SEED_ARMS="${SEED_ARMS:-base}"; SEED_JOB="${SEED_JOB:-}"; SEED_RECOST="${SEED_RECOST:-0}"
   NOREF_CAP="${NOREF_CAP:-rhem3}"
   [ -n "$PRICE_DIR" ] || die "job started without PRICE_DIR_HEX"
   [ -n "$MS" ] && [ -n "$ARMS" ] && [ -n "$TOLS" ] && [ -n "$GROUPS_" ] && [ -n "$COMP" ] || die "job started without MS_HEX / ARMS_HEX / TOLS_HEX / GROUPS_HEX / COMP_HEX"
@@ -480,6 +593,11 @@ PY
     [ -n "${CMPDIR[$G]}" ] || die "could not resolve paths.rows_dir('$G') with $PYTHON (HOI_RESULTS=${HOI_RESULTS:-unset})"
     echo "comparators: $G rows dir ${CMPDIR[$G]}"; CMPDIRS="${CMPDIRS:+$CMPDIRS;}$G=${CMPDIR[$G]}"
   done
+  if [ "${SEED_BASE:-0}" = 1 ]; then seed_base_rows "$PYTHON" || die "seeding failed (see the seed: lines above)"; fi
+  if [ -n "$CELLS" ]; then      # --cells: every label resolves in the plan, BEFORE any run (evaluate check-cells)
+    CC=("$PYTHON" -m "$PKGMOD.evaluate" check-cells --cells "$CELLS" --groups "$GROUPS_" --M "$MS"); [ "$RC256" = 1 ] && CC+=(--allow-resolution-check-256)
+    "${CC[@]}" || die "--cells $CELLS: check-cells failed (a label does not resolve, or a cell lies outside the plan): nothing run"
+  fi
   plan "$PYTHON" "$POOL"
   declare -A RAN=()
   RCMAX=0
@@ -543,9 +661,10 @@ fi
 QUEUE="${QUEUE:-ib.q}"; PE="${PE:-smp}"; SLOTS="${SLOTS:-24}"; VMEM="${VMEM:-}"; DRY_RUN=0; FORCE=0
 MS="512,1024,2048"; ARMS="$DEFAULT_ARMS"; TOLS="$DEFAULT_TOLS"; FAMILIES=""
 GROUPS_="$DEFAULT_GROUPS"; ADAPT_GROUPS="val"; COMP="$DEFAULT_COMP"; RC256=0; LOOP_NET="n2_v3_loop1"
-STAGE=all; PRICE_DIR="$RES/prices"; PFK=""; WITH_ADAPT=0; ADAPT_SET=0; NOREF_CAP=rhem3
+STAGE=all; PRICE_DIR="$RES0/prices"; PFK=""; WITH_ADAPT=0; ADAPT_SET=0; NOREF_CAP=rhem3; SEED_BASE=0; INLINE=0; CELLS=""
+SEED_ARMS=base; SEED_JOB=""; SEED_RECOST=0
 VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
-usage() { sed -n '3,58p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,75p' "$0" | sed 's/^# \{0,1\}//'; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -569,6 +688,13 @@ while [ $# -gt 0 ]; do
     --stage)    need "$@"; STAGE="$2"; shift 2 ;;
     --price-dir) need "$@"; PRICE_DIR="$2"; shift 2 ;;
     --price-family-key) need "$@"; PFK="$2"; shift 2 ;;
+    --run-tag)  need "$@"; RUN_TAG="$2"; shift 2 ;;
+    --seed-base) SEED_BASE=1; shift ;;
+    --cells)     need "$@"; CELLS="$2"; shift 2 ;;
+    --seed-arms) need "$@"; SEED_ARMS="$2"; SEED_BASE=1; shift 2 ;;
+    --seed-job)  need "$@"; SEED_JOB="$2"; shift 2 ;;
+    --seed-recost) SEED_RECOST=1; shift ;;
+    --inline)   INLINE=1; shift ;;
     -h|--help)  usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 2 ;;
   esac
@@ -590,6 +716,17 @@ case "$NOREF_CAP" in rhem3|comparators|ladder) ;; *) die "--no-ref-cap must be r
 case "$STAGE" in all|prices|eval|plots) ;; *) die "--stage must be all, prices, eval or plots (got '$STAGE')" ;; esac
 [ "$STAGE" = plots ] && FORCE=1      # replot only: the summarize / compare / figure done markers are ignored
 [ -z "$PFK" ] || [[ "$PFK" =~ ^[A-Za-z0-9_]+=[A-Za-z0-9_]+(,[A-Za-z0-9_]+=[A-Za-z0-9_]+)*$ ]] || die "--price-family-key takes family=table pairs, e.g. F6=F1,F5=F5"
+[ -z "$RUN_TAG" ] || [[ "$RUN_TAG" =~ ^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$ ]] || die "--run-tag takes a plain name (letters, digits, single underscores), e.g. NN2only_nobk_20261022 (got '$RUN_TAG')"
+[ "$SEED_BASE" = 1 ] && [ -z "$RUN_TAG" ] && die "--seed-base needs --run-tag (the untagged folder is the source, never the target)"
+if [ -n "$CELLS" ]; then
+  [[ "$CELLS" == /* ]] || die "--cells must be an absolute path (got '$CELLS')"
+  [ -f "$CELLS" ] || die "--cells $CELLS: no such file"
+  [ "$WITH_ADAPT" = 1 ] && die "--cells restricts the fixed-dt ladder only: not with --with-adaptive"
+fi
+[[ "$SEED_ARMS" =~ ^[A-Za-z0-9_.+-]+(,[A-Za-z0-9_.+-]+)*$ ]] || die "--seed-arms takes a comma list of arm keys, e.g. base,est,NE,NEloop"
+[ -z "$SEED_JOB" ] || [[ "$SEED_JOB" =~ ^[A-Za-z0-9_.-]+$ ]] || die "--seed-job takes a plain job id (got '$SEED_JOB')"
+[ "$SEED_RECOST" = 1 ] && [ "$SEED_BASE" != 1 ] && die "--seed-recost needs --seed-base / --seed-arms"
+set_res
 [[ "$PRICE_DIR" == /* ]] || die "--price-dir must be an absolute path (got '$PRICE_DIR')"
 [ -f "$VENV/bin/activate" ] || die "VENV='$VENV' has no bin/activate"
 for f in "$SELF" "$BUNDLE/scripts/env.sh" "$BUNDLE/DEPLOYED_COMMIT.txt" "$BUNDLE/HighOrderIntegration/ml/$RUN/evaluate.py" \
@@ -608,9 +745,10 @@ if [ "$LOOP_NET" != none ]; then
   fi
 fi
 check_arms "$ARMS"
+if [ "$SEED_BASE" = 1 ]; then for a in ${SEED_ARMS//,/ }; do [[ ";$ARMS" == *";$a="* ]] || die "--seed-arms $a is not an arm of --arms (a seeded arm must be evaluated too)"; done; fi
 MEM=(); [ -n "$VMEM" ] && MEM=(-l "h_vmem=$VMEM")
-VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=1,MODE=job,SLOTS=$SLOTS,FORCE=$FORCE,MS_HEX=$(enc "$MS"),ARMS_HEX=$(enc "$ARMS"),TOLS_HEX=$(enc "$TOLS"),FAMILIES_HEX=$(enc "$FAMILIES"),GROUPS_HEX=$(enc "$GROUPS_"),ADAPT_HEX=$(enc "$ADAPT_GROUPS"),COMP_HEX=$(enc "$COMP"),RC256=$RC256,NOREF_CAP=$NOREF_CAP,WITH_ADAPT=$WITH_ADAPT,STAGE=$STAGE,PRICE_DIR_HEX=$(enc "$PRICE_DIR"),PFK_HEX=$(enc "$PFK")"
-Q=(qsub -N "${RUN}_${KIND}" -pe "$PE" "$SLOTS" -q "$QUEUE" "${MEM[@]}" -o "$LOGDIR/${RUN}_${KIND}.\$JOB_ID.log" -j y -cwd -V -v "$VARS" -terse "$SELF")
+VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=1,MODE=job,SLOTS=$SLOTS,FORCE=$FORCE,MS_HEX=$(enc "$MS"),ARMS_HEX=$(enc "$ARMS"),TOLS_HEX=$(enc "$TOLS"),FAMILIES_HEX=$(enc "$FAMILIES"),GROUPS_HEX=$(enc "$GROUPS_"),ADAPT_HEX=$(enc "$ADAPT_GROUPS"),COMP_HEX=$(enc "$COMP"),RC256=$RC256,NOREF_CAP=$NOREF_CAP,WITH_ADAPT=$WITH_ADAPT,STAGE=$STAGE,PRICE_DIR_HEX=$(enc "$PRICE_DIR"),PFK_HEX=$(enc "$PFK"),RUN_TAG=$RUN_TAG,SEED_BASE=$SEED_BASE,SEED_ARMS_HEX=$(enc "$SEED_ARMS"),SEED_JOB=$SEED_JOB,SEED_RECOST=$SEED_RECOST,CELLS_HEX=$(enc "$CELLS")"
+Q=(qsub -N "${RUN}_${KIND}${RUN_TAG:+_$RUN_TAG}" -pe "$PE" "$SLOTS" -q "$QUEUE" "${MEM[@]}" -o "$LOGDIR/${RUN}_${KIND}${RUN_TAG:+_$RUN_TAG}.\$JOB_ID.log" -j y -cwd -V -v "$VARS" -terse "$SELF")
 # the ONE-job rule (Sanaa, 21 Oct): no array, no hold, exactly one qsub in this file's submit path
 case " ${Q[*]} " in *" -t "*|*" -hold_jid "*) echo "ERROR: internal: the qsub line has -t or -hold_jid" >&2; exit 3 ;; esac
 NQSUB=0
@@ -632,6 +770,8 @@ echo "  slots    : -pe $PE $SLOTS on $QUEUE (evaluate pool of $SLOTS single-thre
 echo "  memory   : ${VMEM:+h_vmem=$VMEM}${VMEM:-not requested (queue default)}"
 echo "  venv     : $VENV"
 echo "  results  : $RES/{csv,png,pdf,json,log}/"
+[ -n "$CELLS" ] && echo "  cells    : $CELLS ($(grep -c '"label"' "$CELLS") cells; the ladder runs ONLY these (setting, N_t) rungs, no floor stop)"
+[ -n "$RUN_TAG" ] && echo "  run tag  : $RUN_TAG (untagged folder $RES0 never written$([ "$SEED_BASE" = 1 ] && echo "; seeded: $SEED_ARMS from ${SEED_JOB:-it} in the job$([ "$SEED_RECOST" = 1 ] && echo ", re-priced on $PRICE_DIR")"))"
 echo "=================================================================="
 cd "$BUNDLE"
 echo "${Q[*]}"
@@ -664,6 +804,11 @@ if [ "$DRY_RUN" = 1 ]; then
   done
   # the coverage preflight against the real price dir now (tables read only; nets loaded, no timing); never fatal in a dry run
   if [ "$STAGE" != plots ]; then   # replot only: no price table is read or touched
+  if [ -n "$CELLS" ]; then
+    CC=("$GPY" -m "$PKGMOD.evaluate" check-cells --cells "$CELLS" --groups "$GROUPS_" --M "$MS"); [ "$RC256" = 1 ] && CC+=(--allow-resolution-check-256)
+    set +e; ( cd "$BUNDLE" && PYTHONPATH="$BUNDLE${PYTHONPATH:+:$PYTHONPATH}" "${CC[@]}" ) 2>&1 | tail -2 | sed 's/^/  cells check: /'; ccrc=${PIPESTATUS[0]}; set -e
+    [ "$ccrc" = 0 ] || echo "  cells check: WOULD FAIL (rc $ccrc): the job refuses to start"
+  fi
   echo "price coverage now (gate python $GPY, price dir $PRICE_DIR; the job re-runs it after stage 0):"
   CV=("$GPY" -m "$PKGMOD.evaluate" price-coverage --groups "$GROUPS_" --M "$MS" --price-dir "$PRICE_DIR" --arms "$ARMS" --static-only)   # login node: static enumeration, no time step
   [ -n "$PFK" ] && CV+=(--price-family-key "$PFK"); [ -n "$FAMILIES" ] && CV+=(--families "$FAMILIES"); [ "$RC256" = 1 ] && CV+=(--allow-resolution-check-256)
@@ -681,6 +826,11 @@ if [ "$DRY_RUN" = 1 ]; then
   echo "(dry run: nothing submitted; qsub calls that would be made: 1)"
   exit 0
 fi
+if [ "$INLINE" = 1 ]; then   # --inline: the job side runs HERE (inside an enclosing job), no qsub; same variables as the qsub -v list
+  echo "inline   : no qsub; the job side runs in this shell (MODE=job, pool --slots $SLOTS)"
+  mkdir -p "$LOGDIR"; IFS=',' read -ra KV <<< "$VARS"
+  env "${KV[@]}" NSLOTS="$SLOTS" bash "$SELF"; exit $?
+fi
 mkdir -p "$LOGDIR"
 count_qsub
 OUT="$("${Q[@]}")" || { echo "ERROR: qsub refused the job: $OUT" >&2; exit 1; }
@@ -689,7 +839,7 @@ ID="$(echo "$OUT" | head -1 | cut -d. -f1)"
 case "$ID" in ''|*[!0-9]*) echo "ERROR: qsub returned no job id: $OUT" >&2; exit 1 ;; esac
 cat <<EOF
 submitted: job $ID  (qsub calls made: 1)
-Watch:   qstat -u \$USER        tail -f $LOGDIR/${RUN}_${KIND}.$ID.log
+Watch:   qstat -u \$USER        tail -f $LOGDIR/${RUN}_${KIND}${RUN_TAG:+_$RUN_TAG}.$ID.log
 Results: $RES/{csv,png,pdf,json,log}/
 EOF
-echo "JOBID ${RUN}_${KIND} $ID"
+echo "JOBID ${RUN}_${KIND}${RUN_TAG:+_$RUN_TAG} $ID"

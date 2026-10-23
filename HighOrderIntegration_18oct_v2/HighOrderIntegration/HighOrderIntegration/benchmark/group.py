@@ -96,7 +96,99 @@ def load_price_table(price_dir, family, M, mapping=None):
         hit = (LG.load_prices(price_table_name(family, mapping), int(M), price_dir), sha); _PRICE_CACHE[p] = hit
     return hit[0], p, sha
 
-def ledger_cost_fields(led, family, M, wall, run_id, sidecar_dir, price_dir=None, mapping=None, extra=None):
+# ---- THE cost convention of every Cmeas this module writes (Sanaa rulings 22 Oct), one constant (the job script reads it):
+#   nofeat : no feature-build cost (ledger component 'feat' + feat[...] keys) -> C_feat_excluded
+#   nobk   : no bookkeeping (every charge booked under ledger.BK_COMPONENT by ledger.bookkeeping(): stop / rate tests, secants,
+#            the error estimate, guards; tagged at the scheme's charge sites) -> C_bookkeeping_excluded
+#   arith  : the v3 N_2 forward at pure arithmetic cost (below) -> the timed price only in C_nn_timed
+COST_CONVENTION = 'nofeat_nobk_arith_v1'
+# ---- nn forward at PURE ARITHMETIC cost (Sanaa ruling 22 Oct) ---------------------------------------------------------------
+# price of one nn[ConvNet:...] call = (MAC/point + tanh/point) x n x b, b = the marginal per-point price of one axpy: the
+# least-squares slope of axpy[n] vs n over EVERY axpy[n=*] row of the row family's tables (all M) in the SAME price dir (one
+# table alone has only n and n + 1: no slope). 1 MAC = 1 axpy-point (one multiply-add); the tables have no tanh key, so each
+# tanh counts as one axpy-point. No fixed per-call part (dispatch, casts, padding copies). MAC/point and tanh/point come from
+# the architecture of the v3 N_2 manifests (models/<name>/manifest.json: arch, cin, cout), asserted against macs_per_point.
+# The timed price stays only in C_nn_timed. Other nn keys (MLP N_3, v2 nets) keep the timed table price (nn_arith_keys lists
+# which keys were re-priced). A counted ConvNet key with no v3 manifest -> PricingError (never a silent timed fallback).
+COST_CONVENTION_ARITH = COST_CONVENTION     # alias (older name)
+NN_ARITH_MODELS = ('n2_v3', 'n2_v3_loop1')
+NN_ARITH_RULE = '(MAC/pt + tanh/pt) * n * b_axpy; b_axpy = LSQ slope of axpy[n] vs n over the family tables; tanh = 1 axpy-point'
+_ARITH_SPECS = {}
+
+def nn_arith_specs(models_dir=None, names=NN_ARITH_MODELS):
+    """{nn key: dict(macs_per_point, tanh_per_point, models)} of the v3 ConvNet manifests found under models_dir (default
+    paths.MODELS); the key is ledger.net_key of the net built from the manifest (shapes only, no weights); MAC/point computed
+    from the layers (cin * cout * kernel) and asserted equal to the manifest's macs_per_point"""
+    from . import ledger as LG
+    from .. import paths
+    d0 = models_dir or paths.MODELS; ck = (os.path.abspath(d0), tuple(names))
+    if ck in _ARITH_SPECS: return _ARITH_SPECS[ck]
+    out = {}
+    for name in names:
+        mp = os.path.join(d0, name, 'manifest.json')
+        if not os.path.isfile(mp): continue
+        with open(mp) as fh: meta = json.load(fh)
+        if meta.get('kind') != 'N2': continue
+        from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import models as MD
+        net = MD.build('N2', meta.get('arch'), int(meta['cin']), int(meta.get('cout', 1)))
+        convs = list(net.layers)
+        macs = int(sum(l.in_channels * l.out_channels * l.kernel_size[0] for l in convs))
+        if 'macs_per_point' in meta and int(meta['macs_per_point']) != macs:
+            raise PricingError(f'nn_arith_specs: {name}: MAC/point from the architecture {macs} != manifest macs_per_point {meta["macs_per_point"]}')
+        tanh = int(sum(l.out_channels for l in convs[:-1]))
+        k = LG.net_key(net); sp = dict(macs_per_point=macs, tanh_per_point=tanh, arch=meta.get('arch'), models=[name])
+        if k in out:
+            if (out[k]['macs_per_point'], out[k]['tanh_per_point']) != (macs, tanh): raise PricingError(f'nn_arith_specs: {k}: two manifests disagree')
+            out[k]['models'].append(name)
+        else: out[k] = sp
+    _ARITH_SPECS[ck] = out; return out
+
+def axpy_slope(price_dir, table):
+    """(b s per point, a s, points) = least-squares a + b n over every axpy[n=*] row of <price_dir>/csv/prices_<table>_M*.csv"""
+    import glob, re as _re
+    from . import ledger as LG
+    pts = []
+    for fp in sorted(glob.glob(os.path.join(price_dir, 'csv', f'prices_{table}_M*.csv'))):
+        m = _re.match(r'^prices_' + _re.escape(table) + r'_M(\d+)\.csv$', os.path.basename(fp))
+        if not m: continue
+        Mt = int(m.group(1)); own = {Mt, Mt + 1, Mt + 2}      # a table's own vector lengths: n = M (M + 1 for F5), n + 1, M
+        for k, v in LG.load_prices(table, Mt, price_dir).items():
+            mm = _re.match(r'^axpy\[n=(\d+)\]$', k)
+            if not mm: continue
+            if int(mm.group(1)) not in own: raise PricingError(f'axpy_slope: {os.path.basename(fp)}: row {k} is not at the table own n {sorted(own)}: refused')
+            pts.append((int(mm.group(1)), float(v)))
+    ns = sorted({n for n, _ in pts})
+    if len(ns) < 3 or max(ns) < 2 * min(ns): raise PricingError(f'axpy_slope: {table}: axpy rows at n = {ns} in {price_dir}: no slope (need several M)')
+    x = [n for n, _ in pts]; y = [v for _, v in pts]; mx = sum(x) / len(x); my = sum(y) / len(y)
+    b = sum((xi - mx) * (yi - my) for xi, yi in zip(x, y)) / sum((xi - mx) ** 2 for xi in x); a = my - b * mx
+    if not (math.isfinite(b) and b > 0): raise PricingError(f'axpy_slope: {table}: non-positive slope {b}')
+    return b, a, sorted(pts)
+
+def state_length(counts, M):
+    """the run's vector length n from its norm[n=..] keys (F5: M + 1); M when it has none; PricingError when ambiguous"""
+    import re as _re
+    ns = set()
+    for ck in counts:
+        key = ck[1] if isinstance(ck, tuple) else ck; m = _re.match(r'^norm\[n=(\d+)\]$', key)
+        if m: ns.add(int(m.group(1)))
+    if len(ns) > 1: raise PricingError(f'state_length: norm keys of several lengths {sorted(ns)}')
+    return ns.pop() if ns else int(M)
+
+def nn_arith_overrides(counts, price_dir, table, M, models_dir=None):
+    """({nn key: arithmetic price s} for every counted ConvNet key, provenance dict); ({}, {}) when the run has none"""
+    keys = sorted({(ck[1] if isinstance(ck, tuple) else ck) for ck in counts})
+    conv = [k for k in keys if k.startswith('nn[ConvNet')]
+    if not conv: return {}, {}
+    specs = nn_arith_specs(models_dir)
+    miss = [k for k in conv if k not in specs]
+    if miss: raise PricingError(f'nn arithmetic price: counted key(s) {miss} have no v3 N_2 manifest among {NN_ARITH_MODELS} (HOI_MODELS); found {sorted(specs)}')
+    b, a, pts = axpy_slope(price_dir, table); n = state_length(counts, M); ov = {}; det = {}
+    for k in conv:
+        sp = specs[k]; ov[k] = (sp['macs_per_point'] + sp['tanh_per_point']) * n * b
+        det[k] = dict(sp, n=n, b_axpy_s=b, a_axpy_s=a, price_s=ov[k])
+    return ov, dict(rule=NN_ARITH_RULE, keys=det, axpy_points=len(pts))
+
+def ledger_cost_fields(led, family, M, wall, run_id, sidecar_dir, price_dir=None, mapping=None, extra=None, bk_kinds=None):
     """the new-definition cost columns of one run from its Ledger (or {(comp, key): n}); writes the sidecar json
     <sidecar_dir>/ledger_<run_id>.json (counts per component and per key, price table, sha). Raises PricingError."""
     from . import ledger as LG
@@ -104,11 +196,40 @@ def ledger_cost_fields(led, family, M, wall, run_id, sidecar_dir, price_dir=None
     if not price_dir: raise PricingError('no price dir (--price-dir / HOI_PRICE_DIR unset): the new-definition Cmeas cannot be computed')
     prices, p, sha = load_price_table(price_dir, family, M, mapping)
     counts = led.counts if isinstance(led, LG.Ledger) else dict(led)
-    try: pr = LG.price_run(counts, prices)
+    kept, excl, bkc = LG.split_cost(counts)     # COST_CONVENTION: feature builds and bookkeeping excluded from every cost
+    ov, ovp = nn_arith_overrides(kept, price_dir, price_table_name(family, mapping), M)    # nn forward at arithmetic cost
+    pz = dict(prices); pz.update(ov)
+    try: pr = LG.price_run(kept, pz)
     except ValueError as e: raise PricingError(f'{run_id}: {e} (price table {p})') from e
+    c_fx, fx_miss = LG.feat_excluded_cost(excl, prices)
+    c_bk, bk_miss = LG.feat_excluded_cost(bkc, pz)                 # same pricing (arith nn), never part of Cmeas
+    # the bookkeeping split by kind (ledger.BK_KINDS): from the Ledger's bk_kinds, or bk_kinds={(kind, key): n} given (a re-cost
+    # from a sidecar: its counts_bk_by_kind); none available while the ledger has bk charges -> the split is NaN (said)
+    bkk = led.bk_kinds if isinstance(led, LG.Ledger) else bk_kinds
+    if bkk is not None and not isinstance(next(iter(bkk), ('', '')), tuple):
+        bkk = {(kd, k): n for kd, d in bkk.items() for k, n in d.items()}       # {kind: {key: n}} (sidecar form)
+    bk_tot = {}
+    for (_, k), n in bkc.items(): bk_tot[k] = bk_tot.get(k, 0) + n
+    if bkk is not None:
+        chk = {}
+        for (kd, k), n in bkk.items():
+            if kd not in LG.BK_KINDS: raise PricingError(f'{run_id}: bookkeeping kind {kd!r} not in {LG.BK_KINDS}')
+            chk[k] = chk.get(k, 0) + n
+        if chk != bk_tot: raise PricingError(f'{run_id}: bookkeeping kinds do not sum to the bk counts ({chk} != {bk_tot})')
+        c_bkk = {kd: sum(n * float(pz[k]) for (kd2, k), n in bkk.items() if kd2 == kd and k in pz) / float(prices['f']) for kd in LG.BK_KINDS}
+    else: c_bkk = {kd: (0.0 if not bk_tot else float('nan')) for kd in LG.BK_KINDS}
+    tot_k = {}
+    for ck, n in LG._counts_by_comp(kept).items(): tot_k[ck[1]] = tot_k.get(ck[1], 0) + n
+    pf = float(prices['f'])
+    c_nn_timed = sum(tot_k.get(k, 0) * float(prices[k]) for k in ov) / pf
+    c_nn_arith = sum(tot_k.get(k, 0) * ov[k] for k in ov) / pf
     out = {k: v for k, v in pr.items() if not k.startswith('n_')}
     out['coverage'] = LG.coverage(out['T_model'], wall) if wall is not None else float('nan')
-    out.update(Cmeas_def=LEDGER_DEF, Cmeas_source=CMEAS_SOURCE_LEDGER, price_table=os.path.basename(p), price_table_sha256=sha)
+    out.update(Cmeas_def=LEDGER_DEF, Cmeas_source=CMEAS_SOURCE_LEDGER, price_table=os.path.basename(p), price_table_sha256=sha,
+               cost_convention=COST_CONVENTION, C_feat_excluded=c_fx, C_feat_excluded_unpriced=' '.join(fx_miss),
+               C_bookkeeping_excluded=c_bk, C_bookkeeping_excluded_unpriced=' '.join(bk_miss),
+               **{f'C_bk_{kd}': c_bkk[kd] for kd in LG.BK_KINDS},
+               C_nn_timed=c_nn_timed, C_nn_arith=c_nn_arith, nn_arith_keys=' '.join(sorted(ov)))
     bad = [k for k in out if k in DECLARED]
     if bad: raise PricingError(f'internal: declared-currency column(s) {bad} in the new-definition cost fields')
     by_comp = {}
@@ -118,7 +239,11 @@ def ledger_cost_fields(led, family, M, wall, run_id, sidecar_dir, price_dir=None
     for d in by_comp.values():
         for k, n in d.items(): tot[k] = tot.get(k, 0) + n
     doc = dict(run_id=str(run_id), family=family, M=int(M), definition=LEDGER_DEF, price_table=p, price_table_sha256=sha,
-               counts_by_component=by_comp, totals_by_key=tot, Cmeas=out['Cmeas'], T_model=out['T_model'], wall=wall, coverage=out['coverage'])
+               counts_by_component=by_comp, totals_by_key=tot, Cmeas=out['Cmeas'], T_model=out['T_model'], wall=wall, coverage=out['coverage'],
+               cost_convention=COST_CONVENTION, excluded_components=[LG.FEAT_COMPONENT, LG.BK_COMPONENT], C_feat_excluded=c_fx,   # counts stay complete (transparency)
+               C_bookkeeping_excluded=c_bk, C_bk_by_kind=c_bkk,
+               counts_bk_by_kind=({kd: {k: n for (kd2, k), n in bkk.items() if kd2 == kd} for kd in LG.BK_KINDS} if bkk is not None else None),
+               price_overrides=ov, nn_arith=ovp, C_nn_timed=c_nn_timed, C_nn_arith=c_nn_arith)
     doc.update(extra or {})
     os.makedirs(sidecar_dir, exist_ok=True)
     safe = ''.join(ch if (ch.isalnum() or ch in '._-') else '_' for ch in str(run_id))

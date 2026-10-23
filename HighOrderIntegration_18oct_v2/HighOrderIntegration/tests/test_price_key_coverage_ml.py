@@ -14,6 +14,8 @@ own timed / counted path; PRICES_REQUIRED on, so ledger.price_run raising = Pric
 The v3 nets are tiny synthetic nets of the SAME classes and manifest format as models/n3_v3, n2_v3, n2_v3_loop1 on mseas
 (v3 models.save_net: weights.pt + manifest.json, framework torch), in a temporary models dir (paths.MODELS / HOI_MODELS);
 the v2 nets are the local estimator3 / predictor3_small_h3 copied under the v2 names (same classes and arch as the v2 pair).
+Price dir: the measured M = 24 table + 4 slope-only tables (M = 256 ... 2048: f + axpy[n = M, M + 1]; _slope_tables), so the
+v3 ConvNet key's arithmetic price (group.nn_arith_overrides: LSQ axpy slope over the family's tables) is defined.
 Negative test: one ML key removed from a copy of a table -> evaluate.price_coverage reports it MISSING; the CLI exits 3."""
 import csv, json, os, shutil
 import numpy as np, pytest
@@ -90,6 +92,28 @@ def _setting(fam):
     return dict(M=M)
 
 _STATE = {}
+SLOPE_MS = (256, 512, 1024, 2048)             # the extra tables (cost convention nofeat_nobk_arith_v1, 22 Oct)
+B_AXPY = 0.45e-9                              # s per point: the marginal axpy price the extra tables carry
+
+def _slope_tables(root, fam):
+    """the arithmetic nn price (group.nn_arith_overrides) reads b = the LSQ slope of axpy[n] vs n over EVERY prices_<fam>_M*.csv
+    of the price dir; one measured M = 24 table has only n = 24, 25: no slope (PricingError by design). A real stage-0 dir holds
+    several M; here 4 more tables (M = 256 ... 2048) with axpy rows at n = M and M + 1 on the line a0 + B_AXPY n fitted
+    to the MEASURED axpy rows at fixed slope (a0 = mean(pi_n - B_AXPY n)), so the LSQ slope over all tables is B_AXPY up to
+    O(noise / 1000), plus 'f' copied from the M = 24 table.
+    They only feed the slope: nothing prices a row at M >= 256 in this test"""
+    P = LG.load_prices(fam, M, root)
+    meas = [(int(k[len('axpy[n='):-1]), float(v)) for k, v in P.items() if k.startswith('axpy[n=')]    # measured (n = M, M + 1; F5 + 1)
+    a0 = sum(v - B_AXPY * n for n, v in meas) / len(meas)     # intercept through the measured rows' MEAN (their residuals sum to 0):
+    # anchoring on one row instead puts the timer noise of the other (x mean ~ 1000 away) into the slope (F6: negative, observed)
+    for m in SLOPE_MS:
+        fp = os.path.join(root, 'csv', f'prices_{fam}_M{m}.csv')
+        if os.path.isfile(fp): continue
+        with open(fp, 'w', newline='') as fh:
+            w = csv.writer(fh); w.writerow(['key', 'median_s']); w.writerow(['f', repr(float(P['f']))])
+            for n in (m, m + 1): w.writerow([f'axpy[n={n}]', repr(a0 + B_AXPY * n)])
+    b, _, _ = BG.axpy_slope(root, fam)
+    assert 0.8 * B_AXPY < b < 1.2 * B_AXPY, (fam, b, meas)
 
 def _patch_group(mp, fam):
     """the stage-0 / coverage entry points read the group settings at M through evaluate.group_settings + check_group_M; a
@@ -124,6 +148,7 @@ def _family(env, fam):
     if fam in _STATE: return _STATE[fam]
     root = env['prices']
     prices.measure_prices(fam, M, root, state='u0', gmres_m_max=GM_MAX, gmres_m_cap='auto', protocol=FAST)
+    _slope_tables(root, fam)                  # several M in the dir: the arithmetic nn price has a slope
     keys0 = set(LG.load_prices(fam, M, root)); kw = _setting(fam); out = {}
     with pytest.MonkeyPatch.context() as mp:
         _patch_group(mp, fam); rc = _cli(_stage0(root, fam))

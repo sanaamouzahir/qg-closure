@@ -34,13 +34,53 @@ from ...io.naming import parse_label
 
 ARM_LABELS = {'base': 'SANAA exact', 'est': 'SANAA + NN3',                       # Sanaa's legend names (22 Oct, binding)
               'NE': 'SANAA + NN2 + NN3 (out-of-loop training)',
-              'NEloop': 'SANAA + NN2 + NN3 (in-loop training)'}
+              'NEloop': 'SANAA + NN2 + NN3 (in-loop training)',
+              # NN2-only arms (22 Oct, scripts/submit_nn2only_trace.sh): the NN2 pass correction, the EXACT step 3 (no NN3)
+              'N2': 'SANAA + NN2 (out-of-loop training)', 'N2loop': 'SANAA + NN2 (in-loop training)',
+              # traced stop-rule arms (22 Oct, scripts/submit_nn2only_trace.sh TRACE_ARMS): drop c_k = the NN2 correction of the
+              # stopping pass is not applied; Phi-hat rate = the stop test on Phi^ = Phi + NN2; gated = NN2 runs only when q_Phi > q
+              'NEdrop':       r'SANAA + NN2 + NN3 (out-of-loop training), drop $c_k$ at stop',
+              'NEloopdrop':   r'SANAA + NN2 + NN3 (in-loop training), drop $c_k$ at stop',
+              'NE-Drate':      r'SANAA + NN2 + NN3 (out-of-loop training), stop on $\hat\Phi$ rate',
+              'NEloop-Drate':  r'SANAA + NN2 + NN3 (in-loop training), stop on $\hat\Phi$ rate',
+              'N2-Drate':      r'SANAA + NN2 (out-of-loop training), stop on $\hat\Phi$ rate',
+              # pass_prestop='base': before NN2 runs, the base test fac(q_Phi) |d_k| <= theta e_prev may already stop the pass
+              'NE-Drate-pre':     r'SANAA + NN2 + NN3 (out-of-loop training), stop on $\hat\Phi$ rate, base test first',
+              'NEloop-Drate-pre': r'SANAA + NN2 + NN3 (in-loop training), stop on $\hat\Phi$ rate, base test first',
+              'NEgate05':     r'SANAA + NN2 + NN3 (out-of-loop training), NN2 gated at $q_\Phi>0.05$',
+              'NEgate10':     r'SANAA + NN2 + NN3 (out-of-loop training), NN2 gated at $q_\Phi>0.1$',
+              'NEgate20':     r'SANAA + NN2 + NN3 (out-of-loop training), NN2 gated at $q_\Phi>0.2$',
+              'NEloopgate10': r'SANAA + NN2 + NN3 (in-loop training), NN2 gated at $q_\Phi>0.1$',
+              # NN2-only stop-rule arms (Sanaa 22 Oct: no NN3 in this job): rHEM3-base + the pass net, the exact step 3
+              'N2drop': r'SANAA + NN2 (out-of-loop training), drop $c_k$ at stop',
+              'N2loopdrop': r'SANAA + NN2 (in-loop training), drop $c_k$ at stop',
+              'N2loop-Drate': r'SANAA + NN2 (in-loop training), stop on $\hat\Phi$ rate',
+              'N2-Drate-pre': r'SANAA + NN2 (out-of-loop training), stop on $\hat\Phi$ rate, base test first',
+              'N2loop-Drate-pre': r'SANAA + NN2 (in-loop training), stop on $\hat\Phi$ rate, base test first',
+              'N2gate05': r'SANAA + NN2 (out-of-loop training), NN2 gated at $q_\Phi>0.05$',
+              'N2gate10': r'SANAA + NN2 (out-of-loop training), NN2 gated at $q_\Phi>0.1$',
+              'N2gate20': r'SANAA + NN2 (out-of-loop training), NN2 gated at $q_\Phi>0.2$',
+              'N2loopgate10': r'SANAA + NN2 (in-loop training), NN2 gated at $q_\Phi>0.1$',
+              'N2-q0': r'SANAA + NN2 (out-of-loop training), first-pass rate as in training',
+              'N2loop-q0': r'SANAA + NN2 (in-loop training), first-pass rate as in training',
+              # pass0_q='train': the first-pass rate fed to NN2 is $q=\min(1, q_{\mathrm{carried}})$, as in training
+              'NE-q0':        r'SANAA + NN2 + NN3 (out-of-loop training), first-pass rate as in training',
+              'NEloop-q0':    r'SANAA + NN2 + NN3 (in-loop training), first-pass rate as in training'}
+TRACE_KEYS = ('N2drop', 'N2loopdrop', 'N2loop-Drate', 'N2-Drate-pre', 'N2loop-Drate-pre', 'N2gate05', 'N2gate10', 'N2gate20', 'N2loopgate10', 'N2-q0', 'N2loop-q0', 'NEdrop', 'NEloopdrop', 'NE-Drate', 'NEloop-Drate', 'N2-Drate', 'NE-Drate-pre', 'NEloop-Drate-pre', 'NEgate05', 'NEgate10', 'NEgate20', 'NEloopgate10', 'NE-q0', 'NEloop-q0')
+TRACE_HUE = {'N2drop': '#14213d', 'N2loopdrop': '#1b4332', 'N2loop-Drate': '#74c69d', 'N2-Drate-pre': '#457b9d', 'N2loop-Drate-pre': '#40916c', 'N2gate05': '#6b4f00', 'N2gate10': '#a67c00', 'N2gate20': '#e0b000', 'N2loopgate10': '#606c38', 'N2-q0': '#3a0ca3', 'N2loop-q0': '#2d6a4f', 'NEdrop': '#0a1f66', 'NEloopdrop': '#0b4f1c', 'NE-Drate': '#6fa8ff', 'NEloop-Drate': '#86d886', 'N2-Drate': '#d6a3ff', 'NE-Drate-pre': '#3d5a80', 'NEloop-Drate-pre': '#5f9e6e',
+             'NEgate05': '#7a5c00', 'NEgate10': '#b8860b', 'NEgate20': '#f0d000', 'NEloopgate10': '#556b2f', 'NE-q0': '#4a2bd1', 'NEloop-q0': '#2e7d5b'}   # by arm key
+# stage-1 (fullT) arm keys spell '-' as '_' (the fullT script refuses '-'; scripts/submit_nn2only_trace.sh ARMS1), the trace keeps
+# '-' (TRACE_ARMS): each '_' key is an alias of its '-' twin -- the same legend name, hence the same colour / style (keyed by name)
+ARM_ALIASES = {k.replace('-', '_'): k for k in TRACE_KEYS if '-' in k}
+ARM_LABELS.update({a: ARM_LABELS[k] for a, k in ARM_ALIASES.items()})
 # comparator ids that are internal codes -> plain words (published scheme names are kept as they are)
 # SANAA5-num (integrators/registry.py:43) = RHEM3 hybrid with the numerical QUINTIC predictor (pred='quintic'), theta E1 = 0.2, the exact
 # error estimate, no ML -- not an error-estimate variant
 COMPARATOR_LABELS = {'rHEM3': 'SANAA exact, comparator run', 'SANAA5-num': 'SANAA + quintic predictor'}
 # none of these is a perf_plots.HUE colour or a tab10 / tab20 colour (the fallback of plot_cost_v1): tests/test_fullT_plots.py
-ARM_HUE = {ARM_LABELS['base']: '#002db3', ARM_LABELS['est']: '#ff1493', ARM_LABELS['NE']: '#ffc400', ARM_LABELS['NEloop']: '#00d084'}
+ARM_HUE = {ARM_LABELS['base']: '#002db3', ARM_LABELS['est']: '#ff1493', ARM_LABELS['NE']: '#ffc400', ARM_LABELS['NEloop']: '#00d084',
+           ARM_LABELS['N2']: '#7a00cc', ARM_LABELS['N2loop']: '#b35900',
+           **{ARM_LABELS[k]: c for k, c in TRACE_HUE.items()}}
 # a renamed comparator keeps its comparator-plot colour
 HUE = dict(ARM_HUE, **{v: PP.HUE[k] for k, v in COMPARATOR_LABELS.items() if k in PP.HUE})
 YLABELS = {'Cmeas': r'$C_{\mathrm{meas}}=\sum_k n_k\pi_k/\pi_f$', 'wall': r'$t_{\mathrm{wall}}\ [\mathrm{s}]$'}
@@ -111,10 +151,13 @@ def render(rows, root, err_col='err', xlabel=None, od=None):
 PKG = 'Step1_NoML_Step2_NNcorrection_Step3_NNest'
 DTMAX_RUNG_NOTE = 'largest stable rung of the ladder (no bisection): cost_v1_stability.csv dt_max_stable'
 def od_root(stem, png_dir=None, pdf_dir=None):
-    """<testing dir>/order_dt_max/<PKG>/<stem>: <testing dir> = the parent of the run folder holding png_dir (else pdf_dir)"""
+    """<testing dir>/order_dt_max/<PKG>/<stem>: <testing dir> = the parent of the run folder holding png_dir (else pdf_dir).
+    A tagged run folder <PKG>_<TAG> (fullT --run-tag, e.g. the NN2-only job) gets order_dt_max/<PKG>_<TAG>/<stem>, so it never
+    writes into the untagged run's figures; any other run folder name keeps <PKG> (unchanged)"""
     d = png_dir or pdf_dir
     if not d: raise ValueError('fullT_plots: png_dir or pdf_dir is required')
-    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(d))), 'order_dt_max', PKG, stem)
+    run_dir = os.path.dirname(os.path.abspath(d)); run = os.path.basename(run_dir)
+    return os.path.join(os.path.dirname(run_dir), 'order_dt_max', run if run.startswith(PKG + '_') else PKG, stem)
 
 def _b(v): return v is True or (isinstance(v, str) and v.strip().lower() in ('true', '1', 'yes'))
 

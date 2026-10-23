@@ -42,6 +42,7 @@ FINITENESS GUARD (L018): every accepted step and the start history are checked; 
   python -m HighOrderIntegration.ml.validation.fullT run <family> <ML|exact> <picard_rate> [Nt=<n>] [M=<n> | --M <n>]
   python -m HighOrderIntegration.ml.validation.fullT table [M=<n>]
   python -m HighOrderIntegration.ml.validation.fullT trace <family> <arm> <picard_rate> [Nt=<n>] [M=<n>]   pass-by-pass trace (csv/fullT/trace/)
+  python -m HighOrderIntegration.ml.validation.fullT trace-cells --arms SPEC --cells cells.json --out DIR [--workers N]   v3 stop-rule trace
   (every command takes M=<n>, default 512; M != 512 writes to the folders fullT_M<n>, so the M = 512 results are untouched)
 Outputs: results/validation/{csv,json}/fullT/<family>__<arm>__pr<rate>.{csv,json}, states results/validation/npz/fullT/,
 table results/validation/{csv,json,md}/fullT/fullT_table.*"""
@@ -379,6 +380,278 @@ def trace(family, arm, picard_rate, Nt=None, write=True):
         with open(os.path.join(d, f'{tag}__meta.json'), 'w') as fh: json.dump(meta, fh, indent=1)
     return meta, steps, passes
 
+# ------------------------------------------------------------------ v3 stop-rule trace (traced re-run, 22 Oct; OFF by default) ---
+# trace-cells: evaluate-style arms (evaluate.parse_arms) on cells given by (group, M, Nt, run label); per (arm, cell) ONE untraced
+# run and ONE traced run of a fresh integrator (evaluate._advance, the ladder's own run path), compared bit for bit (final state
+# and every counter: trace_same); error at T vs the cached Radau reference (evaluate._ref_guard: refcache read only, never built).
+# The trace is sys.settrace on rhem3 corrections() at three source lines found by text (no line numbers, nothing in the scheme):
+#   V3_PASS_LINE    every correction pass, after the update and the bound: |d_k| = |Phi(u_k) - u_k|, |c_k| = |s net_k|,
+#                   |d_k + c_k| (the applied update), the stop rate (Phi secant on the ML-N rules), the residual ratio
+#                   |d_k| / |d_{k-1}|, the corrected-iteration ratio |d_k + c_k| / |d_{k-1} + c_{k-1}|, fac, the base bound
+#                   fac |d_k|, the NN2 bound fac |d_k| + |c_k|, theta e_prev, q_in, s, which test stops the pass
+#   V3_RATE_LINE    the rate test rho > picard_rate (every pass with rho, incl. the failing one)
+#   V3_REFRESH_LINE an L refresh at the iterate
+# plus every exception raised in corrections() (type and message: the reason a step fell back), and per step: e_prev at entry,
+# the first-step flag (nfirstest), attempts, fallbacks, refreshes. Record only: rows are built from frame locals.
+V3_PASS_LINE = "if self.opts.get('record_passes') is not None and mode == 'picard' and self._pass_buf and 't_pass0' in self._pass_buf[-1]:"
+V3_RATE_LINE = "if solver == 'hybrid' and rho > picard_rate:"
+V3_REFRESH_PREFIX = 'refreshed += 1; self.c.nLrefresh += 1;'     # every refresh line (the pre-net rate test's and corrected_rate's after-net one)
+V3_RATE_POST_LINE = "if not (solver == 'hybrid' and rhoD > picard_rate): break"   # pass_stop='corrected_rate': always the after-net rate test on |D_k| / |D_{k-1}| (cr_rate removed: refused)
+
+_V3_LINES = []      # the anchors, snapshot ONCE per process from the imported module (an rhem3 edited mid-run cannot move them)
+
+def _v3_lines():
+    """(rhem3's file, {name: line}) of the anchors in rhem3 _step_core, snapshot once per process (first call, from the loaded
+    module's source as linecache holds it); a count mismatch raises (never silently dropped rows)"""
+    if not _V3_LINES: _V3_LINES.append(_v3_lines_now())
+    return _V3_LINES[0]
+
+def _v3_lines_now():
+    from ...integrators.sanaa import rhem3 as R3
+    import inspect
+    lines, start = inspect.getsourcelines(R3.RHEM3._step_core); out = {}
+    for name, test, nexp in (('pass', lambda l: l == V3_PASS_LINE, 1), ('rate', lambda l: l == V3_RATE_LINE, 1), ('rate_post', lambda l: l == V3_RATE_POST_LINE, 1),
+                             ('refresh', lambda l: l.startswith(V3_REFRESH_PREFIX), 2)):
+        hits = [start + i for i, l in enumerate(lines) if test(l.strip())]
+        if len(hits) != nexp: raise RuntimeError(f'trace anchor {name!r} found {len(hits)} times in rhem3 _step_core (expected {nexp})')
+        out[name] = hits[0] if nexp == 1 else set(hits)
+    return os.path.normcase(os.path.abspath(R3.__file__)), out
+
+def _fnum(x):
+    try: return float(x)
+    except (TypeError, ValueError): return math.nan
+
+SHADOW_TOL, SHADOW_MAX = 1e-13, 50          # the shadow u*: plain Picard (L at the iterate, no net) to |d| <= 1e-13 (1 + |v|)
+
+def _shadow_ustar(L, v0):
+    """the SHADOW converged solution of the step equation the pass solves, from v0, with corrections()'s own closures (frame
+    locals L: self, S, setup, G): v <- v + d, d = -G(v), L refreshed at the iterate (the scheme's L_at 'iterate' rule), no net;
+    stop at |d| <= SHADOW_TOL (1 + |v|), when stalled (|d| not below its value 3 passes earlier) or after SHADOW_MAX passes.
+    NOTHING is kept: S[0], every numeric counter, the ledger counts (charges also suppressed) and the linear solver's tolerance
+    state are restored, so the run and its cost are those of the untraced run (trace_unit checks this bit for bit).
+    Returns (u* or None, status, passes, last |d|)."""
+    from ...benchmark import ledger as LG
+    me, S, setup, G = L['self'], L['S'], L['setup'], L['G']
+    s0 = S[0]; num = {k: v for k, v in vars(me.c).items() if isinstance(v, (int, float))}
+    fbox = _closure_cell(_closure_cell(G, 'G_'), 'Fbox'); fb0 = fbox[0] if fbox is not None else None   # G_'s f(u) box (restored)
+    leds = [x for x in {id(me.c.led): me.c.led, id(LG.active()): LG.active()}.values() if x is not None]
+    ledc = [dict(x.counts) for x in leds]; lin = {a: getattr(me.lin, a) for a in ('tol', 'atol', 'direct') if hasattr(me.lin, a)}
+    v, status, i, nd = np.array(v0, dtype=float, copy=True), 'cap', 0, math.nan
+    try:
+        for x in leds: x._supp += 1
+        hist = []
+        for i in range(1, SHADOW_MAX + 1):
+            S[0] = setup(me._L(v)); d = -G(v); nd = float(np.linalg.norm(d)); v = v + d; nv = float(np.linalg.norm(v))
+            if not (np.all(np.isfinite(v)) and math.isfinite(nd) and math.isfinite(nv)): status = 'nonfinite'; v = None; break
+            if nd <= SHADOW_TOL * (1.0 + nv): status = 'converged'; break
+            hist.append(nd)
+            if len(hist) >= 4 and nd >= hist[-4]: status = 'stalled'; break
+    except Exception as e:
+        status = f'error {type(e).__name__}: {str(e)[:60]}'; v = None
+    finally:
+        for x in leds: x._supp -= 1
+        for x, c in zip(leds, ledc): x.counts.clear(); x.counts.update(c)
+        for k, val in num.items(): setattr(me.c, k, val)
+        for a, val in lin.items(): setattr(me.lin, a, val)
+        S[0] = s0
+        if fbox is not None: fbox[0] = fb0
+    return v, status, i, nd
+
+def _closure_cell(fn, name):
+    """the value of the free variable `name` of function fn (None when fn is None or has no such free variable)"""
+    if fn is None or not hasattr(fn, '__code__') or name not in fn.__code__.co_freevars: return None
+    return fn.__closure__[fn.__code__.co_freevars.index(name)].cell_contents
+
+def _shadow_fill(rows, cands, L, v0, why):
+    """per-pass true errors of one attempt vs the shadow u* from v0: trace_err_base = |Phi(u_k) - u*|, trace_err_corr =
+    |Phi(u_k) + c_k - u*| (absolute and relative to |u*|), whether each is below theta e_prev, and the shadow's provenance"""
+    us, st, n, nd = _shadow_ustar(L, v0); nu = float(np.linalg.norm(us)) if us is not None else math.nan
+    for r, (phi, cor) in zip(rows, cands):
+        eb = float(np.linalg.norm(phi - us)) if (us is not None and phi is not None) else math.nan
+        ec = float(np.linalg.norm(cor - us)) if (us is not None and cor is not None) else math.nan
+        r.update(trace_ustar_status=st, trace_ustar_passes=n, trace_ustar_last_d=nd, trace_ustar_from=why, trace_ustar_norm=nu,
+                 trace_err_base=eb, trace_err_corr=ec, trace_relerr_base=eb / nu if nu > 0 else math.nan, trace_relerr_corr=ec / nu if nu > 0 else math.nan,
+                 trace_err_base_le_thr=bool(eb <= r['threshold']) if math.isfinite(eb) else '', trace_err_corr_le_thr=bool(ec <= r['threshold']) if math.isfinite(ec) else '')
+
+def attach_v3_trace(s, shadow=True):
+    """install the record-only trace on integrator s (an instance wrapper of s.step); returns (rec, start, stop): rec holds the
+    lists passes / rates / steps; start() / stop() switch sys.settrace on and off around advance(). shadow: per attempt the
+    shadow u* (_shadow_ustar) and the per-pass true errors of both candidates (stopping pass: from the accepted state; failing
+    attempt: from the last Picard candidate, at the exception)"""
+    fname, ln = _v3_lines(); rec = dict(passes=[], rates=[], steps=[]); cur = dict(step=-1, attempt=-1, exc=[], prev=None, first=None, rows=[], cands=[], done=False)
+    tol_nu = lambda L: L['kw']['tol'] * float(L['nu'])
+    def local(frame, event, arg):
+        if event == 'line':
+            n = frame.f_lineno
+            if n == ln['pass']:
+                L = frame.f_locals; me = L['self']; ep = me.e_prev; th = float(L['theta']); thr = th * float(ep) if ep is not None else math.nan
+                mode = L['mode']; v3r = bool(L['v3r']); d = float(L['ndp']) if mode == 'picard' else math.nan
+                c = float(np.linalg.norm(L['corr'])) if (mode == 'picard' and L.get('corr') is not None) else 0.0
+                dc = float(L['nd']); fac = float(L['fac']); bb = fac * float(L['nd_t']); nb = float(L['bound']) if v3r else math.nan
+                crate = bool(getattr(me, '_crate_rule', False)) and v3r; drb = math.nan
+                if crate:      # corrected_rate: the scheme's bound is fac(q_D) |D_k|; base / NN2 bounds re-derived from the Phi secant
+                    from ...integrators.sanaa.rhem3 import stop_factor as _sf
+                    drb = float(L['bound']); fb_ = _sf(L['rate'], L['sbound']); bb = fb_ * d; nb = bb + c
+                p = cur['prev'] if (cur['prev'] is not None and cur['prev']['attempt'] == cur['attempt'] and cur['prev']['step'] == cur['step']) else None
+                base_ok = bb <= thr; nn2_ok = (nb if crate else float(L['bound'])) <= thr; floor_ok = float(L['nd_t']) <= tol_nu(L)
+                drop = bool(getattr(me, '_drop_corr', False)) and v3r and base_ok and me.opts.get('pass_tight') is None
+                pre = bool(L.get('pre_stop', False))
+                if pre: by = 'base_prestop'
+                elif crate: by = 'drate_bound' if drb <= thr else ('floor' if floor_ok else '')
+                else: by = 'base_bound_drop_c' if drop else (('nn2_bound' if v3r else 'base_bound') if nn2_ok else ('floor' if floor_ok else ''))
+                gate = getattr(me, '_gate', None)
+                r = dict(step=cur['step'], attempt=cur['attempt'], k=int(L['it']), mode=mode, d_norm=d, c_norm=c, dc_norm=dc,
+                         q_stop=_fnum(L['srate']), q_phi_secant=(_fnum(L['srate']) if (v3r and int(L['it']) > 0) else math.nan),
+                         q_resid=(d / p['d_norm'] if p and p['d_norm'] > 0 else math.nan), q_corrected=(dc / p['dc_norm'] if p and p['dc_norm'] > 0 else math.nan),
+                         fac=fac, base_bound=bb, nn2_bound=nb, threshold=thr, theta=th, e_prev=_fnum(ep), base_ok=bool(base_ok), nn2_ok=bool(nn2_ok) if v3r else '',
+                         floor_ok=bool(floor_ok), stopped=bool(by), stop_by=by, q_in=_fnum(L.get('q_in')), s=_fnum(L.get('sc')),
+                         refreshed_so_far=int(L['refreshed']), first_step=cur['first'], exception='')
+                # the step's accepted update under each rule: drop -> Phi(u_k) (|d_k|), else u_k + d_k + c_k
+                r.update(trace_applied_norm=(d if drop else dc), trace_corrected_update_norm=dc, trace_rho_fallback=r['q_resid'], trace_q_phi_secant=r['q_phi_secant'],
+                         trace_c_over_d=(c / d if d > 0 else math.nan), trace_q_in_pass0_source=(getattr(me, '_q_in_pass0_source', '') if int(L['it']) == 0 else ''), trace_drate_bound=drb, trace_drate_ok=(bool(drb <= thr) if crate else ''),
+                         trace_gate_q=(_fnum(getattr(me, '_gate_q', math.nan)) if gate is not None else math.nan),
+                         trace_gate_on=(bool(getattr(me, '_gate_on', False)) if gate is not None else ''),
+                         trace_prestop=pre, trace_rerun_reused=bool(getattr(me, '_rerun_reused', False)))
+                rec['passes'].append(r); cur['prev'] = r
+                if shadow and mode == 'picard':
+                    phi = L['u_k'] + L['dup']; cur['rows'].append(r); cur['cands'].append((phi, np.array(L['u'], dtype=float, copy=True)))
+                    if by and not cur['done']:
+                        cur['done'] = True; _shadow_fill(cur['rows'], cur['cands'], L, phi if drop else L['u'], 'accepted state')
+                        cur['rows'], cur['cands'] = [], []
+            elif n == ln['rate']:
+                L = frame.f_locals
+                rec['rates'].append(dict(step=cur['step'], attempt=cur['attempt'], k=int(L['it']), rho=_fnum(L['rho']), picard_rate=_fnum(L['picard_rate']),
+                                         over=bool(_fnum(L['rho']) > _fnum(L['picard_rate'])), d_norm=_fnum(L['ndp']), d_prev=_fnum(L['nd_prev']),
+                                         refreshed_so_far=int(L['refreshed']), outcome='ok' if not _fnum(L['rho']) > _fnum(L['picard_rate']) else 'over', exception='', first_step=cur['first']))
+            elif n == ln['rate_post']:
+                L = frame.f_locals; rho = _fnum(L['rhoD'])
+                rec['rates'].append(dict(step=cur['step'], attempt=cur['attempt'], k=int(L['it']), rho=rho, picard_rate=_fnum(L['picard_rate']), over=bool(rho > _fnum(L['picard_rate'])),
+                                         d_norm=_fnum(L['ndp']), d_prev=_fnum(L['nd_prev']), refreshed_so_far=int(L['refreshed']), outcome='ok' if not rho > _fnum(L['picard_rate']) else 'over',
+                                         exception='', first_step=cur['first'], test='post-net |D_k|/|D_k-1|'))
+            elif n in ln['refresh']:
+                if rec['rates'] and rec['rates'][-1]['step'] == cur['step']: rec['rates'][-1]['outcome'] = 'refresh'
+        elif event == 'exception':
+            et, ev = arg[0], arg[1]; msg = f'{getattr(et, "__name__", str(et))}: {str(ev)[:120]}'
+            if not cur['exc'] or cur['exc'][-1] != msg: cur['exc'].append(msg)
+            if rec['rates'] and rec['rates'][-1]['step'] == cur['step'] and rec['rates'][-1]['outcome'] == 'over': rec['rates'][-1].update(outcome='raise', exception=msg)
+            if rec['passes'] and rec['passes'][-1]['step'] == cur['step'] and not rec['passes'][-1]['exception']: rec['passes'][-1]['exception'] = msg
+            if shadow and cur['rows'] and not cur['done']:      # a failing attempt: the shadow from its last finite Picard candidate
+                cur['done'] = True; v0 = next((c[0] for c in reversed(cur['cands']) if np.all(np.isfinite(c[0]))), None)
+                if v0 is not None: _shadow_fill(cur['rows'], cur['cands'], frame.f_locals, v0, 'failed attempt: last finite Phi(u_k)')
+                cur['rows'], cur['cands'] = [], []
+        return local
+    def glob(frame, event, arg):
+        if event == 'call' and frame.f_code.co_name == 'corrections' and os.path.normcase(os.path.abspath(frame.f_code.co_filename)) == fname:
+            cur['attempt'] += 1; cur['rows'], cur['cands'], cur['done'] = [], [], False; return local
+        return None
+    stp = s.step
+    def step(t, h):
+        cur['step'] += 1; cur['attempt'] = -1; cur['exc'] = []; cur['first'] = s.e_prev is None
+        c0 = {k: int(getattr(s.c, k)) for k in ('nsubfb', 'nLrefresh', 'nfirstest', 'nnewton', 'npicard')}; ep0 = s.e_prev
+        try: u = stp(t, h)
+        finally:
+            dv = {k: int(getattr(s.c, k)) - c0[k] for k in c0}; sp = [x for x in rec['passes'] if x['step'] == cur['step']]
+            rec['steps'].append(dict(step=cur['step'], t=float(t), h=float(h), e_prev_in=_fnum(ep0), first_step=bool(cur['first']), first_est=dv['nfirstest'],
+                                     attempts=cur['attempt'] + 1, passes=dv['nnewton'], picard=dv['npicard'], fallback=dv['nsubfb'], Lrefresh=dv['nLrefresh'],
+                                     stop_pass=(sp[-1]['k'] if sp and sp[-1]['stopped'] else -1), stop_by=(sp[-1]['stop_by'] if sp else ''),
+                                     penalty_passes=sum(1 for x in sp if x['base_ok'] and x['nn2_ok'] is False), exceptions=' | '.join(cur['exc'])))
+        return u
+    s.step = step
+    return rec, (lambda: sys.settrace(glob)), (lambda: sys.settrace(None))
+
+def _cell_setting(c):
+    """(family, kwargs) of a cell dict(group, M, Nt, label): the group's setting at M whose run label at Nt is the label"""
+    from ..Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
+    from ...io.naming import run_label
+    for f, kw, _ in E.group_settings(c['group'], int(c['M']), None, 'ladder'):
+        if run_label(splits.make_equation(f, kw), Nt=int(c['Nt'])) == c['label']: return f, kw
+    raise KeyError(f"cell {c['group']} M={c['M']} Nt={c['Nt']}: label {c['label']} not among the group's settings")
+
+def trace_unit(key, scheme, opts, cell):
+    """one (arm, cell): untraced run + traced run (fresh integrators) -> dict(run=row, passes, rates, steps)"""
+    from ..Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
+    from ...benchmark import protocols as PR, group as BG
+    f, kw = _cell_setting(cell); Nt = int(cell['Nt']); cid = f"{cell['group']}__{cell['label']}"
+    def build():
+        eq = splits.make_equation(f, kw); st = E._ref_guard(eq)
+        s = REGISTRY[scheme](eq, backend=PR.BACKEND, **dict(opts)); BG.torch_threads1(); return eq, s, st
+    eq0, s0, _ = build(); u0, fail0, _ = E._advance(s0, eq0, 'ladder', Nt)
+    eq, s, refst = build(); rec, on, off = attach_v3_trace(s)
+    on()
+    try: u, fail, _ = E._advance(s, eq, 'ladder', Nt)
+    finally: off()
+    c0, c1 = SP.counter_values(s0.c), SP.counter_values(s.c)
+    if c1.get('npicard', 0) > 0 and not rec['passes']: raise RuntimeError('trace anchors matched no pass (rhem3 source changed under the run?): unit refused, no rows dropped silently')
+    same = ((u is None and u0 is None) or (u is not None and u0 is not None and np.array_equal(u, u0))) and c0 == c1 and fail == fail0 and s0.c.led.counts == s.c.led.counts
+    err, rs = math.nan, 'ok'
+    if u is None: err = math.inf
+    else:
+        try: err = float(rel_err(u, PR.error_ref(eq, eq.T)))
+        except E.NoReference: rs = 'no_ref'
+    run = dict(cell=cid, group=cell['group'], label=cell['label'], family=f, M=int(cell['M']), Nt=Nt, arm=key, scheme=scheme, arm_opts=json.dumps(dict(opts)),
+               err=err, ref_status=rs, ref_source=refst, stable=bool(u is not None and np.isfinite(err) if rs == 'ok' else u is not None), fail=fail, trace_same=bool(same),
+               **{k: c1.get(k) for k in GUARDS if k in c1}, n_trace_passes=len(rec['passes']), n_trace_steps=len(rec['steps']),
+               penalty_passes=sum(x['penalty_passes'] for x in rec['steps']), commit=INS.git_hash(), node=socket.gethostname())
+    tag = dict(cell=cid, arm=key); ids = ('step', 'attempt', 'k')
+    pre = lambda x: {(k if (k in ids or k.startswith('trace_')) else 'trace_' + k): v for k, v in x.items()}   # every logged field: trace_*
+    return dict(run=run, **{k: [dict(tag, **pre(x)) for x in rec[k]] for k in ('passes', 'rates', 'steps')})
+
+def _trace_unit_star(a):
+    try: return trace_unit(*a)
+    except Exception as e:
+        key, scheme, opts, cell = a
+        return dict(run=dict(cell=f"{cell['group']}__{cell['label']}", group=cell['group'], label=cell['label'], M=cell.get('M'), Nt=cell.get('Nt'), arm=key,
+                             scheme=scheme, arm_opts=json.dumps(dict(opts)), err=math.nan, ref_status='', stable=False, trace_same=False,
+                             fail=f'UNIT ERROR {type(e).__name__}: {str(e)[:200]}'), passes=[], rates=[], steps=[])
+
+def _write_rows(p, rows):
+    cols = []
+    for r in rows:
+        for k in r:
+            if k not in cols: cols.append(k)
+    tmp = p + '.tmp'
+    with open(tmp, 'w', newline='') as fh:
+        w = csv.DictWriter(fh, fieldnames=cols or ['empty'], restval=''); w.writeheader(); w.writerows(rows)
+    os.replace(tmp, p)
+
+def trace_cells(arms_spec, cells_path, out, workers=1):
+    """every arm on every cell (json list of dict(group, M, Nt, label[, why])) -> <out>/csv/{runs,passes,rates,steps}.csv,
+    <out>/json/meta.json. Returns the exit code: 0 ok, 3 a traced run differed from its untraced twin, 2 a unit failed to run"""
+    from ..Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
+    arms = E.parse_arms(arms_spec); _v3_lines()            # the anchors: snapshot (and checked) before any unit or worker
+    with open(cells_path) as fh: cells = json.load(fh)
+    if isinstance(cells, dict): cells = cells.get('cells', [])
+    if not cells: raise SystemExit(f'trace-cells: no cell in {cells_path}')
+    try:
+        for c in cells: _cell_setting(c)                   # every cell must resolve before any run
+    except KeyError as e: print(f'FAILED trace-cells: {e}', flush=True); return 2
+    units = [(k, sc, o, c) for c in cells for k, (sc, o) in arms.items()]
+    print(f'trace-cells: {len(cells)} cells x {len(arms)} arms = {len(units)} units, workers {workers} -> {out}', flush=True)
+    res = []
+    if workers > 1:
+        from multiprocessing import Pool
+        with Pool(workers) as pool:
+            for r in pool.imap_unordered(_trace_unit_star, units): res.append(r); _say(r)
+    else:
+        for u in units: r = _trace_unit_star(u); res.append(r); _say(r)
+    os.makedirs(os.path.join(out, 'csv'), exist_ok=True); os.makedirs(os.path.join(out, 'json'), exist_ok=True)
+    key = lambda r: (r['cell'], list(arms).index(r['arm']) if r['arm'] in arms else 99)
+    runs = sorted([r['run'] for r in res], key=key)
+    _write_rows(os.path.join(out, 'csv', 'runs.csv'), runs)
+    for name in ('passes', 'rates', 'steps'):
+        _write_rows(os.path.join(out, 'csv', f'{name}.csv'), [x for r in sorted(res, key=lambda r: key(r['run'])) for x in r[name]])
+    bad_run = [r for r in runs if str(r.get('fail', '')).startswith('UNIT ERROR')]; bad_same = [r for r in runs if not r.get('trace_same') and r not in bad_run]
+    meta = dict(arms=arms_spec, cells=cells_path, n_cells=len(cells), n_units=len(units), unit_errors=len(bad_run), trace_differs=len(bad_same),
+                commit=INS.git_hash(), node=socket.gethostname(), anchors=dict(pass_line=V3_PASS_LINE, rate_line=V3_RATE_LINE, refresh_prefix=V3_REFRESH_PREFIX))
+    with open(os.path.join(out, 'json', 'meta.json'), 'w') as fh: json.dump(meta, fh, indent=1)
+    for r in bad_run: print(f"FAILED unit {r['arm']} {r['cell']}: {r['fail']}", flush=True)
+    for r in bad_same: print(f"FAILED trace changed the run: {r['arm']} {r['cell']}", flush=True)
+    print(f'trace-cells: {len(units)} units, {len(bad_run)} unit errors, {len(bad_same)} traced runs not identical to the untraced run -> {out}', flush=True)
+    return 2 if bad_run else (3 if bad_same else 0)
+
+def _say(r):
+    x = r['run']; print(f"  {x['arm']:10s} {x['cell'][:90]} err={_fnum(x.get('err')):.3e} fb={x.get('nsubfb', '')} passes={x.get('nnewton', '')} same={x.get('trace_same')} {x.get('fail') or ''}", flush=True)
+
 def ml_vs_exact(u_ml, u_ex):
     """||u_ML(T) - u_exact(T)||_2 / ||u_exact(T)||_2 (nan when either state is missing or non-finite)"""
     if u_ml is None or u_ex is None or u_ml.size == 0 or u_ex.size == 0 or not (np.all(np.isfinite(u_ml)) and np.all(np.isfinite(u_ex))): return math.nan
@@ -451,7 +724,7 @@ def main(argv):
     if '--M' in argv: j = argv.index('--M'); argv[j:j + 2] = [f'M={argv[j + 1]}']
     cmd = argv[0]; kv = dict(a.split('=', 1) for a in argv[1:] if '=' in a); pos = [a for a in argv[1:] if '=' not in a]
     if 'M' in kv: M = int(kv['M'])
-    if cmd in ('run', 'probe', 'trace') and any(os.environ.get(v, '') != '1' for v in INS.THREAD_VARS):
+    if cmd in ('run', 'probe', 'trace', 'trace-cells') and any(os.environ.get(v, '') != '1' for v in INS.THREAD_VARS):
         raise SystemExit('threads must be 1: export OMP_NUM_THREADS=MKL_NUM_THREADS=OPENBLAS_NUM_THREADS=1')
     if cmd == 'run':
         fam, arm, pr = pos[0], pos[1], float(pos[2])
@@ -461,9 +734,17 @@ def main(argv):
               f"(start {r['Cmeas_start']:.1f}) wall={r['wall']:.3f}s pred_used={r['pred_used']} est_used={r['est_used']} cov={r['timer_coverage']}", flush=True)
     elif cmd == 'trace':
         m = trace(pos[0], pos[1], float(pos[2]), kv.get('Nt'))[0]; print('trace', json.dumps(m), flush=True)
+    elif cmd == 'trace-cells':     # the v3 stop-rule trace: --arms SPEC --cells JSON --out DIR [--workers N]
+        o = lambda k, d=None: argv[argv.index(k) + 1] if k in argv else d
+        if not (o('--arms') and o('--cells') and o('--out')): raise SystemExit('trace-cells: --arms, --cells and --out are required')
+        os.environ.setdefault('HOI_REF_NOBUILD', '1')
+        raise SystemExit(trace_cells(o('--arms'), o('--cells'), os.path.abspath(o('--out')), int(o('--workers', 1))))
     elif cmd == 'ref': reference(pos[0]); print('ref', pos[0], 'done', flush=True)
     elif cmd == 'probe': print('CHOSEN', pos[0], probe(pos[0])[0])
     elif cmd == 'table': print(table())
     else: raise SystemExit(__doc__)
+
+try: _v3_lines()            # snapshot the trace anchors at import, from the rhem3 just loaded (trace_cells re-checks; units hard-fail)
+except Exception: pass
 
 if __name__ == '__main__': main(sys.argv[1:])

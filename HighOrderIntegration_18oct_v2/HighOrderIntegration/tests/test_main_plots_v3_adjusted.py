@@ -18,6 +18,7 @@ import numpy as np, pytest
 from HighOrderIntegration.benchmark import ledger as LG
 from HighOrderIntegration.benchmark import protocols
 from HighOrderIntegration.benchmark import main_plots_v3_adjusted as MPA
+from HighOrderIntegration.benchmark import group as BG
 from HighOrderIntegration.benchmark.cost import cost_at
 from HighOrderIntegration.integrators.base import Counters
 from HighOrderIntegration.integrators.registry import REGISTRY
@@ -29,10 +30,10 @@ class _TagLedger(LG.Ledger):
     def __init__(self, n):
         super().__init__(); self.win = None; self.wins = []; self.close_key = f'norm[n={n}]'
     def charge(self, key, k=1):
-        sup = self._supp; super().charge(key, k)
+        sup = self._supp; bk = self._bk; super().charge(key, k)
         if sup or self.win is None: return
-        self.win[key] += int(k)
-        if key == self.close_key and self._comp[-1] == 'newton': self.wins.append(dict(self.win)); self.win = None
+        if not bk: self.win[key] += int(k)          # nofeat_nobk_arith_v1: bookkeeping charges (ledger 'bk') are not in Cmeas
+        if key == self.close_key and (bk or self._comp[-1] == 'newton'): self.wins.append(dict(self.win)); self.win = None
 
 class _TagCounters(Counters):
     """nLrefresh as a property: an increment from rhem3.py corrections() after the start opens a refresh window"""
@@ -76,7 +77,7 @@ def _doc(led): return {'totals_by_key': led.totals_by_key(), 'counts_by_componen
 def _expected(n, nonaut, ndiag=3):
     """the multiset written out by hand (independent of REFRESH_MULTISET): banded, bw = 1, periodic corners (s = 2)"""
     d = {'L_form[bw=1]': 1, 'L_apply': 5, 'f': 1, 'jv': 1, f'scale[n={n}]': 8 + ndiag, f'axpy[n={n}]': 28, f'caxpy[n={n}]': 1,
-         f'norm[n={n}]': 1, 'gbtrf[bw=1,r]': 1, 'gbtrf[bw=1,c]': 1, 'gbtrs[bw=1,r]': 1, 'gbtrs[bw=1,c]': 1,
+         'gbtrf[bw=1,r]': 1, 'gbtrf[bw=1,c]': 1, 'gbtrs[bw=1,r]': 1, 'gbtrs[bw=1,c]': 1,
          'wood_setup[bw=1,s=2,r]': 1, 'wood_setup[bw=1,s=2,c]': 1, 'wood_apply[bw=1,s=2,r]': 1, 'wood_apply[bw=1,s=2,c]': 1}
     if nonaut: d['f_t'] = 1
     return d
@@ -145,7 +146,7 @@ CELL_COLS = ('family', 'setting', 'M', 'Nt', 'dt', 'method', 'kind', 'label', 'e
 N = 512
 PRICES = {'f': 1e-3, 'jv': 8e-4, 'f_t': 1e-4, 'L_apply': 5e-5, 'L_form[bw=1]': 2e-4, 'gbtrf[bw=1,r]': 3e-4, 'gbtrf[bw=1,c]': 6e-4,
           'gbtrs[bw=1,r]': 1e-4, 'gbtrs[bw=1,c]': 2e-4, f'scale[n={N}]': 1e-6, f'axpy[n={N}]': 2e-6, f'caxpy[n={N}]': 4e-6, f'norm[n={N}]': 1.5e-6}
-UNIT = {'L_form[bw=1]': 1, 'L_apply': 5, 'f': 1, 'jv': 1, 'f_t': 1, f'scale[n={N}]': 11, f'axpy[n={N}]': 28, f'caxpy[n={N}]': 1, f'norm[n={N}]': 1,
+UNIT = {'L_form[bw=1]': 1, 'L_apply': 5, 'f': 1, 'jv': 1, 'f_t': 1, f'scale[n={N}]': 11, f'axpy[n={N}]': 28, f'caxpy[n={N}]': 1,
         'gbtrf[bw=1,r]': 1, 'gbtrf[bw=1,c]': 1, 'gbtrs[bw=1,r]': 1, 'gbtrs[bw=1,c]': 1}     # no corners in this synthetic ledger
 C_UNIT = sum(n * PRICES[k] for k, n in UNIT.items()) / PRICES['f']
 
@@ -163,7 +164,8 @@ def _ledger(Nt, nref, passes):
             'pass': {'f': 3 * Nt, f'axpy[n={N}]': 40 * Nt, f'scale[n={N}]': 10 * Nt},
             'einv': {f'scale[n={N}]': 3 * nset, 'gbtrf[bw=1,r]': nset, 'gbtrf[bw=1,c]': nset, 'gbtrs[bw=1,r]': 6 * Nt, 'gbtrs[bw=1,c]': 6 * Nt,
                      f'axpy[n={N}]': 6 * Nt, f'caxpy[n={N}]': 6 * Nt},
-            'newton': {f'norm[n={N}]': 5 * Nt, f'axpy[n={N}]': 9 * Nt}}
+            'newton': {f'norm[n={N}]': 5 * Nt, f'axpy[n={N}]': 9 * Nt},
+            'bk': {f'norm[n={N}]': 4 * Nt, f'axpy[n={N}]': 2 * Nt, 'gbtrs[bw=1,r]': Nt}}      # bookkeeping: not in Cmeas (nobk)
     tot = collections.Counter()
     for d in comp.values(): tot.update(d)
     return comp, dict(tot)
@@ -188,8 +190,8 @@ def _tree(root, nref_of=lambda m, Nt: 2, cmeas_fudge=None):
                 nref, passes = nref_of(m, Nt), 3 * Nt
                 comp, tot = _ledger(Nt, nref, passes); lj = os.path.join(root, 'l', f'{len(cells)}.json')
                 os.makedirs(os.path.dirname(lj), exist_ok=True)
-                with open(lj, 'w') as fh: json.dump(dict(counts_by_component=comp, totals_by_key=tot, price_table=pt, price_table_sha256=sha), fh)
-                c = _priced(tot); r.update(Cmeas=repr(c * (cmeas_fudge(m, Nt) if cmeas_fudge else 1.0)), ledger_json=lj)
+                with open(lj, 'w') as fh: json.dump(dict(counts_by_component=comp, totals_by_key=tot, price_table=pt, price_table_sha256=sha, cost_convention=BG.COST_CONVENTION), fh)
+                c = _priced(tot) - _priced(comp['bk']); r.update(Cmeas=repr(c * (cmeas_fudge(m, Nt) if cmeas_fudge else 1.0)), ledger_json=lj)
                 # start: 6 L_form = nrampsteps 5 + 1 start refresh; main: nref refreshes -> nLrefresh = 1 + nref
                 rows.append(dict(arm=arm_of[m], label=lab, nsteps=Nt, nnewton=11 + passes, nnewton_start=11, nLrefresh=1 + nref, nrampsteps=5,
                                  nsubfb=0, C_start=repr(C_START)))
@@ -226,7 +228,7 @@ def test_valid_tree_exit0(tmp_path, outdirs):
     files = [f for _, _, fs in os.walk(out) for f in fs]
     assert files and all(f.endswith('.png') for f in files)                       # PNG-only tree
     assert os.path.isfile(os.path.join(md, 'captions_adjusted.md')) and os.path.isfile(os.path.join(csvd, 'cost_at_levels.csv'))
-    log = _log(csvd); assert len(log) == 3 * 4
+    log = _log(csvd); assert len(log) == len(MPA.ML_ARMS) * 4          # every ML arm (incl. the NN2-only pair) x 4 rungs
     for r in log:
         assert r['status'] == 'ok', r['status']
         cm, cs, cr, ca = (float(r[k]) for k in ('Cmeas', 'C_start', 'C_refresh', 'C_adj'))

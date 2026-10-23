@@ -9,7 +9,7 @@ from ..benchmark import ledger as _ledger
 from ..benchmark.ledger import Ledger, net_key, feat_key
 
 class Counters:
-    FIELDS = ('nf', 'nJ', 'nL', 'nS', 'nphi', 'nlin', 'nnewton', 'njacref', 'nkry', 'nsteps', 'nfail', 'npicard', 'nswitch', 'npredguard', 'nSJ', 'nrampsteps', 'nMAC', 'npredfb', 'nmloff', 'nfirstest', 'nfirstnewton', 'nV', 'nVfail', 'nSdirect', 'nsubfb', 'nLrefresh', 'ninadm', 'nautosw', 'nexactstart', 'nstarthalve', 'nsmoothstart', 'cost_start', 'nrej', 'nregrid', 'nstartrej', 'nvarstep', 'nkryphi', 'nft', 'w_ft', 'nfft', 'nrfft', 'nNN', 'nfeat', 'nJrem')
+    FIELDS = ('nf', 'nJ', 'nL', 'nS', 'nphi', 'nlin', 'nnewton', 'njacref', 'nkry', 'nsteps', 'nfail', 'npicard', 'nswitch', 'npredguard', 'nSJ', 'nrampsteps', 'nMAC', 'npredfb', 'nmloff', 'nfirstest', 'nfirstnewton', 'nV', 'nVfail', 'nSdirect', 'nsubfb', 'nLrefresh', 'ninadm', 'nautosw', 'nexactstart', 'nstarthalve', 'nsmoothstart', 'cost_start', 'nrej', 'nregrid', 'nstartrej', 'nvarstep', 'nkryphi', 'nft', 'w_ft', 'nfft', 'nrfft', 'nNN', 'nfeat', 'nJrem', 'n_refresh_net_rerun')
     # R13 (Sanaa, 19 Oct night): count the REQUEST exactly, price it by MEASUREMENT. nphi = phi-action requests (exact);
     # nkryphi = Krylov vectors the phi-actions built (RECORD ONLY, never priced); nNN = network forward passes (exact),
     # nMAC = their multiply-accumulates (exact). Measured per run: t_f, t_phi, t_NN (perf_counter around every f, phi-action

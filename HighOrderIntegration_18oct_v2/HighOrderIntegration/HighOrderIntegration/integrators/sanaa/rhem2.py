@@ -333,10 +333,10 @@ class RHEM2(Integrator, _Split):
         rec = self.opts.get('record'); nrec0 = len(rec) if rec is not None else 0
         try:
             k0 = self.c.nnewton; u = self._step_core(t, h); self._auto_record(self.c.decision_work(self.n) - c0, self.c.nnewton - k0)
-            _V('vop', u.size)
-            if np.all(np.isfinite(u)):
-                _V('norm', u.size, 2)
-                if np.linalg.norm(u) <= 1e6 * (1 + np.linalg.norm(self.hist[-1][1])) and _admissible(self.p, u): return u
+            with LG.bookkeeping('tests'):     # the accepted-state test (isfinite, 2 norms, admissible): bookkeeping (Sanaa ruling 22 Oct), counting only
+                _V('vop', u.size); ok = bool(np.all(np.isfinite(u)))
+                if ok: _V('norm', u.size, 2); ok = bool(np.linalg.norm(u) <= 1e6 * (1 + np.linalg.norm(self.hist[-1][1])) and _admissible(self.p, u))
+            if ok: return u
             self.c.ninadm += 1                        # an inadmissible accepted state (e.g. u <= 0 with kappa = u^3) is a rejected step
         except (RuntimeError, ValueError, np.linalg.LinAlgError, FloatingPointError): pass
         if rec is not None: del rec[nrec0:]            # training records: accepted steps only

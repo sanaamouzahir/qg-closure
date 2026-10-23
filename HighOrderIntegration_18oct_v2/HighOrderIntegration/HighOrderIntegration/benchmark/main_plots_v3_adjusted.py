@@ -1,7 +1,11 @@
-"""benchmark/main_plots_v3_adjusted.py -- the 1-D v3 main plots with the ADJUSTED cost of the three SANAA ML variants
+"""benchmark/main_plots_v3_adjusted.py -- the 1-D v3 main plots with the ADJUSTED cost of the SANAA ML variants (5 with the NN2-only run)
 (Sanaa's ruling, 22 Oct). Nothing is rerun: the adjustment is deduced from what the fullT job already measured.
 
-  C_adj = C_meas - C_start - C_refresh                                    (ML variants only; comparators keep C_meas)
+  C_adj = C_meas - C_start - C_refresh - C_rerun                          (ML variants only; comparators keep C_meas)
+  C_rerun   = n_refresh_net_rerun x pi_rerun / pi_f  (pass_stop='corrected_rate' arms: the pass net re-run after an in-pass refresh
+              belongs to the refresh -- coordinator ruling 22 Oct). pi_rerun = RERUN_MULTISET below + the arm's pass-net nn key
+              (cost convention group.COST_CONVENTION = nofeat_nobk_arith_v1: no feat key, no bookkeeping norms / secant; the nn
+              key at its arithmetic price from the ledger json's price_overrides). Rows of an older convention: FAILED (re-run). Column missing: 0 for any other pass_stop, FAILED for corrected_rate.
   C_start   = the run's 'start' ledger component priced with the run's own price table (the recorded start part of C_meas)
   C_refresh = n_refresh x pi_refresh / pi_f
      n_refresh  = the slow-pass L refreshes of the main steps (rhem3.py corrections(): rate > picard_rate -> refreshed += 1,
@@ -9,13 +13,14 @@
      pi_refresh = the price of the work one such refresh redoes, from the run's own ledger keys and price table:
                   L_form x1 | E^-1 set-up: every gbtrf / wood_setup key of the run x1 and 'scale[n]' x n_diag (the h L scaling)
                   | r = P(X) u_n + ... : 2 L_apply, 3 scale, 13 axpy | one G(u): f, jv, f_t (non-autonomous only), 3 L_apply,
-                  15 axpy, 4 scale, every gbtrs / wood_apply key x1, 1 caxpy | dup = -g, its norm: 1 scale, 1 norm
-                  (REFRESH_MULTISET below; the counts are those rhem3.py / rhem2.py / banded.py charge on that path)
+                  15 axpy, 4 scale, every gbtrs / wood_apply key x1, 1 caxpy | dup = -g: 1 scale (its norm |dup| is
+                  bookkeeping, component 'bk': not in C_meas, not deducted) (REFRESH_MULTISET below; the counts are those
+                  rhem3.py / rhem2.py / banded.py charge on that path)
   Comparators: no SANAA start ramp and no slow-pass refresh: unchanged (BDF4's start is already free).
 
   cost_vs_error/<group>_M<M>/<setting>.png  error at T vs cost, 2 x 2 panels = the comparator pairs (as main_plots_v3)
   cost_vs_M/<case>/<setting>.png            rows = the 4 comparator pairs, columns = |e(T)| = 1e-3, 1e-6, 1e-8; each panel =
-                                            the cost to reach that error vs M (log axes): 3 ML variants (C_adj) + the pair (C_meas).
+                                            the cost to reach that error vs M (log axes): the ML variants (C_adj) + the pair (C_meas).
                                             Read-off = benchmark/cost.cost_at (the F-M rule of perf_plots): log-log interpolation
                                             between the bracketing stable rungs, never extrapolated; open marker = the coarsest
                                             stable rung already beats the target (cost_at 'stability-limited': an upper bound)
@@ -33,13 +38,15 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from . import main_plots_v3 as MP
+from . import ledger as LG
+from . import group as BG
 from .cost import cost_at
 from .figures import equation_title
 
 PKG = MP.PKG
 PAIRS, ML_ARMS, ML_HUE, COMP_HUE, HUE = MP.PAIRS, MP.ML_ARMS, MP.ML_HUE, MP.COMP_HUE, MP.HUE
 LEVELS = (1e-3, 1e-6, 1e-8)
-YC = r'$C$: $C_{\mathrm{adj}}=C_{\mathrm{meas}}-C_{\mathrm{start}}-C_{\mathrm{refresh}}$ (SANAA + NN), $C_{\mathrm{meas}}$ (comparators)'
+YC = r'$C$: $C_{\mathrm{adj}}=C_{\mathrm{meas}}-C_{\mathrm{start}}-C_{\mathrm{refresh}}-C_{\mathrm{rerun}}$ (SANAA + NN), $C_{\mathrm{meas}}$ (comparators)'
 CMEAS_RTOL = 1e-9
 
 # ---------------------------------------------------------------- the refresh multiset (code facts, one place)
@@ -50,8 +57,17 @@ CMEAS_RTOL = 1e-9
 #   G(u):   f 1, jv 1, f_t 1 (non-autonomous), axpy 1 + 2, _comb of 4 terms (deg 3, 12 entries, 4 slots -> 4 scale + 8 axpy),
 #           Horner deg 3 (3 L_apply + 3 axpy), E^-1 apply: gbtrs[r] + gbtrs[c] (+ wood_apply[r], wood_apply[c]) + 1 axpy + 1 caxpy
 #   after:  dup = -g: 1 scale; ndp = |dup|: 1 norm
-REFRESH_MULTISET = dict(L_form=1, L_apply=2 + 3, f=1, jv=1, f_t=1, scale_fixed=3 + 4 + 1, axpy=11 + 2 + 3 + 8 + 3 + 1, caxpy=1, norm=1)   # last +1: the E^-1 apply's real partial-fraction term (pf_combination_charge)
+REFRESH_MULTISET = dict(L_form=1, L_apply=2 + 3, f=1, jv=1, f_t=1, scale_fixed=3 + 4 + 1, axpy=11 + 2 + 3 + 8 + 3 + 1, caxpy=1, norm=0)   # norm 0: |dup| after the refresh is bookkeeping (nobk)   # last +1: the E^-1 apply's real partial-fraction term (pf_combination_charge)
 FACTOR_SETUP = ('gbtrf[', 'wood_setup[')
+# per pass-net re-run after an in-pass refresh (rhem3.py corrections(), pass_stop='corrected_rate', the `continue` branch then _run = 1):
+#   net block: feat[pass builder] 1 + nn[pass net] 1, corr = sc * net: scale 1, du = dup + corr: axpy 1, |corr|: norm 1;
+#   the secant recomputed after the refresh: axpy 2, norm 2 (rate = |dup - dup_prev + dl| / |dl|)
+#   (the refresh's own setup / G / dup = -g / |dup| are REFRESH_MULTISET; the builder's inner charges -- component 'feat' -- are NOT deducted)
+#   cost convention nofeat_v1 (Sanaa ruling 22 Oct): no feature-build cost anywhere, so the re-run deducts NO feat key (the feat
+#   key is only used to identify the pass-net nn key by its count)
+RERUN_MULTISET = dict(scale=1, axpy=1, norm=0)   # nobk: |corr| (1 norm) and the secant (2 axpy + 2 norm) are bookkeeping, not in Cmeas
+PASS_FEAT_KEYS = ('feat[_pc_v3]', 'feat[pass_channels]')     # ledger.feat_key of the v3 / v2 pass-net builders (rhem3.py lambda: _pc_v3 / pass_channels)
+RERUN_COL = 'n_refresh_net_rerun'
 FACTOR_APPLY = ('gbtrs[', 'wood_apply[')
 
 class Bad(ValueError):
@@ -120,26 +136,78 @@ def refresh_counts(doc, M):
                              vk('caxpy'): REFRESH_MULTISET['caxpy'], vk('norm'): REFRESH_MULTISET['norm']})
     if tot.get('f_t', 0) > 0: c['f_t'] += 1
     for k in fs + fa: c[k] += 1
-    return dict(c), ndiag
+    return {k: v for k, v in c.items() if v}, ndiag            # zero entries (nobk: the refresh norm) dropped
 
-def deduce(cell, doc, M, n_ref, pmap, row=None):
+def arm_pass_stop(*rows):
+    """pass_stop of the arm (its arm_opts JSON in the run row / cell; None when absent)"""
+    for r in rows:
+        ao = (r or {}).get('arm_opts')
+        if ao in (None, ''): continue
+        try: d = json.loads(ao) if isinstance(ao, str) else dict(ao)
+        except (ValueError, TypeError): raise Bad(f'arm_opts not JSON: {ao!r}')
+        return d.get('pass_stop')
+    return None
+
+def n_rerun(row, cell=None):
+    """(n, source) of the pass-net re-runs after an in-pass refresh: column n_refresh_net_rerun of the run row (else the cell);
+    missing -> 0 unless pass_stop == 'corrected_rate' (then Bad: never guessed)"""
+    for r in (row, cell):
+        v = (r or {}).get(RERUN_COL)
+        if v not in (None, ''):
+            n = MP.f(v)
+            if not (math.isfinite(n) and n >= 0 and n == int(n)): raise Bad(f'{RERUN_COL} = {v!r}: not a count')
+            return int(n), 'column ' + RERUN_COL
+    if arm_pass_stop(row, cell) == 'corrected_rate': raise Bad(f"{RERUN_COL} missing on a pass_stop='corrected_rate' row: the net re-runs cannot be deduced")
+    return 0, f'column {RERUN_COL} absent (pass_stop not corrected_rate): 0'
+
+def rerun_counts(doc):
+    """{key: n} of one pass-net re-run, with the run's own keys: the pass builder's feat key (PASS_FEAT_KEYS), the nn key charged
+    exactly as often as that feat key (one feat build per pass-net call; the estimator's nn key is told apart by its count), the
+    vector ops at the run's state length"""
+    tot = doc.get('totals_by_key') or {}
+    fk = [k for k in PASS_FEAT_KEYS if tot.get(k, 0) > 0]
+    if len(fk) != 1: raise Bad(f'expected one pass-net feat key of {PASS_FEAT_KEYS} in the ledger, found {fk}')
+    nfeat = tot[fk[0]]; nk = [k for k in tot if k.startswith('nn[') and tot[k] == nfeat]
+    if len(nk) != 1: raise Bad(f'pass-net nn key ambiguous: nn keys with count {nfeat} (= {fk[0]}): {nk}')
+    ns = {int(k[len('norm[n='):-1]) for k in tot if k.startswith('norm[n=') and k.endswith(']')}
+    if len(ns) != 1: raise Bad(f'norm keys of lengths {sorted(ns)}: the re-run vector length is ambiguous')
+    n = ns.pop()
+    return {nk[0]: 1, **{f'{kind}[n={n}]': c for kind, c in RERUN_MULTISET.items() if c}}      # no feat key, no bookkeeping
+
+def deduce(cell, doc, M, n_ref, pmap, row=None, n_rr=0):
     """the adjusted cost of one ML row -> dict (raises Bad)"""
     pr = price_table(doc, pmap)
     cbc = doc.get('counts_by_component') or {}
-    allc = collections.Counter()
-    for d in cbc.values(): allc.update(d)
-    c_led = priced(allc, pr); c_tab = MP.f(cell.get('Cmeas'))
-    if not (math.isfinite(c_tab) and abs(c_led / c_tab - 1) <= CMEAS_RTOL):
-        raise Bad(f'ledger Cmeas {c_led:.6g} != table Cmeas {c_tab:.6g}')
-    c_comp = priced(cbc.get('start', {}), pr)
+    allc = collections.Counter(); keep = collections.Counter(); fx = collections.Counter(); bk = collections.Counter()
+    for comp, d in cbc.items():
+        allc.update(d)
+        for k, n in d.items(): (bk if LG.is_bk_charge(comp, k) else fx if LG.is_feat_charge(comp, k) else keep)[k] += n
+    conv = doc.get('cost_convention') or ''; c_cell = MP.f(cell.get('Cmeas'))
+    # cost convention group.COST_CONVENTION (nofeat_nobk_arith_v1, Sanaa rulings 22 Oct): no feature-build cost, no bookkeeping
+    # (ledger component 'bk', tagged at the scheme's charge sites), the N_2 forward at arithmetic cost (price_overrides in the
+    # ledger json). A row priced under an older convention has no bookkeeping tags in its ledger: it cannot be re-costed
+    # (its bookkeeping is mixed into the solution keys) -> Bad (re-run it), never a mixed-convention C_adj.
+    if conv != BG.COST_CONVENTION:
+        raise Bad(f"row priced under cost_convention {conv or 'none'!r}, not {BG.COST_CONVENTION!r}: no bookkeeping tags in its ledger, "
+                  f"cannot be re-costed (re-run the arm)")
+    ov = {k: float(v) for k, v in (doc.get('price_overrides') or {}).items()}
+    pa = dict(pr); pa.update(ov)
+    c_led = priced(keep, pa); c_fx = priced(fx, pr); c_bk = priced(bk, pa)
+    if not (math.isfinite(c_cell) and abs(c_led / c_cell - 1) <= CMEAS_RTOL):
+        raise Bad(f'ledger Cmeas {c_led:.6g} != table Cmeas {c_cell:.6g} (cost_convention {conv})')
+    c_nn_timed = sum(keep.get(k, 0) * pr[k] for k in ov if k in pr) / pa['f'] if ov else 0.0
+    c_tab = c_led; pr = pa              # every term below priced under the same convention as c_tab
+    c_comp = priced({k: n for k, n in cbc.get('start', {}).items() if not LG.is_feat_charge('start', k)}, pr)   # the start part OF C_meas (a feat[...] key booked in 'start' is not in it)
     rc, ndiag = refresh_counts(doc, M); c_unit = priced(rc, pr)
     c_start = c_comp
-    c_ref = n_ref * c_unit; c_adj = c_tab - c_start - c_ref
+    rr = rerun_counts(doc) if n_rr else {}; c_rr_unit = priced(rr, pr) if rr else 0.0; c_rr = n_rr * c_rr_unit
+    c_ref = n_ref * c_unit; c_adj = c_tab - c_start - c_ref - c_rr
     if not math.isfinite(c_adj): raise Bad('C_adj not finite')
-    if c_adj <= 0: raise Bad(f'C_adj {c_adj:.6g} <= 0 (start {c_start:.6g}, refresh {c_ref:.6g})')
+    if c_adj <= 0: raise Bad(f'C_adj {c_adj:.6g} <= 0 (start {c_start:.6g}, refresh {c_ref:.6g}, net re-run {c_rr:.6g})')
     if c_adj > c_tab: raise Bad(f'C_adj {c_adj:.6g} > C_meas {c_tab:.6g}')
-    return dict(Cmeas_ledger=c_led, C_start=c_start, C_start_component=c_comp, n_diag=ndiag, C_refresh_unit=c_unit, C_refresh=c_ref, C_adj=c_adj,
-                start_share=c_start / c_tab, refresh_share=c_ref / c_tab, refresh_keys=json.dumps(rc, sort_keys=True))
+    return dict(Cmeas_ledger=c_led, C_feat_excluded=c_fx, C_bookkeeping_excluded=c_bk, cost_convention=BG.COST_CONVENTION, C_nn_timed=c_nn_timed, C_start=c_start, C_start_component=c_comp, n_diag=ndiag, C_refresh_unit=c_unit, C_refresh=c_ref, C_adj=c_adj,
+                start_share=c_start / c_tab, refresh_share=c_ref / c_tab, refresh_keys=json.dumps(rc, sort_keys=True),
+                C_rerun_unit=c_rr_unit, C_rerun=c_rr, rerun_keys=json.dumps(rr, sort_keys=True))
 
 # ---------------------------------------------------------------- n_refresh (the main-step slow-pass refreshes of a row)
 def refresh_lookup(rows_dirs):
@@ -175,17 +243,17 @@ def n_refresh(row, doc):
     return n, 'ledger identity L_form[main] - nsteps - main passes', alt
 
 # ---------------------------------------------------------------- table assembly
-CSV_COLS = ('stem', 'group', 'M', 'setting', 'method', 'Nt', 'dt', 'err', 'stable', 'rejected_regime', 'Cmeas', 'Cmeas_ledger', 'C_start',
-            'C_start_component', 'C_start_row', 'nLrefresh', 'nsubfb', 'n_refresh', 'n_refresh_source', 'n_refresh_check', 'n_diag', 'C_refresh_unit', 'C_refresh', 'C_adj', 'start_share', 'refresh_share', 'status',
-            'ledger_json', 'refresh_keys')
+CSV_COLS = ('stem', 'group', 'M', 'setting', 'method', 'Nt', 'dt', 'err', 'stable', 'rejected_regime', 'Cmeas', 'Cmeas_ledger', 'C_feat_excluded', 'C_bookkeeping_excluded', 'C_nn_timed', 'cost_convention', 'C_start',
+            'C_start_component', 'C_start_row', 'nLrefresh', 'nsubfb', 'n_refresh', 'n_refresh_source', 'n_refresh_check', 'n_diag', 'C_refresh_unit', 'C_refresh', 'n_refresh_net_rerun', 'n_rerun_source', 'C_rerun_unit', 'C_rerun', 'C_adj', 'start_share', 'refresh_share', 'status',
+            'ledger_json', 'refresh_keys', 'rerun_keys')
 
 def plottable(r): return MP.tb(r.get('stable')) and not MP.tb(r.get('rejected_regime')) and MP.f(r.get('err')) > 0
 
-def adjusted_cells(S, cost_root, pmap, nref):
+def adjusted_cells(S, cost_root, pmap, nref, extra=()):
     """every cell of every stem with 'C' = C_adj (ML) / C_meas (comparators) -> (cells, log rows, failures)"""
     cells, log, bad = [], [], 0
     for stem, group, M in S:
-        for r in MP.read_csv(os.path.join(cost_root, stem, 'csv', 'cost_v1_cells.csv')):
+        for r in MP.cost_table(stem, cost_root, 'cells', extra):
             m = r.get('method'); x = dict(r, stem=stem, group=group, M=M, C=math.nan)
             if m in COMP_HUE: x['C'] = MP.f(r.get('Cmeas')); cells.append(x); continue
             if m not in ML_HUE: continue
@@ -200,7 +268,8 @@ def adjusted_cells(S, cost_root, pmap, nref):
                 doc = load_json(lj)
                 row['n_refresh'], row['n_refresh_source'], row['n_refresh_check'] = n_refresh(rw, doc)
                 row['nLrefresh'] = rw.get('nLrefresh'); row['nsubfb'] = rw.get('nsubfb'); row['C_start_row'] = rw.get('C_start')
-                d = deduce(r, doc, M, row['n_refresh'], pmap, rw); row.update(d)
+                row['n_refresh_net_rerun'], row['n_rerun_source'] = n_rerun(rw, r)
+                d = deduce(r, doc, M, row['n_refresh'], pmap, rw, row['n_refresh_net_rerun']); row.update(d)
                 cs = MP.f(rw.get('C_start'))
                 if math.isfinite(cs) and abs(cs - d['C_start_component']) > 1e-9 * max(1.0, cs): raise Bad(f"start component {d['C_start_component']:.6g} != row C_start {cs:.6g}")
                 row['status'] = 'ok'; x['C'] = d['C_adj']
@@ -305,17 +374,24 @@ def ML_STYLE_OF(n): return MP.ML_STYLE[n] if n in ML_HUE else (1.2, 's', 3.0)
 # ---------------------------------------------------------------- driver
 CAPTIONS = """# Main plots with the adjusted ML cost, 1-D full-T results ({pkg})
 
-Cost of the three SANAA ML variants (SANAA + NN3; SANAA + NN2 + NN3, out-of-loop training; SANAA + NN2 + NN3, in-loop training):
+Cost of the SANAA ML variants (SANAA + NN3; SANAA + NN2 + NN3, out-of-loop / in-loop training; SANAA + NN2 only, exact step 3,
+out-of-loop / in-loop training, from the NN2-only run{nn2}):
 
-    C_adj = C_meas - C_start - C_refresh,   C_refresh = n_refresh * pi_refresh / pi_f
+    C_adj = C_meas - C_start - C_refresh - C_rerun,   C_refresh = n_refresh * pi_refresh / pi_f,   C_rerun = n_rerun * pi_rerun / pi_f
 
 - C_meas: the fullT C_meas (sum_k n_k pi_k / pi_f over the run's exact ledger counts, the run's own price table).
 - C_start: the run's 'start' ledger component with the same prices (the start-up ramp; it will change, so it is not counted).
+- n_rerun (stop on the corrected rate only): the NN correction evaluated again after an in-pass refresh; it belongs to the refresh,
+  so it is deducted: one net call (the arm's pass-net key, at its arithmetic price), 1 scale, 1 axpy (the feature build, the
+  norms and the secant are not in C_meas under this cost convention, so they are not deducted).
 - n_refresh: the slow-pass refreshes of the main steps (a correction whose rate exceeds picard_rate refreshes L at the iterate:
   a new L, a new E^-1 set-up and G evaluated again at the same iterate). Source per row: column n_refresh_source.
 - pi_refresh: the work of one refresh, priced key by key from the run's own ledger key names and price table: one L formation;
   the E^-1 set-up (real and complex banded factorisations, their Woodbury set-ups, the h L scaling); the right-hand side r;
   one G evaluation (f, its tangent, f_t when the equation is non-autonomous, the L-applications, the E^-1 application).
+- Cost convention {conv}: C_meas excludes the feature builds and the bookkeeping (stop / rate tests, secants, the error estimate,
+  guards); the NN forward is priced at its arithmetic cost. C_start, pi_refresh and pi_rerun are priced under the same convention,
+  so nothing excluded from C_meas is subtracted again.
 - Comparators: unchanged C_meas (no SANAA start ramp, no slow-pass refresh; BDF4's start is already free).
 Checks on every ML row: the ledger reproduces the table C_meas, 0 < C_adj <= C_meas, finite. Per-row deduction:
 {csv} ({nok} rows deduced, {nbad} failed).
@@ -334,6 +410,7 @@ def main(argv=None):
     ap.add_argument('--root'); ap.add_argument('--cost-root'); ap.add_argument('--rows-root', action='append', help='dir of rows_<group>_M<M>.csv (default <T>/<PKG>/csv)')
     ap.add_argument('--out'); ap.add_argument('--csv-dir'); ap.add_argument('--md-dir')
     ap.add_argument('--path-map', action='append', default=[], help='OLD=NEW prefix rewrite of the ledger / price-table paths (local samples)')
+    ap.add_argument('--extra-cost-root', action='append', help='another cost root whose arms the main one lacks (default with --root: the NN2-only run, if present)')
     ap.add_argument('--keep-old', action='store_true', help='do not delete the old PNGs of cost_vs_error/ and cost_vs_M/ first')
     ap.add_argument('--dry-run', action='store_true')
     a = ap.parse_args(argv)
@@ -342,11 +419,13 @@ def main(argv=None):
     out = a.out or (T and os.path.join(T, 'png', f'{PKG}_main_plots'))
     csv_dir = a.csv_dir or (T and os.path.join(T, 'csv', f'{PKG}_main_plots'))
     md_dir = a.md_dir or (T and os.path.join(T, 'md', f'{PKG}_main_plots'))
-    rows_roots = a.rows_root or ([os.path.join(T, PKG, 'csv')] if T else [])
+    dc, _, dr = MP.nn2_defaults(T); xc = a.extra_cost_root if a.extra_cost_root is not None else dc
+    rows_roots = a.rows_root or ([os.path.join(T, PKG, 'csv')] + dr if T else [])
     if not (cost_root and out and csv_dir): ap.error('--root, or --cost-root --out --csv-dir')
     pmap = [tuple(x.split('=', 1)) for x in a.path_map]
     S = MP.stems(cost_root)
     print(f'adjusted: {len(S)} test stems under {cost_root}: ' + ', '.join(s for s, _, _ in S), flush=True)
+    print(f'adjusted: extra arms (NN2 only) from {xc or "none"}; rows from {rows_roots}', flush=True)
     if not S:
         print(f'adjusted: ERROR: no compare_<group>_M<M> folder under {cost_root}', file=sys.stderr, flush=True); return 2
     old = [os.path.join(dp, x) for k in ('cost_vs_error', 'cost_vs_M') for dp, _, fs in os.walk(os.path.join(out, k)) for x in fs if x.endswith('.png')]
@@ -355,7 +434,7 @@ def main(argv=None):
         print(f'(dry run) {len(old)} old PNG in cost_vs_error/ + cost_vs_M/ would be {"kept" if a.keep_old else "deleted"}; '
               f'output -> {out}; csv -> {csv_dir}; md -> {md_dir}', flush=True)
     nref = refresh_lookup(rows_roots)
-    cells, log, bad = adjusted_cells(S, cost_root, pmap, nref)
+    cells, log, bad = adjusted_cells(S, cost_root, pmap, nref, xc)
     nok = sum(1 for r in log if r.get('status') == 'ok')
     print(f'adjusted: ML rows: {nok} deduced, {bad} FAILED, {len(log) - nok - bad} not drawn', flush=True)
     for r in [r for r in log if str(r.get('status', '')).startswith('FAILED')][:10]:
@@ -370,8 +449,8 @@ def main(argv=None):
     if md_dir:
         os.makedirs(md_dir, exist_ok=True)
         with open(os.path.join(md_dir, 'captions_adjusted.md'), 'w', encoding='utf-8', newline='\n') as fh:
-            fh.write(CAPTIONS.format(pkg=PKG, csv=os.path.join(csv_dir, 'adjusted_cost.csv'), tab=os.path.join(csv_dir, 'cost_at_levels.csv'),
-                                     nok=nok, nbad=bad, pairs=', '.join(f'({x}, {y})' for x, y in PAIRS), n1=len(f1), n2=len(f2)))
+            fh.write(CAPTIONS.format(pkg=PKG, conv=BG.COST_CONVENTION, csv=os.path.join(csv_dir, 'adjusted_cost.csv'), tab=os.path.join(csv_dir, 'cost_at_levels.csv'),
+                                     nok=nok, nbad=bad, nn2=(' (' + ', '.join(xc) + ')') if xc else ': not found', pairs=', '.join(f'({x}, {y})' for x, y in PAIRS), n1=len(f1), n2=len(f2)))
     print(f'adjusted: PNG written: cost_vs_error {len(f1)}, cost_vs_M {len(f2)} -> {out}; csv -> {csv_dir}', flush=True)
     if not (f1 or f2):
         print('adjusted: ERROR: 0 PNG written', file=sys.stderr, flush=True); return 3
