@@ -42,13 +42,13 @@ echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  partition ${SLURM_JOB_P
 echo "== DEPARTURE: Newton-Krylov in the three-step step (not the 22 Oct no-Newton rule); approved by Sanaa for this pilot only"
 chk() { local f=$1 want=$2 got; got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (nk_pilot/code/nk_stamp.py)
-chk $D/experiments/S5_3d/nk_pilot/code/nk_pilot.py 19b80cbcbd83781ee5c92449c45b38ff7451b1129740094b0fc44c174e9cec09
-chk $D/integrators/scheme/rhem3_nk.py f051a9f3cfeea21d38d6c37761350bbe42c4d49019d102915bb476484de9082f
-chk $D/integrators/scheme/rhem3.py 554db49aaba73dfa7629f572022c4002e34ad637bbf505e4cb1a74b74890093c
+chk $D/experiments/S5_3d/nk_pilot/code/nk_pilot.py a758bd6eaec414304e4f5d0f21c2fec9c7d97932d12cfd18f0e7f39ecbc951f0
+chk $D/integrators/scheme/rhem3_nk.py 4414e934ac00db029564dbfde7349dc70f72f18b9f1dcf1a3cb8ea4fd9569770
+chk $D/integrators/scheme/rhem3.py bd4a4254d7074e361f73302f7ab26efd964d16894746e0fdbf0a426befedcdeb
 chk $D/integrators/scheme/march3.py e10644b43ac73ec8f088e9d844ccaa83e4361e3f9e833fcd0cfbe079633a05fd
 chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
-chk $D/integrators/tools/ledger3d.py 7f2d13e5e986e3fb270f8a607ed6254753ec3b13550015dc7c2401768f98e8f4
-chk $D/integrators/rhs/jaxfluids_heat.py a30176d1ed70f71b4fdacd76987e94968ffdddfd64142a7c9d1f7119efa70a1f
+chk $D/integrators/tools/ledger3d.py 0b618b8862084bcdb1ee228096dcbaca5d9877bdf6bf00a086645c836dd041b1
+chk $D/integrators/rhs/jaxfluids_heat.py 9960fad3221bdff7090bfdbf7774f39c09adfceb51a5e5919e8244636a493fb9
 chk $D/integrators/baseline/rk3.py 068a6bd86961a1aa84cda204424ae704b989695c9156715ff8440d291dc36dab
 chk $D/experiments/S5_3d/code/s5_run.py 0db32318ea1d1fd269ccd0c9279a81b4da8bf2e6243644074e077ffb6472ef6a
 chk $D/experiments/S5_3d/code/e31ctx.py 90cd9d3d9e042007a81f84e7e798eb53730f07c380e75ad192389bda00195d8c

@@ -78,6 +78,10 @@ NK_OPTIONS = {
     "nk_tight_tau_in": 1e-6,  # recording only: inner tolerance of the tight continuation
     "nk_tight_cap": 8,        # recording only: passes of the tight continuation
     "nk_shadow_passes": 6,    # recording only: passes of the shadow Picard loop ((g') inputs)
+    "nk_guess": "off",        # GMRES initial guess x0 of every NK linear solve (NK pilot step 2-3, 23 Oct):
+                              # 'off' (x0 = 0: the pilot, bit for bit) | 'dup' (x0 = the Picard increment
+                              # dup_k = -E^-1(X) Ghat(u_k): ONE converged action, the non-ML ablation) | 'net'
+                              # (x0 = dup_k + s * N2(features): the N_2 recipe as a Krylov initial guess, net = guess_net)
 }
 STALL_RATIO = 0.9
 FLOOR_MAX = 1e-3
@@ -194,17 +198,26 @@ class GCRO:
                     self.s._V("axpy", n)
         return acc
 
-    def solve(self, b, kept):
+    def solve(self, b, kept, x0=None):
+        """x0 (optional): an initial guess; r = b - A x0 costs ONE operator application (counted as a Krylov vector,
+        rec['guess_A'] = 1); the tolerance stays relative to |b| (a good guess saves vectors, never loosens the solve).
+        x0 None: the pilot's statements, bit for bit."""
         p = self.s.p
         m, tol = self.m, self.tol
         bn = p.norm(b)
         rec = {"bnorm": bn, "new": 0, "cycles": 0, "orth": 0, "kept_at_start": kept.n, "status": None}
         delta = None
         r = b
+        if x0 is not None:
+            r = b - self.A(x0)
+            self.s._V("axpy", R3._size(b))
+            delta = x0
+            rec["guess_A"] = 1
+            rec["r0_rel"] = p.norm(r) / bn if bn > 0 else None
         if kept.n:
-            cb = [p.dot(c, b) for c in kept.C]
-            delta = self._lc(cb, kept.U)
-            r = self._lc([-x for x in cb], kept.C, acc=b)
+            cb = [p.dot(c, r) for c in kept.C]
+            delta = self._lc(cb, kept.U, acc=delta)
+            r = self._lc([-x for x in cb], kept.C, acc=r)
             rec["orth"] += kept.n
         rn = p.norm(r)
         rec["proj_ratio"] = rn / bn if bn > 0 else None
@@ -326,13 +339,17 @@ class RHEM3NK(R3.RHEM3):
     step_begin(info), nk_iterate(k, u, delta, G_norm, dup), nk_tight(ustar, res, hist), shadow(k, u, dup, rate),
     step_end(info) (all optional)."""
 
-    def __init__(self, prob, nk_recorder=None, **opts):
+    def __init__(self, prob, nk_recorder=None, guess_net=None, **opts):
         nk = {k: opts.pop(k) for k in list(opts) if k in NK_OPTIONS}
         self.nk = dict(NK_OPTIONS, **nk)
         assert self.nk["inner"] in ("picard", "nk"), self.nk["inner"]
         assert self.nk["nk_L"] in ("iterate", "pred"), self.nk["nk_L"]
         assert self.nk["nk_pc"] in ("cycles", "exact", "none"), self.nk["nk_pc"]
+        assert self.nk["nk_guess"] in ("off", "dup", "net"), self.nk["nk_guess"]
         R3.RHEM3.__init__(self, prob, **opts)
+        self.guess_net = guess_net
+        if self.nk["nk_guess"] == "net":
+            assert guess_net is not None and self.fields is not None, "nk_guess='net' needs guess_net and fields"
         self.nk_recorder = nk_recorder
         self._un_cur = None
         self._Lun = None
@@ -462,6 +479,7 @@ class RHEM3NK(R3.RHEM3):
         if not math.isfinite(g0):
             raise self._fail3("NK: non-finite residual at the predictor", {"k": 0, "mode": "nk"})
         nd_prev = None
+        dup_prev = None
         for it in range(int(nk["nk_outer_cap"])):
             self.cnt.d["n_corr"] += 1
             self.cnt.d["n_corr_newton"] += 1
@@ -470,8 +488,11 @@ class RHEM3NK(R3.RHEM3):
                 if nk["nk_hess"]:
                     Jpt["f"] = self.f(u, tn1)
                 kept = Kept()
+            x0 = None
+            if nk["nk_guess"] != "off":
+                x0, dup_prev = self._nk_guess(u, Gk, d, un, h, dup_prev)
             with led.component("nk_gcro"):                  # not sticky: A v / M^-1 v inside keep their own roles
-                delta, srec = solver.solve(-1.0 * Gk, kept)
+                delta, srec = solver.solve(-1.0 * Gk, kept, x0=x0)
             u1 = u + delta
             self._V("axpy", n)
             self._last_iter = u1
@@ -495,6 +516,7 @@ class RHEM3NK(R3.RHEM3):
                          "G_over_G0": sl.get("G_over_G0"), "clause": clause_k, "inner": srec["status"],
                          "inner_rel": srec.get("final_rel"), "cycles": srec["cycles"],
                          "kept_at_start": srec["kept_at_start"], "proj_ratio": srec.get("proj_ratio"),
+                         "r0": srec.get("r0_rel"),
                          "contraction": g1 / p.norm(Gk) if p.norm(Gk) > 0 else None})
             if it == 0:
                 st["stop"]["rate0"] = 1.0
@@ -513,6 +535,7 @@ class RHEM3NK(R3.RHEM3):
                 "pc_applies": self.nk_cnt["pc_applies"], "kept_final": kept.n, "kept_cap_hit": kept.cap_hit,
                 "inner_status": [c["inner"] for c in hist], "G_over_G0": [c["G_over_G0"] for c in hist],
                 "contraction": [c["contraction"] for c in hist], "d": [c["du"] for c in hist],
+                "r0": [c.get("r0") for c in hist], "proj_ratio": [c.get("proj_ratio") for c in hist],
                 "e_prev": float(e_prev), "guard_refusals": stop.refusals, "stall_deferred": stop.deferred,
                 "floor": stop.floor, "wall_s": time.perf_counter() - t_loop}
         self.nk_steps.append(summ)
@@ -528,6 +551,32 @@ class RHEM3NK(R3.RHEM3):
         self._act(d["L"])                                    # the accepted state's L for the estimate (as Picard)
         Sd[0] = d
         return u
+
+    def _nk_guess(self, u, Gk, d, un, h, dup_prev):
+        """the GMRES initial guess of one NK solve (option nk_guess), charged to the sticky component 'nk_guess':
+        dup = -E^-1(X) Ghat(u) with the step's L (one converged action; the same vector the pilot recorded as
+        picard_increment_at_nk_iterate); 'net': + s * N2(pass_channels(dup, dup_prev, u, u_n, kappa(u), speed(u), h, dx,
+        rate = 1)), s = max|dup| per field (q = 1).  Returns (x0, dup)."""
+        p, xp, nk = self.p, self.p.xp, self.nk
+        n = R3._size(u)
+        with self.led.component("nk_guess", sticky=True):
+            self._act(d["L"])
+            dup = -1.0 * self.einv(Gk, h)
+            self._V("scale", n)
+            if nk["nk_guess"] == "dup":
+                return dup, dup
+            pass_channels = R3._features3d().pass_channels   # local name = the builder's: ledger key feat[pass_channels]
+            net = self.guess_net
+            kap, spd = self.kappa(u), self.speed(u)
+            x, c, sc = self._feat(lambda: pass_channels(dup, dup_prev, u, un, kap, spd, h, self.fields.dx,
+                                                           consts=net.meta.get("consts"), rate=1.0, xp=xp),
+                                    key="feat[pass_channels]")
+            y = self._nn(net, x, c)
+            x0 = dup + R3._bcast(xp, sc, y) * y
+            self.cnt.d["n_MAC"] += int(net.meta["macs_per_point"]) * R3._cells(x)
+            self._V("scale", n)
+            self._V("axpy", n)
+        return x0, dup
 
     def _count_vec(self, Aop, z):
         self.nk_cnt["vectors"] += 1

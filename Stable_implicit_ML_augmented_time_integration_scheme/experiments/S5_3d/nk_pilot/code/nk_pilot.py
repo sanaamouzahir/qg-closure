@@ -254,7 +254,8 @@ def run_cell(a):
     spec = CASES[a.case]
     M = int(a.M) if float(a.M).is_integer() else float(a.M)
     say(DEPARTURE)
-    row = {"case": a.case, "M": M, "campaign": CAMPAIGN, "departure": DEPARTURE, "split": spec["split"],
+    camp = getattr(a, "campaign", None) or CAMPAIGN
+    row = {"case": a.case, "M": M, "campaign": camp, "departure": DEPARTURE, "split": spec["split"],
            "job": os.environ.get("SLURM_JOB_ID"), "node": os.environ.get("SLURMD_NODENAME"), "nk_options": NK_OPTS}
     t0w = time.perf_counter()
     try:
@@ -342,7 +343,7 @@ def run_cell(a):
                                                        "split; not for training unless Sanaa lifts it)"
                                                        if spec["split"] == "test" else ""))
         meta = {"case": a.case, "M": M, "M_effective": Meff, "dt": dt, "h_rk3": case.h, "dx": case.dx,
-                "split": spec["split"], "campaign": CAMPAIGN, "departure": DEPARTURE, "nk_options": NK_OPTS,
+                "split": spec["split"], "campaign": camp, "departure": DEPARTURE, "nk_options": NK_OPTS,
                 "L_policy": "one heat L per step at the predictor (residual, chord, preconditioner, Picard increments, "
                             "shadow Picard, u*)", "dtype": "float64"}
         rec = Recorder(dfold, meta)
@@ -471,6 +472,8 @@ def main():
     r.add_argument("--M", required=True)
     r.add_argument("--out", required=True)
     r.add_argument("--data", required=True)
+    r.add_argument("--campaign", default=None, help="campaign label in the row and every data file's meta (default %s)"
+                   % CAMPAIGN)
     k = sp.add_parser("rk3")
     k.add_argument("--case", required=True, choices=sorted(CASES))
     k.add_argument("--out", required=True)
