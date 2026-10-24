@@ -117,7 +117,7 @@ for sp in train val; do
 done
 py_env() {   # the stage environment (subshell): qg-env + the env.sh values, THIS bundle's package
   unset HOI_START HOI_FLOOR HOI_REF_INLINE HOI_DATA_TRAIN HOI_DATA_VAL HOI_DATA_LEGACY HOI_DATA_TIGHT HOI_NET_MAP HOI_PRICE_FAMILY_KEY
-  if [ "$DRY_RUN" != 1 ]; then [ -f "$VENV/bin/activate" ] || exit 2; source "$VENV/bin/activate"; fi
+  if [ "$DRY_RUN" != 1 ]; then [ -f "$VENV/bin/activate" ] || { echo "no venv: $VENV/bin/activate"; exit 2; }; source "$VENV/bin/activate"; fi
   cd "$BUNDLE" || exit 2
   export HOI_BUNDLE="$BUNDLE" HOI_ROOT="$BUNDLE" HOI_DATA="$DATA" HOI_MODELS="$D/models" HOI_RESULTS="$LOGD/results"
   export HOI_BACKEND=banded HOI_EXPECT_BACKEND=banded HOI_DATA_BACKEND=banded
