@@ -224,9 +224,22 @@ run_folder $RUNF
 cells $(sha256sum "$CELLS" | cut -c1-64) $CELLS_REL
 nets $NETSHA
 arms $ARMS_RUN"
+# fix2 (24 Oct): a run started by a PREDECESSOR bundle may be resumed when the identity differs ONLY in its manifest_sha256 line
+# and that line names a manifest listed here. fix1 (manifest 4f7525f8..., job 1903872) finished R / P / T / TV and every full-T
+# stage wrote all its rows, then generalisation.main crashed on int(<the ladder's rows list>); fix2 changes only that exit code
+# (benchmark/generalisation.exit_code), which cannot alter a finished stage's output. The job side keeps the old identity as
+# <IDF>.manifest_<sha12> and writes this bundle's identity to IDF.
+RESUME_FROM_MANIFESTS="4f7525f83dd39328eed49e9d9ef9499241544bbcdccf5e06256d426d4d596439"
+OLDM=""
 if [ -f "$IDF" ]; then
-  [ "$(cat "$IDF")" = "$IDENT" ] || die "resume refused: $IDF differs from this bundle / arm set / nets (diff it); for a NEW run move that file aside"
-  RESUME=1
+  if [ "$(cat "$IDF")" = "$IDENT" ]; then RESUME=1
+  else
+    OLDM="$(sed -n '1s/^manifest_sha256 //p' "$IDF")"
+    { [ -n "$OLDM" ] && [ "$(sed '1d' "$IDF")" = "$(printf '%s\n' "$IDENT" | sed '1d')" ] \
+      && printf ' %s ' $RESUME_FROM_MANIFESTS | grep -q " $OLDM "; } \
+      || die "resume refused: $IDF differs from this bundle / arm set / nets (diff it); for a NEW run move that file aside"
+    RESUME=2
+  fi
 else
   [ ! -d "$W" ] || [ -z "$(ls -A "$W" 2>/dev/null)" ] || die "$W holds files but $IDF is missing: unknown provenance, nothing is mixed (move it aside)"
   RESUME=0
@@ -245,7 +258,12 @@ echo "             cost convention $COST_TAG OK; scheme rules $RULES_TAG OK; $NC
 echo "  arms     : ${#KEYS[@]} (benchmark/arm_tree.py)"
 for e in "${AL[@]}"; do k="${e%%=*}"; printf '             %-24s -> %-42s %s\n' "$k" "$(afolder "$k")" "${e#*=}"; done
 echo "  cases    :"; for l in "${CASE_LINES[@]}"; do set -- $l; printf '             %-46s groups %s (M 256), %s (M 1024), family %s\n' "$1" "$2" "$3" "$4"; done
-echo "  resume   : $([ "$RESUME" = 1 ] && echo "YES: $IDF matches; finished stages / rows are kept" || echo "no (first job of this run; $IDF is written)")"
+case "$RESUME" in
+  1) echo "  resume   : YES: $IDF matches; finished stages / rows are kept" ;;
+  2) echo "  resume   : YES (predecessor bundle, manifest ${OLDM:0:12}...; every other identity line matches): finished stages / rows kept;"
+     echo "             the job keeps the old identity as $IDF.manifest_${OLDM:0:12} and writes this bundle's identity to $IDF" ;;
+  *) echo "  resume   : no (first job of this run; $IDF is written)" ;;
+esac
 echo "  stage R  : references -> $REFD"
 echo "  stage P  : prices (alone, sequential) -> $PRICES"
 echo "  stage T  : trace, $NC cells x ${#KEYS[@]} arms -> $TR"
@@ -280,6 +298,10 @@ fi
 
 # ------------------------------------------------------------------ job side
 mkdir -p "$LOGD" "$W" "$DONE" "$NOCMP" "$(dirname "$IDF")" || die "cannot create the output folders under $TESTING"
+if [ "$RESUME" = 2 ]; then
+  { cp -p "$IDF" "$IDF.manifest_${OLDM:0:12}" && printf '%s\n' "$IDENT" > "$IDF"; } || die "cannot supersede the predecessor identity $IDF"
+  echo "resume: predecessor identity kept as $IDF.manifest_${OLDM:0:12}; $IDF now names manifest $MSHA"
+fi
 [ -f "$IDF" ] || printf '%s\n' "$IDENT" > "$IDF"
 cp -p "$0" "$LOGD/job_script.sh" 2>/dev/null; printf '%s\n' "$IDENT" > "$LOGD/identity.txt"
 FAILED=""

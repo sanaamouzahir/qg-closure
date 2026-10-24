@@ -438,12 +438,19 @@ def plots(tables, case, root, job_id, run_date, run_time, arms_spec, echo=print)
 
 
 # ------------------------------------------------------------------------------------------------ CLI
+def exit_code(r):
+    """evaluate.main's return as a process exit code (fix2, 24 Oct, job 1903872): its commands return an int (prices /
+    check-cells), None, or their RESULT (ladder / adaptive: the rows list; compare / summarize: tables); failures raise
+    SystemExit. Only an int is an exit code; any other return value is success (0). int(r or 0) crashed on the ladder's rows."""
+    return r if isinstance(r, int) else 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv: print(__doc__); return 2
     cmd, rest = argv[0], argv[1:]
     if cmd == 'evaluate':
-        E = install(); r = E.main(rest); return int(r or 0)
+        E = install(); return exit_code(E.main(rest))
     if cmd == 'trace-cells':                         # the stop trace with the new groups admitted (pool workers fork from here)
         install(); from ..ml.validation import fullT as FT
         try: FT.main(['trace-cells'] + rest)
