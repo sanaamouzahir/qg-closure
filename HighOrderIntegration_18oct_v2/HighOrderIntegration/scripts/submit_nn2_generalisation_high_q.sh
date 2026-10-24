@@ -73,7 +73,16 @@ if [ "$DRY_RUN" = 1 ]; then
   BUNDLE="$(cd "$(dirname "$0")/.." && pwd)"; JID=JOBID
 else
   [ -n "${JOB_ID:-}" ] || { echo "ERROR: this is a job script. Submit it from the bundle folder:  qsub scripts/submit_nn2_generalisation_high_q.sh   (or --dry-run)" >&2; exit 2; }
-  BUNDLE="${SGE_O_WORKDIR:-$PWD}"; JID="$JOB_ID"
+  # bundle root (fix1, job 1903865: SGE_O_WORKDIR was empty and PWD was the spool dir /opt/gridengine/default/spool/<node>):
+  # the FIRST candidate that holds scripts/submit_nn2_generalisation_high_q.sh wins; the choice is printed.
+  BUNDLE=""; BSRC=""
+  _so="${SGE_STDOUT_PATH:-}"; [ -z "$_so" ] || [ -d "$_so" ] || _so="$(dirname "$_so")"
+  for _c in "SGE_O_WORKDIR|${SGE_O_WORKDIR:-}" "PWD|${PWD:-}" "dirname SGE_STDOUT_PATH|$_so" \n            "hard path|/gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator/HOI_nn2_generalisation_20261023"; do
+    _p="${_c#*|}"
+    if [ -n "$_p" ] && [ -f "$_p/scripts/submit_nn2_generalisation_high_q.sh" ]; then BUNDLE="$(cd "$_p" && pwd)"; BSRC="${_c%%|*}"; break; fi
+  done
+  [ -n "$BUNDLE" ] || { echo "ERROR: bundle root not found (no scripts/submit_nn2_generalisation_high_q.sh under SGE_O_WORKDIR=${SGE_O_WORKDIR:-<unset>} PWD=${PWD:-<unset>} SGE_STDOUT_PATH=${SGE_STDOUT_PATH:-<unset>} /gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator/HOI_nn2_generalisation_20261023)" >&2; exit 2; }
+  echo "bundle root: $BUNDLE  (from $BSRC)"; JID="$JOB_ID"
 fi
 D="$(cd "$BUNDLE/.." && pwd)"                  # the main bundle root (nets, env.sh, the output tree)
 VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
@@ -105,7 +114,7 @@ while IFS= read -r f; do [ -f "$BUNDLE/$f" ] && grep -qU "$CR" "$BUNDLE/$f" && c
 mbad="$(cd "$BUNDLE" && sha256sum -c "$MANIFEST" 2>&1 | grep -v ': OK$' | head -20)"
 [ -z "$mbad" ] || die "bundle files do not match $MANIFEST_REL (stale or mixed deploy; nothing runs):
 $mbad"
-extra="$(cd "$BUNDLE" && comm -23 <(find HighOrderIntegration -name '*.py' -not -path '*/__pycache__/*' | LC_ALL=C sort) \
+extra="$(cd "$BUNDLE" && LC_ALL=C comm -23 <(find HighOrderIntegration -name '*.py' -not -path '*/__pycache__/*' | LC_ALL=C sort) \
                                   <(printf '%s\n' "$LISTED" | LC_ALL=C sort) | head -40)"
 [ -z "$extra" ] || die "package .py files NOT in $MANIFEST_REL (stale extra modules):
 $extra"
