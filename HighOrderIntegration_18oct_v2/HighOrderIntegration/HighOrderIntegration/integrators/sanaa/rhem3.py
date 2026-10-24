@@ -266,6 +266,29 @@ def _v3_load(name):
     torch.set_num_threads(1)         # cost lane (coordinator order): single-threaded net forward, as the price table measures it
     return _v3m.load_net(name)
 
+# NN2 (24 Oct, opt-in only: pass_net=<model> whose manifest says kind 'nn2'; ml/nn2, designs A / B, numpy nets). Every other model
+# keeps the paths above, unchanged. The NN2 pass: features ml.nn2.features.runtime_channels (scale s = max|d_k|, no q, velocity
+# convention from the manifest), booked under the ledger component 'feat' (excluded under nofeat_nobk_arith_v1); the forward
+# through Integrator._nn (key nn[NN2:<model>], priced at arithmetic cost by benchmark/group.nn_arith_overrides). The ML-N pass
+# rules are on (pass_secant), so Phi-first and the floor rule follow rules_v exactly as for the v3 pass net.
+def _is_nn2_model(name):
+    """True when models/<name>/manifest.json exists and says kind 'nn2' (ml/nn2/train.py)"""
+    import os, json
+    p = os.path.join(os.path.dirname(model_path(name)), 'manifest.json')
+    if not os.path.exists(p): return False
+    with open(p) as fh: return json.load(fh).get('kind') == 'nn2'
+
+def _nn2_load(name, opts, problem):
+    """(net, meta) of an NN2 model (ml/nn2/train.load_model: shapes, MACs, channel count, velocity convention checked); refuses the
+    combinations under which the net's map is not the one it was trained on"""
+    bad = [k for k, v in (('rules_v=legacy_1903709', opts.get('rules_v') == RULES_LEGACY), ('pass_secant=False', opts.get('pass_secant', True) is False),
+                          ('anderson', int(opts.get('anderson', 0)) > 0), ('spectral_newton', bool(opts.get('spectral_newton', False))),
+                          ('ndot', opts.get('ndot') is not None), (f"L_at={opts.get('L_at')!r}", opts.get('L_at', 'iterate') != 'iterate'),
+                          ("Lvar='lagged'", getattr(problem, 'Lvar', 'exact') == 'lagged')) if v]
+    if bad: raise ValueError(f'pass_net={name!r} (NN2) cannot be combined with {bad}')
+    from ...ml.nn2.train import load_model
+    return load_model(name)
+
 PASS_FILL_KEYS = ('delta', 'corr', 'scale', 'bound', 'thr', 'refreshed', 't_pass', 'q_in')   # per-pass fields filled in after the update
 
 class RHEM3(RHEM2):
@@ -302,12 +325,19 @@ class RHEM3(RHEM2):
         rs = self._rs; main = hasattr(self.c, 'start_counts')         # record only (benchmark/run_metrics.RunStats): main steps = after the start
         if main and rs.nnewton_start is None: rs.nnewton_start = self.c.nnewton
         k0, nc0, fbp0 = self.c.nnewton, rs.n_net_calls_pass, rs.n_passes_subfb
+        nrec = self.opts.get('nn2_recorder')      # NN2 in-loop recorder (ml/nn2/inloop.py; record only, never changes the run): absent -> no-op
         try: u = RHEM2.step(self, t, h)
+        except BaseException:
+            if nrec is not None: nrec.abort_step()
+            raise
         finally:
             if main:
                 p = (self.c.nnewton - k0) - (rs.n_passes_subfb - fbp0); rs.n_main_steps += 1; rs.n_passes_main += p
                 rs.passes_per_step.append(p); rs.net_per_step.append(rs.n_net_calls_pass - nc0)
         if prec is not None and self.c.nsubfb != fb0: del prec[np0:]
+        if nrec is not None:
+            if self.c.nsubfb == fb0: nrec.end_step(u, self.e_prev)      # accepted by the corrections (e_prev = this step's e_sharp)
+            else: nrec.abort_step()                                     # sub-step fallback: no u* of the recorded attempt
         return u
     def __init__(self, problem, **kw):
         kw.pop('E', None); Integrator.__init__(self, problem, **kw)
@@ -346,19 +376,20 @@ class RHEM3(RHEM2):
         if self._gate is not None and not self._stop_rule.gate_ok: raise ValueError(f"pass_gate={g!r} needs pass_stop='drop_corr' or 'corrected_rate' (got {ps!r})")
         # v3 (21 Oct): a pass_net / est_model whose manifest names the v3 framework loads through the v3 package (torch, lazily);
         # every other model keeps the v2 numpy loaders below, unchanged
-        self._v3_pass = self._v3_est = False
+        self._v3_pass = self._v3_est = False; self._nn2_pass = False
         if self.opts.get('pred') == 'ml-np' or self.opts.get('pass_net'):          # Stage A nets (20 Oct): ML-NP (step 1), ML-N (step 2a)
             if self.opts.get('pred') == 'ml-np':
                 from ...ml.models import load_net
                 self._ml_np = load_net(model_path(self.opts.get('pred_model', 'np3')))
             if self.opts.get('pass_net'):
-                if _is_v3_model(self.opts['pass_net']): self._ml_pass = _v3_load(self.opts['pass_net']); self._v3_pass = True     # v3 (torch) N_2
+                if _is_nn2_model(self.opts['pass_net']): self._ml_pass = _nn2_load(self.opts['pass_net'], self.opts, problem); self._nn2_pass = True   # NN2 (ml/nn2, designs A/B)
+                elif _is_v3_model(self.opts['pass_net']): self._ml_pass = _v3_load(self.opts['pass_net']); self._v3_pass = True     # v3 (torch) N_2
                 else:
                     from ...ml.models import load_net
                     self._ml_pass = load_net(model_path(self.opts['pass_net']))
         # ML-N stop rules of 21 Oct (secant rate q, Picard-residual stop test, the net's term in the bound): on for a v3 pass net;
         # option pass_secant=True turns them on for a v2 pass net too (default off there: the v2 arms rHEM3-N / -NPN stay bit-identical)
-        self._pass_rules = bool(self.opts.get('pass_net')) and bool(self.opts.get('pass_secant', self._v3_pass))
+        self._pass_rules = bool(self.opts.get('pass_net')) and bool(self.opts.get('pass_secant', self._v3_pass or self._nn2_pass))   # NN2: always on (pass_secant=False refused in _nn2_load)
         if self._floor_net and not self._pass_rules: raise ValueError("pass_floor='net' needs a pass net under the ML-N pass rules (a v3 pass_net, or pass_secant=True)")
         if self._g6: self._floor_net = self._pass_rules      # rule 4: floor first in every net arm (ML-N pass rules)
         # rule 3: plain Phi tested before the net in every net arm under g6 (legacy: drop_corr's test_before_net or pass_prestop='base')
@@ -594,8 +625,10 @@ class RHEM3(RHEM2):
         picard_rate = self._picard_rate; solver = self.opts.get('solver', 'hybrid')      # read at every step (opts may be updated after construction)
         stop = {}      # RECORD-ONLY diagnostics of the stop (R19, 19 Oct night): written into the step record, never read by the scheme
         sbound = self.opts.get('stop_bound', 'q'); qcap = self._qcap; rs = self._rs; att = ['main']     # att: the attempt kind (record only)
+        nrec = self.opts.get('nn2_recorder')     # NN2 in-loop recorder (record only; absent -> every nrec line below is skipped)
         def corrections(uP, fb_on_switch=False):
             stop.clear(); rs.begin(att[0])
+            if nrec is not None: nrec.begin_step(un, um, uq, tn, h, tm, tq, fn, fm, fq, Jfn, dict(E=E, P=P, EW1=EW1, EW0=EW0, EWm1=EWm1, EWm2=EWm2, EWd=EWd))
             # Stage A data lane: the passes of an abandoned attempt (other L, other start) are not paired with this attempt's u*
             # (v3 merge, 21 Oct: reset on EVERY attempt while passes are recorded, not only in tight mode; record content only)
             tmode = self.opts.get('pass_tight') is not None and self.opts.get('record_passes') is not None
@@ -610,6 +643,7 @@ class RHEM3(RHEM2):
             fl_on = self._floor_net and self._pass_rules and self.opts.get('pass_tight') is None and not getattr(self, '_no_prestop', False)     # pass_floor='net' (test before the net); _no_prestop: test / price-capture hook only
             for it in range(60):
                 self.c.nnewton += 1
+                if nrec is not None: n2_dp = None if it == 0 else self._dup_prev; n2_Dp = None if it == 0 else self._du_prev   # d_{k-1}, D_{k-1} before this pass overwrites them
                 if mode == 'picard':
                     dup = -g; ndp = np.linalg.norm(dup); rho = (ndp / nd_prev if nd_prev > 0 else 0.0) if it > 0 else 0.0
                     # rho = |d_k| / nd_prev runs along the APPLIED (net-corrected) iterates: it is not the Phi-secant, and a bad net pass can trip it
@@ -695,7 +729,14 @@ class RHEM3(RHEM2):
                         if self.opts.get('pass_net') and gate_open:
                             # ML-N (Stage A, step 2a): the net corrects the Picard increment towards the Newton correction (I - Phi')^-1 dup
                             net, meta = self._ml_pass
-                            if self._v3_pass:
+                            if self._nn2_pass:
+                                # NN2 (ml/nn2): design A (fixed map) / B (+ the secant of the previous applied update); s = max|d_k| (no q)
+                                from ...ml.nn2.features import runtime_channels as _nn2_ch
+                                n2p = it > 0
+                                ch, sc = self._feat(lambda: _nn2_ch(meta, self.p, u, dup, un, self._diffusivity(u), tn1, h, getattr(self.p, 'dx', 1.0),
+                                                                    D_prev=(self._du_prev if n2p else None), d_prev=(self._dup_prev if n2p else None)))   # whole build in 'feat'
+                                corr = sc * self._nn(net, ch[None, :, :])[0, 0]; _V('scale', u.size)
+                            elif self._v3_pass:
                                 # v3 N_2 (features A-N.2, 9 channels, target scale s = max(q, 1e-3) max|dup|): q = the secant rate on this pass,
                                 # else the LAST MEASURED rate of the run (the carried crate_p is the stop rule's conservative value); none yet -> floor
                                 from ...ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.features import pass_channels as _pc_v3, velocity_field as _vf_v3
@@ -773,6 +814,8 @@ class RHEM3(RHEM2):
                 if mode != 'picard': phi_secant = math.nan
                 skip = '' if mode != 'picard' else ('phi_first' if pre_stop else ('floor_first' if floor_pre else ('gate' if gate_off else '')))   # record / trace: which skip fired
                 rs.on_pass(mode == 'picard' and corr is not None, skip, phi_secant, D_rate if v3r else math.nan, it)
+                if nrec is not None and mode == 'picard':     # NN2 recorder: the pass as production saw it (c_k dropped by the rule: flagged, not applied)
+                    nrec.on_pass(u_k, dup, n2_Dp, n2_dp, corr is not None, corr, bool(st.accept_phi and corr is not None))
                 # the floor test (pass_floor): 'legacy' nd_t <= tol nu; 'net' only on a pass where no net ran, on |d_k| (= the applied update)
                 # (record / trace local floor_ok; the scheme applies it as: 'net' blocks the floor on a net pass (floor_block), every
                 # other pass keeps the legacy test, which there is the same: no net ran -> D_k = d_k, nd_t = |d_k|)

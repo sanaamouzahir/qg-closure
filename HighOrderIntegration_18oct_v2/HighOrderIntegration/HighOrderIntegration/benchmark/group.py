@@ -174,14 +174,39 @@ def state_length(counts, M):
     if len(ns) > 1: raise PricingError(f'state_length: norm keys of several lengths {sorted(ns)}')
     return ns.pop() if ns else int(M)
 
+NN2_KEY_PREFIX = 'nn[NN2:'      # ml/nn2 nets (rhem3 _nn2_load: net.name = 'NN2:<model>'), 24 Oct
+
+def nn2_arith_specs(models_dir=None):
+    """{nn[NN2:<name>]: dict(macs_per_point, tanh_per_point, models)} of every models/<name>/manifest.json with kind 'nn2'
+    (ml/nn2/train.py); MAC / tanh per point from the rebuilt layers (train.layer_counts), asserted against the manifest"""
+    from .. import paths
+    d0 = models_dir or paths.MODELS; out = {}
+    if not os.path.isdir(d0): return out
+    for name in sorted(os.listdir(d0)):
+        mp = os.path.join(d0, name, 'manifest.json')
+        if not os.path.isfile(mp): continue
+        with open(mp) as fh: meta = json.load(fh)
+        if meta.get('kind') != 'nn2': continue
+        from ..ml.nn2.train import layer_counts
+        macs, tanh = layer_counts(int(meta['cin']), int(meta['width']))
+        if int(meta['macs_per_point']) != macs or int(meta.get('tanh_per_point', tanh)) != tanh:
+            raise PricingError(f'nn2_arith_specs: {name}: MAC/tanh per point from the architecture ({macs}, {tanh}) != manifest ({meta["macs_per_point"]}, {meta.get("tanh_per_point")})')
+        out[f'{NN2_KEY_PREFIX}{name}]'] = dict(macs_per_point=macs, tanh_per_point=tanh, arch=f'nn2 dil2t width {meta["width"]}', models=[name])
+    return out
+
 def nn_arith_overrides(counts, price_dir, table, M, models_dir=None):
-    """({nn key: arithmetic price s} for every counted ConvNet key, provenance dict); ({}, {}) when the run has none"""
+    """({nn key: arithmetic price s} for every counted ConvNet key and every NN2 key, provenance dict); ({}, {}) when the run has none"""
     keys = sorted({(ck[1] if isinstance(ck, tuple) else ck) for ck in counts})
     conv = [k for k in keys if k.startswith('nn[ConvNet')]
-    if not conv: return {}, {}
-    specs = nn_arith_specs(models_dir)
+    nn2 = [k for k in keys if k.startswith(NN2_KEY_PREFIX)]
+    if not conv and not nn2: return {}, {}
+    specs = nn_arith_specs(models_dir) if conv else {}
     miss = [k for k in conv if k not in specs]
     if miss: raise PricingError(f'nn arithmetic price: counted key(s) {miss} have no v3 N_2 manifest among {NN_ARITH_MODELS} (HOI_MODELS); found {sorted(specs)}')
+    if nn2:
+        s2 = nn2_arith_specs(models_dir); miss = [k for k in nn2 if k not in s2]
+        if miss: raise PricingError(f'nn arithmetic price: counted NN2 key(s) {miss} have no kind-nn2 manifest (HOI_MODELS); found {sorted(s2)}')
+        specs = dict(specs, **{k: s2[k] for k in nn2}); conv = conv + nn2
     b, a, pts = axpy_slope(price_dir, table); n = state_length(counts, M); ov = {}; det = {}
     for k in conv:
         sp = specs[k]; ov[k] = (sp['macs_per_point'] + sp['tanh_per_point']) * n * b
