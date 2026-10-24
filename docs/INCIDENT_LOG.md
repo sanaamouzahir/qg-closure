@@ -2146,3 +2146,33 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Root cause: the re-pricing rewrote the values and the cost_convention tag but not the Cmeas_def label, which still names the old convention. The label says one thing and the number is another.
 - Action: the next package writes the correct label. The existing recost rows keep the wrong label; read their convention from `cost_convention`, not from Cmeas_def.
 - Standing rule: a re-pricing rewrites every label that names the convention, in the same step as the values. A check compares each label with the convention the values were computed under.
+
+## 2026-10-23 [e1-land, HOI 1-D deploy] job 1903865 died in 1 s: bundle root resolved to the SGE spool dir
+- Symptom: job 1903865 exited after 1 s with every bundle file reported missing.
+- Root cause: `BUNDLE="${SGE_O_WORKDIR:-$PWD}"` resolved to the SGE spool directory, not the folder holding the job script.
+- Action: robust resolver, candidates in order SGE_O_WORKDIR, PWD, dirname SGE_STDOUT_PATH, hard bundle path; the first candidate that holds the job script wins and is printed (b571d400). ebf74d3c also fixed a candidate list that used a literal "\n" (a bogus extra candidate word 'n') instead of a line continuation.
+- Standing rule: every job script resolves its bundle by checking for its own script file, and prints which candidate won.
+
+## 2026-10-23 [e1-land, HOI 1-D deploy] job 1903864 (generalisation) died at 418 s: its code folder was removed while it ran
+- Symptom: job 1903864 died after 418 s. Its bundle subfolder HOI_nn2_generalisation_20261023/ no longer existed.
+- Root cause: the folder was removed while the job was running. Who removed it on mseas is unknown.
+- Action: none possible on the cause; the job was relaunched from a fresh bundle.
+- Standing rule: a running job's code folder is never touched. The job's final log line lists its code folder.
+
+## 2026-10-23 [e1-land, HOI 1-D deploy] job 1903866 died at the unlisted-.py guard (comm on unsorted, locale-dependent input)
+- Symptom: job 1903866 stopped at the unlisted-.py guard. 10 stale files from older deploys were present, and `comm` printed "file 1 is not in sorted order".
+- Root cause: the guard ran `comm` on input whose order depends on the locale, so the set comparison was not reliable.
+- Action: LC_ALL=C for sort and comm in the guard (3a5c3add).
+- Standing rule: set-comparisons in shell use LC_ALL=C.
+
+## 2026-10-23 [e1-land, HOI 1-D deploy] job 1903871 died at the manifest guard (manifest not built from the zip)
+- Symptom: job 1903871 died at the manifest guard. training_artefacts.py was missing on mseas, and the fix1 manifest listed it although the fix1 zip did not contain it.
+- Root cause: two causes. (a) The supervisor's hand-typed move lines on mseas removed training_artefacts.py. (b) The manifest was built partly from a different source than the zip (working tree or an earlier manifest).
+- Action: file moved back by hand; job running.
+- Standing rule: the manifest is generated from the exact zip contents (zip, unpack, hash), never from the working tree or an earlier manifest. No hand-typed file moves on mseas without checking each path against the manifest first.
+
+## 2026-10-23 [e1-land, HOI 1-D deploy] laptop models/n2_v3* are smoke builds; a manifest or zip could have overwritten production nets
+- Symptom: the laptop models/n2_v3* carry identical weights (d306d8f0...). They are smoke builds, not the production nets. The first main manifest maker would have pinned them, and a zip with models/ would have overwritten production.
+- Root cause: the pins were taken from the laptop copy, not from the execution host, and the zips were allowed to include models/.
+- Action: production shas hard-pinned, the smoke sha refused, zips ship no models/.
+- Standing rule: nets are never shipped in code zips. Pins come from the execution host.
