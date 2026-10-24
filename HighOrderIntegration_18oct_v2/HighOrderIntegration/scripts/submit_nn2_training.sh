@@ -1,25 +1,36 @@
 #!/bin/bash
 #$ -S /bin/bash
 #$ -N nn2_training
-#$ -q ibgpu.q
-#$ -l gpu=1
+#$ -q ib.q
+#$ -pe smp 16
 #$ -cwd
 #$ -V
 #$ -j y
 # scripts/submit_nn2_training.sh -- ONE mseas SGE job (Sanaa 24 Oct): the NN2 correction-network training package (ml/nn2),
-#   stage 1 generate : trajectory-independent records from the base records data/train, data/val (ml/nn2/sample.py), shared by
-#                      design A and design B
+#   stage 1 generate : trajectory-independent records from the v3 base records D/data/<GEN>/{train,val} (ml/nn2/sample.py),
+#                      shared by design A and design B (--workers = NSLOTS: the only parallel stage)
 #   stage 2 train A  : design A (fixed map: the net sees the point only)            -> model version nn2_A_sampled_w<width>[_g]
 #   stage 3 train B  : design B (A + the secant of the previous applied update)     -> model version nn2_B_sampled_w<width>[_g]
 #   stage 4 evaluate : both versions on the validation records, epsilon per q band / family / error mode / history + A vs B table
-# Submit from the bundle root:      qsub scripts/submit_nn2_training.sh [options]
+# In-loop records (variant 1) are NOT part of this job.
+# BUNDLE: the zip unpacks into its OWN folder inside the main bundle root D (D/HOI_nn2_training_20261024/), so the main bundle's
+#   code (and any job running from it) is never touched and the main manifest guards never see these files. This bundle does NOT
+#   source D/scripts/env.sh (it would cd to D and import D's package); it sets the same environment itself and checks it against
+#   env.sh. Reads: D/data/<GEN>/{train,val} (base records), D/scripts/env.sh (check only). Writes: D/models/<new versions>,
+#   D/data/training/... (tree below). Nothing else.
+# Submit from this bundle folder (bash or csh, the same line):   qsub -cwd scripts/submit_nn2_training.sh [options]
 # Resume after a kill / time-out:   the SAME line again: finished stages are kept (records with meta.json, trained versions,
 #                                   written evaluations); the dates of the first job are reused (resume file below).
-# Plan + every output folder + guards, nothing runs:   bash scripts/submit_nn2_training.sh --dry-run [options]
+# Plan + every output folder + every guard, nothing runs:   bash scripts/submit_nn2_training.sh --dry-run [options]
 # Options: --width 4  --epochs 300  --global-ch  --per-step 8  --p-hist 0.6  --workers N (default NSLOTS, else 1)
 #          --limit K (pilot: first K settings per split)  --velocity-convention transport_speed|prescribed_only (default
-#          transport_speed, Sanaa 24 Oct)  --seed 0
-# OUTPUT TREE (new folders only; models/n2_v3, n2_v3_loop1, n3_v3 are never touched):
+#          transport_speed, Sanaa 24 Oct)  --seed 0  --base-data DIR (default D/data/Step1_NoML_Step2_NNcorrection_Step3_NNest)
+# GUARDS (job and dry run; any failure = exit 2 before anything runs): per-file manifest scripts/nn2_training_manifest.sha256
+#   (built at packaging from the unpacked zip) matches; every package .py on disk is listed; no CRLF; no models/ in this bundle;
+#   the bundle sits in its own folder of D; D/scripts/env.sh sets banded/banded/banded/1/1/1; import gate (syntax pass for the
+#   mseas python 3.11 + every module); base records present; versions are new names (n2_v3, n2_v3_loop1, n3_v3 refused);
+#   spooled job script == bundle copy (job only).
+# OUTPUT TREE (new folders only; models/n2_v3, n2_v3_loop1, n3_v3 are never touched), all under D:
 #   models/<version>/{weights.pkl, manifest.json}                                                     the trained nets
 #   data/training/records/NN2_training_variants/sampled_<date>/{train,val}/<family>/<run_label>/     records (A and B share)
 #   data/training/csv/NN2_training_variants/<version>/run_<date>_<HHMM>/   training_curve.csv, validation_epsilon.csv,
@@ -28,46 +39,94 @@
 #   data/training/json/NN2_training_variants/<version>/run_<date>_<HHMM>/  validation_epsilon.json, evaluation_sampled_val.json
 #   data/training/log/NN2_training_variants/job_<id>/                       job log per stage, provenance.txt, outputs.txt
 #   data/training/json/NN2_training_variants/resume_<versionA>__<versionB>.txt   the dates + options of the first job (resume)
-# COMPUTE: ml/nn2 is pure numpy (CPU). There is no torch / JAX / CuPy path, so the GPU this job holds is NOT used by any stage.
-# Queue ibgpu.q -l gpu=1 exactly (never ibamd.q, never h_vmem). qg-env through scripts/env.sh.
+# COMPUTE: ml/nn2 is pure numpy (CPU). Queue ib.q, -pe smp 16 (never ibamd.q, never h_vmem, no GPU). qg-env venv.
 # Exit: 0 every stage OK / done earlier; 1 a stage FAILED; 2 a guard refused. Dry run: 0 READY, 2 guard.
 ME=submit_nn2_training.sh
-DRY_RUN=0; WIDTH=4; EPOCHS=300; GCH=0; PER_STEP=8; P_HIST=0.6; WORKERS="${NSLOTS:-1}"; LIMIT=""; VCONV=transport_speed; SEED=0
+BNAME=HOI_nn2_training_20261024
+HARD_D=/gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator
+MANIFEST_REL=scripts/nn2_training_manifest.sha256
+GEN=Step1_NoML_Step2_NNcorrection_Step3_NNest
+DRY_RUN=0; WIDTH=4; EPOCHS=300; GCH=0; PER_STEP=8; P_HIST=0.6; WORKERS="${NSLOTS:-1}"; LIMIT=""; VCONV=transport_speed; SEED=0; BASE_DATA=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --width) WIDTH="$2"; shift ;;  --epochs) EPOCHS="$2"; shift ;;  --global-ch) GCH=1 ;;  --per-step) PER_STEP="$2"; shift ;;
     --p-hist) P_HIST="$2"; shift ;;  --workers) WORKERS="$2"; shift ;;  --limit) LIMIT="$2"; shift ;;
-    --velocity-convention) VCONV="$2"; shift ;;  --seed) SEED="$2"; shift ;;
-    -h|--help) sed -n '9,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --velocity-convention) VCONV="$2"; shift ;;  --seed) SEED="$2"; shift ;;  --base-data) BASE_DATA="$2"; shift ;;
+    -h|--help) sed -n '9,43p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac; shift
 done
 die() { echo "ERROR: $*" >&2; exit 2; }
-# ------------------------------------------------------------------ bundle root (as scripts/submit_nn2_fullT_v2.sh, ebf74d3c)
-if [ "$DRY_RUN" = 1 ]; then
-  BUNDLE="$(cd "$(dirname "$0")/.." && pwd)"; JID=JOBID
-else
-  [ -n "${JOB_ID:-}" ] || die "this is a job script. Submit it from the bundle root:  qsub scripts/$ME   (or bash scripts/$ME --dry-run)"
-  BUNDLE=""; BSRC=""
-  _so="${SGE_STDOUT_PATH:-}"; [ -z "$_so" ] || [ -d "$_so" ] || _so="$(dirname "$_so")"
-  for _c in "SGE_O_WORKDIR|${SGE_O_WORKDIR:-}" "PWD|${PWD:-}" "dirname SGE_STDOUT_PATH|$_so" \
-            "hard path|/gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator"; do
-    _p="${_c#*|}"
-    if [ -n "$_p" ] && [ -f "$_p/scripts/$ME" ]; then BUNDLE="$(cd "$_p" && pwd)"; BSRC="${_c%%|*}"; break; fi
-  done
-  [ -n "$BUNDLE" ] || die "bundle root not found (no scripts/$ME under SGE_O_WORKDIR=${SGE_O_WORKDIR:-<unset>} PWD=${PWD:-<unset>} SGE_STDOUT_PATH=${SGE_STDOUT_PATH:-<unset>} or the hard path)"
-  echo "bundle root: $BUNDLE  (from $BSRC)"; JID="$JOB_ID"
-  cmp -s "$0" "$BUNDLE/scripts/$ME" || die "the spooled job script differs from the bundle copy scripts/$ME (edited after submission?)"
-fi
-py_env() {   # the stage environment (subshell): env.sh (job) or the PATH python (dry run)
-  unset HOI_BACKEND HOI_START HOI_FLOOR HOI_REF_INLINE HOI_DATA_TRAIN HOI_DATA_VAL HOI_DATA_LEGACY HOI_DATA_TIGHT HOI_NET_MAP
-  VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
-  if [ "$DRY_RUN" != 1 ]; then export VENV; source "$BUNDLE/scripts/env.sh" >/dev/null 2>&1 || exit 2; fi
+# ------------------------------------------------------------------ bundle root: the first candidate that holds this script
+if [ "$DRY_RUN" != 1 ]; then
+  [ -n "${JOB_ID:-}" ] || die "this is a job script. Submit it from the bundle folder:  qsub -cwd scripts/$ME   (or bash scripts/$ME --dry-run)"
+  JID="$JOB_ID"
+else JID=JOBID; fi
+BUNDLE=""; BSRC=""
+_so="${SGE_STDOUT_PATH:-}"; [ -z "$_so" ] || [ -d "$_so" ] || _so="$(dirname "$_so")"
+_sd="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)"
+for _c in "SGE_O_WORKDIR|${SGE_O_WORKDIR:-}" "PWD|${PWD:-}" "dirname SGE_STDOUT_PATH|$_so" "script folder|$_sd" "hard path|$HARD_D/$BNAME"; do
+  _p="${_c#*|}"
+  if [ -n "$_p" ] && [ -f "$_p/scripts/$ME" ]; then BUNDLE="$(cd "$_p" && pwd)"; BSRC="${_c%%|*}"; break; fi
+done
+[ -n "$BUNDLE" ] || die "bundle root not found (no scripts/$ME under SGE_O_WORKDIR=${SGE_O_WORKDIR:-<unset>} PWD=${PWD:-<unset>} SGE_STDOUT_PATH=${SGE_STDOUT_PATH:-<unset>} $_sd $HARD_D/$BNAME)"
+echo "bundle root: $BUNDLE  (from $BSRC)"
+D="$(cd "$BUNDLE/.." && pwd)"                  # the main bundle root (base records, env.sh, models/, the output tree)
+case "$BUNDLE" in "$D/HighOrderIntegration"|"$D") die "this bundle must sit in its own folder inside the main bundle root (found $BUNDLE)";; esac
+echo "main bundle root: $D"
+VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
+DATA="${BASE_DATA:-$D/data/$GEN}"
+# ------------------------------------------------------------------ guards: this bundle's files
+CR=$'\r'
+[ "${#CR}" -eq 1 ] || die "internal: the CR character could not be formed"
+MANIFEST="$BUNDLE/$MANIFEST_REL"
+[ -f "$MANIFEST" ] || die "missing $MANIFEST"
+grep -qU "$CR" "$0" && die "CRLF line endings in $0"
+grep -qU "$CR" "$MANIFEST" && die "CRLF line endings in $MANIFEST"
+LISTED="$(awk '{p=$2; sub(/^\*/,"",p); print p}' "$MANIFEST")"
+crlf=""
+while IFS= read -r f; do case "$f" in *.py|*.sh|*.json|*.txt|*.csv|*.md) [ -f "$BUNDLE/$f" ] && grep -qU "$CR" "$BUNDLE/$f" && crlf="$crlf $f" ;; esac; done <<< "$LISTED"
+[ -z "$crlf" ] || die "CRLF line endings in:$crlf"
+mbad="$(cd "$BUNDLE" && LC_ALL=C sha256sum -c "$MANIFEST" 2>&1 | grep -v ': OK$' | head -20)"
+[ -z "$mbad" ] || die "bundle files do not match $MANIFEST_REL (stale or mixed deploy; nothing runs):
+$mbad"
+extra="$(cd "$BUNDLE" && LC_ALL=C comm -23 <(find HighOrderIntegration -name '*.py' -not -path '*/__pycache__/*' | LC_ALL=C sort) \
+                                  <(printf '%s\n' "$LISTED" | LC_ALL=C sort) | head -40)"
+[ -z "$extra" ] || die "package .py files NOT in $MANIFEST_REL (stale extra modules):
+$extra"
+for f in "scripts/$ME" DEPLOYED_COMMIT.txt HighOrderIntegration/integrators/sanaa/rhem3.py HighOrderIntegration/benchmark/group.py \
+         HighOrderIntegration/paths.py; do
+  printf '%s\n' "$LISTED" | grep -qxF "$f" || die "$f is not in $MANIFEST_REL"
+done
+for m in stepmap features sample inloop train evaluate report __init__; do
+  printf '%s\n' "$LISTED" | grep -qxF "HighOrderIntegration/ml/nn2/$m.py" || die "HighOrderIntegration/ml/nn2/$m.py is not in $MANIFEST_REL"
+done
+[ "$DRY_RUN" = 1 ] || cmp -s "$0" "$BUNDLE/scripts/$ME" || die "the spooled job script differs from the bundle copy scripts/$ME (edited after submission?)"
+[ -d "$BUNDLE/models" ] && die "this bundle holds a models/ folder: refused (the nets are written to $D/models only)"
+MSHA="$(sha256sum "$MANIFEST" | cut -c1-64)"; MN="$(grep -c . "$MANIFEST")"
+COMMIT="$(head -1 "$BUNDLE/DEPLOYED_COMMIT.txt" | awk '{print $1}')"
+# ------------------------------------------------------------------ guards: main bundle (env.sh check only, base records)
+[ -f "$D/scripts/env.sh" ] || die "missing $D/scripts/env.sh (the main bundle's environment, checked against this script's)"
+ENVCHK="$( ( set +u; source "$D/scripts/env.sh" >/dev/null 2>&1; echo "$HOI_BACKEND $HOI_EXPECT_BACKEND $HOI_DATA_BACKEND $OMP_NUM_THREADS $MKL_NUM_THREADS $OPENBLAS_NUM_THREADS" ) 2>/dev/null | tail -1)"
+[ "$ENVCHK" = "banded banded banded 1 1 1" ] || die "the main bundle's scripts/env.sh now sets '$ENVCHK' (expected 'banded banded banded 1 1 1'): update this script first"
+nset() { find "$DATA/$1" -mindepth 3 -maxdepth 3 -name meta.json 2>/dev/null | wc -l | tr -d ' '; }
+for sp in train val; do
+  [ -d "$DATA/$sp" ] || die "base records $DATA/$sp missing (the v3 base round: scripts/submit_${GEN}_data.sh; or give --base-data DIR)"
+  [ "$(nset "$sp")" -gt 0 ] || die "base records $DATA/$sp hold no <family>/<run>/meta.json"
+done
+py_env() {   # the stage environment (subshell): qg-env + the env.sh values, THIS bundle's package
+  unset HOI_START HOI_FLOOR HOI_REF_INLINE HOI_DATA_TRAIN HOI_DATA_VAL HOI_DATA_LEGACY HOI_DATA_TIGHT HOI_NET_MAP HOI_PRICE_FAMILY_KEY
+  if [ "$DRY_RUN" != 1 ]; then [ -f "$VENV/bin/activate" ] || exit 2; source "$VENV/bin/activate"; fi
   cd "$BUNDLE" || exit 2
-  export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MPLBACKEND=Agg PYTHONUNBUFFERED=1 HOI_MODELS="$BUNDLE/models" HOI_DATA="$BUNDLE/data"
-  PY="${PYTHON:-$VENV/bin/python}"
-  if ! command -v "$PY" >/dev/null 2>&1; then PY=""; for c in python3 python; do "$c" -c 'import sys' >/dev/null 2>&1 && { PY="$c"; break; }; done; fi
+  export HOI_BUNDLE="$BUNDLE" HOI_ROOT="$BUNDLE" HOI_DATA="$DATA" HOI_MODELS="$D/models" HOI_RESULTS="$LOGD/results"
+  export HOI_BACKEND=banded HOI_EXPECT_BACKEND=banded HOI_DATA_BACKEND=banded
+  export HOI_GIT_HASH="$COMMIT"; export HOI_EXPECT_GIT="$HOI_GIT_HASH"
+  export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MPLBACKEND=Agg PYTHONUNBUFFERED=1
+  PY=python3; [ -x "$VENV/bin/python3" ] && PY="$VENV/bin/python3"
+  if [ "$DRY_RUN" = 1 ] && ! "$PY" -c 'import sys' >/dev/null 2>&1; then
+    PY=""; for c in "$VENV/bin/python3" python3 python; do "$c" -c 'import sys' >/dev/null 2>&1 && { PY="$c"; break; }; done
+  fi
 }
 # ------------------------------------------------------------------ options -> versions, guards
 [[ "$WIDTH" =~ ^[0-9]+$ && "$EPOCHS" =~ ^[0-9]+$ && "$SEED" =~ ^[0-9]+$ && "$PER_STEP" =~ ^[0-9]+$ && "$WORKERS" =~ ^[0-9]+$ ]] || die "--width / --epochs / --seed / --per-step / --workers: integers"
@@ -76,9 +135,9 @@ case "$VCONV" in transport_speed|prescribed_only) ;; *) die "--velocity-conventi
 G=""; [ "$GCH" = 1 ] && G=_g
 VA="nn2_A_sampled_w${WIDTH}${G}"; VB="nn2_B_sampled_w${WIDTH}${G}"
 for v in "$VA" "$VB"; do case "$v" in n2_v3|n2_v3_loop1|n3_v3) die "version $v is a production net folder" ;; esac; done
-TREE=NN2_training_variants; TR="$BUNDLE/data/training"
+TREE=NN2_training_variants; TR="$D/data/training"
 RESUME="$TR/json/$TREE/resume_${VA}__${VB}.txt"
-OPTS="width=$WIDTH epochs=$EPOCHS global_ch=$GCH per_step=$PER_STEP p_hist=$P_HIST limit=${LIMIT:-all} velocity_convention=$VCONV seed=$SEED"
+OPTS="width=$WIDTH epochs=$EPOCHS global_ch=$GCH per_step=$PER_STEP p_hist=$P_HIST limit=${LIMIT:-all} velocity_convention=$VCONV seed=$SEED base_data=$DATA"
 if [ -f "$RESUME" ]; then
   RECDATE="$(sed -n 's/^records_date=//p' "$RESUME")"; STAMP="$(sed -n 's/^run_stamp=//p' "$RESUME")"; OLDOPTS="$(sed -n 's/^options=//p' "$RESUME")"
   [ -n "$RECDATE" ] && [ -n "$STAMP" ] || die "$RESUME is incomplete"
@@ -89,27 +148,22 @@ else
 fi
 REC="$TR/records/$TREE/sampled_$RECDATE"; LOGD="$TR/log/$TREE/job_$JID"
 outdir() { echo "$TR/$1/$TREE/$2/run_$STAMP"; }     # <type> <version>
-CR=$'\r'; grep -qU "$CR" "$0" && die "CRLF line endings in $0"
-miss=""
-for f in stepmap features sample inloop train evaluate report __init__; do
-  f="$BUNDLE/HighOrderIntegration/ml/nn2/$f.py"; [ -f "$f" ] || miss="$miss $f"; [ -f "$f" ] && grep -qU "$CR" "$f" && die "CRLF line endings in $f"
-done
-[ "$DRY_RUN" = 1 ] || [ -f "$BUNDLE/scripts/env.sh" ] || miss="$miss scripts/env.sh"
-[ -z "$miss" ] || die "missing:$miss"
-IG="$( (py_env; "$PY" -c 'import importlib
-for m in ("stepmap", "features", "sample", "inloop", "train", "evaluate", "report"): importlib.import_module("HighOrderIntegration.ml.nn2." + m)
+IG="$( (py_env; export HOI_PY_TARGET=3.11; "$PY" -m HighOrderIntegration.benchmark.import_gate $([ "$DRY_RUN" = 1 ] && echo --torch-optional) \
+       && "$PY" -c 'import importlib, sys
+for m in sys.argv[1:]: importlib.import_module("HighOrderIntegration.ml.nn2." + m)
+from HighOrderIntegration import paths
 from HighOrderIntegration.integrators.sanaa import rhem3 as R
 assert hasattr(R, "_nn2_load"), "rhem3 has no NN2 branch"
-print("import gate OK; rhem3 default rules", R.RULES_DEFAULT)'; echo "rc=$?") 2>&1 | tr -d '\r')"
+print("nn2 modules import OK; rhem3 default rules", R.RULES_DEFAULT, "; paths.DATA", paths.DATA, "; paths.MODELS", paths.MODELS)' \
+         stepmap features sample inloop train evaluate report; echo "rc=$?") 2>&1 | tr -d '\r')"
 [ "$(printf '%s\n' "$IG" | sed -n 's/^rc=//p' | tail -1)" = 0 ] || die "import gate FAILED (nothing runs):
-$(printf '%s\n' "$IG" | grep -v '^rc=' | tail -8)"
-printf '%s\n' "$IG" | grep -v '^rc='
-for sp in train val; do [ "$DRY_RUN" = 1 ] || [ -d "$BUNDLE/data/$sp" ] || die "base records $BUNDLE/data/$sp missing (python -m HighOrderIntegration.ml.training.datasets generate $sp)"; done
-model_done() { [ -f "$BUNDLE/models/$1/weights.pkl" ] && [ -f "$BUNDLE/models/$1/manifest.json" ]; }
+$(printf '%s\n' "$IG" | grep -v '^rc=' | grep -iv '^warning' | tail -12)"
+printf '%s\n' "$IG" | grep -v '^rc=' | tail -3
+model_done() { [ -f "$D/models/$1/weights.pkl" ] && [ -f "$D/models/$1/manifest.json" ]; }
 for v in "$VA" "$VB"; do
-  if [ -e "$BUNDLE/models/$v" ] && ! model_done "$v"; then die "models/$v exists without a complete trained model (weights.pkl + manifest.json): move it aside, nothing is overwritten"; fi
-  if model_done "$v"; then grep -q '"kind": "nn2"' "$BUNDLE/models/$v/manifest.json" || die "models/$v is not an nn2 model"
-                            grep -q "\"velocity_convention\": \"$VCONV\"" "$BUNDLE/models/$v/manifest.json" || die "models/$v was trained with another velocity convention"; fi
+  if [ -e "$D/models/$v" ] && ! model_done "$v"; then die "$D/models/$v exists without a complete trained model (weights.pkl + manifest.json): move it aside, nothing is overwritten"; fi
+  if model_done "$v"; then grep -q '"kind": "nn2"' "$D/models/$v/manifest.json" || die "$D/models/$v is not an nn2 model"
+                            grep -q "\"velocity_convention\": \"$VCONV\"" "$D/models/$v/manifest.json" || die "$D/models/$v was trained with another velocity convention"; fi
 done
 # ------------------------------------------------------------------ plan
 LIM="${LIMIT:+ --limit $LIMIT}"; GFL=""; [ "$GCH" = 1 ] && GFL=" --global-ch"
@@ -119,27 +173,36 @@ ctrain() { echo "-m HighOrderIntegration.ml.nn2.train $1 --design $2 --sources s
 C4="-m HighOrderIntegration.ml.nn2.evaluate $VA $VB --records sampled:val --sampled-root $REC --model-out $VA=$LOGD/stage_eval_$VA --model-out $VB=$LOGD/stage_eval_$VB"
 st() { if [ "$1" = 1 ]; then echo "DONE-EARLIER"; else echo "to run"; fi; }
 ev_done() { [ -f "$(outdir json "$1")/evaluation_sampled_val.json" ]; }
-echo "NN2 training job: versions $VA (design A) and $VB (design B); $OPTS"
-echo "NOTE: ml/nn2 is pure numpy (CPU). This job holds a GPU (ibgpu.q, gpu=1) but no stage uses it."
-[ "$RESUMING" = 1 ] && echo "RESUME: $RESUME (records sampled_$RECDATE, run_$STAMP)" || echo "first job: records sampled_$RECDATE, run_$STAMP (resume file written at start)"
-echo "stages:"
+echo "=================================================================="
+echo "NN2 training job $JID: versions $VA (design A) and $VB (design B)"
+echo "  options  : $OPTS"
+echo "  bundle   : $BUNDLE   commit $COMMIT"
+echo "  guards   : manifest $MANIFEST_REL $MN files OK (sha256 $MSHA), no unlisted package .py, no CRLF, no models/ here, env.sh OK"
+echo "  queue    : ib.q, -pe smp 16 (NSLOTS=${NSLOTS:-unset}; generate --workers $WORKERS); pure numpy, no GPU"
+echo "  base data: $DATA/train ($(nset train) settings), $DATA/val ($(nset val) settings)   (read only)"
+[ "$RESUMING" = 1 ] && echo "  RESUME   : $RESUME (records sampled_$RECDATE, run_$STAMP)" || echo "  first job: records sampled_$RECDATE, run_$STAMP (resume file written at start)"
+echo "stages (python = qg-env, cwd $BUNDLE):"
 echo "  1 generate  python $C1T"; echo "              python $C1V   (settings with meta.json are kept)"
 echo "  2 train A   [$(st "$(model_done "$VA" && echo 1)")] python $(ctrain "$VA" A)"
 echo "  3 train B   [$(st "$(model_done "$VB" && echo 1)")] python $(ctrain "$VB" B)"
 echo "  4 evaluate  [$(st "$(ev_done "$VA" && ev_done "$VB" && echo 1)")] python $C4"
 echo "output folders:"
-echo "  models:  $BUNDLE/models/$VA/   $BUNDLE/models/$VB/"
-echo "  records: $REC/{train,val}/"
-for t in csv png json; do for v in "$VA" "$VB"; do echo "  $t:  $(outdir "$t" "$v")/"; done; done
+echo "  models:  $D/models/$VA/"
+echo "           $D/models/$VB/"
+echo "  records: $REC/train/"
+echo "           $REC/val/"
+for t in csv png json; do for v in "$VA" "$VB"; do printf '  %-9s%s/\n' "$t:" "$(outdir "$t" "$v")"; done; done
 echo "  log:     $LOGD/"
 echo "  resume:  $RESUME"
-if [ "$DRY_RUN" = 1 ]; then echo "DRY RUN: READY (nothing ran)"; exit 0; fi
+echo "=================================================================="
+if [ "$DRY_RUN" = 1 ]; then echo "DRY RUN: READY (nothing ran). Submit from $BUNDLE:  qsub -cwd scripts/$ME"; exit 0; fi
 # ------------------------------------------------------------------ run
 mkdir -p "$REC" "$LOGD" "$(dirname "$RESUME")" || die "cannot create the output folders"
 [ "$RESUMING" = 1 ] || printf 'records_date=%s\nrun_stamp=%s\noptions=%s\nfirst_job=%s\n' "$RECDATE" "$STAMP" "$OPTS" "$JID" > "$RESUME"
-{ echo "job $JID  host $(hostname)  utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  [ -f "$BUNDLE/DEPLOYED_COMMIT.txt" ] && echo "deployed commit: $(head -1 "$BUNDLE/DEPLOYED_COMMIT.txt")" || echo "deployed commit: <no DEPLOYED_COMMIT.txt>"
-  (cd "$BUNDLE" && sha256sum HighOrderIntegration/ml/nn2/*.py HighOrderIntegration/integrators/sanaa/rhem3.py HighOrderIntegration/benchmark/group.py "scripts/$ME")
+{ echo "job $JID  host $(hostname)  NSLOTS ${NSLOTS:-unset}  utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "bundle $BUNDLE  deployed commit $COMMIT  manifest $MANIFEST_REL sha256 $MSHA ($MN files)"
+  echo "base data $DATA  models $D/models  options $OPTS"
+  cp -p "$MANIFEST" "$LOGD/nn2_training_manifest.sha256"
 } > "$LOGD/provenance.txt"
 place() {   # $1 = staging dir, $2 = version: csv / png / json into the type-first run folders
   local t f; for t in csv png json; do
@@ -149,24 +212,26 @@ place() {   # $1 = staging dir, $2 = version: csv / png / json into the type-fir
 }
 RC=0; S1=OK; S2=OK; S3=OK; S4=OK
 pyrun() { local log="$1"; shift; ( py_env; "$PY" "$@" ) 2>&1 | tee -a "$LOGD/$log"; return "${PIPESTATUS[0]}"; }
-echo "== stage 1 generate"; pyrun stage1_generate.log $C1T && pyrun stage1_generate.log $C1V || { S1=FAILED; RC=1; }
+echo "== stage 1 generate $(date -u +%H:%M:%SZ)"; pyrun stage1_generate.log $C1T && pyrun stage1_generate.log $C1V || { S1=FAILED; RC=1; }
 if [ "$S1" = OK ]; then
   for pair in "$VA:A:S2" "$VB:B:S3"; do
     v="${pair%%:*}"; d="${pair#*:}"; d="${d%%:*}"; var="${pair##*:}"
     if model_done "$v"; then eval "$var=DONE-EARLIER"; continue; fi
-    echo "== stage train $d ($v)"; mkdir -p "$LOGD/stage_$v"
+    echo "== stage train $d ($v) $(date -u +%H:%M:%SZ)"; mkdir -p "$LOGD/stage_$v"
     if pyrun "stage_train_$v.log" $(ctrain "$v" "$d") && place "$LOGD/stage_$v" "$v"; then :; else eval "$var=FAILED"; RC=1; fi
   done
 else S2=SKIPPED; S3=SKIPPED; fi
 if [ "$RC" = 0 ]; then
   if ev_done "$VA" && ev_done "$VB"; then S4=DONE-EARLIER
   else
-    echo "== stage 4 evaluate"
+    echo "== stage 4 evaluate $(date -u +%H:%M:%SZ)"
     if pyrun stage4_evaluate.log $C4 && place "$LOGD/stage_eval_$VA" "$VA" && place "$LOGD/stage_eval_$VB" "$VB"; then :; else S4=FAILED; RC=1; fi
   fi
 else S4=SKIPPED; fi
-{ echo "STAGES: generate $S1, train A $S2, train B $S3, evaluate $S4"
-  echo "OUTPUTS:"; echo "  $BUNDLE/models/$VA"; echo "  $BUNDLE/models/$VB"; echo "  $REC  ($(find "$REC" -name meta.json 2>/dev/null | wc -l) setting folders)"
-  for t in csv png json; do for v in "$VA" "$VB"; do o="$(outdir "$t" "$v")"; [ -d "$o" ] && echo "  $o  ($(ls "$o" | wc -l) files)"; done; done
-  echo "  $LOGD"; echo "exit $RC"; } | tee "$LOGD/outputs.txt"
+{ echo "=================================================================="
+  echo "STAGES: generate $S1, train A $S2, train B $S3, evaluate $S4   (job $JID, $(date -u +%Y-%m-%dT%H:%M:%SZ))"
+  echo "OUTPUTS:"; echo "  $D/models/$VA"; echo "  $D/models/$VB"
+  echo "  $REC  ($(find "$REC" -name meta.json 2>/dev/null | wc -l | tr -d ' ') setting folders)"
+  for t in csv png json; do for v in "$VA" "$VB"; do o="$(outdir "$t" "$v")"; [ -d "$o" ] && echo "  $o  ($(ls "$o" | wc -l | tr -d ' ') files)"; done; done
+  echo "  $LOGD"; echo "  $RESUME"; echo "  code folder (never touch while running): $BUNDLE"; echo "exit $RC"; } | tee "$LOGD/outputs.txt"
 exit $RC
