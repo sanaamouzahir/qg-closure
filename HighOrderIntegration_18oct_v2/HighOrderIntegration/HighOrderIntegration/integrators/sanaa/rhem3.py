@@ -45,7 +45,7 @@ STOP_BOUNDS = ('q', 'exact')          # rHEM3 option stop_bound (default 'q')
 STOP_BOUND_CODE = {'q': 0.0, 'exact': 1.0}     # the record field 'stop_bound' (records.npz holds numbers only)
 # ---- the six global scheme rules (Sanaa, 23 Oct; ONE bundled change, specs/DECISIONS.md + docs/INCIDENT_LOG.md 2026-10-23).
 # Option rules_v selects the rule set; every row carries it as scheme_rules (benchmark/run_metrics.py).
-#   'g6_20261023' (DEFAULT):
+#   'g6_20261023' (the default 23-24 Oct; reachable, bit-identical to ea95704a: tests/test_rhem3_global_rules.py):
 #     1. slow-pass threshold picard_rate = 0.98 (default; rHEM3-base sets it) and stop-factor cap STOP_QCAP = 0.98 in F(q) = q/(1-q)
 #     2. the in-pass L refresh recompute is REMOVED where it is a no-op (L_at 'iterate', the equation's Lvar 'exact', no Anderson
 #        history): a slow pass (picard_rate < rate <= 1) only counts; the 4th slow pass of an attempt (max_refresh, default 3)
@@ -63,14 +63,24 @@ STOP_BOUND_CODE = {'q': 0.0, 'exact': 1.0}     # the record field 'stop_bound' (
 #   'legacy_1903709': the behaviour of job 1903709 (a6e9ef8c / a30e7203), bit for bit (tests/test_rhem3_stop_options.py):
 #     cap 0.9, picard_rate default 0.5 (rHEM3-base: 0.9, registry), in-pass refresh, pre-test / floor only by their options,
 #     retry at u_n from u_P, no rate > 1 rule.
+#   'g7_20261024' (DEFAULT since 24 Oct; Sanaa's two rules of 24 Oct on top of g6, specs/DECISIONS.md + docs/INCIDENT_LOG.md 2026-10-24):
+#     g6 rules 1, 2, 3, 5, 6 unchanged; and
+#     7a. the 60-pass cap: an attempt whose passes run out (for it in range(60) exhausted) without the stop bound or the floor
+#         holding is REJECTED (RuntimeError, as the slow-pass cap: rule-5 retry from u_Q / u_H, then the sub-step fallback),
+#         never accepted unconverged (g6 / legacy: accepted at pass 59, run metric m_stop_other). Counted m_reject_pass_cap.
+#     7b. the floor REPLACES g6 rule 4: no floor test before the net. The net runs, its correction is applied, and the floor is
+#         tested on the FULL applied update, |D_k| <= newton_tol (1 + |u_P|) -> accept u_k + D_k (D_k = d_k + c_k; D_k = d_k on
+#         a pass with no net: base, gated-off). The bound test is the stop rule's, unchanged. Option pass_floor is refused.
 RULES_G6 = 'g6_20261023'
+RULES_G7 = 'g7_20261024'
 RULES_LEGACY = 'legacy_1903709'
-RULES_V = (RULES_G6, RULES_LEGACY)
-RULES_DEFAULT = RULES_G6
-G6_RATE = 0.98                        # rule 1: the slow-pass threshold AND the stop-factor cap (the same q in both)
+RULES_V = (RULES_G7, RULES_G6, RULES_LEGACY)
+RULES_DEFAULT = RULES_G7
+G6_RATE = 0.98                        # rule 1: the slow-pass threshold AND the stop-factor cap (the same q in both; g7 too)
 STOP_QCAP = G6_RATE                   # 'exact': the contraction rate is capped here, so q / (1 - q) <= 49
 STOP_QCAP_LEGACY = 0.9                # legacy_1903709: q / (1 - q) <= 9
-PICARD_RATE_DEFAULT = {RULES_G6: G6_RATE, RULES_LEGACY: 0.5}     # picard_rate when the option is absent
+PICARD_RATE_DEFAULT = {RULES_G7: G6_RATE, RULES_G6: G6_RATE, RULES_LEGACY: 0.5}     # picard_rate when the option is absent
+PASS_CAP_MSG = 'corrections reached the 60-pass cap without the stop bound or the floor (rule 7a)'
 # training-data generation (datasets / passdata / Step1..Step3 data / tight_targets) keeps the LEGACY rules: its records must stay
 # those the existing nets were trained on (test_record_identity, the data lanes' own identity tests). Moving data generation to
 # the g6 rules is a separate decision (not taken 23 Oct).
@@ -324,7 +334,7 @@ class RHEM3(RHEM2):
         prec = self.opts.get('record_passes'); np0 = len(prec) if prec is not None else 0; fb0 = self.c.nsubfb
         rs = self._rs; main = hasattr(self.c, 'start_counts')         # record only (benchmark/run_metrics.RunStats): main steps = after the start
         if main and rs.nnewton_start is None: rs.nnewton_start = self.c.nnewton
-        k0, nc0, fbp0 = self.c.nnewton, rs.n_net_calls_pass, rs.n_passes_subfb
+        k0, nc0, fbp0, ra0 = self.c.nnewton, rs.n_net_calls_pass, rs.n_passes_subfb, rs.n_refresh_attempt
         nrec = self.opts.get('nn2_recorder')      # NN2 in-loop recorder (ml/nn2/inloop.py; record only, never changes the run): absent -> no-op
         try: u = RHEM2.step(self, t, h)
         except BaseException:
@@ -333,6 +343,7 @@ class RHEM3(RHEM2):
         finally:
             if main:
                 p = (self.c.nnewton - k0) - (rs.n_passes_subfb - fbp0); rs.n_main_steps += 1; rs.n_passes_main += p
+                rs.n_refreshes_main += rs.n_refresh_attempt - ra0      # in-pass refreshes of this main step's rHEM3 attempts
                 rs.passes_per_step.append(p); rs.net_per_step.append(rs.n_net_calls_pass - nc0)
         if prec is not None and self.c.nsubfb != fb0: del prec[np0:]
         if nrec is not None:
@@ -352,7 +363,8 @@ class RHEM3(RHEM2):
         # rules_v (23 Oct): the global rule set (module top). g6 = the six rules; legacy_1903709 = job 1903709 bit for bit
         rv = self.opts.get('rules_v', RULES_DEFAULT)
         if rv not in RULES_V: raise ValueError(f'rules_v={rv!r}: one of {RULES_V}')
-        self.rules_v = rv; self._g6 = rv == RULES_G6
+        # _g6: the g6 rules 1, 2, 3, 5, 6 are on (g6 AND g7); _g7: the 24 Oct rules 7a (60-pass cap rejects) and 7b (floor on |D_k|)
+        self.rules_v = rv; self._g7 = rv == RULES_G7; self._g6 = rv in (RULES_G6, RULES_G7)
         self._qcap = STOP_QCAP if self._g6 else STOP_QCAP_LEGACY
         self._rs = RunStats()      # record-only run metrics (benchmark/run_metrics.py)
         ps = self.opts.get('pass_stop')
@@ -363,6 +375,7 @@ class RHEM3(RHEM2):
         self._drop_corr = ps == 'drop_corr'; self._crate_rule = self._stop_rule.post_rate     # names read by fullT's trace
         pf = self.opts.get('pass_floor', 'legacy')
         if pf not in PASS_FLOORS: raise ValueError(f'pass_floor={pf!r}: one of {PASS_FLOORS}')
+        if self._g7 and 'pass_floor' in self.opts: raise ValueError(f"pass_floor={pf!r} contradicts rules_v={rv!r} (rule 7b: the floor is tested on the applied |D_k| after the net; no floor option); use rules_v={RULES_G6!r} or {RULES_LEGACY!r}")
         if self._g6 and 'pass_floor' in self.opts and pf != 'net': raise ValueError(f"pass_floor={pf!r} contradicts rules_v={rv!r} (rule 4: floor first in every net arm); use rules_v={RULES_LEGACY!r}")
         self._floor_net = pf == 'net'
         if 'cr_rate' in self.opts: raise ValueError("cr_rate was removed (corrected_rate: the rate test after the net only)")
@@ -391,7 +404,7 @@ class RHEM3(RHEM2):
         # option pass_secant=True turns them on for a v2 pass net too (default off there: the v2 arms rHEM3-N / -NPN stay bit-identical)
         self._pass_rules = bool(self.opts.get('pass_net')) and bool(self.opts.get('pass_secant', self._v3_pass or self._nn2_pass))   # NN2: always on (pass_secant=False refused in _nn2_load)
         if self._floor_net and not self._pass_rules: raise ValueError("pass_floor='net' needs a pass net under the ML-N pass rules (a v3 pass_net, or pass_secant=True)")
-        if self._g6: self._floor_net = self._pass_rules      # rule 4: floor first in every net arm (ML-N pass rules)
+        if self._g6: self._floor_net = self._pass_rules and not self._g7     # rule 4 (g6): floor first in every net arm (ML-N pass rules); g7: off (7b)
         # rule 3: plain Phi tested before the net in every net arm under g6 (legacy: drop_corr's test_before_net or pass_prestop='base')
         self._pre_on = self._pass_rules and (self._stop_rule.test_before_net or self._prestop or self._g6)
         # rule 2: the in-pass refresh is a no-op (identical L, G, d_k) exactly when L is rebuilt at every iterate anyway (L_at
@@ -682,7 +695,7 @@ class RHEM3(RHEM2):
                         elif self.opts.get('L_at', 'iterate') in ('iterate', 'adaptive') and refreshed < self.opts.get('max_refresh', 3) and (ndp < (self._last_delta if gate_off else nd_prev) * 4 or refreshed == 0):
                             # quasi-Newton: with L = J(u) at the current iterate the functional iteration contracts again
                             # (for conduction J - L is then only the source part); the functional path stays action-only
-                            refreshed += 1; self.c.nLrefresh += 1; S[0] = setup(self._L(u)); L = S[0]['L']; g = G(u); dup = -g; ndp = np.linalg.norm(dup); AR, AF, r_prev, F_prev = [], [], None, None
+                            refreshed += 1; self.c.nLrefresh += 1; S[0] = setup(self._L(u)); L = S[0]['L']; g = G(u); dup = -g; ndp = np.linalg.norm(dup); AR, AF, r_prev, F_prev = [], [], None, None; rs.n_refresh_attempt += 1
                             _V('scale', u.size); _B('norm', u.size)
                         elif not self.opts.get('newton_switch', False): rs.reject('slow_cap'); raise RuntimeError('corrections do not contract')     # production: rejected step -> substep fallback
                         else:
@@ -766,7 +779,7 @@ class RHEM3(RHEM2):
                             # base's in-pass refresh (L = J(u) at the iterate, G again at the same u_k), then Phi^ again: the net re-runs at u_k
                             # (charged; counted in n_refresh_net_rerun), no second rate test, the same pass k (nnewton / npicard counted once)
                             dup0 = dup
-                            refreshed += 1; self.c.nLrefresh += 1; S[0] = setup(self._L(u)); L = S[0]['L']; g = G(u); dup = -g; ndp = np.linalg.norm(dup); AR, AF, r_prev, F_prev = [], [], None, None
+                            refreshed += 1; self.c.nLrefresh += 1; S[0] = setup(self._L(u)); L = S[0]['L']; g = G(u); dup = -g; ndp = np.linalg.norm(dup); AR, AF, r_prev, F_prev = [], [], None, None; rs.n_refresh_attempt += 1
                             _V('scale', u.size); _B('norm', u.size)
                             if np.array_equal(dup, dup0):    # the net input is unchanged -> its output too: c_k reused, no re-run, no re-count
                                 self._rerun_reused = True; break
@@ -813,14 +826,20 @@ class RHEM3(RHEM2):
                 D_rate = float(nd / D_prev) if (it > 0 and D_prev > 0) else math.nan
                 if mode != 'picard': phi_secant = math.nan
                 skip = '' if mode != 'picard' else ('phi_first' if pre_stop else ('floor_first' if floor_pre else ('gate' if gate_off else '')))   # record / trace: which skip fired
-                rs.on_pass(mode == 'picard' and corr is not None, skip, phi_secant, D_rate if v3r else math.nan, it)
+                # record only (run metrics): off the ML-N pass rules a Picard pass's applied-update ratio q_D = |D_k| / |D_{k-1}| (base:
+                # D = d, so q_D = |d_k| / |d_{k-1}|); on a pure Picard update (no net, no Anderson / spectral step) it IS the Phi-secant
+                q_D_rec = D_rate if (v3r or mode == 'picard') else math.nan
+                q_phi_rec = phi_secant if v3r else (D_rate if (mode == 'picard' and corr is None and du is dup) else math.nan)
+                rs.on_pass(mode == 'picard' and corr is not None, skip, q_phi_rec, q_D_rec, it)
                 if nrec is not None and mode == 'picard':     # NN2 recorder: the pass as production saw it (c_k dropped by the rule: flagged, not applied)
                     nrec.on_pass(u_k, dup, n2_Dp, n2_dp, corr is not None, corr, bool(st.accept_phi and corr is not None))
                 # the floor test (pass_floor): 'legacy' nd_t <= tol nu; 'net' only on a pass where no net ran, on |d_k| (= the applied update)
-                # (record / trace local floor_ok; the scheme applies it as: 'net' blocks the floor on a net pass (floor_block), every
-                # other pass keeps the legacy test, which there is the same: no net ran -> D_k = d_k, nd_t = |d_k|)
+                # (the scheme applies it as: 'net' blocks the floor on a net pass (floor_block), every other pass keeps the legacy test,
+                # which there is the same: no net ran -> D_k = d_k, nd_t = |d_k|). g7 (rule 7b): the floor is |D_k| = nd <= tol nu on
+                # EVERY pass, the net's correction included. floor_ok = the floor ACCEPTS this pass (read by the trace: stop_by 'floor'
+                # only when it does)
                 floor_block = self._floor_net and v3r and corr is not None
-                floor_ok = (not floor_block) and nd_t <= ntol
+                floor_ok = (not floor_block) and (nd if self._g7 else nd_t) <= ntol
                 if self.opts.get('record_passes') is not None and mode == 'picard' and self._pass_buf and 't_pass0' in self._pass_buf[-1]:
                     self._pass_buf[-1].update(delta=du.copy(), corr=(np.zeros_like(du) if corr is None else np.asarray(corr, dtype=float).copy()), scale=float(sc), bound=float(bound),
                                               thr=float(theta * self.e_prev) if self.e_prev is not None else float('nan'), refreshed=int(refreshed), t_pass=_pc() - self._pass_buf[-1].pop('t_pass0'), q_in=float(q_in))
@@ -846,6 +865,9 @@ class RHEM3(RHEM2):
                     if nd <= tight * nu or it >= 58: self._tight_res = nd / nu; rs.stop('other', it); return u     # ustar_res > pass_tight: the 59-pass cap hit (recorded, not hidden)
                 elif floor_block and not bound <= theta * self.e_prev:
                     pass                           # pass_floor='net': a pass on which the net ran is accepted by the rule's bound only
+                elif self._g7:                     # rule 7b: the rule's bound, or the floor on the full applied update |D_k| (floor_ok)
+                    if bound <= theta * self.e_prev or floor_ok:
+                        rs.stop('bound' if bound <= theta * self.e_prev else 'floor', it); stop['npass'] = it + 1; stop['e_prev_used'] = float(self.e_prev); stop['rate_stop'] = float(srate); stop['stop_fac'] = float(fac); return u
                 # the next line's text is anchored by fullT.trace (STOP_TEST, exact match): keep it verbatim
                 elif bound <= theta * self.e_prev or nd_t <= kw['tol'] * nu:
                     rs.stop('bound' if bound <= theta * self.e_prev else 'floor', it); stop['npass'] = it + 1; stop['e_prev_used'] = float(self.e_prev); stop['rate_stop'] = float(srate); stop['stop_fac'] = float(fac); return u
@@ -854,6 +876,7 @@ class RHEM3(RHEM2):
                 La = self.opts.get('L_at', 'iterate')
                 if mode == 'picard' and (La == 'iterate' or (La == 'adaptive' and rate > self.opts.get('refresh_rate', 0.2))): S[0] = setup(self._L(u)); L = S[0]['L']
                 nd_prev = nd_t; g = G(u)           # nd_t = |d_k| under the ML-N rules (|D_k| under corrected_rate), else |applied update|: the next rho's denominator
+            if self._g7: rs.reject('pass_cap'); raise RuntimeError(PASS_CAP_MSG)     # rule 7a: never accepted unconverged -> retry / sub-step fallback
             rs.stop('other', 59); return u
         def retry():
             # rule 5 (g6): the rejected step restarts from a NEW predictor, operators built AT it (never at u_n)

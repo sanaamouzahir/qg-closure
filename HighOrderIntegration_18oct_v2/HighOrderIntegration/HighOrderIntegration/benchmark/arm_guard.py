@@ -90,7 +90,7 @@ def check_arms(spec, rules, echo=print):
         except Exception as e: raise Refuse(f'arm {k}: the constructor refused {scheme}:{opts}: {type(e).__name__}: {e}')
         rv = getattr(s, 'rules_v', None)
         if rv != rules: raise Refuse(f'arm {k}: the integrator runs rules_v={rv!r}, required {rules!r}')
-        if rules == R3.RULES_G6:
+        if rules in (R3.RULES_G6, R3.RULES_G7):      # g7 keeps g6 rule 1
             pr, qc = float(s._picard_rate), float(s._qcap)
             if pr != R3.G6_RATE or qc != R3.G6_RATE:
                 raise Refuse(f'arm {k}: picard_rate {pr} / stop-factor cap {qc}, rule 1 requires both = {R3.G6_RATE}')

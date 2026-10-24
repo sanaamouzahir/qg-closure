@@ -181,3 +181,10 @@ grids) is recorded here with a date and a one-line reason. Agents append; nothin
 - The six global rules of rhem3 (rules_v='g6_20261023'): (1) rate threshold 0.98 and stop cap 0.98; (2) in-pass refresh recompute removed, 3 slow passes kept; (3) plain Phi before the net; (4) floor before the net; (5) rejected-step retry from u_Q if |u_Q - u_H| <= (h^3/120)|u_n|, else cubic Hermite u_H, operators built at the new start, never at u_n; (6) a pass rate > 1 rejects at once. Details in the entry above.
 - Cost convention unchanged: nofeat_nobk_arith_v1.
 - Next job: 8 arms x 234 cells, plus 175 trace cells.
+
+## 2026-10-24 (Sanaa rulings; rhem3 owner) — rules_v 'g7_20261024' = g6 + two rules (new DEFAULT)
+- ONE change on top of the adopted g6 baseline (two rules, ruled together). g6_20261023 and legacy_1903709 stay reachable and bit-identical (tests/test_rhem3_rules_g7.py pins g6 to ea95704a on the 8 job arms; tests/test_rhem3_stop_options.py pins legacy to a6e9ef8c).
+- Rule 7a (60-pass cap): an attempt whose 60 passes run out without the stop bound or the floor holding is REJECTED (the slow-cap rejection path: rule-5 retry from u_Q / u_H, then the sub-step fallback). Never accepted. Run metric m_reject_pass_cap; trace column reject = 'pass_cap'. Evidence: job 1903873 accepted 12 steps at the cap, bound up to 90x threshold.
+- Rule 7b (floor): replaces g6 rule 4. No floor test before the net; the net runs, its correction is applied, and the floor is tested on the full applied update |D_k| <= newton_tol (1 + |u_P|) -> accept u_k + D_k. Non-net passes (base, gated off): D_k = d_k, unchanged. Plain-Phi first (rule 3) kept as is. Option pass_floor is refused under g7. m_net_skip_floor_first is 0 under g7 (key kept).
+- Metric fixes (all rule sets, record only): base arms record q_D = q_Phi = |d_k|/|d_{k-1}| (m_q_*_median no longer NaN); m_refreshes / m_L_builds definitions state that they include the start ramp; new m_refreshes_main (in-pass refreshes of the main steps' rHEM3 attempts). METRICS_VERSION run_metrics_v2_20261024.
+- Training-data generation stays on legacy_1903709 (DATA_GEN_RULES_V unchanged).

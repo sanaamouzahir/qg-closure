@@ -74,7 +74,11 @@ PICARD_RATE = 0.9               # the legacy production fallback test rho > 0.9 
 # 23 Oct: the rHEM3 rule set of the traced arms (runs.csv column scheme_rules, benchmark/run_metrics.py). One trace = one rule set
 # (mixed -> refused). Missing column = a pre-23-Oct trace = legacy_1903709. Values mirror integrators/sanaa/rhem3.py (no import:
 # this script imports no project module): g6 caps q at 0.98 and the slow-pass threshold is 0.98.
-RULES_PARAMS = {'legacy_1903709': dict(QCAP=0.9, PICARD_RATE=0.9), 'g6_20261023': dict(QCAP=0.98, PICARD_RATE=0.98)}
+RULES_PARAMS = {'legacy_1903709': dict(QCAP=0.9, PICARD_RATE=0.9), 'g6_20261023': dict(QCAP=0.98, PICARD_RATE=0.98),
+                'g7_20261024': dict(QCAP=0.98, PICARD_RATE=0.98)}
+# g7 (24 Oct) keeps g6's Phi-first (rule 3): replayed with the g6 rule map. Its floor (|D_k| after the net) only changes which
+# attempts the trace marks stop_by 'floor' (excluded from the replay as before); a 60-pass-cap attempt is a rejection there
+RULES_PHI_FIRST = ('g6_20261023', 'g7_20261024')
 # under g6 every net arm tests plain Phi before the net (rule 3): the ML-N rule == drop_c, corrected_rate == crate_pre
 PASS_STOP_RULE_G6 = {None: 'drop_c', 'drop_corr': 'drop_c', 'corrected_rate': 'crate_pre'}
 RULES_IN_USE = ['legacy_1903709']
@@ -454,8 +458,8 @@ def arm_rules(tabs, atts):
             except (ValueError, TypeError): unknown[arm] = f'arm_opts not JSON: {str(raw)[:60]}'; continue
             ps = o.get('pass_stop'); ps = None if ps in (None, '', 'None') else str(ps)
             if o.get('pass_gate') not in (None, '') and ps != 'drop_corr': unknown[arm] = f'pass_gate with pass_stop={ps!r}'; continue
-            if RULES_IN_USE[0] == 'g6_20261023':
-                if ps not in PASS_STOP_RULE_G6: unknown[arm] = f'pass_stop={ps!r} has no replay rule under g6_20261023'; continue
+            if RULES_IN_USE[0] in RULES_PHI_FIRST:
+                if ps not in PASS_STOP_RULE_G6: unknown[arm] = f'pass_stop={ps!r} has no replay rule under {RULES_IN_USE[0]}'; continue
                 rl = PASS_STOP_RULE_G6[ps] if (o.get('pass_net') not in (None, '')) else 'current'     # no net: the base test
                 if arm in opt and opt[arm] != rl: unknown[arm] = 'runs.csv rows disagree'; continue
                 opt[arm] = rl; continue
@@ -479,7 +483,7 @@ def arm_rules(tabs, atts):
         cands = [x for x in (opt.get(arm), (next(iter(cr)) if cr else None)) if x is not None]
         if len(set(cands)) > 1: unknown[arm] = f'arm_opts rule {opt.get(arm)} != trace_stop_rule {sorted(cr)}'; continue
         rule_ = cands[0] if cands else (inf or 'current')
-        if inf is not None and inf != rule_ and not (rule_ == 'crate_pre' and inf == 'crate') and not (rule_ == 'drop_c' and RULES_IN_USE[0] == 'g6_20261023'):
+        if inf is not None and inf != rule_ and not (rule_ == 'crate_pre' and inf == 'crate') and not (rule_ == 'drop_c' and RULES_IN_USE[0] in RULES_PHI_FIRST):
             unknown[arm] = f'declared rule {rule_} but the recorded stops say {inf}'; continue
         out[arm] = rule_
     return out, unknown

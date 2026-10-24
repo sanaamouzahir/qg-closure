@@ -14,7 +14,7 @@ A value that cannot be formed is NaN (float('nan')), never 0 and never omitted."
 import hashlib, json, math, os
 import numpy as np
 
-METRICS_VERSION = 'run_metrics_v1_20261023'
+METRICS_VERSION = 'run_metrics_v2_20261024'      # v2: m_reject_pass_cap, m_refreshes_main, base-arm q_phi / q_D
 PASS_HIST_BINS = ('0', '1', '2', '3', '4', '5_9', '10plus')       # passes per main step: 0 (Newton path), 1, 2, 3, 4, 5..9, >= 10
 SCHEME_FILES = ('integrators/sanaa/rhem3.py', 'integrators/sanaa/rhem2.py', 'integrators/base.py', 'integrators/registry.py',
                 'integrators/sanaa/coefficients.py', 'benchmark/ledger.py', 'benchmark/run_metrics.py')
@@ -25,7 +25,8 @@ class RunStats:
     COUNTS = ('n_attempts', 'n_attempts_rejected', 'n_passes_rejected', 'n_net_calls_pass', 'n_skip_phi_first', 'n_skip_floor_first',
               'n_skip_gate', 'n_stop_bound', 'n_stop_floor', 'n_stop_phi_first', 'n_stop_accept_phi', 'n_stop_other', 'n_slow_pass',
               'n_rate_gt1', 'n_reject_rate_gt1', 'n_reject_slow_cap', 'n_reject_other', 'n_first_step_reject', 'n_retry_uQ',
-              'n_retry_uH', 'n_retry_un', 'n_retry_ok', 'n_setup', 'n_passes_subfb', 'n_main_steps', 'n_passes_main')
+              'n_retry_uH', 'n_retry_un', 'n_retry_ok', 'n_setup', 'n_passes_subfb', 'n_main_steps', 'n_passes_main',
+              'n_reject_pass_cap', 'n_refresh_attempt', 'n_refreshes_main')
     def __init__(self):
         for k in self.COUNTS: setattr(self, k, 0)
         self.passes_per_step = []      # per main step: correction passes of all its attempts (sub-step fallback passes excluded)
@@ -60,10 +61,11 @@ class RunStats:
         a = self.STOP_KEY.get(why, 'n_stop_other'); setattr(self, a, getattr(self, a) + 1)
         self._cur = None
     def reject(self, why):
-        """the open attempt raised (why: 'rate_gt1' | 'slow_cap' | 'other')"""
+        """the open attempt raised (why: 'rate_gt1' | 'slow_cap' | 'pass_cap' | 'other')"""
         if self._cur is not None: self.n_attempts_rejected += 1; self.n_passes_rejected += self._cur['passes']
         if why == 'rate_gt1': self.n_reject_rate_gt1 += 1
         elif why == 'slow_cap': self.n_reject_slow_cap += 1
+        elif why == 'pass_cap': self.n_reject_pass_cap += 1
         else: self.n_reject_other += 1
         self._cur = None
     def close_open(self):
@@ -99,7 +101,7 @@ def _stat(v, fn):
 # ---- the definitions (every key fields() returns + the cost keys of group.ledger_cost_fields) ----
 DEFS = {
     'metrics_version': 'the version tag of this metric set (benchmark/run_metrics.METRICS_VERSION)',
-    'scheme_rules': "the rHEM3 rule set the run used (option rules_v): 'g6_20261023' (the six global rules of 23 Oct) or 'legacy_1903709' (job 1903709 / a6e9ef8c behaviour)",
+    'scheme_rules': "the rHEM3 rule set the run used (option rules_v): 'g7_20261024' (g6 + the two rules of 24 Oct: the 60-pass cap rejects, the floor on |D_k| after the net), 'g6_20261023' (the six global rules of 23 Oct) or 'legacy_1903709' (job 1903709 / a6e9ef8c behaviour)",
     'cost_convention': 'the cost convention of every C_* column (benchmark.group.COST_CONVENTION)',
     'scheme_code_sha256': 'json {file: sha256 of its LF-normalised bytes} of the scheme code (run_metrics.SCHEME_FILES)',
     'arm_opts_json': 'json of the integrator options the run was built with (registry defaults merged with the arm options)',
@@ -117,18 +119,19 @@ DEFS = {
     'm_net_calls_pass': 'pass-net forwards inside the correction passes',
     'm_net_calls_pass_per_step': 'm_net_calls_pass / nsteps',
     'm_net_skip_phi_first': 'net passes on which the plain-Phi test held before the net (rule 3 / pass_prestop / drop_corr): no net call',
-    'm_net_skip_floor_first': 'net passes on which the floor |d_k| <= tol (1 + |u_P|) held before the net (rule 4 / pass_floor net): no net call',
+    'm_net_skip_floor_first': 'net passes on which the floor |d_k| <= tol (1 + |u_P|) held before the net (g6 rule 4 / pass_floor net): no net call; always 0 under g7_20261024 (rule 7b: no floor test before the net)',
     'm_net_skip_gate': 'net passes gated off (pass_gate): no net call',
     'm_stop_bound': 'accepted stops by the stop rule\'s bound',
-    'm_stop_floor': 'accepted stops by the floor test',
+    'm_stop_floor': 'accepted stops by the floor test (g7_20261024: |D_k| <= tol (1 + |u_P|) on the full applied update, net correction included; g6 / legacy: |d_k|, or |D_k| under corrected_rate, by pass_floor)',
     'm_stop_phi_first': 'accepted stops by the plain-Phi test before the net (returns Phi(u_k))',
     'm_stop_accept_phi': 'accepted stops by a rule\'s accept_phi after the net (drop_corr: returns Phi(u_k))',
-    'm_stop_other': 'accepted returns by another path (data-lane tight mode, Newton fallback path)',
+    'm_stop_other': 'accepted returns by another path (data-lane tight mode, Newton fallback path; g6 / legacy: the 60-pass cap, accepted unconverged)',
     'm_stop_pass_mean': 'mean pass index k of the accepted stops (k = 0 is the first correction)',
     'm_slow_passes': 'rate tests with picard_rate < rate <= 1 (slow passes; the rate the arm\'s rate test uses)',
     'm_rate_gt1': 'rate tests with rate > 1',
     'm_reject_rate_gt1': 'attempts rejected at once because a pass rate exceeded 1 (rule 6; 0 under legacy)',
     'm_reject_slow_cap': 'attempts rejected at the slow-pass cap (the 4th slow pass under rule 2; legacy: no refresh left)',
+    'm_reject_pass_cap': 'attempts rejected because the 60-pass cap was reached without the stop bound or the floor holding (g7_20261024 rule 7a; 0 under g6 / legacy, which accept such a step: m_stop_other)',
     'm_reject_other': 'attempts rejected by any other exception (divergence, linear-solver failure)',
     'm_first_step_reject': 'first-step attempts rejected (first-step estimate path: corrections did not contract -> sub-step fallback)',
     'm_attempts': 'correction attempts (corrections() calls) of the run',
@@ -141,15 +144,16 @@ DEFS = {
     'm_npredfb': 'predictor fallbacks to the rational predictor (Counters.npredfb)',
     'm_npredguard': 'predictor guard replacements (Counters.npredguard)',
     'm_ninadm': 'inadmissible accepted states (Counters.ninadm)',
-    'm_L_builds': 'L builds of the run (ledger L_form[...] count, every component)',
+    'm_L_builds': 'L builds of the run (ledger L_form[...] count, every component; start ramp and sub-step fallbacks included)',
     'm_L_builds_per_step': 'm_L_builds / nsteps (start phase and fallbacks included)',
     'm_Einv_setups': 'E^-1 operator set-ups of the rHEM3 steps (rhem3 setup() calls; start-ramp set-ups not included)',
-    'm_refreshes': 'in-pass L refresh recomputes (Counters.nLrefresh; 0 under rule 2 in the main steps; start-ramp refreshes included)',
+    'm_refreshes': 'in-pass L refresh recomputes of the whole run (Counters.nLrefresh; start ramp and sub-step fallbacks included)',
+    'm_refreshes_main': "in-pass L refresh recomputes inside the main steps' rHEM3 correction attempts only (start ramp and sub-step fallbacks excluded; 0 under rule 2 where the refresh is a no-op)",
     'm_f_calls': 'right-hand-side evaluations f (Counters.nf)',
     'm_jv_calls': 'Jacobian-vector products / tangents (Counters.nJ)',
-    'm_q_phi_median': 'median of the Phi-secants formed on passes k >= 1 (NaN when none)',
+    'm_q_phi_median': "median of the Phi-secants formed on passes k >= 1 (net arms: the scheme's secant; a pure Picard pass with no net: |d_k| / |d_{k-1}|, which is its Phi-secant; NaN when none)",
     'm_q_phi_max': 'max of the same',
-    'm_q_D_median': 'median of the applied-update ratios |D_k| / |D_{k-1}|, k >= 1 (NaN when none)',
+    'm_q_D_median': 'median of the applied-update ratios |D_k| / |D_{k-1}|, k >= 1, every Picard pass (base: D = d, q_D = |d_k| / |d_{k-1}|; NaN when none)',
     'm_q_D_max': 'max of the same',
     'm_crate_end': 'the carried Picard contraction rate crate_p at the end of the run',
     'm_e_prev_median': 'median of the step error estimates e_prev of the run (e_log; NaN when none)',
@@ -210,10 +214,10 @@ def fields(s):
                m_stop_bound=float(rs.n_stop_bound), m_stop_floor=float(rs.n_stop_floor), m_stop_phi_first=float(rs.n_stop_phi_first),
                m_stop_accept_phi=float(rs.n_stop_accept_phi), m_stop_other=float(rs.n_stop_other), m_stop_pass_mean=_stat(rs.stop_k, np.mean),
                m_slow_passes=float(rs.n_slow_pass), m_rate_gt1=float(rs.n_rate_gt1), m_reject_rate_gt1=float(rs.n_reject_rate_gt1),
-               m_reject_slow_cap=float(rs.n_reject_slow_cap), m_reject_other=float(rs.n_reject_other), m_first_step_reject=float(rs.n_first_step_reject),
+               m_reject_slow_cap=float(rs.n_reject_slow_cap), m_reject_pass_cap=float(rs.n_reject_pass_cap), m_reject_other=float(rs.n_reject_other), m_first_step_reject=float(rs.n_first_step_reject),
                m_attempts=float(rs.n_attempts), m_attempts_rejected=float(rs.n_attempts_rejected),
                m_retry_uQ=float(rs.n_retry_uQ), m_retry_uH=float(rs.n_retry_uH), m_retry_un=float(rs.n_retry_un), m_retry_ok=float(rs.n_retry_ok),
-               m_Einv_setups=float(rs.n_setup),
+               m_Einv_setups=float(rs.n_setup), m_refreshes_main=float(rs.n_refreshes_main),
                m_q_phi_median=_stat(rs.q_phi, np.median), m_q_phi_max=_stat(rs.q_phi, np.max), m_q_D_median=_stat(rs.q_D, np.median), m_q_D_max=_stat(rs.q_D, np.max))
     h = {b: 0 for b in PASS_HIST_BINS}
     for p in pps:

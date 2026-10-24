@@ -1,4 +1,4 @@
-"""The six global rHEM3 rules of 23 Oct (rules_v='g6_20261023', the default; integrators/sanaa/rhem3.py module top), the R2 / R3c
+"""The six global rHEM3 rules of 23 Oct (rules_v='g6_20261023'; integrators/sanaa/rhem3.py module top), the R2 / R3c
 stop-rule options, and the run-metric set (benchmark/run_metrics.py). Laptop toy cells only (synthetic v3 nets of
 tests/test_nn2only_trace.py; F3 / F4 / F6 at M = 24), real modules (L011).
   rule 1  threshold / cap values: picard_rate 0.98 (rHEM3-base and the class default), cap 0.98 in q/(1-q); legacy 0.9 / 0.9
@@ -12,7 +12,10 @@ tests/test_nn2only_trace.py; F3 / F4 / F6 at M = 24), real modules (L011).
           branches of retry_start_choice; u_H exact for a cubic in t (any spacing)
   rule 6  a pass rate > 1 rejects at once (trace: every rate test above 1 ends the attempt; no slow-pass allowance)
   R2 / R3c  hand-computed bounds (rule_R2.md / rule_R3.md patch specs), the documented limits, and an in-loop run each
-  metrics  every REQUIRED_ROW_KEYS key present and finite-or-explicit-NaN on a real evaluate.timed_run row (+ sidecar)"""
+  metrics  every REQUIRED_ROW_KEYS key present and finite-or-explicit-NaN on a real evaluate.timed_run row (+ sidecar)
+The g6 tests build with rules_v='g6_20261023' EXPLICITLY (_b; the default is g7_20261024 since 24 Oct). The g7 rules (7a the
+60-pass cap rejects, 7b the floor on |D_k| after the net), the 24 Oct metric / trace fixes and the bit identity of g6 to ea95704a
+are tested in tests/test_rhem3_rules_g7.py."""
 import json, math, os, sys
 import numpy as np, pytest
 
@@ -31,6 +34,7 @@ from HighOrderIntegration.ml.features import hermite_u
 
 CELLS = {'F3': (24, 32), 'F4': (24, 64), 'F6': (24, 16)}
 LEG = R3.RULES_LEGACY
+G6 = R3.RULES_G6
 N2 = ('rHEM3-base', dict(pass_net='n2_v3'))
 N2loop = ('rHEM3-base', dict(pass_net='n2_v3_loop1'))
 CR = ('rHEM3-base', dict(pass_net='n2_v3', pass_stop='corrected_rate'))
@@ -44,7 +48,7 @@ def _eq(fam):
     return splits.make_equation(fam, dict(M=M))
 
 def _b(arm, fam='F3', **kw):
-    sc, o = arm; return REGISTRY[sc](_eq(fam), backend=PR.BACKEND, **dict(o, **kw))
+    sc, o = arm; kw.setdefault('rules_v', G6); return REGISTRY[sc](_eq(fam), backend=PR.BACKEND, **dict(o, **kw))     # g6 unless told
 
 def _adv(s, fam='F3', Nt=None):
     eq = s.p; return s.advance(eq.u0(), eq.T / (Nt or CELLS[fam][1]), eq.T, start=PR.START)
@@ -58,7 +62,7 @@ def _traced(s, fam='F3', Nt=None):
 # ------------------------------------------------------------------------------------------------------------ rule 1
 def test_rule1_threshold_and_cap(models):
     for arm in (BASE, N2, CR):
-        s = _b(arm); assert s.rules_v == R3.RULES_G6 == R3.RULES_DEFAULT
+        s = _b(arm); assert s.rules_v == R3.RULES_G6 and R3.RULES_DEFAULT == R3.RULES_G7
         assert s.opts['picard_rate'] == 0.98 and s._picard_rate == 0.98 and s._qcap == 0.98 == R3.STOP_QCAP
         l = _b(arm, rules_v=LEG); assert l.opts['picard_rate'] == 0.9 and l._picard_rate == 0.9 and l._qcap == 0.9
     p = REGISTRY['rHEM3'](_eq('F3'), backend=PR.BACKEND); assert p._picard_rate == 0.98 and 'picard_rate' not in p.opts
@@ -281,21 +285,23 @@ def test_every_metric_saved_on_a_real_row(models, monkeypatch, tmp_path, arm, pr
     pd = str(tmp_path / 'prices'); _tables(pd, s0.c.led.totals_by_key(), fam, CELLS[fam][0]); monkeypatch.setenv('HOI_PRICE_DIR', pd)
     row = E.timed_run(_eq(fam), arm[0], o, 'ladder', CELLS[fam][1], arm='x')
     bad = RM.check_row(row); assert not bad, bad
-    assert row['scheme_rules'] == R3.RULES_G6 and row['cost_convention'] == BG.COST_CONVENTION and np.isfinite(row['err'])
+    assert row['scheme_rules'] == R3.RULES_DEFAULT and row['cost_convention'] == BG.COST_CONVENTION and np.isfinite(row['err'])
     assert json.loads(row['scheme_code_sha256'])['integrators/sanaa/rhem3.py'] == RM.file_sha_lf(R3.__file__)
     assert row['m_passes_total_start_incl'] == row['nnewton'] and row['m_refreshes'] == row['nLrefresh']
     assert row['m_passes_main'] + row['m_passes_subfb'] == row['m_passes_total_start_excl']        # identity (L003)
     assert sum(row[f'm_passes_hist_{b}'] for b in RM.PASS_HIST_BINS) == row['nsteps']
     assert row['m_stop_bound'] + row['m_stop_floor'] + row['m_stop_phi_first'] + row['m_stop_accept_phi'] + row['m_stop_other'] + row['m_attempts_rejected'] == row['m_attempts']
+    assert row['m_reject_rate_gt1'] + row['m_reject_slow_cap'] + row['m_reject_pass_cap'] + row['m_reject_other'] + row['m_first_step_reject'] >= row['m_attempts_rejected']
+    assert row['m_refreshes_main'] <= row['m_refreshes'] and np.isfinite(row['m_q_D_median']) and np.isfinite(row['m_q_phi_median'])
     doc = json.load(open(row['ledger_json']))
     assert doc['counts_bk_by_kind'] is not None and set(doc['counts_bk_by_kind']) == {'est', 'secant', 'guess', 'tests'}
-    assert set(doc['run_metrics_defs']) == set(RM.DEFS) and doc['run_metrics']['scheme_rules'] == R3.RULES_G6
+    assert set(doc['run_metrics_defs']) == set(RM.DEFS) and doc['run_metrics']['scheme_rules'] == R3.RULES_DEFAULT
     if pr is not None:
         assert row['m_retry_uQ'] + row['m_retry_uH'] > 0 and row['C_retry_work'] > 0 and row['m_nsubfb'] > 0 and row['C_fallback_work'] > 0
         assert row['C_retry_work'] + row['C_fallback_work'] <= row['Cmeas']
 
 # ------------------------------------------------------------------------------------------------------------ the next job's arms
-# Sanaa's final arm list (23 Oct; 8 arms, gate only at q = 0.2), all under the six global rules (rules_v default). Phi-first is global, so the old drop_corr arms
+# Sanaa's final arm list (23 Oct; 8 arms, gate only at q = 0.2), all under the rules_v DEFAULT (g7_20261024 since 24 Oct). Phi-first is global, so the old drop_corr arms
 # are subsumed. Each arm string is parsed by evaluate.parse_arms (the job's own parser), constructs, and runs on a toy cell.
 NEXT_JOB_ARMS = ('base=rHEM3-base;'
                  'N2=rHEM3-base:pass_net=n2_v3;'
@@ -314,11 +320,11 @@ def _next_arms():
 def test_next_job_arm_constructs_and_runs(models, key):
     sc, o = _next_arms()[key]
     s = REGISTRY[sc](_eq('F3'), backend=PR.BACKEND, **dict(o))
-    assert s.rules_v == R3.RULES_G6 and s._qcap == 0.98 and s._picard_rate == 0.98
+    assert s.rules_v == R3.RULES_G7 == R3.RULES_DEFAULT and s._qcap == 0.98 and s._picard_rate == 0.98 and s._g7 and s._g6
     assert s._stop_rule is R3.STOP_RULES[o.get('pass_stop')]
     if 'pass_gate' in o: assert s._gate == float(o['pass_gate'])
     u = _adv(s, 'F3'); assert u is not None and np.all(np.isfinite(u)) and s.c.nsteps > 0
-    f = RM.fields(s); assert f['scheme_rules'] == R3.RULES_G6 and f['m_passes_main'] > 0
+    f = RM.fields(s); assert f['scheme_rules'] == R3.RULES_G7 and f['m_passes_main'] > 0 and f['m_net_skip_floor_first'] == 0
     if o.get('pass_net'):
-        assert s._pre_on and s._floor_net and s._rs.n_net_calls_pass > 0
+        assert s._pre_on and not s._floor_net and s._rs.n_net_calls_pass > 0      # g7: Phi-first kept, no floor-first (7b)
         if 'pass_gate' in o: assert s._rs.n_skip_gate + s._rs.n_net_calls_pass > 0

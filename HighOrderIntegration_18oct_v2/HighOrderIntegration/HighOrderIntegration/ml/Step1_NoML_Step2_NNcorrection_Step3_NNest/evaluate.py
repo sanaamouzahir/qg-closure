@@ -619,7 +619,8 @@ def _unit(mode, key, scheme, opts, f, kw, items, M, done, verbose, sink=None, fl
         try: row = timed_run(eq, scheme, opts, mode, it, arm=key, vs_base=_vs_base_ctx(vsb, key, eq, mode, it, lab) if vsb else None)
         except BG.PricingError: raise                                   # cost lane: never a silent failure row (a resume would skip it)
         except Exception as e: row = dict(label=lab, err=np.inf, stable=False, fail=f'{type(e).__name__}: {str(e)[:120]}', M=getattr(eq, 'M', eq.n))
-        row.update(arm=key, scheme_name=scheme, arm_opts=json.dumps(opts), family=f, setting=json.dumps(kw), wall_run=time.time() - t0)
+        row.update(arm=key, scheme_name=scheme, arm_opts=json.dumps(opts), family=f, setting=json.dumps(kw), wall_run=time.time() - t0,
+                   group=group or '', cell=f"{group or ''}__{row.get('label')}")      # cell = the trace's join key (fullT.cell_id)
         rows.append(row)
         if floor is not None and _below(row, floor): nbelow += 1
         if row.get('ref_status') == 'no_ref': noref = True
