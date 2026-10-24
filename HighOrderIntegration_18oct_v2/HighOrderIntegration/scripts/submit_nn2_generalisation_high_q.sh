@@ -77,7 +77,8 @@ else
   # the FIRST candidate that holds scripts/submit_nn2_generalisation_high_q.sh wins; the choice is printed.
   BUNDLE=""; BSRC=""
   _so="${SGE_STDOUT_PATH:-}"; [ -z "$_so" ] || [ -d "$_so" ] || _so="$(dirname "$_so")"
-  for _c in "SGE_O_WORKDIR|${SGE_O_WORKDIR:-}" "PWD|${PWD:-}" "dirname SGE_STDOUT_PATH|$_so" \n            "hard path|/gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator/HOI_nn2_generalisation_20261023"; do
+  for _c in "SGE_O_WORKDIR|${SGE_O_WORKDIR:-}" "PWD|${PWD:-}" "dirname SGE_STDOUT_PATH|$_so" \
+            "hard path|/gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator/HOI_nn2_generalisation_20261023"; do
     _p="${_c#*|}"
     if [ -n "$_p" ] && [ -f "$_p/scripts/submit_nn2_generalisation_high_q.sh" ]; then BUNDLE="$(cd "$_p" && pwd)"; BSRC="${_c%%|*}"; break; fi
   done
