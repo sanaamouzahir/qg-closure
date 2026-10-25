@@ -531,7 +531,7 @@ def attach_v3_trace(s, shadow=True):
                          q_resid=(d / p['d_norm'] if p and p['d_norm'] > 0 else math.nan), q_corrected=(dc / p['dc_norm'] if p and p['dc_norm'] > 0 else math.nan),
                          fac=fac, base_bound=bb, nn2_bound=nb, threshold=thr, theta=th, e_prev=_fnum(ep), base_ok=bool(base_ok), nn2_ok=bool(nn2_ok) if v3r else '',
                          floor_ok=bool(floor_ok), stopped=bool(by), stop_by=by, q_in=_fnum(L.get('q_in')), s=_fnum(L.get('sc')),
-                         refreshed_so_far=int(L['refreshed']), first_step=cur['first'], exception='', reject='', floor_tol=tol_nu(L))
+                         refreshed_so_far=int(L['refreshed']), first_step=cur['first'], exception='', reject='', fb_reason='', floor_tol=tol_nu(L))
                 # the step's accepted update under each rule: drop -> Phi(u_k) (|d_k|), else u_k + d_k + c_k
                 r.update(trace_applied_norm=(d if drop else dc), trace_corrected_update_norm=dc, trace_rho_fallback=r['q_resid'], trace_q_phi_secant=r['q_phi_secant'], trace_q_drate=r['q_drate'], trace_q_stop_is=r['q_stop_is'],
                          trace_c_over_d=(c / d if d > 0 else math.nan), trace_q_in_pass0_source=(getattr(me, '_q_in_pass0_source', '') if int(L['it']) == 0 else ''), trace_drate_bound=drb, trace_drate_ok=(bool(drb <= thr) if crate else ''),
@@ -567,8 +567,12 @@ def attach_v3_trace(s, shadow=True):
             et, ev = arg[0], arg[1]; msg = f'{getattr(et, "__name__", str(et))}: {str(ev)[:120]}'
             if not cur['exc'] or cur['exc'][-1] != msg: cur['exc'].append(msg)
             if rec['rates'] and rec['rates'][-1]['step'] == cur['step'] and rec['rates'][-1]['outcome'] == 'over': rec['rates'][-1].update(outcome='raise', exception=msg)
+            # 25 Oct: a _PredFallback carries no message; its cause is the scheme's own record self._fb_reason (('rate', pass, rho) or
+            # ('exc', text)), set just before the raise (read only)
+            fbr = repr(getattr(frame.f_locals.get('self'), '_fb_reason', None)) if getattr(et, '__name__', '') == '_PredFallback' else ''
             if rec['passes'] and rec['passes'][-1]['step'] == cur['step'] and not rec['passes'][-1]['exception']:
                 rec['passes'][-1]['exception'] = msg; rec['passes'][-1]['reject'] = reject_reason(msg)     # the attempt's end: why it was rejected
+                rec['passes'][-1]['fb_reason'] = fbr
             if shadow and cur['rows'] and not cur['done']:      # a failing attempt: the shadow from its last finite Picard candidate
                 cur['done'] = True; v0 = next((c[0] for c in reversed(cur['cands']) if np.all(np.isfinite(c[0]))), None)
                 if v0 is not None: _shadow_fill(cur['rows'], cur['cands'], frame.f_locals, v0, 'failed attempt: last finite Phi(u_k)')
