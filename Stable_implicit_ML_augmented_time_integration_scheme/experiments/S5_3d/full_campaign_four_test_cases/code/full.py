@@ -45,9 +45,11 @@ def apriori_table(a):
     tj = os.path.join(a.out, "json", W.NET, "training.json")
     T = json.load(open(tj))
     L = ["# Learned estimate, a-priori, per case and M (%s)" % CAMPAIGN, "",
-         "Trained on %d steps (hot bump, slab, Kelvin-Helmholtz variant), validated on %d (Taylor-Green variant). TEST = "
-         "Kelvin-Helmholtz, Taylor-Green, strong heater, weak heater (never used for fitting or selection). Run-time "
-         "estimate e = e_bound 10^min(0, net); an under-estimate loosens the stop test." % (T["n_train"], T["n_val"]), "",
+         "Trained on %d steps (%s), validated on %d (%s). TEST = %s (never used for fitting or selection). Run-time "
+         "estimate e = e_bound 10^min(0, net); an under-estimate loosens the stop test." % (
+             T["n_train"], ", ".join(W.CASE_WORDS.get(c, c) for c, s in SPLIT.items() if s == "train"), T["n_val"],
+             ", ".join(W.CASE_WORDS.get(c, c) for c, s in SPLIT.items() if s == "val"),
+             ", ".join(W.CASE_WORDS.get(c, c) for c, s in SPLIT.items() if s == "test")), "",
          "| set | case | M | n | median log10(est/exact) | rms | under 2x | under 10x | worst |",
          "|---|---|---|---|---|---|---|---|---|"]
     for s_ in sorted(T["summary"], key=lambda d: ({"test": 0, "val": 1, "train": 2}[d["split"]], d["case"], float(d["M"]))):

@@ -37,7 +37,8 @@ import wle as W  # noqa: E402  (s5_run -> e31ctx before jax)
 S5R = W.S5R
 # the 128^3 resolution twins (E31 contexts; RK3 h/4 references on the pool): test cases of a resolution campaign only
 for _k, _w in (("H1_128", "strong heater 128^3"), ("HOT_128", "hot conduction bump 128^3"),
-               ("Q1a_128", "weak heater 128^3")):
+               ("Q1a_128", "weak heater 128^3"), ("KHr_128", "Kelvin-Helmholtz 128^3"),
+               ("TGVL_128", "Taylor-Green 128^3")):
     W.SPLIT.setdefault(_k, "test")
     W.CASE_WORDS.setdefault(_k, _w)
 CAMPAIGN = "cost_at_matched_accuracy_20261025"

@@ -11,9 +11,10 @@ import sys
 CODE = os.path.dirname(os.path.abspath(__file__))
 GNDD = os.path.dirname(CODE)
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(GNDD)))
-SLURM = os.path.join(GNDD, "full.slurm")
+SLURM = os.path.join(GNDD, os.environ.get("FULL_SLURM", "full.slurm"))
 PREV = os.path.join(ROOT, "experiments", "S5_3d", "nk_guess", "nk_guess.slurm")
 OWN = ["experiments/S5_3d/full_campaign_four_test_cases/code/full.py",
+       "experiments/S5_3d/full_campaign_four_test_cases/code/full128.py",
        "experiments/S5_3d/full_campaign_four_test_cases/code/full_plots.py",
        "experiments/S5_3d/cost_at_matched_accuracy/code/cam.py",
        "experiments/S5_3d/cost_at_matched_accuracy/code/plots_cam.py",
