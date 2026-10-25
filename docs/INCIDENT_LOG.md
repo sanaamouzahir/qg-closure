@@ -2200,3 +2200,9 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Root cause: the S5 cell evaluates the error at EVERY reference point the march passes (one reference file read + norm each). Fine for the three-step rungs (8-40 points), not for RK3 at h_RK3 (every point). The laptop 16^3 test has a 24-point window and could not show it.
 - Action: wle.py rk3 evaluates the error at T only (case.err wrapped, noted in the row); job cancelled before the heaters, fixed, laptop-tested, restamped, redeployed, resubmitted (KH RK3 row kept: same wall, more error points).
 - Standing rule: before submitting, estimate each stage's wall from the case windows (points x per-point cost), not from the 16^3 test; any stage whose estimate exceeds half its timeout is restructured first.
+
+## 2026-10-25 [sanaa5-3d-port, 3-D lane] campaigns split into resubmitted 2-h slot jobs
+- Symptom: the guess-net campaign ran as 3 consecutive jobs (26799208 / 26808086 / 26816153) and campaign 2 started as a 2-h slot (26820831); Sanaa: "no more than one job" per campaign.
+- Root cause: the 22 Oct rule "no explicit Slurm time" left every job at the 2-h partition default, and the campaigns (~3-4 h) were designed to be resumed by resubmission.
+- Action: every 3-D job requests the mit_normal_gpu maximum (--time=06:00:00, read from scontrol show partition); campaigns are sized to fit 6 h; submit_3d.sh refuses to submit while any job of the lane is queued or running.
+- Standing rule: one campaign = ONE job, sized to the partition's MaxTime; never more than one lane job in the queue; resume logic is a safety net, not a scheduling plan.
