@@ -59,12 +59,17 @@ def words(method, best_arm):
 _CASE = {}
 
 
-def case_obj(name):
-    """ONE context per process (the adapter's kernel cache is per context: one case per process, all its cells)"""
+def case_obj(name, cend_override=None):
+    """ONE context per process (the adapter's kernel cache is per context: one case per process, all its cells);
+    cend_override = a longer window in h_RK3 (a reference file must exist at T: checked here, before any run)"""
     if name not in _CASE:
         if _CASE:
             raise RuntimeError("one case per process: have %s, asked %s" % (list(_CASE), name))
         case = S5R.Case(name)
+        if cend_override:
+            case.spec = dict(case.spec, cend=float(cend_override))
+            if case.ref_state(float(cend_override)) is None:
+                raise RuntimeError("no reference state at T = t0 + %s h_RK3 for %s" % (cend_override, name))
         cend = int(round(float(case.spec["cend"])))
         err_all = case.err
         case.err = lambda c, u: err_all(c, u) if int(round(c)) == cend else None     # error at T only
@@ -93,7 +98,7 @@ def cell(a):
         return 0
     row = {}
     try:
-        case = case_obj(a.case)
+        case = case_obj(a.case, getattr(a, "cend", None))
         cm = contextlib.nullcontext()
         if a.method in ("production", "best"):
             opts = {} if a.method == "production" else dict(W.ARM_OPTS[a.best_arm])
@@ -113,7 +118,7 @@ def cell(a):
     except Exception as ex:                                  # noqa: BLE001
         row = {"status": "error:%s" % type(ex).__name__, "error": str(ex)[:2000],
                "traceback": traceback.format_exc()[-6000:]}
-    row.update(case=a.case, M=M, method=a.method, method_words=words(a.method, a.best_arm), best_arm=a.best_arm,
+    row.update(cend_used=getattr(a, "cend", None), case=a.case, M=M, method=a.method, method_words=words(a.method, a.best_arm), best_arm=a.best_arm,
                campaign=CAMPAIGN, job=os.environ.get("SLURM_JOB_ID"), node=os.environ.get("SLURMD_NODENAME"))
     say("%s %s M=%s: %s, error at T %s, wall %s s, stable %s" % (a.method, a.case, M, row.get("status"),
                                                                 row.get("err_T"), row.get("wall_s"), row.get("stable")))
@@ -222,6 +227,22 @@ def table(a):
                 L.append("| %s | %s | %s | %s |" % (W.CASE_WORDS.get(c, c), words(m, best_arm) if best_arm != "?" else m,
                                                    ", ".join(g(x[0]) for x in lad), ", ".join(o)))
     L.append("")
+    taus = [1e-4, 1e-5, 1e-6, 1e-7, 1e-8]
+    L += ["## 5. Cost to reach a tolerance: the cheapest stable run with error at T <= tau (wall per h_RK3 in ms, its M)",
+          "", "| case | method | " + " | ".join("error <= %.0e" % t for t in taus) + " |", "|---|---|" + "---|" * len(taus)]
+    for c in W.SPLIT:
+        for m in METHODS:
+            lad = ladder(R, c, m)
+            if not lad:
+                continue
+            cells = []
+            for t in taus:
+                ok = [x for x in lad if x[1] <= t]
+                b = min(ok, key=lambda x: x[2]) if ok else None
+                cells.append("%.3g (M %s)" % (1e3 * b[2], g(b[0])) if b else "-")
+            L.append("| %s | %s | %s |" % (W.CASE_WORDS.get(c, c), words(m, best_arm) if best_arm != "?" else m,
+                                            " | ".join(cells)))
+    L.append("")
     p = os.path.join(a.out, "md", "tables", "RESULTS.md")
     os.makedirs(os.path.dirname(p), exist_ok=True)
     open(p, "w", encoding="utf-8", newline="\n").write("\n".join(L) + "\n")
@@ -265,6 +286,7 @@ def main():
         c.add_argument("--repeats", default=2)
         c.add_argument("--best-arm", default="warm_n3", choices=("warm", "warm_n3"))
         c.add_argument("--estimate-model", default=None)
+        c.add_argument("--cend", default=None, help="window length in h_RK3 (default: the case's S5 window)")
     for name in ("table", "plots", "paths"):
         q = sp.add_parser(name)
         q.add_argument("--out", required=True)
