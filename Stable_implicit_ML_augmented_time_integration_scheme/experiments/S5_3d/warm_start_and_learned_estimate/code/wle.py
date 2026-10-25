@@ -100,7 +100,13 @@ def rk3(a):
         return 0
     try:
         case = S5R.Case(a.case)
+        cend = int(round(float(case.spec["cend"])))
+        err_all = case.err
+        # only the error at T: RK3 passes EVERY reference point (one file read + norm each: 6 min for 200 points on the
+        # Kelvin-Helmholtz window, job 26819493; the heaters' 904 / 1600 points would hit the stage timeout)
+        case.err = lambda c, u: err_all(c, u) if int(round(c)) == cend else None
         row = S5R.cell(case, "rk3", 1, 3)
+        row["errors_note"] = "error evaluated at T only (c = %d)" % cend
         row["wall_per_h_unit_s"] = row["wall_s"] / float(case.spec["cend"]) if row.get("wall_s") else None
     except Exception as ex:                                  # noqa: BLE001
         row = {"case": a.case, "status": "error:%s" % type(ex).__name__, "error": str(ex)[:2000],
