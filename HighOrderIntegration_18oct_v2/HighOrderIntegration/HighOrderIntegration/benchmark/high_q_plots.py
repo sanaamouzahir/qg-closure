@@ -49,7 +49,7 @@ YLAB = {'passes_per_step_vs_q': 'passes per step, start phase excluded',
 WHAT = {'passes_per_step_vs_q': 'Passes per step against the base $q$',
         'cost_at_equal_error_vs_q': 'Cost at equal error against the base $q$',
         'fallbacks_vs_q': 'Fallbacks against the base $q$'}
-POP = r'high-$q$ cells ($q\geq 0.4$) where the arm is cheaper than base, both campaigns'
+POP = r'high-$q$ cells ($q\geq 0.4$) of both campaigns where the arm is cheaper than base'
 
 
 class InputError(ValueError):
@@ -216,7 +216,7 @@ def q_canvas(vals, kind, path):
         if kind == 'cost_at_equal_error_vs_q': ax.axhline(1.0, color='0.35', lw=0.7, ls=':', zorder=1, label='_one')
     ax.set_box_aspect(1); ax.grid(True, which='major', lw=0.3, alpha=0.5); ax.set_ylabel(YLAB[kind])
     hs = [Line2D([0], [0], color=AP.color_of(n), label=AP.shown(n), **{k: x for k, x in _mk(n).items() if k != 'zorder'}) for n in drawn]
-    return AP._save(fig, path, f'{WHAT[kind]}, {POP}', hs, ncol=1, bottom=(0.45 + 0.2 * len(hs)) / 5.8)
+    return AP._save(fig, path, f'{WHAT[kind]},\n{POP}', hs, ncol=1, bottom=(0.45 + 0.2 * len(hs)) / 5.8)
 
 
 def q_plots(vals, root, run):
