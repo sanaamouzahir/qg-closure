@@ -4,6 +4,7 @@
 #SBATCH --exclude=node3006          # CUDA init fails on this node (21 + 22 Oct: three jobs)
 #SBATCH -c 8
 #SBATCH --mem=96G
+#SBATCH --time=06:00:00              # partition maximum (Sanaa 25 Oct: a campaign completes in ONE job; supersedes "no --time")
 #SBATCH -J warm_start_learned_estimate
 #SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/warm_start_and_learned_estimate/run_20261025/log/%x.%j.log
 # Campaign 'warm start and learned estimate' (plan: scratchpad PLAN_3D_CAMPAIGN2_20261025.md): a cheaper three-step scheme
@@ -16,7 +17,7 @@
 #   train  the learned estimate on KHr, SLABprm, H1 (train), HOT (validation); Q1a, TGVL = test (never seen in training)
 #   arms   production rungs x {production, warm, warm + learned estimate}; stretch rung x {production, warm + estimate}
 #   plots, table, paths
-# ONE job, no successor, NO explicit time request (partition default 2 h; ~3.5 h planned: resubmit the same line).
+# ONE job, no successor: --time = the mit_normal_gpu maximum 6 h (the campaign is sized to fit; stages still resume).
 # Log directory (Slurm does not create it):
 #   mkdir -p $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/warm_start_and_learned_estimate/run_20261025/log
 # then:  cd $S5_CODE_ROOT/experiments/S5_3d/warm_start_and_learned_estimate && sbatch --export=ALL,S5_CODE_ROOT=<code tree> wle.slurm
