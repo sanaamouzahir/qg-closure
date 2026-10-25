@@ -36,9 +36,11 @@ import wle as W  # noqa: E402  (s5_run -> e31ctx before jax)
 
 S5R = W.S5R
 CAMPAIGN = "cost_at_matched_accuracy_20261025"
-METHODS = ("production", "best", "rk3", "ark3")
+METHODS = ("production", "best", "rk3", "ark3", "oracle_start", "converged")
 FOLDER = {"production": "three_step_scheme_production", "best": "best_ml_augmented_three_step_scheme",
-          "rk3": "rk3_comparator", "ark3": "ark3_comparator"}
+          "rk3": "rk3_comparator", "ark3": "ark3_comparator",
+          "oracle_start": "three_step_scheme_exact_start_history", "converged": "three_step_scheme_converged_solves"}
+SCHEME = {"rk3": "rk3", "ark3": "ark3", "oracle_start": "rhem3_oracle", "converged": "rhem3_tight"}
 LADDER = {"TGVL_64": [2.5, 5, 10, 20], "KHr_64": [2.5, 5, 10, 20], "SLABprm_64": [2.5, 5, 10, 20],
           "H1_64": [28.25, 56.5, 113, 226], "Q1a_64": [16.75, 33.5, 67, 134], "HOT_64": [50, 100, 200, 400]}
 RK3_LADDER = [0.5, 1, 1.25, 1.5, 2]
@@ -50,7 +52,8 @@ def say(msg):
 
 def words(method, best_arm):
     return {"production": "three-step scheme (production)", "best": "three-step scheme %s" % W.ARM_WORDS[best_arm],
-            "rk3": "RK3", "ark3": "ARK3"}[method]
+            "rk3": "RK3", "ark3": "ARK3", "oracle_start": "three-step scheme, exact start history (diagnostic)",
+            "converged": "three-step scheme, every pass loop converged (diagnostic)"}[method]
 
 
 _CASE = {}
@@ -100,7 +103,7 @@ def cell(a):
                 from ml3d import models3d as M3D
                 cm = W.scheme_with(M3D.load_net(a.estimate_model), W.fields_of(case))
         else:
-            scheme = a.method
+            scheme = SCHEME[a.method]
         say("CELL %s (%s) %s M=%s: cold run (error at T) + %d timed repeats" % (a.method, words(a.method, a.best_arm),
                                                                                a.case, M, int(a.repeats)))
         with cm:
@@ -207,6 +210,17 @@ def table(a):
                 L.append("| %s | %s | %s | %s | %s | %s | %s |" % (
                     W.CASE_WORDS.get(c, c), words(m, best_arm) if best_arm != "?" else m, g(M), g(e), g(1e3 * w),
                     g(1e3 * wr) if wr else "outside RK3's ladder", g(wr / w, "%.2f") if wr else "-"))
+    L.append("")
+    L += ["## 4. Observed order between consecutive stable rungs, per case and method: log(e2/e1) / log(M2/M1)", "",
+          "| case | method | rungs (M) | orders |", "|---|---|---|---|"]
+    for c in W.SPLIT:
+        for m in METHODS:
+            lad = ladder(R, c, m)
+            if len(lad) >= 2:
+                o = ["%.2f" % (math.log(e2 / e1) / math.log(M2 / M1)) for (M1, e1, _), (M2, e2, _) in zip(lad, lad[1:])
+                     if e1 > 0 and e2 > 0 and M2 > M1]
+                L.append("| %s | %s | %s | %s |" % (W.CASE_WORDS.get(c, c), words(m, best_arm) if best_arm != "?" else m,
+                                                   ", ".join(g(x[0]) for x in lad), ", ".join(o)))
     L.append("")
     p = os.path.join(a.out, "md", "tables", "RESULTS.md")
     os.makedirs(os.path.dirname(p), exist_ok=True)

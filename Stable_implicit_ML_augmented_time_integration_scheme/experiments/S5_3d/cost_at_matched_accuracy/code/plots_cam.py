@@ -13,7 +13,9 @@ def _plt():
 
 STYLE = {"production": ("k", "o", "three-step scheme (production)"),
          "best": ("C3", "s", "three-step scheme, ML-augmented (best arm)"),
-         "rk3": ("C0", "^", "RK3"), "ark3": ("C2", "D", "ARK3")}
+         "rk3": ("C0", "^", "RK3"), "ark3": ("C2", "D", "ARK3"),
+         "oracle_start": ("C4", "v", "three-step scheme, exact start history"),
+         "converged": ("C5", "x", "three-step scheme, converged solves")}
 
 
 def make_all(out, R, METHODS, FOLDER, CASE_WORDS, SPLIT, ladder, say):
