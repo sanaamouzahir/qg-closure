@@ -73,7 +73,8 @@ def test_q_canvases_points_only(tmp_path):
     for kind, ls, texts, title, leg in seen:
         assert set(ls) == {'None'} and not texts                       # points only, no text on the axes
         assert title.startswith(AT.ARMS[ARM]['title'])
-        assert AP.label(ARM) in leg and (kind == 'cost_at_equal_error_vs_q') == (AP.label('base') not in leg)
+        assert H.LEGEND in leg and (kind == 'cost_at_equal_error_vs_q') == (AP.label('base') not in leg)
+        assert '|D_k|' in title and '|D_k|' in H.LEGEND and 'hat' not in ''.join(leg)     # legend notation = title notation
 
 
 @pytest.mark.skipif(not os.path.isdir(MAIN), reason='real g6 main tables not on this machine')

@@ -33,6 +33,10 @@ from . import arm_tree as AT
 from . import arm_plots as AP
 
 ARM = 'N2loop_Drate_gate20'
+# legend name of the arm on THIS job's canvases (Sanaa, 25 Oct): the stop rule in the notation of its title (|D_k|). The shared
+# arm_tree.ARMS label says 'stop on \hat\Phi rate' (the same rule: D_k = \hat\Phi(u_k) - u_k, the rate of the corrected map), the
+# wording of every corrected-rate arm; it is overridden in this process only (install_legend), the shared table is not edited.
+LEGEND = r'SANAA + NN2 (in-loop training), stop on $|D_k|$, NN2 gated at $q_\Phi>0.2$'
 RULES = 'g6_20261023'
 RUN_SUFFIX = 'high_q_cells_cheaper_than_base'
 Q_MIN = 0.4
@@ -54,6 +58,14 @@ POP = r'high-$q$ cells ($q\geq 0.4$) of both campaigns where the arm is cheaper 
 
 class InputError(ValueError):
     pass
+
+
+def install_legend():
+    """this arm's legend name = LEGEND in this process (arm_plots.label reads arm_tree.ARMS[key]['label']; the colour is unchanged)"""
+    from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import fullT_plots as FP
+    if ARM in FP.ARM_LABELS: raise InputError(f'{ARM} now has a fullT_plots legend name: decide which one wins before overriding')
+    hue = AP.hue(ARM); AT.ARMS[ARM]['label'] = LEGEND
+    if AP.hue(ARM) != hue: raise InputError(f'{ARM}: colour changed by the legend override')
 
 
 def ipart(x):
@@ -220,7 +232,7 @@ def q_canvas(vals, kind, path):
 
 
 def q_plots(vals, root, run):
-    png, om = {}, []
+    install_legend(); png, om = {}, []
     for kind in Q_KINDS:
         p = q_canvas(vals, kind, os.path.join(out_dir(root, 'png', run), kind, Q_FILE + '.png'))
         png[kind] = [p] if p else []
@@ -240,7 +252,7 @@ def run(main_tables, gen_work, root, job_id, run_date, run_time, dry_run=False, 
     def say(s): log.append(s); echo(s)
     from . import generalisation as G
     G.install(); G.arm_specs()                       # the unseen-equation groups get folder words / titles (this process only)
-    AT.check_table()
+    AT.check_table(); install_legend()
     rn = run_name(run_date, run_time)
     sources = [('main', MAIN_SUB, None, main_tables)] + ([('gen', GEN_SUB, e, d) for e, d in gen_dirs(gen_work).items()] if gen_work else [])
     if set(expected) != {s[0] for s in sources}: raise InputError(f'expected counts {expected} do not match the sources {sorted({s[0] for s in sources})}')
