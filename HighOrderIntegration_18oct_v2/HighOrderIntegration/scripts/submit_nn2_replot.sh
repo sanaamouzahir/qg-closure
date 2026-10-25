@@ -44,7 +44,9 @@ done
 case "$WHICH" in main) DO_MAIN=1; DO_GEN=0 ;; generalisation) DO_MAIN=0; DO_GEN=1 ;; both) DO_MAIN=1; DO_GEN=1 ;;
   *) echo "--campaign '$WHICH': main, generalisation or both" >&2; exit 2 ;; esac
 die() { echo "ERROR: $*" >&2; exit 2; }
-warn() { echo "WARN: $*"; }
+SKIPS=""      # 25 Oct: a skipped equation / campaign is reported and fails the job summary (never a silent ALL REDRAWS OK)
+warn() { echo "WARN: $*"; SKIPS="$SKIPS
+  skipped: $*"; }
 
 # ------------------------------------------------------------------ bundle root: first candidate holding this script
 BUNDLE=""; BSRC=""
@@ -215,6 +217,7 @@ for j in "${JOBS[@]}"; do IFS='|' read -r lab tab camp eq old al <<< "$j"
     [ "$n" -gt 0 ] || FAILED="$FAILED zeroPNG:$lab/$f"
   done < <(alines "$al")
 done
+if [ -n "$SKIPS" ]; then echo "SKIPPED (requested but not redrawn):$SKIPS"; FAILED="$FAILED skipped-inputs"; fi
 if [ -n "$FAILED" ]; then echo "FAILED:$FAILED"; else echo "ALL REDRAWS OK"; fi
 echo "=================================================================="
 } | tee "$LOGD/OUTPUTS.txt"
