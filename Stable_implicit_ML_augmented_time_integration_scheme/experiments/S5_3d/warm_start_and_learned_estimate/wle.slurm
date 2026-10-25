@@ -41,8 +41,8 @@ echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  partition ${SLURM
 chk() { local f=$1 want=$2 got; [ -n "$DRY" ] && { echo "== (dry) gate $f"; return 0; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (warm_start_and_learned_estimate/code/wle_stamp.py)
-chk $D/experiments/S5_3d/warm_start_and_learned_estimate/code/wle.py a0b809cad6b8699003fc4c0228feceb5891f77606f8ab8217f96bea25537c1ff
-chk $D/experiments/S5_3d/warm_start_and_learned_estimate/code/plots_wle.py bdc51fc6e446c30bf11b7b10a3713a20c7265d3bb7f51ffa6e164d95f7e62a72
+chk $D/experiments/S5_3d/warm_start_and_learned_estimate/code/wle.py e42d8cc054191e597b99f71c87cfe33f2846acf2f715e4d4153f9a226d79e04d
+chk $D/experiments/S5_3d/warm_start_and_learned_estimate/code/plots_wle.py 242ed04f47477822c09657fd8854b63c7e0bcf51bbd54f87fdde77f2bf38f04c
 chk $D/experiments/S5_3d/nk_pilot/code/nk_pilot.py a758bd6eaec414304e4f5d0f21c2fec9c7d97932d12cfd18f0e7f39ecbc951f0
 chk $D/integrators/scheme/rhem3.py bd4a4254d7074e361f73302f7ab26efd964d16894746e0fdbf0a426befedcdeb
 chk $D/integrators/scheme/march3.py e10644b43ac73ec8f088e9d844ccaa83e4361e3f9e833fcd0cfbe079633a05fd
