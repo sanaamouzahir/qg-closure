@@ -14,7 +14,7 @@ A value that cannot be formed is NaN (float('nan')), never 0 and never omitted."
 import hashlib, json, math, os
 import numpy as np
 
-METRICS_VERSION = 'run_metrics_v2_20261024'      # v2: m_reject_pass_cap, m_refreshes_main, base-arm q_phi / q_D
+METRICS_VERSION = 'run_metrics_v3_20261025'      # v3: m_net_withdrawn_steps (g8 rule 8); v2: m_reject_pass_cap, m_refreshes_main, base-arm q_phi / q_D
 PASS_HIST_BINS = ('0', '1', '2', '3', '4', '5_9', '10plus')       # passes per main step: 0 (Newton path), 1, 2, 3, 4, 5..9, >= 10
 SCHEME_FILES = ('integrators/sanaa/rhem3.py', 'integrators/sanaa/rhem2.py', 'integrators/base.py', 'integrators/registry.py',
                 'integrators/sanaa/coefficients.py', 'benchmark/ledger.py', 'benchmark/run_metrics.py')
@@ -26,7 +26,7 @@ class RunStats:
               'n_skip_gate', 'n_stop_bound', 'n_stop_floor', 'n_stop_phi_first', 'n_stop_accept_phi', 'n_stop_other', 'n_slow_pass',
               'n_rate_gt1', 'n_reject_rate_gt1', 'n_reject_slow_cap', 'n_reject_other', 'n_first_step_reject', 'n_retry_uQ',
               'n_retry_uH', 'n_retry_un', 'n_retry_ok', 'n_setup', 'n_passes_subfb', 'n_main_steps', 'n_passes_main',
-              'n_reject_pass_cap', 'n_refresh_attempt', 'n_refreshes_main')
+              'n_reject_pass_cap', 'n_refresh_attempt', 'n_refreshes_main', 'n_net_withdrawn')
     def __init__(self):
         for k in self.COUNTS: setattr(self, k, 0)
         self.passes_per_step = []      # per main step: correction passes of all its attempts (sub-step fallback passes excluded)
@@ -132,6 +132,7 @@ DEFS = {
     'm_reject_rate_gt1': 'attempts rejected at once because a pass rate exceeded 1 (rule 6; 0 under legacy)',
     'm_reject_slow_cap': 'attempts rejected at the slow-pass cap (the 4th slow pass under rule 2; legacy: no refresh left)',
     'm_reject_pass_cap': 'attempts rejected because the 60-pass cap was reached without the stop bound or the floor holding (g7_20261024 rule 7a; 0 under g6 / legacy, which accept such a step: m_stop_other)',
+    'm_net_withdrawn_steps': 'steps in which the net was withdrawn (g8_20261025 rule 8: a pass that would reject the attempt by its rate test while plain Phi still contracts, q_Phi < picard_rate -> plain-Phi passes for the rest of the step; 0 under g7 / g6 / legacy)',
     'm_reject_other': 'attempts rejected by any other exception (divergence, linear-solver failure)',
     'm_first_step_reject': 'first-step attempts rejected (first-step estimate path: corrections did not contract -> sub-step fallback)',
     'm_attempts': 'correction attempts (corrections() calls) of the run',
@@ -214,7 +215,7 @@ def fields(s):
                m_stop_bound=float(rs.n_stop_bound), m_stop_floor=float(rs.n_stop_floor), m_stop_phi_first=float(rs.n_stop_phi_first),
                m_stop_accept_phi=float(rs.n_stop_accept_phi), m_stop_other=float(rs.n_stop_other), m_stop_pass_mean=_stat(rs.stop_k, np.mean),
                m_slow_passes=float(rs.n_slow_pass), m_rate_gt1=float(rs.n_rate_gt1), m_reject_rate_gt1=float(rs.n_reject_rate_gt1),
-               m_reject_slow_cap=float(rs.n_reject_slow_cap), m_reject_pass_cap=float(rs.n_reject_pass_cap), m_reject_other=float(rs.n_reject_other), m_first_step_reject=float(rs.n_first_step_reject),
+               m_reject_slow_cap=float(rs.n_reject_slow_cap), m_reject_pass_cap=float(rs.n_reject_pass_cap), m_net_withdrawn_steps=float(rs.n_net_withdrawn), m_reject_other=float(rs.n_reject_other), m_first_step_reject=float(rs.n_first_step_reject),
                m_attempts=float(rs.n_attempts), m_attempts_rejected=float(rs.n_attempts_rejected),
                m_retry_uQ=float(rs.n_retry_uQ), m_retry_uH=float(rs.n_retry_uH), m_retry_un=float(rs.n_retry_un), m_retry_ok=float(rs.n_retry_ok),
                m_Einv_setups=float(rs.n_setup), m_refreshes_main=float(rs.n_refreshes_main),

@@ -1,8 +1,8 @@
 """benchmark/rejected_regime_investigation.py -- why some NN2 arms went 'rejected regime' (every step redone by the sub-step
 fallback) on cells where the base arm was fine (job 1903872, unseen equations, rules g6_20261023). 25 Oct 2026.
 
-The 8 cells (benchmark/rejected_regime_cells_20261025.json) are re-traced with all 8 arms of the generalisation lane under BOTH
-rule sets (g6_20261023 and g7_20261024: the option rules_v appended to every arm, nothing else changed), with the per-pass stop
+The 8 cells (benchmark/rejected_regime_cells_20261025.json) are re-traced with all 8 arms of the generalisation lane under the three
+rule sets (g6_20261023, g7_20261024 and g8_20261025: the option rules_v appended to every arm, nothing else changed), with the per-pass stop
 trace of ml/validation/fullT.py (record only; every traced run is checked bit-identical to its untraced twin). This module only
 builds the arm strings and reduces the two traces to plain tables; it never runs a scheme itself.
 
@@ -16,12 +16,12 @@ summarize writes (csv, one row per ...):
   rate_tests_<rules>.csv          every rate test (pre-net |d_k|/|d_{k-1}| and post-net |D_k|/|D_{k-1}|) with its outcome
   attempts_<rules>.csv            attempt: passes, how it ended (accepted by / rejected because), the last q_Phi, q_D, |c|/|d|, whether
                                   the net-corrected iterate was further from u* than plain Phi at the end, retry start
-  cells_g6_vs_g7.csv              (cell, arm): steps, steps redone, rejected attempts and their reasons under each rule set, error
+  cells_by_rule_set.csv           (cell, arm): steps, steps redone, rejected attempts and their reasons under each rule set, error
 Exit 0 ok; 2 a trace folder missing / unreadable."""
 import os, sys, csv, json, argparse, collections
 
 CELLS_FILE = 'rejected_regime_cells_20261025.json'
-RULES = ('g6_20261023', 'g7_20261024')
+RULES = ('g6_20261023', 'g7_20261024', 'g8_20261025')
 
 
 def cells_path():
@@ -31,10 +31,15 @@ def cells_path():
 def arm_specs(rules):
     """the 8 generalisation arms (generalisation.arm_specs: table specs, same keys) with rules_v=<rules> appended to each"""
     from . import generalisation as G
+    return with_rules(G.arm_specs(), rules)
+
+
+def with_rules(spec, rules):
+    """'k=scheme[:o=v,...];...' with rules_v=<rules> appended to every arm (refused when an arm already sets rules_v)"""
     from ..integrators.sanaa import rhem3 as R3
     if rules not in R3.RULES_V: raise ValueError(f'rules {rules!r} not in rhem3.RULES_V {R3.RULES_V}')
     out = []
-    for e in G.arm_specs().split(';'):
+    for e in [x.strip() for x in spec.split(';') if x.strip()]:
         k, sp = e.split('=', 1)
         if 'rules_v=' in sp: raise ValueError(f'arm {k}: the table spec already sets rules_v ({sp})')
         out.append(f'{k}={sp}{"," if ":" in sp else ":"}rules_v={rules}')
@@ -107,9 +112,9 @@ def summarize(traces, out, echo=print):
         for rules in traces:
             for k in ('nsteps', 'nsubfb', 'm_attempts_rejected', 'reasons', 'err', 'trace_same', 'fail'): row[f'{rules}:{k}'] = d.get(rules, {}).get(k, '')
         rows.append(row)
-    _write(os.path.join(out, 'cells_g6_vs_g7.csv'), rows, cols)
+    _write(os.path.join(out, 'cells_by_rule_set.csv'), rows, cols)
     with open(os.path.join(out, 'README.txt'), 'w', encoding='utf-8', newline='\n') as fh: fh.write(__doc__)
-    echo(f'summarize: {len(rows)} (cell, arm) rows -> {os.path.join(out, "cells_g6_vs_g7.csv")}')
+    echo(f'summarize: {len(rows)} (cell, arm) rows -> {os.path.join(out, "cells_by_rule_set.csv")}')
     return 0
 
 
@@ -118,6 +123,8 @@ def main(argv=None):
     if not argv: print(__doc__); return 2
     if argv[0] == 'specs':
         print(arm_specs(argv[1])); return 0
+    if argv[0] == 'with-rules':
+        print(with_rules(argv[1], argv[2])); return 0
     if argv[0] == 'summarize':
         ap = argparse.ArgumentParser(prog='rejected_regime_investigation summarize')
         ap.add_argument('--trace', action='append', required=True, help='RULES=DIR'); ap.add_argument('--out', required=True)

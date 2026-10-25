@@ -72,7 +72,7 @@ def _same(a, b, what):
 
 # ------------------------------------------------------------------------------------------------------------ defaults
 def test_g7_is_the_default_and_g6_legacy_reachable(models):
-    assert R3.RULES_DEFAULT == G7 and set(R3.RULES_V) == {G7, G6, LEG}
+    assert R3.RULES_DEFAULT == G7 and set(R3.RULES_V) == {G7, G6, LEG, R3.RULES_G8}
     for arm in (BASE, N2, CR):
         s = _b(arm); assert s.rules_v == G7 and s._g7 and s._g6 and not s._floor_net and s._qcap == 0.98 and s._picard_rate == 0.98
         g = _b(arm, rules_v=G6); assert g.rules_v == G6 and not g._g7 and g._floor_net == bool(arm[1].get('pass_net'))

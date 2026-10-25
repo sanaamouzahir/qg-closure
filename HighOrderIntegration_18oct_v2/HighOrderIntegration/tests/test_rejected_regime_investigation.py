@@ -57,9 +57,9 @@ def test_trace_both_rules_and_summarize(tmp_path):
         traces[rules] = str(d)
     out = tmp_path / 'tables'
     assert RI.summarize(traces, str(out)) == 0
-    for f in ('per_pass_g6_20261023.csv', 'per_pass_g7_20261024.csv', 'attempts_g7_20261024.csv', 'cells_g6_vs_g7.csv', 'README.txt'): assert (out / f).is_file()
+    for f in ('per_pass_g6_20261023.csv', 'per_pass_g7_20261024.csv', 'attempts_g7_20261024.csv', 'cells_by_rule_set.csv', 'README.txt'): assert (out / f).is_file()
     with open(out / 'per_pass_g7_20261024.csv', newline='') as fh: rows = list(csv.DictReader(fh))
     assert rows and set(RI.PASS_COLS) <= set(rows[0]) and any(r['stopped'] == 'True' for r in rows)
-    with open(out / 'cells_g6_vs_g7.csv', newline='') as fh: c = list(csv.DictReader(fh))
+    with open(out / 'cells_by_rule_set.csv', newline='') as fh: c = list(csv.DictReader(fh))
     assert len(c) == 1 and 'g6_20261023:nsubfb' in c[0] and 'g7_20261024:nsubfb' in c[0]
     assert RI.summarize({'g6_20261023': str(tmp_path / 'missing')}, str(out)) == 2

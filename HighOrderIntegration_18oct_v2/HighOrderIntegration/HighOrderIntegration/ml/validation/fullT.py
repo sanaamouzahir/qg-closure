@@ -531,7 +531,13 @@ def attach_v3_trace(s, shadow=True):
                          q_resid=(d / p['d_norm'] if p and p['d_norm'] > 0 else math.nan), q_corrected=(dc / p['dc_norm'] if p and p['dc_norm'] > 0 else math.nan),
                          fac=fac, base_bound=bb, nn2_bound=nb, threshold=thr, theta=th, e_prev=_fnum(ep), base_ok=bool(base_ok), nn2_ok=bool(nn2_ok) if v3r else '',
                          floor_ok=bool(floor_ok), stopped=bool(by), stop_by=by, q_in=_fnum(L.get('q_in')), s=_fnum(L.get('sc')),
-                         refreshed_so_far=int(L['refreshed']), first_step=cur['first'], exception='', reject='', fb_reason='', floor_tol=tol_nu(L))
+                         refreshed_so_far=int(L['refreshed']), first_step=cur['first'], exception='', reject='', floor_tol=tol_nu(L),
+                         # g8 rule 8 (25 Oct): the net withdrawn for the rest of the step (rhem3 local wd); on the pass that withdrew it,
+                         # fb_reason = the scheme's record ('net_withdrawn', k, rate, q_Phi, 'pre-net' | 'post-net')
+                         net_withdrawn=(bool(L['wd'][0]) if isinstance(L.get('wd'), list) else ''),
+                         fb_reason='')
+                if r['net_withdrawn'] is True and cur.get('wd_step') != cur['step']:     # the first pass of the step with the net withdrawn
+                    r['fb_reason'] = repr(getattr(me, '_fb_reason', None)); cur['wd_step'] = cur['step']
                 # the step's accepted update under each rule: drop -> Phi(u_k) (|d_k|), else u_k + d_k + c_k
                 r.update(trace_applied_norm=(d if drop else dc), trace_corrected_update_norm=dc, trace_rho_fallback=r['q_resid'], trace_q_phi_secant=r['q_phi_secant'], trace_q_drate=r['q_drate'], trace_q_stop_is=r['q_stop_is'],
                          trace_c_over_d=(c / d if d > 0 else math.nan), trace_q_in_pass0_source=(getattr(me, '_q_in_pass0_source', '') if int(L['it']) == 0 else ''), trace_drate_bound=drb, trace_drate_ok=(bool(drb <= thr) if crate else ''),

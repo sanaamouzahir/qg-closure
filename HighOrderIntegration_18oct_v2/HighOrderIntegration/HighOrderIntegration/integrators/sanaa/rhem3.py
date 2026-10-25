@@ -71,15 +71,25 @@ STOP_BOUND_CODE = {'q': 0.0, 'exact': 1.0}     # the record field 'stop_bound' (
 #     7b. the floor REPLACES g6 rule 4: no floor test before the net. The net runs, its correction is applied, and the floor is
 #         tested on the FULL applied update, |D_k| <= newton_tol (1 + |u_P|) -> accept u_k + D_k (D_k = d_k + c_k; D_k = d_k on
 #         a pass with no net: base, gated-off). The bound test is the stop rule's, unchanged. Option pass_floor is refused.
+#   'g8_20261025' (25 Oct, Sanaa; opt-in through rules_v, the default stays g7): g7 + ONE change, rule 8 (net withdrawal):
+#     8.  in a net arm, when an attempt would be REJECTED by its rate test on pass k -- pass rate rho > 1 (rule 6), the slow-pass
+#         cap reached (rule 2), or the first-step predictor-fallback trigger -- while plain Phi is still contracting on that pass,
+#         q_Phi < picard_rate (q_Phi = the Phi-secant |d_k - d_{k-1} + D_{k-1}| / |D_{k-1}| along the applied update), the net
+#         is WITHDRAWN for the rest of the step: pass k applies plain Phi(u_k) = u_k + d_k (a post-net failure drops c_k) and every
+#         later pass of the step (retries included) is a plain-Phi pass with base's rate test, as a gated-off pass. Counted once
+#         per step in m_net_withdrawn_steps; self._fb_reason = ('net_withdrawn', k, rho, q_Phi, 'pre-net' | 'post-net') (record).
+#         Evidence (job 1903872, 25 (arm, cell) rejected-regime cases): every rejection was this rate test with q_Phi <= 0.89 on
+#         the failing pass, and the net-corrected iterate was further from u* than plain Phi in every rejected attempt.
 RULES_G6 = 'g6_20261023'
 RULES_G7 = 'g7_20261024'
 RULES_LEGACY = 'legacy_1903709'
-RULES_V = (RULES_G7, RULES_G6, RULES_LEGACY)
+RULES_G8 = 'g8_20261025'
+RULES_V = (RULES_G7, RULES_G6, RULES_LEGACY, RULES_G8)
 RULES_DEFAULT = RULES_G7
 G6_RATE = 0.98                        # rule 1: the slow-pass threshold AND the stop-factor cap (the same q in both; g7 too)
 STOP_QCAP = G6_RATE                   # 'exact': the contraction rate is capped here, so q / (1 - q) <= 49
 STOP_QCAP_LEGACY = 0.9                # legacy_1903709: q / (1 - q) <= 9
-PICARD_RATE_DEFAULT = {RULES_G7: G6_RATE, RULES_G6: G6_RATE, RULES_LEGACY: 0.5}     # picard_rate when the option is absent
+PICARD_RATE_DEFAULT = {RULES_G7: G6_RATE, RULES_G6: G6_RATE, RULES_LEGACY: 0.5, RULES_G8: G6_RATE}     # picard_rate when the option is absent
 PASS_CAP_MSG = 'corrections reached the 60-pass cap without the stop bound or the floor (rule 7a)'
 # training-data generation (datasets / passdata / Step1..Step3 data / tight_targets) keeps the LEGACY rules: its records must stay
 # those the existing nets were trained on (test_record_identity, the data lanes' own identity tests). Moving data generation to
@@ -364,7 +374,7 @@ class RHEM3(RHEM2):
         rv = self.opts.get('rules_v', RULES_DEFAULT)
         if rv not in RULES_V: raise ValueError(f'rules_v={rv!r}: one of {RULES_V}')
         # _g6: the g6 rules 1, 2, 3, 5, 6 are on (g6 AND g7); _g7: the 24 Oct rules 7a (60-pass cap rejects) and 7b (floor on |D_k|)
-        self.rules_v = rv; self._g7 = rv == RULES_G7; self._g6 = rv in (RULES_G6, RULES_G7)
+        self.rules_v = rv; self._g8 = rv == RULES_G8; self._g7 = rv in (RULES_G7, RULES_G8); self._g6 = rv in (RULES_G6, RULES_G7, RULES_G8)
         self._qcap = STOP_QCAP if self._g6 else STOP_QCAP_LEGACY
         self._rs = RunStats()      # record-only run metrics (benchmark/run_metrics.py)
         ps = self.opts.get('pass_stop')
@@ -638,6 +648,7 @@ class RHEM3(RHEM2):
         picard_rate = self._picard_rate; solver = self.opts.get('solver', 'hybrid')      # read at every step (opts may be updated after construction)
         stop = {}      # RECORD-ONLY diagnostics of the stop (R19, 19 Oct night): written into the step record, never read by the scheme
         sbound = self.opts.get('stop_bound', 'q'); qcap = self._qcap; rs = self._rs; att = ['main']     # att: the attempt kind (record only)
+        wd = [False]       # g8 rule 8: the net withdrawn for the rest of THIS step (every attempt of it); never set under g7 / g6 / legacy
         nrec = self.opts.get('nn2_recorder')     # NN2 in-loop recorder (record only; absent -> every nrec line below is skipped)
         def corrections(uP, fb_on_switch=False):
             stop.clear(); rs.begin(att[0])
@@ -677,7 +688,19 @@ class RHEM3(RHEM2):
                         self._gate_q = gq; self._gate_on = (self._gate < 0) if math.isinf(self._gate) else (gq > self._gate); gate_off = not self._gate_on
                         # a gated-off pass is a BASE pass: rate test and refresh condition on the applied |D_{k-1}| (= base's nd_prev)
                         if gate_off and it > 0: rho = ndp / self._last_delta if self._last_delta > 0 else 0.0
+                    if wd[0]:      # g8 rule 8: net withdrawn for the rest of the step -> a plain-Phi pass, base's rate test (as gated off)
+                        gate_off = True; rho = (ndp / self._last_delta if self._last_delta > 0 else 0.0) if it > 0 else 0.0
                     _V('scale', u.size); _B('norm', u.size)
+                    if (self._g8 and not wd[0] and not gate_off and it > 0 and self.opts.get('pass_net') and solver == 'hybrid' and rho > picard_rate
+                            and ((fb_on_switch and rho > max(picard_rate, 2.0 * self.crate_p)) or rho > 1.0
+                                 or (self._slow_noop and slow >= self.opts.get('max_refresh', 3)))):
+                        # g8 rule 8 (pre-net rate test): this pass would reject the attempt; withdraw the net when plain Phi still
+                        # contracts on it, q_Phi = |d_k - d_{k-1} + D_{k-1}| / |D_{k-1}| < picard_rate (the ML-N secant, formed here)
+                        dl = self._du_prev; qw = float(np.linalg.norm(dup - self._dup_prev + dl) / max(np.linalg.norm(dl), 1e-300))
+                        _B('axpy', u.size, 2); _B('norm', u.size, 2)
+                        if qw < picard_rate:
+                            rs.on_rate(rho, picard_rate); wd[0] = True; rs.n_net_withdrawn += 1
+                            self._fb_reason = ('net_withdrawn', it, float(rho), qw, 'pre-net'); gate_off = True; rho = 0.0   # this pass: plain Phi(u_k)
                     if solver == 'hybrid' and rho > picard_rate:
                         if tmode and nd_prev <= 1e3 * self.opts['pass_tight'] * nu:
                             # data lane: a rate test failing within 1e3 x pass_tight of the fixed point is round-off, not divergence:
@@ -769,6 +792,14 @@ class RHEM3(RHEM2):
                         # test on D_k = Phi^(u_k) - u_k = d_k + c_k, rho_D = |D_k| / |D_{k-1}| (the net call is part of evaluating Phi^, as base pays Phi)
                         rhoD = float(np.linalg.norm(du)) / nd_prev if nd_prev > 0 else 0.0; _B('norm', u.size)
                         if not (solver == 'hybrid' and rhoD > picard_rate): break
+                        if (self._g8 and not wd[0] and np.isfinite(phi_secant) and phi_secant < picard_rate
+                                and ((fb_on_switch and rhoD > max(picard_rate, 2.0 * self.crate_p)) or rhoD > 1.0
+                                     or (self._slow_noop and slow >= self.opts.get('max_refresh', 3)))):
+                            # g8 rule 8 (post-net rate test): this pass would reject the attempt while plain Phi contracts on it
+                            # (q_Phi = this pass's Phi-secant < picard_rate): drop c_k, apply plain Phi(u_k), net withdrawn for the step
+                            rs.on_rate(rhoD, picard_rate); wd[0] = True; rs.n_net_withdrawn += 1
+                            self._fb_reason = ('net_withdrawn', it, float(rhoD), float(phi_secant), 'post-net')
+                            du = dup; corr = None; self._net_corr = 0.0; gate_off = True; break
                         rs.on_rate(rhoD, picard_rate)
                         if fb_on_switch and rhoD > max(picard_rate, 2.0 * self.crate_p): self._fb_reason = ('rate', it, rhoD); raise _PredFallback()
                         if self._g6 and rhoD > 1.0: rs.reject('rate_gt1'); raise RuntimeError('pass rate > 1 (rule 6)')     # rule 6 on the post-net rate

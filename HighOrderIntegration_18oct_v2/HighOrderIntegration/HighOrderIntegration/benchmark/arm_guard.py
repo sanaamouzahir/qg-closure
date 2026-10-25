@@ -71,7 +71,12 @@ def check_arms(spec, rules, echo=print):
     for k in keys:
         if k not in AT.ARMS: raise Refuse(f'arm {k!r} is not in benchmark/arm_tree.py ARMS (no folder name): add it there')
         if AT.is_placeholder(k): raise Refuse(f'arm {k!r} is a placeholder in arm_tree.ARMS (no spec)')
-        if f'{k}={AT.ARMS[k]["spec"]}' not in [e.strip() for e in spec.split(';')]:
+        # 25 Oct: a job may run the table arm under another rule set by appending rules_v=<the job's rules> (g7 / g8 campaigns);
+        # the suffix is accepted only with exactly the --rules tag, everything before it must be the table's spec
+        ents = [e.strip() for e in spec.split(';')]
+        for sfx in (f',rules_v={rules}', f':rules_v={rules}'):
+            ents = [e[:-len(sfx)] if e.endswith(sfx) else e for e in ents]
+        if f'{k}={AT.ARMS[k]["spec"]}' not in ents:
             raise Refuse(f'arm {k!r}: the job spec differs from arm_tree.ARMS spec {AT.ARMS[k]["spec"]!r}')
     echo(f'arm_guard: {len(keys)} arm keys plain, unique, in the arm table with its spec')
     known = known_options()
@@ -90,7 +95,7 @@ def check_arms(spec, rules, echo=print):
         except Exception as e: raise Refuse(f'arm {k}: the constructor refused {scheme}:{opts}: {type(e).__name__}: {e}')
         rv = getattr(s, 'rules_v', None)
         if rv != rules: raise Refuse(f'arm {k}: the integrator runs rules_v={rv!r}, required {rules!r}')
-        if rules in (R3.RULES_G6, R3.RULES_G7):      # g7 keeps g6 rule 1
+        if rules in (R3.RULES_G6, R3.RULES_G7, getattr(R3, 'RULES_G8', R3.RULES_G7)):      # g7 / g8 keep g6 rule 1
             pr, qc = float(s._picard_rate), float(s._qcap)
             if pr != R3.G6_RATE or qc != R3.G6_RATE:
                 raise Refuse(f'arm {k}: picard_rate {pr} / stop-factor cap {qc}, rule 1 requires both = {R3.G6_RATE}')
