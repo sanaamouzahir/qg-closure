@@ -93,13 +93,13 @@ def read_source(tables):
     out = {}
     for gm, d in sorted(AP.discover(tables).items()):
         e = {}
-        if not d.get('rows') or not os.path.isfile(d['rows']): raise InputError(f'{tables}: rows table of {gm} missing')
-        have = [k for k in TABLE_KEYS[1:] if d.get(k) and os.path.isfile(d[k])]
+        if not d.get('rows') or not os.path.isfile(AP.lp(d['rows'])): raise InputError(f'{tables}: rows table of {gm} missing')
+        have = [k for k in TABLE_KEYS[1:] if d.get(k) and os.path.isfile(AP.lp(d[k]))]
         if have and len(have) != len(TABLE_KEYS) - 1: raise InputError(f'{tables}: {gm} has compare tables {have} only (all four or none)')
         for k in TABLE_KEYS:
             p = d.get(k)
-            if not p or not os.path.isfile(p): e[k] = None; continue
-            with open(p, newline='', encoding='utf-8') as fh:
+            if not p or not os.path.isfile(AP.lp(p)): e[k] = None; continue
+            with open(AP.lp(p), newline='', encoding='utf-8') as fh:
                 rd = csv.DictReader(fh); e[k] = (p, list(rd.fieldnames or []), list(rd))
         out[gm] = e
     return out
@@ -259,6 +259,8 @@ def run(main_tables, gen_work, root, job_id, run_date, run_time, dry_run=False, 
     S, vals, n = [], [], collections.Counter()
     for lab, sub, eq, d in sources:
         src = read_source(d)
+        bare = [f'{g}_M{M}' for (g, M), e in src.items() if e['cells'] is None and (lab == 'main' or M != 256)]
+        if bare: raise InputError(f'{d}: no compare tables for {bare} (rows-only is accepted for the unseen-equation M 256 groups only)')
         rules = {r.get('scheme_rules') for e in src.values() for r in e['rows'][2] if r.get('scheme_rules')}
         if rules != {RULES}: raise InputError(f'{d}: scheme rules {sorted(rules)} (expected {{{RULES}}})')
         if not any(r.get('arm') == ARM for e in src.values() for r in e['rows'][2]): raise InputError(f'{d}: no row of the arm {ARM}')
@@ -308,6 +310,9 @@ def run(main_tables, gen_work, root, job_id, run_date, run_time, dry_run=False, 
     if old is not None and open(AP.lp(readme), 'rb').read() != old: say(f'high_q_plots: ERROR: {readme} changed'); rc = 3
     for k in exp:
         if r['png'].get(k, 0) == 0: say(f'high_q_plots: ERROR: {k} has plottable data but 0 PNG'); rc = 3
+    for k in kinds:                   # this job's scope is fixed: every kind of the arm folder must be drawn (mock run 25 Oct:
+        if r['png'].get(k, 0) == 0:   # an older arm_plots found no compare tables and the job still said OK)
+            say(f'high_q_plots: ERROR: kind {k} of the arm folder got 0 PNG'); rc = 3
     png, om = q_plots(vals, root, rn)
     for k in Q_KINDS:
         if not png[k]: say(f'high_q_plots: ERROR: {k}: 0 PNG'); rc = 3
