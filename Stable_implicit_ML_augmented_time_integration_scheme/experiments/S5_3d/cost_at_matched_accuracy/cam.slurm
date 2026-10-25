@@ -36,7 +36,7 @@ echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  partition ${SLURM
 chk() { local f=$1 want=$2 got; [ -n "$DRY" ] && { echo "== (dry) gate $f"; return 0; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (cost_at_matched_accuracy/code/cam_stamp.py)
-chk $D/experiments/S5_3d/cost_at_matched_accuracy/code/cam.py ce41bb65cf4045f859f348bda6b0a6937e79ce64d5e189a3bd32972588c24882
+chk $D/experiments/S5_3d/cost_at_matched_accuracy/code/cam.py 8edb9658ef6f38c6005cb980da5690e43cc45a42038dc9211d9953032347e6f0
 chk $D/experiments/S5_3d/cost_at_matched_accuracy/code/plots_cam.py 8a8d4baef2033f3f18514e7e3f9578524cd9cd685db186a7f24db051d82333f5
 chk $D/experiments/S5_3d/warm_start_and_learned_estimate/code/wle.py 1e6bd961594c710efa3a328cea079d55e6d2ddfdc19356f7a91e66671dc9a382
 chk $D/integrators/baseline/ark3.py 8f581a2c61d32abb3971fbd6e2368bfa279789208be76e1853253b9797000d53

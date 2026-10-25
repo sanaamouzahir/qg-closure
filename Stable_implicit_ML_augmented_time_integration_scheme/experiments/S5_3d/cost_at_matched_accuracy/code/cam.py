@@ -35,6 +35,11 @@ for _d in (ROOT, os.path.join(S5, "code"), WLE_CODE, CODE):
 import wle as W  # noqa: E402  (s5_run -> e31ctx before jax)
 
 S5R = W.S5R
+# the 128^3 resolution twins (E31 contexts; RK3 h/4 references on the pool): test cases of a resolution campaign only
+for _k, _w in (("H1_128", "strong heater 128^3"), ("HOT_128", "hot conduction bump 128^3"),
+               ("Q1a_128", "weak heater 128^3")):
+    W.SPLIT.setdefault(_k, "test")
+    W.CASE_WORDS.setdefault(_k, _w)
 CAMPAIGN = "cost_at_matched_accuracy_20261025"
 METHODS = ("production", "best", "rk3", "ark3", "oracle_start", "converged")
 FOLDER = {"production": "three_step_scheme_production", "best": "best_ml_augmented_three_step_scheme",
