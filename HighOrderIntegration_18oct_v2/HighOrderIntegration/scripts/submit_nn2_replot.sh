@@ -92,11 +92,13 @@ D = AP.load(sys.argv[1])
 for k in AT.ARMS:
     if k in D["arms"] and (not want or k in want): print("ARM", k, AT.folder(k))'
 arm_lines() { pyq -c "$ARMS_PY" "$1" "$2" "${3:-}" | grep '^ARM '; }
-tables_ok() {   # dir lo hi: rows + 4 compare tables of (lo, 256) and (hi, 1024)
-  local d="$1" g m t miss=""
+tables_ok() {   # dir lo hi: rows of (lo, 256) and (hi, 1024); per (group, M) the 4 compare tables ALL or NONE (25 Oct fix: the
+                # generalisation job wrote compare tables at M 1024 only; an M 256 group with rows only gets the rows-based kinds)
+  local d="$1" g m t miss="" have
   for gm in "$2:256" "$3:1024"; do g="${gm%%:*}"; m="${gm##*:}"
     [ -f "$d/rows_${g}_M${m}.csv" ] || miss="$miss rows_${g}_M${m}.csv"
-    for t in cells order stability_limits equal_error; do [ -f "$d/compare_${g}_M${m}_${t}.csv" ] || miss="$miss compare_${g}_M${m}_${t}.csv"; done
+    have=0; for t in cells order stability_limits equal_error; do [ -f "$d/compare_${g}_M${m}_${t}.csv" ] && have=$((have + 1)); done
+    [ "$have" = 0 ] || [ "$have" = 4 ] || miss="$miss compare_${g}_M${m}_*.csv($have of 4)"
   done
   [ -z "$miss" ] || { echo "$miss"; return 1; }
 }
@@ -133,7 +135,10 @@ if [ "$DO_GEN" = 1 ]; then
   IDG="$TESTING/json/$GEN_C/job_identity_rules_${RULES}.txt"
   if [ ! -f "$IDG" ]; then warn "generalisation campaign: no job identity $IDG: SKIPPED"
   else
-    RUNF_G="run_$(sed -n 's/^run_date //p' "$IDG" | tr -d '\r')_$(sed -n 's/^run_time //p' "$IDG" | tr -d '\r')_rules_${RULES}"
+    # 25 Oct fix: the raw work folder carries the identity's run_folder name (run_<date>_rules_<tag>, no time); the old
+    # run_<date>_<time>_rules_<tag> construction named a folder that never existed and every equation was SKIPPED
+    RUNF_G="$(sed -n 's/^run_folder //p' "$IDG" | tr -d '\r')"
+    [ -n "$RUNF_G" ] || RUNF_G="run_$(sed -n 's/^run_date //p' "$IDG" | tr -d '\r')_$(sed -n 's/^run_time //p' "$IDG" | tr -d '\r')_rules_${RULES}"
     W_G="$TESTING/${GEN_SUB}_raw_work/$RUNF_G"
     mapfile -t CASES < <(pyq -m HighOrderIntegration.benchmark.generalisation cases | grep -E '^[a-z0-9_]+ G[A-Za-z0-9]+ G[A-Za-z0-9]+ F[0-9]+$')
     [ "${#CASES[@]}" = 5 ] || die "generalisation cases gave ${#CASES[@]} equations (expected 5)"
