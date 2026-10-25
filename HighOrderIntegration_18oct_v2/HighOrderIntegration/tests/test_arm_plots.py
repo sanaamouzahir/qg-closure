@@ -64,9 +64,11 @@ def _rw(path, fn):
 # ------------------------------------------------------------------------------------------------ the table / names
 def test_table_is_the_final_nine():
     AT.check_table()
-    assert [a['folder'] for a in AT.ARMS.values()] == FINAL
+    assert [a['folder'] for k, a in AT.ARMS.items() if k not in AT.RETRAINED_JOB_KEYS[2:]] == FINAL     # the g6 nine, in order
+    assert [AT.ARMS[k]['folder'] for k in AT.RETRAINED_JOB_KEYS[2:]] == ['offline_sampled_design_A_net_Dk_stop_gate_q0p2', 'offline_sampled_design_A_net_Dk_stop',
+                                                                  'offline_sampled_design_B_net_Dk_stop_gate_q0p2', 'offline_sampled_design_B_net_Dk_stop']   # 25 Oct
     assert 'N2loop_eps_phi' in {k for k in AT.ARMS if AT.is_placeholder(k)}
-    assert AT.job_keys() == [k for k in AT.ARMS if k != 'N2loop_eps_phi']        # Sanaa 23 Oct: not in these zips
+    assert AT.job_keys() == [k for k in AT.ARMS if k != 'N2loop_eps_phi' and k not in AT.RETRAINED_JOB_KEYS[2:]]   # Sanaa 23 Oct: not in these zips; 25 Oct retrained-net arms: their own campaign
 
 
 def test_campaign_levels():

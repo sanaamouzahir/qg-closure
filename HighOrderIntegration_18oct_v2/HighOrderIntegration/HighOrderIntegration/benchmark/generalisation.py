@@ -238,7 +238,7 @@ def arm_specs():
     from . import arm_tree as AT
     out = []
     for k, a in AT.ARMS.items():
-        if k in ARMS_LEFT_OUT: continue
+        if k in ARMS_LEFT_OUT or not a.get('in_job', True): continue      # 25 Oct: the retrained-net arms (in_job False) are not in this lane
         sp = a['spec']
         if k in FILL_SPECS:
             if sp is not None and sp != FILL_SPECS[k]: raise ValueError(f'arm {k}: the table spec {sp!r} differs from {FILL_SPECS[k]!r}')

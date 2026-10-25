@@ -457,7 +457,11 @@ def _ml_sites(s):
         else: b = [('direct', F2.pred_channels2 if s.opts.get('pred') in ('ml', 'auto') else F2.pred_channels)]
         out.append((net, b, 'predictor'))
     if d.get('_ml_pass') is not None:
-        out.append((d['_ml_pass'][0], [('lambda', (v3f() if d.get('_v3_pass') else v2f()).pass_channels)], 'pass net'))
+        if d.get('_nn2_pass'):     # 25 Oct: the NN2 pass branch of rhem3 (ml/nn2) builds its channels with features.runtime_channels
+            from ..ml.nn2 import features as N2F                 # (lambda key feat[_nn2_ch]), never the v2 / v3 pass_channels
+            out.append((d['_ml_pass'][0], [('lambda', N2F.runtime_channels)], 'pass net'))
+        else:
+            out.append((d['_ml_pass'][0], [('lambda', (v3f() if d.get('_v3_pass') else v2f()).pass_channels)], 'pass net'))
     if d.get('_ml_np') is not None:
         out.append((d['_ml_np'][0], [('lambda', v2f().np_channels)], 'N-predictor net'))
     if d.get('_ndot') is not None:

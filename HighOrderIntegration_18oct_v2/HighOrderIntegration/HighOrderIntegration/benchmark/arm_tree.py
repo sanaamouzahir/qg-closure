@@ -45,6 +45,10 @@ def campaign_path(campaign=MAIN_CAMPAIGN, equation=None, model=MODEL):
 
 
 CAMPAIGN_NN2ONLY = os.path.join(MODEL, MAIN_CAMPAIGN)       # the default campaign path (main job)
+# 25 Oct: the MODEL folder of the NN2 nets retrained on the trajectory-independent sampled records (ml/nn2, designs A / B, job of
+# HOI_nn2_training_20261024: models nn2_A_sampled_w4 / nn2_B_sampled_w4, offline training, never in the loop). Its main campaign
+# reuses MAIN_CAMPAIGN (the same 234 full-T cells of test groups 1 and 5) under rules g7_20261024.
+MODEL_NN2_RETRAINED = 'Step1_NoML_Step2_NNcorrection_Step3_NNest_NN2retrained_sampled'
 TYPES = ('png', 'csv', 'json', 'log')
 ALL_ARMS = 'all_arms_side_by_side'
 BASE = 'base'
@@ -64,6 +68,7 @@ GROUP_WORDS = {'T1': 'test_group_1', 'T5': 'test_group_5'}
 TABLE_WORDS = {'rows': 'runs', 'cells': 'error_and_cost_per_run', 'order': 'order_of_accuracy',
                'stability_limits': 'largest_stable_step', 'equal_error': 'cost_ratio_at_equal_error'}
 _N2 = 'rHEM3-base:pass_net=n2_v3'; _N2L = 'rHEM3-base:pass_net=n2_v3_loop1'
+_NA = 'rHEM3-base:pass_net=nn2_A_sampled_w4'; _NB = 'rHEM3-base:pass_net=nn2_B_sampled_w4'     # 25 Oct: the retrained NN2 nets
 
 def _a(folder, formula, reference, spec, label=None, hue=None, net=True, in_job=True):
     return dict(folder=folder, formula=formula, reference=reference, spec=spec, label=label, hue=hue, net=net, in_job=in_job)
@@ -79,6 +84,10 @@ TITLES = {
     'N2loop_drate_dc': r'In-loop net, stop on $|D_k|$ + change-in-correction charge',
     'N2loop_eps_phi': r'In-loop net, $\tilde\varepsilon$-weighted $\Phi$ bound',
     'N2loop_Drate_gate20': r'In-loop net, stop on $|D_k|$, gate $q>0.2$',
+    'NN2A_Drate_gate20': r'Design A net (offline, sampled points), stop on $|D_k|$, gate $q>0.2$',
+    'NN2A_Drate': r'Design A net (offline, sampled points), stop on $|D_k|$',
+    'NN2B_Drate_gate20': r'Design B net (offline, sampled points + secant), stop on $|D_k|$, gate $q>0.2$',
+    'NN2B_Drate': r'Design B net (offline, sampled points + secant), stop on $|D_k|$',
 }
 
 # ------------------------------------------------------------------------------------------------ THE table (edit here only)
@@ -114,7 +123,36 @@ ARMS = {
                               'In-loop net, D_k stop rule, net called only when the latest Phi rate q_Phi > 0.20 (a gated-off pass is plain Picard).', 'N2loop_Drate',
                               _N2L + ',pass_stop=corrected_rate,pass_gate=0.2',
                               label=r'SANAA + NN2 (in-loop training), stop on $\hat\Phi$ rate, NN2 gated at $q_\Phi>0.2$', hue='#8ab17d'),
+    # 25 Oct: the retrained NN2 nets (ml/nn2; OFFLINE training on trajectory-independent sampled points u = u* - e, never in the
+    # loop; models D/models/nn2_A_sampled_w4 and nn2_B_sampled_w4). Not in the g6 job lists (in_job False): they run in the
+    # retrained-net campaign only (scripts/submit_nn2_retrained_fullT_g7.sh, RETRAINED_JOB_KEYS below).
+    'NN2A_Drate_gate20': _a('offline_sampled_design_A_net_Dk_stop_gate_q0p2',
+                            'Design A net (fixed map: inputs are the point u_k only, no history), trained offline on sampled points '
+                            'u = u* - e; u_{k+1} = Phi(u_k) + c_k; stop when q_D/(1-q_D) |D_k| <= theta e_prev, D_k = d_k + c_k, '
+                            'q_D = |D_k|/|D_{k-1}|; the net is called only when the latest Phi rate q_Phi > 0.20 (a gated-off pass is '
+                            'plain Picard).', 'N2loop_Drate_gate20', _NA + ',pass_stop=corrected_rate,pass_gate=0.2',
+                            label=r'SANAA + NN2 design A (sampled offline training), stop on $\hat\Phi$ rate, NN2 gated at $q_\Phi>0.2$',
+                            hue='#e85d04', in_job=False),
+    'NN2A_Drate': _a('offline_sampled_design_A_net_Dk_stop',
+                     'Design A net (fixed map), trained offline on sampled points; stop when q_D/(1-q_D) |D_k| <= theta e_prev '
+                     '(no gate: the net runs on every pass the plain-Phi test does not stop).', 'NN2A_Drate_gate20',
+                     _NA + ',pass_stop=corrected_rate',
+                     label=r'SANAA + NN2 design A (sampled offline training), stop on $\hat\Phi$ rate', hue='#f48c06', in_job=False),
+    'NN2B_Drate_gate20': _a('offline_sampled_design_B_net_Dk_stop_gate_q0p2',
+                            'Design B net (design A inputs + the secant of the previous applied update: D_{k-1}/s, '
+                            '(d_k - d_{k-1} + D_{k-1})/s, has_history), trained offline on sampled points; same D_k stop rule and gate '
+                            'q_Phi > 0.20 as the design A arm. Path dependent: the D_k rate is not a fixed-map rate for this net.',
+                            'NN2A_Drate_gate20', _NB + ',pass_stop=corrected_rate,pass_gate=0.2',
+                            label=r'SANAA + NN2 design B (sampled offline training), stop on $\hat\Phi$ rate, NN2 gated at $q_\Phi>0.2$',
+                            hue='#3a0ca3', in_job=False),
+    'NN2B_Drate': _a('offline_sampled_design_B_net_Dk_stop',
+                     'Design B net, trained offline on sampled points; D_k stop rule, no gate.', 'NN2B_Drate_gate20',
+                     _NB + ',pass_stop=corrected_rate',
+                     label=r'SANAA + NN2 design B (sampled offline training), stop on $\hat\Phi$ rate', hue='#4895ef', in_job=False),
 }
+# the retrained-net campaign (25 Oct, adopted baseline of 24 Oct + the two new nets): base, the current best reference rerun under
+# g7, and per new net the adopted stop rule (D_k + gate 0.2) and the D_k stop without the gate
+RETRAINED_JOB_KEYS = ('base', 'N2loop_Drate_gate20', 'NN2A_Drate_gate20', 'NN2A_Drate', 'NN2B_Drate_gate20', 'NN2B_Drate')
 for _k, _v in ARMS.items(): _v['title'] = TITLES[_k]      # every arm has a title (KeyError at import otherwise)
 FOLDER_RE = re.compile(r'^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$')
 KEY_RE = re.compile(r'^[A-Za-z0-9_]+$')
