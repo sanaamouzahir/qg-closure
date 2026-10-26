@@ -172,9 +172,9 @@ FOLDERS="$(pyq -m HighOrderIntegration.benchmark.arm_tree --check "$ARMS_RUN")"
 [ "$(printf '%s\n' "$FOLDERS" | grep -c ' -> ')" = "${#KEYS[@]}" ] || die "arm_tree --check did not give one folder per arm: $FOLDERS"
 afolder() { printf '%s\n' "$FOLDERS" | awk -v k="$1" '$1==k && $2=="->" {print $3}'; }
 # ---- cases, groups, cells, price tables
-mapfile -t CASE_LINES < <(pyq "${HQ[@]}" cases | grep -E '^[a-z0-9_]+ (Q[A-Za-z0-9]+|-) (Q[A-Za-z0-9]+hiM|-) F[0-9]+ ([0-9]+|-) ([0-9,]+|-)$')
+mapfile -t CASE_LINES < <(pyq "${HQ[@]}" cases | grep -E '^[A-Za-z0-9_]+ (Q[A-Za-z0-9]+|-) (Q[A-Za-z0-9]+hiM|-) F[0-9]+ ([0-9]+|-) ([0-9,]+|-)$')
 [ "${#CASE_LINES[@]}" = 7 ] || die "high_q_throughout cases gave ${#CASE_LINES[@]} cases (expected 7)"
-mapfile -t GM_LINES < <(pyq "${HQ[@]}" group-ms | grep -E '^[a-z0-9_]+ Q[A-Za-z0-9]+ [0-9]+$')
+mapfile -t GM_LINES < <(pyq "${HQ[@]}" group-ms | grep -E '^[A-Za-z0-9_]+ Q[A-Za-z0-9]+ [0-9]+$')
 [ "${#GM_LINES[@]}" = 10 ] || die "high_q_throughout group-ms gave ${#GM_LINES[@]} (case, group, M) lines (expected 10)"
 HI_GROUPS="$(pyq "${HQ[@]}" groups | sed -n 's/^high //p' | tail -1)"
 [ -n "$HI_GROUPS" ] || die "no high groups"
