@@ -182,6 +182,7 @@ def _by_setting(rows, col):
 
 
 def _who(key): return (AT.BASE,) if key == AT.BASE else (key, AT.BASE)
+def _whoc(key, comparator_base=True): return _who(key) if comparator_base else (key,)    # the ML methods on a vs-comparators canvas
 
 
 def _png(root, campaign, key, kind, run, group, stem):
@@ -203,9 +204,10 @@ def _why(rs, what):
 
 
 # ------------------------------------------------------------------------------------------------ ladder kinds (cells)
-def ladder_kinds(key, g, M, cells, order, root, campaign, run, kinds, skips):
+def ladder_kinds(key, g, M, cells, order, root, campaign, run, kinds, skips, comparator_base=True):
     """cost_vs_error_vs_comparators / order_of_accuracy_vs_comparators (2 x 2 panels: this arm + base + the comparator pair) and,
-    for an ML arm, cost_vs_error_vs_base (one panel: this arm + base)"""
+    for an ML arm, cost_vs_error_vs_base (one panel: this arm + base); comparator_base=False: no base on the vs-comparators panels"""
+    wc = _whoc(key, comparator_base)
     by = _by_setting(cells, 'method')
     p = {(r.get('setting'), r.get('method')): f(r.get('order')) for r in order}
     XY = {'cost': lambda rs: _pts(rs, 'err', cost_of), 'order': lambda rs: _pts(rs, 'dt', lambda r: f(r.get('err')))}
@@ -213,6 +215,8 @@ def ladder_kinds(key, g, M, cells, order, root, campaign, run, kinds, skips):
         MP.square_log(ax)
         if what == 'cost': ax.set_xlabel(XERR); ax.set_ylabel(YCOST); ax.invert_xaxis()
         else: ax.set_xlabel(r'$\Delta t$'); ax.set_ylabel(XERR)
+        for a in ('x', 'y'):                # round labelled ticks (>= 3) on an axis spanning < 3 decades
+            round_log_ticks(ax, [p for l in ax.get_lines() for p in (l.get_xdata() if a == 'x' else l.get_ydata())], a)
     out, exp = collections.defaultdict(list), set()
     gw = AT.group_words(g, M)
     for (fam, st), meth in sorted(by.items()):
@@ -237,7 +241,7 @@ def ladder_kinds(key, g, M, cells, order, root, campaign, run, kinds, skips):
                 continue
             fig, axes = MP.frame(); drawn = []
             for ax, pair in zip(axes, MP.PAIRS):
-                for n in _who(key) + tuple(pair):
+                for n in wc + tuple(pair):
                     xs, ys = XY[what](meth.get(n, []))
                     if xs:
                         _line(ax, xs, ys, n)
@@ -248,7 +252,7 @@ def ladder_kinds(key, g, M, cells, order, root, campaign, run, kinds, skips):
             if not any(n in COMP_HUE for n in drawn):      # no comparator at all on this canvas: not written (listed as skipped)
                 plt.close(fig); continue
             exp.add(kind)
-            names = [n for n in _who(key) if n in drawn] + [c for c in COMPARATORS if c in drawn]
+            names = [n for n in wc if n in drawn] + [c for c in COMPARATORS if c in drawn]
             out[kind].append(_save(fig, _png(root, campaign, key, kind, run, gw, stem), ttl, [_proxy(n, text(n, what)) for n in names],
                                    ncol=2, bottom=0.13))
     return out, exp
@@ -261,19 +265,41 @@ def tick_name(n):
     return s if i < 0 else s[:i] + '\n' + s[i + 2:]
 
 
-def log_ticks(ax, vals, n=4):
-    """a log y axis whose data span less than 3 decades gets explicit ticks (>= 3 labelled values) instead of the bare
-    decade ticks matplotlib would label (possibly none)"""
-    import numpy as np
+def round_log_ticks(ax, vals, axis='y', pad=1.15):
+    """a log axis holding fewer than 3 powers of ten gets ROUND labelled ticks (m x 10^k, m from the coarsest mantissa set giving
+    >= 3 inside the data range +- pad) and no minor labels (the default minor labels of a 1-2 decade axis overlap); >= 3 powers of
+    ten: the default decade labels with the minor labels switched off. The axis orientation (inverted or not) is kept."""
     from matplotlib.ticker import NullFormatter, NullLocator
+    v = [x for x in vals if x > 0 and math.isfinite(x)]
+    if not v: return
+    A = ax.xaxis if axis == 'x' else ax.yaxis
+    A.set_minor_formatter(NullFormatter())
+    lo, hi = min(v) / pad, max(v) * pad
+    if sum(1 for k in range(math.floor(math.log10(lo)), math.ceil(math.log10(hi)) + 1) if lo <= 10.0 ** k <= hi) >= 3: return
+    t = []
+    for _ in range(8):                      # a narrow span (one point, one rung) is widened until >= 3 round ticks fit
+        for mant in ((1, 2, 5), (1, 2, 3, 5), (1, 1.5, 2, 3, 5, 7), (1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 7.5, 8, 9)):
+            t = sorted({m * 10.0 ** k for k in range(math.floor(math.log10(lo)) - 1, math.ceil(math.log10(hi)) + 1) for m in mant})
+            t = [x for x in t if lo <= x <= hi]
+            if len(t) >= 3: break
+        if len(t) >= 3: break
+        lo, hi = lo / 1.3, hi * 1.3
+    inv = A.get_inverted() if hasattr(A, 'get_inverted') else (ax.xaxis_inverted() if axis == 'x' else ax.yaxis_inverted())
+    lim = (hi, lo) if inv else (lo, hi)
+    (ax.set_xlim if axis == 'x' else ax.set_ylim)(*lim)
+    A.set_minor_locator(NullLocator())
+    (ax.set_xticks if axis == 'x' else ax.set_yticks)(t); (ax.set_xticklabels if axis == 'x' else ax.set_yticklabels)([f'{x:g}' for x in t])
+
+
+def log_ticks(ax, vals, n=4):
+    """a log y axis whose data span less than 3 decades gets explicit round ticks (>= 3 labelled values, round_log_ticks)
+    instead of the bare decade ticks matplotlib would label (possibly none)"""
     v = [x for x in vals if x > 0 and math.isfinite(x)]
     if not v: return
     lo, hi = min(v), max(v)
     if hi / lo >= 1000: return              # >= 3 decades: the default decade ticks already give >= 3 labels
     if hi / lo < 1.2: lo, hi = lo / 1.1, hi * 1.1
-    t = np.geomspace(lo, hi, n)
-    ax.set_ylim(lo / 1.15, hi * 1.15); ax.yaxis.set_minor_locator(NullLocator()); ax.yaxis.set_minor_formatter(NullFormatter())
-    ax.set_yticks(t); ax.set_yticklabels([f'{x:.3g}' for x in t])
+    round_log_ticks(ax, [lo, hi], 'y')
 
 
 def stable_step_kind(key, g, M, stab, root, campaign, run, skips):
@@ -345,17 +371,17 @@ def ee_cases(D):
     return by
 
 
-def cost_vs_M_kind(key, ee, root, campaign, run, skips):
+def cost_vs_M_kind(key, ee, root, campaign, run, skips, comparator_base=True):
     """cost_vs_M_at_equal_error_vs_comparators: C_meas(method) / C_meas(comparator) at equal error vs M, method = this arm (and
-    base, thinner); panels = comparator pairs, solid = first comparator, dashed = second"""
-    out, exp = [], False
+    base, thinner; not with comparator_base=False); panels = comparator pairs, solid = first comparator, dashed = second"""
+    out, exp = [], False; wc = _whoc(key, comparator_base)
     for (gw, fam, stem), d in sorted(ee.items()):
         if not any(a == key for k in d if k != '_params' for a in (k[0],)): continue
         exp = True; fig, axes = MP.frame(); drawn = []
-        Ms = sorted({M for k, pts in d.items() if k != '_params' and k[0] in _who(key) for M in pts})
+        Ms = sorted({M for k, pts in d.items() if k != '_params' and k[0] in wc for M in pts})
         for ax, pair in zip(axes, MP.PAIRS):
             ys_panel = []
-            for n in _who(key):
+            for n in wc:
                 for c, ls in zip(pair, ('-', '--')):
                     pts = d.get((n, c))
                     if not pts:
@@ -370,7 +396,7 @@ def cost_vs_M_kind(key, ee, root, campaign, run, skips):
             ax.set_ylabel(r'$C_{\mathrm{meas}}\,/\,C_{\mathrm{meas}}^{\mathrm{comparator}}$ at equal $\|e(T)\|$', fontsize=8)
             log_ticks(ax, ys_panel)
         if not drawn: plt.close(fig); continue
-        hs = [_proxy(n) for n in _who(key) if any(x[0] == n for x in drawn)]
+        hs = [_proxy(n) for n in wc if any(x[0] == n for x in drawn)]
         out.append(_save(fig, _png(root, campaign, key, 'cost_vs_M_at_equal_error_vs_comparators', run, gw, stem),
                          equation_title(fam, d['_params']), hs, ncol=1, bottom=0.12))
     return out, exp
@@ -396,10 +422,11 @@ def row_kind(key, kind, g, M, rows, root, campaign, run):
         for n in who:
             xs, ys = _pts(arms.get(n, []), 'dt', yfn, positive)
             if xs: _line(ax, xs, ys, n); drawn.append(n)
-        ax.set_xscale('log')
+        ax.set_xscale('log'); round_log_ticks(ax, [x for l in ax.get_lines() for x in l.get_xdata()], 'x')
         if yscale == 'integer':        # counts: integer ticks on a linear axis (0 visible)
             from matplotlib.ticker import MaxNLocator
-            ax.yaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=3)); ax.set_ylim(bottom=-0.5)
+            top = max([y for l in ax.get_lines() for y in l.get_ydata()] + [0.0])
+            ax.yaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=3)); ax.set_ylim(-0.5, max(2.5, top + 0.5))   # all-zero: 0,1,2
         ax.set_box_aspect(1); ax.grid(True, which='major', lw=0.3, alpha=0.5); ax.set_xlabel(r'$\Delta t$'); ax.set_ylabel(ylab)
         out.append(_save(fig, _png(root, campaign, key, kind, run, gw, stem), equation_title(fam, params, M), [_proxy(n) for n in drawn]))
     return out, exp
@@ -443,7 +470,7 @@ def breakdown_kind(key, g, M, rows, root, campaign, run, rtol=1e-9):
         dts = sorted({f(r['dt']) for n in who for r in sel[n]}, reverse=True)
         used = [c for c in comps if any(f(r.get(c)) > 0 for n in who for r in sel[n])]     # zero on every bar: dropped
         names_ = [component_words(c) for c in used]
-        fig, ax = _single(max(5.0, 0.5 * len(dts) * 2 + 2.0), 5.8); w = 0.4; top = 1.0
+        fig, ax = _single(max(8.0, 0.5 * len(dts) * 2 + 2.0), 6.4); w = 0.4; top = 1.0
         for j, n in enumerate(who):
             at = {f(r['dt']): r for r in sel[n]}; xs = [i for i, d in enumerate(dts) if d in at]
             if not xs: continue
@@ -461,7 +488,7 @@ def breakdown_kind(key, g, M, rows, root, campaign, run, rtol=1e-9):
         hs = [Patch(facecolor='white', edgecolor=color_of(n), hatch=None if n == AT.BASE else '//', label=shown(n)) for n in who]
         hs += [Patch(facecolor=comp_color(c), label=nm) for c, nm in zip(used, names_)]
         hs.append(Patch(facecolor=BK_COLOR, label=AT.COST_COMPONENT_WORDS['bookkeeping']))
-        out.append(_save(fig, _png(root, campaign, key, 'cost_breakdown', run, gw, stem), equation_title(fam, params, M), hs, ncol=3, bottom=0.24))
+        out.append(_save(fig, _png(root, campaign, key, 'cost_breakdown', run, gw, stem), equation_title(fam, params, M), hs, ncol=2, bottom=0.08 + 0.042 * math.ceil(len(hs) / 2)))
     return out, exp, bad
 
 
@@ -505,9 +532,10 @@ def stage_tables(D, key, root, campaign, run):
     return out
 
 
-def expected_kinds(key, D, kinds):
+def expected_kinds(key, D, kinds, ee_D=None):
     """the kinds that MUST give >= 1 PNG for this arm, decided from the tables BEFORE anything is drawn (so a plotting bug that
-    writes nothing is caught): the arm has a plottable point there (and, for a vs-comparators ladder kind, some comparator too)"""
+    writes nothing is caught): the arm has a plottable point there (and, for a vs-comparators ladder kind, some comparator too);
+    ee_D (a load() dict): the cost-vs-M kind is decided from ee_cases(ee_D) instead of ee_cases(D)"""
     cost = lambda rs: _pts(rs, 'err', cost_of)[0]; order = lambda rs: _pts(rs, 'dt', lambda r: f(r.get('err')))[0]
     exp = set()
     for (g, M), e in D['stems'].items():
@@ -521,19 +549,20 @@ def expected_kinds(key, D, kinds):
         for k, (yfn, _, _, pos, _) in ROW_KINDS.items():
             if _pts(mine, 'dt', yfn, pos)[0]: exp.add(k)
         if any(_ok(r) and f(r.get('Cmeas')) > 0 and f(r.get('dt')) > 0 for r in mine): exp.add('cost_breakdown')
-    if any(k[0] == key for d in ee_cases(D).values() for k in d if k != '_params'): exp.add('cost_vs_M_at_equal_error_vs_comparators')
+    if any(k[0] == key for d in ee_cases(D if ee_D is None else ee_D).values() for k in d if k != '_params'): exp.add('cost_vs_M_at_equal_error_vs_comparators')
     return {k for k in exp if k in kinds}
 
 
-def do_arm(key, D, root, campaign, run, job_id, rules, conv, kinds=None):
-    """every plot / table / README / json of one arm; returns dict(key, files, png={kind: n}, expected={kind}, bad, has_rows)"""
+def do_arm(key, D, root, campaign, run, job_id, rules, conv, kinds=None, comparator_base=True, ee_D=None):
+    """every plot / table / README / json of one arm; returns dict(key, files, png={kind: n}, expected={kind}, bad, has_rows);
+    comparator_base=False: no base on the vs-comparators cost / order / cost-vs-M canvases; ee_D: cost-vs-M from ee_cases(ee_D)"""
     kinds = [k for k in (kinds or AT.PLOT_KINDS) if k in AT.kinds_for(key)]
     png, exp, bad, skips = collections.Counter(), set(), [], []; files = []; del _DRAWN[:]; _ARM[0] = key
-    exp = expected_kinds(key, D, kinds)           # from the data, before drawing (the plotters' own flags are not used)
+    exp = expected_kinds(key, D, kinds, ee_D)     # from the data, before drawing (the plotters' own flags are not used)
     def add(kind, fs, ex):
         png[kind] += len(fs); files.extend(fs)
     for (g, M), e in sorted(D['stems'].items()):
-        o, ex = ladder_kinds(key, g, M, e['cells'], e['order'], root, campaign, run, kinds, skips)
+        o, ex = ladder_kinds(key, g, M, e['cells'], e['order'], root, campaign, run, kinds, skips, comparator_base)
         for k in kinds:
             if k in ('cost_vs_error_vs_comparators', 'order_of_accuracy_vs_comparators', 'cost_vs_error_vs_base'): add(k, o.get(k, []), k in ex)
         if 'largest_stable_step_vs_comparators' in kinds: add('largest_stable_step_vs_comparators', *stable_step_kind(key, g, M, e['stability'], root, campaign, run, skips))
@@ -541,7 +570,7 @@ def do_arm(key, D, root, campaign, run, job_id, rules, conv, kinds=None):
             if k in kinds: add(k, *row_kind(key, k, g, M, e['rows'], root, campaign, run))
         if 'cost_breakdown' in kinds:
             a, b, c = breakdown_kind(key, g, M, e['rows'], root, campaign, run); add('cost_breakdown', a, b); bad += c
-    if 'cost_vs_M_at_equal_error_vs_comparators' in kinds: add('cost_vs_M_at_equal_error_vs_comparators', *cost_vs_M_kind(key, ee_cases(D), root, campaign, run, skips))
+    if 'cost_vs_M_at_equal_error_vs_comparators' in kinds: add('cost_vs_M_at_equal_error_vs_comparators', *cost_vs_M_kind(key, ee_cases(D if ee_D is None else ee_D), root, campaign, run, skips, comparator_base))
     files.append(_write_text(os.path.join(AT.arm_dir(root, 'png', campaign, key), 'README.txt'), readme_text(key, conv, campaign)))
     files += stage_tables(D, key, root, campaign, run)
     jd = AT.arm_dir(root, 'json', campaign, key, run)

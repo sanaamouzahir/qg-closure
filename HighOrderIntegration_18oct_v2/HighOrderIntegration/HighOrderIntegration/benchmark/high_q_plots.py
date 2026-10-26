@@ -105,17 +105,31 @@ def read_source(tables):
     return out
 
 
-def equal_error_ratio(base_ladder, arm_row):
-    """(C_arm / C_base at the arm's error, status): evaluate._cost_at on the stable non-rejected base rungs with finite err, C > 0"""
+def base_cost_at_error(base_ladder, e):
+    """(C_base at error e, status): evaluate._cost_at (the production interpolation, no extrapolation) on the stable non-rejected
+    base rungs with finite err, C > 0 -- the ONE place the base cost at equal error is computed (L009)"""
     from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
-    e, c = f(arm_row.get('err')), f(arm_row.get('Cmeas'))
-    if not (math.isfinite(e) and e > 0 and math.isfinite(c) and c > 0): return math.nan, 'arm error or cost not finite'
     lad = [dict(err=f(r.get('err')), Cmeas=f(r.get('Cmeas'))) for r in base_ladder]
     lad = [r for r in lad if math.isfinite(r['err']) and r['err'] > 0 and math.isfinite(r['Cmeas']) and r['Cmeas'] > 0]
     if len(lad) < 2: return math.nan, 'base ladder has fewer than 2 usable rungs'
     bc = E._cost_at(lad, e, 'Cmeas')
     if not (math.isfinite(bc) and bc > 0): return math.nan, 'outside base ladder'
-    return c / bc, 'ok'
+    return bc, 'ok'
+
+
+def equal_error_ratio(base_ladder, arm_row):
+    """(C_arm / C_base at the arm's error, status): base_cost_at_error on the stable non-rejected base rungs"""
+    r, status = equal_error_parts(base_ladder, arm_row)
+    return r[0], status
+
+
+def equal_error_parts(base_ladder, arm_row):
+    """((C_arm / C_base(e_arm), C_base(e_arm)), status)"""
+    e, c = f(arm_row.get('err')), f(arm_row.get('Cmeas'))
+    if not (math.isfinite(e) and e > 0 and math.isfinite(c) and c > 0): return (math.nan, math.nan), 'arm error or cost not finite'
+    bc, status = base_cost_at_error(base_ladder, e)
+    if status != 'ok': return (math.nan, math.nan), status
+    return (c / bc, bc), 'ok'
 
 
 def cell_values(src, source, equation=None):
@@ -134,7 +148,7 @@ def cell_values(src, source, equation=None):
             if a is None:
                 out.append(dict(v, selected=False, reason='no row of the arm')); continue
             ladder = [r for r in rows if r.get('arm') == AT.BASE and (r.get('family'), r.get('setting'), ipart(r.get('M'))) == (fam, st, M) and AP._ok(r)]
-            eq, status = equal_error_ratio(ladder, a)
+            (eq, bce), status = equal_error_parts(ladder, a)
             same = f(a.get('Cmeas')) / f(b.get('Cmeas')) if f(b.get('Cmeas')) > 0 else math.nan
             used, which = (eq, 'equal error') if status == 'ok' else (same, 'same Nt')
             arej = AP.tb(a.get('rejected_regime'))
@@ -143,7 +157,7 @@ def cell_values(src, source, equation=None):
             elif used >= 1: why = f'not cheaper than base: cost ratio {used:.3f} ({which})'
             else: why = ''
             out.append(dict(v, arm_rejected_regime=arej, passes_per_step=f(a.get('passes_per_step')), fallbacks=f(a.get('nsubfb')),
-                            err=f(a.get('err')), Cmeas=f(a.get('Cmeas')), cost_ratio_same_Nt=same, cost_ratio_equal_error=eq,
+                            err=f(a.get('err')), Cmeas=f(a.get('Cmeas')), cost_ratio_same_Nt=same, cost_ratio_equal_error=eq, base_cost_at_arm_error=bce,
                             equal_error_status=status, cost_ratio_used=used, cost_ratio_used_is=which, selected=not why, reason=why))
     return out
 
