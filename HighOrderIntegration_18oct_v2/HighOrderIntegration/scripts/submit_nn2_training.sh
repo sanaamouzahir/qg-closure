@@ -13,18 +13,28 @@
 #   stage 3 train B  : design B (A + the secant of the previous applied update)     -> model version nn2_B_sampled_w<width>[_g]
 #   stage 4 evaluate : both versions on the validation records, epsilon per q band / family / error mode / history + A vs B table
 # In-loop records (variant 1) are NOT part of this job.
-# BUNDLE: the zip unpacks into its OWN folder inside the main bundle root D (D/HOI_nn2_training_20261024/), so the main bundle's
+# FIX 26 Oct (job 1903876 exit 1 after 41 h): a base setting folder without records.npz (a finished base run with 0 step records,
+#   by design no records.npz) raised FileNotFoundError in a Pool worker; Pool.starmap dropped the rest of that chunk and raised
+#   only after every chunk had finished. Now: stage 0 PREFLIGHT classifies every base setting folder the job needs (ok /
+#   source_empty = counted skip / base_missing) and refuses (exit 2, job and dry run) when base_missing > --max-missing-frac;
+#   stage 1 records every source_empty / base_missing / error per setting and continues, and fails (exit 1) at the END of a split
+#   only above the limit (summary json in the job log). Thread caps OMP/MKL/OPENBLAS/NUMEXPR = 1 exported for the whole job.
+# BUNDLE: the zip unpacks into its OWN folder inside the main bundle root D (D/HOI_nn2_training_fix_20261026/), so the main bundle's
 #   code (and any job running from it) is never touched and the main manifest guards never see these files. This bundle does NOT
 #   source D/scripts/env.sh (it would cd to D and import D's package); it sets the same environment itself and checks it against
 #   env.sh. Reads: D/data/<GEN>/{train,val} (base records), D/scripts/env.sh (check only). Writes: D/models/<new versions>,
 #   D/data/training/... (tree below). Nothing else.
 # Submit from this bundle folder (bash or csh, the same line):   qsub -cwd scripts/submit_nn2_training.sh [options]
 # Resume after a kill / time-out:   the SAME line again: finished stages are kept (records with meta.json, trained versions,
-#                                   written evaluations); the dates of the first job are reused (resume file below).
+#                                   written evaluations); the dates of the first job are reused (resume file below). The
+#                                   resume identity is the options line only (not the code manifest), so this fixed bundle
+#                                   reuses the records of job 1903876 (same options); each resuming job appends a resumed_job=
+#                                   line (job, commit, manifest sha) to the resume file.
 # Plan + every output folder + every guard, nothing runs:   bash scripts/submit_nn2_training.sh --dry-run [options]
 # Options: --width 4  --epochs 300  --global-ch  --per-step 8  --p-hist 0.6  --workers N (default NSLOTS, else 1)
 #          --limit K (pilot: first K settings per split)  --velocity-convention transport_speed|prescribed_only (default
 #          transport_speed, Sanaa 24 Oct)  --seed 0  --base-data DIR (default D/data/Step1_NoML_Step2_NNcorrection_Step3_NNest)
+#          --max-missing-frac 0.01 (base_missing settings allowed per split; NOT part of the resume options)
 # GUARDS (job and dry run; any failure = exit 2 before anything runs): per-file manifest scripts/nn2_training_manifest.sha256
 #   (built at packaging from the unpacked zip) matches; every package .py on disk is listed; no CRLF; no models/ in this bundle;
 #   the bundle sits in its own folder of D; D/scripts/env.sh sets banded/banded/banded/1/1/1; import gate (syntax pass for the
@@ -42,18 +52,21 @@
 # COMPUTE: ml/nn2 is pure numpy (CPU). Queue ib.q, -pe smp 16 (never ibamd.q, never h_vmem, no GPU). qg-env venv.
 # Exit: 0 every stage OK / done earlier; 1 a stage FAILED; 2 a guard refused. Dry run: 0 READY, 2 guard.
 ME=submit_nn2_training.sh
-BNAME=HOI_nn2_training_20261024
+BNAME=HOI_nn2_training_fix_20261026
 HARD_D=/gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator
 MANIFEST_REL=scripts/nn2_training_manifest.sha256
 GEN=Step1_NoML_Step2_NNcorrection_Step3_NNest
-DRY_RUN=0; WIDTH=4; EPOCHS=300; GCH=0; PER_STEP=8; P_HIST=0.6; WORKERS="${NSLOTS:-1}"; LIMIT=""; VCONV=transport_speed; SEED=0; BASE_DATA=""
+DRY_RUN=0; WIDTH=4; EPOCHS=300; GCH=0; PER_STEP=8; P_HIST=0.6; WORKERS="${NSLOTS:-1}"; LIMIT=""; VCONV=transport_speed; SEED=0; BASE_DATA=""; MAXMISS=0.01
+# thread caps for the WHOLE job (every python and every Pool worker inherits them): pure-numpy workers, one thread each
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --width) WIDTH="$2"; shift ;;  --epochs) EPOCHS="$2"; shift ;;  --global-ch) GCH=1 ;;  --per-step) PER_STEP="$2"; shift ;;
     --p-hist) P_HIST="$2"; shift ;;  --workers) WORKERS="$2"; shift ;;  --limit) LIMIT="$2"; shift ;;
     --velocity-convention) VCONV="$2"; shift ;;  --seed) SEED="$2"; shift ;;  --base-data) BASE_DATA="$2"; shift ;;
-    -h|--help) sed -n '9,43p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --max-missing-frac) MAXMISS="$2"; shift ;;
+    -h|--help) sed -n '9,53p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac; shift
 done
@@ -122,7 +135,7 @@ py_env() {   # the stage environment (subshell): qg-env + the env.sh values, THI
   export HOI_BUNDLE="$BUNDLE" HOI_ROOT="$BUNDLE" HOI_DATA="$DATA" HOI_MODELS="$D/models" HOI_RESULTS="$LOGD/results"
   export HOI_BACKEND=banded HOI_EXPECT_BACKEND=banded HOI_DATA_BACKEND=banded
   export HOI_GIT_HASH="$COMMIT"; export HOI_EXPECT_GIT="$HOI_GIT_HASH"
-  export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MPLBACKEND=Agg PYTHONUNBUFFERED=1
+  export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MPLBACKEND=Agg PYTHONUNBUFFERED=1
   PY=python3; [ -x "$VENV/bin/python3" ] && PY="$VENV/bin/python3"
   if [ "$DRY_RUN" = 1 ] && ! "$PY" -c 'import sys' >/dev/null 2>&1; then
     PY=""; for c in "$VENV/bin/python3" python3 python; do "$c" -c 'import sys' >/dev/null 2>&1 && { PY="$c"; break; }; done
@@ -131,6 +144,7 @@ py_env() {   # the stage environment (subshell): qg-env + the env.sh values, THI
 # ------------------------------------------------------------------ options -> versions, guards
 [[ "$WIDTH" =~ ^[0-9]+$ && "$EPOCHS" =~ ^[0-9]+$ && "$SEED" =~ ^[0-9]+$ && "$PER_STEP" =~ ^[0-9]+$ && "$WORKERS" =~ ^[0-9]+$ ]] || die "--width / --epochs / --seed / --per-step / --workers: integers"
 [ -z "$LIMIT" ] || [[ "$LIMIT" =~ ^[0-9]+$ ]] || die "--limit $LIMIT"
+[[ "$MAXMISS" =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]] || die "--max-missing-frac $MAXMISS: a fraction in [0, 1]"
 case "$VCONV" in transport_speed|prescribed_only) ;; *) die "--velocity-convention $VCONV: transport_speed | prescribed_only" ;; esac
 G=""; [ "$GCH" = 1 ] && G=_g
 VA="nn2_A_sampled_w${WIDTH}${G}"; VB="nn2_B_sampled_w${WIDTH}${G}"
@@ -159,6 +173,15 @@ print("nn2 modules import OK; rhem3 default rules", R.RULES_DEFAULT, "; paths.DA
 [ "$(printf '%s\n' "$IG" | sed -n 's/^rc=//p' | tail -1)" = 0 ] || die "import gate FAILED (nothing runs):
 $(printf '%s\n' "$IG" | grep -v '^rc=' | grep -iv '^warning' | tail -12)"
 printf '%s\n' "$IG" | grep -v '^rc=' | tail -3
+# ------------------------------------------------------------------ stage 0 preflight: every base setting folder the job needs
+PF=""; PFRC=0
+for sp in train val; do
+  out="$( (py_env; "$PY" -m HighOrderIntegration.ml.nn2.sample preflight "$sp" --max-missing-frac "$MAXMISS"$LIM; echo "rc=$?") 2>&1 | tr -d '\r')"
+  PF="$PF$(printf '%s\n' "$out" | grep -v '^rc=')
+"; [ "$(printf '%s\n' "$out" | sed -n 's/^rc=//p' | tail -1)" = 0 ] || PFRC=1
+done
+printf '%s' "$PF"
+[ "$PFRC" = 0 ] || die "preflight REFUSED: base_missing above --max-missing-frac $MAXMISS in a split (listed above; nothing runs)"
 model_done() { [ -f "$D/models/$1/weights.pkl" ] && [ -f "$D/models/$1/manifest.json" ]; }
 for v in "$VA" "$VB"; do
   if [ -e "$D/models/$v" ] && ! model_done "$v"; then die "$D/models/$v exists without a complete trained model (weights.pkl + manifest.json): move it aside, nothing is overwritten"; fi
@@ -167,8 +190,8 @@ for v in "$VA" "$VB"; do
 done
 # ------------------------------------------------------------------ plan
 LIM="${LIMIT:+ --limit $LIMIT}"; GFL=""; [ "$GCH" = 1 ] && GFL=" --global-ch"
-C1T="-m HighOrderIntegration.ml.nn2.sample generate train --per-step $PER_STEP --p-hist $P_HIST --workers $WORKERS --seed $SEED --velocity-convention $VCONV --out-root $REC$LIM"
-C1V="-m HighOrderIntegration.ml.nn2.sample generate val --per-step $PER_STEP --p-hist $P_HIST --workers $WORKERS --seed $SEED --velocity-convention $VCONV --out-root $REC$LIM"
+C1T="-m HighOrderIntegration.ml.nn2.sample generate train --per-step $PER_STEP --p-hist $P_HIST --workers $WORKERS --seed $SEED --velocity-convention $VCONV --out-root $REC$LIM --max-missing-frac $MAXMISS --summary $LOGD/generate_summary_train.json"
+C1V="-m HighOrderIntegration.ml.nn2.sample generate val --per-step $PER_STEP --p-hist $P_HIST --workers $WORKERS --seed $SEED --velocity-convention $VCONV --out-root $REC$LIM --max-missing-frac $MAXMISS --summary $LOGD/generate_summary_val.json"
 ctrain() { echo "-m HighOrderIntegration.ml.nn2.train $1 --design $2 --sources sampled:train --val sampled:val --width $WIDTH --epochs $EPOCHS --seed $SEED$GFL --sampled-root $REC --out-dir $LOGD/stage_$1"; }
 C4="-m HighOrderIntegration.ml.nn2.evaluate $VA $VB --records sampled:val --sampled-root $REC --model-out $VA=$LOGD/stage_eval_$VA --model-out $VB=$LOGD/stage_eval_$VB"
 st() { if [ "$1" = 1 ]; then echo "DONE-EARLIER"; else echo "to run"; fi; }
@@ -179,8 +202,10 @@ echo "  options  : $OPTS"
 echo "  bundle   : $BUNDLE   commit $COMMIT"
 echo "  guards   : manifest $MANIFEST_REL $MN files OK (sha256 $MSHA), no unlisted package .py, no CRLF, no models/ here, env.sh OK"
 echo "  queue    : ib.q, -pe smp 16 (NSLOTS=${NSLOTS:-unset}; generate --workers $WORKERS); pure numpy, no GPU"
+echo "  threads  : OMP_NUM_THREADS=$OMP_NUM_THREADS MKL_NUM_THREADS=$MKL_NUM_THREADS OPENBLAS_NUM_THREADS=$OPENBLAS_NUM_THREADS NUMEXPR_NUM_THREADS=$NUMEXPR_NUM_THREADS (every worker)"
+echo "  missing  : base_missing allowed per split <= $MAXMISS of its settings (preflight above; stage 1 re-checks at the end of each split)"
 echo "  base data: $DATA/train ($(nset train) settings), $DATA/val ($(nset val) settings)   (read only)"
-[ "$RESUMING" = 1 ] && echo "  RESUME   : $RESUME (records sampled_$RECDATE, run_$STAMP)" || echo "  first job: records sampled_$RECDATE, run_$STAMP (resume file written at start)"
+[ "$RESUMING" = 1 ] && echo "  RESUME   : $RESUME (records sampled_$RECDATE, run_$STAMP; $(find "$REC" -mindepth 4 -maxdepth 4 -name meta.json 2>/dev/null | wc -l | tr -d ' ') setting folders with meta.json reused)" || echo "  first job: records sampled_$RECDATE, run_$STAMP (resume file written at start)"
 echo "stages (python = qg-env, cwd $BUNDLE):"
 echo "  1 generate  python $C1T"; echo "              python $C1V   (settings with meta.json are kept)"
 echo "  2 train A   [$(st "$(model_done "$VA" && echo 1)")] python $(ctrain "$VA" A)"
@@ -199,9 +224,13 @@ if [ "$DRY_RUN" = 1 ]; then echo "DRY RUN: READY (nothing ran). Submit from $BUN
 # ------------------------------------------------------------------ run
 mkdir -p "$REC" "$LOGD" "$(dirname "$RESUME")" || die "cannot create the output folders"
 [ "$RESUMING" = 1 ] || printf 'records_date=%s\nrun_stamp=%s\noptions=%s\nfirst_job=%s\n' "$RECDATE" "$STAMP" "$OPTS" "$JID" > "$RESUME"
+[ "$RESUMING" = 1 ] && printf 'resumed_job=%s commit=%s manifest_sha256=%s utc=%s\n' "$JID" "$COMMIT" "$MSHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$RESUME"
 { echo "job $JID  host $(hostname)  NSLOTS ${NSLOTS:-unset}  utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "bundle $BUNDLE  deployed commit $COMMIT  manifest $MANIFEST_REL sha256 $MSHA ($MN files)"
-  echo "base data $DATA  models $D/models  options $OPTS"
+  echo "base data $DATA  models $D/models  options $OPTS  max_missing_frac $MAXMISS"
+  echo "threads OMP $OMP_NUM_THREADS MKL $MKL_NUM_THREADS OPENBLAS $OPENBLAS_NUM_THREADS NUMEXPR $NUMEXPR_NUM_THREADS"
+  [ "$RESUMING" = 1 ] && echo "resume: $RESUME (first job $(sed -n 's/^first_job=//p' "$RESUME"))"
+  printf '%s' "$PF"
   cp -p "$MANIFEST" "$LOGD/nn2_training_manifest.sha256"
 } > "$LOGD/provenance.txt"
 place() {   # $1 = staging dir, $2 = version: csv / png / json into the type-first run folders

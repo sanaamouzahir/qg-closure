@@ -30,8 +30,14 @@ One dataset serves both designs: design A reads (u, d, ...) and ignores the hist
 
   python -m HighOrderIntegration.ml.nn2.sample generate <split> [--per-step 8] [--p-hist 0.6] [--q-min 0.02] [--limit K] [--workers W]
                                                      [--seed 0] [--families F3,F4] [--velocity-convention transport_speed|prescribed_only]
-                                                     [--out-root DIR]
+                                                     [--out-root DIR] [--max-missing-frac 0.01] [--max-errors 20] [--summary FILE.json]
+  python -m HighOrderIntegration.ml.nn2.sample preflight <split> [--families ..] [--limit K] [--max-missing-frac 0.01] [--summary FILE.json]
   python -m HighOrderIntegration.ml.nn2.sample count <split> [--out-root DIR]
+Missing base data (26 Oct, job 1903876): every planned base folder is classified (classify_source): 'source_empty' (0 step records,
+no records.npz BY DESIGN) is a counted skip written to meta.json; 'base_missing' (folder / meta.json absent or unreadable, or
+records.npz absent although step records are claimed) is listed, nothing is written (a resubmission retries it) and the split
+continues; at the end of the split generate exits 1 if base_missing > --max-missing-frac of the planned settings or any unexpected
+per-setting error occurred (errors are counted too; more than --max-errors aborts at once). preflight exits 2 above the limit.
 Output: <out-root>/<split>/<family>/<run_label>/records.npz + meta.json; out-root default data/nn2_sampled (resumable: a setting
 with meta.json is skipped). Pure numpy, CPU."""
 import os, sys, json, time, numpy as np
@@ -141,13 +147,54 @@ def records_for_step(sm, r, rng, per_step=8, p_hist=0.6, q_min=0.02, step_index=
     return out, dict(ok=True, passes=npass, basin_dist=bdist, q_pred=float(np.linalg.norm(ustar - sm.G(uP)) / np.linalg.norm(eP)))
 
 # ---------------------------------------------------------------- settings / splits ----
+class BaseMissing(Exception):
+    """a base-record setting folder the plan needs is absent / unreadable / claims records it does not hold (job 1903876, 26 Oct)"""
+
+def classify_source(src_dir):
+    """(status, reason) of one base-record setting folder, from file presence + meta.json only (no records are loaded):
+         'ok'           meta.json readable and records.npz present
+         'source_empty' meta.json readable, n_step_records == 0, no records.npz: BY DESIGN (io.records.write_records writes no
+                        records.npz for an empty list; e.g. an Nt=4 run whose only step is the ramp start) -> a counted skip
+         'base_missing' the folder / meta.json is absent or unreadable, or meta.json claims step records but records.npz is absent"""
+    mp, rp = os.path.join(src_dir, 'meta.json'), os.path.join(src_dir, 'records.npz')
+    if not os.path.isdir(src_dir): return 'base_missing', 'setting folder absent'
+    if not os.path.exists(mp): return 'base_missing', 'meta.json absent (base run never finished writing)'
+    try: meta = json.load(open(mp))
+    except (OSError, ValueError) as e: return 'base_missing', f'meta.json unreadable ({type(e).__name__}: {e})'
+    if os.path.exists(rp) and os.path.getsize(rp) > 0: return 'ok', None
+    nsr = meta.get('n_step_records')
+    if nsr is not None and int(nsr) == 0:
+        return 'source_empty', f"base run has 0 step records (finished={meta.get('finished')}, fail={meta.get('fail')!r}): no records.npz by design"
+    return 'base_missing', f'records.npz absent although meta.json gives n_step_records={nsr!r}'
+
+def _done(d):
+    """an output setting is finished when its meta.json parses and its records.npz exists whenever nrecords > 0 (a worker killed by
+    Pool.terminate between the two writes, or mid-write, leaves a setting that is redone, never read as finished)"""
+    mp = os.path.join(d, 'meta.json')
+    if not os.path.exists(mp): return False
+    try: m = json.load(open(mp))
+    except (OSError, ValueError): return False
+    return int(m.get('nrecords', 0) or 0) == 0 or os.path.exists(os.path.join(d, 'records.npz'))
+
 def generate_setting(src_dir, split, per_step=8, p_hist=0.6, q_min=0.02, seed=0, verbose=True, velocity_convention=VELOCITY_DEFAULT, root=None):
-    """src_dir: a base-record setting folder data/<split>/<family>/<label>; writes the sampled records of the same label"""
+    """src_dir: a base-record setting folder data/<split>/<family>/<label>; writes the sampled records of the same label.
+    Raises BaseMissing (nothing written, so a resubmission retries it) when the base folder cannot be used; a by-design empty
+    base run (classify_source 'source_empty') is a counted skip written to meta.json (skip_reason), as an unfinished one."""
     check_convention(velocity_convention)
-    recs, meta = read_records(src_dir); fam = meta['family']; label = meta['label']
+    status, why = classify_source(src_dir)
+    if status == 'base_missing': raise BaseMissing(why)
+    if status == 'source_empty': recs, meta = [], json.load(open(os.path.join(src_dir, 'meta.json')))
+    else:
+        try: recs, meta = read_records(src_dir)
+        except (OSError, ValueError, EOFError, KeyError) as e: raise BaseMissing(f'records.npz unreadable ({type(e).__name__}: {e})')
+    fam = meta['family']; label = meta['label']
     d = os.path.join(out_dir(split, fam, root), label)
-    if os.path.exists(os.path.join(d, 'meta.json')): return d
+    if _done(d): return d
     base = dict(meta, source=src_dir, nrecords=0, sampled=False, velocity_convention=velocity_convention)
+    if status == 'source_empty':
+        write_records(d, [], dict(base, skip_reason=f'source has no step records ({why})'))
+        if verbose: print(f"  {fam} {label}: SKIPPED source_empty ({why})", flush=True)
+        return d
     if not meta.get('finished') or not recs: write_records(d, [], dict(base, skip_reason='source not finished / no records')); return d
     gen = meta.get('scheme', 'rHEM3')
     if gen not in BASE_SCHEMES: write_records(d, [], dict(base, skip_reason=f'generator {gen!r} not a constant-weight rHEM3 {BASE_SCHEMES}')); return d
@@ -170,27 +217,86 @@ def generate_setting(src_dir, split, per_step=8, p_hist=0.6, q_min=0.02, seed=0,
     if verbose: print(f"  {fam} {label}: {len(out)} sampled records from {len(recs)} steps (skipped {skips}) ({time.time() - t0:.0f}s)", flush=True)
     return d
 
-def source_dirs(split, families=None, limit=None):
+def source_dirs(split, families=None, limit=None, include_incomplete=False):
+    """the base setting folders of a split; include_incomplete also returns folders WITHOUT meta.json (the plan then counts them as
+    base_missing instead of dropping them silently)"""
     base = paths.data_dir(split); dirs = []
     if not os.path.isdir(base): return dirs
     for fam in sorted(os.listdir(base)):
         if families and fam not in families: continue
+        if not os.path.isdir(os.path.join(base, fam)): continue
         for lab in sorted(os.listdir(os.path.join(base, fam))):
             dd = os.path.join(base, fam, lab)
-            if os.path.exists(os.path.join(dd, 'meta.json')): dirs.append(dd)
+            if not os.path.isdir(dd): continue
+            if include_incomplete or os.path.exists(os.path.join(dd, 'meta.json')): dirs.append(dd)
     return dirs[:limit] if limit else dirs
 
-def generate(split, per_step=8, p_hist=0.6, q_min=0.02, limit=None, workers=1, seed=0, families=None, velocity_convention=VELOCITY_DEFAULT, root=None):
+MAX_MISSING_FRAC = 0.01          # base_missing above this fraction of a split's planned settings = exit 1 (at the END of the split)
+MAX_ERRORS = 20                  # unexpected per-setting exceptions: counted and the split continues; more than this = abort now
+
+def preflight(split, families=None, limit=None, max_missing_frac=MAX_MISSING_FRAC, show=40):
+    """classify every base setting folder the split will need (no records loaded); returns the summary dict"""
+    dirs = source_dirs(split, families, limit, include_incomplete=True); cnt = {'ok': 0, 'source_empty': 0, 'base_missing': 0}; miss = []; empty = []
+    for dd in dirs:
+        s, why = classify_source(dd); cnt[s] += 1
+        if s == 'base_missing': miss.append(dict(setting=dd, reason=why))
+        elif s == 'source_empty': empty.append(dict(setting=dd, reason=why))
+    n = len(dirs); frac = cnt['base_missing'] / n if n else 0.0
+    ok = n > 0 and frac <= max_missing_frac
+    print(f"nn2 preflight {split}: {n} base settings under {paths.data_dir(split)}: ok {cnt['ok']}, source_empty {cnt['source_empty']} "
+          f"(by design: 0 step records, counted skip), base_missing {cnt['base_missing']} ({100 * frac:.2f}%, limit {100 * max_missing_frac:.2f}%) "
+          f"-> {'PASS' if ok else 'REFUSED'}", flush=True)
+    for m in miss[:show]: print(f"  MISSING  {m['setting']}  ({m['reason']})", flush=True)
+    if len(miss) > show: print(f"  ... and {len(miss) - show} more missing", flush=True)
+    return dict(split=split, n=n, counts=cnt, missing_frac=frac, max_missing_frac=max_missing_frac, ok=ok, missing=miss, source_empty=empty)
+
+def _task(*a):
+    """one setting in a worker: ('done', dir) | ('base_missing', src, reason) | ('error', src, traceback); never raises, so one bad
+    setting can neither abort its Pool chunk (Pool.starmap dropped the rest of the chunk and raised only after EVERY chunk had
+    finished: job 1903876 ran 41 h and then reported one FileNotFoundError for many abandoned settings)"""
+    try: return ('done', generate_setting(*a), None)
+    except BaseMissing as e: return ('base_missing', a[0], str(e))
+    except Exception:
+        import traceback; return ('error', a[0], traceback.format_exc())
+
+def generate(split, per_step=8, p_hist=0.6, q_min=0.02, limit=None, workers=1, seed=0, families=None, velocity_convention=VELOCITY_DEFAULT, root=None,
+             max_missing_frac=MAX_MISSING_FRAC, max_errors=MAX_ERRORS, summary=None):
+    """returns the summary dict (summary['ok'] False = the caller exits 1); per-setting results are streamed (imap_unordered,
+    chunksize 1), every base_missing / error is listed in the log and in the summary json (if summary is a path)"""
     check_convention(velocity_convention)
-    dirs = source_dirs(split, families, limit)
-    print(f"nn2 sample: {len(dirs)} settings of {split} -> {out_dir(split, root=root)} (velocity_convention {velocity_convention})", flush=True)
+    dirs = source_dirs(split, families, limit, include_incomplete=True)
+    print(f"nn2 sample: {len(dirs)} settings of {split} -> {out_dir(split, root=root)} (velocity_convention {velocity_convention}; "
+          f"threads OMP {os.environ.get('OMP_NUM_THREADS')} MKL {os.environ.get('MKL_NUM_THREADS')} OPENBLAS {os.environ.get('OPENBLAS_NUM_THREADS')})", flush=True)
     args = [(dd, split, per_step, p_hist, q_min, seed, True, velocity_convention, root) for dd in dirs]
+    res = {'done': 0, 'base_missing': [], 'error': []}; aborted = False
+    def take(r):
+        nonlocal aborted
+        if r[0] == 'done': res['done'] += 1; return
+        res[r[0]].append(dict(setting=r[1], reason=r[2]))
+        print(f"  {'MISSING BASE' if r[0] == 'base_missing' else 'ERROR'} {r[1]}: {r[2]}", flush=True)
+        if len(res['error']) > max_errors: aborted = True
     if workers > 1:
         from multiprocessing import Pool
-        with Pool(workers) as pool: pool.starmap(generate_setting, args)
+        with Pool(workers) as pool:
+            for r in pool.imap_unordered(_star, args, chunksize=1):
+                take(r)
+                if aborted: pool.terminate(); break
     else:
-        for a in args: generate_setting(*a)
-    return out_dir(split, root=root)
+        for a in args:
+            take(_task(*a))
+            if aborted: break
+    n = len(dirs); nm = len(res['base_missing']); ne = len(res['error']); frac = nm / n if n else 0.0
+    ok = (not aborted) and ne == 0 and frac <= max_missing_frac and n > 0
+    out = dict(split=split, n=n, done=res['done'], base_missing=nm, missing_frac=frac, max_missing_frac=max_missing_frac, errors=ne, aborted=aborted,
+               ok=ok, missing=res['base_missing'], error_list=res['error'], out_root=out_dir(split, root=root))
+    print(f"nn2 sample {split} SUMMARY: {n} planned, {res['done']} written or done earlier, base_missing {nm} ({100 * frac:.2f}%, limit "
+          f"{100 * max_missing_frac:.2f}%), errors {ne}{' (ABORTED: more than %d)' % max_errors if aborted else ''} -> {'OK' if ok else 'FAILED'}", flush=True)
+    if summary:
+        os.makedirs(os.path.dirname(os.path.abspath(summary)), exist_ok=True)
+        tmp = f'{summary}.tmp{os.getpid()}'; json.dump(out, open(tmp, 'w'), indent=1); os.replace(tmp, summary)
+    return out
+
+def _star(a): return _task(*a)
 
 def load(split, families=None, max_settings=None, root=None):
     recs = []; base = out_dir(split, root=root)
@@ -207,10 +313,16 @@ if __name__ == '__main__':
     cmd, split = sys.argv[1], sys.argv[2]; args = sys.argv[3:]
     def opt(name, default, cast=str): return cast(args[args.index(name) + 1]) if name in args else default
     root = opt('--out-root', None)
+    fam = opt('--families', None); fams = fam.split(',') if fam else None; mmf = opt('--max-missing-frac', MAX_MISSING_FRAC, float)
     if cmd == 'generate':
-        fam = opt('--families', None)
-        generate(split, opt('--per-step', 8, int), opt('--p-hist', 0.6, float), opt('--q-min', 0.02, float), opt('--limit', None, int), opt('--workers', 1, int),
-                 opt('--seed', 0, int), fam.split(',') if fam else None, opt('--velocity-convention', VELOCITY_DEFAULT), root)
+        S = generate(split, opt('--per-step', 8, int), opt('--p-hist', 0.6, float), opt('--q-min', 0.02, float), opt('--limit', None, int), opt('--workers', 1, int),
+                     opt('--seed', 0, int), fams, opt('--velocity-convention', VELOCITY_DEFAULT), root, mmf, opt('--max-errors', MAX_ERRORS, int), opt('--summary', None))
+        sys.exit(0 if S['ok'] else 1)
+    elif cmd == 'preflight':
+        P = preflight(split, fams, opt('--limit', None, int), mmf)
+        if opt('--summary', None):
+            sp = opt('--summary', None); os.makedirs(os.path.dirname(os.path.abspath(sp)), exist_ok=True); json.dump(P, open(sp, 'w'), indent=1)
+        sys.exit(0 if P['ok'] else 2)
     elif cmd == 'count':
         R = load(split, root=root); print(split, 'sampled records', len(R), 'with history', sum(int(r['has_history']) for r in R))
     else: raise SystemExit(f'unknown command {cmd!r} (generate | count)')
