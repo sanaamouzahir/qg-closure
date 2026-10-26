@@ -229,7 +229,7 @@ else
   RESUME=0
 fi
 # ------------------------------------------------------------------ plan
-CMDP=(-m HighOrderIntegration.ml.$RUN.evaluate prices --groups T1hiM,T5hiM --M 512,1024,2048 --allow-resolution-check-256 --price-dir "$PRICES" --arms "$ARMS_RUN")
+CMDP=(-m HighOrderIntegration.ml.$RUN.evaluate prices --groups T1hiM,T5hiM --M 512,1024,2048 --allow-resolution-check-256 --price-dir "$PRICES" --arms "$ARMS_RUN" --no-new-tables)
 CMDT=(-m HighOrderIntegration.ml.validation.fullT trace-cells --arms "$ARMS_RUN" --cells "$CELLS_REL" --rows-cells "$CELLS_REL" --out "$OUT2" --workers "$NS")
 CMDTV=(-m HighOrderIntegration.benchmark.arm_guard trace --trace "$OUT2" --arms "$ARMS_RUN" --rules "$REQ_RULES")
 CMDV=(-m HighOrderIntegration.benchmark.recost_rows --dst "$OUT1" --verify-only)

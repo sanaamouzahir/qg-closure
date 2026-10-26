@@ -1214,6 +1214,11 @@ def main(a):
         if allow:
             for g in CHECK256_GROUPS: need += BG.price_needs(group_settings(g, check_group_M(g, M_CHECK, True, 'evaluate prices'), fam, 'adaptive'))
         need = sorted(set(need)); pd = os.environ['HOI_PRICE_DIR']; print(f'stage 0 (prices): {len(need)} (family, M) cells -> {pd}', flush=True)
+        if '--no-new-tables' in a:   # 26 Oct (job 1904010): the tables must be a COPY of the campaign's shared tables; only missing KEYS may be appended
+            fk = BG.parse_family_key(os.environ.get('HOI_PRICE_FAMILY_KEY', '')) if os.environ.get('HOI_PRICE_FAMILY_KEY') else None
+            miss = [(f, m) for f, m in need if not os.path.isfile(BG.price_table_path(pd, f, m, fk))]
+            if miss: raise SystemExit(f'evaluate prices --no-new-tables: {len(miss)} (family, M) table(s) missing from {pd} (would be MEASURED anew, '
+                                      f'so costs would not be comparable with the shared tables): {miss}')
         BG.measure_prices_stage0(need, pd, dry_run='--dry-run' in a)
         # the arms' nn[...] / feat[...] keys (netprices fix, 22 Oct): per (table, M), the keys of EVERY arm on EVERY needed setting
         # (group.arm_static_sites on each setting + the capture of the first) minus the table's keys; only those are priced

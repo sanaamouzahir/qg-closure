@@ -328,7 +328,7 @@ for l in "${CASE_LINES[@]}"; do
     g="${gm%%:*}"; m="${gm##*:}"; rows="$CW/csv/rows_${g}_M${m}.csv"; x=(); [ "$m" = 256 ] && x=(--allow-resolution-check-256)
     stage "F_${g}_M${m}" "fullT_${g}_M${m}.log" pyrun "${GEN[@]}" evaluate ladder "$rows" --M "$m" --group "$g" --arms "$ARMS_RUN" --workers "$NS" \
           --cells "$CELLS_REL" --price-dir "$PRICES" "${x[@]}" || { ok=0; continue; }
-    stage "C_${g}_M${m}" "compare_${g}_M${m}.log" pyrun "${GEN[@]}" evaluate compare "$rows" --group "$g" --M "$m" --comparators "$NOCMP" \
+    stage "C_${g}_M${m}" "compare_${g}_M${m}.log" pyrun "${GEN[@]}" evaluate compare "$rows" --group "$g" --M "$m" "${x[@]}" --comparators "$NOCMP" \
           --csv-prefix "$CW/csv/compare_${g}_M${m}" || ok=0
   done
   [ "$ok" = 1 ] || { echo "case $CASE: a full-T / compare stage failed: verify / plots skipped for it"; continue; }

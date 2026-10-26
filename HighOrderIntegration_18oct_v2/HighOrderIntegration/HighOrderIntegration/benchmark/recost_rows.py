@@ -23,6 +23,11 @@ The bookkeeping split by kind (C_bk_est / secant / guess / tests) is NOT in the 
 those columns are NaN on every re-priced row (ledger_cost_fields' own rule); C_bookkeeping_excluded (the total) is exact.
 Writes NEW/csv/rows_*.csv, NEW/json/ledger/ledger_<arm>__<label>.json (new sidecars), NEW/json/recost_check.json.
 Refuses when NEW/csv already holds rows_*.csv. --dry-run: every check, sidecars to a temp dir, NEW untouched.
+RE-PRICE ON OTHER TABLES (26 Oct, --reprice-from-price-dir OWN_DIR; job 1904010: the unseen-equation rows of g7 / g8 were priced on
+freshly measured tables, g6's on its own): the row is moved from its OWN tables (OWN_DIR: the row's price-table sha must be the
+sha of OWN_DIR's table and of the sidecar) to PRICE_DIR's tables. Check (b) is replaced by (b'): group.ledger_cost_fields on OWN_DIR
+reproduces the row's Cmeas (rel 1e-9), so the counts and the original pricing are tied; (a) and (c) run on PRICE_DIR as above. The
+old cost columns are kept as <col>_ownprice; columns price_dir_own / price_table_sha256_own record the source tables.
 Exit 0 ok; 2 input missing / refused; 3 a check failed."""
 import os, sys, csv, json, math, glob, re, argparse, tempfile, hashlib
 
@@ -117,7 +122,7 @@ def sidecar_of(row, src):
     if p is None: raise Fail(2, f"{row.get('arm')} {row.get('label')}: ledger sidecar not found ({cand})")
     with open(p) as fh: return p, json.load(fh)
 
-def recost_row(G, row, src, sidecar_dir, price_dir, mapping, ind, group):
+def recost_row(G, row, src, sidecar_dir, price_dir, mapping, ind, group, own_dir=None):
     arm, label = row.get('arm'), row.get('label')
     p, doc = sidecar_of(row, src)
     rid = f'{arm}__{label}'
@@ -126,29 +131,45 @@ def recost_row(G, row, src, sidecar_dir, price_dir, mapping, ind, group):
     if doc.get('family') != fam or int(doc.get('M')) != M: raise Fail(3, f'{rid}: sidecar family/M {doc.get("family")}/{doc.get("M")} != row {fam}/{M}')
     wall = _f(row.get('wall')); dw = _f(doc.get('wall'))
     if not _close(wall, dw, 1e-12): raise Fail(3, f'{rid}: row wall {wall!r} != sidecar wall {dw!r}')
+    counts = {(comp, key): int(n) for comp, d in doc['counts_by_component'].items() for key, n in d.items()}
+    if own_dir is not None:          # re-price on other tables: (b') the row's own tables reproduce its Cmeas
+        _, op, osha = G.load_price_table(own_dir, fam, M, mapping)
+        if not (doc.get('price_table_sha256') == osha == row.get('price_table_sha256')):
+            raise Fail(3, f'{rid}: the row / sidecar price-table sha ({row.get("price_table_sha256")} / {doc.get("price_table_sha256")}) is not the sha of {op} ({osha}): wrong --reprice-from-price-dir')
+        with tempfile.TemporaryDirectory(prefix='recost_own_') as td:
+            sub = {nm: {tuple(ck.split('|', 1)): int(n) for ck, n in d.items()} for nm, d in (doc.get('subset_counts') or {}).items()}
+            own = G.ledger_cost_fields(counts, fam, M, wall, rid, td, price_dir=own_dir, mapping=mapping, bk_kinds=doc.get('counts_bk_by_kind'), subsets=sub)
+        for k in [c for c in own if c.startswith('C_') and c.endswith('_work')]:     # the subset costs are reproduced too
+            if k in row and not _close(_f(row.get(k)), float(own[k])):
+                raise Fail(3, f'{rid}: identity (b-own) broken on {k}: own tables {own[k]!r}, row {row.get(k)!r}')
+        if not _close(_f(row.get('Cmeas')), float(own['Cmeas'])):
+            raise Fail(3, f'{rid}: identity (b-own) broken: the own tables give Cmeas {own["Cmeas"]!r}, the row holds {row.get("Cmeas")!r}')
     _, tp, tsha = G.load_price_table(price_dir, fam, M, mapping)
-    if not (doc.get('price_table_sha256') == tsha == row.get('price_table_sha256')):
+    if own_dir is None and not (doc.get('price_table_sha256') == tsha == row.get('price_table_sha256')):
         raise Fail(3, f'{rid}: price table sha differs (sidecar {doc.get("price_table_sha256")}, row {row.get("price_table_sha256")}, '
                       f'now {tsha} {tp}): the prices are not the original ones')
-    counts = {(comp, key): int(n) for comp, d in doc['counts_by_component'].items() for key, n in d.items()}
     new = G.ledger_cost_fields(counts, fam, M, wall, rid, sidecar_dir, price_dir=price_dir, mapping=mapping,
                                extra=dict(arm=arm, scheme=doc.get('scheme'), group=group, mode=doc.get('mode'), recost_of=p,
                                           recost_from_definition=doc.get('definition'), recost_note='re-priced from the sidecar counts (recost_rows)'),
-                               bk_kinds=doc.get('counts_bk_by_kind'))
+                               bk_kinds=doc.get('counts_bk_by_kind'),
+                               subsets=({nm: {tuple(ck.split('|', 1)): int(n) for ck, n in d.items()} for nm, d in (doc.get('subset_counts') or {}).items()}
+                                        if own_dir is not None else None))   # re-price: C_fallback_work / C_retry_work on the new tables too
     if new.get('cost_convention') != REQUIRED_CONVENTION: raise Fail(3, f'{rid}: cost_convention {new.get("cost_convention")!r}')
     old = _f(row.get('Cmeas')); c4 = float(new['Cmeas'])
     rebuilt = c4 + float(new['C_feat_excluded']) + float(new['C_bookkeeping_excluded']) + (float(new['C_nn_timed']) - float(new['C_nn_arith']))
-    if not _close(old, rebuilt): raise Fail(3, f'{rid}: identity (b) broken: old Cmeas {old!r} != new split sum {rebuilt!r}')
+    if own_dir is None and not _close(old, rebuilt): raise Fail(3, f'{rid}: identity (b) broken: old Cmeas {old!r} != new split sum {rebuilt!r}')
+    if own_dir is not None: rebuilt = old       # (b') checked above
     ci = ind.cmeas(counts, G.price_table_name(fam, mapping), M)
     if not _close(ci, c4): raise Fail(3, f'{rid}: independent Cmeas (c) {ci!r} != group.ledger_cost_fields Cmeas {c4!r}')
-    out = dict(row)
+    out = dict(row); sfx = COST_KEEP_SUFFIX if own_dir is None else '_ownprice'
     for k in new:
-        if k in row: out[k + COST_KEEP_SUFFIX] = row[k]
+        if k in row: out[k + sfx] = row[k]
+    if own_dir is not None: out.update(price_dir_own=own_dir, price_table_sha256_own=row.get('price_table_sha256'))
     out.update({k: ('' if v is None else v) for k, v in new.items()})
     out.update(recost='sidecar', recost_source_ledger_json=p, price_dir=price_dir)
     return out, dict(rid=rid, old=old, new=c4, rel_b=abs(old - rebuilt) / max(abs(old), 1e-300), rel_c=abs(ci - c4) / max(abs(c4), 1e-300))
 
-def run(src, dst, price_dir, pfk='', expect_rows=None, dry_run=False, models_dir=None, echo=print):
+def run(src, dst, price_dir, pfk='', expect_rows=None, dry_run=False, models_dir=None, echo=print, own_dir=None):
     G = convention_guard()
     from .. import paths
     sd = os.path.join(src, 'csv'); files = sorted(fn for fn in (os.listdir(sd) if os.path.isdir(sd) else []) if re.match(r'^rows_[A-Za-z0-9]+_M\d+\.csv$', fn))
@@ -170,7 +191,7 @@ def run(src, dst, price_dir, pfk='', expect_rows=None, dry_run=False, models_dir
             k = (row.get('arm'), row.get('label'))
             if k in seen: raise Fail(3, f'{fn}: duplicate row {k}')
             seen.add(k)
-            o, s = recost_row(G, row, src, sidecar_dir, price_dir, mapping, ind, group); res.append(o); stats.append(s)
+            o, s = recost_row(G, row, src, sidecar_dir, price_dir, mapping, ind, group, own_dir=own_dir); res.append(o); stats.append(s)
         h = list(hdr)
         for o in res:
             for k in o:
@@ -181,7 +202,7 @@ def run(src, dst, price_dir, pfk='', expect_rows=None, dry_run=False, models_dir
     off = [(fn, o.get('arm'), o.get('label')) for fn, (_, res) in outs.items() for o in res if o.get('cost_convention') != REQUIRED_CONVENTION]
     if off: raise Fail(3, f'{len(off)} output row(s) not on {REQUIRED_CONVENTION}, e.g. {off[:3]}')
     gsha = _sha(G.__file__)
-    summ = dict(src=src, dst=dst, price_dir=price_dir, price_family_key=pfk, rows=n, files={fn: len(v[1]) for fn, v in outs.items()},
+    summ = dict(src=src, dst=dst, price_dir=price_dir, reprice_from_price_dir=own_dir, price_family_key=pfk, rows=n, files={fn: len(v[1]) for fn, v in outs.items()},
                 cost_convention=REQUIRED_CONVENTION, group_py=G.__file__, group_py_sha256=gsha,
                 identity_b_max_rel=max(s['rel_b'] for s in stats), independent_c_max_rel=max(s['rel_c'] for s in stats), rtol=RTOL,
                 cmeas_ratio_new_over_old_min=min(s['new'] / s['old'] for s in stats if s['old'] > 0),
@@ -220,11 +241,12 @@ def main(argv=None):
     ap.add_argument('--price-family-key', default=''); ap.add_argument('--expect-rows', type=int, default=None)
     ap.add_argument('--models-dir', default=None); ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--verify-only', action='store_true', help='only check that every row under --dst is on the required convention')
+    ap.add_argument('--reprice-from-price-dir', default=None, help="the rows' OWN price dir: move the rows from it to --price-dir (check (b') replaces (b))")
     a = ap.parse_args(argv)
     try:
         if a.verify_only: verify(a.dst); return 0
         if not (a.src and a.price_dir): raise Fail(2, '--src and --price-dir are required')
-        run(a.src, a.dst, a.price_dir, a.price_family_key, a.expect_rows, a.dry_run, a.models_dir)
+        run(a.src, a.dst, a.price_dir, a.price_family_key, a.expect_rows, a.dry_run, a.models_dir, own_dir=a.reprice_from_price_dir)
     except Fail as e:
         print(f'recost_rows: FAILED (exit {e.code}): {e}', flush=True); return e.code
     return 0

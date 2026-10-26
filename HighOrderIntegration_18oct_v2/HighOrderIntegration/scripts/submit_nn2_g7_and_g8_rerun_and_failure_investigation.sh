@@ -38,7 +38,7 @@
 #       R/csv/MODEL/NN2_generalisation_high_q_test_cases/<equation>/all_arms_side_by_side/<run tag>/   (cost breakdown)
 #       R/csv/MODEL/NN2_generalisation_high_q_test_cases/all_cases_side_by_side/<run tag>/per_pass_stop_trace/
 #       R/csv/MODEL/NN2_generalisation_high_q_test_cases/all_cases_stop_trace_and_raw_runs/<run tag>/{<equation>/csv,no_comparator_rows}
-#       R/csv/MODEL/NN2_generalisation_high_q_test_cases/all_cases_stop_trace_and_raw_runs/run_<stamp>_{reference_solutions,price_tables}/  (both tags)
+#       R/csv/MODEL/NN2_generalisation_high_q_test_cases/all_cases_stop_trace_and_raw_runs/run_<stamp>_{reference_solutions,price_tables_g6_shared_copy}/  (both tags)
 #   (c) R/csv/MODEL/net_arm_rejected_regime_investigation/run_<stamp>_rules_g6_20261023_g7_20261024_g8_20261025/
 #                                                      {per_pass_stop_trace_rules_<tag> x 3, tables}
 #   R/log/MODEL/g7_and_g8_rerun_and_failure_investigation/job_<id>/   every stage log; OUTPUTS.txt (path list, PNG count per arm folder)
@@ -93,6 +93,9 @@ NS="${NSLOTS:-96}"; NT2=$(( NS / 2 )); [ "$NT2" -ge 1 ] || NT2=1        # worker
 MANIFEST="$BUNDLE/$MANIFEST_REL"
 TESTING="$D/data/comparators/testing"
 PRICES0="$TESTING/$RUN/prices"
+# the unseen-equation campaign's SHARED tables = the ones job 1903872 (g6) measured; every later rule set prices on a COPY of them
+# (26 Oct, job 1904010 measured new tables here: Cmeas x0.72-1.65 against g6 for identical work)
+PRICES_B0="$TESTING/NN2_generalisation_high_q_test_cases_raw_work/run_2026-10-23_rules_g6_20261023/price_tables"
 DATA="$D/data/$RUN"
 # ------------------------------------------------------------------ guards: this bundle's files
 miss=""
@@ -100,6 +103,7 @@ for f in "$MANIFEST" "$BUNDLE/DEPLOYED_COMMIT.txt" "$D/scripts/env.sh" "$BUNDLE/
 for p in $(printf '%s\n' "$NET_SHA_PIN" | awk '{print $1}'); do [ -f "$D/models/$p" ] || miss="$miss $D/models/$p"; done
 [ -d "$TESTING" ] || miss="$miss $TESTING/"
 [ -d "$PRICES0/csv" ] || miss="$miss $PRICES0/csv/"
+[ -d "$PRICES_B0/csv" ] || miss="$miss $PRICES_B0/csv/"
 [ -z "$miss" ] || die "missing:$miss"
 CR=$'\r'
 [ "${#CR}" -eq 1 ] || die "internal: the CR character could not be formed"
@@ -237,7 +241,7 @@ else RUN_DATE="$(date -u +%Y-%m-%d)"; RUN_TIME="$(date -u +%H%M)"; fi
 STAMP="${RUN_DATE}_${RUN_TIME}"
 runf() { echo "run_${STAMP}_rules_$1"; }
 XA="$TESTING/csv/$C_A/all_arms_stop_trace_and_raw_runs"; XB="$TESTING/csv/$C_B/all_cases_stop_trace_and_raw_runs"
-PRA="$XA/run_${STAMP}_price_tables_shared_copy"; REFB="$XB/run_${STAMP}_reference_solutions"; PRB="$XB/run_${STAMP}_price_tables"
+PRA="$XA/run_${STAMP}_price_tables_shared_copy"; REFB="$XB/run_${STAMP}_reference_solutions"; PRB="$XB/run_${STAMP}_price_tables_g6_shared_copy"
 JC="$TESTING/csv/$C_C/run_${STAMP}_rules_${G6R}_${G7R}_${G8R}"; TABC="$JC/tables"
 DONE="$TESTING/csv/$C_J/stage_done/run_${STAMP}"; LOGD="$TESTING/log/$C_J/job_$JID"
 IDENT="manifest_sha256 $MSHA
@@ -261,8 +265,8 @@ else
   RESUME=0
 fi
 CMD_BR=("${GEN[@]}" refs --workers "$NS")
-CMD_BP=("${GEN[@]}" evaluate prices --groups "$HI_GROUPS" --M 1024 --price-dir "$PRB" --arms "${ARMS[$G7R]}" --allow-resolution-check-256)
-CMD_AP=(-m HighOrderIntegration.ml.$RUN.evaluate prices --groups T1hiM,T5hiM --M 512,1024,2048 --allow-resolution-check-256 --price-dir "$PRA" --arms "${ARMS[$G7R]}")
+CMD_BP=("${GEN[@]}" evaluate prices --groups "$HI_GROUPS" --M 1024 --price-dir "$PRB" --arms "${ARMS[$G7R]}" --allow-resolution-check-256 --no-new-tables)
+CMD_AP=(-m HighOrderIntegration.ml.$RUN.evaluate prices --groups T1hiM,T5hiM --M 512,1024,2048 --allow-resolution-check-256 --price-dir "$PRA" --arms "${ARMS[$G7R]}" --no-new-tables)
 CMD_CS=("${INV[@]}" summarize --trace "$G6R=$JC/per_pass_stop_trace_rules_$G6R" --trace "$G7R=$JC/per_pass_stop_trace_rules_$G7R" --trace "$G8R=$JC/per_pass_stop_trace_rules_$G8R" --out "$TABC")
 echo "=================================================================="
 echo "nn2_g7_g8 job $JID  (ONE job: ib.q, -pe smp $NS, qg-env; no ibamd.q, no h_vmem; the g7 and g8 halves concurrent, $NT2 workers each)"
@@ -323,7 +327,12 @@ psha() { ( cd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do 
 # ---- shared, sequential: references (unseen equations), prices (alone: no other stage runs while prices are timed)
 REFD_CUR="$REFB"; RES_CUR="$XB/run_${STAMP}_package_results_scratch"; mkdir -p "$REFB"
 stage B_R unseen_references.log "${CMD_BR[@]}"
-[ -f "$DONE/B_R.ok" ] && stage B_P unseen_prices.log "${CMD_BP[@]}"
+if [ ! -f "$DONE/B_copy.ok" ]; then     # the g6 unseen-equation tables copied once (never measured anew: --no-new-tables)
+  [ ! -e "$PRB" ] || mv "$PRB" "$PRB.incomplete_$JID" || die "cannot move an unfinished price copy aside"
+  cp -rp "$PRICES_B0" "$PRB" && psha "$PRICES_B0" > "$LOGD/shared_prices_unseen_sha256.txt" && psha "$PRB" | cmp -s - "$LOGD/shared_prices_unseen_sha256.txt" \
+    && date -u > "$DONE/B_copy.ok" || { echo "  unseen price copy FAILED"; echo B_copy >> "$FAILF"; }
+fi
+[ -f "$DONE/B_R.ok" ] && [ -f "$DONE/B_copy.ok" ] && stage B_P unseen_prices.log "${CMD_BP[@]}"
 REFD_CUR="$REFD_MAIN"; RES_CUR="$XA/run_${STAMP}_package_results_scratch"
 if [ ! -f "$DONE/A_copy.ok" ]; then
   [ ! -e "$PRA" ] || mv "$PRA" "$PRA.incomplete_$JID" || die "cannot move an unfinished price copy aside"
@@ -332,6 +341,7 @@ if [ ! -f "$DONE/A_copy.ok" ]; then
 fi
 [ -f "$DONE/A_copy.ok" ] && stage A_P main_prices.log "${CMD_AP[@]}"
 psha "$PRICES0" | cmp -s - "$LOGD/shared_prices_sha256.txt" || { echo "ERROR: the SHARED price tables changed during this job: stop"; exit 1; }
+[ ! -f "$LOGD/shared_prices_unseen_sha256.txt" ] || psha "$PRICES_B0" | cmp -s - "$LOGD/shared_prices_unseen_sha256.txt" || { echo "ERROR: the SHARED unseen-equation price tables changed during this job: stop"; exit 1; }
 # ---- (c) investigation: three traces (all slots), then the tables
 if [ -f "$DONE/B_R.ok" ]; then
   REFD_CUR="$REFB"; RES_CUR="$XB/run_${STAMP}_package_results_scratch"
@@ -385,7 +395,7 @@ run_tag() {
         g="${gm%%:*}"; m="${gm##*:}"; rows="$CW/csv/rows_${g}_M${m}.csv"; x=(); [ "$m" = 256 ] && x=(--allow-resolution-check-256)
         stage "B_F_${R}_${g}_M${m}" "unseen_fullT_${R}_${g}_M${m}.log" "${GEN[@]}" evaluate ladder "$rows" --M "$m" --group "$g" --arms "$A" --workers "$NT2" \
               --cells "$CELLS_B_REL" --price-dir "$PRB" "${x[@]}" || { ok=0; continue; }
-        stage "B_C_${R}_${g}_M${m}" "unseen_compare_${R}_${g}_M${m}.log" "${GEN[@]}" evaluate compare "$rows" --group "$g" --M "$m" --comparators "$WB/no_comparator_rows" \
+        stage "B_C_${R}_${g}_M${m}" "unseen_compare_${R}_${g}_M${m}.log" "${GEN[@]}" evaluate compare "$rows" --group "$g" --M "$m" "${x[@]}" --comparators "$WB/no_comparator_rows" \
               --csv-prefix "$CW/csv/compare_${g}_M${m}" || ok=0
       done
       [ "$ok" = 1 ] || { echo "[$R] equation $CASE: a full-T / compare stage failed: verify / plots skipped"; echo "B_${R}_$CASE" >> "$FAILF"; continue; }

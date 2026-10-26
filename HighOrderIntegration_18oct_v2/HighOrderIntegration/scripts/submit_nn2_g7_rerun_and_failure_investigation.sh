@@ -6,6 +6,8 @@
 #$ -cwd
 #$ -V
 #$ -j y
+# SUPERSEDED (26 Oct): never deployed; replaced by scripts/submit_nn2_g7_and_g8_rerun_and_failure_investigation.sh. It refuses to run.
+echo "ERROR: scripts/submit_nn2_g7_rerun_and_failure_investigation.sh is SUPERSEDED by scripts/submit_nn2_g7_and_g8_rerun_and_failure_investigation.sh" >&2; exit 2
 # scripts/submit_nn2_g7_rerun_and_failure_investigation.sh -- ONE mseas SGE job (25 Oct 2026): the CURRENT NN2 nets (n2_v3 offline,
 # n2_v3_loop1 in-loop; production sha256 pins of 23 Oct) rerun under scheme rules g7_20261024 (cost convention nofeat_nobk_arith_v1):
 #   (a) main campaign   : the 234 full-T cells of test groups 1 and 5 (benchmark/fullT_cells_20261022.json) x the 8 arms of job 1903873,
@@ -384,7 +386,7 @@ if [ -f "$DONE/B_R.ok" ] && stage BP unseen_prices.log "${CMD_BP[@]}"; then
       g="${gm%%:*}"; m="${gm##*:}"; rows="$CW/csv/rows_${g}_M${m}.csv"; x=(); [ "$m" = 256 ] && x=(--allow-resolution-check-256)
       stage "BF_${g}_M${m}" "unseen_fullT_${g}_M${m}.log" "${GEN[@]}" evaluate ladder "$rows" --M "$m" --group "$g" --arms "$ARMS_B" --workers "$NS" \
             --cells "$CELLS_B_REL" --price-dir "$PRB" "${x[@]}" || { ok=0; continue; }
-      stage "BC_${g}_M${m}" "unseen_compare_${g}_M${m}.log" "${GEN[@]}" evaluate compare "$rows" --group "$g" --M "$m" --comparators "$NOCMP" \
+      stage "BC_${g}_M${m}" "unseen_compare_${g}_M${m}.log" "${GEN[@]}" evaluate compare "$rows" --group "$g" --M "$m" "${x[@]}" --comparators "$NOCMP" \
             --csv-prefix "$CW/csv/compare_${g}_M${m}" || ok=0
     done
     [ "$ok" = 1 ] || { echo "equation $CASE: a full-T / compare stage failed: verify / plots skipped for it"; FAILED="$FAILED unseen_$CASE"; continue; }
