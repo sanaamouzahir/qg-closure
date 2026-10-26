@@ -223,7 +223,7 @@ def _mk(n):
                 mfc=AP.color_of(n), mec='white', zorder=3 if n == AT.BASE else 4)
 
 
-def q_canvas(vals, kind, path):
+def q_canvas(vals, kind, path, pop=None, xlim=(0.38, 1.0), qlab=None):
     """x = base q (linear), y = the kind's value; points only (no cell labels); passes / fallbacks: arm + base, cost: arm only
     (base = 1 by definition: the dotted line)"""
     AP._ARM[0] = ARM
@@ -233,7 +233,7 @@ def q_canvas(vals, kind, path):
         xs, ys, _ = series(vals, kind, n)
         if xs: ax.plot(xs, ys, label=n, color=AP.color_of(n), **_mk(n)); allys += ys; drawn.append(n)
     if not drawn: plt.close(fig); return None
-    ax.set_xlim(0.38, 1.0); ax.set_xticks([0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]); ax.set_xlabel(QLAB)
+    ax.set_xlim(*xlim); ax.set_xticks([t / 10 for t in range(11) if xlim[0] <= t / 10 <= xlim[1]]); ax.set_xlabel(qlab or QLAB)
     if kind == 'fallbacks_vs_q':
         from matplotlib.ticker import MaxNLocator
         ax.yaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=3)); ax.set_ylim(bottom=-0.5)
@@ -242,7 +242,7 @@ def q_canvas(vals, kind, path):
         if kind == 'cost_at_equal_error_vs_q': ax.axhline(1.0, color='0.35', lw=0.7, ls=':', zorder=1, label='_one')
     ax.set_box_aspect(1); ax.grid(True, which='major', lw=0.3, alpha=0.5); ax.set_ylabel(YLAB[kind])
     hs = [Line2D([0], [0], color=AP.color_of(n), label=AP.shown(n), **{k: x for k, x in _mk(n).items() if k != 'zorder'}) for n in drawn]
-    return AP._save(fig, path, f'{WHAT[kind]},\n{POP}', hs, ncol=1, bottom=(0.45 + 0.2 * len(hs)) / 5.8)
+    return AP._save(fig, path, f'{WHAT[kind]},\n{pop or POP}', hs, ncol=1, bottom=(0.45 + 0.2 * len(hs)) / 5.8)
 
 
 def q_plots(vals, root, run):

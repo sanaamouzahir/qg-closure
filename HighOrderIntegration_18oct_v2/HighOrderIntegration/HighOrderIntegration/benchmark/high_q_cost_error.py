@@ -43,7 +43,7 @@ def _mk_fill(n, camp):
     return st
 
 
-def pairs_canvas(vals, path):
+def pairs_canvas(vals, path, what=None, pop=None):
     """x = error (log, inverted: finer to the right, as every cost-vs-error canvas), y = C_meas (log); per selected cell the base
     point (base_err, base_Cmeas) and the arm point (err, Cmeas) joined by a thin grey line. A cell with a non-finite or
     non-positive value is left out (whole cell) with the reason. Returns (path or None, left out)"""
@@ -76,7 +76,7 @@ def pairs_canvas(vals, path):
     if camps == {'main', 'gen'}:
         hs += [Line2D([0], [0], ls='none', marker='o', ms=5.0, mfc='0.45', mec='white', mew=0.6, label=FILL_MAIN),
                Line2D([0], [0], ls='none', marker='o', ms=5.0, mfc='none', mec='0.45', mew=1.0, label=FILL_GEN)]
-    return AP._save(fig, path, f'{WHAT},\n{H.POP}', hs, ncol=1, bottom=(0.45 + 0.2 * len(hs)) / 5.8), om
+    return AP._save(fig, path, f'{what or WHAT},\n{pop or H.POP}', hs, ncol=1, bottom=(0.45 + 0.2 * len(hs)) / 5.8), om
 
 
 def rows_cost_vs_error_vs_base(key, g, M, rows, root, campaign, run):
