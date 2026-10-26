@@ -47,10 +47,21 @@ class BurgersConduction1D(Diffusive1D):
 class BistableBurgers1D(BurgersConduction1D):
     family = 'F4'; name = 'bistable'
     PARAMS = (('r', 'r'), ('a', 'a'), ('eps', 'eps'))
-    def __init__(self, M=128, kappa0=0.05, T=5.0, r=4.0, a=1.4, eps=0.05, n_exp=1.0, conv='upw5', **kw):   # T = 5 (Sanaa 19 Oct): saturated plateaus + fronts (t ~ 3-4); was 2
+    # ic (26 Oct, high-q-throughout campaign): 'perturbation' (default; label, u0 and every existing run unchanged) or 'fronts': the
+    # two-front start u0 = 1 + 1/2 [tanh((x - pi/2)/fw) - tanh((x - 3 pi/2)/fw)] (u = 2 on (pi/2, 3 pi/2), 1 outside): the fronts the
+    # perturbation start only reaches at t ~ 3-4 exist from t = 0 and are kept alive by the reaction (travelling fronts). Only the
+    # 'fronts' start adds ic / fw to the label (PARAMS), so no existing label, record or reference key changes.
+    ICS = ('perturbation', 'fronts')
+    def __init__(self, M=128, kappa0=0.05, T=5.0, r=4.0, a=1.4, eps=0.05, n_exp=1.0, conv='upw5', ic='perturbation', fw=0.25, **kw):   # T = 5 (Sanaa 19 Oct): saturated plateaus + fronts (t ~ 3-4); was 2
         super().__init__(M=M, kappa0=kappa0, T=T, case='smooth', mean=a, amp=eps, n_exp=n_exp, conv=conv, **kw)
-        self.r, self.a, self.eps = r, a, eps; self.PARAMS = BistableBurgers1D.PARAMS
-    def u0(self): return self.a + self.eps * (np.sin(self.x) + 0.5 * np.sin(2 * self.x))
+        if ic not in self.ICS: raise ValueError(f'BistableBurgers1D ic={ic!r}: one of {self.ICS}')
+        if not float(fw) > 0: raise ValueError(f'BistableBurgers1D fw={fw!r}: a positive front width')
+        self.r, self.a, self.eps, self.ic, self.fw = r, a, eps, ic, float(fw)
+        self.PARAMS = BistableBurgers1D.PARAMS + ((('ic', 'ic'), ('fw', 'fw')) if ic != 'perturbation' else ())
+    def u0(self):
+        if self.ic == 'fronts':
+            return 1.0 + 0.5 * (np.tanh((self.x - 0.5 * np.pi) / self.fw) - np.tanh((self.x - 1.5 * np.pi) / self.fw))
+        return self.a + self.eps * (np.sin(self.x) + 0.5 * np.sin(2 * self.x))
     def reaction(self, u): return self.r * (u - 1.0) * (u - self.a) * (2.0 - u)
     def f(self, u, t): return -self.flux_div(u) + self.cond(u) + self.reaction(u)
     def growth_rate(self): return self.r * (self.a - 1.0) * (2.0 - self.a)
