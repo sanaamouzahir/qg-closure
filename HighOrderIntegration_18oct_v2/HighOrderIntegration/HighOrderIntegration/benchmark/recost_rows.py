@@ -158,12 +158,14 @@ def recost_row(G, row, src, sidecar_dir, price_dir, mapping, ind, group, own_dir
     old = _f(row.get('Cmeas')); c4 = float(new['Cmeas'])
     rebuilt = c4 + float(new['C_feat_excluded']) + float(new['C_bookkeeping_excluded']) + (float(new['C_nn_timed']) - float(new['C_nn_arith']))
     if own_dir is None and not _close(old, rebuilt): raise Fail(3, f'{rid}: identity (b) broken: old Cmeas {old!r} != new split sum {rebuilt!r}')
-    if own_dir is not None: rebuilt = old       # (b') checked above
+    if own_dir is not None: rebuilt = float(own['Cmeas'])     # (b-own): the own tables' Cmeas, checked against the row above
     ci = ind.cmeas(counts, G.price_table_name(fam, mapping), M)
     if not _close(ci, c4): raise Fail(3, f'{rid}: independent Cmeas (c) {ci!r} != group.ledger_cost_fields Cmeas {c4!r}')
     out = dict(row); sfx = COST_KEEP_SUFFIX if own_dir is None else '_ownprice'
     for k in new:
-        if k in row: out[k + sfx] = row[k]
+        # re-price mode: old copies of the COST columns only (Cmeas, C_*, the table identity); an old T_<c> copy would give the old
+        # C_<c>_ownprice a T_ partner and arm_plots.components would count it as a component (sum != Cmeas, L003 refusal)
+        if k in row and (own_dir is None or k == 'Cmeas' or k.startswith('C_') or k.startswith('price_table')): out[k + sfx] = row[k]
     if own_dir is not None: out.update(price_dir_own=own_dir, price_table_sha256_own=row.get('price_table_sha256'))
     out.update({k: ('' if v is None else v) for k, v in new.items()})
     out.update(recost='sidecar', recost_source_ledger_json=p, price_dir=price_dir)
@@ -204,11 +206,14 @@ def run(src, dst, price_dir, pfk='', expect_rows=None, dry_run=False, models_dir
     gsha = _sha(G.__file__)
     summ = dict(src=src, dst=dst, price_dir=price_dir, reprice_from_price_dir=own_dir, price_family_key=pfk, rows=n, files={fn: len(v[1]) for fn, v in outs.items()},
                 cost_convention=REQUIRED_CONVENTION, group_py=G.__file__, group_py_sha256=gsha,
-                identity_b_max_rel=max(s['rel_b'] for s in stats), independent_c_max_rel=max(s['rel_c'] for s in stats), rtol=RTOL,
+                **({'identity_b_max_rel': max(s['rel_b'] for s in stats)} if own_dir is None else
+                   {'own_tables_reproduce_row_cmeas_max_rel': max(s['rel_b'] for s in stats)}),
+                independent_c_max_rel=max(s['rel_c'] for s in stats), rtol=RTOL,
                 cmeas_ratio_new_over_old_min=min(s['new'] / s['old'] for s in stats if s['old'] > 0),
                 cmeas_ratio_new_over_old_max=max(s['new'] / s['old'] for s in stats if s['old'] > 0),
                 bk_kind_split='NaN: the 0c39176f sidecars carry no counts_bk_by_kind', dry_run=bool(dry_run))
-    echo(f"recost: {n} rows on {REQUIRED_CONVENTION}; identity (b) max rel {summ['identity_b_max_rel']:.2e}, independent (c) max rel "
+    bl, bk = ('identity (b)', 'identity_b_max_rel') if own_dir is None else ('own tables reproduce the rows', 'own_tables_reproduce_row_cmeas_max_rel')
+    echo(f"recost: {n} rows on {REQUIRED_CONVENTION}; {bl} max rel {summ[bk]:.2e}, independent (c) max rel "
          f"{summ['independent_c_max_rel']:.2e} (tol {RTOL}); new/old Cmeas in [{summ['cmeas_ratio_new_over_old_min']:.4g}, {summ['cmeas_ratio_new_over_old_max']:.4g}]")
     if dry_run:
         import shutil
