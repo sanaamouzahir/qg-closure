@@ -44,6 +44,12 @@ import os, sys, json, time, numpy as np
 from ... import paths
 from ...integrators.registry import REGISTRY
 from ...integrators.linear.solvers import KrylovRational
+from ...integrators.linear.banded import Banded
+# the step map's linear back-end (26 Oct, approved): Banded = the data lane's own back-end (the base records were generated with it);
+# 40-100x faster than KrylovRational (dense LU) on the step map, u* agrees to 6e-15, c* to round-off. Recorded in every meta.json as
+# stepmap_backend; settings written before this change (job 1903876, kept on resume) carry no key = KrylovRational.
+STEPMAP_BACKEND = Banded
+PRE_CHANGE_BACKEND = 'KrylovRational'
 from ...io.records import write_records, read_records
 from ..training import splits
 from .stepmap import from_record, basin_ok, check_map_ok, NotAFixedMap
@@ -190,7 +196,7 @@ def generate_setting(src_dir, split, per_step=8, p_hist=0.6, q_min=0.02, seed=0,
     fam = meta['family']; label = meta['label']
     d = os.path.join(out_dir(split, fam, root), label)
     if _done(d): return d
-    base = dict(meta, source=src_dir, nrecords=0, sampled=False, velocity_convention=velocity_convention)
+    base = dict(meta, source=src_dir, nrecords=0, sampled=False, velocity_convention=velocity_convention, stepmap_backend=STEPMAP_BACKEND.__name__)
     if status == 'source_empty':
         write_records(d, [], dict(base, skip_reason=f'source has no step records ({why})'))
         if verbose: print(f"  {fam} {label}: SKIPPED source_empty ({why})", flush=True)
@@ -198,7 +204,7 @@ def generate_setting(src_dir, split, per_step=8, p_hist=0.6, q_min=0.02, seed=0,
     if not meta.get('finished') or not recs: write_records(d, [], dict(base, skip_reason='source not finished / no records')); return d
     gen = meta.get('scheme', 'rHEM3')
     if gen not in BASE_SCHEMES: write_records(d, [], dict(base, skip_reason=f'generator {gen!r} not a constant-weight rHEM3 {BASE_SCHEMES}')); return d
-    eq = splits.make_equation(fam, meta['kwargs']); s = REGISTRY['rHEM3'](eq, backend=KrylovRational)
+    eq = splits.make_equation(fam, meta['kwargs']); s = REGISTRY['rHEM3'](eq, backend=STEPMAP_BACKEND)
     try: check_map_ok(s)
     except NotAFixedMap as e: write_records(d, [], dict(base, skip_reason=str(e))); return d
     import zlib; rng = np.random.default_rng(seed + zlib.crc32(label.encode()) % 10 ** 6); out = []; t0 = time.time()
@@ -212,7 +218,7 @@ def generate_setting(src_dir, split, per_step=8, p_hist=0.6, q_min=0.02, seed=0,
     m = dict(meta, split_source=meta['split'], split=split, source=src_dir, nrecords=len(out), per_step=per_step, p_hist=p_hist, q_min=q_min,
              steps=len(recs), steps_failed=sum(skips.values()), steps_skipped=skips, steps_uniform=fl.count(1), steps_nonuniform=fl.count(0),
              steps_times_unresolved=fl.count(-1), basin_dist_over_e_sharp_max=(float(max(bd)) if bd else None), velocity_convention=velocity_convention,
-             sampled=True, wall=time.time() - t0, record_fields=dict(kind=fam, N=meta['Nt'], label=label, velocity_convention=velocity_convention))
+             sampled=True, stepmap_backend=type(s.lin).__name__, wall=time.time() - t0, record_fields=dict(kind=fam, N=meta['Nt'], label=label, velocity_convention=velocity_convention))
     write_records(d, out, m)
     if verbose: print(f"  {fam} {label}: {len(out)} sampled records from {len(recs)} steps (skipped {skips}) ({time.time() - t0:.0f}s)", flush=True)
     return d
@@ -231,7 +237,38 @@ def source_dirs(split, families=None, limit=None, include_incomplete=False):
             if include_incomplete or os.path.exists(os.path.join(dd, 'meta.json')): dirs.append(dd)
     return dirs[:limit] if limit else dirs
 
-MAX_MISSING_FRAC = 0.01          # base_missing above this fraction of a split's planned settings = exit 1 (at the END of the split)
+HIGH_Q_FAMILIES = ('F4', 'F3', 'F6', 'F5')     # 26 Oct (approved): the high-q families are sampled first, in this order
+
+def picard_per_step(src_dir):
+    """the base run's measured Picard passes per accepted step, counters npicard / nsteps of its meta.json (the base meta holds
+    no q); -1 when unreadable (sorted last in its family)"""
+    try:
+        c = json.load(open(os.path.join(src_dir, 'meta.json'))).get('counters', {}); return float(c.get('npicard', 0)) / max(1.0, float(c.get('nsteps', 0)))
+    except (OSError, ValueError, TypeError): return -1.0
+
+def order_high_q(dirs):
+    """PURE ORDERING of the work list (nothing dropped, records unchanged: each setting's rng is seeded by its label alone):
+    families HIGH_Q_FAMILIES first in that order, then every other family in name order; within a family the base run's Picard
+    passes per step, highest first (ties: label). A job stopped early then already holds the high-q data."""
+    rank = {f: i for i, f in enumerate(HIGH_Q_FAMILIES)}
+    def key(dd):
+        fam = os.path.basename(os.path.dirname(dd))
+        return (rank.get(fam, len(rank)), '' if fam in rank else fam, -picard_per_step(dd), os.path.basename(dd))
+    out = sorted(dirs, key=key); assert len(out) == len(dirs) and set(out) == set(dirs); return out
+
+def family_filter(split, families, root=None):
+    """the DELIBERATE family filter of a run (not a skip by error): per excluded family, its base settings, the ones already written
+    by an earlier job (kept, still loaded by training) and the ones not sampled by this run"""
+    if not families: return dict(families='all', excluded={})
+    base = paths.data_dir(split); ex = {}
+    for fam in (sorted(os.listdir(base)) if os.path.isdir(base) else []):
+        if fam in families or not os.path.isdir(os.path.join(base, fam)): continue
+        labs = [l for l in os.listdir(os.path.join(base, fam)) if os.path.isdir(os.path.join(base, fam, l))]
+        w = sum(_done(os.path.join(out_dir(split, fam, root), l)) for l in labs)
+        ex[fam] = dict(base_settings=len(labs), already_written_kept=int(w), not_sampled_by_this_run=len(labs) - int(w))
+    return dict(families=list(families), excluded=ex, reason='deliberate family filter (--families), not a skip by error')
+
+MAX_MISSING_FRAC = 0.01        # base_missing above this fraction of a split's planned settings = exit 1 (at the END of the split)
 MAX_ERRORS = 20                  # unexpected per-setting exceptions: counted and the split continues; more than this = abort now
 
 def preflight(split, families=None, limit=None, max_missing_frac=MAX_MISSING_FRAC, show=40):
@@ -254,7 +291,11 @@ def _task(*a):
     """one setting in a worker: ('done', dir) | ('base_missing', src, reason) | ('error', src, traceback); never raises, so one bad
     setting can neither abort its Pool chunk (Pool.starmap dropped the rest of the chunk and raised only after EVERY chunk had
     finished: job 1903876 ran 41 h and then reported one FileNotFoundError for many abandoned settings)"""
-    try: return ('done', generate_setting(*a), None)
+    try:
+        d = generate_setting(*a)
+        try: be = json.load(open(os.path.join(d, 'meta.json'))).get('stepmap_backend', PRE_CHANGE_BACKEND)
+        except (OSError, ValueError): be = 'unknown'
+        return ('done', d, be)
     except BaseMissing as e: return ('base_missing', a[0], str(e))
     except Exception:
         import traceback; return ('error', a[0], traceback.format_exc())
@@ -264,14 +305,20 @@ def generate(split, per_step=8, p_hist=0.6, q_min=0.02, limit=None, workers=1, s
     """returns the summary dict (summary['ok'] False = the caller exits 1); per-setting results are streamed (imap_unordered,
     chunksize 1), every base_missing / error is listed in the log and in the summary json (if summary is a path)"""
     check_convention(velocity_convention)
-    dirs = source_dirs(split, families, limit, include_incomplete=True)
-    print(f"nn2 sample: {len(dirs)} settings of {split} -> {out_dir(split, root=root)} (velocity_convention {velocity_convention}; "
+    dirs = order_high_q(source_dirs(split, families, limit, include_incomplete=True))
+    fo = []
+    for dd in dirs:
+        f = os.path.basename(os.path.dirname(dd))
+        if not fo or fo[-1][0] != f: fo.append([f, 0])
+        fo[-1][1] += 1
+    print(f"nn2 sample order (high-q families first, Picard passes per step highest first): {', '.join(f'{f} {n}' for f, n in fo)}", flush=True)
+    print(f"nn2 sample: {len(dirs)} settings of {split} -> {out_dir(split, root=root)} (step-map back-end {STEPMAP_BACKEND.__name__}; velocity_convention {velocity_convention}; "
           f"threads OMP {os.environ.get('OMP_NUM_THREADS')} MKL {os.environ.get('MKL_NUM_THREADS')} OPENBLAS {os.environ.get('OPENBLAS_NUM_THREADS')})", flush=True)
     args = [(dd, split, per_step, p_hist, q_min, seed, True, velocity_convention, root) for dd in dirs]
-    res = {'done': 0, 'base_missing': [], 'error': []}; aborted = False
+    res = {'done': 0, 'base_missing': [], 'error': []}; aborted = False; by_backend = {}
     def take(r):
         nonlocal aborted
-        if r[0] == 'done': res['done'] += 1; return
+        if r[0] == 'done': res['done'] += 1; by_backend[r[2]] = by_backend.get(r[2], 0) + 1; return
         res[r[0]].append(dict(setting=r[1], reason=r[2]))
         print(f"  {'MISSING BASE' if r[0] == 'base_missing' else 'ERROR'} {r[1]}: {r[2]}", flush=True)
         if len(res['error']) > max_errors: aborted = True
@@ -288,9 +335,15 @@ def generate(split, per_step=8, p_hist=0.6, q_min=0.02, limit=None, workers=1, s
     n = len(dirs); nm = len(res['base_missing']); ne = len(res['error']); frac = nm / n if n else 0.0
     ok = (not aborted) and ne == 0 and frac <= max_missing_frac and n > 0
     out = dict(split=split, n=n, done=res['done'], base_missing=nm, missing_frac=frac, max_missing_frac=max_missing_frac, errors=ne, aborted=aborted,
-               ok=ok, missing=res['base_missing'], error_list=res['error'], out_root=out_dir(split, root=root))
+               ok=ok, missing=res['base_missing'], error_list=res['error'], out_root=out_dir(split, root=root),
+               stepmap_backend=STEPMAP_BACKEND.__name__, settings_by_stepmap_backend=by_backend, family_filter=family_filter(split, families, root),
+               stepmap_backend_note=f'settings written before the 26 Oct back-end change (no stepmap_backend key in meta.json) used {PRE_CHANGE_BACKEND}')
     print(f"nn2 sample {split} SUMMARY: {n} planned, {res['done']} written or done earlier, base_missing {nm} ({100 * frac:.2f}%, limit "
-          f"{100 * max_missing_frac:.2f}%), errors {ne}{' (ABORTED: more than %d)' % max_errors if aborted else ''} -> {'OK' if ok else 'FAILED'}", flush=True)
+          f"{100 * max_missing_frac:.2f}%), errors {ne}{' (ABORTED: more than %d)' % max_errors if aborted else ''} -> {'OK' if ok else 'FAILED'}; "
+          f"step-map back-end now {STEPMAP_BACKEND.__name__}, settings by back-end {by_backend} (no key = {PRE_CHANGE_BACKEND}, before 26 Oct)", flush=True)
+    if out['family_filter']['excluded']:
+        print(f"nn2 sample {split} FAMILY FILTER (deliberate, not an error): families {out['family_filter']['families']}; excluded "
+              f"{out['family_filter']['excluded']}", flush=True)
     if summary:
         os.makedirs(os.path.dirname(os.path.abspath(summary)), exist_ok=True)
         tmp = f'{summary}.tmp{os.getpid()}'; json.dump(out, open(tmp, 'w'), indent=1); os.replace(tmp, summary)

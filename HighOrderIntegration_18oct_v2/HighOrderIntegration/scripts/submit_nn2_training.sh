@@ -35,6 +35,10 @@
 #          --limit K (pilot: first K settings per split)  --velocity-convention transport_speed|prescribed_only (default
 #          transport_speed, Sanaa 24 Oct)  --seed 0  --base-data DIR (default D/data/Step1_NoML_Step2_NNcorrection_Step3_NNest)
 #          --max-missing-frac 0.01 (base_missing settings allowed per split; NOT part of the resume options)
+#          --families F3,F4,F5,F6  --val-families F3,F4,F5,F6 (26 Oct, approved: F1/F2 already have plenty of samples; a
+#          DELIBERATE family filter of stage 1 recorded in the summary json + resume line, NOT part of the resume options;
+#          settings already written for other families are kept and still used by training; 'all' = no filter).
+#          Order inside stage 1: F4, F3, F6, F5 (Picard passes per step, highest first), then the val split.
 # GUARDS (job and dry run; any failure = exit 2 before anything runs): per-file manifest scripts/nn2_training_manifest.sha256
 #   (built at packaging from the unpacked zip) matches; every package .py on disk is listed; no CRLF; no models/ in this bundle;
 #   the bundle sits in its own folder of D; D/scripts/env.sh sets banded/banded/banded/1/1/1; import gate (syntax pass for the
@@ -52,11 +56,12 @@
 # COMPUTE: ml/nn2 is pure numpy (CPU). Queue ib.q, -pe smp 16 (never ibamd.q, never h_vmem, no GPU). qg-env venv.
 # Exit: 0 every stage OK / done earlier; 1 a stage FAILED; 2 a guard refused. Dry run: 0 READY, 2 guard.
 ME=submit_nn2_training.sh
+STEPMAP_BACKEND=Banded            # = ml/nn2/sample.STEPMAP_BACKEND (26 Oct, approved; job 1903876 used KrylovRational); the import gate checks it
 BNAME=HOI_nn2_training_fix_20261026
 HARD_D=/gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator
 MANIFEST_REL=scripts/nn2_training_manifest.sha256
 GEN=Step1_NoML_Step2_NNcorrection_Step3_NNest
-DRY_RUN=0; WIDTH=4; EPOCHS=300; GCH=0; PER_STEP=8; P_HIST=0.6; WORKERS="${NSLOTS:-1}"; LIMIT=""; VCONV=transport_speed; SEED=0; BASE_DATA=""; MAXMISS=0.01
+DRY_RUN=0; WIDTH=4; EPOCHS=300; GCH=0; PER_STEP=8; P_HIST=0.6; WORKERS="${NSLOTS:-1}"; LIMIT=""; VCONV=transport_speed; SEED=0; BASE_DATA=""; MAXMISS=0.01; FAMS=F3,F4,F5,F6; VFAMS=F3,F4,F5,F6
 # thread caps for the WHOLE job (every python and every Pool worker inherits them): pure-numpy workers, one thread each
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 while [ $# -gt 0 ]; do
@@ -65,8 +70,8 @@ while [ $# -gt 0 ]; do
     --width) WIDTH="$2"; shift ;;  --epochs) EPOCHS="$2"; shift ;;  --global-ch) GCH=1 ;;  --per-step) PER_STEP="$2"; shift ;;
     --p-hist) P_HIST="$2"; shift ;;  --workers) WORKERS="$2"; shift ;;  --limit) LIMIT="$2"; shift ;;
     --velocity-convention) VCONV="$2"; shift ;;  --seed) SEED="$2"; shift ;;  --base-data) BASE_DATA="$2"; shift ;;
-    --max-missing-frac) MAXMISS="$2"; shift ;;
-    -h|--help) sed -n '9,53p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --max-missing-frac) MAXMISS="$2"; shift ;;  --families) FAMS="$2"; shift ;;  --val-families) VFAMS="$2"; shift ;;
+    -h|--help) sed -n '9,57p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac; shift
 done
@@ -145,6 +150,8 @@ py_env() {   # the stage environment (subshell): qg-env + the env.sh values, THI
 [[ "$WIDTH" =~ ^[0-9]+$ && "$EPOCHS" =~ ^[0-9]+$ && "$SEED" =~ ^[0-9]+$ && "$PER_STEP" =~ ^[0-9]+$ && "$WORKERS" =~ ^[0-9]+$ ]] || die "--width / --epochs / --seed / --per-step / --workers: integers"
 [ -z "$LIMIT" ] || [[ "$LIMIT" =~ ^[0-9]+$ ]] || die "--limit $LIMIT"
 [[ "$MAXMISS" =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]] || die "--max-missing-frac $MAXMISS: a fraction in [0, 1]"
+for _f in FAMS VFAMS; do [[ "${!_f}" =~ ^(all|F[0-9]+(,F[0-9]+)*)$ ]] || die "--families / --val-families ${!_f}: all | F<n>[,F<n>...]"; done
+famflag() { [ "$1" = all ] || echo " --families $1"; }; FFT="$(famflag "$FAMS")"; FFV="$(famflag "$VFAMS")"
 case "$VCONV" in transport_speed|prescribed_only) ;; *) die "--velocity-convention $VCONV: transport_speed | prescribed_only" ;; esac
 G=""; [ "$GCH" = 1 ] && G=_g
 VA="nn2_A_sampled_w${WIDTH}${G}"; VB="nn2_B_sampled_w${WIDTH}${G}"
@@ -162,13 +169,15 @@ else
 fi
 REC="$TR/records/$TREE/sampled_$RECDATE"; LOGD="$TR/log/$TREE/job_$JID"
 outdir() { echo "$TR/$1/$TREE/$2/run_$STAMP"; }     # <type> <version>
-IG="$( (py_env; export HOI_PY_TARGET=3.11; "$PY" -m HighOrderIntegration.benchmark.import_gate $([ "$DRY_RUN" = 1 ] && echo --torch-optional) \
-       && "$PY" -c 'import importlib, sys
+IG="$( (py_env; export HOI_PY_TARGET=3.11 HOI_STEPMAP_EXPECT="$STEPMAP_BACKEND"; "$PY" -m HighOrderIntegration.benchmark.import_gate $([ "$DRY_RUN" = 1 ] && echo --torch-optional) \
+       && "$PY" -c 'import importlib, sys, os
 for m in sys.argv[1:]: importlib.import_module("HighOrderIntegration.ml.nn2." + m)
 from HighOrderIntegration import paths
 from HighOrderIntegration.integrators.sanaa import rhem3 as R
+from HighOrderIntegration.ml.nn2 import sample as SM
 assert hasattr(R, "_nn2_load"), "rhem3 has no NN2 branch"
-print("nn2 modules import OK; rhem3 default rules", R.RULES_DEFAULT, "; paths.DATA", paths.DATA, "; paths.MODELS", paths.MODELS)' \
+assert SM.STEPMAP_BACKEND.__name__ == os.environ["HOI_STEPMAP_EXPECT"], "sample.STEPMAP_BACKEND is %s, the job script says %s" % (SM.STEPMAP_BACKEND.__name__, os.environ["HOI_STEPMAP_EXPECT"])
+print("nn2 modules import OK; rhem3 default rules", R.RULES_DEFAULT, "; step-map back-end", SM.STEPMAP_BACKEND.__name__, "; paths.DATA", paths.DATA, "; paths.MODELS", paths.MODELS)' \
          stepmap features sample inloop train evaluate report; echo "rc=$?") 2>&1 | tr -d '\r')"
 [ "$(printf '%s\n' "$IG" | sed -n 's/^rc=//p' | tail -1)" = 0 ] || die "import gate FAILED (nothing runs):
 $(printf '%s\n' "$IG" | grep -v '^rc=' | grep -iv '^warning' | tail -12)"
@@ -176,7 +185,8 @@ printf '%s\n' "$IG" | grep -v '^rc=' | tail -3
 # ------------------------------------------------------------------ stage 0 preflight: every base setting folder the job needs
 PF=""; PFRC=0
 for sp in train val; do
-  out="$( (py_env; "$PY" -m HighOrderIntegration.ml.nn2.sample preflight "$sp" --max-missing-frac "$MAXMISS"$LIM; echo "rc=$?") 2>&1 | tr -d '\r')"
+  ff="$FFT"; [ "$sp" = val ] && ff="$FFV"
+  out="$( (py_env; "$PY" -m HighOrderIntegration.ml.nn2.sample preflight "$sp" --max-missing-frac "$MAXMISS"$LIM$ff; echo "rc=$?") 2>&1 | tr -d '\r')"
   PF="$PF$(printf '%s\n' "$out" | grep -v '^rc=')
 "; [ "$(printf '%s\n' "$out" | sed -n 's/^rc=//p' | tail -1)" = 0 ] || PFRC=1
 done
@@ -190,8 +200,8 @@ for v in "$VA" "$VB"; do
 done
 # ------------------------------------------------------------------ plan
 LIM="${LIMIT:+ --limit $LIMIT}"; GFL=""; [ "$GCH" = 1 ] && GFL=" --global-ch"
-C1T="-m HighOrderIntegration.ml.nn2.sample generate train --per-step $PER_STEP --p-hist $P_HIST --workers $WORKERS --seed $SEED --velocity-convention $VCONV --out-root $REC$LIM --max-missing-frac $MAXMISS --summary $LOGD/generate_summary_train.json"
-C1V="-m HighOrderIntegration.ml.nn2.sample generate val --per-step $PER_STEP --p-hist $P_HIST --workers $WORKERS --seed $SEED --velocity-convention $VCONV --out-root $REC$LIM --max-missing-frac $MAXMISS --summary $LOGD/generate_summary_val.json"
+C1T="-m HighOrderIntegration.ml.nn2.sample generate train --per-step $PER_STEP --p-hist $P_HIST --workers $WORKERS --seed $SEED --velocity-convention $VCONV --out-root $REC$LIM --max-missing-frac $MAXMISS$FFT --summary $LOGD/generate_summary_train.json"
+C1V="-m HighOrderIntegration.ml.nn2.sample generate val --per-step $PER_STEP --p-hist $P_HIST --workers $WORKERS --seed $SEED --velocity-convention $VCONV --out-root $REC$LIM --max-missing-frac $MAXMISS$FFV --summary $LOGD/generate_summary_val.json"
 ctrain() { echo "-m HighOrderIntegration.ml.nn2.train $1 --design $2 --sources sampled:train --val sampled:val --width $WIDTH --epochs $EPOCHS --seed $SEED$GFL --sampled-root $REC --out-dir $LOGD/stage_$1"; }
 C4="-m HighOrderIntegration.ml.nn2.evaluate $VA $VB --records sampled:val --sampled-root $REC --model-out $VA=$LOGD/stage_eval_$VA --model-out $VB=$LOGD/stage_eval_$VB"
 st() { if [ "$1" = 1 ]; then echo "DONE-EARLIER"; else echo "to run"; fi; }
@@ -202,7 +212,9 @@ echo "  options  : $OPTS"
 echo "  bundle   : $BUNDLE   commit $COMMIT"
 echo "  guards   : manifest $MANIFEST_REL $MN files OK (sha256 $MSHA), no unlisted package .py, no CRLF, no models/ here, env.sh OK"
 echo "  queue    : ib.q, -pe smp 16 (NSLOTS=${NSLOTS:-unset}; generate --workers $WORKERS); pure numpy, no GPU"
+echo "  step map : $STEPMAP_BACKEND back-end (settings sampled before 26 Oct by job 1903876: KrylovRational; kept on resume)"
 echo "  threads  : OMP_NUM_THREADS=$OMP_NUM_THREADS MKL_NUM_THREADS=$MKL_NUM_THREADS OPENBLAS_NUM_THREADS=$OPENBLAS_NUM_THREADS NUMEXPR_NUM_THREADS=$NUMEXPR_NUM_THREADS (every worker)"
+echo "  families : stage 1 train $FAMS, val $VFAMS (deliberate filter; order F4, F3, F6, F5 by Picard passes per step, highest first; settings already written for other families are kept and used by training)"
 echo "  missing  : base_missing allowed per split <= $MAXMISS of its settings (preflight above; stage 1 re-checks at the end of each split)"
 echo "  base data: $DATA/train ($(nset train) settings), $DATA/val ($(nset val) settings)   (read only)"
 [ "$RESUMING" = 1 ] && echo "  RESUME   : $RESUME (records sampled_$RECDATE, run_$STAMP; $(find "$REC" -mindepth 4 -maxdepth 4 -name meta.json 2>/dev/null | wc -l | tr -d ' ') setting folders with meta.json reused)" || echo "  first job: records sampled_$RECDATE, run_$STAMP (resume file written at start)"
@@ -223,11 +235,12 @@ echo "=================================================================="
 if [ "$DRY_RUN" = 1 ]; then echo "DRY RUN: READY (nothing ran). Submit from $BUNDLE:  qsub -cwd scripts/$ME"; exit 0; fi
 # ------------------------------------------------------------------ run
 mkdir -p "$REC" "$LOGD" "$(dirname "$RESUME")" || die "cannot create the output folders"
-[ "$RESUMING" = 1 ] || printf 'records_date=%s\nrun_stamp=%s\noptions=%s\nfirst_job=%s\n' "$RECDATE" "$STAMP" "$OPTS" "$JID" > "$RESUME"
-[ "$RESUMING" = 1 ] && printf 'resumed_job=%s commit=%s manifest_sha256=%s utc=%s\n' "$JID" "$COMMIT" "$MSHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$RESUME"
+[ "$RESUMING" = 1 ] || printf 'records_date=%s\nrun_stamp=%s\noptions=%s\nfirst_job=%s\nfirst_job_stepmap_backend=%s\nfirst_job_families=train:%s val:%s\n' "$RECDATE" "$STAMP" "$OPTS" "$JID" "$STEPMAP_BACKEND" "$FAMS" "$VFAMS" > "$RESUME"
+[ "$RESUMING" = 1 ] && printf 'resumed_job=%s commit=%s manifest_sha256=%s stepmap_backend=%s (settings written earlier keep their own; no stepmap_backend key in their meta.json = KrylovRational, job 1903876) families=train:%s,val:%s (deliberate filter) utc=%s\n' "$JID" "$COMMIT" "$MSHA" "$STEPMAP_BACKEND" "$FAMS" "$VFAMS" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$RESUME"
 { echo "job $JID  host $(hostname)  NSLOTS ${NSLOTS:-unset}  utc $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "bundle $BUNDLE  deployed commit $COMMIT  manifest $MANIFEST_REL sha256 $MSHA ($MN files)"
   echo "base data $DATA  models $D/models  options $OPTS  max_missing_frac $MAXMISS"
+  echo "stepmap_backend $STEPMAP_BACKEND (earlier-job settings without the meta key: KrylovRational)"
   echo "threads OMP $OMP_NUM_THREADS MKL $MKL_NUM_THREADS OPENBLAS $OPENBLAS_NUM_THREADS NUMEXPR $NUMEXPR_NUM_THREADS"
   [ "$RESUMING" = 1 ] && echo "resume: $RESUME (first job $(sed -n 's/^first_job=//p' "$RESUME"))"
   printf '%s' "$PF"

@@ -92,3 +92,52 @@ def test_unexpected_error_is_counted_not_fatal(base, tmp_path, monkeypatch):
     monkeypatch.setattr(sample, 'generate_setting', boom)
     S = sample.generate('train', per_step=4, root=str(tmp_path / 'o'), max_missing_frac=1.0)
     assert S['errors'] == 1 and not S['ok'] and S['done'] == 2 and 'synthetic' in S['error_list'][0]['reason']
+
+# ------------------------------------------------------------------ 26 Oct (approved): Banded step map + high-q-first ordering ----
+def test_banded_stepmap_agrees_with_dense():
+    """u* and every sampled record (u, d, c*) from the Banded step map == the dense-LU KrylovRational one, to round-off, tiny cell"""
+    from HighOrderIntegration.integrators.linear.banded import Banded
+    from HighOrderIntegration.ml.nn2 import stepmap
+    assert sample.STEPMAP_BACKEND is Banded
+    eq = BurgersConduction1D(**KW); R = _base_run(); n = 0
+    sB, sK = REGISTRY['rHEM3'](eq, backend=Banded), REGISTRY['rHEM3'](eq, backend=KrylovRational)
+    for i in (2, 4, 6):
+        r = R[i]; uB, _, okB = stepmap.from_record(sB, r).solve_exact(r['u1']); uK, _, okK = stepmap.from_record(sK, r).solve_exact(r['u1'])
+        assert okB and okK and np.abs(uB - uK).max() <= 1e-12 * np.abs(uK).max()
+        rb, _ = sample.records_for_step(stepmap.from_record(sB, r), r, np.random.default_rng(i), 8, 0.6, 0.0, i)
+        rk, _ = sample.records_for_step(stepmap.from_record(sK, r), r, np.random.default_rng(i), 8, 0.6, 0.0, i)
+        assert len(rb) == len(rk) > 0
+        for x, y in zip(rb, rk):
+            for k in ('u', 'd', 'cstar'): assert np.linalg.norm(x[k] - y[k]) <= 1e-12 * np.linalg.norm(y['u']), k      # round-off of G(u) ~ eps |u| (d, c* are differences)
+            n += 1
+    assert n >= 10
+
+def test_meta_and_summary_record_backend(base, tmp_path):
+    out = str(tmp_path / 'o'); o = os.path.join(out, 'train', 'F3')
+    write_records(os.path.join(o, 'good_b'), [], dict(nrecords=0, sampled=True, label='good_b'))     # a pre-change setting: no key
+    S = sample.generate('train', per_step=4, root=out, max_missing_frac=1.0)
+    m = json.load(open(os.path.join(o, 'good_a', 'meta.json'))); assert m['stepmap_backend'] == 'Banded'
+    assert json.load(open(os.path.join(o, 'empty', 'meta.json')))['stepmap_backend'] == 'Banded'
+    assert S['stepmap_backend'] == 'Banded' and S['settings_by_stepmap_backend'] == {'Banded': 2, 'KrylovRational': 1}
+    assert 'KrylovRational' in S['stepmap_backend_note']
+
+def test_order_high_q_is_a_pure_reordering(tmp_path):
+    root = tmp_path / 'b'; spec = [('F1', 'a', 9), ('F1', 'b', 1), ('F2', 'c', 50), ('F3', 'd', 2), ('F3', 'e', 7), ('F4', 'f', 3), ('F6', 'g', 4), ('F7', 'h', 99)]
+    dirs = []
+    for fam, lab, npic in spec:
+        d = root / fam / lab; os.makedirs(d); json.dump(dict(counters=dict(npicard=npic, nsteps=1)), open(d / 'meta.json', 'w')); dirs.append(str(d))
+    os.makedirs(root / 'F3' / 'nometa'); dirs.append(str(root / 'F3' / 'nometa'))
+    got = [os.path.basename(d) for d in sample.order_high_q(list(reversed(dirs)))]
+    assert got == ['f', 'e', 'd', 'nometa', 'g', 'a', 'b', 'c', 'h']                 # F4, F3 (7, 2, unreadable), F6, then F1, F2, F7
+    assert sorted(sample.order_high_q(dirs)) == sorted(dirs)
+
+def test_family_filter_is_recorded_not_an_error(base, tmp_path):
+    """--families F4 (F3 excluded): nothing of F3 sampled, the exclusion is listed as a deliberate filter, the split is OK,
+    and settings already written for the excluded family are kept"""
+    out = str(tmp_path / 'o'); sample.generate('train', per_step=4, root=out, max_missing_frac=1.0, families=['F3'])
+    a = open(os.path.join(out, 'train', 'F3', 'good_a', 'records.npz'), 'rb').read()
+    S = sample.generate('train', per_step=4, root=out, max_missing_frac=0.01, families=['F4', 'F6'])
+    assert S['n'] == 0 and S['base_missing'] == 0 and S['errors'] == 0          # no F4 / F6 base here: nothing planned
+    ff = S['family_filter']; assert ff['families'] == ['F4', 'F6'] and 'deliberate' in ff['reason']
+    assert ff['excluded']['F3'] == dict(base_settings=6, already_written_kept=3, not_sampled_by_this_run=3)
+    assert open(os.path.join(out, 'train', 'F3', 'good_a', 'records.npz'), 'rb').read() == a

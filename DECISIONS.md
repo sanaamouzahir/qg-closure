@@ -56,3 +56,13 @@ T1-T3 job-script retrofit (branch logs/, -m ea -M, digest events), sge-checker G
 refusal rule, tmp/ scp landing zone. Gate: test_monitor_reflex.py (sandboxed NaN'd toy
 run + X2/X3/X5 guards + I22b path isolation) to run on cluster all.q before the ladder
 guards anything real. T4 retrofit + branch CLAUDE.md propagation follow on exp/ branches.
+
+## 2026-10-26 | APPROVED (Sanaa, relayed by the coordinator) | HOI NN2 training resume (job 1903876 fix)
+Step map of ml/nn2/sample.py on the Banded back-end (the data lane's own; was KrylovRational = dense LU): measured 14x at M=512,
+93x at M=2048 on records_for_step; u* and (u, d, c*) agree to round-off (test: <= 1e-12 |u| on a tiny cell); solve_exact
+residual check unchanged. meta.json stepmap_backend, summary json counts by back-end, resume line records it; the 4,813 settings
+of job 1903876 (KrylovRational, no key) are kept, not regenerated. Stage 1 = deliberate family filter --families F3,F4,F5,F6
+(train) and --val-families F3,F4,F5,F6 (F1/F2 already have plenty of samples; evaluate needs no per-family val table, so val is
+high-q only too; F1/F2 val can be added with --val-families), recorded in the summary json + resume line, kept out of the
+options= resume identity; order F4, F3, F6, F5 by Picard passes per step (highest first), then val. Training still loads every
+written setting (incl. the F1/F2 ones already written).
