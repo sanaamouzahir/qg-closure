@@ -134,3 +134,66 @@ def test_plots_on_real_tables(tmp_path):
         n = sum(1 for _, _, fs in os.walk(d) for f in fs if f.endswith('.png'))
         assert n > 0, k
     assert rc in (0, None)
+
+
+def _mock_tables(tmp_path):
+    """the recost fixture of job 1903713 (test group 5, M 256), in-loop D_k arm renamed to the gated key, scheme_rules g6"""
+    import glob
+    src = os.path.join(HERE, 'tests', 'arm_plots_fixture_recost_1903713'); tab = tmp_path / 'tables'; tab.mkdir()
+    for fp in glob.glob(os.path.join(src, '*T5_M256*')):
+        keep = [r for r in csv.DictReader(open(fp, newline='')) if r.get('arm', r.get('method')) in ('base', 'N2loop_Drate')
+                or r.get('kind') not in (None, 'v3_arm')]
+        for r in keep:
+            for c in ('arm', 'method'):
+                if r.get(c) == 'N2loop_Drate': r[c] = 'N2loop_Drate_gate20'
+            if os.path.basename(fp).startswith('rows_'): r['scheme_rules'] = 'g6_20261023'
+        if keep: _w(tab / os.path.basename(fp), keep)
+    return tab
+
+
+def _npng(root, case, key):
+    from HighOrderIntegration.benchmark import arm_tree as AT
+    d = H._xp(AT.arm_dir(str(root), 'png', H.campaign_path(case), key))
+    return sum(1 for _, _, fs in os.walk(d) for f in fs if f.endswith('.png'))
+
+
+def _side(root, case, run='run_2026-10-26_2001_rules_g6_20261023'):
+    from HighOrderIntegration.benchmark import arm_tree as AT
+    return AT.arm_dir(str(root), 'csv', H.campaign_path(case), AT.ALL_ARMS, run)
+
+
+def test_full_stage_order_on_a_mock(tmp_path):
+    """MACHINE CHECK of incident 2026-10-26 (job 1904083: every plot stage refused the run folder its own breakdown / q-table stages had
+    just written). The job's per-case stage ORDER on a tiny mock: stamp -> cost_convention_breakdown -> q-tables -> plots, same job id:
+    PNGs in both arm folders and the own files back byte for byte; then every refusal (second plot run, foreign stamp, foreign file,
+    no stamp without adoption) and the plots-only adoption of the 1904083 folder (own files, no stamp)."""
+    import hashlib
+    from HighOrderIntegration.benchmark import cost_convention_breakdown as CB
+    tab = _mock_tables(tmp_path); case = 'burgers_steep_shock'; spec = H.arm_specs(); q = lambda *a, **k: None
+    root = tmp_path / 'R'; sb = _side(root, case); os.makedirs(H._xp(sb))
+    open(H._xp(os.path.join(sb, H.STAMP)), 'w').write('1904999\n')                                   # job script: mkdir BK + stamp
+    assert CB.main(['--rows', str(tab), '--out', H._xp(os.path.join(sb, 'cost_breakdown_by_convention.csv')), '--bk-parts-optional']) in (0, None)
+    assert H.q_tables(str(tab), str(tmp_path / 'no_trace'), case, H._xp(sb), echo=q) == 0
+    before = {n: hashlib.sha256(open(os.path.join(H._xp(sb), n), 'rb').read()).hexdigest() for n in os.listdir(H._xp(sb))}
+    assert set(before) <= set(H.OWN_SIDE_FILES) and len(before) >= 6
+    assert H.plots(str(tab), case, str(root), '1904999', '2026-10-26', '2001', spec, echo=q) in (0, None)
+    assert _npng(root, case, 'base') > 0 and _npng(root, case, 'N2loop_Drate_gate20') > 0
+    after = {n: hashlib.sha256(open(os.path.join(H._xp(sb), n), 'rb').read()).hexdigest() for n in before}
+    assert after == before and not os.path.exists(H._xp(os.path.normpath(sb) + '.own_files_stash_job_1904999'))
+    with pytest.raises(H.OwnFolderError, match='earlier plot run'):          # never overwrite PNGs / tables of a plot run
+        H.plots(str(tab), case, str(root), '1904999', '2026-10-26', '2001', spec, echo=q)
+    for i, (stamp, extra, adopt, msg) in enumerate((('1904111', None, None, 'stamped by job'), (None, 'foreign.csv', '1904083', 'not files'),
+                                                    (None, None, None, 'no written_by_job'))):
+        r2 = tmp_path / f'R{i}'; s2 = _side(r2, case); os.makedirs(H._xp(s2))
+        open(H._xp(os.path.join(s2, 'equal_error_per_rung.csv')), 'w').write('x\n')
+        if stamp: open(H._xp(os.path.join(s2, H.STAMP)), 'w').write(stamp + '\n')
+        if extra: open(H._xp(os.path.join(s2, extra)), 'w').write('x\n')
+        with pytest.raises(H.OwnFolderError, match=msg):
+            H.plots(str(tab), case, str(r2), '1904555', '2026-10-26', '2001', spec, echo=q, adopt_job=adopt)
+    r3 = tmp_path / 'R_adopt'; s3 = _side(r3, case); os.makedirs(H._xp(s3))           # the plots-only rerun of job 1904083's run
+    for n in ('equal_error_per_rung.csv', 'q_per_rung_and_time_thirds.csv', 'cost_breakdown_by_convention.csv'):
+        open(H._xp(os.path.join(s3, n)), 'w').write(n + '\n')
+    from HighOrderIntegration.benchmark import arm_tree as AT
+    os.makedirs(H._xp(AT.arm_dir(str(r3), 'png', H.campaign_path(case), 'base', 'run_2026-10-26_2001_rules_g6_20261023')))   # empty: allowed
+    assert H.plots(str(tab), case, str(r3), '1905000', '2026-10-26', '2001', spec, echo=q, adopt_job='1904083') in (0, None)
+    assert _npng(r3, case, 'base') > 0 and open(H._xp(os.path.join(s3, 'equal_error_per_rung.csv'))).read() == 'equal_error_per_rung.csv\n'

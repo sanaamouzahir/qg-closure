@@ -305,12 +305,16 @@ for l in "${CASE_LINES[@]}"; do
   done
   [ "$ok" = 1 ] || { echo "case $CASE: a full-T / compare stage failed: verify / tables / plots skipped"; echo "case_$CASE" >> "$FAILF"; continue; }
   BK="$TESTING/csv/$C/$CASE/all_arms_side_by_side/$RUNF"; mkdir -p "$BK"
+  # ownership stamp (fix 26 Oct, job 1904083): the breakdown / q-table stages write into BK BEFORE the plots; the plot stage accepts
+  # this folder only when it holds nothing but these own files and this stamp names this job (high_q_throughout.own_folders_check)
+  [ -f "$BK/written_by_job.txt" ] || printf '%s\n' "$JID" > "$BK/written_by_job.txt"
   stage "V_$CASE" "verify_$CASE.log" -m HighOrderIntegration.benchmark.recost_rows --dst "$CW" --verify-only || continue
   stage "VA_$CASE" "verify_arms_$CASE.log" "${GEN[@]}" check-rows "$CW/csv" "$ARMS_RUN" "$REQ_CONV" "$REQ_RULES" || continue
   stage "B_$CASE" "breakdown_$CASE.log" -m HighOrderIntegration.benchmark.cost_convention_breakdown --rows "$CW/csv" --out "$BK/cost_breakdown_by_convention.csv"
   stage "Q_$CASE" "q_tables_$CASE.log" "${HQ[@]}" q-tables --rows "$CW/csv" --trace "$TR" --case "$CASE" --out "$BK"
+  adopt=(); [ "$RESUME" = 1 ] && adopt=(--adopt-job "$(head -1 "$BK/written_by_job.txt")")     # a resume (identity matched): the first job's own files
   stage "PL_$CASE" "plots_$CASE.log" "${HQ[@]}" plots --tables "$CW/csv" --case "$CASE" --root "$TESTING" --job-id "$JID" \
-        --run-date "$RUN_DATE" --run-time "$RUN_TIME" --arms "$ARMS_RUN"
+        --run-date "$RUN_DATE" --run-time "$RUN_TIME" --arms "$ARMS_RUN" "${adopt[@]}"
 done
 # ------------------------------------------------------------------ summary (PNG counts: 0 in any (case, arm) folder = FAILED)
 PNGL=""

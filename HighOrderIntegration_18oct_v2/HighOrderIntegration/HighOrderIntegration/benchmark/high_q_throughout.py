@@ -327,19 +327,85 @@ NOTE = ('No comparator rows are used in this campaign: every canvas in this case
         'arm folder: base alone). Measured q per rung and per time third: csv/<campaign>/<case>/all_arms_side_by_side/<run>/.')
 
 
-def plots(tables, case, root, job_id, run_date, run_time, arms_spec, echo=print):
+# the files THIS campaign's own stages write into csv/<C>/<case>/all_arms_side_by_side/<run>/ BEFORE the plot stage (job script: the
+# ownership stamp, cost_convention_breakdown, q-tables). arm_plots.run refuses any existing run folder (never overwritten); job 1904083
+# (26 Oct) failed every plot stage on exactly these files. plots() accepts that folder only when it holds nothing but these files and
+# its stamp names the plotting job (or the job named by adopt_job), stashes it for arm_plots.run and puts the files back.
+STAMP = 'written_by_job.txt'
+OWN_SIDE_FILES = (STAMP, 'cost_breakdown_by_convention.csv', 'cost_breakdown_by_convention.md', 'q_per_rung_and_time_thirds.csv',
+                  'q_per_rung_and_time_thirds.md', 'equal_error_per_rung.csv', 'equal_error_per_rung.md')
+_XP = '\\\\?\\'
+
+
+class OwnFolderError(ValueError): pass
+
+
+def _xp(p):
+    """file-operation path: extended-length prefix on Windows (the per-arm trees run past MAX_PATH in laptop tests)"""
+    a = os.path.normpath(os.path.abspath(p))
+    return (_XP + a) if os.name == 'nt' and not a.startswith(_XP) else a
+
+
+def _files_under(d):
+    return [os.path.join(r, f) for r, _, fs in os.walk(_xp(d)) for f in fs]
+
+
+def own_folders_check(root, campaign, keys, run, job_id, adopt_job=None):
+    """the pre-existing run folders of one case, judged BEFORE arm_plots.run: per-arm png / csv / json run folders must hold NO file
+    (empty ones are removed so arm_plots can create them); the side-by-side csv run folder may hold only OWN_SIDE_FILES, stamped by
+    job_id or by adopt_job (no stamp is accepted only with an explicit adopt_job: the job-side guards verified that job's identity).
+    Returns the side-by-side folder to stash, or None. Raises OwnFolderError naming the offending path."""
+    from . import arm_tree as AT
+    import shutil
+    for k in keys:
+        for t in ('png', 'csv', 'json'):
+            d = AT.arm_dir(root, t, campaign, k, run)
+            if not os.path.exists(_xp(d)): continue
+            fs = _files_under(d)
+            if fs: raise OwnFolderError(f'{d} holds {len(fs)} file(s) (e.g. {fs[0]}): an earlier plot run, never overwritten')
+            shutil.rmtree(_xp(d))                    # empty directories only (checked above)
+    sb = AT.arm_dir(root, 'csv', campaign, AT.ALL_ARMS, run)
+    if not os.path.exists(_xp(sb)): return None
+    names = sorted(os.listdir(_xp(sb)))
+    foreign = [n for n in names if n not in OWN_SIDE_FILES or os.path.isdir(os.path.join(_xp(sb), n))]
+    if foreign: raise OwnFolderError(f"{sb} holds {foreign[:5]}: not files of this campaign's own stages, never overwritten")
+    ok = {str(job_id)} | ({str(adopt_job)} if adopt_job else set())
+    if STAMP in names:
+        who = open(os.path.join(_xp(sb), STAMP), encoding='utf-8').read().split()
+        if not who or who[0] not in ok: raise OwnFolderError(f'{sb}: stamped by job {who[:1]}, this plot run accepts only {sorted(ok)}')
+    elif not adopt_job: raise OwnFolderError(f"{sb} has no {STAMP}: whose files these are is unknown (pass adopt_job after checking that job's identity)")
+    return sb
+
+
+def plots(tables, case, root, job_id, run_date, run_time, arms_spec, echo=print, adopt_job=None):
     """one case: arm_plots (the vs-base kinds of the unseen-equation campaign) + the base arm's files + generalisation.extra_kinds
-    (order / largest-stable-step canvases), README note, outputs json per arm; exit 3 when an arm has rows and 0 PNG"""
+    (order / largest-stable-step canvases), README note, outputs json per arm; exit 3 when an arm has rows and 0 PNG.
+    The run folder may pre-exist only as own_folders_check allows (this campaign's own side-by-side files, empty per-arm folders);
+    the own files are stashed while arm_plots.run writes and put back unchanged (a name clash is refused)."""
     install()
     from . import arm_plots as AP, arm_tree as AT, generalisation as G
-    import inspect
+    import inspect, shutil
     campaign = campaign_path(case)
     keys = AT.arm_keys(arms_spec); ml = [k for k in keys if k != AT.BASE]
     D = AP.load(tables)
-    kw = dict(run_time=run_time) if 'run_time' in inspect.signature(AP.run).parameters else {}
-    rc, res = AP.run(tables, root, job_id, run_date, campaign, ml, None, 1, False, list(G.VS_BASE_KINDS), echo=echo, **kw)
     rules = next(iter(D['rules']), None); conv = next(iter(D['conv']), 'unknown')
     rn = G.run_folder(run_date, rules, run_time)
+    sb = own_folders_check(root, campaign, keys, rn, job_id, adopt_job)
+    stash = None
+    if sb:
+        stash = os.path.normpath(sb) + f'.own_files_stash_job_{job_id}'
+        if os.path.exists(_xp(stash)): raise OwnFolderError(f'{stash} exists (an interrupted plot run): inspect it, move it back by hand')
+        os.rename(_xp(sb), _xp(stash)); echo(f'plots: own side-by-side files of {sb} stashed while arm_plots writes', flush=True)
+    kw = dict(run_time=run_time) if 'run_time' in inspect.signature(AP.run).parameters else {}
+    try:
+        rc, res = AP.run(tables, root, job_id, run_date, campaign, ml, None, 1, False, list(G.VS_BASE_KINDS), echo=echo, **kw)
+    finally:
+        if stash and os.path.exists(_xp(stash)):
+            os.makedirs(_xp(sb), exist_ok=True)
+            clash = [n for n in os.listdir(_xp(stash)) if os.path.exists(os.path.join(_xp(sb), n))]
+            if clash: raise OwnFolderError(f'arm_plots wrote {clash} into {sb}: own files left in {stash}')
+            for n in os.listdir(_xp(stash)): shutil.move(os.path.join(_xp(stash), n), os.path.join(_xp(sb), n))
+            os.rmdir(_xp(stash)); echo(f'plots: own side-by-side files put back into {sb}', flush=True)
     if AT.BASE in keys: res = list(res) + [AP.do_arm(AT.BASE, D, root, campaign, rn, job_id, rules, conv, kinds=['none'])]
     bad = 0; lines = [f'OUTPUTS (case {case}):']
     for r in res:
@@ -409,9 +475,11 @@ def main(argv=None):
         return q_tables(a.rows, a.trace, a.case, a.out)
     if cmd == 'plots':
         for o in ('--tables', '--case', '--root', '--job-id', '--run-date', '--run-time', '--arms'): ap.add_argument(o, required=True)
+        ap.add_argument('--adopt-job', default=None, help="accept the side-by-side own files of THAT job (its identity checked by the caller)")
         a = ap.parse_args(rest)
         if a.case not in case_folders(): ap.error(f'--case {a.case}: not a case folder')
-        return plots(a.tables, a.case, a.root, a.job_id, a.run_date, a.run_time, a.arms)
+        try: return plots(a.tables, a.case, a.root, a.job_id, a.run_date, a.run_time, a.arms, adopt_job=a.adopt_job)
+        except OwnFolderError as e: print(f'plots: REFUSED: {e}', flush=True); return 2
     print(f'unknown command {cmd!r}\n' + __doc__); return 2
 
 
