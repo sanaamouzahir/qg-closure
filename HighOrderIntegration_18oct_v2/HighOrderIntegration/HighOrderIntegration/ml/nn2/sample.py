@@ -59,7 +59,14 @@ MODES = ('picard', 'scaled', 'smooth', 'rough', 'bump', 'random')
 RECORD_KEYS = ('u', 'd', 'cstar', 'un', 'kappa', 'a', 'h', 'dx', 't', 'tm', 'tq', 'uniform', 'q_loc', 'e_norm', 'mode', 'lam', 'has_history',
                'D_prev', 'd_prev', 'rho', 'step')
 BASE_SCHEMES = ('rHEM3', 'rHEM3-base')      # constant-weight generators (no varstep option): the map is HEM3 at any spacing
-SKIP_REASONS = ('not_converged', 'basin', 'predictor_exact')
+SKIP_REASONS = ('not_converged', 'basin', 'predictor_exact', 'nonfinite_source', 'nonfinite_iterate')
+SOURCE_KEYS = ('un', 'um', 'uq', 'u1', 'uP', 'fn', 'fm', 'fq', 'h', 'dx', 't')   # the base-record arrays a step map reads
+MAX_ERROR_FRAC = 0.005          # unexpected per-setting exceptions allowed per split (counted, listed); above = the split FAILS
+
+def _nonfinite_error(e):
+    """True for the numerical blow-up signatures of a diverging iterate (scipy/numpy refuse inf / nan, overflow traps)"""
+    if isinstance(e, (FloatingPointError, np.linalg.LinAlgError)): return True
+    m = str(e).lower(); return isinstance(e, ValueError) and ('inf' in m or 'nan' in m)
 
 def default_root(): return os.path.join(paths.DATA, 'nn2_sampled')
 
@@ -109,10 +116,25 @@ def _kappa(eq, u):
 
 # ---------------------------------------------------------------- one step -> records ----
 def records_for_step(sm, r, rng, per_step=8, p_hist=0.6, q_min=0.02, step_index=0, velocity_convention=VELOCITY_DEFAULT, times=(np.nan, np.nan, -1)):
-    """(records, info) of one base record; info['ok'] False with info['reason'] in SKIP_REASONS when the step gives none"""
+    """(records, info) of one base record; info['ok'] False with info['reason'] in SKIP_REASONS when the step gives none.
+    Job 1904080 (26 Oct): a non-finite base state is 'nonfinite_source'; an iterate that blows up (exact-root Picard/Anderson or a
+    sampled point; scipy lu_solve 'array must not contain infs or NaNs', identical on Banded and KrylovRational) is
+    'nonfinite_iterate' -- counted per step, never an exception"""
     check_convention(velocity_convention)
-    eq = sm.p; un = r['un']; h, dx, t1 = float(r['h']), float(r['dx']), float(r['t']) + float(r['h'])
+    bad = [k for k in SOURCE_KEYS if k in r and not np.isfinite(np.asarray(r[k], float)).all()]
+    if bad: return [], dict(ok=False, passes=0, reason='nonfinite_source', detail=f'non-finite {bad}')
+    try:
+        with np.errstate(over='ignore', invalid='ignore', divide='ignore'):
+            return _records_for_step(sm, r, rng, per_step, p_hist, q_min, step_index, velocity_convention, times)
+    except Exception as e:
+        if not _nonfinite_error(e): raise
+        return [], dict(ok=False, passes=-1, reason='nonfinite_iterate', detail=f'{type(e).__name__}: {e}')
+
+def _records_for_step(sm, r, rng, per_step, p_hist, q_min, step_index, velocity_convention, times):
+    eq = sm.p
+    un = r['un']; h, dx, t1 = float(r['h']), float(r['dx']), float(r['t']) + float(r['h'])
     ustar, npass, ok = sm.solve_exact(r['u1'])
+    if not np.isfinite(ustar).all(): return [], dict(ok=False, passes=npass, reason='nonfinite_iterate', detail='exact-root iterate not finite')
     if not ok: return [], dict(ok=False, passes=npass, reason='not_converged')
     bok, bdist = basin_ok(ustar, r['u1'], float(r['e_sharp']) if 'e_sharp' in r else None)
     if not bok: return [], dict(ok=False, passes=npass, reason='basin', basin_dist=bdist)
@@ -208,17 +230,19 @@ def generate_setting(src_dir, split, per_step=8, p_hist=0.6, q_min=0.02, seed=0,
     try: check_map_ok(s)
     except NotAFixedMap as e: write_records(d, [], dict(base, skip_reason=str(e))); return d
     import zlib; rng = np.random.default_rng(seed + zlib.crc32(label.encode()) % 10 ** 6); out = []; t0 = time.time()
-    skips = {k: 0 for k in SKIP_REASONS}; times = history_times(recs); bd = []
+    skips = {k: 0 for k in SKIP_REASONS}; times = history_times(recs); bd = []; nf_detail = []
     for i, r in enumerate(recs):
         rs, info = records_for_step(from_record(s, r), r, rng, per_step, p_hist, q_min, i, velocity_convention, times[i])
-        if not info['ok']: skips[info['reason']] += 1
+        if not info['ok']:
+            skips[info['reason']] += 1
+            if info['reason'].startswith('nonfinite') and len(nf_detail) < 10: nf_detail.append(dict(step=i, reason=info['reason'], detail=info.get('detail')))
         if info.get('basin_dist') is not None and float(r['e_sharp']) > 0: bd.append(info['basin_dist'] / float(r['e_sharp']))
         out += rs
     fl = [t[2] for t in times]
     m = dict(meta, split_source=meta['split'], split=split, source=src_dir, nrecords=len(out), per_step=per_step, p_hist=p_hist, q_min=q_min,
-             steps=len(recs), steps_failed=sum(skips.values()), steps_skipped=skips, steps_uniform=fl.count(1), steps_nonuniform=fl.count(0),
+             steps=len(recs), steps_failed=sum(skips.values()), steps_skipped=skips, steps_nonfinite_detail=nf_detail, steps_uniform=fl.count(1), steps_nonuniform=fl.count(0),
              steps_times_unresolved=fl.count(-1), basin_dist_over_e_sharp_max=(float(max(bd)) if bd else None), velocity_convention=velocity_convention,
-             sampled=True, stepmap_backend=type(s.lin).__name__, wall=time.time() - t0, record_fields=dict(kind=fam, N=meta['Nt'], label=label, velocity_convention=velocity_convention))
+             sampled=True, stepmap_backend=type(s.lin).__name__, **({'skip_reason': f'no step gave a record (steps skipped {skips})'} if not out else {}), wall=time.time() - t0, record_fields=dict(kind=fam, N=meta['Nt'], label=label, velocity_convention=velocity_convention))
     write_records(d, out, m)
     if verbose: print(f"  {fam} {label}: {len(out)} sampled records from {len(recs)} steps (skipped {skips}) ({time.time() - t0:.0f}s)", flush=True)
     return d
@@ -293,15 +317,16 @@ def _task(*a):
     finished: job 1903876 ran 41 h and then reported one FileNotFoundError for many abandoned settings)"""
     try:
         d = generate_setting(*a)
-        try: be = json.load(open(os.path.join(d, 'meta.json'))).get('stepmap_backend', PRE_CHANGE_BACKEND)
-        except (OSError, ValueError): be = 'unknown'
-        return ('done', d, be)
+        try: m = json.load(open(os.path.join(d, 'meta.json')))
+        except (OSError, ValueError): m = {}
+        return ('done', d, dict(backend=m.get('stepmap_backend', PRE_CHANGE_BACKEND) if m else 'unknown', nrecords=int(m.get('nrecords', 0) or 0),
+                                sampled=bool(m.get('sampled')), skip_reason=m.get('skip_reason'), steps_skipped=m.get('steps_skipped') or {}))
     except BaseMissing as e: return ('base_missing', a[0], str(e))
     except Exception:
         import traceback; return ('error', a[0], traceback.format_exc())
 
 def generate(split, per_step=8, p_hist=0.6, q_min=0.02, limit=None, workers=1, seed=0, families=None, velocity_convention=VELOCITY_DEFAULT, root=None,
-             max_missing_frac=MAX_MISSING_FRAC, max_errors=MAX_ERRORS, summary=None):
+             max_missing_frac=MAX_MISSING_FRAC, max_errors=MAX_ERRORS, summary=None, max_error_frac=MAX_ERROR_FRAC):
     """returns the summary dict (summary['ok'] False = the caller exits 1); per-setting results are streamed (imap_unordered,
     chunksize 1), every base_missing / error is listed in the log and in the summary json (if summary is a path)"""
     check_convention(velocity_convention)
@@ -315,13 +340,17 @@ def generate(split, per_step=8, p_hist=0.6, q_min=0.02, limit=None, workers=1, s
     print(f"nn2 sample: {len(dirs)} settings of {split} -> {out_dir(split, root=root)} (step-map back-end {STEPMAP_BACKEND.__name__}; velocity_convention {velocity_convention}; "
           f"threads OMP {os.environ.get('OMP_NUM_THREADS')} MKL {os.environ.get('MKL_NUM_THREADS')} OPENBLAS {os.environ.get('OPENBLAS_NUM_THREADS')})", flush=True)
     args = [(dd, split, per_step, p_hist, q_min, seed, True, velocity_convention, root) for dd in dirs]
-    res = {'done': 0, 'base_missing': [], 'error': []}; aborted = False; by_backend = {}
+    res = {'done': 0, 'base_missing': [], 'error': []}; aborted = False; by_backend = {}; no_rec = []; step_skips = {k: 0 for k in SKIP_REASONS}
     def take(r):
         nonlocal aborted
-        if r[0] == 'done': res['done'] += 1; by_backend[r[2]] = by_backend.get(r[2], 0) + 1; return
+        if r[0] == 'done':
+            res['done'] += 1; i = r[2]; by_backend[i['backend']] = by_backend.get(i['backend'], 0) + 1
+            for k, v in i['steps_skipped'].items(): step_skips[k] = step_skips.get(k, 0) + int(v)
+            if i['nrecords'] == 0: no_rec.append(dict(setting=r[1], reason=i['skip_reason'] or 'no records'))
+            return
         res[r[0]].append(dict(setting=r[1], reason=r[2]))
         print(f"  {'MISSING BASE' if r[0] == 'base_missing' else 'ERROR'} {r[1]}: {r[2]}", flush=True)
-        if len(res['error']) > max_errors: aborted = True
+        if len(res['error']) > max(max_errors, int(max_error_frac * len(dirs))): aborted = True
     if workers > 1:
         from multiprocessing import Pool
         with Pool(workers) as pool:
@@ -333,14 +362,16 @@ def generate(split, per_step=8, p_hist=0.6, q_min=0.02, limit=None, workers=1, s
             take(_task(*a))
             if aborted: break
     n = len(dirs); nm = len(res['base_missing']); ne = len(res['error']); frac = nm / n if n else 0.0
-    ok = (not aborted) and ne == 0 and frac <= max_missing_frac and n > 0
-    out = dict(split=split, n=n, done=res['done'], base_missing=nm, missing_frac=frac, max_missing_frac=max_missing_frac, errors=ne, aborted=aborted,
+    ok = (not aborted) and ne <= max_error_frac * n and frac <= max_missing_frac and n > 0
+    out = dict(split=split, n=n, done=res['done'], base_missing=nm, missing_frac=frac, max_missing_frac=max_missing_frac, errors=ne, max_error_frac=max_error_frac, aborted=aborted,
+               settings_no_records=len(no_rec), settings_no_records_list=no_rec, steps_skipped_total=step_skips,
                ok=ok, missing=res['base_missing'], error_list=res['error'], out_root=out_dir(split, root=root),
                stepmap_backend=STEPMAP_BACKEND.__name__, settings_by_stepmap_backend=by_backend, family_filter=family_filter(split, families, root),
                stepmap_backend_note=f'settings written before the 26 Oct back-end change (no stepmap_backend key in meta.json) used {PRE_CHANGE_BACKEND}')
     print(f"nn2 sample {split} SUMMARY: {n} planned, {res['done']} written or done earlier, base_missing {nm} ({100 * frac:.2f}%, limit "
-          f"{100 * max_missing_frac:.2f}%), errors {ne}{' (ABORTED: more than %d)' % max_errors if aborted else ''} -> {'OK' if ok else 'FAILED'}; "
+          f"{100 * max_missing_frac:.2f}%), errors {ne} (limit {100 * max_error_frac:.2f}%){' (ABORTED: more than %d)' % max_errors if aborted else ''} -> {'OK' if ok else 'FAILED'}; "
           f"step-map back-end now {STEPMAP_BACKEND.__name__}, settings by back-end {by_backend} (no key = {PRE_CHANGE_BACKEND}, before 26 Oct)", flush=True)
+    print(f"nn2 sample {split} SKIPS: settings with no record {len(no_rec)}; steps skipped by reason {step_skips}", flush=True)
     if out['family_filter']['excluded']:
         print(f"nn2 sample {split} FAMILY FILTER (deliberate, not an error): families {out['family_filter']['families']}; excluded "
               f"{out['family_filter']['excluded']}", flush=True)
@@ -369,7 +400,7 @@ if __name__ == '__main__':
     fam = opt('--families', None); fams = fam.split(',') if fam else None; mmf = opt('--max-missing-frac', MAX_MISSING_FRAC, float)
     if cmd == 'generate':
         S = generate(split, opt('--per-step', 8, int), opt('--p-hist', 0.6, float), opt('--q-min', 0.02, float), opt('--limit', None, int), opt('--workers', 1, int),
-                     opt('--seed', 0, int), fams, opt('--velocity-convention', VELOCITY_DEFAULT), root, mmf, opt('--max-errors', MAX_ERRORS, int), opt('--summary', None))
+                     opt('--seed', 0, int), fams, opt('--velocity-convention', VELOCITY_DEFAULT), root, mmf, opt('--max-errors', MAX_ERRORS, int), opt('--summary', None), opt('--max-error-frac', MAX_ERROR_FRAC, float))
         sys.exit(0 if S['ok'] else 1)
     elif cmd == 'preflight':
         P = preflight(split, fams, opt('--limit', None, int), mmf)

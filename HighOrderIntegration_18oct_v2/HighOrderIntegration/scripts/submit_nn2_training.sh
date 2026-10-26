@@ -19,7 +19,9 @@
 #   source_empty = counted skip / base_missing) and refuses (exit 2, job and dry run) when base_missing > --max-missing-frac;
 #   stage 1 records every source_empty / base_missing / error per setting and continues, and fails (exit 1) at the END of a split
 #   only above the limit (summary json in the job log). Thread caps OMP/MKL/OPENBLAS/NUMEXPR = 1 exported for the whole job.
-# BUNDLE: the zip unpacks into its OWN folder inside the main bundle root D (D/HOI_nn2_training_fix_20261026/), so the main bundle's
+# FIX2 26 Oct (job 1904080: 2 F6 settings raised 'array must not contain infs or NaNs'): a diverging exact-root / sampled iterate
+#   (both back-ends) or a non-finite base state is a counted per-step skip; unexpected errors pass up to 0.5 % of a split (listed).
+# BUNDLE: the zip unpacks into its OWN folder inside the main bundle root D (D/HOI_nn2_training_fix2_20261026/), so the main bundle's
 #   code (and any job running from it) is never touched and the main manifest guards never see these files. This bundle does NOT
 #   source D/scripts/env.sh (it would cd to D and import D's package); it sets the same environment itself and checks it against
 #   env.sh. Reads: D/data/<GEN>/{train,val} (base records), D/scripts/env.sh (check only). Writes: D/models/<new versions>,
@@ -57,7 +59,7 @@
 # Exit: 0 every stage OK / done earlier; 1 a stage FAILED; 2 a guard refused. Dry run: 0 READY, 2 guard.
 ME=submit_nn2_training.sh
 STEPMAP_BACKEND=Banded            # = ml/nn2/sample.STEPMAP_BACKEND (26 Oct, approved; job 1903876 used KrylovRational); the import gate checks it
-BNAME=HOI_nn2_training_fix_20261026
+BNAME=HOI_nn2_training_fix2_20261026
 HARD_D=/gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator
 MANIFEST_REL=scripts/nn2_training_manifest.sha256
 GEN=Step1_NoML_Step2_NNcorrection_Step3_NNest
@@ -71,7 +73,7 @@ while [ $# -gt 0 ]; do
     --p-hist) P_HIST="$2"; shift ;;  --workers) WORKERS="$2"; shift ;;  --limit) LIMIT="$2"; shift ;;
     --velocity-convention) VCONV="$2"; shift ;;  --seed) SEED="$2"; shift ;;  --base-data) BASE_DATA="$2"; shift ;;
     --max-missing-frac) MAXMISS="$2"; shift ;;  --families) FAMS="$2"; shift ;;  --val-families) VFAMS="$2"; shift ;;
-    -h|--help) sed -n '9,57p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '9,59p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac; shift
 done
@@ -272,7 +274,7 @@ if [ "$RC" = 0 ]; then
 else S4=SKIPPED; fi
 { echo "=================================================================="
   echo "STAGES: generate $S1, train A $S2, train B $S3, evaluate $S4   (job $JID, $(date -u +%Y-%m-%dT%H:%M:%SZ))"
-  echo "OUTPUTS:"; echo "  $D/models/$VA"; echo "  $D/models/$VB"
+  echo "OUTPUTS:"; for v in "$VA" "$VB"; do if model_done "$v"; then echo "  $D/models/$v"; else echo "  $D/models/$v  (not produced)"; fi; done
   echo "  $REC  ($(find "$REC" -name meta.json 2>/dev/null | wc -l | tr -d ' ') setting folders)"
   for t in csv png json; do for v in "$VA" "$VB"; do o="$(outdir "$t" "$v")"; [ -d "$o" ] && echo "  $o  ($(ls "$o" | wc -l | tr -d ' ') files)"; done; done
   echo "  $LOGD"; echo "  $RESUME"; echo "  code folder (never touch while running): $BUNDLE"; echo "exit $RC"; } | tee "$LOGD/outputs.txt"

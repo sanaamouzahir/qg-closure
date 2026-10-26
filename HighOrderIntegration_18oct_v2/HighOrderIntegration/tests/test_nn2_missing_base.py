@@ -141,3 +141,45 @@ def test_family_filter_is_recorded_not_an_error(base, tmp_path):
     ff = S['family_filter']; assert ff['families'] == ['F4', 'F6'] and 'deliberate' in ff['reason']
     assert ff['excluded']['F3'] == dict(base_settings=6, already_written_kept=3, not_sampled_by_this_run=3)
     assert open(os.path.join(out, 'train', 'F3', 'good_a', 'records.npz'), 'rb').read() == a
+
+# ------------------------------------------------------------------ job 1904080: a diverging exact-root iterate ----
+FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures_nn2_nonfinite_1904080')
+F6LAB = 'F6_advection_A2_nu0.2_b0.6_kappa0.02T3_diff2_arith_Lexact_upw5__N512_Nt64_t1'   # real base records (mseas, sha256 b791dbfe...)
+
+def test_real_f6_step_diverges_on_both_backends_and_is_a_counted_skip(tmp_path):
+    """the 1904080 failure on its real base records: step 1's exact-root Picard/Anderson iterate blows up on BOTH back-ends (data,
+    not a Banded defect: G(u1) agrees between them); sample now counts it 'nonfinite_iterate' and keeps steps 0 and 2"""
+    from HighOrderIntegration.io.records import read_records
+    from HighOrderIntegration.integrators.linear.banded import Banded
+    from HighOrderIntegration.ml.training import splits
+    from HighOrderIntegration.ml.nn2 import stepmap
+    src = os.path.join(FIX, 'F6', F6LAB); recs, meta = read_records(src); eq = splits.make_equation('F6', meta['kwargs'])
+    assert all(np.isfinite(np.asarray(r[k], float)).all() for r in recs for k in sample.SOURCE_KEYS if k in r)     # the source is finite
+    for B in (Banded, KrylovRational):
+        sm = stepmap.from_record(REGISTRY['rHEM3'](eq, backend=B), recs[1])
+        with pytest.raises(ValueError, match='infs or NaNs'): sm.solve_exact(recs[1]['u1'])                         # raw blow-up, both
+        rs, info = sample.records_for_step(stepmap.from_record(REGISTRY['rHEM3'](eq, backend=B), recs[1]), recs[1], np.random.default_rng(0))
+        assert rs == [] and info['reason'] == 'nonfinite_iterate' and 'infs or NaNs' in info['detail']
+    gB = stepmap.from_record(REGISTRY['rHEM3'](eq, backend=Banded), recs[1]).G(recs[1]['u1'])
+    gK = stepmap.from_record(REGISTRY['rHEM3'](eq, backend=KrylovRational), recs[1]).G(recs[1]['u1'])
+    assert np.abs(gB - gK).max() <= 1e-10 * np.abs(gK).max()
+    d = sample.generate_setting(src, 'train', per_step=4, root=str(tmp_path), verbose=False); m = json.load(open(os.path.join(d, 'meta.json')))
+    assert m['steps_skipped']['nonfinite_iterate'] == 1 and m['nrecords'] > 0 and m['steps_nonfinite_detail'][0]['step'] == 1
+
+def test_nonfinite_source_is_a_counted_step_skip():
+    R = _base_run(); r = dict(R[3]); r['u1'] = np.array(r['u1'], float); r['u1'][5] = np.nan
+    from HighOrderIntegration.ml.nn2 import stepmap
+    rs, info = sample.records_for_step(stepmap.from_record(REGISTRY['rHEM3'](BurgersConduction1D(**KW), backend=sample.STEPMAP_BACKEND), r), r, np.random.default_rng(0))
+    assert rs == [] and info['reason'] == 'nonfinite_source' and 'u1' in info['detail']
+
+def test_setting_with_no_record_and_error_fraction(base, tmp_path, monkeypatch):
+    """a setting whose every step is skipped is a counted setting skip (listed); unexpected errors pass up to max_error_frac"""
+    real = sample.records_for_step
+    monkeypatch.setattr(sample, 'records_for_step', lambda sm, r, *a, **k: ([], dict(ok=False, passes=0, reason='nonfinite_iterate', detail='x')))
+    S = sample.generate('train', per_step=4, root=str(tmp_path / 'o'), max_missing_frac=1.0)
+    assert S['ok'] and S['settings_no_records'] == 3 and S['steps_skipped_total']['nonfinite_iterate'] == 12      # good_a/b 6 steps each
+    assert {os.path.basename(x['setting']) for x in S['settings_no_records_list']} == {'good_a', 'good_b', 'empty'}
+    monkeypatch.setattr(sample, 'records_for_step', real); rg = sample.generate_setting
+    monkeypatch.setattr(sample, 'generate_setting', lambda src, *a, **k: (_ for _ in ()).throw(RuntimeError('boom')) if src.endswith('good_b') else rg(src, *a, **k))
+    S2 = sample.generate('train', per_step=4, root=str(tmp_path / 'o2'), max_missing_frac=1.0, max_error_frac=0.2)
+    assert S2['errors'] == 1 and S2['ok'] and 'boom' in S2['error_list'][0]['reason']                                   # 1/6 <= 20 %
