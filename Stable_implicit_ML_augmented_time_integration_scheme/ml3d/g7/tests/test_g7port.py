@@ -1,0 +1,639 @@
+"""ml3d/g7/tests/test_g7port.py -- the builder's tests of the 3-D g7 port (spec NN2_3d_g7port_spec v3 4.3 (a)-(d) + the
+Newton-target identity), laptop CPU, seconds.  The 1-D side runs in a SEPARATE python with torch (ref1d_torch.py: the
+1-D HOI code itself, proven to be the training commit's code); this side runs the 3-D port (jax).
+Environment: G7_TORCH_PY (python with torch), G7_HOI_ROOT (HighOrderIntegration_18oct_v2/HighOrderIntegration),
+G7_REF_DIR (the a6643741 files: models.py, train.py, features.py, data.py), G7_N2V3 (the deployed n2_v3/weights.pt).
+  python -m pytest -q ml3d/g7/tests/test_g7port.py        (from the SI root, the jax venv)"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SI = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+if SI not in sys.path:
+    sys.path.insert(0, SI)
+import jax  # noqa: E402
+
+jax.config.update('jax_enable_x64', True)
+from ml3d.g7 import features as F, models as Mo, train as T, data as D  # noqa: E402
+
+TORCH_PY = os.environ.get('G7_TORCH_PY', r'C:\Users\mouza\AppData\Local\Programs\Python\Python312\python.exe')
+NEED = [k for k in ('G7_HOI_ROOT', 'G7_REF_DIR') if k not in os.environ]
+
+
+def torch1d(cmd, **arrs):
+    if NEED:
+        pytest.skip('1-D reference side not configured: %s' % NEED)
+    d = tempfile.mkdtemp()
+    fi, fo = os.path.join(d, 'in.npz'), os.path.join(d, 'out.npz')
+    np.savez(fi, **arrs)
+    r = subprocess.run([TORCH_PY, '-I', os.path.join(HERE, 'ref1d_torch.py'), cmd, fi, fo], capture_output=True, text=True,
+                       env=dict(os.environ))
+    assert r.returncode == 0, r.stderr[-3000:]
+    out = dict(np.load(fo, allow_pickle=False))
+    shutil.rmtree(d, ignore_errors=True)
+    assert int(out['n_proof']) >= 7                      # the 1-D functions are the training commit's (ref1d_torch._proof)
+    return out
+
+
+def rel(a, b):
+    a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    return float(np.max(np.abs(a - b)) / max(float(np.max(np.abs(b))), 1e-300))
+
+
+# ------------------------------------------------------------------------------------------------ (a) the net
+def _embed(W1, form):
+    """1-D kernel (co, ci, 3) -> the 3-D kernel with the 1-D taps on the x axis, nothing on y, z: 'sep' (co, ci, 3, 3) with
+    the y and z kernels zero; 'full' (co, ci, 3, 3, 3) with the 1-D taps on the y = z = centre line"""
+    if form == 'sep':
+        W3 = np.zeros(W1.shape[:2] + (3, 3), np.float32)
+        W3[:, :, 0, :] = W1
+        return W3
+    W3 = np.zeros(W1.shape + (3, 3), np.float32)
+    W3[..., 1, 1] = W1
+    return W3
+
+
+def _collapse(W3, form):
+    """the 1-D kernel the 3-D layer acts as on a field constant in y, z"""
+    if form == 'sep':
+        W1 = W3[:, :, 0, :].astype(np.float64).copy()
+        W1[:, :, 1] += W3[:, :, 1, :].sum(axis=-1) + W3[:, :, 2, :].sum(axis=-1)
+        return W1.astype(np.float32)
+    return W3.sum(axis=(-2, -1)).astype(np.float32)
+
+
+def _jx(P):
+    return [(jax.numpy.asarray(W), jax.numpy.asarray(b)) for W, b in P]
+
+
+def test_a_reduction_deployed_n2v3():
+    """(a) the 3-D net (production form 'sep', and 'full') on a field constant in y, z equals the 1-D net, with the
+    DEPLOYED n2_v3 weights"""
+    pt = os.environ.get('G7_N2V3')
+    if not pt or not os.path.exists(pt):
+        pytest.skip('G7_N2V3 (deployed n2_v3/weights.pt) not given')
+    rng = np.random.default_rng(1)
+    n = 64
+    x1 = rng.standard_normal((2, 9, n)).astype(np.float32)
+    o = torch1d('net', x=x1, weights_pt=np.array(pt))
+    assert int(o['macs']) == 72                           # the deployed manifest: 72 MAC per cell
+    W1 = [(o['w%d' % (2 * i)], o['w%d' % (2 * i + 1)]) for i in range(3)]
+    sp = Mo.layer_spec('dil2t', 9, 1)
+    assert Mo.macs_per_point(sp, 1) == 72 and Mo.macs_per_point(sp, 3, 'sep') == 72 * 3 and Mo.macs_per_point(sp, 3, 'full') == 72 * 9
+    x3 = np.broadcast_to(x1[:, :, :, None, None], (2, 9, n, 5, 3)).copy()
+    worst = {}
+    for form in ('sep', 'full'):
+        y3 = np.asarray(Mo.forward(_jx([(_embed(W, form), b) for W, b in W1]), jax.numpy.asarray(x3), sp, 3, form))
+        worst[form] = max(rel(y3[:, :, :, j, l], o['y']) for j in range(5) for l in range(3))
+        assert worst[form] <= 2e-6, (form, worst[form])
+    y1 = np.asarray(Mo.forward(_jx(W1), jax.numpy.asarray(x1), sp, 1))        # the d = 1 instance: the torch net itself
+    assert rel(y1, o['y']) <= 2e-6
+    print('(a) deployed n2_v3: 3-D sep %.2e, full %.2e vs 1-D; d=1 vs torch %.2e (max rel)' % (worst['sep'], worst['full'],
+                                                                                            rel(y1, o['y'])))
+
+
+def test_a_reduction_collapse():
+    """(a) the other direction: ANY 3-D dil2t net ('sep' and 'full') on a y,z-constant field = the 1-D dil2t net with the
+    collapsed kernel (torch Conv1d)"""
+    rng = np.random.default_rng(2)
+    n = 48
+    sp = Mo.layer_spec('dil2t', 9, 1)
+    x1 = rng.standard_normal((1, 9, n)).astype(np.float32)
+    x3 = np.broadcast_to(x1[:, :, :, None, None], (1, 9, n, 4, 4)).copy()
+    for form in ('sep', 'full'):
+        P3 = Mo.init_params(sp, 3, seed=5, form=form)
+        P1 = [(_collapse(W, form), b) for W, b in P3]
+        o = torch1d('net', x=x1, **{'w%d' % i: a for i, a in enumerate([a for W, b in P1 for a in (W, b)])})
+        y3 = np.asarray(Mo.forward(_jx(P3), jax.numpy.asarray(x3), sp, 3, form))
+        e = max(rel(y3[:, :, :, j, l], o['y']) for j in range(4) for l in range(4))
+        assert e <= 5e-6, (form, e)
+        print('(a) collapsed random 3-D %s net vs torch 1-D: max rel %.2e' % (form, e))
+
+
+def test_a_init_distribution():
+    """init = torch's default rule: U(+-1/sqrt(fan_in)) for weight and bias, fan_in = cin x taps (sep 9, full 27)"""
+    sp = Mo.layer_spec('dil2t', 23, 5)
+    for form, t, shp in (('sep', 9, (3, 3)), ('full', 27, (3, 3, 3))):
+        for (W, b), (a, c, _) in zip(Mo.init_params(sp, 3, seed=0, form=form), sp):
+            bound = 1.0 / np.sqrt(a * t)
+            assert W.shape == (c, a) + shp and W.dtype == np.float32
+            assert np.abs(W).max() <= bound and np.abs(b).max() <= bound
+    assert Mo.macs_per_point(sp, 3, 'sep') == 540 and Mo.macs_per_point(sp, 3, 'full') == 1620
+    assert Mo.build('N2', 'dil2t', 23, 5).meta['macs_per_point'] == 540      # the production form is 'sep' (ruling 2)
+
+
+def test_a_torch_init_file():
+    """the production nets' init = torch.manual_seed(0) + the torch layer defaults (the 1-D trainer's draw, train.py:153),
+    bit for bit: 'sep' as nn.Conv2d(c, co, 3), 'full' as nn.Conv3d"""
+    for form, cmd in (('sep', 'initsep'), ('full', 'init3d')):
+        o = torch1d(cmd, seed=np.int64(0))
+        net = Mo.build('N2', 'dil2t', 23, 5, d=3, seed=0, form=form)
+        assert net.meta['init'].startswith('torch.manual_seed(0)'), net.meta['init']
+        for i, (W, b) in enumerate(net.params):
+            assert np.array_equal(W, o['W%d' % i]) and np.array_equal(b, o['b%d' % i]), (form, i)
+
+
+# ------------------------------------------------------------------------------------------------ (b) features / target
+def _gas1d(n, seed, gamma):
+    rng = np.random.default_rng(seed)
+    x = np.arange(n) * 2 * np.pi / n
+    ph = rng.uniform(0, 2 * np.pi, 4)
+    rho = 1.0 + 0.1 * np.sin(x + ph[0])
+    vx = 0.3 * np.sin(2 * x + ph[1])
+    T_ = 1.0 + 0.2 * np.cos(x + ph[2])
+    E = rho * T_ / (gamma - 1.0) + 0.5 * rho * vx ** 2
+    z = np.zeros(n)
+    return np.stack([rho, rho * vx, z, z, E])
+
+
+def test_b_builder_equals_1d():
+    """(b) the 3-D builder on a 1-D-embedded state (constant in y, z; v_y = v_z = 0; infinite y, z spacings) equals the
+    1-D builder field by field: channels, s, the target, the constants (and _consts_n2), the float32 casts"""
+    gamma, n, h, dx = 1.4, 32, 3.7e-3, 2 * np.pi / 32
+    u = _gas1d(n, 0, gamma)
+    un = u + 1e-3 * _gas1d(n, 1, gamma)
+    rng = np.random.default_rng(3)
+    dup = 1e-4 * rng.standard_normal((5, n))
+    dprev = 3e-4 * rng.standard_normal((5, n))
+    ustar = u + dup + 2e-5 * rng.standard_normal((5, n))
+    kappa = 0.05 * (1 + 0.3 * np.cos(np.arange(n)))
+    rate, k = 0.37, 1
+    E3 = lambda a: np.broadcast_to(a[..., None, None], a.shape + (2, 3)).copy()      # noqa: E731
+    u3, un3, dup3, dp3, us3, kap3 = E3(u), E3(un), E3(dup), E3(dprev), E3(ustar), E3(kappa)
+    dx3 = (dx, float('inf'), float('inf'))
+    ch3, s3 = F.pass_channels(dup3, dp3, u3, un3, kap3, gamma, h, dx3, None, rate=rate, xp=np)
+    y3 = F.target(us3, u3, dup3, s3, xp=np)
+    ax = F.axis_speeds(u3, gamma, np)[0, :, 0, 0]
+    assert ch3.shape == (23, n, 2, 3)
+    for f in range(5):
+        o = torch1d('feat', dup=dup[f], dup_prev=dprev[f], u=u[f], un=un[f], kappa=kappa, vel=ax, h=np.float64(h),
+                    dx=np.float64(dx), rate=np.float64(rate), k=np.int64(k), ustar=ustar[f])
+        c1 = o['ch']
+        for j3, j1 in ((f, 0), (5 + f, 1), (10 + f, 2), (15, 3), (16, 4), (19, 5), (20, 6), (21, 7), (22, 8)):
+            assert np.array_equal(ch3[j3][:, 0, 0], c1[j1]), (f, j3, j1, rel(ch3[j3][:, 0, 0], c1[j1]))
+            assert np.all(ch3[j3] == ch3[j3][:, :1, :1])                       # constant in y, z
+        assert float(s3[f]) == float(o['s'])
+        assert np.array_equal(y3[f][:, 0, 0], o['y'][0])
+        # the constants as _consts_n2 forms them (1-D train.py:80 vs 3-D train._consts_n2 -> features.raw_consts)
+        rec = dict(k=k, rate=rate, h=h, dx=dx3, u=u3, kappa=kap3, gamma=gamma, ustar=us3)
+        mu3, _ = T._consts_n2([rec, dict(rec)], None)
+        assert np.array_equal(mu3, o['craw']), (mu3, o['craw'])
+        # the trainer's float32 cast of the field-f slice
+        X, Y, Q, M = T.build_n2([dict(rec, dup=dup3, dup_prev=dp3, un=un3, ustar=us3)], None, None, {})
+        assert np.array_equal(X[0][f][:, 0, 0], o['X32'][0]) and np.array_equal(Y[0][f][:, 0, 0], o['Y32'][0])
+    print('(b) 3-D builder on the embedded state == 1-D builder, bit for bit, every field')
+
+
+def test_b_newton_identity():
+    """spec v3 1b: (I - Phi')^-1 Phi' d = (I - Phi')^-1 d - d, the Newton target the builder forms as x_N - d"""
+    rng = np.random.default_rng(4)
+    m = 40
+    Pp = rng.standard_normal((m, m))
+    Pp *= 0.8 / np.max(np.abs(np.linalg.eigvals(Pp)))
+    d = rng.standard_normal(m)
+    A = np.eye(m) - Pp
+    lhs = np.linalg.solve(A, Pp @ d)
+    xN = np.linalg.solve(A, d)
+    assert rel(xN - d, lhs) <= 1e-12
+    r = dict(k=1, rate=0.5, h=0.1, dx=(1.0, 1.0, 1.0), xN=xN.reshape(5, 2, 2, 2), dup=d.reshape(5, 2, 2, 2), newton_ok=1.0)
+    s = np.full(5, 0.7)
+    y = T.target_of(r, s, 'newton')
+    assert rel(y * 0.7, lhs.reshape(5, 2, 2, 2)) <= 1e-12
+    assert T.target_of(dict(r, newton_ok=0.0), s, 'newton') is None
+
+
+def test_b_newton_increment_toy():
+    """the Newton increment of the data lane (rhem3.newton_increment at the recorded iterate) is (I - Phi')^-1 d: dense
+    tangent on a 4^3 toy, x_N - d against A^-1 (I - A) d"""
+    from ml3d.toy3d import ToyProb3D
+    from integrators.scheme import rhem3 as R3
+    P = ToyProb3D(N=4, kappa0=0.05)
+    sch = R3.RHEM3(P, fields=P.fields(), rules='1d', gmres_max=400)
+    h = 2.0 * P.h_explicit()
+    S, _ = sch.start_ramp1d(P.u0, 0.0, h)
+    u = S['u'] + 1e-4 * jax.numpy.asarray(np.random.default_rng(0).standard_normal(S['u'].shape))
+    x, d, gi = sch.newton_increment(S, h, u, rtol=1e-12)
+    from integrators.scheme.rhem3 import HEM3
+    A = sch.tangent(u, sch.f(u, S['t'] + h), S['t'] + h, h, HEM3['EW1'], HEM3['EWd'])
+    nn = int(np.prod(u.shape))
+    Ad = np.stack([np.asarray(A(jax.numpy.asarray(e.reshape(u.shape)))).ravel() for e in np.eye(nn)], axis=1)
+    dv = np.asarray(d).ravel()
+    want = np.linalg.solve(Ad, dv - Ad @ dv)          # (I - Phi')^-1 Phi' d with I - Phi' = A
+    got = (np.asarray(x) - np.asarray(d)).ravel()
+    assert gi['rel'] <= 1e-12, gi
+    assert rel(got, want) <= 1e-8, rel(got, want)
+    print('(b) Newton increment on the toy: GMRES rel %.1e, |x_N - d - A^-1 (I-A) d| rel %.1e' % (gi['rel'], rel(got, want)))
+
+
+def _toy_point(N=4, mult=3.0, seed=0, amp=1e-3):
+    from ml3d.toy3d import ToyProb3D
+    from integrators.scheme import rhem3 as R3
+    P = ToyProb3D(N=N, kappa0=0.05)
+    sch = R3.RHEM3(P, fields=P.fields(), rules='1d', gmres_max=400)
+    h = mult * P.h_explicit()
+    S, _ = sch.start_ramp1d(P.u0, 0.0, h)
+    e = jax.numpy.asarray(np.random.default_rng(seed).standard_normal(S['u'].shape))
+    return P, sch, S, h, e
+
+
+def test_b_full_jacobian_operator():
+    """ruling 3: the full-Jacobian operator A(v) = (I - dPhi/du) v of rhem3.pass_map_full (L(u) differentiated) on a 4^3
+    toy: (1) with the dL terms off it IS the scheme's frozen tangent (rhem2 tangent, an independent code path); (2) with
+    them on it matches the central difference of G(u) = u - Phi_{L(u)}(u), L re-formed at every point (hist_ops' G)"""
+    from integrators.scheme.rhem3 import HEM3
+    P, sch, S, h, e = _toy_point()
+    u = S['u'] + 1e-3 * e
+    Phi, d, A = sch.pass_map_full(S, h, u)
+    setup, G = sch.hist_ops(S, h)
+    g0, fu = G(u, setup(u))
+    assert rel(np.asarray(d), -np.asarray(g0)) <= 1e-12                 # the same Phi as hist_ops
+    v = jax.numpy.asarray(np.random.default_rng(1).standard_normal(u.shape))
+    At = sch.tangent(u, fu, S['t'] + h, h, HEM3['EW1'], HEM3['EWd'])
+    e1 = rel(np.asarray(A(v, dl=False)), np.asarray(At(v)))
+    assert e1 <= 1e-12, e1
+    nu, nv = float(P.norm(u)), float(P.norm(v))
+    eps = 1e-5 * nu / nv
+    gp, _ = G(u + eps * v, setup(u + eps * v))
+    gm, _ = G(u - eps * v, setup(u - eps * v))
+    fd = (np.asarray(gp) - np.asarray(gm)) / (2 * eps)
+    Af = np.asarray(A(v))
+    e2 = rel(Af, fd)
+    e_frozen_vs_fd = rel(np.asarray(A(v, dl=False)), fd)
+    assert e2 <= 1e-6, (e2, e_frozen_vs_fd)
+    assert e_frozen_vs_fd > 10 * e2, (e2, e_frozen_vs_fd)           # the dL/du term is present and resolved
+    print('(b) full Jacobian: dl off = frozen tangent %.1e; full vs central FD of G %.1e (frozen vs FD %.1e)' % (
+        e1, e2, e_frozen_vs_fd))
+
+
+def test_b_full_newton_quadratic():
+    """ruling 3: one FULL Newton step from u_k = u* + eps e has error O(eps^2) towards the fixed point u*; the frozen-L
+    step does not (O(eps)).  u* = the step's fixed point by the scheme's tight solver (rhem3.fixed_point, 1e-13)"""
+    P, sch, S, h, e = _toy_point()
+    ustar, info = sch.fixed_point(S, h, S['u'], tol=1e-13, maxit=200)
+    assert info.get('converged'), info
+    rows = []
+    for eps in (1e-4, 3e-5, 1e-5):
+        uk = ustar + eps * e
+        xf, d, gf = sch.newton_increment_full(S, h, uk, rtol=1e-13)
+        xz, _, gz = sch.newton_increment(S, h, uk, rtol=1e-13)
+        ef = float(P.norm(uk + xf - ustar))
+        ez = float(P.norm(uk + xz - ustar))
+        rows.append((eps, float(P.norm(uk - ustar)), ef, ez))
+    sf = [np.log(rows[i][2] / rows[i + 1][2]) / np.log(rows[i][1] / rows[i + 1][1]) for i in range(2)]
+    sz = [np.log(rows[i][3] / rows[i + 1][3]) / np.log(rows[i][1] / rows[i + 1][1]) for i in range(2)]
+    assert min(sf) >= 1.8, (rows, sf)
+    assert sz[-1] <= 1.3, (rows, sz)                      # the frozen step: its error turns linear once eps is small
+    assert rows[-1][2] < 0.1 * rows[-1][3], rows
+    print('(b) one Newton step: full slopes %s, frozen slopes %s; errors %s' % (
+        ['%.2f' % x for x in sf], ['%.2f' % x for x in sz], [('%.0e' % r[1], '%.1e' % r[2], '%.1e' % r[3]) for r in rows]))
+
+
+def test_b_full_jacobian_cost():
+    """the extra cost of the full-Jacobian target: one operator application, full vs frozen (wall, toy, after warm-up)"""
+    import time
+    from integrators.scheme.rhem3 import HEM3
+    P, sch, S, h, e = _toy_point()
+    u = S['u'] + 1e-3 * e
+    Phi, d, A = sch.pass_map_full(S, h, u)
+    _, fu = sch.hist_ops(S, h)[1](u, sch.hist_ops(S, h)[0](u))
+    At = sch.tangent(u, fu, S['t'] + h, h, HEM3['EW1'], HEM3['EWd'])
+    v = 1e-3 * e
+    for f in (A, At):
+        jax.block_until_ready(f(v))
+    t = time.perf_counter()
+    for _ in range(5):
+        jax.block_until_ready(A(v))
+    tf = (time.perf_counter() - t) / 5
+    t = time.perf_counter()
+    for _ in range(5):
+        jax.block_until_ready(At(v))
+    tz = (time.perf_counter() - t) / 5
+    print('(b) full-Jacobian application %.3g s vs frozen %.3g s (ratio %.2f; toy 4^3 CPU)' % (tf, tz, tf / tz))
+
+
+# ------------------------------------------------------------------------------------------------ (c) loss / optimizer / schedule
+def _fitdata(seed=0, N=10, Nv=4, n=32):
+    rng = np.random.default_rng(seed)
+    X = rng.standard_normal((N, 9, n)).astype(np.float32)
+    Y = (0.1 * rng.standard_normal((N, 1, n)) + 0.05 * X[:, :1]).astype(np.float32)
+    Xv = rng.standard_normal((Nv, 9, n)).astype(np.float32)
+    Yv = (0.1 * rng.standard_normal((Nv, 1, n)) + 0.05 * Xv[:, :1]).astype(np.float32)
+    Q = rng.uniform(0.0, 0.9, N)
+    Qv = rng.uniform(0.0, 0.9, Nv)
+    W = np.maximum(Q, 1e-2)
+    Wv = np.maximum(Qv, 1e-2) / W.mean()
+    W = W / W.mean()
+    return X, Y, W.astype(np.float32), Xv, Yv, Wv.astype(np.float32)
+
+
+def test_c_one_step_and_fit_equal_1d():
+    """(c) one training step on identical data equals the 1-D trainer's (loss, gradient, Adam update), and a 6-epoch fit
+    (StepLR drops at epochs 2 and 4, short last batch, patience) gives the 1-D history and weights"""
+    X, Y, W, Xv, Yv, Wv = _fitdata()
+    sp = Mo.layer_spec('dil2t', 9, 1)
+    P0 = Mo.init_params(sp, 1, seed=0)
+    kw = {'w%d' % i: a for i, a in enumerate([a for Wt, b in P0 for a in (Wt, b)])}
+    o = torch1d('fit', X=X, Y=Y, W=W, Xv=Xv, Yv=Yv, Wv=Wv, epochs=np.int64(6), batch=np.int64(4), patience=np.int64(3),
+                one_step=np.int64(1), **kw)
+    # one step by hand with the port's pieces
+    import jax.numpy as jnp
+    perm = np.random.default_rng(0).permutation(len(X))
+    idx = perm[:4]
+    Pf = [jnp.asarray(a) for a in T._flat(P0)]
+
+    def lossf(Pf_):
+        out = Mo.forward(T._unflat(Pf_), jnp.asarray(X[idx]), sp, 1)
+        return jnp.mean(jnp.asarray(W[idx]).reshape(-1, 1, 1) * (out - jnp.asarray(Y[idx])) ** 2)
+    l1, g1 = jax.value_and_grad(lossf)(Pf)
+    assert rel(float(l1), float(o['loss1'])) <= 1e-6
+    for i, g in enumerate(g1):
+        assert rel(np.asarray(g), o['g1_%d' % i]) <= 1e-5, (i, rel(np.asarray(g), o['g1_%d' % i]))
+    ss, b2s = T.adam_scalars(1, 2e-3)
+    P1, _, _ = T._adam_step(Pf, [jnp.zeros_like(a) for a in Pf], [jnp.zeros_like(a) for a in Pf], g1, jnp.float32(ss),
+                            jnp.float32(b2s), jnp.float32(1e-6))
+    for i, p in enumerate(P1):
+        assert rel(np.asarray(p), o['s1_%d' % i]) <= 1e-6, (i, rel(np.asarray(p), o['s1_%d' % i]))
+    # the whole fit
+    net = Mo.Net(sp, P0, dict(name='c'), d=1)
+    best, ep, hist = T.fit(net, T._groups(list(X), list(Y), list(W)), T._groups(list(Xv), list(Yv), list(Wv)), 6, batch=4,
+                           patience=3, seed=0, log=open(os.devnull, 'w'))
+    H = np.array(hist, dtype=np.float64)
+    assert H.shape == o['hist'].shape, (H.shape, o['hist'].shape)
+    assert np.array_equal(H[:, 0], o['hist'][:, 0])
+    assert rel(H[:, 1:], o['hist'][:, 1:]) <= 1e-4, rel(H[:, 1:], o['hist'][:, 1:])
+    assert int(ep) == int(o['ep'])
+    for i, a in enumerate(T._flat(net.params)):
+        assert rel(a, o['w%d' % i]) <= 1e-4, (i, rel(a, o['w%d' % i]))
+    print('(c) one step: loss %.2e, grad %.2e, update %.2e; 6-epoch fit history %.2e, weights %.2e (rel)' % (
+        rel(float(l1), float(o['loss1'])), max(rel(np.asarray(g), o['g1_%d' % i]) for i, g in enumerate(g1)),
+        max(rel(np.asarray(p), o['s1_%d' % i]) for i, p in enumerate(P1)), rel(H[:, 1:], o['hist'][:, 1:]),
+        max(rel(a, o['w%d' % i]) for i, a in enumerate(T._flat(net.params)))))
+
+
+def test_c_resume_is_uninterrupted():
+    """a fit preempted after epoch 2 and resumed from its state file = the uninterrupted fit, bit for bit"""
+    X, Y, W, Xv, Yv, Wv = _fitdata(1)
+    sp = Mo.layer_spec('dil2t', 9, 1)
+    G, Gv = T._groups(list(X), list(Y), list(W)), T._groups(list(Xv), list(Yv), list(Wv))
+    net_a = Mo.Net(sp, Mo.init_params(sp, 1, 0), dict(name='a'), d=1)
+    ra = T.fit(net_a, G, Gv, 6, batch=4, patience=40, seed=0, log=open(os.devnull, 'w'))
+    d = tempfile.mkdtemp()
+    stp = os.path.join(d, 'st.pkl')
+    net_b = Mo.Net(sp, Mo.init_params(sp, 1, 0), dict(name='b'), d=1)
+    assert T.fit(net_b, G, Gv, 6, batch=4, patience=40, seed=0, log=open(os.devnull, 'w'), state_path=stp, stop_after=2) is None
+    net_c = Mo.Net(sp, Mo.init_params(sp, 1, 0), dict(name='c'), d=1)
+    rc = T.fit(net_c, G, Gv, 6, batch=4, patience=40, seed=0, log=open(os.devnull, 'w'), state_path=stp)
+    assert ra[0] == rc[0] and ra[1] == rc[1] and [tuple(h) for h in ra[2]] == [tuple(h) for h in rc[2]]
+    for a, b in zip(T._flat(net_a.params), T._flat(net_c.params)):
+        assert np.array_equal(a, b)
+    shutil.rmtree(d, ignore_errors=True)
+
+
+def test_c_draw_equals_1d_load_passes():
+    """the per-run draw of the data lane (chain over runs, '_loop' continuing) = the 1-D load_passes selection"""
+    rng = np.random.default_rng(7)
+    runs = []                                            # ~40 rows per run so that per_run 24 also draws
+    for sp in ('train', 'train_loop'):
+        for fam in ('A', 'B'):
+            for lab in ('Nt12', 'Nt4', 'Nt8'):
+                ks = None if (fam, lab, sp) == ('B', 'Nt8', 'train') else [int(k) for s_ in range(rng.integers(0, 9))
+                                                                            for k in range(rng.integers(1, 12))]
+                runs.append([sp, fam, lab, ks])
+    for per_run in (6, 24):                               # the 1-D value and the ruled value (Sanaa 27 Oct 1(b))
+        o = torch1d('select', runs=np.array(json.dumps(runs)), csvs=np.array(['train', 'train,train_loop']),
+                    per_run=np.int64(per_run))
+        want = [json.loads(str(s)) for s in o['sel']]
+        for csv, w in (('train', want[0]), ('train,train_loop', want[1])):
+            g = np.random.default_rng(0)
+            got = []
+            for spl in csv.split(','):
+                for sp, fam, lab, ks in sorted([r for r in runs if r[0] == spl], key=lambda r: (r[1], r[2])):
+                    if ks is None:
+                        continue
+                    for i in D.draw(g, ks, per_run=per_run):
+                        got.append([fam, lab, int(i)])
+            assert got == w, (per_run, csv, got[:5], w[:5])
+    print('(c) data-lane draw == 1-D load_passes on %d fake runs (train, train+train_loop; per_run 6 and 24)' % len(runs))
+
+
+# ------------------------------------------------------------------------------------------------ (d) ordering + wiring
+WIR = {'splits': {'train': {'toyA': ['r0', 'r1']}, 'val': {'toyB': ['r0']}},
+       'toy': {'N': 4, 'cend_h': 8, 'M': [1.0, 1.5], 'n_dt': 2}}
+
+
+def _wiring_env():
+    os.environ['G7_WIRING'] = json.dumps(WIR)
+    import importlib
+    importlib.reload(D)
+    return D
+
+
+def test_d_order_and_toy_wiring():
+    """(d) in-loop data refuse without the trained out-of-loop net; the loop training refuses without --after / with
+    another net's loop records; then the whole chain on a 4^3 toy (wiring only, never a number): data -> train ->
+    validate -> loop data (net in the loop) -> loop train; spec v4: ONE base record set with both targets (Picard u*,
+    Newton x_N), rejected attempts and sub-steps kept and flagged, the Newton net trained from the same records"""
+    DD = _wiring_env()
+    root = tempfile.mkdtemp()
+    models = os.path.join(root, 'models')
+    with pytest.raises(SystemExit):
+        DD.generate(root, 'train_loop', 'toyA', 'picard', None)                  # no net
+    with pytest.raises(RuntimeError):
+        DD.chain_load(root, 'train_loop')                                       # base chain not complete
+    for sp, c in (('train', 'toyA'), ('val', 'toyB')):
+        DD.generate(root, sp, c, 'picard')
+        ok, rep = DD.check(root, sp, 'picard')
+        assert ok, rep
+    with pytest.raises(RuntimeError):                                          # out of the 1-D order (r1 before r0)
+        DD.generate_run(tempfile.mkdtemp(), 'train', 'toyA', 'r1', 1)
+    m0 = json.load(open(os.path.join(root, 'n2_v3_3d_base', 'train', 'toyA', 'r0', 'meta.json')))
+    assert m0['n_dt'] == 2 and m0['n_stored_steps'] == (m0['Nt'] - 3 + 1) // 2 + 1 and m0['n_skipped_steps'] > 0, m0
+    assert m0['data_rule'] == 'g7' and m0['keep_rejected'] and m0['candidates_by_kind']['one_ramp'] > 0, m0
+    R0 = DD.load_passes('train', root)
+    assert R0 and all(('ustar' in r) == bool(r['has_target']) for r in R0)
+    assert all(r['kind'] in ('three', 'one') and 'accepted' in r and 'placeholder' in r for r in R0)
+    assert any('xN' in r for r in R0) and all(float(r['d_recompute_rel']) <= 1e-12 for r in R0 if 'xN' in r)
+    one = [r for r in R0 if r['kind'] == 'one' and r['accepted'] and r['has_target']]
+    assert one and all(float(r['nk_vs_accepted']) <= 1e-6 for r in one), [r['nk_vs_accepted'] for r in one]   # one-step NK root == the production one-step solve (its stop 1e-7)
+    for d_ in ('ctx', ):
+        assert os.listdir(os.path.join(root, 'n2_v3_3d_base', 'train', 'toyA', 'r0', d_))
+    # the SAVED ctx (f, fm, fq, Jf dropped, re-made by full_ctx) reproduces a record's own d_k at its iterate
+    C_ = DD.make_case('toyA', root)
+    sch_ = DD.scheme(C_['prob'], C_['fields'], None, None, 'g7')
+    rr = [r for r in R0 if r['kind'] == 'three' and 'xN' in r][0]
+    rd = os.path.join(root, 'n2_v3_3d_base', 'train', rr['case'], rr['label'])
+    cx = DD.load_ctx(os.path.join(rd, 'ctx', rr['ctx_file']))
+    assert not any(k in cx for k in DD.CTX_DERIVED)
+    cx = DD.full_ctx(sch_, cx)
+    _, d_, _ = sch_.pass_map_full(DD._hist(sch_.p.xp, cx), float(cx['h']), sch_.p.xp.asarray(rr['u']))
+    assert rel(np.asarray(d_), rr['dup']) <= 1e-12, rel(np.asarray(d_), rr['dup'])
+    for f_ in ('candidates.json.gz', 'steps.json.gz'):
+        assert os.path.exists(os.path.join(root, 'n2_v3_3d_base', 'train', 'toyA', 'r0', f_))
+    with pytest.raises(SystemExit):
+        T.train_n2('n2_loop', root, models, loop=True, epochs=2, variant='picard')            # no --after
+    with pytest.raises(SystemExit):
+        T.train_n2('n2_loop', root, models, loop=True, epochs=2, variant='picard', after=os.path.join(models, 'nope'))
+    net, meta = T.train_n2('n2_g7', root, models, epochs=2, rate_weight=True, variant='picard', log=open(os.devnull, 'w'))
+    assert meta['complete'] and meta['cin'] == 23 and meta['cout'] == 5 and meta['macs_per_point'] == 540
+    assert meta['warm_start'] is None and meta['form'] == 'sep'
+    # the warm-start switch (ruling 4, off by default): on, the init is the given model's weights
+    netw, metaw = T.train_n2('n2_warm', root, models, epochs=1, variant='picard', warm_start=os.path.join(models, 'n2_g7'),
+                             log=open(os.devnull, 'w'), stop_after=-1)
+    assert metaw is None                                 # stop_after hook: left before saving
+    from ml3d.g7 import validate as V
+    okv, repv = V.run(root, os.path.join(models, 'n2_g7'), ['val'], os.path.join(root, 'val.json'))
+    assert repv['cells'] and repv['finite']
+    with pytest.raises(SystemExit):                                            # loop data not made yet
+        T.train_n2('n2_loop', root, models, loop=True, epochs=2, variant='picard', after=os.path.join(models, 'n2_g7'))
+    with pytest.raises(SystemExit):
+        DD.generate(root, 'train', 'toyA', 'picard', os.path.join(models, 'n2_g7'))     # --net on a base split
+    DD.generate(root, 'train_loop', 'toyA', 'picard', os.path.join(models, 'n2_g7'))
+    DD.generate(root, 'val_loop', 'toyB', 'picard', os.path.join(models, 'n2_g7'))
+    for sp in ('train_loop', 'val_loop'):
+        ok, rep = DD.check(root, sp, 'picard')
+        assert ok, rep
+    m = json.load(open(os.path.join(root, 'n2_v3_3d_picard_loop1', 'train', 'toyA', 'r0', 'meta.json')))
+    assert m['loop_net']['weights_sha256'] and m['chain_state_before'] == json.load(
+        open(os.path.join(root, 'n2_v3_3d_base', 'train', '_chain.json')))['state']
+    net2, meta2 = T.train_n2('n2_g7_loop1', root, models, loop=True, epochs=2, variant='picard',
+                             after=os.path.join(models, 'n2_g7'), log=open(os.devnull, 'w'))
+    assert meta2['data']['loop'] and meta2['data']['train'] == 'train,train_loop'
+    # the Newton variant: the same base records, its own target (x_N - d) / s
+    netN, metaN = T.train_n2('n2_g7N', root, models, epochs=2, variant='newton', log=open(os.devnull, 'w'))
+    assert metaN['complete'] and metaN['variant'] == 'newton' and metaN['data']['train'] == 'train'
+    with pytest.raises(RuntimeError):                                          # an exact net in a Newton loop
+        DD.generate(root, 'train_loop', 'toyA', 'newton', os.path.join(models, 'n2_g7'))
+    B = [r for r in R0 if 'xN' in r]
+    print('(d) ordering refusals OK; toy chain data -> train -> validate -> loop data -> loop train OK; one base set, '
+          'both targets (%d records, %d with x_N, d recompute %.1e; kinds %s)' % (
+              len(R0), len(B), max(float(b['d_recompute_rel']) for b in B), m0['candidates_by_kind']))
+    shutil.rmtree(root, ignore_errors=True)
+
+
+# ------------------------------------------------------------------------------------------------ (e) the families
+def test_e_family_cases_reproduce_p3():
+    """a family point's case JSON = the validated base case with only the IC and the conductivity changed; at the base
+    parameters the P3 string builders reproduce the stored P3 case's IC strings exactly (L008); round 3: the design is a
+    Latin hypercube in the dimensionless numbers (one point per bin of every variable, inside the ranges), the val points
+    inside the train range, the dimensionless numbers recovered from the parameters, 6 + 2 points per family"""
+    from ml3d.g7 import families as Fm
+    for fam in ('KH', 'TGV', 'SLABp'):
+        c, n, _ = Fm._base_files(fam)
+        s_ = Fm.ic_strings(fam, Fm.FAMILIES[fam]['base_params'])
+        for k in ('rho', 'u', 'v', 'w', 'p'):
+            assert s_[k] == c['initial_condition'][k], (fam, k)
+    for fam, F_ in Fm.FAMILIES.items():
+        X = Fm._lhs(Fm.N_TRAIN, len(F_['design']), F_['seed'])
+        for j in range(X.shape[1]):                       # one point per bin of every design variable
+            assert sorted(np.floor(X[:, j] * Fm.N_TRAIN).astype(int)) == list(range(Fm.N_TRAIN))
+        Dz = Fm.design(fam)
+        assert len(Dz['train']) == Fm.N_TRAIN and len(Dz['val']) == Fm.N_VAL
+        for p_, nb in Dz['train'] + Dz['val']:
+            for nm, lo, hi, kd in F_['design']:
+                v = nb[nm] if nm in nb else p_[nm]
+                assert lo * (1 - 1e-12) <= v <= hi * (1 + 1e-12), (fam, nm, v)
+            assert Fm.numbers(fam, p_) == nb
+        for p_, _ in Dz['val']:
+            for k in F_['params']:
+                lo, hi = min(t[k] for t, _ in Dz['train']), max(t[k] for t, _ in Dz['train'])
+                assert lo < p_[k] < hi, (fam, k, p_[k], lo, hi)
+        c, n = Fm.case_json(fam, Dz['val'][0][0])
+        b, nb_, _ = Fm._base_files(fam)
+        assert n == nb_
+        diff = sorted(k for k in c if c[k] != b[k])
+        assert set(diff) <= {'initial_condition', 'material_properties', 'general'}, diff
+        assert {k for k in c['material_properties'] if c['material_properties'][k] != b['material_properties'][k]} <= {'transport'}
+    assert len(Fm.points('train')) == 4 * Fm.N_TRAIN and len(Fm.points('val')) == 4 * Fm.N_VAL
+    assert not set(q for q, _, _ in Fm.points('train')) & set(q for q, _, _ in Fm.points('val'))
+    assert not set(q for q, _, _ in Fm.points('train') + Fm.points('val')) & set(D.TEST_CASES)
+
+
+def test_e_family_real_wiring():
+    """the real data step on a real family point (JAX-Fluids context, the first Taylor-Green val point) at 8^3 with the
+    smoke cap (2 formula steps), from t = 0 (no spin-up), under the default data rule (g7): context, plan, recorder, the
+    independent full-Jacobian NK u*, the stratified draw, the Newton (full) target, the gate, the report"""
+    import importlib
+    os.environ['G7_N_GRID'] = '8'
+    os.environ['G7_SMOKE'] = json.dumps({'max_steps': 2})
+    from ml3d.g7 import families as Fm
+    importlib.reload(Fm)
+    pid = [q for q, f, _ in Fm.points('val') if f == 'TGV'][0]
+    os.environ['G7_WIRING'] = json.dumps({'splits': {'train': {}, 'val': {pid: ['r0']}}})
+    importlib.reload(D)
+    try:
+        assert D.DEFAULT_RULE == 'g7' and D.KEEP_REJECTED is True
+        root = tempfile.mkdtemp()
+        D.generate(root, 'val', pid, 'newton')
+        ok, rep_ = D.check(root, 'val', 'newton', 'g7')
+        m = json.load(open(os.path.join(root, 'n2_v3_3d_base', 'val', pid, 'r0', 'meta.json')))
+        assert m['finished'], m['fail']
+        assert m['t0'] == 0.0 and m['data_rule'] == 'g7' and m['solve_tol'] == '1e-12'
+        assert ok, (rep_['problems'], m['stats'], m['n_candidates'], m['n_stored_steps'])
+        rows = D.report(root, 'val', 'newton')
+        assert rows and rows[0]['drawn'] == m['n_selected']
+        recs = D.load_passes('val', root)
+        assert recs and all(('ustar' in r) == bool(r['has_target']) for r in recs)
+        assert any(r['has_target'] and r['ustar_start'] == 'predictor' for r in recs)
+        print('(e) real family point %s at 8^3: tau %.3g, dt %.3g, %d steps, %d stored, %d candidates, %d drawn, '
+              'kinds %s, NK its %s, vs accepted %.1e' % (pid, m['tau'], m['dt'], m['Nt'], m['n_stored_steps'], m['n_candidates'],
+                                        m['n_selected'], m['candidates_by_kind'], m['stats']['nk_its'], m['stats']['vs_accepted_max']))
+    finally:
+        for k in ('G7_N_GRID', 'G7_SMOKE', 'G7_WIRING'):
+            os.environ.pop(k, None)
+        importlib.reload(Fm)
+        importlib.reload(D)
+
+
+def test_f_draw_thirds_and_record_set():
+    """the per-run draw takes PER_RUN // 3 from each time third (shortfall redistributed); spec v4 1c: a rejected
+    attempt's rows and a sub-step-fallback step's rows ARE records, flagged (accepted 0, reason, step_fallback)"""
+    rng = np.random.default_rng(0)
+    t = np.linspace(0.0, 1.0, 300, endpoint=False)
+    k = np.tile(np.arange(10), 30)
+    idx = D.draw_thirds(rng, k, t, 0.0, 1.0)
+    th = [D.third_of(t[i], 0.0, 1.0) for i in idx]
+    assert len(idx) == D.PER_RUN and [th.count(j) for j in range(3)] == [D.PER_RUN // 3] * 3
+    assert np.all(k[idx] <= D.KMAX) and np.all(np.diff(idx) > 0)
+    # each third is the 1-D rule: the same picks as data.draw (proven = the 1-D load_passes, test c) on that third, in
+    # order, with the same generator state afterwards
+    rA, rB = np.random.default_rng(7), np.random.default_rng(7)
+    idxA = D.draw_thirds(rA, k, t, 0.0, 1.0)
+    cand = np.nonzero(k <= D.KMAX)[0]
+    thc = np.array([D.third_of(t[i], 0.0, 1.0) for i in cand])
+    man = []
+    for j in range(3):
+        cj = cand[thc == j]
+        man += list(cj[D.draw(rB, k[cj], D.PER_RUN // 3)])
+    assert np.array_equal(idxA, np.sort(man)) and rA.bit_generator.state == rB.bit_generator.state
+    t2 = np.r_[np.full(2, 0.1), np.linspace(0.34, 0.99, 100)]           # third 0 has 2 candidates: its shortfall moves on
+    idx2 = D.draw_thirds(np.random.default_rng(0), np.zeros(102, int), t2, 0.0, 1.0)
+    assert len(idx2) == D.PER_RUN and {0, 1} <= set(idx2.tolist())
+    d = tempfile.mkdtemp()
+    try:
+        R = D.Recorder(os.path.join(d, 'sp'), 5.0 / 3.0, 'g7')
+        z = np.zeros((5, 2, 2, 2))
+        row = lambda kk: dict(k=kk, u=z, dup=z, dup_prev=None if kk == 0 else z, kappa=z[0], rate=0.5, q_unc=0.5,
+                              rho=0.5, Lfresh=1, placeholder=0, net_on=0, dx=[0.1] * 3)
+        S = {kk: z for kk in D.HIST_KEYS}
+        S['t'] = 0.0
+        R.begin('main'); R.row(row(0)); R.row(row(1)); R.end(False, 'rate_gt1')           # rejected attempt
+        R.begin('retry'); R.row(row(0)); R.end(True, 'stop')                              # accepted attempt
+        R.confirm(S, {'u': z}, True, True, 0.01)
+        assert len(R.k_all) == 3
+        assert [(c['attempt'], c['accepted'], c['reason']) for c in R.cand] == [
+            ('retry', 1, ''), ('main', 0, 'rate_gt1'), ('main', 0, 'rate_gt1')]
+        R.begin('main'); R.row(row(0)); R.end(True, 'stop')
+        R.confirm(S, {'u': z}, False, True, 0.01)                                         # step redone by sub-steps
+        assert len(R.k_all) == 4 and R.cand[-1]['accepted'] == 0 and R.cand[-1]['step_fallback'] == 1
+        R.sub_begin('fallback', z, 0.0, 0.001, z); R.sub_row(row(0)); R.sub_end(True, 'stop', z)
+        R.confirm(S, {'u': z}, False, False, 0.01)                                        # not a stored step
+        assert len(R.k_all) == 4 and R.n_skipped == 1
+    finally:
+        shutil.rmtree(d, ignore_errors=True)

@@ -1,0 +1,60 @@
+# HANDOFF: g7port (3-D NN2 = 1-D v3), spec v4 — commit, deploy, then submit the CPU SMOKE ONLY
+
+## Where things are
+- **Worktree:** `C:\Users\mouza\AppData\Local\Temp\claude\C--Users-mouza-Downloads-qg-closure-Stable-implicit-ML-augmented-time-integration-scheme\dee26a7a-e962-40bd-bc46-30a09a61cb0e\scratchpad\wt`
+  - branch `g7port-3d`, off `2e5c65ee`;
+  - `core.longpaths=true` is set;
+  - short junction to its SI folder: `C:\Users\mouza\AppData\Local\Temp\g7p`.
+- **Nothing is committed and nothing is pushed.** The commit is path-limited, from the worktree root, with `-c core.longpaths=true`. No co-author line, no "Generated with" line.
+
+## Files to commit (all under `Stable_implicit_ML_augmented_time_integration_scheme/`)
+Modified:
+- `integrators/scheme/rhem3.py`, data-lane additions only, all record-only:
+  - the g7-net dispatch;
+  - the full Jacobian: `_dLv`, `pass_map_full`, `newton_increment_full`, `fixed_point_full_nk`;
+  - the data-recorder hooks in `_passes`, `_step_1d`, `_passes_g7` and `_onestep_1d_solve`;
+  - `_onestep_ops` (factored out unchanged), `onestep_full_ops`, `onestep_full_nk`, `onestep_newton_increment`;
+  - the RULES_1D comment.
+
+New:
+- `ml3d/g7/__init__.py`, `features.py`, `models.py`, `data.py`, `train.py`, `validate.py`, `families.py`
+- `ml3d/g7/init_dil2t_sep_c23_o5_seed0.npz` (sha256 `4528f34f…48c`) and `ml3d/g7/init_dil2t_c23_o5_d3_seed0.npz` (sha256 `78077e3c…7a4`). **`*.npz` is gitignored, so add both with `git add -f`.**
+- `ml3d/g7/tests/test_g7port.py`, `ml3d/g7/tests/ref1d_torch.py`
+- `experiments/S5_3d/g7port/PLAN.md`, `PORT_TABLE.md`, `LOG.md`, `HANDOFF.md`
+- `experiments/S5_3d/g7port/job/g7port_stages.sh`, `g7port_job1_data.slurm`, `g7port_job2_train.slurm`, `g7port_smoke_cpu.slurm`, `g7_stamp.py`
+
+Not to commit: `ref_1d_mseas/` (main tree; the coordinator decides).
+
+After any edit to a gated file, run `python -B experiments/S5_3d/g7port/job/g7_stamp.py`, then `--check`. Last result: OK, 36 gates in each of the 3 slurms.
+
+## ORCD submission NOW: the CPU smoke only (two jobs, one ssh call)
+Prerequisites:
+- the commit is deployed to the ORCD code tree (bytes + DEPLOY_COMMIT.txt, as usual);
+- the 5-job cap is respected: these are 2 slots;
+- at most one ORCD call per 30 min;
+- nothing runs on the login node (dry runs only).
+
+```
+mkdir -p $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/g7port/run_smoke/log
+cd <code tree>/experiments/S5_3d/g7port/job
+DRYRUN=1 MODE=records bash g7port_smoke_cpu.slurm | tail -3      # login node: dry run only (no jax)
+sbatch --export=ALL,S5_CODE_ROOT=<code tree>,MODE=records g7port_smoke_cpu.slurm
+sbatch --export=ALL,S5_CODE_ROOT=<code tree>,MODE=probe   g7port_smoke_cpu.slurm
+```
+- Both jobs run on mit_normal (CPU) with 16 cores, 64 GB, 6 h, and node3006 excluded.
+- **Pass condition, MODE=records:** the log ends `== smoke records rc=0`, and:
+  - `run_smoke/records/json/check_val.json` has `"ok": true`;
+  - `fdcheck_val.json` has `"ok": true` (full operator vs FD ≤ 1e-6 and ≥ 10× better than frozen-L);
+  - `report_val.json` covers 4 rows.
+- **Pass condition, MODE=probe:** the log ends `== smoke probe rc=0`, and `run_smoke/probe/json/report_val.json` covers 4 rows with `q_unc_median_per_third` filled. A run may be `truncated_at` < T_end; that is by design (70-min cap per case).
+- **Fetch back** (small): `run_smoke/<mode>/json/` (reports, check, fdcheck, per-run meta and the candidates / steps .json.gz) and the two logs. These go to the main tree `experiments/S5_3d/g7port/run_smoke/`.
+
+## Afterwards (NOT now)
+1. The code agent reads the smoke and fixes n_dt per case (families.py; restamp; PLAN §1.3 justified by τ and the probe's q over time).
+2. Then submit **Job 1 only**: `sbatch --export=ALL,S5_CODE_ROOT=<code tree> g7port_job1_data.slurm` (GPU, mit_preemptable, 24 h, self-requeue). Sanaa authorised this one GPU submission.
+3. **Job 2** (`g7port_job2_train.slurm`) is prepared; do NOT submit it.
+
+## Checks (details in LOG.md §13–15)
+- Laptop tests: 17 passed (LOG.md §16).
+- Job scripts: dry runs of Job 1, Job 2 and both smoke modes pass.
+- Triple check (i) tests, (ii) line-by-line review, (iii) independent table: LOG.md §15, PASS after fixes; open points in PLAN §4.

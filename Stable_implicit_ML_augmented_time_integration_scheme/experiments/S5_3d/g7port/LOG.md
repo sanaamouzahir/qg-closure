@@ -1,0 +1,345 @@
+# g7port LOG: the 3-D NN2 = the 1-D v3 (g7) training
+
+Spec: `experiments/S5_3d/spec/NN2_3d_g7port_spec.md`. v1 → v2 → v3 arrived during the work; v3 §1b binds.
+
+Code: branch `g7port-3d` off `2e5c65ee`, a worktree in the scratchpad. Laptop junction `C:\Users\mouza\AppData\Local\Temp\g7p`, because Windows path length breaks python on the long worktree path.
+
+## 1. What is being ported (the code is the truth)
+
+- **The 1-D reference is the training commits, not HOI head** (FETCH_NOTES.md):
+  - `a6643741`: base data and the `n2_v3` training;
+  - `dae72da6`: the in-loop data, with `n2_v3` in the loop;
+  - `e26e4d3e`: `n2_v3_loop1`.
+- Extracted with `git show` to `<scratchpad>/ref1d/<commit>/`.
+- `train.py`, `data.py` and `models.py` are byte-identical across the three commits. `features.py` differs only in the ledger `_V(...)` lines.
+- The 1-D `rhem3.py` between a6643741 and dae72da6, after removing the `_V` / `LG` lines, differs only in cost-ledger structure: an extra G_ wrapper, comments, guard formatting. There is no numerical change.
+- HOI head `train.py` equals a6643741. Head `data.py` adds only `rules_v=DATA_GEN_RULES_V` (= legacy, the a6643741 behaviour).
+- Deployed command lines (FETCH_NOTES): `train N2 n2_v3 --arch dil2t --train train --val val --rate-weight --per-run 6 --kmax 6 --epochs 120 --M 512,1024,2048 --device cuda`; `n2_v3_loop1` = the same plus `--loop`.
+- The manifests do not record lr, batch, optimizer, schedule or patience. They come from train.py at the commit: Adam lr 2e-3 with wd 1e-6 (coupled), StepLR(epochs//3, 0.3), batch 32, patience 40 (T1:93, 101-102). The code defaults equal the CLI. **No conflict between the deployed manifest and the code defaults was found.**
+- Naming (Sanaa, 27 Oct): the 3-D nets are `n2_v3_<variant>` (= v3, out of loop) and `n2_v3_<variant>_loop1` (= v3 in loop). There are 2 variants:
+  - `exact`, the Picard target u* − Ĝ(u_k);
+  - `newton`, the target (I − Φ′)⁻¹Φ′d_k.
+  - That makes 4 trainings, in 2 GPU jobs.
+
+## 2. Declared 3-D form of the net (spec §2)
+
+- **Choice: the literal `nn.Conv1d → nn.Conv3d` swap.**
+  - The kernel is 3×3×3, with dilation d and circular padding d on every axis.
+  - dil2t stays as it is: (2, d1), (2, d4), (5, d8), with tanh between the layers.
+  - The receptive field is 27 cells per axis, the 1-D reach.
+- **Reduction to 1-D.** On a field constant in y and z, the 3-D net IS a 1-D dil2t net whose kernel is the 3-D kernel summed over its y, z taps. This holds both ways:
+  - test (a): the deployed `n2_v3` weights embedded on the y = z = centre line reproduce the torch 1-D output to 2.6e-7 relative (float32);
+  - a random 3-D net, collapsed, matches torch to 2.8e-7.
+- **Rejected alternative: the axis-separable sum of three 1-D kernels.** It also reduces to a 1-D net and costs 3× fewer MAC: 540 against 1620 per cell at cin 23, cout 5. It is not the literal swap. Open question Q3.
+- **Channels: 23 = the 1-D 9, per field / per axis**, in this order:
+  - dup/sd (5), dup_prev/sd (5), (u − u_n)/su (5), κ/max (1);
+  - a_i/max a_i (3, RULED);
+  - 4 constants: log10 h; log10 Σ_d 4h max κ/dx_d²; log10(h max Σ_i a_i/dx_i); log10 q.
+  - Standardisation and the constant channels are as in 1-D, with no FiLM.
+- cout 5 (one per conserved field). MAC 1620 per cell; 1629 parameters.
+- **Init: torch's own draw.** torch.manual_seed(0), then nn.Conv3d defaults, exactly as the 1-D trainer draws. It was made once on the laptop (torch 2.13) into `ml3d/g7/init_dil2t_c23_o5_d3_seed0.npz` (sha256 78077e3c…, checked at load and sha-gated in the job). The numpy-drawn rule remains only as the fallback for other shapes (tests). This fixes review X1.
+- **Precision.** float32 with lax.Precision.HIGHEST, i.e. no TF32, as 1-D T1:51.
+
+## 3. Design decisions with rulings (see PORT_TABLE for file:line)
+
+- **Data lane.** The existing 3-D rules '1d' (RULES_1D) emulate the 1-D data lane exactly: legacy rules, picard_rate 0.9, the exact stop bound, L at the iterate, the slow-pass refresh, no Newton, the sub-step fallback, the ramp start.
+  - It is run with record_passes, pass_tight 1e-12 and S5_SOLVE_TOL 1e-12. The linear solver is MG-GMRES, not banded direct: the linear-solver ruling.
+  - The only scheme edit: the g7-net dispatch in `_passes` (data lane) and in `_nn2_corr` (g7 arm, for later evaluation). The existing nets and paths are untouched.
+- **Per-run draw.** 1-D draws 6 of the k ≤ 6 rows per run at LOAD time, with one default_rng(0) walked over the sorted runs. At 64³ one run's every pass is ~10 GB.
+  - So the SAME draw is made at the end of each run, on a float64 disk spool, with the generator state chained run to run (`_chain.json`).
+  - `_loop` continues from the base split's final state, exactly like 1-D `load_passes('train,train_loop')`.
+  - Proven equal to the 1-D load_passes, executed on the same k columns (test (c)).
+  - The chain refuses any run out of the 1-D order.
+- **Newton target (v3 §1b).**
+  - x_N = (I − Φ′(u_k))⁻¹ d_k comes from `rhem3.newton_increment`: L at u_k, the W-form tangent, GMRES with rtol 1e-12 and a 400-vector Krylov budget, inert elsewhere on the '1d' lane.
+  - It is computed AFTER the draw, for the drawn rows only, from the stored float64 step history, so it gives the same result as an in-run solve.
+  - The data gate STOPS the job if more than 10 % of the drawn records lack a converged x_N. There is no looser tolerance.
+  - The recomputed d is checked against the stored dup: 0.0 on the toy.
+- **Case split.** train HOT_64, KHm_64, SLABprm_64; val TGVm_64; the four test cases held out. This is Sanaa's 25 Oct Step 5 split.
+- **Ladders.** Nt ∈ LADDER_A ∪ LADDER_B = (4, 6, 8, 12, 16, 24, 32, 48, 64, 96) per case over the case window. The 1-D training families carry both ladders; there is one 3-D physics point per family.
+- **In-loop round = the 1-D code.**
+  - The loop data are made with the trained out-of-loop net of the same variant on every pass.
+  - The loop net is trained from a FRESH init (seed 0) on train + train_loop and validated on val + val_loop (T1:143-153).
+  - "In-loop starts from the trained out-of-loop net" is met by the loop data. A warm start would deviate from v3 (Q1).
+- **Gates (spec §4.4).**
+  - data check: every run drawn in order, the records finite, the Newton convergence share;
+  - model check: complete, loadable, the right variant and round, best_val < the zero-net value of the same functional;
+  - a-priori gate: the table complete and finite, and the net beats the zero net.
+  - A failed gate STOPS the job.
+
+## 4. Checks run (laptop CPU; jax 0.11.2 venv u1venv; torch 2.13 for the 1-D side)
+
+The 1-D side runs the HOI functions themselves. Before use, their source text is asserted to occur verbatim in the a6643741 files (the ledger line excepted). Test file: `ml3d/g7/tests/test_g7port.py` (+ `ref1d_torch.py`).
+
+| test | what | result |
+|---|---|---|
+| (a) `test_a_reduction_deployed_n2v3` | deployed n2_v3 weights: the 3-D net (y, z constant) vs the torch 1-D net; the d = 1 instance vs torch | max rel 2.6e-7 / 3.1e-7 (float32), PASS |
+| (a) `test_a_reduction_collapse` | a random 3-D net, collapsed over its y, z taps, vs torch 1-D | 2.8e-7, PASS |
+| (a) `test_a_init_distribution` | the torch init bounds; MAC 1620 | PASS |
+| (a) `test_a_torch_init_file` | the production init file = a fresh torch.manual_seed(0) + nn.Conv3d draw | bit for bit, PASS |
+| (b) `test_b_builder_equals_1d` | the 3-D builder on a 1-D-embedded gas state (dy = dz = ∞), all 5 fields: every channel, s, the target, the _consts_n2 row, the float32 casts | **bit for bit**, PASS |
+| (b) `test_b_newton_identity` | (I−Φ′)⁻¹Φ′d = (I−Φ′)⁻¹d − d; the builder's target_of; an unconverged x_N is dropped | 1e-12, PASS |
+| (b) `test_b_newton_increment_toy` | rhem3.newton_increment on a 4³ toy vs a dense A⁻¹(I − A)d | GMRES rel 9e-13; target rel 3e-11, PASS |
+| (c) `test_c_one_step_and_fit_equal_1d` | one step vs torch: loss, gradient, Adam update; a 6-epoch fit (StepLR drops at 2 and 4, a short last batch, patience 3): history and final weights | loss 2.1e-7, grad 5.0e-7, update 7.9e-8, history 1.8e-7, weights 8.2e-8, PASS |
+| (c) `test_c_resume_is_uninterrupted` | preempted after epoch 2 and resumed = uninterrupted | bit for bit, PASS |
+| (c) `test_c_draw_equals_1d_load_passes` | the data-lane draw vs the 1-D load_passes on 12 fake runs (train; train,train_loop; one failed run) | identical, PASS |
+| (d) `test_d_order_and_toy_wiring` | refusals: loop data with no net; the loop chain before the base; a run out of order; --net on a base split; loop training with no --after, an untrained --after, or before the loop data; an exact net in a Newton loop. Then a 4³ toy chain: data → train → validate → loop data (net in the loop) → loop train. The Newton variant's records equal the exact variant's (+ x_N, d recompute 0.0) | PASS (toy = wiring only, no number reported) |
+| job scripts | `bash -n` all three; no python heredocs (grep: 0); `g7_stamp.py --check` (22 sha gates, no CR bytes); DRYRUN=1 of both slurm files: 15 RUN lines, the stage order, the deployed CLI arguments | PASS |
+
+**Full suite, final code:** `11 passed in 192 s` (`<scratchpad>/test_all2.log`).
+
+**Not testable on the laptop.** `data.make_case` on the real E31 contexts cannot be built here: the experiments tree is sparse and `e26_gpu` needs `e19_gpu`. It follows nnj's proven path (`s5_run.Case` + `Fields.from_context`, refs=False as the stability probe). A 30-min CPU smoke job is prepared and NOT submitted (`job/g7port_smoke_cpu.slurm` → `ml3d/g7/smoke.py`): it builds each case context, the data-lane scheme and the 23-channel builder on u0. The toy run of smoke.py passes.
+
+## 5. Lessons (lessons.yaml) checked
+
+- **L002 (units).** s comes from the one builder and is stored nowhere; the trainer and the scheme both call `features.pass_channels`.
+- **L004 (target by reuse).** validate.py rebuilds nothing: it calls the trainer's `load_passes` and `build_n2` per record.
+- **L008 (independent asserts).**
+  - The Newton d recompute is checked against the stored dup.
+  - The 1-D functions are proven against the commit files, not against themselves.
+  - The draw test runs the 1-D code.
+- **L014 (comments are claims).** Every "1-D line N" citation was checked against the extracted commit files.
+- **L017 (provenance).** sha gates on 22 files; no heredoc payloads; every stage is a module CLI.
+- **Flag, not a violation: the norm-rewards-damping lesson.** The gates compare against the zero net, and validate reports ε together with its amplitude a.
+
+## 6. Triple check (spec §4.5)
+
+**(i) The builder's tests: PASS.** 11 of 11 (section 4).
+
+**(ii) Fresh-context line-by-line review.** A general-purpose subagent that did not write the code compared every 1-D training, data and in-loop function with its 3-D twin.
+- First verdict: FAIL on one X.
+  - **X1: the init was drawn by numpy, not torch.** FIXED: the torch-drawn init file, plus test_a_torch_init_file.
+- Every other non-identical line was classed D, V, N or I.
+- It confirmed, independently:
+  - the draw equals 1-D load_passes;
+  - Adam and StepLR equal torch;
+  - every hyperparameter equals the deployed CLI;
+  - the 1-D in-loop net is a FRESH init (T1:153);
+  - the pass-0 q mismatch is inherited from 1-D.
+- Its "suspicious" list and the action on each:
+  - the d-recompute check was not gated → FIXED (D_RECOMPUTE_TOL 1e-10 in the data gate);
+  - the Newton target uses Φ′ with L frozen → open Q4;
+  - up to 10 % of Newton records can drop → recorded; the gate STOPs above 10 %;
+  - the training set is ~200× smaller → open Q2;
+  - the ladders → open Q2;
+  - iterative solves → the ruling;
+  - the 3-D velocity is never zero → noted.
+- **After the fix: no X remains → PASS.**
+
+**(iii) A second fresh-context reviewer rebuilt PORT_TABLE from the code alone** (instructed not to open PORT_TABLE / LOG / HANDOFF / COMPARE). Its rows were compared with mine.
+- Agreement on every IDENTICAL / DIM / RULED / VARIANT row: data recording, tight tolerance, draw, start, targets, scale, every channel, constants and standardisation, net, activations, precision, loss, weight, validation functional, optimizer, schedule, batch, epochs, patience, selection, in-loop data, net in the loop, loop training data, fresh init, ordering.
+- Disagreements (STOP → resolved before handoff):
+  1. scheme options: mine said IDENTICAL, theirs DIFFERENT (MG-GMRES vs exact banded). **Resolved:** my row is now RULED-x (the linear-solver ruling), with the consequence stated.
+  2. the norm (field-weighted): missing in mine. **Resolved:** row added, RULED-x (Sanaa 26 Oct).
+  3. init: they said DIFFERENT. **Resolved by the code fix:** IDENTICAL, bit for bit.
+  4. cases / families: mine RULED-x, theirs DIFFERENT. **Resolved:** RULED for the case list (25 Oct); the 1-D "interior point of every family" val rule is marked **OPEN Q2**.
+  5. ladders: mine DIM, theirs DIFFERENT. **Resolved: theirs is right** (it is not dimensional) → **OPEN Q2**.
+  6. records count: missing in mine. **Resolved:** row added → **OPEN Q2**.
+  7. gates / validation added: theirs DIFFERENT (added), mine RULED-x (spec §4.4). Same fact; the spec mandates them.
+  8. velocity: they noted the 1-D vel is zero for F1-F4. Added to my row.
+  9. failed-run resume: an infrastructure note, added.
+- After these edits the two tables agree on every fact. The rows that remain OPEN need Sanaa's ruling, not code. **PASS, with the OPEN rows listed for Sanaa.**
+
+## 7. q (Sanaa's question, 27 Oct)
+
+All three training uses read the record's `rate`, the scheme's ONLINE estimate (a6643741 T1:63, 67, 152; F1:37, 40). The exact q from u* is never used.
+- `rate` at pass 0 = min(1, crate_p).
+- `rate` at k > 0:
+  - base data: the residual ratio |d_k|/|d_{k−1}|, uncapped (R1:340);
+  - loop data: the Φ-secant, capped at 1 (dae72da6 R1:375).
+- The port is identical (T3:79, 85, 368; R3:1771-1780).
+- The old 3-D job's exact q₁ is not carried over. Details: PORT_TABLE "q" section.
+
+## 8. Job chain and cost estimate (not submitted)
+
+There are two jobs: `job/g7port_exact.slurm` and `job/g7port_newton.slurm`. Each is ONE sbatch: mit_preemptable, L40S, 24 h, requeue, exclude node3006, 23 sha gates. Each runs six gated stages (`g7port_stages.sh`), and every stage resumes by itself.
+
+| stage | content | estimate (GPU-h, one variant) |
+|---|---|---|
+| 1 data_oof | 40 runs (3 train cases × 10 rungs + TGVm × 10); Σ Nt = 310 steps per case → 1,240 steps; ~20 tight passes per step at ~0.3 s (KHr eval: 157 passes in 50 s), hot bump ~1 s per pass, plus sub-step fallbacks on the coarse rungs and the spool I/O | 4-6 |
+| 2 train_oof | ~180 train / 60 val records × 120 epochs at 1,620 MAC per cell | 0.2-0.5 |
+| 3 val_oof | a-priori on val + train | < 0.2 |
+| 4 data_loop | as stage 1, with the net on every pass | 4-7 |
+| 5 train_loop | ~2× the records | 0.3-0.8 |
+| 6 val_loop | | < 0.3 |
+| **exact total** | | **9-15** |
+| Newton extra | x_N for the ~480 drawn records over both rounds: GMRES ≤ 400 tangent applications, typically 20-60 × ~0.5 s | +2-6 (worst case more; a run is the resume unit) |
+| **newton total** | | **12-20** |
+
+- Disk: the per-run spool is ≤ ~17 GB float64 at the largest rung, deleted after the draw. The kept records are ~55 MB each.
+- RAM: ≤ ~30 GB in training (192 GB requested).
+- ORCD 5-job cap: 2 jobs, plus the optional CPU smoke.
+
+## 9. Open questions for Sanaa
+
+- **Q1. In-loop start.** v3's in-loop round trains `n2_v3_loop1` from a FRESH init. The out-of-loop net enters only through the loop data it made in the loop. The port does the same. Spec §1/§1b's "starts from the trained out-of-loop net" is satisfied in that sense. A warm start would NOT be v3. Both reviewers flagged this.
+- **Q2. Data volume and split** (the OPEN rows). Verbatim per_run 6 on 3 train cases × 10 rungs gives ≤ 180 train / 60 val records, against 39,625 / 1,840 for n2_v3. TGVm (val) is not a family of any train case; the 1-D val rule is "interior points of every training family". Each 3-D case carries both ladders. Options:
+  - more physics points per family (new E31 variant contexts);
+  - accept as is.
+  - The per_run rule itself stays v3.
+- **Q3. 3-D kernel form.** The full 3×3×3 cube (the literal Conv1d → Conv3d) costs 1,620 MAC per cell. The axis-separable form also reduces exactly to 1-D and costs 540. The port uses the cube.
+- **Q4. The Newton target's Φ′.** `newton_increment` differentiates the pass map with L frozen at u_k: the pass's own map, as the Neumann series of the 1-D docstring. The exact target's u* is the fixed point of Φ_{L(u)}(u). Should Φ′ include dL/du?
+- **Q5. Cost accounting.** The existing 3-D charging of bookkeeping norms and dots is unchanged (spec §5). It is a known deviation, and this job is not affected.
+- **Q6. Verify before the GPU jobs.** The real-context entry points are untested on the laptop. Submit the 30-min CPU smoke (`g7port_smoke_cpu.slurm`) first; the partition name `mit_normal` should be checked.
+
+---
+
+## 10. Round 2: Sanaa's rulings of 27 Oct (this section supersedes the open questions Q1–Q4 and Q6 of section 9)
+
+The full job plan, with every case, parameter, dt, record count, disk and GPU-hour figure, is `PLAN.md`. Sanaa approves it before ANY ORCD submission, the CPU smoke included.
+
+### Rulings and their implementation
+1. **Data volume: both.**
+   - (a) **Families** (`ml3d/g7/families.py`): Kelvin–Helmholtz (ΔU, a, κ₀), Taylor–Green (V₀, κ₀, a new training family), slab (Ts, w, κ₀) and hot bump (A, σ, κ₀).
+     - Train = the 4 corners of a 2-level design; val = 1 interior point, off every test case's physics.
+     - Each point's case JSON is the validated P3/P1 setup with only the initial condition and κ₀ changed. At the base parameters the P3 strings reproduce the stored JSON exactly (test).
+     - Built at 64³ by the S5 ctx16 builder. Flow families are spun up by RK3 to t_dev; the spun-up state is cached and shared by the in-loop round.
+   - (b) **Time sampling.** Records are kept only every n_dt-th step: n_dt = round((W/12)/dt), about 12 stored steps per run. At a stored step every pass k ≤ 6 is a candidate; 24 are drawn per run (v3: 6).
+     - The draw mechanism is v3's (test: equal to v3's loader at 6 and at 24).
+     - Window: KH 0.5 τ from 0.3 τ (τ = L/ΔU); TG 1 τ from 0.66 τ (τ = 1/(2πV₀)); slab 12 τ_d (τ_d = w²/χ_max); hot bump 10 τ_d (τ_d = σ²/χ_max).
+     - Three absolute-dt rungs per point: flows CFL 0.4 / 0.7 / 1.0; slab 0.15 / 0.4 / 1.0 τ_d; hot bump 0.25 / 0.6 / 1.5 τ_d.
+     - Totals per round: ≤ 1,152 train / 288 val records (v3: 39,625 / 1,840); the loop round doubles them.
+     - The memory budget sets 24: loop training holds ≈ 85 GB in float32; `_groups(consume=True)` keeps one copy.
+2. **Kernel: the axis-separable form** (sum of three width-3 kernels, 540 MAC, 549 parameters) is the production form.
+   - Init: torch.manual_seed(0) with the nn.Conv2d(c, co, 3) defaults per layer, drawn by torch into `init_dil2t_sep_c23_o5_seed0.npz` (sha 4528f34f…).
+   - The 1-D reduction with the deployed n2_v3 weights: 3.1e-7 (float32). The full cube remains selectable, not used.
+3. **Newton target: the FULL Jacobian at u_k** (`rhem3.pass_map_full` / `newton_increment_full`).
+   - The pass map Φ_{L(u)}(u) is evaluated as hist_ops' G, and differentiated in forward ("dual") arithmetic:
+     - each L application L a becomes L a' + dL[v] a, with dL[v] w = the JVP of the exact heat Jacobian (Prob3D `_jG`, toy `_jH`) in u;
+     - each pole solve w = (I − g h L)⁻¹ y becomes w' = (I − g h L)⁻¹(y' + g h dL[v] w);
+     - f' = J v and (J f)' = H[v, f] + J J v, with f_t = 0 asserted (autonomous).
+   - Frozen-L remains behind G7_NEWTON_JACOBIAN=frozen (off).
+   - Tests:
+     - with dL off it equals the frozen tangent (1.6e-15);
+     - it equals the central difference of G with L re-formed at every point (7.6e-10);
+     - one full Newton step has error slope 2.00 towards u*, the frozen step 0.95;
+     - on a real JAX-Fluids Taylor–Green point at 8³ the full target converges to 1e-12 (the d recompute is exact).
+   - Cost: on the 4³ toy one full application costs 0.93× a frozen one. On 64³ it is ≈ 1.3–1.6× (estimate: more dL applications, the same number of solves).
+   - The data gate also enforces the d-recompute check (≤ 1e-10).
+4. **In-loop start: fresh, as v3.** The `--warm-start DIR` switch is OFF by default and leaves the code path unchanged when off.
+5. **CPU smoke** (`g7port_smoke_cpu.slurm`; partition mit_normal, confirmed: 135 CPU slurm files of this tree use it).
+   - The real data step with the new sampling, on the four val points at 64³, rung 1, Newton variant, under the smoke caps.
+   - Handed to the launcher; it is submitted only after PLAN.md is approved.
+6. **Naming.**
+   - Records: `records/n2_v3_3d_<variant>_base/{train,val}` and `records/n2_v3_3d_<variant>_loop1/{train,val}`.
+   - Models: `n2_v3_3d_<variant>[_loop1]`.
+   - Variants: `picard` (= the spec's "exact", target u* − Ĝ(u_k)) and `newton`.
+7. **Job mechanics.** The jobs self-requeue 15 min before the 24-h limit (`--signal=B:USR1@900` + a trap); payloads run in the background so the signal is handled at once. 36 sha gates.
+
+### Checks, round 2 (laptop CPU)
+- `ml3d/g7/tests/test_g7port.py`: **16 passed** (`<scratchpad>/test_all4.log`).
+  - New: separable reduction with the deployed weights and collapse; separable torch init; full-Jacobian operator vs the frozen tangent and FD; quadratic convergence; cost probe; families reproduce P3 with interior val points; the real family point end to end at 8³ (Newton, full Jacobian).
+  - Updated: the toy wiring (time sampling with n_dt = 2, rung labels, record folders, warm-start switch); the draw test at 6 and 24.
+- Job scripts: `bash -n` OK for all four; no heredocs; `g7_stamp.py --check` OK (36 gates); DRYRUN=1 of both jobs gives 47 RUN lines each, the six stages in order, per_run 24.
+- Triple check, round 2: section 11.
+
+## 11. Triple check, round 2 (on everything that changed)
+
+**(i) The builder's tests: 16 / 16 PASS** (section 10; rerun after the fixes below, result in section 12).
+
+**(ii) Fresh-context line-by-line review.** The reviewer did not write the code. It numerically re-verified:
+- the separable init equals the torch draw bit for bit;
+- the separable forward matches numpy to 1.7e-7;
+- the 1-D reduction to 8e-8, exact with K_y = K_z = 0;
+- the d=1 path matches torch Conv1d to 9e-8;
+- 540 MAC and 549 parameters;
+- pass_map_full is the exact directional derivative: every Horner stage, the r(L) terms, both poles, the complex pair, the signs;
+- the time-sampled spool keeps the accepted-steps-only semantics, and the draw is v3's;
+- every hyperparameter equals v3's, and q has one source in all three uses.
+
+Its findings and the fixes:
+- **X1 (medium, Newton only).** The 1-D retry with L(u_n) (rhem3 `_solve_from`, inherited from v3) produces a pass-0 row whose d_k is not the pass map at u_k (Lfresh = 0). Its Newton target does not exist, and its d recompute would trip the gate and STOP the job.
+  - **FIXED:** `data.newton_target` drops such a row and counts it (newton_L_not_at_iterate). The draw is unchanged, so the Picard and Newton records stay identical; Picard keeps the row (v3 semantics). The 10 % gate counts it with the unconverged ones.
+- **X2 (docs).** data.py:7 said stop_bound 'picard' (a rename slip) → 'exact'. features.py cited spec v2 → v3 + rulings. FIXED. The pre-existing RULES_1D comment "1e-10" is unchanged; the job sets 1e-12 and PORT_TABLE says so.
+- **X3 (gate).**
+  - Every design point must now contribute at least one drawn record, or the data gate STOPS.
+  - A non-finite spin-up raises: the generate step exits non-zero and the stage STOPS.
+  - FIXED.
+- **Suggestion.** Record the Hessian mode: it is now in each run's meta info (hess_mode, hess_err). The suggested finite-difference check of A on a real record is added to the smoke wish-list in PLAN.md §4.
+- **After the fixes: no X remains → PASS.**
+
+**(iii) An independent PORT_TABLE rebuild by a second fresh reviewer** (it did not see PORT_TABLE / LOG / HANDOFF / PLAN). Compared with mine:
+- Agreement on every row: data lane, tolerance, recorded passes, draw, candidate steps (RULED 1(b)), per_run 24, naming, families and points, time scales, rungs, both targets, the scale, all 23 channels and the constants, the q source in all three uses, the net (form, widths, dilations, activations, init, MAC 540, params 549, precision), loss, optimizer, schedule, batch, epochs, patience, selection, seed, in-loop procedure, the fresh start with the warm switch off, gates, resume.
+- Disagreements (STOP → resolved):
+  1. Grid 64³: theirs DIFFERENT, because the g7 code cited no ruling. Mine: RULED (3-D scope). **Resolved:** the code now cites the scope ruling (families.N_GRID comment).
+  2. Flow-family RK3 spin-up: theirs DIFFERENT (not stated as ruled). **Resolved:** I agree it is my implementation of the ruling's "developed window", not a ruling. Marked in PORT_TABLE and listed for Sanaa in PLAN.md §4, with the alternative (the scheme itself from t = 0) and its cost.
+  3. Sub-step fallback does not catch RuntimeError: theirs DIFFERENT (declared). **Resolved:** row added, RULED-x (the 22 Oct '1d' lane port; GPU OOM).
+  4. Failed-run resume (a failed run is not re-run): theirs DIFFERENT. **Resolved:** an infrastructure note in the failed-run row. Runs are deterministic, so there is no data effect.
+  5. Their flags, all already in my table or fixed: the weighted norm (my row RULED-x); the docstring slip (fixed); the spec wording on the in-loop start (ruling 4 supersedes it; PLAN §2); data volume (the RULED records row).
+- **PASS:** after the edits the two tables agree on every fact. The one item that needs Sanaa (the spin-up) is in PLAN.md §4.
+
+## 12. Final state (round 2)
+- Tests after the review fixes: **16 passed** (`<scratchpad>/test_all5.log`, 600 s).
+- `g7_stamp.py --check`: OK (36 gates). Dry runs: 47 RUN lines per job.
+- Nothing submitted. PLAN.md awaits Sanaa's approval; the smoke goes first.
+
+## 13. Round 3 (27 Oct): rulings, then a hold
+- Built and kept for v4: the switch `--data-rule {g7, tight}`; the whole run from t = 0 (spin-up removed); the stratified draw (`draw_thirds`); the Latin-hypercube designs by dimensionless numbers (`families.design`); S5_SOLVE_TOL forced to 1e-12 and asserted in data.py; `fixed_point_full_nk`; the `data fdcheck` CLI.
+- **Hold (coordinator, 27 Oct):** item 1 (keep divergent / rejected attempts, drop the q ≥ 0.999 filter) was put on hold, and I was asked what the 1-D code does. Answer, from a6643741:
+  - Every attempt clears the pass buffer (`rhem3.py:315`; the first-step Newton fallback too, `:432`). So a superseded or rejected attempt's passes are NEVER recorded.
+  - Only the finally accepted attempt's passes are appended, at the end of the step, at the original h (`:483-495`). No accepted / rejected flag exists, because everything recorded is accepted.
+  - A step redone by sub-steps has its passes deleted (`rhem3.py:84-89`).
+  - The sub-steps (h/16 … h/2, `rhem2.py:261-283`) and the ramp run the one-step member (`rhem2.py:86-170`), which never records. There are no sub-step records and no flag.
+  - At the time of the hold, the 3-D port under rule A recorded the rejected attempts (flagged accepted 0 with the reason) and turned a fallback step's formula rows into rejected rows. It did not record sub-steps. A `KEEP_REJECTED` switch (False = the 1-D set) was added.
+- The hold was lifted by spec v4 §1c (approved: keep them, with the design below).
+
+## 14. Spec v4 (§1c) implementation
+- **Recording = g7 by default.** `data.DEFAULT_RULE = 'g7'`; `tight` is an off switch.
+- **Kept, with flags:**
+  - every pass of every attempt (accepted and rejected, up to the reject, pass 0 included) at the original dt;
+  - every one-step pass of the ramp and of sub-step fallbacks at their own dt.
+  - The hooks are record-only: rhem3 `drec.begin(attempt, u0)` / `row(..., ent)` / `end`, `sub_begin` / `sub_row` / `sub_end`. `_onestep_1d_solve` was factored into `_onestep_ops` with the same operations in the same order.
+  - Checked: tests c and e reproduce the earlier results, and the toy chain is unchanged.
+- **u\*** by full-Jacobian Newton–Krylov to 1e-12 from the predictor (then from the accepted state).
+  - Three-step: the exact Jacobian (`fixed_point_full_nk`).
+  - One-step: a central-difference Jacobian (`onestep_full_nk`, declared; error ≈ 1e-10).
+  - No root ⇒ no target key (L010), has_target 0, counted.
+- **Both targets in every record.** u* and x_N (one-step x_N by `onestep_newton_increment`). The trainer picks one with `--variant`.
+- **The q ≥ 0.999 filter is replaced** by the placeholder flag (`train.keep_record`). Sub-steps are kept unless `--no-substeps` (open point for Sanaa).
+- **Saved:**
+  - the drawn records' step equations (`ctx/`, slim: f and Jf re-made by `full_ctx`, tested to reproduce d_k to 1e-12);
+  - `candidates.json.gz` (every candidate's scalars);
+  - `steps.json.gz` (the scheme's step records).
+- **Training streams records** (`iter_passes`): the same order and arrays, peak memory ≈ the float32 channels only. Without streaming, the in-loop round would need ≈ 244 GB.
+- **Jobs.** Two GPU jobs (`g7port_job1_data.slurm`, `g7port_job2_train.slurm`, one `g7port_stages.sh` with JOB=1|2). The old picard/newton slurms were removed (never committed).
+  - Fixed: the old stage script passed `--per-run 24`, which the loader would refuse against the 18 drawn.
+- **validate.py.** A q ≥ 1 band for divergent passes (the old `next()` would have raised); cells are split by kind and accepted.
+- **Smoke (two CPU jobs).** `MODE=records` runs the real Job-1 step plus the gate, report and fdcheck on real 64³ records. `MODE=probe` runs the whole run at r2 with scalars only, giving q over time for the n_dt decision.
+- **Laptop findings at 8³** (Taylor–Green val point):
+  - both formula steps fell back to sub-steps, which exercised the rejected and fallback paths;
+  - NK u* converged in 1–2 Newton iterations from the predictor;
+  - the root is 2.3e-5 from the sub-step result (expected: the sub-steps do not solve the formula equation).
+
+## 15. Triple check, v4
+**(ii) Line-by-line review** (fresh agent). It confirmed that the `_onestep_ops` refactor changes no numerics, that every recorder hook is record-only, and that the job command lines equal the deployed ones (per_run 18 RULED). Findings and actions:
+- **F1 (high): pass-0 rate.** The g7 rows recorded the q fed to the net. **FIXED:** `rate` = v3's definition (min(1, crate_p) on pass 0; residual ratio without a net; secant capped at 1 with one). The fed q is saved as `q_in` (F11 fixed too).
+- **F2: q > 1 on divergent passes, so weight > 1.** This is v3's formula on newly kept states. Open point for Sanaa (weight cap or not). One-step rows are now also uncapped (consistent).
+- **F3: per-field scales of identically-zero fields** (slab v, w). Per-field s_d and s_u are now saved per record and reported as a per-run minimum; the smoke shows whether this is noise. No floor change without a ruling.
+- **F4: test gap.** The thirds draw is now tested equal, third by third, to `data.draw` (which is proven equal to the 1-D loader), with the same generator state after.
+- **F5: rows of an attempt cut by ValueError / FloatingPointError were lost.** FIXED: `begin()` keeps them as rejected ('attempt cut (exception)').
+- **F6:** Newton targets exist only where u* exists. Stated (PLAN).
+- **F7:** the one-step x_N rests on a central-difference Jacobian. The Newton STOP gate now counts three-step records only; the one-step ones are counted apart.
+- **F8, F9:** sub-steps in training by default; the u* fallback start. Both open points for Sanaa (PLAN §4).
+- **F10:** consistent after F1 (the placeholder flag and the pass-0 rate both use the carried rate).
+- **F12** (record-only κ charged to the counters), **F13** (the tight switch only), **L012** (`_dLv` private calls, round 2): noted, no change.
+- **F14:** framework declared (PORT_TABLE row).
+- **L014 / L016:** comments fixed (features.py citations, Recorder docstring, rhem3 `_step_1d` comment); NaN-safe max / min in data.py.
+
+**(iii) PORT_TABLE rebuilt from the code alone** (second fresh agent). It agrees on every element except the items below; disagreements resolved:
+1. Pass-0 q, and the in-loop k > 0 cap: the same as (ii) F1. FIXED.
+2. per_run 18: RULED on 27 Oct (LOG §10). The reviewer could not see the LOG; no change.
+3. Init bound 1/√(9c) vs 1/√(3c): now declared (PORT_TABLE row).
+4. Sub-step and rejected records in training: open point 1.
+5. The 3-D-only g7 first-step slow-pass allowance (commit 2e5c65ee): outside this spec; PLAN open point 5.
+6. Citation slips: fixed.
+- **PASS** after these edits; the open points are Sanaa's.
+
+## 16. Final state (v4, step 1 of the order of work)
+- Tests after all fixes: **17 passed** (996 s, laptop CPU), including:
+  - the new thirds-draw = 1-D draw test;
+  - the saved ctx reproducing d_k to 1e-12;
+  - the one-step NK root = the production one-step solve to 1e-6;
+  - the real Taylor–Green point at 8³ with rejected and fallback records and the NK u*.
+- `g7_stamp.py --check`: OK (36 gates × 3 slurms). `bash -n` passes on all four scripts.
+- Dry runs passed for Job 1, Job 2 and both smoke modes (before the last restamp; the scripts are unchanged since then except for the sha lines).
+- Nothing submitted. Next step: the CPU smoke (HANDOFF.md).

@@ -198,7 +198,8 @@ NO_NEWTON = {"newton": "off", "L_at": "iterate", "fallback": "measured", "picard
 # cap 60 (the iterate kept), NO Newton anywhere; a step whose passes do not contract (or that ends non-finite /
 # inadmissible / blown up) is REDONE as one-step-member sub-steps h/16, h/16, h/8, h/4, h/2 (Picard, L refreshed; a
 # failing sub-step halved, depth <= 4; counter n_subfb, e_prev reset, no records); start 'ramp1d' (march3) = the 1-D
-# _ramp_history(t0, u0, dt, 3).  The one difference: the shifted solves are MG-GMRES to 1e-10 (1-D: exact, banded).
+# _ramp_history(t0, u0, dt, 3).  The one difference: the shifted solves are MG-GMRES to S5_SOLVE_TOL (default 1e-10;
+# the g7-port data lane sets and asserts 1e-12, ml3d/g7/data.py) instead of the 1-D exact banded solves.
 RULES_1D = {"rules": "1d", "pred": "rational", "first": "estimate", "L_at": "iterate", "fallback": "measured",
             "newton_switch": False, "picard_rate": 0.9, "stop_bound": "exact", "cap_action": "accept",
             "check_admissible": False}       # Newton never runs: measured rule + newton_switch False + no tight steps
@@ -412,6 +413,10 @@ class RHEM3(R2.RHEM2):
         self.cnt = Counters3()
         self.fields, self.pass_net, self.est_net, self.pred_net = fields, pass_net, est_net, pred_net
         self.record, self.record_passes, self.trace, self.pass_tight = record, record_passes, trace, pass_tight
+        # g7-port data recorder (ml3d/g7/data.Recorder; record only, never read by the numerics; None = absent): receives
+        # the passes of REJECTED attempts ('1d' lane) and every pass of the 'g7' loop (Sanaa 27 Oct, round 3)
+        self.data_recorder = None
+        self._crate_measured = False                     # True once crate_p holds a measured rate (pass-0 placeholder flag)
         self.pass_rules = pass_net is not None and (o["pass_secant"] if o["pass_secant"] is not None else True)
         self.timer = LG.SyncTimer(timing)
         self.retrace = LG.RetraceCounter()
@@ -818,7 +823,8 @@ class RHEM3(R2.RHEM2):
             # GPU a RuntimeError is how XLA reports OOM / device errors, which must not be retried as sub-steps)
             self.last_bad = {"t": float(S["t"] + dt), "reason": reason, "u_bad": self._last_iter, "u_good": S["u"],
                              "passes": list((self._att or {}).get("corr") or [])}
-        # the rejected formula attempt, for the logs only (no training record; the numerics never read it): its passes
+        # the rejected formula attempt, for the logs (the numerics never read it; its pass rows go to the data recorder
+        # when one is attached, below): its passes
         # (q per pass, |du|), its slow-pass refreshes, the reason it was rejected, the e_prev its stop rule used
         lst_ = getattr(self, "_last_st", None) or {}             # set at the top of this attempt's _step_body
         hist_ = lst_.get("hist") or []
@@ -830,6 +836,9 @@ class RHEM3(R2.RHEM2):
                    "attempt_reason": reason, "attempt_first": S.get("e_prev") is None,
                    "attempt_e_prev_used": (float(lst_["e_prev"]) if lst_.get("e_prev") is not None else None)}
         self._att = None
+        if self.data_recorder is not None and lst_.get("pass_buf"):
+            self.data_recorder.rejected(lst_["pass_buf"], reason)            # the last (rejected) attempt's passes
+            lst_["pass_buf"] = []
         # the rejected attempt's slow-pass refreshes are NOT the redundant refresh work of a main step (C_refresh counts
         # the accepted main steps only, as the 1-D definition; 1-D cannot separate them in a run with sub-step
         # fallbacks and deducts none there): they move to 'refresh_rejected' (still in Cmeas / C_adj)
@@ -843,6 +852,7 @@ class RHEM3(R2.RHEM2):
         un, tt = S["u"], S["t"]
         u = un
         self._den = "Q23"
+        self._sub_kind = "fallback"                          # record only: the data recorder's sub-step flag
         with self._tag("substep"):
             for frac in SUBSTEP_SIZES_1D:
                 u = self._onestep_1d(u, tt, frac * dt)
@@ -890,6 +900,67 @@ class RHEM3(R2.RHEM2):
         Picard passes, L refreshed at the iterate on pass 0 and when the rate exceeds 0.2 (at most 3 refreshes); stop
         min(1, rate) |du| <= 1e-7 (1 + |u^P|); a rate above picard_rate after the refreshes, or 60 passes -> _OneStepFail"""
         p, o = self.p, self.o
+        t1 = t0 + h
+        setup, G, uP0 = self._onestep_ops(u0, t0, h)
+        setup(u0)
+        uP = uP0()
+        if not p.admissible(uP):
+            uP = u0
+        u = uP
+        nu = 1.0 + p.norm(u)
+        g = G(u)
+        Lpt = u0                                             # record only: the point of the current L
+        drec = self.data_recorder
+        if drec is not None:
+            drec.sub_begin(getattr(self, "_sub_kind", "ramp"), u0, t0, h, uP)
+        nd_prev, refreshed, want_refresh = 0.0, 0, False
+        du_prev = None
+        try:
+            for it in range(PASS_CAP):
+                du = -1.0 * g
+                nd = p.norm(du)
+                rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0
+                if drec is not None:                             # record only (the sub-step records, spec v4 1c)
+                    drec.sub_row(dict(k=it, u=u, dup=du, dup_prev=du_prev, kappa=self.kappa(u),
+                                      rate=float(rate), q_unc=float(rate) if it > 0 else float("nan"),
+                                      rho=float(rate) if it > 0 else float("nan"), Lfresh=int(Lpt is u),
+                                      placeholder=int(it == 0), net_on=0, dx=getattr(self.fields, "dx", None),
+                                      refreshed=int(refreshed)))
+                if it > 0 and rate > o["picard_rate"] and refreshed >= START_MAX_REFRESH_1D:
+                    self.noncontract.append({"t": float(t1), "loop": "one-step member", "pass": it, "rate": float(rate),
+                                             "rule": "rate > %g after %d refreshes" % (o["picard_rate"], refreshed)})
+                    raise _OneStepFail("start: functional corrections do not contract")
+                elif refreshed < START_MAX_REFRESH_1D and ((it > 0 and rate > START_REFRESH_RATE_1D) or it == 0):
+                    want_refresh = True
+                self.cnt.d["n_corr"] += 1
+                self.cnt.d["n_corr_func"] += 1
+                u = u + du
+                if not bool(p.xp.all(p.xp.isfinite(u))):
+                    raise _OneStepFail("start corrections diverged")
+                if min(1.0, rate) * nd <= START_TOL_1D * nu:
+                    if drec is not None:
+                        drec.sub_end(True, "stop", u)
+                    return u
+                if want_refresh:
+                    refreshed += 1
+                    self.cnt.d["n_Lrefresh"] += 1
+                    self.cnt.d["n_Lrefresh_sub"] += 1                # a one-step (start ramp / sub-step) refresh
+                    setup(u)
+                    Lpt = u
+                    want_refresh = False
+                nd_prev = nd
+                du_prev = du
+                g = G(u)
+            raise _OneStepFail("start corrections did not converge in %d iterations" % PASS_CAP)
+        except Exception as ex:
+            if drec is not None:
+                drec.sub_end(False, str(ex)[:80], None)
+            raise
+
+    def _onestep_ops(self, u0, t0, h):
+        """the one-step member's operators at (u0, t0, h) (1-D RHEM2._one_step_solve, factored out unchanged):
+        setup(Lu) forms L at Lu and the history part r; G(u) = u - Phi_L(u); uP() = the 'auto' guess"""
+        p = self.p
         O = ONE1D
         P1, EW1_, EW0_, EWd0, EWd1 = O["P"], O["EW1"], O["EW0"], O["EWd0"], O["EWd1"]
         t1 = t0 + h
@@ -907,44 +978,70 @@ class RHEM3(R2.RHEM2):
             Jfu = self.jvp(u, fu, t1) + self.ft(u, t1)
             return u - self.einv(box["r"] + self._hornerX(h, self._comb(
                 [(EW1_, fu, h), ([0.0] + list(EW1_), u, -1.0), (EWd1, Jfu, h * h), ([0.0] + list(EWd1), fu, -h)])), h)
-        setup(u0)
-        if p.norm(0.5 * h * h * Ndf0) <= 0.2 * p.norm(h * f0) + 1e-12 * (1.0 + p.norm(u0)):
-            uP = u0 + h * f0 + 0.5 * h * h * Ndf0
-        else:
-            uP = self.einv(box["r"] + self._hornerX(h, self._comb(
+
+        def uP():
+            if p.norm(0.5 * h * h * Ndf0) <= 0.2 * p.norm(h * f0) + 1e-12 * (1.0 + p.norm(u0)):
+                return u0 + h * f0 + 0.5 * h * h * Ndf0
+            return self.einv(box["r"] + self._hornerX(h, self._comb(
                 [(EW1_, f0, h), ([0.0] + list(EW1_), u0, -1.0), (EWd1, Ndf0, h * h), ([0.0] + list(EWd1), f0, -h)])), h)
-        if not p.admissible(uP):
-            uP = u0
-        u = uP
-        nu = 1.0 + p.norm(u)
-        g = G(u)
-        nd_prev, refreshed, want_refresh = 0.0, 0, False
-        for it in range(PASS_CAP):
-            du = -1.0 * g
-            nd = p.norm(du)
-            rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0
-            if it > 0 and rate > o["picard_rate"] and refreshed >= START_MAX_REFRESH_1D:
-                self.noncontract.append({"t": float(t1), "loop": "one-step member", "pass": it, "rate": float(rate),
-                                         "rule": "rate > %g after %d refreshes" % (o["picard_rate"], refreshed)})
-                raise _OneStepFail("start: functional corrections do not contract")
-            elif refreshed < START_MAX_REFRESH_1D and ((it > 0 and rate > START_REFRESH_RATE_1D) or it == 0):
-                want_refresh = True
-            self.cnt.d["n_corr"] += 1
-            self.cnt.d["n_corr_func"] += 1
-            u = u + du
-            if not bool(p.xp.all(p.xp.isfinite(u))):
-                raise _OneStepFail("start corrections diverged")
-            if min(1.0, rate) * nd <= START_TOL_1D * nu:
-                return u
-            if want_refresh:
-                refreshed += 1
-                self.cnt.d["n_Lrefresh"] += 1
-                self.cnt.d["n_Lrefresh_sub"] += 1                # a one-step (start ramp / sub-step) refresh
-                setup(u)
-                want_refresh = False
-            nd_prev = nd
-            g = G(u)
-        raise _OneStepFail("start corrections did not converge in %d iterations" % PASS_CAP)
+        return setup, G, uP
+
+    def onestep_full_ops(self, u0, t0, h, eps_rel=1e-5):
+        """data lane only: the one-step equation G1(u) = u - Phi_{L(u)}(u) (L re-formed at u) and its full Jacobian
+        applied by CENTRAL differences of G1 (L re-formed at both points; relative step eps_rel; error O(eps^2) +
+        round-off, ~1e-10 relative): returns (G1, J(u, v)).  The three-step equation has the exact one (pass_map_full)."""
+        p = self.p
+        setup, G, _ = self._onestep_ops(u0, t0, h)
+
+        def G1(u):
+            setup(u)
+            return G(u)
+
+        def J(u, v):
+            nv = float(p.norm(v))
+            if nv == 0.0:
+                return 0.0 * v
+            e = eps_rel * (1.0 + float(p.norm(u))) / nv
+            return (G1(u + e * v) - G1(u - e * v)) * (0.5 / e)
+        return G1, J
+
+    def onestep_full_nk(self, u0, t0, h, u_start, tol=1e-12, maxit=12, rtol=1e-8):
+        """data lane only: the root u* of the one-step equation G1 (onestep_full_ops) by Newton-Krylov from u_start to
+        |G1(u)| <= tol (1 + |u|); returns (u*, info) as fixed_point_full_nk"""
+        p = self.p
+        G1, J = self.onestep_full_ops(u0, t0, h)
+        u = u_start
+        info = {"converged": False, "its": 0, "gmres": [], "jacobian": "central differences"}
+        for it in range(int(maxit) + 1):
+            g = G1(u)
+            nd, nu = float(p.norm(g)), 1.0 + float(p.norm(u))
+            info["res"] = nd / nu
+            if not math.isfinite(nd):
+                info["reason"] = "nonfinite residual"
+                break
+            if nd <= tol * nu:
+                info["converged"] = True
+                break
+            if it == int(maxit):
+                info["reason"] = "maxit"
+                break
+            uu = u
+            x, gi = self.gmres(lambda v: J(uu, v), -1.0 * g, rtol)
+            info["gmres"].append([int(gi.get("its", 0)), float(gi.get("rel", float("nan")))])
+            if x is None or gi.get("status") in ("nonfinite", "nonfinite_rhs"):
+                info["reason"] = "gmres %s" % gi.get("status")
+                break
+            u = u + x
+            info["its"] = it + 1
+        return u, info
+
+    def onestep_newton_increment(self, u0, t0, h, u, rtol=1e-12):
+        """data lane only: x_N = (I - Phi1'(u))^-1 d, d = Phi1(u) - u = -G1(u), with the full one-step Jacobian
+        (onestep_full_ops; I - Phi1' = G1'); returns (x_N, d, gmres info)"""
+        G1, J = self.onestep_full_ops(u0, t0, h)
+        d = -1.0 * G1(u)
+        x, gi = self.gmres(lambda v: J(u, v), d, rtol)
+        return x, d, gi
 
     def start_ramp1d(self, u0, t0, dt):
         """the 1-D practical start of the three-level member (RHEM2._ramp_history(t0, u0, dt, 3), defaults K = 4,
@@ -955,6 +1052,7 @@ class RHEM3(R2.RHEM2):
         self._den = "Q23"
         hs = [dt / 16, dt / 16, dt / 8, dt / 4, dt / 2]
         u, t = u0, t0
+        self._sub_kind = "ramp"                              # record only: the data recorder's sub-step flag
         with self.led.component("start", sticky=True):
             for hh in hs:
                 u = self._onestep_1d(u, t, hh)
@@ -1307,9 +1405,18 @@ class RHEM3(R2.RHEM2):
 
     def _nn2_corr(self, d, d_prev, u, un, h, q_in):
         """NN2, the pass correction c_k = s * net(channels) (ml3d/nn12.nn2_channels; s = max(q, 1e-3) max|d_k| per field)"""
-        N12 = _nn12()
         net, xp = self.pass_net, self.p.xp
         kap = self.kappa(u)
+        if _is_g7_net(net):                              # the g7-port net (ml3d/g7): its own 23-channel builder, no FiLM
+            g7f = _g7features()
+            x, sc = self._feat(lambda: g7f.pass_channels(d, d_prev, u, un, kap, self.fields.g, h, self.fields.dx,
+                                                         consts=net.meta.get("consts"), rate=q_in, xp=xp),
+                               key="feat[pass_channels_g7]")
+            y = self._nn(net, x)
+            self.cnt.d["n_MAC"] += int(net.meta["macs_per_point"]) * _cells(x)
+            self._V("scale", _size(d))
+            return _bcast(xp, sc, y) * y
+        N12 = _nn12()
         x, c, sc = self._feat(lambda: N12.nn2_channels(d, d_prev, u, un, kap, self.fields.g, h, self.fields.dx, q_in,
                                                         consts=net.meta.get("consts"), xp=xp),
                               key="feat[nn2_channels]")
@@ -1414,6 +1521,9 @@ class RHEM3(R2.RHEM2):
         g = G(u)
         ndD_prev, d_prev, D_prev, prev_net, slow = 0.0, None, None, False, 0
         self._att = {"loop": "g7 " + attempt, "corr": hist, "fail_corr": None}
+        drec = self.data_recorder
+        if drec is not None:
+            drec.begin(attempt, u0)
         try:
             for it in range(PASS_CAP):
                 self.cnt.d["n_corr"] += 1
@@ -1436,6 +1546,13 @@ class RHEM3(R2.RHEM2):
                     self._q_meas = qphi
                 net_on = net is not None and qphi > gate
                 ent.update(d=float(nd_d), q_phi=float(qphi), q_phi_uncapped=float(qphi_u), net_on=bool(net_on))
+                if drec is not None:                                     # record only (the g7 data rule)
+                    drec.row(dict(k=it, u=u, dup=d, dup_prev=(None if it == 0 else d_prev), kappa=self.kappa(u),
+                                  rate=float(min(1.0, float(st["crate_p"])) if it == 0 else (qphi if net is not None else qphi_u)),
+                                  q_in=float(qphi_u if it > 0 else max(qphi, 1e-3)), q_unc=float(qphi_u),
+                                  rho=float(nd_d / ndD_prev if (it > 0 and ndD_prev > 0) else float("nan")),
+                                  Lfresh=int(self.Lpoint is u), placeholder=int(it == 0 and not self._crate_measured),
+                                  net_on=int(net_on), dx=getattr(self.fields, "dx", None), ent=ent))
                 if net is not None and not net_on:
                     self.cnt.d["n_gate_off"] += 1
                 if not net_on and it > 0:                                # no net on the pass: the rate test BEFORE
@@ -1456,6 +1573,7 @@ class RHEM3(R2.RHEM2):
                         sr_ = min(1.0, float(st["crate_p"])) if it == 0 else (nd_d / ndD_prev if ndD_prev > 0 else 1.0)
                         if it == 1:                                  # 1-D: crate_p updated before the Phi-first return
                             st["crate_p"] = max(0.3 * float(st["crate_p"]), sr_)
+                            self._crate_measured = True
                         if it == 0:
                             st["stop"]["rate0"], st["stop"]["nd1"] = float(sr_), float(nd_d)
                         ent.update(stop="phi_first", D=float(nd_d), c=0.0, q_D=float(sr_), bound=float(fac_g7(q0) * nd_d))
@@ -1467,6 +1585,8 @@ class RHEM3(R2.RHEM2):
                         st["stop"].update(kind="phi_first", npass=it + 1, e_prev_used=float(e_prev), rate_stop=float(q0),
                                           stop_fac=float(fac_g7(q0)))
                         st["npass_step"] = it + 1
+                        if drec is not None:
+                            drec.end(True, "phi_first")
                         return u
                     q_in = qphi_u if it > 0 else max(qphi, 1e-3)
                     corr = self._nn2_corr(d, d_prev if it > 0 else None, u, un, h, q_in)
@@ -1495,6 +1615,7 @@ class RHEM3(R2.RHEM2):
                 bound = fac * nd_D
                 if it == 1:
                     st["crate_p"] = max(0.3 * float(st["crate_p"]), srate)
+                    self._crate_measured = True
                 floor_ok = nd_D <= ntol
                 ent.update(q_D=float(srate), bound=float(bound), slow=int(slow))
                 hist.append({"k": it, "mode": "picard", "rho": None, "du": float(nd_D), "rate": float(srate),
@@ -1513,6 +1634,8 @@ class RHEM3(R2.RHEM2):
                     st["stop"].update(kind=kind, npass=it + 1, e_prev_used=float(e_prev), rate_stop=float(srate),
                                       stop_fac=float(fac))
                     st["npass_step"] = it + 1
+                    if drec is not None:
+                        drec.end(True, kind)
                     return u
                 Sd[0] = setup(u)                                         # L at the iterate before the next pass
                 ndD_prev, d_prev, D_prev, prev_net = nd_D, d, D, corr is not None
@@ -1522,6 +1645,8 @@ class RHEM3(R2.RHEM2):
             raise _Reject("pass_cap", PASS_CAP)
         except (_Reject, _PredFallback) as ex:
             att["reason"] = getattr(ex, "kind", "rate_fallback_to_rational")
+            if drec is not None:
+                drec.end(False, att["reason"])
             raise
 
     def _g7_solves(self, ent, sl):
@@ -1592,6 +1717,125 @@ class RHEM3(R2.RHEM2):
         A = self.tangent(u, fu, S["t"] + h, h, HEM3["EW1"], HEM3["EWd"])
         x, gi = self.gmres(A, d, rtol)
         return x, d, gi
+
+    # ---- the FULL Jacobian of the pass map (g7 port, Newton target; Sanaa 27 Oct, ruling 3) ---------------------------
+    def _dLv(self, u, v, w):
+        """d/de [L(u + e v) w] at e = 0: the derivative of the exact heat Jacobian L(u) (Prob3D: ops._jG(u, .); the toy:
+        _jH(u, .)) in the direction v, applied to w, by forward mode; a complex w acts by its real and imaginary parts
+        (as the operators' own apply)"""
+        import jax
+        pr = self.prob_raw
+        jL = getattr(pr, "_jG", None) or getattr(pr, "_jH")
+        xp = self.p.xp
+
+        def one(wr):
+            return jax.jvp(lambda uu: jL(uu, wr), (u,), (v,))[1]
+        with self.led.atomic("dL_apply"):
+            if bool(xp.iscomplexobj(w)):
+                return one(xp.real(w)) + 1j * one(xp.imag(w))
+            return one(w)
+
+    def pass_map_full(self, S, h, u):
+        """the pass map Phi_{L(u)}(u) at u, its pieces, and A(v) = (I - dPhi/du) v with L(u) DIFFERENTIATED: the true
+        Newton operator of G(u) = u - Phi_{L(u)}(u), whose root is the step's fixed point u*.  Phi is evaluated exactly as
+        hist_ops' G (f-form: r = Horner(P, EW0, EWm1, EWm2 terms) at X = hL, + Horner(EW1, EWd terms of u), E^-1 by the
+        two poles); its directional derivative is the same evaluation in forward ("dual") arithmetic: every L application
+        L a -> L a' + dL[v] a, every shifted solve w = (I - g h L)^-1 y -> w' = (I - g h L)^-1 (y' + g h dL[v] w), the
+        u-dependence through f, J f (f' = J v, (J f)' = H[v, f] + J J v, f_t = 0: autonomous).  dl=False drops the dL
+        terms: the frozen-L tangent (== rhem2 tangent; test_g7port).  Returns (Phi, d = Phi - u, A(v, dl=True))."""
+        xp = self.p.xp
+        tn1 = S["t"] + h
+        ft0 = self.ft(u, tn1)
+        if not (isinstance(ft0, float) and ft0 == 0.0):
+            raise NotImplementedError("pass_map_full: f_t must be 0 (autonomous problems only)")
+        setup, G = self.hist_ops(S, h)
+        dd = setup(u)
+        self.L, self.Lpoint = dd["L"], dd["Lpt"]
+        P, EW1, EW0, EWm1, EWm2, EWd = (HEM3[k] for k in ("P", "EW1", "EW0", "EWm1", "EWm2", "EWd"))
+        un, um, uq, fn, fm, fq = S["u"], S["um"], S["uq"], S["f"], S["fm"], S["fq"]
+        fu = self.f(u, tn1)
+        Jfu = self.jvp(u, fu, tn1)
+        cr = self._comb([(P, un, 1.0), (EW0, fn, h), ([0.0] + list(EW0), un, -1.0), (EWm1, fm, h), ([0.0] + list(EWm1), um, -1.0),
+                         (EWm2, fq, h), ([0.0] + list(EWm2), uq, -1.0)])
+        cH = self._comb([(EW1, fu, h), ([0.0] + list(EW1), u, -1.0), (EWd, Jfu, h * h), ([0.0] + list(EWd), fu, -h)])
+
+        def stages(cs):                                  # Horner values fed into each L application (_hornerX order)
+            out, st = cs[-1], []
+            for c in reversed(cs[:-1]):
+                st.append(out)
+                out = h * self.Lap(out) + c
+            return out, st
+        r, sr = stages(cr)
+        H, sH = stages(cH)
+        y = r + H
+        w1 = self.solve(G1, y, h)
+        w2 = self.solve(G2, y, h)
+        Phi = self._kern["polecomb"](w1, w2, C1, C2)
+        d = Phi - u
+
+        def dual(cs_dot, st, v, dl):
+            od = cs_dot[-1] if cs_dot is not None else xp.zeros_like(u)
+            K = len(st)
+            for i in range(K):
+                c_dot = cs_dot[K - 1 - i] if cs_dot is not None else None
+                Lo = self.Lap(od)
+                if dl:
+                    Lo = Lo + self._dLv(u, v, st[i])
+                od = h * Lo if c_dot is None else h * Lo + c_dot
+            return od
+
+        def A(v, dl=True):
+            self.L, self.Lpoint = dd["L"], dd["Lpt"]     # L(u) for every application (a caller may have formed another)
+            Jv = self.jvp(u, v, tn1)
+            Jf_dot = self.hvp(u, v, fu, tn1) + self.jvp(u, Jv, tn1)
+            cHd = self._comb([(EW1, Jv, h), ([0.0] + list(EW1), v, -1.0), (EWd, Jf_dot, h * h), ([0.0] + list(EWd), Jv, -h)])
+            y_dot = dual(cHd, sH, v, dl)
+            if dl:
+                y_dot = y_dot + dual(None, sr, v, True)
+                w1d = self.solve(G1, y_dot + (G1 * h) * self._dLv(u, v, w1), h)
+                w2d = self.solve(G2, y_dot + (G2 * h) * self._dLv(u, v, w2), h)
+            else:
+                w1d = self.solve(G1, y_dot, h)
+                w2d = self.solve(G2, y_dot, h)
+            return v - self._kern["polecomb"](w1d, w2d, C1, C2)
+        return Phi, d, A
+
+    def newton_increment_full(self, S, h, u, rtol=1e-12):
+        """the Newton increment x = (I - dPhi/du)^-1 d at u with the FULL Jacobian (L(u) differentiated; pass_map_full),
+        by GMRES; returns (x, d, gmres info).  The frozen-L increment is newton_increment (kept as a switch)."""
+        Phi, d, A = self.pass_map_full(S, h, u)
+        x, gi = self.gmres(A, d, rtol)
+        return x, d, gi
+
+    def fixed_point_full_nk(self, S, h, u_start, tol=1e-12, maxit=12, rtol=1e-8):
+        """the step's fixed point u* of G(u) = u - Phi_{L(u)}(u) (the step equation at history S and step h) by
+        Newton-Krylov with the FULL Jacobian (pass_map_full: L(u) differentiated), from u_start, to
+        |Phi(u) - u| <= tol (1 + |u|) in the scheme norm; independent of any Picard trajectory.  Returns (u*, info):
+        converged, iterations, the final relative residual, the GMRES iterations per Newton step."""
+        p = self.p
+        u = u_start
+        info = {"converged": False, "its": 0, "gmres": []}
+        for it in range(int(maxit) + 1):
+            Phi, d, A = self.pass_map_full(S, h, u)
+            nd, nu = float(p.norm(d)), 1.0 + float(p.norm(u))
+            info["res"] = nd / nu
+            if not math.isfinite(nd):
+                info["reason"] = "nonfinite residual"
+                break
+            if nd <= tol * nu:
+                info["converged"] = True
+                break
+            if it == int(maxit):
+                info["reason"] = "maxit"
+                break
+            x, gi = self.gmres(A, d, rtol)
+            info["gmres"].append([int(gi.get("its", 0)), float(gi.get("rel", float("nan")))])
+            if x is None or gi.get("status") in ("nonfinite", "nonfinite_rhs"):
+                info["reason"] = "gmres %s" % gi.get("status")
+                break
+            u = u + x
+            info["its"] = it + 1
+        return u, info
 
     def fixed_point(self, S, h, u_start, tol=1e-12, maxit=80, newton_rate=0.7, rtol=1e-6):
         """the step's fixed point u* = Phi_{L(u*)}(u*) to |u - Phi(u)|_w <= tol (1 + |u|_w): Picard (L at the iterate)
@@ -1664,6 +1908,8 @@ class RHEM3(R2.RHEM2):
         p, xp, o = self.p, self.p.xp, self.o
         n = _size(uP)
         st["stop"].clear()
+        if self.data_recorder is not None and st.get("pass_buf"):
+            self.data_recorder.rejected(st["pass_buf"], "attempt superseded (%s)" % what)   # a rejected attempt's passes
         st["pass_buf"] = []
         st["hist"] = hist = []
         st["Lref_at"] = []                                   # (pass k, measured rate) of every slow-rate L refresh
@@ -1760,17 +2006,42 @@ class RHEM3(R2.RHEM2):
                 self.cnt.d["n_corr_func"] += 1
                 self.cnt.d["n_pass"] += 1
                 rate = min(1.0, st["crate_p"]) if it == 0 else (p.norm(du) / nd_prev if nd_prev > 0 else 1.0)
+                q_unc = rate                                 # record only: the rate before any cap
                 if self.pass_rules and it > 0:
                     dl = st["du_prev"]
                     rate = float(p.norm(dup - st["dup_prev"] + dl) / max(p.norm(dl), 1e-300))
+                    q_unc = rate
                     rate = min(rate, 1.0)
                     self._V("axpy", n, 2)
                     st["q_meas"] = self._q_meas = rate
                 if self.record_passes is not None:
                     st["pass_buf"].append(dict(t=float(tn), k=it, u=u, dup=dup, dup_prev=(None if it == 0 else st["dup_prev"]),
                                                rate=float(rate), t_pass0=time.perf_counter(),
-                                               Lfresh=int(self.Lpoint is u), kappa=self.kappa(u)))
-                if self.pass_net is not None:
+                                               Lfresh=int(self.Lpoint is u), kappa=self.kappa(u),
+                                               q_unc=float(q_unc), rho=float(ndp / nd_prev if (it > 0 and nd_prev > 0)
+                                                                            else float("nan")),
+                                               placeholder=int(it == 0 and not self._crate_measured)))
+                if self.pass_net is not None and _is_g7_net(self.pass_net):
+                    # the g7 port (ml3d/g7, spec NN2_3d_g7port_spec v3): the 1-D v3 pass net in the 1-D data lane, as
+                    # HOI rhem3.py at dae72da6 lines 386-392: q = the secant on this pass, else the last measured secant
+                    # (1e-3 before any); 23 channels incl. the 4 constants (no FiLM); c_k = s * net(x), s per field
+                    g7f = _g7features()
+                    net = self.pass_net
+                    qin = rate if it > 0 else (st["q_meas"] if st["q_meas"] is not None else 1e-3)
+                    q_in = max(float(qin), 1e-3)
+                    kap = self.kappa(u)
+                    dprev = None if it == 0 else st["dup_prev"]
+                    x, sc = self._feat(lambda: g7f.pass_channels(dup, dprev, u, un, kap, self.fields.g, h, self.fields.dx,
+                                                                 consts=net.meta.get("consts"), rate=qin, xp=xp),
+                                       key="feat[pass_channels_g7]")
+                    y = self._nn(net, x)
+                    corr = _bcast(xp, sc, y) * y
+                    du = dup + corr
+                    st["net_corr"] = float(p.norm(corr))
+                    self.cnt.d["n_MAC"] += int(net.meta["macs_per_point"]) * _cells(x)
+                    self._V("scale", n)
+                    self._V("axpy", n)
+                elif self.pass_net is not None:
                     pass_channels = _features3d().pass_channels      # local name = the builder's: ledger key feat[pass_channels]
                     net = self.pass_net
                     qin = rate if it > 0 else (st["q_meas"] if st["q_meas"] is not None else 1e-3)
@@ -1838,6 +2109,7 @@ class RHEM3(R2.RHEM2):
             if it == 1:
                 if mode == "picard":
                     st["crate_p"] = max(0.3 * st["crate_p"], rate)
+                    self._crate_measured = True
                 else:
                     st["crate"] = max(0.3 * st["crate"], rate)
             if not bool(xp.all(xp.isfinite(u))):
@@ -2111,6 +2383,24 @@ def _features3d():
         from ml3d import features3d
         _F3[0] = features3d
     return _F3[0]
+
+
+_G7F = [None]
+G7_FEATURES_VERSION = "A-N.2-g7port-3d"          # = ml3d/g7/features.FEATURES_VERSION (asserted on first use)
+
+
+def _is_g7_net(net):
+    """a pass net of the g7 port (ml3d/g7/models.Net): its manifest names the g7 features"""
+    meta = getattr(net, "meta", None)
+    return isinstance(meta, dict) and meta.get("features_version") == G7_FEATURES_VERSION
+
+
+def _g7features():
+    if _G7F[0] is None:
+        from ml3d.g7 import features as g7f
+        assert g7f.FEATURES_VERSION == G7_FEATURES_VERSION, (g7f.FEATURES_VERSION, G7_FEATURES_VERSION)
+        _G7F[0] = g7f
+    return _G7F[0]
 
 
 def build(prob, **kw):
