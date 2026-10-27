@@ -32,7 +32,7 @@ def march(sch, u0, t0, dt, t_end, start="half2", max_halvings=MAX_HALVINGS, exac
           on_step=None, on_fail=None):
     """exact_u: (u1, u2) = the states at t0 + dt and t0 + 2 dt for the given-history start (first attempt only)"""
     records, halvings = [], []
-    rules_1d = getattr(sch, "o", {}).get("rules") == "1d"
+    rules_1d = getattr(sch, "o", {}).get("rules") in ("1d", "g7")   # g7: the 1-D rule too (no halving)
     fail_reason = None
     last = {"t": t0, "u": u0}
     S = None

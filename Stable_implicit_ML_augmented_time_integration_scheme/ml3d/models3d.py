@@ -33,7 +33,9 @@ import numpy as np
 
 FRAMEWORK = 'jax-flax'
 ARCHS = {'dil2t': [(2, 1), (2, 4), (None, 8)], 'dil4': [(4, 1), (4, 2), (4, 4), (None, 8)],
-         'tiny': [(3, 1), (None, 1)], 'small': [(4, 1), (4, 1), (None, 1)]}
+         'tiny': [(3, 1), (None, 1)], 'small': [(4, 1), (4, 1), (None, 1)],
+         # 26 Oct NN1 (learned start, plan 2.3): width 8, dilations 1, 2, 4, 1 (receptive field 17 per axis = radius 8)
+         'nn1d7': [(8, 1), (8, 2), (8, 4), (None, 1)]}
 VARIANTS = ('full', 'sep')
 TAPS = {'full': 27, 'sep': 9}
 FILM_HIDDEN = 8

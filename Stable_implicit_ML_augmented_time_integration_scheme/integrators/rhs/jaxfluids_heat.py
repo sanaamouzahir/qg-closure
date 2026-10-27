@@ -29,7 +29,8 @@ from integrators.scheme import rhem2 as SCH  # noqa: E402
 
 ACFL_MAX = 1.6                                           # E31 ruling 33 (x4_re31_v3.ACFL_MAX)
 N_UNIT = 11                                              # timings per unit wall (median), x4_re31_v3.N_UNIT
-SOLVE_TOL = 1e-10                                        # x4_re31_v3.SOLVE_TOL (spec 3(1): true relative residual)
+SOLVE_TOL = float(os.environ.get("S5_SOLVE_TOL", "1e-10"))   # x4_re31_v3.SOLVE_TOL (spec 3(1): true relative residual);
+#   S5_SOLVE_TOL (26 Oct, NN1/NN2 job): one tighter tolerance for EVERY solve of a job (data, targets, all arms); unset = 1e-10
 SOLVE_MAXIT = 80                                         # x4_re31_v3.SOLVE_MAXIT
 _K = {}
 

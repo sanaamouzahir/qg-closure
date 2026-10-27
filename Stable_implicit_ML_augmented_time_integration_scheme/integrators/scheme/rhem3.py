@@ -165,6 +165,10 @@ OPTIONS = {
                                    # a diagnostic of the probe / data logs, never on a priced run)
     "pass_secant": None,           # None: secant rate rules on iff a pass net is on (1-D v3 rule)
     "start": "half2",
+    "pass_gate": 0.2,              # rules 'g7' with a pass net: the net runs only when the Phi-secant q_Phi > pass_gate
+    "max_slow": 3,                 # rules 'g7': slow passes (0.98 < rate <= 1) allowed per attempt; the next one rejects
+    "inloop_record": None,         # rules 'g7': None | callable(step context dict) called once per accepted formula step
+                                   # (data lane only: the in-loop records; never on a priced run)
     "warm_start": "off",           # 'off' | 'on' (2026-10-22, design note item (h)): each shifted solve of E^-1 starts
                                    # from the previous solve of the same shift, role family and dt (WARM_FAMILY) instead
                                    # of 0; same operator, preconditioner, tolerance and cap.  'off' = bit-identical
@@ -202,6 +206,30 @@ START_TOL_1D = 1e-7            # 1-D _one_step_solve start_tol
 START_MAX_REFRESH_1D = 3       # start_max_refresh
 START_REFRESH_RATE_1D = 0.2    # start_refresh_rate
 SUBSTEP_SIZES_1D = (1.0 / 16, 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2)
+
+# Sanaa 2026-10-26 (orders ORDERS_3D_NN1_NN2_JOB_20261026): the 1-D adopted scheme EXACTLY, rule set g7_20261024 of the
+# 1-D package (HOI integrators/sanaa/rhem3.py: g6 rules 1, 2, 3, 5, 6 + g7 rules 7a, 7b; best arm = in-loop pass net +
+# stop on the applied update D_k (corrected_rate) + gate q_Phi > 0.2), plus ONE 3-D-only allowance: the FIRST step of a run
+# (and the first step after a sub-step fallback) gets the same slow-pass allowance as every other step (no immediate
+# first-step rejection; 1-D rejects the first step when the rate exceeds max(0.98, 2 crate_p)).  Per pass k:
+#   d_k = Phi(u_k) - u_k (L formed at u_k); q_Phi = min(1, |d_k - d_{k-1} + D_{k-1}| / |D_{k-1}|) (pass 0: the carried
+#   secant, 1e-3 before any; after a pass with no net: |d_k| / |D_{k-1}|);  net only if q_Phi > pass_gate;
+#   no net on the pass: rate |d_k| / |D_{k-1}| tested BEFORE (k > 0);  net: Phi-first test F(q) |d_k| <= theta e_prev
+#   (q = q_Phi, pass 0: min(1, crate_p)) -> accept u_k + d_k; else D_k = d_k + c_k and the rate |D_k| / |D_{k-1}| tested
+#   AFTER the net (k > 0);  rate test: rate > 1 -> reject the attempt at once (rule 6); 0.98 < rate <= 1 -> a slow pass is
+#   counted, no refresh recompute (rule 2), the 4th slow pass rejects;  stop F(q_D) |D_k| <= theta e_prev, F = q/(1-q), q_D
+#   = min(0.98, |D_k| / |D_{k-1}|) (pass 0: min(1, crate_p)), or the floor |D_k| <= 1e-9 (1 + |u_P|) AFTER the net (7b);
+#   crate_p <- max(0.3 crate_p, q_D,1) at pass 1;  60 passes -> reject (7a);  a rejected attempt -> retry from u_Q if
+#   |u_Q - u_H|_w <= (h^3/120) |u_n|_w else the cubic Hermite u_H, operators built at that start (rule 5; norm = the 3-D
+#   field-weighted norm, Sanaa 26 Oct); a failed retry -> the sub-step fallback (h/16, h/16, h/8, h/4, h/2).
+#   A learned start (pred 'nn1') as the 1-D free predictors: guard failure -> u_R; on the first attempt a rate above
+#   max(0.98, 2 crate_p) -> the attempt restarts once from u_R (1-D free-predictor rate fallback).
+#   e_prev = the exact embedded estimate (est 'exact').
+RULES_G7 = {"rules": "g7", "pred": "rational", "first": "estimate", "L_at": "iterate", "fallback": "measured",
+            "newton_switch": False, "picard_rate": 0.98, "stop_bound": "exact", "cap_action": "fail",
+            "check_admissible": False, "est": "exact"}
+G7_QCAP = 0.98
+RETRY_QTOL = 1.0 / 120.0
 
 
 def _nullctx():
@@ -281,7 +309,10 @@ class _OneStepFail(Exception):
 class Counters3(R2.Counters):
     KEYS = R2.Counters.KEYS + ("n_pass", "n_Lrefresh", "n_Lform", "n_predfb", "n_predguard", "n_firstest", "n_NN",
                                "n_MAC", "n_feat", "n_est_check", "n_subfb", "n_starthalve", "n_rampsteps", "n_inadm",
-                               "n_Lrefresh_pass", "n_Lrefresh_sub")   # n_Lrefresh = pass (formula) + sub (start / sub-steps)
+                               "n_Lrefresh_pass", "n_Lrefresh_sub",
+                               # rules 'g7' (26 Oct): retries, rejections by rule, net / gate / Phi-first passes
+                               "n_retry", "n_retry_uQ", "n_retry_uH", "n_retry_ok", "n_reject_rate_gt1", "n_reject_slow",
+                               "n_reject_cap", "n_reject_diverged", "n_phi_first", "n_gate_off", "n_net_pass", "n_slow")   # n_Lrefresh = pass (formula) + sub (start / sub-steps)
 
 
 def _size(a):
@@ -321,6 +352,23 @@ class _NoContract(Exception):
     pass
 
 
+class _Reject(Exception):
+    """rules 'g7': the attempt is rejected (rate > 1, slow-pass cap, 60-pass cap, non-finite iterate)"""
+
+    def __init__(self, kind, k=None, rate=None):
+        Exception.__init__(self, "%s at pass %s (rate %s)" % (kind, k, rate))
+        self.kind, self.k, self.rate = kind, k, rate
+
+
+def fac_g7(q):
+    """F(q) = q / (1 - q), q = min(0.98, q); a non-finite or negative q -> the cap (1-D stop_factor at the g6/g7 cap)"""
+    q = float(q)
+    if not math.isfinite(q) or q < 0.0:
+        q = G7_QCAP
+    q = min(G7_QCAP, q)
+    return q / (1.0 - q)
+
+
 def _is_jax(xp):
     return getattr(xp, "__name__", "").startswith("jax")
 
@@ -336,10 +384,16 @@ class RHEM3(R2.RHEM2):
                 raise ValueError("RHEM3: unknown option %r (offered: %s)" % (k, ", ".join(sorted(OPTIONS))))
         if opts.get("rules") == "1d":                    # the 1-D data-lane option set, explicit options on top
             opts = dict(RULES_1D, **opts)
+        elif opts.get("rules") == "g7":                  # the 1-D adopted scheme (g7), explicit options on top
+            opts = dict(RULES_G7, **opts)
         self.o = dict(OPTIONS, **opts)
         o = self.o
-        assert o["rules"] in ("3d", "1d"), o["rules"]
-        assert o["pred"] in ("rational", "quintic", "ml3"), o["pred"]
+        assert o["rules"] in ("3d", "1d", "g7"), o["rules"]
+        assert o["pred"] in ("rational", "quintic", "ml3", "nn1"), o["pred"]
+        if o["pred"] == "nn1":
+            assert o["rules"] == "g7" and pred_net is not None, "pred='nn1' needs rules 'g7' and pred_net"
+        if o["rules"] == "g7":
+            assert o["est"] == "exact", "rules 'g7': e_prev is the exact estimate (the 1-D scheme has no learned estimate)"
         assert o["stop_bound"] in STOP_BOUNDS, o["stop_bound"]
         assert o["fallback"] in ("predicted", "measured"), o["fallback"]
         assert o["L_at"] in ("pred", "iterate", "adaptive"), o["L_at"]
@@ -722,7 +776,7 @@ class RHEM3(R2.RHEM2):
         t0w = time.perf_counter()
         self._att = None
         base = {"kind": "three_step", "t": S["t"] + dt, "t_from": S["t"], "dt": dt, "tight": bool(tight)}
-        if self.o["rules"] == "1d":
+        if self.o["rules"] in ("1d", "g7"):
             self._a0 = self._audit_snap()
             return self._step_1d(S, dt, s0, l0, t0w)
         try:
@@ -1010,11 +1064,19 @@ class RHEM3(R2.RHEM2):
         if first:
             pmode = "rational"
         free_pred = pmode in ("quintic", "ml3")
+        uR_g7 = None
         with self.led.component("pred"):
             self._V("axpy", n, 5)
             self._V("scale", n)
             uQ = self._kern["quintic"](uq, fq, um, fm, un, fn, h, QUINTIC)
-            if pmode == "quintic":
+            if pmode == "nn1":
+                # learned starting iterate (NN1, 26 Oct): u^0 = u_R + s * g(channels); u_R = the rational predictor (one
+                # action, counted as in the base arm); a guard failure falls back to u_R (no further action)
+                uR_g7 = rational_pred()
+                with self.led.component("pred"):
+                    uP = self._nn1_start(uR_g7, uQ, uq, um, un, fq, fm, fn, h, st)
+                free_pred = True
+            elif pmode == "quintic":
                 uP = uQ
             elif pmode == "ml3":
                 pred_channels3 = _features3d().pred_channels3        # local name = the builder's: ledger key feat[pred_channels3]
@@ -1043,6 +1105,11 @@ class RHEM3(R2.RHEM2):
             return dist > lim
 
         decision = pmode
+        if pmode == "nn1" and guard(uP):
+            uP = uR_g7
+            self.cnt.d["n_predfb"] += 1
+            free_pred = False
+            decision = "rational (guard fallback of the learned start)"
         if guard(uP) and free_pred and o["pred_fallback"]:
             uP = rational_pred()
             self.cnt.d["n_predfb"] += 1
@@ -1111,7 +1178,14 @@ class RHEM3(R2.RHEM2):
                 first_est = True
             e_prev_step = st["e_prev"]
             fb = free_pred and o["pred_fallback"]
-            try:
+            if o["rules"] == "g7":
+                u = self._solve_g7(uP, (uR_g7 if (pmode == "nn1" and free_pred) else None), uQ, st, Sd, setup, use, G,
+                                   un, um, fn, fm, h, tn, tn1, theta)
+                if st.get("start_used") is not None:
+                    uP0 = st["start_used"]
+                    decision = st.get("start_kind", decision)
+            else:
+              try:
                 try:
                     u = self._solve_from(uP, fb or first_est, st, Sd, setup, setup0, use, G, un, h, tn, tn1, theta)
                 except _PredFallback:
@@ -1123,7 +1197,7 @@ class RHEM3(R2.RHEM2):
                     if first_est:
                         raise _NoContract("first step: corrections did not contract")
                     u = self._solve_from(uP, False, st, Sd, setup, setup0, use, G, un, h, tn, tn1, theta)
-            except (_NoContract, _PredFallback) as ex:
+              except (_NoContract, _PredFallback) as ex:
                 raise self._fail3(str(ex) or "corrections do not contract", {"k": None, "mode": "picard"})
             npass_step = st.get("npass_step", 0)
             stop_kind = st["stop"].get("kind")
@@ -1188,6 +1262,9 @@ class RHEM3(R2.RHEM2):
             rec["pred_err"] = float(p.norm(u - uP0))
         rec["stop_bound"] = STOP_BOUND_CODE[o["stop_bound"]]
         rec["theta"] = theta
+        if o["rules"] == "g7":
+            rec["g7"] = {"attempts": st.get("attempts"), "retry": st.get("retry"), "start_kind": decision,
+                         "q_meas_end": self._q_meas}
         if self.record is not None:
             self.record.append(dict(h=h, t=tn, un=un, um=um, uq=uq, fn=fn, fm=fm, fq=fq, uP=uP0, u1=u, alpha=alpha,
                                     e_sharp=e_est, e_bound=e_bound, kappa=self.kappa(un), upp=Jfn,
@@ -1207,7 +1284,355 @@ class RHEM3(R2.RHEM2):
                                                crate_start=float(crate_start)))
         S2 = {"u": u, "um": un, "uq": um, "f": fu, "fm": fn, "fq": fm, "Jf": Jfu, "t": tn1, "e_prev": e_est,
               "crate": crate, "crate_p": crate_p}
+        if o["rules"] == "g7" and o["inloop_record"] is not None:     # data lane only (the in-loop records)
+            o["inloop_record"]({"scheme": self, "S": S, "h": h, "u": u, "uP": uP0, "vecs": st.get("vecs") or [],
+                                "e_prev": e_prev_step, "rec": rec})
         return S2, rec
+
+    # ------------------------------------------------------------------------------------------- rules 'g7' (26 Oct)
+    def _nn1_start(self, uR, uQ, uq, um, un, fq, fm, fn, h, st):
+        """NN1, the learned starting iterate: u^0 = u_R + s * g, s and the channels from ml3d/nn12.nn1_channels (the one
+        builder the data writer, the trainer and the scheme share)"""
+        N12 = _nn12()
+        net, xp = self.pred_net, self.p.xp
+        kap, spd = self.kappa(un), self.speed(un)
+        x, c, sc = self._feat(lambda: N12.nn1_channels(uR, uQ, uq, um, un, fq, fm, fn, h, kap, spd, self.fields.dx,
+                                                        self.fields.w, crate_p=float(st["crate_p"]),
+                                                        consts=net.meta.get("consts"), xp=xp),
+                              key="feat[nn1_channels]")
+        y = self._nn(net, x, c)
+        self.cnt.d["n_MAC"] += int(net.meta["macs_per_point"]) * _cells(x)
+        self._V("axpy", _size(un))
+        return uR + _bcast(xp, sc, y) * y
+
+    def _nn2_corr(self, d, d_prev, u, un, h, q_in):
+        """NN2, the pass correction c_k = s * net(channels) (ml3d/nn12.nn2_channels; s = max(q, 1e-3) max|d_k| per field)"""
+        N12 = _nn12()
+        net, xp = self.pass_net, self.p.xp
+        kap = self.kappa(u)
+        x, c, sc = self._feat(lambda: N12.nn2_channels(d, d_prev, u, un, kap, self.fields.g, h, self.fields.dx, q_in,
+                                                        consts=net.meta.get("consts"), xp=xp),
+                              key="feat[nn2_channels]")
+        y = self._nn(net, x, c)
+        self.cnt.d["n_MAC"] += int(net.meta["macs_per_point"]) * _cells(x)
+        self._V("scale", _size(d))
+        return _bcast(xp, sc, y) * y
+
+    def _solve_g7(self, uP, uR, uQ, st, Sd, setup, use, G, un, um, fn, fm, h, tn, tn1, theta):
+        """the 1-D g7 attempt sequence: main attempt from u_P (a learned start: one rate fallback to u_R), then the rule-5
+        retry from u_Q / u_H with the operators at that start; a rejected retry -> StepFail (-> the sub-step fallback)"""
+        p = self.p
+        n = _size(un)
+        st["attempts"] = []
+        st["start_used"] = None
+        st["retry"] = None
+        fb = uR is not None
+        rej = (_Reject, ValueError, FloatingPointError)      # 1-D solve_from: RuntimeError / ValueError / LinAlgError
+        go_R = False
+        try:
+            Sd[0] = setup(uP)
+            return self._passes_g7(uP, st, Sd, setup, G, un, h, tn1, theta, "main", fb)
+        except _PredFallback:
+            go_R = True
+        except rej:
+            go_R = fb                                        # 1-D: a rejected free-predictor attempt -> u_R first
+        if go_R:
+            self.cnt.d["n_predfb"] += 1
+            st["start_used"], st["start_kind"] = uR, "rational (fallback of the learned start)"
+            try:
+                Sd[0] = setup(uR)
+                return self._passes_g7(uR, st, Sd, setup, G, un, h, tn1, theta, "rational_fallback", False)
+            except rej:
+                pass
+        with self.led.component("pred"):
+            uH = _features3d().hermite_u(un, um, fn, fm, h)
+            self._V("axpy", n, 3)
+            self._V("scale", n)
+            sQ = float(p.norm(uQ - uH))
+            thr = RETRY_QTOL * float(h) ** 3 * float(p.norm(un))
+            self._V("axpy", n)
+        which = "uQ" if sQ <= thr else "uH"
+        start = uQ if which == "uQ" else uH
+        self.cnt.d["n_retry"] += 1
+        self.cnt.d["n_retry_" + which] += 1
+        st["retry"] = {"start": which, "s_Q": sQ, "thr": thr, "ok": False}
+        st["start_used"], st["start_kind"] = start, "retry from %s" % which
+        try:
+            Sd[0] = setup(start)
+            u = self._passes_g7(start, st, Sd, setup, G, un, h, tn1, theta, "retry", False)
+        except rej as ex:
+            raise self._fail3("g7: the retry from %s was rejected too (%s)" % (which, ex),
+                              {"k": getattr(ex, "k", None), "mode": "picard", "reject": getattr(ex, "kind", type(ex).__name__)})
+        st["retry"]["ok"] = True
+        self.cnt.d["n_retry_ok"] += 1
+        return u
+
+    def _g7_rate(self, rho, slow, k, st, fb, ent):
+        """the rate test of one pass (1-D order): learned-start rate fallback, rule 6 (rate > 1 rejects), rule 2 (slow
+        pass counted; the (max_slow + 1)-th rejects)"""
+        pr = float(self.o["picard_rate"])
+        if not (rho > pr):
+            return slow
+        if fb and rho > max(pr, 2.0 * float(st["crate_p"])):
+            ent["reject"] = "rate_fallback_to_rational"
+            raise _PredFallback()
+        if rho > 1.0:
+            self.cnt.d["n_reject_rate_gt1"] += 1
+            ent["reject"] = "rate_gt1"
+            raise _Reject("rate_gt1", k, rho)
+        if slow >= int(self.o["max_slow"]):
+            self.cnt.d["n_reject_slow"] += 1
+            ent["reject"] = "slow_cap"
+            raise _Reject("slow_cap", k, rho)
+        self.cnt.d["n_slow"] += 1
+        return slow + 1
+
+    def _passes_g7(self, u0, st, Sd, setup, G, un, h, tn1, theta, attempt, fb):
+        """the 1-D g7 corrections loop (corrected_rate + pass_gate + Phi-first + floor after the net); see RULES_G7"""
+        p, xp, o = self.p, self.p.xp, self.o
+        n = _size(u0)
+        e_prev = st["e_prev"]
+        assert e_prev is not None, "passes need the lagged estimate"
+        if not (e_prev > 0.0):                               # a zero / non-finite estimate: reject the attempt, never abort
+            raise _Reject("e_prev_not_positive", 0, e_prev)
+        net = self.pass_net
+        gate = float(o["pass_gate"])
+        keep_vec = o["inloop_record"] is not None
+        log, vecs = [], []
+        att = {"attempt": attempt, "passes": log, "reason": None, "crate_p_start": float(st["crate_p"]),
+               "e_prev": float(e_prev), "thr": float(theta * e_prev)}
+        st["attempts"].append(att)
+        st["vecs"] = vecs
+        st["stop"].clear()
+        st["hist"] = hist = []
+        st["refreshed"] = 0
+        u = u0
+        nu = 1.0 + p.norm(u)
+        ntol = float(o["newton_tol"]) * nu
+        sl = getattr(self.prob_raw, "solves", None)
+        self._g7_si = len(sl) if isinstance(sl, list) else 0
+        g = G(u)
+        ndD_prev, d_prev, D_prev, prev_net, slow = 0.0, None, None, False, 0
+        self._att = {"loop": "g7 " + attempt, "corr": hist, "fail_corr": None}
+        try:
+            for it in range(PASS_CAP):
+                self.cnt.d["n_corr"] += 1
+                self.cnt.d["n_pass"] += 1
+                self.cnt.d["n_corr_func"] += 1
+                ent = {"k": it}
+                log.append(ent)
+                d = -1.0 * g
+                nd_d = p.norm(d)
+                self._V("scale", n)
+                if it == 0:
+                    qphi_u = float(self._q_meas) if self._q_meas is not None else 1e-3
+                elif not prev_net:
+                    qphi_u = nd_d / ndD_prev if ndD_prev > 0 else 1.0
+                else:
+                    qphi_u = float(p.norm(d - d_prev + D_prev)) / max(float(p.norm(D_prev)), 1e-300)
+                    self._V("axpy", n, 2)
+                qphi = min(1.0, qphi_u)
+                if it > 0:
+                    self._q_meas = qphi
+                net_on = net is not None and qphi > gate
+                ent.update(d=float(nd_d), q_phi=float(qphi), q_phi_uncapped=float(qphi_u), net_on=bool(net_on))
+                if net is not None and not net_on:
+                    self.cnt.d["n_gate_off"] += 1
+                if not net_on and it > 0:                                # no net on the pass: the rate test BEFORE
+                    rho = nd_d / ndD_prev if ndD_prev > 0 else 0.0
+                    ent["rate_tested"] = float(rho)
+                    slow = self._g7_rate(rho, slow, it, st, fb, ent)
+                corr = None
+                nd_c = 0.0
+                if net_on:
+                    q0 = min(1.0, float(st["crate_p"])) if it == 0 else qphi
+                    if fac_g7(q0) * nd_d <= theta * e_prev:              # rule 3 (Phi first): u_k + d_k, no net call
+                        if keep_vec:
+                            vecs.append({"k": it, "u": u, "d": d, "d_prev": d_prev, "D_prev": D_prev, "q": qphi_u,
+                                         "net": False})
+                        u = u + d
+                        self._V("axpy", n)
+                        self.cnt.d["n_phi_first"] += 1
+                        sr_ = min(1.0, float(st["crate_p"])) if it == 0 else (nd_d / ndD_prev if ndD_prev > 0 else 1.0)
+                        if it == 1:                                  # 1-D: crate_p updated before the Phi-first return
+                            st["crate_p"] = max(0.3 * float(st["crate_p"]), sr_)
+                        if it == 0:
+                            st["stop"]["rate0"], st["stop"]["nd1"] = float(sr_), float(nd_d)
+                        ent.update(stop="phi_first", D=float(nd_d), c=0.0, q_D=float(sr_), bound=float(fac_g7(q0) * nd_d))
+                        self._g7_solves(ent, sl)
+                        if not bool(xp.all(xp.isfinite(u))):
+                            self.cnt.d["n_reject_diverged"] += 1
+                            ent["reject"] = "diverged"
+                            raise _Reject("diverged", it)
+                        st["stop"].update(kind="phi_first", npass=it + 1, e_prev_used=float(e_prev), rate_stop=float(q0),
+                                          stop_fac=float(fac_g7(q0)))
+                        st["npass_step"] = it + 1
+                        return u
+                    q_in = qphi_u if it > 0 else max(qphi, 1e-3)
+                    corr = self._nn2_corr(d, d_prev if it > 0 else None, u, un, h, q_in)
+                    self.cnt.d["n_net_pass"] += 1
+                    D = d + corr
+                    self._V("axpy", n)
+                    nd_c = p.norm(corr)
+                    nd_D = p.norm(D)
+                else:
+                    D = d
+                    nd_D = nd_d
+                ent.update(c=float(nd_c), D=float(nd_D))
+                if net_on and it > 0:                                    # net on the pass: the rate test AFTER, on D
+                    rhoD = nd_D / ndD_prev if ndD_prev > 0 else 0.0
+                    ent["rate_tested"] = float(rhoD)
+                    slow = self._g7_rate(rhoD, slow, it, st, fb, ent)
+                if keep_vec:
+                    vecs.append({"k": it, "u": u, "d": d, "d_prev": d_prev, "D_prev": D_prev, "q": qphi_u,
+                                 "net": corr is not None})
+                u = u + D
+                self._last_iter = u
+                self._V("axpy", n)
+                self._V("vop", n)
+                srate = min(1.0, float(st["crate_p"])) if it == 0 else (nd_D / ndD_prev if ndD_prev > 0 else 1.0)
+                fac = fac_g7(srate)
+                bound = fac * nd_D
+                if it == 1:
+                    st["crate_p"] = max(0.3 * float(st["crate_p"]), srate)
+                floor_ok = nd_D <= ntol
+                ent.update(q_D=float(srate), bound=float(bound), slow=int(slow))
+                hist.append({"k": it, "mode": "picard", "rho": None, "du": float(nd_D), "rate": float(srate),
+                             "gmres_its": 0, "bound": float(bound), "thr": float(theta * e_prev)})
+                if it == 0:
+                    st["stop"]["rate0"] = float(srate)
+                    st["stop"]["nd1"] = float(nd_D)
+                self._g7_solves(ent, sl)
+                if not bool(xp.all(xp.isfinite(u))):
+                    self.cnt.d["n_reject_diverged"] += 1
+                    ent["reject"] = "diverged"
+                    raise _Reject("diverged", it)
+                if bound <= theta * e_prev or floor_ok:
+                    kind = "theta" if bound <= theta * e_prev else "floor"
+                    ent["stop"] = kind
+                    st["stop"].update(kind=kind, npass=it + 1, e_prev_used=float(e_prev), rate_stop=float(srate),
+                                      stop_fac=float(fac))
+                    st["npass_step"] = it + 1
+                    return u
+                Sd[0] = setup(u)                                         # L at the iterate before the next pass
+                ndD_prev, d_prev, D_prev, prev_net = nd_D, d, D, corr is not None
+                g = G(u)
+            self.cnt.d["n_reject_cap"] += 1
+            log[-1]["reject"] = "pass_cap"
+            raise _Reject("pass_cap", PASS_CAP)
+        except (_Reject, _PredFallback) as ex:
+            att["reason"] = getattr(ex, "kind", "rate_fallback_to_rational")
+            raise
+
+    def _g7_solves(self, ent, sl):
+        """record only: the shifted solves since the previous pass record (count, GMRES iterations, worst true residual)"""
+        if not isinstance(sl, list):
+            return
+        i0 = getattr(self, "_g7_si", 0)
+        if i0 > len(sl):
+            i0 = 0
+        new = sl[i0:]
+        self._g7_si = len(sl)
+        ent["n_solves"] = len(new)
+        ent["gmres_its"] = int(sum(int(r.get("vcycles") or 0) for r in new))
+        rels = [float(r["rel_true"]) for r in new if r.get("rel_true") is not None]
+        ent["gmres_rel_max"] = max(rels) if rels else None
+
+    # ------------------------------------------------------------------------------------------- tight step solves
+    def hist_ops(self, S, h):
+        """(setup, G) of the step from history S with step h: setup(Lu) forms L at Lu and r; G(u, d) = (u - Phi(u), f(u))
+        with the operators of d.  The same formulas as RHEM3._step_body (bit-identical: test_nnj16)."""
+        un, um, uq, fn, fm, fq, tn = S["u"], S["um"], S["uq"], S["f"], S["fm"], S["fq"], S["t"]
+        tn1 = tn + h
+        P, EW1, EW0, EWm1, EWm2, EWd = (HEM3[k] for k in ("P", "EW1", "EW0", "EWm1", "EWm2", "EWd"))
+
+        def setup(Lu):
+            self.setL(Lu)
+            r = self._hornerX(h, self._comb([(P, un, 1.0), (EW0, fn, h), ([0.0] + list(EW0), un, -1.0),
+                                             (EWm1, fm, h), ([0.0] + list(EWm1), um, -1.0),
+                                             (EWm2, fq, h), ([0.0] + list(EWm2), uq, -1.0)]))
+            return {"L": self.L, "Lpt": Lu, "r": r}
+
+        def G(u, d):
+            self.L, self.Lpoint = d["L"], d["Lpt"]
+            fu = self.f(u, tn1)
+            Jfu = self.jvp(u, fu, tn1) + self.ft(u, tn1)
+            return u - self.einv(d["r"] + self._hornerX(h, self._comb(
+                [(EW1, fu, h), ([0.0] + list(EW1), u, -1.0), (EWd, Jfu, h * h), ([0.0] + list(EWd), fu, -h)])), h), fu
+        return setup, G
+
+    def rational_predictor(self, S, h):
+        """the rational predictor u_R of history S (the formulas of _step_body.rational_pred, L at u_n), and the quintic
+        u_Q; returns (u_R, u_Q)"""
+        un, um, uq, fn, fm, fq, Jfn = S["u"], S["um"], S["uq"], S["f"], S["fm"], S["fq"], S["Jf"]
+        setup, _ = self.hist_ops(S, h)
+        d = setup(un)
+        Nn, Nm, Nq, Ndn = fn - self.Lap(un), fm - self.Lap(um), fq - self.Lap(uq), Jfn - self.Lap(fn)
+        NP = self._comb([([PRED3_N[0]], Nq, 1.0), ([PRED3_N[1]], Nm, 1.0), ([PRED3_N[2]], Nn, 1.0),
+                         ([PRED3_N[3]], Ndn, h)])[0]
+        hNdP = self._comb([([PRED3_ND[0]], Nq, 1.0), ([PRED3_ND[1]], Nm, 1.0), ([PRED3_ND[2]], Nn, 1.0),
+                           ([PRED3_ND[3]], Ndn, h)])[0]
+        self.L, self.Lpoint = d["L"], d["Lpt"]
+        uR = self.einv(d["r"] + self._hornerX(h, self._comb([(HEM3["EW1"], NP, h), (HEM3["EWd"], hNdP, h)])), h)
+        uQ = self._kern["quintic"](uq, fq, um, fm, un, fn, h, QUINTIC)
+        return uR, uQ
+
+    def phi_increment(self, S, h, u):
+        """d = Phi(u) - u with L formed at u (one pass), and f(u)"""
+        setup, G = self.hist_ops(S, h)
+        dd = setup(u)
+        g, fu = G(u, dd)
+        return -1.0 * g, fu, dd
+
+    def newton_increment(self, S, h, u, rtol=1e-6):
+        """the linearised Newton increment x = (I - Phi'(u))^-1 d at u (L formed at u, its u-dependence not
+        differentiated: the scheme's W-form tangent with the Hessian term), by GMRES; returns (x, d, gmres info)"""
+        d, fu, dd = self.phi_increment(S, h, u)
+        self.L, self.Lpoint = dd["L"], dd["Lpt"]
+        A = self.tangent(u, fu, S["t"] + h, h, HEM3["EW1"], HEM3["EWd"])
+        x, gi = self.gmres(A, d, rtol)
+        return x, d, gi
+
+    def fixed_point(self, S, h, u_start, tol=1e-12, maxit=80, newton_rate=0.7, rtol=1e-6):
+        """the step's fixed point u* = Phi_{L(u*)}(u*) to |u - Phi(u)|_w <= tol (1 + |u|_w): Picard (L at the iterate)
+        while it contracts faster than newton_rate, then Newton-Krylov on the same residual (the W-form tangent at the
+        iterate, L re-formed at every iterate).  Returns (u*, info)."""
+        p, xp = self.p, self.p.xp
+        setup, G = self.hist_ops(S, h)
+        u, nd_prev, mode, hist = u_start, None, "picard", []
+        info = {"converged": False}
+        for it in range(int(maxit)):
+            dd = setup(u)
+            g, fu = G(u, dd)
+            nd = float(p.norm(g))
+            nu = 1.0 + float(p.norm(u))
+            hist.append([mode, nd / nu])
+            if not math.isfinite(nd):
+                info.update(reason="nonfinite residual")
+                break
+            if nd <= tol * nu:
+                info.update(converged=True)
+                break
+            rate = nd / nd_prev if nd_prev else 0.0
+            if mode == "picard" and it > 0 and rate > newton_rate:
+                mode = "newton"
+            if mode == "picard":
+                u = u - g
+            else:
+                A = self.tangent(u, fu, S["t"] + h, h, HEM3["EW1"], HEM3["EWd"])
+                x, gi = self.gmres(A, -1.0 * g, rtol)
+                hist[-1].append(int(gi.get("its", 0)))
+                if x is None or gi.get("status") in ("nonfinite", "nonfinite_rhs"):
+                    info.update(reason="gmres %s" % gi.get("status"))
+                    break
+                u = u + x
+            if not bool(xp.all(xp.isfinite(u))):
+                info.update(reason="nonfinite iterate")
+                break
+            nd_prev = nd
+        info.update(res=hist[-1][1] if hist else float("nan"), its=len(hist), hist=hist,
+                    n_newton=sum(1 for x in hist if x[0] == "newton"))
+        return u, info
 
     def _solve_from(self, uP, fb, st, Sd, setup, setup0, use, G, un, h, tn, tn1, theta):
         """1-D solve_from: L at the predictor (L_at pred / iterate / adaptive), then the pass loop; a failure there with
@@ -1671,6 +2096,14 @@ def _bcast(xp, s, y):
 
 
 _F3 = [None]
+_N12 = [None]
+
+
+def _nn12():
+    if _N12[0] is None:
+        from ml3d import nn12
+        _N12[0] = nn12
+    return _N12[0]
 
 
 def _features3d():
