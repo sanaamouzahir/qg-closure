@@ -98,12 +98,14 @@ Totals per round: 96 runs (train 72, val 24); 22,327 steps (Kelvin–Helmholtz 8
 - **Recording rule = g7 (rule A).** The adopted 3-D g7 scheme as it runs in production records its own iterates:
   - gate q_Φ > 0.2, Φ-first, stop on D_k;
   - rejects: rate > 1, the 4th slow pass, the 60-pass cap;
-  - retry from u_Q / u_H, then the sub-step fallback.
+  - retry from u_Q / u_H, then the sub-step fallback;
+  - **the first step of a run** (and the first step after a sub-step fallback) is the 1-D g7 first step (ruling b, 27 Oct): one attempt from u_P with the rate fallback on. Any reject sends it straight to sub-steps, with no u_Q / u_H retry. The 3-D-only first-step allowance of 26 Oct is removed.
   - The targets are computed afterwards, separately, so the recorded trajectory never depends on them.
   - `--data-rule tight` (v3's tight passes) is kept only as an off switch.
 - **Candidates** (every pass k ≤ 6, on stored steps):
   - every attempt of a three-step formula step at the original dt: the accepted one AND every rejected or superseded one, up to its reject, pass 0 included;
-  - every pass of every one-step solve of the ramp start and of a sub-step fallback, at its own dt, flagged as a sub-step.
+  - every pass of every one-step solve of the ramp start and of a sub-step fallback, flagged as a sub-step, with its own dt (`h`) and `parent_dt` = the run's macro dt (ruling f).
+  - The sub-step records are saved for reporting and grouping only. They are NOT trained on (ruling f).
 - **Flags on every record:**
   - kind (three-step or one-step) and sub_kind (ramp or fallback);
   - attempt (main, rational fallback, retry), accepted, step_fallback, reject reason;
@@ -111,10 +113,10 @@ Totals per round: 96 runs (train 72, val 24); 22,327 steps (Kelvin–Helmholtz 8
   - ρ, q_Φ (capped and uncapped), q_D, the q fed to the net, Lfresh, net_on;
   - the g7 pass-log fields (|D|, |c|, bound, stop, rate tested, slow count);
   - and, once u* is known, e_k = |u_k − u*| and q_exact = |u_k + d_k − u*|/|u_k − u*|.
-- **u\*** is the root of the record's own step equation, by Newton–Krylov to 10⁻¹² (1 + |u|), started from the predictor.
+- **u\*** is the root of the record's own step equation, by Newton–Krylov to 10⁻¹² (1 + |u|), started from the predictor ONLY.
   - The three-step equation at the macro dt, G(u) = u − Φ_{L(u)}(u), uses the exact full Jacobian.
   - The one-step equation at the sub-step's dt uses its full Jacobian by central differences (error ≈ 10⁻¹⁰).
-  - If the predictor start finds no root, it is retried from the accepted state; `ustar_start` records which start worked.
+  - No retry from another start (ruling c).
   - The distance to the scheme's accepted state is saved as a check.
   - No root ⇒ the record is kept with has_target = 0 and NO target key. It is counted per case × dt.
 - **x_N** = (I − Φ′(u_k))⁻¹d_k, with the same full Jacobian, by GMRES (Krylov budget 400) to 10⁻¹². A pass whose L was not formed at u_k has no x_N (flagged).
@@ -126,17 +128,18 @@ Totals per round: 96 runs (train 72, val 24); 22,327 steps (Kelvin–Helmholtz 8
 
 ### 1.5 What is saved, the counts, the disk
 - **Per record** `r_<i>.npz` (float64): u, u_n, d_k, d_{k−1}, κ, u*, x_N, plus every scalar above. ≈ 65 MB.
-- **Per drawn record, its step equation** `ctx/` (so targets can be recomputed and checked later):
-  - three-step: u, u_m, u_q, the accepted state and the predictor, ≈ 52 MB (f and Jf are re-made from them);
-  - one-step: start, guess and accepted state, ≈ 31 MB.
+- **The step equations are NOT stored** (ruling e).
+  - The full-Newton finite-difference check runs inside each run, on its first drawn three-step record, while the step equation is still in the spool.
+  - The result is in meta `fdcheck`; the `data fdcheck` CLI collects them per split.
 - **Per run:**
   - `candidates.json.gz`: the scalars of EVERY candidate, drawn or not; this is the pass trace incl. rejected attempts and sub-steps;
   - `steps.json.gz`: the scheme's per-step records (attempt logs, error estimates, solver residuals and iterations, timing);
   - `meta.json`: case, numbers, plan, counts by kind, per-third candidates and draws, divergent, no-root, NK and Newton statistics, counters, walls, code hash.
 - **Counts per round:** ≤ 1,296 train + 432 val records, minus those with no root. v3 had 39,625 / 1,840 (out of loop).
 - **Disk:**
-  - Job 1 ≤ 96 × 18 × (65 + 52) MB ≈ **200 GB**.
-  - Job 2's in-loop data: the same again per variant, ≈ 400 GB.
+  - Job 1 ≤ 96 × 18 × 65 MB ≈ **112 GB**.
+  - Job 2's in-loop data: the same again per variant, ≈ 225 GB.
+  - Total ≈ 340 GB.
   - Temporary spool ≈ 10 GB per run, deleted after its draw.
 - **Paths:**
   - records: `/orcd/pool/005/sanaamz/S5_3d/g7port/v4/records/n2_v3_3d_base/{train,val}/<point>/<rung>/`;
@@ -154,10 +157,11 @@ Totals per round: 96 runs (train 72, val 24); 22,327 steps (Kelvin–Helmholtz 8
   - placeholder records (replacing v3's q ≥ 0.999 value filter);
   - records with no root;
   - non-finite records;
-  - `--no-substeps` would also leave out the sub-step records. The default keeps them (open point 1).
+  - the sub-step records (ruling f: reporting and grouping only).
+  - **Training uses the original-dt records only, rejected and divergent attempts included.** `--with-substeps` exists as an ablation switch and is off.
 - **q = v3's recorded rate, unchanged.**
   - Pass 0: min(1, carried rate).
-  - k > 0 without a net: the residual ratio |d_k|/|D_{k−1}|, uncapped, so a divergent pass has q > 1 and loss weight > 1.
+  - k > 0 without a net: the residual ratio |d_k|/|D_{k−1}|, uncapped, so a divergent pass has q > 1 (in its input channel and its scale s).
   - k > 0 with a net in the loop: the Φ-secant capped at 1.
   - The q actually fed to the g7 net (`q_in`), the uncapped q_Φ and q_D are saved alongside.
 
@@ -169,7 +173,7 @@ Totals per round: 96 runs (train 72, val 24); 22,327 steps (Kelvin–Helmholtz 8
   - 23 → 2 → 2 → 5 channels, dilations 1, 4, 8, width-3 kernels along each axis, circular padding, tanh on layers 1 and 2.
   - 540 MAC per cell, 549 parameters; the torch seed-0 init is stored and sha-checked.
 - **Loss and optimizer:**
-  - loss: weighted MSE, w = max(q, 10⁻²)/mean;
+  - loss: weighted MSE, w = min(1, max(q, 10⁻²))/mean over the training records. The cap at 1 is a ruled departure from v3's max(q, 10⁻²) (ruling d): a divergent record weighs no more than a q = 1 record.
   - optimizer: Adam (lr 2×10⁻³, weight decay 10⁻⁶ coupled);
   - schedule: StepLR ×0.3 every 40 epochs; batch 32; 120 epochs; patience 40; best validation state kept; seed 0.
   - All as the deployed v3 command lines.
@@ -184,7 +188,7 @@ Totals per round: 96 runs (train 72, val 24); 22,327 steps (Kelvin–Helmholtz 8
 - **Job 1** (`g7port_job1_data.slurm`, mit_preemptable, 1 L40S, 8 cores, 192 GB, 24 h with self-requeue, node3006 excluded, 36 sha gates):
   - data for train and val;
   - gate `data check`: chain order, data rule, finite arrays, target keys only with a root, every point with target records, ≤ 5 % of accepted-attempt records without a root, x_N at 10⁻¹² on ≥ 90 %, d recomputed = d_k to 10⁻¹⁰;
-  - then `report` (per case × dt) and `fdcheck` (the full-Newton operator vs finite differences on 2 real val records).
+  - then `report` (per case × dt) and `fdcheck` (collects the in-run full-Newton FD checks: one real record per val run).
 - **Job 2** (`g7port_job2_train.slurm`, same resources):
   - refuses to start without Job 1's passed gate, which it re-checks;
   - then: training for both variants → validation → in-loop data for both → in-loop training → in-loop validation, each gated.
@@ -201,12 +205,17 @@ Totals per round: 96 runs (train 72, val 24); 22,327 steps (Kelvin–Helmholtz 8
 | 2 | **total** | **≈ 50–75** (three to four allocations) |
 
 - **CPU smoke** (`g7port_smoke_cpu.slurm`, mit_normal, 16 cores, 64 GB, 6 h; two submissions):
-  - **MODE=records:** the real Job-1 data step on one val point per family (hot bump, Kelvin–Helmholtz, slab, Taylor–Green), rung r0, 4 formula steps, every step stored, 3 drawn per run; then the data gate, the report and the full-Newton FD check on 2 real 64³ records.
+  - **MODE=records:** the real Job-1 data step on one val point per family (hot bump, Kelvin–Helmholtz, slab, Taylor–Green), rung r0, 4 formula steps, every step stored, 3 drawn per run; then the data gate, the report and the in-run full-Newton FD check (one real 64³ record per run, 4 in all).
   - **MODE=probe:** the same four points at rung r2, the whole run from t = 0 (each case capped at 70 min of wall), the pass scalars of every step; this gives q over time for the n_dt decision.
 
-## 4. Open points for Sanaa
-1. **Sub-step records in training.** They are kept and flagged (v4). The trainer includes them by default; `--no-substeps` leaves them out. The one-step pass map is a different map from the three-step one that the net corrects in the loop. Which do you want?
-2. **u\* start.** It is tried from the predictor first (v4 says "from the predictor"), then from the accepted state; `ustar_start` records which worked. Keep the fallback start?
-3. **Disk:** ≈ 200 GB (Job 1) + ≈ 400 GB (Job 2). The step equations of the drawn records take ≈ 45 % of that; `KEEP_CONTEXT` can turn them off.
-4. **Placeholder vs v3's filter.** The flag drops only pass 0 before the first measured rate (where v3's carried rate is the placeholder 1). v3's q ≥ 0.999 filter also dropped real passes with a measured rate ≥ 0.999. Under v4 those are kept, since they are the near-divergent states §1c keeps.
-5. **3-D-only g7 first-step slow-pass allowance.** It is inherited from the 3-D scheme (commit 2e5c65ee, orders of 26 Oct), not from this spec. It is unchanged here.
+## 4. Rulings of 27 Oct (applied) and what is still open
+- (a) Redeploy approved, via the launcher, after these changes.
+- (b) The first-step allowance is removed: the 1-D g7 first step.
+- (c) No root retry.
+- (d) Loss weight capped at 1.
+- (e) No stored step equations.
+- (f) Sub-step records are saved with their dt and `parent_dt`, and not trained on.
+- **Placeholder vs v3's filter (for information).**
+  - The flag drops only pass 0 before the first measured rate.
+  - v3's q ≥ 0.999 filter also dropped real passes with a measured rate ≥ 0.999. Under v4 those are kept, and their weight is now capped at 1.
+- **Open:** n_dt per case, after the smoke (section 1.3).

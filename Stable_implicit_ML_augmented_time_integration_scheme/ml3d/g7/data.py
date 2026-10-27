@@ -13,7 +13,8 @@ simulation), constant dt, ramp start ('ramp1d' = the 1-D start='ramp'), recorded
          |delta_k| <= 1e-12 (1 + |u_0|), u_0 = the attempt's start (the exact-bound stop is not applied in this mode).
 With `net` the same run has that N_2 in the pass loop and writes the '<split>_loop' records.
 
-Records (spec v4 1c, APPROVED: divergent states kept).  The candidates of a run are every pass k <= kmax of
+Records (spec v4 1c, APPROVED: divergent states kept; ruling f, 27 Oct: the sub-step records are saved for reporting and
+grouping only, NOT trained on -- train.keep_record).  The candidates of a run are every pass k <= kmax of
   * every attempt of a three-step formula step at the ORIGINAL dt -- the accepted attempt AND every rejected / superseded
     attempt up to its reject (rho > 1, the 4th slow pass, the 60-pass cap, a learned-start rate fallback, a non-finite
     iterate), pass 0 included -- and the attempts of a step that is then redone by sub-steps;
@@ -28,8 +29,8 @@ fields (D, c, bound, stop, reject, rate_tested, slow).
 Targets (both in every record): u* = the root of the record's own step equation (the three-step equation at the macro dt
 with L re-formed at u: rhem3.fixed_point_full_nk, exact full Jacobian; or the one-step equation at the sub-step's dt:
 rhem3.onestep_full_nk, full Jacobian by central differences) by Newton-Krylov to 1e-12, started from the PREDICTOR (the
-step's first attempt start / the one-step guess), then -- only if that start finds no root -- from the accepted state
-(ustar_start says which); under the tight rule the accepted state of an accepted attempt IS u*.  x_N = (I - Phi'(u_k))^-1
+step's first attempt start / the one-step guess) ONLY (ruling c, 27 Oct: no retry from another start); the distance to
+the scheme's accepted state is saved as a check (nk_vs_accepted); under the tight rule the accepted state of an accepted attempt IS u*.  x_N = (I - Phi'(u_k))^-1
 d_k with the same full Jacobian (records with L not formed at u_k have no x_N: flagged).  Picard target u* - u_k - d_k,
 Newton target x_N - d_k; the trainer picks one by --variant.  No root => no target: the record is kept with
 has_target 0 and NO target key (L010); counted per case x dt.
@@ -38,8 +39,9 @@ by the 1-D rule (numpy default_rng, ONE generator walked over the runs in sorted
 replacement, sorted); the generator state chained run to run in <set>/<split>/_chain.json, '_loop' continuing from the
 base split's final state.
 Saved per run (<root>/<set>/<split>/<point>/<rung>/): meta.json; r_<i>.npz (drawn records, float64: u, un, dup, dup_prev,
-kappa [, ustar, xN] + scalars); ctx/ (the step equation of every drawn record: the three-step history + predictor +
-accepted state, or the one-step start + guess + accepted state); candidates.json.gz (the scalars of EVERY candidate, drawn
+kappa [, ustar, xN] + scalars, incl. h = the record's own dt and parent_dt = the run's macro dt, ruling f); the step
+equations are NOT stored (ruling e, 27 Oct): the full-Newton FD check runs inside the run on its first drawn three-step
+record (meta 'fdcheck'); candidates.json.gz (the scalars of EVERY candidate, drawn
 or not: the pass trace incl. rejected attempts and sub-steps, q over time); steps.json.gz (the scheme's per-step records:
 attempt logs, error estimates, solver residuals / iterations, timing).
 Sets: <root>/n2_v3_3d_base/{train,val} (Job 1: both targets) and <root>/n2_v3_3d_<variant>_loop1/{train,val} (Job 2).
@@ -72,7 +74,7 @@ N_THIRDS = 3
 DATA_RULES = ('g7', 'tight')
 DEFAULT_RULE = 'g7'                 # spec v4 1c (rule A); 'tight' = off switch for a later ablation
 KEEP_REJECTED = True                # spec v4 1c (APPROVED): rejected / divergent attempts and sub-steps are records
-KEEP_CONTEXT = True                 # the step equation of every drawn record is saved (targets re-computable, FD checks)
+FD_PER_RUN = 1                      # the full-Newton FD check: on the first drawn three-step record of every run (in the run)
 NK_TOL, NK_MAXIT = 1e-12, 12        # the independent u*: full-Jacobian Newton-Krylov to 1e-12
 NEWTON_JACOBIAN = os.environ.get('G7_NEWTON_JACOBIAN', 'full')   # 'full' (ruling 3, default) | 'frozen' (switch, off)
 NEWTON_RTOL = 1e-12
@@ -259,8 +261,9 @@ class Recorder:
     Rows wait (device arrays) until the macro step is confirmed (on_step; the ramp at on_start); on a STORED step every
     k <= kmax row goes to disk in float64 with its step equation (ctx file); on another step they are only counted."""
 
-    def __init__(self, d, gamma, rule, kmax=KMAX, probe=False):
+    def __init__(self, d, gamma, rule, kmax=KMAX, probe=False, parent_dt=None):
         self.d, self.gamma, self.rule, self.kmax, self.probe = d, float(gamma), rule, kmax, bool(probe)
+        self.parent_dt = None if parent_dt is None else float(parent_dt)      # the run's macro dt (ruling f)
         os.makedirs(d, exist_ok=True)
         self._reset_step()
         self.k_all, self.t_all, self.files = [], [], []
@@ -401,7 +404,7 @@ class Recorder:
             arrs['kind'] = np.array('three')
             ctx = self._ctx_file(arrs)
         for r in rows:
-            self._row_out(r, dict(kind='three', sub_kind='', h=float(h)), S_hist['t'], ctx, keep)
+            self._row_out(r, dict(kind='three', sub_kind='', h=float(h), parent_dt=self.parent_dt), S_hist['t'], ctx, keep)
         for s in subs:
             sctx = None
             if keep and s['rows'] and not self.probe:
@@ -414,7 +417,8 @@ class Recorder:
             for r in s['rows']:
                 self._row_out(dict(r, accepted=s['accepted'], reason=s['reason'], attempt='one-step',
                                    step_fallback=int(s['kind'] == 'fallback')),
-                              dict(kind='one', sub_kind=s['kind'], h=s['h']), s['t0'], sctx, keep)
+                              dict(kind='one', sub_kind=s['kind'], h=s['h'], parent_dt=self.parent_dt), s['t0'], sctx,
+                              keep)
 
 
 def arrs_un(c):
@@ -436,28 +440,12 @@ def read_row(f):
     return r
 
 
-CTX_DERIVED = ('f', 'fm', 'fq', 'Jf')    # not in the SAVED ctx (disk): f at the three levels and Jf + f_t, re-made by full_ctx
-
-
 def load_ctx(f):
+    """a spool ctx file (the step equation of a stored step; temporary, deleted after the run's draw)"""
     with np.load(f) as z:
         c = {k: np.array(z[k]) for k in z.keys()}
     c['kind'] = str(c['kind'])
     return c
-
-
-def full_ctx(sch, c):
-    """a saved three-step ctx with its derived history re-made from u, um, uq (f(u, t), f(um, t - h), f(uq, t - 2h),
-    Jf = J f + f_t at u: the scheme's own step-state definitions); a ctx that holds them is returned as it is"""
-    if c['kind'] != 'three' or all(k in c for k in CTX_DERIVED):
-        return c
-    xp = sch.p.xp
-    t, h = float(c['t']), float(c['h'])
-    u, um, uq = xp.asarray(c['u']), xp.asarray(c['um']), xp.asarray(c['uq'])
-    f = sch.f(u, t)
-    out = dict(c, f=np.asarray(f), fm=np.asarray(sch.f(um, t - h)), fq=np.asarray(sch.f(uq, t - 2 * h)),
-               Jf=np.asarray(sch.jvp(u, f, t) + sch.ft(u, t)))
-    return out
 
 
 # ------------------------------------------------------------------------------------------------ the case context
@@ -511,8 +499,8 @@ def _hist(xp, c):
 
 
 def ustar_of(sch, c, cache, key):
-    """the root u* of a context's step equation by full-Jacobian NK to NK_TOL from the predictor, then (only if no root
-    from there) from the accepted state; cached per context.  Returns (u* or None, info)"""
+    """the root u* of a context's step equation by full-Jacobian NK to NK_TOL from the predictor ONLY (ruling c, 27 Oct:
+    no retry from another start; no root => no target); cached per context.  Returns (u* or None, info)"""
     if key in cache:
         return cache[key]
     xp = sch.p.xp
@@ -522,10 +510,10 @@ def ustar_of(sch, c, cache, key):
     try:
         if c['kind'] == 'three':
             S = _hist(xp, c)
-            starts = [('predictor', c['u_pred']), ('accepted', c['u_next'])]
+            starts = [('predictor', c['u_pred'])]               # ruling c (27 Oct): no retry from another start
             solve = lambda u_s: sch.fixed_point_full_nk(S, float(c['h']), xp.asarray(u_s), tol=NK_TOL, maxit=NK_MAXIT)
         else:
-            starts = [('predictor', c['uP'])] + ([('accepted', c['u_acc'])] if 'u_acc' in c else [])
+            starts = [('predictor', c['uP'])]
             solve = lambda u_s: sch.onestep_full_nk(xp.asarray(c['u0']), float(c['t0']), float(c['h']), xp.asarray(u_s),
                                                     tol=NK_TOL, maxit=NK_MAXIT)
         out = (None, {'converged': False})
@@ -630,7 +618,7 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     per_run = int(_SMK.get('per_run', PER_RUN))          # CPU smoke only: fewer drawn records (recorded in meta)
     if probe:
         n_dt = 1
-    rec = Recorder(os.path.join(d, 'spool'), fields.g, rule, probe=probe)
+    rec = Recorder(os.path.join(d, 'spool'), fields.g, rule, probe=probe, parent_dt=dt)
     sch = scheme(prob, fields, net, rec, rule)
     from integrators.scheme import march3 as M3
     Sbox = [None]
@@ -678,15 +666,16 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
         idx = draw_thirds(rng, rec.k_all, rec.t_all, t0, T_end, per_run=per_run)
         pos2f = dict(rec.files)
         cache = {}
-        os.makedirs(os.path.join(d, 'ctx'), exist_ok=True)
         xp = sch.p.xp
+        fdres = []
         for j, i in enumerate(idx):
             src = pos2f[int(i)]
             r = read_row(src)
             cf = os.path.join(rec.d, r['ctx_file'])
             c = load_ctx(cf)
-            if KEEP_CONTEXT and not os.path.exists(os.path.join(d, 'ctx', r['ctx_file'])):
-                _savez(os.path.join(d, 'ctx', r['ctx_file']), **{k: v for k, v in c.items() if k not in CTX_DERIVED})
+            if r['kind'] == 'three' and len(fdres) < FD_PER_RUN:      # the full-Newton operator vs FD on a REAL record
+                fdres.append(dict(fd_one(sch, _hist(xp, c), float(c['h']), r['u']), record=j, t_step=r['t_step'],
+                                  k=r['k'], accepted=r['accepted']))
             if rule == 'tight' and r['kind'] == 'three' and r['accepted'] and not r['step_fallback']:
                 ust, info = c['u_next'], dict(converged=True, start='tight accepted state', its=0)
             else:
@@ -729,6 +718,7 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
             stats['rejected'] += int(not sc['accepted'])
             stats['substep'] += int(sc['kind'] == 'one')
             stats['placeholder'] += int(sc.get('placeholder', 0))
+    fdres = locals().get('fdres', [])
     _wjson(os.path.join(d, 'candidates.json.gz'), rec.cand, gz=True)
     _wjson(os.path.join(d, 'steps.json.gz'), _strip(res.get('records', [])), gz=True)
     shutil.rmtree(rec.d, ignore_errors=True)
@@ -747,7 +737,7 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                                                          x['sub_kind'] == 'fallback'),
                                         divergent=sum(x['divergent'] for x in cand)),
                 selected_rows=sel, n_selected=len(sel), stats=stats, per_run=per_run, kmax=KMAX, seed=SEED,
-                probe=probe, truncated_at=truncated, smoke=_SMK or None,
+                probe=probe, truncated_at=truncated, smoke=_SMK or None, fdcheck=fdres,
                 chain_state_before=state_before, chain_state_after=rng.bit_generator.state, counters=counters,
                 wall=wall_run, wall_targets=time.time() - t2, code_hash=code_hash(), loop_net=net_meta, info=C['info'],
                 solve_tol=os.environ.get('S5_SOLVE_TOL'),
@@ -956,54 +946,45 @@ def report(root, split, variant=None):
     return rows
 
 
-def fdcheck(root, split, variant=None, rule=DEFAULT_RULE, case=None, n_rec=2):
-    """the full-Newton operator on REAL records (spec item 5): for the first n_rec three-step records of the split (from
-    their saved ctx), A(v) of rhem3.pass_map_full against the central difference of G(u) = u - Phi_{L(u)}(u) (L re-formed
-    at every point) at three FD steps, and the frozen-L operator's error (should be visibly larger)"""
+def fd_one(sch, S, h, u_rec):
+    """the full-Newton operator at a real iterate: A(v) of rhem3.pass_map_full against the central difference of
+    G(u) = u - Phi_{L(u)}(u) (L re-formed at every point) at three FD steps, and the frozen-L operator's error (which
+    should be visibly larger); ok = the best full error <= 1e-6 and < 0.1 x the best frozen error"""
+    xp = sch.p.xp
+    u = xp.asarray(u_rec)
+    Phi, d, A = sch.pass_map_full(S, h, u)
+    setup, G = sch.hist_ops(S, h)
+    v = xp.asarray(np.random.default_rng(1).standard_normal(np.shape(u_rec)))
+    nu, nv = float(sch.p.norm(u)), float(sch.p.norm(v))
+    Af = np.asarray(A(v))
+    Az = np.asarray(A(v, dl=False))
+    rows = []
+    for rel_eps in (1e-3, 1e-4, 1e-5):
+        eps = rel_eps * (1.0 + nu) / nv
+        gp, _ = G(u + eps * v, setup(u + eps * v))
+        gm, _ = G(u - eps * v, setup(u - eps * v))
+        fd = (np.asarray(gp) - np.asarray(gm)) / (2 * eps)
+        den = float(np.max(np.abs(fd)))
+        rows.append(dict(eps_rel=rel_eps, full_vs_fd=float(np.max(np.abs(Af - fd)) / den),
+                         frozen_vs_fd=float(np.max(np.abs(Az - fd)) / den)))
+    fu = np.array([x['full_vs_fd'] for x in rows])
+    fz = np.array([x['frozen_vs_fd'] for x in rows])
+    ok = bool(np.all(np.isfinite(fu)) and np.all(np.isfinite(fz)) and fu.min() <= 1e-6 and fu.min() < 0.1 * fz.min())
+    return dict(rows=rows, ok=ok)
+
+
+def fdcheck(root, split, variant=None, rule=DEFAULT_RULE, case=None):
+    """the full-Newton FD checks made inside the runs (meta 'fdcheck', one real three-step record per run) of a split,
+    collected; ok = at least one check and every check ok"""
     if variant is not None:
         set_variant(variant)
     out = []
-    C = None
     for c, lab, dd, m in runs(root, split) or []:
         if case and c != case:
             continue
-        for j in range(int(m.get('n_selected', 0))):
-            r = read_row(os.path.join(dd, 'r_%d.npz' % j))
-            if r['kind'] != 'three':
-                continue
-            if C is None or C['_case'] != c:
-                C = make_case(c, root)
-                C['_case'] = c
-                sch = scheme(C['prob'], C['fields'], None, None, rule)
-                xp = sch.p.xp
-            cx = full_ctx(sch, load_ctx(os.path.join(dd, 'ctx', r['ctx_file'])))
-            S = _hist(xp, cx)
-            u = xp.asarray(r['u'])
-            h = float(cx['h'])
-            Phi, d, A = sch.pass_map_full(S, h, u)
-            setup, G = sch.hist_ops(S, h)
-            v = xp.asarray(np.random.default_rng(1).standard_normal(np.shape(r['u'])))
-            nu, nv = float(sch.p.norm(u)), float(sch.p.norm(v))
-            Af = np.asarray(A(v))
-            Az = np.asarray(A(v, dl=False))
-            o = dict(case=c, rung=lab, record=j, t_step=r['t_step'], k=r['k'], accepted=r['accepted'], rows=[])
-            for rel_eps in (1e-3, 1e-4, 1e-5):
-                eps = rel_eps * (1.0 + nu) / nv
-                gp, _ = G(u + eps * v, setup(u + eps * v))
-                gm, _ = G(u - eps * v, setup(u - eps * v))
-                fd = (np.asarray(gp) - np.asarray(gm)) / (2 * eps)
-                den = float(np.max(np.abs(fd)))
-                o['rows'].append(dict(eps_rel=rel_eps, full_vs_fd=float(np.max(np.abs(Af - fd)) / den),
-                                      frozen_vs_fd=float(np.max(np.abs(Az - fd)) / den)))
-            fu = np.array([x['full_vs_fd'] for x in o['rows']])
-            fz = np.array([x['frozen_vs_fd'] for x in o['rows']])
-            o['ok'] = bool(np.all(np.isfinite(fu)) and np.all(np.isfinite(fz)) and fu.min() <= 1e-6 and fu.min() < 0.1 * fz.min())
-            out.append(o)
-            if len(out) >= n_rec:
-                return dict(records=out, ok=all(x['ok'] for x in out))
-    if not out:
-        raise SystemExit('fdcheck: no three-step record in %s' % split)
-    return dict(records=out, ok=all(x['ok'] for x in out))
+        for x in m.get('fdcheck') or []:
+            out.append(dict(x, case=c, rung=lab))
+    return dict(records=out, n=len(out), ok=bool(out) and all(x['ok'] for x in out))
 
 
 def _cli(a):

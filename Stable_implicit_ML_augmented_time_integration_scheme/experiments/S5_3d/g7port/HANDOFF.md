@@ -44,7 +44,7 @@ sbatch --export=ALL,S5_CODE_ROOT=<code tree>,MODE=probe   g7port_smoke_cpu.slurm
 - Both jobs run on mit_normal (CPU) with 16 cores, 64 GB, 6 h, and node3006 excluded.
 - **Pass condition, MODE=records:** the log ends `== smoke records rc=0`, and:
   - `run_smoke/records/json/check_val.json` has `"ok": true`;
-  - `fdcheck_val.json` has `"ok": true` (full operator vs FD ≤ 1e-6 and ≥ 10× better than frozen-L);
+  - `fdcheck_val.json` has `"ok": true` and `"n"` ≥ 1 (the in-run checks, one per run that drew a three-step record, ≤ 4: full operator vs FD ≤ 1e-6 and ≥ 10× better than frozen-L);
   - `report_val.json` covers 4 rows.
 - **Pass condition, MODE=probe:** the log ends `== smoke probe rc=0`, and `run_smoke/probe/json/report_val.json` covers 4 rows with `q_unc_median_per_third` filled. A run may be `truncated_at` < T_end; that is by design (70-min cap per case).
 - **Fetch back** (small): `run_smoke/<mode>/json/` (reports, check, fdcheck, per-run meta and the candidates / steps .json.gz) and the two logs. These go to the main tree `experiments/S5_3d/g7port/run_smoke/`.
@@ -55,6 +55,29 @@ sbatch --export=ALL,S5_CODE_ROOT=<code tree>,MODE=probe   g7port_smoke_cpu.slurm
 3. **Job 2** (`g7port_job2_train.slurm`) is prepared; do NOT submit it.
 
 ## Checks (details in LOG.md §13–15)
-- Laptop tests: 17 passed (LOG.md §16).
+- Laptop tests: 18 passed after rulings (b)–(f) (LOG.md §18).
 - Job scripts: dry runs of Job 1, Job 2 and both smoke modes pass.
 - Triple check (i) tests, (ii) line-by-line review, (iii) independent table: LOG.md §15, PASS after fixes; open points in PLAN §4.
+
+## deploy.sh fix (27 Oct, after commit df02a0fa) — NOT committed, NOT deployed
+The 190/192 deploy refused the two init .npz files ("REFUSE CR bytes"). Fixed in the worktree (working copy only):
+- `experiments/S5_3d/deploy.sh`:
+  - The CR check now skips an explicit binary allowlist (`*.npz`, `*.npy`, `*.pkl`, `*.pt`). Every file, binary or not, is still in the sha256 manifest and checked on both sides.
+  - Also fixed a pre-existing hole found by the new test: Git Bash's `grep` reads files in text mode and drops the CR of a CRLF pair, so CRLF text files were never refused. Only bare CRs were caught, which is why the binary .npz files tripped it. CR bytes are now counted byte-exactly with `tr -dc '\r' | wc -c`.
+- `experiments/S5_3d/code/test_deploy.py`: new `test_cr_check_binary_allowlist`, on a throwaway git repo.
+  - .npz / .npy / .pkl / .pt files with CR bytes are accepted, with their exact sha256 in the manifest, and pass the simulated remote sha checks (WSL).
+  - A CRLF .py file and a `.npz.txt` file are refused with exit 2.
+  - The existing remote-half tests still pass (text and binary manifests, --dest, bad --dest).
+- Dry run of the real payload at df02a0fa with the fixed script: rc 0, 191 files; `init_dil2t_sep_c23_o5_seed0.npz` 4528f34f…48c and `init_dil2t_c23_o5_d3_seed0.npz` 78077e3c…7a4 (the gated shas).
+- To commit (path-limited): those two files. The redeploy waits for Sanaa's decision.
+
+## Rulings (b)–(f) (27 Oct, late) — in the working copy, NOT committed
+The same files are touched again, plus the two deploy files above. Commit path-limited:
+- `integrators/scheme/rhem3.py`
+- `ml3d/g7/data.py`, `ml3d/g7/train.py`
+- `ml3d/g7/tests/test_g7port.py`
+- `experiments/S5_3d/g7port/job/g7port_job1_data.slurm`, `g7port_job2_train.slurm`, `g7port_smoke_cpu.slurm` (restamped)
+- `experiments/S5_3d/g7port/PLAN.md`, `PORT_TABLE.md`, `LOG.md`, `HANDOFF.md`
+- `experiments/S5_3d/deploy.sh`, `experiments/S5_3d/code/test_deploy.py`
+
+Then the approved redeploy (a), then the smoke submission above.

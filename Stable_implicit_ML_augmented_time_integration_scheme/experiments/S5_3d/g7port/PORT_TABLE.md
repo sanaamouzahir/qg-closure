@@ -29,6 +29,7 @@ The deployed command lines come from FETCH_NOTES: `train N2 n2_v3 --arch dil2t -
 - **RULED** (27 Oct): one of Sanaa's rulings of 27 Oct (data volume by families and time sampling, the separable kernel, the full-Jacobian Newton target, fresh in-loop start with a warm-start switch).
 - **VARIANT**: the spec v3 §1b Newton variant. It touches the target only.
 - **RULED-v4**: spec v4 §1c (27 Oct evening). It supersedes every row below where they conflict.
+- **RULED-b … RULED-f**: Sanaa's rulings of 27 Oct, late: (b) the first-step allowance removed; (c) no root retry; (d) loss weight capped at 1; (e) no stored step equations; (f) sub-step records saved with `parent_dt` and not trained on.
 
 ## v4 (spec §1c) — these rows supersede the rows below where they conflict
 
@@ -45,17 +46,20 @@ What the 1-D v3 data lane does with a rejected attempt (a6643741):
 | recording rule | rules = 1-D BASE_OPTS + pass_tight 1e-12; the tight iterates (D1:76-88) | `--data-rule g7` (default): the 3-D g7 scheme's production iterates (`_passes_g7`, D3 `scheme`); `tight` kept as an off switch (D3 `DATA_RULES`) | RULED-v4 |
 | which passes are records | the accepted attempt of accepted formula steps (R1:315, 483-495, 84-89) | every attempt of every stored formula step, accepted AND rejected up to its reject (pass 0 included), plus the one-step passes of the ramp and of sub-step fallbacks at their own dt (D3 `Recorder`; R3 `drec.begin/row/end`, `sub_begin/sub_row/sub_end`) | RULED-v4 |
 | record flags | none (all accepted) | kind, sub_kind, attempt, accepted, step_fallback, reason, placeholder, ρ, q_Φ (capped/uncapped), q_D, q fed, Lfresh, net_on, g7 pass log; after u*: e_k, q_exact (D3 `_row_out`, `generate_run`) | RULED-v4 |
-| u* | the accepted tight state (R1:493) | the root of the record's own step equation by full-Jacobian Newton–Krylov to 1e-12 from the predictor, then from the accepted state (`ustar_start`); three-step: R3 `fixed_point_full_nk` (exact Jacobian); one-step: R3 `onestep_full_nk` (central-difference Jacobian); no root ⇒ no target key, has_target 0, counted (D3 `ustar_of`); under `tight` the accepted state of an accepted attempt | RULED-v4 |
+| u* | the accepted tight state (R1:493) | the root of the record's own step equation by full-Jacobian Newton–Krylov to 1e-12 from the predictor ONLY, with no retry from another start (RULED-c); three-step: R3 `fixed_point_full_nk` (exact Jacobian); one-step: R3 `onestep_full_nk` (central-difference Jacobian); no root ⇒ no target key, has_target 0, counted (D3 `ustar_of`); under `tight` the accepted state of an accepted attempt | RULED-v4 |
 | targets | Picard only, in train.py from ustar (T1:68) | both in every record: u* and x_N (D3 `newton_target`); the trainer picks one by `--variant` (T3 `target_of`) | RULED-v4 (VARIANT unchanged) |
-| value filter | rate ≥ 0.999 dropped (T1:64, 78) | the explicit placeholder flag (pass 0 before any measured rate); records with no root dropped; sub-steps kept unless `--no-substeps` (T3 `keep_record`) | RULED-v4 |
+| value filter | rate ≥ 0.999 dropped (T1:64, 78) | the explicit placeholder flag (pass 0 before any measured rate); records with no root dropped; the sub-step records are NOT trained on (`--with-substeps` = ablation switch, off) (T3 `keep_record`) | RULED-v4 + RULED-f |
 | time sampling | the whole run from t = 0, every step, per_run 6 drawn at load (D1:88, 140-142) | the whole run from t = 0 (no spin-up), every n_dt-th step stored (provisional n_dt = round((N−3)/30), final after the smoke), 18 drawn per run at generation, 6 per time third, by the 1-D rule per third (D3 `draw_thirds`; the unstratified `draw` = D1:140-142 is still tested equal) | RULED-v4 (per-run count: RULED 27 Oct) |
 | parameters | the 1-D families and ladders (S1) | 6 Latin-hypercube train + 2 interior val points per family, by dimensionless numbers (KH Pe, TG Pe, slab R, hot bump R; families `design`) | RULED-v4 |
 | record sets | per split (D1) | `n2_v3_3d_base/{train,val}` shared by both variants (Job 1); `n2_v3_3d_<variant>_loop1/{train,val}` (Job 2) (D3 `record_set`) | RULED-v4 |
-| saved besides records | passes.npz, records.npz, trace.npz, meta (D1:94-104) | per drawn record its step equation (`ctx/`), `candidates.json.gz` (every candidate's scalars), `steps.json.gz` (the scheme's step records), meta (D3 `generate_run`) | RULED-v4 |
+| saved besides records | passes.npz, records.npz, trace.npz, meta (D1:94-104) | `candidates.json.gz` (every candidate's scalars), `steps.json.gz` (the scheme's step records), meta incl. the in-run full-Newton FD check (`fdcheck`); NO step equations (D3 `generate_run`, `fd_one`) | RULED-v4 + RULED-e |
 | jobs | one generate / train command each | Job 1 = data only; Job 2 = train both → validate → in-loop data under g7 → in-loop train from a fresh init → validate (J3) | RULED-v4 |
 | in-loop init | fresh (T1:153) | fresh (unchanged) | IDENTICAL |
 | training load | all records in memory (T1:144-151) | streamed from disk in the same order (D3 `iter_passes`; T3 `train_n2`); identical arrays, less memory | IDENTICAL (implementation) |
-| recorded q (`rate`) | pass 0 min(1, crate_p); k > 0 the residual ratio (uncapped) without a net, the secant capped at 1 with one (R1:340-346) | the same definition on the g7 rows (R3 `drec.row`); the q fed to the g7 net saved apart as `q_in`, the uncapped q_Φ as `q_unc`; one-step rows: their own residual ratio, uncapped | IDENTICAL (v4 keeps q > 1 passes: RULED-v4; their weight is an open point) |
+| recorded q (`rate`) | pass 0 min(1, crate_p); k > 0 the residual ratio (uncapped) without a net, the secant capped at 1 with one (R1:340-346) | the same definition on the g7 rows (R3 `drec.row`); the q fed to the g7 net saved apart as `q_in`, the uncapped q_Φ as `q_unc`; one-step rows: their own residual ratio, uncapped | IDENTICAL (v4 keeps q > 1 passes: RULED-v4; their weight is capped, next row) |
+| record weight | w = max(q, 1e-2) / training mean (T1:152) | w = min(1, max(q, 1e-2)) / training mean (T3 `record_weight`, `train_n2`) | **RULED-d: a ruled departure from v3** (divergent records weigh as q = 1) |
+| sub-step dt | — (no sub-step records) | every record carries `h` (its own dt: the sub-step's for one-step records) and `parent_dt` (the run's macro dt) (D3 `Recorder`, `_row_out`) | RULED-f |
+| first step of a run | 1-D g7 (HOI rhem3.py:951-956, 712, 934, 946): one attempt from u_P with the rate fallback on; a rate > max(0.98, 2 crate_p) or any reject -> 'first step: corrections did not contract' -> sub-steps; no retry | the same (R3 `_solve_g7(first_est=True)`; counter n_first_step_reject; test g). The 3-D-only first-step allowance of 26 Oct is removed | IDENTICAL (RULED-b) |
 | one-step u* / x_N Jacobian | — | central differences of the one-step equation (error ≈ 1e-10; R3 `onestep_full_ops`); the Newton gate counts three-step records only, one-step apart | RULED-v4 (implementation declared) |
 | per-field scales s_d, s_u | one field (F1:36) | per field with the 1e-300 floor (F3:78-79); identically-zero fields (slab v, w) give zero or round-off channels; s_d, s_u per field are saved per record and reported (minimum per run), so the smoke shows it | DIM (risk declared; no floor change without a ruling) |
 | framework | torch Conv1d / Adam / StepLR | JAX re-implementation, proven equal at d = 1 (step equal, 6-epoch fit ≤ 1e-4 rel, test c) | DIM (framework, declared) |
@@ -100,7 +104,7 @@ What the 1-D v3 data lane does with a rejected attempt (a6643741):
 | source of q in training | `q = float(r['rate'])` (a6643741 T1:63, = e26e4d3e) | `q = float(r['rate'])` (T3:79) | IDENTICAL |
 | log10 q input channel | `rate=q` into pass_channels (T1:67), then `np.log10(q)` with q = max(rate, 1e-3) (a6643741 F1:37, 40) | `rate=q` (T3:85), then F3:80 and F3 `raw_consts` np.log10(q) | IDENTICAL |
 | scale s = max(q, 1e-3)·max\|dup\| | the same q (F1:37) | the same (F3:80-81) | IDENTICAL |
-| loss weight max(q, 1e-2) | `W = np.maximum(Q, 1e-2)` with Q = the same q (T1:70, 152) | the same (T3:368) | IDENTICAL |
+| loss weight max(q, 1e-2) | `W = np.maximum(Q, 1e-2)` with Q = the same q (T1:70, 152) | min(1, max(q, 1e-2)) (T3 `record_weight`) | RULED-d (superseded: see the v4 section) |
 | what `rate` is, base data (no net) | pass 0: min(1, crate_p), the carried rate; pass k > 0: \|d_k\|/\|d_{k−1}\| (the Picard residual ratio, uncapped; = the Φ-secant for a pure Picard update) (a6643741 R1:340, recorded at R1:350) | the same (R3:1771, recorded at R3:1780) | IDENTICAL |
 | what `rate` is, loop data (v3 net in the loop) | pass 0: min(1, crate_p); k > 0: the Φ-secant \|d_k − d_{k−1} + δ_{k−1}\|/\|δ_{k−1}\|, capped at 1 (dae72da6 R1:369, 375, recorded at 381) | the same (R3:1771-1776, 1780) | IDENTICAL |
 | q fed to the net while the loop data are made | k > 0: the same secant; pass 0: the last measured secant `_q_meas` (1e-3 before any), NOT the recorded min(1, crate_p) (dae72da6 R1:390) | the same (R3:1805: k > 0 rate, pass 0 `q_meas`, 1e-3 before any) | IDENTICAL (the v3 pass-0 mismatch between the q the trainer uses and the q the net was fed is kept on purpose: 1-D parity) |
@@ -141,7 +145,7 @@ What the 1-D v3 data lane does with a rejected attempt (a6643741):
 | element | 1-D | 3-D | verdict |
 |---|---|---|---|
 | loss | mean over cells of w(net − y)² per batch (T1:118-119) | the same (T3 `fit.loss_fn`) | IDENTICAL |
-| record weight | w = max(q, 1e-2), normalised by the TRAINING mean; val by the same mean (T1:152) | the same (T3:368-371) | IDENTICAL |
+| record weight | w = max(q, 1e-2), normalised by the TRAINING mean; val by the same mean (T1:152) | min(1, max(q, 1e-2)), same normalisation (T3 `record_weight`) | RULED-d (a ruled departure from v3) |
 | optimizer | torch Adam, lr 2e-3, weight_decay 1e-6 (coupled), betas (0.9, 0.999), eps 1e-8 (T1:93, 101) | torch Adam rewritten op for op (T3:137-162, 165) | IDENTICAL (test (c): one step equal to rel 8e-8) |
 | schedule | StepLR(step_size = max(epochs//3, 1), gamma 0.3), stepped per epoch (T1:102, 120) | the same, chained (T3:196, 257-258) | IDENTICAL |
 | batch | 32 (T1:93) | 32 (T3:165) | IDENTICAL |

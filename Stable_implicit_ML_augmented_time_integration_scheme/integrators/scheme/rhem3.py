@@ -210,9 +210,11 @@ SUBSTEP_SIZES_1D = (1.0 / 16, 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2)
 
 # Sanaa 2026-10-26 (orders ORDERS_3D_NN1_NN2_JOB_20261026): the 1-D adopted scheme EXACTLY, rule set g7_20261024 of the
 # 1-D package (HOI integrators/sanaa/rhem3.py: g6 rules 1, 2, 3, 5, 6 + g7 rules 7a, 7b; best arm = in-loop pass net +
-# stop on the applied update D_k (corrected_rate) + gate q_Phi > 0.2), plus ONE 3-D-only allowance: the FIRST step of a run
-# (and the first step after a sub-step fallback) gets the same slow-pass allowance as every other step (no immediate
-# first-step rejection; 1-D rejects the first step when the rate exceeds max(0.98, 2 crate_p)).  Per pass k:
+# stop on the applied update D_k (corrected_rate) + gate q_Phi > 0.2).  The 3-D-only first-step allowance of 26 Oct is
+# REMOVED (Sanaa 27 Oct): the FIRST step of a run (and the first step after a sub-step fallback, e_prev None) is the 1-D
+# g7 first step (HOI rhem3.py:951-956 with 712, 934, 946): one attempt from u_P with the rate fallback ON, so a rate above
+# max(0.98, 2 crate_p), or any reject of the attempt, rejects the step at once -> the sub-step fallback; no u_R / u_Q / u_H
+# retry (counter n_first_step_reject).  Per pass k:
 #   d_k = Phi(u_k) - u_k (L formed at u_k); q_Phi = min(1, |d_k - d_{k-1} + D_{k-1}| / |D_{k-1}|) (pass 0: the carried
 #   secant, 1e-3 before any; after a pass with no net: |d_k| / |D_{k-1}|);  net only if q_Phi > pass_gate;
 #   no net on the pass: rate |d_k| / |D_{k-1}| tested BEFORE (k > 0);  net: Phi-first test F(q) |d_k| <= theta e_prev
@@ -313,7 +315,8 @@ class Counters3(R2.Counters):
                                "n_Lrefresh_pass", "n_Lrefresh_sub",
                                # rules 'g7' (26 Oct): retries, rejections by rule, net / gate / Phi-first passes
                                "n_retry", "n_retry_uQ", "n_retry_uH", "n_retry_ok", "n_reject_rate_gt1", "n_reject_slow",
-                               "n_reject_cap", "n_reject_diverged", "n_phi_first", "n_gate_off", "n_net_pass", "n_slow")   # n_Lrefresh = pass (formula) + sub (start / sub-steps)
+                               "n_reject_cap", "n_reject_diverged", "n_phi_first", "n_gate_off", "n_net_pass", "n_slow",
+                               "n_first_step_reject")   # n_Lrefresh = pass (formula) + sub (start / sub-steps)
 
 
 def _size(a):
@@ -1278,7 +1281,7 @@ class RHEM3(R2.RHEM2):
             fb = free_pred and o["pred_fallback"]
             if o["rules"] == "g7":
                 u = self._solve_g7(uP, (uR_g7 if (pmode == "nn1" and free_pred) else None), uQ, st, Sd, setup, use, G,
-                                   un, um, fn, fm, h, tn, tn1, theta)
+                                   un, um, fn, fm, h, tn, tn1, theta, first_est=first_est)
                 if st.get("start_used") is not None:
                     uP0 = st["start_used"]
                     decision = st.get("start_kind", decision)
@@ -1425,7 +1428,7 @@ class RHEM3(R2.RHEM2):
         self._V("scale", _size(d))
         return _bcast(xp, sc, y) * y
 
-    def _solve_g7(self, uP, uR, uQ, st, Sd, setup, use, G, un, um, fn, fm, h, tn, tn1, theta):
+    def _solve_g7(self, uP, uR, uQ, st, Sd, setup, use, G, un, um, fn, fm, h, tn, tn1, theta, first_est=False):
         """the 1-D g7 attempt sequence: main attempt from u_P (a learned start: one rate fallback to u_R), then the rule-5
         retry from u_Q / u_H with the operators at that start; a rejected retry -> StepFail (-> the sub-step fallback)"""
         p = self.p
@@ -1435,6 +1438,20 @@ class RHEM3(R2.RHEM2):
         st["retry"] = None
         fb = uR is not None
         rej = (_Reject, ValueError, FloatingPointError)      # 1-D solve_from: RuntimeError / ValueError / LinAlgError
+        if first_est:
+            # the 1-D g7 first step: solve_from(u_P, fb or first_est) -> the rate fallback is ON; a _PredFallback, or any
+            # reject (1-D solve_from turns it into _PredFallback when fb), -> 'first step: corrections did not contract'
+            # -> the sub-step fallback of step(); a learned start counts its predictor fallback as 1-D (npredfb)
+            try:
+                Sd[0] = setup(uP)
+                return self._passes_g7(uP, st, Sd, setup, G, un, h, tn1, theta, "main", True)
+            except (_PredFallback,) + rej as ex:
+                if fb:
+                    self.cnt.d["n_predfb"] += 1
+                self.cnt.d["n_first_step_reject"] += 1
+                raise self._fail3("first step: corrections did not contract (%s)" % (getattr(ex, "kind", None)
+                                                                                     or type(ex).__name__),
+                                  {"k": getattr(ex, "k", None), "mode": "picard", "reject": "first_step"})
         go_R = False
         try:
             Sd[0] = setup(uP)

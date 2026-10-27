@@ -10,10 +10,18 @@ would send to ORCD, locally under WSL, with HOME replaced by the temp dir.  Asse
   * no file whose name starts with '*' was created (the bug), and the number of deployed files equals the manifest's.
 The test is started from the current directory, which may be the subst drive V: (deploy.sh must cd to a C: directory
 before wsl.exe).  The temp dirs are removed at the end.
+
+test_cr_check_binary_allowlist (27 Oct: the two init .npz files were refused as "CR bytes"): on a throwaway git repo,
+CR bytes inside .npz / .npy / .pkl / .pt files are NOT refused and those files are in the manifest with their exact
+sha256 (and, when WSL is there, survive the simulated remote sha checks); a CR in a text file (.py, and a '.npz.txt'
+name, so the allowlist is suffix-exact) is still refused with exit 2.
 """
+import hashlib
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 S5 = os.path.dirname(HERE)
@@ -92,6 +100,68 @@ def test_deploy_remote_half():
         bad_dest(d)
 
 
+def _git(repo, *a):
+    r = subprocess.run(["git", "-C", repo, "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@t"] +
+                       list(a), capture_output=True, text=True)
+    assert r.returncode == 0, (a, r.stderr)
+    return r.stdout
+
+
+def test_cr_check_binary_allowlist():
+    repo = tempfile.mkdtemp(prefix="s5deploy_cr_")
+    try:
+        d = os.path.join(repo, SI, "experiments", "S5_3d")
+        os.makedirs(d)
+        blobs = {"init.npz": b"PK\x03\x04\r\n\x00\r\x1a\xff", "a.npy": b"\x93NUMPY\r\n", "w.pkl": b"\x80\x04\r\n.",
+                 "m.pt": b"PK\r\r\n", "ok.py": b"print(1)\n"}
+        for n, b in blobs.items():
+            with open(os.path.join(d, n), "wb") as fh:
+                fh.write(b)
+        _git(repo, "init", "-q")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "binary files with CR bytes")
+        r = subprocess.run([bash(), DEPLOY, "--dry-run", "--wt", repo, "--paths", "experiments/S5_3d"],
+                           capture_output=True, text=True)
+        assert r.returncode == 0 and "DRY RUN" in r.stdout, (r.returncode, r.stdout[-800:], r.stderr[-800:])
+        assert "REFUSE" not in r.stderr, r.stderr
+        for n, b in blobs.items():                     # every file in the manifest with its exact sha256
+            line = "%s  experiments/S5_3d/%s" % (hashlib.sha256(b).hexdigest(), n)
+            assert line in r.stdout, (n, line)
+        print("== binary allowlist: .npz .npy .pkl .pt with CR bytes accepted, all %d files in the manifest with their "
+              "sha256" % len(blobs))
+        rc, _, _ = wsl("command -v sha256sum base64 tar >/dev/null")
+        if rc == 0:                                    # the remote half's sha checks on the same binary payload
+            rc, out, err = wsl("mktemp -d /tmp/s5deploy_cr.XXXXXX")
+            home = out.strip()
+            try:
+                r2 = subprocess.run([bash(), DEPLOY, "--wt", repo, "--paths", "experiments/S5_3d", "--sim-home", home],
+                                    capture_output=True, text=True)
+                assert r2.returncode == 0 and "DEPLOY OK" in r2.stdout, (r2.returncode, (r2.stdout + r2.stderr)[-800:])
+                print("== binary payload through the simulated remote half: %s" %
+                      [ln for ln in r2.stdout.splitlines() if ln.startswith("DEPLOY OK")][0])
+            finally:
+                wsl("rm -rf -- '%s'" % home)
+        else:
+            print("== (WSL not available: remote half of the binary payload not run)")
+        for n, b in (("bad.py", b"a = 1\r\nb = 2\n"), ("x.npz.txt", b"note\r\n")):
+            with open(os.path.join(d, n), "wb") as fh:
+                fh.write(b)
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-q", "-m", "text with CR: " + n)
+            r = subprocess.run([bash(), DEPLOY, "--dry-run", "--wt", repo, "--paths", "experiments/S5_3d"],
+                               capture_output=True, text=True)
+            assert r.returncode == 2 and ("REFUSE CR bytes in experiments/S5_3d/%s" % n) in r.stderr, (
+                n, r.returncode, r.stderr[-600:])
+            assert "init.npz" not in r.stderr, r.stderr
+            os.remove(os.path.join(d, n))
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-q", "-m", "remove " + n)
+            print("== text file with CR (%s) still refused, exit 2" % n)
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
+
+
 if __name__ == "__main__":
+    test_cr_check_binary_allowlist()
     test_deploy_remote_half()
     print("ALL PASS")

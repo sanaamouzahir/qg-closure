@@ -343,3 +343,23 @@ Its findings and the fixes:
 - `g7_stamp.py --check`: OK (36 gates × 3 slurms). `bash -n` passes on all four scripts.
 - Dry runs passed for Job 1, Job 2 and both smoke modes (before the last restamp; the scripts are unchanged since then except for the sha lines).
 - Nothing submitted. Next step: the CPU smoke (HANDOFF.md).
+
+## 17. deploy.sh CR check (27 Oct, after df02a0fa)
+- Symptom: deploy refused the two init .npz files ("REFUSE CR bytes").
+- Root cause 1: the CR check was applied to every file, binary included. Fix: an explicit binary allowlist (.npz, .npy, .pkl, .pt) is exempt from the CR check only; the sha256 manifest still covers every file.
+- Root cause 2 (pre-existing, found by the new test): Git Bash's grep drops the CR of a CRLF pair, so CRLF text files passed. Fix: a byte-exact CR count with tr.
+- Test: `code/test_deploy.py::test_cr_check_binary_allowlist`, plus the existing remote-half tests. ALL PASS. Dry run of the df02a0fa payload: rc 0, 191 files, init shas as gated.
+- Standing rule: binary-vs-text decisions in deploy tooling go by an explicit extension list, and CR detection must be byte-exact, never via grep under Git Bash.
+
+## 18. Sanaa's rulings of 27 Oct, late (a)–(f): implementation
+- (a) Redeploy approved, via the launcher, after these changes. Nothing deployed by me.
+- (b) The 3-D-only first-step allowance is removed.
+  - `_solve_g7(first_est=True)` is now the 1-D g7 first step (HOI rhem3.py:951-956, 712, 934, 946): one attempt from u_P with the rate fallback on; a rate above max(0.98, 2 crate_p), or any reject, gives "first step: corrections did not contract" and then the sub-step fallback. There is no u_R / u_Q / u_H retry.
+  - New counter n_first_step_reject. The RULES_G7 header comment is updated.
+  - Test g: a first step makes one attempt with the fallback on, then goes to sub-steps with n_retry 0; a later step still does main → retry → sub-steps.
+  - Note: the nn12_job docstrings (`nnj.py:17`, `nnj_table.py:108`) still mention the allowance. They describe the earlier campaign, which ran WITH it, and are not edited here (another study).
+- (c) u* comes from the predictor only (`ustar_of`); no root ⇒ no target, counted. The distance to the accepted state is still saved as a check.
+- (d) w = min(1, max(q, 1e-2)), normalised by the training mean (`train.record_weight`). It is declared in PORT_TABLE as a ruled departure from v3.
+- (e) No step equations are stored. The full-Newton FD check now runs inside each run, on its first drawn three-step record (`data.fd_one`, meta `fdcheck`); the `data fdcheck` CLI collects them. Disk: Job 1 ≈ 112 GB, Job 2 ≈ 225 GB.
+- (f) Every record has `h` (its own dt) and `parent_dt` (the run's macro dt). Sub-step records are NOT trained on (`keep_record`; `--with-substeps` is an ablation switch, off). The inputs are unchanged.
+- Checks after (b)–(f): **18 tests pass** (the new test g, plus test d extended: no ctx on disk, the in-run fdcheck ok, parent_dt on every record, sub-steps not trained on, u* from the predictor only, the weight cap). `g7_stamp.py --check` OK. Dry runs: Job 1, Job 2 and both smoke modes pass.

@@ -462,18 +462,18 @@ def test_d_order_and_toy_wiring():
     assert any('xN' in r for r in R0) and all(float(r['d_recompute_rel']) <= 1e-12 for r in R0 if 'xN' in r)
     one = [r for r in R0 if r['kind'] == 'one' and r['accepted'] and r['has_target']]
     assert one and all(float(r['nk_vs_accepted']) <= 1e-6 for r in one), [r['nk_vs_accepted'] for r in one]   # one-step NK root == the production one-step solve (its stop 1e-7)
-    for d_ in ('ctx', ):
-        assert os.listdir(os.path.join(root, 'n2_v3_3d_base', 'train', 'toyA', 'r0', d_))
-    # the SAVED ctx (f, fm, fq, Jf dropped, re-made by full_ctx) reproduces a record's own d_k at its iterate
-    C_ = DD.make_case('toyA', root)
-    sch_ = DD.scheme(C_['prob'], C_['fields'], None, None, 'g7')
-    rr = [r for r in R0 if r['kind'] == 'three' and 'xN' in r][0]
-    rd = os.path.join(root, 'n2_v3_3d_base', 'train', rr['case'], rr['label'])
-    cx = DD.load_ctx(os.path.join(rd, 'ctx', rr['ctx_file']))
-    assert not any(k in cx for k in DD.CTX_DERIVED)
-    cx = DD.full_ctx(sch_, cx)
-    _, d_, _ = sch_.pass_map_full(DD._hist(sch_.p.xp, cx), float(cx['h']), sch_.p.xp.asarray(rr['u']))
-    assert rel(np.asarray(d_), rr['dup']) <= 1e-12, rel(np.asarray(d_), rr['dup'])
+    # ruling e: no step equations on disk; the in-run full-Newton FD check on a real record instead
+    assert not os.path.exists(os.path.join(root, 'n2_v3_3d_base', 'train', 'toyA', 'r0', 'ctx'))
+    assert m0['fdcheck'] and all(x['ok'] for x in m0['fdcheck']), m0['fdcheck']
+    fdc = DD.fdcheck(root, 'train')
+    assert fdc['ok'] and fdc['n'] >= 1, fdc
+    # ruling f: every record carries parent_dt (the run's macro dt); a sub-step record has its own, smaller dt in h
+    assert all(abs(float(r['parent_dt']) - float(r['dt'])) <= 1e-15 * float(r['dt']) for r in R0)
+    assert all(float(r['h']) < float(r['parent_dt']) for r in R0 if r['kind'] == 'one')
+    assert all(float(r['h']) == float(r['parent_dt']) for r in R0 if r['kind'] == 'three')
+    # ruling f: sub-step records are not trained on (keep_record); ruling c: u* only from the predictor
+    assert not any(T.keep_record(r, 6) for r in R0 if r['kind'] == 'one')
+    assert all(r['ustar_start'] == 'predictor' for r in R0 if r['has_target'])
     for f_ in ('candidates.json.gz', 'steps.json.gz'):
         assert os.path.exists(os.path.join(root, 'n2_v3_3d_base', 'train', 'toyA', 'r0', f_))
     with pytest.raises(SystemExit):
@@ -612,6 +612,8 @@ def test_f_draw_thirds_and_record_set():
         cj = cand[thc == j]
         man += list(cj[D.draw(rB, k[cj], D.PER_RUN // 3)])
     assert np.array_equal(idxA, np.sort(man)) and rA.bit_generator.state == rB.bit_generator.state
+    # ruling d: the record weight is capped at 1 (divergent q > 1 weighs as q = 1)
+    assert np.array_equal(T.record_weight([1e-4, 0.5, 1.0, 3.7]), np.array([1e-2, 0.5, 1.0, 1.0]))
     t2 = np.r_[np.full(2, 0.1), np.linspace(0.34, 0.99, 100)]           # third 0 has 2 candidates: its shortfall moves on
     idx2 = D.draw_thirds(np.random.default_rng(0), np.zeros(102, int), t2, 0.0, 1.0)
     assert len(idx2) == D.PER_RUN and {0, 1} <= set(idx2.tolist())
@@ -637,3 +639,34 @@ def test_f_draw_thirds_and_record_set():
         assert len(R.k_all) == 4 and R.n_skipped == 1
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def test_g_first_step_as_1d_g7():
+    """Sanaa 27 Oct: the 3-D first-step allowance is removed.  A rejected FIRST step (e_prev None) is the 1-D g7 first step
+    (HOI rhem3.py:951-956): one attempt from u_P with the rate fallback ON, then straight to the sub-step fallback -- no
+    u_Q / u_H retry; a later step keeps rule 5 (main attempt, then the retry, then sub-steps)"""
+    from ml3d.toy3d import ToyProb3D
+    from integrators.scheme import rhem3 as R3
+    P = ToyProb3D(N=4, kappa0=0.05)
+    sch = R3.RHEM3(P, fields=P.fields(), rules='g7')
+    h = 2.0 * P.h_explicit()
+    S, _ = sch.start_ramp1d(P.u0, 0.0, h)
+    assert S.get('e_prev') is None
+    calls = []
+
+    def reject(u0, st, Sd, setup, G, un, h_, tn1, theta, attempt, fb):
+        calls.append((attempt, fb))
+        raise R3._Reject('rate_gt1', 1, 2.0)
+    sch._passes_g7 = reject
+    S2, rec = sch.step(S, h)
+    assert rec['kind'] == 'three_step_substep_fallback', rec.get('kind')
+    assert calls == [('main', True)], calls                                  # one attempt, rate fallback ON
+    assert sch.cnt.d['n_first_step_reject'] == 1 and sch.cnt.d['n_retry'] == 0 and sch.cnt.d['n_subfb'] == 1
+    assert 'first step' in rec['fallback_reason']
+    calls.clear()
+    S3 = dict(S2, e_prev=1e-6)                                               # a non-first step: rule 5 still applies
+    S4, rec2 = sch.step(S3, h)
+    assert rec2['kind'] == 'three_step_substep_fallback'
+    assert calls == [('main', False), ('retry', False)], calls
+    assert sch.cnt.d['n_retry'] == 1 and sch.cnt.d['n_first_step_reject'] == 1 and sch.cnt.d['n_subfb'] == 2
+    print('(g) first step: 1 attempt (fb on) -> sub-steps, no retry; later step: main -> retry -> sub-steps')

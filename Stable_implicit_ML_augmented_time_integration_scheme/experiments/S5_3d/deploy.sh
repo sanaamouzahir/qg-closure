@@ -15,7 +15,9 @@
 # What it does:
 #   1. payload = every file tracked at <ref> under the paths, read with `git -C <wt> show <ref>:<path>` (the committed
 #      bytes, never the working copy; uncommitted changes to those files are reported and NOT shipped);
-#   2. refuses (exit 2) when any payload file contains a CR byte (the ORCD tree is LF-only: .gitattributes pins eol=lf);
+#   2. refuses (exit 2) when any TEXT payload file contains a CR byte (the ORCD tree is LF-only: .gitattributes pins
+#      eol=lf); binary files by an explicit extension allowlist (.npz .npy .pkl .pt) are exempt from this check only;
+#      every file, binary or not, is in the sha256 manifest and checked on both sides;
 #   3. manifest = sha256 of every payload file; a base64 tar.gz of the payload + manifest;
 #   4. (not --dry-run) sends it on stdin through   wsl.exe -e bash -c 'ssh orcdw "<remote script>"'   (the one ORCD access
 #      route; no retries).  The remote side unpacks into ~/.s5_deploy/<stamp>/, checks every sha256 against the manifest,
@@ -81,10 +83,14 @@ for f in "${LIST[@]}"; do
   rel="${f#$SI_REL/}"
   mkdir -p "$STAGE/payload/$(dirname "$rel")"
   git -C "$WT" show "$COMMIT:$f" > "$STAGE/payload/$rel"
-  if LC_ALL=C grep -q $'\r' "$STAGE/payload/$rel"; then
-    echo "REFUSE CR bytes in $rel" >&2
-    BAD=1
-  fi
+  case "$rel" in
+    *.npz|*.npy|*.pkl|*.pt) ;;      # binary allowlist: CR bytes are data there, not line endings (the sha check still applies)
+    # count CR bytes with tr (byte-exact): Git Bash's grep reads text mode and drops the CR of a CRLF pair (27 Oct)
+    *) if [ "$(LC_ALL=C tr -dc '\r' < "$STAGE/payload/$rel" | wc -c)" -gt 0 ]; then
+         echo "REFUSE CR bytes in $rel" >&2
+         BAD=1
+       fi ;;
+  esac
   man_line "$rel" >> "$STAGE/payload/MANIFEST.sha256"
 done
 [ $BAD -eq 0 ] || { echo "deploy.sh: refused (CR bytes)"; exit 2; }

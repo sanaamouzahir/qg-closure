@@ -8,7 +8,8 @@ N_2  target per cell and field  y = (u* - u^(k) - dup_k) / s  [variant 'picard',
                                 y = (x_N - dup_k) / s,  x_N = (I - Phi'(u_k))^-1 dup_k  [variant 'newton', spec v3 1b],
      s = max(q, 1e-3) max|dup_k| per field (features.pass_channels); left out: the placeholder records (pass 0 before any
      measured contraction rate: the explicit flag of spec v4 1c, replacing v3's q >= 0.999 value filter), records without
-     a root (has_target 0), and -- only with --no-substeps -- the one-step sub-step records; loss mean over cells and fields of w (net - y)^2, w = max(q, 1e-2) / mean over the training
+     a root (has_target 0), and the one-step sub-step records (ruling f, 27 Oct: saved for reporting and grouping only; training
+     uses the original-dt records, rejected and divergent attempts included); loss mean over cells and fields of w (net - y)^2, w = min(1, max(q, 1e-2)) / mean over the training
      records (--rate-weight); validation mse weighted the same way; Adam(lr 2e-3, weight_decay 1e-6 coupled), StepLR
      (x 0.3 every epochs // 3 epochs), batch 32, 120 epochs, early stopping patience 40 on the validation loss, best state
      kept; init seed 0.  --loop: the '<split>_loop' records are added to both training and validation; the net is trained
@@ -68,7 +69,12 @@ def target_of(r, s, variant):
 
 
 # ------------------------------------------------------------------------------------------------ N_2 (train.py:57-91)
-SUBSTEPS = [True]                    # spec v4 1c: the sub-step records are kept (flagged); --no-substeps leaves them out
+SUBSTEPS = [False]                   # ruling f (27 Oct): sub-step records are NOT trained on (reporting only); --with-substeps = ablation switch, off
+
+
+def record_weight(Q):
+    """w = min(1, max(q, 1e-2)) before the normalisation by the training mean (ruling d, 27 Oct; v3: max(q, 1e-2))"""
+    return np.minimum(1.0, np.maximum(np.asarray(Q, dtype=np.float64), 1e-2))
 
 
 class _Count:
@@ -403,8 +409,10 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
         raise ValueError('N2 %s: empty training set (%d pass records read from %s, %s dropped)' % (name, tr.n, tr_s, dtr))
     if not Xv:
         raise ValueError('N2 %s: empty validation set (%d pass records read from %s, %s dropped)' % (name, va.n, va_s, dva))
-    W = np.maximum(Q, 1e-2) if rate_weight else np.ones(len(Q))
-    Wv = np.maximum(Qv, 1e-2) if rate_weight else np.ones(len(Qv))
+    # the record weight (ruling d, 27 Oct: capped at 1, a ruled departure from v3's max(q, 1e-2), T1:152): divergent
+    # records (q > 1, kept by spec v4 1c) weigh no more than a q = 1 record; normalised by the training mean as before
+    W = record_weight(Q) if rate_weight else np.ones(len(Q))
+    Wv = record_weight(Qv) if rate_weight else np.ones(len(Qv))
     Wv = Wv / W.mean()
     W = W / W.mean()
     net = Mo.build('N2', arch, X[0].shape[0], Y[0].shape[0], d=3, seed=seed, name=name)
@@ -493,7 +501,7 @@ def _cli(a):
         return f(a[a.index(k) + 1]) if k in a else dflt
     if kind != 'N2':
         raise SystemExit('train: kind must be N2 (the 3-D port has no N3 here), got %r' % kind)
-    SUBSTEPS[0] = '--no-substeps' not in a
+    SUBSTEPS[0] = '--with-substeps' in a
     root, models = opt('--root', None), opt('--models', None)
     if not root or not models:
         raise SystemExit('--root and --models are required')
