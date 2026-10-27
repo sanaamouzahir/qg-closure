@@ -1,0 +1,3 @@
+**Figure error_vs_wall/TGVL_64/error_vs_wall_TGVL_64.png**
+
+Error at the final time against plain wall time, Taylor–Green 64³. One line per method over its stable step sizes $\Delta t$ (one marker per step size; the step size is not labelled on the axes). $e_T = \|u(T) - u_{\rm ref}(T)\|_w$: the error at the final time $T$ in the scheme's weighted norm $\|\cdot\|_w$, against the RK3 reference state at $T$. Plain wall time = the median of the timed runs of the full march in seconds, compile excluded. Population: every evaluated step-size rung of this case whose run is stable (status ok, finite end state, $e_T \le 10$) and has both numbers; unstable rungs, and rungs without a reference error or without a cost, are omitted (none omitted).

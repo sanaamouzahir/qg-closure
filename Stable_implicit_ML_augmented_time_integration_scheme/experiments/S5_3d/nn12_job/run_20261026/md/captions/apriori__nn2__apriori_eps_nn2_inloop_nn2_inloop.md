@@ -1,0 +1,3 @@
+**Figure apriori/nn2/apriori_eps_nn2_inloop_nn2_inloop.png**
+
+Step 2: ML increment correction, net = learned pass correction (in-loop round). A-priori median of $\epsilon = \|c_\theta - c^*\|_w / \|c^*\|_w$, $c_\theta$ = the net's correction of a pass, $c^* = u^* - \Phi(u)$ = the exact (Newton-type) correction target at the design iterate $u$ against the absolute step size $\Delta t$, one line per case (solid = validation samples, dashed = test samples). Population: every finite stored sample of that (split, case, $\Delta t$) cell (non-finite samples dropped and counted by the trainer); median over samples.

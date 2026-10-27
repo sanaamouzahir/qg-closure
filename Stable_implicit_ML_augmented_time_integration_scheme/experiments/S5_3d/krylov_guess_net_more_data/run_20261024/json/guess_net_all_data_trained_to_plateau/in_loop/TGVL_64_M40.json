@@ -1,0 +1,510 @@
+{
+ "case": "TGVL_64",
+ "M": 40,
+ "arm": "net",
+ "arm_text": "x0 = dup_k + s N2-guess(features) (one action + features + net)",
+ "campaign": "krylov_guess_net_more_data_20261024",
+ "departure": "DEPARTURE: Newton-Krylov inside the three-step step departs from the 22 Oct 'no Newton anywhere' rule; Sanaa approved it for this pilot only.",
+ "split": "test",
+ "job": "26808086",
+ "node": "node3302",
+ "nk_options": {
+  "inner": "nk",
+  "nk_L": "pred",
+  "nk_J": "un",
+  "nk_pc": "cycles",
+  "nk_pc_cycles": 2,
+  "nk_restart": 10,
+  "nk_tau_in": 0.003,
+  "nk_inner_cap": 100,
+  "nk_outer_cap": 10,
+  "nk_guard_c": 0.001,
+  "nk_guess": "net"
+ },
+ "gpu": "NVIDIA L40S",
+ "net": "guess_net_all_data_trained_to_plateau",
+ "net_macs_per_point": 3240,
+ "Nt": 5,
+ "dt": 0.0163206010954312,
+ "M_effective": 40.0,
+ "h_rk3": 0.00040801502738578,
+ "T": 1.281605507988253,
+ "cend": 200,
+ "dx": [
+  0.015625,
+  0.015625,
+  0.015625
+ ],
+ "acoustic_cfl_u0": 1.4119161936500382,
+ "status": "ok",
+ "fail_reason": null,
+ "errors": {
+  "120": 1.2373390015444962e-07,
+  "160": 4.1602429049052465e-07,
+  "200": 6.022681924087947e-07
+ },
+ "wall_cold_s": 66.3543855175376,
+ "err_T": 6.022681924087947e-07,
+ "finite_end": true,
+ "timed_equals_cold_end_state": true,
+ "wall_s": 11.128217331133783,
+ "wall_per_h_unit_s": 0.055641086655668914,
+ "gpu_memory_after_timed": {
+  "peak_bytes_in_use": 2192983552,
+  "bytes_in_use": 334909696,
+  "bytes_limit": 45285900288
+ },
+ "counters": {
+  "n_f": 73,
+  "n_J": 243,
+  "n_H": 0,
+  "n_L": 840,
+  "n_S_real": 143,
+  "n_S_cplx": 143,
+  "n_actions": 61,
+  "n_krylov": 86,
+  "n_corr": 56,
+  "n_resid": 6,
+  "n_corr_func": 52,
+  "n_corr_newton": 4,
+  "n_switch": 0,
+  "n_rho": 0,
+  "n_pass": 0,
+  "n_Lrefresh": 18,
+  "n_Lform": 31,
+  "n_predfb": 0,
+  "n_predguard": 0,
+  "n_firstest": 1,
+  "n_NN": 4,
+  "n_MAC": 3397386240,
+  "n_feat": 4,
+  "n_est_check": 0,
+  "n_subfb": 0,
+  "n_starthalve": 0,
+  "n_rampsteps": 9,
+  "n_inadm": 0,
+  "n_Lrefresh_pass": 0,
+  "n_Lrefresh_sub": 18
+ },
+ "ledger_by_role": {
+  "start": {
+   "f": 64,
+   "jv": 62,
+   "L_form[3d]": 27,
+   "scale[n=1310720]": 499,
+   "axpy[n=1310720]": 1580,
+   "L_apply": 368,
+   "norm[n=1310720]": 88,
+   "admissible": 18,
+   "solve_r": 52,
+   "solve_setup_r": 27,
+   "gmres_it_r": 349,
+   "vcycle_r": 349,
+   "solve_c": 52,
+   "solve_setup_c": 27,
+   "gmres_it_c": 349,
+   "vcycle_c": 349,
+   "vop[n=1310720]": 52
+  },
+  "pred": {
+   "axpy[n=1310720]": 66,
+   "scale[n=1310720]": 18,
+   "L_form[3d]": 2,
+   "L_apply": 16
+  },
+  "einv": {
+   "solve_r": 5,
+   "solve_setup_r": 2,
+   "gmres_it_r": 43,
+   "vcycle_r": 43,
+   "solve_c": 5,
+   "solve_setup_c": 2,
+   "gmres_it_c": 46,
+   "vcycle_c": 46,
+   "scale[n=1310720]": 5,
+   "vop[n=1310720]": 5,
+   "axpy[n=1310720]": 5
+  },
+  "main": {
+   "admissible": 8,
+   "axpy[n=1310720]": 38,
+   "norm[n=1310720]": 34,
+   "L_form[3d]": 2,
+   "scale[n=1310720]": 6,
+   "L_apply": 4
+  },
+  "est": {
+   "f": 3,
+   "L_apply": 4,
+   "jv": 3,
+   "axpy[n=1310720]": 32,
+   "scale[n=1310720]": 11,
+   "norm[n=1310720]": 5
+  },
+  "nk_resid": {
+   "f": 6,
+   "jv": 6,
+   "axpy[n=1310720]": 102,
+   "scale[n=1310720]": 24,
+   "L_apply": 18
+  },
+  "nk_guess": {
+   "solve_r": 4,
+   "solve_setup_r": 2,
+   "gmres_it_r": 36,
+   "vcycle_r": 36,
+   "solve_c": 4,
+   "solve_setup_c": 2,
+   "gmres_it_c": 38,
+   "vcycle_c": 38,
+   "scale[n=1310720]": 12,
+   "vop[n=1310720]": 4,
+   "axpy[n=1310720]": 8,
+   "kappa": 4,
+   "speed": 4,
+   "feat[pass_channels]": 4,
+   "nn[guess_net_all_data_trained_to_plateau]": 4
+  },
+  "nk_gcro": {
+   "norm[n=1310720]": 186,
+   "axpy[n=1310720]": 7542,
+   "dot[n=1310720]": 3402,
+   "scale[n=1310720]": 164
+  },
+  "nk_krylov": {
+   "jv": 172,
+   "L_apply": 430,
+   "axpy[n=1310720]": 946,
+   "scale[n=1310720]": 344
+  },
+  "nk_pc": {
+   "solve_r": 82,
+   "gmres_it_r": 164,
+   "vcycle_r": 164,
+   "solve_c": 82,
+   "gmres_it_c": 164,
+   "vcycle_c": 164,
+   "scale[n=1310720]": 82,
+   "vop[n=1310720]": 82,
+   "axpy[n=1310720]": 82
+  }
+ },
+ "nk_loops": [
+  {
+   "t": 1.2652849068928216,
+   "npass": 2,
+   "clause": "E1",
+   "status": "ok",
+   "G0": 0.0001011470754908363,
+   "vectors_per_pass": [
+    20,
+    21
+   ],
+   "vectors": 41,
+   "pc_applies": 41,
+   "kept_final": 41,
+   "kept_cap_hit": false,
+   "inner_status": [
+    "ok",
+    "ok"
+   ],
+   "G_over_G0": [
+    0.015520141594412394,
+    0.00018222626200308848
+   ],
+   "contraction": [
+    0.015520141594412394,
+    0.011741275741240278
+   ],
+   "d": [
+    1.1513316329354044e-05,
+    6.521907490539945e-08
+   ],
+   "r0": [
+    2.657420846503857,
+    10.009911178855333
+   ],
+   "proj_ratio": [
+    2.657420846503857,
+    9.43057301483194
+   ],
+   "e_prev": 6.018083153709126e-06,
+   "guard_refusals": 0,
+   "stall_deferred": 0,
+   "floor": null,
+   "wall_s": 2.8010253477841616
+  },
+  {
+   "t": 1.2816055079882527,
+   "npass": 2,
+   "clause": "E1",
+   "status": "ok",
+   "G0": 6.204998965227665e-05,
+   "vectors_per_pass": [
+    20,
+    21
+   ],
+   "vectors": 41,
+   "pc_applies": 41,
+   "kept_final": 41,
+   "kept_cap_hit": false,
+   "inner_status": [
+    "ok",
+    "ok"
+   ],
+   "G_over_G0": [
+    0.016523906071394232,
+    0.0002001237397480737
+   ],
+   "contraction": [
+    0.016523906071394232,
+    0.012111164205570187
+   ],
+   "d": [
+    8.615504732250239e-06,
+    4.296150066725013e-08
+   ],
+   "r0": [
+    1.935954722192799,
+    8.314877094846917
+   ],
+   "proj_ratio": [
+    1.935954722192799,
+    8.273287125594894
+   ],
+   "e_prev": 5.57698846522523e-07,
+   "guard_refusals": 0,
+   "stall_deferred": 0,
+   "floor": null,
+   "wall_s": 2.7618756452575326
+  }
+ ],
+ "steps": [
+  {
+   "step": 0,
+   "t": 1.2652849068928216,
+   "kind": "three_step",
+   "full_actions": 5,
+   "pc_applies": 41,
+   "tangents": 91,
+   "tangents_krylov": 86,
+   "f": 5,
+   "L_apply": 237,
+   "L_form": 2,
+   "vcycles_pc": 164,
+   "vcycles_full": 91,
+   "by_role": {
+    "einv": {
+     "axpy[n=1310720]": 3,
+     "gmres_it_c": 28,
+     "gmres_it_r": 26,
+     "scale[n=1310720]": 3,
+     "solve_c": 3,
+     "solve_r": 3,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "vcycle_c": 28,
+     "vcycle_r": 26,
+     "vop[n=1310720]": 3
+    },
+    "est": {
+     "L_apply": 3,
+     "axpy[n=1310720]": 20,
+     "f": 2,
+     "jv": 2,
+     "norm[n=1310720]": 3,
+     "scale[n=1310720]": 7
+    },
+    "main": {
+     "L_apply": 2,
+     "L_form[3d]": 1,
+     "admissible": 4,
+     "axpy[n=1310720]": 19,
+     "norm[n=1310720]": 17,
+     "scale[n=1310720]": 3
+    },
+    "nk_gcro": {
+     "axpy[n=1310720]": 3771,
+     "dot[n=1310720]": 1701,
+     "norm[n=1310720]": 93,
+     "scale[n=1310720]": 82
+    },
+    "nk_guess": {
+     "axpy[n=1310720]": 4,
+     "feat[pass_channels]": 2,
+     "gmres_it_c": 19,
+     "gmres_it_r": 18,
+     "kappa": 2,
+     "nn[guess_net_all_data_trained_to_plateau]": 2,
+     "scale[n=1310720]": 6,
+     "solve_c": 2,
+     "solve_r": 2,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "speed": 2,
+     "vcycle_c": 19,
+     "vcycle_r": 18,
+     "vop[n=1310720]": 2
+    },
+    "nk_krylov": {
+     "L_apply": 215,
+     "axpy[n=1310720]": 473,
+     "jv": 86,
+     "scale[n=1310720]": 172
+    },
+    "nk_pc": {
+     "axpy[n=1310720]": 41,
+     "gmres_it_c": 82,
+     "gmres_it_r": 82,
+     "scale[n=1310720]": 41,
+     "solve_c": 41,
+     "solve_r": 41,
+     "vcycle_c": 82,
+     "vcycle_r": 82,
+     "vop[n=1310720]": 41
+    },
+    "nk_resid": {
+     "L_apply": 9,
+     "axpy[n=1310720]": 51,
+     "f": 3,
+     "jv": 3,
+     "scale[n=1310720]": 12
+    },
+    "pred": {
+     "L_apply": 8,
+     "L_form[3d]": 1,
+     "axpy[n=1310720]": 33,
+     "scale[n=1310720]": 9
+    }
+   },
+   "nk_passes": 2,
+   "vectors_per_pass": [
+    20,
+    21
+   ],
+   "stop": "nk_E1",
+   "wall_s": 3.2145824199542403
+  },
+  {
+   "step": 1,
+   "t": 1.2816055079882527,
+   "kind": "three_step",
+   "full_actions": 4,
+   "pc_applies": 41,
+   "tangents": 90,
+   "tangents_krylov": 86,
+   "f": 4,
+   "L_apply": 235,
+   "L_form": 2,
+   "vcycles_pc": 164,
+   "vcycles_full": 72,
+   "by_role": {
+    "einv": {
+     "axpy[n=1310720]": 2,
+     "gmres_it_c": 18,
+     "gmres_it_r": 17,
+     "scale[n=1310720]": 2,
+     "solve_c": 2,
+     "solve_r": 2,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "vcycle_c": 18,
+     "vcycle_r": 17,
+     "vop[n=1310720]": 2
+    },
+    "est": {
+     "L_apply": 1,
+     "axpy[n=1310720]": 12,
+     "f": 1,
+     "jv": 1,
+     "norm[n=1310720]": 2,
+     "scale[n=1310720]": 4
+    },
+    "main": {
+     "L_apply": 2,
+     "L_form[3d]": 1,
+     "admissible": 4,
+     "axpy[n=1310720]": 19,
+     "norm[n=1310720]": 17,
+     "scale[n=1310720]": 3
+    },
+    "nk_gcro": {
+     "axpy[n=1310720]": 3771,
+     "dot[n=1310720]": 1701,
+     "norm[n=1310720]": 93,
+     "scale[n=1310720]": 82
+    },
+    "nk_guess": {
+     "axpy[n=1310720]": 4,
+     "feat[pass_channels]": 2,
+     "gmres_it_c": 19,
+     "gmres_it_r": 18,
+     "kappa": 2,
+     "nn[guess_net_all_data_trained_to_plateau]": 2,
+     "scale[n=1310720]": 6,
+     "solve_c": 2,
+     "solve_r": 2,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "speed": 2,
+     "vcycle_c": 19,
+     "vcycle_r": 18,
+     "vop[n=1310720]": 2
+    },
+    "nk_krylov": {
+     "L_apply": 215,
+     "axpy[n=1310720]": 473,
+     "jv": 86,
+     "scale[n=1310720]": 172
+    },
+    "nk_pc": {
+     "axpy[n=1310720]": 41,
+     "gmres_it_c": 82,
+     "gmres_it_r": 82,
+     "scale[n=1310720]": 41,
+     "solve_c": 41,
+     "solve_r": 41,
+     "vcycle_c": 82,
+     "vcycle_r": 82,
+     "vop[n=1310720]": 41
+    },
+    "nk_resid": {
+     "L_apply": 9,
+     "axpy[n=1310720]": 51,
+     "f": 3,
+     "jv": 3,
+     "scale[n=1310720]": 12
+    },
+    "pred": {
+     "L_apply": 8,
+     "L_form[3d]": 1,
+     "axpy[n=1310720]": 33,
+     "scale[n=1310720]": 9
+    }
+   },
+   "nk_passes": 2,
+   "vectors_per_pass": [
+    20,
+    21
+   ],
+   "stop": "nk_E1",
+   "wall_s": 2.9656881373375654
+  }
+ ],
+ "nsubfb": 0,
+ "nk_iterations_per_step_mean": 2.0,
+ "vectors_per_iteration_mean": 20.5,
+ "r0_median": 5.486148970675387,
+ "r0_by_iteration": {
+  "0": 2.296687784348328,
+  "1": 9.162394136851125
+ },
+ "full_actions_per_step_mean": 4.5,
+ "tangents_per_step_mean": 90.5,
+ "pc_applies_per_step_mean": 41.0,
+ "steady_step_wall_s": 2.9656881373375654,
+ "steady_wall_per_h_unit_s": 0.07414220343343914,
+ "wall_total_s": 182.4579136930406,
+ "change": "ONE change vs job 26659970: training-set size 34 -> ~206 samples (same cases, rungs, net, target, seat); every arm trained to plateau with the same optimizer-step budget",
+ "arm_folder": "guess_net_all_data_trained_to_plateau"
+}

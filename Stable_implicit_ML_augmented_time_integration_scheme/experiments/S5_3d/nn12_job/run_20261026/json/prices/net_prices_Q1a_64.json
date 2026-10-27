@@ -1,0 +1,67 @@
+{
+ "rows": [
+  {
+   "key": "feat[nn1_channels]",
+   "median_s": 0.003320283256471157,
+   "round_medians_s": "0.00332886;0.00332028;0.00331966",
+   "note": "feature build (EXCLUDED from the cost, reported apart)"
+  },
+  {
+   "key": "feat[nn2_channels]",
+   "median_s": 0.00415969081223011,
+   "round_medians_s": "0.00412083;0.00415969;0.00418065",
+   "note": "feature build (EXCLUDED from the cost, reported apart)"
+  },
+  {
+   "key": "nn[nn1]",
+   "median_s": 0.001280718483030796,
+   "round_medians_s": "0.00127147;0.00128072;0.00129199",
+   "note": "measured GPU forward; 1-D arithmetic price 0.09738832712173462 s"
+  },
+  {
+   "key": "nn[nn2_inloop]",
+   "median_s": 0.0008032554760575294,
+   "round_medians_s": "0.000803255;0.000802984;0.000818478",
+   "note": "measured GPU forward; 1-D arithmetic price 0.026990479230880736 s"
+  },
+  {
+   "key": "nn[nn2_offline_exact]",
+   "median_s": 0.0008153673261404037,
+   "round_medians_s": "0.00081098;0.000815367;0.000828779",
+   "note": "measured GPU forward; 1-D arithmetic price 0.026990479230880736 s"
+  },
+  {
+   "key": "nn[nn2_offline_newton]",
+   "median_s": 0.0008311234414577484,
+   "round_medians_s": "0.000818565;0.000831123;0.000840703",
+   "note": "measured GPU forward; 1-D arithmetic price 0.026990479230880736 s"
+  }
+ ],
+ "arith": {
+  "nn1": {
+   "measured_s": 0.001280718483030796,
+   "arith_s": 0.09738832712173462,
+   "macs_per_point": 4176,
+   "b_axpy": 8.845404408930335e-11
+  },
+  "nn2_inloop": {
+   "measured_s": 0.0008032554760575294,
+   "arith_s": 0.026990479230880736,
+   "macs_per_point": 1152,
+   "b_axpy": 8.845404408930335e-11
+  },
+  "nn2_offline_exact": {
+   "measured_s": 0.0008153673261404037,
+   "arith_s": 0.026990479230880736,
+   "macs_per_point": 1152,
+   "b_axpy": 8.845404408930335e-11
+  },
+  "nn2_offline_newton": {
+   "measured_s": 0.0008311234414577484,
+   "arith_s": 0.026990479230880736,
+   "macs_per_point": 1152,
+   "b_axpy": 8.845404408930335e-11
+  }
+ },
+ "table": "/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/nn12_job/run_20261026/prices/Q1a_64/prices3d_Q1a_64_N64_gpu_NVIDIA_L40S.csv"
+}

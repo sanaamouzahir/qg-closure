@@ -1,0 +1,13 @@
+{
+ "status": "error:ValueError",
+ "error": "oracle start: no reference state at c = 32.0 and / or 64.0",
+ "traceback": "Traceback (most recent call last):\n  File \"/orcd/home/002/sanaamz/s5_trees/aa1b44f8/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/cost_at_matched_accuracy/code/cam.py\", line 110, in cell\n    row = S5R.cell(case, scheme, M, int(a.repeats))\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/orcd/home/002/sanaamz/s5_trees/aa1b44f8/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/code/s5_run.py\", line 476, in cell\n    u, t, wall0, info0 = run(case, M, obs=obs)               # cold run: compiles; errors observed (host syncs)\n                         ^^^^^^^^^^^^^^^^^^^^^\n  File \"/orcd/home/002/sanaamz/s5_trees/aa1b44f8/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/code/s5_run.py\", line 404, in run_rhem3_oracle\n    return run_rhem3(case, M, obs=obs, oracle=True)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/orcd/home/002/sanaamz/s5_trees/aa1b44f8/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/code/s5_run.py\", line 303, in run_rhem3\n    raise ValueError(\"oracle start: no reference state at c = %s and / or %s\" % (Meff, 2 * Meff))\nValueError: oracle start: no reference state at c = 32.0 and / or 64.0\n",
+ "case": "HOT_64",
+ "M": 32,
+ "method": "oracle_start",
+ "method_words": "three-step scheme, exact start history (diagnostic)",
+ "best_arm": "warm_n3",
+ "campaign": "cost_at_matched_accuracy_20261025",
+ "job": "26839273",
+ "node": "node3504"
+}

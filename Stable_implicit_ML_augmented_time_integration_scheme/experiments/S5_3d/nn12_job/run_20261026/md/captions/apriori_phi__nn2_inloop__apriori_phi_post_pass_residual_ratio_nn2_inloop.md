@@ -1,0 +1,3 @@
+**Figure apriori_phi/nn2_inloop/apriori_phi_post_pass_residual_ratio_nn2_inloop.png**
+
+Step 2: ML increment correction, net = learned pass correction (in-loop round). Median of $\|d(u_k + D_k)\|_w / \|d(u_k + d_k)\|_w$, $d(u) = \Phi(u) - u$, $d_k = d(u_k)$, $D_k = d_k + c_\theta$ = the corrected increment (ratio $< 1$: the corrected pass leaves a smaller residual than plain Picard) against the absolute step size $\Delta t$, one line per case, from one extra evaluation of the step map $\Phi$ per sample. Population: the validation / test samples of each case at that $\Delta t$ (for the pass correction: the first-pass design records only); median over samples.

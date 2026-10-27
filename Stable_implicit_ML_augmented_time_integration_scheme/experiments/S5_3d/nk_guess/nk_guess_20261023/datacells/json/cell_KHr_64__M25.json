@@ -1,0 +1,966 @@
+{
+ "case": "KHr_64",
+ "M": 25,
+ "campaign": "nk_guess_20261023",
+ "departure": "DEPARTURE: Newton-Krylov inside the three-step step departs from the 22 Oct 'no Newton anywhere' rule; Sanaa approved it for this pilot only.",
+ "split": "train",
+ "job": "26659970",
+ "node": "node3005",
+ "nk_options": {
+  "inner": "nk",
+  "nk_L": "pred",
+  "nk_J": "un",
+  "nk_pc": "cycles",
+  "nk_pc_cycles": 2,
+  "nk_restart": 10,
+  "nk_tau_in": 0.003,
+  "nk_inner_cap": 100,
+  "nk_outer_cap": 10,
+  "nk_guard_c": 0.001
+ },
+ "gpu": "NVIDIA L40S",
+ "x64": true,
+ "info": {
+  "h_rk3": 0.0003834593551573516,
+  "t0": 1.6003562338377446,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "N": 64,
+  "reference": {
+   "dir": "/orcd/pool/005/sanaamz/E31/DS/ref",
+   "key": "KHr_64",
+   "recon": "UPWIND5",
+   "src": "lane DS REF (400)"
+  },
+  "context": "E31 (make_ctx31)"
+ },
+ "Nt": 8,
+ "dt": 0.00958648387893379,
+ "M_effective": 25.0,
+ "h_rk3": 0.0003834593551573516,
+ "T": 1.677048104869215,
+ "cend": 200,
+ "dx": [
+  0.015625,
+  0.015625,
+  0.015625
+ ],
+ "acoustic_cfl_u0": 1.2230442694086832,
+ "beyond_acoustic_envelope": false,
+ "wall_cold_s": 62.90165560413152,
+ "status": "ok",
+ "fail_reason": null,
+ "errors": {
+  "75": 2.4365106336979037e-07,
+  "100": 9.450723571559178e-07,
+  "125": 1.5868817566004427e-06,
+  "150": 1.7874744208684853e-06,
+  "175": 2.058896895558213e-06,
+  "200": 2.018948137352286e-06
+ },
+ "t_end": 1.6770481048692143,
+ "lands_on_T": true,
+ "err_T": 2.018948137352286e-06,
+ "finite_end": true,
+ "wall_s": 12.025218196213245,
+ "wall_per_h_unit_s": 0.06012609098106623,
+ "gpu_memory_after_timed": {
+  "peak_bytes_in_use": 1897268224,
+  "bytes_in_use": 342494720,
+  "bytes_limit": 45285900288
+ },
+ "timed_equals_cold_end_state": true,
+ "counters": {
+  "n_f": 68,
+  "n_J": 342,
+  "n_H": 0,
+  "n_L": 1079,
+  "n_S_real": 184,
+  "n_S_cplx": 184,
+  "n_actions": 46,
+  "n_krylov": 138,
+  "n_corr": 45,
+  "n_resid": 15,
+  "n_corr_func": 35,
+  "n_corr_newton": 10,
+  "n_switch": 0,
+  "n_rho": 0,
+  "n_pass": 0,
+  "n_Lrefresh": 19,
+  "n_Lform": 38,
+  "n_predfb": 0,
+  "n_predguard": 0,
+  "n_firstest": 1,
+  "n_NN": 0,
+  "n_MAC": 0,
+  "n_feat": 0,
+  "n_est_check": 0,
+  "n_subfb": 0,
+  "n_starthalve": 0,
+  "n_rampsteps": 9,
+  "n_inadm": 0,
+  "n_Lrefresh_pass": 0,
+  "n_Lrefresh_sub": 19
+ },
+ "ledger_by_role": {
+  "start": {
+   "f": 47,
+   "jv": 45,
+   "L_form[3d]": 28,
+   "scale[n=1310720]": 385,
+   "axpy[n=1310720]": 1260,
+   "L_apply": 287,
+   "norm[n=1310720]": 71,
+   "admissible": 18,
+   "solve_r": 35,
+   "solve_setup_r": 28,
+   "gmres_it_r": 204,
+   "vcycle_r": 204,
+   "solve_c": 35,
+   "solve_setup_c": 28,
+   "gmres_it_c": 209,
+   "vcycle_c": 209,
+   "vop[n=1310720]": 35
+  },
+  "pred": {
+   "axpy[n=1310720]": 165,
+   "scale[n=1310720]": 45,
+   "L_form[3d]": 5,
+   "L_apply": 40
+  },
+  "einv": {
+   "solve_r": 11,
+   "solve_setup_r": 5,
+   "gmres_it_r": 89,
+   "vcycle_r": 89,
+   "solve_c": 11,
+   "solve_setup_c": 5,
+   "gmres_it_c": 94,
+   "vcycle_c": 94,
+   "scale[n=1310720]": 11,
+   "vop[n=1310720]": 11,
+   "axpy[n=1310720]": 11
+  },
+  "main": {
+   "admissible": 20,
+   "axpy[n=1310720]": 95,
+   "norm[n=1310720]": 85,
+   "L_form[3d]": 5,
+   "scale[n=1310720]": 15,
+   "L_apply": 10
+  },
+  "est": {
+   "f": 6,
+   "L_apply": 7,
+   "jv": 6,
+   "axpy[n=1310720]": 68,
+   "scale[n=1310720]": 23,
+   "norm[n=1310720]": 11
+  },
+  "nk_resid": {
+   "f": 15,
+   "jv": 15,
+   "axpy[n=1310720]": 255,
+   "scale[n=1310720]": 60,
+   "L_apply": 45
+  },
+  "nk_gcro": {
+   "norm[n=1310720]": 316,
+   "dot[n=1310720]": 3878,
+   "axpy[n=1310720]": 8782,
+   "scale[n=1310720]": 286
+  },
+  "nk_pc": {
+   "solve_r": 138,
+   "solve_setup_r": 5,
+   "gmres_it_r": 276,
+   "vcycle_r": 276,
+   "solve_c": 138,
+   "solve_setup_c": 5,
+   "gmres_it_c": 276,
+   "vcycle_c": 276,
+   "scale[n=1310720]": 138,
+   "vop[n=1310720]": 138,
+   "axpy[n=1310720]": 138
+  },
+  "nk_krylov": {
+   "jv": 276,
+   "L_apply": 690,
+   "axpy[n=1310720]": 1518,
+   "scale[n=1310720]": 552
+  }
+ },
+ "nk_loops": [
+  {
+   "t": 1.6387021693534796,
+   "npass": 2,
+   "clause": "E1",
+   "status": "ok",
+   "G0": 5.2900674430585264e-05,
+   "vectors_per_pass": [
+    13,
+    14
+   ],
+   "vectors": 27,
+   "pc_applies": 27,
+   "kept_final": 27,
+   "kept_cap_hit": false,
+   "inner_status": [
+    "ok",
+    "ok"
+   ],
+   "G_over_G0": [
+    0.010114886678066053,
+    0.00012532210385802293
+   ],
+   "contraction": [
+    0.010114886678066053,
+    0.012389867316040389
+   ],
+   "d": [
+    3.033594354037015e-05,
+    2.0800456387408519e-07
+   ],
+   "r0": [
+    null,
+    null
+   ],
+   "proj_ratio": [
+    1.0,
+    0.9887828455187648
+   ],
+   "e_prev": 1.134608243928536e-05,
+   "guard_refusals": 0,
+   "stall_deferred": 0,
+   "floor": null,
+   "wall_s": 1.5226911148056388
+  },
+  {
+   "t": 1.6482886532324132,
+   "npass": 2,
+   "clause": "E1",
+   "status": "ok",
+   "G0": 4.039821133642395e-05,
+   "vectors_per_pass": [
+    13,
+    14
+   ],
+   "vectors": 27,
+   "pc_applies": 27,
+   "kept_final": 27,
+   "kept_cap_hit": false,
+   "inner_status": [
+    "ok",
+    "ok"
+   ],
+   "G_over_G0": [
+    0.00954314218937044,
+    0.00011373133178781903
+   ],
+   "contraction": [
+    0.00954314218937044,
+    0.01191759794949905
+   ],
+   "d": [
+    2.3960982155443465e-05,
+    1.6331940482413676e-07
+   ],
+   "r0": [
+    null,
+    null
+   ],
+   "proj_ratio": [
+    1.0,
+    0.9867996340589961
+   ],
+   "e_prev": 1.4901014485617994e-06,
+   "guard_refusals": 0,
+   "stall_deferred": 0,
+   "floor": null,
+   "wall_s": 1.553480221889913
+  },
+  {
+   "t": 1.657875137111347,
+   "npass": 2,
+   "clause": "E1",
+   "status": "ok",
+   "G0": 3.132867202032633e-05,
+   "vectors_per_pass": [
+    14,
+    14
+   ],
+   "vectors": 28,
+   "pc_applies": 28,
+   "kept_final": 28,
+   "kept_cap_hit": false,
+   "inner_status": [
+    "ok",
+    "ok"
+   ],
+   "G_over_G0": [
+    0.009043401713443654,
+    0.00011634984931124847
+   ],
+   "contraction": [
+    0.009043401713443654,
+    0.012865717237606088
+   ],
+   "d": [
+    1.7958874481334327e-05,
+    1.1426115919036068e-07
+   ],
+   "r0": [
+    null,
+    null
+   ],
+   "proj_ratio": [
+    1.0,
+    0.9829514091836519
+   ],
+   "e_prev": 1.213521143468656e-06,
+   "guard_refusals": 0,
+   "stall_deferred": 0,
+   "floor": null,
+   "wall_s": 1.6111366478726268
+  },
+  {
+   "t": 1.6674616209902806,
+   "npass": 2,
+   "clause": "E1",
+   "status": "ok",
+   "G0": 2.357470761838279e-05,
+   "vectors_per_pass": [
+    14,
+    14
+   ],
+   "vectors": 28,
+   "pc_applies": 28,
+   "kept_final": 28,
+   "kept_cap_hit": false,
+   "inner_status": [
+    "ok",
+    "ok"
+   ],
+   "G_over_G0": [
+    0.009291501311428429,
+    0.00011740974590489803
+   ],
+   "contraction": [
+    0.009291501311428429,
+    0.012636251340833966
+   ],
+   "d": [
+    1.5513493147982335e-05,
+    1.0246269893150687e-07
+   ],
+   "r0": [
+    null,
+    null
+   ],
+   "proj_ratio": [
+    1.0,
+    0.9802322892719675
+   ],
+   "e_prev": 9.771819683769989e-07,
+   "guard_refusals": 0,
+   "stall_deferred": 0,
+   "floor": null,
+   "wall_s": 1.6161308959126472
+  },
+  {
+   "t": 1.6770481048692143,
+   "npass": 2,
+   "clause": "E1",
+   "status": "ok",
+   "G0": 1.9605119064843515e-05,
+   "vectors_per_pass": [
+    14,
+    14
+   ],
+   "vectors": 28,
+   "pc_applies": 28,
+   "kept_final": 28,
+   "kept_cap_hit": false,
+   "inner_status": [
+    "ok",
+    "ok"
+   ],
+   "G_over_G0": [
+    0.009057005545701784,
+    0.00011798457986581018
+   ],
+   "contraction": [
+    0.009057005545701784,
+    0.0130268861237258
+   ],
+   "d": [
+    1.2428511589709889e-05,
+    8.443945750833946e-08
+   ],
+   "r0": [
+    null,
+    null
+   ],
+   "proj_ratio": [
+    1.0,
+    0.9766339485127395
+   ],
+   "e_prev": 7.336185603478005e-07,
+   "guard_refusals": 0,
+   "stall_deferred": 0,
+   "floor": null,
+   "wall_s": 1.57270304299891
+  }
+ ],
+ "steps": [
+  {
+   "step": 0,
+   "t": 1.6387021693534796,
+   "kind": "three_step",
+   "full_actions": 3,
+   "pc_applies": 27,
+   "tangents": 59,
+   "tangents_krylov": 54,
+   "f": 5,
+   "L_apply": 157,
+   "L_form": 2,
+   "vcycles_pc": 108,
+   "vcycles_full": 51,
+   "by_role": {
+    "einv": {
+     "axpy[n=1310720]": 3,
+     "gmres_it_c": 26,
+     "gmres_it_r": 25,
+     "scale[n=1310720]": 3,
+     "solve_c": 3,
+     "solve_r": 3,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "vcycle_c": 26,
+     "vcycle_r": 25,
+     "vop[n=1310720]": 3
+    },
+    "est": {
+     "L_apply": 3,
+     "axpy[n=1310720]": 20,
+     "f": 2,
+     "jv": 2,
+     "norm[n=1310720]": 3,
+     "scale[n=1310720]": 7
+    },
+    "main": {
+     "L_apply": 2,
+     "L_form[3d]": 1,
+     "admissible": 4,
+     "axpy[n=1310720]": 19,
+     "norm[n=1310720]": 17,
+     "scale[n=1310720]": 3
+    },
+    "nk_gcro": {
+     "axpy[n=1310720]": 1685,
+     "dot[n=1310720]": 742,
+     "norm[n=1310720]": 62,
+     "scale[n=1310720]": 56
+    },
+    "nk_krylov": {
+     "L_apply": 135,
+     "axpy[n=1310720]": 297,
+     "jv": 54,
+     "scale[n=1310720]": 108
+    },
+    "nk_pc": {
+     "axpy[n=1310720]": 27,
+     "gmres_it_c": 54,
+     "gmres_it_r": 54,
+     "scale[n=1310720]": 27,
+     "solve_c": 27,
+     "solve_r": 27,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "vcycle_c": 54,
+     "vcycle_r": 54,
+     "vop[n=1310720]": 27
+    },
+    "nk_resid": {
+     "L_apply": 9,
+     "axpy[n=1310720]": 51,
+     "f": 3,
+     "jv": 3,
+     "scale[n=1310720]": 12
+    },
+    "pred": {
+     "L_apply": 8,
+     "L_form[3d]": 1,
+     "axpy[n=1310720]": 33,
+     "scale[n=1310720]": 9
+    }
+   },
+   "nk_passes": 2,
+   "vectors_per_pass": [
+    13,
+    14
+   ],
+   "stop": "nk_E1",
+   "wall_s": 1.9014942711219192
+  },
+  {
+   "step": 1,
+   "t": 1.6482886532324132,
+   "kind": "three_step",
+   "full_actions": 2,
+   "pc_applies": 27,
+   "tangents": 58,
+   "tangents_krylov": 54,
+   "f": 4,
+   "L_apply": 155,
+   "L_form": 2,
+   "vcycles_pc": 108,
+   "vcycles_full": 33,
+   "by_role": {
+    "einv": {
+     "axpy[n=1310720]": 2,
+     "gmres_it_c": 17,
+     "gmres_it_r": 16,
+     "scale[n=1310720]": 2,
+     "solve_c": 2,
+     "solve_r": 2,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "vcycle_c": 17,
+     "vcycle_r": 16,
+     "vop[n=1310720]": 2
+    },
+    "est": {
+     "L_apply": 1,
+     "axpy[n=1310720]": 12,
+     "f": 1,
+     "jv": 1,
+     "norm[n=1310720]": 2,
+     "scale[n=1310720]": 4
+    },
+    "main": {
+     "L_apply": 2,
+     "L_form[3d]": 1,
+     "admissible": 4,
+     "axpy[n=1310720]": 19,
+     "norm[n=1310720]": 17,
+     "scale[n=1310720]": 3
+    },
+    "nk_gcro": {
+     "axpy[n=1310720]": 1685,
+     "dot[n=1310720]": 742,
+     "norm[n=1310720]": 62,
+     "scale[n=1310720]": 56
+    },
+    "nk_krylov": {
+     "L_apply": 135,
+     "axpy[n=1310720]": 297,
+     "jv": 54,
+     "scale[n=1310720]": 108
+    },
+    "nk_pc": {
+     "axpy[n=1310720]": 27,
+     "gmres_it_c": 54,
+     "gmres_it_r": 54,
+     "scale[n=1310720]": 27,
+     "solve_c": 27,
+     "solve_r": 27,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "vcycle_c": 54,
+     "vcycle_r": 54,
+     "vop[n=1310720]": 27
+    },
+    "nk_resid": {
+     "L_apply": 9,
+     "axpy[n=1310720]": 51,
+     "f": 3,
+     "jv": 3,
+     "scale[n=1310720]": 12
+    },
+    "pred": {
+     "L_apply": 8,
+     "L_form[3d]": 1,
+     "axpy[n=1310720]": 33,
+     "scale[n=1310720]": 9
+    }
+   },
+   "nk_passes": 2,
+   "vectors_per_pass": [
+    13,
+    14
+   ],
+   "stop": "nk_E1",
+   "wall_s": 1.7390047451481223
+  },
+  {
+   "step": 2,
+   "t": 1.657875137111347,
+   "kind": "three_step",
+   "full_actions": 2,
+   "pc_applies": 28,
+   "tangents": 60,
+   "tangents_krylov": 56,
+   "f": 4,
+   "L_apply": 160,
+   "L_form": 2,
+   "vcycles_pc": 112,
+   "vcycles_full": 33,
+   "by_role": {
+    "einv": {
+     "axpy[n=1310720]": 2,
+     "gmres_it_c": 17,
+     "gmres_it_r": 16,
+     "scale[n=1310720]": 2,
+     "solve_c": 2,
+     "solve_r": 2,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "vcycle_c": 17,
+     "vcycle_r": 16,
+     "vop[n=1310720]": 2
+    },
+    "est": {
+     "L_apply": 1,
+     "axpy[n=1310720]": 12,
+     "f": 1,
+     "jv": 1,
+     "norm[n=1310720]": 2,
+     "scale[n=1310720]": 4
+    },
+    "main": {
+     "L_apply": 2,
+     "L_form[3d]": 1,
+     "admissible": 4,
+     "axpy[n=1310720]": 19,
+     "norm[n=1310720]": 17,
+     "scale[n=1310720]": 3
+    },
+    "nk_gcro": {
+     "axpy[n=1310720]": 1804,
+     "dot[n=1310720]": 798,
+     "norm[n=1310720]": 64,
+     "scale[n=1310720]": 58
+    },
+    "nk_krylov": {
+     "L_apply": 140,
+     "axpy[n=1310720]": 308,
+     "jv": 56,
+     "scale[n=1310720]": 112
+    },
+    "nk_pc": {
+     "axpy[n=1310720]": 28,
+     "gmres_it_c": 56,
+     "gmres_it_r": 56,
+     "scale[n=1310720]": 28,
+     "solve_c": 28,
+     "solve_r": 28,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "vcycle_c": 56,
+     "vcycle_r": 56,
+     "vop[n=1310720]": 28
+    },
+    "nk_resid": {
+     "L_apply": 9,
+     "axpy[n=1310720]": 51,
+     "f": 3,
+     "jv": 3,
+     "scale[n=1310720]": 12
+    },
+    "pred": {
+     "L_apply": 8,
+     "L_form[3d]": 1,
+     "axpy[n=1310720]": 33,
+     "scale[n=1310720]": 9
+    }
+   },
+   "nk_passes": 2,
+   "vectors_per_pass": [
+    14,
+    14
+   ],
+   "stop": "nk_E1",
+   "wall_s": 1.797244374640286
+  },
+  {
+   "step": 3,
+   "t": 1.6674616209902806,
+   "kind": "three_step",
+   "full_actions": 2,
+   "pc_applies": 28,
+   "tangents": 60,
+   "tangents_krylov": 56,
+   "f": 4,
+   "L_apply": 160,
+   "L_form": 2,
+   "vcycles_pc": 112,
+   "vcycles_full": 33,
+   "by_role": {
+    "einv": {
+     "axpy[n=1310720]": 2,
+     "gmres_it_c": 17,
+     "gmres_it_r": 16,
+     "scale[n=1310720]": 2,
+     "solve_c": 2,
+     "solve_r": 2,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "vcycle_c": 17,
+     "vcycle_r": 16,
+     "vop[n=1310720]": 2
+    },
+    "est": {
+     "L_apply": 1,
+     "axpy[n=1310720]": 12,
+     "f": 1,
+     "jv": 1,
+     "norm[n=1310720]": 2,
+     "scale[n=1310720]": 4
+    },
+    "main": {
+     "L_apply": 2,
+     "L_form[3d]": 1,
+     "admissible": 4,
+     "axpy[n=1310720]": 19,
+     "norm[n=1310720]": 17,
+     "scale[n=1310720]": 3
+    },
+    "nk_gcro": {
+     "axpy[n=1310720]": 1804,
+     "dot[n=1310720]": 798,
+     "norm[n=1310720]": 64,
+     "scale[n=1310720]": 58
+    },
+    "nk_krylov": {
+     "L_apply": 140,
+     "axpy[n=1310720]": 308,
+     "jv": 56,
+     "scale[n=1310720]": 112
+    },
+    "nk_pc": {
+     "axpy[n=1310720]": 28,
+     "gmres_it_c": 56,
+     "gmres_it_r": 56,
+     "scale[n=1310720]": 28,
+     "solve_c": 28,
+     "solve_r": 28,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "vcycle_c": 56,
+     "vcycle_r": 56,
+     "vop[n=1310720]": 28
+    },
+    "nk_resid": {
+     "L_apply": 9,
+     "axpy[n=1310720]": 51,
+     "f": 3,
+     "jv": 3,
+     "scale[n=1310720]": 12
+    },
+    "pred": {
+     "L_apply": 8,
+     "L_form[3d]": 1,
+     "axpy[n=1310720]": 33,
+     "scale[n=1310720]": 9
+    }
+   },
+   "nk_passes": 2,
+   "vectors_per_pass": [
+    14,
+    14
+   ],
+   "stop": "nk_E1",
+   "wall_s": 1.8002556469291449
+  },
+  {
+   "step": 4,
+   "t": 1.6770481048692143,
+   "kind": "three_step",
+   "full_actions": 2,
+   "pc_applies": 28,
+   "tangents": 60,
+   "tangents_krylov": 56,
+   "f": 4,
+   "L_apply": 160,
+   "L_form": 2,
+   "vcycles_pc": 112,
+   "vcycles_full": 33,
+   "by_role": {
+    "einv": {
+     "axpy[n=1310720]": 2,
+     "gmres_it_c": 17,
+     "gmres_it_r": 16,
+     "scale[n=1310720]": 2,
+     "solve_c": 2,
+     "solve_r": 2,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "vcycle_c": 17,
+     "vcycle_r": 16,
+     "vop[n=1310720]": 2
+    },
+    "est": {
+     "L_apply": 1,
+     "axpy[n=1310720]": 12,
+     "f": 1,
+     "jv": 1,
+     "norm[n=1310720]": 2,
+     "scale[n=1310720]": 4
+    },
+    "main": {
+     "L_apply": 2,
+     "L_form[3d]": 1,
+     "admissible": 4,
+     "axpy[n=1310720]": 19,
+     "norm[n=1310720]": 17,
+     "scale[n=1310720]": 3
+    },
+    "nk_gcro": {
+     "axpy[n=1310720]": 1804,
+     "dot[n=1310720]": 798,
+     "norm[n=1310720]": 64,
+     "scale[n=1310720]": 58
+    },
+    "nk_krylov": {
+     "L_apply": 140,
+     "axpy[n=1310720]": 308,
+     "jv": 56,
+     "scale[n=1310720]": 112
+    },
+    "nk_pc": {
+     "axpy[n=1310720]": 28,
+     "gmres_it_c": 56,
+     "gmres_it_r": 56,
+     "scale[n=1310720]": 28,
+     "solve_c": 28,
+     "solve_r": 28,
+     "solve_setup_c": 1,
+     "solve_setup_r": 1,
+     "vcycle_c": 56,
+     "vcycle_r": 56,
+     "vop[n=1310720]": 28
+    },
+    "nk_resid": {
+     "L_apply": 9,
+     "axpy[n=1310720]": 51,
+     "f": 3,
+     "jv": 3,
+     "scale[n=1310720]": 12
+    },
+    "pred": {
+     "L_apply": 8,
+     "L_form[3d]": 1,
+     "axpy[n=1310720]": 33,
+     "scale[n=1310720]": 9
+    }
+   },
+   "nk_passes": 2,
+   "vectors_per_pass": [
+    14,
+    14
+   ],
+   "stop": "nk_E1",
+   "wall_s": 1.756497765891254
+  }
+ ],
+ "n_steps": 5,
+ "n_three_step_nk": 5,
+ "nsubfb": 0,
+ "rejected_regime": false,
+ "nk_iterations_per_step_mean": 2.0,
+ "vectors_per_iteration_mean": 13.8,
+ "vectors_per_iteration_max": 14,
+ "nk_contraction_median": 0.012636251340833966,
+ "full_actions_per_step_mean": 2.2,
+ "tangents_per_step_mean": 59.4,
+ "pc_applies_per_step_mean": 27.6,
+ "data": {
+  "folder": "/orcd/pool/005/sanaamz/S5_3d/nk_guess/nk_guess_20261023/data/KHr_64/M25",
+  "files": [
+   "step_0000.npz",
+   "step_0001.npz",
+   "step_0002.npz",
+   "step_0003.npz",
+   "step_0004.npz"
+  ],
+  "n_files": 5,
+  "pending_not_accepted": [],
+  "bytes": 1310769110,
+  "wall_s": 64.68994679301977,
+  "split": "train",
+  "record_counts": {
+   "n_f": 45,
+   "n_J": 1053,
+   "n_H": 0,
+   "n_L": 2655,
+   "n_S_real": 549,
+   "n_S_cplx": 549,
+   "n_actions": 45,
+   "n_krylov": 504,
+   "n_corr": 0,
+   "n_resid": 45,
+   "n_corr_func": 0,
+   "n_corr_newton": 0,
+   "n_switch": 0,
+   "n_rho": 0,
+   "n_pass": 0,
+   "n_Lrefresh": 0,
+   "n_Lform": 0,
+   "n_predfb": 0,
+   "n_predguard": 0,
+   "n_firstest": 0,
+   "n_NN": 0,
+   "n_MAC": 0,
+   "n_feat": 0,
+   "n_est_check": 0,
+   "n_subfb": 0,
+   "n_starthalve": 0,
+   "n_rampsteps": 0,
+   "n_inadm": 0,
+   "n_Lrefresh_pass": 0,
+   "n_Lrefresh_sub": 0,
+   "n_S": 1647,
+   "cost_C": 10660.5,
+   "vcycles_total": 2736,
+   "vcycles_max": 45
+  },
+  "record_ledger": {
+   "solve_r": 549,
+   "gmres_it_r": 1353,
+   "vcycle_r": 1353,
+   "solve_c": 549,
+   "gmres_it_c": 1383,
+   "vcycle_c": 1383,
+   "scale[n=1310720]": 3768,
+   "vop[n=1310720]": 549,
+   "axpy[n=1310720]": 173715,
+   "norm[n=1310720]": 1208,
+   "dot[n=1310720]": 79562,
+   "jv": 1053,
+   "L_apply": 2655,
+   "f": 45,
+   "admissible": 30
+  }
+ },
+ "gpu_memory_after_data": {
+  "peak_bytes_in_use": 4235593216,
+  "bytes_in_use": 466227200,
+  "bytes_limit": 45285900288
+ },
+ "recording_inert_end_state_equal": true,
+ "recording_inert_counters_equal": true,
+ "wall_total_s": 233.78648915328085
+}
