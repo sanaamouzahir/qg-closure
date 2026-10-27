@@ -402,6 +402,15 @@ if __name__ == '__main__':
         S = generate(split, opt('--per-step', 8, int), opt('--p-hist', 0.6, float), opt('--q-min', 0.02, float), opt('--limit', None, int), opt('--workers', 1, int),
                      opt('--seed', 0, int), fams, opt('--velocity-convention', VELOCITY_DEFAULT), root, mmf, opt('--max-errors', MAX_ERRORS, int), opt('--summary', None), opt('--max-error-frac', MAX_ERROR_FRAC, float))
         sys.exit(0 if S['ok'] else 1)
+    elif cmd == 'status':          # 26 Oct (fix3): every planned setting already written? exit 0 = generate has nothing to do
+        dirs = source_dirs(split, fams, opt('--limit', None, int), include_incomplete=True); done = todo = miss = 0
+        for dd in dirs:
+            st, _ = classify_source(dd)
+            if st == 'base_missing': miss += 1; continue
+            if _done(os.path.join(out_dir(split, os.path.basename(os.path.dirname(dd)), root), os.path.basename(dd))): done += 1
+            else: todo += 1
+        print(f'nn2 sample status {split}: {len(dirs)} planned, {done} written, {todo} to write, {miss} base_missing', flush=True)
+        sys.exit(0 if todo == 0 else 3)
     elif cmd == 'preflight':
         P = preflight(split, fams, opt('--limit', None, int), mmf)
         if opt('--summary', None):

@@ -6,7 +6,12 @@ Loss: epsilon^2 per record = sum_i (c_i - c*_i)^2 / sum_i c*_i^2  (weighted MSE 
       the exact quantity the stop rule needs; the manifest reports validation epsilon by q band, family and error mode.
 Early stopping on the validation mean epsilon^2. Records of different n are batched by n (the nets are translation-equivariant).
 
+  python -m HighOrderIntegration.ml.nn2.train <name> --design A|B --shards DIR [--train-workers W] [--compute float32|float64]
+         [--low-q-families F1,F2|none] [--low-q-cap mean_high|none|<records>] [--mem-frac 0.5] [--width 4] [--epochs 300] [--out-dir DIR]
+         [--batch 32] [--checkpoint FILE.pkl] (resumes from it when it exists)
+     STREAMING (26 Oct, job 1904085; the production path): batches from the memory-mapped shards of shards.py, bounded RAM (stream.py).
   python -m HighOrderIntegration.ml.nn2.train <name> --design A|B [--sources sampled:train[,inloop:<arm>:train]] [--val sampled:val]
+     IN MEMORY (the reference path; every record in RAM: small sets and tests only)
                                               [--global-ch] [--width 8] [--epochs 300] [--families F3,F4] [--seed 0]
                                               [--sampled-root DIR] [--inloop-root DIR] [--out-dir DIR]
 Saves models/<name>/weights.pkl + manifest.json (kind 'nn2', channels, design, global_ch, width, velocity_convention, cin, MACs and
@@ -145,5 +150,13 @@ def main(name, design='A', sources='sampled:train', val='sampled:val', global_ch
 if __name__ == '__main__':
     a = sys.argv[1:]; opt = lambda k, d: a[a.index(k) + 1] if k in a else d
     fam = opt('--families', None)
+    if '--shards' in a:            # 26 Oct (job 1904085): streaming from the memory-mapped shards (ml/nn2/shards.py, stream.py)
+        from . import stream
+        lq = opt('--low-q-families', 'F1,F2')
+        stream.train(a[0], opt('--shards', None), opt('--design', 'A'), '--global-ch' in a, int(opt('--width', 8)), int(opt('--epochs', 300)), int(opt('--seed', 0)),
+                     workers=int(opt('--train-workers', 1)), compute=opt('--compute', 'float32'), low_q_families=tuple(f for f in lq.split(',') if f) if lq != 'none' else (),
+                     low_q_cap=opt('--low-q-cap', 'mean_high'), mem_frac=float(opt('--mem-frac', 0.5)), out_dir=opt('--out-dir', None),
+                     batch=int(opt('--batch', 32)), checkpoint=opt('--checkpoint', None))
+        sys.exit(0)
     main(a[0], opt('--design', 'A'), opt('--sources', 'sampled:train'), opt('--val', 'sampled:val'), '--global-ch' in a, int(opt('--width', 8)), int(opt('--epochs', 300)),
          fam.split(',') if fam else None, int(opt('--seed', 0)), sampled_root=opt('--sampled-root', None), inloop_root=opt('--inloop-root', None), out_dir=opt('--out-dir', None))

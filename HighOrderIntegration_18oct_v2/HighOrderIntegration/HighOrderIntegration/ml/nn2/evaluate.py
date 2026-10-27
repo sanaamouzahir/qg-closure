@@ -1,6 +1,7 @@
 """ml/nn2/evaluate.py — epsilon of a trained NN2 on any record source, by q band / family / error mode / history,
 and the side-by-side of several models (design A vs B, sampled vs in-loop) on the same records.
 
+  python -m HighOrderIntegration.ml.nn2.evaluate <model> [<model2> ...] --records sampled:val --shards DIR [--workers W]   (streaming, bounded RAM)
   python -m HighOrderIntegration.ml.nn2.evaluate <model> [<model2> ...] --records sampled:val[,inloop:<arm>:val] [--families F3,F4]
                                                  [--sampled-root DIR] [--inloop-root DIR] [--out-dir DIR] [--model-out <model>=<DIR> ...]
 Prints one table per model and a comparison table (median epsilon per q band). Writes <out-dir>/<models>.json (default
@@ -18,11 +19,15 @@ def evaluate(name, records_spec, families=None, sampled_root=None, inloop_root=N
     X, Y, W, M = T.build(recs, meta['design'], meta['global_ch']); G = T.group_by_n(X, Y, W, M)
     return T.eps_tables(net, G), meta
 
-def main(models, records_spec, families=None, sampled_root=None, inloop_root=None, out_dir=None, model_dirs=None):
-    """model_dirs {model: dir}: each model's evaluation tables (csv + json) and the side-by-side comparison go into its own dir"""
-    out = {}
+def main(models, records_spec, families=None, sampled_root=None, inloop_root=None, out_dir=None, model_dirs=None, shards=None, workers=1):
+    """model_dirs {model: dir}: each model's evaluation tables (csv + json) and the side-by-side comparison go into its own dir.
+    shards DIR: the validation split of the memory-mapped shards (stream.evaluate_models, bounded RAM; records_spec is then a label)"""
+    out = {}; S = None
+    if shards:
+        from . import stream
+        S = stream.evaluate_models(models, shards, workers)
     for m in models:
-        tab, meta = evaluate(m, records_spec, families, sampled_root, inloop_root); out[m] = dict(meta=dict(design=meta['design'], global_ch=meta['global_ch'], macs=meta['macs_per_point']), tables=tab)
+        tab, meta = S[m] if S else evaluate(m, records_spec, families, sampled_root, inloop_root); out[m] = dict(meta=dict(design=meta['design'], global_ch=meta['global_ch'], macs=meta['macs_per_point']), tables=tab)
         print(f"\n{m}  (design {meta['design']}, global_ch {meta['global_ch']}, {meta['macs_per_point']} MAC/cell)  n = {tab['overall']['n']}  median eps {tab['overall']['median']:.3f}  p90 {tab['overall']['p90']:.3f}")
         for sec in ('by_q_band', 'by_family', 'by_mode', 'by_history'):
             print(f"  {sec}: " + '  '.join(f"{k}: {v['median']:.3f} (n {v['n']})" for k, v in tab[sec].items()))
@@ -43,4 +48,4 @@ if __name__ == '__main__':
     opt = lambda k: a[a.index(k) + 1] if k in a else None
     fam = opt('--families').split(',') if '--families' in a else None
     md = dict(a[i + 1].split('=', 1) for i, k in enumerate(a) if k == '--model-out')     # --model-out <model>=<dir> (repeatable)
-    main(models, spec, fam, opt('--sampled-root'), opt('--inloop-root'), opt('--out-dir'), md or None)
+    main(models, spec, fam, opt('--sampled-root'), opt('--inloop-root'), opt('--out-dir'), md or None, opt('--shards'), int(opt('--workers') or 1))

@@ -21,7 +21,12 @@
 #   only above the limit (summary json in the job log). Thread caps OMP/MKL/OPENBLAS/NUMEXPR = 1 exported for the whole job.
 # FIX2 26 Oct (job 1904080: 2 F6 settings raised 'array must not contain infs or NaNs'): a diverging exact-root / sampled iterate
 #   (both back-ends) or a non-finite base state is a counted per-step skip; unexpected errors pass up to 0.5 % of a split (listed).
-# BUNDLE: the zip unpacks into its OWN folder inside the main bundle root D (D/HOI_nn2_training_fix2_20261026/), so the main bundle's
+# FIX3 26 Oct (job 1904085: train A and B SIGKILLed, maxvmem 1.93 TB of 2 TB): io/records.read_records kept one full copy of
+#   every array per record (memory n x data); fixed. Training is now STREAMED: stage S writes memory-mapped float32 shards
+#   (ml/nn2/shards.py, one pass, resumable, reused when COMPLETE with a matching plan sha), train A and train B run AT THE SAME
+#   TIME from the shards (ml/nn2/stream.py: bounded RAM, data-parallel workers, low-q families F1/F2 capped per epoch,
+#   checkpoint every epoch, memory guard), evaluate streams the validation shards. Stage 1 is skipped when every setting is written.
+# BUNDLE: the zip unpacks into its OWN folder inside the main bundle root D (D/HOI_nn2_training_fix3_20261026/), so the main bundle's
 #   code (and any job running from it) is never touched and the main manifest guards never see these files. This bundle does NOT
 #   source D/scripts/env.sh (it would cd to D and import D's package); it sets the same environment itself and checks it against
 #   env.sh. Reads: D/data/<GEN>/{train,val} (base records), D/scripts/env.sh (check only). Writes: D/models/<new versions>,
@@ -59,11 +64,12 @@
 # Exit: 0 every stage OK / done earlier; 1 a stage FAILED; 2 a guard refused. Dry run: 0 READY, 2 guard.
 ME=submit_nn2_training.sh
 STEPMAP_BACKEND=Banded            # = ml/nn2/sample.STEPMAP_BACKEND (26 Oct, approved; job 1903876 used KrylovRational); the import gate checks it
-BNAME=HOI_nn2_training_fix2_20261026
+BNAME=HOI_nn2_training_fix3_20261026
 HARD_D=/gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator
 MANIFEST_REL=scripts/nn2_training_manifest.sha256
 GEN=Step1_NoML_Step2_NNcorrection_Step3_NNest
 DRY_RUN=0; WIDTH=4; EPOCHS=300; GCH=0; PER_STEP=8; P_HIST=0.6; WORKERS="${NSLOTS:-1}"; LIMIT=""; VCONV=transport_speed; SEED=0; BASE_DATA=""; MAXMISS=0.01; FAMS=F3,F4,F5,F6; VFAMS=F3,F4,F5,F6
+TWORK=""; COMPUTE=float32; LOWQ=F1,F2; LOWQCAP=mean_high; BATCH=32; MEMFRAC=0.5; SEQTRAIN=0
 # thread caps for the WHOLE job (every python and every Pool worker inherits them): pure-numpy workers, one thread each
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 while [ $# -gt 0 ]; do
@@ -73,7 +79,9 @@ while [ $# -gt 0 ]; do
     --p-hist) P_HIST="$2"; shift ;;  --workers) WORKERS="$2"; shift ;;  --limit) LIMIT="$2"; shift ;;
     --velocity-convention) VCONV="$2"; shift ;;  --seed) SEED="$2"; shift ;;  --base-data) BASE_DATA="$2"; shift ;;
     --max-missing-frac) MAXMISS="$2"; shift ;;  --families) FAMS="$2"; shift ;;  --val-families) VFAMS="$2"; shift ;;
-    -h|--help) sed -n '9,59p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --train-workers) TWORK="$2"; shift ;;  --compute) COMPUTE="$2"; shift ;;  --low-q-families) LOWQ="$2"; shift ;;
+    --low-q-cap) LOWQCAP="$2"; shift ;;  --batch) BATCH="$2"; shift ;;  --mem-frac) MEMFRAC="$2"; shift ;;  --sequential-train) SEQTRAIN=1 ;;
+    -h|--help) sed -n '9,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac; shift
 done
@@ -119,7 +127,7 @@ for f in "scripts/$ME" DEPLOYED_COMMIT.txt HighOrderIntegration/integrators/sana
          HighOrderIntegration/paths.py; do
   printf '%s\n' "$LISTED" | grep -qxF "$f" || die "$f is not in $MANIFEST_REL"
 done
-for m in stepmap features sample inloop train evaluate report __init__; do
+for m in stepmap features sample inloop train evaluate report shards stream fastnet __init__; do
   printf '%s\n' "$LISTED" | grep -qxF "HighOrderIntegration/ml/nn2/$m.py" || die "HighOrderIntegration/ml/nn2/$m.py is not in $MANIFEST_REL"
 done
 [ "$DRY_RUN" = 1 ] || cmp -s "$0" "$BUNDLE/scripts/$ME" || die "the spooled job script differs from the bundle copy scripts/$ME (edited after submission?)"
@@ -180,7 +188,7 @@ from HighOrderIntegration.ml.nn2 import sample as SM
 assert hasattr(R, "_nn2_load"), "rhem3 has no NN2 branch"
 assert SM.STEPMAP_BACKEND.__name__ == os.environ["HOI_STEPMAP_EXPECT"], "sample.STEPMAP_BACKEND is %s, the job script says %s" % (SM.STEPMAP_BACKEND.__name__, os.environ["HOI_STEPMAP_EXPECT"])
 print("nn2 modules import OK; rhem3 default rules", R.RULES_DEFAULT, "; step-map back-end", SM.STEPMAP_BACKEND.__name__, "; paths.DATA", paths.DATA, "; paths.MODELS", paths.MODELS)' \
-         stepmap features sample inloop train evaluate report; echo "rc=$?") 2>&1 | tr -d '\r')"
+         stepmap features sample inloop train evaluate report shards stream fastnet; echo "rc=$?") 2>&1 | tr -d '\r')"
 [ "$(printf '%s\n' "$IG" | sed -n 's/^rc=//p' | tail -1)" = 0 ] || die "import gate FAILED (nothing runs):
 $(printf '%s\n' "$IG" | grep -v '^rc=' | grep -iv '^warning' | tail -12)"
 printf '%s\n' "$IG" | grep -v '^rc=' | tail -3
@@ -204,8 +212,15 @@ done
 LIM="${LIMIT:+ --limit $LIMIT}"; GFL=""; [ "$GCH" = 1 ] && GFL=" --global-ch"
 C1T="-m HighOrderIntegration.ml.nn2.sample generate train --per-step $PER_STEP --p-hist $P_HIST --workers $WORKERS --seed $SEED --velocity-convention $VCONV --out-root $REC$LIM --max-missing-frac $MAXMISS$FFT --summary $LOGD/generate_summary_train.json"
 C1V="-m HighOrderIntegration.ml.nn2.sample generate val --per-step $PER_STEP --p-hist $P_HIST --workers $WORKERS --seed $SEED --velocity-convention $VCONV --out-root $REC$LIM --max-missing-frac $MAXMISS$FFV --summary $LOGD/generate_summary_val.json"
-ctrain() { echo "-m HighOrderIntegration.ml.nn2.train $1 --design $2 --sources sampled:train --val sampled:val --width $WIDTH --epochs $EPOCHS --seed $SEED$GFL --sampled-root $REC --out-dir $LOGD/stage_$1"; }
-C4="-m HighOrderIntegration.ml.nn2.evaluate $VA $VB --records sampled:val --sampled-root $REC --model-out $VA=$LOGD/stage_eval_$VA --model-out $VB=$LOGD/stage_eval_$VB"
+SHR="$TR/records/$TREE/shards_$RECDATE"; CKD="$TR/records/$TREE/checkpoints_$STAMP"
+[ -n "$TWORK" ] || { if [ "$SEQTRAIN" = 1 ]; then TWORK="$WORKERS"; else TWORK=$(( WORKERS / 2 )); fi; [ "$TWORK" -ge 1 ] || TWORK=1; }
+[[ "$TWORK" =~ ^[0-9]+$ && "$BATCH" =~ ^[0-9]+$ ]] || die "--train-workers / --batch: integers"
+case "$COMPUTE" in float32|float64) ;; *) die "--compute $COMPUTE: float32 | float64" ;; esac
+CS0T="-m HighOrderIntegration.ml.nn2.sample status train --out-root $REC$LIM$FFT"; CS0V="-m HighOrderIntegration.ml.nn2.sample status val --out-root $REC$LIM$FFV"
+CSHT="-m HighOrderIntegration.ml.nn2.shards build train --sampled-root $REC --out $SHR --workers $WORKERS --seed $SEED$GFL"
+CSHV="-m HighOrderIntegration.ml.nn2.shards build val --sampled-root $REC --out $SHR --workers $WORKERS --seed $SEED$GFL"
+ctrain() { echo "-m HighOrderIntegration.ml.nn2.train $1 --design $2 --shards $SHR --width $WIDTH --epochs $EPOCHS --seed $SEED$GFL --train-workers $TWORK --compute $COMPUTE --low-q-families $LOWQ --low-q-cap $LOWQCAP --batch $BATCH --mem-frac $MEMFRAC --checkpoint $CKD/$1.pkl --out-dir $LOGD/stage_$1"; }
+C4="-m HighOrderIntegration.ml.nn2.evaluate $VA $VB --records sampled:val --shards $SHR --workers $WORKERS --model-out $VA=$LOGD/stage_eval_$VA --model-out $VB=$LOGD/stage_eval_$VB"
 st() { if [ "$1" = 1 ]; then echo "DONE-EARLIER"; else echo "to run"; fi; }
 ev_done() { [ -f "$(outdir json "$1")/evaluation_sampled_val.json" ]; }
 echo "=================================================================="
@@ -222,6 +237,9 @@ echo "  base data: $DATA/train ($(nset train) settings), $DATA/val ($(nset val) 
 [ "$RESUMING" = 1 ] && echo "  RESUME   : $RESUME (records sampled_$RECDATE, run_$STAMP; $(find "$REC" -mindepth 4 -maxdepth 4 -name meta.json 2>/dev/null | wc -l | tr -d ' ') setting folders with meta.json reused)" || echo "  first job: records sampled_$RECDATE, run_$STAMP (resume file written at start)"
 echo "stages (python = qg-env, cwd $BUNDLE):"
 echo "  1 generate  python $C1T"; echo "              python $C1V   (settings with meta.json are kept)"
+echo "              SKIPPED when every planned setting is written: python $CS0T ; python $CS0V"
+echo "  S shards    python $CSHT"; echo "              python $CSHV   (reused when COMPLETE with a matching plan sha)"
+echo "  2+3 train A and train B $([ "$SEQTRAIN" = 1 ] && echo 'one after the other' || echo 'AT THE SAME TIME'), $TWORK workers each, compute $COMPUTE, batch $BATCH; low-q families $LOWQ capped per epoch at $LOWQCAP; memory guard $MEMFRAC of node RAM; checkpoint $CKD/<version>.pkl"
 echo "  2 train A   [$(st "$(model_done "$VA" && echo 1)")] python $(ctrain "$VA" A)"
 echo "  3 train B   [$(st "$(model_done "$VB" && echo 1)")] python $(ctrain "$VB" B)"
 echo "  4 evaluate  [$(st "$(ev_done "$VA" && ev_done "$VB" && echo 1)")] python $C4"
@@ -229,6 +247,8 @@ echo "output folders:"
 echo "  models:  $D/models/$VA/"
 echo "           $D/models/$VB/"
 echo "  records: $REC/train/"
+echo "  shards:  $SHR/{train,val}/n<M>/{X.npy,Y.npy,meta.npz} + plan.json, done.txt, COMPLETE  (float32; train ~ records x M x 11 x 4 B)"
+echo "  ckpt:    $CKD/"
 echo "           $REC/val/"
 for t in csv png json; do for v in "$VA" "$VB"; do printf '  %-9s%s/\n' "$t:" "$(outdir "$t" "$v")"; done; done
 echo "  log:     $LOGD/"
@@ -256,14 +276,26 @@ place() {   # $1 = staging dir, $2 = version: csv / png / json into the type-fir
 }
 RC=0; S1=OK; S2=OK; S3=OK; S4=OK
 pyrun() { local log="$1"; shift; ( py_env; "$PY" "$@" ) 2>&1 | tee -a "$LOGD/$log"; return "${PIPESTATUS[0]}"; }
-echo "== stage 1 generate $(date -u +%H:%M:%SZ)"; pyrun stage1_generate.log $C1T && pyrun stage1_generate.log $C1V || { S1=FAILED; RC=1; }
-if [ "$S1" = OK ]; then
-  for pair in "$VA:A:S2" "$VB:B:S3"; do
-    v="${pair%%:*}"; d="${pair#*:}"; d="${d%%:*}"; var="${pair##*:}"
-    if model_done "$v"; then eval "$var=DONE-EARLIER"; continue; fi
-    echo "== stage train $d ($v) $(date -u +%H:%M:%SZ)"; mkdir -p "$LOGD/stage_$v"
-    if pyrun "stage_train_$v.log" $(ctrain "$v" "$d") && place "$LOGD/stage_$v" "$v"; then :; else eval "$var=FAILED"; RC=1; fi
+SS=OK
+if pyrun stage1_generate.log $CS0T && pyrun stage1_generate.log $CS0V; then S1=DONE-EARLIER; echo "== stage 1 generate: every planned setting already written (skipped)"
+else echo "== stage 1 generate $(date -u +%H:%M:%SZ)"; pyrun stage1_generate.log $C1T && pyrun stage1_generate.log $C1V || { S1=FAILED; RC=1; }; fi
+if [ "$RC" = 0 ]; then
+  echo "== stage S shards $(date -u +%H:%M:%SZ)"; pyrun stageS_shards.log $CSHT && pyrun stageS_shards.log $CSHV || { SS=FAILED; RC=1; }
+else SS=SKIPPED; fi
+train_one() {   # $1 version, $2 design: writes $LOGD/stage_$1.status
+  mkdir -p "$LOGD/stage_$1" "$CKD"; echo "== stage train $2 ($1) $(date -u +%H:%M:%SZ)"
+  if pyrun "stage_train_$1.log" $(ctrain "$1" "$2") && place "$LOGD/stage_$1" "$1"; then echo OK > "$LOGD/stage_$1.status"; else echo FAILED > "$LOGD/stage_$1.status"; fi
+}
+if [ "$RC" = 0 ]; then
+  PIDS=""
+  for pair in "$VA:A" "$VB:B"; do
+    v="${pair%%:*}"; d="${pair##*:}"
+    if model_done "$v"; then echo DONE-EARLIER > "$LOGD/stage_$v.status"; continue; fi
+    if [ "$SEQTRAIN" = 1 ]; then train_one "$v" "$d"; else train_one "$v" "$d" & PIDS="$PIDS $!"; fi
   done
+  for p in $PIDS; do wait "$p"; done
+  S2="$(cat "$LOGD/stage_$VA.status" 2>/dev/null || echo FAILED)"; S3="$(cat "$LOGD/stage_$VB.status" 2>/dev/null || echo FAILED)"
+  case "$S2$S3" in *FAILED*) RC=1 ;; esac
 else S2=SKIPPED; S3=SKIPPED; fi
 if [ "$RC" = 0 ]; then
   if ev_done "$VA" && ev_done "$VB"; then S4=DONE-EARLIER
@@ -273,9 +305,10 @@ if [ "$RC" = 0 ]; then
   fi
 else S4=SKIPPED; fi
 { echo "=================================================================="
-  echo "STAGES: generate $S1, train A $S2, train B $S3, evaluate $S4   (job $JID, $(date -u +%Y-%m-%dT%H:%M:%SZ))"
+  echo "STAGES: generate $S1, shards $SS, train A $S2, train B $S3, evaluate $S4   (job $JID, $(date -u +%Y-%m-%dT%H:%M:%SZ))"
   echo "OUTPUTS:"; for v in "$VA" "$VB"; do if model_done "$v"; then echo "  $D/models/$v"; else echo "  $D/models/$v  (not produced)"; fi; done
   echo "  $REC  ($(find "$REC" -name meta.json 2>/dev/null | wc -l | tr -d ' ') setting folders)"
+  for sp in train val; do if [ -f "$SHR/$sp/COMPLETE" ]; then echo "  $SHR/$sp  (COMPLETE)"; else echo "  $SHR/$sp  (not produced)"; fi; done
   for t in csv png json; do for v in "$VA" "$VB"; do o="$(outdir "$t" "$v")"; [ -d "$o" ] && echo "  $o  ($(ls "$o" | wc -l | tr -d ' ') files)"; done; done
   echo "  $LOGD"; echo "  $RESUME"; echo "  code folder (never touch while running): $BUNDLE"; echo "exit $RC"; } | tee "$LOGD/outputs.txt"
 exit $RC
