@@ -81,3 +81,33 @@ The same files are touched again, plus the two deploy files above. Commit path-l
 - `experiments/S5_3d/deploy.sh`, `experiments/S5_3d/code/test_deploy.py`
 
 Then the approved redeploy (a), then the smoke submission above.
+
+## GPU smoke (27 Oct, night): replaces the two pending CPU smokes — NOT committed, NOT deployed, NOT submitted
+The CPU smokes 27070650 (records) and 27070651 (probe) sat pending on mit_normal for hours. Sanaa: cancel them, rerun on GPU.
+- New `experiments/S5_3d/g7port/job/g7port_smoke_gpu.slurm`: the same payload, MODE switch, sha gates, output paths and pass conditions as the CPU file (kept unchanged).
+  - Header: `mit_normal_gpu`, `--gres=gpu:l40s:1`, `--exclude=node3006`, `-c 8`, `--mem=192G` (as Job 1), `--time=06:00:00`, `-J g7port_smoke_gpu`.
+  - Why not mit_preemptable (Job 1's partition): both modes fit mit_normal_gpu's 6-h limit (records ≤ 6 h even on CPU; probe 4 × 70 min = 4 h 40 + setup), and the smoke is not built to resume — a preemption would restart it from zero.
+  - Env as Job 1: `unset JAX_PLATFORMS`, XLA deterministic flag, `XLA_PYTHON_CLIENT_PREALLOCATE=false`, `MEM_FRACTION=0.95`; GPU gate (exit 3 if JAX does not see a gpu) + `nvidia-smi` line in the log. No Python heredoc.
+- `g7_stamp.py`: SLURMS now includes `g7port_smoke_gpu.slurm` (36 gates, identical to the CPU file).
+- Checks: `bash -n` ok (both smoke files); `g7_stamp.py --check` rc 0; dry runs MODE=records and MODE=probe rc 0 (4 cases each, 36 gates).
+
+### Launcher steps (in this order)
+1. Path-limited commit, from the worktree root `C:\Users\mouza\AppData\Local\Temp\claude\C--Users-mouza-Downloads-qg-closure-Stable-implicit-ML-augmented-time-integration-scheme\dee26a7a-e962-40bd-bc46-30a09a61cb0e\scratchpad\wt`, with `-c core.longpaths=true`, no co-author / "Generated with" line. Files (under `Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/g7port/`):
+   - `job/g7port_smoke_gpu.slurm` (new; keep its exec bit)
+   - `job/g7_stamp.py`
+   - `HANDOFF.md`, `LOG.md`
+2. ORCD call 1 — check the cap, then cancel by ID only:
+   ```
+   squeue -u $USER -h | wc -l          # must leave room: after the cancel, +2 jobs must stay <= 5
+   scancel 27070650 27070651
+   ```
+3. Redeploy: `experiments/S5_3d/deploy.sh --wt <worktree root above>` (pass `--wt` explicitly: the junction bug). Expect `DEPLOY OK`.
+4. ORCD call 2 — both GPU smokes in one call (login node: dry run only):
+   ```
+   mkdir -p $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/g7port/run_smoke/log
+   cd <code tree>/experiments/S5_3d/g7port/job
+   DRYRUN=1 MODE=records bash g7port_smoke_gpu.slurm | tail -2
+   sbatch --export=ALL,S5_CODE_ROOT=<code tree>,MODE=records g7port_smoke_gpu.slurm
+   sbatch --export=ALL,S5_CODE_ROOT=<code tree>,MODE=probe   g7port_smoke_gpu.slurm
+   ```
+   Logs: `run_smoke/log/g7port_smoke_gpu.<jobid>.log`. Pass conditions and fetch-back: as for the CPU smoke above.

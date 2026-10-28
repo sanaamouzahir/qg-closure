@@ -8,7 +8,7 @@ import sys
 
 JOB = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(JOB))))
-SLURMS = ["g7port_job1_data.slurm", "g7port_job2_train.slurm", "g7port_smoke_cpu.slurm"]
+SLURMS = ["g7port_job1_data.slurm", "g7port_job2_train.slurm", "g7port_smoke_cpu.slurm", "g7port_smoke_gpu.slurm"]
 GATED = ["experiments/S5_3d/g7port/job/g7port_stages.sh",
          "ml3d/g7/__init__.py", "ml3d/g7/features.py", "ml3d/g7/models.py", "ml3d/g7/data.py", "ml3d/g7/train.py",
          "ml3d/g7/validate.py", "ml3d/g7/init_dil2t_c23_o5_d3_seed0.npz", "ml3d/__init__.py", "ml3d/fields3d.py", "ml3d/features3d.py", "ml3d/toy3d.py",

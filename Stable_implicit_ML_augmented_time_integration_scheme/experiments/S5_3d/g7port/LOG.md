@@ -363,3 +363,9 @@ Its findings and the fixes:
 - (e) No step equations are stored. The full-Newton FD check now runs inside each run, on its first drawn three-step record (`data.fd_one`, meta `fdcheck`); the `data fdcheck` CLI collects them. Disk: Job 1 ≈ 112 GB, Job 2 ≈ 225 GB.
 - (f) Every record has `h` (its own dt) and `parent_dt` (the run's macro dt). Sub-step records are NOT trained on (`keep_record`; `--with-substeps` is an ablation switch, off). The inputs are unchanged.
 - Checks after (b)–(f): **18 tests pass** (the new test g, plus test d extended: no ctx on disk, the in-run fdcheck ok, parent_dt on every record, sub-steps not trained on, u* from the predictor only, the weight cap). `g7_stamp.py --check` OK. Dry runs: Job 1, Job 2 and both smoke modes pass.
+
+## 19. GPU smoke variant (27 Oct, night)
+- Why: CPU smokes 27070650 / 27070651 pending for hours on mit_normal; Sanaa ordered cancel + resubmit on GPU.
+- Change: new `job/g7port_smoke_gpu.slurm` (payload/MODE/gates/paths identical to the CPU file, which is unchanged); header mit_normal_gpu, l40s:1, exclude node3006, 8 cores, 192 GB, 6 h; env as Job 1 (JAX_PLATFORMS unset, deterministic XLA flag, no preallocation, GPU gate exit 3). mit_normal_gpu over mit_preemptable: fits 6 h, and the smoke does not resume after preemption.
+- `g7_stamp.py`: the GPU file added to SLURMS.
+- Checks: bash -n ok; stamp --check rc 0; dry runs of both modes rc 0. Not committed / deployed / submitted (launcher; HANDOFF.md).
