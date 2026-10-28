@@ -84,6 +84,9 @@ NEWTON_MAX_UNCONVERGED = 0.1
 NK_MAX_FAILED_ACCEPTED = 0.05       # data gate: accepted-attempt records without a root above this share -> STOP
 VARIANTS = ('picard', 'newton')
 RUNGS = ('r0', 'r1', 'r2')
+NUMERIC_ERRORS = (np.linalg.LinAlgError, FloatingPointError)   # numerical failures only: a refusal (ValueError,
+#   TypeError, RuntimeError), a bug, or a device error (OOM, XlaRuntimeError) is NEVER caught: it stops the job, nothing is
+#   recorded for that run, and a rerun after the fix redoes it
 TEST_CASES = ('KHr_64', 'TGVL_64', 'H1_64', 'Q1a_64')            # held out of every split
 _WIR = json.loads(os.environ.get('G7_WIRING', '{}'))            # laptop wiring / the CPU smoke's split (never in Job 1/2)
 _SMK = json.loads(os.environ.get('G7_SMOKE', '{}'))             # CPU smoke caps only: max_steps (families), per_run,
@@ -657,68 +660,102 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     state_before = ch['state']
     sel = []
     stats = dict(drawn=0, with_target=0, no_root=0, no_root_accepted=0, no_root_divergent=0, divergent=0, rejected=0,
-                 substep=0, placeholder=0, newton_missing=0, per_third=[0] * N_THIRDS,
+                 substep=0, placeholder=0, newton_missing=0, target_error=0, per_third=[0] * N_THIRDS,
                  candidates_per_third=[0] * N_THIRDS, nk_its=[], vs_accepted_max=0.0)
     t2 = time.time()
     for t in rec.t_all:
         stats['candidates_per_third'][third_of(t, t0, T_end)] += 1
-    if ok and rec.k_all and not probe:
-        idx = draw_thirds(rng, rec.k_all, rec.t_all, t0, T_end, per_run=per_run)
-        pos2f = dict(rec.files)
-        cache = {}
-        xp = sch.p.xp
-        fdres = []
-        for j, i in enumerate(idx):
-            src = pos2f[int(i)]
-            r = read_row(src)
-            cf = os.path.join(rec.d, r['ctx_file'])
-            c = load_ctx(cf)
-            if r['kind'] == 'three' and len(fdres) < FD_PER_RUN:      # the full-Newton operator vs FD on a REAL record
-                fdres.append(dict(fd_one(sch, _hist(xp, c), float(c['h']), r['u']), record=j, t_step=r['t_step'],
-                                  k=r['k'], accepted=r['accepted']))
-            if rule == 'tight' and r['kind'] == 'three' and r['accepted'] and not r['step_fallback']:
-                ust, info = c['u_next'], dict(converged=True, start='tight accepted state', its=0)
-            else:
-                ust, info = ustar_of(sch, c, cache, r['ctx_file'])
-            with np.load(src, allow_pickle=False) as z:
-                arrs = {k: np.array(z[k]) for k in z.keys()}
-            sc = json.loads(str(arrs['_scalars']))
-            ax = tuple(range(1, np.ndim(r['dup'])))
-            sc.update(sd_field=np.max(np.abs(r['dup']), axis=ax).tolist(),
-                      su_field=np.max(np.abs(r['u'] - arrs_un(c)), axis=ax).tolist())
-            sc.update(third=third_of(sc['t_step'], t0, T_end), ustar_start=info.get('start'), nk_res=info.get('res'),
-                      nk_its=info.get('its'), nk_vs_accepted=info.get('vs_accepted'), has_target=int(ust is not None))
-            arrs['un'] = c['u'] if c['kind'] == 'three' else c['u0']
-            if ust is not None:
-                arrs['ustar'] = np.asarray(ust, dtype=np.float64)
-                e = float(sch.p.norm(xp.asarray(r['u']) - xp.asarray(ust)))
-                sc.update(e_k=e, q_exact=float(sch.p.norm(xp.asarray(r['u']) + xp.asarray(r['dup']) - xp.asarray(ust)))
-                          / max(e, 1e-300))
-                xa, nsc = newton_target(sch, c, r)
-                arrs.update(xa)
-                sc.update(nsc)
-                stats['newton_missing'] += int('xN' not in xa)
-                stats['with_target'] += 1
-                if info.get('its') is not None:
-                    stats['nk_its'].append(int(info['its']))
-                if info.get('vs_accepted') is not None:
-                    va_ = float(info['vs_accepted'])
-                    stats['vs_accepted_max'] = va_ if not np.isfinite(va_) else float(np.nanmax([stats['vs_accepted_max'], va_]))
-            else:                                            # no root => no target key (L010); counted
-                stats['no_root'] += 1
-                stats['no_root_accepted'] += int(sc['accepted'])
-                stats['no_root_divergent'] += int(sc['divergent'])
-                sc['nk_tried'] = info.get('tried')
-            arrs['_scalars'] = np.array(json.dumps(sc, default=_jd))
-            _savez(os.path.join(d, 'r_%d.npz' % j), **arrs)
-            sel.append(int(i))
-            stats['drawn'] += 1
-            stats['per_third'][sc['third']] += 1
-            stats['divergent'] += sc['divergent']
-            stats['rejected'] += int(not sc['accepted'])
-            stats['substep'] += int(sc['kind'] == 'one')
-            stats['placeholder'] += int(sc.get('placeholder', 0))
-    fdres = locals().get('fdres', [])
+    fdres = []
+    try:                                                 # the draw and the targets (numerical failures: this run only)
+        if ok and rec.k_all and not probe:
+            idx = draw_thirds(rng, rec.k_all, rec.t_all, t0, T_end, per_run=per_run)
+            pos2f = dict(rec.files)
+            cache = {}
+            xp = sch.p.xp
+            for j, i in enumerate(idx):
+                src = pos2f[int(i)]
+                r = read_row(src)
+                cf = os.path.join(rec.d, r['ctx_file'])
+                c = load_ctx(cf)
+                if r['kind'] == 'three' and sum(not x.get('skipped') for x in fdres) < FD_PER_RUN:   # full Newton vs FD
+                    try:                                     # on a REAL record; a skipped check goes on to the next one
+                        fx = fd_one(sch, _hist(xp, c), float(c['h']), r['u'])
+                    except NUMERIC_ERRORS as e:
+                        fx = dict(ok=False, skipped=True, reason='%s: %s' % (type(e).__name__, str(e)[:160]), rows=[])
+                    fdres.append(dict(fx, record=j, t_step=r['t_step'], k=r['k'], accepted=r['accepted']))
+                # a numerical failure of a target solve (a non-finite or inadmissible state inside GMRES: LinAlgError,
+                # FloatingPointError) = no target for THIS record, counted (stats target_error), no target key (L010);
+                # never a crash of the run (smoke 27083624)
+                try:
+                    if rule == 'tight' and r['kind'] == 'three' and r['accepted'] and not r['step_fallback']:
+                        ust, info = c['u_next'], dict(converged=True, start='tight accepted state', its=0)
+                    else:
+                        ust, info = ustar_of(sch, c, cache, r['ctx_file'])
+                except NUMERIC_ERRORS as e:
+                    ust, info = None, dict(converged=False, start='predictor', error='%s: %s' % (type(e).__name__, str(e)[:160]))
+                    cache[r['ctx_file']] = (None, info)
+                    stats['target_error'] += 1
+                xa, nsc = {}, {}
+                if ust is not None:
+                    try:
+                        xa, nsc = newton_target(sch, c, r)
+                    except NUMERIC_ERRORS as e:
+                        nsc = dict(newton_ok=0.0, newton_L_not_at_iterate=0.0, newton_rel=float('nan'),
+                                   newton_error='%s: %s' % (type(e).__name__, str(e)[:160]))
+                        stats['target_error'] += 1
+                with np.load(src, allow_pickle=False) as z:
+                    arrs = {k: np.array(z[k]) for k in z.keys()}
+                sc = json.loads(str(arrs['_scalars']))
+                ax = tuple(range(1, np.ndim(r['dup'])))
+                sc.update(sd_field=np.max(np.abs(r['dup']), axis=ax).tolist(),
+                          su_field=np.max(np.abs(r['u'] - arrs_un(c)), axis=ax).tolist())
+                sc.update(third=third_of(sc['t_step'], t0, T_end), ustar_start=info.get('start'), nk_res=info.get('res'),
+                          nk_its=info.get('its'), nk_vs_accepted=info.get('vs_accepted'), has_target=int(ust is not None))
+                arrs['un'] = c['u'] if c['kind'] == 'three' else c['u0']
+                if ust is not None:
+                    arrs['ustar'] = np.asarray(ust, dtype=np.float64)
+                    e = float(sch.p.norm(xp.asarray(r['u']) - xp.asarray(ust)))
+                    sc.update(e_k=e, q_exact=float(sch.p.norm(xp.asarray(r['u']) + xp.asarray(r['dup']) - xp.asarray(ust)))
+                              / max(e, 1e-300))
+                    arrs.update(xa)
+                    sc.update(nsc)
+                    stats['newton_missing'] += int('xN' not in xa)
+                    stats['with_target'] += 1
+                    if info.get('its') is not None:
+                        stats['nk_its'].append(int(info['its']))
+                    if info.get('vs_accepted') is not None:
+                        va_ = float(info['vs_accepted'])
+                        stats['vs_accepted_max'] = va_ if not np.isfinite(va_) else float(np.nanmax([stats['vs_accepted_max'], va_]))
+                else:                                            # no root => no target key (L010); counted
+                    stats['no_root'] += 1
+                    stats['no_root_accepted'] += int(sc['accepted'])
+                    stats['no_root_divergent'] += int(sc['divergent'])
+                    sc['nk_tried'] = info.get('tried')
+                    if info.get('error'):
+                        sc['target_error'] = info['error']
+                arrs['_scalars'] = np.array(json.dumps(sc, default=_jd))
+                _savez(os.path.join(d, 'r_%d.npz' % j), **arrs)
+                sel.append(int(i))
+                stats['drawn'] += 1
+                stats['per_third'][sc['third']] += 1
+                stats['divergent'] += sc['divergent']
+                stats['rejected'] += int(not sc['accepted'])
+                stats['substep'] += int(sc['kind'] == 'one')
+                stats['placeholder'] += int(sc.get('placeholder', 0))
+    except NUMERIC_ERRORS as e:                          # a numerical failure outside the per-record guards: the run
+        import traceback                                 # is recorded as failed, its drawn files removed, the draw state
+        traceback.print_exc()                            # left as before the run (a failed run draws nothing: 1-D
+        ok, err = False, ('targets: %s: %s' % (type(e).__name__, e))[:200]     # load_passes); the order goes on (27083624)
+        for j in range(len(sel) + 1):
+            fj = os.path.join(d, 'r_%d.npz' % j)
+            if os.path.exists(fj):
+                os.remove(fj)
+        sel = []
+        for k_ in ('drawn', 'with_target', 'no_root', 'no_root_accepted', 'no_root_divergent', 'divergent', 'rejected',
+                   'substep', 'placeholder', 'newton_missing', 'target_error'):
+            stats[k_] = 0
+        stats.update(per_third=[0] * N_THIRDS, nk_its=[], vs_accepted_max=0.0, failed_in_targets=1)
+        rng.bit_generator.state = state_before
     _wjson(os.path.join(d, 'candidates.json.gz'), rec.cand, gz=True)
     _wjson(os.path.join(d, 'steps.json.gz'), _strip(res.get('records', [])), gz=True)
     shutil.rmtree(rec.d, ignore_errors=True)
@@ -841,6 +878,8 @@ def check(root, split, variant=None, rule=None):
     for case, lab, dd, m in runs(root, split) or []:
         rep['runs'] += 1
         rep['finished' if m.get('finished') else 'failed'] += 1
+        if not m.get('finished'):
+            rep.setdefault('failed_runs', []).append('%s/%s: %s' % (case, lab, m.get('fail')))
         if rule is not None and m.get('data_rule') != rule:
             rep['problems'].append('%s: data rule %r, the job is %r' % (dd, m.get('data_rule'), rule))
         if split.endswith('_loop') and (m.get('loop_net') or {}).get('variant') != _VAR[0]:
@@ -946,45 +985,131 @@ def report(root, split, variant=None):
     return rows
 
 
+FD_EPS_REL = 1e-3                   # the base FD step, relative: eps = FD_EPS_REL (1 + |u|) / |v| (scheme norm)
+FD_EPS_SHRINK, FD_EPS_TRIES = 10.0, 5   # eps / 10 until u +- eps v keeps rho, p >= FD_ADM_MARGIN x their values at u
+FD_ADM_MARGIN = 0.5
+FD_L_TOL = 1e-2                     # the gate: the dL/du part of the full operator vs its Richardson FD, relative
+FD_L_MIN = 1e-10                    # ... and that part must be resolvable: |L-part| / |whole FD| >= this (else not ok)
+
+
+def _pressure(sch, w):
+    g = float(sch.fields.g)
+    return (g - 1.0) * (w[4] - 0.5 * (w[1] ** 2 + w[2] ** 2 + w[3] ** 2) / w[0])
+
+
+def _fd_step(sch, u, v, eps0):
+    """the FD step: eps0, divided by FD_EPS_SHRINK until BOTH u + eps v and u - eps v are finite, admissible, and keep
+    rho and p >= FD_ADM_MARGIN x their values at u in every cell (a white-noise direction at a fixed relative size drives
+    p and T negative in a cold region: SLABp, T0 = 1e-3, smoke 27083624).  Returns (eps, n_shrink) or (None, tries)."""
+    xp = sch.p.xp
+    rho0, p0 = u[0], _pressure(sch, u)
+    eps = eps0
+    for n in range(FD_EPS_TRIES):
+        good = True
+        for s in (1.0, -1.0):
+            w = u + (s * eps) * v
+            if not (bool(xp.all(xp.isfinite(w))) and sch.p.admissible(w) and bool(xp.all(w[0] >= FD_ADM_MARGIN * rho0))
+                    and bool(xp.all(_pressure(sch, w) >= FD_ADM_MARGIN * p0))):
+                good = False
+                break
+        if good:
+            return eps, n
+        eps = eps / FD_EPS_SHRINK
+    return None, FD_EPS_TRIES
+
+
+def _rmax(a, b):
+    """max |a - b| / max |b|"""
+    return float(np.max(np.abs(np.asarray(a) - np.asarray(b))) / max(float(np.max(np.abs(np.asarray(b)))), 1e-300))
+
+
 def fd_one(sch, S, h, u_rec):
-    """the full-Newton operator at a real iterate: A(v) of rhem3.pass_map_full against the central difference of
-    G(u) = u - Phi_{L(u)}(u) (L re-formed at every point) at three FD steps, and the frozen-L operator's error (which
-    should be visibly larger); ok = the best full error <= 1e-6 and < 0.1 x the best frozen error"""
+    """the full-Newton operator at a real iterate vs finite differences of G(u) = u - Phi_{L(u)}(u) (hist_ops' G, L
+    re-formed at every point).  G has two u-dependences: through f (and J f), and through L(u) (the exact heat Jacobian,
+    kappa(T)).  The f-part is only piecewise smooth on the real RHS (HLLC / Einfeldt signal speeds: min / max / sign
+    switches), so ITS central FD does not converge at O(eps^2) (smoke 27083624: O(eps), and the whole-G check could not
+    tell full from frozen, L008).  The L-part is smooth.  So the gate is on the L-part, the only place full and frozen
+    differ:  dA = A_full(v) - A_frozen(v) (= -dPhi/dL [dL/du v]) vs the central FD of G(u, L(u +- eps v)) (Phi at u, L
+    re-formed at u +- eps v), Richardson-extrapolated from eps and eps/2 (O(eps^4)).  The frozen operator's error on the
+    same quantity is 1 (it has no L-part).  ok = finite, e_L <= FD_L_TOL and the L-part resolvable (L_size >=
+    FD_L_MIN: a problem whose L does not depend on u cannot pass vacuously).  The whole-G and the f-part comparisons are
+    reported (central and Richardson), not gated.  eps: FD_EPS_REL, shrunk until u +- eps v is admissible with a margin
+    (_fd_step); none admissible -> skipped (reported, counted; never a crash, never a stored target)."""
     xp = sch.p.xp
     u = xp.asarray(u_rec)
-    Phi, d, A = sch.pass_map_full(S, h, u)
-    setup, G = sch.hist_ops(S, h)
     v = xp.asarray(np.random.default_rng(1).standard_normal(np.shape(u_rec)))
     nu, nv = float(sch.p.norm(u)), float(sch.p.norm(v))
+    eps, nshr = _fd_step(sch, u, v, FD_EPS_REL * (1.0 + nu) / nv)
+    if eps is None:
+        return dict(ok=False, skipped=True, reason='no admissible FD step within %d shrinks of %g' % (
+            FD_EPS_TRIES, FD_EPS_REL), rows=[])
+    Phi, d, A = sch.pass_map_full(S, h, u)
     Af = np.asarray(A(v))
     Az = np.asarray(A(v, dl=False))
+    dA = Af - Az
+    setup, G = sch.hist_ops(S, h)
+    lev = {}
+    for k, e in (('e', eps), ('e2', eps / 2.0), ('e10', eps / 10.0)):
+        up, um = u + e * v, u - e * v
+        dp = setup(up)                                   # L at u + e v; G(., dp) right after (the L3D context is global)
+        lp = np.asarray(G(u, dp)[0])
+        gp = np.asarray(G(up, dp)[0]) if k != 'e10' else None
+        dm = setup(um)
+        lm = np.asarray(G(u, dm)[0])
+        gm = np.asarray(G(um, dm)[0]) if k != 'e10' else None
+        lev[k] = dict(L=(lp - lm) / (2 * e))
+        if k != 'e10':                                   # eps / 10: the L-part only (the convergence trend; cost)
+            d0 = setup(u)
+            fp = np.asarray(G(up, d0)[0])
+            fm = np.asarray(G(um, d0)[0])
+            lev[k].update(tot=(gp - gm) / (2 * e), F=(fp - fm) / (2 * e))
+    R = {q: (4.0 * lev['e2'][q] - lev['e'][q]) / 3.0 for q in ('tot', 'L', 'F')}
     rows = []
-    for rel_eps in (1e-3, 1e-4, 1e-5):
-        eps = rel_eps * (1.0 + nu) / nv
-        gp, _ = G(u + eps * v, setup(u + eps * v))
-        gm, _ = G(u - eps * v, setup(u - eps * v))
-        fd = (np.asarray(gp) - np.asarray(gm)) / (2 * eps)
-        den = float(np.max(np.abs(fd)))
-        rows.append(dict(eps_rel=rel_eps, full_vs_fd=float(np.max(np.abs(Af - fd)) / den),
-                         frozen_vs_fd=float(np.max(np.abs(Az - fd)) / den)))
-    fu = np.array([x['full_vs_fd'] for x in rows])
-    fz = np.array([x['frozen_vs_fd'] for x in rows])
-    ok = bool(np.all(np.isfinite(fu)) and np.all(np.isfinite(fz)) and fu.min() <= 1e-6 and fu.min() < 0.1 * fz.min())
-    return dict(rows=rows, ok=ok)
+    for k, rel in (('e', 1.0), ('e2', 0.5), ('e10', 0.1)):
+        X = lev[k]
+        row = dict(eps_rel=FD_EPS_REL * rel / FD_EPS_SHRINK ** nshr, kind='central', Lpart_full=_rmax(dA, X['L']))
+        if 'tot' in X:
+            row.update(full_vs_fd=_rmax(Af, X['tot']), frozen_vs_fd=_rmax(Az, X['tot']), frozen_fpart=_rmax(Az, X['F']))
+        rows.append(row)
+    e_L = _rmax(dA, R['L'])
+    # the solver-noise floor of the L-part FD: every G carries the shifted solves' relative error SOLVE_TOL; the central
+    # difference divides it by 2 eps, Richardson multiplies it by ~5/3 (eps/2 dominates: x 4/3 x 2); relative to |FD L-part|
+    from integrators.rhs import jaxfluids_heat as JH
+    noise_L = (5.0 / 3.0) * float(JH.SOLVE_TOL) * float(np.max(np.abs(np.asarray(u)))) / (
+        eps * max(float(np.max(np.abs(R['L']))), 1e-300))
+    e_L_frozen = _rmax(np.zeros_like(dA), R['L'])         # = 1: the frozen operator has no L-part
+    out = dict(rows=rows, eps_rel=FD_EPS_REL / FD_EPS_SHRINK ** nshr, n_shrink=nshr, skipped=False,
+               e_L=e_L, e_L_frozen=e_L_frozen,
+               e_L_central=_rmax(dA, lev['e2']['L']),             # the plain central FD at eps/2 (Richardson's gain)
+               richardson_L_change=_rmax(lev['e2']['L'], R['L']),  # how far the extrapolation moved: an error estimate
+               L_size=float(np.max(np.abs(R['L'])) / max(float(np.max(np.abs(R['tot']))), 1e-300)),
+               full_vs_fd_rich=_rmax(Af, R['tot']), frozen_vs_fd_rich=_rmax(Az, R['tot']),
+               frozen_fpart_rich=_rmax(Az, R['F']), tol_L=FD_L_TOL, noise_L=noise_L)
+    out['ok'] = bool(all(np.isfinite(out[k]) for k in ('e_L', 'e_L_frozen', 'full_vs_fd_rich', 'frozen_vs_fd_rich'))
+                     and e_L <= FD_L_TOL and out['L_size'] >= FD_L_MIN)
+    if not out['ok']:
+        out['reason'] = ('noise-limited: the solver-noise floor %.1e of the L-part FD is not below the tolerance %g'
+                         % (noise_L, FD_L_TOL) if noise_L >= FD_L_TOL else 'the dL/du part does not match its FD')
+    return out
 
 
 def fdcheck(root, split, variant=None, rule=DEFAULT_RULE, case=None):
     """the full-Newton FD checks made inside the runs (meta 'fdcheck', one real three-step record per run) of a split,
-    collected; ok = at least one check and every check ok"""
+    collected; ok = at least one completed check and every completed check ok (fd_one: the dL/du part of the full
+    operator vs its Richardson FD); skipped checks (no admissible FD step, or a numerical error) are counted and listed"""
     if variant is not None:
         set_variant(variant)
     out = []
     for c, lab, dd, m in runs(root, split) or []:
         if case and c != case:
             continue
+        if not m.get('finished'):                        # a failed run's checks do not count
+            continue
         for x in m.get('fdcheck') or []:
             out.append(dict(x, case=c, rung=lab))
-    return dict(records=out, n=len(out), ok=bool(out) and all(x['ok'] for x in out))
+    done = [x for x in out if not x.get('skipped')]
+    return dict(records=out, n=len(done), n_skipped=len(out) - len(done), tol_L=FD_L_TOL,
+                ok=bool(done) and all(x['ok'] for x in done))
 
 
 def _cli(a):

@@ -670,3 +670,161 @@ def test_g_first_step_as_1d_g7():
     assert calls == [('main', False), ('retry', False)], calls
     assert sch.cnt.d['n_retry'] == 1 and sch.cnt.d['n_first_step_reject'] == 1 and sch.cnt.d['n_subfb'] == 2
     print('(g) first step: 1 attempt (fb on) -> sub-steps, no retry; later step: main -> retry -> sub-steps')
+
+
+# ------------------------------------------------------------------------------------------------ (h) smoke 27083624
+def test_h_fd_one_discriminates_and_is_positive():
+    """smoke 27083624 fixes 1 + 3: data.fd_one gates the dL/du part of the full operator against its Richardson central
+    FD (L re-formed at u +- eps v, Phi at u): (1) the wired full operator PASSES with e_L << tol and the frozen
+    operator's error on that part is 1; (2) the same check with the dL terms switched off FAILS (L008: it can fail);
+    (3) the FD step shrinks until u +- eps v keeps rho, p >= half their values (a near-zero-pressure cell); (4) no
+    admissible step -> skipped, reported, no exception"""
+    P, sch, S, h, e = _toy_point()
+    u = S['u'] + 1e-3 * e
+    r = D.fd_one(sch, S, h, np.asarray(u))
+    assert r['ok'] and not r['skipped'] and r['n_shrink'] == 0, r
+    assert r['e_L'] <= 1e-6 and r['L_size'] > 1e-6 and r['noise_L'] < 1e-3, r   # (e_L_frozen = 1 by construction)
+    rows = r['rows']                                      # the plain central L-part converges at O(eps^2)
+    assert 3.0 < rows[0]['Lpart_full'] / rows[1]['Lpart_full'] < 5.0, rows
+    keep = sch._dLv
+    sch._dLv = lambda u_, v_, w_: 0.0 * w_                # the dL/du term NOT wired: the check must fail
+    try:
+        r0 = D.fd_one(sch, S, h, np.asarray(u))
+    finally:
+        sch._dLv = keep
+    assert not r0['ok'] and r0['e_L'] > 0.5 and r0['reason'] == 'the dL/du part does not match its FD', r0
+    # (3) a cell at 1e-6 of the mean pressure: the base step would make p negative there -> shrunk, still finite
+    un = np.array(u)
+    ke = 0.5 * (un[1] ** 2 + un[2] ** 2 + un[3] ** 2) / un[0]
+    p = (P.g_ - 1.0) * (un[4] - ke)
+    un[4, 0, 0, 0] = ke[0, 0, 0] + 1e-6 * float(np.mean(p)) / (P.g_ - 1.0)
+    v = np.random.default_rng(1).standard_normal(un.shape)    # the fd_one direction
+    eps0 = D.FD_EPS_REL * (1.0 + float(P.norm(un))) / float(P.norm(v))
+
+    def pmin(w):
+        return float(((P.g_ - 1.0) * (w[4] - 0.5 * (w[1] ** 2 + w[2] ** 2 + w[3] ** 2) / w[0])).min())
+    assert min(pmin(un + eps0 * v), pmin(un - eps0 * v)) < 0.0   # the old fixed step leaves the admissible set
+    r3 = D.fd_one(sch, S, h, un)
+    assert not r3['skipped'] and r3['n_shrink'] >= 1 and np.isfinite(r3['e_L']), r3
+    # (4) nothing admissible: skipped, no exception
+    adm = P.admissible
+    P.admissible = lambda u_: False
+    try:
+        r4 = D.fd_one(sch, S, h, np.asarray(u))
+    finally:
+        P.admissible = adm
+    assert r4['skipped'] and not r4['ok'] and 'admissible' in r4['reason'], r4
+    print('(h) fd_one: e_L %.1e (frozen %.0f), dL off e_L %.2f -> FAIL; low-p cell: %d shrink(s), e_L %.1e; none '
+          'admissible -> skipped' % (r['e_L'], r['e_L_frozen'], r0['e_L'], r3['n_shrink'], r3['e_L']))
+
+
+WIR_H = {'splits': {'train': {'toyA': ['r0'], 'toyB': ['r0', 'r1']}},
+         'toy': {'N': 4, 'cend_h': 8, 'M': [1.0, 1.5], 'n_dt': 2}}
+
+
+def test_h_failed_run_keeps_the_chain():
+    """smoke 27083624 fix 2: a NUMERICAL failure (LinAlgError, FloatingPointError) never crashes a run's process.
+    In one record's target solve (u* or x_N) or in the FD check: that record / check only (no target key, counted;
+    the check skipped).  Elsewhere in the draw / target stage: the run is recorded as failed (meta finished False, its
+    drawn files removed, n_selected 0), the chain advances past it with the draw state UNCHANGED (a failed run draws
+    nothing: 1-D load_passes), and the later runs of the load order run.  A non-numerical error (a refusal, a bug) is
+    NOT swallowed: it propagates and nothing is recorded for that run.  A resumed job skips the runs in the chain"""
+    import importlib
+    os.environ['G7_WIRING'] = json.dumps(WIR_H)
+    DD = importlib.reload(D)
+    try:
+        root = tempfile.mkdtemp()
+        base = os.path.join(root, 'n2_v3_3d_base', 'train')
+        # (0) a bug-type error in the target stage propagates; nothing recorded, the chain untouched
+        us = DD.ustar_of
+
+        def bug_ustar(*a, **k):
+            raise KeyError('a bug (test)')
+        DD.ustar_of = bug_ustar
+        try:
+            with pytest.raises(KeyError):
+                DD.generate(root, 'train', 'toyA', 'picard')
+        finally:
+            DD.ustar_of = us
+        assert DD.chain_load(root, 'train')['done'] == []
+        assert not os.path.exists(os.path.join(base, 'toyA', 'r0', 'meta.json'))
+        # (1) toyA/r0: the first record's u* solve hits a NaN in GMRES (no target for it, counted, cached as no root);
+        # the in-run FD check raises LinAlgError (skipped, counted, the run goes on)
+        calls = {'u': 0, 'n': 0, 'a': 0}
+
+        def nan_ustar(*a, **k):
+            calls['u'] += 1
+            if calls['u'] == 1:
+                raise np.linalg.LinAlgError('SVD did not converge in Linear Least Squares (test)')
+            return us(*a, **k)
+        fd = DD.fd_one
+
+        def nan_fd(*a, **k):
+            raise np.linalg.LinAlgError('SVD did not converge in Linear Least Squares (test, fd)')
+        DD.ustar_of, DD.fd_one = nan_ustar, nan_fd
+        try:
+            DD.generate(root, 'train', 'toyA', 'picard')
+        finally:
+            DD.ustar_of, DD.fd_one = us, fd
+        mA = json.load(open(os.path.join(base, 'toyA', 'r0', 'meta.json')))
+        assert mA['finished'] and mA['stats']['target_error'] == 1 and mA['stats']['no_root'] >= 1, mA['stats']
+        assert mA['fdcheck'] and all(x['skipped'] and 'LinAlgError' in x['reason'] for x in mA['fdcheck'])
+        RA = DD.load_passes('train', root)
+        bad = [r for r in RA if r.get('target_error')]
+        assert len(bad) == 1 and not bad[0]['has_target'] and not any(k in bad[0] for k in DD.TARGET_KEYS)
+        stA = mA['chain_state_after']
+        # (2) toyB/r0: a numerical failure in the target stage AFTER the first record was written: the run fails,
+        # its r_*.npz files are removed, the draw state is the one before the run
+        au = DD.arrs_un
+
+        def nan_late(*a, **k):
+            calls['a'] += 1
+            if calls['a'] == 2:
+                raise FloatingPointError('overflow (test)')
+            return au(*a, **k)
+        ctx = DD.make_case('toyB', root)
+        DD.arrs_un = nan_late
+        try:
+            DD.generate_run(root, 'train', 'toyB', 'r0', 0, 'picard', ctx=ctx)
+        finally:
+            DD.arrs_un = au
+        assert calls['a'] == 2
+        m0 = json.load(open(os.path.join(base, 'toyB', 'r0', 'meta.json')))
+        assert m0['finished'] is False and m0['fail'].startswith('targets: FloatingPointError'), m0['fail']
+        assert m0['n_selected'] == 0 and m0['stats']['drawn'] == 0 and m0['stats']['failed_in_targets'] == 1
+        assert m0['chain_state_before'] == m0['chain_state_after'] == stA
+        assert not [f for f in os.listdir(os.path.join(base, 'toyB', 'r0')) if f.startswith('r_')]
+        # (3) toyB/r1: the first Newton target hits a NaN in GMRES: that record has u* but no x_N; the run finishes
+        nt = DD.newton_target
+
+        def nan_newton(*a, **k):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise np.linalg.LinAlgError('SVD did not converge in Linear Least Squares (test)')
+            return nt(*a, **k)
+        DD.newton_target = nan_newton
+        try:
+            DD.generate_run(root, 'train', 'toyB', 'r1', 1, 'picard', ctx=ctx)
+        finally:
+            DD.newton_target = nt
+        m1 = json.load(open(os.path.join(base, 'toyB', 'r1', 'meta.json')))
+        assert m1['finished'] and m1['stats']['target_error'] == 1 and m1['stats']['newton_missing'] >= 1, m1['stats']
+        assert m1['chain_state_before'] == stA             # the failed run drew nothing
+        ch = DD.chain_load(root, 'train')
+        assert ch['done'] == ['toyA/r0', 'toyB/r0', 'toyB/r1'], ch['done']
+        ok, rep = DD.check(root, 'train', 'picard')
+        assert rep['failed'] == 1 and rep['finished'] == 2 and rep['failed_runs'][0].startswith('toyB/r0'), rep
+        assert not [x for x in rep['problems'] if x.startswith('chain')], rep['problems']
+        fdc = DD.fdcheck(root, 'train')
+        assert fdc['n_skipped'] >= 1 and not [x for x in fdc['records'] if (x['case'], x['rung']) == ('toyB', 'r0')], fdc
+        R = DD.load_passes('train', root)
+        assert not [r for r in R if r['case'] == 'toyB' and r['label'] == 'r0']
+        assert any(r['has_target'] and 'xN' not in r for r in R if r['label'] == 'r1')
+        assert all(('ustar' in r) == bool(r['has_target']) for r in R)
+        DD.generate(root, 'train', 'toyB', 'picard')       # resumed: every run already in the chain is skipped
+        assert DD.chain_load(root, 'train') == ch
+        print('(h) a bug propagates (nothing recorded); NaN in one u* / x_N / the FD check -> that record / check only; '
+              'a late FloatingPointError -> run failed, files removed, draw state unchanged; chain %s' % ch['done'])
+    finally:
+        os.environ.pop('G7_WIRING', None)
+        importlib.reload(D)

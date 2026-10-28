@@ -173,3 +173,58 @@ The CPU smokes 27070650 (records) and 27070651 (probe) sat pending on mit_normal
 - Deploy dry run of the would-be commit: rc 0, 202 files (+9), 36/36 gates in the manifest at the gated sha.
 - Dry runs (worktree): smoke gpu ×2 modes, smoke cpu ×2 modes, Job 1, Job 2 all rc 0, with 36 `sha ok` each.
 - Negative dry runs on the efb3c465 payload: rc 4 at `p3_cases.py is missing (not deployed)`, the ORCD failure reproduced.
+
+## Records-smoke fix (28 Oct, night): GPU smoke 27083624 failed — NOT committed, NOT deployed, NOT submitted
+**This section supersedes all earlier launcher steps.** Full story: LOG.md §21.
+
+- **What broke:**
+  1. SLABp crashed in the in-run FD check. Its fixed-size white-noise perturbation made p and T negative in the cold region, and NaN reached GMRES.
+  2. The crash was uncaught, so TGV then refused to run (chain order).
+  3. The FD check compared the whole G. G is non-smooth on the real RHS (HLLC switches), so it could not tell full from frozen.
+- **Verdict on item 3:** the full-Jacobian wiring is CORRECT; the old check was too coarse. The accurate check on real points at 16³:
+  - It is L-part only, a Richardson FD.
+  - HOT: e_L 2.8e-7. SLABp: 8.9e-9. The frozen operator scores 1.0 on the same quantity.
+  - With dL switched off, the check fails (1.0).
+  - Per Sanaa's ruling, it replaces the old check in the smoke pass condition.
+- **Changed files:**
+  - `ml3d/g7/data.py`, which is gated: restamped;
+  - `ml3d/g7/tests/test_g7port.py`;
+  - the 4 slurms (restamped sha lines only);
+  - `HANDOFF.md`, `LOG.md`.
+- **Tests:** 20 passed. Stamp `--check` rc 0. Dry runs of smoke gpu records and probe: rc 0, 36 `sha ok` each.
+
+### Launcher steps (in this order)
+1. **Path-limited commit**, from the worktree root `C:\Users\mouza\AppData\Local\Temp\claude\C--Users-mouza-Downloads-qg-closure-Stable-implicit-ML-augmented-time-integration-scheme\dee26a7a-e962-40bd-bc46-30a09a61cb0e\scratchpad\wt`. No co-author / "Generated with" line.
+   ```
+   S=Stable_implicit_ML_augmented_time_integration_scheme
+   J=$S/experiments/S5_3d/g7port
+   F="$S/ml3d/g7/data.py $S/ml3d/g7/tests/test_g7port.py $J/job/g7port_smoke_gpu.slurm $J/job/g7port_smoke_cpu.slurm $J/job/g7port_job1_data.slurm $J/job/g7port_job2_train.slurm $J/HANDOFF.md $J/LOG.md"
+   git -c core.longpaths=true add -- $F
+   git -c core.longpaths=true commit -m "g7port data: fd_one gates the dL/du part by a Richardson central FD with an admissible step (no NaN in the cold slab); a numerical failure in a target solve / FD check / the target stage is recorded, never crashes the run, the chain keeps its draw state; check lists failed runs; tests h (smoke 27083624)" -- $F
+   ```
+   - `g7port_smoke_gpu.slurm` carries a staged mode change (100755). Keep it.
+2. **Redeploy:** `experiments/S5_3d/deploy.sh --wt <worktree root above>`. Expect `DEPLOY OK`, with data.py at its newly gated sha.
+3. **ORCD, one call.** Nothing heavy on the login node, and no deletion: old results are MOVED aside.
+   ```
+   squeue -u $USER -h -o "%i %j %T"           # is probe 27083625 still running? cap: +1 job must stay <= 5
+   P=/orcd/pool/005/sanaamz/S5_3d/g7port
+   H=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/g7port/run_smoke
+   mv $P/smoke_records $P/smoke_records_27083624
+   mv $H/records $H/records_27083624
+   cd <code tree>/experiments/S5_3d/g7port/job
+   DRYRUN=1 MODE=records bash g7port_smoke_gpu.slurm | tail -2      # expect: == smoke records rc=0
+   sbatch --export=ALL,S5_CODE_ROOT=<code tree>,MODE=records g7port_smoke_gpu.slurm
+   ```
+   - **Why move them:** the old records root holds HOT / KH runs whose meta carries the old FD check, and a chain stopped at SLABp. A resume would skip HOT and KH and keep their failing checks.
+   - **Probe:** do NOT rerun it if 27083625 ends `== smoke probe rc=0` with 4 rows in `run_smoke/probe/json/report_val.json`. The fix does not touch the probe's code path.
+   - **If the probe did not end rc=0:** move `$P/smoke_probe` and `$H/probe` aside the same way, and also submit `MODE=probe`. That is at most 2 smokes in the queue.
+4. **Pass condition, MODE=records.** The log ends `== smoke records rc=0`, and:
+   - `check_val.json`: `"ok": true`, and `failed_runs` is absent.
+   - `fdcheck_val.json`: `"ok": true` and `"n"` ≥ 1. For every completed record:
+     - `e_L` ≤ `tol_L` (1e-2);
+     - `L_size` ≥ 1e-10;
+     - `e_L_frozen` = 1 (the frozen operator misses the dL/du part entirely).
+   - Also report `n_skipped`, `n_shrink`, `noise_L`, `full_vs_fd_rich` and `frozen_vs_fd_rich`. These are not gated: the whole-G FD is non-smooth on the real RHS.
+   - `report_val.json` covers 4 rows.
+   - If `e_L` fails with the reason "noise-limited", hand back to the code agent. Do NOT loosen the tolerance.
+5. **Fetch back** (small): `run_smoke/records/json/` and the log, into the main tree `experiments/S5_3d/g7port/run_smoke/`. Then the code agent picks n_dt (OVERNIGHT_ORDERS chain).

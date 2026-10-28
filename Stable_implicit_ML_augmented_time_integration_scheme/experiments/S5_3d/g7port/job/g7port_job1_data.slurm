@@ -42,7 +42,7 @@ chk $D/experiments/S5_3d/g7port/job/g7port_stages.sh fa41cd5897367bfe97b5b4827be
 chk $D/ml3d/g7/__init__.py ebdb19239f18d5e29eb38dd76a6381ef1ece78125b186f4568eacd2df8544842
 chk $D/ml3d/g7/features.py 2d3c8ad0afecdcacafc244bc554630c63db4c9f844ea1cc78c68eae20fd67e60
 chk $D/ml3d/g7/models.py 058ed12282e16fb7ad8c76878af06969953421b885bd778f6820d50ee8518260
-chk $D/ml3d/g7/data.py a2637409a6cfb138d313ae5c26823f84e2a52f254767753836316b413ef5306a
+chk $D/ml3d/g7/data.py 13354ec3a9b33c70bae48de29f48c2a270094c37caf20c0299aaa98a295f26b3
 chk $D/ml3d/g7/train.py 77b5e8ed3a20d7c62746733a836c9d8b2aad65690354bb2a84761e5573d32342
 chk $D/ml3d/g7/validate.py d9faff5a15c3715a3b5a70eb017ae530cb654e39799fc7496fe42bff5d287692
 chk $D/ml3d/g7/init_dil2t_c23_o5_d3_seed0.npz 78077e3cf04aade3281416692f3282824401f87685486bfc43add7e0cb58a7a4

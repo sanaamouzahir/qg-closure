@@ -401,3 +401,87 @@ Its findings and the fixes:
 - **Standing rule.**
   1. Every file a job gates must be shipped by deploy.sh, either under the default paths or listed in `deploy_extra.txt`. deploy.sh refuses otherwise, and `test_gates_shipped` checks the same on the laptop.
   2. Dry runs execute the real sha gates. A dry run that skips a check proves nothing about it (L011).
+
+## 21. INCIDENT: GPU records smoke 27083624 failed (SLABp crash, chain cascade, FD check could not decide) (28 Oct, night)
+- **Symptoms (log `run_smoke/log/g7port_smoke_gpu.27083624.log`, commit 3caa8e59).**
+  1. SLABp_Ts0.945_w0.056_k0.6752/r0: the march finished. Then the in-run FD check `fd_one` died in `G(u + eps v)`, inside `_gmres_right` (`lstsq`): `ZLASCL parameter number 4 had an illegal value`, then `LinAlgError: SVD did not converge`.
+  2. TGV_V00.305_k0.0286/r0 refused: `chain val: the next run in the 1-D load order is SLABp…/r0, not TGV…/r0`.
+  3. The HOT record's FD check: `ok false`. Full vs FD 1.375e-3 / 1.198e-4 / 1.166e-5 and frozen vs FD 1.372e-3 / 1.212e-4 / 1.463e-5, at eps 1e-3 / 1e-4 / 1e-5.
+- **Root cause 1: the FD direction left the admissible set.**
+  - `fd_one` perturbed a real state by eps·v, with v white noise and eps = 1e-3 (1+|u|)/|v|.
+  - In SLABp's cold region (T0 = 1e-3, p ≈ 6e-4) that makes p and T negative. The RHS goes non-finite (the sound speed of a negative pressure), and NaN enters the GMRES Hessenberg.
+  - Evidence: real SLABp point at 16³ on the laptop, the k = 1 iterate of the first formula step.
+    - At u: p_min 6.0e-4, T_min 1.0e-3.
+    - At eps_rel 1e-3: u + eps v gives p_min −1.9e-3, T_min −3.1e-3, f not finite; u − eps v gives p_min −2.2e-3, also not finite.
+    - At eps_rel 1e-4 and 1e-5: admissible, f finite.
+  - HOT is fine at every eps (T_min 0.99).
+  - The crash was uncaught: no meta and no chain entry were written, which caused symptom 2.
+- **Root cause 2: an uncaught exception in the draw/target stage killed the process before the run was recorded.** The next case's process then found the chain one run short and refused (by design). The target solves (u* by NK, x_N by GMRES) had the same exposure: any NaN inside `_gmres_right` raised through `generate_run`. Divergent and rejected attempts are records too (KEEP_REJECTED), so Job 1 would have hit this.
+- **Root cause 3: the check compared the whole G, and G is not smooth on the real RHS.**
+  - The old `fd_one` already used CENTRAL differences, not one-sided ones. On the real JAX-Fluids RHS, the f-part of G is only piecewise smooth: HLLC with Einfeldt signal speeds has min/max/sign switches. So its central FD has no O(eps²) regime: at 64³ it converges at O(eps); at 16³ it stalls at a floor of 3–5e-5.
+  - That error swamps the full-vs-frozen difference, which lives only in the L-part. The toy test passed because the toy's f is smooth (central advection).
+  - Evidence: real HOT point at 16³, central FD of the L-part G(u, L(u ± eps v)) and of the f-part G(u ± eps v, L(u)) taken separately.
+
+    | eps_rel | f-part: Az vs FD | L-part: dA vs FD |
+    |---|---|---|
+    | 1e-2 | 1.5e-1 | 2.1e-1 |
+    | 3e-3 | 1.3e-2 | 2.0e-2 |
+    | 1e-3 | 1.4e-3 | 2.2e-3 |
+    | 3e-4 | 1.2e-4 | 2.0e-4 |
+    | 1e-4 | 3.0e-5 | 4.1e-5 |
+    | 1e-5 | 4.5e-5 (stalls) | 3.8e-5 |
+
+    - dA = A_full − A_frozen; the L-part errors are relative to |dA|.
+    - |dA| / |A| = 5.1e-4, and the L-part FD = 5.13e-4 at every eps, so the L-part matches dA.
+  - SLABp at 16³ is the extreme case. The whole-G FD error is 0.32 / 0.059 / 0.028 at eps_rel 1e-4 / 5e-5 / 1e-5, and full and frozen agree to every printed digit. The L-part is 3.2e-3 of the whole.
+- **Verdict on the dL/du wiring: it is CORRECT and active.** Full ≫ frozen on the accurate check; the old check was simply too coarse (Sanaa's ruling, case 2).
+  - The accurate check: L-part, Richardson of central eps and eps/2, real points at 16³.
+
+    | point | e_L (full) | frozen on the same quantity | solver-noise floor |
+    |---|---|---|---|
+    | HOT | 2.8e-7 | 1.0 | 5e-7 |
+    | SLABp (1 shrink) | 8.9e-9 | 1.0 | 1e-7 |
+
+  - With `_dLv` switched off, both points FAIL: e_L = 1.0.
+  - Plain central FD of the L-part: O(eps²), with a ratio of 4.0 per halving.
+- **Fixes (`ml3d/g7/data.py`; tests in `ml3d/g7/tests/test_g7port.py`).**
+  1. `fd_one`:
+     - **FD step:** eps = 1e-3 (1+|u|)/|v|, divided by 10 (at most 5 times) until u ± eps v is finite and admissible, with rho and p ≥ 0.5× their values at u in every cell (`_fd_step`). If no step is admissible, the check is skipped and the reason recorded.
+     - **The gate is on the L-part:** dA vs the Richardson FD (4 D(eps/2) − D(eps))/3 of G(u, L(u ± eps v)). ok = finite, e_L ≤ 1e-2 (FD_L_TOL), and L_size ≥ 1e-10 (FD_L_MIN: no vacuous pass).
+     - **Not gated, reported:** a solver-noise estimate `noise_L` (a failure above it is labelled "noise-limited"); the whole-G and f-part comparisons, central and Richardson; and the eps/10 L-part trend.
+  2. **Target solves:** a numerical failure (`LinAlgError`, `FloatingPointError`) in one record's u* or x_N solve now affects that record only. It gets no target key (L010), is counted in `stats.target_error`, and gets the scalar `target_error` / `newton_error`. A numerical failure in the FD check skips that check, and the next three-step record is tried.
+  3. **Rest of the draw/target stage:** a numerical failure there marks the run failed:
+     - meta `finished False` with `fail "targets: …"`;
+     - its `r_*.npz` files are removed and `n_selected` is 0;
+     - the stats are zeroed, plus `failed_in_targets`;
+     - the RNG goes back to its pre-run state, so a failed run draws nothing (the 1-D load_passes rule);
+     - the chain advances, and the later runs of the load order run.
+  4. **Not swallowed:** non-numerical errors (refusals, ValueError/TypeError/RuntimeError, bugs, device OOM) propagate and nothing is recorded, so a rerun after the fix redoes that run. This follows the reviewer.
+  5. **Reporting:** `check()` lists `failed_runs` with their reasons. `fdcheck()` ignores failed runs and reports `n` (completed), `n_skipped` and `tol_L`.
+- **Tests (laptop, u1venv jax 0.11.2 CPU): 20 passed in 301 s** (`<scratchpad>/test_all_27083624.log`). That is 18 old + 2 new:
+  - `test_h_fd_one_discriminates_and_is_positive`, on the 4³ toy:
+    - the full operator passes (e_L 6e-9), with an O(eps²) central ratio;
+    - with `_dLv` off, the check FAILS (e_L 1.0);
+    - a 1e-6-pressure cell needs 3 shrinks and stays finite;
+    - when nothing is admissible, the check is skipped with no exception.
+  - `test_h_failed_run_keeps_the_chain`, on a 3-run toy chain:
+    - a bug propagates and nothing is recorded;
+    - a LinAlgError in one u* / one x_N / the FD check affects only that record or check;
+    - a FloatingPointError after the first record was written: the run fails, its files are removed, and the draw state is unchanged;
+    - the next run starts from the pre-failure state;
+    - check lists the failed run, fdcheck skips it, load_passes excludes it, and a resume is a no-op.
+  - Real points at 16³ (HOT, SLABp): the numbers above (`<scratchpad>/probe_fd.py`, `probe_fd2.py`).
+- **Review:** one fresh Opus reviewer. It verified the L-only math, the Richardson formula, the shrink admissibility (p is concave), the setup/G ordering against the global `ops.un`, the RNG/file bookkeeping, and the cache semantics. Its findings, all fixed:
+  - **(high)** the catch-all swallowed refusals and bugs. Narrowed to LinAlgError and FloatingPointError, and the context-build guard was removed.
+  - **(medium)** solver noise could fail the check silently. Added `noise_L` and the reason label.
+  - **(low-med)** the tests were weaker than claimed. Added file removal after a written record, the u* LinAlgError path and the fd_one LinAlgError path; the tautology is no longer cited.
+  - **(low)** a failed run's fdcheck counted. Now skipped.
+- **Probe 27083625:** it printed the same ZLASCL line 5 times and lost NO case.
+  - HOT, KH and SLABp finished; TGV was still running when the log was fetched.
+  - Probe mode draws nothing and makes no FD check. Those LAPACK messages come from attempts inside the march, where `rhem3` already catches LinAlgError as a rejected attempt or a sub-step fallback (the 1-D rule, by design).
+  - The code changed today is all in the draw/target stage (`not probe`), so it does not change the probe's path. If 27083625 ends `rc=0` with 4 rows, it does not need a rerun.
+- **Checks:** `g7_stamp.py` restamped (data.py), `--check` rc 0. `bash -n` passes on the 4 slurms. Dry runs of smoke gpu records and probe: rc 0, 36 `sha ok` each.
+- **Standing rules.**
+  1. An FD check must perturb only within the admissible set, with a margin. Pick eps from the state, never from a fixed relative size alone.
+  2. Gate an FD check only on a part of the map that is smooth on the REAL RHS. Prove it can fail: the dL-off test must fail.
+  3. In a chained, deterministic data job, a numerical failure is recorded and never crashes the process. A bug is never swallowed.
