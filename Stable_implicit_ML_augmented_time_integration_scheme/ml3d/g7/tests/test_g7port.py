@@ -398,6 +398,23 @@ def test_c_resume_is_uninterrupted():
     shutil.rmtree(d, ignore_errors=True)
 
 
+def test_c_resume_refuses_another_parent():
+    """28 Oct: a partial in-loop fit state written under warm parent A must not resume under parent B (the parent's
+    weights sha is in fit's resume config); under A it resumes"""
+    X, Y, W, Xv, Yv, Wv = _fitdata(1)
+    sp = Mo.layer_spec('dil2t', 9, 1)
+    G, Gv = T._groups(list(X), list(Y), list(W)), T._groups(list(Xv), list(Yv), list(Wv))
+    stp = os.path.join(tempfile.mkdtemp(), 'st.pkl')
+    mk = lambda: Mo.Net(sp, Mo.init_params(sp, 1, 0), dict(name='x'), d=1)   # noqa: E731
+    assert T.fit(mk(), G, Gv, 6, batch=4, seed=0, log=open(os.devnull, 'w'), state_path=stp, stop_after=1,
+                 parent_sha='a' * 64) is None
+    with pytest.raises(RuntimeError, match='another configuration'):
+        T.fit(mk(), G, Gv, 6, batch=4, seed=0, log=open(os.devnull, 'w'), state_path=stp, parent_sha='b' * 64)
+    with pytest.raises(RuntimeError, match='another configuration'):              # nor as a fresh (no-parent) fit
+        T.fit(mk(), G, Gv, 6, batch=4, seed=0, log=open(os.devnull, 'w'), state_path=stp)
+    assert T.fit(mk(), G, Gv, 6, batch=4, seed=0, log=open(os.devnull, 'w'), state_path=stp, parent_sha='a' * 64) is not None
+
+
 def test_c_draw_equals_1d_load_passes():
     """the per-run draw of the data lane (chain over runs, '_loop' continuing) = the 1-D load_passes selection"""
     rng = np.random.default_rng(7)
@@ -511,6 +528,74 @@ def test_d_order_and_toy_wiring():
     net2, meta2 = T.train_n2('n2_g7_loop1', root, models, loop=True, epochs=2, variant='picard',
                              after=os.path.join(models, 'n2_g7'), log=open(os.devnull, 'w'))
     assert meta2['data']['loop'] and meta2['data']['train'] == 'train,train_loop'
+    # Sanaa 28 Oct: the in-loop round WARM-STARTS from the out-of-loop best checkpoint (sha-checked, named in the manifest)
+    from ml3d.g7 import models as Mo_
+    oof = os.path.join(models, 'n2_g7')
+    m_oof = Mo_.load_manifest(oof)
+    assert m_oof['weights_sha256'] == T._sha(os.path.join(oof, 'weights.pkl'))
+    ws = meta2['warm_start']
+    assert ws['weights_sha256'] == m_oof['weights_sha256'] == meta2['data']['loop_after_weights_sha256'] and ws['parent'] == oof
+    assert [list(c_) for c_ in meta2['consts']] == m_oof['consts'] and ws['consts'] == 'parent' and len(ws['consts_inloop_population'][0]) == 4
+    assert T.check_model(os.path.join(models, 'n2_g7_loop1'), 'picard', True)[0]
+    # 28 Oct fixes: records (no gate) -- the parent's epoch-0 val loss on the in-loop val set, the constant drift; the
+    # applied constants' population named as the parent's, the in-loop population's (mu, sd) kept apart
+    assert np.isfinite(ws['parent_val_epoch0']) and ws['parent_val_epoch0_set'] == 'val,val_loop'
+    mu_p, sd_p = np.asarray(m_oof['consts'][0]), np.asarray(m_oof['consts'][1])
+    assert ws['consts_drift'] == (np.abs(np.asarray(ws['consts_inloop_population'][0]) - mu_p) / sd_p).tolist()
+    dm = meta2['data']
+    assert dm['consts_source'] == 'parent' and dm['consts_population'] is None
+    assert dm['consts_population_parent'] == m_oof['data']['consts_population'] and dm['consts_population_inloop'] > 0
+    assert m_oof['data']['consts_source'] == 'own' and m_oof['data']['consts_population'] > 0
+    # check_model requires and verifies weights_sha256 for EVERY model (an oof model without it fails at train_oof)
+    nosha = os.path.join(models, 'oof_nosha')
+    shutil.copytree(oof, nosha)
+    mm_ = json.load(open(os.path.join(nosha, 'manifest.json')))
+    del mm_['weights_sha256']
+    json.dump(mm_, open(os.path.join(nosha, 'manifest.json'), 'w'))
+    okc, why = T.check_model(nosha, 'picard', False)
+    assert not okc and 'weights_sha256' in why, why
+    with pytest.raises(SystemExit, match='its manifest says'):     # and the warm start refuses such a parent
+        T.warm_parent(nosha, 'picard')
+    # an existing complete loop1 model from ANOTHER parent is refused (not silently reused)
+    stale = os.path.join(models, 'n2_stale_loop1')
+    shutil.copytree(os.path.join(models, 'n2_g7_loop1'), stale)
+    ms_ = json.load(open(os.path.join(stale, 'manifest.json')))
+    ms_['warm_start']['weights_sha256'] = '0' * 64
+    json.dump(ms_, open(os.path.join(stale, 'manifest.json'), 'w'))
+    with pytest.raises(SystemExit, match='was warm-started from'):
+        T.train_n2('n2_stale_loop1', root, models, loop=True, epochs=1, variant='picard', after=oof, log=open(os.devnull, 'w'))
+    T.train_n2('n2_g7_loop1', root, models, loop=True, epochs=1, variant='picard', after=oof, log=open(os.devnull, 'w'))  # same parent: reused
+    seen = {}
+    keep_fit = T.fit
+
+    def fit_spy(net_, *a, **k):                           # the initial weights, before the first Adam step
+        seen['P'] = [(np.array(W), np.array(b)) for W, b in net_.params]
+        return None
+    T.fit = fit_spy
+    try:
+        T.train_n2('n2_warmchk', root, models, loop=True, epochs=2, variant='picard', after=oof, log=open(os.devnull, 'w'))
+    finally:
+        T.fit = keep_fit
+    P0 = Mo_.load_params(oof)
+    assert len(seen['P']) == len(P0) and all(np.array_equal(W, W0) and np.array_equal(b, b0) and W.dtype == W0.dtype
+                                             for (W, b), (W0, b0) in zip(seen['P'], P0)), 'warm init != oof checkpoint'
+    with pytest.raises(SystemExit):                       # no parent
+        T.train_n2('n2_nop', root, models, loop=True, epochs=1, variant='picard', after=None)
+    fresh = Mo_.build('N2', 'dil2t', 23, 5, d=3, seed=0)                     # non-vacuous: the fresh init differs
+    assert not all(np.array_equal(np.asarray(W), W0) for (W, _), (W0, _b) in zip(fresh.params, P0))
+    with pytest.raises(SystemExit, match='no manifest'):
+        T.warm_parent(os.path.join(models, 'nope'), 'picard')
+    bad = os.path.join(models, 'bad_parent')
+    shutil.copytree(oof, bad)
+    with open(os.path.join(bad, 'weights.pkl'), 'ab') as fh:     # bytes changed: its sha no longer matches its manifest
+        fh.write(b'0')
+    with pytest.raises(SystemExit, match='its manifest says'):
+        T.warm_parent(bad, 'picard')
+    with pytest.raises(SystemExit, match='not a complete out-of-loop newton'):
+        T.warm_parent(oof, 'newton')
+    with pytest.raises(SystemExit, match='warm-starts from --after only'):
+        T.train_n2('n2_ws', root, models, loop=True, epochs=1, variant='picard', after=oof, warm_start=oof)
+    print('(d) warm start: initial weights == the oof checkpoint bit for bit; parent sha in the manifest; refusals OK')
     # the Newton variant: the same base records, its own target (x_N - d) / s
     netN, metaN = T.train_n2('n2_g7N', root, models, epochs=2, variant='newton', log=open(os.devnull, 'w'))
     assert metaN['complete'] and metaN['variant'] == 'newton' and metaN['data']['train'] == 'train'

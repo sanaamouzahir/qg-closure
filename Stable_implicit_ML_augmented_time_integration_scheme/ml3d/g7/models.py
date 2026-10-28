@@ -203,6 +203,8 @@ def save_net(d, net, meta):
     with open(tmp, 'wb') as fh:
         pickle.dump({'params': [(np.asarray(W, np.float32), np.asarray(b, np.float32)) for W, b in net.params]}, fh, protocol=4)
     os.replace(tmp, os.path.join(d, 'weights.pkl'))
+    with open(os.path.join(d, 'weights.pkl'), 'rb') as fh:     # 28 Oct (warm start): the manifest names its weights' bytes
+        m['weights_sha256'] = hashlib.sha256(fh.read()).hexdigest()
     tmp = os.path.join(d, 'manifest.json.tmp')
     with open(tmp, 'w') as fh:
         json.dump(m, fh, indent=1, default=_jd)

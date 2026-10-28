@@ -10,7 +10,7 @@
 #   train_oof_V   N2 out of loop, V = picard, newton (the deployed 1-D command line; --variant picks the target)
 #   val_oof_V     a-priori table per (split, case, dt, pass k, q band) on val (+ train)
 #   data_loop_V   train_loop / val_loop under the g7 rule with V's own out-of-loop net in the loop
-#   train_loop_V  N2 --loop (train+train_loop, val+val_loop) from a FRESH init, --after V's out-of-loop net
+#   train_loop_V  N2 --loop (train+train_loop, val+val_loop) WARM-STARTED from V's out-of-loop net (--after; Sanaa 28 Oct)
 #   val_loop_V    a-priori table of the loop net on val, val_loop (+ train, train_loop), and of the out-of-loop net on val_loop
 # A stage is DONE only when its gate passes (re-checked at every (re)start; a passed gate writes status/<stage>.ok.json).
 # A failed gate STOPS the job (exit 5): nothing downstream runs on an unchecked input.  Every stage resumes by itself:

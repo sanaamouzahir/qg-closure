@@ -12,8 +12,9 @@ N_2  target per cell and field  y = (u* - u^(k) - dup_k) / s  [variant 'picard',
      uses the original-dt records, rejected and divergent attempts included); loss mean over cells and fields of w (net - y)^2, w = min(1, max(q, 1e-2)) / mean over the training
      records (--rate-weight); validation mse weighted the same way; Adam(lr 2e-3, weight_decay 1e-6 coupled), StepLR
      (x 0.3 every epochs // 3 epochs), batch 32, 120 epochs, early stopping patience 40 on the validation loss, best state
-     kept; init seed 0.  --loop: the '<split>_loop' records are added to both training and validation; the net is trained
-     from a fresh init (1-D train.py:153), the trained out-of-loop net enters through the loop records it made.
+     kept; init seed 0.  --loop: the '<split>_loop' records are added to both training and validation; the net is
+     WARM-STARTED from the variant's trained out-of-loop net (--after; Sanaa 28 Oct, for cost: replaces v3's fresh init,
+     1-D train.py:153), with the parent's constant-channel normaliser; same recipe as out of loop.
 The optimizer is torch.optim.Adam re-written in JAX operation for operation (torch/optim/adam.py _single_tensor_adam:
 grad + wd p; m.lerp_(g, 1 - b1); v = v b2 + (1 - b2) g g; step = lr / (1 - b1^t); denom = sqrt(v) / sqrt(1 - b2^t) + eps;
 p -= step m / denom), float32 state, python-float scalars; StepLR chained (lr *= 0.3 at every multiple of step_size).
@@ -255,8 +256,49 @@ def _unflat(L):
     return [(L[2 * i], L[2 * i + 1]) for i in range(len(L) // 2)]
 
 
+_VSUM = {}
+
+
+def _vsum_fn(spec, d, form):
+    """the jitted per-chunk sum of the weighted squared error (fit's validation functional), one per net shape"""
+    key = (tuple(tuple(s) for s in spec), int(d), form)
+    if key not in _VSUM:
+        import jax
+        import jax.numpy as jnp
+
+        @jax.jit
+        def vsum(Pf, a, b, w):
+            e = w.reshape((-1,) + (1,) * (a.ndim - 1)) * (Mo.forward(_unflat(Pf), a, spec, d, form) - b) ** 2
+            return jnp.sum(e)
+        _VSUM[key] = vsum
+    return _VSUM[key]
+
+
+def val_loss(Pf, Gv, spec, d, form, vchunk=256):
+    """THE validation functional (fit's early-stopping loss): mean over grid groups of the group's weighted mse, float32
+    forward in chunks of vchunk records; Pf = the flat float32 parameter list"""
+    import jax.numpy as jnp
+    vsum = _vsum_fn(spec, d, form)
+    per = []
+    for A, B, w in Gv.values():
+        tot = 0.0
+        nel = 0
+        for i in range(0, len(A), vchunk):
+            a, b, ww = A[i:i + vchunk], B[i:i + vchunk], w[i:i + vchunk]
+            tot += float(vsum(Pf, jnp.asarray(a), jnp.asarray(b), jnp.asarray(ww)))
+            nel += int(np.prod(b.shape))
+        per.append(tot / max(nel, 1))
+    return float(np.mean(per))
+
+
+def net_val_loss(net, Gv, vchunk=256):
+    """val_loss of a net's current parameters (the in-loop parent's epoch-0 record)"""
+    import jax.numpy as jnp
+    return val_loss([jnp.asarray(a, jnp.float32) for a in _flat(net.params)], Gv, net.spec, net.d, net.form, vchunk)
+
+
 def fit(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, seed=0, log=sys.stdout, vchunk=256,
-        state_path=None, stop_after=None):
+        state_path=None, stop_after=None, parent_sha=None):
     """Adam on the weighted mse; the weights of G/Gv are per record; returns (best validation loss, best epoch, history).
     The returned net holds the best state.  state_path: per-epoch resume state (stop_after: test hook, leave after that
     epoch as a preempted job would)."""
@@ -276,11 +318,6 @@ def fit(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, seed=0, log
     vg = jax.jit(jax.value_and_grad(loss_fn))
     upd = jax.jit(_adam_step)
 
-    @jax.jit
-    def vsum(Pf, a, b, w):
-        e = w.reshape((-1,) + (1,) * (a.ndim - 1)) * (Mo.forward(_unflat(Pf), a, spec, d, form) - b) ** 2
-        return jnp.sum(e)
-
     Pf = [jnp.asarray(a, jnp.float32) for a in _flat(net.params)]
     Mm = [jnp.zeros_like(a) for a in Pf]
     Vv = [jnp.zeros_like(a) for a in Pf]
@@ -294,6 +331,8 @@ def fit(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, seed=0, log
     done = False
     cfg = dict(epochs=int(epochs), lr=float(lr), wd=float(wd), batch=int(batch), patience=int(patience), seed=int(seed),
                shapes=[list(np.shape(a)) for a in Pf], data=_digest(G, Gv))
+    if parent_sha is not None:                           # the in-loop warm start: a state file of another parent's run
+        cfg['parent_weights_sha256'] = str(parent_sha)   # must not resume (28 Oct); None = the cfg as before
     if state_path is not None and os.path.exists(state_path):
         with open(state_path, 'rb') as fh:
             S = pickle.load(fh)
@@ -309,16 +348,7 @@ def fit(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, seed=0, log
               file=log, flush=True)
 
     def vloss():
-        per = []
-        for A, B, w in Gv.values():
-            tot = 0.0
-            nel = 0
-            for i in range(0, len(A), vchunk):
-                a, b, ww = A[i:i + vchunk], B[i:i + vchunk], w[i:i + vchunk]
-                tot += float(vsum(Pf, jnp.asarray(a), jnp.asarray(b), jnp.asarray(ww)))
-                nel += int(np.prod(b.shape))
-            per.append(tot / max(nel, 1))
-        return float(np.mean(per))
+        return val_loss(Pf, Gv, spec, d, form, vchunk)
 
     def save_state(next_ep, fin):
         if state_path is None:
@@ -410,6 +440,28 @@ def _sha(p):
         return hashlib.sha256(fh.read()).hexdigest()
 
 
+def warm_parent(after, variant):
+    """the in-loop round's warm start (Sanaa 28 Oct): the variant's trained out-of-loop net at `after` -> (params,
+    (mu, sd), info).  Refused unless its manifest is complete, of this variant, out of loop, and names the sha256 of its
+    weights file, which must match the bytes on disk (no default, L026)"""
+    if after is None or not os.path.exists(os.path.join(after, 'manifest.json')) or \
+            not os.path.exists(os.path.join(after, 'weights.pkl')):
+        raise SystemExit('REFUSED: the in-loop training warm-starts from the out-of-loop checkpoint: %s has no '
+                         'manifest / weights.pkl' % after)
+    m = Mo.load_manifest(after)
+    if m.get('complete') is not True or m.get('variant') != variant or m.get('data', {}).get('loop'):
+        raise SystemExit('REFUSED: %s is not a complete out-of-loop %s model' % (after, variant))
+    want, got = m.get('weights_sha256'), _sha(os.path.join(after, 'weights.pkl'))
+    if not want or want != got:
+        raise SystemExit('REFUSED: %s: weights.pkl sha256 %s, its manifest says %s' % (after, got, want))
+    if not m.get('consts'):
+        raise SystemExit('REFUSED: %s: no constant-channel normaliser in its manifest' % after)
+    consts = (np.asarray(m['consts'][0], dtype=np.float64), np.asarray(m['consts'][1], dtype=np.float64))
+    return Mo.load_params(after), consts, dict(parent=after, parent_name=m.get('name'), weights_sha256=got,
+                                               parent_best_val=m.get('best_val'), parent_best_epoch=m.get('best_epoch'),
+                                               consts='parent', init='warm from the out-of-loop best checkpoint')
+
+
 def require_after(root, splits, after, variant):
     """the in-loop round's precondition (test (d)): the out-of-loop model is complete, of this variant, and every
     '<split>_loop' run was made with exactly its weights in the loop"""
@@ -440,17 +492,31 @@ def require_after(root, splits, after, variant):
 def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='val', per_run=None, kmax=6, epochs=120,
              rate_weight=True, loop=False, seed=0, variant='picard', after=None, log=sys.stdout, stop_after=None,
              warm_start=None):
-    """warm_start (OFF by default; Sanaa 27 Oct, ruling 4: prepared for a later rerun, not used by this campaign): the
-    directory of a trained model of the same shape whose weights replace the fresh init; None = the 1-D fresh init
-    (train.py:153), bit-identical to the code without the option"""
+    """loop=True (in-loop round, Sanaa 28 Oct): ALWAYS warm-started from `after` (warm_parent: the out-of-loop best
+    checkpoint, sha-checked), with the parent's (mu, sd) for the four constant channels; no fresh-init in-loop run.
+    warm_start (out-of-loop only; OFF by default, ruling 4 of 27 Oct): a trained model of the same shape whose weights
+    replace the fresh init; None = the 1-D fresh init (train.py:153), bit-identical to the code without the option"""
     from ml3d.g7 import data as D
     D.set_variant(variant)                               # the record folders n2_v3_3d_<variant>_{base,loop1}
     tr_s = ','.join([train_split] + ([train_split + '_loop'] if loop else []))
     va_s = ','.join([val_split] + ([val_split + '_loop'] if loop else []))
     after_sha = require_after(root, tr_s.split(',') + va_s.split(','), after, variant) if loop else None
+    parent = None
+    if loop:
+        if warm_start is not None:
+            raise SystemExit('REFUSED: --warm-start with --loop: the in-loop round warm-starts from --after only')
+        parent = warm_parent(after, variant)            # (params, consts, info); refuses before any data is read
+        if parent[2]['weights_sha256'] != after_sha:
+            raise SystemExit('REFUSED: the loop records were made with %s, the parent checkpoint is %s' % (
+                after_sha, parent[2]['weights_sha256']))
     d = os.path.join(models, name)
     mp = os.path.join(d, 'manifest.json')
     if os.path.exists(mp) and Mo.load_manifest(d).get('complete') is True:
+        if parent is not None:                           # an existing in-loop model must come from THIS parent
+            ws_ = Mo.load_manifest(d).get('warm_start') or {}
+            if ws_.get('weights_sha256') != parent[2]['weights_sha256']:
+                raise SystemExit('REFUSED: %s exists but was warm-started from %s, the current --after is %s (move it '
+                                 'aside to redo)' % (d, ws_.get('weights_sha256'), parent[2]['weights_sha256']))
         print('N2 %s: complete model exists (%s); nothing to do' % (name, d), file=log, flush=True)
         return Mo.load_net(d), Mo.load_manifest(d)
     per_run = D.PER_RUN if per_run is None else per_run
@@ -458,6 +524,11 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
     # constants, pass 2 the float32 channels; only the channels are held (memory: v4 records carry both targets)
     ids_c, ids_t = [], []
     consts = _consts_n2(D.iter_passes(tr_s, root, None, per_run, kmax, seed), kmax, variant, ids_c)
+    consts_own = consts
+    if parent is not None:                               # the warm start keeps the parent's standardisation (the warm
+        consts = parent[1]                               # weights were trained on it; 1-D nn23 warm stages do the same);
+    #                                                      the in-loop population's own (mu, sd) is still computed on
+    #                                                      exactly the trained records (ids check below) and recorded
     dtr, dva = {}, {}
     ptr, pva = {}, {}
     tr, va = _Count(D.iter_passes(tr_s, root, None, per_run, kmax, seed)), _Count(D.iter_passes(va_s, root, None, per_run, kmax, seed))
@@ -484,7 +555,18 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
     W = W / W.mean()
     net = Mo.build('N2', arch, X[0].shape[0], Y[0].shape[0], d=3, seed=seed, name=name)
     warm = None
-    if warm_start is not None:                           # ruling 4 switch (off by default)
+    if parent is not None:                               # the in-loop warm start (Sanaa 28 Oct)
+        Pw = parent[0]
+        if [tuple(np.shape(a)) for a in _flat(Pw)] != [tuple(np.shape(a)) for a in _flat(net.params)]:
+            raise SystemExit('REFUSED: the out-of-loop parent %s has another shape' % after)
+        net.set_params(Pw)
+        pm_ = Mo.load_manifest(after)
+        drift = (np.abs(consts_own[0] - parent[1][0]) / parent[1][1]).tolist()   # |mu_inloop - mu_parent| / sd_parent
+        warm = dict(parent[2], consts_inloop_population=(consts_own[0].tolist(), consts_own[1].tolist()),
+                    consts_drift=drift, consts_drift_rule='|mu_inloop - mu_parent| / sd_parent per constant (record only)',
+                    consts_population_parent=(pm_.get('data') or {}).get('consts_population'),
+                    consts_population_parent_splits=(pm_.get('data') or {}).get('train'))
+    if warm_start is not None:                           # ruling 4 switch (off by default; out of loop only)
         Pw = Mo.load_params(warm_start)
         if [tuple(np.shape(a)) for a in _flat(Pw)] != [tuple(np.shape(a)) for a in _flat(net.params)]:
             raise SystemExit('REFUSED: --warm-start %s has another shape' % warm_start)
@@ -496,12 +578,22 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
         file=log, flush=True)
     os.makedirs(os.path.join(d, 'state'), exist_ok=True)
     Gv = _groups(Xv, Yv, Wv)
+    if parent is not None:                               # record only (no gate): the parent itself on the in-loop val set
+        warm['parent_val_epoch0'] = net_val_loss(net, Gv)
+        warm['parent_val_epoch0_set'] = va_s
+        print('N2 %s: warm parent %s: val loss %.4e at epoch 0 on %s (before training); constant drift |mu_inloop - '
+              'mu_parent| / sd_parent = %s' % (name, after, warm['parent_val_epoch0'], va_s,
+                                               ['%.3g' % x for x in warm['consts_drift']]), file=log, flush=True)
     r = fit(net, _groups(X, Y, W, consume=True), Gv, epochs, seed=seed, log=log,
-            state_path=os.path.join(d, 'state', 'fit_state.pkl'), stop_after=stop_after)
+            state_path=os.path.join(d, 'state', 'fit_state.pkl'), stop_after=stop_after,
+            parent_sha=None if parent is None else parent[2]['weights_sha256'])
     if r is None:
         return None, None
     best, ep, hist = r
     bt = band_table(net, Xv, Yv, Qv, Mv)
+    if parent is not None:
+        print('N2 %s: best val %.4e (epoch %d) vs the warm parent %.4e at epoch 0 (record only, no gate)' % (
+            name, best, ep, warm['parent_val_epoch0']), file=log, flush=True)
     print('N2 %s: val loss %.4e at epoch %d; band table (all): %s' % (name, best, ep,
           [(k, None if v[0] is None else round(v[0], 2)) for k, v in bt['all'].items()]), file=log, flush=True)
     zero_val = zero_net_loss(Gv)                          # the do-nothing (net = 0) value of the same functional
@@ -514,7 +606,13 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
                 data=dict(train=tr_s, val=va_s, root=root, per_run=per_run, kmax=kmax, loop=loop, substeps=SUBSTEPS[0],
                           data_rule=sorted(map(str, tr.rules)), n_read_train=tr.n, n_read_val=va.n, n_train=len(X),
                           n_val=len(Xv), dropped_train=dtr, dropped_val=dva, loop_after=after, loop_after_weights_sha256=after_sha,
-                          per_run_train=ptr, per_run_val=pva, consts_population=len(ids_c), placeholder_rebuild=rebuild),
+                          per_run_train=ptr, per_run_val=pva, placeholder_rebuild=rebuild,
+                          # the population the APPLIED constants come from (in loop: the parent's, recorded beside the
+                          # in-loop records' own count; the ids check covers the in-loop (mu, sd) of warm_start)
+                          consts_source='parent' if parent is not None else 'own',
+                          consts_population=(len(ids_c) if parent is None else None),
+                          consts_population_parent=(None if parent is None else warm['consts_population_parent']),
+                          consts_population_inloop=(len(ids_c) if parent is not None else None)),
                 warm_start=warm, form=net.form,
                 epochs=epochs, best_epoch=ep, best_val=best, zero_net_val=zero_val, history=hist, band_table=bt, seed=seed,
                 optimizer=dict(name='Adam (torch semantics)', lr=2e-3, weight_decay=1e-6, betas=[B1, B2], eps=EPS),
@@ -538,6 +636,9 @@ def check_model(d, variant, loop):
     except Exception as e:                               # noqa: BLE001
         return False, 'weights do not load: %s' % e
     probs = []
+    want_ = m.get('weights_sha256')
+    if not want_ or want_ != _sha(os.path.join(d, 'weights.pkl')):    # every model (L026): no sha, or other bytes = fail
+        probs.append('weights.pkl sha256 does not match the manifest weights_sha256 (%s)' % want_)
     if m.get('complete') is not True:
         probs.append('not complete')
     if m.get('variant') != variant:
@@ -551,6 +652,10 @@ def check_model(d, variant, loop):
         probs.append('best val %.4g is not below the zero net %.4g' % (bv, zv))
     if not (m.get('data', {}).get('n_train') and m.get('data', {}).get('n_val')):
         probs.append('empty train / val')
+    if loop:                                             # the in-loop net must name its warm parent = the loop-data net
+        ws = m.get('warm_start') or {}
+        if not ws.get('weights_sha256') or ws.get('weights_sha256') != m.get('data', {}).get('loop_after_weights_sha256'):
+            probs.append('in-loop model without its warm parent sha (or another parent than the loop data net)')
     return not probs, '; '.join(probs)
 
 

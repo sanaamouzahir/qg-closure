@@ -37,12 +37,12 @@ echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (g7port/job/g7_stamp.py)
-chk $D/experiments/S5_3d/g7port/job/g7port_stages.sh fa41cd5897367bfe97b5b4827be590cc8c0387ee25033d3d673bbecc69799a93
+chk $D/experiments/S5_3d/g7port/job/g7port_stages.sh 90e14372007f340351a6f9a1463958dcea336eb1be901c2d8f49ab6cb0ec2606
 chk $D/ml3d/g7/__init__.py ebdb19239f18d5e29eb38dd76a6381ef1ece78125b186f4568eacd2df8544842
 chk $D/ml3d/g7/features.py 2d3c8ad0afecdcacafc244bc554630c63db4c9f844ea1cc78c68eae20fd67e60
-chk $D/ml3d/g7/models.py 058ed12282e16fb7ad8c76878af06969953421b885bd778f6820d50ee8518260
+chk $D/ml3d/g7/models.py 202cf44e6a8d71cb618cb64c80b589734e4138038add26b4df5cbaff289acd46
 chk $D/ml3d/g7/data.py 8c22b9874739d95a3d28347bcb552d5af388985d2539bdcc63f9c582372a08a2
-chk $D/ml3d/g7/train.py 861562ca435b0a2b9ac686cfa9f4cabb514b5e66281a91055f05dc0067e83e89
+chk $D/ml3d/g7/train.py 4f350803c6b57b6022caaa44c8934e7b54a13085d56252238a9b3825209e6fa9
 chk $D/ml3d/g7/validate.py e4bd2bea221721cd0dd54c9eeba362f9ad23b9bb643f8f864eb4646563b0e7bb
 chk $D/ml3d/g7/init_dil2t_c23_o5_d3_seed0.npz 78077e3cf04aade3281416692f3282824401f87685486bfc43add7e0cb58a7a4
 chk $D/ml3d/__init__.py 2e30c00be86ddc21b26cea37beec70a0e7a965c81348284c1b37fc265beade16
