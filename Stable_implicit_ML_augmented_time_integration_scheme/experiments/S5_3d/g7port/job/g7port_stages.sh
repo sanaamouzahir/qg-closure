@@ -10,7 +10,9 @@
 #   train_oof_V   N2 out of loop, V = picard, newton (the deployed 1-D command line; --variant picks the target)
 #   val_oof_V     a-priori table per (split, case, dt, pass k, q band) on val (+ train)
 #   data_loop_V   train_loop / val_loop under the g7 rule with V's own out-of-loop net in the loop
-#   train_loop_V  N2 --loop (train+train_loop, val+val_loop) WARM-STARTED from V's out-of-loop net (--after; Sanaa 28 Oct)
+#   train_loop_V  N2loop (train+train_loop, val+val_loop): <V>_loop1_warm WARM-STARTED from V's out-of-loop net (lr*/3,
+#                 E*/2); gate: warm best val >= the parent's epoch-0 val -> <V>_loop1_fresh (fresh init, full recipe) in
+#                 the same stage; the selected one is written as n2_v3_3d_<V>_loop1 (read by val_loop)
 #   val_loop_V    a-priori table of the loop net on val, val_loop (+ train, train_loop), and of the out-of-loop net on val_loop
 # A stage is DONE only when its gate passes (re-checked at every (re)start; a passed gate writes status/<stage>.ok.json).
 # A failed gate STOPS the job (exit 5): nothing downstream runs on an unchecked input.  Every stage resumes by itself:
@@ -93,7 +95,7 @@ for V in $VARIANTS; do
 done
 for V in $VARIANTS; do
   echo "== JOB 2 STAGE train_loop_$V  $(date)"
-  run $PY -B -m ml3d.g7.train N2 n2_v3_3d_${V}_loop1 --root "$ROOT" --models "$MODELS" --variant $V --arch dil2t \
+  run $PY -B -m ml3d.g7.train N2loop n2_v3_3d_${V}_loop1 --root "$ROOT" --models "$MODELS" --variant $V --arch dil2t \
       --train train --val val --loop --after "$(oof $V)" --rate-weight --per-run $PER_RUN --kmax 6 --epochs 120 --seed 0 || stop train_loop_$V "train exited $?"
   run $PY -B -m ml3d.g7.train check "$(loopm $V)" --variant $V --loop 1 || stop train_loop_$V "model check"
   okmark train_loop_$V

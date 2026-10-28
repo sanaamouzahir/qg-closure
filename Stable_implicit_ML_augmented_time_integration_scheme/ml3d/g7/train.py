@@ -45,6 +45,11 @@ BANDS_ALL = BANDS + ((1.0, float('inf')),)   # audit 6 (28 Oct): every band tabl
 _F32 = float(np.finfo(np.float32).max)
 B1, B2, EPS = 0.9, 0.999, 1e-8                                       # torch.optim.Adam defaults (train.py:101 passes none)
 GAMMA = 0.3                                                          # train.py:102
+LR = 2e-3                                                            # train.py:101 (the full recipe)
+# the in-loop WARM-STAGE recipe (28 Oct night, supervisor default unless Sanaa overrides; the 1-D nn23 warm-stage
+# convention as ONE run instead of its sweep): lr = lr* / 3, epochs = E* / 2, StepLR x0.3 at the same relative points
+# (every epochs // 3), patience 40, batch 32, wd 1e-6 unchanged
+WARM_LR_DIV, WARM_EPOCH_DIV = 3.0, 2
 
 
 def _cast32(a):
@@ -298,7 +303,7 @@ def net_val_loss(net, Gv, vchunk=256):
 
 
 def fit(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, seed=0, log=sys.stdout, vchunk=256,
-        state_path=None, stop_after=None, parent_sha=None):
+        state_path=None, stop_after=None, parent_sha=None, init_kind=None):
     """Adam on the weighted mse; the weights of G/Gv are per record; returns (best validation loss, best epoch, history).
     The returned net holds the best state.  state_path: per-epoch resume state (stop_after: test hook, leave after that
     epoch as a preempted job would)."""
@@ -333,6 +338,8 @@ def fit(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, seed=0, log
                shapes=[list(np.shape(a)) for a in Pf], data=_digest(G, Gv))
     if parent_sha is not None:                           # the in-loop warm start: a state file of another parent's run
         cfg['parent_weights_sha256'] = str(parent_sha)   # must not resume (28 Oct); None = the cfg as before
+    if init_kind is not None:                            # in-loop: 'warm' | 'fresh' -- a state of the other kind refuses
+        cfg['init_kind'] = str(init_kind)
     if state_path is not None and os.path.exists(state_path):
         with open(state_path, 'rb') as fh:
             S = pickle.load(fh)
@@ -491,20 +498,32 @@ def require_after(root, splits, after, variant):
 
 def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='val', per_run=None, kmax=6, epochs=120,
              rate_weight=True, loop=False, seed=0, variant='picard', after=None, log=sys.stdout, stop_after=None,
-             warm_start=None):
+             warm_start=None, init='warm'):
     """loop=True (in-loop round, Sanaa 28 Oct): ALWAYS warm-started from `after` (warm_parent: the out-of-loop best
     checkpoint, sha-checked), with the parent's (mu, sd) for the four constant channels; no fresh-init in-loop run.
     warm_start (out-of-loop only; OFF by default, ruling 4 of 27 Oct): a trained model of the same shape whose weights
-    replace the fresh init; None = the 1-D fresh init (train.py:153), bit-identical to the code without the option"""
+    replace the fresh init; None = the 1-D fresh init (train.py:153), bit-identical to the code without the option.
+    init (loop only): 'warm' (the default: the warm-stage recipe lr = LR / 3, epochs // 2) | 'fresh' (the ruled
+    fallback of train_loop_stage: fresh init seed 0, the full recipe, the run's own constants)"""
     from ml3d.g7 import data as D
     D.set_variant(variant)                               # the record folders n2_v3_3d_<variant>_{base,loop1}
     tr_s = ','.join([train_split] + ([train_split + '_loop'] if loop else []))
     va_s = ','.join([val_split] + ([val_split + '_loop'] if loop else []))
     after_sha = require_after(root, tr_s.split(',') + va_s.split(','), after, variant) if loop else None
     parent = None
-    if loop:
-        if warm_start is not None:
-            raise SystemExit('REFUSED: --warm-start with --loop: the in-loop round warm-starts from --after only')
+    if init not in ('warm', 'fresh') or (init == 'fresh' and not loop):
+        raise ValueError('train_n2: init %r (fresh is the in-loop fallback only)' % (init,))
+    warm_loop = loop and init == 'warm'
+    lr_run = LR / WARM_LR_DIV if warm_loop else LR
+    epochs_run = max(int(epochs) // WARM_EPOCH_DIV, 1) if warm_loop else int(epochs)
+    recipe = dict(kind=('in-loop warm stage' if warm_loop else ('in-loop fresh fallback' if loop else 'out of loop')),
+                  init=('warm' if warm_loop else 'fresh'), lr=lr_run, epochs=epochs_run, step_size=max(epochs_run // 3, 1),
+                  gamma=GAMMA, patience=40, batch=32, weight_decay=1e-6,
+                  rule=('lr* / 3, E* / 2, StepLR x0.3 every epochs // 3 (1-D nn23 warm-stage convention, one run)'
+                        if warm_loop else 'v3: lr 2e-3, StepLR x0.3 every epochs // 3'))
+    if loop and warm_start is not None:
+        raise SystemExit('REFUSED: --warm-start with --loop: the in-loop round warm-starts from --after only')
+    if warm_loop:
         parent = warm_parent(after, variant)            # (params, consts, info); refuses before any data is read
         if parent[2]['weights_sha256'] != after_sha:
             raise SystemExit('REFUSED: the loop records were made with %s, the parent checkpoint is %s' % (
@@ -512,6 +531,8 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
     d = os.path.join(models, name)
     mp = os.path.join(d, 'manifest.json')
     if os.path.exists(mp) and Mo.load_manifest(d).get('complete') is True:
+        if loop and not warm_loop and (Mo.load_manifest(d).get('data') or {}).get('loop_after_weights_sha256') != after_sha:
+            raise SystemExit('REFUSED: %s exists but was trained on loop records of another net (move it aside)' % d)
         if parent is not None:                           # an existing in-loop model must come from THIS parent
             ws_ = Mo.load_manifest(d).get('warm_start') or {}
             if ws_.get('weights_sha256') != parent[2]['weights_sha256']:
@@ -572,6 +593,7 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
             raise SystemExit('REFUSED: --warm-start %s has another shape' % warm_start)
         net.set_params(Pw)
         warm = dict(dir=warm_start, weights_sha256=_sha(os.path.join(warm_start, 'weights.pkl')))
+    print('N2 %s: recipe %s' % (name, json.dumps(recipe)), file=log, flush=True)
     print('N2 %s (%s, %d MAC/cell): train %d records (n = %s) val %d; target rms %.3f; loop=%s rate_weight=%s variant=%s' % (
         name, arch, net.macs_per_point(), len(X), sorted(set(M_.tolist())), len(Xv),
         np.sqrt(np.mean(np.concatenate([y.ravel() for y in Y]).astype(np.float64) ** 2)), loop, rate_weight, variant),
@@ -584,9 +606,10 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
         print('N2 %s: warm parent %s: val loss %.4e at epoch 0 on %s (before training); constant drift |mu_inloop - '
               'mu_parent| / sd_parent = %s' % (name, after, warm['parent_val_epoch0'], va_s,
                                                ['%.3g' % x for x in warm['consts_drift']]), file=log, flush=True)
-    r = fit(net, _groups(X, Y, W, consume=True), Gv, epochs, seed=seed, log=log,
+    r = fit(net, _groups(X, Y, W, consume=True), Gv, epochs_run, lr=lr_run, seed=seed, log=log,
             state_path=os.path.join(d, 'state', 'fit_state.pkl'), stop_after=stop_after,
-            parent_sha=None if parent is None else parent[2]['weights_sha256'])
+            parent_sha=(parent[2]['weights_sha256'] if parent is not None else after_sha),
+            init_kind=(recipe['init'] if loop else None))
     if r is None:
         return None, None
     best, ep, hist = r
@@ -614,14 +637,68 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
                           consts_population_parent=(None if parent is None else warm['consts_population_parent']),
                           consts_population_inloop=(len(ids_c) if parent is not None else None)),
                 warm_start=warm, form=net.form,
-                epochs=epochs, best_epoch=ep, best_val=best, zero_net_val=zero_val, history=hist, band_table=bt, seed=seed,
-                optimizer=dict(name='Adam (torch semantics)', lr=2e-3, weight_decay=1e-6, betas=[B1, B2], eps=EPS),
-                schedule=dict(name='StepLR', step_size=max(epochs // 3, 1), gamma=GAMMA), batch=32, patience=40,
+                epochs=epochs_run, best_epoch=ep, best_val=best, zero_net_val=zero_val, history=hist, band_table=bt, seed=seed,
+                optimizer=dict(name='Adam (torch semantics)', lr=lr_run, weight_decay=1e-6, betas=[B1, B2], eps=EPS),
+                schedule=dict(name='StepLR', step_size=max(epochs_run // 3, 1), gamma=GAMMA), batch=32, patience=40,
+                recipe=recipe, init_kind=(recipe['init'] if loop else None),
                 precision='float32 params / forward (lax.Precision.HIGHEST), float64 features', date=time.strftime('%Y-%m-%d %H:%M'),
                 complete=True)
     Mo.save_net(d, net, meta)
     print('saved', d, file=log, flush=True)
-    return net, meta
+    return net, net.meta                                 # = the saved manifest (incl. weights_sha256, name)
+
+
+def train_loop_stage(base, root, models, variant, after, epochs=120, seed=0, log=sys.stdout, stop_after_warm=None,
+                     stop_after_fresh=None, **kw):
+    """the in-loop training STAGE (28 Oct night): <base>_warm = the warm stage (warm_parent, recipe lr* / 3, E* / 2); the
+    gate (Sanaa's ruling): warm best val >= the parent's epoch-0 val on the same in-loop val set (both by val_loss) ->
+    event 'warm_worse_than_parent' and, in the same call, <base>_fresh = a fresh-init in-loop model (seed 0, the full
+    recipe, its own constants); the selected model is written as <base> (the name downstream val_loop reads) with
+    manifest 'selection'.  Resumable: each run resumes its own fit state (tied to its init kind and the loop net sha); a
+    complete run is skipped; a complete <base> must agree with what the gate selects.  Returns (net, manifest) or
+    (None, None) when a test hook stopped a run."""
+    nw, nf = base + '_warm', base + '_fresh'
+    d = os.path.join(models, base)                       # a stale stage model without a selection: refuse BEFORE training
+    if os.path.exists(os.path.join(d, 'manifest.json')) and not (Mo.load_manifest(d).get('selection') or {}).get(
+            'selected_weights_sha256'):
+        raise SystemExit('REFUSED: %s exists without a stage selection (an older in-loop model; move it aside)' % d)
+    _, wm = train_n2(nw, root, models, loop=True, init='warm', after=after, epochs=epochs, seed=seed, variant=variant,
+                     log=log, stop_after=stop_after_warm, **kw)
+    if wm is None:
+        return None, None
+    pv, bv = float(wm['warm_start']['parent_val_epoch0']), float(wm['best_val'])
+    if not (np.isfinite(pv) and np.isfinite(bv)):
+        raise RuntimeError('train_loop_stage %s: non-finite warm best val %r / parent val %r' % (base, bv, pv))
+    sel = dict(warm_model=nw, warm_best_val=bv, parent_val_epoch0=pv, warm_weights_sha256=wm['weights_sha256'],
+               gate='warm best val >= parent val at epoch 0 (same in-loop val set) -> fresh-init fallback (Sanaa 28 Oct)')
+    if bv >= pv:
+        print('N2 %s: EVENT warm_worse_than_parent: warm best val %.4e >= parent %.4e at epoch 0 -> fresh-init in-loop '
+              'run %s (full recipe) in this stage' % (base, bv, pv, nf), file=log, flush=True)
+        _, fm = train_n2(nf, root, models, loop=True, init='fresh', after=after, epochs=epochs, seed=0,   # ruled: seed 0
+                         variant=variant, log=log, stop_after=stop_after_fresh, **kw)
+        if fm is None:
+            return None, None
+        sel.update(event='warm_worse_than_parent', selected='fresh', selected_model=nf, fresh_model=nf,
+                   fresh_best_val=float(fm['best_val']), fresh_weights_sha256=fm['weights_sha256'],
+                   reason='warm best val %.6g >= parent val %.6g' % (bv, pv))
+        src = nf
+    else:
+        sel.update(event=None, selected='warm', selected_model=nw, fresh_model=None,
+                   reason='warm best val %.6g < parent val %.6g: no fresh run' % (bv, pv))
+        src = nw
+    sm = Mo.load_manifest(os.path.join(models, src))
+    sel['selected_weights_sha256'] = sm['weights_sha256']
+    if os.path.exists(os.path.join(d, 'manifest.json')) and Mo.load_manifest(d).get('complete') is True:
+        old = Mo.load_manifest(d).get('selection') or {}
+        if old.get('selected_weights_sha256') != sel['selected_weights_sha256']:
+            raise SystemExit('REFUSED: %s exists with another selection (%s) (move it aside)' % (d, old.get('selected_model')))
+        return Mo.load_net(d), Mo.load_manifest(d)
+    net = Mo.load_net(os.path.join(models, src))
+    meta = {k: v for k, v in sm.items() if k not in ('weights_sha256', 'name')}
+    meta['selection'] = sel
+    Mo.save_net(d, net, meta)
+    print('N2 %s: selected %s (%s); written as %s' % (base, src, sel['reason'], d), file=log, flush=True)
+    return net, Mo.load_manifest(d)
 
 
 def check_model(d, variant, loop):
@@ -652,10 +729,17 @@ def check_model(d, variant, loop):
         probs.append('best val %.4g is not below the zero net %.4g' % (bv, zv))
     if not (m.get('data', {}).get('n_train') and m.get('data', {}).get('n_val')):
         probs.append('empty train / val')
-    if loop:                                             # the in-loop net must name its warm parent = the loop-data net
+    if loop:                                             # warm: names its parent = the loop-data net; fresh: the loop net
         ws = m.get('warm_start') or {}
-        if not ws.get('weights_sha256') or ws.get('weights_sha256') != m.get('data', {}).get('loop_after_weights_sha256'):
-            probs.append('in-loop model without its warm parent sha (or another parent than the loop data net)')
+        las = m.get('data', {}).get('loop_after_weights_sha256')
+        if m.get('init_kind') == 'warm':
+            if not ws.get('weights_sha256') or ws.get('weights_sha256') != las:
+                probs.append('in-loop warm model without its parent sha (or another parent than the loop data net)')
+        elif m.get('init_kind') == 'fresh':
+            if not las or m.get('warm_start'):
+                probs.append('in-loop fresh model without the loop data net sha (or with a warm parent)')
+        else:
+            probs.append('in-loop model without init_kind')
     return not probs, '; '.join(probs)
 
 
@@ -672,14 +756,23 @@ def _cli(a):
 
     def opt(k, dflt, f=str):
         return f(a[a.index(k) + 1]) if k in a else dflt
-    if kind != 'N2':
-        raise SystemExit('train: kind must be N2 (the 3-D port has no N3 here), got %r' % kind)
+    if kind not in ('N2', 'N2loop'):
+        raise SystemExit('train: kind must be N2 or N2loop (the 3-D port has no N3 here), got %r' % kind)
     if '--with-substeps' in a:                        # 28 Oct: sub-step records live in the separate s_<j>.npz draw
         raise SystemExit('--with-substeps: the training files (r_<j>.npz) hold original-dt records only since 28 Oct; '
                          'the sub-step draw (s_<j>.npz) is not loadable for training')
     root, models = opt('--root', None), opt('--models', None)
     if not root or not models:
         raise SystemExit('--root and --models are required')
+    if kind == 'N2loop':                                 # the in-loop stage: warm, gate, fresh fallback, selection
+        train_loop_stage(name, root, models, opt('--variant', 'picard'), opt('--after', None), opt('--epochs', 120, int),
+                         opt('--seed', 0, int), arch=opt('--arch', 'dil2t'), train_split=opt('--train', 'train'),
+                         val_split=opt('--val', 'val'), per_run=opt('--per-run', None, int), kmax=opt('--kmax', 6, int),
+                         rate_weight='--rate-weight' in a)
+        return 0
+    if '--loop' in a:                                    # 28 Oct night: the in-loop round runs as the gated stage only
+        raise SystemExit('REFUSED: in-loop training runs as `train N2loop <name> ... --after <oof model>` (warm stage, '
+                         'gate, fresh fallback); `N2 --loop` would bypass the gate')
     train_n2(name, root, models, opt('--arch', 'dil2t'), opt('--train', 'train'), opt('--val', 'val'), opt('--per-run', None, int),
              opt('--kmax', 6, int), opt('--epochs', 120, int), '--rate-weight' in a, '--loop' in a, opt('--seed', 0, int),
              opt('--variant', 'picard'), opt('--after', None), warm_start=opt('--warm-start', None))

@@ -536,7 +536,10 @@ def test_d_order_and_toy_wiring():
     ws = meta2['warm_start']
     assert ws['weights_sha256'] == m_oof['weights_sha256'] == meta2['data']['loop_after_weights_sha256'] and ws['parent'] == oof
     assert [list(c_) for c_ in meta2['consts']] == m_oof['consts'] and ws['consts'] == 'parent' and len(ws['consts_inloop_population'][0]) == 4
-    assert T.check_model(os.path.join(models, 'n2_g7_loop1'), 'picard', True)[0]
+    def _struct_ok(dd_):                                  # the model check passes, or fails ONLY because a toy net of a
+        ok_, why_ = T.check_model(dd_, 'picard', True)    # few epochs does not beat the zero net (wiring, no number)
+        return ok_ or all('is not below the zero net' in w_ for w_ in why_.split('; '))
+    assert _struct_ok(os.path.join(models, 'n2_g7_loop1'))
     # 28 Oct fixes: records (no gate) -- the parent's epoch-0 val loss on the in-loop val set, the constant drift; the
     # applied constants' population named as the parent's, the in-loop population's (mu, sd) kept apart
     assert np.isfinite(ws['parent_val_epoch0']) and ws['parent_val_epoch0_set'] == 'val,val_loop'
@@ -596,6 +599,65 @@ def test_d_order_and_toy_wiring():
     with pytest.raises(SystemExit, match='warm-starts from --after only'):
         T.train_n2('n2_ws', root, models, loop=True, epochs=1, variant='picard', after=oof, warm_start=oof)
     print('(d) warm start: initial weights == the oof checkpoint bit for bit; parent sha in the manifest; refusals OK')
+    # 28 Oct night: the in-loop STAGE -- warm recipe (lr*/3, E*/2), the gate vs the parent's epoch-0 val, the fresh
+    # fallback in the same stage, the selected model read by val_loop, resume in both branches
+    from ml3d.g7 import validate as V_
+    E = 4
+    lrs = []
+    keep_as, keep_nvl = T.adam_scalars, T.net_val_loss
+
+    def as_spy(t_, lr_):
+        lrs.append(lr_)
+        return keep_as(t_, lr_)
+    T.adam_scalars = as_spy
+    try:
+        T.net_val_loss = lambda net_, Gv_, vchunk=256: 1e30       # the parent "very bad": the warm stage passes
+        assert T.train_loop_stage('sp_pass', root, models, 'picard', oof, epochs=E, log=open(os.devnull, 'w'),
+                                  stop_after_warm=0) == (None, None)                     # preempted after epoch 0 ...
+        n_pass, m_pass = T.train_loop_stage('sp_pass', root, models, 'picard', oof, epochs=E, log=open(os.devnull, 'w'))
+        _, m_pref = T.train_loop_stage('sp_pass_ref', root, models, 'picard', oof, epochs=E, log=open(os.devnull, 'w'))
+        T.net_val_loss = lambda net_, Gv_, vchunk=256: 0.0        # the parent "perfect": the warm stage is worse
+        lrs.clear()
+        assert T.train_loop_stage('sp_worse', root, models, 'picard', oof, epochs=E, log=open(os.devnull, 'w'),
+                                  stop_after_fresh=0) == (None, None)                    # warm done, fresh preempted
+        lr_seen = list(lrs)
+        n_w, m_w = T.train_loop_stage('sp_worse', root, models, 'picard', oof, epochs=E, log=open(os.devnull, 'w'))
+        _, m_wref = T.train_loop_stage('sp_worse_ref', root, models, 'picard', oof, epochs=E, log=open(os.devnull, 'w'))
+    finally:
+        T.adam_scalars, T.net_val_loss = keep_as, keep_nvl
+    mw = Mo_.load_manifest(os.path.join(models, 'sp_worse_warm'))
+    assert mw['recipe']['lr'] == 2e-3 / 3 and mw['recipe']['epochs'] == E // 2 and mw['optimizer']['lr'] == 2e-3 / 3
+    assert mw['schedule']['step_size'] == max((E // 2) // 3, 1) and mw['init_kind'] == 'warm' and mw['patience'] == 40
+    # the recipe reached the optimizer: warm epochs at lr*/3 (x0.3 at each step), then the fresh run at the full lr
+    assert lr_seen[0] == 2e-3 / 3 and 2e-3 / 3 * 0.3 in lr_seen and 2e-3 in lr_seen, sorted(set(lr_seen))
+    mf = Mo_.load_manifest(os.path.join(models, 'sp_worse_fresh'))
+    assert mf['init_kind'] == 'fresh' and mf['recipe']['lr'] == 2e-3 and mf['epochs'] == E and mf['warm_start'] is None
+    assert mf['data']['consts_source'] == 'own' and mf['consts'] != mw['consts']        # its own constants
+    # the gate fired, the fresh run was selected and written as the stage's model; val_loop reads it
+    sel = m_w['selection']
+    assert sel['event'] == 'warm_worse_than_parent' and sel['selected'] == 'fresh' and sel['parent_val_epoch0'] == 0.0
+    assert sel['selected_weights_sha256'] == mf['weights_sha256']
+    # the STAGE's model dir (what val_loop reads) holds the fresh weights; the pass case's holds the warm ones
+    for base_, src_ in (('sp_worse', 'sp_worse_fresh'), ('sp_pass', 'sp_pass_warm')):
+        mb_, ms_ = Mo_.load_manifest(os.path.join(models, base_)), Mo_.load_manifest(os.path.join(models, src_))
+        assert mb_['weights_sha256'] == ms_['weights_sha256'] and mb_['init_kind'] == ms_['init_kind'], base_
+        assert all(np.array_equal(a, b) for a, b in zip(T._flat(Mo_.load_net(os.path.join(models, base_)).params),
+                                                        T._flat(Mo_.load_net(os.path.join(models, src_)).params)))
+    assert not os.path.exists(os.path.join(models, 'nonexistent')) and not _struct_ok(os.path.join(models, 'nonexistent'))
+    assert _struct_ok(os.path.join(models, 'sp_worse')) and _struct_ok(os.path.join(models, 'sp_worse_fresh'))
+    assert _struct_ok(os.path.join(models, 'sp_pass')) and _struct_ok(os.path.join(models, 'sp_pass_warm'))
+    okv_, repv_ = V_.run(root, os.path.join(models, 'sp_worse'), ['val', 'val_loop'], os.path.join(root, 'vl.json'), also=())
+    assert repv_['model'] == os.path.join(models, 'sp_worse') and repv_['cells']
+    # the pass case: no fresh run at all
+    assert m_pass['selection']['selected'] == 'warm' and m_pass['selection']['event'] is None
+    assert not os.path.exists(os.path.join(models, 'sp_pass_fresh'))
+    # resume in both branches == the uninterrupted stage, bit for bit
+    for a_, b_ in (('sp_pass_warm', 'sp_pass_ref_warm'), ('sp_worse_fresh', 'sp_worse_ref_fresh')):
+        ma_, mb_ = Mo_.load_manifest(os.path.join(models, a_)), Mo_.load_manifest(os.path.join(models, b_))
+        assert ma_['weights_sha256'] == mb_['weights_sha256'] and ma_['history'] == mb_['history'], (a_, b_)
+    assert m_wref['selection']['selected'] == 'fresh' and m_pref['selection']['selected'] == 'warm'
+    print('(d) in-loop stage: warm recipe lr*/3, E*/2 reached the optimizer; gate -> fresh fallback in the same stage, '
+          'selected and read by val_loop; pass case without a fresh run; resume in both branches bit for bit')
     # the Newton variant: the same base records, its own target (x_N - d) / s
     netN, metaN = T.train_n2('n2_g7N', root, models, epochs=2, variant='newton', log=open(os.devnull, 'w'))
     assert metaN['complete'] and metaN['variant'] == 'newton' and metaN['data']['train'] == 'train'
