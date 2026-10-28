@@ -16,7 +16,7 @@
 # the n_dt decision.
 #   mkdir -p $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/g7port/run_v4/log
 #   cd <code tree>/experiments/S5_3d/g7port/job && sbatch --export=ALL,S5_CODE_ROOT=<code tree> g7port_job1_data.slurm
-# Dry run (login node, no jax):  DRYRUN=1 bash g7port_job1_data.slurm
+# Dry run (login node, no jax; runs every sha gate, exit 4 on a missing or changed file):  DRYRUN=1 bash g7port_job1_data.slurm
 set -u
 JOB=1
 export XLA_FLAGS="${XLA_FLAGS:-} --xla_gpu_deterministic_ops=true"
@@ -33,7 +33,9 @@ export S5_CODE_ROOT=$CODE_ROOT
 export S5_SOLVE_TOL=1e-12            # every shifted solve of the job (ml3d/g7/data.py also sets and asserts it)
 echo "== g7port job $JOB  code root $CODE_ROOT (deployed: $(head -1 $CODE_ROOT/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  out $OUT  pool $POOL"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_RESTART_COUNT:-0}${DRY:+  DRY RUN}"
-chk() { local f=$1 want=$2 got; [ -n "$DRY" ] && { echo "== (dry) gate $f"; return 0; }
+# the sha gates run IN THE DRY RUN TOO (27 Oct, L011: the check must be the real path -- the dry run used to skip them,
+# so it printed rc=0 while the GPU smokes 27081039/40 stopped at the missing p3_cases.py)
+chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (g7port/job/g7_stamp.py)
 chk $D/experiments/S5_3d/g7port/job/g7port_stages.sh fa41cd5897367bfe97b5b4827be590cc8c0387ee25033d3d673bbecc69799a93

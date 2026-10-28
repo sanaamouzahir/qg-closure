@@ -1,0 +1,17 @@
+# deploy_extra.txt -- single files OUTSIDE deploy.sh's default directories (integrators ml3d experiments/S5_3d) that the
+# 3-D lane's jobs import or read and gate by sha256.  deploy.sh ships them (committed bytes, sha-checked both sides)
+# whenever this list is itself in the payload.  One path per line, relative to Stable_implicit_..._scheme/; '#' comments.
+# Machine check: deploy.sh refuses (exit 2) a default-paths payload in which any `chk $D/<path> <sha>` gate of a shipped
+# .slurm / .sh names a file that is not shipped; code/test_deploy.py::test_gates_shipped checks the same on the laptop.
+#
+# g7port (ml3d/g7/families.py): the P3 IC string builders, imported from experiments/P3_physics_variety/shared_code
+experiments/P3_physics_variety/shared_code/p3_cases.py
+# g7port (ml3d/g7/families.py FAMILIES[...]['base']): the four base-case setup JSONs of the families
+experiments/P3_physics_variety/cases/KH_dU1_Th4_Tc1_a0.03_g1.667_kappa3e-3T3_mu1e-6/runs/N64_t2.0/setup/case_KH_k2_64.json
+experiments/P3_physics_variety/cases/KH_dU1_Th4_Tc1_a0.03_g1.667_kappa3e-3T3_mu1e-6/runs/N64_t2.0/setup/numerical_setup.json
+experiments/P3_physics_variety/cases/TGV_M0.35_dT0.5_g1.667_kappa0.05T3_mu1e-6/runs/N64_t4.5/setup/case_TGV_k2_64.json
+experiments/P3_physics_variety/cases/TGV_M0.35_dT0.5_g1.667_kappa0.05T3_mu1e-6/runs/N64_t4.5/setup/numerical_setup.json
+experiments/P3_physics_variety/cases/SLAB_pres_Ts1_T01e-3_w0.05_g1.667_kappa0.648T3_mu1e-6/runs/N64_t0.72/setup/case_SLABp_k2_64.json
+experiments/P3_physics_variety/cases/SLAB_pres_Ts1_T01e-3_w0.05_g1.667_kappa0.648T3_mu1e-6/runs/N64_t0.72/setup/numerical_setup.json
+experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/setup/case_10k0_64.json
+experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/setup/numerical_setup.json

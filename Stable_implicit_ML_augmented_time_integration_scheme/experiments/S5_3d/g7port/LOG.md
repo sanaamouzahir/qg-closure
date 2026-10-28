@@ -369,3 +369,35 @@ Its findings and the fixes:
 - Change: new `job/g7port_smoke_gpu.slurm` (payload/MODE/gates/paths identical to the CPU file, which is unchanged); header mit_normal_gpu, l40s:1, exclude node3006, 8 cores, 192 GB, 6 h; env as Job 1 (JAX_PLATFORMS unset, deterministic XLA flag, no preallocation, GPU gate exit 3). mit_normal_gpu over mit_preemptable: fits 6 h, and the smoke does not resume after preemption.
 - `g7_stamp.py`: the GPU file added to SLURMS.
 - Checks: bash -n ok; stamp --check rc 0; dry runs of both modes rc 0. Not committed / deployed / submitted (launcher; HANDOFF.md).
+
+## 20. INCIDENT: GPU smokes 27081039 / 27081040 stopped at the sha gate of p3_cases.py (27 Oct, night)
+- **Symptom.** Both GPU smokes exited within 2 s, at the scripts' own sha gate:
+  `sha256sum: …/experiments/P3_physics_variety/shared_code/p3_cases.py: No such file or directory`, then
+  `== STOP …/p3_cases.py is , not 68e5b4f9…87f6` (exit 4). Every gate before it passed (27 of 36 in the laptop replica below). The login-node dry run had printed `rc=0`.
+- **Root cause 1: gated, imported, never shipped.**
+  - `deploy.sh` ships only the tracked files under `integrators ml3d experiments/S5_3d`.
+  - The g7 rulings of 27 Oct (families, ruling 1(a)) added 9 gated files OUTSIDE those paths:
+    - `p3_cases.py`, which `ml3d/g7/families.py::_p3` imports from `<code tree>/experiments/P3_physics_variety/shared_code` (the P3 IC string builders);
+    - the 4 base-case setup pairs (case JSON + `numerical_setup.json`) that `families._base_files` reads from `<code tree>/experiments/{P3_physics_variety,P1_hotspots_thermal_wave}/cases/…/setup`.
+  - All 9 are tracked in git; none was ever in the payload. `g7_stamp.py` lists them from the right root (SI-relative, as `$D/…`), so the stamp was correct. The payload was not.
+  - The 4 setup pairs would have stopped the job at the next gate. They are also read by the code, so removing the gates was not an option.
+- **Root cause 2: the dry run skipped the gates.** `chk()` returned 0 at once under `DRYRUN=1`, so the dry run never exercised the gate path (L011). The same skip was in all four g7port slurms.
+- **Fix.**
+  - `experiments/S5_3d/deploy_extra.txt` (new) lists the 9 files. `deploy.sh` reads it at the deployed commit, whenever the list itself is in the payload, and ships them with sha checks on both sides. An entry that is not a tracked file at that commit is refused (exit 2).
+  - `deploy.sh` gate coverage: every `chk $D/<path> <sha>` of every shipped .slurm / .sh must name a shipped file. With the default paths, an unshipped gated file is refused (exit 2). With `--paths` (a partial deploy over an existing tree), it is listed as a NOTE. At efb3c465, the old payload is now refused with exactly these 9 files.
+  - In the 4 slurms (smoke cpu/gpu, Job 1, Job 2), `chk()` runs in the dry run too. A missing file now says `is missing (not deployed)` instead of `is ,`.
+  - Machine check `code/test_deploy.py::test_gates_shipped`:
+    - (A) this tree: all 523 `$D` gates in the shipped job scripts name files in the default payload, and every g7 GATED file is shipped;
+    - (B) the real deploy.sh on a throwaway repo: refuse, ship via the list, refuse a bad entry, NOTE under `--paths`;
+    - (C) after the commit: a deploy dry run at HEAD exits 0, with all 36 g7 gated files at the gated sha.
+- **Checks (laptop).**
+  - `bash -n` passes on the 4 slurms, `g7port_stages.sh` and `deploy.sh`. `g7_stamp.py --check` rc 0 (gate lines unchanged).
+  - `test_deploy.py`: ALL PASS. (C) skipped until the commit; the remote-half tests ran through a temporary subst drive, because of the junction.
+  - Deploy dry run of the would-be commit (a dangling commit built with a throwaway index; no ref or index touched): rc 0, 202 files (+9 from the list), 36/36 smoke gates in the manifest with the gated sha.
+  - Dry runs on the worktree: smoke gpu (records, probe), smoke cpu (records, probe), Job 1, Job 2 all rc 0, with 36 `sha ok` each.
+  - Negative dry runs on a tree holding exactly the efb3c465 default payload: all 4 scripts rc 4, 27 `sha ok`, then `STOP …/p3_cases.py is missing (not deployed)`. This reproduces the ORCD failure on the laptop.
+- **Not gated, not shipped, by design:** `ctx16.make_ctx` imports the E6 / E17 code (e6_core, e6_scheme, e17_gpu and their chain) from `$INTEGRATORS_EXPERIMENTS = $MAIN/experiments`, the ORCD main tree. The S5 jobs of 22–26 Oct (s5_run / s5_cost via ctx16) used the same path on ORCD. The launcher checks that it exists (HANDOFF).
+- **Not changed:** `nn12_job/nnj.slurm` has the same dry-run gate skip (another study; flagged, not edited).
+- **Standing rule.**
+  1. Every file a job gates must be shipped by deploy.sh, either under the default paths or listed in `deploy_extra.txt`. deploy.sh refuses otherwise, and `test_gates_shipped` checks the same on the laptop.
+  2. Dry runs execute the real sha gates. A dry run that skips a check proves nothing about it (L011).

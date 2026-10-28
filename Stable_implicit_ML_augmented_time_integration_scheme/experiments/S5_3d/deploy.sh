@@ -14,7 +14,13 @@
 #
 # What it does:
 #   1. payload = every file tracked at <ref> under the paths, read with `git -C <wt> show <ref>:<path>` (the committed
-#      bytes, never the working copy; uncommitted changes to those files are reported and NOT shipped);
+#      bytes, never the working copy; uncommitted changes to those files are reported and NOT shipped), PLUS the single
+#      files listed in experiments/S5_3d/deploy_extra.txt (read at <ref>) when that list is itself in the payload: files
+#      outside the paths that the jobs import / read and gate (each must be a tracked file at <ref>, else exit 2);
+#   1b. gate coverage (27 Oct: the g7port GPU smokes stopped at the sha gate of p3_cases.py, never shipped): every
+#      `chk $D/<path> <sha256>` line of every shipped .slurm / .sh must name a SHIPPED file.  With the default paths a
+#      gate naming an unshipped file is refused (exit 2); with --paths (a partial deploy over an existing tree) it is
+#      listed as a NOTE (that file must already be on ORCD with the gated bytes);
 #   2. refuses (exit 2) when any TEXT payload file contains a CR byte (the ORCD tree is LF-only: .gitattributes pins
 #      eol=lf); binary files by an explicit extension allowlist (.npz .npy .pkl .pt) are exempt from this check only;
 #      every file, binary or not, is in the sha256 manifest and checked on both sides;
@@ -28,7 +34,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SI_REL="Stable_implicit_ML_augmented_time_integration_scheme"
 WT="$(cd "$HERE/../../.." && pwd)"
 REF=HEAD
-PATHS="integrators ml3d experiments/S5_3d"
+PATHS_DEFAULT="integrators ml3d experiments/S5_3d"
+PATHS="$PATHS_DEFAULT"
+EXTRA_REL=experiments/S5_3d/deploy_extra.txt
 DRY=0
 SIM_HOME=""
 MMODE=text
@@ -77,7 +85,25 @@ for p in $PATHS; do
   done < <(git -C "$WT" ls-tree -r --name-only "$COMMIT" -- "$SI_REL/$p" | grep -v '/__pycache__/' || true)
 done
 [ ${#LIST[@]} -gt 0 ] || { echo "deploy.sh: no tracked files under $PATHS at $COMMIT" >&2; exit 2; }
+declare -A INPAY=()
+for f in "${LIST[@]}"; do INPAY["$f"]=1; done
 BAD=0
+NEXTRA=0
+XPATHS=""
+if [ -n "${INPAY[$SI_REL/$EXTRA_REL]:-}" ]; then
+  while IFS= read -r x; do
+    x="${x%%#*}"
+    x="$(printf '%s' "$x" | tr -d '[:space:]')"
+    [ -n "$x" ] || continue
+    if [ "$(git -C "$WT" cat-file -t "$COMMIT:$SI_REL/$x" 2>/dev/null || true)" != blob ]; then
+      echo "REFUSE $EXTRA_REL lists $x: not a tracked file at $COMMIT" >&2
+      BAD=1
+      continue
+    fi
+    if [ -z "${INPAY[$SI_REL/$x]:-}" ]; then LIST+=("$SI_REL/$x"); INPAY["$SI_REL/$x"]=1; NEXTRA=$((NEXTRA + 1)); XPATHS="$XPATHS $SI_REL/$x"; fi
+  done < <(git -C "$WT" show "$COMMIT:$SI_REL/$EXTRA_REL" | tr -d '\r')
+fi
+[ $BAD -eq 0 ] || { echo "deploy.sh: refused (bad $EXTRA_REL entry)"; exit 2; }
 : > "$STAGE/payload/MANIFEST.sha256"
 for f in "${LIST[@]}"; do
   rel="${f#$SI_REL/}"
@@ -94,6 +120,23 @@ for f in "${LIST[@]}"; do
   man_line "$rel" >> "$STAGE/payload/MANIFEST.sha256"
 done
 [ $BAD -eq 0 ] || { echo "deploy.sh: refused (CR bytes)"; exit 2; }
+# 1b. gate coverage: every `chk $D/<path> <sha>` of a shipped job script names a shipped file
+declare -A UNSHIP=()
+for f in "${LIST[@]}"; do
+  rel="${f#$SI_REL/}"
+  case "$rel" in *.slurm|*.sh) ;; *) continue ;; esac
+  while IFS= read -r g; do
+    [ -n "${INPAY[$SI_REL/$g]:-}" ] || UNSHIP["$g"]="${UNSHIP[$g]:-}${UNSHIP[$g]:+ }$rel"
+  done < <(sed -nE 's#^[[:space:]]*chk [$]D/([^[:space:]]+) [0-9a-f]{64}.*#\1#p' "$STAGE/payload/$rel")
+done
+if [ ${#UNSHIP[@]} -gt 0 ]; then
+  if [ "$PATHS" = "$PATHS_DEFAULT" ]; then
+    for g in "${!UNSHIP[@]}"; do echo "REFUSE gated but not shipped: $g  (gated by: ${UNSHIP[$g]})" >&2; done
+    echo "deploy.sh: refused (${#UNSHIP[@]} gated file(s) not in the payload: add them to $EXTRA_REL)"
+    exit 2
+  fi
+  echo "== NOTE --paths payload: ${#UNSHIP[@]} gated file(s) not shipped here; they must already be on ORCD with the gated bytes"
+fi
 # the deployed tree's provenance (read by code/envsnap.py on ORCD): commit + build time, shipped and sha-checked like
 # every payload file; the remote side also keeps the manifest in place as DEPLOY_MANIFEST.sha256
 printf 'commit %s
@@ -101,9 +144,9 @@ built_utc %s
 files %s
 ' "$COMMIT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${#LIST[@]}" > "$STAGE/payload/DEPLOY_COMMIT.txt"
 man_line DEPLOY_COMMIT.txt >> "$STAGE/payload/MANIFEST.sha256"
-DIRTY=$(git -C "$WT" diff --name-only "$COMMIT" -- $(for p in $PATHS; do printf '%s ' "$SI_REL/$p"; done) || true)
+DIRTY=$(git -C "$WT" diff --name-only "$COMMIT" -- $(for p in $PATHS; do printf '%s ' "$SI_REL/$p"; done) $XPATHS || true)
 echo "== commit $COMMIT  ($(git -C "$WT" log -1 --format=%s "$COMMIT" | cut -c1-100))"
-echo "== payload: ${#LIST[@]} files under: $PATHS"
+echo "== payload: ${#LIST[@]} files under: $PATHS (+ $NEXTRA from $EXTRA_REL)"
 cat "$STAGE/payload/MANIFEST.sha256"
 if [ -n "$DIRTY" ]; then
   echo "== NOTE: working-copy changes NOT shipped (committed bytes only):"

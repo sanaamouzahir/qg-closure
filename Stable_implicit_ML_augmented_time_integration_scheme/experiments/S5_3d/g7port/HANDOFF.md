@@ -111,3 +111,65 @@ The CPU smokes 27070650 (records) and 27070651 (probe) sat pending on mit_normal
    sbatch --export=ALL,S5_CODE_ROOT=<code tree>,MODE=probe   g7port_smoke_gpu.slurm
    ```
    Logs: `run_smoke/log/g7port_smoke_gpu.<jobid>.log`. Pass conditions and fetch-back: as for the CPU smoke above.
+
+## Gate-payload fix (27 Oct, late night): GPU smokes 27081039 / 27081040 failed at the p3_cases.py gate — NOT committed, NOT deployed, NOT submitted
+**This section supersedes the GPU-smoke launcher steps above.** The CPU-smoke cancel (step 2 above) is already done.
+
+- **Why they failed:** the 9 gated files outside `integrators ml3d experiments/S5_3d` were never in the deploy payload:
+  - `p3_cases.py`;
+  - the 4 base-case setup pairs of the families.
+- **Second defect:** the dry run skipped the gates. Full story: LOG.md §20.
+- **Fix:**
+  - `experiments/S5_3d/deploy_extra.txt` lists those files, and deploy.sh ships them;
+  - deploy.sh refuses any default deploy in which a `chk $D/…` gate names an unshipped file;
+  - dry runs now run every sha gate;
+  - new machine check `code/test_deploy.py::test_gates_shipped`.
+
+### Launcher steps (in this order)
+1. **Path-limited commit**, from the worktree root `C:\Users\mouza\AppData\Local\Temp\claude\C--Users-mouza-Downloads-qg-closure-Stable-implicit-ML-augmented-time-integration-scheme\dee26a7a-e962-40bd-bc46-30a09a61cb0e\scratchpad\wt`. No co-author / "Generated with" line.
+   ```
+   S=Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d
+   F="$S/deploy.sh $S/deploy_extra.txt $S/code/test_deploy.py $S/g7port/job/g7port_smoke_gpu.slurm $S/g7port/job/g7port_smoke_cpu.slurm $S/g7port/job/g7port_job1_data.slurm $S/g7port/job/g7port_job2_train.slurm $S/g7port/HANDOFF.md $S/g7port/LOG.md"
+   git -c core.longpaths=true add -- $F
+   git -c core.longpaths=true commit -m "S5 deploy: ship gated files outside the default paths (deploy_extra.txt: p3_cases.py + 4 base-case setups), refuse unshipped gates; g7port dry runs execute the sha gates; test_gates_shipped" -- $F
+   ```
+   - `deploy_extra.txt` is new, so `add` it first.
+   - `g7port_smoke_gpu.slurm` also carries its staged exec bit (100755), which belongs in the commit.
+2. **Laptop check at the new HEAD** (before any deploy):
+   - Run `python -B <SI>/experiments/S5_3d/code/test_deploy.py`. Expect ALL PASS, and part (C) must now run (not SKIP): `deploy.sh --dry-run at HEAD …: exit 0; all 36 g7 gated files shipped with the gated sha256`.
+   - Run it from a short path that is NOT the `g7p` junction, e.g. `subst Q: <worktree root>`, then `python -B Q:/Stable_…/experiments/S5_3d/code/test_deploy.py`, then `subst Q: /d`. Through the junction, deploy.sh's default `--wt` resolves outside the repo (the known junction bug), and the remote-half part fails with "not a git repository".
+3. **Redeploy:**
+   ```
+   experiments/S5_3d/deploy.sh --wt <worktree root above>
+   ```
+   - Pass `--wt` explicitly (the junction bug).
+   - Expect `== payload: 202 files under: integrators ml3d experiments/S5_3d (+ 9 from experiments/S5_3d/deploy_extra.txt)` and `DEPLOY OK 203 files`.
+   - A `REFUSE gated but not shipped` line means stop and report.
+   - The 9 extras are written into the ORCD main tree under `experiments/P3_physics_variety/…` and `experiments/P1_hotspots_thermal_wave/…`. These are exactly the committed bytes the gates expect. If a copy was already there with other bytes, it is overwritten (the gates would have refused it anyway).
+4. **ORCD, one call:** verify, dry run (now runs all 36 gates), then submit both GPU smokes. Nothing runs on the login node except the dry run.
+   ```
+   T=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
+   cd $T && head -1 DEPLOY_COMMIT.txt \
+   && echo "68e5b4f9b31e3c741cc3a2bde6638c2b8d4308a9287ac8c906004b2d542a87f6  experiments/P3_physics_variety/shared_code/p3_cases.py" | sha256sum -c - \
+   && ls -d experiments/E6_scheme_ml_free/code experiments/E17_tgv_linear_weights/code \
+   && [ "$(squeue -u $USER -h | wc -l)" -le 3 ] \
+   && mkdir -p $T/experiments/S5_3d/g7port/run_smoke/log \
+   && cd $T/experiments/S5_3d/g7port/job \
+   && DRYRUN=1 MODE=records S5_CODE_ROOT=$T bash g7port_smoke_gpu.slurm > $T/experiments/S5_3d/g7port/run_smoke/log/dry_gpu_records.txt 2>&1 \
+   && [ "$(grep -c '== sha ok' $T/experiments/S5_3d/g7port/run_smoke/log/dry_gpu_records.txt)" = 36 ] \
+   && sbatch --export=ALL,S5_CODE_ROOT=$T,MODE=records g7port_smoke_gpu.slurm \
+   && sbatch --export=ALL,S5_CODE_ROOT=$T,MODE=probe   g7port_smoke_gpu.slurm \
+   ; tail -3 $T/experiments/S5_3d/g7port/run_smoke/log/dry_gpu_records.txt
+   ```
+   - Expect: `commit <new sha>`, `p3_cases.py: OK`, the two E6 / E17 code dirs listed, a dry-run tail ending `== smoke records rc=0`, and two `Submitted batch job` lines.
+   - The E6 / E17 dirs are imported by `ctx16` from `$MAIN/experiments`. They are not gated and not shipped; the 22–26 Oct S5 jobs used the same path.
+   - Any failure in the `&&` chain submits nothing. Report the printed tail.
+   - Logs: `run_smoke/log/g7port_smoke_gpu.<jobid>.log`. Each must show 36 `== sha ok` lines and then the GPU line. Pass conditions and fetch-back: as for the CPU smoke above.
+
+### Checks done (laptop, LOG.md §20)
+- `bash -n`: 4 slurms + stages + deploy.sh OK.
+- `g7_stamp.py --check` rc 0.
+- `test_deploy.py`: ALL PASS ((C) skips until the commit).
+- Deploy dry run of the would-be commit: rc 0, 202 files (+9), 36/36 gates in the manifest at the gated sha.
+- Dry runs (worktree): smoke gpu ×2 modes, smoke cpu ×2 modes, Job 1, Job 2 all rc 0, with 36 `sha ok` each.
+- Negative dry runs on the efb3c465 payload: rc 4 at `p3_cases.py is missing (not deployed)`, the ORCD failure reproduced.
