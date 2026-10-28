@@ -228,6 +228,15 @@ SUBSTEP_SIZES_1D = (1.0 / 16, 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2)
 #   A learned start (pred 'nn1') as the 1-D free predictors: guard failure -> u_R; on the first attempt a rate above
 #   max(0.98, 2 crate_p) -> the attempt restarts once from u_R (1-D free-predictor rate fallback).
 #   e_prev = the exact embedded estimate (est 'exact').
+# Job 2 fixes (Sanaa 28 Oct, spec NN2_3d_g7port_job2_fixes_spec.md v1; every q here is a SECANT, never the true contraction):
+#   (defect 1) a non-finite pass quantity -- |d_k|; at k > 0 the gate secant (qphi_u: |d_k| / |D_{k-1}| after a pass with no
+#   net, s_k = |d_k + c_{k-1}| / |D_{k-1}| after a net pass); a tested rate (|d_k| / |D_{k-1}| before, q_k = |D_k| / |D_{k-1}|
+#   after the net); |D_k| after the net -- REJECTS the attempt at once ('rate_nonfinite', counter n_reject_nonfinite_rate),
+#   before any test compares it (as the 1-D g7 NaN guard, HOI rhem3 _fin); the carried p (crate_p) and m (_q_meas) are
+#   updated only from finite values.  Bit-identical whenever every one of these is finite.
+#   (ruling 3, spec v2 3' / 3'' and the 28 Oct pass-0 ruling) ONE function, g7_q_in, gives the q fed to the net -- the 1-D g7
+#   net q with pass0_q='train': k = 0 min(1, p); after a net pass min(1, s_k); after a pass with no net qphi_k uncapped -- the
+#   scheme writes that same value as the record's `q_in`; the trainer reads `q_in`.  Pass-0 placeholder = p still its seed.
 RULES_G7 = {"rules": "g7", "pred": "rational", "first": "estimate", "L_at": "iterate", "fallback": "measured",
             "newton_switch": False, "picard_rate": 0.98, "stop_bound": "exact", "cap_action": "fail",
             "check_admissible": False, "est": "exact"}
@@ -316,7 +325,7 @@ class Counters3(R2.Counters):
                                # rules 'g7' (26 Oct): retries, rejections by rule, net / gate / Phi-first passes
                                "n_retry", "n_retry_uQ", "n_retry_uH", "n_retry_ok", "n_reject_rate_gt1", "n_reject_slow",
                                "n_reject_cap", "n_reject_diverged", "n_phi_first", "n_gate_off", "n_net_pass", "n_slow",
-                               "n_first_step_reject")   # n_Lrefresh = pass (formula) + sub (start / sub-steps)
+                               "n_first_step_reject", "n_reject_nonfinite_rate")   # n_Lrefresh = pass (formula) + sub (start / sub-steps)
 
 
 def _size(a):
@@ -371,6 +380,25 @@ def fac_g7(q):
         q = G7_QCAP
     q = min(G7_QCAP, q)
     return q / (1.0 - q)
+
+
+def g7_q_in(k, crate_p, qphi_u, prev_net):
+    """THE q of pass k that the pass net sees: fed to the net at run time (_passes_g7 -> _nn2_corr) AND written as the
+    record's `q_in`, which the trainer reads (ml3d/g7/train.record_q); the loader recomputes it with this function for Job
+    1's pass-0 records (data.rebuild_placeholders) -- one code path (Job 2 fixes spec v2 3' / 3'' and Sanaa's 28 Oct
+    ruling: pass 0 as the 1-D pass0_q='train', HOI rhem3.py:779).  A SECANT, never the true contraction:
+        k = 0:                  q_in = min(1, p)               p = crate_p, the carried pass-1 rate (the 1.0 seed before any)
+        k >= 1, c_{k-1} != 0:   q_in = min(1, s_k)             s_k = |d_k + c_{k-1}| / |D_{k-1}|  (as 1-D H3:733)
+        k >= 1, c_{k-1} = 0:    q_in = qphi_k (uncapped)       qphi_k = |d_k| / |d_{k-1}| = |d_k| / |D_{k-1}|  (as 1-D H3:727)
+    qphi_u = the loop's gate secant of pass k (uncapped); prev_net = (c_{k-1} != 0).  At k >= 1 a non-finite qphi_u stays itself
+    (builtin min(1, nan) = 1 would make up a q).  The gate (m) and the stop rule are unchanged.  The channel builder applies
+    its own floor max(q, 1e-3) (features.pass_channels), at run time and in training alike."""
+    if k == 0:
+        return float(min(1.0, float(crate_p)))
+    q = float(qphi_u)
+    if prev_net and math.isfinite(q):
+        return float(min(1.0, q))
+    return q
 
 
 def _is_jax(xp):
@@ -925,8 +953,8 @@ class RHEM3(R2.RHEM2):
                 rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0
                 if drec is not None:                             # record only (the sub-step records, spec v4 1c)
                     drec.sub_row(dict(k=it, u=u, dup=du, dup_prev=du_prev, kappa=self.kappa(u),
-                                      rate=float(rate), q_unc=float(rate) if it > 0 else float("nan"),
-                                      rho=float(rate) if it > 0 else float("nan"), Lfresh=int(Lpt is u),
+                                      rate=float(rate), q_unc=float(rate) if it > 0 else None,
+                                      rho=float(rate) if it > 0 else None, Lfresh=int(Lpt is u),
                                       placeholder=int(it == 0), net_on=0, dx=getattr(self.fields, "dx", None),
                                       refreshed=int(refreshed)))
                 if it > 0 and rate > o["picard_rate"] and refreshed >= START_MAX_REFRESH_1D:
@@ -1495,6 +1523,10 @@ class RHEM3(R2.RHEM2):
         """the rate test of one pass (1-D order): learned-start rate fallback, rule 6 (rate > 1 rejects), rule 2 (slow
         pass counted; the (max_slow + 1)-th rejects)"""
         pr = float(self.o["picard_rate"])
+        if not math.isfinite(float(rho)):                # defect 1 (28 Oct): a NaN rate used to pass `not (rho > pr)`
+            self.cnt.d["n_reject_nonfinite_rate"] += 1
+            ent["reject"] = "rate_nonfinite"
+            raise _Reject("rate_nonfinite", k, rho)
         if not (rho > pr):
             return slow
         if fb and rho > max(pr, 2.0 * float(st["crate_p"])):
@@ -1558,18 +1590,39 @@ class RHEM3(R2.RHEM2):
                 else:
                     qphi_u = float(p.norm(d - d_prev + D_prev)) / max(float(p.norm(D_prev)), 1e-300)
                     self._V("axpy", n, 2)
-                qphi = min(1.0, qphi_u)
-                if it > 0:
+                # defect 1: a non-finite |d_k| or gate secant (k > 0) rejects the attempt (below, after the record row),
+                # before any test compares it (gate, rate test, Phi-first, net); m (_q_meas) is carried from finite values
+                # only; pass 0's qphi_u = m is tested too (defensive: a non-g7 loop could carry a NaN m).  As the 1-D g7
+                # NaN guard (HOI rhem3 _fin, nan_guard_20261028).
+                rate_ok = math.isfinite(float(nd_d)) and math.isfinite(float(qphi_u))     # k = 0: qphi_u = m (finite by construction)
+                qphi = min(1.0, qphi_u) if rate_ok else float("nan")
+                if it > 0 and rate_ok:
                     self._q_meas = qphi
-                net_on = net is not None and qphi > gate
+                net_on = rate_ok and net is not None and qphi > gate
+                q_in = g7_q_in(it, st["crate_p"], qphi_u, prev_net)      # ruling 3: THE q the net sees = the record's q_in
                 ent.update(d=float(nd_d), q_phi=float(qphi), q_phi_uncapped=float(qphi_u), net_on=bool(net_on))
                 if drec is not None:                                     # record only (the g7 data rule)
+                    # placeholder (28 Oct ruling): pass 0 with p still its 1.0 seed (no real pass-1 rate measured yet in
+                    # the run: the net would get min(1, seed) = 1); placeholder_rule names the rule (Job 1's flags followed it
+                    # too, with defect 1: the loader rebuilds them)
+                    # q_in = g7_q_in (what the net is / would be fed: the trainer's q); rate = the v3 record rate (pass 0:
+                    # min(1, p); k > 0: the gate secant, capped with a net) -- kept as written by Job 1, NOT read by the
+                    # trainer; labels (28 Oct, NEW records only): q_unc = the uncapped gate secant (k > 0 only); q_carried =
+                    # m at pass 0 (None before any measurement); rho = |d_k| / |D_{k-1}| (k > 0 only).  A quantity that
+                    # does not exist is None (absent), never NaN.
                     drec.row(dict(k=it, u=u, dup=d, dup_prev=(None if it == 0 else d_prev), kappa=self.kappa(u),
                                   rate=float(min(1.0, float(st["crate_p"])) if it == 0 else (qphi if net is not None else qphi_u)),
-                                  q_in=float(qphi_u if it > 0 else max(qphi, 1e-3)), q_unc=float(qphi_u),
-                                  rho=float(nd_d / ndD_prev if (it > 0 and ndD_prev > 0) else float("nan")),
+                                  q_in=q_in,
+                                  q_unc=(None if it == 0 else float(qphi_u)),
+                                  q_carried=(float(self._q_meas) if (it == 0 and self._q_meas is not None) else None),
+                                  rho=(float(nd_d / ndD_prev) if (it > 0 and ndD_prev > 0) else None),
                                   Lfresh=int(self.Lpoint is u), placeholder=int(it == 0 and not self._crate_measured),
+                                  placeholder_rule="p_seed",
                                   net_on=int(net_on), dx=getattr(self.fields, "dx", None), ent=ent))
+                if not rate_ok:                                          # defect 1: reject at once
+                    self.cnt.d["n_reject_nonfinite_rate"] += 1
+                    ent["reject"] = "rate_nonfinite"
+                    raise _Reject("rate_nonfinite", it, qphi_u)
                 if net is not None and not net_on:
                     self.cnt.d["n_gate_off"] += 1
                 if not net_on and it > 0:                                # no net on the pass: the rate test BEFORE
@@ -1588,8 +1641,8 @@ class RHEM3(R2.RHEM2):
                         self._V("axpy", n)
                         self.cnt.d["n_phi_first"] += 1
                         sr_ = min(1.0, float(st["crate_p"])) if it == 0 else (nd_d / ndD_prev if ndD_prev > 0 else 1.0)
-                        if it == 1:                                  # 1-D: crate_p updated before the Phi-first return
-                            st["crate_p"] = max(0.3 * float(st["crate_p"]), sr_)
+                        if it == 1 and math.isfinite(float(sr_)):    # 1-D: crate_p updated before the Phi-first return
+                            st["crate_p"] = max(0.3 * float(st["crate_p"]), sr_)     # (finite only: defect 1)
                             self._crate_measured = True
                         if it == 0:
                             st["stop"]["rate0"], st["stop"]["nd1"] = float(sr_), float(nd_d)
@@ -1605,7 +1658,7 @@ class RHEM3(R2.RHEM2):
                         if drec is not None:
                             drec.end(True, "phi_first")
                         return u
-                    q_in = qphi_u if it > 0 else max(qphi, 1e-3)
+                    # ruling 3: the net gets q_in = g7_q_in (above), the record's q_in (k = 0: min(1, p), 28 Oct ruling)
                     corr = self._nn2_corr(d, d_prev if it > 0 else None, u, un, h, q_in)
                     self.cnt.d["n_net_pass"] += 1
                     D = d + corr
@@ -1616,6 +1669,10 @@ class RHEM3(R2.RHEM2):
                     D = d
                     nd_D = nd_d
                 ent.update(c=float(nd_c), D=float(nd_D))
+                if not math.isfinite(float(nd_D)):                       # defect 1: a non-finite net correction (|D_k|,
+                    self.cnt.d["n_reject_nonfinite_rate"] += 1           # pass 0 included: no rate test there) rejects
+                    ent["reject"] = "rate_nonfinite"                     # before the update, the stop test and p
+                    raise _Reject("rate_nonfinite", it, nd_D)
                 if net_on and it > 0:                                    # net on the pass: the rate test AFTER, on D
                     rhoD = nd_D / ndD_prev if ndD_prev > 0 else 0.0
                     ent["rate_tested"] = float(rhoD)
@@ -1630,7 +1687,7 @@ class RHEM3(R2.RHEM2):
                 srate = min(1.0, float(st["crate_p"])) if it == 0 else (nd_D / ndD_prev if ndD_prev > 0 else 1.0)
                 fac = fac_g7(srate)
                 bound = fac * nd_D
-                if it == 1:
+                if it == 1 and math.isfinite(float(srate)):              # finite only (defect 1)
                     st["crate_p"] = max(0.3 * float(st["crate_p"]), srate)
                     self._crate_measured = True
                 floor_ok = nd_D <= ntol

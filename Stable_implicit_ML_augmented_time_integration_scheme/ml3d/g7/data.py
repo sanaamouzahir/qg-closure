@@ -53,6 +53,13 @@ Shifted solves: S5_SOLVE_TOL is set to 1e-12 here (before the 3-D problem module
   python -B -m ml3d.g7.data report  --split S --root DIR [--variant V] --out F.json      (per case x dt counts)
   python -B -m ml3d.g7.data fdcheck --split S --root DIR [--variant V] --out F.json      (full-Newton operator vs FD)
   python -B -m ml3d.g7.data labels  --split S --root DIR
+The trainer's q is the record's `q_in` (rhem3.g7_q_in, the q the net is / would be fed; spec v2 3' / 3'', pass 0 =
+min(1, p) by Sanaa's 28 Oct ruling).  The loader REBUILDS, for every g7 run it reads (rebuild_placeholders), the pass-0
+placeholder flag (p still its seed) and the pass-0 q_in = min(1, p) of Job 1's records (code 48ad6384: its flag and its p
+carry defect 1, its stored pass-0 q_in is the old m-based value); the stored files are never rewritten, the rebuilt values
+are applied at load and logged per run; an undecidable pass-0 q_in is flagged q_in_unknown and not trained on.  Record
+labels of NEW records (28 Oct): q_unc / rho absent at pass 0 (None, never NaN), q_carried = m at pass 0, placeholder_rule
+= 'p_seed'.
 Run from the SI root.  Never on a login node (jax)."""
 import gzip
 import hashlib
@@ -106,7 +113,8 @@ ARRAYS = ('u', 'un', 'dup', 'dup_prev', 'kappa', 'ustar', 'xN')
 TARGET_KEYS = ('ustar', 'xN')
 HIST_KEYS = ('u', 'um', 'uq', 'f', 'fm', 'fq', 'Jf', 't')        # the three-step history (rhem3 step state)
 ENT_KEYS = ('q_phi', 'q_phi_uncapped', 'q_D', 'D', 'c', 'bound', 'stop', 'reject', 'rate_tested', 'slow', 'd')
-ROW_SCALARS = ('k', 'rate', 'q_unc', 'rho', 'Lfresh', 'placeholder', 'q_in', 'net_on', 'refreshed')
+ROW_SCALARS = ('k', 'rate', 'q_unc', 'rho', 'Lfresh', 'placeholder', 'q_in', 'net_on', 'refreshed', 'q_carried')
+ROW_STRINGS = ('placeholder_rule',)  # 28 Oct (spec v2): the rule the stored placeholder flag was written by
 
 
 def split_points(split):
@@ -404,6 +412,7 @@ class Recorder:
         if self.kmax is not None and int(r['k']) > self.kmax:
             return
         sc = {key: float(r[key]) for key in ROW_SCALARS if r.get(key) is not None and np.ndim(r.get(key)) == 0}
+        sc.update({key: str(r[key]) for key in ROW_STRINGS if isinstance(r.get(key), str)})
         ent = r.get('ent') or {}
         sc.update({key: (ent[key] if isinstance(ent[key], str) else float(ent[key])) for key in ENT_KEYS if key in ent
                    and ent[key] is not None})
@@ -485,6 +494,256 @@ def load_ctx(f):
         c = {k: np.array(z[k]) for k in z.keys()}
     c['kind'] = str(c['kind'])
     return c
+
+
+def read_scalars(f):
+    """the scalars of a record file plus its array names (value True), without loading the arrays (reports, counts)"""
+    with np.load(f, allow_pickle=False) as z:
+        r = {k: True for k in z.files if k != '_scalars'}
+        r.update(json.loads(str(z['_scalars'])))
+    return r
+
+
+# ------------------------------------------------------------------------------------------------ placeholder rebuild
+# Job 2 fixes spec v2 (ruling 1) and Sanaa's 28 Oct pass-0 ruling; audit K0_AUDIT_3D.md defect 1.  The trainer's q is the
+# record's q_in = rhem3.g7_q_in; at pass 0 q_in = min(1, p), p = crate_p, the carried pass-1 rate: p <- max(0.3 p, q_D,1) at
+# every pass 1 that reaches its update (the 1.0 seed before any).  A pass-0 record is a PLACEHOLDER iff p is still its seed
+# (no real pass-1 rate measured yet in the run).  Job 1's code (48ad6384) also updated p from a NaN pass 1 (max(0.3 p, nan) =
+# 0.3 p, flag cleared): that p and every p after it until the max() washes it out are made up.  Its files are never
+# rewritten; the loader replays the run's attempts in time order and rebuilds, per pass-0 row:
+#   placeholder = 1 iff no earlier 'real' pass-1 event (q_D present and finite); an attempt the traces do not show (the
+#   main attempt of a non-stored sub-step-fallback step, a possible Phi-first stop at pass 1 there) is 'unknown': the flag
+#   stays 1 (conservative) unless a later stored flag 1 proves no event happened (counted 'ambiguous');
+#   q_in = g7_q_in(0, p_fixed) = min(1, p_fixed), p_fixed = the p of the FIXED rule (real events only, from the stored
+#   q_D values, the scheme's own float operations); undecidable (an unknown attempt after a NaN event) -> q_in_unknown = 1,
+#   not trained.  The stored q_in is kept as q_in_stored.
+# Self-checks (L003 / L008), any failure raises (STOP), never a guess: the replay of Job 1's own rule (real or NaN event)
+# reproduces every determinate stored flag (Job 1 rows) / the fixed rule reproduces the stored flag (fixed-code rows,
+# placeholder_rule 'p_seed'); p of Job 1's rule == the steps trace's crate_p_start of every attempt and min(1, p) == the
+# stored `rate` of every pass-0 row (bit for bit); before any NaN event the rebuilt q_in == the stored `rate`; fixed-code
+# rows: stored q_in == rate == the rebuilt q_in; every pass-0 candidate sits on a known attempt; the steps trace and the
+# candidates agree on the pass-1 event of every stored formula step.
+ATT_ORDER = {'main': 0, 'rational_fallback': 1, 'retry': 2}
+REBUILD_LOG = {}                    # run dir -> summary (one rebuild per run per process; train.py writes it to the manifest)
+RULE_P = 'p_seed'                   # the placeholder rule of the fixed code's rows (rhem3 _passes_g7)
+
+
+def _fin(x):
+    return x is not None and bool(np.isfinite(float(x)))
+
+
+def _ev(e):
+    """(pass-1 event, its q_D) of one attempt from its pass-1 entry (pass log ent, or a candidate row's scalars)"""
+    if e is None or e.get('q_D') is None:
+        return 'none', None
+    return ('real', float(e['q_D'])) if _fin(e['q_D']) else ('fake', None)
+
+
+def _timeline(steps, cand):
+    """[dict(t, att, ev, q1, p0, src)] of every formula-step attempt of a run, in time order (p0 = the steps trace's
+    crate_p_start, None where not recorded)"""
+    by_t = {}
+    for x in cand:
+        if x.get('kind') == 'three':
+            by_t.setdefault(float(x['t_step']), []).append(x)
+    out = []
+    for rec in steps:
+        kind = rec.get('kind') if isinstance(rec, dict) else None
+        if kind == 'three_step':
+            atts = (rec.get('g7') or {}).get('attempts')
+            if atts is None:
+                raise ValueError('steps trace: a formula step at t %s without its g7 attempt log' % rec.get('t_from'))
+            for a in atts:
+                e1 = next((e for e in a.get('passes') or [] if int(e.get('k', -1)) == 1), None)
+                ev, q1 = _ev(e1)
+                out.append(dict(t=float(rec['t_from']), att=a['attempt'], ev=ev, q1=q1, p0=a.get('crate_p_start'),
+                                src='steps'))
+        elif kind == 'three_step_substep_fallback':
+            t = float(rec['t_from'])
+            rows = by_t.get(t, [])
+            if rows:                                     # a stored step: every attempt's rows are candidates
+                for att in sorted({x['attempt'] for x in rows}, key=lambda a: ATT_ORDER[a]):
+                    e1 = next((x for x in rows if x['attempt'] == att and int(x['k']) == 1), None)
+                    ev, q1 = _ev(e1)
+                    out.append(dict(t=t, att=att, ev=ev, q1=q1, p0=None, src='candidates'))
+                continue
+            n_att = 1 + int(rec.get('n_retry', 0) or 0) + int(rec.get('n_predfb', 0) or 0)
+            rates = rec.get('attempt_rates') or []       # the LAST attempt's pass history (rhem3 _step_1d)
+            if len(rates) >= 2:
+                ev, q1 = ('real', float(rates[1])) if _fin(rates[1]) else ('fake', None)
+            else:
+                ev, q1 = 'none', None
+            if ev == 'none' and int(rec.get('n_phi_first', 0) or 0) > 0:
+                ev = 'unknown'                           # a Phi-first stop at pass 1 leaves no pass history
+            out += [dict(t=t, att='?', ev='unknown', q1=None, p0=None, src='not stored')] * (n_att - 1)
+            out.append(dict(t=t, att='?last', ev=ev, q1=q1, p0=None, src='steps (last attempt)'))
+    return out
+
+
+def rebuild_placeholders(dd, m=None):
+    """the rebuilt pass-0 values of every three-step pass-0 candidate of one run: ({pos: (placeholder, t, attempt, q_in,
+    q_in_unknown)}, summary).  Raises when a stored trace is missing (L026) or contradicts the replay (block comment)."""
+    if dd in REBUILD_LOG:
+        return REBUILD_LOG[dd]['_flags'], REBUILD_LOG[dd]
+    cp, spp = os.path.join(dd, 'candidates.json.gz'), os.path.join(dd, 'steps.json.gz')
+    for f in (cp, spp):
+        if not os.path.exists(f):
+            raise ValueError('placeholder rebuild: %s is missing (the rebuild never defaults to the stored flag)' % f)
+    cand, steps = _rjson(cp), _rjson(spp)
+    tl = _timeline(steps, cand)
+    rows0 = {}
+    for x in cand:
+        if x.get('kind') == 'three' and int(x['k']) == 0:
+            rows0.setdefault((float(x['t_step']), x['attempt']), []).append(x)
+    known = {(e['t'], e['att']) for e in tl}
+    lost = sorted(set(rows0) - known)
+    if lost:
+        raise ValueError('placeholder rebuild %s: pass-0 candidates on attempts the steps trace does not have: %s' % (dd, lost[:5]))
+    ev_c = {}
+    for x in cand:
+        if x.get('kind') == 'three' and int(x['k']) == 1:
+            ev_c[(float(x['t_step']), x['attempt'])] = _ev(x)
+    for e in tl:
+        key = (e['t'], e['att'])
+        if e['src'] == 'steps' and key in ev_c and ev_c[key][0] != e['ev']:
+            raise ValueError('placeholder rebuild %s: t %s %s: steps trace says %s, candidates say %s' % (
+                dd, e['t'], e['att'], e['ev'], ev_c[key][0]))
+        if e['src'] == 'steps' and key in rows0 and key not in ev_c and e['ev'] != 'none':
+            raise ValueError('placeholder rebuild %s: t %s %s: a pass-1 event %s with no pass-1 candidate' % (
+                dd, e['t'], e['att'], e['ev']))
+    from integrators.scheme.rhem3 import g7_q_in         # THE q function (one code path with the scheme)
+    flags = {}
+    S = dict(k0_candidates=sum(len(v) for v in rows0.values()), attempts=len(tl), changed=0, changed_0_to_1=0,
+             changed_1_to_0=0, ambiguous=0, fake_events=0, unknown_events=0, real_events=0, q_in_rebuilt_differs=0,
+             q_in_unknown=0, compared_flags=0, compared_rate=0, compared_p0=0, rule_rows={})
+    meas, amb = False, False                             # fixed rule: a real pass-1 event happened / undecidable
+    meas_bug, bug_known = False, True                    # Job 1's rule: a real OR NaN pass-1 event happened
+    pf, pb = 1.0, 1.0                                    # p under the fixed rule / under Job 1's rule (None: unknown)
+    desync = False                                       # pf may differ from pb (after a NaN or an unseen attempt)
+    saved = None                                         # (pb, pf, desync) before the first unseen attempt, for a stored
+    #                                                      flag 1 that proves nothing happened in it
+    # p <= 1 without a net (every update is a rate-tested q <= 1): a real q1 >= 0.3 then sets p = q1 exactly, whatever p
+    # was (0.3 p <= 0.3 <= q1) -- the max() washes a made-up / unknown p out.  With a net (Phi-first) p may exceed 1: off.
+    bound_ok = not ((m or {}).get('loop_net'))
+    for e in tl:
+        where = 'placeholder rebuild %s: t %s %s' % (dd, e['t'], e['att'])
+        if e['p0'] is not None:                          # Job 1's p at the attempt start, as the scheme recorded it
+            if pb is not None and float(e['p0']) != pb:
+                raise ValueError('%s: the Job-1-rule p replay gives %r, the steps trace %r -- STOP' % (where, pb, e['p0']))
+            S['compared_p0'] += int(pb is not None)
+            pb = float(e['p0'])
+            if pf is None and not desync:
+                pf = pb
+        for x in rows0.get((e['t'], e['att']), []):
+            st_ = int(x['placeholder'])
+            rule = x.get('placeholder_rule') or 'job1_p_seed'
+            S['rule_rows'][rule] = S['rule_rows'].get(rule, 0) + 1
+            rate = float(x['rate'])
+            if rule == 'job1_p_seed' and not bug_known and st_ == 1 and saved is not None:
+                pb, pf, desync = saved                   # a stored flag 1: nothing (real or NaN) happened unseen
+                saved = None
+            if pb is None and rate < 1.0:                # the stored rate = min(1, p) gives p back exactly below 1
+                pb = rate
+                if pf is None and not desync:
+                    pf = pb
+            if pb is not None:
+                if g7_q_in(0, pb, None, False) != rate:
+                    raise ValueError('%s: min(1, p) of the Job-1-rule replay %r != stored rate %r -- STOP' % (where, pb, rate))
+                S['compared_rate'] += 1
+            if rule == RULE_P:
+                if not amb and st_ != (0 if meas else 1):
+                    raise ValueError('%s: fixed-code flag %d, the replay gives %d -- STOP' % (where, st_, 0 if meas else 1))
+                S['compared_flags'] += int(not amb)
+                if amb and st_ == 1:
+                    amb = False
+            elif rule == 'job1_p_seed':
+                if not bug_known:                        # the stored flag settles the Job-1-rule state
+                    meas_bug, bug_known = st_ == 0, True
+                    if st_ == 1:                         # nothing (real or NaN) happened in the unknown attempts
+                        amb = False
+                elif (0 if meas_bug else 1) != st_:
+                    raise ValueError('%s: the Job-1-rule replay gives %d, stored %d -- the trace is not understood: '
+                                     'STOP' % (where, 0 if meas_bug else 1, st_))
+                else:
+                    S['compared_flags'] += 1
+            else:
+                raise ValueError('%s: unknown placeholder_rule %r' % (where, rule))
+            new = 0 if meas else 1
+            S['ambiguous'] += int(amb)
+            qn = None if pf is None else g7_q_in(0, pf, None, False)
+            if rule == RULE_P and qn is not None and not (float(x['q_in']) == qn == rate):
+                raise ValueError('%s: fixed-code q_in %r / rate %r, the replay gives %r -- STOP' % (where, x['q_in'], rate, qn))
+            if qn is not None and not desync and qn != rate:
+                raise ValueError('%s: rebuilt q_in %r != stored rate %r with the two p in step -- STOP' % (where, qn, rate))
+            if rule == RULE_P and qn is None:
+                qn = float(x['q_in'])                    # the fixed code's record IS the fed value
+            S['q_in_unknown'] += int(qn is None)
+            S['q_in_rebuilt_differs'] += int(qn is not None and qn != rate)
+            flags[int(x['pos'])] = (new, e['t'], e['att'], qn, int(qn is None))
+            if new != st_:
+                S['changed'] += 1
+                S['changed_0_to_1' if new else 'changed_1_to_0'] += 1
+        # the attempt's own pass-1 event, after its pass-0 rows (the scheme's float operations)
+        if e['ev'] == 'real':
+            meas = meas_bug = bug_known = True
+            amb = False
+            q1 = e['q1']
+            wash = bound_ok and q1 >= 0.3
+            pb = max(0.3 * pb, q1) if pb is not None else (q1 if wash else None)
+            pf = max(0.3 * pf, q1) if pf is not None else (q1 if wash else None)
+            if pb is not None and pf is not None and pb == pf:
+                desync = False
+            saved = None
+            S['real_events'] += 1
+        elif e['ev'] == 'fake':
+            meas_bug = bug_known = True
+            pb = None if pb is None else max(0.3 * pb, float('nan'))     # = 0.3 pb, Job 1's builtin max
+            desync = True
+            saved = None
+            S['fake_events'] += 1
+        elif e['ev'] == 'unknown':
+            S['unknown_events'] += 1
+            if not meas:
+                amb = True
+            if not meas_bug:
+                bug_known = False
+                if saved is None:
+                    saved = (pb, pf, desync)
+            pb = pf = None
+            desync = True
+    if S['changed_1_to_0']:
+        raise ValueError('placeholder rebuild %s: %d flags would go 1 -> 0 (the rebuild can only restore placeholders)' % (
+            dd, S['changed_1_to_0']))
+    S['_flags'] = flags
+    REBUILD_LOG[dd] = S
+    print('  placeholder rebuild %s: %d pass-0 three-step candidates (%s): placeholder (p still the seed) flags changed %d '
+          '(0 -> 1; %d ambiguous, set 1); pass-0 q_in = min(1, p) rebuilt: %d differ from the stored rate (a NaN-made p), '
+          '%d undecidable (not trained); pass-1 events: %d real, %d NaN, %d unseen; checks: %d flags, %d rates, %d p '
+          'starts reproduced' % (dd, S['k0_candidates'], S['rule_rows'], S['changed'], S['ambiguous'],
+                                 S['q_in_rebuilt_differs'], S['q_in_unknown'], S['real_events'], S['fake_events'],
+                                 S['unknown_events'], S['compared_flags'], S['compared_rate'], S['compared_p0']), flush=True)
+    return flags, S
+
+
+def apply_rebuild(r, flags, dd=''):
+    """set a loaded record's pass-0 values to the rebuilt ones (three-step pass 0): placeholder (stored kept as
+    placeholder_stored), q_in = min(1, p_fixed) (stored kept as q_in_stored), q_in_unknown; the record must be the
+    candidate it claims to be"""
+    if r.get('kind') != 'three' or int(r['k']) != 0:
+        return r
+    pos = int(r['pos'])
+    if pos not in flags:
+        raise ValueError('placeholder rebuild %s: record at candidate %d is not a pass-0 three-step candidate' % (dd, pos))
+    new, t, a, qn, qunk = flags[pos]
+    if float(r['t_step']) != t or r['attempt'] != a:
+        raise ValueError('placeholder rebuild %s: record at candidate %d is (t %s, %s), the candidate (t %s, %s)' % (
+            dd, pos, r['t_step'], r['attempt'], t, a))
+    r['placeholder_stored'] = int(r['placeholder'])
+    r['placeholder'] = int(new)
+    r['q_in_stored'] = r.get('q_in')
+    r['q_in'] = float('nan') if qn is None else float(qn)
+    r['q_in_unknown'] = int(qunk)                    # p undecidable after a NaN event: not trained (keep_record)
+    return r
 
 
 # ------------------------------------------------------------------------------------------------ the case context
@@ -906,11 +1165,18 @@ def iter_passes(splits_csv, root, cases=None, per_run=PER_RUN, kmax=KMAX, seed=S
             if (m.get('per_run'), m.get('kmax'), m.get('seed')) != (per_run, kmax, seed):
                 raise ValueError('%s: drawn with per_run/kmax/seed %s, asked %s' % (dd, (m.get('per_run'), m.get('kmax'),
                                                                                          m.get('seed')), (per_run, kmax, seed)))
+            if m.get('data_rule') not in DATA_RULES:          # L026: no default: the rebuild keys on it
+                raise ValueError('%s: meta data_rule %r is not one of %s' % (dd, m.get('data_rule'), DATA_RULES))
             rules.add(m.get('data_rule'))
             if len(rules) > 1:
                 raise ValueError('records of more than one data rule in one load: %s' % sorted(map(str, rules)))
-            for j in range(int(m.get('n_selected', 0))):
+            n_sel = int(m.get('n_selected', 0))
+            g7 = m.get('data_rule') == 'g7'                              # ruling 1: the g7 placeholder flag, rebuilt per run
+            flags = rebuild_placeholders(dd, m)[0] if (n_sel and g7) else None
+            for j in range(n_sel):
                 r = read_row(os.path.join(dd, 'r_%d.npz' % j))
+                if flags is not None:
+                    r = apply_rebuild(r, flags, dd)
                 r.update(case=case, label=lab, N=int(np.shape(r['u'])[-1]), split=sp, Nt=m['Nt'], dt=m['dt'],
                          family=m.get('family'), data_rule=m.get('data_rule'))
                 yield r
@@ -949,6 +1215,14 @@ def check(root, split, variant=None, rule=None):
             rep['problems'].append('%s: data rule %r, the job is %r' % (dd, m.get('data_rule'), rule))
         if split.endswith('_loop') and (m.get('loop_net') or {}).get('variant') != _VAR[0]:
             rep['problems'].append('%s: loop net variant %r' % (dd, (m.get('loop_net') or {}).get('variant')))
+        if int(m.get('n_selected', 0) or 0) and m.get('data_rule') == 'g7':     # ruling 1: the rebuild and its checks
+            try:
+                _, rb = rebuild_placeholders(dd, m)
+                for k_ in ('changed', 'ambiguous', 'fake_events', 'unknown_events', 'q_in_rebuilt_differs',
+                           'q_in_unknown'):
+                    rep['rebuild_' + k_] = rep.get('rebuild_' + k_, 0) + int(rb[k_])
+            except Exception as e:                       # noqa: BLE001
+                rep['problems'].append('%s: placeholder rebuild: %s' % (dd, e))
         for j in range(int(m.get('n_selected_sub', 0) or 0)):      # the sub-step records (never trained on): apart
             f = os.path.join(dd, 's_%d.npz' % j)
             try:
@@ -1040,6 +1314,32 @@ def _field_min(dd, m, key):
     return np.min(np.array(v, dtype=float), axis=0).tolist() if v else None
 
 
+def _trainable_counts(dd, m):
+    """audit 7: per run, drawn vs trainable = the records train.keep_record keeps with the REBUILT flags (k <= kmax, not a
+    placeholder, not q_in_unknown, a root found, three-step), and the Newton variant's (also a converged x_N); the
+    trainer's later non-finite drops are counted in its own log (per run: drawn read vs trained)"""
+    from ml3d.g7 import train as T
+    n = int(m.get('n_selected', 0) or 0)
+    out = dict(drawn=n, trainable=0, trainable_newton=0, placeholder_stored=0, placeholder_rebuilt=0, no_root=0)
+    if not n:
+        return out
+    flags = None
+    if m.get('data_rule') == 'g7':
+        flags, S = rebuild_placeholders(dd, m)
+        out['placeholder_flags_changed_run'] = S['changed']
+    for j in range(n):
+        r = read_scalars(os.path.join(dd, 'r_%d.npz' % j))
+        if flags is not None:
+            r = apply_rebuild(r, flags, dd)
+        out['placeholder_stored'] += int(r.get('placeholder_stored', r.get('placeholder', 0)))
+        out['placeholder_rebuilt'] += int(r['placeholder'])
+        out['no_root'] += int(not r.get('has_target'))
+        if T.keep_record(r, KMAX):
+            out['trainable'] += 1
+            out['trainable_newton'] += int(float(r.get('newton_ok', 0.0)) == 1.0 and 'xN' in r)
+    return out
+
+
 def report(root, split, variant=None):
     """per case x dt: candidates by kind, drawn, with / without target (accepted, divergent), divergent (rho > 1 or
     q_Phi > 1), rejected, sub-steps, per-third candidates and draws, q over time (per third: median q_unc / q_exact)"""
@@ -1063,7 +1363,9 @@ def report(root, split, variant=None):
                     qd[j3].append(q)
                 nrej[j3] += int(not x.get('accepted'))
                 ndiv[j3] += int(x.get('divergent', 0))
+        tr = _trainable_counts(dd, m)
         rows.append(dict(case=case, rung=lab, dt=m.get('dt'), Nt=m.get('Nt'), n_dt=m.get('n_dt'), T_end=m.get('T_end'),
+                         drawn_vs_trainable=tr,
                          tau=m.get('tau'), finished=m.get('finished'), candidates=m.get('n_candidates'),
                          candidates_by_kind=m.get('candidates_by_kind'), drawn=m.get('n_selected'),
                          with_target=st.get('with_target'), no_root=st.get('no_root'),
@@ -1082,6 +1384,12 @@ def report(root, split, variant=None):
                          probe=m.get('probe'), truncated_at=m.get('truncated_at'),
                          sd_field_min=_field_min(dd, m, 'sd_field'), su_field_min=_field_min(dd, m, 'su_field'),
                          sub_step_fallbacks=(m.get('counters') or {}).get('n_subfb'), wall=m.get('wall'),
+                         # rejects: the fixed code's 'rate_nonfinite' (non-finite pass quantity, rejected at once) is what
+                         # Job 1's code counted as 'diverged' (rejected after the NaN update): the _job1_equiv column adds them
+                         reject_diverged=(m.get('counters') or {}).get('n_reject_diverged'),
+                         reject_rate_nonfinite=(m.get('counters') or {}).get('n_reject_nonfinite_rate', 0),
+                         reject_diverged_job1_equiv=int((m.get('counters') or {}).get('n_reject_diverged', 0) or 0)
+                         + int((m.get('counters') or {}).get('n_reject_nonfinite_rate', 0) or 0),
                          wall_targets=m.get('wall_targets')))
     return rows
 

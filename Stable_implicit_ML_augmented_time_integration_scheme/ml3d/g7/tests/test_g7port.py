@@ -182,7 +182,9 @@ def test_b_builder_equals_1d():
         assert float(s3[f]) == float(o['s'])
         assert np.array_equal(y3[f][:, 0, 0], o['y'][0])
         # the constants as _consts_n2 forms them (1-D train.py:80 vs 3-D train._consts_n2 -> features.raw_consts)
-        rec = dict(k=k, rate=rate, h=h, dx=dx3, u=u3, kappa=kap3, gamma=gamma, ustar=us3)
+        # (28 Oct, audit 5: _consts_n2 runs the trainer's own record filter, so the record is a full trainable one)
+        rec = dict(k=k, rate=rate, h=h, dx=dx3, u=u3, kappa=kap3, gamma=gamma, ustar=us3, dup=dup3, dup_prev=dp3, un=un3,
+                   placeholder=0, q_in=rate)          # 28 Oct (ruling 3 clarified): the trainer's q is q_in
         mu3, _ = T._consts_n2([rec, dict(rec)], None)
         assert np.array_equal(mu3, o['craw']), (mu3, o['craw'])
         # the trainer's float32 cast of the field-f slice
@@ -874,6 +876,10 @@ def test_i_newton_gate_counts_three_step_only():
     three-step record without L at its iterate is a problem; the Newton gate's share is over THREE-STEP records only"""
     d = tempfile.mkdtemp()
     keep = (D.labels, D.runs, D.chain_path, D.read_row)
+    import gzip
+    for f_ in ('candidates.json.gz', 'steps.json.gz'):      # 28 Oct: the gate's placeholder rebuild reads a g7 run's
+        with gzip.open(os.path.join(d, f_), 'wt') as fh:    # traces (empty here: these fake records have no pass 0)
+            json.dump([], fh)
     try:
         z = np.zeros((5, 2, 2, 2))
         recs, subs = [], []

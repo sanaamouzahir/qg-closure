@@ -40,6 +40,7 @@ from ml3d.g7 import features as F  # noqa: E402
 from ml3d.g7 import models as Mo  # noqa: E402
 
 BANDS = ((0.0, 1e-2), (1e-2, 1e-1), (1e-1, 0.4), (0.4, 1.0))       # 1-D train.py:28
+BANDS_ALL = BANDS + ((1.0, float('inf')),)   # audit 6 (28 Oct): every band table also shows q >= 1 (divergent secants)
 _F32 = float(np.finfo(np.float32).max)
 B1, B2, EPS = 0.9, 0.999, 1e-8                                       # torch.optim.Adam defaults (train.py:101 passes none)
 GAMMA = 0.3                                                          # train.py:102
@@ -91,41 +92,92 @@ class _Count:
 
 
 def keep_record(r, kmax):
-    """the record filter (spec v4 1c): k <= kmax, not the placeholder, a root found; sub-steps per SUBSTEPS"""
+    """the record filter (spec v4 1c): k <= kmax, not the placeholder, a root found; sub-steps per SUBSTEPS.  The placeholder
+    flag must be PRESENT (L026: a missing flag used to default to 0 = trained); the loader (data.iter_passes) gives the
+    rebuilt flag (Job 2 fixes spec, ruling 1)"""
     if kmax is not None and int(r['k']) > kmax:
         return False
-    if int(r.get('placeholder', 0)) == 1 or not int(r.get('has_target', 1)) or 'ustar' not in r:
+    if 'placeholder' not in r:
+        raise ValueError('keep_record: a record without its placeholder flag (k %s, %s/%s pos %s)' % (
+            r.get('k'), r.get('case'), r.get('label'), r.get('pos')))
+    if int(r['placeholder']) == 1 or not int(r.get('has_target', 1)) or 'ustar' not in r:
         return False
+    if r.get('data_rule') == 'g7' and int(r['k']) == 0 and r.get('kind', 'three') == 'three' and 'q_in_unknown' not in r:
+        raise ValueError('keep_record: a g7 pass-0 record not passed through the loader rebuild (no q_in_unknown; L026)')
+    if int(r.get('q_in_unknown', 0)) == 1:             # the loader's flag (data.apply_rebuild): the pass-0 q_in = min(1, p)
+        return False                                    # cannot be rebuilt (p undecidable after a NaN event, defect 1)
     return SUBSTEPS[0] or r.get('kind', 'three') == 'three'
 
 
-def build_n2(recs, consts=None, kmax=None, dropped=None, variant='picard'):
+def record_q(r):
+    """THE q of a training record: its `q_in` (the value rhem3.g7_q_in fed / would have fed the net), never `rate`; a
+    training record without it is refused (L026)"""
+    if r.get('q_in') is None:
+        raise ValueError('record without q_in (k %s, %s/%s pos %s): the trainer reads q_in only' % (
+            r.get('k'), r.get('case'), r.get('label'), r.get('pos')))
+    return float(r['q_in'])
+
+
+def _rid(r):
+    """a record's identity in a load (the population check of _consts_n2 against build_n2)"""
+    return (r.get('split'), r.get('case'), r.get('label'), r.get('pos'), int(r['k']))
+
+
+def n2_record(r, consts, kmax, variant):
+    """ONE record through the trainer's filters: ('keep', x32, y32, q, n) or (reason,), reason 'skip' (keep_record),
+    'newton_unconverged', 'nonfinite' (non-finite or float32-overflowing channels / target).  The ONE definition of the
+    trained population: build_n2 and _consts_n2 both call it (audit 5, lesson 1).  q = record_q(r) = the record's `q_in`
+    (rhem3.g7_q_in at write time = the q the net is fed online; ruling 3 as clarified 28 Oct); a NaN q gives NaN channels
+    (features.pass_channels: max(nan, 1e-3) = nan -- NaN FIRST is load-bearing) and the record is dropped as 'nonfinite'."""
+    if not keep_record(r, kmax):
+        return ('skip',)
+    if r.get('data_rule') == 'tight':                    # spec v2 low item: refuse loudly
+        raise SystemExit('REFUSED: records of the tight data rule (the v3 ablation off switch) carry no net-fed q (q_in is '
+                         'NaN there: no net, no g7 gate secant); the trainer reads q_in only (spec v2, item 3 prime), so tight '
+                         'records cannot be trained on.  Use --data-rule g7 records.')
+    q = record_q(r)
+    h = float(r['h'])
+    n = int(np.shape(r['u'])[-1])
+    ch, s = F.pass_channels(r['dup'], r['dup_prev'], r['u'], r['un'], r['kappa'], float(r['gamma']), h,
+                            tuple(r['dx']), consts, rate=q, xp=np)
+    y = target_of(r, s, variant)
+    if y is None:
+        return ('newton_unconverged',)
+    x32 = _cast32(ch)
+    y32 = _cast32(y)
+    if x32 is None or y32 is None:
+        return ('nonfinite',)
+    return ('keep', x32, y32, q, n)
+
+
+def build_n2(recs, consts=None, kmax=None, dropped=None, variant='picard', ids=None, tally=None):
     """(X list of (23, N, N, N), Y list of (5, N, N, N), q array, N array) from pass records; records with non-finite (or
     float32-overflowing) inputs / targets are dropped and counted in dropped['nonfinite'] (newton: unconverged x_N in
-    dropped['newton_unconverged'])"""
+    dropped['newton_unconverged']).  ids: a list that receives the kept records' identities; tally: {split/case/label:
+    [read, trained]} per run (audit 7)"""
     X, Y, Q, Ms = [], [], [], []
     nbad = nnc = 0
     for r in recs:
-        if not keep_record(r, kmax):
+        o = n2_record(r, consts, kmax, variant)
+        if tally is not None:
+            t_ = tally.setdefault('%s/%s/%s' % (r.get('split'), r.get('case'), r.get('label')), [0, 0])
+            t_[0] += 1
+            t_[1] += int(o[0] == 'keep')
+        if o[0] == 'skip':
             continue
-        q = float(r['rate'])
-        h = float(r['h'])
-        n = int(np.shape(r['u'])[-1])
-        ch, s = F.pass_channels(r['dup'], r['dup_prev'], r['u'], r['un'], r['kappa'], float(r['gamma']), h,
-                                tuple(r['dx']), consts, rate=q, xp=np)
-        y = target_of(r, s, variant)
-        if y is None:
+        if o[0] == 'newton_unconverged':
             nnc += 1
             continue
-        x32 = _cast32(ch)
-        y32 = _cast32(y)
-        if x32 is None or y32 is None:
+        if o[0] == 'nonfinite':
             nbad += 1
             continue
+        _, x32, y32, q, n = o
         X.append(x32)
         Y.append(y32)
         Q.append(q)
         Ms.append(n)
+        if ids is not None:
+            ids.append(_rid(r))
     if dropped is not None:
         dropped['nonfinite'] = dropped.get('nonfinite', 0) + nbad
         if variant == 'newton':
@@ -133,21 +185,25 @@ def build_n2(recs, consts=None, kmax=None, dropped=None, variant='picard'):
     return X, Y, np.array(Q), np.array(Ms)
 
 
-def _consts_n2(recs, kmax):
-    """(mu, sd) of the four constant channels over the training records (raw values, before standardisation)"""
+def _consts_n2(recs, kmax, variant='picard', ids=None):
+    """(mu, sd) of the four constant channels over EXACTLY the records build_n2 trains on (audit 5, lesson 1: the same
+    n2_record filter -- keep_record, a target of this variant, finite float32 channels and target; the channels are tested
+    with the fixed divisor: standardising finite constants keeps them finite), raw values before standardisation.
+    ids: a list that receives the identities of those records (train_n2 checks that build_n2 kept the same list)."""
     C = []
     for r in recs:
-        if not keep_record(r, kmax):
+        if n2_record(r, None, kmax, variant)[0] != 'keep':
             continue
         h = float(r['h'])
         vel = F.axis_speeds(r['u'], float(r['gamma']), np)
-        C.append(np.asarray(F.raw_consts(h, float(np.max(r['kappa'])), vel, tuple(r['dx']), max(float(r['rate']), 1e-3), np)))
+        C.append(np.asarray(F.raw_consts(h, float(np.max(r['kappa'])), vel, tuple(r['dx']), max(record_q(r), 1e-3), np)))
+        if ids is not None:
+            ids.append(_rid(r))
     C = np.array(C, dtype=np.float64)
     if not len(C):
-        raise ValueError('N2: no training pass records (after the kmax / placeholder / target filters): check --train and that data generate ran')
-    C = C[np.all(np.isfinite(C), axis=1)]
-    if not len(C):
-        raise ValueError('N2: every training record has a non-finite constant channel')
+        raise ValueError('N2: no training pass records (after the kmax / placeholder / target / finiteness filters): check --train and that data generate ran')
+    if not np.all(np.isfinite(C)):                       # cannot happen: n2_record keeps finite constant channels only
+        raise ValueError('N2: a kept training record has a non-finite constant channel')
     return C.mean(0), C.std(0) + 1e-12
 
 
@@ -333,14 +389,15 @@ def _digest(G, Gv):
 
 
 def band_table(net, X, Y, Q, Ms):
-    """explained variance of the N_2 target by contraction-rate band (and by grid size N): the 1-D screening test"""
+    """explained variance of the N_2 target by contraction-rate band (and by grid size N): the 1-D screening test; the
+    bands are BANDS_ALL = the 1-D bands + q[1.0,inf) (audit 6: q >= 1 records are shown, not left out)"""
     res = np.array([float(np.mean((net.infer(x) - y) ** 2)) for x, y in zip(X, Y)])
     tot = np.array([float(np.mean(y ** 2)) for y in Y])
     out = {}
     for M in sorted(set(Ms.tolist())) + ['all']:
         m0 = (Ms == M) if M != 'all' else np.ones(len(Ms), bool)
         row = {}
-        for lo, hi in BANDS:
+        for lo, hi in BANDS_ALL:
             m = m0 & (Q >= lo) & (Q < hi)
             den = float(tot[m].mean()) if m.sum() else 0.0
             row["q[%s,%s)" % (lo, hi)] = (float(1 - res[m].mean() / den) if m.sum() and den > 0 and np.isfinite(den) else None, int(m.sum()))
@@ -399,12 +456,22 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
     per_run = D.PER_RUN if per_run is None else per_run
     # the records are STREAMED from disk (D.iter_passes, the same records in the same order as load_passes): pass 1 the
     # constants, pass 2 the float32 channels; only the channels are held (memory: v4 records carry both targets)
-    consts = _consts_n2(D.iter_passes(tr_s, root, None, per_run, kmax, seed), kmax)
+    ids_c, ids_t = [], []
+    consts = _consts_n2(D.iter_passes(tr_s, root, None, per_run, kmax, seed), kmax, variant, ids_c)
     dtr, dva = {}, {}
+    ptr, pva = {}, {}
     tr, va = _Count(D.iter_passes(tr_s, root, None, per_run, kmax, seed)), _Count(D.iter_passes(va_s, root, None, per_run, kmax, seed))
-    X, Y, Q, M_ = build_n2(tr, consts, kmax, dtr, variant)
-    Xv, Yv, Qv, Mv = build_n2(va, consts, kmax, dva, variant)
+    X, Y, Q, M_ = build_n2(tr, consts, kmax, dtr, variant, ids_t, ptr)
+    Xv, Yv, Qv, Mv = build_n2(va, consts, kmax, dva, variant, None, pva)
+    if ids_c != ids_t:                                   # audit 5: the constants' population IS the trained population
+        raise ValueError('N2 %s: the constant-channel normaliser saw %d records, training kept %d (or another set)' % (
+            name, len(ids_c), len(ids_t)))
     print('N2 %s: dropped records: train %s, val %s' % (name, dtr, dva), file=log, flush=True)
+    for lab_, P_ in (('train', ptr), ('val', pva)):      # audit 7: per run, drawn records read vs trained
+        for k_ in sorted(P_):
+            print('N2 %s: %s run %s: %d drawn records read, %d trained' % (name, lab_, k_, P_[k_][0], P_[k_][1]),
+                  file=log, flush=True)
+    rebuild = {k_: {a: b for a, b in v.items() if a != '_flags'} for k_, v in D.REBUILD_LOG.items()}
     if not X:
         raise ValueError('N2 %s: empty training set (%d pass records read from %s, %s dropped)' % (name, tr.n, tr_s, dtr))
     if not Xv:
@@ -446,7 +513,8 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
                 loss=('mse weighted by max(q,1e-2)' if rate_weight else 'mse'),
                 data=dict(train=tr_s, val=va_s, root=root, per_run=per_run, kmax=kmax, loop=loop, substeps=SUBSTEPS[0],
                           data_rule=sorted(map(str, tr.rules)), n_read_train=tr.n, n_read_val=va.n, n_train=len(X),
-                          n_val=len(Xv), dropped_train=dtr, dropped_val=dva, loop_after=after, loop_after_weights_sha256=after_sha),
+                          n_val=len(Xv), dropped_train=dtr, dropped_val=dva, loop_after=after, loop_after_weights_sha256=after_sha,
+                          per_run_train=ptr, per_run_val=pva, consts_population=len(ids_c), placeholder_rebuild=rebuild),
                 warm_start=warm, form=net.form,
                 epochs=epochs, best_epoch=ep, best_val=best, zero_net_val=zero_val, history=hist, band_table=bt, seed=seed,
                 optimizer=dict(name='Adam (torch semantics)', lr=2e-3, weight_decay=1e-6, betas=[B1, B2], eps=EPS),

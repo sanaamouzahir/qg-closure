@@ -1,7 +1,9 @@
 """g7_stamp.py -- write the sha256 gate lines (between #SHA-BEGIN and #SHA-END) of the job slurms (SLURMS) and
 from the files as they are now (L017: the run refuses any deployed file whose bytes differ).  Run after
 any change to a gated file, before the commit / deploy:   python -B experiments/S5_3d/g7port/job/g7_stamp.py
---check: verify instead of writing (exit 1 on a mismatch or a CR byte)."""
+--check: verify instead of writing (exit 1 on a mismatch or a CR byte).
+--only <slurm> (repeatable; 28 Oct): stamp / check only these slurms -- the Job 2 fixes restamp g7port_job2_train.slurm
+and leave g7port_job1_data.slurm (and the smokes) byte-identical: they are the gates of the code ORCD Job 1 runs (48ad6384)."""
 import hashlib
 import os
 import sys
@@ -39,15 +41,18 @@ def lines_now():
     return ["chk $D/%s %s" % (g, sha(os.path.join(ROOT, g))) for g in GATED]
 
 
-def main(check=False):
+def main(check=False, only=None):
     bad = 0
+    slurms = SLURMS if not only else [s for s in SLURMS if s in only]
+    if only and len(slurms) != len(set(only)):
+        raise SystemExit('--only: unknown slurm in %s (offered: %s)' % (only, SLURMS))
     for g in GATED + ["experiments/S5_3d/g7port/job/" + s for s in SLURMS]:
         with open(os.path.join(ROOT, g), "rb") as fh:
             if g.endswith((".py", ".sh", ".slurm")) and b"\r" in fh.read():     # scripts only (data files: bytes as committed)
                 print("CR byte in", g)
                 bad += 1
     want = lines_now()
-    for s in SLURMS:
+    for s in slurms:
         p = os.path.join(JOB, s)
         with open(p, encoding="utf-8") as fh:
             L = fh.read().split("\n")
@@ -65,4 +70,5 @@ def main(check=False):
 
 
 if __name__ == "__main__":
-    sys.exit(main("--check" in sys.argv[1:]))
+    a = sys.argv[1:]
+    sys.exit(main("--check" in a, [a[i + 1] for i, x in enumerate(a) if x == "--only"]))

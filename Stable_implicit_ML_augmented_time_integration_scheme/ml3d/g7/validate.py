@@ -45,7 +45,11 @@ def run(root, model, splits, out, also=('train',)):
                              amp=float(np.sqrt(float(np.mean(p ** 2)) / tot)) if tot > 0 else float('nan')))
     cells = {}
     for r in rows:
-        band = next(('q[%s,%s)' % (lo, hi) for lo, hi in T.BANDS if lo <= r['q'] < hi), 'q[1,inf)')   # 1-D bands + divergent
+        # the trainer's band table bands (BANDS_ALL = the 1-D bands + q[1.0,inf), audit 6); a q outside every band (NaN)
+        # cannot reach here (build_n2 drops it as non-finite) -- a STOP, never a silent label (L016)
+        band = next(('q[%s,%s)' % (lo, hi) for lo, hi in T.BANDS_ALL if lo <= r['q'] < hi), None)
+        if band is None:
+            raise ValueError('validate: record q %r in no band' % (r['q'],))
         cells.setdefault((r['split'], r['case'], r['Nt'], r['k'], band, r['kind'], r['accepted']), []).append(r)
     table = []
     for (sp, case, Nt, k, band, kind, acc), rs in sorted(cells.items()):
