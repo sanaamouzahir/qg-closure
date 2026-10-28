@@ -228,3 +228,188 @@ The CPU smokes 27070650 (records) and 27070651 (probe) sat pending on mit_normal
    - `report_val.json` covers 4 rows.
    - If `e_L` fails with the reason "noise-limited", hand back to the code agent. Do NOT loosen the tolerance.
 5. **Fetch back** (small): `run_smoke/records/json/` and the log, into the main tree `experiments/S5_3d/g7port/run_smoke/`. Then the code agent picks n_dt (OVERNIGHT_ORDERS chain).
+
+## n_dt chosen, Newton-gate fix (28 Oct, night) — Job 1 NOW, then Job 2 after Job 1's gates — NOT committed, NOT deployed, NOT submitted
+**This section supersedes all earlier launcher steps.** Smokes 27087574 (records) and 27083625 (probe) PASSED. Full story: LOG.md §22. n_dt table and its reasons: PLAN.md §1.3. Estimates: PLAN.md §3.
+
+- **Changed files:**
+  - `ml3d/g7/families.py` (gated): n_dt per family (`S_STORE`), and the step-count check `rung_steps`. Only the hot bump's top rung changes: Nt 7–8 → 13.
+  - `ml3d/g7/data.py` (gated): the Newton gate counts three-step records only. A g7 three-step record without L at its iterate is a problem.
+  - `ml3d/g7/tests/test_g7port.py`: two new tests.
+  - The 4 slurms: restamped sha lines only.
+  - `PLAN.md`, `LOG.md`, `HANDOFF.md`.
+- **Estimates:**
+  - Job 1: ≈ 12–29 GPU-h, i.e. one 24-h allocation, or a second through the self-requeue at worst. Disk: ≈ 112 GB of records, plus a transient spool of ≤ ≈ 40 GB.
+  - Job 2: ≈ 28–62 GPU-h, i.e. two to three allocations.
+
+### Launcher steps (in this order)
+1. **Path-limited commit**, from the worktree root `C:\Users\mouza\AppData\Local\Temp\claude\C--Users-mouza-Downloads-qg-closure-Stable-implicit-ML-augmented-time-integration-scheme\dee26a7a-e962-40bd-bc46-30a09a61cb0e\scratchpad\wt`. No co-author / "Generated with" line.
+   ```
+   S=Stable_implicit_ML_augmented_time_integration_scheme
+   J=$S/experiments/S5_3d/g7port
+   F="$S/ml3d/g7/families.py $S/ml3d/g7/data.py $S/ml3d/g7/tests/test_g7port.py $J/job/g7port_smoke_gpu.slurm $J/job/g7port_smoke_cpu.slurm $J/job/g7port_job1_data.slurm $J/job/g7port_job2_train.slurm $J/PLAN.md $J/HANDOFF.md $J/LOG.md"
+   git -c core.longpaths=true add -- $F
+   git -c core.longpaths=true commit -m "g7port: n_dt per family from GPU probe 27083625 (S_STORE KH 30, TGV 45, slab every step, hot bump 30) + step-count check (>= 2 stored formula steps per time third; hot-bump top rung Nt 7-8 -> 13); data check: Newton gate over three-step records only, g7 three-step L-not-at-iterate is a problem; tests i; PLAN 1.3 / 3" -- $F
+   ```
+   - Commit nothing else. `smoke_results/` and `ref_1d_mseas/` live in the main tree.
+2. **Redeploy:** `experiments/S5_3d/deploy.sh --wt <worktree root above>`. Pass `--wt` explicitly (the junction bug).
+   - Expect `DEPLOY OK`, with families.py and data.py at their newly gated sha.
+   - Any `REFUSE` line: stop and report.
+3. **ORCD, one call (orcdw socket): verify, dry run, then submit Job 1 ONLY.** Only the dry run runs on the login node. No deletion.
+   ```
+   T=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
+   R=$T/experiments/S5_3d/g7port/run_v4
+   cd $T && head -1 DEPLOY_COMMIT.txt \
+   && [ "$(squeue -u $USER -h | wc -l)" -le 4 ] \
+   && [ ! -e /orcd/pool/005/sanaamz/S5_3d/g7port/v4/records/n2_v3_3d_base ] \
+   && mkdir -p $R/log \
+   && cd $T/experiments/S5_3d/g7port/job \
+   && DRYRUN=1 S5_CODE_ROOT=$T bash g7port_job1_data.slurm > $R/log/dry_job1.txt 2>&1 \
+   && [ "$(grep -c '== sha ok' $R/log/dry_job1.txt)" = 36 ] \
+   && grep -q 'JOB 1: DATA STAGE PASSED' $R/log/dry_job1.txt \
+   && sbatch --export=ALL,S5_CODE_ROOT=$T g7port_job1_data.slurm \
+   ; tail -3 $R/log/dry_job1.txt; squeue -u $USER -h -o "%i %j %P %T %M"
+   ```
+   - Expect:
+     - `commit <new sha>`;
+     - a dry-run tail ending `== JOB 1: DATA STAGE PASSED`;
+     - one `Submitted batch job <id>`;
+     - the job queued on `mit_preemptable`.
+   - **The records root must not exist yet.** If it does, the chain stops. Report it and do NOT delete it. A resume would skip the runs already in its chain, so the coordinator decides whether to move it aside.
+   - **Job 1 is ONE GPU job:**
+     - `mit_preemptable`, `l40s:1`, `-c 8`, `--mem=192G`, 24 h, `--exclude=node3006`;
+     - `--requeue`, plus USR1 15 min before the limit → `scontrol requeue` (same job ID, log appended).
+     - Nothing else 3-D runs beside it.
+   - Log: `$R/log/g7port_job1_data.<id>.log`.
+4. **Monitoring.** At most one ORCD call per 30 min.
+   ```
+   squeue -j <id> -h -o "%i %T %M %R"; sacct -j <id> -X -n -o JobID,State,Elapsed,ExitCode,NodeList
+   L=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/g7port/run_v4/log/g7port_job1_data.<id>.log
+   grep -c '\[g7\]: dt' $L; grep -E 'FAILED|STOP|Traceback' $L | tail -5; tail -2 $L
+   ```
+   - **Progress:** one `  <split> <point>/<rung> [g7]: dt …` line per finished run. There are 96 in all: 72 train, then 24 val.
+   - **Expected times:** ≈ 7–18 min per KH or TGV run, ≈ 1–5 min per slab or hot-bump run.
+   - **`(FAILED: …)` on a run line:** a recorded numerical failure. That run draws nothing and the job goes on. Count these and report them.
+   - **`== time limit near … requeue`, or a new `== host … restarts N` header:** a requeue or preemption. The job resumes by itself; do not resubmit.
+   - **`== STOP` (exit 5), `NO GPU` (exit 3) or a sha `STOP` (exit 4):** report the tail and submit nothing.
+5. **When Job 1 has finished**, check that `sacct` shows State COMPLETED and ExitCode 0:0, and that the log ends `== JOB 1: DATA STAGE PASSED`. Then verify ALL of the data gates below in ONE call. Go on to step 6 only if every one holds. All paths are under `run_v4/`.
+   - **G1:** `status/data_oof.ok.json` exists.
+   - **G2:** `json/check_train_picard.json` and `json/check_val_picard.json` both have:
+     - `"ok": true` and `"problems": []`;
+     - `"runs"` 72 / 24;
+     - `"failed"` 0, and no `failed_runs` key;
+     - `"newton_L_not_at_iterate_three"` 0.
+
+     These are the checks behind `ok`:
+     - the chain is complete and in order;
+     - data rule g7;
+     - finite arrays;
+     - target keys only where a root was found;
+     - every point has target records;
+     - ≤ 5 % of accepted-attempt records lack a root;
+     - x_N at 1e-12 on ≥ 90 % of the three-step target records;
+     - d recomputed = d_k to 1e-10.
+   - **G3:** `json/fdcheck_val.json` has `"ok": true` and `"n"` ≥ 1. Every completed record has `e_L` ≤ 1e-2, `L_size` ≥ 1e-10 and `e_L_frozen` = 1. Also report `n_skipped` and any `noise-limited` reason.
+   - **G4:** `json/report_train.json` has 72 rows and `json/report_val.json` has 24. Every row is `"finished": true`, and no row's `drawn_per_third` contains a 0.
+   - **Report alongside (not gated):**
+     - total `records` and `with_target`;
+     - per family, the sum of `substep_drawn` against `drawn` (sub-step records are not trained on);
+     - `no_root` and `newton_unconverged`;
+     - the wall time from the log.
+   - **If any gate fails:** do NOT submit Job 2. Report the failing gate and the file contents. A `failed` count above 0 (runs that recorded a numerical failure) is the coordinator's decision, not the launcher's.
+6. **Job 2 (ONE GPU job), only after step 5 has passed.** Dry run first, in the same call:
+   ```
+   T=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
+   R=$T/experiments/S5_3d/g7port/run_v4
+   cd $T && [ -f $R/status/data_oof.ok.json ] \
+   && [ "$(squeue -u $USER -h | wc -l)" -le 4 ] \
+   && ! squeue -u $USER -h -o "%j" | grep -q g7port_job1_data \
+   && cd $T/experiments/S5_3d/g7port/job \
+   && DRYRUN=1 S5_CODE_ROOT=$T bash g7port_job2_train.slurm > $R/log/dry_job2.txt 2>&1 \
+   && [ "$(grep -c '== sha ok' $R/log/dry_job2.txt)" = 36 ] \
+   && grep -q 'JOB 2: ALL STAGES PASSED' $R/log/dry_job2.txt \
+   && sbatch --export=ALL,S5_CODE_ROOT=$T g7port_job2_train.slurm \
+   ; tail -3 $R/log/dry_job2.txt
+   ```
+   - Same resources as Job 1: mit_preemptable, l40s:1, 24 h, self-requeue, node3006 excluded.
+   - Before training, it re-runs Job 1's data check.
+   - Monitor it as in step 4: one call per 30 min, log `g7port_job2_train.<id>.log`, stage lines `== JOB 2 STAGE …`.
+
+### Open for the coordinator / Sanaa (from the probe; nothing changed): PLAN §1.3
+1. **Sub-step candidates take draw slots but are not trained on (ruling f).**
+   - At r2 they are 65–74 % of the candidates.
+   - The ramp's 30–60 one-step candidates sit in third 1 of every run.
+   - Expect ≈ 5–6 trainable records of 18 per r2 run.
+2. **At r2 the 1-D first-step rule (ruling b) is absorbing:** after one fallback, every step is a "first step" and falls back again.
+   - Accepted formula steps at r2: KH 3/251, TGV 1/324, hot bump 0/4, slab 17/30.
+   - At r0, KH recovered after one fallback.
+
+## FINAL (28 Oct, night): n_dt + Newton-gate fix + original-dt training draw — Job 1, then Job 2 after G1–G4 — NOT committed, NOT deployed, NOT submitted
+**This section supersedes ALL earlier sections, including the one just above.** The full story is in LOG.md §22–§23 and PLAN.md §1.3 and §3.
+
+- **What changed, on top of the section above:** the supervisor's decision on flag 1.
+  - The 18-per-run TRAINING draw now takes ORIGINAL-dt (three-step) candidates only, both accepted and rejected attempts.
+  - Sub-step candidates go to a separate capped draw: at most 6 per run, saved as `s_<j>.npz`, never trained on.
+  - Shortfalls are recorded per third.
+  - The data check refuses mixed files: a sub-step record among the training files, or a three-step record among the sub-step files.
+  - Every meta carries `draw_rule` `three_only_28oct`. A root drawn under the old rule is refused at resume, at load and at check.
+  - `train.py --with-substeps` now refuses.
+- **Flag 2** (the r2 first-step absorption) is kept as is. It is recorded in PLAN §1.3 as a known property.
+- **Files:**
+  - `ml3d/g7/families.py`, `ml3d/g7/data.py` and `ml3d/g7/train.py` (all gated);
+  - `ml3d/g7/tests/test_g7port.py`;
+  - the 4 slurms (restamped sha lines only);
+  - `PLAN.md`, `LOG.md`, `HANDOFF.md`.
+- **Estimates:**
+  - Job 1: ≈ 13–32 GPU-h (one 24-h allocation, or two through the self-requeue). Disk: ≈ 150 GB of records, plus a transient spool of ≤ ≈ 40 GB.
+  - Job 2: ≈ 30–68 GPU-h.
+
+### Launcher steps
+1. **Path-limited commit**, from the worktree root `C:\Users\mouza\AppData\Local\Temp\claude\C--Users-mouza-Downloads-qg-closure-Stable-implicit-ML-augmented-time-integration-scheme\dee26a7a-e962-40bd-bc46-30a09a61cb0e\scratchpad\wt`. No co-author / "Generated with" line.
+   ```
+   S=Stable_implicit_ML_augmented_time_integration_scheme
+   J=$S/experiments/S5_3d/g7port
+   F="$S/ml3d/g7/families.py $S/ml3d/g7/data.py $S/ml3d/g7/tests/test_g7port.py $J/job/g7port_smoke_gpu.slurm $J/job/g7port_smoke_cpu.slurm $J/job/g7port_job1_data.slurm $J/job/g7port_job2_train.slurm $J/PLAN.md $J/HANDOFF.md $J/LOG.md"
+   F="$F $S/ml3d/g7/train.py"
+   git -c core.longpaths=true add -- $F
+   git -c core.longpaths=true commit -m "g7port: n_dt per family from GPU probe 27083625 + step-count check (hot-bump top rung Nt 7-8 -> 13); training draw from original-dt candidates only, sub-steps a separate capped draw (s_<j>.npz, 6 per run, own generator, never trained on), shortfall per third recorded; data check: Newton gate over three-step records, mixed-kind files refused; tests i, j; PLAN 1.3 / 3" -- $F
+   ```
+2. **Redeploy:** `experiments/S5_3d/deploy.sh --wt <worktree root above>`.
+   - Expect `DEPLOY OK`, with families.py and data.py at their newly gated sha.
+   - A `REFUSE` line means stop and report.
+3. **ORCD, one call:** step 3 of the previous section ("n_dt chosen, Newton-gate fix"), unchanged. It verifies the deploy, checks that the records root does not exist yet, runs the dry run (36 `sha ok`, ending `JOB 1: DATA STAGE PASSED`), then submits Job 1 ONLY: ONE GPU job on mit_preemptable, l40s:1, 24 h, self-requeue, node3006 excluded.
+4. **Monitoring:** step 4 of the previous section, unchanged. At most one ORCD call per 30 min.
+   - The run lines now read `… N drawn (thirds [a, b, c], shortfall [x, y, z]) + M sub-step records apart …`.
+   - A non-zero shortfall is allowed. Report the runs that have one.
+5. **When Job 1 has finished** (COMPLETED 0:0, and the log ends `== JOB 1: DATA STAGE PASSED`), check all four gates in ONE call. All paths are under `run_v4/`.
+   - **G1:** `status/data_oof.ok.json` exists.
+   - **G2:** `json/check_train_picard.json` and `json/check_val_picard.json` both have:
+     - `"ok": true` and `"problems": []`;
+     - `"runs"` 72 / 24, `"failed"` 0, and no `failed_runs`;
+     - `"newton_L_not_at_iterate_three"` 0.
+
+     These checks are inside `ok`:
+     - the chain is complete and in order, under the g7 rule;
+     - arrays are finite;
+     - target keys appear only where a root exists;
+     - every point has target records;
+     - ≤ 5 % of accepted-attempt records lack a root;
+     - x_N reaches 1e-12 on ≥ 90 % of the three-step target records;
+     - d recomputed = d_k to 1e-10;
+     - training files hold only original-dt records, and sub-step files only sub-step records.
+   - **G3:** `json/fdcheck_val.json` has:
+     - `"ok": true` and `"n"` ≥ 1;
+     - for every completed record: `e_L` ≤ 1e-2, `L_size` ≥ 1e-10, `e_L_frozen` = 1.
+
+     Also report `n_skipped` and any `noise-limited` reason.
+   - **G4:** `json/report_train.json` has 72 rows and `json/report_val.json` has 24.
+     - Every row has `"finished": true`.
+     - Every row's `drawn_per_third` (original-dt TRAINING records) has no 0.
+     - Every row's `drawn` = 18, unless the run has fewer than 18 original-dt candidates with k ≤ 6 (then `drawn` = that number).
+   - **Report alongside (not gated):**
+     - totals of `records`, `with_target`, `records_sub`;
+     - per family: `sub_drawn`, and the runs with a non-zero `shortfall_per_third`;
+     - `no_root` and `newton_unconverged`;
+     - the wall time.
+   - **Any gate fails:** do NOT submit Job 2. Report the gate and the file. `failed` > 0 is a coordinator decision.
+6. **Job 2:** step 6 of the previous section, unchanged. Run it only after G1–G4 pass, with the dry run first in the same call, then ONE GPU job.

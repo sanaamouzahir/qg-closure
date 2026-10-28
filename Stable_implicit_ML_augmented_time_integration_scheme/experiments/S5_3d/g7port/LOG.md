@@ -485,3 +485,66 @@ Its findings and the fixes:
   1. An FD check must perturb only within the admissible set, with a margin. Pick eps from the state, never from a fixed relative size alone.
   2. Gate an FD check only on a part of the map that is smooth on the REAL RHS. Prove it can fail: the dL-off test must fail.
   3. In a chained, deterministic data job, a numerical failure is recorded and never crashes the process. A bug is never swallowed.
+
+## 22. n_dt chosen from the GPU smokes; Newton-gate denominator fixed (28 Oct, night)
+Smokes: records 27087574 and probe 27083625 both PASSED (deployed 058355d7). Results: main tree `experiments/S5_3d/g7port/smoke_results/`.
+- **n_dt (FINAL; PLAN §1.3).** `families.S_STORE` per family: KH 30, TGV 45, slab 60 (every step), hot bump 30. n_dt = max(1, round((N − 3)/S)).
+  - KH: stored every ≈ τ/15; the probe's q moves on ≈ 0.17τ and q > 1 appears in every third (p90 1.02 / 1.05 / 1.14).
+  - TGV: stored every ≈ 0.22τ; q rises from ≈ 0.65 to > 1 between 2 and 4.5τ (eddy formation), then 1.1–1.3.
+  - Slab: every step; the front / shock launch is in the first third (q median 1.23 at ≈ 0.12 T_end; every fallback in the first half).
+  - Hot bump: every step of the flux-limited points; every 3rd–6th of the acoustic-limited one.
+- **Step-count check (new, `families.rung_steps`).** The probe's hot-bump third 1 held NO formula step: at r2, Nt = 7, and the ramp's 3 dt is 0.43 T_end. Every rung must now hold ≥ 2 stored formula steps in each time third; otherwise Nt is raised. Only the hot bump's top rung changes: Nt 7–8 → 13 for 6 of 8 points (dt ≈ 0.77τ instead of ≈ 1.4τ). Totals: 22,362 steps, 3,418 stored formula steps.
+- **Item 2: `newton_L_not_at_iterate: 3` in check_val.** The 3 records are NOT on the retry path. All three are ONE-STEP ramp records (HOT k 0, KH k 4, SLABp k 0), with Lfresh 0.
+  - In the one-step solve, L is formed at the sub-step's start u0 and pass 0 is at the guess uP, so every pass 0 has L away from its iterate. Later passes skip the refresh when the rate ≤ 0.2 (or after 3 refreshes).
+  - Over both smokes, Lfresh 0 occurs only on one-step candidates (every pass 0, and 2–64 % of the later passes). Not one of the ≈ 2,570 three-step candidates (main, retry, first step) has it: `_passes_g7` forms L at the iterate before every pass.
+  - These records keep their Picard target (u*), have no x_N, and are not trained on (ruling f). That is the intended handling (PLAN §1.4).
+  - They could not trip the Newton gate, because they are excluded from the unconverged count. **But the gate had a related defect:** its denominator was every record with a target, sub-steps included, and sub-steps are 65–74 % of the r2 candidates. The share of unconverged three-step records was diluted ≈ 2–3×. A HEAD-code check on a synthetic set with 2 of 11 three-step records unconverged (18 %) PASSED (2 of 21).
+  - **Fix (`data.check`):** the gate's share is over three-step target records only (`with_target_three`). The counts are split (`newton_L_not_at_iterate_one` / `_three`). A g7 three-step record without L at its iterate is now a problem (it would lose its Newton target).
+- **Item 3: TGV e_L 1.69e-3 vs noise 8.7e-4.** Not a correctness concern. The check is noise-limited there: the central-difference L-part error GROWS as eps shrinks (6.0e-4, 1.3e-3, 5.5e-3 at eps_rel 1e-3, 5e-4, 1e-4, ∝ 1/eps), the signature of the 1e-12 shifted-solve tolerance, not truncation. The dL/du part is only 4.3e-7 of the derivative (TGV: nearly uniform T). So 1.7e-3 is an upper bound. The frozen operator scores 1.0 (≈ 600× worse), and the tolerance 1e-2 is 6× above.
+  - Risk: a val record with a ≈ 10× smaller L-part would be noise-limited above 1e-2 and fail Job 1's last step (fdcheck), although its data are fine. The smoke made NO FD check on a KH record (its 3 draws were all ramp records).
+- **Two facts for Sanaa (not changed; PLAN §1.3, §4):**
+  1. Sub-step candidates take draw slots (65–74 % of the r2 candidates) but are not trained on.
+  2. At r2 the 1-D first-step rule is absorbing: after one fallback every step is a "first step" and rejects again. Accepted formula steps at r2: KH 3/251, TGV 1/324, hot bump 0/4, slab 17/30.
+- **Tests:** new `test_i_ndt_thirds_and_step_count` and `test_i_newton_gate_counts_three_step_only`.
+- **Review (one fresh Opus reviewer).** It confirmed that a g7 three-step row has L at its iterate on every path: first step, main attempt, rational fallback, retry from uQ/uH, and passes after an in-loop net correction (`setup(u)` before every G, an identity check). So the new problem cannot stop the job spuriously. It found no serious bug. Low-severity findings and what was done:
+  - Smoke `stored_per_third` was misleading: it was counted against the truncated Nt. It is now `None` under G7_SMOKE.
+  - The gate test reached no one-step `newton_ok` branch: one-step records with L at their iterate were added. `data_rule` tight now passes a three-step L-not-at-iterate record (counted, not a problem).
+  - Noted, not changed:
+    - On the raised hot-bump rung, `rung_value` still names the nominal (f 1.5, CFL 1.4); `Nt_design` and `dt_design` record the change.
+    - Two stored steps per third do not guarantee 6 candidates; the draw's shortfall rule covers this.
+    - If `--with-substeps` is ever used, one-step records have no Newton gate.
+    - The smoke's dt on that rung would now be the raised one. The smoke is done.
+
+## 23. Training draw from original-dt candidates only; sub-steps a separate capped draw (28 Oct, night; supervisor decision)
+- **Symptom (probe 27083625, r2).** The 18-per-run draw took its records from ALL candidates. Sub-step (ramp / fallback one-step) candidates were 65–74 % of them, so only ≈ 5–6 of the 18 records per r2 run were trainable. Ruling f (sub-steps saved, not trained on) wants the opposite: more trainable records.
+- **Root cause.** Spec v4 made the sub-step passes candidates. The draw then treated them like the original-dt ones, while the trainer drops them (`keep_record`).
+- **Fix (`data.draw_run`, `data.train_thirds`, `generate_run`, `check`, `report`).**
+  - **Training draw:** `draw_thirds` over the three-step (original-dt) candidates only, accepted and rejected attempts alike, using the chained generator. A run with no sub-step candidate gets exactly the earlier picks and generator state.
+  - **Sub-step draw:** `SUB_PER_RUN` = 6 (2 per third), with its own generator seeded by (SEED, crc32(run key)), so the chain never sees it. Files are `s_<j>.npz`, with `h` and `parent_dt` and the same targets; meta keys `selected_rows_sub`, `n_selected_sub`, `stats_sub`. The trainer reads `r_<j>.npz` only.
+  - **Shortfall:** a third with fewer than 6 original-dt candidates gives what it has. Meta records `stats.train_candidates_per_third` and `stats.shortfall_per_third`. The other thirds' original-dt candidates fill the shortfall (the draw_thirds rule), never sub-steps.
+  - **Check:** a non-three-step record among the training files, or a non-one-step record among the sub-step files, is a problem. The sub-step files are also checked for finite arrays and L010.
+  - **Failure path:** a numerical failure in the target stage removes both `r_` and `s_` files.
+  - **Report:** adds `sub_drawn`, `sub_candidates`, `train_candidates_per_third`, `shortfall_per_third`.
+- **Disk:** Job 1 ≈ 150 GB (112 GB training + 37 GB sub-step records); Job 2 ≈ 300 GB.
+- **Cost:** Job 1 ≈ 13–32 GPU-h (the sub-step targets add ≈ 1–3 h); Job 2 ≈ 30–68 GPU-h.
+- **Tests:**
+  - New `test_j_training_draw_is_original_dt_only`:
+    - unchanged picks and generator state without sub-steps;
+    - with 70 % sub-step candidates, the training draw equals draw_thirds over the three-step rows, and the generator state is equal;
+    - 6/6/6 per third for training and 2/2/2 for sub-steps, and the sub-step draw does not depend on the chain;
+    - a short third: what exists is taken, the shortfall [4, 0, 0] is recorded, and nothing is padded with sub-steps.
+  - `test_i` was rewritten for the r_/s_ split: the mixed-kind refusals, the three-step-only Newton gate, and the tight rule.
+  - `test_d`: the training records are three-step only; the sub-step records come from the s_ files.
+  - `test_h`: a failed run leaves no r_ or s_ files; a failed u* hits only the passes that share its step equation.
+- **Flag 2 kept (supervisor):** the r2 first-step absorption is the verbatim 1-D g7 behaviour (ruling b). It is recorded in PLAN §1.3 as a known property.
+- **Standing rule:** a draw meant for training takes only records that the trainer keeps. Any other record class gets its own capped draw and its own files, and the data check refuses mixed files.
+- **Review (one fresh Opus reviewer).** It found no serious bug. It checked the index mapping, the generator separation, the r_/s_ loop, the failure cleanup, the resume path and every consumer. Findings and what was done:
+  - **(medium) No draw-version stamp:** a root drawn under the old rule would be resumed or loaded silently. FIXED: `DRAW_RULE = 'three_only_28oct'` is in every meta. A mismatch is refused by the resume path of `generate_run`, by `iter_passes` and by `check` (test i).
+  - **(low) `train.py --with-substeps` became a silent no-op.** FIXED: it now refuses.
+  - **(low) A record with no `kind` passed the training-file check.** FIXED: the check is strict.
+  - **(low) The sub-step targets add cost (≈ 24/18 of the target stage per run).** Accepted and estimated. They have no smoke `sub_per_run` cap; the smokes are done.
+  - **Noted, not changed:**
+    - `shortfall_per_third` is the shortfall before redistribution.
+    - The training `substep` counters are now always 0.
+    - No test injects a failure during the s_ stage; the cleanup loop covers both prefixes (checked by reading).
+- **Final checks:** the full suite passes, 23 tests (laptop CPU, 307 s). `g7_stamp.py` restamped, `--check` rc 0. Dry runs of Job 1 and Job 2: rc 0, 36 `sha ok` each.

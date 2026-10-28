@@ -4,8 +4,11 @@ Round 3 (BINDING; supersedes the round-2 corner designs, the developed-window sp
   * every family is designed by its DIMENSIONLESS numbers, with a space-filling Latin-hypercube design of N_TRAIN points
     (more than 2 levels per parameter) and N_VAL validation points INTERIOR to the train points in every parameter;
   * every run is the WHOLE simulation, from the initial condition at t = 0 to the case's end time T_end (no RK3 spin-up);
-    records are stored every n_dt steps, n_dt = max(1, round(N_formula / S_STORE)), so ~S_STORE stored steps cover the
-    early transient, the development and the late phase; the draw is stratified by time thirds (data.py).
+    records are stored every n_dt steps, n_dt = max(1, round(N_formula / S_STORE[family])), so ~S_STORE stored steps cover
+    the early transient, the development and the late phase; the draw is stratified by time thirds (data.py).  n_dt is
+    FINAL since 28 Oct (the GPU probe 27083625, PLAN 1.3): S_STORE = KH 30, TGV 45, SLABp 60, HOT 30, and every rung must
+    hold >= MIN_STORED_PER_THIRD stored formula steps in each time third of [0, T_end], else its Nt is raised (dt = T_end /
+    Nt shrinks; only the hot bump's top rung, whose ~7 steps left the first third with the ramp only).
 A point is a case JSON made from the family's VALIDATED base case (P3 / P1 setup files of this tree, bytes unchanged except
 the initial condition and the conductivity law), built at 64^3 by the S5 context builder experiments/S5_3d/code/ctx16.py
 (the JAX-Fluids residual + e6_core operators of every E31 context: linear upwind-5, positivity limiters, exact heat
@@ -45,7 +48,18 @@ P3CODE = os.path.join(EXP, 'P3_physics_variety', 'shared_code')
 S5CODE = os.path.join(EXP, 'S5_3d', 'code')
 N_GRID = int(os.environ.get("G7_N_GRID", "64"))     # 64^3 only: the 3-D scope ruling (Sanaa 22 Oct, six linear-weight
 #                                                     cases at 64^3); the env override is for the laptop tests only
-S_STORE = 30                    # stored steps per run (10 per time third)
+# n_dt (FINAL, 28 Oct; PLAN 1.3, from each family's time scale and the GPU probe 27083625's q over time):
+#   KH    30 stored steps over T_end = 2 tau: one every ~tau/15; the probe's q moves on ~0.17 tau (median per twelfth of
+#         the run 0.71 -> 0.88 -> 0.64 -> 0.91, q > 1 in 3-41 % of the passes per twelfth), so ~2.5 stored steps per change
+#   TGV   45 over 9.9 tau: one every ~0.22 tau; q rises from ~0.65 to > 1 between 2 and 4.5 tau (eddy formation) and stays
+#         1.1-1.3 after: ~11 stored steps across the rise, 15 per third
+#   SLABp 60 (= every formula step at every rung: N_formula 30-63): the front / shock launch sits in the first third
+#         (q median 1.23 at t ~ 0.12 T_end, every sub-step fallback in the first half), so no step is skipped
+#   HOT   30: every formula step of the flux-limited points (N_formula <= 38), every 3rd-6th step of the acoustic-limited
+#         point (N_formula 87-177, ~0.3 tau apart); the diffusion front is the first ~2-3 tau
+S_STORE = {'KH': 30, 'TGV': 45, 'SLABp': 60, 'HOT': 30}
+MIN_STORED_PER_THIRD = 2        # every time third of [0, T_end] holds >= 2 stored formula steps (the draw takes 6 per third)
+N_RAMP = 3                      # the ramp start covers [0, 3 dt]; formula step i (i = 0 .. Nt - 4) starts at t = (3 + i) dt
 N_TRAIN, N_VAL = 6, 2           # per family: a 6-point Latin hypercube (6 levels per variable) + 2 interior points
 SMOKE = json.loads(os.environ.get('G7_SMOKE', '{}'))
 CV, GAMMA = 0.9, 5.0 / 3.0
@@ -262,12 +276,42 @@ def run_plan(fam, params, fields, u, h_rk3, dx):
         vals = list(CFL_RUNGS)
     out = []
     for r, (v, d0) in enumerate(zip(vals, dts)):
-        Nt = max(4, int(round(T / d0)))
+        Nt, n_dt, per_third, Nt0 = rung_steps(fam, T, d0)
         dt = T / Nt
-        n_dt = max(1, int(round((Nt - 3) / S_STORE)))
         if SMOKE.get('max_steps'):
             Nt = min(Nt, int(SMOKE['max_steps']) + 3)       # + the 3 ramp levels
             n_dt = 1
+            per_third = None                                # the smoke run is truncated: thirds of the full T_end
         out.append(dict(rung='r%d' % r, rung_value=v, dt=dt, Nt=Nt, n_dt=n_dt, acoustic_cfl=dt * smax / min(dx),
-                        stored_steps=len(range(0, max(Nt - 3, 0), n_dt)), M_rk3=dt / h_rk3))
+                        stored_steps=len(range(0, max(Nt - 3, 0), n_dt)), stored_per_third=per_third,
+                        Nt_design=Nt0, dt_design=T / Nt0, M_rk3=dt / h_rk3))
     return dict(tau=tau, T_end=T, t0=0.0, numbers=numbers(fam, params), rungs=out)
+
+
+def stored_per_third(Nt, n_dt):
+    """stored formula steps per time third of [0, T_end] (T_end = Nt dt): step i = 0 .. Nt - 4 starts at t = (3 + i) dt
+    (data.third_of of its t_step) and is stored when i % n_dt == 0 (data.generate_run: istep % n_dt).  A step within 1e-9
+    of a third's boundary counts for neither third (its float t_step may fall on either side)."""
+    c = [0, 0, 0]
+    for i in range(0, max(Nt - N_RAMP, 0), n_dt):
+        x = 3.0 * (N_RAMP + i) / Nt
+        if abs(x - round(x)) <= 1e-9 and 0 < round(x) < 3:
+            continue
+        c[min(2, max(0, int(x)))] += 1
+    return c
+
+
+def rung_steps(fam, T, d0):
+    """(Nt, n_dt, stored per third, design Nt) of one rung: Nt = max(4, round(T / d0)), n_dt = max(1, round((Nt - 3) /
+    S_STORE[fam])); while a time third holds fewer than MIN_STORED_PER_THIRD stored formula steps, Nt += 1 (dt = T / Nt)"""
+    Nt0 = max(4, int(round(T / d0)))
+    Nt = Nt0
+    while True:
+        n_dt = max(1, int(round((Nt - N_RAMP) / S_STORE[fam])))
+        pt = stored_per_third(Nt, n_dt)
+        if min(pt) >= MIN_STORED_PER_THIRD:
+            return Nt, n_dt, pt, Nt0
+        Nt += 1
+        if Nt > 4 * Nt0 + 64:
+            raise RuntimeError('%s: no step count gives %d stored formula steps per third (Nt0 %d)' % (
+                fam, MIN_STORED_PER_THIRD, Nt0))

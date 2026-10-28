@@ -501,7 +501,9 @@ def _cli(a):
         return f(a[a.index(k) + 1]) if k in a else dflt
     if kind != 'N2':
         raise SystemExit('train: kind must be N2 (the 3-D port has no N3 here), got %r' % kind)
-    SUBSTEPS[0] = '--with-substeps' in a
+    if '--with-substeps' in a:                        # 28 Oct: sub-step records live in the separate s_<j>.npz draw
+        raise SystemExit('--with-substeps: the training files (r_<j>.npz) hold original-dt records only since 28 Oct; '
+                         'the sub-step draw (s_<j>.npz) is not loadable for training')
     root, models = opt('--root', None), opt('--models', None)
     if not root or not models:
         raise SystemExit('--root and --models are required')

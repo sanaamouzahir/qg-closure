@@ -42,8 +42,8 @@ chk $D/experiments/S5_3d/g7port/job/g7port_stages.sh fa41cd5897367bfe97b5b4827be
 chk $D/ml3d/g7/__init__.py ebdb19239f18d5e29eb38dd76a6381ef1ece78125b186f4568eacd2df8544842
 chk $D/ml3d/g7/features.py 2d3c8ad0afecdcacafc244bc554630c63db4c9f844ea1cc78c68eae20fd67e60
 chk $D/ml3d/g7/models.py 058ed12282e16fb7ad8c76878af06969953421b885bd778f6820d50ee8518260
-chk $D/ml3d/g7/data.py 13354ec3a9b33c70bae48de29f48c2a270094c37caf20c0299aaa98a295f26b3
-chk $D/ml3d/g7/train.py 77b5e8ed3a20d7c62746733a836c9d8b2aad65690354bb2a84761e5573d32342
+chk $D/ml3d/g7/data.py 31e87e0f5d8fa6fa719cbfb7cb67b732cd5433b4d2bcf21f5daeb4881a95fcc0
+chk $D/ml3d/g7/train.py 8fcf2732598c2d8ae1b47bf56de3bf2e0cbd43b9129ea81b5a41f4e611f36c68
 chk $D/ml3d/g7/validate.py d9faff5a15c3715a3b5a70eb017ae530cb654e39799fc7496fe42bff5d287692
 chk $D/ml3d/g7/init_dil2t_c23_o5_d3_seed0.npz 78077e3cf04aade3281416692f3282824401f87685486bfc43add7e0cb58a7a4
 chk $D/ml3d/__init__.py 2e30c00be86ddc21b26cea37beec70a0e7a965c81348284c1b37fc265beade16
@@ -61,7 +61,7 @@ chk $D/integrators/weights/SHA256.txt 8ebc6b263546db548ea85e305cf20e2e2c7ba1ea19
 chk $D/experiments/S5_3d/code/s5_run.py 0db32318ea1d1fd269ccd0c9279a81b4da8bf2e6243644074e077ffb6472ef6a
 chk $D/experiments/S5_3d/code/e31ctx.py 90cd9d3d9e042007a81f84e7e798eb53730f07c380e75ad192389bda00195d8c
 chk $D/experiments/S5_3d/code/kcache.py b8004f8d1ce3e3ab68730d7fdb1cb4b1d892a28fffa8ebf0a03e896b4c3ad73e
-chk $D/ml3d/g7/families.py 10f2189244b42f3d09813aa9f13a4552d7e82a7fcc238649b68dbd4245c4f7dc
+chk $D/ml3d/g7/families.py 87c312303ae2c4e00a97fe179f7bf984bfcb90fb069b490024bdfaeca8d3ff4e
 chk $D/ml3d/g7/init_dil2t_sep_c23_o5_seed0.npz 4528f34f02c3b93351c68b6987b534b68ff5708237a119b0254c9977e72bb48c
 chk $D/experiments/S5_3d/code/ctx16.py ef102749106e36d62e8697deb2a224ab3dc9323ca22cb9a9f5461568607fbd71
 chk $D/integrators/baseline/rk3.py 068a6bd86961a1aa84cda204424ae704b989695c9156715ff8440d291dc36dab

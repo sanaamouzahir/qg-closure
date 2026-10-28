@@ -460,7 +460,11 @@ def test_d_order_and_toy_wiring():
     assert R0 and all(('ustar' in r) == bool(r['has_target']) for r in R0)
     assert all(r['kind'] in ('three', 'one') and 'accepted' in r and 'placeholder' in r for r in R0)
     assert any('xN' in r for r in R0) and all(float(r['d_recompute_rel']) <= 1e-12 for r in R0 if 'xN' in r)
-    one = [r for r in R0 if r['kind'] == 'one' and r['accepted'] and r['has_target']]
+    assert all(r['kind'] == 'three' for r in R0)          # 28 Oct: the training draw is original-dt only
+    S0 = [DD.read_row(os.path.join(dd_, 's_%d.npz' % j)) for _, _, dd_, m_ in DD.runs(root, 'train')
+          for j in range(int(m_.get('n_selected_sub', 0)))]  # the separate sub-step draw
+    assert S0 and all(r['kind'] == 'one' for r in S0)
+    one = [r for r in S0 if r['accepted'] and r['has_target']]
     assert one and all(float(r['nk_vs_accepted']) <= 1e-6 for r in one), [r['nk_vs_accepted'] for r in one]   # one-step NK root == the production one-step solve (its stop 1e-7)
     # ruling e: no step equations on disk; the in-run full-Newton FD check on a real record instead
     assert not os.path.exists(os.path.join(root, 'n2_v3_3d_base', 'train', 'toyA', 'r0', 'ctx'))
@@ -469,10 +473,10 @@ def test_d_order_and_toy_wiring():
     assert fdc['ok'] and fdc['n'] >= 1, fdc
     # ruling f: every record carries parent_dt (the run's macro dt); a sub-step record has its own, smaller dt in h
     assert all(abs(float(r['parent_dt']) - float(r['dt'])) <= 1e-15 * float(r['dt']) for r in R0)
-    assert all(float(r['h']) < float(r['parent_dt']) for r in R0 if r['kind'] == 'one')
+    assert all(float(r['h']) < float(r['parent_dt']) for r in S0)
     assert all(float(r['h']) == float(r['parent_dt']) for r in R0 if r['kind'] == 'three')
     # ruling f: sub-step records are not trained on (keep_record); ruling c: u* only from the predictor
-    assert not any(T.keep_record(r, 6) for r in R0 if r['kind'] == 'one')
+    assert not any(T.keep_record(r, 6) for r in S0)
     assert all(r['ustar_start'] == 'predictor' for r in R0 if r['has_target'])
     for f_ in ('candidates.json.gz', 'steps.json.gz'):
         assert os.path.exists(os.path.join(root, 'n2_v3_3d_base', 'train', 'toyA', 'r0', f_))
@@ -771,7 +775,8 @@ def test_h_failed_run_keeps_the_chain():
         assert mA['fdcheck'] and all(x['skipped'] and 'LinAlgError' in x['reason'] for x in mA['fdcheck'])
         RA = DD.load_passes('train', root)
         bad = [r for r in RA if r.get('target_error')]
-        assert len(bad) == 1 and not bad[0]['has_target'] and not any(k in bad[0] for k in DD.TARGET_KEYS)
+        assert bad and len({r['ctx_file'] for r in bad}) == 1      # one step equation failed: its drawn passes only
+        assert all(not r['has_target'] and not any(k in r for k in DD.TARGET_KEYS) for r in bad)
         stA = mA['chain_state_after']
         # (2) toyB/r0: a numerical failure in the target stage AFTER the first record was written: the run fails,
         # its r_*.npz files are removed, the draw state is the one before the run
@@ -793,7 +798,8 @@ def test_h_failed_run_keeps_the_chain():
         assert m0['finished'] is False and m0['fail'].startswith('targets: FloatingPointError'), m0['fail']
         assert m0['n_selected'] == 0 and m0['stats']['drawn'] == 0 and m0['stats']['failed_in_targets'] == 1
         assert m0['chain_state_before'] == m0['chain_state_after'] == stA
-        assert not [f for f in os.listdir(os.path.join(base, 'toyB', 'r0')) if f.startswith('r_')]
+        assert not [f for f in os.listdir(os.path.join(base, 'toyB', 'r0')) if f.startswith(('r_', 's_'))]
+        assert m0['n_selected_sub'] == 0 and m0['stats_sub']['drawn'] == 0
         # (3) toyB/r1: the first Newton target hits a NaN in GMRES: that record has u* but no x_N; the run finishes
         nt = DD.newton_target
 
@@ -828,3 +834,129 @@ def test_h_failed_run_keeps_the_chain():
     finally:
         os.environ.pop('G7_WIRING', None)
         importlib.reload(D)
+
+
+def test_i_ndt_thirds_and_step_count():
+    """n_dt FINAL (28 Oct, PLAN 1.3): every rung of the design holds >= MIN_STORED_PER_THIRD stored formula steps in each
+    time third (the hot bump's top rung, ~7 steps at the probe's dt, is raised to 13: the first third held the ramp only);
+    families.stored_per_third = the run's own count (data.third_of of t_step = (3 + i) dt, istep % n_dt), conservative only
+    at a third's boundary"""
+    from ml3d.g7 import families as Fm
+    for Nt in range(4, 400, 7):
+        for n_dt in (1, 2, 3, 7, 16):
+            dt = 1.0 / Nt
+            c = [0, 0, 0]
+            t = 3.0 * dt                                     # march: the ramp ends at 3 dt, then t += dt per step
+            for i in range(Nt - 3):
+                if i % n_dt == 0:
+                    c[D.third_of(t, 0.0, Nt * dt)] += 1
+                t += dt
+            f = Fm.stored_per_third(Nt, n_dt)
+            assert all(a <= b for a, b in zip(f, c)) and sum(c) - sum(f) <= 2, (Nt, n_dt, f, c)
+    # the design (PLAN 1.2 table, T_end and the provisional Nt of each rung): (family, T_end, Nt per rung) -> n_dt
+    design = [('HOT', 0.0532, (40, 17, 7), (40, 17, 13), (1, 1, 1)), ('HOT', 0.612, (180, 126, 90), (180, 126, 90), (6, 4, 3)),
+              ('HOT', 0.161, (41, 28, 20), (41, 28, 20), (1, 1, 1)), ('HOT', 0.093, (40, 17, 8), (40, 17, 13), (1, 1, 1)),
+              ('KH', 2.27, (507, 355, 254), (507, 355, 254), (17, 12, 8)),
+              ('TGV', 5.17, (723, 506, 361), (723, 506, 361), (16, 11, 8)),
+              ('SLABp', 0.741, (66, 46, 33), (66, 46, 33), (1, 1, 1))]
+    for fam, T, Nts, want_Nt, want_ndt in design:
+        for Nt0, wN, wn in zip(Nts, want_Nt, want_ndt):
+            Nt, n_dt, pt, N0 = Fm.rung_steps(fam, T, T / Nt0)
+            assert (N0, Nt, n_dt) == (Nt0, wN, wn) and min(pt) >= Fm.MIN_STORED_PER_THIRD, (fam, Nt0, Nt, n_dt, pt)
+    # the 12-step top rung would leave one formula step in the first third (t = 3 dt < T / 3 = 4 dt): raised
+    assert Fm.stored_per_third(12, 1)[0] == 1 and Fm.stored_per_third(13, 1) == [2, 4, 4]
+    print('(i) n_dt: HOT 1 (acoustic-limited 6/4/3), KH ~30 stored, TGV ~45, SLABp every step; HOT top rung Nt 7 -> 13')
+
+
+def test_i_newton_gate_counts_three_step_only():
+    """item 2 (28 Oct): a record without x_N because L was not at its iterate is a one-step pass; the one-step records are
+    a separate draw (s_<j>.npz), outside the Newton gate; a one-step record in the training files is a problem; a g7
+    three-step record without L at its iterate is a problem; the Newton gate's share is over THREE-STEP records only"""
+    d = tempfile.mkdtemp()
+    keep = (D.labels, D.runs, D.chain_path, D.read_row)
+    try:
+        z = np.zeros((5, 2, 2, 2))
+        recs, subs = [], []
+        def rec(kind, Lnot, ok, to=None):
+            (recs if to is None else to).append(dict(u=z, dup=z, kappa=z[0], ustar=z, accepted=1, has_target=1, kind=kind,
+                                                     newton_L_not_at_iterate=float(Lnot), newton_ok=float(ok),
+                                                     d_recompute_rel=0.0))
+        for _ in range(10):
+            rec('one', 1, 0, subs)                           # sub-step passes, L at u0 / no refresh: no x_N
+        rec('one', 0, 0, subs)
+        for _ in range(9):
+            rec('three', 0, 1)
+        rec('three', 0, 0)                                   # 1 of 10 three-step: at the 10 % limit, passes
+        m = dict(finished=True, n_selected=len(recs), n_selected_sub=len(subs), data_rule='g7', draw_rule=D.DRAW_RULE)
+        D.labels = lambda split: [('P', 'r0', 0)]
+        D.runs = lambda root, split, cases=None: [('P', 'r0', d, m)]
+        D.chain_path = lambda root, split: os.path.join(d, 'chain.json')
+        with open(os.path.join(d, 'chain.json'), 'w') as fh:
+            json.dump({'done': ['P/r0']}, fh)
+        D.read_row = lambda f: (recs if os.path.basename(f).startswith('r_') else subs)[int(os.path.basename(f)[2:-4])]
+        ok, rep = D.check(d, 'val')
+        assert ok, rep['problems']
+        assert (rep['records'], rep['records_sub'], rep['with_target_three'], rep['newton_unconverged']) == (10, 11, 10, 1), rep
+        rec('three', 0, 0)                                   # 2 of 11 > 10 %: STOP (counting the 11 sub-steps: 2 of 22 passed)
+        m['n_selected'] = len(recs)
+        ok, rep = D.check(d, 'val')
+        assert not ok and any('three-step target records' in x for x in rep['problems']), rep['problems']
+        recs.pop()
+        rec('one', 1, 0)                                     # a sub-step record in the TRAINING files: a problem
+        m['n_selected'] = len(recs)
+        ok, rep = D.check(d, 'val')
+        assert not ok and any('in the training draw' in x for x in rep['problems']), rep['problems']
+        recs.pop()
+        rec('three', 0, 1, subs)                             # a three-step record in the sub-step files: a problem
+        m['n_selected_sub'] = len(subs)
+        ok, rep = D.check(d, 'val')
+        assert not ok and any('in the sub-step draw' in x for x in rep['problems']), rep['problems']
+        subs.pop()
+        m['n_selected_sub'] = len(subs)
+        rec('three', 1, 0)                                   # a g7 three-step record without L at its iterate: a defect
+        m['n_selected'] = len(recs)
+        ok, rep = D.check(d, 'val')
+        assert not ok and rep['newton_L_not_at_iterate_three'] == 1 and any('L not at its iterate' in x
+                                                                            for x in rep['problems']), rep['problems']
+        m['data_rule'] = 'tight'                             # the tight off switch: counted, not a problem
+        ok, rep = D.check(d, 'val')
+        assert ok and rep['newton_L_not_at_iterate_three'] == 1, rep['problems']
+        m['draw_rule'] = None                                # a root drawn under the old all-candidate draw: refused
+        ok, rep = D.check(d, 'val')
+        assert not ok and any('draw rule' in x for x in rep['problems']), rep['problems']
+    finally:
+        D.labels, D.runs, D.chain_path, D.read_row = keep
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_j_training_draw_is_original_dt_only():
+    """28 Oct (supervisor, within ruling f): the 18-per-run training draw takes ORIGINAL-dt (three-step) candidates only;
+    the sub-step candidates go to a separate capped draw (2 per third) with its own generator; with no sub-step candidate
+    the training draw (picks and chained generator state) is exactly the earlier all-candidate draw_thirds"""
+    t = np.linspace(0.0, 1.0, 300, endpoint=False)
+    k = np.tile(np.arange(10), 30)
+    # (1) no sub-steps: unchanged
+    rA, rB = np.random.default_rng(3), np.random.default_rng(3)
+    a, s_ = D.draw_run(rA, ['three'] * 300, k, t, 0.0, 1.0, 'P/r0')
+    b = D.draw_thirds(rB, k, t, 0.0, 1.0)
+    assert np.array_equal(a, b) and len(s_) == 0 and rA.bit_generator.state == rB.bit_generator.state
+    # (2) sub-steps interleaved: never in the training draw; the training draw = draw_thirds over the three-step rows only
+    rng0 = np.random.default_rng(5)
+    kinds = list(np.where(rng0.random(300) < 0.7, 'one', 'three'))        # 70 % sub-step candidates (the r2 probe)
+    p3 = np.array([i for i, x in enumerate(kinds) if x == 'three'])
+    rA, rB = np.random.default_rng(3), np.random.default_rng(3)
+    a, s_ = D.draw_run(rA, kinds, k, t, 0.0, 1.0, 'P/r0')
+    assert all(kinds[i] == 'three' for i in a) and all(kinds[i] == 'one' for i in s_)
+    assert np.array_equal(a, p3[D.draw_thirds(rB, k[p3], t[p3], 0.0, 1.0)]) and rA.bit_generator.state == rB.bit_generator.state
+    assert len(a) == D.PER_RUN and [[D.third_of(t[i], 0.0, 1.0) for i in a].count(j) for j in range(3)] == [6, 6, 6]
+    assert len(s_) == D.SUB_PER_RUN and [[D.third_of(t[i], 0.0, 1.0) for i in s_].count(j) for j in range(3)] == [2, 2, 2]
+    a2, s2 = D.draw_run(np.random.default_rng(99), kinds, k, t, 0.0, 1.0, 'P/r0')
+    assert np.array_equal(s_, s2)                        # the sub-step draw is per run, independent of the chain
+    # (3) a third short of three-step candidates: what exists is taken, the shortfall recorded, no sub-step padding
+    kinds3 = ['one' if ti < 1 / 3 else 'three' for ti in t]
+    kinds3[5] = kinds3[16] = 'three'                     # 2 three-step candidates in third 0 (k 5, 6 <= KMAX)
+    a, s_ = D.draw_run(np.random.default_rng(1), kinds3, k, t, 0.0, 1.0, 'P/r0')
+    assert len(a) == D.PER_RUN and {5, 16} <= set(a.tolist()) and all(kinds3[i] == 'three' for i in a)
+    tc, short = D.train_thirds(kinds3, k, t, 0.0, 1.0)
+    assert tc[0] == 2 and short == [4, 0, 0]
+    print('(j) training draw: three-step only (unchanged without sub-steps); sub-steps apart, 2 per third')

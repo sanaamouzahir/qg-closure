@@ -34,7 +34,9 @@ the scheme's accepted state is saved as a check (nk_vs_accepted); under the tigh
 d_k with the same full Jacobian (records with L not formed at u_k have no x_N: flagged).  Picard target u* - u_k - d_k,
 Newton target x_N - d_k; the trainer picks one by --variant.  No root => no target: the record is kept with
 has_target 0 and NO target key (L010); counted per case x dt.
-The draw: PER_RUN = 18 per run, stratified by thirds of [0, T_end] (PER_RUN / 3 each, shortfall redistributed), each third
+The draw (28 Oct): the PER_RUN training draw takes ORIGINAL-dt (three-step) candidates only (draw_run); the sub-step
+candidates go to a separate capped draw (SUB_PER_RUN, files s_<j>.npz, own generator), never trained on.
+The training draw: PER_RUN = 18 per run, stratified by thirds of [0, T_end] (PER_RUN / 3 each, shortfall redistributed), each third
 by the 1-D rule (numpy default_rng, ONE generator walked over the runs in sorted (case, label) order, rng.choice without
 replacement, sorted); the generator state chained run to run in <set>/<split>/_chain.json, '_loop' continuing from the
 base split's final state.
@@ -59,6 +61,7 @@ import os
 import shutil
 import sys
 import time
+import zlib
 
 import numpy as np
 
@@ -75,6 +78,10 @@ DATA_RULES = ('g7', 'tight')
 DEFAULT_RULE = 'g7'                 # spec v4 1c (rule A); 'tight' = off switch for a later ablation
 KEEP_REJECTED = True                # spec v4 1c (APPROVED): rejected / divergent attempts and sub-steps are records
 FD_PER_RUN = 1                      # the full-Newton FD check: on the first drawn three-step record of every run (in the run)
+DRAW_RULE = 'three_only_28oct'      # the draw's version, in every meta: a root drawn under another rule is refused
+SUB_PER_RUN = 6                     # 28 Oct (supervisor, within ruling f): the sub-step (ramp / fallback one-step) records are a
+#                                     SEPARATE capped draw (2 per third), files s_<j>.npz, never in the PER_RUN training draw
+#                                     (which takes ORIGINAL-dt three-step candidates only) and never trained on
 NK_TOL, NK_MAXIT = 1e-12, 12        # the independent u*: full-Jacobian Newton-Krylov to 1e-12
 NEWTON_JACOBIAN = os.environ.get('G7_NEWTON_JACOBIAN', 'full')   # 'full' (ruling 3, default) | 'frozen' (switch, off)
 NEWTON_RTOL = 1e-12
@@ -254,6 +261,35 @@ def draw_thirds(rng, k_all, t_all, t0, T, per_run=PER_RUN, kmax=KMAX):
     if need > 0 and len(left):
         sel += list(left if len(left) <= need else rng.choice(left, need, replace=False))
     return np.sort(np.asarray(sel, dtype=int))
+
+
+def train_thirds(kinds, k_all, t_all, t0, T, per_run=PER_RUN, kmax=KMAX):
+    """per time third: the original-dt (three-step) candidates with k <= kmax, and the shortfall below per_run // 3"""
+    c = [0] * N_THIRDS
+    for kd, k, t in zip(kinds, k_all, t_all):
+        if kd == 'three' and int(k) <= kmax:
+            c[third_of(t, t0, T)] += 1
+    return c, [max(0, per_run // N_THIRDS - n) for n in c]
+
+
+def draw_run(rng, kinds, k_all, t_all, t0, T, key, per_run=PER_RUN, sub_per_run=SUB_PER_RUN, kmax=KMAX):
+    """the two draws of one run (28 Oct): (training positions, sub-step positions).  Training: draw_thirds over the
+    ORIGINAL-dt (three-step) candidates only, accepted and rejected attempts alike, with the chained generator rng (the
+    same picks and generator state as the earlier all-candidate draw when a run has no sub-step candidate; a third short
+    of candidates passes its shortfall to the other thirds, never to sub-steps).  Sub-steps: draw_thirds over the one-step
+    candidates with sub_per_run (2 per third), by a separate generator seeded by (SEED, crc32(key)) -- the chain never
+    sees it; never trained on."""
+    kinds = list(kinds)
+    k_all, t_all = np.asarray(k_all, dtype=int), np.asarray(t_all, dtype=float)
+    pos3 = np.array([i for i, kd in enumerate(kinds) if kd == 'three'], dtype=int)
+    pos1 = np.array([i for i, kd in enumerate(kinds) if kd != 'three'], dtype=int)
+    idx = pos3[draw_thirds(rng, k_all[pos3], t_all[pos3], t0, T, per_run=per_run, kmax=kmax)] if len(pos3) else pos3
+    if len(pos1) and sub_per_run > 0:
+        rs = np.random.default_rng([SEED, zlib.crc32(key.encode())])
+        idx_sub = pos1[draw_thirds(rs, k_all[pos1], t_all[pos1], t0, T, per_run=sub_per_run, kmax=kmax)]
+    else:
+        idx_sub = pos1[:0]
+    return idx, idx_sub
 
 
 # ------------------------------------------------------------------------------------------------ the recorder
@@ -590,6 +626,9 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     key = '%s/%s' % (case, label)
     ch = chain_load(root, split)
     if os.path.exists(mp) and _rjson(mp).get('finished') is not None and key in ch['done']:
+        if _rjson(mp).get('draw_rule') != DRAW_RULE:
+            raise RuntimeError('%s: drawn under draw rule %r, this code is %r (move the old root aside)' % (
+                d, _rjson(mp).get('draw_rule'), DRAW_RULE))
         return _rjson(mp)
     order = ['%s/%s' % (c, l) for c, l, _ in labels(split)]
     nxt = order[len(ch['done'])] if len(ch['done']) < len(order) else None
@@ -658,26 +697,38 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     rng = np.random.default_rng()
     rng.bit_generator.state = ch['state']
     state_before = ch['state']
-    sel = []
+    sel, sel_sub = [], []
     stats = dict(drawn=0, with_target=0, no_root=0, no_root_accepted=0, no_root_divergent=0, divergent=0, rejected=0,
                  substep=0, placeholder=0, newton_missing=0, target_error=0, per_third=[0] * N_THIRDS,
                  candidates_per_third=[0] * N_THIRDS, nk_its=[], vs_accepted_max=0.0)
+    stats_sub = dict(drawn=0, with_target=0, no_root=0, no_root_accepted=0, no_root_divergent=0, divergent=0, rejected=0,
+                     substep=0, placeholder=0, newton_missing=0, target_error=0, per_third=[0] * N_THIRDS, nk_its=[],
+                     vs_accepted_max=0.0)
     t2 = time.time()
     for t in rec.t_all:
         stats['candidates_per_third'][third_of(t, t0, T_end)] += 1
+    # the TRAINING draw: original-dt (three-step) candidates only, accepted and rejected attempts alike, by draw_thirds
+    # with the chained generator (identical to the earlier draw when a run has no sub-step candidate); the sub-step
+    # candidates: a separate capped draw with its own per-run generator (the training chain never sees it)
+    sub_per_run = int(_SMK.get('sub_per_run', SUB_PER_RUN))
+    kinds = [x['kind'] for x in rec.cand]
+    tc3, short = train_thirds(kinds, rec.k_all, rec.t_all, t0, T_end, per_run)
+    stats.update(train_candidates_per_third=tc3, shortfall_per_third=short,
+                 sub_candidates=sum(1 for x in kinds if x != 'three'))
     fdres = []
     try:                                                 # the draw and the targets (numerical failures: this run only)
         if ok and rec.k_all and not probe:
-            idx = draw_thirds(rng, rec.k_all, rec.t_all, t0, T_end, per_run=per_run)
+            idx, idx_sub = draw_run(rng, kinds, rec.k_all, rec.t_all, t0, T_end, key, per_run, sub_per_run)
             pos2f = dict(rec.files)
             cache = {}
             xp = sch.p.xp
-            for j, i in enumerate(idx):
+            todo = [('r', j, int(i), stats, sel) for j, i in enumerate(idx)] +                    [('s', j, int(i), stats_sub, sel_sub) for j, i in enumerate(idx_sub)]
+            for pre, j, i, st_, sl_ in todo:
                 src = pos2f[int(i)]
                 r = read_row(src)
                 cf = os.path.join(rec.d, r['ctx_file'])
                 c = load_ctx(cf)
-                if r['kind'] == 'three' and sum(not x.get('skipped') for x in fdres) < FD_PER_RUN:   # full Newton vs FD
+                if pre == 'r' and r['kind'] == 'three' and sum(not x.get('skipped') for x in fdres) < FD_PER_RUN:
                     try:                                     # on a REAL record; a skipped check goes on to the next one
                         fx = fd_one(sch, _hist(xp, c), float(c['h']), r['u'])
                     except NUMERIC_ERRORS as e:
@@ -694,7 +745,7 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                 except NUMERIC_ERRORS as e:
                     ust, info = None, dict(converged=False, start='predictor', error='%s: %s' % (type(e).__name__, str(e)[:160]))
                     cache[r['ctx_file']] = (None, info)
-                    stats['target_error'] += 1
+                    st_['target_error'] += 1
                 xa, nsc = {}, {}
                 if ust is not None:
                     try:
@@ -702,7 +753,7 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                     except NUMERIC_ERRORS as e:
                         nsc = dict(newton_ok=0.0, newton_L_not_at_iterate=0.0, newton_rel=float('nan'),
                                    newton_error='%s: %s' % (type(e).__name__, str(e)[:160]))
-                        stats['target_error'] += 1
+                        st_['target_error'] += 1
                 with np.load(src, allow_pickle=False) as z:
                     arrs = {k: np.array(z[k]) for k in z.keys()}
                 sc = json.loads(str(arrs['_scalars']))
@@ -719,38 +770,43 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                               / max(e, 1e-300))
                     arrs.update(xa)
                     sc.update(nsc)
-                    stats['newton_missing'] += int('xN' not in xa)
-                    stats['with_target'] += 1
+                    st_['newton_missing'] += int('xN' not in xa)
+                    st_['with_target'] += 1
                     if info.get('its') is not None:
-                        stats['nk_its'].append(int(info['its']))
+                        st_['nk_its'].append(int(info['its']))
                     if info.get('vs_accepted') is not None:
                         va_ = float(info['vs_accepted'])
-                        stats['vs_accepted_max'] = va_ if not np.isfinite(va_) else float(np.nanmax([stats['vs_accepted_max'], va_]))
+                        st_['vs_accepted_max'] = va_ if not np.isfinite(va_) else float(np.nanmax([st_['vs_accepted_max'], va_]))
                 else:                                            # no root => no target key (L010); counted
-                    stats['no_root'] += 1
-                    stats['no_root_accepted'] += int(sc['accepted'])
-                    stats['no_root_divergent'] += int(sc['divergent'])
+                    st_['no_root'] += 1
+                    st_['no_root_accepted'] += int(sc['accepted'])
+                    st_['no_root_divergent'] += int(sc['divergent'])
                     sc['nk_tried'] = info.get('tried')
                     if info.get('error'):
                         sc['target_error'] = info['error']
                 arrs['_scalars'] = np.array(json.dumps(sc, default=_jd))
-                _savez(os.path.join(d, 'r_%d.npz' % j), **arrs)
-                sel.append(int(i))
-                stats['drawn'] += 1
-                stats['per_third'][sc['third']] += 1
-                stats['divergent'] += sc['divergent']
-                stats['rejected'] += int(not sc['accepted'])
-                stats['substep'] += int(sc['kind'] == 'one')
-                stats['placeholder'] += int(sc.get('placeholder', 0))
+                _savez(os.path.join(d, '%s_%d.npz' % (pre, j)), **arrs)
+                sl_.append(int(i))
+                st_['drawn'] += 1
+                st_['per_third'][sc['third']] += 1
+                st_['divergent'] += sc['divergent']
+                st_['rejected'] += int(not sc['accepted'])
+                st_['substep'] += int(sc['kind'] == 'one')
+                st_['placeholder'] += int(sc.get('placeholder', 0))
     except NUMERIC_ERRORS as e:                          # a numerical failure outside the per-record guards: the run
         import traceback                                 # is recorded as failed, its drawn files removed, the draw state
         traceback.print_exc()                            # left as before the run (a failed run draws nothing: 1-D
         ok, err = False, ('targets: %s: %s' % (type(e).__name__, e))[:200]     # load_passes); the order goes on (27083624)
-        for j in range(len(sel) + 1):
-            fj = os.path.join(d, 'r_%d.npz' % j)
-            if os.path.exists(fj):
-                os.remove(fj)
-        sel = []
+        for pre_, n_ in (('r', len(sel)), ('s', len(sel_sub))):
+            for j in range(n_ + 1):
+                fj = os.path.join(d, '%s_%d.npz' % (pre_, j))
+                if os.path.exists(fj):
+                    os.remove(fj)
+        sel, sel_sub = [], []
+        for k_ in ('drawn', 'with_target', 'no_root', 'no_root_accepted', 'no_root_divergent', 'divergent', 'rejected',
+                   'substep', 'placeholder', 'newton_missing', 'target_error'):
+            stats_sub[k_] = 0
+        stats_sub.update(per_third=[0] * N_THIRDS, nk_its=[], vs_accepted_max=0.0)
         for k_ in ('drawn', 'with_target', 'no_root', 'no_root_accepted', 'no_root_divergent', 'divergent', 'rejected',
                    'substep', 'placeholder', 'newton_missing', 'target_error'):
             stats[k_] = 0
@@ -773,7 +829,9 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                                         one_fallback=sum(1 for x in cand if x['kind'] == 'one' and
                                                          x['sub_kind'] == 'fallback'),
                                         divergent=sum(x['divergent'] for x in cand)),
-                selected_rows=sel, n_selected=len(sel), stats=stats, per_run=per_run, kmax=KMAX, seed=SEED,
+                selected_rows=sel, n_selected=len(sel), stats=stats, per_run=per_run,
+                draw_rule=DRAW_RULE, selected_rows_sub=sel_sub, n_selected_sub=len(sel_sub), stats_sub=stats_sub, sub_per_run=sub_per_run,
+                kmax=KMAX, seed=SEED,
                 probe=probe, truncated_at=truncated, smoke=_SMK or None, fdcheck=fdres,
                 chain_state_before=state_before, chain_state_after=rng.bit_generator.state, counters=counters,
                 wall=wall_run, wall_targets=time.time() - t2, code_hash=code_hash(), loop_net=net_meta, info=C['info'],
@@ -786,10 +844,12 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     os.makedirs(sdir(root, split), exist_ok=True)
     _wjson(chain_path(root, split), ch)
     if verbose:
-        print('  %s %s [%s]: dt %.4g, %d steps to T %.4g, %d stored (every %d): %d candidates %s, %d drawn (thirds %s), '
+        print('  %s %s [%s]: dt %.4g, %d steps to T %.4g, %d stored (every %d): %d candidates %s, %d drawn (thirds %s, '
+              'shortfall %s) + %d sub-step records apart, '
               '%d with target, %d no root (%d accepted), %d sub-step fallbacks%s (%.0fs + %.0fs targets)' % (
                   split, key, rule, dt, Nt, T, rec.n_stored, n_dt, len(rec.k_all), meta['candidates_by_kind'], len(sel),
-                  stats['per_third'], stats['with_target'], stats['no_root'], stats['no_root_accepted'],
+                  stats['per_third'], stats['shortfall_per_third'], len(sel_sub), stats['with_target'], stats['no_root'],
+                  stats['no_root_accepted'],
                   int(counters.get('n_subfb', 0)), '' if ok else ' (FAILED: %s)' % err, wall_run, meta['wall_targets']),
               flush=True)
     return meta
@@ -841,6 +901,8 @@ def iter_passes(splits_csv, root, cases=None, per_run=PER_RUN, kmax=KMAX, seed=S
     for sp in splits_csv.split(','):
         sp = sp.strip()
         for case, lab, dd, m in runs(root, sp, cases) or []:
+            if m.get('draw_rule') != DRAW_RULE:
+                raise ValueError('%s: drawn under draw rule %r, this code is %r' % (dd, m.get('draw_rule'), DRAW_RULE))
             if (m.get('per_run'), m.get('kmax'), m.get('seed')) != (per_run, kmax, seed):
                 raise ValueError('%s: drawn with per_run/kmax/seed %s, asked %s' % (dd, (m.get('per_run'), m.get('kmax'),
                                                                                          m.get('seed')), (per_run, kmax, seed)))
@@ -867,7 +929,8 @@ def check(root, split, variant=None, rule=None):
         set_variant(variant)
     rep = dict(split=split, record_set=record_set(split), runs=0, finished=0, failed=0, records=0, with_target=0,
                no_root=0, no_root_accepted=0, accepted=0, newton_unconverged=0, newton_unconverged_one=0,
-               newton_L_not_at_iterate=0, problems=[])
+               newton_L_not_at_iterate=0, newton_L_not_at_iterate_one=0, newton_L_not_at_iterate_three=0,
+               with_target_three=0, records_sub=0, with_target_sub=0, problems=[])
     per_point = {c: 0 for c, _, _ in labels(split)}
     want = ['%s/%s' % (c, l) for c, l, _ in labels(split)]
     p = chain_path(root, split)
@@ -880,15 +943,34 @@ def check(root, split, variant=None, rule=None):
         rep['finished' if m.get('finished') else 'failed'] += 1
         if not m.get('finished'):
             rep.setdefault('failed_runs', []).append('%s/%s: %s' % (case, lab, m.get('fail')))
+        if m.get('draw_rule') != DRAW_RULE:
+            rep['problems'].append('%s: draw rule %r, this code is %r' % (dd, m.get('draw_rule'), DRAW_RULE))
         if rule is not None and m.get('data_rule') != rule:
             rep['problems'].append('%s: data rule %r, the job is %r' % (dd, m.get('data_rule'), rule))
         if split.endswith('_loop') and (m.get('loop_net') or {}).get('variant') != _VAR[0]:
             rep['problems'].append('%s: loop net variant %r' % (dd, (m.get('loop_net') or {}).get('variant')))
+        for j in range(int(m.get('n_selected_sub', 0) or 0)):      # the sub-step records (never trained on): apart
+            f = os.path.join(dd, 's_%d.npz' % j)
+            try:
+                r = read_row(f)
+                bad = [k for k in ARRAYS if r.get(k) is not None and not np.all(np.isfinite(r[k]))]
+                if r.get('kind') != 'one':
+                    bad.append('a %r record in the sub-step draw' % r.get('kind'))
+                if not r.get('has_target') and any(k in r for k in TARGET_KEYS):
+                    bad.append('a target key without a root (L010)')
+                rep['records_sub'] += 1
+                rep['with_target_sub'] += int(bool(r.get('has_target')))
+                if bad:
+                    rep['problems'].append('%s: %s' % (f, bad))
+            except Exception as e:                       # noqa: BLE001
+                rep['problems'].append('%s: %s' % (f, e))
         for j in range(int(m.get('n_selected', 0))):
             f = os.path.join(dd, 'r_%d.npz' % j)
             try:
                 r = read_row(f)
                 bad = [k for k in ARRAYS if r.get(k) is not None and not np.all(np.isfinite(r[k]))]
+                if r.get('kind') != 'three':              # 28 Oct: the training draw is original-dt (three-step) only
+                    bad.append('a %r record in the training draw' % r.get('kind'))
                 rep['records'] += 1
                 rep['accepted'] += int(r['accepted'])
                 if r.get('has_target'):
@@ -896,12 +978,25 @@ def check(root, split, variant=None, rule=None):
                         bad.append('has_target but no ustar')
                     rep['with_target'] += 1
                     per_point[case] = per_point.get(case, 0) + 1
+                    three = r.get('kind') == 'three'
                     if float(r.get('newton_L_not_at_iterate', 0.0)) == 1.0:
+                        # no x_N: L was not formed at this iterate.  Under the g7 rule this is a ONE-STEP (sub-step)
+                        # pass only: pass 0 of every one-step solve (L at the sub-step's start u0, the iterate is its
+                        # guess uP) and the passes after a skipped refresh (1-D one-step rule: refresh only when the
+                        # rate > 0.2, at most 3).  A g7 three-step pass always forms L at its iterate (rhem3 _passes_g7:
+                        # setup(u) before every pass), so a g7 three-step record here is a defect (it would lose its
+                        # Newton target): a problem.  Smoke 27087574: 3 of 12, all one-step ramp passes.
                         rep['newton_L_not_at_iterate'] += 1
+                        rep['newton_L_not_at_iterate_three' if three else 'newton_L_not_at_iterate_one'] += 1
+                        if three and m.get('data_rule') == 'g7':
+                            bad.append('g7 three-step record with L not at its iterate (no Newton target)')
                     elif float(r.get('newton_ok', 0.0)) != 1.0:
-                        rep['newton_unconverged' if r.get('kind') == 'three' else 'newton_unconverged_one'] += 1
-                    elif not float(r.get('d_recompute_rel', np.inf)) <= D_RECOMPUTE_TOL:
-                        bad.append('d recompute %s > %g' % (r.get('d_recompute_rel'), D_RECOMPUTE_TOL))
+                        rep['with_target_three'] += int(three)
+                        rep['newton_unconverged' if three else 'newton_unconverged_one'] += 1
+                    else:
+                        rep['with_target_three'] += int(three)
+                        if not float(r.get('d_recompute_rel', np.inf)) <= D_RECOMPUTE_TOL:
+                            bad.append('d recompute %s > %g' % (r.get('d_recompute_rel'), D_RECOMPUTE_TOL))
                 else:
                     if any(k in r for k in TARGET_KEYS):
                         bad.append('a target key without a root (L010)')
@@ -922,9 +1017,12 @@ def check(root, split, variant=None, rule=None):
     if rep['accepted'] and rep['no_root_accepted'] > NK_MAX_FAILED_ACCEPTED * rep['accepted']:
         rep['problems'].append('u* (full-Jacobian NK to %g) not found for %d of %d accepted-attempt records (> %g)' % (
             NK_TOL, rep['no_root_accepted'], rep['accepted'], NK_MAX_FAILED_ACCEPTED))
-    if rep['with_target'] and (rep['newton_unconverged'] > NEWTON_MAX_UNCONVERGED * rep['with_target']):
-        rep['problems'].append('Newton increment not at %g on %d of %d target records (> %g): STOP, no looser tolerance' % (
-            NEWTON_RTOL, rep['newton_unconverged'], rep['with_target'], NEWTON_MAX_UNCONVERGED))
+    # the Newton gate counts THREE-STEP records only, numerator and denominator alike (the trained records; 28 Oct: the
+    # denominator used to be every record with a target, sub-steps included, which diluted the share ~2-3x in the r2 probe)
+    if rep['with_target_three'] and (rep['newton_unconverged'] > NEWTON_MAX_UNCONVERGED * rep['with_target_three']):
+        rep['problems'].append('Newton increment not at %g on %d of %d three-step target records (> %g): STOP, no looser '
+                               'tolerance' % (NEWTON_RTOL, rep['newton_unconverged'], rep['with_target_three'],
+                                              NEWTON_MAX_UNCONVERGED))
     return not rep['problems'], rep
 
 
@@ -972,6 +1070,9 @@ def report(root, split, variant=None):
                          no_root_accepted=st.get('no_root_accepted'), no_root_divergent=st.get('no_root_divergent'),
                          divergent_drawn=st.get('divergent'), rejected_drawn=st.get('rejected'),
                          substep_drawn=st.get('substep'), placeholder_drawn=st.get('placeholder'),
+                         sub_drawn=m.get('n_selected_sub'), sub_candidates=st.get('sub_candidates'),
+                         train_candidates_per_third=st.get('train_candidates_per_third'),
+                         shortfall_per_third=st.get('shortfall_per_third'),
                          newton_missing=st.get('newton_missing'), nk_vs_accepted_max=st.get('vs_accepted_max'),
                          candidates_per_third=st.get('candidates_per_third'), drawn_per_third=st.get('per_third'),
                          q_unc_median_per_third=[float(np.median(v)) if v else None for v in qt],
