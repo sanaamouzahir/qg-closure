@@ -34,6 +34,7 @@ STAGES = os.path.join(HERE, 'g7port_stages_2N.sh')
 STAGES_J2 = os.path.join(HERE, 'g7port_stages.sh')
 SLURM_J2 = os.path.join(HERE, 'g7port_job2_train.slurm')
 DRIVER = os.path.join(HERE, 'j2n_resume_driver.py')
+J2_REF = '10ace2fa'                         # Job 2's deployed commit (LOG.md section 35); see old_tree
 WIR = {'splits': {'train': {'toyA': ['r0', 'r1']}, 'val': {'toyB': ['r0']}},
        'toy': {'N': 4, 'cend_h': 8, 'M': [1.0, 1.5], 'n_dt': 2}}
 NEWTON_STAGES = ['train_oof_newton', 'val_oof_newton', 'data_loop_newton', 'train_loop_newton', 'val_loop_newton']
@@ -286,13 +287,15 @@ def _git(*a, where=SI):
 
 @pytest.fixture(scope='module')
 def old_tree(tmp_path_factory):
-    """Job 2's code: HEAD (ml3d, integrators) exported read-only; every Job 2 pin of those files checked"""
+    """Job 2's code: commit J2_REF (ml3d, integrators) exported read-only; every Job 2 pin of those files checked.
+    J2_REF = 10ace2fa, the commit Job 2 (27206406) was deployed from (LOG.md section 35).  Was HEAD until the in-loop
+    slimming changed data.py after 30be0cb1: HEAD no longer holds Job 2's bytes (the pin assert below caught it)."""
     pre = _git('rev-parse', '--show-prefix').decode().strip().rstrip('/')
     d = str(tmp_path_factory.mktemp('j2old'))
     pins = re.findall(r'^chk \$D/(\S+) ([0-9a-f]{64})$', open(SLURM_J2).read(), re.M)
     extra = [f for f, _ in pins if not f.startswith(('ml3d/', 'integrators/'))]
     top = _git('rev-parse', '--show-toplevel').decode().strip()
-    tar = _git('archive', '--format=tar', 'HEAD:%s' % pre, 'integrators', 'ml3d', *extra, where=top)
+    tar = _git('archive', '--format=tar', '%s:%s' % (J2_REF, pre), 'integrators', 'ml3d', *extra, where=top)
     with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
         tf.extractall(d, **({'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}))
     import hashlib

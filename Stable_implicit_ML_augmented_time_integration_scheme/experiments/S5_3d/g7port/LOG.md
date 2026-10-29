@@ -798,13 +798,13 @@ g7port_stages.sh. Laptop code in the worktree (branch g7port-3d), uncommitted un
   In the loop, q_band also catches passes the net made diverge (rate_tested = |D_k| / |D_{k-1}| > 1). Those passes are by
   construction absent from Job 1's out-of-loop numbers, so this estimate is a lower bound. The real counts come from the
   report.
-- **Files and sha256 (final, FROZEN; 29 Oct, after the 2 / 6 / 10 ruling).**
-  - Changed: ml3d/g7/data.py `b11ddadac6b93e70a61d6c0a0957ee6e0b41dbc3dc0e681c16ec1017063b32f0`; ml3d/g7/families.py
+- **Files and sha256 (final, FROZEN; 29 Oct 17:16, 2 / 6 / 10 + slim loop records).**
+  - Changed: ml3d/g7/data.py `ff12b0afe39bd4fbf9c572e54d75d5fbe73013ba7ab5d7ce53f69cb4ac89373e`; ml3d/g7/families.py
     `0f1cba785cd36dbca5340a12bc4aab6304f99fc479150d33fcbb87996688faab`; ml3d/g7/validate.py
     `57ad0d2d4d2b89a6bb1a3919f60d8dc76984f63f464d8cdc6ebb479ddb91ccbd`.
   - Unchanged (= Job 2's pins): train.py 56243601..., features.py 2d3c8ad0..., models.py 202cf44e..., g7port_stages.sh
     f7ba35cd....
-  - New test: ml3d/g7/tests/test_qband_draw.py (6 tests).
+  - New test: ml3d/g7/tests/test_qband_draw.py (7 tests, all passed on the frozen code, 682 s).
   - The load path of data.py (iter_passes, runs, read_row, rebuild_placeholders, apply_rebuild) is unchanged (reviewer
     B, AST compare), so the out-of-loop fit digest, and with it the Newton resume, is unaffected.
 - **Reviews.** Four fresh reviewers:
@@ -828,3 +828,16 @@ g7port_stages.sh. Laptop code in the worktree (branch g7port-3d), uncommitted un
   apart). They were read only: val_oof_newton.ok.json did not exist, so the conditional scancel did not fire.
   Action: stopped; not repeated. Standing rule: a laptop test of an ORCD-calling script never relies on PATH shadowing
   of wsl.exe; use the script's own local hook (WATCH_LOCAL=1) or a hook that replaces the whole call function.
+
+## 38. Both in-loop jobs together (Sanaa, 29 Oct, later): 2N restamped, runbook SWITCH_2N_2P_final.md (Opus integrator)
+- 2N restamped on the frozen data.py ff12b0af...: 37 gates, `--check` rc 0. The 36 shared gates equal 2P's.
+- **INCIDENT (test fixture).** Symptom: test_job2N_newton_loop.py gave 8 passed + 3 errors (1b, 5, 5b) in the
+  `old_tree` fixture: data.py ff12b0af... != Job 2's pin 865f10d3.... Root cause: the fixture exported git HEAD as
+  "Job 2's code"; true until the slimming commit changed data.py after 30be0cb1. Its own 36-pin assert caught it.
+  Action: the fixture exports `J2_REF = '10ace2fa'` (Job 2's deployed commit, section 35; data.py 865f10d3 there) and
+  still asserts all 36 pins. Then: 11 passed (u1venv). Standing rule: a test that stands for a DEPLOYED job's code
+  exports that job's commit, never HEAD.
+- From the code: 2N re-gates Job 2's finished train_oof_newton (ok mark + `train check`; a rerun of `train N2` on a
+  complete model is a no-op, train.py 533-541) and val_oof_newton (ok mark + `validate --regate`, same splits/also). 2N's guard
+  allows 2P and 2P's guard allows 2N. 2N's `haveok` does not check the mark's writer: the runbook's step 2c checks that
+  no newton_loop1 records/models/marks exist (Job 2 never reaches data_loop_newton: VARIANTS="picard newton").
