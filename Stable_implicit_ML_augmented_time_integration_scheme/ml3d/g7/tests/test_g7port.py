@@ -882,7 +882,7 @@ def test_h_fd_one_discriminates_and_is_positive():
         r0 = D.fd_one(sch, S, h, np.asarray(u))
     finally:
         sch._dLv = keep
-    assert not r0['ok'] and r0['e_L'] > 0.5 and r0['reason'] == 'the dL/du part does not match its FD', r0
+    assert not r0['ok'] and r0['e_L'] > 0.5 and r0['reason'].startswith('the dL/du part does not match its FD'), r0
     # (3) a cell at 1e-6 of the mean pressure: the base step would make p negative there -> shrunk, still finite
     un = np.array(u)
     ke = 0.5 * (un[1] ** 2 + un[2] ** 2 + un[3] ** 2) / un[0]

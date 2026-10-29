@@ -3,14 +3,17 @@ from the files as they are now (L017: the run refuses any deployed file whose by
 any change to a gated file, before the commit / deploy:   python -B experiments/S5_3d/g7port/job/g7_stamp.py
 --check: verify instead of writing (exit 1 on a mismatch or a CR byte).
 --only <slurm> (repeatable; 28 Oct): stamp / check only these slurms -- the Job 2 fixes restamp g7port_job2_train.slurm
-and leave g7port_job1_data.slurm (and the smokes) byte-identical: they are the gates of the code ORCD Job 1 runs (48ad6384)."""
+and leave g7port_job1_data.slurm (and the smokes) byte-identical: they are the gates of the code ORCD Job 1 runs (48ad6384).
+29 Oct (FD rule v2): restamp with --only g7port_job2_train.slurm --only g7port_job1_regate.slurm; g7port_job1_data.slurm
+keeps its 48ad6384 pins (the historical Job 1 record: it is stale against HEAD by design)."""
 import hashlib
 import os
 import sys
 
 JOB = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(JOB))))
-SLURMS = ["g7port_job1_data.slurm", "g7port_job2_train.slurm", "g7port_smoke_cpu.slurm", "g7port_smoke_gpu.slurm"]
+SLURMS = ["g7port_job1_data.slurm", "g7port_job2_train.slurm", "g7port_smoke_cpu.slurm", "g7port_smoke_gpu.slurm",
+          "g7port_job1_regate.slurm"]      # 29 Oct: the CPU re-gate of Job 1 under FD rule v2 (LOG.md section 32)
 GATED = ["experiments/S5_3d/g7port/job/g7port_stages.sh",
          "ml3d/g7/__init__.py", "ml3d/g7/features.py", "ml3d/g7/models.py", "ml3d/g7/data.py", "ml3d/g7/train.py",
          "ml3d/g7/validate.py", "ml3d/g7/init_dil2t_c23_o5_d3_seed0.npz", "ml3d/__init__.py", "ml3d/fields3d.py", "ml3d/features3d.py", "ml3d/toy3d.py",

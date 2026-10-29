@@ -52,6 +52,8 @@ Shifted solves: S5_SOLVE_TOL is set to 1e-12 here (before the 3-D problem module
   python -B -m ml3d.g7.data check   --split S --root DIR [--variant V] [--data-rule R]   (the stage gate; exit 0 = complete)
   python -B -m ml3d.g7.data report  --split S --root DIR [--variant V] --out F.json      (per case x dt counts)
   python -B -m ml3d.g7.data fdcheck --split S --root DIR [--variant V] --out F.json      (full-Newton operator vs FD)
+  python -B -m ml3d.g7.data fdcheck --reeval --split S (--root DIR | --from-json F.json) --out F.json
+                                       (FD rule v2 on the STORED numbers of an older rule; read only; old --out kept)
   python -B -m ml3d.g7.data labels  --split S --root DIR
 The trainer's q is the record's `q_in` (rhem3.g7_q_in, the q the net is / would be fed; spec v2 3' / 3'', pass 0 =
 min(1, p) by Sanaa's 28 Oct ruling).  The loader REBUILDS, for every g7 run it reads (rebuild_placeholders), the pass-0
@@ -991,7 +993,7 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                     try:                                     # on a REAL record; a skipped check goes on to the next one
                         fx = fd_one(sch, _hist(xp, c), float(c['h']), r['u'])
                     except NUMERIC_ERRORS as e:
-                        fx = dict(ok=False, skipped=True, reason='%s: %s' % (type(e).__name__, str(e)[:160]), rows=[])
+                        fx = _fd_skipped('%s: %s' % (type(e).__name__, str(e)[:160]))
                     fdres.append(dict(fx, record=j, t_step=r['t_step'], k=r['k'], accepted=r['accepted']))
                 # a numerical failure of a target solve (a non-finite or inadmissible state inside GMRES: LinAlgError,
                 # FloatingPointError) = no target for THIS record, counted (stats target_error), no target key (L010);
@@ -1398,7 +1400,24 @@ FD_EPS_REL = 1e-3                   # the base FD step, relative: eps = FD_EPS_R
 FD_EPS_SHRINK, FD_EPS_TRIES = 10.0, 5   # eps / 10 until u +- eps v keeps rho, p >= FD_ADM_MARGIN x their values at u
 FD_ADM_MARGIN = 0.5
 FD_L_TOL = 1e-2                     # the gate: the dL/du part of the full operator vs its Richardson FD, relative
-FD_L_MIN = 1e-10                    # ... and that part must be resolvable: |L-part| / |whole FD| >= this (else not ok)
+FD_L_MIN = 1e-10                    # rule v1 only (Job 1, 48ad6384): L_size < this was a FAIL; superseded by FD_L_RESOLVE
+# FD gate rule v2 (29 Oct, after Job 1 27092384 failed on TGV_V00.305_k0.0286 r0: FDCHECK_DIAGNOSIS.md sections 1 and 5;
+# LOG.md section 32).  Per record, from the stored numbers only (fd_verdict):
+#   non-finite (any of FD_FINITE_KEYS)                  -> FAIL (L016: a NaN is never inconclusive)
+#   option B: e_L * L_size > FD_EABS_TOL                -> FAIL (every finite record; the dL/du error in units of the whole
+#                                                          operator, the quantity that reaches x_N)
+#   option A: FD_NOISE_FACTOR * noise_L >= FD_L_TOL or L_size < FD_L_RESOLVE -> INCONCLUSIVE (counted, listed, excluded
+#                                                          from pass/fail; the factor 3: noise_L is a model, not a bound --
+#                                                          among Job 1's TGV records e_L / noise_L reaches 1.42 (TGV 0.305
+#                                                          r1; fdcheck_val.json); on HOT it reaches 34 where e_L ~ 1e-7 is
+#                                                          not noise-limited at all, so the ratio is no calibration there)
+#   else e_L <= FD_L_TOL -> PASS, else FAIL
+# Per split (fd_split): at least one completed check, no FAIL, and every family >= 1 conclusive PASS (no vacuous pass).
+FD_RULE = 'v2_inconclusive_eabs'
+FD_NOISE_FACTOR = 3.0
+FD_L_RESOLVE = 1e-7                 # = 1e5 x SOLVE_TOL: a dL/du part below this is under the shifted-solve floor
+FD_EABS_TOL = 1e-7
+FD_FINITE_KEYS = ('e_L', 'e_L_frozen', 'full_vs_fd_rich', 'frozen_vs_fd_rich', 'L_size', 'noise_L')
 
 
 def _pressure(sch, w):
@@ -1450,8 +1469,7 @@ def fd_one(sch, S, h, u_rec):
     nu, nv = float(sch.p.norm(u)), float(sch.p.norm(v))
     eps, nshr = _fd_step(sch, u, v, FD_EPS_REL * (1.0 + nu) / nv)
     if eps is None:
-        return dict(ok=False, skipped=True, reason='no admissible FD step within %d shrinks of %g' % (
-            FD_EPS_TRIES, FD_EPS_REL), rows=[])
+        return _fd_skipped('no admissible FD step within %d shrinks of %g' % (FD_EPS_TRIES, FD_EPS_REL))
     Phi, d, A = sch.pass_map_full(S, h, u)
     Af = np.asarray(A(v))
     Az = np.asarray(A(v, dl=False))
@@ -1494,31 +1512,153 @@ def fd_one(sch, S, h, u_rec):
                L_size=float(np.max(np.abs(R['L'])) / max(float(np.max(np.abs(R['tot']))), 1e-300)),
                full_vs_fd_rich=_rmax(Af, R['tot']), frozen_vs_fd_rich=_rmax(Az, R['tot']),
                frozen_fpart_rich=_rmax(Az, R['F']), tol_L=FD_L_TOL, noise_L=noise_L)
-    out['ok'] = bool(all(np.isfinite(out[k]) for k in ('e_L', 'e_L_frozen', 'full_vs_fd_rich', 'frozen_vs_fd_rich'))
-                     and e_L <= FD_L_TOL and out['L_size'] >= FD_L_MIN)
-    if not out['ok']:
-        out['reason'] = ('noise-limited: the solver-noise floor %.1e of the L-part FD is not below the tolerance %g'
-                         % (noise_L, FD_L_TOL) if noise_L >= FD_L_TOL else 'the dL/du part does not match its FD')
+    out.update(fd_verdict(out))                          # rule v2: the same function the re-evaluation applies
     return out
 
 
-def fdcheck(root, split, variant=None, rule=DEFAULT_RULE, case=None):
+def _fd_skipped(reason):
+    """a check that could not be made (no admissible FD step, a numerical error): not a verdict, counted apart"""
+    return dict(ok=False, skipped=True, reason=reason, rows=[], inconclusive=False, eL_x_Lsize=None, status='skipped',
+                fd_rule=FD_RULE)
+
+
+def _fd_fin(v):
+    """FD gate only (fd_verdict): finite float, else False (None, NaN, inf, a string); the loader's _fin is separate"""
+    try:
+        return v is not None and bool(np.isfinite(float(v)))
+    except (TypeError, ValueError):
+        return False
+
+
+def fd_verdict(x):
+    """the rule-v2 verdict of ONE FD record from its stored numbers only (nothing recomputed; see the FD_RULE block):
+    dict(ok, inconclusive, status in {'pass', 'fail', 'inconclusive', 'skipped'}, reason, eL_x_Lsize, fd_rule).  ok is
+    True only for a conclusive pass.  A record made with another tol_L is refused (the tolerance is part of the rule)."""
+    if x.get('skipped'):
+        return dict(ok=False, inconclusive=False, status='skipped', reason=x.get('reason'), eL_x_Lsize=None,
+                    fd_rule=FD_RULE)
+    if x.get('tol_L') is not None and float(x['tol_L']) != FD_L_TOL:
+        raise ValueError('FD record made with tol_L %r, this rule is %r' % (x['tol_L'], FD_L_TOL))
+    bad = [k for k in FD_FINITE_KEYS if not _fd_fin(x.get(k))]
+    if bad:                                              # L016: non-finite or missing = FAIL, never inconclusive
+        return dict(ok=False, inconclusive=False, status='fail', eL_x_Lsize=None, fd_rule=FD_RULE,
+                    reason='non-finite or missing %s (a NaN is never inconclusive)' % bad)
+    e_L, L_size, noise_L = float(x['e_L']), float(x['L_size']), float(x['noise_L'])
+    eabs = e_L * L_size
+    causes = []
+    if FD_NOISE_FACTOR * noise_L >= FD_L_TOL:
+        causes.append('noise: %g x noise_L = %.2e >= tol_L %g' % (FD_NOISE_FACTOR, FD_NOISE_FACTOR * noise_L, FD_L_TOL))
+    if L_size < FD_L_RESOLVE:
+        causes.append('L_size %.2e < %g: the dL/du part is below the shifted-solve floor' % (L_size, FD_L_RESOLVE))
+    fails = []
+    if not causes and e_L > FD_L_TOL:
+        fails.append('the dL/du part does not match its FD (e_L %.2e > tol_L %g)' % (e_L, FD_L_TOL))
+    if eabs > FD_EABS_TOL:                               # option B: every finite record, conclusive or not
+        fails.append('e_L * L_size = %.2e > %g (the dL/du error in units of the whole operator)' % (eabs, FD_EABS_TOL))
+    if fails:
+        st, reason = 'fail', '; '.join(fails + (['(also inconclusive: %s)' % '; '.join(causes)] if causes else []))
+    elif causes:
+        st, reason = 'inconclusive', 'inconclusive: ' + '; '.join(causes)
+    else:
+        st, reason = 'pass', 'pass: e_L %.2e <= tol_L %g, conclusive (%g x noise_L %.2e, L_size %.2e), e_L * L_size ' \
+            '%.2e <= %g' % (e_L, FD_L_TOL, FD_NOISE_FACTOR, FD_NOISE_FACTOR * noise_L, L_size, eabs, FD_EABS_TOL)
+    return dict(ok=st == 'pass', inconclusive=st == 'inconclusive', status=st, reason=reason, eL_x_Lsize=eabs,
+                fd_rule=FD_RULE)
+
+
+def _family_of(case):
+    """the family of a case id when no meta is at hand (an fdcheck json): its prefix (HOT_..., KH_..., SLABp_..., TGV_...)"""
+    return str(case).split('_')[0]
+
+
+_VERDICT_KEYS = ('ok', 'inconclusive', 'status', 'reason', 'eL_x_Lsize', 'fd_rule')
+
+
+def fd_split(records, families=None, reeval=False):
+    """the split verdict of collected FD records (each with case, rung, family): every record judged by fd_verdict from
+    its stored numbers; ok = at least one completed check AND no FAIL AND every family (the given ones, e.g. every family
+    with a finished run, plus those of the records) >= 1 conclusive PASS.  reeval=False: a record written under another
+    rule is refused, and a rule-v2 record whose stored verdict differs from the recomputed one is refused (consistency).
+    reeval=True: records of any rule are re-judged; the stored verdict is kept as ok_stored / reason_stored /
+    fd_rule_stored (the first one, when re-evaluated twice).  Pure: the input dicts are not modified."""
+    recs = []
+    for x in records:
+        if not x.get('skipped') and x.get('fd_rule') != FD_RULE and not reeval:
+            raise ValueError('FD record %s/%s was written under rule %r, this code is %r: use fdcheck --reeval' % (
+                x.get('case'), x.get('rung'), x.get('fd_rule'), FD_RULE))
+        v = fd_verdict(x)
+        if not reeval and not x.get('skipped'):
+            diff = [k for k in ('ok', 'inconclusive', 'status') if x.get(k) != v[k]]
+            if diff:
+                raise ValueError('FD record %s/%s: stored %s differ from the rule-v2 verdict %s' % (
+                    x.get('case'), x.get('rung'), {k: x.get(k) for k in diff}, {k: v[k] for k in diff}))
+        y = dict(x)
+        if reeval and 'ok_stored' not in x:
+            y.update(ok_stored=x.get('ok'), reason_stored=x.get('reason'), fd_rule_stored=x.get('fd_rule', 'v1'))
+        y.update(v)
+        y['family'] = x.get('family') or _family_of(x.get('case'))
+        recs.append(y)
+    fams = sorted(set(families or ()) | {y['family'] for y in recs})
+    by = {f: dict(passed=0, failed=0, inconclusive=0, skipped=0) for f in fams}
+    for y in recs:
+        by[y['family']][{'pass': 'passed', 'fail': 'failed', 'inconclusive': 'inconclusive',
+                         'skipped': 'skipped'}[y['status']]] += 1
+    lst = {s: ['%s/%s' % (y.get('case'), y.get('rung')) for y in recs if y['status'] == s]
+           for s in ('pass', 'fail', 'inconclusive', 'skipped')}
+    done = [y for y in recs if y['status'] != 'skipped']
+    nopass = [f for f in fams if by[f]['passed'] == 0]
+    problems = (['no completed FD check'] if not done else []) + \
+        ['FAILED %s/%s: %s' % (y.get('case'), y.get('rung'), y['reason']) for y in recs if y['status'] == 'fail'] + \
+        ['family %s has no conclusive pass' % f for f in nopass]
+    return dict(records=recs, n=len(done), n_skipped=len(recs) - len(done), tol_L=FD_L_TOL, fd_rule=FD_RULE,
+                noise_factor=FD_NOISE_FACTOR, L_resolve=FD_L_RESOLVE, eabs_tol=FD_EABS_TOL, reeval=bool(reeval),
+                n_passed=len(lst['pass']), n_failed=len(lst['fail']), n_inconclusive=len(lst['inconclusive']),
+                failed=lst['fail'], inconclusive=lst['inconclusive'], skipped=lst['skipped'], by_family=by,
+                families_without_conclusive_pass=nopass, problems=problems, ok=not problems)
+
+
+def fdcheck(root, split, variant=None, rule=DEFAULT_RULE, case=None, reeval=False):
     """the full-Newton FD checks made inside the runs (meta 'fdcheck', one real three-step record per run) of a split,
-    collected; ok = at least one completed check and every completed check ok (fd_one: the dL/du part of the full
-    operator vs its Richardson FD); skipped checks (no admissible FD step, or a numerical error) are counted and listed"""
+    collected and judged by fd_split (rule v2, from the stored numbers: nothing is recomputed, nothing is written);
+    every family with a finished run must have a conclusive pass; a failed run's checks do not count.  reeval=True
+    re-judges records written under rule v1 (Job 1, 48ad6384)"""
     if variant is not None:
         set_variant(variant)
-    out = []
+    out, fams = [], set()
     for c, lab, dd, m in runs(root, split) or []:
         if case and c != case:
             continue
         if not m.get('finished'):                        # a failed run's checks do not count
             continue
+        fam = m.get('family') or _family_of(c)
+        fams.add(fam)
         for x in m.get('fdcheck') or []:
-            out.append(dict(x, case=c, rung=lab))
-    done = [x for x in out if not x.get('skipped')]
-    return dict(records=out, n=len(done), n_skipped=len(out) - len(done), tol_L=FD_L_TOL,
-                ok=bool(done) and all(x['ok'] for x in done))
+            out.append(dict(x, case=c, rung=lab, family=fam))
+    return fd_split(out, fams, reeval)
+
+
+def fdcheck_from_json(path, reeval=True):
+    """fd_split on the records of a stored fdcheck json (e.g. Job 1's final/json/fdcheck_val.json): read only; the
+    families are those of the records (the root path, fdcheck, also sees finished runs without a record)"""
+    return fd_split(_rjson(path)['records'], None, reeval)
+
+
+def _keep_old(path):
+    """move an existing output aside under a new name (never deleted, never overwritten): <base>.rule_<its fd_rule>.json
+    (rule v1 files have none: 'v1'; an unreadable one: 'prev'), then .1, .2, ...; returns the new name"""
+    if not os.path.exists(path):
+        return None
+    try:
+        tag = 'rule_' + str(_rjson(path).get('fd_rule') or 'v1')
+    except Exception:                                    # noqa: BLE001  (kept as it is, whatever it holds)
+        tag = 'prev'
+    base = path[:-5] if path.endswith('.json') else path
+    n, new = 0, '%s.%s.json' % (base, tag)
+    while os.path.exists(new):
+        n += 1
+        new = '%s.%s.%d.json' % (base, tag, n)
+    os.rename(path, new)
+    return new
 
 
 def _cli(a):
@@ -1527,13 +1667,23 @@ def _cli(a):
     ap.add_argument('cmd', choices=('generate', 'check', 'labels', 'report', 'fdcheck'))
     ap.add_argument('--split', required=True)
     ap.add_argument('--case')
-    ap.add_argument('--root', required=True)
+    ap.add_argument('--root')
     ap.add_argument('--variant', default='picard', choices=VARIANTS)
     ap.add_argument('--data-rule', choices=DATA_RULES, default=DEFAULT_RULE)
     ap.add_argument('--net')
     ap.add_argument('--report')
     ap.add_argument('--out')
+    ap.add_argument('--reeval', action='store_true',
+                    help='fdcheck: re-judge stored FD records of an older rule (rule v2, read only, nothing recomputed); '
+                         'an existing --out is kept under a new name (.rule_v1[.N].json)')
+    ap.add_argument('--from-json', help='fdcheck --reeval: the records of a stored fdcheck json instead of --root')
     x = ap.parse_args(a)
+    if x.from_json and not (x.cmd == 'fdcheck' and x.reeval):
+        ap.error('--from-json goes with fdcheck --reeval only')
+    if x.from_json and x.root:
+        ap.error('--from-json and --root: give one record source')
+    if x.root is None and not x.from_json:
+        ap.error('--root is required')
     set_variant(x.variant)
     if x.cmd == 'labels':
         print(' '.join(sorted({c for c, _, _ in labels(x.split)})))
@@ -1549,9 +1699,30 @@ def _cli(a):
         print(json.dumps(rows, indent=1, default=_jd))
         return 0
     if x.cmd == 'fdcheck':
-        out = fdcheck(x.root, x.split, x.variant, x.data_rule, x.case)
+        if x.from_json:
+            out = fdcheck_from_json(x.from_json, reeval=True)
+            out['source'] = os.path.abspath(x.from_json)
+        else:
+            out = fdcheck(x.root, x.split, x.variant, x.data_rule, x.case, reeval=x.reeval)
         if x.out:
-            _wjson(x.out, out)
+            if x.reeval:                                 # the new file complete on disk BEFORE the old one moves aside
+                tmp = x.out + '.new'
+                _wjson(tmp, out)
+                same = x.from_json and os.path.abspath(x.from_json) == os.path.abspath(x.out)
+                kept = _keep_old(x.out)
+                out['previous_kept_as'] = kept
+                if same:
+                    out['source'] = os.path.abspath(kept)
+                _wjson(tmp, out)
+                os.replace(tmp, x.out)
+                if kept:
+                    print('== fdcheck --reeval: the previous %s is kept as %s' % (x.out, kept))
+            else:
+                _wjson(x.out, out)
+        print('== fdcheck %s (rule %s%s): %d completed, %d pass, %d fail, %d inconclusive %s, %d skipped; by family %s; '
+              '%s' % (x.split, FD_RULE, ', re-evaluated' if x.reeval else '', out['n'], out['n_passed'], out['n_failed'],
+                      out['n_inconclusive'], out['inconclusive'], out['n_skipped'], out['by_family'],
+                      'OK' if out['ok'] else 'FAILED: %s' % out['problems']))
         print(json.dumps(out, indent=1, default=_jd))
         return 0 if out['ok'] else 2
     ok, rep = check(x.root, x.split, x.variant, x.data_rule)
