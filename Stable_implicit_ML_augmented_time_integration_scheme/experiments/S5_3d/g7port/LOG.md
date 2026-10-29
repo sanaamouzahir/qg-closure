@@ -727,7 +727,28 @@ g7port_stages.sh. Laptop code in the worktree (branch g7port-3d), uncommitted un
   - A third with <= 6 candidates gives all of them.
   - The run's shortfall is drawn from the remaining candidates of all thirds by the same pick. Its target is the run's band
     totals minus what was drawn per band, clipped at 0; any excess over the need is removed from band 0, then 1, then 2.
-  - The sub-step draw (s_<j>.npz, never trained) is unchanged.
+  - For the base splits the sub-step draw (s_<j>.npz, never trained) is unchanged. The '_loop' splits drop it; see the
+    next item.
+- **Slim in-loop records (Sanaa, 29 Oct).** ON with the same flag (`--loop-draw qquota`), so it applies to '_loop' splits
+  only and the 2N/2P command lines do not change. Meta field `slim` = {substeps: false, dropped_arrays, variant}; data.SLIM_DROP.
+  - (1) No sub-step records: sub_per_run = 0, so there are no s_<j>.npz and no one-step target solves. The sub-step
+    candidates are still in candidates.json.gz and steps.json.gz, and are counted in meta (stats.sub_candidates,
+    candidates_by_kind).
+  - (2) Each record keeps only the target array its variant needs:
+    - Picard drops the xN array but keeps all Newton scalars (newton_ok, d_recompute_rel, ...), which data.check's Newton
+      gates read. The x_N solve still runs; skipping it as well would save GPU time but needs a check() change.
+    - Newton KEEPS ustar. Proof from the code: train.keep_record skips any record without the ustar key (train.py:109),
+      and data.check flags 'has_target but no ustar'. Dropping it needs a train.py change, which is outside this lane.
+      The scalars q_exact and e_k are computed from u* at write time either way.
+    - Plots: experiments/S5_3d/plots_nn_inputs/code/nn3d_plots.py plot_nn2 reads r['ustar'] AND r['xN']
+      (lines 420, 447-448). It would fail on a slim Picard loop record, but experiments/S5_3d/plots_nn_inputs/code/make_all.py
+      nn2_ineligible (lines 72-74) already skips any record without ustar or xN, and NN2_ROOT is the base set.
+  - check() on a qquota split requires: slim present and matching the variant, n_selected_sub = 0, and no dropped
+    array in any record.
+  - Test 7 runs the whole toy chain with a REAL net in the loop, for both variants: out-of-loop train -> loop data
+    (qquota) -> check -> train --loop -> validate. The base split still has xN and s_ files. It also shows the
+    Picard x_N solve was really done (newton_ok 1 on some records), and that check reports a dropped array put back, or
+    a sub-step count, as a problem. report gives trainable_newton = None for a slim Picard run (no xN to count).
 - **Meta and report fields.**
   - Each run's meta gets `train_draw` ('qquota'; absent means 'thirds').
   - Stats: `q_band_names`, `q_band_def` (the rule in words), `q_band_candidates_per_third` and `q_band_drawn_per_third`
@@ -793,3 +814,17 @@ g7port_stages.sh. Laptop code in the worktree (branch g7port-3d), uncommitted un
   - C: v3 q_band. It was BLOCKING on the stored q_D; after the fix, its re-review gave PASS WITH NITS.
   - Remaining limit: the net-on reject path is covered by the rhem3 source contract (test 3b) plus synthetic cases. No
     toy run with a real net exists.
+
+## 37. Switch runbook for Job 2P only; watch script; INCIDENT: a laptop test reached ORCD (29 Oct, Opus integrator)
+- Plan (Sanaa, 29 Oct): Job 2 runs on until val_oof_newton.ok.json; then it is cancelled before its old-draw
+  data_loop_picard; then Job 2P only (2N not tonight). Runbook `SWITCH_2P.md` (SWITCH_2N_2P.md kept, superseded).
+  Laptop watch `job/watch_job2_cancel.sh`: one ssh call per 3 min (20 per hour), the conditional scancel inside the
+  poll call that first sees the mark. Old-draw leftovers are moved to `$POOL/quarantine/job2_oldraw_<time>/`, never deleted.
+- 2P restamped on the frozen slimming data.py ff12b0af...: 37 gates current; test_job2P_picard_loop.py 25 passed (u1venv).
+- Watch script tested locally with a fake HOME and fake squeue/scancel/sacct (WATCH_LOCAL=1): 8 / 8 checks pass.
+- **INCIDENT.** Symptom: a second local test, meant to exercise the wsl/ssh quoting with a fake `wsl.exe` and `ssh` put
+  first on PATH, printed real ORCD state (train_oof_picard ok, Job 2 RUNNING). Root cause: Git Bash ran the real
+  C:\Windows\System32\wsl.exe, not the fake script named wsl.exe, so two real ssh orcdw calls went out (17:23, 3 s
+  apart). They were read only: val_oof_newton.ok.json did not exist, so the conditional scancel did not fire.
+  Action: stopped; not repeated. Standing rule: a laptop test of an ORCD-calling script never relies on PATH shadowing
+  of wsl.exe; use the script's own local hook (WATCH_LOCAL=1) or a hook that replaces the whole call function.

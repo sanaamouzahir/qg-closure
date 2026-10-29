@@ -376,3 +376,88 @@ def test_5_validate_regate():
     finally:
         shutil.rmtree(d, ignore_errors=True)
     print('(5) validate --regate: accepts a passed report of exactly this model only')
+
+
+# ------------------------------------------------------------------------------------------------ (7) slim loop records
+WIR7 = {'splits': {'train': {'toyA': ['r0', 'r1']}, 'val': {'toyB': ['r0']}},
+        'toy': {'N': 4, 'cend_h': 8, 'M': [1.0, 1.5], 'n_dt': 2}}
+
+
+def test_7_slim_loop_records_end_to_end():
+    """Sanaa 29 Oct (slim in-loop records, ON with --loop-draw qquota): no sub-step records in '_loop' runs (their
+    candidates still counted); picard loop records drop the xN array (Newton scalars kept), newton loop records keep
+    ustar AND xN (train.keep_record and data.check need ustar).  The base split is unchanged (xN + s_<j>.npz present).
+    End to end on the 4^3 toy with a REAL net in the loop: out-of-loop train (both variants) -> loop data qquota ->
+    data check (--loop-draw qquota) -> in-loop training (train_n2 --loop, warm from the oof net) -> validate, per variant"""
+    from ml3d.g7 import train as T, validate as Va
+    os.environ['G7_WIRING'] = json.dumps(WIR7)
+    DD = importlib.reload(D)
+    root = tempfile.mkdtemp()
+    models = os.path.join(root, 'models')
+    dn = open(os.devnull, 'w')
+    try:
+        for sp, c in (('train', 'toyA'), ('val', 'toyB')):
+            DD.generate(root, sp, c, 'picard')                                     # the base split: default
+        base = [(dd, m) for sp in ('train', 'val') for _, _, dd, m in DD.runs(root, sp)]
+        assert all(m.get('slim') is None and m['train_draw'] == 'thirds' for _, m in base)
+        assert sum(int(m['n_selected_sub']) for _, m in base) > 0                 # base: sub-step records as before
+        R0 = DD.load_passes('train', root)
+        assert any('xN' in r for r in R0) and all(('ustar' in r) == bool(r['has_target']) for r in R0)
+        for V in ('picard', 'newton'):
+            T.train_n2('n2_%s' % V, root, models, epochs=1, rate_weight=True, variant=V, log=dn)
+            net = os.path.join(models, 'n2_%s' % V)
+            DD.generate(root, 'train_loop', 'toyA', V, net, train_draw='qquota')
+            DD.generate(root, 'val_loop', 'toyB', V, net, train_draw='qquota')
+            for sp in ('train_loop', 'val_loop'):
+                ok, rep = DD.check(root, sp, V, 'g7', train_draw='qquota')
+                assert ok, rep['problems']
+                for _, _, dd, m in DD.runs(root, sp):
+                    assert m['slim'] == dict(substeps=False, dropped_arrays=list(DD.SLIM_DROP[V]), variant=V), m['slim']
+                    assert m['n_selected_sub'] == 0 and m['sub_per_run'] == 0
+                    assert not [f for f in os.listdir(dd) if f.startswith('s_')]
+                    assert m['stats']['sub_candidates'] == m['candidates_by_kind']['one_ramp'] + \
+                        m['candidates_by_kind']['one_fallback'] and m['stats']['sub_candidates'] > 0
+                    assert m['loop_net']['variant'] == V
+            RL = DD.load_passes('train_loop,val_loop', root)
+            assert RL and all(r['kind'] == 'three' for r in RL)
+            tgt = [r for r in RL if r['has_target']]
+            assert tgt and all('ustar' in r for r in tgt)                          # both variants keep ustar
+            if V == 'picard':
+                assert not any('xN' in r for r in RL) and all('newton_ok' in r for r in tgt)
+                assert any(float(r['newton_ok']) == 1.0 for r in tgt)        # x_N WAS computed: the drop acted
+                # the slim check is not vacuous: a dropped array back in a record, or a sub-step count, is reported
+                dd0, m0 = [(dd, m) for _, _, dd, m in DD.runs(root, 'train_loop') if m['n_selected']][0]
+                f0 = os.path.join(dd0, 'r_0.npz')
+                keep0 = dict(np.load(f0, allow_pickle=False))
+                np.savez(f0, **dict(keep0, xN=keep0['u']))
+                ok_, rep_ = DD.check(root, 'train_loop', V, 'g7', train_draw='qquota')
+                assert not ok_ and any('dropped array' in p for p in rep_['problems']), rep_['problems']
+                np.savez(f0, **keep0)
+                mp0 = os.path.join(dd0, 'meta.json')
+                mj = json.load(open(mp0))
+                json.dump(dict(mj, n_selected_sub=1), open(mp0, 'w'))
+                ok_, rep_ = DD.check(root, 'train_loop', V, 'g7', train_draw='qquota')
+                assert not ok_ and any('slim record set' in p for p in rep_['problems']), rep_['problems']
+                json.dump(mj, open(mp0, 'w'))
+                assert DD.check(root, 'train_loop', V, 'g7', train_draw='qquota')[0]
+                assert all(r['drawn_vs_trainable']['trainable_newton'] is None for r in DD.report(root, 'train_loop', V))
+            else:
+                assert any('xN' in r for r in tgt)
+                assert all(('xN' in r) == (float(r.get('newton_ok', 0)) == 1.0) for r in tgt)
+            # the trainer and validate accept the slim records
+            n_keep = sum(T.n2_record(r, None, 6, V)[0] == 'keep' for r in RL)
+            assert n_keep > 0, V
+            net2, m2 = T.train_n2('n2_%s_loop1' % V, root, models, loop=True, epochs=1, variant=V, after=net, log=dn)
+            assert m2['data']['loop'] and m2['data']['n_train'] > 0 and m2['data']['n_val'] > 0
+            out = os.path.join(root, 'val_loop_%s.json' % V)
+            okv, repv = Va.run(root, os.path.join(models, 'n2_%s_loop1' % V), ['val', 'val_loop'], out, ['train', 'train_loop'])
+            assert repv['cells'] and repv['finite'] and repv['n_records'] > 0, V
+            rows = DD.report(root, 'train_loop', V)
+            assert all(r['drawn_vs_trainable']['trainable'] > 0 or r['drawn'] == 0 for r in rows)
+        print('(7) slim loop records: no s_*.npz (sub-step candidates counted), picard drops xN, newton keeps ustar + xN; '
+              'check / train --loop / validate accept them, both variants; base unchanged')
+    finally:
+        dn.close()
+        os.environ.pop('G7_WIRING', None)
+        importlib.reload(D)
+        shutil.rmtree(root, ignore_errors=True)

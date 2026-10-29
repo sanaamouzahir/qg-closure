@@ -35,7 +35,8 @@ d_k with the same full Jacobian (records with L not formed at u_k have no x_N: f
 Newton target x_N - d_k; the trainer picks one by --variant.  No root => no target: the record is kept with
 has_target 0 and NO target key (L010); counted per case x dt.
 The draw (28 Oct): the PER_RUN training draw takes ORIGINAL-dt (three-step) candidates only (draw_run); the sub-step
-candidates go to a separate capped draw (SUB_PER_RUN, files s_<j>.npz, own generator), never trained on.
+candidates go to a separate capped draw (SUB_PER_RUN, files s_<j>.npz, own generator), never trained on (base and
+'thirds' runs; a '_loop' run under --loop-draw qquota writes none: SLIM_DROP).
 The training draw: PER_RUN = 18 per run, stratified by thirds of [0, T_end] (PER_RUN / 3 each, shortfall redistributed), each third
 by the 1-D rule (numpy default_rng, ONE generator walked over the runs in sorted (case, label) order, rng.choice without
 replacement, sorted); the generator state chained run to run in <set>/<split>/_chain.json, '_loop' continuing from the
@@ -90,7 +91,8 @@ FD_PER_RUN = 1                      # the full-Newton FD check: on the first dra
 DRAW_RULE = 'three_only_28oct'      # the draw's version, in every meta: a root drawn under another rule is refused
 SUB_PER_RUN = 6                     # 28 Oct (supervisor, within ruling f): the sub-step (ramp / fallback one-step) records are a
 #                                     SEPARATE capped draw (2 per third), files s_<j>.npz, never in the PER_RUN training draw
-#                                     (which takes ORIGINAL-dt three-step candidates only) and never trained on
+#                                     (which takes ORIGINAL-dt three-step candidates only) and never trained on;
+#                                     a qquota '_loop' run has none (SLIM_DROP below)
 # the training draw of a run (spec NN2_3d_inloop_highq_draw_spec.md v2 + v3, Sanaa's rulings of 29 Oct), meta 'train_draw'
 # (absent = 'thirds': every run written before this switch, Job 1 included).  DRAW_RULE above is NOT changed by it (the
 # loader and the gates compare DRAW_RULE: the finished base records stay valid).
@@ -108,6 +110,13 @@ QQ_PER_THIRD = ((1, 2, 3), (1, 2, 3), (0, 2, 4))      # run totals 2 / 6 / 10
 # a band short of candidates passes its shortfall on, in this order (Sanaa: q >= 1 short -> 0.4-1 first; then q < 0.4 =
 # the supervisor's reading); the other two bands by the nearest band, the higher on a tie
 QQ_ROUTE = {2: (1, 0), 1: (2, 0), 0: (1, 2)}
+# SLIM in-loop records (Sanaa, 29 Oct; ON with train_draw 'qquota', i.e. '_loop' splits only; base splits never change):
+#   (1) no sub-step draw: no s_<j>.npz (the sub-step candidates are still in candidates.json.gz / steps.json.gz and
+#       counted in meta stats sub_candidates / candidates_by_kind);
+#   (2) only the variant's own target ARRAY: a picard run drops xN (its Newton scalars newton_ok, d_recompute_rel, ...
+#       are kept: data.check's Newton gates read them); a newton run KEEPS ustar (train.keep_record and data.check
+#       require the ustar key on every trained / target record -- dropping it would need a train.py change).
+SLIM_DROP = {'picard': ('xN',), 'newton': ()}
 Q_BAND_LABEL = ('q_band = max(qphi_unc, q_D): qphi_unc = the uncapped Phi secant (q_unc, k >= 1), q_D = |D_k| / |D_{k-1}| '
                 '(with the net; stored q_D, else the rate-tested value; k = 0: the carried min(1, p), none for a '
                 'placeholder); finite values only, a non-finite secant or |d_k| / |D_k| = divergent (q >= 1 band), neither '
@@ -1143,6 +1152,10 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     # with the chained generator (identical to the earlier draw when a run has no sub-step candidate); the sub-step
     # candidates: a separate capped draw with its own per-run generator (the training chain never sees it)
     sub_per_run = int(_SMK.get('sub_per_run', SUB_PER_RUN))
+    slim = train_draw == 'qquota'                        # the slim in-loop records (SLIM_DROP above)
+    if slim:
+        sub_per_run = 0                                  # no sub-step records (their candidates are still counted)
+    slim_drop = SLIM_DROP[variant] if slim else ()
     kinds = [x['kind'] for x in rec.cand]
     tc3, short = train_thirds(kinds, rec.k_all, rec.t_all, t0, T_end, per_run)
     stats.update(train_candidates_per_third=tc3, shortfall_per_third=short,
@@ -1206,7 +1219,7 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                     e = float(sch.p.norm(xp.asarray(r['u']) - xp.asarray(ust)))
                     sc.update(e_k=e, q_exact=float(sch.p.norm(xp.asarray(r['u']) + xp.asarray(r['dup']) - xp.asarray(ust)))
                               / max(e, 1e-300))
-                    arrs.update(xa)
+                    arrs.update({k_: v_ for k_, v_ in xa.items() if k_ not in slim_drop})
                     sc.update(nsc)
                     st_['newton_missing'] += int('xN' not in xa)
                     st_['with_target'] += 1
@@ -1270,7 +1283,9 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                                                          x['sub_kind'] == 'fallback'),
                                         divergent=sum(x['divergent'] for x in cand)),
                 selected_rows=sel, n_selected=len(sel), stats=stats, per_run=per_run,
-                draw_rule=DRAW_RULE, train_draw=train_draw, selected_rows_sub=sel_sub, n_selected_sub=len(sel_sub), stats_sub=stats_sub, sub_per_run=sub_per_run,
+                draw_rule=DRAW_RULE, train_draw=train_draw,
+                slim=(dict(substeps=False, dropped_arrays=list(slim_drop), variant=variant) if slim else None),
+                selected_rows_sub=sel_sub, n_selected_sub=len(sel_sub), stats_sub=stats_sub, sub_per_run=sub_per_run,
                 kmax=KMAX, seed=SEED,
                 probe=probe, truncated_at=truncated, smoke=_SMK or None, fdcheck=fdres,
                 chain_state_before=state_before, chain_state_after=rng.bit_generator.state, counters=counters,
@@ -1405,6 +1420,13 @@ def check(root, split, variant=None, rule=None, train_draw=None):
         td_ = m.get('train_draw', 'thirds')
         if (not split.endswith('_loop') and td_ != 'thirds') or (train_draw is not None and td_ != train_draw):
             rep['problems'].append('%s: train draw %r, the job is %r' % (dd, td_, train_draw or 'thirds'))
+        sl_ = m.get('slim')                              # the slim in-loop records: exactly what qquota writes
+        if (td_ == 'qquota') != bool(sl_):
+            rep['problems'].append('%s: train draw %r with slim %r' % (dd, td_, sl_))
+        elif sl_ and (int(m.get('n_selected_sub', 0) or 0) or list(sl_.get('dropped_arrays') or []) !=
+                      list(SLIM_DROP.get(sl_.get('variant'), ('?',))) or sl_.get('variant') != _VAR[0]):
+            rep['problems'].append('%s: slim record set %r (n_selected_sub %r, variant %r)' % (
+                dd, sl_, m.get('n_selected_sub'), _VAR[0]))
         if rule is not None and m.get('data_rule') != rule:
             rep['problems'].append('%s: data rule %r, the job is %r' % (dd, m.get('data_rule'), rule))
         if split.endswith('_loop') and (m.get('loop_net') or {}).get('variant') != _VAR[0]:
@@ -1439,6 +1461,8 @@ def check(root, split, variant=None, rule=None, train_draw=None):
                 bad = [k for k in ARRAYS if r.get(k) is not None and not np.all(np.isfinite(r[k]))]
                 if r.get('kind') != 'three':              # 28 Oct: the training draw is original-dt (three-step) only
                     bad.append('a %r record in the training draw' % r.get('kind'))
+                if sl_ and any(k_ in r for k_ in (sl_.get('dropped_arrays') or [])):
+                    bad.append('a dropped array %s in a slim record' % [k_ for k_ in sl_['dropped_arrays'] if k_ in r])
                 rep['records'] += 1
                 rep['accepted'] += int(r['accepted'])
                 if r.get('has_target'):
@@ -1515,6 +1539,8 @@ def _trainable_counts(dd, m):
     from ml3d.g7 import train as T
     n = int(m.get('n_selected', 0) or 0)
     out = dict(drawn=n, trainable=0, trainable_newton=0, placeholder_stored=0, placeholder_rebuilt=0, no_root=0)
+    if 'xN' in ((m.get('slim') or {}).get('dropped_arrays') or []):
+        out['trainable_newton'] = None                   # a slim picard loop run stores no xN: not countable
     if not n:
         return out
     flags = None
@@ -1530,7 +1556,8 @@ def _trainable_counts(dd, m):
         out['no_root'] += int(not r.get('has_target'))
         if T.keep_record(r, KMAX):
             out['trainable'] += 1
-            out['trainable_newton'] += int(float(r.get('newton_ok', 0.0)) == 1.0 and 'xN' in r)
+            if out['trainable_newton'] is not None:
+                out['trainable_newton'] += int(float(r.get('newton_ok', 0.0)) == 1.0 and 'xN' in r)
             qi = float(r['q_in']) if r.get('q_in') is not None else float('nan')   # the trainer's q (train.record_q)
             bq = qband_of(qi if np.isfinite(qi) else None)
             out.setdefault('trainable_per_q_in_band', [0] * len(QQ_NAMES))[bq] += 1
