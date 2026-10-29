@@ -17,8 +17,8 @@ set -u
 MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
 D=${S5_CODE_ROOT:-$MAIN}
 CODE=$MAIN/experiments/S5_3d/plots_nn_inputs/code
-OUT=${OUT:-/orcd/pool/005/sanaamz/S5_3d/plots_nn_inputs/png_${SLURM_JOB_ID:-dry}}
-OUT_JSON=${OUT_JSON:-$MAIN/experiments/S5_3d/plots_nn_inputs/json/run_${SLURM_JOB_ID:-dry}}
+OUT=${OUT:-/orcd/pool/005/sanaamz/S5_3d/plots_nn_inputs/png_${SLURM_JOB_ID:-dry}_final}   # 29 Oct v3: a NEW folder (make_all refuses a non-empty one)
+OUT_JSON=${OUT_JSON:-$MAIN/experiments/S5_3d/plots_nn_inputs/json/run_${SLURM_JOB_ID:-dry}_final}
 GATE=${GATE:-$MAIN/experiments/S5_3d/g7port/run_v4/status/data_oof.ok.json}
 RUNGS=${RUNGS:-r1}
 NETS=${NETS:-nn1,nn2,nn3}

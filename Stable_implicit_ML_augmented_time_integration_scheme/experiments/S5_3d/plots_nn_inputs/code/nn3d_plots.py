@@ -10,10 +10,12 @@ g7 port) and NN3 (learned error estimate) of the 3-D lane.  Field list: ../FIELD
     level i = 0 plotted (the existing levels named in the caption); NN2 keeps d_k and d_{k-1} (pass levels);
   * the acoustic speeds a_i = |v_i| + c (all positive) are shown as ONE scalar box of max_i a_i, no arrows; arrows only
     for true vectors (the momentum parts).
-Display: every field is a 64^3 box seen from the (+x, -y, +z) corner, the three outer faces coloured cell by cell, the
+Display: every field is a 64^3 box seen from the (+x, -y, +z) corner, the three outer faces coloured (gaussian-interpolated), the
 octant x >= 1/2, y < 1/2, z >= 1/2 cut away (inner faces shown, thin black edges); signed scalars seismic symmetric
 about 0 (+/- max over the whole cube); magnitudes and positive scalars viridis; momentum: box = magnitude + black
-arrows every 8th cell.  RAW units on every canvas (the network's scales are listed in CAPTIONS.md).  No imshow.  PNG only.
+arrows every 8th cell.  RAW units on every canvas (the network's scales are listed in CAPTIONS.md).  PNG only.
+Interpolation (standing order, 29 Oct v3): the faces are gaussian-interpolated, UPS texels per cell (draw_box, gauss_upsample;
+the kernel of imshow(interpolation='gaussian')).  Fields at the END of each run, one case per family (make_all.py).
 Formulas are reused from the pipeline: ml3d.g7.features, ml3d.g7.families, ml3d.nn12 (--si-root: a tree with ml3d/).
 
   python -B nn3d_plots.py sample --si-root SI --data DIR --est EST_RUN_DIR --out OUTROOT
@@ -197,29 +199,74 @@ EDGES = [  # visible outer edges of the box (the corner (1, 0, 1) is cut away) a
     [(0.5, 0.5, 0.5), (1, 0.5, 0.5)], [(0.5, 0.5, 0.5), (0.5, 0, 0.5)], [(0.5, 0.5, 0.5), (0.5, 0.5, 1)]]
 
 
-def _face(ax, axis, pos, lo, hi, fc):
-    """one rectangular face: coordinate[axis] = pos over cells lo..hi of the two other axes (index order); fc rgba"""
+def _face(ax, axis, pos, lo, hi, fc, n):
+    """one rectangular face: coordinate[axis] = pos over texels lo..hi of the two other axes (index order) on an n-texel
+    edge of [0, 1]; fc rgba (one colour per texel)"""
     o = [i for i in range(3) if i != axis]
-    A, B = np.meshgrid(np.arange(lo[0], hi[0] + 1) / 64.0, np.arange(lo[1], hi[1] + 1) / 64.0, indexing='ij')
+    A, B = np.meshgrid(np.arange(lo[0], hi[0] + 1) / float(n), np.arange(lo[1], hi[1] + 1) / float(n), indexing='ij')
     P = [None, None, None]
     P[axis] = np.full_like(A, pos)
     P[o[0]], P[o[1]] = A, B
     ax.plot_surface(P[0], P[1], P[2], facecolors=fc, rstride=1, cstride=1, shade=False, linewidth=0, antialiased=False)
 
 
-def draw_box(ax, F, cmap, norm):
+# Standing order (Sanaa 2026-09-25, repeated 29 Oct): interpolation='gaussian' on every image.  The ONE definition is
+# tools/runplots/conventions.py FIELD_INTERPOLATION (L009).  The cube faces are plot_surface quads (an imshow cannot be
+# drawn on a perspective 3-D face), so the equivalent is applied: each face plane is resampled UPS x per axis with the
+# kernel imshow(interpolation='gaussian') uses (Agg image_filter_gaussian: w(x) = exp(-2 x^2), support |x| <= 2 input
+# cells, weights normalised, reflected at the plane edges), in DATA space, then colour-mapped.  The kernel is positive,
+# so every texel is a convex combination of cell values: the colour limits (from the raw cells) are never exceeded.
+# test_nn3d_plots.py compares gauss_upsample with matplotlib's own resampler (GAUSSIAN) to ~1e-4 of the data range.
+_TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), *(['..'] * 4), 'tools')
+if os.path.isdir(_TOOLS) and os.path.abspath(_TOOLS) not in [os.path.abspath(p) for p in sys.path]:
+    sys.path.insert(0, os.path.abspath(_TOOLS))
+from runplots.conventions import FIELD_INTERPOLATION  # noqa: E402
+
+UPS = 4                       # texels per cell per axis on the faces (64 -> 256 per face edge); a power of 2:
+#                               Agg matches gauss_upsample to 6e-5 of the range at U = 2, 4, 8 (1.4e-3 at U = 3, 5)
+GAUSS_RADIUS = 2.0            # Agg image_filter_gaussian::radius()
+
+
+def _gauss_matrix(n, U):
+    """(n U, n) matrix: texel j of an n-cell axis upsampled U x = sum_i W[j, i] cell_i (Agg gaussian, reflect edges)"""
+    p = (np.arange(n * U) + 0.5) / U                                   # texel centres in cell units
+    j = np.arange(-3, n + 3)
+    x = p[:, None] - (j[None, :] + 0.5)
+    W = np.where(np.abs(x) <= GAUSS_RADIUS, np.exp(-2.0 * x * x), 0.0)
+    W /= W.sum(axis=1, keepdims=True)
+    src = np.where(j < 0, -j - 1, np.where(j > n - 1, 2 * n - 1 - j, j))   # reflect (Agg's edge rule; tested)
+    M = np.zeros((n * U, n))
+    for k, t in enumerate(src):
+        M[:, t] += W[:, k]
+    return M
+
+
+def gauss_upsample(A, U=UPS):
+    """the gaussian-interpolated U x upsampling of a 2-D cell array (separable; the imshow 'gaussian' kernel)"""
+    assert FIELD_INTERPOLATION == 'gaussian', FIELD_INTERPOLATION
+    A = np.asarray(A, dtype=np.float64)
+    if U == 1:
+        return A.copy()
+    return _gauss_matrix(A.shape[0], U) @ A @ _gauss_matrix(A.shape[1], U).T
+
+
+def draw_box(ax, F, cmap, norm, ups=None):
+    U = UPS if ups is None else ups
     n, h = F.shape[0], N_HALF
     sm = cm.ScalarMappable(norm=norm, cmap=cmap)
-    fc = sm.to_rgba
-    for (y0, y1), (z0, z1) in (((0, h), (0, h)), ((h, n), (0, h)), ((h, n), (h, n))):       # x = 1
-        _face(ax, 0, 1.0, (y0, z0), (y1, z1), fc(F[-1, y0:y1, z0:z1]))
-    for (x0, x1), (z0, z1) in (((0, h), (0, h)), ((h, n), (0, h)), ((0, h), (h, n))):       # y = 0
-        _face(ax, 1, 0.0, (x0, z0), (x1, z1), fc(F[x0:x1, 0, z0:z1]))
-    for (x0, x1), (y0, y1) in (((0, h), (0, h)), ((0, h), (h, n)), ((h, n), (h, n))):       # z = 1
-        _face(ax, 2, 1.0, (x0, y0), (x1, y1), fc(F[x0:x1, y0:y1, -1]))
-    _face(ax, 0, 0.5, (0, h), (h, n), fc(F[h - 1, 0:h, h:n]))       # cut x = 1/2, facing +x
-    _face(ax, 1, 0.5, (h, h), (n, n), fc(F[h:n, h, h:n]))           # cut y = 1/2, facing -y
-    _face(ax, 2, 0.5, (h, 0), (n, h), fc(F[h:n, 0:h, h - 1]))       # cut z = 1/2, facing +z
+    G = lambda P: sm.to_rgba(gauss_upsample(P, U))                      # noqa: E731  whole plane, then the blocks
+    nu, hu = n * U, h * U
+    X1, Y0, Z1 = G(F[-1, :, :]), G(F[:, 0, :]), G(F[:, :, -1])
+    CX, CY, CZ = G(F[h - 1, :, :]), G(F[:, h, :]), G(F[:, :, h - 1])
+    for (y0, y1), (z0, z1) in (((0, hu), (0, hu)), ((hu, nu), (0, hu)), ((hu, nu), (hu, nu))):       # x = 1
+        _face(ax, 0, 1.0, (y0, z0), (y1, z1), X1[y0:y1, z0:z1], nu)
+    for (x0, x1), (z0, z1) in (((0, hu), (0, hu)), ((hu, nu), (0, hu)), ((0, hu), (hu, nu))):       # y = 0
+        _face(ax, 1, 0.0, (x0, z0), (x1, z1), Y0[x0:x1, z0:z1], nu)
+    for (x0, x1), (y0, y1) in (((0, hu), (0, hu)), ((0, hu), (hu, nu)), ((hu, nu), (hu, nu))):       # z = 1
+        _face(ax, 2, 1.0, (x0, y0), (x1, y1), Z1[x0:x1, y0:y1], nu)
+    _face(ax, 0, 0.5, (0, hu), (hu, nu), CX[0:hu, hu:nu], nu)       # cut x = 1/2, facing +x
+    _face(ax, 1, 0.5, (hu, hu), (nu, nu), CY[hu:nu, hu:nu], nu)     # cut y = 1/2, facing -y
+    _face(ax, 2, 0.5, (hu, 0), (nu, hu), CZ[hu:nu, 0:hu], nu)       # cut z = 1/2, facing +z
     for seg in EDGES:
         P = np.asarray(seg, dtype=float)
         ax.plot(P[:, 0], P[:, 1], P[:, 2], color='k', linewidth=0.6)
@@ -439,7 +486,8 @@ def plot_nn2(si_root, record, meta_path, point, split, out_dir):
                 step_fallback=sc.get('step_fallback'), divergent=sc.get('divergent'), q_exact=sc.get('q_exact'),
                 newton_rel=sc.get('newton_rel'), s_d=sd.tolist(), s_u=su.tolist(), s=s.tolist(),
                 chi_max=float(np.max(r['kappa'])), a_max=np.max(vel, axis=(1, 2, 3)).tolist(), consts_raw=craw.tolist(),
-                consts_fixed_div=cfix.tolist(), checks=chk, run_dt=meta.get('dt'), run_Nt=meta.get('Nt'))
+                consts_fixed_div=cfix.tolist(), checks=chk, run_dt=meta.get('dt'), run_Nt=meta.get('Nt'),
+                run_T_end=meta.get('T_end'), rung_cfl=(meta.get('rung') or {}).get('acoustic_cfl'))
 
 
 # ------------------------------------------------------------------------------------------------ NN1
@@ -450,6 +498,9 @@ def plot_nn1(si_root, record, manifest, case, out_dir):
     with np.load(record, allow_pickle=False) as z:
         x, craw, s, y = (np.asarray(z[k], np.float64) for k in ('x', 'craw', 's', 'y'))
         meta = json.loads(str(z['meta']))
+    nbad = {k_: int(np.sum(~np.isfinite(v))) for k_, v in (('x', x), ('craw', craw), ('s', s), ('y', y))}
+    if any(nbad.values()):                    # raised before anything is drawn; make_all takes the next older anchor
+        raise SkipRecord('non-finite inputs / target %r: %s' % (nbad, record))
     S = s[:, None, None, None]
     cs = E31_CASES[case]
     M, c0, h = int(meta['M']), int(meta['c0']), float(meta['h'])
@@ -506,7 +557,8 @@ def plot_nn3(data_json, apriori_json, manifest, case, out_dir):
     mf = json.load(open(manifest))
     mu_f, sd_f = np.asarray(mf['mu']), np.asarray(mf['sd'])
     t = np.array([r['t'] for r in rows])
-    i = int(np.argsort(t)[(len(t) - 1) // 2])
+    i = int(np.argmax(t))                                              # the LATEST step with a target (29 Oct)
+    n_later_dropped = sum(1 for r in d['rows'] if r.get('t') is not None and r['t'] > t[i])
     z = (np.asarray(rows[i]['feats']) - mu_f) / sd_f
     h = float(rows[i]['h'])
     W, H = 14.0, 7.6
@@ -532,7 +584,8 @@ def plot_nn3(data_json, apriori_json, manifest, case, out_dir):
     _save(fig, out_dir, name)
     return dict(names=[name], kind='nn3', case=case, M=M, n_rows=len(rows), shown_t=float(t[i]), z=z.tolist(),
                 feats=rows[i]['feats'], y=rows[i]['y'], y_net=ap[i]['y_net'], e_sharp=rows[i]['e_sharp'],
-                e_bound=rows[i]['e_bound'], pair_gap=gap, split=d.get('split'), dt=h)
+                e_bound=rows[i]['e_bound'], pair_gap=gap, split=d.get('split'), dt=h, t_first=float(t.min()),
+                n_later_dropped=n_later_dropped, n_rows_file=len(d['rows']))
 
 
 # ------------------------------------------------------------------------------------------------ captions
@@ -542,8 +595,11 @@ MAPPING = (
     "column, under their headers and split by a grey line. The variable-independent inputs (diffusivity chi, the "
     "acoustic speed, the constant channels) are repeated in every PNG so each figure is complete. The quantity of "
     "each panel is its title. The boxes have no axes: each is the 64^3 periodic cube [0,1]^3 seen from the corner "
-    "(+x, -y, +z), the three outer faces coloured cell by cell, the octant x >= 1/2, y < 1/2, z >= 1/2 cut away so "
-    "the inner faces through the centre show (thin black lines = box and notch edges). No interpolation.\n\n"
+    "(+x, -y, +z), the three outer faces coloured, the octant x >= 1/2, y < 1/2, z >= 1/2 cut away so "
+    "the inner faces through the centre show (thin black lines = box and notch edges). Interpolation: gaussian, as "
+    "imshow(interpolation='gaussian'): each face plane is resampled {ups} texels per cell per axis with the same kernel "
+    "(exp(-2 x^2), support 2 cells, normalised weights; a convex combination of the cell values, so the colour limits "
+    "are unchanged), then coloured. The arrows sit at the cell centres.\n\n"
     "**Colours.** rho and E parts: seismic, symmetric about 0, limits +/- the max over the whole cube. Momentum "
     "part: ONE panel, box coloured by the magnitude |(q_x, q_y, q_z)| (viridis from 0), black arrows every 8th cell "
     "(8^3 sites) for the direction, the longest arrow = 0.9 x the arrow spacing; arrows are drawn over the faces. "
@@ -554,17 +610,53 @@ MAPPING = (
     "network would tilt them). Constant channels are bars. Time step = Delta t throughout.")
 
 
+def _passed(lst):
+    return '; '.join('%s (%s)' % (q['record'], ', '.join(q['reasons'])) for q in lst) or 'none'
+
+
+def selection_lines(c):
+    """the caption's Selection paragraph: which point / case, rung, Delta t, t, pass k, and the records passed over"""
+    sel = c.get('selection')
+    if not sel:
+        return ['Selection: sample mode (selection.json of sample_data), not the per-family end-of-run rule.', '']
+    if c['kind'] == 'nn2':
+        return ['Selection (%s family): rule = %s. Shown: point %s (val split), rung %s, Delta t = %s, pass k = %d, '
+                't = %s; the run ends at T_end = %s; record %s, the latest eligible of the %d records of the run. Newer '
+                'records passed over: %s. Val points tried before this one: %s.' % (
+                    sel['family'], sel['rule'], c['point'], sel['rung'], g4(c['h']), c['k'], g4(c['t_step']),
+                    g4(c['run_T_end']) if c.get('run_T_end') is not None else None, os.path.basename(c['record']),
+                    sel['n_records'], _passed(sel['passed_over']),
+                    '; '.join('%s (%s)' % (q['point'], q['reason']) for q in sel['points_tried']) or 'none'), '']
+    if c['kind'] == 'nn1':
+        return ['Selection (%s family): rule = %s. Shown: case %s, dt folder %s (middle of %s), Delta t = %s, '
+                't_n = %s, anchor c0 = %d = the latest of %d complete anchors; no rung (NN1 records are per dt '
+                'folder; acoustic CFL above) and no pass k (the net acts before the first pass). Newer anchors passed '
+                'over: %s. Other cases of the family (latest t_n): %s.' % (
+                    sel['family'], sel['rule'], c['case'], sel['dt_folder'], ', '.join(sel['dt_folders']),
+                    g4(c['meta']['h']), g4(c['t_n']), sel['c0'], sel['n_anchors'], _passed(sel['passed_over']),
+                    '; '.join('%s (t_n = %s)' % (q['case'], g4(q['t_n'])) for q in sel['other_cases']) or 'none'), '']
+    return ['Selection (%s family): rule = %s. Shown: case %s, M = %s, Delta t = %s, step t = %s = the latest of the '
+            '%d steps with a finite target (run from t = %s; %d later rows of the file without one); no rung and no '
+            'pass k (one scalar estimate per accepted step). Other cases of the family (latest t): %s.' % (
+                sel['family'], sel['rule'], c['case'], g4(c['M']), g4(c['dt']), g4(c['shown_t']), c['n_rows'],
+                g4(c['t_first']), c['n_later_dropped'],
+                '; '.join('%s (t = %s)' % (q['case'], g4(q['t_last'])) for q in sel['other_cases']) or 'none'), '']
+
+
 def write_captions(out_dir, caps):
-    L = ['# Captions', '', MAPPING, '']
+    L = ['# Captions', '', MAPPING.replace('{ups}', str(UPS)), '']
     for c in caps:
         L.append('## %s' % ', '.join(c['names']))
+        L += selection_lines(c)
         if c['kind'] == 'nn2':
             L += ['Pass-correction network (NN2, the g7 port), %s point of the %s family, parameters %s, numbers %s; '
-                  'rung r1 (acoustic CFL 1.0 at t = 0); Delta t = %s; pass k = %d at t = %s (time third %s of the run); '
+                  'rung %s (acoustic CFL %s at t = 0); Delta t = %s; pass k = %d at t = %s (time third %s of the run); '
                   'q_in = %s (the secant the net is fed); this attempt: accepted %s, reason %r, attempt %r, step fell '
                   'back to sub-steps %s, divergent %s; exact contraction q_exact = %s.' % (
                       c['split'], c['family'], {k_: g4(v) for k_, v in c['params'].items()},
-                      {k_: g4(v) for k_, v in c['numbers'].items()}, g4(c['h']), c['k'], g4(c['t_step']), c['third'],
+                      {k_: g4(v) for k_, v in c['numbers'].items()}, c.get('rung', 'r1'),
+                      g4(c['rung_cfl']) if c.get('rung_cfl') is not None else '1.0', g4(c['h']), c['k'], g4(c['t_step']),
+                      c['third'],
                       g4(c['q_in']), c['accepted'], c.get('reason'), c.get('attempt'), c.get('step_fallback'),
                       c.get('divergent'), g4(c['q_exact']) if c.get('q_exact') is not None else None),
                   '',
