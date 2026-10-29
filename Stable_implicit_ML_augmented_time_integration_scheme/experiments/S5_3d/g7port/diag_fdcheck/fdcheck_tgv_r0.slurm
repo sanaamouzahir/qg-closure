@@ -34,7 +34,7 @@ echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (stamp_fdcheck.py)
-chk $D/experiments/S5_3d/g7port/diag_fdcheck/fdcheck_tgv_r0.py 6d26434f8889c47d84de29c6db099c5ac41938edda199a91a89ab3a386d1f922
+chk $D/experiments/S5_3d/g7port/diag_fdcheck/fdcheck_tgv_r0.py d6cad5a88e3201d6e1064e150eff96171ac4cb98983356e729ad1d40dd39ea10
 #SHA-END
 mkdir -p $OUT/log $OUT/work
 ARGS="--root $ROOT --split val --case TGV_V00.305_k0.0286 --rung 0 --record r_0 --tols 1e-11 1e-12 1e-13 --eps 1e-2 3e-3 1e-3 3e-4 1e-4 --seeds 1 2 3 4 --smooth-dir energy --verdict-seed 1 --verdict-eps 1e-3 --out $OUT/fdchk_tgv_r0.json --work $OUT/work"

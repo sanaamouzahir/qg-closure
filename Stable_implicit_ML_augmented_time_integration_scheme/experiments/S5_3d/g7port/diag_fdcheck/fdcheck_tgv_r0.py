@@ -59,7 +59,8 @@ RULE_TEXT = ('NOISE if e_L(1e-13) <= 0.02 and e_L drops >= 3x per decade of SOLV
 
 # The bytes of commit 48ad6384 of every file Job 1 ran: its 35 sha-gated files (g7port_job1_data.slurm at 48ad6384,
 # without g7port_stages.sh, which this driver does not run) and the ungated modules it imported.  Machine-written by
-# stamp_fdcheck.py from `git show 48ad6384:<path>`; never edited by hand.  Paths relative to the SI root.
+# stamp_fdcheck.py from `git show 48ad6384:<path>`, except the ungated modules in its ORCD_RAN (the ORCD bytes Job 1
+# actually imported, older than Job 1's start); never edited by hand.  Paths relative to the SI root.
 #GATE-BEGIN (stamp_fdcheck.py)
 GATE = {
     'ml3d/g7/__init__.py':
@@ -143,7 +144,7 @@ GATE = {
     'experiments/E15_final_config_validation/code/e15_gpu.py':
         '62dcf6af50116203fae5d8c639e491e7a3b1a34fffe2247875ed3727090e640e',
     'experiments/E17_tgv_linear_weights/code/e17_gpu.py':
-        'c6b4d3594b307bf6c9f9812d6c01083b9aa82c46f6f263d68933078d885e6ccc',
+        '662573612bdbb87dc62da00dd1624fddec4eb3e49b0e329553e12efbd78da524',
     'experiments/E1_ad_rung_cost/code/e1_wrapper.py':
         'fb5dfc72cc091bbc2a3d6219991ae1ab93a7841d2668dffde14962a5c8fc50d0',
     'experiments/E3_step_size_resolution/code/e3_common.py':

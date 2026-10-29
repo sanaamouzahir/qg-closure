@@ -42,6 +42,15 @@ EXTRA = [
     'experiments/krylov_builtin_vs_own/code/m_kb.py',
     'experiments/krylov_builtin_vs_own/code/m_tarm.py',
 ]
+# Ungated modules whose ORCD bytes (the ones Job 1 actually imported) differ from 48ad6384's: the ORCD sha is pinned
+# instead.  Admitted only if the ORCD file's mtime precedes Job 1's start (Slurm 27092384, 2026-10-28T13:52:30), so
+# Job 1 imported exactly these bytes.  29 Oct dry run: the only one of the 59 (LOG.md section 33, takeover).
+#   e17_gpu.py: ORCD mtime 2026-10-09 10:30:51 -0400; the E17 lane's uncommitted 9 Oct fix (stage order, poly_tests
+#   record); not on the scheme arithmetic path.
+ORCD_RAN = {
+    'experiments/E17_tgv_linear_weights/code/e17_gpu.py':
+        '662573612bdbb87dc62da00dd1624fddec4eb3e49b0e329553e12efbd78da524',
+}
 DRIVER = 'fdcheck_tgv_r0.py'
 SLURM = 'fdcheck_tgv_r0.slurm'
 RUNTIME = ['experiments/S5_3d/g7port/diag_fdcheck/' + DRIVER]
@@ -71,7 +80,7 @@ def gate_lines():
             raise SystemExit('48ad6384:%s is %s, Job 1 gated %s' % (p, got, want))
         rows.append((p, got))
     for p in EXTRA:
-        rows.append((p, hashlib.sha256(at_base(p)).hexdigest()))
+        rows.append((p, ORCD_RAN.get(p) or hashlib.sha256(at_base(p)).hexdigest()))
     out = ['GATE = {']
     for p, h in rows:
         out += ["    '%s':" % p, "        '%s'," % h]
