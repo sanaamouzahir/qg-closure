@@ -42,7 +42,7 @@ chk $D/ml3d/g7/__init__.py ebdb19239f18d5e29eb38dd76a6381ef1ece78125b186f4568eac
 chk $D/ml3d/g7/features.py 2d3c8ad0afecdcacafc244bc554630c63db4c9f844ea1cc78c68eae20fd67e60
 chk $D/ml3d/g7/models.py 202cf44e6a8d71cb618cb64c80b589734e4138038add26b4df5cbaff289acd46
 chk $D/ml3d/g7/data.py 8c22b9874739d95a3d28347bcb552d5af388985d2539bdcc63f9c582372a08a2
-chk $D/ml3d/g7/train.py 3d6230762aef329a0e1b05031750d410712d60861b60ee0479043d85da314bb4
+chk $D/ml3d/g7/train.py 56243601aa698e13d455530bb14bc13bf4a7f5854f3686b06308b9c7afe38006
 chk $D/ml3d/g7/validate.py e4bd2bea221721cd0dd54c9eeba362f9ad23b9bb643f8f864eb4646563b0e7bb
 chk $D/ml3d/g7/init_dil2t_c23_o5_d3_seed0.npz 78077e3cf04aade3281416692f3282824401f87685486bfc43add7e0cb58a7a4
 chk $D/ml3d/__init__.py 2e30c00be86ddc21b26cea37beec70a0e7a965c81348284c1b37fc265beade16

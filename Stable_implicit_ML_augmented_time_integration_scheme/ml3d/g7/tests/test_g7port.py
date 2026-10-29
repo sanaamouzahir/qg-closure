@@ -635,10 +635,13 @@ def test_d_order_and_toy_wiring():
     assert mf['data']['consts_source'] == 'own' and mf['consts'] != mw['consts']        # its own constants
     # the gate fired, the fresh run was selected and written as the stage's model; val_loop reads it
     sel = m_w['selection']
-    assert sel['event'] == 'warm_worse_than_parent' and sel['selected'] == 'fresh' and sel['parent_val_epoch0'] == 0.0
-    assert sel['selected_weights_sha256'] == mf['weights_sha256']
+    # parent val forced to 0: the fresh run fails too -> 'both_worse_than_parent', the lower best val is selected
+    sel_src = 'sp_worse_warm' if mw['best_val'] <= mf['best_val'] else 'sp_worse_fresh'
+    assert sel['event'] == 'both_worse_than_parent' and sel['parent_val_epoch0'] == 0.0, sel
+    assert sel['selected_model'] == sel_src and sel['warm_best_val'] == mw['best_val'] and sel['fresh_best_val'] == mf['best_val']
+    assert sel['selected_weights_sha256'] == Mo_.load_manifest(os.path.join(models, sel_src))['weights_sha256']
     # the STAGE's model dir (what val_loop reads) holds the fresh weights; the pass case's holds the warm ones
-    for base_, src_ in (('sp_worse', 'sp_worse_fresh'), ('sp_pass', 'sp_pass_warm')):
+    for base_, src_ in (('sp_worse', sel_src), ('sp_pass', 'sp_pass_warm')):
         mb_, ms_ = Mo_.load_manifest(os.path.join(models, base_)), Mo_.load_manifest(os.path.join(models, src_))
         assert mb_['weights_sha256'] == ms_['weights_sha256'] and mb_['init_kind'] == ms_['init_kind'], base_
         assert all(np.array_equal(a, b) for a, b in zip(T._flat(Mo_.load_net(os.path.join(models, base_)).params),
@@ -655,7 +658,41 @@ def test_d_order_and_toy_wiring():
     for a_, b_ in (('sp_pass_warm', 'sp_pass_ref_warm'), ('sp_worse_fresh', 'sp_worse_ref_fresh')):
         ma_, mb_ = Mo_.load_manifest(os.path.join(models, a_)), Mo_.load_manifest(os.path.join(models, b_))
         assert ma_['weights_sha256'] == mb_['weights_sha256'] and ma_['history'] == mb_['history'], (a_, b_)
-    assert m_wref['selection']['selected'] == 'fresh' and m_pref['selection']['selected'] == 'warm'
+    assert m_wref['selection']['selected_model'] == sel_src.replace('sp_worse', 'sp_worse_ref') and m_pref['selection']['selected'] == 'warm'
+    # Sanaa 28 Oct: the selection after the fallback -- forced orders on copies of the two complete sub-models (no
+    # training: the stage reuses them; only their best vals / the parent val are overridden in what train_n2 returns)
+    assert T.select_after_fallback(0.6, 0.7, 0.5)[:2] == ('fresh', 'warm_worse_than_parent')
+    assert T.select_after_fallback(0.4, 0.5, 0.7)[:2] == ('warm', 'both_worse_than_parent')
+    assert T.select_after_fallback(0.4, 0.7, 0.5)[:2] == ('fresh', 'both_worse_than_parent')
+    assert T.select_after_fallback(0.4, 0.5, 0.5)[0] == 'warm'                                   # a tie: warm
+    with pytest.raises(RuntimeError):
+        T.select_after_fallback(0.4, float('nan'), 0.5)
+    keep_tn = T.train_n2
+    for base_, (pv_, bw_, bf_), want, ev in (('bw_a', (0.4, 0.5, 0.7), 'warm', 'both_worse_than_parent'),
+                                            ('bw_b', (0.4, 0.7, 0.5), 'fresh', 'both_worse_than_parent'),
+                                            ('bw_c', (0.6, 0.7, 0.5), 'fresh', 'warm_worse_than_parent')):
+        for k_ in ('warm', 'fresh'):
+            shutil.copytree(os.path.join(models, 'sp_worse_' + k_), os.path.join(models, base_ + '_' + k_))
+
+        def tn_forced(name_, *a, **k):
+            n_, m_ = keep_tn(name_, *a, **k)
+            m_ = json.loads(json.dumps(m_))
+            m_['best_val'] = bw_ if name_.endswith('_warm') else bf_
+            if name_.endswith('_warm'):
+                m_['warm_start']['parent_val_epoch0'] = pv_
+            return n_, m_
+        T.train_n2 = tn_forced
+        try:
+            nb_, mb_ = T.train_loop_stage(base_, root, models, 'picard', oof, epochs=E, log=open(os.devnull, 'w'))
+            nb2_, mb2_ = T.train_loop_stage(base_, root, models, 'picard', oof, epochs=E, log=open(os.devnull, 'w'))
+        finally:
+            T.train_n2 = keep_tn
+        sb_ = mb_['selection']
+        src_ = base_ + '_' + want
+        assert sb_['selected'] == want and sb_['event'] == ev and sb_['selected_model'] == src_, sb_
+        assert (sb_['parent_val_epoch0'], sb_['warm_best_val'], sb_['fresh_best_val']) == (pv_, bw_, bf_)
+        assert mb_['weights_sha256'] == Mo_.load_manifest(os.path.join(models, src_))['weights_sha256']
+        assert mb2_['selection'] == sb_                      # recomputed from the two complete sub-models: the same
     print('(d) in-loop stage: warm recipe lr*/3, E*/2 reached the optimizer; gate -> fresh fallback in the same stage, '
           'selected and read by val_loop; pass case without a fresh run; resume in both branches bit for bit')
     # the Newton variant: the same base records, its own target (x_N - d) / s

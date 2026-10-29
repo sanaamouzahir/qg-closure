@@ -648,12 +648,28 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
     return net, net.meta                                 # = the saved manifest (incl. weights_sha256, name)
 
 
+def select_after_fallback(pv, bv, fbv):
+    """the selection after the fresh fallback ran (Sanaa 28 Oct; pv = the parent's epoch-0 val, bv / fbv = the warm /
+    fresh best val, all by val_loss on the same in-loop val set): fresh passes (fbv < pv) -> fresh, event
+    'warm_worse_than_parent'; fresh fails too (fbv >= pv) -> the LOWER best val of warm and fresh (warm on a tie),
+    event 'both_worse_than_parent'; no extra training.  Returns (selected 'warm' | 'fresh', event, reason)"""
+    pv, bv, fbv = float(pv), float(bv), float(fbv)
+    if not all(np.isfinite(x) for x in (pv, bv, fbv)):
+        raise RuntimeError('select_after_fallback: non-finite parent %r / warm %r / fresh %r' % (pv, bv, fbv))
+    if fbv < pv:
+        return 'fresh', 'warm_worse_than_parent', 'warm best val %.6g >= parent val %.6g; fresh %.6g < parent' % (bv, pv, fbv)
+    which = 'warm' if bv <= fbv else 'fresh'
+    return which, 'both_worse_than_parent', ('both >= parent val %.6g (warm %.6g, fresh %.6g): the lower, %s' % (
+        pv, bv, fbv, which))
+
+
 def train_loop_stage(base, root, models, variant, after, epochs=120, seed=0, log=sys.stdout, stop_after_warm=None,
                      stop_after_fresh=None, **kw):
     """the in-loop training STAGE (28 Oct night): <base>_warm = the warm stage (warm_parent, recipe lr* / 3, E* / 2); the
     gate (Sanaa's ruling): warm best val >= the parent's epoch-0 val on the same in-loop val set (both by val_loss) ->
-    event 'warm_worse_than_parent' and, in the same call, <base>_fresh = a fresh-init in-loop model (seed 0, the full
-    recipe, its own constants); the selected model is written as <base> (the name downstream val_loop reads) with
+    in the same call <base>_fresh = a fresh-init in-loop model (seed 0, the full recipe, its own constants), then
+    select_after_fallback (fresh if it beats the parent, else the lower of warm / fresh: 'both_worse_than_parent'); the
+    selection is recomputed from the two complete sub-models on every call (deterministic on resume); the selected model is written as <base> (the name downstream val_loop reads) with
     manifest 'selection'.  Resumable: each run resumes its own fit state (tied to its init kind and the loop net sha); a
     complete run is skipped; a complete <base> must agree with what the gate selects.  Returns (net, manifest) or
     (None, None) when a test hook stopped a run."""
@@ -678,10 +694,14 @@ def train_loop_stage(base, root, models, variant, after, epochs=120, seed=0, log
                          variant=variant, log=log, stop_after=stop_after_fresh, **kw)
         if fm is None:
             return None, None
-        sel.update(event='warm_worse_than_parent', selected='fresh', selected_model=nf, fresh_model=nf,
-                   fresh_best_val=float(fm['best_val']), fresh_weights_sha256=fm['weights_sha256'],
-                   reason='warm best val %.6g >= parent val %.6g' % (bv, pv))
-        src = nf
+        fbv = float(fm['best_val'])
+        which, event, reason = select_after_fallback(pv, bv, fbv)
+        sel.update(event=event, selected=which, selected_model=(nf if which == 'fresh' else nw), fresh_model=nf,
+                   fresh_best_val=fbv, fresh_weights_sha256=fm['weights_sha256'], reason=reason)
+        if event == 'both_worse_than_parent':
+            print('N2 %s: EVENT both_worse_than_parent: parent %.6e, warm %.6e, fresh %.6e -> selected %s (the lower best '
+                  'val; no extra training)' % (base, pv, bv, fbv, which), file=log, flush=True)
+        src = nf if which == 'fresh' else nw
     else:
         sel.update(event=None, selected='warm', selected_model=nw, fresh_model=None,
                    reason='warm best val %.6g < parent val %.6g: no fresh run' % (bv, pv))
