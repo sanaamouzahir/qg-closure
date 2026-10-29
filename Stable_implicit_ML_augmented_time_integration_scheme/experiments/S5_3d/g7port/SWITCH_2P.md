@@ -46,8 +46,14 @@ cd C:/Users/mouza/AppData/Local/Temp/g7pj/experiments/S5_3d/g7port/job && bash w
   ok marks (train_oof_picard, val_oof_picard, train_oof_newton, val_oof_newton, data_loop_picard), a `failed.json` of
   train_oof_newton / val_oof_newton / data_loop_picard if any (older failed marks of other stages are ignored),
   `LOOPSTAGE <n>` = `grep -c "JOB 2 STAGE data_loop_picard"` on Job 2's log, and Job 2's squeue state.
-- The poll that first sees `status/val_oof_newton.ok.json` also, in the same call: `scancel 27206406`; squeue every 15 s
-  (max 10 min) until gone; `LOOPSTAGE_AFTER`; sacct.
+- The poll that first sees `status/val_oof_newton.ok.json` first verifies, in the same call, that ALL out-of-loop
+  results are saved (Sanaa's rule, 29 Oct). Each check prints a `CHK PASS` or `CHK FAIL` line:
+  - ok marks `$STAT/{train_oof_picard,train_oof_newton,val_oof_picard,val_oof_newton}.ok.json` all exist;
+  - for `$POOL/models/n2_v3_3d_picard` and `$POOL/models/n2_v3_3d_newton`: manifest.json and weights.pkl exist, and
+    sha256sum of weights.pkl = the manifest's weights_sha256 (the same grep as step 2a);
+  - the out-of-loop validation reports `$OUT/json/val_oof_picard.json` and `$OUT/json/val_oof_newton.json` exist.
+- Only if every check passes, still in that call: `scancel 27206406`; squeue every 15 s (max 10 min) until gone;
+  `LOOPSTAGE_AFTER`; sacct. If any check fails: no scancel, the call prints `NOCANCEL` and the watch exits 8.
 - Poll log: `./watch_job2.log` (in the job folder; do not commit it).
 - Exit codes:
   - 0: cancelled and gone. Check that the sacct line says CANCELLED; any other State: STOP. Go on to step 2.
@@ -57,6 +63,9 @@ cd C:/Users/mouza/AppData/Local/Temp/g7pj/experiments/S5_3d/g7port/job && bash w
   - 5: not gone 10 min after scancel. STOP (do not scancel again without the supervisor).
   - 6: three ssh calls in a row failed. STOP (do not retry in a loop; fail2ban).
   - 7: MAX_POLLS reached; nothing cancelled. Report; the supervisor decides whether to re-arm.
+  - 8: val_oof_newton.ok.json exists but a save check failed (marks, models or reports incomplete); NOT cancelled.
+    STOP and report every `CHK` line of the last poll. Job 2 runs on into data_loop_picard and may write old-draw
+    data meanwhile: the accepted cost, it is quarantined in step 2b. Do not re-arm or scancel without the supervisor.
 - Job 2 on mit_preemptable may be preempted and requeued: squeue then shows PENDING; the watch goes on (only an
   empty squeue line ends it).
 - Do not run the watch twice at once.
