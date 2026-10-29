@@ -35,6 +35,7 @@ import copy
 import json
 import math
 import os
+import socket
 import sys
 
 import numpy as np
@@ -232,8 +233,13 @@ def build_context(pid, setup_dir, N=None):
     os.makedirs(setup_dir, exist_ok=True)
     fn = 'case_%s.json' % pid
     for name, obj in ((fn, c), ('numerical_setup.json', n)):
-        with open(os.path.join(setup_dir, name), 'w', newline='\n') as fh:
+        # atomic (29 Oct, jobs 2N / 2P run at the same time on one root): a private tmp, then os.replace, so a concurrent
+        # reader (ctx16 below, in the other job) never sees a truncated file; the bytes written are the same as before
+        dst = os.path.join(setup_dir, name)
+        tmp = '%s.tmp.%s.%d' % (dst, socket.gethostname(), os.getpid())
+        with open(tmp, 'w', newline='\n') as fh:
             json.dump(obj, fh, indent=2)
+        os.replace(tmp, dst)
     if S5CODE not in sys.path:
         sys.path.insert(0, S5CODE)
     import ctx16

@@ -8,7 +8,11 @@ per-record relative error eps_r = |net - y| / |y| (RMS over cells and fields, in
 median amplitude ratio a_r = |net| / |y| (the norm-rewards-damping lesson: eps with its a).
 Gate (the stage's pass condition, pre-registered): the table is complete (every (case, dt, k) of the records) and finite,
 and the model beats the zero net on its own validation functional (manifest best_val < zero_net_val).
-  python -B -m ml3d.g7.validate --root DATA --model MODELDIR --splits val[,val_loop] --out OUT.json"""
+  python -B -m ml3d.g7.validate --root DATA --model MODELDIR --splits val[,val_loop] --out OUT.json
+  python -B -m ml3d.g7.validate --regate --model MODELDIR --splits S --also A --out OUT.json
+      (29 Oct, jobs 2N / 2P: exit 0 iff OUT.json is a PASSED validation of exactly this model -- the same model dir,
+      splits and also, ok true, best_val equal to the manifest's, and the manifest's weights_sha256 when the report
+      carries one (reports written before 29 Oct do not) -- so a finished validation stage is re-gated, not redone)"""
 import json
 import os
 import sys
@@ -64,6 +68,7 @@ def run(root, model, splits, out, also=('train',)):
     beats_zero = float(m['best_val']) < float(m.get('zero_net_val', float('inf')))
     ok = bool(table) and finite and beats_zero
     rep = dict(model=model, variant=variant, splits=list(splits), also=list(also), cells=table, n_records=len(rows),
+               weights_sha256=m.get('weights_sha256'),
                best_val=m['best_val'], zero_net_val=m.get('zero_net_val'), beats_zero_net=beats_zero, finite=finite, ok=ok,
                band_table_pooled_footnote=m.get('band_table'))
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
@@ -87,15 +92,48 @@ def run(root, model, splits, out, also=('train',)):
     return ok, rep
 
 
+def regate(model, splits, out, also):
+    """(ok, why): out is a passed validation of exactly this model (see the module docstring)"""
+    from ml3d.g7 import models as Mo
+    if not os.path.exists(out):
+        return False, 'no report %s' % out
+    with open(out) as fh:
+        rep = json.load(fh)
+    m = Mo.load_manifest(model)
+    probs = []
+    if rep.get('ok') is not True:
+        probs.append('report ok %r' % rep.get('ok'))
+    if os.path.normpath(str(rep.get('model'))) != os.path.normpath(model):
+        probs.append('report model %r' % rep.get('model'))
+    if list(rep.get('splits') or []) != list(splits) or list(rep.get('also') or []) != list(also):
+        probs.append('report splits %r also %r' % (rep.get('splits'), rep.get('also')))
+    if m.get('complete') is not True or rep.get('best_val') != m.get('best_val'):
+        probs.append('report best_val %r, manifest %r (complete %r)' % (rep.get('best_val'), m.get('best_val'),
+                                                                        m.get('complete')))
+    if rep.get('weights_sha256') is not None and rep.get('weights_sha256') != m.get('weights_sha256'):
+        probs.append('report weights %r, manifest %r' % (rep.get('weights_sha256'), m.get('weights_sha256')))
+    if not rep.get('n_records'):
+        probs.append('no records')
+    return not probs, '; '.join(probs)
+
+
 def _cli(a):
     import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument('--root', required=True)
+    ap.add_argument('--root')
+    ap.add_argument('--regate', action='store_true')
     ap.add_argument('--model', required=True)
     ap.add_argument('--splits', default='val')
     ap.add_argument('--also', default='train')
     ap.add_argument('--out', required=True)
     x = ap.parse_args(a)
+    if x.regate:
+        ok, why = regate(x.model, [s for s in x.splits.split(',') if s], x.out, [s for s in x.also.split(',') if s])
+        print('validate regate %s -> %s: %s' % (x.model, x.out, 'PASSED (not redone)' if ok else 'not valid: ' + why),
+              flush=True)
+        return 0 if ok else 2
+    if not x.root:
+        ap.error('--root is required')
     ok, rep = run(x.root, x.model, [s for s in x.splits.split(',') if s], x.out, [s for s in x.also.split(',') if s])
     print('validate %s: %d cells, %d records, ok=%s' % (x.model, len(rep['cells']), rep['n_records'], ok), flush=True)
     return 0 if ok else 2

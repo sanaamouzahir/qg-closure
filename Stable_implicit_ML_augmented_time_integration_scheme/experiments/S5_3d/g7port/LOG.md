@@ -674,3 +674,122 @@ Smokes: records 27087574 and probe 27083625 both PASSED (deployed 058355d7). Res
 - **Regate CPU job 27196700** (mit_normal, node2704, started 04:04 after 2 h pending, COMPLETED 00:12:24, exit 0, deployed 10ace2fa, 36 sha ok). Supervisor checks, from the fetched files (`job1_results/regate/fetch_27196700/`): (1) status/data_oof.ok.json written 04:16:29 (fd_rule v2_inconclusive_eabs); (2) fdcheck val re-eval: 24 completed, 23 pass, 0 fail, 1 inconclusive (TGV_V00.305_k0.0286 r0: e_L 0.0766, 3 x noise_L 0.261 >= tol 0.01, L_size 4.8e-9 < 1e-7); largest e_L x L_size 1.79e-8 (SLABp_Ts1.12 r1) <= 1e-7; every family has >= 5 conclusive passes; (3) data check train ok (72/72 runs, 0 failed, 0 problems) and val ok (24/24, 0 problems); (4) 96 placeholder-rebuild lines (72 train + 24 val), 0 ValueError, 0 flags changed (so none 1 -> 0), 0 ambiguous, 0 q_in differs, flag and rate self-checks = every candidate in every run; q_in undecidable 110 train / 10 val, unseen pass-1 events 443 / 102 (= the check json totals); (5) "JOB 1 RE-GATE PASSED", no "records root was written". Rebuild lines: `job1_results/regate/rebuild_lines.txt`.
 - **Submit (one call, 04:37:54, Sonnet submitter, script `scratchpad/remote_submit_job2.sh`).** Duplicate guard clean (no g7port_job2 in squeue or in sacct since 28 Oct; 0 lane jobs); Job 2 dry run DRY_RC 0, 36 "== sha ok", 0 "== STOP", "JOB 2: ALL STAGES PASSED (dry)". Submitted Job 2 = 27206406 (mit_preemptable, started 04:39:37 node4401) and plots = 27206407 (RUNGS=r1).
 - **INCIDENT: plot job 27206407 FAILED (rc 1, 2:52, node3106).** Symptom: `nn3d_plots.py:366 plot_nn2` AssertionError {'sd_vs_stored': nan, 'su_vs_stored': nan, 'channel0_4_times_sd': 9.8e-18, 'picard_raw': 5.1e-17}, with RuntimeWarning "invalid value encountered in divide" at lines 360-361. Root cause (from the code): the self-check is relative per variable, `max|sd - stored| / sd` with `sd = max|dup|` over each variable's field; a variable whose increment is identically 0 gives 0/0 = NaN and NaN < 1e-12 is False. The two absolute checks are at round-off, so the data agree; this is a check bug, not a data bug. It fired on the first record after the 12 KH cases, so most likely the first SLABp (slab, plane-symmetric, transverse momenta exactly 0). Output: 36 NN2 PNGs (6 HOT + 6 KH cases x E/rho/rhov), no CAPTIONS.md, no NN1/NN3. Fetched to `job1_results/regate/plots_png_27206407/` (tar kept) and copied to `Downloads/3D_NN_inputs_targets/NN2/`. Action: NOT fixed and NOT resubmitted tonight (orders: Opus code + tests + fresh reviewer; the supervisor's brief has no plot resubmit). Proposed fix: guard the denominator as the picard check does (`/ np.maximum(sd, 1e-300)` with an absolute test where sd == 0, or test `|sd - stored| <= 1e-12 * max(sd, tiny)`). Standing rule: every relative self-check guards a zero denominator (a NaN must never decide an assert).
+
+## 36. In-loop draw interface (spec NN2_3d_inloop_highq_draw_spec.md v2 + v3; 29 Oct, Opus coder, DRAW lane only; NOTHING deployed)
+For the Job 2N (Newton) and Job 2P (Picard) agents to build on. They call this code; they never edit data.py / train.py /
+g7port_stages.sh. Laptop code in the worktree (branch g7port-3d), uncommitted until review.
+- **Flag (the whole interface).** In-loop data: `python -B -m ml3d.g7.data generate --split train_loop|val_loop --case C
+  --root R --variant V --data-rule g7 --net <oof model> --loop-draw qquota`. The gate of those splits takes the SAME flag:
+  `python -B -m ml3d.g7.data check --split <x>_loop --root R --variant V --data-rule g7 --loop-draw qquota --report F`.
+  Without the flag, check only checks the loop runs' train_draw if asked, and generate draws `thirds`, today's draw,
+  bit-identical. Test 1 shows this on 300 chained runs against a verbatim copy of the b4cdb5e3 draw; test 4 on a
+  recorded toy run that is redrawn. Base splits (train / val) are never redrawn: `--loop-draw qquota` on a base split is REFUSED
+  (SystemExit) in generate and check. Python: generate / generate_run / check(..., train_draw='qquota').
+- **Band quantity (spec v3, Sanaa).** `q_band = max(qphi_unc, q_D)`, from the candidate's stored scalars, all written
+  during the run and so known at draw time. q_exact is never used: it needs u*, which comes after the draw.
+  - qphi_unc is the record's q_unc: the uncapped Phi gate secant of pass k (rhem3 _passes_g7 qphi_u).
+    - After a pass with no net: |d_k| / |d_{k-1}|.
+    - After a net pass: |d_k - d_{k-1} + D_{k-1}| / |D_{k-1}|.
+    - It is absent at pass 0.
+  - q_D = |D_k| / |D_{k-1}|, with the net correction of pass k.
+    - rhem3 writes ent q_D only AFTER the rate test passes (or on a Phi-first accept). A rate-test reject (rate > 1, the
+      4th slow pass, a non-finite rate) raises first, so q_D is absent exactly on the passes that matter.
+    - The tested value is stored as ent rate_tested: |D_k| / |D_{k-1}| on a net pass, |d_k| / |D_{k-1}| (= q_D, D = d) on a
+      plain pass. Test 3b pins this against rhem3's source.
+    - So q_D := the stored q_D, else rate_tested (review C, finding 1). Without this fallback, no pass the net made
+      diverge would ever reach the q >= 1 band.
+    - At pass 0 it is the carried min(1, p), read as "the other one alone". Alternative reading for Sanaa: both missing at
+      pass 0. For a placeholder (p still its 1.0 seed) it counts as absent.
+  - Only finite values are used.
+    - A present but non-finite secant, or a non-finite stored |d_k| ('d') or |D_k| ('D'), means 'divergent': q = inf, so
+      the q >= 1 band.
+    - One absent: the other is used.
+    - Both absent: 'missing'. The record goes to the lowest band and is counted.
+  - Out of loop (no net), q_D = qphi_unc at k >= 1.
+  - Note: after a net pass the scheme's qphi is the secant above, not the literal |d_k| / |d_{k-1}|. That literal ratio is
+    not a row field (it could be rebuilt from consecutive rows' ent d within one attempt). If Sanaa means it literally,
+    say so.
+  - Code: data.q_band(c) -> (q, 'finite' | 'divergent' | 'missing'); data.cand_band(c) = its band.
+- **Bands and quota.** Edges QQ_EDGES = (0.4, 1): band 0 = q < 0.4 or missing, band 1 = 0.4 <= q < 1, band 2 = q >= 1.
+  - Unchanged from today: PER_RUN 18, kmax 6, 6 per time third, three-step candidates only (rejected and divergent
+    attempts kept), the placeholder rule, and the chained generator.
+  - Per-third targets [band 0, 1, 2], in time order: QQ_PER_THIRD = (1,2,3), (1,2,3), (0,2,4).
+    - Per run that is 2 / 6 / 10 = 11.1 % / 33.3 % / 55.6 % (Sanaa's ruling, 29 Oct). Her two upper limits hold: at most
+      15 % q < 0.4 and at most 35 % 0.4-1. The spare record goes to q >= 1.
+    - The spread is as even as possible: every band differs by at most 1 between thirds. Band 2 is 3/3/4 and band 1 is
+      2/2/2. Band 0 is 1/1/0, so its two records sit in the first two thirds.
+    - These are targets when every band has enough candidates. Under shortfalls the routing below can push a band past
+      its share; by design, the cap holds only when every band has enough candidates.
+  - Inside a third: take min(target, pool) for bands 2, 1, 0. Then each band's shortfall, in the order 2, 1, 0, goes
+    through QQ_ROUTE = {2: (1, 0), 1: (2, 0), 0: (1, 2)}.
+    - q >= 1 short goes to 0.4-1 first (Sanaa). Then to q < 0.4, which is the supervisor's reading, flagged.
+  - Every take uses the 1-D rule: rng.choice without replacement, or the whole pool when it is not larger than asked.
+  - A third with <= 6 candidates gives all of them.
+  - The run's shortfall is drawn from the remaining candidates of all thirds by the same pick. Its target is the run's band
+    totals minus what was drawn per band, clipped at 0; any excess over the need is removed from band 0, then 1, then 2.
+  - The sub-step draw (s_<j>.npz, never trained) is unchanged.
+- **Meta and report fields.**
+  - Each run's meta gets `train_draw` ('qquota'; absent means 'thirds').
+  - Stats: `q_band_names`, `q_band_def` (the rule in words), `q_band_candidates_per_third` and `q_band_drawn_per_third`
+    ([third][band]), and `q_band_kinds_candidates` / `q_band_kinds_drawn` (finite / divergent / missing).
+  - `data report --split <x>_loop --variant V --out F.json` adds per run:
+    - the same counts, recounted from candidates.json.gz (a mismatch with the meta raises);
+    - `drawn_vs_trainable.trainable_per_q_in_band` (train.keep_record, binned by the trainer's q_in, edges 0.4 / 1).
+  - It also writes `F_q_band.json`: per (split, family, rung) candidates / drawn / trainable per band, plus per third.
+  - The trainer and validate are unchanged. They still bin and weight by q_in, and their band tables still show q_in
+    bands. So the draw's q_band and the trainer's q_in band can differ for a record when q_D > q_unc.
+- **Chain safety for two concurrent jobs (2N and 2P).** Already independent per variant:
+  - record_set(<x>_loop) = `n2_v3_3d_<V>_loop1`, so each chain is
+    `<POOL>/records/n2_v3_3d_<V>_loop1/<split>/_chain.json`, one per variant and split.
+  - Each loop chain starts from the base split's FINAL state (`n2_v3_3d_base/<split>/_chain.json`). That file is read only
+    and has not been written since Job 1.
+  - So the two variants draw from the same starting state but write disjoint files.
+  - Guards:
+    - a loop chain begun under one draw refuses another (`ch['train_draw']`, written when the draw is not 'thirds');
+    - a run already drawn under another draw is refused (move it aside).
+  - The one shared WRITE in the data path: families.build_context rewrote `<POOL>/records/_setup/<case>/*.json` with a
+    plain open('w') on every make_case. It now writes a tmp file (host + pid) and does os.replace, with the same bytes.
+    A concurrent ctx16 read can no longer see a truncated file.
+  - The two jobs must still use variant-named status / json / log names. That is their lanes' job; see 'marks' below.
+- **validate --regate (offered to lanes 2 and 3).** `python -B -m ml3d.g7.validate --regate --model M --splits S --also A
+  --out J` exits 0 only if J is a passed validation of exactly M:
+  - the same model path, splits and also;
+  - ok true;
+  - best_val equal to the manifest best_val;
+  - the manifest weights_sha256, when the report carries one. New reports carry `weights_sha256`; Job 2's do not.
+  - Purpose: a finished val stage (Job 2's val_oof_picard, for instance) is re-gated, not redone. validate.py had no skip.
+- **Status marks (a convention for the job lanes; this lane writes none).**
+  - Job 2's stage names are variant-suffixed: train_oof_V, val_oof_V, data_loop_V, train_loop_V, val_loop_V, with
+    status/<stage>.ok.json and .failed.json.
+  - Data gate reports should be named per variant AND job, e.g. json/check_<split>_<V>_job2_<V>.json. The base re-gate
+    of both jobs would otherwise both write json/check_train_<V>.json; that is distinct by V, but name the job too.
+  - Read only for both jobs: status/data_oof.ok.json, the base records, and the other variant's models.
+  - Job 2P must never call `train N2` for picard. It should require status/train_oof_picard.ok.json + `train check`.
+- **Handed over (drafts, NOT this lane's deliverable; stale pins).**
+  - experiments/S5_3d/g7port/job/g7port_stages_v.sh: one variant V's stages, regate-or-run val, picard never trained,
+    variant-named outputs.
+  - g7port_job2n_newton.slurm and g7port_job2p_picard.slurm: 37 gates; they source stages_v.sh.
+  - The dry-run test and the g7_stamp EXTRA diff (per-slurm extra gated files), under the coder's
+    scratchpad/handover_2n/. g7_stamp.py itself is back at HEAD.
+- **Expected in-loop band mix.** Estimated from Job 1's out-of-loop candidates (q_unc > 1 counts per third). About 290 of
+  1296 train_loop records would have q >= 1 (22 %, limited by availability: HOT and SLABp runs have few q >= 1 passes),
+  against about 100 / 1296 (8 %) in the base draw, so about 15 % for train + train_loop (dilution accepted by Sanaa).
+  In the loop, q_band also catches passes the net made diverge (rate_tested = |D_k| / |D_{k-1}| > 1). Those passes are by
+  construction absent from Job 1's out-of-loop numbers, so this estimate is a lower bound. The real counts come from the
+  report.
+- **Files and sha256 (final, FROZEN; 29 Oct, after the 2 / 6 / 10 ruling).**
+  - Changed: ml3d/g7/data.py `b11ddadac6b93e70a61d6c0a0957ee6e0b41dbc3dc0e681c16ec1017063b32f0`; ml3d/g7/families.py
+    `0f1cba785cd36dbca5340a12bc4aab6304f99fc479150d33fcbb87996688faab`; ml3d/g7/validate.py
+    `57ad0d2d4d2b89a6bb1a3919f60d8dc76984f63f464d8cdc6ebb479ddb91ccbd`.
+  - Unchanged (= Job 2's pins): train.py 56243601..., features.py 2d3c8ad0..., models.py 202cf44e..., g7port_stages.sh
+    f7ba35cd....
+  - New test: ml3d/g7/tests/test_qband_draw.py (6 tests).
+  - The load path of data.py (iter_passes, runs, read_row, rebuild_placeholders, apply_rebuild) is unchanged (reviewer
+    B, AST compare), so the out-of-loop fit digest, and with it the Newton resume, is unaffected.
+- **Reviews.** Four fresh reviewers:
+  - A: diff vs spec (v2).
+  - B: independent re-derivation. 40,000 random lists, 0 disagreements; the default draw on 20,000 inputs is
+    byte-identical to HEAD.
+  - C: v3 q_band. It was BLOCKING on the stored q_D; after the fix, its re-review gave PASS WITH NITS.
+  - Remaining limit: the net-on reject path is covered by the rhem3 source contract (test 3b) plus synthetic cases. No
+    toy run with a real net exists.

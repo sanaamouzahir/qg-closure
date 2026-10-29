@@ -91,6 +91,27 @@ DRAW_RULE = 'three_only_28oct'      # the draw's version, in every meta: a root 
 SUB_PER_RUN = 6                     # 28 Oct (supervisor, within ruling f): the sub-step (ramp / fallback one-step) records are a
 #                                     SEPARATE capped draw (2 per third), files s_<j>.npz, never in the PER_RUN training draw
 #                                     (which takes ORIGINAL-dt three-step candidates only) and never trained on
+# the training draw of a run (spec NN2_3d_inloop_highq_draw_spec.md v2 + v3, Sanaa's rulings of 29 Oct), meta 'train_draw'
+# (absent = 'thirds': every run written before this switch, Job 1 included).  DRAW_RULE above is NOT changed by it (the
+# loader and the gates compare DRAW_RULE: the finished base records stay valid).
+#   'thirds'  DEFAULT, every base split: draw_thirds (today's draw: bit-identical picks and generator state)
+#   'qquota'  '_loop' splits only (generate --loop-draw qquota): draw_thirds_qquota -- the same PER_RUN and time thirds,
+#             inside each third a band quota by q_band = max(qphi_unc, q_D) (spec v3; QQ_PER_THIRD), shortfalls routed by
+#             QQ_ROUTE (pick_qquota)
+TRAIN_DRAWS = ('thirds', 'qquota')
+QQ_EDGES = (0.4, 1.0)               # q_band bands: 0 = q < 0.4 (or no q at draw time), 1 = [0.4, 1), 2 = [1, inf)
+QQ_NAMES = ('q_band[0,0.4)', 'q_band[0.4,1)', 'q_band[1,inf)')
+# Sanaa: per run at most 15 % q < 0.4, at most 35 % 0.4 <= q < 1, 50 % q >= 1; her ruling of 29 Oct on the integer
+# split at PER_RUN = 18: 2 / 6 / 10 (11.1 % / 33.3 % / 55.6 %: both upper limits hold, the spare record goes to q >= 1).
+# Spread over the time thirds as evenly as possible (6 per third), [band 0, band 1, band 2] in time order:
+QQ_PER_THIRD = ((1, 2, 3), (1, 2, 3), (0, 2, 4))      # run totals 2 / 6 / 10
+# a band short of candidates passes its shortfall on, in this order (Sanaa: q >= 1 short -> 0.4-1 first; then q < 0.4 =
+# the supervisor's reading); the other two bands by the nearest band, the higher on a tie
+QQ_ROUTE = {2: (1, 0), 1: (2, 0), 0: (1, 2)}
+Q_BAND_LABEL = ('q_band = max(qphi_unc, q_D): qphi_unc = the uncapped Phi secant (q_unc, k >= 1), q_D = |D_k| / |D_{k-1}| '
+                '(with the net; stored q_D, else the rate-tested value; k = 0: the carried min(1, p), none for a '
+                'placeholder); finite values only, a non-finite secant or |d_k| / |D_k| = divergent (q >= 1 band), neither '
+                'secant = the lowest band (counted); never q_exact')
 NK_TOL, NK_MAXIT = 1e-12, 12        # the independent u*: full-Jacobian Newton-Krylov to 1e-12
 NEWTON_JACOBIAN = os.environ.get('G7_NEWTON_JACOBIAN', 'full')   # 'full' (ruling 3, default) | 'frozen' (switch, off)
 NEWTON_RTOL = 1e-12
@@ -282,24 +303,155 @@ def train_thirds(kinds, k_all, t_all, t0, T, per_run=PER_RUN, kmax=KMAX):
     return c, [max(0, per_run // N_THIRDS - n) for n in c]
 
 
-def draw_run(rng, kinds, k_all, t_all, t0, T, key, per_run=PER_RUN, sub_per_run=SUB_PER_RUN, kmax=KMAX):
+def draw_run(rng, kinds, k_all, t_all, t0, T, key, per_run=PER_RUN, sub_per_run=SUB_PER_RUN, kmax=KMAX, bands=None):
     """the two draws of one run (28 Oct): (training positions, sub-step positions).  Training: draw_thirds over the
     ORIGINAL-dt (three-step) candidates only, accepted and rejected attempts alike, with the chained generator rng (the
     same picks and generator state as the earlier all-candidate draw when a run has no sub-step candidate; a third short
     of candidates passes its shortfall to the other thirds, never to sub-steps).  Sub-steps: draw_thirds over the one-step
     candidates with sub_per_run (2 per third), by a separate generator seeded by (SEED, crc32(key)) -- the chain never
-    sees it; never trained on."""
+    sees it; never trained on.
+    bands (v3, '_loop' splits with --loop-draw qquota only): cand_band per candidate row -> the training draw is
+    draw_thirds_qquota over the same three-step rows with the same chained generator; None = draw_thirds (today's draw,
+    unchanged).  The sub-step draw is the same in both."""
     kinds = list(kinds)
     k_all, t_all = np.asarray(k_all, dtype=int), np.asarray(t_all, dtype=float)
     pos3 = np.array([i for i, kd in enumerate(kinds) if kd == 'three'], dtype=int)
     pos1 = np.array([i for i, kd in enumerate(kinds) if kd != 'three'], dtype=int)
-    idx = pos3[draw_thirds(rng, k_all[pos3], t_all[pos3], t0, T, per_run=per_run, kmax=kmax)] if len(pos3) else pos3
+    if bands is None:
+        idx = pos3[draw_thirds(rng, k_all[pos3], t_all[pos3], t0, T, per_run=per_run, kmax=kmax)] if len(pos3) else pos3
+    else:
+        b3 = np.asarray(bands, dtype=int)[pos3] if len(pos3) else pos3
+        idx = pos3[draw_thirds_qquota(rng, k_all[pos3], t_all[pos3], b3, t0, T, per_run=per_run, kmax=kmax)] \
+            if len(pos3) else pos3
     if len(pos1) and sub_per_run > 0:
         rs = np.random.default_rng([SEED, zlib.crc32(key.encode())])
         idx_sub = pos1[draw_thirds(rs, k_all[pos1], t_all[pos1], t0, T, per_run=sub_per_run, kmax=kmax)]
     else:
         idx_sub = pos1[:0]
     return idx, idx_sub
+
+
+# ------------------------------------------------------------------------------------------------ the q-quota draw (v2)
+def q_band(c):
+    """THE q of the in-loop q-quota draw (spec v3, Sanaa 29 Oct): q_band = max(qphi_unc, q_D) of one candidate's scalars,
+    all written during the run, so KNOWN AT DRAW TIME (q_exact needs u*, computed after the draw, and is never used):
+      qphi_unc = the uncapped Phi secant of pass k (rhem3 _passes_g7 qphi_u, the record's q_unc: |d_k| / |d_{k-1}| after a
+                 pass with no net, |d_k - d_{k-1} + D_{k-1}| / |D_{k-1}| after a net pass); k >= 1 only (absent at pass 0)
+      q_D      = |D_k| / |D_{k-1}|, the secant WITH the net correction of pass k.  rhem3 stores it as ent q_D only when the
+                 pass passed its rate test (or was a Phi-first accept); a rate-test reject (rate > 1, the 4th slow pass,
+                 a non-finite rate) raises before that, but the tested value is stored as ent rate_tested, which IS
+                 |D_k| / |D_{k-1}| on a net pass and |d_k| / |D_{k-1}| (= q_D, D = d) on a plain pass (review C, 29 Oct:
+                 without it every q_D > 1 pass would be missing).  So at k >= 1: q_D, else rate_tested.  At pass 0: the
+                 carried min(1, p) (the stored q_D; read as "the other one alone"), absent for a placeholder (p = its seed)
+    Returns (q, kind): kind 'divergent' (q = inf, the q >= 1 band) when a present secant, or the stored |d_k| ('d') or
+    |D_k| ('D'), is non-finite (a non-finite pass is divergent); 'finite' (q = the max of the present secants); 'missing'
+    (none present: q = None, the lowest band, counted).  Out of the loop (no net) q_D = qphi_unc at k >= 1."""
+    k = int(c.get('k', 0))
+    qp = c.get('q_unc') if k >= 1 else None
+    if k >= 1:
+        qd = c.get('q_D') if c.get('q_D') is not None else c.get('rate_tested')
+    else:
+        qd = c.get('q_D') if not int(c.get('placeholder', 1)) else None
+    norms = [float(c[x]) for x in ('d', 'D') if c.get(x) is not None]
+    vals = [float(x) for x in (qp, qd) if x is not None]
+    if not all(np.isfinite(v) for v in vals + norms):
+        return float('inf'), 'divergent'
+    if not vals:
+        return None, 'missing'
+    return max(vals), 'finite'
+
+
+def qband_of(q):
+    """0 = q < 0.4 (or None), 1 = 0.4 <= q < 1, 2 = q >= 1 (inf included)"""
+    if q is None:
+        return 0
+    return 2 if q >= QQ_EDGES[1] else (1 if q >= QQ_EDGES[0] else 0)
+
+
+def cand_band(c):
+    """the q-quota band of one candidate: qband_of(q_band(c)[0])"""
+    return qband_of(q_band(c)[0])
+
+
+def pick_qquota(rng, c, b, target):
+    """sum(target) rows of the candidate rows c (sorted) with bands b, target = [n_0, n_1, n_2] per band; each take by
+    the 1-D rule (rng.choice without replacement; a pool with no more rows than asked: all of it, no generator call):
+    (1) bands 2, 1, 0 in that order: min(target, pool) each; (2) the shortfalls in the same band order, each routed
+    through QQ_ROUTE[band] to what is left of the other bands.  All of c when len(c) <= sum(target) (as today)."""
+    c, b = np.asarray(c, dtype=int), np.asarray(b, dtype=int)
+    quota = int(sum(target))
+    if len(c) <= quota:
+        return list(c)
+    pools = {x: c[b == x] for x in (0, 1, 2)}
+    taken = {0: [], 1: [], 2: []}
+
+    def take(x, n):
+        pool = np.setdiff1d(pools[x], np.asarray(taken[x], dtype=int))
+        if n <= 0 or not len(pool):
+            return []
+        got = [int(v) for v in (pool if len(pool) <= n else rng.choice(pool, n, replace=False))]
+        taken[x] += got
+        return got
+    short = {}
+    for x in (2, 1, 0):
+        short[x] = int(target[x]) - len(take(x, int(target[x])))
+    for x in (2, 1, 0):
+        for y in QQ_ROUTE[x]:
+            if short[x] <= 0:
+                break
+            short[x] -= len(take(y, short[x]))
+    return taken[2] + taken[1] + taken[0]
+
+
+def draw_thirds_qquota(rng, k_all, t_all, b_all, t0, T, per_run=PER_RUN, kmax=KMAX, per_third=None):
+    """the in-loop q-quota draw: candidates = rows with k <= kmax; at most per_run of them -> all (as today); else third j
+    (time order) gets per_third[j] (band targets, sum per_run // 3) by pick_qquota; then the run's shortfall (thirds
+    with fewer candidates) is drawn by pick_qquota from the remaining candidates of all thirds, target = the run's band
+    totals minus what was drawn per band (clipped at 0; the excess over the need is removed from band 0, then 1, then
+    2).  b_all = cand_band per row; per_third None = QQ_PER_THIRD (read at call time)."""
+    k_all, t_all, b_all = np.asarray(k_all), np.asarray(t_all), np.asarray(b_all, dtype=int)
+    per_third = QQ_PER_THIRD if per_third is None else per_third
+    if len(per_third) != N_THIRDS or any(sum(t_) != per_run // N_THIRDS for t_ in per_third) or per_run % N_THIRDS:
+        raise ValueError('qquota: per_third %s does not fit per_run %d' % (per_third, per_run))
+    idx = np.nonzero(k_all <= kmax)[0]
+    if len(idx) <= per_run:
+        return idx
+    th = np.array([third_of(t, t0, T) for t in t_all[idx]])
+    sel = []
+    for j in range(N_THIRDS):
+        cj = idx[th == j]
+        sel += pick_qquota(rng, cj, b_all[cj], per_third[j])
+    left = np.setdiff1d(idx, np.asarray(sel, dtype=int))
+    need = per_run - len(sel)
+    if need > 0 and len(left):
+        got = [int(np.sum(b_all[np.asarray(sel, dtype=int)] == x)) if sel else 0 for x in (0, 1, 2)]
+        tgt = [max(0, sum(t_[x] for t_ in per_third) - got[x]) for x in (0, 1, 2)]
+        for x in (0, 1, 2):                              # sum(tgt) >= need; trim the excess from the low bands first
+            tgt[x] -= min(tgt[x], sum(tgt) - need)
+        sel += pick_qquota(rng, left, b_all[left], tgt)
+    return np.sort(np.asarray(sel, dtype=int))
+
+
+def qband_counts(cand, t0, T, pos=None, kmax=KMAX):
+    """[third][band] counts (bands QQ_NAMES, by q_band) over a run's three-step candidates with k <= kmax, or over the
+    candidate positions pos only (the drawn rows)"""
+    out = [[0] * len(QQ_NAMES) for _ in range(N_THIRDS)]
+    for c in (cand if pos is None else [cand[int(i)] for i in pos]):
+        if c.get('kind') != 'three' or int(c['k']) > kmax:
+            continue
+        out[third_of(c['t_step'], t0, T)][cand_band(c)] += 1
+    return out
+
+
+def q_band_kinds(cand, pos=None, kmax=KMAX):
+    """{'finite', 'divergent', 'missing'} counts of q_band over a run's three-step candidates with k <= kmax (or the
+    rows pos only): 'missing' = neither secant (lowest band), counted as the ruling asks"""
+    out = dict(finite=0, divergent=0, missing=0)
+    for c in (cand if pos is None else [cand[int(i)] for i in pos]):
+        if c.get('kind') != 'three' or int(c['k']) > kmax:
+            continue
+        out[q_band(c)[1]] += 1
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ the recorder
@@ -879,9 +1031,22 @@ def _strip(rec):
     return rec
 
 
+def _check_train_draw(split, train_draw):
+    """the training draw asked for a split: one of TRAIN_DRAWS; anything but 'thirds' on a '_loop' split only (the base
+    records of Job 1 are never redrawn)"""
+    if train_draw not in TRAIN_DRAWS:
+        raise SystemExit('train draw %r: one of %s' % (train_draw, TRAIN_DRAWS))
+    if train_draw != 'thirds' and not split.endswith('_loop'):
+        raise SystemExit('REFUSED: train draw %r on split %s: the q-quota draw is for the _loop splits only' % (
+            train_draw, split))
+
+
 def generate_run(root, split, case, label, rung, variant='picard', net_dir=None, rule=DEFAULT_RULE, ctx=None,
-                 verbose=True):
-    """one (case, rung) run -> its candidates, draw, targets and files (resumable: a drawn run is skipped)"""
+                 verbose=True, train_draw='thirds'):
+    """one (case, rung) run -> its candidates, draw, targets and files (resumable: a drawn run is skipped).
+    train_draw: 'thirds' (default, today's draw) | 'qquota' (v2 band quota, '_loop' splits only); one draw per split (a run
+    drawn under another one, or a split chain begun under another one, is refused: move it aside)"""
+    _check_train_draw(split, train_draw)
     d = os.path.join(sdir(root, split), case, label)
     mp = os.path.join(d, 'meta.json')
     key = '%s/%s' % (case, label)
@@ -890,7 +1055,13 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
         if _rjson(mp).get('draw_rule') != DRAW_RULE:
             raise RuntimeError('%s: drawn under draw rule %r, this code is %r (move the old root aside)' % (
                 d, _rjson(mp).get('draw_rule'), DRAW_RULE))
+        if _rjson(mp).get('train_draw', 'thirds') != train_draw:
+            raise RuntimeError('%s: drawn with train draw %r, this job asks %r (move the old root aside)' % (
+                d, _rjson(mp).get('train_draw', 'thirds'), train_draw))
         return _rjson(mp)
+    if ch['done'] and ch.get('train_draw', 'thirds') != train_draw:
+        raise RuntimeError('chain %s: %d runs drawn with train draw %r, this job asks %r (one draw per split: move the '
+                           'split aside)' % (split, len(ch['done']), ch.get('train_draw', 'thirds'), train_draw))
     order = ['%s/%s' % (c, l) for c, l, _ in labels(split)]
     nxt = order[len(ch['done'])] if len(ch['done']) < len(order) else None
     if nxt != key:
@@ -976,10 +1147,16 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     tc3, short = train_thirds(kinds, rec.k_all, rec.t_all, t0, T_end, per_run)
     stats.update(train_candidates_per_third=tc3, shortfall_per_third=short,
                  sub_candidates=sum(1 for x in kinds if x != 'three'))
+    # q_band bands of every candidate (v3; recorded under both draws, used by the draw under 'qquota' only)
+    bands = [cand_band(x) for x in rec.cand]
+    stats.update(q_band_names=list(QQ_NAMES), q_band_def=Q_BAND_LABEL,
+                 q_band_candidates_per_third=qband_counts(rec.cand, t0, T_end),
+                 q_band_kinds_candidates=q_band_kinds(rec.cand))
     fdres = []
     try:                                                 # the draw and the targets (numerical failures: this run only)
         if ok and rec.k_all and not probe:
-            idx, idx_sub = draw_run(rng, kinds, rec.k_all, rec.t_all, t0, T_end, key, per_run, sub_per_run)
+            idx, idx_sub = draw_run(rng, kinds, rec.k_all, rec.t_all, t0, T_end, key, per_run, sub_per_run,
+                                    bands=(bands if train_draw == 'qquota' else None))
             pos2f = dict(rec.files)
             cache = {}
             xp = sch.p.xp
@@ -1073,6 +1250,8 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
             stats[k_] = 0
         stats.update(per_third=[0] * N_THIRDS, nk_its=[], vs_accepted_max=0.0, failed_in_targets=1)
         rng.bit_generator.state = state_before
+    stats['q_band_drawn_per_third'] = qband_counts(rec.cand, t0, T_end, pos=sel)      # the rows written (none if failed)
+    stats['q_band_kinds_drawn'] = q_band_kinds(rec.cand, pos=sel)
     _wjson(os.path.join(d, 'candidates.json.gz'), rec.cand, gz=True)
     _wjson(os.path.join(d, 'steps.json.gz'), _strip(res.get('records', [])), gz=True)
     shutil.rmtree(rec.d, ignore_errors=True)
@@ -1091,7 +1270,7 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                                                          x['sub_kind'] == 'fallback'),
                                         divergent=sum(x['divergent'] for x in cand)),
                 selected_rows=sel, n_selected=len(sel), stats=stats, per_run=per_run,
-                draw_rule=DRAW_RULE, selected_rows_sub=sel_sub, n_selected_sub=len(sel_sub), stats_sub=stats_sub, sub_per_run=sub_per_run,
+                draw_rule=DRAW_RULE, train_draw=train_draw, selected_rows_sub=sel_sub, n_selected_sub=len(sel_sub), stats_sub=stats_sub, sub_per_run=sub_per_run,
                 kmax=KMAX, seed=SEED,
                 probe=probe, truncated_at=truncated, smoke=_SMK or None, fdcheck=fdres,
                 chain_state_before=state_before, chain_state_after=rng.bit_generator.state, counters=counters,
@@ -1102,23 +1281,30 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     _wjson(mp, meta)
     ch['done'] = ch['done'] + [key]
     ch['state'] = rng.bit_generator.state
+    if train_draw != 'thirds':                           # the split's draw (absent = 'thirds': the chains as before)
+        ch['train_draw'] = train_draw
     os.makedirs(sdir(root, split), exist_ok=True)
     _wjson(chain_path(root, split), ch)
     if verbose:
         print('  %s %s [%s]: dt %.4g, %d steps to T %.4g, %d stored (every %d): %d candidates %s, %d drawn (thirds %s, '
               'shortfall %s) + %d sub-step records apart, '
-              '%d with target, %d no root (%d accepted), %d sub-step fallbacks%s (%.0fs + %.0fs targets)' % (
+              '%d with target, %d no root (%d accepted), %d sub-step fallbacks%s (%.0fs + %.0fs targets); train draw %s, '
+              'q_band bands %s per third: candidates %s, drawn %s; q_band kinds drawn %s' % (
                   split, key, rule, dt, Nt, T, rec.n_stored, n_dt, len(rec.k_all), meta['candidates_by_kind'], len(sel),
                   stats['per_third'], stats['shortfall_per_third'], len(sel_sub), stats['with_target'], stats['no_root'],
                   stats['no_root_accepted'],
-                  int(counters.get('n_subfb', 0)), '' if ok else ' (FAILED: %s)' % err, wall_run, meta['wall_targets']),
+                  int(counters.get('n_subfb', 0)), '' if ok else ' (FAILED: %s)' % err, wall_run, meta['wall_targets'],
+                  train_draw, list(QQ_NAMES), stats['q_band_candidates_per_third'], stats['q_band_drawn_per_third'],
+                  stats['q_band_kinds_drawn']),
               flush=True)
     return meta
 
 
-def generate(root, split, case, variant='picard', net_dir=None, rule=DEFAULT_RULE):
-    """every rung of one case of the split, in the 1-D load order (one case per process: one context per process)"""
+def generate(root, split, case, variant='picard', net_dir=None, rule=DEFAULT_RULE, train_draw='thirds'):
+    """every rung of one case of the split, in the 1-D load order (one case per process: one context per process);
+    train_draw 'qquota' (v2) on a '_loop' split only"""
     set_variant(variant)
+    _check_train_draw(split, train_draw)
     if rule not in DATA_RULES:
         raise SystemExit('--data-rule %r: one of %s' % (rule, DATA_RULES))
     if split.endswith('_loop') and net_dir is None:
@@ -1134,7 +1320,7 @@ def generate(root, split, case, variant='picard', net_dir=None, rule=DEFAULT_RUL
             mp = os.path.join(sdir(root, split), c, l, 'meta.json')
             if not (os.path.exists(mp) and '%s/%s' % (c, l) in chain_load(root, split)['done']):
                 ctx = make_case(case, root)
-        generate_run(root, split, c, l, n, variant, net_dir, rule, ctx=ctx)
+        generate_run(root, split, c, l, n, variant, net_dir, rule, ctx=ctx, train_draw=train_draw)
 
 
 # ------------------------------------------------------------------------------------------------ loaders
@@ -1189,12 +1375,15 @@ def load_passes(splits_csv, root, cases=None, per_run=PER_RUN, kmax=KMAX, seed=S
     return list(iter_passes(splits_csv, root, cases, per_run, kmax, seed))
 
 
-def check(root, split, variant=None, rule=None):
+def check(root, split, variant=None, rule=None, train_draw=None):
     """the stage gate of one split: every run drawn in order under the job's data rule, every drawn record readable with
     finite arrays, targets only where a root was found, every design point with target records, accepted-attempt records
-    with a root, the Newton gates (convergence, d recomputed = recorded dup)"""
+    with a root, the Newton gates (convergence, d recomputed = recorded dup).  train_draw (None = not asked): every run's
+    meta 'train_draw' (absent = 'thirds') must be it; a base split is 'thirds' whatever is asked"""
     if variant is not None:
         set_variant(variant)
+    if train_draw is not None:
+        _check_train_draw(split, train_draw)
     rep = dict(split=split, record_set=record_set(split), runs=0, finished=0, failed=0, records=0, with_target=0,
                no_root=0, no_root_accepted=0, accepted=0, newton_unconverged=0, newton_unconverged_one=0,
                newton_L_not_at_iterate=0, newton_L_not_at_iterate_one=0, newton_L_not_at_iterate_three=0,
@@ -1213,6 +1402,9 @@ def check(root, split, variant=None, rule=None):
             rep.setdefault('failed_runs', []).append('%s/%s: %s' % (case, lab, m.get('fail')))
         if m.get('draw_rule') != DRAW_RULE:
             rep['problems'].append('%s: draw rule %r, this code is %r' % (dd, m.get('draw_rule'), DRAW_RULE))
+        td_ = m.get('train_draw', 'thirds')
+        if (not split.endswith('_loop') and td_ != 'thirds') or (train_draw is not None and td_ != train_draw):
+            rep['problems'].append('%s: train draw %r, the job is %r' % (dd, td_, train_draw or 'thirds'))
         if rule is not None and m.get('data_rule') != rule:
             rep['problems'].append('%s: data rule %r, the job is %r' % (dd, m.get('data_rule'), rule))
         if split.endswith('_loop') and (m.get('loop_net') or {}).get('variant') != _VAR[0]:
@@ -1339,6 +1531,10 @@ def _trainable_counts(dd, m):
         if T.keep_record(r, KMAX):
             out['trainable'] += 1
             out['trainable_newton'] += int(float(r.get('newton_ok', 0.0)) == 1.0 and 'xN' in r)
+            qi = float(r['q_in']) if r.get('q_in') is not None else float('nan')   # the trainer's q (train.record_q)
+            bq = qband_of(qi if np.isfinite(qi) else None)
+            out.setdefault('trainable_per_q_in_band', [0] * len(QQ_NAMES))[bq] += 1
+    out.setdefault('trainable_per_q_in_band', [0] * len(QQ_NAMES))
     return out
 
 
@@ -1352,8 +1548,21 @@ def report(root, split, variant=None):
         st = m.get('stats') or {}
         qt, qd, nrej, ndiv = [[], [], []], [[], [], []], [0, 0, 0], [0, 0, 0]
         cp = os.path.join(dd, 'candidates.json.gz')
+        qbc = qbd = qkc = qkd = None
         if os.path.exists(cp):
-            for x in _rjson(cp):
+            cl_ = _rjson(cp)
+            # the q_band band counts (v3 draw), recomputed from the candidates and the drawn rows for EVERY run (runs
+            # drawn before the switch included: the Job 1 draw's band counts); the run's own stats must agree
+            qbc = qband_counts(cl_, m['t0'], m['T_end'])
+            qbd = qband_counts(cl_, m['t0'], m['T_end'], pos=m.get('selected_rows') or [])
+            qkc, qkd = q_band_kinds(cl_), q_band_kinds(cl_, pos=m.get('selected_rows') or [])
+            for nm_, v_ in (('q_band_kinds_candidates', qkc), ('q_band_kinds_drawn', qkd)):
+                if st.get(nm_) is not None and st[nm_] != v_:
+                    raise ValueError('%s: %s %s in meta, %s from the candidates' % (dd, nm_, st[nm_], v_))
+            for nm_, v_ in (('q_band_candidates_per_third', qbc), ('q_band_drawn_per_third', qbd)):
+                if st.get(nm_) is not None and st[nm_] != v_:
+                    raise ValueError('%s: %s %s in meta, %s from the candidates' % (dd, nm_, st[nm_], v_))
+            for x in cl_:
                 if x.get('kind') != 'three':
                     continue
                 j3 = third_of(x['t_step'], m['t0'], m['T_end'])
@@ -1366,7 +1575,11 @@ def report(root, split, variant=None):
                 nrej[j3] += int(not x.get('accepted'))
                 ndiv[j3] += int(x.get('divergent', 0))
         tr = _trainable_counts(dd, m)
-        rows.append(dict(case=case, rung=lab, dt=m.get('dt'), Nt=m.get('Nt'), n_dt=m.get('n_dt'), T_end=m.get('T_end'),
+        rows.append(dict(case=case, rung=lab, family=m.get('family'), split=split, train_draw=m.get('train_draw', 'thirds'),
+                         q_band_names=list(QQ_NAMES), q_band_def=Q_BAND_LABEL,
+                         q_band_candidates_per_third=qbc, q_band_drawn_per_third=qbd, q_band_kinds_candidates=qkc,
+                         q_band_kinds_drawn=qkd,
+                         dt=m.get('dt'), Nt=m.get('Nt'), n_dt=m.get('n_dt'), T_end=m.get('T_end'),
                          drawn_vs_trainable=tr,
                          tau=m.get('tau'), finished=m.get('finished'), candidates=m.get('n_candidates'),
                          candidates_by_kind=m.get('candidates_by_kind'), drawn=m.get('n_selected'),
@@ -1394,6 +1607,30 @@ def report(root, split, variant=None):
                          + int((m.get('counters') or {}).get('n_reject_nonfinite_rate', 0) or 0),
                          wall_targets=m.get('wall_targets')))
     return rows
+
+
+def qband_table(rows):
+    """per (split, family, rung): runs, train draw(s), and the q_band band counts [band] of the candidates and of the
+    drawn rows (summed over thirds and runs), plus per third [third][band] -- the report's band table (spec v2)"""
+    out = {}
+    for r in rows:
+        key = '%s/%s/%s' % (r.get('split'), r.get('family'), r.get('rung'))
+        o = out.setdefault(key, dict(runs=0, train_draw=[], bands=list(QQ_NAMES), q=Q_BAND_LABEL,
+                                     trainable_per_q_in_band=[0] * len(QQ_NAMES),
+                                     candidates=[0] * len(QQ_NAMES), drawn=[0] * len(QQ_NAMES),
+                                     candidates_per_third=[[0] * len(QQ_NAMES) for _ in range(N_THIRDS)],
+                                     drawn_per_third=[[0] * len(QQ_NAMES) for _ in range(N_THIRDS)]))
+        o['runs'] += 1
+        for b_, n_ in enumerate((r.get('drawn_vs_trainable') or {}).get('trainable_per_q_in_band') or []):
+            o['trainable_per_q_in_band'][b_] += n_
+        if r.get('train_draw') not in o['train_draw']:
+            o['train_draw'].append(r.get('train_draw'))
+        for nm_, src in (('candidates', 'q_band_candidates_per_third'), ('drawn', 'q_band_drawn_per_third')):
+            for j, v in enumerate(r.get(src) or []):
+                for b_, n_ in enumerate(v):
+                    o[nm_][b_] += n_
+                    o[nm_ + '_per_third'][j][b_] += n_
+    return out
 
 
 FD_EPS_REL = 1e-3                   # the base FD step, relative: eps = FD_EPS_REL (1 + |u|) / |v| (scheme norm)
@@ -1671,6 +1908,9 @@ def _cli(a):
     ap.add_argument('--variant', default='picard', choices=VARIANTS)
     ap.add_argument('--data-rule', choices=DATA_RULES, default=DEFAULT_RULE)
     ap.add_argument('--net')
+    ap.add_argument('--loop-draw', choices=TRAIN_DRAWS, default=None,
+                    help="the training draw of a '_loop' split (generate, check): thirds (default, today's draw) | qquota "
+                         '(v3: band quota by q_band = max(qphi_unc, q_D) per time third)')
     ap.add_argument('--report')
     ap.add_argument('--out')
     ap.add_argument('--reeval', action='store_true',
@@ -1690,13 +1930,19 @@ def _cli(a):
         return 0
     if x.cmd == 'generate':
         os.environ.setdefault('XLA_FLAGS', '--xla_gpu_deterministic_ops=true')
-        generate(x.root, x.split, x.case, x.variant, x.net, x.data_rule)
+        generate(x.root, x.split, x.case, x.variant, x.net, x.data_rule, train_draw=x.loop_draw or 'thirds')
         return 0
     if x.cmd == 'report':
         rows = report(x.root, x.split, x.variant)
+        tab = qband_table(rows)
         if x.out:
             _wjson(x.out, rows)
+            _wjson((x.out[:-5] if x.out.endswith('.json') else x.out) + '_q_band.json', tab)
         print(json.dumps(rows, indent=1, default=_jd))
+        for k_, o in tab.items():                        # per (split, family, rung): the q_band band counts
+            print('== q_band bands %s: %d runs, train draw %s; bands %s: candidates %s, drawn %s, trainable (by q_in) %s; '
+                  'drawn per third %s' % (k_, o['runs'], o['train_draw'], o['bands'], o['candidates'], o['drawn'],
+                                          o['trainable_per_q_in_band'], o['drawn_per_third']))
         return 0
     if x.cmd == 'fdcheck':
         if x.from_json:
@@ -1725,7 +1971,8 @@ def _cli(a):
                       'OK' if out['ok'] else 'FAILED: %s' % out['problems']))
         print(json.dumps(out, indent=1, default=_jd))
         return 0 if out['ok'] else 2
-    ok, rep = check(x.root, x.split, x.variant, x.data_rule)
+    ok, rep = check(x.root, x.split, x.variant, x.data_rule,
+                    train_draw=x.loop_draw)          # None = not asked; qquota on a base split is refused
     print(json.dumps(rep, indent=1, default=_jd))
     if x.report:
         _wjson(x.report, dict(rep, ok=ok))
