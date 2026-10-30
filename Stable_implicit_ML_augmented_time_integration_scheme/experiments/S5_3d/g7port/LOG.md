@@ -841,3 +841,25 @@ g7port_stages.sh. Laptop code in the worktree (branch g7port-3d), uncommitted un
   complete model is a no-op, train.py 533-541) and val_oof_newton (ok mark + `validate --regate`, same splits/also). 2N's guard
   allows 2P and 2P's guard allows 2N. 2N's `haveok` does not check the mark's writer: the runbook's step 2c checks that
   no newton_loop1 records/models/marks exist (Job 2 never reaches data_loop_newton: VARIANTS="picard newton").
+
+## 39. NN1 that predicts u0 itself: one packed job (Sanaa 30 Oct; branch nn1u-3d-20261030 off 3f9ffb32; Opus coder)
+- Order: out- and in-loop NN1 in 3-D, 4 arms (absolute u0 = m + sigma g / increment u0 = u_n + s g) x (inputs R / free),
+  3 seeds each, 3-D NN1 recipe, no sweep; selection by val loss; cost to converge reported (verdict). Plan
+  spec/NN1_3d_u0_direct_PLAN.md sections 9-10 (section 10 = the 30 Oct rulings and their reasons).
+- Data finding (STOP reported, then approved): no existing record holds NN1's inputs (Job 1 r_*.npz hold u, un, dup,
+  dup_prev, kappa, ustar, xN; the history spool is deleted; the 26 Oct NN1 records hold float32 correction channels only).
+  Sanaa approved the base-lane NN1 data stage and the in-loop data runs.
+- Cells: q > 1 (rate > 1 rejections in >= 10 % of steps, Job 1) OR design CFL > 1 -> 49 cells (38 train / 11 val), records
+  incl. the steps after a sub-step fallback (after_fallback = 1) ~585. Why NN1 never ran after a fallback: rhem3.py:898-900
+  resets e_prev, :1193-1194 forces the rational start on a first step, :1471-1482 a first step has no retry; the history
+  stays Delta-t-uniform (:831). First-step override (RHEM3U) ON in the in-loop lanes (ruled).
+- rhem3.py and every file the running 2P job gates are unchanged; models3d.py gains a float64 option (float32 path
+  byte-identical to 3f9ffb32, tested). Own stamp nn1u_stamp.py writes only nn1u_job.slurm.
+- Tests (laptop u1venv, 4^3 toy, real modules): run 2 = 9 passed, 1 failed (test 9: a 2-epoch toy A-arm net did not beat
+  the mean-field zero net -> toy recipe raised). Fresh Opus reviewer: D1 BLOCKING (lazy u_R solved with L at the failed
+  iterate) FIXED (_uR_now re-forms L at u_n; test 5b now a real forced rate fallback, lazy == eager bit for bit); D2 the
+  free arms still build the u_R right-hand side in rhem3 -> measured apart (pre_nn1_wall) and declared in the start-cost
+  table; D3 verdict now per band with base and lane accepted error, retries, 'n/a' on non-finite; D4 selection matches the
+  ruled reject kinds exactly + attempt_rates > 1 (recount: still 49 cells, 0 changed); D5 q n/a counted per row; D6-D8
+  fixed; gate = best val < own init val (plan 9.5; zero net reported). The post-fix test run was killed by the laptop's
+  memory reaper after test 1: NOT rerun (rerun required before deploy).
