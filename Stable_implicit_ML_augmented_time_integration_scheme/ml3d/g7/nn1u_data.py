@@ -106,7 +106,10 @@ def _rate_reject(r):
 def cell_stats(run_dir):
     """one Job 1 run: dict(case, rung, split, dt, cfl, rung_value, family, n_steps, n_rate_reject, f_rate_reject)"""
     m = D._rjson(os.path.join(run_dir, 'meta.json'))
-    st = [r for r in D._rjson(os.path.join(run_dir, 'steps.json.gz'))
+    sp_ = os.path.join(run_dir, 'steps.json.gz')
+    if not os.path.exists(sp_):                          # the test fixtures hold the same file uncompressed (LF-only tree)
+        sp_ = os.path.join(run_dir, 'steps.json')
+    st = [r for r in D._rjson(sp_)
           if isinstance(r, dict) and r.get('kind') in ('three_step', 'three_step_substep_fallback')]
     nrej = sum(1 for r in st if _rate_reject(r))
     R = m.get('rung') or {}

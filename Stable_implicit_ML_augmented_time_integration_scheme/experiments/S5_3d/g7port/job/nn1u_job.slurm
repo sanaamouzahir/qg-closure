@@ -80,7 +80,7 @@ chk $D/experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uni
 chk $D/experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/setup/numerical_setup.json aaae1b55463b101a7f6079094497bd537d495e74aea1d994faac958ed78c0e6e
 chk $D/ml3d/nn1u.py 191520d34c79fe41898607f1638eb3cd507bd08c48b3b17e2da44efcadca9f43
 chk $D/ml3d/g7/nn1u_scheme.py d7053c967c7631bde84a95820d2ee80e5d7ecf6dc3a09d35dd8278efb86ebcf0
-chk $D/ml3d/g7/nn1u_data.py f17720c704c56e918946cfc0295c2eefab92331c41d68561ed0d166a5a9bd195
+chk $D/ml3d/g7/nn1u_data.py 0a44842e1053909c1d9bdaf7c3dd6889c07b56494f078f835968a3d496c1b0ac
 chk $D/ml3d/g7/nn1u_train.py 26c8262097ac93ff4544999a3e24b69062027b8cc5ccee44e3b9aa459f33e7fa
 chk $D/ml3d/g7/nn1u_validate.py 85d5530ca024028d9b1828067f4efd6b5da611035f7d71072b906e40002b2d5b
 chk $D/ml3d/nn12.py 61e0246560cdb09bf70d80f9b85f80a6f5d704ed3daa3a9ffd682618e763b61f
