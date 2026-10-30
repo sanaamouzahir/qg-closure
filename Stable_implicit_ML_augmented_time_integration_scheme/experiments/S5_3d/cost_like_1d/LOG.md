@@ -68,3 +68,38 @@ One fresh-context reviewer, read-only, 30 Oct (a first reviewer stalled and was 
 9. Φ-first exit pays axpy without vop; a rejected last pass pays no update → both corrected.
 11. docstring and dead constant fixed; the competitor inventory printed in BREAKEVEN_3D.md.
 Stated, not changed: 8. f_count counts the f of the kept charges (no f is ever excluded, so equal to 1-D's). 10. the Newton wall intervals include one host sync and two uncounted diagnostic norms per residual (small upward bias, mostly on c_N0).
+
+## 9. Reuse phase (Sanaa redirect + approval, 30 Oct)
+- `c3d.slurm` / `c3d_smoke_cpu.slurm` WITHDRAWN (existing records are reused, nothing regenerated). Inventory and plan: `REUSE_PLAN.md`.
+- New: `code/c3d_recost.py`. It reads every existing run (S5 / nn12 / cam / wle / lp cell rows; the g7port records `meta.json` + `steps.json.gz` on the pool). Per run it gives:
+  - per part the count n_i, the price p_i and n_i·p_i;
+  - T_all = Σ n_i p_i over every part, at timed prices;
+  - the recorded wall, the residual wall − T_all and the ratio T_all / wall;
+  - Cmeas (the 1-D convention).
+  - Outputs: `COST_BREAKDOWN_3D.md` (one row per run, per (case, Δt, method)) and `cost_components.csv`.
+  - The g7port walls INCLUDE the data recorder; the table says so. Their wall = the sum of the steps that carry a ledger (the start ramp has none; its wall is listed apart).
+- New: `code/c3d_gaps.py`.
+  - `g7eval` (gap 1): the nn12_job evaluation path unchanged (nnj.run_arm: rules g7 + warm start on, S5R.cell, nnj's rungs and windows, repeats 1 as nn12). Arms: the pinned g7 nets on the six test cases, plus plain g7 on HOT / SLAB.
+  - `rk3fam` (gap 3): RK3 whole runs on the val family points, M ∈ {0.5, 1, 1.5, 2} × h_RK3, error vs the point's own RK3 at h_RK3/4 (that reference's own error is not computed: stated).
+  - Gap 2 = `c3d.py select / measure` on the HIGH-q test-case cells, 2 measured steps per cell (`C3D_STEPS`).
+- `c3d.py prices`:
+  - `--seed-table` copies an existing step_profile table (same GPU model, refused otherwise) and appends only the missing keys.
+  - `--models3d` prices the older ml3d nets no table holds (nn[learned_estimate], nn[learned_predictor]) with ml3d/nnprice.net_price_calls.
+- Job: `c3d_reuse.slurm` + `code/c3d_reuse_stages.sh`, ONE packed GPU job. Stages: prices → recost of the existing records → gap 1 → gap 3 → gap 2 → recost + report. The recost is CPU work done inside the same job (it needs the new price tables; no separate CPU job). 43 sha gates; dry run rc 0.
+
+## 10. Review of the reuse code (one fresh-context reviewer, read-only, 30 Oct)
+Verdict: 0 blockers, 4 major, 4 minor; all fixed.
+- **T_all, the g7port reader, the cell reader, the Cmeas path, imports, gates:** checked correct.
+- **g7eval:** confirmed to reproduce the nn12 evaluation conditions.
+
+Fixes:
+1. **Price lookup is now merged key by key.** Order: the row's own table (nnj copies holding the nn12 net / feature keys), then this job's completed copies, then step_profile, then nn12. Before, every nn12 ML-arm row came out "unpriced".
+2. **Grid size from the case label.** 128³ runs now find their N128 tables; the g7 net points are N³.
+3. **rk3fam resume.** It skips a point whose rungs are done, and stores and reloads the reference state (npz under work/), so a requeue no longer redoes the references.
+4. **g7port walls labelled.** They include the data recorder AND compile (one cold march each), stated in the header and the row flag.
+5. **Recost books norms as bookkeeping**, as c3d.step_total does.
+6. **INFO label:** "informational, not priced".
+7. **Empty val list now stops the job** (it used to pass silently without pipefail).
+8. **Log directory.** The sbatch line now creates the `-o` log directory.
+
+Lesson checker: the remaining S12 findings are prose in a docstring / string; the other flagged lines are waived with reasons.

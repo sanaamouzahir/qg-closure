@@ -1037,7 +1037,7 @@ def measure(a):
 
 
 # ------------------------------------------------------------------------------------------------ prices
-def price_extras(cx, nets):
+def price_extras(cx, nets, models3d=()):
     """{key: callable} of the keys this study counts beyond prices3d.price_keys: dL_apply (the derivative of the heat
     Jacobian applied, forward mode as rhem3._dLv), axpy at n / 2, n / 4, n / 8 (the slope for the arithmetic net price),
     the g7 feature build (kappa included, as it is booked) and each net's forward on real channels"""
@@ -1064,6 +1064,10 @@ def price_extras(cx, nets):
         x = build()
         extra[LG.net_key(net)] = (lambda net=net, x=x: net.infer(x))
         extra["feat[pass_channels_g7]"] = build
+    if models3d:                                          # the older ml3d nets of the 25-26 Oct campaigns whose forward
+        from ml3d import nnprice                          # no table holds (e.g. nn[learned_estimate]): nnprice's own
+        nts = nnprice.load_trained(list(models3d))        # inputs per net kind, keyed by the manifest name
+        extra.update(nnprice.net_price_calls(prob, u0, nts, h=cx["h_rk3"], fields=fl))
     return extra
 
 
@@ -1080,7 +1084,27 @@ def price_table(a):
     root = os.path.join(a.out, "prices", CAMPAIGN)
     gpu = PZ.gpu_model()
     path = LG.price_table_path(root, cx["case"], cx["N"], gpu)
-    extra = price_extras(cx, a.nets or [])
+    extra = price_extras(cx, a.nets or [], getattr(a, "models3d", None) or [])
+    seed = getattr(a, "seed_table", None)
+    if not os.path.exists(path) and seed:
+        # REUSE (Sanaa 30 Oct): an existing table of this case (step_profile_20261022, same GPU model) is COPIED here
+        # (csv + its json twin, bytes unchanged) and only the keys it lacks are measured and appended to the copy
+        import shutil
+        if not os.path.isfile(seed):
+            raise Refused("seed price table %s missing" % seed)
+        rows = LG.load_prices(seed)
+        import csv as _csv
+        with open(seed, newline="") as fh:
+            g_ = {r.get("gpu", "") for r in _csv.DictReader(fh)}
+        if g_ != {gpu}:
+            raise Refused("seed table %s was measured on %s, this node is %s" % (seed, sorted(g_), gpu))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        shutil.copyfile(seed, path)
+        js = LG.price_json_path(seed)
+        if os.path.isfile(js):
+            os.makedirs(os.path.dirname(LG.price_json_path(path)), exist_ok=True)
+            shutil.copyfile(js, LG.price_json_path(path))
+        say("prices %s: seeded from %s (%d keys)" % (cx["case"], seed, len(rows)))
     if os.path.exists(path):
         have = set(LG.load_prices(path))
         miss = {k: v for k, v in extra.items() if k not in have}
@@ -1123,6 +1147,8 @@ def main(argv=None):
     ap.add_argument("--arm", choices=ARMS, default=None)
     ap.add_argument("--net", default=None)
     ap.add_argument("--nets", nargs="*", default=None, help="prices: the net folders whose forward keys are priced")
+    ap.add_argument("--models3d", nargs="*", default=None, help="prices: ml3d (models3d) net folders to price too")
+    ap.add_argument("--seed-table", default=None, help="prices: an existing table of the case to copy and complete")
     ap.add_argument("--expect-sha", default=None)
     ap.add_argument("--force", action="store_true", help="measure a cell that is not high-q")
     ap.add_argument("--all", action="store_true", help="order: every cell, not only the high-q ones (smoke)")

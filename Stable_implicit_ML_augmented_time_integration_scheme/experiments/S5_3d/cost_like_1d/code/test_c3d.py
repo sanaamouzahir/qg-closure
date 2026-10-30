@@ -36,8 +36,10 @@ import numpy as np  # noqa: E402
 
 import breakeven_core as BC  # noqa: E402
 import c3d as C  # noqa: E402
+import c3d_gaps as GP  # noqa: E402  (imports nnj -> s5_run before jax)
+import c3d_recost as RC  # noqa: E402
 
-TMP = tempfile.mkdtemp(prefix="c3d_test_")
+TMP = tempfile.mkdtemp(prefix="c3d_test_", dir=os.path.join(tempfile.gettempdir(), "claude"))   # a deletable folder
 MADE = []
 HOI_1D = os.environ.get("C3D_HOI_1D", r"C:\Users\mouza\Downloads\qg-closure\HighOrderIntegration_18oct_v2\HighOrderIntegration"
                                       r"\HighOrderIntegration\ml\nn2_1d_cost_breakeven\breakeven_core.py")
@@ -350,13 +352,98 @@ def test_real_contexts_16():
             cell, cx["dt"], cx["Nt"], cx["h_rk3"], cx["N"], len(ex)))
 
 
+# ------------------------------------------------------------------------------------------------ (9) recost from records
+def test_recost_real_records():
+    """the recost on REAL fetched records (laptop copies of nn12_job, read only): its kept-part model time with the
+    timed net prices equals nn12_job's own T_model_s (nnj.price_cell: the same table, feature builds / kappa / speed
+    excluded) to rounding, run by run (L003); and a synthetic g7port run folder (meta.json + steps.json.gz) is read,
+    its steps' ledgers summed, its recorder flag set and its ramp wall kept apart"""
+    import gzip
+    root = os.path.join(_MAINEXP, "S5_3d", "nn12_job", "run_20261026")
+    if not os.path.isdir(root):
+        print("(9) SKIP: no nn12_job copy on this machine")
+        return
+    out = os.path.join(TMP, "recost")
+    MADE.append(out)
+    g7 = os.path.join(TMP, "pool")
+    MADE.append(g7)
+    d = os.path.join(g7, "n2_v3_3d_picard_loop1", "val", "KH_dU0.88_a0.032_k0.002143", "r2")
+    os.makedirs(d)
+    json.dump(dict(dt=0.00895, wall=10.0, finished=True, counters={"n_subfb": 1},
+                   loop_net={"weights_sha256": "58901b3c"}), open(os.path.join(d, "meta.json"), "w"))
+    steps = [dict(kind="start_ramp1d", wall_s=0.5),
+             dict(kind="three_step", wall_s=1.0, ledger={"pass|f": 3, "einv|solve_r": 2, "einv|gmres_it_r": 7,
+                                                        "einv|vcycle_r": 7, "main|kappa": 4, "netpass|nn[n2_v3_3d_picard]": 2}),
+             dict(kind="three_step_substep_fallback", wall_s=2.0, ledger={"pass|f": 5, "main|L_form[3d]": 1})]
+    with gzip.open(os.path.join(d, "steps.json.gz"), "wt") as fh:
+        json.dump(steps, fh)
+    runs = RC.read_cells([root]) + RC.read_g7port(g7)
+    assert RC.grid_n("KHr_128") == 128 and RC.grid_n("KH_dU0.88_a0.032_k0.002143") == 64 and RC.grid_n("TGVL_64") == 64
+    pr_roots = [os.path.join(root, "prices")]
+    n_cmp = 0
+    for r in runs:
+        pr, path, flag = RC.find_price(r["case"], pr_roots)
+        if r["source"] == "g7port":
+            assert r["recorder"] and r["wall"] == 3.0 and r["wall_no_ledger_steps"] == 0.5 and r["steps_with_ledger"] == 2
+            tot = {}
+            for (c_, k_), v in r["counts"].items():
+                tot[k_] = tot.get(k_, 0) + v
+            assert tot == {"f": 8, "solve_r": 2, "gmres_it_r": 7, "vcycle_r": 7, "kappa": 4, "nn[n2_v3_3d_picard]": 2,
+                           "L_form[3d]": 1}, tot
+            assert flag.startswith("family fallback"), flag
+            continue
+        f = json.load(open(r["file"]))
+        if pr is None or f.get("cost_status") != "ok":
+            continue
+        rc = RC.recost(r, pr)
+        if rc.get("nn_price") == "arithmetic":
+            continue
+        t_nofeat = sum(x["t"] for x in rc["rows"] if not x["part"].startswith("feature build"))   # nnj: all but feat/kappa/speed
+        assert abs(t_nofeat - f["T_model_s"]) <= 1e-9 * max(1.0, f["T_model_s"]), (r["file"], t_nofeat, f["T_model_s"])
+        assert not rc["missing"] and abs(rc["T_all"] - sum(x["t"] for x in rc["rows"])) <= 1e-12 * max(1.0, rc["T_all"])
+        n_cmp += 1
+    assert n_cmp >= 50, n_cmp
+    RC.write(out, RC.attach(runs, pr_roots), pr_roots)
+    md = open(os.path.join(out, "md", RC.CAMPAIGN, "COST_BREAKDOWN_3D.md"), encoding="utf-8").read()
+    assert "INCLUDE THE DATA RECORDER" in md and "| yes (recorder + compile in the wall) |" in md
+    print("(9) recost from records: sum n_i p_i without the feature builds = nn12_job's own T_model_s on %d real runs; g7port reader (steps summed, "
+          "recorder flagged, ramp wall apart, family table fallback) ok; COST_BREAKDOWN_3D.md written" % n_cmp)
+
+
+# ------------------------------------------------------------------------------------------------ (10) the gap runs
+def test_gap_runs_16():
+    """gap 1 and gap 3 entry points on the REAL JAX-Fluids stack at 16^3 (tiny): g7eval through nnj.run_arm + S5R.cell on
+    TGV16 (6 steps, a toy-weight g7 net, 1 timed repeat) and rk3fam on a val family point over a 3-step window; both
+    write rows the recost reads and prices"""
+    os.environ["G7_N_GRID"] = "16"
+    nd = toy_net()
+    out = os.path.join(TMP, "gaps")
+    MADE.append(out)
+    assert GP.main(["g7eval", "--out", out, "--case", "TGV16", "--arm", "g7picard", "--net", nd, "--Ms", "4",
+                    "--repeats", "1"]) == 0
+    row = json.load(open(os.path.join(out, "json", "cells", "g7picard", "TGV16_M4.json")))
+    assert row["status"].startswith("ok") and row["ledger"].get("nn[n2_toy_picard]", 0) > 0, (row["status"], row["ledger"])
+    assert row["wall_s"] > 0 and row["counts_identical_over_repeats"] is not False
+    from ml3d.g7 import families as Fm
+    kh = next(p for p, _f, _q in Fm.points("val") if p.startswith("KH"))
+    X = __import__("ml3d.g7.data", fromlist=["x"]).make_case(kh, C.setup_root(out))
+    assert GP.main(["rk3fam", "--out", out, "--point", kh, "--repeats", "1", "--T", repr(3.0 * float(X["h_rk3"]))]) == 0
+    rr = [json.load(open(os.path.join(out, "json", "rk3_family", f))) for f in sorted(os.listdir(os.path.join(
+        out, "json", "rk3_family"))) if "_M" in f]
+    assert len(rr) == len(GP.RK3_FAM_M) and all(r["ledger"]["f"] == 3 * r["Nt"] for r in rr), [r.get("ledger") for r in rr]
+    runs = RC.read_cells([out])
+    assert {r["method"] for r in runs} == {"g7picard", "rk3_family"}, {r["method"] for r in runs}
+    print("(10) gap runs at 16^3: g7eval (nnj path) row with the g7 net charged, %d RK3 family rungs (3 f per step), both "
+          "read by the recost" % len(rr))
+
+
 if __name__ == "__main__":
     import jax
     jax.config.update("jax_enable_x64", True)
     try:
         for t in (test_core_verbatim, test_core_identities, test_cost_convention, test_competitors,
                   test_pass_counts_equal_production, test_end_to_end_toy, test_ark3_refused_in_slurm,
-                  test_real_contexts_16):
+                  test_real_contexts_16, test_recost_real_records, test_gap_runs_16):
             t()
         print("ALL PASS")
     finally:

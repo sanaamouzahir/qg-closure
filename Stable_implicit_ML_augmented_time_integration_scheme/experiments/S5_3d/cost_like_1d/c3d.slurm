@@ -1,4 +1,5 @@
 #!/bin/bash
+# WITHDRAWN (Sanaa, 30 Oct): existing records are reused, not regenerated -- see c3d_reuse.slurm and REUSE_PLAN.md.
 #SBATCH -p mit_preemptable
 #SBATCH --gres=gpu:l40s:1
 #SBATCH --exclude=node3006          # CUDA init fails on this node (memory orcd-bad-node3006)
@@ -48,10 +49,16 @@ echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (cost_like_1d/code/c3d_stamp.py)
-chk $D/experiments/S5_3d/cost_like_1d/code/c3d.py 91201b0519bf06e2b8ff8d2ebc3b3e9173141bd86813725c2bccedd7b22f9b87
+chk $D/experiments/S5_3d/cost_like_1d/code/c3d.py dfbd1f7a04ea12e6f3b5bcf47c81896efed50bc862eb7cf47d6fb46d30cb6de2
 chk $D/experiments/S5_3d/cost_like_1d/code/c3d_report.py 6c62f2140b6c70bdfd7834925e9afcb35ff45e4e3e5c9fcf413703b849abcd9e
 chk $D/experiments/S5_3d/cost_like_1d/code/breakeven_core.py b9d5933e676a284fb639e75314123688c7ac6c71235ac1fa6ddf8ea14e361681
 chk $D/experiments/S5_3d/cost_like_1d/code/c3d_stages.sh 9475087056a4b438e0130f91791a83aab30a9450ba43cc7025fd6e4c0d90451f
+chk $D/experiments/S5_3d/cost_like_1d/code/c3d_gaps.py 18b97fb82c9ae3e5edb6888b387dc54849318f59aa768c1caaed8a84c5e6175e
+chk $D/experiments/S5_3d/cost_like_1d/code/c3d_recost.py 3f701d7c68c87bd673e0a6f72109cc0da48956aa627352d52fd7f13fef6833d2
+chk $D/experiments/S5_3d/cost_like_1d/code/c3d_reuse_stages.sh c8beb376bcfcad8375133184ce702881227319e04d36957441c4e6f6ebf5ee2e
+chk $D/experiments/S5_3d/nn12_job/code/nnj.py c125d28f6eff398f1bb732be73d17512443d85e765b809599ddb589f70cadeb8
+chk $D/ml3d/nnprice.py 3d913543f6732031e60a40efe13475dbe08710821d2c29a1d7599bbb76caee72
+chk $D/ml3d/models3d.py 951992d0528227422dfcb263143b7ff6968109722febfd805896189a249aeec8
 chk $D/integrators/scheme/rhem3.py f933a3016a84ddc65d0b51e2e8c280d22872bb22d68081812034e467325a9b13
 chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
 chk $D/integrators/scheme/march3.py 3aee132d5ffa156c572f7de1e16f3fbf7f281afbb4f9d4b916c5b7cb45db1a97

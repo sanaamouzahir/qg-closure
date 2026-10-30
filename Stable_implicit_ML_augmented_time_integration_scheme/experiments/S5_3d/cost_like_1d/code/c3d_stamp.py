@@ -9,11 +9,14 @@ import sys
 CODE = os.path.dirname(os.path.abspath(__file__))
 STUDY = os.path.dirname(CODE)
 SI = os.path.dirname(os.path.dirname(os.path.dirname(STUDY)))
-SLURMS = ("c3d.slurm", "c3d_smoke_cpu.slurm")
+SLURMS = ("c3d.slurm", "c3d_smoke_cpu.slurm", "c3d_reuse.slurm")
 BEGIN, END = "#SHA-BEGIN (cost_like_1d/code/c3d_stamp.py)", "#SHA-END"
 GATED = [
     "experiments/S5_3d/cost_like_1d/code/c3d.py", "experiments/S5_3d/cost_like_1d/code/c3d_report.py",
     "experiments/S5_3d/cost_like_1d/code/breakeven_core.py", "experiments/S5_3d/cost_like_1d/code/c3d_stages.sh",
+    "experiments/S5_3d/cost_like_1d/code/c3d_gaps.py", "experiments/S5_3d/cost_like_1d/code/c3d_recost.py",
+    "experiments/S5_3d/cost_like_1d/code/c3d_reuse_stages.sh", "experiments/S5_3d/nn12_job/code/nnj.py",
+    "ml3d/nnprice.py", "ml3d/models3d.py",
     "integrators/scheme/rhem3.py", "integrators/scheme/rhem2.py", "integrators/scheme/march3.py",
     "integrators/tools/ledger3d.py", "integrators/tools/cost3d.py", "integrators/tools/prices3d.py",
     "integrators/baseline/rk3.py", "integrators/baseline/ark3.py", "integrators/rhs/jaxfluids_heat.py",
