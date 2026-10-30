@@ -416,12 +416,17 @@ def zero_net_loss(Gv):
 
 
 def _digest(G, Gv):
+    """sha256 of the train + val arrays (fit's resume cfg).  The bytes are fed through the buffer protocol (a zero-copy
+    memoryview), never via x.tobytes(): tobytes() copied the whole group (2525 x 23 x 64^3 float32 = 57 GiB for the
+    in-loop Picard train set) and pushed Job 2P (27285019) past --mem=192G (OOM, DIAG_20261030_2P_OOM.md).  The hashed
+    byte stream is identical, so the digest -- and every fit_state.pkl cfg written under it -- is unchanged."""
     h = hashlib.sha256()
     for D in (G, Gv):
         for n, (a, b, w) in D.items():
             for x in (a, b, w):
                 h.update(repr((np.shape(x), str(np.asarray(x).dtype))).encode())
-                h.update(np.ascontiguousarray(x).tobytes())
+                x = np.ascontiguousarray(x)              # a no-op (no copy) for _groups' arrays, which are C-contiguous
+                h.update(memoryview(x).cast('B') if (x.ndim and x.size) else x.tobytes())   # 0-d / empty: tiny
     return h.hexdigest()
 
 
