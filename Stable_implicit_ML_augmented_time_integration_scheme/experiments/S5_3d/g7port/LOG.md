@@ -863,3 +863,37 @@ g7port_stages.sh. Laptop code in the worktree (branch g7port-3d), uncommitted un
   ruled reject kinds exactly + attempt_rates > 1 (recount: still 49 cells, 0 changed); D5 q n/a counted per row; D6-D8
   fixed; gate = best val < own init val (plan 9.5; zero net reported). The post-fix test run was killed by the laptop's
   memory reaper after test 1: NOT rerun (rerun required before deploy).
+
+## 40. The slab removed from the 3-D lane (Sanaa 30 Oct, final; ruling (i), minimal) (branch noslab-3d-20261030; Opus coder)
+- Decision: family SLABp (case SLABprm) out of the 3-D lane; kept: H1, Q1a, HOT, TGV, KHr (training families HOT, KH, TGV).
+  Why: zero-net job 27392497 (diag_zeronet/out/zeronet_val.txt) -- SLABp in-loop records carry ~95 % of the Picard
+  in-loop val functional (val_loop SLABp zero 2.31 vs 0.004-0.03 for the others) and ~56 % of the training loss.
+- Ruling (i): the out-of-loop nets (trained WITH the slab records) and Job 2P's in-loop records (made with the
+  slab-trained out-of-loop Picard net, sha 58901b3c...) are KEPT; the slab is excluded only from (A) the in-loop N_2
+  training + validation and (B) the NN1 u0-direct cell selection.
+- Considered and DECLINED (item C, Sanaa 30 Oct): retraining the out-of-loop nets without the slab for full consistency
+  (out-of-loop retrain ~hours; it would then strictly require regenerating the in-loop data with the new net in the loop,
+  ~19 h for Picard). Consequence, stated: the in-loop round's warm parent and its loop-data net saw slab records.
+- Code: ml3d/g7/famfilter.py (one definition, L009; default exclude SLABp, 'none' = every family; family from run meta,
+  refused when missing (L010), cross-checked with the case prefix; unknown names refused). train.py: every pass
+  (constants, train, val) filtered first; manifest data.family_filter (exclusion + per split/family read counts); fit cfg
+  family_exclude when non-empty ('none' = cfg as before); a complete model of another filter is refused; check
+  --exclude-families. validate.py: same switch, report family_filter, --regate requires the same filter, + the per
+  (split, family, q band) rows after the full table. nn1u_data.select: --exclude-families (default SLABp), excluded cells
+  listed with family_excluded, never selected; SELECT_RULE v2 (a v1 file is refused).
+- Memory fixes folded in (result-neutral, stated): no-copy _digest (0bd786f1 cherry-picked, digest bit-identical, test
+  ml3d/tests/test_g7_digest_nocopy.py) and the target-rms log line as a running float64 sum (a log number only; summation
+  order differs at the 1e-16 level, printed %.3f). NOT done: Gv consume / band_table from Gv.
+- Job 2PS (g7port_job2PS_picard_noslab.slurm + g7port_stages_2PS.sh + g7port_stamp_2PS.py): re-gates Job 2P's data (no
+  generation; data_loop_picard ok mark of job2P, draw qquota required), OOF Picard net pinned 58901b3c..., trains
+  N2loop n2_v3_3d_picard_loop1_noslab (warm, gate vs parent epoch-0 val on the SAME filtered val set, fresh fallback,
+  selection), validates the new net on val,val_loop (+ train,train_loop) and the OOF net on val,val_loop, all filtered;
+  marks train_loop_picard_noslab / val_loop_picard_noslab (job2PS, exclude_families), lock picard_noslab_writer.lock,
+  run stamp json/stamp_job2PS_noslab_<id>.json; --mem=400G, --exclude=node3006; guard refuses while Job 2P is queued.
+- Trained-population counts (the trainer's own kept records, zeronet_val.txt, same code path): train+train_loop 2525 ->
+  1899 (HOT 624, KH 635, TGV 640; SLABp 626 out = 313 base + 313 loop); val+val_loop 840 -> 638 (HOT 209, KH 216, TGV 213;
+  SLABp 202 out = 104 + 98). Held float32 channels ~52 GiB train + ~17 GiB val (was 69 + 23).
+- NN1 job (nn1u_job.slurm / nn1u_stages.sh): EXCLUDE_FAMILIES (default SLABp) to select; marks carry exclude_families;
+  status_nn1u_noslab/ json_nn1u_noslab/; footprint guard (pool nn1u sets / n1u models without our select mark -> STOP).
+- In this tree the Job 2 / 2P / 2N / NN13 slurm gates are STALE on purpose (train.py, validate.py changed): those jobs run
+  from their own trees only.

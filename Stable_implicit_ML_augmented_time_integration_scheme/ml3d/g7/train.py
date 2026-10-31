@@ -22,7 +22,13 @@ RESUME (spec 4.4, preemption): the whole loop state is written after every epoch
 best, patience counter, history, the batch generator state); a resumed fit is the uninterrupted fit (test (c)).
 
   python -B -m ml3d.g7.train N2 <name> --root DATA --models MODELS --variant picard|newton [--loop --after OOF_MODEL]
-         [--arch dil2t] [--train train] [--val val] [--rate-weight] [--per-run 6] [--kmax 6] [--epochs 120] [--seed 0]"""
+         [--arch dil2t] [--train train] [--val val] [--rate-weight] [--per-run 6] [--kmax 6] [--epochs 120] [--seed 0]
+         [--exclude-families SLABp (the DEFAULT since 30 Oct) | none | F1,F2]
+FAMILY FILTER (Sanaa 30 Oct, ruling (i); ml3d/g7/famfilter.py): records of the excluded families (default SLABp, the
+slab removed from the 3-D lane) are dropped from every pass (constants, train, val) BEFORE every other filter; the
+exclusion and the per (split, family) read counts are written into the manifest (data.family_filter) and, when it is
+not empty, into fit's resume cfg ('none' leaves the cfg exactly as before).  `check --exclude-families X` also asserts
+the model's recorded filter."""
 import hashlib
 import json
 import os
@@ -37,6 +43,7 @@ SI = os.path.dirname(os.path.dirname(HERE))
 if SI not in sys.path:
     sys.path.insert(0, SI)
 
+from ml3d.g7 import famfilter as FF  # noqa: E402
 from ml3d.g7 import features as F  # noqa: E402
 from ml3d.g7 import models as Mo  # noqa: E402
 
@@ -303,7 +310,7 @@ def net_val_loss(net, Gv, vchunk=256):
 
 
 def fit(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, seed=0, log=sys.stdout, vchunk=256,
-        state_path=None, stop_after=None, parent_sha=None, init_kind=None):
+        state_path=None, stop_after=None, parent_sha=None, init_kind=None, family_exclude=()):
     """Adam on the weighted mse; the weights of G/Gv are per record; returns (best validation loss, best epoch, history).
     The returned net holds the best state.  state_path: per-epoch resume state (stop_after: test hook, leave after that
     epoch as a preempted job would)."""
@@ -340,6 +347,8 @@ def fit(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, seed=0, log
         cfg['parent_weights_sha256'] = str(parent_sha)   # must not resume (28 Oct); None = the cfg as before
     if init_kind is not None:                            # in-loop: 'warm' | 'fresh' -- a state of the other kind refuses
         cfg['init_kind'] = str(init_kind)
+    if family_exclude:                                   # the family filter (30 Oct): () = the cfg as before
+        cfg['family_exclude'] = sorted(map(str, family_exclude))
     if state_path is not None and os.path.exists(state_path):
         with open(state_path, 'rb') as fh:
             S = pickle.load(fh)
@@ -503,14 +512,16 @@ def require_after(root, splits, after, variant):
 
 def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='val', per_run=None, kmax=6, epochs=120,
              rate_weight=True, loop=False, seed=0, variant='picard', after=None, log=sys.stdout, stop_after=None,
-             warm_start=None, init='warm'):
+             warm_start=None, init='warm', exclude_families=None):
     """loop=True (in-loop round, Sanaa 28 Oct): ALWAYS warm-started from `after` (warm_parent: the out-of-loop best
     checkpoint, sha-checked), with the parent's (mu, sd) for the four constant channels; no fresh-init in-loop run.
     warm_start (out-of-loop only; OFF by default, ruling 4 of 27 Oct): a trained model of the same shape whose weights
     replace the fresh init; None = the 1-D fresh init (train.py:153), bit-identical to the code without the option.
     init (loop only): 'warm' (the default: the warm-stage recipe lr = LR / 3, epochs // 2) | 'fresh' (the ruled
-    fallback of train_loop_stage: fresh init seed 0, the full recipe, the run's own constants)"""
+    fallback of train_loop_stage: fresh init seed 0, the full recipe, the run's own constants)
+    exclude_families: famfilter.parse input (None = the default, SLABp out; 'none' = every family)"""
     from ml3d.g7 import data as D
+    excl = FF.parse(exclude_families)
     D.set_variant(variant)                               # the record folders n2_v3_3d_<variant>_{base,loop1}
     tr_s = ','.join([train_split] + ([train_split + '_loop'] if loop else []))
     va_s = ','.join([val_split] + ([val_split + '_loop'] if loop else []))
@@ -543,13 +554,17 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
             if ws_.get('weights_sha256') != parent[2]['weights_sha256']:
                 raise SystemExit('REFUSED: %s exists but was warm-started from %s, the current --after is %s (move it '
                                  'aside to redo)' % (d, ws_.get('weights_sha256'), parent[2]['weights_sha256']))
+        if not FF.same((Mo.load_manifest(d).get('data') or {}).get('family_filter'), excl):
+            raise SystemExit('REFUSED: %s exists but was trained under family filter %s, asked exclude %s (move it aside)' % (
+                d, (Mo.load_manifest(d).get('data') or {}).get('family_filter'), list(excl)))
         print('N2 %s: complete model exists (%s); nothing to do' % (name, d), file=log, flush=True)
         return Mo.load_net(d), Mo.load_manifest(d)
     per_run = D.PER_RUN if per_run is None else per_run
     # the records are STREAMED from disk (D.iter_passes, the same records in the same order as load_passes): pass 1 the
     # constants, pass 2 the float32 channels; only the channels are held (memory: v4 records carry both targets)
     ids_c, ids_t = [], []
-    consts = _consts_n2(D.iter_passes(tr_s, root, None, per_run, kmax, seed), kmax, variant, ids_c)
+    fcount = {}                                         # the family filter's read counts (build pass only)
+    consts = _consts_n2(FF.filtered(D.iter_passes(tr_s, root, None, per_run, kmax, seed), excl), kmax, variant, ids_c)
     consts_own = consts
     if parent is not None:                               # the warm start keeps the parent's standardisation (the warm
         consts = parent[1]                               # weights were trained on it; 1-D nn23 warm stages do the same);
@@ -557,12 +572,15 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
     #                                                      exactly the trained records (ids check below) and recorded
     dtr, dva = {}, {}
     ptr, pva = {}, {}
-    tr, va = _Count(D.iter_passes(tr_s, root, None, per_run, kmax, seed)), _Count(D.iter_passes(va_s, root, None, per_run, kmax, seed))
+    tr = _Count(FF.filtered(D.iter_passes(tr_s, root, None, per_run, kmax, seed), excl, fcount))
+    va = _Count(FF.filtered(D.iter_passes(va_s, root, None, per_run, kmax, seed), excl, fcount))
     X, Y, Q, M_ = build_n2(tr, consts, kmax, dtr, variant, ids_t, ptr)
     Xv, Yv, Qv, Mv = build_n2(va, consts, kmax, dva, variant, None, pva)
     if ids_c != ids_t:                                   # audit 5: the constants' population IS the trained population
         raise ValueError('N2 %s: the constant-channel normaliser saw %d records, training kept %d (or another set)' % (
             name, len(ids_c), len(ids_t)))
+    print('N2 %s: family filter: exclude %s; drawn records read per split/family: kept %s, excluded %s' % (
+        name, list(excl) or 'none', fcount.get('kept'), fcount.get('excluded')), file=log, flush=True)
     print('N2 %s: dropped records: train %s, val %s' % (name, dtr, dva), file=log, flush=True)
     for lab_, P_ in (('train', ptr), ('val', pva)):      # audit 7: per run, drawn records read vs trained
         for k_ in sorted(P_):
@@ -599,9 +617,13 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
         net.set_params(Pw)
         warm = dict(dir=warm_start, weights_sha256=_sha(os.path.join(warm_start, 'weights.pkl')))
     print('N2 %s: recipe %s' % (name, json.dumps(recipe)), file=log, flush=True)
+    # target rms (a log line only): a running float64 sum of squares over the records -- no concatenated float64 copy
+    # of the whole target set (61.7 GiB transient in the 2525-record in-loop round, DIAG_20261030_2P_OOM.md section 6)
+    ssq = sum(float(np.sum(np.square(y, dtype=np.float64))) for y in Y)
+    nel = sum(int(y.size) for y in Y)
     print('N2 %s (%s, %d MAC/cell): train %d records (n = %s) val %d; target rms %.3f; loop=%s rate_weight=%s variant=%s' % (
         name, arch, net.macs_per_point(), len(X), sorted(set(M_.tolist())), len(Xv),
-        np.sqrt(np.mean(np.concatenate([y.ravel() for y in Y]).astype(np.float64) ** 2)), loop, rate_weight, variant),
+        np.sqrt(ssq / max(nel, 1)), loop, rate_weight, variant),
         file=log, flush=True)
     os.makedirs(os.path.join(d, 'state'), exist_ok=True)
     Gv = _groups(Xv, Yv, Wv)
@@ -614,7 +636,7 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
     r = fit(net, _groups(X, Y, W, consume=True), Gv, epochs_run, lr=lr_run, seed=seed, log=log,
             state_path=os.path.join(d, 'state', 'fit_state.pkl'), stop_after=stop_after,
             parent_sha=(parent[2]['weights_sha256'] if parent is not None else after_sha),
-            init_kind=(recipe['init'] if loop else None))
+            init_kind=(recipe['init'] if loop else None), family_exclude=excl)
     if r is None:
         return None, None
     best, ep, hist = r
@@ -640,7 +662,8 @@ def train_n2(name, root, models, arch='dil2t', train_split='train', val_split='v
                           consts_source='parent' if parent is not None else 'own',
                           consts_population=(len(ids_c) if parent is None else None),
                           consts_population_parent=(None if parent is None else warm['consts_population_parent']),
-                          consts_population_inloop=(len(ids_c) if parent is not None else None)),
+                          consts_population_inloop=(len(ids_c) if parent is not None else None),
+                          family_filter=FF.stamp(excl, fcount)),
                 warm_start=warm, form=net.form,
                 epochs=epochs_run, best_epoch=ep, best_val=best, zero_net_val=zero_val, history=hist, band_table=bt, seed=seed,
                 optimizer=dict(name='Adam (torch semantics)', lr=lr_run, weight_decay=1e-6, betas=[B1, B2], eps=EPS),
@@ -726,9 +749,10 @@ def train_loop_stage(base, root, models, variant, after, epochs=120, seed=0, log
     return net, Mo.load_manifest(d)
 
 
-def check_model(d, variant, loop):
+def check_model(d, variant, loop, exclude_families=None):
     """a training stage is done only if its model is complete, loadable, of the variant / round asked, with a finite best
-    validation loss below the zero net's and a non-empty training and validation set"""
+    validation loss below the zero net's and a non-empty training and validation set; exclude_families (None = not
+    asked, e.g. the out-of-loop nets trained before the filter): the manifest's family filter must be exactly it"""
     mp = os.path.join(d, 'manifest.json')
     if not os.path.exists(mp):
         return False, 'no manifest'
@@ -754,6 +778,11 @@ def check_model(d, variant, loop):
         probs.append('best val %.4g is not below the zero net %.4g' % (bv, zv))
     if not (m.get('data', {}).get('n_train') and m.get('data', {}).get('n_val')):
         probs.append('empty train / val')
+    if exclude_families is not None:
+        ex = FF.parse(exclude_families)
+        st = m.get('data', {}).get('family_filter')
+        if st is None or not FF.same(st, ex):
+            probs.append('family filter %s, asked exclude %s' % (None if st is None else st.get('exclude'), list(ex)))
     if loop:                                             # warm: names its parent = the loop-data net; fresh: the loop net
         ws = m.get('warm_start') or {}
         las = m.get('data', {}).get('loop_after_weights_sha256')
@@ -775,7 +804,8 @@ def _cli(a):
     os.environ.setdefault('XLA_FLAGS', '--xla_gpu_deterministic_ops=true')
     kind, name = a[0], a[1]
     if kind == 'check':                                  # the stage gate of a training stage: exit 0 = a valid model
-        ok, why = check_model(name, a[a.index('--variant') + 1], a[a.index('--loop') + 1] == '1')
+        ok, why = check_model(name, a[a.index('--variant') + 1], a[a.index('--loop') + 1] == '1',
+                              a[a.index('--exclude-families') + 1] if '--exclude-families' in a else None)
         print('check %s: %s' % (name, 'ok' if ok else 'FAILED: ' + why), flush=True)
         return 0 if ok else 2
 
@@ -793,14 +823,15 @@ def _cli(a):
         train_loop_stage(name, root, models, opt('--variant', 'picard'), opt('--after', None), opt('--epochs', 120, int),
                          opt('--seed', 0, int), arch=opt('--arch', 'dil2t'), train_split=opt('--train', 'train'),
                          val_split=opt('--val', 'val'), per_run=opt('--per-run', None, int), kmax=opt('--kmax', 6, int),
-                         rate_weight='--rate-weight' in a)
+                         rate_weight='--rate-weight' in a, exclude_families=opt('--exclude-families', None))
         return 0
     if '--loop' in a:                                    # 28 Oct night: the in-loop round runs as the gated stage only
         raise SystemExit('REFUSED: in-loop training runs as `train N2loop <name> ... --after <oof model>` (warm stage, '
                          'gate, fresh fallback); `N2 --loop` would bypass the gate')
     train_n2(name, root, models, opt('--arch', 'dil2t'), opt('--train', 'train'), opt('--val', 'val'), opt('--per-run', None, int),
              opt('--kmax', 6, int), opt('--epochs', 120, int), '--rate-weight' in a, '--loop' in a, opt('--seed', 0, int),
-             opt('--variant', 'picard'), opt('--after', None), warm_start=opt('--warm-start', None))
+             opt('--variant', 'picard'), opt('--after', None), warm_start=opt('--warm-start', None),
+             exclude_families=opt('--exclude-families', None))
     return 0
 
 
