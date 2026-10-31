@@ -122,3 +122,132 @@ def fmt(x, f="%.3g"):
         return f % x if x is not None and not (isinstance(x, float) and math.isnan(x)) else "-"
     except TypeError:
         return str(x)
+
+
+# ==================================================================================================================
+# THE 1-D COST CONVENTION, for the 3-D lane (spec experiments/S5_3d/spec/COST_3D_like_1D_spec.md v1, 30 Oct 2026).
+# Copied, never re-derived (L004 / L009 / L011), from the 1-D package HighOrderIntegration_18oct_v2/HighOrderIntegration:
+#   COST_CONVENTION                      benchmark/group.py:104      'nofeat_nobk_arith_v1'
+#   split_cost / is_feat_charge          benchmark/ledger.py:254-265 (kept, feat, bk) by component / key
+#   feat_excluded_cost                   benchmark/ledger.py:272-279 an unpriced excluded key never blocks, it is listed
+#   nn forward at arithmetic price       benchmark/group.py:105-113, 136-153 (axpy_slope), 189-201 (nn_arith_overrides):
+#                                        price = (MAC/pt + tanh/pt) x points x b, b = the least-squares slope of axpy[n]
+#                                        vs n over several n; no fixed per-call part; the timed price only in C_nn_timed
+#   ledger_cost_fields                   benchmark/group.py:216-262  the columns Cmeas, C_feat_excluded,
+#                                        C_bookkeeping_excluded, C_nn_timed, C_nn_arith, coverage
+# 3-D differences (stated, LOG of experiments/S5_3d/cost_like_1d):
+#   * the 3-D ledger (ledger3d) has no bookkeeping component; the 3-D cost code books the stop / rate-test norms and
+#     secants under component BK_COMPONENT = 'bk' itself (1-D ledger.BK_COMPONENT; the same exclusion);
+#   * the f unit: Cmeas = T_model / price(f) as everywhere in 3-D; f_count = the raw number of f evaluations (both
+#     always reported: Sanaa 15 Oct, f count + plain wall);
+#   * points of a 3-D net forward = N^3 cells (one net call covers every cell; MAC/pt from the manifest).
+# The S5 functions above (price, cost_row) are unchanged.
+COST_CONVENTION = "nofeat_nobk_arith_v1"
+FEAT_COMPONENT = "feat"
+BK_COMPONENT = "bk"
+NN_ARITH_RULE = ("(MAC/pt + tanh/pt) * points * b_axpy; b_axpy = LSQ slope of axpy[n] vs n over the table's axpy rows; "
+                 "tanh = 1 axpy-point (1-D benchmark/group.py:105-113)")
+
+
+class PricingError(ValueError):
+    pass
+
+
+def is_feat_charge(comp, key):
+    """1-D ledger.is_feat_charge: component 'feat' or a feat[...] key"""
+    return comp == FEAT_COMPONENT or str(key).startswith("feat[")
+
+
+def split_cost(counts):
+    """(kept, feat, bk) {(comp, key): n}: bk = every charge booked under BK_COMPONENT; feat = every feature-build charge
+    outside bk; kept = the rest (1-D ledger.split_cost)"""
+    kept, fx, bk = {}, {}, {}
+    for ck, n in LG._counts_by_comp(counts).items():
+        if not n:
+            continue
+        (bk if ck[0] == BK_COMPONENT else fx if is_feat_charge(*ck) else kept)[ck] = n
+    return kept, fx, bk
+
+
+def excluded_cost(excl, prices):
+    """(sum n_k pi_k / pi_f over the excluded charges, [unpriced keys]) -- 1-D ledger.feat_excluded_cost"""
+    pf = float(prices["f"])
+    t, miss = 0.0, []
+    for (comp, key), n in sorted(excl.items()):
+        if key in LG.INFO_KEYS:
+            continue
+        if key in prices:
+            t += float(n) * float(prices[key])
+        else:
+            miss.append(key)
+    return t / pf, sorted(set(miss))
+
+
+def axpy_slope(prices):
+    """(b s per entry, a s, points): least squares t = a + b n over every axpy[n=*] key of the price dict (1-D
+    group.axpy_slope); PricingError without >= 3 distinct n spanning a factor >= 2, or with a non-positive slope"""
+    import re
+    pts = []
+    for k, v in prices.items():
+        m = re.match(r"^axpy\[n=(\d+)\]$", str(k))
+        if m:
+            pts.append((int(m.group(1)), float(v)))
+    ns = sorted({n for n, _ in pts})
+    if len(ns) < 3 or max(ns) < 2 * min(ns):
+        raise PricingError("axpy_slope: axpy rows at n = %s: no slope (need >= 3 lengths spanning x2)" % ns)
+    x = [n for n, _ in pts]
+    y = [v for _, v in pts]
+    mx, my = sum(x) / len(x), sum(y) / len(y)
+    b = sum((xi - mx) * (yi - my) for xi, yi in zip(x, y)) / sum((xi - mx) ** 2 for xi in x)
+    a = my - b * mx
+    if not (math.isfinite(b) and b > 0):
+        raise PricingError("axpy_slope: non-positive slope %r" % b)
+    return b, a, sorted(pts)
+
+
+def nn_arith_overrides(counts, prices, nn_specs):
+    """({nn key: arithmetic price s}, provenance) for every counted nn[...] key; nn_specs = {nn key: dict(macs_per_point,
+    tanh_per_point, points)}; a counted nn key without a spec -> PricingError (never a silent timed fallback)"""
+    keys = sorted({k for (_, k), n in LG._counts_by_comp(counts).items() if n and str(k).startswith("nn[")})
+    if not keys:
+        return {}, {}
+    miss = [k for k in keys if k not in (nn_specs or {})]
+    if miss:
+        raise PricingError("nn arithmetic price: counted net key(s) %s have no spec (manifest MAC/pt)" % miss)
+    b, a, pts = axpy_slope(prices)
+    ov, det = {}, {}
+    for k in keys:
+        sp = nn_specs[k]
+        ov[k] = (int(sp["macs_per_point"]) + int(sp["tanh_per_point"])) * int(sp["points"]) * b
+        det[k] = dict(sp, b_axpy_s=b, a_axpy_s=a, price_s=ov[k])
+    return ov, dict(rule=NN_ARITH_RULE, keys=det, axpy_points=len(pts))
+
+
+def cost_fields(counts, prices, wall=None, nn_specs=None):
+    """the 1-D cost columns (group.ledger_cost_fields) of one count set {(comp, key): n} in BOTH units:
+      Cmeas      f-equivalents of the KEPT charges (feature builds and bookkeeping excluded; nets at arithmetic price)
+      T_model    seconds of the kept charges;  f_count = the raw number of f evaluations among the kept charges
+      C_feat_excluded, C_bookkeeping_excluded   their amounts (f-equivalents), never part of Cmeas
+      C_nn_arith / C_nn_timed                   the net forwards at the arithmetic / the timed price (f-equivalents)
+      coverage   T_model / wall (nan without a wall)
+    PriceCoverageError when a kept key has no price (INFO_KEYS excepted)."""
+    kept, fx, bk = split_cost(counts)
+    ov, ovp = nn_arith_overrides(kept, prices, nn_specs) if nn_specs is not None else ({}, {})
+    pz = dict(prices)
+    pz.update(ov)
+    require_coverage(kept, pz)
+    pr = LG.price_run(kept, pz)
+    pf = float(prices["f"])
+    tot = {}
+    for (_, k), n in kept.items():
+        tot[k] = tot.get(k, 0) + n
+    c_fx, fx_miss = excluded_cost(fx, prices)
+    c_bk, bk_miss = excluded_cost(bk, pz)
+    out = {k: v for k, v in pr.items() if not k.startswith("n_")}
+    out.update(f_count=int(tot.get("f", 0)), C_feat_excluded=c_fx, C_feat_excluded_unpriced=" ".join(fx_miss),
+               C_bookkeeping_excluded=c_bk, C_bookkeeping_excluded_unpriced=" ".join(bk_miss),
+               C_nn_arith=sum(tot.get(k, 0) * ov[k] for k in ov) / pf,
+               C_nn_timed=sum(tot.get(k, 0) * float(prices[k]) for k in ov if k in prices) / pf,
+               nn_arith_keys=" ".join(sorted(ov)), nn_arith=ovp, cost_convention=COST_CONVENTION,
+               coverage=(LG.coverage(pr["T_model"], wall) if wall is not None else float("nan")))
+    return out
