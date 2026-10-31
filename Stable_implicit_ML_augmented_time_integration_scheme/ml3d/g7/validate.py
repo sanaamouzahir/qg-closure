@@ -72,7 +72,9 @@ def run(root, model, splits, out, also=('train',), exclude_families=None):
                           q_median=float(np.median([x['q'] for x in rs]))))
     fam_band = {}                                        # after the full table: per (split, family, q band)
     for r in rows:
-        band = next('q[%s,%s)' % (lo, hi) for lo, hi in T.BANDS_ALL if lo <= r['q'] < hi)
+        band = next(('q[%s,%s)' % (lo, hi) for lo, hi in T.BANDS_ALL if lo <= r['q'] < hi), None)
+        if band is None:                                 # unreachable (the cell loop above STOPs first); never a silent label
+            raise ValueError('validate: record q %r in no band' % (r['q'],))
         fam_band.setdefault((r['split'], r['family'], band), []).append(r)
     by_family_band = []
     for (sp, fam, band), rs in sorted(fam_band.items()):

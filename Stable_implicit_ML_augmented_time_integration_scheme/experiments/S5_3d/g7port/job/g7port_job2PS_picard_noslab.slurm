@@ -7,7 +7,7 @@
 #                                   # holds fewer records (no slab) and train.py has the no-copy digest + running target rms
 #SBATCH --time=24:00:00
 #SBATCH --requeue                   # every stage resumes by itself and is re-gated at restart
-#SBATCH --signal=B:USR1@900         # 15 min before the 24-h limit: the job requeues itself (g7port_stages_2P.sh trap)
+#SBATCH --signal=B:USR1@900         # 15 min before the 24-h limit: the job requeues itself (g7port_stages_2PS.sh trap)
 #SBATCH -J g7port_job2PS_picard_noslab
 #SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/g7port/run_v4/log/%x.%j.log
 #SBATCH --open-mode=append
@@ -49,7 +49,7 @@ chk $D/ml3d/g7/features.py 2d3c8ad0afecdcacafc244bc554630c63db4c9f844ea1cc78c68e
 chk $D/ml3d/g7/models.py 202cf44e6a8d71cb618cb64c80b589734e4138038add26b4df5cbaff289acd46
 chk $D/ml3d/g7/data.py ff12b0afe39bd4fbf9c572e54d75d5fbe73013ba7ab5d7ce53f69cb4ac89373e
 chk $D/ml3d/g7/train.py 4b7da5a7b0f10af07681017157a26370bcce0fa7085eba896aa6e96217b8e4fd
-chk $D/ml3d/g7/validate.py e1f4567569f2949d42b0fdf5b2e694b1169644464c90c0828373afc4ee4d8d91
+chk $D/ml3d/g7/validate.py 385c36e8fadf19bbc3c9d14e42fb019fc337e19ea1e9ac000a9763a829343850
 chk $D/ml3d/g7/init_dil2t_c23_o5_d3_seed0.npz 78077e3cf04aade3281416692f3282824401f87685486bfc43add7e0cb58a7a4
 chk $D/ml3d/__init__.py 2e30c00be86ddc21b26cea37beec70a0e7a965c81348284c1b37fc265beade16
 chk $D/ml3d/fields3d.py 371fd3b39c0e4d32f985948b384f19eabd5fe1b65dcd721bf5bb6881a4ff2404
