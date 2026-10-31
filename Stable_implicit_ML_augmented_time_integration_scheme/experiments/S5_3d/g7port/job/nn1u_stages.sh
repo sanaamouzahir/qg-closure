@@ -16,6 +16,12 @@
 #   report      the online table base vs val lane + the a-priori tables of N1_in
 # A stage is DONE only when its gate passes (re-checked at every (re)start; marks in status_nn1u/).  A failed gate STOPS
 # (exit 5).  Every stage resumes by itself (finished runs skipped, training resumes per epoch, complete models reused).
+# FAMILY FILTER (Sanaa 30 Oct, final: the slab is removed from the 3-D lane; ruling (i)): EXCLUDE_FAMILIES SLABp (the
+# default) | none | F1,F2 -> `select --exclude-families`; the excluded families' cells are never selected, so no later
+# stage sees them.  The filter is in every status mark (exclude_families) and in the selection file (family_filter);
+# marks / json live in status_nn1u_<tag>/ json_nn1u_<tag>/ (tag noslab | allfam | ex_<names>), never the unfiltered
+# job's status_nn1u/ json_nn1u/.  Footprint guard: before our own select mark exists, any nn1u record set or n1u_* model
+# in the pool (made under another selection) STOPS the job (exit 5): move it aside by hand.
 set -u
 DRY=${DRYRUN:-}
 NN1_SELECT=${NN1_SELECT:-q_or_cfl}
@@ -23,29 +29,32 @@ case "$NN1_SELECT" in q_or_cfl|q_and_cfl|q|cfl|all) ;; *) echo "== NN1_SELECT $N
 FIRST_STEP=${FIRST_STEP:-1}
 case "$FIRST_STEP" in 0|1) ;; *) echo "== FIRST_STEP $FIRST_STEP: 0 or 1"; exit 2;; esac
 STOP_BEFORE_INLOOP=${STOP_BEFORE_INLOOP:-0}
+EXCLUDE_FAMILIES=${EXCLUDE_FAMILIES:-SLABp}
+case "$EXCLUDE_FAMILIES" in none) FAMTAG=allfam;; SLABp) FAMTAG=noslab;; *[!A-Za-z,]*|'') echo "== EXCLUDE_FAMILIES $EXCLUDE_FAMILIES: none or family names (KH TGV SLABp HOT, comma-separated)"; exit 2;; *) FAMTAG=ex_$(echo "$EXCLUDE_FAMILIES" | tr ',' '_');; esac
 run() { echo "== RUN $*"; [ -n "$DRY" ] && return 0; "$@" & local p=$!; wait $p; return $?; }
 trap 'echo "== time limit near ($(date)): requeue job ${SLURM_JOB_ID:-none}"; scontrol requeue ${SLURM_JOB_ID}; exit 0' USR1
 ROOT=$POOL/records
 MODELS=$POOL/models
-STAT=$OUT/status_nn1u
-JS=$OUT/json_nn1u
+STAT=$OUT/status_nn1u_$FAMTAG
+JS=$OUT/json_nn1u_$FAMTAG
 LG=$OUT/log
 SEL=$JS/selection.json
 WIN=$JS/winner.json
 ARMS="A-R A-free I-R I-free"
 mkdir -p "$JS" "$LG"
 [ -n "$DRY" ] || mkdir -p "$STAT" "$ROOT" "$MODELS"
-echo "== nn1u job  select $NN1_SELECT  first-step $FIRST_STEP  stop-before-inloop $STOP_BEFORE_INLOOP  root $ROOT  models $MODELS"
+echo "== nn1u job  select $NN1_SELECT  exclude families $EXCLUDE_FAMILIES (tag $FAMTAG)  first-step $FIRST_STEP  stop-before-inloop $STOP_BEFORE_INLOOP  root $ROOT  models $MODELS  status $STAT  json $JS"
 INLOOP_STAGES=" data_loop online_oof train_loop data_val report "     # the stages that depend on FIRST_STEP
 okmark() { [ -n "$DRY" ] && return 0; local w="" fs=""; [ -n "${2:-}" ] && w=", \"weights_sha256\": \"$(sha256sum "$2/weights.pkl" | cut -d' ' -f1)\""
            case "$INLOOP_STAGES" in *" $1 "*) fs=", \"first_step\": $FIRST_STEP";; esac
-           echo "{\"stage\": \"$1\", \"time\": \"$(date)\", \"slurm\": \"${SLURM_JOB_ID:-none}\", \"select\": \"$NN1_SELECT\"$fs$w}" > "$STAT/$1.ok.json"; }
+           echo "{\"stage\": \"$1\", \"time\": \"$(date)\", \"slurm\": \"${SLURM_JOB_ID:-none}\", \"select\": \"$NN1_SELECT\", \"exclude_families\": \"$EXCLUDE_FAMILIES\"$fs$w}" > "$STAT/$1.ok.json"; }
 stop() { echo "== STOP: gate of stage $1 failed ($2)  $(date)"; [ -n "$DRY" ] || echo "{\"stage\": \"$1\", \"why\": \"$2\", \"time\": \"$(date)\"}" > "$STAT/$1.failed.json"; exit 5; }
 # haveok STAGE [MODEL DIR]: the mark exists, no newer failed mark, the same select / first-step settings, and with a model
 # the mark's weights sha == the model's weights on disk now.  A dry run never skips.
 haveok() { [ -n "$DRY" ] && return 1; local f=$STAT/$1.ok.json fl=$STAT/$1.failed.json; [ -f "$f" ] || return 1
            [ -f "$fl" ] && [ "$fl" -nt "$f" ] && return 1
            grep -q "\"select\": \"$NN1_SELECT\"" "$f" || { echo "== STOP: $f was made under another selection (move it aside)"; exit 5; }
+           grep -q "\"exclude_families\": \"$EXCLUDE_FAMILIES\"" "$f" || { echo "== STOP: $f was made under another family filter (move it aside)"; exit 5; }
            case "$INLOOP_STAGES" in *" $1 "*) grep -q "\"first_step\": $FIRST_STEP" "$f" || { echo "== STOP: $f was made under another FIRST_STEP (move it aside)"; exit 5; };; esac
            if [ -n "${2:-}" ]; then local want got; want=$(sed -n 's/.*"weights_sha256": "\([0-9a-f]*\)".*/\1/p' "$f"); got=$(sha256sum "$2/weights.pkl" 2>/dev/null | cut -d' ' -f1)
              [ -n "$want" ] && [ "$want" = "$got" ] || { echo "== STOP: $f names weights '$want', $2 holds '$got'"; exit 5; }; fi
@@ -60,14 +69,20 @@ lane_data() {   # $1 stage, $2 lane, $3 splits, $4.. net options
     done
   done
   for sp in $sps; do
-    run $PY -B -m ml3d.g7.nn1u_data check --lane $ln --split $sp --root "$ROOT" --select "$SEL" --out "$JS/check_${ln}_${sp}.json" > "$LG/nn1u_check_${ln}_${sp}.txt" 2>&1 || stop "$st" "data check $ln $sp (see $LG/nn1u_check_${ln}_${sp}.txt)"
-    run $PY -B -m ml3d.g7.nn1u_data report --lane $ln --split $sp --root "$ROOT" --select "$SEL" --out "$JS/report_${ln}_${sp}.json" > "$LG/nn1u_report_${ln}_${sp}.txt" 2>&1 || stop "$st" "report $ln $sp"
+    run $PY -B -m ml3d.g7.nn1u_data check --lane $ln --split $sp --root "$ROOT" --select "$SEL" --out "$JS/check_${ln}_${sp}.json" > "$LG/nn1u_${FAMTAG}_check_${ln}_${sp}.txt" 2>&1 || stop "$st" "data check $ln $sp (see $LG/nn1u_${FAMTAG}_check_${ln}_${sp}.txt)"
+    run $PY -B -m ml3d.g7.nn1u_data report --lane $ln --split $sp --root "$ROOT" --select "$SEL" --out "$JS/report_${ln}_${sp}.json" > "$LG/nn1u_${FAMTAG}_report_${ln}_${sp}.txt" 2>&1 || stop "$st" "report $ln $sp"
   done
 }
 
 echo "== STAGE select  $(date)"
 if ! haveok select; then
-  run $PY -B -m ml3d.g7.nn1u_data select --job1-root "$ROOT" --mode $NN1_SELECT --out "$SEL" > "$LG/nn1u_select.txt" 2>&1 || stop select "selection exited $? (see $LG/nn1u_select.txt)"
+  if [ -z "$DRY" ]; then                         # footprint guard: nothing of another selection in the pool
+    FP=$(ls -d "$ROOT"/nn1u_3d_* "$MODELS"/n1u_* 2>/dev/null | tr '\n' ' ')
+    [ -z "$FP" ] || { echo "== STOP: no select mark in $STAT, but the pool holds nn1u data / models of another selection: $FP (move them aside)"; exit 5; }
+  else
+    echo "== (dry) footprint guard: pool nn1u sets / n1u models now: $(ls -d "$ROOT"/nn1u_3d_* "$MODELS"/n1u_* 2>/dev/null | tr '\n' ' ')(none listed = clean)"
+  fi
+  run $PY -B -m ml3d.g7.nn1u_data select --job1-root "$ROOT" --mode $NN1_SELECT --exclude-families "$EXCLUDE_FAMILIES" --out "$SEL" > "$LG/nn1u_select_$FAMTAG.txt" 2>&1 || stop select "selection exited $? (see $LG/nn1u_select_$FAMTAG.txt)"
   okmark select
 fi
 echo "== STAGE data_base  $(date)"

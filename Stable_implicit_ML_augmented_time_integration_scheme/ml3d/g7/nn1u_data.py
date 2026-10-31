@@ -14,6 +14,10 @@ CELL SELECTION (ruled 30 Oct; fixed from MEASURED Job 1 data before any NN1 numb
         rung_value > 1 (the 1.4 rung); HOT the acoustic CFL dt max(|v| + c) / min dx at t = 0 (meta rung.acoustic_cfl,
         families.py:291) > 1.01 (the 1.4 cap active; the middle rung's 1.0024 counts as 1.0).
   modes: 'q_or_cfl' (default, Sanaa 30 Oct: q > 1 OR CFL > 1), 'q_and_cfl', 'q', 'cfl', 'all'.
+  FAMILY FILTER (Sanaa 30 Oct, final: the slab is removed from the 3-D lane; ruling (i)): --exclude-families SLABp is the
+  DEFAULT ('none' = every family; ml3d/g7/famfilter.py).  The excluded families' cells are still LISTED (their q / CFL
+  numbers kept, family_excluded = true) but never selected; the selection records the filter (family_filter) and the
+  rule is v2 (a v1 selection file, written without the filter, is refused by load_selection).
 LANES (sets under <root>): 'base' nn1u_3d_base (rhem3.RHEM3 rules 'g7', NO nets, the Job 1 scheme); 'loop' nn1u_3d_loop1
   (RHEM3U with N1_out, first-step override per --first-step); 'val' nn1u_3d_valonline (RHEM3U with N1_in, val split only).
   One run per selected (case, rung), the whole run from t = 0 with the ramp start.
@@ -57,7 +61,7 @@ SETS = {'base': 'nn1u_3d_base', 'loop': 'nn1u_3d_loop1', 'val': 'nn1u_3d_valonli
 SEED = 0
 NN1_PER_RUN = 12
 DRAW_RULE = 'nn1u_v1_30oct'
-SELECT_RULE = 'nn1u_select_v1_30oct'
+SELECT_RULE = 'nn1u_select_v2_30oct_famfilter'   # v2: + the family filter (v1 = no filter)
 SELECT_MODES = ('q_or_cfl', 'q_and_cfl', 'q', 'cfl', 'all')
 Q_FRAC = 0.10
 HOT_CFL_TOL = 1.01
@@ -138,10 +142,13 @@ def selected(c, mode):
     return {'q_or_cfl': q or k, 'q_and_cfl': q and k, 'q': q, 'cfl': k, 'all': True}[mode]
 
 
-def select(job1_root, mode='q_or_cfl', splits=('train', 'val')):
-    """the selection dict (written once, before any NN1 number; a later call must reproduce it)"""
+def select(job1_root, mode='q_or_cfl', splits=('train', 'val'), exclude_families=None):
+    """the selection dict (written once, before any NN1 number; a later call must reproduce it); exclude_families:
+    famfilter.parse input (None = the default, SLABp out)"""
+    from ml3d.g7 import famfilter as FF
     if mode not in SELECT_MODES:
         raise SystemExit('--mode %r: one of %s' % (mode, SELECT_MODES))
+    excl = FF.parse(exclude_families)
     cells = []
     for sp in splits:
         for case, lab, _ in D.labels(sp):
@@ -150,12 +157,15 @@ def select(job1_root, mode='q_or_cfl', splits=('train', 'val')):
                 raise SystemExit('REFUSED: Job 1 run %s has no meta.json (the selection reads measured data only)' % dd)
             c = cell_stats(dd)
             c.update(split=sp, case=case, rung=lab, q_sel=bool(q_gt1(c)), cfl_sel=bool(cfl_gt1(c)))
-            c['selected'] = bool(selected(c, mode))
+            c['family_excluded'] = not FF.keep(c, excl)
+            c['selected'] = bool(selected(c, mode)) and not c['family_excluded']
             cells.append(c)
     sel = [c for c in cells if c['selected']]
     return dict(rule=SELECT_RULE, mode=mode, q_rule='fraction of steps with a rate > 1 rejection >= %g' % Q_FRAC,
                 cfl_rule='design rung value > 1 (HOT: acoustic CFL > %g)' % HOT_CFL_TOL, job1_root=job1_root,
-                cells=cells, n_selected=len(sel), selected=['%s/%s/%s' % (c['split'], c['case'], c['rung']) for c in sel])
+                cells=cells, n_selected=len(sel), selected=['%s/%s/%s' % (c['split'], c['case'], c['rung']) for c in sel],
+                family_filter=FF.stamp(excl), n_selected_without_filter=sum(1 for c in cells if selected(c, mode)),
+                n_selected_by_family={f: sum(1 for c in sel if c['family'] == f) for f in FF.KNOWN})
 
 
 def load_selection(path):
@@ -505,24 +515,29 @@ def _cli(a):
     ap.add_argument('--mode', default='q_or_cfl', choices=SELECT_MODES)
     ap.add_argument('--net')
     ap.add_argument('--first-step', type=int, default=1, choices=(0, 1))
+    ap.add_argument('--exclude-families', default=None, help='select only: default SLABp (30 Oct); none = every family')
     ap.add_argument('--out')
     x = ap.parse_args(a)
     if x.cmd == 'select':
-        s = select(x.job1_root, x.mode)
+        s = select(x.job1_root, x.mode, exclude_families=x.exclude_families)
         if x.out and os.path.exists(x.out):              # fixed before any NN1 number: a rerun must reproduce it exactly
             old = D._rjson(x.out)
-            if old.get('mode') != s['mode'] or old.get('selected') != s['selected']:
+            if old.get('rule') != s['rule'] or old.get('mode') != s['mode'] or old.get('selected') != s['selected'] or \
+                    (old.get('family_filter') or {}).get('exclude') != s['family_filter']['exclude']:
                 raise SystemExit('REFUSED: %s exists with another selection (mode %s, %d cells); move it aside' % (
                     x.out, old.get('mode'), len(old.get('selected') or [])))
             print('selection %s: unchanged (%d cells)' % (x.out, s['n_selected']))
             return 0
         if x.out:
             D._wjson(x.out, s)
-        print('selection mode %s: %d of %d cells' % (s['mode'], s['n_selected'], len(s['cells'])))
+        print('selection mode %s, family filter exclude %s: %d of %d cells (%d without the filter); selected per family %s' % (
+            s['mode'], s['family_filter']['exclude'] or 'none', s['n_selected'], len(s['cells']),
+            s['n_selected_without_filter'], s['n_selected_by_family']))
         for c in s['cells']:
             print('  %-5s %-36s %s dt %.4g cfl %.3f rate>1 %3.0f%% q %d cfl %d -> %s' % (
                 c['split'], c['case'], c['rung'], c['dt'], float(c['acoustic_cfl'] or float('nan')),
-                100 * c['f_rate_reject'], c['q_sel'], c['cfl_sel'], 'SELECTED' if c['selected'] else '-'))
+                100 * c['f_rate_reject'], c['q_sel'], c['cfl_sel'],
+                'SELECTED' if c['selected'] else ('- (family excluded)' if c['family_excluded'] else '-')))
         return 0
     if x.cmd == 'cases':                                 # the cases of a split with >= 1 selected cell (stages loop)
         sel = load_selection(x.select)
