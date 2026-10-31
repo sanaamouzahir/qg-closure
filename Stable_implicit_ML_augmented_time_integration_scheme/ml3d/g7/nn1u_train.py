@@ -463,7 +463,8 @@ def train_net(arm, seed, name, root, models, select_path, stage='oof', init='fre
                 const_names=N1U.const_names(arm), target=('(u* - m)/sigma' if arm.startswith('A') else '(u* - u_n)/s'),
                 output=('u0 = m + sigma g' if arm.startswith('A') else 'u0 = u_n + s g'),
                 loss='mean log(rho^2 + 1e-30), rho = |u0 - u*|_w / |u_R - u*|_w',
-                data=dict(lanes=lanes, root=root, select=select_path, n_train=tr['n'], n_val=va['n'],
+                data=dict(lanes=lanes, root=root, select=select_path, family_filter=UD.family_filter(sel),
+                          n_train=tr['n'], n_val=va['n'],
                           dropped_train=tr['dropped'], dropped_val=va['dropped'], per_run_train=tr['tally'],
                           per_run_val=va['tally'], truth_floor_train=int(sum(x['truth_floor'] for x in tr['rows'])),
                           truth_floor_val=int(sum(x['truth_floor'] for x in va['rows'])),
@@ -542,7 +543,8 @@ def winner(models, root, select_path, names=None, log=sys.stdout):
         best_per_arm.setdefault(x['arm'], x)
     out = dict(rule='lowest mean log rho^2 on the common val records (Sanaa 30 Oct: selection by loss)',
                n_common_val=len(common), non_finite=[x['name'] for x in bad], winner=w['name'], winner_dir=os.path.join(models, w['name']), arm=w['arm'],
-               weights_sha256=w['weights_sha256'], candidates=rows, best_per_arm=best_per_arm)
+               weights_sha256=w['weights_sha256'], candidates=rows, best_per_arm=best_per_arm,
+               family_filter=UD.family_filter(UD.load_selection(select_path)))
     for x in rows:
         print('  %-18s arm %-7s seed %s val %.6e common %.6e%s' % (x['name'], x['arm'], x['seed'], x['best_val'],
                                                                    x['common_val'], '  <- WINNER' if x is w else ''),

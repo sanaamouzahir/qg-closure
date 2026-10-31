@@ -897,3 +897,27 @@ g7port_stages.sh. Laptop code in the worktree (branch g7port-3d), uncommitted un
   status_nn1u_noslab/ json_nn1u_noslab/; footprint guard (pool nn1u sets / n1u models without our select mark -> STOP).
 - In this tree the Job 2 / 2P / 2N / NN13 slurm gates are STALE on purpose (train.py, validate.py changed): those jobs run
   from their own trees only.
+
+## 41. NN1 u0-direct job without the slab (part B finished; branch nn1u-noslab-3d-20261030 off f676999e; Opus coder)
+- Base: part A's handover a6bd373b (select --exclude-families, SELECT_RULE v2, EXCLUDE_FAMILIES in the stages, tagged
+  status_nn1u_noslab/ json_nn1u_noslab/, footprint guard) + A's a9ac0b0a / 4b84c213 / f676999e. The NN1 job therefore
+  pins part A's train.py / validate.py / famfilter.py: it runs from its own new tree only.
+- Added: ml3d/g7/famfilter.py is now sha-gated in nn1u_job.slurm (nn1u_stamp.py GATED; reviewer finding 1: the select
+  stage imports it, a missing / edited copy passed every gate); 44 gates. nn1u_data: load_selection refuses a file without
+  a family_filter stamp; selected_cells (every stage's cell source) REFUSES a selected cell of an excluded family; check
+  flags any run of an excluded family present in the set and reports runs_per_family + family_filter; generate writes
+  family_filter into every run meta.json. The filter stamp is also in every model manifest (data.family_filter),
+  winner.json, and the feas / apriori / online tables.
+- Recount from the measured Job 1 data (meta + steps of all 96 runs fetched read-only, nn1u_data.select itself, mode
+  q_or_cfl): without the filter 49 cells (train 38 = HOT 5, KH 13, SLABp 7, TGV 13; val 11 = KH 4, SLABp 3, TGV 4);
+  with the filter 39 cells (train 31 = HOT 5, KH 13, TGV 13; val 8 = KH 4, TGV 4). Records at 12 per run: ~585 -> ~465
+  (train ~453 -> ~369, val 132 -> 96). Job 1 wall of the selected cells (march + targets): 11.9 h, the slab's 0.96 h of it
+  (8 %): data lanes ~-8 %, training (records) ~-20 %; disk (~0.1 GB per record) base + loop + val ~129 GB -> ~102 GB.
+- Pool checked read-only before submit: no records/nn1u_3d_*, no models/n1u_* (27392201, the unfiltered job, was
+  cancelled while PENDING). 27386074 is the costing job (c3d_reuse), not an NN1 job.
+- Submit (after part A's 2PS job is in the queue):
+  cd ~/s5_trees/<commit8>/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/g7port/job && sbatch --dependency=afterany:27386074 --export=ALL,S5_CODE_ROOT=$HOME/s5_trees/<commit8>/Stable_implicit_ML_augmented_time_integration_scheme nn1u_job.slurm
+- Tests (laptop u1venv jax CPU, short-path export of this tree): test_famfilter_nn1u.py + job/test_nn1u_noslab_dry.py
+  5 passed (11 s; incl. nn1u_stamp.py --check rc 0 and the DRYRUN of nn1u_job.slurm with the filter); the full
+  test_nn1u.py (the section-39 deploy gate) 9 passed, 1 skipped ((8), needs NN1U_HEAD_MODELS3D), 740 s.
+- Review: fresh Opus reviewer, blocking findings 1-4 / 7 fixed as above; delta re-review: no blocking findings.
