@@ -13,7 +13,7 @@ def test_nn1u_stamp_current_and_static():
     r = subprocess.run([sys.executable, '-B', os.path.join(JOB, 'nn1u_stamp.py'), '--check'], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     for f in (NN1U, os.path.join(JOB, 'nn1u_stages.sh')):
-        assert b'' not in open(f, 'rb').read(), f
+        assert b'\r' not in open(f, 'rb').read(), f
 
 
 def test_nn1u_dry_run_has_the_filter(tmp_path):
