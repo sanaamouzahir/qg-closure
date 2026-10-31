@@ -437,13 +437,187 @@ def test_gap_runs_16():
           "read by the recost" % len(rr))
 
 
+# ------------------------------------------------------------------------------------------------ (11) high-q study
+NN1U = os.environ.get("C3D_NN1U", r"C:\Users\mouza\AppData\Local\Temp\claude\C--Users-mouza-Downloads-qg-closure-Stable"
+                      r"-implicit-ML-augmented-time-integration-scheme\dee26a7a-e962-40bd-bc46-30a09a61cb0e\scratchpad"
+                      r"\wt_nn1u\Stable_implicit_ML_augmented_time_integration_scheme\ml3d\g7\nn1u_data.py")
+NNJ_BASE = os.path.join(_MAINEXP, "S5_3d", "nn12_job", "run_20261026", "json", "cells", "base")
+
+
+def _literal(path, name):
+    import ast
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise KeyError(name)
+
+
+def test_highq_cell_rule():
+    """the NN1 rule port: the reject kinds equal nn1u_data.py's literals (read, not imported; branch nn1u-3d-20261030),
+    rate_reject on synthetic records, nn1_rule thresholds, nnj_literal == the imported nnj values, and the PRE-REGISTERED
+    list HQ_CELLS reproduces from the laptop copies of the measured plain g7 runs (every case of the scope without slab,
+    every rung: selected iff listed, with the listed counts and CFL)"""
+    if os.path.exists(NN1U):
+        assert tuple(_literal(NN1U, "REJ_PASS")) == C.REJ_PASS and tuple(_literal(NN1U, "REJ_FB")) == C.REJ_FB
+        assert _literal(NN1U, "Q_FRAC") == C.HQ_Q_FRAC and _literal(NN1U, "HOT_CFL_TOL") == C.HQ_CFL_TOL
+        src = "nn1u_data.py literals equal"
+    else:
+        src = "nn1u_data.py not on this laptop (literals not compared)"
+    fb = dict(kind="three_step_substep_fallback", attempt_reason="StepFail: g7: the retry from uH was rejected too "
+              "(rate_gt1 at pass 7 (rate 1.01))", attempt_rates=[0.9, 0.95])
+    assert C.rate_reject(fb)
+    assert not C.rate_reject(dict(fb, attempt_reason="StepFail: inadmissible", attempt_rates=[1.5, 0.9]))   # pass 0 ignored
+    assert C.rate_reject(dict(fb, attempt_reason="x", attempt_rates=[0.5, float("nan")]))
+    ok3 = dict(kind="three_step", g7=dict(attempts=[dict(passes=[dict(k=0), dict(k=1, reject="rate_gt1")]),
+                                                    dict(passes=[dict(k=0)])]))
+    assert C.rate_reject(ok3) and not C.rate_reject(dict(kind="three_step", g7=dict(attempts=[dict(passes=[dict(k=0)])])))
+    r = C.nn1_rule("hq", 1, 10, 0.5)
+    assert r["q_sel"] and not r["cfl_sel"] and r["high_q"]                         # 10 % is selected (>=)
+    assert not C.nn1_rule("hq", 0, 10, 1.01)["high_q"] and C.nn1_rule("hq", 0, 10, 1.0101)["cfl_sel"]
+    assert C.nn1_rule("fam", 0, 10, 2.0, rung_value=1.0, family="KH")["high_q"] is False
+    assert C.nn1_rule("fam", 0, 10, 0.5, rung_value=1.4, family="TGV")["cfl_sel"]
+    assert not C.nn1_rule("hq", 0, 0, 0.5)["high_q"]                              # no steps: nan fraction, not selected
+    assert C.nnj_literal("EVAL_CEND") == GP.NJ.EVAL_CEND and C.nnj_literal("EVAL_M") == GP.NJ.EVAL_M
+    if not os.path.isdir(NNJ_BASE):
+        print("(11) NN1 rule port ok (%s); laptop nnj records missing: HQ_CELLS not re-derived" % src)
+        return
+    sel = []
+    for f in sorted(os.listdir(NNJ_BASE)):
+        d = json.load(open(os.path.join(NNJ_BASE, f)))
+        d = d[0] if isinstance(d, list) else d
+        if d["case"] not in ("H1_64", "Q1a_64", "TGVL_64", "KHr_64"):
+            continue
+        st = [dict(x, g7=dict(attempts=x.get("attempts"))) for x in d["steps_log"]
+              if x.get("kind") in ("three_step", "three_step_substep_fallback")]      # compact_step keeps g7.attempts
+        n_rate = sum(1 for x in st if C.rate_reject(x))
+        rule = C.nn1_rule("hq", n_rate, len(st), d["acoustic_cfl_u0"])
+        cell = "hq:%s:%s" % (d["case"], ("%g" % d["M"]).replace(".", "p"))
+        if rule["high_q"]:
+            sel.append(dict(cell=cell, n_rate=n_rate, n=len(st), acfl=round(d["acoustic_cfl_u0"], 3)))
+    hot = os.path.join(_MAINEXP, "S5_3d", "cost_like_1d", "run_reuse", "json", "cells", "base")
+    for f in sorted(os.listdir(hot)) if os.path.isdir(hot) else []:
+        d = json.load(open(os.path.join(hot, f)))
+        d = d[0] if isinstance(d, list) else d
+        if d["case"] == "HOT_64":
+            st = [dict(x, g7=dict(attempts=x.get("attempts"))) for x in d["steps_log"]]
+            assert not C.nn1_rule("hq", sum(1 for x in st if C.rate_reject(x)), len(st), d["acoustic_cfl_u0"])["high_q"]
+    want = [dict(c) for c in C.HQ_CELLS]
+    assert sel == want, (sel, want)
+    print("(11) NN1 rule port ok (%s); HQ_CELLS re-derived from the %d laptop plain g7 runs: %d cells, equal" % (
+        src, len(os.listdir(NNJ_BASE)), len(sel)))
+
+
+def test_highq_toy_end_to_end():
+    """the high-q measurement on the 4^3 toy, real modules: every formula step (--all-steps), each step's three methods
+    COMPLETED and AS PAID (the production replay equals the recorded step: end state and ledger), the cheap second arm
+    (--light), a forced attempt-0-rejected step analysed with the completed step (finite cost, break-even defined, not
+    n/a), a never-completed step costed n/a and counted; the report writes COMPLETED_STEPS_3D.md / FALLBACK_3D.md"""
+    import copy
+    import c3d_report as RP
+    out = os.path.join(TMP, "run_hq")
+    MADE.append(out)
+    os.environ["C3D_TOY"] = json.dumps({"N": 4, "M": [3.0], "Nt": 6})
+    keep = (C.PICARD_PASSES, C.WALL_REPS, C.NEWTON_REPS, C.REPLAY_REPS)
+    C.PICARD_PASSES, C.WALL_REPS, C.NEWTON_REPS, C.REPLAY_REPS = 12, 1, 1, 1
+    try:
+        assert C.main(["select", "--out", out, "--cell", "toy:toyA:0"]) == 0
+        nd = toy_net()
+        rc = C.main(["measure", "--out", out, "--cell", "toy:toyA:0", "--arm", "picard_loop1", "--net", nd, "--force",
+                     "--all-steps"])
+        assert rc == 0, rc
+        rc = C.main(["measure", "--out", out, "--cell", "toy:toyA:0", "--arm", "picard_net", "--net", nd, "--force",
+                     "--all-steps", "--light"])
+        assert rc == 0, rc
+    finally:
+        C.PICARD_PASSES, C.WALL_REPS, C.NEWTON_REPS, C.REPLAY_REPS = keep
+    sel = C.load(os.path.join(out, "json", C.CAMPAIGN, "select", "toy__toyA__0.json"))
+    assert "nn1_rule" in sel and len(sel["per_step"]) == sel["Nt"] - 3, sel.get("per_step")
+    d = os.path.join(out, "json", C.CAMPAIGN, "picard_loop1", "items")
+    items = [C.load(os.path.join(d, f)) for f in sorted(os.listdir(d)) if f.endswith(".json")]
+    dn = C.load(os.path.join(out, "json", C.CAMPAIGN, "picard_loop1", "done", "toy__toyA__0.json"))
+    assert len(items) == dn["n_formula_planned"] == dn["n_formula_completed"] == 3, (len(items), dn)
+    kinds = []
+    for it in items:
+        comp = it["completed"]
+        assert set(comp) == {"picard", "picard_nn2", "newton"}, sorted(comp)
+        assert comp["picard_nn2"]["replay_equals_recorded"], (it["step"], comp["picard_nn2"].get("replay_state_relerr"))
+        assert comp["picard_nn2"]["kind"] == it["completed_kind_recorded"]
+        for m in ("picard", "picard_nn2"):
+            assert comp[m]["kind"] != "never_completed" and _fin_all([comp[m]["wall"], comp[m]["e_ref"]]), (m, comp[m])
+        kinds.append(comp["picard_nn2"]["kind"])
+        assert it["after_fallback"] == (it["prev_step_kind"] == "three_step_substep_fallback")
+    dl = os.path.join(out, "json", C.CAMPAIGN, "picard_net", "items")
+    light = [C.load(os.path.join(dl, f)) for f in sorted(os.listdir(dl)) if f.endswith(".json")]
+    assert len(light) == 3 and all(x["light"] and set(x["completed"]) == {"picard_nn2"} and
+                                   x["completed"]["picard_nn2"]["replay_equals_recorded"] for x in light)
+    P = _prices()
+    n = int(items[0]["n_vec"])
+    for kk in list(P):
+        if "[n=" in kk:
+            del P[kk]
+    for kind in ("axpy", "scale", "vop", "norm", "dot"):
+        P["%s[n=%d]" % (kind, n)] = 1e-5 + n * 1e-8
+    for div in (2, 4, 8):
+        P["axpy[n=%d]" % (n // div)] = 1e-5 + (n // div) * 1e-8
+    P["nn[n2_toy_picard]"] = 9e-3
+    pf = lambda it: P                                     # noqa: E731
+    # (a) a forced attempt-0-rejected step: the completed step as paid decides (spec section 3), never n/a
+    it = copy.deepcopy(items[0])
+    it["attempt0"]["accepted"] = False
+    it["series"]["picard_nn2"]["accepted_state_appended"] = False
+    it["series"]["picard_nn2"]["e"] = it["series"]["picard_nn2"]["e"][:-1]
+    it["series"]["picard_nn2"]["e_ref"] = it["series"]["picard_nn2"]["e_ref"][:-1]
+    it["completed"]["picard_nn2"]["kind"] = "fallback"
+    pc = RP.price_item(it, P)
+    an = RP.analyse(it, pc)
+    for u in RP.UNITS:
+        U = an["units"][u]
+        paid = pc["completed"]["picard_nn2"]["cost"][u]
+        assert _fin_all([paid]) and U["picard_nn2"]["cost"] == paid and U["picard_nn2"]["completed"] == "fallback"
+        assert U["breakeven"]["exists"] is not None or "does not reach" in U["breakeven"]["reason"], U["breakeven"]
+        assert (U["newton"]["k_conv"] is not None) == _fin_all([U["newton"]["cost"]])
+        assert U["picard"]["cost"] == pc["completed"]["picard"]["cost"][u] or not _fin_all([U["picard"]["cost"]])
+    assert an["e_target"] == it["completed"]["picard_nn2"]["e_ref"] and "u_ref" in an["error_kind"]
+    assert any(lv["level"] == "Picard + NN2 completed step" for lv in an["equal_error_ref"])
+    # (b) a step that never completes: n/a, counted
+    it2 = copy.deepcopy(it)
+    it2["completed"]["picard_nn2"] = dict(kind="never_completed", why="StepFail: test", counts={}, wall=float("nan"),
+                                          e=float("nan"), e_ref=float("nan"), e_raw=float("nan"))
+    an2 = RP.analyse(it2, RP.price_item(it2, P))
+    assert not _fin_all([an2["units"]["f"]["picard_nn2"]["cost"]]) and an2["units"]["f"]["breakeven"]["exists"] is None
+    # (c) the report: every table, the completed rows, the fallback summary
+    rc = RP.report(out, prices_for=pf)
+    md = os.path.join(out, "md", C.CAMPAIGN)
+    comp_md = open(os.path.join(md, "COMPLETED_STEPS_3D.md")).read()
+    fb_md = open(os.path.join(md, "FALLBACK_3D.md")).read()
+    assert comp_md.count("| toy toyA |") == 3 * 3 + 3, comp_md[-1500:]          # 3 steps x 3 methods + 3 light steps
+    assert "recorded run (arm's own march)" in fb_md and "measured steps" in fb_md, fb_md
+    assert "nan" not in comp_md.replace("n/a", ""), comp_md[-800:]
+    for r in RP.collect(out, prices_for=pf):
+        if r["analysis"]:
+            for u in RP.UNITS:
+                for m in RP.METHODS:
+                    assert r["analysis"]["units"][u][m]["identity_ok"], (u, m)
+    print("(12) high-q toy end to end: %d steps measured (completed: %s), replay = record on every step and both arms, "
+          "light arm %d steps; forced fallback step -> Picard + NN2 cost = paid (finite in 3 units), break-even "
+          "defined; never-completed -> n/a; report rc %d, COMPLETED_STEPS_3D / FALLBACK_3D written" % (
+              len(items), ", ".join(kinds), len(light), rc))
+
+
+def _fin_all(xs):
+    return all(C._fin(x) for x in xs)
+
+
 if __name__ == "__main__":
     import jax
     jax.config.update("jax_enable_x64", True)
     try:
         for t in (test_core_verbatim, test_core_identities, test_cost_convention, test_competitors,
                   test_pass_counts_equal_production, test_end_to_end_toy, test_ark3_refused_in_slurm,
-                  test_real_contexts_16, test_recost_real_records, test_gap_runs_16):
+                  test_real_contexts_16, test_recost_real_records, test_gap_runs_16, test_highq_cell_rule,
+                  test_highq_toy_end_to_end):
             t()
         print("ALL PASS")
     finally:

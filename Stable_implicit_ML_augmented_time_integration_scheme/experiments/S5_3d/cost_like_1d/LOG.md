@@ -103,3 +103,38 @@ Fixes:
 8. **Log directory.** The sbatch line now creates the `-o` log directory.
 
 Lesson checker: the remaining S12 findings are prose in a docstring / string; the other flagged lines are waived with reasons.
+
+## 11. High-q measurement (spec `experiments/S5_3d/spec/COST_3D_highq_measure_spec.md` v1, 31 Oct)
+Job prepared: `c3d_highq.slurm` + `code/c3d_highq_stages.sh` (ONE GPU job; not submitted). Output root `run_highq/`.
+- **Cells** (`c3d.HQ_CELLS`, pre-registered before any measurement; `cells --set highq`; cell kind `hq:<case>:<M>`): the NN1 rule
+  (nn1u_data.py, branch nn1u-3d-20261030 0b61de15: rate > 1 rejections in >= 10 % of the formula steps, OR design CFL > 1)
+  applied to the measured plain g7 runs of nn12_job/run_20261026 (nnj EVAL_M rungs, EVAL_CEND windows; read by `nnj_literal`,
+  never re-typed) and, for the hot bump, run_reuse base. 8 cells: KHr_64 M 20/25/30/40, TGVL_64 M 25/30/40/50 (all 100 % of steps
+  rate-rejected). Test (11) re-derives the list from the laptop records.
+- **Deviations (stated):** (a) a test case has no design rung value, so "design CFL" = the acoustic CFL at u_0 > 1.01 (the
+  HOT rule of nn1u_data.cfl_gt1). (b) "TGV" of the spec = TGVL_64. (c) warm start: the cells were read from nnj runs with
+  warm_start "on"; this job uses the data-lane scheme (rules g7, warm_start "off" = the scheme the in-loop net was trained in).
+  The in-job select re-measures the rule's numbers under this scheme and records whether it confirms each listed cell.
+- **Fallback fix (spec 3):** each measured step's three methods are taken COMPLETED and AS PAID: the production step replayed
+  from the recorded state (`completed_step` / `replay_step`; the scheme state a step reads is snapshotted by a hook on
+  `sch.step`), counted on its own ledger (every attempt, retry, rejected pass, sub-step) and timed 1 warm-up + median of 3
+  (feature builds excluded from the wall: n net calls x one kappa + channel build, own column). Check: the counted replay's
+  end state and ledger equal the record (kappa keys apart). Report: when attempt 0 is rejected, e_target = the completed
+  step's error vs u_ref (a sub-step state is not a point of the three-step map), Picard + NN2's cost to converge = the paid
+  step, plain Picard = its own paid step, Newton = iterations + the step's own overhead (predictor, estimate, new-state f, J f).
+  'n/a' only for never-completed steps, counted in FALLBACK_3D.md (fallback fraction and cost share per (case, dt, arm)).
+- **Identical arms (spec 4):** correct, not wiring. In run_reuse both arms load their own net (c3d.py measure: load_net + the
+  variant check, make_scheme(cx, net, grab)); the corrections differ (step 0 pass 1 |c| 9.744e-6 vs 9.998e-6). Both attempts
+  are rejected at the same pass, the GMRES iteration counts coincide, and both nets have the same architecture (540 MACs,
+  4 tanh per point), so the arithmetic net price is the same: the ledgers differ only in the net key name.
+- **ZLASCL (spec 4):** from the 60-pass plain Picard series diverging at q > 1 (NaN in the shifted-solve Hessenberg ->
+  LinAlgError at pass 55 / 58): the failing pass is not counted, its iterate not kept; no cost or error number touched.
+  Root solves that raise are now caught (the completed steps are still measured).
+- **Second NN arm:** the old out-of-loop Picard net 58901b3c in the loop, `--light` (its completed steps only).
+- **Review (one fresh-context Opus reviewer, 31 Oct):** replay judged sound. 1 blocker, 7 major, 9 minor. Fixed: B1 empty gates
+  (restamped; the slurm now STOPs with fewer than 40 gates); M1 completed steps lost on root failure / LinAlgError (caught,
+  completed steps measured, skipped items priced); M2 fallback target vs u* (now vs u_ref); M3 Newton scope (overhead added);
+  M4 feature-build wall (excluded, own column); M5 plain Picard as paid in the headline; M7 manifests checked at job start and
+  in the dry run; minors: paid identity check (replay f = recorded f), Newton e "0 by construction", wall mean/min/max,
+  internal name off the canvas legend, never-completed vs not-attempted split, timing replay guarded, nnj_literal note.
+  M6 (warm start) logged above as deviation (c), for the supervisor.

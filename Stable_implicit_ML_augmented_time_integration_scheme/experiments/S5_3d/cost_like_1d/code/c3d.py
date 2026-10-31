@@ -96,10 +96,39 @@ ITER_MATCH = 1e-12                     # u_k + (d_k + c_k) vs the recorded u_(k+
 REF_SUB, REF_CHECK_SUB = 4, 8          # the reference: RK3 at h_RK3 / 4 (the case reference rule), checked against / 8
 RK3_M = (0.5, 1.0, 1.25, 1.5, 2.0)     # the RK3 ladder of the 3-D lane (cam.py RK3_LADDER), sub-step = M h_RK3
 ARK3_SUB = (1, 2, 4, 8)                # ARK3 sub-steps per dt
-ARMS = ("picard_net", "newton_net")
-ARM_VARIANT = {"picard_net": "picard", "newton_net": "newton"}
+ARMS = ("picard_net", "newton_net", "picard_loop1")
+ARM_VARIANT = {"picard_net": "picard", "newton_net": "newton", "picard_loop1": "picard"}
 ARM_WORDS = {"picard_net": "Picard + NN2 (Picard-target net in the loop)",
-             "newton_net": "Picard + NN2 (Newton-target net in the loop)"}
+             "newton_net": "Picard + NN2 (Newton-target net in the loop)",
+             "picard_loop1": "Picard + NN2 (in-loop retrained Picard-target net, no slab, in the loop)"}
+# ---- the high-q measurement (spec experiments/S5_3d/spec/COST_3D_highq_measure_spec.md v1, 31 Oct)
+# The 3-D NN1 cell rule (Sanaa 30 Oct; ml3d/g7/nn1u_data.py:5-16, 66-67, 96-138 on branch nn1u-3d-20261030, commit 0b61de15):
+#   q > 1 : the fraction of the cell's formula steps with an attempt rejected for rate > 1 (rate > 1, non-finite rate,
+#           learned-start rate fallback; rate_reject below) is >= HQ_Q_FRAC;
+#   CFL > 1: the DESIGN CFL > 1.  A test case has no design rung value (families.CFL_RUNGS are the family points'), so the
+#           test cases use the HOT rule of nn1u_data.cfl_gt1: the acoustic CFL at t = 0, dt max(|v| + c) / min dx
+#           (s5_run.py:458, nnj.acfl) > HQ_CFL_TOL.
+HQ_Q_FRAC, HQ_CFL_TOL = 0.10, 1.01
+HQ_SOURCE = ("plain g7 runs of nn12_job/run_20261026 json/cells/base/<case>_M<M>.json (nnj eval path: rules g7 + warm start "
+             "on, the nnj EVAL_M rungs and EVAL_CEND windows), steps_log; the hot bump from cost_like_1d/run_reuse "
+             "json/cells/base (c3d_gaps g7eval base, cam LADDER, s5_run window)")
+# PRE-REGISTERED (31 Oct, before any measurement): every (case, dt) of the scope WITHOUT slab (H1, Q1a, HOT, TGVL, KHr at
+# 64^3, UPWIND5) that the rule selects on the measured plain g7 runs.  n_rate = steps with a rate > 1 rejection, n = formula
+# steps, acfl = acoustic CFL at u_0.  Not selected (all q 0 %, CFL <= 0.77): H1 7 rungs, Q1a 6, HOT 4, KHr M 2.5 / 5 / 10 /
+# 15 (M 15: 0 of 24, one sub-step fallback for another reason), TGVL M 2.5 / 5 / 10 / 20.
+HQ_CELLS = (
+    dict(cell="hq:KHr_64:20", n_rate=17, n=17, acfl=0.978),
+    dict(cell="hq:KHr_64:25", n_rate=13, n=13, acfl=1.223),
+    dict(cell="hq:KHr_64:30", n_rate=10, n=10, acfl=1.505),
+    dict(cell="hq:KHr_64:40", n_rate=7, n=7, acfl=1.957),
+    dict(cell="hq:TGVL_64:25", n_rate=13, n=13, acfl=0.882),
+    dict(cell="hq:TGVL_64:30", n_rate=10, n=10, acfl=1.086),
+    dict(cell="hq:TGVL_64:40", n_rate=7, n=7, acfl=1.412),
+    dict(cell="hq:TGVL_64:50", n_rate=5, n=5, acfl=1.765),
+)
+REPLAY_WARM, REPLAY_REPS = 1, 3        # the completed-step wall: 1 warm-up + median of 3 replays of the production step
+REPLAY_MATCH = 1e-12                   # the counted replay's end state vs the recorded one, relative to 1 + |u|
+NNJ = os.path.join(S5, "nn12_job", "code", "nnj.py")
 # the 3-D test-case dt rungs (cam.py LADDER, multiples of h_RK3; reported as ABSOLUTE dt) and windows (s5_run CASES cend)
 LADDER = {"TGVL_64": [2.5, 5, 10, 20], "KHr_64": [2.5, 5, 10, 20], "SLABprm_64": [2.5, 5, 10, 20],
           "H1_64": [28.25, 56.5, 113, 226], "Q1a_64": [16.75, 33.5, 67, 134], "HOT_64": [50, 100, 200, 400],
@@ -287,11 +316,62 @@ def select_rule(cnt, qmap):
     return why
 
 
+# the ruled reject kinds of the NN1 rule, exact (nn1u_data.py:71-72, branch nn1u-3d-20261030 0b61de15)
+REJ_PASS = ("rate_gt1", "rate_nonfinite", "rate_fallback_to_rational")
+REJ_FB = ("(rate_gt1", "rate_gt1 at pass", "(_PredFallback)", "(rate_nonfinite", "rate_nonfinite at pass")
+
+
+def rate_reject(r):
+    """True when the formula step had an attempt rejected for rate > 1: nn1u_data._rate_reject (nn1u_data.py:96-109,
+    copied; the rhem3 step record: rec['g7']['attempts'][..]['passes'][..]['reject'], or for a sub-step fallback the
+    last attempt's reason / pass rates, rhem3.py:1476-1478, :1516-1517)"""
+    if r.get("kind") == "three_step_substep_fallback":
+        if any(k in str(r.get("attempt_reason")) for k in REJ_FB):
+            return True
+        rr = [x for x in (r.get("attempt_rates") or [])[1:] if x is not None]
+        return any((not math.isfinite(float(x))) or float(x) > 1.0 for x in rr)
+    return any((p or {}).get("reject") in REJ_PASS for a in ((r.get("g7") or {}).get("attempts") or [])
+               for p in ((a or {}).get("passes") or []))
+
+
+def nn1_rule(kind, n_rate, n_steps, acfl, rung_value=None, family=None):
+    """the 3-D NN1 cell rule (nn1u_data.q_gt1 / cfl_gt1): dict(q_frac, q_sel, cfl_sel, high_q, why); acfl = the acoustic
+    CFL at t = 0; family points other than HOT use the design rung value"""
+    qf = (n_rate / n_steps) if n_steps else float("nan")
+    q_sel = bool(_fin(qf) and qf >= HQ_Q_FRAC)
+    if kind == "fam" and family != "HOT":
+        cfl_sel = bool(rung_value is not None and float(rung_value) > 1.0)
+    else:
+        cfl_sel = bool(acfl is not None and _fin(acfl) and float(acfl) > HQ_CFL_TOL)
+    why = (["rate > 1 rejections in %d of %d steps (%.0f %% >= %.0f %%)" % (n_rate, n_steps, 100 * qf, 100 * HQ_Q_FRAC)]
+           if q_sel else []) + (["design CFL %.3f > %s" % (float(acfl) if acfl is not None else float("nan"), HQ_CFL_TOL)]
+                                if cfl_sel else [])
+    return dict(q_frac=qf, n_rate_reject=int(n_rate), n_steps=int(n_steps), q_sel=q_sel, cfl_sel=cfl_sel,
+                high_q=bool(q_sel or cfl_sel), why=why)
+
+
+def nnj_literal(name):
+    """a module-level literal of nn12_job/code/nnj.py (EVAL_M, EVAL_CEND) read WITHOUT importing it (nnj asserts jax is
+    not imported yet): the nnj eval rungs / windows are reused, never re-typed.  nnj's laptop-only NNJ_WIRING overrides
+    (never set on ORCD) are not applied here"""
+    import ast
+    with open(NNJ, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise KeyError("%s not in %s" % (name, NNJ))
+
+
+def hq_listed(cell):
+    return next((c for c in HQ_CELLS if c["cell"] == cell), None)
+
+
 # ------------------------------------------------------------------------------------------------ cells
 def parse_cell(cell):
     kind, case, rung = cell.split(":")
-    if kind not in ("e31", "fam", "toy"):
-        raise ValueError("cell %r: kind e31 | fam | toy" % cell)
+    if kind not in ("e31", "hq", "fam", "toy"):
+        raise ValueError("cell %r: kind e31 | hq | fam | toy" % cell)
     return kind, case, rung
 
 
@@ -314,6 +394,8 @@ def cells(which="default"):
                 out += ["fam:%s:%s" % (pid, r) for r in ("r0", "r1", "r2")]
     if which == "smoke":
         out = ["e31:TGV16:0"]
+    if which == "highq":                                 # the pre-registered high-q cells (HQ_CELLS)
+        out = [c["cell"] for c in HQ_CELLS]
     return out
 
 
@@ -321,15 +403,27 @@ def cells(which="default"):
 def context(cell, root):
     """dict(kind, case, prob, fields, u0, t0, dt, Nt, T, h_rk3, N, words, info) of one cell (one per process)"""
     kind, case, rung = parse_cell(cell)
-    if kind == "e31":
+    if kind in ("e31", "hq"):
+        # e31: the cam LADDER rung, the s5_run window; hq: M = dt / h_RK3 of the nnj eval rung (nnj EVAL_M) on the nnj
+        # eval window (EVAL_CEND, as nnj.case_of sets it), i.e. exactly the plain g7 runs the high-q rule was read from
         from ml3d.fields3d import Fields
         C = S5R.Case(case, refs=False)
-        M = float(LADDER[case][int(rung)])
+        if kind == "hq":
+            cend = nnj_literal("EVAL_CEND").get(case)
+            if cend is not None:
+                C.spec = dict(C.spec, cend=float(cend))
+            M = float(rung.replace("p", "."))
+        else:
+            M = float(LADDER[case][int(rung)])
         Nt, dt, Meff = S5R.rung(C, M, 3)
         fields = Fields.from_context(C.cx, C.prob.w)
+        acfl = float(C.smax(C.u0)) * float(dt) / min(C.dx)   # s5_run.py:458 (nnj.acfl at u_0)
         return dict(kind=kind, case=case, prob=C.prob, fields=fields, u0=C.u0, t0=float(C.t0), dt=float(dt), Nt=int(Nt),
                     T=float(C.t0 + Nt * dt), h_rk3=float(C.h), N=int(C.u0.shape[-1]), words=S5R.CASES[case]["name"],
-                    info=dict(C.info, M_design=M, M_eff=Meff, context="s5_run.Case (refs off: own per-step reference)"))
+                    acfl_u0=acfl, rung_value=None, family=None,
+                    info=dict(C.info, M_design=M, M_eff=Meff, cend=float(C.spec["cend"]), acoustic_cfl_u0=acfl,
+                              context="s5_run.Case (refs off: own per-step reference)%s" % (
+                                  "; window = nnj EVAL_CEND" if kind == "hq" else "")))
     if kind == "fam":
         from ml3d.g7 import data as D
         X = D.make_case(case, root)
@@ -337,7 +431,8 @@ def context(cell, root):
         Nt, dt = int(R["Nt"]), float(R["dt"])
         return dict(kind=kind, case=case, prob=X["prob"], fields=X["fields"], u0=X["u0"], t0=float(X["t0"]), dt=dt,
                     Nt=Nt, T=float(X["t0"] + Nt * dt), h_rk3=float(X["h_rk3"]), N=int(X["u0"].shape[-1]),
-                    words="%s point %s" % (X["family"], case), info=dict(X["info"], rung=R))
+                    words="%s point %s" % (X["family"], case), acfl_u0=R.get("acoustic_cfl"),
+                    rung_value=R.get("rung_value"), family=X["family"], info=dict(X["info"], rung=R))
     from ml3d.toy3d import ToyProb3D
     tw = json.loads(os.environ.get("C3D_TOY", "{}"))
     P = ToyProb3D(N=int(tw.get("N", 4)), kappa0=float(tw.get("kappa0", 0.05)))
@@ -345,7 +440,8 @@ def context(cell, root):
     mult = float(tw.get("M", [3.0])[int(rung)])
     Nt = int(tw.get("Nt", 7))
     return dict(kind=kind, case=case, prob=P, fields=P.fields(), u0=P.u0, t0=0.0, dt=mult * h, Nt=Nt, T=Nt * mult * h,
-                h_rk3=h, N=int(P.N), words="toy %s" % case, info=dict(source="ml3d/toy3d.py", M=mult))
+                h_rk3=h, N=int(P.N), words="toy %s" % case, acfl_u0=None, rung_value=None, family=None,
+                info=dict(source="ml3d/toy3d.py", M=mult))
 
 
 def make_scheme(cx, net, recorder=None, fields=True):
@@ -472,13 +568,33 @@ def select(a):
     cx = context(a.cell, setup_root(a.out))
     grab = Grab(scalars_only=True)
     sch = make_scheme(cx, None, grab, fields=False)
-    res = march_with(cx, sch, grab, lambda *x: None)
+    steps = []                                           # per formula step: (kind, rate > 1 rejection) for the NN1 rule
+
+    def on_formula(i, S_hist, S_new, srec, att):
+        steps.append(dict(i=int(i), t=float(S_new["t"]), kind=srec.get("kind"), rate_reject=bool(rate_reject(srec))))
+    res = march_with(cx, sch, grab, on_formula)
     qm, rmax, natt = q_map_of(grab.d_logs)
     cnt = {k: int(v) for k, v in sch.cnt.d.items() if isinstance(v, (int, float))}
     why = select_rule(cnt, qm)
+    st3 = [x for x in steps if x["kind"] in ("three_step", "three_step_substep_fallback")]
+    nn1 = nn1_rule(cx["kind"], sum(1 for x in st3 if x["rate_reject"]), len(st3), cx.get("acfl_u0"),
+                   cx.get("rung_value"), cx.get("family"))
+    listed = hq_listed(a.cell)
+    if cx["kind"] == "hq":                               # the high-q study: the NN1 rule (spec section 2); 1-D rule kept apart
+        high_q, why_used, rule_used = nn1["high_q"], nn1["why"], "nn1"
+    else:
+        high_q, why_used, rule_used = bool(why), why, "1d"
     out = dict(cell=a.cell, case=cx["case"], dt=cx["dt"], Nt=cx["Nt"], T=cx["T"], h_rk3=cx["h_rk3"], words=cx["words"],
                status=res["status"], fail_reason=res.get("fail_reason"), q_map=qm, rho_max=rmax, n_attempts=natt,
-               high_q=bool(why), why=why, counters={k: cnt.get(k, 0) for k in (
+               high_q=bool(high_q), why=why_used, rule_used=rule_used, high_q_1d_rule=bool(why), why_1d_rule=why,
+               nn1_rule=nn1, acoustic_cfl_u0=cx.get("acfl_u0"), per_step=steps,
+               n_fallback=sum(1 for x in st3 if x["kind"] == "three_step_substep_fallback"),
+               pre_registered=listed, pre_registered_confirmed=(None if listed is None else bool(
+                   nn1["high_q"] and nn1["n_steps"] == listed["n"])),
+               nn1_rule_text="q > 1: rate > 1 rejections in >= %g of the formula steps (nn1u_data._rate_reject kinds); CFL "
+                             "> 1: design CFL > 1 (test cases and HOT: acoustic CFL at u_0 > %g; other family points: "
+                             "rung value > 1)" % (HQ_Q_FRAC, HQ_CFL_TOL),
+               counters={k: cnt.get(k, 0) for k in (
                    "n_reject_rate_gt1", "n_reject_cap", "n_reject_slow", "n_subfb", "n_pass", "n_retry",
                    "n_first_step_reject", "n_reject_nonfinite_rate")},
                rule="HIGH-q iff n_reject_rate_gt1 > 0 or n_reject_cap > 0 or q_map >= %s (1-D select rule, pre-registered "
@@ -486,7 +602,11 @@ def select(a):
                     "(plain Picard, rules g7)" % Q_SELECT,
                host=socket.gethostname(), utc=utc(), wall_s=time.time() - t0, info=cx["info"])
     dump(p, out)
-    say("select %s: q_map %.3f, high-q %s (%s), %.0f s" % (a.cell, qm, bool(why), "; ".join(why) or "-", time.time() - t0))
+    say("select %s: q_map %.3f, rule %s high-q %s (%s); NN1 rule: rate > 1 in %d / %d steps, acoustic CFL u_0 %s; "
+        "pre-registered %s, confirmed %s; %.0f s" % (
+            a.cell, qm, rule_used, bool(high_q), "; ".join(why_used) or "-", nn1["n_rate_reject"], nn1["n_steps"],
+            ("%.3f" % cx["acfl_u0"]) if _fin(cx.get("acfl_u0")) else "n/a", listed is not None,
+            out["pre_registered_confirmed"], time.time() - t0))
     return 0
 
 
@@ -767,9 +887,175 @@ def step_total(srec):
     return ck(out)
 
 
+# ------------------------------------------------------------------------------------------------ the completed step
+# The scheme state a g7 step reads besides S (rhem3.py: _q_meas = the carried pass rate m (1587-1600), _crate_measured (450,
+# 1646), the warm-start store _ws (462, used only with warm_start 'on'), the current L / its point, the denominator tag).
+HIDDEN = ("_q_meas", "_crate_measured", "_ws", "L", "Lpoint", "_den")
+
+
+def hidden_of(sch):
+    return {k: (dict(getattr(sch, k)) if isinstance(getattr(sch, k, None), dict) else getattr(sch, k, None))
+            for k in HIDDEN if hasattr(sch, k)}
+
+
+def restore_hidden(sch, hid):
+    for k, v in (hid or {}).items():
+        setattr(sch, k, dict(v) if isinstance(v, dict) else v)
+
+
+def replay_step(cx, sch, S, h, hid):
+    """one production macro step of `sch` from the state S with the recorded scheme state `hid` restored: (S_new, rec) or
+    (None, reason) when the step never completes (rhem3 StepFail out of step(): the sub-steps failed too, the run fails;
+    march3 rules g7: no halving).  The problem's solve log is drained (march3's on_step does the same)."""
+    from integrators.scheme import rhem2 as R2
+    prob = cx["prob"]
+    restore_hidden(sch, hid)
+    try:
+        S2, rec = sch.step(S, h)
+        _block(S2["u"])
+        return S2, rec
+    except R2.StepFail as ex:
+        return None, "StepFail: %s" % ex
+    finally:
+        if hasattr(prob, "take"):
+            prob.take()
+
+
+def completed_kind(rec):
+    """accepted (attempt 0 accepted) | retry (a later attempt of the formula accepted) | fallback (sub-steps)"""
+    if rec is None:
+        return "never_completed"
+    if rec.get("kind") == "three_step_substep_fallback":
+        return "fallback"
+    att = (rec.get("g7") or {}).get("attempts") or []
+    return "accepted" if len(att) <= 1 else "retry"
+
+
+def completed_step(cx, net, S, h, hid, ustar, uref, norm, enorm, srec=None, S_new=None):
+    """the step AS PAID, completed (spec section 3): the production g7 step (net = None: plain Picard) replayed from the
+    recorded state, once COUNTED on a fresh ledger (its rec['ledger'] = the whole step: every attempt, retry, rejected
+    pass and sub-step) and timed REPLAY_WARM + median of REPLAY_REPS (device-synced; the first call's excess = compile,
+    apart); no data recorder (production wall).  With srec / S_new (the recorded step of this arm) the counted replay is
+    checked against the record: end state to REPLAY_MATCH, ledger key by key except 'kappa' (the recorder evaluates kappa
+    per pass row; production does not).  Returns dict(kind, counts, wall, wall_all, compile_s, e, e_raw, e_ref, ...)."""
+    sch = make_scheme(cx, net)
+    S2, rec = replay_step(cx, sch, S, h, hid)
+    if S2 is None:
+        return dict(kind="never_completed", why=rec, counts={}, wall=float("nan"), e=float("nan"), e_ref=float("nan"),
+                    e_raw=float("nan"))
+    u = S2["u"]
+    out = dict(kind=completed_kind(rec), step_kind=rec.get("kind"), counts=step_total(rec), npass=rec.get("npass"),
+               n_retry=rec.get("n_retry"), reason=rec.get("fallback_reason") or rec.get("attempt_reason"),
+               rate_reject=bool(rate_reject(rec)), finite=bool(np.all(np.isfinite(np.asarray(u)))),
+               e=float(norm(u - ustar)) if ustar is not None else float("nan"),
+               e_raw=float(enorm(u - ustar)) if ustar is not None else float("nan"),
+               e_ref=float(norm(u - uref)) if uref is not None else float("nan"),
+               e_ref_raw=float(enorm(u - uref)) if uref is not None else float("nan"))
+    if srec is not None and S_new is not None:
+        nk = lambda d: {k: v for k, v in (d or {}).items() if not k.endswith("|kappa")}   # noqa: E731
+        du = float(norm(u - S_new["u"])) / (1.0 + float(norm(S_new["u"])))
+        out["replay_state_relerr"] = du
+        out["replay_equals_recorded"] = bool(_fin(du) and du <= REPLAY_MATCH and nk(rec.get("ledger")) ==
+                                             nk(srec.get("ledger")) and rec.get("kind") == srec.get("kind"))
+        out["recorded_counts"] = step_total(srec)
+    sch_t = make_scheme(cx, net)
+
+    def timed():
+        S3, why = replay_step(cx, sch_t, S, h, hid)
+        if S3 is None:                                   # deterministic replay: cannot differ from the counted one
+            raise RuntimeError("timing replay did not complete (%s)" % why)
+        return S3["u"]
+    try:
+        m_, ts, cold = wall_median(timed, warm=REPLAY_WARM, reps=REPLAY_REPS)
+    except RuntimeError as ex:
+        out.update(wall=float("nan"), wall_all=[], compile_s=float("nan"), wall_error=str(ex))
+        return out
+    # the feature builds are EXCLUDED from the wall (spec section 5): per net call one kappa(u) + one g7 channel build
+    # (rhem3._nn2_corr), timed here on this step's state (1 warm-up + median of WALL_REPS), x the replay's net calls
+    n_net = sum(v for k, v in out["counts"].items() if "|nn[" in k)
+    feat1 = 0.0
+    if net is not None and n_net:
+        from ml3d.g7 import features as g7f
+        fl, u_ = cx["fields"], S["u"]
+        dd = u_ - S["um"]
+        feat1 = wall_median(lambda: g7f.pass_channels(dd, dd, u_, S["um"], fl.kappa(u_), fl.g, h, fl.dx,
+                                                      consts=net.meta.get("consts"), rate=0.5, xp=cx["prob"].xp)[0])[0]
+    fx = n_net * feat1
+    out.update(wall=m_ - fx, wall_with_features=m_, wall_feat_excluded=fx, feat_build_wall_each=feat1, n_net_calls=n_net,
+               wall_all=[t - fx for t in ts], wall_mean_min_max=[float(np.mean(ts)) - fx, min(ts) - fx, max(ts) - fx],
+               compile_s=max(0.0, cold - m_),
+               wall_protocol="production step replayed from the recorded state (no recorder), device-synchronised "
+                             "time.perf_counter, %d warm-up + median of %d (mean, min, max kept); first call's excess "
+                             "over the median = compile, apart; feature builds excluded: n_net_calls x one kappa + "
+                             "channel build timed on this state, in its own column" % (REPLAY_WARM, REPLAY_REPS))
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ measure one step
-def measure_step(cx, net, ninfo, arm, i, S, S_new, srec, attempts, allow_ark3=False):
-    """one (cell, arm, formula step i) -> item dict: series, counted per-pass costs, walls, checks (1-D measure_step)"""
+def newton_completed(r0, rN, ustar, uref, norm, enorm):
+    """Newton as a completed step: converged within data.NK_MAXIT (else never completes); its paid work = c_N0 + every
+    iteration (the report prices r0's counts; wall = the median clock-only repeats)"""
+    ok = bool(r0["info"].get("converged"))
+    u = r0["u"]
+    return dict(kind="accepted" if ok else "never_completed", iterations=int(r0["info"].get("its", 0)),
+                e=float(norm(u - ustar)) if (ok and ustar is not None) else float("nan"),
+                e_raw=float(enorm(u - ustar)) if (ok and ustar is not None) else float("nan"),
+                e_ref=float(norm(u - uref)) if ok else float("nan"), e_ref_raw=float(enorm(u - uref)) if ok else float("nan"))
+
+
+def completed_only(out, cx, net, S, h, hid, srec, S_new, u0, norm, enorm, light):
+    """the completed-step part alone (light arm; or a full-arm step whose attempt 0 has no pass row, so no series): the
+    root u* (full-Jacobian NK from u0, data-lane settings), u_ref, and every method's completed step as paid; full arms
+    also count and time Newton from u0"""
+    from ml3d.g7 import data as D
+    msch = make_scheme(cx, net)
+    keep = msch.gmres_max
+    msch.gmres_max = D.NEWTON_GMRES_MAX
+    root_err = None
+    try:
+        if light:
+            us, inf = msch.fixed_point_full_nk(S, h, u0, tol=D.NK_TOL, maxit=D.NK_MAXIT)
+            r0 = dict(u=us, info=inf)
+        else:
+            r0 = newton_instrumented(msch, S, h, u0)
+    except Exception as ex:                              # noqa: BLE001  e.g. LinAlgError (ZLASCL): Newton never completes
+        root_err = "%s: %s" % (type(ex).__name__, ex)
+        r0 = None
+    finally:
+        msch.gmres_max = keep
+    if r0 is None:
+        r0 = dict(u=S["u"], info=dict(converged=False, its=0, error=root_err), c0={}, per=[], tper=[])
+    out["root_error"] = root_err
+    ok = bool(r0["info"].get("converged")) and bool(np.all(np.isfinite(np.asarray(r0["u"]))))
+    ustar = r0["u"] if ok else None
+    uref, refinfo = reference(cx, S["u"], float(S["t"]), h, norm)
+    out["reference"] = refinfo
+    out["root_ok"] = ok
+    out["ustar_norm"] = float(norm(ustar)) if ok else float("nan")
+    comp = dict(picard_nn2=completed_step(cx, net, S, h, hid, ustar, uref, norm, enorm, srec, S_new))
+    if not light:
+        comp["picard"] = completed_step(cx, None, S, h, hid, ustar, uref, norm, enorm)
+        try:
+            rN = [newton_instrumented(msch, S, h, u0, light=True) for _ in range(NEWTON_REPS)] if ok else []
+        except Exception:                                # noqa: BLE001
+            rN = []
+        comp["newton"] = newton_completed(r0, rN, ustar, uref, norm, enorm)
+        if not ok:
+            comp["newton"]["why"] = root_err or "not converged in %d iterations" % int(r0["info"].get("its", 0))
+        rN = rN or [dict(t0=float("nan"), tper=list(r0["tper"]))]
+        out["counts_newton_only"] = dict(c_N0=ck(r0["c0"]), c_N=[ck(c) for c in r0["per"]])
+        out["wall_newton_only"] = dict(c_N0=float(np.median([x["t0"] for x in rN])), c_N=[
+            float(np.median([x["tper"][j] for x in rN])) for j in range(len(r0["tper"]))]
+            if all(len(x["tper"]) == len(r0["tper"]) for x in rN) else list(r0["tper"]))
+    out["completed"] = comp
+    return out
+
+
+def measure_step(cx, net, ninfo, arm, i, S, S_new, srec, attempts, allow_ark3=False, hidden=None, prev_kind=None,
+                 light=False):
+    """one (cell, arm, formula step i) -> item dict: series, counted per-pass costs, walls, checks (1-D measure_step),
+    plus the COMPLETED step as paid for every method (spec COST_3D_highq_measure_spec.md section 3).  light: the
+    completed step of this arm only (second net arm), no series"""
     import jax.numpy as jnp
     prob = cx["prob"]
     xp = prob.xp
@@ -778,15 +1064,17 @@ def measure_step(cx, net, ninfo, arm, i, S, S_new, srec, attempts, allow_ark3=Fa
     enorm = lambda v: float(jnp.linalg.norm(jnp.ravel(v)))      # noqa: E731  raw l2 over all 5 N^3 entries
     out = dict(cell=cx.get("cell"), case=cx["case"], arm=arm, step=int(i), dt=h, t=float(S["t"]), words=cx["words"],
                h_rk3=cx["h_rk3"], N=cx["N"], net=ninfo, device=device(), host=socket.gethostname(), utc=utc(), checks={},
-               step_kind=srec.get("kind"), e_prev=S.get("e_prev"))
-    if not attempts:
-        out["skip"] = "no formula attempt on this step"
-        return out
-    a0 = attempts[0]
-    rows = a0["rows"]
-    if not rows:
-        out["skip"] = "attempt 0 has no pass rows"
-        return out
+               step_kind=srec.get("kind"), e_prev=S.get("e_prev"), prev_step_kind=prev_kind,
+               after_fallback=bool(prev_kind == "three_step_substep_fallback"), light=bool(light),
+               completed_kind_recorded=completed_kind(srec), rate_reject=bool(rate_reject(srec)),
+               points=int(np.prod(S["u"].shape[1:])), n_vec=int(S["u"].size))
+    a0 = attempts[0] if attempts else None
+    rows = (a0 or {}).get("rows") or []
+    if light or not rows:
+        if not light:
+            out["skip"] = "no formula attempt on this step" if not attempts else "attempt 0 has no pass rows"
+        return completed_only(out, cx, net, S, h, hidden, srec, S_new, rows[0]["u"] if rows else S["u"], norm, enorm,
+                              light)
     acc = bool(a0["accepted"]) and srec.get("kind") == "three_step" and a0["attempt"] == "main"
     out.update(attempt0=dict(attempt=a0["attempt"], accepted=acc, reason=a0.get("reason"), n_rows=len(rows)),
                attempts=[dict(attempt=x["attempt"], accepted=x["accepted"], reason=x.get("reason"), n=len(x["rows"]))
@@ -846,7 +1134,7 @@ def measure_step(cx, net, ninfo, arm, i, S, S_new, srec, attempts, allow_ark3=Fa
     out["roots"] = [{k: v for k, v in r.items() if k != "u"} for r in roots]
     if not conv:
         out["skip"] = "no Newton-Krylov root from any start"
-        return out
+        return completed_only(out, cx, net, S, h, hidden, srec, S_new, U[0], norm, enorm, False)
     ustar = conv[0]["u"]
     spread, spread_abs = (float("nan") if len(conv) < 2 else 0.0), 0.0
     for r in conv[1:]:
@@ -863,6 +1151,8 @@ def measure_step(cx, net, ninfo, arm, i, S, S_new, srec, attempts, allow_ark3=Fa
         try:
             v, _d, c = picard_pass(msch, CT, setup, G, Uc[-1], n)
         except Exception as ex:                          # noqa: BLE001  (a failing pass ends the series, recorded)
+            # e.g. the LAPACK ZLASCL 'parameter 4' message + LinAlgError: a diverged iterate (q > 1) puts NaN in the
+            # shifted-solve Hessenberg (jaxfluids_heat._gmres_right lstsq); this pass is NOT counted, its iterate NOT kept
             stop = "map failed after %d passes (%s)" % (len(Uc) - 1, type(ex).__name__)
             break
         if not bool(xp.all(xp.isfinite(v))):
@@ -942,6 +1232,10 @@ def measure_step(cx, net, ninfo, arm, i, S, S_new, srec, attempts, allow_ark3=Fa
     tNj = [float(np.median([x["tper"][j] for x in rN])) for j in range(len(r0["tper"]))] if ok_rep else list(r0["tper"])
     # ---- reference and competitors from u_n over [t_n, t_n + h]
     uref, refinfo = reference(cx, un, float(S["t"]), h, norm)
+    out["completed"] = dict(picard_nn2=completed_step(cx, net, S, h, hidden, ustar, uref, norm, enorm, srec, S_new),
+                            picard=completed_step(cx, None, S, h, hidden, ustar, uref, norm, enorm),
+                            newton=newton_completed(r0, rN, ustar, uref, norm, enorm))
+    out["checks"]["replay_equals_recorded"] = bool(out["completed"]["picard_nn2"].get("replay_equals_recorded"))
     comp = rk3_ladder(cx, un, float(S["t"]), h, uref, norm, enorm)
     if allow_ark3:
         comp += ark3_ladder(cx, un, float(S["t"]), h, uref, norm, enorm)
@@ -989,9 +1283,13 @@ def measure(a):
     if not os.path.exists(sp):
         raise Refused("%s: no select record (run select first)" % a.cell)
     sel = load(sp)
-    if not sel["high_q"] and not a.force:
+    listed = hq_listed(a.cell)
+    if not sel["high_q"] and not a.force and listed is None:
         say("measure %s %s: SKIP (not high-q: %s; --force to measure)" % (a.cell, a.arm, sel["q_map"]))
         return 0
+    if listed is not None and not sel["high_q"]:          # pre-registered: measured anyway, the disagreement is recorded
+        say("measure %s %s: WARNING pre-registered high-q cell, the in-job plain run does not confirm it (%s)" % (
+            a.cell, a.arm, sel.get("nn1_rule")))
     done = os.path.join(a.out, "json", CAMPAIGN, a.arm, "done", cell_tag(a.cell) + ".json")
     if os.path.exists(done):
         say("measure %s %s: SKIP (done)" % (a.cell, a.arm))
@@ -1002,7 +1300,7 @@ def measure(a):
     cx = context(a.cell, setup_root(a.out))
     cx["cell"] = a.cell
     nform = cx["Nt"] - 3
-    want = steps_of(nform)
+    want = list(range(nform)) if getattr(a, "all_steps", False) else steps_of(nform)
     if a.steps is not None:                              # the CPU smoke only: fewer measured steps (recorded)
         want = want[:max(1, int(a.steps))]
     todo = [i for i in want if not os.path.exists(item_path(a.out, a.arm, a.cell, i))]
@@ -1011,13 +1309,41 @@ def measure(a):
     grab = Grab(sel=todo)
     sch = make_scheme(cx, net, grab)
     errs = []
+    box = {"hid": None, "prev": None, "kinds": []}
+    step0 = sch.step
+
+    def step_hook(S, dt, tight=False):                   # the scheme state the step reads, kept for the replays
+        box["hid"] = hidden_of(sch)
+        return step0(S, dt, tight=tight)
+    sch.step = step_hook
 
     def on_formula(i, S_hist, S_new, srec, att):
+        prev = box["prev"]
+        box["prev"] = srec.get("kind")
+        box["kinds"].append(dict(i=int(i), kind=srec.get("kind"), completed=completed_kind(srec),
+                                 rate_reject=bool(rate_reject(srec)), after_fallback=prev == "three_step_substep_fallback",
+                                 counts=step_total(srec)))
         if i not in grab.sel:
             return
         t0 = time.time()
         try:
-            it = measure_step(cx, net, ninfo, a.arm, i, S_hist, S_new, srec, att, allow_ark3=a.allow_ark3)
+            try:
+                it = measure_step(cx, net, ninfo, a.arm, i, S_hist, S_new, srec, att, allow_ark3=a.allow_ark3,
+                                  hidden=box["hid"], prev_kind=prev, light=bool(getattr(a, "light", False)))
+            except Exception as e1:                      # noqa: BLE001  the series failed (e.g. LinAlgError in a root
+                # solve): the completed steps are still measured, the series is marked skipped (spec section 3)
+                import jax.numpy as jnp
+                it = dict(cell=cx.get("cell"), case=cx["case"], arm=a.arm, step=int(i), dt=float(cx["dt"]),
+                          t=float(S_hist["t"]), words=cx["words"], h_rk3=cx["h_rk3"], N=cx["N"], net=ninfo,
+                          device=device(), host=socket.gethostname(), utc=utc(), checks={}, step_kind=srec.get("kind"),
+                          prev_step_kind=prev, after_fallback=bool(prev == "three_step_substep_fallback"),
+                          light=bool(getattr(a, "light", False)), completed_kind_recorded=completed_kind(srec),
+                          rate_reject=bool(rate_reject(srec)), points=int(np.prod(S_hist["u"].shape[1:])),
+                          n_vec=int(S_hist["u"].size), skip="series failed: %s: %s" % (type(e1).__name__, e1))
+                rows_ = ((att or [{}])[0] or {}).get("rows") or []
+                it = completed_only(it, cx, net, S_hist, float(cx["dt"]), box["hid"], srec, S_new,
+                                    rows_[0]["u"] if rows_ else S_hist["u"], cx["prob"].norm,
+                                    lambda v: float(jnp.linalg.norm(jnp.ravel(v))), bool(getattr(a, "light", False)))
             it["wall_measure_s"] = time.time() - t0
             dump(item_path(a.out, a.arm, a.cell, i), it)
             bad = [k for k, v in it.get("checks", {}).items() if not v]
@@ -1029,8 +1355,14 @@ def measure(a):
             say("  step %d: MEASURE FAILED %s" % (i, errs[-1][1]))
     t0 = time.time()
     res = march_with(cx, sch, grab, on_formula)
+    del sch.step
+    ncomp = len(box["kinds"])
     dump(done, dict(cell=a.cell, arm=a.arm, status=res["status"], fail_reason=res.get("fail_reason"), steps=want,
-                    steps_option=a.steps,
+                    steps_option=a.steps, light=bool(getattr(a, "light", False)), n_formula_planned=nform,
+                    n_formula_completed=ncomp, n_never_completed=(1 if (res["status"] != "ok" and ncomp < nform) else 0),
+                    n_not_attempted_after_run_failure=max(0, nform - ncomp - (1 if res["status"] != "ok" else 0)),
+                    per_step=box["kinds"],
+                    dt=cx["dt"], case=cx["case"], words=cx["words"], acoustic_cfl_u0=cx.get("acfl_u0"),
                     errors=errs, counters={k: int(v) for k, v in sch.cnt.d.items() if isinstance(v, (int, float))},
                     net=ninfo, wall_run_s=time.time() - t0, utc=utc()))
     return 1 if errs else 0
@@ -1154,6 +1486,8 @@ def main(argv=None):
     ap.add_argument("--all", action="store_true", help="order: every cell, not only the high-q ones (smoke)")
     ap.add_argument("--steps", type=int, default=None, help="measure only the first N of the STEPS_PER_CELL steps (smoke)")
     ap.add_argument("--allow-ark3", action="store_true", help="also run the ARK3 ladder (NOT on ORCD until Sanaa rules)")
+    ap.add_argument("--all-steps", action="store_true", help="measure: every formula step of the cell (the high-q study)")
+    ap.add_argument("--light", action="store_true", help="measure: the completed step of this arm only (second net arm)")
     a = ap.parse_args(argv)
     if a.cmd == "cells":
         for c in cells(a.set):
