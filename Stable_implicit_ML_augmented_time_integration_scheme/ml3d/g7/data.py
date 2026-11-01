@@ -135,6 +135,11 @@ NUMERIC_ERRORS = (np.linalg.LinAlgError, FloatingPointError)   # numerical failu
 #   recorded for that run, and a rerun after the fix redoes it
 TEST_CASES = ('KHr_64', 'TGVL_64', 'H1_64', 'Q1a_64')            # held out of every split
 _WIR = json.loads(os.environ.get('G7_WIRING', '{}'))            # laptop wiring / the CPU smoke's split (never in Job 1/2)
+# 3-D NN2 retrain (ml3d/g7/n2rt.py, spec experiments/S5_3d/spec/NN2_RETRAIN_3D_spec.md v1): EXTRA base splits {split: {point:
+# (rung labels)}} and EXTRA CFL rungs per family {family: (CFL, ...)} appended after families.CFL_RUNGS (labels r3, r4, ...).
+# Filled by n2rt only; empty (the default) = every split, plan and run exactly as before.
+EXTRA_SPLITS = {}
+EXTRA_CFL = {}
 _SMK = json.loads(os.environ.get('G7_SMOKE', '{}'))             # CPU smoke caps only: max_steps (families), per_run,
 #                                                                 probe (scalars only, every step), max_wall_s
 
@@ -153,6 +158,8 @@ def split_points(split):
     """{point: (rung labels)} of a base split"""
     if 'splits' in _WIR:
         return {c: tuple(v) for c, v in _WIR['splits'][split].items()}
+    if split in EXTRA_SPLITS:                            # n2rt's splits (empty registry: never taken)
+        return {c: tuple(v) for c, v in EXTRA_SPLITS[split].items()}
     from ml3d.g7 import families as Fm
     return {pid: RUNGS for pid, _, _ in Fm.points(split)}
 
@@ -471,8 +478,12 @@ class Recorder:
     Rows wait (device arrays) until the macro step is confirmed (on_step; the ramp at on_start); on a STORED step every
     k <= kmax row goes to disk in float64 with its step equation (ctx file); on another step they are only counted."""
 
-    def __init__(self, d, gamma, rule, kmax=KMAX, probe=False, parent_dt=None):
+    def __init__(self, d, gamma, rule, kmax=KMAX, probe=False, parent_dt=None, store_D_prev=False, sub_arrays=True):
         self.d, self.gamma, self.rule, self.kmax, self.probe = d, float(gamma), rule, kmax, bool(probe)
+        # n2rt (3-D NN2 retrain): store_D_prev = also store the previous APPLIED update D_(k-1) of every three-step row
+        # (arm B input); sub_arrays False = the one-step (sub-step) rows keep their scalars only (no arrays, no ctx: no
+        # sub-step draw).  Defaults = the recorder exactly as before.
+        self.store_D_prev, self.sub_arrays = bool(store_D_prev), bool(sub_arrays)
         self.parent_dt = None if parent_dt is None else float(parent_dt)      # the run's macro dt (ruling f)
         os.makedirs(d, exist_ok=True)
         self._reset_step()
@@ -593,8 +604,10 @@ class Recorder:
         self.cand.append(sc)
         if self.probe:                                       # smoke probe: the scalars only (q over time)
             return
-        out = {key: np.asarray(r[key], dtype=np.float64) for key in ('u', 'dup', 'dup_prev', 'kappa')
-               if r.get(key) is not None}
+        if not self.sub_arrays and extra.get('kind') == 'one':   # n2rt: no sub-step arrays (scalars kept above)
+            return
+        keys = ('u', 'dup', 'dup_prev', 'kappa') + (('D_prev',) if self.store_D_prev else ())
+        out = {key: np.asarray(r[key], dtype=np.float64) for key in keys if r.get(key) is not None}
         out['_scalars'] = np.array(json.dumps(sc))
         f = os.path.join(self.d, 'row_%07d.npz' % pos)
         _savez(f, **out)
@@ -618,7 +631,7 @@ class Recorder:
             self._row_out(r, dict(kind='three', sub_kind='', h=float(h), parent_dt=self.parent_dt), S_hist['t'], ctx, keep)
         for s in subs:
             sctx = None
-            if keep and s['rows'] and not self.probe:
+            if keep and s['rows'] and not self.probe and self.sub_arrays:
                 arrs = dict(u0=np.asarray(s['u0'], dtype=np.float64), t0=np.float64(s['t0']), h=np.float64(s['h']),
                             uP=np.asarray(s['uP'], dtype=np.float64), kind=np.array('one'),
                             accepted=np.float64(s['accepted']))
@@ -932,7 +945,7 @@ def make_case(case, root):
     fam, params = Fm.find_point(case)
     cx, prob, fields = Fm.build_context(case, os.path.join(root, '_setup', case))
     u = cx.S.u
-    plan = Fm.run_plan(fam, params, fields, u, float(cx.S.h_rk3), fields.dx)
+    plan = Fm.run_plan(fam, params, fields, u, float(cx.S.h_rk3), fields.dx, cfl_ext=EXTRA_CFL.get(fam, ()))
     info = dict(cx.info, family=fam, params=params, numbers=plan['numbers'], case_json=os.path.join(root, '_setup', case),
                 hess_mode=getattr(prob, 'hess_mode', None), hess_err=getattr(prob, 'hess_err', None),
                 solve_tol=JH.SOLVE_TOL, smoke=Fm.SMOKE or None)
@@ -1051,11 +1064,15 @@ def _check_train_draw(split, train_draw):
 
 
 def generate_run(root, split, case, label, rung, variant='picard', net_dir=None, rule=DEFAULT_RULE, ctx=None,
-                 verbose=True, train_draw='thirds'):
+                 verbose=True, train_draw='thirds', kmax=None, sub_per_run=None, rec_extras=False):
     """one (case, rung) run -> its candidates, draw, targets and files (resumable: a drawn run is skipped).
     train_draw: 'thirds' (default, today's draw) | 'qquota' (v2 band quota, '_loop' splits only); one draw per split (a run
-    drawn under another one, or a split chain begun under another one, is refused: move it aside)"""
+    drawn under another one, or a split chain begun under another one, is refused: move it aside).
+    n2rt (3-D NN2 retrain; None / False = exactly as before): kmax = the deepest recorded / drawn pass (default KMAX);
+    sub_per_run = the sub-step draw size (default SUB_PER_RUN; 0 = no sub-step draw and no sub-step arrays);
+    rec_extras = the recorder also stores D_(k-1) of every row and the run writes the scheme's norm weights (norm_w.npy)"""
     _check_train_draw(split, train_draw)
+    km = KMAX if kmax is None else int(kmax)
     d = os.path.join(sdir(root, split), case, label)
     mp = os.path.join(d, 'meta.json')
     key = '%s/%s' % (case, label)
@@ -1101,7 +1118,11 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     per_run = int(_SMK.get('per_run', PER_RUN))          # CPU smoke only: fewer drawn records (recorded in meta)
     if probe:
         n_dt = 1
-    rec = Recorder(os.path.join(d, 'spool'), fields.g, rule, probe=probe, parent_dt=dt)
+    spr = int(_SMK.get('sub_per_run', SUB_PER_RUN if sub_per_run is None else int(sub_per_run)))
+    rec = Recorder(os.path.join(d, 'spool'), fields.g, rule, kmax=km, probe=probe, parent_dt=dt,
+                   store_D_prev=bool(rec_extras), sub_arrays=(sub_per_run is None or spr > 0))
+    if rec_extras:                                       # n2rt: the scheme norm's weights (a-priori true contraction rho_k)
+        np.save(os.path.join(d, 'norm_w.npy'), np.asarray(prob.w, dtype=np.float64))
     sch = scheme(prob, fields, net, rec, rule)
     from integrators.scheme import march3 as M3
     Sbox = [None]
@@ -1151,24 +1172,24 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     # the TRAINING draw: original-dt (three-step) candidates only, accepted and rejected attempts alike, by draw_thirds
     # with the chained generator (identical to the earlier draw when a run has no sub-step candidate); the sub-step
     # candidates: a separate capped draw with its own per-run generator (the training chain never sees it)
-    sub_per_run = int(_SMK.get('sub_per_run', SUB_PER_RUN))
+    sub_per_run = spr
     slim = train_draw == 'qquota'                        # the slim in-loop records (SLIM_DROP above)
     if slim:
         sub_per_run = 0                                  # no sub-step records (their candidates are still counted)
     slim_drop = SLIM_DROP[variant] if slim else ()
     kinds = [x['kind'] for x in rec.cand]
-    tc3, short = train_thirds(kinds, rec.k_all, rec.t_all, t0, T_end, per_run)
+    tc3, short = train_thirds(kinds, rec.k_all, rec.t_all, t0, T_end, per_run, kmax=km)
     stats.update(train_candidates_per_third=tc3, shortfall_per_third=short,
                  sub_candidates=sum(1 for x in kinds if x != 'three'))
     # q_band bands of every candidate (v3; recorded under both draws, used by the draw under 'qquota' only)
     bands = [cand_band(x) for x in rec.cand]
     stats.update(q_band_names=list(QQ_NAMES), q_band_def=Q_BAND_LABEL,
-                 q_band_candidates_per_third=qband_counts(rec.cand, t0, T_end),
-                 q_band_kinds_candidates=q_band_kinds(rec.cand))
+                 q_band_candidates_per_third=qband_counts(rec.cand, t0, T_end, kmax=km),
+                 q_band_kinds_candidates=q_band_kinds(rec.cand, kmax=km))
     fdres = []
     try:                                                 # the draw and the targets (numerical failures: this run only)
         if ok and rec.k_all and not probe:
-            idx, idx_sub = draw_run(rng, kinds, rec.k_all, rec.t_all, t0, T_end, key, per_run, sub_per_run,
+            idx, idx_sub = draw_run(rng, kinds, rec.k_all, rec.t_all, t0, T_end, key, per_run, sub_per_run, kmax=km,
                                     bands=(bands if train_draw == 'qquota' else None))
             pos2f = dict(rec.files)
             cache = {}
@@ -1263,8 +1284,8 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
             stats[k_] = 0
         stats.update(per_third=[0] * N_THIRDS, nk_its=[], vs_accepted_max=0.0, failed_in_targets=1)
         rng.bit_generator.state = state_before
-    stats['q_band_drawn_per_third'] = qband_counts(rec.cand, t0, T_end, pos=sel)      # the rows written (none if failed)
-    stats['q_band_kinds_drawn'] = q_band_kinds(rec.cand, pos=sel)
+    stats['q_band_drawn_per_third'] = qband_counts(rec.cand, t0, T_end, pos=sel, kmax=km)  # the rows written (none if failed)
+    stats['q_band_kinds_drawn'] = q_band_kinds(rec.cand, pos=sel, kmax=km)
     _wjson(os.path.join(d, 'candidates.json.gz'), rec.cand, gz=True)
     _wjson(os.path.join(d, 'steps.json.gz'), _strip(res.get('records', [])), gz=True)
     shutil.rmtree(rec.d, ignore_errors=True)
@@ -1286,7 +1307,9 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                 draw_rule=DRAW_RULE, train_draw=train_draw,
                 slim=(dict(substeps=False, dropped_arrays=list(slim_drop), variant=variant) if slim else None),
                 selected_rows_sub=sel_sub, n_selected_sub=len(sel_sub), stats_sub=stats_sub, sub_per_run=sub_per_run,
-                kmax=KMAX, seed=SEED,
+                kmax=km, seed=SEED,
+                n2rt=(dict(rec_extras=True, D_prev_stored=True, norm_w='norm_w.npy', sub_arrays=rec.sub_arrays)
+                      if rec_extras else None),
                 probe=probe, truncated_at=truncated, smoke=_SMK or None, fdcheck=fdres,
                 chain_state_before=state_before, chain_state_after=rng.bit_generator.state, counters=counters,
                 wall=wall_run, wall_targets=time.time() - t2, code_hash=code_hash(), loop_net=net_meta, info=C['info'],
@@ -1315,9 +1338,9 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     return meta
 
 
-def generate(root, split, case, variant='picard', net_dir=None, rule=DEFAULT_RULE, train_draw='thirds'):
+def generate(root, split, case, variant='picard', net_dir=None, rule=DEFAULT_RULE, train_draw='thirds', **n2rt):
     """every rung of one case of the split, in the 1-D load order (one case per process: one context per process);
-    train_draw 'qquota' (v2) on a '_loop' split only"""
+    train_draw 'qquota' (v2) on a '_loop' split only; n2rt = generate_run's kmax / sub_per_run / rec_extras (n2rt only)"""
     set_variant(variant)
     _check_train_draw(split, train_draw)
     if rule not in DATA_RULES:
@@ -1335,7 +1358,7 @@ def generate(root, split, case, variant='picard', net_dir=None, rule=DEFAULT_RUL
             mp = os.path.join(sdir(root, split), c, l, 'meta.json')
             if not (os.path.exists(mp) and '%s/%s' % (c, l) in chain_load(root, split)['done']):
                 ctx = make_case(case, root)
-        generate_run(root, split, c, l, n, variant, net_dir, rule, ctx=ctx, train_draw=train_draw)
+        generate_run(root, split, c, l, n, variant, net_dir, rule, ctx=ctx, train_draw=train_draw, **n2rt)
 
 
 # ------------------------------------------------------------------------------------------------ loaders

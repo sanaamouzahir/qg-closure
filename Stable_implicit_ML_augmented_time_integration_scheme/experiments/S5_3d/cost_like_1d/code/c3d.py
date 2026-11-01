@@ -96,11 +96,23 @@ ITER_MATCH = 1e-12                     # u_k + (d_k + c_k) vs the recorded u_(k+
 REF_SUB, REF_CHECK_SUB = 4, 8          # the reference: RK3 at h_RK3 / 4 (the case reference rule), checked against / 8
 RK3_M = (0.5, 1.0, 1.25, 1.5, 2.0)     # the RK3 ladder of the 3-D lane (cam.py RK3_LADDER), sub-step = M h_RK3
 ARK3_SUB = (1, 2, 4, 8)                # ARK3 sub-steps per dt
-ARMS = ("picard_net", "newton_net", "picard_loop1")
-ARM_VARIANT = {"picard_net": "picard", "newton_net": "newton", "picard_loop1": "picard"}
+ARMS = ("picard_net", "newton_net", "picard_loop1", "picard_rtA", "picard_rtB", "picard_rtC", "picard_anderson")
+ARM_VARIANT = {"picard_net": "picard", "newton_net": "newton", "picard_loop1": "picard", "picard_rtA": "picard",
+               "picard_rtB": "picard", "picard_rtC": "picard", "picard_anderson": "picard"}
 ARM_WORDS = {"picard_net": "Picard + NN2 (Picard-target net in the loop)",
              "newton_net": "Picard + NN2 (Newton-target net in the loop)",
-             "picard_loop1": "Picard + NN2 (in-loop retrained Picard-target net, no slab, in the loop)"}
+             "picard_loop1": "Picard + NN2 (in-loop retrained Picard-target net, no slab, in the loop)",
+             "picard_rtA": "Picard + NN2 retrained on new data (same inputs, loss and size)",
+             "picard_rtB": "Picard + NN2 retrained on new data with new inputs",
+             "picard_rtC": "Picard + NN2 retrained on new data with new inputs and a loss weighted toward pass 0 and high q",
+             "picard_anderson": "Picard + classical Anderson acceleration (no net; depth 3, mixing 1)"}
+# 3-D NN2 retrain (spec experiments/S5_3d/spec/NN2_RETRAIN_3D_spec.md v1, items 8 and 10): the new arms are LIGHT arms only
+# (their own march, the completed step as paid, as the old picard_net arm of job 27483236); the Anderson arm runs the g7
+# scheme with no net and rhem3 pass_accel 'anderson' (--net none).  Every other arm: scheme options exactly as before.
+LIGHT_ONLY_ARMS = ("picard_rtA", "picard_rtB", "picard_rtC", "picard_anderson")
+ARM_OPTS = {"picard_anderson": dict(pass_accel="anderson", aa_depth=3, aa_mix=1.0)}
+NO_NET_ARMS = ("picard_anderson",)
+_SCHEME_OPTS = {}                       # the measured arm's extra scheme options (set by measure; {} = as before)
 # ---- the high-q measurement (spec experiments/S5_3d/spec/COST_3D_highq_measure_spec.md v1, 31 Oct)
 # The 3-D NN1 cell rule (Sanaa 30 Oct; ml3d/g7/nn1u_data.py:5-16, 66-67, 96-138 on branch nn1u-3d-20261030, commit 0b61de15):
 #   q > 1 : the fraction of the cell's formula steps with an attempt rejected for rate > 1 (rate > 1, non-finite rate,
@@ -447,9 +459,25 @@ def context(cell, root):
 def make_scheme(cx, net, recorder=None, fields=True):
     """the g7 scheme (rhem3 rules 'g7', the adopted 1-D scheme; = ml3d/g7/data.scheme(..., 'g7'))"""
     from integrators.scheme import rhem3 as R3
-    sch = R3.RHEM3(cx["prob"], fields=cx["fields"] if fields else None, pass_net=net, rules="g7")
+    sch = R3.RHEM3(cx["prob"], fields=cx["fields"] if fields else None, pass_net=net, rules="g7", **_SCHEME_OPTS)
     sch.data_recorder = recorder
     return sch
+
+
+def is_x_net(net):
+    """a pass net with the arm-B inputs of the 3-D NN2 retrain (ml3d/g7/features.pass_channels_x)"""
+    from ml3d.g7 import features as g7f
+    return net is not None and (net.meta or {}).get("features_version") == g7f.FEATURES_VERSION_X
+
+
+def feat_build(net, d, u, un, kap, fl, h, xp):
+    """the run-time channel build of this net (rhem3._nn2_corr's builder, the same arguments), its channels only: the g7
+    23-channel build, or for an arm-B net the 35-channel build (pass 1, previous update = d)"""
+    from ml3d.g7 import features as g7f
+    if is_x_net(net):
+        return g7f.pass_channels_x(d, d, u, un, kap, fl.g, h, fl.dx, consts=net.meta.get("consts"), rate=0.5, D_prev=d,
+                                   D_known=True, k=1, aux=net.meta.get("aux_consts"), xp=xp)[0]
+    return g7f.pass_channels(d, d, u, un, kap, fl.g, h, fl.dx, consts=net.meta.get("consts"), rate=0.5, xp=xp)[0]
 
 
 def load_net(d, expect_sha=None):
@@ -975,11 +1003,9 @@ def completed_step(cx, net, S, h, hid, ustar, uref, norm, enorm, srec=None, S_ne
     n_net = sum(v for k, v in out["counts"].items() if "|nn[" in k)
     feat1 = 0.0
     if net is not None and n_net:
-        from ml3d.g7 import features as g7f
         fl, u_ = cx["fields"], S["u"]
         dd = u_ - S["um"]
-        feat1 = wall_median(lambda: g7f.pass_channels(dd, dd, u_, S["um"], fl.kappa(u_), fl.g, h, fl.dx,
-                                                      consts=net.meta.get("consts"), rate=0.5, xp=cx["prob"].xp)[0])[0]
+        feat1 = wall_median(lambda: feat_build(net, dd, u_, S["um"], fl.kappa(u_), fl, h, cx["prob"].xp))[0]
     fx = n_net * feat1
     out.update(wall=m_ - fx, wall_with_features=m_, wall_feat_excluded=fx, feat_build_wall_each=feat1, n_net_calls=n_net,
                wall_all=[t - fx for t in ts], wall_mean_min_max=[float(np.mean(ts)) - fx, min(ts) - fx, max(ts) - fx],
@@ -1294,7 +1320,17 @@ def measure(a):
     if os.path.exists(done):
         say("measure %s %s: SKIP (done)" % (a.cell, a.arm))
         return 0
-    net, ninfo = load_net(a.net, a.expect_sha)
+    if a.arm in LIGHT_ONLY_ARMS and not getattr(a, "light", False):
+        raise Refused("arm %s is measured light only (--light)" % a.arm)
+    if a.arm in NO_NET_ARMS:
+        if str(a.net).lower() != "none":
+            raise Refused("arm %s runs without a net (--net none)" % a.arm)
+        net, ninfo = None, dict(dir=None, name=None, variant="picard", sha256="none (no net)", macs_per_point=0,
+                                tanh_per_point=0, loop=None, features_version=None, scheme_opts=ARM_OPTS[a.arm])
+    else:
+        net, ninfo = load_net(a.net, a.expect_sha)
+    _SCHEME_OPTS.clear()
+    _SCHEME_OPTS.update(ARM_OPTS.get(a.arm, {}))
     if ninfo["variant"] != ARM_VARIANT[a.arm]:
         raise Refused("arm %s needs a %s net, %s is %s" % (a.arm, ARM_VARIANT[a.arm], a.net, ninfo["variant"]))
     cx = context(a.cell, setup_root(a.out))
@@ -1391,11 +1427,10 @@ def price_extras(cx, nets, models3d=()):
     kap0 = fl.kappa(u0)                                   # priced apart (key 'kappa'); not inside the build's price
     for d_ in nets:
         net, _ni = load_net(d_)
-        build = (lambda net=net: g7f.pass_channels(f0, f0, u0, u0, kap0, fl.g, cx["dt"], fl.dx,
-                                                   consts=net.meta.get("consts"), rate=0.5, xp=prob.xp)[0])
+        build = (lambda net=net: feat_build(net, f0, u0, u0, kap0, fl, cx["dt"], prob.xp))
         x = build()
         extra[LG.net_key(net)] = (lambda net=net, x=x: net.infer(x))
-        extra["feat[pass_channels_g7]"] = build
+        extra["feat[pass_channels_g7x]" if is_x_net(net) else "feat[pass_channels_g7]"] = build
     if models3d:                                          # the older ml3d nets of the 25-26 Oct campaigns whose forward
         from ml3d import nnprice                          # no table holds (e.g. nn[learned_estimate]): nnprice's own
         nts = nnprice.load_trained(list(models3d))        # inputs per net kind, keyed by the manifest name

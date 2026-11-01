@@ -269,17 +269,20 @@ def end_time(fam, params, tau):
             'HOT': 10.0 * tau}[fam]
 
 
-def run_plan(fam, params, fields, u, h_rk3, dx):
-    """per rung: dt (absolute), Nt, n_dt, stored steps; tau, T_end (from t = 0)"""
+def run_plan(fam, params, fields, u, h_rk3, dx, cfl_ext=()):
+    """per rung: dt (absolute), Nt, n_dt, stored steps; tau, T_end (from t = 0).  cfl_ext (3-D NN2 retrain, ml3d/g7/n2rt.py;
+    () = exactly as before): extra CFL rungs appended after CFL_RUNGS (rungs r3, r4, ...), same rule; not for HOT"""
     tau = time_scale(fam, params, fields, u)
     T = end_time(fam, params, tau)
     smax = float(np.max(np.asarray(fields.speed(u))))
     if fam == 'HOT':
+        if cfl_ext:
+            raise ValueError('run_plan: extra CFL rungs are for the CFL-rung families (KH, TGV, SLABp), not HOT')
         dts = [min(f * tau, c * min(dx) / smax) for f, c in HOT_RUNGS]
         vals = list(HOT_RUNGS)
     else:
-        dts = [c * min(dx) / smax for c in CFL_RUNGS]
-        vals = list(CFL_RUNGS)
+        dts = [c * min(dx) / smax for c in tuple(CFL_RUNGS) + tuple(cfl_ext)]
+        vals = list(CFL_RUNGS) + [float(c) for c in cfl_ext]
     out = []
     for r, (v, d0) in enumerate(zip(vals, dts)):
         Nt, n_dt, per_third, Nt0 = rung_steps(fam, T, d0)

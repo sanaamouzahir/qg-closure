@@ -69,44 +69,61 @@ def init_params(spec, d, seed=0, form=DEFAULT_FORM):
     return P
 
 
-def forward(P, x, spec, d, form=DEFAULT_FORM):
-    """x (B, C, *spatial) float32 -> (B, cout, *spatial); the 1-D forward (models.py:27-31) in d dimensions"""
+def _conv(h, W, dil, d, form):
+    """one layer's convolution WITHOUT its bias (the 1-D forward's conv, models.py:27-31, in d dimensions)"""
     import jax.numpy as jnp
     from jax import lax
+    if d == 1 or form == 'full':
+        dn = {1: ('NCH', 'OIH', 'NCH'), 3: ('NCDHW', 'OIDHW', 'NCDHW')}[d]
+        hp = jnp.pad(h, [(0, 0), (0, 0)] + [(dil, dil)] * d, mode='wrap')      # padding_mode='circular', padding=dil
+        return lax.conv_general_dilated(hp, W, window_strides=(1,) * d, padding='VALID', rhs_dilation=(dil,) * d,
+                                        dimension_numbers=dn, precision=lax.Precision.HIGHEST)
+    y = 0.0                                              # 'sep': one width-3 kernel per axis, along that axis only
+    for ax in range(3):
+        pad = [(0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]
+        pad[2 + ax] = (dil, dil)
+        hp = jnp.pad(h, pad, mode='wrap')
+        ks = [1, 1, 1]
+        ks[ax] = K
+        Wa = W[:, :, ax, :].reshape(W.shape[:2] + tuple(ks))
+        rd = [1, 1, 1]
+        rd[ax] = dil
+        y = y + lax.conv_general_dilated(hp, Wa, window_strides=(1, 1, 1), padding='VALID', rhs_dilation=tuple(rd),
+                                         dimension_numbers=('NCDHW', 'OIDHW', 'NCDHW'),
+                                         precision=lax.Precision.HIGHEST)
+    return y
+
+
+def forward(P, x, spec, d, form=DEFAULT_FORM, x_extra=None, W_extra=None):
+    """x (B, C, *spatial) float32 -> (B, cout, *spatial); the 1-D forward (models.py:27-31) in d dimensions.
+    x_extra / W_extra (3-D NN2 retrain, arm B; None = the forward exactly as before): extra input channels and their
+    first-layer weights, given APART from the base channels x and the base weights P[0]: layer 0 = conv(x, W0) +
+    conv(x_extra, W_extra) + b0, so that with W_extra = 0 the output is bit for bit the base net's (the step-0 assert)"""
+    import jax.numpy as jnp
     nl = len(spec)
     h = x
     for i, ((W, b), (_, _, dil)) in enumerate(zip(P, spec)):
-        if d == 1 or form == 'full':
-            dn = {1: ('NCH', 'OIH', 'NCH'), 3: ('NCDHW', 'OIDHW', 'NCDHW')}[d]
-            hp = jnp.pad(h, [(0, 0), (0, 0)] + [(dil, dil)] * d, mode='wrap')      # padding_mode='circular', padding=dil
-            y = lax.conv_general_dilated(hp, W, window_strides=(1,) * d, padding='VALID', rhs_dilation=(dil,) * d,
-                                         dimension_numbers=dn, precision=lax.Precision.HIGHEST)
-        else:                                            # 'sep': one width-3 kernel per axis, along that axis only
-            y = 0.0
-            for ax in range(3):
-                pad = [(0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]
-                pad[2 + ax] = (dil, dil)
-                hp = jnp.pad(h, pad, mode='wrap')
-                ks = [1, 1, 1]
-                ks[ax] = K
-                Wa = W[:, :, ax, :].reshape(W.shape[:2] + tuple(ks))
-                rd = [1, 1, 1]
-                rd[ax] = dil
-                y = y + lax.conv_general_dilated(hp, Wa, window_strides=(1, 1, 1), padding='VALID', rhs_dilation=tuple(rd),
-                                                 dimension_numbers=('NCDHW', 'OIDHW', 'NCDHW'),
-                                                 precision=lax.Precision.HIGHEST)
+        y = _conv(h, W, dil, d, form)
+        if i == 0 and x_extra is not None:
+            y = y + _conv(x_extra, W_extra, dil, d, form)
         y = y + b.reshape((1, -1) + (1,) * d)
         h = jnp.tanh(y) if i < nl - 1 else y
     return h
 
 
 class Net:
-    """a built / loaded N_2: spec, params (list of (W, b)), meta.  infer(x) is the run-time entry point (1-D models.infer)."""
+    """a built / loaded N_2: spec, params (list of (W, b)), meta.  infer(x) is the run-time entry point (1-D models.infer).
+    meta 'cin_base' < cin (3-D NN2 retrain, arm B): the first cin_base inputs are the base net's, the rest are extra
+    inputs; infer then runs forward with the two groups apart (forward x_extra), so a zero extra block reproduces the
+    base net exactly.  Training (train.fit) uses the plain forward over all cin channels (same function, float rounding
+    aside)."""
 
     def __init__(self, spec, params, meta, d=3, form=DEFAULT_FORM):
         self.spec, self.params, self.meta, self.d = [tuple(s) for s in spec], params, meta, int(d)
         self.form = form if self.d == 3 else 'conv1d'
         self.name = meta.get('name', 'N2')
+        cb = meta.get('cin_base')
+        self.split0 = int(cb) if (cb is not None and int(cb) < int(self.spec[0][0])) else None
         self._jit = None
 
     def apply_batch(self, params, x):
@@ -115,7 +132,13 @@ class Net:
     def _fn(self):
         if self._jit is None:
             import jax
-            self._jit = jax.jit(lambda p, x: forward(p, x[None], self.spec, self.d, self.form)[0])
+            if self.split0 is None:
+                self._jit = jax.jit(lambda p, x: forward(p, x[None], self.spec, self.d, self.form)[0])
+            else:
+                c0 = self.split0
+                sp0 = [(c0,) + tuple(self.spec[0][1:])] + list(self.spec[1:])
+                self._jit = jax.jit(lambda p, we, x: forward(p, x[None, :c0], sp0, self.d, self.form,
+                                                             x_extra=x[None, c0:], W_extra=we)[0])
         return self._jit
 
     def infer(self, x):
@@ -125,8 +148,18 @@ class Net:
         is_np = isinstance(x, np.ndarray)
         P = getattr(self, '_Pj', None)
         if P is None:
-            P = self._Pj = [(jnp.asarray(W), jnp.asarray(b)) for W, b in self.params]
-        out = self._fn()(P, jnp.asarray(x, jnp.float32))
+            if self.split0 is None:
+                P = self._Pj = [(jnp.asarray(W), jnp.asarray(b)) for W, b in self.params]
+            else:                                        # base block of layer 0 and the extra block, apart
+                c0 = self.split0
+                W0, b0 = self.params[0]
+                P = self._Pj = ([(jnp.asarray(np.ascontiguousarray(W0[:, :c0])), jnp.asarray(b0))] +
+                                [(jnp.asarray(W), jnp.asarray(b)) for W, b in self.params[1:]],
+                                jnp.asarray(np.ascontiguousarray(W0[:, c0:])))
+        if self.split0 is None:
+            out = self._fn()(P, jnp.asarray(x, jnp.float32))
+        else:
+            out = self._fn()(P[0], P[1], jnp.asarray(x, jnp.float32))
         if is_np:
             return np.asarray(out, dtype=np.float64)
         return out.astype(jnp.float64) if out.dtype != jnp.float64 else out
@@ -252,3 +285,22 @@ def load_net(d):
     if len(P) != len(sp) or int(meta['macs_per_point']) != macs_per_point(sp, dd, form):
         raise ValueError('%s: layer count / macs_per_point mismatch' % d)
     return Net(sp, [(np.asarray(W, np.float32), np.asarray(b, np.float32)) for W, b in P], meta, dd, form)
+
+
+def extend_inputs(net, n_extra, features_version, name=None):
+    """3-D NN2 retrain (arm B): the net `net` with n_extra NEW input channels appended after its own, their first-layer
+    weights ZERO (float32 exact zeros), every other weight and bias unchanged; meta cin_base = the old cin, so infer keeps
+    the two input groups apart and reproduces `net` bit for bit at step 0 (asserted by the trainer)"""
+    if net.d != 3 or net.split0 is not None:
+        raise ValueError('extend_inputs: a 3-D net without extra inputs only')
+    a0 = int(net.spec[0][0])
+    sp = layer_spec(net.meta['arch'], a0 + int(n_extra), net.meta['cout'])
+    W0, b0 = net.params[0]
+    Wz = np.zeros((W0.shape[0], int(n_extra)) + tuple(W0.shape[2:]), np.float32)
+    P = [(np.concatenate([np.asarray(W0, np.float32), Wz], axis=1), np.asarray(b0, np.float32))] + \
+        [(np.asarray(W, np.float32), np.asarray(b, np.float32)) for W, b in net.params[1:]]
+    meta = {k: v for k, v in net.meta.items() if k not in ('weights_sha256',)}
+    meta.update(cin=a0 + int(n_extra), cin_base=a0, macs_per_point=macs_per_point(sp, net.d, net.form),
+                params=int(sum(a * b * taps(net.d, net.form) + b for a, b, _ in sp)), features_version=features_version,
+                name=name or net.meta.get('name', 'N2'))
+    return Net(sp, P, meta, net.d, net.form)

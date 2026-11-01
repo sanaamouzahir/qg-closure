@@ -172,6 +172,12 @@ OPTIONS = {
     "warm_start": "off",           # 'off' | 'on' (2026-10-22, design note item (h)): each shifted solve of E^-1 starts
                                    # from the previous solve of the same shift, role family and dt (WARM_FAMILY) instead
                                    # of 0; same operator, preconditioner, tolerance and cap.  'off' = bit-identical
+    "pass_accel": "off",           # 'off' | 'anderson' (3-D NN2 retrain spec v1 item 10, 1 Nov): rules 'g7', NO pass net:
+                                   # classical Anderson acceleration (type II) of the Picard passes in place of the net
+                                   # correction, under every g7 safeguard (gate, Phi-first, rate tests on D_k, stop on D_k);
+                                   # 'off' = bit-identical (the code path is not entered)
+    "aa_depth": 3,                 # Anderson depth m (the last m differences of the attempt's iterates / increments)
+    "aa_mix": 1.0,                 # Anderson mixing beta (1 = undamped)
 }
 # warm start: the store a solve reads its guess from.  Key = (family, shift, dt, complex data); the family of a role:
 # a slow-pass refresh re-evaluates G at the iterate of the pass just done (its guess = that pass's solve); the first-step
@@ -457,6 +463,13 @@ class RHEM3(R2.RHEM2):
         self._q_meas = None
         self.noncontract = []                            # newton 'off': every non-contraction event (t, loop, pass, rate)
         assert o["warm_start"] in ("off", "on"), o["warm_start"]
+        assert o["pass_accel"] in ("off", "anderson"), o["pass_accel"]
+        if o["pass_accel"] == "anderson":                # the classical (non-ML) comparator: no net, the g7 loop only
+            assert o["rules"] == "g7" and pass_net is None, "pass_accel 'anderson' needs rules 'g7' and no pass net"
+            assert int(o["aa_depth"]) >= 1 and float(o["aa_mix"]) > 0.0, (o["aa_depth"], o["aa_mix"])
+        if pass_net is not None and _is_g7x_net(pass_net) and (o["rules"] != "g7" or o["first"] != "estimate"):
+            raise ValueError("RHEM3: a pass net with the arm-B inputs (%s) runs under rules 'g7' with first 'estimate' only"
+                             % G7_FEATURES_VERSION_X)
         self.audit = {}                                  # {role: {AUDIT_KEYS: n}} (host-side counts, numerics untouched)
         self._rtag = []                                  # explicit role tags (sub-step fallback, first-step estimate)
         self._ws = {}                                    # warm start: (family, shift, dt, complex) -> last solve's y
@@ -1434,10 +1447,27 @@ class RHEM3(R2.RHEM2):
         self._V("axpy", _size(un))
         return uR + _bcast(xp, sc, y) * y
 
-    def _nn2_corr(self, d, d_prev, u, un, h, q_in):
-        """NN2, the pass correction c_k = s * net(channels) (ml3d/nn12.nn2_channels; s = max(q, 1e-3) max|d_k| per field)"""
+    def _nn2_corr(self, d, d_prev, u, un, h, q_in, D_prev=None, k=None):
+        """NN2, the pass correction c_k = s * net(channels) (ml3d/nn12.nn2_channels; s = max(q, 1e-3) max|d_k| per field).
+        D_prev, k (3-D NN2 retrain, arm B): the previous applied update D_(k-1) (None at pass 0) and the pass index, read
+        only by a net with the arm-B inputs (features_version G7_FEATURES_VERSION_X); every other net ignores them"""
         net, xp = self.pass_net, self.p.xp
         kap = self.kappa(u)
+        if _is_g7x_net(net):                             # arm B: the 23 g7 channels + 12 (ml3d/g7/features.pass_channels_x)
+            if k is None:
+                raise ValueError("_nn2_corr: a net with the arm-B inputs needs the pass index k")
+            g7f = _g7features()
+            aux = net.meta.get("aux_consts")
+            if aux is None:
+                raise ValueError("_nn2_corr: the arm-B net %s has no aux_consts in its manifest" % net.name)
+            x, sc = self._feat(lambda: g7f.pass_channels_x(d, d_prev, u, un, kap, self.fields.g, h, self.fields.dx,
+                                                           consts=net.meta.get("consts"), rate=q_in, D_prev=D_prev,
+                                                           D_known=True, k=k, aux=aux, xp=xp),
+                               key="feat[pass_channels_g7x]")
+            y = self._nn(net, x)
+            self.cnt.d["n_MAC"] += int(net.meta["macs_per_point"]) * _cells(x)
+            self._V("scale", _size(d))
+            return _bcast(xp, sc, y) * y
         if _is_g7_net(net):                              # the g7-port net (ml3d/g7): its own 23-channel builder, no FiLM
             g7f = _g7features()
             x, sc = self._feat(lambda: g7f.pass_channels(d, d_prev, u, un, kap, self.fields.g, h, self.fields.dx,
@@ -1455,6 +1485,46 @@ class RHEM3(R2.RHEM2):
         self.cnt.d["n_MAC"] += int(net.meta["macs_per_point"]) * _cells(x)
         self._V("scale", _size(d))
         return _bcast(xp, sc, y) * y
+
+    def _aa_corr(self, hist, d):
+        """classical Anderson acceleration (type II; Walker & Ni 2011 form) of the Picard map, depth m = aa_depth, mixing
+        beta = aa_mix, on the attempt's own iterates: with dF_i = d_(i+1) - d_i, dU_i = u_(i+1) - u_i over the last m
+        differences, gamma = argmin |d_k - dF gamma| in the scheme inner product (prob.dot; normal equations, Tikhonov
+        shift 1e-12 trace), the applied update D_k = beta d_k - (dU + beta dF) gamma; returns c_k = D_k - d_k, or None (a
+        plain pass) with fewer than two points or a non-finite / singular system (counted n_aa_nonfinite)"""
+        import numpy as np
+        p, o = self.p, self.o
+        m = min(int(o["aa_depth"]), len(hist) - 1)
+        if m < 1:
+            return None
+        beta = float(o["aa_mix"])
+        n = _size(d)
+        H = hist[-(m + 1):]
+        dF = [H[i + 1][1] - H[i][1] for i in range(m)]
+        dU = [H[i + 1][0] - H[i][0] for i in range(m)]
+        self._V("axpy", n, 2 * m)
+        G = np.empty((m, m))
+        r = np.empty(m)
+        for i in range(m):
+            r[i] = float(p.dot(dF[i], d))
+            for j in range(i, m):
+                G[i, j] = G[j, i] = float(p.dot(dF[i], dF[j]))
+        gam = None
+        if np.all(np.isfinite(G)) and np.all(np.isfinite(r)):
+            try:
+                gam = np.linalg.solve(G + 1e-12 * max(float(np.trace(G)), 1e-300) * np.eye(m), r)
+            except np.linalg.LinAlgError:
+                gam = None
+        if gam is None or not np.all(np.isfinite(gam)):
+            self.cnt.d["n_aa_nonfinite"] = self.cnt.d.get("n_aa_nonfinite", 0) + 1
+            return None
+        c = (beta - 1.0) * d
+        self._V("scale", n)
+        for i in range(m):
+            c = c - float(gam[i]) * (dU[i] + beta * dF[i])
+        self._V("axpy", n, 2 * m)
+        self.cnt.d["n_aa_pass"] = self.cnt.d.get("n_aa_pass", 0) + 1
+        return c
 
     def _solve_g7(self, uP, uR, uQ, st, Sd, setup, use, G, un, um, fn, fm, h, tn, tn1, theta, first_est=False):
         """the 1-D g7 attempt sequence: main attempt from u_P (a learned start: one rate fallback to u_R), then the rule-5
@@ -1554,6 +1624,8 @@ class RHEM3(R2.RHEM2):
         net = self.pass_net
         gate = float(o["pass_gate"])
         keep_vec = o["inloop_record"] is not None
+        aa = o["pass_accel"] == "anderson"                   # the classical comparator (no net); False = as before
+        aa_hist = []
         log, vecs = [], []
         att = {"attempt": attempt, "passes": log, "reason": None, "crate_p_start": float(st["crate_p"]),
                "e_prev": float(e_prev), "thr": float(theta * e_prev)}
@@ -1599,6 +1671,10 @@ class RHEM3(R2.RHEM2):
                 if it > 0 and rate_ok:
                     self._q_meas = qphi
                 net_on = rate_ok and net is not None and qphi > gate
+                aa_on = aa and rate_ok and it > 0 and qphi > gate     # Anderson: the net's place, its gate (False: as before)
+                if aa:
+                    aa_hist.append((u, d))
+                    del aa_hist[:-(int(o["aa_depth"]) + 1)]
                 q_in = g7_q_in(it, st["crate_p"], qphi_u, prev_net)      # ruling 3: THE q the net sees = the record's q_in
                 ent.update(d=float(nd_d), q_phi=float(qphi), q_phi_uncapped=float(qphi_u), net_on=bool(net_on))
                 if drec is not None:                                     # record only (the g7 data rule)
@@ -1610,7 +1686,8 @@ class RHEM3(R2.RHEM2):
                     # trainer; labels (28 Oct, NEW records only): q_unc = the uncapped gate secant (k > 0 only); q_carried =
                     # m at pass 0 (None before any measurement); rho = |d_k| / |D_{k-1}| (k > 0 only).  A quantity that
                     # does not exist is None (absent), never NaN.
-                    drec.row(dict(k=it, u=u, dup=d, dup_prev=(None if it == 0 else d_prev), kappa=self.kappa(u),
+                    drec.row(dict(k=it, u=u, dup=d, dup_prev=(None if it == 0 else d_prev),
+                                  D_prev=(None if it == 0 else D_prev), kappa=self.kappa(u),
                                   rate=float(min(1.0, float(st["crate_p"])) if it == 0 else (qphi if net is not None else qphi_u)),
                                   q_in=q_in,
                                   q_unc=(None if it == 0 else float(qphi_u)),
@@ -1625,13 +1702,13 @@ class RHEM3(R2.RHEM2):
                     raise _Reject("rate_nonfinite", it, qphi_u)
                 if net is not None and not net_on:
                     self.cnt.d["n_gate_off"] += 1
-                if not net_on and it > 0:                                # no net on the pass: the rate test BEFORE
+                if not (net_on or aa_on) and it > 0:                     # no net on the pass: the rate test BEFORE
                     rho = nd_d / ndD_prev if ndD_prev > 0 else 0.0
                     ent["rate_tested"] = float(rho)
                     slow = self._g7_rate(rho, slow, it, st, fb, ent)
                 corr = None
                 nd_c = 0.0
-                if net_on:
+                if net_on or aa_on:
                     q0 = min(1.0, float(st["crate_p"])) if it == 0 else qphi
                     if fac_g7(q0) * nd_d <= theta * e_prev:              # rule 3 (Phi first): u_k + d_k, no net call
                         if keep_vec:
@@ -1659,12 +1736,20 @@ class RHEM3(R2.RHEM2):
                             drec.end(True, "phi_first")
                         return u
                     # ruling 3: the net gets q_in = g7_q_in (above), the record's q_in (k = 0: min(1, p), 28 Oct ruling)
-                    corr = self._nn2_corr(d, d_prev if it > 0 else None, u, un, h, q_in)
-                    self.cnt.d["n_net_pass"] += 1
-                    D = d + corr
-                    self._V("axpy", n)
-                    nd_c = p.norm(corr)
-                    nd_D = p.norm(D)
+                    if net_on:
+                        corr = self._nn2_corr(d, d_prev if it > 0 else None, u, un, h, q_in,
+                                              D_prev=(D_prev if it > 0 else None), k=it)
+                        self.cnt.d["n_net_pass"] += 1
+                    else:
+                        corr = self._aa_corr(aa_hist, d)          # None: a plain pass (fewer than two points / singular)
+                    if corr is not None:
+                        D = d + corr
+                        self._V("axpy", n)
+                        nd_c = p.norm(corr)
+                        nd_D = p.norm(D)
+                    else:
+                        D = d
+                        nd_D = nd_d
                 else:
                     D = d
                     nd_D = nd_d
@@ -1673,7 +1758,7 @@ class RHEM3(R2.RHEM2):
                     self.cnt.d["n_reject_nonfinite_rate"] += 1           # pass 0 included: no rate test there) rejects
                     ent["reject"] = "rate_nonfinite"                     # before the update, the stop test and p
                     raise _Reject("rate_nonfinite", it, nd_D)
-                if net_on and it > 0:                                    # net on the pass: the rate test AFTER, on D
+                if (net_on or aa_on) and it > 0:                         # net on the pass: the rate test AFTER, on D
                     rhoD = nd_D / ndD_prev if ndD_prev > 0 else 0.0
                     ent["rate_tested"] = float(rhoD)
                     slow = self._g7_rate(rhoD, slow, it, st, fb, ent)
@@ -2463,16 +2548,27 @@ _G7F = [None]
 G7_FEATURES_VERSION = "A-N.2-g7port-3d"          # = ml3d/g7/features.FEATURES_VERSION (asserted on first use)
 
 
+G7_FEATURES_VERSION_X = "A-N.2-g7port-3d+x1"      # = ml3d/g7/features.FEATURES_VERSION_X (arm B of the 3-D NN2 retrain)
+
+
 def _is_g7_net(net):
-    """a pass net of the g7 port (ml3d/g7/models.Net): its manifest names the g7 features"""
+    """a pass net of the g7 port (ml3d/g7/models.Net): its manifest names the g7 features (or the g7 features + the arm-B
+    inputs of the 3-D NN2 retrain)"""
     meta = getattr(net, "meta", None)
-    return isinstance(meta, dict) and meta.get("features_version") == G7_FEATURES_VERSION
+    return isinstance(meta, dict) and meta.get("features_version") in (G7_FEATURES_VERSION, G7_FEATURES_VERSION_X)
+
+
+def _is_g7x_net(net):
+    """a g7 pass net with the arm-B inputs (35 channels: ml3d/g7/features.pass_channels_x)"""
+    meta = getattr(net, "meta", None)
+    return isinstance(meta, dict) and meta.get("features_version") == G7_FEATURES_VERSION_X
 
 
 def _g7features():
     if _G7F[0] is None:
         from ml3d.g7 import features as g7f
         assert g7f.FEATURES_VERSION == G7_FEATURES_VERSION, (g7f.FEATURES_VERSION, G7_FEATURES_VERSION)
+        assert g7f.FEATURES_VERSION_X == G7_FEATURES_VERSION_X, (g7f.FEATURES_VERSION_X, G7_FEATURES_VERSION_X)
         _G7F[0] = g7f
     return _G7F[0]
 

@@ -96,3 +96,53 @@ def target(ustar, u, dup, s, xp=None):
     """1-D train.py:68: y = (u* - u^(k) - dup) / s, per field"""
     xp = xp or xp_of(u)
     return (ustar - u - dup) / _b(xp.asarray(s))
+
+
+# ------------------------------------------------------------------------------------------------ arm B inputs (n2rt)
+# 3-D NN2 retrain (spec experiments/S5_3d/spec/NN2_RETRAIN_3D_spec.md v1, item 4, arm B): the 23 channels above, then 12
+# NEW channels (the supervisor's three named inputs; their exact form is the coder's, LOG of nn2_retrain_3d, decision D2):
+#   D_prev/sd[f]       the previous APPLIED update D_(k-1) = d_(k-1) + c_(k-1), divided by the same per-field sd as dup
+#                      (0 at pass 0, as dup_prev; 0 where it is not known, see D_known)
+#   D_prev known       1 where D_(k-1) is known exactly (pass 0: no previous update, defined 0; a no-net run: D = d; a new
+#                      record: stored by the recorder); 0 only for the earlier in-loop records whose previous net
+#                      correction was not stored (their D_prev channel is 0, never a stand-in value: L010).  1 at run time.
+#   ratio[f] (std)     log10(sd_f / su_f) = log10(max|d_k| / max|u_k - u_n|) per field: the scale information the per-field
+#                      normalisation removes, standardised by the (mu, sd) of the trained population (manifest aux_consts)
+#   pass k / 20        the progress channel (20 = the deepest pass the new data records), clipped at 1 (passes 21-59)
+# The 23 channels are built by pass_channels unchanged (the extended net's first 23 inputs are the parent's inputs).
+FEATURES_VERSION_X = 'A-N.2-g7port-3d+x1'
+X_CHANNELS = (['D_prev/sd[%s]' % f for f in FIELDS] + ['D_prev known'] + ['log10(sd/su)[%s] (std)' % f for f in FIELDS]
+              + ['pass k / %d' % 20])
+N2X_CHANNELS = N2_CHANNELS + X_CHANNELS
+NX = len(X_CHANNELS)                    # 12
+PROGRESS_K = 20.0
+
+
+def raw_ratios(dup, u, un, xp=None):
+    """(5,) log10(max|dup| / max|u - u_n|) per field, both floored at 1e-300 (the floors of pass_channels)"""
+    xp = xp or xp_of(u)
+    sd = xp.maximum(xp.max(xp.abs(dup), axis=AX), 1e-300)
+    su = xp.maximum(xp.max(xp.abs(u - un), axis=AX), 1e-300)
+    return xp.log10(sd) - xp.log10(su)
+
+
+def extra_channels(dup, D_prev, D_known, u, un, k, aux=None, xp=None):
+    """the 12 arm-B channels (12, N, N, N).  D_prev: D_(k-1) or None (pass 0, or unknown); D_known: bool; k: the pass index;
+    aux = (mu, sd) of the 5 raw ratios (None: raw values / 3, tests only)"""
+    xp = xp or xp_of(u)
+    sd = xp.maximum(xp.max(xp.abs(dup), axis=AX), 1e-300)
+    known = bool(D_known)
+    Dp = xp.zeros_like(dup) if (D_prev is None or not known) else D_prev / _b(sd)
+    one = xp.ones(u.shape[1:], dtype=u.dtype)
+    r = raw_ratios(dup, u, un, xp)
+    r = (r - xp.asarray(aux[0])) / xp.asarray(aux[1]) if aux is not None else r / 3.0
+    return xp.concatenate([Dp, (one * (1.0 if known else 0.0))[None], _b(r) * one[None],
+                           (one * min(float(k) / PROGRESS_K, 1.0))[None]], axis=0)     # clipped at 1: k > 20 is untrained
+
+
+def pass_channels_x(dup, dup_prev, u, un, kappa, gamma, h, dx, consts=None, rate=1.0, D_prev=None, D_known=True, k=0,
+                    aux=None, xp=None):
+    """arm B inputs: (35, N, N, N) = pass_channels (23, unchanged) + extra_channels (12); and the target scale s (5,)"""
+    xp = xp or xp_of(u)
+    ch, s = pass_channels(dup, dup_prev, u, un, kappa, gamma, h, dx, consts=consts, rate=rate, xp=xp)
+    return xp.concatenate([ch, extra_channels(dup, D_prev, D_known, u, un, k, aux, xp)], axis=0), s
