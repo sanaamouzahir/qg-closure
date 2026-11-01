@@ -45,7 +45,7 @@ chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (no
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN (pack_fbs_n2rt/code/pack_stamp.py)
 chk $HERE/code/pack_parts.sh 4a32d458bc30703e94d33f7267ae8fda1e7f568725d30a0f80891b3a957a8b0e
-chk $HERE/code/pack_parts.tsv 42f57efeda3348b04ae335e8c9a7a883902c1a5907286d86f87c03d057b579e9
+chk $HERE/code/pack_parts.tsv 3e375a63e0ad95ac1b0abc41ecc847c60548866dd5f981b5f890478bb1c4c599
 #SHA-END
 [ "$NG" -ge 2 ] || { echo "== STOP only $NG file gates (restamp: python -B code/pack_stamp.py)"; exit 4; }
 source "$HERE/code/pack_parts.sh"

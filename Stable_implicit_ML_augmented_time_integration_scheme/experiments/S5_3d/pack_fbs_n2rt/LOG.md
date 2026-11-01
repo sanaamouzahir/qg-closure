@@ -3,8 +3,8 @@
 ## 1. What it is
 - `pack.slurm` (mit_preemptable, 1 L40S, 400G, 24 h, --requeue, node3006 excluded, USR1 at 15 min before the limit)
   gates its own files, then sources `code/pack_parts.sh`.
-- Parts, in order, from `code/pack_parts.tsv`: fallback study (tree 6e6a7660), conduction sweep (fixed tree, row
-  PENDING until pinned), NN2 retrain (tree 1191d67f).  Each part = its OWN job script run as sbatch would run it
+- Parts, in order, from `code/pack_parts.tsv`: fallback study (tree 6e6a7660), conduction sweep (fixed tree be4a87c1,
+  manifest cross-checked vs git 265/265 files), NN2 retrain (tree 1191d67f).  Each part = its OWN job script run as sbatch would run it
   (`cd <entry dir> && S5_CODE_ROOT=<tree> bash <entry>`): its sha gates, its stages script.  Nothing copied.
 - Independence check (read from the stage scripts at the pinned commits): fbs writes only run_fb; cond3d only its
   run_20261101; n2rt only its run_20261101 + the n2rt pool.  All three only READ job 27483236's run_highq and/or the

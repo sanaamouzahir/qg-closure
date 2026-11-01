@@ -118,7 +118,7 @@ setup; sed -i "s/$C1/$C2/" "$TABLE"; drive; r=$?
 expect "wrong commit: STOP 4" "[ $r -eq 4 ] && [ \$(runs) -eq 0 ]"
 setup; sed -i "s/^cond3d .*/cond3d s5_trees\/PENDING PENDING PENDING experiments\/c\/x.slurm experiments\/c\/log cond3d experiments\/c\/run -/" "$TABLE"; drive; r=$?
 expect "unpinned row: STOP 4" "[ $r -eq 4 ] && [ \$(runs) -eq 0 ] && grep -q 'not pinned' $W/wrap.txt"
-expect "real table: cond3d row still PENDING (pin before deploy)" "grep -q '^cond3d .*PENDING' $CODE/pack_parts.tsv"
+expect "real table: every row pinned (no PENDING)" "! grep -v '^#' $CODE/pack_parts.tsv | grep -q PENDING && [ \$(grep -cE '^(fbs|cond3d|n2rt) ' $CODE/pack_parts.tsv) -eq 3 ]"
 
 # 6 dry run: every part's own dry run, no writes
 setup; DRYV=1 drive; r=$?; rm -rf "$W/state"
