@@ -147,3 +147,10 @@ cost; both n/a for runs that did not complete. 12. RK3 stable at 2.5 h → 'ladd
 .failed.json is ignored (and renamed when the rung completes). 14. trimmed cells reported as INFO, not STOP. 15. a run that
 does not complete dumps last clean / first bad states (L018). 16. the counted-vs-timed flag fires only on real differences.
 17. docstring matched to the code. 18. the manifest's weights_sha256 compared with the pinned sha in the slurm.
+
+## 8. Deploy and dry run
+- 8fbb5afd deployed to /home/sanaamz/s5_trees/8fbb5afd (266 files, sha-checked both sides). Its dry run STOPPED at the new
+  main-tree gate: ORCD's experiments/E17_tgv_linear_weights/code/e17_gpu.py (sha 66257361…) differs from the laptop main
+  tree's (c6b4d359…). The ORCD file is newer (record-only additions of 8–9 Oct: poly_tests gate, E17 job order);
+  register_upwind5, the only function the job uses, is unchanged. The gate now pins the ORCD bytes (cond3d_stamp.ORCD_SHA).
+  Tree 8fbb5afd is superseded (left in place: no deletes on ORCD).

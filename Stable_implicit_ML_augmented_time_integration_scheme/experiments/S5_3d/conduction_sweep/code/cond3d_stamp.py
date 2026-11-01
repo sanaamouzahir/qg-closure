@@ -50,9 +50,18 @@ def sha(rel):
         return hashlib.sha256(fh.read()).hexdigest()
 
 
+# the ORCD main tree's bytes where they differ from the laptop main tree (read on ORCD 1 Nov, dry run of 8fbb5afd): e17_gpu.py
+# there is NEWER (record-only additions: the E17 job-order fix of 9 Oct and the poly_tests gate of 8 Oct); its
+# register_upwind5, the only function ctx16 uses, is the same.  The job gates the bytes it actually imports.
+ORCD_SHA = {"E17_tgv_linear_weights/code/e17_gpu.py": "662573612bdbb87dc62da00dd1624fddec4eb3e49b0e329553e12efbd78da524"}
+
+
 def lines():
     out = ["chk $D/%s %s" % (g, sha(g)) for g in GATED]
     for g in MAIN_GATED:
+        if g in ORCD_SHA:
+            out.append("chk $MAIN/experiments/%s %s" % (g, ORCD_SHA[g]))
+            continue
         with open(os.path.join(MAIN_EXP, g), "rb") as fh:
             out.append("chk $MAIN/experiments/%s %s" % (g, hashlib.sha256(fh.read()).hexdigest()))
     return out

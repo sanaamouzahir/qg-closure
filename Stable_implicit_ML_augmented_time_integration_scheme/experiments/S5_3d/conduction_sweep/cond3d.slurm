@@ -81,7 +81,7 @@ chk $D/integrators/rhs/__init__.py 39e1abccd7956409f9bd75818e8accd2079ac0bf17f6d
 chk $D/integrators/baseline/__init__.py 81f54a6364e2cc4a8051fb6991f3200ad5ffbf6efd1af4a541603ad8da310d9a
 chk $MAIN/experiments/E6_scheme_ml_free/code/e6_core.py 24745d28fc680354fc7e66b12736c190ac06ec0a3a00b814925cee3dc5f4b0da
 chk $MAIN/experiments/E6_scheme_ml_free/code/e6_scheme.py ac8976a05e2f98341e2851103c1e60cbc11405dabf227530ef9bd589e38321f4
-chk $MAIN/experiments/E17_tgv_linear_weights/code/e17_gpu.py c6b4d3594b307bf6c9f9812d6c01083b9aa82c46f6f263d68933078d885e6ccc
+chk $MAIN/experiments/E17_tgv_linear_weights/code/e17_gpu.py 662573612bdbb87dc62da00dd1624fddec4eb3e49b0e329553e12efbd78da524
 chk $MAIN/experiments/X3_numerics_lane/code/item1_heatpc/x3_heatpc.py 3151edd6f28a0f2089dc71e6e0de1c55f87f0435c17d8a2d6275a65d6dafd15f
 #SHA-END
 [ "$NG" -ge 40 ] || { echo "== STOP only $NG file gates (restamp: python -B code/cond3d_stamp.py)"; exit 4; }
