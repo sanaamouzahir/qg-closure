@@ -172,6 +172,11 @@ OPTIONS = {
     "warm_start": "off",           # 'off' | 'on' (2026-10-22, design note item (h)): each shifted solve of E^-1 starts
                                    # from the previous solve of the same shift, role family and dt (WARM_FAMILY) instead
                                    # of 0; same operator, preconditioner, tolerance and cap.  'off' = bit-identical
+    "substep_net": "off",          # 'off' | 'on' (3-D fallback study, spec experiments/S5_3d/spec/FALLBACK_STUDY_3D_spec.md
+                                   # v1 section 1A): the pass net (NN2) also inside the sub-step FALLBACK solves
+                                   # (_onestep_1d_solve, never the start ramp), on passes k > 0 whose g7 gate secant
+                                   # q_Phi > pass_gate; rate / refresh / stop tested on the applied update D_k = d_k + c_k;
+                                   # a non-finite correction -> c_k = 0 for that pass (counted).  'off' = bit-identical
 }
 # warm start: the store a solve reads its guess from.  Key = (family, shift, dt, complex data); the family of a role:
 # a slow-pass refresh re-evaluates G at the iterate of the pass just done (its guess = that pass's solve); the first-step
@@ -457,6 +462,14 @@ class RHEM3(R2.RHEM2):
         self._q_meas = None
         self.noncontract = []                            # newton 'off': every non-contraction event (t, loop, pass, rate)
         assert o["warm_start"] in ("off", "on"), o["warm_start"]
+        assert o["substep_net"] in ("off", "on"), o["substep_net"]
+        if o["substep_net"] == "on":
+            assert o["rules"] == "g7" and pass_net is not None, "substep_net 'on' needs rules 'g7' and a pass net"
+        self._subnet_live = False                        # True only inside the sub-step fallback of _step_1d
+        self.subnet = {"n_pass": 0, "n_gate_off": 0, "n_nonfinite": 0}   # substep_net 'on' only; never in Counters3
+        self.sub_log = None                              # record only: set to a list to log one entry per one-step-member
+                                                         # solve (host values already synced; numerics never read it;
+                                                         # None = off, the default: nothing grows in production marches)
         self.audit = {}                                  # {role: {AUDIT_KEYS: n}} (host-side counts, numerics untouched)
         self._rtag = []                                  # explicit role tags (sub-step fallback, first-step estimate)
         self._ws = {}                                    # warm start: (family, shift, dt, complex) -> last solve's y
@@ -884,11 +897,16 @@ class RHEM3(R2.RHEM2):
         u = un
         self._den = "Q23"
         self._sub_kind = "fallback"                          # record only: the data recorder's sub-step flag
-        with self._tag("substep"):
-            for frac in SUBSTEP_SIZES_1D:
-                u = self._onestep_1d(u, tt, frac * dt)
-                tt += frac * dt
-                self.cnt.d["n_rampsteps"] += 1
+        sn0 = dict(self.subnet)
+        self._subnet_live = True                             # substep_net: the net may act only in these solves
+        try:
+            with self._tag("substep"):
+                for frac in SUBSTEP_SIZES_1D:
+                    u = self._onestep_1d(u, tt, frac * dt)
+                    tt += frac * dt
+                    self.cnt.d["n_rampsteps"] += 1
+        finally:
+            self._subnet_live = False
         if not bool(xp.all(xp.isfinite(u))) or p.norm(u) > 1e6 * (1.0 + p.norm(un)):   # 1-D advance guard (base.py:246):
             raise StepFail("run failed: the sub-step result is non-finite or blown up (|u| > 1e6 (1 + |u_n|))")  # run fails
         t1 = S["t"] + dt
@@ -902,6 +920,8 @@ class RHEM3(R2.RHEM2):
                "substep_fallback": True, "fallback_reason": reason, "e_est": None, "npass": 0, "stop": "substeps",
                "modes": [], "rho": [], "rates": []}
         rec.update(attempt)
+        if self.o["substep_net"] == "on":                    # record only ('off': the record is unchanged)
+            rec["substep_net"] = {k: self.subnet[k] - sn0[k] for k in self.subnet}
         rec.update(self.cnt.diff(s0))
         rec["ledger"] = _ckeys(self.led.diff(l0))
         rec["wall_s"] = time.perf_counter() - t0w
@@ -946,17 +966,30 @@ class RHEM3(R2.RHEM2):
             drec.sub_begin(getattr(self, "_sub_kind", "ramp"), u0, t0, h, uP)
         nd_prev, refreshed, want_refresh = 0.0, 0, False
         du_prev = None
+        # substep_net 'on' (fallback study 1A): the net acts only in the sub-step FALLBACK (never the start ramp); nd_prev
+        # is then |D_(k-1)|, the applied update (= |d_(k-1)| on every pass without the net: 'off' is bit-identical)
+        use_net = o["substep_net"] == "on" and self.pass_net is not None and self._subnet_live
+        D_prev, prev_net = None, False
+        slog = {"kind": getattr(self, "_sub_kind", "ramp"), "h": float(h), "npass": 0, "n_net": 0, "n_nonfinite": 0,
+                "rates": []}
         try:
             for it in range(PASS_CAP):
                 du = -1.0 * g
                 nd = p.norm(du)
                 rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0
+                D, nD, net_on = du, nd, False
+                if use_net and it > 0:
+                    D, nD, rate, net_on = self._subnet_pass(du, nd, rate, du_prev, D_prev, nd_prev, prev_net, u, u0, h,
+                                                            slog)
                 if drec is not None:                             # record only (the sub-step records, spec v4 1c)
                     drec.sub_row(dict(k=it, u=u, dup=du, dup_prev=du_prev, kappa=self.kappa(u),
                                       rate=float(rate), q_unc=float(rate) if it > 0 else None,
                                       rho=float(rate) if it > 0 else None, Lfresh=int(Lpt is u),
-                                      placeholder=int(it == 0), net_on=0, dx=getattr(self.fields, "dx", None),
+                                      placeholder=int(it == 0), net_on=int(net_on), dx=getattr(self.fields, "dx", None),
                                       refreshed=int(refreshed)))
+                slog["npass"] = it + 1
+                if it > 0:
+                    slog["rates"].append(float(rate))
                 if it > 0 and rate > o["picard_rate"] and refreshed >= START_MAX_REFRESH_1D:
                     self.noncontract.append({"t": float(t1), "loop": "one-step member", "pass": it, "rate": float(rate),
                                              "rule": "rate > %g after %d refreshes" % (o["picard_rate"], refreshed)})
@@ -965,12 +998,14 @@ class RHEM3(R2.RHEM2):
                     want_refresh = True
                 self.cnt.d["n_corr"] += 1
                 self.cnt.d["n_corr_func"] += 1
-                u = u + du
+                u = u + D                                        # D = du on every pass without the net
                 if not bool(p.xp.all(p.xp.isfinite(u))):
                     raise _OneStepFail("start corrections diverged")
-                if min(1.0, rate) * nd <= START_TOL_1D * nu:
+                if min(1.0, rate) * nD <= START_TOL_1D * nu:     # nD = nd on every pass without the net
                     if drec is not None:
                         drec.sub_end(True, "stop", u)
+                    if self.sub_log is not None:
+                        self.sub_log.append(dict(slog, ok=True, n_refresh=int(refreshed)))
                     return u
                 if want_refresh:
                     refreshed += 1
@@ -979,14 +1014,46 @@ class RHEM3(R2.RHEM2):
                     setup(u)
                     Lpt = u
                     want_refresh = False
-                nd_prev = nd
+                nd_prev = nD
                 du_prev = du
+                D_prev, prev_net = D, net_on
                 g = G(u)
             raise _OneStepFail("start corrections did not converge in %d iterations" % PASS_CAP)
         except Exception as ex:
             if drec is not None:
                 drec.sub_end(False, str(ex)[:80], None)
+            if self.sub_log is not None:
+                self.sub_log.append(dict(slog, ok=False, n_refresh=int(refreshed), reason=str(ex)[:80]))
             raise
+
+    def _subnet_pass(self, du, nd, rate, d_prev, D_prev, nD_prev, prev_net, u, u0, h, slog):
+        """substep_net 'on', one sub-step pass k > 0 (fallback study 1A): the g7 gate secant (as _passes_g7: after a pass
+        without the net |d_k| / |D_(k-1)|, after a net pass |d_k - d_(k-1) + D_(k-1)| / |D_(k-1)|); the net only when
+        min(1, q_Phi) > pass_gate, fed q_in = g7_q_in (the trained q); D_k = d_k + c_k and the rate |D_k| / |D_(k-1)|
+        (tested by the caller, as g7 tests the applied update).  A non-finite |D_k| -> c_k = 0 for this pass (plain
+        Picard, counted n_nonfinite; never a sub-step failure, so the fallback path is unchanged).
+        Returns (D, |D|, rate, net applied)."""
+        p = self.p
+        n = _size(du)
+        if prev_net:
+            qphi_u = float(p.norm(du - d_prev + D_prev)) / max(float(nD_prev), 1e-300)
+            self._V("axpy", n, 2)
+        else:
+            qphi_u = float(rate)
+        if not (math.isfinite(float(nd)) and math.isfinite(qphi_u) and min(1.0, qphi_u) > float(self.o["pass_gate"])):
+            self.subnet["n_gate_off"] += 1
+            return du, nd, rate, False
+        c = self._nn2_corr(du, d_prev, u, u0, h, g7_q_in(1, 1.0, qphi_u, prev_net))
+        D = du + c
+        self._V("axpy", n)
+        nD = p.norm(D)
+        if not math.isfinite(float(nD)):
+            self.subnet["n_nonfinite"] += 1
+            slog["n_nonfinite"] += 1
+            return du, nd, rate, False
+        self.subnet["n_pass"] += 1
+        slog["n_net"] += 1
+        return D, nD, (nD / nD_prev if nD_prev > 0 else 1.0), True
 
     def _onestep_ops(self, u0, t0, h):
         """the one-step member's operators at (u0, t0, h) (1-D RHEM2._one_step_solve, factored out unchanged):

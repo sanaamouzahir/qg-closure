@@ -444,10 +444,12 @@ def context(cell, root):
                 info=dict(source="ml3d/toy3d.py", M=mult))
 
 
-def make_scheme(cx, net, recorder=None, fields=True):
-    """the g7 scheme (rhem3 rules 'g7', the adopted 1-D scheme; = ml3d/g7/data.scheme(..., 'g7'))"""
+def make_scheme(cx, net, recorder=None, fields=True, substep_net="off"):
+    """the g7 scheme (rhem3 rules 'g7', the adopted 1-D scheme; = ml3d/g7/data.scheme(..., 'g7')); substep_net 'on' = the
+    fallback study's switch A (rhem3 OPTIONS['substep_net']; 'off' builds the scheme exactly as before)"""
     from integrators.scheme import rhem3 as R3
-    sch = R3.RHEM3(cx["prob"], fields=cx["fields"] if fields else None, pass_net=net, rules="g7")
+    kw = {} if substep_net == "off" else {"substep_net": substep_net}
+    sch = R3.RHEM3(cx["prob"], fields=cx["fields"] if fields else None, pass_net=net, rules="g7", **kw)
     sch.data_recorder = recorder
     return sch
 
@@ -921,6 +923,25 @@ def replay_step(cx, sch, S, h, hid):
             prob.take()
 
 
+DETAIL_COUNTERS = ("n_subfb", "n_first_step_reject", "n_reject_rate_gt1", "n_reject_slow", "n_reject_cap",
+                   "n_reject_diverged", "n_reject_nonfinite_rate", "n_retry", "n_retry_ok", "n_predfb", "n_starthalve",
+                   "n_Lrefresh_sub", "n_net_pass", "n_pass", "n_rampsteps")
+
+
+def step_detail(rec, sch):
+    """fallback study: what a completed step did, from its rhem3 record (record only): kind, the formula attempts and why
+    they were rejected (sub-step fallback: attempt_* fields, rhem3 _step_1d; else rec['g7']['attempts']), the counters of
+    DETAIL_COUNTERS, the switch-A counts (rec['substep_net'], 'on' only) and the per-sub-step pass log (sch.sub_log)"""
+    g7 = rec.get("g7") or {}
+    atts = [dict(attempt=a.get("attempt"), reason=a.get("reason"), npass=len(a.get("passes") or []))
+            for a in (g7.get("attempts") or [])]
+    return dict(kind=rec.get("kind"), npass=rec.get("npass"), fallback_reason=rec.get("fallback_reason"),
+                attempt_npass=rec.get("attempt_npass"), attempt_rates=rec.get("attempt_rates"),
+                attempt_reason=rec.get("attempt_reason"), attempt_first=rec.get("attempt_first"), attempts=atts,
+                counters={k: rec.get(k) for k in DETAIL_COUNTERS if k in rec}, substep_net=rec.get("substep_net"),
+                sub_log=[dict(x) for x in (sch.sub_log or [])])
+
+
 def completed_kind(rec):
     """accepted (attempt 0 accepted) | retry (a later attempt of the formula accepted) | fallback (sub-steps)"""
     if rec is None:
@@ -931,18 +952,26 @@ def completed_kind(rec):
     return "accepted" if len(att) <= 1 else "retry"
 
 
-def completed_step(cx, net, S, h, hid, ustar, uref, norm, enorm, srec=None, S_new=None):
+def completed_step(cx, net, S, h, hid, ustar, uref, norm, enorm, srec=None, S_new=None, substep_net="off", detail=False):
     """the step AS PAID, completed (spec section 3): the production g7 step (net = None: plain Picard) replayed from the
     recorded state, once COUNTED on a fresh ledger (its rec['ledger'] = the whole step: every attempt, retry, rejected
     pass and sub-step) and timed REPLAY_WARM + median of REPLAY_REPS (device-synced; the first call's excess = compile,
     apart); no data recorder (production wall).  With srec / S_new (the recorded step of this arm) the counted replay is
     checked against the record: end state to REPLAY_MATCH, ledger key by key except 'kappa' (the recorder evaluates kappa
-    per pass row; production does not).  Returns dict(kind, counts, wall, wall_all, compile_s, e, e_raw, e_ref, ...)."""
-    sch = make_scheme(cx, net)
+    per pass row; production does not).  Returns dict(kind, counts, wall, wall_all, compile_s, e, e_raw, e_ref, ...).
+    Fallback study (spec FALLBACK_STUDY_3D_spec.md v1): substep_net = rhem3's switch A for both the counted and the timed
+    replays; detail=True adds out['detail'] (the step record's attempt / rejection fields and counters, the per-sub-step
+    pass log rhem3 sub_log); the defaults give exactly the earlier output."""
+    sch = make_scheme(cx, net, substep_net=substep_net)
+    if detail:
+        sch.sub_log = []                                 # the per-sub-step log (record only), this replay's solves
     S2, rec = replay_step(cx, sch, S, h, hid)
     if S2 is None:
-        return dict(kind="never_completed", why=rec, counts={}, wall=float("nan"), e=float("nan"), e_ref=float("nan"),
+        out0 = dict(kind="never_completed", why=rec, counts={}, wall=float("nan"), e=float("nan"), e_ref=float("nan"),
                     e_raw=float("nan"))
+        if detail:
+            out0["detail"] = dict(sub_log=list(sch.sub_log), substep_net=dict(sch.subnet))
+        return out0
     u = S2["u"]
     out = dict(kind=completed_kind(rec), step_kind=rec.get("kind"), counts=step_total(rec), npass=rec.get("npass"),
                n_retry=rec.get("n_retry"), reason=rec.get("fallback_reason") or rec.get("attempt_reason"),
@@ -958,7 +987,9 @@ def completed_step(cx, net, S, h, hid, ustar, uref, norm, enorm, srec=None, S_ne
         out["replay_equals_recorded"] = bool(_fin(du) and du <= REPLAY_MATCH and nk(rec.get("ledger")) ==
                                              nk(srec.get("ledger")) and rec.get("kind") == srec.get("kind"))
         out["recorded_counts"] = step_total(srec)
-    sch_t = make_scheme(cx, net)
+    if detail:
+        out["detail"] = step_detail(rec, sch)
+    sch_t = make_scheme(cx, net, substep_net=substep_net)
 
     def timed():
         S3, why = replay_step(cx, sch_t, S, h, hid)
