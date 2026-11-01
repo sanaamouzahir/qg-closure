@@ -20,7 +20,9 @@ Architectures (name: [(cout, dilation), ...]; None = the net's cout, last layer 
   tiny   [(3, 1), (None, 1)]                    receptive field 5
   small  [(4, 1), (4, 1), (None, 1)]            receptive field 7 (the v2 predictor stack)
 Precision: float32 parameters and forward; infer() takes float64 (or float32) inputs, casts to float32, returns float64
-(numpy in -> numpy out; jax in -> jax out), as 1-D models.infer.
+(numpy in -> numpy out; jax in -> jax out), as 1-D models.infer.  Option (30 Oct, the u0-direct NN1, plan 2.6): a conv net
+built with dtype='float64' has float64 parameters and forward and infer() does not cast to float32 (needs jax x64); the
+manifest then carries dtype 'float64'.  The default (no dtype key) is the float32 path, byte-identical to before.
 Files (V:/PLAN_3D_SAVE_TREE.md: <pool>/models/nets_20261022/<model name>/): weights.pkl (pickle {'params': numpy pytree})
 + manifest.json (same fields as 1-D + framework 'jax-flax') + state/ (the per-epoch resume state, ml3d/fit3d.py; removed when
 the fit is final = a manifest with complete true is written).  A legacy params.pkl is still read.
@@ -131,23 +133,25 @@ def _modules():
         variant: str = 'full'
         nconst: int = 4
         film_hidden: int = FILM_HIDDEN
+        dtype: str = 'float32'
 
         @nn.compact
         def __call__(self, x, c=None):
+            dt = jnp.float64 if self.dtype == 'float64' else jnp.float32
             # x (B, C, n1, n2, n3) channel-first -> (B, n1, n2, n3, C)
-            h = jnp.transpose(x.astype(jnp.float32), (0, 2, 3, 4, 1))
+            h = jnp.transpose(x.astype(dt), (0, 2, 3, 4, 1))
             nl = len(self.spec)
             fb = None
             if self.nconst:
-                cc = jnp.asarray(c, jnp.float32).reshape((h.shape[0], self.nconst))
-                z = jnp.tanh(nn.Dense(self.film_hidden, name='film0', param_dtype=jnp.float32)(cc))
-                fb = nn.Dense(sum(b for _, b, _ in self.spec), name='film1', param_dtype=jnp.float32)(z)
+                cc = jnp.asarray(c, dt).reshape((h.shape[0], self.nconst))
+                z = jnp.tanh(nn.Dense(self.film_hidden, name='film0', param_dtype=dt)(cc))
+                fb = nn.Dense(sum(b for _, b, _ in self.spec), name='film1', param_dtype=dt)(z)
             off = 0
             for i, (a, b, d) in enumerate(self.spec):
                 if self.variant == 'full':
                     hp = wrap(wrap(wrap(h, 1, d), 2, d), 3, d)
                     y = nn.Conv(b, (3, 3, 3), kernel_dilation=(d, d, d), padding='VALID', name='conv%d' % i,
-                                param_dtype=jnp.float32)(hp)
+                                param_dtype=dt)(hp)
                 else:
                     y = 0.0
                     for ax in range(3):
@@ -156,8 +160,8 @@ def _modules():
                         kd = [1, 1, 1]
                         kd[ax] = d
                         y = y + nn.Conv(b, tuple(ks), kernel_dilation=tuple(kd), padding='VALID', use_bias=False,
-                                        name='conv%d_ax%d' % (i, ax), param_dtype=jnp.float32)(wrap(h, 1 + ax, d))
-                    y = y + self.param('bias%d' % i, nn.initializers.zeros, (b,), jnp.float32)
+                                        name='conv%d_ax%d' % (i, ax), param_dtype=dt)(wrap(h, 1 + ax, d))
+                    y = y + self.param('bias%d' % i, nn.initializers.zeros, (b,), dt)
                 if fb is not None:
                     y = y + fb[:, None, None, None, off:off + b]
                 off += b
@@ -219,7 +223,8 @@ class Net3D:
         return self._jit
 
     def apply_batch(self, params, x, c=None):
-        """batched forward for training: x (B, C, ...) [+ c (B, nconst)] -> (B, cout, ...) float32"""
+        """batched forward for training: x (B, C, ...) [+ c (B, nconst)] -> (B, cout, ...) float32 (float64 for a
+        dtype='float64' net)"""
         if self.kind == 'N3':
             return self.module.apply({'params': params}, x)
         return self.module.apply({'params': params}, x, c)
@@ -231,11 +236,12 @@ class Net3D:
             x, c = x
         is_np = isinstance(x, np.ndarray)
         import jax.numpy as jnp
-        xin = jnp.asarray(x, jnp.float32)
+        dt = jnp.float64 if self.meta.get('dtype') == 'float64' else jnp.float32
+        xin = jnp.asarray(x, dt)
         if self.kind == 'N3':
             out = self._fn()(self.params, xin)
         else:
-            out = self._fn()(self.params, xin, None if c is None else jnp.asarray(c, jnp.float32))
+            out = self._fn()(self.params, xin, None if c is None else jnp.asarray(c, dt))
         if is_np:
             return np.asarray(out, dtype=np.float64)
         return out.astype(jnp.float64) if out.dtype != jnp.float64 else out
@@ -247,8 +253,9 @@ class Net3D:
         return int(self.meta.get('macs', 0))
 
 
-def build(kind, arch=None, cin=None, cout=None, variant='full', nconst=None, seed=0, name=None):
-    """kind 'N2' | 'P1' -> Conv3dNet; 'N3' -> MLP 9-16-16-1.  Returns Net3D with initial params (jax PRNGKey(seed))."""
+def build(kind, arch=None, cin=None, cout=None, variant='full', nconst=None, seed=0, name=None, dtype='float32'):
+    """kind 'N2' | 'P1' -> Conv3dNet; 'N3' -> MLP 9-16-16-1.  Returns Net3D with initial params (jax PRNGKey(seed)).
+    dtype 'float64' (conv nets only; jax x64 must be on): float64 parameters and forward, meta['dtype'] = 'float64'."""
     import jax
     import jax.numpy as jnp
     M = _modules()
@@ -267,9 +274,17 @@ def build(kind, arch=None, cin=None, cout=None, variant='full', nconst=None, see
     if variant not in VARIANTS:
         raise ValueError('variant %r: one of %s' % (variant, VARIANTS))
     sp = tuple(layer_spec(arch, cin, cout))
-    mod = M['Conv3dNet'](spec=sp, variant=variant, nconst=nconst)
-    x0 = jnp.zeros((1, cin, 4, 4, 4), jnp.float32)
-    c0 = jnp.zeros((1, nconst), jnp.float32) if nconst else None
+    if dtype not in ('float32', 'float64'):
+        raise ValueError('dtype %r: float32 or float64' % dtype)
+    if dtype == 'float64':
+        import jax as _jax
+        if not _jax.config.read('jax_enable_x64'):
+            raise RuntimeError("models3d.build dtype='float64' needs jax_enable_x64")
+        mod = M['Conv3dNet'](spec=sp, variant=variant, nconst=nconst, dtype='float64')
+    else:
+        mod = M['Conv3dNet'](spec=sp, variant=variant, nconst=nconst)
+    x0 = jnp.zeros((1, cin, 4, 4, 4), jnp.float64 if dtype == 'float64' else jnp.float32)
+    c0 = jnp.zeros((1, nconst), x0.dtype) if nconst else None
     params = mod.init(key, x0, c0)['params']
     mpp = macs_per_point(list(sp), variant)
     chk = macs_from_params(params, variant)
@@ -279,6 +294,8 @@ def build(kind, arch=None, cin=None, cout=None, variant='full', nconst=None, see
                 layers=[list(l) for l in sp], macs_per_point=mpp, macs_film=macs_film(list(sp), nconst),
                 receptive_field=receptive_field(list(sp)), params=count_params(params), name=name or kind,
                 framework=FRAMEWORK)
+    if dtype == 'float64':
+        meta['dtype'] = 'float64'
     if meta['params'] != n_params(list(sp), variant, nconst):
         raise RuntimeError('parameter count mismatch: tree %d, formula %d' % (meta['params'], n_params(list(sp), variant, nconst)))
     return Net3D(kind, mod, params, meta)
@@ -345,8 +362,10 @@ def load_net(d):
     meta = load_manifest(d)
     if meta.get('framework') != FRAMEWORK:
         raise ValueError('%s: framework %r, not %r' % (d, meta.get('framework'), FRAMEWORK))
+    dt = meta.get('dtype', 'float32')
     net = build(meta['kind'], meta.get('arch') if meta['kind'] != 'N3' else None, meta['cin'], meta.get('cout'),
-                meta.get('variant', 'full'), meta.get('nconst'), name=meta.get('name'))
+                meta.get('variant', 'full'), meta.get('nconst'), name=meta.get('name'),
+                **({'dtype': dt} if dt != 'float32' else {}))
     wp = os.path.join(d, WEIGHTS)
     with open(wp if os.path.exists(wp) else os.path.join(d, 'params.pkl'), 'rb') as fh:
         P = pickle.load(fh)['params']
@@ -356,7 +375,7 @@ def load_net(d):
         raise ValueError('%s: parameter shapes do not fit the %s stack' % (d, meta.get('arch')))
     if meta['kind'] != 'N3' and int(meta['macs_per_point']) != net.meta['macs_per_point']:
         raise ValueError('%s: manifest macs_per_point %s != network %s' % (d, meta['macs_per_point'], net.meta['macs_per_point']))
-    net.params = jax.tree_util.tree_map(lambda a: jnp.asarray(a, jnp.float32), P)
+    net.params = jax.tree_util.tree_map(lambda a: jnp.asarray(a, jnp.float64 if dt == 'float64' else jnp.float32), P)
     net.meta = meta
     net.name = meta.get('name', net.name)
     return net

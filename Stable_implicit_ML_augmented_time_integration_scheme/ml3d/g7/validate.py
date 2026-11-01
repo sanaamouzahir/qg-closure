@@ -12,7 +12,11 @@ and the model beats the zero net on its own validation functional (manifest best
   python -B -m ml3d.g7.validate --regate --model MODELDIR --splits S --also A --out OUT.json
       (29 Oct, jobs 2N / 2P: exit 0 iff OUT.json is a PASSED validation of exactly this model -- the same model dir,
       splits and also, ok true, best_val equal to the manifest's, and the manifest's weights_sha256 when the report
-      carries one (reports written before 29 Oct do not) -- so a finished validation stage is re-gated, not redone)"""
+      carries one (reports written before 29 Oct do not) -- so a finished validation stage is re-gated, not redone)
+FAMILY FILTER (Sanaa 30 Oct, ruling (i); ml3d/g7/famfilter.py): --exclude-families SLABp is the DEFAULT ('none' = every
+family); the excluded families' records are not validated; the report records the filter (family_filter) and --regate
+passes only a report of exactly the asked filter (a report without one counts as 'none').  After the full table the
+report adds the per (split, family, q band) rows (by_family_band), the per-family / per-q-band view asked on 30 Oct."""
 import json
 import os
 import sys
@@ -25,8 +29,10 @@ if SI not in sys.path:
     sys.path.insert(0, SI)
 
 
-def run(root, model, splits, out, also=('train',)):
-    from ml3d.g7 import data as D, models as Mo, train as T
+def run(root, model, splits, out, also=('train',), exclude_families=None):
+    from ml3d.g7 import data as D, famfilter as FF, models as Mo, train as T
+    excl = FF.parse(exclude_families)
+    fcount = {}
     m = Mo.load_manifest(model)
     if m.get('complete') is not True:
         raise SystemExit('REFUSED: %s is not a complete model' % model)
@@ -36,14 +42,14 @@ def run(root, model, splits, out, also=('train',)):
     D.set_variant(variant)
     rows = []
     for sp in list(splits) + [s for s in also if s not in splits]:
-        for r in D.iter_passes(sp, root):
+        for r in FF.filtered(D.iter_passes(sp, root), excl, fcount):
             X, Y, Q, Ns = T.build_n2([r], consts, D.KMAX, {}, variant)
             if not X:
                 continue
             p = net.infer(X[0])
             y = Y[0].astype(np.float64)
             res, tot = float(np.mean((p - y) ** 2)), float(np.mean(y ** 2))
-            rows.append(dict(split=sp, case=r['case'], dt=float(r['dt']), Nt=int(r['Nt']), k=int(r['k']), q=float(Q[0]),
+            rows.append(dict(split=sp, case=r['case'], family=FF.family_of(r), dt=float(r['dt']), Nt=int(r['Nt']), k=int(r['k']), q=float(Q[0]),
                              kind=r.get('kind', 'three'), accepted=int(r.get('accepted', 1)),
                              res=res, tot=tot, eps=float(np.sqrt(res / tot)) if tot > 0 else float('nan'),
                              amp=float(np.sqrt(float(np.mean(p ** 2)) / tot)) if tot > 0 else float('nan')))
@@ -64,13 +70,32 @@ def run(root, model, splits, out, also=('train',)):
                           eps_median=float(np.median([x['eps'] for x in rs])), eps_max=float(np.max([x['eps'] for x in rs])),
                           amp_median=float(np.median([x['amp'] for x in rs])),
                           q_median=float(np.median([x['q'] for x in rs]))))
+    fam_band = {}                                        # after the full table: per (split, family, q band)
+    for r in rows:
+        band = next(('q[%s,%s)' % (lo, hi) for lo, hi in T.BANDS_ALL if lo <= r['q'] < hi), None)
+        if band is None:                                 # unreachable (the cell loop above STOPs first); never a silent label
+            raise ValueError('validate: record q %r in no band' % (r['q'],))
+        fam_band.setdefault((r['split'], r['family'], band), []).append(r)
+    by_family_band = []
+    for (sp, fam, band), rs in sorted(fam_band.items()):
+        res = np.array([x['res'] for x in rs])
+        tot = np.array([x['tot'] for x in rs])
+        by_family_band.append(dict(split=sp, family=fam, q_band=band, n=len(rs),
+                                   EV=float(1 - res.mean() / tot.mean()) if tot.mean() > 0 else None,
+                                   eps_median=float(np.median([x['eps'] for x in rs])),
+                                   eps_max=float(np.max([x['eps'] for x in rs])),
+                                   amp_median=float(np.median([x['amp'] for x in rs])),
+                                   q_median=float(np.median([x['q'] for x in rs]))))
+    if any(f in excl for f in {r['family'] for r in rows}):       # cannot happen (filtered): a STOP, never a silent row
+        raise ValueError('validate: an excluded family reached the table')
     finite = all(t['EV'] is not None and np.isfinite(t['EV']) and np.isfinite(t['eps_median']) for t in table)
     beats_zero = float(m['best_val']) < float(m.get('zero_net_val', float('inf')))
     ok = bool(table) and finite and beats_zero
     rep = dict(model=model, variant=variant, splits=list(splits), also=list(also), cells=table, n_records=len(rows),
                weights_sha256=m.get('weights_sha256'),
                best_val=m['best_val'], zero_net_val=m.get('zero_net_val'), beats_zero_net=beats_zero, finite=finite, ok=ok,
-               band_table_pooled_footnote=m.get('band_table'))
+               band_table_pooled_footnote=m.get('band_table'), by_family_band=by_family_band,
+               family_filter=FF.stamp(excl, fcount))
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out + '.tmp', 'w') as fh:
         json.dump(rep, fh, indent=1)
@@ -84,6 +109,15 @@ def run(root, model, splits, out, also=('train',)):
         md.append('| %s | %s | %d | %.4g | %d | %s | %d | %s | %.3g | %.3g | %.3g | %.3g |' % (
             t['split'], t['case'], t['Nt'], t['dt'], t['k'], t['q_band'], t['n'], 'n/a' if t['EV'] is None else '%.3f' % t['EV'],
             t['eps_median'], t['eps_max'], t['amp_median'], t['q_median']))
+    md += ['', '## Per (split, family, q band) (after the full table)', '',
+           'Family filter: excluded %s (records read: kept %s, excluded %s).' % (
+               list(excl) or 'none', fcount.get('kept'), fcount.get('excluded')), '',
+           '| split | family | q band | n | EV | eps median | eps max | a median | q median |',
+           '|---|---|---|---|---|---|---|---|---|']
+    for t in by_family_band:
+        md.append('| %s | %s | %s | %d | %s | %.3g | %.3g | %.3g | %.3g |' % (
+            t['split'], t['family'], t['q_band'], t['n'], 'n/a' if t['EV'] is None else '%.3f' % t['EV'],
+            t['eps_median'], t['eps_max'], t['amp_median'], t['q_median']))
     md += ['', 'Gate: complete and finite = %s; best val %.4g vs zero net %.4g -> %s.' % (
         finite, float(m['best_val']), float(m.get('zero_net_val', float('nan'))), 'PASS' if ok else 'FAIL'),
         '', 'Footnote (pooled, for reference only): the 1-D band table of the training run: %s' % json.dumps(m.get('band_table'))]
@@ -92,9 +126,9 @@ def run(root, model, splits, out, also=('train',)):
     return ok, rep
 
 
-def regate(model, splits, out, also):
+def regate(model, splits, out, also, exclude_families=None):
     """(ok, why): out is a passed validation of exactly this model (see the module docstring)"""
-    from ml3d.g7 import models as Mo
+    from ml3d.g7 import famfilter as FF, models as Mo
     if not os.path.exists(out):
         return False, 'no report %s' % out
     with open(out) as fh:
@@ -114,6 +148,9 @@ def regate(model, splits, out, also):
         probs.append('report weights %r, manifest %r' % (rep.get('weights_sha256'), m.get('weights_sha256')))
     if not rep.get('n_records'):
         probs.append('no records')
+    if not FF.same(rep.get('family_filter'), FF.parse(exclude_families)):
+        probs.append('report family filter %r, asked exclude %s' % ((rep.get('family_filter') or {}).get('exclude'),
+                                                                   list(FF.parse(exclude_families))))
     return not probs, '; '.join(probs)
 
 
@@ -126,15 +163,18 @@ def _cli(a):
     ap.add_argument('--splits', default='val')
     ap.add_argument('--also', default='train')
     ap.add_argument('--out', required=True)
+    ap.add_argument('--exclude-families', default=None, help='default SLABp (30 Oct); none = every family')
     x = ap.parse_args(a)
     if x.regate:
-        ok, why = regate(x.model, [s for s in x.splits.split(',') if s], x.out, [s for s in x.also.split(',') if s])
+        ok, why = regate(x.model, [s for s in x.splits.split(',') if s], x.out, [s for s in x.also.split(',') if s],
+                         x.exclude_families)
         print('validate regate %s -> %s: %s' % (x.model, x.out, 'PASSED (not redone)' if ok else 'not valid: ' + why),
               flush=True)
         return 0 if ok else 2
     if not x.root:
         ap.error('--root is required')
-    ok, rep = run(x.root, x.model, [s for s in x.splits.split(',') if s], x.out, [s for s in x.also.split(',') if s])
+    ok, rep = run(x.root, x.model, [s for s in x.splits.split(',') if s], x.out, [s for s in x.also.split(',') if s],
+                  x.exclude_families)
     print('validate %s: %d cells, %d records, ok=%s' % (x.model, len(rep['cells']), rep['n_records'], ok), flush=True)
     return 0 if ok else 2
 
