@@ -1,0 +1,17 @@
+# pack_parts.tsv -- the parts of pack.slurm, run IN THIS ORDER, each fully independent (pack_parts.sh).
+# One row per part, whitespace-separated, no spaces inside a field:
+#   name      part key (status marker <name>.end, wrapper log lines)
+#   tree      deployed code tree, relative to $HOME (holds Stable_implicit_ML_augmented_time_integration_scheme/)
+#   commit    full 40-hex commit; must equal the tree's DEPLOY_COMMIT.txt first line ("commit <hex>")
+#   mansha    sha256 of the tree's DEPLOY_MANIFEST.sha256 (pinned; the manifest is then checked file by file)
+#   entry     the part's own job script, relative to the SI root; run as `bash <entry>` from its directory with
+#             S5_CODE_ROOT=<tree SI root> -- exactly what `cd <dir> && sbatch --export=ALL,S5_CODE_ROOT=<tree> <entry>`
+#             runs (its sha gates, then `source` of its stages script); never copied
+#   logdir    the part's usual -o log dir, relative to $HOME/Stable_implicit_ML_augmented_time_integration_scheme
+#   logname   the part's usual job name (%x of its own -o line): log = <logdir>/<logname>.<jobid>.log, appended
+#   outdir    the part's run dir (its entry's default OUT; informational, printed)
+#   env       extra KEY=VALUE pairs for the part, comma-separated (literal, no expansion), or - for none
+# commit/mansha PENDING = not pinned: the wrapper STOPs (no part runs).
+fbs     s5_trees/6e6a7660  6e6a76603197e1c5917294d1e40f5d70955209dd  202ee9bd2f43572da1cc5b314bf6d0ea483ce949e120debfd57bc5568678892e  experiments/S5_3d/fallback_study/fbs.slurm         experiments/S5_3d/fallback_study/run_fb/log           fbs3d   experiments/S5_3d/fallback_study/run_fb           -
+cond3d  s5_trees/PENDING   PENDING                                   PENDING                                                           experiments/S5_3d/conduction_sweep/cond3d.slurm    experiments/S5_3d/conduction_sweep/run_20261101/log   cond3d  experiments/S5_3d/conduction_sweep/run_20261101   -
+n2rt    s5_trees/1191d67f  1191d67f53f7a05ad7e361856e0678cd61f8e15c  be917d64375c92b826c9a68438b8d0b726e02554876320a352cce598cecade8e  experiments/S5_3d/nn2_retrain_3d/n2rt.slurm        experiments/S5_3d/nn2_retrain_3d/run_20261101/log     n2rt    experiments/S5_3d/nn2_retrain_3d/run_20261101     -
