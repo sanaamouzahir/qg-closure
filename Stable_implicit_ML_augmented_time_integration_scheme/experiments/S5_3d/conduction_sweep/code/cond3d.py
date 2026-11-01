@@ -272,6 +272,25 @@ def n_grid():
     return int(os.environ.get("COND3D_N", "64"))     # 64^3 (spec); the env override is for the laptop tests only
 
 
+def jax64():
+    """float64 is the scheme's precision (ctx16.make_ctx and e6_core assert x64; the residual and its jvp are traced in
+    float64).  Switched on here BEFORE this process builds its first array, as in the working 3-D campaigns (c3d / full-T:
+    x64 comes on through e2_common / e6_core while the context is built, before any state exists).  Job 27576175: march() converted the stored u(t0)
+    while x64 was still off -> a float32 state in the float64 pipeline -> jax.jvp TypeError (e6_core.py:207).  Call it
+    after c3d is imported (s5_run asserts jax is not yet imported)."""
+    import jax
+    jax.config.update("jax_enable_x64", True)
+    assert jax.config.read("jax_enable_x64"), "float64 required"
+    return jax
+
+
+def need64(x, what):
+    """the boundary check: a state entering the float64 pipeline is float64 (refused, never cast)"""
+    if str(x.dtype) != "float64":
+        raise TypeError("%s is %s: the scheme runs in float64 (x64 must be on before the state is built)" % (what, x.dtype))
+    return x
+
+
 def build_ctx0(case, F, setup_root, N):
     """the cell's t = 0 context: families.case_json (base case, IC of the base parameters, kappa0 x F) written to its own
     setup folder and built by ctx16.make_ctx at N^3 (= families.build_context, with the point given instead of looked up
@@ -291,8 +310,7 @@ def build_ctx0(case, F, setup_root, N):
         os.replace(tmp, dst)
     import ctx16
     ctx16.CASES16[pid] = {"dir": d, "case": fn, "family": fam, "name": pid}
-    import jax
-    jax.config.update("jax_enable_x64", True)
+    jax64()
     cx = ctx16.make_ctx(pid, N=N)
     return cx, pid, params, c
 
@@ -328,6 +346,7 @@ def cxd_of(case, F, cx1, u, prep):
     """the c3d-style context dict (prob, fields, u0, t0, h_rk3, N, dt) of the rebuilt context"""
     from integrators.rhs import jaxfluids_heat as JH
     from ml3d.fields3d import Fields
+    need64(cx1.S.u, "the rebuilt context's u0")
     prob = JH.Prob3D(cx1, cx1.norm_weights)
     fields = Fields.from_context(cx1, prob.w)
     return dict(kind="cond", case="cond_%s_F%d" % (case, F), prob=prob, fields=fields, u0=cx1.S.u, t0=float(prep["t0"]),
@@ -346,9 +365,11 @@ def cell_context(out, cell):
         raise Refused("%s: no complete prep record (%s): run the base stage first" % (cell, pp))
     prep = load(pp)
     z = np.load(wpath(out, cell, "u_t0.npz"))
-    u = jnp.asarray(z["u"])
     if sha_bytes(np.asarray(z["u"])) != prep["u_t0_sha256"]:
         raise Refused("%s: stored u(t0) differs from the prep record" % cell)
+    need64(z["u"], "%s: stored u(t0)" % cell)
+    jax64()                                              # BEFORE this process's first jax array (job 27576175)
+    u = need64(jnp.asarray(z["u"]), "%s: u(t0) on the device" % cell)
     cx0, _pid, _p, _c = build_ctx0(case, F, os.path.join(out, "work", CAMPAIGN, "setup"), int(prep["N"]))
     cx1 = ctx_at(cx0, u, prep["t0"], prep["h_rk3"], int(prep["N"]))
     return cxd_of(case, F, cx1, u, prep), prep
@@ -422,8 +443,12 @@ def base(a):
         rc = max(rc, prep_stage(a, case, F, C))
         if not done(pp):
             return max(rc, 1)
+    subs = (("prices", prices_stage), ("ref", ref_stage), ("rk3", rk3_stage))
+    if all(done(jpath(a.out, a.cell, name + ".json")) for name, _fn in subs):
+        say("%s prep, prices, ref, rk3: SKIP (done)" % a.cell)     # resume: no context build
+        return rc
     cxd, prep = cell_context(a.out, a.cell)
-    for name, fn in (("prices", prices_stage), ("ref", ref_stage), ("rk3", rk3_stage)):
+    for name, fn in subs:
         p = jpath(a.out, a.cell, name + ".json")
         if done(p):
             say("%s %s: SKIP (done)" % (a.cell, name))
@@ -607,7 +632,8 @@ def load_ref(out, cell):
     u = np.load(wpath(out, cell, "u_ref.npz"))["u"]
     if sha_bytes(u) != r["u_ref_sha256"]:
         raise Refused("%s: stored u_ref differs from its record" % cell)
-    return jnp.asarray(u), r
+    jax64()
+    return need64(jnp.asarray(need64(u, "%s: stored u_ref" % cell)), "%s: u_ref on the device" % cell), r
 
 
 def errors(prob, u, uref):

@@ -42,7 +42,7 @@ NG=0
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN (conduction_sweep/code/cond3d_stamp.py)
-chk $D/experiments/S5_3d/conduction_sweep/code/cond3d.py 5b316a3d012b809bc95c003b2f2378edf689a98a43f673bc1ca97855e6a64e81
+chk $D/experiments/S5_3d/conduction_sweep/code/cond3d.py 44b7e6353910bb0efdfff879bbc0191eb12f41491f85b0d816f069e269cbb248
 chk $D/experiments/S5_3d/conduction_sweep/code/cond3d_report.py d4b37f7de29c243892fa85f19a7e4c2d1cf9d74178d5c711dd49ce3bff37f2cc
 chk $D/experiments/S5_3d/conduction_sweep/code/cond3d_stages.sh 2c9cc3d13b413ef76536c32d98e877fd6707aac5588ee47e082ece27e3bbc526
 chk $D/experiments/S5_3d/cost_like_1d/code/c3d.py 7f779d86fa2bbeea4da9a5f06a62d58bc5b6cfcce329d3ac4708bbee6aedd61a

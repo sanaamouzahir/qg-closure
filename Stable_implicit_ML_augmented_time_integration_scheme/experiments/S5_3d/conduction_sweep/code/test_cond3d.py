@@ -10,7 +10,8 @@ except GMRES norms); (5) the L018 guard: a poisoned RK3 march stops at the first
 (6) L025 completeness stamps; (7) end to end on the REAL Kelvin-Helmholtz context at 8^3 (kappa0 x 4): base (spin-up,
 rebuilt context, prices with a toy-weight g7 net, reference, RK3 ladder) -> plain Picard, Picard + NN2, Newton -> report:
 every run priced (no unpriced key), counted run = timed run, f-eq x pi_f = T_model, errors finite, the verdict and every
-table written; (8) the report is NaN safe (a never-completed run gives n/a, never a win)."""
+table written; (8) the report is NaN safe (a never-completed run gives n/a, never a win); (9) a FRESH interpreter (x64 not
+pre-enabled, as each stage of the job) runs march()'s path to the ramp start's first jvp in float64 (job 27576175)."""
 import math
 import os
 import shutil
@@ -151,6 +152,7 @@ def test_end_to_end_8():
             assert rc == 0, (arm, rc)
         # resumable: a second call skips every done item
         assert K.main(["march", "--out", out, "--cell", cell, "--arm", "picard"]) == 0
+        assert K.main(["base", "--out", out, "--cell", cell, "--net", nd]) == 0      # base resume: all stamped, skipped
         for arm in ("picard", "nn2"):
             for i in range(2):
                 it = K.load(K.jpath(out, cell, arm, "r%d.json" % i))
@@ -185,6 +187,49 @@ def test_end_to_end_8():
         K.T0, K.TWIN, K.LADDER, K.RK3_MULTS, K.SPIN_CHUNK = keep
 
 
+FRESH = r"""
+import os, sys
+sys.dont_write_bytecode = True
+for d in sys.argv[1].split(os.pathsep):
+    sys.path.insert(0, d)
+import cond3d as K
+C = K._C()                                    # what march() does first (c3d: s5_run before jax)
+out, cell, netdir = sys.argv[2], sys.argv[3], (sys.argv[4] if len(sys.argv) > 4 else None)
+net = C.load_net(netdir)[0] if netdir else None   # = march() arm nn2: the net loaded BEFORE cell_context (numpy only)
+cxd, prep = K.cell_context(out, cell)         # = march(): the stored u(t0) -> the rebuilt context
+import jax, jax.numpy as jnp
+u0 = cxd["u0"]
+assert jax.config.read("jax_enable_x64"), "x64 off after cell_context"
+assert u0.dtype == jnp.float64, "u0 is %s" % u0.dtype
+sch = C.make_scheme(cxd, net, None)
+S, _ = sch.start_ramp1d(u0, cxd["t0"], float(prep["rungs"][0]["dt"]))   # the job's failing call (e6_core jvp)
+assert S["u"].dtype == jnp.float64 and bool(jnp.all(jnp.isfinite(S["u"]))), S["u"].dtype
+print("FRESH OK", "nn2" if net else "picard", u0.dtype, S["u"].dtype)
+"""
+
+
+def test_fresh_process_march(out, netdir):
+    """(9) regression of ORCD job 27576175 (every Picard / NN2 cell: jax.jvp primal float32 vs tangent float64): the job
+    runs each stage in its OWN python process, so march() starts with x64 off and must not convert the stored u(t0)
+    before x64 is on.  The in-process tests above enable x64 globally at __main__ and never saw that order.  Here: a fresh
+    interpreter with JAX_ENABLE_X64 unset, march()'s path (c3d import, cell_context, make_scheme, the ramp start's first
+    jvp) on the base-stage output of test (7)."""
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if k != "JAX_ENABLE_X64"}
+    env["COND3D_N"] = "8"
+    paths = os.pathsep.join([os.path.join(SI, "experiments", "S5_3d", "cost_like_1d", "code"),
+                             os.path.join(SI, "experiments", "S5_3d", "code"), HERE, SI])
+    got = []
+    for extra in ([], [netdir]):                 # plain Picard (no net), Picard + NN2 (the toy net, loaded first)
+        p = subprocess.run([sys.executable, "-B", "-c", FRESH, paths, out, "KH:4"] + extra, env=env, cwd=SI,
+                           capture_output=True, text=True, timeout=1800)
+        tail = (p.stdout + p.stderr)[-3000:]
+        assert p.returncode == 0 and "FRESH OK" in p.stdout, tail
+        got.append(p.stdout.strip().splitlines()[-1])
+    print("(9) fresh process per stage (x64 not pre-enabled, as the job): march path u0 float64, ramp start jvp ok: %s"
+          % "; ".join(got))
+
+
 def test_report_nan_safe(out):
     import cond3d_report as RP
     cell = "KH:4"
@@ -212,6 +257,7 @@ if __name__ == "__main__":
         test_guard()
         test_stamps()
         o = test_end_to_end_8()
+        test_fresh_process_march(o, os.path.join(TMP, "models", "n2_toy_picard"))
         test_report_nan_safe(o)
         print("ALL PASS")
     finally:

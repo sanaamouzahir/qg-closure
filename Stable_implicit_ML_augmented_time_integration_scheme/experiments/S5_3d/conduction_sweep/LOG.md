@@ -154,3 +154,23 @@ does not complete dumps last clean / first bad states (L018). 16. the counted-vs
   tree's (c6b4d359…). The ORCD file is newer (record-only additions of 8–9 Oct: poly_tests gate, E17 job order);
   register_upwind5, the only function the job uses, is unchanged. The gate now pins the ORCD bytes (cond3d_stamp.ORCD_SHA).
   Tree 8fbb5afd is superseded (left in place: no deletes on ORCD).
+
+## 9. Job 27576175: Picard / NN2 dtype failure, fix and resume (1 Nov)
+- Symptom: every plain-Picard and Picard + NN2 rung of all 6 cells failed at the ramp start's first jvp (e6_core.py:207,
+  primal float32 vs tangent float64). Base stages (spin-up, prices, reference, RK3 ladder) all complete. Cancelled at 16:40
+  during TGV:16 NN2; Newton never ran.
+- Root cause: cond3d.cell_context converted the stored u(t0) with `jnp.asarray` before build_ctx0 switched x64 on. Each job
+  stage is its own process, so in `march` that array was float32. The base processes ran prep (x64 on) first, so their
+  records used the float64 u(t0): log shows restarts 0, all 6 preps in their own base process, no SKIP.
+- Why the tests missed it: one process, x64 enabled at the test's `__main__` before anything else.
+- Fix: jax64() before the first array (cell_context, load_ref, build_ctx0); need64() refuses any non-float64 state at the
+  boundary (stored and device u(t0), rebuilt context u0, u_ref). base() skips the context build when prices / ref / rk3
+  are all stamped. New test (9): march()'s path (Picard and NN2 with the toy net) in a fresh interpreter, JAX_ENABLE_X64
+  unset; pre-fix it failed with "u0 is float32".
+- Resume: same run dir (cond3d.slurm default OUT = $MAIN/experiments/S5_3d/conduction_sweep/run_20261101). Re-runs: picard
+  and nn2, 6 cells x 4 rungs (only r<i>.failed.json there, no complete stamp); newton KH:1, TGV:1, KH:4, TGV:4 x 2 rungs;
+  report. Skipped: prep, prices, ref, rk3 of all 6 cells (complete stamps). Incident log entry: docs/INCIDENT_LOG.md.
+- Tests after the fix (laptop CPU, u1venv, real modules): (1)-(9) ALL PASS; (9) "FRESH OK picard float64 float64; FRESH OK
+  nn2 float64 float64". Reviewer (fresh-context Opus, read-only): code fix correct and complete; the two process findings
+  (stale cond3d.py sha pin, no green run yet) closed by the restamp (41 gates ok) and this run; NN2 fresh-process variant
+  added on its advice. Artefacts deleted (cond3d_test_eiuqcuyz).
