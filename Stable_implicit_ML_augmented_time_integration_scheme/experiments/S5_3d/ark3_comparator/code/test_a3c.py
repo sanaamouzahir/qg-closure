@@ -50,7 +50,7 @@ import c3d as C  # noqa: E402
 import nnj  # noqa: E402,F401  (asserts jax is not yet imported: imported here, before __main__ enables x64)
 
 BASE = "e358c11c"
-TOY = {"N": 4, "M": [6.0], "Nt": 7, "kappa0": 0.05}       # the fallback study's toy: falls back, multi-pass sub-steps
+TOY = {"N": 4, "M": [6.0], "Nt": 5, "kappa0": 0.05}       # the fallback study's toy: falls back, multi-pass sub-steps
 TMP = tempfile.mkdtemp(prefix="a3c_test_", dir=os.path.join(tempfile.gettempdir(), "claude"))
 CELL = "toy:toyA:0"
 
@@ -373,7 +373,7 @@ def test_fresh_stages():
     nd = toy_net()
     sha = sha_of(nd)
     A3C = os.path.join(HERE, "a3c.py")
-    env = {"C3D_TOY": json.dumps(TOY)}
+    env = {"C3D_TOY": json.dumps(TOY), "A3C_TEST_REPS": "1"}   # laptop: 1 timing repeat (refused in Slurm)
     # the old-pipeline stand-ins: job 27483236 (c3d select + measure, toy), job 27564772 (ft3d run, TGV16)
     smoke = os.path.join(TMP, "c3d_standin.py")
     with open(smoke, "w") as fh:
@@ -391,8 +391,10 @@ def test_fresh_stages():
     rc, _, se = fresh([A3C, "perstep", "--out", new, "--old", old, "--cell", CELL, "--net", nd, "--expect-sha", sha], env)
     assert rc == 2 and "allow-ark3" in se, se[-500:]
     rc, _, se = fresh([A3C, "perstep", "--out", new, "--old", old, "--cell", CELL, "--net", nd, "--expect-sha", sha,
-                       "--allow-ark3"], dict(env, SLURM_JOB_ID="1"))
+                       "--allow-ark3"], dict({k: v for k, v in env.items() if k != "A3C_TEST_REPS"}, SLURM_JOB_ID="1"))
     assert rc == 2 and "C3D_ARK3_RULED" in se, se[-500:]
+    rc, _, se = fresh([A3C, "plan"], dict(env, SLURM_JOB_ID="1"))       # the test switch is refused inside Slurm
+    assert rc != 0 and "A3C_TEST_REPS" in se, se[-500:]
     # part A (TGV16, own small ladder; the extension rule with a Picard maximum from the stand-in rows)
     rc, so, se = fresh([A3C, "fullt", "--out", new, "--case", "TGV16", "--method", "ark3", "--Ms", "1,3", "--ext", "6,12",
                         "--cend", "24", "--old-fullt", oldf, "--repeats", "1", "--allow-ark3"])
@@ -432,7 +434,7 @@ def test_fresh_stages():
                 assert it["pairing"]["paired"], (arm, i, it["pairing"])
             for p in it["completed"].get("pieces") or []:
                 assert "u_end" not in p and (p["e_ref"] is None) == (not p["ok"]), p
-                assert p["wall_n"] == C.REPLAY_REPS, p                  # every extra piece-wall replay matched
+                assert p["wall_n"] == 1, p                              # every extra piece-wall replay matched (1 rep)
                 assert len(p["d"]) == p["npass"] and len(p["D"]) == p["npass"], p
             if arm == "nn2_halves_subnet":
                 for p in it["completed"].get("pieces") or []:
@@ -486,7 +488,8 @@ def test_report():
     write_tgv16_prices(oldf)
     # a NaN / blown-up ARK3 row beside the real ones
     src = os.path.join(new, "json", A.CAMPAIGN, "fullt", "ark3")
-    p0 = sorted(os.listdir(src))[0]
+    p0 = sorted(x for x in os.listdir(src) if x.endswith(".json") and not x.endswith((".attempts.json",
+                                                                                      ".error.json")))[0]
     j = json.load(open(os.path.join(src, p0)))
     j.update(M=99.0, dt=99.0 * j["h_rk3"], status="nonfinite", err_T=float("nan"), err_T_rel_l2=float("nan"),
              err_T_scheme_norm=float("nan"), finite_end=False, stable=False, blowup="run status nonfinite")
@@ -495,21 +498,28 @@ def test_report():
     keep = A.A_CASES
     A.A_CASES = keep + ("TGV16",)
     try:
-        rc = RP.report(new, oldf, old, None, prices_for=lambda it: _toy_prices(int(it["n_vec"])))
+        rc = RP.report(new, oldf, old, None, prices_for=lambda it: _toy_prices(int(it["n_vec"])),
+                       cond_root=STAGE.get("cond"), cond_cells=("KH:4",), cond_h_ratio_root=REAL_COND,
+                       cond_prices_for=lambda cell: _cond_prices(STAGE["cond"], cell))
     finally:
         A.A_CASES = keep
     assert rc == 0, rc
     md = os.path.join(new, "md", A.CAMPAIGN)
-    for f in ("FULLT_ROWS.md", "FULLT_EQUAL_ERROR.md", "PERSTEP_EQUAL_ERROR.md", "HALVES.md"):
+    for f in ("FULLT_ROWS.md", "FULLT_EQUAL_ERROR.md", "PERSTEP_EQUAL_ERROR.md", "HALVES.md", "COND_EQUAL_ERROR.md",
+              "COMPLETENESS.md"):
         t = open(os.path.join(md, f), encoding="utf-8").read()
         assert len(t) > 500, f
     rows = open(os.path.join(md, "FULLT_ROWS.md"), encoding="utf-8").read()
     assert "unstable" in rows and "ARK3" in rows and "plain Picard" in rows
+    ct = open(os.path.join(md, "COND_EQUAL_ERROR.md"), encoding="utf-8").read()
+    assert "REPORT FAILED" not in ct and "| ARK3 |" in ct and "| RK3 |" in ct and "| plain Picard |" in ct, ct[-2000:]
+    ht = open(os.path.join(md, "HALVES.md"), encoding="utf-8").read()
+    assert "REPORT FAILED" not in ht and "S1 / S2 against arm (4)" in ht, ht[-1500:]
     eqt = open(os.path.join(md, "FULLT_EQUAL_ERROR.md"), encoding="utf-8").read()
     assert ("not run at an error this" in eqt) or ("interpolated" in eqt), eqt[:2000]
     cd = os.path.join(new, "csv", A.CAMPAIGN)
     for f in ("FULLT_ALLCOLUMNS.csv", "FULLT_EQUAL_ERROR.csv", "PERSTEP_ALLCOLUMNS.csv", "HALVES_STEPS.csv",
-              "HALVES_PIECES.csv", "NOT_RECORDED.md"):
+              "HALVES_PIECES.csv", "NOT_RECORDED.md", "COND_ALLCOLUMNS.csv"):
         assert os.path.getsize(os.path.join(cd, f)) > 50, f
     png = os.path.join(new, "png", A.CAMPAIGN)
     kinds = [k for k in os.listdir(png)]
@@ -529,6 +539,84 @@ def test_report():
           "%s with CAPTIONS.md; a NaN row tabled as unstable; eq_cost never extrapolates" % sorted(kinds))
 
 
+REAL_COND = os.path.join(_MAINEXP, "S5_3d", "conduction_sweep", "run_20261101")
+
+
+def test_hunits():
+    """the ONE dt / h_RK3 definition: the two stored h of the SAME states at t = 0.3 (the sweep's prep.json at kappa0 x 1,
+    the P3 / E31 stored h in cond3d.P3_T03) convert consistently: KH and TGV give the same ratio; the sweep's own check
+    file CHECKS_3D.md states 1.96 for both; full-T rows convert by identity"""
+    import a3c_hunits as HU
+    r, det = HU.ratio_cond3d_over_fullT(REAL_COND)
+    assert abs(det["KH"]["ratio"] - det["TGV"]["ratio"]) < 0.005 and 1.95 < r < 1.97, det
+    chk = open(os.path.join(REAL_COND, "md", "conduction_sweep_3d", "CHECKS_3D.md"), encoding="utf-8").read()
+    assert chk.count("ratio 1.96") >= 2, chk[:800]                    # the stored artefact, read independently (L008)
+    assert HU.dt_over_h_fullT(2e-3, 1e-3, "fullT") == 2.0
+    assert abs(HU.dt_over_h_fullT(2e-3, 1e-3, "cond3d", r) - 2.0 * r) < 1e-12
+    try:
+        HU.dt_over_h_fullT(2e-3, 1e-3, "cond3d")
+        raise AssertionError("a cond3d h without the ratio must be refused")
+    except ValueError:
+        pass
+    print("(8) h_RK3 units: cond3d / full-T definition ratio %.4f (KH %.4f, TGV %.4f), = the sweep's CHECKS_3D 1.96; "
+          "full-T rows by identity; a cond3d h without the ratio refused" % (r, det["KH"]["ratio"], det["TGV"]["ratio"]))
+
+
+def _cond_prices(root, cell):
+    import cond3d as CD
+    from integrators.tools import cost3d as CO
+    keys = set()
+    for p in __import__("glob").glob(os.path.join(root, "json", CD.CAMPAIGN, CD.tag(cell), "picard", "r*.json")) + \
+            __import__("glob").glob(os.path.join(STAGE["new"], "json", A.CAMPAIGN, "cond", "*", "*.json")):
+        r = json.load(open(p))
+        keys |= {k.split("|")[-1] for k in (r.get("counts") or {})}
+    P = {k: 1e-4 for k in keys}
+    P["f"] = 1e-3
+    return P
+
+
+def test_cond_fresh():
+    """the conduction-cell stages in FRESH interpreters (JAX_ENABLE_X64 unset): a tiny sweep run built by the REAL
+    cond3d (KH kappa0 x 4 at 8^3, its own test settings: spin-up, rebuilt context, reference, Picard) = the stand-in of
+    run_20261101, then a3c cond ark3 and rk3 on it: float64, the stored state / reference sha-checked, errors finite,
+    the h ratio from the real stored preps"""
+    croot = os.path.join(TMP, "condrun")
+    nd = toy_net()
+    b = os.path.join(TMP, "cond_standin.py")
+    with open(b, "w") as fh:
+        fh.write("import os, sys\nsys.path[:0] = %r\nos.environ['COND3D_N'] = '8'\nos.environ['COND3D_TEST_NET'] = '1'\n"
+                 "import cond3d as K\nimport c3d\nK.T0, K.TWIN, K.LADDER, K.RK3_MULTS, K.SPIN_CHUNK = 0.01, "
+                 "{'KH': 0.06, 'TGV': 0.06}, {'KH': (0.012, 0.015), 'TGV': (0.012, 0.015)}, (1.0, 2.5), 7\n"
+                 "assert K.main(['base', '--out', %r, '--cell', 'KH:4', '--net', %r]) == 0\n"
+                 "assert K.main(['march', '--out', %r, '--cell', 'KH:4', '--arm', 'picard']) == 0\n" % (
+                     [SI, os.path.join(S5, "code"), os.path.join(S5, "cost_like_1d", "code"),
+                      os.path.join(S5, "conduction_sweep", "code")], croot, nd, croot))
+    rc, so, se = fresh([b], {"COND3D_N": "8"})
+    assert rc == 0, (so[-2000:], se[-3000:])
+    A3C = os.path.join(HERE, "a3c.py")
+    new = STAGE["new"]
+    for meth, extra in (("ark3", ["--allow-ark3"]), ("rk3", [])):
+        rc, so, se = fresh([A3C, "cond", "--out", new, "--cell", "KH:4", "--method", meth, "--cond-root", croot,
+                            "--h-ratio-root", REAL_COND, "--cond-test", "--repeats", "1"] + extra, {"COND3D_N": "8"})
+        assert rc == 0, (meth, so[-2500:], se[-3000:])
+    rows = []
+    for meth in ("ark3", "rk3"):
+        d = os.path.join(new, "json", A.CAMPAIGN, "cond", meth)
+        for f in os.listdir(d):
+            if f.endswith(".json") and not f.endswith((".attempts.json", ".error.json")):
+                r = json.load(open(os.path.join(d, f)))
+                assert r["dtype"] == "float64" and r["x64"] is True, r
+                assert (math.isfinite(r["err"]) and math.isfinite(r["err_raw"])) or not r["stable"], r
+                assert abs(r["dt_over_h_rk3"] / r["dt_over_h_cond3d"] - r["h_ratio_cond3d_over_fullT"]) < 1e-12
+                rows.append((meth, round(r["dt_over_h_rk3"], 3), r["stable"], "%.3g" % r["err"]))
+    lad = json.load(open(os.path.join(new, "json", A.CAMPAIGN, "cond", "ladders", "KH_F4.json")))
+    assert lad["complete"] and lad["stop"], lad
+    STAGE["cond"] = croot
+    print("(5b) conduction cells, FRESH processes: stand-in sweep (REAL cond3d, KH kappa0 x 4, 8^3) -> a3c cond ark3 + rk3: "
+          "float64, sha-checked state / reference, finite errors, shared dt / h_RK3; rows %s; ARK3 ladder stop: %s" % (
+              sorted(rows), lad["stop"]))
+
+
 def test_stamp():
     import a3c_stamp as ST
     assert ST.main(["--check"]) == 0
@@ -539,10 +627,13 @@ if __name__ == "__main__":
     import jax
     jax.config.update("jax_enable_x64", True)            # the in-process toys (2)-(4); the stages (5) run fresh, unset
     try:
-        for t in (test_plan, test_off_identical, test_halves_acts, test_halves_sequences, test_hooks_and_starts, test_nan_net, test_fresh_stages, test_report,
-                  test_stamp):
+        ALL = (test_plan, test_off_identical, test_halves_acts, test_halves_sequences, test_hooks_and_starts, test_nan_net,
+               test_hunits, test_fresh_stages, test_cond_fresh, test_report, test_stamp)
+        want = [x for x in os.environ.get("A3C_TESTS", "").split(",") if x]     # optional subset (names), default all
+        run = [t for t in ALL if not want or t.__name__ in want]
+        for t in run:
             t()
-        print("ALL PASS")
+        print("ALL PASS" if len(run) == len(ALL) else "PASS (subset: %s)" % ", ".join(t.__name__ for t in run))
     finally:
         listing = []
         for d, _ds, fs in os.walk(TMP):

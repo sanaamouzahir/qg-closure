@@ -46,6 +46,12 @@ for _d in (SI, os.path.join(S5, "code"), os.path.join(S5, "nn12_job", "code"), o
 
 import c3d as C  # noqa: E402  (sets the XLA deterministic flag and S5_SOLVE_TOL before any jax import; imports s5_run)
 
+# laptop tests only: fewer timing repeats (the toy stages on a CPU); refused inside Slurm (never on a priced run)
+if os.environ.get("A3C_TEST_REPS"):
+    if os.environ.get("SLURM_JOB_ID"):
+        raise SystemExit("REFUSED: A3C_TEST_REPS is a laptop-test switch; it must not be set in a Slurm job")
+    C.REPLAY_REPS = C.WALL_REPS = C.NEWTON_REPS = int(os.environ["A3C_TEST_REPS"])
+
 CAMPAIGN = "ark3_comparator_3d"
 NET_SHA = "66884ca4ca914d2aad492d2f3e87594ad220c2d5e7d9d7f5b70ce8b571fc15ab"   # job 27483236's arm picard_loop1 net
 OLD_ARM = "picard_loop1"
@@ -151,8 +157,12 @@ def plan(_a=None):
         if c in RK3_PROBE:
             out.append((c, "rk3probe", "fixed", list(RK3_PROBE[c])))
     for cell in B_CELLS:
-        out.append((cell, "perstep", "ARK3 sub-steps per dt", list(B_SUBS)))
-        out.append((cell, "halves", "arms", list(C_ARMS)))
+        out.append((cell, "halves (part C, FIRST)", "arms", list(C_ARMS)))
+        out.append((cell, "perstep (part B)", "ARK3 sub-steps per dt", list(B_SUBS)))
+    for cell in COND_CELLS:
+        out.append((cell, "cond ark3 (part A)", "x the sweep's h_RK3 up to the largest Picard dt, + the Picard dts, then "
+                    "x %g beyond (while stable and not past the largest Picard error)" % COND_EXT, list(COND_ARK3_MULTS)))
+        out.append((cell, "cond rk3 (part B)", "x the sweep's h_RK3", list(COND_RK3_MULTS)))
     return out
 
 
@@ -714,7 +724,7 @@ def cond(a):
     case, F = CD.parse_cell(a.cell)
     if a.cell not in COND_CELLS and not a.cond_test:
         raise Refused("%s is not one of %s" % (a.cell, COND_CELLS))
-    ratio, rdet = HU.ratio_cond3d_over_fullT(a.cond_root)
+    ratio, rdet = HU.ratio_cond3d_over_fullT(a.h_ratio_root or a.cond_root)
     prep = CD.load(CD.jpath(a.cond_root, a.cell, "prep.json"))
     if not CD.done(CD.jpath(a.cond_root, a.cell, "prep.json")):
         raise Refused("%s: the sweep's prep record is not complete" % a.cell)
@@ -860,6 +870,7 @@ def main(argv=None):
     ap.add_argument("--method", choices=("ark3", "rk3probe", "rk3"), default="ark3")
     ap.add_argument("--cond-root", default=None, help="the conduction sweep's output root (run_20261101), read only")
     ap.add_argument("--cond-test", action="store_true", help=argparse.SUPPRESS)     # tests only
+    ap.add_argument("--h-ratio-root", default=None, help=argparse.SUPPRESS)  # tests only: the sweep run holding the F 1 preps
     ap.add_argument("--cell", default=None)
     ap.add_argument("--net", default=None)
     ap.add_argument("--expect-sha", default=None)

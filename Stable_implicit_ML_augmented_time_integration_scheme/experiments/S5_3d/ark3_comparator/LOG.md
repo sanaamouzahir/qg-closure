@@ -86,8 +86,20 @@ Branch ark3-comparator-3d-20261101. Opus coder. Plain Unicode.
 - Order inside the ONE job: C → A → B (B = per-step ARK3 + the RK3 probe) → report; parts independent; ended parts
   skipped on requeue; rung tries capped at 2, restarts at 3.
 
-## 5. Tests (laptop CPU, u1venv jax 0.11.2, real modules)
-See section 7 (filled from the final run).
+## 5. Tests (laptop CPU, u1venv jax 0.11.2, real modules; experiments/S5_3d/ark3_comparator/code/test_a3c.py)
+Run 3 (full suite, 1-2 Nov): (1) plan; (2) switches off = e358c11c byte for byte (states, records, ledger, counters,
+sub-step log; default, explicit defaults, piece log on); (3) halves pieces dt/2 + dt/2, halving children; (3b) forced
+rejections: [1/2, 1/2], [1/4, 1/4, 1/2], [1/2, 1/4, 1/8, 1/8], net in every piece with the gate per pass; (3c) hooks
+act when overridden, S1 / S2 candidates on their piece only; (4) NaN net -> 0 corrections, counted, states = net-off;
+(8) h units (1.9636; KH 1.9650, TGV 1.9623 = CHECKS_3D 1.96); (5) FRESH-PROCESS stages, JAX_ENABLE_X64 unset: fullt
+ark3 + rk3probe (TGV16), perstep + halves (toy, all 8 arms incl. D / S1 / S2), float64, paired exactly with the
+stand-in, resume skips, ARK3 gate refuses; (5b) FRESH-PROCESS conduction cells (real cond3d stand-in KH x4 at 8^3) ark3 +
+rk3: float64, sha-checked state / reference. All passed. (6) report failed on a rung attempt-counter file read as a row
+(fixed: read_cells skips .attempts.json); a variable shadowing ratio() in the conduction table (fixed, found on the
+real laptop copies of 27564772 / 27483236 / the sweep: report rc 0, 88 full-T rows, the sweep's own f-eq reproduced on
+all 24 conduction rows, its wall convention read from its report.json).
+Run 4 (after those report fixes): (1), (8), (5), (5b), (6), (7). (2)-(4), (3b), (3c) not rerun: rhem3 / c3d did not
+change after run 3.
 
 ## 6. Review (fresh-context Opus, diff vs spec v2)
 1 blocker + 7 majors + 6 minors (INCIDENT_LOG entry 2026-11-01). Fixed: per-piece pricing via c3d.step_total (+ L003
@@ -98,3 +110,31 @@ file; fallback-study cells read only when finished; full-step rejection rules ta
 recorded; test checks tightened (wall_n, x64 flag, ladder stop / bracketed). Not changed: a3c fullt keeps its own copy of
 the ft3d.run wiring (ft3d has no ARK3 arm; adding one would change a job-locked file) — the number path is s5_run.cell /
 run_ark3 / ft3d.rel_l2, reused; the report stage is not run in a fresh process (no jax: x64 is irrelevant there).
+
+## 4c. Conduction-sweep cells and h_RK3 units (Sanaa 1 Nov, late)
+- Base: merged cond3d-sweep-20261101 be4a87c1 (b0af3d41): only its conduction_sweep/ folder is added; cond3d.py is
+  imported for its context rebuild (build_ctx0 / ctx_at / cxd_of), stored-state and reference loaders (sha-checked) and
+  its RK3 march with the admissibility guard. Its setup files are written under THIS job's out (never into the sweep).
+- Cells TGV κ₀×4, TGV κ₀×16, KH κ₀×16. ARK3 (part A): 1, 2, 4, …, 256 × h_cond3d while ≤ the largest Picard dt, plus
+  every Picard dt, then ×1.5 beyond while stable and not past the largest Picard / NN2 error in both norms. RK3 (part
+  B): 0.5, 0.6, 0.75, 0.9, 1.0 × h_cond3d (the sweep's own unit, where it found the RK3 limit ≈ 1–1.25). Errors in the
+  sweep's own norms (scheme norm, raw l2 at the window end) against its stored reference.
+- h_RK3 units: a3c_hunits.py is the ONE conversion. Measured: h_cond3d / h_fullT = 1.964 (KH), 1.962 (TGV) at κ₀×1, t
+  = 0.3 (prep.json vs cond3d.P3_T03) → the sweep's power-iteration h is 1.96× LARGER than the full-T / c3d (E30/E31)
+  h (the coordinator's note said "smaller": corrected here, from the stored numbers and CHECKS_3D.md). Every table gives
+  dt / h_RK3 in the shared full-T definition (= dt / h_cond3d × 1.963) with the sweep's own beside it. For κ₀×4 / ×16
+  no full-T h exists: the same measured factor is applied (stated). Test (8).
+- Acoustic CFL recorded per row (the sweep's acfl per unit dt × dt; part B / C items: the cell's CFL at u_0). Part C
+  cells are all high-q, CFL 0.88–1.96 > 0.65 (Sanaa's NN2 policy).
+
+## 7. Estimate (one L40S, after the additions)
+- C (8 cells × 8 arms, every formula step = 82 steps): per arm-step 1 counted + 1 cold + 3 timed + 3 piece-wall
+  replays ≈ 20 s → ≈ 3.6 h; start diagnostic D (one Newton–Krylov per arm-4 piece, ~3 pieces/step) ≈ 2 h; piece
+  references ≈ 0.3 h; 8 marches + contexts ≈ 0.4 h. C ≈ 6.3 h.
+- A: full-T ARK3 ladders (5 cases, 1 cold + 3 timed per rung; the hot bump 1·h_RK3 rung = 6200 steps) ≈ 2–2.5 h;
+  conduction cells ARK3 (TGV κ₀×16 at 1·h = 4780 steps) ≈ 1.5 h. A ≈ 4 h.
+- B: per-step ARK3 ladders (n_sub to 64) + references ≈ 1.8 h; RK3 probe ≈ 0.3 h; conduction RK3 ladders ≈ 0.2 h.
+  B ≈ 2.3 h.
+- Total ≈ 12.5 h GPU (range 9–16 h) in ONE 24 h slot (self-requeue at 23 h 45; restart cap 3; rung retries 2).
+- Memory: host 128 GB (as jobs 27483236 / 27564772); GPU ≤ 48 GB (64³ state 10 MB; D keeps ≤ 60 pass iterates per
+  piece ≈ 0.6 GB).

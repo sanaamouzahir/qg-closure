@@ -19,6 +19,8 @@ SLURMS = ("a3c.slurm",)
 BEGIN, END = "#SHA-BEGIN (ark3_comparator/code/a3c_stamp.py)", "#SHA-END"
 OWN = ["experiments/S5_3d/ark3_comparator/code/a3c.py", "experiments/S5_3d/ark3_comparator/code/a3c_report.py",
        "experiments/S5_3d/ark3_comparator/code/a3c_stages.sh", "experiments/S5_3d/ark3_comparator/code/a3c_metrics.py",
+       "experiments/S5_3d/ark3_comparator/code/a3c_hunits.py",
+       "experiments/S5_3d/conduction_sweep/code/cond3d.py", "experiments/S5_3d/conduction_sweep/code/cond3d_report.py",
        "experiments/S5_3d/fullT_group_meeting_plots_3d/code/ft3d.py",
        "experiments/S5_3d/fallback_study/code/fbs.py"]
 SKIP = ("experiments/S5_3d/cost_like_1d/code/c3d_stages.sh", "experiments/S5_3d/cost_like_1d/code/c3d_reuse_stages.sh",

@@ -18,7 +18,8 @@ CODE = os.path.dirname(os.path.abspath(__file__))
 S5 = os.path.dirname(os.path.dirname(CODE))
 SI = os.path.dirname(os.path.dirname(S5))
 for _d in (SI, os.path.join(S5, "code"), os.path.join(S5, "cost_like_1d", "code"),
-           os.path.join(S5, "fullT_group_meeting_plots_3d", "code"), os.path.join(S5, "fallback_study", "code"), CODE):
+           os.path.join(S5, "fullT_group_meeting_plots_3d", "code"), os.path.join(S5, "fallback_study", "code"),
+           os.path.join(S5, "conduction_sweep", "code"), CODE):
     if _d not in sys.path:
         sys.path.insert(0, _d)
 
@@ -73,7 +74,7 @@ def eq_cost(ladder, target, label):
 def read_cells(root, folder_glob):
     out = []
     for p in sorted(glob.glob(os.path.join(root, folder_glob, "*.json"))):
-        if p.endswith(".error.json") or p.endswith(".tmp"):
+        if p.endswith((".error.json", ".attempts.json", ".tmp")):         # rows only (a rung attempt counter is not a row)
             continue
         r = json.load(open(p))
         r["_file"] = p
@@ -652,6 +653,108 @@ def _ksum(counts, keys):
     return int(sum(int(n) for k, n in (counts or {}).items() if str(k).split("|")[-1] in keys))
 
 
+def cond_tables(out, cond_root, cells=None, prices_for=None, h_ratio_root=None):
+    """the conduction-sweep cells: the sweep's Picard / Picard + NN2 rows (READ only) and this job's ARK3 / RK3 rows,
+    every row priced by cond3d_report.price with the sweep's own price table of the cell (one currency), equal error in
+    both of the sweep's norms (scheme norm, raw l2), f-eq and wall; dt / h_RK3 in the shared (full-T) definition with the
+    sweep's own beside it (a3c_hunits)"""
+    import cond3d as CD
+    import cond3d_report as CR3
+    import a3c_hunits as HU
+    from integrators.tools import cost3d as CO
+    cells = cells or A.COND_CELLS
+    hr, rdet = HU.ratio_cond3d_over_fullT(h_ratio_root or cond_root)
+    L = ["# Conduction-sweep cells: ARK3 and RK3 against plain Picard and Picard + NN2 (per cell and dt; never pooled)", "",
+         "Cells TGV kappa0 x 4, TGV kappa0 x 16, KH kappa0 x 16 of the conduction sweep (job 27590366 part 2, "
+         "run_20261101; its stored u(t0), reference RK3 at h/4 and Picard / NN2 rows, read only). Errors: the sweep's "
+         "scheme norm and raw l2 over all 5 N^3 entries at the window end. Costs: the sweep's price table of the cell (L40S), "
+         "cond3d_report.price (feature builds and bookkeeping excluded, net forward at its arithmetic price); wall = median "
+         "of the timed runs. dt / h_RK3: the SHARED definition (the full-T / c3d one) = dt / h_cond3d x %.4f (measured at "
+         "kappa0 x 1: KH %.4f, TGV %.4f; a3c_hunits); the sweep's own dt / h_cond3d beside it. RK3 rungs 0.5 - 1.0 x "
+         "h_cond3d; ARK3 from 1 x h_cond3d to beyond the largest Picard dt." % (hr, rdet["KH"]["ratio"],
+                                                                                rdet["TGV"]["ratio"]), ""]
+    csvrows = []
+    for cell in cells:
+        L += ["## %s" % cell, ""]
+        try:
+            prep = CD.load(CD.jpath(cond_root, cell, "prep.json"))
+            pin = CD.load(CD.jpath(cond_root, cell, "prices.json"))
+            if prices_for:
+                pr = prices_for(cell)
+            else:
+                tab = pin["table"]
+                if not os.path.exists(tab):              # the table path as stored on ORCD; else under cond_root
+                    tab = os.path.join(cond_root, "prices", CD.CAMPAIGN, "cond_%s" % CD.tag(cell), "N%d" % int(prep["N"]),
+                                       "csv", os.path.basename(tab))
+                pr = CO.load_prices(tab)
+            rows = []
+            srep = {}                                    # the sweep's own report rows: its wall convention and f-eq
+            pj = os.path.join(cond_root, "json", CD.CAMPAIGN, "report.json")
+            if os.path.exists(pj):
+                for x in (json.load(open(pj)).get("rows") or []):
+                    if x.get("cell") == cell:
+                        srep[(x.get("arm"), round(float(x.get("dt") or 0), 15))] = x
+            for r in A.cond_picard(cond_root, cell):
+                sx = srep.get((r["arm"], round(float(r["dt"]), 15))) or {}
+                rows.append(dict(method={"picard": "plain Picard", "nn2": "Picard + NN2"}.get(r["arm"], r["arm"]),
+                                 dt=float(r["dt"]), err=r["err"], err_raw=r["err_raw"], stable=True,
+                                 wall=sx.get("wall", r.get("wall")), f_sweep=sx.get("f"), counts=r["counts"],
+                                 spec=CR3.nn_specs(r), acfl=r.get("acfl"), source="conduction sweep",
+                                 fallbacks=r.get("n_fallback")))
+            for meth in ("ark3", "rk3"):
+                for p in sorted(glob.glob(os.path.join(out, "json", CAMP, "cond", meth, "%s_dt*.json" % CD.tag(cell)))):
+                    if p.endswith((".error.json", ".attempts.json")):
+                        continue
+                    r = json.load(open(p))
+                    rows.append(dict(method={"ark3": "ARK3", "rk3": "RK3"}[meth], dt=float(r["dt"]), err=r.get("err"),
+                                     err_raw=r.get("err_raw"), stable=bool(r.get("stable")), wall=r.get("wall"),
+                                     counts=r["counts"], spec={}, acfl=r.get("acoustic_cfl_u0"), source="this job",
+                                     blowup=r.get("blowup"), walls=r.get("walls")))
+            h = float(prep["h_rk3"])
+            for r in rows:
+                q = CR3.price(r["counts"], pr, r["spec"], r.get("wall"))
+                r.update(f=q["f"], n_f=q["n_f"], dt_over_h_rk3=HU.dt_over_h_fullT(r["dt"], h, "cond3d", hr),
+                         dt_over_h_cond3d=r["dt"] / h)
+                if fin(r.get("f_sweep")):                # L003: this pricing = the sweep's own report, same rows
+                    r["f_equals_sweep_report"] = bool(abs(r["f"] - float(r["f_sweep"])) <= 1e-9 * max(1.0, r["f"]))
+                    if not r["f_equals_sweep_report"]:
+                        L.append("CHECK FAILED: %s dt %s f-eq %s vs the sweep's %s" % (r["method"], r["dt"], r["f"],
+                                                                                     r["f_sweep"]))
+            lad = {(m, ek, u): [dict(dt=r["dt"], err=r[ek], cost=(r["f"] if u == "f" else r.get("wall")),
+                                     stable=r["stable"]) for r in rows if r["method"] == m]
+                   for m in ("ARK3", "RK3") for ek in ("err", "err_raw") for u in UNITS}
+            L += ["| method | dt | dt / h_RK3 (shared) | dt / h_RK3 (sweep) | acoustic CFL | error (scheme) | error (raw l2) "
+                  "| f-eq | wall s | stable | ARK3 f-eq at that error, scheme norm (how) | method / ARK3 f-eq | method / "
+                  "ARK3 wall | method / ARK3 f-eq, raw l2 | ARK3 / RK3 f-eq (scheme) | ARK3 / RK3 wall |",
+                  "|" + "---|" * 16]
+            for r in sorted(rows, key=lambda r: (r["method"], r["dt"])):
+                x = dict(cell=cell, **{k: v for k, v in r.items() if k not in ("counts", "spec")})
+                if r["method"] in ("plain Picard", "Picard + NN2"):
+                    for ek in ("err", "err_raw"):
+                        for u in UNITS:
+                            v, how = eq_cost(lad[("ARK3", ek, u)], r[ek], "ARK3")
+                            x["ark3_%s_%s" % (ek, u)], x["ark3_%s_%s_how" % (ek, u)] = v, how
+                            x["ratio_%s_%s" % (ek, u)] = ratio(r["f"] if u == "f" else r.get("wall"), v)
+                if r["method"] == "ARK3" and r["stable"]:
+                    for ek in ("err", "err_raw"):
+                        for u in UNITS:
+                            v, how = eq_cost(lad[("RK3", ek, u)], r[ek], "RK3")
+                            x["rk3_%s_%s" % (ek, u)], x["rk3_%s_%s_how" % (ek, u)] = v, how
+                            x["ark3_over_rk3_%s_%s" % (ek, u)] = ratio(r["f"] if u == "f" else r.get("wall"), v)
+                csvrows.append(x)
+                L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+                    r["method"], g(r["dt"], "%.4g"), g(r["dt_over_h_rk3"], "%.4g"), g(r["dt_over_h_cond3d"], "%.4g"),
+                    g(r.get("acfl")), g(r["err"]), g(r["err_raw"]), g(r["f"], "%.4g"), g(r.get("wall")),
+                    "yes" if r["stable"] else "no (%s)" % r.get("blowup"),
+                    ("%s (%s)" % (g(x.get("ark3_err_f"), "%.4g"), x.get("ark3_err_f_how"))) if "ark3_err_f" in x else "-",
+                    g(x.get("ratio_err_f")), g(x.get("ratio_err_wall")), g(x.get("ratio_err_raw_f")),
+                    g(x.get("ark3_over_rk3_err_f")), g(x.get("ark3_over_rk3_err_wall"))))
+            L.append("")
+        except Exception as ex:                          # noqa: BLE001  one cell's failure never loses the report
+            L += ["REPORT FAILED for this cell: %s: %s" % (type(ex).__name__, str(ex)[:300]), ""]
+    return L, csvrows
+
+
 # ------------------------------------------------------------------------------------------------ plots
 def _plt():
     import matplotlib
@@ -765,7 +868,8 @@ NOT_RECORDED = [
 ]
 
 
-def report(out, old_fullt, old, fb, prices_for=None, plots_on=True):
+def report(out, old_fullt, old, fb, prices_for=None, plots_on=True, cond_root=None, cond_cells=None,
+           cond_prices_for=None, cond_h_ratio_root=None):
     md = os.path.join(out, "md", CAMP)
     cd = os.path.join(out, "csv", CAMP)
     os.makedirs(md, exist_ok=True)
@@ -810,6 +914,14 @@ def report(out, old_fullt, old, fb, prices_for=None, plots_on=True):
             print("== a3c report: a step whose pieces cost more than the step (L003 sum check FAILED)")
             rc = 1
         _wcsv(os.path.join(cd, "HALVES_PIECES.csv"), hp)
+    if cond_root:
+        try:
+            K, krows = cond_tables(out, cond_root, cond_cells, cond_prices_for, cond_h_ratio_root)
+        except Exception as ex:                          # noqa: BLE001
+            K, krows, rc = ["# Conduction cells: REPORT FAILED: %s: %s" % (type(ex).__name__, ex)], [], 1
+        with open(os.path.join(md, "COND_EQUAL_ERROR.md"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n".join(K) + "\n")
+        _wcsv(os.path.join(cd, "COND_ALLCOLUMNS.csv"), krows)
     with open(os.path.join(md, "COMPLETENESS.md"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(completeness(out, ladders)) + "\n")
     with open(os.path.join(cd, "NOT_RECORDED.md"), "w", encoding="utf-8", newline="\n") as fh:

@@ -31,6 +31,7 @@ OUT=${A3C_OUT:-$MAIN/experiments/S5_3d/ark3_comparator/run_ark3cmp}
 OLDF=${A3C_OLDF:-$MAIN/experiments/S5_3d/fullT_group_meeting_plots_3d/run_fullT3d}
 OLDH=${A3C_OLDH:-$MAIN/experiments/S5_3d/cost_like_1d/run_highq}
 FB=${A3C_FB:-$MAIN/experiments/S5_3d/fallback_study/run_fb}
+COND=${A3C_COND:-$MAIN/experiments/S5_3d/conduction_sweep/run_20261101}
 POOL=/orcd/pool/005/sanaamz/S5_3d/g7port/v4
 NET=$POOL/models/n2_v3_3d_picard_loop1_noslab
 NETSHA=66884ca4ca914d2aad492d2f3e87594ad220c2d5e7d9d7f5b70ce8b571fc15ab
@@ -41,9 +42,9 @@ export S5_CODE_ROOT=$CODE_ROOT
 export S5_SOLVE_TOL=1e-12            # every shifted solve at the g7 data lane's tolerance (as jobs 27564772 / 27483236)
 unset JAX_PLATFORMS
 echo "== a3c 3-D ARK3 comparator (GPU)  code root $CODE_ROOT (deployed: $(head -1 $CODE_ROOT/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  out $OUT"
-echo "== reads: full-T $OLDF  high-q $OLDH  fallback study $FB  net $NET"
+echo "== reads: full-T $OLDF  high-q $OLDH  fallback study $FB  conduction sweep $COND  net $NET"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_RESTART_COUNT:-0}${DRY:+  DRY RUN}"
-case "$OUT" in "$OLDF"*|"$OLDH"*|"$FB"*) echo "== STOP: OUT $OUT lies inside a read-only input"; exit 4;; esac
+case "$OUT" in "$OLDF"*|"$OLDH"*|"$FB"*|"$COND"*) echo "== STOP: OUT $OUT lies inside a read-only input"; exit 4;; esac
 MAXRESTART=${A3C_MAX_RESTARTS:-3}    # requeue cap: no endless requeue loop (every finished item is kept anyway)
 if [ -z "$DRY" ] && [ "${SLURM_RESTART_COUNT:-0}" -gt "$MAXRESTART" ]; then
   mkdir -p "$OUT"; echo "restart cap $MAXRESTART reached at $(date) (job ${SLURM_JOB_ID:-none})" > "$OUT/STOPPED_RESTART_CAP.txt"
@@ -53,10 +54,13 @@ NG=0
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN (ark3_comparator/code/a3c_stamp.py)
-chk $D/experiments/S5_3d/ark3_comparator/code/a3c.py 0d45c130e4e1771fe22b36cfe682e541cd55932781734921f57eae91556ee81c
-chk $D/experiments/S5_3d/ark3_comparator/code/a3c_report.py 3886bf9af0b67ca0c11b664da151e886e30dde6cb5dc69d5e4e48c7d7f86e109
-chk $D/experiments/S5_3d/ark3_comparator/code/a3c_stages.sh 785649363ae6be610b7ef17d82ef8ecde649f96eba3d5538216251b0f2d2f3c7
+chk $D/experiments/S5_3d/ark3_comparator/code/a3c.py e1bb92da93bfd3860f72b138f02bb179f030b96354dcbc6dbdbcec6e7ac99a3c
+chk $D/experiments/S5_3d/ark3_comparator/code/a3c_report.py 895e794c0efdc9b8e3af2c92dcf5934c6b00ab9a366d1b82799efc3f934cdee9
+chk $D/experiments/S5_3d/ark3_comparator/code/a3c_stages.sh 813ca20f4e53ad06853910477eee1654ad8ca410b03b359d187cf640cc0731e6
 chk $D/experiments/S5_3d/ark3_comparator/code/a3c_metrics.py d6eaab7b7d1245c3bd62bef62104d977f07c39f15195b802e36b1aea32dd13e2
+chk $D/experiments/S5_3d/ark3_comparator/code/a3c_hunits.py ff0bbb6841e55c270593d9323c9597506a20344f444d02bd125fde0a4710181a
+chk $D/experiments/S5_3d/conduction_sweep/code/cond3d.py 44b7e6353910bb0efdfff879bbc0191eb12f41491f85b0d816f069e269cbb248
+chk $D/experiments/S5_3d/conduction_sweep/code/cond3d_report.py d4b37f7de29c243892fa85f19a7e4c2d1cf9d74178d5c711dd49ce3bff37f2cc
 chk $D/experiments/S5_3d/fullT_group_meeting_plots_3d/code/ft3d.py e8ec234992da748cac6ea9547edb3b5a66c80b4423128f0d997df31bd88e2345
 chk $D/experiments/S5_3d/fallback_study/code/fbs.py 1507ab014c043aee5a1d6cd026db1f0da132f8a04d745a92ed8e5c1a7c0ad1e5
 chk $D/experiments/S5_3d/cost_like_1d/code/c3d.py 3365bb6db943dfa1698ba0ee9c0ebba947302f2a7467711faaf88b38f48196b1
@@ -119,6 +123,17 @@ for c in KHr_64__20 KHr_64__25 KHr_64__30 KHr_64__40 TGVL_64__25 TGVL_64__30 TGV
 done
 for c in KHr_64 TGVL_64; do
   ls "$OLDH"/prices/cost_breakeven_3d_like_1d/$c/N64/csv/prices3d_${c}_N64_*.csv >/dev/null 2>&1 || { echo "== STOP no 27483236 price table for $c"; exit 4; }
+done
+for c in KH_F1 TGV_F1 TGV_F4 TGV_F16 KH_F16; do
+  for f in json/conduction_sweep_3d/$c/prep.json json/conduction_sweep_3d/$c/prices.json; do
+    [ -f "$COND/$f" ] || { echo "== STOP conduction sweep record missing: $COND/$f"; exit 4; }
+  done
+done
+for c in TGV_F4 TGV_F16 KH_F16; do
+  for f in work/conduction_sweep_3d/$c/u_t0.npz work/conduction_sweep_3d/$c/u_ref.npz json/conduction_sweep_3d/$c/ref.json; do
+    [ -f "$COND/$f" ] || { echo "== STOP conduction sweep state missing: $COND/$f"; exit 4; }
+  done
+  echo "== conduction sweep $c: stored u(t0), reference, prep, prices ok (sha checked again by a3c cond)"
 done
 echo "== fallback study march records (finished cells are read by the report): $(ls $FB/json/fallback_study_3d/march/ 2>/dev/null | tr '\n' ' ')"
 if [ -z "$DRY" ]; then

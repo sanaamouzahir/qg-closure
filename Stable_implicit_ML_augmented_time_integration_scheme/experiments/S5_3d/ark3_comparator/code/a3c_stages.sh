@@ -24,18 +24,22 @@ rc=0
 stage() { echo "== STAGE $1  $(date)"; }
 CASES=$($A3C cases)
 CELLS=$($A3C cells)
+CONDCELLS=$($A3C condcells)
 [ -n "$CASES" ] && [ -n "$CELLS" ] || { echo "== STOP: empty case / cell list"; exit 5; }
 echo "== cases: $(echo $CASES)   cells: $(echo $CELLS)"
 $A3C plan
-echo "== ORDER (Sanaa 1 Nov): C halves -> A full-T ARK3 ladders -> B per-step ARK3 + RK3 stability probe -> report"
+echo "== ORDER (Sanaa 1 Nov): C halves -> A full-T ARK3 ladders (+ conduction cells) -> B per-step ARK3 + RK3 stability probe + conduction-cell RK3 ladders -> report"
 echo "== parts are independent: a failed item / case / cell is logged and the next one runs; ended parts are skipped"
 stage "C halves (six fallback arms + S1 / S2, start diagnostic D on arm 4)"
 for c in $CELLS; do
   run $A3C halves --out "$OUT" --old "$OLDH" --cell "$c" --net "$NET" --expect-sha "$NETSHA" || { echo "== C $c: failed / not paired (see its march record)"; rc=1; }
 done
-stage "A full-T ARK3 ladders"
+stage "A full-T ARK3 ladders (5 full-T cases, then the 3 conduction-sweep cells)"
 for c in $CASES; do
   run $A3C fullt --out "$OUT" --case "$c" --method ark3 --old-fullt "$OLDF" --repeats 3 --allow-ark3 || { echo "== A ark3 $c: an item failed or refused"; rc=1; }
+done
+for c in $CONDCELLS; do
+  run $A3C cond --out "$OUT" --cell "$c" --method ark3 --cond-root "$COND" --repeats 3 --allow-ark3 || { echo "== A cond ark3 $c: an item failed or refused"; rc=1; }
 done
 stage "B per-step ARK3"
 for c in $CELLS; do
@@ -45,6 +49,9 @@ stage "B RK3 stability probe"
 for c in H1_64 Q1a_64 HOT_64; do
   run $A3C fullt --out "$OUT" --case "$c" --method rk3probe --repeats 3 || { echo "== B rk3probe $c: an item failed"; rc=1; }
 done
+for c in $CONDCELLS; do
+  run $A3C cond --out "$OUT" --cell "$c" --method rk3 --cond-root "$COND" --repeats 3 || { echo "== B cond rk3 $c: failed"; rc=1; }
+done
 stage report
-run $A3C report --out "$OUT" --old-fullt "$OLDF" --old "$OLDH" --fb "$FB" || { echo "== report: rows without an ok cost (see the tables)"; rc=1; }
+run $A3C report --out "$OUT" --old-fullt "$OLDF" --old "$OLDH" --fb "$FB" --cond-root "$COND" || { echo "== report: rows without an ok cost (see the tables)"; rc=1; }
 echo "== a3c stages rc=$rc  $(date)"
