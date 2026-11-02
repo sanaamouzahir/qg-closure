@@ -177,6 +177,25 @@ OPTIONS = {
                                    # (_onestep_1d_solve, never the start ramp), on passes k > 0 whose g7 gate secant
                                    # q_Phi > pass_gate; rate / refresh / stop tested on the applied update D_k = d_k + c_k;
                                    # a non-finite correction -> c_k = 0 for that pass (counted).  'off' = bit-identical
+    "fallback_schedule": "ramp",   # 'ramp' | 'halves' (ARK3 comparator spec v2 section 1b, Sanaa 1 Nov): the pieces of
+                                   # the sub-step FALLBACK of a rejected macro step: 'ramp' = SUBSTEP_SIZES_1D x dt (the
+                                   # adopted rule, default); 'halves' = SUBSTEP_SIZES_HALVES x dt (dt/2, then dt/2 from the
+                                   # end of the first half).  The nested halving of a failed piece is unchanged (depth
+                                   # <= 4).  The start ramp is never affected.  'ramp' = bit-identical
+    "piece_reject": "substep_1d",  # the rejection rule of a sub-step FALLBACK piece (ARK3 comparator spec v2 1b, Sanaa
+                                   # 1 Nov: a recorded, named choice): 'substep_1d' = today's one-step-member solver rules
+                                   # (rate > picard_rate after 3 refreshes; 60 passes; a non-finite iterate; an
+                                   # inadmissible / non-finite end state; a solver exception) -- default, bit-identical;
+                                   # 'rate_gt1' = the same + a pass rate > 1 rejects the piece at once (the full-step g7
+                                   # attempt's rule 7a analogue).  The start ramp always uses 'substep_1d'
+    "piece_start": "auto",         # the initial iterate of the two top-level halves of the 'halves' fallback (ARK3
+                                   # comparator spec v2 1b + DESIGN_halving_start_history_20261101.md section 4, Sanaa
+                                   # 1 Nov): 'auto' (default, today: Taylor-2 / rational / u0) | 'uq_half' (S1: piece 1
+                                   # [t_n, t_n + dt/2] starts from the quintic Hermite u_Q through (u_(n-2), u_(n-1), u_n)
+                                   # and their f, evaluated at the piece end) | 'hermite3' (S2: piece 2 [t_n + dt/2,
+                                   # t_(n+1)] starts from the non-uniform quintic Hermite through (u_(n-1), u_n,
+                                   # u_(n+1/2)) and their f, evaluated at t_(n+1)).  Guarded (admissible and |v - u0| <=
+                                   # 3 |u_n - u_(n-1)| + 0.5 |u_n|, the predictor's guard) -> 'auto'.  Other pieces: 'auto'
 }
 # warm start: the store a solve reads its guess from.  Key = (family, shift, dt, complex data); the family of a role:
 # a slow-pass refresh re-evaluates G at the iterate of the pass just done (its guess = that pass's solve); the first-step
@@ -212,6 +231,47 @@ START_TOL_1D = 1e-7            # 1-D _one_step_solve start_tol
 START_MAX_REFRESH_1D = 3       # start_max_refresh
 START_REFRESH_RATE_1D = 0.2    # start_refresh_rate
 SUBSTEP_SIZES_1D = (1.0 / 16, 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2)
+SUBSTEP_SIZES_HALVES = (1.0 / 2, 1.0 / 2)               # fallback_schedule 'halves' (spec ARK3_COMPARATOR_3D v2 1b)
+FALLBACK_SCHEDULES = {"ramp": SUBSTEP_SIZES_1D, "halves": SUBSTEP_SIZES_HALVES}
+PIECE_REJECT_RULES = ("substep_1d", "rate_gt1")
+PIECE_STARTS = ("auto", "uq_half", "hermite3")
+PLOG_ONLY = ("net_passes", "gate", "d", "D", "c_over_d", "stop_value", "iterates")   # piece_log keys, never in sub_log
+
+
+def hermite_weights(nodes, s):
+    """the Hermite interpolant through (x_i, u_i, dt f_i) (x in units of dt, degree 2m - 1) evaluated at s:
+    p(s) = sum_i wu_i u_i + dt sum_i wf_i f_i; returns (wu, wf) (exact rational arithmetic, then float)"""
+    m = len(nodes)
+    n = 2 * m
+    X = [Fr(x).limit_denominator(10 ** 9) for x in nodes]
+    S_ = Fr(s).limit_denominator(10 ** 12)
+    A = [[x ** j for j in range(n)] for x in X] + [[(j * x ** (j - 1)) if j > 0 else Fr(0) for j in range(n)] for x in X]
+    # w solves A^T w = phi(s): p(s) = phi(s)^T A^-1 b = w^T b
+    M = [[A[r][c] for r in range(n)] + [S_ ** c] for c in range(n)]
+    for c in range(n):
+        piv = next(r for r in range(c, n) if M[r][c] != 0)
+        M[c], M[piv] = M[piv], M[c]
+        for r in range(n):
+            if r != c and M[r][c] != 0:
+                f = M[r][c] / M[c][c]
+                M[r] = [a - f * b for a, b in zip(M[r], M[c])]
+    w = [float(M[r][n] / M[r][r]) for r in range(n)]
+    return w[:m], w[m:]
+
+
+def hermite_eval(nodes, us, fs, s, dt):
+    """sum_i wu_i u_i + dt sum_i wf_i f_i (hermite_weights): numpy or jax.numpy arrays"""
+    wu, wf = hermite_weights(nodes, s)
+    out = 0.0
+    for w, u in zip(wu, us):
+        out = out + w * u
+    for w, f in zip(wf, fs):
+        out = out + (dt * w) * f
+    return out
+# piece_log: the named rule that rejected a piece, from its failure (record only)
+PIECE_RULE_WORDS = {"rate": "rate > picard_rate after 3 refreshes", "cap": "60-pass cap", "nonfinite_iterate":
+                    "non-finite iterate", "inadmissible": "end state inadmissible or non-finite", "exception":
+                    "solver exception", "rate_gt1": "pass rate > 1 (rate_gt1, at once)"}
 
 # Sanaa 2026-10-26 (orders ORDERS_3D_NN1_NN2_JOB_20261026): the 1-D adopted scheme EXACTLY, rule set g7_20261024 of the
 # 1-D package (HOI integrators/sanaa/rhem3.py: g6 rules 1, 2, 3, 5, 6 + g7 rules 7a, 7b; best arm = in-loop pass net +
@@ -465,6 +525,16 @@ class RHEM3(R2.RHEM2):
         assert o["substep_net"] in ("off", "on"), o["substep_net"]
         if o["substep_net"] == "on":
             assert o["rules"] == "g7" and pass_net is not None, "substep_net 'on' needs rules 'g7' and a pass net"
+        assert o["fallback_schedule"] in FALLBACK_SCHEDULES, o["fallback_schedule"]
+        assert o["piece_reject"] in PIECE_REJECT_RULES, o["piece_reject"]
+        assert o["piece_start"] in PIECE_STARTS, o["piece_start"]
+        self._fb = None                                  # the fallback's step context (piece_start, piece_log only)
+        self.piece_log = None                            # record only: set to a list to log one entry per sub-step
+                                                         # FALLBACK piece solve (size, depth, passes, rates, net passes,
+                                                         # its own ledger counts and device-synced wall, end state);
+                                                         # None = off, the default (nothing recorded, no extra sync)
+        self._pdepth = 0                                 # record only: the halving depth of the piece being solved
+        self.piece_keep_iterates = False                 # record only: piece_log also keeps every pass iterate (arm D)
         self._subnet_live = False                        # True only inside the sub-step fallback of _step_1d
         self.subnet = {"n_pass": 0, "n_gate_off": 0, "n_nonfinite": 0}   # substep_net 'on' only; never in Counters3
         self.sub_log = None                              # record only: set to a list to log one entry per one-step-member
@@ -899,14 +969,17 @@ class RHEM3(R2.RHEM2):
         self._sub_kind = "fallback"                          # record only: the data recorder's sub-step flag
         sn0 = dict(self.subnet)
         self._subnet_live = True                             # substep_net: the net may act only in these solves
+        self._fb = {"t_n": float(tt), "dt": float(dt), "un": S["u"], "um": S["um"], "uq": S["uq"], "fn": S["f"],
+                    "fm": S["fm"], "fq": S["fq"], "uP": lst_.get("uP")}   # the step context of the pieces (read only)
         try:
             with self._tag("substep"):
-                for frac in SUBSTEP_SIZES_1D:
+                for frac in FALLBACK_SCHEDULES[self.o["fallback_schedule"]]:
                     u = self._onestep_1d(u, tt, frac * dt)
                     tt += frac * dt
                     self.cnt.d["n_rampsteps"] += 1
         finally:
             self._subnet_live = False
+            self._fb = None
         if not bool(xp.all(xp.isfinite(u))) or p.norm(u) > 1e6 * (1.0 + p.norm(un)):   # 1-D advance guard (base.py:246):
             raise StepFail("run failed: the sub-step result is non-finite or blown up (|u| > 1e6 (1 + |u_n|))")  # run fails
         t1 = S["t"] + dt
@@ -922,6 +995,8 @@ class RHEM3(R2.RHEM2):
         rec.update(attempt)
         if self.o["substep_net"] == "on":                    # record only ('off': the record is unchanged)
             rec["substep_net"] = {k: self.subnet[k] - sn0[k] for k in self.subnet}
+        if self.o["fallback_schedule"] != "ramp":            # record only ('ramp': the record is unchanged)
+            rec["fallback_schedule"] = self.o["fallback_schedule"]
         rec.update(self.cnt.diff(s0))
         rec["ledger"] = _ckeys(self.led.diff(l0))
         rec["wall_s"] = time.perf_counter() - t0w
@@ -933,9 +1008,13 @@ class RHEM3(R2.RHEM2):
         _onestep_1d_solve; a failed or inadmissible solve halves the sub-step (depth <= 4), counted n_starthalve"""
         p, xp = self.p, self.p.xp
         try:
+            self._pdepth = depth                             # record only (piece_log)
             u = self._onestep_1d_solve(u0, t0, h)
             if bool(xp.all(xp.isfinite(u))) and p.admissible(u):
                 return u
+            if self.piece_log and self._subnet_live and self.piece_log[-1].get("ok"):   # record only
+                self.piece_log[-1].update(ok=False, rule="inadmissible", reason="end state inadmissible / non-finite",
+                                          u_end=None)
             raise _OneStepFail("start: inadmissible state")
         except (_OneStepFail, FloatingPointError, ValueError) as ex:
             if depth >= 4:
@@ -952,11 +1031,13 @@ class RHEM3(R2.RHEM2):
         min(1, rate) |du| <= 1e-7 (1 + |u^P|); a rate above picard_rate after the refreshes, or 60 passes -> _OneStepFail"""
         p, o = self.p, self.o
         t1 = t0 + h
+        plog = self.piece_log is not None and self._subnet_live          # record only: fallback pieces, never the ramp
+        if plog:
+            _pl0, _pt0 = self.led.snapshot(), time.perf_counter()
+            self._piece_u0 = u0
         setup, G, uP0 = self._onestep_ops(u0, t0, h)
         setup(u0)
-        uP = uP0()
-        if not p.admissible(uP):
-            uP = u0
+        uP = self._piece_initial_iterate(u0, t0, h, uP0)
         u = uP
         nu = 1.0 + p.norm(u)
         g = G(u)
@@ -964,12 +1045,12 @@ class RHEM3(R2.RHEM2):
         drec = self.data_recorder
         if drec is not None:
             drec.sub_begin(getattr(self, "_sub_kind", "ramp"), u0, t0, h, uP)
-        nd_prev, refreshed, want_refresh = 0.0, 0, False
-        du_prev = None
+        refreshed, want_refresh = 0, False
         # substep_net 'on' (fallback study 1A): the net acts only in the sub-step FALLBACK (never the start ramp); nd_prev
         # is then |D_(k-1)|, the applied update (= |d_(k-1)| on every pass without the net: 'off' is bit-identical)
         use_net = o["substep_net"] == "on" and self.pass_net is not None and self._subnet_live
-        D_prev, prev_net = None, False
+        du_prev, D_prev, nd_prev, prev_net, net0 = self._piece_net_history(u0, t0, h)
+        g7rule = o["piece_reject"] == "rate_gt1" and self._subnet_live   # fallback pieces only, never the start ramp
         slog = {"kind": getattr(self, "_sub_kind", "ramp"), "h": float(h), "npass": 0, "n_net": 0, "n_nonfinite": 0,
                 "rates": []}
         try:
@@ -978,9 +1059,11 @@ class RHEM3(R2.RHEM2):
                 nd = p.norm(du)
                 rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0
                 D, nD, net_on = du, nd, False
-                if use_net and it > 0:
+                if use_net and (it > 0 or net0):
                     D, nD, rate, net_on = self._subnet_pass(du, nd, rate, du_prev, D_prev, nd_prev, prev_net, u, u0, h,
                                                             slog)
+                    if plog:                                     # record only: the g7 gate secant of this pass
+                        slog.setdefault("gate", []).append([int(it), float(self._last_gate_q), bool(net_on)])
                 if drec is not None:                             # record only (the sub-step records, spec v4 1c)
                     drec.sub_row(dict(k=it, u=u, dup=du, dup_prev=du_prev, kappa=self.kappa(u),
                                       rate=float(rate), q_unc=float(rate) if it > 0 else None,
@@ -990,6 +1073,17 @@ class RHEM3(R2.RHEM2):
                 slog["npass"] = it + 1
                 if it > 0:
                     slog["rates"].append(float(rate))
+                if plog:                                         # record only: the pass series of the piece
+                    slog.setdefault("d", []).append(float(nd))
+                    slog.setdefault("D", []).append(float(nD))
+                    slog.setdefault("c_over_d", []).append(float(self._last_c_ratio) if net_on else None)
+                    slog["stop_value"] = [float(min(1.0, rate) * nD), float(START_TOL_1D * nu)]
+                    if self.piece_keep_iterates:
+                        slog.setdefault("iterates", []).append(u)
+                if plog and net_on:
+                    slog.setdefault("net_passes", []).append(int(it))
+                if g7rule and it > 0 and rate > 1.0:
+                    raise _OneStepFail("piece: pass rate %.4g > 1 (rate_gt1 rule)" % float(rate))
                 if it > 0 and rate > o["picard_rate"] and refreshed >= START_MAX_REFRESH_1D:
                     self.noncontract.append({"t": float(t1), "loop": "one-step member", "pass": it, "rate": float(rate),
                                              "rule": "rate > %g after %d refreshes" % (o["picard_rate"], refreshed)})
@@ -1005,7 +1099,10 @@ class RHEM3(R2.RHEM2):
                     if drec is not None:
                         drec.sub_end(True, "stop", u)
                     if self.sub_log is not None:
-                        self.sub_log.append(dict(slog, ok=True, n_refresh=int(refreshed)))
+                        self.sub_log.append(dict({k: v for k, v in slog.items() if k not in PLOG_ONLY}, ok=True,
+                                                 n_refresh=int(refreshed)))
+                    if plog:
+                        self._piece_rec(slog, True, refreshed, None, t0, h, u, _pl0, _pt0)
                     return u
                 if want_refresh:
                     refreshed += 1
@@ -1023,8 +1120,106 @@ class RHEM3(R2.RHEM2):
             if drec is not None:
                 drec.sub_end(False, str(ex)[:80], None)
             if self.sub_log is not None:
-                self.sub_log.append(dict(slog, ok=False, n_refresh=int(refreshed), reason=str(ex)[:80]))
+                self.sub_log.append(dict({k: v for k, v in slog.items() if k not in PLOG_ONLY}, ok=False,
+                                         n_refresh=int(refreshed), reason=str(ex)[:80]))
+            if plog:
+                self._piece_rec(slog, False, refreshed, str(ex)[:120], t0, h, None, _pl0, _pt0)
             raise
+
+    def _piece_initial_iterate(self, u0, t0, h, uP0):
+        """HOOK (spec v2 1b: a separate design lane decides the starting point): the initial iterate of one one-step-
+        member solve (start ramp and fallback pieces).  Today, unchanged: the 'auto' guess uP0() (Taylor-2, else the
+        rational guess), u0 itself when that guess is inadmissible."""
+        uP = uP0()
+        branch = getattr(self, "_auto_branch", None)
+        if not self.p.admissible(uP):
+            uP = u0
+            branch = "u0 (auto guess inadmissible)"
+        info = {"auto_branch": branch, "start": "auto"}
+        cand, kind = self._piece_start_candidate(u0, t0, h)
+        if cand is not None:
+            if self._piece_guard(cand, u0):
+                info.update(start="auto (guard fallback of %s)" % kind, guard_fallback=True)
+            else:
+                uP = cand
+                info.update(start=kind, guard_fallback=False)
+        self._piece_start_info = info                    # record only (piece_log)
+        return uP
+
+    def _piece_start_candidate(self, u0, t0, h):
+        """piece_start (S1 / S2): the candidate start of a top-level half of the 'halves' fallback, or (None, None)"""
+        fb, choice = self._fb, self.o["piece_start"]
+        if choice == "auto" or fb is None or not self._subnet_live or self._pdepth != 0 or \
+                self.o["fallback_schedule"] != "halves":
+            return None, None
+        dt, tn = fb["dt"], fb["t_n"]
+        s0, s1 = (float(t0) - tn) / dt, (float(t0) + float(h) - tn) / dt
+        n = _size(u0)
+        if choice == "uq_half" and abs(s0) < 1e-9:
+            self._V("axpy", n, 5)
+            return hermite_eval((-2.0, -1.0, 0.0), (fb["uq"], fb["um"], fb["un"]), (fb["fq"], fb["fm"], fb["fn"]), s1,
+                                dt), "uq_half"
+        if choice == "hermite3" and abs(s0 - 0.5) < 1e-9:
+            self._V("axpy", n, 5)
+            return hermite_eval((-1.0, 0.0, 0.5), (fb["um"], fb["un"], u0), (fb["fm"], fb["fn"], self._last_f0), s1,
+                                dt), "hermite3"
+        return None, None
+
+    def _piece_guard(self, v, u0):
+        """True = reject the candidate start (the predictor guard: inadmissible, or |v - u0| > 3 |u_n - u_(n-1)| +
+        0.5 |u_n| with u_n, u_(n-1) the macro step's)"""
+        p, fb = self.p, self._fb
+        if not bool(p.xp.all(p.xp.isfinite(v))) or not p.admissible(v):
+            return True
+        self._V("axpy", _size(v), 2)
+        lim = 3.0 * p.norm(fb["un"] - fb["um"]) + 0.5 * p.norm(fb["un"])
+        return p.norm(v - u0) > lim
+
+    def _piece_net_history(self, u0, t0, h):
+        """HOOK (spec v2 1b: a separate design lane decides a first-pass history input): the history the sub-step net
+        sees before pass 0 of a piece -- (d_(-1), D_(-1), |D_(-1)|, net used on the previous pass, net allowed at pass
+        0).  Today, unchanged: (None, None, 0.0, False, False): no history and the net never acts on pass 0.  An
+        override returning allow_pass0 True lets _subnet_pass run on pass 0 with these history values (its g7 gate
+        decides, as on every other pass)."""
+        return None, None, 0.0, False, False
+
+    @staticmethod
+    def _piece_rule(reason):
+        """the named rule (PIECE_RULE_WORDS key) that rejected a piece, from its failure message (record only)"""
+        r = str(reason or "")
+        if "rate_gt1" in r:
+            return "rate_gt1"
+        if "do not contract" in r:
+            return "rate"
+        if "did not converge" in r:
+            return "cap"
+        if "diverged" in r:
+            return "nonfinite_iterate"
+        if "inadmissible" in r:
+            return "inadmissible"
+        return "exception"
+
+    def _piece_rec(self, slog, ok, refreshed, reason, t0, h, u, l0, tw0):
+        """piece_log (record only, ARK3 comparator spec v2 1b): one fallback piece solve -- size, start time, halving
+        depth, passes, per-pass rates, net calls and the passes they ran on, refreshes, ok / why it failed, its own
+        ledger counts ('comp|key', the solve only: the halving retry of a failed piece is its own pieces) and its
+        device-synchronised wall (the end state blocked on; perf_counter); the end state of a converged piece"""
+        if u is not None:
+            LG.block(u)
+        self.piece_log.append(dict(h=float(h), t0=float(t0), depth=int(self._pdepth), npass=int(slog["npass"]),
+                                   rates=list(slog["rates"]), n_net=int(slog["n_net"]),
+                                   net_passes=list(slog.get("net_passes") or []), n_nonfinite=int(slog["n_nonfinite"]),
+                                   gate=list(slog.get("gate") or []),
+                                   start=dict(getattr(self, "_piece_start_info", None) or {}),
+                                   u_start=getattr(self, "_piece_u0", None),
+                                   d=list(slog.get("d") or []), D=list(slog.get("D") or []),
+                                   c_over_d=list(slog.get("c_over_d") or []), stop_value=slog.get("stop_value"),
+                                   iterates=slog.get("iterates"), parent_uP=(self._fb or {}).get("uP"),
+                                   n_refresh=int(refreshed), ok=bool(ok), reason=reason,
+                                   rule=None if ok else self._piece_rule(reason),
+                                   rule_set=self.o["piece_reject"], schedule=self.o["fallback_schedule"],
+                                   map="one-step member (Pade (2,3), one_step_1d numerators)",
+                                   ledger=_ckeys(self.led.diff(l0)), wall_s=time.perf_counter() - tw0, u_end=u))
 
     def _subnet_pass(self, du, nd, rate, d_prev, D_prev, nD_prev, prev_net, u, u0, h, slog):
         """substep_net 'on', one sub-step pass k > 0 (fallback study 1A): the g7 gate secant (as _passes_g7: after a pass
@@ -1040,6 +1235,7 @@ class RHEM3(R2.RHEM2):
             self._V("axpy", n, 2)
         else:
             qphi_u = float(rate)
+        self._last_gate_q = qphi_u                       # record only (piece_log: the gate secant per pass)
         if not (math.isfinite(float(nd)) and math.isfinite(qphi_u) and min(1.0, qphi_u) > float(self.o["pass_gate"])):
             self.subnet["n_gate_off"] += 1
             return du, nd, rate, False
@@ -1047,6 +1243,8 @@ class RHEM3(R2.RHEM2):
         D = du + c
         self._V("axpy", n)
         nD = p.norm(D)
+        if self.piece_log is not None:                   # record only: |c_k| / |d_k| (uncounted norm)
+            self._last_c_ratio = float(p.norm(c)) / max(float(nd), 1e-300)
         if not math.isfinite(float(nD)):
             self.subnet["n_nonfinite"] += 1
             slog["n_nonfinite"] += 1
@@ -1077,9 +1275,15 @@ class RHEM3(R2.RHEM2):
             return u - self.einv(box["r"] + self._hornerX(h, self._comb(
                 [(EW1_, fu, h), ([0.0] + list(EW1_), u, -1.0), (EWd1, Jfu, h * h), ([0.0] + list(EWd1), fu, -h)])), h)
 
-        def uP():
-            if p.norm(0.5 * h * h * Ndf0) <= 0.2 * p.norm(h * f0) + 1e-12 * (1.0 + p.norm(u0)):
+        self._last_f0 = f0                               # record only: f(u0) of this piece (the hermite3 start reuses it)
+
+        def uP(which=None):
+            """the 'auto' guess; which = 'taylor2' | 'rational' forces a branch (diagnostics only)"""
+            if which == "taylor2" or (which is None and p.norm(0.5 * h * h * Ndf0) <= 0.2 * p.norm(h * f0) +
+                                      1e-12 * (1.0 + p.norm(u0))):
+                self._auto_branch = "taylor2"
                 return u0 + h * f0 + 0.5 * h * h * Ndf0
+            self._auto_branch = "rational"
             return self.einv(box["r"] + self._hornerX(h, self._comb(
                 [(EW1_, f0, h), ([0.0] + list(EW1_), u0, -1.0), (EWd1, Ndf0, h * h), ([0.0] + list(EWd1), f0, -h)])), h)
         return setup, G, uP
@@ -1322,6 +1526,7 @@ class RHEM3(R2.RHEM2):
         if tight and o["tight_guess"] == "u_n":
             uP, decision = un, "u_n (tight_guess)"
         uP0 = uP
+        st["uP"] = uP0                                   # record only (the halves fallback diagnostics / starts)
 
         # ---------------- tight first step (3-D production) ----------------
         if tight and o["newton"] == "off":
