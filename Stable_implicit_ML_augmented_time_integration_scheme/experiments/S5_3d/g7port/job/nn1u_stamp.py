@@ -15,7 +15,7 @@ SLURMS = ["nn1u_job.slurm"]
 BEGIN = "#SHA-BEGIN (g7port/job/nn1u_stamp.py)"
 GATED = ["experiments/S5_3d/g7port/job/nn1u_stages.sh"] + [g for g in G.GATED if not g.endswith("g7port_stages.sh")] + [
     "ml3d/nn1u.py", "ml3d/g7/nn1u_scheme.py", "ml3d/g7/nn1u_data.py", "ml3d/g7/nn1u_train.py", "ml3d/g7/nn1u_validate.py",
-    "ml3d/nn12.py", "ml3d/models3d.py"]
+    "ml3d/nn12.py", "ml3d/models3d.py", "ml3d/g7/famfilter.py"]
 
 
 def lines_now():

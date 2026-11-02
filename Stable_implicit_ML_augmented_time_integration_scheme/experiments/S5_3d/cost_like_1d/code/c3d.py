@@ -456,10 +456,18 @@ def context(cell, root):
                 info=dict(source="ml3d/toy3d.py", M=mult))
 
 
-def make_scheme(cx, net, recorder=None, fields=True):
-    """the g7 scheme (rhem3 rules 'g7', the adopted 1-D scheme; = ml3d/g7/data.scheme(..., 'g7'))"""
+def make_scheme(cx, net, recorder=None, fields=True, substep_net="off", fallback_schedule="ramp", piece_start="auto"):
+    """the g7 scheme (rhem3 rules 'g7', the adopted 1-D scheme; = ml3d/g7/data.scheme(..., 'g7')); substep_net 'on' = the
+    fallback study's switch A (rhem3 OPTIONS['substep_net']; 'off' builds the scheme exactly as before)"""
     from integrators.scheme import rhem3 as R3
-    sch = R3.RHEM3(cx["prob"], fields=cx["fields"] if fields else None, pass_net=net, rules="g7", **_SCHEME_OPTS)
+    kw = dict(_SCHEME_OPTS)                              # the measured arm's extra options (n2rt arms; {} = as before)
+    if substep_net != "off":
+        kw["substep_net"] = substep_net
+    if fallback_schedule != "ramp":                      # ARK3 comparator spec v2 1b: 'halves' (default 'ramp' = as before)
+        kw["fallback_schedule"] = fallback_schedule
+    if piece_start != "auto":                            # S1 / S2 starts of the halves (default 'auto' = as before)
+        kw["piece_start"] = piece_start
+    sch = R3.RHEM3(cx["prob"], fields=cx["fields"] if fields else None, pass_net=net, rules="g7", **kw)
     sch.data_recorder = recorder
     return sch
 
@@ -857,13 +865,14 @@ def _per_step(counts, ns):
     return {k: v // ns for k, v in counts.items()}
 
 
-def ark3_ladder(cx, un, tn, h, uref, norm, enorm):
-    """ARK3 (integrators/baseline/ark3.ARK3) from u_n over [t_n, t_n + h] with n_sub in ARK3_SUB; counts = its own
-    ledger; wall = 1 warm-up + median of 3 whole-rung runs (solves are data dependent: no per-step wall)"""
+def ark3_ladder(cx, un, tn, h, uref, norm, enorm, subs=None):
+    """ARK3 (integrators/baseline/ark3.ARK3) from u_n over [t_n, t_n + h] with n_sub in ARK3_SUB (or `subs`: the ARK3
+    comparator job's longer ladder); counts = its own ledger; wall = 1 warm-up + median of 3 whole-rung runs (solves are
+    data dependent: no per-step wall)"""
     from integrators.baseline import ark3 as A3
     prob = cx["prob"]
     rows = []
-    for ns in ARK3_SUB:
+    for ns in (ARK3_SUB if subs is None else tuple(int(x) for x in subs)):
         hs = h / ns
         sch = A3.ARK3(prob)
         r = A3.march(sch, un, tn, hs, ns, on_step=lambda k, t, u: prob.take() if hasattr(prob, "take") else None)
@@ -949,6 +958,31 @@ def replay_step(cx, sch, S, h, hid):
             prob.take()
 
 
+DETAIL_COUNTERS = ("n_subfb", "n_first_step_reject", "n_reject_rate_gt1", "n_reject_slow", "n_reject_cap",
+                   "n_reject_diverged", "n_reject_nonfinite_rate", "n_retry", "n_retry_ok", "n_predfb", "n_starthalve",
+                   "n_Lrefresh_sub", "n_net_pass", "n_pass", "n_rampsteps")
+
+
+def step_detail(rec, sch):
+    """fallback study: what a completed step did, from its rhem3 record (record only): kind, the formula attempts and why
+    they were rejected (sub-step fallback: attempt_* fields, rhem3 _step_1d; else rec['g7']['attempts']), the counters of
+    DETAIL_COUNTERS, the switch-A counts (rec['substep_net'], 'on' only) and the per-sub-step pass log (sch.sub_log)"""
+    g7 = rec.get("g7") or {}
+    atts = [dict(attempt=a.get("attempt"), reason=a.get("reason"), npass=len(a.get("passes") or []))
+            for a in (g7.get("attempts") or [])]
+    return dict(kind=rec.get("kind"), npass=rec.get("npass"), fallback_reason=rec.get("fallback_reason"),
+                attempt_npass=rec.get("attempt_npass"), attempt_rates=rec.get("attempt_rates"),
+                attempt_reason=rec.get("attempt_reason"), attempt_first=rec.get("attempt_first"), attempts=atts,
+                counters={k: rec.get(k) for k in DETAIL_COUNTERS if k in rec}, substep_net=rec.get("substep_net"),
+                sub_log=[dict(x) for x in (sch.sub_log or [])],
+                # the full-step attempts' pass series (ARK3 comparator spec v2 1b; record only, additive)
+                attempt_du=rec.get("attempt_du"), attempt_modes=rec.get("attempt_modes"),
+                attempt_Lrefresh_at=rec.get("attempt_Lrefresh_at"),
+                attempt_passes=[[{k: ps.get(k) for k in ("k", "d", "D", "c", "q_phi", "q_phi_uncapped", "q_D", "bound",
+                                                         "stop", "reject", "net_on")} for ps in (a.get("passes") or [])]
+                                for a in (g7.get("attempts") or [])])
+
+
 def completed_kind(rec):
     """accepted (attempt 0 accepted) | retry (a later attempt of the formula accepted) | fallback (sub-steps)"""
     if rec is None:
@@ -959,18 +993,39 @@ def completed_kind(rec):
     return "accepted" if len(att) <= 1 else "retry"
 
 
-def completed_step(cx, net, S, h, hid, ustar, uref, norm, enorm, srec=None, S_new=None):
+def completed_step(cx, net, S, h, hid, ustar, uref, norm, enorm, srec=None, S_new=None, substep_net="off", detail=False,
+                   fallback_schedule="ramp", pieces=False, piece_start="auto", keep_iterates=False):
     """the step AS PAID, completed (spec section 3): the production g7 step (net = None: plain Picard) replayed from the
     recorded state, once COUNTED on a fresh ledger (its rec['ledger'] = the whole step: every attempt, retry, rejected
     pass and sub-step) and timed REPLAY_WARM + median of REPLAY_REPS (device-synced; the first call's excess = compile,
     apart); no data recorder (production wall).  With srec / S_new (the recorded step of this arm) the counted replay is
     checked against the record: end state to REPLAY_MATCH, ledger key by key except 'kappa' (the recorder evaluates kappa
-    per pass row; production does not).  Returns dict(kind, counts, wall, wall_all, compile_s, e, e_raw, e_ref, ...)."""
-    sch = make_scheme(cx, net)
+    per pass row; production does not).  Returns dict(kind, counts, wall, wall_all, compile_s, e, e_raw, e_ref, ...).
+    Fallback study (spec FALLBACK_STUDY_3D_spec.md v1): substep_net = rhem3's switch A for both the counted and the timed
+    replays; detail=True adds out['detail'] (the step record's attempt / rejection fields and counters, the per-sub-step
+    pass log rhem3 sub_log); the defaults give exactly the earlier output.
+    ARK3 comparator spec v2 1b: fallback_schedule = rhem3's option ('ramp' default | 'halves') for both replays;
+    pieces=True adds out['pieces'] = rhem3 piece_log of the counted replay (one entry per sub-step fallback piece: size,
+    depth, passes, rates, net passes, ledger 'comp|key', end state u_end -- the caller strips u_end) with each piece's
+    wall = the median over REPLAY_REPS EXTRA replays with the piece log on (the step wall is timed with it OFF, so it
+    stays like-for-like with job 27483236's), feature builds excluded as for the step (n_net x the per-call feature-build
+    wall, in its own field).  piece_start = rhem3's option ('auto' default); keep_iterates = the counted replay's piece log
+    also keeps every pass iterate (diagnostics; the caller pops them)."""
+    sch = make_scheme(cx, net, substep_net=substep_net, fallback_schedule=fallback_schedule, piece_start=piece_start)
+    if detail:
+        sch.sub_log = []                                 # the per-sub-step log (record only), this replay's solves
+    if pieces:
+        sch.piece_log = []                               # the per-piece log (record only), this replay's pieces
+        sch.piece_keep_iterates = bool(keep_iterates)
     S2, rec = replay_step(cx, sch, S, h, hid)
     if S2 is None:
-        return dict(kind="never_completed", why=rec, counts={}, wall=float("nan"), e=float("nan"), e_ref=float("nan"),
+        out0 = dict(kind="never_completed", why=rec, counts={}, wall=float("nan"), e=float("nan"), e_ref=float("nan"),
                     e_raw=float("nan"))
+        if detail:
+            out0["detail"] = dict(sub_log=list(sch.sub_log), substep_net=dict(sch.subnet))
+        if pieces:
+            out0["pieces"] = list(sch.piece_log)
+        return out0
     u = S2["u"]
     out = dict(kind=completed_kind(rec), step_kind=rec.get("kind"), counts=step_total(rec), npass=rec.get("npass"),
                n_retry=rec.get("n_retry"), reason=rec.get("fallback_reason") or rec.get("attempt_reason"),
@@ -986,7 +1041,12 @@ def completed_step(cx, net, S, h, hid, ustar, uref, norm, enorm, srec=None, S_ne
         out["replay_equals_recorded"] = bool(_fin(du) and du <= REPLAY_MATCH and nk(rec.get("ledger")) ==
                                              nk(srec.get("ledger")) and rec.get("kind") == srec.get("kind"))
         out["recorded_counts"] = step_total(srec)
-    sch_t = make_scheme(cx, net)
+    if detail:
+        out["detail"] = step_detail(rec, sch)
+    if pieces:
+        out["pieces"] = list(sch.piece_log)
+    sch_t = make_scheme(cx, net, substep_net=substep_net, fallback_schedule=fallback_schedule, piece_start=piece_start)
+    plogs = []
 
     def timed():
         S3, why = replay_step(cx, sch_t, S, h, hid)
@@ -1007,6 +1067,19 @@ def completed_step(cx, net, S, h, hid, ustar, uref, norm, enorm, srec=None, S_ne
         dd = u_ - S["um"]
         feat1 = wall_median(lambda: feat_build(net, dd, u_, S["um"], fl.kappa(u_), fl, h, cx["prob"].xp))[0]
     fx = n_net * feat1
+    if pieces:                                           # per-piece wall: REPLAY_REPS extra replays, piece log on
+        sch_p = make_scheme(cx, net, substep_net=substep_net, fallback_schedule=fallback_schedule, piece_start=piece_start)
+        for _ in range(REPLAY_REPS):
+            sch_p.piece_log = []
+            replay_step(cx, sch_p, S, h, hid)
+            plogs.append([float(x["wall_s"]) for x in sch_p.piece_log])
+        tw = [x for x in plogs if len(x) == len(out["pieces"])]
+        for j, pc in enumerate(out["pieces"]):
+            ws = [x[j] for x in tw]
+            raw = float(np.median(ws)) if ws else float("nan")
+            fxp = int(pc.get("n_net", 0)) * feat1
+            pc.update(wall_counted_replay_s=pc.pop("wall_s", None), wall_s=raw - fxp, wall_with_features_s=raw,
+                      wall_feat_excluded_s=fxp, wall_all_s=ws, wall_n=len(ws))
     out.update(wall=m_ - fx, wall_with_features=m_, wall_feat_excluded=fx, feat_build_wall_each=feat1, n_net_calls=n_net,
                wall_all=[t - fx for t in ts], wall_mean_min_max=[float(np.mean(ts)) - fx, min(ts) - fx, max(ts) - fx],
                compile_s=max(0.0, cold - m_),

@@ -132,7 +132,8 @@ def feas(root, select_path, splits=('train', 'val')):
     for arm in N1U.ARMS:
         sp = M3.layer_spec('nn1d7', N1U.n_channels(arm), 5)
         macs[arm] = M3.macs_per_point(sp, 'sep')
-    return dict(table=rows, start_costs=start_costs(macs), note='rho_R = 1 by definition; q >= 1 band first')
+    return dict(table=rows, start_costs=start_costs(macs), note='rho_R = 1 by definition; q >= 1 band first',
+                family_filter=UD.family_filter(UD.load_selection(select_path)))
 
 
 def feas_md(F):
@@ -190,7 +191,7 @@ def apriori(root, select_path, model_dir, lanes, splits=('val', 'train')):
                          rho_H_med=_q([x['rho_H'] for x in G], 50), truth_floor=sum(x['truth_floor'] for x in G),
                          q_none=sum(x['qn'] for x in G)))
     return dict(model=model_dir, name=m.get('name'), arm=arm, weights_sha256=m.get('weights_sha256'), lanes=list(lanes),
-                n_nonfinite_rho=nonfinite, table=rows)
+                n_nonfinite_rho=nonfinite, table=rows, family_filter=UD.family_filter(UD.load_selection(select_path)))
 
 
 def apriori_md(A):
@@ -310,6 +311,7 @@ def online(root, select_path, lane, splits=('train', 'val')):
     out.sort(key=lambda r: (BAND_ORDER.index([N1U.band_name(i) for i in range(3)].index(r['band'])), r['split'],
                             r['case'], r['rung']))
     return dict(lane=lane, table=out, verdicts_q_ge_1=verdicts, acc_tol=ACC_TOL,
+                family_filter=UD.family_filter(UD.load_selection(select_path)),
                 note=('per-step means per (cell, q band); wall excludes the NN1 feature build (own column feat_wall); '
                       'pre_nn1_wall = the step work before NN1 (for inputs free it holds the u_R right-hand side that rhem3 '
                       'still builds); the band of a step is the base run q_geo at the same step index; an accepted '

@@ -172,11 +172,33 @@ def load_selection(path):
     s = D._rjson(path)
     if s.get('rule') != SELECT_RULE:
         raise SystemExit('REFUSED: %s is selection rule %r, not %r' % (path, s.get('rule'), SELECT_RULE))
+    if not isinstance(s.get('family_filter'), dict) or 'exclude' not in s['family_filter']:
+        raise SystemExit('REFUSED: %s has no family_filter stamp' % path)
     return s
 
 
+def excluded_families(sel):
+    """the families a selection excludes (its family_filter stamp; load_selection refuses a file without one)"""
+    return tuple(sorted((sel.get('family_filter') or {}).get('exclude') or ()))
+
+
+def family_filter(sel):
+    return sel.get('family_filter')
+
+
 def selected_cells(sel, split):
-    return [(c['case'], c['rung']) for c in sel['cells'] if c['split'] == split and c['selected']]
+    """[(case, rung)] of the split's selected cells; every stage reads its cells here.  A selected cell of an excluded
+    family (a hand-edited / inconsistent selection file) is REFUSED, never passed on"""
+    from ml3d.g7 import famfilter as FF
+    ex = excluded_families(sel)
+    out = []
+    for c in sel['cells']:
+        if c['split'] == split and c['selected']:
+            if c.get('family_excluded') or FF.family_of(c) in ex:
+                raise SystemExit('REFUSED: the selection names %s/%s/%s (family %s) as selected, but its filter '
+                                 'excludes %s' % (c['split'], c['case'], c['rung'], c.get('family'), list(ex)))
+            out.append((c['case'], c['rung']))
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ nets
@@ -206,7 +228,8 @@ def _q_geo(srec):
     return float(math.exp(sum(math.log(x) for x in v) / len(v))) if v else None
 
 
-def generate_run(root, lane, split, case, label, rung, net_dir=None, first_step=True, ctx=None, verbose=True):
+def generate_run(root, lane, split, case, label, rung, net_dir=None, first_step=True, ctx=None, verbose=True,
+                 family_filter=None):
     """one (case, rung) run of a lane -> NN1 records (resumable: a finished run is skipped)"""
     if lane not in SETS:
         raise SystemExit('--lane %r: one of %s' % (lane, sorted(SETS)))
@@ -367,7 +390,7 @@ def generate_run(root, lane, split, case, label, rung, net_dir=None, first_step=
     meta = dict(label=label, key=key, split=split, case=case, lane=lane, set=SETS[lane], family=C['family'],
                 params=C['params'], rung=R, Nt=Nt, dt=dt, n_dt=n_dt, t0=t0, T=T, T_end=T_end, tau=C['plan']['tau'],
                 h_rk3=C['h_rk3'], rules='g7', opts={k: sch.o[k] for k in sorted(sch.o) if k != 'inloop_record'},
-                finished=bool(ok), fail=err, net=info, first_step=fs, draw_rule=DRAW_RULE, seed=SEED,
+                finished=bool(ok), fail=err, net=info, first_step=fs, draw_rule=DRAW_RULE, seed=SEED, family_filter=family_filter,
                 nn1_per_run=NN1_PER_RUN, n_candidates=len(cand), selected=sel, n_selected=len(sel), stats=stats,
                 n1u_tot=getattr(sch, 'n1u_tot', None), counters=counters, wall=wall_run, wall_targets=time.time() - t2,
                 code_hash=code_hash(), info=C['info'], solve_tol=os.environ.get('S5_SOLVE_TOL'),
@@ -395,7 +418,7 @@ def generate(root, lane, split, case, select_path, net_dir=None, first_step=True
         mp = os.path.join(sdir(root, lane, split), c, l, 'meta.json')
         if ctx is None and not (os.path.exists(mp) and D._rjson(mp).get('finished') is not None):
             ctx = D.make_case(case, root)
-        generate_run(root, lane, split, c, l, n, net_dir, first_step, ctx=ctx)
+        generate_run(root, lane, split, c, l, n, net_dir, first_step, ctx=ctx, family_filter=family_filter(sel))
 
 
 # ------------------------------------------------------------------------------------------------ loaders
@@ -447,7 +470,13 @@ def check(root, lane, split, select_path):
     sel = load_selection(select_path)
     want = selected_cells(sel, split)
     rep = dict(lane=lane, split=split, set=SETS[lane], runs=0, finished=0, failed=0, records=0, with_target=0,
-               after_fallback=0, problems=[], per_cell={})
+               after_fallback=0, problems=[], per_cell={}, family_filter=family_filter(sel), runs_per_family={})
+    ex = excluded_families(sel)
+    for case, lab, dd, m in runs(root, lane, split) or []:   # EVERY run of the set: none of an excluded family may exist
+        fam = m.get('family') or D._family_of(case)
+        rep['runs_per_family'][fam] = rep['runs_per_family'].get(fam, 0) + 1
+        if fam in ex:
+            rep['problems'].append('%s: a run of the excluded family %s exists in the set' % (dd, fam))
     seen = []
     for case, lab, dd, m in runs(root, lane, split, want) or []:
         seen.append((case, lab))

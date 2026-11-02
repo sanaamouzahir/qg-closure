@@ -49,7 +49,7 @@ chk $D/ml3d/g7/features.py 2d3c8ad0afecdcacafc244bc554630c63db4c9f844ea1cc78c68e
 chk $D/ml3d/g7/models.py 202cf44e6a8d71cb618cb64c80b589734e4138038add26b4df5cbaff289acd46
 chk $D/ml3d/g7/data.py ff12b0afe39bd4fbf9c572e54d75d5fbe73013ba7ab5d7ce53f69cb4ac89373e
 chk $D/ml3d/g7/train.py 4b7da5a7b0f10af07681017157a26370bcce0fa7085eba896aa6e96217b8e4fd
-chk $D/ml3d/g7/validate.py e1f4567569f2949d42b0fdf5b2e694b1169644464c90c0828373afc4ee4d8d91
+chk $D/ml3d/g7/validate.py 385c36e8fadf19bbc3c9d14e42fb019fc337e19ea1e9ac000a9763a829343850
 chk $D/ml3d/g7/init_dil2t_c23_o5_d3_seed0.npz 78077e3cf04aade3281416692f3282824401f87685486bfc43add7e0cb58a7a4
 chk $D/ml3d/__init__.py 2e30c00be86ddc21b26cea37beec70a0e7a965c81348284c1b37fc265beade16
 chk $D/ml3d/fields3d.py 371fd3b39c0e4d32f985948b384f19eabd5fe1b65dcd721bf5bb6881a4ff2404
@@ -81,11 +81,12 @@ chk $D/experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uni
 chk $D/experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/setup/numerical_setup.json aaae1b55463b101a7f6079094497bd537d495e74aea1d994faac958ed78c0e6e
 chk $D/ml3d/nn1u.py 191520d34c79fe41898607f1638eb3cd507bd08c48b3b17e2da44efcadca9f43
 chk $D/ml3d/g7/nn1u_scheme.py d7053c967c7631bde84a95820d2ee80e5d7ecf6dc3a09d35dd8278efb86ebcf0
-chk $D/ml3d/g7/nn1u_data.py 658aeacdeee4853948b9796ac021cc4d0bebbf60f1ced3c3b846223a9d8f02e2
-chk $D/ml3d/g7/nn1u_train.py 26c8262097ac93ff4544999a3e24b69062027b8cc5ccee44e3b9aa459f33e7fa
-chk $D/ml3d/g7/nn1u_validate.py 85d5530ca024028d9b1828067f4efd6b5da611035f7d71072b906e40002b2d5b
+chk $D/ml3d/g7/nn1u_data.py 91f29d29055cf522427d028c39b49d24745f9db669c50094e1fc395925edc718
+chk $D/ml3d/g7/nn1u_train.py 873039594ae1c8d78f1074e3d3743b9a74b36a6e28a61d8e230933a3a451985b
+chk $D/ml3d/g7/nn1u_validate.py a5cbf1495e3347614b5d686d15ced6326a98a5256048cf0e462ef4d5c1440f1b
 chk $D/ml3d/nn12.py 61e0246560cdb09bf70d80f9b85f80a6f5d704ed3daa3a9ffd682618e763b61f
 chk $D/ml3d/models3d.py af00fa9ca2ac46609cdbef8decf5731e5a853b157a8d32533dc12167036cc046
+chk $D/ml3d/g7/famfilter.py b76d3fa78f1d45f97ee60187ab596ab74d32b473060888a56e409b0010c2abd9
 #SHA-END
 if [ -z "$DRY" ]; then
   $PY -c "import jax; d = jax.devices()[0]; assert d.platform == 'gpu', d; print('== GPU visible to JAX:', d.device_kind)" || { echo "== NO GPU visible to JAX: refusing to run"; exit 3; }
