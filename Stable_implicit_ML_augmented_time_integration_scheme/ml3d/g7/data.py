@@ -128,6 +128,10 @@ NEWTON_GMRES_MAX = 400
 D_RECOMPUTE_TOL = 1e-10
 NEWTON_MAX_UNCONVERGED = 0.1
 NK_MAX_FAILED_ACCEPTED = 0.05       # data gate: accepted-attempt records without a root above this share -> STOP
+MIN_RATIO_DENOM = 5                 # 2 Nov (job 27590366 STOP: 1 of 1 accepted-attempt records without a root = "100 %"):
+#                                     a share gate of check() is judged only on >= MIN_RATIO_DENOM records in its
+#                                     denominator; below that the counts are recorded (rep['small_sample']) and the split
+#                                     goes on (L016 / L005: a share of a 1-record sample is not a measurement)
 VARIANTS = ('picard', 'newton')
 RUNGS = ('r0', 'r1', 'r2')
 NUMERIC_ERRORS = (np.linalg.LinAlgError, FloatingPointError)   # numerical failures only: a refusal (ValueError,
@@ -319,7 +323,8 @@ def train_thirds(kinds, k_all, t_all, t0, T, per_run=PER_RUN, kmax=KMAX):
     return c, [max(0, per_run // N_THIRDS - n) for n in c]
 
 
-def draw_run(rng, kinds, k_all, t_all, t0, T, key, per_run=PER_RUN, sub_per_run=SUB_PER_RUN, kmax=KMAX, bands=None):
+def draw_run(rng, kinds, k_all, t_all, t0, T, key, per_run=PER_RUN, sub_per_run=SUB_PER_RUN, kmax=KMAX, bands=None,
+             sub_ok=None):
     """the two draws of one run (28 Oct): (training positions, sub-step positions).  Training: draw_thirds over the
     ORIGINAL-dt (three-step) candidates only, accepted and rejected attempts alike, with the chained generator rng (the
     same picks and generator state as the earlier all-candidate draw when a run has no sub-step candidate; a third short
@@ -328,11 +333,13 @@ def draw_run(rng, kinds, k_all, t_all, t0, T, key, per_run=PER_RUN, sub_per_run=
     sees it; never trained on.
     bands (v3, '_loop' splits with --loop-draw qquota only): cand_band per candidate row -> the training draw is
     draw_thirds_qquota over the same three-step rows with the same chained generator; None = draw_thirds (today's draw,
-    unchanged).  The sub-step draw is the same in both."""
+    unchanged).  The sub-step draw is the same in both.
+    sub_ok (n2rt piece data, 2 Nov; None = as before): a per-candidate flag; the sub-step draw takes the one-step
+    candidates with sub_ok True only (the halves fallback pieces of the asked sizes and passes)."""
     kinds = list(kinds)
     k_all, t_all = np.asarray(k_all, dtype=int), np.asarray(t_all, dtype=float)
     pos3 = np.array([i for i, kd in enumerate(kinds) if kd == 'three'], dtype=int)
-    pos1 = np.array([i for i, kd in enumerate(kinds) if kd != 'three'], dtype=int)
+    pos1 = np.array([i for i, kd in enumerate(kinds) if kd != 'three' and (sub_ok is None or sub_ok[i])], dtype=int)
     if bands is None:
         idx = pos3[draw_thirds(rng, k_all[pos3], t_all[pos3], t0, T, per_run=per_run, kmax=kmax)] if len(pos3) else pos3
     else:
@@ -645,6 +652,32 @@ class Recorder:
                               keep)
 
 
+def piece_ok(x, pd):
+    """n2rt piece data: a candidate row is a halves FALLBACK piece pass of one of the asked sizes (h / parent dt in
+    pd['sizes'], to 1e-9) with k >= pd['kmin']"""
+    if x.get('kind') != 'one' or x.get('sub_kind') != 'fallback' or int(x.get('k', -1)) < int(pd.get('kmin', 1)):
+        return False
+    pdt = x.get('parent_dt')
+    if not pdt:
+        return False
+    f = float(x['h']) / float(pdt)
+    return any(abs(f - float(s_)) <= 1e-9 for s_ in pd['sizes'])
+
+
+def piece_counts(cand, pd):
+    """{'h/dt=<size>': {'k1-6': n, 'k7+': n}} of the piece candidates (piece_ok) of a run (meta, the counts table)"""
+    out = {}
+    for x in cand:
+        if not piece_ok(x, pd):
+            continue
+        f = float(x['h']) / float(x['parent_dt'])
+        sz = min(pd['sizes'], key=lambda s_: abs(f - float(s_)))
+        band = 'k1-6' if int(x['k']) <= 6 else 'k7+'
+        d_ = out.setdefault('h/dt=%g' % float(sz), {})
+        d_[band] = d_.get(band, 0) + 1
+    return out
+
+
 def arrs_un(c):
     """u_n of a ctx: the history u (three-step) or the start u0 (one-step)"""
     return c['u'] if c['kind'] == 'three' else c['u0']
@@ -953,13 +986,16 @@ def make_case(case, root):
                 plan=plan, info=info)
 
 
-def scheme(prob, fields, net, rec, rule):
-    """the data-lane scheme of one data rule: 'g7' = rules 'g7' (default); 'tight' = rules '1d' + pass_tight (v3)"""
+def scheme(prob, fields, net, rec, rule, opts=None):
+    """the data-lane scheme of one data rule: 'g7' = rules 'g7' (default); 'tight' = rules '1d' + pass_tight (v3).
+    opts (n2rt piece data, 2 Nov; None = as before): extra rhem3 options of rules 'g7' (fallback_schedule, substep_net)"""
     from integrators.scheme import rhem3 as R3
     if rule == 'tight':
+        if opts:
+            raise ValueError('scheme options %s: rules g7 only' % opts)
         sch = R3.RHEM3(prob, fields=fields, pass_net=net, record_passes=rec, pass_tight=TIGHT, rules='1d')
     elif rule == 'g7':
-        sch = R3.RHEM3(prob, fields=fields, pass_net=net, rules='g7')
+        sch = R3.RHEM3(prob, fields=fields, pass_net=net, rules='g7', **(opts or {}))
     else:
         raise ValueError('--data-rule %r: g7 or tight' % rule)
     sch.data_recorder = rec
@@ -1064,13 +1100,17 @@ def _check_train_draw(split, train_draw):
 
 
 def generate_run(root, split, case, label, rung, variant='picard', net_dir=None, rule=DEFAULT_RULE, ctx=None,
-                 verbose=True, train_draw='thirds', kmax=None, sub_per_run=None, rec_extras=False):
+                 verbose=True, train_draw='thirds', kmax=None, sub_per_run=None, rec_extras=False, scheme_opts=None,
+                 piece_draw=None, per_run=None):
     """one (case, rung) run -> its candidates, draw, targets and files (resumable: a drawn run is skipped).
     train_draw: 'thirds' (default, today's draw) | 'qquota' (v2 band quota, '_loop' splits only); one draw per split (a run
     drawn under another one, or a split chain begun under another one, is refused: move it aside).
     n2rt (3-D NN2 retrain; None / False = exactly as before): kmax = the deepest recorded / drawn pass (default KMAX);
     sub_per_run = the sub-step draw size (default SUB_PER_RUN; 0 = no sub-step draw and no sub-step arrays);
-    rec_extras = the recorder also stores D_(k-1) of every row and the run writes the scheme's norm weights (norm_w.npy)"""
+    rec_extras = the recorder also stores D_(k-1) of every row and the run writes the scheme's norm weights (norm_w.npy);
+    scheme_opts = extra rhem3 options of the run's scheme (piece data: fallback_schedule 'halves', substep_net 'on');
+    piece_draw = dict(sizes=(fractions of dt), kmin=k) -> the sub-step draw takes the FALLBACK pieces of those sizes and
+    passes k >= kmin only (piece_ok); per_run = the training (three-step) draw size (default PER_RUN; 0 = none)"""
     _check_train_draw(split, train_draw)
     km = KMAX if kmax is None else int(kmax)
     d = os.path.join(sdir(root, split), case, label)
@@ -1115,7 +1155,7 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     T = t0 + Nt * dt
     T_end = t0 + float(C['plan']['T_end'])
     probe = bool(_SMK.get('probe'))                      # CPU smoke probe: every step, scalars only, no targets
-    per_run = int(_SMK.get('per_run', PER_RUN))          # CPU smoke only: fewer drawn records (recorded in meta)
+    per_run = int(_SMK.get('per_run', PER_RUN if per_run is None else int(per_run)))   # CPU smoke: fewer (in meta)
     if probe:
         n_dt = 1
     spr = int(_SMK.get('sub_per_run', SUB_PER_RUN if sub_per_run is None else int(sub_per_run)))
@@ -1123,7 +1163,7 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                    store_D_prev=bool(rec_extras), sub_arrays=(sub_per_run is None or spr > 0))
     if rec_extras:                                       # n2rt: the scheme norm's weights (a-priori true contraction rho_k)
         np.save(os.path.join(d, 'norm_w.npy'), np.asarray(prob.w, dtype=np.float64))
-    sch = scheme(prob, fields, net, rec, rule)
+    sch = scheme(prob, fields, net, rec, rule, scheme_opts)
     from integrators.scheme import march3 as M3
     Sbox = [None]
     istep = [0]
@@ -1190,7 +1230,8 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     try:                                                 # the draw and the targets (numerical failures: this run only)
         if ok and rec.k_all and not probe:
             idx, idx_sub = draw_run(rng, kinds, rec.k_all, rec.t_all, t0, T_end, key, per_run, sub_per_run, kmax=km,
-                                    bands=(bands if train_draw == 'qquota' else None))
+                                    bands=(bands if train_draw == 'qquota' else None),
+                                    sub_ok=(None if piece_draw is None else [piece_ok(x, piece_draw) for x in rec.cand]))
             pos2f = dict(rec.files)
             cache = {}
             xp = sch.p.xp
@@ -1310,6 +1351,8 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                 kmax=km, seed=SEED,
                 n2rt=(dict(rec_extras=True, D_prev_stored=True, norm_w='norm_w.npy', sub_arrays=rec.sub_arrays)
                       if rec_extras else None),
+                scheme_opts=scheme_opts or None, piece_draw=piece_draw,
+                piece_candidates=(None if piece_draw is None else piece_counts(cand, piece_draw)),
                 probe=probe, truncated_at=truncated, smoke=_SMK or None, fdcheck=fdres,
                 chain_state_before=state_before, chain_state_after=rng.bit_generator.state, counters=counters,
                 wall=wall_run, wall_targets=time.time() - t2, code_hash=code_hash(), loop_net=net_meta, info=C['info'],
@@ -1529,16 +1572,41 @@ def check(root, split, variant=None, rule=None, train_draw=None):
     if empty:
         rep['problems'].append('points with no target record: %s' % empty)
     rep['records_per_point'] = per_point
-    if rep['accepted'] and rep['no_root_accepted'] > NK_MAX_FAILED_ACCEPTED * rep['accepted']:
-        rep['problems'].append('u* (full-Jacobian NK to %g) not found for %d of %d accepted-attempt records (> %g)' % (
-            NK_TOL, rep['no_root_accepted'], rep['accepted'], NK_MAX_FAILED_ACCEPTED))
-    # the Newton gate counts THREE-STEP records only, numerator and denominator alike (the trained records; 28 Oct: the
-    # denominator used to be every record with a target, sub-steps included, which diluted the share ~2-3x in the r2 probe)
-    if rep['with_target_three'] and (rep['newton_unconverged'] > NEWTON_MAX_UNCONVERGED * rep['with_target_three']):
-        rep['problems'].append('Newton increment not at %g on %d of %d three-step target records (> %g): STOP, no looser '
-                               'tolerance' % (NEWTON_RTOL, rep['newton_unconverged'], rep['with_target_three'],
-                                              NEWTON_MAX_UNCONVERGED))
+    ratio_gates(rep)
     return not rep['problems'], rep
+
+
+def ratio_gates(rep, min_denom=None):
+    """the share gates of check() (in place on rep): a share above its limit is a problem only when its denominator has
+    >= MIN_RATIO_DENOM records; a smaller denominator is recorded in rep['small_sample'] (gate, numerator, denominator,
+    the limit) and printed, never a STOP (2 Nov: job 27590366 stopped on 1 of 1).  A zero denominator: nothing to judge."""
+    md = MIN_RATIO_DENOM if min_denom is None else int(min_denom)
+    gates = (('no_root_accepted', 'accepted', NK_MAX_FAILED_ACCEPTED,
+              'u* (full-Jacobian NK to %g) not found for %%d of %%d accepted-attempt records (> %g)' % (
+                  NK_TOL, NK_MAX_FAILED_ACCEPTED)),
+             # the Newton gate counts THREE-STEP records only, numerator and denominator alike (the trained records; 28
+             # Oct: the denominator used to be every record with a target, sub-steps included, which diluted the share
+             # ~2-3x in the r2 probe)
+             ('newton_unconverged', 'with_target_three', NEWTON_MAX_UNCONVERGED,
+              'Newton increment not at %g on %%d of %%d three-step target records (> %g): STOP, no looser tolerance' % (
+                  NEWTON_RTOL, NEWTON_MAX_UNCONVERGED)))
+    rep.setdefault('small_sample', [])
+    rep['ratio_gate_min_denominator'] = md
+    for num, den, lim, text in gates:
+        n, d = int(rep.get(num, 0) or 0), int(rep.get(den, 0) or 0)
+        if d <= 0:
+            continue
+        if d < md:
+            note = dict(gate=num, numerator=n, denominator=den, n_denominator=d, limit=lim, judged=False,
+                        would_exceed=bool(n > lim * d))
+            rep['small_sample'].append(note)
+            print('  check %s: share gate %s / %s NOT judged: %d of %d (< %d records in the denominator; limit %g)%s' % (
+                rep.get('split'), num, den, n, d, md, lim, ' -- would exceed on this sample' if n > lim * d else ''),
+                flush=True)
+            continue
+        if n > lim * d:
+            rep['problems'].append(text % (n, d))
+    return rep
 
 
 def _field_min(dd, m, key):

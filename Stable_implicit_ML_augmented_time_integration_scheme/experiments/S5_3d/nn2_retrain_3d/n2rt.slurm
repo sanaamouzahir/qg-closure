@@ -15,8 +15,14 @@
 # records at two new CFL rungs per family, passes 0-20, out of the loop (plain Picard) and in the loop (Picard + 66884ca4);
 # arms A (new data) then, if the pre-registered gate passes, B (+ new inputs) [and C (+ weighted loss): N2RT_ARMS=A,B,C];
 # warm start 66884ca4 (sha verified, STOP on mismatch), step-0 equality asserted; a-priori validation per cell (EV, true
-# rho_k); costing on the 8 high-q cells of job 27483236 (its plain / Newton / RK3 items reused) incl. classical Anderson.
+# rho_k); costing on the 8 high-q cells of job 27483236 incl. classical Anderson.
 # Arm C is OFF by default: the estimate with C is ~24.5 GPU-h > 22 h (spec item 11: drop C first; LOG D9).
+# 2 Nov (Sanaa: the 3-D strategy is NN2 + halves): the costing is under the HALVES strategy (each arm's net in the attempt
+# and in every piece; the Anderson twin in both), part C's reference arms (job 27632634) reused; the accept rule vs
+# plain_halves AND nn2_halves_subnet (66884ca4).  The data stage resumes: job 27590366's 15 out-of-loop runs are on disk
+# (skipped, re-checked with the small-sample rule); the 15 in-loop runs are NOT on disk (N2RT_LOOP_DATA=on, the spec
+# default, generates them; off = out-of-loop records only).  Switches: N2RT_PIECE_DATA (off; the halves pieces as
+# records, new marches), N2RT_COST_RAMP (off; the 1 Nov ramp light arms).
 # PREPARED; submitted by the launcher (the coder never submits):
 #   mkdir -p $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/nn2_retrain_3d/run_20261101/log
 #   cd <code tree>/experiments/S5_3d/nn2_retrain_3d && sbatch --export=ALL,S5_CODE_ROOT=<code tree> n2rt.slurm
@@ -32,6 +38,10 @@ D=$CODE_ROOT
 OUT=${N2RT_OUT:-$MAIN/experiments/S5_3d/nn2_retrain_3d/run_20261101}
 C3DOUT=$OUT/cost
 HQ=$MAIN/experiments/S5_3d/cost_like_1d/run_highq          # job 27483236's output (read only: copied from)
+PARTC=${N2RT_PARTC:-$MAIN/experiments/S5_3d/ark3_comparator/run_ark3cmp}   # job 27632634's part C (read only)
+LOOPDATA=${N2RT_LOOP_DATA:-on}
+COSTRAMP=${N2RT_COST_RAMP:-off}
+export N2RT_PIECE_DATA=${N2RT_PIECE_DATA:-off}
 POOLG=/orcd/pool/005/sanaamz/S5_3d/g7port/v4
 WARM=$POOLG/models/n2_v3_3d_picard_loop1_noslab
 WARMSHA=66884ca4ca914d2aad492d2f3e87594ad220c2d5e7d9d7f5b70ce8b571fc15ab
@@ -48,13 +58,20 @@ export PYTHONDONTWRITEBYTECODE=1
 unset JAX_PLATFORMS
 echo "== n2rt (GPU)  code root $CODE_ROOT (deployed: $(head -1 $CODE_ROOT/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  out $OUT"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_RESTART_COUNT:-0}  arms $ARMS${DRY:+  DRY RUN}"
+echo "== switches: in-loop data $LOOPDATA, piece data $N2RT_PIECE_DATA, ramp costing $COSTRAMP; part C (reused) $PARTC"
 NG=0
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN (nn2_retrain_3d/code/n2rt_stamp.py)
-chk $D/experiments/S5_3d/nn2_retrain_3d/code/n2rt_stages.sh 12f2116f35ede7e182b51dc980b74c44225d70d5663b4ec07fdb281f1f2ba2e5
-chk $D/ml3d/g7/n2rt.py ca8261264b376e862d6c4ed99314818c1cbe8318fa7fff7c41fae73d3f66c9de
-chk $D/ml3d/g7/data.py 751fd72980d1e05f3163fc581866e18b44e75bbd8f1236cc14fcb3c24ca055f2
+chk $D/experiments/S5_3d/nn2_retrain_3d/code/n2rt_stages.sh b1d6b4a413619ffc70a62bf785d5f75c6e3befcec029807981cc3c3f70cc0131
+chk $D/experiments/S5_3d/nn2_retrain_3d/code/n2rt_halves.py a1cd39495eb853e5cfab441569da7dcc3673a016cf58b0b857de7fbbd653c081
+chk $D/experiments/S5_3d/ark3_comparator/code/a3c.py 79e44cb4eb36bb330d88c48ca51360b6f061ad7551e6c1214490fbfb9643ee65
+chk $D/experiments/S5_3d/ark3_comparator/code/a3c_metrics.py d6eaab7b7d1245c3bd62bef62104d977f07c39f15195b802e36b1aea32dd13e2
+chk $D/experiments/S5_3d/ark3_comparator/code/a3c_report.py 1aeb2dfad700514b08b314a108177bc955dbb5e8cbc093338bc1f0c489a470ae
+chk $D/experiments/S5_3d/ark3_comparator/code/a3c_hunits.py ff0bbb6841e55c270593d9323c9597506a20344f444d02bd125fde0a4710181a
+chk $D/experiments/S5_3d/fallback_study/code/fbs.py 1507ab014c043aee5a1d6cd026db1f0da132f8a04d745a92ed8e5c1a7c0ad1e5
+chk $D/ml3d/g7/n2rt.py f046ab177769995b2e09c84654ac6cdfd1d4be1240d13b588dd1e1ff28bcdd51
+chk $D/ml3d/g7/data.py 26d0a608f8457066bf378fca3a246ba385809e14f77041af08df314c76f84615
 chk $D/ml3d/g7/train.py 4b7da5a7b0f10af07681017157a26370bcce0fa7085eba896aa6e96217b8e4fd
 chk $D/ml3d/g7/features.py 4a37ce7a0f82b8cf97636a7d0e3ce8c321ce5ed534d86ce240ad49bc650fad43
 chk $D/ml3d/g7/models.py c8d42d96961b96f0a37df5d95403f61e8184dd37e0b20e48b174b89205b45309
@@ -68,11 +85,11 @@ chk $D/ml3d/fields3d.py 371fd3b39c0e4d32f985948b384f19eabd5fe1b65dcd721bf5bb6881
 chk $D/ml3d/features3d.py 7928c5c65be67dec233554be6fdbed033017a10a9d0f2fe93c7ab314f7d69765
 chk $D/ml3d/nnprice.py 3d913543f6732031e60a40efe13475dbe08710821d2c29a1d7599bbb76caee72
 chk $D/ml3d/models3d.py af00fa9ca2ac46609cdbef8decf5731e5a853b157a8d32533dc12167036cc046
-chk $D/experiments/S5_3d/cost_like_1d/code/c3d.py c618ad5cc73855db916345a6852bb4709367c0643d3c073e9fc7d125090eb09d
+chk $D/experiments/S5_3d/cost_like_1d/code/c3d.py a2b2545127bf4ce1a580f43ec57a2b5a1a1f34d4bef6df09e02e30c2d7f74de1
 chk $D/experiments/S5_3d/cost_like_1d/code/c3d_report.py 35e01f5fffc3a4ac14c123a73af97163e2139c77f1d89b666066a18bde6f977f
 chk $D/experiments/S5_3d/cost_like_1d/code/breakeven_core.py b9d5933e676a284fb639e75314123688c7ac6c71235ac1fa6ddf8ea14e361681
 chk $D/experiments/S5_3d/nn12_job/code/nnj.py c125d28f6eff398f1bb732be73d17512443d85e765b809599ddb589f70cadeb8
-chk $D/integrators/scheme/rhem3.py 6d686fa0207fadf3a85f882659a726cfa6b6a38ebba3bec9d54e4b1caa5c18a4
+chk $D/integrators/scheme/rhem3.py 909cc9438f428b422b5367e764488f0c59d428190e43951824b3b45509c842b6
 chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
 chk $D/integrators/scheme/march3.py 3aee132d5ffa156c572f7de1e16f3fbf7f281afbb4f9d4b916c5b7cb45db1a97
 chk $D/integrators/tools/ledger3d.py 0b618b8862084bcdb1ee228096dcbaca5d9877bdf6bf00a086645c836dd041b1
@@ -98,8 +115,12 @@ chk $D/experiments/P3_physics_variety/cases/SLAB_pres_Ts1_T01e-3_w0.05_g1.667_ka
 chk $D/experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/setup/case_10k0_64.json 56ff423626575bde27a5827533157500d404aa8b9ad3165fb215b1713da9a141
 chk $D/experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/setup/numerical_setup.json aaae1b55463b101a7f6079094497bd537d495e74aea1d994faac958ed78c0e6e
 #SHA-END
-[ "$NG" -ge 45 ] || { echo "== STOP only $NG file gates (restamp: python -B code/n2rt_stamp.py)"; exit 4; }
-case "$ARMS" in A|A,B|A,B,C) ;; *) echo "== STOP N2RT_ARMS=$ARMS (A, A,B or A,B,C)"; exit 4 ;; esac
+[ "$NG" -ge 51 ] || { echo "== STOP only $NG file gates (restamp: python -B code/n2rt_stamp.py)"; exit 4; }
+case "$ARMS" in A|A,B|A,B,C|A,P|A,B,P|A,B,C,P) ;; *) echo "== STOP N2RT_ARMS=$ARMS (A, A,B, A,B,C [,P])"; exit 4 ;; esac
+for v in "$LOOPDATA" "$N2RT_PIECE_DATA" "$COSTRAMP"; do
+  case "$v" in on|off) ;; *) echo "== STOP a switch is '$v' (on or off)"; exit 4 ;; esac
+done
+case "$ARMS" in *P*) [ "$N2RT_PIECE_DATA" = on ] || { echo "== STOP arm P needs N2RT_PIECE_DATA=on"; exit 4; } ;; esac
 cd $D
 # spec item 1: the warm start's sha256, verified at job start (STOP on mismatch); no jax
 $PY -B -m ml3d.g7.n2rt verify-warm --warm "$WARM" || { echo "== STOP warm start"; exit 4; }
@@ -114,6 +135,13 @@ for c in KHr_64 TGVL_64; do                                # the seed price tabl
   [ -f "$f" ] || { echo "== STOP seed price table $f missing"; exit 4; }
 done
 echo "== inputs: old pool, 27483236 items ($(ls $HQ/json/cost_breakeven_3d_like_1d/picard_loop1/items | grep -c 'json$') files), price tables: present"
+for x in plain_ramp plain_halves nn2_ramp nn2_halves_subnet; do       # part C's reference arms (reused, never re-run)
+  n=$(ls "$PARTC/json/ark3_comparator_3d/halves/$x/items" 2>/dev/null | grep -v '\.failed\.json$' | grep -c 'json$')
+  [ "$n" -ge 82 ] || { echo "== STOP part C arm $x: $n items under $PARTC (82 expected: 8 cells x their steps)"; exit 4; }
+  echo "== part C arm $x: $n items (reused)"
+done
+np_=$(ls "$PARTC/json/ark3_comparator_3d/perstep/items" 2>/dev/null | grep -c 'json$')
+echo "== part B per-step ARK3 items under part C's root: $np_ (0 = the ARK3 / RK3 columns of the halves tables stay empty)"
 $PY -B -m ml3d.g7.n2rt plan || { echo "== STOP plan"; exit 4; }
 if [ -z "$DRY" ]; then
   $PY -c "import jax; d = jax.devices()[0]; assert d.platform == 'gpu', d; print('== GPU visible to JAX:', d.device_kind)" || { echo "== NO GPU visible to JAX: refusing to run"; exit 3; }

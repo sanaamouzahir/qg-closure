@@ -73,12 +73,34 @@ SPLITS = {'trainx': {p: RUNGS_OF[p.split('_')[0]] for p in TRAIN_POINTS},
 HELD_OUT = tuple((p, r) for p in HELDOUT_POINTS for r in RUNGS_OF[p.split('_')[0]])   # held-out (case, rung) cells
 OLD_TRAIN, OLD_VAL = ('train', 'train_loop'), ('val', 'val_loop')
 NEW_TRAIN, NEW_VAL = ('trainx', 'trainx_loop'), ('valx', 'valx_loop')
+# piece data (2 Nov, PREPARED, OFF by default: N2RT_PIECE_DATA=on; Sanaa decides): the halves strategy's own map -- the
+# one-step member (Pade (2,3)) on the dt/2 and dt/4 pieces of the halves fallback, passes k >= 1 -- recorded as training
+# records (the s_<j>.npz sub-step draw of the data lane, restricted by data.piece_ok).  NO such records exist on disk (the
+# 15 out-of-loop runs of job 27590366 kept sub-step SCALARS only, under the RAMP fallback; part C of job 27632634 wrote
+# piece scalars only, no arrays): the option needs NEW marches.  Same points / rungs as trainx / valx; out of the loop =
+# plain Picard + halves; in the loop = 66884ca4 in the attempt and in every piece (the main arm's map).  The three-step
+# draw of these runs is 0 (one change: arm P = arm A + these piece records only).
+PIECE_SPLITS = {'trainp': SPLITS['trainx'], 'valp': SPLITS['valx']}
+PIECE_TRAIN, PIECE_VAL = ('trainp', 'trainp_loop'), ('valp', 'valp_loop')
+PIECE_DRAW = dict(sizes=(0.5, 0.25), kmin=1)
+PIECE_PER_RUN = 18
+PIECE_SECONDS_PER_RUN = 690 + 700        # estimate: the 15 out-of-loop runs of job 27590366 took 10300 s of marches
+#                                          (687 s / run) + 10464 s of 18 Newton targets (698 s / run) on an L40S
 EXCLUDE = 'SLABp'                                       # as 66884ca4 (famfilter default, ruling (i) of 30 Oct)
-ARMS = ('A', 'B', 'C')
-ARM_NAME = {'A': 'n2rt_A_newdata', 'B': 'n2rt_B_inputs', 'C': 'n2rt_C_lossweight'}
+ARMS = ('A', 'B', 'C', 'P')
+ARM_NAME = {'A': 'n2rt_A_newdata', 'B': 'n2rt_B_inputs', 'C': 'n2rt_C_lossweight', 'P': 'n2rt_P_pieces'}
 ARM_WORDS = {'A': 'new data only (same inputs, loss and size as the previous in-loop net)',
              'B': 'new data + new inputs (previous applied update, per-field scale ratios, progress)',
-             'C': 'new data + new inputs + loss weighted toward pass 0 and q >= 0.9'}
+             'C': 'new data + new inputs + loss weighted toward pass 0 and q >= 0.9',
+             'P': 'new data + the halves piece records (dt/2, dt/4 pieces, one-step map, k >= 1); inputs, loss and size '
+                  'of arm A'}
+
+
+def piece_data_on():
+    v = os.environ.get('N2RT_PIECE_DATA', 'off')
+    if v not in ('off', 'on'):
+        raise SystemExit('N2RT_PIECE_DATA=%r: off or on' % v)
+    return v == 'on'
 EPOCHS = 20
 C_W0, C_WQ, C_QCUT = 3.0, 3.0, 0.9
 GATE_MIN = 5
@@ -98,6 +120,8 @@ def register(splits=None, cfl=None):
     """the campaign's splits and rungs in the data lane's registries (data.EXTRA_SPLITS / EXTRA_CFL)"""
     from ml3d.g7 import data as D
     D.EXTRA_SPLITS.update(SPLITS if splits is None else splits)
+    if splits is None:
+        D.EXTRA_SPLITS.update(PIECE_SPLITS)
     D.EXTRA_CFL.update(CFL_EXT if cfl is None else cfl)
     D.set_variant('picard')
     return D
@@ -148,14 +172,116 @@ def generate(split, case, root, warm=None, want_sha=WARM_SHA):
     elif warm is not None:
         raise SystemExit('REFUSED: --warm writes the in-loop records; pass a _loop split')
     os.environ.setdefault('XLA_FLAGS', '--xla_gpu_deterministic_ops=true')
+    if D.base_split(split) in PIECE_SPLITS:              # piece data (prepared, off by default)
+        if not piece_data_on():
+            raise SystemExit('REFUSED: %s is the piece data (N2RT_PIECE_DATA=on to generate it; Sanaa decides)' % split)
+        opts = dict(fallback_schedule='halves', substep_net='on') if loop else dict(fallback_schedule='halves')
+        D.generate(root, split, case, 'picard', warm if loop else None, 'g7', train_draw='thirds', kmax=KMAX_NEW,
+                   sub_per_run=PIECE_PER_RUN, rec_extras=True, scheme_opts=opts, piece_draw=PIECE_DRAW, per_run=0)
+        return
     D.generate(root, split, case, 'picard', warm if loop else None, 'g7', train_draw='qquota' if loop else 'thirds',
                kmax=KMAX_NEW, sub_per_run=0, rec_extras=True)
+
+
+def iter_piece_records(root, split):
+    """the drawn piece records (s_<j>.npz) of a piece split, one dict at a time, labelled as data.iter_passes labels a
+    record (no rebuild: a piece record is a one-step pass k >= 1, never a three-step pass 0)"""
+    D = register()
+    for case, lab, dd, m in D.runs(root, split) or []:
+        if m.get('piece_draw') is None:
+            raise ValueError('%s: not a piece run (no piece_draw in its meta)' % dd)
+        for j in range(int(m.get('n_selected_sub', 0) or 0)):
+            r = D.read_row(os.path.join(dd, 's_%d.npz' % j))
+            r.update(case=case, label=lab, N=int(np.shape(r['u'])[-1]), split=split, Nt=m['Nt'], dt=m['dt'],
+                     family=m.get('family'), data_rule=m.get('data_rule'), pos=j)
+            yield r
+
+
+def check_pieces(split, root, want_sha=WARM_SHA):
+    """the gate of a piece split: every run finished, drawn under the piece rule (halves; substep_net 'on' + 66884ca4
+    in a _loop split), every drawn record a fallback piece pass of the asked sizes with k >= 1, finite arrays, q_in
+    present, a target only where a root was found; the share gates as data.ratio_gates (>= MIN_RATIO_DENOM)"""
+    D = register()
+    loop = split.endswith('_loop')
+    want = ['%s/%s' % (c, l) for c, l, _ in D.labels(split)]
+    rep = dict(split=split, runs=0, finished=0, records=0, with_target=0, no_root=0, no_root_accepted=0, accepted=0,
+               newton_unconverged=0, with_target_three=0, per_size={}, problems=[])
+    for case, lab, dd, m in D.runs(root, split) or []:
+        rep['runs'] += 1
+        rep['finished'] += int(bool(m.get('finished')))
+        if not m.get('finished'):
+            rep['problems'].append('%s: run not finished (%s)' % (dd, m.get('fail')))
+        so = m.get('scheme_opts') or {}
+        if so.get('fallback_schedule') != 'halves' or (so.get('substep_net') == 'on') != loop:
+            rep['problems'].append('%s: scheme options %r' % (dd, so))
+        if loop and (m.get('loop_net') or {}).get('weights_sha256') != want_sha:
+            rep['problems'].append('%s: loop net %r' % (dd, (m.get('loop_net') or {}).get('weights_sha256')))
+        if json.loads(json.dumps(m.get('piece_draw'))) != json.loads(json.dumps(PIECE_DRAW)):
+            rep['problems'].append('%s: piece draw %r' % (dd, m.get('piece_draw')))
+        if not os.path.isfile(os.path.join(dd, 'norm_w.npy')):
+            rep['problems'].append('%s: no norm_w.npy' % dd)
+    for r in iter_piece_records(root, split):
+        if int(r['k']) > 0 and 'D_prev' not in r:
+            rep['problems'].append('%s/%s s_%d: k %d without D_prev' % (r['case'], r['label'], r['pos'], int(r['k'])))
+        rep['records'] += 1
+        rep['accepted'] += int(r.get('accepted', 0))
+        f = os.path.join(D.sdir(root, split), r['case'], r['label'], 's_%d.npz' % r['pos'])
+        bad = [k for k in D.ARRAYS if r.get(k) is not None and not np.all(np.isfinite(r[k]))]
+        if not D.piece_ok(r, PIECE_DRAW):
+            bad.append('not a piece pass of %s (kind %r, sub_kind %r, k %r, h %r / %r)' % (
+                PIECE_DRAW, r.get('kind'), r.get('sub_kind'), r.get('k'), r.get('h'), r.get('parent_dt')))
+        if r.get('q_in') is None:
+            bad.append('no q_in')
+        if r.get('has_target'):
+            rep['with_target'] += 1
+            if float(r.get('newton_L_not_at_iterate', 0.0)) == 1.0:     # as data.check: a one-step pass with L not
+                rep['newton_L_not_at_iterate'] = rep.get('newton_L_not_at_iterate', 0) + 1   # at its iterate has no
+            else:                                                        # x_N (the Picard target u* is kept)
+                rep['with_target_three'] += 1            # the Newton share gate's denominator (here: the piece records)
+                rep['newton_unconverged'] += int(float(r.get('newton_ok', 1.0)) != 1.0)
+            if 'ustar' not in r:
+                bad.append('has_target but no ustar')
+        else:
+            rep['no_root'] += 1
+            rep['no_root_accepted'] += int(r.get('accepted', 0))
+            if any(k in r for k in D.TARGET_KEYS):
+                bad.append('a target key without a root (L010)')
+        sz = 'h/dt=%g' % round(float(r['h']) / float(r['parent_dt']), 6)
+        b = rep['per_size'].setdefault(sz, {})
+        pb = pass_band(r['k'])
+        b[pb] = b.get(pb, 0) + 1
+        if bad:
+            rep['problems'].append('%s: %s' % (f, bad))
+    if rep['runs'] != len(want):
+        rep['problems'].append('%d run folders, %d expected' % (rep['runs'], len(want)))
+    if rep['with_target'] == 0:
+        rep['problems'].append('no piece record with a target')
+    D.ratio_gates(rep)
+    return not rep['problems'], rep
+
+
+def case_done(split, case, root):
+    """True iff every rung of the case is a finished, drawn run of the split's chain (data.generate_run would skip it);
+    no jax (the stage script's SKIP line, the dry run)"""
+    D = register()
+    ch = D.chain_path(root, split)
+    done = set(D._rjson(ch)['done']) if os.path.exists(ch) else set()
+    rr = [(c, l) for c, l, _ in D.labels(split) if c == case]
+    if not rr:
+        raise SystemExit('case %s is not in split %s' % (case, split))
+    for c, l in rr:
+        mp = os.path.join(D.sdir(root, split), c, l, 'meta.json')
+        if not (os.path.exists(mp) and D._rjson(mp).get('finished') is not None and '%s/%s' % (c, l) in done):
+            return False
+    return True
 
 
 def check(split, root, want_sha=WARM_SHA):
     """the data lane's stage gate + the campaign's: kmax 20, the n2rt record extras, the loop net = 66884ca4, D_(k-1)
     stored on every k > 0 record, norm weights present"""
     D = register()
+    if D.base_split(split) in PIECE_SPLITS:
+        return check_pieces(split, root, want_sha)
     ok, rep = D.check(root, split, 'picard', 'g7', train_draw=('qquota' if split.endswith('_loop') else None))
     probs = list(rep['problems'])
     for case, lab, dd, m in D.runs(root, split) or []:
@@ -190,12 +316,16 @@ def counts(root, out=None):
     D = register()
     from ml3d.g7 import train as T
     rows = {}
-    for sp in NEW_TRAIN + NEW_VAL:
+    for sp in NEW_TRAIN + NEW_VAL + PIECE_TRAIN + PIECE_VAL:
+        piece = D.base_split(sp) in PIECE_SPLITS
         for case, lab, dd, m in D.runs(root, sp) or []:
-            for j in range(int(m.get('n_selected', 0) or 0)):
-                with np.load(os.path.join(dd, 'r_%d.npz' % j), allow_pickle=False) as z:
+            n_ = int(m.get('n_selected_sub' if piece else 'n_selected', 0) or 0)
+            for j in range(n_):
+                with np.load(os.path.join(dd, '%s_%d.npz' % ('s' if piece else 'r', j)), allow_pickle=False) as z:
                     sc = json.loads(str(z['_scalars']))
-                key = (sp, case, lab, float(m['dt']), pass_band(sc['k']), 'in loop' if sp.endswith('_loop') else 'out of loop')
+                pb = pass_band(sc['k']) + ((' piece h/dt=%g' % round(float(sc['h']) / float(sc['parent_dt']), 6))
+                                           if piece else '')
+                key = (sp, case, lab, float(m['dt']), pb, 'in loop' if sp.endswith('_loop') else 'out of loop')
                 c = rows.setdefault(key, dict(drawn=0, with_target=0, accepted=0, rejected=0))
                 c['drawn'] += 1
                 c['with_target'] += int(bool(sc.get('has_target')))
@@ -263,8 +393,18 @@ def load_pool(groups, consts, keep_full=False, log=sys.stdout):
     for root, sp, km, lab in groups:
         loop = sp.endswith('_loop')
         nw = {}
-        for r in FF.filtered(D.iter_passes(sp, root, None, D.PER_RUN, km, D.SEED), excl, fcount):
-            o = T.n2_record(r, consts, km, 'picard')
+        piece = D.base_split(sp) in PIECE_SPLITS
+        src = iter_piece_records(root, sp) if piece else D.iter_passes(sp, root, None, D.PER_RUN, km, D.SEED)
+        for r in FF.filtered(src, excl, fcount):
+            if piece:                                    # the trainer's filter: sub-step records ON for the piece
+                keep_ss = T.SUBSTEPS[0]                  # groups only (train.SUBSTEPS, ruling f's ablation switch)
+                T.SUBSTEPS[0] = True
+                try:
+                    o = T.n2_record(r, consts, km, 'picard')
+                finally:
+                    T.SUBSTEPS[0] = keep_ss
+            else:
+                o = T.n2_record(r, consts, km, 'picard')
             if o[0] != 'keep':
                 drop[o[0]] = drop.get(o[0], 0) + 1
                 continue
@@ -289,7 +429,7 @@ def load_pool(groups, consts, keep_full=False, log=sys.stdout):
                                accepted=int(r.get('accepted', 0)), loop=bool(loop), D_known=bool(known), s=s.tolist(),
                                e_k=r.get('e_k'), q_exact=r.get('q_exact'), held_out=(r['case'], r['label']) in HELD_OUT
                                and sp in NEW_VAL, N=int(n)))
-            if keep_full and lab == 'new val' and nw[dd] is not None and 'ustar' in r:
+            if keep_full and lab in ('new val', 'piece val') and nw[dd] is not None and 'ustar' in r:
                 P.full[i] = dict(u=np.asarray(r['u']), dup=np.asarray(r['dup']), ustar=np.asarray(r['ustar']), w=nw[dd])
         say('loaded %s/%s (kmax %d): %d records so far' % (root, sp, km, len(P.rows)))
     print('n2rt pool: dropped %s; family filter %s' % (drop, fcount), file=log, flush=True)
@@ -325,7 +465,7 @@ def arm_net(arm, warm):
     """the arm's start: A = 66884ca4 itself (same shape); B, C = 66884ca4 + 12 zero-weight inputs"""
     from ml3d.g7 import features as F, models as Mo
     parent = Mo.load_net(warm)
-    if arm == 'A':
+    if arm in ('A', 'P'):
         net = Mo.Net(parent.spec, [(W.copy(), b.copy()) for W, b in parent.params], dict(parent.meta, name=ARM_NAME[arm]),
                      parent.d, parent.form)
     else:
@@ -536,9 +676,16 @@ def train(arms, old_root, new_root, models, warm, out, epochs=EPOCHS, log=sys.st
               + [(old_root, s, KMAX_OLD, 'old val') for s in (OLD_VAL if old_groups is None else
                                                               tuple(x.replace('train', 'val') for x in og))]
               + [(new_root, s, KMAX_NEW, 'new val') for s in NEW_VAL])
+    if 'P' in arms:                                      # arm P: the piece records (prepared; N2RT_PIECE_DATA=on)
+        if not piece_data_on():
+            raise SystemExit('STOP: arm P needs the piece data (N2RT_PIECE_DATA=on); it is OFF')
+        groups += ([(new_root, s, KMAX_NEW, 'piece train') for s in PIECE_TRAIN] +
+                   [(new_root, s, KMAX_NEW, 'piece val') for s in PIECE_VAL])
     P = load_pool(groups, consts, keep_full=True, log=log)
-    itr = [i for i, r in enumerate(P.rows) if r['group'].endswith('train')]
-    iva = [i for i, r in enumerate(P.rows) if r['group'].endswith('val')]
+    itr = [i for i, r in enumerate(P.rows) if r['group'] in ('old train', 'new train')]
+    itr_piece = [i for i, r in enumerate(P.rows) if r['group'] == 'piece train']
+    iva = [i for i, r in enumerate(P.rows) if r['group'] in ('old val', 'new val')]   # every arm, P on or off (review 2 Nov)
+    iva_piece = [i for i, r in enumerate(P.rows) if r['group'] == 'piece val']
     if not itr or not iva:
         raise SystemExit('STOP: empty train (%d) or validation (%d) set' % (len(itr), len(iva)))
     Ns = sorted({P.rows[i]['N'] for i in itr + iva})
@@ -547,7 +694,8 @@ def train(arms, old_root, new_root, models, warm, out, epochs=EPOCHS, log=sys.st
     NG = Ns[0]
     aux = aux_stats(P, itr)
     set_aux(P, aux)
-    pool_info = dict(n_train=len(itr), n_val=len(iva), dropped=P.drop, family_filter=P.fcount,
+    pool_info = dict(n_train=len(itr), n_train_piece=len(itr_piece), n_val=len(iva), dropped=P.drop,
+                     family_filter=P.fcount,
                      groups=[dict(root=g[0], split=g[1], kmax=g[2], label=g[3]) for g in groups],
                      n_by_group={g[3]: sum(1 for r in P.rows if r['group'] == g[3]) for g in groups},
                      D_unknown_train=sum(1 for i in itr if not P.rows[i]['D_known']), aux_consts=[aux[0].tolist(),
@@ -576,7 +724,8 @@ def train(arms, old_root, new_root, models, warm, out, epochs=EPOCHS, log=sys.st
                 continue
         d = os.path.join(models, ARM_NAME[arm])
         va_path = os.path.join(out, 'validation', 'arm_%s' % arm)
-        cin = 23 if arm == 'A' else 23 + F.NX
+        cin = 23 if arm in ('A', 'P') else 23 + F.NX
+        itr_arm = itr + (itr_piece if arm == 'P' else [])            # arm P = arm A + the piece records (one change)
         if os.path.exists(os.path.join(d, 'manifest.json')) and Mo.load_manifest(d).get('complete') is True:
             net = Mo.load_net(d)
             if sha256_file(os.path.join(d, 'weights.pkl')) != Mo.load_manifest(d).get('weights_sha256'):
@@ -593,10 +742,10 @@ def train(arms, old_root, new_root, models, warm, out, epochs=EPOCHS, log=sys.st
             _wjson(os.path.join(out, 'step0_assert_arm_%s.json' % arm), dict(arm=arm, n=n0, max_abs_difference=d0,
                                                                             train_forward_max_abs_difference=dtr,
                                                                             ok=True, text=msg))
-            w = weights([P.rows[i] for i in itr], arm)
+            w = weights([P.rows[i] for i in itr_arm], arm)
             wv = weights([P.rows[i] for i in iva_es], arm)
             wm = float(w.mean())
-            G = {NG: (np.stack([P.X[i][:cin] for i in itr]), np.stack([P.Y[i] for i in itr]),
+            G = {NG: (np.stack([P.X[i][:cin] for i in itr_arm]), np.stack([P.Y[i] for i in itr_arm]),
                       (w / wm).astype(np.float32))}
             Gv = {NG: (np.stack([P.X[i][:cin] for i in iva_es]), np.stack([P.Y[i] for i in iva_es]),
                        (wv / wm).astype(np.float32))}
@@ -605,7 +754,7 @@ def train(arms, old_root, new_root, models, warm, out, epochs=EPOCHS, log=sys.st
             os.makedirs(os.path.join(d, 'state'), exist_ok=True)
             lr = T.LR / T.WARM_LR_DIV
             say('arm %s: training %d records (%d channels), %d epochs, lr %.3g; epoch-0 val %.4e (zero net %.4e)' % (
-                arm, len(itr), cin, epochs, lr, pv0, zero))
+                arm, len(itr_arm), cin, epochs, lr, pv0, zero))
             r = T.fit(net, G, Gv, epochs, lr=lr, seed=0, log=log, state_path=os.path.join(d, 'state', 'fit_state.pkl'),
                       stop_after=stop_after, parent_sha=want_sha, init_kind='n2rt_%s' % arm,
                       family_exclude=(EXCLUDE,))
@@ -614,16 +763,18 @@ def train(arms, old_root, new_root, models, warm, out, epochs=EPOCHS, log=sys.st
                 return None
             best, ep, hist = r
             meta = dict(kind='N2', arch=parent.meta['arch'], cin=cin, cout=5, variant='picard',
-                        features_version=F.FEATURES_VERSION if arm == 'A' else F.FEATURES_VERSION_X,
-                        channels=F.N2_CHANNELS if arm == 'A' else F.N2X_CHANNELS,
+                        features_version=F.FEATURES_VERSION if arm in ('A', 'P') else F.FEATURES_VERSION_X,
+                        channels=F.N2_CHANNELS if arm in ('A', 'P') else F.N2X_CHANNELS,
                         consts=[consts[0].tolist(), consts[1].tolist()],
-                        aux_consts=(None if arm == 'A' else [aux[0].tolist(), aux[1].tolist()]),
+                        aux_consts=(None if arm in ('A', 'P') else [aux[0].tolist(), aux[1].tolist()]),
                         target='(u*-u^(k)-dup)/s, s = max(q,1e-3) max|dup| per field',
                         loss=('mse weighted by min(1, max(q,1e-2))' + ('' if arm != 'C' else
                               ' x %g on pass 0 x %g on q_in >= %g' % (C_W0, C_WQ, C_QCUT))),
                         arm=arm, arm_words=ARM_WORDS[arm], spec=SPEC,
                         warm_start=dict(parent=warm, weights_sha256=want_sha, consts='parent', epoch0_val=pv0),
                         data=dict(pool_info, loop=True, kmax_old=KMAX_OLD, kmax_new=KMAX_NEW, family_filter=EXCLUDE,
+                                  pieces=(dict(splits=list(PIECE_TRAIN), draw=PIECE_DRAW, n=len(itr_piece))
+                                          if arm == 'P' else None),
                                   early_stopping='old val + val_loop only (the held-out cells score the gate)',
                                   n_val_early_stopping=len(iva_es)),
                         recipe=dict(lr=lr, epochs=epochs, step_size=max(epochs // 3, 1), gamma=T.GAMMA, batch=32,
@@ -639,6 +790,12 @@ def train(arms, old_root, new_root, models, warm, out, epochs=EPOCHS, log=sys.st
         reps[arm] = old_ if (old_ is not None and old_.get('weights_sha256') == wsha) else \
             validate(P, iva, net, cin, 'arm %s: %s' % (arm, ARM_WORDS[arm]), va_path, log, weights_sha256=wsha)
         hot_check(reps['parent'], reps[arm], os.path.join(out, 'hot_check_arm_%s.json' % arm))
+        if iva_piece:                                    # the held-out halves pieces: their own tables (arm vs parent)
+            for nm, nt, ci, sh in (('parent_66884ca4', parent, 23, want_sha), ('arm_%s' % arm, net, cin, wsha)):
+                pp_ = os.path.join(out, 'validation_pieces', nm)
+                if not os.path.exists(pp_ + '.json'):
+                    reps['pieces_' + nm] = validate(P, iva_piece, nt, ci, 'held-out halves pieces: %s' % nm, pp_, log,
+                                                    weights_sha256=sh)
         if arm == 'A' and not os.path.exists(os.path.join(out, 'gate_after_A.json')):     # decided once (resume: kept)
             g = gate(reps['parent'], reps['A'], os.path.join(out, 'gate_after_A.json'))
             say('pre-registered gate after A: %s (%d decidable held-out cells)' % (g['verdict'], g['n_decidable']))
@@ -790,16 +947,41 @@ def plan_text():
         for p, rr in sorted(pts.items()):
             L.append('  %s (+ %s_loop): %s rungs %s' % (sp, sp, p, list(rr)))
     L.append('held-out (case, rung) cells: %s' % list(HELD_OUT))
+    L.append(piece_plan_text())
     L.append('arms: %s; epochs %d; gate min records %d' % (', '.join('%s = %s' % (a, ARM_WORDS[a]) for a in ARMS),
                                                            EPOCHS, GATE_MIN))
     return '\n'.join(L)
+
+
+def piece_plan():
+    """the prepared piece-data option: splits, runs, records and the GPU-h estimate (no jax)"""
+    runs = {sp: sum(len(v) for v in PIECE_SPLITS[sp.replace('_loop', '')].values()) for sp in PIECE_TRAIN + PIECE_VAL}
+    n_runs = sum(runs.values())
+    gpu_h = n_runs * PIECE_SECONDS_PER_RUN / 3600.0
+    cells = sorted('%s/%s' % (p, r) for sp in PIECE_SPLITS for p, rr in PIECE_SPLITS[sp].items() for r in rr)
+    return dict(on=piece_data_on(), splits=runs, runs=n_runs, records_max=n_runs * PIECE_PER_RUN,
+                records_train_max=(runs['trainp'] + runs['trainp_loop']) * PIECE_PER_RUN,
+                records_val_max=(runs['valp'] + runs['valp_loop']) * PIECE_PER_RUN, draw=PIECE_DRAW,
+                per_run=PIECE_PER_RUN, cells=cells, gpu_h=gpu_h,
+                on_disk='none: the 15 out-of-loop runs of job 27590366 kept sub-step scalars only (sub_per_run 0, '
+                        'ramp fallback); part C of job 27632634 wrote piece scalars only (u_start / iterates / u_end '
+                        'dropped before the items were written)')
+
+
+def piece_plan_text():
+    pp = piece_plan()
+    return ('piece data (halves pieces dt/2, dt/4, one-step map, k >= 1; arm P): %s; %d new runs %s, up to %d records '
+            '(%d train, %d held-out), cells %s; estimate %.1f GPU-h (march ~690 s + 18 Newton targets ~700 s per run, '
+            'job 27590366); on disk: %s' % ('ON' if pp['on'] else 'OFF (N2RT_PIECE_DATA=on to enable)', pp['runs'],
+                                            pp['splits'], pp['records_max'], pp['records_train_max'],
+                                            pp['records_val_max'], pp['cells'], pp['gpu_h'], pp['on_disk']))
 
 
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument('cmd', choices=('plan', 'verify-warm', 'cases', 'generate', 'check', 'counts', 'train', 'accept',
-                                    'armname', 'armsha'))
+                                    'armname', 'armsha', 'piece-plan', 'piece-on', 'done'))
     ap.add_argument('--arm')
     ap.add_argument('--split')
     ap.add_argument('--case')
@@ -819,6 +1001,13 @@ def main(argv=None):
     if a.cmd == 'armname':
         print(ARM_NAME[a.arm])
         return 0
+    if a.cmd == 'piece-plan':
+        print(json.dumps(piece_plan(), indent=1))
+        return 0
+    if a.cmd == 'piece-on':                              # exit 0 = the piece data switch is on (the stage script)
+        return 0 if piece_data_on() else 1
+    if a.cmd == 'done':                                  # exit 0 = every rung of the case is drawn and in the chain
+        return 0 if case_done(a.split, a.case, a.root) else 1
     if a.cmd == 'armsha':                                # review 10: the sha the TRAIN stage wrote, checked against the bytes
         d = os.path.join(a.models, ARM_NAME[a.arm])
         m = json.load(open(os.path.join(d, 'manifest.json')))

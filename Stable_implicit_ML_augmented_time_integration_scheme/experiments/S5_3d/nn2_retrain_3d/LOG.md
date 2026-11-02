@@ -81,3 +81,64 @@ error killed the job -> caught; (9) accept could compare different step sets -> 
 hashed the file it checked -> the train stage's manifest sha (n2rt armsha, verified against the bytes). Notes: (11) train
 marker keyed on ARMS; (12) a validation is reused only for the same weights sha; (13) the progress channel clipped at 1;
 (14) budget recomputed (D9), KH 2.5 rung removed; (15) arm-B nets refused unless rules 'g7' with first 'estimate'.
+
+## 5. 2 Nov: the retrain for the HALVES strategy (branch n2-retrain-3d-halves-20261102)
+Sanaa (2 Nov): the 3-D strategy is NN2 + halves (a rejected step -> dt/2 + dt/2, NN2 in both, a rejected piece halved
+again, NN2 in every piece, no ramp). The retrain must make NN2 better for that strategy.
+- **Base.** 1191d67f (this retrain) merged with cf983b31 (ARK3 comparator: rhem3 fallback_schedule 'halves', substep_net,
+  piece_start / piece_log, a3c part C driver + metrics + report): merge commit 3a758d8f. Conflicts resolved by keeping both
+  sides (rhem3 OPTIONS + __init__ asserts; c3d.make_scheme = n2rt's _SCHEME_OPTS merged with the halves keywords;
+  INCIDENT_LOG both sides, one duplicated entry dropped).
+- **H1 the stop of job 27590366.** `check valx` STOPPED on "u* not found for 1 of 1 accepted-attempt records (> 0.05)": a
+  share of a 1-record sample. Fix (data.ratio_gates, used by check and check_pieces): a share gate is judged only on >= 5
+  records in its denominator (MIN_RATIO_DENOM); below, the counts are recorded in rep['small_sample'] (gate, numerator,
+  denominator, limit, would_exceed) and printed; the split goes on. Both share gates (no root among accepted attempts;
+  Newton unconverged among three-step targets) use it. Other ratio rules in reach checked: the n2rt gate already needs >= 5
+  records per held-out cell (GATE_MIN); the accept rules count cells, not shares; the HOT check is report-only. FLAGGED,
+  not changed (not this job; pre-registered elsewhere): part C's S-arm kill rule (a3c S_KILL_FRAC: guard fallback on
+  > 0.5 of the pieces, judged from 1 piece) has the same small-denominator form.
+- **H2 what the resume reruns.** The 15 out-of-loop runs (trainx 10, valx 5) are on disk and are SKIPPED (n2rt done: every
+  rung drawn and in the chain; no jax), then re-checked. The 15 IN-LOOP runs (trainx_loop, valx_loop) were never started
+  (the job stopped at check valx, before them): they are NOT on disk. N2RT_LOOP_DATA=on (default = spec item 3: in- and
+  out-of-loop records) generates them (~6 GPU-h, from the 15 out-of-loop runs' measured 1384 s / run); off = arm A on the
+  out-of-loop records only (stage marker data_noloop, so the two never mix).
+- **H3 arm-B net inside the pieces (a merge defect, fixed).** rhem3 _subnet_pass (cf983b31) called _nn2_corr without the
+  pass index: an arm-B net in the halves pieces raised ValueError. Now it passes D_prev and k (every other net ignores
+  them: bit-identical). Test (2): the zero-extended arm-B net in the pieces = its parent bit for bit.
+- **H4 the costing = the halves strategy.** n2rt_halves.py (thin driver): a3c.halves (part C's path: the recorded march of
+  27483236 with 66884ca4, every step replayed as paid from the same state, piece_log, piece-end and step-end errors) with
+  this job's arm table; a3c.halves gained table / words / arm_nets (None = part C as before; its items unchanged); the
+  report is a3c_report._halves_cell with a spec (arms read from several outputs; None = as before) and a3c_metrics. Arms:
+  rtA_halves_subnet, rtB_halves_subnet (if the gate passed), [rtP_halves_subnet], anderson_halves. Reference arms reused
+  from part C's items (job 27632634, read only, not re-run): plain_ramp, plain_halves, nn2_ramp, nn2_halves_subnet
+  (66884ca4); the slurm checks their 82 items each before any compute. The 1 Nov ramp light arms: N2RT_COST_RAMP (off).
+- **H5 Anderson under halves.** The non-ML twin of "NN2 in every piece": rhem3 substep_accel 'anderson' (new, off by
+  default: the code path is not entered) = Anderson (depth 3, mixing 1, _aa_corr) in the pieces in the net's place (same
+  gate min(1, q_Phi) > 0.2 on k > 0, rate / stop on D_k, its own history per piece), with pass_accel 'anderson' in the
+  attempt. One arm (anderson_halves).
+- **H6 accept rule (pre-registered 2 Nov).** ACCEPT iff in >= 4 of 8 cells: paid cost (sum over the cell's steps, f-eq) <
+  plain_halves AND < nn2_halves_subnet (66884ca4), error sum <= 1.5 x each, same steps, every step completed; a NaN, a
+  missing reference or another step set = a loss. Gate after A unchanged.
+- **H7 piece data (PREPARED, OFF: N2RT_PIECE_DATA=on; Sanaa decides).** Wanted: the halves pieces (dt/2, dt/4; the
+  one-step member, k >= 1) as training records, so NN2 is trained on the map it runs on. On disk: NONE usable -- the 15
+  out-of-loop runs kept sub-step scalars only (sub_per_run 0, sub_arrays False) and under the RAMP fallback; part C's items
+  keep piece scalars only (u_start / iterates / u_end popped before writing; no targets). So it needs new marches: splits
+  trainp / valp (plain halves) + trainp_loop / valp_loop (66884ca4 in the attempt and in every piece), the trainx / valx
+  points and rungs (KH dU0.9333 / dU1.067 r3-r5, TGV V00.325 / V00.375 r3-r4 train; KH dU0.88 r3-r5, TGV V00.38 r3-r4
+  held out): 30 runs, sub-step draw 18 per run restricted to fallback pieces of dt/2, dt/4 with k >= 1 (data.piece_ok), no
+  three-step draw: up to 540 records (360 train, 180 held out), ~11.6 GPU-h (+ arm P training ~1.7 GPU-h). Arm P = arm A +
+  these records (one change), validated on the held-out pieces too; not gated by the after-A gate (it changes data, not
+  inputs). Recorder rows of the pieces now carry q_in (the g7_q_in the net is / would be fed) and D_(k-1) (record only).
+- **Budget (L40S).** in-loop data ~6.0 h + train A 1.7 + B 1.9 + validation 0.3 + halves costing ~3.5 (part C: 8 arms x 82
+  steps in 8.85 h) + report 0.2 = ~13.6 GPU-h (N2RT_LOOP_DATA=off: ~7.6). 24 h limit, self-requeue as before.
+- **Fresh-context review (Opus, 2 Nov) -> fixes.** Blocker (1): a3c_report._halves_cell priced the plain_ramp and arm (4)
+  comparators with the MEASURED arm's net spec: a counted nn[66884ca4] key without its spec -> PricingError -> every cell
+  "REPORT FAILED" (pre-existing in part C for its plain arms) -> each item priced with its own item's net; test (5) forces
+  a counted nn key into a reused arm (4) item. Blocker (2): slurm gates unstamped -> restamped (51 gates), --check before
+  deploy. Major: (3) a custom arm with net but no arm_nets entry silently used the march net -> refused; (4) iva took
+  'piece val' for every arm when P is on -> iva = old + new val only, the pieces validated apart (validation_pieces/,
+  parent and arm); (5) accept compared step sets only between arms -> also = the march's planned formula steps. Minor:
+  (6) q_in / D_prev on sub-step rows only for a recorder with the n2rt extras (other data lanes write what they wrote);
+  (7) check_pieces requires D_prev on k > 0; (8) kill marker read from each arm's own root; (9) slurm counts part C items
+  without .failed.json and prints the part-B ARK3 item count; (10) accept NaN-guards f. Not changed: (11) the seed price
+  tables are still checked with N2RT_COST_RAMP off (harmless).

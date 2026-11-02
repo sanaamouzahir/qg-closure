@@ -469,16 +469,23 @@ def halves_tables(out, old, cells, prices_for=None):
     return L, csvs, csvp, plotpts
 
 
-def _halves_cell(out, old, cell, prices_for, MT, CR, R3):
+def _halves_cell(out, old, cell, prices_for, MT, CR, R3, spec=None):
+    """one cell of part C.  spec (the 3-D NN2 retrain's halves costing, 2 Nov; None = part C exactly as before):
+    dict(dirs={arm: the folder holding its items/}, words={arm: words}, order=[arms], s_arms=(), perstep_out=root of
+    the per-step ARK3 items) -- the arms read from several outputs (the retrain's own arms + part C's reused arms)"""
     march = _march_done(out, "halves", cell)
     L = ["## %s" % cell, ""]
-    arms = {arm: _items(os.path.join(out, "json", CAMP, "halves", arm), "items", cell) for arm in A.C_ARMS}
+    order = list(spec["order"]) if spec else list(A.C_ARMS)
+    words = spec["words"] if spec else A.C_WORDS
+    s_arms = tuple(spec.get("s_arms", ())) if spec else A.S_ARMS
+    dirs = spec["dirs"] if spec else {arm: os.path.join(out, "json", CAMP, "halves", arm) for arm in order}
+    arms = {arm: _items(dirs[arm], "items", cell) for arm in order}
     if not any(arms.values()):
         return L + ["Not run yet.", ""], [], [], {}, {}
     L.append("March record: %s; march paired with 27483236: %s; items not paired %s; without partner %s." % (
         "complete" if (march or {}).get("complete") else "INCOMPLETE / missing", (march or {}).get("paired_with_27483236"),
         (march or {}).get("n_items_not_paired"), (march or {}).get("n_items_without_partner")))
-    bitems = _items(os.path.join(out, "json", CAMP, "perstep"), "items", cell)
+    bitems = _items(os.path.join((spec or {}).get("perstep_out") or out, "json", CAMP, "perstep"), "items", cell)
     steps = sorted(set().union(*[set(v) for v in arms.values()]))
     DT_OF[cell] = next(iter(next(v for v in arms.values() if v).values()))["dt"]
     agg, csvs, csvp, pp, acc = {}, [], [], {}, {}
@@ -493,9 +500,13 @@ def _halves_cell(out, old, cell, prices_for, MT, CR, R3):
             pz = CR.price_set(c_.get("counts") or {}, pr, sp, c_.get("wall"))
             sm = MT.step_metrics(it)
             base = (arms["plain_ramp"].get(i) or {}).get("completed") or {}
-            bpz = CR.price_set(base.get("counts") or {}, pr, {}, base.get("wall")) if base else None
+            bit = arms["plain_ramp"].get(i) or {}       # review 2 Nov: each item priced with ITS OWN net's spec
+            bpz = CR.price_set(base.get("counts") or {}, pr, _spec(bit.get("net"), it["points"]),
+                               base.get("wall")) if base else None
             a4 = (arms["nn2_halves_subnet"].get(i) or {}).get("completed") or {}
-            a4z = CR.price_set(a4.get("counts") or {}, pr, _spec(it.get("net"), it["points"]), a4.get("wall")) if a4 else None
+            a4it = arms["nn2_halves_subnet"].get(i) or {}
+            a4z = CR.price_set(a4.get("counts") or {}, pr, _spec(a4it.get("net"), it["points"]),
+                               a4.get("wall")) if a4 else None
             lad = _ladders(bitems, A._load_old(old, cell, i), pr, i)
             eq = {}
             for meth in ("ARK3", "RK3"):
@@ -533,7 +544,7 @@ def _halves_cell(out, old, cell, prices_for, MT, CR, R3):
                     s_[0] += 1
                     s_[1] += v
             row = dict(cell=cell, case=it["case"], dt=it["dt"], dt_over_h_rk3=it.get("dt_over_h_rk3"),
-                       acoustic_cfl_u0=it.get("acoustic_cfl_u0"), step=i, t=it["t"], arm=arm, arm_words=A.C_WORDS[arm],
+                       acoustic_cfl_u0=it.get("acoustic_cfl_u0"), step=i, t=it["t"], arm=arm, arm_words=words[arm],
                        kind=c_.get("kind"), e_ref=c_.get("e_ref"), e_ref_raw=c_.get("e_ref_raw"),
                        reference_own_error=(it.get("reference") or {}).get("e_ref_own"), f=pz["f"], n_f=pz["n_f"],
                        wall=c_.get("wall"), wall_mean_min_max=json.dumps(c_.get("wall_mean_min_max")),
@@ -556,7 +567,7 @@ def _halves_cell(out, old, cell, prices_for, MT, CR, R3):
                 row["%s_%s_%s" % (meth, ek, u)] = v
                 row["%s_%s_%s_how" % (meth, ek, u)] = h_
             csvs.append(row)
-            pp.setdefault(A.C_WORDS[arm], []).append((c_.get("e_ref"), pz["f"]))
+            pp.setdefault(words[arm], []).append((c_.get("e_ref"), pz["f"]))
             for p in pcs:
                 q = CR.price_set(C.step_total({"ledger": p.get("ledger") or {}}), pr, sp, p.get("wall_s"))
                 pm = MT.piece_metrics(p)
@@ -589,11 +600,11 @@ def _halves_cell(out, old, cell, prices_for, MT, CR, R3):
           "plain-ramp per step: mean (min to max) | f-eq / arm (4) | error sum / arm (4) | top-level halves failed | "
           "pieces rejected / pieces (piece rules) | full-step attempt rejections (rule) | arm / ARK3 f-eq (steps matched) | "
           "arm / ARK3 wall | arm / RK3 f-eq | arm / RK3 wall |", "|" + "---|" * 17]
-    for arm in A.C_ARMS:
+    for arm in order:
         a = agg.get(arm)
         if not a:
-            killed = os.path.exists(A.kill_path(out, arm))
-            L.append("| %s | %s |%s" % (A.C_WORDS[arm], "killed (guard rule)" if killed else "not run", " |" * 15))
+            killed = os.path.exists(A.kill_path(os.path.dirname(os.path.dirname(os.path.dirname(dirs[arm]))), arm))
+            L.append("| %s | %s |%s" % (words[arm], "killed (guard rule)" if killed else "not run", " |" * 15))
             continue
         er = [x for x in a["er"] if fin(x)]
 
@@ -604,7 +615,7 @@ def _halves_cell(out, old, cell, prices_for, MT, CR, R3):
                 n_, a["n"])
         L.append("| %s | %d | %d | %s | %s | %s | %s | %s (%s to %s) | %s | %s | %s | %d / %d (%s) | %s | %s | %s | %s | "
                  "%s |" % (
-                     A.C_WORDS[arm], a["n"], a["nfb"], g(a["f"], "%.5g"), g(a["w"]), g(ratio(a["f"], a["bf"])),
+                     words[arm], a["n"], a["nfb"], g(a["f"], "%.5g"), g(a["w"]), g(ratio(a["f"], a["bf"])),
                      g(ratio(a["w"], a["bw"])), g(sum(er) / len(er)) if er else "-", g(min(er)) if er else "-",
                      g(max(er)) if er else "-", g(ratio(a["f"], a["a4f"])) if a["a4n"] == a["n"] else "-",
                      g(ratio(a["e"], a["a4e"])) if a["a4n"] == a["n"] else "-",
@@ -612,7 +623,7 @@ def _halves_cell(out, old, cell, prices_for, MT, CR, R3):
                      ", ".join("%s %d" % (R3.PIECE_RULE_WORDS.get(k, k), v) for k, v in sorted(a["rules"].items(), key=str))
                      or "none", ", ".join("%s %d" % (k, v) for k, v in sorted(a["arules"].items())) or "none",
                      eqr("ARK3", "f"), eqr("ARK3", "wall"), eqr("RK3", "f"), eqr("RK3", "wall")))
-        if arm in A.S_ARMS and a["a4n"] == a["n"] and a["n"]:
+        if arm in s_arms and a["a4n"] == a["n"] and a["n"]:
             acc[arm] = bool(a["f"] < a["a4f"] and ratio(a["e"], a["a4e"]) <= A.S_ACCEPT["error_ratio"])
     L += ["", "Per step and arm: the piece list (fractions of dt, converged pieces in time order), pieces failed, depth, "
           "passes (attempt / pieces), full-step rejection (rule, pass, last rate), q of the attempt and of the pieces "

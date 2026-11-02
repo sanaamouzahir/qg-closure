@@ -572,15 +572,22 @@ def piece_diag(cx, S, h, pc, norm, enorm):
     return out
 
 
-def halves(a):
+def halves(a, table=None, words=None, arm_nets=None):
+    """part C.  table / words / arm_nets (the 3-D NN2 retrain's halves costing, 2 Nov; None = part C exactly as before):
+    the arm table (C_ARMS form, + 'scheme_opts': extra rhem3 options of the arm's replays only, e.g. the Anderson twin),
+    its words, and {arm: (net, info)} = the arm's OWN net in its replays (the recorded march keeps a.net = 66884ca4)"""
     import fbs
     import jax.numpy as jnp
     from integrators.scheme import rhem3 as R3
+    custom = table is not None
+    table = C_ARMS if table is None else table
+    words = C_WORDS if words is None else words
+    arm_nets = arm_nets or {}
     net, ninfo, od = _net_checks(a)
-    arms = [x for x in (a.arms.split(",") if a.arms else C_ARMS)]
-    bad = [x for x in arms if x not in C_ARMS]
+    arms = [x for x in (a.arms.split(",") if a.arms else table)]
+    bad = [x for x in arms if x not in table]
     if bad:
-        raise Refused("unknown arm(s) %s (offered %s)" % (bad, ", ".join(C_ARMS)))
+        raise Refused("unknown arm(s) %s (offered %s)" % (bad, ", ".join(table)))
     killed = [x for x in arms if os.path.exists(kill_path(a.out, x))]
     if killed:
         say("halves %s: arms killed earlier (pre-registered guard rule), skipped here: %s" % (a.cell, killed))
@@ -608,13 +615,23 @@ def halves(a):
             p = c_item_path(a.out, arm, a.cell, i)
             if os.path.exists(p):
                 continue
-            sp = C_ARMS[arm]
+            sp = table[arm]
             t1 = time.time()
             own = (srec, S_new) if arm == "nn2_ramp" else (None, None)    # the arm the march ran: replay = record
-            comp = C.completed_step(cx, net if sp["net"] else None, S, h, hid, None, uref, norm, enorm, own[0], own[1],
-                                    substep_net=sp["substep_net"], detail=True, fallback_schedule=sp["schedule"],
-                                    pieces=True, piece_start=sp.get("piece_start", "auto"),
-                                    keep_iterates=bool(sp.get("diag")))
+            if custom and sp["net"] and arm not in arm_nets:     # review 2 Nov: never the march net under another name
+                raise Refused("arm %s needs its own net (arm_nets)" % arm)
+            anet, ainfo = arm_nets.get(arm, (net, ninfo))
+            keep_opts = dict(C._SCHEME_OPTS)
+            C._SCHEME_OPTS.clear()                       # the arm's own extra options, its replays only (restored below)
+            C._SCHEME_OPTS.update(sp.get("scheme_opts") or {})
+            try:
+                comp = C.completed_step(cx, anet if sp["net"] else None, S, h, hid, None, uref, norm, enorm, own[0],
+                                        own[1], substep_net=sp["substep_net"], detail=True,
+                                        fallback_schedule=sp["schedule"], pieces=True,
+                                        piece_start=sp.get("piece_start", "auto"), keep_iterates=bool(sp.get("diag")))
+            finally:
+                C._SCHEME_OPTS.clear()
+                C._SCHEME_OPTS.update(keep_opts)
             pcs = comp.get("pieces") or []
             for j, pc in enumerate(pcs):
                 if sp.get("diag"):
@@ -638,9 +655,9 @@ def halves(a):
             pair = fbs.pair_item(PAIR_WITH[arm], comp, refinfo, oi) if arm in PAIR_WITH else None
             if arm in PAIR_WITH:
                 verdicts.append(None if pair is None else bool(pair["paired"]))
-            it = dict(cell=a.cell, case=cx["case"], arm=arm, arm_words=C_WORDS[arm], step=int(i), dt=h, t=tn,
+            it = dict(cell=a.cell, case=cx["case"], arm=arm, arm_words=words[arm], step=int(i), dt=h, t=tn,
                       words=cx["words"], h_rk3=cx["h_rk3"], dt_over_h_rk3=h / float(cx["h_rk3"]),
-                      acoustic_cfl_u0=cx.get("acfl_u0"), N=cx["N"], net=ninfo if sp["net"] else None,
+                      acoustic_cfl_u0=cx.get("acfl_u0"), N=cx["N"], net=ainfo if sp["net"] else None,
                       substep_net=sp["substep_net"], fallback_schedule=sp["schedule"],
                       piece_start=sp.get("piece_start", "auto"),
                       piece_reject=(pcs[0].get("rule_set") if pcs else R3.OPTIONS["piece_reject"]), device=C.device(),
@@ -648,6 +665,8 @@ def halves(a):
                       after_fallback=bool(prev == "three_step_substep_fallback"),
                       points=int(un.size // un.shape[0]), n_vec=int(un.size), reference=refinfo, completed=comp,
                       pairing=pair, wall_measure_s=time.time() - t1, utc=C.utc(), code_commit=code_commit())
+            if custom:                                   # the retrain's arms only (part C's items unchanged)
+                it.update(scheme_opts=sp.get("scheme_opts") or None, march_net=ninfo)
             wjson(p, it)
             say("  step %d %s: %s, e_ref %s, pieces %s (%d rejected)%s (%.0f s)" % (
                 i, arm, comp.get("kind"), comp.get("e_ref"), [round(x["h_over_dt"], 6) for x in pcs if x.get("ok")],

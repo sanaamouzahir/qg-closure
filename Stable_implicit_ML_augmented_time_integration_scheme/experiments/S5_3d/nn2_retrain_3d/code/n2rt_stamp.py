@@ -13,6 +13,11 @@ SLURMS = ("n2rt.slurm",)
 BEGIN, END = "#SHA-BEGIN (nn2_retrain_3d/code/n2rt_stamp.py)", "#SHA-END"
 GATED = [
     "experiments/S5_3d/nn2_retrain_3d/code/n2rt_stages.sh",
+    "experiments/S5_3d/nn2_retrain_3d/code/n2rt_halves.py",
+    # the halves costing (2 Nov): part C's driver, metrics and report (a3c.halves, a3c_metrics, a3c_report._halves_cell)
+    "experiments/S5_3d/ark3_comparator/code/a3c.py", "experiments/S5_3d/ark3_comparator/code/a3c_metrics.py",
+    "experiments/S5_3d/ark3_comparator/code/a3c_report.py", "experiments/S5_3d/ark3_comparator/code/a3c_hunits.py",
+    "experiments/S5_3d/fallback_study/code/fbs.py",
     "ml3d/g7/n2rt.py", "ml3d/g7/data.py", "ml3d/g7/train.py", "ml3d/g7/features.py", "ml3d/g7/models.py",
     "ml3d/g7/families.py", "ml3d/g7/famfilter.py", "ml3d/g7/__init__.py",
     "ml3d/g7/init_dil2t_sep_c23_o5_seed0.npz", "ml3d/g7/init_dil2t_c23_o5_d3_seed0.npz",

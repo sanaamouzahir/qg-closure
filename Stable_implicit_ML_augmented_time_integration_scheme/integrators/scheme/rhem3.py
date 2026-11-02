@@ -202,6 +202,12 @@ OPTIONS = {
                                    # t_(n+1)] starts from the non-uniform quintic Hermite through (u_(n-1), u_n,
                                    # u_(n+1/2)) and their f, evaluated at t_(n+1)).  Guarded (admissible and |v - u0| <=
                                    # 3 |u_n - u_(n-1)| + 0.5 |u_n|, the predictor's guard) -> 'auto'.  Other pieces: 'auto'
+    "substep_accel": "off",        # 'off' | 'anderson' (NN2 retrain for the halves strategy, 2 Nov): rules 'g7', NO pass
+                                   # net: classical Anderson acceleration (aa_depth, aa_mix, _aa_corr) inside the sub-step
+                                   # FALLBACK pieces, in the net's place of substep_net 'on' (same gate min(1, q_Phi) >
+                                   # pass_gate on passes k > 0, rate / refresh / stop on D_k = d_k + c_k, a non-finite or
+                                   # singular system = a plain pass); its own history per piece.  The non-ML twin of
+                                   # "halves + NN2 in every piece".  'off' = bit-identical (the code path is not entered)
 }
 # warm start: the store a solve reads its guess from.  Key = (family, shift, dt, complex data); the family of a role:
 # a slow-pass refresh re-evaluates G at the iterate of the pass just done (its guess = that pass's solve); the first-step
@@ -536,6 +542,10 @@ class RHEM3(R2.RHEM2):
             raise ValueError("RHEM3: a pass net with the arm-B inputs (%s) runs under rules 'g7' with first 'estimate' only"
                              % G7_FEATURES_VERSION_X)
         assert o["substep_net"] in ("off", "on"), o["substep_net"]
+        assert o["substep_accel"] in ("off", "anderson"), o["substep_accel"]
+        if o["substep_accel"] == "anderson":             # the classical twin of substep_net 'on' (no net)
+            assert o["rules"] == "g7" and pass_net is None and o["substep_net"] == "off",                 "substep_accel 'anderson' needs rules 'g7', no pass net and substep_net 'off'"
+            assert int(o["aa_depth"]) >= 1 and float(o["aa_mix"]) > 0.0, (o["aa_depth"], o["aa_mix"])
         if o["substep_net"] == "on":
             assert o["rules"] == "g7" and pass_net is not None, "substep_net 'on' needs rules 'g7' and a pass net"
         assert o["fallback_schedule"] in FALLBACK_SCHEDULES, o["fallback_schedule"]
@@ -1008,6 +1018,8 @@ class RHEM3(R2.RHEM2):
         rec.update(attempt)
         if self.o["substep_net"] == "on":                    # record only ('off': the record is unchanged)
             rec["substep_net"] = {k: self.subnet[k] - sn0[k] for k in self.subnet}
+        if self.o["substep_accel"] != "off":                 # record only (the Anderson twin: same counters)
+            rec["substep_accel"] = dict({k: self.subnet[k] - sn0[k] for k in self.subnet}, method=self.o["substep_accel"])
         if self.o["fallback_schedule"] != "ramp":            # record only ('ramp': the record is unchanged)
             rec["fallback_schedule"] = self.o["fallback_schedule"]
         rec.update(self.cnt.diff(s0))
@@ -1062,6 +1074,9 @@ class RHEM3(R2.RHEM2):
         # substep_net 'on' (fallback study 1A): the net acts only in the sub-step FALLBACK (never the start ramp); nd_prev
         # is then |D_(k-1)|, the applied update (= |d_(k-1)| on every pass without the net: 'off' is bit-identical)
         use_net = o["substep_net"] == "on" and self.pass_net is not None and self._subnet_live
+        aa_piece = o["substep_accel"] == "anderson" and self._subnet_live   # Anderson in the pieces ('off': False)
+        use_net = use_net or aa_piece
+        aa_hist = [] if aa_piece else None
         du_prev, D_prev, nd_prev, prev_net, net0 = self._piece_net_history(u0, t0, h)
         g7rule = o["piece_reject"] == "rate_gt1" and self._subnet_live   # fallback pieces only, never the start ramp
         slog = {"kind": getattr(self, "_sub_kind", "ramp"), "h": float(h), "npass": 0, "n_net": 0, "n_nonfinite": 0,
@@ -1072,17 +1087,27 @@ class RHEM3(R2.RHEM2):
                 nd = p.norm(du)
                 rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0
                 D, nD, net_on = du, nd, False
+                if aa_hist is not None:                          # Anderson in the pieces: the piece's own iterates
+                    aa_hist.append((u, du))
+                    del aa_hist[:-(int(o["aa_depth"]) + 1)]
                 if use_net and (it > 0 or net0):
                     D, nD, rate, net_on = self._subnet_pass(du, nd, rate, du_prev, D_prev, nd_prev, prev_net, u, u0, h,
-                                                            slog)
+                                                            slog, k=it, aa_hist=aa_hist)
                     if plog:                                     # record only: the g7 gate secant of this pass
                         slog.setdefault("gate", []).append([int(it), float(self._last_gate_q), bool(net_on)])
                 if drec is not None:                             # record only (the sub-step records, spec v4 1c)
+                    # q_in (2 Nov, record only): the q the pass net is / would be fed in a piece (g7_q_in of the gate
+                    # secant, _subnet_pass), k >= 1 only; D_prev = the previous APPLIED update (arm-B input)
+                    # (only for a recorder that stores the n2rt extras: every other data lane writes what it wrote)
+                    xr_ = bool(getattr(drec, "store_D_prev", False))
+                    qg_ = (self._last_gate_q if (use_net and (it > 0 or net0)) else rate) if (it > 0 and xr_) else None
                     drec.sub_row(dict(k=it, u=u, dup=du, dup_prev=du_prev, kappa=self.kappa(u),
                                       rate=float(rate), q_unc=float(rate) if it > 0 else None,
                                       rho=float(rate) if it > 0 else None, Lfresh=int(Lpt is u),
                                       placeholder=int(it == 0), net_on=int(net_on), dx=getattr(self.fields, "dx", None),
-                                      refreshed=int(refreshed)))
+                                      refreshed=int(refreshed),
+                                      q_in=(g7_q_in(it, 1.0, qg_, prev_net) if qg_ is not None else None),
+                                      D_prev=(D_prev if (it > 0 and xr_) else None)))
                 slog["npass"] = it + 1
                 if it > 0:
                     slog["rates"].append(float(rate))
@@ -1234,13 +1259,16 @@ class RHEM3(R2.RHEM2):
                                    map="one-step member (Pade (2,3), one_step_1d numerators)",
                                    ledger=_ckeys(self.led.diff(l0)), wall_s=time.perf_counter() - tw0, u_end=u))
 
-    def _subnet_pass(self, du, nd, rate, d_prev, D_prev, nD_prev, prev_net, u, u0, h, slog):
+    def _subnet_pass(self, du, nd, rate, d_prev, D_prev, nD_prev, prev_net, u, u0, h, slog, k=None, aa_hist=None):
         """substep_net 'on', one sub-step pass k > 0 (fallback study 1A): the g7 gate secant (as _passes_g7: after a pass
         without the net |d_k| / |D_(k-1)|, after a net pass |d_k - d_(k-1) + D_(k-1)| / |D_(k-1)|); the net only when
         min(1, q_Phi) > pass_gate, fed q_in = g7_q_in (the trained q); D_k = d_k + c_k and the rate |D_k| / |D_(k-1)|
         (tested by the caller, as g7 tests the applied update).  A non-finite |D_k| -> c_k = 0 for this pass (plain
         Picard, counted n_nonfinite; never a sub-step failure, so the fallback path is unchanged).
-        Returns (D, |D|, rate, net applied)."""
+        Returns (D, |D|, rate, net applied).
+        k (2 Nov): the pass index, and D_prev, passed on to the net (an arm-B net reads them; every other net ignores
+        them: bit-identical).  aa_hist (substep_accel 'anderson'): the piece's (u, d) history -> c_k = _aa_corr (None = a
+        plain pass: the gate counted on, no correction)."""
         p = self.p
         n = _size(du)
         if prev_net:
@@ -1252,7 +1280,12 @@ class RHEM3(R2.RHEM2):
         if not (math.isfinite(float(nd)) and math.isfinite(qphi_u) and min(1.0, qphi_u) > float(self.o["pass_gate"])):
             self.subnet["n_gate_off"] += 1
             return du, nd, rate, False
-        c = self._nn2_corr(du, d_prev, u, u0, h, g7_q_in(1, 1.0, qphi_u, prev_net))
+        if aa_hist is not None:                          # substep_accel 'anderson': the classical twin (no net)
+            c = self._aa_corr(aa_hist, du)
+            if c is None:
+                return du, nd, rate, False
+        else:
+            c = self._nn2_corr(du, d_prev, u, u0, h, g7_q_in(1, 1.0, qphi_u, prev_net), D_prev=D_prev, k=k)
         D = du + c
         self._V("axpy", n)
         nD = p.norm(D)
