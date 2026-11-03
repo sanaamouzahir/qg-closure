@@ -76,7 +76,10 @@ def resolve(name):
 
 
 # runtime-only names this job never imports, with the reason (reviewed, 2 Nov)
-KNOWN_UNUSED = {"x3r_switch": "E31 runner, only with the 'x3r' scheme option (never set by this job)"}
+KNOWN_UNUSED = {"x3r_switch": "E31 runner, only with the 'x3r' scheme option (never set by this job)",
+                "x1_gcro_block": "X1 x1_run.py (inside a function), reached only through E31 WINS/wins_arms.py, which the "
+                                 "runner imports only with a WINS option token (e31_run_x4r2_v3.py:2733; never set by this "
+                                 "job); the file is absent on ORCD (dry run of cc220fc3)"}
 
 
 def names_of(path):

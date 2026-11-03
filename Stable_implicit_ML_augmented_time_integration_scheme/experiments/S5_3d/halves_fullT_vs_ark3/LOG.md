@@ -113,3 +113,7 @@ that raises before its pass loop is booked into the next attempt's ledger (total
   job's options are RULES_G7 (picard_rate 0.98, rhem3.py:306; merged in RHEM3.__init__ at :485; nnj.scheme starts from
   RULES_G7; this job sets only warm_start / fallback_schedule / substep_net). Recorded per row (piece_rate_threshold,
   piece_reject_rule) and in hfa_runs.csv.
+- Dry run of cc220fc3 (login008): main-chain gate 21 modules sha ok; import walk 0 UNLISTED / 0 CHANGED files, but one
+  runtime-only name without a listed file: x1_gcro_block (X1 x1_run.py, inside a function), reached only through E31
+  WINS/wins_arms.py (option-gated import, e31_run_x4r2_v3.py:2733); absent on ORCD. Added to KNOWN_UNUSED with that
+  reason; the walk STOPped the dry run as designed (rc 1 -> exit 4).
