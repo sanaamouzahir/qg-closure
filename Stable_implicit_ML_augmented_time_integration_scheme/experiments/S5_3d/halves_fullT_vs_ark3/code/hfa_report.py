@@ -153,6 +153,10 @@ def step_rows(row, price_root):
                                    reject=None if pc.get("ok") else pc.get("rule"), stop=None))
         f_step = price_ckeys(s.get("ledger"), row, price_root)
         f_pcs = sum(price_ckeys(pc.get("ledger"), row, price_root) for pc in pcs)
+        al = s.get("attempt_ledgers") or []                 # item 1: every full-step attempt's own ledger, priced
+        f_att = [price_ckeys(x.get("ledger"), row, price_root) for x in al]
+        f_rej = sum(f for f, x in zip(f_att, al) if not x.get("accepted"))
+        f_acc = sum(f for f, x in zip(f_att, al) if x.get("accepted"))
         last = (atts[-1].get("passes") or [{}])[-1] if atts and atts[-1].get("passes") else {}
         ok_p = [pc for pc in pcs if pc.get("ok")]
         cn = s.get("counters") or {}
@@ -174,7 +178,14 @@ def step_rows(row, price_root):
                                    p.get("stop") != "phi_first"),
             net_calls_pieces=sum(int(pc.get("n_net", 0)) for pc in pcs),
             q_attempts=MT.stats(qa), q_attempts_plain=MT.stats(qap), q_pieces=MT.stats(qp_), q_pieces_plain=MT.stats(qpp),
-            feq_step=f_step, feq_pieces=f_pcs, feq_attempt_rest=f_step - f_pcs, wall_step_s=s.get("wall_s"),
+            feq_step=f_step, feq_pieces=f_pcs, feq_attempt_rest=f_step - f_pcs,
+            feq_attempts=json.dumps([dict(attempt=x.get("attempt"), accepted=x.get("accepted"), feq=f)
+                                     for f, x in zip(f_att, al)]),
+            feq_attempts_rejected=f_rej, feq_attempts_accepted=f_acc,
+            feq_rest_predictor_estimate_bookkeeping=f_step - f_pcs - f_rej - f_acc,
+            n_attempt_ledgers=len(al),
+            n_attempts_refused_before_first_pass=sum(1 for x in al if x.get("refused_before_first_pass")),
+            wall_step_s=s.get("wall_s"),
             failed=s.get("failed")))
     return out, passes
 
@@ -195,7 +206,8 @@ def flat_run(r, price_root, ref_rec):
              C_feat_excluded=c.get("C_feat_excluded"), C_bookkeeping_excluded=c.get("C_bookkeeping_excluded"),
              price_table=c.get("price_table"), wall_single_s=r.get("wall_single_s"), nsubfb=r.get("nsubfb"),
              n_three_step=r.get("n_three_step"), errors_rel_l2=json.dumps(r.get("errors_rel_l2") or {}),
-             net_sha=(r.get("net") or {}).get("sha256"), code_commit=r.get("code_commit"), job=r.get("job"))
+             net_sha=(r.get("net") or {}).get("sha256"), code_commit=r.get("code_commit"), job=r.get("job"),
+             piece_rate_threshold=r.get("piece_rate_threshold"), piece_reject_rule=r.get("piece_reject_rule"))
     x.update(counts(r))
     return x
 
@@ -224,6 +236,9 @@ def report(a):
         fr["feq_per_step"] = ratio(tot, len(s)) if s else None
         fr["feq_steps_attempt_rest"] = sum(x["feq_attempt_rest"] for x in s)
         fr["feq_steps_pieces"] = sum(x["feq_pieces"] for x in s)
+        fr["feq_steps_attempts_rejected"] = sum(x["feq_attempts_rejected"] for x in s)
+        fr["feq_steps_attempts_accepted"] = sum(x["feq_attempts_accepted"] for x in s)
+        fr["feq_steps_rest"] = sum(x["feq_rest_predictor_estimate_bookkeeping"] for x in s)
         fr["feq_start_bookkeeping"] = (fr["feq"] - tot) if fin(fr["feq"]) else None        # raw csv only
         fr["fallback_steps"] = sum(1 for x in s if x["fell_back"])
         fr["fallback_frac"] = ratio(fr["fallback_steps"], len(s))
@@ -246,6 +261,15 @@ def report(a):
             bad.append("%s %s N %s: sum of step f-eq %.6g > run f-eq %.6g" % (r["case"], r["arm_id"], r["N"], tot,
                                                                               fr["feq"]))
         for x in s:
+            # exact accounting (supervisor ruling 2 Nov): ledgers = attempt records + attempts refused before their first
+            # pass (those have a ledger but no attempt record; counted per step)
+            if x["n_attempt_ledgers"] != x["n_attempts"] + x["n_attempts_refused_before_first_pass"]:
+                bad.append("%s %s N %s step %s: %d attempt ledgers != %d attempt records + %d refused before their "
+                           "first pass" % (r["case"], r["arm_id"], r["N"], x["step"], x["n_attempt_ledgers"],
+                                           x["n_attempts"], x["n_attempts_refused_before_first_pass"]))
+            if x["feq_rest_predictor_estimate_bookkeeping"] < -1e-9 * max(1.0, x["feq_step"]):
+                bad.append("%s %s N %s step %s: attempts + pieces f-eq > step f-eq" % (r["case"], r["arm_id"], r["N"],
+                                                                                        x["step"]))
             if x["feq_pieces"] > x["feq_step"] * (1 + 1e-9) + 1e-12:
                 bad.append("%s %s N %s step %s: pieces f-eq > step f-eq" % (r["case"], r["arm_id"], r["N"], x["step"]))
         if r.get("completed") and len(s) != int(r["N"]) - 3:
@@ -333,8 +357,10 @@ def md(out, flat, steps, eq, refs, bad, old_fullt):
          ""]
     if bad:
         L += ["## Consistency check failures (STOP: reconcile before any verdict)", ""] + ["- " + b for b in bad] + [""]
-    L += ["## Reference", "", "| case | stored base | last stored c (bit-exact reproduced) | extension to | own error at T "
-          "(rel l2 / scheme), h/4 vs h/8 over the extension | base's own error at c 400 (job 27564772) |", "|---|---|---|---|---|---|"]
+    L += ["## Reference", "", "| case | stored base | last stored c (bit-exact reproduced; c 0 = u0) | extension to | own "
+          "error |h/4 − h/8| at c_base (rel l2 / scheme) | own error at T (rel l2 / scheme), h/8 from u0 | refs.json in "
+          "effect |", "|---|---|---|---|---|---|---|"]
+    notes8 = []
     for cs, r in sorted(refs.items()):
         r8 = None
         if old_fullt:
@@ -342,26 +368,37 @@ def md(out, flat, steps, eq, refs, bad, old_fullt):
             if os.path.exists(p8):
                 r8 = json.load(open(p8, encoding="utf-8"))
         o = r.get("own_error_at_T") or {}
-        L.append("| %s | %s | %s (%s) | %s | %s / %s | %s |" % (
-            CASE_WORDS.get(cs, cs), r.get("base_dir"), r.get("c_base"), r.get("bitexact_last_stored"), r.get("window"),
-            g(o.get("rel_l2")), g(o.get("scheme_norm")), g((r8 or {}).get("e_h4_vs_h8_rel_l2")) if r8 else "not read"))
+        ob = r.get("own_error_at_c_base") or {}
+        rj = r.get("refs_json") or {}
+        L.append("| %s | %s | %s (%s; %s) | %s | %s / %s | %s / %s | %s |" % (
+            CASE_WORDS.get(cs, cs), r.get("base_dir"), r.get("c_base"), r.get("bitexact_last_stored"),
+            r.get("base_c0_equals_u0"), r.get("window"), g(ob.get("rel_l2")), g(ob.get("scheme_norm")),
+            g(o.get("rel_l2")), g(o.get("scheme_norm")),
+            ("absent: the runner's built-in registry" if not rj.get("exists") else "sha256 %s, keys %s" % (
+                rj.get("sha256"), rj.get("keys")))))
+        if r8:
+            notes8.append("Job 27564772's own check at c 400 (%s): |h/4 − h/8| rel l2 %s." % (
+                cs, g(r8.get("e_h4_vs_h8_rel_l2"))))
+    if notes8:
+        L += [""] + notes8
     for cs in sorted({x["case"] for x in flat}):
         L += ["", "## %s" % CASE_WORDS.get(cs, cs), ""]
         L += ["### Runs (every arm, every Δt)", "",
               "| run | Δt | Δt/h_RK3 | N | status | error at T rel l2 / scheme | CFL start / max | f-eq | f-eq per step "
-              "(attempt / pieces) | f | J·f | E⁻¹ actions | Krylov vectors | L refreshes | net calls (MACs) | wall s | "
+              "(accepted attempts / rejected attempts / pieces / rest) | f | J·f | E⁻¹ actions | Krylov vectors | L refreshes | net calls (MACs) | wall s | "
               "fallbacks (fraction) | halvings / step | depth histogram | 60-pass caps | q attempts mean / median / max, "
               "> 1 | q pieces mean / median / max, > 1 | observed order |", "|" + "---|" * 23]
         for x in sorted([x for x in flat if x["case"] == cs], key=lambda x: (x["arm_id"], -float(x["dt"] or 0))):
             ns = sum(1 for s in steps if s["case"] == cs and s["arm_id"] == x["arm_id"] and s["N"] == x["N"])
-            L.append("| %s | %s | %s | %s | %s | %s / %s | %s / %s | %s | %s (%s / %s) | %s | %s | %s | %s | %s | %s "
+            L.append("| %s | %s | %s | %s | %s | %s / %s | %s / %s | %s | %s (%s / %s / %s / %s) | %s | %s | %s | %s | %s | %s "
                      "(%s) | %s | %s (%s) | %s | %s | %s | %s / %s / %s, %s | %s / %s / %s, %s | %s |" % (
                          _aw(x["arm_id"]), g(x["dt"], "%.4g"), g(x["dt_over_h_rk3"], "%.4g"), x["N"],
                          "completed" if x["completed"] else "BROKE: %s" % x["broke_reason"], g(x["err_T_rel_l2"]),
                          g(x["err_T_scheme_norm"]), g(x["acoustic_cfl_u0"]), g(x["acoustic_cfl_max"]),
                          g(x["feq"], "%.5g"), g(x.get("feq_per_step"), "%.4g"),
-                         g(ratio(x.get("feq_steps_attempt_rest"), ns), "%.4g"),
-                         g(ratio(x.get("feq_steps_pieces"), ns), "%.4g"), x["n_f"], x["n_Jf"], x["n_Einv_actions"],
+                         g(ratio(x.get("feq_steps_attempts_accepted"), ns), "%.4g"),
+                         g(ratio(x.get("feq_steps_attempts_rejected"), ns), "%.4g"),
+                         g(ratio(x.get("feq_steps_pieces"), ns), "%.4g"), g(ratio(x.get("feq_steps_rest"), ns), "%.4g"), x["n_f"], x["n_Jf"], x["n_Einv_actions"],
                          x["n_krylov"], x["n_Lrefresh"] if x["n_Lrefresh"] is not None else "-", x["n_net_calls"],
                          g(x["net_MACs"], "%.3e"), g(x["wall_single_s"]), x.get("fallback_steps", "-"),
                          g(x.get("fallback_frac"), "%.2f"), g(x.get("halvings_per_step"), "%.2f"),
@@ -413,6 +450,12 @@ def md(out, flat, steps, eq, refs, bad, old_fullt):
                 cf = [s["acoustic_cfl"] for s in part if fin(s["acoustic_cfl"])]
                 cells.append("q %s, fallbacks %s, CFL %s" % (g(med), g(fb, "%.2f"), g(max(cf) if cf else None)))
             L.append("| %s | %s | %s |" % (_aw(x["arm_id"]), g(x["dt"], "%.4g"), " | ".join(cells)))
+    L += ["", "## Provenance (json/%s/provenance/)" % CAMP, "", "| stage | repository modules loaded | outside the stamped "
+          "tree | S5_EXPERIMENTS |", "|---|---|---|---|"]
+    for p in sorted(glob.glob(os.path.join(out, "json", CAMP, "provenance", "*.json"))):
+        pv = json.load(open(p, encoding="utf-8"))
+        L.append("| %s | %s | %s | %s |" % (pv.get("what"), pv.get("n_modules"), len(pv.get("outside_tree") or []),
+                                            pv.get("S5_EXPERIMENTS")))
     L += ["", "## RK3", "", "No new RK3 runs (spec 3). " + NOT_RECORDED[-1] + ".", "", "## Fields not recorded", ""]
     L += ["- " + x for x in NOT_RECORDED[:-1]]
     L += ["", "Raw csv (all columns): csv/hfa_runs.csv, csv/hfa_steps.csv, csv/hfa_passes.csv, csv/hfa_equal_error.csv. "

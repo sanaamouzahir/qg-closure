@@ -36,7 +36,16 @@ NETSHA=${HFA_NETSHA:-66884ca4ca914d2aad492d2f3e87594ad220c2d5e7d9d7f5b70ce8b571f
 ARMS=${HFA_ARMS:-nn2_halves,plain_halves}
 PY=$MAIN/env/bin/python
 if [ -n "$DRY" ] && [ ! -x "$PY" ]; then PY=python3; fi
+# the E31 runner chain (e31_run_x4r2_v3 -> o1_gate -> e27 / e26 / e19 / e17 / e16 / e15 / e12, CDX, DXA, X4, X3) is
+# read from the MAIN tree, as every earlier job and the stored references (approved fallback, 2 Nov: part of the chain is
+# not in git and reads results data by relative path); every module of it is sha-gated below (code/hfa_mainchain.sha256,
+# shas read on ORCD) and re-checked at runtime against the loaded files (hfa.provenance, json/.../provenance/)
 export S5_EXPERIMENTS=$MAIN/experiments INTEGRATORS_EXPERIMENTS=$MAIN/experiments
+export HFA_MAIN_ROOT=$MAIN HFA_MAIN_EXPERIMENTS=$MAIN/experiments
+export HFA_MAINCHAIN=$D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256
+# every .py of the main tree's E* / X* code folders at deploy (ORCD shas): at runtime a repository module loaded from
+# outside the stamped tree must be listed here with the same sha256, else the stage is refused (hfa.provenance)
+export HFA_MAINALL=$D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainall.sha256
 export S5_CODE_ROOT=$CODE_ROOT
 export S5_SOLVE_TOL=1e-12            # every shifted solve at the g7 data lane's tolerance (as jobs 27564772 / 27632634)
 export S5_ENFORCE_ACFL=0             # runs beyond the acoustic CFL envelope are recorded, never refused (Sanaa 22 Oct)
@@ -55,9 +64,12 @@ NG=0
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN (halves_fullT_vs_ark3/code/hfa_stamp.py)
-chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py 647441f6c6f15e518149f321b4e32eab1039bfae436f48de604a772f4ada1b3f
-chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_report.py a82008118611df53019dfa67324441fed427ecd490cb6ad770729a0fb3f3bf16
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py 1b74e58e0d71a92a8ef00a8631149e47d8bd0c74067cb5eca88987878c9ec7ea
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_report.py 780d357ff31f00a56e747fcfc8900922da4b9190d9f5e338cffd34337e53ce66
 chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_stages.sh 66422e92cb2c4635a74470a89c1e9cf02bd636cae79cacbd9a9788390e83a485
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256 54d6cc1e43ec09f4daff1a9f650e453640e31192632bc99d9577a232f724693b
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainall.sha256 0b62649ba8a5a763b7af4ac44075075611c9c474587acf449582a50f6a0c9fd3
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_importwalk.py 97a7a995a17752a75f17e3a9ddc719cd26f6b6967505784a33f914e204cfae96
 chk $D/experiments/S5_3d/ark3_comparator/code/a3c.py e1bb92da93bfd3860f72b138f02bb179f030b96354dcbc6dbdbcec6e7ac99a3c
 chk $D/experiments/S5_3d/ark3_comparator/code/a3c_hunits.py ff0bbb6841e55c270593d9323c9597506a20344f444d02bd125fde0a4710181a
 chk $D/experiments/S5_3d/ark3_comparator/code/a3c_metrics.py d6eaab7b7d1245c3bd62bef62104d977f07c39f15195b802e36b1aea32dd13e2
@@ -105,6 +117,11 @@ chk $D/experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uni
 chk $D/experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/setup/numerical_setup.json aaae1b55463b101a7f6079094497bd537d495e74aea1d994faac958ed78c0e6e
 #SHA-END
 [ "$NG" -ge 40 ] || { echo "== STOP only $NG file gates (restamp: python -B code/hfa_stamp.py)"; exit 4; }
+# the main-tree import chain: every gated module unchanged (STOP otherwise)
+nmc=$(grep -c . "$HFA_MAINCHAIN")
+( cd "$MAIN" && sha256sum -c --quiet "$HFA_MAINCHAIN" ) || { echo "== STOP a main-tree chain module differs from $HFA_MAINCHAIN"; exit 4; }
+[ "$nmc" -ge 18 ] || { echo "== STOP only $nmc main-chain gates"; exit 4; }
+echo "== main-tree import chain: $nmc modules sha ok ($HFA_MAINCHAIN)"
 # the net (arm a): the weights' sha256 (STOP on mismatch); hfa arms checks the full sha again
 case ",$ARMS," in *,nn2_halves,*)
   chk "$NET/weights.pkl" $NETSHA
@@ -120,6 +137,14 @@ for c in KHr_64 TGVL_64; do
   ls "$OLDF"/prices/cost_breakeven_3d_like_1d/$c/N64/csv/prices3d_${c}_N64_*.csv >/dev/null 2>&1 || { echo "== STOP no 27564772 price table for $c"; exit 4; }
   [ -f "$OLDF/json/reference/${c}_h4_vs_h8.json" ] && echo "== 27564772 ref8 $c ok" || echo "== note: no 27564772 ref8 record for $c"
 done
+if [ -n "$DRY" ]; then   # the login-node import walk (no jax init): outside-tree modules the job could load, unlisted / changed
+  ( cd "$D" && $PY -B $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_importwalk.py ); wrc=$?
+  case $wrc in
+    0) echo "== import walk PASS (no unlisted / changed outside-tree module; every runtime-only name resolved)";;
+    1) echo "== import walk FOUND unlisted / changed modules (listed above): STOP, add them to hfa_mainall.sha256"; exit 4;;
+    *) echo "== import walk FAIL (rc $wrc: the walk itself failed, see WALK-FAIL / traceback above): STOP"; exit 4;;
+  esac
+fi
 if [ -z "$DRY" ]; then
   $PY -c "import jax; d = jax.devices()[0]; assert d.platform == 'gpu', d; assert 'L40S' in d.device_kind, d.device_kind; print('== GPU visible to JAX:', d.device_kind)" || { echo "== NO L40S visible to JAX (the L40S price table needs one): refusing to run"; exit 3; }
   nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv

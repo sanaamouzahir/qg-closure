@@ -102,6 +102,119 @@ def ref_json(out, case):
     return os.path.join(out, "json", CAMPAIGN, "reference", "%s.json" % case)
 
 
+BASE_DIRS = {"KHr_64": "/orcd/pool/005/sanaamz/E31/DS/ref/KHr_64",      # spec v1.3: the references to extend (STOP
+             "TGVL_64": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64"}      # on any other folder)
+
+
+def sha256_file(p):
+    import hashlib
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def refs_json_check(case):
+    """the E31 runner's results/refs.json as the runner resolves it (R31.RES): absent -> its built-in registry; present ->
+    sha256 recorded, and REFUSED when it remaps this case's reference key (spec v1.3 item 6)"""
+    R31 = getattr(case, "R31", None)
+    if R31 is None:
+        return dict(path=None, note="16^3 wiring case: no E31 runner")
+    p = os.path.join(R31.RES, "refs.json")
+    out = dict(path=p, exists=os.path.exists(p), ref_key=R31.ref_key(case.name))
+    if out["exists"]:
+        out["sha256"] = sha256_file(p)
+        with open(p, encoding="utf-8") as fh:
+            keys = [k for k in json.load(fh) if not k.startswith("_")]
+        out["keys"] = keys
+        if out["ref_key"] in keys:
+            raise Refused("%s: %s remaps the reference key %s (STOP)" % (case.name, p, out["ref_key"]))
+    main = os.environ.get("HFA_MAIN_EXPERIMENTS")      # the main tree's copy (record only; never read by the runner here)
+    if main:
+        pm = os.path.join(main, "E31_lock_scheme", "results", "refs.json")
+        out["main_tree_refs_json"] = dict(path=pm, exists=os.path.exists(pm),
+                                          sha256=sha256_file(pm) if os.path.exists(pm) else None)
+    return out
+
+
+def provenance(a, what, case=None):
+    """every loaded module file of the repository (path, sha256, inside the stamped tree or not), written to the run
+    outputs.  The approved fallback (2 Nov): the E31 runner chain loads from the MAIN tree; with HFA_MAINALL set (the
+    job), every repository module loaded from outside the stamped tree must be listed in that manifest (every .py of the
+    main tree's E*/X* code folders, shas read on ORCD at deploy) with the same sha256, else REFUSED.  HFA_MAINCHAIN (the
+    core chain, also sha-gated by hfa.slurm before python starts) is checked the same way."""
+    root = os.path.normcase(os.path.realpath(SI))
+    mroot_ = os.environ.get("HFA_MAIN_ROOT")
+    mreal = os.path.normcase(os.path.realpath(mroot_)) if mroot_ else None
+    mods, outside, other = [], [], []
+    for nm, m in sorted(list(sys.modules.items())):
+        f = getattr(m, "__file__", None)
+        if not f or not f.endswith(".py"):
+            continue
+        rf = os.path.normcase(os.path.realpath(f))
+        lf = rf.replace("\\", "/")
+        repo = any(x in lf for x in ("/integrators/", "/experiments/", "/ml3d/"))
+        if not repo:
+            if mreal and rf.startswith(mreal + os.sep) and "site-packages" not in lf:   # e.g. the main tree's JAXFLUIDS
+                other.append(dict(module=nm, path=f, sha256=sha256_file(f)))           # source: recorded only
+            continue
+        inside = rf.startswith(root + os.sep) or (os.path.normcase(os.path.abspath(f)).startswith(
+            os.path.normcase(os.path.abspath(SI)) + os.sep) and not (mreal and rf.startswith(mreal + os.sep)))
+        mods.append(dict(module=nm, path=f, sha256=sha256_file(f), inside_tree=inside))
+        if not inside:
+            outside.append(f)
+    # the main-tree import chain (spec item 6 fallback, approved 2 Nov): every loaded module listed in the job's
+    # sha-gated manifest must still carry the gated sha256 (else REFUSED)
+    mroot, gated, bad, unlisted = os.environ.get("HFA_MAIN_ROOT"), 0, [], []
+    man = os.environ.get("HFA_MAINCHAIN")
+
+    def load_man(pth):
+        want = {}
+        with open(pth, encoding="utf-8") as fh:
+            for line in fh:
+                if line.strip():
+                    h_, rel_ = line.split(None, 1)
+                    want[os.path.normcase(os.path.realpath(os.path.join(mroot, rel_.strip().lstrip("*"))))] = h_
+        return want
+    if mroot:
+        want = {}
+        for pth in (os.environ.get("HFA_MAINALL"), man):
+            if pth:
+                want.update(load_man(pth))
+        for m in mods:
+            k = os.path.normcase(os.path.realpath(m["path"]))
+            if k in want:
+                gated += 1
+                m["gated_sha256"] = want[k]
+                if want[k] != m["sha256"]:
+                    bad.append(m["path"])
+            elif not m["inside_tree"] and os.environ.get("HFA_MAINALL"):
+                unlisted.append(m["path"])
+    rec = dict(what=what, case=getattr(case, "name", None), tree=SI, n_modules=len(mods), modules=mods,
+               main_chain_manifest=man, main_all_manifest=os.environ.get("HFA_MAINALL"),
+               main_chain_gated_loaded=gated, main_chain_mismatch=bad, outside_tree_unlisted=unlisted,
+               other_main_tree_modules=other,
+               outside_tree=outside, S5_EXPERIMENTS=os.environ.get("S5_EXPERIMENTS"),
+               INTEGRATORS_EXPERIMENTS=os.environ.get("INTEGRATORS_EXPERIMENTS"),
+               refs_json=refs_json_check(case) if case is not None else None,
+               code_commit=A.code_commit(), job=os.environ.get("SLURM_JOB_ID"), utc=C.utc())
+    wjson(os.path.join(a.out, "json", CAMPAIGN, "provenance", "%s.json" % what), rec)
+    if bad:
+        raise Refused("main-tree module(s) changed since the gate: %s" % bad[:3])
+    if unlisted:      # their sha256 is in the record either way; refused only with HFA_MAINALL_STRICT=1 (the manifest is a
+        #               glob of the main tree's code folders, depth <= 3: a module outside it would otherwise end the
+        #               job at its first stage; listed-but-changed modules are ALWAYS refused, above)
+        msg = "module(s) loaded from outside the stamped tree and not in the main-tree manifest: %s" % unlisted[:3]
+        if os.environ.get("HFA_MAINALL_STRICT") == "1":
+            raise Refused(msg)
+        say("WARNING (recorded in %s): %s" % (what, msg))
+    if outside and os.environ.get("HFA_TREE_STRICT") == "1":
+        raise Refused("%d repository module(s) loaded from outside the stamped tree %s, e.g. %s" % (
+            len(outside), SI, outside[:3]))
+    return rec
+
+
 def base_of(case, a):
     """(base dir, last stored c) of the existing h_RK3/4 reference: the E31 files (s5_run.Case -> e31 ref_path) or, in the
     laptop tests only, a toy base written by `ref --toy-base`"""
@@ -112,6 +225,9 @@ def base_of(case, a):
         if p0 is None:
             raise Refused("%s: no stored reference file at c = 0" % case.name)
         d = os.path.dirname(p0)
+        want = BASE_DIRS.get(case.name)
+        if want is None or os.path.realpath(d) != os.path.realpath(want):
+            raise Refused("%s: the stored reference folder is %s, not %s (STOP)" % (case.name, d, want))
     cs = sorted(int(m.group(1)) for m in (H4_RE.match(f) for f in os.listdir(d)) if m)
     if not cs:
         raise Refused("%s: no h4_*.npy under %s" % (case.name, d))
@@ -160,23 +276,27 @@ def _save_npy(path, u):
 
 
 def ref(a):
-    """extend the existing h/4 reference to the window: (1) from the stored state at c_base - 1, four h/4 RK3 steps must
-    reproduce the stored c_base file BIT-EXACTLY (else refused); (2) h/4 from the stored c_base state to WINDOW, saved on
-    the grid; (3) h/8 from the same state, |h4 - h8| in both norms at every grid point past c_base (the extension's own
-    error; the base's own error at c_base is job 27564772's ref8 record, quoted by the report)"""
+    """extend the existing h/4 reference to the window: (1) the stored c 0 file = u0 and, from the stored state at
+    c_base - 1, four h/4 RK3 steps reproduce the stored c_base file BIT-EXACTLY (else refused); (2) h/4 from the stored
+    c_base state to WINDOW, saved on the grid; (3) h/8 from u0 over the WHOLE window 0 -> WINDOW (base and extension),
+    |h4 - h8| in both norms at every grid point, at c_base and at T (the reference's own error); sha256 of every file
+    read and written"""
     import nnj as NJ                                    # FIRST (s5_run asserts jax is not imported yet)
     import numpy as np
     import jax
     import ft3d as F
     from integrators.baseline import rk3 as RK
     final = ref_json(a.out, a.case)
-    if os.path.exists(final) and C.load(final).get("complete"):
-        say("ref %s: done" % a.case)
-        return 0
+    if os.path.exists(final):
+        r0 = C.load(final)
+        if r0.get("complete") and r0.get("own_error_at_c_base") and r0.get("files_read_sha256"):
+            say("ref %s: done" % a.case)
+            return 0
     window = int(a.window or WINDOW)
     every = int(a.grid_every or GRID_EVERY)
     case = NJ.case_of(a.case)
     A.need64(case.u0, "%s u0" % a.case)
+    prov = provenance(a, "ref__%s" % a.case, case)
     step = RK.make_rk3(case.prob._f, jit=jax.jit)
     if getattr(a, "toy_base", None):                    # laptop tests only: a base written the same way (h/4 from u0)
         if os.environ.get("SLURM_JOB_ID"):
@@ -194,9 +314,13 @@ def ref(a):
             a.case, cb, window))
     out = dict(case=a.case, base_dir=base, c_base=cb, window=window, grid=grid(window, every), h_rk3=case.h,
                t0=case.t0, T=case.t0 + window * case.h, rule="RK3 (integrators/baseline/rk3.make_rk3) at h_RK3/4 from "
-               "the stored state at c_base; h/8 check from the same state", utc=C.utc(),
-               code_commit=A.code_commit(), job=os.environ.get("SLURM_JOB_ID"), device=C.device())
+               "the stored state at c_base; h/8 check from u0 over the whole window", utc=C.utc(),
+               code_commit=A.code_commit(), job=os.environ.get("SLURM_JOB_ID"), device=C.device(),
+               refs_json=prov["refs_json"])
     rf = Ref(case, base, cb, ref_dir(a.work, a.case))
+    gb = [c for c in out["grid"] if c <= cb]
+    out["files_read_sha256"] = {str(c): dict(path=rf.path(c), sha256=sha256_file(rf.path(c)))
+                                for c in sorted(set([0, cb - 1, cb] + gb))}
     u_0 = rf.state(0)
     out["base_c0_equals_u0"] = bool(np.array_equal(np.asarray(u_0), np.asarray(case.u0)))
     if not out["base_c0_equals_u0"]:
@@ -228,19 +352,24 @@ def ref(a):
     jax.block_until_ready(u)
     out["wall_h4_s"] = time.perf_counter() - t1
     t1 = time.perf_counter()
-    u = ub
+    u = case.u0
     own = {}
-    for c in range(cb + 1, window + 1):
+    chk = sorted(set(out["grid"] + [cb]))
+    for c in range(1, window + 1):
         for _ in range(8):
             u = step(u, case.h / 8)
-        if c in gx:
+        if c in chk:
             u4 = rf.state(c)
-            own[str(c)] = dict(rel_l2=F.rel_l2(u4, u), scheme_norm=float(rf.Norm(u)(u4 - u)))
+            own[str(c)] = dict(rel_l2=F.rel_l2(u4, u), scheme_norm=float(rf.Norm(u)(u4 - u)),
+                               part="base" if c <= cb else "extension")
     jax.block_until_ready(u)
     out["wall_h8_s"] = time.perf_counter() - t1
+    out["h8_rule"] = "RK3 at h_RK3/8 from u0 (c 0) to the window end: the base and the extension"
     out["own_error_h4_vs_h8"] = own
     out["own_error_at_T"] = own.get(str(window))
+    out["own_error_at_c_base"] = own.get(str(cb))
     out["stored_files"] = [rf.path(c) for c in gx]
+    out["files_written_sha256"] = {str(c): dict(path=rf.path(c), sha256=sha256_file(rf.path(c))) for c in gx}
     out["complete"] = all(rf.path(c) is not None for c in gx) and all(
         fin(v["rel_l2"]) and fin(v["scheme_norm"]) for v in own.values())
     wjson(final, out)
@@ -260,7 +389,8 @@ def load_ref(a, case):
 
 
 # ------------------------------------------------------------------------------------------------ shared wiring
-_CUR = {"substep_net": "off", "steps": None, "wrapped": False}
+_CUR = {"substep_net": "off", "steps": None, "wrapped": False, "sch": None}
+_ERRS = {"rel": {}, "scheme": {}}                 # the errors observed so far in the current run (kept on an exception)
 
 
 def _clean(x):
@@ -288,6 +418,32 @@ def _install_log(sch):
     sch.piece_log = []
     step0 = sch.step
     box = _CUR["steps"]
+    # per-attempt ledger (item 1, record only): attempt j = the ledger from the end of attempt j - 1 (the first: from the
+    # entry of _solve_g7, so its operator setup at the start is in it) to the end of attempt j's pass loop, accepted or
+    # rejected; main, the learned-start rate fallback and the rule-5 retry each own one
+    att = {"snap": None, "list": []}
+    solve0, passes0 = sch._solve_g7, sch._passes_g7
+
+    def solve_g7(*a, **k):
+        att["snap"] = sch.led.snapshot()
+        return solve0(*a, **k)
+
+    def passes_g7(*a, **k):
+        name = a[9] if len(a) > 9 else k.get("attempt")
+        st_ = a[1] if len(a) > 1 else k.get("st")      # the step state: its 'attempts' list grows by one per attempt record
+        n0 = len((st_ or {}).get("attempts") or [])
+        ok = False
+        try:
+            r = passes0(*a, **k)
+            ok = True
+            return r
+        finally:
+            d = sch.led.diff(att["snap"] or {})
+            att["snap"] = sch.led.snapshot()
+            rbf = len((st_ or {}).get("attempts") or []) == n0    # refused before its first pass: no attempt record
+            att["list"].append(dict(attempt=name, accepted=ok, refused_before_first_pass=bool(rbf),
+                                    ledger={"%s|%s" % ck: int(n) for ck, n in sorted(d.items())}))
+    sch._solve_g7, sch._passes_g7 = solve_g7, passes_g7
 
     def harvest(st_before, s0, S, dt, rec, fail):
         st = getattr(sch, "_last_st", None)
@@ -298,17 +454,31 @@ def _install_log(sch):
                 p.pop(k, None)
             pcs.append(_clean(p))
         del sch.piece_log[:]
+        led_fail = None
+        if rec is None:                                  # a failing step: its own ledger since the step began
+            led_fail = {"%s|%s" % ck: int(n) for ck, n in sorted(sch.led.diff(att.get("l0") or {}).items())}
         rec = rec or {}
-        box.append(dict(i=len(box), t_from=float(S["t"]), t=float(S["t"]) + float(dt), dt=float(dt),
+        al, att["list"] = att["list"], []
+        for x in al:                                     # converged = the pass loop returned; accepted = the step kept it
+            x["converged"] = x.pop("accepted")
+            x["accepted"] = bool(x["converged"] and not rec.get("substep_fallback") and not fail)
+        box.append(dict(attempt_ledgers=al, i=len(box), t_from=float(S["t"]), t=float(S["t"]) + float(dt), dt=float(dt),
                         kind=rec.get("kind"), fell_back=bool(rec.get("substep_fallback")),
                         fallback_reason=rec.get("fallback_reason"), attempt_reason=rec.get("attempt_reason"),
                         npass=rec.get("npass"), stop=rec.get("stop"), attempts=_clean(atts or []), pieces=pcs,
-                        counters=_clean(sch.cnt.diff(s0)), ledger=_clean(rec.get("ledger") or {}),
+                        counters=_clean(sch.cnt.diff(s0)),
+                        ledger=_clean(led_fail if led_fail is not None else (rec.get("ledger") or {})),
                         substep_net=_clean(rec.get("substep_net")), wall_s=rec.get("wall_s"), failed=fail))
 
     def step(S, dt, tight=False):
         st_before = getattr(sch, "_last_st", None)
         s0 = sch.cnt.snap()
+        att["l0"] = sch.led.snapshot()
+        att["list"], att["snap"] = [], None
+        if os.environ.get("HFA_TEST_RAISE_STEP") and len(box) >= int(os.environ["HFA_TEST_RAISE_STEP"]):
+            if os.environ.get("SLURM_JOB_ID"):          # laptop tests only: an exception escaping the march (item 5)
+                raise Refused("HFA_TEST_RAISE_STEP is a laptop-test switch")
+            raise KeyError("test: forced exception at formula step %d" % len(box))
         try:
             S2, rec = step0(S, dt, tight=tight)
         except Exception as ex:                          # noqa: BLE001  recorded, re-raised unchanged
@@ -337,6 +507,7 @@ def wire_scheme():
         opts.update(test)
         opts.update(warm_start="off", fallback_schedule="halves", substep_net=_CUR["substep_net"])
         sch = orig(case, opts=opts, **kw)
+        _CUR["sch"] = sch
         if _CUR["steps"] is not None:
             _install_log(sch)
         return sch
@@ -351,6 +522,11 @@ def wire_case(a, name):
     case = NJ.case_of(name, int(a.window or WINDOW))
     A.need64(case.u0, "%s u0" % name)
     rf, rrec = load_ref(a, case)
+    rrec["_record_sha256"] = sha256_file(ref_json(a.out, name))
+    for k_ in ("files_read_sha256", "files_written_sha256"):      # the reference files are unchanged since written
+        for c_, d_ in (rrec.get(k_) or {}).items():
+            if sha256_file(d_["path"]) != d_["sha256"]:
+                raise Refused("%s: reference file %s changed since the ref stage" % (name, d_["path"]))
     if int(rrec["window"]) != int(case.spec["cend"]):
         raise Refused("%s: reference window %s != run window %s" % (name, rrec["window"], case.spec["cend"]))
     G = set(int(c) for c in rrec["grid"])
@@ -363,6 +539,7 @@ def wire_case(a, name):
         e = rf.err(c, u)
         if e is not None:
             rel[c] = F.rel_l2(u, rf.state(c))
+            _ERRS["scheme"][c] = e
         return e
     case.err = err
     case.ref_state = rf.state
@@ -403,6 +580,22 @@ def is_numeric_tb(tb):
     return bool(own) and "/integrators/" in fr[own[-1]]
 
 
+def _so_far(rel, mon):
+    """item 5: what the run did up to an exception that escaped the march -- the live scheme's ledger (by key and by
+    component) and counters, the errors observed so far on the grid (both norms), the CFL series"""
+    sch = _CUR.get("sch")
+    out = dict(errors=dict(sorted((str(k), v) for k, v in _ERRS["scheme"].items())),
+               errors_rel_l2={str(k): v for k, v in sorted(rel.items())}, cfl_series=list(mon.get("cfl") or []),
+               so_far="recorded at the exception (the run did not finish)")
+    if sch is not None:
+        led = getattr(sch, "led", None)
+        if led is not None:
+            out.update(ledger=led.totals_by_key(), ledger_by_comp=led.totals_by_comp())
+        cnt = getattr(sch, "cnt", None)
+        out["counters"] = dict(cnt.d) if cnt is not None else dict(getattr(sch, "c", {}) or {})
+    return out
+
+
 def one_run(case, sname, M, N, mon, rel, extra):
     """s5_run.cell with repeats 0 (the run executed ONCE, spec v1.4); returns (row, kind) kind 'completed' | 'broke' |
     'error'.  A numerical exception (BREAK_EXC) is a break of the run (its type, message, where it stopped); any other
@@ -412,8 +605,10 @@ def one_run(case, sname, M, N, mon, rel, extra):
     import nnj as NJ
     S5R = NJ.S5R
     rel.clear()
+    _ERRS["scheme"].clear()
     mon.clear()
     mon.update(new_mon())
+    _CUR["sch"] = None
     t0 = time.time()
     try:
         row = S5R.cell(case, sname, M, 0)
@@ -422,6 +617,7 @@ def one_run(case, sname, M, N, mon, rel, extra):
         if not is_numeric_tb(ex.__traceback__):
             row = {"status": "error:%s" % type(ex).__name__, "error": str(ex)[:2000],
                    "traceback": traceback.format_exc()[-5000:], "note": "raised outside integrators/: a code error"}
+            row.update(_so_far(rel, mon))
             row.update(extra)
             return row, "error"
         Nt = int(N)
@@ -432,8 +628,11 @@ def one_run(case, sname, M, N, mon, rel, extra):
     except Exception as ex:                              # noqa: BLE001
         row = {"status": "error:%s" % type(ex).__name__, "error": str(ex)[:2000],
                "traceback": traceback.format_exc()[-5000:]}
+        row.update(_so_far(rel, mon))
         row.update(extra)
         return row, "error"
+    if exc is not None:
+        row.update(_so_far(rel, mon))
     cT = row.get("c_T")
     cT = int(round(cT)) if fin(cT) and abs(cT - round(cT)) < 1e-6 else None
     cfl = [x[1] for x in mon["cfl"] if fin(x[1])]
@@ -511,6 +710,7 @@ def arms(a):
         sha = ninfo["sha256"]
     aid = arm_id(a.arm, sha)
     case, rf, rrec, rel = wire_case(a, a.case)
+    provenance(a, "arms__%s__%s__start" % (a.case, aid), case)
     wire_scheme()
     _CUR["substep_net"] = spec["substep_net"]
     key = "hfa_" + aid
@@ -538,7 +738,8 @@ def arms(a):
                          code_commit=A.code_commit(), job=os.environ.get("SLURM_JOB_ID"),
                          node=os.environ.get("SLURMD_NODENAME"), device=C.device(), solve_tol=os.environ.get(
                              "S5_SOLVE_TOL"), reference=dict(base_dir=rrec["base_dir"], c_base=rrec["c_base"],
-                                                             own_error_at_T=rrec.get("own_error_at_T")),
+                                                             own_error_at_T=rrec.get("own_error_at_T"),
+                                                             record_sha256=rrec["_record_sha256"]),
                          path="nnj.run_arm (fallback_schedule halves) inside s5_run.cell, repeats 0")
             row, kind = one_run(case, "rhem3_" + key, M, N, mon, rel, extra)
             row["steps_detail"] = _CUR["steps"] or []
@@ -547,6 +748,11 @@ def arms(a):
                 opts = row.get("scheme_options") or {}
                 bad = {k: opts.get(k) for k, v in (("warm_start", "off"), ("fallback_schedule", "halves"),
                                                    ("substep_net", spec["substep_net"])) if opts and opts.get(k) != v}
+                # the rate threshold of the halves pieces (_onestep_1d_solve: `rate > o["picard_rate"]` after 3
+                # refreshes, rhem3.py:1087) = the g7 option set's picard_rate (RULES_G7, rhem3.py:306, merged in
+                # RHEM3.__init__ :485; nnj.scheme starts from RULES_G7), recorded per row
+                row["piece_rate_threshold"] = opts.get("picard_rate")
+                row["piece_reject_rule"] = opts.get("piece_reject")
                 if bad or (not opts and row.get("status") != "broke:exception"):
                     row.update(status="error:options", error="scheme options %s are not the arm's (or missing)" % bad)
                     kind = "error"
@@ -577,6 +783,7 @@ def arms(a):
                                                  largest_dt_not_broken_N=min(comp) if comp else None,
                                                  complete=bool(rc == 0), net=ninfo, utc=C.utc()))
     say("%s %s ladder: run %s; stop: %s" % (a.case, aid, done, stop))
+    provenance(a, "arms__%s__%s__end" % (a.case, aid), case)
     return rc
 
 
@@ -595,6 +802,18 @@ def ark3(a):
     S5R = NJ.S5R
     A.ark3_gate(a)
     case, rf, rrec, rel = wire_case(a, a.case)
+    provenance(a, "ark3__%s__start" % a.case, case)
+    from integrators.baseline import ark3 as A3m       # item 5: the live ARK3 instance (its ledger at an exception)
+    if not getattr(A3m.ARK3, "_hfa_capture", False):
+        base_cls = A3m.ARK3
+
+        class ARK3Cap(base_cls):
+            _hfa_capture = True
+
+            def __init__(self, *a_, **k_):
+                super().__init__(*a_, **k_)
+                _CUR["sch"] = self
+        A3m.ARK3 = ARK3Cap
     mon = new_mon()
     S5R.RUNNERS["ark3_hfa"] = watched(case, S5R.RUNNERS["ark3"], mon)
     rc = [0]
@@ -615,7 +834,8 @@ def ark3(a):
                          job=os.environ.get("SLURM_JOB_ID"), node=os.environ.get("SLURMD_NODENAME"), device=C.device(),
                          solve_tol=os.environ.get("S5_SOLVE_TOL"), path="s5_run.run_ark3 inside s5_run.cell, repeats 0",
                          reference=dict(base_dir=rrec["base_dir"], c_base=rrec["c_base"],
-                                        own_error_at_T=rrec.get("own_error_at_T")))
+                                        own_error_at_T=rrec.get("own_error_at_T"),
+                                        record_sha256=rrec["_record_sha256"]))
             row, kind = one_run(case, "ark3_hfa", M, N, mon, rel, extra)
             row["dt_over_h_rk3"] = A_HU.dt_over_h_fullT(row.get("dt") or M * case.h, case.h, "fullT")
             row["break_step_index"] = (int(row.get("steps") or 0) if not row.get("completed") else None)
@@ -659,6 +879,7 @@ def ark3(a):
     except Refused as ex:
         say("ARK3 %s: STOPPED: %s" % (a.case, ex))
         return 1
+    provenance(a, "ark3__%s__end" % a.case, case)
     return rc[0]
 
 

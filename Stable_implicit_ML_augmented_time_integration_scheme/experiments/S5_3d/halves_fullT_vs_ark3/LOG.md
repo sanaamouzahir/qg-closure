@@ -44,3 +44,72 @@ changed: the bit-exact check (job 27564772 ref8: own h/4 from u0 = stored file, 
 e31_run_x4r2_v3.py is sha-pinned by e31ctx at import (not re-gated here). Not changed: a code-error row ends the stage
 with rc 1 and is retried only on a later requeue / resubmission (no in-process retry).
 Run 2 (after the fixes): full suite (1)-(7), every stage in a fresh interpreter: all passed.
+
+## 4. Pre-launch fixes (Sanaa, from an independent audit of 7d011ec2; coordinator 2 Nov)
+1. Per-attempt ledger: every full-step attempt (main, learned-start rate fallback, rule-5 retry; accepted or rejected)
+   carries its own ledger, recorded directly: from the entry of rhem3 _solve_g7 (or the end of the previous attempt) to
+   the end of that attempt's pass loop (its operator setup included). Report: priced per attempt; per step accepted /
+   rejected attempts / pieces / rest (predictor, estimate, bookkeeping). "converged" = the pass loop returned;
+   "accepted" = the step kept it (never on a fallen-back or failed step). A failing step keeps its own ledger.
+2. Reference self-error over the base too: h/8 from u0 over the whole window; |h/4 − h/8| in both norms at every grid
+   point (base and extension), at c_base and at T.
+3. Accepted as is. 4. True contraction skipped.
+5. An exception escaping the march: the row keeps the live scheme's / ARK3 instance's ledger (by key and component),
+   counters, the grid errors in both norms and the CFL series so far.
+6. Provenance, the approved fallback (a tree-local E31 chain is not possible without a GPU smoke: part of it is not in
+   git, e.g. E19 e19_gpu.py, and it reads results data by relative path): the chain stays read from the main tree;
+   code/hfa_mainchain.sha256 (21 core modules, shas read on ORCD; ORCD e16_gpu / e17_gpu differ from the laptop copies)
+   is sha-checked by hfa.slurm before python starts; code/hfa_mainall.sha256 (every .py of the main tree's E*/X* code
+   folders, 247, ORCD shas) is the runtime rule: a repository module loaded from outside the stamped tree must be listed
+   with the same sha, else the stage is refused. json/.../provenance/<stage>.json: every loaded repository module (path,
+   sha256, in-tree flag, gated sha), the main tree's JAXFLUIDS source modules (recorded), refs.json (as the runner
+   resolves it: sha, keys; REFUSED if it remaps KHr_64 / TGVL_64), S5_EXPERIMENTS. base_dir asserted (DS/ref/KHr_64,
+   DS/ref/TGV64). The reference record lists the sha256 of every file read (c 0, c_base − 1, c_base, grid ≤ c_base) and
+   written; every later stage re-hashes them (refused on a change).
+Re-review (fresh-context Opus, the fix diff): 3 majors + 6 minors. Fixed: outside-tree modules must be listed (the broad
+manifest); the failing step's own ledger (it was {} -> false report check failures); fallen-back attempts never
+"accepted"; rule string; ref resume needs the new fields; reference files re-hashed; md table. Not changed: a setup
+that raises before its pass loop is booked into the next attempt's ledger (totals exact).
+
+## 5. Supervisor rulings on the loosened-checks list (2 Nov) — deliberate deviations
+- Deviation 1 (accepted): a repository module loaded from outside the stamped tree that hfa_mainall.sha256 does not list
+  is recorded (path + sha256 in the provenance record) and WARNED, not refused (HFA_MAINALL_STRICT=1 restores the
+  refusal); a listed module with a changed sha256 is always refused. Condition: the login-node dry run runs
+  code/hfa_importwalk.py (no jax init: the module-level chain as `hfa.py plan`, then a static ast + PathFinder walk of
+  every import, function-level ones included) and prints every unlisted / changed outside-tree module; any found are
+  added to the manifest so the job runs with zero warnings.
+- Deviation 2 (accepted): the laptop test gates the 21 core chain paths at the laptop's own shas (the ORCD e16_gpu /
+  e17_gpu differ); the committed ORCD shas are checked by hfa.slurm's sha256sum -c, which the login-node dry run
+  executes against the real ORCD files (must print the PASS line).
+- Deviation 4 (tightened instead): exact attempt accounting — ledgers = attempt records + attempts refused before their
+  first pass (flag refused_before_first_pass per ledger, count per step in the report); any other count is a check
+  failure.
+- Tightened: the tamper test requires the bit-exact refusal message; arm (a)'s test runs its gate at 0 (test only) and
+  asserts NN2 ran inside at least one fallback piece; the near-tautological accepted assertion is replaced by
+  "fallen back -> no attempt accepted; else the last attempt accepted and converged".
+- ORCD e16 / e17 vs laptop: e16 run_entry (eid passed to guarded), e17 entries (order), recon_tests (record-only
+  fields), new poly_tests, run_setup (a record-only check): none is called by the job's chain (e26 / e27 / e31 runner /
+  e19). The fresh-process suite was run with the ORCD copies on the import path (overlay of the laptop main tree's
+  experiments/*/code with the ORCD e16_gpu / e17_gpu).
+- Re-review of the changed lines (fresh-context Opus): 2 majors in the import walk, fixed — a runtime-only name with no
+  listed or in-tree file now FAILS the walk (KNOWN_UNUSED: x3r_switch, 'x3r' option only); runtime-listed candidates are
+  walked and sha-checked (ambiguous names flagged); relative imports resolved; an unresolved stage module or a jax
+  backend = walk failure (rc 2); hfa.slurm's dry run STOPs on rc 1 / 2; the in-tree test no longer counts a file whose
+  realpath is in the main tree. Tests: strict-refusal message asserted, a changed HFA_MAINALL entry refuses without
+  STRICT, earlier attempts of an accepted step never accepted / converged, the walk (rc 1 off ORCD, no jax backend).
+  Notes (not changed): the rule-5 retry's Hermite predictor is booked into the retry attempt's ledger (so "rest" =
+  predictor of the main attempt, estimate, bookkeeping); on a fallback the step ledger relabels "refresh" to
+  "refresh_rejected" while attempt ledgers keep "refresh" (prices are per key: f-eq unaffected); dynamic loads
+  (importlib of e31_run_x4r2_v3, rhem3 addon_*.py in the tree) are not static imports (known gaps, both covered: the
+  first is in the core chain, the second inside the stamped tree).
+- Full ORCD overlay (coordinator, 2 Nov): 23 of the 308 manifest files differ between ORCD and the laptop; all 23 ORCD
+  copies fetched read-only into the overlay (overlay = ORCD for every listed file, 0 CHANGED). The walk (to a fixpoint)
+  on that overlay reaches 86 listed outside-tree files; 4 of them differ: e16_gpu (run_entry only), e17_gpu (entries,
+  recon_tests, new poly_tests, a record-only check in run_setup), E31 WINS/wins_arms.py (older on ORCD; imported only
+  with a WINS option token, e31_run_x4r2_v3.py:2733) and E31 e31_run.py (the old runner, older on ORCD; reached only
+  by the static over-approximation; the job's runner is e31_run_x4r2_v3). No changed function is on the job's call
+  path. The fresh-process suite passed on the overlay.
+- The halves pieces' rate threshold = 0.98: _onestep_1d_solve tests `rate > o["picard_rate"]` (rhem3.py:1087); the
+  job's options are RULES_G7 (picard_rate 0.98, rhem3.py:306; merged in RHEM3.__init__ at :485; nnj.scheme starts from
+  RULES_G7; this job sets only warm_start / fallback_schedule / substep_net). Recorded per row (piece_rate_threshold,
+  piece_reject_rule) and in hfa_runs.csv.

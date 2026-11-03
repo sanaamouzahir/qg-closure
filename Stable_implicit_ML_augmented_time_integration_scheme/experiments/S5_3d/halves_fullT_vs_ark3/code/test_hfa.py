@@ -130,6 +130,15 @@ def test_ref():
     assert r["grid"] == [4, 8, 12, 16, 20, 24] and len(r["stored_files"]) == 3
     o = r["own_error_at_T"]
     assert math.isfinite(o["rel_l2"]) and o["rel_l2"] > 0 and math.isfinite(o["scheme_norm"]), o
+    # item 2: h/8 from u0 over the base too: every grid point (base and extension), c_base, T
+    ob = r["own_error_at_c_base"]
+    assert ob["part"] == "base" and math.isfinite(ob["rel_l2"]) and ob["rel_l2"] > 0, ob
+    assert {str(c) for c in r["grid"] + [12]} <= set(r["own_error_h4_vs_h8"]), sorted(r["own_error_h4_vs_h8"])
+    # item 6: sha of every file read (c 0, c_base - 1, c_base, grid <= c_base) and written; c 0 = u0; provenance
+    assert set(r["files_read_sha256"]) == {"0", "4", "8", "11", "12"}, sorted(r["files_read_sha256"])
+    assert set(r["files_written_sha256"]) == {"16", "20", "24"} and r["base_c0_equals_u0"] is True
+    pv = json.load(open(os.path.join(OUT, "json", H.CAMPAIGN, "provenance", "ref__TGV16.json")))
+    assert pv["n_modules"] > 20 and all(len(m["sha256"]) == 64 for m in pv["modules"]), pv["n_modules"]
     # tamper: a base whose last file differs by one ulp-scale bump -> refused
     import numpy as np
     out2, work2 = os.path.join(TMP, "o2"), os.path.join(TMP, "w2")
@@ -141,17 +150,18 @@ def test_ref():
     env = {}
     # the tamper must survive: run without --toy-base (which would rewrite the base) -> point base_of at the toy dir
     pr = stage(["ref", "--out", out2, "--work", work2, "--case", "TGV16", "--toy-base", "0"] + TOY, env, expect=2)
-    assert "bit-exactly" in pr.stderr or "stored reference already" in pr.stderr or "REFUSED" in pr.stderr, pr.stderr
+    assert "do not reproduce the stored c 12 bit-exactly" in pr.stderr, pr.stderr        # THE bit-exact refusal
     print("(3) reference: toy base to c 12, last stored state reproduced bit-exactly, extension to 24 on the grid, "
           "own error at T rel l2 %.3g; tampered base refused (%s)" % (o["rel_l2"], pr.stderr.strip()[-90:]))
 
 
 def test_arms(nd, sha):
     env = {"HFA_TEST_OPTS": FORCE}
-    stage(["arms", "--out", OUT, "--work", WORK, "--case", "TGV16", "--arm", "plain_halves", "--Ns", "6,4"] + TOY, env,
-          expect=None if False else 0)
+    stage(["arms", "--out", OUT, "--work", WORK, "--case", "TGV16", "--arm", "plain_halves", "--Ns", "6,4"] + TOY, env)
+    # arm (a) with the gate at 0 (test only): the toy net is called whenever q_Phi > 0, so NN2 must act inside pieces
+    env_a = {"HFA_TEST_OPTS": json.dumps(dict(json.loads(FORCE), pass_gate=0.0))}
     stage(["arms", "--out", OUT, "--work", WORK, "--case", "TGV16", "--arm", "nn2_halves", "--Ns", "6,4", "--net", nd,
-           "--expect-sha", sha] + TOY, env)
+           "--expect-sha", sha] + TOY, env_a)
     import hfa as H
     rows = []
     for aid in ("plain_halves", "nn2_halves__w" + sha[:8]):
@@ -159,11 +169,13 @@ def test_arms(nd, sha):
             p = H.run_path(OUT, aid, "TGV16", N)
             assert os.path.exists(p), p
             rows.append(json.load(open(p)))
-    nfb = npc = nrej = 0
+    nfb = npc = nrej = nnet_a = 0
     for r in rows:
         so = r["scheme_options"]
         assert so["fallback_schedule"] == "halves" and so["warm_start"] == "off", so
         assert so["substep_net"] == ("on" if r["arm"] == "nn2_halves" else "off"), so
+        assert r["piece_rate_threshold"] == so["picard_rate"] and r["piece_reject_rule"] == "substep_1d", r[
+            "piece_rate_threshold"]
         assert r["x64"] is True and r["N"] in (6, 4) and r["arm_id"]
         assert r["cfl_series"] and all(len(x) == 2 for x in r["cfl_series"])
         if not r["completed"]:
@@ -174,6 +186,14 @@ def test_arms(nd, sha):
         assert len(sd) == r["N"] - 3, (len(sd), r["N"])
         for s in sd:
             assert s["attempts"], s
+            al = s["attempt_ledgers"]                      # item 1: one ledger per full-step attempt
+            nrb = sum(1 for x in al if x["refused_before_first_pass"])
+            assert len(al) == len(s["attempts"]) + nrb and all(x["ledger"] for x in al), (al, len(s["attempts"]))
+            if s["fell_back"]:
+                assert not any(x["accepted"] for x in al), al
+            else:
+                assert al[-1]["accepted"] and al[-1]["converged"], al
+                assert not any(x["accepted"] or x["converged"] for x in al[:-1]), al     # earlier attempts: rejected
             if s["fell_back"]:
                 nfb += 1
                 last = s["attempts"][-1]["passes"][-1]
@@ -188,17 +208,72 @@ def test_arms(nd, sha):
                 nnet = sum(int(p.get("n_net", 0)) for p in s["pieces"])
                 if r["arm"] == "plain_halves":
                     assert nnet == 0
+                else:
+                    nnet_a += nnet
         nn = sum(v for k, v in (r["ledger"] or {}).items() if k.startswith("nn["))
         if r["arm"] == "plain_halves":
             assert nn == 0
     assert nfb > 0 and npc >= 2 * nfb and nrej > 0, (nfb, npc, nrej)
-    # resume skips; a wrong sha refuses
-    stage(["arms", "--out", OUT, "--work", WORK, "--case", "TGV16", "--arm", "plain_halves", "--Ns", "6,4"] + TOY, env)
+    assert nnet_a > 0, "arm (a): NN2 never ran inside a fallback piece"
+    # resume skips (with the main-chain manifest: every gated module loaded matches); a tampered manifest refuses
+    # the job's manifest carries the ORCD main tree's shas; the laptop main tree's copies may differ (e16 / e17 do), so
+    # the test gates the SAME file list at the laptop's own shas
+    mroot = os.path.dirname(os.environ["S5_EXPERIMENTS"])
+    man = os.path.join(TMP, "laptop_mainchain.sha256")
+    with open(man, "w", newline="\n") as fh:
+        for line in open(os.path.join(HERE, "hfa_mainchain.sha256")).read().splitlines():
+            rel = line.split(None, 1)[1].strip()
+            fh.write("%s  %s\n" % (hashlib.sha256(open(os.path.join(mroot, rel), "rb").read()).hexdigest(), rel))
+    stage(["arms", "--out", OUT, "--work", WORK, "--case", "TGV16", "--arm", "plain_halves", "--Ns", "6,4"] + TOY,
+          dict(env, HFA_MAINCHAIN=man, HFA_MAIN_ROOT=mroot))
+    pv = json.load(open(os.path.join(OUT, "json", H.CAMPAIGN, "provenance", "arms__TGV16__plain_halves__start.json")))
+    assert pv["main_chain_gated_loaded"] >= 15 and not pv["main_chain_mismatch"], (pv["main_chain_gated_loaded"],
+                                                                                    pv["main_chain_mismatch"])
+    # HFA_MAINALL: every outside-tree module listed -> passes; one missing from the list -> refused (the laptop list =
+    # the outside-tree modules this process loaded, e.g. the laptop's jaxfluids copy under experiments/U1_...)
+    mall = os.path.join(TMP, "laptop_mainall.sha256")
+    with open(mall, "w", newline="\n") as fh:
+        for m in pv["modules"]:
+            if not m["inside_tree"]:
+                fh.write("%s  %s\n" % (m["sha256"], os.path.relpath(m["path"], mroot).replace("\\", "/")))
+    stage(["arms", "--out", OUT, "--work", WORK, "--case", "TGV16", "--arm", "plain_halves", "--Ns", "6,4"] + TOY,
+          dict(env, HFA_MAINCHAIN=man, HFA_MAINALL=mall, HFA_MAIN_ROOT=mroot))
+    short = os.path.join(TMP, "short_mainall.sha256")
+    open(short, "w").write("".join(x + "\n" for x in open(mall).read().splitlines() if "e31_run_x4r2_v3" not in x))
+    ps = stage(["arms", "--out", OUT, "--work", WORK, "--case", "TGV16", "--arm", "plain_halves", "--Ns", "6,4"] + TOY,
+               dict(env, HFA_MAINALL=short, HFA_MAIN_ROOT=mroot, HFA_MAINALL_STRICT="1"), expect=2)
+    assert "not in the main-tree manifest" in ps.stderr, ps.stderr[-500:]
+    # a CHANGED HFA_MAINALL entry refuses even without STRICT
+    chg = os.path.join(TMP, "changed_mainall.sha256")
+    open(chg, "w").write("".join(("0" * 64 + x[64:] if "e31_run_x4r2_v3" in x else x) + "\n"
+                                 for x in open(mall).read().splitlines()))
+    pc = stage(["arms", "--out", OUT, "--work", WORK, "--case", "TGV16", "--arm", "plain_halves", "--Ns", "6,4"] + TOY,
+               dict(env, HFA_MAINALL=chg, HFA_MAIN_ROOT=mroot), expect=2)
+    assert "changed since the gate" in pc.stderr, pc.stderr[-500:]
+    pw = stage(["arms", "--out", OUT, "--work", WORK, "--case", "TGV16", "--arm", "plain_halves", "--Ns", "6,4"] + TOY,
+               dict(env, HFA_MAINALL=short, HFA_MAIN_ROOT=mroot))           # default: recorded + warned, not refused
+    assert "not in the main-tree manifest" in pw.stdout, pw.stdout[-500:]
+    bad = os.path.join(TMP, "bad_mainchain.sha256")
+    L = open(man).read().splitlines()
+    L[0] = "0" * 64 + L[0][64:]
+    open(bad, "w").write("\n".join(L) + "\n")
+    stage(["arms", "--out", OUT, "--work", WORK, "--case", "TGV16", "--arm", "plain_halves", "--Ns", "6,4"] + TOY,
+          dict(env, HFA_MAINCHAIN=bad, HFA_MAIN_ROOT=mroot), expect=2)
+    # item 5: an exception escaping the march keeps the ledger, counters and grid errors so far
+    out3 = os.path.join(TMP, "o3")
+    shutil.copytree(os.path.join(OUT, "json", H.CAMPAIGN, "reference"), os.path.join(out3, "json", H.CAMPAIGN, "reference"))
+    stage(["arms", "--out", out3, "--work", WORK, "--case", "TGV16", "--arm", "plain_halves", "--Ns", "6"] + TOY,
+          dict(env, HFA_TEST_RAISE_STEP="1"), expect=1)
+    er = json.load(open(H.run_path(out3, "plain_halves", "TGV16", 6).replace(".json", ".error.json")))
+    assert er["ledger"] and er["ledger_by_comp"] and er["counters"] and "errors" in er and er["so_far"], sorted(er)
+    assert len(er["steps_detail"]) == 1 and er["counters"].get("n_pass", 0) > 0, er["counters"]
     stage(["arms", "--out", OUT, "--work", WORK, "--case", "TGV16", "--arm", "nn2_halves", "--Ns", "6", "--net", nd,
            "--expect-sha", "0" * 64] + TOY, env, expect=2)
-    print("(4) arms: %d rows (completed %s); %d fallback steps, %d pieces, %d rejecting passes with their rate; halves "
-          "pieces chain to dt; no net in the plain arm; resume skips; a wrong sha refuses" % (
-              len(rows), [r["completed"] for r in rows], nfb, npc, nrej))
+    print("(4) arms: %d rows (completed %s); %d fallback steps, %d pieces, %d rejecting passes with their rate; one "
+          "ledger per attempt (exact: records + refused-before-first-pass; rejected ones never accepted); NN2 ran inside pieces of arm (a) (%d calls); halves pieces chain to dt; no net in the plain arm; resume "
+          "skips with the main-chain manifest matched, a tampered manifest refuses; an escaped exception keeps its "
+          "ledger / counters / errors; a wrong sha refuses" % (
+              len(rows), [r["completed"] for r in rows], nfb, npc, nrej, nnet_a))
     return rows
 
 
@@ -260,10 +335,27 @@ def test_report():
         assert os.path.isfile(os.path.join(OUT, f)), f
     runs = list(csv.DictReader(open(os.path.join(OUT, "csv", "hfa_runs.csv"), encoding="utf-8")))
     assert all(r["cost_status"] == "ok" for r in runs), [r["cost_status"] for r in runs]
+    st = list(csv.DictReader(open(os.path.join(OUT, "csv", "hfa_steps.csv"), encoding="utf-8")))
+    fb = [x for x in st if x["fell_back"] == "True"]
+    assert fb and all(float(x["feq_attempts_rejected"]) > 0 for x in fb), [x["feq_attempts_rejected"] for x in fb]
+    assert all(float(x["feq_rest_predictor_estimate_bookkeeping"]) >= -1e-9 for x in st)
     md = open(os.path.join(OUT, "md", "HFA_RESULTS.md"), encoding="utf-8").read()
     assert "$" not in md and "Consistency check failures" not in md
     print("(6) report: %d runs priced (counts x unit prices), checks pass, csv / md / png + CAPTIONS.md; NaN row ok" %
           len(runs))
+
+
+def test_walk():
+    """the login-node import walk: runs without initialising jax; with the committed ORCD manifest on this laptop it must
+    FIND (rc 1) -- the laptop's e16 / e17 or its jaxfluids copy under experiments/ are not the ORCD files -- never crash"""
+    mroot = os.path.dirname(os.environ["S5_EXPERIMENTS"])
+    env = dict(os.environ, HFA_MAIN_ROOT=mroot, HFA_MAINALL=os.path.join(HERE, "hfa_mainall.sha256"))
+    env.pop("JAX_ENABLE_X64", None)
+    p = subprocess.run([sys.executable, "-B", os.path.join(HERE, "hfa_importwalk.py")], capture_output=True, text=True,
+                       env=env)
+    assert p.returncode == 1 and "WALK-FAIL" not in p.stdout, (p.returncode, p.stdout[-2000:], p.stderr[-2000:])
+    assert "jax backends initialised: False" in p.stdout and "RUNTIME-LISTED e6_core" in p.stdout, p.stdout[-2000:]
+    print("(8) import walk: rc 1 (FOUND, as expected off ORCD), no jax backend, runtime-only names walked")
 
 
 def test_stamp():
@@ -283,6 +375,7 @@ if __name__ == "__main__":
             test_arms(nd, sha)
             test_ark3()
             test_report()
+        test_walk()
         test_stamp()
         print("ALL TESTS PASSED")
     finally:

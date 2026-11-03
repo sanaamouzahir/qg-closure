@@ -17,6 +17,9 @@ SLURMS = ("hfa.slurm",)
 BEGIN, END = "#SHA-BEGIN (halves_fullT_vs_ark3/code/hfa_stamp.py)", "#SHA-END"
 OWN = ["experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py", "experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_report.py",
        "experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_stages.sh",
+       "experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256",
+       "experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainall.sha256",
+       "experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_importwalk.py",
        "experiments/S5_3d/ark3_comparator/code/a3c.py", "experiments/S5_3d/ark3_comparator/code/a3c_hunits.py",
        "experiments/S5_3d/ark3_comparator/code/a3c_metrics.py",
        "experiments/S5_3d/fullT_group_meeting_plots_3d/code/ft3d.py"]
