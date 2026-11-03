@@ -53,15 +53,18 @@ def _a3c():
 class Refused(Exception):
     pass
 
-MODEL_OF = {"rtA_halves_subnet": "A", "rtB_halves_subnet": "B", "rtP_halves_subnet": "P"}
+MODEL_OF = {"rtA_halves_subnet": "A", "rtB_halves_subnet": "B", "rtP_halves_subnet": "P", "rtBP_halves_subnet": "BP"}
 AA = dict(pass_accel="anderson", substep_accel="anderson", aa_depth=3, aa_mix=1.0)
 ARMS = {"rtA_halves_subnet": dict(net=True, substep_net="on", schedule="halves"),
         "rtB_halves_subnet": dict(net=True, substep_net="on", schedule="halves"),
         "rtP_halves_subnet": dict(net=True, substep_net="on", schedule="halves"),
+        "rtBP_halves_subnet": dict(net=True, substep_net="on", schedule="halves"),     # n2p (2 Nov): B inputs + pieces
         "anderson_halves": dict(net=False, substep_net="off", schedule="halves", scheme_opts=AA)}
 WORDS = {"rtA_halves_subnet": "retrained NN2 arm A (new data) in the attempt and in every piece, halves",
          "rtB_halves_subnet": "retrained NN2 arm B (new data + new inputs) in the attempt and in every piece, halves",
          "rtP_halves_subnet": "retrained NN2 arm P (arm A + halves piece records) in the attempt and every piece, halves",
+         "rtBP_halves_subnet": "retrained NN2 arm BP (arm B inputs + halves piece and coverage records) in the attempt and "
+                               "every piece, halves",
          "anderson_halves": "no net: classical Anderson (depth 3, mixing 1) in the attempt and in every piece, halves"}
 REF_ARMS = ("plain_ramp", "plain_halves", "nn2_ramp", "nn2_halves_subnet")      # part C, reused (never re-run)
 ORDER = REF_ARMS + tuple(ARMS)
@@ -74,11 +77,18 @@ def say(msg):
     print("[n2rt_halves %s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
 
 
+def _prov(stage):
+    """n2p (2 Nov): the runtime module record of this process when the job asks for it (N2P_PROV_OUT); off = nothing"""
+    if os.environ.get("N2P_PROV_OUT"):
+        from ml3d.g7 import n2p as NP
+        NP.provenance("n2rt_halves_" + stage)
+
+
 def costable(models):
     """[(arm, model dir or None)] in the measuring order: the trained retrain nets (manifest complete), then Anderson"""
     from ml3d.g7 import n2rt as NM
     out = []
-    for arm in ("rtA_halves_subnet", "anderson_halves", "rtB_halves_subnet", "rtP_halves_subnet"):
+    for arm in ("rtA_halves_subnet", "anderson_halves", "rtB_halves_subnet", "rtP_halves_subnet", "rtBP_halves_subnet"):
         if arm == "anderson_halves":
             out.append((arm, None))
             continue
@@ -121,12 +131,14 @@ def measure(a):
     return A.halves(a, table=ARMS, words=WORDS, arm_nets=nets)
 
 
-def spec_for(out, partc, arms=None):
-    """the a3c_report._halves_cell spec: the retrain's arms from OUT, the reused reference arms from PARTC"""
+def spec_for(out, partc, arms=None, reuse=None):
+    """the a3c_report._halves_cell spec: the retrain's arms from OUT, the reused reference arms from PARTC; reuse (n2p, 2
+    Nov; None = as before) = {arm: another job's halves OUT} for arms measured there (read only)"""
     A = _a3c()
     camp = os.path.join("json", A.CAMPAIGN, "halves")
     dirs = {x: os.path.join(partc, camp, x) for x in REF_ARMS}
     dirs.update({x: os.path.join(out, camp, x) for x in (arms or ARMS)})
+    dirs.update({x: os.path.join(r_, camp, x) for x, r_ in (reuse or {}).items()})
     words = dict({x: A.C_WORDS[x] for x in REF_ARMS}, **WORDS)
     words["nn2_halves_subnet"] = "(4) Picard + NN2 66884ca4, halves fallback, NN2 in both halves (Sanaa's main arm; reused)"
     return dict(dirs=dirs, words=words, order=list(ORDER), s_arms=(), perstep_out=partc)
@@ -183,14 +195,14 @@ def accept_table(steps_rows, cells, planned=None):
     return table, verdict
 
 
-def report(out, partc, old, prices_for=None, cells=None):
+def report(out, partc, old, prices_for=None, cells=None, reuse=None):
     A = _a3c()
     import a3c_metrics as MT
     import a3c_report as RP
     import c3d_report as CR
     from integrators.scheme import rhem3 as R3
     cells = list(cells or A.B_CELLS)
-    spec = spec_for(out, partc)
+    spec = spec_for(out, partc, reuse=reuse)
     md = os.path.join(out, "md", "n2rt_halves")
     cd = os.path.join(out, "csv", "n2rt_halves")
     os.makedirs(md, exist_ok=True)
@@ -239,7 +251,8 @@ def report(out, partc, old, prices_for=None, cells=None):
     A.wjson(os.path.join(out, "json", "acceptance_halves.json"),
             dict(rule="cost < plain_halves AND < nn2_halves_subnet (66884ca4) in >= %d of %d cells, error <= %g x each, "
                       "same steps, all completed" % (ACCEPT["cells"], len(cells), ACCEPT["error_ratio"]),
-                 table=table, verdict=verdict, reused_from=os.path.abspath(partc)))
+                 table=table, verdict=verdict, reused_from=os.path.abspath(partc),
+                 reused_arms={x: os.path.abspath(r_) for x, r_ in (reuse or {}).items()}))
     print(json.dumps(verdict))
     bad = any(r.get("pieces_sum_check") is False for r in srows)
     return 1 if bad else 0
@@ -256,7 +269,17 @@ def main(argv=None):
     ap.add_argument("--expect-sha")
     ap.add_argument("--models")
     ap.add_argument("--arms", default=None)
+    ap.add_argument("--reuse", default=None, help="n2p: another job's halves OUT holding --reuse-arms (read only)")
+    ap.add_argument("--reuse-arms", default=None)
     a = ap.parse_args(argv)
+    reuse = None
+    if a.reuse_arms:
+        if not a.reuse:
+            raise SystemExit("--reuse-arms needs --reuse")
+        reuse = {x.strip(): a.reuse for x in a.reuse_arms.split(",") if x.strip()}
+        bad = [x for x in reuse if x not in ARMS]
+        if bad:
+            raise SystemExit("--reuse-arms: unknown arm(s) %s" % bad)
     try:
         if a.cmd == "arms":
             print(" ".join(x for x, _ in costable(a.models)))
@@ -264,10 +287,14 @@ def main(argv=None):
         if a.cmd == "report":
             if not (a.out and a.partc and a.old):
                 raise Refused("report needs --out, --partc and --old")
-            return report(a.out, a.partc, a.old)
+            rc_ = report(a.out, a.partc, a.old, reuse=reuse)
+            _prov("report")
+            return rc_
         if not (a.out and a.cell and a.net and a.expect_sha and a.models):
             raise Refused("measure needs --out, --cell, --net, --expect-sha and --models")
-        return measure(a)
+        rc_ = measure(a)
+        _prov("measure_%s" % str(a.cell).replace(":", "_"))
+        return rc_
     except Exception as e:                               # noqa: BLE001  a refusal of either driver -> exit 2
         if type(e).__name__ != "Refused":
             raise

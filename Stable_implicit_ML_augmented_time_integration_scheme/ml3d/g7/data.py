@@ -485,8 +485,26 @@ class Recorder:
     Rows wait (device arrays) until the macro step is confirmed (on_step; the ramp at on_start); on a STORED step every
     k <= kmax row goes to disk in float64 with its step equation (ctx file); on another step they are only counted."""
 
-    def __init__(self, d, gamma, rule, kmax=KMAX, probe=False, parent_dt=None, store_D_prev=False, sub_arrays=True):
+    def __init__(self, d, gamma, rule, kmax=KMAX, probe=False, parent_dt=None, store_D_prev=False, sub_arrays=True,
+                 piece_extras=None):
         self.d, self.gamma, self.rule, self.kmax, self.probe = d, float(gamma), rule, kmax, bool(probe)
+        # n2p piece data (2 Nov, spec NN2_PIECE_DATA_ARMP v1; None = the recorder exactly as before): dict(pmin=P) -> every
+        # one-step row also carries its solve's pass count piece_npass (ALL passes of that solve, before the kmax cut),
+        # its solve id piece_seq and the solve's accepted flag; one-step ARRAYS (and the solve's ctx) are written only for
+        # the eligible piece rows (piece_eligible: a FALLBACK piece with P >= pmin, 1 <= k <= P - 1), and only for a
+        # RESERVOIR sample of the pieces (review 2 Nov: the spool must not hold every piece pass of a run): per stratum
+        # (time third of the piece start, size h / dt; dict keys t0, T) Algorithm R with capacity cap pieces (own generator
+        # seeded by (SEED, crc32(key + '/n2p_reservoir'))), per kept piece per_piece of its eligible passes chosen at store
+        # time; an evicted piece's files are deleted (its rows keep their scalars); every other one-step
+        # row keeps its scalars only (candidates.json.gz)
+        self.piece_extras = dict(piece_extras) if piece_extras else None
+        self.n_piece_seq = 0
+        if self.piece_extras is not None:
+            self._res, self._res_n = {}, {}
+            self._res_rng = np.random.default_rng([SEED, zlib.crc32((str(self.piece_extras.get('key', '')) +
+                                                                     '/n2p_reservoir').encode())])
+            self.spool_bytes = self.spool_peak = 0
+            self.n_evicted = self.n_res_seen = 0
         # n2rt (3-D NN2 retrain): store_D_prev = also store the previous APPLIED update D_(k-1) of every three-step row
         # (arm B input); sub_arrays False = the one-step (sub-step) rows keep their scalars only (no arrays, no ctx: no
         # sub-step draw).  Defaults = the recorder exactly as before.
@@ -589,7 +607,7 @@ class Recorder:
         _savez(f, **arrs)
         return os.path.basename(f)
 
-    def _row_out(self, r, extra, t_step, ctx, keep):
+    def _row_out(self, r, extra, t_step, ctx, keep, arrays=True):
         if self.kmax is not None and int(r['k']) > self.kmax:
             return
         sc = {key: float(r[key]) for key in ROW_SCALARS if r.get(key) is not None and np.ndim(r.get(key)) == 0}
@@ -613,12 +631,53 @@ class Recorder:
             return
         if not self.sub_arrays and extra.get('kind') == 'one':   # n2rt: no sub-step arrays (scalars kept above)
             return
+        if not arrays:                                       # n2p: a one-step row that is not an eligible piece row
+            return
         keys = ('u', 'dup', 'dup_prev', 'kappa') + (('D_prev',) if self.store_D_prev else ())
         out = {key: np.asarray(r[key], dtype=np.float64) for key in keys if r.get(key) is not None}
         out['_scalars'] = np.array(json.dumps(sc))
         f = os.path.join(self.d, 'row_%07d.npz' % pos)
         _savez(f, **out)
         self.files.append((pos, f))
+        if self.piece_extras is not None and extra.get('kind') == 'one':
+            self._spool_add(f)
+        return f
+
+    def _spool_add(self, f, sign=1):
+        self.spool_bytes += sign * os.path.getsize(f)
+        self.spool_peak = max(self.spool_peak, self.spool_bytes)
+
+    def _reservoir(self, s, px, elig):
+        """n2p: (keep this piece's arrays?, the chosen row indices); evicts a reservoir member (files deleted)"""
+        pe = self.piece_extras
+        E = [j for j, e in enumerate(elig) if e and (self.kmax is None or int(s['rows'][j]['k']) <= self.kmax)]
+        if not E:
+            return False, []
+        st = (third_of(s['t0'], float(pe['t0']), float(pe['T'])), round(float(s['h']) / float(self.parent_dt), 9))
+        n = self._res_n[st] = self._res_n.get(st, 0) + 1
+        self.n_res_seen += 1
+        R = self._res.setdefault(st, [])
+        cap = int(pe['cap'])
+        slot = len(R) if len(R) < cap else int(self._res_rng.integers(0, n))
+        if slot >= cap:
+            return False, []
+        if slot < len(R):                                # evict (Algorithm R): its files go, its scalars stay
+            old = R[slot]
+            for f in old['files']:
+                if os.path.exists(f):
+                    self._spool_add(f, -1)
+                    os.remove(f)
+            gone = set(old['files'])
+            self.files = [x for x in self.files if x[1] not in gone]
+            self.n_evicted += 1
+        m = min(int(pe['per_piece']), len(E))
+        chosen = sorted(int(E[i]) for i in self._res_rng.choice(len(E), m, replace=False))
+        ent = dict(seq=px['piece_seq'], files=[])
+        if slot < len(R):
+            R[slot] = ent
+        else:
+            R.append(ent)
+        return ent, chosen
 
     def _store(self, rows, S_hist, subs, keep, S_new, u_pred, h, formula_ok):
         if keep:
@@ -638,18 +697,44 @@ class Recorder:
             self._row_out(r, dict(kind='three', sub_kind='', h=float(h), parent_dt=self.parent_dt), S_hist['t'], ctx, keep)
         for s in subs:
             sctx = None
-            if keep and s['rows'] and not self.probe and self.sub_arrays:
+            px = None
+            if self.piece_extras is not None:                # n2p: the solve's pass count and id (record only)
+                px = dict(piece_npass=len(s['rows']), piece_seq=self.n_piece_seq, piece_accepted=int(s['accepted']))
+                self.n_piece_seq += 1
+                elig = [piece_eligible(dict(kind='one', sub_kind=s['kind'], k=r_['k'], **px), self.piece_extras)
+                        for r_ in s['rows']]
+                ent, chosen = (self._reservoir(s, px, elig) if (keep and not self.probe and any(elig)) else (False, []))
+                elig = [j_ in chosen for j_ in range(len(s['rows']))]
+            if keep and s['rows'] and not self.probe and self.sub_arrays and (px is None or any(elig)):
                 arrs = dict(u0=np.asarray(s['u0'], dtype=np.float64), t0=np.float64(s['t0']), h=np.float64(s['h']),
                             uP=np.asarray(s['uP'], dtype=np.float64), kind=np.array('one'),
                             accepted=np.float64(s['accepted']))
                 if s['u_acc'] is not None:
                     arrs['u_acc'] = np.asarray(s['u_acc'], dtype=np.float64)
                 sctx = self._ctx_file(arrs)
-            for r in s['rows']:
-                self._row_out(dict(r, accepted=s['accepted'], reason=s['reason'], attempt='one-step',
-                                   step_fallback=int(s['kind'] == 'fallback')),
-                              dict(kind='one', sub_kind=s['kind'], h=s['h'], parent_dt=self.parent_dt), s['t0'], sctx,
-                              keep)
+                if px is not None:
+                    fc = os.path.join(self.d, sctx)
+                    self._spool_add(fc)
+                    ent['files'].append(fc)
+            for j_, r in enumerate(s['rows']):
+                ex_ = dict(kind='one', sub_kind=s['kind'], h=s['h'], parent_dt=self.parent_dt)
+                if px is not None:
+                    ex_.update(px)
+                f_ = self._row_out(dict(r, accepted=s['accepted'], reason=s['reason'], attempt='one-step',
+                                        step_fallback=int(s['kind'] == 'fallback')),
+                                   ex_, s['t0'], sctx, keep, arrays=(px is None or elig[j_]))
+                if px is not None and f_ and elig[j_]:
+                    ent['files'].append(f_)
+
+
+def piece_eligible(x, pe):
+    """n2p piece data: a candidate row is an eligible piece pass -- a halves FALLBACK one-step solve with piece_npass P >=
+    pe['pmin'] and 1 <= k <= P - 1 (k = P - 1, the last pass, is a self-label under the raw proxy u_P; it is eligible here
+    because every n2p target is a polished or a Newton root, never u_P itself)"""
+    if x.get('kind') != 'one' or x.get('sub_kind') != 'fallback' or x.get('piece_npass') is None:
+        return False
+    P, k = int(x['piece_npass']), int(x.get('k', -1))
+    return P >= int(pe['pmin']) and 1 <= k <= P - 1
 
 
 def piece_ok(x, pd):
@@ -676,6 +761,252 @@ def piece_counts(cand, pd):
         d_ = out.setdefault('h/dt=%g' % float(sz), {})
         d_[band] = d_.get(band, 0) + 1
     return out
+
+
+# ------------------------------------------------------------------------------------------------ n2p piece data
+# spec experiments/S5_3d/spec/NN2_PIECE_DATA_ARMP_spec.md v1 (2 Nov) + the plan it implements (PLAN_better_arms_and_piece_
+# data_20261102.md section 2).  piece_rule (generate_run; None = everything as before):
+#   pmin, per_piece, per_run      pieces with P >= pmin passes; at most per_piece records per piece, per_run per run;
+#                                 passes 1 <= k <= P - 1 (piece_eligible); stratified by (time third, piece size)
+#   polish                        record-only POLISH of a converged piece: plain Picard on the piece's one-step equation
+#                                 G1 (L re-formed at every iterate = rhem3.onestep_full_ops, the equation whose root the
+#                                 data lane's Newton target u* solves), from the piece's end state u_P, uncounted, after the
+#                                 march (the march never sees it); stop when the secant error estimate |d_j| / (1 - rho_j)
+#                                 is <= drop x the estimate at u_P and rho_j < rate_ok; give up at rho_j > rate_fail or cap
+#                                 passes (the records are kept with NO target, counted: L010)
+#   failed_newton_budget_s        a FAILED piece: the Newton root of its one-step equation (ustar_of, record only) while
+#                                 the job's ledger (<root>/_n2p_ledger.json, every run's seconds) has budget left; else no
+#                                 target (counted)
+#   audit_pieces                  (held-out runs) the first audit_pieces polished pieces of the draw also get a real Newton
+#                                 root: r = |u_pol - u*| / |u* - u_k - d_k| per record (scheme norm), stored as audit_r
+LEDGER = '_n2p_ledger.json'
+
+
+def piece_depth(h, parent_dt):
+    """rhem3's halving depth of a halves piece (_pdepth: the two top-level halves dt/2 are depth 0), or None when h /
+    parent_dt is not a power of 1/2"""
+    f = float(h) / float(parent_dt)
+    d = int(round(-np.log2(f))) - 1
+    return d if d >= 0 and abs(f - 2.0 ** -(d + 1)) <= 1e-9 * f else None
+
+
+def polish_piece(sch, c, pol):
+    """the record-only polish of one converged piece (piece_rule['polish'] = dict(drop, rate_ok, rate_fail, cap)):
+    (u_pol float64 or None, info).  u_(j+1) = u_j - G1(u_j) from u_0 = u_P (the piece's end state); the rate rho_j =
+    |d_j| / |d_(j-1)|; the error estimate est_j = |d_j| / (1 - rho_j); est at u_P = |d_0| / (1 - rho_1).  Success:
+    rho_j < rate_ok and est_j <= drop x est_0 -> u_pol = u_j + d_j.  Uncounted (the target stage runs after the march)."""
+    xp = sch.p.xp
+    t1 = time.time()
+    G1, _ = sch.onestep_full_ops(xp.asarray(c['u0']), float(c['t0']), float(c['h']))
+    u = xp.asarray(c['u_acc'])
+    nds, rates = [], []
+    est0 = None
+    info = dict(polish_ok=0, polish_passes=0, polish_reason='', polish_rates=rates, polish_d=nds)
+    for j in range(int(pol['cap'])):
+        d = -1.0 * G1(u)
+        nd = float(sch.p.norm(d))
+        info['polish_passes'] = j + 1
+        if not np.isfinite(nd):
+            info.update(polish_reason='nonfinite')
+            break
+        nds.append(nd)
+        if nd <= float(pol.get('abs_tol', 0.0)) * (1.0 + float(sch.p.norm(u))):   # review 2 Nov: at the solve floor
+            up = u + d                                   # (|G1| <= NK_TOL (1 + |u|), the Newton target's own stop):
+            info.update(polish_ok=1, polish_reason='floor', polish_est=nd)    # rates there are noise, never a give-up
+            info['wall_s'] = time.time() - t1
+            return np.asarray(up, dtype=np.float64), info
+        if j == 0:
+            u = u + d
+            continue
+        rate = nd / nds[-2] if nds[-2] > 0 else float('inf')
+        rates.append(rate)
+        est = nd / (1.0 - rate) if rate < 1.0 else float('inf')
+        if j == 1:
+            est0 = nds[0] / (1.0 - rate) if rate < 1.0 else float('inf')
+            info['polish_est0'] = est0
+        info.update(polish_rate_last=rate, polish_est=est)
+        if not rate <= float(pol['rate_fail']):          # NaN-safe: a NaN rate fails
+            info.update(polish_reason='rate %.4g > %g' % (rate, float(pol['rate_fail'])))
+            break
+        if rate < float(pol['rate_ok']) and np.isfinite(est0) and est <= float(pol['drop']) * est0:
+            up = u + d
+            if not bool(xp.all(xp.isfinite(up))):
+                info.update(polish_reason='nonfinite')
+                break
+            info.update(polish_ok=1, polish_reason='drop', polish_est_ratio=(est / est0) if est0 > 0 else 0.0)
+            info['wall_s'] = time.time() - t1
+            return np.asarray(up, dtype=np.float64), info
+        u = u + d
+    else:
+        info['polish_reason'] = 'cap %d' % int(pol['cap'])
+    info['wall_s'] = time.time() - t1
+    return None, info
+
+
+def draw_pieces(cand, have_pos, key, t0, T, rule):
+    """the n2p piece draw of one run: [(piece_seq, [candidate positions])] in pick order.  Eligible = piece_eligible rows
+    with an array file (have_pos); pieces grouped by (time third of the piece start, size h / dt); strata in sorted order,
+    round robin, one piece per stratum per round (pieces in a stratum in a random order); per piece at most per_piece
+    passes (random, sorted), at most per_run records in all.  Own generator seeded by (SEED, crc32(key + '/n2p'))."""
+    rs = np.random.default_rng([SEED, zlib.crc32((key + '/n2p').encode())])
+    by = {}
+    for x in cand:
+        if piece_eligible(x, rule) and int(x['pos']) in have_pos:
+            by.setdefault(int(x['piece_seq']), []).append(x)
+    strata = {}
+    for seq in sorted(by):
+        x0 = by[seq][0]
+        st = (third_of(x0['t_step'], t0, T), round(float(x0['h']) / float(x0['parent_dt']), 9))
+        strata.setdefault(st, []).append(seq)
+    order = {st: [v[i] for i in rs.permutation(len(v))] for st, v in sorted(strata.items())}
+    out, n = [], 0
+    per_run, per_piece = int(rule['per_run']), int(rule['per_piece'])
+    while n < per_run and any(order.values()):
+        for st in sorted(order):
+            if not order[st] or n >= per_run:
+                continue
+            seq = order[st].pop(0)
+            xs = sorted(by[seq], key=lambda x: int(x['k']))
+            m = min(per_piece, len(xs), per_run - n)
+            pick = sorted(int(i) for i in rs.choice(len(xs), m, replace=False))
+            out.append((seq, [int(xs[i]['pos']) for i in pick]))
+            n += m
+    return out
+
+
+def piece_table(cand):
+    """one row per one-step solve recorded with n2p extras (scalars from the candidates): seq, kind, t0, h / dt, depth,
+    passes, accepted, net passes -- every piece of the run, drawn or not"""
+    seen = {}
+    for x in cand:
+        if x.get('kind') != 'one' or x.get('piece_seq') is None:
+            continue
+        sq = int(x['piece_seq'])
+        if sq not in seen:
+            f = float(x['h']) / float(x['parent_dt']) if x.get('parent_dt') else None
+            seen[sq] = dict(seq=sq, sub_kind=x.get('sub_kind'), t0=float(x['t_step']), h_over_dt=f,
+                            depth=(piece_depth(x['h'], x['parent_dt']) if f else None), npass=int(x['piece_npass']),
+                            accepted=int(x['piece_accepted']), net_passes_recorded=0, rows_recorded=0)
+        seen[sq]['net_passes_recorded'] += int(x.get('net_on', 0) or 0)
+        seen[sq]['rows_recorded'] += 1
+    return [seen[k] for k in sorted(seen)]
+
+
+def _ledger_spent(root, key):
+    """(seconds of failed-piece Newton spent by OTHER runs, the ledger dict)"""
+    p = os.path.join(root, LEDGER)
+    L = _rjson(p) if os.path.exists(p) else {}
+    return float(sum(float(v) for k, v in L.items() if k != key)), L
+
+
+def piece_targets(sch, rec, cand, key, t0, T, rule, d, root, stats, ledger_key=None):
+    """the n2p piece records of one run (after the march): the draw, the targets (polish / failed-piece Newton / audit),
+    the files p_<j>.npz.  Returns the drawn positions in file order.  A numerical failure of one piece's target solve:
+    that piece gets no target (counted), never a run failure."""
+    xp = sch.p.xp
+    pos2f = dict(rec.files)
+    picks = draw_pieces(cand, set(pos2f), key, t0, T, rule)
+    by_pos = {int(x['pos']): x for x in cand}
+    lk = ledger_key or key                               # review 2 Nov: the ledger key carries the split
+    spent_other, ledger = _ledger_spent(root, lk)
+    budget = float(rule.get('failed_newton_budget_s', 0.0)) - spent_other
+    spent = 0.0
+    n_audit_left = int(rule.get('audit_pieces', 0) or 0)
+    sel, j = [], 0
+    stats.update(drawn=0, pieces=len(picks), with_target=0, polish_ok=0, polish_failed=0, polish_reasons={},
+                 failed_pieces=0, failed_newton_ok=0, failed_newton_no_root=0, failed_budget_exhausted=0,
+                 audit_pieces=0, audit_records=0, target_error=0, polish_passes=[], wall_polish=0.0,
+                 wall_failed_newton=0.0, wall_audit=0.0, budget_left_at_start=budget)
+    for seq, poss in picks:
+        x0 = by_pos[poss[0]]
+        c = load_ctx(os.path.join(rec.d, x0['ctx_file']))
+        acc = int(x0['piece_accepted'])
+        tgt, kind, tinfo, aud = None, None, {}, None
+        try:
+            if acc and 'u_acc' in c:
+                tgt, tinfo = polish_piece(sch, c, rule['polish'])
+                stats['wall_polish'] += tinfo.get('wall_s', 0.0)
+                stats['polish_passes'].append(int(tinfo['polish_passes']))
+                if tgt is not None:
+                    kind = 'polish'
+                    stats['polish_ok'] += 1
+                else:
+                    stats['polish_failed'] += 1
+                    rr = str(tinfo.get('polish_reason')).split(' ')[0]
+                    stats['polish_reasons'][rr] = stats['polish_reasons'].get(rr, 0) + 1
+                if tgt is not None and n_audit_left > 0:     # the pre-registered independent check (a Newton root)
+                    ta = time.time()
+                    ust, ainfo = ustar_of(sch, c, {}, 'audit')
+                    stats['wall_audit'] += time.time() - ta
+                    aud = dict(audit=1, audit_newton_converged=int(ust is not None), audit_nk_its=ainfo.get('its'),
+                               audit_nk_res=ainfo.get('res'))
+                    if ust is not None:
+                        aud['_ustar'] = ust
+                    n_audit_left -= 1
+                    stats['audit_pieces'] += 1
+            else:
+                stats['failed_pieces'] += 1
+                if budget - spent > 0.0:
+                    tn = time.time()
+                    ust, ninfo = ustar_of(sch, c, {}, 'failed')
+                    spent += time.time() - tn
+                    ledger[lk] = spent                   # review 2 Nov: written after every solve (a later crash keeps it)
+                    _wjson(os.path.join(root, LEDGER), ledger)
+                    tinfo = dict(nk_its=ninfo.get('its'), nk_res=ninfo.get('res'), ustar_start=ninfo.get('start'))
+                    if ust is not None:
+                        tgt, kind = ust, 'newton'
+                        stats['failed_newton_ok'] += 1
+                    else:
+                        tinfo['no_target_reason'] = 'failed piece: Newton did not converge'
+                        stats['failed_newton_no_root'] += 1
+                else:
+                    tinfo = dict(no_target_reason='failed-piece Newton budget spent')
+                    stats['failed_budget_exhausted'] += 1
+        except NUMERIC_ERRORS as e:
+            tgt, kind, aud = None, None, None
+            tinfo = dict(tinfo, target_error='%s: %s' % (type(e).__name__, str(e)[:160]))
+            stats['target_error'] += 1
+        for pos in poss:
+            src = pos2f[pos]
+            with np.load(src, allow_pickle=False) as z:
+                arrs = {k: np.array(z[k]) for k in z.keys()}
+            sc = json.loads(str(arrs['_scalars']))
+            u, dup = arrs['u'], arrs['dup']
+            ax = tuple(range(1, np.ndim(dup)))
+            arrs['un'] = np.asarray(c['u0'], dtype=np.float64)
+            sc.update(sd_field=np.max(np.abs(dup), axis=ax).tolist(),
+                      su_field=np.max(np.abs(u - arrs['un']), axis=ax).tolist(),
+                      third=third_of(sc['t_step'], t0, T), has_target=int(tgt is not None), target_kind=kind,
+                      piece_h_over_dt=float(sc['h']) / float(sc['parent_dt']),
+                      piece_depth=piece_depth(sc['h'], sc['parent_dt']), piece_rule_version=rule.get('version'),
+                      **{k_: v_ for k_, v_ in tinfo.items() if k_ not in ('polish_rates', 'polish_d', 'wall_s')})
+            if 'polish_rates' in tinfo:
+                sc.update(polish_rates=list(tinfo['polish_rates']), polish_d=list(tinfo['polish_d']),
+                          polish_wall_s=tinfo.get('wall_s'))
+            if tgt is not None:
+                arrs['ustar'] = np.asarray(tgt, dtype=np.float64)
+                e = float(sch.p.norm(xp.asarray(u) - xp.asarray(tgt)))
+                sc.update(e_k=e, q_exact=float(sch.p.norm(xp.asarray(u) + xp.asarray(dup) - xp.asarray(tgt))) / max(
+                    e, 1e-300))
+                stats['with_target'] += 1
+            if aud is not None:
+                a_ = {k_: v_ for k_, v_ in aud.items() if k_ != '_ustar'}
+                if '_ustar' in aud:
+                    us = xp.asarray(aud['_ustar'])
+                    den = float(sch.p.norm(us - xp.asarray(u) - xp.asarray(dup)))
+                    gap = float(sch.p.norm(xp.asarray(tgt) - us))
+                    a_.update(audit_r=gap / max(den, 1e-300), audit_target_size=den, audit_root_gap=gap)
+                    stats['audit_records'] += 1
+                sc.update(a_)
+            arrs['_scalars'] = np.array(json.dumps(sc, default=_jd))
+            _savez(os.path.join(d, 'p_%d.npz' % j), **arrs)
+            sel.append(pos)
+            j += 1
+            stats['drawn'] += 1
+    stats['wall_failed_newton'] = spent
+    ledger[lk] = spent
+    _wjson(os.path.join(root, LEDGER), ledger)
+    return sel
 
 
 def arrs_un(c):
@@ -1101,7 +1432,7 @@ def _check_train_draw(split, train_draw):
 
 def generate_run(root, split, case, label, rung, variant='picard', net_dir=None, rule=DEFAULT_RULE, ctx=None,
                  verbose=True, train_draw='thirds', kmax=None, sub_per_run=None, rec_extras=False, scheme_opts=None,
-                 piece_draw=None, per_run=None):
+                 piece_draw=None, per_run=None, piece_rule=None):
     """one (case, rung) run -> its candidates, draw, targets and files (resumable: a drawn run is skipped).
     train_draw: 'thirds' (default, today's draw) | 'qquota' (v2 band quota, '_loop' splits only); one draw per split (a run
     drawn under another one, or a split chain begun under another one, is refused: move it aside).
@@ -1110,7 +1441,10 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     rec_extras = the recorder also stores D_(k-1) of every row and the run writes the scheme's norm weights (norm_w.npy);
     scheme_opts = extra rhem3 options of the run's scheme (piece data: fallback_schedule 'halves', substep_net 'on');
     piece_draw = dict(sizes=(fractions of dt), kmin=k) -> the sub-step draw takes the FALLBACK pieces of those sizes and
-    passes k >= kmin only (piece_ok); per_run = the training (three-step) draw size (default PER_RUN; 0 = none)"""
+    passes k >= kmin only (piece_ok); per_run = the training (three-step) draw size (default PER_RUN; 0 = none).
+    piece_rule (n2p, spec NN2_PIECE_DATA_ARMP v1; None = as before): the n2p piece draw + polish / failed-piece Newton /
+    audit targets (piece_targets), files p_<j>.npz, meta n_selected_piece / stats_piece / piece_table; the recorder
+    tags every one-step row with its solve's pass count and keeps arrays of the eligible piece rows only"""
     _check_train_draw(split, train_draw)
     km = KMAX if kmax is None else int(kmax)
     d = os.path.join(sdir(root, split), case, label)
@@ -1160,7 +1494,11 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
         n_dt = 1
     spr = int(_SMK.get('sub_per_run', SUB_PER_RUN if sub_per_run is None else int(sub_per_run)))
     rec = Recorder(os.path.join(d, 'spool'), fields.g, rule, kmax=km, probe=probe, parent_dt=dt,
-                   store_D_prev=bool(rec_extras), sub_arrays=(sub_per_run is None or spr > 0))
+                   store_D_prev=bool(rec_extras), sub_arrays=(sub_per_run is None or spr > 0 or piece_rule is not None),
+                   piece_extras=(dict(pmin=int(piece_rule['pmin']), per_piece=int(piece_rule['per_piece']),
+                                      cap=max(1, int(piece_rule['per_run']) // int(piece_rule['per_piece'])), t0=t0,
+                                      T=t0 + float(C['plan']['T_end']), key=key)
+                                 if piece_rule is not None else None))
     if rec_extras:                                       # n2rt: the scheme norm's weights (a-priori true contraction rho_k)
         np.save(os.path.join(d, 'norm_w.npy'), np.asarray(prob.w, dtype=np.float64))
     sch = scheme(prob, fields, net, rec, rule, scheme_opts)
@@ -1199,7 +1537,8 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
     rng = np.random.default_rng()
     rng.bit_generator.state = ch['state']
     state_before = ch['state']
-    sel, sel_sub = [], []
+    sel, sel_sub, sel_piece = [], [], []
+    stats_piece = {}
     stats = dict(drawn=0, with_target=0, no_root=0, no_root_accepted=0, no_root_divergent=0, divergent=0, rejected=0,
                  substep=0, placeholder=0, newton_missing=0, target_error=0, per_third=[0] * N_THIRDS,
                  candidates_per_third=[0] * N_THIRDS, nk_its=[], vs_accepted_max=0.0)
@@ -1306,16 +1645,20 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                 st_['rejected'] += int(not sc['accepted'])
                 st_['substep'] += int(sc['kind'] == 'one')
                 st_['placeholder'] += int(sc.get('placeholder', 0))
+            if piece_rule is not None:                   # n2p: the piece records (after the training draw's targets)
+                sel_piece = piece_targets(sch, rec, rec.cand, key, t0, T_end, piece_rule, d, root, stats_piece,
+                                          ledger_key='%s/%s' % (split, key))
     except NUMERIC_ERRORS as e:                          # a numerical failure outside the per-record guards: the run
         import traceback                                 # is recorded as failed, its drawn files removed, the draw state
         traceback.print_exc()                            # left as before the run (a failed run draws nothing: 1-D
         ok, err = False, ('targets: %s: %s' % (type(e).__name__, e))[:200]     # load_passes); the order goes on (27083624)
-        for pre_, n_ in (('r', len(sel)), ('s', len(sel_sub))):
+        for pre_, n_ in (('r', len(sel)), ('s', len(sel_sub)), ('p', len(sel_piece) + 2 * len(rec.cand))):
             for j in range(n_ + 1):
                 fj = os.path.join(d, '%s_%d.npz' % (pre_, j))
                 if os.path.exists(fj):
                     os.remove(fj)
-        sel, sel_sub = [], []
+        sel, sel_sub, sel_piece = [], [], []
+        stats_piece = dict(failed_in_targets=1) if piece_rule is not None else {}
         for k_ in ('drawn', 'with_target', 'no_root', 'no_root_accepted', 'no_root_divergent', 'divergent', 'rejected',
                    'substep', 'placeholder', 'newton_missing', 'target_error'):
             stats_sub[k_] = 0
@@ -1353,6 +1696,11 @@ def generate_run(root, split, case, label, rung, variant='picard', net_dir=None,
                       if rec_extras else None),
                 scheme_opts=scheme_opts or None, piece_draw=piece_draw,
                 piece_candidates=(None if piece_draw is None else piece_counts(cand, piece_draw)),
+                piece_rule=piece_rule, selected_rows_piece=sel_piece, n_selected_piece=len(sel_piece),
+                stats_piece=(stats_piece if piece_rule is not None else None),
+                piece_table=(piece_table(cand) if piece_rule is not None else None),
+                piece_spool=(dict(peak_bytes=rec.spool_peak, pieces_seen=rec.n_res_seen, evicted=rec.n_evicted,
+                                  reservoir_cap=rec.piece_extras['cap']) if piece_rule is not None else None),
                 probe=probe, truncated_at=truncated, smoke=_SMK or None, fdcheck=fdres,
                 chain_state_before=state_before, chain_state_after=rng.bit_generator.state, counters=counters,
                 wall=wall_run, wall_targets=time.time() - t2, code_hash=code_hash(), loop_net=net_meta, info=C['info'],

@@ -372,7 +372,7 @@ def test_5_fresh_stages_and_report():
     nform = m["n_formula_planned"]
     n_piece_net = {}
     for arm in NH.ARMS:
-        if arm == "rtP_halves_subnet":
+        if arm in ("rtP_halves_subnet", "rtBP_halves_subnet"):   # not trained here (n2p adds BP, 2 Nov)
             assert not os.path.isdir(os.path.join(out, "json", A.CAMPAIGN, "halves", arm)), arm   # not trained: none
             continue
         for i in range(nform):
@@ -407,7 +407,8 @@ def test_5_fresh_stages_and_report():
     for arm in NH.REF_ARMS:
         assert ("| %s |" % NH.spec_for(out, partc)["words"][arm]) in t, arm               # the reused arms tabled
     acc = json.load(open(os.path.join(out, "json", "acceptance_halves.json")))
-    assert set(acc["verdict"]) == set(NH.ARMS) and acc["verdict"]["rtP_halves_subnet"]["cells_measured"] == 0
+    assert set(acc["verdict"]) == set(NH.ARMS) and acc["verdict"]["rtP_halves_subnet"]["cells_measured"] == 0 and \
+        acc["verdict"]["rtBP_halves_subnet"]["cells_measured"] == 0
     for f in ("HALVES_RETRAIN_STEPS.csv", "HALVES_RETRAIN_PIECES.csv"):
         assert os.path.getsize(os.path.join(out, "csv", "n2rt_halves", f)) > 100, f
     # the accept rule on fixed numbers

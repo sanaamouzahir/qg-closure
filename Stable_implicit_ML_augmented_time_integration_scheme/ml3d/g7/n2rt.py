@@ -88,12 +88,14 @@ PIECE_SECONDS_PER_RUN = 690 + 700        # estimate: the 15 out-of-loop runs of 
 #                                          (687 s / run) + 10464 s of 18 Newton targets (698 s / run) on an L40S
 EXCLUDE = 'SLABp'                                       # as 66884ca4 (famfilter default, ruling (i) of 30 Oct)
 ARMS = ('A', 'B', 'C', 'P')
-ARM_NAME = {'A': 'n2rt_A_newdata', 'B': 'n2rt_B_inputs', 'C': 'n2rt_C_lossweight', 'P': 'n2rt_P_pieces'}
+ARM_NAME = {'A': 'n2rt_A_newdata', 'B': 'n2rt_B_inputs', 'C': 'n2rt_C_lossweight', 'P': 'n2rt_P_pieces',
+            'BP': 'n2p_BP_inputs_pieces'}                # BP: the n2p job's arm (ml3d/g7/n2p.py; not an n2rt arm)
 ARM_WORDS = {'A': 'new data only (same inputs, loss and size as the previous in-loop net)',
              'B': 'new data + new inputs (previous applied update, per-field scale ratios, progress)',
              'C': 'new data + new inputs + loss weighted toward pass 0 and q >= 0.9',
              'P': 'new data + the halves piece records (dt/2, dt/4 pieces, one-step map, k >= 1); inputs, loss and size '
-                  'of arm A'}
+                  'of arm A',
+             'BP': 'arm B (new data + new inputs) + the halves piece records and the coverage records (n2p)'}
 
 
 def piece_data_on():
@@ -382,9 +384,10 @@ class Pool:
         self.X, self.Y, self.rows, self.full = [], [], [], {}
 
 
-def load_pool(groups, consts, keep_full=False, log=sys.stdout):
+def load_pool(groups, consts, keep_full=False, log=sys.stdout, src_of=None):
     """groups = [(root, split, kmax, label)]; every record through famfilter (SLABp out) and train.n2_record (the trainer's
-    filter, channels and target: L004); returns a Pool"""
+    filter, channels and target: L004); returns a Pool.  src_of (n2p, 2 Nov; None = as before): f(root, split, kmax,
+    label) -> (record iterator, is_piece) or None (= the default source of that group)"""
     from ml3d.g7 import data as D, famfilter as FF, features as F, train as T
     excl = FF.parse(EXCLUDE)
     P = Pool()
@@ -394,7 +397,11 @@ def load_pool(groups, consts, keep_full=False, log=sys.stdout):
         loop = sp.endswith('_loop')
         nw = {}
         piece = D.base_split(sp) in PIECE_SPLITS
-        src = iter_piece_records(root, sp) if piece else D.iter_passes(sp, root, None, D.PER_RUN, km, D.SEED)
+        alt = src_of(root, sp, km, lab) if src_of is not None else None
+        if alt is not None:
+            src, piece = alt
+        else:
+            src = iter_piece_records(root, sp) if piece else D.iter_passes(sp, root, None, D.PER_RUN, km, D.SEED)
         for r in FF.filtered(src, excl, fcount):
             if piece:                                    # the trainer's filter: sub-step records ON for the piece
                 keep_ss = T.SUBSTEPS[0]                  # groups only (train.SUBSTEPS, ruling f's ablation switch)
@@ -428,7 +435,13 @@ def load_pool(groups, consts, keep_full=False, log=sys.stdout):
                                dt=float(r['dt']), k=int(r['k']), q=float(q), kind=r.get('kind', 'three'),
                                accepted=int(r.get('accepted', 0)), loop=bool(loop), D_known=bool(known), s=s.tolist(),
                                e_k=r.get('e_k'), q_exact=r.get('q_exact'), held_out=(r['case'], r['label']) in HELD_OUT
-                               and sp in NEW_VAL, N=int(n)))
+                               and sp in NEW_VAL, N=int(n),
+                               # n2p (record labels only, read by its diagnostic): the gate secant, the net flag, the
+                               # attempt / piece identity, the piece's size and target kind, the audit ratio
+                               q_phi=r.get('q_phi'), net_on=int(r.get('net_on', 0) or 0), t_step=r.get('t_step'),
+                               attempt=r.get('attempt'), piece_seq=r.get('piece_seq'), h=float(r['h']),
+                               parent_dt=r.get('parent_dt'), target_kind=r.get('target_kind'),
+                               audit_r=r.get('audit_r')))
             if keep_full and lab in ('new val', 'piece val') and nw[dd] is not None and 'ustar' in r:
                 P.full[i] = dict(u=np.asarray(r['u']), dup=np.asarray(r['dup']), ustar=np.asarray(r['ustar']), w=nw[dd])
         say('loaded %s/%s (kmax %d): %d records so far' % (root, sp, km, len(P.rows)))

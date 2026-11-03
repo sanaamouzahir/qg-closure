@@ -2076,3 +2076,17 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Standing rule: every share / fraction gate states its minimum denominator; below it the gate records and continues,
   never stops. A STOP on a share must quote numerator AND denominator (data.ratio_gates is the one implementation for the
   data lane).
+
+## 2026-11-02 [n2p coder] piece-data job: an unbounded spool and a biased diagnostic population (found by the review, before deploy)
+- Symptom (fresh-context review of the uncommitted n2p diff): (a) the recorder wrote the float64 arrays (~45 MB) of
+  EVERY eligible halves piece pass of every stored step to the run's spool before the per-run draw (~1.5 GB per stored
+  step in the heaviest TGV cell, tens of GB per run on /orcd/pool); (b) the paired a-priori diagnostic included the old
+  val records (the early-stopping set) and pooled in- and out-of-loop records of the same (case, dt), and judged
+  in-loop "net called" by a q proxy instead of the recorded net_on flag.
+- Root cause: (a) the draw needs the whole run's candidates (stratified by time third), so the arrays were kept until the
+  draw; (b) the validation index set (old + new val) was reused as the diagnostic population.
+- Action: (a) reservoir sampling at store time (Algorithm R per stratum, 18 pieces, 2 passes per kept piece; evicted
+  files deleted; peak spool bytes in the run's meta); (b) held-out records only, the split in the cell key, net_on for
+  in-loop records (proxy agreement reported), decidable on finite records. Tests (2), (3), (5) of test_n2p.py.
+- Standing rule: a data lane that defers its draw to the end of a run bounds what it spools (reservoir / cap) and records
+  the peak; a diagnostic's population is stated and excludes the selection set (early stopping) by construction.
