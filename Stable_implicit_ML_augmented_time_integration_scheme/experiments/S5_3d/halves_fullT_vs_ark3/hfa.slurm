@@ -64,11 +64,11 @@ NG=0
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN (halves_fullT_vs_ark3/code/hfa_stamp.py)
-chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py 1b74e58e0d71a92a8ef00a8631149e47d8bd0c74067cb5eca88987878c9ec7ea
-chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_report.py 780d357ff31f00a56e747fcfc8900922da4b9190d9f5e338cffd34337e53ce66
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py d54ecb882810472004fa7fb1698fc62ea0b780313d21cd5a9ad4f65408ab81b3
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_report.py a09968829f72fc74fe539ffd6f9f96f5305123a60a572d9017427e1570dc51db
 chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_stages.sh 66422e92cb2c4635a74470a89c1e9cf02bd636cae79cacbd9a9788390e83a485
-chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256 54d6cc1e43ec09f4daff1a9f650e453640e31192632bc99d9577a232f724693b
-chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainall.sha256 0b62649ba8a5a763b7af4ac44075075611c9c474587acf449582a50f6a0c9fd3
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256 e1c1304664fb7a26a4e58bb5f2d9d240a086063e4f89a8b24de9a84def1f2738
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainall.sha256 d4231db467dec34a3f2ffc10a3fa4a19a626872176f18692e01d73798cbea218
 chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_importwalk.py b5eff4b57a96255d35434fd18f5804015c0afac0f668751b908542f7c70779a6
 chk $D/experiments/S5_3d/ark3_comparator/code/a3c.py e1bb92da93bfd3860f72b138f02bb179f030b96354dcbc6dbdbcec6e7ac99a3c
 chk $D/experiments/S5_3d/ark3_comparator/code/a3c_hunits.py ff0bbb6841e55c270593d9323c9597506a20344f444d02bd125fde0a4710181a
@@ -82,7 +82,7 @@ chk $D/experiments/S5_3d/cost_like_1d/code/c3d_recost.py 3f701d7c68c87bd673e0a6f
 chk $D/experiments/S5_3d/nn12_job/code/nnj.py c125d28f6eff398f1bb732be73d17512443d85e765b809599ddb589f70cadeb8
 chk $D/ml3d/nnprice.py 3d913543f6732031e60a40efe13475dbe08710821d2c29a1d7599bbb76caee72
 chk $D/ml3d/models3d.py af00fa9ca2ac46609cdbef8decf5731e5a853b157a8d32533dc12167036cc046
-chk $D/integrators/scheme/rhem3.py 5a58d1d2e36affc6f066b168bf9fc5f6bd4df3d3ea9eabe6a9006918cafe3e5f
+chk $D/integrators/scheme/rhem3.py 7e69e3cc715aa2d334ae88075509a203dd86525badd38e6747e1affdcf37a022
 chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
 chk $D/integrators/scheme/march3.py 3aee132d5ffa156c572f7de1e16f3fbf7f281afbb4f9d4b916c5b7cb45db1a97
 chk $D/integrators/tools/ledger3d.py 0b618b8862084bcdb1ee228096dcbaca5d9877bdf6bf00a086645c836dd041b1
@@ -90,7 +90,7 @@ chk $D/integrators/tools/cost3d.py 34c7aff08d8c6513061c6c77219ec3c21a57962dbe1c5
 chk $D/integrators/tools/prices3d.py 24018bf6689da3ca4ea078d14d0e3613e153b84dee463fb6f578d0fe5e165794
 chk $D/integrators/baseline/rk3.py 068a6bd86961a1aa84cda204424ae704b989695c9156715ff8440d291dc36dab
 chk $D/integrators/baseline/ark3.py 8f581a2c61d32abb3971fbd6e2368bfa279789208be76e1853253b9797000d53
-chk $D/integrators/rhs/jaxfluids_heat.py d6b32bf8f6a2ea929354206d03cb6c8bcf8264cbedc3bfb93a018e7eb2714ea9
+chk $D/integrators/rhs/jaxfluids_heat.py 39506d105a4c66e455fd592634b3bc699737a0f508a223af33e22bd0a7232209
 chk $D/integrators/weights/rhem3_Q23.json be7f263fcfa4f3db6f75e35e46fdfba2eeea7a23901529178f0fa1f8b02c1596
 chk $D/integrators/weights/rhem2_E3.json f4a60f0b504bb128e9e54fa30b9e7322530b5f539b453ad45deab2a457106f9b
 chk $D/integrators/weights/SHA256.txt 8ebc6b263546db548ea85e305cf20e2e2c7ba1ea1959c8b207c962885a41865a

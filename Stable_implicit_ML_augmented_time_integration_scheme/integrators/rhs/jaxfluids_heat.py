@@ -371,6 +371,47 @@ def _l3d_solve_x0(self, g, v, dt, x0=None):
 L3D.solve_x0 = _l3d_solve_x0
 
 
+# ------------------------------------------------------------------------------------------------ inexact shifted solve
+# Added 2026-11-03 (spec experiments/S5_3d/spec/HALVES_FD_RELSTOP_spec.md v1, scope addition: inexact inner solves).
+# OUTSIDE the verbatim classes, like solve_x0: L3D.solve / _gmres_right are unchanged; reached only when the scheme option
+# inexact is 'on'.  Same operator, preconditioner, stopping test (TRUE relative residual) and iteration cap as solve_x0;
+# the only difference is the tolerance tol (per call) instead of SOLVE_TOL.  x0 None: no guess (the cold start).
+def _l3d_solve_tx(self, g, v, dt, tol, x0=None, warm=False):
+    jnp, jax = self.p.jnp, self.p.jax
+    t1 = time.perf_counter()
+    cplx = isinstance(g, complex)
+    c, dS = self._setup(g, dt)
+    er, kern = self.er, self.kern
+    if jnp.iscomplexobj(v):
+        c0 = er.coupling(jnp.real(v)) + 1j * er.coupling(jnp.imag(v))
+        cplx_in = True
+    else:
+        c0 = er.coupling(v)
+        cplx_in = False
+    if cplx or cplx_in:
+        c0 = c0.astype(jnp.complex128)
+    if cplx_in and not cplx:
+        c = c.astype(jnp.complex128)
+    cz = cplx or cplx_in
+    rhs = (v[4].astype(jnp.complex128) if cz else v[4]) - kern.q(er.params, c, float(dt), c0)
+    B = lambda w: kern.B(er.params, c, float(dt), w)                                     # noqa: E731
+    M = lambda r: self.erp.D * self.x3k["mg_apply"](self.erp.params, c, float(dt), dS, r)  # noqa: E731
+    info = {}
+    w, its, rel, nB = _gmres_right_x0(jnp, B, M, rhs, float(tol), SOLVE_MAXIT, x0, info)
+    y = (v.astype(jnp.complex128) if cz else v).at[4].set(w)
+    jax.block_until_ready(y)
+    self.p.n_heat_jvp_in_solves += nB * (2 if cplx else 1) + 1
+    rec = {"g": "c" if cplx else "r", "vcycles": int(its), "rel_true": rel, "nB": nB, "fixed": False,
+           "wall_s": time.perf_counter() - t1, "tol": float(tol)}
+    if warm:
+        rec.update(warm=True, warm_used=bool(info["used"]), r0_rel=info["r0_rel"], nA_r0=int(info["nA_r0"]))
+    self.p.solves.append(rec)
+    return y, int(its)
+
+
+L3D.solve_tx = _l3d_solve_tx
+
+
 # ------------------------------------------------------------------------------------------------ solve summaries, unit costs
 def _summ_solves(ss):
     out = {}

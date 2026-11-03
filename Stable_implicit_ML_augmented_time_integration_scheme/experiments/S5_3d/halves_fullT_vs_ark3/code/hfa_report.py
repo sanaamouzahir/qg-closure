@@ -27,7 +27,66 @@ import ft3d as F  # noqa: E402
 
 CAMP = H.CAMPAIGN
 CASE_WORDS = {"KHr_64": "Kelvin-Helmholtz 64³", "TGVL_64": "Taylor-Green 64³"}
-ARM_WORDS = {"nn2_halves": "(a) Picard + NN2, halves", "plain_halves": "(c) plain Picard, halves", "ark3": "ARK3"}
+ARM_WORDS = {"nn2_halves": "(a) Picard + NN2, halves", "plain_halves": "(c) plain Picard, halves", "ark3": "ARK3",
+             "nn2_halves_all": "(new) Picard + NN2, halves, all changes",
+             "nn2_halves_inx": "(3d) Picard + NN2, halves, inexact inner solves only",
+             "nn2_halves_skip": "(3e) Picard + NN2, halves, no full-Δt attempt after a fallback only",
+             "nn2_halves_warm": "(3f) Picard + NN2, halves, warm-started shifted solves only",
+             "nn2_halves_fd": "(3a) Picard + NN2, halves, finite-difference J·f only",
+             "nn2_halves_rel": "(3b) Picard + NN2, halves, relative piece stop only",
+             "nn2_halves_q": "(3c) Picard + NN2, halves, quintic predictor only"}
+# HALVES_FD_RELSTOP: the finite-difference J.f's f calls carry their own ledger keys (counted apart from ordinary f) and
+# are PRICED as f (the same unit price: they are f evaluations)
+FD_F_KEYS = ("f_fd", "f_fd_base")
+
+
+def _install_fd_norm_prices():
+    """the FD J.f's norms (ledger key 'fdnorm[n=..]', part of the operator, review D1) are priced at the measured
+    norm[n=..] price of the same table; every other key unchanged (arms 1-2 have no such key)"""
+    from integrators.tools import cost3d as CO
+    if getattr(CO.load_prices, "_hfr_fdnorm", False):
+        return
+    base = CO.load_prices
+
+    def load_prices(*a, **k):
+        P = dict(base(*a, **k))
+        for kk, v in list(P.items()):
+            if str(kk).startswith("norm["):
+                P["fd" + kk] = v
+        return P
+    load_prices._hfr_fdnorm = True
+    CO.load_prices = load_prices
+
+
+_install_fd_norm_prices()
+
+
+def fd_as_f(ck):
+    """a ledger mapping with the FD f keys renamed to 'f' (for pricing only); works on {key: n}, {'comp|key': n} and
+    {comp: {key: n}}"""
+    out = {}
+    for k, n in (ck or {}).items():
+        if isinstance(n, dict):
+            out[k] = fd_as_f(n)
+            continue
+        if "|" in str(k):
+            c_, k_ = str(k).split("|", 1)
+            k2 = "%s|%s" % (c_, "f" if k_ in FD_F_KEYS else k_)
+        else:
+            k2 = "f" if k in FD_F_KEYS else k
+        out[k2] = out.get(k2, 0) + n
+    return out
+
+
+def priced_row(row):
+    """the row as the price tables see it (FD f keys -> f); the original row is never changed"""
+    if not any(k in FD_F_KEYS for k in (row.get("ledger") or {})) and not any(
+            k in FD_F_KEYS for d in (row.get("ledger_by_comp") or {}).values() for k in d):
+        return row
+    r2 = dict(row)
+    r2["ledger"] = fd_as_f(row.get("ledger"))
+    r2["ledger_by_comp"] = fd_as_f(row.get("ledger_by_comp"))
+    return r2
 NOT_RECORDED = [
     "timed repeats: every run was executed ONCE (spec v1.4); the single wall includes the JIT compile and is a "
     "by-product only, never a cost; no median / min / max wall",
@@ -82,7 +141,7 @@ def price_ckeys(ck, row, price_root):
     """f-eq of a 'comp|key' ledger diff (a step's, a piece's) by the run's own booking (ft3d.reclass + cost_fields)"""
     from integrators.tools import cost3d as CO
     byc = {}
-    for s, n in (ck or {}).items():
+    for s, n in fd_as_f(ck).items():
         c_, k_ = s.split("|", 1)
         byc.setdefault(c_, {})[k_] = int(n)
     cnt = F.reclass(CO.counts_of({"ledger_by_comp": byc}))
@@ -103,7 +162,9 @@ def counts(row):
     ncalls = sum(n for k, n in led.items() if k.startswith("nn["))
     ni = row.get("net") or {}
     pts = CO.grid_of(row["case"]) ** 3
-    return dict(n_f=led.get("f", 0), n_Jf=led.get("jv", 0), n_solve_real=led.get("solve_r", 0),
+    return dict(n_f=led.get("f", 0), n_Jf=led.get("jv", 0) + led.get("f_fd", 0), n_Jf_exact=led.get("jv", 0),
+                n_Jf_fd=led.get("f_fd", 0), n_f_fd=led.get("f_fd", 0) + led.get("f_fd_base", 0),
+                n_f_fd_base=led.get("f_fd_base", 0), n_solve_real=led.get("solve_r", 0),
                 n_solve_complex=led.get("solve_c", 0),
                 n_Einv_actions=cn.get("n_actions") if row.get("arm") != "ark3" else led.get("solve_r", 0),
                 Einv_actions_rule=("rhem3 action counter n_actions" if row.get("arm") != "ark3" else
@@ -192,7 +253,7 @@ def step_rows(row, price_root):
 
 # ------------------------------------------------------------------------------------------------ the report
 def flat_run(r, price_root, ref_rec):
-    c = F.cost_of(r, price_root)
+    c = F.cost_of(priced_row(r), price_root)
     x = dict(case=r["case"], arm_id=r.get("arm_id", "ark3"), arm=r.get("arm"), N=r["N"], dt=r.get("dt"),
              dt_over_h_rk3=r.get("dt_over_h_rk3"), window_h_rk3=r.get("window"), T=r.get("T"),
              status=r.get("status"), completed=r.get("completed"), broke_reason=r.get("broke_reason"),

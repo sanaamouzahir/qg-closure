@@ -46,9 +46,29 @@ LADDER_N = {"KHr_64": [100, 80, 65, 50, 40, 33, 25, 20],        # dt/h = 20, 25,
             "TGVL_64": [80, 65, 50, 40, 33, 25, 20]}            # dt/h = 25, 30.8, 40, 50, 60.6, 80, 100
 GRID_EVERY = 100                               # the common error grid: every 100 h_RK3 (+ T)
 NET_SHA = A.NET_SHA                            # arm (a)'s ruled weights (spec 2); a job input (follow-up: retrained)
+OPTS_ALL = {"jf": "fd", "piece_stop": "relative", "pred": "quintic", "pred_after_fallback": "free", "inexact": "on",
+            "skip_after_fallback": "on", "warm_start": "on"}
 ARMS = {"nn2_halves": dict(net=True, substep_net="on",
                            words="Picard + NN2, halves fallback, NN2 in the attempt and in every piece"),
-        "plain_halves": dict(net=False, substep_net="off", words="plain Picard, halves fallback, no net")}
+        "plain_halves": dict(net=False, substep_net="off", words="plain Picard, halves fallback, no net"),
+        # spec HALVES_FD_RELSTOP v1 1.3 + Sanaa's additions (3 Nov): the declared bundle of ALL changes (arm 3) and the
+        # single-change ablations on top of NN2 + halves; rhem3 options, each off by default (off = bit-identical)
+        "nn2_halves_all": dict(net=True, substep_net="on", opts=dict(OPTS_ALL),
+                               words="Picard + NN2, halves fallback, all changes: J.f by finite difference, relative "
+                                     "piece stop, quintic predictor, inexact inner solves, no full-dt attempt right after "
+                                     "a fallback, warm-started shifted solves"),
+        "nn2_halves_fd": dict(net=True, substep_net="on", opts={"jf": "fd"},
+                              words="Picard + NN2, halves fallback, J.f by finite difference"),
+        "nn2_halves_rel": dict(net=True, substep_net="on", opts={"piece_stop": "relative"},
+                               words="Picard + NN2, halves fallback, relative piece stop"),
+        "nn2_halves_q": dict(net=True, substep_net="on", opts={"pred": "quintic", "pred_after_fallback": "free"},
+                             words="Picard + NN2, halves fallback, quintic predictor"),
+        "nn2_halves_inx": dict(net=True, substep_net="on", opts={"inexact": "on"},
+                               words="Picard + NN2, halves fallback, inexact inner solves"),
+        "nn2_halves_skip": dict(net=True, substep_net="on", opts={"skip_after_fallback": "on"},
+                                words="Picard + NN2, halves fallback, no full-dt attempt right after a fallback"),
+        "nn2_halves_warm": dict(net=True, substep_net="on", opts={"warm_start": "on"},
+                                words="Picard + NN2, halves fallback, warm-started shifted solves")}
 ARK3_NMAX = 4 * WINDOW                          # the search never goes past dt = h_RK3 / 4 (the reference's own step)
 MAX_PROBES = 30                                 # per target
 MAX_TRIES = 2                                   # an error row (code error, not a break) is retried once on requeue
@@ -67,6 +87,19 @@ def say(msg):
 
 def fin(x):
     return A._fin(x)
+
+
+def code_commit():
+    """the deployed commit: the 40-hex token of DEPLOY_COMMIT.txt ('commit <sha>' line, deploy.sh).  Fixes the provenance
+    defect of job 27728303 (a3c.code_commit returned the first word, the literal 'commit')"""
+    import re
+    p = os.path.join(SI, "DEPLOY_COMMIT.txt")
+    if not os.path.isfile(p):
+        return None
+    for tok in open(p, encoding="utf-8").read().split():
+        if re.fullmatch(r"[0-9a-f]{40}", tok):
+            return tok
+    return None
 
 
 def wjson(p, obj):
@@ -138,6 +171,21 @@ def refs_json_check(case):
     return out
 
 
+def reference_key(case, rrec):
+    """the reference in effect, recorded explicitly (fixes the 27728303 defect: refs.json lists only the KH keys, so the
+    Taylor-Green reference was not named anywhere): the E31 runner's key for the case, whether refs.json lists it, and
+    the base folder actually read (BASE_DIRS-asserted at the ref stage)"""
+    R31 = getattr(case, "R31", None)
+    rj = refs_json_check(case) if R31 is not None else {}
+    key = rj.get("ref_key") if rj else None
+    return dict(case=case.name, ref_key=key, base_dir=rrec.get("base_dir"), c_base=rrec.get("c_base"),
+                listed_in_refs_json=bool(rj.get("exists") and key in (rj.get("keys") or [])),
+                source=("refs.json" if rj.get("exists") and key in (rj.get("keys") or []) else
+                        "the E31 runner's built-in registry (refs.json %s)" % (
+                            "does not list it" if rj.get("exists") else "absent")) if rj else "no E31 runner",
+                refs_json_sha256=rj.get("sha256") if rj else None)
+
+
 def provenance(a, what, case=None):
     """every loaded module file of the repository (path, sha256, inside the stamped tree or not), written to the run
     outputs.  The approved fallback (2 Nov): the E31 runner chain loads from the MAIN tree; with HFA_MAINALL set (the
@@ -198,7 +246,7 @@ def provenance(a, what, case=None):
                outside_tree=outside, S5_EXPERIMENTS=os.environ.get("S5_EXPERIMENTS"),
                INTEGRATORS_EXPERIMENTS=os.environ.get("INTEGRATORS_EXPERIMENTS"),
                refs_json=refs_json_check(case) if case is not None else None,
-               code_commit=A.code_commit(), job=os.environ.get("SLURM_JOB_ID"), utc=C.utc())
+               code_commit=code_commit(), job=os.environ.get("SLURM_JOB_ID"), utc=C.utc())
     wjson(os.path.join(a.out, "json", CAMPAIGN, "provenance", "%s.json" % what), rec)
     if bad:
         raise Refused("main-tree module(s) changed since the gate: %s" % bad[:3])
@@ -315,7 +363,7 @@ def ref(a):
     out = dict(case=a.case, base_dir=base, c_base=cb, window=window, grid=grid(window, every), h_rk3=case.h,
                t0=case.t0, T=case.t0 + window * case.h, rule="RK3 (integrators/baseline/rk3.make_rk3) at h_RK3/4 from "
                "the stored state at c_base; h/8 check from u0 over the whole window", utc=C.utc(),
-               code_commit=A.code_commit(), job=os.environ.get("SLURM_JOB_ID"), device=C.device(),
+               code_commit=code_commit(), job=os.environ.get("SLURM_JOB_ID"), device=C.device(),
                refs_json=prov["refs_json"])
     rf = Ref(case, base, cb, ref_dir(a.work, a.case))
     gb = [c for c in out["grid"] if c <= cb]
@@ -389,7 +437,7 @@ def load_ref(a, case):
 
 
 # ------------------------------------------------------------------------------------------------ shared wiring
-_CUR = {"substep_net": "off", "steps": None, "wrapped": False, "sch": None}
+_CUR = {"substep_net": "off", "arm_opts": {}, "steps": None, "wrapped": False, "sch": None}
 _ERRS = {"rel": {}, "scheme": {}}                 # the errors observed so far in the current run (kept on an exception)
 
 
@@ -469,12 +517,23 @@ def _install_log(sch):
                         counters=_clean(sch.cnt.diff(s0)),
                         ledger=_clean(led_fail if led_fail is not None else (rec.get("ledger") or {})),
                         substep_net=_clean(rec.get("substep_net")), wall_s=rec.get("wall_s"), failed=fail))
+        if att.get("fd0") is not None:                   # HALVES_FD_RELSTOP arms only (record only): this step's diffs
+            box[-1]["fd_jv"] = {k: int(v) - int(att["fd0"].get(k, 0)) for k, v in sch.fdjv.items()}
+            box[-1]["piece_stop_counts"] = {k: int(v) - int(att["ps0"].get(k, 0)) for k, v in sch.piece_stop_cnt.items()}
+            box[-1]["predictor"] = (st or {}).get("pred_decision") if st is not st_before else None
+            box[-1]["skip_counts"] = {k: int(v) - int(att["sk0"].get(k, 0)) for k, v in sch.skipcnt.items()}
+            box[-1]["skip_state_after"] = dict(sch._skip)
+            if sch.solve_log is not None:                # inexact: every solve of the step: [role, shift, tol, its, rel]
+                box[-1]["solves_inexact"] = [list(x) for x in sch.solve_log[att["sl0"]:]]
 
     def step(S, dt, tight=False):
         st_before = getattr(sch, "_last_st", None)
         s0 = sch.cnt.snap()
         att["l0"] = sch.led.snapshot()
         att["list"], att["snap"] = [], None
+        if _CUR["arm_opts"]:
+            att["fd0"], att["ps0"], att["sk0"] = dict(sch.fdjv), dict(sch.piece_stop_cnt), dict(sch.skipcnt)
+            att["sl0"] = len(sch.solve_log) if sch.solve_log is not None else 0
         if os.environ.get("HFA_TEST_RAISE_STEP") and len(box) >= int(os.environ["HFA_TEST_RAISE_STEP"]):
             if os.environ.get("SLURM_JOB_ID"):          # laptop tests only: an exception escaping the march (item 5)
                 raise Refused("HFA_TEST_RAISE_STEP is a laptop-test switch")
@@ -506,6 +565,7 @@ def wire_scheme():
         opts = dict(kw.pop("opts", None) or {})
         opts.update(test)
         opts.update(warm_start="off", fallback_schedule="halves", substep_net=_CUR["substep_net"])
+        opts.update(_CUR["arm_opts"])                  # the arm's own rhem3 options (HALVES_FD_RELSTOP arms; {} otherwise)
         sch = orig(case, opts=opts, **kw)
         _CUR["sch"] = sch
         if _CUR["steps"] is not None:
@@ -523,6 +583,7 @@ def wire_case(a, name):
     A.need64(case.u0, "%s u0" % name)
     rf, rrec = load_ref(a, case)
     rrec["_record_sha256"] = sha256_file(ref_json(a.out, name))
+    rrec["_reference_key"] = reference_key(case, rrec)
     for k_ in ("files_read_sha256", "files_written_sha256"):      # the reference files are unchanged since written
         for c_, d_ in (rrec.get(k_) or {}).items():
             if sha256_file(d_["path"]) != d_["sha256"]:
@@ -713,6 +774,7 @@ def arms(a):
     provenance(a, "arms__%s__%s__start" % (a.case, aid), case)
     wire_scheme()
     _CUR["substep_net"] = spec["substep_net"]
+    _CUR["arm_opts"] = dict(spec.get("opts") or {})
     key = "hfa_" + aid
     name = ("g7_" + aid) if spec["net"] else None
     NJ.ARM_NETS[key] = (None, name)
@@ -734,20 +796,39 @@ def arms(a):
             M = float(case.spec["cend"]) / N
             _CUR["steps"] = []
             extra = dict(case=a.case, arm=a.arm, arm_id=aid, arm_words=spec["words"], M=M, N=N, campaign=CAMPAIGN,
-                         net=ninfo, substep_net=spec["substep_net"], fallback_schedule="halves", warm_start="off",
-                         code_commit=A.code_commit(), job=os.environ.get("SLURM_JOB_ID"),
+                         net=ninfo, substep_net=spec["substep_net"], fallback_schedule="halves",
+                         warm_start=(spec.get("opts") or {}).get("warm_start", "off"),
+                         code_commit=code_commit(), job=os.environ.get("SLURM_JOB_ID"),
                          node=os.environ.get("SLURMD_NODENAME"), device=C.device(), solve_tol=os.environ.get(
                              "S5_SOLVE_TOL"), reference=dict(base_dir=rrec["base_dir"], c_base=rrec["c_base"],
                                                              own_error_at_T=rrec.get("own_error_at_T"),
                                                              record_sha256=rrec["_record_sha256"]),
-                         path="nnj.run_arm (fallback_schedule halves) inside s5_run.cell, repeats 0")
+                         path="nnj.run_arm (fallback_schedule halves) inside s5_run.cell, repeats 0",
+                         arm_options=dict(spec.get("opts") or {}), reference_key=rrec.get("_reference_key"))
             row, kind = one_run(case, "rhem3_" + key, M, N, mon, rel, extra)
             row["steps_detail"] = _CUR["steps"] or []
             _CUR["steps"] = None
             if kind != "error":
                 opts = row.get("scheme_options") or {}
-                bad = {k: opts.get(k) for k, v in (("warm_start", "off"), ("fallback_schedule", "halves"),
-                                                   ("substep_net", spec["substep_net"])) if opts and opts.get(k) != v}
+                want_ = dict(warm_start="off", fallback_schedule="halves", substep_net=spec["substep_net"])
+                want_.update(spec.get("opts") or {})                 # an arm's own options override the base ones
+                bad = {k: opts.get(k) for k, v in sorted(want_.items()) if opts and opts.get(k) != v}
+                sch_ = _CUR.get("sch")
+                if spec.get("opts") and sch_ is not None:      # record only: the FD J.f and piece-stop counters
+                    row["fd_jv"] = dict(getattr(sch_, "fdjv", {}) or {})
+                    row["piece_stop_counts"] = dict(getattr(sch_, "piece_stop_cnt", {}) or {})
+                    row["skip_counts"] = dict(getattr(sch_, "skipcnt", {}) or {})
+                    from integrators.scheme import rhem3 as R3_
+                    row["piece_floor"] = R3_.PIECE_FLOOR
+                    row["inexact_rule"] = dict(eta=R3_.INEXACT_ETA, cap=R3_.INEXACT_CAP, floor=R3_.INEXACT_FLOOR)
+                    row["piece_rule"] = dict(theta=R3_.PIECE_THETA, power=R3_.PIECE_EST_POWER, floor=R3_.PIECE_FLOOR)
+                    row["skip_rule"] = dict(m=R3_.SKIP_M, qhat=R3_.SKIP_QHAT)
+                    row["fd_eps_rule"] = "sqrt(eps_mach) (1 + |u|) / |v|, sqrt(eps_mach) = %r" % R3_.FD_EPS
+                    sl_ = getattr(sch_, "solve_log", None)
+                    if sl_ is not None:                        # inexact: how many solves, the tolerances used
+                        row["n_solves_inexact"] = len(sl_)
+                        row["inexact_tol_min"] = min((x[2] for x in sl_), default=None)
+                        row["inexact_tol_max"] = max((x[2] for x in sl_), default=None)
                 # the rate threshold of the halves pieces (_onestep_1d_solve: `rate > o["picard_rate"]` after 3
                 # refreshes, rhem3.py:1087) = the g7 option set's picard_rate (RULES_G7, rhem3.py:306, merged in
                 # RHEM3.__init__ :485; nnj.scheme starts from RULES_G7), recorded per row
@@ -830,7 +911,7 @@ def ark3(a):
             if n >= MAX_TRIES:
                 raise Refused("ARK3 N %d: code error, given up after %d attempts" % (N, n))
             M = float(case.spec["cend"]) / N
-            extra = dict(case=a.case, arm="ark3", M=M, N=N, campaign=CAMPAIGN, code_commit=A.code_commit(),
+            extra = dict(case=a.case, arm="ark3", M=M, N=N, campaign=CAMPAIGN, code_commit=code_commit(),
                          job=os.environ.get("SLURM_JOB_ID"), node=os.environ.get("SLURMD_NODENAME"), device=C.device(),
                          solve_tol=os.environ.get("S5_SOLVE_TOL"), path="s5_run.run_ark3 inside s5_run.cell, repeats 0",
                          reference=dict(base_dir=rrec["base_dir"], c_base=rrec["c_base"],

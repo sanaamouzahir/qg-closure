@@ -196,7 +196,53 @@ OPTIONS = {
                                    # t_(n+1)] starts from the non-uniform quintic Hermite through (u_(n-1), u_n,
                                    # u_(n+1/2)) and their f, evaluated at t_(n+1)).  Guarded (admissible and |v - u0| <=
                                    # 3 |u_n - u_(n-1)| + 0.5 |u_n|, the predictor's guard) -> 'auto'.  Other pieces: 'auto'
+    "jf": "exact",                 # 'exact' | 'fd' (spec experiments/S5_3d/spec/HALVES_FD_RELSTOP_spec.md v1 1.3a, Sanaa
+                                   # 3 Nov): every J(u) v of the scheme (passes, estimate, history, pieces, start ramp --
+                                   # all go through RHEM3.jvp) by the forward difference [f(u + eps v) - f(u)] / eps,
+                                   # eps = sqrt(eps_mach) (1 + |u|) / |v| (|.| = the scheme norm), f(u) reused from the
+                                   # scheme's last f calls (FD_CACHE entries, by identity), so ONE extra f per J.f
+                                   # (ledger key 'f_fd'; a cache miss costs one more, key 'f_fd_base').  hvp unchanged
+                                   # (Newton paths only).  'exact' = bit-identical
+    "piece_stop": "abs",           # 'abs' | 'relative' (same spec 1.3b): the stop of a sub-step FALLBACK piece.  'abs' =
+                                   # min(1, rate) |D_k| <= 1e-7 (1 + |u^P|) (today, bit-identical); 'relative' =
+                                   # F(q) |D_k| <= theta_piece e_piece, F = q/(1-q), q = min(0.98, rate) (pass 0: rate
+                                   # 1 -> q 0.98), theta_piece = 0.1, e_piece = e_ref (h_piece / dt_ref)^5, OR the floor
+                                   # |D_k| <= 1e-12 (1 + |u^P|).  e_ref = the estimate the rejected attempt's stop rule
+                                   # used (lagged e_prev, or the first-step estimate at the predictor); when that is
+                                   # unavailable the last finite estimate of the run (carried, with its own dt); when
+                                   # none exists yet the 'abs' rule (counted).  The start ramp always keeps 'abs'
+    "pred_after_fallback": "rational",   # 'rational' | 'free' (same spec, Sanaa's addition 3 Nov): the predictor of the
+                                   # formula step right AFTER a sub-step fallback (e_prev None, the history u_(n-2),
+                                   # u_(n-1), u_n complete).  'rational' = today (every e_prev-None step uses the rational
+                                   # predictor, bit-identical); 'free' = o['pred'] there too (e.g. 'quintic', with its
+                                   # guard).  The first step after the START always uses the rational predictor
+    "inexact": "off",              # 'off' | 'on' (same spec, scope addition 3 Nov): the shifted solves of the passes of a
+                                   # g7 attempt (pass k >= 1) and of a sub-step FALLBACK piece (pass k >= 1) stop at the
+                                   # true relative residual tol_k = max(INEXACT_FLOOR, min(INEXACT_CAP, INEXACT_ETA |D_(k-1)|
+                                   # / (1 + |u^P|))) (|.| = the scheme norm, D_(k-1) the update just applied) instead of
+                                   # S5_SOLVE_TOL; pass 0, predictor, estimate, history, start ramp: S5_SOLVE_TOL.  Every
+                                   # such solve logged (role, shift, tol, iterations, true residual).  'off' = bit-identical
+    "skip_after_fallback": "off",  # 'off' | 'on' (same spec, scope addition 3 Nov; a g7 rule change approved for the new
+                                   # arm): after a macro step that fell back, the next steps go straight to the halves
+                                   # fallback (no full-dt attempt) until SKIP_M - 1 steps were skipped (the SKIP_M-th step
+                                   # after the fallback attempts the full dt) or the last fallback's predicted full-dt
+                                   # pass rate q_hat = max over its ok top-level pieces of (dt / h_p) q_(p,1) < SKIP_QHAT
+                                   # (q_(p,1) = the piece's pass-1 rate).  'off' = bit-identical
 }
+INEXACT_ETA = 0.1                                       # inexact: solve tolerance = 0.1 x the relative size of the update
+INEXACT_CAP = 1e-6
+INEXACT_FLOOR = float(_os.environ.get("S5_SOLVE_TOL", "1e-10"))  # = the solves' own tolerance (rhs/jaxfluids_heat
+#                                                         SOLVE_TOL, same variable and default): never tighter
+SKIP_M = 4
+SKIP_QHAT = PICARD_RATE_PRED                            # 0.5
+FD_EPS = math.sqrt(2.220446049250313e-16)               # jf 'fd': sqrt of the float64 machine epsilon
+FD_CACHE = 4                                            # jf 'fd': f(u) values kept for reuse (identity of u and t)
+PIECE_THETA = 0.1                                       # piece_stop 'relative' (spec 1.3b)
+PIECE_FLOOR = float(_os.environ.get("S5_PIECE_FLOOR", "1e-9"))    # piece_stop 'relative': the absolute floor (Sanaa
+#                                                         3 Nov: 1e-9 (1 + |u^P|), the full step's floor)
+#                                                         (one constant; the job sets / records it: hfr.slurm, every row)
+PIECE_EST_POWER = 5                                     # e_piece = e_ref (h / dt_ref)^5: local error of the order-4
+                                                        # one-step member ~ h^5
 # warm start: the store a solve reads its guess from.  Key = (family, shift, dt, complex data); the family of a role:
 # a slow-pass refresh re-evaluates G at the iterate of the pass just done (its guess = that pass's solve); the first-step
 # estimate shares the estimate's store; every other role its own (start ramp, sub-steps, predictor, passes, estimate)
@@ -426,6 +472,12 @@ class _PredFallback(Exception):
     pass
 
 
+class _SkipAttempt(R2.StepFail):
+    """skip_after_fallback 'on': the full-dt attempt of this step is not made (the step goes to the halves fallback)"""
+    def __init__(self, msg):
+        R2.StepFail.__init__(self, msg)
+
+
 class _NoContract(Exception):
     pass
 
@@ -436,6 +488,16 @@ class _Reject(Exception):
     def __init__(self, kind, k=None, rate=None):
         Exception.__init__(self, "%s at pass %s (rate %s)" % (kind, k, rate))
         self.kind, self.k, self.rate = kind, k, rate
+
+
+def piece_stop_relative(rate, nD, thr, nu):
+    """piece_stop 'relative' (spec HALVES_FD_RELSTOP 1.3b): (stop, kind) -- 'theta' when F(q) |D_k| <= thr (thr = theta_piece
+    e_piece, F = q/(1-q), q = min(0.98, rate)), else 'floor' when |D_k| <= PIECE_FLOOR nu (nu = 1 + |u^P|), else no stop"""
+    if fac_g7(rate) * nD <= thr:
+        return True, "theta"
+    if nD <= PIECE_FLOOR * nu:
+        return True, "floor"
+    return False, None
 
 
 def fac_g7(q):
@@ -528,7 +590,21 @@ class RHEM3(R2.RHEM2):
         assert o["fallback_schedule"] in FALLBACK_SCHEDULES, o["fallback_schedule"]
         assert o["piece_reject"] in PIECE_REJECT_RULES, o["piece_reject"]
         assert o["piece_start"] in PIECE_STARTS, o["piece_start"]
-        self._fb = None                                  # the fallback's step context (piece_start, piece_log only)
+        assert o["jf"] in ("exact", "fd"), o["jf"]
+        assert o["piece_stop"] in ("abs", "relative"), o["piece_stop"]
+        self._fcache = [] if o["jf"] == "fd" else None   # jf 'fd': [(u, t, f(u, t))], newest first (None: 'exact')
+        self.fdjv = {"n_jv_fd": 0, "n_f_fd": 0, "n_f_fd_base": 0, "n_zero_v": 0, "n_nonfinite_eps": 0}
+        self._eref_last = None                           # piece_stop 'relative': (e, dt) of the last finite estimate
+        assert o["inexact"] in ("off", "on"), o["inexact"]
+        assert o["skip_after_fallback"] in ("off", "on"), o["skip_after_fallback"]
+        self._itol = None                                # inexact: the tolerance of the solves of the current G call
+        self.solve_log = [] if o["inexact"] == "on" else None   # inexact: (role, kind, tol, its, rel_true) per solve
+        self._skip = {"last_fell_back": False, "since": 0, "qhat": None}
+        self.skipcnt = {"n_skipped": 0, "n_retry_m": 0, "n_retry_rate": 0}
+        self._fb_q1 = []                                 # skip: (h, pass-1 rate) of the current fallback's ok top pieces
+        self.piece_stop_cnt = {"n_theta": 0, "n_floor": 0, "n_abs_noest": 0, "src_attempt": 0, "src_carried": 0,
+                               "src_none": 0}
+        self._fb = None                                 # the fallback's step context (piece_start, piece_log only)
         self.piece_log = None                            # record only: set to a list to log one entry per sub-step
                                                          # FALLBACK piece solve (size, depth, passes, rates, net passes,
                                                          # its own ledger counts and device-synced wall, end state);
@@ -572,11 +648,56 @@ class RHEM3(R2.RHEM2):
     # ------------------------------------------------------------------------------------------- counted primitives
     def f(self, u, t):
         with self.led.atomic("f"):
-            return self.timer.time("f", R2.RHEM2.f, self, u, t)
+            r = self.timer.time("f", R2.RHEM2.f, self, u, t)
+        if self._fcache is not None:                     # jf 'fd' only: keep f(u, t) for the J.f that follows
+            self._fcache.insert(0, (u, t, r))
+            del self._fcache[FD_CACHE:]
+        return r
 
     def jvp(self, u, v, t):
+        if self._fcache is not None:
+            return self._jvp_fd(u, v, t)
         with self.led.atomic("jv"):
             return self.timer.time("jv", R2.RHEM2.jvp, self, u, v, t)
+
+    def _fcache_get(self, u, t):
+        for (uc, tc, fc) in self._fcache:
+            if uc is u and (tc is t or (tc is not None and t is not None and float(tc) == float(t))):
+                return fc
+        return None
+
+    def _jvp_fd(self, u, v, t):
+        """jf 'fd': J(u) v ~ [f(u + eps v) - f(u)] / eps, eps = sqrt(eps_mach) (1 + |u|) / |v| (scheme norm); f(u) from the
+        cache (the scheme's own f(u, t) call just before), else one more f (key 'f_fd_base').  Forward-difference error
+        ~ (eps / 2) |f''(u)[v, v]| + 2 eps_mach |f(u)| / eps, i.e. relative ~ sqrt(eps_mach) ~ 1.5e-8 for |u|, |v|-scaled
+        problems.  |v| = 0 -> 0; a non-finite / zero eps -> NaN (the caller's non-finite handling, as an exact J.f of a
+        non-finite v).  The f calls go to the raw problem (not RHEM2.f: n_f counts ordinary f only)"""
+        p = self.prob_raw                                # the two norms of eps are part of the operator: charged under
+        n = _size(u)                                     # the kept key 'fdnorm[n=..]' (priced as norm[n=..] by the
+        self.fdjv["n_jv_fd"] += 1                        # report), not as stop-test bookkeeping (review D1, 3 Nov)
+        self.led.charge("fdnorm[n=%d]" % int(n))
+        nv = float(p.norm(v))
+        if nv == 0.0:
+            self.fdjv["n_zero_v"] += 1
+            return 0.0 * v
+        self.led.charge("fdnorm[n=%d]" % int(n))
+        eps = FD_EPS * (1.0 + float(p.norm(u))) / nv
+        if not (math.isfinite(eps) and eps > 0.0):
+            self.fdjv["n_nonfinite_eps"] += 1
+            return v * float("nan")
+        f0 = self._fcache_get(u, t)
+        if f0 is None:
+            with self.led.atomic("f_fd_base"):
+                f0 = self.timer.time("f_fd_base", self.prob_raw.f, u, t)
+            self.fdjv["n_f_fd_base"] += 1
+        self._V("axpy", n)
+        up = u + eps * v
+        with self.led.atomic("f_fd"):
+            f1 = self.timer.time("f_fd", self.prob_raw.f, up, t)
+        self.fdjv["n_f_fd"] += 1
+        self._V("axpy", n)
+        self._V("scale", n)
+        return (f1 - f0) * (1.0 / eps)
 
     def hvp(self, u, v, w, t):
         with self.led.atomic("hv"):
@@ -604,7 +725,9 @@ class RHEM3(R2.RHEM2):
         warm = self.o["warm_start"] == "on" and not (tan and self.tcyc is not None)
         with self.led.component("einv"):
             with self.led.atomic("solve_" + kind):
-                if warm:
+                if self._itol is not None and not (tan and self.tcyc is not None):
+                    w = self.timer.time("solve_" + kind, self._solve_tol, g, v, dt, role, float(self._itol), warm)
+                elif warm:
                     w = self.timer.time("solve_" + kind, self._solve_warm, g, v, dt, role)
                 else:
                     w = self.timer.time("solve_" + kind, R2.RHEM2.solve, self, g, v, dt, tan)
@@ -616,6 +739,9 @@ class RHEM3(R2.RHEM2):
                 # bound: an iteration = V-cycle + application + orthogonalisation); exact count kept in warm_resid_<kind>
                 self.led.info("gmres_it_" + kind, int(rec["nA_r0"]))
                 self.led.info("warm_resid_" + kind, int(rec["nA_r0"]))
+        if self.solve_log is not None and rec is not None and "tol" in rec:      # inexact: the per-solve log
+            self.solve_log.append((role, kind, float(rec["tol"]), int(rec.get("vcycles") or 0),
+                                   None if rec.get("rel_true") is None else float(rec["rel_true"])))
         a = self._audit_row(role)
         a["solves_" + kind] += 1
         if rec is not None:
@@ -627,6 +753,37 @@ class RHEM3(R2.RHEM2):
                 a["warm_tried_" + kind] += 1
                 a["warm_used_" + kind] += int(bool(rec.get("warm_used")))
         return w
+
+    def _solve_tol(self, g, v, dt, role, tol, warm):
+        """inexact 'on': the shifted solve at the tolerance tol (rhs/jaxfluids_heat L3D.solve_tx: the warm path's GMRES with
+        that tolerance; same operator, preconditioner, iteration cap); warm_start 'on': the guess of the store, as
+        _solve_warm"""
+        cplx = isinstance(g, complex) and g.imag != 0.0
+        fx = getattr(self.L, "solve_tx", None)
+        if fx is None:
+            raise TypeError("inexact 'on' needs an L with solve_tx (rhs/jaxfluids_heat.L3D)")
+        prev, key = None, None
+        if warm:
+            cz = isinstance(g, complex) or bool(self.p.xp.iscomplexobj(v))
+            key = (WARM_FAMILY.get(role, role), complex(g), float(dt), cz)
+            prev = self._ws.get(key)
+        y, cyc = fx(g, v, dt, tol, None if prev is None else prev[4], warm=warm)
+        if warm:
+            self._ws[key] = y
+        self.cnt.d["n_S_cplx" if cplx else "n_S_real"] += 1
+        self.cnt.vcyc.append(("c" if cplx else "r", cyc))
+        return y
+
+    def _G_at(self, G, u, nD, nu):
+        """G(u) with the inexact tolerance of the update just applied (inexact 'on'); else G(u) itself"""
+        if self.o["inexact"] != "on":
+            return G(u)
+        t = INEXACT_ETA * float(nD) / float(nu)
+        self._itol = max(INEXACT_FLOOR, min(INEXACT_CAP, t)) if math.isfinite(t) else INEXACT_FLOOR
+        try:
+            return G(u)
+        finally:
+            self._itol = None
 
     def _solve_warm(self, g, v, dt, role):
         """rhem2.RHEM2.solve (same counters) through L.solve_x0 with the guess of the store (warm_start 'on')"""
@@ -917,7 +1074,12 @@ class RHEM3(R2.RHEM2):
         npr0 = len(self.record_passes) if self.record_passes is not None else 0
         reason = None
         self._last_iter = None
+        skip = self._skip_decide()
         try:
+            if skip is not None:                         # skip_after_fallback 'on': no full-dt attempt this step
+                self._last_st = {"crate_p": S.get("crate_p", 1.0), "crate": S.get("crate", 1.0), "attempts": [],
+                                 "skipped": True}
+                raise _SkipAttempt(skip)
             S2, rec = self._step_body(S, dt, False)
             u = S2["u"]
             ok = bool(xp.all(xp.isfinite(u)))
@@ -926,6 +1088,10 @@ class RHEM3(R2.RHEM2):
                 rec["ledger"] = _ckeys(self.led.diff(l0))
                 rec["wall_s"] = time.perf_counter() - t0w
                 rec["substep_fallback"] = False
+                if self.o["skip_after_fallback"] == "on":
+                    self._skip.update(last_fell_back=False, since=0, qhat=None)
+                if self.o["piece_stop"] == "relative":       # the last finite estimate of the run (carried)
+                    self._carry_eref(S2.get("e_prev"), dt)
                 return S2, rec
             self.cnt.d["n_inadm"] += 1
             reason = "accepted state non-finite, blown up or inadmissible"
@@ -963,6 +1129,7 @@ class RHEM3(R2.RHEM2):
         if self.record_passes is not None:
             del self.record_passes[npr0:]
         self.cnt.d["n_subfb"] += 1
+        self._fb_q1 = []
         un, tt = S["u"], S["t"]
         u = un
         self._den = "Q23"
@@ -971,6 +1138,8 @@ class RHEM3(R2.RHEM2):
         self._subnet_live = True                             # substep_net: the net may act only in these solves
         self._fb = {"t_n": float(tt), "dt": float(dt), "un": S["u"], "um": S["um"], "uq": S["uq"], "fn": S["f"],
                     "fm": S["fm"], "fq": S["fq"], "uP": lst_.get("uP")}   # the step context of the pieces (read only)
+        if self.o["piece_stop"] == "relative":           # e_ref of the pieces (spec 1.3b): the rejected attempt's own
+            self._fb.update(self._piece_eref(lst_, S, dt))   # estimate, else the carried one, else none (the 'abs' rule)
         try:
             with self._tag("substep"):
                 for frac in FALLBACK_SCHEDULES[self.o["fallback_schedule"]]:
@@ -989,6 +1158,12 @@ class RHEM3(R2.RHEM2):
         S2 = {"u": u, "um": un, "uq": S["um"], "f": f1, "fm": S["f"], "fq": S["fm"], "Jf": Jf1, "t": t1,   # attempt's
               "e_prev": None, "crate": lst.get("crate", S.get("crate", 1.0)),                          # updates stay
               "crate_p": lst.get("crate_p", S.get("crate_p", 1.0))}
+        if self.o["pred_after_fallback"] == "free":          # the next step may use the free predictor (history complete)
+            S2["after_fallback"] = True
+        if self.o["skip_after_fallback"] == "on":            # the skip state for the next steps (record: rec below)
+            qh = [(float(dt) / hp) * q1 for hp, q1 in self._fb_q1 if hp > 0 and q1 is not None]
+            self._skip.update(last_fell_back=True, since=(self._skip["since"] + 1) if skip is not None else 0,
+                              qhat=max(qh) if qh else None)
         rec = {"t": t1, "dt": dt, "status": "accepted", "kind": "three_step_substep_fallback", "t_from": S["t"],
                "substep_fallback": True, "fallback_reason": reason, "e_est": None, "npass": 0, "stop": "substeps",
                "modes": [], "rho": [], "rates": []}
@@ -997,10 +1172,58 @@ class RHEM3(R2.RHEM2):
             rec["substep_net"] = {k: self.subnet[k] - sn0[k] for k in self.subnet}
         if self.o["fallback_schedule"] != "ramp":            # record only ('ramp': the record is unchanged)
             rec["fallback_schedule"] = self.o["fallback_schedule"]
+        if self.o["skip_after_fallback"] == "on":            # record only
+            rec["attempt_skipped"] = skip is not None
+            rec["skip_state"] = dict(self._skip)
         rec.update(self.cnt.diff(s0))
         rec["ledger"] = _ckeys(self.led.diff(l0))
         rec["wall_s"] = time.perf_counter() - t0w
         return S2, rec
+
+    def _skip_decide(self):
+        """skip_after_fallback 'on': None = attempt the full dt this step; else the reason the attempt is skipped"""
+        if self.o["skip_after_fallback"] != "on" or not self._skip["last_fell_back"]:
+            return None
+        qh = self._skip["qhat"]
+        if qh is not None and qh < SKIP_QHAT:
+            self.skipcnt["n_retry_rate"] += 1
+            return None
+        if self._skip["since"] + 1 >= SKIP_M:
+            self.skipcnt["n_retry_m"] += 1
+            return None
+        self.skipcnt["n_skipped"] += 1
+        return "attempt skipped: the previous step fell back (%d skipped since the last attempt, q_hat %s)" % (
+            self._skip["since"], qh)
+
+    def _carry_eref(self, e, dt):
+        """piece_stop 'relative': keep (e, dt) as the run's last finite positive full-step estimate"""
+        try:
+            e = float(e)
+        except (TypeError, ValueError):
+            return
+        if math.isfinite(e) and e > 0.0:
+            self._eref_last = (e, float(dt))
+
+    def _piece_eref(self, lst_, S, dt):
+        """piece_stop 'relative': the reference estimate of this macro step's fallback pieces -- (1) the estimate the
+        rejected attempt's stop rule used (st['e_prev']: the lagged e_prev of the last accepted formula step, or the
+        first-step estimate at the predictor after a fallback), (2) else the run's last finite estimate (carried, its
+        own dt), (3) else none (the pieces use the 'abs' rule, counted)"""
+        e = lst_.get("e_prev")
+        try:
+            e = float(e) if e is not None else None
+        except (TypeError, ValueError):
+            e = None
+        if e is not None and math.isfinite(e) and e > 0.0:
+            src = "attempt_lagged" if S.get("e_prev") is not None else "attempt_first_estimate"
+            self.piece_stop_cnt["src_attempt"] += 1
+            self._carry_eref(e, dt)
+            return {"e_ref": e, "dt_ref": float(dt), "e_ref_src": src}
+        if self._eref_last is not None:
+            self.piece_stop_cnt["src_carried"] += 1
+            return {"e_ref": self._eref_last[0], "dt_ref": self._eref_last[1], "e_ref_src": "carried"}
+        self.piece_stop_cnt["src_none"] += 1
+        return {"e_ref": None, "dt_ref": None, "e_ref_src": "none"}
 
     # ------------------------------------------------------------------------------------------- the 1-D start member
     def _onestep_1d(self, u0, t0, h, depth=0):
@@ -1015,6 +1238,10 @@ class RHEM3(R2.RHEM2):
             if self.piece_log and self._subnet_live and self.piece_log[-1].get("ok"):   # record only
                 self.piece_log[-1].update(ok=False, rule="inadmissible", reason="end state inadmissible / non-finite",
                                           u_end=None)
+            if self._subnet_live and depth == 0 and self.o["skip_after_fallback"] == "on" and self._fb_q1:
+                # the piece stopped (its q_1 logged as ok) but its end state failed: a failed piece for q_hat (q >= 1)
+                h_, q_ = self._fb_q1[-1]
+                self._fb_q1[-1] = (h_, max(1.0, q_ if q_ is not None else 1.0))
             raise _OneStepFail("start: inadmissible state")
         except (_OneStepFail, FloatingPointError, ValueError) as ex:
             if depth >= 4:
@@ -1053,6 +1280,18 @@ class RHEM3(R2.RHEM2):
         g7rule = o["piece_reject"] == "rate_gt1" and self._subnet_live   # fallback pieces only, never the start ramp
         slog = {"kind": getattr(self, "_sub_kind", "ramp"), "h": float(h), "npass": 0, "n_net": 0, "n_nonfinite": 0,
                 "rates": []}
+        # piece_stop 'relative' (spec 1.3b): fallback pieces only (never the start ramp); e_piece = e_ref (h / dt_ref)^5
+        rel = o["piece_stop"] == "relative" and self._subnet_live and self._fb is not None
+        thr_rel = None
+        if rel:
+            er, dr = self._fb.get("e_ref"), self._fb.get("dt_ref")
+            if er is not None and dr:
+                e_piece = float(er) * (float(h) / float(dr)) ** PIECE_EST_POWER
+                thr_rel = PIECE_THETA * e_piece
+                slog.update(e_piece=e_piece, e_ref=float(er), dt_ref=float(dr), e_ref_src=self._fb.get("e_ref_src"),
+                            stop_rule="relative")
+            else:
+                slog.update(e_piece=None, e_ref_src="none", stop_rule="abs (no estimate)")
         try:
             for it in range(PASS_CAP):
                 du = -1.0 * g
@@ -1077,7 +1316,11 @@ class RHEM3(R2.RHEM2):
                     slog.setdefault("d", []).append(float(nd))
                     slog.setdefault("D", []).append(float(nD))
                     slog.setdefault("c_over_d", []).append(float(self._last_c_ratio) if net_on else None)
-                    slog["stop_value"] = [float(min(1.0, rate) * nD), float(START_TOL_1D * nu)]
+                    if thr_rel is not None:                      # [F(q) |D|, theta e_piece, |D|, floor]
+                        slog["stop_value"] = [float(fac_g7(rate) * nD), float(thr_rel), float(nD),
+                                              float(PIECE_FLOOR * nu)]
+                    else:
+                        slog["stop_value"] = [float(min(1.0, rate) * nD), float(START_TOL_1D * nu)]
                     if self.piece_keep_iterates:
                         slog.setdefault("iterates", []).append(u)
                 if plog and net_on:
@@ -1095,12 +1338,26 @@ class RHEM3(R2.RHEM2):
                 u = u + D                                        # D = du on every pass without the net
                 if not bool(p.xp.all(p.xp.isfinite(u))):
                     raise _OneStepFail("start corrections diverged")
-                if min(1.0, rate) * nD <= START_TOL_1D * nu:     # nD = nd on every pass without the net
+                if thr_rel is not None:                          # piece_stop 'relative'
+                    stop_now, kind_ = piece_stop_relative(rate, nD, thr_rel, nu)
+                    if stop_now:
+                        slog["stop_kind"] = kind_
+                else:
+                    stop_now = min(1.0, rate) * nD <= START_TOL_1D * nu   # nD = nd on every pass without the net
+                    if stop_now and rel:
+                        slog["stop_kind"] = "abs_noest"
+                if stop_now:
+                    if rel:
+                        self.piece_stop_cnt[{"theta": "n_theta", "floor": "n_floor"}.get(slog["stop_kind"],
+                                                                                          "n_abs_noest")] += 1
                     if drec is not None:
                         drec.sub_end(True, "stop", u)
                     if self.sub_log is not None:
                         self.sub_log.append(dict({k: v for k, v in slog.items() if k not in PLOG_ONLY}, ok=True,
                                                  n_refresh=int(refreshed)))
+                    if self._subnet_live and self._pdepth == 0 and o["skip_after_fallback"] == "on":
+                        # q_hat input: the pass-1 rate (a piece that stopped at pass 0 has none: not used)
+                        self._fb_q1.append((float(h), float(slog["rates"][0]) if slog["rates"] else None))
                     if plog:
                         self._piece_rec(slog, True, refreshed, None, t0, h, u, _pl0, _pt0)
                     return u
@@ -1114,7 +1371,7 @@ class RHEM3(R2.RHEM2):
                 nd_prev = nD
                 du_prev = du
                 D_prev, prev_net = D, net_on
-                g = G(u)
+                g = self._G_at(G, u, nD, nu) if self._subnet_live else G(u)
             raise _OneStepFail("start corrections did not converge in %d iterations" % PASS_CAP)
         except Exception as ex:
             if drec is not None:
@@ -1124,6 +1381,9 @@ class RHEM3(R2.RHEM2):
                                          n_refresh=int(refreshed), reason=str(ex)[:80]))
             if plog:
                 self._piece_rec(slog, False, refreshed, str(ex)[:120], t0, h, None, _pl0, _pt0)
+            if self._subnet_live and self._pdepth == 0 and o["skip_after_fallback"] == "on":
+                # a failed top-level piece: the strongest 'do not retry' signal -> q at least 1 in q_hat
+                self._fb_q1.append((float(h), max([1.0] + [float(x) for x in slog["rates"] if math.isfinite(x)])))
             raise
 
     def _piece_initial_iterate(self, u0, t0, h, uP0):
@@ -1216,6 +1476,8 @@ class RHEM3(R2.RHEM2):
                                    c_over_d=list(slog.get("c_over_d") or []), stop_value=slog.get("stop_value"),
                                    iterates=slog.get("iterates"), parent_uP=(self._fb or {}).get("uP"),
                                    n_refresh=int(refreshed), ok=bool(ok), reason=reason,
+                                   **({k: slog.get(k) for k in ("stop_rule", "stop_kind", "e_piece", "e_ref", "dt_ref",
+                                                                "e_ref_src")} if "stop_rule" in slog else {}),
                                    rule=None if ok else self._piece_rule(reason),
                                    rule_set=self.o["piece_reject"], schedule=self.o["fallback_schedule"],
                                    map="one-step member (Pade (2,3), one_step_1d numerators)",
@@ -1461,7 +1723,7 @@ class RHEM3(R2.RHEM2):
 
         # ---------------- predictor ----------------
         pmode = o["pred"]
-        if first:
+        if first and not (S.get("after_fallback") and o["pred_after_fallback"] == "free"):
             pmode = "rational"
         free_pred = pmode in ("quintic", "ml3")
         uR_g7 = None
@@ -1525,6 +1787,7 @@ class RHEM3(R2.RHEM2):
             self.cnt.d["n_predguard"] += 1
         if tight and o["tight_guess"] == "u_n":
             uP, decision = un, "u_n (tight_guess)"
+        st["pred_decision"] = decision                   # record only: the predictor branch that fired
         uP0 = uP
         st["uP"] = uP0                                   # record only (the halves fallback diagnostics / starts)
 
@@ -1985,7 +2248,7 @@ class RHEM3(R2.RHEM2):
                     return u
                 Sd[0] = setup(u)                                         # L at the iterate before the next pass
                 ndD_prev, d_prev, D_prev, prev_net = nd_D, d, D, corr is not None
-                g = G(u)
+                g = self._G_at(G, u, nd_D, nu)
             self.cnt.d["n_reject_cap"] += 1
             log[-1]["reject"] = "pass_cap"
             raise _Reject("pass_cap", PASS_CAP)

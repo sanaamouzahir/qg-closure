@@ -175,5 +175,5 @@ cd "$CDIR" || cd /c
 if [ -n "$SIM_HOME" ]; then
   wsl.exe -e bash -c "export S5_DEPLOY_HOME='$SIM_HOME'; $REMOTE" < "$STAGE/payload.b64"
 else
-  wsl.exe -e bash -c "ssh orcdw '$REMOTE'" < "$STAGE/payload.b64"
+  wsl.exe -e bash -c "ssh -o BatchMode=yes -o ConnectTimeout=20 orcdw '$REMOTE'" < "$STAGE/payload.b64"   # BatchMode: never a password prompt / direct fallback (3 Nov)
 fi
