@@ -159,8 +159,14 @@ OPTIONS = {
     "rules": "3d",                 # '3d' | '1d' (Sanaa 2026-10-22, refined): '1d' = the 1-D data lane EXACTLY (RULES_1D)
     "check_admissible": True,      # admissibility after every pass (3-D production); False = the 1-D loop
     "newton_tol": 1e-9,
-    "est": "exact",                # 'exact' | 'ml' (needs est_net)
-    "est_check": 32,
+    "est": "exact",                # 'exact' | 'ml' (needs est_net) | 'learned' (rules 'g7' ONLY, needs est_net: the 3-D NN3
+                                   # confirmation, spec experiments/S5_3d/spec/NN3_3D_G7_CONFIRM_spec.md v1 item 1; the
+                                   # same learned-estimate code path as 'ml', e = e_bound 10^min(0, net))
+    "est_check": 32,               # the exact estimate every est_check learned estimates (record only, CHARGED); 0 = never
+    "est_shadow": "off",           # 'off' | 'on' (NN3 confirmation, record only): with a learned estimate, the exact estimate
+                                   # of every accepted step is also computed UNCOUNTED (ledger, counters, audit, solve list,
+                                   # timer and warm-start store restored afterwards) and written to the step record as
+                                   # e_exact_shadow; the numerics never read it.  'off' = bit-identical
     "step_diag": False,            # True: the step record also carries pred_err = |u_P - u*| (one extra, uncounted norm:
                                    # a diagnostic of the probe / data logs, never on a priced run)
     "pass_secant": None,           # None: secant rate rules on iff a pass net is on (1-D v3 rule)
@@ -490,7 +496,12 @@ class RHEM3(R2.RHEM2):
         if o["pred"] == "nn1":
             assert o["rules"] == "g7" and pred_net is not None, "pred='nn1' needs rules 'g7' and pred_net"
         if o["rules"] == "g7":
-            assert o["est"] == "exact", "rules 'g7': e_prev is the exact estimate (the 1-D scheme has no learned estimate)"
+            # the 1-D g7 scheme has no learned estimate: only the explicit value 'learned' (NN3 confirmation spec v1 item 1)
+            # may replace the exact estimate under g7; 'ml' stays refused here
+            assert o["est"] in ("exact", "learned"), (
+                "rules 'g7': e_prev is the exact estimate unless est='learned' is given explicitly (got %r)" % o["est"])
+        else:
+            assert o["est"] != "learned", "est='learned' is the rules 'g7' option (use 'ml' under rules %r)" % o["rules"]
         assert o["stop_bound"] in STOP_BOUNDS, o["stop_bound"]
         assert o["fallback"] in ("predicted", "measured"), o["fallback"]
         assert o["L_at"] in ("pred", "iterate", "adaptive"), o["L_at"]
@@ -498,11 +509,16 @@ class RHEM3(R2.RHEM2):
         assert o["tight_guess"] in ("pred", "u_n"), o["tight_guess"]
         assert o["cap_action"] in ("fail", "accept"), o["cap_action"]
         assert o["newton"] in ("on", "off"), o["newton"]
-        assert o["est"] in ("exact", "ml"), o["est"]
+        assert o["est"] in ("exact", "ml", "learned"), o["est"]
+        assert isinstance(o["est_check"], int) and not isinstance(o["est_check"], bool) and o["est_check"] >= 0, (
+            o["est_check"])
+        assert o["est_shadow"] in ("off", "on"), o["est_shadow"]
+        if o["est_shadow"] == "on":
+            assert o["est"] in ("ml", "learned"), "est_shadow 'on' needs a learned estimate (est 'ml' / 'learned')"
         if o["pred"] == "ml3":
             assert pred_net is not None, "pred='ml3' needs pred_net"
-        if o["est"] == "ml":
-            assert est_net is not None, "est='ml' needs est_net"
+        if o["est"] in ("ml", "learned"):
+            assert est_net is not None, "est=%r needs est_net" % o["est"]
         self.led = LG.Ledger()
         R2.RHEM2.__init__(self, _CountedProb(prob, self.led), **r2kw)
         self.prob_raw = prob
@@ -518,6 +534,7 @@ class RHEM3(R2.RHEM2):
         self.retrace = LG.RetraceCounter()
         self._den = "Q23"
         self.e_log, self.e_check = [], []
+        self.shadow_failures = []                        # est_shadow 'on' only: (t, error) of a failed record-only shadow
         self._nest = 0
         self._q_meas = None
         self.noncontract = []                            # newton 'off': every non-contraction event (t, loop, pass, rate)
@@ -670,6 +687,52 @@ class RHEM3(R2.RHEM2):
                 yield
             finally:
                 self._rtag.pop()
+        return cm()
+
+    def _uncounted(self):
+        """record-only block (est_shadow 'on'): every count the block makes is undone on exit -- the ledger counts, the
+        counters (and their per-solve cycle list), the action audit, the problem's solve-record list and heat-JVP counter,
+        the operator's set-up cache keys, the timer and the warm-start store are restored to their state at entry.  The numerics of the run never read the block's result."""
+        import contextlib
+
+        @contextlib.contextmanager
+        def cm():
+            led_counts = dict(self.led.counts)
+            cnt_d, n_vc = dict(self.cnt.d), len(self.cnt.vcyc)
+            aud = self._audit_snap()
+            ss = getattr(self.prob_raw, "solves", None)
+            n_ss = len(ss) if isinstance(ss, list) else None
+            tt, tn_ = dict(self.timer.t), dict(self.timer.n)
+            ws = dict(self._ws)
+            nest = self._nest
+            pr = self.prob_raw
+            nhj = getattr(pr, "n_heat_jvp_in_solves", None)
+            dS = getattr(getattr(self, "L", None), "dS", None)
+            dS_keys = set(dS) if isinstance(dS, dict) else None
+            try:
+                yield
+            finally:
+                self.led.counts.clear()
+                self.led.counts.update(led_counts)
+                self.cnt.d.clear()
+                self.cnt.d.update(cnt_d)
+                del self.cnt.vcyc[n_vc:]
+                self.audit = {r: dict(d) for r, d in aud.items()}
+                ss2 = getattr(self.prob_raw, "solves", None)
+                if n_ss is not None and isinstance(ss2, list):
+                    del ss2[n_ss:]
+                self.timer.t.clear()
+                self.timer.t.update(tt)
+                self.timer.n.clear()
+                self.timer.n.update(tn_)
+                self._ws.clear()
+                self._ws.update(ws)
+                self._nest = nest
+                if nhj is not None:
+                    pr.n_heat_jvp_in_solves = nhj
+                if dS_keys is not None:                 # a set-up made inside the block is dropped: the next counted
+                    for k in [k for k in dS if k not in dS_keys]:   # solve charges its own set-up as before
+                        del dS[k]
         return cm()
 
     def _audit_row(self, role):
@@ -997,6 +1060,13 @@ class RHEM3(R2.RHEM2):
             rec["substep_net"] = {k: self.subnet[k] - sn0[k] for k in self.subnet}
         if self.o["fallback_schedule"] != "ramp":            # record only ('ramp': the record is unchanged)
             rec["fallback_schedule"] = self.o["fallback_schedule"]
+        if self.o["est"] != "exact":                         # record only (a learned estimate; 'exact': unchanged): the
+            # rejected attempts' passes (bounds, thresholds) and the kind of the e_prev their stop test used, so a
+            # decision the learned estimate changed (a late stop -> rejection) can be found from the record
+            rec["g7_attempts"] = [dict(at, passes=[dict(ps) for ps in at.get("passes") or []])
+                                  for at in (lst_.get("attempts") or [])]
+            rec["e_prev_kind"] = ("exact_first" if lst_.get("e_prev") is None or S.get("e_prev") is None
+                                  else S.get("e_kind", "exact"))
         rec.update(self.cnt.diff(s0))
         rec["ledger"] = _ckeys(self.led.diff(l0))
         rec["wall_s"] = time.perf_counter() - t0w
@@ -1623,7 +1693,8 @@ class RHEM3(R2.RHEM2):
             self._V("scale", n, 2)
             e_bound = float(EWOM[0] * h * p.norm(alpha))
             e_feat = None
-            if o["est"] == "ml":
+            e_shadow = None
+            if o["est"] in ("ml", "learned"):
                 est_features = _features3d().est_features            # local name = the builder's: ledger key feat[est_features]
                 net = self.est_net
                 kap = self.kappa(un)
@@ -1635,7 +1706,15 @@ class RHEM3(R2.RHEM2):
                 z = (np.asarray(feats, dtype=float) - np.asarray(net.meta["mu"])) / np.asarray(net.meta["sd"])
                 e_est = float(eb * 10 ** min(0.0, float(self._nn(net, z))))
                 e_feat = [float(v) for v in np.asarray(feats)]
-                if (self._nest % int(o["est_check"])) == 0:
+                if o["est_shadow"] == "on":                       # record only, uncounted: the exact estimate here
+                    try:                                          # never raises into the step (a failed shadow = NaN,
+                        with self._uncounted():                   # counted in shadow_failures, record only)
+                            e_shadow = float(p.norm(h * self.einv(self._hornerX(h, self._comb([(EWOM, alpha, 1.0)])),
+                                                                  h)))
+                    except Exception as ex:                       # noqa: BLE001  record only
+                        e_shadow = float("nan")
+                        self.shadow_failures.append((float(tn1), "%s: %s" % (type(ex).__name__, str(ex)[:200])))
+                if int(o["est_check"]) > 0 and (self._nest % int(o["est_check"])) == 0:
                     ev = h * self.einv(self._hornerX(h, self._comb([(EWOM, alpha, 1.0)])), h)
                     self.e_check.append((tn1, float(p.norm(ev)), e_est))
                     self.cnt.d["n_est_check"] += 1
@@ -1662,6 +1741,9 @@ class RHEM3(R2.RHEM2):
         if o["step_diag"]:
             rec["pred_err"] = float(p.norm(u - uP0))
         rec["stop_bound"] = STOP_BOUND_CODE[o["stop_bound"]]
+        if o["est"] != "exact":                          # record only ('exact': the record is unchanged): the estimate
+            rec.update(est_used="learned", e_prev_kind=("exact_first" if first else S.get("e_kind", "exact")),
+                       e_exact_shadow=e_shadow)          # this step made, the kind its stop test used, the shadow
         rec["theta"] = theta
         if o["rules"] == "g7":
             rec["g7"] = {"attempts": st.get("attempts"), "retry": st.get("retry"), "start_kind": decision,
@@ -1685,6 +1767,8 @@ class RHEM3(R2.RHEM2):
                                                crate_start=float(crate_start)))
         S2 = {"u": u, "um": un, "uq": um, "f": fu, "fm": fn, "fq": fm, "Jf": Jfu, "t": tn1, "e_prev": e_est,
               "crate": crate, "crate_p": crate_p}
+        if o["est"] != "exact":                         # record only: the kind of the e_prev the next step's stop test uses
+            S2["e_kind"] = "learned"
         if o["rules"] == "g7" and o["inloop_record"] is not None:     # data lane only (the in-loop records)
             o["inloop_record"]({"scheme": self, "S": S, "h": h, "u": u, "uP": uP0, "vecs": st.get("vecs") or [],
                                 "e_prev": e_prev_step, "rec": rec})
@@ -1964,6 +2048,8 @@ class RHEM3(R2.RHEM2):
                     self._crate_measured = True
                 floor_ok = nd_D <= ntol
                 ent.update(q_D=float(srate), bound=float(bound), slow=int(slow))
+                if o["est"] != "exact":                                  # record only: the floor test of this pass
+                    ent["floor_ok"] = bool(floor_ok)
                 hist.append({"k": it, "mode": "picard", "rho": None, "du": float(nd_D), "rate": float(srate),
                              "gmres_its": 0, "bound": float(bound), "thr": float(theta * e_prev)})
                 if it == 0:

@@ -2060,3 +2060,20 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Root cause: a resume guard written as "count starts" instead of "count failures"; an exception class used as the break criterion without the place it was raised; a table keyed on a field that is not unique once the follow-up exists.
 - Action: tries counted only when an .error.json is written; a numerical exception is a break only when its innermost repository frame is under integrators/ (hfa.is_numeric_tb, test (2)); (a) ÷ (c) one block per NN2 arm_id; search stops and records non-monotone on a repeated / crossed bracket, plus the N* − 2 check; c = 0 file must equal u0; strict h4_dddddd.npy match; options required on every non-exception row; break step index and message recorded; restart cap 8. Blocker 2 verified: job 27564772's ref8 reproduced the stored h/4 file from u0 with rel l2 0.0 (KH and TGV) through the same rk3.make_rk3(case.prob._f) path, and the stage refuses (never extends) on any mismatch.
 - Standing rule: a retry / give-up counter counts failures, never starts (pre-emption is not a failure); a break classification names where the exception was raised, not only its type.
+
+## 2026-11-03 [nn3-g7-confirm-20261102, S5_3d NN3 learned estimate under g7, Opus code] fresh-context review found 4 majors before deploy
+- Symptom: the reviewer of the diff vs spec NN3_3D_G7_CONFIRM v1 found these.
+  - (major) The a-priori gate covered only the held-out record ladders (KH and TG up to Δt = 10 h, heaters up to 113 / 67 h). The online ratio check was recorded but never enforced, so the larger full-T rungs would not have been verified.
+  - (major) The identity check against job 27564772 passed when the old row was missing, or when --old-fullt was omitted (L026).
+  - (major) The record-only shadow's exception could propagate into the step (a sub-step fallback on the cold run). The row would still be written complete, with an error at T measured on a perturbed run.
+  - (major) Tests pending.
+  - Minors: exact-arm step records changed shape; _uncounted left the heat-JVP counter and the set-up cache keys unrestored; a floor-held pass could be called an "early" flip; min(0, NaN) turns a NaN prediction into e = e_bound in the gate; MAC / tanh literals; nn_nonfinite counted per process instead of per cell; no cold-vs-timed determinism control on the exact arm; provenance only warned; inline python -c in the slurm; checks run only over pairs, not rows.
+- Root cause: guards written for the happy path (a missing partner = pass), a record-only block not isolated from the numerics, and a gate whose population (record ladders) differs from the population it certifies (full-T ladders).
+- Action:
+  - The report flags every row: online gate not passed, shadow not inert, cold run ≠ timed run (both arms), non-finite net outputs or shadows, a missing or different 27564772 row. A learned row without its exact pair is flagged. --old-fullt is required. The table has columns "a-priori gated" and "net data".
+  - The slurm's oldcheck STOPs if a ladder rung has no 27564772 row.
+  - The shadow is wrapped in try/except (NaN + record-only failure list); a non-inert row is written as .error.json.
+  - Estimate record keys are added only with a learned estimate; floor_ok is recorded per pass; _uncounted restores the heat-JVP counter and the set-up cache keys; apriori fails a cell with a non-finite prediction.
+  - MACs come from the manifest; nn_nonfinite is counted per cell; N3G_MAINALL_STRICT=1; the import walk STOPs the dry run; the train stage writes provenance; the parent and GPU checks moved into n3g.py; OUT is fixed.
+  - Tests: test_n3g.py light (39 checks) and stages, also on the ORCD-module overlay.
+- Standing rule: a gate certifies only the population it was evaluated on. Every result outside it carries a column that says so, and its own online check is enforced in the exit code. A record-only computation inside a numerical step is wrapped so it can never raise into the step.
