@@ -20,6 +20,9 @@ CODE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, CODE)
 import n3g  # noqa: E402  (the module-level chain of every stage: ft3d)
 import nnj  # noqa: E402,F401  (the run stage's chain, pure python at import: nnj -> s5_run -> e31ctx -> the E31 runner chain)
+from ml3d import models3d  # noqa: E402,F401  (the train / run stages' net code; pure python at import, jax lazily)
+from ml3d.g7 import nn13_scheme  # noqa: E402,F401  (the learned arm's NaN guard)
+from integrators.tools import cost3d  # noqa: E402,F401  (the report's pricing)
 
 SI = os.path.realpath(n3g.SI)
 MROOT = os.path.realpath(os.environ["N3G_MAIN_ROOT"])
@@ -115,7 +118,7 @@ for nm, m in list(sys.modules.items()):
     if f and f.endswith(".py") and is_repo(f):
         queue.append(f)
 walk_fail = []
-for extra in ("nnj", "ft3d", "c3d", "s5_run", "ml3d.g7.nn13_scheme", "ml3d.models3d", "integrators.tools.cost3d"):   # the stage modules (imported by the stages)
+for extra in ("nnj", "ft3d", "c3d", "s5_run"):   # the stage modules (imported by the stages)
     f = resolve(extra)
     if f and f.endswith(".py"):
         queue.append(f)

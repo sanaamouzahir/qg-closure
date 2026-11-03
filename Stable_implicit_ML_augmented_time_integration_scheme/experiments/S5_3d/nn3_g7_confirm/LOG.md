@@ -111,3 +111,11 @@ No blocker; 4 majors + 14 minors (docs/INCIDENT_LOG.md 2026-11-03). Fixed:
 Fallback RULED (coordinator, 3 Nov): keep 'halves' as the job default (Sanaa's 2 Nov ruling: NN2 + halves is THE
 strategy), with N3G_FALLBACK=ramp available. rhem3's own default stays 'ramp' (bit-identical). The report header states
 it.
+
+## 4. Deploy and dry run
+- 09c3a978 deployed to s5_trees/09c3a978 (DEPLOY OK 334 files). The deploy.sh logic was run from a temporary copy whose
+  only change is ssh -o BatchMode=yes -o ConnectTimeout=20 (coordinator rule 3 Nov: never a fresh login); deploy.sh
+  itself is unchanged. Login-node dry run: every gate passed (49 file gates, 21 main-chain, 308 main-code, 22 records,
+  parent, 36 old rows), then the import walk STOPPED with WALK-FAIL: the dotted stage names (ml3d.models3d, ...) do not
+  resolve before their packages are imported. Fix: n3g_importwalk imports models3d / nn13_scheme / cost3d at module
+  level (pure python); the extras are top-level names only. The 09c3a978 tree stays on ORCD (no delete), superseded.
