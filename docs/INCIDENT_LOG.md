@@ -2072,3 +2072,9 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Root cause: a parser that assumed the stamp file's first token was the sha; a reference key that was only implicit (the runner's built-in registry); resume logic written for the happy path only; a signal built only from successful pieces.
 - Action: hfa.code_commit returns the 40-hex token of DEPLOY_COMMIT.txt, and hfr.slurm STOPs without one. Every run row records reference_key (key, base folder, source = refs.json or the built-in registry). `reuse` skips (case, arm) rows set aside after a FAILED identity check. `unreuse` is idempotent (a done-flag), moves only bytes listed in the manifest and never overwrites. A failed top-level piece enters q̂ with q ≥ 1, and a piece without a pass-1 rate is not used. Tests cover each case.
 - Standing rule: provenance fields are parsed by pattern (a 40-hex sha), never by position. Every resume / requeue path of a stage is tested after its failure branch, not only after success.
+
+## 2026-11-03 [halves-fd-relstop-20261103, dry run of ddc539b3] sha gate STOP: stamp hashed a CRLF working copy
+- Symptom: the login-node dry run stopped at the gate of hfa_mainchain.sha256 (deployed LF bytes 54d6cc1e..., gate e1c13046...); hfa_mainall.sha256 was affected the same way.
+- Root cause: core.autocrlf true in the worktree; the stamp scripts hash the working copy, while deploy.sh ships the committed bytes.
+- Action: the LF bytes were restored, both slurms restamped, and every gate checked against git show HEAD (0 mismatches) before the redeploy.
+- Standing rule: before deploying, check every gate line against `git show <commit>:<file>`, never against the working copy.

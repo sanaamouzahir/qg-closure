@@ -89,3 +89,10 @@ code/test_hfr.py:
 - Not changed (noted): the inexact tolerance 0.1‖D_(k−1)‖/(1+‖u^P‖) can leave a solve error near the θ target when q < 0.3;
   per run n_solves_inexact and the min / max tolerance are recorded, and the error at T is measured against the reference.
 - Krylov recycling: not built (section 3).
+
+## 5. Deploy + dry run, 3 Nov
+- Deploy ddc539b3 into s5_trees/ddc539b3: DEPLOY OK, 334 files.
+- The dry run STOPPED at the gate of hfa_mainchain.sha256. The stamp had hashed the laptop working copy, whose two
+  manifest files carry CRLF (core.autocrlf true), while deploy.sh ships the committed LF bytes. Fixed: the LF bytes
+  were restored in the working copy (unchanged content), both slurms were restamped, and every gate line was checked
+  against `git show HEAD:<file>` (0 mismatches). Redeployed as the next commit.
