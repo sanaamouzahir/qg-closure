@@ -38,12 +38,14 @@ from contextlib import contextmanager
 MAIN = 'main'
 COMPONENTS = ('main', 'start', 'pred', 'pass', 'newton', 'gmres', 'einv', 'est', 'feat')
 GMRES_BOOKKEEPING_PREFIXES = ('dot[', 'axpy[', 'caxpy[', 'norm[', 'scale[', 'gmres_small[')
-INFO_KEYS = ('vcycle_r', 'vcycle_c',                     # informational, never priced
+INFO_KEYS = ('vcycle_r', 'vcycle_c', 'vcycle_pair_r', 'vcycle_pair_c',   # informational, never priced (pair: per system)
              'warm_resid_r', 'warm_resid_c')             # warm start: the guess's residual b - A x0 (one operator
 #                                                          application per tried guess); its PRICED charge is one extra
 #                                                          gmres_it_<kind> (rhem3.solve: an upper bound, an iteration also
 #                                                          holds a V-cycle), this key keeps the exact count
-INNER_KEYS = ('gmres_it_r', 'gmres_it_c', 'solve_setup_r', 'solve_setup_c')   # inside a solve, PRICED
+INNER_KEYS = ('gmres_it_r', 'gmres_it_c', 'solve_setup_r', 'solve_setup_c',   # inside a solve, PRICED
+              'gmres_it_pair')    # beat_ark3_night: one lockstep iteration of the fused real + complex solve (rhs/
+#                                   pair_solve.py), priced at the job's measured pair / complex iteration ratio
 VECTOR_KINDS = ('axpy', 'scale', 'norm', 'dot', 'vop', 'caxpy')
 
 

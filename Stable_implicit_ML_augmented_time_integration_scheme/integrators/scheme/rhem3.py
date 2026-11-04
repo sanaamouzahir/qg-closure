@@ -261,6 +261,34 @@ OPTIONS = {
                                    # estimate (ledger component 'est': the accepted-state estimate and the first-step
                                    # estimate); 'same' = the jf rule everywhere (bit-identical).  The full-step floor is
                                    # the existing option 'newton_tol' (1e-9); theta the existing keyword 'theta' (0.1)
+    # ---- beat_ark3_night levers (spec BEAT_ARK3_NIGHT_20261104, 4 Nov).  Every default = today (bit-identical).
+    "est_mode": "sharp",           # 'sharp' | 'bound': the embedded estimate of an ACCEPTED formula step.  'sharp' = today
+                                   # e = h |E^-1 EW_omega alpha| (ONE E^-1 action per kept step); 'bound' = the action-free
+                                   # e_bound = EW_omega(0) h |alpha| (already computed today, record only) is used as e_prev
+                                   # (no E^-1).  The first-step estimate (est_first) is unchanged
+    "solve_tol": None,             # None = today (S5_SOLVE_TOL for every solve not under the inexact rule); a float = every
+                                   # such solve (pass 0, predictor, estimate, history, pieces' pass 0, start ramp) stops at
+                                   # that TRUE relative residual through L3D.solve_tx (same operator, preconditioner, cap)
+    "L_refresh": "iterate",        # 'iterate' | 'frozen' (order diagnostic, lever 5): 'iterate' = today (rules 'g7': L and
+                                   # the history part r re-formed at every iterate; pieces: at pass 0 and on slow passes);
+                                   # 'frozen' = L (and r) kept at the attempt's start point (g7: the predictor; a piece: its
+                                   # u0) for the whole attempt / piece -- the W-form with a lagged L.  The start ramp is
+                                   # never affected
+    "pass_accel": "off",           # 'off' | 'anderson' (lever 2, R4 arms L2-1 + L2-3, a DECLARED bundle): rules 'g7', NO pass
+                                   # net: the full-step attempt's passes by classical Anderson acceleration (type II,
+                                   # _aa_corr, ported verbatim from 203d8e32) with (L2-1) the stop and the rate tested on the
+                                   # RESIDUAL d_k = Phi(u_k) - u_k, never on the accelerated update, the accepted iterate
+                                   # u_k + d_k; (L2-3) a windowed rate test: no rate rejection on passes k <= aa_depth, then
+                                   # reject when |d_k| > |d_(k-2)| or |d_k| > 3 |d_0|.  Pieces / start unchanged.  'off' =
+                                   # today (bit-identical)
+    "aa_depth": 4,                 # Anderson depth m
+    "aa_mix": 1.0,                 # Anderson mixing beta (1 = undamped)
+    "einv_pair": "off",            # 'off' | 'on' (lever 3, R2 item FU): the real and the complex shifted solve of every
+                                   # E^-1 action (pole pair of 1/E) as ONE fused lockstep GMRES (rhs/pair_solve.py,
+                                   # L3D.solve_pair): same operator, preconditioner, tolerance rule (inexact / solve_tol /
+                                   # S5_SOLVE_TOL) and warm guesses; ledger: solve_r + solve_c counted, ONE gmres_it_pair per
+                                   # lockstep iteration.  The two-step package's start members (den E3) unchanged.
+                                   # 'off' = today (bit-identical)
 }
 INEXACT_ETA = 0.1                                       # inexact: solve tolerance = 0.1 x the relative size of the update
 INEXACT_CAP = 1e-6
@@ -470,7 +498,8 @@ class Counters3(R2.Counters):
                                # rules 'g7' (26 Oct): retries, rejections by rule, net / gate / Phi-first passes
                                "n_retry", "n_retry_uQ", "n_retry_uH", "n_retry_ok", "n_reject_rate_gt1", "n_reject_slow",
                                "n_reject_cap", "n_reject_diverged", "n_phi_first", "n_gate_off", "n_net_pass", "n_slow",
-                               "n_first_step_reject", "n_reject_nonfinite_rate")   # n_Lrefresh = pass (formula) + sub (start / sub-steps)
+                               "n_first_step_reject", "n_reject_nonfinite_rate",
+                               "n_est_bound")   # beat_ark3_night: accepted steps whose e_prev is the action-free e_bound   # n_Lrefresh = pass (formula) + sub (start / sub-steps)
 
 
 def _size(a):
@@ -635,6 +664,16 @@ class RHEM3(R2.RHEM2):
         assert o["start_exact"] in ("off", "on"), o["start_exact"]
         assert o["member_only"] in ("off", "on"), o["member_only"]
         assert o["piece_halve"] in ("off", "on"), o["piece_halve"]
+        assert o["est_mode"] in ("sharp", "bound"), o["est_mode"]
+        assert not (o["est_mode"] == "bound" and o["est"] == "ml"), "est_mode 'bound' needs est 'exact'"
+        assert o["L_refresh"] in ("iterate", "frozen"), o["L_refresh"]
+        assert o["pass_accel"] in ("off", "anderson"), o["pass_accel"]
+        assert o["einv_pair"] in ("off", "on"), o["einv_pair"]
+        if o["pass_accel"] == "anderson":
+            assert o["rules"] == "g7" and pass_net is None, "pass_accel 'anderson' needs rules 'g7' and no pass net"
+            assert int(o["aa_depth"]) >= 1 and float(o["aa_mix"]) > 0.0, (o["aa_depth"], o["aa_mix"])
+            assert o["inloop_record"] is None, "pass_accel 'anderson' keeps no in-loop records"
+        assert o["solve_tol"] is None or (math.isfinite(float(o["solve_tol"])) and float(o["solve_tol"]) > 0.0),             o["solve_tol"]
         # floor knobs (None = today's module constant: bit-identical); the effective values, recorded by the drivers
         self.floor_knobs = dict(
             start_tol=float(START_TOL_1D if o["start_tol"] is None else o["start_tol"]),
@@ -666,6 +705,8 @@ class RHEM3(R2.RHEM2):
         self._skip = {"last_fell_back": False, "since": 0, "qhat": None}
         self.skipcnt = {"n_skipped": 0, "n_retry_m": 0, "n_retry_rate": 0}
         self._fb_q1 = []                                 # skip: (h, pass-1 rate) of the current fallback's ok top pieces
+        self.paircnt = {"n_pair": 0, "its_pair": 0, "its_r": 0, "its_c": 0}   # record only (einv_pair 'on')
+        self.aacnt = {"n_aa_pass": 0, "n_aa_nonfinite": 0, "n_reject_window": 0, "n_aa_accepted": 0}   # record only
         self.piece_stop_cnt = {"n_theta": 0, "n_floor": 0, "n_abs_noest": 0, "src_attempt": 0, "src_carried": 0,
                                "src_none": 0}
         self._fb = None                                 # the fallback's step context (piece_start, piece_log only)
@@ -791,6 +832,9 @@ class RHEM3(R2.RHEM2):
             with self.led.atomic("solve_" + kind):
                 if self._itol is not None and not (tan and self.tcyc is not None):
                     w = self.timer.time("solve_" + kind, self._solve_tol, g, v, dt, role, float(self._itol), warm)
+                elif self.o["solve_tol"] is not None and not (tan and self.tcyc is not None):
+                    w = self.timer.time("solve_" + kind, self._solve_tol, g, v, dt, role, float(self.o["solve_tol"]),
+                                        warm)
                 elif warm:
                     w = self.timer.time("solve_" + kind, self._solve_warm, g, v, dt, role)
                 else:
@@ -817,6 +861,56 @@ class RHEM3(R2.RHEM2):
                 a["warm_tried_" + kind] += 1
                 a["warm_used_" + kind] += int(bool(rec.get("warm_used")))
         return w
+
+    def _solve_pair(self, v, dt):
+        """einv_pair 'on': the action's two shifted solves fused (rhs/pair_solve.py).  Tolerance: the inexact tolerance of
+        the current G call, else solve_tol, else S5_SOLVE_TOL (rhs SOLVE_TOL); warm guesses from the same stores as the
+        separate solves (warm_start 'on'); charges solve_r + solve_c (their overhead keys), gmres_it_pair = lockstep
+        iterations (+ 1 when a warm guess was tried: its residual, as solve()), set-ups of new (shift, dt)."""
+        from integrators.rhs import pair_solve as PS
+        JH = PS.install()
+        role = self._role()
+        warm = self.o["warm_start"] == "on"
+        tol = float(self._itol) if self._itol is not None else (
+            float(self.o["solve_tol"]) if self.o["solve_tol"] is not None else float(JH.SOLVE_TOL))
+        keys = [(WARM_FAMILY.get(role, role), complex(g), float(dt), cz) for g, cz in ((G1, False), (G2, True))]
+        prev = [self._ws.get(k) if warm else None for k in keys]
+        fr1, fr2 = LG.setup_is_fresh(self.L, G1, dt), LG.setup_is_fresh(self.L, G2, dt)
+        with self.led.component("einv"):
+            self.led.charge("solve_r")
+            self.led.charge("solve_c")
+            with self.led.suppress():
+                y1, y2, rec = self.timer.time("solve_pair", self.L.solve_pair, G1, G2, v, dt, tol,
+                                              None if prev[0] is None else prev[0][4],
+                                              None if prev[1] is None else prev[1][4])
+            if fr1:
+                self.led.info("solve_setup_r", 1)
+            if fr2:
+                self.led.info("solve_setup_c", 1)
+            self.led.info("gmres_it_pair", int(rec["vcycles"]) + int(rec.get("nA_r0") or 0))
+            self.led.info("vcycle_pair_r", int(rec["vcycles_each"][0]))
+            self.led.info("vcycle_pair_c", int(rec["vcycles_each"][1]))
+        if warm:
+            self._ws[keys[0]], self._ws[keys[1]] = y1, y2
+        self.cnt.d["n_S_real"] += 1
+        self.cnt.d["n_S_cplx"] += 1
+        self.cnt.vcyc.append(("pair", int(rec["vcycles"])))
+        self.paircnt["n_pair"] += 1
+        self.paircnt["its_pair"] += int(rec["vcycles"])
+        self.paircnt["its_r"] += int(rec["vcycles_each"][0])
+        self.paircnt["its_c"] += int(rec["vcycles_each"][1])
+        mk = "mode_" + str(rec.get("mode"))
+        self.paircnt[mk] = self.paircnt.get(mk, 0) + 1
+        if self.solve_log is not None:
+            self.solve_log.append((role, "pair", tol, int(rec["vcycles"]), float(rec["rel_true"])))
+        a = self._audit_row(role)
+        a["solves_r"] += 1
+        a["solves_c"] += 1
+        a["krylov_r"] += int(rec["vcycles_each"][0])
+        a["krylov_c"] += int(rec["vcycles_each"][1])
+        a["vcycles_r"] += int(rec["vcycles_each"][0])
+        a["vcycles_c"] += int(rec["vcycles_each"][1])
+        return y1, y2
 
     def _solve_tol(self, g, v, dt, role, tol, warm):
         """inexact 'on': the shifted solve at the tolerance tol (rhs/jaxfluids_heat L3D.solve_tx: the warm path's GMRES with
@@ -965,8 +1059,11 @@ class RHEM3(R2.RHEM2):
         else:
             assert self._den == "Q23", self._den
             self.cnt.d["n_actions"] += 1
-            w1 = self.solve(G1, v, dt, tan)
-            w2 = self.solve(G2, v, dt, tan)
+            if self.o["einv_pair"] == "on" and not (tan and self.tcyc is not None) and not self.p.xp.iscomplexobj(v):
+                w1, w2 = self._solve_pair(v, dt)
+            else:
+                w1 = self.solve(G1, v, dt, tan)
+                w2 = self.solve(G2, v, dt, tan)
             out = self._kern["polecomb"](w1, w2, C1, C2)
         with self.led.component("einv"):
             self._V("scale", n)
@@ -1421,11 +1518,12 @@ class RHEM3(R2.RHEM2):
                     slog.setdefault("net_passes", []).append(int(it))
                 if g7rule and it > 0 and rate > 1.0:
                     raise _OneStepFail("piece: pass rate %.4g > 1 (rate_gt1 rule)" % float(rate))
-                if it > 0 and rate > o["picard_rate"] and refreshed >= START_MAX_REFRESH_1D:
+                if it > 0 and rate > o["picard_rate"] and (refreshed >= START_MAX_REFRESH_1D or (
+                        o["L_refresh"] == "frozen" and self._subnet_live)):      # 'frozen': no refresh to wait for
                     self.noncontract.append({"t": float(t1), "loop": "one-step member", "pass": it, "rate": float(rate),
                                              "rule": "rate > %g after %d refreshes" % (o["picard_rate"], refreshed)})
                     raise _OneStepFail("start: functional corrections do not contract")
-                elif refreshed < START_MAX_REFRESH_1D and ((it > 0 and rate > START_REFRESH_RATE_1D) or it == 0):
+                elif refreshed < START_MAX_REFRESH_1D and ((it > 0 and rate > START_REFRESH_RATE_1D) or it == 0) and                         not (o["L_refresh"] == "frozen" and self._subnet_live):      # 'frozen': pieces keep L at u0
                     want_refresh = True
                 self.cnt.d["n_corr"] += 1
                 self.cnt.d["n_corr_func"] += 1
@@ -2016,6 +2114,9 @@ class RHEM3(R2.RHEM2):
                     ev = h * self.einv(self._hornerX(h, self._comb([(EWOM, alpha, 1.0)])), h)
                     self.e_check.append((tn1, float(p.norm(ev)), e_est))
                     self.cnt.d["n_est_check"] += 1
+            elif o["est_mode"] == "bound":             # beat_ark3_night: the action-free estimate as e_prev
+                e_est = e_bound
+                self.cnt.d["n_est_bound"] += 1
             else:
                 e_vec = h * self.einv(self._hornerX(h, self._comb([(EWOM, alpha, 1.0)])), h)
                 self._V("scale", n)
@@ -2192,8 +2293,165 @@ class RHEM3(R2.RHEM2):
         self.cnt.d["n_slow"] += 1
         return slow + 1
 
+    def _aa_corr(self, hist, d):
+        """classical Anderson acceleration (type II; Walker & Ni 2011 form) of the Picard map, depth m = aa_depth, mixing
+        beta = aa_mix, on the attempt's own iterates: with dF_i = d_(i+1) - d_i, dU_i = u_(i+1) - u_i over the last m
+        differences, gamma = argmin |d_k - dF gamma| in the scheme inner product (prob.dot; normal equations, Tikhonov
+        shift 1e-12 trace), the applied update D_k = beta d_k - (dU + beta dF) gamma; returns c_k = D_k - d_k, or None (a
+        plain pass) with fewer than two points or a non-finite / singular system (counted n_aa_nonfinite).
+        Ported from rhem3 at 203d8e32 (beat_ark3_night); only the counters moved to self.aacnt."""
+        import numpy as np
+        p, o = self.p, self.o
+        m = min(int(o["aa_depth"]), len(hist) - 1)
+        if m < 1:
+            return None
+        beta = float(o["aa_mix"])
+        n = _size(d)
+        H = hist[-(m + 1):]
+        dF = [H[i + 1][1] - H[i][1] for i in range(m)]
+        dU = [H[i + 1][0] - H[i][0] for i in range(m)]
+        self._V("axpy", n, 2 * m)
+        Gm = np.empty((m, m))
+        r = np.empty(m)
+        for i in range(m):
+            r[i] = float(p.dot(dF[i], d))
+            for j in range(i, m):
+                Gm[i, j] = Gm[j, i] = float(p.dot(dF[i], dF[j]))
+        gam = None
+        if np.all(np.isfinite(Gm)) and np.all(np.isfinite(r)):
+            try:
+                gam = np.linalg.solve(Gm + 1e-12 * max(float(np.trace(Gm)), 1e-300) * np.eye(m), r)
+            except np.linalg.LinAlgError:
+                gam = None
+        if gam is None or not np.all(np.isfinite(gam)):
+            self.aacnt["n_aa_nonfinite"] += 1
+            return None
+        c = (beta - 1.0) * d
+        self._V("scale", n)
+        for i in range(m):
+            c = c - float(gam[i]) * (dU[i] + beta * dF[i])
+        self._V("axpy", n, 2 * m)
+        self.aacnt["n_aa_pass"] += 1
+        return c
+
+    def _passes_aa(self, u0, st, Sd, setup, G, un, h, tn1, theta, attempt):
+        """pass_accel 'anderson' (beat_ark3_night, R4 L2-1 + L2-3): the g7 attempt with Anderson-accelerated passes, the
+        stop and the rate on the RESIDUAL.  Pass k: d_k = -G(u_k) (one E^-1 action); stop when F(q_d) |d_k| <= theta e_prev
+        (q_d = min(0.98, |d_k| / |d_(k-1)|) inside F; pass 0: the carried rate) or |d_k| <= newton_tol (1 + |u^P|): accept
+        u_k + d_k (the plain map's step from u_k); else u_(k+1) = u_k + D_k, D_k = d_k + c_k (Anderson; plain when c is
+        None).  Rate (windowed): no rejection for k <= aa_depth; then reject when |d_k| > |d_(k-2)| or |d_k| > 3 |d_0|;
+        a non-finite |d_k| / |D_k| / iterate rejects at once; 60 passes reject.  L re-formed at the iterate after every pass
+        (L_refresh 'frozen' keeps it).  As in g7, the rate test runs before the stop test; the learned-start rate fallback
+        (fb) does not apply (no net: no _PredFallback is raised; _solve_g7's reject paths are unchanged)."""
+        p, xp, o = self.p, self.p.xp, self.o
+        if self.data_recorder is not None:               # never on a data lane (records are the g7 loop's)
+            raise TypeError("pass_accel 'anderson' with a data recorder attached")
+        n = _size(u0)
+        e_prev = st["e_prev"]
+        if not (e_prev is not None and e_prev > 0.0):
+            raise _Reject("e_prev_not_positive", 0, e_prev)
+        m = int(o["aa_depth"])
+        log = []
+        att = {"attempt": attempt, "passes": log, "reason": None, "crate_p_start": float(st["crate_p"]),
+               "e_prev": float(e_prev), "thr": float(theta * e_prev), "accel": "anderson (residual stop, windowed rate)"}
+        st["attempts"].append(att)
+        st["vecs"] = []
+        st["stop"].clear()
+        st["hist"] = hist = []
+        st["refreshed"] = 0
+        u = u0
+        nu = 1.0 + p.norm(u)
+        ntol = float(o["newton_tol"]) * nu
+        sl = getattr(self.prob_raw, "solves", None)
+        self._g7_si = len(sl) if isinstance(sl, list) else 0
+        self._att = {"loop": "g7 anderson " + attempt, "corr": hist, "fail_corr": None}
+        aa_hist, nds = [], []
+        try:
+            g = G(u)
+            for it in range(PASS_CAP):
+                self.cnt.d["n_corr"] += 1
+                self.cnt.d["n_pass"] += 1
+                self.cnt.d["n_corr_func"] += 1
+                ent = {"k": it}
+                log.append(ent)
+                d = -1.0 * g
+                nd = p.norm(d)
+                self._V("scale", n)
+                ent["d"] = float(nd)
+                if not math.isfinite(float(nd)):
+                    self.cnt.d["n_reject_nonfinite_rate"] += 1
+                    ent["reject"] = "rate_nonfinite"
+                    raise _Reject("rate_nonfinite", it, nd)
+                nds.append(float(nd))
+                qd = min(1.0, float(st["crate_p"])) if it == 0 else (nds[-1] / nds[-2] if nds[-2] > 0 else 1.0)
+                ent["rate_tested"] = float(qd) if it > 0 else None
+                if it > m and (nds[-1] > nds[-3] or nds[-1] > 3.0 * nds[0]):     # L2-3: the windowed rate test
+                    self.aacnt["n_reject_window"] += 1
+                    ent["reject"] = "aa_window"
+                    raise _Reject("aa_window", it, qd)
+                if it == 1 and math.isfinite(float(qd)):
+                    st["crate_p"] = max(0.3 * float(st["crate_p"]), qd)
+                    self._crate_measured = True
+                fac = fac_g7(qd)
+                bound = fac * nd
+                ent.update(q_D=float(qd), bound=float(bound))
+                if it == 0:
+                    st["stop"]["rate0"], st["stop"]["nd1"] = float(qd), float(nd)
+                if bound <= theta * e_prev or nd <= ntol:                      # L2-1: the stop on the residual
+                    kind = "theta" if bound <= theta * e_prev else "floor"
+                    u = u + d
+                    self._V("axpy", n)
+                    self._last_iter = u
+                    self._g7_solves(ent, sl)
+                    if not bool(xp.all(xp.isfinite(u))):
+                        self.cnt.d["n_reject_diverged"] += 1
+                        ent["reject"] = "diverged"
+                        raise _Reject("diverged", it)
+                    ent["stop"] = kind
+                    hist.append({"k": it, "mode": "picard_aa", "rho": None, "du": float(nd), "rate": float(qd),
+                                 "gmres_its": 0, "bound": float(bound), "thr": float(theta * e_prev)})
+                    st["stop"].update(kind=kind, npass=it + 1, e_prev_used=float(e_prev), rate_stop=float(qd),
+                                      stop_fac=float(fac))
+                    self._pending_formula_stop = float(bound)                  # record only
+                    st["npass_step"] = it + 1
+                    self.aacnt["n_aa_accepted"] += 1
+                    return u
+                aa_hist.append((u, d))
+                del aa_hist[:-(m + 1)]
+                c = self._aa_corr(aa_hist, d) if it > 0 else None
+                D = d if c is None else d + c
+                if c is not None:
+                    self._V("axpy", n)
+                nD = p.norm(D) if c is not None else nd
+                ent.update(c=float(p.norm(c)) if c is not None else 0.0, D=float(nD), net_on=c is not None)
+                if not math.isfinite(float(nD)):
+                    self.cnt.d["n_reject_nonfinite_rate"] += 1
+                    ent["reject"] = "rate_nonfinite"
+                    raise _Reject("rate_nonfinite", it, nD)
+                u = u + D
+                self._last_iter = u
+                self._V("axpy", n)
+                hist.append({"k": it, "mode": "picard_aa", "rho": None, "du": float(nd), "rate": float(qd),
+                             "gmres_its": 0, "bound": float(bound), "thr": float(theta * e_prev)})
+                self._g7_solves(ent, sl)
+                if not bool(xp.all(xp.isfinite(u))):
+                    self.cnt.d["n_reject_diverged"] += 1
+                    ent["reject"] = "diverged"
+                    raise _Reject("diverged", it)
+                if o["L_refresh"] != "frozen":
+                    Sd[0] = setup(u)
+                g = self._G_at(G, u, nD, nu)
+            self.cnt.d["n_reject_cap"] += 1
+            log[-1]["reject"] = "pass_cap"
+            raise _Reject("pass_cap", PASS_CAP)
+        except _Reject as ex:
+            att["reason"] = getattr(ex, "kind", "reject")
+            raise
+
     def _passes_g7(self, u0, st, Sd, setup, G, un, h, tn1, theta, attempt, fb):
         """the 1-D g7 corrections loop (corrected_rate + pass_gate + Phi-first + floor after the net); see RULES_G7"""
+        if self.o["pass_accel"] == "anderson":           # beat_ark3_night lever 2 ('off': never reached, bit-identical)
+            return self._passes_aa(u0, st, Sd, setup, G, un, h, tn1, theta, attempt)
         p, xp, o = self.p, self.p.xp, self.o
         n = _size(u0)
         e_prev = st["e_prev"]
@@ -2362,7 +2620,8 @@ class RHEM3(R2.RHEM2):
                     if drec is not None:
                         drec.end(True, kind)
                     return u
-                Sd[0] = setup(u)                                         # L at the iterate before the next pass
+                if o["L_refresh"] != "frozen":                           # beat_ark3_night: 'frozen' keeps L at the start
+                    Sd[0] = setup(u)                                     # L at the iterate before the next pass
                 ndD_prev, d_prev, D_prev, prev_net = nd_D, d, D, corr is not None
                 g = self._G_at(G, u, nd_D, nu)
             self.cnt.d["n_reject_cap"] += 1

@@ -100,6 +100,61 @@ FF_WORDS = {"ff_B": "arm 4 settings + the piece-stop bug fix (e_ref capped by th
             "ff_D": "the one-step order-4 member alone at piece size h = dt (tight stops, exact numerics, no halving)"}
 for _k, _o in FF_OPTS.items():
     ARMS[_k] = dict(net=True, substep_net="on", opts=dict(_o), words=FF_WORDS[_k], floorfix=True, continue_on_break=True)
+# beat_ark3_night (spec BEAT_ARK3_NIGHT_20261104, 4 Nov; PLAN.md in experiments/S5_3d/beat_ark3_night): net 14ac168d.
+#   bn_B      the control = ff_B exactly (production stops + the piece-stop bug fix), rerun in this tree
+#   bn_est    bn_B + the action-free estimate (est_mode 'bound': no E^-1 action per kept step)
+#   bn_tol    bn_B + every solve not under the inexact rule at 1e-10 instead of 1e-12 (solve_tol)
+#   bn_all    bn_B + every lever above (a DECLARED bundle; the single-change arms attribute it)
+#   bn_win    bn_B + the levers the job's pre-registered rule picks from the single-change arms (bn_pick.py writes
+#             them to $OUT/json/.../bn_win_opts.json before bn_win runs; never edited by hand)
+# order diagnostics (lever 5), every one ff_A2's tight stops + ONE change:
+#   dg_A2     ff_A2 itself (control at the new rungs)          dg_plain  ff_A2 without the net (plain Picard)
+#   dg_Lfrz   ff_A2 + L_refresh 'frozen' (W-form, lagged L)    dg_rat    ff_A2 + the rational predictor (history / start)
+#   dg_D      ff_D (the one-step member alone at h = dt)
+BN_B = dict(FF_OPTS["ff_B"])
+BN_LEVERS = {"bn_est": {"est_mode": "bound"}, "bn_tol": {"solve_tol": 1.0e-10}, "bn_pair": {"einv_pair": "on"}}
+BN_GATED = {"bn_pair": "pair_probe"}          # run only when the stage-0 timing probe passed (bn_probe.py)
+BN_WORDS = {"bn_B": "control: production stops + the piece-stop bug fix (= ff_B), rerun in this tree",
+            "bn_est": "control + the action-free estimate (no E^-1 action for the estimate of a kept step)",
+            "bn_tol": "control + 1e-10 (instead of 1e-12) for every shifted solve outside the inexact rule",
+            "bn_pair": "control + the real and complex solve of every E^-1 action fused into one lockstep GMRES",
+            "bn_all": "control + every lever of this campaign (declared bundle)",
+            "bn_all_np": "control + every lever of this campaign except the fused solve (declared bundle; the probe failed)",
+            "bn_win": "control + the levers picked by the pre-registered rule (bn_pick.py)",
+            "dg_A2": "tight stops, exact numerics, theta 0.001 (= ff_A2)",
+            "dg_plain": "tight stops, exact numerics, theta 0.001, plain Picard (no net)",
+            "dg_Lfrz": "tight stops, exact numerics, theta 0.001, L kept at the start of every attempt / piece",
+            "dg_rat": "tight stops, exact numerics, theta 0.001, rational predictor (not quintic)",
+            "dg_D": "the one-step member alone at piece size h = dt (tight stops, exact numerics) (= ff_D)",
+            "aa_ctl": "control without the net (plain Picard), production stops + the piece-stop bug fix",
+            "aa": "plain Picard + Anderson acceleration of the full-step passes (depth 4), stop and rate on the residual, "
+                  "windowed rate test (declared bundle, R4 L2-1 + L2-3)"}
+BN_OPTS = {"bn_B": dict(BN_B)}
+for _k, _o in BN_LEVERS.items():
+    BN_OPTS[_k] = dict(BN_B, **_o)
+BN_OPTS["bn_all"] = dict(BN_B)
+for _o in BN_LEVERS.values():
+    BN_OPTS["bn_all"].update(_o)
+BN_OPTS["bn_all_np"] = dict(BN_B)
+for _k, _o in BN_LEVERS.items():
+    if _k not in BN_GATED:
+        BN_OPTS["bn_all_np"].update(_o)
+DG_OPTS = {"dg_A2": dict(FF_OPTS["ff_A2"]), "dg_plain": dict(FF_OPTS["ff_A2"]),
+           "dg_Lfrz": dict(FF_OPTS["ff_A2"], L_refresh="frozen"),
+           "dg_rat": dict(FF_OPTS["ff_A2"], pred="rational"), "dg_D": dict(FF_OPTS["ff_D"])}
+AA_OPTS = {"aa_ctl": dict(BN_B), "aa": dict(BN_B, pass_accel="anderson", aa_depth=4, aa_mix=1.0)}
+for _k, _o in list(BN_OPTS.items()) + list(DG_OPTS.items()) + list(AA_OPTS.items()):
+    plain_ = _k in ("dg_plain", "aa_ctl", "aa")
+    ARMS[_k] = dict(net=not plain_, substep_net="off" if plain_ else "on", opts=dict(_o), words=BN_WORDS[_k],
+                    floorfix=True, continue_on_break=True)
+ARMS["bn_win"] = dict(net=True, substep_net="on", opts=None, words=BN_WORDS["bn_win"], floorfix=True,
+                      continue_on_break=True, opts_file="bn_win_opts.json")
+
+
+def bn_win_opts_path(out):
+    return os.path.join(out, "json", CAMPAIGN, "bn_win_opts.json")
+
+
 WINDOWS_ALLOWED = (400, 2000)                   # --window-h (Slurm-allowed): 2000 = this campaign, 400 = job 27564772's
 ARK3_NMAX = 4 * WINDOW                          # the search never goes past dt = h_RK3 / 4 (the reference's own step)
 MAX_PROBES = 30                                 # per target
@@ -711,10 +766,45 @@ def wire_case(a, name):
         if e is not None:
             rel[c] = F.rel_l2(u, rf.state(c))
             _ERRS["scheme"][c] = e
+            if c == W_:                                # beat_ark3_night (record only): the error at T by field and band
+                try:
+                    _ERRS["fields_bands_T"] = field_band_errors(u, rf.state(c))
+                except Exception as ex:                # noqa: BLE001  a record, never a failure of the run
+                    _ERRS["fields_bands_T"] = {"error": "%s: %s" % (type(ex).__name__, str(ex)[:200])}
         return e
     case.err = err
     case.ref_state = rf.state
     return case, rf, rrec, rel
+
+
+BANDS = ((0, 4), (4, 8), (8, 16), (16, 24), (24, 1000))     # |k| (integer wavenumber index) shells of the 64^3 box
+FIELD_NAMES = ("rho", "rho_u", "rho_v", "rho_w", "E")
+
+
+def field_band_errors(u, ur):
+    """record only (beat_ark3_night, lever 5): the error at T per conserved field, relative to that field's reference l2
+    norm, and its split over |k| shells (FFT over the three space axes; Parseval: the band parts' squares sum to the
+    field total).  Used to test whether the order-2 error lives in the stiff (high-k, energy) modes."""
+    import numpy as np
+    a, b = np.asarray(u), np.asarray(ur)
+    out = {"bands_k": [list(x) for x in BANDS], "fields": FIELD_NAMES[:a.shape[0]], "rule": "|e_i|/|u_ref,i| (l2 over "
+           "the grid); band part = |P_band e_i| / |u_ref,i| with P_band the |k| shell (Parseval)"}
+    n = a.shape[1:]
+    ks = np.meshgrid(*[np.fft.fftfreq(m) * m for m in n], indexing="ij")
+    kk = np.sqrt(sum(k * k for k in ks))
+    rows = {}
+    for i in range(a.shape[0]):
+        e = a[i] - b[i]
+        den = float(np.sqrt(np.sum(b[i] * b[i])))
+        E_ = np.fft.fftn(e)
+        tot = float(np.sum(np.abs(E_) ** 2))
+        parts = [float(np.sum(np.abs(E_[(kk >= lo) & (kk < hi)]) ** 2)) for lo, hi in BANDS]
+        rows[FIELD_NAMES[i] if i < len(FIELD_NAMES) else str(i)] = dict(
+            rel=float(np.sqrt(np.sum(e * e))) / den if den > 0 else None,
+            bands=[(float(np.sqrt(x / tot)) * float(np.sqrt(np.sum(e * e))) / den) if (tot > 0 and den > 0) else None
+                   for x in parts])
+    out["per_field"] = rows
+    return out
 
 
 def watched(case, base, mon):
@@ -777,6 +867,7 @@ def one_run(case, sname, M, N, mon, rel, extra):
     S5R = NJ.S5R
     rel.clear()
     _ERRS["scheme"].clear()
+    _ERRS.pop("fields_bands_T", None)
     mon.clear()
     mon.update(new_mon())
     _CUR["sch"] = None
@@ -813,7 +904,8 @@ def one_run(case, sname, M, N, mon, rel, extra):
                cfl_series=mon["cfl"], acoustic_cfl_max=max(cfl) if cfl else None, N=N, window=case.spec["cend"],
                wall_single_s=row.get("wall_cold_s"), wall_note="the run was executed once (spec v1.4): this wall "
                "includes the JIT compile of the process's first run of this shape; a by-product, never a cost",
-               x64=bool(jax.config.read("jax_enable_x64")), wall_measure_s=time.time() - t0)
+               x64=bool(jax.config.read("jax_enable_x64")), wall_measure_s=time.time() - t0,
+               err_T_fields_bands=_ERRS.get("fields_bands_T"))
     done = (exc is None and str(row.get("status", "")).startswith("ok") and row.get("finite_end") is True and
             row.get("Nt") == N and row.get("lands_on_T") is True and mon["t_first_nonfinite"] is None and
             fin(row.get("err_T_rel_l2")))
@@ -866,6 +958,15 @@ def arms(a):
     if a.arm not in ARMS:
         raise Refused("unknown arm %s (offered %s)" % (a.arm, list(ARMS)))
     spec = ARMS[a.arm]
+    if spec.get("opts_file"):                          # bn_win: the options the pre-registered pick wrote (job output)
+        pth = bn_win_opts_path(a.out)
+        if not os.path.exists(pth):
+            raise Refused("arm %s: %s is missing (run bn_pick.py first)" % (a.arm, pth))
+        rec_ = C.load(pth)
+        if not rec_.get("complete"):
+            raise Refused("arm %s: %s is not complete" % (a.arm, pth))
+        spec = dict(spec, opts=dict(rec_["opts"]), words=spec["words"] + ": " + ", ".join(rec_.get("picked") or
+                                                                                          ["none (= control)"]))
     Ns = ladder_of(a)
     net, ninfo, sha = None, None, ""
     if spec["net"]:
@@ -955,6 +1056,8 @@ def arms(a):
                     ss_["rule"] = "sum of F(q)|D| = q/(1-q)|D| (q = min(0.98, rate)) at acceptance, scheme norm"
                     row["stop_error_sum"] = ss_
                     row["piece_cap_counts"] = dict(sch_.capcnt)
+                    row["pair_counts"] = dict(getattr(sch_, "paircnt", {}) or {})     # beat_ark3_night (record)
+                    row["aa_counts"] = dict(getattr(sch_, "aacnt", {}) or {})
                     row["start_solves"] = list(sch_.start_log or [])
                     row["piece_stop_counts"] = dict(getattr(sch_, "piece_stop_cnt", {}) or {})
                     row["fd_jv"] = dict(getattr(sch_, "fdjv", {}) or {})
@@ -1010,12 +1113,62 @@ def arms(a):
 
 
 # ------------------------------------------------------------------------------------------------ ARK3
-def ark3_path(out, case, N):
-    return os.path.join(out, "json", CAMPAIGN, "ark3", case, "N%05d.json" % int(N))
+def ark3_path(out, case, N, window=None, variant="cold"):
+    """window None / WINDOW: the campaign's folder (unchanged); another window (beat_ark3_night, 4 Nov): its own folder
+    ark3/<case>__T<window>/ (the step count alone would collide across windows); variant 'warm' (beat_ark3_night, R2
+    fairness): ark3/<case>[__T<window>]__warm/"""
+    sub = case if (window is None or int(window) == WINDOW) else "%s__T%d" % (case, int(window))
+    if variant != "cold":
+        sub += "__" + variant
+    return os.path.join(out, "json", CAMPAIGN, "ark3", sub, "N%05d.json" % int(N))
 
 
-def match_path(out, aid, case, N):
-    return os.path.join(out, "json", CAMPAIGN, "match", aid, "%s_N%04d.json" % (case, int(N)))
+def match_path(out, aid, case, N, norm="rel_l2", variant="cold"):
+    """norm 'rel_l2' (the campaign's folder, unchanged) | 'scheme' (beat_ark3_night: the same exact search on the scheme
+    norm, its own folder match_scheme/); variant 'warm': the warm-started ARK3 (folders match__warm / match_scheme__warm)"""
+    f = "match" if norm == "rel_l2" else "match_scheme"
+    if variant != "cold":
+        f += "__" + variant
+    return os.path.join(out, "json", CAMPAIGN, f, aid, "%s_N%04d.json" % (case, int(N)))
+
+
+def ark3_warm_class(base_cls):
+    """beat_ark3_night (R2 fairness flag): ARK3 with WARM-STARTED stage solves -- stage i's shifted solve starts from the
+    previous step's stage-i solution (L3D.solve_x0: the guess kept only when |r0| < |b|; same operator, preconditioner,
+    tolerance S5_SOLVE_TOL and cap), exactly the warm rule our arms use (same shift, same role, same dt).  Its residual
+    is charged as one more gmres_it_r (rhem3.solve's rule).  Integrators/baseline/ark3.py is not changed."""
+    class ARK3Warm(base_cls):
+        _hfa_warm = True
+
+        def __init__(self, *a_, **k_):
+            super().__init__(*a_, **k_)
+            self._ws, self._si = {}, 0
+
+        def _stages(self, un, t, h):
+            self._si = 0
+            return super()._stages(un, t, h)
+
+        def _solve(self, L, v, h):
+            from integrators.baseline import ark3 as A3_
+            self._si += 1
+            self.c["n_S_real"] += 1
+            ss = getattr(self.p, "solves", None)
+            n0 = len(ss) if isinstance(ss, list) else None
+            fresh = LG_.setup_is_fresh(L, A3_.G, h)
+            key = (self._si, float(h))
+            prev = self._ws.get(key)
+            with self.led.atomic("solve_r"):
+                w, _ = self.timer.time("solve_r", L.solve_x0, A3_.G, v, h, None if prev is None else prev[4])
+            self._ws[key] = w
+            ss = getattr(self.p, "solves", None)
+            rec = ss[-1] if (n0 is not None and isinstance(ss, list) and len(ss) > n0) else None
+            LG_.charge_solve_inner(self.led, "r", rec, fresh)
+            if rec is not None and rec.get("warm") and rec.get("nA_r0"):
+                self.led.info("gmres_it_r", int(rec["nA_r0"]))
+                self.led.info("warm_resid_r", int(rec["nA_r0"]))
+            return w
+    from integrators.tools import ledger3d as LG_
+    return ARK3Warm
 
 
 def ark3(a):
@@ -1025,6 +1178,11 @@ def ark3(a):
     case, rf, rrec, rel = wire_case(a, a.case)
     provenance(a, "ark3__%s__start" % a.case, case)
     from integrators.baseline import ark3 as A3m       # item 5: the live ARK3 instance (its ledger at an exception)
+    variant = getattr(a, "ark3_variant", None) or "cold"
+    if variant not in ("cold", "warm"):
+        raise Refused("--ark3-variant %s is not cold | warm" % variant)
+    if variant == "warm" and not getattr(A3m.ARK3, "_hfa_warm", False):
+        A3m.ARK3 = ark3_warm_class(A3m.ARK3)            # beat_ark3_night: warm-started stage solves (R2 fairness)
     if not getattr(A3m.ARK3, "_hfa_capture", False):
         base_cls = A3m.ARK3
 
@@ -1039,19 +1197,24 @@ def ark3(a):
     S5R.RUNNERS["ark3_hfa"] = watched(case, S5R.RUNNERS["ark3"], mon)
     rc = [0]
     cache = {}
+    win = int(a.window or WINDOW)                       # beat_ark3_night: the ARK3 runs and the arm rows of ONE window
+    norm = getattr(a, "norm", None) or "rel_l2"          # beat_ark3_night: the norm of the exact search
+    if norm not in ("rel_l2", "scheme"):
+        raise Refused("--norm %s is not rel_l2 | scheme" % norm)
 
     def E(N):
         """the ARK3 run with N steps over the window (cached, run once): (rel l2 at T or None, completed)"""
         N = int(N)
         if N in cache:
             return cache[N]
-        p = ark3_path(a.out, a.case, N)
+        p = ark3_path(a.out, a.case, N, win, variant)
         if not os.path.exists(p):
             att, n = _tries(p)
             if n >= MAX_TRIES:
                 raise Refused("ARK3 N %d: code error, given up after %d attempts" % (N, n))
             M = float(case.spec["cend"]) / N
-            extra = dict(case=a.case, arm="ark3", M=M, N=N, campaign=CAMPAIGN, code_commit=code_commit(),
+            extra = dict(case=a.case, arm="ark3", M=M, N=N, campaign=CAMPAIGN, code_commit=code_commit(), window_h_rk3=win,
+                         ark3_variant=variant,
                          job=os.environ.get("SLURM_JOB_ID"), node=os.environ.get("SLURMD_NODENAME"), device=C.device(),
                          solve_tol=os.environ.get("S5_SOLVE_TOL"), path="s5_run.run_ark3 inside s5_run.cell, repeats 0",
                          reference=dict(base_dir=rrec["base_dir"], c_base=rrec["c_base"],
@@ -1070,7 +1233,8 @@ def ark3(a):
                 a.case, N, row["dt_over_h_rk3"], "completed" if row["completed"] else "BROKE (%s)" % row["broke_reason"],
                 row.get("err_T_rel_l2"), row.get("wall_single_s")))
         r = C.load(p)
-        cache[N] = (float(r["err_T_rel_l2"]) if r.get("completed") else None, bool(r.get("completed")))
+        ek = "err_T_rel_l2" if norm == "rel_l2" else "err_T_scheme_norm"
+        cache[N] = (float(r[ek]) if (r.get("completed") and fin(r.get(ek))) else None, bool(r.get("completed")))
         return cache[N]
 
     # the arm rows of this case (every arm folder: the retrained follow-up's beside the current one)
@@ -1078,20 +1242,31 @@ def ark3(a):
     for p in sorted(glob.glob(os.path.join(a.out, "json", CAMPAIGN, "runs", "*", "%s_N*.json" % a.case))):
         if p.endswith((".error.json", ".attempts.json")):
             continue
-        rows.append(C.load(p))
+        r_ = C.load(p)
+        if int(r_.get("window_h_rk3") or r_.get("window") or WINDOW) != win:     # beat_ark3_night: same window only
+            continue
+        if getattr(a, "arm_prefix", None) and not any(str(r_.get("arm_id", "")).startswith(x)
+                                                      for x in a.arm_prefix.split(",")):
+            continue
+        rows.append(r_)
     if not rows:
-        raise Refused("%s: no arm rows yet" % a.case)
+        raise Refused("%s: no arm rows yet (window %d)" % (a.case, win))
     try:
         for N in sorted({int(r["N"]) for r in rows}, reverse=True):          # equal dt (also at a breaking arm dt)
             E(N)
         for r in sorted(rows, key=lambda r: (r["arm_id"], -int(r["N"]))):
             if not r.get("completed"):
                 continue
-            mp = match_path(a.out, r["arm_id"], a.case, r["N"])
+            mp = match_path(a.out, r["arm_id"], a.case, r["N"], norm, variant)
             if os.path.exists(mp):
                 continue
-            m = search(E, float(r["err_T_rel_l2"]), int(r["N"]), nmax=int(a.nmax or ARK3_NMAX))
-            m.update(case=a.case, arm_id=r["arm_id"], N_arm=int(r["N"]), e_arm_rel_l2=r["err_T_rel_l2"],
+            ek_ = "err_T_rel_l2" if norm == "rel_l2" else "err_T_scheme_norm"
+            if not fin(r.get(ek_)):
+                continue
+            m = search(E, float(r[ek_]), int(r["N"]), nmax=int(a.nmax or 4 * win))
+            m["norm"] = norm
+            m["ark3_variant"] = variant
+            m.update(case=a.case, arm_id=r["arm_id"], N_arm=int(r["N"]), e_arm_rel_l2=r["err_T_rel_l2"], window_h_rk3=win,
                      e_arm_scheme_norm=r.get("err_T_scheme_norm"), utc=C.utc())
             wjson(mp, m)
             say("%s %s N %d (e %.3g): ARK3 N* %s (err %s), N*-1 err %s; %s" % (
@@ -1213,14 +1388,23 @@ def main(argv=None):
     ap.add_argument("--toy-base", default=None, help=argparse.SUPPRESS)  # tests only
     ap.add_argument("--nmax", default=None, help=argparse.SUPPRESS)      # tests only
     ap.add_argument("--rungs", default=None, help="arms only: the step counts to run (comma list; job use allowed)")
-    ap.add_argument("--window-h", default=None, help="arms only: the window in h_RK3, one of %s" % (WINDOWS_ALLOWED,))
+    ap.add_argument("--window-h", default=None, help="arms / ark3: the window in h_RK3, one of %s" % (WINDOWS_ALLOWED,))
+    ap.add_argument("--ark3-variant", default=None, help="ark3 only: cold (default, as stored) | warm (warm-started "
+                    "stage solves; beat_ark3_night)")
+    ap.add_argument("--norm", default=None, help="ark3 only: rel_l2 (default) | scheme -- the norm of the exact search")
+    ap.add_argument("--arm-prefix", default=None, help="ark3 only: match only arm rows whose arm id starts with one of "
+                    "these (comma list; beat_ark3_night)")
     a = ap.parse_args(argv)
     test_only = [k for k in ("Ns", "window", "grid_every", "toy_base", "nmax") if getattr(a, k)]
     try:
         if test_only and os.environ.get("SLURM_JOB_ID"):
             raise Refused("test-only switches %s inside Slurm" % test_only)
-        if (a.rungs or a.window_h) and a.cmd != "arms":
-            raise Refused("--rungs / --window-h are for the arms command only")
+        if a.rungs and a.cmd != "arms":
+            raise Refused("--rungs is for the arms command only")
+        if a.window_h and a.cmd not in ("arms", "ark3"):
+            raise Refused("--window-h is for the arms and ark3 commands only")
+        if (a.arm_prefix or a.norm or a.ark3_variant) and a.cmd != "ark3":
+            raise Refused("--arm-prefix / --norm / --ark3-variant are for the ark3 command only")
         if a.rungs:
             Ns_ = [int(x) for x in a.rungs.split(",")]
             if not Ns_ or min(Ns_) < 3:
