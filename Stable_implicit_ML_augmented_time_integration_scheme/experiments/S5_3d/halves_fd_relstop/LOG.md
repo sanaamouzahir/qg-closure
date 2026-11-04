@@ -96,3 +96,41 @@ code/test_hfr.py:
   manifest files carry CRLF (core.autocrlf true), while deploy.sh ships the committed LF bytes. Fixed: the LF bytes
   were restored in the working copy (unchanged content), both slurms were restamped, and every gate line was checked
   against `git show HEAD:<file>` (0 mismatches). Redeployed as the next commit.
+
+## 6. Floor fix (HALVES_FLOORFIX), 3 Nov evening: the floor-fix job hff.slurm (branch halves-floorfix-20261103)
+Diagnosis (floor_checks 01-08 + DIAG_error_floor_20261103.md, agreed): the flat 2e-8 to 1e-7 error of job 27818706 is the
+iteration-stop error plus the fixed-size fallback pieces. Not the reference (own error 5e-12 TGV / 3e-11 KH), not FD J·f
+or the inexact solves (arms 1-2, exact, are as flat), not the metric or T-landing. At N <= 65 (TGV) / N <= 80 (KH) arms 3-4
+fall back on 100 % of steps, so the order-5 step is never kept; the pieces are 12.5-30 h_RK3 at every rung (07: same
+pieces -> same err_T to 0.2-0.3 %); the start ramp stops at 1e-7 (02); the pieces show order ~2 in h (07, open).
+Defect (04): the relative piece stop took e_ref from REJECTED attempts (2e-4 to 1.25e-3 on KH arm 4 N 40) and had no upper
+cap, so dt/2 pieces stopped after 2-3 passes with ‖D‖ up to 3.8e-6 (err_T 6.0e-7).
+
+rhem3 options added (every default = today, bit-identical; effective values recorded per row as floor_knobs):
+- start_tol (start ramp stop; None = START_TOL_1D 1e-7); piece_abs_tol (piece 'abs' stop; None = 1e-7); piece_floor
+  (None = PIECE_FLOOR = S5_PIECE_FLOOR 1e-9); piece_theta (None = 0.1); inexact_floor / inexact_cap / inexact_eta (None =
+  S5_SOLVE_TOL / 1e-6 / 0.1); jf_est 'same' | 'exact' (exact J·f inside the estimate); full-step floor = the existing
+  newton_tol (1e-9); theta = the existing keyword (0.1); the solve tolerance stays the job's S5_SOLVE_TOL (1e-12).
+- piece_eref 'attempt' | 'capped' and piece_stop_cap None | float: the bug fix (below).
+- start_exact 'off' | 'on' (exact-history start through exact_history, states from the driver); member_only 'off' | 'on',
+  fallback_schedule 'whole', piece_halve 'on' | 'off' (the order-4 member alone).
+- records only: halve_cnt (start ramp vs fallback halvings, apart from n_starthalve), stop_sum (Σ q/(1−q)‖D‖ at acceptance:
+  start / pieces / formula), capcnt, start_log (every start-ramp solve: passes, rates, stop values).
+- docstring fix: the relative-stop floor is PIECE_FLOOR (1e-9 default), not 1e-12 (old rhem3.py:210).
+Reference resolution: kept (RK3 h_RK3/4; own error 4.95e-12 TGV / 3.24e-11 KH at T, 400-20000x under the floor).
+
+Bug fix, old -> new (default in every new arm, flagged; arms 1-4 rows unchanged):
+- e_ref of the pieces: the rejected attempt's estimate -> min(that estimate, the last ACCEPTED step's estimate × (dt/dt_acc)^5);
+  source recorded per piece ('|accepted_cap', '|below_accepted', '|attempt_uncapped').
+- theta piece stop: F(q)‖D‖ <= θ e_piece -> that AND min(1, q)‖D‖ <= 1e-7 (1 + ‖u^P‖) (the old absolute rule as a cap).
+
+hfa.py: arms ff_B / ff_C / ff_A1 / ff_A2 / ff_A3 / ff_D (net 14ac168d, one declared change each: B = arm 4 + bug fix;
+C = B + all stops 1e-12; A1 = C + exact J·f + exact 1e-12 solves; A2 = A1 + θ 0.001; A3 = A2 + exact-history start;
+D = A2 stops, the member alone at h = dt); --rungs and --window-h (400 | 2000) allowed in the job; window 400 rows under
+arm id suffix __T400 (the window-2000 reference record serves window 400: 400 is on its grid); a broken rung of an ff arm
+is recorded and the ladder goes on. Rows add: leaf-size histogram + Σh⁵, errors of the three start levels (rel l2 and
+scheme norm; reference by h/4 RK3 from the stored file at floor(c)), per-piece stop values (piece_log), stop-error sums,
+halvings, cap counters, floor_knobs. hfr.py: refcopy, idprev (one arm-4 rung per case vs job 27818706: defaults
+bit-identical), ffreport (md/FLOORFIX_ORDER.md: p between rungs with the floor terms). hfr_stages.sh: HFR_MODE=floorfix.
+Checks: py_compile of rhem3 / hfa / hfr / hfr_stamp, bash -n of hff.slurm / hfr_stages.sh, gates restamped (hfa, hfr,
+hff). No laptop run (Sanaa: low memory).

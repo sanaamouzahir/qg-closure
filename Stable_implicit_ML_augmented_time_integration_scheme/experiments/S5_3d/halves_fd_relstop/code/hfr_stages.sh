@@ -16,6 +16,44 @@ export C3D_ARK3_RULED=1
 rc=0
 stage() { echo "== STAGE $1  $(date)"; }
 CASES="KHr_64 TGVL_64"
+if [ "${HFR_MODE:-}" = floorfix ]; then
+  # ---------------------------------------------------------------- HALVES_FLOORFIX (hff.slurm, 3 Nov): the floor-fix
+  # job.  Arms (hfa.FF_OPTS, every one = arm 4's settings with net 14ac168d + ONE declared change over the previous):
+  # ff_B bug fix, ff_C + tight stops, ff_A1 + exact numerics, ff_A2 + theta 0.001, ff_A3 + exact-history start, ff_D the
+  # order-4 member alone.  Order: identity (defaults bit-identical) -> C (falsification) -> A1/A2/A3 + D + B at window 400
+  # -> A1 + B at window 2000 -> report.  A broken / stalled rung is recorded and the ladder goes on (continue_on_break).
+  stage "refcopy: job 27818706's reference records (byte-identical)"
+  run $HFR refcopy --prev-out "$PREVOUT" --out "$OUT" || { echo "== refcopy refused / failed: STOP"; exit 5; }
+  stage "idprev: one arm-4 rung per case rerun with this tree (every new option at its default) vs job 27818706"
+  for x in $FF_IDPREV; do
+    c=${x%%:*}; n=${x##*:}
+    run $HFR idprev --prev-out "$PREVOUT" --out "$OUT" --work "$WORK" --case "$c" --N "$n" --net "$NETA" --expect-sha "$NETSHAA"; r=$?
+    [ "$r" = 0 ] || { echo "== idprev $c N $n: rc $r (3 = MISMATCH: the defaults are NOT bit-identical; recorded, the job goes on)"; rc=1; }
+  done
+  ffarm() {   # ffarm <arm> <window> <KH rungs> <TGV rungs>
+    local arm=$1 w=$2 c rr
+    for c in $CASES; do
+      if [ "$c" = KHr_64 ]; then rr=$3; else rr=$4; fi
+      [ -n "$rr" ] || continue
+      run $HFA arms --out "$OUT" --work "$WORK" --case "$c" --arm "$arm" --net "$NETA" --expect-sha "$NETSHAA" --rungs "$rr" --window-h "$w" || { echo "== $arm $c window $w: an item failed / broke (recorded)"; rc=1; }
+    done
+  }
+  stage "C: falsification, arm 4 + bug fix + tight stops only (same dt, same pieces)"
+  ffarm ff_C 2000 "$FF_C_KH" "$FF_C_TGV"
+  stage "A1 / A2 / A3: order demonstration at window 400 (job 27564772's window)"
+  for arm in ff_A1 ff_A2 ff_A3; do ffarm $arm 400 "$FF_A400" "$FF_A400"; done
+  stage "D: the order-4 member alone, piece size h = dt, window 400"
+  ffarm ff_D 400 "$FF_D400" "$FF_D400"
+  stage "B: production + bug fix at window 400"
+  ffarm ff_B 400 "$FF_A400" "$FF_A400"
+  stage "A1 and B at window 2000 (the larger rungs)"
+  ffarm ff_A1 2000 "$FF_A2000_KH" "$FF_A2000_TGV"
+  ffarm ff_B 2000 "$FF_B2000_KH" "$FF_B2000_TGV"
+  stage "floor-fix report"
+  run $HFR ffreport --out "$OUT" || rc=1
+  echo "== hfr floorfix stages rc=$rc  $(date)"
+  return 0 2>/dev/null || exit $rc
+fi
 $HFR plan
 stage "reuse: job 27728303's stored rows (references, both arms, matches, every ARK3 run), byte-identical copies"
 run $HFR reuse --old-out "$OLDOUT" --out "$OUT" || { echo "== reuse refused / failed: STOP"; exit 5; }

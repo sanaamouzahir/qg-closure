@@ -207,7 +207,8 @@ OPTIONS = {
                                    # min(1, rate) |D_k| <= 1e-7 (1 + |u^P|) (today, bit-identical); 'relative' =
                                    # F(q) |D_k| <= theta_piece e_piece, F = q/(1-q), q = min(0.98, rate) (pass 0: rate
                                    # 1 -> q 0.98), theta_piece = 0.1, e_piece = e_ref (h_piece / dt_ref)^5, OR the floor
-                                   # |D_k| <= 1e-12 (1 + |u^P|).  e_ref = the estimate the rejected attempt's stop rule
+                                   # |D_k| <= PIECE_FLOOR (1 + |u^P|) (PIECE_FLOOR = S5_PIECE_FLOOR, default 1e-9; option
+                                   # 'piece_floor' overrides it).  e_ref = the estimate the rejected attempt's stop rule
                                    # used (lagged e_prev, or the first-step estimate at the predictor); when that is
                                    # unavailable the last finite estimate of the run (carried, with its own dt); when
                                    # none exists yet the 'abs' rule (counted).  The start ramp always keeps 'abs'
@@ -228,6 +229,38 @@ OPTIONS = {
                                    # after the fallback attempts the full dt) or the last fallback's predicted full-dt
                                    # pass rate q_hat = max over its ok top-level pieces of (dt / h_p) q_(p,1) < SKIP_QHAT
                                    # (q_(p,1) = the piece's pass-1 rate).  'off' = bit-identical
+    # ---- floor knobs (spec HALVES_FLOORFIX, 3 Nov: the error-floor diagnosis floor_checks/).  None = today's constant
+    # (bit-identical); every value is recorded in scheme_options and in the run row.
+    "start_tol": None,             # the stop of the START RAMP one-step-member solves: min(1, rate) |D_k| <= start_tol
+                                   # (1 + |u^P|); None = START_TOL_1D (1e-7)
+    "piece_abs_tol": None,         # the 'abs' stop of a sub-step FALLBACK piece (piece_stop 'abs', and 'relative' without
+                                   # an estimate): min(1, rate) |D_k| <= piece_abs_tol (1 + |u^P|); None = START_TOL_1D
+    "piece_floor": None,           # piece_stop 'relative': the floor |D_k| <= piece_floor (1 + |u^P|); None = PIECE_FLOOR
+    "piece_theta": None,           # piece_stop 'relative': theta_piece; None = PIECE_THETA (0.1)
+    "inexact_floor": None,         # inexact 'on': tol_k floor; None = INEXACT_FLOOR (= S5_SOLVE_TOL)
+    "inexact_cap": None,           # inexact 'on': tol_k cap; None = INEXACT_CAP (1e-6)
+    "inexact_eta": None,           # inexact 'on': tol_k = eta |D_(k-1)| / (1 + |u^P|); None = INEXACT_ETA (0.1)
+    "piece_eref": "attempt",       # piece_stop 'relative': where e_ref comes from.  'attempt' = today (the rejected
+                                   # attempt's estimate, else carried, else none).  'capped' (bug fix, floor_checks/04, 3
+                                   # Nov): e_ref = min(attempt estimate, the last ACCEPTED formula step's estimate scaled to
+                                   # this dt by (dt / dt_acc)^5); the source recorded per piece ('accepted_cap' when the cap
+                                   # bit, 'attempt_uncapped' when no accepted step exists yet)
+    "piece_stop_cap": None,        # piece_stop 'relative': None = today (a theta stop needs only F(q) |D| <= theta e_piece);
+                                   # a float c (bug fix, floor_checks/04: 1e-7 = the old absolute rule) = a theta stop also
+                                   # needs min(1, q) |D| <= c (1 + |u^P|) (the floor stop is unchanged)
+    "member_only": "off",          # 'off' | 'on' (piece-member order arm only): every macro step goes straight to the
+                                   # sub-step fallback path (no full-dt attempt); with fallback_schedule 'whole' each step
+                                   # is ONE one-step-member solve of size dt.  'off' = bit-identical
+    "piece_halve": "on",           # 'on' | 'off': 'off' = a failed fallback piece is NOT halved (the run fails, recorded);
+                                   # the start ramp keeps its halving.  'on' = today (bit-identical)
+    "start_exact": "off",          # 'off' | 'on': the start from EXACT history (the order-demonstration arm only): the
+                                   # levels t0, t0 + dt, t0 + 2 dt given by RHEM3.exact_start_fn(t0, dt) -> (u1, u2) (set
+                                   # by the driver: reference states), through exact_history; the ramp is not run.
+                                   # 'off' = the start ramp (bit-identical)
+    "jf_est": "same",              # 'same' | 'exact': with jf 'fd', 'exact' keeps the EXACT J.f inside the embedded
+                                   # estimate (ledger component 'est': the accepted-state estimate and the first-step
+                                   # estimate); 'same' = the jf rule everywhere (bit-identical).  The full-step floor is
+                                   # the existing option 'newton_tol' (1e-9); theta the existing keyword 'theta' (0.1)
 }
 INEXACT_ETA = 0.1                                       # inexact: solve tolerance = 0.1 x the relative size of the update
 INEXACT_CAP = 1e-6
@@ -278,7 +311,8 @@ START_MAX_REFRESH_1D = 3       # start_max_refresh
 START_REFRESH_RATE_1D = 0.2    # start_refresh_rate
 SUBSTEP_SIZES_1D = (1.0 / 16, 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2)
 SUBSTEP_SIZES_HALVES = (1.0 / 2, 1.0 / 2)               # fallback_schedule 'halves' (spec ARK3_COMPARATOR_3D v2 1b)
-FALLBACK_SCHEDULES = {"ramp": SUBSTEP_SIZES_1D, "halves": SUBSTEP_SIZES_HALVES}
+FALLBACK_SCHEDULES = {"ramp": SUBSTEP_SIZES_1D, "halves": SUBSTEP_SIZES_HALVES, "whole": (1.0,)}   # 'whole': the
+#                                                         piece-member order arm only (one piece = the macro step)
 PIECE_REJECT_RULES = ("substep_1d", "rate_gt1")
 PIECE_STARTS = ("auto", "uq_half", "hermite3")
 PLOG_ONLY = ("net_passes", "gate", "d", "D", "c_over_d", "stop_value", "iterates")   # piece_log keys, never in sub_log
@@ -490,12 +524,12 @@ class _Reject(Exception):
         self.kind, self.k, self.rate = kind, k, rate
 
 
-def piece_stop_relative(rate, nD, thr, nu):
+def piece_stop_relative(rate, nD, thr, nu, floor=None):
     """piece_stop 'relative' (spec HALVES_FD_RELSTOP 1.3b): (stop, kind) -- 'theta' when F(q) |D_k| <= thr (thr = theta_piece
     e_piece, F = q/(1-q), q = min(0.98, rate)), else 'floor' when |D_k| <= PIECE_FLOOR nu (nu = 1 + |u^P|), else no stop"""
     if fac_g7(rate) * nD <= thr:
         return True, "theta"
-    if nD <= PIECE_FLOOR * nu:
+    if nD <= (PIECE_FLOOR if floor is None else float(floor)) * nu:
         return True, "floor"
     return False, None
 
@@ -597,6 +631,36 @@ class RHEM3(R2.RHEM2):
         self._eref_last = None                           # piece_stop 'relative': (e, dt) of the last finite estimate
         assert o["inexact"] in ("off", "on"), o["inexact"]
         assert o["skip_after_fallback"] in ("off", "on"), o["skip_after_fallback"]
+        assert o["jf_est"] in ("same", "exact"), o["jf_est"]
+        assert o["start_exact"] in ("off", "on"), o["start_exact"]
+        assert o["member_only"] in ("off", "on"), o["member_only"]
+        assert o["piece_halve"] in ("off", "on"), o["piece_halve"]
+        # floor knobs (None = today's module constant: bit-identical); the effective values, recorded by the drivers
+        self.floor_knobs = dict(
+            start_tol=float(START_TOL_1D if o["start_tol"] is None else o["start_tol"]),
+            piece_abs_tol=float(START_TOL_1D if o["piece_abs_tol"] is None else o["piece_abs_tol"]),
+            piece_floor=float(PIECE_FLOOR if o["piece_floor"] is None else o["piece_floor"]),
+            piece_theta=float(PIECE_THETA if o["piece_theta"] is None else o["piece_theta"]),
+            inexact_floor=float(INEXACT_FLOOR if o["inexact_floor"] is None else o["inexact_floor"]),
+            inexact_cap=float(INEXACT_CAP if o["inexact_cap"] is None else o["inexact_cap"]),
+            inexact_eta=float(INEXACT_ETA if o["inexact_eta"] is None else o["inexact_eta"]),
+            newton_tol=float(o["newton_tol"]), theta=float(self.theta), jf=o["jf"], jf_est=o["jf_est"],
+            start_exact=o["start_exact"], solve_tol_env=_os.environ.get("S5_SOLVE_TOL"), piece_eref=o["piece_eref"],
+            piece_stop_cap=(None if o["piece_stop_cap"] is None else float(o["piece_stop_cap"])))
+        assert o["piece_eref"] in ("attempt", "capped"), o["piece_eref"]
+        self._eref_acc = None                            # piece_eref 'capped': (e, dt) of the last ACCEPTED formula step
+        self.capcnt = {"n_cap_blocked": 0, "n_eref_capped": 0, "n_eref_uncapped": 0}   # record only
+        for k_, v_ in self.floor_knobs.items():
+            if isinstance(v_, float):
+                assert math.isfinite(v_) and v_ > 0.0, (k_, v_)
+        # record only (never read by the numerics): halvings of the start ramp vs the fallback pieces (n_starthalve
+        # counts both); the accumulated stop-error estimate F(q) |D| = q/(1-q) |D| (q = min(0.98, rate)) at acceptance
+        # of every start-ramp solve, fallback piece and accepted formula step; per-solve start-ramp records
+        self.halve_cnt = {"start_ramp": 0, "fallback": 0}
+        self.stop_sum = {"start": 0.0, "pieces": 0.0, "formula": 0.0, "n_start": 0, "n_pieces": 0, "n_formula": 0}
+        self._pending_formula_stop = None
+        self.start_log = None                            # record only: set to a list by a driver
+        self.exact_start_fn = None                       # start_exact 'on': (t0, dt) -> (u1, u2), set by the driver
         self._itol = None                                # inexact: the tolerance of the solves of the current G call
         self.solve_log = [] if o["inexact"] == "on" else None   # inexact: (role, kind, tol, its, rel_true) per solve
         self._skip = {"last_fell_back": False, "since": 0, "qhat": None}
@@ -655,7 +719,7 @@ class RHEM3(R2.RHEM2):
         return r
 
     def jvp(self, u, v, t):
-        if self._fcache is not None:
+        if self._fcache is not None and not (self.o["jf_est"] == "exact" and "est" in self.led._comp):
             return self._jvp_fd(u, v, t)
         with self.led.atomic("jv"):
             return self.timer.time("jv", R2.RHEM2.jvp, self, u, v, t)
@@ -778,8 +842,9 @@ class RHEM3(R2.RHEM2):
         """G(u) with the inexact tolerance of the update just applied (inexact 'on'); else G(u) itself"""
         if self.o["inexact"] != "on":
             return G(u)
-        t = INEXACT_ETA * float(nD) / float(nu)
-        self._itol = max(INEXACT_FLOOR, min(INEXACT_CAP, t)) if math.isfinite(t) else INEXACT_FLOOR
+        fk = self.floor_knobs
+        t = fk["inexact_eta"] * float(nD) / float(nu)
+        self._itol = max(fk["inexact_floor"], min(fk["inexact_cap"], t)) if math.isfinite(t) else fk["inexact_floor"]
         try:
             return G(u)
         finally:
@@ -1075,6 +1140,7 @@ class RHEM3(R2.RHEM2):
         reason = None
         self._last_iter = None
         skip = self._skip_decide()
+        self._pending_formula_stop = None
         try:
             if skip is not None:                         # skip_after_fallback 'on': no full-dt attempt this step
                 self._last_st = {"crate_p": S.get("crate_p", 1.0), "crate": S.get("crate", 1.0), "attempts": [],
@@ -1088,6 +1154,16 @@ class RHEM3(R2.RHEM2):
                 rec["ledger"] = _ckeys(self.led.diff(l0))
                 rec["wall_s"] = time.perf_counter() - t0w
                 rec["substep_fallback"] = False
+                try:                                           # piece_eref 'capped': the last accepted estimate
+                    e_acc_ = float(S2.get("e_prev"))
+                    if math.isfinite(e_acc_) and e_acc_ > 0.0:
+                        self._eref_acc = (e_acc_, float(dt))
+                except (TypeError, ValueError):
+                    pass
+                if self._pending_formula_stop is not None:     # record only: the accepted step's stop-error estimate
+                    self.stop_sum["formula"] += self._pending_formula_stop
+                    self.stop_sum["n_formula"] += 1
+                    self._pending_formula_stop = None
                 if self.o["skip_after_fallback"] == "on":
                     self._skip.update(last_fell_back=False, since=0, qhat=None)
                 if self.o["piece_stop"] == "relative":       # the last finite estimate of the run (carried)
@@ -1182,6 +1258,8 @@ class RHEM3(R2.RHEM2):
 
     def _skip_decide(self):
         """skip_after_fallback 'on': None = attempt the full dt this step; else the reason the attempt is skipped"""
+        if self.o["member_only"] == "on":                 # the piece-member order arm: never a full-dt attempt
+            return "member_only: no full-dt attempt (the one-step member alone)"
         if self.o["skip_after_fallback"] != "on" or not self._skip["last_fell_back"]:
             return None
         qh = self._skip["qhat"]
@@ -1218,6 +1296,16 @@ class RHEM3(R2.RHEM2):
             src = "attempt_lagged" if S.get("e_prev") is not None else "attempt_first_estimate"
             self.piece_stop_cnt["src_attempt"] += 1
             self._carry_eref(e, dt)
+            if self.o["piece_eref"] == "capped":         # bug fix (floor_checks/04): never above the last accepted step
+                if self._eref_acc is not None:
+                    ea = self._eref_acc[0] * (float(dt) / self._eref_acc[1]) ** PIECE_EST_POWER
+                    if ea < e:
+                        self.capcnt["n_eref_capped"] += 1
+                        return {"e_ref": ea, "dt_ref": float(dt), "e_ref_src": src + "|accepted_cap",
+                                "e_ref_attempt": e}
+                    return {"e_ref": e, "dt_ref": float(dt), "e_ref_src": src + "|below_accepted"}
+                self.capcnt["n_eref_uncapped"] += 1
+                return {"e_ref": e, "dt_ref": float(dt), "e_ref_src": src + "|attempt_uncapped"}
             return {"e_ref": e, "dt_ref": float(dt), "e_ref_src": src}
         if self._eref_last is not None:
             self.piece_stop_cnt["src_carried"] += 1
@@ -1247,7 +1335,11 @@ class RHEM3(R2.RHEM2):
             if depth >= 4:
                 raise self._fail("one-step member failed after 4 halvings at t %.6g (%s)" % (t0, ex),
                                  {"k": None, "mode": "one_step", "dt": h})
+            if self.o["piece_halve"] == "off" and self._subnet_live:     # piece-member order arm: no halving
+                raise self._fail("one-step member piece failed at t %.6g, h %.6g, no halving (%s)" % (t0, h, ex),
+                                 {"k": None, "mode": "one_step", "dt": h})
             self.cnt.d["n_starthalve"] += 1
+            self.halve_cnt["fallback" if self._subnet_live else "start_ramp"] += 1     # record only
             uh = self._onestep_1d(u0, t0, 0.5 * h, depth=depth + 1)
             return self._onestep_1d(uh, t0 + 0.5 * h, 0.5 * h, depth=depth + 1)
 
@@ -1283,11 +1375,13 @@ class RHEM3(R2.RHEM2):
         # piece_stop 'relative' (spec 1.3b): fallback pieces only (never the start ramp); e_piece = e_ref (h / dt_ref)^5
         rel = o["piece_stop"] == "relative" and self._subnet_live and self._fb is not None
         thr_rel = None
+        # the 'abs' tolerance: fallback pieces piece_abs_tol, the start ramp start_tol (both default START_TOL_1D)
+        abs_tol = self.floor_knobs["piece_abs_tol" if self._subnet_live else "start_tol"]
         if rel:
             er, dr = self._fb.get("e_ref"), self._fb.get("dt_ref")
             if er is not None and dr:
                 e_piece = float(er) * (float(h) / float(dr)) ** PIECE_EST_POWER
-                thr_rel = PIECE_THETA * e_piece
+                thr_rel = self.floor_knobs["piece_theta"] * e_piece
                 slog.update(e_piece=e_piece, e_ref=float(er), dt_ref=float(dr), e_ref_src=self._fb.get("e_ref_src"),
                             stop_rule="relative")
             else:
@@ -1318,9 +1412,9 @@ class RHEM3(R2.RHEM2):
                     slog.setdefault("c_over_d", []).append(float(self._last_c_ratio) if net_on else None)
                     if thr_rel is not None:                      # [F(q) |D|, theta e_piece, |D|, floor]
                         slog["stop_value"] = [float(fac_g7(rate) * nD), float(thr_rel), float(nD),
-                                              float(PIECE_FLOOR * nu)]
+                                              float(self.floor_knobs["piece_floor"] * nu)]
                     else:
-                        slog["stop_value"] = [float(min(1.0, rate) * nD), float(START_TOL_1D * nu)]
+                        slog["stop_value"] = [float(min(1.0, rate) * nD), float(abs_tol * nu)]
                     if self.piece_keep_iterates:
                         slog.setdefault("iterates", []).append(u)
                 if plog and net_on:
@@ -1339,14 +1433,26 @@ class RHEM3(R2.RHEM2):
                 if not bool(p.xp.all(p.xp.isfinite(u))):
                     raise _OneStepFail("start corrections diverged")
                 if thr_rel is not None:                          # piece_stop 'relative'
-                    stop_now, kind_ = piece_stop_relative(rate, nD, thr_rel, nu)
+                    stop_now, kind_ = piece_stop_relative(rate, nD, thr_rel, nu, self.floor_knobs["piece_floor"])
+                    cap_ = self.floor_knobs["piece_stop_cap"]
+                    if stop_now and kind_ == "theta" and cap_ is not None and min(1.0, rate) * nD > cap_ * nu:
+                        stop_now = False                             # bug fix (floor_checks/04): the absolute upper cap
+                        self.capcnt["n_cap_blocked"] += 1
                     if stop_now:
                         slog["stop_kind"] = kind_
                 else:
-                    stop_now = min(1.0, rate) * nD <= START_TOL_1D * nu   # nD = nd on every pass without the net
+                    stop_now = min(1.0, rate) * nD <= abs_tol * nu   # nD = nd on every pass without the net
                     if stop_now and rel:
                         slog["stop_kind"] = "abs_noest"
                 if stop_now:
+                    sk_ = "pieces" if self._subnet_live else "start"       # record only: the stop-error estimate
+                    self.stop_sum[sk_] += float(fac_g7(rate) * nD)
+                    self.stop_sum["n_" + sk_] += 1
+                    if self.start_log is not None and not self._subnet_live:   # record only: the start-ramp solves
+                        self.start_log.append(dict(h=float(h), t0=float(t0), depth=int(self._pdepth), npass=it + 1,
+                                                   rates=list(slog["rates"]), D_last=float(nD), nu=float(nu),
+                                                   stop_value=[float(min(1.0, rate) * nD), float(abs_tol * nu)],
+                                                   F_q_D=float(fac_g7(rate) * nD), ok=True))
                     if rel:
                         self.piece_stop_cnt[{"theta": "n_theta", "floor": "n_floor"}.get(slog["stop_kind"],
                                                                                           "n_abs_noest")] += 1
@@ -1374,6 +1480,9 @@ class RHEM3(R2.RHEM2):
                 g = self._G_at(G, u, nD, nu) if self._subnet_live else G(u)
             raise _OneStepFail("start corrections did not converge in %d iterations" % PASS_CAP)
         except Exception as ex:
+            if self.start_log is not None and not self._subnet_live:       # record only
+                self.start_log.append(dict(h=float(h), t0=float(t0), depth=int(self._pdepth), npass=slog["npass"],
+                                           rates=list(slog["rates"]), ok=False, reason=str(ex)[:120]))
             if drec is not None:
                 drec.sub_end(False, str(ex)[:80], None)
             if self.sub_log is not None:
@@ -1612,6 +1721,11 @@ class RHEM3(R2.RHEM2):
         start_skip 1, start_ramp 'fixed', start_half 'onestep', start_halves True): one-step-member sub-steps dt/16, dt/16,
         dt/8, dt/4, dt/2 to t0 + dt, then two macro steps of two half-steps each; the levels t0 + dt, t0 + 2 dt, t0 + 3 dt.
         Returns (S at t0 + 3 dt, records)."""
+        if self.o["start_exact"] == "on":                   # the exact-history start (order-demonstration arm only)
+            if self.exact_start_fn is None:
+                raise TypeError("start_exact 'on' needs RHEM3.exact_start_fn (set by the driver)")   # a code error
+            u1, u2 = self.exact_start_fn(t0, dt)
+            return self.exact_history(u0, u1, u2, t0, dt)
         s0, t0w = self.cnt.snap(), time.perf_counter()
         self._den = "Q23"
         hs = [dt / 16, dt / 16, dt / 8, dt / 4, dt / 2]
@@ -2189,6 +2303,7 @@ class RHEM3(R2.RHEM2):
                             raise _Reject("diverged", it)
                         st["stop"].update(kind="phi_first", npass=it + 1, e_prev_used=float(e_prev), rate_stop=float(q0),
                                           stop_fac=float(fac_g7(q0)))
+                        self._pending_formula_stop = float(fac_g7(q0) * nd_d)         # record only
                         st["npass_step"] = it + 1
                         if drec is not None:
                             drec.end(True, "phi_first")
@@ -2242,6 +2357,7 @@ class RHEM3(R2.RHEM2):
                     ent["stop"] = kind
                     st["stop"].update(kind=kind, npass=it + 1, e_prev_used=float(e_prev), rate_stop=float(srate),
                                       stop_fac=float(fac))
+                    self._pending_formula_stop = float(fac * nd_D)                    # record only
                     st["npass_step"] = it + 1
                     if drec is not None:
                         drec.end(True, kind)

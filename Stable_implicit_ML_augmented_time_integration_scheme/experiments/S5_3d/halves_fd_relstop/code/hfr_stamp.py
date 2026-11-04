@@ -13,7 +13,7 @@ SI = os.path.dirname(os.path.dirname(os.path.dirname(STUDY)))
 sys.path.insert(0, os.path.join(os.path.dirname(STUDY), "halves_fullT_vs_ark3", "code"))
 import hfa_stamp as HS  # noqa: E402
 
-SLURMS = ("hfr.slurm",)
+SLURMS = ("hfr.slurm", "hff.slurm")   # hff.slurm: the floor-fix job (HALVES_FLOORFIX, 3 Nov)
 BEGIN, END = "#SHA-BEGIN (halves_fd_relstop/code/hfr_stamp.py)", "#SHA-END"
 OWN = ["experiments/S5_3d/halves_fd_relstop/code/hfr.py", "experiments/S5_3d/halves_fd_relstop/code/hfr_report.py",
        "experiments/S5_3d/halves_fd_relstop/code/hfr_stages.sh"]

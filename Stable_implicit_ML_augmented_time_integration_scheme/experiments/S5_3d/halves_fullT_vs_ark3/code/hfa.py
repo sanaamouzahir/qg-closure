@@ -69,6 +69,38 @@ ARMS = {"nn2_halves": dict(net=True, substep_net="on",
                                 words="Picard + NN2, halves fallback, no full-dt attempt right after a fallback"),
         "nn2_halves_warm": dict(net=True, substep_net="on", opts={"warm_start": "on"},
                                 words="Picard + NN2, halves fallback, warm-started shifted solves")}
+# HALVES_FLOORFIX (3 Nov, floor diagnosis halves_fd_relstop/floor_checks + DIAG_error_floor_20261103.md): every arm
+# below is arm 4's settings (OPTS_ALL; the job runs them with net 14ac168d) + ONE declared change over the previous one:
+#   ff_B   = arm 4 + the piece-stop BUG FIX (floor_checks/04): e_ref capped by the last ACCEPTED step's estimate, and a
+#            theta piece stop also needs the old absolute rule min(1, q)|D| <= 1e-7 (1 + |u^P|)
+#   ff_C   = ff_B + every iteration stop tightened: start ramp 1e-12, piece floor 1e-12, piece abs 1e-12, full-step
+#            floor (newton_tol) 1e-12 (theta unchanged)
+#   ff_A1  = ff_C + exact numerics: exact J.f (jf 'exact'), exact shifted solves (inexact 'off'; S5_SOLVE_TOL 1e-12)
+#   ff_A2  = ff_A1 + theta 0.001 (full step) and theta_piece 0.001: converged to the floor
+#   ff_A3  = ff_A2 + the start from EXACT history (reference states at t0, t0 + dt, t0 + 2 dt; start_exact 'on')
+FF_FIX = {"piece_eref": "capped", "piece_stop_cap": 1.0e-7}
+FF_TIGHT = {"start_tol": 1.0e-12, "piece_floor": 1.0e-12, "piece_abs_tol": 1.0e-12, "newton_tol": 1.0e-12}
+FF_EXACT = {"jf": "exact", "inexact": "off"}
+FF_THETA = {"theta": 1.0e-3, "piece_theta": 1.0e-3}
+FF_OPTS = {"ff_B": dict(OPTS_ALL, **FF_FIX),
+           "ff_C": dict(OPTS_ALL, **dict(FF_FIX, **FF_TIGHT)),
+           "ff_A1": dict(OPTS_ALL, **dict(FF_FIX, **dict(FF_TIGHT, **FF_EXACT))),
+           "ff_A2": dict(OPTS_ALL, **dict(FF_FIX, **dict(FF_TIGHT, **dict(FF_EXACT, **FF_THETA))))}
+FF_OPTS["ff_A3"] = dict(FF_OPTS["ff_A2"], start_exact="on")
+#   ff_D   = ff_A2 settings, but the one-step order-4 MEMBER alone: every macro step is ONE member solve of size dt
+#            (member_only 'on', fallback_schedule 'whole', no halving); the run's dt = the piece size h.  No full-dt
+#            attempt ever runs, so the relative piece stop has no estimate: the pieces stop on the abs rule at 1e-12
+FF_OPTS["ff_D"] = dict(FF_OPTS["ff_A2"], member_only="on", fallback_schedule="whole", piece_halve="off")
+FF_WORDS = {"ff_B": "arm 4 settings + the piece-stop bug fix (e_ref capped by the last accepted estimate; theta stop "
+                    "also under the old absolute 1e-7 rule)",
+            "ff_C": "ff_B + every iteration stop tightened to 1e-12 (start ramp, piece floor, piece abs, full-step floor)",
+            "ff_A1": "ff_C + exact J.f and exact 1e-12 shifted solves",
+            "ff_A2": "ff_A1 + theta 0.001 (full step and pieces)",
+            "ff_A3": "ff_A2 + the start from exact history (reference states)",
+            "ff_D": "the one-step order-4 member alone at piece size h = dt (tight stops, exact numerics, no halving)"}
+for _k, _o in FF_OPTS.items():
+    ARMS[_k] = dict(net=True, substep_net="on", opts=dict(_o), words=FF_WORDS[_k], floorfix=True, continue_on_break=True)
+WINDOWS_ALLOWED = (400, 2000)                   # --window-h (Slurm-allowed): 2000 = this campaign, 400 = job 27564772's
 ARK3_NMAX = 4 * WINDOW                          # the search never goes past dt = h_RK3 / 4 (the reference's own step)
 MAX_PROBES = 30                                 # per target
 MAX_TRIES = 2                                   # an error row (code error, not a break) is retried once on requeue
@@ -568,11 +600,87 @@ def wire_scheme():
         opts.update(_CUR["arm_opts"])                  # the arm's own rhem3 options (HALVES_FD_RELSTOP arms; {} otherwise)
         sch = orig(case, opts=opts, **kw)
         _CUR["sch"] = sch
+        if hasattr(sch, "start_log"):                  # record only: the start-ramp solves and the start errors
+            sch.start_log = []
+            _wrap_start(sch)
         if _CUR["steps"] is not None:
             _install_log(sch)
         return sch
     NJ.scheme = scheme_hfa
     _CUR["wrapped"] = True
+
+
+def make_refgen(case, rf):
+    """the reference state at c (units of h_RK3) when 4c is an integer: the stored h/4 file at floor(c), then the
+    remaining h/4 RK3 steps (integrators/baseline/rk3.make_rk3 on case.prob._f -- the reference's own step, bit-exact
+    continuation, checked at the ref stage); None when 4c is not an integer or the file is not stored"""
+    box = {}
+
+    def at(c):
+        k4 = int(round(4.0 * float(c)))
+        if abs(4.0 * float(c) - k4) > 1e-6 or k4 < 0:
+            return None
+        b = k4 // 4
+        u = rf.state(b)
+        if u is None:
+            return None
+        if k4 - 4 * b:
+            if "step" not in box:
+                import jax
+                from integrators.baseline import rk3 as RK
+                box["step"] = RK.make_rk3(case.prob._f, jit=jax.jit)
+            for _ in range(k4 - 4 * b):
+                u = box["step"](u, case.h / 4)
+        return u
+    return at
+
+
+def _wrap_start(sch):
+    """record only: after the start, the errors of its three levels against the reference (rel l2 and scheme norm; None
+    when the level is off the h/4 lattice); start_exact 'on': exact_start_fn from the same reference states"""
+    gen, case, rf = _CUR.get("refgen"), _CUR.get("case"), _CUR.get("rf")
+    if gen is None:
+        return
+    import ft3d as F
+    if sch.o.get("start_exact") == "on":
+        def exact_start_fn(t0, dt):
+            c1 = (float(t0) - case.t0) / case.h + float(dt) / case.h
+            u1, u2 = gen(c1), gen(c1 + float(dt) / case.h)
+            if u1 is None or u2 is None:
+                raise TypeError("start_exact: c %.6g / %.6g is off the stored h/4 lattice (a code / ladder error)" % (
+                    c1, c1 + float(dt) / case.h))
+            return u1, u2
+        sch.exact_start_fn = exact_start_fn
+    st0 = sch.start_ramp1d
+
+    def start_wrap(u0, t0, dt):
+        S, recs = st0(u0, t0, dt)
+        out = []
+        for key, back in (("uq", 2.0), ("um", 1.0), ("u", 0.0)):
+            c = (float(S["t"]) - back * float(dt) - case.t0) / case.h
+            ur = gen(c)
+            out.append(dict(level=key, c=c, rel_l2=(F.rel_l2(S[key], ur) if ur is not None else None),
+                            scheme_norm=(float(rf.Norm(ur)(S[key] - ur)) if ur is not None else None)))
+        _CUR["start_err"] = dict(levels=out, start=("exact history" if sch.o.get("start_exact") == "on" else "ramp1d"),
+                                 rule="reference at c by h/4 RK3 from the stored file at floor(c); record only")
+        return S, recs
+    sch.start_ramp1d = start_wrap
+
+
+def leaf_summary(sd, h_rk3):
+    """the accepted step sizes ('leaves'): a kept formula step = dt; a fallback step = its accepted pieces (ok); histogram
+    in units of h_RK3 and the sum of h^5 (the order-4 member's local error scale)"""
+    hist, s5, n = {}, 0.0, 0
+    for s in sd or []:
+        if s.get("failed"):
+            continue
+        hs = [float(s["dt"])] if not s.get("fell_back") else [float(p["h"]) for p in s.get("pieces") or [] if p.get("ok")]
+        for hh in hs:
+            k = "%.4g" % (hh / h_rk3)
+            hist[k] = hist.get(k, 0) + 1
+            s5 += hh ** 5
+            n += 1
+    return dict(leaf_hist_dt_over_h=dict(sorted(hist.items(), key=lambda kv: float(kv[0]))), leaf_sum_h5=s5, n_leaves=n)
 
 
 def wire_case(a, name):
@@ -588,9 +696,11 @@ def wire_case(a, name):
         for c_, d_ in (rrec.get(k_) or {}).items():
             if sha256_file(d_["path"]) != d_["sha256"]:
                 raise Refused("%s: reference file %s changed since the ref stage" % (name, d_["path"]))
-    if int(rrec["window"]) != int(case.spec["cend"]):
+    W_ = int(case.spec["cend"])
+    if int(rrec["window"]) != W_ and not (W_ < int(rrec["window"]) and W_ in [int(c) for c in rrec["grid"]]
+                                          and W_ in WINDOWS_ALLOWED):
         raise Refused("%s: reference window %s != run window %s" % (name, rrec["window"], case.spec["cend"]))
-    G = set(int(c) for c in rrec["grid"])
+    G = set(int(c) for c in rrec["grid"] if int(c) <= W_)
     rel = {}
 
     def err(c, u):                                     # the common grid only (+ T, which is on it)
@@ -770,7 +880,10 @@ def arms(a):
             raise Refused("net %s is a %s net; the arm needs the Picard-target in-loop net" % (a.net, ninfo["variant"]))
         sha = ninfo["sha256"]
     aid = arm_id(a.arm, sha)
+    if a.window and int(a.window) != WINDOW:          # another window: its own rows (N alone would collide)
+        aid = "%s__T%d" % (aid, int(a.window))
     case, rf, rrec, rel = wire_case(a, a.case)
+    _CUR.update(refgen=make_refgen(case, rf), case=case, rf=rf)
     provenance(a, "arms__%s__%s__start" % (a.case, aid), case)
     wire_scheme()
     _CUR["substep_net"] = spec["substep_net"]
@@ -795,8 +908,10 @@ def arms(a):
                 break
             M = float(case.spec["cend"]) / N
             _CUR["steps"] = []
+            _CUR["start_err"] = None
             extra = dict(case=a.case, arm=a.arm, arm_id=aid, arm_words=spec["words"], M=M, N=N, campaign=CAMPAIGN,
-                         net=ninfo, substep_net=spec["substep_net"], fallback_schedule="halves",
+                         net=ninfo, substep_net=spec["substep_net"],
+                         fallback_schedule=(spec.get("opts") or {}).get("fallback_schedule", "halves"),
                          warm_start=(spec.get("opts") or {}).get("warm_start", "off"),
                          code_commit=code_commit(), job=os.environ.get("SLURM_JOB_ID"),
                          node=os.environ.get("SLURMD_NODENAME"), device=C.device(), solve_tol=os.environ.get(
@@ -812,8 +927,11 @@ def arms(a):
                 opts = row.get("scheme_options") or {}
                 want_ = dict(warm_start="off", fallback_schedule="halves", substep_net=spec["substep_net"])
                 want_.update(spec.get("opts") or {})                 # an arm's own options override the base ones
+                th_ = want_.pop("theta", None)                       # an RHEM2 keyword, not in sch.o: via floor_knobs
                 bad = {k: opts.get(k) for k, v in sorted(want_.items()) if opts and opts.get(k) != v}
                 sch_ = _CUR.get("sch")
+                if th_ is not None and (sch_ is None or float(sch_.floor_knobs["theta"]) != float(th_)):
+                    bad["theta"] = getattr(sch_, "floor_knobs", {}).get("theta")
                 if spec.get("opts") and sch_ is not None:      # record only: the FD J.f and piece-stop counters
                     row["fd_jv"] = dict(getattr(sch_, "fdjv", {}) or {})
                     row["piece_stop_counts"] = dict(getattr(sch_, "piece_stop_cnt", {}) or {})
@@ -829,6 +947,25 @@ def arms(a):
                         row["n_solves_inexact"] = len(sl_)
                         row["inexact_tol_min"] = min((x[2] for x in sl_), default=None)
                         row["inexact_tol_max"] = max((x[2] for x in sl_), default=None)
+                if sch_ is not None and hasattr(sch_, "floor_knobs"):     # record only (HALVES_FLOORFIX)
+                    row["floor_knobs"] = dict(sch_.floor_knobs)
+                    row["halve_counts"] = dict(sch_.halve_cnt)
+                    ss_ = dict(sch_.stop_sum)
+                    ss_["total"] = ss_["start"] + ss_["pieces"] + ss_["formula"]
+                    ss_["rule"] = "sum of F(q)|D| = q/(1-q)|D| (q = min(0.98, rate)) at acceptance, scheme norm"
+                    row["stop_error_sum"] = ss_
+                    row["piece_cap_counts"] = dict(sch_.capcnt)
+                    row["start_solves"] = list(sch_.start_log or [])
+                    row["piece_stop_counts"] = dict(getattr(sch_, "piece_stop_cnt", {}) or {})
+                    row["fd_jv"] = dict(getattr(sch_, "fdjv", {}) or {})
+                    fk_ = sch_.floor_knobs                   # the EFFECTIVE values (the module constants above are the
+                    row["piece_floor"] = fk_["piece_floor"]  # defaults; an arm's options override them)
+                    row["piece_rule"] = dict(theta=fk_["piece_theta"], power=row.get("piece_rule", {}).get("power"),
+                                             floor=fk_["piece_floor"], cap=fk_["piece_stop_cap"], eref=fk_["piece_eref"])
+                    row["inexact_rule"] = dict(eta=fk_["inexact_eta"], cap=fk_["inexact_cap"], floor=fk_["inexact_floor"])
+                row["start_errors"] = _CUR.get("start_err")
+                row.update(leaf_summary(row["steps_detail"], case.h))
+                row["window_h_rk3"] = int(case.spec["cend"])
                 # the rate threshold of the halves pieces (_onestep_1d_solve: `rate > o["picard_rate"]` after 3
                 # refreshes, rhem3.py:1087) = the g7 option set's picard_rate (RULES_G7, rhem3.py:306, merged in
                 # RHEM3.__init__ :485; nnj.scheme starts from RULES_G7), recorded per row
@@ -858,6 +995,9 @@ def arms(a):
         done.append(N)
         if not row.get("completed"):
             stop = "broke at N %d (dt/h %.4g): %s" % (N, row.get("dt_over_h_rk3") or float("nan"), row.get("broke_reason"))
+            if spec.get("continue_on_break"):            # HALVES_FLOORFIX: a stalled / broken rung is recorded, the
+                say("%s %s: %s -- recorded, the next rung runs" % (a.case, aid, stop))   # ladder goes on
+                continue
             break
     comp = [N for N in done if C.load(run_path(a.out, aid, a.case, N)).get("completed")]
     wjson(ladder_path(a.out, aid, a.case), dict(case=a.case, arm=a.arm, arm_id=aid, ladder=Ns, run=done, stop=stop,
@@ -1072,11 +1212,24 @@ def main(argv=None):
     ap.add_argument("--grid-every", default=None, help=argparse.SUPPRESS)  # tests only
     ap.add_argument("--toy-base", default=None, help=argparse.SUPPRESS)  # tests only
     ap.add_argument("--nmax", default=None, help=argparse.SUPPRESS)      # tests only
+    ap.add_argument("--rungs", default=None, help="arms only: the step counts to run (comma list; job use allowed)")
+    ap.add_argument("--window-h", default=None, help="arms only: the window in h_RK3, one of %s" % (WINDOWS_ALLOWED,))
     a = ap.parse_args(argv)
     test_only = [k for k in ("Ns", "window", "grid_every", "toy_base", "nmax") if getattr(a, k)]
     try:
         if test_only and os.environ.get("SLURM_JOB_ID"):
             raise Refused("test-only switches %s inside Slurm" % test_only)
+        if (a.rungs or a.window_h) and a.cmd != "arms":
+            raise Refused("--rungs / --window-h are for the arms command only")
+        if a.rungs:
+            Ns_ = [int(x) for x in a.rungs.split(",")]
+            if not Ns_ or min(Ns_) < 3:
+                raise Refused("--rungs %s: every step count must be >= 3" % a.rungs)
+            a.Ns = ",".join(str(x) for x in Ns_)
+        if a.window_h:
+            if int(a.window_h) not in WINDOWS_ALLOWED:
+                raise Refused("--window-h %s is not one of %s" % (a.window_h, WINDOWS_ALLOWED))
+            a.window = str(int(a.window_h)) if int(a.window_h) != WINDOW else None
         if a.cmd == "plan":
             for c, N, M in plan():
                 print("%s N %d dt/h_RK3 %.4g (window %d h_RK3)" % (c, N, M, WINDOW))

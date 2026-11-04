@@ -18,6 +18,17 @@ s5_run.cell, rhem3 halves fallback; the new arm only adds the rhem3 options jf '
     <jax python> -B hfr.py identity --out OUT --work WORK --case C --arm A [--net D --expect-sha S]
     python -B hfr.py unreuse    --out OUT --case C --arm-id AID                            (no jax)
     python -B hfr.py ark3stored --out OUT --case C                                         (no jax)
+HALVES_FLOORFIX stages (the floor-fix job hff.slurm, 3 Nov; arms hfa.FF_OPTS, rows under a NEW out folder):
+  refcopy     copy (byte-identical) the two reference records of job 27818706 (PREV) into OUT, sha256 manifest
+  idprev      rerun ONE stored rung of arm 4 (nn2_halves_all, net 14ac168d) with THIS tree into OUT/identity_out and
+              compare it with job 27818706's row (counts exact, errors within IDENTITY_RTOL): the new options' defaults
+              are bit-identical (exit 3 on a mismatch; the job goes on, the verdict is recorded)
+  ffreport    the order table of every floor-fix arm: per (arm, window, case) the rungs, errors (rel l2 + scheme norm),
+              observed p between adjacent rungs, and the floor terms of each row (fallbacks, leaves, stop-error sums,
+              start errors, halvings, effective floor knobs); md + json under OUT
+    python -B hfr.py refcopy  --prev-out PREV --out OUT                                    (no jax)
+    <jax python> -B hfr.py idprev --prev-out PREV --out OUT --work WORK --case C --N n --net D --expect-sha S
+    python -B hfr.py ffreport --out OUT                                                    (no jax)
 Exit 0 ok; 1 failed; 2 refused; 3 identity mismatch."""
 import argparse
 import glob
@@ -404,6 +415,155 @@ def ark3stored(a):
     return 0
 
 
+# ------------------------------------------------------------------------------------------------ HALVES_FLOORFIX
+PREV_JOB = "27818706"
+FF_ARMS = ("ff_B", "ff_C", "ff_A1", "ff_A2", "ff_A3", "ff_D")
+
+
+def refcopy(a):
+    if not (a.prev_out and a.out):
+        raise Refused("--prev-out and --out are required")
+    if os.path.realpath(a.prev_out) == os.path.realpath(a.out):
+        raise Refused("--out must differ from --prev-out")
+    items = []
+    for c in CASES:
+        rel = "reference/%s.json" % c
+        src, dst = os.path.join(jroot(a.prev_out), rel), os.path.join(jroot(a.out), rel)
+        if not os.path.isfile(src):
+            raise Refused("no reference record %s" % src)
+        if not C.load(src).get("complete"):
+            raise Refused("reference record %s is not complete" % src)
+        hs = sha(src)
+        if os.path.exists(dst):
+            if sha(dst) != hs:
+                raise Refused("%s exists with other bytes than %s" % (dst, src))
+        else:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            tmp = dst + ".tmp.%d" % os.getpid()
+            shutil.copyfile(src, tmp)
+            os.replace(tmp, dst)
+        items.append(dict(rel=rel, source=src, sha256=hs))
+    H.wjson(os.path.join(jroot(a.out), "reuse", "REFCOPY.json"), dict(prev_job=PREV_JOB, prev_out=a.prev_out, items=items,
+                                                                      rule="byte-identical copies of the reference records",
+                                                                      code_commit=H.code_commit(), utc=C.utc()))
+    say("refcopy: %d reference records from %s" % (len(items), a.prev_out))
+    return 0
+
+
+def idprev(a):
+    """one stored arm-4 rung of job 27818706 rerun with this tree (all new options at their defaults)"""
+    N = int(a.N)
+    if a.expect_sha != NET_SHA_RETRAINED_A:
+        raise Refused("idprev: arm 4's net is %s (got %r)" % (NET_SHA_RETRAINED_A[:8], (a.expect_sha or "")[:8]))
+    aid = H.arm_id(SCHEDULED_ARM, a.expect_sha)
+    fp = os.path.join(jroot(a.out), "identity", "%s__%s__N%04d.json" % (a.case, aid, N))
+    if os.path.exists(fp) and C.load(fp).get("verdict") in ("PASS", "FAIL"):
+        r = C.load(fp)
+        say("idprev %s %s N %d: done (%s)" % (a.case, aid, N, r["verdict"]))
+        return 0 if r["verdict"] == "PASS" else 3
+    stored_p = H.run_path(a.prev_out, aid, a.case, N)
+    if not os.path.exists(stored_p):
+        raise Refused("idprev: no stored row %s" % stored_p)
+    oid = os.path.join(a.out, "identity_out")
+    src, dst = H.ref_json(a.out, a.case), H.ref_json(oid, a.case)
+    if not os.path.exists(dst):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        tmp_ = dst + ".tmp.%d" % os.getpid()
+        shutil.copyfile(src, tmp_)
+        os.replace(tmp_, dst)
+    if sha(dst) != sha(src):
+        raise Refused("idprev: %s differs from %s" % (dst, src))
+    ns = argparse.Namespace(out=oid, work=a.work, case=a.case, arm=SCHEDULED_ARM, net=a.net, expect_sha=a.expect_sha,
+                            Ns=str(N), window=None, grid_every=None, toy_base=None, nmax=None)
+    rc = H.arms(ns)
+    newp = H.run_path(oid, aid, a.case, N)
+    if not os.path.exists(newp):
+        H.wjson(fp, dict(case=a.case, arm_id=aid, N=N, verdict="ERROR", rc=rc, note="the rerun wrote no row"))
+        return 1
+    ok, rec = compare_rows(C.load(stored_p), C.load(newp))
+    rec.update(case=a.case, arm_id=aid, N=N, stored=stored_p, stored_sha256=sha(stored_p), rerun=newp,
+               rerun_sha256=sha(newp), verdict="PASS" if ok else "FAIL", code_commit=H.code_commit(),
+               job=os.environ.get("SLURM_JOB_ID"), utc=C.utc(),
+               rule="rerun of one arm-4 rung with this tree (every new option at its default) vs the stored %s row"
+                    % PREV_JOB)
+    H.wjson(fp, rec)
+    say("idprev %s %s N %d: %s (errors bit-equal %s, worst rel diff %.3g; %d differing field(s))" % (
+        a.case, aid, N, rec["verdict"], rec["errors_bit_equal"], rec["worst_rel_error_diff"], len(rec["diffs"])))
+    return 0 if ok else 3
+
+
+def _p(e1, e2, d1, d2):
+    try:
+        if e1 and e2 and e1 > 0 and e2 > 0 and d1 != d2:
+            return math.log(e2 / e1) / math.log(d2 / d1)
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def _g(x, f="%.3g"):
+    return "-" if x is None else (f % x if isinstance(x, float) else str(x))
+
+
+def ffreport(a):
+    """the floor-fix order table: no jax, rows only"""
+    root = os.path.join(jroot(a.out), "runs")
+    groups = {}
+    for d in sorted(glob.glob(os.path.join(root, "ff_*"))):
+        aid = os.path.basename(d)
+        for p in sorted(glob.glob(os.path.join(d, "*_N*.json"))):
+            if p.endswith((".error.json", ".attempts.json")):
+                continue
+            r = C.load(p)
+            groups.setdefault((aid, r.get("case")), []).append(r)
+    out, md = [], ["# Floor-fix job: observed order and floor terms per arm (rows of %s)" % a.out, "",
+                   "p = log(e_i / e_j) / log(dt_i / dt_j) between adjacent completed rungs (rel l2; scheme norm beside). "
+                   "Floor terms per row: fallbacks / steps, accepted leaves (dt / h_RK3: count), sum h^5 of the leaves, "
+                   "stop-error sums (start / pieces / formula, scheme norm), start-level errors (rel l2 at c = M, 2M, 3M "
+                   "or the exact-history levels), start-ramp and fallback halvings, cap / e_ref counters, the effective "
+                   "floor knobs.  Use rel l2 for KH verdicts (the KH scheme norm has its own ~2.5e-7 floor).", ""]
+    for (aid, case), rows in sorted(groups.items()):
+        rows = sorted(rows, key=lambda r: -int(r["N"]))              # smallest dt first
+        md += ["## %s, %s (window %s h_RK3)" % (aid, case, rows[0].get("window_h_rk3") or rows[0].get("window")), "",
+               "| N | dt/h | status | err rel l2 | p rel | err scheme | p scheme | fallbacks/steps | leaves | sum h^5 | "
+               "stop sum start/pieces/formula | start err (rel l2) | halvings ramp/fb | cap blocked / e_ref capped |",
+               "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        prev = None
+        for r in rows:
+            e, es, dt = r.get("err_T_rel_l2"), r.get("err_T_scheme_norm"), r.get("dt")
+            ok = bool(r.get("completed"))
+            pr = _p(prev["e"], e, prev["dt"], dt) if (prev and ok) else None
+            ps = _p(prev["es"], es, prev["dt"], dt) if (prev and ok) else None
+            ss = r.get("stop_error_sum") or {}
+            se = r.get("start_errors") or {}
+            sev = "/".join(_g(x.get("rel_l2")) for x in se.get("levels") or []) or "-"
+            hc = r.get("halve_counts") or {}
+            cc = r.get("piece_cap_counts") or {}
+            lh = r.get("leaf_hist_dt_over_h") or {}
+            md.append("| %s | %s | %s | %s | %s | %s | %s | %s/%s | %s | %s | %s/%s/%s | %s | %s/%s | %s/%s |" % (
+                r["N"], _g(r.get("dt_over_h_rk3"), "%.4g"), "ok" if ok else ("BROKE: %s" % str(r.get("broke_reason"))[:60]),
+                _g(e), _g(pr, "%.2f"), _g(es), _g(ps, "%.2f"), r.get("nsubfb"), r.get("Nt") or r.get("Nt_planned"),
+                " ".join("%s:%s" % kv for kv in lh.items()) or "-", _g(r.get("leaf_sum_h5")),
+                _g(ss.get("start")), _g(ss.get("pieces")), _g(ss.get("formula")), sev,
+                hc.get("start_ramp", "-"), hc.get("fallback", "-"), cc.get("n_cap_blocked", "-"),
+                cc.get("n_eref_capped", "-")))
+            out.append(dict(arm_id=aid, case=case, N=r["N"], dt=dt, dt_over_h=r.get("dt_over_h_rk3"), completed=ok,
+                            err_rel_l2=e, err_scheme=es, p_rel=pr, p_scheme=ps, nsubfb=r.get("nsubfb"),
+                            leaves=lh, leaf_sum_h5=r.get("leaf_sum_h5"), stop_error_sum=ss, start_errors=se,
+                            halve_counts=hc, cap_counts=cc, floor_knobs=r.get("floor_knobs"),
+                            broke_reason=r.get("broke_reason")))
+            if ok:
+                prev = dict(e=e, es=es, dt=dt)
+        fk = rows[0].get("floor_knobs") or {}
+        md += ["", "floor knobs: %s" % ", ".join("%s %s" % kv for kv in sorted(fk.items())), ""]
+    os.makedirs(os.path.join(a.out, "md"), exist_ok=True)
+    with open(os.path.join(a.out, "md", "FLOORFIX_ORDER.md"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(md) + "\n")
+    H.wjson(os.path.join(jroot(a.out), "floorfix_order.json"), dict(rows=out, utc=C.utc(), code_commit=H.code_commit()))
+    say("ffreport: %d rows in %d (arm, case) groups -> md/FLOORFIX_ORDER.md" % (len(out), len(groups)))
+    return 0
+
+
 def plan(_a=None):
     for c in CASES:
         Ns = H.LADDER_N.get(c, [])
@@ -418,7 +578,10 @@ def plan(_a=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("plan", "reuse", "identity", "unreuse", "ark3stored"))
+    ap.add_argument("cmd", choices=("plan", "reuse", "identity", "unreuse", "ark3stored", "refcopy", "idprev",
+                                    "ffreport"))
+    ap.add_argument("--prev-out", default=None)
+    ap.add_argument("--N", default=None)
     ap.add_argument("--old-out", default=None)
     ap.add_argument("--out", default=None)
     ap.add_argument("--work", default=None)
@@ -437,6 +600,12 @@ def main(argv=None):
             return plan(a)
         if a.cmd == "reuse":
             return reuse(a)
+        if a.cmd == "refcopy":
+            return refcopy(a)
+        if a.cmd == "ffreport":
+            if not a.out:
+                raise Refused("--out is required")
+            return ffreport(a)
         if not (a.out and a.case):
             raise Refused("--out and --case are required")
         if a.case not in CASES:
@@ -447,6 +616,10 @@ def main(argv=None):
             return identity(a)
         if a.cmd == "unreuse":
             return unreuse(a)
+        if a.cmd == "idprev":
+            if not (a.work and a.prev_out and a.N and a.net):
+                raise Refused("idprev needs --work, --prev-out, --N, --net, --expect-sha")
+            return idprev(a)
         return ark3stored(a)
     except (Refused, H.Refused) as e:
         print("REFUSED: %s" % e, file=sys.stderr)
