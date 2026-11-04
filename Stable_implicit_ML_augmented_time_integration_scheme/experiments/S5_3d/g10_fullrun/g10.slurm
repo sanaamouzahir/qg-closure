@@ -166,7 +166,7 @@ if [ -n "$DRY" ]; then   # the login-node import walk (no jax init) + the preset
     1) echo "== import walk FOUND unlisted / changed modules (listed above): STOP, add them to hfa_mainall.sha256"; exit 4;;
     *) echo "== import walk FAIL (rc $wrc): STOP"; exit 4;;
   esac
-  ( cd "$D" && python3 -B -c "import sys; sys.path.insert(0, '.'); from integrators.scheme import rhem3 as R; print('== g10 preset:', sorted(R.PRESETS['g10'].items()))" ) || { echo "== STOP: the g10 preset does not load"; exit 4; }
+  ( cd "$D" && $PY -B -c "import sys; sys.path.insert(0, '.'); from integrators.scheme import rhem3 as R; assert 'jax' not in sys.modules, 'rhem3 import pulled in jax on the login node'; print('== g10 preset:', sorted(R.PRESETS['g10'].items()))" ) || { echo "== STOP: the g10 preset does not load"; exit 4; }
 fi
 if [ -z "$DRY" ]; then
   $PY -c "import jax; d = jax.devices()[0]; assert d.platform == 'gpu', d; assert 'L40S' in d.device_kind, d.device_kind; print('== GPU visible to JAX:', d.device_kind)" || { echo "== NO L40S visible to JAX (the L40S price table needs one): refusing to run"; exit 3; }

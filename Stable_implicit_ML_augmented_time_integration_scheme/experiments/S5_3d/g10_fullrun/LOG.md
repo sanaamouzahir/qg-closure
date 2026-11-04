@@ -103,3 +103,10 @@ false-PASS path in the identity judge, default g7 untouched, import-order fix, i
 9. MINOR, a requeue import collision: NOT changed (the night job has finished; a collision refuses = fails safe).
 Not imported (deliberate): job 27818706's own ARK3 runs (the spec names 27728303 and the night job only).
 Re-run: test_g10 8 / 8, all five slurms restamped.
+
+## D7 (2026-11-04) deploy c44e0227 - STOPPED at dry run, NOT submitted
+- Deploy OK: 357 files into ~/s5_trees/c44e0227/..., DEPLOY_COMMIT.txt = c44e02274211e3fc6ddab65a90dd71c44b1d1e89.
+- Dry run (DRYRUN=1 bash g10.slurm): sha gates ok, import walk PASS, then RC=4:
+  "ModuleNotFoundError: No module named 'numpy'" at integrators/scheme/rhem2.py:106 (_pf), via rhem3.py:55.
+  "== STOP: the g10 preset does not load". Login-node python has no numpy (venv not active in dry run).
+- No job submitted.
