@@ -1,0 +1,16 @@
+# 3-D NN3 (learned error estimate) confirmation job under the g7 rules — spec
+
+**Version 1 — 2026-11-02.** Supervisor, at Sanaa's instruction (prepare the pending 3-D NN3 confirmation job). Binding. PREPARE ONLY: build, test, review, deploy, dry run; NOT submitted until Sanaa says (it waits until the in-loop data and the NN2 retrain are done).
+
+## 0. Background
+- experiments/S5_3d/nn3_3d_upper_bound/NN3_3D_UPPER_BOUND.md: in 3-D the exact estimate (one E⁻¹ action = real + complex MG-GMRES solve) costs 1–23 % of a step at 64³ (KH 0.9 %, TGV 2 % at high q); measured one-change pair (64³, 12 cells, 1-D rules) saved 6–23 % at equal error; the learned-estimate net is a 9 → 16 → 16 → 1 tanh MLP on global inputs (449 params), nearly free; it stopped training at epoch 0 in one run and UNDERESTIMATES the weak heater by > 2× at Δt/h_RK3 16.75 and 33.5 (stop-safety risk). The g7 rules refuse a learned estimate: rhem3.py:428 asserts est == "exact".
+- 1-D result (for context): NN3 online saved ≤ 2 %, no harm (77 cells).
+
+## 1. What to build
+1. Allow est = "learned" under g7 behind an explicit option (default "exact"); remove the assert only for that option; record which estimate every step used.
+2. Retrain the learned-estimate net (warm start from the better existing net, full_campaign_four_test_cases best val 0.0053) with an UNDERESTIMATE check: pre-registered — on held-out cells the ratio learned/exact must be ≥ 0.5 on ≥ 99 % of steps (never below 0.25), else the arm is not run. Training data from the existing 3-D records with exact estimates (state which); add a loss term or margin penalising underestimates (state it).
+3. Online arms (one change only: the estimate), g7 rules, warm start off, fallback as the current default — state which (halves strategy if Sanaa's NN2+halves is the default by then; otherwise ramp) — on the full-T cases and ladders of job 27564772 (H1, Q1a, HOT, KH, TGV at 64³, same T and references): (a) exact estimate (reuse 27564772 rows where identical), (b) learned estimate. Plain Picard only (no NN2) so the NN3 effect is isolated; optionally a second pair with NN2 if cheap.
+4. Record everything: per step the exact and learned estimate (compute the exact one record-only, uncounted, on the learned arm to measure the ratio), stop decisions, early stops vs the exact arm, passes, fallbacks, cost from counts (f, J·f, E⁻¹, Krylov, net calls + MACs) × unit prices, error at T both norms. Equal error vs the exact arm: same Δt; report cost ratio with error ratio, and flag any step where the learned estimate changed a stop/accept decision.
+
+## 2. Rules
+Opus coder, new worktree (wt_nn3g7) off the current scheme commit (cf983b31 lineage), new branch nn3-g7-confirm-20261102; never touch other worktrees/junctions; no destructive git; path-limited commits; no Claude lines; push ok, no force. Tests: tiny toys, real modules, fresh-process stages (x64 unset), ORCD-module overlay, NaN safe; never loosen a check without listing it. One fresh-context Opus reviewer; fix; log. Provenance as the hfa job (sha-gated main chain, runtime module record). ONE Slurm job, --exclude=node3006, preemptable + requeue + resume; deploy with sha stamp; dry run on the login node. Do NOT submit. GPU-h estimate in the hand-back.

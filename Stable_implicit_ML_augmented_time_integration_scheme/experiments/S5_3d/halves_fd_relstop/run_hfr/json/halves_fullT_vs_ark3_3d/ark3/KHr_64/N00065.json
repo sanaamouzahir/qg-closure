@@ -1,0 +1,170 @@
+{
+ "dt": 0.011798749389456973,
+ "Nt_planned": 65,
+ "h_rk3": 0.0003834593551573516,
+ "T": 2.367274944152448,
+ "status": "broke:exception",
+ "exception": "LinAlgError: SVD did not converge in Linear Least Squares",
+ "traceback": "Traceback (most recent call last):\n  File \"/home/sanaamz/s5_trees/d65444c6/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py\", line 614, in one_run\n    row = S5R.cell(case, sname, M, 0)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/d65444c6/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/code/s5_run.py\", line 476, in cell\n    u, t, wall0, info0 = run(case, M, obs=obs)               # cold run: compiles; errors observed (host syncs)\n                         ^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/d65444c6/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py\", line 567, in run_\n    return base(c_, M_, obs=obs2)\n           ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/d65444c6/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/code/s5_run.py\", line 388, in run_ark3\n    res = A3.march(sch, case.u0, case.t0, dt, n, on_step=on_step)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/d65444c6/Stable_implicit_ML_augmented_time_integration_scheme/integrators/baseline/ark3.py\", line 139, in march\n    u1 = sch.step(u, t, h)\n         ^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/d65444c6/Stable_implicit_ML_augmented_time_integration_scheme/integrators/baseline/ark3.py\", line 114, in step\n    NN, LU = self._stages(un, t, h)\n             ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/d65444c6/Stable_implicit_ML_augmented_time_integration_scheme/integrators/baseline/ark3.py\", line 108, in _stages\n    Ui = self._solve(L, rhs, h)\n         ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/d65444c6/Stable_implicit_ML_augmented_time_integration_scheme/integrators/baseline/ark3.py\", line 83, in _solve\n    w, _ = self.timer.time(\"solve_r\", L.solve, G, v, h)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/d65444c6/Stable_implicit_ML_augmented_time_integration_scheme/integrators/tools/ledger3d.py\", line 415, in time\n    return fn(*a, **k)\n           ^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/d65444c6/Stable_implicit_ML_augmented_time_integration_scheme/integrators/rhs/jaxfluids_heat.py\", line 206, in solve\n    w, its, rel, nB = _gmres_right(jnp, B, M, rhs, SOLVE_TOL, SOLVE_MAXIT)\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/d65444c6/Stable_implicit_ML_augmented_time_integration_scheme/integrators/rhs/jaxfluids_heat.py\", line 249, in _gmres_right\n    y = np.linalg.lstsq(H[:k + 2, :k + 1], g[:k + 2], rcond=None)[0]\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/env/lib/python3.12/site-packages/numpy/linalg/_linalg.py\", line 2539, in lstsq\n    x, resids, rank, s = _umath_linalg.lstsq(a, b, rcond,\n                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/env/lib/python3.12/site-packages/numpy/linalg/_linalg.py\", line 156, in _raise_linalgerror_lstsq\n    raise LinAlgError(\"SVD did not converge in Linear Least Squares\")\nnumpy.linalg.LinAlgError: SVD did not converge in Linear Least Squares\n",
+ "t_end": 1.848129971016341,
+ "errors": {
+  "400": 0.00036915027282710276
+ },
+ "errors_rel_l2": {
+  "400": 0.00012782123355547414
+ },
+ "cfl_series": [
+  [
+   1.6121549832272015,
+   1.5061270315360018
+  ],
+  [
+   1.6239537326166587,
+   1.5071297681636193
+  ],
+  [
+   1.6357524820061156,
+   1.50828694226181
+  ],
+  [
+   1.6475512313955725,
+   1.5096161038281424
+  ],
+  [
+   1.6593499807850294,
+   1.5110522227758225
+  ],
+  [
+   1.6711487301744865,
+   1.51256629288139
+  ],
+  [
+   1.6829474795639434,
+   1.514344099435952
+  ],
+  [
+   1.6947462289534003,
+   1.5170144865907296
+  ],
+  [
+   1.7065449783428575,
+   1.5196869981480086
+  ],
+  [
+   1.7183437277323144,
+   1.522194325421853
+  ],
+  [
+   1.7301424771217713,
+   1.5246699681411648
+  ],
+  [
+   1.7419412265112282,
+   1.5273866724852614
+  ],
+  [
+   1.7537399759006853,
+   1.530749692565349
+  ],
+  [
+   1.7655387252901422,
+   1.5362415020489624
+  ],
+  [
+   1.7773374746795991,
+   1.5413468783781181
+  ],
+  [
+   1.7891362240690563,
+   1.5456987300770115
+  ],
+  [
+   1.8009349734585132,
+   1.5493969903599363
+  ],
+  [
+   1.81273372284797,
+   1.553439982406165
+  ],
+  [
+   1.824532472237427,
+   1.5656373719335037
+  ],
+  [
+   1.8363312216268841,
+   1.5941434601847129
+  ],
+  [
+   1.848129971016341,
+   1.699493317750488
+  ]
+ ],
+ "so_far": "recorded at the exception (the run did not finish)",
+ "ledger": {
+  "L_form[3d]": 22,
+  "axpy[n=1310720]": 576,
+  "f": 86,
+  "L_apply": 172,
+  "vop[n=1310720]": 22,
+  "solve_r": 65,
+  "solve_setup_r": 22,
+  "gmres_it_r": 749,
+  "vcycle_r": 749
+ },
+ "ledger_by_comp": {
+  "main": {
+   "L_form[3d]": 22,
+   "axpy[n=1310720]": 576,
+   "f": 86,
+   "L_apply": 172,
+   "vop[n=1310720]": 22,
+   "solve_r": 65,
+   "solve_setup_r": 22,
+   "gmres_it_r": 749,
+   "vcycle_r": 749
+  }
+ },
+ "counters": {
+  "n_f": 86,
+  "n_L": 172,
+  "n_Lform": 22,
+  "n_S_real": 65,
+  "n_steps": 21
+ },
+ "err_T_rel_l2": null,
+ "err_T_scheme_norm": null,
+ "t_first_nonfinite": null,
+ "t_last_observed": 1.848129971016341,
+ "n_observed": 21,
+ "acoustic_cfl_max": 1.699493317750488,
+ "N": 65,
+ "window": 2000.0,
+ "wall_single_s": null,
+ "wall_note": "the run was executed once (spec v1.4): this wall includes the JIT compile of the process's first run of this shape; a by-product, never a cost",
+ "x64": true,
+ "wall_measure_s": 5.563628911972046,
+ "broke_reason": "LinAlgError: SVD did not converge in Linear Least Squares at t = 1.848129971016341 after 21 observed states",
+ "completed": false,
+ "case": "KHr_64",
+ "arm": "ark3",
+ "M": 30.76923076923077,
+ "campaign": "halves_fullT_vs_ark3_3d",
+ "code_commit": "commit",
+ "job": "27728303",
+ "node": "node4404",
+ "device": "gpu:NVIDIA L40S",
+ "solve_tol": "1e-12",
+ "path": "s5_run.run_ark3 inside s5_run.cell, repeats 0",
+ "reference": {
+  "base_dir": "/orcd/pool/005/sanaamz/E31/DS/ref/KHr_64",
+  "c_base": 400,
+  "own_error_at_T": {
+   "rel_l2": 3.243592558775181e-11,
+   "scheme_norm": 6.791730920453168e-11,
+   "part": "extension"
+  },
+  "record_sha256": "d157c0609288a1d78b1220d920168b17e82e75867829bfab40930062e7fa3692"
+ },
+ "dt_over_h_rk3": 30.76923076923077,
+ "break_step_index": 0
+}
