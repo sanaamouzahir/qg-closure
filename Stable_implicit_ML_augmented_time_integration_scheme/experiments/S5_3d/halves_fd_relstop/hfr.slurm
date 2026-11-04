@@ -69,7 +69,7 @@ chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (no
 chk $D/experiments/S5_3d/halves_fd_relstop/code/hfr.py 11cafa403c6890864e6060e27e5f5e617252f20747840f679293d3227c0bf322
 chk $D/experiments/S5_3d/halves_fd_relstop/code/hfr_report.py c394cbe9df3694495d4a7311121ea3c887aa7b918142d0a5fe3303189f6f31b9
 chk $D/experiments/S5_3d/halves_fd_relstop/code/hfr_stages.sh 81b820c5893b48503fd34a39d297e5ebcfcf57de7a23b89554c49147cb380075
-chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py e9df079ec6472366636765c8da2ecc855261d018d7bc7c53ca9e6aa83fd84d3b
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py 567d65bc9c66ef9212058cc9531c745f76283468a9c54b1453aaf4f249cbbdbc
 chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_report.py a09968829f72fc74fe539ffd6f9f96f5305123a60a572d9017427e1570dc51db
 chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_stages.sh 66422e92cb2c4635a74470a89c1e9cf02bd636cae79cacbd9a9788390e83a485
 chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256 54d6cc1e43ec09f4daff1a9f650e453640e31192632bc99d9577a232f724693b
@@ -87,7 +87,7 @@ chk $D/experiments/S5_3d/cost_like_1d/code/c3d_recost.py 3f701d7c68c87bd673e0a6f
 chk $D/experiments/S5_3d/nn12_job/code/nnj.py c125d28f6eff398f1bb732be73d17512443d85e765b809599ddb589f70cadeb8
 chk $D/ml3d/nnprice.py 3d913543f6732031e60a40efe13475dbe08710821d2c29a1d7599bbb76caee72
 chk $D/ml3d/models3d.py af00fa9ca2ac46609cdbef8decf5731e5a853b157a8d32533dc12167036cc046
-chk $D/integrators/scheme/rhem3.py f12ef59c70fd14f2fadd7c165ebfa726de47b09dc3f48a0a97a5d8ba629ef2f9
+chk $D/integrators/scheme/rhem3.py fd3dccabec8f23f83d0f1ce74be5b9f90526fb109eb02c2d4073bfab7f1a62eb
 chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
 chk $D/integrators/scheme/march3.py 3aee132d5ffa156c572f7de1e16f3fbf7f281afbb4f9d4b916c5b7cb45db1a97
 chk $D/integrators/tools/ledger3d.py 697545d261730c4fca56f8d83b0279ddf34b4f40e560429047cc7d834d8d0c50

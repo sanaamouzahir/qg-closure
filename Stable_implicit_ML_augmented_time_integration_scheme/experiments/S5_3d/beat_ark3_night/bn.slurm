@@ -12,8 +12,9 @@
 #SBATCH --open-mode=append
 # BEAT_ARK3_NIGHT (4 Nov): the night campaign "NN2 + halves cheaper than ARK3 at exact equal error" (spec
 # experiments/S5_3d/spec/BEAT_ARK3_NIGHT_20261104_spec.md v1; plan beat_ark3_night/PLAN.md; log beat_ark3_night/LOG.md).
-# KH and TGV 64^3, net 14ac168d.  Stages (bn_stages.sh): 0 fused-solve probe (gate of bn_pair) -> 1 import (references,
-# stored ARK3 runs, job 27843588's ff_A1 / ff_A2 / ff_B rows) -> 2 window 400 control + levers -> 3 order diagnostics ->
+# KH and TGV 64^3, net 14ac168d.  Stages (bn_stages.sh): 0 fused-solve probe (gate of bn_pair) + smoothness record -> 1 import
+# (references, stored ARK3 runs, job 27843588's ff_A1 / ff_A2 / ff_B rows) -> 2 order diagnostics (leading) -> 3 window 400
+# control + levers ->
 # 4 pick + bn_win + bn_all -> 5 ARK3 exact pairs window 400 (cold + warm, both norms) + report -> 6 window 2000 low error
 # + Anderson at large dt -> 7 import again -> 8 ARK3 exact pairs window 2000 -> 9 report.
 # Writes ONLY under $OUT (run_bn).  READS: job 27818706's reference records (PREVOUT), job 27728303's stored ARK3 runs and
@@ -36,10 +37,12 @@ OLDOUT=$MAIN/experiments/S5_3d/halves_fullT_vs_ark3/run_hfa                   # 
 WORK=/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work                   # its extended references (read only)
 OLDF=$MAIN/experiments/S5_3d/fullT_group_meeting_plots_3d/run_fullT3d
 BN_R400=${BN_R400:-160,80,40,20,16}           # window 400: dt/h 2.5 5 10 20 25
-DG_R400=${DG_R400:-320,160,80}                # order diagnostics: dt/h 1.25 2.5 5
-DG_D400=${DG_D400:-800,400,200}               # the member alone: h/h_RK3 0.5 1 2
+DG_R400=${DG_R400:-800,320}                   # A2 control at dt/h 0.5 1.25 (its 2.5 / 5 rungs = 27843588's ff_A2, imported)
+DG_R400B=${DG_R400B:-160,80}                  # plain, L frozen, rational predictor: dt/h 2.5 5
+DG_L0=${DG_L0:-1600,800}                      # L = 0 (no stiffness in the weights; Picard must contract): dt/h 0.25 0.5
+DG_D400=${DG_D400:-800,400,200}               # the member alone (L heat; L at every pass): h/h_RK3 0.5 1 2
 BN_R2000=${BN_R2000:-800,400}                 # window 2000 low error: dt/h 2.5 5
-AA_R2000=${AA_R2000:-33,25,20}                # Anderson at large dt (window 2000): dt/h 60.6 80 100
+AA_R2000=${AA_R2000:-25,20}                   # Anderson at large dt (window 2000): dt/h 80 100
 NETA=/orcd/pool/005/sanaamz/S5_3d/n2rt/models/n2rt_A_newdata                   # the retrained arm-A net (arm 4)
 NETSHAA=14ac168d6be7aff91846c895eb0cbf0223c36160b65604dadafc138cb11c3170
 PY=$MAIN/env/bin/python
@@ -54,7 +57,7 @@ export S5_PIECE_FLOOR=1e-9           # relative piece stop floor (Sanaa 3 Nov), 
 export S5_ENFORCE_ACFL=0             # runs beyond the acoustic CFL envelope are recorded, never refused (Sanaa 22 Oct)
 unset JAX_PLATFORMS
 echo "== bn 3-D night campaign (GPU)  code root $CODE_ROOT (deployed: $(head -1 $CODE_ROOT/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  out $OUT"
-echo "== rungs: window 400 [$BN_R400]  diagnostics [$DG_R400]  member [$DG_D400]  window 2000 [$BN_R2000]  Anderson [$AA_R2000]; net $NETA ($NETSHAA)"
+echo "== rungs: window 400 [$BN_R400]  diagnostics [$DG_R400] [$DG_R400B] L=0 [$DG_L0] member [$DG_D400]  window 2000 [$BN_R2000]  Anderson [$AA_R2000]; net $NETA ($NETSHAA)"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_RESTART_COUNT:-0}${DRY:+  DRY RUN}"
 case "$OUT" in "$OLDOUT"*|"$OLDF"*|"$PREVOUT"*|"$HFFOUT"*|/orcd/pool/005/sanaamz/*) echo "== STOP: OUT $OUT lies inside a read-only input"; exit 4;; esac
 case "$OUT" in *nn2_piecedata_3d*) echo "== STOP: OUT inside a running job's folder"; exit 4;; esac
@@ -68,11 +71,11 @@ chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (no
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN (beat_ark3_night/code/bn_stamp.py)
 chk $D/experiments/S5_3d/beat_ark3_night/code/bn.py 3fb9bf8ddbbaf53336ed833e4642973ee7b8fa457dce52d179b3255320742344
-chk $D/experiments/S5_3d/beat_ark3_night/code/bn_probe.py 5a6b18b6c33a2ed281ef7d186e7f544dbc3272812ba4a6626a30a683aa3a044f
+chk $D/experiments/S5_3d/beat_ark3_night/code/bn_probe.py 79f8422504776ac77cd30bd0a93906681ff41efc4bef56895b896d74494a6f2a
 chk $D/experiments/S5_3d/beat_ark3_night/code/bn_report.py 5fcceb5139d6ac48b0dc3997c72298bf3c0995cf6626a2f2a825ca5a20b2b711
-chk $D/experiments/S5_3d/beat_ark3_night/code/bn_stages.sh 92222f388e9c3791a1dda672284dab2321a661ceb71789aac70c8a85a09d9d26
+chk $D/experiments/S5_3d/beat_ark3_night/code/bn_stages.sh be213b758f04310c92dbaf9e290a41d1d48e48f770e93eff2a042f45d8b3fb4e
 chk $D/integrators/rhs/pair_solve.py b7067ca127fe6daf50b4a51c6334aaefed9bf4ab2ea646ad31baeceb7262535a
-chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py e9df079ec6472366636765c8da2ecc855261d018d7bc7c53ca9e6aa83fd84d3b
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py 567d65bc9c66ef9212058cc9531c745f76283468a9c54b1453aaf4f249cbbdbc
 chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_report.py a09968829f72fc74fe539ffd6f9f96f5305123a60a572d9017427e1570dc51db
 chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_stages.sh 66422e92cb2c4635a74470a89c1e9cf02bd636cae79cacbd9a9788390e83a485
 chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256 54d6cc1e43ec09f4daff1a9f650e453640e31192632bc99d9577a232f724693b
@@ -90,7 +93,7 @@ chk $D/experiments/S5_3d/cost_like_1d/code/c3d_recost.py 3f701d7c68c87bd673e0a6f
 chk $D/experiments/S5_3d/nn12_job/code/nnj.py c125d28f6eff398f1bb732be73d17512443d85e765b809599ddb589f70cadeb8
 chk $D/ml3d/nnprice.py 3d913543f6732031e60a40efe13475dbe08710821d2c29a1d7599bbb76caee72
 chk $D/ml3d/models3d.py af00fa9ca2ac46609cdbef8decf5731e5a853b157a8d32533dc12167036cc046
-chk $D/integrators/scheme/rhem3.py f12ef59c70fd14f2fadd7c165ebfa726de47b09dc3f48a0a97a5d8ba629ef2f9
+chk $D/integrators/scheme/rhem3.py fd3dccabec8f23f83d0f1ce74be5b9f90526fb109eb02c2d4073bfab7f1a62eb
 chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
 chk $D/integrators/scheme/march3.py 3aee132d5ffa156c572f7de1e16f3fbf7f281afbb4f9d4b916c5b7cb45db1a97
 chk $D/integrators/tools/ledger3d.py 697545d261730c4fca56f8d83b0279ddf34b4f40e560429047cc7d834d8d0c50

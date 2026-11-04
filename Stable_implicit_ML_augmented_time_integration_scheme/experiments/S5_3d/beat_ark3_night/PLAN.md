@@ -58,26 +58,42 @@ Combined:
 
 Window 2000:
 - bn_B and bn_win at N 800 and 400 (Δt/h_RK3 2.5, 5).
-- aa_ctl (plain Picard, the control's stops) and aa (+ Anderson bundle) at N 33, 25, 20 (Δt/h_RK3 60.6, 80, 100; CFL ≈ 3–5).
+- aa_ctl (plain Picard, the control's stops) and aa (+ Anderson bundle) at N 25, 20 (Δt/h_RK3 80, 100; CFL ≈ 4–5).
 
-Order diagnostics (lever 5): window 400; tight stops and exact numerics (= ff_A2) + ONE change each; N 320, 160, 80
-(Δt/h_RK3 1.25, 2.5, 5):
-- **dg_A2**: the control.
-- **dg_plain**: no net.
-- **dg_Lfrz**: L frozen at the attempt's / piece's start (W-form, lagged L).
-- **dg_rat**: the rational predictor (history / start construction).
-- **dg_D**: the one-step member alone at h = Δt (N 800, 400, 200).
-- Every row also records the error at T per field and per |k| band. Stiff order reduction predicts that the order-2
-  error sits in the energy field's high-k bands.
-- Not built: a no-heat / linear 3-D case (it needs a new case and a new reference). The linear evidence is the
-  Prothero–Robinson toy (LOG D3, test_bn (5)). Job 27843588's arm A3 (exact-history start = A2) already excludes the
-  start.
+Order diagnostics (lever 5; the LEADING stage of the job, after job 27843588 showed p ≈ 2 in BOTH members, start-, θ- and
+stop-independent). Window 400, tight stops and exact numerics (ff_A2 or ff_D) + ONE change each:
+- **dg_A2**: the control at N 800, 320 (Δt/h_RK3 0.5, 1.25). Its 2.5 / 5 rungs are 27843588's ff_A2, imported.
+- **(a) W-form / L at the root:**
+  - **dg_Dev**: the member alone with L re-formed at EVERY pass. A converged piece then solves the member with L at
+    its own root. The formula step already re-forms L every pass.
+  - **dg_Lfrz**: L frozen at the start of each attempt / piece (the lagged W-form). N 160, 80.
+  - A converged Newton solve of the full implicit member (Newton–Krylov) was NOT built: R4 prices it at 60–250
+    pass-equivalents per step (≈ 1.7 h per run). dg_Dev reaches the same fixed point for the L the scheme defines.
+- **(b) + (c) the f / L split and the stiffness of the weights:**
+  - **dg_L0**: L = 0 (X = 0: every weight at its x = 0 value, E⁻¹ = identity, the whole f in N, plain Picard). The
+    formula step at N 1600, 800 (Δt/h_RK3 0.25, 0.5; Picard must contract).
+  - **dg_L0D**: the member, same rungs.
+  - Compared at the same Δt with dg_A2 / dg_D (L = the exact heat Jacobian, rhs/jaxfluids_heat.L3D, documented as the
+    exact heat Jacobian, apply = ops._jG at the point; whether κ′(T) is in it is not re-verified tonight: L = 0 tests
+    the split either way). Stiff order reduction predicts e(L = heat) ≫ e(L = 0) at the
+    same Δt, with the excess in the energy field's high-k bands.
+  - A linear constant-κ 3-D heat case is NOT built (it needs a new case and reference). The linear evidence is the
+    Prothero–Robinson toy (LOG D3, test_bn (5)).
+- **(d) a non-smooth f:**
+  - The case setup files name WENO5-Z + HLLC + positivity limiters. The lane's cases run linear upwind-5 (memory),
+    but limiters may still act.
+  - The stage-0 probe records central-FD-vs-exact-J·v slopes of f along v = f(u0) (slope 2 = smooth) and every
+    reconstruction / limiter key the runner holds.
+- **dg_D**: the member alone (= ff_D), N 800, 400, 200, plus the band record.
+- **dg_plain** (no net) and **dg_rat** (rational predictor): N 160, 80.
+- Every row records the error at T per field and per |k| band.
+- Job 27843588's A3 (exact-history start = A2 to 3 digits) already excludes the start.
 
 Imported (byte-identical copies, for exact pairs only): job 27843588's ff_A1 / ff_A2 / ff_B rows at both windows (R3's
 list of 83 ARK3 runs plus the remaining window-2000 rungs), and job 27728303's stored ARK3 runs (the search cache).
 
 ARK3 exact searches (hfa.search, integer N*, N* − 1 measured, monotonicity probe at N* − 2):
-- window 400: cold rel l2 on every bn / imported arm; cold scheme norm on bn; WARM rel l2 + scheme on bn_win;
+- window 400: cold rel l2 on every bn / imported arm; cold scheme norm on bn; WARM rel l2 on bn_win;
 - window 2000: cold rel l2 on bn / aa / imported; cold scheme norm on bn_win / aa.
 - "warm" = ARK3 with warm-started stage solves: the same warm rule as ours, same tolerance 1e-12. The inexact rule does
   not apply: ARK3 has no Picard passes.
@@ -103,15 +119,15 @@ Rules for the report:
 
 | stage | content | estimate |
 |---|---|---|
-| 0 | fused-solve probe (2 cases × 2 Δt × 5 repeats) | 0.2 h |
+| 0 | fused-solve probe (2 cases × 2 Δt × 5 repeats, two states) + smoothness record | 0.25 h |
 | 1, 7 | imports (copies) | < 0.05 h |
-| 2 | 4 arms × 2 cases × 5 rungs (window 400) | 0.6 h |
-| 3 | 5 diagnostic arms × 2 cases × 3 rungs | 1.4 h |
+| 2 | order diagnostics: dg_A2 (N 800, 320), dg_L0 / dg_L0D (N 1600, 800), dg_D / dg_Dev (N 800, 400, 200), dg_plain / dg_Lfrz / dg_rat (N 160, 80); both cases | 2.2 h |
+| 3 | 4 lever arms × 2 cases × 5 rungs (window 400) | 0.6 h |
 | 4 | bn_win + bn_all, window 400 | 0.4 h |
-| 5 | ARK3 window 400 (≈ 100 targets cold, scheme, warm) + report | 2.0 h |
-| 6 | window 2000: bn_B / bn_win at N 800, 400; aa_ctl / aa at N 33, 25, 20 | 1.1 h |
-| 8–9 | ARK3 window 2000 (≈ 40 targets) + report | 2.5 h |
-| total | | ≈ 8.3 h (≈ 8.3 GPU-h); the limit 11:55 leaves 3.6 h of margin; on pre-emption every stage resumes |
+| 5 | ARK3 window 400 (cold rel l2 on bn + imported, cold scheme on bn, warm rel l2 on bn_win) + report | 1.8 h |
+| 6 | window 2000: bn_B / bn_win at N 800, 400; aa_ctl / aa at N 25, 20 | 0.9 h |
+| 8–9 | ARK3 window 2000 (cold rel l2 on bn / aa / imported; cold scheme on bn_win / aa) + report | 2.5 h |
+| total | | ≈ 8.7 GPU-h (limit 11:55; on pre-emption every stage resumes) |
 
 ## 6. Open decisions for Sanaa
 

@@ -188,7 +188,14 @@ def test_options():
                   "dg_plain": {}}.items():
         d = {kk: v for kk, v in H.ARMS[k]["opts"].items() if A2.get(kk, R3.OPTIONS.get(kk)) != v}
         assert d == ch, (k, d)
-    assert H.ARMS["dg_plain"]["net"] is False and H.ARMS["dg_plain"]["substep_net"] == "off"
+    for k, ch in {"dg_Dev": {"L_refresh": "every"}, "dg_L0D": {"L_mode": "zero"}}.items():
+        d = {kk: v for kk, v in H.ARMS[k]["opts"].items() if H.FF_OPTS["ff_D"].get(kk, R3.OPTIONS.get(kk)) != v}
+        assert d == ch, (k, d)
+    d = {kk: v for kk, v in H.ARMS["dg_L0"]["opts"].items() if A2.get(kk, R3.OPTIONS.get(kk)) != v}
+    assert d == {"L_mode": "zero"}, d
+    for k in ("dg_plain", "dg_L0", "dg_L0D"):
+        assert H.ARMS[k]["net"] is False and H.ARMS[k]["substep_net"] == "off", k
+    assert R3.OPTIONS["L_mode"] == "heat"
     assert H.ARMS["dg_A2"]["net"] is True
     assert H.ARMS["dg_D"]["opts"] == H.FF_OPTS["ff_D"]
     d = {k: v for k, v in H.ARMS["aa"]["opts"].items() if H.ARMS["aa_ctl"]["opts"].get(k, R3.OPTIONS.get(k)) != v}
@@ -269,6 +276,18 @@ def test_levers():
     assert r["status"] == "ok" and s.cnt.d["n_Lform"] < s0.cnt.d["n_Lform"], (s.cnt.d["n_Lform"], s0.cnt.d["n_Lform"])
     e = float(np.linalg.norm(r["u"] - uref) / np.linalg.norm(uref))
     out["frz"] = (s.cnt.d["n_Lform"], s0.cnt.d["n_Lform"], e, eb)
+    # L_refresh 'every' (member alone) and L_mode 'zero' (formula and member): run, L = 0 removes every solve record
+    D_ = dict(control_opts(), member_only="on", fallback_schedule="whole", piece_halve="off")
+    sE, rE, pE = march(R3, dict(D_, L_refresh="every"))
+    sD, rD, pD = march(R3, D_)
+    assert rE["status"] == rD["status"] == "ok" and sE.cnt.d["n_Lrefresh"] > sD.cnt.d["n_Lrefresh"], (
+        sE.cnt.d["n_Lrefresh"], sD.cnt.d["n_Lrefresh"])
+    eE = float(np.linalg.norm(rE["u"] - uref) / np.linalg.norm(uref))
+    eD = float(np.linalg.norm(rD["u"] - uref) / np.linalg.norm(uref))
+    sZ, rZ, pZ = march(R3, dict(control_opts(), L_mode="zero"), dt=0.1, nsteps=60)
+    assert rZ["status"] == "ok" and not pZ.solves and isinstance(sZ.L, R3._ZeroL), (rZ["status"], len(pZ.solves))
+    eZ = float(np.linalg.norm(rZ["u"] - uref) / np.linalg.norm(uref))
+    out["Lev"] = (sE.cnt.d["n_Lrefresh"], sD.cnt.d["n_Lrefresh"], eE, eD, eZ)
     # Anderson (no net): the residual stop holds on every accepted pass
     acc = []
     s, r, p = march(R3, dict(control_opts(), pass_accel="anderson"), dt=0.5, nsteps=12)
@@ -290,6 +309,8 @@ def test_levers():
     byc = s1.led.totals_by_comp()
     assert byc.get("einv", {}).get("gmres_it_r", 0) == 0 and byc.get("einv", {}).get("gmres_it_c", 0) == 0, byc
     out["pair"] = (d, L1.get("gmres_it_pair"), s1.paircnt)
+    RESULTS.append("(3b) member with L at every pass: %d vs %d L refreshes (err %.2e vs %.2e); L = 0 formula at dt 0.1: "
+                   "no shifted solve, err %.2e" % out["Lev"])
     RESULTS.append("(3) levers on the toy: est bound actions %d vs %d (err %.2e vs %.2e); solve_tol %d tolerance-routed "
                    "solves %s; L frozen L forms %d vs %d (err %.2e vs %.2e); Anderson %s err %.2e vs %.2e; pair max diff "
                    "%.1e, gmres_it_pair %s" % (out["est"] + out["tol"] + out["frz"] + (out["aa"][0], out["aa"][1],

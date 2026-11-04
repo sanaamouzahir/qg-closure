@@ -269,11 +269,16 @@ OPTIONS = {
     "solve_tol": None,             # None = today (S5_SOLVE_TOL for every solve not under the inexact rule); a float = every
                                    # such solve (pass 0, predictor, estimate, history, pieces' pass 0, start ramp) stops at
                                    # that TRUE relative residual through L3D.solve_tx (same operator, preconditioner, cap)
-    "L_refresh": "iterate",        # 'iterate' | 'frozen' (order diagnostic, lever 5): 'iterate' = today (rules 'g7': L and
-                                   # the history part r re-formed at every iterate; pieces: at pass 0 and on slow passes);
-                                   # 'frozen' = L (and r) kept at the attempt's start point (g7: the predictor; a piece: its
-                                   # u0) for the whole attempt / piece -- the W-form with a lagged L.  The start ramp is
-                                   # never affected
+    "L_refresh": "iterate",        # 'iterate' | 'frozen' | 'every' (order diagnostics, lever 5): 'iterate' = today (rules
+                                   # 'g7': L and the history part r re-formed at every iterate; pieces: at pass 0 and on
+                                   # slow passes, at most 3 times); 'frozen' = L (and r) kept at the attempt's start point
+                                   # (g7: the predictor; a piece: its u0) -- the W-form with a lagged L; 'every' = the
+                                   # pieces ALSO re-form L at every iterate (no cap), so a converged piece solves the member
+                                   # with L at its own root (the formula step already does).  The start ramp never changes
+    "L_mode": "heat",              # 'heat' | 'zero' (order diagnostic, lever 5): 'heat' = today (L = the exact heat
+                                   # Jacobian, rhs/jaxfluids_heat.L3D); 'zero' = L = 0 (X = 0: every rational weight at its
+                                   # x = 0 value, E^-1 = identity, the whole f in N; Picard on the full f): removes the
+                                   # stiffness of the weights, so stiff order reduction cannot act (a small-dt arm only)
     "pass_accel": "off",           # 'off' | 'anderson' (lever 2, R4 arms L2-1 + L2-3, a DECLARED bundle): rules 'g7', NO pass
                                    # net: the full-step attempt's passes by classical Anderson acceleration (type II,
                                    # _aa_corr, ported verbatim from 203d8e32) with (L2-1) the stop and the rate tested on the
@@ -487,6 +492,31 @@ def one_step_1d(E):
 ONE1D = one_step_1d(C3["E"])
 
 
+class _ZeroL:
+    """L_mode 'zero' (order diagnostic): the zero operator with the L3D adapter surface the scheme uses -- apply = 0,
+    every shifted solve (I - g dt 0) w = v is w = v (complex-cast for a complex shift, as the adapter), 0 iterations,
+    no per-solve record (nothing priced: a diagnostic arm)"""
+
+    def __init__(self):
+        self.dS = {}
+
+    def apply(self, v):
+        return 0.0 * v
+
+    @staticmethod
+    def _id(g, v):
+        return v.astype(complex) if isinstance(g, complex) else v
+
+    def solve(self, g, v, dt, cycles=None):
+        return self._id(g, v), 0
+
+    def solve_x0(self, g, v, dt, x0=None):
+        return self._id(g, v), 0
+
+    def solve_tx(self, g, v, dt, tol, x0=None, warm=False):
+        return self._id(g, v), 0
+
+
 class _OneStepFail(Exception):
     """the 1-D RuntimeError of a one-step-member solve (-> the sub-step is halved)"""
 
@@ -666,7 +696,10 @@ class RHEM3(R2.RHEM2):
         assert o["piece_halve"] in ("off", "on"), o["piece_halve"]
         assert o["est_mode"] in ("sharp", "bound"), o["est_mode"]
         assert not (o["est_mode"] == "bound" and o["est"] == "ml"), "est_mode 'bound' needs est 'exact'"
-        assert o["L_refresh"] in ("iterate", "frozen"), o["L_refresh"]
+        assert o["L_refresh"] in ("iterate", "frozen", "every"), o["L_refresh"]
+        assert o["L_mode"] in ("heat", "zero"), o["L_mode"]
+        if o["L_mode"] == "zero":
+            assert o["einv_pair"] == "off", "L_mode 'zero' has no shifted solves to fuse"
         assert o["pass_accel"] in ("off", "anderson"), o["pass_accel"]
         assert o["einv_pair"] in ("off", "on"), o["einv_pair"]
         if o["pass_accel"] == "anderson":
@@ -814,6 +847,9 @@ class RHEM3(R2.RHEM2):
 
     def setL(self, u):
         self.cnt.d["n_Lform"] += 1
+        if self.o["L_mode"] == "zero":                   # order diagnostic: L = 0 (no stiffness in the weights)
+            self.L, self.Lpoint = _ZeroL(), u
+            return
         with self.led.atomic("L_form[3d]"):
             self.timer.time("L_form[3d]", R2.RHEM2.setL, self, u)
 
@@ -1523,6 +1559,8 @@ class RHEM3(R2.RHEM2):
                     self.noncontract.append({"t": float(t1), "loop": "one-step member", "pass": it, "rate": float(rate),
                                              "rule": "rate > %g after %d refreshes" % (o["picard_rate"], refreshed)})
                     raise _OneStepFail("start: functional corrections do not contract")
+                elif o["L_refresh"] == "every" and self._subnet_live:      # 'every': the pieces re-form L every pass
+                    want_refresh = True
                 elif refreshed < START_MAX_REFRESH_1D and ((it > 0 and rate > START_REFRESH_RATE_1D) or it == 0) and                         not (o["L_refresh"] == "frozen" and self._subnet_live):      # 'frozen': pieces keep L at u0
                     want_refresh = True
                 self.cnt.d["n_corr"] += 1

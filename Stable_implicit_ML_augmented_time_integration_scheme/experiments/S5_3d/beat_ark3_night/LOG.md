@@ -137,3 +137,20 @@ Findings → actions:
    27843588 would have been matched against window-2000 ARK3 by the default command). A fix and a change of the
    default output set: logged here and in docs/INCIDENT_LOG.md.
 Re-run: py_compile of every changed file; test_bn 8 / 8 pass; all four slurms restamped.
+
+## D7. Job 27843588 COMPLETED (RESULTS_hff_20261104.md read) → leading diagnostics, one change each (supervisor 4 Nov)
+- Its finding: arm D (the member alone) has p ≈ 2 too (KH 1.7–2.3, TGV 1.6–2.4); A1 = A2 = A3 to 3 digits. So the
+  order-2 part is shared by both members, not the start / θ / stops / pieces / FD. Consistent with D3 (the PR toy).
+- Added (rhem3 options, defaults = today, the bit-identity test re-run): L_refresh 'every' (pieces re-form L every pass:
+  the member solved with L at its own root) and L_mode 'zero' (L = 0: X = 0, E⁻¹ = identity, plain Picard on the full f;
+  removes the stiffness of the weights). Arms: dg_Dev, dg_L0, dg_L0D (+ dg_A2 at N 800, 320 as the same-Δt control; its
+  N 160 / 80 are 27843588's imported ff_A2 rows). (a) converged Newton–Krylov on the full implicit member: NOT built
+  (R4: 60–250 pass-equivalents per step, ≈ 1.7 h per run); dg_Dev reaches the scheme's own fixed point with L at the
+  root. (b)+(c): dg_L0 / dg_L0D at the same Δt as the heat-L arms; a linear constant-κ 3-D case NOT built (new case +
+  reference). (d): the case setup files name WENO5-Z + HLLC + positivity limiters (the lane runs linear upwind-5, memory;
+  limiters may still act): the stage-0 probe now records the FD-vs-exact-J·v slope of f along f(u0) (slope 2 = smooth) and
+  the runner's reconstruction / limiter keys (record only).
+- The diagnostics are now the LEADING stage (2). Trims to stay < 10 GPU-h: dg_A2 at N 800, 320 only; dg_plain / Lfrz /
+  rat at N 160, 80; Anderson at N 25, 20; no warm-ARK3 scheme-norm search at window 400. Estimate ≈ 8.7 GPU-h (PLAN §5).
+- Its window-2000 A1 / B rows are all complete: imported at stage 1 (none of them is matched by a stored ARK3 run;
+  this job runs the exact searches).

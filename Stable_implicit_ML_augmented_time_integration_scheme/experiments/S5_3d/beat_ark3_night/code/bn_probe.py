@@ -37,6 +37,45 @@ def probe_path(out):
     return os.path.join(out, "json", H.CAMPAIGN, "pair_probe.json")
 
 
+def smoothness(case_name):
+    """lever 5 (d), record only: is f smooth along a scheme-like direction at the window start?  Central differences
+    [f(u + e v) - f(u - e v)] / 2e against the exact J(u) v (prob.jvp = jax.jvp of f), v = f(u0), e = s (1 + |u|) / |v|
+    for s = 1e-2 ... 1e-7.  A smooth f gives an error ~ e^2 (slope 2) down to the round-off floor; a limiter switch,
+    WENO weights or a positivity fix inside the stencil break that (slope < 2 or a plateau above round-off).  Also the
+    case's numerical setup as the runner reads it (every key that names a reconstruction, stencil, limiter, flux)."""
+    import nnj as NJ
+    import jax.numpy as jnp
+    case = NJ.case_of(case_name, 400)
+    prob, u = case.prob, case.u0
+    v = prob.f(u, case.t0)
+    jv = prob.jvp(u, v, case.t0)
+    nj = float(jnp.sqrt(jnp.sum(jv * jv)))
+    nu, nv = float(prob.norm(u)), float(prob.norm(v))
+    rows = []
+    for sc in (1e-2, 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5, 1e-6, 1e-7):
+        e = sc * (1.0 + nu) / nv
+        fd = (prob.f(u + e * v, case.t0) - prob.f(u - e * v, case.t0)) * (0.5 / e)
+        rows.append(dict(s=sc, eps=e, rel_err=float(jnp.sqrt(jnp.sum((fd - jv) ** 2))) / nj))
+    for i in range(1, len(rows)):
+        a_, b_ = rows[i - 1], rows[i]
+        b_["slope"] = (__import__("math").log(a_["rel_err"] / b_["rel_err"]) / __import__("math").log(a_["eps"] / b_["eps"])
+                       if a_["rel_err"] > 0 and b_["rel_err"] > 0 else None)
+
+    def flat(d, pre=""):
+        out = {}
+        if isinstance(d, dict):
+            for k, x in d.items():
+                out.update(flat(x, pre + str(k) + "."))
+        elif isinstance(d, (str, int, float, bool)) or d is None:
+            out[pre[:-1]] = d
+        return out
+    keys = ("recon", "stencil", "limit", "weno", "flux", "riemann", "positiv", "upwind")
+    spec = {k: x for k, x in flat(getattr(case, "spec", {}) or {}).items() if any(w in k.lower() for w in keys)}
+    H.say("smoothness %s: FD-vs-exact J.v slopes %s" % (case_name, [None if r.get("slope") is None else round(r["slope"], 2)
+                                                                    for r in rows[1:]]))
+    return dict(rows=rows, spec_keys=spec, rule="central FD of f along v = f(u0) vs the exact jvp; slope 2 = smooth")
+
+
 def one(case_name):
     import nnj as NJ                                    # FIRST (s5_run asserts jax is not imported yet)
     import jax
@@ -131,6 +170,12 @@ def main(argv=None):
            "job": os.environ.get("SLURM_JOB_ID"), "device": H.C.device(), "code_commit": H.code_commit()}
     rc = 0
     try:
+        rec["smoothness"] = {}
+        for c in CASES:                                  # lever 5 (d), record only (never part of the gate)
+            try:
+                rec["smoothness"][c] = smoothness(c)
+            except Exception as ex:                      # noqa: BLE001
+                rec["smoothness"][c] = {"error": "%s: %s" % (type(ex).__name__, str(ex)[:300])}
         for c in CASES:
             rec["cases"][c] = one(c)
         rec["gate"] = "PASS" if all(v["ok"] for v in rec["cases"].values()) else "FAIL"

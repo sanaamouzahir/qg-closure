@@ -126,6 +126,9 @@ BN_WORDS = {"bn_B": "control: production stops + the piece-stop bug fix (= ff_B)
             "dg_Lfrz": "tight stops, exact numerics, theta 0.001, L kept at the start of every attempt / piece",
             "dg_rat": "tight stops, exact numerics, theta 0.001, rational predictor (not quintic)",
             "dg_D": "the one-step member alone at piece size h = dt (tight stops, exact numerics) (= ff_D)",
+            "dg_Dev": "the member alone (= ff_D) with L re-formed at EVERY pass of the piece (L at the member's own root)",
+            "dg_L0": "tight stops, exact numerics, theta 0.001, plain Picard, L = 0 (no stiffness in the weights)",
+            "dg_L0D": "the member alone (= ff_D) with L = 0, plain Picard (no stiffness in the weights)",
             "aa_ctl": "control without the net (plain Picard), production stops + the piece-stop bug fix",
             "aa": "plain Picard + Anderson acceleration of the full-step passes (depth 4), stop and rate on the residual, "
                   "windowed rate test (declared bundle, R4 L2-1 + L2-3)"}
@@ -141,10 +144,12 @@ for _k, _o in BN_LEVERS.items():
         BN_OPTS["bn_all_np"].update(_o)
 DG_OPTS = {"dg_A2": dict(FF_OPTS["ff_A2"]), "dg_plain": dict(FF_OPTS["ff_A2"]),
            "dg_Lfrz": dict(FF_OPTS["ff_A2"], L_refresh="frozen"),
-           "dg_rat": dict(FF_OPTS["ff_A2"], pred="rational"), "dg_D": dict(FF_OPTS["ff_D"])}
+           "dg_rat": dict(FF_OPTS["ff_A2"], pred="rational"), "dg_D": dict(FF_OPTS["ff_D"]),
+           "dg_Dev": dict(FF_OPTS["ff_D"], L_refresh="every"), "dg_L0": dict(FF_OPTS["ff_A2"], L_mode="zero"),
+           "dg_L0D": dict(FF_OPTS["ff_D"], L_mode="zero")}
 AA_OPTS = {"aa_ctl": dict(BN_B), "aa": dict(BN_B, pass_accel="anderson", aa_depth=4, aa_mix=1.0)}
 for _k, _o in list(BN_OPTS.items()) + list(DG_OPTS.items()) + list(AA_OPTS.items()):
-    plain_ = _k in ("dg_plain", "aa_ctl", "aa")
+    plain_ = _k in ("dg_plain", "aa_ctl", "aa", "dg_L0", "dg_L0D")
     ARMS[_k] = dict(net=not plain_, substep_net="off" if plain_ else "on", opts=dict(_o), words=BN_WORDS[_k],
                     floorfix=True, continue_on_break=True)
 ARMS["bn_win"] = dict(net=True, substep_net="on", opts=None, words=BN_WORDS["bn_win"], floorfix=True,
