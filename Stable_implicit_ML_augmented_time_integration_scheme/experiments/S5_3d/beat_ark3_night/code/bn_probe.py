@@ -160,6 +160,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
+    # import-order fix (job 27859760, stage 0): nnj asserts that jax is not imported yet (its XLA flag must precede the
+    # jax import), but H.C.device() below imports jax -- so nnj comes FIRST, before anything that may import jax
+    import nnj  # noqa: F401,E402
     p = probe_path(a.out)
     if os.path.exists(p) and H.C.load(p).get("complete"):
         H.say("probe: done (%s)" % H.C.load(p).get("gate"))

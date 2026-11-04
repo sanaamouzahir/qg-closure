@@ -154,6 +154,34 @@ for _k, _o in list(BN_OPTS.items()) + list(DG_OPTS.items()) + list(AA_OPTS.items
                     floorfix=True, continue_on_break=True)
 ARMS["bn_win"] = dict(net=True, substep_net="on", opts=None, words=BN_WORDS["bn_win"], floorfix=True,
                       continue_on_break=True, opts_file="bn_win_opts.json")
+# g10 full-run comparison (spec experiments/S5_3d/spec/G10_LOCK_AND_FULLRUN_spec.md v1, 4 Nov; g10_fullrun/LOG.md): every
+# arm selects the LOCKED rule set by ONE rhem3 option (preset 'g10' = g7 + the 7 switches, rhem3.PRESETS); the net is a
+# job input (66884ca4 / 14ac168d / 97f70692) and goes into the arm id (arm_id); g10_plain = no net.
+#   g10_id  the identity stage: g10 minus switch 7 (est_mode back to 'sharp') and minus the e_ref bug fix (piece_eref
+#           'attempt', piece_stop_cap None) = job 27818706's arm 4 (nn2_halves_all) options, compared bit for bit
+G10_ID_OVERRIDE = {"est_mode": "sharp", "piece_eref": "attempt", "piece_stop_cap": None}
+G10_WORDS = {"g10_net": "g10 (locked): Picard + NN2 in the attempt and in every halves piece",
+             "g10_plain": "g10 (locked): plain Picard, no net",
+             "g10_id": "identity: g10 minus switch 7 and minus the e_ref bug fix (= job 27818706's arm 4 options)"}
+ARMS["g10_net"] = dict(net=True, substep_net="on", opts={"preset": "g10"}, words=G10_WORDS["g10_net"], floorfix=True,
+                       continue_on_break=True)
+ARMS["g10_plain"] = dict(net=False, substep_net="off", opts={"preset": "g10"}, words=G10_WORDS["g10_plain"],
+                         floorfix=True, continue_on_break=True)
+ARMS["g10_id"] = dict(net=True, substep_net="on", opts={"preset": "g10", "preset_override": dict(G10_ID_OVERRIDE)},
+                      words=G10_WORDS["g10_id"], floorfix=True, continue_on_break=True)
+
+
+def expected_options(spec):
+    """the scheme options an arm must END with: the wiring's base (warm start off, halves, the arm's substep_net), the
+    arm's own options on top, and -- when the arm names a rhem3 preset -- the preset's effective switches on top of both
+    (rhem3: a preset wins over every other option; preset_override changes a switch).  Without a preset this is exactly
+    the dict the arms() option check always built"""
+    want = dict(warm_start="off", fallback_schedule="halves", substep_net=spec["substep_net"])
+    want.update(spec.get("opts") or {})
+    if want.get("preset") is not None:
+        from integrators.scheme import rhem3 as R3p
+        want.update(R3p.preset_switches(want["preset"], want.get("preset_override")))
+    return want
 
 
 def bn_win_opts_path(out):
@@ -1017,8 +1045,8 @@ def arms(a):
             _CUR["start_err"] = None
             extra = dict(case=a.case, arm=a.arm, arm_id=aid, arm_words=spec["words"], M=M, N=N, campaign=CAMPAIGN,
                          net=ninfo, substep_net=spec["substep_net"],
-                         fallback_schedule=(spec.get("opts") or {}).get("fallback_schedule", "halves"),
-                         warm_start=(spec.get("opts") or {}).get("warm_start", "off"),
+                         fallback_schedule=expected_options(spec)["fallback_schedule"],
+                         warm_start=expected_options(spec)["warm_start"],
                          code_commit=code_commit(), job=os.environ.get("SLURM_JOB_ID"),
                          node=os.environ.get("SLURMD_NODENAME"), device=C.device(), solve_tol=os.environ.get(
                              "S5_SOLVE_TOL"), reference=dict(base_dir=rrec["base_dir"], c_base=rrec["c_base"],
@@ -1031,8 +1059,8 @@ def arms(a):
             _CUR["steps"] = None
             if kind != "error":
                 opts = row.get("scheme_options") or {}
-                want_ = dict(warm_start="off", fallback_schedule="halves", substep_net=spec["substep_net"])
-                want_.update(spec.get("opts") or {})                 # an arm's own options override the base ones
+                want_ = expected_options(spec)                       # an arm's own options override the base ones;
+                #                                                      a rhem3 preset's switches override both (g10)
                 th_ = want_.pop("theta", None)                       # an RHEM2 keyword, not in sch.o: via floor_knobs
                 bad = {k: opts.get(k) for k, v in sorted(want_.items()) if opts and opts.get(k) != v}
                 sch_ = _CUR.get("sch")
@@ -1071,6 +1099,15 @@ def arms(a):
                     row["piece_rule"] = dict(theta=fk_["piece_theta"], power=row.get("piece_rule", {}).get("power"),
                                              floor=fk_["piece_floor"], cap=fk_["piece_stop_cap"], eref=fk_["piece_eref"])
                     row["inexact_rule"] = dict(eta=fk_["inexact_eta"], cap=fk_["inexact_cap"], floor=fk_["inexact_floor"])
+                if want_.get("preset") is not None:              # g10 (record): the preset name, its override and
+                    pr_ = getattr(sch_, "preset_record", None) or {}  # EVERY effective switch, from the live scheme
+                    from integrators.scheme import rhem3 as R3g
+                    row["rule_preset"] = dict(
+                        name=pr_.get("name"), override=pr_.get("override"),
+                        switches_effective={k: opts.get(k) for k in sorted(R3g.PRESETS[want_["preset"]])},
+                        switches_by_number=[dict(n=n_, words=w_, effective={k: opts.get(k) for k in d_})
+                                            for n_, w_, d_ in R3g.G10_SWITCHES] if want_["preset"] == "g10" else None,
+                        scheme_record=pr_)
                 row["start_errors"] = _CUR.get("start_err")
                 row.update(leaf_summary(row["steps_detail"], case.h))
                 row["window_h_rk3"] = int(case.spec["cend"])

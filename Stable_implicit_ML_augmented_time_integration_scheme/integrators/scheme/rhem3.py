@@ -294,8 +294,44 @@ OPTIONS = {
                                    # S5_SOLVE_TOL) and warm guesses; ledger: solve_r + solve_c counted, ONE gmres_it_pair per
                                    # lockstep iteration.  The two-step package's start members (den E3) unchanged.
                                    # 'off' = today (bit-identical)
+    # ---- named rule presets (spec experiments/S5_3d/spec/G10_LOCK_AND_FULLRUN_spec.md v1, Sanaa 4 Nov).  None = today
+    # (bit-identical: no option is touched).
+    "preset": None,                # None | 'g10': ONE option selects every switch of the preset (PRESETS[name]); the
+                                   # preset's switches WIN over every other option, explicit ones included (the g7 rule
+                                   # set's own pred 'rational' among them); rules must be 'g7'.  The only way to change a
+                                   # preset switch is preset_override
+    "preset_override": None,       # None | {switch: value}: replaces the named preset switches (keys must be preset keys;
+                                   # e.g. the identity stage's g10 minus switch 7 and minus the e_ref bug fix)
 }
-INEXACT_ETA = 0.1                                       # inexact: solve tolerance = 0.1 x the relative size of the update
+# g10 (LOCKED, spec G10_LOCK_AND_FULLRUN v1): g7 + these 7 switches.  Everything else is g7 / the driver's wiring (theta
+# 0.1, q cap 0.98, <= 3 slow passes, full-step floor newton_tol 1e-9, halves fallback depth <= 4, NN2 gate 0.2, the start
+# ramp with its 1e-7 stop, every other solve at S5_SOLVE_TOL), recorded per row by the drivers.
+G10_SWITCHES = (
+    (1, "J.f by finite difference everywhere", {"jf": "fd"}),
+    (2, "relative piece stop + the e_ref bug fix (e_ref capped by the last accepted estimate; theta stop also under the "
+        "old 1e-7 rule)", {"piece_stop": "relative", "piece_eref": "capped", "piece_stop_cap": 1.0e-7}),
+    (3, "quintic Hermite predictor, also right after a fallback", {"pred": "quintic", "pred_after_fallback": "free"}),
+    (4, "inexact solves on passes k >= 1", {"inexact": "on"}),
+    (5, "skip the full-dt attempt after a fallback", {"skip_after_fallback": "on"}),
+    (6, "warm-started shifted solves", {"warm_start": "on"}),
+    (7, "estimate without an extra shifted solve", {"est_mode": "bound"}))
+PRESETS = {"g10": {k: v for _n, _w, d in G10_SWITCHES for k, v in d.items()}}
+PRESET_RULES = {"g10": "g7"}                            # the rule set every preset is defined on top of
+
+
+def preset_switches(name, override=None):
+    """the EFFECTIVE switch values of preset `name` with `override` ({switch: value}, keys must be preset keys)"""
+    if name not in PRESETS:
+        raise ValueError("RHEM3: unknown preset %r (offered: %s)" % (name, ", ".join(sorted(PRESETS))))
+    sw = dict(PRESETS[name])
+    for k, v in (override or {}).items():
+        if k not in sw:
+            raise ValueError("RHEM3: preset_override key %r is not a switch of preset %s (%s)" % (k, name, sorted(sw)))
+        sw[k] = v
+    return sw
+
+
+INEXACT_ETA = 0.1                                      # inexact: solve tolerance = 0.1 x the relative size of the update
 INEXACT_CAP = 1e-6
 INEXACT_FLOOR = float(_os.environ.get("S5_SOLVE_TOL", "1e-10"))  # = the solves' own tolerance (rhs/jaxfluids_heat
 #                                                         SOLVE_TOL, same variable and default): never tighter
@@ -640,6 +676,16 @@ class RHEM3(R2.RHEM2):
             opts = dict(RULES_G7, **opts)
         self.o = dict(OPTIONS, **opts)
         o = self.o
+        self.preset_record = None
+        if o["preset"] is not None:                      # a named preset: its switches win (see OPTIONS['preset'])
+            assert o["rules"] == PRESET_RULES.get(o["preset"]), "preset %r needs rules %r (got %r)" % (
+                o["preset"], PRESET_RULES.get(o["preset"]), o["rules"])
+            assert o["preset_override"] is None or isinstance(o["preset_override"], dict), o["preset_override"]
+            sw = preset_switches(o["preset"], o["preset_override"])
+            o.update(sw)
+            self.preset_record = dict(name=o["preset"], override=dict(o["preset_override"] or {}), effective=dict(sw))
+        else:
+            assert o["preset_override"] is None, "preset_override needs a preset"
         assert o["rules"] in ("3d", "1d", "g7"), o["rules"]
         assert o["pred"] in ("rational", "quintic", "ml3", "nn1"), o["pred"]
         if o["pred"] == "nn1":
