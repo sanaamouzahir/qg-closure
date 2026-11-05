@@ -78,3 +78,13 @@ Total ≈ 3.5–5 GPU-h; limit 11:55 with requeue + resume (every row / match / 
 counter, option change, new option off default, halves with a fallback → each FAIL; (3) ref on a toy folder (grid,
 c_base, own error; T missing → refused); (4) RK3 matches not read as ARK3; (5) report on a toy OUT (flags missing rows /
 identity, no crash); (6) patch; (7) no jax. Static: py_compile, bash -n (slurm, stages). Temp dirs removed by the test.
+
+## D5. Commit, deploy, dry run, submit (5 Nov)
+- Commit 0ad7ca28 (path-limited, branch lowq-g10-20261105, pushed without force); `lowq_stamp.py --check` against HEAD:
+  63 gates ok; committed lowq.slurm has 0 CR bytes; reused gates identical to g10.slurm's.
+- deploy.sh --dest s5_trees/0ad7ca28 (socket checked through orcd_safe.sh first): DEPLOY OK 364 files.
+- Login-node dry run (DRYRUN=1, venv python): every sha gate ok, main-tree chain 21 ok, both net manifests ok, the
+  three references hold c 0 and T, identity row present, plan = spec Δt, import walk PASS (0 unlisted / 0 changed),
+  g10 preset loads without jax, lowq + lowq_report import without jax, every stage printed, rc 0.
+- squeue: none of our jobs queued -> submitted job 27993364 (lowq_g10; mit_preemptable, L40S, --exclude=node3006,
+  11:55:00, requeue + resume). Log: run_lowq/log/lowq_g10.27993364.log.
