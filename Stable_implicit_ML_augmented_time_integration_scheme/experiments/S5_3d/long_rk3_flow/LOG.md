@@ -1,0 +1,47 @@
+# long_rk3_flow — decision log
+
+## D1 (4 Nov): the task and the scope
+Sanaa asked for one very long fine-Δt RK3 run of the Kelvin–Helmholtz case and one of the Taylor–Green case at 64³, with the full fields saved and plots. The cases are KHr_64 and TGVL_64, the same ones as jobs 27818706 and 27911326. The branch is long-rk3-flow-20261104, off g10-fullrun-20261104 (a6355ac9). PLAN.md has the numbers.
+
+## D2: the number path is reused
+- The case comes from `s5_run.Case(name, refs=False)`, the E31 context. refs=False means no reference is needed to build the case.
+- The step is `rk3.make_rk3(case.prob._f, jit=jax.jit)`, called as `step(u, case.h / 4)` once per Python-loop step, as in hfa.py's ref stage.
+- No `lax.fori_loop` fusion, so the arithmetic stays bit-identical to the stored references.
+- The identity check is a record, not a gate on bit-equality. The stored E31 base references came from an earlier lane, and hfa only proved its last four steps bit-exact. So a roundoff-level difference is recorded, not fatal. Above a relative l2 of 1e-9, the case STOPs.
+
+## D3: T
+- KH: window 40,000 h_RK3 (t 1.600 → 16.94, ≈ 31 turnovers λ/ΔU).
+- TGV: window 25,000 h_RK3 (t* 2.64 → 25.1).
+- The physics estimates are in PLAN.md. The run is cheap (18.8 ms per step), so we err long.
+- The start is the case t0, not t = 0. The E31 context starts from the P3 state at t0, and t = 0 would need a different case setup, which the task excludes.
+
+## D4: cadence and sizes
+- Frames every 200 steps = 50 h_RK3: 801 KH and 501 TGV frames, 13.65 GB in the pool. That is under the 50 GB budget.
+- Every 5000 steps would give only 32 KH frames, too few for a smooth view.
+- Scalars every 10 steps, so the guard fires within 10 steps (the request was ≤ 100).
+- The frames double as resume checkpoints, so no separate checkpoint files are written.
+
+## D5: partition
+mit_preemptable, `--time=06:00:00`. The estimate is about 2 GPU-h, far below 12 h, so mit_normal_gpu is not needed. Requeue resumes from the last frame. A restart cap of 8 is written to STOPPED_RESTART_CAP.txt.
+
+## D6: plots
+- Made in the same job, as their own interpreter with no jax, after both cases.
+- Colour map: 'seismic', per the project plot rule. ω_z uses a scale symmetric about 0; |ω| runs from 0 to its max.
+- There is no mp4: ORCD has no ffmpeg and no imageio-ffmpeg. A PNG frame sequence is made instead.
+- Each figure has a caption .txt.
+- checks.json holds Parseval (Σ E(k) vs the kinetic-energy scalar) and the mass and total-energy drift. These are the independent consistency checks.
+
+## D7: tests
+Static checks only: py_compile, `bash -n`, the CR-byte check, `lrf_stamp.py --check`, and a matplotlib mathtext parse of every title formula (parser only, no data). No laptop simulation. The 13 sha gates match g10.slurm's for the shared files (s5_run, rk3, jaxfluids_heat, rhem2, fields3d, hfa_mainchain).
+
+## D8: fresh review (one reviewer, static reading)
+- The reviewer found no number-path or physics defects: the step, dt, case path, vorticity, KE, spectrum normalisation, guard and resume all read correctly.
+- One BLOCKER: a stale lrf.py sha pin. It was fixed by restamping after the last edit.
+- SHOULD-FIX items, all fixed:
+  - Identity record lost when a kill fell between a frame save and the meta write. The check now re-runs on resume if the record is missing, including at the k0 = 4c frame.
+  - The frame_extras entry for k0 and the restart entry could be lost the same way. Both are now written at resume.
+  - The plot folders mixed PNG with txt/json. Captions and checks.json now go to `<case>_captions/`, so the figure folders are PNG-only.
+- NITs fixed:
+  - assert N³·dV = 1 (the unit box), on which Parseval and the integrals depend;
+  - `meta.get("h_rk3", -1)`;
+  - the plots drop non-finite rows, such as the guard's row, before taking the drift maxima.
