@@ -94,3 +94,35 @@ switch-on transient, an RK3 cross-check that assumed RK3 immune to the kinks). C
 - the RK3 stock-vs-smooth check is record only (the production flux bends RK3 too); every other rule of section 3
   unchanged, the local-vs-global STOP included.
 4 processes (h3 KH / TGV x stock / smooth) on one L40S, 02:00:00 limit; job 1's h3 stage took 18 min at 32 h.
+
+## 6. Job 3 (ol3.slurm, 5 Nov late): every remaining candidate cause, verdict rules fixed BEFORE the run
+Why: job 2 confirms the flux kinks on KH / TGV (production formula 2.07 / 1.93, smooth flux 5.0, member 4.0). The
+coordinator (Sanaa's order): every other candidate is tested, not listed, in ONE bundled job, and a confirmed cause gets a
+smooth fix with its order shown. Code: code/ol3.py (march = ol.h3 on a modified f, aux = cheap checks), ol3_report.py
+(-> OUT/md/CAUSES.md). Windows: lead 24 h, window 48 h, Δt/h 2, 4, 8 (formula, member), RK3 0.5, 1, 2; c0 = 200
+(KH, TGV), 100 (heaters, hot bump: the stored reference files there). Floor 2e-11 as job 2.
+
+Arms (modified f, installed at c0 before the own reference): lflive = Rusanov flux with the live local wave speed
+max(|u_L|+c_L, |u_R|+c_R) (abs + max: kinks); lfsoft = Rusanov with the smooth local wave speed
+0.5(sqrt(u_L²+d²)+c_L + sqrt(u_R²+d²)+c_R), d = 0.1·mean c (the proposed fix: local dissipation, C-infinity);
+nolim = JAX-Fluids positivity flux limiter + interpolation limiter off; fix = nolim + lfsoft; stock.
+Processes (17, one L40S): march KH lflive / lfsoft, TGV lfsoft; H1, Q1a, hot bump × stock / nolim / fix (9);
+aux × 5 cases.
+
+Rules (LS slopes in the scheme norm, over usable points as ol.summarize):
+- **Wave-speed abs / max (KH decides).** CONFIRMED if lflive formula ≤ 2.6 and lfsoft ≥ 4.0; EXCLUDED if lflive ≥ 4.0
+  (the cap is HLLC-specific: the star-state branch); FIX FAILS if lfsoft < 3.5; else inconclusive. TGV lfsoft reported.
+- **Positivity limiters (each of H1, Q1a, hot bump).** EXCLUDED if the census finds no limited state over the span;
+  CONFIRMED if limiters fire, stock RK3 ≤ 1.5 and nolim RK3 ≥ 2.5; NOT THE SOLE CAUSE if they fire and nolim RK3 ≤ 1.5;
+  PARTIAL in between; nolim non-finite = positivity needs them (a smooth positivity treatment is required).
+  STOP (not read) if the heater stock RK3 order is outside 0.6–1.4: the short window does not reproduce the full-T
+  finding. ORDER RESTORED if the fix arm's formula slope ≥ 4.
+- **Heater source frozen within a step.** EXCLUDED if JAX-Fluids' compute_custom_forcing at t, t+h/2, t+h, t+100h, t+1
+  equals the frozen buffer bit for bit; else CONFIRMED.
+- **dt-dependence.** EXCLUDED as a Δt dependence if f with the closed-over dt ×0.5 / ×2 is bitwise unchanged on states
+  with no limited face (dt then enters only through the flux limiter, frozen at h_RK3 for every method); CONFIRMED otherwise.
+- **float32.** EXCLUDED if no f32 / f16 / bf16 variable appears in the jaxpr of f and of J v and f is float64.
+- **Boundary / ghost cells.** EXCLUDED if f commutes with periodic shifts (7, 13, 21, 32 cells; source subtracted) to
+  ≤ 1e-12 relative.  **t-dependence:** EXCLUDED if prob.f(u, 0) == prob.f(u, t0 + 1e3) bitwise.
+- Start mismatch (WENO5-Z states under the upwind-5 f): already decided by job 1 H5 (KH not, TGV mixed; job 2 from
+  exact history at c0 + 48 still 2.0): not retested.

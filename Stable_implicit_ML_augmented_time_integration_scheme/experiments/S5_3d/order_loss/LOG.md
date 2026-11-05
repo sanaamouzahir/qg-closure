@@ -109,3 +109,22 @@ repeats H1 with jax arrays.
   flux restores ≈ 5 / ≈ 4 on the resolved points; TGV smooth 3.1 = floor points; H4 shows J f is not the time
   derivative of f on the production flux.
 - Job 2 (ol2.slurm, PLAN section 5) built, committed, deployed, dry run; NOT submitted.
+
+## D5. Job 2 (28025536) result; job 3 built (every remaining cause, PLAN section 6)
+- Job 2 finished (rc of the report: STOP on the local-vs-global rule, as in job 1). Hand-computed pairs, scheme norm,
+  no-fallback rows: KH production formula 1.99, 1.45, 1.89, 2.77, 2.37 (LS 2.07), member LS 2.03; KH smooth formula
+  5.04, 4.99, 5.02, 5.02 (Δt/h 2→8), member ≈ 4.0; TGV production formula 1.93 / member 1.79; TGV smooth formula
+  4.7-5.0 (points under the 2e-11 floor rule, so the scripted slope is void), member ≈ 4.0 at Δt/h 6-12; RK3 3.0 on
+  both fluxes. The STOP rule assumes a smooth f (local = global + 1); on the production flux local ≈ global ≈ 2 is the
+  kink signature itself. Reading: the kinks of the production convective flux cap the order at 2; a smooth flux gives 5 / 4.
+- Static reading of the heater f (JAX-Fluids at the deployed tree): the heater is a CONSTANT source
+  Q = 8.36 exp(-r²/0.005) (Q1a 0.836), no t, no ramp; compute_custom_forcing evaluates the lambda on the mesh and
+  ignores the primitives, so freezing it at build time is exact. Positivity: NASA flux limiter = BINARY switch to the
+  first-order positive flux when a pseudo-step u ± 2 dt σ/dx F breaks ε (dt = the frozen state h_RK3); interpolation
+  limiter = binary switch to first-order face values when a face p < 1e-10 or ρ < 1e-12. A switch is a jump in f
+  (order 1 for every method), not a kink. Heater ambient p = 6e-4 with a ×1000 jump, front width 1/128 < dx = 1/64.
+  Records: Q1a RK3 error grows in one-step jumps (c 105→111→112: 4.55e-7 → 5.08e-7 → 5.62e-7, scheme norm);
+  the reference's own h/4-vs-h/8 difference is 5.3e-7 against an RK3 error of 1.86e-6 at Δt = h. No heater limiter census
+  exists in any record (E16 has only cell min p).
+- Job 3 = code/ol3.py + ol3_report.py + ol3.slurm, rules PLAN section 6 written before the run. Laptop test
+  (scratchpad t_ol3.py: import without jax, report on synthetic records incl. an empty OUT): pass.
