@@ -41,11 +41,15 @@ def test_h1_toy_order():
     assert p >= R.H1_FORMULA, (es, p)
 
 
+def _p1(x):
+    return None if x is None else x + 1
+
+
 def _h3(out, case, flux, rk3, formula, member):
     s = {"rk3": {"rel_l2": rk3, "scheme": rk3}, "march_formula": dict({"rel_l2": formula, "scheme": formula},
                                                                      **{"rel_" + k: formula for k in R.FIELDS}),
-         "march_member": {"rel_l2": member, "scheme": member}, "local_formula": {"rel_l2": formula + 1, "scheme": formula + 1},
-         "local_member": {"scheme": member + 1}}
+         "march_member": {"rel_l2": member, "scheme": member}, "local_formula": {"rel_l2": _p1(formula), "scheme": _p1(formula)},
+         "local_member": {"scheme": _p1(member)}}
     d = dict(complete=True, summary=s, ref={"self_err_rel_at_T": 1e-15}, marches=[], rk3=[], local=[])
     os.makedirs(os.path.join(out, "json"), exist_ok=True)
     json.dump(d, open(os.path.join(out, "json", "h3_%s_%s.json" % (case, flux)), "w"))
@@ -70,6 +74,8 @@ def test_h3_rules():
     assert _verdict(2.0, 5.0, rk3=2.0).startswith("HARNESS INVALID")
     assert _verdict(2.0, 3.8).startswith("INCONCLUSIVE")
     assert _verdict(2.0, 5.0, member=3.0).startswith("INCONCLUSIVE")
+    assert _verdict(None, 5.0).startswith("NO VERDICT")
+    assert _verdict(2.0, 5.0, member=None).startswith("NO VERDICT")
 
 
 def test_h4_rules():
@@ -82,7 +88,7 @@ def test_h4_rules():
             json.dump({"h2_bitwise": {}, "limiter_census": {}, "flux": {"stock": r, "smooth": r}},
                       open(os.path.join(out, "json", "h24_%s.json" % c), "w"))
         v2, v4 = R.h24_section(out, [])
-        assert v4.startswith("INCONSISTENT"), v4
+        assert v4.startswith("J v NOT THE DERIVATIVE"), v4
     finally:
         shutil.rmtree(out)
 

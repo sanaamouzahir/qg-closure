@@ -36,6 +36,11 @@ unset JAX_PLATFORMS
 echo "== order-loss job (GPU)  code root $CODE_ROOT (deployed: $(head -1 $CODE_ROOT/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  out $OUT"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_RESTART_COUNT:-0}${DRY:+  DRY RUN}"
 case "$OUT" in /orcd/pool/005/sanaamz/*) echo "== STOP: OUT $OUT lies inside a read-only input"; exit 4;; esac
+MAXRESTART=${OL_MAX_RESTARTS:-3}
+if [ -z "$DRY" ] && [ "${SLURM_RESTART_COUNT:-0}" -gt "$MAXRESTART" ]; then
+  mkdir -p "$OUT"; echo "restart cap $MAXRESTART reached at $(date) (job ${SLURM_JOB_ID:-none})" > "$OUT/STOPPED_RESTART_CAP.txt"
+  echo "== STOP: restart count ${SLURM_RESTART_COUNT} > $MAXRESTART"; exit 6
+fi
 NG=0
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
@@ -53,6 +58,11 @@ for c in KHr_64 TGV64; do
 done
 CD=$D/experiments/S5_3d/order_loss/code
 if [ -n "$DRY" ]; then
+  ( cd "$D" && $PY -B $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_importwalk.py ); wrc=$?
+  case $wrc in
+    0) echo "== import walk PASS (no unlisted / changed outside-tree module)";;
+    *) echo "== import walk rc $wrc: STOP"; exit 4;;
+  esac
   ( cd "$D" && $PY -B -c "import sys; sys.path.insert(0, '$CD'); import ol, ol_report; assert 'jax' not in sys.modules, 'ol import pulled in jax'; print('== ol imports (no jax):', ol.C0, ol.WIN, ol.M_FORMULA, ol.M_RK3)" ) || { echo "== STOP: ol.py does not import"; exit 4; }
   ( cd "$D" && $PY -B -c "import sys; sys.path.insert(0, '$CD'); import ol; b, m, src = ol.probe_opts_checked(); assert 'jax' not in sys.modules; print('== probe options source:', src)" ) || { echo "== STOP: probe options differ from fs.probe_opts"; exit 4; }
   echo "== DRY RUN: would launch 8 processes (h1 numpy, h1 jax, h24 KHr_64 / TGVL_64, h3 KHr_64 / TGVL_64 x stock / smooth) then the report"
@@ -61,19 +71,19 @@ fi
 $PY -c "import jax; d = jax.devices()[0]; assert d.platform == 'gpu', d; print('== GPU visible to JAX:', d.device_kind)" || { echo "== NO GPU visible to JAX: refusing to run"; exit 3; }
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
-export XLA_PYTHON_CLIENT_MEM_FRACTION=0.13
+export XLA_PYTHON_CLIENT_MEM_FRACTION=0.11   # 7 GPU processes x 0.11 (h1 numpy runs on the CPU)
 mkdir -p "$OUT/log" "$OUT/json"
 cd $D
 PIDS=()
-launch() { local name=$1; shift; echo "== launch $name: $*  $(date)"; timeout 9600 $PY -B $CD/ol.py "$@" --out "$OUT" > "$OUT/log/$name.log" 2>&1 & PIDS+=("$!:$name"); }
-launch h1_numpy h1 --xp numpy
-launch h1_jax h1 --xp jax
-launch h24_KH h24 --case KHr_64
-launch h24_TGV h24 --case TGVL_64
-launch h3_KH_stock h3 --case KHr_64 --flux stock
-launch h3_KH_smooth h3 --case KHr_64 --flux smooth
-launch h3_TGV_stock h3 --case TGVL_64 --flux stock
-launch h3_TGV_smooth h3 --case TGVL_64 --flux smooth
+launch() { local name=$1 plat=$2; shift 2; echo "== launch $name ($plat): $*  $(date)"; if [ "$plat" = cpu ]; then set -- env JAX_PLATFORMS=cpu timeout 9600 $PY -B $CD/ol.py "$@"; else set -- timeout 9600 $PY -B $CD/ol.py "$@"; fi; "$@" --out "$OUT" > "$OUT/log/$name.log" 2>&1 & PIDS+=("$!:$name"); }
+launch h1_numpy cpu h1 --xp numpy
+launch h1_jax gpu h1 --xp jax
+launch h24_KH gpu h24 --case KHr_64
+launch h24_TGV gpu h24 --case TGVL_64
+launch h3_KH_stock gpu h3 --case KHr_64 --flux stock
+launch h3_KH_smooth gpu h3 --case KHr_64 --flux smooth
+launch h3_TGV_stock gpu h3 --case TGVL_64 --flux stock
+launch h3_TGV_smooth gpu h3 --case TGVL_64 --flux smooth
 rc=0
 for x in "${PIDS[@]}"; do
   p=${x%%:*}; n=${x##*:}; wait "$p"; r=$?; echo "== $n finished rc $r  $(date)"; [ "$r" = 0 ] || rc=1

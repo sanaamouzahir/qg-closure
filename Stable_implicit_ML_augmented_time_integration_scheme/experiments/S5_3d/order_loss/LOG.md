@@ -78,4 +78,17 @@ written: there is no code bug to fix in the scheme. The decisive GPU job (PLAN.m
 repeats H1 with jax arrays.
 
 ## D3. The job (PLAN.md), review, commit, deploy, submit
-(entries below)
+- First commit b64a4cf1 (PLAN v1, code, tests). Fresh-context review (a separate reviewer agent, code only): 6
+  must-fix items, all fixed before any run:
+  1. error floor at small Δt (an order-5 error at Δt/h 1 over 32 h can sit at the 1e-12 stop floors) -> point used
+     only above max(1e-12, 10 x ref self-error), floor-control rerun at Δt/h 1 with tighter stops, >= 3 points or no
+     slope;
+  2. step-count bias (the exact start used 2 of the window's steps: 30/14/6/2 steps, LS bias -0.29) -> the window is
+     [c0+16, c0+48] and the history sits before it: every arm takes 32/Δt steps;
+  3. the local member rows were all dropped (member steps always carry substep_fallback) -> fell_back None there;
+  4. the limiter census would fail on the unbound e17 jnp -> the E31 runner's guard (Z.L.jnp = Z.jnp);
+  5. the H2 rule left out the only non-trivial check (fresh jit after L at another point) -> included;
+  6. missing / None slopes read as pass or fail -> NO VERDICT; the PLAN consistency checks implemented as STOPs.
+  Also: FD at s = 1e-1 dropped and minima over finite values; h/16 check keeps only the end state; GPU memory 7 x 0.11
+  (h1 numpy on the CPU); census on both fluxes over 48 h; J v changed-check for the smooth patch; restart cap; the
+  import walk in the dry run; kcache.py gated. test_ol 4/4 (new no-verdict cases).

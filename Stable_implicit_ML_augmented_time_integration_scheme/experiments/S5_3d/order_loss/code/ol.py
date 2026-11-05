@@ -34,11 +34,15 @@ for _d in (SI, os.path.join(S5, "faster_scheme", "code"), os.path.join(S5, "nn12
         sys.path.insert(0, _d)
 
 C0 = 200                                   # window start c0 (h_RK3 units; stored reference files at integer c <= 400 / 600)
-WIN = 32                                   # window length (h_RK3); every dt / h below divides it
+WIN = 32                                   # measured window length (h_RK3); every dt / h below divides it
+LEAD = 16                                  # the window is [c0 + LEAD, c0 + LEAD + WIN]: the formula's exact history
+#   starts at c0 + LEAD - 2 dt (dt <= 8 h), so EVERY arm takes exactly WIN / dt steps over the same window (review
+#   item 2: without it the formula took WIN / dt - 2 steps, a -0.29 bias of the LS slope)
+REFWIN = LEAD + WIN                        # the reference runs over [c0, c0 + REFWIN]
 M_FORMULA = (1, 2, 4, 8)                   # dt / h_RK3 of the formula and member marches (8: acoustic CFL ~0.4, KH)
 M_RK3 = (0.5, 1, 2)                        # RK3 control
 REF_SUB = 32                               # reference: RK3 at h / 32 (check run at h / 16)
-FD_S = (1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9)
+FD_S = (1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9)
 TFD_K = (1, 2, 4, 8, 16, 32)               # time-FD half spacings delta = k h / 32
 SMOOTH_S = (1, 2, 4, 8, 16)                # third-difference spacings in h / 32 (reference lattice)
 FIELDS = ("rho", "rho_u", "rho_v", "rho_w", "E")
@@ -82,6 +86,12 @@ def pair_slopes(xs, ys):
         a, b = ys[i], ys[i + 1]
         out.append(math.log(b / a) / math.log(xs[i + 1] / xs[i]) if (a and b and a > 0 and b > 0) else None)
     return out
+
+
+def fmin(xs):
+    """the smallest FINITE value (None when none)"""
+    v = [x for x in xs if x is not None and math.isfinite(x)]
+    return min(v) if v else None
 
 
 def git_commit():
@@ -301,6 +311,7 @@ def install_smooth_flux(case, jax, u_at):
     rho, vel, p, c = prims(case, u_at)
     alpha0 = float(jnp.max(jnp.max(jnp.abs(vel), axis=0) + c))
     f_before = case.prob._f(u_at)
+    j_before = case.prob.jvp(u_at, f_before)
     em = rsol.equation_manager
 
     def lf(primitives_L, primitives_R, conservatives_L, conservatives_R, axis, **kw):
@@ -311,11 +322,13 @@ def install_smooth_flux(case, jax, u_at):
     jax.clear_caches()
     f_after = case.prob._f(u_at)
     d = float(jnp.linalg.norm(f_after - f_before) / jnp.linalg.norm(f_before))
+    dj = float(jnp.linalg.norm(case.prob.jvp(u_at, f_before) - j_before) / jnp.linalg.norm(j_before))
     ok = bool(jnp.all(jnp.isfinite(f_after)))
-    info = dict(riemann_solver_class=type(rsol).__name__, alpha0=alpha0, rel_change_of_f=d, finite=ok,
+    info = dict(riemann_solver_class=type(rsol).__name__, alpha0=alpha0, rel_change_of_f=d, rel_change_of_jv=dj,
+                finite=ok,
                 rule="central flux + 0.5 alpha0 (U_R - U_L), alpha0 frozen at u(c0)")
-    if not ok or not d > 1e-10:
-        raise RuntimeError("smooth flux patch not active (rel change of f %.3g, finite %s)" % (d, ok))
+    if not ok or not d > 1e-10 or not dj > 1e-10:
+        raise RuntimeError("smooth flux patch not active (rel change of f %.3g, of J v %.3g, finite %s)" % (d, dj, ok))
     return info
 
 
@@ -327,7 +340,7 @@ def ref_lattice(case, jax, u0, sub, keep_every):
     hh = case.h / sub
     out = {0.0: u0}
     u = u0
-    for j in range(1, WIN * sub + 1):
+    for j in range(1, REFWIN * sub + 1):
         u = step(u, hh)
         if j % keep_every == 0:
             out[j / float(sub)] = u
@@ -376,26 +389,15 @@ def h24(a):
         h2["error"] = "%s: %s" % (type(ex).__name__, str(ex)[:300])
     out["h2_bitwise"] = h2
     say("h24 %s H2 bitwise: %s" % (a.case, h2))
-    # positivity-limiter census (JAX-Fluids counters of the counted f) along the stock reference, every h/4 over 8 h
-    try:
-        fc = jax.jit(case.R31.Z.L.make_counted(case.cx.ops.RC))
-        lat = ref_lattice_short(case, jax, u, 8)
-        cnt = []
-        for k in sorted(lat):
-            r, c = fc(lat[k])
-            cnt.append([float(c[0]), float(c[1])])
-        out["limiter_census"] = dict(n_states=len(cnt), spacing_h=0.25, max_interp_limited=max(x[0] for x in cnt),
-                                     max_flux_limiter_sum=max(x[1] for x in cnt),
-                                     counted_f_vs_prob_f=bits(fc(u)[0], pr._f(u)))
-    except Exception as ex:                               # noqa: BLE001
-        out["limiter_census"] = dict(error="%s: %s" % (type(ex).__name__, str(ex)[:300]))
-    say("h24 %s limiter census: %s" % (a.case, out["limiter_census"]))
+    out["limiter_census"] = {"stock": limiter_census(case, jax, u)}
+    say("h24 %s limiter census stock: %s" % (a.case, out["limiter_census"]["stock"]))
     # ---- H4 + smoothness, stock then smooth flux
     for flux in ("stock", "smooth"):
         rec = {}
         try:
             if flux == "smooth":
                 rec["install"] = install_smooth_flux(case, jax, u)
+                out["limiter_census"]["smooth"] = limiter_census(case, jax, u)
             rec.update(h4_block(case, jax, jnp, FS, RF, u, u1))
         except Exception as ex:                           # noqa: BLE001
             rec["error"] = "%s: %s\n%s" % (type(ex).__name__, str(ex)[:300], traceback.format_exc()[-1500:])
@@ -407,6 +409,30 @@ def h24(a):
     out["complete"] = True
     wjson(fp, out)
     return 0
+
+
+def limiter_census(case, jax, u):
+    """JAX-Fluids' positivity counters (interpolation-limited faces, flux-limiter sum) of the counted f (e17
+    make_counted on the live residual) every h/4 over the whole reference span REFWIN h from u; record only"""
+    try:
+        Z = case.R31.Z
+        if getattr(Z.L, "jnp", None) is None:            # the E31 runner's own guard (e31_run_x4r2_v3.py:781-782)
+            Z.L.jnp = Z.jnp
+        fc = jax.jit(Z.L.make_counted(case.cx.ops.RC))
+        from integrators.baseline import rk3 as RK
+        step = RK.make_rk3(case.prob._f, jit=jax.jit)
+        uu, cnt = u, []
+        for j in range(4 * REFWIN + 1):
+            if j:
+                uu = step(uu, case.h / 4)
+            r, c = fc(uu)
+            cnt.append([float(c[0]), float(c[1])])
+        return dict(n_states=len(cnt), spacing_h=0.25, span_h=REFWIN, max_interp_limited=max(x[0] for x in cnt),
+                    max_flux_limiter_sum=max(x[1] for x in cnt),
+                    n_states_limited=sum(1 for x in cnt if x[0] > 0 or x[1] > 0),
+                    counted_f_vs_prob_f=float(jax.numpy.max(jax.numpy.abs(fc(u)[0] - case.prob._f(u)))))
+    except Exception as ex:                               # noqa: BLE001
+        return dict(error="%s: %s" % (type(ex).__name__, str(ex)[:300]))
 
 
 def ref_lattice_short(case, jax, u0, span_h):
@@ -450,7 +476,7 @@ def h4_block(case, jax, jnp, FS, RF, u, u1):
         out["fd"].append({"v": vname, "s": list(FD_S), "fwd_rel": fw, "cen_rel": ce, "cen_rel_per_field": fwf,
                           "fwd_slope_1e-2_1e-5": ls_slope(FD_S[i2:i5 + 1], fw[i2:i5 + 1]),
                           "cen_slope_1e-2_1e-4": ls_slope(FD_S[i2:i4 + 1], ce[i2:i4 + 1]),
-                          "fwd_min": min(fw), "cen_min": min(ce)})
+                          "fwd_min": fmin(fw), "cen_min": fmin(ce)})
     # trajectory: RK3 h/32 from u over 2 h (fine lattice kept), centre t* = c0 + 1 h
     from integrators.baseline import rk3 as RK
     step = RK.make_rk3(pr._f, jit=jax.jit)
@@ -507,20 +533,22 @@ def h3(a):
         out["install"] = install_smooth_flux(case, jax, u0)
     tw = time.perf_counter()
     ref = ref_lattice(case, jax, u0, REF_SUB, REF_SUB)            # integer-h states, RK3 h/32
-    chk = ref_lattice(case, jax, u0, REF_SUB // 2, REF_SUB // 2)  # RK3 h/16 (reference self-error)
-    out["ref"] = dict(sub=REF_SUB, wall_s=time.perf_counter() - tw,
-                      self_err_rel_at_T=float(jnp.linalg.norm(chk[float(WIN)] - ref[float(WIN)]) /
-                                              jnp.linalg.norm(ref[float(WIN)])) / 7.0)
+    chk = ref_lattice(case, jax, u0, REF_SUB // 2, REF_SUB // 2 * REFWIN)[float(REFWIN)]   # RK3 h/16, end only
+    out["ref"] = dict(sub=REF_SUB, wall_s=time.perf_counter() - tw, window=[LEAD, REFWIN],
+                      self_err_rel_at_T=float(jnp.linalg.norm(chk - ref[float(REFWIN)]) /
+                                              jnp.linalg.norm(ref[float(REFWIN)])) / 7.0)
+    del chk
     if a.flux == "stock":                                         # harness: vs the stored E31 h/4 reference files
         dd = []
-        for k in (1, 8, WIN):
+        for k in (1, 8, REFWIN):
             us = case.ref_state(C0 + k)
             if us is not None:
                 dd.append([k, float(jnp.linalg.norm(us - ref[float(k)]) / jnp.linalg.norm(us))])
         out["ref"]["vs_stored_h4"] = dd
     say("h3 %s %s reference: %s" % (a.case, a.flux, out["ref"]))
     wjson(fp, out)
-    uT = ref[float(WIN)]
+    uT = ref[float(REFWIN)]
+    cs = float(LEAD)                                              # the measured window starts at c0 + LEAD
     base, member = FS.probe_opts()
 
     def exact_fn(t0_, dt_):
@@ -530,14 +558,19 @@ def h3(a):
             raise TypeError("exact start off the integer-h lattice: %g %g" % (k1, k2))
         return ref[float(round(k1))], ref[float(round(k2))]
     # global: march over the window from exact history
-    for kind, opts in (("formula", base), ("member", member)):
-        for m in M_FORMULA:
+    fl = dict(base, theta=1.0e-6, newton_tol=1.0e-14, piece_floor=1.0e-14, piece_abs_tol=1.0e-14, start_tol=1.0e-14,
+              piece_theta=1.0e-6)                                 # floor control (review item 1): 1000x tighter stops
+    runs = [("formula", base, m) for m in M_FORMULA] + [("member", member, m) for m in M_FORMULA] + \
+        [("formula_floorctl", fl, M_FORMULA[0])]
+    for kind, opts, m in runs:
+        if True:
             rec = dict(kind=kind, dt_over_h=m)
             tw = time.perf_counter()
             try:
                 sch = NJ.scheme(case, opts=dict(opts, start_exact="on"))
                 sch.exact_start_fn = exact_fn
-                res = M3.march(sch, u0, t0, m * case.h, t0 + WIN * case.h, start="ramp1d")
+                c_st = cs - 2 * m          # exact history at cs - 2m, cs - m, cs: WIN / m steps over [cs, cs + WIN]
+                res = M3.march(sch, ref[c_st], t0 + c_st * case.h, m * case.h, t0 + REFWIN * case.h, start="ramp1d")
                 case.prob.take()
                 rec.update(status=res["status"], t_end_over_h=(float(res["t"]) - t0) / case.h,
                            n_subfb=int(sch.cnt.d.get("n_subfb", 0)), err=FS.err_rec(res["u"], uT, RF, case.prob.norm),
@@ -559,7 +592,7 @@ def h3(a):
                 S, _ = sch.exact_history(ref[0.0], ref[float(m)], ref[float(2 * m)], t0, m * case.h)
                 S2, rr = sch.step(S, m * case.h)
                 case.prob.take()
-                rec.update(fell_back=bool(rr.get("substep_fallback")), err=FS.err_rec(S2["u"], ref[float(3 * m)], RF,
+                rec.update(fell_back=(bool(rr.get("substep_fallback")) if kind == "formula" else None), err=FS.err_rec(S2["u"], ref[float(3 * m)], RF,
                                                                                          case.prob.norm))
             except Exception as ex:                       # noqa: BLE001
                 rec["error"] = "%s: %s" % (type(ex).__name__, str(ex)[:300])
@@ -569,7 +602,7 @@ def h3(a):
     step = RK.make_rk3(case.prob._f, jit=jax.jit)
     for m in M_RK3:
         n = int(round(WIN / m))
-        uu = u0
+        uu = ref[cs]
         for _ in range(n):
             uu = step(uu, m * case.h)
         out["rk3"].append(dict(dt_over_h=m, n=n, err=FS.err_rec(uu, uT, RF, case.prob.norm)))
@@ -581,30 +614,55 @@ def h3(a):
 
 
 ERR_KEYS = ("rel_l2", "scheme") + tuple("rel_" + f for f in FIELDS)
-ERR_MIN = 1e-13                                          # errors below this are not used for a slope (round-off)
+ERR_MIN = 1e-12                                          # errors below this are not used for a slope (stop / solve
+#   floors of 1e-12 accumulate over up to 32 steps; review item 1)
+
+
+MIN_POINTS = 3                                           # a slope needs >= 3 usable Delta t (review item 1)
+FLOOR_TOL = 0.1                                          # floor control: |e(tight) - e(base)| <= 0.1 e(base) at dt_min
 
 
 def summarize(out):
     """LS slopes per (kind, error key): marches over M_FORMULA (fallback rows excluded for the formula), local over
-    M_FORMULA, RK3 over M_RK3"""
+    M_FORMULA, RK3 over M_RK3.  A point is used only when its error is > max(ERR_MIN, 10 x the reference self-error);
+    the formula's smallest-dt point also needs the floor control to agree (FLOOR_TOL); a slope with fewer than
+    MIN_POINTS points is None (no verdict)"""
     s = {}
+    floor = max(ERR_MIN, 10.0 * float((out.get("ref") or {}).get("self_err_rel_at_T") or 0.0))
+    ctl = [r for r in out["marches"] if r["kind"] == "formula_floorctl"]
+    b1 = [r for r in out["marches"] if r["kind"] == "formula" and r["dt_over_h"] == M_FORMULA[0]]
+    floored = None
+    if ctl and b1 and (ctl[0].get("err") or {}).get("scheme") and (b1[0].get("err") or {}).get("scheme"):
+        e0, e1 = b1[0]["err"]["scheme"], ctl[0]["err"]["scheme"]
+        floored = abs(e1 - e0) > FLOOR_TOL * e0
+    s["floor"] = dict(err_floor_used=floor, floor_control_rel_change=(
+        abs(ctl[0]["err"]["scheme"] - b1[0]["err"]["scheme"]) / b1[0]["err"]["scheme"]) if floored is not None else None,
+        smallest_dt_formula_floored=floored)
 
     def slope(rows, xs_key, use):
-        res = {}
+        res, npts = {}, {}
         for k in ERR_KEYS:
             xs, ys = [], []
             for r in rows:
                 e = (r.get("err") or {}).get(k)
-                if use(r) and e is not None and e > ERR_MIN:
+                if use(r) and e is not None and math.isfinite(e) and e > floor:
                     xs.append(r[xs_key])
                     ys.append(e)
-            res[k] = ls_slope(xs, ys)
+            res[k] = ls_slope(xs, ys) if len(xs) >= MIN_POINTS else None
+            npts[k] = len(xs)
+        res["n_points"] = npts
         return res
-    for kind in ("formula", "member"):
-        s["march_" + kind] = slope([r for r in out["marches"] if r["kind"] == kind], "dt_over_h",
-                                   lambda r: r.get("status") in ("ok",) and not (r["kind"] == "formula" and r.get("n_subfb")))
-        s["local_" + kind] = slope([r for r in out["local"] if r["kind"] == kind], "dt_over_h",
-                                   lambda r: not r.get("fell_back"))
+
+    def ok_formula(r):
+        return (r.get("status") == "ok" and not r.get("n_subfb")
+                and not (r["dt_over_h"] == M_FORMULA[0] and floored is not False))
+    s["march_formula"] = slope([r for r in out["marches"] if r["kind"] == "formula"], "dt_over_h", ok_formula)
+    s["march_member"] = slope([r for r in out["marches"] if r["kind"] == "member"], "dt_over_h",
+                              lambda r: r.get("status") == "ok")
+    s["local_formula"] = slope([r for r in out["local"] if r["kind"] == "formula"], "dt_over_h",
+                               lambda r: not r.get("fell_back") and "error" not in r)
+    s["local_member"] = slope([r for r in out["local"] if r["kind"] == "member"], "dt_over_h",
+                              lambda r: "error" not in r)
     s["rk3"] = slope(out["rk3"], "dt_over_h", lambda r: True)
     return s
 

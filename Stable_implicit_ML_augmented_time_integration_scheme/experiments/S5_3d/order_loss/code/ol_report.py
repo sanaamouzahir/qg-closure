@@ -15,6 +15,7 @@ H3_LOSS, H3_SMOOTH_F, H3_SMOOTH_M = 3.0, 4.3, 3.5
 H4_FWD_LO, H4_FWD_HI, H4_FWD_MIN = 0.8, 1.2, 1e-6
 H4_CEN_LO, H4_CEN_HI, H4_STALL = 1.6, 2.4, 1e-4
 TFD_SMOOTH, TFD_KINK = 1.6, 1.2
+CONS_REF, CONS_RK3, CONS_LOC_LO, CONS_LOC_HI = 1e-10, 0.3, 0.3, 1.7      # PLAN section 3 consistency (STOP rules)
 
 
 def load(out, name):
@@ -43,7 +44,7 @@ def h1_section(out, L):
                                                     f(o["ls"]), ", ".join(f(p) for p in o["pairs"])))
             if o["arm"] in ("order", "member"):
                 thr = H1_FORMULA if o["arm"] == "order" else H1_MEMBER
-                verdict.append(o["ls"] is not None and o["ls"] >= thr)
+                verdict.append(None if o["ls"] is None else o["ls"] >= thr)
     if None in verdict or not verdict:
         v = "no verdict (missing rows)"
     elif all(verdict):
@@ -68,18 +69,22 @@ def h24_section(out, L):
             missing = True
             continue
         b = d.get("h2_bitwise", {})
-        lc = d.get("limiter_census", {})
+        lcs = d.get("limiter_census", {}) or {}
+        lc = lcs.get("stock") or {}
         keys = ("f_after_other_f", "f_after_jvp", "f_after_L_build_and_solve", "f_t_dependence",
                 "f_vs_fresh_jit_of_pure_residual", "jvp_repeat", "scheme_f_t_dependence")
         L.append("| %s | %s | %s |" % (c, " | ".join(f(b.get(k), "%.1e") for k in keys),
-                                       b.get("error") or ("%s / %s" % (lc.get("max_interp_limited"), lc.get("max_flux_limiter_sum"))
-                                                          if "error" not in lc else "census error: " + lc["error"][:80])))
+                                       b.get("error") or "; ".join(
+                                           "%s %s / %s" % (fl_, x.get("max_interp_limited"), x.get("max_flux_limiter_sum"))
+                                           if "error" not in x else "%s census error: %s" % (fl_, x["error"][:80])
+                                           for fl_, x in sorted(lcs.items()))))
         if "error" in b:
             missing = True
         else:
-            pure.append(all(b.get(k) == 0.0 for k in keys[:4] + keys[5:]))
-        if "error" not in lc:
-            lim_on.append((lc.get("max_interp_limited") or 0) > 0 or (lc.get("max_flux_limiter_sum") or 0) > 0)
+            pure.append(all(b.get(k) == 0.0 for k in keys))
+        for x in lcs.values():
+            if x and "error" not in x:
+                lim_on.append((x.get("max_interp_limited") or 0) > 0 or (x.get("max_flux_limiter_sum") or 0) > 0)
     if missing or not pure:
         v2 = "no verdict (missing)"
     elif all(pure):
@@ -112,9 +117,10 @@ def h24_section(out, L):
                     ", ".join(f(y) for y in r.get("smooth_slopes", []))))
                 if fl == "stock":
                     a_, b_ = x["fwd_slope_1e-2_1e-5"], x["cen_slope_1e-2_1e-4"]
-                    ok4.append(a_ is not None and H4_FWD_LO <= a_ <= H4_FWD_HI and x["fwd_min"] <= H4_FWD_MIN
-                               and b_ is not None and H4_CEN_LO <= b_ <= H4_CEN_HI)
-                    stall.append(x["fwd_min"] >= H4_STALL)
+                    m_ = x["fwd_min"]
+                    ok4.append(None if (a_ is None or b_ is None or m_ is None) else
+                               (H4_FWD_LO <= a_ <= H4_FWD_HI and m_ <= H4_FWD_MIN and H4_CEN_LO <= b_ <= H4_CEN_HI))
+                    stall.append(None if m_ is None else m_ >= H4_STALL)
             tfd[(c, fl)] = r.get("tfd_slope")
             cen = r.get("census") or {}
             sc = (r.get("smooth_cells") or {})
@@ -124,10 +130,10 @@ def h24_section(out, L):
                          f((sc.get("all") or {}).get("share_slope_below_2")),
                          f((sc.get("in_mask") or {}).get("share_slope_below_2")),
                          f((sc.get("out_mask") or {}).get("share_slope_below_2"))))
-    if not ok4:
-        v4 = "no verdict (missing)"
+    if not ok4 or None in ok4 or None in stall:
+        v4 = "no verdict (missing or non-finite FD rows)"
     elif any(stall):
-        v4 = "INCONSISTENT: the forward-FD difference stalls >= %.0e (rule). H4 CONFIRMED: J v is not the derivative of f." % H4_STALL
+        v4 = "J v NOT THE DERIVATIVE OF f: the forward-FD difference stalls >= %.0e (rule). H4 CONFIRMED: J v is not the derivative of f." % H4_STALL
     elif all(ok4):
         v4 = "J v is the derivative of f (forward slope in [%.1f, %.1f] down to <= %.0e, central slope in [%.1f, %.1f]). " \
              "H4 EXCLUDED." % (H4_FWD_LO, H4_FWD_HI, H4_FWD_MIN, H4_CEN_LO, H4_CEN_HI)
@@ -187,27 +193,53 @@ def h3_section(out, L):
         L.append("\n**Verdict H3:** " + v + "\n")
         return v
     valid = all(s["rk3"]["scheme"] is not None and H3_RK3_LO <= s["rk3"]["scheme"] <= H3_RK3_HI for s in S.values())
+    st = [S[(c, "stock")]["march_formula"]["scheme"] for c in CASES]
+    sm = [S[(c, "smooth")]["march_formula"] for c in CASES]
+    smm = [S[(c, "smooth")]["march_member"] for c in CASES]
     if not valid:
-        v = "HARNESS INVALID: an RK3 control is outside [%.1f, %.1f]; no verdict." % (H3_RK3_LO, H3_RK3_HI)
+        v = "HARNESS INVALID: an RK3 control is outside [%.1f, %.1f] or has < 3 usable points; no verdict." % (
+            H3_RK3_LO, H3_RK3_HI)
+    elif None in st:
+        v = "NO VERDICT: a production-flux formula slope has < 3 usable points (floor / fallbacks): %s." % st
+    elif all(x > H3_LOSS for x in st):
+        v = "NOT REPRODUCED: the production flux keeps order > %.1f from exact states in a short window (%s). The " \
+            "order loss lives outside one window from exact states (long march, start, fallbacks)." % (
+                H3_LOSS, [f(x) for x in st])
+    elif not all(x <= H3_LOSS for x in st):
+        v = "INCONCLUSIVE: reproduced in one case only (%s)." % [f(x) for x in st]
+    elif any(x["scheme"] is not None and x["scheme"] <= H3_LOSS for x in sm):
+        v = "KINKS DO NOT CAUSE IT: the smooth flux still gives formula p <= %.1f (%s). H3 EXCLUDED." % (
+            H3_LOSS, [f(x["scheme"]) for x in sm])
+    elif any(x["scheme"] is None or x["rel_l2"] is None for x in sm) or any(x["scheme"] is None for x in smm):
+        v = "NO VERDICT: a smooth-flux slope has < 3 usable points (formula %s, member %s)." % (
+            [f(x["scheme"]) for x in sm], [f(x["scheme"]) for x in smm])
+    elif all(x["scheme"] >= H3_SMOOTH_F and x["rel_l2"] >= H3_SMOOTH_F for x in sm) and all(
+            x["scheme"] >= H3_SMOOTH_M for x in smm):
+        v = "KINKS CAUSE IT: production flux formula p %s <= %.1f, smooth flux formula p %s >= %.1f and member %s >= " \
+            "%.1f in both cases. H3 CONFIRMED." % ([f(x) for x in st], H3_LOSS, [f(x["scheme"]) for x in sm],
+                                                  H3_SMOOTH_F, [f(x["scheme"]) for x in smm], H3_SMOOTH_M)
     else:
-        st = [S[(c, "stock")]["march_formula"]["scheme"] for c in CASES]
-        sm = [S[(c, "smooth")]["march_formula"] for c in CASES]
-        smm = [S[(c, "smooth")]["march_member"] for c in CASES]
-        reproduced = all(x is not None and x <= H3_LOSS for x in st)
-        if not any(x is not None and x <= H3_LOSS for x in st):
-            v = "NOT REPRODUCED: the production flux keeps order > %.1f from exact states in a short window (%s). The " \
-                "order loss lives outside one window from exact states (long march, start, fallbacks)." % (H3_LOSS, st)
-        elif reproduced and all(x["scheme"] is not None and x["scheme"] >= H3_SMOOTH_F and x["rel_l2"] is not None
-                                and x["rel_l2"] >= H3_SMOOTH_F for x in sm) and all(
-                x["scheme"] is not None and x["scheme"] >= H3_SMOOTH_M for x in smm):
-            v = "KINKS CAUSE IT: production flux formula p %s <= %.1f, smooth flux formula p %s >= %.1f and member %s >= " \
-                "%.1f in both cases. H3 CONFIRMED." % ([f(x) for x in st], H3_LOSS, [f(x["scheme"]) for x in sm],
-                                                      H3_SMOOTH_F, [f(x["scheme"]) for x in smm], H3_SMOOTH_M)
-        elif any(x["scheme"] is not None and x["scheme"] <= H3_LOSS for x in sm):
-            v = "KINKS DO NOT CAUSE IT: the smooth flux still gives formula p <= %.1f (%s). H3 EXCLUDED." % (
-                H3_LOSS, [f(x["scheme"]) for x in sm])
-        else:
-            v = "INCONCLUSIVE (stock %s, smooth %s)." % ([f(x) for x in st], [f(x["scheme"]) for x in sm])
+        v = "INCONCLUSIVE (stock %s, smooth formula %s, smooth member %s)." % (
+            [f(x) for x in st], [f(x["scheme"]) for x in sm], [f(x["scheme"]) for x in smm])
+    # PLAN section 3 consistency checks: a failure is a STOP, never a verdict
+    stops = []
+    for c in CASES:
+        d = load(out, "h3_%s_stock" % c) or {}
+        for k, dd in (d.get("ref") or {}).get("vs_stored_h4", []):
+            if dd is None or dd > CONS_REF:
+                stops.append("%s: in-job reference vs stored h/4 file at c0 + %s differs by %s > %.0e" % (c, k, dd, CONS_REF))
+        a_, b_ = S[(c, "stock")]["rk3"]["scheme"], S[(c, "smooth")]["rk3"]["scheme"]
+        if a_ is not None and b_ is not None and abs(a_ - b_) > CONS_RK3:
+            stops.append("%s: RK3 order stock %.2f vs smooth %.2f differ by > %.1f" % (c, a_, b_, CONS_RK3))
+        for fl in ("stock", "smooth"):
+            for kind in ("formula", "member"):
+                g_, l_ = S[(c, fl)]["march_" + kind]["scheme"], S[(c, fl)]["local_" + kind]["scheme"]
+                if g_ is not None and l_ is not None and not (CONS_LOC_LO <= l_ - g_ <= CONS_LOC_HI):
+                    stops.append("%s %s %s: local slope %.2f - global %.2f outside [%.1f, %.1f]" % (
+                        c, fl, kind, l_, g_, CONS_LOC_LO, CONS_LOC_HI))
+    if stops:
+        v = "STOP (consistency check failed; reconcile before reading the verdict): " + "; ".join(stops) + \
+            ". Verdict as computed: " + v
     L.append("\n**Verdict H3:** " + v + "\n")
     return v
 
