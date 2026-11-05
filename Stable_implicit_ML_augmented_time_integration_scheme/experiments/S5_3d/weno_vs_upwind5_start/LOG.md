@@ -12,3 +12,10 @@ heater gap, or the RK3 one-step error with WENO5-Z near t0. Hence this job (code
   (u_W(0) = u_U(0); f mismatch at u0 = the stored E31 value 8.8e-2 / 3.6e-2 / 0.175 / 0.174; WENO context f(u0) =
   stored lane f; UP5 c 0 local error vs the audit's 8.34e-9 / 4.79e-9).
 - One GPU job, 8 parallel processes on one L40S, limit 1 h.
+
+## D1. Deploy, dry run, submission
+- Commit 6bdc6940 deployed (safe wrapper only) to ~/s5_trees/6bdc6940: DEPLOY OK 378 files. Dry run rc 0 (7 sha gates,
+  21 main-chain modules, k_comp + e6 gates, stored references present, import walk PASS, test_wvu 3/3).
+- squeue: one GPU job of ours (ol2_3d 28025536). SUBMITTED job 28026140 (wvu_3d, one L40S, --exclude=node3006, 1 h).
+  Output ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/weno_vs_upwind5_start/run_wvu1
+  (md/WVU.md); states in ~/orcd/scratch/wvu_run_wvu1.
