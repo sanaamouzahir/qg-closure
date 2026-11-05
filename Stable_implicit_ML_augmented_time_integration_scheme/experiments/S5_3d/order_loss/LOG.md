@@ -1,0 +1,81 @@
+# Order-loss investigation, 3-D: log (5 Nov 2026)
+
+Spec: experiments/S5_3d/spec/ORDER_LOSS_3D_INVESTIGATION_spec.md v1 (binding). Branch order-loss-3d-20261105, off
+faster-scheme-20261105 at 982f17f8. Job plan and the verdict rules: PLAN.md (written before the run).
+
+## D1. Static analysis: the 3-D step against the 1-D step (same rule set)
+
+Files compared:
+- 3-D: integrators/scheme/rhem3.py at 982f17f8 (sha 4fbcebd9..., the module the g10 jobs import; byte-equal to the
+  faster lane's gate) and integrators/rhs/jaxfluids_heat.py (the JAX-Fluids adapter).
+- 1-D: HighOrderIntegration_18oct_v2/.../integrators/sanaa/rhem3.py (laptop working copy WITH its uncommitted 30 Oct
+  edits; read only, nothing committed there) and coefficients.py.
+
+Line by line (3-D file:line = 1-D file:line):
+
+1. Weights. 3-D reads the exact rationals from weights/rhem3_Q23.json (sha asserted, rhem3.py:65-89) and asserts the
+   order conditions at x = 0 (rhem3.py:84-86). They equal coefficients.py:186-194 (HEM3, ALPHA3, PRED3_N, PRED3_ND,
+   QUINTIC) entry for entry. E^-1 by partial fractions (rhem3.py:127-157, residues checked to 1e-13 at three points);
+   1-D forms E(hL)^-1 directly. Same operator.
+2. History part r (f-form). rhem3.py:2044-2046 = 1-D rhem3.py:586: P u_n + h EW0 f_n - X EW0 u_n + h EWm1 f_m - X EWm1
+   u_m + h EWm2 f_q - X EWm2 u_q, one Horner in X = h L. Identical terms, identical L for every term.
+3. Pass map. rhem3.py:2075-2084 = 1-D rhem3.py:618-621: u - E^-1[r + h EW1 f(u) - X EW1 u + h^2 EWd (J f + f_t)(u) -
+   h X EWd f(u)]. Identical.
+4. Stage time. Both evaluate f, J f and f_t at t_{n+1} = t_n + h only (rhem3.py:2025, 2079-2081; 1-D :556, :618). There
+   are no intermediate stage times in this scheme.
+5. History storage and indexing. 3-D keeps S = {u, um, uq, f, fm, fq, Jf, t} (rhem3.py:2024) and shifts it as
+   (u, um, uq) <- (u_{n+1}, u_n, u_{n-1}), (f, fm, fq) likewise, Jf <- J f at u_{n+1} (rhem3.py:2328-2329; after a
+   sub-step fallback rhem3.py:1471-1473, the same shift with f and J f recomputed at the macro-step end). 1-D keeps
+   (t, u) per level and re-evaluates f from a cache (1-D :556-558). Same data, same order (q = n-2, m = n-1, n).
+6. The Δt of the history. 3-D stores NO per-level times: the levels are assumed spaced by the current h. 1-D computes
+   w1 = (t_n - t_{n-1})/h, w2 (1-D :561) but with varstep False (its default, :562) it ALSO uses the uniform weights.
+   The 3-D histories are uniform by construction: start_ramp1d puts the levels at t0 + dt, + 2 dt, + 3 dt
+   (rhem3.py:1993-2009: sub-steps dt/16, dt/16, dt/8, dt/4, dt/2 to t0 + dt, then two macro steps of two dt/2 halves);
+   exact_history at t0, + dt, + 2 dt (rhem3.py:3490-3497); a fallback always completes the whole macro step
+   (rhem3.py:1457-1467); march3 marches at constant dt and restarts with the start rule after a halving
+   (march3.py:44-82; g7 rules never halve). No path builds a non-uniform history. Units: dt is absolute everywhere.
+7. Quintic predictor and estimate. rhem3.py:860-866 (kernels), :2109, :2259-2260 = 1-D :658, :1046-1048.
+8. How f, J f and t are passed. 3-D: f(u, tn1), jvp(u, f, tn1) + ft(u, tn1) through the counted problem
+   (rhem3.py:882-894, rhem2.py:251-257). jf 'fd' (g10 switch 1) replaces J v by [f(u + eps v) - f(u)]/eps,
+   eps = sqrt(eps_mach)(1 + |u|)/|v| (rhem3.py:902-933): relative error ~1e-8, the same f, same t.
+9. The JAX-Fluids RHS (jaxfluids_heat.py). Prob3D.f(u, t) returns ops._f(u): t is IGNORED (:106-107); ft = 0
+   (:121-122); jvp = ops._jC = jit(jax.jvp(RC.f)) (:110; e6_core Ops:202-208), the forward-mode tangent of the same
+   residual (UPWIND5 = LinState: stable_tangent False, no custom JVP). The residual closes over t and dt FROZEN at
+   the state's build time (e2_wrapper.set_point; e17_gpu make_counted passes Rr.t, Rr.dt to compute_rhs, :300).
+   With no heater (KH, TGV) f is autonomous, so a frozen t is exact; JAX-Fluids' "forcings computed once per step"
+   does not arise because the scheme never calls JAX-Fluids' integrator, only its residual. The heater cases are
+   different: there f(u, t) ignores the heater's time dependence (order 1 for EVERY method, RK3 included, in
+   order_tables_per_case_20261105.md, strong / weak heater): not the subject of this spec.
+   Hidden state seen statically: L3D.__init__ sets ops.un = uP and ops.force_exact_5field = True
+   (jaxfluids_heat.py:154-155). ops._f / ops._jC do not read ops.un (they are jits of RC.f), so f should not
+   depend on it; the job checks it bitwise (H2). The residual keeps JAX-Fluids' positivity block ON (e6_state
+   STATES limiters 'on', e2_wrapper numerical_setup_for): interpolation / flux limiters are switches in f; the job
+   counts their activity (H2). The convective flux is HLLC with Einfeldt speeds: branch switches (min / max of speeds,
+   sign of S*) make f only Lipschitz across them (H3).
+
+**D1 verdict: no difference in the formula path.** Weights, the history part, the pass map, the predictor, the
+estimate, stage times, history order and spacing, and the f / J f / t plumbing are the same as the 1-D step. No bug.
+
+## D2. Laptop checks (numpy, one process, no JAX-Fluids)
+
+- integrators/tests/test_rhem3_id1d.py: the 3-D code against the 1-D code step by step on the 1-D Burgers-conduction
+  and heater equations: max relative difference 5e-16 - 8e-16 per step, identical pass traces; "production rules on
+  the 1-D problem: observed order 5.01". (The last cell, rules '1d' steep h 0.3, reports a pass-trace mismatch with
+  equal states to 1.7e-15; that cell exercises sub-step fallbacks and the 1-D tree carries uncommitted 30 Oct edits:
+  not an order question, noted only.)
+- code/ol_toy1d.py (new): the 3-D code under the g10 preset and the order-arm setting on the same 1-D problem, ramp
+  start and exact start, h 0.04 / 0.02 / 0.01: formula orders 4.87-5.39 (g10), 4.94-4.99 (order arm); member alone
+  3.92-3.99. The 1-D code itself: 4.98 (then its own stop floor).
+- code/ol.py h1 --xp numpy (new, the job's H1 test): the 3-D code on a (5, 8, 8, 8) array, f = Lam u (exact) and
+  f = Lam u + 0.5 sin u (RK4 reference), L = the stiff diagonal of field 4, exact start, N = 8 / 16 / 32: formula LS
+  order 5.07 (linear) / 4.78 (nonlinear), member 4.09 / 3.79, g10 preset (FD J.f, quintic, inexact, warm, bound
+  estimate) 5.03 / 4.79.
+
+So the 3-D code keeps order 5 (formula) and 4 (member) whenever f is smooth, with the production switches on. The
+3-D p ≈ 2 (also for the member alone and with L = 0, job 27859760) must come from f itself or from how f behaves
+along the 3-D trajectory: H2 (hidden state / limiters), H3 (flux branch switches), H4 (J v vs f). No fix is
+written: there is no code bug to fix in the scheme. The decisive GPU job (PLAN.md) tests H2-H4 on the real f and
+repeats H1 with jax arrays.
+
+## D3. The job (PLAN.md), review, commit, deploy, submit
+(entries below)
