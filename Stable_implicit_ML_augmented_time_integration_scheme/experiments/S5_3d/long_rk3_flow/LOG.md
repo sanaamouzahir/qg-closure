@@ -65,3 +65,9 @@ Static checks only: py_compile, `bash -n`, the CR-byte check, `lrf_stamp.py --ch
 - `lrf_videos.slurm`: one job: the three heat runs on the GPU, the renderer in parallel on the CPUs (waits for each heat
   case's DONE.json).  Gates restamped (both .slurm: 14 files, incl. lrf_plots2.py).
 - Laptop check renders (KH, TGV; one of each type): Downloads/flow_plot_samples_20261105/v3/.
+
+## D11: deploy and submit (5 Nov)
+- Deployed commit 253ef64b to `~/s5_trees/253ef64b` (deploy via the safe wrapper): DEPLOY OK, 366 files.
+- Login-node dry run of `lrf_videos.slurm` passed: 14 sha gates, main chain ok, KH / TGV DONE (801 / 501 states),
+  E31 heat references present (47 / 51 / 134 h4 files), plot env numpy 2.5.3 / matplotlib 3.11.2 / skimage 0.26.0.
+- Submitted job **27994778** (lrf_videos, mit_preemptable, 1 L40S, 16 CPUs, 12 h). Queue then: lowq_g10 27993364 pending.
