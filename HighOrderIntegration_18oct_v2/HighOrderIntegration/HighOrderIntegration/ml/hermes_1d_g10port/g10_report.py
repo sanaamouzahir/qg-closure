@@ -3,7 +3,7 @@
 Per (case, M):
   table 1  every Delta-t rung: each arm's error (L2, max norm), cost in f-eq without the start, the start, passes per step,
            fallbacks (skipped attempts among them), q, status; then old g7 -> new rules at the SAME dt for plain Picard and for
-           Picard + NN2 (cost ratio new / old, error ratio new / old), NN2 / plain under the new rules, and the piece-net ablation.
+           Picard + NN2 (cost ratio new / old, error ratio new / old), NN2 / plain under the new rules (no NN2 run under g7: dropped, Sanaa 5 Nov).
   table 2  every arm rung against its strongest competitor at EXACT equal error (N* meets the arm's error, N* - 1 misses, both
            measured), keyed by the arm's error level, both norms; ratio = arm cost / competitor cost at N*, both without the start.
 The 7 losing cells come first, with the best fair rung (status ok, start share < 25 % of the steps) of every arm against its
@@ -12,9 +12,8 @@ import os, glob, json, math, csv
 import hermes_core as CO
 import g10_cases as GC
 
-ARM_ORDER = ('plain_g7_stored', 'plain_g10', 'nn2_g7', 'nn2_g10', 'nn2_g10_nopiecenet')
-ARM_SHORT = {'plain_g7_stored': 'plain, g7 (stored)', 'plain_g10': 'plain, new', 'nn2_g7': 'NN2, g7', 'nn2_g10': 'NN2, new',
-             'nn2_g10_nopiecenet': 'NN2, new, no piece net'}
+ARM_ORDER = ('plain_g7_stored', 'plain_g10', 'nn2_g10')
+ARM_SHORT = {'plain_g7_stored': 'plain, g7 (stored)', 'plain_g10': 'plain, new', 'nn2_g10': 'NN2, new'}
 
 
 def _g(x, fmt='{:.3g}'):
@@ -105,8 +104,8 @@ def write_report(a, cells):
               f"T = {anyc['T']}, h_RK3 = {_g(anyc.get('h_rk3'))}. File stem `{anyc['case_stem']}__M{c['M']}`." +
               (f" Flag: {c['low_q_flag']}." if c['low_q_flag'] else ''), '']
         L += ['**Table 1. Every Δt rung, each arm** (err L2 / err max; cost no start; start; passes/step; fallbacks (skipped); q; status)', '',
-              '| Nt | Δt | ' + ' | '.join(ARM_SHORT[k] for k in ARM_ORDER if k in d) + ' | plain new/old: cost, err | NN2 new/old: cost, err | NN2/plain (new): cost, err | no piece net / NN2 new: cost, err |',
-              '|---|---|' + '---|' * (sum(k in d for k in ARM_ORDER) + 4)]
+              '| Nt | Δt | ' + ' | '.join(ARM_SHORT[k] for k in ARM_ORDER if k in d) + ' | plain new/old: cost, err | NN2/plain (new): cost, err |',
+              '|---|---|' + '---|' * (sum(k in d for k in ARM_ORDER) + 2)]
         Nts = sorted({Nt for k in ARM_ORDER if k in d for Nt in d[k][1]})
         for Nt in Nts:
             cols = []
@@ -124,7 +123,7 @@ def write_report(a, cells):
                 if rx is None or ry is None: return '—'
                 return f"{_g(_ratio(rx.get('cost_feq'), ry.get('cost_feq')))}, {_g(_ratio(rx.get('err_T_rel_l2'), ry.get('err_T_rel_l2')))}"
             dt = next(d[k][1][Nt]['dt'] for k in ARM_ORDER if k in d and Nt in d[k][1])
-            L.append(f"| {Nt} | {_g(dt, '{:.4g}')} | " + ' | '.join(cols) + f" | {rr('plain_g10', 'plain_g7_stored')} | {rr('nn2_g10', 'nn2_g7')} | {rr('nn2_g10', 'plain_g10')} | {rr('nn2_g10_nopiecenet', 'nn2_g10')} |")
+            L.append(f"| {Nt} | {_g(dt, '{:.4g}')} | " + ' | '.join(cols) + f" | {rr('plain_g10', 'plain_g7_stored')} | {rr('nn2_g10', 'plain_g10')} |")
         L += ['', '**Table 2. Every arm rung against its strongest competitor at exact equal error, keyed by the error level**', '',
               '| arm | Nt | err L2 | strongest (L2): comparator, N*, its cost, ratio | err max | strongest (max norm): comparator, N*, ratio | fair | comparators with no exact pair (L2) |',
               '|---|---|---|---|---|---|---|---|']

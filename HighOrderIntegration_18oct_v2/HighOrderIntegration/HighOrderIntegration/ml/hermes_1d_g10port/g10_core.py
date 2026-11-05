@@ -110,14 +110,21 @@ class Store(CO.Store):
             for fn in os.listdir(d):
                 if fn.startswith('Nt') and fn.endswith('.json'):
                     r = CO.read_json(os.path.join(d, fn)); self.recs[int(r['Nt'])] = r
-    def get(self, Nt, kind='probe'):
+    def get(self, Nt, kind='probe', need_linf=False):
+        """the run at Nt; a stored job-1904010 row (row_probe: error L2 only, no ledger) serves only as an L2 probe: when the max
+        norm or a timed run is needed it is rerun here and replaced (the row's L2 error kept beside the new one, record only)"""
         r = self.recs.get(int(Nt))
-        if r is not None and (kind == 'probe' or r.get('kind') == 'timed'): return r
+        row = r is not None and bool(r.get('row_probe'))
+        if r is not None and not (row and (need_linf or kind == 'timed')) and (kind == 'probe' or r.get('kind') == 'timed'): return r
         if self.scheme == GC.STORED_ARM: raise RuntimeError(f"{self.case['case_id']}: stored arm run Nt={Nt} missing (never rerun)")
         self._check_deadline()
         if self.scheme in GC.COMPARATORS: new = CO.run_record(self.case, self.scheme, int(Nt), kind=kind, run_wall_cap_s=self.cap)
         else: new = run_record_arm(self.case, self.scheme, int(Nt), kind=kind, run_wall_cap_s=self.cap)
-        if r is not None:
+        if row:
+            e0, e1 = r.get('err_T_rel_l2'), new.get('err_T_rel_l2')
+            new['replaced_stored_row'] = dict(source_file=r.get('source_file'), err_l2_row=e0, err_l2_new=e1, stable_row=r.get('stable'),
+                                              rel_diff=(abs(e1 - e0) / max(abs(e0), 1e-300) if (e0 is not None and e1 is not None and math.isfinite(e1)) else None))
+        elif r is not None:
             new['probe_consistent'] = bool(r['counters'] == new['counters'] and r['ledger'] == new['ledger'])
             new['wall_single_probe'] = r.get('wall_single')
             if not new['probe_consistent']: new['fail'] = (new['fail'] + '; ' if new['fail'] else '') + 'timed run differs from its earlier probe (counts / ledger)'
@@ -202,13 +209,14 @@ def _comparator_unit(root, case, scheme, run_wall_cap_s, deadline, dl, log, unit
     job_over = lambda: deadline is not None and time.time() > deadline
     allt = {n: [e for a in tg for _, e in tg[a][n]] for n in ('l2', 'linf')}
     e_min = {n: (min(v) if v else CO.FLOOR) for n, v in allt.items()}
+    rowcheck = row_probe_check(st)
     ladder = []; N = CO.NMIN; stop = 'cap'; stag = 0; e_prev = None
     e_stag = max(allt['l2'] or [CO.FLOOR])
     try:
         while N <= nmax:
             r = st.get(N, kind='probe'); ladder.append(N)
             if CO._wall_seen(r) > run_wall_cap_s: stop = f'run wall over the cap ({run_wall_cap_s:.0f} s) at N = {N}'; break
-            if CO.meets(r, e_min['l2'], 'l2') and CO.meets(r, e_min['linf'], 'linf'): stop = 'met the smallest target error (all arms) in both norms'; break
+            if CO.meets(r, e_min['l2'], 'l2') and CO.meets(st.get(N, kind='probe', need_linf=True), e_min['linf'], 'linf'): stop = 'met the smallest target error (all arms) in both norms'; break
             e2 = CO.err_of(r, 'l2')
             if r.get('stable') and math.isfinite(e2) and e2 <= e_stag:
                 if e_prev is not None and e2 > e_prev / CO.STAG_FACTOR: stag += 1
@@ -219,12 +227,14 @@ def _comparator_unit(root, case, scheme, run_wall_cap_s, deadline, dl, log, unit
     except CO.DeadlineReached:
         if job_over(): raise
         stop = f'unit budget ({unit_budget_h} h) reached in the ladder'
-    known = {k: v for k, v in st.recs.items()}
-    get = lambda n: st.get(n, kind='probe')
+    getn = {'l2': (lambda n: st.get(n, kind='probe')), 'linf': (lambda n: st.get(n, kind='probe', need_linf=True))}
     res = {a: {'l2': {}, 'linf': {}} for a in tg}
     for arm in tg:
         for norm in ('l2', 'linf'):
+            get = getn[norm]
             for NtH, e in tg[arm][norm]:
+                # the measured runs this norm may read: every run in L2; in the max norm only runs that carry it (rows: no)
+                known = {k: v for k, v in st.recs.items() if norm == 'l2' or not v.get('row_probe')}
                 if not any(CO.meets(known[k], e, norm) for k in known if k <= nmax):
                     res[arm][norm][str(NtH)] = dict(e_hermes=e, status='not_reached', N_star=None, N_star_minus_1=None, probes=0,
                                                     flags=[f'comparator ladder stop: {stop}'])
@@ -242,10 +252,11 @@ def _comparator_unit(root, case, scheme, run_wall_cap_s, deadline, dl, log, unit
                     if job_over(): raise
                     out = dict(e_hermes=e, status='unit_budget', N_star=None, N_star_minus_1=None, probes=None, flags=[f'unit budget {unit_budget_h} h reached'])
                 res[arm][norm][str(NtH)] = out
-    doc = dict(case_id=case['case_id'], scheme=scheme, arms=sorted(tg), ladder=ladder, ladder_stop=stop, nmax=nmax, e_min=e_min, search=res,
+    doc = dict(stored_rows_check=rowcheck, n_row_probes_left=sum(1 for v in st.recs.values() if v.get('row_probe')),
+               case_id=case['case_id'], scheme=scheme, arms=sorted(tg), ladder=ladder, ladder_stop=stop, nmax=nmax, e_min=e_min, search=res,
                unit_budget_h=unit_budget_h, run_wall_cap_s=run_wall_cap_s)
     if scheme == 'SSPRK3':
-        try: nst, fl = CO.stability_limit(get, known, nmax)
+        try: nst, fl = CO.stability_limit(getn['l2'], dict(st.recs), nmax)
         except CO.DeadlineReached:
             if job_over(): raise
             nst, fl = None, [f'unit budget {unit_budget_h} h reached']
@@ -253,6 +264,31 @@ def _comparator_unit(root, case, scheme, run_wall_cap_s, deadline, dl, log, unit
                             definition='h_RK3 = T / N_min, N_min = the smallest whole step count with a stable SSPRK3 run (as job 1904765)')
     CO.write_json(os.path.join(root, 'search', case['case_id'], f'{scheme}.json'), doc)
     return dict(case_id=case['case_id'], scheme=scheme, n=len(st.recs), stop=stop)
+
+
+ROW_CHECK_RTOL = 1e-6        # the job-1904010 rows: the rerun of the smallest stored row must reproduce its L2 error to this
+
+
+def row_probe_check(st):
+    """the compatibility check of the stored job-1904010 rows of one (cell, comparator): their reference hash was checked at import
+    (seed); here the smallest finite stored row is rerun on this node and must reproduce the row's L2 error (rel <= 1e-6) and its
+    stability flag; else every remaining row of the unit is set aside (file renamed *.rowrejected) and the search runs fresh"""
+    rows = sorted(N for N, v in st.recs.items() if v.get('row_probe'))
+    if not rows: return None
+    fin = [N for N in rows if st.recs[N].get('stable') and st.recs[N].get('err_T_rel_l2') is not None]
+    N = (fin or rows)[0]; r0 = st.recs[N]
+    new = st.get(N, kind='probe', need_linf=True); info = new.get('replaced_stored_row') or {}
+    ok = bool(new.get('stable') == r0.get('stable') and (info.get('rel_diff') is None and not new.get('stable') or
+                                                        (info.get('rel_diff') is not None and info['rel_diff'] <= ROW_CHECK_RTOL)))
+    out = dict(N=N, ok=ok, rel_diff=info.get('rel_diff'), n_rows=len(rows), rtol=ROW_CHECK_RTOL)
+    if not ok:
+        for M_ in rows:
+            if M_ == N or not st.recs.get(M_, {}).get('row_probe'): continue
+            p = CO.run_path(st.root, st.case['case_id'], st.sdir, M_)
+            if os.path.isfile(p): os.replace(p, p + '.rowrejected')
+            del st.recs[M_]
+        st.log(f"  {st.case['case_id']} {st.scheme}: stored rows REJECTED (rerun of N={N} differs: {info}); the search runs fresh")
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ pricing

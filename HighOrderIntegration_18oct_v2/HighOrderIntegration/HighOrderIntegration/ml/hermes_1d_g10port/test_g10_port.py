@@ -165,7 +165,7 @@ def test_cells_and_arms():
     rr = {c['case_id']: c for c in HC.all_cases()}
     for c in cells:
         if c['in_rerun']: assert c['ladder'] == rr[c['case_id']]['ladder'] and c['kw'] == rr[c['case_id']]['kw']
-    assert GC.ARMS['nn2_g10']['g10']['piece_net'] == 'on' and GC.ARMS['nn2_g7']['g10'] == {} and GC.STORED_ARM not in GC.RUN_ARMS
+    assert GC.ARMS['nn2_g10']['g10']['piece_net'] == 'on' and set(GC.ARMS) == {'plain_g10', 'nn2_g10', 'plain_g7_stored'} and GC.STORED_ARM not in GC.RUN_ARMS
     assert not HC.check_cases(cells)
 
 
@@ -225,8 +225,52 @@ def test_toy_job_end_to_end(tmp, monkeypatch):
         assert hs and all(x['priced'] for x in d['rows']), [(x['scheme'], x.get('unpriced_reason')) for x in d['rows'] if not x['priced']]
         for x in d['rows']:
             if x['cost_components_feq']: assert abs(sum(x['cost_components_feq'].values()) - x['cost_feq']) <= 1e-9 * x['cost_feq']
-        if arm != GC.STORED_ARM: assert {x['Nt'] for x in hs} == {6, 8} and d['case']['rule_set'] == ('g7' if arm == 'nn2_g7' else 'g10-1d')
+        if arm != GC.STORED_ARM: assert {x['Nt'] for x in hs} == {6, 8} and d['case']['rule_set'] == 'g10-1d'
         if GC.ARMS[arm]['search'] and arm != GC.STORED_ARM:
             assert all(set(x['equal_error_exact']) == {'SSPRK3', 'ARK3'} for x in hs)
     rep = open(_long(os.path.join(tmp, 'rep', 'REPORT.md')), encoding='utf-8').read()
     assert 'Fisher-KPP' in rep and 'Table 2' in rep
+
+
+def _write_row(rows_dir, cell, scheme, N, scale=1.0):
+    """a stored comparator row in the job-1904010 csv format (the columns stage_rows reads), from a fresh run of the rerun code"""
+    from HighOrderIntegration.io.naming import physics_label
+    from HighOrderIntegration.integrators.base import Counters
+    eq, refp = CO.case_eq(cell); r = CO.run_record(cell, scheme, N, kind='probe'); lab = physics_label(eq)
+    e = r['err_T_rel_l2']
+    row = dict(label=f"{lab}__N{cell['M']}_Nt{N}_t{float(eq.T):g}", scheme=scheme, M=cell['M'], Nt=N, T=float(eq.T),
+               err=('inf' if e is None else repr(e * scale)), stable=str(bool(r['stable'])), rejected_regime=str(bool(r['rejected_regime'])),
+               fail=r['fail'], wall=r['wall_single'], ref_hash=refp['ref_hash'], node='toy', git_hash='toy')
+    row.update({k: r['counters'].get(k, 0) for k in Counters.FIELDS if k in r['counters']})
+    d = os.path.join(rows_dir, 'T1'); os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, f"{lab}__N{cell['M']}_Nt{N}_t{float(eq.T):g}__{scheme}.csv"), 'w', newline='') as fh:
+        w = csv.DictWriter(fh, fieldnames=list(row)); w.writeheader(); w.writerow(row)
+    return r
+
+
+def test_stored_rows_as_l2_probes(tmp, monkeypatch):
+    import g10_job as GJ
+    from HighOrderIntegration.benchmark import refcache as RC
+    cell = GC._case(3, 'F7_fisher_kpp', 'fisher_kpp', 'F7', {}, 64, (6, 8), in_rerun=False)
+    monkeypatch.setattr(GC, 'all_cells', lambda only=None: [cell]); monkeypatch.setattr(GC, 'check_cells', lambda cells: [])
+    monkeypatch.setattr(HC, 'comparators_for', lambda case: ('ARK3', 'SSPRK3')); monkeypatch.setenv('G10_LAPTOP_TEST', '1')
+    W = os.path.join(tmp, 'rows_work'); RD = os.path.join(tmp, 'rows_src')
+    monkeypatch.setenv('HOI_REF_DIR', os.path.join(W, 'references')); RC.build(HC.make_eq(cell)); CO._EQ.clear()
+    good = {N: _write_row(RD, cell, 'ARK3', N) for N in (4, 8, 16)}
+    _write_row(RD, cell, 'SSPRK3', 4, scale=1.1)                          # a row that the rerun cannot reproduce
+    _write_row(RD, cell, 'SSPRK3', 8, scale=1.1)
+    CO._EQ.clear()
+    args = ['--root', tmp, '--old-work', os.path.join(tmp, 'none'), '--work', W, '--json-out', os.path.join(tmp, 'rj'), '--png-out', os.path.join(tmp, 'rp'),
+            '--report-out', os.path.join(tmp, 'rr'), '--log', os.path.join(tmp, 'rl'), '--job-id', 'toy', '--workers', '1', '--rows-dir', RD]
+    assert GJ.main(['rows'] + args) == 0
+    lg = CO.read_json(os.path.join(W, 'ROWS_IMPORT_LOG.json'))['cells'][cell['case_id']]['comparators']
+    assert lg['ARK3']['imported'] == 3 and lg['SSPRK3']['imported'] == 2
+    st = GK.Store(W, cell, 'ARK3', log=lambda *a, **k: None)
+    assert all(st.recs[N].get('row_probe') and st.recs[N]['err_T_rel_linf'] is None for N in (4, 8, 16))
+    assert st.get(8)['row_probe']                                         # an L2 probe: served as stored
+    chk = GK.row_probe_check(st); assert chk['ok'] and chk['N'] == 4 and chk['rel_diff'] == 0.0
+    r = st.get(8, need_linf=True); assert not r.get('row_probe') and r['err_T_rel_linf'] is not None and r['replaced_stored_row']['rel_diff'] == 0.0
+    t = st.get(16, kind='timed'); assert t['kind'] == 'timed' and not t.get('row_probe')
+    st2 = GK.Store(W, cell, 'SSPRK3', log=lambda *a, **k: None)
+    chk2 = GK.row_probe_check(st2); assert not chk2['ok'] and not any(v.get('row_probe') for v in st2.recs.values())
+    assert glob.glob(os.path.join(W, 'runs', cell['case_id'], 'SSPRK3', '*.rowrejected'))

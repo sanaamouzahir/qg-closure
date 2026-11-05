@@ -32,8 +32,8 @@ Arms (all: halves fallback dt/2 + dt/2, re-halved to depth <= 4, NO ramp):
 - plain Picard, new rules (g10-1d): all 32 cells (parts A and B);
 - Picard + NN2 (n2_v3_loop1, sha256 4d4b8858..., D_k stop, gate q_Phi > 0.2), new rules, NN2 ALSO INSIDE the halves pieces (Sanaa
   confirmed 5 Nov), with the relative piece stop (e_piece from the estimate) inside the pieces: the 31 high-q cells;
-- Picard + NN2, old rules g7, no net in the pieces (the old-rules reference): the 31 high-q cells;
-- Picard + NN2, new rules, no net in the pieces (ablation of the bundled piece net; no comparator search): the 31 high-q cells;
+- (Picard + NN2 under g7 and the no-piece-net ablation: DROPPED, Sanaa 5 Nov. The net in the pieces is therefore part of the
+  NN2 arm without an ablation; old-vs-new rules is reported for plain Picard only.)
 - plain Picard, old rules g7: the stored rerun runs (not rerun; identity probe per cell).
 Comparators: the same 8; stored runs reused; new points only where the exact search needs them.
 
@@ -90,3 +90,25 @@ unchanged). Tests show bit identity to g7 at the defaults (counters, ledger, boo
   ibfdr-compute-0-2); the F4 tables at M 512 and 2048 (new cells) are measured in this job on its own ibfdr-compute node. The new keys are aliases:
   f_fd, f_fd_base = price of f; fdnorm[n=M] = price of norm[n=M] (no new measurement).
 - Rule-set field: rows and case carry rule_set ('g10-1d' or 'g7') and the full switch dict.
+
+## Stored competitor runs of every cell (5 Nov, after Sanaa: "all cases in group_meeting_plots/ have competitor runs")
+Traced read-only on mseas (ssh BatchMode, ls / find -maxdepth <= 3 / head):
+- The 24 cells the rerun ran: job 1904765's full run records (runs/<case>/<comparator>/Nt*.json, both norms, ledger counts,
+  start snapshot, ibfdr node, same refcache references) are copied and reused as before (seed stage).
+- The 8 cells it did not run (sine Burgers n = 1, bistable r = 5, M 256-2048): the full-T comparator campaign rows,
+  D/data/comparators/testing/csv/rows/T1/ (M 256) and T1hiM/ (M 512-2048), one csv per run, label
+  <physics_label>__N<M>_Nt<N>_t<T>__<scheme>.csv: 7-14 doubling rungs per comparator (bistable M 1024 / 2048: no ARK3-NI rows).
+  Compatibility, from the rows themselves:
+  * reference: Radau rtol 1e-12, ref_path data/benchmark/references/<same file name as refcache>, ref_hash per row: SAME
+    reference (the job installs it from that folder and imports a row only when ref_hash matches);
+  * T: 1 (sine) and 5 (bistable), the same as the job's equations (checked per row);
+  * errors: L2 only (column err); NO max-norm error;
+  * costs: T1hiM rows have exact ledger counts (json/ledger/T1hiM/ledger_*.json, start as its own component) priced on the
+    Step1 shared tables; T1 (M 256) rows have no ledger sidecar (older format); all rows were run on ibamd-compute nodes
+    (AMD EPYC), wall single run (warmup0_median1), not this job's node type or wall rule;
+  * flags: stable / rejected_regime / fail present.
+  Decision: the rows are imported as L2 search probes only (stage rows): the doubling ladder and the L2 bisections read
+  them; a row is rerun on this node (and replaced) whenever the max norm or a timed run is needed, so every reported pair
+  (N*, N* - 1) is a fresh timed run in both norms under this job's costing; unreplaced rows are never priced or shown as
+  rows. Per (cell, comparator) the smallest stored row is rerun first and must reproduce its L2 error to 1e-6 relative and
+  its stability flag, else that unit's rows are set aside (*.rowrejected) and it searches fresh.

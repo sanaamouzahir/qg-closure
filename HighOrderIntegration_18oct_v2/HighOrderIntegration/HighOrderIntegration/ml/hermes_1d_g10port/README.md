@@ -37,6 +37,7 @@ The ONE qsub command:
 
 ## Inputs read on mseas (read only)
 - The rerun's work folder: D/data/comparators/testing/csv/HERMES_1d_rerun/plain_picard_halves_g7_vs_comparators/raw_runs_and_work/run_2026-11-03_2217_rules_g7_20261024_halves/. From it the job reads runs/, references/ and prices/.
+- The full-T comparator campaign rows, for the 8 cells job 1904765 did not run: D/data/comparators/testing/csv/rows/T1/ and T1hiM/. These are L2 search probes only; see LOG.md.
 - The NN2 weights: D/models/n2_v3_loop1/weights.pt. Their sha256 must be 4d4b8858b6900bb1a4ec62b1ba86a9c22c1b7faeffce93aadd30c04c589ecff2.
 
 ## Outputs
@@ -48,8 +49,9 @@ R = D/data/comparators/testing, C = HERMES_1d_g10port_rerun. The folders are lis
 - the log: R/log/C/job_<id>/g10_job.log, plus ml/hermes_1d_g10port_<id>.log.
 
 ## Estimated run time
-- About 1.5 to 2 days of wall time on one 16-slot ibfdr node.
-- Most of it is the comparator equal-error searches. Two kinds of unit set the length: the 8 new full-T cells, which have no stored comparators (decaying sine Burgers with n = 1, and bistable Burgers with r = 5 at M up to 2048, with explicit RK3 ladders up to 2^18), and the M = 2048 transport cell. In job 1904765 a single unit of that cell took 12 h.
-- The arm runs take about 2 to 4 h.
+- About 1 day of wall time (20 to 30 h) on one 16-slot ibfdr node.
+- Two arms run: plain Picard on all 32 cells, Picard + NN2 on the 31 high-q cells. The arm runs take about 1 to 2 h.
+- The comparator equal-error searches take most of the time. Every cell now reuses stored competitor runs: the 24 rerun cells reuse job 1904765's full records, and the 8 new full-T cells use the campaign rows as L2 probes. Only the max-norm probes and the timed N*, N* - 1 runs are new.
+- The longest units are the M = 2048 explicit RK3 searches, which can take up to about 12 h each.
 - The new price tables (F4 at M 512 and 2048) take about 15 min.
 - No unit runs longer than 24 h (the per-unit budget). The deadline is 150 h.

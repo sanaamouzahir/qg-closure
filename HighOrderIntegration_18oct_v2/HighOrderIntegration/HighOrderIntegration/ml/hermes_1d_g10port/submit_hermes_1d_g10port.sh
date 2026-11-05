@@ -11,8 +11,8 @@
 # per-switch decisions in LOG.md): the 1-D scheme with the applicable g10 changes ported (FD J.f, relative piece stop with the
 # 1e-7 cap and the e_ref fix, quintic predictor also after a fallback, skip the full dt after a fallback, the estimate without the
 # extra shifted solve; inexact solves and warm start do not apply: direct banded solves), on the 31 high-q cells of group_meeting_plots/ + Fisher-KPP M 256 (the 7 losing
-# cells of job 1904765 among them): plain Picard and Picard + NN2 (n2_v3_loop1) under the new rules, Picard + NN2 under g7, the
-# no-piece-net ablation; the 8 comparators reused from job 1904765 + new points only where the exact equal-error search needs them.
+# cells of job 1904765 among them): plain Picard (all cells) and Picard + NN2 (n2_v3_loop1, also in the halves pieces; high-q
+# cells) under the new rules; the 8 comparators reused from job 1904765 + new points only where the exact equal-error search needs them.
 # FOLDER: D/HighOrderIntegration/ml/hermes_1d_g10port/ beside ml/hermes_1d_rerun/ (its pinned package and modules are imported
 # read only; their sha256 are checked).
 # DRY RUN (login node: imports, sha256 checks, cells, sources; runs and writes nothing), then SUBMIT, both from D/HighOrderIntegration/ml/:
@@ -98,7 +98,7 @@ export PYTHONPATH="$RF/$PIN:$F:$RF" PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 
 export HOI_BACKEND=banded HOI_EXPECT_BACKEND=banded HOI_RESULTS="$R/log/$CAMP/package_results_unused" HOI_MODELS="$D/models"
 unset HOI_START HOI_FLOOR HOI_REF_INLINE HOI_DATA HOI_NET_MAP HOI_ROOT HOI_PRICE_FAMILY_KEY HOI_PRICE_DIR HOI_TIMING_REPEATS HOI_TIMING_WARMUP G10_LAPTOP_TEST
 NS="${NSLOTS:-16}"
-ARGS=(--root "$D" --old-work "$W0" --work "$W" --json-out "$J" --png-out "$P" --report-out "$REP" --log "$L" --job-id "$JID" --workers "$NS"
+ARGS=(--root "$D" --old-work "$W0" --rows-dir "$R/csv/rows" --work "$W" --json-out "$J" --png-out "$P" --report-out "$REP" --log "$L" --job-id "$JID" --workers "$NS"
       --ref-src "$REFSRC" --plots-script "$RF/plots/hermes_plots.py" "${PASS[@]}")
 echo "=================================================================="
 echo "hermes_1d_g10port job $JID   manifest $MSHA"

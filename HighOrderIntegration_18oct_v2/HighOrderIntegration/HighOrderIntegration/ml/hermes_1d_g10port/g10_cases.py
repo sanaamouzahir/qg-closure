@@ -41,10 +41,6 @@ ARMS = {
     'plain_g10': dict(words='plain Picard, new rules (g7 + applicable g10)', g10=dict(G.G10_1D), opts={}, search=True, run=True),
     'nn2_g10': dict(words='Picard + NN2 (n2_v3_loop1, D_k stop, gate 0.2), new rules, NN2 also in the halves pieces',
                     g10=dict(G.G10_1D, piece_net='on'), opts=dict(NN2_OPTS), search=True, run=True),
-    'nn2_g7': dict(words='Picard + NN2 (n2_v3_loop1, D_k stop, gate 0.2), old rules g7, no net in the pieces',
-                   g10={}, opts=dict(NN2_OPTS), search=True, run=True),
-    'nn2_g10_nopiecenet': dict(words='Picard + NN2, new rules, no net in the pieces (ablation of the bundled piece net)',
-                               g10=dict(G.G10_1D), opts=dict(NN2_OPTS), search=False, run=True),
     'plain_g7_stored': dict(words='plain Picard, old rules g7 (the stored rerun runs, job 1904765)', g10={}, opts={}, search=True, run=False),
 }
 RUN_ARMS = tuple(a for a, d in ARMS.items() if d['run'])

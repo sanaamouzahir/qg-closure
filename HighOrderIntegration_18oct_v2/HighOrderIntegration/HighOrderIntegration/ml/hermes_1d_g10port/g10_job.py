@@ -6,10 +6,14 @@ its marker):
   seed        copies (read only, never overwriting) from the rerun job 1904765's work folder: every stored comparator run of the
               cells (runs/<case>/<comparator>/), its HERMES runs as arm plain_g7_stored, the references, the price tables
   refs        every reference still missing (the 8 new full-T cells) built here (benchmark/refcache.build), in a pool
+  rows        the 8 cells the rerun did not run: their stored comparator rows of the full-T comparator campaign (job 1904010 era,
+              D/data/comparators/testing/csv/rows/T1{,hiM}/) imported as L2-only search probes (no ledger, no max-norm error,
+              another node): accepted only with the same reference (hash), T and setting label; a probe is rerun here when the max
+              norm or a timed run is needed, and every result (N*, N* - 1) is a fresh timed run on this node
   identity    plain Picard with every switch at its default, smallest rung of every cell: bit-identical to the stored rerun run
               and to a fresh rerun-scheme run, else the job STOPS (exit 2)
-  arms        every arm rung of every cell (plain Picard g10-1d, Picard + NN2 g10-1d with the net in the pieces, Picard + NN2 g7,
-              the no-piece-net ablation), timed (1 warm-up + median of 3), in a pool
+  arms        every arm rung of every cell (plain Picard g10-1d; Picard + NN2 g10-1d with the net in the pieces, high-q cells),
+              timed (1 warm-up + median of 3), in a pool
   comparators every (cell, comparator): the stored ladder reused, the exact integer equal-error search against every searched
               arm's rung errors, both norms; new comparator runs only where the search needs them (N*, N* - 1 timed), in a pool
   prices      the price tables: copied (seed) or measured (F4 at M 512, 2048, alone, no pool); every non-alias key the runs charged and a
@@ -36,7 +40,7 @@ import hermes_core as CO
 import g10_cases as GC
 import g10_core as GK
 
-STAGES = ('seed', 'refs', 'identity', 'arms', 'comparators', 'prices', 'assemble', 'report', 'plots')
+STAGES = ('seed', 'refs', 'rows', 'identity', 'arms', 'comparators', 'prices', 'assemble', 'report', 'plots')
 PIN = os.path.join(RERUN, 'pinned', '721cff9d_wt20261103')
 # the code this job imports read only from the rerun folder and the pinned package: sha256 at build time (5 Nov 2026)
 EXPECT_SHA = {
@@ -131,7 +135,7 @@ def run_pool(a, tasks, label):
 def order_key(case, scheme=None):
     w = case['M'] * len(case['ladder'])
     if scheme in ('SDIRK3', 'ARK3-NI', 'ROS3P', 'EXPRB43', 'ETDRK4', 'BDF4'): w *= 4
-    if scheme in ('nn2_g10', 'nn2_g7', 'nn2_g10_nopiecenet'): w *= 3
+    if scheme == 'nn2_g10': w *= 3
     if not case['in_rerun'] and scheme in GC.COMPARATORS: w *= 8          # new settings: full new comparator ladders
     return -w
 
@@ -190,6 +194,56 @@ def ref_unit(case):
     m = RC.install(eq)
     if m is None: raise RuntimeError(f'no reference after {how}: {p}')
     return dict(path=p, how=how, floor=m.get('floor'))
+
+
+ROW_FIELDS_SKIP = ('w_ft', 'cost_start')
+
+
+def _num(x):
+    try: return float(x)
+    except (TypeError, ValueError): return float('nan')
+
+
+def stage_rows(a, cells):
+    import csv as _csv
+    from HighOrderIntegration.benchmark import refcache as RC
+    from HighOrderIntegration.integrators.base import Counters
+    from HighOrderIntegration.io.naming import physics_label
+    import hermes_cases as HC
+    log = {}
+    if not a.rows_dir or not os.path.isdir(a.rows_dir):
+        echo(f'rows: no rows folder {a.rows_dir!r}: the new cells search fresh'); return 0, False
+    for c in cells:
+        if c['in_rerun']: continue
+        eq = HC.make_eq(c); m = RC.install(eq)
+        if m is None: echo(f"rows {c['case_id']}: no reference installed (refs stage first)"); return 1, False
+        h = m.get('hash'); lab = physics_label(eq); n = {}
+        for s in HC.comparators_for(c):
+            k = dict(imported=0, present=0, ref_hash_mismatch=0, other_mismatch=0)
+            for f in sorted(glob.glob(os.path.join(a.rows_dir, '*', f"{lab}__N{c['M']}_Nt*__{s}.csv"))):
+                with open(f, newline='') as fh: rr = list(_csv.DictReader(fh))
+                if len(rr) != 1: k['other_mismatch'] += 1; continue
+                r = rr[0]; Nt = int(float(r['Nt']))
+                dst = CO.run_path(a.work, c['case_id'], s, Nt)
+                if os.path.exists(dst): k['present'] += 1; continue
+                if r.get('ref_hash') != h: k['ref_hash_mismatch'] += 1; continue
+                if r.get('scheme') != s or abs(_num(r.get('T')) - float(eq.T)) > 1e-12 or not r.get('label', '').startswith(lab) or int(float(r.get('M', -1))) != c['M']:
+                    k['other_mismatch'] += 1; continue
+                e2 = _num(r.get('err')); st_ = str(r.get('stable')) == 'True' and math.isfinite(e2)
+                rej = str(r.get('rejected_regime')) == 'True'
+                cnt = {kk: int(_num(r[kk])) for kk in Counters.FIELDS if kk not in ROW_FIELDS_SKIP and kk in r and math.isfinite(_num(r[kk]))}
+                rec = dict(scheme=s, Nt=Nt, dt=float(eq.T) / Nt, T=float(eq.T), err_T_rel_l2=(e2 if st_ else None), err_T_rel_linf=None,
+                           stable=st_, rejected_regime=rej, status=('rejected_regime' if rej else 'ok') if st_ else ('failed' if r.get('fail') else 'unstable'),
+                           fail=r.get('fail') or '', counters=cnt, ledger=[], ledger_start=[], bk_kinds=[], kind='probe', wall_s=None,
+                           wall_single=_num(r.get('wall')), wall_rule='stored row of another job (not a wall of this job)', wall_reps=[],
+                           row_probe=True, source_file=f, source_node=r.get('node'), source_git=r.get('git_hash'), ref_hash=r.get('ref_hash'),
+                           ref_path=r.get('ref_path'), note='L2-only search probe: never priced, never a result; rerun when the max norm or a timed run is needed')
+                CO.write_json(dst, rec); k['imported'] += 1
+            n[s] = k
+        log[c['case_id']] = dict(label=lab, ref_hash=h, comparators=n)
+        echo(f"rows {c['case_id']}: " + ', '.join(f"{s} {v['imported']} (+{v['present']} present, ref mismatch {v['ref_hash_mismatch']}, other {v['other_mismatch']})" for s, v in n.items()))
+    CO.write_json(os.path.join(a.work, 'ROWS_IMPORT_LOG.json'), dict(rows_dir=a.rows_dir, cells=log))
+    return 0, False
 
 
 def stage_refs(a, cells):
@@ -283,7 +337,9 @@ def stage_assemble(a, cells):
         cmp_rows = []
         for s in HC.comparators_for(c):
             for f in sorted(glob.glob(os.path.join(a.work, 'runs', c['case_id'], s, 'Nt*.json'))):
-                row = _row(a, c, CO.read_json(f), f, prices, s); row['dt_over_h_rk3'] = (row['dt'] / hrk) if hrk else None
+                rj = CO.read_json(f)
+                if rj.get('row_probe'): continue          # an unreplaced stored row: a search probe only (search files keep it)
+                row = _row(a, c, rj, f, prices, s); row['dt_over_h_rk3'] = (row['dt'] / hrk) if hrk else None
                 nbad += not row['priced']; cmp_rows.append(row)
         for arm, ad in GC.ARMS.items():
             files = sorted(glob.glob(os.path.join(a.work, 'runs', c['case_id'], GC.arm_dir(arm), 'Nt*.json')))
@@ -382,6 +438,7 @@ def main(argv=None):
     ap.add_argument('stage', choices=('preflight', 'all') + STAGES)
     for k in ('--root', '--old-work', '--work', '--json-out', '--png-out', '--report-out', '--log'): ap.add_argument(k, required=True)
     ap.add_argument('--job-id', default='nojob'); ap.add_argument('--workers', type=int, default=1); ap.add_argument('--only', default='')
+    ap.add_argument('--rows-dir', default='');
     ap.add_argument('--ref-src', default=''); ap.add_argument('--plots-script', default='')
     ap.add_argument('--deadline-h', type=float, default=150.0); ap.add_argument('--run-wall-cap-s', type=float, default=3600.0)
     ap.add_argument('--unit-budget-h', type=float, default=CO.UNIT_BUDGET_H); ap.add_argument('--dry-run', action='store_true')
@@ -404,6 +461,7 @@ def main(argv=None):
         echo(f'== {st} ({time.strftime("%Y-%m-%d %H:%M:%S")})'); t0 = time.time()
         if st == 'seed': nf, dl = stage_seed(a, cells)
         elif st == 'refs': nf, dl = stage_refs(a, cells)
+        elif st == 'rows': nf, dl = stage_rows(a, cells)
         elif st == 'identity':
             nf, dl = run_pool(a, [('identity', a.work, c, None, 0, None, None) for c in sorted(cells, key=order_key)], 'identity')
             if nf: echo('STOP: the identity check failed (the tree does not reproduce the rerun at the defaults): see failures/ and identity/'); return 2
