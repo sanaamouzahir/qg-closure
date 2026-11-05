@@ -131,3 +131,20 @@ folders, import never overwrites, dry run never initialises JAX. Findings and fi
    reference's own |h4 − h8| at T are excluded from the order table and counted in their own column.
 10. MINOR, slot-limiter race (a finished job between jobs and wait -n delays a slot; no deadlock). Kept.
 Re-run: test_foc ALL OK, test_rk4_ark4 ALL OK; restamped.
+
+## D7. Commit, deploy, dry run (5 Nov) — NOT submitted
+- Commit ee0add92 (path-limited, 10 files, no Claude lines), pushed without force to origin/fourth-order-cmp-20261105;
+  `foc_stamp.py --check`: 70 gates ok; committed foc.slurm carries 0 CR bytes.
+- deploy.sh --dest s5_trees/ee0add92 (ORCD socket checked through orcd_safe.sh first): DEPLOY OK 374 files.
+- Login-node dry run (DRYRUN=1, venv python, through orcd_safe.sh): 72 sha gates ok, main-tree chain 21 ok, both net
+  manifests ok, the 3 low-q references hold c 0 and T, job 27911326's rows (KH 3 × 8, TGV 3 × 7), ARK3 runs (KH 203 /
+  118 warm, TGV 192 / 101 warm) and the 4 search folders complete for every row, extended + base references, the 5 L40S
+  price tables, plan = spec Δt, import walk PASS (0 unlisted / 0 changed), g10 preset + RK4 / ARK4 + foc / foc_report
+  import without jax, all 91 stage commands printed, rc 0.
+- Queue at the time: 2 of our jobs queued -> not submitted (spec: the supervisor schedules it). The command:
+
+      mkdir -p $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/fourth_order_cmp/run_foc/log
+      cd $HOME/s5_trees/ee0add92/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/fourth_order_cmp && sbatch --exclude=node3006 --export=ALL,S5_CODE_ROOT=$HOME/s5_trees/ee0add92/Stable_implicit_ML_augmented_time_integration_scheme foc.slurm
+
+  (mit_preemptable, 1 L40S, 11:55:00, requeue + USR1 self-requeue + resume, restart cap 8. If a hard second segment is
+  preferred over the self-requeue, the same command with `--dependency=afterany:<first job id>` resumes and finishes.)
