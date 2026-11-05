@@ -106,3 +106,15 @@ Re-run: test_fs 8 / 8 (d seen 1, 2, 3); a numpy check of face_flip_mask / masked
   4 Nov g10 lesson (second occurrence -> machine fix): fs_stamp.sha now hashes `git show HEAD:<file>` whenever the
   working copy equals HEAD up to line endings. The two gates now read 54d6cc1e / 0b62649b, the values g10.slurm used.
   Nothing was submitted.
+
+## D6. Commit bbeb2f75 deployed and dry run PASS; NOT submitted (queue cap)
+- Deployed bbeb2f75 to ~/s5_trees/bbeb2f75 (safe wrapper only). Dry run (DRYRUN=1, login node): 63 sha gates, the
+  main-tree chain, the net 14ac168d, every read-only input, import walk PASS (jax imported False, no backend), rhem3
+  switches at their defaults, import inventory 766 items (2 references, 614 ARK3 runs, 30 control rows, 120 matches);
+  stages listed in order, rc 0.
+- squeue at 12:29 EST: 2 of our jobs already queued (27993364 lowq_g10, 27994778 lrf_videos, both PENDING; at 11:5x
+  the queue was empty). The cap is 2, so this job was NOT submitted. To submit when a slot frees:
+    T=$HOME/s5_trees/bbeb2f75/Stable_implicit_ML_augmented_time_integration_scheme
+    mkdir -p $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/faster_scheme/run_fs1/log
+    cd $T/experiments/S5_3d/faster_scheme && sbatch --exclude=node3006 --export=ALL,S5_CODE_ROOT=$T fs.slurm
+  Expected run time ~6.5-7.5 GPU-h (one 11:55 slot; requeue + resume beyond).
