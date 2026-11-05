@@ -102,3 +102,10 @@ repeats H1 with jax arrays.
 - squeue: one GPU job running (heat RK3 28013386), the CPU render job already gone. SUBMITTED job 28022370 (ol1_3d,
   mit_normal_gpu, one L40S, --exclude=node3006, 03:00:00). Output: ~/Stable_implicit_ML_augmented_time_integration_scheme/
   experiments/S5_3d/order_loss/run_ol1 (md/ORDER_LOSS.md = the verdicts). Expected wall 1.5-2.5 h after start.
+
+## D4. Job 28022370 finished rc 0; fetch; reconciliation; job 2 prepared
+- Fetched run_ol1 (md / json / log, 240 KB, via the safe wrapper; --skip-old-files) to the laptop main tree.
+- Reconciliation of the H3 STOP and the reading: RESULTS_ol1.md. Production flux p ≈ 2 (formula and member); smooth
+  flux restores ≈ 5 / ≈ 4 on the resolved points; TGV smooth 3.1 = floor points; H4 shows J f is not the time
+  derivative of f on the production flux.
+- Job 2 (ol2.slurm, PLAN section 5) built, committed, deployed, dry run; NOT submitted.

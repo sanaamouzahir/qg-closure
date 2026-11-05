@@ -84,3 +84,13 @@ and the raw errors. RESULTS_*.md in this folder after the fetch.
 
 Change log: v1 (first draft) -> v2 after the fresh-context review (LOG.md D3), before any run: window shift (equal step
 counts), floor rules, no-verdict on missing slopes, consistency STOPs, census on both fluxes, fresh-jit check in H2.
+
+## 5. Job 2 (ol2.slurm, prepared after job 28022370; NOT submitted): the H3 rerun with clean windows
+Why: job 1's H3 STOP was reconciled in RESULTS_ol1.md (floor points in the slopes, local steps inside the smooth-flux
+switch-on transient, an RK3 cross-check that assumed RK3 immune to the kinks). Changes (and only these):
+- warm-up 48 h_RK3 after c0 (the smooth flux switched on at c0), window [c0 + 48, c0 + 144] = 96 h_RK3;
+- Δt/h_RK3 = 2, 3, 4, 6, 8, 12 (every arm 96/Δt steps); RK3 control 1, 1.5, 2; floor control at Δt/h 2;
+- a point is used only above max(2e-11, 10 x ref self-error) (job 1's floor ≈ 5e-12); local steps at c0 + 48;
+- the RK3 stock-vs-smooth check is record only (the production flux bends RK3 too); every other rule of section 3
+  unchanged, the local-vs-global STOP included.
+4 processes (h3 KH / TGV x stock / smooth) on one L40S, 02:00:00 limit; job 1's h3 stage took 18 min at 32 h.

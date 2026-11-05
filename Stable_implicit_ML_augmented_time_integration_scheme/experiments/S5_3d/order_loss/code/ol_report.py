@@ -229,7 +229,7 @@ def h3_section(out, L):
             if dd is None or dd > CONS_REF:
                 stops.append("%s: in-job reference vs stored h/4 file at c0 + %s differs by %s > %.0e" % (c, k, dd, CONS_REF))
         a_, b_ = S[(c, "stock")]["rk3"]["scheme"], S[(c, "smooth")]["rk3"]["scheme"]
-        if a_ is not None and b_ is not None and abs(a_ - b_) > CONS_RK3:
+        if a_ is not None and b_ is not None and abs(a_ - b_) > CONS_RK3 and os.environ.get("OL_REPORT_V") != "2":
             stops.append("%s: RK3 order stock %.2f vs smooth %.2f differ by > %.1f" % (c, a_, b_, CONS_RK3))
         for fl in ("stock", "smooth"):
             for kind in ("formula", "member"):

@@ -34,13 +34,14 @@ for _d in (SI, os.path.join(S5, "faster_scheme", "code"), os.path.join(S5, "nn12
         sys.path.insert(0, _d)
 
 C0 = 200                                   # window start c0 (h_RK3 units; stored reference files at integer c <= 400 / 600)
-WIN = 32                                   # measured window length (h_RK3); every dt / h below divides it
-LEAD = 16                                  # the window is [c0 + LEAD, c0 + LEAD + WIN]: the formula's exact history
+WIN = int(os.environ.get("OL_WIN", "32"))  # measured window length (h_RK3); every dt / h below divides it
+LEAD = int(os.environ.get("OL_LEAD", "16"))  # the window is [c0 + LEAD, c0 + LEAD + WIN]: the formula's exact history
 #   starts at c0 + LEAD - 2 dt (dt <= 8 h), so EVERY arm takes exactly WIN / dt steps over the same window (review
 #   item 2: without it the formula took WIN / dt - 2 steps, a -0.29 bias of the LS slope)
 REFWIN = LEAD + WIN                        # the reference runs over [c0, c0 + REFWIN]
-M_FORMULA = (1, 2, 4, 8)                   # dt / h_RK3 of the formula and member marches (8: acoustic CFL ~0.4, KH)
-M_RK3 = (0.5, 1, 2)                        # RK3 control
+LOCAL_C = LEAD if os.environ.get("OL_LOCAL_AT_LEAD") == "1" else 0   # c - c0 of the one-step local checks
+M_FORMULA = tuple(float(x) for x in os.environ.get("OL_M", "1,2,4,8").split(","))   # dt / h_RK3 of the formula and member marches (8: acoustic CFL ~0.4, KH)
+M_RK3 = tuple(float(x) for x in os.environ.get("OL_M_RK3", "0.5,1,2").split(","))                        # RK3 control
 REF_SUB = 32                               # reference: RK3 at h / 32 (check run at h / 16)
 FD_S = (1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9)
 TFD_K = (1, 2, 4, 8, 16, 32)               # time-FD half spacings delta = k h / 32
@@ -589,10 +590,11 @@ def h3(a):
             rec = dict(kind=kind, dt_over_h=m)
             try:
                 sch = NJ.scheme(case, opts=dict(opts))
-                S, _ = sch.exact_history(ref[0.0], ref[float(m)], ref[float(2 * m)], t0, m * case.h)
+                cl = float(LOCAL_C)                       # job 2: after the warm-up (OL_LOCAL_AT_LEAD=1)
+                S, _ = sch.exact_history(ref[cl], ref[cl + m], ref[cl + 2 * m], t0 + cl * case.h, m * case.h)
                 S2, rr = sch.step(S, m * case.h)
                 case.prob.take()
-                rec.update(fell_back=(bool(rr.get("substep_fallback")) if kind == "formula" else None), err=FS.err_rec(S2["u"], ref[float(3 * m)], RF,
+                rec.update(fell_back=(bool(rr.get("substep_fallback")) if kind == "formula" else None), err=FS.err_rec(S2["u"], ref[cl + 3 * m], RF,
                                                                                          case.prob.norm))
             except Exception as ex:                       # noqa: BLE001
                 rec["error"] = "%s: %s" % (type(ex).__name__, str(ex)[:300])
@@ -614,7 +616,7 @@ def h3(a):
 
 
 ERR_KEYS = ("rel_l2", "scheme") + tuple("rel_" + f for f in FIELDS)
-ERR_MIN = 1e-12                                          # errors below this are not used for a slope (stop / solve
+ERR_MIN = float(os.environ.get("OL_ERR_MIN", "1e-12"))   # errors below this are not used for a slope (stop / solve
 #   floors of 1e-12 accumulate over up to 32 steps; review item 1)
 
 
