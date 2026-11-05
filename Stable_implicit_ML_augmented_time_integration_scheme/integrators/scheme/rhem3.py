@@ -108,6 +108,22 @@ def stop_factor(rate, bound):
     return q / (1.0 - q)
 
 
+def size_select(q_full):
+    """piece_size 'rate': the number d of halvings (2^d top pieces) for the next fallback -- the smallest d in
+    1..SIZE_DMAX with q_full / 2^d <= SIZE_Q (the pass rate of a Picard piece scales ~ linearly with its size); 1 when
+    no rate was measured (q_full None / non-finite), SIZE_DMAX when even that is not enough"""
+    try:
+        q = float(q_full)
+    except (TypeError, ValueError):
+        return 1
+    if not math.isfinite(q):
+        return 1
+    for d in range(1, SIZE_DMAX + 1):
+        if q / 2.0 ** d <= SIZE_Q:
+            return d
+    return SIZE_DMAX
+
+
 def _pf3():
     """poles / residues / shifts of 1/E for the Pade (2,3) denominator: numpy roots + 3 Newton polishes on E (rhem2._pf)"""
     import numpy as np
@@ -302,6 +318,23 @@ OPTIONS = {
                                    # preset switch is preset_override
     "preset_override": None,       # None | {switch: value}: replaces the named preset switches (keys must be preset keys;
                                    # e.g. the identity stage's g10 minus switch 7 and minus the e_ref bug fix)
+    # ---- faster-scheme campaign (spec experiments/S5_3d/spec/FASTER_SCHEME_CAMPAIGN_spec.md v1, 5 Nov; PLAN.md in
+    # experiments/S5_3d/faster_scheme).  Every default = today (bit-identical).  Neither is a preset key: an arm sets
+    # one on top of preset 'g10'.
+    "skip_qhat": "pass1",          # 'pass1' | 'max' (lever 3, the retry rule of skip_after_fallback): the predicted
+                                   # full-dt rate q_hat after a fallback.  'pass1' = today: max over the ok top-level
+                                   # pieces of (dt / h_p) q_(p,1) (pass-1 rate; a failed top piece q >= 1).  'max' = max
+                                   # over EVERY piece of the fallback (any depth, ok or failed) of (dt / h_p) r_p, r_p =
+                                   # the piece's LARGEST measured pass rate (a failed piece / an inadmissible end state:
+                                   # max(1, its rates)); a piece stopped at pass 0 has no rate and is not used.  The
+                                   # threshold SKIP_QHAT and the SKIP_M-th-step retry are unchanged
+    "piece_size": "halves",        # 'halves' | 'rate' (lever 3, piece sizing; needs fallback_schedule 'halves'):
+                                   # 'halves' = today (dt/2 + dt/2).  'rate' = the fallback of a macro step starts at
+                                   # 2^d equal pieces of dt / 2^d, d = the smallest of 1..SIZE_DMAX with
+                                   # q_full / 2^d <= SIZE_Q, q_full = the previous fallback's 'max' q_hat (above); d = 1
+                                   # before the first fallback (= halves) and when no piece rate exists; re-estimated
+                                   # after every fallback.  The nested halving of a failed piece is unchanged and keeps
+                                   # the same smallest piece dt/32 (the top pieces start at depth d - 1)
 }
 # g10 (LOCKED, spec G10_LOCK_AND_FULLRUN v1): g7 + these 7 switches.  Everything else is g7 / the driver's wiring (theta
 # 0.1, q cap 0.98, <= 3 slow passes, full-step floor newton_tol 1e-9, halves fallback depth <= 4, NN2 gate 0.2, the start
@@ -337,6 +370,11 @@ INEXACT_FLOOR = float(_os.environ.get("S5_SOLVE_TOL", "1e-10"))  # = the solves'
 #                                                         SOLVE_TOL, same variable and default): never tighter
 SKIP_M = 4
 SKIP_QHAT = PICARD_RATE_PRED                            # 0.5
+SIZE_Q = 0.6                                            # piece_size 'rate': the target largest pass rate of a top piece
+#   (faster_scheme PLAN 0.4, job 27911326 rows: kept pieces cost 0.38-0.62 actions per h_RK3 at rates <= 0.6-0.7, about
+#   twice that at rates 0.8-1.0)
+SIZE_DMAX = 3                                           # piece_size 'rate': at most 2^3 = 8 top pieces (halving below
+#                                                         keeps the smallest piece dt/32, as 'halves')
 FD_EPS = math.sqrt(2.220446049250313e-16)               # jf 'fd': sqrt of the float64 machine epsilon
 FD_CACHE = 4                                            # jf 'fd': f(u) values kept for reuse (identity of u and t)
 PIECE_THETA = 0.1                                       # piece_stop 'relative' (spec 1.3b)
@@ -784,6 +822,17 @@ class RHEM3(R2.RHEM2):
         self._skip = {"last_fell_back": False, "since": 0, "qhat": None}
         self.skipcnt = {"n_skipped": 0, "n_retry_m": 0, "n_retry_rate": 0}
         self._fb_q1 = []                                 # skip: (h, pass-1 rate) of the current fallback's ok top pieces
+        assert o["skip_qhat"] in ("pass1", "max"), o["skip_qhat"]
+        assert o["piece_size"] in ("halves", "rate"), o["piece_size"]
+        if o["piece_size"] == "rate":
+            assert o["fallback_schedule"] == "halves" and o["member_only"] == "off" and o["piece_start"] == "auto", \
+                "piece_size 'rate' needs fallback_schedule 'halves', member_only 'off' and piece_start 'auto'"
+        # faster_scheme (lever 3): (h, largest pass rate) of EVERY piece of the current fallback (any depth; a failed
+        # piece max(1, rates)); filled only when skip_qhat 'max' or piece_size 'rate' (else never touched)
+        self._fb_rmax = [] if (o["skip_qhat"] == "max" or o["piece_size"] == "rate") else None
+        self._size_d = 1                                 # piece_size 'rate': 2^d top pieces at the next fallback
+        self._ptop = 0                                   # the halving depth of the TOP pieces of the current fallback
+        self.sizecnt = {}                                # record only: piece_size 'rate', fallbacks per d
         self.paircnt = {"n_pair": 0, "its_pair": 0, "its_r": 0, "its_c": 0}   # record only (einv_pair 'on')
         self.aacnt = {"n_aa_pass": 0, "n_aa_nonfinite": 0, "n_reject_window": 0, "n_aa_accepted": 0}   # record only
         self.piece_stop_cnt = {"n_theta": 0, "n_floor": 0, "n_abs_noest": 0, "src_attempt": 0, "src_carried": 0,
@@ -1385,6 +1434,8 @@ class RHEM3(R2.RHEM2):
             del self.record_passes[npr0:]
         self.cnt.d["n_subfb"] += 1
         self._fb_q1 = []
+        if self._fb_rmax is not None:
+            self._fb_rmax = []
         un, tt = S["u"], S["t"]
         u = un
         self._den = "Q23"
@@ -1395,15 +1446,22 @@ class RHEM3(R2.RHEM2):
                     "fm": S["fm"], "fq": S["fq"], "uP": lst_.get("uP")}   # the step context of the pieces (read only)
         if self.o["piece_stop"] == "relative":           # e_ref of the pieces (spec 1.3b): the rejected attempt's own
             self._fb.update(self._piece_eref(lst_, S, dt))   # estimate, else the carried one, else none (the 'abs' rule)
+        if self.o["piece_size"] == "rate":                   # faster_scheme lever 3: 2^d equal top pieces, depth d - 1
+            d_ = int(self._size_d)
+            sched_, self._ptop = (1.0 / 2 ** d_,) * (2 ** d_), d_ - 1
+            self.sizecnt[d_] = self.sizecnt.get(d_, 0) + 1
+        else:
+            sched_ = FALLBACK_SCHEDULES[self.o["fallback_schedule"]]
         try:
             with self._tag("substep"):
-                for frac in FALLBACK_SCHEDULES[self.o["fallback_schedule"]]:
-                    u = self._onestep_1d(u, tt, frac * dt)
+                for frac in sched_:
+                    u = self._onestep_1d(u, tt, frac * dt, depth=self._ptop)
                     tt += frac * dt
                     self.cnt.d["n_rampsteps"] += 1
         finally:
             self._subnet_live = False
             self._fb = None
+            size_d_used, self._ptop = (int(self._size_d) if self.o["piece_size"] == "rate" else None), 0
         if not bool(xp.all(xp.isfinite(u))) or p.norm(u) > 1e6 * (1.0 + p.norm(un)):   # 1-D advance guard (base.py:246):
             raise StepFail("run failed: the sub-step result is non-finite or blown up (|u| > 1e6 (1 + |u_n|))")  # run fails
         t1 = S["t"] + dt
@@ -1415,10 +1473,20 @@ class RHEM3(R2.RHEM2):
               "crate_p": lst.get("crate_p", S.get("crate_p", 1.0))}
         if self.o["pred_after_fallback"] == "free":          # the next step may use the free predictor (history complete)
             S2["after_fallback"] = True
+        q_full = None                                        # faster_scheme lever 3: the predicted full-dt rate from
+        if self._fb_rmax is not None:                        # every piece's largest pass rate ('max' q_hat)
+            qr_ = [(float(dt) / hp) * r_ for hp, r_ in self._fb_rmax if hp > 0 and r_ is not None and math.isfinite(r_)]
+            q_full = max(qr_) if qr_ else None
+        if self.o["piece_size"] == "rate":                   # the next fallback's 2^d top pieces
+            self._size_d = size_select(q_full)
         if self.o["skip_after_fallback"] == "on":            # the skip state for the next steps (record: rec below)
-            qh = [(float(dt) / hp) * q1 for hp, q1 in self._fb_q1 if hp > 0 and q1 is not None]
+            if self.o["skip_qhat"] == "max":
+                qhat_ = q_full
+            else:
+                qh = [(float(dt) / hp) * q1 for hp, q1 in self._fb_q1 if hp > 0 and q1 is not None]
+                qhat_ = max(qh) if qh else None
             self._skip.update(last_fell_back=True, since=(self._skip["since"] + 1) if skip is not None else 0,
-                              qhat=max(qh) if qh else None)
+                              qhat=qhat_)
         rec = {"t": t1, "dt": dt, "status": "accepted", "kind": "three_step_substep_fallback", "t_from": S["t"],
                "substep_fallback": True, "fallback_reason": reason, "e_est": None, "npass": 0, "stop": "substeps",
                "modes": [], "rho": [], "rates": []}
@@ -1430,6 +1498,10 @@ class RHEM3(R2.RHEM2):
         if self.o["skip_after_fallback"] == "on":            # record only
             rec["attempt_skipped"] = skip is not None
             rec["skip_state"] = dict(self._skip)
+        if self._fb_rmax is not None:                        # record only (faster_scheme switches)
+            rec["q_full_pred"] = q_full
+            rec["piece_size_d"] = size_d_used
+            rec["piece_size_d_next"] = int(self._size_d) if self.o["piece_size"] == "rate" else None
         rec.update(self.cnt.diff(s0))
         rec["ledger"] = _ckeys(self.led.diff(l0))
         rec["wall_s"] = time.perf_counter() - t0w
@@ -1505,10 +1577,13 @@ class RHEM3(R2.RHEM2):
             if self.piece_log and self._subnet_live and self.piece_log[-1].get("ok"):   # record only
                 self.piece_log[-1].update(ok=False, rule="inadmissible", reason="end state inadmissible / non-finite",
                                           u_end=None)
-            if self._subnet_live and depth == 0 and self.o["skip_after_fallback"] == "on" and self._fb_q1:
+            if self._subnet_live and depth == self._ptop and self.o["skip_after_fallback"] == "on" and self._fb_q1:
                 # the piece stopped (its q_1 logged as ok) but its end state failed: a failed piece for q_hat (q >= 1)
                 h_, q_ = self._fb_q1[-1]
                 self._fb_q1[-1] = (h_, max(1.0, q_ if q_ is not None else 1.0))
+            if self._subnet_live and self._fb_rmax:          # faster_scheme: the same for the largest-rate list
+                h_, r_ = self._fb_rmax[-1]
+                self._fb_rmax[-1] = (h_, max(1.0, r_ if r_ is not None else 1.0))
             raise _OneStepFail("start: inadmissible state")
         except (_OneStepFail, FloatingPointError, ValueError) as ex:
             if depth >= 4:
@@ -1643,9 +1718,12 @@ class RHEM3(R2.RHEM2):
                     if self.sub_log is not None:
                         self.sub_log.append(dict({k: v for k, v in slog.items() if k not in PLOG_ONLY}, ok=True,
                                                  n_refresh=int(refreshed)))
-                    if self._subnet_live and self._pdepth == 0 and o["skip_after_fallback"] == "on":
+                    if self._subnet_live and self._pdepth == self._ptop and o["skip_after_fallback"] == "on":
                         # q_hat input: the pass-1 rate (a piece that stopped at pass 0 has none: not used)
                         self._fb_q1.append((float(h), float(slog["rates"][0]) if slog["rates"] else None))
+                    if self._subnet_live and self._fb_rmax is not None:      # faster_scheme: the largest rate
+                        fr_ = [float(x) for x in slog["rates"] if math.isfinite(float(x))]
+                        self._fb_rmax.append((float(h), max(fr_) if fr_ else None))
                     if plog:
                         self._piece_rec(slog, True, refreshed, None, t0, h, u, _pl0, _pt0)
                     return u
@@ -1672,9 +1750,11 @@ class RHEM3(R2.RHEM2):
                                          n_refresh=int(refreshed), reason=str(ex)[:80]))
             if plog:
                 self._piece_rec(slog, False, refreshed, str(ex)[:120], t0, h, None, _pl0, _pt0)
-            if self._subnet_live and self._pdepth == 0 and o["skip_after_fallback"] == "on":
+            if self._subnet_live and self._pdepth == self._ptop and o["skip_after_fallback"] == "on":
                 # a failed top-level piece: the strongest 'do not retry' signal -> q at least 1 in q_hat
                 self._fb_q1.append((float(h), max([1.0] + [float(x) for x in slog["rates"] if math.isfinite(x)])))
+            if self._subnet_live and self._fb_rmax is not None:              # faster_scheme: a failed piece
+                self._fb_rmax.append((float(h), max([1.0] + [float(x) for x in slog["rates"] if math.isfinite(x)])))
             raise
 
     def _piece_initial_iterate(self, u0, t0, h, uP0):
@@ -1700,7 +1780,7 @@ class RHEM3(R2.RHEM2):
     def _piece_start_candidate(self, u0, t0, h):
         """piece_start (S1 / S2): the candidate start of a top-level half of the 'halves' fallback, or (None, None)"""
         fb, choice = self._fb, self.o["piece_start"]
-        if choice == "auto" or fb is None or not self._subnet_live or self._pdepth != 0 or \
+        if choice == "auto" or fb is None or not self._subnet_live or self._pdepth != self._ptop or \
                 self.o["fallback_schedule"] != "halves":
             return None, None
         dt, tn = fb["dt"], fb["t_n"]
