@@ -244,6 +244,52 @@ def h3_section(out, L):
     return v
 
 
+H5_CAUSE, H5_NOT = 4.0, 2.5           # the coordinator's rule (5 Nov), fixed before the run
+
+
+def h5_section(out, L):
+    L.append("## H5. Start transient (coordinator's test, 5 Nov): the production ladder from c = 0 vs c = 100\n")
+    L.append("| case | start c | dt/h_RK3 | errors rel l2 | errors scheme | fallbacks | pair orders rel l2 | pair orders scheme "
+             "| one-step local LS, formula / member (scheme) |")
+    L.append("|---|---|---|---|---|---|---|---|---|")
+    verdict = []
+    for c in CASES:
+        d = load(out, "h5_" + c)
+        if d is None or not d.get("complete"):
+            verdict.append(None)
+            L.append("| %s | missing |  |  |  |  |  |  |  |" % c)
+            continue
+        sm = d["summary"]
+        for cs in (0, 100):
+            a_, b_ = sm.get("ladder_c%d_rel_l2" % cs, {}), sm.get("ladder_c%d_scheme" % cs, {})
+            L.append("| %s | %d | %s | %s | %s | %s | %s | %s | %s / %s |" % (
+                c, cs, a_.get("dt"), ", ".join(f(e, "%.2e") for e in a_.get("err", [])),
+                ", ".join(f(e, "%.2e") for e in b_.get("err", [])), b_.get("fallbacks"),
+                ", ".join(f(x) for x in a_.get("pairs", [])), ", ".join(f(x) for x in b_.get("pairs", [])),
+                f(sm.get("local_c%d_formula" % cs)), f(sm.get("local_c%d_member" % cs))))
+        b_ = sm.get("ladder_c100_scheme", {})
+        a_ = sm.get("ladder_c100_rel_l2", {})
+        ps = list(b_.get("pairs", [])) + list(a_.get("pairs", []))
+        if len(b_.get("dt", [])) < 3 or any(b_.get("fallbacks") or []) or None in ps:
+            verdict.append(None)
+        elif all(x >= H5_CAUSE for x in ps):
+            verdict.append("cause")
+        elif all(x <= H5_NOT for x in ps):
+            verdict.append("not")
+        else:
+            verdict.append("mixed")
+    if None in verdict:
+        v = "no verdict (a case is missing, has fallbacks in the c = 100 ladder, or fewer than 3 rungs)"
+    elif all(x == "cause" for x in verdict):
+        v = "START TRANSIENT IS THE CAUSE: every pair order from c = 100 >= %.1f (both norms, both cases)." % H5_CAUSE
+    elif all(x == "not" for x in verdict):
+        v = "NOT the start transient: every pair order from c = 100 <= %.1f; the formula tests (H1-H4) decide." % H5_NOT
+    else:
+        v = "INCONCLUSIVE (per case: %s)." % dict(zip(CASES, verdict))
+    L.append("\n**Verdict H5:** " + v + "\n")
+    return v
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -254,7 +300,8 @@ def main(argv=None):
     vs = {"H1": h1_section(a.out, L)}
     vs["H2"], vs["H4"] = h24_section(a.out, L)
     vs["H3"] = h3_section(a.out, L)
-    L.insert(2, "## Verdicts\n\n" + "\n".join("- **%s:** %s" % (k, vs[k]) for k in ("H1", "H2", "H3", "H4")) + "\n")
+    vs["H5"] = h5_section(a.out, L)
+    L.insert(2, "## Verdicts\n\n" + "\n".join("- **%s:** %s" % (k, vs[k]) for k in ("H1", "H2", "H3", "H4", "H5")) + "\n")
     os.makedirs(os.path.join(a.out, "md"), exist_ok=True)
     txt = "\n".join(L) + "\n"
     open(os.path.join(a.out, "md", "ORDER_LOSS.md"), "w", encoding="utf-8", newline="\n").write(txt)

@@ -667,16 +667,97 @@ def summarize(out):
     return s
 
 
+# ================================================================================================ H5: start transient
+H5_M = (2.5, 5, 10)                        # dt / h_RK3: the no-fallback ladder of job 27564772 (plain Picard, g7)
+H5_STARTS = (0, 100)                       # c of the start state (stored reference files)
+H5_WIN = 300                               # window from each start (c 0 -> 300, c 100 -> 400 <= the stored base)
+H5_LOCAL_M = (1, 2, 4, 8)
+
+
+def h5(a):
+    """the coordinator's start-transient test (5 Nov, AUDIT_PIPELINE.md): the production plain-Picard ladder (g7 rules =
+    nnj.scheme defaults, warm start, ramp1d start, ramp fallback) at dt/h 2.5, 5, 10 over 300 h_RK3 from the stored
+    state at c = 0 and at c = 100, error against the stored reference at the window end; and ONE formula / member step
+    from exact stored states at c = 0 and c = 100 (probe numerics), local error at c + 3 dt"""
+    fp = os.path.join(a.out, "json", "h5_%s.json" % a.case)
+    if done(fp):
+        say("h5 %s: done" % a.case)
+        return 0
+    FS, NJ, jax, case, RF = wire(a.case)
+    from integrators.scheme import march3 as M3
+    out = dict(case=a.case, h_rk3=case.h, commit=git_commit(), job=os.environ.get("SLURM_JOB_ID"),
+               utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), ladder=[], local=[],
+               rule="production g7 plain Picard (nnj.scheme defaults), start ramp1d, window %d h from c in %s" % (
+                   H5_WIN, list(H5_STARTS)))
+    for c_s in H5_STARTS:
+        u_s = case.ref_state(c_s)
+        uT = case.ref_state(c_s + H5_WIN)
+        if u_s is None or uT is None:
+            out["ladder"].append(dict(c_start=c_s, error="no stored reference at c %d or %d" % (c_s, c_s + H5_WIN)))
+            continue
+        for m in H5_M:
+            rec = dict(c_start=c_s, dt_over_h=m, window_h=H5_WIN)
+            tw = time.perf_counter()
+            try:
+                sch = NJ.scheme(case)
+                res = M3.march(sch, u_s, case.t0 + c_s * case.h, m * case.h, case.t0 + (c_s + H5_WIN) * case.h,
+                               start="ramp1d")
+                case.prob.take()
+                rec.update(status=res["status"], t_end_c=(float(res["t"]) - case.t0) / case.h,
+                           n_subfb=int(sch.cnt.d.get("n_subfb", 0)), err=FS.err_rec(res["u"], uT, RF, case.prob.norm))
+            except Exception as ex:                       # noqa: BLE001
+                rec["error"] = "%s: %s" % (type(ex).__name__, str(ex)[:300])
+            rec["wall_s"] = time.perf_counter() - tw
+            out["ladder"].append(rec)
+            say("h5 %s ladder c %d dt/h %g: %s err %s" % (a.case, c_s, m, {k: rec.get(k) for k in (
+                "status", "n_subfb", "error")}, (rec.get("err") or {}).get("rel_l2")))
+            wjson(fp, out)
+    base, member, _src = probe_opts_checked()
+    for c_s in H5_STARTS:
+        for kind, opts in (("formula", base), ("member", member)):
+            for m in H5_LOCAL_M:
+                rec = dict(c=c_s, kind=kind, dt_over_h=m)
+                try:
+                    us = [case.ref_state(c_s + k * m) for k in range(4)]
+                    sch = NJ.scheme(case, opts=dict(opts))
+                    S, _ = sch.exact_history(us[0], us[1], us[2], case.t0 + c_s * case.h, m * case.h)
+                    S2, rr = sch.step(S, m * case.h)
+                    case.prob.take()
+                    rec.update(fell_back=(bool(rr.get("substep_fallback")) if kind == "formula" else None),
+                               err=FS.err_rec(S2["u"], us[3], RF, case.prob.norm))
+                except Exception as ex:                   # noqa: BLE001
+                    rec["error"] = "%s: %s" % (type(ex).__name__, str(ex)[:300])
+                out["local"].append(rec)
+        wjson(fp, out)
+    sm = {}
+    for c_s in H5_STARTS:
+        rows = [r for r in out["ladder"] if r.get("c_start") == c_s and r.get("status") == "ok" and r.get("err")]
+        rows.sort(key=lambda r: r["dt_over_h"])
+        for k in ("rel_l2", "scheme"):
+            sm["ladder_c%d_%s" % (c_s, k)] = dict(
+                dt=[r["dt_over_h"] for r in rows], err=[r["err"][k] for r in rows],
+                fallbacks=[r["n_subfb"] for r in rows], pairs=pair_slopes([r["dt_over_h"] for r in rows],
+                                                                           [r["err"][k] for r in rows]))
+        for kind in ("formula", "member"):
+            rows = [r for r in out["local"] if r["c"] == c_s and r["kind"] == kind and r.get("err") and not r.get("fell_back")]
+            sm["local_c%d_%s" % (c_s, kind)] = ls_slope([r["dt_over_h"] for r in rows], [r["err"]["scheme"] for r in rows])
+    out["summary"] = sm
+    out["complete"] = True
+    wjson(fp, out)
+    say("h5 %s summary: %s" % (a.case, json.dumps(sm)[:800]))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("h1", "h24", "h3"))
+    ap.add_argument("cmd", choices=("h1", "h24", "h3", "h5"))
     ap.add_argument("--out", required=True)
     ap.add_argument("--xp", default="numpy", choices=("numpy", "jax"))
     ap.add_argument("--case", default=None, choices=(None, "KHr_64", "TGVL_64"))
     ap.add_argument("--flux", default="stock", choices=("stock", "smooth"))
     a = ap.parse_args(argv)
     try:
-        return {"h1": h1, "h24": h24, "h3": h3}[a.cmd](a)
+        return {"h1": h1, "h24": h24, "h3": h3, "h5": h5}[a.cmd](a)
     except Exception as ex:                               # noqa: BLE001
         print("FAILED %s: %s\n%s" % (a.cmd, ex, traceback.format_exc()), file=sys.stderr, flush=True)
         return 1

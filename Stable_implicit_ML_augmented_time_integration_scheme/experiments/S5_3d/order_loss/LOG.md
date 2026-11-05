@@ -92,3 +92,8 @@ repeats H1 with jax arrays.
   Also: FD at s = 1e-1 dropped and minima over finite values; h/16 check keeps only the end state; GPU memory 7 x 0.11
   (h1 numpy on the CPU); census on both fluxes over 48 h; J v changed-check for the smooth patch; restart cap; the
   import walk in the dry run; kcache.py gated. test_ol 4/4 (new no-verdict cases).
+- Coordinator's input (parallel pipeline audit, AUDIT_PIPELINE.md: start-transient hypothesis, the start states come
+  from a WENO5-Z run while f is upwind-5): added BEFORE submission as test H5 (ol.py h5, report section, PLAN v3): the
+  production ladder 2.5 / 5 / 10 h_RK3 from c = 0 and c = 100, one-step local orders at c = 0 and c = 100; the
+  coordinator's verdict rule (>= 4 cause, <= 2.5 not). Note that H3 already measures from c0 = 200 (past the
+  transient) with exact history. Superseded deploy: 2317ab92 (never run).

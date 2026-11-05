@@ -7,9 +7,10 @@ Written BEFORE the run; the thresholds are also constants in code/ol_report.py (
 ## 1. One job
 - ONE Slurm job, mit_normal_gpu, one L40S, --exclude=node3006, --time=03:00:00, --requeue (every test resumes:
   a finished json is skipped). Script ol.slurm; code code/ol.py, code/ol_report.py.
-- 8 independent processes run in parallel (h1 numpy on the CPU; the 7 others on the GPU, each capped at 11 % of its
-  memory; 2 h 40 min wall each):
-  h1 numpy, h1 jax, h24 KH, h24 TGV, h3 KH stock, h3 KH smooth, h3 TGV stock, h3 TGV smooth. Then the report.
+- 10 independent processes run in parallel (h1 numpy on the CPU; the 9 others on the GPU, each capped at 10 % of
+  its memory; 2 h 40 min wall each):
+  h1 numpy, h1 jax, h24 KH, h24 TGV, h3 KH stock, h3 KH smooth, h3 TGV stock, h3 TGV smooth, h5 KH, h5 TGV. Then the
+  report.
 - Cases: Kelvin-Helmholtz 64³ (KHr_64) and Taylor-Green 64³ (TGVL_64), the production f (UPWIND5 + HLLC/Einfeldt,
   positivity block on). Reference from c0 = 200 h_RK3 (a stored reference file) over 48 h_RK3; the measured window
   is [c0 + 16, c0 + 48] (32 h_RK3), so every arm takes exactly 32/Δt steps in it (the formula's exact history sits at
@@ -42,6 +43,11 @@ Written BEFORE the run; the thresholds are also constants in code/ol_report.py (
   outside the face-velocity sign-change mask: the faster lane's smoothness probe and kink census, fs.py). Stock and
   smooth flux.
 
+- **H5 (start transient; the coordinator's addition, 5 Nov, from AUDIT_PIPELINE.md).** The production no-fallback
+  ladder (plain Picard, g7 rules = nnj.scheme defaults, ramp1d start, ramp fallback) at Δt/h_RK3 = 2.5, 5, 10 over 300
+  h_RK3 from the stored state at c = 0 and at c = 100 (error vs the stored reference at c + 300), KH and TGV; and one
+  formula / member step from exact stored states at c = 0 and c = 100 (probe numerics), Δt/h = 1, 2, 4, 8.
+
 ## 3. Pre-registered verdict rules (code/ol_report.py applies them; per case, nothing pooled)
 - **H1.** EXCLUDED if the formula LS order ≥ 4.5 and the member LS ≥ 3.5 (order arm), on both problems, numpy AND
   jax. Otherwise CONFIRMED: a bug in the 3-D path (fix + test required).
@@ -65,6 +71,12 @@ Written BEFORE the run; the thresholds are also constants in code/ol_report.py (
   s = 1e-2 … 1e-4 is in [1.6, 2.4]. CONFIRMED if the forward-FD minimum stays ≥ 1e-4 (stall). Otherwise INCONCLUSIVE.
   Along the trajectory: slope of the time-difference error ≥ 1.6 = f(u(t)) smooth at this resolution; ≤ 1.2 in a case
   = kinks along the trajectory (supports H3).
+
+- **H5** (the coordinator's rule, fixed before the run): every pair order from c = 100 (both norms, both cases) ≥ 4 =
+  the start transient IS the cause; every one ≤ 2.5 = it is NOT, and H1-H4 decide; otherwise inconclusive. A c = 100
+  ladder with any fallback or fewer than 3 rungs = no verdict. Counterpoint (ARK3 keeps 2.8-2.9 from c = 0 across the
+  same transient): if H5 says "cause", the c = 0 vs c = 100 local-step slopes and the ladder errors are read to say why
+  our scheme is more sensitive (history spanning the transient, the start ramp, the predictor).
 
 ## 4. Report
 OUT/md/ORDER_LOSS.md (ol_report.py): the verdict list, then per hypothesis the full per-(case, flux, arm, Δt) tables
