@@ -47,8 +47,8 @@ NG=0
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN
-chk $D/experiments/S5_3d/order_loss/code/ol.py f4a2ff8e28ce113e7f04bad8ee891039ae88c93df4c96a3acaa7acecd449dd3d
-chk $D/experiments/S5_3d/order_loss/code/ol_report.py 2fb2085ea4d57adbc94ef4f98f22171a43a8c0b6e5f47589707d5cf950dfc61d
+chk $D/experiments/S5_3d/order_loss/code/ol.py 8b51a5fbf3a2f656f9982b9ebdba18dcebd59f3e5afc541b95d5bac7aca75b62
+chk $D/experiments/S5_3d/order_loss/code/ol_report.py 852864f14747358a12cc81c835ce5f691405f5ea2eca57bf010919251f8f2592
 chk $D/experiments/S5_3d/order_loss/code/test_ol.py 27d7026e865ccbd18ea08999406320d12f0963c82e59e5a6956a88e10a8100f2
 chk $D/experiments/S5_3d/order_loss/code/ol_toy1d.py 639d360096806f229a19b7032b85dfdbe6b93ca9edb19231ea3f8a139de072d3
 chk $D/experiments/S5_3d/faster_scheme/code/fs.py 567ce0ada8df79d3c7a4c67632027a747347b5bc82d751f3e2f48cd1e5f0c66f
