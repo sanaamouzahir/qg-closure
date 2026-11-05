@@ -71,3 +71,16 @@ Static checks only: py_compile, `bash -n`, the CR-byte check, `lrf_stamp.py --ch
 - Login-node dry run of `lrf_videos.slurm` passed: 14 sha gates, main chain ok, KH / TGV DONE (801 / 501 states),
   E31 heat references present (47 / 51 / 134 h4 files), plot env numpy 2.5.3 / matplotlib 3.11.2 / skimage 0.26.0.
 - Submitted job **27994778** (lrf_videos, mit_preemptable, 1 L40S, 16 CPUs, 12 h). Queue then: lowq_g10 27993364 pending.
+
+## D12: the video job split (5 Nov, Sanaa): job A (CPU render KH + TGV), job B (GPU heat runs), job C later
+- Job 27994778 (lrf_videos) never started; Sanaa cancelled it.  Split into `lrf_render.slurm` (mit_normal, 32 CPUs,
+  96 GB, 12 h, requeue; plotting venv env_plots, no jax: checked at start) and `lrf_heat.slurm` (mit_preemptable L40S,
+  --exclude=node3006, requeue + resume, 12 h; the three heat RK3 runs only, no rendering).
+- Commit 25f470da deployed to `~/s5_trees/25f470da` (DEPLOY OK, 368 files); both dry runs passed on the login node.
+- Sanaa allowed 3 of our jobs this once.  Submitted together once 27994778 was gone (queue: lowq_g10 27993364):
+  job A **28003880** (lrf_render, KH + TGV), job B **28003881** (lrf_heat).
+- Job C (after job B has DONE.json for its cases), the heat renders:
+    T=$HOME/s5_trees/25f470da/Stable_implicit_ML_augmented_time_integration_scheme
+    cd $T/experiments/S5_3d/long_rk3_flow && sbatch --export=ALL,S5_CODE_ROOT=$T,LRF_CASES="Q1a_64 H1_64 HOT_64" lrf_render.slurm
+- Expected: A ~0.5-1 h (1302 states x 4 PNG, 31 workers); B ~2.5 h (hot bump 372000 steps at ~20 ms; heaters minutes);
+  C ~1 h (3384 states x 7 PNG).
