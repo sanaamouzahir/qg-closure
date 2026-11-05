@@ -103,3 +103,19 @@ kernels); the fingerprint refuses rather than passes; order formula and 8/7 corr
    earlier job's floor used it); the scale difference is second order.
 9. Norm weights of the stored u0: kept, now stated in the md.
 Re-run: test_sfc ALL OK (29 checks), pool test, restamped.
+
+## D11. Commit, deploy, dry run (5 Nov) — NOT submitted
+- Commit 67a570ea (path-limited, 7 files, no Claude lines), pushed without force to origin/smooth-flux-cmp-20261105;
+  sfc_stamp --check: 72 gates ok; 0 CR bytes.
+- Deploy (deploy.sh with the send through orcd_safe.sh only) to s5_trees/67a570ea: DEPLOY OK 381 files.
+- Login-node dry run (DRYRUN=1, venv python, through orcd_safe.sh): 75 sha gates ok, main-tree chain 21 ok, both net
+  manifests ok, stored references (HOT 134 / H1 47 / Q1a 51 h4 files incl. c 0 and T; KH base 401 + 16 extension, TGV
+  601 + 14, both reaching 2000), the 3 gate rows, the 5 L40S price tables, plan = spec Δt, import walk PASS (0 unlisted
+  / 0 changed), g10 preset + RK4 / ARK4 + sfc / sfc_report import without jax, 119 stage commands printed, rc 0.
+- Order-confirmation job 28025536 (ol2): COMPLETED, exit 0 (sacct); its verdict is the coordinator's to read.
+- Commands (job 2 resumes whatever job 1 leaves):
+
+      mkdir -p $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/smooth_flux_cmp/run_sfc/log
+      cd $HOME/s5_trees/67a570ea/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/smooth_flux_cmp
+      J1=$(sbatch --parsable --exclude=node3006 --export=ALL,S5_CODE_ROOT=$HOME/s5_trees/67a570ea/Stable_implicit_ML_augmented_time_integration_scheme sfc.slurm)
+      sbatch --exclude=node3006 --dependency=afterany:$J1 --export=ALL,S5_CODE_ROOT=$HOME/s5_trees/67a570ea/Stable_implicit_ML_augmented_time_integration_scheme sfc.slurm
