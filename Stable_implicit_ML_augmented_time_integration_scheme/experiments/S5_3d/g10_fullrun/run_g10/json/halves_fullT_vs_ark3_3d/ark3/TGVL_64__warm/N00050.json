@@ -1,0 +1,295 @@
+{
+ "dt": 0.016320601095431198,
+ "Nt_planned": 50,
+ "h_rk3": 0.00040801502738578,
+ "T": 2.016032557282657,
+ "status": "broke:exception",
+ "exception": "LinAlgError: SVD did not converge in Linear Least Squares",
+ "traceback": "Traceback (most recent call last):\n  File \"/home/sanaamz/s5_trees/a6355ac9/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py\", line 909, in one_run\n    row = S5R.cell(case, sname, M, 0)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/a6355ac9/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/code/s5_run.py\", line 476, in cell\n    u, t, wall0, info0 = run(case, M, obs=obs)               # cold run: compiles; errors observed (host syncs)\n                         ^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/a6355ac9/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py\", line 861, in run_\n    return base(c_, M_, obs=obs2)\n           ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/a6355ac9/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/code/s5_run.py\", line 388, in run_ark3\n    res = A3.march(sch, case.u0, case.t0, dt, n, on_step=on_step)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/a6355ac9/Stable_implicit_ML_augmented_time_integration_scheme/integrators/baseline/ark3.py\", line 139, in march\n    u1 = sch.step(u, t, h)\n         ^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/a6355ac9/Stable_implicit_ML_augmented_time_integration_scheme/integrators/baseline/ark3.py\", line 114, in step\n    NN, LU = self._stages(un, t, h)\n             ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/a6355ac9/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py\", line 1191, in _stages\n    return super()._stages(un, t, h)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/a6355ac9/Stable_implicit_ML_augmented_time_integration_scheme/integrators/baseline/ark3.py\", line 108, in _stages\n    Ui = self._solve(L, rhs, h)\n         ^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/a6355ac9/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py\", line 1203, in _solve\n    w, _ = self.timer.time(\"solve_r\", L.solve_x0, A3_.G, v, h, None if prev is None else prev[4])\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/a6355ac9/Stable_implicit_ML_augmented_time_integration_scheme/integrators/tools/ledger3d.py\", line 417, in time\n    return fn(*a, **k)\n           ^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/a6355ac9/Stable_implicit_ML_augmented_time_integration_scheme/integrators/rhs/jaxfluids_heat.py\", line 361, in _l3d_solve_x0\n    w, its, rel, nB = _gmres_right_x0(jnp, B, M, rhs, SOLVE_TOL, SOLVE_MAXIT, x0, info)\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/s5_trees/a6355ac9/Stable_implicit_ML_augmented_time_integration_scheme/integrators/rhs/jaxfluids_heat.py\", line 320, in _gmres_right_x0\n    y = np.linalg.lstsq(H[:k + 2, :k + 1], g[:k + 2], rcond=None)[0]\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/env/lib/python3.12/site-packages/numpy/linalg/_linalg.py\", line 2539, in lstsq\n    x, resids, rank, s = _umath_linalg.lstsq(a, b, rcond,\n                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/env/lib/python3.12/site-packages/numpy/linalg/_linalg.py\", line 156, in _raise_linalgerror_lstsq\n    raise LinAlgError(\"SVD did not converge in Linear Least Squares\")\nnumpy.linalg.LinAlgError: SVD did not converge in Linear Least Squares\n",
+ "t_end": 1.9670707539963632,
+ "errors": {
+  "1000": 6.702342915682542e-05,
+  "1200": 0.00020798806912215195,
+  "1400": 0.0006217179798583873,
+  "1600": 0.0015721886918657365,
+  "1800": 0.004089546983496817,
+  "200": 3.995965942540698e-06,
+  "400": 4.315501339359889e-06,
+  "600": 8.967425199458873e-06,
+  "800": 2.4023502768723386e-05
+ },
+ "errors_rel_l2": {
+  "200": 4.688899026585146e-06,
+  "400": 4.847882742126361e-06,
+  "600": 1.0009628683478137e-05,
+  "800": 2.642543200279448e-05,
+  "1000": 7.306279767497967e-05,
+  "1200": 0.00022734353975684723,
+  "1400": 0.0006979071099013574,
+  "1600": 0.0017865666104405849,
+  "1800": 0.00486929131379683
+ },
+ "cfl_series": [
+  [
+   1.216323103606528,
+   1.410715453426092
+  ],
+  [
+   1.2326437047019594,
+   1.4091951553659585
+  ],
+  [
+   1.2489643057973905,
+   1.4072111738528599
+  ],
+  [
+   1.2652849068928218,
+   1.4051201903474393
+  ],
+  [
+   1.281605507988253,
+   1.402619620284428
+  ],
+  [
+   1.2979261090836842,
+   1.4000871594728637
+  ],
+  [
+   1.3142467101791153,
+   1.3974754905532853
+  ],
+  [
+   1.3305673112745466,
+   1.3947931893091483
+  ],
+  [
+   1.3468879123699777,
+   1.3923804070922259
+  ],
+  [
+   1.363208513465409,
+   1.3903417233167183
+  ],
+  [
+   1.3795291145608402,
+   1.3884804058825322
+  ],
+  [
+   1.3958497156562713,
+   1.3864963857371697
+  ],
+  [
+   1.4121703167517026,
+   1.38492855268871
+  ],
+  [
+   1.4284909178471337,
+   1.3833584067481601
+  ],
+  [
+   1.444811518942565,
+   1.3816980957707594
+  ],
+  [
+   1.461132120037996,
+   1.3804231376936535
+  ],
+  [
+   1.4774527211334274,
+   1.3791013750426828
+  ],
+  [
+   1.4937733222288585,
+   1.3778390038766337
+  ],
+  [
+   1.5100939233242898,
+   1.3769352802419008
+  ],
+  [
+   1.526414524419721,
+   1.376253944624413
+  ],
+  [
+   1.542735125515152,
+   1.375525523883024
+  ],
+  [
+   1.5590557266105833,
+   1.3749955041573567
+  ],
+  [
+   1.5753763277060147,
+   1.3747225591336023
+  ],
+  [
+   1.5916969288014458,
+   1.3743076862294221
+  ],
+  [
+   1.6080175298968769,
+   1.373742210540122
+  ],
+  [
+   1.6243381309923082,
+   1.373022103272781
+  ],
+  [
+   1.6406587320877393,
+   1.372145858644884
+  ],
+  [
+   1.6569793331831706,
+   1.3713448683862262
+  ],
+  [
+   1.6732999342786017,
+   1.370341564438991
+  ],
+  [
+   1.6896205353740328,
+   1.3723605849039744
+  ],
+  [
+   1.705941136469464,
+   1.3745474438739151
+  ],
+  [
+   1.7222617375648954,
+   1.3761005454075779
+  ],
+  [
+   1.7385823386603265,
+   1.3770232788915577
+  ],
+  [
+   1.7549029397557576,
+   1.3795250776366768
+  ],
+  [
+   1.771223540851189,
+   1.3822959913790362
+  ],
+  [
+   1.7875441419466203,
+   1.3860077870337266
+  ],
+  [
+   1.8038647430420514,
+   1.3892154889172528
+  ],
+  [
+   1.8201853441374825,
+   1.391888219969407
+  ],
+  [
+   1.8365059452329136,
+   1.3940248824339498
+  ],
+  [
+   1.8528265463283449,
+   1.3987653291616047
+  ],
+  [
+   1.8691471474237762,
+   1.40474179850156
+  ],
+  [
+   1.8854677485192073,
+   1.4100263776812847
+  ],
+  [
+   1.9017883496146384,
+   1.414559959848507
+  ],
+  [
+   1.9181089507100697,
+   1.4182980219852572
+  ],
+  [
+   1.934429551805501,
+   1.4262773361262064
+  ],
+  [
+   1.9507501529009321,
+   1.4385014219296364
+  ],
+  [
+   1.9670707539963632,
+   1.4512691229543462
+  ]
+ ],
+ "so_far": "recorded at the exception (the run did not finish)",
+ "ledger": {
+  "L_form[3d]": 48,
+  "axpy[n=1310720]": 1286,
+  "f": 191,
+  "L_apply": 382,
+  "vop[n=1310720]": 48,
+  "solve_r": 144,
+  "solve_setup_r": 48,
+  "gmres_it_r": 1550,
+  "vcycle_r": 1410,
+  "warm_resid_r": 140
+ },
+ "ledger_by_comp": {
+  "main": {
+   "L_form[3d]": 48,
+   "axpy[n=1310720]": 1286,
+   "f": 191,
+   "L_apply": 382,
+   "vop[n=1310720]": 48,
+   "solve_r": 144,
+   "solve_setup_r": 48,
+   "gmres_it_r": 1550,
+   "vcycle_r": 1410,
+   "warm_resid_r": 140
+  }
+ },
+ "counters": {
+  "n_f": 191,
+  "n_L": 382,
+  "n_Lform": 48,
+  "n_S_real": 144,
+  "n_steps": 47
+ },
+ "err_T_rel_l2": null,
+ "err_T_scheme_norm": null,
+ "t_first_nonfinite": null,
+ "t_last_observed": 1.9670707539963632,
+ "n_observed": 47,
+ "acoustic_cfl_max": 1.4512691229543462,
+ "N": 50,
+ "window": 2000.0,
+ "wall_single_s": null,
+ "wall_note": "the run was executed once (spec v1.4): this wall includes the JIT compile of the process's first run of this shape; a by-product, never a cost",
+ "x64": true,
+ "wall_measure_s": 8.625532865524292,
+ "err_T_fields_bands": null,
+ "broke_reason": "LinAlgError: SVD did not converge in Linear Least Squares at t = 1.9670707539963632 after 47 observed states",
+ "completed": false,
+ "case": "TGVL_64",
+ "arm": "ark3",
+ "M": 40.0,
+ "campaign": "halves_fullT_vs_ark3_3d",
+ "code_commit": "a6355ac92ca22015b5c5b0b3217c84d02ad1a234",
+ "window_h_rk3": 2000,
+ "ark3_variant": "warm",
+ "job": "27911326",
+ "node": "node4404",
+ "device": "gpu:NVIDIA L40S",
+ "solve_tol": "1e-12",
+ "path": "s5_run.run_ark3 inside s5_run.cell, repeats 0",
+ "reference": {
+  "base_dir": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64",
+  "c_base": 600,
+  "own_error_at_T": {
+   "rel_l2": 4.950157289213394e-12,
+   "scheme_norm": 5.900832350374304e-12,
+   "part": "extension"
+  },
+  "record_sha256": "151804f5a4a8061504d98f9b200bc16d95ee1bc8e677a6bdc82eb9b156a7ce1a"
+ },
+ "dt_over_h_rk3": 39.99999999999999,
+ "break_step_index": 0
+}

@@ -59,6 +59,7 @@ Before submitting, check squeue for an existing ft3d job (never submit twice). ~
   - **Q12 NIGHT 4 Nov (Sanaa): make NN2 + halves cheaper than ARK3.** Spec: spec/BEAT_ARK3_NIGHT_20261104_spec.md. Folder: experiments/S5_3d/beat_ark3_night/. Research R1–R4 (1-D vs 3-D, cheaper E⁻¹, low-error crossover, fewer fallbacks) → a lead builds PLAN + code + ONE campaign job → submit when ≤ 2 of ours. Costs exclude the start ramp (headline) and show it in its own column. Also: recompute 27818706/27843588 tables with the start excluded.
     - **Launch rule (Sanaa, 4 Nov ~00:15):** the night campaign is submitted as ONE job as soon as floor-fix 27843588 has FINISHED (its slot), and the build is deployed + dry-run. Not before 27843588 ends.
     - **SUBMITTED 4 Nov 01:22: job 27859760 (bn.slurm), commit 2e3e65c6, tree ~/s5_trees/2e3e65c6, output beat_ark3_night/run_bn.** About 8.7 GPU-h, limit 11:55. Plan: beat_ark3_night/PLAN.md (4 open decisions for Sanaa in §6). Order-2 cause identified as stiff order reduction of the rational weights (Prothero–Robinson toy: order 5.0 at λ = −1, 3.0 at λ = −1e4); the fix = new uniformly accurate weights (out of tonight's scope).
+  - **Q13 (Sanaa 4 Nov): g10 LOCKED + full-run comparison.** Spec: spec/G10_LOCK_AND_FULLRUN_spec.md. **SUBMITTED job 27911326 (g10_3d), commit a6355ac9, tree ~/s5_trees/a6355ac9, branch g10-fullrun-20261104.** 4 arms under g10 (nets 66884ca4, 14ac168d, 97f70692 piece-data; plain), KH 8 + TGV 7 rungs at window 2000; identity gate, then the arms, then ARK3 cold + warm exact searches in both norms, then the report. Log: g10_fullrun/run_g10/log/g10_3d.27911326.log. About 3–4.5 GPU-h.
   - Q8 APPROVED by Sanaa 3 Nov (as listed: D stop kept, (a) pooled 90 % / min 10, (b) KH ΔU1.2, (c) B/B+P not trained, (d) pieces+coverage bundled). Submit now.**
   - **Q8 piece data + arm P — BUILT, HELD** (commit 63288978, tree s5_trees/63288978, dry run passes with expected STOPs for 27703749's missing outputs). Submit ONLY after 27703749 has ended AND Sanaa has answered decisions (a)–(d) in the hand-back; ≤ 2 of ours:
     ```
@@ -98,3 +99,9 @@ Before submitting, check squeue for an existing ft3d job (never submit twice). ~
 - On any job end: fetch results (text/png only), per (case, Δt) tables, consistency checks (L003), write a short results note in that job's folder.
 - On a failure: diagnose; a fix ≤ the job's own size may be resubmitted once, within the 2-job cap; log it.
 - mseas: NN3 table-fix qsub was not run by Sanaa; nothing to do there.
+
+## Q14 (5 Nov 2026, status at Sanaa's sign-off)
+- g10 full run 27911326 COMPLETED rc 0 (4 h 24 min). Identity PASS on both cases; report g10_fullrun/run_g10/md/G10_FULLRUN.md. No arm beats ARK3 in any (case, Δt) cell (best 1.56× ARK3, plain Picard, TGV Δt/h_RK3 30.8); the fallback-piece floor persists under g10.
+- Long fine-Δt RK3 run 27934483 COMPLETED rc 0. KH 801 frames to t 16.9, TGV 501 frames to t 11.4; plots in long_rk3_flow/run_lrf/; frames (12 GB) stay on ORCD pool.
+- ORCD queue empty. No job queued: next 3-D step (small-Δt order-2 cause vs fallback piece size) awaits Sanaa.
+- ORCD socket incident: agents use ~/.claude/orcd_safe.sh only.
