@@ -45,3 +45,8 @@ Static checks only: py_compile, `bash -n`, the CR-byte check, `lrf_stamp.py --ch
   - assert N³·dV = 1 (the unit box), on which Parseval and the integrals depend;
   - `meta.get("h_rk3", -1)`;
   - the plots drop non-finite rows, such as the guard's row, before taking the drift maxima.
+
+## D9: deploy and submit (4 Nov evening)
+- Deployed commit 07f3aec7 to `~/s5_trees/07f3aec7` with `deploy.sh --dest`: DEPLOY OK, 364 files.
+- Login-node dry run passed. All 13 sha gates and the 21 main-chain modules matched. The identity references are present: KH base 401 files plus 16 extension files; TGV base 601 plus 14.
+- Submitted job **27934483** (lrf_3d, mit_preemptable, 1 L40S). At that point the queue held only g10 job 27911326.
