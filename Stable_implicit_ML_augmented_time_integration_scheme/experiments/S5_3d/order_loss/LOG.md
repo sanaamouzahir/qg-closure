@@ -128,3 +128,13 @@ repeats H1 with jax arrays.
   exists in any record (E16 has only cell min p).
 - Job 3 = code/ol3.py + ol3_report.py + ol3.slurm, rules PLAN section 6 written before the run. Laptop test
   (scratchpad t_ol3.py: import without jax, report on synthetic records incl. an empty OUT): pass.
+- Commit 7339dcee deployed (safe wrapper only, scratchpad deploy_safe.sh) to ~/s5_trees/7339dcee: DEPLOY OK 377 files.
+  Dry run: sha gates, references (heater / hot bump c0 = 100 files), import walk PASS, ol3 imports without jax, report on
+  an empty OUT gives NO VERDICT. No GPU job of ours queued or running (28025536, 28026140 completed): SUBMITTED job
+  28030008 (ol3_3d, mit_normal_gpu, one L40S, --exclude=node3006, 02:30:00). Output run_ol3/md/CAUSES.md (partial
+  report after wave A = the aux checks, full after wave B).
+- WVU job 28026140 (run_wvu1/md/WVU.md, all checks pass): the upwind-5 RK3 local error from the WENO5-Z start is
+  1.7e-8 (KH) / 7.5e-9 (TGV) at c 0 and decays to 2e-11 / 5e-12 by c 20-30 (the start transient is real; all order
+  windows of jobs 2-3 start at c >= 224). Heaters: the RK3 local error per step is round-off (H1 ~5e-16, Q1a ~1e-13) at
+  almost every c, with isolated one-step jumps (Q1a c 0: 8.6e-8, c 20: 2.4e-7, c 75: 2.1e-10), yet H1 is 9.9e-8 off
+  its h/4 reference by c 99: the heater error enters as discrete events, the signature of a switch (jump) in f.
