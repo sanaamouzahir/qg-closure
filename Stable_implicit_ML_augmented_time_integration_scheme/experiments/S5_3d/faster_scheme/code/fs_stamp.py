@@ -1,11 +1,13 @@
 """fs_stamp.py -- write the sha256 gate lines (between '#SHA-BEGIN (faster_scheme/code/fs_stamp.py)' and '#SHA-END') of
-fs.slurm from the files as they are now (L017).  The list = this study's files + every file g10.slurm gates
-(g10_stamp.GATED: g10, hfr, the night job's files, hfa_stamp.GATED incl. rhem3 / ledger3d / nnj / jaxfluids_heat / ark3).
-Restamp after every commit-bound change; check against the COMMITTED (LF) bytes.
+fs.slurm (L017).  The list = this study's files + every file g10.slurm gates (g10_stamp.GATED: g10, hfr, the night job's
+files, hfa_stamp.GATED incl. rhem3 / ledger3d / nnj / jaxfluids_heat / ark3).  Every sha is of the COMMITTED (LF) bytes
+when the working copy equals HEAD up to line endings (Windows working copies may carry CRLF: the 4 Nov lesson, and the
+first dry run of this job on 5 Nov: hfa_mainchain.sha256), else of the working copy (a file not committed yet).
     python -B fs_stamp.py            restamp
-    python -B fs_stamp.py --check    exit 1 when a gate line differs from the file on disk"""
+    python -B fs_stamp.py --check    exit 1 when a gate line differs"""
 import hashlib
 import os
+import subprocess
 import sys
 
 CODE = os.path.dirname(os.path.abspath(__file__))
@@ -19,11 +21,16 @@ BEGIN, END = "#SHA-BEGIN (faster_scheme/code/fs_stamp.py)", "#SHA-END"
 OWN = ["experiments/S5_3d/faster_scheme/code/fs.py", "experiments/S5_3d/faster_scheme/code/fs_report.py",
        "experiments/S5_3d/faster_scheme/code/fs_stages.sh"]
 GATED = OWN + [g for g in GS.GATED if g not in OWN]
+CRLF, LF = bytes([13, 10]), bytes([10])
 
 
 def sha(rel):
     with open(os.path.join(SI, rel), "rb") as fh:
-        return hashlib.sha256(fh.read()).hexdigest()
+        wc = fh.read()
+    r = subprocess.run(["git", "-C", SI, "show", "HEAD:./%s" % rel], capture_output=True)
+    if r.returncode == 0 and r.stdout.replace(CRLF, LF) == wc.replace(CRLF, LF):
+        return hashlib.sha256(r.stdout).hexdigest()
+    return hashlib.sha256(wc).hexdigest()
 
 
 def lines():

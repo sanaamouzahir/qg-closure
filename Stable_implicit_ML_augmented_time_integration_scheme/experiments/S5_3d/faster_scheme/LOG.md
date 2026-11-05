@@ -96,3 +96,13 @@ import byte-identical; Slurm settings, identity GATE (exit 7), 63 gates. Finding
    attempts'. 19. FIXED R1 from the structured attempt reason.
 Re-run: test_fs 8 / 8 (d seen 1, 2, 3); a numpy check of face_flip_mask / masked_err / smooth_cells (2 flipped faces x
 64, mask cells 0, 3, 4, 7, in-mask share 0.2 = 1 of 5 fields); fs.slurm restamped (63 gates).
+
+## D5. Commit e1f4c70c, deploy, dry run STOPPED (gate) -> stamp fix
+- Commit e1f4c70c (path-limited: rhem3.py + faster_scheme/), pushed (new branch, no force). Deployed with
+  deploy.sh's payload sent ONLY through ~/.claude/orcd_safe.sh (scratchpad copy of deploy.sh, last line changed):
+  DEPLOY OK 365 files into ~/s5_trees/e1f4c70c.
+- Dry run rc 4: the gate of halves_fullT_vs_ark3/code/hfa_mainchain.sha256 (and hfa_mainall.sha256) was stamped from
+  the laptop working copies, which carry CRLF (autocrlf); the deployed committed bytes are LF. The same class as the
+  4 Nov g10 lesson (second occurrence -> machine fix): fs_stamp.sha now hashes `git show HEAD:<file>` whenever the
+  working copy equals HEAD up to line endings. The two gates now read 54d6cc1e / 0b62649b, the values g10.slurm used.
+  Nothing was submitted.
