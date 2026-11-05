@@ -50,3 +50,18 @@ Static checks only: py_compile, `bash -n`, the CR-byte check, `lrf_stamp.py --ch
 - Deployed commit 07f3aec7 to `~/s5_trees/07f3aec7` with `deploy.sh --dest`: DEPLOY OK, 364 files.
 - Login-node dry run passed. All 13 sha gates and the 21 main-chain modules matched. The identity references are present: KH base 401 files plus 16 extension files; TGV base 601 plus 14.
 - Submitted job **27934483** (lrf_3d, mit_preemptable, 1 L40S). At that point the queue held only g10 job 27911326.
+
+## D10: flow videos for all 5 cases (5 Nov; FLOW_PLOTS_VIDEOS spec v3, stage 2 approved by Sanaa)
+- `code/lrf_plots2.py` (spec v3 layout): case name; gap; equations; gap; initial conditions u(0,x) = ...; panels; under
+  the panels the numerics in symbols (periodic cube, N = 64^3, upwind-5, SSP-RK3, dt as the heat number
+  r = dt kappa_max sum 1/dx_i^2).  Full mode renders every saved state in parallel (fixed colour scale per sequence from
+  every 20th state, stored once in figures/scales.json; existing PNG never redrawn = resume).
+  Sequences: omega_z on the z / x / y mid-planes, + T on the three mid-planes for the heat cases, + the combined frame
+  (3-D isosurface, translucent, level 0.65 x the state's own max |omega| (flow cases) or the mid-range of T (heat cases),
+  + the three mid-planes).
+- `code/lrf.py`: three heat cases added (window = the last stored E31 h/4 reference: strong heater 3393, weak heater
+  1010, hot bump 93000 h_RK3; 1132 / 1011 / 1241 saved states).  Their identity vs the E31 references is RECORDED, not
+  a stop (other runner).  `--frame-every / --scalar-every` default to the case's own values.
+- `lrf_videos.slurm`: one job: the three heat runs on the GPU, the renderer in parallel on the CPUs (waits for each heat
+  case's DONE.json).  Gates restamped (both .slurm: 14 files, incl. lrf_plots2.py).
+- Laptop check renders (KH, TGV; one of each type): Downloads/flow_plot_samples_20261105/v3/.

@@ -47,9 +47,10 @@ NG=0
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN (long_rk3_flow/code/lrf_stamp.py)
-chk $D/experiments/S5_3d/long_rk3_flow/code/lrf.py cf0ace040bd9d915a8734ee98a665d3fbf253d5f8f6fa6ac576c9bc045af2193
+chk $D/experiments/S5_3d/long_rk3_flow/code/lrf.py 9349cee1d6be39a2bbb3c265d668aa8dfdfcbe8a653564568e946e347628c445
 chk $D/experiments/S5_3d/long_rk3_flow/code/lrf_ops.py 5dd31dd147c2d694432e3af5a2838f1f4742250e2fff933f47686712bb1687df
 chk $D/experiments/S5_3d/long_rk3_flow/code/lrf_plots.py 2405630398e83a78ab21cb810dd49aba68714b0cda965dcd4fd9ca47b5161f88
+chk $D/experiments/S5_3d/long_rk3_flow/code/lrf_plots2.py 2480a6f96aeba6aa64ee73fd575872876f6f3eab294e8059175ff683d1def846
 chk $D/experiments/S5_3d/code/s5_run.py 0db32318ea1d1fd269ccd0c9279a81b4da8bf2e6243644074e077ffb6472ef6a
 chk $D/experiments/S5_3d/code/e31ctx.py 90cd9d3d9e042007a81f84e7e798eb53730f07c380e75ad192389bda00195d8c
 chk $D/experiments/S5_3d/code/kcache.py b8004f8d1ce3e3ab68730d7fdb1cb4b1d892a28fffa8ebf0a03e896b4c3ad73e
@@ -61,7 +62,7 @@ chk $D/ml3d/fields3d.py 371fd3b39c0e4d32f985948b384f19eabd5fe1b65dcd721bf5bb6881
 chk $D/ml3d/features3d.py 7928c5c65be67dec233554be6fdbed033017a10a9d0f2fe93c7ab314f7d69765
 chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256 54d6cc1e43ec09f4daff1a9f650e453640e31192632bc99d9577a232f724693b
 #SHA-END
-[ "$NG" -ge 12 ] || { echo "== STOP only $NG file gates (restamp: python -B code/lrf_stamp.py)"; exit 4; }
+[ "$NG" -ge 14 ] || { echo "== STOP only $NG file gates (restamp: python -B code/lrf_stamp.py)"; exit 4; }
 grep -q 'commit [0-9a-f]\{40\}' "$CODE_ROOT/DEPLOY_COMMIT.txt" 2>/dev/null || { echo "== STOP: $CODE_ROOT/DEPLOY_COMMIT.txt carries no 40-hex commit"; exit 4; }
 nmc=$(grep -c . "$HFA_MAINCHAIN")
 ( cd "$MAIN" && sha256sum -c --quiet "$HFA_MAINCHAIN" ) || { echo "== STOP a main-tree chain module differs from $HFA_MAINCHAIN"; exit 4; }

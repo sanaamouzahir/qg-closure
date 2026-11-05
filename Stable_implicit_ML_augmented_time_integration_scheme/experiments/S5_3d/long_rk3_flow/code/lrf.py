@@ -33,14 +33,29 @@ for _d in (os.path.join(S5, "code"), CODE, SI):
 CASES = {   # window in h_RK3 units (PLAN.md): KH to t ~ 16.9, TGV to t ~ 11.4 (t k V0 ~ 25)
     "KHr_64": dict(window=40000, words="Kelvin-Helmholtz 64^3"),
     "TGVL_64": dict(window=25000, words="Taylor-Green 64^3"),
+    # the heat cases (FLOW_PLOTS_VIDEOS spec v3, 5 Nov): window = the last stored E31 h/4 reference of the case, so the
+    # identity record covers the whole run; frame_every / scalar_every give ~1000-1250 saved states per case
+    "H1_64": dict(window=3393, words="strong heater 64^3", fe=12, se=6),        # 13572 steps, 1132 states
+    "Q1a_64": dict(window=1010, words="weak heater 64^3", fe=4, se=4),          # 4040 steps, 1011 states
+    "HOT_64": dict(window=93000, words="hot conduction bump 64^3", fe=300, se=10),   # 372000 steps, 1241 states
 }
 FRAME_EVERY = 200          # steps of h/4 between saved states (= 50 h_RK3)
 SCALAR_EVERY = 10          # steps between scalar rows (the guard fires within 10 steps of a non-finite state)
 BASE_DIRS = {"KHr_64": "/orcd/pool/005/sanaamz/E31/DS/ref/KHr_64",          # = hfa.BASE_DIRS (read only)
-             "TGVL_64": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64"}
+             "TGVL_64": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64",
+             "H1_64": "/orcd/pool/005/sanaamz/E31/ref/H1_64",               # E31 heat references (read only)
+             "Q1a_64": "/orcd/pool/005/sanaamz/E31/ref/Q1a_64",
+             "HOT_64": "/orcd/pool/005/sanaamz/E31/ref/HOT_64"}
 EXT_DIR = "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference"  # job 27728303 extension (read only)
-C_BASE = {"KHr_64": 400, "TGVL_64": 600}                                       # last stored base file (hfa ref records)
-IDENTITY_C = {"KHr_64": (0, 1, 100, 400, 1000, 2000), "TGVL_64": (0, 1, 100, 600, 1000, 2000)}
+C_BASE = {"KHr_64": 400, "TGVL_64": 600,                                      # last stored base file (hfa ref records)
+          "H1_64": 3393, "Q1a_64": 1010, "HOT_64": 93000}
+IDENTITY_C = {"KHr_64": (0, 1, 100, 400, 1000, 2000), "TGVL_64": (0, 1, 100, 600, 1000, 2000),
+              "H1_64": (1, 100, 904, 2034, 3393), "Q1a_64": (1, 100, 670, 1010),
+              "HOT_64": (50, 1000, 10000, 31000, 93000)}
+# a difference beyond roundoff STOPS the flow runs (KH, TGV: the hfa number path, checked bit-equal); the heat cases'
+# E31 references were made by another runner (e31 ref stage), so there it is RECORDED only (the videos need the run, not
+# the identity; the record says whether it is the same number path)
+IDENTITY_STOP = {"KHr_64": True, "TGVL_64": True, "H1_64": False, "Q1a_64": False, "HOT_64": False}
 IDENTITY_REL_STOP = 1e-9   # rel l2 above this = not the same number path -> STOP (roundoff growth is << 1e-12 here)
 
 
@@ -88,10 +103,17 @@ def fin(x):
 def plan(_a=None):
     for c, s in CASES.items():
         n = 4 * s["window"]
-        nf = n // FRAME_EVERY + 1
+        fe, se = s.get("fe", FRAME_EVERY), s.get("se", SCALAR_EVERY)
+        assert n % fe == 0 and fe % se == 0, (c, n, fe, se)
+        nf = n // fe + 1
         print("%s: window %d h_RK3, %d steps of h_RK3/4, %d frames (every %d steps), %d scalar rows, frames %.2f GB"
-              % (c, s["window"], n, nf, FRAME_EVERY, n // SCALAR_EVERY + 1, nf * 5 * 64 ** 3 * 8 / 1e9))
+              % (c, s["window"], n, nf, fe, n // se + 1, nf * 5 * 64 ** 3 * 8 / 1e9))
     return 0
+
+
+def stops(case_name, rec):
+    """an identity record that ends the run (exit 4)"""
+    return IDENTITY_STOP[case_name] and rec["status"].startswith(("DIFFERS", "shape"))
 
 
 # ------------------------------------------------------------------------------------------------ resume
@@ -186,7 +208,8 @@ def run(a):
         say("unknown case %s" % a.case)
         return 2
     window = int(a.window_h or CASES[a.case]["window"])
-    fe, se = int(a.frame_every), int(a.scalar_every)
+    fe = int(a.frame_every or CASES[a.case].get("fe", FRAME_EVERY))
+    se = int(a.scalar_every or CASES[a.case].get("se", SCALAR_EVERY))
     nsteps = 4 * window
     if fe % se or nsteps % fe:
         say("refused: frame-every %d must be a multiple of scalar-every %d and divide %d steps" % (fe, se, nsteps))
@@ -285,7 +308,7 @@ def run(a):
         pending.append(r)
         meta["identity"]["0"] = identity_check(a.case, 0, u)
         say("%s: identity at c 0: %s" % (a.case, meta["identity"]["0"]["status"]))
-        if meta["identity"]["0"]["status"].startswith(("DIFFERS", "shape")):
+        if stops(a.case, meta["identity"]["0"]):
             wjson(os.path.join(cdir, "FAILED.json"), dict(reason="identity at c 0: %s" % meta["identity"]["0"]["status"],
                                                           rec=meta["identity"]["0"]))
             wjson(mp, meta)
@@ -306,7 +329,7 @@ def run(a):
         c = idc.pop(0)
         meta["identity"][str(c)] = rec = identity_check(a.case, c, u)
         say("%s: identity at c %d (resume): %s" % (a.case, c, rec["status"]))
-        if rec["status"].startswith(("DIFFERS", "shape")):
+        if stops(a.case, rec):
             wjson(os.path.join(cdir, "FAILED.json"), dict(reason="identity at c %d: %s" % (c, rec["status"]), rec=rec))
             wjson(mp, meta)
             return 4
@@ -339,7 +362,7 @@ def run(a):
             rec = identity_check(a.case, c, u)
             meta["identity"][str(c)] = rec
             say("%s: identity at c %d: %s" % (a.case, c, rec["status"]))
-            if rec["status"].startswith("DIFFERS") or rec["status"].startswith("shape"):
+            if stops(a.case, rec):
                 wjson(os.path.join(cdir, "FAILED.json"), dict(reason="identity at c %d: %s" % (c, rec["status"]),
                                                               rec=rec, job=os.environ.get("SLURM_JOB_ID")))
                 wjson(mp, meta)
@@ -380,8 +403,8 @@ def main(argv=None):
     p.add_argument("--case")
     p.add_argument("--out")
     p.add_argument("--window-h", type=int, default=None)
-    p.add_argument("--frame-every", type=int, default=FRAME_EVERY)
-    p.add_argument("--scalar-every", type=int, default=SCALAR_EVERY)
+    p.add_argument("--frame-every", type=int, default=None, help="default: the case's fe, else %d" % FRAME_EVERY)
+    p.add_argument("--scalar-every", type=int, default=None, help="default: the case's se, else %d" % SCALAR_EVERY)
     a = p.parse_args(argv)
     if a.cmd == "plan":
         return plan(a)
