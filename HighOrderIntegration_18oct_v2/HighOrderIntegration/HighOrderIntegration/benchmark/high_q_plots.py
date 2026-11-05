@@ -31,12 +31,13 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from . import arm_tree as AT
 from . import arm_plots as AP
+from . import gm_style as GM
 
 ARM = 'N2loop_Drate_gate20'
 # legend name of the arm on THIS job's canvases (Sanaa, 25 Oct): the stop rule in the notation of its title (|D_k|). The shared
 # arm_tree.ARMS label says 'stop on \hat\Phi rate' (the same rule: D_k = \hat\Phi(u_k) - u_k, the rate of the corrected map), the
 # wording of every corrected-rate arm; it is overridden in this process only (install_legend), the shared table is not edited.
-LEGEND = r'SANAA + NN2 (in-loop training), stop on $|D_k|$, NN2 gated at $q_\Phi>0.2$'
+LEGEND = GM.HERMES                  # the canvas name (gm_style); the stop rule and the gate are in the captions
 RULES = 'g6_20261023'
 RUN_SUFFIX = 'high_q_cells_cheaper_than_base'
 Q_MIN = 0.4
@@ -46,14 +47,17 @@ EXPECTED = {'main': 16, 'gen': 14}               # coordinator's count from high
 Q_KINDS = ('passes_per_step_vs_q', 'cost_at_equal_error_vs_q', 'fallbacks_vs_q')
 Q_FILE = 'selected_high_q_cells_both_campaigns'
 f = AP.f
-QLAB = r'base $q$ of the cell (plain Picard)'
-YLAB = {'passes_per_step_vs_q': 'passes per step, start phase excluded',
-        'cost_at_equal_error_vs_q': r'$C_{\mathrm{arm}}/C_{\mathrm{base}}$ at equal $\|e(T)\|$',
-        'fallbacks_vs_q': 'steps redone as sub-steps over the run'}
-WHAT = {'passes_per_step_vs_q': 'Passes per step against the base $q$',
-        'cost_at_equal_error_vs_q': 'Cost at equal error against the base $q$',
-        'fallbacks_vs_q': 'Fallbacks against the base $q$'}
-POP = r'high-$q$ cells ($q\geq 0.4$) of both campaigns where the arm is cheaper than base'
+QLAB = GM.Q_HERM
+YLAB = {'passes_per_step_vs_q': GM.ITERS,
+        'cost_at_equal_error_vs_q': GM.ratio_label(GM.HERMES, GM.HERM),
+        'fallbacks_vs_q': GM.FALLBACK_FRAC}
+WHAT = {'passes_per_step_vs_q': 'Iteration work against the HERM contraction rate',
+        'cost_at_equal_error_vs_q': 'Cost ratio against the HERM contraction rate',
+        'fallbacks_vs_q': 'Fallback fraction against the HERM contraction rate'}
+POP = r'filtered view: selected runs with $q_{\mathrm{HERM}}\geq 0.4$ where HERMES is cheaper'
+POP_WORDS = ('FILTERED VIEW (selected cells): every run (case, M, dt) of the two campaigns with q_HERM >= 0.4, the HERMES run not in the '
+             'rejected regime, and HERMES cheaper than HERM (cost ratio < 1 at a common error when it has a value, else at the same '
+             'N_t). It is a selection on the outcome; the all-tested-steps view of the high-q-throughout cases is the main comparison.')
 
 
 class InputError(ValueError):
@@ -144,7 +148,7 @@ def cell_values(src, source, equation=None):
             fam, st, M, Nt = key; a = by[key].get(ARM)
             v = dict(source=source, equation=equation or '', group=gm[0], family=fam, setting=st, M=M, Nt=Nt, base_q=f(b.get('q_map')),
                      base_rejected_regime=AP.tb(b.get('rejected_regime')), base_passes_per_step=f(b.get('passes_per_step')),
-                     base_fallbacks=f(b.get('nsubfb')), base_err=f(b.get('err')), base_Cmeas=f(b.get('Cmeas')))
+                     base_fallbacks=f(b.get('nsubfb')), base_nsteps=f(b.get('nsteps')), base_err=f(b.get('err')), base_Cmeas=f(b.get('Cmeas')))
             if a is None:
                 out.append(dict(v, selected=False, reason='no row of the arm')); continue
             ladder = [r for r in rows if r.get('arm') == AT.BASE and (r.get('family'), r.get('setting'), ipart(r.get('M'))) == (fam, st, M) and AP._ok(r)]
@@ -156,7 +160,7 @@ def cell_values(src, source, equation=None):
             elif not math.isfinite(used): why = 'no finite cost ratio'
             elif used >= 1: why = f'not cheaper than base: cost ratio {used:.3f} ({which})'
             else: why = ''
-            out.append(dict(v, arm_rejected_regime=arej, passes_per_step=f(a.get('passes_per_step')), fallbacks=f(a.get('nsubfb')),
+            out.append(dict(v, arm_rejected_regime=arej, passes_per_step=f(a.get('passes_per_step')), fallbacks=f(a.get('nsubfb')), nsteps=f(a.get('nsteps')),
                             err=f(a.get('err')), Cmeas=f(a.get('Cmeas')), cost_ratio_same_Nt=same, cost_ratio_equal_error=eq, base_cost_at_arm_error=bce,
                             equal_error_status=status, cost_ratio_used=used, cost_ratio_used_is=which, selected=not why, reason=why))
     return out
@@ -204,7 +208,9 @@ def series(vals, kind, n):
     for v in vals:
         if not v['selected']: continue
         if kind == 'passes_per_step_vs_q': y = v['base_passes_per_step'] if n == AT.BASE else v['passes_per_step']
-        elif kind == 'fallbacks_vs_q': y = v['base_fallbacks'] if n == AT.BASE else v['fallbacks']
+        elif kind == 'fallbacks_vs_q':
+            nf, ns = (v.get('base_fallbacks'), v.get('base_nsteps')) if n == AT.BASE else (v.get('fallbacks'), v.get('nsteps'))
+            y = nf / ns if (isinstance(ns, float) and ns > 0 and isinstance(nf, float)) else math.nan
         else:
             y = v['cost_ratio_equal_error']
             if v['equal_error_status'] != 'ok':
@@ -219,30 +225,86 @@ def cell_id(v): return {k: v[k] for k in ('source', 'equation', 'group', 'family
 
 
 def _mk(n):
-    return dict(ls='none', marker='o' if n == AT.BASE else 'D', ms=5.0 if n == AT.BASE else 4.6, mew=0.6,
-                mfc=AP.color_of(n), mec='white', zorder=3 if n == AT.BASE else 4)
+    st = GM.style(AP.shown(n))
+    return dict(ls='none', marker=st['marker'], ms=5.2 if n == AT.BASE else 4.8, mew=0.6, mfc=AP.color_of(n), mec='white',
+                zorder=3 if n == AT.BASE else 4)
 
 
-def q_canvas(vals, kind, path, pop=None, xlim=(0.38, 1.0), qlab=None):
-    """x = base q (linear), y = the kind's value; points only (no cell labels); passes / fallbacks: arm + base, cost: arm only
-    (base = 1 by definition: the dotted line)"""
+def case_of(v):
+    """the pooled-figure case of a cell: (family, setting words without M) and its parameters"""
+    stem, params = AP.setting_info(v['family'], v['setting'])
+    return (v['family'], stem), params
+
+
+def case_markers(vals):
+    """{case: marker} over the cells drawn (gm_style.POOL_MARKERS, sorted by family then setting) + {case: params}"""
+    cs, ps = [], {}
+    for v in vals:
+        c, p = case_of(v)
+        if c not in ps: cs.append(c); ps[c] = p
+    cs.sort()
+    return {c: GM.POOL_MARKERS[i % len(GM.POOL_MARKERS)] for i, c in enumerate(cs)}, ps
+
+
+def pooled_points(ax, n, pts, cmk, **kw):
+    """pts = [(q, y, cell)]: colour = the method (HERM blue / HERMES green), marker = the case (equation key in the legend)"""
+    for c in sorted({case_of(v)[0] for _, _, v in pts}):
+        P = [(q, y) for q, y, v in pts if case_of(v)[0] == c]
+        st = dict(_mk(n), marker=cmk[c]); st.update(kw)
+        ax.plot([p[0] for p in P], [p[1] for p in P], label=f'{n} | {c[1]}', color=AP.color_of(n), **st)
+
+
+def case_key_handles(cmk, cps, short=True):
+    """the compact equation key: one grey marker per case, 'case name: equation; parameters'"""
+    hs = []
+    for c, m in cmk.items():
+        fam = c[0]; p = cps[c]
+        txt = GM.case_line(fam, p, short=short) + ';  ' + GM.param_line(fam, p, dn=False)
+        hs.append(Line2D([0], [0], ls='none', marker=m, ms=5.0, mfc='0.55', mec='0.25', mew=0.6, label=txt))
+    return hs
+
+
+def method_handles(names, text=None):
+    """one colour patch per method (the case markers carry the shape)"""
+    return [Line2D([0], [0], ls='none', marker='s', ms=6.5, mfc=AP.color_of(n), mec=AP.color_of(n),
+                   label=(text or {}).get(n, AP.shown(n))) for n in names]
+
+
+Q_CAP = ('x = ' + GM.Q_HERM_WORDS + '. Colour = method (HERM blue, HERMES green); marker = the case (equation key below the axes; '
+         'f(u) = u^2 / (u^2 + a (1 - u)^2) for Buckley-Leverett, D_n[v] = d_x(kappa0 v^n v_x)). ')
+Y_CAP = {'passes_per_step_vs_q': 'y = mean fixed-point iterations per time step of the run (start phase excluded; iterations of rejected '
+                                 'attempts and of fallback sub-steps included; denominator N_t main steps).',
+         'fallbacks_vs_q': 'y = fraction of the N_t main time steps that needed the fallback (the step redone as five sub-steps); '
+                           'denominator N_t main steps of the run, start phase excluded, a redone step counted once.',
+         'cost_at_equal_error_vs_q': ''}
+
+
+def q_canvas(vals, kind, path, pop=None, xlim=(0.38, 1.0), qlab=None, pop_words=None):
+    """x = q_HERM (linear), y = the kind's value; colour = method, marker = case (equation key); passes / fallbacks: HERMES +
+    HERM, cost: HERMES only (HERM = 1 by definition: the unity line)"""
     AP._ARM[0] = ARM
     who = (ARM,) if kind == 'cost_at_equal_error_vs_q' else (AT.BASE, ARM)
-    fig, ax = AP._single(); allys, drawn = [], []
+    sel = [v for v in vals if v.get('selected')]
+    cmk, cps = case_markers(sel)
+    fig, ax = AP._single(5.8, 8.2); allys, drawn = [], []; om = 0
     for n in who:
-        xs, ys, _ = series(vals, kind, n)
-        if xs: ax.plot(xs, ys, label=n, color=AP.color_of(n), **_mk(n)); allys += ys; drawn.append(n)
+        om += len(series(vals, kind, n)[2]); pts = []
+        for v in sel:
+            xq, yv, _ = series([v], kind, n)
+            if xq: pts.append((xq[0], yv[0], v))
+        if pts: pooled_points(ax, n, pts, cmk); allys += [p[1] for p in pts]; drawn.append(n)
     if not drawn: plt.close(fig); return None
     ax.set_xlim(*xlim); ax.set_xticks([t / 10 for t in range(11) if xlim[0] <= t / 10 <= xlim[1]]); ax.set_xlabel(qlab or QLAB)
     if kind == 'fallbacks_vs_q':
-        from matplotlib.ticker import MaxNLocator
-        ax.yaxis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=3)); ax.set_ylim(bottom=-0.5)
+        top = max(allys + [0.0]); ax.set_ylim(-0.02, max(0.1, min(1.02, top * 1.15 + 0.02)))
     else:
         ax.set_yscale('log'); nice_log_ticks(ax, allys + ([1.0] if kind == 'cost_at_equal_error_vs_q' else []))
-        if kind == 'cost_at_equal_error_vs_q': ax.axhline(1.0, color='0.35', lw=0.7, ls=':', zorder=1, label='_one')
+        if kind == 'cost_at_equal_error_vs_q': GM.unity(ax)
     ax.set_box_aspect(1); ax.grid(True, which='major', lw=0.3, alpha=0.5); ax.set_ylabel(YLAB[kind])
-    hs = [Line2D([0], [0], color=AP.color_of(n), label=AP.shown(n), **{k: x for k, x in _mk(n).items() if k != 'zorder'}) for n in drawn]
-    return AP._save(fig, path, f'{WHAT[kind]},\n{pop or POP}', hs, ncol=1, bottom=(0.45 + 0.2 * len(hs)) / 5.8)
+    hs = method_handles(drawn) + case_key_handles(cmk, cps)
+    cap = (Q_CAP + Y_CAP.get(kind, '') + ' Population: ' + (pop_words or POP_WORDS) + f' Points absent from this canvas (no finite '
+           f'value): {om}, listed in the run json. ' + AP.arm_caption(ARM))
+    return AP._save(fig, path, f'{WHAT[kind]}\n{pop or POP}', hs, ncol=1, cap=cap)
 
 
 def q_plots(vals, root, run):

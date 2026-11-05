@@ -345,61 +345,95 @@ def _extra_png(root, campaign, key, kind, run, gw, stem):
 
 
 def extra_kinds(key, D, root, campaign, run):
-    """the order and largest-stable-step canvases against the base arm (ML arm: arm + base; base: base alone), and for the base
-    arm also cost vs error and passes per step alone. Every value is a column of the compare / rows tables (nothing recomputed)"""
-    from . import arm_plots as AP, arm_tree as AT, main_plots_v3 as MP
-    from .figures import equation_title
+    """the temporal-convergence and largest-completed-step canvases against HERM (ML arm: HERMES + HERM; base: HERM alone), and
+    for the base arm also work-precision and iterations per time step alone. Every value is a column of the compare / rows tables
+    (nothing recomputed); the drawing is arm_plots' (gm_style: names, markers, run status, headers, captions)"""
+    from . import arm_plots as AP, arm_tree as AT, gm_style as GM
     f = AP.f; who = (AT.BASE,) if key == AT.BASE else (key, AT.BASE); out = {}
-    if hasattr(AP, '_ARM'): AP._ARM[0] = key        # newer arm_plots: the arm's plain-English title opens every canvas title
+    AP._ARM[0] = key
     def add(kind, p): out.setdefault(kind, []).append(p)
     okind = 'order_of_accuracy_base_only' if key == AT.BASE else 'order_of_accuracy_vs_base'
+    sweep = {}
     skind = 'largest_stable_step_base_only' if key == AT.BASE else 'largest_stable_step_vs_base'
     for (g, M), e in sorted(D['stems'].items()):
-        gw = AT.group_words(g, M)
+        gw = AT.group_words(g, M); fbi = AP.fallback_index(e['rows'])
         p = {(r.get('setting'), r.get('method')): f(r.get('order')) for r in e['order']}
         for (fam, st), meth in sorted(AP._by_setting(e['cells'], 'method').items()):
             xs0, _ = AP._pts(meth.get(key, []), 'dt', lambda r: f(r.get('err')))
             if not xs0: continue
-            stem, params = AP.setting_info(fam, st); ttl = equation_title(fam, params, M)
-            fig, ax = AP._single(); hs = []
-            for n in who:
-                xs, ys = AP._pts(meth.get(n, []), 'dt', lambda r: f(r.get('err')))
-                if not xs: continue
-                AP._line(ax, xs, ys, n); v = p.get((st, n), math.nan)
-                hs.append(AP._proxy(n, f'{AP.shown(n)} ($p={v:.2f}$)' if math.isfinite(v) else AP.shown(n)))
-            MP.square_log(ax); ax.set_xlabel(r'$\Delta t$'); ax.set_ylabel(AP.XERR)
-            add(okind, AP._save(fig, _extra_png(root, campaign, key, okind, run, gw, stem), ttl, hs))
+            stem, params = AP.setting_info(fam, st); fw = AP._fitwin(e['order'], st)
+            fig, ax = AP._single(); guide = []
+            drawn, sts = AP.ladder_canvas(ax, meth, who, 'order', fbi, fw)
+            AP._dt5_guide(ax, *AP._pts(meth.get(key, []), 'dt', lambda r: f(r.get('err'))), guide)
+            hs = []
+            for n in drawn:
+                v = p.get((st, n), math.nan)
+                hs.append(AP._proxy(n, rf'{AP.shown(n)} ($\hat p={v:.2f}$)' if math.isfinite(v) else AP.shown(n)))
+            add(okind, AP._save(fig, _extra_png(root, campaign, key, okind, run, gw, stem), GM.header(AP.TITLE[okind], fam, params, M),
+                                hs + GM.status_proxies(sts) + guide, cap=AP._caps(okind)))
             if key == AT.BASE:
                 xs, ys = AP._pts(meth.get(key, []), 'err', lambda r: f(r.get('Cmeas')))
                 if xs:
-                    fig, ax = AP._single(); AP._line(ax, xs, ys, key); MP.square_log(ax); ax.set_xlabel(AP.XERR); ax.set_ylabel(AP.YCOST); ax.invert_xaxis()
-                    add('cost_vs_error_base_only', AP._save(fig, _extra_png(root, campaign, key, 'cost_vs_error_base_only', run, gw, stem), ttl, [AP._proxy(key)]))
+                    fig, ax = AP._single(); drawn, sts = AP.ladder_canvas(ax, meth, (key,), 'cost', fbi)
+                    AP.round_log_ticks(ax, [x for l in ax.get_lines() for x in l.get_xdata()], 'x')
+                    add('cost_vs_error_base_only', AP._save(fig, _extra_png(root, campaign, key, 'cost_vs_error_base_only', run, gw, stem),
+                                                            GM.header(AP.TITLE['cost_vs_error_base_only'], fam, params, M),
+                                                            [AP._proxy(key)] + GM.status_proxies(sts), cap=AP._caps('cost_vs_error_base_only')))
+        rb = AP._by_setting(e['rows'], 'arm')
         for (fam, st), meth in sorted(AP._by_setting(e['stability'], 'method').items()):
             def val(n):
                 rs = meth.get(n, [])
                 return (f(rs[0].get('dt_max_stable')), f(rs[0].get('unstable')) == 0) if rs else (math.nan, False)
+            def fb(n):
+                v = val(n)[0]
+                return any(abs(f(r.get('dt')) - v) <= 1e-9 * v and f(r.get('nsubfb')) > 0 for r in rb.get((fam, st), {}).get(n, []))
             if not val(key)[0] > 0: continue
             stem, params = AP.setting_info(fam, st)
-            fig, ax = AP._single(4.0, 5.2); hs = []; got = []; lower = False
-            for i, n in enumerate(who):
-                v, lb = val(n)
-                if not v > 0: continue
-                c = AP.color_of(n); ax.plot([i], [v], ls='none', marker='o', ms=9, mew=2.0, color=c, mfc='white' if lb else c, zorder=3)
-                got.append(v); lower = lower or lb
-                hs.append(AP.Line2D([0], [0], ls='none', marker='o', ms=7, color=c, label=AP.shown(n)))
-            ax.set_yscale('log'); ax.set_xticks([]); ax.set_xlim(-0.6, len(who) - 0.4); ax.set_box_aspect(1)
-            ax.set_ylim(min(got) / 3, max(got) * 3); ax.set_ylabel(r'$\Delta t_{\max}$ (largest stable rung)'); ax.grid(True, axis='y', lw=0.3, alpha=0.5)
-            if lower: hs.append(AP.Line2D([0], [0], ls='none', marker='o', ms=7, mew=1.5, color='0.3', mfc='white', label=r'open: no unstable rung (lower bound of $\Delta t_{\max}$)'))
-            add(skind, AP._save(fig, _extra_png(root, campaign, key, skind, run, gw, stem), equation_title(fam, params, M), hs))
+            if key == AT.BASE:          # HERM only: a resolution sweep over every M of the case (drawn after the loop)
+                sweep.setdefault((fam, stem), []).append((M, val(key)[0], val(key)[1], fb(key), gw, params)); continue
+            fig, ax = AP._single(5.2, 4.6)
+            drawn, sts = AP.stable_dot_canvas(ax, who, val, fb)
+            add(skind, AP._save(fig, _extra_png(root, campaign, key, skind, run, gw, stem), GM.header(AP.TITLE[skind], fam, params, M),
+                                GM.status_proxies(sts),
+                                cap=(AP.CAP_STABLE + ' ' + AP.arm_caption(key)).strip()))
         if key == AT.BASE:
             for (fam, st), arms in sorted(AP._by_setting(e['rows'], 'arm').items()):
                 yfn = lambda r: f(r.get('passes_per_step'))
                 xs, ys = AP._pts(arms.get(key, []), 'dt', yfn, False)
                 if not xs: continue
                 stem, params = AP.setting_info(fam, st)
-                fig, ax = AP._single(); AP._line(ax, xs, ys, key); ax.set_xscale('log'); ax.set_box_aspect(1); ax.grid(True, lw=0.3, alpha=0.5)
-                ax.set_xlabel(r'$\Delta t$'); ax.set_ylabel('passes per step, start phase excluded')
-                add('passes_per_step_base_only', AP._save(fig, _extra_png(root, campaign, key, 'passes_per_step_base_only', run, gw, stem), equation_title(fam, params, M), [AP._proxy(key)]))
+                fig, ax = AP._single(); AP._line(ax, xs, ys, key); sts = set()
+                for r in arms.get(key, []):
+                    if not AP.tb(r.get('stable')): continue
+                    x, y = f(r.get('dt')), yfn(r)
+                    if not (x > 0 and math.isfinite(y)): continue
+                    s = GM.STATUS_REJECTED if AP.tb(r.get('rejected_regime')) else (GM.STATUS_FALLBACK if f(r.get('nsubfb')) > 0 else GM.STATUS_PRIMARY)
+                    if s != GM.STATUS_PRIMARY: ax.plot([x], [y], zorder=6, **GM.status_marker(GM.HERM, s)); sts.add(s)
+                ax.set_xscale('log'); AP.round_log_ticks(ax, xs, 'x'); ax.set_box_aspect(1); ax.grid(True, lw=0.3, alpha=0.5)
+                ax.set_xlabel(GM.DT); ax.set_ylabel(GM.ITERS)
+                add('passes_per_step_base_only', AP._save(fig, _extra_png(root, campaign, key, 'passes_per_step_base_only', run, gw, stem),
+                                                          GM.header(AP.TITLE['passes_per_step_base_only'], fam, params, M),
+                                                          [AP._proxy(key)] + GM.status_proxies(sts),
+                                                          cap=(AP.CAP_ROWS['passes_per_step_vs_base'] + ' ' + AP.CAP_STATUS).strip()))
+    for (fam, stem), pts in sorted(sweep.items()):
+        pts.sort(key=lambda t: t[0]); Ms = [t[0] for t in pts]
+        for gw_ in [t[4] for t in pts]:
+            fig, ax = AP._single(5.2, 5.4); sts = set()
+            ax.plot(Ms, [t[1] for t in pts], color=GM.color(GM.HERM), lw=1.3, ls='-', zorder=2, label='_line')
+            for M_, v, lb, fbk, _, _ in pts:
+                s_ = GM.STATUS_BOUND if lb else (GM.STATUS_FALLBACK if fbk else GM.STATUS_PRIMARY)
+                ax.plot([M_], [v], zorder=4, **GM.status_marker(GM.HERM, s_, ms=7.0)); sts.add(s_)
+            ax.set_xscale('log', base=2); ax.set_yscale('log'); ax.set_xticks(Ms); ax.set_xticklabels([str(m) for m in Ms]); ax.minorticks_off()
+            ax.set_xlim(min(Ms) / 1.6, max(Ms) * 1.6); vs = [t[1] for t in pts]; ax.set_ylim(min(vs) / 2.5, max(vs) * 2.5); AP.log_ticks(ax, vs)
+            ax.set_box_aspect(1); ax.grid(True, lw=0.3, alpha=0.5); ax.set_xlabel(r'grid resolution $M$')
+            ax.set_ylabel(r'largest completed time step $\Delta t_{\max}$')
+            add(skind, AP._save(fig, _extra_png(root, campaign, key, skind, run, gw_, stem),
+                                GM.header(AP.TITLE[skind] + ' against resolution', fam, pts[-1][5], None, extra=[r'M=' + ','.join(str(m) for m in Ms)]),
+                                [AP._proxy(key, ls='-')] + GM.status_proxies(sts),
+                                cap=('HERM only (no comparator in this campaign): resolution sweep. y = the largest time step dt = T / N_t of the '
+                                     'tested ladder that HERM completed at each grid resolution M (stability table). Hollow = completed at the '
+                                     'largest step tested (a lower bound); half-filled = that run needed the fallback on some steps; filled = '
+                                     'completed by the primary solver. The same figure is written in the folder of every M of the case.')))
     return out
 
 

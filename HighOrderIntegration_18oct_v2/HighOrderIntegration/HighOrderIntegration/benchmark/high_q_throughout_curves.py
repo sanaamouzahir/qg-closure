@@ -29,6 +29,7 @@ from . import high_q_vs_q as VQ
 from . import high_q_cost_error as CE
 from . import high_q_throughout as HQT
 from . import main_plots_v3 as MP
+from . import gm_style as GM
 
 ARM, RULES = H.ARM, HQT.RULES
 RUN_SUFFIX = 'all_rungs_curves'
@@ -37,9 +38,11 @@ CROSS_FILE = 'all_rungs_all_cases'
 Q_CASE_KINDS = ('cost_vs_error_vs_base', 'passes_per_step_vs_base')            # drawn here (points coloured by measured q)
 COMPARATOR_KINDS = ('cost_vs_error_vs_comparators', 'order_of_accuracy_vs_comparators', 'cost_vs_M_at_equal_error_vs_comparators',
                     'largest_stable_step_vs_comparators')
-POP = r'every rung of the 7 high-$q$-throughout cases'
-QLAB = r'measured base $q$ of the rung (plain Picard)'
-QBAR = r'measured base $q$ at this $N_t$'
+POP = r'all tested time steps of the 7 high-$q$-throughout cases'
+POP_WORDS = ('ALL TESTED TIME STEPS (the main comparison): every run (case, M, dt = T / N_t) of the 7 high-q-throughout cases, '
+             'both HERM and HERMES stable and outside the rejected regime; rejected-regime runs are crossed and kept off the fits.')
+QLAB = GM.Q_HERM
+QBAR = r'$q_{\mathrm{HERM}}$ at this $\Delta t$'
 CMAP = 'viridis'
 f = AP.f
 
@@ -81,14 +84,14 @@ def rung_values(case, D):
             if b is None: continue
             v = dict(source=HQT.CAMPAIGN, equation=case, group=g, family=fam, setting=st, M=M, Nt=Nt, base_q=f(b.get('q_map')),
                      base_rejected_regime=_rej(b), base_passes_per_step=f(b.get('passes_per_step')), base_fallbacks=f(b.get('nsubfb')),
-                     base_err=f(b.get('err')), base_Cmeas=f(b.get('Cmeas')))
+                     base_nsteps=f(b.get('nsteps')), base_err=f(b.get('err')), base_Cmeas=f(b.get('Cmeas')))
             if a is None: out.append(dict(v, selected=False, reason='no row of the arm')); continue
             lad = [r for r in e['rows'] if r.get('arm') == AT.BASE and (r.get('family'), r.get('setting')) == (fam, st) and AP._ok(r)]
             (eq, bce), status = H.equal_error_parts(lad, a)
             why = ('arm rung in the rejected regime' if _rej(a) else 'base rung in the rejected regime' if _rej(b) else
                    'arm rung unstable' if not AP.tb(a.get('stable')) else 'base rung unstable' if not AP.tb(b.get('stable')) else
                    'base q not finite' if not math.isfinite(v['base_q']) else '')
-            out.append(dict(v, arm_rejected_regime=_rej(a), passes_per_step=f(a.get('passes_per_step')), fallbacks=f(a.get('nsubfb')),
+            out.append(dict(v, arm_rejected_regime=_rej(a), passes_per_step=f(a.get('passes_per_step')), fallbacks=f(a.get('nsubfb')), nsteps=f(a.get('nsteps')),
                             err=f(a.get('err')), Cmeas=f(a.get('Cmeas')), arm_q=f(a.get('q_map')),
                             cost_ratio_same_Nt=(f(a.get('Cmeas')) / v['base_Cmeas'] if v['base_Cmeas'] > 0 else math.nan),
                             cost_ratio_equal_error=eq, base_cost_at_arm_error=bce, equal_error_status=status,
@@ -109,10 +112,9 @@ def q_case_kinds(D, root, campaign, run):
         for (fam, st), arms in sorted(AP._by_setting(e['rows'], 'arm').items()):
             qb = {H.ipart(r.get('Nt')): f(r.get('q_map')) for r in arms.get(AT.BASE, [])}
             stem, params = AP.setting_info(fam, st)
-            from .figures import equation_title
             for kind, (xk, yfn) in spec.items():
                 if not AP._pts(arms.get(ARM, []), xk, yfn)[0]: continue
-                fig, ax = AP._single(6.8, 5.8); hs = []; rej = False; xs_all = []; ys_all = []
+                fig, ax = AP._single(6.4, 6.6); hs = []; rej = False; xs_all = []; ys_all = []; fbs = False
                 for n in (ARM, AT.BASE):
                     rs = arms.get(n, [])
                     xs, ys = AP._pts(rs, xk, yfn)
@@ -120,23 +122,29 @@ def q_case_kinds(D, root, campaign, run):
                         AP._line(ax, xs, ys, n, marker='none'); hs.append(AP._proxy(n)); xs_all += xs; ys_all += ys
                         okr = sorted([r for r in rs if AP._ok(r) and f(r.get(xk)) > 0 and yfn(r) > 0], key=lambda r: f(r.get(xk)))
                         ax.scatter([f(r.get(xk)) for r in okr], [yfn(r) for r in okr], c=[qb.get(H.ipart(r.get('Nt')), math.nan) for r in okr],
-                                   cmap=cmap, norm=norm, s=42 if n == ARM else 34, marker='D' if n == ARM else 'o', edgecolors=AP.color_of(n),
+                                   cmap=cmap, norm=norm, s=42 if n == ARM else 34, marker=GM.style(AP.shown(n))['marker'], edgecolors=AP.color_of(n),
                                    linewidths=1.2, zorder=6, label=n + ' | q')
+                        fbr = [r for r in okr if f(r.get('nsubfb')) > 0]
+                        if fbr:
+                            kw = GM.status_marker(AP.shown(n), GM.STATUS_FALLBACK, ms=9.0); kw.update(mfcalt='none')
+                            ax.plot([f(r.get(xk)) for r in fbr], [yfn(r) for r in fbr], zorder=7, label=n + ' | fallback', **kw); fbs = True
                     bad = [r for r in rs if AP.tb(r.get('stable')) and _rej(r) and f(r.get(xk)) > 0 and yfn(r) > 0]
                     if bad:
-                        ax.plot([f(r.get(xk)) for r in bad], [yfn(r) for r in bad], ls='none', marker='x', ms=7, mew=1.5,
-                                color=AP.color_of(n), zorder=7, label=n + ' | rejected'); rej = True
+                        ax.plot([f(r.get(xk)) for r in bad], [yfn(r) for r in bad], zorder=7, label=n + ' | rejected',
+                                **GM.status_marker(AP.shown(n), GM.STATUS_REJECTED)); rej = True
                         xs_all += [f(r.get(xk)) for r in bad]; ys_all += [yfn(r) for r in bad]
                 if kind == 'cost_vs_error_vs_base':
-                    MP.square_log(ax); ax.set_xlabel(AP.XERR); ax.set_ylabel(AP.YCOST); ax.invert_xaxis()
+                    MP.square_log(ax); ax.set_xlabel(GM.ERR_T); ax.set_ylabel(GM.WORK_SHORT); ax.invert_xaxis()
                     AP.round_log_ticks(ax, xs_all, 'x'); AP.round_log_ticks(ax, ys_all, 'y')
                 else:
                     ax.set_xscale('log'); AP.round_log_ticks(ax, xs_all, 'x'); ax.set_box_aspect(1)
-                    ax.grid(True, which='major', lw=0.3, alpha=0.5); ax.set_xlabel(r'$\Delta t$'); ax.set_ylabel(AP.ROW_KINDS[kind][1])
+                    ax.grid(True, which='major', lw=0.3, alpha=0.5); ax.set_xlabel(GM.DT); ax.set_ylabel(AP.ROW_KINDS[kind][1])
                 sm = matplotlib.cm.ScalarMappable(norm=norm, cmap=cmap); cb = fig.colorbar(sm, ax=ax, fraction=0.046, pad=0.04)
                 cb.set_label(QBAR, fontsize=8); cb.set_ticks([0, 0.2, 0.4, 0.6, 0.8, 1.0])
-                if rej: hs.append(Line2D([0], [0], ls='none', marker='x', ms=7, mew=1.5, color='0.3', label='rejected regime (off the curve)'))
-                out[kind].append(AP._save(fig, AP._png(root, campaign, ARM, kind, run, gw, stem), equation_title(fam, params, M), hs))
+                hs += GM.status_proxies(({GM.STATUS_REJECTED} if rej else set()) | ({GM.STATUS_FALLBACK} if fbs else set()))
+                cap = ((AP._caps(kind) if kind == 'cost_vs_error_vs_base' else (AP.CAP_ROWS[kind] + ' ' + AP.CAP_STATUS + ' ' + AP.arm_caption(ARM)))
+                       + ' Marker fill = ' + GM.Q_HERM_WORDS + ' (colour bar); marker edge and shape = the method.')
+                out[kind].append(AP._save(fig, AP._png(root, campaign, ARM, kind, run, gw, stem), GM.header(AP.TITLE[kind], fam, params, M), hs, cap=cap))
     return out
 
 
@@ -198,9 +206,9 @@ def run(raw, root, job_id, run_date, run_time, dry_run=False, echo=print, cases=
                 if pk[(c, k)].get(kd, 0) == 0: say(f'high_q_throughout_curves: ERROR: case {c} arm {AT.folder(k)} kind {kd}: 0 PNG'); rc = 3
     pd = cross_dir(root, 'png', rn); fits = {}; om = []
     lo = min([x['base_q'] for x in vals if x['selected']] + [0.4])
-    kw = dict(pop=POP, xlim=(max(0.0, math.floor(lo * 10) / 10 - 0.02), 1.0), qlab=QLAB)
-    marked = [(ARM, x['base_q'], x.get('passes_per_step')) for x in vals if x.get('arm_rejected_regime')]
-    marked += [(AT.BASE, x['base_q'], x['base_passes_per_step']) for x in vals if x.get('base_rejected_regime')]
+    kw = dict(pop=POP, xlim=(max(0.0, math.floor(lo * 10) / 10 - 0.02), 1.0), qlab=QLAB, pop_words=POP_WORDS)
+    marked = [(ARM, x['base_q'], x.get('passes_per_step'), x) for x in vals if x.get('arm_rejected_regime')]
+    marked += [(AT.BASE, x['base_q'], x['base_passes_per_step'], x) for x in vals if x.get('base_rejected_regime')]
     cx = collections.Counter()
     p, ft = VQ.passes_vs_q_canvas(vals, os.path.join(pd, 'passes_per_step_vs_q', CROSS_FILE + '.png'), marked=marked, **kw)
     fits['passes_per_step_vs_q'] = ft; cx['passes_per_step_vs_q'] = int(bool(p))
@@ -208,7 +216,7 @@ def run(raw, root, job_id, run_date, run_time, dry_run=False, echo=print, cases=
     fits['cost_at_equal_error_vs_q'] = ft; cx['cost_at_equal_error_vs_q'] = int(bool(p)); om += [dict(o, kind='cost_at_equal_error_vs_q') for o in lo_]
     p = H.q_canvas(vals, 'fallbacks_vs_q', os.path.join(pd, 'fallbacks_vs_q', CROSS_FILE + '.png'), **kw); cx['fallbacks_vs_q'] = int(bool(p))
     p, lo_ = CE.pairs_canvas(vals, os.path.join(pd, 'cost_vs_error_vs_base', CROSS_FILE + '.png'),
-                             what='Cost and error of every rung, base and arm', pop=POP)
+                             what='Work' + GM.DASH + 'precision of every tested run, HERM and HERMES', pop=POP, pop_words=POP_WORDS)
     cx['cost_vs_error_vs_base'] = int(bool(p)); om += [dict(o, kind='cost_vs_error_vs_base') for o in lo_]
     for k, n in cx.items():
         if not n: say(f'high_q_throughout_curves: ERROR: cross-case kind {k}: 0 PNG'); rc = 3
