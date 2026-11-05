@@ -97,3 +97,8 @@ repeats H1 with jax arrays.
   production ladder 2.5 / 5 / 10 h_RK3 from c = 0 and c = 100, one-step local orders at c = 0 and c = 100; the
   coordinator's verdict rule (>= 4 cause, <= 2.5 not). Note that H3 already measures from c0 = 200 (past the
   transient) with exact history. Superseded deploy: 2317ab92 (never run).
+- Commit 6aaa2b5e deployed (safe wrapper only) to ~/s5_trees/6aaa2b5e: DEPLOY OK 372 files. Dry run on the login node:
+  20 sha gates, main-tree chain, stored references, import walk PASS (jax not imported), probe options = fs.probe_opts.
+- squeue: one GPU job running (heat RK3 28013386), the CPU render job already gone. SUBMITTED job 28022370 (ol1_3d,
+  mit_normal_gpu, one L40S, --exclude=node3006, 03:00:00). Output: ~/Stable_implicit_ML_augmented_time_integration_scheme/
+  experiments/S5_3d/order_loss/run_ol1 (md/ORDER_LOSS.md = the verdicts). Expected wall 1.5-2.5 h after start.
