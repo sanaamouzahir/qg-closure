@@ -274,3 +274,56 @@ def test_stored_rows_as_l2_probes(tmp, monkeypatch):
     st2 = GK.Store(W, cell, 'SSPRK3', log=lambda *a, **k: None)
     chk2 = GK.row_probe_check(st2); assert not chk2['ok'] and not any(v.get('row_probe') for v in st2.recs.values())
     assert glob.glob(os.path.join(W, 'runs', cell['case_id'], 'SSPRK3', '*.rowrejected'))
+
+
+def _old_spec_cache(eq, RC, RS, spec=None):
+    """a reference cache written with the pre-62fea34c spec (or `spec`), as the 20-22 Oct bundle caches are"""
+    old = RS.old_style_spec(eq) if spec is None else spec; m0 = RC._meta
+    RC._meta = lambda e, _m=m0: dict(_m(e), spec=old) if e is eq else _m(e)
+    try: RC.build(eq)
+    finally: RC._meta = m0
+    return RC.cache_path(eq)
+
+
+def test_refs_stage_accepts_old_spec_F4_cache(tmp, monkeypatch):
+    """job 1906225 (5 Nov): the refs stage copied the bundle's old-spec F4 r5 caches and refcache.install refused them ['spec'].
+    The job must install the 30 Oct reference-spec shim (parent and workers) and accept ONLY the default ic/fw spec difference."""
+    import g10_job as GJ, g10_refshim as RS
+    from HighOrderIntegration.benchmark import refcache as RC
+    RS.RefSpecShim.uninstall(); RS.RefSpecShim.uses.clear()
+    cell = GC._case(3, 'F4_bistable_r5', 'test_group_1', 'F4', dict(r=5.0, a=1.35, eps=0.04, kappa0=0.04, n_exp=1.0, T=0.05), 64, (16, 32), in_rerun=False)
+    src = os.path.join(tmp, 'refsrc'); W = os.path.join(tmp, 'refs_work')
+    monkeypatch.setenv('HOI_REF_DIR', src); eq = HC.make_eq(cell); p_src = _old_spec_cache(eq, RC, RS)
+    with pytest.raises(RuntimeError, match=r"\['spec'\]"): RC.install(HC.make_eq(cell))      # production refuses it (the failure)
+    monkeypatch.setattr(GC, 'all_cells', lambda only=None: [cell]); monkeypatch.setattr(GC, 'check_cells', lambda cells: [])
+    monkeypatch.setenv('G10_LAPTOP_TEST', '1')
+    args = ['--root', tmp, '--old-work', os.path.join(tmp, 'none'), '--work', W, '--json-out', os.path.join(tmp, 'fj'), '--png-out', os.path.join(tmp, 'fp'),
+            '--report-out', os.path.join(tmp, 'fr'), '--log', os.path.join(tmp, 'fl'), '--job-id', 'toy', '--workers', '1', '--ref-src', src]
+    try:
+        assert GJ.main(['refs'] + args) == 0
+        assert RS.RefSpecShim.installed() and GJ._unit.__module__ == 'g10_job'
+        p = os.path.join(W, 'references', os.path.basename(p_src)); assert os.path.isfile(p)
+        assert RS.RefSpecShim.uses and RS.RefSpecShim.uses[-1]['path'] == p
+        assert glob.glob(os.path.join(W, 'ref_spec_shim', 'uses_*.jsonl'))
+        # a cache with the CURRENT spec: production check, no shim use
+        n0 = len(RS.RefSpecShim.uses); cur = GC._case(3, 'F4_bistable_r5', 'g', 'F4', dict(cell['kw'], T=0.04), 64, (16,), in_rerun=False)
+        RC.build(HC.make_eq(cur)); assert RC.install(HC.make_eq(cur)) is not None and len(RS.RefSpecShim.uses) == n0
+        # any OTHER spec difference is still refused
+        bad = GC._case(3, 'F4_bistable_r5', 'g', 'F4', dict(cell['kw'], T=0.03), 64, (16,), in_rerun=False); eb = HC.make_eq(bad)
+        _old_spec_cache(eb, RC, RS, spec=RS.old_style_spec(eb).replace('r=5', 'r=6'))
+        with pytest.raises(RuntimeError, match='shim'): RC.install(HC.make_eq(bad))
+        # a non-default ic is never shimmed
+        nd = GC._case(3, 'F4_bistable_r5', 'g', 'F4', dict(cell['kw'], T=0.02, fw=0.3), 64, (16,), in_rerun=False); en = HC.make_eq(nd)
+        assert RS.old_style_spec(en) is None
+    finally:
+        RS.RefSpecShim.uninstall()
+
+
+def test_refshim_pins_match_the_tree():
+    import g10_refshim as RS, HighOrderIntegration as H
+    pkg = os.path.dirname(os.path.abspath(H.__file__)); bad = []
+    for rel, want in RS.PINNED_SHA.items():
+        b = open(os.path.join(pkg, rel), 'rb').read().replace(b'\r\n', b'\n')
+        import hashlib; got = hashlib.sha256(b).hexdigest()
+        if got != want: bad.append((rel, got))
+    assert not bad, bad

@@ -112,3 +112,17 @@ Traced read-only on mseas (ssh BatchMode, ls / find -maxdepth <= 3 / head):
   (N*, N* - 1) is a fresh timed run in both norms under this job's costing; unreplaced rows are never priced or shown as
   rows. Per (cell, comparator) the smallest stored row is rerun first and must reproduce its L2 error to 1e-6 relative and
   its stability flag, else that unit's rows are set aside (*.rowrejected) and it searches fresh.
+
+## 5 Nov: job 1906225 stopped in the refs stage (exit 1); fix g10_refshim.py
+- Symptom: refs [29-32/32] FAIL F4_bistable_r5__M256/512/1024/2048: "reference cache ... does not match the equation in ['spec']".
+- Cause: the four references were copied from the bundle cache D/data/benchmark/references (--ref-src, built 20-22 Oct). Commit
+  62fea34c (26 Oct) added ic / fw (defaults: u0, f, label unchanged) to BistableBurgers1D; equation_spec writes every argument,
+  so the expected spec gained 'ic=perturbation,fw=0.25'. Same class as job 1904703 (30 Oct).
+- Fix: the 30 Oct option-A shim (ml/nn3_1d_online_vs_plain/online_core.RefSpecShim) ported verbatim as g10_refshim.py, installed
+  in the parent before any refcache.install and in every pool worker. Accepts ONLY the default ic/fw spec difference for F4;
+  every other meta field still compared; uses logged to <work>/ref_spec_shim/uses_<pid>.jsonl; refcache/burgers/protocols
+  sha-pinned in preflight (same 721cff9d blobs as the 30 Oct pins). The old caches are kept on purpose: they are the references
+  the stored full-T comparator rows carry (rows stage checks ref_hash). Machine checks: test_refs_stage_accepts_old_spec_F4_cache,
+  test_refshim_pins_match_the_tree (26 laptop tests pass).
+- Resubmit: the manifest changed, so the job starts a new run folder (seed ~12 min and refs ~1 min are redone); the dead run
+  folder run_2026-11-05_2221_rules_g10-1d can be removed later.

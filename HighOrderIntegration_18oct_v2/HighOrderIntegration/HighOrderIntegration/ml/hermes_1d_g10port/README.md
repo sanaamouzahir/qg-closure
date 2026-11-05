@@ -13,11 +13,11 @@ The ZIP C:\Users\mouza\Downloads\HERM_1d_g10port_job.zip holds ONE folder, herme
 
        cd /gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator/HighOrderIntegration/ml && unzip -n HERM_1d_g10port_job.zip && rm HERM_1d_g10port_job.zip
 
-This gives ml/hermes_1d_g10port/. Without the zip, copy the folder's files to that same path.
+This gives ml/hermes_1d_g10port/. To REPLACE an older copy (redeploy), use `unzip -o` instead of `unzip -n` (otherwise the old files stay and the manifest check refuses). Without the zip, copy the folder's files to that same path.
 
 That is a NEW folder beside the existing `ml/hermes_1d_rerun/`. Nothing in `ml/hermes_1d_rerun/` changes. The job imports from it read only: hermes_core.py, hermes_cases.py, hermes_scheme.py, pinned/721cff9d_wt20261103/ and plots/hermes_plots.py. The job checks their sha256 before it starts.
 
-Files: g10_scheme.py, g10_cases.py, g10_core.py, g10_job.py, g10_report.py, submit_hermes_1d_g10port.sh, hermes_1d_g10port_manifest.sha256, test_g10_port.py (a laptop test, not run by the job), LOG.md and README.md. Every file has LF line endings, and the job refuses CRLF.
+Files: g10_scheme.py, g10_cases.py, g10_core.py, g10_job.py, g10_refshim.py, g10_report.py, submit_hermes_1d_g10port.sh, hermes_1d_g10port_manifest.sha256, test_g10_port.py (a laptop test, not run by the job), LOG.md and README.md. Every file has LF line endings, and the job refuses CRLF.
 
 ## Submit (from D/HighOrderIntegration/ml/)
 Optional dry run first (login node; it only imports and checks, and runs nothing):

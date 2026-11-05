@@ -39,6 +39,7 @@ for _p in (HERE, RERUN):
 import hermes_core as CO
 import g10_cases as GC
 import g10_core as GK
+import g10_refshim as RS
 
 STAGES = ('seed', 'refs', 'rows', 'identity', 'arms', 'comparators', 'prices', 'assemble', 'report', 'plots')
 PIN = os.path.join(RERUN, 'pinned', '721cff9d_wt20261103')
@@ -77,6 +78,7 @@ def models_dir(): return os.environ.get('HOI_MODELS') or ''
 # ------------------------------------------------------------------------------------------------ pool
 def _init_worker(env):
     os.environ.update(env)
+    RS.RefSpecShim.install()                          # a forked worker inherits the parent's shim (no-op); a spawned one installs it
     try:
         import torch; torch.set_num_threads(1)
     except Exception: pass
@@ -104,7 +106,7 @@ def run_pool(a, tasks, label):
     if not tasks: echo(f'{label}: nothing to do'); return 0, False
     echo(f'{label}: {len(tasks)} unit(s) on {a.workers} worker(s)')
     keys = ('HOI_REF_DIR', 'HOI_REF_NOBUILD', 'PYTHONPATH', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'HOI_MODELS',
-            'HOI_BACKEND', 'G10_REF_SRC')
+            'HOI_BACKEND', 'G10_REF_SRC', RS.LOG_ENV)
     env = {k: os.environ[k] for k in keys if k in os.environ}
     nf = 0; dl = False; done = 0; pool = None
     if a.workers <= 1: it = map(_unit, tasks)
@@ -415,6 +417,9 @@ def preflight(a, cells):
         if not os.path.isfile(w): bad.append(f'NN2 weights missing: {w} (HOI_MODELS={models_dir()})')
         elif _sha(w) != GC.NN2_NET_SHA256: bad.append(f'NN2 weights {w}: sha256 {_sha(w)} != {GC.NN2_NET_SHA256} (the deployed n2_v3_loop1)')
         if not os.path.isdir(a.old_work): bad.append(f'the rerun work folder {a.old_work} is missing')
+        bad += RS.pinned_problems(pkg)                # the files the reference-spec shim depends on (30 Oct pins)
+    try: echo(f'reference-spec shim {RS.REF_SHIM_RULE}: BistableBurgers1D defaults ic/fw = {RS.bistable_defaults()}')
+    except Exception as e: bad.append(f'reference-spec shim: {type(e).__name__}: {e}')
     from HighOrderIntegration.integrators.sanaa import rhem3 as R3
     if not hasattr(R3, 'G7_NAN_GUARD'): bad.append('pinned rhem3 lacks the g7 NaN guard')
     import g10_scheme as G                            # the patches are applied at import (anchors asserted)
@@ -452,6 +457,8 @@ def main(argv=None):
     if bad: return 2
     if a.stage == 'preflight' or a.dry_run: echo('PREFLIGHT OK (nothing ran)'); return 0
     for d in (a.work, a.json_out, a.report_out, a.log): os.makedirs(d, exist_ok=True)
+    os.environ[RS.LOG_ENV] = os.path.join(a.work, 'ref_spec_shim', 'uses.jsonl')
+    RS.RefSpecShim.install()                          # option A (Sanaa 30 Oct), extended to this job: before any refcache.install / pool
     deadline = time.time() + 3600.0 * a.deadline_h
     stages = STAGES if a.stage == 'all' else (a.stage,)
     rc = 0
