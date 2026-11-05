@@ -6,8 +6,9 @@ canvases of hermes_plots.py (kept unchanged beside it); same inputs, same CLI, s
          [--baselines ARK3,BDF4,ETDRK4,SSPRK3] [--regimes STEM_DIFFUSION,STEM_TRANSPORT] [--composite-M 256,2048]
          [--detail-M 1024] [--composite-eps 1e-8] [--only STEM_SUBSTRING[:M]]
 
-Output: NEW_FOLDER/<kind>/herm/<file>.png + .pdf, one captions.txt per folder, NEW_FOLDER/composites/ (2x2 / 1x2 composites built
-from the data, not pasted), NEW_FOLDER/manifest_herm_plots_v2.csv (kind, png, pdf, source data files). The output folder must not
+Output (PNG only, never PDF): NEW_FOLDER/<kind>/herm/<file>.png, one captions.txt per folder (or, with --flat, every PNG and one
+captions.txt in NEW_FOLDER itself), NEW_FOLDER/composites/ (2x2 / 1x2 composites built
+from the data, not pasted), NEW_FOLDER/manifest_herm_plots_v2.csv (kind, png, source data files). The output folder must not
 exist. Exit 0 ok; 2 input error; 3 a kind with plottable data wrote nothing, a cost breakdown failed its sum check, or a forbidden
 name reached a canvas or a caption.
 
@@ -63,13 +64,15 @@ STYLE = {'mathtext.fontset': 'cm', 'font.size': FS, 'axes.titlesize': FS, 'axes.
          'pdf.fonttype': 42, 'ps.fonttype': 42}
 DPI = 300
 W1, W2 = 3.5, 7.0                  # printed widths (inches): one column, full text width
-ERRLAB = 'relative error at $T$'
+ERRLAB_BY = {'l2': r'$\|u_{\Delta t}(T)-u(T)\|_2\,/\,\|u(T)\|_2$',
+             'linf': r'$\|u_{\Delta t}(T)-u(T)\|_\infty\,/\,\|u(T)\|_\infty$'}
+ERRLAB = ERRLAB_BY['l2']           # set from --norm in run()
 WORKLAB = 'work (RHS evaluations)'
-ERRDEF = {'l2': 'relative error at T = ||u_N(T) - u(T)||_2 / ||u(T)||_2 over all M grid points',
-          'linf': 'relative error at T = ||u_N(T) - u(T)||_inf / ||u(T)||_inf over all M grid points'}
+ERRDEF = {'l2': 'relative error at T = ||u_dt(T) - u(T)||_2 / ||u(T)||_2 over all M grid points',
+          'linf': 'relative error at T = ||u_dt(T) - u(T)||_inf / ||u(T)||_inf over all M grid points'}
 ERRCOL = {'l2': 'err_T_rel_l2', 'linf': 'err_T_rel_linf'}
 REFDEF = ('u(T) is a Radau IIA (order 5) reference solution of the same semi-discrete system (relative tolerance 1e-12); '
-          'u_N(T) is the method after N time steps of size dt = T/N.')
+          'u_dt(T) is the method after N time steps of size dt = T/N.')
 COSTDEF = ('Work = sum_k n_k p_k / p_f in right-hand-side evaluation equivalents (RHS evaluations): n_k is the exact count of operation k '
            'over the run after the start phase (every attempt, rejected ones included, every fallback piece, and the error estimates), '
            'p_k its unit price measured on the same node for this equation and grid, p_f the price of one right-hand-side evaluation. '
@@ -79,9 +82,9 @@ COSTDEF = ('Work = sum_k n_k p_k / p_f in right-hand-side evaluation equivalents
 FALLBACKDEF = ('Fallback: a HERM step whose fixed-point iteration fails is redone as two steps of dt/2; a failed half is halved again, '
                'down to dt/16.')
 STATUS = ('direct', 'retries', 'fallback_all', 'failed')
-STATUS_WORDS = {'direct': 'HERM: no fallback',
-                'retries': 'HERM: fallback on some steps',
-                'fallback_all': 'HERM: fallback-dominated (rejected)',
+STATUS_WORDS = {'direct': r'HERM: no fallback to $\Delta t/2$',
+                'retries': r'HERM: fallback to $\Delta t/2$ on some steps',
+                'fallback_all': r'HERM: mostly fallback to $\Delta t/2$ (rejected)',
                 'failed': 'HERM: did not reach $T$'}
 STATUS_PLAIN = {'direct': 'completed with no fallback', 'retries': 'completed, some steps redone by the fallback',
                 'fallback_all': 'fallback-dominated (flagged rejected)', 'failed': 'did not reach T'}
@@ -94,6 +97,21 @@ COMP_COLORS = {'pass': '#4c78a8', 'einv': '#f58518', 'main': '#54a24b', 'newton'
                'start': '#ff9da6', 'gmres': '#9d755d', 'jacbuild': '#bab0ac', 'precond_build': '#eeca3b', 'phi': '#2f4b7c'}
 FORBIDDEN = re.compile(r'hermes|picard|piccard|\bplain\b|sanaa|\bbase\b|rhem|\bhoi\b|nn\d|\bg\d\b|g7_|g8|test_group|_halves|\bF\d+\b', re.I)
 SUB = 'herm'
+KIND_FILE = {  # descriptive file-name prefix of each kind in the flat layout
+    'order_of_accuracy_base_only': 'temporal_convergence_HERM',
+    'order_of_accuracy_vs_comparators': 'temporal_convergence_by_method',
+    'order_of_accuracy_vs_comparators_full': 'temporal_convergence_all_baselines',
+    'passes_per_step_base_only': 'iterations_per_step_HERM',
+    'fallbacks_base_only': 'steps_needing_fallback_HERM',
+    'largest_stable_step_base_only': 'largest_completed_step_vs_resolution_HERM',
+    'largest_stable_step_vs_comparators': 'largest_completed_step_by_method',
+    'cost_vs_error_base_only': 'work_precision_HERM',
+    'cost_vs_error_ladder_with_fallback_rungs': 'work_precision_HERM_fallback_and_retries',
+    'cost_vs_error_vs_comparators': 'work_precision_by_method',
+    'cost_vs_error_vs_comparators_full': 'work_precision_all_baselines',
+    'cost_breakdown': 'work_breakdown_HERM',
+    'cost_vs_M_at_equal_error_vs_comparators': 'work_at_matched_error_vs_resolution',
+    'cost_vs_M_at_equal_error_vs_comparators_full': 'work_at_matched_error_vs_resolution_all_baselines'}
 KINDS = ('order_of_accuracy_base_only', 'order_of_accuracy_vs_comparators', 'order_of_accuracy_vs_comparators_full',
          'passes_per_step_base_only', 'fallbacks_base_only', 'largest_stable_step_base_only', 'largest_stable_step_vs_comparators',
          'cost_vs_error_base_only', 'cost_vs_error_ladder_with_fallback_rungs', 'cost_vs_error_vs_comparators',
@@ -281,7 +299,7 @@ def fit_order(rs, norm):
     w = fit_window(rs, norm)
     if len(w) < 2: return math.nan, w
     x = np.log([dt_(r) for r in w]); y = np.log([err(r, norm) for r in w])
-    if x.max() == x.min(): return math.nan, w
+    if x.max() - x.min() < math.log(2.0): return math.nan, w     # needs at least a factor 2 in dt
     return float(np.polyfit(x, y, 1)[0]), w
 
 
@@ -472,29 +490,34 @@ def canvas_texts(fig):
 
 
 class Out:
-    """the output tree: <kind>/herm/<stem>.png + .pdf, captions.txt per folder, a manifest of every figure"""
-    def __init__(self, root):
+    """the output: PNG only (standing rule: no PDF). Tree <kind>/herm/<stem>.png with captions.txt per folder, or flat: every PNG
+    as <what>__<case>.png and one captions.txt in the output folder; a manifest of every figure"""
+    def __init__(self, root, flat=False):
         self.root, self.n, self.cap, self.bad, self.files = root, collections.Counter(), collections.defaultdict(list), [], []
+        self.flat = flat
 
-    def folder(self, kind): return os.path.join(self.root, kind) if kind == 'composites' else os.path.join(self.root, kind, SUB)
+    def folder(self, kind):
+        if self.flat: return self.root
+        return os.path.join(self.root, kind) if kind == 'composites' else os.path.join(self.root, kind, SUB)
 
     def save(self, fig, kind, stem, caption, sources):
+        if self.flat: stem = f'{KIND_FILE.get(kind, kind)}__{stem}' if kind != 'composites' else f'composite__{stem}'
         p = os.path.join(self.folder(kind), stem + '.png')
         hits = [t for t in canvas_texts(fig) + [caption] if FORBIDDEN.search(t or '')]
         if hits: self.bad.append((p, hits[:4])); plt.close(fig); return None
         os.makedirs(lp(self.folder(kind)), exist_ok=True)
-        fig.savefig(lp(p), dpi=DPI); fig.savefig(lp(p[:-4] + '.pdf'), metadata={'CreationDate': None, 'ModDate': None}); plt.close(fig)
-        self.n[kind] += 1; self.cap[kind].append((stem, caption))
-        self.files.append((kind, p, p[:-4] + '.pdf', ';'.join(sorted({os.path.basename(s) for s in sources}))))
+        fig.savefig(lp(p), dpi=DPI); plt.close(fig)
+        self.n[kind] += 1; self.cap[self.folder(kind)].append((stem, caption))
+        self.files.append((kind, p, ';'.join(sorted({os.path.basename(s) for s in sources}))))
         return p
 
     def finish(self):
-        for kind, entries in self.cap.items():
-            with open(lp(os.path.join(self.folder(kind), 'captions.txt')), 'w', encoding='utf-8', newline='\n') as fh:
-                for name, text in entries: fh.write(f'{name}.png / {name}.pdf\n{text}\n\n')
+        for folder, entries in self.cap.items():
+            with open(lp(os.path.join(folder, 'captions.txt')), 'w', encoding='utf-8', newline='\n') as fh:
+                for name, text in sorted(entries): fh.write(f'{name}.png\n{text}\n\n')
         with open(lp(os.path.join(self.root, 'manifest_herm_plots_v2.csv')), 'w', encoding='utf-8', newline='') as fh:
-            w = csv.writer(fh); w.writerow(['kind', 'png', 'pdf', 'data_files'])
-            for k, p, q, s in self.files: w.writerow([k, os.path.abspath(p), os.path.abspath(q), s])
+            w = csv.writer(fh); w.writerow(['kind', 'png', 'data_files'])
+            for k, p, s in self.files: w.writerow([k, os.path.abspath(p), s])
 
 
 def single_fig(title, case, w=W1, h=3.95, legend_rows=1, extra_bottom=0.0, extra_line=None):
@@ -526,19 +549,21 @@ def single_legend(fig, handles, ncol, h):
 LEG_ROW = 0.165     # inches per legend row
 
 
-def composite_fig(nrows, ncols, title, w=W2, panel_h=2.55, legend_rows=1, sharex=False, sharey=False, top_pad=0.40, wspace=0.34,
-                  extra_bottom=0.0, hspace=0.42):
+def composite_fig(nrows, ncols, title, w=W2, panel_h=2.55, legend_rows=1, sharex=False, sharey=False, top_pad=0.62, wspace=0.34,
+                  extra_bottom=0.0, hspace=0.55):
     setup()
     bottom_in = 0.60 + extra_bottom + LEG_ROW * legend_rows + 0.10
     h = top_pad + nrows * panel_h + bottom_in
     fig, axes = plt.subplots(nrows, ncols, figsize=(w, h), squeeze=False, sharex=sharex, sharey=sharey)
     fig.text(0.5, 1 - 0.08 / h, title, ha='center', va='top', fontsize=9, fontweight='bold')
-    fig.subplots_adjust(left=0.085, right=0.985, top=1 - top_pad / h, bottom=bottom_in / h, wspace=wspace, hspace=hspace)
+    fig.subplots_adjust(left=0.085, right=0.965, top=1 - top_pad / h, bottom=bottom_in / h, wspace=wspace, hspace=hspace)
     return fig, axes, h
 
 
-def panel_title(ax, label, text):
-    ax.set_title(f'({label}) {text}', fontsize=7.6, loc='left', pad=4)
+def panel_title(ax, label, text, case=None):
+    """(a) short name, and under it the PDE of the case (from the json title / the defining code), on every panel"""
+    eq = eq_parts(case)[0] if case is not None else ''
+    ax.set_title(f'({label}) {text}' + ('\n' + eq if eq else ''), fontsize=7.4, loc='left', pad=4, linespacing=1.5)
 
 
 def composite_legend(fig, groups, h):
@@ -579,14 +604,15 @@ def draw_convergence_base(ax, case, norm):
         gx = np.array([min(fx), max(fx)])
         ax.plot(gx, np.exp(a) * gx ** b, color='0.25', lw=0.9, ls='--', zorder=4, label='_fitline')
         ax.axvspan(min(fx) / 1.08, max(fx) * 1.08, color=HUE, alpha=0.07, lw=0, zorder=0)
-        ax.text(0.04, 0.95, r'$\hat p=%.2f$' % p, transform=ax.transAxes, ha='left', va='top', fontsize=7.6,
-                bbox=dict(boxstyle='round,pad=0.25', fc='white', ec='0.75', lw=0.5))
+        xm = math.exp(np.mean(np.log(gx))); ym = math.exp(a) * xm ** b
+        ax.annotate(r'$p=%.2f$' % p, xy=(xm, ym), xytext=(-6, 6), textcoords='offset points', ha='right', va='bottom',
+                    fontsize=7.6, color='0.15', bbox=dict(boxstyle='round,pad=0.2', fc='white', ec='0.75', lw=0.5), zorder=7)
     # dt^5 reference: a short segment (a factor 3 in dt) below the smallest-dt part of the sweep
     x1 = max(xs) / 1.4; x0 = x1 / 3.0
     y1 = min(e for x, e in zip(xs, ys) if x >= x0 / 1.01) / 8.0
     sx = np.array([x0, x1]); sy = y1 * (sx / x1) ** 5
     ax.plot(sx, sy, color='0.15', lw=1.0, ls='-', zorder=3, label='_ref5')
-    ax.text(x0 * 1.6, sy[0], r'$\Delta t^{5}$', fontsize=7, va='top', ha='left')
+    ax.text(x0 * 1.6, sy[0], r'$\Delta t^{5}$ ($p=5$)', fontsize=7, va='top', ha='left')
     allx += [x0, x1]; ally += list(sy)
     log_axis(ax, 'x', allx); log_axis(ax, 'y', ally); grid(ax)
     ax.set_xlabel(r'time step $\Delta t$'); ax.set_ylabel(ERRLAB)
@@ -613,6 +639,7 @@ def method_rows(case, m, norm, key):
 def draw_conv_methods(ax, case, norm, methods):
     """error vs dt, one line per method; HERM markers by run status"""
     drawn, allx, ally = [], [], []
+    placed = []
     for m in methods:
         rs = done(of(case, m), norm)
         if not rs: continue
@@ -625,6 +652,16 @@ def draw_conv_methods(ax, case, norm, methods):
             ax.plot(xs, ys, color=st['color'], ls=st['ls'], lw=st['lw'], marker=st['marker'], ms=st['ms'], mec=st['color'],
                     zorder=3, label='_' + m)
         drawn.append(m); allx += xs; ally += ys
+        p, w = fit_order(rs, norm)
+        if math.isfinite(p):                              # the fitted order next to the lower (small-dt) end of the method's fit
+            x_lo = min(dt_(r) for r in w); y_lo = min(err(r, norm) for r in w if dt_(r) == x_lo)
+            lx, ly = x_lo * 1.12, y_lo / 1.5
+            while any(abs(math.log10(lx / a)) < 0.55 and abs(math.log10(ly / b)) < 0.5 for a, b in placed): ly /= 3.2
+            placed.append((lx, ly))
+            ax.text(lx, ly, r'$p=%.1f$' % p, ha='left', va='top', fontsize=6.4, zorder=8,
+                    color=st['color'] if m != 'SSPRK3' else '#8a8b10',
+                    bbox=dict(boxstyle='round,pad=0.12', fc='white', ec='none', alpha=0.85))
+            ally.append(ly / 3)
     ax.set_xscale('log'); ax.set_yscale('log')
     ax.set_xlabel(r'time step $\Delta t$'); ax.set_ylabel(ERRLAB)
     return drawn, allx, ally
@@ -693,7 +730,7 @@ def draw_iterations(ax, case, norm):
     herm_status_points(ax, rs, norm, dt_, pps)
     ax.set_xscale('log'); ax.set_yscale('log')
     log_axis(ax, 'y', ys + [1.0]); grid(ax)
-    ax.set_xlabel(r'time step $\Delta t$'); ax.set_ylabel('mean iterations per step')
+    ax.set_xlabel(r'time step $\Delta t$'); ax.set_ylabel('mean # of iterations per step')
     return rs
 
 
@@ -704,7 +741,7 @@ def draw_fallback(ax, case, norm):
     ax.plot(xs, ys, color=HUE, lw=1.2, zorder=4, label='_fb')
     herm_status_points(ax, rs, norm, dt_, fb_pct)
     ax.set_xscale('log'); ax.set_ylim(-5, 105); ax.set_yticks([0, 25, 50, 75, 100]); grid(ax)
-    ax.set_xlabel(r'time step $\Delta t$'); ax.set_ylabel('steps needing a fallback (%)')
+    ax.set_xlabel(r'time step $\Delta t$'); ax.set_ylabel(r'steps needing fallback to $\Delta t/2$ (%)')
     return rs
 
 
@@ -753,8 +790,8 @@ def draw_breakdown(ax, case, norm, absolute=False, rtol=1e-9):
 def breakdown_handles(info):
     hs = [Patch(facecolor=COMP_COLORS[c], label=COMPONENT_WORDS[c]) for c in info['comps']]
     sts = {status(r, 'l2') for r in info['rows']}
-    if 'retries' in sts: hs.append(Patch(facecolor='white', edgecolor='0.25', hatch='..', label='fallback on some steps'))
-    if 'fallback_all' in sts: hs.append(Patch(facecolor='white', edgecolor='0.25', hatch='////', label='fallback-dominated (rejected)'))
+    if 'retries' in sts: hs.append(Patch(facecolor='white', edgecolor='0.25', hatch='..', label=r'fallback to $\Delta t/2$ on some steps'))
+    if 'fallback_all' in sts: hs.append(Patch(facecolor='white', edgecolor='0.25', hatch='////', label=r'mostly fallback to $\Delta t/2$ (rejected)'))
     return hs
 
 
@@ -818,8 +855,8 @@ def draw_largest_vs_M(ax, cases, norm, methods):
 def largest_handles(methods, herm=True):
     hs = []
     if herm:
-        hs.append(Line2D([0], [0], ls='-', lw=1.2, color=HUE, marker='D', ms=4.5, label='HERM, fallback allowed'))
-        hs.append(Line2D([0], [0], ls='-', lw=1.2, color=HUE, marker='o', ms=4.5, label='HERM, no fallback'))
+        hs.append(Line2D([0], [0], ls='-', lw=1.2, color=HUE, marker='D', ms=4.5, label=r'HERM, fallback to $\Delta t/2$ allowed'))
+        hs.append(Line2D([0], [0], ls='-', lw=1.2, color=HUE, marker='o', ms=4.5, label=r'HERM, no fallback to $\Delta t/2$'))
     for m in methods:
         if m != HERM: hs.append(handle(m))
     hs.append(Line2D([0], [0], ls='none', marker='o', ms=4.5, mfc='white', mec='0.3', color='0.3',
@@ -911,7 +948,7 @@ def full_grid(o, case, norm, what):
     if not any(done(of(case, m), norm) for m in COMPARATORS): return
     title = ('Temporal convergence by method' if what == 'order' else 'Work–precision comparison') + ', all baselines'
     hs_st, _ = herm_status_handles(case, norm)
-    fig, axes, h = composite_fig(2, 2, title, panel_h=2.65, legend_rows=2 + (1 if hs_st else 0), top_pad=0.62)
+    fig, axes, h = composite_fig(2, 2, title, panel_h=2.65, legend_rows=2 + (1 if hs_st else 0), top_pad=0.84)
     fig.text(0.5, 1 - 0.30 / h, f'{short_name(case, with_M=True)}, $T={case["T"]:g}$', ha='center', va='top', fontsize=7.6)
     drawn_all, AX, AY = [], [], []
     for i, (ax, pair) in enumerate(zip(axes.ravel(), PAIRS)):
@@ -919,7 +956,7 @@ def full_grid(o, case, norm, what):
         if what == 'order': d, xs, ys = draw_conv_methods(ax, case, norm, ms)
         else: d, xs, ys = draw_wp_methods(ax, case, norm, ms)
         AX += xs; AY += ys; drawn_all += [m for m in d if m not in drawn_all]
-        panel_title(ax, LETTERS[i], ' and '.join(pair) + ' with HERM')
+        panel_title(ax, LETTERS[i], ' and '.join(pair) + ' with HERM', case)
     for ax in axes.ravel():
         log_axis(ax, 'x', AX); log_axis(ax, 'y', AY); grid(ax)
     names = [m for m in METHODS if m in drawn_all]
@@ -938,7 +975,7 @@ def k_wp_base(o, case, norm, ladder=False):
     rs = done(of(case, HERM), norm)
     if not rs: return
     hs_st, present = herm_status_handles(case, norm)
-    title = 'Work–precision with fallback and retries' if ladder else 'HERM work–precision'
+    title = r'Work–precision with fallback to $\Delta t/2$ and retries' if ladder else 'HERM work–precision'
     fig, ax, _ = single_fig(title, case, legend_rows=len(hs_st))
     xs = [err(r, norm) for r in rs]; ys = [cost(r) for r in rs]
     ax.plot(xs, ys, color=HUE, lw=1.0 if ladder else 1.4, zorder=3, label='_sweep')
@@ -996,7 +1033,7 @@ def k_iter_fb(o, case, norm):
                f'fallback figure of the same case (same dt axis). Markers: filled = no fallback, half-filled = some steps redone by the '
                f'fallback, hollow = fallback-dominated (the run was flagged rejected: the fallback redid all or nearly all of its main steps, so it does not measure HERM at that dt).', [case['path']])
     else: plt.close(fig)
-    fig, ax, _ = single_fig('Time steps requiring fallback', case, legend_rows=len(hs_st))
+    fig, ax, _ = single_fig(r'Time steps requiring fallback to $\Delta t/2$', case, legend_rows=len(hs_st))
     rs = draw_fallback(ax, case, norm)
     if rs:
         single_legend(fig, hs_st, 1, fig.get_figheight())
@@ -1054,8 +1091,8 @@ def k_largest_vs(o, case, norm):
     ax.set_ylim(-0.6, len(rows) - 0.4); ax.set_xscale('log'); log_axis(ax, 'x', ally)
     ax.grid(True, axis='x', which='major', lw=0.35, color='0.85'); ax.set_axisbelow(True)
     ax.set_xlabel(r'largest completed time step $\Delta t$')
-    hs = [Line2D([0], [0], ls='none', marker='o', ms=5, color='0.3', label='completed, no fallback'),
-          Line2D([0], [0], ls='none', marker='D', ms=5, color=HUE, label='HERM completed, fallback allowed'),
+    hs = [Line2D([0], [0], ls='none', marker='o', ms=5, color='0.3', label=r'completed, no fallback to $\Delta t/2$'),
+          Line2D([0], [0], ls='none', marker='D', ms=5, color=HUE, label=r'HERM completed, fallback to $\Delta t/2$ allowed'),
           Line2D([0], [0], ls='none', marker='o', ms=5, mfc='white', mec='0.3', color='0.3',
                  label=r'hollow + arrow: completed at the largest $\Delta t$ tested')]
     single_legend(fig, hs, 1, h)
@@ -1074,7 +1111,7 @@ def k_largest_base(o, cs, norm):
     draw_largest_vs_M(ax, cs, norm, [HERM])
     single_legend(fig, largest_handles([]), 1, fig.get_figheight())
     Ms = [c['M'] for c in cs]
-    o.save(fig, 'largest_stable_step_base_only', f'{c0["case_stem"]}__Mall',
+    o.save(fig, 'largest_stable_step_base_only', f'{slug(c0, False)}_Mall',
            f'Largest tested time step completed by HERM against the spatial resolution M = {Ms}. {case_words(dict(c0, M=Ms))} '
            f'{LARGEST_DEF} {FALLBACKDEF}', [c['path'] for c in cs])
 
@@ -1092,29 +1129,36 @@ def k_cost_vs_M(o, cs, norm, eps, baselines):
                                          label='hollow: interpolated')]
     single_legend(fig, hs, 2, fig.get_figheight())
     e_tag = f'{eps:.0e}'.replace('e-0', 'e-').replace('e+0', 'e+')
-    o.save(fig, 'cost_vs_M_at_equal_error_vs_comparators', f'{c0["case_stem"]}__Mall__eps{e_tag}',
+    o.save(fig, 'cost_vs_M_at_equal_error_vs_comparators', f'{slug(c0, False)}_Mall_eps{e_tag}',
            f'Computational work at matched error. {case_words(dict(c0, M=[c["M"] for c in cs]))} ' +
            cost_vs_M_caption(norm, eps, missing), [c['path'] for c in cs])
     # supplement: the 2x2 pair grid, common limits
-    fig, axes, h = composite_fig(2, 2, 'Computational work at matched error, all baselines', panel_h=2.55, legend_rows=2, top_pad=0.62)
+    fig, axes, h = composite_fig(2, 2, 'Computational work at matched error, all baselines', panel_h=2.55, legend_rows=2, top_pad=0.84)
     fig.text(0.5, 1 - 0.30 / h, f'{short_name(c0)};  ' + r'target error $\varepsilon=%s$' % tex_pow(eps), ha='center', va='top',
              fontsize=7.6)
     allmiss, drawn_all = [], []
     for i, (ax, pair) in enumerate(zip(axes.ravel(), PAIRS)):
         d, miss = draw_cost_vs_M(ax, cs, norm, eps, [HERM] + list(pair)); allmiss += [x for x in miss if x not in allmiss]
         drawn_all += [m for m in d if m not in drawn_all]
-        panel_title(ax, LETTERS[i], ' and '.join(pair) + ' with HERM')
+        panel_title(ax, LETTERS[i], ' and '.join(pair) + ' with HERM', c0)
     ys = [l.get_ydata()[0] for ax in axes.ravel() for l in ax.get_lines() if l.get_label() == '_p']
     for ax in axes.ravel(): log_axis(ax, 'y', ys)
     hs = method_handles([m for m in METHODS if m in drawn_all]) + [
         Line2D([0], [0], ls='none', marker='o', ms=4.5, mfc='white', mec='0.3', color='0.3', label='hollow: interpolated')]
     composite_legend(fig, [(hs, 5)], h)
-    o.save(fig, 'cost_vs_M_at_equal_error_vs_comparators_full', f'{c0["case_stem"]}__Mall__eps{e_tag}',
+    o.save(fig, 'cost_vs_M_at_equal_error_vs_comparators_full', f'{slug(c0, False)}_Mall_eps{e_tag}',
            f'Computational work at matched error, all baselines (supplement); the four panels share the same axis limits. '
            f'{case_words(dict(c0, M=[c["M"] for c in cs]))} ' + cost_vs_M_caption(norm, eps, allmiss), [c['path'] for c in cs])
 
 
-def stem(case): return f'{case["case_stem"]}__M{case["M"]}'
+def slug(case, with_M=True):
+    t = short_name(case)
+    t = re.sub(r'\$|\\|\{|\}', '', t).replace('=', '').replace('\u2013', '-')
+    t = re.sub(r'[^A-Za-z0-9.+-]+', '_', t).strip('_').replace('.', 'p')
+    return t + (f'_M{case["M"]}' if with_M else '')
+
+
+def stem(case): return slug(case)
 
 
 # ------------------------------------------------------------------------------------------------ composites
@@ -1155,7 +1199,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps):
                 d, xs, ys = (draw_conv_methods if what == 'order' else draw_wp_methods)(ax, c, norm, methods)
                 log_axis(ax, 'x', xs); log_axis(ax, 'y', ys); grid(ax)
                 drawn_all += [m for m in d if m not in drawn_all]
-                panel_title(ax, LETTERS[k], short_name(c, with_M=True)); k += 1
+                panel_title(ax, LETTERS[k], short_name(c, with_M=True), c); k += 1
         hs_st = []
         for s in STATUS[:3]:
             if any(status(r, norm) == s for row in cells for c in row for r in of(c, HERM)): hs_st.append(status_handle(s))
@@ -1188,7 +1232,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps):
         ax = axes[0][i]
         d, miss = draw_cost_vs_M(ax, R[i], norm, comp_eps, methods)
         allmiss += [f'({LETTERS[i]}) ' + x for x in miss]; drawn_all += [m for m in d if m not in drawn_all]
-        panel_title(ax, LETTERS[i], short_name(R[i][0]) + r';  $\varepsilon=%s$' % tex_pow(comp_eps))
+        panel_title(ax, LETTERS[i], short_name(R[i][0]) + r';  $\varepsilon=%s$' % tex_pow(comp_eps), R[i][0])
     hs = method_handles([m for m in methods if m in drawn_all]) + [
         Line2D([0], [0], ls='none', marker='o', ms=4.5, mfc='white', mec='0.3', color='0.3', label='hollow: interpolated')]
     composite_legend(fig, [(hs, 6)], h)
@@ -1201,7 +1245,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps):
     if any(c is None for c in det):
         msgs.append(f'composites at M = {detail_M}: missing for a regime')
     else:
-        fig, axes, h = composite_fig(2, 2, 'Iterations and fallback', panel_h=2.45, legend_rows=1, wspace=0.30)
+        fig, axes, h = composite_fig(2, 2, r'Iterations and fallback to $\Delta t/2$', panel_h=2.45, legend_rows=1, wspace=0.30)
         caps = []
         for i in range(2):
             a1, a2 = axes[i]
@@ -1209,7 +1253,8 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps):
             a2.sharex(a1)
             xs = [dt_(r) for r in (r1 or []) + (r2 or [])]
             log_axis(a1, 'x', xs); log_axis(a2, 'x', xs)
-            panel_title(a1, LETTERS[2 * i], short_name(det[i], with_M=True)); panel_title(a2, LETTERS[2 * i + 1], short_name(det[i], with_M=True))
+            panel_title(a1, LETTERS[2 * i], short_name(det[i], with_M=True), det[i])
+            panel_title(a2, LETTERS[2 * i + 1], short_name(det[i], with_M=True), det[i])
             caps.append(f'Row {i + 1} ({REGIME_WORDS[i]}): {long_name(det[i])}, M = {det[i]["M"]}, T = {det[i]["T"]:g}. '
                         f'Iterations per step: ' + '; '.join(f'dt = {dt_(r):.3g}: {pps(r):.2f}' for r in r1 or []) +
                         '. Fallback counts (steps redone / main steps): ' +
@@ -1223,7 +1268,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps):
                f'row. {FALLBACKDEF} ' + ' '.join(caps), srcs(det))
 
         fig, axes, h = composite_fig(2, 2, 'HERM cost diagnostics', panel_h=2.5, legend_rows=3, wspace=0.36, extra_bottom=0.12,
-                                     hspace=0.62)
+                                     hspace=0.80)
         caps, hb_all = [], []
         for i in range(2):
             a1, a2 = axes[i]; c = det[i]
@@ -1235,7 +1280,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps):
             a1.set_xlabel(ERRLAB); a1.set_ylabel(WORKLAB)
             info, bad = draw_breakdown(a2, c, norm)
             if bad: o.bad.append(('composite cost diagnostics', bad))
-            panel_title(a1, LETTERS[2 * i], short_name(c, with_M=True)); panel_title(a2, LETTERS[2 * i + 1], short_name(c, with_M=True))
+            panel_title(a1, LETTERS[2 * i], short_name(c, with_M=True), c); panel_title(a2, LETTERS[2 * i + 1], short_name(c, with_M=True), c)
             if info:
                 hb_all += [hh for hh in breakdown_handles(info) if hh.get_label() not in [x.get_label() for x in hb_all]]
                 caps.append(f'Row {i + 1} ({REGIME_WORDS[i]}): {long_name(c)}, M = {c["M"]}, T = {c["T"]:g}. ' + status_counts_words(c, norm) +
@@ -1253,7 +1298,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps):
     fig, axes, h = composite_fig(1, 2, 'Largest tested time step completed', panel_h=2.75, legend_rows=2)
     for i in range(2):
         draw_largest_vs_M(axes[0][i], R[i], norm, methods)
-        panel_title(axes[0][i], LETTERS[i], short_name(R[i][0]))
+        panel_title(axes[0][i], LETTERS[i], short_name(R[i][0]), R[i][0])
     composite_legend(fig, [(largest_handles(methods), 4)], h)
     o.save(fig, 'composites', 'largest_completed_step_1x2',
            f'Largest tested time step completed against resolution, HERM and selected baselines. {note}{LARGEST_DEF} {FALLBACKDEF} '
@@ -1263,14 +1308,16 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps):
 
 # ------------------------------------------------------------------------------------------------ driver
 def run(json_paths, out, norm='l2', eps_levels=(1e-3, 1e-6, 1e-8), baselines=None, regimes=None, comp_M=(256, 2048),
-        detail_M=1024, comp_eps=1e-8, only=None, echo=print):
+        detail_M=1024, comp_eps=1e-8, only=None, flat=False, echo=print):
+    global ERRLAB
+    ERRLAB = ERRLAB_BY[norm]
     if os.path.exists(lp(out)): raise InputError(f'--out {out} exists already: never overwritten (choose a new folder)')
     baselines = list(baselines or BASELINES_DEFAULT); regimes = list(regimes or REGIMES_DEFAULT)
     bad = [b for b in baselines if b not in COMPARATORS]
     if bad: raise InputError(f'--baselines {bad}: not comparators {COMPARATORS}')
     cases = load(json_paths)
     echo(f'herm_plots_v2: {len(cases)} cases; norm {norm}; eps {list(eps_levels)}; baselines {baselines}; only {only}')
-    o = Out(out)
+    o = Out(out, flat=flat)
     for c in cases:
         if not wanted(c, only) or not of(c, HERM): continue
         k_order_base(o, c, norm); k_order_vs(o, c, norm, baselines); full_grid(o, c, norm, 'order')
@@ -1289,7 +1336,7 @@ def run(json_paths, out, norm='l2', eps_levels=(1e-3, 1e-6, 1e-8), baselines=Non
     if o.files: o.finish()
     for p, why in o.bad: echo(f'herm_plots_v2: ERROR: {p}: {why}'); rc = 3
     if not o.files: echo('herm_plots_v2: ERROR: nothing written'); rc = 3
-    echo('OUTPUTS (figures per kind, each as PNG + PDF):')
+    echo('OUTPUTS (PNG figures per kind):')
     for k in KINDS: echo(f'  {k:46s} {o.n[k]:4d}   {os.path.abspath(o.folder(k))}')
     echo(f'  TOTAL: {sum(o.n.values())}; manifest {os.path.abspath(os.path.join(out, "manifest_herm_plots_v2.csv"))}')
     echo('ALL HERM PLOTS OK' if rc == 0 else f'FAILED (exit {rc})')
@@ -1308,6 +1355,7 @@ def main(argv=None):
     ap.add_argument('--composite-M', default='256,2048', help='the two resolutions (columns) of the 2x2 convergence / work-precision composites')
     ap.add_argument('--detail-M', type=int, default=1024, help='the resolution of the iteration / cost-diagnostic composites')
     ap.add_argument('--composite-eps', type=float, default=1e-8, help='target error of the matched-error composite')
+    ap.add_argument('--flat', action='store_true', help='every PNG and one captions.txt directly in --out (no sub-folders)')
     ap.add_argument('--only', default=None, help='restrict the per-case figures to case stems containing this text, optionally :M')
     a = ap.parse_args(argv)
     try:
@@ -1317,7 +1365,7 @@ def main(argv=None):
             s, _, m = a.only.partition(':'); only = (s, int(m) if m else None)
         rc, _ = run(a.json, a.out, a.norm, eps, [x.strip() for x in a.baselines.split(',') if x.strip()],
                     [x.strip() for x in a.regimes.split(',') if x.strip()], [int(x) for x in a.composite_M.split(',')],
-                    a.detail_M, a.composite_eps, only)
+                    a.detail_M, a.composite_eps, only, a.flat)
     except (InputError, ValueError, KeyError) as e:
         print(f'herm_plots_v2: ERROR: {e}', file=sys.stderr, flush=True); return 2
     return rc
