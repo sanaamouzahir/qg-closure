@@ -100,3 +100,29 @@ Spec: experiments/S5_3d/spec/LEAN_TWO_JOBS_spec.md (v1 + Job 1 v2, 6 Nov). Super
   /orcd/pool/005/sanaamz/S5_3d/lean_two_jobs/{work,lastfield,monitor,dumps,cases,prices}/run_ltj{1,2}.
 - Open for Sanaa: member order not measurable from the main ladders (no member-only run allowed); the TGC kappa0 rule
   reading (CFL 0.25 at 100 h_RK3 at the developed start); SHV start rule half2 (parent's).
+
+## D5. 6 Nov afternoon: Job 1 HELD, rung rule corrected (coordinator), NOT submitted
+- 28115352 HELD (scontrol hold; JobHeldUser). Not cancelled: Sanaa decides (release it, or cancel it and submit the
+  fixed one below).
+- Correction (coordinator): Job 1 rungs are dt in units of h_RK3: dt = 4 x 1.4^k h_RK3, N = round(W / (4 x 1.4^k)) steps
+  over the window, duplicates dropped, up to and including the first rung with acoustic CFL >= 0.5; UNION with the
+  first build's coarse rungs. Same rule for both cases at runtime. Commits ed34cc5a (rule) + bb86d9ab (fresh review:
+  no CRITICAL; fixed: a setup record of another rung rule is refused, the price-table dt stays at the middle of the
+  coarse ladder (prices unchanged), a rung below 3 steps is refused). Nothing else changed.
+  (Note: Job 2's N = 100 ... 20 are STEP COUNTS over the 2000-h_RK3 window, dt/h_RK3 = 2000/N = 20 ... 100 (hfa.py
+  LADDER_N comment), so q rises as N falls; Job 2 is unaffected.)
+- Dry 28117193 (tree bb86d9ab): scheduler 15/15, gates + preflight rc 0, budget 0.95 refused rc 4, both setups rc 0.
+  - SHV_64 (h_RK3 6.7395e-07, W 56129, h/4 reference 224516 steps): 27 rungs, N = 14032 10023 7159 5114 3653 2609 1864
+    1331 951 679 485 347 248 177 126 90 64 46 33 23 17 12 | 11 | 9 | 8 6 4 = dt/h_RK3 4.00 ... 6237 (CFL 0.0003 ... 0.538)
+    + coarse 11, 8, 6, 4 (dt/h 5103 / 7016 / 9355 / 14032, CFL 0.44 / 0.61 / 0.81 / 1.21).
+  - TGC_64 (DRY values at u(0), kappa 0.294; the run calibrates kappa0 at the developed start, so its h_RK3 / W / rungs
+    are set at runtime): h_RK3 2.7466e-05, W 29711, h/4 reference 118844 steps; 25 rungs, N = 7428 ... 131 (dt/h 4.00
+    ... 226.8, CFL 0.010 ... 0.566) + the coarse rule's 112 80 57 41 29 21 15 11 8 6 4 (CFL 0.66 ... 18.5).
+    FLAG for Sanaa: on TGC the coarse union adds 11 rungs at acoustic CFL 0.66 to 18.5 (union as ordered; they will
+    mostly break / fall back, recorded).
+- New wall estimate (Job 1): arm ladders ~49 000 g10 steps (SHV) + ~26 000 (TGC) at ~0.3-1 s each = 4-14 h + 2-7 h
+  (one task per case, sequential); references ~5.5 h (SHV) / ~3 h (TGC) + spin-ups 1-2.5 h; the exact equal-error
+  searches now cover up to ~27 error levels per case x 2 norms x 4 comparators (RK3 / RK4 runs ~W steps = 10-25 min
+  each). Total ~30-60 h wall: likely past the 2-day limit once; USR1 -> requeue resumes from the markers (restart cap 20).
+- READY (do not submit until Sanaa rules; a separate run folder, so it can never collide with the held 28115352):
+  P=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs; R=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/lean_two_jobs/run_ltj1v3; T=/home/sanaamz/s5_trees/bb86d9ab/Stable_implicit_ML_augmented_time_integration_scheme; mkdir -p $R/log && cd $T/experiments/S5_3d/lean_two_jobs && sbatch -o $R/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,LTJ_OUT=$R,LTJ_WORK=$P/work/run_ltj1v3,LTJ_LASTFIELD=$P/lastfield/run_ltj1v3,LTJ_MON=$P/monitor/run_ltj1v3,LTJ_DUMP=$P/dumps/run_ltj1v3,LTJ_CASE_ROOT=$P/cases/run_ltj1v3,LTJ_PRICE_ROOT=$P/prices/run_ltj1v3 ltj1.slurm
