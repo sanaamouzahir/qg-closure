@@ -146,8 +146,9 @@ if [ ! -f "$ST/stage1.done" ]; then
   # a GPU that became dirty during stage 1 means the stage-1 records may be environment failures: no stage1.done,
   # no membership; the failed component's rc files are set aside so a resumed segment reruns it
   if ! gpu_clean "stage1.done"; then
-    for x in C D; do for f in "$ST/$x.rc" "$ST/$x.solo.rc"; do
-      [ -f "$f" ] && [ "$(cat "$f")" != 0 ] && mv "$f" "$f.dirtygpu_$SEG"; done; done
+    for x in C D; do f=$ST/$x.solo.rc; [ -f "$f" ] || f=$ST/$x.rc        # decide by the FINAL rc (solo, else shared)
+      [ "$(cat "$f" 2>/dev/null)" = 0 ] && continue
+      for g in "$ST/$x.rc" "$ST/$x.solo.rc"; do [ -f "$g" ] && mv "$g" "$g.dirtygpu_$SEG"; done; done
     exit 3
   fi
   touch "$ST/stage1.done"
