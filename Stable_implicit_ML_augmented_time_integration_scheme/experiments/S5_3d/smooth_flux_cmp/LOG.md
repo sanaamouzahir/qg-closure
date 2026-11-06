@@ -150,3 +150,18 @@ refused. In the report, live wave / α₀ is a note only (the dissipation is loc
 upwind-5 Euler; test_sfc ALL OK (33 checks; run with the main tree's untracked E19_split_order/code on PYTHONPATH).
 Fresh-context review (closure-reviewer): no CRITICAL / MAJOR. MINOR 1 fixed (a record missing the "d" key is now
 Refused, not KeyError). MINOR 2 is old and cosmetic (inner pipes in the md header).
+
+## D13. BOTH flux variants run (Sanaa's later Q15 change), submitted 5 Nov 19:39 EST
+- Sanaa changed Q15: run the frozen-α₀ flux AND the smooth-speed flux as separate arms, each with its own references.
+  Neither is inadmissible: frozen α₀ is finite with order 5.0 / 4.0 (ol2); smooth speed is finite on KH / TGV / hot bump
+  (ol3). D12's "replaces" is therefore read as "added beside".
+- Other ol3 causes: only the heater limiters are confirmed-shaped. They have no admissible limiter-off variant (f is
+  NaN), so there is no safe fix and the limiters stay ON in both variants. Every other cause is excluded, so there are
+  no further fixes.
+- Frozen α₀: tree s5_trees/67a570ea (D11, unchanged), OUT run_sfc, WORK/lastfield pool run_sfc: jobs 28034451 →
+  28034452 (-J sfc_lf, afterany).
+- Smooth speed: commit 2ad0550d, deployed (DEPLOY OK 381 files, sent through orcd_safe.sh) to s5_trees/2ad0550d.
+  Login-node dry run rc 0 with SFC_OUT=run_sfc_soft, SFC_WORK / FOC_LASTFIELD = pool .../run_sfc_soft (80 sha ok,
+  main-tree chain 21 ok, import walk PASS). Jobs 28034453 → 28034454 (-J sfc_soft, afterany).
+- The two chains share no written path (the stock gate's out is under each OUT; the kernel cache is in memory). They
+  share only the read-only inputs.
