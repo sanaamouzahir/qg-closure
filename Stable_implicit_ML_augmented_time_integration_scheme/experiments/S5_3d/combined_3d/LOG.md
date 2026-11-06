@@ -39,3 +39,12 @@
   now exits 1 when EVERY component failed (C / D final rc, every stage-2 chain rc), 0 otherwise.
 - The failed run's run_c3d (state/, stage1_*, A/B records, logs) and the pool dir are moved aside to
   run_c3d_failed_20261106_28061413 (not deleted) before the resubmission.
+- Fresh review (8b1991e8): CRITICAL = the #SBATCH -o dir must exist after the move (run_c3d/log recreated before
+  sbatch). MAJOR fixed: gpu_clean also before each stage-1 solo rerun and before stage1.done (a dirty GPU there sets
+  the failed component's rc files aside as *.dirtygpu_<seg> and exits 3, so membership is never frozen on an
+  environment failure); the allocated GPU is picked by CUDA_VISIBLE_DEVICES index/UUID when nvidia-smi lists several
+  (refuse to guess otherwise); a non-integer threshold STOPs. Caveat recorded: gres/gpumem is a 30 s sample, so 1.4 GB
+  is a lower bound for stage 1 (self-overcommit of the 5-s deaths is not strictly excluded); the decisive points are the
+  single capped process refused 584 MB and the stage-2 CUBIN failures at 0.2 GB with <= 4 processes. Declared, not
+  fixed: a gate is one check in time (memory appearing later is not caught), and a stage-2 chain killed by the
+  environment writes its rc and is not rerun.

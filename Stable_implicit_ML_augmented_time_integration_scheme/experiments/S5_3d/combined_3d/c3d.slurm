@@ -91,12 +91,21 @@ echo "== stage 0: every component tree proven (its own gates)"
 # context creation / CUBIN load while the job's own processes peaked at 1.4 GB -- and every component died in seconds).
 # Called where none of this job's processes is alive, so any memory in use is not ours: STOP (exit 3), launch nothing.
 gpu_clean() {   # gpu_clean <where>
-  local used apps
-  used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -d ' ')
+  local used apps rows n cvd max=${C3D_GPU_USED_MAX_MIB:-2048}
+  case $max in ''|*[!0-9]*) echo "== STOP: C3D_GPU_USED_MAX_MIB=$max is not an integer"; return 1;; esac
+  rows=$(nvidia-smi --query-gpu=index,uuid,memory.used --format=csv,noheader,nounits 2>/dev/null | tr -d ' ')
   apps=$(nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader 2>/dev/null | tr '\n' ';')
-  echo "== GPU memory used before $1: ${used:-unreadable} MiB (compute apps: ${apps:-none})"
+  n=$(printf '%s\n' "$rows" | grep -c .)
+  echo "== GPUs listed before $1 (index,uuid,MiB used): $(printf '%s' "$rows" | tr '\n' ';')  CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-unset}"
+  if [ "$n" = 1 ]; then used=${rows##*,}
+  else   # nvidia-smi ignores CUDA_VISIBLE_DEVICES: pick the allocated GPU by index or UUID, else refuse to guess
+    cvd=${CUDA_VISIBLE_DEVICES:-}; cvd=${cvd%%,*}
+    used=$(printf '%s\n' "$rows" | awk -F, -v c="$cvd" 'c != "" && ($1 == c || $2 == c) {print $3; exit}')
+    [ -n "$used" ] || { echo "== STOP: $n GPUs listed and none matches CUDA_VISIBLE_DEVICES before $1"; return 1; }
+  fi
+  echo "== GPU memory used before $1: ${used:-unreadable} MiB (compute apps, often blind to other jobs: ${apps:-none})"
   case $used in ''|*[!0-9]*) echo "== STOP: GPU memory.used unreadable before $1"; return 1;; esac
-  if [ "$used" -gt "${C3D_GPU_USED_MAX_MIB:-2048}" ]; then
+  if [ "$used" -gt "$max" ]; then
     echo "$(date) $(hostname) job ${SLURM_JOB_ID:-none} before $1: GPU used $used MiB; apps: ${apps:-none}" >> "$ST/gpu_not_empty.txt"
     echo "== STOP: the allocated GPU on $(hostname) already holds $used MiB before $1 (none of this job's processes is alive): exclude the node, resubmit"
     return 1
@@ -128,10 +137,19 @@ if [ ! -f "$ST/stage1.done" ]; then
   echo "== stage 1 parallel: C rc $(cat $ST/C.rc), D rc $(cat $ST/D.rc)  $(date)"
   for x in C D; do
     if [ "$(cat $ST/$x.rc)" != 0 ] && [ ! -f "$ST/$x.solo.rc" ]; then
+      # a dirty GPU here would fail the solo rerun and freeze membership: STOP before any marker is written
+      gpu_clean "the solo rerun of $x" || { mv "$ST/$x.rc" "$ST/$x.rc.dirtygpu_$SEG"; exit 3; }
       echo "== stage 1: $x ended rc $(cat $ST/$x.rc) in the shared run: rerun ALONE once (resume)  $(date)"
       run$x; echo $? > "$ST/$x.solo.rc"; echo "== stage 1: $x alone rc $(cat $ST/$x.solo.rc)"
     fi
   done
+  # a GPU that became dirty during stage 1 means the stage-1 records may be environment failures: no stage1.done,
+  # no membership; the failed component's rc files are set aside so a resumed segment reruns it
+  if ! gpu_clean "stage1.done"; then
+    for x in C D; do for f in "$ST/$x.rc" "$ST/$x.solo.rc"; do
+      [ -f "$f" ] && [ "$(cat "$f")" != 0 ] && mv "$f" "$f.dirtygpu_$SEG"; done; done
+    exit 3
+  fi
   touch "$ST/stage1.done"
 fi
 $PY -B "$TXS/experiments/S5_3d/combined_3d/code/c3_gates.py" --lq-tree "$TC" --lq-out "$RUN/stage1_lq" \
