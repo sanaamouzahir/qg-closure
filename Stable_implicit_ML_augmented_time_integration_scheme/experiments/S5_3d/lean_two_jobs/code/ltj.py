@@ -1,0 +1,686 @@
+"""ltj.py -- the driver of the two lean 3-D GPU jobs (spec experiments/S5_3d/spec/LEAN_TWO_JOBS_spec.md v1; decisions
+../LOG.md).  Thin: every number path is the smooth-flux full job's (smooth_flux_cmp/code/sfc.py of this tree = the
+SMOOTH LOCAL WAVE SPEED flux, 2ad0550d lineage) and through it foc / lowq / hfa / s5_run, wrapped in-process, never
+edited.  On top, in EVERY process of the job (references and every method):
+
+  smooth positivity   sfc.install_smooth_flux -> the flux patch, THEN spos.install(sigma = 0.5) (smooth_positivity/code/
+                      spos.py, f3492d8b): the 0/1 JAX-Fluids interpolation limiter becomes the C-infinity blend; theta = 1
+                      (the production face, bit for bit) wherever both margins are >= sigma.  The reference record's
+                      f / J f fingerprint is taken with both patches, so a process without the treatment is refused by
+                      sfc's own check; every row carries row['smooth_positivity'].  The flux limiter is production (counted).
+  per-step monitor    every observed state of every run (s5_run's obs, every step): finite state, finite f, min rho,
+                      min p, faces with theta < 1 (the counted f of the E31 runner: JAX-Fluids' positivity counters with
+                      the smooth limiter installed = faces with theta < 1) and the flux-limiter sum.  Series -> an npz on
+                      the pool (sha in the row), summary -> row['lean_monitor'].  The reference process: the same probe
+                      after EVERY RK3 step (warm-up, h/4, h/8, h/2), record ltj_ref_monitor/<case>.json.
+  finiteness guard    the first observed state with a non-finite state or f: the last clean and the first bad state are
+                      dumped (npz, pool) and the run is aborted at once (GuardAbort); its row becomes a BREAK
+                      ('broke:nonfinite_guard', a miss for every search), never a code error.
+  scope               foc's case registries cut to the job's cases; the report's comparator columns cut to the cold
+                      variants (RK3, RK4, ARK3, ARK4: one variant each).
+Commands
+  python -B ltj.py config --job J --py PY --out OUT --work W --stock-work WH --sched-state S [--nets ...]  (no jax)
+  <jax py> -B ltj.py ident --out OUT --case C       the one-step production identity (stock flux + stock limiter, RK3 h/4
+                                                    to the first stored c > 0 of the stored production reference)
+  <jax py> -B ltj.py ref|arms|ark3|cmp <sfc options> sfc's commands, wrapped as above
+  <jax py> -B ltj.py selftest --case C --dump D     the guard + probe on the real f (CPU dry run)
+  python -B ltj.py report --out OUT --price-root P --work W [--final]              (no jax)
+Exit 0 ok; 1 failed; 2 refused; 3 identity FAIL."""
+import atexit
+import hashlib
+import json
+import math
+import os
+import sys
+import time
+
+CODE = os.path.dirname(os.path.abspath(__file__))
+STUDY = os.path.dirname(CODE)
+S5 = os.path.dirname(STUDY)
+for _d in (os.path.join(S5, "smooth_positivity", "code"), os.path.join(S5, "smooth_flux_cmp", "code"), CODE):
+    if _d not in sys.path:
+        sys.path.insert(0, _d)
+import sfc as S  # noqa: E402  (foc -> lowq -> hfa ... before any jax; no jax here)
+import spos as SP  # noqa: E402
+import ltj_checks as LC  # noqa: E402  (pure python)
+
+F, H, Q = S.F, S.H, S.Q
+SIGMA = SP.SIGMA
+IDENT_TOL = 1e-12                  # one-step identity: rel l2 vs the stored production state <= this = round-off (PASS)
+MON_ENV, DUMP_ENV = "LTJ_MON", "LTJ_DUMP"
+JOBS = {   # spec v2 (6 Nov): job 1 = the two NEW cases only (ljc.py); ident = the parent stored production case
+    "1": dict(cases=("SHV_64", "TGC_64"), arms=("plain",), new=True, ident={"SHV_64": "H1_64", "TGC_64": "TGVL_64"},
+              words="low q (v2): strong heater with variable density + conduction-dominated Taylor-Green, plain Picard"),
+    "2": dict(cases=("KHr_64", "TGVL_64"), arms=("plain", "netA", "netB"), new=False,
+              ident={"KHr_64": "KHr_64", "TGVL_64": "TGVL_64"}, words="high q: plain + NN2 netA + netB"),
+}
+SPEC_LADDERS = {"KHr_64": (2000, (100, 80, 65, 50, 40, 33, 25, 20)), "TGVL_64": (2000, (80, 65, 50, 40, 33, 25, 20))}
+IDENT_WIN = {"H1_64": 3393, "TGVL_64": 2000, "KHr_64": 2000}      # the stored production cases the identity runs on
+CASE_ROOT_ENV = "LTJ_CASE_ROOT"                                 # job 1: ljc's setup records + start states (pool)
+COMPS = ("rk3", "rk4", "ark3", "ark4")       # cold, one variant each (spec)
+DECLARED_MIB = {"ident": 8192, "ref": 8192, "arms_plain": 10240, "arms_net": 12288, "cmp_rk3": 8192,
+                "cmp_rk4": 8192, "cmp_ark3": 10240, "cmp_ark4": 10240, "setup": 10240, "prices": 12288}
+STATE = {"cmd": None, "job": None, "wired": False}
+_ORIG = {}
+_MON = {"ctx": None, "cur": None, "ref": None}
+
+
+class GuardAbort(FloatingPointError):
+    """the finiteness guard: a non-finite state or f was observed (the run is aborted at once)"""
+
+
+class Refused(Exception):
+    pass
+
+
+def say(msg):
+    print("[ltj %s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
+
+
+def sha_file(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+# ------------------------------------------------------------------------------------------------ monitor (pure)
+PROBE_COLS = ("t", "finite_u", "finite_f", "rho_min", "p_min", "faces_theta_lt_1", "flux_limiter_sum")
+
+
+class Monitor:
+    """per-step record + finiteness guard of ONE run (or one reference process).  probe(u) -> 6 numbers
+    (finite_u, finite_f, rho_min, p_min, faces theta < 1, flux-limiter sum); np = numpy"""
+
+    def __init__(self, probe, np, tag, dump_dir=None, keep_last=True):
+        self.probe, self.np, self.tag, self.dump_dir = probe, np, tag, dump_dir
+        self.rows, self.last, self.keep_last = [], None, keep_last
+        self.fired = None
+
+    def observe(self, t, u, extra=None):
+        v = [float(x) for x in self.np.asarray(self.probe(u)).ravel()[:6]]
+        self.rows.append([float(t)] + v + ([float(e) for e in extra] if extra else []))
+        if not (v[0] == 1.0 and v[1] == 1.0):
+            self.fired = dict(step_index=len(self.rows) - 1, t=float(t), finite_u=bool(v[0] == 1.0),
+                              finite_f=bool(v[1] == 1.0), dumps=self.dump(t, u))
+            raise GuardAbort("finiteness guard (%s): non-finite %s at observed step %d, t = %r" % (
+                self.tag, "state" if v[0] != 1.0 else "f", len(self.rows) - 1, float(t)))
+        if self.keep_last:
+            self.last = (float(t), u)
+
+    def dump(self, t, u):
+        if not self.dump_dir:
+            return dict(saved=False, reason="%s not set (laptop / test)" % DUMP_ENV)
+        os.makedirs(self.dump_dir, exist_ok=True)
+        out = {}
+        for k, (tt, uu) in (("last_clean", self.last), ("first_bad", (float(t), u))):
+            if uu is None:
+                out[k] = dict(saved=False, reason="no clean state observed before the bad one (the run's first state)")
+                continue
+            p = os.path.join(self.dump_dir, "%s__%s.npz" % (self.tag, k))
+            self.np.savez_compressed(p, u=self.np.asarray(uu, dtype=self.np.float64), t=self.np.float64(tt))
+            out[k] = dict(saved=True, path=p, sha256=sha_file(p), t=tt)
+        return out
+
+    def summary(self):
+        R = self.rows
+        if not R:
+            return dict(n_observed=0)
+        col = lambda i: [r[i] for r in R]                                    # noqa: E731
+        rho, p, th, fl = col(3), col(4), col(5), col(6)
+        fin_rho = [x for x in rho if math.isfinite(x)]
+        fin_p = [x for x in p if math.isfinite(x)]
+        return dict(n_observed=len(R), all_finite=all(r[1] == 1.0 and r[2] == 1.0 for r in R),
+                    rho_min=min(fin_rho) if fin_rho else None, p_min=min(fin_p) if fin_p else None,
+                    rho_min_step=rho.index(min(fin_rho)) if fin_rho else None,
+                    p_min_step=p.index(min(fin_p)) if fin_p else None,
+                    nonpositive_rho_steps=sum(1 for x in fin_rho if x <= 0),
+                    nonpositive_p_steps=sum(1 for x in fin_p if x <= 0),
+                    steps_with_theta_lt_1=sum(1 for x in th if x > 0), faces_theta_lt_1_max=max(th),
+                    faces_theta_lt_1_median=sorted(th)[len(th) // 2],
+                    flux_limiter_steps=sum(1 for x in fl if x > 0), flux_limiter_sum_max=max(fl),
+                    guard=self.fired, columns=list(PROBE_COLS))
+
+    def save(self, path):
+        if not path:
+            return dict(saved=False, reason="%s not set (laptop / test)" % MON_ENV)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        a = self.np.asarray(self.rows, dtype=self.np.float64).reshape(len(self.rows), -1) if self.rows else \
+            self.np.zeros((0, len(PROBE_COLS)))
+        tmp = path + ".tmp.%d.npz" % os.getpid()
+        self.np.savez_compressed(tmp, series=a, columns=self.np.asarray(list(PROBE_COLS) + ["dt"][:a.shape[1] - 7]))
+        os.replace(tmp, path)
+        return dict(saved=True, path=path, sha256=sha_file(path), rows=int(a.shape[0]))
+
+
+def guard_row(row, kind, fired):
+    """a run the guard aborted: a BREAK row (never a code error); returns (row, kind)"""
+    if not fired:
+        return row, kind
+    row = dict(row)
+    row["guard_original_status"] = row.get("status")
+    row["guard_original_kind"] = kind
+    for k in ("error", "traceback"):
+        if k in row:
+            row["guard_" + k] = row.pop(k)
+    row["status"] = "broke:nonfinite_guard"
+    row["completed"] = False
+    row["broke_reason"] = "finiteness guard: non-finite %s at observed step %d (t = %r); run aborted, states dumped" % (
+        "state" if not fired.get("finite_u") else "f", fired.get("step_index"), fired.get("t"))
+    return row, "broke"
+
+
+# ------------------------------------------------------------------------------------------------ jax-side pieces
+def make_probe(case, jax, jnp, np):
+    """probe(u) -> [finite u, finite f, min rho, min p, faces theta < 1 (interpolation-limiter counter), flux-limiter
+    sum] in ONE jitted call (the E31 runner's counted f, as smooth_positivity/code/spv.py); the cost ledger never sees it"""
+    Z = case.R31.Z
+    if getattr(Z.L, "jnp", None) is None:
+        Z.L.jnp = Z.jnp
+    fc = Z.L.make_counted(case.cx.ops.RC)
+    g = float(case.cx.gas[0])
+
+    def pr(u):
+        f, cnt = fc(u)
+        rho = u[0]
+        vel = u[1:4] / rho
+        p = (g - 1.0) * (u[4] - 0.5 * rho * jnp.sum(vel * vel, axis=0))
+        one = jnp.asarray(1.0, dtype=jnp.float64)
+        return jnp.stack([jnp.where(jnp.all(jnp.isfinite(u)), one, 0.0), jnp.where(jnp.all(jnp.isfinite(f)), one, 0.0),
+                          jnp.min(rho).astype(jnp.float64), jnp.min(p).astype(jnp.float64),
+                          jnp.asarray(cnt[0], dtype=jnp.float64), jnp.asarray(cnt[1], dtype=jnp.float64)])
+    jp = jax.jit(pr)
+
+    def probe(u):
+        return np.asarray(jp(u))
+    probe.fc = fc
+    return probe
+
+
+def mon_path(root, rel):
+    return os.path.join(root, rel.replace(".npz", "__monitor.npz")) if root else None
+
+
+def install_x(case, jax, jnp, d, u_at, verify=True):
+    """sfc's flux patch, then the smooth positivity treatment, then the per-step probe of this process"""
+    import numpy as np
+    info = _ORIG["install"](case, jax, jnp, d, u_at, verify)
+    pinfo = SP.install(case, jax, jnp, SIGMA, u_at=u_at if verify else None)
+    case.spos = dict(sigma=SIGMA, sigma_repr=repr(SIGMA), rule=SP.RULE, floor_ratio=pinfo["floor_ratio"])
+    case.ltj_probe = make_probe(case, jax, jnp, np)
+    if STATE["cmd"] == "ref":
+        _patch_ref_step(case, np)
+    return dict(info, smooth_positivity=pinfo)
+
+
+def _patch_ref_step(case, np):
+    """the reference process: every RK3 step of sfc.ref (warm-up, h/4, h/8, h/2) observed by the probe + guard"""
+    from integrators.baseline import rk3 as RK
+    if getattr(RK.make_rk3, "_ltj", False):
+        return
+    orig = RK.make_rk3
+    mon = Monitor(case.ltj_probe, np, "ref__%s" % case.name, dump_dir=_dump_dir(case.name))
+    mon.keep_last = True
+    _MON["ref"] = dict(mon=mon, case=case.name, t=[0.0])
+
+    def make_rk3_mon(f, jit=None):
+        step0 = orig(f, jit=jit)
+
+        def step(u, dt):
+            u2 = step0(u, dt)
+            _MON["ref"]["t"][0] += float(dt)
+            mon.observe(_MON["ref"]["t"][0], u2, extra=(float(dt),))
+            return u2
+        return step
+    make_rk3_mon._ltj = True
+    RK.make_rk3 = make_rk3_mon
+
+
+def _dump_dir(case_name):
+    r = os.environ.get(DUMP_ENV)
+    return os.path.join(r, case_name) if r else None
+
+
+def watched_x(case, base, mon):
+    run0 = _ORIG["watched"](case, base, mon)
+
+    def run_(c_, M_, obs=None):
+        if obs is None:
+            return run0(c_, M_)
+        import numpy as np
+        probe = getattr(case, "ltj_probe", None)
+        if probe is None:
+            raise Refused("%s: no per-step probe in this process (smooth positivity not installed?)" % case.name)
+        ctx = _MON.get("ctx") or {}
+        M = Monitor(probe, np, ctx.get("tag") or "%s__M%s" % (case.name, M_), dump_dir=_dump_dir(case.name))
+        _MON["cur"] = M
+
+        def obs3(t, u):
+            M.observe(t, u)
+            obs(t, u)
+        return run0(c_, M_, obs=obs3)
+    return run_
+
+
+def one_run_x(case, sname, M, N, mon, rel, extra):
+    try:
+        rel_name, _keys = F.lf_name({}, extra, case, N)
+    except Exception:                                    # noqa: BLE001
+        rel_name = "x/%s__N%05d.npz" % (case.name, int(N))
+    _MON["ctx"] = dict(tag=os.path.basename(rel_name).replace(".npz", ""), rel=rel_name)
+    _MON["cur"] = None
+    row, kind = _ORIG["one_run"](case, sname, M, N, mon, rel, extra)
+    Mo = _MON["cur"]
+    row["smooth_positivity"] = dict(getattr(case, "spos", None) or {}, installed=SP.installed_sigma(case))
+    if Mo is not None:
+        lm = Mo.summary()
+        try:
+            lm["series"] = Mo.save(mon_path(os.environ.get(MON_ENV), rel_name))
+        except Exception as ex:                          # noqa: BLE001  a record; a missing series is a report check
+            lm["series"] = dict(saved=False, reason="%s: %s" % (type(ex).__name__, str(ex)[:200]))
+        row["lean_monitor"] = lm
+        row, kind = guard_row(row, kind, Mo.fired)
+    else:
+        row["lean_monitor"] = dict(n_observed=0, note="no observed run (the run raised before its first state?)")
+    _MON["ctx"], _MON["cur"] = None, None
+    return row, kind
+
+
+def patch_x(out):
+    _ORIG["patch"](out)
+    if "one_run" not in _ORIG:
+        _ORIG["one_run"], _ORIG["watched"] = H.one_run, H.watched
+        H.one_run, H.watched = one_run_x, watched_x
+
+
+def scope(job, extra=()):
+    keep = set(JOBS[job]["cases"]) | set(extra)
+    if JOBS[job]["new"]:
+        keep = set(c for c in keep if c in F.ALL)        # the new cases whose setup record is complete (ljc.wire)
+    for reg in (F.ALL, F.LOWQ, F.HIGHQ, F.PART_OF):
+        for k in [k for k in reg if k not in keep]:
+            reg.pop(k)
+    miss = [c for c in JOBS[job]["cases"] if c not in F.ALL]
+    if miss and not JOBS[job]["new"]:
+        raise Refused("scope: cases %s are not in foc's registries" % miss)
+    for c in [c for c in JOBS[job]["cases"] if c in SPEC_LADDERS]:
+        w, r = SPEC_LADDERS[c]
+        if F.win_of(c) != w or tuple(F.ALL[c]["rungs"]) != tuple(r):
+            raise Refused("%s: foc's window / rungs %s / %s are not the spec's %s / %s" % (
+                c, F.win_of(c), F.ALL[c]["rungs"], w, r))
+
+
+def wire(job):
+    if STATE["wired"]:
+        return
+    if job not in JOBS:
+        raise Refused("LTJ_JOB must be 1 or 2 (got %r)" % job)
+    if not hasattr(S, "soft_flux"):
+        raise Refused("sfc.py of this tree is not the smooth local wave speed flux (no soft_flux)")
+    if JOBS[job]["new"]:
+        import ljc
+        root = os.environ.get(CASE_ROOT_ENV)
+        if not root:
+            raise Refused("%s is not set (job 1: the new cases' setup root)" % CASE_ROOT_ENV)
+        done = [c for c in JOBS[job]["cases"] if ljc.record_complete(root, c)]
+        if done:
+            ljc.wire(root, done)                         # BEFORE sfc.patch (it captures nnj.case_of then)
+        STATE["new_done"] = done
+    scope(job)
+    _ORIG.update(install=S.install_smooth_flux, patch=S.patch)
+    S.install_smooth_flux = install_x
+    S.patch = patch_x
+    STATE.update(wired=True, job=job)
+
+
+# ------------------------------------------------------------------------------------------------ ident
+def ident(a):
+    import nnj as NJ                                    # FIRST (s5_run asserts jax is not imported yet)
+    import numpy as np
+    import jax
+    import jax.numpy as jnp
+    from integrators.baseline import rk3 as RK
+    name = a.case
+    if name not in IDENT_WIN:
+        raise Refused("ident: %s is not a stored production case %s" % (name, sorted(IDENT_WIN)))
+    p_out = os.path.join(F.jroot(a.out), "identity", "%s.json" % name)
+    if os.path.exists(p_out):
+        r = json.load(open(p_out))
+        if r.get("code_commit") == H.code_commit() and r.get("verdict") in ("PASS", "FAIL"):
+            say("ident %s: done (%s)" % (name, r["verdict"]))
+            return 0 if r["verdict"] == "PASS" else 3
+    case = NJ.case_of(name, IDENT_WIN[name])           # the STOCK case: production flux + production limiter
+    p0 = case.R31.ref_path(name, 0)
+    d0 = os.path.dirname(p0)
+    cs = sorted(int(m.group(1)) for m in (H.H4_RE.match(f) for f in os.listdir(d0)) if m)
+    c1 = min(c for c in cs if c > 0)
+    p1 = os.path.join(d0, "h4_%06d.npy" % c1)
+    u0f = np.load(p0)
+    if not np.array_equal(u0f, np.asarray(case.u0)):
+        raise Refused("%s: the stored c 0 file is not the case's u0" % name)
+    h = float(case.h)
+    nst = 4 * c1
+    probe = make_probe(case, jax, jnp, np)
+    pr0 = [float(x) for x in probe(case.u0)]
+    step = RK.make_rk3(case.prob._f, jit=jax.jit)
+    t1 = time.perf_counter()
+    u = case.u0
+    for _ in range(nst):
+        u = step(u, h / 4)
+    jax.block_until_ready(u)
+    wall = time.perf_counter() - t1
+    ua, ur = np.asarray(u, dtype=np.float64), np.load(p1)
+    nr = float(np.linalg.norm(ur))
+    rel = float(np.linalg.norm(ua - ur)) / nr
+    mx = float(np.max(np.abs(ua - ur)))
+    verdict = "PASS" if (np.all(np.isfinite(ua)) and rel <= IDENT_TOL) else "FAIL"
+    pr1 = [float(x) for x in probe(u)]
+    # the size of the physics change over the same steps (record only): smooth flux (d by sfc's rule) + smooth positivity
+    g = float(case.cx.gas[0])
+    dsoft = S.SOFT_D * S.mean_sound_speed(np.asarray(case.u0), g, np)
+    inst = install_x(case, jax, jnp, dsoft, case.u0, verify=True)
+    step2 = RK.make_rk3(case.prob._f, jit=jax.jit)
+    u2 = case.u0
+    for _ in range(nst):
+        u2 = step2(u2, h / 4)
+    u2a = np.asarray(u2, dtype=np.float64)
+    rec = dict(case=name, N=None, verdict=verdict, tol_rel_l2=IDENT_TOL,
+               rule="RK3 (integrators/baseline/rk3.make_rk3) at h_RK3/4, %d steps from the stored u0 (c 0) under the "
+                    "PRODUCTION flux and limiter, vs the stored production reference state at c %d (%s); PASS iff finite "
+                    "and rel l2 <= %g (round-off).  Not gating science unless FAIL." % (nst, c1, p1, IDENT_TOL),
+               c1=c1, steps=nst, h_rk3=h, stored_state=dict(path=p1, sha256=sha_file(p1)),
+               stored_u0=dict(path=p0, sha256=sha_file(p0)), rel_l2=rel, max_abs=mx,
+               bit_equal=bool(np.array_equal(ua, ur)), wall_s=wall,
+               probe_stock=dict(columns=list(PROBE_COLS[1:]), at_u0=pr0, at_c1=pr1),
+               smooth_vs_production_at_c1=dict(rel_l2=float(np.linalg.norm(u2a - ua)) / float(np.linalg.norm(ua)),
+                                               max_abs=float(np.max(np.abs(u2a - ua))), d=dsoft, d_repr=repr(dsoft),
+                                               install=inst, note="record only: the size of the physics change "
+                                                                  "(smooth flux + smooth positivity) over the same steps"),
+               device=H.C.device(), node=os.environ.get("SLURMD_NODENAME"), job=os.environ.get("SLURM_JOB_ID"),
+               code_commit=H.code_commit(), utc=H.C.utc())
+    H.wjson(p_out, rec)
+    say("ident %s: %s (rel l2 %.3g, max abs %.3g, bit equal %s, %d steps to c %d; smooth vs production %.3g)" % (
+        name, verdict, rel, mx, rec["bit_equal"], nst, c1, rec["smooth_vs_production_at_c1"]["rel_l2"]))
+    return 0 if verdict == "PASS" else 3
+
+
+# ------------------------------------------------------------------------------------------------ selftest (CPU dry run)
+def selftest(a):
+    """the probe + the guard on the real f of a case (stock, no reference needed): a clean state passes, a state with
+    one NaN cell aborts at once with both dumps written; the guard row rewrite of a synthetic code-error row"""
+    import nnj as NJ
+    import numpy as np
+    import jax
+    import jax.numpy as jnp
+    os.environ[DUMP_ENV] = a.dump
+    if a.case not in IDENT_WIN:
+        raise Refused("selftest: %s is not a stored production case %s" % (a.case, sorted(IDENT_WIN)))
+    case = NJ.case_of(a.case, IDENT_WIN[a.case])
+    g = float(case.cx.gas[0])
+    dsoft = S.SOFT_D * S.mean_sound_speed(np.asarray(case.u0), g, np)
+    inst = install_x(case, jax, jnp, dsoft, case.u0, verify=True)
+    M = Monitor(case.ltj_probe, np, "selftest__%s" % a.case, dump_dir=_dump_dir(a.case))
+    ok = []
+    M.observe(0.0, case.u0)
+    ok.append(("clean state passes", M.fired is None and len(M.rows) == 1))
+    bad = np.array(case.u0)
+    bad[0, 1, 2, 3] = np.nan
+    try:
+        M.observe(1.0, jnp.asarray(bad))
+        ok.append(("NaN state aborts", False))
+    except GuardAbort as ex:
+        ok.append(("NaN state aborts", "non-finite state" in str(ex)))
+    dm = (M.fired or {}).get("dumps") or {}
+    ok.append(("both dumps written", all((dm.get(k) or {}).get("saved") for k in ("last_clean", "first_bad"))))
+    if (dm.get("last_clean") or {}).get("saved"):
+        z = np.load(dm["last_clean"]["path"])
+        ok.append(("last clean dump = u0", bool(np.array_equal(z["u"], np.asarray(case.u0)))))
+    row, kind = guard_row({"status": "error:GuardAbort", "error": "x", "traceback": "tb"}, "error", M.fired)
+    ok.append(("guard row = break", kind == "broke" and row["status"] == "broke:nonfinite_guard" and "error" not in row))
+    s = M.summary()
+    ok.append(("summary", s["n_observed"] == 2 and s["guard"] is not None))
+    for k, v in ok:
+        say("selftest %s: %s %s" % (a.case, "OK  " if v else "FAIL", k))
+    say("selftest %s: probe at u0 %s; smooth flux + positivity install %s" % (a.case, M.rows[0][1:], {
+        k: inst.get(k) for k in ("d", "rel_change_of_f")}))
+    return 0 if all(v for _k, v in ok) else 1
+
+
+# ------------------------------------------------------------------------------------------------ reference monitor out
+def save_ref_monitor(out, rc):
+    R = _MON.get("ref")
+    if not R:
+        return
+    mon, c = R["mon"], R["case"]
+    s = mon.summary()
+    nwarm = 4 * S.WARM_H
+    by = {}
+    for i, r in enumerate(mon.rows):
+        k = "warm_up" if i < nwarm else "dt=%r" % r[7]
+        b = by.setdefault(k, dict(n=0, rho_min=None, p_min=None, steps_theta_lt_1=0, faces_max=0.0, flux_steps=0))
+        b["n"] += 1
+        b["rho_min"] = r[3] if b["rho_min"] is None else min(b["rho_min"], r[3])
+        b["p_min"] = r[4] if b["p_min"] is None else min(b["p_min"], r[4])
+        b["steps_theta_lt_1"] += int(r[5] > 0)
+        b["faces_max"] = max(b["faces_max"], r[5])
+        b["flux_steps"] += int(r[6] > 0)
+    rt = os.environ.get(MON_ENV)
+    s["series"] = mon.save(os.path.join(rt, "reference", "%s__ref_monitor.npz" % c) if rt else None)
+    s["by_phase"] = by
+    s["rc"] = rc
+    s["note"] = ("every RK3 step of the reference process: warm-up (%d steps at h/4), then h/4, h/8, h/2 over the "
+                 "window (sfc.ref); t = accumulated time of the process (each sub-run restarts from the warmed start)"
+                 % nwarm)
+    H.wjson(os.path.join(F.jroot(out), "ltj_ref_monitor", "%s.json" % c), s)
+
+
+# ------------------------------------------------------------------------------------------------ config (no jax)
+def task_config(a):
+    """the scheduler config of job a.job: tasks, dependencies, commands, declared peaks"""
+    job = JOBS[a.job]
+    py, me = a.py, os.path.abspath(__file__)
+    L = lambda *x: [py, "-B", me] + [str(y) for y in x]                     # noqa: E731
+    base = ["--out", a.out, "--work", a.work]
+    nets = {"netA": (a.net_a, a.net_sha_a), "netB": (a.net_b, a.net_sha_b)}
+    cases = list(job["cases"])
+    lq = [x for x in (os.environ.get("LTJ_LQ_CASES") or "").split(",") if x]
+    if lq:
+        if a.job != "1" or os.environ.get("LTJ_LQ_APPROVED") != "1":
+            raise Refused("LQ1-3 hook is OFF until Sanaa says so (set LTJ_LQ_APPROVED=1 with LTJ_LQ_CASES, job 1 only)")
+        raise Refused("LQ hook: approved, but the screening records (C3D_LQ_SCREEN) the window rule needs are not "
+                      "produced by this job; build the screening first (combined_3d/code/lqc.py + lowq_new_cases)")
+    T, wc = [], "shared GPU (lean job %s: up to %d processes on one L40S, admitted by measured memory)" % (
+        a.job, a.max_procs)
+    env = {"FOC_WALL_CONDITION": wc, "LTJ_JOB": a.job}
+    cw = a.code_root
+
+    def add(tid, typ, deps, cmds, exclusive=False):
+        T.append(dict(id=tid, type=typ, deps=list(deps), cmds=cmds, env=env, cwd=cw, exclusive=bool(exclusive),
+                      log=os.path.join(a.out, "log", "task_%s.log" % tid.replace(":", "_"))))
+    order = list(cases)
+    for par in sorted(set(job["ident"].values())):
+        add("ident:%s" % par, "ident", [], [L("ident", "--out", a.out, "--case", par)])
+    if job["new"]:                                      # job 1: setup (kappa0 / spin-up / h_RK3 / window / rungs), prices
+        for c in order:
+            add("setup:%s" % c, "setup", [], [L("setup", "--case", c)])
+        for c in order:
+            add("prices:%s" % c, "prices", ["setup:%s" % c], [L("prices", "--case", c, "--price-root", a.price_root)],
+                exclusive=True)
+    pre = lambda c: (["setup:%s" % c] if job["new"] else []) + ["ident:%s" % job["ident"][c]]     # noqa: E731
+    for c in order:
+        add("ref:%s" % c, "ref", pre(c), [L("ref", *base, "--case", c, "--stock-work", a.stock_work)])
+    for c in order:
+        if job["new"]:
+            rs, w = "auto", "auto"                      # resolved from the setup record at run time
+        else:
+            w, r = SPEC_LADDERS[c]
+            rs = ",".join(str(x) for x in r)
+        for m in job["arms"]:
+            if m == "plain":
+                cm = L("arms", *base, "--case", c, "--arm", "g10_plain", "--rungs", rs, "--window-h", w)
+            else:
+                pth, sh = nets[m]
+                if not (pth and sh):
+                    raise Refused("arm %s needs --net-%s and its sha" % (m, m[-1].lower()))
+                cm = L("arms", *base, "--case", c, "--arm", "g10_net", "--net", pth, "--expect-sha", sh, "--rungs", rs,
+                       "--window-h", w)
+            add("arms:%s:%s" % (c, m), "arms_plain" if m == "plain" else "arms_net", ["ref:%s" % c], [cm])
+    for s in COMPS:
+        for c in order:
+            w = "auto" if job["new"] else SPEC_LADDERS[c][0]
+            deps = ["ref:%s" % c] + ["arms:%s:%s" % (c, m) for m in job["arms"]]
+            if s == "ark3":
+                cmds = [L("ark3", *base, "--case", c, "--allow-ark3", "--window-h", w, "--norm", n, "--ark3-variant", "cold",
+                          "--arm-prefix", "g10_") for n in ("rel_l2", "scheme")]
+            else:
+                cmds = [L("cmp", *base, "--case", c, "--scheme", s, "--variant", "cold", "--norm", n)
+                        for n in ("rel_l2", "scheme")]
+            add("cmp:%s:%s" % (c, s), "cmp_%s" % s, deps, cmds)
+    return dict(budget=a.budget, margin_mib=a.margin_mib, max_procs=a.max_procs, poll_s=5, settle_s=20, max_tries=2,
+                declared_mib=dict(DECLARED_MIB), tasks=T, job=a.job, words=job["words"])
+
+
+def config(argv):
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd")
+    for k in ("job", "py", "out", "work", "stock-work", "code-root", "price-root", "write"):
+        ap.add_argument("--" + k, required=k not in ("write",))
+    for k in ("net-a", "net-sha-a", "net-b", "net-sha-b"):
+        ap.add_argument("--" + k, default=None)
+    ap.add_argument("--budget", type=float, default=0.92)
+    ap.add_argument("--margin-mib", type=int, default=2048)
+    ap.add_argument("--max-procs", type=int, default=8)
+    a = ap.parse_args(argv)
+    wire(a.job)
+    cfg = task_config(a)
+    s = json.dumps(cfg, indent=1)
+    if a.write:
+        os.makedirs(os.path.dirname(a.write), exist_ok=True)
+        with open(a.write, "w") as fh:
+            fh.write(s)
+        say("config: %d tasks (job %s: %s) -> %s" % (len(cfg["tasks"]), a.job, cfg["words"], a.write))
+    else:
+        print(s)
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------ report (no jax)
+def report(argv):
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--price-root", required=True)
+    ap.add_argument("--work", required=True)
+    ap.add_argument("--sched-state", default=None)
+    ap.add_argument("--final", action="store_true")
+    a = ap.parse_args(argv)
+    import foc_report as FR
+    import sfc_report as SR
+    FR.COMPS[:] = [(s, "cold") for s in COMPS]          # one variant each (spec): the warm columns are not run
+    rc = SR.main(["--out", a.out, "--price-root", a.price_root] + (["--final"] if a.final else []))
+    rc2 = LC.write(a.out, a.work, list(F.ALL), JOBS[STATE["job"]], sched_state=a.sched_state, ident_tol=IDENT_TOL,
+                   camp_root=F.jroot(a.out), ref_dir=lambda c: H.ref_dir(a.work, c), ref_json=lambda c: H.ref_json(a.out, c),
+                   runs=SR.run_files(a.out))
+    say("report: sfc_report rc %s, lean checks rc %s" % (rc, rc2))
+    return 1 if (rc or rc2) else 0
+
+
+# ------------------------------------------------------------------------------------------------ CLI
+def resolve_auto(argv):
+    """--rungs auto / --window-h auto -> the case's registry values (job 1: from the setup record via ljc.wire)"""
+    c = None
+    for i, x in enumerate(argv):
+        if x == "--case" and i + 1 < len(argv):
+            c = argv[i + 1]
+    out = list(argv)
+    for i, x in enumerate(out[:-1]):
+        if out[i + 1] == "auto" and x in ("--rungs", "--window-h"):
+            if c not in F.ALL:
+                raise Refused("%s auto: case %s has no registry entry (setup record missing?)" % (x, c))
+            out[i + 1] = (",".join(str(n) for n in F.ALL[c]["rungs"]) if x == "--rungs" else str(F.win_of(c)))
+    return out
+
+
+def _peak_at_exit():
+    p = os.environ.get("LTJ_PEAK_FILE")
+    if not p or "jax" not in sys.modules:
+        return
+    try:
+        import jax
+        ms = jax.local_devices()[0].memory_stats() or {}
+        rec = dict(cmd=STATE["cmd"], pid=os.getpid(), jax_peak_mib=int(ms.get("peak_bytes_in_use", 0)) // (1 << 20),
+                   bytes_limit_mib=int(ms.get("bytes_limit", 0)) // (1 << 20), task=os.environ.get("LTJ_TASK"))
+        old = json.load(open(p)) if os.path.exists(p) else []
+        old = old if isinstance(old, list) else [old]
+        with open(p, "w") as fh:
+            json.dump(old + [rec], fh)
+        print("[ltj] process peak (JAX allocator): %d MiB" % rec["jax_peak_mib"], flush=True)
+    except Exception as ex:                              # noqa: BLE001  a record only
+        print("[ltj] peak record failed: %s" % ex, flush=True)
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    cmd = argv[0] if argv else None
+    STATE["cmd"] = cmd
+    atexit.register(_peak_at_exit)
+    try:
+        if cmd == "config":
+            return config(argv)
+        wire(os.environ.get("LTJ_JOB", ""))
+        if cmd == "report":
+            return report(argv)
+        if cmd in ("ident", "selftest"):
+            import argparse
+            ap = argparse.ArgumentParser()
+            ap.add_argument("cmd")
+            ap.add_argument("--out", default=None)
+            ap.add_argument("--case", required=True)
+            ap.add_argument("--dump", default=None)
+            a = ap.parse_args(argv)
+            if cmd == "ident":
+                if not a.out:
+                    raise Refused("ident needs --out")
+                return ident(a)
+            if not a.dump:
+                raise Refused("selftest needs --dump")
+            return selftest(a)
+        if cmd in ("setup", "prices"):
+            import argparse
+            import ljc
+            ap = argparse.ArgumentParser()
+            ap.add_argument("cmd")
+            ap.add_argument("--case", required=True)
+            ap.add_argument("--price-root", default=None)
+            a = ap.parse_args(argv)
+            if not JOBS[STATE["job"]]["new"] or a.case not in JOBS[STATE["job"]]["cases"]:
+                raise Refused("%s: %s is not a new case of this job" % (cmd, a.case))
+            root = os.environ.get(CASE_ROOT_ENV)
+            if cmd == "setup":
+                return ljc.setup(a.case, root)
+            if a.case not in F.ALL:
+                raise Refused("prices %s: no complete setup record" % a.case)
+            return ljc.prices(a.case, a.price_root)
+        if cmd in ("arms", "ark3", "cmp", "ref"):
+            argv = resolve_auto(argv)
+        if cmd in ("ref", "arms", "ark3", "cmp", "plan"):
+            if cmd == "ref":
+                try:
+                    rc = S.main(argv)
+                except GuardAbort as ex:
+                    say("ref: %s" % ex)
+                    rc = 1
+                save_ref_monitor(S._out_of(argv), rc)
+                return rc
+            return S.main(argv)
+        raise Refused("unknown command %r" % cmd)
+    except (Refused, S.Refused, SP.Refused, F.Refused, H.Refused, Q.Refused) as e:
+        print("REFUSED: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

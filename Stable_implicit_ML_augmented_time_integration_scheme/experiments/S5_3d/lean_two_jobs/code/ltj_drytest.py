@@ -1,0 +1,158 @@
+"""ltj_drytest.py -- the CPU dry run of the lean jobs' scheduler (ORCD compute node, NOT the laptop: it spawns
+processes).  No jax.  A SIMULATED 46068 MiB card (stub tasks write their use); every case checks its exit code and
+markers:
+  1 normal       12 stubs (declared 12000 MiB, real 4000): the first wave is budget-limited (3 x 12000), later tasks are
+                 admitted on the MEASURED 4000; a failing task is retried once then final (rc 1), its dependent is
+                 skipped (rc 7); the job exits 0; the admitted concurrent estimate never exceeds 0.92 x card
+  2 resume       the same state again: every task final, nothing launched, exit 0 (marker skip)
+  3 all fail     every task rc 1 -> exit 10
+  4 TERM         SIGTERM mid-run (= the USR1 path of the job body): exit 0, no rc for the killed tasks, no stub left alive;
+                 a rerun finishes them, exit 0
+  5 foreign      a foreign 40000 MiB process on the card: the task is HELD until it exits (memory rule), then runs
+  6 preflight    refusals (exit 4): budget 0.95, a memory fraction set, PREALLOCATE unset, an oversubscribed first wave
+    python -B ltj_drytest.py <work dir>"""
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCHED = os.path.join(HERE, "ltj_sched.py")
+TOT = 46068
+RES = []
+
+
+def check(name, cond, info=""):
+    RES.append((name, bool(cond)))
+    print("%s %s %s" % ("OK  " if cond else "FAIL", name, info), flush=True)
+
+
+def stub(sim, mib, secs, rc=0, grow=True):
+    c = [sys.executable, "-B", SCHED, "stub", "--mib", str(mib), "--secs", str(secs), "--rc", str(rc), "--sim", sim]
+    return c + (["--grow"] if grow else [])
+
+
+def cfg_of(tasks, **kw):
+    c = dict(budget=0.92, margin_mib=2048, max_procs=8, poll_s=1, settle_s=5, max_tries=2,
+             declared_mib={"a": 12000, "b": 12000, "f": 12000}, tasks=tasks)
+    c.update(kw)
+    return c
+
+
+def run(work, name, cfg, env=None, term_after=None, cmd="run"):
+    d = os.path.join(work, name)
+    os.makedirs(d, exist_ok=True)
+    cp = os.path.join(d, "config.json")
+    json.dump(cfg, open(cp, "w"), indent=1)
+    e = dict(os.environ, XLA_PYTHON_CLIENT_PREALLOCATE="false")
+    e.pop("XLA_PYTHON_CLIENT_MEM_FRACTION", None)
+    e.update(env or {})
+    for k, v in list(e.items()):
+        if v is None:
+            e.pop(k)
+    log = open(os.path.join(d, "%s_%d.log" % (cmd, int(time.time()))), "w")
+    p = subprocess.Popen([sys.executable, "-B", SCHED, cmd, "--config", cp, "--state", os.path.join(d, "state"),
+                          "--sim", os.path.join(d, "sim"), "--sim-total-mib", str(TOT)], stdout=log, stderr=subprocess.STDOUT,
+                         env=e)
+    if term_after:
+        time.sleep(term_after)
+        p.send_signal(signal.SIGTERM)
+    rc = p.wait(timeout=900)
+    log.close()
+    return rc, d
+
+
+def rcs(d):
+    out = {}
+    rd = os.path.join(d, "state", "rc")
+    for f in os.listdir(rd) if os.path.isdir(rd) else []:
+        out[f[:-3].replace("__", ":")] = int(open(os.path.join(rd, f)).read().strip())
+    return out
+
+
+def alive_stubs(sim):
+    n = 0
+    for f in os.listdir(sim) if os.path.isdir(sim) else []:
+        if f.startswith("use_"):
+            try:
+                os.kill(int(f[4:]), 0)
+                n += 1
+            except OSError:
+                pass
+    return n
+
+
+def main(work):
+    os.makedirs(work, exist_ok=True)
+    # 1 normal
+    sim = os.path.join(work, "normal", "sim")
+    T = [dict(id="a%d" % i, type="a", deps=[], cmds=[stub(sim, 4000, 6)]) for i in range(12)]
+    T += [dict(id="b0", type="b", deps=["a0"], cmds=[stub(sim, 3000, 3), stub(sim, 3500, 3)]),
+          dict(id="f0", type="f", deps=[], cmds=[stub(sim, 1000, 2, rc=1)]),
+          dict(id="g0", type="a", deps=["f0"], cmds=[stub(sim, 1000, 1)])]
+    t1 = time.time()
+    rc, d = run(work, "normal", cfg_of(T))
+    r = rcs(d)
+    sj = json.load(open(os.path.join(d, "state", "sched.json")))
+    check("1 normal: exit 0", rc == 0, "rc %s, %.0f s" % (rc, time.time() - t1))
+    check("1 normal: 13 tasks rc 0, f0 rc 1 after 2 tries, g0 skipped rc 7",
+          sum(1 for k, v in r.items() if v == 0) == 13 and r.get("f0") == 1 and sj["tries"].get("f0") == 2 and
+          r.get("g0") == 7, json.dumps(r))
+    check("1 normal: measured peak of type a ~4000 (declared 12000)", 3000 <= sj["measured_mib"].get("a", 0) <= 4100,
+          str(sj["measured_mib"]))
+    check("1 normal: admitted concurrent estimate <= 0.92 card", sj["max_alive_est_mib"] <= 0.92 * TOT,
+          "%s of %d" % (sj["max_alive_est_mib"], TOT))
+    lg = open([os.path.join(d, x) for x in os.listdir(d) if x.startswith("run_")][0]).read()
+    check("1 normal: the first wave was budget-held, later admissions on the measured peak",
+          "hold a3: budget" in lg and lg.count("launch a") == 12)
+    # 2 resume
+    rc, d = run(work, "normal", cfg_of(T))
+    lg2 = sorted([os.path.join(d, x) for x in os.listdir(d) if x.startswith("run_")])[-1]
+    check("2 resume: exit 0, nothing launched (marker skip)", rc == 0 and "launch" not in open(lg2).read())
+    # 3 all fail
+    sim = os.path.join(work, "allfail", "sim")
+    rc, d = run(work, "allfail", cfg_of([dict(id="x%d" % i, type="f", deps=[], cmds=[stub(sim, 500, 1, rc=1)])
+                                         for i in range(3)], max_tries=1))
+    check("3 all fail: exit 10", rc == 10, "rc %s" % rc)
+    # 4 TERM
+    sim = os.path.join(work, "term", "sim")
+    T4 = [dict(id="L%d" % i, type="a", deps=[], cmds=[stub(sim, 2000, 40, grow=False)]) for i in range(3)]
+    rc, d = run(work, "term", cfg_of(T4, declared_mib={"a": 3000}), term_after=8)
+    time.sleep(2)
+    check("4 TERM: exit 0, no rc for the killed tasks, no stub alive", rc == 0 and rcs(d) == {} and alive_stubs(sim) == 0,
+          "rc %s, rc files %s, alive %d" % (rc, rcs(d), alive_stubs(sim)))
+    T4b = [dict(t, cmds=[stub(sim, 2000, 2, grow=False)]) for t in T4]
+    rc, d = run(work, "term", cfg_of(T4b, declared_mib={"a": 3000}))
+    check("4 TERM: the rerun finishes them, exit 0", rc == 0 and rcs(d) == {"L0": 0, "L1": 0, "L2": 0}, str(rcs(d)))
+    # 5 foreign memory
+    sim = os.path.join(work, "foreign", "sim")
+    os.makedirs(sim, exist_ok=True)
+    fp = subprocess.Popen(stub(sim, 40000, 15, grow=False))
+    time.sleep(2)
+    t1 = time.time()
+    rc, d = run(work, "foreign", cfg_of([dict(id="y", type="a", deps=[], cmds=[stub(sim, 3000, 1)])],
+                                       declared_mib={"a": 6000}))
+    fp.wait()
+    lg = open([os.path.join(d, x) for x in os.listdir(d) if x.startswith("run_")][0]).read()
+    check("5 foreign: held on the memory rule, then run after the foreign process exited (exit 0)",
+          rc == 0 and "hold y: memory" in lg and time.time() - t1 >= 10, "%.0f s" % (time.time() - t1))
+    # 6 preflight refusals
+    sim = os.path.join(work, "pre", "sim")
+    T6 = [dict(id="p%d" % i, type="a", deps=[], cmds=[stub(sim, 1, 1)]) for i in range(6)]
+    for nm, cfg, env in (("budget 0.95", cfg_of(T6, budget=0.95), None),
+                         ("memory fraction set", cfg_of(T6), {"XLA_PYTHON_CLIENT_MEM_FRACTION": "0.22"}),
+                         ("PREALLOCATE unset", cfg_of(T6), {"XLA_PYTHON_CLIENT_PREALLOCATE": None}),
+                         ("first wave 6 x 12000 > 0.92 card", cfg_of(T6), None)):
+        rc, d = run(work, "pre", cfg, env=env, cmd="preflight")
+        check("6 preflight refuses %s (exit 4)" % nm, rc == 4, "rc %s" % rc)
+    rc, d = run(work, "pre", cfg_of(T6[:3]), cmd="preflight")
+    check("6 preflight accepts 3 x 12000 (exit 0)", rc == 0, "rc %s" % rc)
+    nb = sum(1 for _n, v in RES if not v)
+    print("DRYTEST %s (%d checks, %d failed)" % ("ALL OK" if not nb else "FAILED", len(RES), nb), flush=True)
+    return 1 if nb else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1]))
