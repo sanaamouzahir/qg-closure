@@ -13,3 +13,13 @@
 - Laptop tests (test_lq.py, numpy only): set-ups serialise, IC strings periodic in value and slope, O(1) p / rho,
   conduction-limited h_RK3 (ratio > 100), verdict logic on synthetic records (pass / fail / no verdict / STOP, one
   smooth flux suffices, invalid RK3 harness gives no verdict, production order not ruled), report on an empty OUT.
+
+## D2. Deploy, dry run, CPU smoke
+- Commit 49f80b94 (code 70e00382 + gates) pushed; deployed through the safe wrapper to ~/s5_trees/49f80b94: DEPLOY OK
+  384 files.  Dry run on the login node (lq.slurm, lq_smoke.slurm): 23 sha gates, main-tree chain, the four main-tree
+  context modules, import walk PASS, lq imports without jax, test_lq.py passes on ORCD.
+- CPU smoke job 28036059 (16^3, reference h/2, wiring only, never a reported number): rc 0, all three entry points end
+  to end (LQ1 stock, LQ2 lf, LQ3 lfsoft): u(0) vs the IC formula 8e-17 - 9e-17; 0 limited states; formula without
+  fallback at CFL 0.04 / 0.08 / 0.17; q medians 0.02-0.18 (16^3); formula pair orders 5.2-6.0 where above the (coarse
+  smoke) reference floor; member arms run (every member step carries substep_fallback by construction, as in ol).
+- GPU job: waiting for fewer than 2 of our GPU jobs (4 sfc jobs queued at submission time of the smoke).
