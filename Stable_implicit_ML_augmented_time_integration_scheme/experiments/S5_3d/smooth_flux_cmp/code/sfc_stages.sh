@@ -3,7 +3,7 @@
 # OUT, SG, WORK, WORKH, G10OUT, PREVOUT, OLDF, PRICE_ROOT, NETA/NETB + NETSHA*, FOC_LASTFIELD).  No python heredocs (L017).
 # ONE dependency-aware pool on the ONE L40S, at most SFC_SLOTS (4) python processes alive (PREALLOCATE false, a memory
 # fraction each).  Units (tasks), in launch-priority order; a task starts only when its inputs exist:
-#   ref:<case>      alpha0 + warm-up + the smooth-flux reference (no input)
+#   ref:<case>      d (+ the alpha0 record) + warm-up + the smooth-flux reference (no input)
 #   gate:<x>        the stock-flux identity GATE (foc.py identity, unchanged, its own out SG; production flux)
 #   arms:<case>:<a> our arms (g10, halves): low q plain; KH / TGV plain + NN2 66884ca4 + NN2 14ac168d
 #                   (input: the case's reference AND all three gates PASS; else skipped, rc 7 / 5)

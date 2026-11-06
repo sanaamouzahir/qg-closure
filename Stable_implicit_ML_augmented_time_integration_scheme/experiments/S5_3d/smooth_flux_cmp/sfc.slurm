@@ -10,8 +10,9 @@
 #SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/smooth_flux_cmp/run_sfc/log/%x.%j.log
 #SBATCH --open-mode=append
 # SMOOTH-FLUX fourth-order comparators (smooth_flux_cmp/LOG.md): the FOURTH_ORDER_COMPARATORS v2 job (+ corrections)
-# rerun with EVERY method and EVERY reference on the smooth convective flux F = (F_L+F_R)/2 - alpha0 (U_R-U_L)/2, alpha0
-# frozen per case.  All 5 cases (KH, TGV, hot bump, strong heater, weak heater): plain Picard g10 + halves everywhere,
+# rerun with EVERY method and EVERY reference on the smooth convective flux F = (F_L+F_R)/2 - alpha (U_R-U_L)/2,
+# alpha = 0.5 (sqrt(u_L^2+d^2)+c_L+sqrt(u_R^2+d^2)+c_R), d frozen per case (Q15 rule, order-loss job 28030008 arm lfsoft);
+# positivity limiters ON as in production.  All 5 cases (KH, TGV, hot bump, strong heater, weak heater): plain Picard g10 + halves everywhere,
 # + NN2 66884ca4 and NN2 14ac168d (halves) on KH / TGV; RK3, RK4 (to their stability limits), ARK3 cold / warm,
 # ARK4 cold / warm; exact integer searches keyed by our error levels, both norms; the last field of every run.
 # New references in the job (RK3 h_RK3/4 under the smooth flux from the stored u0 + 48 h_RK3 warm-up; self-convergence by
@@ -73,9 +74,9 @@ NG=0
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN (smooth_flux_cmp/code/sfc_stamp.py)
-chk $D/experiments/S5_3d/smooth_flux_cmp/code/sfc.py 686b8bde783ee20f9921264aa02e437310f16230a26eb111bbb2838a393c0f54
-chk $D/experiments/S5_3d/smooth_flux_cmp/code/sfc_report.py 73701c049567adba3da2a664c1d94129d7947cb1bec259b586ca86db89bb7e8c
-chk $D/experiments/S5_3d/smooth_flux_cmp/code/sfc_stages.sh 55c8c52f60466a261b87a273c562e49fea876f7ed6851a44310db05435b4083a
+chk $D/experiments/S5_3d/smooth_flux_cmp/code/sfc.py 7cb297376bec8ba1994f4ab7ae7b85019a36fb4f24cf3832b8c1223c33c217ce
+chk $D/experiments/S5_3d/smooth_flux_cmp/code/sfc_report.py 5ebaae051e0b0ce6411ee2ba437b444e8c13315e7f2474b6abcfb3b788a18f18
+chk $D/experiments/S5_3d/smooth_flux_cmp/code/sfc_stages.sh c790ccd8edcdd758a5913f14387313ab6767fa50d21a4b19d670f690e32a013c
 chk $D/experiments/S5_3d/fourth_order_cmp/code/foc.py f3995f73cd1d6c76cc01ff6cb4a557e659c7ff37ca8f852cd18047e43843f7d6
 chk $D/experiments/S5_3d/fourth_order_cmp/code/foc_report.py 583e464e70eca5137a90154e1616ecc3c1b08717de93da096e19c40b186b4ced
 chk $D/experiments/S5_3d/fourth_order_cmp/code/foc_stages.sh 0f8c6ba04430b7b4c150f0807117efb53b048081c3de4da56ffa8b19eac57f33

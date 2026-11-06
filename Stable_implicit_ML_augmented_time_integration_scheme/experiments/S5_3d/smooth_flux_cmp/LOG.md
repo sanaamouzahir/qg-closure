@@ -119,3 +119,34 @@ Re-run: test_sfc ALL OK (29 checks), pool test, restamped.
       cd $HOME/s5_trees/67a570ea/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/smooth_flux_cmp
       J1=$(sbatch --parsable --exclude=node3006 --export=ALL,S5_CODE_ROOT=$HOME/s5_trees/67a570ea/Stable_implicit_ML_augmented_time_integration_scheme sfc.slurm)
       sbatch --exclude=node3006 --dependency=afterany:$J1 --export=ALL,S5_CODE_ROOT=$HOME/s5_trees/67a570ea/Stable_implicit_ML_augmented_time_integration_scheme sfc.slurm
+
+## D12. Q15 flux decision after the cause-test job 28030008 (ol3), 5 Nov late (3-D lane, Sanaa away): SUPERSEDES D2's flux
+Job 28030008 ended FAILED rc 1 after 27 min: 15 of 17 processes rc 0; H1 fix and Q1a fix crashed (limiters off gives a
+non-finite f at their first state, so the lfsoft install check refused). CAUSES.md printed NO VERDICT wherever the 2e-11
+floor left fewer than 3 usable points (a rule-design STOP, as in ol1 / ol2). I READ THE PAIR ORDERS MYSELF from the json
+(scheme norm, Δt/h 2→4, 4→8; laptop copy order_loss/run_ol3/):
+- KH, live Rusanov max(|u|+c) (lflive): formula 2.13 / 1.99, member 2.03 / 2.01, which matches the production flux in
+  ol2 (2.07). So the abs / max kink IS the cap, not something HLLC-specific. Confirmed.
+- KH, smooth local speed (lfsoft): formula 4.93 / 5.03, member 4.08 / 3.99 (LS 4.04).
+- TGV, lfsoft: formula 4.69 / 5.05, member 3.19 / 4.24. Three-point LS: formula 4.87, member 3.71.
+  The Δt/h 2 errors (5.1e-13 / 5.4e-12) sit below the floor; the floor control moves them by 10 %. Clean pairs (4→8):
+  formula 5.05, member 4.24.
+- Q15 rule (formula ≥ 4.5 and member ≥ 3.5 on KH and TGV): MET at the clean pair, and also under every reading
+  (lowest: TGV formula 4.69, member LS 3.71). ADOPTED: the smooth local wave speed replaces the frozen-α₀ flux for
+  every method and the reference, in all 5 cases.
+- Heaters (Sanaa's correction: ol3 decides). The limiters fire on 289 / 289 states from c 100 (interpolation-limited
+  faces: max 10608 on the strong heater, 3936 on the weak heater; flux-limiter sum 0). Stock formula orders 0.74 / 1.91
+  (strong) and -0.10 / 1.91 (weak), RK3 errors non-monotone. Limiters OFF: f is NON-FINITE at the first state (NaN) on
+  both heaters, so they are not admissible and the fix arm could not run. So the limiters stay ON for the strong and weak
+  heater. The cause is limiter-shaped: they fire everywhere, and the cap stays near order 1-2. But there is no
+  limiter-free admissible variant, so a smooth positivity treatment would be needed: Sanaa's call. The hot bump: no
+  limiter fires (0 / 289); stock = limiters off = fix to 3 digits; usable pairs formula 5.04, member 4.05 / 3.70. No cap
+  in this window, limiters left as production.
+- Other causes EXCLUDED: heater source frozen within a step (bitwise equal at the stage times), dt-dependence (0),
+  float32 (none in f or J v), boundary (shift-equivariant to 2e-18), explicit t (0).
+Change (minimal): sfc.py soft_flux = ol3 install_flux 'lfsoft' (d = 0.1 × mean c at the stored u0, frozen, in the
+record; α₀ kept as a record only). Fingerprint and tags now key on d (d_repr + record sha256). A frozen-α₀ record is
+refused. In the report, live wave / α₀ is a note only (the dissipation is local). Tests: toy is now a 5-component
+upwind-5 Euler; test_sfc ALL OK (33 checks; run with the main tree's untracked E19_split_order/code on PYTHONPATH).
+Fresh-context review (closure-reviewer): no CRITICAL / MAJOR. MINOR 1 fixed (a record missing the "d" key is now
+Refused, not KeyError). MINOR 2 is old and cosmetic (inner pipes in the md header).

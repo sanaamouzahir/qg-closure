@@ -3,18 +3,22 @@ experiments/S5_3d/spec/FOURTH_ORDER_COMPARATORS_spec.md v2 + its corrections, re
 reference on the smooth flux, coordinator order 5 Nov after the order-loss lane: the production HLLC flux switches branch
 at velocity sign changes and caps every high-order time scheme at order ~2; the smooth flux restores ~5 / ~4).
 
-The smooth flux (order lane, experiments/S5_3d/order_loss/code/ol.py install_smooth_flux, commit c336b1a2): the case's
-single-phase Riemann solve is replaced by the central flux plus constant dissipation,
-    F = (F_L + F_R) / 2 - alpha0 (U_R - U_L) / 2,            alpha0 FROZEN (a number, not a function of the state),
-so f is C-infinity in u.  The upwind-5 reconstruction (linear) is unchanged.  Here alpha0 is chosen ONCE per case at
-the reference stage and written into the reference record; every process of every method installs exactly that
-number and proves it by an f / J v fingerprint against the record (rel diff <= FP_TOL), every row carries the tag.
+The smooth flux (Q15 rule; order-loss job 3 = 28030008, arm lfsoft: ol3.py install_flux 'lfsoft', commit 7339dcee):
+the case's single-phase Riemann solve is replaced by Rusanov with a SMOOTH local wave speed,
+    F = (F_L + F_R) / 2 - alpha (U_R - U_L) / 2,
+    alpha = 0.5 (sqrt(u_L^2 + d^2) + c_L + sqrt(u_R^2 + d^2) + c_R)   (u = face-normal velocity, c = sound speed),
+d FROZEN per case (a number), so f is C-infinity in u wherever rho, p > 0 (no abs, no max: the kinks of the production
+HLLC / Einfeldt speeds and of the live Rusanov max(|u|+c) are gone).  The upwind-5 reconstruction and the JAX-Fluids
+positivity limiters are unchanged (ol3: with the limiters off f is non-finite at the first heater state).  d is chosen
+ONCE per case at the reference stage and written into the reference record; every process of every method installs
+exactly that number and proves it by an f / J v fingerprint against the record (rel diff <= FP_TOL), every row carries
+the tag.  (Until 5 Nov late this job used the frozen-alpha0 Lax-Friedrichs flux; ol3 gave the smooth local speed
+formula order 5.03 / 5.05 and member 3.99 / 4.24 on KH / TGV at the clean pair, so Q15 adopts it.)
 
-  alpha0   = max over the STORED production-flux reference trajectory of the window (sampled states, c 0 .. T) of
-             max over cells of (max_d |v_d| + c_sound): the global Lax-Friedrichs (Rusanov) constant that bounds the
-             wave speed over the whole window (ol froze it at the window's first state; over windows of 1000-6200
-             h_RK3 the heaters raise c_sound, so the maximum over the window is taken).  The live max wave speed of the
-             smooth reference is recorded at every grid point as a ratio to alpha0 (record; > 1 flagged).
+  d        = SOFT_D x mean over cells of c_sound at the case's stored u0 (c 0): the rule of ol3 (0.1 x mean c).
+  alpha0   = RECORD ONLY (not used by the flux): max over the STORED production-flux reference trajectory of the window
+             (sampled states, c 0 .. T) of max over cells of (max_d |v_d| + c_sound); the live max wave speed of the
+             smooth reference is recorded at every grid point as a ratio to it.
   start    = the case's stored u0 (c = 0), then WARM_H = 48 h_RK3 of RK3 at h_RK3/4 under the smooth flux (the
              switch-on transient: f changes by 17-31 % when the flux is switched; ol2's lead of 48 h): the end state is
              the new u0 of EVERY method and of the reference (c = 0 of the window), t0 shifted by 48 h_RK3 (f is
@@ -26,14 +30,14 @@ number and proves it by an f / J v fingerprint against the record (rel diff <= F
              p = log2(|h2 - h4| / |h4 - h8|) at T, Richardson error of the h/4 reference = (8/7) |h4 - h8|.
 
 Thin driver: the run machinery is foc.py / lowq.py / hfa.py UNCHANGED (sha-gated).  This file wraps in-process:
-  nnj.case_of  + the smooth flux (alpha0 from the record), u0 / t0 = the warmed start (sha-checked), the fingerprint
+  nnj.case_of  + the smooth flux (d from the record), u0 / t0 = the warmed start (sha-checked), the fingerprint
   hfa.wire_case  hfa's own (the in-job reference record), the window of the case, the record = the one the case used
-  hfa.one_run  + row['smooth_flux'] (alpha0, record sha, start sha, fingerprint diffs)
+  hfa.one_run  + row['smooth_flux'] (d, record sha, start sha, fingerprint diffs)
   case.err_ref = the in-job reference's own |h4 - h8| (never the stored production-flux h8 files)
 Commands
     python -B sfc.py plan                                                                        (no jax)
     python -B sfc.py gate-prep --out OUT --gate-out SG --g10-out G --prev-out P   the stock-flux identity GATE's inputs
-    <jax py> -B sfc.py ref   --out OUT --work W --case C [--stock-work WH]     alpha0, warm-up, reference (smooth)
+    <jax py> -B sfc.py ref   --out OUT --work W --case C [--stock-work WH]     d, alpha0, warm-up, reference
     <jax py> -B sfc.py arms|ark3 <hfa options> / cmp|retime <foc options>    every one on the smooth flux
 Exit 0 ok; 1 an item failed; 2 refused."""
 import argparse
@@ -62,11 +66,14 @@ SUB_REF, SUB_FINE, SUB_COARSE = 4, 8, 2
 P_LO, P_HI = 2.5, 3.5              # the observed RK3 order of the reference triple must lie here (else flagged)
 FLOOR_REL = 1e-13                  # |h4 - h8| rel l2 below this: at round-off, the order is not measurable
 FP_TOL = 1e-12                     # fingerprint: |f(u0)|, |J f| of this process vs the record (stock vs smooth ~0.1-0.3)
-WAVE_FAIL = 1.1                    # live max wave speed / alpha0 above this: a report check failure (Rusanov under-damped)
-ALPHA_MAX_FILES = 64               # stored production-flux states sampled for alpha0 (always c 0 and T)
-RULE_ALPHA = ("alpha0 = max over the stored production-flux reference states of the window (c 0 .. T, sampled) of "
-              "max over cells of (max_d |v_d| + c_sound); frozen: one number per case for every method and the reference")
-RULE_FLUX = "F = (F_L + F_R)/2 - alpha0 (U_R - U_L)/2 (central + constant dissipation; Lax-Friedrichs, alpha0 frozen)"
+SOFT_D = 0.1                       # d = SOFT_D x mean sound speed at the stored u0 (ol3.py SOFT_D)
+ALPHA_MAX_FILES = 64               # stored production-flux states sampled for the alpha0 record (always c 0 and T)
+RULE_ALPHA = ("alpha0 (record only, not used by the flux) = max over the stored production-flux reference states of the "
+              "window (c 0 .. T, sampled) of max over cells of (max_d |v_d| + c_sound)")
+RULE_D = ("d = %g x mean over cells of the sound speed at the stored u0 (c 0); frozen: one number per case for every "
+          "method and the reference" % SOFT_D)
+RULE_FLUX = ("F = (F_L + F_R)/2 - alpha (U_R - U_L)/2, alpha = 0.5 (sqrt(u_L^2+d^2) + c_L + sqrt(u_R^2+d^2) + c_R) "
+             "(Rusanov with a smooth local wave speed, d frozen; ol3 arm lfsoft)")
 STATE = {"out": None, "rec": None}
 _ORIG = {}
 
@@ -109,6 +116,18 @@ def wave_speed_max(u, gamma, np):
     return float(np.max(np.max(np.abs(vel), axis=0) + cs))
 
 
+def mean_sound_speed(u, gamma, np):
+    """mean over cells of the sound speed of a conserved state; ValueError when the pressure or the density is not
+    positive"""
+    a = np.asarray(u, dtype=np.float64)
+    rho = a[0]
+    vel = a[1:4] / rho
+    p = (gamma - 1.0) * (a[4] - 0.5 * rho * np.sum(vel * vel, axis=0))
+    if not (np.all(rho > 0) and np.all(p > 0)):
+        raise ValueError("non-positive density or pressure")
+    return float(np.mean(np.sqrt(gamma * p / rho)))
+
+
 def _wave_or_none(u, gamma, np, alpha0):
     """the live wave speed / alpha0 (a record): None where the state has no admissible sound speed"""
     try:
@@ -129,54 +148,60 @@ def pick_samples(cs, T, nmax=ALPHA_MAX_FILES):
     return sorted(pick | {0, T})
 
 
-def lf_flux(em, alpha0):
-    """the smooth single-phase Riemann solve (JAX-Fluids signature, as ol.py): central flux + 0.5 alpha0 (U_R - U_L)"""
-    a0 = float(alpha0)
+def soft_flux(em, gamma, d, sqrt):
+    """the smooth single-phase Riemann solve (JAX-Fluids signature, as ol3.py install_flux 'lfsoft'): Rusanov with
+    alpha = 0.5 (sqrt(u_L^2 + d^2) + c_L + sqrt(u_R^2 + d^2) + c_R); primitives (rho, u, v, w, p); sqrt = jnp.sqrt"""
+    g, dd = float(gamma), float(d)
 
     def lf(primitives_L, primitives_R, conservatives_L, conservatives_R, axis, **kw):
         FL = em.get_fluxes_xi(primitives_L, conservatives_L, axis)
         FR = em.get_fluxes_xi(primitives_R, conservatives_R, axis)
-        return 0.5 * (FL + FR) - 0.5 * a0 * (conservatives_R - conservatives_L), None, None
-    lf.alpha0 = a0
+        uL, uR = primitives_L[1 + axis], primitives_R[1 + axis]
+        aL = sqrt(g * primitives_L[4] / primitives_L[0])
+        aR = sqrt(g * primitives_R[4] / primitives_R[0])
+        alpha = 0.5 * (sqrt(uL * uL + dd * dd) + aL + sqrt(uR * uR + dd * dd) + aR)
+        return 0.5 * (FL + FR) - 0.5 * alpha * (conservatives_R - conservatives_L), None, None
+    lf.d, lf.gamma = dd, g
     return lf
 
 
-def install_smooth_flux(case, jax, jnp, alpha0, u_at, verify=True):
-    """ol.py install_smooth_flux with alpha0 GIVEN: the instance's single-phase Riemann solve -> lf_flux(alpha0); every
+def install_smooth_flux(case, jax, jnp, d, u_at, verify=True):
+    """ol3.py install_flux('lfsoft') with d GIVEN: the instance's single-phase Riemann solve -> soft_flux(d); every
     jit cache cleared so f, its tangent and the nested tangent retrace through it.  verify (the ref stage): refused when
     the patch does not change f, J v (and the Hessian-vector product when the problem has one) at u_at, or the result is
     not finite.  verify False (every campaign process): the patch only -- the caller proves it by the f / J f fingerprint
     against the record (stock and smooth f differ by 17-31 %), which saves a stock compile per process"""
     rsol = case.cx.ops.RC.ss.convective_flux_solver.riemann_solver
-    if getattr(rsol, "_sfc_alpha0", None) is not None:
-        raise Refused("smooth flux already installed (alpha0 %r)" % rsol._sfc_alpha0)
+    if getattr(rsol, "_sfc_d", None) is not None:
+        raise Refused("smooth flux already installed (d %r)" % rsol._sfc_d)
+    g = float(case.cx.gas[0])
     if not verify:
-        rsol._solve_riemann_problem_xi_single_phase = lf_flux(rsol.equation_manager, alpha0)
-        rsol._sfc_alpha0 = float(alpha0)
+        rsol._solve_riemann_problem_xi_single_phase = soft_flux(rsol.equation_manager, g, d, jnp.sqrt)
+        rsol._sfc_d = float(d)
         jax.clear_caches()
-        return dict(riemann_solver_class=type(rsol).__name__, alpha0=float(alpha0), alpha0_repr=repr(float(alpha0)),
+        return dict(riemann_solver_class=type(rsol).__name__, d=float(d), d_repr=repr(float(d)), gamma=g,
                     rule=RULE_FLUX, verified="by the fingerprint against the reference record")
     pr = case.prob
     f_b = pr._f(u_at)
     j_b = pr.jvp(u_at, f_b)
     hv = getattr(pr, "_hv", None)
     h_b = hv(u_at, 1e-3 * u_at, f_b) if hv is not None else None
-    rsol._solve_riemann_problem_xi_single_phase = lf_flux(rsol.equation_manager, alpha0)
-    rsol._sfc_alpha0 = float(alpha0)
+    rsol._solve_riemann_problem_xi_single_phase = soft_flux(rsol.equation_manager, g, d, jnp.sqrt)
+    rsol._sfc_d = float(d)
     jax.clear_caches()
     f_a = pr._f(u_at)
     j_a = pr.jvp(u_at, f_b)
     nrm = lambda x: float(jnp.linalg.norm(x))                                  # noqa: E731
-    d = nrm(f_a - f_b) / nrm(f_b)
+    df = nrm(f_a - f_b) / nrm(f_b)
     dj = nrm(j_a - j_b) / nrm(j_b)
     dh = (nrm(hv(u_at, 1e-3 * u_at, f_b) - h_b) / max(nrm(h_b), 1e-300)) if hv is not None else None
     ok = bool(jnp.all(jnp.isfinite(f_a)))
-    info = dict(riemann_solver_class=type(rsol).__name__, alpha0=float(alpha0), alpha0_repr=repr(float(alpha0)),
-                rel_change_of_f=d, rel_change_of_jv=dj, rel_change_of_hvp=dh, finite=ok, rule=RULE_FLUX,
-                source="experiments/S5_3d/order_loss/code/ol.py install_smooth_flux (commit c336b1a2), alpha0 given")
-    if not ok or not d > 1e-10 or not dj > 1e-10 or (dh is not None and not dh > 1e-10):
+    info = dict(riemann_solver_class=type(rsol).__name__, d=float(d), d_repr=repr(float(d)), gamma=g,
+                rel_change_of_f=df, rel_change_of_jv=dj, rel_change_of_hvp=dh, finite=ok, rule=RULE_FLUX,
+                source="experiments/S5_3d/order_loss/code/ol3.py install_flux 'lfsoft' (commit 7339dcee), d given")
+    if not ok or not df > 1e-10 or not dj > 1e-10 or (dh is not None and not dh > 1e-10):
         raise Refused("smooth flux patch not active (rel change of f %.3g, J v %.3g, hvp %s, finite %s)" % (
-            d, dj, dh, ok))
+            df, dj, dh, ok))
     return info
 
 
@@ -307,7 +332,8 @@ def ref(a):
     t0_stock, h = float(case.t0), float(case.h)
     if name in Q.CASES and abs(h - Q.CASES[name]["h_rk3"]) > 1e-15 * Q.CASES[name]["h_rk3"]:
         raise Refused("%s: h_RK3 %r differs from job 27564772's %r" % (name, h, Q.CASES[name]["h_rk3"]))
-    # 1. alpha0 from the stored production-flux trajectory of the window
+    # 1. d at the stored u0 (the flux parameter); alpha0 from the stored production-flux trajectory (record only)
+    d = SOFT_D * mean_sound_speed(np.asarray(case.u0), g, np)
     dirs = stock_dirs(case, name, a.stock_work)
     smp = stock_samples(dirs, win)
     u_c0 = np.load(smp[0][1])
@@ -318,8 +344,8 @@ def ref(a):
         samples.append(dict(c=c, path=p, sha256=sha_file(p), a=wave_speed_max(np.load(p), g, np)))
     alpha0 = max(s["a"] for s in samples)
     a_u0 = wave_speed_max(np.asarray(case.u0), g, np)
-    say("ref %s: alpha0 %.10g from %d stored production-flux states (c 0 .. %d; at c 0: %.6g)" % (
-        name, alpha0, len(samples), win, a_u0))
+    say("ref %s: d %r; alpha0 (record) %.10g from %d stored production-flux states (c 0 .. %d; at c 0: %.6g)" % (
+        name, d, alpha0, len(samples), win, a_u0))
     # 2. the f wall stock vs smooth (record only: the locked prices are the production f's)
     pr = case.prob
 
@@ -332,7 +358,7 @@ def ref(a):
         jax.block_until_ready(y)
         return (time.perf_counter() - t1) / n
     w_stock = fwall()
-    inst = install_smooth_flux(case, jax, jnp, alpha0, case.u0)
+    inst = install_smooth_flux(case, jax, jnp, d, case.u0)
     w_smooth = fwall()
     say("ref %s: smooth flux installed: %s" % (name, inst))
     # 3. warm-up: RK3 h/4 from the stored u0, WARM_H h_RK3
@@ -375,7 +401,8 @@ def ref(a):
                h8_rule="RK3 at h_RK3/8 from the warmed start over the window", wall_h4_s=br["wall_ref_s"],
                wall_h8_s=br["wall_fine_s"], wall_h2_s=br["wall_coarse_s"],
                self_convergence=br["self_convergence"], order_h2_h4_h8=br["order"], diff_h2_vs_h4=br["diff_coarse"],
-               smooth_flux=dict(alpha0=alpha0, alpha0_repr=repr(alpha0), alpha_rule=RULE_ALPHA, flux_rule=RULE_FLUX,
+               smooth_flux=dict(d=d, d_repr=repr(d), d_rule=RULE_D, alpha0=alpha0, alpha0_repr=repr(alpha0),
+                                alpha_rule=RULE_ALPHA, flux_rule=RULE_FLUX,
                                 samples=samples, wave_at_stored_u0=a_u0, install=inst, gamma=g,
                                 live_wave_over_alpha0=br["live_wave_over_alpha0"],
                                 live_wave_over_alpha0_max=br["live_wave_over_alpha0_max"],
@@ -414,7 +441,7 @@ def load_record(name):
 
 
 def apply_smooth(case, jax, jnp, np):
-    """the smooth flux with the record's alpha0, the warmed start as u0 / t0, the fingerprint proof"""
+    """the smooth flux with the record's d, the warmed start as u0 / t0, the fingerprint proof"""
     rec, rsha = load_record(case.name)
     st, sf = rec["start"], rec["smooth_flux"]
     if repr(float(case.t0)) != st["stock_t0_repr"] or float(case.h) != float(rec["h_rk3"]):
@@ -423,10 +450,12 @@ def apply_smooth(case, jax, jnp, np):
     if sha_file(st["path"]) != st["sha256"]:
         raise Refused("%s: the start file %s changed since the ref stage" % (case.name, st["path"]))
     u0 = jnp.asarray(np.load(st["path"]))
-    a0 = float(sf["alpha0"])
-    if repr(a0) != sf["alpha0_repr"]:
-        raise Refused("%s: alpha0 does not round-trip (%r vs %s)" % (case.name, a0, sf["alpha0_repr"]))
-    inst = install_smooth_flux(case, jax, jnp, a0, u0, verify=False)
+    if sf.get("d_repr") is None or sf.get("d") is None:
+        raise Refused("%s: the reference record carries no flux parameter d (a frozen-alpha0 record?)" % case.name)
+    d = float(sf["d"])
+    if repr(d) != sf["d_repr"]:
+        raise Refused("%s: d does not round-trip (%r vs %s)" % (case.name, d, sf["d_repr"]))
+    inst = install_smooth_flux(case, jax, jnp, d, u0, verify=False)
     fp = fingerprint(case.prob, u0)
     dd = fp_diff(fp, sf["fingerprint_at_start"])
     if not dd <= FP_TOL:
@@ -442,11 +471,10 @@ def apply_smooth(case, jax, jnp, np):
                     source="the in-job smooth-flux reference (RK3 h/4 vs h/8)") if e else dict(
             note="no in-job reference grid point at c %s" % c)
     case.err_ref = err_ref
-    case.sfc = dict(alpha0=a0, alpha0_repr=sf["alpha0_repr"], record_sha256=rsha, start_sha256=st["sha256"],
-                    fingerprint_rel_diff=dd, install=inst, warm_h_rk3=st["warm_h_rk3"], t0=case.t0,
-                    stock_t0=st["stock_t0"], flux_rule=RULE_FLUX)
-    say("%s: smooth flux alpha0 %s, warmed start (t0 %s), fingerprint diff %.2g" % (case.name, sf["alpha0_repr"],
-                                                                                   case.t0, dd))
+    case.sfc = dict(d=d, d_repr=sf["d_repr"], alpha0=sf.get("alpha0"), alpha0_repr=sf.get("alpha0_repr"),
+                    record_sha256=rsha, start_sha256=st["sha256"], fingerprint_rel_diff=dd, install=inst,
+                    warm_h_rk3=st["warm_h_rk3"], t0=case.t0, stock_t0=st["stock_t0"], flux_rule=RULE_FLUX)
+    say("%s: smooth flux d %s, warmed start (t0 %s), fingerprint diff %.2g" % (case.name, sf["d_repr"], case.t0, dd))
     return case
 
 
@@ -477,7 +505,7 @@ def wire_case_x(a, name):
         raise H.Refused("%s: the run's reference record differs from the one the case was built from" % name)
     rrec["_reference_key"] = dict(case=name, source="the in-job SMOOTH-FLUX reference (sfc.py ref), not an E31 key",
                                   record_sha256=rrec["_record_sha256"], base_dir=rrec["base_dir"], c_base=0,
-                                  alpha0=rrec["smooth_flux"]["alpha0_repr"])
+                                  d=rrec["smooth_flux"]["d_repr"])
     return case, rf, rrec, rel
 
 
@@ -485,7 +513,7 @@ def one_run_sf(case, sname, M, N, mon, rel, extra):
     row, kind = _ORIG["one_run"](case, sname, M, N, mon, rel, extra)
     s = dict(getattr(case, "sfc", None) or {})
     row["smooth_flux"] = dict(installed=bool(s), **{k: s.get(k) for k in (
-        "alpha0", "alpha0_repr", "record_sha256", "start_sha256", "fingerprint_rel_diff", "warm_h_rk3", "t0",
+        "d", "d_repr", "alpha0_repr", "record_sha256", "start_sha256", "fingerprint_rel_diff", "warm_h_rk3", "t0",
         "stock_t0", "flux_rule")})
     return row, kind
 
