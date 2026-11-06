@@ -84,8 +84,11 @@ N0, GROWTH, ACFL_STOP = 4, 1.4, 0.5
 K_TRIAL, K_TARGET, K_REF_M, K_LO, K_HI = 1.5, 0.25, 100, 0.5, 4.5
 K_SAME = 0.01                                  # kappa0 within 1 % of the trial: no second spin-up
 K_FLAG = 0.1                                   # acfl(100 h) at the final start > 10 % off 0.25: flagged
-RUNG_WORDS = ("N = 4, x1.4 (half-up, strictly increasing) while acfl(T_window / N) > 0.5 at the start "
-              "(pre-warm-up), the first acfl <= 0.5 included; acfl = smax(u0) dt / min dx")
+RUNG_WORDS = ("rungs in units of h_RK3 (coordinator correction, 6 Nov): dt_k = 4 x 1.4^k h_RK3, k = 0, 1, ..., the step "
+              "count N_k = round_half_up(W / (4 x 1.4^k)) over the window (duplicates dropped, dt = T_window / N_k), up "
+              "to and including the first rung with acfl >= 0.5; UNION with the coarse rungs of the first build (N = 4, "
+              "x1.4 while acfl(T_window / N) > 0.5, the first acfl <= 0.5 included); acfl = smax(u0) dt / min dx at "
+              "the start (pre-warm-up)")
 START_RULE = "half2"                           # the parents' s5_run start rule (H1_64, TGVL_64)
 GUARD_EVERY, CKPT_EVERY = 100, 5000
 DRY_ENV = "LJC_DRY"
@@ -279,6 +282,19 @@ def rung_rule(T_window, acfl_per_dt, n0=N0, growth=GROWTH, stop=ACFL_STOP, nmax=
     return out
 
 
+def rung_rule_h(W, T_window, acfl_per_dt, m0=N0, growth=GROWTH, stop=ACFL_STOP, kmax=200):
+    """dt_k = m0 growth^k h_RK3 -> N_k = round_half_up(W / (m0 growth^k)) steps over the window (N >= 1, duplicates
+    dropped), k = 0, 1, ... up to and including the first N_k with acfl(T_window / N_k) >= stop.  ASCENDING N list."""
+    out = []
+    for k in range(kmax + 1):
+        N = max(1, round_half_up(float(W) / (m0 * growth ** k)))
+        if N not in out:
+            out.append(N)
+        if acfl(acfl_per_dt, T_window / N) >= stop or N == 1:
+            return sorted(out)
+    raise Refused("rung rule (h units): acfl %g not reached within %d rungs" % (stop, kmax))
+
+
 def heat_number(dt, kappa_max_cv, dx):
     r_cv = float(dt) * float(kappa_max_cv) * sum(1.0 / float(d) ** 2 for d in dx)
     return r_cv, r_cv / GAMMA
@@ -286,7 +302,7 @@ def heat_number(dt, kappa_max_cv, dx):
 
 def rung_table(W, h, acfl_per_dt, kappa_max_cv, dx):
     T = W * h
-    Ns = rung_rule(T, acfl_per_dt)
+    Ns = sorted(set(rung_rule(T, acfl_per_dt)) | set(rung_rule_h(W, T, acfl_per_dt)))
     rows = []
     for N in sorted(Ns, reverse=True):
         dt = T / N
