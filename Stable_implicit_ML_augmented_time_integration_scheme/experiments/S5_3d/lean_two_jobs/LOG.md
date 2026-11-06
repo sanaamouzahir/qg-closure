@@ -72,3 +72,31 @@ Spec: experiments/S5_3d/spec/LEAN_TWO_JOBS_spec.md (v1 + Job 1 v2, 6 Nov). Super
   first-wave preflight) -> test redesigned (budget hold now after a dependency). The CPU selftest / ident failed:
   an E31 context asserts a GPU (e31ctx.context) -> removed from the CPU dry run; the identity runs on the GPU as the
   first task of each job (seconds).
+
+## D4. 6 Nov: dry runs, wall estimates, submissions
+- Dry 28112396 (tree 43c5bdbc, job 2) and 28112397 (tree d376c4ff, job 1), CPU mit_preemptable: the tree's full gates
+  + config + preflight pass (rc 0) for both jobs; LTJ_BUDGET 0.95 refused (rc 4) for both; scheduler sim 14 / 15
+  checks OK (budget hold then measured-peak admission, retry + rc-7 skip, '~' finished deps, retry-then-pass releases
+  its dependent, marker resume, all-fail exit 10, TERM exit 0 with no markers / no stub alive + rerun, foreign-memory
+  hold); the 15th failed in the TEST config (6 x 4000 MiB legitimately below 0.92) -> fixed in 74538cb0, re-dry 28113949.
+  Job 1 setups on CPU (LJC_DRY): SHV_64 all checks pass (heater buffer verified): h_RK3 6.7395e-07, W 56129 h_RK3
+  (0.03783 physical), reference 224516 steps at h/4, rungs N 11 / 8 / 6 / 4 = dt/h_RK3 5103 / 7016 / 9355 / 14032,
+  acoustic CFL 0.44 / 0.61 / 0.81 / 1.21. TGC_64 at u(0): kappa0 0.294 (k1 0.2944, k2 0.2940): the u(0) value, as the
+  review predicted; the job calibrates at the developed start (expected ~1.5).
+- Mid-dry cleanup (coordinator): my own superseded pending dry copies 28110815, 28112085 cancelled (account cap).
+- Wall estimates (shared L40S, up to 8 processes admitted by memory; single-process walls from jobs 27911326 /
+  27564772 / smooth_flux_cmp D7, + ~33 % for the per-step probe's extra f on explicit steps):
+  - Job 2 (KH, TGV; ident, ref, 6 arm ladders, RK3 / RK4 / ARK3 / ARK4 cold both norms): ~10-12 GPU-h of
+    single-process work -> wall ~5-8 h (critical path: ref ~0.3 h -> arms ~1.5 h -> the ARK4 / RK4 KH searches ~3-4 h).
+  - Job 1 (SHV, TGC): setups ~0.2 h (SHV) + 1.2-2.5 h (TGC: one or two spin-ups of ~2.2e5 RK3 steps to t0 = 1.2);
+    price tables ~0.3 h (alone); SHV reference triple ~7.9e5 RK3 steps ~5-6 h (critical), TGC ~4.5e5 steps ~3 h;
+    RK3 / RK4 at their stability limits on 3e4-6e4-step windows: ~10-20 runs per search at 0.2-0.4 h each -> 6-12 h
+    per explicit comparator (in parallel). Total wall ~12-20 h. Both well under the 2-day limit; requeue resumes.
+- Dry 28113949 (tree 74538cb0, job 1): scheduler sim ALL OK (15 / 15), gates + config + preflight rc 0, budget 0.95
+  refused rc 4, SHV_64 setup rc 0 (TGC_64 setup identical code to 28112397, rc 0 there).
+- SUBMITTED (6 Nov, our GPU jobs = 2): Job 2 = 28112997 (ltj2_3d, tree s5_trees/43c5bdbc, reviewed + dry-run 28112396
+  clean except the test-config check fixed later); Job 1 = 28115352 (ltj1_3d, tree s5_trees/74538cb0, dry 28113949).
+  Logs: lean_two_jobs/run_ltj{1,2}/log/ltj{1,2}_3d.<id>.log; markers run_ltj{1,2}/state/; pool
+  /orcd/pool/005/sanaamz/S5_3d/lean_two_jobs/{work,lastfield,monitor,dumps,cases,prices}/run_ltj{1,2}.
+- Open for Sanaa: member order not measurable from the main ladders (no member-only run allowed); the TGC kappa0 rule
+  reading (CFL 0.25 at 100 h_RK3 at the developed start); SHV start rule half2 (parent's).
