@@ -23,3 +23,9 @@
   fallback at CFL 0.04 / 0.08 / 0.17; q medians 0.02-0.18 (16^3); formula pair orders 5.2-6.0 where above the (coarse
   smoke) reference floor; member arms run (every member step carries substep_fallback by construction, as in ol).
 - GPU job: waiting for fewer than 2 of our GPU jobs (4 sfc jobs queued at submission time of the smoke).
+- 20:22 queue check: 4 of our GPU jobs (sfc_lf / sfc_soft, pending): not submitted.  At the next check (20:42) the safe
+  wrapper returned 99 (ORCD_SOCKET_DOWN), confirmed once: STOP per the access rule.  The GPU job is NOT submitted.
+  To launch once the socket is back and fewer than 2 of our GPU jobs are queued / running:
+    cd ~/s5_trees/49f80b94/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/lowq_new_cases &&
+    sbatch --exclude=node3006 --export=ALL,S5_CODE_ROOT=$HOME/s5_trees/49f80b94/Stable_implicit_ML_augmented_time_integration_scheme lq.slurm
+  Output: ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/lowq_new_cases/run_lq1/md/LOWQ_SCREEN.md
