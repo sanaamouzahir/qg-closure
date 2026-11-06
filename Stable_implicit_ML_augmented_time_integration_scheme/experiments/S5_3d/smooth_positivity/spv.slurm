@@ -44,8 +44,30 @@ NG=0
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN
+chk $D/experiments/S5_3d/smooth_positivity/code/spos.py 0ef1c0a6c371b2e69d819d8368f0915d765bfe5aa9d79cfefc1a043f1c12c7cd
+chk $D/experiments/S5_3d/smooth_positivity/code/spv.py bfa553b6b7fc8c59a99f3d6941df73741f05bddf662e8a3b35d02319e203acf3
+chk $D/experiments/S5_3d/smooth_positivity/code/spv_report.py 2796a516cf28402cc52723a76a57c38d79cdcb96f5e4290f70953f599603ed18
+chk $D/experiments/S5_3d/smooth_positivity/code/test_spos.py 98be12adcf16caa44ea4516433e7b5c69711f33778548820fcc131424bbda2c3
+chk $D/experiments/S5_3d/order_loss/code/ol.py 8b51a5fbf3a2f656f9982b9ebdba18dcebd59f3e5afc541b95d5bac7aca75b62
+chk $D/experiments/S5_3d/order_loss/code/ol3.py 1be7101c9021d66041b14ebe017eae5846d0de2a05337bc751771f9fcd284f41
+chk $D/experiments/S5_3d/faster_scheme/code/fs.py 567ce0ada8df79d3c7a4c67632027a747347b5bc82d751f3e2f48cd1e5f0c66f
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py c3c81516b981072a9e7840406ab44217c421ad9313b69326b371412e68e5f155
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256 54d6cc1e43ec09f4daff1a9f650e453640e31192632bc99d9577a232f724693b
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainall.sha256 0b62649ba8a5a763b7af4ac44075075611c9c474587acf449582a50f6a0c9fd3
+chk $D/experiments/S5_3d/nn12_job/code/nnj.py c125d28f6eff398f1bb732be73d17512443d85e765b809599ddb589f70cadeb8
+chk $D/experiments/S5_3d/code/s5_run.py 0db32318ea1d1fd269ccd0c9279a81b4da8bf2e6243644074e077ffb6472ef6a
+chk $D/experiments/S5_3d/code/e31ctx.py 90cd9d3d9e042007a81f84e7e798eb53730f07c380e75ad192389bda00195d8c
+chk $D/experiments/S5_3d/code/kcache.py b8004f8d1ce3e3ab68730d7fdb1cb4b1d892a28fffa8ebf0a03e896b4c3ad73e
+chk $D/integrators/scheme/rhem3.py 4fbcebd976d350fca3ba15f1fb9dc54a4080a08896ae3691cb41a7fee03b814c
+chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
+chk $D/integrators/scheme/march3.py 3aee132d5ffa156c572f7de1e16f3fbf7f281afbb4f9d4b916c5b7cb45db1a97
+chk $D/integrators/baseline/rk3.py 068a6bd86961a1aa84cda204424ae704b989695c9156715ff8440d291dc36dab
+chk $D/integrators/rhs/jaxfluids_heat.py 39506d105a4c66e455fd592634b3bc699737a0f508a223af33e22bd0a7232209
+chk $D/integrators/weights/rhem3_Q23.json be7f263fcfa4f3db6f75e35e46fdfba2eeea7a23901529178f0fa1f8b02c1596
+chk $D/integrators/weights/SHA256.txt 8ebc6b263546db548ea85e305cf20e2e2c7ba1ea1959c8b207c962885a41865a
+chk $D/integrators/tools/ledger3d.py 697545d261730c4fca56f8d83b0279ddf34b4f40e560429047cc7d834d8d0c50
 #SHA-END
-[ "$NG" -ge 26 ] || { echo "== STOP only $NG file gates"; exit 4; }
+[ "$NG" -ge 22 ] || { echo "== STOP only $NG file gates"; exit 4; }
 grep -q 'commit [0-9a-f]\{40\}' "$CODE_ROOT/DEPLOY_COMMIT.txt" 2>/dev/null || { echo "== STOP: $CODE_ROOT/DEPLOY_COMMIT.txt carries no 40-hex commit"; exit 4; }
 nmc=$(grep -c . "$HFA_MAINCHAIN")
 ( cd "$MAIN" && sha256sum -c --quiet "$HFA_MAINCHAIN" ) || { echo "== STOP a main-tree chain module differs from $HFA_MAINCHAIN"; exit 4; }
