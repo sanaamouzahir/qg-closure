@@ -108,8 +108,10 @@ def main():
     ok(L.rung_rule(1.0, 2.0001) == [4, 6], "acfl(4) just above 0.5: one more rung")
     ok(L.rung_rule(1.0, 1.0) == [4], "acfl(4) < 0.5: N = 4 only")
     rg, tab = L.rung_table(1000, 1e-3, 10.0, 2.0, [1 / 64.] * 3)
-    ok(rg == (250, 179, 128, 91, 65, 46, 33, 24, 21, 17, 15, 11, 8, 6, 4) and [r["N"] for r in tab] == list(rg),
-       "rung_table: union of dt = 4 x 1.4^k h_RK3 (up to the first acfl >= 0.5: N 17) and the coarse rungs, DESCENDING N")
+    ok(rg == (63, 45, 32, 23, 21, 16, 15, 11, 8) and [r["N"] for r in tab] == list(rg),
+       "rung_table: union of dt = 16 x 1.4^k h_RK3 (to the first acfl >= 0.5: N 16) and the coarse rungs, acfl > 1.5 "
+       "(N 6, 4) dropped, DESCENDING N")
+    ok(all(r["acoustic_cfl"] <= 1.5 for r in tab), "rung_table: no rung above acfl 1.5")
     ok(L.rung_rule_h(1000, 1.0, 10.0) == [17, 24, 33, 46, 65, 91, 128, 179, 250], "rung_rule_h: dt/h 4, 5.6, ... to acfl >= 0.5")
     ok(L.rung_rule_h(10, 1.0, 0.1) == [1, 2, 3], "rung_rule_h: duplicates dropped, stops at N = 1")
     r0 = [r for r in tab if r["N"] == 21][0]

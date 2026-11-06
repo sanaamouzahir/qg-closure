@@ -81,14 +81,15 @@ H_FAC = 0.9 * 2.51
 H_TOL = 1e-12                                  # rebuilt h_RK3 vs the record (relative)
 IC_TOL = 1e-12                                 # JAX-Fluids u(0) vs the numpy IC (rel l2, max over fields)
 N0, GROWTH, ACFL_STOP = 4, 1.4, 0.5
+FINE_M0, ACFL_MAX = 16, 1.5                    # trimmed ladder (Sanaa, 6 Nov): fine rungs from dt = 16 h_RK3; drop CFL > 1.5
 K_TRIAL, K_TARGET, K_REF_M, K_LO, K_HI = 1.5, 0.25, 100, 0.5, 4.5
 K_SAME = 0.01                                  # kappa0 within 1 % of the trial: no second spin-up
 K_FLAG = 0.1                                   # acfl(100 h) at the final start > 10 % off 0.25: flagged
-RUNG_WORDS = ("rungs in units of h_RK3 (coordinator correction, 6 Nov): dt_k = 4 x 1.4^k h_RK3, k = 0, 1, ..., the step "
-              "count N_k = round_half_up(W / (4 x 1.4^k)) over the window (duplicates dropped, dt = T_window / N_k), up "
-              "to and including the first rung with acfl >= 0.5; UNION with the coarse rungs of the first build (N = 4, "
-              "x1.4 while acfl(T_window / N) > 0.5, the first acfl <= 0.5 included); acfl = smax(u0) dt / min dx at "
-              "the start (pre-warm-up)")
+RUNG_WORDS = ("TRIMMED ladder (Sanaa, 6 Nov): fine rungs dt_k = 16 x 1.4^k h_RK3, k = 0, 1, ..., the step count N_k = "
+              "round_half_up(W / (16 x 1.4^k)) over the window (duplicates dropped, dt = T_window / N_k), up to and "
+              "including the first rung with acfl >= 0.5; UNION with the coarse rungs of the first build (N = 4, x1.4 "
+              "while acfl(T_window / N) > 0.5, the first acfl <= 0.5 included); every rung with acfl > 1.5 dropped; "
+              "acfl = smax(u0) dt / min dx at the start (pre-warm-up)")
 START_RULE = "half2"                           # the parents' s5_run start rule (H1_64, TGVL_64)
 GUARD_EVERY, CKPT_EVERY = 100, 5000
 DRY_ENV = "LJC_DRY"
@@ -309,7 +310,10 @@ def heat_number(dt, kappa_max_cv, dx):
 
 def rung_table(W, h, acfl_per_dt, kappa_max_cv, dx):
     T = W * h
-    Ns = sorted(set(rung_rule(T, acfl_per_dt)) | set(rung_rule_h(W, T, acfl_per_dt)))
+    Ns = sorted(set(rung_rule(T, acfl_per_dt)) | set(rung_rule_h(W, T, acfl_per_dt, m0=FINE_M0)))
+    Ns = [N for N in Ns if not acfl(acfl_per_dt, T / N) > ACFL_MAX]
+    if not Ns:
+        raise Refused("rung table: every rung has acfl > %g" % ACFL_MAX)
     if min(Ns) < 3:
         raise Refused("rung table: N %d < 3 (hfa refuses a rung below 3 steps)" % min(Ns))
     rows = []
