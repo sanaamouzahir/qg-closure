@@ -1,7 +1,8 @@
 #!/bin/bash
 #SBATCH -p mit_preemptable
 #SBATCH --gres=gpu:l40s:1
-#SBATCH --exclude=node3006          # CUDA init fails on this node (memory orcd-bad-node3006)
+#SBATCH --exclude=node3006,node4207 # node3006: CUDA init fails (memory orcd-bad-node3006); node4207: job 28061413's GPU
+                                    # was full before any component ran (driver OOM, job's own peak 1.4 GB; LOG.md D2)
 #SBATCH -c 16
 #SBATCH --mem=128G
 #SBATCH --time=2-00:00:00           # the partition's limit; USR1 900 s before it -> requeue (resume)
@@ -86,6 +87,21 @@ pre XS "$TXS" experiments/S5_3d/smooth_flux_cmp/sfc.slurm || P0=1
 pre XL "$TXL" experiments/S5_3d/smooth_flux_cmp/sfc.slurm || P0=1
 [ $P0 = 0 ] || { echo "== STOP: a component's identity / sha gates failed (preflight logs)"; exit 4; }
 echo "== stage 0: every component tree proven (its own gates)"
+# GPU-empty gate (D2, 6 Nov: job 28061413 on node4207 got a GPU that was already full -- driver-level out-of-memory at
+# context creation / CUBIN load while the job's own processes peaked at 1.4 GB -- and every component died in seconds).
+# Called where none of this job's processes is alive, so any memory in use is not ours: STOP (exit 3), launch nothing.
+gpu_clean() {   # gpu_clean <where>
+  local used apps
+  used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -d ' ')
+  apps=$(nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader 2>/dev/null | tr '\n' ';')
+  echo "== GPU memory used before $1: ${used:-unreadable} MiB (compute apps: ${apps:-none})"
+  case $used in ''|*[!0-9]*) echo "== STOP: GPU memory.used unreadable before $1"; return 1;; esac
+  if [ "$used" -gt "${C3D_GPU_USED_MAX_MIB:-2048}" ]; then
+    echo "$(date) $(hostname) job ${SLURM_JOB_ID:-none} before $1: GPU used $used MiB; apps: ${apps:-none}" >> "$ST/gpu_not_empty.txt"
+    echo "== STOP: the allocated GPU on $(hostname) already holds $used MiB before $1 (none of this job's processes is alive): exclude the node, resubmit"
+    return 1
+  fi
+}
 if [ -n "$DRY" ]; then
   ( cd "$TXS" && S5_EXPERIMENTS=$MAIN/experiments INTEGRATORS_EXPERIMENTS=$MAIN/experiments $PY -B experiments/S5_3d/combined_3d/code/test_c3d.py > "$LOG/dry_test_c3d.log" 2>&1 ) && echo "== test_c3d.py passes here" || { echo "== STOP: test_c3d.py"; exit 4; }
   echo "== DRY RUN: stage 1 = C ($TC lq.slurm -> $RUN/stage1_lq) || D ($TD spv.slurm -> $RUN/stage1_spv); stage 2 = A, B (+ D arms, + C arms by membership)"
@@ -93,6 +109,7 @@ if [ -n "$DRY" ]; then
 fi
 $PY -c "import jax; d = jax.devices()[0]; assert d.platform == 'gpu' and 'L40S' in d.device_kind, d; print('== GPU:', d.device_kind)" || { echo "== STOP: no L40S visible to JAX"; exit 3; }
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
+gpu_clean "stage 1" || exit 3
 # time-out shim for stage 1 (C and D share one GPU; each was sized for a GPU alone): every `timeout S cmd` x C3_TO_SCALE
 SHIM=$POOLR/shim_$SEG; mkdir -p "$SHIM"
 printf '#!/bin/bash\nd=$1; shift\ncase $d in *[!0-9]*|"") exec /usr/bin/timeout "$d" "$@";; esac\nexec /usr/bin/timeout $((d * ${C3_TO_SCALE:-2})) "$@"\n' > "$SHIM/timeout"
@@ -125,6 +142,7 @@ DMEM=$(mval D_spc_soft); CMEM=$(mval C_lqc_soft)
 echo "== membership (run record $MEM): A, B always; D arms $([ -n "$DMEM" ] && echo ON || echo off); new cases [${CMEM}]"
 LQCASES=""; for c in ${CMEM//,/ }; do LQCASES="$LQCASES ${c}_64"; done
 # ------------------------------------------------------------------------------------------------ stage 2
+gpu_clean "stage 2" || exit 3
 PRICE_NEW=$RUN/prices
 lqenv() { echo "C3D_LQ_SCREEN=$RUN/stage1_lq C3D_LQ_CASES=$CMEM C3D_LQ_ROOT=$POOLR/$1/lq"; }
 for c in $LQCASES; do
@@ -176,4 +194,10 @@ echo "== STAGE 2 done  $(date)"
 { echo "# Combined 3-D job: chain results ($(date))"; echo; echo "membership: $(cat $MEM)"; echo
   for f in "$ST"/*.rc; do echo "- $(basename $f .rc): rc $(cat $f)"; done; } > "$RUN/C3D_STATUS.md"
 cat "$RUN/C3D_STATUS.md"
+# exit status (D2): 0 when at least one component ended rc 0 (C / D by their final rc -- the solo rerun when there was
+# one -- or any stage-2 chain); 1 when EVERY component failed (job 28061413 reported exit 0 with all of them rc 1)
+ANYOK=0
+for x in C D; do f=$ST/$x.solo.rc; [ -f "$f" ] || f=$ST/$x.rc; [ "$(cat "$f" 2>/dev/null)" = 0 ] && ANYOK=1; done
+for f in "$ST"/[ABCD]_*.rc; do [ -f "$f" ] && [ "$(cat "$f")" = 0 ] && ANYOK=1; done
+[ $ANYOK = 1 ] || { echo "== every component failed: job exit 1  $(date)"; exit 1; }
 exit 0
