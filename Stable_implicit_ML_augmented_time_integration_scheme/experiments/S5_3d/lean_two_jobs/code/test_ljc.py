@@ -134,10 +134,16 @@ def main():
             return A / k                              # heat-limited: h ~ 1/kappa
         return m
     c = L.kappa_calibrate(lin(0.375))
-    ok(abs(c["k1"] - 1.5) < 1e-12 and abs(c["kappa0"] - 1.5) < 1e-12 and seen == [1.5, 1.5], "kappa rule fixed point")
+    ok(abs(c["k1"] - 1.5) < 1e-12 and c["kappa0"] == 1.5 and not c["respin"] and seen == [1.5, 1.5],
+       "kappa rule fixed point at the trial: kappa0 = trial, no second spin-up")
     seen[:] = []
     c = L.kappa_calibrate(lin(0.5))                   # acfl(1.5) = 1/3 -> k1 = 2.0 -> acfl 0.25 -> k2 = 2.0
-    ok(abs(c["k1"] - 2.0) < 1e-12 and c["kappa0"] == 2.0 and len(seen) == 2, "kappa rule k1 = trial acfl / 0.25")
+    ok(abs(c["k1"] - 2.0) < 1e-12 and c["kappa0"] == 2.0 and c["respin"] and len(seen) == 2,
+       "kappa rule k1 = trial acfl / 0.25; kappa0 2.0 differs > 1 %: respin")
+    c = L.kappa_calibrate(lin(0.375 * 1.009))         # kappa0 0.9 % above the trial: kept at the trial
+    ok(c["kappa0"] == 1.5 and not c["respin"] and abs(c["k2_rounded"] - 1.5135) <= 6e-4, "within 1 %: kappa0 = trial")
+    c = L.kappa_calibrate(lin(0.375 * 1.011))
+    ok(c["respin"] and c["kappa0"] == c["k2_rounded"] != 1.5, "beyond 1 %: kappa0 = k2 rounded, respin")
 
     def nonlin(k):
         return 0.4 / k + 0.02                         # an acoustic floor: the second iteration moves kappa
@@ -149,7 +155,32 @@ def main():
     ok(refused(L.kappa_calibrate, lin(10.0)), "kappa rule refuses k1 > 4.5")
     ok(refused(L.kappa_calibrate, lin(0.01)), "kappa rule refuses k1 < 0.5")
     ok(refused(L.kappa_calibrate, lambda k: 0.1 if k == 1.5 else 0.05), "kappa rule refuses kappa0 < 0.5 (k1 0.6 ok)")
+    c = L.kappa_calibrate(lin(0.07), refuse=False)    # the dry run: k1 0.28 out of band, recorded only
+    ok(abs(c["k1"] - 0.28) < 1e-12 and not c["in_band"]["k1"] and not c["in_band"]["kappa0"]
+       and not c["refused_outside_band"], "dry calibration (refuse False): out of band recorded, not refused")
     ok(not refused(L.kappa_check, 0.5, "x") and not refused(L.kappa_check, 4.5, "x"), "kappa bounds inclusive")
+    f = L.acfl100_flag(0.27)
+    g = L.acfl100_flag(0.28)
+    ok(not f["flagged"] and g["flagged"] and abs(g["rel_dev"] - 0.12) < 1e-12, "acfl(100 h) flag at > 10 % from 0.25")
+
+    # ---------------------------------------------------------------- heater buffer check (synthetic buffers)
+    xc = (np.arange(64) + 0.5) / 64
+    x, y, z = np.meshgrid(xc, xc, xc, indexing="ij")
+    qf = 8.36 * np.exp(-((x - .5) ** 2 + (y - .5) ** 2 + (z - .5) ** 2) / 0.005)
+    buf = np.zeros((5, 64, 64, 64))
+    buf[4] = qf
+    hc = L._heater_check(buf)
+    ok(hc["verified"] and hc["energy_max_rel_dev"] <= 1e-12 and hc["energy_field_rel_l2_vs_formula"] < 1e-15
+       and abs(hc["expected_energy_max"] - 8.36 * np.exp(-3 / (128 ** 2 * 0.005))) < 1e-15,
+       "heater check passes on the Q10 source in the energy row")
+    b2 = buf.copy()
+    b2[0, 5, 5, 5] = 1e-3
+    ok(refused(L._heater_check, b2), "heater check refuses a non-zero non-energy row")
+    ok(refused(L._heater_check, buf * 1.5), "heater check refuses a wrong amplitude")
+    hc = L._heater_check(np.zeros((64, 64, 64, 5)))
+    ok(not hc["verified"] and "not verified" in hc["note"], "heater check: other layout recorded, not verified")
+    ok("window_cap" in L._interp("TGC_64") and "kappa0" in L._interp("TGC_64") and "start_rule" in L._interp("SHV_64")
+       and "rung_cfls" in L._interp("SHV_64"), "interpretations recorded (window cap, start rule, rung CFL state)")
 
     # ---------------------------------------------------------------- register on fake registries
     recs = {"SHV_64": dict(label="SHV_64", window=59000, rungs=[11, 8, 6, 4], words="shv", h_rk3=6.4e-7),

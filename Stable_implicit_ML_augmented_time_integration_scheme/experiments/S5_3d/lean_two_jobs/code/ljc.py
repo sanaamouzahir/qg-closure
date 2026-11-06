@@ -12,11 +12,12 @@ Cases (everything not named here is the parent setup file, verbatim; read from t
           old strong-heater physical window 3393 x h_RK3(H1_64) (lowq.CASES H1_64), W = round(T_phys / h_RK3).
   TGC_64  parent = TGVL (P3_physics_variety TGV_M0.35_dT0.5_g1.667_kappa0.05T3_mu1e-6/runs/N64_t4.5/setup/
           case_TGV_k2_64.json + numerical_setup.json), ONLY the conductivity coefficient kappa0 changes (0.05 -> the
-          rule below).  Spin-up t = 0 -> t0 = 1.2 by RK3 (integrators/baseline/rk3.make_rk3) on the PRODUCTION f
-          (ctx16 operators, no smooth flux) at the constant step 1.2 / ceil(1.2 / h_RK3(kappa0, u(0))), finiteness
-          guard every GUARD_EVERY steps (last clean + first bad dumped), resumable checkpoints.  h_RK3 of the case =
-          recomputed at the spun-up state.  Window: the old TGV window 2000 x h_RK3(TGVL_64); W = round(T_phys / h);
-          if 4 W > 4e6 (the reference's h/4 step count), W = 1e6 and the shortening is recorded.
+          rule below).  Spin-up(s) t = 0 -> t0 = 1.2 by RK3 (integrators/baseline/rk3.make_rk3) on the PRODUCTION f
+          (ctx16 operators, no smooth flux) at the constant step 1.2 / ceil(1.2 / h_RK3(kappa, u(0))), finiteness
+          guard every GUARD_EVERY steps (last clean + first bad dumped), resumable checkpoints + reusable final state
+          per kappa.  h_RK3 of the case = recomputed at the spun-up state; every process carries the RECORD's h_RK3
+          bit for bit (rebuilt h within 1e-12, then pinned; sfc.apply_smooth compares h exactly).  Window: the old
+          TGV window 2000 x h_RK3(TGVL_64); W = round(T_phys / h); if 4 W > 4e6 (the reference's h/4 step count), W = 1e6 and the shortening is recorded.
   Numerics of both: the ctx16 S5 wiring builder (ctx16.make_ctx: e2_wrapper.build_residual + e6_core.Ops; the
   reconstruction swapped to the linear UPWIND5 in memory, as E17's LinState does for every E31 case incl. H1_64 and
   TGVL_64; limiters as in the setup file).  The heater: ctx16.State16 builds its residual with heater=False, so a
@@ -25,10 +26,14 @@ Cases (everything not named here is the parent setup file, verbatim; read from t
   h_RK3 = 0.9 x 2.51 / |lambda_max(J(u))|, 40 power iterations (seed 7001), on operators traced at dt = 1.0 -- the
   make_ctx rule; at a state other than the IC (_ctx_at) the same rule is re-applied there.
 
-kappa0 rule (TGC; the brief's reading of the spec, recorded in the setup record): choose kappa0 so that the acoustic CFL
-at dt = 100 h_RK3(kappa0) is 0.25 at u(0) (100 = TGVL's largest old rung dt / h_RK3).  acfl(dt) = smax(u) dt / min(dx)
-(s5_run's definition).  k1 = TRIAL x acfl_100(TRIAL) / 0.25, k2 = k1 x acfl_100(k1) / 0.25, kappa0 = k2 rounded to 4
-significant digits.  Refused when k1 or kappa0 is outside [0.5, 4.5].
+kappa0 rule (TGC; the brief's reading of the spec + the review fix, recorded in the setup record): choose kappa0 so
+that the acoustic CFL at dt = 100 h_RK3(kappa0) is 0.25 AT THE DEVELOPED START (100 = TGVL's largest old rung dt /
+h_RK3); acfl(dt) = smax(u) dt / min(dx) (s5_run's definition).  (a) one spin-up from u(0) to t0 = 1.2 at the trial
+kappa 1.5; (b) at that spun-up state (contexts rebuilt there, only kappa swapped): k1 = 1.5 acfl_100(1.5) / 0.25,
+k2 = k1 acfl_100(k1) / 0.25, kappa0 = k2 to 4 significant digits; (c) kappa0 within 1 % of the trial -> kappa0 = the
+trial and the trial spin-up is the start; else a second spin-up from u(0) at kappa0 and h_RK3 recomputed there;
+(d) acfl_100 at the final start recorded, flagged (not refused) when more than 10 % from 0.25.  Refused when k1 or
+kappa0 is outside [0.5, 4.5].  LJC_DRY=1: calibrated at u(0) (no spin-up), the band recorded, never refused.
 Rungs (both): N = 4, then N <- max(round_half_up(1.4 N), N + 1) while acfl(T_window / N) > 0.5 at the start state; the
 first rung with acfl <= 0.5 is included.  Registered in DESCENDING N (the foc / lowq registry convention).
 Heat number per rung: r_cv = dt kappa_max sum_d 1/dx_d^2, kappa = lambda(T)/(rho c_v), r_cp = r_cv / gamma (lowq.heat_cfl's
@@ -77,7 +82,11 @@ H_TOL = 1e-12                                  # rebuilt h_RK3 vs the record (re
 IC_TOL = 1e-12                                 # JAX-Fluids u(0) vs the numpy IC (rel l2, max over fields)
 N0, GROWTH, ACFL_STOP = 4, 1.4, 0.5
 K_TRIAL, K_TARGET, K_REF_M, K_LO, K_HI = 1.5, 0.25, 100, 0.5, 4.5
-START_RULE = "half2"                           # the parents' s5_run start rule (H1_64, TGVL_64); see report
+K_SAME = 0.01                                  # kappa0 within 1 % of the trial: no second spin-up
+K_FLAG = 0.1                                   # acfl(100 h) at the final start > 10 % off 0.25: flagged
+RUNG_WORDS = ("N = 4, x1.4 (half-up, strictly increasing) while acfl(T_window / N) > 0.5 at the start "
+              "(pre-warm-up), the first acfl <= 0.5 included; acfl = smax(u0) dt / min dx")
+START_RULE = "half2"                           # the parents' s5_run start rule (H1_64, TGVL_64)
 GUARD_EVERY, CKPT_EVERY = 100, 5000
 DRY_ENV = "LJC_DRY"
 STOCK0 = "h4_%06d.npy" % 0
@@ -304,20 +313,34 @@ def kappa_check(k, what):
     return k
 
 
-def kappa_calibrate(measure, trial=K_TRIAL, target=K_TARGET, final=True):
-    """measure(kappa) -> acoustic CFL at dt = K_REF_M h_RK3(kappa) at u(0).  k1 = trial acfl(trial) / target,
-    k2 = k1 acfl(k1) / target, kappa0 = k2 to 4 significant digits (final False: stop after measuring k1)."""
+def kappa_calibrate(measure, trial=K_TRIAL, target=K_TARGET, refuse=True):
+    """measure(kappa) -> acoustic CFL at dt = K_REF_M h_RK3(kappa) at the calibration state.  k1 = trial acfl(trial) /
+    target, k2 = k1 acfl(k1) / target, k2r = k2 to 4 significant digits; kappa0 = trial when |k2r - trial| <= K_SAME
+    trial (no second spin-up), else k2r (respin True).  refuse: k1 and kappa0 outside [K_LO, K_HI] -> Refused; refuse
+    False (dry run): recorded only (in_band flags)."""
     c0 = float(measure(trial))
-    k1 = kappa_check(trial * c0 / target, "k1")
+    k1 = trial * c0 / target
+    if refuse:
+        kappa_check(k1, "k1")
     c1 = float(measure(k1))
-    out = dict(trial=trial, acfl100_trial=c0, k1=k1, acfl100_k1=c1, target=target, ref_m=K_REF_M,
-               rule="acfl(dt = %d h_RK3(kappa)) = smax(u(0)) dt / min dx; k1 = trial acfl(trial) / %g, k2 = k1 acfl(k1)"
-                    " / %g, kappa0 = k2 to 4 significant digits; refused outside [%g, %g]" % (
-                        K_REF_M, target, target, K_LO, K_HI))
     k2 = k1 * c1 / target
-    out["k2"] = k2
-    out["kappa0"] = kappa_check(float("%.4g" % k2), "kappa0")
-    return out
+    k2r = float("%.4g" % k2)
+    respin = abs(k2r - trial) > K_SAME * trial
+    kappa0 = k2r if respin else trial
+    if refuse:
+        kappa_check(kappa0, "kappa0")
+    return dict(trial=trial, acfl100_trial=c0, k1=k1, acfl100_k1=c1, k2=k2, k2_rounded=k2r, kappa0=kappa0,
+                respin=respin, target=target, ref_m=K_REF_M, refused_outside_band=bool(refuse),
+                in_band=dict(k1=K_LO <= k1 <= K_HI, kappa0=K_LO <= kappa0 <= K_HI),
+                rule="acfl(dt = %d h_RK3(kappa)) = smax(u) dt / min dx at the calibration state; k1 = trial acfl(trial)"
+                     " / %g, k2 = k1 acfl(k1) / %g, kappa0 = k2 to 4 significant digits, = the trial when within %g %% "
+                     "of it; refused outside [%g, %g]" % (K_REF_M, target, target, 100 * K_SAME, K_LO, K_HI))
+
+
+def acfl100_flag(c, target=K_TARGET, tol=K_FLAG):
+    """record-only flag: the final start's acfl(100 h_RK3) more than tol (relative) from the target"""
+    return dict(acfl100=c, target=target, rel_dev=abs(c - target) / target, flagged=abs(c - target) > tol * target,
+                tol=tol)
 
 
 def config_of(rec):
@@ -406,9 +429,26 @@ def _power(jv, u, n=NPOWER):
     return lam
 
 
-def _ctx_at(cx, u, t):
+def _rebuild_ops(cx, h):
+    """cx's operators rebuilt on the same state at h_RK3 = h exactly (the residual closes over dt)"""
+    import ctx16
+    ctx16._paths()
+    import e6_core as C
+    import kcache
+    cx.S.h_rk3 = float(h)
+    ops = C.Ops(cx.S)
+    assert ops.sc is not None, ops.scalar_error
+    C.install_temperature_jvp(ops.sc)
+    kcache.new_context(ops)
+    cx.ops = ops
+    cx.info = dict(cx.info, h_rk3=cx.S.h_rk3)
+    return cx
+
+
+def _ctx_at(cx, u, t, h_pin=None):
     """the context of cx rebuilt at the state u, time t, with h_RK3 recomputed THERE by make_ctx's rule (operators
-    traced at dt = 1.0 for the power iteration, then rebuilt at the final h)"""
+    traced at dt = 1.0 for the power iteration).  h_pin: the measured h must equal it to H_TOL (relative), else
+    Refused, and the final operators are built at h_pin EXACTLY (sfc.apply_smooth compares h bit for bit)"""
     import ctx16
     ctx16._paths()
     import e6_core as C
@@ -421,7 +461,15 @@ def _ctx_at(cx, u, t):
     ops0 = C.Ops(S)
     lam = _power(ops0._jC, S.u)
     del ops0
-    S.h_rk3 = H_FAC / lam
+    h_meas = H_FAC / lam
+    if h_pin is not None:
+        hp = float(h_pin)
+        if not abs(h_meas - hp) <= H_TOL * hp:
+            raise Refused("%s: h_RK3 %r at the start differs from the record's %r by more than %g (relative)" % (
+                cx.case_name, h_meas, hp, H_TOL))
+        S.h_rk3 = hp
+    else:
+        S.h_rk3 = h_meas
     ops = C.Ops(S)
     assert ops.sc is not None, ops.scalar_error
     C.install_temperature_jvp(ops.sc)
@@ -433,7 +481,7 @@ def _ctx_at(cx, u, t):
     out.norm_weights = S6.Norm(S.u).w
     out.lambda_max = lam
     out.recon_info = cx.recon_info
-    out.info = dict(cx.info, h_rk3=S.h_rk3, t0=S.t, lambda_max=lam,
+    out.info = dict(cx.info, h_rk3=S.h_rk3, h_rk3_measured=h_meas, t0=S.t, lambda_max=lam,
                     declared="state = the spun-up start (t0 %r); h = 0.9 * 2.51 / |lambda_max| there" % S.t)
     return out
 
@@ -571,6 +619,30 @@ def _save_start(root, label, u):
     return dict(path=p, sha256=sha256_file(p))
 
 
+def _heater_check(arr, N=N_GRID):
+    """the heater buffer: (5, N, N, N) with only the energy row non-zero and its max = 8.36 exp(-3 / (128^2 0.005))
+    (the 8 cell centres nearest 1/2, |x - 1/2|^2 = 3 (1/128)^2 at N = 64) to 1e-12 rel, else Refused.  Another layout:
+    the values are recorded, verified False (no gate)."""
+    import numpy as np
+    a = np.asarray(arr, dtype=np.float64)
+    xc = (np.arange(N) + 0.5) / N
+    x, y, z = np.meshgrid(xc, xc, xc, indexing="ij")
+    q = 8.36 * np.exp(-((x - 0.5) ** 2 + (y - 0.5) ** 2 + (z - 0.5) ** 2) / 0.005)
+    want = 8.36 * math.exp(-3.0 / ((2.0 * N) ** 2 * 0.005))
+    out = dict(shape=list(a.shape), expected_energy_max=want, absmax_per_row=None, verified=False)
+    if a.shape == (5, N, N, N):
+        out["absmax_per_row"] = [float(np.abs(a[i]).max()) for i in range(5)]
+        out["energy_max"] = float(a[4].max())
+        out["energy_max_rel_dev"] = abs(out["energy_max"] - want) / want
+        out["energy_field_rel_l2_vs_formula"] = float(np.linalg.norm(a[4] - q) / np.linalg.norm(q))
+        if not (all(v == 0.0 for v in out["absmax_per_row"][:4]) and out["energy_max_rel_dev"] <= 1e-12):
+            raise Refused("SHV_64: heater buffer is not the Q10 source in the energy row only: %s" % out)
+        out["verified"] = True
+    else:
+        out.update(absmax=float(np.abs(a).max()), note="layout is not (5, N, N, N): values recorded, not verified")
+    return out
+
+
 def _setup_shv(root, dry):
     label = "SHV_64"
     parent, num, src = load_src(label)
@@ -583,24 +655,23 @@ def _setup_shv(root, dry):
     icd = ic_rel_diff(u0, case)
     if not icd["max"] <= IC_TOL:
         raise Refused("%s: JAX-Fluids u(0) differs from the numpy IC by %.3g (> %g)" % (label, icd["max"], IC_TOL))
-    import numpy as np
-    src_arr = np.asarray(cx.ops.RC.source_array())
+    heat = _heater_check(cx.ops.RC.source_array())
     nb = _numbers(label, cx, u0, SRC[label]["lam0"], W_rule=False)
+    lam_final = _power(cx.ops._jC, u0)
     _print_numbers(label, nb)
     rec = dict(label=label, words=words, h_rk3=nb["h"], h_rk3_repr=repr(nb["h"]), lambda_max=float(cx.lambda_max),
                window=nb["window"]["W"], window_rule=nb["window"], rungs=list(nb["rungs"]), rung_table=nb["table"],
                t0=float(cx.S.t), smax_start=nb["smax"], acfl_per_dt=nb["acfl_per_dt"], dx=nb["dx"],
                kappa_max_cv_start=nb["kappa_max_cv"], start_rule=START_RULE,
                ic_checks=dict(start=chk, u0_vs_numpy_ic=icd, tol=IC_TOL),
-               heater=dict(installed=True, source_max=float(src_arr.max()), source_min=float(src_arr.min()),
-                           forcing=case["forcings"]["custom_forcing"]["p"]),
+               heater=dict(heat, installed=True, forcing=case["forcings"]["custom_forcing"]["p"]),
+               lambda_max_final_ops=lam_final, interpretations=_interp(label),
                setup=dict(files=files, parent=src, recon=cx.recon_info),
                rules=dict(case="the H1 strong-heater setup verbatim except the initial condition (u 0, p 0.6, T = 1 + "
                                "3 (1/2)(1 - tanh(128 (r - 0.08))), rho = p / (R T))",
                           start="u0 = u(0), t0 = 0; the 48 h_RK3 warm-up is the sfc ref stage's",
                           window="W = round(%d x %r / h_RK3)" % (H1_WIN, H1_H),
-                          rungs="N = 4, x1.4 (half-up, strictly increasing) while acfl(T_window / N) > 0.5 at the "
-                                "start, the first acfl <= 0.5 included; acfl = smax(u0) dt / min dx",
+                          rungs=RUNG_WORDS,
                           heat="r_cv = dt kappa_max sum 1/dx^2, kappa = 0.216 T^3 / (rho c_v); r_cp = r_cv / gamma",
                           h_rk3="0.9 x 2.51 / |lambda_max(J(u0))|, 40 power iterations (ctx16.make_ctx)"))
     if not dry:
@@ -615,26 +686,39 @@ def _tgc_ctx(root, kappa, parent, num, sub):
     return _make_ctx("TGC_64", d, SRC["TGC_64"]["family"], words, heater=False), files, words
 
 
-def _spinup(root, cx, h0):
-    """RK3 on the production f from u(0) to T0_TGC at dt = T0_TGC / n, n = ceil(T0_TGC / h0); guard every GUARD_EVERY
-    steps (last clean + first bad dumped), checkpoints every CKPT_EVERY steps (resumed when they match n, dt, kappa)"""
+def _spinup(root, cx, h0, kappa):
+    """RK3 on the production f from u(0) to T0_TGC at dt = T0_TGC / n, n = ceil(T0_TGC / h0), under the context cx
+    (kappa); guard every GUARD_EVERY steps (last clean + first bad dumped); checkpoints every CKPT_EVERY steps and the
+    final state under spinup/k<kappa>/, keyed by (kappa, n, dt, h0, case file sha): resumed / reused only on a match"""
     import numpy as np
     import jax
     import jax.numpy as jnp
     from integrators.baseline import rk3 as RK
     n = int(math.ceil(T0_TGC / h0 - 1e-9))
     dt = T0_TGC / n
-    sd = os.path.join(case_dir(root, "TGC_64"), "spinup")
+    sd = os.path.join(case_dir(root, "TGC_64"), "spinup", "k%r" % float(kappa))
     os.makedirs(sd, exist_ok=True)
     pj, pu = os.path.join(sd, "ckpt.json"), os.path.join(sd, "ckpt.npy")
-    key = dict(n=n, dt_repr=repr(dt), kappa_src=str(cx.info.get("kappa")), h0_repr=repr(h0))
+    fj, fu = os.path.join(sd, "final.json"), os.path.join(sd, "final.npy")
+    key = dict(kappa_repr=repr(float(kappa)), n=n, dt_repr=repr(dt), h0_repr=repr(h0),
+               case_sha256=hashlib.sha256(json.dumps(cx.S.case, sort_keys=True).encode()).hexdigest())
+    rule = ("RK3 (integrators/baseline/rk3.make_rk3) on the PRODUCTION f (ctx16 operators at kappa %r, dt closed over "
+            "= h_RK3(kappa, u(0))), constant dt = %r / ceil(%r / h0), from u(0) at t 0" % (float(kappa), T0_TGC, T0_TGC))
+    if os.path.exists(fj) and os.path.exists(fu):
+        try:
+            fin = json.load(open(fj, encoding="utf-8"))
+            if fin.get("key") == key and sha256_file(fu) == fin.get("sha256"):
+                say("TGC spin-up kappa %r: final state reused (%s)" % (kappa, fu))
+                return jnp.asarray(np.load(fu)), dict(fin["info"], reused=True)
+        except (OSError, ValueError, KeyError):
+            pass
     k0, u = 0, cx.S.u
     if os.path.exists(pj) and os.path.exists(pu):
         try:
             ck = json.load(open(pj, encoding="utf-8"))
             if ck.get("key") == key and sha256_file(pu) == ck.get("sha256"):
                 k0, u = int(ck["k"]), jnp.asarray(np.load(pu))
-                say("TGC spin-up: resumed at step %d of %d" % (k0, n))
+                say("TGC spin-up kappa %r: resumed at step %d of %d" % (kappa, k0, n))
         except (OSError, ValueError, KeyError):
             k0, u = 0, cx.S.u
     step = RK.make_rk3(cx.ops._f, jit=jax.jit)
@@ -646,101 +730,148 @@ def _spinup(root, cx, h0):
             if not bool(jnp.all(jnp.isfinite(u))):
                 np.save(os.path.join(sd, "last_clean_step%07d.npy" % kc), np.asarray(clean))
                 np.save(os.path.join(sd, "first_bad_step%07d.npy" % k), np.asarray(u))
-                raise Refused("TGC spin-up: non-finite at step %d (t %.6g); last clean step %d dumped" % (k, k * dt, kc))
+                raise Refused("TGC spin-up kappa %r: non-finite at step %d (t %.6g); last clean step %d dumped" % (
+                    kappa, k, k * dt, kc))
             clean, kc = u, k
         if k % CKPT_EVERY == 0 and k < n:
             np.save(pu + ".tmp.npy", np.asarray(u))
             os.replace(pu + ".tmp.npy", pu)
             wjson(pj, dict(key=key, k=k, sha256=sha256_file(pu)))
-            say("TGC spin-up: step %d / %d (%.0f s)" % (k, n, time.perf_counter() - t1))
+            say("TGC spin-up kappa %r: step %d / %d (%.0f s)" % (kappa, k, n, time.perf_counter() - t1))
     jax.block_until_ready(u)
-    return u, dict(n=n, dt=dt, dt_repr=repr(dt), h0=h0, t0=T0_TGC, resumed_from=k0, wall_s=time.perf_counter() - t1,
-                   guard_every=GUARD_EVERY,
-                   rule="RK3 (integrators/baseline/rk3.make_rk3) on the PRODUCTION f (ctx16 operators at kappa0, "
-                        "dt closed over = h_RK3(kappa0, u(0))), constant dt = %r / ceil(%r / h0), from u(0) at t 0" % (
-                            T0_TGC, T0_TGC))
+    info = dict(kappa=float(kappa), n=n, dt=dt, dt_repr=repr(dt), h0=h0, t0=T0_TGC, resumed_from=k0,
+                wall_s=time.perf_counter() - t1, guard_every=GUARD_EVERY, rule=rule, reused=False, dir=sd)
+    np.save(fu + ".tmp.npy", np.asarray(u))
+    os.replace(fu + ".tmp.npy", fu)
+    wjson(fj, dict(key=key, sha256=sha256_file(fu), info=info))
+    return u, info
 
 
 def _setup_tgc(root, dry):
     label = "TGC_64"
     parent, num, src = load_src(label)
     k_parent = parent["material_properties"]["transport"]["thermal_conductivity"]["value"]
+    import ctx16
     probes = {}
+    hold = {}
 
-    def measure(k):
-        cx, files, _ = _tgc_ctx(root, k, parent, num, os.path.join("calib", "k%.6g" % k))
-        smax = float(__import__("ctx16").smax_fn(cx)(cx.S.u))
+    def ic_checks(cx, k):
+        chk = check_start(cx.S.u, label + " u(0)")             # the IC STOP comes before any kappa message
+        icd = ic_rel_diff(cx.S.u, tgc_case(parent, k))
+        if not icd["max"] <= IC_TOL:
+            raise Refused("%s: JAX-Fluids u(0) differs from the numpy IC by %.3g (> %g)" % (label, icd["max"], IC_TOL))
+        return chk, icd
+
+    def probe(k, cx, u, where):
+        smax = float(ctx16.smax_fn(cx)(u))
         rate = smax / min(float(x) for x in cx.ops.sc.dx)
         c = rate * K_REF_M * float(cx.S.h_rk3)
-        probes[repr(k)] = dict(kappa=k, h_rk3=float(cx.S.h_rk3), lambda_max=float(cx.lambda_max), smax_u0=smax,
-                               acfl100=c, files=files)
-        say("TGC calibration: kappa %.6g h_RK3 %.6g acfl(100 h) %.4f" % (k, cx.S.h_rk3, c))
-        probes["_last_cx"] = cx
+        probes[repr(k)] = dict(kappa=k, at=where, h_rk3=float(cx.S.h_rk3), lambda_max=float(cx.lambda_max),
+                               smax=smax, acfl100=c)
+        say("TGC calibration (%s): kappa %.6g h_RK3 %.6g acfl(100 h) %.4f" % (where, k, cx.S.h_rk3, c))
         return c
 
-    if dry:                                       # two lambda_max evaluations: trial and k1 (no kappa0 build)
-        c0 = measure(K_TRIAL)
-        k1 = kappa_check(K_TRIAL * c0 / K_TARGET, "k1")
-        c1 = measure(k1)
-        cal = dict(trial=K_TRIAL, acfl100_trial=c0, k1=k1, acfl100_k1=c1, k2=k1 * c1 / K_TARGET,
-                   note="DRY: kappa0 not built; the u(0) numbers below are at k1 (the k1 context reused)")
-        cal["kappa0"] = kappa_check(float("%.4g" % cal["k2"]), "kappa0")
-        kap = k1
-        cx, files = probes.pop("_last_cx"), probes[repr(k1)]["files"]
+    if dry:                                       # u(0) calibration, two lambda_max evaluations, no spin-up
+        def measure_ic(k):
+            cx, files, _ = _tgc_ctx(root, k, parent, num, os.path.join("calib", "k%r" % float(k)))
+            if not hold:
+                hold["ic"] = ic_checks(cx, k)
+            hold.update(cx=cx, files=files, k=k)
+            return probe(k, cx, cx.S.u, "u(0) [DRY]")
+        cal = kappa_calibrate(measure_ic, refuse=False)
+        cal["calibrated_at"] = "u(0) (DRY run: no spin-up; NOT the production rule)"
+        say("TGC DRY: kappa0 %r is the u(0) value (k1 %.6g, k2 %.6g); band [%g, %g]: %s (record only in dry mode)" % (
+            cal["kappa0"], cal["k1"], cal["k2"], K_LO, K_HI, cal["in_band"]))
+        cx, files, kap = hold["cx"], hold["files"], hold["k"]
+        chk0, icd = hold["ic"]
+        nb0 = _numbers(label, cx, cx.S.u, kap, W_rule=True)
+        st0 = _stiffness(cx, cx.S.u, nb0["acfl_per_dt"])
+        _print_numbers(label, nb0, extra=" [DRY, at u(0), kappa k1 %.6g; lambda_diff/lambda_ac %.4g; "
+                                         "lambda_max/(smax/dx) %.4g]" % (kap, st0["ratio_diff_over_ac"],
+                                                                         st0["ratio_lambda_max_over_acoustic_rate"]))
+        return dict(label=label, kappa0=cal["kappa0"], kappa_parent=k_parent, kappa_calibration=dict(cal, probes=probes),
+                    at_u0=dict(numbers=nb0, stiffness=st0, start=chk0, u0_vs_numpy_ic=icd, tol=IC_TOL, kappa=kap),
+                    setup=dict(files=files, parent=src, recon=cx.recon_info), start_rule=START_RULE,
+                    interpretations=_interp(label),
+                    note="DRY: no spin-up; kappa0 calibrated at u(0); the case numbers are at u(0), kappa k1")
+    # (a) one spin-up from u(0) at the trial kappa
+    cx_t, files_t, _ = _tgc_ctx(root, K_TRIAL, parent, num, os.path.join("calib", "k%r" % float(K_TRIAL)))
+    chk0, icd = ic_checks(cx_t, K_TRIAL)
+    u_t, spin_t = _spinup(root, cx_t, float(cx_t.S.h_rk3), K_TRIAL)
+    chk_t = check_start(u_t, label + " spun-up start (trial kappa)")
+
+    # (b) the k1 / k2 fixed point AT the spun-up state (contexts rebuilt there, only kappa swapped)
+    def measure(k):
+        if k == K_TRIAL:
+            cx = cx_t
+        else:
+            cx, _, _ = _tgc_ctx(root, k, parent, num, os.path.join("calib", "k%r" % float(k)))
+        return probe(k, _ctx_at(cx, u_t, T0_TGC), u_t, "the trial-kappa spun-up state t %r" % T0_TGC)
+    cal = kappa_calibrate(measure, refuse=True)
+    cal["calibrated_at"] = "the developed start t0 = %r (spin-up at the trial kappa %r)" % (T0_TGC, K_TRIAL)
+    kap = cal["kappa0"]
+    import gc
+    gc.collect()
+    # (c) the case context at kappa0; a second spin-up only when kappa0 differs from the trial by > K_SAME
+    cx, files, _ = _tgc_ctx(root, kap, parent, num, "setup")
+    if cal["respin"]:
+        chk0, icd = ic_checks(cx, kap)
+        u, spin = _spinup(root, cx, float(cx.S.h_rk3), kap)
     else:
-        cal = kappa_calibrate(measure)
-        kap = cal["kappa0"]
-        probes.pop("_last_cx")
-        import gc
-        gc.collect()
-        cx, files, _ = _tgc_ctx(root, kap, parent, num, "setup")
-    words = "conduction-dominated Taylor-Green (TGVL, kappa0 %r T^3)" % cal["kappa0"]
-    tg = tgc_case(parent, kap)
-    u_ic = cx.S.u
-    chk0 = check_start(u_ic, label + " u(0)")
-    icd = ic_rel_diff(u_ic, tg)
-    if not icd["max"] <= IC_TOL:
-        raise Refused("%s: JAX-Fluids u(0) differs from the numpy IC by %.3g (> %g)" % (label, icd["max"], IC_TOL))
-    nb0 = _numbers(label, cx, u_ic, kap, W_rule=True)
-    st0 = _stiffness(cx, u_ic, nb0["acfl_per_dt"])
-    cfl100_k0 = nb0["acfl_per_dt"] * K_REF_M * nb0["h"]
-    _print_numbers(label, nb0, extra=" [at u(0), kappa %.6g; acfl(100 h) %.4f; lambda_diff/lambda_ac %.4g; "
-                                     "lambda_max/(smax/dx) %.4g]" % (kap, cfl100_k0, st0["ratio_diff_over_ac"],
-                                                                     st0["ratio_lambda_max_over_acoustic_rate"]))
-    say("TGC kappa0 %r (k1 %.6g, k2 %.6g)" % (cal["kappa0"], cal["k1"], cal["k2"]))
-    rec = dict(label=label, words=words, kappa0=cal["kappa0"], kappa0_repr=repr(cal["kappa0"]), kappa_parent=k_parent,
-               kappa_calibration=dict(cal, probes=probes, acfl100_at_kappa0_u0=cfl100_k0),
-               at_u0=dict(numbers=nb0, stiffness=st0, start=chk0, u0_vs_numpy_ic=icd, tol=IC_TOL),
-               setup=dict(files=files, parent=src, recon=cx.recon_info), start_rule=START_RULE)
-    if dry:
-        rec.update(h_rk3_u0=nb0["h"], window_u0=nb0["window"]["W"], rungs_u0=list(nb0["rungs"]),
-                   note="DRY: no spin-up; the case numbers are at u(0), kappa k1")
-        return rec
-    u, spin = _spinup(root, cx, float(cx.S.h_rk3))
+        if files["case.json"]["sha256"] != files_t["case.json"]["sha256"]:
+            raise Refused("%s: kappa0 = the trial but the setup case file differs from the trial's" % label)
+        u, spin = u_t, dict(spin_t, note="kappa0 = the trial kappa: the trial spin-up IS the start")
     chk = check_start(u, label + " spun-up start")
     cx2 = _ctx_at(cx, u, T0_TGC)
     nb = _numbers(label, cx2, u, kap, W_rule=True)
     st = _stiffness(cx2, u, nb["acfl_per_dt"])
-    _print_numbers(label, nb, extra=" [at the spun-up start t0 %r]" % T0_TGC)
-    rec.update(h_rk3=nb["h"], h_rk3_repr=repr(nb["h"]), lambda_max=float(cx2.lambda_max), window=nb["window"]["W"],
-               window_rule=nb["window"], rungs=list(nb["rungs"]), rung_table=nb["table"], t0=T0_TGC,
-               smax_start=nb["smax"], acfl_per_dt=nb["acfl_per_dt"], dx=nb["dx"], kappa_max_cv_start=nb["kappa_max_cv"],
-               stiffness_start=st, spinup=spin, ic_checks=dict(start=chk, u0_ic=chk0, u0_vs_numpy_ic=icd, tol=IC_TOL),
-               start=_save_start(root, label, u),
-               rules=dict(case="the TGVL setup verbatim except the conductivity coefficient (%s -> %r T^3)" % (
-                   k_parent, cal["kappa0"]), kappa0=cal["rule"],
-                   start="spin-up t 0 -> %r (see spinup.rule); h_RK3 recomputed at the spun-up state" % T0_TGC,
-                   window="W = round(%d x %r / h_RK3); 4 W > %g -> W = %d" % (TGVL_WIN, TGVL_H, REF_CAP, REF_SHORT),
-                   rungs="N = 4, x1.4 (half-up, strictly increasing) while acfl(T_window / N) > 0.5 at the start, "
-                         "the first acfl <= 0.5 included; acfl = smax(u0) dt / min dx",
-                   heat="r_cv = dt kappa_max sum 1/dx^2, kappa = kappa0 T^3 / (rho c_v); r_cp = r_cv / gamma"))
-    return rec
+    lam_final = _power(cx2.ops._jC, u)
+    flag = acfl100_flag(nb["acfl_per_dt"] * K_REF_M * nb["h"])
+    words = "conduction-dominated Taylor-Green (TGVL, kappa0 %r T^3)" % kap
+    _print_numbers(label, nb, extra=" [at the spun-up start t0 %r, kappa0 %r; acfl(100 h) %.4f%s; lambda_diff/"
+                                    "lambda_ac %.4g]" % (T0_TGC, kap, flag["acfl100"],
+                                                         " FLAGGED (more than 10 pct from 0.25)" if flag["flagged"]
+                                                         else "", st["ratio_diff_over_ac"]))
+    return dict(label=label, words=words, kappa0=kap, kappa0_repr=repr(kap), kappa_parent=k_parent,
+                kappa_calibration=dict(cal, probes=probes, acfl100_final_start=flag),
+                at_u0=dict(start=chk0, u0_vs_numpy_ic=icd, tol=IC_TOL), trial_spinup=dict(spin_t, start=chk_t),
+                h_rk3=nb["h"], h_rk3_repr=repr(nb["h"]), lambda_max=float(cx2.lambda_max),
+                lambda_max_final_ops=lam_final, window=nb["window"]["W"], window_rule=nb["window"],
+                rungs=list(nb["rungs"]), rung_table=nb["table"], t0=T0_TGC, smax_start=nb["smax"],
+                acfl_per_dt=nb["acfl_per_dt"], dx=nb["dx"], kappa_max_cv_start=nb["kappa_max_cv"],
+                stiffness_start=st, spinup=spin, ic_checks=dict(start=chk, u0_ic=chk0, u0_vs_numpy_ic=icd, tol=IC_TOL),
+                start=_save_start(root, label, u), setup=dict(files=files, parent=src, recon=cx.recon_info),
+                start_rule=START_RULE, interpretations=_interp(label),
+                rules=dict(case="the TGVL setup verbatim except the conductivity coefficient (%s -> %r T^3)" % (
+                    k_parent, kap), kappa0=cal["rule"] + "; calibrated at the developed start t0 = %r (spin-up at "
+                                                          "the trial kappa %r)" % (T0_TGC, K_TRIAL),
+                    start="spin-up t 0 -> %r at kappa0 (see spinup.rule); h_RK3 recomputed at the spun-up state" %
+                          T0_TGC,
+                    window="W = round(%d x %r / h_RK3); 4 W > %g -> W = %d" % (TGVL_WIN, TGVL_H, REF_CAP, REF_SHORT),
+                    rungs=RUNG_WORDS,
+                    heat="r_cv = dt kappa_max sum 1/dx^2, kappa = kappa0 T^3 / (rho c_v); r_cp = r_cv / gamma"))
+
+
+def _interp(label):
+    out = dict(start_rule="%s: the parent case's s5_run start rule (H1_64 / TGVL_64); g10 rule: ramp K=4 is the hot "
+                          "bump's only" % START_RULE,
+               rung_cfls="the rung acoustic CFLs / heat numbers are measured at the PRE-warm-up start (u0 of this "
+                         "record); sfc ref adds 48 h_RK3 of warm-up before every run")
+    if label == "TGC_64":
+        out["window_cap"] = ("the reference holds 4 W steps (h_RK3/4); 'more than 4e6' read as 4 W > %g -> W = %d "
+                             "(recorded as window_rule.shortened)" % (REF_CAP, REF_SHORT))
+        out["kappa0"] = ("'largest rung at acoustic CFL ~0.25' read as acfl(100 h_RK3(kappa0)) = 0.25 at the developed "
+                         "start (100 = TGVL's largest old rung dt / h_RK3); the new rungs' N = 4 rung is far above it")
+    else:
+        out["window_cap"] = "no step cap applied (the brief applies it to TGC only)"
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ rebuild from record
 def build_case(label, cend=None):
-    """the case from its complete setup record: start state = the saved file (sha-checked), h_RK3 rebuilt must equal
-    the record's to H_TOL (relative), else Refused"""
+    """the case from its complete setup record: start state = the saved file (sha-checked); the rebuilt h_RK3 must
+    equal the record's to H_TOL (relative), else Refused; the case then carries the RECORD's h bit for bit (the final
+    operators are built at it: sfc.apply_smooth compares h exactly)"""
     import numpy as np
     _jax()
     import jax.numpy as jnp
@@ -753,16 +884,24 @@ def build_case(label, cend=None):
             raise Refused("%s: setup file %s changed since setup" % (label, f["path"]))
     d = os.path.dirname(rec["setup"]["files"]["case.json"]["path"])
     u_st = np.load(st["path"])
+    hr = float(rec["h_rk3"])
+    if repr(hr) != rec["h_rk3_repr"]:
+        raise Refused("%s: the record's h_RK3 does not round-trip (%r vs %s)" % (label, hr, rec["h_rk3_repr"]))
     cx = _make_ctx(label, d, SRC[label]["family"], rec["words"], heater=SRC[label]["heater"])
     if label == "SHV_64":
         if not np.array_equal(np.asarray(cx.S.u), u_st):
             raise Refused("%s: the rebuilt u(0) is not the stored start state bit for bit" % label)
+        h = float(cx.S.h_rk3)
+        if not abs(h - hr) <= H_TOL * hr:
+            raise Refused("%s: rebuilt h_RK3 %r differs from the record's %r by more than %g (relative)" % (
+                label, h, hr, H_TOL))
+        if h != hr:
+            _rebuild_ops(cx, hr)
+        cx.info["h_rk3_measured"] = h
     else:
-        cx = _ctx_at(cx, jnp.asarray(u_st), float(rec["t0"]))
-    h, hr = float(cx.S.h_rk3), float(rec["h_rk3"])
-    if not abs(h - hr) <= H_TOL * hr:
-        raise Refused("%s: rebuilt h_RK3 %r differs from the record's %r by more than %g (relative)" % (
-            label, h, hr, H_TOL))
+        cx = _ctx_at(cx, jnp.asarray(u_st), float(rec["t0"]), h_pin=hr)
+    if float(cx.S.h_rk3) != hr:
+        raise Refused("%s: the case h_RK3 %r is not the record's %r bit for bit" % (label, cx.S.h_rk3, hr))
     cs = _case(label, cx, u_st, rec["t0"], stock_dir(root, label), rec, cend)
     cs.info.update(h_rk3_record=hr, setup_record=record_path(root, label), start_sha256=st["sha256"],
                    kappa0=rec.get("kappa0"))
