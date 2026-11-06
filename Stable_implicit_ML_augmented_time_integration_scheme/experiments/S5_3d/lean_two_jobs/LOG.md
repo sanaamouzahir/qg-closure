@@ -126,3 +126,20 @@ Spec: experiments/S5_3d/spec/LEAN_TWO_JOBS_spec.md (v1 + Job 1 v2, 6 Nov). Super
   each). Total ~30-60 h wall: likely past the 2-day limit once; USR1 -> requeue resumes from the markers (restart cap 20).
 - READY (do not submit until Sanaa rules; a separate run folder, so it can never collide with the held 28115352):
   P=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs; R=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/lean_two_jobs/run_ltj1v3; T=/home/sanaamz/s5_trees/bb86d9ab/Stable_implicit_ML_augmented_time_integration_scheme; mkdir -p $R/log && cd $T/experiments/S5_3d/lean_two_jobs && sbatch -o $R/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,LTJ_OUT=$R,LTJ_WORK=$P/work/run_ltj1v3,LTJ_LASTFIELD=$P/lastfield/run_ltj1v3,LTJ_MON=$P/monitor/run_ltj1v3,LTJ_DUMP=$P/dumps/run_ltj1v3,LTJ_CASE_ROOT=$P/cases/run_ltj1v3,LTJ_PRICE_ROOT=$P/prices/run_ltj1v3 ltj1.slurm
+
+## D6. 6 Nov: Sanaa "cancel and resubmit the corrected trimmed version (3)"
+- 28115352 CANCELLED (Sanaa-authorised; sacct CANCELLED). The D5 ready line (bb86d9ab, 4 x 1.4^k) is superseded, never run.
+- Commit 310a5295: fine rungs dt = 16 x 1.4^k h_RK3 (N = round(W / dt), duplicates dropped, to the first acoustic CFL
+  >= 0.5), union with the coarse rungs, every rung with acoustic CFL > 1.5 dropped; record-rule refusal (RUNG_WORDS now
+  'TRIMMED ...': records of both earlier builds refused) and < 3-step refusal kept. Fresh review: no CRITICAL / MAJOR.
+  Minor noted: the price dt stays the middle of the UNFILTERED coarse ladder (unchanged rule); for TGC it may be a dropped
+  (CFL > 1.5) dt -- prices are per-component unit prices, recorded with their dt.
+- Dry 28120433 (tree 310a5295): scheduler 15/15, gates + preflight rc 0, budget 0.95 refused rc 4, both setups rc 0.
+  - SHV_64 (h_RK3 6.7395e-07, W 56129): 22 rungs N 3508 2506 1790 1278 913 652 466 333 238 170 121 87 62 44 32 23 16 12
+    11 8 6 4 = dt/h_RK3 16.0 ... 14032, acoustic CFL 0.0014 ... 1.21 (~12 300 arm steps).
+  - TGC_64 (u(0) DRY proxy; runtime values from the developed start): 13 rungs N 1857 1326 947 677 483 345 247 176 157
+    126 112 80 57 = dt/h_RK3 16.0 ... 521, CFL 0.040 ... 1.30 (~6 600 arm steps).
+- Wall estimate: arms ~1-3.5 h (SHV) + ~0.5-2 h (TGC); references ~5.5 h (SHV, critical) / ~3 h (TGC) + TGC spin-up(s)
+  1-2.5 h; comparator searches over up to ~22 error levels x 2 norms x 4 methods ~5-15 h (parallel). Total ~15-30 h.
+- SUBMITTED Job 1 = 28121460 (ltj1_3d, tree s5_trees/310a5295, run folders run_ltj1t: OUT experiments/S5_3d/lean_two_jobs/
+  run_ltj1t, pool .../{work,lastfield,monitor,dumps,cases,prices}/run_ltj1t). Our GPU jobs: 28112997 (job 2) + 28121460.
