@@ -30,3 +30,12 @@ Hence the sensitivity arm σ = 1 (gentler θ) beside σ = 0.25 in the validation
 spv.py (aux / march / pos / ladder) + spv_report.py + spv.slurm; ol.h3 unchanged for the orders (job 28030008's
 settings: c0 100, lead 24, window 48, Δt/h 2 4 8, RK3 0.5 1 2, floor 2e-11). Flux variants as the two full-job chains
 (validation parameters at the run's start state: d = 0.1 mean c, α₀ = max wave speed, the order-loss rules).
+
+## D4. Review, commit, deploy attempt (5 Nov late)
+- Fresh-context review (closure-reviewer): no CRITICAL. MAJOR fixed: the report passed a ladder run that stopped
+  before the window (now status ok and t_end = window required). MINOR fixed: aux line end built on the arm's flux;
+  wave time-outs 25 / 35 / 15 min. Commits c01b3939 (code) + f3492d8b (22 sha gates), pushed without force.
+- Deploy to s5_trees/f3492d8b FAILED before sending: scratchpad deploy_safe.sh called the wrapper from Git Bash without
+  MSYS_NO_PATHCONV=1 (path translated, "No such file"). The next wrapper call returned ORCD_SOCKET_DOWN (exit 99):
+  STOP. Nothing submitted. Next: fresh socket, deploy with MSYS_NO_PATHCONV=1, DRYRUN=1 bash spv.slurm, submit when
+  fewer than 2 of our GPU jobs run.
