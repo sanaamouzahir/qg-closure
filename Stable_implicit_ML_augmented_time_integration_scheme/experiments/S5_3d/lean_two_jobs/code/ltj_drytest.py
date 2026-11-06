@@ -153,10 +153,10 @@ def main(work):
     for nm, cfg, env in (("budget 0.95", cfg_of(T6, budget=0.95), None),
                          ("memory fraction set", cfg_of(T6), {"XLA_PYTHON_CLIENT_MEM_FRACTION": "0.22"}),
                          ("PREALLOCATE unset", cfg_of(T6), {"XLA_PYTHON_CLIENT_PREALLOCATE": None}),
-                         ("first wave 6 x 12000 > 0.92 card", cfg_of(T6), None)):
+                         ("first wave 6 x 12000 > 0.92 card", cfg_of(T6, declared_mib={"a": 12000}), None)):
         rc, d = run(work, "pre", cfg, env=env, cmd="preflight")
         check("6 preflight refuses %s (exit 4)" % nm, rc == 4, "rc %s" % rc)
-    rc, d = run(work, "pre", cfg_of(T6[:3]), cmd="preflight")
+    rc, d = run(work, "pre", cfg_of(T6[:3], declared_mib={"a": 12000}), cmd="preflight")
     check("6 preflight accepts 3 x 12000 (exit 0)", rc == 0, "rc %s" % rc)
     nb = sum(1 for _n, v in RES if not v)
     print("DRYTEST %s (%d checks, %d failed)" % ("ALL OK" if not nb else "FAILED", len(RES), nb), flush=True)
