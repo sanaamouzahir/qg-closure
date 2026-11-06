@@ -10,8 +10,7 @@
 #      resume, all-fail exit 10, TERM (the USR1 path) exit 0 + rerun, foreign memory hold, preflight refusals exit 4
 #   B. the job body for job 2 (and job 1) up to the preflight: the tree's full gates, the config, the preflight (sim card);
 #      and the body REFUSING an oversubscribed configuration (LTJ_BUDGET 0.95 -> exit 4)
-#   C. JAX on CPU: the probe + finiteness guard on the real f (selftest H1_64) and the one-step production identity
-#      (ident H1_64, TGVL_64) against the stored production references
+#   C. (none: E31 contexts need a GPU; see below)
 #   D. job 1 only: the new cases' setup on CPU where feasible (LJC_DRY=1: IC checks, h_RK3, rungs; no spin-up)
 set -u
 D=${S5_CODE_ROOT:?}
@@ -41,12 +40,9 @@ export HFA_MAINCHAIN=$D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchai
 export HFA_MAINALL=$D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainall.sha256
 export S5_CODE_ROOT=$D S5_SOLVE_TOL=1e-12 S5_PIECE_FLOOR=1e-9 S5_ENFORCE_ACFL=0
 cd "$D"
-LTJ_JOB=2 $PY -B $LD/code/ltj.py selftest --case TGVL_64 --dump $W/C/dump; res "C selftest guard TGVL_64 (CPU)" $? 0
-IC="TGVL_64"; case " $JOBS " in *" 1 "*) IC="TGVL_64 H1_64";; esac
-for c in $IC; do
-  J=2; [ $c = H1_64 ] && J=1
-  LTJ_JOB=$J LTJ_CASE_ROOT=$W/C/cases $PY -B $LD/code/ltj.py ident --out $W/C/out --case $c; res "C ident $c (CPU)" $? 0
-done
+# C (removed after dry run 28109354): an E31 case context cannot be built on CPU (e31ctx.context asserts a GPU), so the
+#   probe on the real f and the one-step identity run on the GPU at the start of each job (ident tasks, seconds); the
+#   guard machinery is proven by the laptop toys (test_ltj.py) and, for job 1, by the ctx16 setup below.
 case " $JOBS " in *" 1 "*) NEWC="SHV_64 TGC_64";; *) NEWC="";; esac
 for c in $NEWC; do
   LTJ_JOB=1 LJC_DRY=1 LTJ_CASE_ROOT=$W/D/cases $PY -B $LD/code/ltj.py setup --case $c; res "D setup $c (CPU, LJC_DRY)" $? 0

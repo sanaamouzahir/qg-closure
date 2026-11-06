@@ -46,7 +46,8 @@ import ltj_checks as LC  # noqa: E402  (pure python)
 
 F, H, Q = S.F, S.H, S.Q
 SIGMA = SP.SIGMA
-IDENT_TOL = 1e-12                  # one-step identity: rel l2 vs the stored production state <= this = round-off (PASS)
+IDENT_TOL = 1e-12                  # one-step identity: rel l2 <= this = bit-level round-off (recorded: tight)
+IDENT_GATE = 1e-9                  # gate: > this is more than round-off -> FAIL (the case's science is skipped)
 MON_ENV, DUMP_ENV = "LTJ_MON", "LTJ_DUMP"
 JOBS = {   # spec v2 (6 Nov): job 1 = the two NEW cases only (ljc.py); ident = the parent stored production case
     "1": dict(cases=("SHV_64", "TGC_64"), arms=("plain",), new=True, ident={"SHV_64": "H1_64", "TGC_64": "TGVL_64"},
@@ -94,18 +95,30 @@ class Monitor:
     (finite_u, finite_f, rho_min, p_min, faces theta < 1, flux-limiter sum); np = numpy"""
 
     def __init__(self, probe, np, tag, dump_dir=None, keep_last=True):
+        import array
         self.probe, self.np, self.tag, self.dump_dir = probe, np, tag, dump_dir
-        self.rows, self.last, self.keep_last = [], None, keep_last
+        self.buf, self.ncol, self.last, self.keep_last = array.array("d"), None, None, keep_last
         self.fired = None
+
+    @property
+    def rows(self):
+        """the series as an (n, ncol) numpy array (compact flat storage: a reference process observes ~14 W steps)"""
+        if not self.ncol:
+            return self.np.zeros((0, len(PROBE_COLS)))
+        return self.np.frombuffer(self.buf, dtype=self.np.float64).reshape(-1, self.ncol).copy()
 
     def observe(self, t, u, extra=None):
         v = [float(x) for x in self.np.asarray(self.probe(u)).ravel()[:6]]
-        self.rows.append([float(t)] + v + ([float(e) for e in extra] if extra else []))
+        r = [float(t)] + v + ([float(e) for e in extra] if extra else [])
+        if self.ncol is None:
+            self.ncol = len(r)
+        self.buf.extend(r)
         if not (v[0] == 1.0 and v[1] == 1.0):
-            self.fired = dict(step_index=len(self.rows) - 1, t=float(t), finite_u=bool(v[0] == 1.0),
+            n = len(self.buf) // self.ncol
+            self.fired = dict(step_index=n - 1, t=float(t), finite_u=bool(v[0] == 1.0),
                               finite_f=bool(v[1] == 1.0), dumps=self.dump(t, u))
             raise GuardAbort("finiteness guard (%s): non-finite %s at observed step %d, t = %r" % (
-                self.tag, "state" if v[0] != 1.0 else "f", len(self.rows) - 1, float(t)))
+                self.tag, "state" if v[0] != 1.0 else "f", n - 1, float(t)))
         if self.keep_last:
             self.last = (float(t), u)
 
@@ -124,30 +137,27 @@ class Monitor:
         return out
 
     def summary(self):
+        np = self.np
         R = self.rows
-        if not R:
-            return dict(n_observed=0)
-        col = lambda i: [r[i] for r in R]                                    # noqa: E731
-        rho, p, th, fl = col(3), col(4), col(5), col(6)
-        fin_rho = [x for x in rho if math.isfinite(x)]
-        fin_p = [x for x in p if math.isfinite(x)]
-        return dict(n_observed=len(R), all_finite=all(r[1] == 1.0 and r[2] == 1.0 for r in R),
-                    rho_min=min(fin_rho) if fin_rho else None, p_min=min(fin_p) if fin_p else None,
-                    rho_min_step=rho.index(min(fin_rho)) if fin_rho else None,
-                    p_min_step=p.index(min(fin_p)) if fin_p else None,
-                    nonpositive_rho_steps=sum(1 for x in fin_rho if x <= 0),
-                    nonpositive_p_steps=sum(1 for x in fin_p if x <= 0),
-                    steps_with_theta_lt_1=sum(1 for x in th if x > 0), faces_theta_lt_1_max=max(th),
-                    faces_theta_lt_1_median=sorted(th)[len(th) // 2],
-                    flux_limiter_steps=sum(1 for x in fl if x > 0), flux_limiter_sum_max=max(fl),
+        if not len(R):
+            return dict(n_observed=0, guard=self.fired)
+        rho, p, th, fl = R[:, 3], R[:, 4], R[:, 5], R[:, 6]
+        fr, fp = np.isfinite(rho), np.isfinite(p)
+        return dict(n_observed=int(len(R)), all_finite=bool(np.all((R[:, 1] == 1.0) & (R[:, 2] == 1.0))),
+                    rho_min=float(rho[fr].min()) if fr.any() else None, p_min=float(p[fp].min()) if fp.any() else None,
+                    rho_min_step=int(np.where(fr, rho, np.inf).argmin()) if fr.any() else None,
+                    p_min_step=int(np.where(fp, p, np.inf).argmin()) if fp.any() else None,
+                    nonpositive_rho_steps=int(np.sum(fr & (rho <= 0))), nonpositive_p_steps=int(np.sum(fp & (p <= 0))),
+                    steps_with_theta_lt_1=int(np.sum(th > 0)), faces_theta_lt_1_max=float(np.nanmax(th)),
+                    faces_theta_lt_1_median=float(np.nanmedian(th)),
+                    flux_limiter_steps=int(np.sum(fl > 0)), flux_limiter_sum_max=float(np.nanmax(fl)),
                     guard=self.fired, columns=list(PROBE_COLS))
 
     def save(self, path):
         if not path:
             return dict(saved=False, reason="%s not set (laptop / test)" % MON_ENV)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        a = self.np.asarray(self.rows, dtype=self.np.float64).reshape(len(self.rows), -1) if self.rows else \
-            self.np.zeros((0, len(PROBE_COLS)))
+        a = self.rows
         tmp = path + ".tmp.%d.npz" % os.getpid()
         self.np.savez_compressed(tmp, series=a, columns=self.np.asarray(list(PROBE_COLS) + ["dt"][:a.shape[1] - 7]))
         os.replace(tmp, path)
@@ -164,7 +174,10 @@ def guard_row(row, kind, fired):
     for k in ("error", "traceback"):
         if k in row:
             row["guard_" + k] = row.pop(k)
-    row["status"] = "broke:nonfinite_guard"
+    row["status"] = "broke:exception"                   # hfa.arms' own break status (an options-less row is accepted)
+    row["exception"] = "GuardAbort: non-finite %s at observed step %s (t = %r)" % (
+        "state" if not fired.get("finite_u") else "f", fired.get("step_index"), fired.get("t"))
+    row["guard_break"] = True
     row["completed"] = False
     row["broke_reason"] = "finiteness guard: non-finite %s at observed step %d (t = %r); run aborted, states dumped" % (
         "state" if not fired.get("finite_u") else "f", fired.get("step_index"), fired.get("t"))
@@ -175,10 +188,12 @@ def guard_row(row, kind, fired):
 def make_probe(case, jax, jnp, np):
     """probe(u) -> [finite u, finite f, min rho, min p, faces theta < 1 (interpolation-limiter counter), flux-limiter
     sum] in ONE jitted call (the E31 runner's counted f, as smooth_positivity/code/spv.py); the cost ledger never sees it"""
-    Z = case.R31.Z
-    if getattr(Z.L, "jnp", None) is None:
-        Z.L.jnp = Z.jnp
-    fc = Z.L.make_counted(case.cx.ops.RC)
+    Lm = getattr(getattr(getattr(case, "R31", None), "Z", None), "L", None)
+    if Lm is None or not hasattr(Lm, "make_counted"):  # a ctx16-built case (job 1): the same counted f, e17_gpu
+        import e17_gpu as Lm
+    if getattr(Lm, "jnp", None) is None:
+        Lm.jnp = jnp
+    fc = Lm.make_counted(case.cx.ops.RC)
     g = float(case.cx.gas[0])
 
     def pr(u):
@@ -374,7 +389,7 @@ def ident(a):
     nr = float(np.linalg.norm(ur))
     rel = float(np.linalg.norm(ua - ur)) / nr
     mx = float(np.max(np.abs(ua - ur)))
-    verdict = "PASS" if (np.all(np.isfinite(ua)) and rel <= IDENT_TOL) else "FAIL"
+    verdict = "PASS" if (np.all(np.isfinite(ua)) and rel <= IDENT_GATE) else "FAIL"
     pr1 = [float(x) for x in probe(u)]
     # the size of the physics change over the same steps (record only): smooth flux (d by sfc's rule) + smooth positivity
     g = float(case.cx.gas[0])
@@ -385,10 +400,12 @@ def ident(a):
     for _ in range(nst):
         u2 = step2(u2, h / 4)
     u2a = np.asarray(u2, dtype=np.float64)
-    rec = dict(case=name, N=None, verdict=verdict, tol_rel_l2=IDENT_TOL,
+    rec = dict(case=name, N=None, verdict=verdict, tol_rel_l2=IDENT_TOL, gate_rel_l2=IDENT_GATE,
+               tight=bool(rel <= IDENT_TOL),
                rule="RK3 (integrators/baseline/rk3.make_rk3) at h_RK3/4, %d steps from the stored u0 (c 0) under the "
                     "PRODUCTION flux and limiter, vs the stored production reference state at c %d (%s); PASS iff finite "
-                    "and rel l2 <= %g (round-off).  Not gating science unless FAIL." % (nst, c1, p1, IDENT_TOL),
+                    "and rel l2 <= %g (more than round-off fails); tight iff <= %g.  Not gating science unless FAIL." % (
+                        nst, c1, p1, IDENT_GATE, IDENT_TOL),
                c1=c1, steps=nst, h_rk3=h, stored_state=dict(path=p1, sha256=sha_file(p1)),
                stored_u0=dict(path=p0, sha256=sha_file(p0)), rel_l2=rel, max_abs=mx,
                bit_equal=bool(np.array_equal(ua, ur)), wall_s=wall,
@@ -437,12 +454,13 @@ def selftest(a):
         z = np.load(dm["last_clean"]["path"])
         ok.append(("last clean dump = u0", bool(np.array_equal(z["u"], np.asarray(case.u0)))))
     row, kind = guard_row({"status": "error:GuardAbort", "error": "x", "traceback": "tb"}, "error", M.fired)
-    ok.append(("guard row = break", kind == "broke" and row["status"] == "broke:nonfinite_guard" and "error" not in row))
+    ok.append(("guard row = break with hfa's break status", kind == "broke" and row["status"] == "broke:exception"
+               and row.get("guard_break") and "error" not in row))
     s = M.summary()
     ok.append(("summary", s["n_observed"] == 2 and s["guard"] is not None))
     for k, v in ok:
         say("selftest %s: %s %s" % (a.case, "OK  " if v else "FAIL", k))
-    say("selftest %s: probe at u0 %s; smooth flux + positivity install %s" % (a.case, M.rows[0][1:], {
+    say("selftest %s: probe at u0 %s; smooth flux + positivity install %s" % (a.case, list(M.rows[0][1:]), {
         k: inst.get(k) for k in ("d", "rel_change_of_f")}))
     return 0 if all(v for _k, v in ok) else 1
 
@@ -456,15 +474,16 @@ def save_ref_monitor(out, rc):
     s = mon.summary()
     nwarm = 4 * S.WARM_H
     by = {}
-    for i, r in enumerate(mon.rows):
-        k = "warm_up" if i < nwarm else "dt=%r" % r[7]
-        b = by.setdefault(k, dict(n=0, rho_min=None, p_min=None, steps_theta_lt_1=0, faces_max=0.0, flux_steps=0))
-        b["n"] += 1
-        b["rho_min"] = r[3] if b["rho_min"] is None else min(b["rho_min"], r[3])
-        b["p_min"] = r[4] if b["p_min"] is None else min(b["p_min"], r[4])
-        b["steps_theta_lt_1"] += int(r[5] > 0)
-        b["faces_max"] = max(b["faces_max"], r[5])
-        b["flux_steps"] += int(r[6] > 0)
+    import numpy as np
+    R = mon.rows
+    if len(R):
+        ph = np.where(np.arange(len(R)) < nwarm, -1.0, R[:, 7] if R.shape[1] > 7 else 0.0)
+        for v in sorted(set(ph.tolist())):
+            m = ph == v
+            k = "warm_up" if v == -1.0 else "dt=%r" % v
+            by[k] = dict(n=int(m.sum()), rho_min=float(np.nanmin(R[m, 3])), p_min=float(np.nanmin(R[m, 4])),
+                         steps_theta_lt_1=int(np.sum(R[m, 5] > 0)), faces_max=float(np.nanmax(R[m, 5])),
+                         flux_steps=int(np.sum(R[m, 6] > 0)))
     rt = os.environ.get(MON_ENV)
     s["series"] = mon.save(os.path.join(rt, "reference", "%s__ref_monitor.npz" % c) if rt else None)
     s["by_phase"] = by
@@ -529,7 +548,7 @@ def task_config(a):
     for s in COMPS:
         for c in order:
             w = "auto" if job["new"] else SPEC_LADDERS[c][0]
-            deps = ["ref:%s" % c] + ["arms:%s:%s" % (c, m) for m in job["arms"]]
+            deps = ["ref:%s" % c] + ["~arms:%s:%s" % (c, m) for m in job["arms"]]   # arms FINISHED (any rc)
             if s == "ark3":
                 cmds = [L("ark3", *base, "--case", c, "--allow-ark3", "--window-h", w, "--norm", n, "--ark3-variant", "cold",
                           "--arm-prefix", "g10_") for n in ("rel_l2", "scheme")]

@@ -57,10 +57,13 @@ def method_of(row):
 def cross_check(case, runs, ref_state_path, ref_rec, np=None):
     """the finest completed RK3 (cold) run of the case: its saved last field vs the reference state at T (rel l2), the
     row's own error at T, and the reference's Richardson error at T"""
+    def coarser_than_ref(r):                     # dt = h/4 is the reference's own step (bit-identical: vacuous)
+        h = r.get("h_rk3")
+        return not (h and r.get("dt") and float(r["dt"]) <= 0.25 * float(h) * (1 + 1e-9))
     rk = [r for _p, r in runs if r.get("case") == case and (r.get("comparator") or r.get("arm")) == "rk3" and
-          r.get("completed") and (r.get("last_field") or {}).get("saved")]
+          r.get("completed") and (r.get("last_field") or {}).get("saved") and coarser_than_ref(r)]
     if not rk:
-        return dict(verdict="NOT RECORDED", reason="no completed RK3 run with a saved last field")
+        return dict(verdict="NOT RECORDED", reason="no completed RK3 run coarser than h/4 with a saved last field")
     r = min(rk, key=lambda x: float(x.get("dt") or 1e300))
     out = dict(N=r.get("N"), dt=r.get("dt"), row_err_T_rel_l2=r.get("err_T_rel_l2"),
                last_field=r["last_field"].get("path"), reference_state=ref_state_path)
@@ -184,6 +187,9 @@ def write(out, work, cases, job, sched_state=None, ident_tol=None, camp_root=Non
                              x["n_at_reference_floor"], x["fitted_order"] or "not recorded", x["pairs"]))
     else:
         bad.append("no csv/foc_order.csv (the sfc report did not run?)")
+    L += ["- Positivity (supersedes sfc_report's sentence 'positivity limiters ON as in production'): the interpolation "
+          "limiter is the smooth treatment (spos, sigma 0.5) in every process; the flux limiter is production and is "
+          "counted every step (section 3)."]
     L += ["- The formula order = our plain Picard g10 arm's ladder; RK3 / RK4 / ARK3 / ARK4 orders = their ladders. "
           "The member (order-4) order is **not recorded**: the main ladders contain no member-only run and the spec "
           "forbids separate runs."]

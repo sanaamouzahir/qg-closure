@@ -4,7 +4,8 @@ experiments/S5_3d/spec/LEAN_TWO_JOBS_spec.md v1, "Memory"; decisions ../LOG.md).
 One GPU, many python processes, no fixed per-process memory fraction (XLA_PYTHON_CLIENT_PREALLOCATE=false; the
 fraction variable must be unset).  A task (one or more commands run one after the other, one task TYPE each) is
 ADMITTED only when all of these hold:
-  1. its dependencies have finished with rc 0 (a failed dependency skips it: rc 7, never run);
+  1. its dependencies have finished with rc 0 (a failed dependency skips it: rc 7, never run); a dependency written
+     '~<id>' only needs to have FINISHED (any final rc: the comparators after the arm ladders, as sfc_stages.sh);
   2. fewer than max_procs tasks are alive;
   3. budget:  sum over alive tasks of est(type) + est(new) <= budget x card       (budget <= 0.92, preflight)
   4. memory:  free(nvidia-smi) - reserve >= est(new) + margin,
@@ -20,11 +21,16 @@ Preflight (exit 4, nothing launched): budget > 0.92; PREALLOCATE not 'false'; a 
 declared peak + margin > budget x card; the CONCURRENT DECLARED memory of the configuration (the largest declared
 peaks of the first wave = min(max_procs, tasks ready at start) tasks) > 0.92 x card -- the first wave runs on declared
 numbers only; unknown dependency / duplicate task id; card total unreadable.
-Markers: state/rc/<task>.rc (rc 0 = done, skipped on a requeue / later segment; another rc = retried once more on the
-next segment, then final).  SIGTERM / SIGUSR1 to the scheduler: no new admission, every alive task's process group
+Markers: state/rc/<task>.rc (rc 0 = done, skipped on a requeue / later segment; another rc = retried at once, up to
+max_tries attempts in all (counted across segments), then final; the marker of a task is removed when it is
+relaunched, so a dependent is never skipped while a retry runs).  Measured peaks come from rc-0 tasks only.
+Stalls: nothing alive and the first ready task held -> a task whose estimate exceeds budget x card is admitted ALONE
+(warning); held on memory alone for idle_hold_s (default 1800 s, foreign memory on the card) -> exit 12, no requeue.
+A failing nvidia-smi query = no admission this round (never a crash); an unexpected scheduler error stops every task
+(no markers written for them) and exits 1.  SIGTERM / SIGUSR1 to the scheduler: no new admission, every alive task's process group
 TERM -> 30 s -> KILL, waited for, no rc written for them (they rerun and resume), exit 0.
 Exit: 0 when at least one task finished rc 0 (failures listed in state/sched.json and the log); 10 when EVERY task
-failed or was skipped; 4 preflight refused.
+failed or was skipped; 12 stalled on foreign memory; 4 preflight refused.
 
 Backends: the real GPU (nvidia-smi) or a SIMULATED card (--sim DIR: stub tasks write their use to DIR/use_<pid>,
 for the CPU dry run).  Commands:
@@ -191,7 +197,7 @@ def check_config(cfg, total, env=None, ready0=None):
         if t.get("type") not in dec:
             bad.append("task %s: type %r has no declared memory" % (t.get("id"), t.get("type")))
         for d in t.get("deps") or []:
-            if d not in ids:
+            if d.lstrip("~") not in ids:
                 bad.append("task %s: unknown dependency %s" % (t.get("id"), d))
     for typ, m in dec.items():
         if int(m) + mg > b * total:
@@ -221,6 +227,8 @@ class Sched:
         self.poll = float(cfg.get("poll_s", 5))
         self.settle = float(cfg.get("settle_s", 20))
         self.max_tries = int(cfg.get("max_tries", 2))
+        self.idle_hold_s = float(cfg.get("idle_hold_s", 1800))
+        self.idle_since = None
         self.rcdir = os.path.join(state, "rc")
         os.makedirs(self.rcdir, exist_ok=True)
         self.sj = os.path.join(state, "sched.json")
@@ -245,6 +253,8 @@ class Sched:
 
     def final(self, tid):
         """True when the task needs no (more) run: rc 0, a skip, or a failure that used its tries"""
+        if tid in self.alive:
+            return False
         r = self.rc(tid)
         if r is None:
             return False
@@ -294,6 +304,8 @@ class Sched:
         if os.path.exists(peakf):
             os.remove(peakf)
         env["LTJ_PEAK_FILE"] = peakf
+        if os.path.exists(self.rcf(tid)):
+            os.remove(self.rcf(tid))                 # a retry: no stale marker while it runs (dependents wait)
         env["LTJ_TASK"] = tid
         log = t.get("log") or os.path.join(self.state, "log", tid.replace(":", "__") + ".log")
         os.makedirs(os.path.dirname(log), exist_ok=True)
@@ -326,7 +338,7 @@ class Sched:
             except (OSError, ValueError, TypeError):
                 jj = None
             peak = max(a["peak"], (jp + CTX_MIB) if jp else 0)
-            if r == 0 or peak > 0:
+            if r == 0 and peak > 0:
                 self.measured[t["type"]] = max(self.measured.get(t["type"], 0), peak)
             if self.stop and r < 0:
                 say("task %s stopped by the scheduler (signal %d): no rc written, it reruns" % (tid, -r))
@@ -360,7 +372,10 @@ class Sched:
         if tid in self.alive or self.final(tid):
             return False
         for d in self.tasks[tid].get("deps") or []:
-            if self.rc(d) != 0:
+            if d.startswith("~"):
+                if not self.final(d[1:]):
+                    return False
+            elif self.rc(d) != 0:
                 return False
         return True
 
@@ -373,6 +388,8 @@ class Sched:
                 if self.final(tid) or tid in self.alive:
                     continue
                 for d in self.tasks[tid].get("deps") or []:
+                    if d.startswith("~"):
+                        continue                     # 'finished' dependency: any rc lets it run
                     if self.final(d) and self.rc(d) != 0:
                         with open(self.rcf(tid), "w") as fh:
                             fh.write("%d\n" % RC_SKIP)
@@ -385,18 +402,19 @@ class Sched:
         self.stop = True
 
     def kill_all(self, grace=30):
-        for a in self.alive.values():
+        groups = [a["proc"].pid for a in self.alive.values()]
+        for g in groups:
             try:
-                os.killpg(a["proc"].pid, signal.SIGTERM)
+                os.killpg(g, signal.SIGTERM)
             except OSError:
                 pass
         t1 = self.now()
         while self.alive and self.now() - t1 < grace:
             self.reap()
             time.sleep(1)
-        for a in self.alive.values():
+        for g in groups:                             # every group, also when its leader already died
             try:
-                os.killpg(a["proc"].pid, signal.SIGKILL)
+                os.killpg(g, signal.SIGKILL)
             except OSError:
                 pass
         for a in self.alive.values():
@@ -408,6 +426,7 @@ class Sched:
         signal.signal(signal.SIGUSR1, self.on_signal)
         self.skip_blocked()
         last_reason = {}
+        rc_err = None
         try:
             while not self.stop:
                 self.reap()
@@ -415,28 +434,57 @@ class Sched:
                 pend = [t for t in self.order if not self.final(t) and t not in self.alive]
                 if not pend and not self.alive:
                     break
-                pp = self.sample()
+                try:
+                    pp = self.sample()
+                    free = self.card.free()
+                except (Refused, subprocess.TimeoutExpired, OSError, ValueError) as ex:
+                    say("card query failed (%s): no admission this round" % ex)
+                    time.sleep(self.poll)
+                    continue
+                held_mem = held_big = None
                 if self.settled(pp):
                     for tid in [t for t in pend if self.ready(t)]:
+                        if self.stop:
+                            break
                         typ = self.tasks[tid]["type"]
                         if self.exclusive_alive() or (self.tasks[tid].get("exclusive") and self.alive):
                             continue                 # an exclusive task (price table) runs ALONE on the GPU
                         alive = [(self.tasks[x]["type"], a["used"]) for x, a in self.alive.items()]
-                        ok, why = admissible(typ, alive, self.declared, self.measured, self.card.free(),
+                        ok, why = admissible(typ, alive, self.declared, self.measured, free,
                                              self.card.total, self.budget, self.margin, self.max_procs)
+                        if not ok and not self.alive and why.startswith("budget"):
+                            say("WARNING %s: its estimate alone exceeds the budget (%s): admitted ALONE" % (tid, why))
+                            ok, held_big = True, tid
                         if not ok:
+                            if why.startswith("memory") and not self.alive:
+                                held_mem = tid
                             if last_reason.get(tid) != why.split(":")[0]:
                                 say("hold %s: %s" % (tid, why))
                                 last_reason[tid] = why.split(":")[0]
                             continue
                         self.launch(tid)
-                        s = sum(est_of(self.tasks[x]["type"], self.declared, self.measured) for x in self.alive)
-                        self.max_alive_est = max(self.max_alive_est, s)
+                        if held_big:
+                            self.tasks[tid]["exclusive"] = True
+                        s_ = sum(est_of(self.tasks[x]["type"], self.declared, self.measured) for x in self.alive)
+                        self.max_alive_est = max(self.max_alive_est, s_)
                         self.save()
                         time.sleep(min(self.poll, 2))
-                        pp = self.sample()
+                        try:
+                            pp = self.sample()
+                            free = self.card.free()
+                        except (Refused, subprocess.TimeoutExpired, OSError, ValueError):
+                            break
                         if not self.settled(pp):
                             break
+                if held_mem and not self.alive:
+                    self.idle_since = self.idle_since or self.now()
+                    if self.now() - self.idle_since > self.idle_hold_s:
+                        say("STALL: nothing alive and %s held on memory for %.0f s (foreign memory on the card?): exit 12"
+                            % (held_mem, self.now() - self.idle_since))
+                        rc_err = 12
+                        break
+                else:
+                    self.idle_since = None
                 if not self.alive and not [t for t in pend if self.ready(t)]:
                     blocked = [t for t in pend if not self.final(t)]
                     if blocked:
@@ -444,10 +492,19 @@ class Sched:
                                                                                             ",".join(blocked[:8])))
                     break
                 time.sleep(self.poll)
+        except Exception as ex:                      # noqa: BLE001  stop every task, no markers, exit 1
+            say("scheduler error %s: %s: stopping every task (no markers)" % (type(ex).__name__, ex))
+            self.stop = True
+            rc_err = 1
         finally:
             if self.alive:
+                was = self.stop
+                self.stop = True                     # killed by us: no rc markers (they rerun on the next segment)
                 self.kill_all()
+                self.stop = was
             self.save()
+        if rc_err:
+            return rc_err
         rcs = {t: self.rc(t) for t in self.order}
         ok = [t for t, r in rcs.items() if r == 0]
         bad = [t for t, r in rcs.items() if r not in (0, None)]
@@ -476,8 +533,15 @@ def seq(cmds):
     return 0
 
 
-def stub(mib, secs, rc, grow, simdir):
-    """a simulated task: holds mib MiB on the simulated card (grow: ramps to it) for secs, exits rc"""
+def stub(mib, secs, rc, grow, simdir, fail_once=None):
+    """a simulated task: holds mib MiB on the simulated card (grow: ramps to it) for secs, exits rc (fail_once: rc 1
+    the first time -- the flag file does not exist yet -- and rc 0 afterwards)"""
+    if fail_once:
+        if not os.path.exists(fail_once):
+            open(fail_once, "w").close()
+            rc = 1
+        else:
+            rc = 0
     p = os.path.join(simdir, "use_%d" % os.getpid())
     t1 = time.time()
     try:
@@ -512,12 +576,13 @@ def main(argv=None):
     ap.add_argument("--secs", type=float, default=1.0)
     ap.add_argument("--rc", type=int, default=0)
     ap.add_argument("--grow", action="store_true")
+    ap.add_argument("--fail-once", default=None)
     ap.add_argument("--json")
     a = ap.parse_args(argv)
     if a.cmd == "seq":
         return seq(json.loads(a.json))
     if a.cmd == "stub":
-        return stub(a.mib, a.secs, a.rc, a.grow, a.sim)
+        return stub(a.mib, a.secs, a.rc, a.grow, a.sim, a.fail_once)
     cfg = json.load(open(a.config))
     try:
         card = _card(a)

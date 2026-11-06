@@ -1,9 +1,11 @@
 """ltj_drytest.py -- the CPU dry run of the lean jobs' scheduler (ORCD compute node, NOT the laptop: it spawns
 processes).  No jax.  A SIMULATED 46068 MiB card (stub tasks write their use); every case checks its exit code and
 markers:
-  1 normal       12 stubs (declared 12000 MiB, real 4000): the first wave is budget-limited (3 x 12000), later tasks are
-                 admitted on the MEASURED 4000; a failing task is retried once then final (rc 1), its dependent is
-                 skipped (rc 7); the job exits 0; the admitted concurrent estimate never exceeds 0.92 x card
+  1 normal       x0 (declared 4000), then y0..y3 (declared 15000, real 3000) after it: y2 is HELD on the budget
+                 (3 x 15000 > 0.92 card) until y0 finished and its MEASURED 3000 replaced the declared 15000; 12 a-stubs
+                 (declared 4000, real 3000, max 8 alive); a failing task is retried once then final (rc 1), its rc-0
+                 dependent is skipped (rc 7) and its '~' (finished) dependent runs; a task failing once then passing
+                 releases its dependent (no stale marker); exit 0; the admitted estimate never exceeds 0.92 x card
   2 resume       the same state again: every task final, nothing launched, exit 0 (marker skip)
   3 all fail     every task rc 1 -> exit 10
   4 TERM         SIGTERM mid-run (= the USR1 path of the job body): exit 0, no rc for the killed tasks, no stub left alive;
@@ -29,14 +31,14 @@ def check(name, cond, info=""):
     print("%s %s %s" % ("OK  " if cond else "FAIL", name, info), flush=True)
 
 
-def stub(sim, mib, secs, rc=0, grow=True):
+def stub(sim, mib, secs, rc=0, grow=True, fail_once=None):
     c = [sys.executable, "-B", SCHED, "stub", "--mib", str(mib), "--secs", str(secs), "--rc", str(rc), "--sim", sim]
-    return c + (["--grow"] if grow else [])
+    return c + (["--grow"] if grow else []) + (["--fail-once", fail_once] if fail_once else [])
 
 
 def cfg_of(tasks, **kw):
     c = dict(budget=0.92, margin_mib=2048, max_procs=8, poll_s=1, settle_s=5, max_tries=2,
-             declared_mib={"a": 12000, "b": 12000, "f": 12000}, tasks=tasks)
+             declared_mib={"a": 4000, "b": 4000, "f": 4000, "c": 4000, "d": 15000}, tasks=tasks)
     c.update(kw)
     return c
 
@@ -88,25 +90,32 @@ def main(work):
     os.makedirs(work, exist_ok=True)
     # 1 normal
     sim = os.path.join(work, "normal", "sim")
-    T = [dict(id="a%d" % i, type="a", deps=[], cmds=[stub(sim, 4000, 6)]) for i in range(12)]
+    os.makedirs(sim, exist_ok=True)
+    T = [dict(id="x0", type="c", deps=[], cmds=[stub(sim, 1000, 2)])]
+    T += [dict(id="y%d" % i, type="d", deps=["x0"], cmds=[stub(sim, 3000, 8)]) for i in range(4)]
+    T += [dict(id="a%d" % i, type="a", deps=["y0"], cmds=[stub(sim, 3000, 4)]) for i in range(12)]
     T += [dict(id="b0", type="b", deps=["a0"], cmds=[stub(sim, 3000, 3), stub(sim, 3500, 3)]),
           dict(id="f0", type="f", deps=[], cmds=[stub(sim, 1000, 2, rc=1)]),
-          dict(id="g0", type="a", deps=["f0"], cmds=[stub(sim, 1000, 1)])]
+          dict(id="g0", type="a", deps=["f0"], cmds=[stub(sim, 1000, 1)]),
+          dict(id="h0", type="a", deps=["~f0"], cmds=[stub(sim, 1000, 1)]),
+          dict(id="r0", type="b", deps=[], cmds=[stub(sim, 1000, 1, fail_once=os.path.join(sim, "r0.flag"))]),
+          dict(id="s0", type="b", deps=["r0"], cmds=[stub(sim, 1000, 1)])]
     t1 = time.time()
     rc, d = run(work, "normal", cfg_of(T))
     r = rcs(d)
     sj = json.load(open(os.path.join(d, "state", "sched.json")))
     check("1 normal: exit 0", rc == 0, "rc %s, %.0f s" % (rc, time.time() - t1))
-    check("1 normal: 13 tasks rc 0, f0 rc 1 after 2 tries, g0 skipped rc 7",
-          sum(1 for k, v in r.items() if v == 0) == 13 and r.get("f0") == 1 and sj["tries"].get("f0") == 2 and
-          r.get("g0") == 7, json.dumps(r))
-    check("1 normal: measured peak of type a ~4000 (declared 12000)", 3000 <= sj["measured_mib"].get("a", 0) <= 4100,
+    check("1 normal: 21 tasks rc 0, f0 rc 1 after 2 tries, g0 skipped rc 7, h0 ('~f0') ran, r0 retried -> s0 ran",
+          sum(1 for k, v in r.items() if v == 0) == 21 and r.get("f0") == 1 and sj["tries"].get("f0") == 2 and
+          r.get("g0") == 7 and r.get("h0") == 0 and r.get("r0") == 0 and sj["tries"].get("r0") == 2 and
+          r.get("s0") == 0, json.dumps(r))
+    check("1 normal: measured peak of type d ~3000 (declared 15000)", 2000 <= sj["measured_mib"].get("d", 0) <= 3100,
           str(sj["measured_mib"]))
     check("1 normal: admitted concurrent estimate <= 0.92 card", sj["max_alive_est_mib"] <= 0.92 * TOT,
           "%s of %d" % (sj["max_alive_est_mib"], TOT))
     lg = open([os.path.join(d, x) for x in os.listdir(d) if x.startswith("run_")][0]).read()
     check("1 normal: the first wave was budget-held, later admissions on the measured peak",
-          "hold a3: budget" in lg and lg.count("launch a") == 12)
+          "hold y2: budget" in lg and lg.count("launch y") == 4 and lg.count("launch a") == 12)
     # 2 resume
     rc, d = run(work, "normal", cfg_of(T))
     lg2 = sorted([os.path.join(d, x) for x in os.listdir(d) if x.startswith("run_")])[-1]

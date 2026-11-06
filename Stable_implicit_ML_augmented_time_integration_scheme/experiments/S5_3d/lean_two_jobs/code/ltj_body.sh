@@ -46,7 +46,7 @@ SEG="${SLURM_JOB_ID:-nojob}_${SLURM_RESTART_COUNT:-0}"
 mkdir -p "$OUT/log" "$ST" "$WORK" "$FOC_LASTFIELD" "$LTJ_MON" "$LTJ_DUMP" "$LTJ_CASE_ROOT" "$PRICE_ROOT"
 echo "== lean job $J  tree $D ($(head -1 $D/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  out $OUT  work $WORK"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_RESTART_COUNT:-0}  segment $SEG"
-MAXRESTART=${LTJ_MAX_RESTARTS:-8}
+MAXRESTART=${LTJ_MAX_RESTARTS:-20}
 if [ "${SLURM_RESTART_COUNT:-0}" -gt "$MAXRESTART" ]; then
   echo "restart cap $MAXRESTART reached at $(date)" > "$OUT/STOPPED_RESTART_CAP.txt"; echo "== STOP: restart cap"; exit 6
 fi

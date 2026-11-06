@@ -87,7 +87,8 @@ check("summary: 3 observed, theta census 1 step, min rho 0.3", s["n_observed"] =
 sv = M.save(os.path.join(tmp, "x", "s.npz"))
 check("series saved", sv["saved"] and np.load(sv["path"])["series"].shape == (3, 7))
 r, k = L.guard_row({"status": "error:GuardAbort", "error": "e", "traceback": "t", "N": 4}, "error", M.fired)
-check("guard row: BREAK, not a code error", k == "broke" and r["status"] == "broke:nonfinite_guard" and
+check("guard row: BREAK with hfa's break status, not a code error", k == "broke" and r["status"] == "broke:exception"
+      and r.get("guard_break") and
       "error" not in r and r["guard_error"] == "e" and r["completed"] is False)
 r2, k2 = L.guard_row({"status": "ok"}, "completed", None)
 check("no guard: row unchanged", k2 == "completed" and r2 == {"status": "ok"})
@@ -132,7 +133,7 @@ check("job 2: 2 identities, 2 refs, 6 arm ladders, 8 comparator tasks", len(ids)
       sum(i.startswith("arms:") for i in ids) == 6 and sum(i.startswith("cmp:") for i in ids) == 8)
 cm = [t for t in cfg["tasks"] if t["id"] == "cmp:KHr_64:ark3"][0]
 check("ark3 task: cold, both norms, after every arm of the case", len(cm["cmds"]) == 2 and "cold" in cm["cmds"][0] and
-      set(cm["deps"]) == {"ref:KHr_64", "arms:KHr_64:plain", "arms:KHr_64:netA", "arms:KHr_64:netB"})
+      set(cm["deps"]) == {"ref:KHr_64", "~arms:KHr_64:plain", "~arms:KHr_64:netA", "~arms:KHr_64:netB"})
 check("no warm variant anywhere", not any("warm" in " ".join(c) for t in cfg["tasks"] for c in t["cmds"]))
 check("job 2 preflight ok", SC.check_config(cfg, TOT, env) == [])
 check("scope: foc's cases = KH + TGV", sorted(L.F.ALL) == ["KHr_64", "TGVL_64"])
