@@ -23,6 +23,8 @@ The GPU identity gates stay where each component runs them (A / B: the stock ide
 chains: the low-q stock identity gate, foc.py identity --part lowq, before any smooth run).
 
 ## 3. Stage 1: the gates, in parallel; verdicts and membership before stage 2
+AMENDED 6 Nov (LOG D3): C and D now run one after the other (each alone on the GPU, its own processes in parallel); a
+budget preflight refuses any concurrent set > 0.92 of the card. The parallel text below is the original plan.
 C and D run at the same time on the GPU, each its own script, pass rules unchanged. Declared deviations (scheduling
 only): every `timeout S` of their scripts is scaled x2 (each was sized for a GPU alone); OUT = run_c3d/stage1_lq,
 run_c3d/stage1_spv; restart caps 60 (pre-emption). GPU memory: each script keeps its own XLA memory caps (lq 9 x 0.1, spv waves ~0.9): together the caps reach ~1.8 x
@@ -37,6 +39,7 @@ own code (lq.verdict per case; spv's verdict.json) and writes run_c3d/state/verd
 membership.json is never rewritten (a later read that would change it is refused).
 
 ## 4. Stage 2: the full comparison
+AMENDED 6 Nov (LOG D3): the member chains run one after the other (A, B, D arms lf0 / soft, C arms lf0 / soft).
 - New cases first: their L40S price table (lqc.py prices: production f at u(0), prices3d protocol, ALONE on the GPU).
 - Then every member chain at once: A, B (sfc.slurm, unchanged) and the gated chains (c3_chain.sh: sfc_stages.sh's pool,
   tasks and stages scoped to the chain's cases and the low-q stock gate).

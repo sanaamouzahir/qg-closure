@@ -48,3 +48,47 @@
   single capped process refused 584 MB and the stage-2 CUBIN failures at 0.2 GB with <= 4 processes. Declared, not
   fixed: a gate is one check in time (memory appearing later is not caught), and a stage-2 chain killed by the
   environment writes its rc and is not rerun.
+
+## D3. 2026-11-06: sequential schedule + GPU memory budget preflight + drain + per-stage exit codes (c3d.slurm only)
+- Order (Q15 follow-up): GPU memory oversubscription by the merge itself: stage 1 ran C (lq 9 x 0.1) || D (spv waves
+  up to 4 x 0.08 + 10 x 0.06) = ~1.8 of the card in caps.  Stage 2 was NOT oversubscribed: the global slot shim was
+  active in 28061413 (pool sem_28061413_0: slot0..slot3 taken 04:38:17 / 04:38:28, active_ / done_ markers), so A || B
+  held <= 4 python processes x 0.22 = 0.88.  No stage-1 process was alive in stage 2: D's alone rerun (04:30:22) ended
+  with its report at 04:38:16 (spv.slurm waits every launched pid before the report) = the stage-2 start; the D-alone
+  wave-C process that was refused 584 MB at 04:38:15 was the only D process then (no C running).
+  Reconciled with D2: Slurm NVML gres/gpumem max for the batch step = 1384M (re-read 6 Nov; counts every process of the
+  job, leftovers included, 30-s samples), so neither the cap sum nor our own leftovers are shown to be the killer; the
+  foreign-full GPU of D2 is the best-supported cause.  Both fixes are kept: this one removes the stage-1
+  self-overcommit possibility and kills leftovers, D2's gate (now inside every drain) catches a foreign-full GPU.
+  Stage-2 chains are serialized too (budget rule per chain; the shim already shared 4 slots, so the wall barely changes).
+  The undeployed D2 commits (8b1991e8..01fccc8a) are deployed together with this one.
+- Schedule (C3D_SCHED1 / C3D_SCHED2, groups "/", concurrent members "+"): stage 1 = C / D; stage 2 = prices (alone),
+  A_sfc_lf0 / B_sfc_soft / D_spc_lf0 / D_spc_soft / C_lqc_lf0 / C_lqc_soft: every component ALONE on the GPU, each
+  still runs its own processes in parallel (its own fractions, slots, time-outs unchanged; time-out shim x2 kept).
+  Marker skip unchanged (state/<X>.rc, <X>.solo.rc, stage1.done, prices_<c>.rc); a requeue inside a group reruns only the
+  members with no rc file (they resume from their own records).
+- Budget preflight (machine check; second occurrence of a capacity class): every segment, dry run included, parses
+  each component's OWN script (lq.slurm / spv.slurm: processes x fraction per wave between waits; sfc_stages.sh /
+  c3_chain.sh: slots x fraction and the retime-alone 0.9; prices 0.9) and REFUSES (exit 4) if any concurrently
+  scheduled group sums > C3D_BUDGET 0.92; unknown / missing / duplicate members or an unparseable declaration also
+  refuse. Default schedule: C 0.900, D 0.920 (wave A), every stage-2 group 0.900 -> ok; C + D = 1.820 and A + B = 1.800
+  refused (laptop parser check on the deployed scripts). Declared, not fixed (component caps unchanged by order): with
+  ~512 MiB per CUDA context outside the fraction, C reaches 1.00, D 1.08, the pools 0.92 of the card (printed as a
+  warning; PREALLOCATE false, the real 64^3 working sets are far smaller, D2 peak 1.4 GB).
+- Drain before every group, every rerun alone, every price run and stage1.done: every component process carries
+  C3D_TAG=<segment>:<name> in its environment; leftovers (any depth, re-parented too) are found in /proc/*/environ,
+  TERM, 15 s, KILL; then the allocated GPU (D2 selection by CUDA_VISIBLE_DEVICES) must show <= C3D_GPU_USED_MAX_MIB
+  1024 MiB, waited for up to 600 s, else STOP exit 3 with the D2 rc set-aside (solo rerun / stage1.done).
+- Exit: 9 = every stage-1 component failed (final rc: solo, else shared), 10 = every stage-2 member chain failed,
+  11 = both, 3 = GPU not empty, 4 = gate / budget refused; USR1 -> requeue + exit 0 unchanged. Replaces D2's exit 1.
+- #SBATCH --time-min=04:00:00 now in the script (was set by scontrol on 28061413; ORCD LOG copy D2 of c100ff1d).
+- Schedule simulation (C3D_SIM=1, CPU job, stubs exit C3D_SIM_RC_<name> and leave a tagged orphan; own C3D_RUN and
+  C3D_POOLR required) for the order / drain / budget / exit-code proof. Results, review, tree and job: below.
+- Fresh review (separate agent, diff + brief): CRITICAL none; budget parser verified on the real scripts (C 0.90; D
+  0.92 / 0.90 / 0.40; pools 4 x 0.22 + retime 0.90; fails closed); nothing changes a component's numbers. MAJOR fixed:
+  KILL grace now polled up to 60 s, the /proc environ read bounded (timeout 5). MINOR fixed: parser refuses non-literal
+  for-lists / while loops / mid-line '&' / unmatched done; permission noise silenced; SIM folder guard by realpath
+  prefix; '\n' escapes restored; header lists exits 5 / 6. Declared, not fixed: the 0.92 rule bounds the fraction CAPS
+  (with contexts C 1.00, D 1.08: safe only because PREALLOCATE false); a dirty GPU at a stage-2 drain does not set the
+  previous chain's rc aside; pre-existing edges (a SIGTERM-raced 143 rc, the permanent rc 8 of a C-arm chain whose
+  price run failed, USR1 deferred during the foreground prices run).
