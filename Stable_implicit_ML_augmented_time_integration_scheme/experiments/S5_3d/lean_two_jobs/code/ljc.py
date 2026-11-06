@@ -149,8 +149,15 @@ def load_record(root, label):
 
 
 def record_complete(root, label):
+    """a complete setup record built under THIS rung rule (a record of the first, coarse-only build is refused: it
+    would silently wire the old ladder)"""
     r = load_record(root, label) if root else None
-    return bool(r and r.get("complete") is True)
+    if not (r and r.get("complete") is True):
+        return False
+    if (r.get("rules") or {}).get("rungs") != RUNG_WORDS:
+        raise Refused("%s: the setup record under %s was built under another rung rule (%r): use a new case root" % (
+            label, root, str((r.get("rules") or {}).get("rungs"))[:80]))
+    return True
 
 
 def src_dir(label):
@@ -303,6 +310,8 @@ def heat_number(dt, kappa_max_cv, dx):
 def rung_table(W, h, acfl_per_dt, kappa_max_cv, dx):
     T = W * h
     Ns = sorted(set(rung_rule(T, acfl_per_dt)) | set(rung_rule_h(W, T, acfl_per_dt)))
+    if min(Ns) < 3:
+        raise Refused("rung table: N %d < 3 (hfa refuses a rung below 3 steps)" % min(Ns))
     rows = []
     for N in sorted(Ns, reverse=True):
         dt = T / N
@@ -1026,12 +1035,12 @@ def prices(label, price_root):
         raise Refused("prices %s: a smooth flux is installed (production f required)" % label)
     fl = NJ.fields_of(case)
     cfg = _CFG[label]["cfg"]
-    rg = cfg["rungs"]
-    dt = cfg["window"] * float(case.h) / rg[len(rg) // 2]
+    rg = sorted(rung_rule(cfg["window"] * float(case.h), _CFG[label]["rec"]["acfl_per_dt"]), reverse=True)
+    dt = cfg["window"] * float(case.h) / rg[len(rg) // 2]      # the middle of the COARSE ladder (unchanged price dt)
     extra = c3d.price_extras(dict(prob=case.prob, u0=case.u0, fields=fl, dt=dt, h_rk3=float(case.h)), [])
     p, res = PZ.build_price_table(case.prob, case.u0, dt, label, N_GRID, price_root, fields=fl, extra=extra,
                                   note="lean job 1 ljc: new case %s, production f at the start state, dt = middle "
-                                       "rung" % label,
+                                       "rung of the coarse ladder (first-build rule)" % label,
                                   state=dict(t=float(case.t0), rule="the setup record's start state"))
     say("prices %s: table %s (f %.4g s)" % (label, p, res.get("f", float("nan"))))
     return 0
