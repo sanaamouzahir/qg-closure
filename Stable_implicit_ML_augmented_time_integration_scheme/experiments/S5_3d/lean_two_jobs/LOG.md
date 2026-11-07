@@ -201,3 +201,49 @@ Spec: experiments/S5_3d/spec/LEAN_TWO_JOBS_spec.md (v1 + Job 1 v2, 6 Nov). Super
 - RESUBMITTED into the existing run folders: Job 2 = 28233542 (ltj2_3d, run_ltj2), Job 1 = 28233543 (ltj1_3d,
   run_ltj1t), both tree s5_trees/6d5663ac, --exclude=node3006,node4207; scheduler CPU dry run 28233544.
 - Wall estimate unchanged: Job 2 ~5-8 h; Job 1 ~15-30 h (setups / prices reused, so ~2 h less than D6).
+
+## D9. 7 Nov: robustness on mit_preemptable (GraceTime 0, REQUEUE; preemptions every 15-60 min) -- built, NOT submitted
+- Found read-only: (1) sfc.ref's reference triple saves no progress (a preemption restarts the ~5.5 h SHV reference from
+  zero); (2) ltj_sched counted a try at every LAUNCH, never given back on a hard kill: run_ltj1t's sched.json had
+  ref:SHV_64 / ref:TGC_64 at tries 2 with no marker, so their next real failure would have been final; (3) restart cap 20
+  (job 2 reached 3 restarts in 40 min).
+- Commit ec4b8298 (code robustness only; no number path changed; sfc.py untouched):
+  A. ltj.py swaps sfc.build_reference (module global, called by sfc.ref) for build_reference_ckpt: the same loops, the
+     same step sequence; checkpoint at c boundaries every LTJ_REF_CKPT_S = 600 s (or LTJ_REF_CKPT_STEPS) and at every leg
+     end, in <work>/ltj_ref_ckpt/<case>/ (state + the per-step monitor series so far, each with its sha; meta.json written
+     last; tmp + fsync + rename).  Each leg (h/4, h/8, h/2) resumes on its own, finished legs are kept; the warm-up
+     (192 steps) is redone and the checkpoint is keyed on the sha of the warmed start (a different start is never
+     resumed); walls summed over segments.  After the final record: json/<camp>/ltj_ref_resume/<case>.json (resumes,
+     segments), then the folder is deleted; a kill between the final record and the monitor record rebuilds the latter
+     from the checkpoint series.  Arms / comparators: not touched (hfa / foc rung + run caches).
+  B. ltj_sched: a try = an rc marker written (reap); hard kills and the scheduler's own TERM stop use none; an old
+     sched.json is migrated once (no marker -> 0 tries, a marker keeps its count; tries_migrated recorded); a launch
+     counter (warned past 20).
+  C. ltj_body.sh: MAXRESTART=${LTJ_MAX_RESTARTS:-200} (was 20), guard (exit 6) kept.
+- Tests: test_ltj.py 65/65 on the laptop (REAL sfc.build_reference and REAL integrators/baseline/rk3 on a numpy toy):
+  ckpt version == sfc.build_reference bit for bit; 3 interruptions (h/4, h/8, h/2 legs) + resume -> record (same key
+  order), grid files, final state and monitor series bit-identical, resumes 3; corrupt state -> refused, fresh start;
+  other start -> never resumed; kill right after a resume keeps the count; finish deletes only after the final record,
+  rebuilds a missing monitor record; tries: hard kill uses no try, fail + kill + pass passes, TERM stop no try, two
+  failures final, migration once.  test_ljc ALL OK.  ltj_drytest scenario 7 (hard kill of scheduler + task, then
+  fail-once -> pass); ltj_dry.slurm F (ltj.py refresume: real JAX-Fluids f of SHV_64 on CPU, SIGKILL twice, resume,
+  bit-identity compare).
+- Fresh Opus review (resume + tries only): no CRITICAL; 1 MAJOR (kill between the final record and the monitor record
+  lost the monitor series) FIXED; MINOR fixed: meta key order (unsorted, so the record bytes are unchanged by a
+  resume), resume count saved at once, monitor 'last clean' reset; MINOR noted: the h/4 grid files are not sha-checked
+  on resume (the key pins the start; nothing else writes that folder); if XLA were not bit-reproducible across nodes,
+  every resume would be refused (safe, no progress): check the log for "resumed at c", not "not resumed (key".
+- Deployed (safe wrapper): s5_trees/ec4b8298, DEPLOY OK 441 files.
+- CPU dry run 28245569 (tree ec4b8298, mit_preemptable, LTJ_DRY_JOBS=1, fluxcheck skipped): ALL OK.  A scheduler sim 19/19
+  (incl. 7 hard kill: no marker, tries {}; rerun fail-once -> pass, tries 2, rc 0); B job 1 body to preflight rc 0, budget
+  0.95 refused rc 4; D both setups rc 0; F refresume on the REAL f of SHV_64 (CPU): uninterrupted rc 0 (46 monitor rows);
+  SIGKILL at step 11 (h/4 leg) rc 137, resumed + SIGKILL at step 25 (h/8 leg) rc 137, resumed to the end rc 0; record,
+  grid files, final state and monitor series bit-identical, resumes 2 (legs ref, fine).
+- Live state seen read-only (28233543 running 1 restart, tree 6d5663ac): run_ltj1t markers setup / prices / ident rc 0,
+  refs running with launch-counted tries 2.  On resubmission the new code migrates those to 0 (no marker); no
+  reset-failed is needed unless a failed marker (rc != 0) appears before then.  The running references have no
+  checkpoint (old tree): they restart once from zero, then checkpoint.
+- READY (NOT submitted; only after Sanaa approves cancelling 28233543 and it has left the queue -- the guard refuses
+  otherwise; same partition mit_preemptable, same run folders, markers reused):
+  P=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs; R=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/lean_two_jobs/run_ltj1t; T=/home/sanaamz/s5_trees/ec4b8298/Stable_implicit_ML_augmented_time_integration_scheme; squeue -h -u $USER -n ltj1_3d | grep -q . && echo "STOP: ltj1_3d still queued/running" || { ls $R/state/rc; cd $T/experiments/S5_3d/lean_two_jobs && sbatch -p mit_preemptable --exclude=node3006,node4207 -o $R/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,LTJ_OUT=$R,LTJ_WORK=$P/work/run_ltj1t,LTJ_LASTFIELD=$P/lastfield/run_ltj1t,LTJ_MON=$P/monitor/run_ltj1t,LTJ_DUMP=$P/dumps/run_ltj1t,LTJ_CASE_ROOT=$P/cases/run_ltj1t,LTJ_PRICE_ROOT=$P/prices/run_ltj1t ltj1.slurm; }
+  (only if a marker with rc != 0 is listed first: $HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python -B $T/experiments/S5_3d/lean_two_jobs/code/ltj_sched.py reset-failed --state $R/state)
