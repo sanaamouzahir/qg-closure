@@ -438,12 +438,18 @@ def ident(a):
     # the size of the physics change over the same steps (record only): smooth flux (d by sfc's rule) + smooth positivity
     g = float(case.cx.gas[0])
     dsoft = S.SOFT_D * S.mean_sound_speed(np.asarray(case.u0), g, np)
-    inst = install_x(case, jax, jnp, dsoft, case.u0, verify=True)
-    step2 = RK.make_rk3(case.prob._f, jit=jax.jit)
-    u2 = case.u0
-    for _ in range(nst):
-        u2 = step2(u2, h / 4)
-    u2a = np.asarray(u2, dtype=np.float64)
+    try:                         # a record-only step never decides the identity gate (7 Nov: it killed both jobs)
+        inst = install_x(case, jax, jnp, dsoft, case.u0, verify=True)
+        step2 = RK.make_rk3(case.prob._f, jit=jax.jit)
+        u2 = case.u0
+        for _ in range(nst):
+            u2 = step2(u2, h / 4)
+        u2a = np.asarray(u2, dtype=np.float64)
+        svp = dict(rel_l2=float(np.linalg.norm(u2a - ua)) / float(np.linalg.norm(ua)),
+                   max_abs=float(np.max(np.abs(u2a - ua))))
+    except (Refused, S.Refused, SP.Refused) as ex:
+        inst, svp = dict(error="REFUSED: %s" % ex), dict(rel_l2=None, max_abs=None)
+        say("ident %s: record-only smooth comparison REFUSED (%s); the verdict is the production identity's" % (name, ex))
     rec = dict(case=name, N=None, verdict=verdict, tol_rel_l2=IDENT_TOL, gate_rel_l2=IDENT_GATE,
                tight=bool(rel <= IDENT_TOL),
                rule="RK3 (integrators/baseline/rk3.make_rk3) at h_RK3/4, %d steps from the stored u0 (c 0) under the "
@@ -454,14 +460,13 @@ def ident(a):
                stored_u0=dict(path=p0, sha256=sha_file(p0)), rel_l2=rel, max_abs=mx,
                bit_equal=bool(np.array_equal(ua, ur)), wall_s=wall,
                probe_stock=dict(columns=list(PROBE_COLS[1:]), at_u0=pr0, at_c1=pr1),
-               smooth_vs_production_at_c1=dict(rel_l2=float(np.linalg.norm(u2a - ua)) / float(np.linalg.norm(ua)),
-                                               max_abs=float(np.max(np.abs(u2a - ua))), d=dsoft, d_repr=repr(dsoft),
+               smooth_vs_production_at_c1=dict(svp, d=dsoft, d_repr=repr(dsoft),
                                                install=inst, note="record only: the size of the physics change "
                                                                   "(smooth flux + smooth positivity) over the same steps"),
                device=H.C.device(), node=os.environ.get("SLURMD_NODENAME"), job=os.environ.get("SLURM_JOB_ID"),
                code_commit=H.code_commit(), utc=H.C.utc())
     H.wjson(p_out, rec)
-    say("ident %s: %s (rel l2 %.3g, max abs %.3g, bit equal %s, %d steps to c %d; smooth vs production %.3g)" % (
+    say("ident %s: %s (rel l2 %.3g, max abs %.3g, bit equal %s, %d steps to c %d; smooth vs production %s)" % (
         name, verdict, rel, mx, rec["bit_equal"], nst, c1, rec["smooth_vs_production_at_c1"]["rel_l2"]))
     return 0 if verdict == "PASS" else 3
 

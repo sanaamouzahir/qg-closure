@@ -322,6 +322,10 @@ _src = open(L.__file__, encoding="utf-8").read().split("def install_x")[1].split
 check("install_x(verify=True) routes through install_flux_verified", "install_flux_verified(" in _src
       and '_ORIG["install"](case, jax, jnp, d, u_at, False)' in _src)
 
+_isrc = open(L.__file__, encoding="utf-8").read().split("def ident(")[1].split("\ndef ")[0]
+check("ident: the record-only smooth comparison catches Refused (never decides the identity gate)",
+      "except (Refused, S.Refused, SP.Refused)" in _isrc and _isrc.index("verdict = ") < _isrc.index("try:"))
+
 # ---- gate exit + reset-failed (scheduler)
 gt = [dict(id="ident:A", gate=True), dict(id="setup:B"), dict(id="ref:B", gate=True), dict(id="arms:B")]
 fin = lambda t: True                                                                   # noqa: E731
