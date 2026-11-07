@@ -143,3 +143,61 @@ Spec: experiments/S5_3d/spec/LEAN_TWO_JOBS_spec.md (v1 + Job 1 v2, 6 Nov). Super
   1-2.5 h; comparator searches over up to ~22 error levels x 2 norms x 4 methods ~5-15 h (parallel). Total ~15-30 h.
 - SUBMITTED Job 1 = 28121460 (ltj1_3d, tree s5_trees/310a5295, run folders run_ltj1t: OUT experiments/S5_3d/lean_two_jobs/
   run_ltj1t, pool .../{work,lastfield,monitor,dumps,cases,prices}/run_ltj1t). Our GPU jobs: 28112997 (job 2) + 28121460.
+
+## D7. 7 Nov: both jobs died at the identity gate -- a GATE BUG (sfc's patch check), fixed; resubmitted into the same run folders
+- Symptom: 28112997 (job 2) FAILED exit 10 after 10 min: ident:KHr_64 / ident:TGVL_64 rc 2 twice, "REFUSED: smooth flux
+  patch not active (rel change of f 0.147 / 0.17, J v 0.0436 / 0.0428, hvp 2.3e-15 / 3.1e-15, finite True)"; every other
+  task rc 7. 28121460 (job 1) COMPLETED exit 0 after 2 h 04 m: setups + prices SHV / TGC rc 0 (TGC setup 6929 s),
+  ident:H1_64 / ident:TGVL_64 rc 2 (f 0.0559, J v 0.162, hvp 6.06e-14), all science rc 7.
+- Root cause (not an inverted condition, not a missing patch): ident runs the PRODUCTION identity, then (record only)
+  installs the smooth flux via ltj.install_x(verify=True) -> smooth_flux_cmp/code/sfc.py:168-206 install_smooth_flux,
+  whose gate sfc.py:187-203 probes the Hessian-vector product along v = 1e-3 u_at.  The replaced convective Riemann flux
+  (HLLC and the smooth Rusanov alike) is homogeneous of degree 1 in u, so f'(u) u = f(u) and f''(u)[u, w] = 0 for BOTH:
+  the hvp along u cannot see the patch (the viscous / heat / heater terms are unpatched and cancel in the difference).
+  The measured hvp changes 2e-15 .. 6e-14 are round-off; f and J v changed 4-17 %: the patch WAS installed and active.
+  sfc's verify path had never run on a GPU before (the smooth_flux_cmp job was superseded before running; its toy had
+  no _hv).  The same check sits in sfc.ref (sfc.py:361), so every ref task would have died the same way.
+- Fix (ltj.py only; sfc.py untouched, it is another study's sha-gated file): ltj.install_flux_verified calls sfc's
+  install with verify False (the identical patch + jax.clear_caches) and redoes sfc's checks with the hvp along
+  v = w = f(u_at), same 1e-10 thresholds; the hvp along u is recorded (rel_change_of_hvp_along_u), not gated.  Every
+  verify=True path goes through it: ident, sfc.ref (module-global swap by wire), selftest, fluxcheck.  Fresh review
+  MAJOR applied: ident's record-only smooth comparison now catches a refusal and records it; the identity verdict is the
+  production identity's alone (the ref stage keeps the install check as its gate).
+- Scheduler: tasks flagged "gate" (ident, ref); exit 11 when every gate ended final with rc != 0 (job 1 had exited 0);
+  `ltj_sched.py reset-failed --state DIR` removes every rc != 0 marker and its try count, keeps rc-0 markers (setups,
+  price tables) and measured peaks, records the reset in sched.json.
+- Tests: test_ltj.py 44/44 (new: a 1-D Euler toy through the REAL sfc.install_smooth_flux / soft_flux with an exact
+  hyper-dual hvp: sfc's own verify refuses the active patch with hvp 4e-14 (the bug reproduced), install_flux_verified
+  accepts it (hvp along f 4e-4, along u 4e-14), a no-op patch is refused, a 2nd install is refused; gate verdict;
+  reset-failed).  ltj_drytest 3b: all gates fail while a setup passes -> exit 11; reset-failed + rerun -> setup not
+  relaunched, exit 0.  ltj_dry.slurm E: ltj.py fluxcheck on the real JAX-Fluids f of SHV_64 / TGC_64 at u(0) (CPU).
+- Commits eb4ead22 (fix) + ea79eff3 (review MAJOR); fresh Opus review: no CRITICAL.  Tree s5_trees/ea79eff3.
+- Open (flag to smooth_flux_cmp's owner): sfc.py's own install check keeps the blind hvp-along-u gate.
+- CPU dry run 28231941 (tree ea79eff3, mit_preemptable; 28230345 on mit_normal cancelled: queued till ~17:00): scheduler
+  sim 17/17 (incl. 3b exit 11 + reset-failed resume), bodies to preflight rc 0, budget 0.95 refused rc 4, both setups
+  rc 0, fluxcheck on the REAL JAX-Fluids f at u(0): SHV_64 f 1.3e-4, J f 3.2e-5, hvp along f 5.9e-6, hvp along u 1.5e-20;
+  TGC_64 f 6.1e-7, J f 6.5e-8, hvp along f 9.7e-9, hvp along u 1.2e-16.  The real f confirms the blindness of the old
+  direction (along u is exactly round-off) and that the patch is active.
+
+## D8. 7 Nov: Sanaa order "remove these gates ... I just want these runs to happen": every pre-science check RECORD ONLY
+- Commit 6d5663ac (tree s5_trees/6d5663ac).  Still RUN and RECORDED (PASS/WARN/FAIL label + sfc.warn line), never
+  blocking: the one-step identity (ident always rc 0; a crash is recorded as FAIL; NO task depends on it: job 1 refs
+  depend on setup only, job 2 refs on nothing); the smooth-flux patch check (label PASS/FAIL in the install record);
+  sfc.apply_smooth fingerprint (fingerprint_label), start-file sha, stock t0 / h, d round-trip; sfc reference-record /
+  stored-record commit; sfc wire_case window / record sha; sfc.ref h_RK3 vs job 27564772 and the c 0 alignment; alpha0
+  samples (alpha0 falls back to the wave speed at u0, record only); ljc rung-rule record, setup / start sha, rebuilt u(0)
+  and h_RK3 (the record's h stays pinned), registry readback; ltj.scope; the job body's manifest and tree gates.  The
+  reference self-convergence verdict was already record only.  Warnings go into the reference record
+  (warnings_record_only) and the case tag.  sfc.slurm's sfc.py sha line updated.
+- KEPT (the only refusals): memory preflight + scheduler admission, per-run finiteness guard (BREAK row, ladder goes
+  on), the L40S check.  Also kept: genuine missing inputs (a record without d, a non-finite reference / warm-up).
+  Exit 11 now = every reference failed.
+- Diagnosis answer to the exception clause: the smooth flux IS installed in every science process (f changed 5-17 %
+  in the failed GPU identities; the CPU fluxcheck confirms on the real f); nothing to fix there.
+- Light review (fresh Opus): no breakage found.  Tests: test_ltj 44/44, test_ljc ALL OK, test_sfc ALL OK (refusal
+  tests turned into WARN tests).
+- reset-failed on run_ltj2 (18 markers removed) and run_ltj1t (14 removed; KEPT setup:SHV_64 / setup:TGC_64 /
+  prices:SHV_64 / prices:TGC_64 rc 0, so the 6929 s TGC setup and both price tables are reused).
+- RESUBMITTED into the existing run folders: Job 2 = 28233542 (ltj2_3d, run_ltj2), Job 1 = 28233543 (ltj1_3d,
+  run_ltj1t), both tree s5_trees/6d5663ac, --exclude=node3006,node4207; scheduler CPU dry run 28233544.
+- Wall estimate unchanged: Job 2 ~5-8 h; Job 1 ~15-30 h (setups / prices reused, so ~2 h less than D6).
