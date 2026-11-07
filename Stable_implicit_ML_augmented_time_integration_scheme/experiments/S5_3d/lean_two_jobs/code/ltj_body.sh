@@ -8,7 +8,8 @@
 #   3. the in-job task-queue scheduler (ltj_sched.py run): admission by measured memory; markers state/rc/*.rc
 #   4. the report (sfc_report tables + LEAN_CHECKS.md)
 # USR1 (Slurm, 900 s before the limit): the scheduler is TERMed (it stops its tasks, no rc for them), requeue, exit 0.
-# Exit: the scheduler's (10 = every task failed), 4 gates / preflight refused, 6 restart cap.
+# Exit: the scheduler's (10 = every task failed, 11 = every identity / reference gate failed: no science ran),
+# 4 gates / preflight refused, 6 restart cap.
 set -u
 J=${LTJ_JOB:?LTJ_JOB must be 1 or 2}
 export LTJ_JOB=$J

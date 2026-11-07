@@ -12,6 +12,7 @@
 #      and the body REFUSING an oversubscribed configuration (LTJ_BUDGET 0.95 -> exit 4)
 #   C. (none: E31 contexts need a GPU; see below)
 #   D. job 1 only: the new cases' setup on CPU where feasible (LJC_DRY=1: IC checks, h_RK3, rungs; no spin-up)
+#   E. the smooth-flux install check (ltj.py fluxcheck) on the real f of SHV_64 / TGC_64 at u(0)
 set -u
 D=${S5_CODE_ROOT:?}
 LD=$D/experiments/S5_3d/lean_two_jobs
@@ -46,6 +47,11 @@ cd "$D"
 case " $JOBS " in *" 1 "*) NEWC="SHV_64 TGC_64";; *) NEWC="";; esac
 for c in $NEWC; do
   LTJ_JOB=1 LJC_DRY=1 LTJ_CASE_ROOT=$W/D/cases $PY -B $LD/code/ltj.py setup --case $c; res "D setup $c (CPU, LJC_DRY)" $? 0
+done
+# E (7 Nov, jobs 28112997 / 28121460): the smooth-flux install check of install_x(verify=True) (ident / ref / selftest
+#   path) on the REAL JAX-Fluids f of the ctx16-built cases at u(0) on CPU: accepted, hvp along u recorded (blind)
+for c in ${LTJ_FLUXCHECK_CASES-SHV_64 TGC_64}; do
+  LTJ_JOB=1 LTJ_CASE_ROOT=$W/E/cases $PY -B $LD/code/ltj.py fluxcheck --case $c --root $W/E/fc; res "E fluxcheck $c (CPU)" $? 0
 done
 echo "== SUMMARY $(date)"
 for x in "${R[@]}"; do echo "== $x"; done

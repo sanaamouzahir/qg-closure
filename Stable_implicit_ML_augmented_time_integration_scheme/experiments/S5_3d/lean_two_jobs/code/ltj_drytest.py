@@ -7,7 +7,7 @@ markers:
                  dependent is skipped (rc 7) and its '~' (finished) dependent runs; a task failing once then passing
                  releases its dependent (no stale marker); exit 0; the admitted estimate never exceeds 0.92 x card
   2 resume       the same state again: every task final, nothing launched, exit 0 (marker skip)
-  3 all fail     every task rc 1 -> exit 10
+  3 all fail     every task rc 1 -> exit 10; 3b every GATE fails while a setup passes -> exit 11, reset-failed + rerun
   4 TERM         SIGTERM mid-run (= the USR1 path of the job body): exit 0, no rc for the killed tasks, no stub left alive;
                  a rerun finishes them, exit 0
   5 foreign      a foreign 40000 MiB process on the card: the task is HELD until it exits (memory rule), then runs
@@ -125,6 +125,25 @@ def main(work):
     rc, d = run(work, "allfail", cfg_of([dict(id="x%d" % i, type="f", deps=[], cmds=[stub(sim, 500, 1, rc=1)])
                                          for i in range(3)], max_tries=1))
     check("3 all fail: exit 10", rc == 10, "rc %s" % rc)
+    # 3b every gate fails while a setup passes (job 28121460's pattern: it exited 0) -> exit 11; reset-failed + rerun
+    sim = os.path.join(work, "gates", "sim")
+    T3 = [dict(id="setup:S", type="c", deps=[], cmds=[stub(sim, 500, 1)]),
+          dict(id="ident:I", type="f", deps=[], gate=True, cmds=[stub(sim, 500, 1, rc=2)]),
+          dict(id="ref:S", type="b", deps=["setup:S", "ident:I"], gate=True, cmds=[stub(sim, 500, 1)]),
+          dict(id="arms:S", type="a", deps=["ref:S"], cmds=[stub(sim, 500, 1)])]
+    rc, d = run(work, "gates", cfg_of(T3))
+    r = rcs(d)
+    check("3b every gate failed, setup passed: exit 11", rc == 11 and r.get("setup:S") == 0 and r.get("ident:I") == 2
+          and r.get("ref:S") == 7, "rc %s %s" % (rc, json.dumps(r)))
+    p = subprocess.run([sys.executable, "-B", SCHED, "reset-failed", "--state", os.path.join(d, "state")],
+                       capture_output=True, text=True)
+    T3b = [dict(t, cmds=[stub(sim, 500, 1)]) for t in T3]                 # the fixed gate now passes
+    rc, d = run(work, "gates", cfg_of(T3b))
+    r = rcs(d)
+    lg = sorted([os.path.join(d, x) for x in os.listdir(d) if x.startswith("run_")])[-1]
+    check("3b reset-failed + rerun: setup NOT relaunched (rc-0 marker kept), gates + science run, exit 0",
+          p.returncode == 0 and rc == 0 and all(v == 0 for v in r.values()) and len(r) == 4
+          and "launch setup:S" not in open(lg).read(), "rc %s %s" % (rc, json.dumps(r)))
     # 4 TERM
     sim = os.path.join(work, "term", "sim")
     T4 = [dict(id="L%d" % i, type="a", deps=[], cmds=[stub(sim, 2000, 40, grow=False)]) for i in range(3)]

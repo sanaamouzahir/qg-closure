@@ -24,6 +24,7 @@ Commands
                                                     to the first stored c > 0 of the stored production reference)
   <jax py> -B ltj.py ref|arms|ark3|cmp <sfc options> sfc's commands, wrapped as above
   <jax py> -B ltj.py selftest --case C --dump D     the guard + probe on the real f (CPU dry run)
+  <jax py> -B ltj.py fluxcheck --case SHV_64|TGC_64 --root R   the smooth-flux install check on the real f (CPU dry run)
   python -B ltj.py report --out OUT --price-root P --work W [--final]              (no jax)
 Exit 0 ok; 1 failed; 2 refused; 3 identity FAIL."""
 import atexit
@@ -217,10 +218,51 @@ def mon_path(root, rel):
     return os.path.join(root, rel.replace(".npz", "__monitor.npz")) if root else None
 
 
+PATCH_MIN = 1e-10                  # sfc's own 'the patch changed it' threshold (rel change of f, J v, hvp)
+
+
+def install_flux_verified(case, jax, jnp, d, u_at, install):
+    """sfc's flux patch (install = sfc.install_smooth_flux, called with verify False: the patch + jit caches cleared,
+    byte-identical to its verify path) and sfc's verification, with ONE correction (7 Nov, jobs 28112997 / 28121460):
+    sfc probes the Hessian-vector product along v = 1e-3 u_at.  Every term the patch replaces (the convective Riemann
+    flux of the reconstructed states) is homogeneous of degree 1 in u (F(lam U) = lam F(U), HLLC and the smooth-speed
+    Rusanov alike), so f'(u) u = f(u) and, differentiated along w, f''(u)[u, w] = 0 for BOTH fluxes: the hvp along u
+    cannot see the patch (measured 2e-15 .. 6e-14 relative = round-off) and sfc refused a patch that changed f by
+    5-17 %.  Here the hvp is probed along v = w = f(u_at) (not collinear with u); the hvp along u is recorded only.
+    Refused (sfc's thresholds, unchanged) unless f, J v and the hvp along f all change by > 1e-10 and f is finite."""
+    pr = case.prob
+    nrm = lambda x: float(jnp.linalg.norm(x))                                  # noqa: E731
+    f_b = pr._f(u_at)
+    j_b = pr.jvp(u_at, f_b)
+    hv = getattr(pr, "_hv", None)
+    h_b = hv(u_at, f_b, f_b) if hv is not None else None
+    hu_b = hv(u_at, 1e-3 * u_at, f_b) if hv is not None else None
+    info = dict(install(case, jax, jnp, d, u_at, False))
+    f_a = pr._f(u_at)
+    j_a = pr.jvp(u_at, f_b)
+    df = nrm(f_a - f_b) / nrm(f_b)
+    dj = nrm(j_a - j_b) / nrm(j_b)
+    dh = (nrm(hv(u_at, f_b, f_b) - h_b) / max(nrm(h_b), 1e-300)) if hv is not None else None
+    dhu = (nrm(hv(u_at, 1e-3 * u_at, f_b) - hu_b) / max(nrm(hu_b), 1e-300)) if hv is not None else None
+    ok = bool(jnp.all(jnp.isfinite(f_a)))
+    info.update(rel_change_of_f=df, rel_change_of_jv=dj, rel_change_of_hvp=dh, finite=ok,
+                hvp_direction="v = w = f(u_at)", rel_change_of_hvp_along_u=dhu,
+                verified="ltj.install_flux_verified: f, J f, hvp(f, f) changed by > %g, f finite" % PATCH_MIN,
+                hvp_note="sfc's direction v = 1e-3 u_at is blind to the patch (degree-1 homogeneity of the convective "
+                         "flux: f''(u)[u, .] = 0 for both fluxes); recorded as rel_change_of_hvp_along_u, not gated")
+    if not ok or not df > PATCH_MIN or not dj > PATCH_MIN or (dh is not None and not dh > PATCH_MIN):
+        raise Refused("smooth flux patch not active (rel change of f %.3g, J v %.3g, hvp along f %s, finite %s; "
+                      "hvp along u %s, record only)" % (df, dj, dh, ok, dhu))
+    return info
+
+
 def install_x(case, jax, jnp, d, u_at, verify=True):
     """sfc's flux patch, then the smooth positivity treatment, then the per-step probe of this process"""
     import numpy as np
-    info = _ORIG["install"](case, jax, jnp, d, u_at, verify)
+    if verify:
+        info = install_flux_verified(case, jax, jnp, d, u_at, _ORIG["install"])
+    else:
+        info = _ORIG["install"](case, jax, jnp, d, u_at, False)
     pinfo = SP.install(case, jax, jnp, SIGMA, u_at=u_at if verify else None)
     case.spos = dict(sigma=SIGMA, sigma_repr=repr(SIGMA), rule=SP.RULE, floor_ratio=pinfo["floor_ratio"])
     case.ltj_probe = make_probe(case, jax, jnp, np)
@@ -391,6 +433,8 @@ def ident(a):
     mx = float(np.max(np.abs(ua - ur)))
     verdict = "PASS" if (np.all(np.isfinite(ua)) and rel <= IDENT_GATE) else "FAIL"
     pr1 = [float(x) for x in probe(u)]
+    say("ident %s: production identity %s (rel l2 %.3g, max abs %.3g, %d steps to c %d); now the record-only smooth "
+        "comparison" % (name, verdict, rel, mx, nst, c1))
     # the size of the physics change over the same steps (record only): smooth flux (d by sfc's rule) + smooth positivity
     g = float(case.cx.gas[0])
     dsoft = S.SOFT_D * S.mean_sound_speed(np.asarray(case.u0), g, np)
@@ -420,6 +464,36 @@ def ident(a):
     say("ident %s: %s (rel l2 %.3g, max abs %.3g, bit equal %s, %d steps to c %d; smooth vs production %.3g)" % (
         name, verdict, rel, mx, rec["bit_equal"], nst, c1, rec["smooth_vs_production_at_c1"]["rel_l2"]))
     return 0 if verdict == "PASS" else 3
+
+
+# ------------------------------------------------------------------------------------------------ fluxcheck (CPU dry run)
+def fluxcheck(a):
+    """CPU dry run (job 1's ctx16-built cases at u(0): an E31 context needs a GPU): build the REAL JAX-Fluids f of the
+    case, then install_flux_verified exactly as install_x(verify=True) calls it (the ident / ref / selftest path).
+    Prints and writes the changes of f, J f, hvp along f (gated) and hvp along u (sfc's old direction, record only)."""
+    import ljc
+    jax = ljc._jax()
+    import jax.numpy as jnp
+    import numpy as np
+    label, root = a.case, a.root
+    if label not in ljc.LABELS:
+        raise Refused("fluxcheck: %s is not one of %s" % (label, ljc.LABELS))
+    parent, num, _src = ljc.load_src(label)
+    if label == "SHV_64":
+        d = ljc.setup_dir(root, label)
+        ljc.write_setup_files(d, ljc.shv_case(parent), num)
+        cx = ljc._make_ctx(label, d, ljc.SRC[label]["family"], "fluxcheck (CPU dry run)", heater=True)
+    else:
+        cx, _fl, _w = ljc._tgc_ctx(root, ljc.K_TRIAL, parent, num, "fluxcheck")
+    cs = ljc._case(label, cx, np.asarray(cx.S.u), float(cx.S.t), ljc.stock_dir(root, label),
+                   dict(window=1, rungs=[1, 1], words="fluxcheck (CPU dry run)"))
+    dsoft = S.SOFT_D * S.mean_sound_speed(np.asarray(cs.u0), float(cx.gas[0]), np)
+    info = install_flux_verified(cs, jax, jnp, dsoft, cs.u0, _ORIG["install"])
+    say("fluxcheck %s: ACCEPTED: rel change of f %.3g, J f %.3g, hvp along f %.3g (gated); hvp along u %.3g (record)" % (
+        label, info["rel_change_of_f"], info["rel_change_of_jv"], info["rel_change_of_hvp"],
+        info["rel_change_of_hvp_along_u"]))
+    H.wjson(os.path.join(root, "fluxcheck_%s.json" % label), dict(case=label, at="u(0)", info=info))
+    return 0
 
 
 # ------------------------------------------------------------------------------------------------ selftest (CPU dry run)
@@ -520,6 +594,7 @@ def task_config(a):
     order = list(cases)
     for par in sorted(set(job["ident"].values())):
         add("ident:%s" % par, "ident", [], [L("ident", "--out", a.out, "--case", par)])
+        T[-1]["gate"] = True                            # every gate failed -> the scheduler exits 11 (not 0)
     if job["new"]:                                      # job 1: setup (kappa0 / spin-up / h_RK3 / window / rungs), prices
         for c in order:
             add("setup:%s" % c, "setup", [], [L("setup", "--case", c)])
@@ -529,6 +604,7 @@ def task_config(a):
     pre = lambda c: (["setup:%s" % c] if job["new"] else []) + ["ident:%s" % job["ident"][c]]     # noqa: E731
     for c in order:
         add("ref:%s" % c, "ref", pre(c), [L("ref", *base, "--case", c, "--stock-work", a.stock_work)])
+        T[-1]["gate"] = True
     for c in order:
         if job["new"]:
             rs, w = "auto", "auto"                      # resolved from the setup record at run time
@@ -667,6 +743,13 @@ def main(argv=None):
             if not a.dump:
                 raise Refused("selftest needs --dump")
             return selftest(a)
+        if cmd == "fluxcheck":
+            import argparse
+            ap = argparse.ArgumentParser()
+            ap.add_argument("cmd")
+            ap.add_argument("--case", required=True)
+            ap.add_argument("--root", required=True)
+            return fluxcheck(ap.parse_args(argv))
         if cmd in ("setup", "prices"):
             import argparse
             import ljc

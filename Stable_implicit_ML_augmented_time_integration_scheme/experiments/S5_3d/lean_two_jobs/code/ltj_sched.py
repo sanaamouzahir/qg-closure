@@ -30,13 +30,18 @@ A failing nvidia-smi query = no admission this round (never a crash); an unexpec
 (no markers written for them) and exits 1.  SIGTERM / SIGUSR1 to the scheduler: no new admission, every alive task's process group
 TERM -> 30 s -> KILL, waited for, no rc written for them (they rerun and resume), exit 0.
 Exit: 0 when at least one task finished rc 0 (failures listed in state/sched.json and the log); 10 when EVERY task
-failed or was skipped; 12 stalled on foreign memory; 4 preflight refused.
+failed or was skipped; 11 when the config marks gate tasks ("gate": true: the identities and references) and EVERY one
+of them ended final with rc != 0 (no science can have run; 7 Nov: job 28121460 exited 0 with every gate failed, because
+its setup / price tasks had passed); 12 stalled on foreign memory; 4 preflight refused.
+reset-failed --state DIR: removes every rc marker that is not 0 (a failure or a skip) and its try count, so a resubmit
+into the same run folder reruns them; rc-0 markers (finished setups, price tables, ...) are kept.
 
 Backends: the real GPU (nvidia-smi) or a SIMULATED card (--sim DIR: stub tasks write their use to DIR/use_<pid>,
 for the CPU dry run).  Commands:
     python -B ltj_sched.py run --config CFG.json --state DIR [--sim DIR --sim-total-mib M]
     python -B ltj_sched.py preflight --config CFG.json [--sim ...]          (the checks only)
     python -B ltj_sched.py stub --mib M --secs S [--rc R] [--grow]          (sim task: holds M MiB for S s)
+    python -B ltj_sched.py reset-failed --state DIR                          (before a resubmit: rerun failures / skips)
 Config (json): {"budget": 0.92, "margin_mib": 2048, "max_procs": 8, "poll_s": 5, "settle_s": 20, "max_tries": 2,
   "declared_mib": {type: MiB}, "tasks": [{"id": .., "type": .., "deps": [..], "cmds": [[argv..], ..], "log": path,
   "env": {..}, "exclusive": false}]}   exclusive: admitted only on an empty GPU, nothing else admitted while it runs"""
@@ -171,6 +176,41 @@ def admissible(typ, alive, declared, measured, free, total, budget, margin, max_
     if free - reserve < e_new + margin:
         return False, "memory: free %d - reserve %d < est %d + margin %d MiB" % (free, reserve, e_new, margin)
     return True, "free %d, reserve %d, est %d, alive est %d of %d" % (free, reserve, e_new, s_alive, int(budget * total))
+
+
+RC_GATES_FAILED = 11
+
+
+def gate_verdict(tasks, rcs, final):
+    """(all_failed, gate ids): all_failed iff at least one task is a gate and every gate is final with rc != 0"""
+    gates = [t["id"] for t in tasks if t.get("gate")]
+    return bool(gates) and all(final(g) and rcs.get(g) not in (0, None) for g in gates), gates
+
+
+def reset_failed(state):
+    """remove every rc marker != 0 and its try count (rc-0 markers kept); returns the removed task file names"""
+    rcdir, sj = os.path.join(state, "rc"), os.path.join(state, "sched.json")
+    gone = []
+    for fn in sorted(os.listdir(rcdir)) if os.path.isdir(rcdir) else []:
+        if not fn.endswith(".rc"):
+            continue
+        try:
+            r = int(open(os.path.join(rcdir, fn)).read().strip())
+        except (OSError, ValueError):
+            r = None
+        if r != 0:
+            os.remove(os.path.join(rcdir, fn))
+            gone.append(fn[:-3])
+    if os.path.exists(sj):
+        d = json.load(open(sj))
+        tr = d.get("tries") or {}
+        for tid in list(tr):
+            if tid.replace(":", "__").replace("/", "_") in gone:
+                tr.pop(tid)
+        d["tries"] = tr
+        d.setdefault("resets", []).append(dict(utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), removed=gone))
+        wjson(sj, d)
+    return gone
 
 
 def check_config(cfg, total, env=None, ready0=None):
@@ -514,7 +554,14 @@ class Sched:
             say("  failed / skipped: %s rc %s" % (t, rcs[t]))
         if self.stop:
             return 0
-        return 0 if ok else 10
+        if not ok:
+            return 10
+        allbad, gates = gate_verdict(list(self.tasks.values()), rcs, self.final)
+        if allbad:
+            say("EVERY gate task failed (%s): no science ran: exit %d" % (", ".join(
+                "%s rc %s" % (g, rcs[g]) for g in gates), RC_GATES_FAILED))
+            return RC_GATES_FAILED
+        return 0
 
 
 # ------------------------------------------------------------------------------------------------ CLI
@@ -567,7 +614,7 @@ def _card(a):
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("run", "preflight", "stub", "seq"))
+    ap.add_argument("cmd", choices=("run", "preflight", "stub", "seq", "reset-failed"))
     ap.add_argument("--config")
     ap.add_argument("--state")
     ap.add_argument("--sim", default=os.environ.get("LTJ_SIM_DIR"))
@@ -583,6 +630,13 @@ def main(argv=None):
         return seq(json.loads(a.json))
     if a.cmd == "stub":
         return stub(a.mib, a.secs, a.rc, a.grow, a.sim, a.fail_once)
+    if a.cmd == "reset-failed":
+        if not a.state:
+            say("reset-failed needs --state")
+            return 2
+        gone = reset_failed(a.state)
+        say("reset-failed %s: removed %d marker(s): %s" % (a.state, len(gone), " ".join(gone)))
+        return 0
     cfg = json.load(open(a.config))
     try:
         card = _card(a)
