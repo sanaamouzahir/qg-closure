@@ -9,8 +9,9 @@
 #   4. the report (sfc_report tables + LEAN_CHECKS.md)
 # USR1 (Slurm, 900 s before the limit): the scheduler is TERMed (it stops its tasks, no rc for them), requeue, exit 0.
 # Exit: the scheduler's (10 = every task failed, 11 = every reference failed: no science ran), 4 memory preflight /
-# config refused, 3 no L40S, 6 restart cap.  Every pre-science check (identity, manifest, tree gates, fingerprint,
-# rung / setup records, scope) is RECORD ONLY (Sanaa, 7 Nov): logged, never fatal.
+# config refused, 3 no L40S, 6 restart cap (SLURM_RESTART_COUNT > LTJ_MAX_RESTARTS, default 200; was 20 until 7 Nov).
+# Every pre-science check (identity, manifest, tree gates, fingerprint, rung / setup records, scope) is RECORD ONLY
+# (Sanaa, 7 Nov): logged, never fatal.
 set -u
 J=${LTJ_JOB:?LTJ_JOB must be 1 or 2}
 export LTJ_JOB=$J
@@ -48,7 +49,7 @@ SEG="${SLURM_JOB_ID:-nojob}_${SLURM_RESTART_COUNT:-0}"
 mkdir -p "$OUT/log" "$ST" "$WORK" "$FOC_LASTFIELD" "$LTJ_MON" "$LTJ_DUMP" "$LTJ_CASE_ROOT" "$PRICE_ROOT"
 echo "== lean job $J  tree $D ($(head -1 $D/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  out $OUT  work $WORK"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_RESTART_COUNT:-0}  segment $SEG"
-MAXRESTART=${LTJ_MAX_RESTARTS:-20}
+MAXRESTART=${LTJ_MAX_RESTARTS:-200}     # 7 Nov: 20 -> 200 (mit_preemptable: job 2 reached 3 restarts in 40 min); guard kept
 if [ "${SLURM_RESTART_COUNT:-0}" -gt "$MAXRESTART" ]; then
   echo "restart cap $MAXRESTART reached at $(date)" > "$OUT/STOPPED_RESTART_CAP.txt"; echo "== STOP: restart cap"; exit 6
 fi

@@ -18,6 +18,11 @@ edited.  On top, in EVERY process of the job (references and every method):
                       ('broke:nonfinite_guard', a miss for every search), never a code error.
   scope               foc's case registries cut to the job's cases; the report's comparator columns cut to the cold
                       variants (RK3, RK4, ARK3, ARK4: one variant each).
+  ref checkpoints     (7 Nov, mit_preemptable) sfc.build_reference -> build_reference_ckpt: the same loops, resumable
+                      per leg (h/4, h/8, h/2) from <work>/ltj_ref_ckpt/<case> (state + monitor series, atomic, every
+                      LTJ_REF_CKPT_S = 600 s or LTJ_REF_CKPT_STEPS steps, and at each leg end); bit-identical to an
+                      uninterrupted run; resumes recorded in json/<camp>/ltj_ref_resume/<case>.json, the folder deleted
+                      after the final reference record.  Arms / comparators: hfa / foc's own rung and run caches.
 Commands
   python -B ltj.py config --job J --py PY --out OUT --work W --stock-work WH --sched-state S [--nets ...]  (no jax)
   <jax py> -B ltj.py ident --out OUT --case C       the one-step production identity (stock flux + stock limiter, RK3 h/4
@@ -25,6 +30,8 @@ Commands
   <jax py> -B ltj.py ref|arms|ark3|cmp <sfc options> sfc's commands, wrapped as above
   <jax py> -B ltj.py selftest --case C --dump D     the guard + probe on the real f (CPU dry run)
   <jax py> -B ltj.py fluxcheck --case SHV_64|TGC_64 --root R   the smooth-flux install check on the real f (CPU dry run)
+  <jax py> -B ltj.py refresume --case SHV_64 --root R --run-dir X [--kill-at K]   reference checkpoints on the real f
+                                                    (CPU dry run; --compare A B --want-resumes n: bit identity, no jax)
   python -B ltj.py report --out OUT --price-root P --work W [--final]              (no jax)
 Exit 0 ok; 1 failed; 2 refused; 3 identity FAIL."""
 import atexit
@@ -503,6 +510,101 @@ def fluxcheck(a):
     return 0
 
 
+# ------------------------------------------------------------------------------------------------ refresume (CPU dry run)
+def refresume(a):
+    """CPU dry run of the reference checkpoints on the REAL JAX-Fluids f (job 1's ctx16-built case at u(0), stock flux:
+    the resume mechanics, not the science): build_reference_ckpt with the real RK3 step (jax.jit) over a tiny window
+    (grid 1..W, h = the case's h_RK3 x 1e-3), a numpy probe monitor through _MON / _mon_get / _mon_set, checkpoints
+    every --ckpt-steps steps.  --kill-at K: SIGKILL of this process at its K-th step (a preemption: GraceTime 0).
+    Writes <run-dir>/result.json (record minus walls, sha of each leg's last state, of the h/4 grid files and of the
+    monitor series) once complete.  Compare two run dirs with --compare A B (no jax)."""
+    import signal
+    import ljc
+    jax = ljc._jax()
+    import jax.numpy as jnp
+    import numpy as np
+    from integrators.baseline import rk3 as RK
+    label, root, rd = a.case, a.root, a.run_dir
+    parent, num, _src = ljc.load_src(label)
+    if label == "SHV_64":
+        d = ljc.setup_dir(root, label)
+        ljc.write_setup_files(d, ljc.shv_case(parent), num)
+        cx = ljc._make_ctx(label, d, ljc.SRC[label]["family"], "refresume (CPU dry run)", heater=True)
+    else:
+        cx, _fl, _w = ljc._tgc_ctx(root, ljc.K_TRIAL, parent, num, "refresume")
+    cs = ljc._case(label, cx, np.asarray(cx.S.u), float(cx.S.t), ljc.stock_dir(root, label),
+                   dict(window=1, rungs=[1, 1], words="refresume (CPU dry run)"))
+    h = float(cs.h) * 1e-3
+    W = int(a.window)
+    g = float(cx.gas[0])
+
+    def probe(u):
+        x = np.asarray(u)
+        rho = x[0]
+        vel = x[1:4] / rho
+        p = (g - 1.0) * (x[4] - 0.5 * rho * np.sum(vel * vel, axis=0))
+        return np.array([float(np.all(np.isfinite(x))), 1.0, float(rho.min()), float(p.min()), 0.0, 0.0])
+    mon = Monitor(probe, np, "refresume__%s" % label)
+    _MON["ref"] = dict(mon=mon, case=label, t=[0.0])
+    step0 = RK.make_rk3(cs.prob._f, jit=jax.jit)
+    last, n = {}, [0]
+
+    def step(u, dt):
+        n[0] += 1
+        if a.kill_at and n[0] == int(a.kill_at):
+            say("refresume: SIGKILL at step %d of this process (a preemption)" % n[0])
+            os.kill(os.getpid(), signal.SIGKILL)
+        u2 = step0(u, dt)
+        _MON["ref"]["t"][0] += float(dt)
+        mon.observe(_MON["ref"]["t"][0], u2, extra=(float(dt),))
+        last[repr(float(dt))] = u2
+        return u2
+    u = cs.u0
+    for _ in range(4):                                   # the 'warm-up' (redone by every process, as sfc.ref)
+        u = step(u, h / 4)
+    u0 = jnp.asarray(np.asarray(u))
+    ext = os.path.join(rd, "h4")
+
+    def save(c, uu):
+        H._save_npy(os.path.join(ext, "h4_%06d.npy" % c), uu)
+
+    def load(c):
+        return jnp.asarray(np.load(os.path.join(ext, "h4_%06d.npy" % c)))
+
+    def norms(x, y):
+        x, y = np.asarray(x), np.asarray(y)
+        return dict(rel_l2=float(np.linalg.norm(x - y) / np.linalg.norm(x)), scheme_norm=float(np.max(np.abs(x - y))))
+    ck = RefCkpt(os.path.join(rd, "ckpt"), np, every_s=1e9, every_steps=int(a.ckpt_steps), mon_get=_mon_get,
+                 mon_set=_mon_set)
+    grid = list(range(1, W + 1))
+    br = build_reference_ckpt(step, u0, h, W, grid, save, load, norms, lambda x: bool(jnp.all(jnp.isfinite(x))),
+                              wave=lambda x: float(np.max(np.abs(np.asarray(x)))), block=jax.block_until_ready, ckpt=ck)
+    res = dict(record={k: v for k, v in br.items() if not k.startswith("wall_") and k != "ltj_ckpt"},
+               last_state_sha={"final state (end of the h/2 leg, always run to its end by the last process)":
+                               arr_sha(np, last[repr(h / 2)])},
+               h4_sha={str(c): arr_sha(np, np.load(os.path.join(ext, "h4_%06d.npy" % c))) for c in grid},
+               monitor_sha=arr_sha(np, mon.rows), monitor_rows=int(len(mon.rows)), resumes=br["ltj_ckpt"]["resumes"],
+               legs_resumed=[s_.get("resumed_leg") for s_ in br["ltj_ckpt"]["segments"] or []], h=h, window=W)
+    H.wjson(os.path.join(rd, "result.json"), res)
+    say("refresume %s: complete, %d resume(s) %s, monitor rows %d" % (label, res["resumes"], res["legs_resumed"],
+                                                                   res["monitor_rows"]))
+    return 0
+
+
+def refresume_compare(pa, pb, want_resumes):
+    """two refresume results: bit-identical record / leg end states / grid files / monitor series, and B's resumes"""
+    A, B = json.load(open(os.path.join(pa, "result.json"))), json.load(open(os.path.join(pb, "result.json")))
+    ok = []
+    for k in ("record", "last_state_sha", "h4_sha", "monitor_sha", "monitor_rows"):
+        ok.append((k, json.dumps(A[k], sort_keys=True) == json.dumps(B[k], sort_keys=True)))
+    ok.append(("resumes of B = %s (got %s, legs %s)" % (want_resumes, B["resumes"], B["legs_resumed"]),
+               int(B["resumes"]) == int(want_resumes)))
+    ok.append(("A uninterrupted", int(A["resumes"]) == 0))
+    for k, v in ok:
+        say("refresume compare: %s %s" % ("OK  " if v else "FAIL", k))
+    return 0 if all(v for _k, v in ok) else 1
+
+
 # ------------------------------------------------------------------------------------------------ selftest (CPU dry run)
 def selftest(a):
     """the probe + the guard on the real f of a case (stock, no reference needed): a clean state passes, a state with
@@ -546,6 +648,345 @@ def selftest(a):
     return 0 if all(v for _k, v in ok) else 1
 
 
+# ------------------------------------------------------------------------------------------------ reference checkpoints
+# 7 Nov (mit_preemptable: GraceTime 0, preemptions every 15-60 min; the SHV reference is ~5.5 h): sfc.ref's reference
+# triple (h/4, then h/8 and h/2 over the window) resumes from a checkpoint.  sfc.py is NOT edited: ltj swaps
+# sfc.build_reference (a module global, looked up at call time) for build_reference_ckpt, the same loops statement for
+# statement, plus a checkpoint at c boundaries every LTJ_REF_CKPT_S s of wall (default 600) or LTJ_REF_CKPT_STEPS
+# steps (default 0 = off) and at every leg end.  The warm-up (4 x 48 = 192 steps, seconds) is simply redone (it is
+# deterministic; the checkpoint is keyed on the sha of the warmed start, so a start that differs is never resumed).
+REF_CKPT_VERSION = 1
+REF_CKPT_S_ENV, REF_CKPT_STEPS_ENV = "LTJ_REF_CKPT_S", "LTJ_REF_CKPT_STEPS"
+REF_LEGS = ("ref", "fine", "coarse")                     # h/sub_ref (saved grid), h/sub_fine, h/sub_coarse
+_CK = {"dir": None, "info": None}
+
+
+def ref_ckpt_dir(work, case):
+    return os.path.join(work, "ltj_ref_ckpt", case)
+
+
+def ref_resume_json(out, case):
+    return os.path.join(F.jroot(out), "ltj_ref_resume", "%s.json" % case)
+
+
+def arr_sha(np, a):
+    """sha256 of an array's dtype, shape and bytes (C order)"""
+    a = np.ascontiguousarray(np.asarray(a))
+    h = hashlib.sha256()
+    h.update(("%s|%s|" % (a.dtype.str, a.shape)).encode())
+    h.update(a.tobytes())
+    return h.hexdigest()
+
+
+def _fsync_write(path, writer, mode="wb"):
+    """writer(fh) into path.tmp.<pid>, flush + fsync, then rename onto path (atomic on POSIX)"""
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with open(tmp, mode) as fh:
+        writer(fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+class RefCkpt:
+    """the reference process's checkpoint folder: meta.json (the only file a resume trusts: written LAST, atomically)
+    names state_<seq>.npy (the leg's current state) and mon_<seq>.npy (the monitor series so far), both with their
+    sha256.  mon_get() -> (rows, t) / mon_set(rows, t): the per-step monitor of the process (None: no monitor)."""
+
+    def __init__(self, d, np, every_s=600.0, every_steps=0, mon_get=None, mon_set=None, now=time.perf_counter):
+        self.d, self.np, self.every_s, self.every_steps = d, np, float(every_s), int(every_steps)
+        self.mon_get, self.mon_set, self.now = mon_get, mon_set, now
+        self.meta = None
+        self.t_last, self.steps = now(), 0
+        self.writes = 0
+
+    def _p(self, name):
+        return os.path.join(self.d, name)
+
+    def resume(self, key):
+        """the stored checkpoint of this key (meta, state or None) after its integrity checks, or None (fresh start).
+        Increments the resume count (the caller saves it with the next checkpoint)"""
+        np = self.np
+        mp = self._p("meta.json")
+        if not os.path.exists(mp):
+            self.meta = dict(key=key, version=REF_CKPT_VERSION, resumes=0, segments=[], done={}, cur=None, seq=0)
+            return None
+        try:
+            m = json.load(open(mp))
+        except (OSError, ValueError) as ex:
+            S.warn("ref checkpoint %s unreadable (%s): fresh start" % (mp, ex))
+            m = None
+        why = None
+        if m is not None and (m.get("version") != REF_CKPT_VERSION or m.get("key") != key):
+            why = "key %s != %s" % (m.get("key"), key)
+        u = None
+        if m is not None and why is None and m.get("cur"):
+            try:
+                sp = self._p(m["cur"]["state_file"])
+                u = np.load(sp)
+                if arr_sha(np, u) != m["cur"]["state_sha"]:
+                    why = "state file sha mismatch"
+            except (OSError, ValueError, KeyError) as ex:
+                why = "state unreadable (%s)" % ex
+        mon = None
+        if m is not None and why is None and m.get("mon_file") and self.mon_set is not None:
+            try:
+                mon = np.load(self._p(m["mon_file"]))
+                if arr_sha(np, mon) != m["mon_sha"]:
+                    why = "monitor file sha mismatch"
+            except (OSError, ValueError, KeyError) as ex:
+                why = "monitor unreadable (%s)" % ex
+        if m is None or why:
+            if why:
+                S.warn("ref checkpoint %s not resumed (%s): fresh start" % (self.d, why))
+            self.meta = dict(key=key, version=REF_CKPT_VERSION, resumes=0, segments=[], done={}, cur=None,
+                             seq=int((m or {}).get("seq", 0)), discarded=why)
+            return None
+        if mon is not None:
+            self.mon_set(mon, m["mon_t"])
+        m["resumes"] = int(m.get("resumes", 0)) + 1
+        cur = m.get("cur") or {}
+        m.setdefault("segments", []).append(dict(
+            utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), job=os.environ.get("SLURM_JOB_ID"),
+            restart=os.environ.get("SLURM_RESTART_COUNT"), resumed_leg=cur.get("leg"), resumed_c=cur.get("c"),
+            legs_done=sorted(m.get("done") or {})))
+        self.meta = m
+        return u
+
+    def due(self, nsteps):
+        self.steps += int(nsteps)
+        return (self.every_steps > 0 and self.steps >= self.every_steps) or (self.now() - self.t_last >= self.every_s)
+
+    def write_meta(self):
+        """meta.json alone (atomic).  NOT key-sorted: the per-c records keep their grid order through a resume"""
+        s = json.dumps(self.meta, indent=1)
+        _fsync_write(self._p("meta.json"), lambda fh: fh.write(s), mode="w")
+
+    def save(self, cur=None, u=None):
+        """cur = dict(leg, c, wall, data) with the leg's state u (None at a leg end); every file atomic, meta last"""
+        np = self.np
+        os.makedirs(self.d, exist_ok=True)
+        m = self.meta
+        seq = int(m.get("seq", 0)) + 1
+        keep = {"meta.json"}
+        if cur is not None:
+            a = np.asarray(u)
+            sf = "state_%06d.npy" % seq
+            _fsync_write(self._p(sf), lambda fh: np.save(fh, a))
+            cur = dict(cur, state_file=sf, state_sha=arr_sha(np, a))
+            keep.add(sf)
+        if self.mon_get is not None:
+            rows, t = self.mon_get()
+            mf = "mon_%06d.npy" % seq
+            _fsync_write(self._p(mf), lambda fh: np.save(fh, rows))
+            m.update(mon_file=mf, mon_sha=arr_sha(np, rows), mon_t=float(t), mon_rows=int(len(rows)))
+            keep.add(mf)
+        m.update(seq=seq, cur=cur, utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        self.write_meta()
+        for fn in os.listdir(self.d):                    # superseded state / monitor files (and stale tmp files)
+            if fn not in keep:
+                try:
+                    os.remove(self._p(fn))
+                except OSError:
+                    pass
+        self.t_last, self.steps = self.now(), 0
+        self.writes += 1
+
+
+def build_reference_ckpt(step, u0, h, window, grid, save, load, norms, finite, wave=None, sub_ref=None,
+                         sub_fine=None, sub_coarse=None, block=None, ckpt=None):
+    """sfc.build_reference (same signature, same loops and arithmetic: the same step sequence from the same states),
+    resumable: ckpt (RefCkpt or None) holds the finished legs (their records + walls) and the current leg's state at a
+    c boundary.  A resumed leg restarts at that c from the stored state (bit for bit: np.save / np.load of float64);
+    the h/4 grid files written before the checkpoint are on disk (they are rewritten only for c after it).  Walls are
+    summed over the segments.  out['ltj_ckpt'] = the resume record."""
+    import numpy as np
+    sub_ref = S.SUB_REF if sub_ref is None else sub_ref
+    sub_fine = S.SUB_FINE if sub_fine is None else sub_fine
+    sub_coarse = S.SUB_COARSE if sub_coarse is None else sub_coarse
+    if not (sub_ref * sub_ref == sub_fine * sub_coarse and sub_fine == 2 * sub_ref):
+        raise S.Refused("the reference triple must be h/k, h/2k, h/4k... (got %s, %s, %s)" % (sub_coarse, sub_ref,
+                                                                                               sub_fine))
+    G_ = set(int(c) for c in grid)
+    out = dict(sub_ref=sub_ref, sub_fine=sub_fine, sub_coarse=sub_coarse, live_wave_over_alpha0={})
+    u_ck = None
+    if ckpt is not None:
+        key = dict(h_repr=repr(float(h)), window=int(window), grid=sorted(G_), subs=[sub_ref, sub_fine, sub_coarse],
+                   u0_sha=arr_sha(np, u0))
+        u_ck = ckpt.resume(key)
+        done, cur = ckpt.meta["done"], ckpt.meta.get("cur")
+        if ckpt.meta.get("resumes"):
+            ckpt.write_meta()                            # the resume count + segment survive a kill before the next save
+    else:
+        done, cur = {}, None
+    for leg, sub in zip(REF_LEGS, (sub_ref, sub_fine, sub_coarse)):
+        if leg in done:
+            data, wall = done[leg]["data"], done[leg]["wall"]
+        else:
+            if cur and cur.get("leg") == leg and u_ck is not None:
+                c0, wall0, data = int(cur["c"]), float(cur["wall"]), dict(cur["data"])
+                u = np.array(u_ck) if isinstance(u0, np.ndarray) else _like(u0, u_ck)
+                say("ref checkpoint: leg %s resumed at c %d of %d (resume %d)" % (leg, c0, window,
+                                                                                   ckpt.meta["resumes"]))
+            else:
+                c0, wall0, data, u = 0, 0.0, {}, u0
+            t1 = time.perf_counter()
+            for c in range(c0 + 1, int(window) + 1):
+                for _ in range(sub):
+                    u = step(u, h / sub)
+                if c in G_:
+                    if leg == "ref":
+                        if not finite(u):
+                            raise S.Refused("the h/%d reference is non-finite at c %d" % (sub_ref, c))
+                        save(c, u)
+                        if wave is not None:
+                            data[str(c)] = wave(u)
+                    else:
+                        data[str(c)] = norms(load(c), u)
+                if ckpt is not None and c < int(window) and ckpt.due(sub):
+                    ckpt.save(dict(leg=leg, c=c, wall=wall0 + time.perf_counter() - t1, data=data), u)
+            if block:
+                block(u)
+            wall = wall0 + time.perf_counter() - t1
+            if ckpt is not None:
+                done[leg] = dict(data=data, wall=wall)
+                ckpt.save()                              # leg finished: kept, never rerun
+        if leg == "ref":
+            out["live_wave_over_alpha0"] = dict(data)
+            out["wall_ref_s"] = wall
+        else:
+            out["diff_%s" % leg] = dict(data)
+            out["wall_%s_s" % leg] = wall
+    _ckpt_postprocess(out, G_, window, sub_ref, sub_fine, sub_coarse)
+    if ckpt is not None:
+        out["ltj_ckpt"] = dict(dir=ckpt.d, resumes=int(ckpt.meta.get("resumes", 0)), segments=ckpt.meta.get("segments"),
+                               writes_this_process=ckpt.writes, discarded=ckpt.meta.get("discarded"),
+                               every_s=ckpt.every_s, every_steps=ckpt.every_steps,
+                               wall_note="walls summed over the process segments (a resumed leg's wall = its segments)")
+        _CK["info"] = out["ltj_ckpt"]
+    return out
+
+
+def _like(u0, a):
+    """a numpy array as the backend array type of u0 (jax: jnp.asarray, the same bytes)"""
+    import jax.numpy as jnp
+    return jnp.asarray(a)
+
+
+def _ckpt_postprocess(out, G_, window, sub_ref, sub_fine, sub_coarse):
+    """sfc.build_reference's tail, statement for statement (order at every grid point, self-convergence verdict)"""
+    ratio = float(sub_fine) / sub_ref
+    out["order"] = {}
+    for c in sorted(G_):
+        e_f, e_c = out["diff_fine"][str(c)], out["diff_coarse"][str(c)]
+        out["order"][str(c)] = {k: (math.log(e_c[k] / e_f[k]) / math.log(ratio)
+                                    if (e_f[k] and e_c[k] and e_f[k] > 0 and e_c[k] > 0) else None)
+                                for k in ("rel_l2", "scheme_norm")}
+    T = str(int(window))
+    eT, pT = out["diff_fine"][T], out["order"][T]
+    floor = eT["rel_l2"] is not None and eT["rel_l2"] < S.FLOOR_REL
+    good = all(p is not None and S.P_LO <= p <= S.P_HI for p in pT.values())
+    out["self_convergence"] = dict(
+        verdict="PASS" if good else ("PASS (round-off floor)" if floor else "FLAG"),
+        order_at_T=pT, h4_vs_h8_at_T=eT, h2_vs_h4_at_T=out["diff_coarse"][T],
+        richardson_err_h4_at_T={k: (8.0 / 7.0) * eT[k] for k in eT if eT[k] is not None},
+        ol_rule_err_h8_at_T={k: eT[k] / 7.0 for k in eT if eT[k] is not None},
+        rule="RK3 at h/%d, h/%d, h/%d from the same u0; p = log2(|h2 - h4| / |h4 - h8|) at T must lie in [%g, %g] "
+             "(both norms) or |h4 - h8| < %g rel l2 (round-off: not measurable); otherwise FLAG (recorded, the case "
+             "goes on, the report lists it).  Error of the h/4 reference ~ (8/7)|h4 - h8| (Richardson, order 3); the "
+             "order job's self error |fine - finer| / 7 beside it" % (sub_coarse, sub_ref, sub_fine, S.P_LO, S.P_HI,
+                                                                          S.FLOOR_REL))
+    lw = [v for v in out["live_wave_over_alpha0"].values() if v is not None]
+    out["live_wave_over_alpha0_max"] = max(lw) if lw else None
+
+
+def _mon_get():
+    R = _MON.get("ref")
+    if not R:
+        return None
+    return R["mon"].rows, R["t"][0]
+
+
+def _mon_set(rows, t):
+    """the monitor series of the interrupted process up to the checkpoint (its warm-up included): replaces this
+    process's rows (= its redone warm-up), so the saved series is the uninterrupted one"""
+    import array
+    R = _MON.get("ref")
+    mon = R["mon"]
+    mon.buf = array.array("d")
+    mon.ncol = int(rows.shape[1]) if rows.ndim == 2 and rows.shape[0] else mon.ncol
+    mon.buf.frombytes(rows.astype("float64").tobytes())
+    R["t"][0] = float(t)
+    mon.last = None                                      # never dump the redone warm-up as the 'last clean' state
+
+
+def build_reference_x(step, u0, h, window, grid, save, load, norms, finite, wave=None, sub_ref=None, sub_fine=None,
+                      sub_coarse=None, block=None):
+    """sfc.build_reference as sfc.ref calls it, with the checkpoint folder of this process (main sets _CK['dir'])"""
+    import numpy as np
+    ck = None
+    if _CK.get("dir"):
+        has_mon = bool(_MON.get("ref"))
+        ck = RefCkpt(_CK["dir"], np, every_s=float(os.environ.get(REF_CKPT_S_ENV) or 600),
+                     every_steps=int(os.environ.get(REF_CKPT_STEPS_ENV) or 0),
+                     mon_get=_mon_get if has_mon else None, mon_set=_mon_set if has_mon else None)
+    return build_reference_ckpt(step, u0, h, window, grid, save, load, norms, finite, wave=wave, sub_ref=sub_ref,
+                                sub_fine=sub_fine, sub_coarse=sub_coarse, block=block, ckpt=ck)
+
+
+def _rebuild_ref_monitor(out, case, d, mp):
+    """the monitor record from the checkpoint's series (sha-checked) when the process that wrote the final reference
+    record was killed before save_ref_monitor"""
+    import array
+    import numpy as np
+    try:
+        m = json.load(open(mp))
+        rows = np.load(os.path.join(d, m["mon_file"]))
+        if arr_sha(np, rows) != m["mon_sha"]:
+            raise ValueError("monitor file sha mismatch")
+    except (OSError, ValueError, KeyError) as ex:
+        S.warn("ref %s: monitor record not rebuilt from the checkpoint (%s)" % (case, ex))
+        return
+    mon = Monitor(None, np, "ref__%s" % case)
+    mon.ncol = int(rows.shape[1]) if rows.ndim == 2 and rows.shape[0] else None
+    mon.buf = array.array("d")
+    mon.buf.frombytes(rows.astype("float64").tobytes())
+    _MON["ref"] = dict(mon=mon, case=case, t=[float(m.get("mon_t", 0.0))])
+    save_ref_monitor(out, 0)
+    say("ref %s: monitor record rebuilt from the checkpoint series (%d rows)" % (case, len(rows)))
+
+
+def finish_ref_ckpt(out, work, case):
+    """after the final reference record is written (complete): the resume record (ltj_ref_resume/<case>.json), THEN
+    the checkpoint folder is deleted.  Also on a rerun that finds the record complete (a kill between the two)."""
+    import shutil
+    final = H.ref_json(out, case)
+    d = ref_ckpt_dir(work, case)
+    if not (os.path.exists(final) and json.load(open(final)).get("complete")):
+        return None
+    rec = None
+    mp = os.path.join(d, "meta.json")
+    mj = os.path.join(F.jroot(out), "ltj_ref_monitor", "%s.json" % case)
+    if not os.path.exists(mj) and os.path.exists(mp) and not _MON.get("ref"):
+        _rebuild_ref_monitor(out, case, d, mp)          # killed between the final record and the monitor record
+    if os.path.exists(mp) or _CK.get("info"):
+        try:
+            m = json.load(open(mp)) if os.path.exists(mp) else {}
+        except (OSError, ValueError):
+            m = {}
+        rec = dict(case=case, resumes=int(m.get("resumes", (_CK.get("info") or {}).get("resumes", 0))),
+                   segments=m.get("segments") or (_CK.get("info") or {}).get("segments"),
+                   legs_done=sorted(m.get("done") or {}), discarded=m.get("discarded"),
+                   reference_record=final, reference_record_sha256=sha_file(final), checkpoint_dir=d,
+                   note="reference checkpoints (ltj.build_reference_ckpt): resumes = restarts of the reference process "
+                        "that continued from a checkpoint; the checkpoint folder was deleted after this record",
+                   utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), job=os.environ.get("SLURM_JOB_ID"))
+        H.wjson(ref_resume_json(out, case), rec)
+    if os.path.isdir(d):
+        shutil.rmtree(d, ignore_errors=True)
+    return rec
+
+
 # ------------------------------------------------------------------------------------------------ reference monitor out
 def save_ref_monitor(out, rc):
     R = _MON.get("ref")
@@ -569,6 +1010,7 @@ def save_ref_monitor(out, rc):
     s["series"] = mon.save(os.path.join(rt, "reference", "%s__ref_monitor.npz" % c) if rt else None)
     s["by_phase"] = by
     s["rc"] = rc
+    s["ltj_ckpt"] = _CK.get("info")
     s["note"] = ("every RK3 step of the reference process: warm-up (%d steps at h/4), then h/4, h/8, h/2 over the "
                  "window (sfc.ref); t = accumulated time of the process (each sub-run restarts from the warmed start)"
                  % nwarm)
@@ -690,6 +1132,15 @@ def report(argv):
 
 
 # ------------------------------------------------------------------------------------------------ CLI
+def _opt(argv, k):
+    for i, x in enumerate(argv):
+        if x == k and i + 1 < len(argv):
+            return argv[i + 1]
+        if x.startswith(k + "="):
+            return x.split("=", 1)[1]
+    return None
+
+
 def resolve_auto(argv):
     """--rungs auto / --window-h auto -> the case's registry values (job 1: from the setup record via ljc.wire)"""
     c = None
@@ -758,6 +1209,24 @@ def main(argv=None):
             if not a.dump:
                 raise Refused("selftest needs --dump")
             return selftest(a)
+        if cmd == "refresume":
+            import argparse
+            ap = argparse.ArgumentParser()
+            ap.add_argument("cmd")
+            ap.add_argument("--case", default="SHV_64")
+            ap.add_argument("--root", default=None)
+            ap.add_argument("--run-dir", default=None)
+            ap.add_argument("--window", type=int, default=3)
+            ap.add_argument("--ckpt-steps", type=int, default=3)
+            ap.add_argument("--kill-at", type=int, default=0)
+            ap.add_argument("--compare", nargs=2, default=None)
+            ap.add_argument("--want-resumes", type=int, default=1)
+            a = ap.parse_args(argv)
+            if a.compare:
+                return refresume_compare(a.compare[0], a.compare[1], a.want_resumes)
+            if not (a.root and a.run_dir):
+                raise Refused("refresume needs --root and --run-dir")
+            return refresume(a)
         if cmd == "fluxcheck":
             import argparse
             ap = argparse.ArgumentParser()
@@ -785,12 +1254,21 @@ def main(argv=None):
             argv = resolve_auto(argv)
         if cmd in ("ref", "arms", "ark3", "cmp", "plan"):
             if cmd == "ref":
+                wk, cs = _opt(argv, "--work"), _opt(argv, "--case")
+                if wk and cs:                           # reference checkpoints (7 Nov): resumable triple
+                    _CK["dir"] = ref_ckpt_dir(wk, cs)
+                    _ORIG.setdefault("build_reference", S.build_reference)
+                    S.build_reference = build_reference_x
                 try:
                     rc = S.main(argv)
                 except GuardAbort as ex:
                     say("ref: %s" % ex)
                     rc = 1
                 save_ref_monitor(S._out_of(argv), rc)
+                if rc == 0 and wk and cs and S._out_of(argv):
+                    fin = finish_ref_ckpt(S._out_of(argv), wk, cs)
+                    if fin:
+                        say("ref %s: %d resume(s) from checkpoints; checkpoint folder deleted" % (cs, fin["resumes"]))
                 return rc
             return S.main(argv)
         raise Refused("unknown command %r" % cmd)

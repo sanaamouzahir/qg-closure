@@ -13,6 +13,7 @@
 #   C. (none: E31 contexts need a GPU; see below)
 #   D. job 1 only: the new cases' setup on CPU where feasible (LJC_DRY=1: IC checks, h_RK3, rungs; no spin-up)
 #   E. the smooth-flux install check (ltj.py fluxcheck) on the real f of SHV_64 / TGC_64 at u(0)
+#   F. the reference checkpoints (ltj.py refresume): uninterrupted vs SIGKILLed twice + resumed, bit identity, real f
 set -u
 D=${S5_CODE_ROOT:?}
 LD=$D/experiments/S5_3d/lean_two_jobs
@@ -52,6 +53,18 @@ done
 #   path) on the REAL JAX-Fluids f of the ctx16-built cases at u(0) on CPU: accepted, hvp along u recorded (blind)
 for c in ${LTJ_FLUXCHECK_CASES-SHV_64 TGC_64}; do
   LTJ_JOB=1 LTJ_CASE_ROOT=$W/E/cases $PY -B $LD/code/ltj.py fluxcheck --case $c --root $W/E/fc; res "E fluxcheck $c (CPU)" $? 0
+done
+# F (7 Nov): the reference checkpoints on the REAL JAX-Fluids f (job 1's case at u(0), CPU, tiny window 3, checkpoint
+#   every 3 steps): A uninterrupted; K SIGKILLed at its 11th step (h/4 leg), again at its 25th (h/8 leg), then run to the
+#   end; A and K must be bit-identical (record, grid files, final state, monitor series) with 2 resumes
+for c in ${LTJ_REFRESUME_CASES-SHV_64}; do
+  FR="env LTJ_JOB=1 LTJ_CASE_ROOT=$W/F/cases $PY -B $LD/code/ltj.py refresume --case $c --root $W/F/fc_$c"
+  $FR --run-dir $W/F/A_$c; res "F refresume $c uninterrupted" $? 0
+  $FR --run-dir $W/F/K_$c --kill-at 11; res "F refresume $c SIGKILL at step 11" $? 137
+  $FR --run-dir $W/F/K_$c --kill-at 25; res "F refresume $c resumed, SIGKILL at step 25" $? 137
+  $FR --run-dir $W/F/K_$c; res "F refresume $c resumed to the end" $? 0
+  env LTJ_JOB=1 LTJ_CASE_ROOT=$W/F/cases $PY -B $LD/code/ltj.py refresume --compare $W/F/A_$c $W/F/K_$c --want-resumes 2
+  res "F refresume $c bit identity + 2 resumes" $? 0
 done
 echo "== SUMMARY $(date)"
 for x in "${R[@]}"; do echo "== $x"; done

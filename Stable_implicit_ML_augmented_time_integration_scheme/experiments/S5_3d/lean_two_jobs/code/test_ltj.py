@@ -352,6 +352,242 @@ check("reset-failed: failures / skips removed, rc-0 markers + their tries + meas
           "prices__TGC_64.rc", "setup__TGC_64.rc"] and sj["tries"] == {"setup:TGC_64": 2, "prices:TGC_64": 1}
       and sj["measured_mib"] == {"setup": 2390} and sj["resets"][0]["removed"] == gone)
 
+# ---- reference checkpoints (7 Nov): the REAL sfc.build_reference vs ltj.build_reference_ckpt, the REAL RK3 step
+SI_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(HERE))))
+if SI_ROOT not in sys.path:
+    sys.path.insert(0, SI_ROOT)
+from integrators.baseline import rk3 as RK  # noqa: E402
+import shutil  # noqa: E402
+
+rng = np.random.default_rng(7)
+KX = rng.standard_normal((5, 6, 6, 6)) * 0.3
+
+
+def t_f(u):                                             # a nonlinear autonomous toy RHS (state: 5 x 6^3, as 3-D Euler)
+    return -np.roll(u, 1, axis=1) * u + 0.1 * np.sin(u + KX) - 0.05 * u ** 3
+
+
+class Killed(Exception):
+    pass
+
+
+def ref_proc(work, u_start, h, W, grid, ckdir=None, kill_at=None, every_steps=0, orig=False):
+    """ONE emulated reference process (as sfc.ref + ltj's monitored step): a fresh Monitor (_MON['ref']), the
+    'warm-up' redone from u_start (8 steps at h/4), then the reference triple.  kill_at: Killed at that process step
+    (a preemption).  Returns (out, last state of each dt, monitor rows)"""
+    mon = L.Monitor(probe, np, "ckt")
+    L._MON["ref"] = dict(mon=mon, case="toy", t=[0.0])
+    step0 = RK.make_rk3(t_f)
+    n, last = [0], {}
+
+    def step(u, dt):
+        n[0] += 1
+        if kill_at and n[0] == kill_at:
+            raise Killed()
+        u2 = step0(u, dt)
+        L._MON["ref"]["t"][0] += float(dt)
+        mon.observe(L._MON["ref"]["t"][0], u2, extra=(float(dt),))
+        last[repr(float(dt))] = u2
+        return u2
+    u = u_start
+    for _ in range(8):
+        u = step(u, h / 4)
+    u0 = np.array(u)
+    ext = os.path.join(work, "h4")
+
+    def save(c, uu):
+        L.H._save_npy(os.path.join(ext, "h4_%06d.npy" % c), uu)
+
+    def load(c):
+        return np.load(os.path.join(ext, "h4_%06d.npy" % c))
+
+    def norms(x, y):
+        return dict(rel_l2=float(np.linalg.norm(x - y) / np.linalg.norm(x)), scheme_norm=float(np.max(np.abs(x - y))))
+    fin = lambda x: bool(np.all(np.isfinite(x)))                                        # noqa: E731
+    wave = lambda x: float(np.max(np.abs(x)))                                           # noqa: E731
+    if orig:
+        out = L.S.build_reference(step, u0, h, W, grid, save, load, norms, fin, wave=wave)
+    else:
+        ck = None if ckdir is None else L.RefCkpt(ckdir, np, every_s=1e9, every_steps=every_steps,
+                                                  mon_get=L._mon_get, mon_set=L._mon_set)
+        out = L.build_reference_ckpt(step, u0, h, W, grid, save, load, norms, fin, wave=wave, ckpt=ck)
+    return out, last, mon.rows
+
+
+def strip(o):
+    return {k: v for k, v in o.items() if not k.startswith("wall_") and k != "ltj_ckpt"}
+
+
+def h4_bytes(work, grid):
+    return [open(os.path.join(work, "h4", "h4_%06d.npy" % c), "rb").read() for c in grid]
+
+
+ustart = 1.0 + 0.2 * rng.standard_normal((5, 6, 6, 6))
+hh, WW, GG = 0.05, 7, [2, 4, 7]
+wA = tempfile.mkdtemp()
+oA, lA, mA = ref_proc(wA, ustart, hh, WW, GG, orig=True)                # the REAL sfc.build_reference
+wB = tempfile.mkdtemp()
+oB, lB, mB = ref_proc(wB, ustart, hh, WW, GG)                           # ckpt version, no checkpoint
+check("ckpt: build_reference_ckpt without a checkpoint == sfc.build_reference (record, grid files, states, monitor)",
+      json.dumps(strip(oA), sort_keys=True) == json.dumps(strip(oB), sort_keys=True)
+      and h4_bytes(wA, GG) == h4_bytes(wB, GG) and all(np.array_equal(lA[k], lB[k]) for k in lA)
+      and np.array_equal(mA, mB) and oA["self_convergence"]["verdict"] == oB["self_convergence"]["verdict"])
+wC = tempfile.mkdtemp()
+ckC = os.path.join(wC, "ckpt")
+oC, kills = None, []
+for ka in (8 + 4 * 3 + 2, 8 + 4 * 5 + 8 * 2 + 1, 8 + 8 * 5 + 2 * 3 + 1, None):   # in h/4, then h/8, then h/2, then done
+    try:
+        oC, lC, mC = ref_proc(wC, ustart, hh, WW, GG, ckdir=ckC, kill_at=ka, every_steps=5)
+    except Killed:
+        mt = json.load(open(os.path.join(ckC, "meta.json")))
+        kills.append((ka, (mt.get("cur") or {}).get("leg"), (mt.get("cur") or {}).get("c"), sorted(mt["done"])))
+print("   kills (process step, checkpoint leg, c, legs done):", kills)
+check("ckpt: interrupted 3 times (in the h/4, h/8 and h/2 legs) and resumed: record, grid files, final state and the "
+      "monitor series are BIT-IDENTICAL to the uninterrupted run",
+      oC is not None and json.dumps(strip(oA), sort_keys=True) == json.dumps(strip(oC), sort_keys=True)
+      and h4_bytes(wA, GG) == h4_bytes(wC, GG) and np.array_equal(lA[repr(hh / 2)], lC[repr(hh / 2)])
+      and np.array_equal(mA, mC))
+check("ckpt: the resumed record keeps the grid order of its keys (same bytes as the uninterrupted record, unsorted)",
+      json.dumps(strip(oA)) == json.dumps(strip(oC)))
+check("ckpt: resumes counted (3), legs resumed in order h/4, h/8, h/2; finished legs kept",
+      oC["ltj_ckpt"]["resumes"] == 3 and [s_["resumed_leg"] for s_ in oC["ltj_ckpt"]["segments"]] == [
+          "ref", "fine", "coarse"] and [k[1] for k in kills] == ["ref", "fine", "coarse"]
+      and kills[1][3] == ["ref"] and kills[2][3] == ["fine", "ref"])
+check("ckpt: the walls are summed over segments (positive)", all(
+    oC["wall_%s_s" % k] > 0 for k in ("ref", "fine", "coarse")))
+fl = sorted(os.listdir(ckC))
+check("ckpt: after the last leg only meta.json + the monitor series remain (no stale state / tmp)",
+      fl[0] == "meta.json" and len(fl) == 2 and fl[1].startswith("mon_"))
+# a corrupt state file / a stale tmp from a kill inside the write: ignored or refused -> fresh start, same result
+wD = tempfile.mkdtemp()
+ckD = os.path.join(wD, "ckpt")
+try:
+    ref_proc(wD, ustart, hh, WW, GG, ckdir=ckD, kill_at=8 + 4 * 4 + 1, every_steps=5)
+except Killed:
+    pass
+open(os.path.join(ckD, "state_999999.npy.tmp.1234"), "wb").write(b"partial")
+mt = json.load(open(os.path.join(ckD, "meta.json")))
+sp = os.path.join(ckD, mt["cur"]["state_file"])
+a_ = np.load(sp)
+a_.flat[3] += 1e-12
+np.save(sp, a_)
+nw = len(L.S.STATE["warn"])
+oD, lD, mD = ref_proc(wD, ustart, hh, WW, GG, ckdir=ckD, every_steps=5)
+check("ckpt: a state file that fails its sha is NOT resumed (warned, fresh start), result still identical",
+      len(L.S.STATE["warn"]) == nw + 1 and "sha mismatch" in L.S.STATE["warn"][-1] and oD["ltj_ckpt"]["resumes"] == 0
+      and json.dumps(strip(oA), sort_keys=True) == json.dumps(strip(oD), sort_keys=True) and np.array_equal(mA, mD))
+wE = tempfile.mkdtemp()
+ckE = os.path.join(wE, "ckpt")
+try:
+    ref_proc(wE, ustart, hh, WW, GG, ckdir=ckE, kill_at=8 + 4 * 4 + 1, every_steps=5)
+except Killed:
+    pass
+oE, _lE, _mE = ref_proc(wE, ustart * (1 + 1e-15), hh, WW, GG, ckdir=ckE, every_steps=5)
+check("ckpt: a different warmed start (u0 sha) is never resumed", oE["ltj_ckpt"]["resumes"] == 0
+      and "key" in (oE["ltj_ckpt"]["discarded"] or ""))
+# finish: the resume record is written, THEN the checkpoint folder is deleted; nothing happens before the final record
+outF = tempfile.mkdtemp()
+L._CK["info"] = None
+check("finish_ref_ckpt: no final record -> the checkpoint is kept", L.finish_ref_ckpt(outF, wC, "toyF") is None)
+os.makedirs(L.ref_ckpt_dir(wC, "toyF"))
+shutil.copy(os.path.join(ckC, "meta.json"), os.path.join(L.ref_ckpt_dir(wC, "toyF"), "meta.json"))
+L.H.wjson(L.H.ref_json(outF, "toyF"), dict(complete=True))
+fr = L.finish_ref_ckpt(outF, wC, "toyF")
+check("finish_ref_ckpt: final record complete -> resume record (resumes 3) written, checkpoint folder deleted",
+      fr is not None and fr["resumes"] == 3 and os.path.exists(L.ref_resume_json(outF, "toyF"))
+      and not os.path.exists(L.ref_ckpt_dir(wC, "toyF")))
+# a kill right after a resume (before any new checkpoint): the resume is still counted
+wG = tempfile.mkdtemp()
+ckG = os.path.join(wG, "ckpt")
+for ka in (8 + 4 * 3 + 2, 8 + 1):
+    try:
+        ref_proc(wG, ustart, hh, WW, GG, ckdir=ckG, kill_at=ka, every_steps=5)
+    except Killed:
+        pass
+check("ckpt: a kill right after a resume keeps the resume count on disk", json.load(open(
+    os.path.join(ckG, "meta.json")))["resumes"] == 1)
+# killed between the final record and the monitor record: the monitor record is rebuilt from the checkpoint series
+outM = tempfile.mkdtemp()
+os.makedirs(L.ref_ckpt_dir(wC, "toyM"))
+for fn in os.listdir(ckC):
+    shutil.copy(os.path.join(ckC, fn), os.path.join(L.ref_ckpt_dir(wC, "toyM"), fn))
+L.H.wjson(L.H.ref_json(outM, "toyM"), dict(complete=True))
+L._MON["ref"], L._CK["info"] = None, None
+L.finish_ref_ckpt(outM, wC, "toyM")
+mj = json.load(open(os.path.join(L.F.jroot(outM), "ltj_ref_monitor", "toyM.json")))
+check("finish_ref_ckpt: a missing monitor record is rebuilt from the checkpoint series before the deletion",
+      mj["n_observed"] == len(mA) and not os.path.exists(L.ref_ckpt_dir(wC, "toyM")))
+_msrc = open(L.__file__, encoding="utf-8").read().split('if cmd == "ref":')[1].split("return rc")[0]
+check("ltj ref: sfc.build_reference swapped for the checkpointed one; finish only after rc 0",
+      "S.build_reference = build_reference_x" in _msrc and "if rc == 0 and wk and cs" in _msrc)
+_ssrc = open(L.S.__file__, encoding="utf-8").read().split("def ref(a):")[1].split("\ndef ")[0]
+check("sfc.ref calls build_reference by its module-global name (the swap reaches it)",
+      "br = build_reference(step, u0, h, win, grid, save, load, norms" in _ssrc)
+
+
+# ---- tries = rc markers written (7 Nov)
+class FakeCard:
+    kind, index, uuid, total = "fake", 0, "u", TOT
+
+
+class FakeP:
+    def __init__(self, r):
+        self.r, self.pid = r, 999999
+
+    def poll(self):
+        return self.r
+
+
+def mk_sched(st_):
+    c = dict(budget=0.92, margin_mib=2048, max_procs=4, max_tries=2, declared_mib={"a": 1000},
+             tasks=[dict(id="t:x", type="a", deps=[], cmds=[["x"]]), dict(id="t:y", type="a", deps=[], cmds=[["x"]])])
+    return SC.Sched(c, st_, FakeCard())
+
+
+def fake_end(s_, tid, r):
+    s_.alive[tid] = dict(proc=FakeP(r), peak=0, used=0, t0=0, pids=set(), peakf=os.path.join(s_.state, "nope"),
+                         cur=None)
+    s_.reap()
+
+
+st2 = tempfile.mkdtemp()
+s1 = mk_sched(st2)
+fake_end(s1, "t:x", 1)                                  # a real failure: marker rc 1 -> 1 try
+os.remove(s1.rcf("t:x"))                                # its relaunch drops the marker ... then the JOB is preempted
+s2 = mk_sched(st2)                                      # (hard kill: nothing reaped, no marker) -> a new segment
+check("tries: a hard kill (no marker) does not use a try: 1 try after fail + kill, the task reruns",
+      s2.tries.get("t:x") == 1 and not s2.final("t:x") and s2.ready("t:x"))
+fake_end(s2, "t:x", 0)
+check("tries: ... and its second try passes (old code: fail + kill used both tries)",
+      s2.rc("t:x") == 0 and s2.tries["t:x"] == 2)
+s2.stop = True
+fake_end(s2, "t:y", -15)                                # the scheduler's own TERM stop: no marker, no try
+check("tries: a task stopped by the scheduler (TERM / USR1) writes no marker and uses no try",
+      s2.rc("t:y") is None and int(s2.tries.get("t:y", 0)) == 0 and s2.history[-1]["marker"] is False)
+s3 = mk_sched(st2)
+fake_end(s3, "t:y", 3)
+fake_end(s3, "t:y", 3)
+check("tries: two real failures (markers) -> final rc 3 (max_tries 2 kept)", s3.final("t:y") and s3.tries["t:y"] == 2)
+_lsrc = open(SC.__file__, encoding="utf-8").read().split("def launch(")[1].split("\n    def ")[0]
+check("tries: launch() no longer counts a try", "self.tries[" not in _lsrc)
+st4 = tempfile.mkdtemp()
+os.makedirs(os.path.join(st4, "rc"))
+with open(os.path.join(st4, "rc", "t__y.rc"), "w") as fh:
+    fh.write("2\n")
+with open(os.path.join(st4, "sched.json"), "w") as fh:          # an OLD state (tries counted at launch)
+    json.dump({"tries": {"t:x": 2, "t:y": 2}}, fh)
+s4 = mk_sched(st4)
+s4.save()
+sj4 = json.load(open(os.path.join(st4, "sched.json")))
+s5 = mk_sched(st4)
+check("tries: an old-semantics state is migrated once (no marker -> 0, marker kept), then left alone",
+      s4.tries == {"t:x": 0, "t:y": 2} and sj4["tries_semantics"] == "rc_markers"
+      and sj4["tries_migrated"] == {"t:x": [2, 0]} and s5.tries == {"t:x": 0, "t:y": 2}
+      and s5.tries_migrated == {"t:x": [2, 0]} and s4.final("t:y") and not s4.final("t:x"))
+_bsrc = open(os.path.join(HERE, "ltj_body.sh"), encoding="utf-8").read()
+check("restart cap: default 200, configurable (LTJ_MAX_RESTARTS), guard kept (exit 6)",
+      "MAXRESTART=${LTJ_MAX_RESTARTS:-200}" in _bsrc and 'STOP: restart cap"; exit 6' in _bsrc)
+
 n_bad = sum(1 for _n, v in OK if not v)
 print("ALL OK (%d checks)" % len(OK) if not n_bad else "%d FAILED of %d" % (n_bad, len(OK)))
 sys.exit(1 if n_bad else 0)

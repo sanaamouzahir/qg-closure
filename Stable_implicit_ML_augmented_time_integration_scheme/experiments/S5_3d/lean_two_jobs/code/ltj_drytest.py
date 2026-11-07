@@ -12,6 +12,8 @@ markers:
                  a rerun finishes them, exit 0
   5 foreign      a foreign 40000 MiB process on the card: the task is HELD until it exits (memory rule), then runs
   6 preflight    refusals (exit 4): budget 0.95, a memory fraction set, PREALLOCATE unset, an oversubscribed first wave
+  7 hard kill    scheduler + task SIGKILLed (a preemption, GraceTime 0): no marker, no try; the rerun fails once then
+                 passes with max_tries 2 (a try = an rc marker written, 7 Nov)
     python -B ltj_drytest.py <work dir>"""
 import json
 import os
@@ -177,6 +179,48 @@ def main(work):
         check("6 preflight refuses %s (exit 4)" % nm, rc == 4, "rc %s" % rc)
     rc, d = run(work, "pre", cfg_of(T6[:3], declared_mib={"a": 12000}), cmd="preflight")
     check("6 preflight accepts 3 x 12000 (exit 0)", rc == 0, "rc %s" % rc)
+    # 7 hard kill (7 Nov, mit_preemptable GraceTime 0): the scheduler AND its tasks SIGKILLed (no reap, no marker); the
+    #   rerun's task fails once then passes: with max_tries 2 it must still pass (a try = an rc marker written)
+    sim = os.path.join(work, "hardkill", "sim")
+    os.makedirs(sim, exist_ok=True)
+    T7 = [dict(id="k0", type="a", deps=[], cmds=[stub(sim, 1000, 60, grow=False)])]
+    d7 = os.path.join(work, "hardkill")
+    cp7 = os.path.join(d7, "config.json")
+    json.dump(cfg_of(T7, declared_mib={"a": 3000}), open(cp7, "w"), indent=1)
+    e7 = dict(os.environ, XLA_PYTHON_CLIENT_PREALLOCATE="false")
+    e7.pop("XLA_PYTHON_CLIENT_MEM_FRACTION", None)
+    lg7 = open(os.path.join(d7, "run_hardkill_%d.log" % int(time.time())), "w")
+    p7 = subprocess.Popen([sys.executable, "-B", SCHED, "run", "--config", cp7, "--state", os.path.join(d7, "state"),
+                           "--sim", sim, "--sim-total-mib", str(TOT)], stdout=lg7, stderr=subprocess.STDOUT, env=e7)
+    time.sleep(8)
+    pgs = set()
+    for f in os.listdir(sim):
+        if f.startswith("use_"):
+            try:
+                pgs.add(os.getpgid(int(f[4:])))
+            except OSError:
+                pass
+    p7.send_signal(signal.SIGKILL)
+    for g in pgs:
+        try:
+            os.killpg(g, signal.SIGKILL)
+        except OSError:
+            pass
+    p7.wait()
+    lg7.close()
+    time.sleep(2)
+    for f in os.listdir(sim):                            # a SIGKILLed stub leaves its use file behind
+        if f.startswith("use_"):
+            os.remove(os.path.join(sim, f))
+    sj7 = json.load(open(os.path.join(d7, "state", "sched.json")))
+    check("7 hard kill: no marker, no try counted (the launch is not a try)", rcs(d7) == {} and len(pgs) == 1
+          and int(sj7["tries"].get("k0", 0)) == 0, "tries %s, groups %d" % (sj7.get("tries"), len(pgs)))
+    T7b = [dict(t, cmds=[stub(sim, 1000, 1, fail_once=os.path.join(sim, "k0.flag"))]) for t in T7]
+    rc, d = run(work, "hardkill", cfg_of(T7b, declared_mib={"a": 3000}))
+    sj7 = json.load(open(os.path.join(d, "state", "sched.json")))
+    check("7 hard kill: the rerun fails once then passes (2 tries = 2 markers; the old code made it final rc 1)",
+          rc == 0 and rcs(d) == {"k0": 0} and sj7["tries"].get("k0") == 2, "rc %s %s tries %s" % (
+              rc, rcs(d), sj7.get("tries")))
     nb = sum(1 for _n, v in RES if not v)
     print("DRYTEST %s (%d checks, %d failed)" % ("ALL OK" if not nb else "FAILED", len(RES), nb), flush=True)
     return 1 if nb else 0

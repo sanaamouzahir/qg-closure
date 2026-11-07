@@ -23,7 +23,11 @@ peaks of the first wave = min(max_procs, tasks ready at start) tasks) > 0.92 x c
 numbers only; unknown dependency / duplicate task id; card total unreadable.
 Markers: state/rc/<task>.rc (rc 0 = done, skipped on a requeue / later segment; another rc = retried at once, up to
 max_tries attempts in all (counted across segments), then final; the marker of a task is removed when it is
-relaunched, so a dependent is never skipped while a retry runs).  Measured peaks come from rc-0 tasks only.
+relaunched, so a dependent is never skipped while a retry runs).  A TRY is counted only when its rc marker is written
+(7 Nov): a run killed without a marker (a preemption of the whole job: GraceTime 0, nothing reaped; or the scheduler's
+own TERM / USR1 stop) does not use a try.  sched.json 'tries_semantics' = 'rc_markers'; a state written by the older
+code (tries counted at launch) is converted once on load: a task with no rc marker gets 0 tries (it never ended with
+a marker since its last relaunch), a task with a marker keeps its count.  Measured peaks come from rc-0 tasks only.
 Stalls: nothing alive and the first ready task held -> a task whose estimate exceeds budget x card is admitted ALONE
 (warning); held on memory alone for idle_hold_s (default 1800 s, foreign memory on the card) -> exit 12, no requeue.
 A failing nvidia-smi query = no admission this round (never a crash); an unexpected scheduler error stops every task
@@ -55,6 +59,8 @@ import time
 BUDGET_MAX = 0.92
 CTX_MIB = 600                        # CUDA context + runtime outside JAX's own allocator (added to a JAX-reported peak)
 RC_SKIP = 7                          # a dependency failed: never run
+LAUNCH_WARN = 20                     # a task launched more often than this: warned (killed again and again?)
+TRIES_SEMANTICS = "rc_markers"       # a try = an rc marker written (7 Nov; before: every launch)
 
 
 class Refused(Exception):
@@ -187,6 +193,19 @@ def gate_verdict(tasks, rcs, final):
     return bool(gates) and all(final(g) and rcs.get(g) not in (0, None) for g in gates), gates
 
 
+def migrate_tries(tries, rc_of):
+    """an older sched.json (tries counted at every launch, never given back on a hard kill) -> marker semantics, in
+    place: a task with no rc marker -> 0 tries (since its last relaunch it never ended with a marker; at most one extra
+    retry is granted where an earlier real failure preceded the kill); a task with a marker keeps its count (reset-failed
+    reruns those).  Returns {task: [old, new]} of the changed counts."""
+    ch = {}
+    for tid in list(tries):
+        if rc_of(tid) is None and int(tries[tid]) != 0:
+            ch[tid] = [int(tries[tid]), 0]
+            tries[tid] = 0
+    return ch
+
+
 def reset_failed(state):
     """remove every rc marker != 0 and its try count (rc-0 markers kept); returns the removed task file names"""
     rcdir, sj = os.path.join(state, "rc"), os.path.join(state, "sched.json")
@@ -275,7 +294,11 @@ class Sched:
         old = json.load(open(self.sj)) if os.path.exists(self.sj) else {}
         self.measured = {k: int(v) for k, v in (old.get("measured_mib") or {}).items()}
         self.history = old.get("history") or []
-        self.tries = old.get("tries") or {}
+        self.tries = {k: int(v) for k, v in (old.get("tries") or {}).items()}
+        self.tries_migrated = old.get("tries_migrated")
+        self.launches = {k: int(v) for k, v in (old.get("launches") or {}).items()}   # every launch (record only)
+        if old and old.get("tries_semantics") != TRIES_SEMANTICS:
+            self.tries_migrated = migrate_tries(self.tries, self.rc)
         self.alive = {}                              # id -> dict(proc, k, peak, t0, pids)
         self.exited = []                             # (pids, t_exit) not yet confirmed gone from the card
         self.stop = False
@@ -307,7 +330,8 @@ class Sched:
                             budget=self.budget, margin_mib=self.margin, max_procs=self.max_procs,
                             declared_mib=self.declared, measured_mib=self.measured,
                             est_mib={t: est_of(t, self.declared, self.measured) for t in types if t in self.declared},
-                            tries=self.tries, history=self.history[-2000:], max_alive_est_mib=self.max_alive_est,
+                            tries=self.tries, launches=self.launches, tries_semantics=TRIES_SEMANTICS, tries_migrated=self.tries_migrated,
+                            history=self.history[-2000:], max_alive_est_mib=self.max_alive_est,
                             rc={tid: self.rc(tid) for tid in self.order}, utc=time.strftime("%Y-%m-%dT%H:%M:%SZ",
                                                                                             time.gmtime())))
 
@@ -357,7 +381,10 @@ class Sched:
         p = subprocess.Popen(runner, stdout=fh, stderr=subprocess.STDOUT, env=env, start_new_session=True,
                              cwd=t.get("cwd") or None)
         fh.close()
-        self.tries[tid] = int(self.tries.get(tid, 0)) + 1
+        self.launches[tid] = int(self.launches.get(tid, 0)) + 1
+        if self.launches[tid] > LAUNCH_WARN:
+            say("WARNING %s: launched %d times (relaunches without an rc marker: preemptions / stops)" % (
+                tid, self.launches[tid]))
         self.alive[tid] = dict(proc=p, peak=0, used=0, t0=self.now(), pids=set([p.pid]), peakf=peakf, cur=None)
         say("launch %s (type %s, pid %d, est %d MiB)" % (tid, t["type"], p.pid,
                                                          est_of(t["type"], self.declared, self.measured)))
@@ -380,13 +407,15 @@ class Sched:
             peak = max(a["peak"], (jp + CTX_MIB) if jp else 0)
             if r == 0 and peak > 0:
                 self.measured[t["type"]] = max(self.measured.get(t["type"], 0), peak)
-            if self.stop and r < 0:
-                say("task %s stopped by the scheduler (signal %d): no rc written, it reruns" % (tid, -r))
-                self.tries[tid] = max(0, int(self.tries.get(tid, 1)) - 1)
+            marker = not (self.stop and r < 0)
+            if not marker:
+                say("task %s stopped by the scheduler (signal %d): no rc written, no try used, it reruns" % (tid, -r))
             else:
+                self.tries[tid] = int(self.tries.get(tid, 0)) + 1          # a try = an rc marker written
                 with open(self.rcf(tid), "w") as fh:
                     fh.write("%d\n" % r)
-            self.history.append(dict(task=tid, type=t["type"], rc=r, peak_mib_smi=a["peak"], peak_mib_jax=jp,
+            self.history.append(dict(task=tid, type=t["type"], rc=r, marker=marker, try_count=self.tries.get(tid, 0),
+                                     peak_mib_smi=a["peak"], peak_mib_jax=jp,
                                      peak_mib=peak, wall_s=self.now() - a["t0"], end=time.strftime("%c")))
             self.exited.append((set(a["pids"]), self.now()))
             del self.alive[tid]
