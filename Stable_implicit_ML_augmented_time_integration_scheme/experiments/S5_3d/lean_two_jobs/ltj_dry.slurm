@@ -14,6 +14,8 @@
 #   D. job 1 only: the new cases' setup on CPU where feasible (LJC_DRY=1: IC checks, h_RK3, rungs; no spin-up)
 #   E. the smooth-flux install check (ltj.py fluxcheck) on the real f of SHV_64 / TGC_64 at u(0)
 #   F. the reference checkpoints (ltj.py refresume): uninterrupted vs SIGKILLed twice + resumed, bit identity, real f
+#   G. the arms entry point (ltj.py armsmoke: ONE g10 step + comparator steps on TGV16) and the job-2 arms task command
+#      lines to the E31 context; every integrators / ml3d module from the stamped tree (7 Nov, job 28233542)
 set -u
 D=${S5_CODE_ROOT:?}
 LD=$D/experiments/S5_3d/lean_two_jobs
@@ -66,5 +68,28 @@ for c in ${LTJ_REFRESUME_CASES-SHV_64}; do
   env LTJ_JOB=1 LTJ_CASE_ROOT=$W/F/cases $PY -B $LD/code/ltj.py refresume --compare $W/F/A_$c $W/F/K_$c --want-resumes 2
   res "F refresume $c bit identity + 2 resumes" $? 0
 done
+# G (7 Nov, job 28233542: all 6 arms tasks rc 1 on `integrators.scheme.rhem3 has no attribute preset_switches` -- the
+#   MAIN tree's integrators shadowed the stamped tree's; no dry run had run the arms entry point).  STANDING RULE: every
+#   dry run exercises each task type's REAL entry point.
+#   G1 ltj.py armsmoke: hfa's real ref + arms entry point on the 16^3 wiring case, ONE g10 step (g10_plain: expected_options
+#      -> rhem3.preset_switches, nnj.run_arm, the options check), one RK4 (foc) + one RK3 (s5_run) comparator step; every
+#      integrators / ml3d module from the stamped tree
+#   G2 / G3 the job-2 arms task command lines (plain, netA) through ltj.py to the E31 context (S5_TEST_STOP_AT_CONTEXT:
+#      exit 77; the context needs a GPU); the exit line must say "tree check: OK"
+if [ -z "${LTJ_DRY_NO_ARMSMOKE:-}" ]; then
+  LTJ_JOB=2 $PY -B $LD/code/ltj.py armsmoke --out $W/G/o --work $W/G/w > $W/G1.log 2>&1; g=$?
+  grep -E "armsmoke|tree check|TREE CHECK|Error|REFUSED" $W/G1.log | tail -25
+  grep -q "\[ltj\] tree check: OK" $W/G1.log || g=91
+  res "G1 armsmoke: one g10 step + RK4 / RK3 comparator steps, tree check OK" $g 0
+  KR="--rungs 100,80,65,50,40,33,25,20 --window-h 2000"
+  for arm in plain netA; do
+    if [ $arm = plain ]; then AA="--arm g10_plain"; else
+      AA="--arm g10_net --net /orcd/pool/005/sanaamz/S5_3d/g7port/v4/models/n2_v3_3d_picard_loop1_noslab --expect-sha 66884ca4ca914d2aad492d2f3e87594ad220c2d5e7d9d7f5b70ce8b571fc15ab"; fi
+    S5_TEST_STOP_AT_CONTEXT=1 LTJ_JOB=2 $PY -B $LD/code/ltj.py arms --out $W/G/o_$arm --work $W/G/w_$arm --case KHr_64       $AA $KR > $W/G_$arm.log 2>&1; g=$?
+    tail -4 $W/G_$arm.log
+    [ $g = 77 ] && ! grep -q "\[ltj\] tree check: OK" $W/G_$arm.log && g=92
+    res "G arms:KHr_64:$arm task command to the E31 context, tree check OK" $g 77
+  done
+fi
 echo "== SUMMARY $(date)"
 for x in "${R[@]}"; do echo "== $x"; done

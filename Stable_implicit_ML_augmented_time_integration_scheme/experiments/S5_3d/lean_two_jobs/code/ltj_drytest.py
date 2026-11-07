@@ -7,7 +7,8 @@ markers:
                  dependent is skipped (rc 7) and its '~' (finished) dependent runs; a task failing once then passing
                  releases its dependent (no stale marker); exit 0; the admitted estimate never exceeds 0.92 x card
   2 resume       the same state again: every task final, nothing launched, exit 0 (marker skip)
-  3 all fail     every task rc 1 -> exit 10; 3b every GATE fails while a setup passes -> exit 11, reset-failed + rerun
+  3 all fail     every task rc 1 -> exit 10; 3b every GATE fails while a setup passes -> exit 11, reset-failed + rerun;
+                 3c every ARMS task fails while the refs pass -> exit 13, reset-failed + rerun
   4 TERM         SIGTERM mid-run (= the USR1 path of the job body): exit 0, no rc for the killed tasks, no stub left alive;
                  a rerun finishes them, exit 0
   5 foreign      a foreign 40000 MiB process on the card: the task is HELD until it exits (memory rule), then runs
@@ -146,6 +147,28 @@ def main(work):
     check("3b reset-failed + rerun: setup NOT relaunched (rc-0 marker kept), gates + science run, exit 0",
           p.returncode == 0 and rc == 0 and all(v == 0 for v in r.values()) and len(r) == 4
           and "launch setup:S" not in open(lg).read(), "rc %s %s" % (rc, json.dumps(r)))
+    # 3c every ARMS task fails while refs + idents pass (job 28233542's pattern: it exited 0) -> exit 13; reset-failed
+    #    + rerun relaunches only the arms and the comparators that ran after them
+    sim = os.path.join(work, "armsfail", "sim")
+    T3c = [dict(id="ident:I", type="f", deps=[], cmds=[stub(sim, 500, 1)]),
+           dict(id="ref:S", type="b", deps=[], gate=True, cmds=[stub(sim, 500, 1)]),
+           dict(id="arms:S:plain", type="a", deps=["ref:S"], arms=True, cmds=[stub(sim, 500, 1, rc=1)]),
+           dict(id="arms:S:netA", type="a", deps=["ref:S"], arms=True, cmds=[stub(sim, 500, 1, rc=1)]),
+           dict(id="cmp:S:rk3", type="c", deps=["ref:S", "~arms:S:plain", "~arms:S:netA"], cmds=[stub(sim, 500, 1, rc=1)])]
+    rc, d = run(work, "armsfail", cfg_of(T3c))
+    r = rcs(d)
+    check("3c every arms task failed, refs passed: exit 13", rc == 13 and r.get("ref:S") == 0
+          and r.get("arms:S:plain") == 1 and r.get("arms:S:netA") == 1, "rc %s %s" % (rc, json.dumps(r)))
+    p = subprocess.run([sys.executable, "-B", SCHED, "reset-failed", "--state", os.path.join(d, "state")],
+                       capture_output=True, text=True)
+    T3d = [dict(t, cmds=[stub(sim, 500, 1)]) for t in T3c]
+    T3d[3] = dict(T3d[3], cmds=[stub(sim, 500, 1, rc=1)])                 # one arm still fails -> not all: exit 0
+    rc, d = run(work, "armsfail", cfg_of(T3d))
+    r = rcs(d)
+    lg = sorted([os.path.join(d, x) for x in os.listdir(d) if x.startswith("run_")])[-1]
+    check("3c reset-failed + rerun: ref NOT relaunched, one arm passes, one fails -> exit 0",
+          p.returncode == 0 and rc == 0 and r.get("arms:S:plain") == 0 and r.get("arms:S:netA") == 1
+          and r.get("cmp:S:rk3") == 0 and "launch ref:S" not in open(lg).read(), "rc %s %s" % (rc, json.dumps(r)))
     # 4 TERM
     sim = os.path.join(work, "term", "sim")
     T4 = [dict(id="L%d" % i, type="a", deps=[], cmds=[stub(sim, 2000, 40, grow=False)]) for i in range(3)]

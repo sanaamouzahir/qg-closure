@@ -335,6 +335,28 @@ check("gate verdict: one gate passed -> not all failed", not SC.gate_verdict(
 check("gate verdict: a gate not final -> not all failed", not SC.gate_verdict(
     gt, {"ident:A": 2, "setup:B": 0, "ref:B": 2, "arms:B": 7}, lambda t: t != "ref:B")[0])
 check("gate verdict: no gate tasks -> never", not SC.gate_verdict([dict(id="x")], {"x": 2}, fin)[0])
+at = [dict(id="ref:B", gate=True), dict(id="arms:B:p", arms=True), dict(id="arms:B:n", arms=True), dict(id="cmp:B")]
+check("arms verdict: every arms task failed -> all failed (exit 13)", SC.arms_verdict(
+    at, {"ref:B": 0, "arms:B:p": 1, "arms:B:n": 1, "cmp:B": 1}, fin)[0] and SC.RC_ARMS_FAILED == 13)
+check("arms verdict: one arms task passed -> not all failed", not SC.arms_verdict(
+    at, {"ref:B": 0, "arms:B:p": 0, "arms:B:n": 1}, fin)[0])
+check("arms verdict: an arms task not final -> not all failed", not SC.arms_verdict(
+    at, {"ref:B": 0, "arms:B:p": 1, "arms:B:n": 1}, lambda t: t != "arms:B:n")[0])
+check("arms verdict: no arms tasks -> never", not SC.arms_verdict([dict(id="x")], {"x": 2}, fin)[0])
+check("job 2 config: the 6 arms tasks carry arms=true (exit 13), nothing else does",
+      sorted(t["id"] for t in cfg["tasks"] if t.get("arms")) == sorted(
+          "arms:%s:%s" % (c, m) for c in ("KHr_64", "TGVL_64") for m in ("plain", "netA", "netB")))
+# 7 Nov (job 28233542): the stamped tree root is sys.path[0]'s neighbour above site-packages / the .pth main root, and
+# integrators / ml3d resolve to THIS tree (foc.py appends SI; the venv's .pth adds the main root ahead of it)
+_sp = [os.path.normcase(os.path.realpath(x)) for x in sys.path if x]
+_si = os.path.normcase(os.path.realpath(L.SI))
+check("sys.path: the stamped root comes before every site-packages entry", _si in _sp and all(
+    _sp.index(_si) < i for i, x in enumerate(_sp) if "site-packages" in x))
+import integrators.scheme.rhem3 as _R3  # noqa: E402
+check("integrators.scheme.rhem3 is this tree's (has preset_switches)", hasattr(_R3, "preset_switches") and
+      os.path.normcase(os.path.realpath(_R3.__file__)).startswith(_si + os.sep))
+_n, _bad = L.tree_check()
+check("tree_check: every loaded integrators / ml3d module from this tree (%d)" % _n, _n > 0 and not _bad)
 check("job 2 config: refs are the gates (exit 11), no task depends on an identity (record only)",
       sorted(t["id"] for t in cfg["tasks"] if t.get("gate")) == ["ref:KHr_64", "ref:TGVL_64"]
       and not any(d.lstrip("~").startswith("ident:") for t in cfg["tasks"] for d in t["deps"]))

@@ -32,6 +32,8 @@ Commands
   <jax py> -B ltj.py fluxcheck --case SHV_64|TGC_64 --root R   the smooth-flux install check on the real f (CPU dry run)
   <jax py> -B ltj.py refresume --case SHV_64 --root R --run-dir X [--kill-at K]   reference checkpoints on the real f
                                                     (CPU dry run; --compare A B --want-resumes n: bit identity, no jax)
+  <jax py> -B ltj.py armsmoke --out O --work W      (CPU dry run, 7 Nov) hfa's real arms entry point on TGV16: ONE g10
+                                                    step + one RK4 / RK3 comparator step; all integrators / ml3d from SI
   python -B ltj.py report --out OUT --price-root P --work W [--final]              (no jax)
 Exit 0 ok; 1 failed; 2 refused; 3 identity FAIL."""
 import atexit
@@ -45,6 +47,14 @@ import time
 CODE = os.path.dirname(os.path.abspath(__file__))
 STUDY = os.path.dirname(CODE)
 S5 = os.path.dirname(STUDY)
+SI = os.path.dirname(os.path.dirname(S5))                      # the stamped tree root (integrators/, ml3d/)
+# 7 Nov (job 28233542, every arms task rc 1): the stamped root FIRST on sys.path, before any import.  foc.py:47-48
+# APPENDS SI (after site-packages); the venv's jax_fvm_parent.pth puts the MAIN tree root on sys.path ahead of it; c3d /
+# a3c / s5_run then skip their own insert ("if SI not in sys.path"), so `integrators` / `ml3d` resolved to the MAIN tree
+# (its rhem3 has no preset_switches).  Code dirs inserted later go above SI; none of them holds integrators / ml3d.
+while SI in sys.path:
+    sys.path.remove(SI)
+sys.path.insert(0, SI)
 for _d in (os.path.join(S5, "smooth_positivity", "code"), os.path.join(S5, "smooth_flux_cmp", "code"), CODE):
     if _d not in sys.path:
         sys.path.insert(0, _d)
@@ -1069,6 +1079,7 @@ def task_config(a):
                 cm = L("arms", *base, "--case", c, "--arm", "g10_net", "--net", pth, "--expect-sha", sh, "--rungs", rs,
                        "--window-h", w)
             add("arms:%s:%s" % (c, m), "arms_plain" if m == "plain" else "arms_net", ["ref:%s" % c], [cm])
+            T[-1]["arms"] = True                        # every arms task failed -> the scheduler exits 13 (7 Nov)
     for s in COMPS:
         for c in order:
             w = "auto" if job["new"] else SPEC_LADDERS[c][0]
@@ -1156,6 +1167,90 @@ def resolve_auto(argv):
     return out
 
 
+TREE_PKGS = ("integrators", "ml3d")
+
+
+def tree_check():
+    """(n, outside): every loaded module of the packages integrators / ml3d and those NOT loaded from the stamped tree"""
+    root = os.path.normcase(os.path.realpath(SI))
+    n, bad = 0, []
+    for nm, m in sorted(list(sys.modules.items())):
+        f = getattr(m, "__file__", None)
+        if nm.split(".")[0] not in TREE_PKGS or not f:
+            continue
+        n += 1
+        if not os.path.normcase(os.path.realpath(f)).startswith(root + os.sep):
+            bad.append("%s=%s" % (nm, f))
+    return n, bad
+
+
+def _tree_check_at_exit():
+    """record only (Sanaa 7 Nov): one line per process; the CPU smoke (ltj_dry G) greps it and REQUIRES 'OK'"""
+    n, bad = tree_check()
+    if bad:
+        print("[ltj] TREE CHECK FAIL (record only): %d of %d integrators/ml3d modules NOT from the stamped tree %s: %s"
+              % (len(bad), n, SI, bad[:4]), flush=True)
+    else:
+        print("[ltj] tree check: OK (%d integrators/ml3d modules, all from the stamped tree %s)" % (n, SI), flush=True)
+
+
+# ------------------------------------------------------------------------------------------------ armsmoke (CPU dry run)
+SMOKE_CASE, SMOKE_W = "TGV16", 4          # one g10 step of dt = 4 h_RK3 (s5_run TGV16 rung M 4)
+
+
+def armsmoke(a):
+    """CPU dry run (7 Nov, job 28233542: every arms task died at its first rung on an import, and no dry run had run
+    the arms entry point).  In THIS process (ltj's import chain = every task's): hfa's real ref stage on the 16^3 wiring
+    case (test switches: toy base, window 4 h_RK3), hfa's real arms entry point for g10_plain with ONE g10 step
+    (N = 1: expected_options -> rhem3.preset_switches, nnj.run_arm, the options check, the error on the grid), then
+    ONE comparator step each with foc's RK4 runner and s5_run's RK3 runner; every integrators / ml3d module must come
+    from the stamped tree.  The smooth-flux / registry wrappers of the jobs are not on this path (TGV16 has no sfc
+    reference); the job's own arms command line is exercised to its context by ltj_dry G2."""
+    import numpy as np
+    W = SMOKE_W
+    toy = ["--window", str(W), "--grid-every", "2"]
+    import nnj as NJ
+    case = NJ.case_of(SMOKE_CASE, W)                     # FIRST: one case per process (nnj caches it), window W for
+    #                                                      the ref stage (case_of(name) there) and the arms stage alike
+    sj = os.environ.pop("SLURM_JOB_ID", None)            # hfa's test switches are refused inside Slurm (dry run only)
+    ok = []
+    try:
+        rc = H.main(["ref", "--out", a.out, "--work", a.work, "--case", SMOKE_CASE, "--toy-base", "2"] + toy)
+        ok.append(("hfa ref (toy) rc 0", rc == 0))
+        rc = H.main(["arms", "--out", a.out, "--work", a.work, "--case", SMOKE_CASE, "--arm", "g10_plain", "--Ns", "1"]
+                    + toy)
+        ok.append(("hfa arms g10_plain, one g10 step: rc 0", rc == 0))
+    finally:
+        if sj is not None:
+            os.environ["SLURM_JOB_ID"] = sj
+    import glob
+    ps = sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(H.run_path(a.out, "x", SMOKE_CASE, 1))),
+                                       "g10_plain*", os.path.basename(H.run_path(a.out, "x", SMOKE_CASE, 1)))))
+    row = json.load(open(ps[0])) if ps else {}
+    so = row.get("scheme_options") or {}
+    want = H.expected_options(H.ARMS["g10_plain"])          # the line job 28233542 died on (rhem3.preset_switches)
+    ok.append(("one arm row written (%s)" % ps, len(ps) == 1 and bool(row)))
+    ok.append(("row status %r, err_T_rel_l2 %r" % (row.get("status"), row.get("err_T_rel_l2")),
+               str(row.get("status", "")).startswith("ok") and H.fin(row.get("err_T_rel_l2"))))
+    ok.append(("preset g10 effective in the scheme (preset %r)" % so.get("preset"), so.get("preset") == "g10" and all(
+        so.get(k) == v for k, v in want.items() if k != "theta")))
+    u4, t4, _w4, i4 = F.run_rk4(case, float(W))
+    ok.append(("foc RK4 comparator: one step, finite", i4.get("steps") == 1 and i4.get("status") == "ok"
+               and bool(np.all(np.isfinite(np.asarray(u4))))))
+    u3, t3, _w3, i3 = NJ.S5R.RUNNERS["rk3"](case, float(W))
+    ok.append(("s5_run RK3 comparator: one step, finite", i3.get("steps") == 1 and i3.get("status") == "ok"
+               and bool(np.all(np.isfinite(np.asarray(u3))))))
+    import integrators.scheme.rhem3 as R3
+    n, bad = tree_check()
+    ok.append(("rhem3 = the stamped tree's (%s), has preset_switches" % R3.__file__, hasattr(R3, "preset_switches")
+               and os.path.normcase(os.path.realpath(R3.__file__)).startswith(
+                   os.path.normcase(os.path.realpath(SI)) + os.sep)))
+    ok.append(("all %d integrators/ml3d modules from the stamped tree (outside: %s)" % (n, bad[:3]), n > 0 and not bad))
+    for k, v in ok:
+        say("armsmoke: %s %s" % ("OK  " if v else "FAIL", k))
+    return 0 if all(v for _k, v in ok) else 1
+
+
 def _peak_at_exit():
     p = os.environ.get("LTJ_PEAK_FILE")
     if not p or "jax" not in sys.modules:
@@ -1182,9 +1277,18 @@ def main(argv=None):
     try:
         if cmd == "config":
             return config(argv)
+        if cmd != "report":
+            atexit.register(_tree_check_at_exit)        # runs before _peak_at_exit (LIFO); record only
         wire(os.environ.get("LTJ_JOB", ""))
         if cmd == "report":
             return report(argv)
+        if cmd == "armsmoke":
+            import argparse
+            ap = argparse.ArgumentParser()
+            ap.add_argument("cmd")
+            ap.add_argument("--out", required=True)
+            ap.add_argument("--work", required=True)
+            return armsmoke(ap.parse_args(argv))
         if cmd in ("ident", "selftest"):
             import argparse
             ap = argparse.ArgumentParser()

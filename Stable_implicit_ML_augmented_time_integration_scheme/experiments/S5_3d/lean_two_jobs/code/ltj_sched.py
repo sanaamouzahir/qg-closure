@@ -36,7 +36,9 @@ TERM -> 30 s -> KILL, waited for, no rc written for them (they rerun and resume)
 Exit: 0 when at least one task finished rc 0 (failures listed in state/sched.json and the log); 10 when EVERY task
 failed or was skipped; 11 when the config marks gate tasks ("gate": true: the identities and references) and EVERY one
 of them ended final with rc != 0 (no science can have run; 7 Nov: job 28121460 exited 0 with every gate failed, because
-its setup / price tasks had passed); 12 stalled on foreign memory; 4 preflight refused.
+its setup / price tasks had passed); 13 when the config marks arms tasks ("arms": true) and EVERY one of them ended
+final with rc != 0 (7 Nov: job 28233542 exited 0 with all 6 arms tasks rc 1); 12 stalled on foreign memory; 4 preflight
+refused.
 reset-failed --state DIR: removes every rc marker that is not 0 (a failure or a skip) and its try count, so a resubmit
 into the same run folder reruns them; rc-0 markers (finished setups, price tables, ...) are kept.
 
@@ -185,6 +187,14 @@ def admissible(typ, alive, declared, measured, free, total, budget, margin, max_
 
 
 RC_GATES_FAILED = 11
+RC_ARMS_FAILED = 13                 # 7 Nov (job 28233542 exited 0 with all 6 arms tasks rc 1): every arms task failed
+
+
+def arms_verdict(tasks, rcs, final):
+    """(all_failed, arms ids): all_failed iff at least one task is an arms task ("arms": true) and every one of them is
+    final with rc != 0 (no method row can exist; the comparators then have nothing to match)"""
+    arms = [t["id"] for t in tasks if t.get("arms")]
+    return bool(arms) and all(final(g) and rcs.get(g) not in (0, None) for g in arms), arms
 
 
 def gate_verdict(tasks, rcs, final):
@@ -590,6 +600,11 @@ class Sched:
             say("EVERY gate task failed (%s): no science ran: exit %d" % (", ".join(
                 "%s rc %s" % (g, rcs[g]) for g in gates), RC_GATES_FAILED))
             return RC_GATES_FAILED
+        allbad, arms = arms_verdict(list(self.tasks.values()), rcs, self.final)
+        if allbad:
+            say("EVERY arms task failed (%s): no method row: exit %d" % (", ".join(
+                "%s rc %s" % (g, rcs[g]) for g in arms), RC_ARMS_FAILED))
+            return RC_ARMS_FAILED
         return 0
 
 

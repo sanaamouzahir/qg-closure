@@ -8,7 +8,8 @@
 #   3. the in-job task-queue scheduler (ltj_sched.py run): admission by measured memory; markers state/rc/*.rc
 #   4. the report (sfc_report tables + LEAN_CHECKS.md)
 # USR1 (Slurm, 900 s before the limit): the scheduler is TERMed (it stops its tasks, no rc for them), requeue, exit 0.
-# Exit: the scheduler's (10 = every task failed, 11 = every reference failed: no science ran), 4 memory preflight /
+# Exit: the scheduler's (10 = every task failed, 11 = every reference failed: no science ran, 13 = every arms task
+# failed: no method row (7 Nov)), 4 memory preflight /
 # config refused, 3 no L40S, 6 restart cap (SLURM_RESTART_COUNT > LTJ_MAX_RESTARTS, default 200; was 20 until 7 Nov).
 # Every pre-science check (identity, manifest, tree gates, fingerprint, rung / setup records, scope) is RECORD ONLY
 # (Sanaa, 7 Nov): logged, never fatal.
