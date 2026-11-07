@@ -246,21 +246,30 @@ try:
           np.array_equal(c2.u0, u_start) and c2.t0 == rec_["t0"] and c2.sfc["d_repr"] == repr(d0)
           and c2.sfc["record_sha256"] == S.sha_file(H.ref_json(out, "KHr_64")) and c2.sfc["fingerprint_rel_diff"] <= 1e-12)
     check("(6) err_ref from the in-job record", c2.err_ref(2000)["e_h4_vs_h8"] == 2e-12 and "note" in c2.err_ref(100))
-    check("(6) a stock t0 other than the record's is refused", refused(lambda: S.apply_smooth(toy_case(t0=0.3), FJ, np, np)))
+    def warned(fn):
+        """record only (Sanaa 7 Nov): the check runs, warns, never raises"""
+        n0 = len(S.STATE["warn"])
+        try:
+            fn()
+        except Exception:                                # noqa: BLE001
+            return False
+        return len(S.STATE["warn"]) > n0
+    check("(6) a stock t0 other than the record's: WARN, not refused",
+          warned(lambda: S.apply_smooth(toy_case(t0=0.3), FJ, np, np)))
     rec_b = dict(rec_, smooth_flux=dict(rec_["smooth_flux"], d=d0 * 1.001, d_repr=repr(d0 * 1.001)))
     H.wjson(H.ref_json(out, "KHr_64"), rec_b)
-    check("(6) another d does not reproduce the f fingerprint: refused", refused(lambda: S.apply_smooth(toy_case(), FJ,
-                                                                                                     np, np)))
+    check("(6) another d does not reproduce the f fingerprint: WARN (label WARN), not refused",
+          warned(lambda: S.apply_smooth(toy_case(), FJ, np, np)))
     rec_o = dict(rec_, smooth_flux=dict(alpha0=a0, alpha0_repr=repr(a0), fingerprint_at_start=fp))
     H.wjson(H.ref_json(out, "KHr_64"), rec_o)
     check("(6) a frozen-alpha0 record (no d) is refused", refused(lambda: S.apply_smooth(toy_case(), FJ, np, np)))
     fp_stock = S.fingerprint(toy_case().prob, u_start)  # a fresh toy case = the production (switching) flux
     H.wjson(H.ref_json(out, "KHr_64"), dict(rec_, smooth_flux=dict(rec_["smooth_flux"], fingerprint_at_start=fp_stock)))
-    check("(6) a record fingerprinted on the production flux is refused (stock vs smooth f told apart, diff %.2g)" %
-          S.fp_diff(fp, fp_stock), refused(lambda: S.apply_smooth(toy_case(), FJ, np, np)))
+    check("(6) a record fingerprinted on the production flux: WARN (stock vs smooth f told apart, diff %.2g)" %
+          S.fp_diff(fp, fp_stock), warned(lambda: S.apply_smooth(toy_case(), FJ, np, np)))
     H.wjson(H.ref_json(out, "KHr_64"), rec_)
     np.save(sp, u_start * 1.0000001)
-    check("(6) a changed start file is refused", refused(lambda: S.apply_smooth(toy_case(), FJ, np, np)))
+    check("(6) a changed start file: WARN, not refused", warned(lambda: S.apply_smooth(toy_case(), FJ, np, np)))
     np.save(sp, u_start)
 
     # (7) row tag + report checks
@@ -299,7 +308,9 @@ try:
           and any("TGVL_64" in n and "1.2" in n for n in notes) and any("Q1a_64" in n and "1.05" in n for n in notes))
     rec_c = dict(rec_, code_commit="0" * 40)
     H.wjson(H.ref_json(out, "KHr_64"), rec_c)
-    check("(7) a reference record of another commit is refused", refused(lambda: S.load_record("KHr_64")))
+    n0 = len(S.STATE["warn"])
+    S.load_record("KHr_64")
+    check("(7) a reference record of another commit: WARN, not refused", len(S.STATE["warn"]) > n0)
     md = os.path.join(out, "md")
     os.makedirs(md)
     with open(os.path.join(md, SR.MD_FOC), "w", encoding="utf-8") as fh:

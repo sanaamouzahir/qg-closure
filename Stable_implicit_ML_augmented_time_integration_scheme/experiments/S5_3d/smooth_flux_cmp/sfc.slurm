@@ -74,7 +74,7 @@ NG=0
 chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (not deployed), not $want"; exit 4; }
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN (smooth_flux_cmp/code/sfc_stamp.py)
-chk $D/experiments/S5_3d/smooth_flux_cmp/code/sfc.py 7cb297376bec8ba1994f4ab7ae7b85019a36fb4f24cf3832b8c1223c33c217ce
+chk $D/experiments/S5_3d/smooth_flux_cmp/code/sfc.py 1670d6ce3d6df12ced64a63afe421f173f878d74ce5ce68bb8cb14365420531e
 chk $D/experiments/S5_3d/smooth_flux_cmp/code/sfc_report.py 5ebaae051e0b0ce6411ee2ba437b444e8c13315e7f2474b6abcfb3b788a18f18
 chk $D/experiments/S5_3d/smooth_flux_cmp/code/sfc_stages.sh c790ccd8edcdd758a5913f14387313ab6767fa50d21a4b19d670f690e32a013c
 chk $D/experiments/S5_3d/fourth_order_cmp/code/foc.py f3995f73cd1d6c76cc01ff6cb4a557e659c7ff37ca8f852cd18047e43843f7d6

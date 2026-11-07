@@ -245,14 +245,15 @@ def install_flux_verified(case, jax, jnp, d, u_at, install):
     dh = (nrm(hv(u_at, f_b, f_b) - h_b) / max(nrm(h_b), 1e-300)) if hv is not None else None
     dhu = (nrm(hv(u_at, 1e-3 * u_at, f_b) - hu_b) / max(nrm(hu_b), 1e-300)) if hv is not None else None
     ok = bool(jnp.all(jnp.isfinite(f_a)))
-    info.update(rel_change_of_f=df, rel_change_of_jv=dj, rel_change_of_hvp=dh, finite=ok,
+    active = bool(ok and df > PATCH_MIN and dj > PATCH_MIN and (dh is None or dh > PATCH_MIN))
+    info.update(label="PASS" if active else "FAIL", rel_change_of_f=df, rel_change_of_jv=dj, rel_change_of_hvp=dh, finite=ok,
                 hvp_direction="v = w = f(u_at)", rel_change_of_hvp_along_u=dhu,
                 verified="ltj.install_flux_verified: f, J f, hvp(f, f) changed by > %g, f finite" % PATCH_MIN,
                 hvp_note="sfc's direction v = 1e-3 u_at is blind to the patch (degree-1 homogeneity of the convective "
                          "flux: f''(u)[u, .] = 0 for both fluxes); recorded as rel_change_of_hvp_along_u, not gated")
-    if not ok or not df > PATCH_MIN or not dj > PATCH_MIN or (dh is not None and not dh > PATCH_MIN):
-        raise Refused("smooth flux patch not active (rel change of f %.3g, J v %.3g, hvp along f %s, finite %s; "
-                      "hvp along u %s, record only)" % (df, dj, dh, ok, dhu))
+    if not active:                    # RECORD ONLY (Sanaa 7 Nov: pre-science checks never block)
+        S.warn("smooth flux patch check FAIL (rel change of f %.3g, J v %.3g, hvp along f %s, finite %s; hvp along u "
+               "%s)" % (df, dj, dh, ok, dhu))
     return info
 
 
@@ -364,7 +365,7 @@ def scope(job, extra=()):
     for c in [c for c in JOBS[job]["cases"] if c in SPEC_LADDERS]:
         w, r = SPEC_LADDERS[c]
         if F.win_of(c) != w or tuple(F.ALL[c]["rungs"]) != tuple(r):
-            raise Refused("%s: foc's window / rungs %s / %s are not the spec's %s / %s" % (
+            S.warn("%s: foc's window / rungs %s / %s are not the spec's %s / %s (the spec's are passed explicitly)" % (
                 c, F.win_of(c), F.ALL[c]["rungs"], w, r))
 
 
@@ -431,7 +432,7 @@ def ident(a):
     nr = float(np.linalg.norm(ur))
     rel = float(np.linalg.norm(ua - ur)) / nr
     mx = float(np.max(np.abs(ua - ur)))
-    verdict = "PASS" if (np.all(np.isfinite(ua)) and rel <= IDENT_GATE) else "FAIL"
+    verdict = "PASS" if (np.all(np.isfinite(ua)) and rel <= IDENT_GATE) else "FAIL"     # RECORD ONLY (7 Nov)
     pr1 = [float(x) for x in probe(u)]
     say("ident %s: production identity %s (rel l2 %.3g, max abs %.3g, %d steps to c %d); now the record-only smooth "
         "comparison" % (name, verdict, rel, mx, nst, c1))
@@ -454,7 +455,8 @@ def ident(a):
                tight=bool(rel <= IDENT_TOL),
                rule="RK3 (integrators/baseline/rk3.make_rk3) at h_RK3/4, %d steps from the stored u0 (c 0) under the "
                     "PRODUCTION flux and limiter, vs the stored production reference state at c %d (%s); PASS iff finite "
-                    "and rel l2 <= %g (more than round-off fails); tight iff <= %g.  Not gating science unless FAIL." % (
+                    "and rel l2 <= %g (more than round-off fails); tight iff <= %g.  RECORD ONLY: never gates science "
+                    "(Sanaa, 7 Nov)." % (
                         nst, c1, p1, IDENT_GATE, IDENT_TOL),
                c1=c1, steps=nst, h_rk3=h, stored_state=dict(path=p1, sha256=sha_file(p1)),
                stored_u0=dict(path=p0, sha256=sha_file(p0)), rel_l2=rel, max_abs=mx,
@@ -468,7 +470,7 @@ def ident(a):
     H.wjson(p_out, rec)
     say("ident %s: %s (rel l2 %.3g, max abs %.3g, bit equal %s, %d steps to c %d; smooth vs production %s)" % (
         name, verdict, rel, mx, rec["bit_equal"], nst, c1, rec["smooth_vs_production_at_c1"]["rel_l2"]))
-    return 0 if verdict == "PASS" else 3
+    return 0                                            # record only: the verdict is in the record / LEAN_CHECKS
 
 
 # ------------------------------------------------------------------------------------------------ fluxcheck (CPU dry run)
@@ -598,18 +600,17 @@ def task_config(a):
                       log=os.path.join(a.out, "log", "task_%s.log" % tid.replace(":", "_"))))
     order = list(cases)
     for par in sorted(set(job["ident"].values())):
-        add("ident:%s" % par, "ident", [], [L("ident", "--out", a.out, "--case", par)])
-        T[-1]["gate"] = True                            # every gate failed -> the scheduler exits 11 (not 0)
+        add("ident:%s" % par, "ident", [], [L("ident", "--out", a.out, "--case", par)])   # record only: no dependent
     if job["new"]:                                      # job 1: setup (kappa0 / spin-up / h_RK3 / window / rungs), prices
         for c in order:
             add("setup:%s" % c, "setup", [], [L("setup", "--case", c)])
         for c in order:
             add("prices:%s" % c, "prices", ["setup:%s" % c], [L("prices", "--case", c, "--price-root", a.price_root)],
                 exclusive=True)
-    pre = lambda c: (["setup:%s" % c] if job["new"] else []) + ["ident:%s" % job["ident"][c]]     # noqa: E731
+    pre = lambda c: ["setup:%s" % c] if job["new"] else []     # noqa: E731  (NOT the identity: record only, 7 Nov)
     for c in order:
         add("ref:%s" % c, "ref", pre(c), [L("ref", *base, "--case", c, "--stock-work", a.stock_work)])
-        T[-1]["gate"] = True
+        T[-1]["gate"] = True                            # every reference failed -> the scheduler exits 11
     for c in order:
         if job["new"]:
             rs, w = "auto", "auto"                      # resolved from the setup record at run time
@@ -744,7 +745,16 @@ def main(argv=None):
             if cmd == "ident":
                 if not a.out:
                     raise Refused("ident needs --out")
-                return ident(a)
+                try:                                    # RECORD ONLY: an identity that cannot run is recorded, rc 0
+                    return ident(a)
+                except Exception as ex:                 # noqa: BLE001
+                    p_err = os.path.join(F.jroot(a.out), "identity", "%s.json" % a.case)
+                    H.wjson(p_err, dict(case=a.case, verdict="FAIL", error="%s: %s" % (type(ex).__name__, ex),
+                                        note="record only (Sanaa 7 Nov): the identity could not run; science goes on",
+                                        code_commit=H.code_commit()))
+                    say("ident %s: could not run (%s: %s): recorded as FAIL, rc 0 (record only)" % (
+                        a.case, type(ex).__name__, ex))
+                    return 0
             if not a.dump:
                 raise Refused("selftest needs --dump")
             return selftest(a)

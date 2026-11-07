@@ -306,11 +306,10 @@ check("install_flux_verified ACCEPTS it: f %.2g, J v %.2g, hvp along f %.2g; alo
 check("the toy's f IS sfc's soft flux (+ viscous) after install_flux_verified",
       np.allclose(tc.prob._f(tc.u0), t_soft_f(tc.u0, d0), rtol=0, atol=1e-12))
 tc = t_case()
-try:
-    L.install_flux_verified(tc, FJ, np, d0, tc.u0, lambda *a_: dict(noop=True))
-    check("a NO-OP patch is still refused (f, J v, hvp unchanged)", False)
-except L.Refused as ex:
-    check("a NO-OP patch is still refused (f, J v, hvp unchanged)", "not active" in str(ex))
+nw = len(L.S.STATE["warn"])
+inf0 = L.install_flux_verified(tc, FJ, np, d0, tc.u0, lambda *a_: dict(noop=True))
+check("a NO-OP patch is labelled FAIL + warned, never raised (record only, 7 Nov)", inf0["label"] == "FAIL"
+      and len(L.S.STATE["warn"]) == nw + 1 and info["label"] == "PASS")
 tc = t_case()
 try:
     L.install_flux_verified(tc, FJ, np, d0, tc.u0, L._ORIG["install"])
@@ -336,8 +335,9 @@ check("gate verdict: one gate passed -> not all failed", not SC.gate_verdict(
 check("gate verdict: a gate not final -> not all failed", not SC.gate_verdict(
     gt, {"ident:A": 2, "setup:B": 0, "ref:B": 2, "arms:B": 7}, lambda t: t != "ref:B")[0])
 check("gate verdict: no gate tasks -> never", not SC.gate_verdict([dict(id="x")], {"x": 2}, fin)[0])
-check("job 2 config: idents and refs are the gates", sorted(t["id"] for t in cfg["tasks"] if t.get("gate")) == [
-    "ident:KHr_64", "ident:TGVL_64", "ref:KHr_64", "ref:TGVL_64"])
+check("job 2 config: refs are the gates (exit 11), no task depends on an identity (record only)",
+      sorted(t["id"] for t in cfg["tasks"] if t.get("gate")) == ["ref:KHr_64", "ref:TGVL_64"]
+      and not any(d.lstrip("~").startswith("ident:") for t in cfg["tasks"] for d in t["deps"]))
 st = tempfile.mkdtemp()
 os.makedirs(os.path.join(st, "rc"))
 for tid, r in (("setup__TGC_64", 0), ("prices__TGC_64", 0), ("ident__H1_64", 2), ("ref__TGC_64", 7)):

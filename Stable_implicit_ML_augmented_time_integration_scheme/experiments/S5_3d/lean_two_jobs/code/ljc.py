@@ -155,8 +155,8 @@ def record_complete(root, label):
     r = load_record(root, label) if root else None
     if not (r and r.get("complete") is True):
         return False
-    if (r.get("rules") or {}).get("rungs") != RUNG_WORDS:
-        raise Refused("%s: the setup record under %s was built under another rung rule (%r): use a new case root" % (
+    if (r.get("rules") or {}).get("rungs") != RUNG_WORDS:          # RECORD ONLY (Sanaa 7 Nov)
+        say("WARN (record only): %s: the setup record under %s was built under another rung rule (%r)" % (
             label, root, str((r.get("rules") or {}).get("rungs"))[:80]))
     return True
 
@@ -906,11 +906,11 @@ def build_case(label, cend=None):
     import jax.numpy as jnp
     root, rec = _CFG[label]["root"], _CFG[label]["rec"]
     st = rec["start"]
-    if sha256_file(st["path"]) != st["sha256"]:
-        raise Refused("%s: the start file %s changed since setup" % (label, st["path"]))
+    if sha256_file(st["path"]) != st["sha256"]:                      # RECORD ONLY (Sanaa 7 Nov)
+        say("WARN (record only): %s: the start file %s changed since setup" % (label, st["path"]))
     for f in rec["setup"]["files"].values():
         if sha256_file(f["path"]) != f["sha256"]:
-            raise Refused("%s: setup file %s changed since setup" % (label, f["path"]))
+            say("WARN (record only): %s: setup file %s changed since setup" % (label, f["path"]))
     d = os.path.dirname(rec["setup"]["files"]["case.json"]["path"])
     u_st = np.load(st["path"])
     hr = float(rec["h_rk3"])
@@ -919,11 +919,12 @@ def build_case(label, cend=None):
     cx = _make_ctx(label, d, SRC[label]["family"], rec["words"], heater=SRC[label]["heater"])
     if label == "SHV_64":
         if not np.array_equal(np.asarray(cx.S.u), u_st):
-            raise Refused("%s: the rebuilt u(0) is not the stored start state bit for bit" % label)
+            say("WARN (record only): %s: the rebuilt u(0) is not the stored start state bit for bit (the stored "
+                "state is used)" % label)
         h = float(cx.S.h_rk3)
         if not abs(h - hr) <= H_TOL * hr:
-            raise Refused("%s: rebuilt h_RK3 %r differs from the record's %r by more than %g (relative)" % (
-                label, h, hr, H_TOL))
+            say("WARN (record only): %s: rebuilt h_RK3 %r differs from the record's %r by more than %g (the record's "
+                "h is pinned)" % (label, h, hr, H_TOL))
         if h != hr:
             _rebuild_ops(cx, hr)
         cx.info["h_rk3_measured"] = h
@@ -1005,7 +1006,7 @@ def wire(root, labels):
         S.stock_samples = stock_samples_x
     for lab in recs:
         if F.win_of(lab) != int(recs[lab]["window"]) or tuple(F.ALL[lab]["rungs"]) != tuple(recs[lab]["rungs"]):
-            raise Refused("wire: %s registry readback differs from the record" % lab)
+            say("WARN (record only): wire: %s registry readback differs from the record" % lab)
     say("wired %s from %s" % (sorted(recs), root))
 
 

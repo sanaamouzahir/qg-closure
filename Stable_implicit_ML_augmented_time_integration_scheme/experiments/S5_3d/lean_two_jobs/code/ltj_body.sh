@@ -8,8 +8,9 @@
 #   3. the in-job task-queue scheduler (ltj_sched.py run): admission by measured memory; markers state/rc/*.rc
 #   4. the report (sfc_report tables + LEAN_CHECKS.md)
 # USR1 (Slurm, 900 s before the limit): the scheduler is TERMed (it stops its tasks, no rc for them), requeue, exit 0.
-# Exit: the scheduler's (10 = every task failed, 11 = every identity / reference gate failed: no science ran),
-# 4 gates / preflight refused, 6 restart cap.
+# Exit: the scheduler's (10 = every task failed, 11 = every reference failed: no science ran), 4 memory preflight /
+# config refused, 3 no L40S, 6 restart cap.  Every pre-science check (identity, manifest, tree gates, fingerprint,
+# rung / setup records, scope) is RECORD ONLY (Sanaa, 7 Nov): logged, never fatal.
 set -u
 J=${LTJ_JOB:?LTJ_JOB must be 1 or 2}
 export LTJ_JOB=$J
@@ -52,10 +53,11 @@ if [ "${SLURM_RESTART_COUNT:-0}" -gt "$MAXRESTART" ]; then
   echo "restart cap $MAXRESTART reached at $(date)" > "$OUT/STOPPED_RESTART_CAP.txt"; echo "== STOP: restart cap"; exit 6
 fi
 # ---- 1. gates
-( cd "$LD/code" && sha256sum -c --quiet LTJ_MANIFEST.sha256 ) || { echo "== STOP: lean_two_jobs manifest fails in $D"; exit 4; }
+# RECORD ONLY (Sanaa 7 Nov: pre-science checks never block): the manifest and the tree gates are logged, never fatal
+( cd "$LD/code" && sha256sum -c --quiet LTJ_MANIFEST.sha256 ) || echo "== WARN (record only): lean_two_jobs manifest fails in $D"
 echo "== lean_two_jobs manifest: ok ($(grep -c . $LD/code/LTJ_MANIFEST.sha256) files)"
 DRYRUN=1 S5_CODE_ROOT=$D SFC_OUT=$OUT/sfc_gates SFC_WORK=$WORK bash $D/experiments/S5_3d/smooth_flux_cmp/sfc.slurm \
-  > "$OUT/log/gates_$SEG.log" 2>&1 || { echo "== STOP: the tree's gates failed (log/gates_$SEG.log)"; tail -5 "$OUT/log/gates_$SEG.log"; exit 4; }
+  > "$OUT/log/gates_$SEG.log" 2>&1 || { echo "== WARN (record only): the tree's gates failed (log/gates_$SEG.log)"; tail -5 "$OUT/log/gates_$SEG.log"; }
 echo "== tree gates: $(grep -c '== sha ok' $OUT/log/gates_$SEG.log) sha gates ok, import walk: $(grep -c 'import walk PASS' $OUT/log/gates_$SEG.log)"
 if [ -z "${LTJ_NO_GPU_CHECK:-}" ]; then
   $PY -c "import jax; d = jax.devices()[0]; assert d.platform == 'gpu', d; assert 'L40S' in d.device_kind, d.device_kind; print('== GPU visible to JAX:', d.device_kind)" \

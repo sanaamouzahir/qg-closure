@@ -74,7 +74,7 @@ RULE_D = ("d = %g x mean over cells of the sound speed at the stored u0 (c 0); f
           "method and the reference" % SOFT_D)
 RULE_FLUX = ("F = (F_L + F_R)/2 - alpha (U_R - U_L)/2, alpha = 0.5 (sqrt(u_L^2+d^2) + c_L + sqrt(u_R^2+d^2) + c_R) "
              "(Rusanov with a smooth local wave speed, d frozen; ol3 arm lfsoft)")
-STATE = {"out": None, "rec": None}
+STATE = {"out": None, "rec": None, "warn": []}
 _ORIG = {}
 
 
@@ -84,6 +84,13 @@ class Refused(Exception):
 
 def say(msg):
     print("[sfc %s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
+
+
+def warn(msg):
+    """a pre-science check that used to refuse: RECORD ONLY (Sanaa, 7 Nov: 'remove these gates').  Printed, collected
+    in STATE['warn'] (written into the reference record / the case tag), never raised"""
+    say("WARN (record only, not a gate): %s" % msg)
+    STATE["warn"].append(str(msg))
 
 
 def sha_file(p):
@@ -320,7 +327,7 @@ def ref(a):
     final = H.ref_json(a.out, name)
     if os.path.exists(final) and C.load(final).get("complete"):
         if C.load(final).get("code_commit") != H.code_commit():
-            raise Refused("ref %s: the stored record is of commit %s, this tree is %s (new OUT / WORK needed)" % (
+            warn("ref %s: the stored record is of commit %s, this tree is %s (reused)" % (
                 name, C.load(final).get("code_commit"), H.code_commit()))
         say("ref %s: done" % name)
         return 0
@@ -331,19 +338,22 @@ def ref(a):
     g = float(case.cx.gas[0])
     t0_stock, h = float(case.t0), float(case.h)
     if name in Q.CASES and abs(h - Q.CASES[name]["h_rk3"]) > 1e-15 * Q.CASES[name]["h_rk3"]:
-        raise Refused("%s: h_RK3 %r differs from job 27564772's %r" % (name, h, Q.CASES[name]["h_rk3"]))
+        warn("%s: h_RK3 %r differs from job 27564772's %r" % (name, h, Q.CASES[name]["h_rk3"]))
     # 1. d at the stored u0 (the flux parameter); alpha0 from the stored production-flux trajectory (record only)
     d = SOFT_D * mean_sound_speed(np.asarray(case.u0), g, np)
-    dirs = stock_dirs(case, name, a.stock_work)
-    smp = stock_samples(dirs, win)
-    u_c0 = np.load(smp[0][1])
-    if smp[0][0] != 0 or not np.array_equal(u_c0, np.asarray(case.u0)):
-        raise Refused("%s: the stored c 0 file is not the case's u0 (alignment)" % name)
-    samples = []
-    for c, p in smp:
-        samples.append(dict(c=c, path=p, sha256=sha_file(p), a=wave_speed_max(np.load(p), g, np)))
-    alpha0 = max(s["a"] for s in samples)
     a_u0 = wave_speed_max(np.asarray(case.u0), g, np)
+    samples = []
+    try:                                                # alpha0 is a RECORD (not used by the flux)
+        dirs = stock_dirs(case, name, a.stock_work)
+        smp = stock_samples(dirs, win)
+        u_c0 = np.load(smp[0][1])
+        if smp[0][0] != 0 or not np.array_equal(u_c0, np.asarray(case.u0)):
+            warn("%s: the stored c 0 file is not the case's u0 (alignment)" % name)
+        for c, p in smp:
+            samples.append(dict(c=c, path=p, sha256=sha_file(p), a=wave_speed_max(np.load(p), g, np)))
+    except (Refused, OSError, ValueError) as ex:
+        warn("%s: alpha0 samples unavailable (%s): alpha0 record = the wave speed at u0" % (name, ex))
+    alpha0 = max([s["a"] for s in samples] or [a_u0])
     say("ref %s: d %r; alpha0 (record) %.10g from %d stored production-flux states (c 0 .. %d; at c 0: %.6g)" % (
         name, d, alpha0, len(samples), win, a_u0))
     # 2. the f wall stock vs smooth (record only: the locked prices are the production f's)
@@ -415,7 +425,8 @@ def ref(a):
                           "h_RK3/4 under the smooth flux from the stored u0 (c 0 of the stored reference)",
                           t0=t0_stock + WARM_H * h, path=sp, sha256=sha_file(sp)),
                refs_json=prov.get("refs_json"), utc=C.utc(), code_commit=H.code_commit(),
-               job=os.environ.get("SLURM_JOB_ID"), device=C.device(), complete=True)
+               job=os.environ.get("SLURM_JOB_ID"), device=C.device(), complete=True,
+               warnings_record_only=list(STATE["warn"]))
     H.wjson(final, rec)
     say("ref %s: complete; own |h4 - h8| at T %s; observed order at T %s (%s); live wave / alpha0 max %s" % (
         name, own[str(win)], br["self_convergence"]["order_at_T"], br["self_convergence"]["verdict"],
@@ -435,8 +446,8 @@ def load_record(name):
     if not (r.get("complete") and r.get("smooth_flux") and r.get("start")):
         raise Refused("%s: %s is not a complete smooth-flux reference record" % (name, p))
     if r.get("code_commit") != H.code_commit():
-        raise Refused("%s: the reference record is of commit %s, this tree is %s" % (name, r.get("code_commit"),
-                                                                                     H.code_commit()))
+        warn("%s: the reference record is of commit %s, this tree is %s" % (name, r.get("code_commit"),
+                                                                            H.code_commit()))
     return r, sha_file(p)
 
 
@@ -445,22 +456,22 @@ def apply_smooth(case, jax, jnp, np):
     rec, rsha = load_record(case.name)
     st, sf = rec["start"], rec["smooth_flux"]
     if repr(float(case.t0)) != st["stock_t0_repr"] or float(case.h) != float(rec["h_rk3"]):
-        raise Refused("%s: the stock t0 / h_RK3 (%r, %r) are not the record's (%s, %r)" % (
+        warn("%s: the stock t0 / h_RK3 (%r, %r) are not the record's (%s, %r)" % (
             case.name, case.t0, case.h, st["stock_t0_repr"], rec["h_rk3"]))
     if sha_file(st["path"]) != st["sha256"]:
-        raise Refused("%s: the start file %s changed since the ref stage" % (case.name, st["path"]))
+        warn("%s: the start file %s changed since the ref stage" % (case.name, st["path"]))
     u0 = jnp.asarray(np.load(st["path"]))
     if sf.get("d_repr") is None or sf.get("d") is None:
         raise Refused("%s: the reference record carries no flux parameter d (a frozen-alpha0 record?)" % case.name)
     d = float(sf["d"])
     if repr(d) != sf["d_repr"]:
-        raise Refused("%s: d does not round-trip (%r vs %s)" % (case.name, d, sf["d_repr"]))
+        warn("%s: d does not round-trip (%r vs %s)" % (case.name, d, sf["d_repr"]))
     inst = install_smooth_flux(case, jax, jnp, d, u0, verify=False)
     fp = fingerprint(case.prob, u0)
     dd = fp_diff(fp, sf["fingerprint_at_start"])
+    fp_label = "PASS" if dd <= FP_TOL else "WARN"
     if not dd <= FP_TOL:
-        raise Refused("%s: f / J f at the start differ from the record by %.3g (> %g): not the reference's f" % (
-            case.name, dd, FP_TOL))
+        warn("%s: f / J f at the start differ from the record by %.3g (> %g)" % (case.name, dd, FP_TOL))
     case.u0, case.t0 = u0, float(rec["t0"])
     case.info = dict(getattr(case, "info", {}) or {}, t0=case.t0, smooth_flux=True)
     own = rec.get("own_error_h4_vs_h8") or {}
@@ -473,6 +484,7 @@ def apply_smooth(case, jax, jnp, np):
     case.err_ref = err_ref
     case.sfc = dict(d=d, d_repr=sf["d_repr"], alpha0=sf.get("alpha0"), alpha0_repr=sf.get("alpha0_repr"),
                     record_sha256=rsha, start_sha256=st["sha256"], fingerprint_rel_diff=dd, install=inst,
+                    fingerprint_label=fp_label, warnings_record_only=list(STATE["warn"]),
                     warm_h_rk3=st["warm_h_rk3"], t0=case.t0, stock_t0=st["stock_t0"], flux_rule=RULE_FLUX)
     say("%s: smooth flux d %s, warmed start (t0 %s), fingerprint diff %.2g" % (case.name, sf["d_repr"], case.t0, dd))
     return case
@@ -497,12 +509,12 @@ def wire_case_x(a, name):
         raise H.Refused("case %s is not in the scope %s" % (name, list(F.ALL)))
     w = F.win_of(name)
     if int(a.window or H.WINDOW) != w:
-        raise H.Refused("%s: window %s, the case's is %d" % (name, a.window, w))
+        warn("%s: window %s, the case's is %d" % (name, a.window, w))
     case, rf, rrec, rel = Q._ORIG["wire_case"](a, name)          # hfa's own (the in-job record under a.out)
     if not rrec.get("smooth_flux") or getattr(case, "sfc", None) is None:
         raise H.Refused("%s: not a smooth-flux reference record / case" % name)
     if rrec["_record_sha256"] != case.sfc["record_sha256"]:
-        raise H.Refused("%s: the run's reference record differs from the one the case was built from" % name)
+        warn("%s: the run's reference record differs from the one the case was built from" % name)
     rrec["_reference_key"] = dict(case=name, source="the in-job SMOOTH-FLUX reference (sfc.py ref), not an E31 key",
                                   record_sha256=rrec["_record_sha256"], base_dir=rrec["base_dir"], c_base=0,
                                   d=rrec["smooth_flux"]["d_repr"])

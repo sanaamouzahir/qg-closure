@@ -211,7 +211,8 @@ def main():
         ok(not L.record_complete(td, "SHV_64"), "record_complete: complete False -> False")
         L.wjson(L.record_path(td, "SHV_64", dry=True), dict(complete=False, dry=True))
         L.wjson(L.record_path(td, "SHV_64"), dict(complete=True, rules=dict(rungs="the first, coarse-only rule")))
-        ok(refused(L.record_complete, td, "SHV_64"), "record_complete: a record of another rung rule is refused")
+        ok(L.record_complete(td, "SHV_64") is True,
+           "record_complete: a record of another rung rule is accepted with a WARN (record only, 7 Nov)")
         L.wjson(L.record_path(td, "SHV_64"), dict(complete=True, rules=dict(rungs=L.RUNG_WORDS)))
         ok(L.record_complete(td, "SHV_64") and not L.record_complete(None, "SHV_64"), "record_complete: True")
         sd = L.stock_dir(td, "SHV_64")
