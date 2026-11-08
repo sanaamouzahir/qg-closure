@@ -59,3 +59,8 @@ T=/home/sanaamz/s5_trees/<sha>/Stable_implicit_ML_augmented_time_integration_sch
 - test_g1s.py (laptop, real rhem3 / hfa / ltj / g1s): the shared stop function at both call sites, e_ref sourcing, no est_first, floor-only cases, the pass-0 rule, g10 bit-identical to 728a2231, the g10 arms unchanged, config, staging guards, Monitor fix, equal-error search, verify on good and damaged records, the exit-13 path.
 - g1s.py verify reads the written records and exits 1 when a required quantity is absent, non-finite or trivial. On the toy it says NOT EXERCISED for what the toy cannot produce (cost columns: no 16³ price table; these are exercised on stored rows relabelled by dryfake).
 - The dry run prints fallback chains (reject → fallback → floor-only → reject) with g1s.py chains.
+
+## D-note, 8 Nov: independent code trace (coordinator)
+- Record fix (rhem3, record only): on a floor-only pass 0 the recorded q (ent q_D, hist rate, stop rate0) is now the q actually used (1, F = 49); before it was min(1, crate_p). Numbers unchanged.
+- Inner-solve floor: tol_k = max(S5_SOLVE_TOL, min(1e-6, 0.1‖D_(k-1)‖/(1+‖u^P‖))); the job body sets S5_SOLVE_TOL = 1e-12, so the floor in effect is 1e-12, below the stop floor 1e-10 (to be confirmed from the dry-run log: floor_knobs inexact_floor).
+- Existing behaviour, not changed, noted only: when the main attempt started from u_Q and ‖u_Q − u_H‖ ≤ h³‖u_n‖/120, the retry restarts from the same u_Q (rhem3 about L2086, L2390-2397).

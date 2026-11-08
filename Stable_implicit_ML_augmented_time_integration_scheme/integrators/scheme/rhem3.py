@@ -2740,11 +2740,11 @@ class RHEM3(R2.RHEM2):
                     st["crate_p"] = max(0.3 * float(st["crate_p"]), srate)
                     self._crate_measured = True
                 floor_ok = nd_D <= ntol
-                ent.update(q_D=float(srate), bound=float(bound), slow=int(slow))
-                hist.append({"k": it, "mode": "picard", "rho": None, "du": float(nd_D), "rate": float(srate),
+                ent.update(q_D=float(qs_), bound=float(bound), slow=int(slow))     # qs_ = srate except a floor-only pass 0
+                hist.append({"k": it, "mode": "picard", "rho": None, "du": float(nd_D), "rate": float(qs_),
                              "gmres_its": 0, "bound": float(bound), "thr": thr_})
                 if it == 0:
-                    st["stop"]["rate0"] = float(srate)
+                    st["stop"]["rate0"] = float(qs_)
                     st["stop"]["nd1"] = float(nd_D)
                 self._g7_solves(ent, sl)
                 if not bool(xp.all(xp.isfinite(u))):
