@@ -21,7 +21,7 @@ import n2sf_names as NM  # noqa: E402
 
 CAMP = "halves_fullT_vs_ark3_3d"
 SPEC_FLOOR = 1e-10            # G10_STOP_FIX v2.1: floor F(q) |D_k| <= 1e-10 (1 + |u^P|)
-E_REF_SOURCES = {"accepted_full_step", "floor_only"}   # what rhem3 writes for a piece under stop_unified 'on'
+E_REF_SOURCES = {"full_step", "piece", "none"}   # what rhem3 writes for a piece under stop_unified 'on'
 SPLITS = ("train", "val", "train_loop", "val_loop")
 ROWS = []
 
@@ -226,8 +226,11 @@ def one_arm(arm, p):
     cap = sw.get("piece_stop_cap", fk.get("piece_stop_cap"))
     row("piece cap removed (spec v2.1)", tag + " piece_stop_cap", cap, cap is None and ("piece_stop_cap" in sw or "piece_stop_cap" in fk))
     src = sorted(set(str(c.get("e_ref_src")) for c in pcs))
-    row("e_ref source of the pieces (rhem3: accepted_full_step | floor_only)", tag + " steps_detail[].pieces[].e_ref_src",
+    row("e_ref source of the pieces (spec v2.3 rhem3: full_step | piece | none)", tag + " steps_detail[].pieces[].e_ref_src",
         src or "no pieces in this run", bool(src) and set(src) <= E_REF_SOURCES)
+    nk = sum(1 for c in pcs if "four_levels" in c and "est_prev" in c and "est_prev_h" in c and "e_ref_src" in c)
+    row("per-piece estimate keys recorded (spec v2.3)", tag + " pieces[].four_levels / est_prev / est_prev_h", "%d of %d pieces" % (nk, len(pcs)),
+        bool(pcs) and nk == len(pcs))
     row("one stop rule on", tag + " floor_knobs.stop_unified, switches_effective.stop_unified",
         (fk.get("stop_unified"), sw.get("stop_unified")), fk.get("stop_unified") == "on" and sw.get("stop_unified") == "on")
     nf = (r.get("counters") or {}).get("n_firstest")

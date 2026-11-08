@@ -1,5 +1,5 @@
 """n2sf_phifirst_smoke.py -- CPU smoke of rhem3 preset g10s: Phi-first with a REAL net at the FIRST full-step attempt AFTER a
-fallback (e_ref_src 'carried_across_fallback', pass 0 at q = 1).  The TGV16 toy of the dry run has no fallback, so this path is
+fallback (spec v2.3: e_ref_src 'piece' / 'full_step', the most recent accepted estimate, pass 0 at q = 1).  The TGV16 toy of the dry run has no fallback, so this path is
 not reached there.  Test only: nothing here is on a number path of the job; rhem3 is not edited.
 
 Scheme: nnj.scheme with the options hfa's wiring gives the arm g10s_net (preset g10s, fallback_schedule halves, substep_net on,
@@ -35,7 +35,8 @@ import numpy as np  # noqa: E402
 
 NET_A = "/orcd/pool/005/sanaamz/S5_3d/g7port/v4/models/n2_v3_3d_picard_loop1_noslab"
 NET_A_SHA = "66884ca4ca914d2aad492d2f3e87594ad220c2d5e7d9d7f5b70ce8b571fc15ab"
-SRC = "carried_across_fallback"
+SRC = "piece"                                          # spec v2.3: the most recent accepted estimate of any kind
+SRCS = ("piece", "full_step")
 E_FIRE, NOFIRE_SCALE, M_OPEN, PROBE_SCALE, QHAT_SCALE = 1e6, 1e-3, 0.5, 1e-6, 0.25
 
 
@@ -76,6 +77,8 @@ def _sequence(f, sch, u0, t0, dt, mode, R, steps_a):
     sch._q_meas = M_OPEN
     if S.get("e_prev") is not None:
         S = dict(S, e_prev=float(S["e_prev"]) * PROBE_SCALE)
+    if getattr(sch, "_e_last", None) is not None:      # spec v2.3: the attempt reads _e_last; scaled so Phi-first cannot fire on the probe
+        sch._e_last = (sch._e_last[0] * PROBE_SCALE, sch._e_last[1], sch._e_last[2])
     S, _r = sch.step(S, dt)
     f["net_probe"] = int(d.get("n_NN", 0)) - n0
     armed["on"] = True                                  # F
@@ -91,6 +94,9 @@ def _sequence(f, sch, u0, t0, dt, mode, R, steps_a):
     ea = sch._eref_acc                                  # T
     sch._q_meas = M_OPEN
     sch._eref_acc = (E_FIRE, ea[1]) if mode == "fire" else (ea[0] * NOFIRE_SCALE, ea[1])
+    el = getattr(sch, "_e_last", None) or (ea[0], ea[1], "full_step")        # spec v2.3: the attempt reads _e_last, (h / h_last)^5
+    f["e_last_kind"] = el[2]
+    sch._e_last = (E_FIRE if mode == "fire" else el[0] * NOFIRE_SCALE, float(dt), el[2])       # h_last = dt: the value used as set
     f["eref_set"] = float(sch._eref_acc[0])
     nn0, pf0 = int(d.get("n_NN", 0)), int(d.get("n_phi_first", 0))
     try:
@@ -123,7 +129,7 @@ def verdict(f, err):
     ps = a.get("passes") or []
     p0 = ps[0] if ps else {}
     er = a.get("e_ref")
-    C.append(("attempt e_ref_src carried_across_fallback", "attempts[0].e_ref_src", a.get("e_ref_src"), a.get("e_ref_src") == SRC))
+    C.append(("attempt e_ref_src is an accepted estimate (piece | full_step)", "attempts[0].e_ref_src", a.get("e_ref_src"), a.get("e_ref_src") in SRCS))
     C.append(("e_ref used finite", "attempts[0].e_ref", er, er is not None and math.isfinite(float(er)) and float(er) > 0))
     C.append(("threshold finite (no NaN from e_prev None)", "attempts[0].thr; e_prev", (a.get("thr"), a.get("e_prev")),
               a.get("thr") is not None and math.isfinite(float(a["thr"])) and a.get("e_prev") is None))
