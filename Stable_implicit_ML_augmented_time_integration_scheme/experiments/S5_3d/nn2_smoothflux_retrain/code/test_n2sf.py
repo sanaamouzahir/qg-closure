@@ -189,8 +189,8 @@ nP = sum(1 for r in recs_tr if r["kind"] == "one")
 check("the trainer's own filter: pieces skipped with SUBSTEPS off (%d), kept with SUBSTEPS on (the declared switch)" % nP,
       kept_off.count("keep") == len(recs_tr) - nP and kept_on.count("keep") == len(recs_tr))
 m = json.load(open(os.path.join(D.sdir(root, "val"), case, "N0012", "meta.json")))
-check("meta: draw keys (per_run 18, kmax 10, seed 0, g7, draw rule), the split's thirds, finished",
-      (m["per_run"], m["kmax"], m["seed"], m["data_rule"], m["draw_rule"]) == (18, 10, 0, "g7", D.DRAW_RULE) and
+check("meta: draw keys (per_run 18, kmax 6, seed 0, g7, draw rule), the split's thirds, finished",
+      (m["per_run"], m["kmax"], m["seed"], m["data_rule"], m["draw_rule"]) == (18, 6, 0, "g7", D.DRAW_RULE) and
       m["window_split"]["thirds_in_split"] == [ND.VAL_THIRD[case]] and m["finished"] is True)
 check("spool removed by the caller only (write_run keeps it): rows and ctx still on disk", os.path.isdir(spool))
 rb = ND.rebuild_selfcheck(root, case, 12, "out")
@@ -290,14 +290,14 @@ s1 = open(os.path.join(G7, "g7port_stages.sh"), encoding="utf-8").read()
 s2 = open(os.path.join(G7, "g7port_stages_2PS.sh"), encoding="utf-8").read()
 ro, ri = N.recipe("out"), N.recipe("in")
 opt_o = "--variant $V --arch dil2t \\\n      --train train --val val --rate-weight --per-run $PER_RUN --kmax 6 --epochs 120 --seed 0"
-check("OUT recipe = g7port_stages.sh:75 except --kmax 10 (Sanaa 8 Nov; old nets 6)",
+check("OUT recipe = g7port_stages.sh:75 (--kmax 6, Sanaa 8 Nov final)",
       opt_o in s1 and "PER_RUN=18" in s1 and ro[0] == "N2" and " ".join(ro[4:]).endswith(
-          "--variant picard --arch dil2t --train train --val val --rate-weight --per-run 18 --kmax 10 --epochs 120 --seed 0"))
+          "--variant picard --arch dil2t --train train --val val --rate-weight --per-run 18 --kmax 6 --epochs 120 --seed 0"))
 check("IN recipe = g7port_stages_2PS.sh:207 (N2loop --loop --after <OUT> ... --exclude-families SLABp)",
       'FF="--exclude-families $EXCLUDE_FAMILIES"' in s2 and "EXCLUDE_FAMILIES=${EXCLUDE_FAMILIES:-SLABp}" in s2 and
       "N2loop $NAME" in s2 and "--loop --after \"$OOF\" --rate-weight --per-run $PER_RUN --kmax 6 --epochs 120 --seed 0 $FF" in s2 and ri[0] == "N2loop" and
       ri[ri.index("--after") + 1] == N.model_dir("out") and "--loop" in ri and ri[-2:] == ["--exclude-families", "SLABp"]
-      and ri[ri.index("--epochs") + 1] == "120" and ri[ri.index("--kmax") + 1] == "10")
+      and ri[ri.index("--epochs") + 1] == "120" and ri[ri.index("--kmax") + 1] == "6")
 
 # ---- seed: byte copies, run_ltj2 untouched
 sj = N.jroot(os.environ["N2SF_SRC_OUT"])
@@ -454,15 +454,15 @@ finally:
     N.SKIPPED_RUNS.clear()
     D.runs = orig_runs
 
-# ---- kmax 10 (Sanaa 8 Nov), fallback pieces included
-check("kmax: the study's 10, the data lane's default untouched (6)", ND.KMAX == 10 and D.KMAX == 6)
-sc_ = dict(kind="one", sub_kind="fallback", k=10)
-check("kmax: a piece pass k 10 is eligible, k 11 is not, k 0 is not", ND.piece_eligible(sc_) and
-      not ND.piece_eligible(dict(sc_, k=11)) and not ND.piece_eligible(dict(sc_, k=0)))
+# ---- kmax 6 (Sanaa 8 Nov, final), fallback pieces included
+check("kmax: the study's 6 = the data lane's default", ND.KMAX == 6 and D.KMAX == 6)
+sc_ = dict(kind="one", sub_kind="fallback", k=6)
+check("kmax: a piece pass k 6 is eligible, k 7 is not, k 0 is not", ND.piece_eligible(sc_) and
+      not ND.piece_eligible(dict(sc_, k=7)) and not ND.piece_eligible(dict(sc_, k=0)))
 sp_k = os.path.join(TMP, "spool_k")
 rec_k = ND.GenRecorder(sp_k, 1.4, "out/TGVL_64/N0020", 0.0, 3.0, parent_dt=1.0, sch_ref=lambda: sch)
 rec_k.begin("main", fld())
-for k in (1, 6, 7, 10, 11):
+for k in (1, 6, 7, 11):
     rec_k.row(dict(k=k, u=fld(), dup=0.01 * fld(), dup_prev=0.01 * fld(), kappa=np.abs(fld()[0]), rate=0.5, q_in=0.5, q_unc=0.5,
                    rho=0.5, Lfresh=1, placeholder=0, placeholder_rule="p_seed", net_on=0, dx=[0.1, 0.1, 0.1]))
 rec_k.end(False, "rate_gt1")
@@ -476,23 +476,23 @@ S_k["t"] = 0.5
 rec_k.confirm(S_k, dict(S_k, t=1.5), False, True, 1.0)
 ks3 = sorted(int(x["k"]) for x in rec_k.cand if x["kind"] == "three")
 ksp = sorted(int(x["k"]) for x in rec_k.cand if x["kind"] == "one")
-check("kmax: recorder keeps attempt passes %s and piece passes up to %d (k 11+ never candidates)" % (ks3, max(ksp)),
-      ks3 == [1, 6, 7, 10] and max(ksp) == 10 and len(ksp) == 11)
+check("kmax: recorder keeps attempt passes %s and piece passes up to %d (k 7+ never candidates)" % (ks3, max(ksp)),
+      ks3 == [1, 6] and max(ksp) == 6 and len(ksp) == 7)
 root_k = os.path.join(TMP, "records_k")
 ND.write_run(sch, rec_k, root_k, "TGVL_64", 20, "out", 0.0, 3.0, 1.0, [dict(kind="three_step_substep_fallback", t_from=0.5, n_retry=0,
              n_predfb=0, attempt_rates=[])], dict(note="k"), None, log=lambda *_: None)
 rk_ = list(D.iter_passes("train", root_k, None, ND.PER_RUN, ND.KMAX, ND.SEED)) + list(D.iter_passes("val", root_k, None, ND.PER_RUN, ND.KMAX, ND.SEED))
 TR.SUBSTEPS[0] = True
-kept_k = [TR.n2_record(r, None, ND.KMAX, "picard")[0] for r in rk_ if int(r["k"]) > 6]
+kept_k = [TR.n2_record(r, None, ND.KMAX, "picard")[0] for r in rk_ if int(r["k"]) >= 1]
 TR.SUBSTEPS[0] = False
-check("kmax: records with k 7..10 load and pass the trainer's filter (%d of them)" % len(kept_k),
+check("kmax: records with k 1..6 load and pass the trainer's filter (%d of them)" % len(kept_k),
       len(kept_k) > 0 and all(x == "keep" for x in kept_k))
 try:
-    list(D.iter_passes("train", root_k))
+    list(D.iter_passes("train", root_k, None, ND.PER_RUN, 10, ND.SEED))
     refused_k = False
 except ValueError:
     refused_k = True
-check("kmax: a load at the data lane's default 6 is refused (iter_passes), so no path can mix them silently", refused_k)
+check("kmax: a load at another kmax (10) is refused (iter_passes), so no path can mix them silently", refused_k)
 
 # ---- waitdata: the plain data comes from the stop-fix job
 rc_w = None

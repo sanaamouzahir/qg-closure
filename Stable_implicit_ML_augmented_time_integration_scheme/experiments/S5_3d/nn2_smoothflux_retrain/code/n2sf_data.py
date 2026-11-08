@@ -34,7 +34,7 @@ if CODE not in sys.path:
     sys.path.insert(1, CODE)
 from n2sf_names import KMAX, RULE_LABEL  # noqa: E402
 
-PER_RUN, SEED = D.PER_RUN, D.SEED                        # 18, 0: --per-run 18, seed 0; KMAX = 10 (n2sf_names; data.KMAX stays 6)
+PER_RUN, SEED = D.PER_RUN, D.SEED                        # 18, 0: --per-run 18, seed 0; KMAX = 6 (n2sf_names; data.KMAX stays 6)
 PIECE_PER_RUN = 18                                        # n2rt.PIECE_PER_RUN (commit 63288978 ml3d/g7/n2rt.py)
 N_THIRDS = D.N_THIRDS
 VAL_THIRD = {"KHr_64": 2, "TGVL_64": 2, "TGV16": 2}       # the held-out window: the LAST time third (forward in time)

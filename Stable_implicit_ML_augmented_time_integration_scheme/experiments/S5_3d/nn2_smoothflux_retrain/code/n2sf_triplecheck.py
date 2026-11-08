@@ -75,8 +75,6 @@ def records(root):
                 continue
             ks = [int(r["k"]) for r in R]
             row("  k range, within kmax %d [%s %s]" % (NM.KMAX, words, sp), "_scalars k", (min(ks), max(ks)), max(ks) <= NM.KMAX)
-            n7 = sum(1 for x in ks if 7 <= x <= NM.KMAX)
-            row("  records with k 7..%d [%s %s]" % (NM.KMAX, words, sp), "_scalars k", "%d of %d" % (n7, len(ks)), n7 > 0)
             T = [r for r in R if "ustar" in r]
             row("  with target u* [%s %s]" % (words, sp), "r_<j>.npz ustar", "%d of %d" % (len(T), len(R)), len(T) > 0)
             for key in ("u", "dup", "kappa", "un"):

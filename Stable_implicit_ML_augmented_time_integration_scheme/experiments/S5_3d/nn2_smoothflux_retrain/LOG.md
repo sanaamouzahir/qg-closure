@@ -194,3 +194,7 @@ work) is read only: hfa reads its reference extension from run_ltj2's work (`--w
   42 MB each: worst stored step 105 MB ctx + 11 x 42 = 567 MB vs 399 MB; worst run (33 stored steps) ~19 GB vs ~13 GB, transient.
   In practice attempts reject in 2-3 passes. Device memory while a piece runs: up to 11 live rows x 33 MB = ~0.36 GB vs 0.23 GB.
   Record files and host RAM are unchanged (same record count).
+
+## D6. 8 Nov: Sanaa, "training: let's keep 6". FINAL kmax = 6 (supersedes D5's kmax 10)
+- Final recipe: kmax 6 for the out-of-loop and in-loop data and training, the same pass cut as the old nets, with the fallback pieces still included (k 1..6). 18 + 18 records per run. The number lives in one place: `n2sf_names.KMAX`. Kmax 10 (D5) was built and deployed in interim trees only; no GPU run used it.
+- D5's other change stands: no plain Picard in this job (stop-fix job runs `gen --phase out`; `waitdata` gate). Preset: g10s at 9bb0566e (spec v2.2). The per-run draw is two literals: `PIECE_PER_RUN` (n2sf_data.py) for pieces, `D.PER_RUN` plus the recipe's `--per-run 18` for three-step records.
