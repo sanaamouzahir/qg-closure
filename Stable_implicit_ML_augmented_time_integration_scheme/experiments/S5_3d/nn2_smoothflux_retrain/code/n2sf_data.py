@@ -30,6 +30,9 @@ SI = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(CODE))))
 if SI not in sys.path:
     sys.path.insert(0, SI)
 from ml3d.g7 import data as D  # noqa: E402  (numpy only; sets S5_SOLVE_TOL 1e-12 as the data lane does)
+if CODE not in sys.path:
+    sys.path.insert(1, CODE)
+from n2sf_names import RULE_LABEL  # noqa: E402
 
 PER_RUN, KMAX, SEED = D.PER_RUN, D.KMAX, D.SEED          # 18, 6, 0: the recipe's --per-run 18 --kmax 6, seed 0
 PIECE_PER_RUN = 18                                        # n2rt.PIECE_PER_RUN (commit 63288978 ml3d/g7/n2rt.py)
@@ -317,7 +320,7 @@ def write_run(sch, rec, root, case, N, phase, t0, T, dt, steps, info, net_meta=N
         meta = dict(label=label, key="%s/%s" % (case, label), split=sp, case=case, family=FAMILY[case], params={},
                     Nt=int(N), dt=float(dt), n_dt=n_dt_of(case, N), t0=float(t0), T=float(T), T_end=float(T),
                     variant=("picard" if net_meta else None), data_rule="g7", keep_rejected=D.KEEP_REJECTED,
-                    n_stored_steps=rec.n_stored, rules="g7 + preset g10 (rhem3.PRESETS['g10'])", finished=True, fail="",
+                    n_stored_steps=rec.n_stored, rules=RULE_LABEL, finished=True, fail="",
                     n_rows_total=rec.n_rows_total, n_candidates=len(cand), selected_rows=None, n_selected=dd["n"],
                     per_run=PER_RUN, kmax=KMAX, seed=SEED, draw_rule=D.DRAW_RULE,
                     train_draw=("qquota" if phase == "in" else "thirds"), piece_per_run=PIECE_PER_RUN,

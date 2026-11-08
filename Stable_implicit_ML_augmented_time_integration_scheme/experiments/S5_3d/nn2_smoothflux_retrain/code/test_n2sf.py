@@ -22,8 +22,14 @@ import numpy as np  # noqa: E402
 import n2sf as N  # noqa: E402
 import n2sf_data as ND  # noqa: E402
 from ml3d.g7 import data as D  # noqa: E402
+import n2sf_names as NM  # noqa: E402
 
 OK = []
+# STUB until the g10s merge: this branch's hfa.ARMS has no g10s arms (hfa.arm_id reads ARMS[arm]["net"]); the arm dicts
+# below stand in for wt_ltj's (hfa.py:178-181).  Used by: every check that goes through N.aid_of_net / N.new_aids (arms,
+# cmp, gen in, report).  Removed by the merge (setdefault: the real dicts win).
+N.H.ARMS.setdefault(NM.ARM_PLAIN, dict(net=False, substep_net="off", opts={"preset": NM.PRESET}, words="stub"))
+N.H.ARMS.setdefault(NM.ARM_NET, dict(net=True, substep_net="on", opts={"preset": NM.PRESET}, words="stub"))
 
 
 def check(name, cond):
@@ -44,6 +50,7 @@ check("every loaded integrators / ml3d module is from the stamped tree (%d loade
 cfg = N.task_config("PY")
 T = {t["id"]: t for t in cfg["tasks"]}
 want = ["seed", "gen_out:KHr_64", "gen_out:TGVL_64", "train_out", "gen_in:KHr_64", "gen_in:TGVL_64", "train_in",
+        "arms:KHr_64__plain", "arms:TGVL_64__plain",
         "arms:KHr_64__out", "arms:KHr_64__in", "arms:TGVL_64__out", "arms:TGVL_64__in", "report"] + \
        ["cmp:%s__%s" % (c, s) for s in ("rk3", "rk4", "ark3", "ark4") for c in ("KHr_64", "TGVL_64")]
 check("task ids (%d)" % len(T), sorted(T) == sorted(want))
@@ -52,8 +59,8 @@ check("deps: gen_out <- seed; train_out <- every gen_out; gen_in <- train_out; t
       and T["gen_in:TGVL_64"]["deps"] == ["train_out"] and sorted(T["train_in"]["deps"]) == ["gen_in:KHr_64",
                                                                                              "gen_in:TGVL_64"])
 check("deps: arms out AND in <- train_in (no JAX arms beside training); cmp <- seed + both arms FINISHED ('~'); "
-      "report <- every cmp", T["arms:KHr_64__out"]["deps"] == ["train_in"] and T["arms:TGVL_64__in"]["deps"] == ["train_in"]
-      and T["cmp:KHr_64__ark3"]["deps"] == ["seed", "~arms:KHr_64__out", "~arms:KHr_64__in"]
+      "report <- every cmp", T["arms:KHr_64__out"]["deps"] == ["train_in"] and T["arms:KHr_64__plain"]["deps"] == ["train_in"] and T["arms:TGVL_64__in"]["deps"] == ["train_in"]
+      and T["cmp:KHr_64__ark3"]["deps"] == ["seed", "~arms:KHr_64__plain", "~arms:KHr_64__out", "~arms:KHr_64__in"]
       and sorted(T["report"]["deps"]) == sorted("~" + t for t in T if t.startswith("cmp:")))
 check("gate flag on the out-of-loop data tasks, arms flag on the arms tasks",
       all(T[t].get("gate") for t in T if t.startswith("gen_out")) and all(T[t].get("arms") for t in T if
@@ -238,15 +245,23 @@ try:
     N.arms(a)
     d_in, sha_in, _ = N.resolve_net("in")
     av = got[-1]
-    check("arms: g10_net with the IN net's folder and FULL sha, the spec ladder, window 2000",
+    check("arms: ARM_NET with the IN net's folder and FULL sha, the spec ladder, window 2000",
           av[av.index("--net") + 1] == d_in and av[av.index("--expect-sha") + 1] == sha_in and len(sha_in) == 64 and
           av[av.index("--rungs") + 1] == "100,80,65,50,40,33,25,20" and av[av.index("--window-h") + 1] == "2000"
-          and av[av.index("--arm") + 1] == "g10_net" and av[av.index("--work") + 1] == os.environ["N2SF_SRC_WORK"])
+          and av[av.index("--arm") + 1] == NM.ARM_NET and NM.ARM_NET == "g10s_net"
+          and av[av.index("--work") + 1] == os.environ["N2SF_SRC_WORK"])
+    a.which = "plain"
+    N.arms(a)
+    av = got[-1]
+    check("arms plain: g10s_plain, no net, the spec ladder, into the eval folder", "--net" not in av and
+          av[av.index("--arm") + 1] == "g10s_plain" and av[av.index("--out") + 1] == N.out_eval()
+          and av[av.index("--rungs") + 1] == "100,80,65,50,40,33,25,20")
+    a.which = "in"
     a.case, a.scheme = "TGVL_64", "ark3"
     got.clear()
     N.cmp(a)
-    aids = ["g10_net__w" + N.resolve_net(w)[1][:8] for w in ("out", "in")]
-    check("cmp ark3: both norms, --arm-prefix = the two NEW arm ids only; foc.ARMS['highq'] restricted to them",
+    aids = [NM.ARM_PLAIN] + [NM.ARM_NET + "__w" + N.resolve_net(w)[1][:8] for w in ("out", "in")]
+    check("cmp ark3: both norms, --arm-prefix = the three NEW-rule arm ids only (plain + two nets); foc.ARMS['highq'] restricted to them",
           len(got) == 2 and all(x[x.index("--arm-prefix") + 1] == ",".join(aids) for x in got) and
           [x[x.index("--norm") + 1] for x in got] == ["rel_l2", "scheme"] and tuple(N.F.ARMS["highq"]) == tuple(aids))
     a.scheme = "rk4"
@@ -264,7 +279,7 @@ try:
         N.gen(a)
         gv = got[-1]
         d_out, sha_out, _ = N.resolve_net("out")
-        check("gen in: g10_net with the NEW OUT net (folder + full sha) into gen/in's OUT; hooks + verified install",
+        check("gen in: ARM_NET with the NEW OUT net (folder + full sha) into gen/in's OUT; hooks + verified install",
               gv[gv.index("--net") + 1] == d_out and gv[gv.index("--expect-sha") + 1] == sha_out and
               gv[gv.index("--out") + 1] == N.out_gen("in") and hooks[0][0] == "in" and
               hooks[0][1]["weights_sha256"] == sha_out and "verified" in hooks and
@@ -274,7 +289,7 @@ try:
         a.phase = "out"
         N.gen(a)
         gv = got[-1]
-        check("gen out: g10_plain, no net anywhere", "--net" not in gv and gv[gv.index("--arm") + 1] == "g10_plain"
+        check("gen out: ARM_PLAIN, no net anywhere", "--net" not in gv and gv[gv.index("--arm") + 1] == NM.ARM_PLAIN
               and hooks[0] == ("out", None))
     finally:
         N.install_gen_hooks, N.install_verified_flux = orig_h, orig_iv
@@ -327,7 +342,7 @@ check("seed: run_ltj2 untouched (same files, same mtimes); a rerun is idempotent
 FIX = json.load(open(os.path.join(HERE, "fixtures", "ltj2_TGVL_64_N0065_steps.json")))
 
 
-def drive_real(run, root_, phase, n_dt_):
+def drive_real(run, root_, phase, n_dt_, mixed=False):
     steps_ = run["steps"]
     t0_, dt_ = steps_[0]["t_from"] - 3 * steps_[0]["dt"], steps_[0]["dt"]
     T_ = steps_[-1]["t_from"] + dt_
@@ -360,8 +375,11 @@ def drive_real(run, root_, phase, n_dt_):
                                   kappa=np.abs(fld()[0]), rate=0.3, q_unc=0.3, rho=0.3, Lfresh=1,
                                   placeholder=int(k == 0), net_on=0, dx=[0.1, 0.1, 0.1], refreshed=0))
             rec_.sub_end(True, "stop", fld())
-        rec_.confirm(S, dict(S, t=s["t_from"] + dt_), False, i % n_dt_ == 0, dt_)
-        trace.append(dict(kind=s["kind"], t_from=s["t_from"]))
+        # mixed: a g10s run can ACCEPT full steps (kind three_step, the replay's steps-trace path with crate_p_start)
+        full = bool(mixed and s["attempts"] and i % 5 == 0)
+        rec_.confirm(S, dict(S, t=s["t_from"] + dt_), full, i % n_dt_ == 0, dt_)
+        trace.append(dict(kind="three_step", t_from=s["t_from"], g7=dict(attempts=s["attempts"])) if full else
+                     dict(kind=s["kind"], t_from=s["t_from"]))
     summ_ = ND.write_run(sch, rec_, root_, "TGVL_64", 65, phase, t0_, T_, dt_, trace, dict(note="real trace"),
                          (dict(weights_sha256="x" * 64) if phase == "in" else None), log=lambda *_: None)
     return rec_, summ_
@@ -387,6 +405,16 @@ for nm, phase in (("g10_plain__TGVL_64_N0065", "out"), ("g10_net__w66884ca4__TGV
     sp_ = "train" if phase == "out" else "train_loop"
     n_r = len(list(D.iter_passes(sp_, root_r)))
     check("real %s: data.iter_passes loads its %s records (%d)" % (nm, sp_, n_r), n_r > 0)
+
+# ---- g10s (v2.1): a run with ACCEPTED full steps among the fallbacks: the replay's steps-trace path (p0 compared)
+root_m = os.path.join(TMP, "records_mixed")
+_rec_m, _sm = drive_real(FIX["runs"]["g10_plain__TGVL_64_N0065"], root_m, "out", 3, mixed=True)
+rb_m = ND.rebuild_selfcheck(root_m, "TGVL_64", 65, "out")
+check("replay with accepted full steps among fallbacks (real rates, kinds toggled): %s" % {
+    k: (v.get("ok"), v.get("compared_p0"), v.get("error")) for k, v in rb_m.items()},
+    all(v.get("ok") for v in rb_m.values()) and all(v.get("compared_p0", 0) > 0 for v in rb_m.values()))
+m_lab = json.load(open(os.path.join(D.sdir(root_m, "val"), "TGVL_64", "N0065", "meta.json")))
+check("records carry the g10s rule label", m_lab["rules"] == "g7 + preset g10s (rhem3.PRESETS['g10s'])")
 
 # ---- review M2 (b): per-run isolation of the loader -- a run whose replay raises is left out, the others load
 dd_bad = os.path.join(D.sdir(root_r, "train"), "TGVL_64", "N0065")
@@ -448,7 +476,48 @@ json.dump(dict(case="KHr_64", N=100, arm_id="g10_plain", completed=True, err_T_r
 rc = RP.write(N.out_eval(), [N.out_gen("out")], N.models_root(), N.NAME, root, ("KHr_64", "TGVL_64"), N.OLD_AIDS)
 txt = open(os.path.join(N.out_eval(), "md", "N2SF_REPORT.md")).read()
 check("report: per case x rung x arm row (plain KH N 100: 1 fallback, q1 off 1.8, 1 piece / 5 passes)",
-      rc == 0 and "| KHr_64 | 100 | - | plain | True | 1 | 1 | 0 | 1.8 / - |" in txt and "| 1 | 5 | 0 | 0.35 |" in txt)
+      rc == 0 and "| KHr_64 | 100 | - | plain (old stop rule) | True | 1 | 1 | 0 | 1.8 / - |" in txt and "| 1 | 5 | 0 | 0.35 |" in txt)
+
+# ---- report labels + the triple check on a tree of REAL run_ltj2 rows (renamed folders: the row shape is what is tested)
+rr2 = os.path.join(ej, "runs", NM.ARM_PLAIN, "KHr_64_N0100.json")
+os.makedirs(os.path.dirname(rr2))
+json.dump(dict(json.load(open(rr)), arm_id=NM.ARM_PLAIN), open(rr2, "w"))
+RP.write(N.out_eval(), [N.out_gen("out")], N.models_root(), N.NAME, root, ("KHr_64", "TGVL_64"), N.OLD_AIDS)
+txt = open(os.path.join(N.out_eval(), "md", "N2SF_REPORT.md")).read()
+check("report: the new-rule plain row is beside the old-rule one, labelled in words", "| plain (new stop rule) |" in txt
+      and "| plain (old stop rule) |" in txt)
+import n2sf_triplecheck as TC  # noqa: E402
+tw = os.path.join(TMP, "tc")
+real_dir = os.path.join(os.path.dirname(os.path.dirname(HERE)), "..", "..", "..", "..", "ltj2_records")
+real = sorted(glob.glob(os.path.join(real_dir, "*.json")))
+if real:
+    for f_ in real:
+        arm_ = NM.ARM_NET + "__w66884ca4" if "net" in os.path.basename(f_) else NM.ARM_PLAIN
+        dst = os.path.join(tw, "C", "out", "json", TC.CAMP, "runs", arm_, "TGVL_64_N0065.json")
+        os.makedirs(os.path.dirname(dst))
+        r_ = json.load(open(f_))
+        r_["rule_preset"] = dict(r_["rule_preset"], name=NM.PRESET)
+        r_["steps_detail"] = r_["steps_detail"][:8]
+        json.dump(r_, open(dst, "w"))
+os.makedirs(os.path.join(tw, "C", "pool", "records"), exist_ok=True)
+shutil.copytree(root, os.path.join(tw, "C", "pool", "records"), dirs_exist_ok=True)
+TC.ROWS.clear()
+rc_tc = TC.main([tw])
+byq = {}
+for q_, f_, v_, y_ in TC.ROWS:
+    byq.setdefault(q_, []).append((f_, v_, y_))
+check("triple check runs on a toy tree without crashing, attempt and piece records counted separately (rows %d)" % len(TC.ROWS),
+      rc_tc == 0 and "attempt records [train]" in byq and "piece records [train]" in byq
+      and byq["attempt records [train]"][0][2] == "yes")
+check("triple check: a missing train record is a 'no', not a crash",
+      any(y_ == "no" for _f, _v, y_ in byq.get("training task record [out]", [("", "", "yes")])))
+if real:
+    nn_ = {f_.split("/")[0]: y_ for f_, _v, y_ in byq["n_NN (net > 0, plain = 0)"]}
+    check("triple check on the REAL row shape: n_NN yes for net, plain row counters read; ledgers, norms, steps_detail seen",
+          nn_.get(NM.ARM_NET + "__w66884ca4") == "yes" and all(y_ == "yes" for _f, _v, y_ in byq["ledger"])
+          and all(y_ == "yes" for _f, _v, y_ in byq["err_T_scheme_norm"]) and all(y_ == "yes" for _f, _v, y_ in byq["per-piece ledgers"]))
+else:
+    print("SKIP triple check on the real row shape: %s not found" % real_dir)
 
 shutil.rmtree(TMP, ignore_errors=True)
 n_bad = sum(1 for _n, v in OK if not v)

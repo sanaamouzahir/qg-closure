@@ -1,8 +1,8 @@
 """n2sf.py -- the driver of the NN2 smooth-flux retrain, ONE GPU job (spec experiments/S5_3d/spec/
 NN2_SMOOTHFLUX_RETRAIN_spec.md v1, Part 2; Sanaa 8 Nov "the 3D lane prepares the retraining code (out and in loop) in one
 job"; decisions ../LOG.md D1).  Thin: every number path is reused, wrapped in-process, never edited:
-  scheme / runs   the lean job 2 path (lean_two_jobs/code/ltj.py -> smooth_flux_cmp/sfc.py -> foc -> hfa arms g10_plain /
-                  g10_net -> s5_run.cell -> nnj.run_arm -> rhem3 preset g10, halves fallback, NN2 in the pieces, no ramp
+  scheme / runs   the lean job 2 path (lean_two_jobs/code/ltj.py -> smooth_flux_cmp/sfc.py -> foc -> hfa arms ARM_PLAIN /
+                  ARM_NET (n2sf_names.py) -> s5_run.cell -> nnj.run_arm -> rhem3 preset PRESET, halves fallback, NN2 in the pieces, no ramp
                   except the start), on the smooth flux (d of run_ltj2's reference record) + smooth positivity sigma 0.5
                   installed in EVERY process (sfc.apply_smooth -> ltj.install_x); in the data processes with the install
                   check of ltj.install_flux_verified (hvp along f; record only)
@@ -10,14 +10,14 @@ job"; decisions ../LOG.md D1).  Thin: every number path is reused, wrapped in-pr
                   full-dt attempts AND the halves pieces; split by whole time thirds, one held-out third per case
   training        ml3d.g7.train unchanged: OUT = `N2` (the recipe of n2_v3_3d_picard, 58901b3c), IN = `N2loop` warm from
                   the new OUT (the recipe of 66884ca4); one module switch set in-process: train.SUBSTEPS = True (pieces)
-  evaluation      ltj.py arms (g10_net with the new nets) / cmp / ark3 against run_ltj2's REUSED references, comparator run
+  evaluation      ltj.py arms (ARM_PLAIN and ARM_NET with the new nets) / cmp / ark3 against run_ltj2's REUSED references, comparator run
                   caches and plain / netA / netB rows (byte copies into this run's OUT by `seed`; run_ltj2 is read only)
 Commands (one task type each; see config):
   python -B n2sf.py config --py PY --write CFG.json                   the scheduler config (no jax)
   python -B n2sf.py seed                                              byte copies from run_ltj2 (no jax)
   <jax py> -B n2sf.py gen --phase out|in --case C                     data generation (one case per process)
   <jax py> -B n2sf.py train --which out|in                            training (+ the per case / window validation table)
-  <jax py> -B n2sf.py arms --which out|in --case C                    the arm ladder with the new net
+  <jax py> -B n2sf.py arms --which plain|out|in --case C              the arm ladder (new stop rule; plain or a new net)
   <jax py> -B n2sf.py cmp --case C --scheme rk3|rk4|ark3|ark4         equal-error searches (both norms), new arms only
   python -B n2sf.py report                                            tables (no jax)
 Paths from the environment (n2sf_body.sh): N2SF_OUT, N2SF_POOL (records, models, spools), N2SF_SRC_OUT / N2SF_SRC_WORK
@@ -47,17 +47,19 @@ for _d in (LTJ_CODE, CODE):
 os.environ["LTJ_JOB"] = "2"                                    # the lean job-2 scope: KHr_64, TGVL_64 (ltj.JOBS['2'])
 import ltj as L  # noqa: E402  (sfc -> foc -> lowq -> hfa ... before any jax; no jax here)
 import n2sf_data as ND  # noqa: E402  (numpy only)
+from n2sf_names import ARM_NET, ARM_PLAIN, PRESET  # noqa: E402  (the stop rule's names: ONE place)
 
 S, H, F = L.S, L.H, L.F
 CASES = ("KHr_64", "TGVL_64")
 LADDERS = dict(L.SPEC_LADDERS)                                 # KH N 100..20, TGV N 80..20 over 2000 h_RK3
 NAME = {"out": "n2sf_out_picard", "in": "n2sf_in_picard_loop1"}
-OLD_AIDS = ("g10_plain", "g10_net__w66884ca4", "g10_net__w14ac168d")
+OLD_AIDS = ("g10_plain", "g10_net__w66884ca4", "g10_net__w14ac168d")     # run_ltj2's rows: OLD stop rule, comparison only
 NETA_SHA = F.NET_A
 NETB_SHA = F.NET_B
 COMPS = L.COMPS                                                # rk3, rk4, ark3, ark4 (cold)
 SEED_DIRS = ("reference", "runs", "ladders", "cmp", "ark3", "match", "match_scheme", "cmpmatch")
 DECLARED_MIB = {"seed": 1024, "gen": 16384, "train": 24576, "arms_net": L.DECLARED_MIB["arms_net"],
+                "arms_plain": L.DECLARED_MIB["arms_plain"],
                 "cmp_rk3": L.DECLARED_MIB["cmp_rk3"], "cmp_rk4": L.DECLARED_MIB["cmp_rk4"],
                 "cmp_ark3": L.DECLARED_MIB["cmp_ark3"], "cmp_ark4": L.DECLARED_MIB["cmp_ark4"], "report": 1024}
 DRY_CASE, DRY_W, DRY_N, DRY_EPOCHS = "TGV16", 12, 12, 2
@@ -190,7 +192,7 @@ def resolve_net(which):
 
 
 def aid_of_net(sha):
-    return H.arm_id("g10_net", sha)
+    return H.arm_id(ARM_NET, sha)
 
 
 # ------------------------------------------------------------------------------------------------ seed (no jax)
@@ -340,8 +342,10 @@ def install_gen_hooks(phase, net_meta):
 
 
 def options_diff(phase, case, N, opts):
-    """record only: this run's scheme options vs the lean arm row of run_ltj2 at the same case / rung (plain for the
-    out-of-loop data, netA for the in-loop data: the options do not name the net); seeded copy in this run's OUT"""
+    """record only: this run's scheme options vs the OLD-stop-rule lean arm row of run_ltj2 at the same case / rung (plain
+    for the out-of-loop data, netA for the in-loop data: the options do not name the net); seeded copy in this run's OUT.
+    Only the option dictionary of the old row is read, for this record; no number of an old-rule run enters the run or
+    its records.  Differences in the preset's own switches are expected: diff_outside_preset is what must be empty."""
     if dry():
         return dict(compared=False, note="dry run (TGV16 toy): no run_ltj2 row; options = %d keys" % len(opts or {}))
     src = H.run_path(out_eval(), "g10_plain" if phase == "out" else "g10_net__w66884ca4", case, N)
@@ -352,7 +356,10 @@ def options_diff(phase, case, N, opts):
     keys = sorted(set(opts) | set(theirs))
     diff = {k: [opts.get(k), theirs.get(k)] for k in keys if json.dumps(opts.get(k), sort_keys=True, default=str) !=
             json.dumps(theirs.get(k), sort_keys=True, default=str)}
-    return dict(compared=True, source=src, n_keys=len(keys), diff=diff, equal=not diff)
+    from integrators.scheme import rhem3 as R3
+    own = set(R3.PRESETS.get(PRESET, {})) | {"preset", "preset_override"}
+    return dict(compared=True, source=src, n_keys=len(keys), diff=diff, equal=not diff, against="old stop rule",
+                diff_outside_preset={k: v for k, v in diff.items() if k not in own})
 
 
 def stale_rows(phase, case, aid, Ns):
@@ -368,12 +375,12 @@ def stale_rows(phase, case, aid, Ns):
 
 
 def gen(a):
-    """one case's ladder under the lean arm's scheme with the recorder: phase out = g10_plain (no net anywhere), phase
-    in = g10_net with the new OUT net in the attempt and in every piece"""
+    """one case's ladder under the lean arm's scheme with the recorder: phase out = ARM_PLAIN (no net anywhere), phase
+    in = ARM_NET with the new OUT net in the attempt and in every piece"""
     phase, case = a.phase, a.case
     if phase not in ("out", "in") or case not in cases():
         raise Refused("gen --phase out|in --case %s" % (cases(),))
-    net_args, net_meta, aid = [], None, gen_aid("g10_plain", case)
+    net_args, net_meta, aid = [], None, gen_aid(ARM_PLAIN, case)
     if phase == "in":
         d, sha, net_meta = resolve_net("out")
         net_args = ["--net", d, "--expect-sha", sha]
@@ -381,7 +388,7 @@ def gen(a):
     Ns = ladder(case)
     moved = stale_rows(phase, case, aid, Ns)
     install_gen_hooks(phase, net_meta)
-    arm = "g10_net" if phase == "in" else "g10_plain"
+    arm = ARM_NET if phase == "in" else ARM_PLAIN
     install_verified_flux()
     rc = L.main(["arms", "--out", out_gen(phase), "--work", src_work(), "--case", case, "--arm", arm] + net_args +
                 ladder_argv(case))
@@ -551,16 +558,20 @@ def valtable(which):
 
 # ------------------------------------------------------------------------------------------------ arms / cmp
 def arms(a):
-    if a.which not in ("out", "in") or a.case not in cases():
-        raise Refused("arms --which out|in --case %s" % (cases(),))
+    if a.which not in ("plain", "out", "in") or a.case not in cases():
+        raise Refused("arms --which plain|out|in --case %s" % (cases(),))
+    if a.which == "plain":                               # the new-rule plain ladder of the eval folder (like for like)
+        return L.main(["arms", "--out", out_eval(), "--work", src_work(), "--case", a.case, "--arm", ARM_PLAIN] +
+                      ladder_argv(a.case))
     d, sha, _m = resolve_net(a.which)
     net_args = ["--net", d, "--expect-sha", sha]
-    return L.main(["arms", "--out", out_eval(), "--work", src_work(), "--case", a.case, "--arm", "g10_net"] + net_args +
+    return L.main(["arms", "--out", out_eval(), "--work", src_work(), "--case", a.case, "--arm", ARM_NET] + net_args +
                   ladder_argv(a.case))
 
 
 def new_aids():
-    out = []
+    """the arm ids of this job's evaluation (new stop rule): plain, then the nets that are trained"""
+    out = [ARM_PLAIN]
     for w in ("out", "in"):
         try:
             out.append(aid_of_net(resolve_net(w)[1]))
@@ -575,8 +586,6 @@ def cmp(a):
     if a.case not in cases() or a.scheme not in COMPS:
         raise Refused("cmp --case %s --scheme %s" % (cases(), COMPS))
     aids = new_aids()
-    if not aids:
-        raise Refused("cmp: neither new net is trained")
     F.ARMS["highq"] = tuple(aids)
     rc = 0
     for n in ("rel_l2", "scheme"):
@@ -602,6 +611,10 @@ def report(a):
         import sfc_report as SR                          # its rc / exception is recorded, never the task's)
         import foc_report as FR
         FR.COMPS[:] = [(s, "cold") for s in COMPS]
+        FR.ARM_LABEL.update({k: "%s (old stop rule)" % v for k, v in list(FR.ARM_LABEL.items())})
+        FR.ARM_LABEL[ARM_PLAIN] = "plain Picard (new stop rule)"
+        for aid in new_aids()[1:]:
+            FR.ARM_LABEL[aid] = "Picard + NN2, retrained net %s (new stop rule)" % aid.split("__w")[-1]
         rc_sfc = SR.main(["--out", out_eval(), "--price-root", env("N2SF_PRICE_ROOT")] + (["--final"] if a.final
                                                                                           else []))
     except Exception as ex:                              # noqa: BLE001  record: our own tables still get written
@@ -633,13 +646,14 @@ def task_config(py, max_procs=8, budget=0.92, margin=2048):
         add("gen_in:%s" % c, "gen", ["train_out"], [Lc("gen", "--phase", "in", "--case", c)])
     add("train_in", "train", ["gen_in:%s" % c for c in cs], [Lc("train", "--which", "in")])
     for c in cs:
+        add("arms:%s__plain" % c, "arms_plain", ["train_in"], [Lc("arms", "--which", "plain", "--case", c)], arms=True)
         add("arms:%s__out" % c, "arms_net", ["train_in"], [Lc("arms", "--which", "out", "--case", c)], arms=True)
         add("arms:%s__in" % c, "arms_net", ["train_in"], [Lc("arms", "--which", "in", "--case", c)], arms=True)
     cmp_ids = []
     for s in COMPS:
         for c in cs:
             tid = "cmp:%s__%s" % (c, s)
-            add(tid, "cmp_%s" % s, ["seed", "~arms:%s__out" % c, "~arms:%s__in" % c], [Lc("cmp", "--case", c, "--scheme", s)])
+            add(tid, "cmp_%s" % s, ["seed", "~arms:%s__plain" % c, "~arms:%s__out" % c, "~arms:%s__in" % c], [Lc("cmp", "--case", c, "--scheme", s)])
             cmp_ids.append(tid)
     add("report", "report", ["~" + t for t in cmp_ids], [Lc("report")])
     return dict(budget=budget, margin_mib=margin, max_procs=max_procs, poll_s=5, settle_s=20, max_tries=2,

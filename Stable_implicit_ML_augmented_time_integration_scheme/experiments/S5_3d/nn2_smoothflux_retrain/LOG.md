@@ -145,3 +145,24 @@ work) is read only: hfa reads its reference extension from run_ltj2's work (`--w
 - Wall estimate (critical path): seed -> gen_out ~3-3.5 h -> train_out ~1.5-2.5 h -> gen_in ~3.5-4.5 h -> train_in
   ~2.6 h (reviewer's figure, shared card; +~5 h if the fresh fallback fires) -> arms (4 ladders, parallel) ~1.5-2 h ->
   cmp ~2-4 h -> report: ~15-19 h, ~20-24 h with the fallback. Under the 2-day limit.
+
+## D3. 8 Nov: rebased on the new stop rule g10s (Sanaa's order; spec G10_STOP_FIX v2.1)
+- Names in ONE place: code/n2sf_names.py (PRESET g10s, ARM_PLAIN g10s_plain, ARM_NET g10s_net, RULE_LABEL). Every data and
+  evaluation arm uses them. run_ltj2's g10_plain / netA / netB stay as comparison rows, labelled "old stop rule".
+- n2sf.options_diff reads ONLY the option dictionary of an old-rule run_ltj2 row, for a record (diff, diff_outside_preset);
+  nothing numeric from an old-rule run enters a run or a record. Seeded old-rule comparator caches and references are the
+  shared flux references / comparator runs, independent of the arm's stop rule.
+- Task graph: arms:<case>__plain (g10s_plain, after train_in) in the eval folder; cmp covers it (new_aids: plain + nets).
+- Dependence on the stop rule: the target u* (data.ustar_of) is the NK root of the record's own step equation at NK_TOL
+  1e-12 and does not read the stop rule; only the trajectory it is evaluated on (histories, pieces visited) changes. The
+  pass-0 replay (data.rebuild_placeholders) replays the carried rate p = max(0.3 p, q_1) from the pass-1 q_D of each
+  attempt; it contains no stop or floor test, so it needs no g10s logic. New in g10s: full steps may be accepted between
+  fallbacks, which sends those steps down the replay's steps-trace path (test added: passes).
+- Data effect of v2.1 (flag): where no full step has ever been accepted (Part 1: every rung), a piece has no e_ref, so the
+  floor alone stops it: F(q) |D_k| <= 1e-10 (1 + |u^P|). Pieces then run MORE passes than under g10, but the recipe's kmax
+  6 keeps passes k <= 6 only: the late passes of a piece are not in the training data, while the net is applied at every
+  pass. Gen and arm walls rise with the pass count (not measured yet).
+- Merge dependency: this branch has no g10s in hfa.py / rhem3.py; test_n2sf.py stubs hfa.ARMS['g10s_*'] (setdefault). The
+  triple check compares what it reads to v2.1 (floor 1e-10, piece cap removed); wt_ltj's working copy on 8 Nov still had
+  floor 1e-11 and the cap: its row will read "no" until the builder reaches v2.1.
+- code/n2sf_triplecheck.py: last section (T) of n2sf_dry.slurm; record only; the dry work dir is kept.

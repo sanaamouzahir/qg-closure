@@ -16,6 +16,7 @@
 #      seed -> gen out -> train out -> gen in -> train in -> arms out -> arms in -> cmp rk4 -> report, each through
 #      ltj.main -> sfc -> foc -> hfa (sfc.apply_smooth with the record, the verified install, the data hooks, write_run,
 #      options_diff; foc's cmp; sfc_report / foc_report) exactly as in the job; each jax process prints "tree check: OK"
+#   T. (last) code/n2sf_triplecheck.py: table of what C really wrote (quantity, file / key, value, yes / no); the work dir is kept
 #   D. the PRODUCTION command lines of the job's real cases (KHr_64): gen out / gen in (the dry OUT net) / arms in /
 #      cmp rk4 / cmp ark3 to the E31 context (S5_TEST_STOP_AT_CONTEXT=1: exit 77; an E31 context needs a GPU)
 set -u
@@ -65,6 +66,7 @@ grep -h '"label"' $W/C/out/gen/out/json/*/n2sf_gen/TGV16__summary.json 2>/dev/nu
 step train_out 0 $N2 train --which out
 step gen_in 0 $N2 gen --phase in --case TGV16
 step train_in 0 $N2 train --which in
+step arms_plain 0 $N2 arms --which plain --case TGV16
 step arms_out 0 $N2 arms --which out --case TGV16
 step arms_in 0 $N2 arms --which in --case TGV16
 step cmp_rk4 0 $N2 cmp --case TGV16 --scheme rk4
@@ -79,6 +81,11 @@ step D_gen_in 77 $N2 gen --phase in --case KHr_64
 step D_arms_in 77 $N2 arms --which in --case KHr_64
 step D_cmp_rk4 77 $N2 cmp --case KHr_64 --scheme rk4
 step D_cmp_ark3 77 $N2 cmp --case KHr_64 --scheme ark3
+unset S5_TEST_STOP_AT_CONTEXT
+# T (Sanaa's triple check): reads the REAL outputs of C; record only, rc != 0 only for its own crash; the work dir is KEPT
+$PY -B $ND/code/n2sf_triplecheck.py $W > $W/triplecheck.txt 2>&1; tc=$?; cat $W/triplecheck.txt
+res "T triple check (table above; verdicts record only)" $tc 0
+echo "== dry work dir KEPT: $W"
 echo "== SUMMARY $(date)"
 for x in "${R[@]}"; do echo "== $x"; done
 n_fail=$(printf '%s\n' "${R[@]}" | grep -c FAIL)

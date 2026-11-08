@@ -3,7 +3,8 @@
                candidates, the loader replay self-check, the smooth-flux install check
   2. training  per net: recipe, epochs, best epoch, best val, zero-net val, records, the history (every epoch), the in-loop
                selection; the validation table per (split, case, window third, kind) and per (split, case, rung)
-  3. arms      per case x rung x arm (plain, netA, netB from run_ltj2; the new OUT and IN nets): completed, fallbacks,
+  3. arms      per case x rung x arm (plain, netA, netB from run_ltj2 = OLD stop rule, comparison rows; plain and the new
+               OUT and IN nets = new stop rule): completed, fallbacks,
                skipped attempts, pass-1 / later-pass q of the full-dt attempt with the net on / off, NN2 calls in the
                attempt and in the pieces, pieces and piece passes, piece q, error at T in both norms -- never pooled
   4. equal-error searches per case x rung x arm x comparator (RK3, RK4, ARK3, ARK4, cold) x norm: N*, err(N*), verdict
@@ -13,10 +14,15 @@ import json
 import os
 import re
 import statistics as St
+import sys
 import time
 
+sys.path.insert(1, os.path.dirname(os.path.abspath(__file__)))
+import n2sf_names as NM  # noqa: E402
+
 CAMP = "halves_fullT_vs_ark3_3d"
-LABEL = {"g10_plain": "plain", "g10_net__w66884ca4": "netA", "g10_net__w14ac168d": "netB"}
+LABEL = {"g10_plain": "plain (%s)" % NM.OLD_RULE_WORDS, "g10_net__w66884ca4": "netA (%s)" % NM.OLD_RULE_WORDS,
+         "g10_net__w14ac168d": "netB (%s)" % NM.OLD_RULE_WORDS, NM.ARM_PLAIN: "plain (%s)" % NM.NEW_RULE_WORDS}
 
 
 def _j(p):
@@ -170,12 +176,12 @@ def write(out, gen_outs, models, names, records, cases, old_aids, rc_sfc=None):
                 L.append("| %s | %s | %s | %s | %s |" % (k.replace("|", " / "), v["n"], g(v["net"]), g(v["zero"]), g(v["ev"])))
         L.append("")
     # 3. arms
-    aids = list(old_aids)
+    aids = list(old_aids) + [NM.ARM_PLAIN]
     for w in ("out", "in"):
         m = _j(os.path.join(models, names[w], "manifest.json"))
         if m and m.get("weights_sha256"):
-            aid = "g10_net__w" + m["weights_sha256"][:8]
-            LABEL[aid] = "new " + w.upper()
+            aid = NM.ARM_NET + "__w" + m["weights_sha256"][:8]
+            LABEL[aid] = "new %s net (%s)" % (w.upper(), NM.NEW_RULE_WORDS)
             aids.append(aid)
     rows = arm_rows(out, cases, aids)
     L += ["## 3. Arms (per case x rung x arm)", "",
