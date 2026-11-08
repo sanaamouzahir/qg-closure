@@ -494,6 +494,23 @@ except ValueError:
     refused_k = True
 check("kmax: a load at another kmax (10) is refused (iter_passes), so no path can mix them silently", refused_k)
 
+# ---- the target solve: exact J.f, tol 1e-11, restored afterwards (Sanaa 8 Nov, LOG D7)
+class S_t:
+    _fcache = ["fd"]
+    o = {"jf": "fd"}
+seen_t = {}
+orig_u = D.ustar_of
+def fake_u(sch_, c_, cache_, key_):
+    seen_t.update(fc=sch_._fcache, jf=sch_.o["jf"], tol=D.NK_TOL)
+    return "root", {}
+D.ustar_of = fake_u
+tol0 = D.NK_TOL
+st_ = S_t()
+got_t = ND.target_solve(st_, {}, {}, "k")
+D.ustar_of = orig_u
+check("target solve: exact J.f and tol 1e-11 during the solve, the scheme and data.NK_TOL restored after", got_t[0] == "root" and
+      seen_t == dict(fc=None, jf="exact", tol=1e-11) and st_._fcache == ["fd"] and st_.o["jf"] == "fd" and D.NK_TOL == tol0 == 1e-12)
+
 # ---- waitdata: the plain data comes from the stop-fix job
 rc_w = None
 try:

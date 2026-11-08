@@ -106,6 +106,11 @@ def records(root):
                 so.get("piece_eref")), so.get("preset") == NM.PRESET)
         guarded("rule on the records", lab + " meta rules, info.scheme_options", m_)
 
+        def t_():
+            nk = load(p).get("nk") or {}
+            return "nk tol %r, jf %r" % (nk.get("tol"), nk.get("jf")), nk.get("tol") == NM.TARGET_NK_TOL and nk.get("jf") == NM.TARGET_JF
+        guarded("target rule (exact J.f, tol 1e-11)", lab + " meta nk", t_)
+
 
 # ------------------------------------------------------------------------------------------------ gen markers
 def gen(out):

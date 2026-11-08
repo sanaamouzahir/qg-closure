@@ -32,7 +32,7 @@ if SI not in sys.path:
 from ml3d.g7 import data as D  # noqa: E402  (numpy only; sets S5_SOLVE_TOL 1e-12 as the data lane does)
 if CODE not in sys.path:
     sys.path.insert(1, CODE)
-from n2sf_names import KMAX, RULE_LABEL  # noqa: E402
+from n2sf_names import KMAX, RULE_LABEL, TARGET_JF, TARGET_NK_TOL  # noqa: E402
 
 PER_RUN, SEED = D.PER_RUN, D.SEED                        # 18, 0: --per-run 18, seed 0; KMAX = 6 (n2sf_names; data.KMAX stays 6)
 PIECE_PER_RUN = 18                                        # n2rt.PIECE_PER_RUN (commit 63288978 ml3d/g7/n2rt.py)
@@ -46,6 +46,25 @@ N_RAMP = 3
 def n_dt_of(case, N):
     """families.rung_steps' store rule: n_dt = max(1, round((Nt - 3) / S_STORE[family]))"""
     return max(1, int(round((int(N) - N_RAMP) / float(S_STORE[FAMILY[case]]))))
+
+
+def target_solve(sch, c, cache, key):
+    """the u* target: data.ustar_of on the SAME scheme object (same f, flux, positivity, L and step equation), with J.f exact
+    and NK tol TARGET_NK_TOL for this solve only (Sanaa 8 Nov, LOG D7).  rhem3.jvp dispatches on sch._fcache at every call (None =
+    exact) and data.ustar_of reads NK_TOL at call time; both are restored afterwards."""
+    keep_tol = D.NK_TOL
+    has = hasattr(sch, "_fcache")
+    keep = (sch._fcache, sch.o.get("jf")) if has else None
+    D.NK_TOL = TARGET_NK_TOL
+    if has:
+        sch._fcache = None
+        sch.o["jf"] = TARGET_JF
+    try:
+        return D.ustar_of(sch, c, cache, key)
+    finally:
+        D.NK_TOL = keep_tol
+        if has:
+            sch._fcache, sch.o["jf"] = keep
 
 
 def split_of(phase, third, case):
@@ -271,7 +290,7 @@ def write_run(sch, rec, root, case, N, phase, t0, T, dt, steps, info, net_meta=N
             sp = splits[third]
             st = dirs[sp]["stats"]
             try:
-                ust, inf = D.ustar_of(sch, c, cache, r["ctx_file"])
+                ust, inf = target_solve(sch, c, cache, r["ctx_file"])
             except D.NUMERIC_ERRORS as e:
                 ust, inf = None, dict(converged=False, start="predictor", error="%s: %s" % (type(e).__name__, str(e)[:160]))
                 cache[r["ctx_file"]] = (None, inf)
@@ -285,7 +304,8 @@ def write_run(sch, rec, root, case, N, phase, t0, T, dt, steps, info, net_meta=N
                       third=third, window_third=third, val_third=VAL_THIRD[case], n2sf_kind=kind,
                       ustar_start=inf.get("start"), nk_res=inf.get("res"), nk_its=inf.get("its"),
                       nk_vs_accepted=inf.get("vs_accepted"), has_target=int(ust is not None),
-                      target_rule="data.ustar_of: the root of the record's own step equation (three-step at the macro dt "
+                      target_jf=TARGET_JF, target_nk_tol=TARGET_NK_TOL,
+                      target_rule="data.ustar_of with J.f exact and tol 1e-11 (Sanaa 8 Nov; the runs stay on FD J.f): the root of the record's own step equation (three-step at the macro dt "
                                   "/ one-step at the piece's h) by full-Jacobian NK from the predictor; no root -> no "
                                   "target (ml3d/g7/data.py:26-33, 962)")
             arrs["un"] = D.arrs_un(c)
@@ -331,7 +351,7 @@ def write_run(sch, rec, root, case, N, phase, t0, T, dt, steps, info, net_meta=N
                                                                      "held out per case"),
                     stats=dd["stats"], run_summary=summ, loop_net=net_meta, info=info,
                     code_hash=D.code_hash(), solve_tol=os.environ.get("S5_SOLVE_TOL"),
-                    nk=dict(tol=D.NK_TOL, maxit=D.NK_MAXIT, gmres_max=D.NEWTON_GMRES_MAX),
+                    nk=dict(tol=TARGET_NK_TOL, jf=TARGET_JF, maxit=D.NK_MAXIT, gmres_max=D.NEWTON_GMRES_MAX),
                     utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         D._wjson(os.path.join(dd["dir"], "meta.json"), meta)
     log("[n2sf] %s: %d three-step + %d piece records drawn (candidates %d / %d), targets %.0f s: %s" % (

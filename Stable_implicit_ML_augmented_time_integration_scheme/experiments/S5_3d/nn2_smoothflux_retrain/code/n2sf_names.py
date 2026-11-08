@@ -7,5 +7,7 @@ ARM_PLAIN = PRESET + "_plain"
 ARM_NET = PRESET + "_net"
 RULE_LABEL = "g7 + preset %s (rhem3.PRESETS['%s'])" % (PRESET, PRESET)
 KMAX = 6                   # Sanaa 8 Nov, final: "training: let's keep 6" (fallback pieces still included; 10 was tried in LOG D5, never run)
+TARGET_NK_TOL = 1e-11      # Sanaa 8 Nov: "solve the target with exact Jacobian and change the 1e-12 to 1e-11" (data lane: 1e-12)
+TARGET_JF = "exact"        # the u* target solve only; the scheme's own runs stay on J.f by finite difference (LOG D7)
 OLD_RULE_WORDS = "old stop rule"
 NEW_RULE_WORDS = "new stop rule"
