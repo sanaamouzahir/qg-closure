@@ -79,3 +79,6 @@ Per-piece estimate added: e = EW_ω(0)·h·‖α‖ over four equally spaced lev
 
 ## D-note, 8 Nov: spec v2.3 job layout
 The separate GPU check (g1c) was never submitted; removed. The full job's first tasks are the check rungs and tight controls: tight controls on all four cases, SHV / TGC check rungs, and the retrain's gen --phase out for the KH / TGV ladders (seed, then gen; from the retrain tree, G1S_N2SF_TREE, same g10s bytes; rows under run_n2sf/gen/out). A mid-job table (table:check) runs once those finish; the full SHV / TGC ladders follow and reuse the check rows. Dry-run C: when every task command fails the scheduler exits 10 (every task failed), non-zero; exit 13 (every arms task failed while others passed) is covered by the unit test.
+
+## D-note, 8 Nov: split (Sanaa: "split the job now and launch now")
+Part 1 (this job, tree of this commit): the floor-check rungs (KH N 80/40/20, TGV N 80/40/20, TGC N 1821/1300/929, SHV N 2506/1790) plain g10s without the training recorder, tight controls, check table, then the full SHV and TGC ladders. No retrain tree, no gen. The n2sf rows are read only when G1S_USE_N2SF_ROWS=1. Part 2 (later): KH / TGV gen on the retrain tree. Review minors of 4db4917c not applied (rhem3 frozen so the retrain tree stays the same g10s).

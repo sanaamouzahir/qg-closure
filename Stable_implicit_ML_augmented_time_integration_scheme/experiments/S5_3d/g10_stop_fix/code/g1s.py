@@ -351,7 +351,8 @@ def n2sf_out():
 
 def n2sf_rows_root():
     """the KH / TGV g10s_plain rows of this job: written by the retrain's gen --phase out (the rows' json/<camp> root)"""
-    return os.path.join(n2sf_out(), "gen", "out", "json", CAMP)
+    # Part 1 (Sanaa 8 Nov "split the job"): KH / TGV rows are this job's own; the retrain's rows are read only when Part 2 sets this
+    return os.path.join(n2sf_out(), "gen", "out", "json", CAMP) if os.environ.get("G1S_USE_N2SF_ROWS") == "1" else os.path.join(os.sep, "nonexistent_g1s_part1")
 
 
 def n2sf_env(wc):
@@ -385,10 +386,7 @@ def task_config(a):
     def addn(tid, typ, cmds, deps=(), **kw):
         T.append(dict(id=tid, type=typ, deps=list(deps), cmds=cmds, env=dict(nenv), cwd=n2tree, exclusive=False,
                       log=os.path.join(a.out, "log", "task_%s.log" % tid.replace(":", "_")), **kw))
-    addn("seed:n2sf", "n2sf_seed", [n2 + ["seed"]])
-    for c in ("KHr_64", "TGVL_64"):                      # the full ladder, the recorder installed; rows in run_n2sf
-        addn("gen:%s" % c, "gen", [n2 + ["gen", "--phase", "out", "--case", c]], deps=["~seed:n2sf"], arms=True)
-    check_ids = ["~gen:KHr_64", "~gen:TGVL_64"]
+    check_ids = []                                       # Part 1: no retrain tree, no gen; the KH / TGV gen tasks are Part 2's job
     for c, d in CASES.items():
         env = {"FOC_WALL_CONDITION": wc, "LTJ_JOB": d["job"]}
         if d["job"] == "1":
@@ -406,12 +404,12 @@ def task_config(a):
                     [Lc("arms", *base, "--case", c, "--arm", arm_, "--rungs", ",".join(str(x) for x in CHECK_RUNGS[c][key]),
                         "--window-h", d["window"])], deps=["~fpcheck:%s" % c], arms=True)
                 check_ids.append("~arms:%s:%s" % (c, key))
-        if c in ("KHr_64", "TGVL_64"):
-            continue                                     # the g10s ladder of KH / TGV is the retrain's gen (above)
         add("arms:%s:check" % c, "arms_plain",
             [Lc("arms", *base, "--case", c, "--arm", ARM, "--rungs", ",".join(str(x) for x in CHECK_RUNGS[c]["main"]),
                 "--window-h", d["window"])], deps=["~fpcheck:%s" % c], arms=True)
         check_ids.append("~arms:%s:check" % c)
+        if c in ("KHr_64", "TGVL_64"):
+            continue                                     # the full KH / TGV ladders are Part 2 (the retrain's gen)
         add("arms:%s:plain" % c, "arms_plain",           # the full ladder (the check rungs' rows are reused)
             [Lc("arms", *base, "--case", c, "--arm", ARM, "--rungs", rs, "--window-h", d["window"])],
             deps=["~arms:%s:check" % c], arms=True)

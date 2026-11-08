@@ -34,19 +34,20 @@ def config_test(check):
                               price_root_hq="/ph", price_root_lq="/pl")
     cfg = G.task_config(a)
     ids = [t["id"] for t in cfg["tasks"]]
-    want_ = sorted(["seed:n2sf", "gen:KHr_64", "gen:TGVL_64", "table:check"] + ["fpcheck:%s" % c for c in G.CASES] +
-                   ["arms:%s:%s" % (c, k) for c in ("SHV_64", "TGC_64") for k in ("check", "plain")] +
+    want_ = sorted(["table:check"] + ["fpcheck:%s" % c for c in G.CASES] + ["arms:%s:check" % c for c in G.CASES] +
+                   ["arms:%s:plain" % c for c in ("SHV_64", "TGC_64")] +
                    ["arms:%s:tight12" % c for c in G.CASES] + ["arms:KHr_64:tight11", "arms:TGVL_64:tight11"])
     check("config (v2.3): the check + tight tasks, gen for KH / TGV, full SHV / TGC ladders, the table; %d tasks" % len(ids), sorted(ids) == want_)
     by_ = {t["id"]: t for t in cfg["tasks"]}
-    check("config: gen is the retrain's entry point with its environment, KH + TGV, seed first", all(
-        by_["gen:%s" % c]["cmds"][0][2].endswith("nn2_smoothflux_retrain/code/n2sf.py".replace("/", os.sep)) and
-        by_["gen:%s" % c]["cmds"][0][3:] == ["gen", "--phase", "out", "--case", c] and by_["gen:%s" % c]["env"].get("LTJ_JOB") == "2" and
-        by_["gen:%s" % c]["env"].get("N2SF_POOL") and by_["gen:%s" % c]["deps"] == ["~seed:n2sf"] for c in ("KHr_64", "TGVL_64")))
+    check("config (Part 1): no retrain task, no n2sf command, KH / TGV check rungs are this job's", not any("n2sf" in " ".join(map(str, t["cmds"])) for t in cfg["tasks"]) and
+          by_["arms:KHr_64:check"]["cmds"][0][by_["arms:KHr_64:check"]["cmds"][0].index("--rungs") + 1] == "80,40,20" and
+          by_["arms:TGVL_64:check"]["cmds"][0][by_["arms:TGVL_64:check"]["cmds"][0].index("--rungs") + 1] == "80,40,20" and
+          by_["arms:SHV_64:check"]["cmds"][0][by_["arms:SHV_64:check"]["cmds"][0].index("--rungs") + 1] == "2506,1790" and
+          by_["arms:TGC_64:check"]["cmds"][0][by_["arms:TGC_64:check"]["cmds"][0].index("--rungs") + 1] == "1821,1300,929")
     check("config: full ladder waits for the check rungs; table waits for gen + check + tight", by_["arms:TGC_64:plain"]["deps"] == ["~arms:TGC_64:check"]
-          and all(("~arms:%s:tight12" % c) in by_["table:check"]["deps"] for c in G.CASES) and "~gen:KHr_64" in by_["table:check"]["deps"]
+          and all(("~arms:%s:tight12" % c) in by_["table:check"]["deps"] for c in G.CASES) and "~arms:KHr_64:check" in by_["table:check"]["deps"]
           and "~arms:SHV_64:check" in by_["table:check"]["deps"])
-    check("config: no KH / TGV arms of g1s (the retrain's gen makes them)", "arms:KHr_64:plain" not in ids and "arms:TGVL_64:plain" not in ids)
+    check("config: no full KH / TGV ladder in Part 1", "arms:KHr_64:plain" not in ids and "arms:TGVL_64:plain" not in ids)
     check("config: tight arms get G1S_CHECK", by_["arms:TGC_64:tight12"]["env"].get("G1S_CHECK") == "1")
     check("config: no ref / setup / prices / cmp / g10_plain task", not any(
         x in " ".join(map(str, t["cmds"])) for t in cfg["tasks"] for x in (" ref", "'cmp'", "'ark3'", "'setup'", "'prices'", "'g10_plain'")))
