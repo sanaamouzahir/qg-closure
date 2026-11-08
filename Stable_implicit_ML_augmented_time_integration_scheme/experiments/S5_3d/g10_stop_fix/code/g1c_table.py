@@ -72,6 +72,7 @@ def main(argv=None):
     from integrators.scheme import rhem3 as R3
     root = G.jroot(a.out)
     new = GR.rows_of(root, G.ARM)
+    new.update(GR.rows_of(G.n2sf_rows_root(), G.ARM))    # KH / TGV: the retrain's gen rows (the same arm)
     tight = {k: GR.rows_of(root, arm) for k, arm in TIGHT}
     md = ["# g10s floor check", "",
           "g10s: F(q)|D| <= 0.1 e_ref or <= 1e-10 (1+|u^P|). Old rule: the lean g10_plain row. Tight control: g10s with the relative "

@@ -141,7 +141,8 @@ def main(argv=None):
     ap.add_argument("--toy-case", default=None)
     a = ap.parse_args(argv)
     v = V()
-    ps = sorted(p for p in glob.glob(os.path.join(G.jroot(a.out), "runs", G.ARM + "*", "*_N*.json")) if G._json_ok(p))
+    ps = sorted(p for root in (G.jroot(a.out), G.n2sf_rows_root())
+                for p in glob.glob(os.path.join(root, "runs", G.ARM + "*", "*_N*.json")) if G._json_ok(p))
     v.add("run rows of %s" % G.ARM, "json/<camp>/runs/%s*" % G.ARM, len(ps), bool(ps))
     npieces, naccepted, srcs, nreal = 0, 0, set(), 0
     for p in ps:

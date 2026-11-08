@@ -30,17 +30,30 @@ def tree_sig(root):
 
 
 def config_test(check):
-    a = types.SimpleNamespace(py="PY", out="/o", work="/w", case_root="/c", code_root="/d", budget=0.92, margin_mib=2048, max_procs=8)
+    a = types.SimpleNamespace(py="PY", out="/o", work="/w", case_root="/c", code_root="/d", budget=0.92, margin_mib=2048, max_procs=8,
+                              price_root_hq="/ph", price_root_lq="/pl")
     cfg = G.task_config(a)
     ids = [t["id"] for t in cfg["tasks"]]
-    check("config: fpcheck + arms for the 4 cases, nothing else", sorted(ids) == sorted(
-        ["fpcheck:%s" % c for c in G.CASES] + ["arms:%s:plain" % c for c in G.CASES]))
+    want_ = sorted(["seed:n2sf", "gen:KHr_64", "gen:TGVL_64", "table:check"] + ["fpcheck:%s" % c for c in G.CASES] +
+                   ["arms:%s:%s" % (c, k) for c in ("SHV_64", "TGC_64") for k in ("check", "plain")] +
+                   ["arms:%s:tight12" % c for c in G.CASES] + ["arms:KHr_64:tight11", "arms:TGVL_64:tight11"])
+    check("config (v2.3): the check + tight tasks, gen for KH / TGV, full SHV / TGC ladders, the table; %d tasks" % len(ids), sorted(ids) == want_)
+    by_ = {t["id"]: t for t in cfg["tasks"]}
+    check("config: gen is the retrain's entry point with its environment, KH + TGV, seed first", all(
+        by_["gen:%s" % c]["cmds"][0][2].endswith("nn2_smoothflux_retrain/code/n2sf.py".replace("/", os.sep)) and
+        by_["gen:%s" % c]["cmds"][0][3:] == ["gen", "--phase", "out", "--case", c] and by_["gen:%s" % c]["env"].get("LTJ_JOB") == "2" and
+        by_["gen:%s" % c]["env"].get("N2SF_POOL") and by_["gen:%s" % c]["deps"] == ["~seed:n2sf"] for c in ("KHr_64", "TGVL_64")))
+    check("config: full ladder waits for the check rungs; table waits for gen + check + tight", by_["arms:TGC_64:plain"]["deps"] == ["~arms:TGC_64:check"]
+          and all(("~arms:%s:tight12" % c) in by_["table:check"]["deps"] for c in G.CASES) and "~gen:KHr_64" in by_["table:check"]["deps"]
+          and "~arms:SHV_64:check" in by_["table:check"]["deps"])
+    check("config: no KH / TGV arms of g1s (the retrain's gen makes them)", "arms:KHr_64:plain" not in ids and "arms:TGVL_64:plain" not in ids)
+    check("config: tight arms get G1S_CHECK", by_["arms:TGC_64:tight12"]["env"].get("G1S_CHECK") == "1")
     check("config: no ref / setup / prices / cmp / g10_plain task", not any(
-        x in " ".join(map(str, t["cmds"])) for t in cfg["tasks"] for x in (" ref", "'cmp'", "'ark3'", "'setup'", "'prices'", "g10_plain")))
+        x in " ".join(map(str, t["cmds"])) for t in cfg["tasks"] for x in (" ref", "'cmp'", "'ark3'", "'setup'", "'prices'", "'g10_plain'")))
     by = {t["id"]: t for t in cfg["tasks"]}
-    ka = by["arms:KHr_64:plain"]
-    check("config: KH ladder / window / job 2", ka["env"]["LTJ_JOB"] == "2" and "100,80,65,50,40,33,25,20" in ka["cmds"][0]
-          and "2000" in ka["cmds"][0] and G.ARM in ka["cmds"][0] and "LTJ_CASE_ROOT" not in ka["env"])
+    ka = by["arms:KHr_64:tight12"]
+    check("config: KH tight control rungs / window / job 2", ka["env"]["LTJ_JOB"] == "2" and "80,20" in ka["cmds"][0]
+          and "2000" in ka["cmds"][0] and "g10s_tight12_plain" in ka["cmds"][0] and "LTJ_CASE_ROOT" not in ka["env"])
     sa = by["arms:SHV_64:plain"]
     check("config: SHV ladder auto (setup record), job 1, staged case root", sa["env"]["LTJ_JOB"] == "1" and sa["env"]["LTJ_CASE_ROOT"] == "/c"
           and sa["cmds"][0][sa["cmds"][0].index("--rungs") + 1] == "auto")
@@ -225,22 +238,18 @@ def exit_path_test(check):
 
 
 def check_mode_test(check):
-    """the short GPU check: its task list, the tight arms, the disabled relative test, the table on synthetic rows"""
+    """the tight arms, the disabled relative test, the table on synthetic rows"""
     import g1c_table as GC
     from integrators.scheme import rhem3 as R3
-    a = types.SimpleNamespace(py="PY", out="/o", work="/w", case_root="/c", code_root="/d", budget=0.92, margin_mib=2048, max_procs=8)
+    a = types.SimpleNamespace(py="PY", out="/o", work="/w", case_root="/c", code_root="/d", budget=0.92, margin_mib=2048, max_procs=8,
+                              price_root_hq="/ph", price_root_lq="/pl")
     keep = G.CHECK
     G.CHECK = True
     try:
         cfg = G.task_config(a)
-        ids = sorted(t["id"] for t in cfg["tasks"])
-        want = sorted(["fpcheck:%s" % c for c in G.CASES] + ["arms:%s:main" % c for c in G.CASES] +
-                      ["arms:%s:tight12" % c for c in G.CASES] + ["arms:KHr_64:tight11", "arms:TGVL_64:tight11"])
-        check("check mode: task list %d tasks" % len(ids), ids == want)
         by = {t["id"]: t for t in cfg["tasks"]}
-        check("check mode: every task carries G1S_CHECK", all(t["env"].get("G1S_CHECK") == "1" for t in cfg["tasks"]))
         cm = by["arms:TGC_64:tight12"]["cmds"][0]
-        check("check mode: control rung + arm + auto window", cm[cm.index("--rungs") + 1] == "1300" and
+        check("tight task: control rung + arm + auto window", cm[cm.index("--rungs") + 1] == "1300" and
               cm[cm.index("--arm") + 1] == "g10s_tight12_plain" and cm[cm.index("--window-h") + 1] == "auto")
         G.check_arm("g10s_tight12_plain")
         orig = R3.stop_unified
