@@ -609,21 +609,25 @@ def noise_table(row):
 
 
 def chains(paths):
-    """fallback chains of stored rows: per step the fallback flag, the attempts' reasons and e_ref flag, the pieces' e_ref
-    sources; a chain = a full-step attempt with no e_ref (right after a fallback) that is rejected and falls back again"""
+    """fallback chains of stored rows: per step the fallback flag, the attempts' reasons and e_ref source, the pieces' e_ref
+    sources; a chain = a full-step attempt rejected, fallback, and the next step that makes an attempt also rejected, so
+    reject -> fallback -> reject (skipped attempts do not break a chain and are not counted as rejects)"""
     for p in paths:
         r = json.load(open(p, encoding="utf-8"))
         sd = r.get("steps_detail") or []
-        nchain = 0
+        nchain, prev_rej = 0, False
         for k, s in enumerate(sd):
             at = s.get("attempts") or []
-            noref = bool(at) and all(a.get("e_ref_exists") is False for a in at)
+            rej = bool(at) and bool(s.get("fell_back"))
+            src = sorted({str(a.get("e_ref_src")) for a in at})
             pc = sorted({str(x.get("e_ref_src")) for x in s.get("pieces") or []})
-            chain = bool(k and sd[k - 1].get("fell_back") and s.get("fell_back") and noref)
+            chain = rej and prev_rej
             nchain += int(chain)
+            if at:
+                prev_rej = rej
             print("  step %d: fell_back %s stop %s attempts %s e_ref %s piece sources %s%s" % (
-                k, s.get("fell_back"), s.get("stop"), [a.get("reason") for a in at], "none" if noref else "yes", pc,
-                "  <- CHAIN (reject, fallback, floor-only, reject)" if chain else ""))
+                k, s.get("fell_back"), s.get("stop"), [a.get("reason") for a in at], src, pc,
+                "  <- CHAIN (reject, fallback, reject)" if chain else ""))
         print("== %s N %s: %d steps, fallbacks %d, chains %d" % (r.get("case"), r.get("N"), len(sd), sum(
             1 for s in sd if s.get("fell_back")), nchain))
     return 0

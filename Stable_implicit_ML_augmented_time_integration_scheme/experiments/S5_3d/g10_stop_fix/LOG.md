@@ -70,3 +70,6 @@ Floor-only right after a fallback removed. Full step e_ref: e_prev if set (sourc
 
 ## D-note, 8 Nov: short GPU check of the floor issue (Sanaa: "before you submit now the lane triple checks that the floor issue is gone, else we'll end up again with the floored error")
 g1c.slurm, G1S_CHECK=1, G1S_RUN=run_g1c, own folders. g10s on KH N 80/40/20, TGV N 80/40/20, TGC N 1821/1300/929, SHV N 2506/1790, full windows. Tight controls (g10s, relative test disabled by giving the unified stop no e_ref, floor from preset_override): floor 1e-12 on KH N 80/20, TGV N 80, TGC N 1300, SHV N 2506; floor 1e-11 also on KH N 80/20, TGV N 80 in case 1e-12 stalls. The arms are registered in g1s.py, no rhem3 or hfa change: rhem3 bytes = 9bb0566e. Table: g1s.py checktable -> md/G10_FLOOR_CHECK.md.
+
+## D-note, 8 Nov: four minors of the review of 7c5d8ba8..9bb0566e
+Φ-first gated on the e_ref actually used, with q = 1 at pass 0 of the first attempt (net paths only); e_ref_used + e_ref_src recorded (e_prev_used untouched); chains() counts reject -> fallback -> reject; comments to v2.2. Plain g10s bit-identical to 9bb0566e on the toy (3 marches). The net path of the Φ-first change has no toy test (no net on the toy). The short GPU check runs on tree 807f6b49, whose rhem3 is 9bb0566e's.

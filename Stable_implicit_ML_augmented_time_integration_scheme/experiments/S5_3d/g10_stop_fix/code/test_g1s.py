@@ -37,15 +37,15 @@ def check(name, cond):
     print("%s %s" % ("OK  " if cond else "FAIL", name), flush=True)
 
 
-def old_src(rel):
-    return subprocess.run(["git", "-C", SI, "show", "%s:./%s" % (BASE, rel)], capture_output=True,
+def old_src(rel, base=None):
+    return subprocess.run(["git", "-C", SI, "show", "%s:./%s" % (base or BASE, rel)], capture_output=True,
                           check=True).stdout.decode("utf-8")
 
 
-def old_module(rel, name):
+def old_module(rel, name, base=None):
     m = types.ModuleType(name)
     m.__file__ = os.path.join(SI, rel.replace("/", os.sep))
-    exec(compile(old_src(rel), name, "exec"), m.__dict__)
+    exec(compile(old_src(rel, base) if base else old_src(rel), name, "exec"), m.__dict__)
     return m
 
 
@@ -261,6 +261,16 @@ def core():
         check("(c) g10 bit-identical to %s (opts %s, dt %s): state, counters, ledger, every e_est" % (BASE, sorted(opts), dt),
               same)
         nn += 1
+    # --- plain g10s bit-identical to 9bb0566e (the last reviewed numerics; the commit after it only adds records and net paths)
+    R9 = old_module("integrators/scheme/rhem3.py", "rhem3_9bb0566e", base="9bb0566e")
+    for opts, dt, rej in ((dict(preset="g10s"), 0.25, ()), (dict(preset="g10s", **FORCE), 0.25, ()),
+                          (dict(preset="g10s", skip_after_fallback="off"), 0.25, {2, 9, 15})):
+        a0 = march(R9, opts, dt, 24, reject=rej)
+        a1 = march(R3, opts, dt, 24, reject=rej)
+        TB.same_run(a0[:3], a1[:3])
+        same = json.dumps([[x["rec"].get("e_est"), x["stop"].get("kind")] for x in a0[3]]) == json.dumps(
+            [[x["rec"].get("e_est"), x["stop"].get("kind")] for x in a1[3]])
+        check("plain g10s bit-identical to 9bb0566e (opts %s, reject %s): state, counters, ledger, e_est, stop kinds" % (sorted(opts), sorted(rej)), same)
     # --- (d) arms
     H0 = old_module("experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py", "hfa_%s" % BASE)
     for k in ("g10_plain", "g10_net", "g10_id"):

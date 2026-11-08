@@ -13,7 +13,7 @@
 #   D the fingerprint / flux d check on SHV_64 (CPU) against the staged records
 #   E the arms task command line to the E31 context (exit 77)
 #   F the REAL report stage on dry data (rc 0), then g1s.py verify on the output (rc 0)
-#   G fallback chains in the toy row (reject -> fallback -> floor-only -> reject), printed
+#   G fallback chains in the toy row (reject -> fallback -> reject), printed
 set -u
 D=${S5_CODE_ROOT:?}
 GD=$D/experiments/S5_3d/g10_stop_fix
