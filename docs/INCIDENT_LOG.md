@@ -16,6 +16,18 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-11-08 [g10-stop-fix-20261108] Lean job 2: TGV RK3 equal-error search died at N 2 (non-finite first state crashed the monitor)
+Symptom:  run_ltj2 task cmp:TGVL_64:rk3 rc 1: "rk3 N 2: code error cannot unpack non-iterable NoneType object", then "given up after 2 attempts"; no TGV RK3 search results.
+Cause:    ltj.Monitor.dump unpacks self.last, which is None when the FIRST observed state of a run is already non-finite (the stability search probed N 2, where RK3 blows up at once). The guard's TypeError turned a blow-up into a code error, and the 2-try cap ended the search.
+Action:   g10_stop_fix/code/g1s.py wraps Monitor.dump in-process: 'last clean' is recorded as not saved, the row stays a break. ltj.py not edited. test_g1s_job.py covers a non-finite first state. Stored comparators: TGV RK3 is reported 'not bracketed'.
+Rule:     a guard's own failure path must be tested on the first observed state, not only after a clean one.
+
+## 2026-11-08 [g10-stop-fix-20261108] Lean job 2: high-q RK4 never ran (old-tree ImportError, then the 2-try cap)
+Symptom:  run_ltj2 cmp:*:rk4 rc 1, no RK4 run on KH or TGV: rows N01000.error.json "cannot import name 'rk4' from 'integrators.baseline'", then "code error, given up after 2 attempts" under the fixed tree fb21a303.
+Cause:    the first attempts ran on tree 6d5663ac, where integrators resolved to the MAIN tree (fixed in fb21a303, lean_two_jobs LOG D10). They wrote .attempts.json with n = 2 in the run folder; the corrected tree read that counter and refused without running.
+Action:   no rerun (Sanaa: no comparator runs). The g10_stop_fix stage step never copies .error.json / .attempts.json. High-q RK4 is reported 'not bracketed'.
+Rule:     after a code fix, code-error try counters written by the broken tree must be cleared with the error rows; a resubmit into an old run folder inherits them. reset-failed clears scheduler markers only.
+
 ## 2026-10-01 [e1-land] STV time-error table: E3 local-step size read from the ladder row instead of the plan dt0
 Symptom:  experiments/solve_tolerance_vs_step_error/code/stv_compare.py, consistency check (L003) E3 pe_rms vs
           ladder local_pred_PE / h_loc^4: passed for Q1 k=12 (rel 3e-10) but differed by 0.943 (factor 17.5) for
