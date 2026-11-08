@@ -52,7 +52,7 @@ chk $D/experiments/S5_3d/order_loss/code/ol_report.py 852864f14747358a12cc81c835
 chk $D/experiments/S5_3d/order_loss/code/test_ol.py 27d7026e865ccbd18ea08999406320d12f0963c82e59e5a6956a88e10a8100f2
 chk $D/experiments/S5_3d/order_loss/code/ol_toy1d.py 639d360096806f229a19b7032b85dfdbe6b93ca9edb19231ea3f8a139de072d3
 chk $D/experiments/S5_3d/faster_scheme/code/fs.py 567ce0ada8df79d3c7a4c67632027a747347b5bc82d751f3e2f48cd1e5f0c66f
-chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py c3c81516b981072a9e7840406ab44217c421ad9313b69326b371412e68e5f155
+chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py de1c0d7d21d66383c6152b138981c4645d8b92ab8929c47268f0475341d65b9f
 chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256 54d6cc1e43ec09f4daff1a9f650e453640e31192632bc99d9577a232f724693b
 chk $D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainall.sha256 0b62649ba8a5a763b7af4ac44075075611c9c474587acf449582a50f6a0c9fd3
 chk $D/experiments/S5_3d/nn12_job/code/nnj.py c125d28f6eff398f1bb732be73d17512443d85e765b809599ddb589f70cadeb8

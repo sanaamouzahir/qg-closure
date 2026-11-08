@@ -169,6 +169,16 @@ ARMS["g10_plain"] = dict(net=False, substep_net="off", opts={"preset": "g10"}, w
                          floorfix=True, continue_on_break=True)
 ARMS["g10_id"] = dict(net=True, substep_net="on", opts={"preset": "g10", "preset_override": dict(G10_ID_OVERRIDE)},
                       words=G10_WORDS["g10_id"], floorfix=True, continue_on_break=True)
+# g10s (spec G10_STOP_FIX v2.1): g10_plain / g10_net exactly, with the rhem3 preset 'g10s' = g10 + one stop rule for full
+# steps and pieces (F(q) |D_k| <= 0.1 e_ref from accepted full steps only, or <= 1e-10 (1 + |u^P|); no estimate at the
+# predictor; no 1e-7 piece cap).  The g10 arms above are untouched (bit-identical dicts).
+G10_WORDS["g10s_net"] = ("g10s: the unified stop of full steps and pieces: Picard + NN2 in the attempt and in every "
+                         "halves piece")
+G10_WORDS["g10s_plain"] = "g10s: the unified stop of full steps and pieces: plain Picard, no net"
+ARMS["g10s_net"] = dict(net=True, substep_net="on", opts={"preset": "g10s"}, words=G10_WORDS["g10s_net"], floorfix=True,
+                        continue_on_break=True)
+ARMS["g10s_plain"] = dict(net=False, substep_net="off", opts={"preset": "g10s"}, words=G10_WORDS["g10s_plain"],
+                          floorfix=True, continue_on_break=True)
 
 
 def expected_options(spec):
@@ -1106,8 +1116,11 @@ def arms(a):
                         name=pr_.get("name"), override=pr_.get("override"),
                         switches_effective={k: opts.get(k) for k in sorted(R3g.PRESETS[want_["preset"]])},
                         switches_by_number=[dict(n=n_, words=w_, effective={k: opts.get(k) for k in d_})
-                                            for n_, w_, d_ in R3g.G10_SWITCHES] if want_["preset"] == "g10" else None,
+                                            for n_, w_, d_ in R3g.G10_SWITCHES] if want_["preset"] in ("g10", "g10s") else None,
                         scheme_record=pr_)
+                    if want_["preset"] == "g10s":                # record only: the stop-fix switches on top of g10
+                        row["rule_preset"]["g10s_switches"] = [dict(n=n_, words=w_, effective={k: opts.get(k) for k in d_})
+                                                               for n_, w_, d_ in R3g.G10S_SWITCHES]
                 row["start_errors"] = _CUR.get("start_err")
                 row.update(leaf_summary(row["steps_detail"], case.h))
                 row["window_h_rk3"] = int(case.spec["cend"])
