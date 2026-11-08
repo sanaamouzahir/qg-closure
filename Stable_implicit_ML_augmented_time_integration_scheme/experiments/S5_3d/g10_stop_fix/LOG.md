@@ -64,3 +64,6 @@ T=/home/sanaamz/s5_trees/<sha>/Stable_implicit_ML_augmented_time_integration_sch
 - Record fix (rhem3, record only): on a floor-only pass 0 the recorded q (ent q_D, hist rate, stop rate0) is now the q actually used (1, F = 49); before it was min(1, crate_p). Numbers unchanged.
 - Inner-solve floor: tol_k = max(S5_SOLVE_TOL, min(1e-6, 0.1‖D_(k-1)‖/(1+‖u^P‖))); the job body sets S5_SOLVE_TOL = 1e-12, so the floor in effect is 1e-12, below the stop floor 1e-10 (to be confirmed from the dry-run log: floor_knobs inexact_floor).
 - Existing behaviour, not changed, noted only: when the main attempt started from u_Q and ‖u_Q − u_H‖ ≤ h³‖u_n‖/120, the retry restarts from the same u_Q (rhem3 about L2086, L2390-2397).
+
+## D-note, 8 Nov: spec v2.2 (Sanaa's correction)
+Floor-only right after a fallback removed. Full step e_ref: e_prev if set (source prev); else the last accepted full step's estimate carried across fallbacks, scaled (Δt/Δt_acc)⁵ (source carried_across_fallback); floor alone only when no full step has been accepted in the run (source none). Pass 0 of the first attempt after a fallback or the start uses rate 1 (F = 49). The no-retry rule, the extra first-step reject and the other e_prev-None paths (Phi-first skip) are unchanged. e_ref source recorded per attempt.

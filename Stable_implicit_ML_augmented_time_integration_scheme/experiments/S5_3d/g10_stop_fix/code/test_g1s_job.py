@@ -173,7 +173,7 @@ def good_row():
                 floor_knobs=dict(stop_unified="on", newton_tol=1e-10, piece_floor=1e-10),
                 steps_detail=[dict(fell_back=True, stop="substeps", failed=None, pieces=[GOOD_PIECE, p2], attempts=[]),
                               dict(fell_back=False, stop="floor", failed=None, pieces=[],
-                                   attempts=[dict(e_ref_exists=False, passes=[dict(q_D=0.2)])])])
+                                   attempts=[dict(e_ref_exists=False, e_ref_src="none", passes=[dict(q_D=0.2)])])])
 
 
 def verify_test(check):

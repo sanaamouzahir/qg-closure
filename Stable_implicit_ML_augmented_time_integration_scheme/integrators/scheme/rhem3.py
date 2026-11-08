@@ -2169,7 +2169,7 @@ class RHEM3(R2.RHEM2):
         else:
             # ---------------- first step (1-D semantics): estimate at the predictor ----------------
             first_est = False
-            if first and self._unified:                  # the unified stop: no estimate at the predictor, the floor alone
+            if first and self._unified:                  # the unified stop: no estimate at the predictor (e_ref: _passes_g7)
                 first_est = True                         # (the 1-D first-step rejection semantics are unchanged)
             elif first:
                 d = Nvec(Sd[0] if Sd[0] is not None else setup0())
@@ -2594,15 +2594,25 @@ class RHEM3(R2.RHEM2):
             assert e_prev is not None, "passes need the lagged estimate"
             if not (e_prev > 0.0):                           # a zero / non-finite estimate: reject the attempt, never abort
                 raise _Reject("e_prev_not_positive", 0, e_prev)
-        thr_ = float(theta * e_prev) if e_prev is not None else float("nan")     # NaN: no relative test (stop_unified)
+        # stop_unified (spec v2.2): e_ref = e_prev when set; else the last ACCEPTED full step's estimate kept across fallbacks,
+        # scaled by (h / dt_acc)^5; only when no full step was ever accepted the floor alone decides.  Non-unified: e_prev
+        e_ref_, e_ref_src_ = e_prev, "prev"
+        if unified and e_prev is None:
+            if self._eref_acc is not None:
+                e_ref_ = self._eref_acc[0] * (float(h) / self._eref_acc[1]) ** PIECE_EST_POWER
+                e_ref_src_ = "carried_across_fallback"
+            else:
+                e_ref_src_ = "none"
+        thr_ = float(theta * e_ref_) if e_ref_ is not None else float("nan")     # NaN: no relative test (stop_unified)
         net = self.pass_net
         gate = float(o["pass_gate"])
         keep_vec = o["inloop_record"] is not None
         log, vecs = [], []
         att = {"attempt": attempt, "passes": log, "reason": None, "crate_p_start": float(st["crate_p"]),
-               "e_prev": float(e_prev) if e_prev is not None else None, "thr": thr_ if e_prev is not None else None}
+               "e_prev": float(e_prev) if e_prev is not None else None, "thr": thr_ if e_ref_ is not None else None}
         if unified:
-            att["e_ref_exists"] = e_prev is not None
+            att.update(e_ref_exists=e_ref_ is not None, e_ref=(float(e_ref_) if e_ref_ is not None else None),
+                       e_ref_src=e_ref_src_)
         st["attempts"].append(att)
         st["vecs"] = vecs
         st["stop"].clear()
@@ -2732,7 +2742,8 @@ class RHEM3(R2.RHEM2):
                 self._V("axpy", n)
                 self._V("vop", n)
                 srate = min(1.0, float(st["crate_p"])) if it == 0 else (nd_D / ndD_prev if ndD_prev > 0 else 1.0)
-                # stop_unified: a floor-only full step (no e_ref) has no carried rate at pass 0: q = 1, F = F(0.98) = 49
+                # stop_unified: the first attempt after the start or a fallback (e_prev None, with or without a carried e_ref)
+                # never stops on a rate carried from a rejected attempt: pass 0 uses q = 1, F = F(0.98) = 49
                 qs_ = 1.0 if (unified and e_prev is None and it == 0) else srate
                 fac = fac_g7(qs_)
                 bound = fac * nd_D
@@ -2752,7 +2763,7 @@ class RHEM3(R2.RHEM2):
                     ent["reject"] = "diverged"
                     raise _Reject("diverged", it)
                 if unified:
-                    stop_now_, kind = stop_unified(qs_, nd_D, e_prev, nu, theta, o["newton_tol"])
+                    stop_now_, kind = stop_unified(qs_, nd_D, e_ref_, nu, theta, o["newton_tol"])
                 else:
                     stop_now_ = bound <= theta * e_prev or floor_ok
                     kind = "theta" if bound <= theta * e_prev else "floor"
@@ -2761,7 +2772,7 @@ class RHEM3(R2.RHEM2):
                     st["stop"].update(kind=kind, npass=it + 1, e_prev_used=float(e_prev) if e_prev is not None else None,
                                       rate_stop=float(qs_), stop_fac=float(fac))
                     if unified:
-                        st["stop"]["e_ref_exists"] = e_prev is not None
+                        st["stop"].update(e_ref_exists=e_ref_ is not None, e_ref_src=e_ref_src_)
                     self._pending_formula_stop = float(fac * nd_D)                    # record only
                     st["npass_step"] = it + 1
                     if drec is not None:

@@ -88,7 +88,7 @@ FORCE = dict(picard_rate=0.3, max_slow=0)
 REJ_MARK = 123.456                                  # the estimate of an injected rejected attempt (must never be used)
 
 
-def pass0(e_ref):
+def pass0(e_ref, acc=None):
     """_passes_g7 alone on a stub map: |D_0| = 1e-9 nu, carried crate_p 0.02, then |D_1| = 1e-14 nu; (npass, stop kind, q of the stop)"""
     prob = TB.ToyProb()
     sch = R3.RHEM3(prob, **dict(R3.RULES_G7, preset="g10s"))
@@ -102,10 +102,11 @@ def pass0(e_ref):
         calls[0] += 1
         return v * (1e-9 * nu if calls[0] == 1 else 1e-14 * nu)
     G.Fbox = [None]
+    sch._eref_acc = acc
     st = {"e_prev": e_ref, "crate_p": 0.02, "crate": 1.0, "attempts": [], "stop": {}, "pass_buf": []}
     sch._G_at = lambda g, u, nd, nu_: g(u)
     sch._passes_g7(u0, st, [None], lambda u: None, G, u0, 0.1, 0.1, 0.1, "main", False)
-    return st["npass_step"], st["stop"]["kind"], st["stop"]["rate_stop"]
+    return st["npass_step"], st["stop"]["kind"], st["stop"]["rate_stop"], st["stop"]["e_ref_src"], st["attempts"][0].get("e_ref")
 
 
 def core():
@@ -169,9 +170,14 @@ def core():
         check("(b) no est_first under g10s (%s): n_firstest %d" % (lab, s_.cnt.d["n_firstest"]), s_.cnt.d["n_firstest"] == 0)
     gg = march(R3, dict(preset="g10", **FORCE), 0.25)
     check("(b) control: g10 computes est_first (n_firstest %d)" % gg[0].cnt.d["n_firstest"], gg[0].cnt.d["n_firstest"] > 0)
-    fl = [x for x in log if x["e_prev_in"] is None and x["attempts"]]
-    check("(b) a full step with no accepted predecessor runs with no e_ref (%d attempts, e_ref_exists False)" % len(fl),
-          len(fl) > 0 and all(a["e_ref_exists"] is False and a["e_prev"] is None for x in fl for a in x["attempts"]))
+    fl, seen_ = [], False
+    for x in log:
+        if x["e_prev_in"] is None and x["attempts"] and not seen_:
+            fl.append(x)
+        seen_ = seen_ or not x["rec"].get("substep_fallback")
+    check("(b) a full step before any accepted full step runs with no e_ref (%d steps, source none)" % len(fl),
+          len(fl) > 0 and all(a["e_ref_exists"] is False and a["e_prev"] is None and a["e_ref_src"] == "none"
+                              for x in fl for a in x["attempts"]))
     mx = march(R3, dict(preset="g10s", skip_after_fallback="off"), 0.25, 24, reject={2, 9, 15})
     log_m = mx[3]
     check("(mixed toy) accepted %d, fallbacks %d" % (sum(1 for x in log_m if not x["rec"].get("substep_fallback")),
@@ -205,14 +211,37 @@ def core():
     check("(b) every piece e_ref is an accepted step's estimate (%d values); the rejected attempt's marked estimate never used"
           % len(used), used <= accs and len(used) > 0 and REJ_MARK not in used)
     aft = [x for i, x in enumerate(log_m) if i > 0 and log_m[i - 1]["rec"].get("substep_fallback") and not x["rec"].get("substep_fallback")]
-    check("(b) the full step right after a fallback has no e_ref (floor only): %d" % len(aft), len(aft) == 3 and all(
-        x["e_prev_in"] is None and x["stop"].get("e_ref_exists") is False and x["stop"].get("kind") == "floor" for x in aft))
+    def acc_before(i_):
+        for y in reversed(log_m[:i_]):
+            if not y["rec"].get("substep_fallback") and y["rec"].get("e_est") is not None:
+                return float(y["rec"]["e_est"]), float(y["dt"])
+        return None
+    bad_ = 0
+    for x in aft:
+        i_ = next(j for j, y in enumerate(log_m) if y is x)
+        a_c = acc_before(i_)
+        want = None if a_c is None else a_c[0] * (x["dt"] / a_c[1]) ** 5
+        a0 = x["attempts"][0]
+        bad_ += int(not (x["e_prev_in"] is None and a_c is not None and a0["e_ref_src"] == "carried_across_fallback" and
+                         a0["e_ref"] == want and a0["e_ref_exists"] is True and x["stop"].get("e_ref_src") == a0["e_ref_src"]))
+    check("(v2.2) the full step right after a fallback uses the carried accepted estimate, scaled (dt/dt_acc)^5: %d steps, wrong %d"
+          % (len(aft), bad_), len(aft) == 3 and bad_ == 0)
+    nxt = [x for i, x in enumerate(log_m) if i > 0 and not log_m[i - 1]["rec"].get("substep_fallback") and
+           not x["rec"].get("substep_fallback") and x["attempts"]]
+    check("(v2.2) a full step after an accepted full step uses its e_prev (source prev): %d" % len(nxt), len(nxt) > 0 and all(
+        x["attempts"][0]["e_ref_src"] == "prev" and x["attempts"][0]["e_ref"] == x["e_prev_in"] for x in nxt))
     # --- the pass-0 rule of a floor-only full step (review of 7c5d8ba8)
     res = []
     for e_ref in (None, 1e-20):
         res.append(pass0(e_ref))
     check("floor-only full step, carried crate_p 0.02, |D_0| = 1e-9 nu: no stop at pass 0 (F(0.98) = 49), stops at pass %s"
           % res[0][0], res[0][0] == 2 and res[0][1] == "floor" and res[0][2] < 1e-3)
+    c0 = pass0(None, acc=(1e-20, 0.2))
+    check("(v2.2) first attempt after a fallback with a carried e_ref: pass 0 uses rate 1, no stop at pass 0 (npass %s, q %s, source %s, e_ref %s)"
+          % (c0[0], c0[2], c0[3], c0[4]), c0[0] == 2 and c0[2] < 1e-3 and c0[3] == "carried_across_fallback" and
+          abs(c0[4] - 1e-20 * 0.5 ** 5) < 1e-33)
+    n0 = pass0(None)
+    check("(v2.2) no full step ever accepted: floor only (source %s, kind %s)" % (n0[3], n0[1]), n0[3] == "none" and n0[1] == "floor")
     check("the same step with an e_ref present keeps the carried rate at pass 0 (stops at pass %s, kind %s), as g10" % res[1][:2],
           res[1][0] == 1 and res[1][1] == "floor" and abs(res[1][2] - 0.02) < 1e-15)
     try:

@@ -90,6 +90,8 @@ def check_row(v, r, rel, toy):
               bool(rts) and all(fin(x) for x in rts))
         v.add("[%s] attempts' e_ref flag" % tag, rel + ":..attempts[].e_ref_exists", sorted({str(a.get("e_ref_exists")) for a in atts}),
               all(isinstance(a.get("e_ref_exists"), bool) for a in atts))
+        v.add("[%s] attempts' e_ref source" % tag, rel + ":..attempts[].e_ref_src", sorted({str(a.get("e_ref_src")) for a in atts}),
+              all(a.get("e_ref_src") in ("prev", "carried_across_fallback", "none") for a in atts))
     # ---- per run
     led = r.get("ledger") or {}
     v.add("[%s] ledger" % tag, rel + ":ledger", "f %s, %d keys" % (led.get("f"), len(led)), fin(led.get("f")) and led.get("f") > 0)
