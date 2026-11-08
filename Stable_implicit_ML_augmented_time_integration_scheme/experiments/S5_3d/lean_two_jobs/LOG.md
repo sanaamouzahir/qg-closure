@@ -247,3 +247,37 @@ Spec: experiments/S5_3d/spec/LEAN_TWO_JOBS_spec.md (v1 + Job 1 v2, 6 Nov). Super
   otherwise; same partition mit_preemptable, same run folders, markers reused):
   P=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs; R=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/lean_two_jobs/run_ltj1t; T=/home/sanaamz/s5_trees/ec4b8298/Stable_implicit_ML_augmented_time_integration_scheme; squeue -h -u $USER -n ltj1_3d | grep -q . && echo "STOP: ltj1_3d still queued/running" || { ls $R/state/rc; cd $T/experiments/S5_3d/lean_two_jobs && sbatch -p mit_preemptable --exclude=node3006,node4207 -o $R/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,LTJ_OUT=$R,LTJ_WORK=$P/work/run_ltj1t,LTJ_LASTFIELD=$P/lastfield/run_ltj1t,LTJ_MON=$P/monitor/run_ltj1t,LTJ_DUMP=$P/dumps/run_ltj1t,LTJ_CASE_ROOT=$P/cases/run_ltj1t,LTJ_PRICE_ROOT=$P/prices/run_ltj1t ltj1.slurm; }
   (only if a marker with rc != 0 is listed first: $HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python -B $T/experiments/S5_3d/lean_two_jobs/code/ltj_sched.py reset-failed --state $R/state)
+
+## D10. 7 Nov: job 2 (28233542) arms all rc 1 -- the MAIN tree's integrators shadowed the stamped tree's; fixed, Job 2 resubmitted
+- Symptom: 28233542 COMPLETED exit 0; ident + ref KHr_64 / TGVL_64 rc 0 (kept); all 6 arms rc 1 (`module
+  'integrators.scheme.rhem3' has no attribute 'preset_switches'`, hfa.py:183 expected_options); all 8 cmp "no arm rows yet".
+- Root cause (import trace, CPU job 28249803): fourth_order_cmp/code/foc.py:47-48 APPENDS SI after site-packages; the
+  venv's jax_fvm_parent.pth puts the MAIN root there first (sys.path index 31 main, 32 SI); c3d.py:78 / a3c.py:44 /
+  s5_run.py:38 skip their insert(0, SI) (SI already present). So integrators + ml3d came from the main tree in every
+  process of both lean jobs (first import: s5_run.py:102 via hfa.wire_case). The main tree's rhem3 predates g10.
+- References unaffected: every main-tree integrators / ml3d module loaded (provenance records of run_ltj2 + run_ltj1t)
+  is byte-identical to the stamped copy except integrators/rhs/jaxfluids_heat.py, which differs ONLY by an added function
+  (L3D.solve_tx, the inexact solve), never called by an RK3 reference.  ident / ref markers kept.
+- Fix (commit fb21a303, ltj.py only on the number path): SI moved to sys.path[0] before any import; a per-process exit line
+  "[ltj] tree check: OK (n modules ...)" (record only).  ltj.py armsmoke (CPU): hfa's real ref + arms entry point on TGV16
+  (toy base, window 4 h_RK3), g10_plain, then one RK4 (foc) + one RK3 (s5_run) comparator step; all integrators / ml3d
+  from SI.  ltj_dry.slurm G: armsmoke + the job-2 arms task command lines (plain, netA) to the E31 context (exit 77).
+  Scheduler: exit 13 when every arms task ("arms": true) failed; drytest 3c.  test_ltj 73/73 (laptop).
+- Fresh Opus review (import fix + smoke): import fix holds (no later path change can put the main root ahead of SI);
+  MAJOR: s5_run.rung gives a rhem scheme at least 3 steps, so --Ns 1 ran 3 steps and the row was completed=False (still
+  status ok) -- fixed in a follow-up commit (--Ns 3, requires completed and Nt 3); MINOR: tree-check line prints OK at
+  n = 0 -- fixed ("NONE LOADED").  Exit-13 logic: no defect.
+- Deployed s5_trees/fb21a303 (441 files, sha verified in place; the deploy's own echo was cut by the 90 s wrapper timeout).
+  CPU dry run 28251156 (fb21a303, mit_preemptable): A scheduler sim 21/21 (incl. 3c exit 13), B job 2 to preflight rc 0,
+  budget 0.95 rc 4, G1 armsmoke rc 0 (row ok, err_T rel l2 1.83e-8, preset g10 effective, RK4 / RK3 steps finite, rhem3 =
+  fb21a303's, 14/14 modules from SI), G arms plain / netA to the context rc 77 with tree check OK (5 / 8 modules).
+- Job 2 RESUBMITTED: reset-failed on run_ltj2 (14 markers removed: 6 arms + 8 cmp; ident / ref rc 0 kept) -> 28251823
+  (ltj2_3d, tree fb21a303, mit_preemptable, --exclude=node3006,node4207).
+- Job 1 (28233543, tree 6d5663ac) still running its references; its arms would hit the same crash.  Cancel was approved by
+  Sanaa via the coordinator, but the scancel was blocked by this session's permission system: NOT cancelled.  READY:
+  scancel 28233543; then, once it has left the queue:
+  P=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs; R=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/lean_two_jobs/run_ltj1t; T=/home/sanaamz/s5_trees/fb21a303/Stable_implicit_ML_augmented_time_integration_scheme; squeue -h -u $USER -n ltj1_3d | grep -q . && echo "STOP: ltj1_3d still queued/running" || { ls $R/state/rc; cd $T/experiments/S5_3d/lean_two_jobs && sbatch -p mit_preemptable --exclude=node3006,node4207 -o $R/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,LTJ_OUT=$R,LTJ_WORK=$P/work/run_ltj1t,LTJ_LASTFIELD=$P/lastfield/run_ltj1t,LTJ_MON=$P/monitor/run_ltj1t,LTJ_DUMP=$P/dumps/run_ltj1t,LTJ_CASE_ROOT=$P/cases/run_ltj1t,LTJ_PRICE_ROOT=$P/prices/run_ltj1t ltj1.slurm; }
+  (reset-failed first only if a marker with rc != 0 is listed:
+  $HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python -B $T/experiments/S5_3d/lean_two_jobs/code/ltj_sched.py reset-failed --state $R/state)
+- Standing rule (INCIDENT_LOG): every dry run exercises each task type's REAL entry point; a provenance line "loaded
+  from outside the stamped tree" for integrators / ml3d is a defect, not a note.

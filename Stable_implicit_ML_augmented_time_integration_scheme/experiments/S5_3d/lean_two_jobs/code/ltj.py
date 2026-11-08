@@ -32,7 +32,7 @@ Commands
   <jax py> -B ltj.py fluxcheck --case SHV_64|TGC_64 --root R   the smooth-flux install check on the real f (CPU dry run)
   <jax py> -B ltj.py refresume --case SHV_64 --root R --run-dir X [--kill-at K]   reference checkpoints on the real f
                                                     (CPU dry run; --compare A B --want-resumes n: bit identity, no jax)
-  <jax py> -B ltj.py armsmoke --out O --work W      (CPU dry run, 7 Nov) hfa's real arms entry point on TGV16: ONE g10
+  <jax py> -B ltj.py armsmoke --out O --work W      (CPU dry run, 7 Nov) hfa's real arms entry point on TGV16: 3 g10
                                                     step + one RK4 / RK3 comparator step; all integrators / ml3d from SI
   python -B ltj.py report --out OUT --price-root P --work W [--final]              (no jax)
 Exit 0 ok; 1 failed; 2 refused; 3 identity FAIL."""
@@ -1187,7 +1187,9 @@ def tree_check():
 def _tree_check_at_exit():
     """record only (Sanaa 7 Nov): one line per process; the CPU smoke (ltj_dry G) greps it and REQUIRES 'OK'"""
     n, bad = tree_check()
-    if bad:
+    if not n:
+        print("[ltj] tree check: NONE LOADED (no integrators/ml3d module in this process)", flush=True)
+    elif bad:
         print("[ltj] TREE CHECK FAIL (record only): %d of %d integrators/ml3d modules NOT from the stamped tree %s: %s"
               % (len(bad), n, SI, bad[:4]), flush=True)
     else:
@@ -1195,14 +1197,14 @@ def _tree_check_at_exit():
 
 
 # ------------------------------------------------------------------------------------------------ armsmoke (CPU dry run)
-SMOKE_CASE, SMOKE_W = "TGV16", 4          # one g10 step of dt = 4 h_RK3 (s5_run TGV16 rung M 4)
+SMOKE_CASE, SMOKE_W = "TGV16", 4          # window 4 h_RK3: 3 g10 steps (rhem minimum), 1 RK4 / RK3 step
 
 
 def armsmoke(a):
     """CPU dry run (7 Nov, job 28233542: every arms task died at its first rung on an import, and no dry run had run
     the arms entry point).  In THIS process (ltj's import chain = every task's): hfa's real ref stage on the 16^3 wiring
-    case (test switches: toy base, window 4 h_RK3), hfa's real arms entry point for g10_plain with ONE g10 step
-    (N = 1: expected_options -> rhem3.preset_switches, nnj.run_arm, the options check, the error on the grid), then
+    case (test switches: toy base, window 4 h_RK3), hfa's real arms entry point for g10_plain with N = 3 g10 steps
+    (dt = 4/3 h_RK3; s5_run.rung gives rhem at least 3 steps; row completed, Nt 3; expected_options -> rhem3.preset_switches, nnj.run_arm, the options check, the error on the grid), then
     ONE comparator step each with foc's RK4 runner and s5_run's RK3 runner; every integrators / ml3d module must come
     from the stamped tree.  The smooth-flux / registry wrappers of the jobs are not on this path (TGV16 has no sfc
     reference); the job's own arms command line is exercised to its context by ltj_dry G2."""
@@ -1217,21 +1219,23 @@ def armsmoke(a):
     try:
         rc = H.main(["ref", "--out", a.out, "--work", a.work, "--case", SMOKE_CASE, "--toy-base", "2"] + toy)
         ok.append(("hfa ref (toy) rc 0", rc == 0))
-        rc = H.main(["arms", "--out", a.out, "--work", a.work, "--case", SMOKE_CASE, "--arm", "g10_plain", "--Ns", "1"]
+        rc = H.main(["arms", "--out", a.out, "--work", a.work, "--case", SMOKE_CASE, "--arm", "g10_plain", "--Ns", "3"]
                     + toy)
-        ok.append(("hfa arms g10_plain, one g10 step: rc 0", rc == 0))
+        ok.append(("hfa arms g10_plain, N 3 g10 steps (s5_run.rung: rhem minimum 3): rc 0", rc == 0))
     finally:
         if sj is not None:
             os.environ["SLURM_JOB_ID"] = sj
     import glob
-    ps = sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(H.run_path(a.out, "x", SMOKE_CASE, 1))),
-                                       "g10_plain*", os.path.basename(H.run_path(a.out, "x", SMOKE_CASE, 1)))))
+    ps = sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(H.run_path(a.out, "x", SMOKE_CASE, 3))),
+                                       "g10_plain*", os.path.basename(H.run_path(a.out, "x", SMOKE_CASE, 3)))))
     row = json.load(open(ps[0])) if ps else {}
     so = row.get("scheme_options") or {}
     want = H.expected_options(H.ARMS["g10_plain"])          # the line job 28233542 died on (rhem3.preset_switches)
     ok.append(("one arm row written (%s)" % ps, len(ps) == 1 and bool(row)))
     ok.append(("row status %r, err_T_rel_l2 %r" % (row.get("status"), row.get("err_T_rel_l2")),
                str(row.get("status", "")).startswith("ok") and H.fin(row.get("err_T_rel_l2"))))
+    ok.append(("row completed %r, Nt %r (= N 3: not a broken run)" % (row.get("completed"), row.get("Nt")),
+               row.get("completed") is True and row.get("Nt") == 3))
     ok.append(("preset g10 effective in the scheme (preset %r)" % so.get("preset"), so.get("preset") == "g10" and all(
         so.get(k) == v for k, v in want.items() if k != "theta")))
     u4, t4, _w4, i4 = F.run_rk4(case, float(W))

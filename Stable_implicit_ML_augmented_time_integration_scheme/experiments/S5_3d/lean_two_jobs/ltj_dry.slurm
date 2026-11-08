@@ -14,7 +14,7 @@
 #   D. job 1 only: the new cases' setup on CPU where feasible (LJC_DRY=1: IC checks, h_RK3, rungs; no spin-up)
 #   E. the smooth-flux install check (ltj.py fluxcheck) on the real f of SHV_64 / TGC_64 at u(0)
 #   F. the reference checkpoints (ltj.py refresume): uninterrupted vs SIGKILLed twice + resumed, bit identity, real f
-#   G. the arms entry point (ltj.py armsmoke: ONE g10 step + comparator steps on TGV16) and the job-2 arms task command
+#   G. the arms entry point (ltj.py armsmoke: 3 g10 steps + comparator steps on TGV16) and the job-2 arms task command
 #      lines to the E31 context; every integrators / ml3d module from the stamped tree (7 Nov, job 28233542)
 set -u
 D=${S5_CODE_ROOT:?}
@@ -71,7 +71,7 @@ done
 # G (7 Nov, job 28233542: all 6 arms tasks rc 1 on `integrators.scheme.rhem3 has no attribute preset_switches` -- the
 #   MAIN tree's integrators shadowed the stamped tree's; no dry run had run the arms entry point).  STANDING RULE: every
 #   dry run exercises each task type's REAL entry point.
-#   G1 ltj.py armsmoke: hfa's real ref + arms entry point on the 16^3 wiring case, ONE g10 step (g10_plain: expected_options
+#   G1 ltj.py armsmoke: hfa's real ref + arms entry point on the 16^3 wiring case, 3 g10 steps (rhem minimum; row completed; g10_plain: expected_options
 #      -> rhem3.preset_switches, nnj.run_arm, the options check), one RK4 (foc) + one RK3 (s5_run) comparator step; every
 #      integrators / ml3d module from the stamped tree
 #   G2 / G3 the job-2 arms task command lines (plain, netA) through ltj.py to the E31 context (S5_TEST_STOP_AT_CONTEXT:
@@ -80,7 +80,7 @@ if [ -z "${LTJ_DRY_NO_ARMSMOKE:-}" ]; then
   LTJ_JOB=2 $PY -B $LD/code/ltj.py armsmoke --out $W/G/o --work $W/G/w > $W/G1.log 2>&1; g=$?
   grep -E "armsmoke|tree check|TREE CHECK|Error|REFUSED" $W/G1.log | tail -25
   grep -q "\[ltj\] tree check: OK" $W/G1.log || g=91
-  res "G1 armsmoke: one g10 step + RK4 / RK3 comparator steps, tree check OK" $g 0
+  res "G1 armsmoke: 3 g10 steps (completed) + one RK4 / RK3 comparator steps, tree check OK" $g 0
   KR="--rungs 100,80,65,50,40,33,25,20 --window-h 2000"
   for arm in plain netA; do
     if [ $arm = plain ]; then AA="--arm g10_plain"; else
