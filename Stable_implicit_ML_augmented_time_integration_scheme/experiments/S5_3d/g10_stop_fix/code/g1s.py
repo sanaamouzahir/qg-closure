@@ -52,6 +52,18 @@ CAMP = H.CAMPAIGN
 ARM = "g10s_plain"
 PRESET = "g10s"
 CONTROL_ARM = "g10_plain"
+# the short GPU check of the floor issue (Sanaa 8 Nov, env G1S_CHECK=1): g10s on chosen rungs + tight controls = g10s with the
+# relative test disabled and the floor tightened (the error left once the iteration error is removed)
+CHECK = os.environ.get("G1S_CHECK") == "1"
+TIGHT_ARMS = {"g10s_tight12_plain": 1e-12, "g10s_tight11_plain": 1e-11}
+for _a, _f in TIGHT_ARMS.items():
+    H.ARMS[_a] = dict(net=False, substep_net="off",
+                      opts={"preset": "g10s", "preset_override": {"newton_tol": _f, "piece_floor": _f}}, floorfix=True,
+                      continue_on_break=True, words="tight control: g10s, relative test disabled, floor %g" % _f)
+CHECK_RUNGS = {"KHr_64": dict(main=(80, 40, 20), tight12=(80, 20), tight11=(80, 20)),
+               "TGVL_64": dict(main=(80, 40, 20), tight12=(80,), tight11=(80,)),
+               "TGC_64": dict(main=(1821, 1300, 929), tight12=(1300,), tight11=()),
+               "SHV_64": dict(main=(2506, 1790), tight12=(2506,), tight11=())}
 FLOOR = 1e-10
 MAIN = os.environ.get("HFA_MAIN_ROOT") or os.path.join(os.path.expanduser("~"),
                                                         "Stable_implicit_ML_augmented_time_integration_scheme")
@@ -128,7 +140,11 @@ if getattr(L.Monitor.dump, "_g1s", None) is None:
 
 
 def check_arm(arm):
-    """only the stop-fix arm runs in this job (the control is never rerun)"""
+    """only the stop-fix arm runs in this job (the control is never rerun); the check job adds the tight controls"""
+    if arm in TIGHT_ARMS:
+        if not CHECK:
+            raise Refused("arm %s: only in the check job (G1S_CHECK=1)" % arm)
+        return H.ARMS[arm]
     if arm != ARM:
         raise Refused("arm %r: this job runs %s only (the control g10_plain rows are the lean jobs', not rerun)" % (
             arm, ARM))
@@ -321,6 +337,14 @@ def snap_root(out, run):
 
 
 # ------------------------------------------------------------------------------------------------ config (no jax)
+def _tight_stop(arm):
+    """tight control: the relative test off (the unified stop sees no e_ref), the floor from the arm's preset_override"""
+    from integrators.scheme import rhem3 as R3
+    orig = R3.stop_unified
+    R3.stop_unified = lambda q, nD, e_ref, nu, theta, floor: orig(q, nD, None, nu, theta, floor)
+    say("%s: relative test DISABLED (rhem3.stop_unified sees no e_ref), floor %g" % (arm, TIGHT_ARMS[arm]))
+
+
 def task_config(a):
     py, me = a.py, os.path.abspath(__file__)
     Lc = lambda *x: [py, "-B", me] + [str(y) for y in x]                    # noqa: E731
@@ -337,6 +361,15 @@ def task_config(a):
             T.append(dict(id=tid, type=typ, deps=list(deps), cmds=cmds, env=dict(env), cwd=a.code_root, exclusive=False,
                           log=os.path.join(a.out, "log", "task_%s.log" % tid.replace(":", "_")), **kw))
         add("fpcheck:%s" % c, "fpcheck", [Lc("fpcheck", *base, "--case", c)])     # record only: no task depends on it
+        if CHECK:
+            env["G1S_CHECK"] = "1"
+            T[-1]["env"] = dict(env)
+            for key, arm_ in (("main", ARM), ("tight12", "g10s_tight12_plain"), ("tight11", "g10s_tight11_plain")):
+                if CHECK_RUNGS[c][key]:
+                    add("arms:%s:%s" % (c, key), "arms_plain",
+                        [Lc("arms", *base, "--case", c, "--arm", arm_, "--rungs", ",".join(str(x) for x in CHECK_RUNGS[c][key]),
+                            "--window-h", d["window"])], deps=["~fpcheck:%s" % c], arms=True)
+            continue
         add("arms:%s:plain" % c, "arms_plain",                # '~': the check FINISHED, any rc (record only, never blocks)
             [Lc("arms", *base, "--case", c, "--arm", ARM, "--rungs", rs, "--window-h", d["window"])],
             deps=["~fpcheck:%s" % c], arms=True)
@@ -460,7 +493,9 @@ def armsmoke(a):
     toy = ["--window", str(W), "--grid-every", "2"]
     case = NJ.case_of(L.SMOKE_CASE, W)
     probe_err = _install_records(case)
-    if a.arm == ARM:
+    if a.arm in TIGHT_ARMS:
+        _tight_stop(a.arm)
+    if a.arm == ARM or a.arm in TIGHT_ARMS:
         _inject_rejections(R3, INJECT)
     sj = os.environ.pop("SLURM_JOB_ID", None)
     ok = []
@@ -489,7 +524,7 @@ def armsmoke(a):
         so.get(k) == v for k, v in want.items() if k != "theta")))
     fl = (fk.get("newton_tol"), fk.get("piece_floor"), fk.get("piece_stop_cap"), fk.get("stop_unified"))
     if pre == PRESET:
-        ok.append(("floors newton_tol, piece_floor, cap, rule = %s" % (fl,), fl == (FLOOR, FLOOR, None, "on")))
+        ok.append(("floors newton_tol, piece_floor, cap, rule = %s" % (fl,), fl == (TIGHT_ARMS.get(a.arm, FLOOR), TIGHT_ARMS.get(a.arm, FLOOR), None, "on")))
         ok.append(("rule_preset.g10s_switches recorded", bool((row.get("rule_preset") or {}).get("g10s_switches"))))
         np_ = sum(len(s_.get("pieces") or []) for s_ in row.get("steps_detail") or [])
         ok.append(("injected fallbacks produced pieces (%d)" % np_, np_ > 0))
@@ -574,21 +609,25 @@ def noise_table(row):
 
 
 def chains(paths):
-    """fallback chains of stored rows: per step the fallback flag, the attempts' reasons and e_ref flag, the pieces' e_ref
-    sources; a chain = a full-step attempt with no e_ref (right after a fallback) that is rejected and falls back again"""
+    """fallback chains of stored rows: per step the fallback flag, the attempts' reasons and e_ref source, the pieces' e_ref
+    sources; a chain = a full-step attempt rejected, fallback, and the next step that makes an attempt also rejected, so
+    reject -> fallback -> reject (skipped attempts do not break a chain and are not counted as rejects)"""
     for p in paths:
         r = json.load(open(p, encoding="utf-8"))
         sd = r.get("steps_detail") or []
-        nchain = 0
+        nchain, prev_rej = 0, False
         for k, s in enumerate(sd):
             at = s.get("attempts") or []
-            noref = bool(at) and all(a.get("e_ref_exists") is False for a in at)
+            rej = bool(at) and bool(s.get("fell_back"))
+            src = sorted({str(a.get("e_ref_src")) for a in at})
             pc = sorted({str(x.get("e_ref_src")) for x in s.get("pieces") or []})
-            chain = bool(k and sd[k - 1].get("fell_back") and s.get("fell_back") and noref)
+            chain = rej and prev_rej
             nchain += int(chain)
+            if at:
+                prev_rej = rej
             print("  step %d: fell_back %s stop %s attempts %s e_ref %s piece sources %s%s" % (
-                k, s.get("fell_back"), s.get("stop"), [a.get("reason") for a in at], "none" if noref else "yes", pc,
-                "  <- CHAIN (reject, fallback, floor-only, reject)" if chain else ""))
+                k, s.get("fell_back"), s.get("stop"), [a.get("reason") for a in at], src, pc,
+                "  <- CHAIN (reject, fallback, reject)" if chain else ""))
         print("== %s N %s: %d steps, fallbacks %d, chains %d" % (r.get("case"), r.get("N"), len(sd), sum(
             1 for s in sd if s.get("fell_back")), nchain))
     return 0
@@ -647,6 +686,9 @@ def main(argv=None):
         if cmd == "report":
             import g1s_report as GR
             return GR.main(argv[1:])
+        if cmd == "checktable":
+            import g1c_table as GC
+            return GC.main(argv[1:])
         if cmd == "verify":
             import g1s_verify as GV
             return GV.main(argv[1:])
@@ -659,7 +701,7 @@ def main(argv=None):
         L.wire(os.environ.get("LTJ_JOB", ""))
         if cmd == "armsmoke":
             a = _ap(argv, [("out", dict(required=True)), ("work", dict(required=True)), ("arm", dict(default=ARM))])
-            if a.arm not in (ARM, CONTROL_ARM):
+            if a.arm not in (ARM, CONTROL_ARM) and a.arm not in TIGHT_ARMS:
                 raise Refused("armsmoke: arm %s" % a.arm)
             return armsmoke(a)
         if cmd == "fpcheck":
@@ -680,6 +722,8 @@ def main(argv=None):
                 raise Refused("arms: case %s needs LTJ_JOB %s (got %r)" % (c, CASES.get(c, {}).get("job"),
                                                                            os.environ.get("LTJ_JOB")))
             check_arm(arm)
+            if arm in TIGHT_ARMS:
+                _tight_stop(arm)
             argv2 = L.resolve_auto(argv)
             d = CASES[c]
             if d.get("expect_rungs"):                    # record only: the lean ladder of run_ltj1t
