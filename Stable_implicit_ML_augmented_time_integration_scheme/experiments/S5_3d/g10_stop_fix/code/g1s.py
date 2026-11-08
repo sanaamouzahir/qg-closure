@@ -488,14 +488,14 @@ def fpcheck(a):
 
 
 # ------------------------------------------------------------------------------------------------ armsmoke (CPU dry run)
-SMOKE_N = 8                                              # window 4 h_RK3, N 8: 2 ramp levels + 5 formula steps + T
-INJECT = (0, 3)                                          # g10s smoke: formula steps rejected on purpose (test hook below)
+SMOKE_N = 16                                             # window 4 h_RK3, N 16: 2 ramp levels + 13 formula steps + T
+INJECT = (1, 2, 3, 4)                                          # g10s smoke: formula steps rejected on purpose (test hook below)
 
 
 def _inject_rejections(R3, which):
-    """dry run only: formula steps in `which` raise StepFail before their attempt, so the real fallback runs and the
-    halves pieces exist on the toy (step 0: no estimate yet -> e_ref source none; step 3: after accepted steps
-    -> e_ref source full_step)"""
+    """dry run only: attempted formula steps in `which` raise StepFail before their attempt, so the real fallback runs: the
+    first attempted step is accepted (a full-step estimate exists), then consecutive fallbacks give contiguous halves pieces,
+    four equal piece levels, the per-piece estimate and e_ref source 'piece'; afterwards full steps are accepted again"""
     orig = R3.RHEM3._step_body
     box = {}
 
@@ -573,6 +573,13 @@ def armsmoke(a):
         ok.append(("rule_preset.g10s_switches recorded", bool((row.get("rule_preset") or {}).get("g10s_switches"))))
         np_ = sum(len(s_.get("pieces") or []) for s_ in row.get("steps_detail") or [])
         ok.append(("injected fallbacks produced pieces (%d)" % np_, np_ > 0))
+        pcs_ = [p_ for s_ in row.get("steps_detail") or [] for p_ in (s_.get("pieces") or []) if p_.get("ok")]
+        ats_ = [a_ for s_ in row.get("steps_detail") or [] for a_ in (s_.get("attempts") or [])]
+        n4_ = [p_.get("est_prev") for p_ in pcs_ if p_.get("four_levels")]
+        ok.append(("pieces with four equal levels and a positive per-piece estimate: %d (values %s)" % (len(n4_), ["%.3g" % x for x in n4_[:4]]),
+                   len(n4_) > 0 and all(x and x > 0 for x in n4_)))
+        ok.append(("e_ref sources: pieces %s, attempts %s" % (sorted({str(p_.get("e_ref_src")) for p_ in pcs_}), sorted({str(a_.get("e_ref_src")) for a_ in ats_})),
+                   "piece" in {p_.get("e_ref_src") for p_ in pcs_} and "piece" in {a_.get("e_ref_src") for a_ in ats_}))
     else:
         pf = float(os.environ.get("S5_PIECE_FLOOR", "1e-9"))
         ok.append(("floors newton_tol, piece_floor, cap, rule = %s" % (fl,), fl == (1e-9, pf, 1e-7, None)))

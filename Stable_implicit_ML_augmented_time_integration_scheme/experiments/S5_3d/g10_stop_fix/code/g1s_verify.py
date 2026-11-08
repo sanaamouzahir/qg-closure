@@ -159,7 +159,7 @@ def main(argv=None):
     v.add("pieces exist (non-trivial piece records)", "steps_detail[].pieces[]", npieces, npieces > 0)
     v.add("accepted full steps exist", "steps_detail[]", naccepted, naccepted > 0)
     v.add("both e_ref sources seen across the rows", "pieces[].e_ref_src", sorted(str(x) for x in srcs),
-          (bool(a.toy_case) and {"full_step", "none"} <= srcs) or (not a.toy_case and bool(srcs)))
+          (bool(a.toy_case) and {"full_step", "piece"} <= srcs) or (not a.toy_case and bool(srcs)))
     # ---- report stage
     rows = csv_rows(a.out, "g1s_rows")
     v.add("report: rung table", "csv/g1s_rows.csv", None if rows is None else len(rows), bool(rows))

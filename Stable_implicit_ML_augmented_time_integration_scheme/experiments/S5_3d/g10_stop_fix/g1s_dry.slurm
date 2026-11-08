@@ -63,6 +63,6 @@ tail -5 $W/F_report.log
 $PY -B $GD/code/g1s.py verify --out $O --toy-case TGV16 > $W/F_verify.log 2>&1; res "F verify on the dry output" $? 0
 cut -c1-200 $W/F_verify.log
 # ---- G. fallback chains on the toy
-$PY -B $GD/code/g1s.py chains $O/json/halves_fullT_vs_ark3_3d/runs/g10s_plain*/TGV16_N0008.json; res "G fallback-chain record printed" $? 0
+$PY -B $GD/code/g1s.py chains $O/json/halves_fullT_vs_ark3_3d/runs/g10s_plain*/TGV16_N0016.json; res "G fallback-chain record printed" $? 0
 echo "== SUMMARY $(date)"
 for x in "${R[@]}"; do echo "== $x"; done
