@@ -166,3 +166,13 @@ work) is read only: hfa reads its reference extension from run_ltj2's work (`--w
   triple check compares what it reads to v2.1 (floor 1e-10, piece cap removed); wt_ltj's working copy on 8 Nov still had
   floor 1e-11 and the cap: its row will read "no" until the builder reaches v2.1.
 - code/n2sf_triplecheck.py: last section (T) of n2sf_dry.slurm; record only; the dry work dir is kept.
+
+## D4. 8 Nov: review of the g10s rebase (a46130f5), no CRITICAL
+- g10s is now MERGED into this branch (interim 7c5d8ba8, final sha to follow; floor 1e-10 (1 + |u^P|) and piece cap removed per
+  spec v2.1). This supersedes D3's merge-dependency line. The test stubs of hfa.ARMS are removed: the merged arms are read.
+- M1: the priced report judged g10s rows against the g10 locks (g10_report.checks_of). n2sf.install_checks_preset wraps it
+  in-process: a g10s row is checked against rhem3.PRESETS['g10s'] read live, with g10_report's own locks for what the preset
+  does not set; every other row goes to the original check. g10_report / foc_report / sfc_report are not edited.
+  Headers: the wrapper cannot reach their text, so N2SF_REPORT.md carries one line saying the new arms use g10s.
+- m1: the triple check's e_ref row now tests the pieces' e_ref_src values, stop_unified on (floor_knobs and switches), n_firstest 0.
+- m2: the rule row of the records tests the preset option only.

@@ -25,11 +25,6 @@ from ml3d.g7 import data as D  # noqa: E402
 import n2sf_names as NM  # noqa: E402
 
 OK = []
-# STUB until the g10s merge: this branch's hfa.ARMS has no g10s arms (hfa.arm_id reads ARMS[arm]["net"]); the arm dicts
-# below stand in for wt_ltj's (hfa.py:178-181).  Used by: every check that goes through N.aid_of_net / N.new_aids (arms,
-# cmp, gen in, report).  Removed by the merge (setdefault: the real dicts win).
-N.H.ARMS.setdefault(NM.ARM_PLAIN, dict(net=False, substep_net="off", opts={"preset": NM.PRESET}, words="stub"))
-N.H.ARMS.setdefault(NM.ARM_NET, dict(net=True, substep_net="on", opts={"preset": NM.PRESET}, words="stub"))
 
 
 def check(name, cond):
@@ -477,6 +472,35 @@ rc = RP.write(N.out_eval(), [N.out_gen("out")], N.models_root(), N.NAME, root, (
 txt = open(os.path.join(N.out_eval(), "md", "N2SF_REPORT.md")).read()
 check("report: per case x rung x arm row (plain KH N 100: 1 fallback, q1 off 1.8, 1 piece / 5 passes)",
       rc == 0 and "| KHr_64 | 100 | - | plain (old stop rule) | True | 1 | 1 | 0 | 1.8 / - |" in txt and "| 1 | 5 | 0 | 0.35 |" in txt)
+
+# ---- the priced report's rule checks: a g10s row against rhem3.PRESETS['g10s'], an old-rule row unchanged
+import foc_report as FR_  # noqa: E402
+from integrators.scheme import rhem3 as R3_  # noqa: E402
+GR_ = FR_.GR
+check("the merged tree has the g10s arms and preset", NM.ARM_PLAIN in N.H.ARMS and NM.ARM_NET in N.H.ARMS and NM.PRESET in R3_.PRESETS)
+w_ = dict(R3_.PRESETS[NM.PRESET])
+s_row = dict(rule_preset=dict(name=NM.PRESET, override={}, switches_effective=dict(w_)), solve_tol="1e-12",
+             floor_knobs={k: w_.get(k, v) for k, v in GR_.LOCKED_KNOBS.items()},
+             scheme_options={k: (NM.PRESET if k == "preset" else w_.get(k, v)) for k, v in GR_.LOCKED_OPTS.items()})
+n_orig = len(GR_.checks_of(s_row, R3_))
+orig_co = GR_.checks_of
+N.install_checks_preset(GR_)
+try:
+    check("priced report: a correct g10s row has %d false failures under the g10 locks and 0 under the wrapper" % n_orig,
+          n_orig > 0 and GR_.checks_of(s_row, R3_) == [])
+    bad_r = json.loads(json.dumps(s_row))
+    bad_r["floor_knobs"]["newton_tol"] = 1e-9
+    bad_r["scheme_options"]["preset"] = "g10"
+    out_b = GR_.checks_of(bad_r, R3_)
+    check("priced report: a real rule error of a g10s row is still reported: %s" % out_b,
+          len(out_b) == 2 and any("newton_tol" in x for x in out_b) and any("option preset" in x for x in out_b))
+    w0 = dict(R3_.PRESETS["g10"])
+    old_r = dict(rule_preset=dict(name="g10", override={}, switches_effective=dict(w0)), solve_tol="1e-12",
+                 floor_knobs=dict(GR_.LOCKED_KNOBS), scheme_options=dict(GR_.LOCKED_OPTS))
+    check("priced report: an old-rule g10 row goes to the original check (0 failures)", GR_.checks_of(old_r, R3_) == [] and
+          orig_co(old_r, R3_) == [])
+finally:
+    GR_.checks_of = orig_co
 
 # ---- report labels + the triple check on a tree of REAL run_ltj2 rows (renamed folders: the row shape is what is tested)
 rr2 = os.path.join(ej, "runs", NM.ARM_PLAIN, "KHr_64_N0100.json")

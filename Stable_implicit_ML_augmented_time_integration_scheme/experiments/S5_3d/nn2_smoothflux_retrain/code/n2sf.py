@@ -603,6 +603,41 @@ def cmp(a):
 
 
 # ------------------------------------------------------------------------------------------------ report (no jax)
+def install_checks_preset(GR):
+    """the priced report's per-row rule checks (g10_report.checks_of, reached from foc_report; another study's file, wrapped
+    in-process): a row of this job's preset is judged against rhem3.PRESETS[PRESET], read live, instead of the g10 locks.
+    Every locked value the preset does not set stays g10_report's own (LOCKED_KNOBS, LOCKED_OPTS); LOCKED_OPTS' preset
+    name becomes PRESET.  Any other row (the old-rule g10 rows) goes to the original check unchanged."""
+    if getattr(GR.checks_of, "_n2sf", False):
+        return
+    orig = GR.checks_of
+
+    def checks_of_x(r, R3):
+        rp = r.get("rule_preset") or {}
+        if rp.get("name") != PRESET:
+            return orig(r, R3)
+        bad = []
+        want = dict(R3.PRESETS[PRESET])
+        if rp.get("switches_effective") != want or rp.get("override") not in ({}, None):
+            bad.append("rule preset record %s != %s %s" % (json.dumps(rp.get("switches_effective"), sort_keys=True), PRESET,
+                                                           json.dumps(want, sort_keys=True, default=str)))
+        fk, so = r.get("floor_knobs") or {}, r.get("scheme_options") or {}
+        for k, v0 in GR.LOCKED_KNOBS.items():
+            v, x = want.get(k, v0), fk.get(k)
+            if (isinstance(v, float) and not (GR.fin(x) and abs(float(x) - v) <= 1e-15 * v)) or (
+                    not isinstance(v, float) and x != v):
+                bad.append("floor knob %s = %r, %s %r" % (k, x, PRESET, v))
+        for k, v0 in GR.LOCKED_OPTS.items():
+            v = PRESET if k == "preset" else want.get(k, v0)
+            if so.get(k) != v:
+                bad.append("option %s = %r, %s %r" % (k, so.get(k), PRESET, v))
+        if str(r.get("solve_tol")) not in ("1e-12", "1.0e-12"):
+            bad.append("S5_SOLVE_TOL %r, locked 1e-12" % r.get("solve_tol"))
+        return bad
+    checks_of_x._n2sf = True
+    GR.checks_of = checks_of_x
+
+
 def report(a):
     import n2sf_report as RP
     F.ARMS["highq"] = tuple(OLD_AIDS) + tuple(new_aids())
@@ -611,6 +646,7 @@ def report(a):
         import sfc_report as SR                          # its rc / exception is recorded, never the task's)
         import foc_report as FR
         FR.COMPS[:] = [(s, "cold") for s in COMPS]
+        install_checks_preset(FR.GR)
         FR.ARM_LABEL.update({k: "%s (old stop rule)" % v for k, v in list(FR.ARM_LABEL.items())})
         FR.ARM_LABEL[ARM_PLAIN] = "plain Picard (new stop rule)"
         for aid in new_aids()[1:]:

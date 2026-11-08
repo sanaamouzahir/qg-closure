@@ -21,6 +21,7 @@ import n2sf_names as NM  # noqa: E402
 
 CAMP = "halves_fullT_vs_ark3_3d"
 SPEC_FLOOR = 1e-10            # G10_STOP_FIX v2.1: floor F(q) |D_k| <= 1e-10 (1 + |u^P|)
+E_REF_SOURCES = {"accepted_full_step", "floor_only"}   # what rhem3 writes for a piece under stop_unified 'on'
 SPLITS = ("train", "val", "train_loop", "val_loop")
 ROWS = []
 
@@ -100,7 +101,7 @@ def records(root):
             so = (m.get("info") or {}).get("scheme_options") or {}
             return ("rules %r; preset %r; newton_tol %r; piece_floor %r; cap %r; eref %r" % (
                 m.get("rules"), so.get("preset"), so.get("newton_tol"), so.get("piece_floor"), so.get("piece_stop_cap"),
-                so.get("piece_eref")), NM.PRESET in str(m.get("rules")) and so.get("preset") == NM.PRESET)
+                so.get("piece_eref")), so.get("preset") == NM.PRESET)
         guarded("rule on the records", lab + " meta rules, info.scheme_options", m_)
 
 
@@ -214,8 +215,13 @@ def one_arm(arm, p):
         all(x is not None and float(x) == SPEC_FLOOR for x in fl))
     cap = sw.get("piece_stop_cap", fk.get("piece_stop_cap"))
     row("piece cap removed (spec v2.1)", tag + " piece_stop_cap", cap, cap is None and ("piece_stop_cap" in sw or "piece_stop_cap" in fk))
-    row("e_ref rule", tag + " piece_eref; piece e_ref_src seen", "%s; %s" % (sw.get("piece_eref", fk.get("piece_eref")), sorted(
-        set(str(c.get("e_ref_src")) for c in pcs))[:5]), sw.get("piece_eref", fk.get("piece_eref")) is not None)
+    src = sorted(set(str(c.get("e_ref_src")) for c in pcs))
+    row("e_ref source of the pieces (rhem3: accepted_full_step | floor_only)", tag + " steps_detail[].pieces[].e_ref_src",
+        src or "no pieces in this run", bool(src) and set(src) <= E_REF_SOURCES)
+    row("one stop rule on", tag + " floor_knobs.stop_unified, switches_effective.stop_unified",
+        (fk.get("stop_unified"), sw.get("stop_unified")), fk.get("stop_unified") == "on" and sw.get("stop_unified") == "on")
+    nf = (r.get("counters") or {}).get("n_firstest")
+    row("no first-step estimate (est_first)", tag + " counters.n_firstest", nf, nf is not None and int(nf) == 0)
     led, bc = r.get("ledger") or {}, r.get("ledger_by_comp") or {}
     row("ledger", tag + " ledger", "%d keys; f %s" % (len(led), led.get("f")), bool(led) and fin_pos(led.get("f")))
     row("ledger_by_comp", tag + " ledger_by_comp", sorted(bc)[:8], bool(bc))

@@ -113,6 +113,8 @@ def write(out, gen_outs, models, names, records, cases, old_aids, rc_sfc=None):
     L = ["# NN2 smooth-flux retrain: report", "", "Written %s.  Every table is per case x rung (x arm); nothing pooled." % (
         time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())), "", "sfc_report (priced costs, locked L40S prices): rc %s "
         "(md/SMOOTH_FLUX_CMP.md)." % (rc_sfc,), "",
+        "Stop rule: every arm labelled '%s' uses preset %s; any generic g10 wording in md/SMOOTH_FLUX_CMP.md does not apply "
+        "to those arms (their rows are checked against rhem3.PRESETS['%s'])." % (NM.NEW_RULE_WORDS, NM.PRESET, NM.PRESET), "",
         "**In-sample caveat.** The evaluation ladders (section 3) march the SAME cases, start states, windows and rungs "
         "that generated the training data. Only the last time third of each case's window was held out of training "
         "(the val split); the first two thirds of every evaluated trajectory were seen in training (as records drawn from "
