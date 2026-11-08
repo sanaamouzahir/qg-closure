@@ -236,13 +236,14 @@ OPTIONS = {
     "piece_abs_tol": None,         # the 'abs' stop of a sub-step FALLBACK piece (piece_stop 'abs', and 'relative' without
                                    # an estimate): min(1, rate) |D_k| <= piece_abs_tol (1 + |u^P|); None = START_TOL_1D
     "piece_floor": None,           # piece_stop 'relative': the floor |D_k| <= piece_floor (1 + |u^P|); None = PIECE_FLOOR
-    "stop_unified": "off",         # 'off' = today (bit-identical) | 'on' (spec G10_STOP_FIX v2.2, preset 'g10s'): ONE stop
+    "stop_unified": "off",         # 'off' = today (bit-identical) | 'on' (spec G10_STOP_FIX v2.3, preset 'g10s'): ONE stop
                                    # rule (function stop_unified) for full steps and fallback pieces: relative F(q) |D_k| <=
-                                   # 0.1 e_ref OR floor F(q) |D_k| <= floor (1 + |u^P|).  Full step: e_ref = e_prev when set,
-                                   # else the last accepted full step's estimate carried across fallbacks, (dt / dt_acc)^5
-                                   # (est_first is never computed); pass 0 of that first attempt uses rate 1.  Piece: e_ref =
-                                   # the last accepted full step's e_prev (h / h_last)^5.  Both: none (floor alone) only when
-                                   # no full step was ever accepted
+                                   # 0.1 e_ref OR floor F(q) |D_k| <= floor (1 + |u^P|).  e_ref(h), full step or piece = the
+                                   # most recent accepted estimate of any kind e_last (h / h_last)^5 (full step: the bound
+                                   # estimate at its accepted state; piece: EW_omega(0) h |alpha| over four equal levels of
+                                   # accepted pieces, alpha_parts + ALPHA3, no extra solve); none (floor alone) only until the
+                                   # first estimate exists.  est_first is never computed; pass 0 of the first attempt after
+                                   # the start or a fallback uses rate 1.  Records: e_ref_used, e_ref_src, the piece estimate
     "piece_theta": None,           # piece_stop 'relative': theta_piece; None = PIECE_THETA (0.1)
     "inexact_floor": None,         # inexact 'on': tol_k floor; None = INEXACT_FLOOR (= S5_SOLVE_TOL)
     "inexact_cap": None,           # inexact 'on': tol_k cap; None = INEXACT_CAP (1e-6)
@@ -324,7 +325,7 @@ G10_SWITCHES = (
     (7, "estimate without an extra shifted solve", {"est_mode": "bound"}))
 PRESETS = {"g10": {k: v for _n, _w, d in G10_SWITCHES for k, v in d.items()}}
 PRESET_RULES = {"g10": "g7"}                            # the rule set every preset is defined on top of
-# g10s (spec G10_STOP_FIX v2.2, Sanaa 8 Nov): g10 + the unified stop of full steps and
+# g10s (spec G10_STOP_FIX v2.3, Sanaa 8 Nov): g10 + the unified stop of full steps and
 # pieces (option stop_unified; floors 1e-10 (1 + |u^P|) with F(q) inside; e_ref only from accepted full steps; no est_first;
 # the 1e-7 piece cap removed).  The production g10 above is untouched.
 G10S_SWITCHES = (
@@ -802,6 +803,9 @@ class RHEM3(R2.RHEM2):
             assert o["first"] != "tight", "stop_unified: the tight first-step path has no unified stop (not wired)"
             self.floor_knobs["stop_unified"] = "on"      # (the key exists only under the rule: g10 records unchanged)
         self._eref_acc = None                            # piece_eref 'capped': (e, dt) of the last ACCEPTED formula step
+        self._e_last = None                              # stop_unified: (e, h, 'full_step' | 'piece') most recent accepted estimate
+        self._lvl_res = (None, None, False)
+        self._levels = []                                # stop_unified: the last 4 accepted-piece levels (t, u, f, Jf), ascending t
         self.capcnt = {"n_cap_blocked": 0, "n_eref_capped": 0, "n_eref_uncapped": 0}   # record only
         for k_, v_ in self.floor_knobs.items():
             if isinstance(v_, float):
@@ -1372,6 +1376,8 @@ class RHEM3(R2.RHEM2):
                     e_acc_ = float(S2.get("e_prev"))
                     if math.isfinite(e_acc_) and e_acc_ > 0.0:
                         self._eref_acc = (e_acc_, float(dt))
+                        if self._unified:
+                            self._e_last = (e_acc_, float(dt), "full_step")
                 except (TypeError, ValueError):
                     pass
                 if self._pending_formula_stop is not None:     # record only: the accepted step's stop-error estimate
@@ -1446,6 +1452,7 @@ class RHEM3(R2.RHEM2):
         t1 = S["t"] + dt
         f1 = self.f(u, t1)
         Jf1 = self.jvp(u, f1, t1) + self.ft(u, t1)
+        est_end_ = self._piece_level(t1, u, f1, Jf1) if self._unified else None   # the last piece's estimate (no extra f)
         lst = getattr(self, "_last_st", None) or {}          # the 1-D carried rates live on the scheme: the failed
         S2 = {"u": u, "um": un, "uq": S["um"], "f": f1, "fm": S["f"], "fq": S["fm"], "Jf": Jf1, "t": t1,   # attempt's
               "e_prev": None, "crate": lst.get("crate", S.get("crate", 1.0)),                          # updates stay
@@ -1460,6 +1467,9 @@ class RHEM3(R2.RHEM2):
                "substep_fallback": True, "fallback_reason": reason, "e_est": None, "npass": 0, "stop": "substeps",
                "modes": [], "rho": [], "rates": []}
         rec.update(attempt)
+        if self._unified:                                # record only: the estimate of the macro step's last piece
+            rec["piece_est_end"] = (est_end_[0] if est_end_ is not None else None)
+            rec["four_levels_end"] = bool(est_end_ is not None and est_end_[2])
         if self.o["substep_net"] == "on":                    # record only ('off': the record is unchanged)
             rec["substep_net"] = {k: self.subnet[k] - sn0[k] for k in self.subnet}
         if self.o["fallback_schedule"] != "ramp":            # record only ('ramp': the record is unchanged)
@@ -1489,6 +1499,36 @@ class RHEM3(R2.RHEM2):
         return "attempt skipped: the previous step fell back (%d skipped since the last attempt, q_hat %s)" % (
             self._skip["since"], qh)
 
+    def _piece_level(self, t, u, f, Jf, h_est=None):
+        """stop_unified (spec v2.3): keep the accepted level (t, u, f, J.f) of a fallback piece and, when the last four levels are
+        equally spaced, the estimate of the piece that ended at this level: e = EW_omega(0) s |alpha| (s = the spacing; the full
+        step's formula, alpha_parts + ALPHA3, L as currently set), no solve.  Returns (e or None, s or None, four equal
+        levels?); when t repeats the last level (a halved piece restarting, the next macro step's first piece) nothing new is
+        computed and the result at that level is returned (the estimate of the piece that ended there)"""
+        L_ = self._levels
+        if L_ and abs(L_[-1][0] - float(t)) <= 1e-12 * (1.0 + abs(float(t))):
+            return self._lvl_res
+        L_.append((float(t), u, f, Jf))
+        del L_[:-4]
+        self._lvl_res = (None, None, False)
+        if len(L_) < 4:
+            return self._lvl_res
+        g1, g2, g3 = L_[1][0] - L_[0][0], L_[2][0] - L_[1][0], L_[3][0] - L_[2][0]
+        if not (g3 > 0.0 and abs(g1 - g3) <= 1e-9 * g3 and abs(g2 - g3) <= 1e-9 * g3):
+            return self._lvl_res
+        p, n = self.p, _size(u)
+        with self.led.component("est"):
+            a_f, a_u = self._kern["alpha_parts"](L_[0][2], L_[1][2], L_[2][2], L_[2][3], L_[3][2], L_[3][3], L_[0][1], L_[1][1],
+                                                 L_[2][1], L_[3][1], g3, ALPHA3)
+            alpha = a_f - self.Lap(a_u)
+            self._V("axpy", n, 12)
+            self._V("scale", n, 2)
+            e = float(HEM3["EWom"][0] * g3 * p.norm(alpha))
+        if math.isfinite(e) and e > 0.0:
+            self._e_last = (e, g3, "piece")
+        self._lvl_res = (e, g3, True)
+        return self._lvl_res
+
     def _carry_eref(self, e, dt):
         """piece_stop 'relative': keep (e, dt) as the run's last finite positive full-step estimate"""
         try:
@@ -1504,12 +1544,8 @@ class RHEM3(R2.RHEM2):
         first-step estimate at the predictor after a fallback), (2) else the run's last finite estimate (carried, its
         own dt), (3) else none (the pieces use the 'abs' rule, counted).  stop_unified 'on': ONLY the last ever accepted
         full step's estimate at its own dt (self._eref_acc), else none (the floor alone); never the attempt's or the carry"""
-        if self._unified:
-            if self._eref_acc is not None:
-                self.piece_stop_cnt["src_accepted_full_step"] = self.piece_stop_cnt.get("src_accepted_full_step", 0) + 1
-                return {"e_ref": self._eref_acc[0], "dt_ref": self._eref_acc[1], "e_ref_src": "accepted_full_step"}
-            self.piece_stop_cnt["src_none"] += 1
-            return {"e_ref": None, "dt_ref": None, "e_ref_src": "floor_only"}
+        if self._unified:                                # spec v2.3: each piece reads self._e_last at its own start
+            return {"e_ref": None, "dt_ref": None, "e_ref_src": None}
         e = lst_.get("e_prev")
         try:
             e = float(e) if e is not None else None
@@ -1579,6 +1615,7 @@ class RHEM3(R2.RHEM2):
             self._piece_u0 = u0
         setup, G, uP0 = self._onestep_ops(u0, t0, h)
         setup(u0)
+        est_prev_ = self._piece_level(t0, u0, self._last_f0, self._last_Ndf0) if (self._unified and self._subnet_live) else None
         uP = self._piece_initial_iterate(u0, t0, h, uP0)
         u = uP
         nu = 1.0 + p.norm(u)
@@ -1601,14 +1638,21 @@ class RHEM3(R2.RHEM2):
         # the 'abs' tolerance: fallback pieces piece_abs_tol, the start ramp start_tol (both default START_TOL_1D)
         abs_tol = self.floor_knobs["piece_abs_tol" if self._subnet_live else "start_tol"]
         if rel:
-            er, dr = self._fb.get("e_ref"), self._fb.get("dt_ref")
+            if self._unified:                            # spec v2.3: the most recent accepted estimate, full step or piece
+                er, dr, src_ = self._e_last if self._e_last is not None else (None, None, "none")
+                self.piece_stop_cnt["src_%s" % src_] = self.piece_stop_cnt.get("src_%s" % src_, 0) + 1
+                slog.update(four_levels=bool(est_prev_ is not None and est_prev_[2]),
+                            est_prev=(est_prev_[0] if est_prev_ is not None else None),
+                            est_prev_h=(est_prev_[1] if est_prev_ is not None else None))
+            else:
+                er, dr, src_ = self._fb.get("e_ref"), self._fb.get("dt_ref"), self._fb.get("e_ref_src")
             if er is not None and dr:
                 e_piece = float(er) * (float(h) / float(dr)) ** PIECE_EST_POWER
                 thr_rel = self.floor_knobs["piece_theta"] * e_piece
-                slog.update(e_piece=e_piece, e_ref=float(er), dt_ref=float(dr), e_ref_src=self._fb.get("e_ref_src"),
+                slog.update(e_piece=e_piece, e_ref=float(er), dt_ref=float(dr), e_ref_src=src_,
                             stop_rule="unified" if self._unified else "relative")
-            elif self._unified:                          # no accepted full step yet: the floor alone decides
-                slog.update(e_piece=None, e_ref=None, dt_ref=None, e_ref_src="floor_only", stop_rule="unified")
+            elif self._unified:                          # no estimate exists yet: the floor alone decides
+                slog.update(e_piece=None, e_ref=None, dt_ref=None, e_ref_src="none", stop_rule="unified")
             else:
                 slog.update(e_piece=None, e_ref_src="none", stop_rule="abs (no estimate)")
         try:
@@ -1819,7 +1863,7 @@ class RHEM3(R2.RHEM2):
                                    iterates=slog.get("iterates"), parent_uP=(self._fb or {}).get("uP"),
                                    n_refresh=int(refreshed), ok=bool(ok), reason=reason,
                                    **({k: slog.get(k) for k in ("stop_rule", "stop_kind", "e_piece", "e_ref", "dt_ref",
-                                                                "e_ref_src")} if "stop_rule" in slog else {}),
+                                                                "e_ref_src", "four_levels", "est_prev", "est_prev_h")} if "stop_rule" in slog else {}),
                                    rule=None if ok else self._piece_rule(reason),
                                    rule_set=self.o["piece_reject"], schedule=self.o["fallback_schedule"],
                                    map="one-step member (Pade (2,3), one_step_1d numerators)",
@@ -1880,6 +1924,7 @@ class RHEM3(R2.RHEM2):
                 [(EW1_, fu, h), ([0.0] + list(EW1_), u, -1.0), (EWd1, Jfu, h * h), ([0.0] + list(EWd1), fu, -h)])), h)
 
         self._last_f0 = f0                               # record only: f(u0) of this piece (the hermite3 start reuses it)
+        self._last_Ndf0 = Ndf0                           # stop_unified: J.f at u0 (the piece-level estimate reuses it)
 
         def uP(which=None):
             """the 'auto' guess; which = 'taylor2' | 'rational' forces a branch (diagnostics only)"""
@@ -2599,15 +2644,14 @@ class RHEM3(R2.RHEM2):
             assert e_prev is not None, "passes need the lagged estimate"
             if not (e_prev > 0.0):                           # a zero / non-finite estimate: reject the attempt, never abort
                 raise _Reject("e_prev_not_positive", 0, e_prev)
-        # stop_unified (spec v2.2): e_ref = e_prev when set; else the last ACCEPTED full step's estimate kept across fallbacks,
-        # scaled by (h / dt_acc)^5; only when no full step was ever accepted the floor alone decides.  Non-unified: e_prev
+        # stop_unified (spec v2.3): e_ref = the most recent accepted estimate of any kind, e_last (h / h_last)^5; none (floor alone)
+        # only until the first estimate exists.  Non-unified: e_prev
         e_ref_, e_ref_src_ = e_prev, "prev"
-        if unified and e_prev is None:
-            if self._eref_acc is not None:
-                e_ref_ = self._eref_acc[0] * (float(h) / self._eref_acc[1]) ** PIECE_EST_POWER
-                e_ref_src_ = "carried_across_fallback"
+        if unified:
+            if self._e_last is not None:
+                e_ref_, e_ref_src_ = self._e_last[0] * (float(h) / self._e_last[1]) ** PIECE_EST_POWER, self._e_last[2]
             else:
-                e_ref_src_ = "none"
+                e_ref_, e_ref_src_ = None, "none"
         thr_ = float(theta * e_ref_) if e_ref_ is not None else float("nan")     # NaN: no relative test (stop_unified)
         net = self.pass_net
         gate = float(o["pass_gate"])

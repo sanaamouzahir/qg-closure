@@ -102,7 +102,7 @@ def pass0(e_ref, acc=None):
         calls[0] += 1
         return v * (1e-9 * nu if calls[0] == 1 else 1e-14 * nu)
     G.Fbox = [None]
-    sch._eref_acc = acc
+    sch._e_last = acc
     st = {"e_prev": e_ref, "crate_p": 0.02, "crate": 1.0, "attempts": [], "stop": {}, "pass_buf": []}
     sch._G_at = lambda g, u, nd, nu_: g(u)
     sch._passes_g7(u0, st, [None], lambda u: None, G, u0, 0.1, 0.1, 0.1, "main", False)
@@ -170,14 +170,11 @@ def core():
         check("(b) no est_first under g10s (%s): n_firstest %d" % (lab, s_.cnt.d["n_firstest"]), s_.cnt.d["n_firstest"] == 0)
     gg = march(R3, dict(preset="g10", **FORCE), 0.25)
     check("(b) control: g10 computes est_first (n_firstest %d)" % gg[0].cnt.d["n_firstest"], gg[0].cnt.d["n_firstest"] > 0)
-    fl, seen_ = [], False
-    for x in log:
-        if x["e_prev_in"] is None and x["attempts"] and not seen_:
-            fl.append(x)
-        seen_ = seen_ or not x["rec"].get("substep_fallback")
-    check("(b) a full step before any accepted full step runs with no e_ref (%d steps, source none)" % len(fl),
-          len(fl) > 0 and all(a["e_ref_exists"] is False and a["e_prev"] is None and a["e_ref_src"] == "none"
-                              for x in fl for a in x["attempts"]))
+    fl = [x for x in log if x["attempts"]][:1]           # before any estimate exists: the first attempt of the run
+    check("(b) the first attempt of the run has no e_ref (source none): %d" % len(fl),
+          len(fl) == 1 and all(a["e_ref_exists"] is False and a["e_prev"] is None and a["e_ref_src"] == "none" for a in fl[0]["attempts"]))
+    srcs_fl = {a["e_ref_src"] for x in log for a in x["attempts"]}
+    check("(v2.3) attempts after a fallback take the piece estimates: sources seen %s" % sorted(srcs_fl), "piece" in srcs_fl)
     mx = march(R3, dict(preset="g10s", skip_after_fallback="off"), 0.25, 24, reject={2, 9, 15})
     log_m = mx[3]
     check("(mixed toy) accepted %d, fallbacks %d" % (sum(1 for x in log_m if not x["rec"].get("substep_fallback")),
@@ -188,12 +185,12 @@ def core():
             if not pc_.get("ok"):
                 continue
             if acc is None:
-                nfloor += int(pc_.get("e_ref_src") == "floor_only" and pc_.get("e_ref") is None)
-                wrong += int(pc_.get("e_ref_src") != "floor_only")
+                nfloor += int(pc_.get("e_ref_src") == "none" and pc_.get("e_ref") is None)
+                wrong += int(pc_.get("e_ref_src") != "none")
             else:
                 nchecked += 1
                 ep = acc[0] * (pc_["h"] / acc[1]) ** 5
-                wrong += int(not (pc_.get("e_ref_src") == "accepted_full_step" and pc_.get("e_ref") == acc[0] and
+                wrong += int(not (pc_.get("e_ref_src") == "full_step" and pc_.get("e_ref") == acc[0] and
                                   pc_.get("dt_ref") == acc[1] and pc_.get("e_piece") == ep))
         if not x["rec"].get("substep_fallback"):
             e = x["rec"].get("e_est")
@@ -204,8 +201,64 @@ def core():
     srcs = {p.get("e_ref_src") for x in fo[3] for p in x["pieces"] if p.get("ok")}
     n_acc = sum(1 for x in fo[3] if not x["rec"].get("substep_fallback"))
     kinds = {p.get("stop_kind") for x in fo[3] for p in x["pieces"] if p.get("ok")}
-    check("(b) no full step ever accepted (%d): every piece floor_only (%s), stopped by the floor (%s)" % (n_acc, srcs, kinds),
-          n_acc == 0 and srcs == {"floor_only"} and kinds == {"floor"})
+    fo_p = [p for x in fo[3] for p in x["pieces"] if p.get("ok")]
+    check("(v2.3) no full step ever accepted (%d): sources %s: none only before the first piece estimate, then piece; stops %s" % (n_acc, srcs, kinds),
+          n_acc == 0 and srcs == {"none", "piece"} and fo_p[0]["e_ref_src"] == "none" and fo_p[-1]["e_ref_src"] == "piece" and
+          all(p["e_ref"] > 0 for p in fo_p if p["e_ref_src"] == "piece"))
+    fc = [p for p in fo_p if p.get("four_levels")]
+    check("(v2.3) piece records carry the estimate and the four-level flag: %d with four levels, %d without" % (len(fc), len(fo_p) - len(fc)),
+          len(fc) > 0 and len(fo_p) > len(fc) and all(p.get("est_prev", 0) > 0 and p.get("est_prev_h", 0) > 0 for p in fc) and
+          all(p.get("est_prev") is None for p in fo_p if not p.get("four_levels")))
+    # --- the estimate's formula and the level rules, by hand
+    pz = TB.ToyProb()
+    sz = R3.RHEM3(pz, **dict(R3.RULES_G7, preset="g10s"))
+    ul = [TB.u0_of(pz.n) * (1.0 + 0.1 * j) for j in range(5)]
+    sz.setL(ul[3])
+    fl_ = [pz.f(u_, 0.0) for u_ in ul]
+    jl_ = [pz.jvp(ul[j], fl_[j]) for j in range(5)]
+    r0 = [sz._piece_level(0.1 * j, ul[j], fl_[j], jl_[j]) for j in range(3)]
+    check("(v2.3) fewer than four levels: no estimate, flag False", all(r_ == (None, None, False) for r_ in r0))
+    check("(v2.3) a repeated level (a halved piece restarting) adds nothing", sz._piece_level(0.2, ul[2], fl_[2], jl_[2]) == (None, None, False) and len(sz._levels) == 3)
+    h4 = sz._piece_level(0.3, ul[3], fl_[3], jl_[3])
+    a4 = R3.ALPHA3
+    af = a4[0] * fl_[0] + a4[1] * fl_[1] + a4[2] * fl_[2] + a4[3] * 0.1 * jl_[2] + a4[4] * fl_[3] + a4[5] * 0.1 * jl_[3]
+    au = a4[0] * ul[0] + a4[1] * ul[1] + a4[2] * ul[2] + a4[3] * 0.1 * fl_[2] + a4[4] * ul[3] + a4[5] * 0.1 * fl_[3]
+    e4 = float(R3.HEM3["EWom"][0] * 0.1 * pz.norm(af - sz.Lap(au)))
+    check("(v2.3) the estimate = EW_omega(0) h |alpha| over the four levels (%.6g, by hand %.6g)" % (h4[0], e4), h4[2] is True and abs(h4[1] - 0.1) < 1e-14 and
+          abs(h4[0] - e4) <= 1e-12 * e4 and sz._e_last[:2] == (h4[0], h4[1]) and sz._e_last[2] == "piece")
+    h5 = sz._piece_level(0.55, ul[4], fl_[4], jl_[4])
+    check("(v2.3) unequal levels: no estimate, flag False, e_last kept", h5 == (None, None, False) and sz._e_last[0] == h4[0])
+    # --- validation (spec: reported, does not block): per-piece estimate against the true local error of that piece
+    captured, s0_ = [], R3.RHEM3._onestep_1d_solve
+    def cap_(self, u0, t0, h):
+        u1 = s0_(self, u0, t0, h)
+        if self._subnet_live:
+            captured.append((u0.copy(), float(t0), float(h), np.array(u1)))
+        return u1
+    R3.RHEM3._onestep_1d_solve = cap_
+    try:
+        vr = march(R3, dict(preset="g10s", **FORCE), 0.25, 24)
+    finally:
+        R3.RHEM3._onestep_1d_solve = s0_
+    pv = vr[2]
+    def rk4(u, t, T, n=800):
+        hh = (T - t) / n
+        for _ in range(n):
+            k1 = pv.f(u, t); k2 = pv.f(u + 0.5 * hh * k1, t); k3 = pv.f(u + 0.5 * hh * k2, t); k4 = pv.f(u + hh * k3, t)
+            u = u + hh / 6.0 * (k1 + 2 * k2 + 2 * k3 + k4)
+            t += hh
+        return u
+    v_p = [p for x in vr[3] for p in x["pieces"] if p.get("ok")]
+    ratios = []
+    for k in range(len(captured) - 1):                   # the estimate of piece k is recorded by the next piece's start
+        if k + 1 < len(v_p) and v_p[k + 1].get("est_prev"):
+            u0_, t0_, h_, u1_ = captured[k]
+            err_ = pv.norm(u1_ - rk4(u0_, t0_, t0_ + h_))
+            if err_ > 0:
+                ratios.append(v_p[k + 1]["est_prev"] / err_)
+    print("[v2.3 validation] per-piece estimate / true local error of that piece, toy: n %d, min %.3g, median %.3g, max %.3g" % (
+        len(ratios), min(ratios), sorted(ratios)[len(ratios) // 2], max(ratios)) if ratios else "[v2.3 validation] no estimates")
+    check("(v2.3) validation ran: %d pieces compared" % len(ratios), len(ratios) > 0)
     accs = {float(x["rec"]["e_est"]) for x in log_m if not x["rec"].get("substep_fallback") and x["rec"].get("e_est") is not None}
     used = {p.get("e_ref") for x in log_m for p in x["pieces"] if p.get("e_ref") is not None}
     check("(b) every piece e_ref is an accepted step's estimate (%d values); the rejected attempt's marked estimate never used"
@@ -222,23 +275,23 @@ def core():
         a_c = acc_before(i_)
         want = None if a_c is None else a_c[0] * (x["dt"] / a_c[1]) ** 5
         a0 = x["attempts"][0]
-        bad_ += int(not (x["e_prev_in"] is None and a_c is not None and a0["e_ref_src"] == "carried_across_fallback" and
+        bad_ += int(not (x["e_prev_in"] is None and a_c is not None and a0["e_ref_src"] == "full_step" and
                          a0["e_ref"] == want and a0["e_ref_exists"] is True and x["stop"].get("e_ref_src") == a0["e_ref_src"]))
     check("(v2.2) the full step right after a fallback uses the carried accepted estimate, scaled (dt/dt_acc)^5: %d steps, wrong %d"
           % (len(aft), bad_), len(aft) == 3 and bad_ == 0)
     nxt = [x for i, x in enumerate(log_m) if i > 0 and not log_m[i - 1]["rec"].get("substep_fallback") and
            not x["rec"].get("substep_fallback") and x["attempts"]]
-    check("(v2.2) a full step after an accepted full step uses its e_prev (source prev): %d" % len(nxt), len(nxt) > 0 and all(
-        x["attempts"][0]["e_ref_src"] == "prev" and x["attempts"][0]["e_ref"] == x["e_prev_in"] for x in nxt))
+    check("(v2.3) a full step after an accepted full step uses its estimate (source full_step): %d" % len(nxt), len(nxt) > 0 and all(
+        x["attempts"][0]["e_ref_src"] == "full_step" and x["attempts"][0]["e_ref"] == x["e_prev_in"] for x in nxt))
     # --- the pass-0 rule of a floor-only full step (review of 7c5d8ba8)
     res = []
     for e_ref in (None, 1e-20):
         res.append(pass0(e_ref))
     check("floor-only full step, carried crate_p 0.02, |D_0| = 1e-9 nu: no stop at pass 0 (F(0.98) = 49), stops at pass %s"
           % res[0][0], res[0][0] == 2 and res[0][1] == "floor" and res[0][2] < 1e-3)
-    c0 = pass0(None, acc=(1e-20, 0.2))
+    c0 = pass0(None, acc=(1e-20, 0.2, "full_step"))
     check("(v2.2) first attempt after a fallback with a carried e_ref: pass 0 uses rate 1, no stop at pass 0 (npass %s, q %s, source %s, e_ref %s)"
-          % (c0[0], c0[2], c0[3], c0[4]), c0[0] == 2 and c0[2] < 1e-3 and c0[3] == "carried_across_fallback" and
+          % (c0[0], c0[2], c0[3], c0[4]), c0[0] == 2 and c0[2] < 1e-3 and c0[3] == "full_step" and
           abs(c0[4] - 1e-20 * 0.5 ** 5) < 1e-33)
     n0 = pass0(None)
     check("(v2.2) no full step ever accepted: floor only (source %s, kind %s)" % (n0[3], n0[1]), n0[3] == "none" and n0[1] == "floor")
@@ -263,8 +316,7 @@ def core():
         nn += 1
     # --- plain g10s bit-identical to 9bb0566e (the last reviewed numerics; the commit after it only adds records and net paths)
     R9 = old_module("integrators/scheme/rhem3.py", "rhem3_9bb0566e", base="9bb0566e")
-    for opts, dt, rej in ((dict(preset="g10s"), 0.25, ()), (dict(preset="g10s", **FORCE), 0.25, ()),
-                          (dict(preset="g10s", skip_after_fallback="off"), 0.25, {2, 9, 15})):
+    for opts, dt, rej in ((dict(preset="g10s"), 0.25, ()),):    # no fallback: v2.3 changes nothing there (the e_ref of a fallback run changes by design)
         a0 = march(R9, opts, dt, 24, reject=rej)
         a1 = march(R3, opts, dt, 24, reject=rej)
         TB.same_run(a0[:3], a1[:3])

@@ -60,11 +60,14 @@ def check_row(v, r, rel, toy):
         v.add("[%s] piece stop test" % tag, rel + ":steps_detail[].pieces[].stop_kind",
               sorted({str(p.get("stop_kind")) for p in ok_p}), bool(ok_p) and all(p.get("stop_kind") in ("theta", "floor") for p in ok_p))
         v.add("[%s] piece e_ref source" % tag, rel + ":..pieces[].e_ref_src", sorted({str(p.get("e_ref_src")) for p in ok_p}),
-              all(p.get("e_ref_src") in ("accepted_full_step", "floor_only") for p in ok_p))
-        acc = [p for p in ok_p if p.get("e_ref_src") == "accepted_full_step"]
+              all(p.get("e_ref_src") in ("full_step", "piece", "none") for p in ok_p))
+        v.add("[%s] piece four-level flag + estimate" % tag, rel + ":..pieces[].four_levels / est_prev", "%d of %d with four levels" % (
+            sum(1 for p in ok_p if p.get("four_levels")), len(ok_p)), all(isinstance(p.get("four_levels"), bool) for p in ok_p) and
+            all(fin(p.get("est_prev")) and p["est_prev"] > 0 for p in ok_p if p.get("four_levels")))
+        acc = [p for p in ok_p if p.get("e_ref_src") in ("full_step", "piece")]
         v.add("[%s] piece e_ref value" % tag, rel + ":..pieces[].e_ref / e_piece", "%d with value" % len(acc),
               all(fin(p.get("e_ref")) and p["e_ref"] > 0 and fin(p.get("e_piece")) and p["e_piece"] > 0 for p in acc) and
-              all(p.get("e_ref") is None for p in ok_p if p.get("e_ref_src") == "floor_only"))
+              all(p.get("e_ref") is None for p in ok_p if p.get("e_ref_src") == "none"))
         v.add("[%s] piece passes" % tag, rel + ":..pieces[].npass", "%s..%s" % (min(p["npass"] for p in pcs), max(p["npass"] for p in pcs)),
               all(isinstance(p.get("npass"), int) for p in pcs) and nontrivial([p["npass"] for p in pcs]))
         v.add("[%s] piece size, depth" % tag, rel + ":..pieces[].h, depth", sorted({str(p.get("depth")) for p in pcs}),
@@ -91,7 +94,7 @@ def check_row(v, r, rel, toy):
         v.add("[%s] attempts' e_ref flag" % tag, rel + ":..attempts[].e_ref_exists", sorted({str(a.get("e_ref_exists")) for a in atts}),
               all(isinstance(a.get("e_ref_exists"), bool) for a in atts))
         v.add("[%s] attempts' e_ref source" % tag, rel + ":..attempts[].e_ref_src", sorted({str(a.get("e_ref_src")) for a in atts}),
-              all(a.get("e_ref_src") in ("prev", "carried_across_fallback", "none") for a in atts))
+              all(a.get("e_ref_src") in ("full_step", "piece", "none") for a in atts))
     # ---- per run
     led = r.get("ledger") or {}
     v.add("[%s] ledger" % tag, rel + ":ledger", "f %s, %d keys" % (led.get("f"), len(led)), fin(led.get("f")) and led.get("f") > 0)
@@ -155,7 +158,7 @@ def main(argv=None):
     v.add("pieces exist (non-trivial piece records)", "steps_detail[].pieces[]", npieces, npieces > 0)
     v.add("accepted full steps exist", "steps_detail[]", naccepted, naccepted > 0)
     v.add("both e_ref sources seen across the rows", "pieces[].e_ref_src", sorted(str(x) for x in srcs),
-          (bool(a.toy_case) and {"accepted_full_step", "floor_only"} <= srcs) or (not a.toy_case and bool(srcs)))
+          (bool(a.toy_case) and {"full_step", "none"} <= srcs) or (not a.toy_case and bool(srcs)))
     # ---- report stage
     rows = csv_rows(a.out, "g1s_rows")
     v.add("report: rung table", "csv/g1s_rows.csv", None if rows is None else len(rows), bool(rows))
