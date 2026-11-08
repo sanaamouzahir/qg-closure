@@ -17,7 +17,8 @@ Commands (one task type each; see config):
   python -B n2sf.py seed                                              byte copies from run_ltj2 (no jax)
   <jax py> -B n2sf.py gen --phase out|in --case C                     data generation (one case per process)
   <jax py> -B n2sf.py train --which out|in                            training (+ the per case / window validation table)
-  <jax py> -B n2sf.py arms --which plain|out|in --case C              the arm ladder (new stop rule; plain or a new net)
+  <jax py> -B n2sf.py arms --which out|in --case C                    the arm ladder with a new net (new stop rule)
+  python -B n2sf.py waitdata                                          the plain data + rows made by the stop-fix job (no jax)
   <jax py> -B n2sf.py cmp --case C --scheme rk3|rk4|ark3|ark4         equal-error searches (both norms), new arms only
   python -B n2sf.py report                                            tables (no jax)
 Paths from the environment (n2sf_body.sh): N2SF_OUT, N2SF_POOL (records, models, spools), N2SF_SRC_OUT / N2SF_SRC_WORK
@@ -47,7 +48,7 @@ for _d in (LTJ_CODE, CODE):
 os.environ["LTJ_JOB"] = "2"                                    # the lean job-2 scope: KHr_64, TGVL_64 (ltj.JOBS['2'])
 import ltj as L  # noqa: E402  (sfc -> foc -> lowq -> hfa ... before any jax; no jax here)
 import n2sf_data as ND  # noqa: E402  (numpy only)
-from n2sf_names import ARM_NET, ARM_PLAIN, PRESET  # noqa: E402  (the stop rule's names: ONE place)
+from n2sf_names import ARM_NET, ARM_PLAIN, KMAX, PRESET  # noqa: E402  (the stop rule's names: ONE place)
 
 S, H, F = L.S, L.H, L.F
 CASES = ("KHr_64", "TGVL_64")
@@ -59,7 +60,7 @@ NETB_SHA = F.NET_B
 COMPS = L.COMPS                                                # rk3, rk4, ark3, ark4 (cold)
 SEED_DIRS = ("reference", "runs", "ladders", "cmp", "ark3", "match", "match_scheme", "cmpmatch")
 DECLARED_MIB = {"seed": 1024, "gen": 16384, "train": 24576, "arms_net": L.DECLARED_MIB["arms_net"],
-                "arms_plain": L.DECLARED_MIB["arms_plain"],
+                "waitdata": 1024,
                 "cmp_rk3": L.DECLARED_MIB["cmp_rk3"], "cmp_rk4": L.DECLARED_MIB["cmp_rk4"],
                 "cmp_ark3": L.DECLARED_MIB["cmp_ark3"], "cmp_ark4": L.DECLARED_MIB["cmp_ark4"], "report": 1024}
 DRY_CASE, DRY_W, DRY_N, DRY_EPOCHS = "TGV16", 12, 12, 2
@@ -234,6 +235,51 @@ def seed(_a=None):
                       "never overwritten; a differing destination is refused); run_ltj2 read only",
                       utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), job=os.environ.get("SLURM_JOB_ID")))
     say("seed: %d items (%s) from %s" % (len(items), n, src_j))
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------ waitdata (no jax)
+def waitdata(_a=None):
+    """Sanaa 8 Nov: "it should not generate the plain Picard again".  The out-of-loop records and the plain ladder rows are
+    made by the stop-fix job (`n2sf.py gen --phase out`, same N2SF_OUT / N2SF_POOL).  This task checks, for the FULL ladder
+    of every case, the data marker and the hfa row of the plain arm: any missing one fails the task with the list (a
+    missing genuine input; never a partial training set).  Then the plain rows and ladders are byte-copied from gen/out into
+    the eval folder (foc.arm_rows and the report read the eval folder only): never overwritten, a differing destination is
+    refused, the sha256 of every copy in json/.../seed/PLAIN_ROWS.json.  Runs that broke have a marker with drawn False:
+    recorded, not a failure."""
+    B = F.B
+    have, miss, items = [], [], []
+    for c in cases():
+        aid = gen_aid(ARM_PLAIN, c)
+        for N in ladder(c):
+            mk, rw = gen_marker("out", c, N), H.run_path(out_gen("out"), aid, c, N)
+            if not os.path.exists(mk):
+                miss.append("data marker %s" % mk)
+            if not os.path.exists(rw):
+                miss.append("plain row %s" % rw)
+            if os.path.exists(mk) and os.path.exists(rw):
+                m = json.load(open(mk))
+                have.append(dict(case=c, N=int(N), drawn=bool(m.get("drawn")), kind=m.get("kind")))
+    rec_p = os.path.join(jroot(out_eval()), "seed", "PLAIN_ROWS.json")
+    if miss:
+        wjson(rec_p, dict(complete=False, missing=miss, present=have, utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+        raise Refused("waitdata: the stop-fix job's plain data is incomplete (%d missing; first: %s): nothing trained on a "
+                      "partial set" % (len(miss), miss[0]))
+    src_j, dst_j = jroot(out_gen("out")), jroot(out_eval())
+    for c in cases():
+        aid = gen_aid(ARM_PLAIN, c)
+        paths = [H.run_path(out_gen("out"), aid, c, N) for N in ladder(c)]
+        lp = H.ladder_path(out_gen("out"), aid, c)
+        for p in paths + ([lp] if os.path.exists(lp) else []):
+            rel = os.path.relpath(p, src_j).replace("\\", "/")
+            new, hs = B._copy(p, os.path.join(dst_j, rel))
+            items.append(dict(rel=rel, source=p, sha256=hs, new=new))
+    wjson(rec_p, dict(complete=True, present=have, items=items, rule="byte copies from gen/out (bn._copy: never overwritten, a "
+                      "differing destination refused); costs and errors are the same bytes",
+                      n_not_drawn=sum(1 for x in have if not x["drawn"]),
+                      utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+    say("waitdata: %d rungs present (%d without records: run did not finish); %d plain rows / ladders in the eval folder" % (
+        len(have), sum(1 for x in have if not x["drawn"]), len(items)))
     return 0
 
 
@@ -448,10 +494,10 @@ def recipe(which):
     ep = str(DRY_EPOCHS if dry() else 120)
     if which == "out":
         return ["N2", NAME["out"], "--root", R, "--models", M, "--variant", "picard", "--arch", "dil2t", "--train",
-                "train", "--val", "val", "--rate-weight", "--per-run", "18", "--kmax", "6", "--epochs", ep, "--seed", "0"]
+                "train", "--val", "val", "--rate-weight", "--per-run", "18", "--kmax", str(KMAX), "--epochs", ep, "--seed", "0"]
     return ["N2loop", NAME["in"], "--root", R, "--models", M, "--variant", "picard", "--arch", "dil2t", "--train",
             "train", "--val", "val", "--loop", "--after", model_dir("out"), "--rate-weight", "--per-run", "18",
-            "--kmax", "6", "--epochs", ep, "--seed", "0", "--exclude-families", "SLABp"]
+            "--kmax", str(KMAX), "--epochs", ep, "--seed", "0", "--exclude-families", "SLABp"]
 
 
 def train(a):
@@ -534,8 +580,8 @@ def valtable(which):
     splits = ["train", "val"] + (["train_loop", "val_loop"] if which == "in" else [])
     groups = {}
     for sp in splits:
-        for r in D.iter_passes(sp, records_root()):
-            o = T.n2_record(r, consts, 6, "picard")
+        for r in D.iter_passes(sp, records_root(), None, ND.PER_RUN, KMAX, ND.SEED):
+            o = T.n2_record(r, consts, KMAX, "picard")
             if o[0] != "keep":
                 continue
             _, x, y, q, _n = o
@@ -558,11 +604,8 @@ def valtable(which):
 
 # ------------------------------------------------------------------------------------------------ arms / cmp
 def arms(a):
-    if a.which not in ("plain", "out", "in") or a.case not in cases():
-        raise Refused("arms --which plain|out|in --case %s" % (cases(),))
-    if a.which == "plain":                               # the new-rule plain ladder of the eval folder (like for like)
-        return L.main(["arms", "--out", out_eval(), "--work", src_work(), "--case", a.case, "--arm", ARM_PLAIN] +
-                      ladder_argv(a.case))
+    if a.which not in ("out", "in") or a.case not in cases():
+        raise Refused("arms --which out|in --case %s" % (cases(),))
     d, sha, _m = resolve_net(a.which)
     net_args = ["--net", d, "--expect-sha", sha]
     return L.main(["arms", "--out", out_eval(), "--work", src_work(), "--case", a.case, "--arm", ARM_NET] + net_args +
@@ -675,21 +718,19 @@ def task_config(py, max_procs=8, budget=0.92, margin=2048):
                       log=os.path.join(logd, "task_%s.log" % tid.replace(":", "_")), **kw))
     cs = cases()
     add("seed", "seed", [], [Lc("seed")])
-    for c in cs:
-        add("gen_out:%s" % c, "gen", ["seed"], [Lc("gen", "--phase", "out", "--case", c)], gate=True)
-    add("train_out", "train", ["gen_out:%s" % c for c in cs], [Lc("train", "--which", "out")])
+    add("waitdata", "waitdata", ["seed"], [Lc("waitdata")], gate=True)   # plain data: the stop-fix job's (Sanaa 8 Nov)
+    add("train_out", "train", ["waitdata"], [Lc("train", "--which", "out")])
     for c in cs:
         add("gen_in:%s" % c, "gen", ["train_out"], [Lc("gen", "--phase", "in", "--case", c)])
     add("train_in", "train", ["gen_in:%s" % c for c in cs], [Lc("train", "--which", "in")])
     for c in cs:
-        add("arms:%s__plain" % c, "arms_plain", ["train_in"], [Lc("arms", "--which", "plain", "--case", c)], arms=True)
         add("arms:%s__out" % c, "arms_net", ["train_in"], [Lc("arms", "--which", "out", "--case", c)], arms=True)
         add("arms:%s__in" % c, "arms_net", ["train_in"], [Lc("arms", "--which", "in", "--case", c)], arms=True)
     cmp_ids = []
     for s in COMPS:
         for c in cs:
             tid = "cmp:%s__%s" % (c, s)
-            add(tid, "cmp_%s" % s, ["seed", "~arms:%s__plain" % c, "~arms:%s__out" % c, "~arms:%s__in" % c], [Lc("cmp", "--case", c, "--scheme", s)])
+            add(tid, "cmp_%s" % s, ["seed", "waitdata", "~arms:%s__out" % c, "~arms:%s__in" % c], [Lc("cmp", "--case", c, "--scheme", s)])
             cmp_ids.append(tid)
     add("report", "report", ["~" + t for t in cmp_ids], [Lc("report")])
     return dict(budget=budget, margin_mib=margin, max_procs=max_procs, poll_s=5, settle_s=20, max_tries=2,
@@ -709,7 +750,7 @@ def main(argv=None):
     import argparse
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("config", "seed", "gen", "train", "arms", "cmp", "report", "dryprep"))
+    ap.add_argument("cmd", choices=("config", "seed", "waitdata", "gen", "train", "arms", "cmp", "report", "dryprep"))
     ap.add_argument("--phase", default=None)
     ap.add_argument("--case", default=None)
     ap.add_argument("--which", default=None)
@@ -722,7 +763,7 @@ def main(argv=None):
     ap.add_argument("--final", action="store_true")
     a = ap.parse_args(argv)
     import atexit
-    if a.cmd not in ("config", "report", "seed"):
+    if a.cmd not in ("config", "report", "seed", "waitdata"):
         atexit.register(L._tree_check_at_exit)          # one line per process (record only), as ltj
     L.STATE["cmd"] = a.cmd
     atexit.register(L._peak_at_exit)
@@ -731,7 +772,7 @@ def main(argv=None):
         if dry():                                        # the toy through the PRODUCTION path (hfa's test switches
             register_dry()                               # are refused inside Slurm: the id is hidden, as ltj armsmoke)
             os.environ.pop("SLURM_JOB_ID", None)
-        return {"config": config, "seed": seed, "gen": gen, "train": train, "arms": arms, "cmp": cmp,
+        return {"config": config, "seed": seed, "waitdata": waitdata, "gen": gen, "train": train, "arms": arms, "cmp": cmp,
                 "report": report, "dryprep": dryprep}[a.cmd](a)
     except (Refused, L.Refused, S.Refused, F.Refused, H.Refused) as e:
         print("REFUSED: %s" % e, file=sys.stderr)

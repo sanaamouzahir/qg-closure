@@ -54,19 +54,19 @@ step() {  # name want cmd...
   "$@" > $W/C_${name}.log 2>&1; local r=$?
   grep -E "\[n2sf|REFUSED|Error|tree check|TREE CHECK|install check|loader isolation" $W/C_${name}.log | tail -8
   if [ $r = $want ] && ! grep -q "\[ltj\] tree check: OK" $W/C_${name}.log; then
-    case $name in seed|report) ;; *) r=91;; esac
+    case $name in seed|waitdata|report) ;; *) r=91;; esac
   fi
   res "C $name" $r $want
 }
 export N2SF_DRY=1
 step dryprep 0 $N2 dryprep
 step seed 0 $N2 seed
-step gen_out 0 $N2 gen --phase out --case TGV16
+step gen_out 0 $N2 gen --phase out --case TGV16       # stands in for the stop-fix job (the plain data + rows)
 grep -h '"label"' $W/C/out/gen/out/json/*/n2sf_gen/TGV16__summary.json 2>/dev/null | head -2
+step waitdata 0 $N2 waitdata
 step train_out 0 $N2 train --which out
 step gen_in 0 $N2 gen --phase in --case TGV16
 step train_in 0 $N2 train --which in
-step arms_plain 0 $N2 arms --which plain --case TGV16
 step arms_out 0 $N2 arms --which out --case TGV16
 step arms_in 0 $N2 arms --which in --case TGV16
 step cmp_rk4 0 $N2 cmp --case TGV16 --scheme rk4

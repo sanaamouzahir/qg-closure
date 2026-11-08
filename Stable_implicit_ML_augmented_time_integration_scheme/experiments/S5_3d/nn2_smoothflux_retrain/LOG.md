@@ -176,3 +176,21 @@ work) is read only: hfa reads its reference extension from run_ltj2's work (`--w
   Headers: the wrapper cannot reach their text, so N2SF_REPORT.md carries one line saying the new arms use g10s.
 - m1: the triple check's e_ref row now tests the pieces' e_ref_src values, stop_unified on (floor_knobs and switches), n_firstest 0.
 - m2: the rule row of the records tests the preset option only.
+
+## D5. 8 Nov: Sanaa, "training job: it should not generate the plain Picard again. And let's have it take 10 instead of 6, fallbacks included."
+- Recipe change AGAINST the old nets (66884ca4, 58901b3c: kmax 6, no piece records): pass cut kmax 6 -> 10 for the out-of-loop and
+  the in-loop data and training, fallback pieces included (k 1..10). `n2sf_names.KMAX` = 10; ml3d/g7/data.py's default stays 6
+  and a load at 6 is refused (per-run meta kmax vs iter_passes). The draw stays 18 + 18 per run: the record count is unchanged, only the
+  eligible passes widen. The trainer takes kmax from its command line; no array, feature, normaliser or band is sized by k
+  (features have no k input; the q-quota bands are by q).
+- The plain stages are removed from this job: the stop-fix job runs `n2sf.py gen --phase out` for both cases (same N2SF_OUT /
+  N2SF_POOL; it needs `seed` first for the reference records). New task `waitdata` (gate, after seed; train_out and cmp depend on
+  it): every rung's data marker and plain row must exist (else the task fails: a missing genuine input), then the plain
+  rows / ladders are byte-copied from gen/out into the eval folder (no overwrite, a differing copy is refused; sha in
+  json/.../seed/PLAIN_ROWS.json), because foc.arm_rows and the report read the eval folder only. This supersedes D2's m2
+  (reuse across folders) by Sanaa's order. The plain rows' walls include the recorder's overhead; costs are ledger counts
+  and locked prices, so they are unaffected.
+- Spool: the piece reservoir is unchanged (18 row files per run). A three-step attempt can spool up to 11 rows instead of 7, about
+  42 MB each: worst stored step 105 MB ctx + 11 x 42 = 567 MB vs 399 MB; worst run (33 stored steps) ~19 GB vs ~13 GB, transient.
+  In practice attempts reject in 2-3 passes. Device memory while a piece runs: up to 11 live rows x 33 MB = ~0.36 GB vs 0.23 GB.
+  Record files and host RAM are unchanged (same record count).

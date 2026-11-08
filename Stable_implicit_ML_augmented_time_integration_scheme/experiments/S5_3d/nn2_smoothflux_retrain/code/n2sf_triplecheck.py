@@ -63,7 +63,7 @@ def records(root):
 
         def read():
             nonlocal recs
-            recs = list(D.iter_passes(sp, root))
+            recs = list(D.iter_passes(sp, root, None, D.PER_RUN, NM.KMAX, D.SEED))
             return "%d records read back" % len(recs), len(recs) > 0
         guarded("records via data.iter_passes [%s]" % sp, where, read)
         if not recs:
@@ -73,6 +73,10 @@ def records(root):
             row("%s records [%s]" % (words, sp), where + " kind=" + kind, len(R), len(R) > 0)
             if not R:
                 continue
+            ks = [int(r["k"]) for r in R]
+            row("  k range, within kmax %d [%s %s]" % (NM.KMAX, words, sp), "_scalars k", (min(ks), max(ks)), max(ks) <= NM.KMAX)
+            n7 = sum(1 for x in ks if 7 <= x <= NM.KMAX)
+            row("  records with k 7..%d [%s %s]" % (NM.KMAX, words, sp), "_scalars k", "%d of %d" % (n7, len(ks)), n7 > 0)
             T = [r for r in R if "ustar" in r]
             row("  with target u* [%s %s]" % (words, sp), "r_<j>.npz ustar", "%d of %d" % (len(T), len(R)), len(T) > 0)
             for key in ("u", "dup", "kappa", "un"):
@@ -181,6 +185,14 @@ def arms(out):
         for k in found:
             if d.startswith(k):
                 found[k].append(p)
+    gen_runs = os.path.join(out, "gen", "out", "json", CAMP, "runs")
+    for p in found[NM.ARM_PLAIN]:
+        def s_(p=p):
+            g_ = os.path.join(gen_runs, os.path.basename(os.path.dirname(p)), os.path.basename(p))
+            with open(p, "rb") as a_, open(g_, "rb") as b_:
+                same = a_.read() == b_.read()
+            return "eval copy == gen/out row: %s" % same, same
+        guarded("plain row comes from gen/out, same bytes", "/".join(p.replace("\\", "/").split("/")[-2:]), s_)
     for arm, ps in found.items():
         row("arm rows [%s]" % arm, runs + "/%s*" % arm, len(ps), len(ps) > 0)
         for p in ps:

@@ -6,5 +6,6 @@ PRESET = "g10s"
 ARM_PLAIN = PRESET + "_plain"
 ARM_NET = PRESET + "_net"
 RULE_LABEL = "g7 + preset %s (rhem3.PRESETS['%s'])" % (PRESET, PRESET)
+KMAX = 10                  # Sanaa 8 Nov: "let's have it take 10 instead of 6, fallbacks included" (old nets: 6)
 OLD_RULE_WORDS = "old stop rule"
 NEW_RULE_WORDS = "new stop rule"

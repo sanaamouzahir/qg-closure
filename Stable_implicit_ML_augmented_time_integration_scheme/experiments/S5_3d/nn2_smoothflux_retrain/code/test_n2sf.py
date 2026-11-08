@@ -44,21 +44,21 @@ check("every loaded integrators / ml3d module is from the stamped tree (%d loade
 # ---- task graph
 cfg = N.task_config("PY")
 T = {t["id"]: t for t in cfg["tasks"]}
-want = ["seed", "gen_out:KHr_64", "gen_out:TGVL_64", "train_out", "gen_in:KHr_64", "gen_in:TGVL_64", "train_in",
-        "arms:KHr_64__plain", "arms:TGVL_64__plain",
+want = ["seed", "waitdata", "train_out", "gen_in:KHr_64", "gen_in:TGVL_64", "train_in",
         "arms:KHr_64__out", "arms:KHr_64__in", "arms:TGVL_64__out", "arms:TGVL_64__in", "report"] + \
        ["cmp:%s__%s" % (c, s) for s in ("rk3", "rk4", "ark3", "ark4") for c in ("KHr_64", "TGVL_64")]
 check("task ids (%d)" % len(T), sorted(T) == sorted(want))
-check("deps: gen_out <- seed; train_out <- every gen_out; gen_in <- train_out; train_in <- every gen_in",
-      T["gen_out:KHr_64"]["deps"] == ["seed"] and sorted(T["train_out"]["deps"]) == ["gen_out:KHr_64", "gen_out:TGVL_64"]
+check("deps: no plain stage in the job; waitdata <- seed; train_out <- waitdata; gen_in <- train_out; train_in <- every gen_in",
+      not any(t.startswith("gen_out") or t.endswith("__plain") for t in T) and T["waitdata"]["deps"] == ["seed"]
+      and T["train_out"]["deps"] == ["waitdata"]
       and T["gen_in:TGVL_64"]["deps"] == ["train_out"] and sorted(T["train_in"]["deps"]) == ["gen_in:KHr_64",
                                                                                              "gen_in:TGVL_64"])
 check("deps: arms out AND in <- train_in (no JAX arms beside training); cmp <- seed + both arms FINISHED ('~'); "
-      "report <- every cmp", T["arms:KHr_64__out"]["deps"] == ["train_in"] and T["arms:KHr_64__plain"]["deps"] == ["train_in"] and T["arms:TGVL_64__in"]["deps"] == ["train_in"]
-      and T["cmp:KHr_64__ark3"]["deps"] == ["seed", "~arms:KHr_64__plain", "~arms:KHr_64__out", "~arms:KHr_64__in"]
+      "report <- every cmp", T["arms:KHr_64__out"]["deps"] == ["train_in"] and T["arms:TGVL_64__in"]["deps"] == ["train_in"]
+      and T["cmp:KHr_64__ark3"]["deps"] == ["seed", "waitdata", "~arms:KHr_64__out", "~arms:KHr_64__in"]
       and sorted(T["report"]["deps"]) == sorted("~" + t for t in T if t.startswith("cmp:")))
-check("gate flag on the out-of-loop data tasks, arms flag on the arms tasks",
-      all(T[t].get("gate") for t in T if t.startswith("gen_out")) and all(T[t].get("arms") for t in T if
+check("gate flag on waitdata, arms flag on the arms tasks",
+      T["waitdata"].get("gate") and all(T[t].get("arms") for t in T if
                                                                          t.startswith("arms:")))
 check("every command is n2sf.py <task type's entry point>", all(t["cmds"][0][2] == os.path.abspath(N.__file__) and
                                                                  t["cmds"][0][3] == t["id"].split(":")[0].split("_")[0]
@@ -166,8 +166,8 @@ check("piece q_in when the gate is not evaluated (k 3): the rate", abs(q_rows[3]
 root = os.path.join(TMP, "records")
 summ = ND.write_run(sch, rec, root, case, 12, "out", t0, Tend, dt, steps, dict(note="toy"), None, log=lambda *_: None)
 D.set_variant("picard")
-recs_tr = list(D.iter_passes("train", root))
-recs_va = list(D.iter_passes("val", root))
+recs_tr = list(D.iter_passes("train", root, None, ND.PER_RUN, ND.KMAX, ND.SEED))
+recs_va = list(D.iter_passes("val", root, None, ND.PER_RUN, ND.KMAX, ND.SEED))
 check("data.iter_passes reads both split folders (train %d, val %d records)" % (len(recs_tr), len(recs_va)),
       len(recs_tr) + len(recs_va) == summ["picks_three"] + summ["picks_piece"] and recs_tr and recs_va)
 check("NO leakage: every val record is in the held-out third, no train record is",
@@ -179,18 +179,18 @@ check("records of both kinds, with u* (root of the step equation) and family TGV
       {r["kind"] for r in recs_tr} == {"three", "one"} and all("ustar" in r and r["family"] == "TGV"
                                                                for r in recs_tr + recs_va))
 from ml3d.g7 import train as TR  # noqa: E402
-kept = [TR.n2_record(r, None, 6, "picard")[0] for r in recs_tr]
+kept = [TR.n2_record(r, None, ND.KMAX, "picard")[0] for r in recs_tr]
 TR.SUBSTEPS[0] = False
-kept_off = [TR.n2_record(r, None, 6, "picard")[0] for r in recs_tr]
+kept_off = [TR.n2_record(r, None, ND.KMAX, "picard")[0] for r in recs_tr]
 TR.SUBSTEPS[0] = True
-kept_on = [TR.n2_record(r, None, 6, "picard")[0] for r in recs_tr]
+kept_on = [TR.n2_record(r, None, ND.KMAX, "picard")[0] for r in recs_tr]
 TR.SUBSTEPS[0] = False
 nP = sum(1 for r in recs_tr if r["kind"] == "one")
 check("the trainer's own filter: pieces skipped with SUBSTEPS off (%d), kept with SUBSTEPS on (the declared switch)" % nP,
       kept_off.count("keep") == len(recs_tr) - nP and kept_on.count("keep") == len(recs_tr))
 m = json.load(open(os.path.join(D.sdir(root, "val"), case, "N0012", "meta.json")))
-check("meta: recipe draw keys (per_run 18, kmax 6, seed 0, g7, draw rule), the split's thirds, finished",
-      (m["per_run"], m["kmax"], m["seed"], m["data_rule"], m["draw_rule"]) == (18, 6, 0, "g7", D.DRAW_RULE) and
+check("meta: draw keys (per_run 18, kmax 10, seed 0, g7, draw rule), the split's thirds, finished",
+      (m["per_run"], m["kmax"], m["seed"], m["data_rule"], m["draw_rule"]) == (18, 10, 0, "g7", D.DRAW_RULE) and
       m["window_split"]["thirds_in_split"] == [ND.VAL_THIRD[case]] and m["finished"] is True)
 check("spool removed by the caller only (write_run keeps it): rows and ctx still on disk", os.path.isdir(spool))
 rb = ND.rebuild_selfcheck(root, case, 12, "out")
@@ -245,13 +245,6 @@ try:
           av[av.index("--rungs") + 1] == "100,80,65,50,40,33,25,20" and av[av.index("--window-h") + 1] == "2000"
           and av[av.index("--arm") + 1] == NM.ARM_NET and NM.ARM_NET == "g10s_net"
           and av[av.index("--work") + 1] == os.environ["N2SF_SRC_WORK"])
-    a.which = "plain"
-    N.arms(a)
-    av = got[-1]
-    check("arms plain: g10s_plain, no net, the spec ladder, into the eval folder", "--net" not in av and
-          av[av.index("--arm") + 1] == "g10s_plain" and av[av.index("--out") + 1] == N.out_eval()
-          and av[av.index("--rungs") + 1] == "100,80,65,50,40,33,25,20")
-    a.which = "in"
     a.case, a.scheme = "TGVL_64", "ark3"
     got.clear()
     N.cmp(a)
@@ -297,14 +290,14 @@ s1 = open(os.path.join(G7, "g7port_stages.sh"), encoding="utf-8").read()
 s2 = open(os.path.join(G7, "g7port_stages_2PS.sh"), encoding="utf-8").read()
 ro, ri = N.recipe("out"), N.recipe("in")
 opt_o = "--variant $V --arch dil2t \\\n      --train train --val val --rate-weight --per-run $PER_RUN --kmax 6 --epochs 120 --seed 0"
-check("OUT recipe = g7port_stages.sh:75 (N2, picard, dil2t, train/val, rate weight, per-run 18, kmax 6, 120 ep, seed 0)",
+check("OUT recipe = g7port_stages.sh:75 except --kmax 10 (Sanaa 8 Nov; old nets 6)",
       opt_o in s1 and "PER_RUN=18" in s1 and ro[0] == "N2" and " ".join(ro[4:]).endswith(
-          "--variant picard --arch dil2t --train train --val val --rate-weight --per-run 18 --kmax 6 --epochs 120 --seed 0"))
+          "--variant picard --arch dil2t --train train --val val --rate-weight --per-run 18 --kmax 10 --epochs 120 --seed 0"))
 check("IN recipe = g7port_stages_2PS.sh:207 (N2loop --loop --after <OUT> ... --exclude-families SLABp)",
       'FF="--exclude-families $EXCLUDE_FAMILIES"' in s2 and "EXCLUDE_FAMILIES=${EXCLUDE_FAMILIES:-SLABp}" in s2 and
       "N2loop $NAME" in s2 and "--loop --after \"$OOF\" --rate-weight --per-run $PER_RUN --kmax 6 --epochs 120 --seed 0 $FF" in s2 and ri[0] == "N2loop" and
       ri[ri.index("--after") + 1] == N.model_dir("out") and "--loop" in ri and ri[-2:] == ["--exclude-families", "SLABp"]
-      and ri[ri.index("--epochs") + 1] == "120")
+      and ri[ri.index("--epochs") + 1] == "120" and ri[ri.index("--kmax") + 1] == "10")
 
 # ---- seed: byte copies, run_ltj2 untouched
 sj = N.jroot(os.environ["N2SF_SRC_OUT"])
@@ -398,7 +391,7 @@ for nm, phase in (("g10_plain__TGVL_64_N0065", "out"), ("g10_net__w66884ca4__TGV
         k: (v.get("ok"), v.get("compared_rate"), v.get("real_events"), v.get("error")) for k, v in rb_r.items()}),
         all(v.get("ok") for v in rb_r.values()) and sum(v.get("compared_rate", 0) for v in rb_r.values()) == 2 * n_att)
     sp_ = "train" if phase == "out" else "train_loop"
-    n_r = len(list(D.iter_passes(sp_, root_r)))
+    n_r = len(list(D.iter_passes(sp_, root_r, None, ND.PER_RUN, ND.KMAX, ND.SEED)))
     check("real %s: data.iter_passes loads its %s records (%d)" % (nm, sp_, n_r), n_r > 0)
 
 # ---- g10s (v2.1): a run with ACCEPTED full steps among the fallbacks: the replay's steps-trace path (p0 compared)
@@ -426,13 +419,13 @@ for f_ in os.listdir(os.path.join(D.sdir(root, "train"), case, "N0012")):     # 
 D.REBUILD_LOG.clear()
 raised = False
 try:
-    list(D.iter_passes("train", root_r))
+    list(D.iter_passes("train", root_r, None, ND.PER_RUN, ND.KMAX, ND.SEED))
 except ValueError:
     raised = True
 orig_runs = D.runs
 try:
     sk = N.isolate_runs()
-    got_r = list(D.iter_passes("train", root_r))
+    got_r = list(D.iter_passes("train", root_r, None, ND.PER_RUN, ND.KMAX, ND.SEED))
     check("isolation: unwrapped the bad run raises; wrapped it is left out with its reason, the healthy run loads "
           "(%d records, skipped %s)" % (len(got_r), [(x["label"], x["reason"][:50]) for x in sk]),
           raised and len(sk) == 1 and sk[0]["label"] == "N0065" and got_r and all(r["label"] == "N0099" for r in got_r))
@@ -460,6 +453,80 @@ finally:
     TRm._cli, TRm.check_model = orig_cli, orig_cm
     N.SKIPPED_RUNS.clear()
     D.runs = orig_runs
+
+# ---- kmax 10 (Sanaa 8 Nov), fallback pieces included
+check("kmax: the study's 10, the data lane's default untouched (6)", ND.KMAX == 10 and D.KMAX == 6)
+sc_ = dict(kind="one", sub_kind="fallback", k=10)
+check("kmax: a piece pass k 10 is eligible, k 11 is not, k 0 is not", ND.piece_eligible(sc_) and
+      not ND.piece_eligible(dict(sc_, k=11)) and not ND.piece_eligible(dict(sc_, k=0)))
+sp_k = os.path.join(TMP, "spool_k")
+rec_k = ND.GenRecorder(sp_k, 1.4, "out/TGVL_64/N0020", 0.0, 3.0, parent_dt=1.0, sch_ref=lambda: sch)
+rec_k.begin("main", fld())
+for k in (1, 6, 7, 10, 11):
+    rec_k.row(dict(k=k, u=fld(), dup=0.01 * fld(), dup_prev=0.01 * fld(), kappa=np.abs(fld()[0]), rate=0.5, q_in=0.5, q_unc=0.5,
+                   rho=0.5, Lfresh=1, placeholder=0, placeholder_rule="p_seed", net_on=0, dx=[0.1, 0.1, 0.1]))
+rec_k.end(False, "rate_gt1")
+rec_k.sub_begin("fallback", fld(), 0.5, 0.5, fld())
+for k in range(13):
+    rec_k.sub_row(dict(k=k, u=fld(), dup=0.01 * fld(), dup_prev=(None if k == 0 else 0.01 * fld()), kappa=np.abs(fld()[0]), rate=0.4,
+                       q_unc=0.4, rho=0.4, Lfresh=1, placeholder=int(k == 0), net_on=0, dx=[0.1, 0.1, 0.1], refreshed=0))
+rec_k.sub_end(True, "stop", fld())
+S_k = {k: fld() for k in ("u", "um", "uq", "f", "fm", "fq", "Jf")}
+S_k["t"] = 0.5
+rec_k.confirm(S_k, dict(S_k, t=1.5), False, True, 1.0)
+ks3 = sorted(int(x["k"]) for x in rec_k.cand if x["kind"] == "three")
+ksp = sorted(int(x["k"]) for x in rec_k.cand if x["kind"] == "one")
+check("kmax: recorder keeps attempt passes %s and piece passes up to %d (k 11+ never candidates)" % (ks3, max(ksp)),
+      ks3 == [1, 6, 7, 10] and max(ksp) == 10 and len(ksp) == 11)
+root_k = os.path.join(TMP, "records_k")
+ND.write_run(sch, rec_k, root_k, "TGVL_64", 20, "out", 0.0, 3.0, 1.0, [dict(kind="three_step_substep_fallback", t_from=0.5, n_retry=0,
+             n_predfb=0, attempt_rates=[])], dict(note="k"), None, log=lambda *_: None)
+rk_ = list(D.iter_passes("train", root_k, None, ND.PER_RUN, ND.KMAX, ND.SEED)) + list(D.iter_passes("val", root_k, None, ND.PER_RUN, ND.KMAX, ND.SEED))
+TR.SUBSTEPS[0] = True
+kept_k = [TR.n2_record(r, None, ND.KMAX, "picard")[0] for r in rk_ if int(r["k"]) > 6]
+TR.SUBSTEPS[0] = False
+check("kmax: records with k 7..10 load and pass the trainer's filter (%d of them)" % len(kept_k),
+      len(kept_k) > 0 and all(x == "keep" for x in kept_k))
+try:
+    list(D.iter_passes("train", root_k))
+    refused_k = False
+except ValueError:
+    refused_k = True
+check("kmax: a load at the data lane's default 6 is refused (iter_passes), so no path can mix them silently", refused_k)
+
+# ---- waitdata: the plain data comes from the stop-fix job
+rc_w = None
+try:
+    N.waitdata()
+except N.Refused as ex:
+    rc_w = str(ex)
+check("waitdata: a missing marker / row fails with the list (nothing trained on a partial set): %s" % str(rc_w)[:70],
+      rc_w is not None and "incomplete" in rc_w)
+for c_ in N.CASES:
+    for N_ in N.ladder(c_):
+        pw = N.H.run_path(N.out_gen("out"), NM.ARM_PLAIN, c_, N_)
+        os.makedirs(os.path.dirname(pw), exist_ok=True)
+        json.dump(dict(case=c_, N=N_, arm_id=NM.ARM_PLAIN, completed=False, status="ok"), open(pw, "w"))
+        os.makedirs(os.path.dirname(N.gen_marker("out", c_, N_)), exist_ok=True)
+        json.dump(dict(drawn=N_ != 20, kind="completed"), open(N.gen_marker("out", c_, N_), "w"))
+check("waitdata: full ladder present -> rc 0", N.waitdata() == 0)
+pw0 = N.H.run_path(N.out_gen("out"), NM.ARM_PLAIN, "KHr_64", 100)
+pe0 = N.H.run_path(N.out_eval(), NM.ARM_PLAIN, "KHr_64", 100)
+pr_ = json.load(open(os.path.join(N.jroot(N.out_eval()), "seed", "PLAIN_ROWS.json")))
+check("waitdata: plain rows are byte copies in the eval folder (where foc.arm_rows reads), sha recorded, rungs without records "
+      "listed (%d)" % pr_["n_not_drawn"], open(pw0, "rb").read() == open(pe0, "rb").read() and pr_["complete"] is True
+      and pr_["n_not_drawn"] == 2 and len(pr_["items"]) == 15)
+check("waitdata: idempotent", N.waitdata() == 0)
+with open(pw0, "a") as fh:
+    fh.write(" ")
+try:
+    N.waitdata()
+    ow_ = False
+except Exception as ex:                              # noqa: BLE001  bn.Refused
+    ow_ = "other bytes" in str(ex)
+check("waitdata: a differing eval copy is refused, never overwritten", ow_)
+with open(pe0, "rb") as fh:
+    open(pw0, "wb").write(fh.read())
 
 # ---- report on the seeded + toy rows
 import n2sf_report as RP  # noqa: E402
@@ -504,7 +571,7 @@ finally:
 
 # ---- report labels + the triple check on a tree of REAL run_ltj2 rows (renamed folders: the row shape is what is tested)
 rr2 = os.path.join(ej, "runs", NM.ARM_PLAIN, "KHr_64_N0100.json")
-os.makedirs(os.path.dirname(rr2))
+os.makedirs(os.path.dirname(rr2), exist_ok=True)
 json.dump(dict(json.load(open(rr)), arm_id=NM.ARM_PLAIN), open(rr2, "w"))
 RP.write(N.out_eval(), [N.out_gen("out")], N.models_root(), N.NAME, root, ("KHr_64", "TGVL_64"), N.OLD_AIDS)
 txt = open(os.path.join(N.out_eval(), "md", "N2SF_REPORT.md")).read()
