@@ -449,8 +449,8 @@ INJECT = (0, 3)                                          # g10s smoke: formula s
 
 def _inject_rejections(R3, which):
     """dry run only: formula steps in `which` raise StepFail before their attempt, so the real fallback runs and the
-    halves pieces exist on the toy (step 0: no accepted full step yet -> e_ref floor_only; step 3: after accepted steps
-    -> e_ref accepted_full_step)"""
+    halves pieces exist on the toy (step 0: no estimate yet -> e_ref source none; step 3: after accepted steps
+    -> e_ref source full_step)"""
     orig = R3.RHEM3._step_body
     box = {}
 

@@ -160,12 +160,12 @@ def eq_test(check):
     check("equal error: a broken N*-1 is a bracket", m["N_star"] == 12 and m["broke_N_star_minus_1"])
 
 
-GOOD_PIECE = dict(ok=True, stop_kind="floor", e_ref_src="floor_only", e_ref=None, e_piece=None, npass=4, h=0.5, depth=0, D=[1e-6, 1e-10],
+GOOD_PIECE = dict(ok=True, four_levels=False, est_prev=None, est_prev_h=None, stop_kind="floor", e_ref_src="none", e_ref=None, e_piece=None, npass=4, h=0.5, depth=0, D=[1e-6, 1e-10],
                   rates=[0.1], stop_value=[1e-11, None, 1e-10, 1e-10], stop_rule="unified")
 
 
 def good_row():
-    p2 = dict(GOOD_PIECE, stop_kind="theta", e_ref_src="accepted_full_step", e_ref=1e-7, e_piece=1e-9, npass=3)
+    p2 = dict(GOOD_PIECE, stop_kind="theta", e_ref_src="full_step", e_ref=1e-7, e_piece=1e-9, npass=3)
     return dict(case="KHr_64", N=10, arm_id=G.ARM, nsubfb=1, skip_counts=dict(n_skipped=0), ledger=dict(f=100), ledger_by_comp=dict(start=dict(f=3)),
                 err_T_rel_l2=1e-8, err_T_scheme_norm=2e-8, errors_rel_l2={"100": 1e-9, "200": 2e-9}, errors={"100": 1e-9, "200": 2e-9},
                 lean_monitor=dict(n_observed=5, rho_min=0.9, p_min=0.5, steps_with_theta_lt_1=0, faces_theta_lt_1_max=0.0),
