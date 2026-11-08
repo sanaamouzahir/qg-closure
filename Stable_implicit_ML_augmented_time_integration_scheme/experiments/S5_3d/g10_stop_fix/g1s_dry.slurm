@@ -38,6 +38,8 @@ env G1S_POOL=$P G1S_OUT=$O LTJ_NO_GPU_CHECK=1 G1S_STOP_AFTER_PREFLIGHT=1 LTJ_SIM
 S1=$(sig); [ "$S0" = "$S1" ]; res "B staging left the read-only sources unchanged (paths, sizes, mtimes)" $? 0
 find $W -maxdepth 5 -type l | head -5
 env G1S_POOL=$P G1S_OUT=$O LTJ_NO_GPU_CHECK=1 G1S_STOP_AFTER_PREFLIGHT=1 LTJ_SIM_DIR=$W/simBx LTJ_BUDGET=0.95 bash $GD/code/g1s_body.sh; res "B body refuses budget 0.95" $? 4
+# ---- B2. the short GPU check's config, to preflight
+env G1S_POOL=$P G1S_OUT=$W/outB2 G1S_RUN=run_g1c G1S_CHECK=1 LTJ_NO_GPU_CHECK=1 G1S_STOP_AFTER_PREFLIGHT=1 LTJ_SIM_DIR=$W/simB2 bash $GD/code/g1s_body.sh; res "B2 check body to preflight" $? 0
 # ---- C. every arms task fails -> exit 13 through the body (no jax)
 mkdir -p $W/simC
 env G1S_POOL=$W/poolC G1S_OUT=$W/outC LTJ_NO_GPU_CHECK=1 LTJ_SIM_DIR=$W/simC G1S_TEST_FAIL_ARMS=1 bash $GD/code/g1s_body.sh > $W/C.log 2>&1; res "C every arms task fails: job body exit 13" $? 13
@@ -46,8 +48,8 @@ tail -5 $W/C.log
 export JAX_PLATFORMS=cpu XLA_PYTHON_CLIENT_PREALLOCATE=false FOC_LASTFIELD=$P/lastfield/run_g1s LTJ_MON=$P/monitor/run_g1s LTJ_DUMP=$P/dumps/run_g1s
 export G1S_SNAP=$P/snapshot/run_g1s
 cd "$D"
-for arm in g10s_plain g10_plain; do
-  LTJ_JOB=2 $PY -B $GD/code/g1s.py armsmoke --out $O --work $P/work_smoke --arm $arm > $W/A_$arm.log 2>&1; g=$?
+for arm in g10s_plain g10_plain g10s_tight12_plain; do
+  G1S_CHECK=1 LTJ_JOB=2 $PY -B $GD/code/g1s.py armsmoke --out $O --work $P/work_smoke --arm $arm > $W/A_$arm.log 2>&1; g=$?
   grep -E "armsmoke|tree check|TREE CHECK|Error|REFUSED" $W/A_$arm.log | tail -20
   grep -q "\[ltj\] tree check: OK" $W/A_$arm.log || g=91
   res "A armsmoke $arm" $g 0

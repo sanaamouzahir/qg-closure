@@ -22,12 +22,13 @@ export HFA_MAINALL=$D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainall.sh
 export S5_SOLVE_TOL=1e-12 S5_PIECE_FLOOR=1e-9 S5_ENFORCE_ACFL=0 C3D_ARK3_RULED=1
 unset JAX_PLATFORMS
 POOL=${G1S_POOL:-/orcd/pool/005/sanaamz/S5_3d/g10_stop_fix}
-OUT=${G1S_OUT:-$MAIN/experiments/S5_3d/g10_stop_fix/run_g1s}
-WORK=$POOL/work/run_g1s
-export FOC_LASTFIELD=$POOL/lastfield/run_g1s LTJ_MON=$POOL/monitor/run_g1s LTJ_DUMP=$POOL/dumps/run_g1s
-export G1S_SNAP=$POOL/snapshot/run_g1s
-CASEROOT=$POOL/cases/run_g1s
-PRICE_LQ=$POOL/prices/run_g1s
+RUN=${G1S_RUN:-run_g1s}                                   # the short GPU check: G1S_RUN=run_g1c G1S_CHECK=1 (own folders)
+OUT=${G1S_OUT:-$MAIN/experiments/S5_3d/g10_stop_fix/$RUN}
+WORK=$POOL/work/$RUN
+export FOC_LASTFIELD=$POOL/lastfield/$RUN LTJ_MON=$POOL/monitor/$RUN LTJ_DUMP=$POOL/dumps/$RUN
+export G1S_SNAP=$POOL/snapshot/$RUN
+CASEROOT=$POOL/cases/$RUN
+PRICE_LQ=$POOL/prices/$RUN
 PRICE_HQ=$MAIN/experiments/S5_3d/fullT_group_meeting_plots_3d/run_fullT3d/prices/cost_breakeven_3d_like_1d   # job 27564772 tables (read only)
 ST=$OUT/state
 SEG="${SLURM_JOB_ID:-nojob}_${SLURM_RESTART_COUNT:-0}"
@@ -73,6 +74,11 @@ SPID=$!
 wait $SPID; src=$?
 SPID=""
 echo "== scheduler rc $src  $(date)"
+if [ "${G1S_CHECK:-}" = 1 ]; then                         # the short check: its own table, not the full report
+  $PY -B $GD/code/g1s.py checktable --out "$OUT" --price-root-hq "$PRICE_HQ" --price-root-lq "$PRICE_LQ" > "$OUT/log/checktable_$SEG.log" 2>&1
+  echo "== checktable rc $? (md/G10_FLOOR_CHECK.md; log/checktable_$SEG.log)"
+  exit $src
+fi
 # ---- 5. report + verify (no jax)
 $PY -B $GD/code/g1s.py report --out "$OUT" --price-root-hq "$PRICE_HQ" --price-root-lq "$PRICE_LQ" --final > "$OUT/log/report_$SEG.log" 2>&1; rrc=$?
 echo "== report rc $rrc (md/G10_STOP_FIX.md; log/report_$SEG.log)"

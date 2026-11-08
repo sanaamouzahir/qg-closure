@@ -224,8 +224,65 @@ def exit_path_test(check):
           and body.index("g1s.py verify") < body.rindex("exit $src"))
 
 
+def check_mode_test(check):
+    """the short GPU check: its task list, the tight arms, the disabled relative test, the table on synthetic rows"""
+    import g1c_table as GC
+    from integrators.scheme import rhem3 as R3
+    a = types.SimpleNamespace(py="PY", out="/o", work="/w", case_root="/c", code_root="/d", budget=0.92, margin_mib=2048, max_procs=8)
+    keep = G.CHECK
+    G.CHECK = True
+    try:
+        cfg = G.task_config(a)
+        ids = sorted(t["id"] for t in cfg["tasks"])
+        want = sorted(["fpcheck:%s" % c for c in G.CASES] + ["arms:%s:main" % c for c in G.CASES] +
+                      ["arms:%s:tight12" % c for c in G.CASES] + ["arms:KHr_64:tight11", "arms:TGVL_64:tight11"])
+        check("check mode: task list %d tasks" % len(ids), ids == want)
+        by = {t["id"]: t for t in cfg["tasks"]}
+        check("check mode: every task carries G1S_CHECK", all(t["env"].get("G1S_CHECK") == "1" for t in cfg["tasks"]))
+        cm = by["arms:TGC_64:tight12"]["cmds"][0]
+        check("check mode: control rung + arm + auto window", cm[cm.index("--rungs") + 1] == "1300" and
+              cm[cm.index("--arm") + 1] == "g10s_tight12_plain" and cm[cm.index("--window-h") + 1] == "auto")
+        G.check_arm("g10s_tight12_plain")
+        orig = R3.stop_unified
+        try:
+            G._tight_stop("g10s_tight12_plain")
+            check("tight control: a pass the relative test would stop continues (no e_ref seen)",
+                  R3.stop_unified(0.5, 1e-9, 1.0, 1.0, 0.1, 1e-12) == (False, None) and orig(0.5, 1e-9, 1.0, 1.0, 0.1, 1e-12)[1] == "theta")
+        finally:
+            R3.stop_unified = orig
+        sw = R3.preset_switches("g10s", {"newton_tol": 1e-12, "piece_floor": 1e-12})
+        check("tight control: floors in the preset override", sw["newton_tol"] == 1e-12 and sw["piece_floor"] == 1e-12 and sw["stop_unified"] == "on")
+    finally:
+        G.CHECK = keep
+    try:
+        G.check_arm("g10s_tight12_plain")
+        check("tight arm refused outside the check job", False)
+    except G.Refused:
+        check("tight arm refused outside the check job", True)
+    t = tempfile.mkdtemp()
+    snapk = os.environ.get(G.SNAP_ENV)
+    try:
+        out = os.path.join(t, "o")
+        os.environ[G.SNAP_ENV] = os.path.join(t, "snap")
+        for arm, root, nn in ((G.ARM, G.jroot(out), (80, 40)), ("g10s_tight12_plain", G.jroot(out), (80,)),
+                              (G.CONTROL_ARM, os.path.join(G.snap_root(out, "run_ltj2"), "json", G.CAMP), (80, 40))):
+            for N in nn:
+                r = dict(good_row(), N=N, arm_id=arm, dt_over_h_rk3=2000.0 / N, status="ok")
+                G.wjson(os.path.join(root, "runs", arm, "KHr_64_N%04d.json" % N), r)
+        rc = GC.main(["--out", out, "--price-root-hq", t, "--price-root-lq", t])
+        txt = open(os.path.join(out, "md", "G10_FLOOR_CHECK.md"), encoding="utf-8").read()
+        check("check table: rc 0, ratios + orders written, partial rows do not crash", rc == 0 and "g10s/tight12" in txt and "| 80 / 40 |" in txt and "1.000" in txt)
+    finally:
+        if snapk is None:
+            os.environ.pop(G.SNAP_ENV, None)
+        else:
+            os.environ[G.SNAP_ENV] = snapk
+        shutil.rmtree(t, ignore_errors=True)
+
+
 def run(check):
     config_test(check)
+    check_mode_test(check)
     stage_test(check)
     monitor_test(check)
     eq_test(check)
