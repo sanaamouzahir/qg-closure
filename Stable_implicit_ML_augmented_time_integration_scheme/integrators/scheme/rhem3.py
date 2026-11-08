@@ -798,6 +798,7 @@ class RHEM3(R2.RHEM2):
         if self._unified:
             assert o["rules"] == "g7" and o["piece_stop"] == "relative" and o["pass_accel"] == "off", (
                 "stop_unified needs rules g7, piece_stop relative, no Anderson")
+            assert o["first"] != "tight", "stop_unified: the tight first-step path has no unified stop (not wired)"
             self.floor_knobs["stop_unified"] = "on"      # (the key exists only under the rule: g10 records unchanged)
         self._eref_acc = None                            # piece_eref 'capped': (e, dt) of the last ACCEPTED formula step
         self.capcnt = {"n_cap_blocked": 0, "n_eref_capped": 0, "n_eref_uncapped": 0}   # record only
@@ -2731,7 +2732,9 @@ class RHEM3(R2.RHEM2):
                 self._V("axpy", n)
                 self._V("vop", n)
                 srate = min(1.0, float(st["crate_p"])) if it == 0 else (nd_D / ndD_prev if ndD_prev > 0 else 1.0)
-                fac = fac_g7(srate)
+                # stop_unified: a floor-only full step (no e_ref) has no carried rate at pass 0: q = 1, F = F(0.98) = 49
+                qs_ = 1.0 if (unified and e_prev is None and it == 0) else srate
+                fac = fac_g7(qs_)
                 bound = fac * nd_D
                 if it == 1 and math.isfinite(float(srate)):              # finite only (defect 1)
                     st["crate_p"] = max(0.3 * float(st["crate_p"]), srate)
@@ -2749,14 +2752,14 @@ class RHEM3(R2.RHEM2):
                     ent["reject"] = "diverged"
                     raise _Reject("diverged", it)
                 if unified:
-                    stop_now_, kind = stop_unified(srate, nd_D, e_prev, nu, theta, o["newton_tol"])
+                    stop_now_, kind = stop_unified(qs_, nd_D, e_prev, nu, theta, o["newton_tol"])
                 else:
                     stop_now_ = bound <= theta * e_prev or floor_ok
                     kind = "theta" if bound <= theta * e_prev else "floor"
                 if stop_now_:
                     ent["stop"] = kind
                     st["stop"].update(kind=kind, npass=it + 1, e_prev_used=float(e_prev) if e_prev is not None else None,
-                                      rate_stop=float(srate), stop_fac=float(fac))
+                                      rate_stop=float(qs_), stop_fac=float(fac))
                     if unified:
                         st["stop"]["e_ref_exists"] = e_prev is not None
                     self._pending_formula_stop = float(fac * nd_D)                    # record only
