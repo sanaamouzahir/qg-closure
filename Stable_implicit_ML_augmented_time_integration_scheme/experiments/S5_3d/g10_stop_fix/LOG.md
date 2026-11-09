@@ -85,3 +85,6 @@ Part 1 (this job, tree of this commit): the floor-check rungs (KH N 80/40/20, TG
 
 ## D-note, 8 Nov: Part 1 = job 28363683 (COMPLETED 1 h 19 m, 17/17 tasks rc 0, tree d92c1b91); Part 2 built
 Part 2 (Sanaa: "Part 2 uses the NEW rule ... SUBMIT NOW"): G1S_PART2=1, G1S_N2SF_TREE=<retrain tree s5_trees/1baf2d98>, G1S_RUN=run_g1s_p2, G1S_USE_N2SF_ROWS=1: tasks n2sf seed, then gen --phase out KHr_64 / TGVL_64 (full ladders, the retrain's recorder, its environment, cwd and S5_CODE_ROOT = that tree); rows in run_n2sf/gen/out, read by this job's report / verify. rhem3 of 1baf2d98 = this tree's (sha256 1cbd4950efe976ef0158...).
+
+## D-note, 8 Nov: Part 2 = job 28376919; chain check items
+Env of 28376919 verified (G1S_PART2=1, G1S_RUN=run_g1s_p2, G1S_N2SF_TREE=~/s5_trees/1baf2d98/Stable_implicit_ML_augmented_time_integration_scheme, G1S_USE_N2SF_ROWS=1, S5_CODE_ROOT 8e26e35d, -o set). Old-rule records and the 13 GB spool of cancelled 28338129 moved (not deleted) to run_n2sf/records_oldstop_cancelled_28338129 and spool_oldstop_cancelled_28338129 while 28376919 was PENDING. Future fix (not in the running job's tree): Part 2 exits 14 unless gen__KHr_64.rc and gen__TGVL_64.rc are both 0.

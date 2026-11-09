@@ -74,6 +74,12 @@ SPID=$!
 wait $SPID; src=$?
 SPID=""
 echo "== scheduler rc $src  $(date)"
+if [ "${G1S_PART2:-}" = 1 ] && [ "$src" = 0 ]; then         # Part 2: BOTH gen tasks must end rc 0 (the scheduler returns 0 when any task passes)
+  for c in KHr_64 TGVL_64; do
+    g=$(cat "$ST/rc/gen__$c.rc" 2>/dev/null || echo missing)
+    [ "$g" = 0 ] || { echo "== Part 2: gen $c rc $g: exit 14"; src=14; }
+  done
+fi
 $PY -B $GD/code/g1s.py checktable --out "$OUT" --price-root-hq "$PRICE_HQ" --price-root-lq "$PRICE_LQ" > "$OUT/log/checktable_$SEG.log" 2>&1
 echo "== checktable rc $? (md/G10_FLOOR_CHECK.md; log/checktable_$SEG.log)"
 # ---- 5. report + verify (no jax)
