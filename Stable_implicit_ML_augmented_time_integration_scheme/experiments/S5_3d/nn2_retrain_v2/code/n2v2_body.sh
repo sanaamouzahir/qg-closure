@@ -63,6 +63,7 @@ fi
 cd "$D"
 $PY -B $ND/code/n2v2.py config --py $PY --max-procs ${N2V2_MAX_PROCS:-8} --budget ${N2V2_BUDGET:-0.92} \
   --margin-mib ${N2V2_MARGIN_MIB:-2048} --write "$ST/config.json" || { echo "== STOP: config refused"; exit 4; }
+[ -n "${N2V2_NO_DISKCHECK:-}" ] && echo "== disk preflight SKIPPED (N2V2_NO_DISKCHECK: test only)" || $PY -B $ND/code/n2v2.py diskcheck || { echo "== STOP: disk preflight refused (nothing launched; LOG D3)"; exit 4; }
 $PY -B $D/experiments/S5_3d/lean_two_jobs/code/ltj_sched.py preflight --config "$ST/config.json" ${N2V2_SIM_DIR:+--sim $N2V2_SIM_DIR} \
   || { echo "== STOP: preflight refused (nothing launched)"; exit 4; }
 [ -n "${N2V2_STOP_AFTER_PREFLIGHT:-}" ] && { echo "== dry run: stop after the preflight ($(grep -c '"id"' $ST/config.json) tasks)"; exit 0; }

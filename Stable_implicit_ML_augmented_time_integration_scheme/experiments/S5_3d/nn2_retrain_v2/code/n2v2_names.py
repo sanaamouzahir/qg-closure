@@ -25,6 +25,7 @@ SHARE_RULE = "measured"              # 'measured' (gate-open attempt passes / al
 # ---- disk (review 6): MB per record (compressed npz, float32) and per running run's spool, for the free-space check
 REC_MB = 45.0
 SPOOL_MB_RUN = 40000.0
+MEMMAP_MB_REC = 24.0                 # one memmap row: 19 field channels + 5 target channels, float32, 64^3
 # ---- C2 / A1 / A3 targets (review 1: thresholds relative to the MEASURED floor of the piece map, task floorprobe)
 FLOOR_DEFAULT = 3e-11                # used only when no floor probe exists for the case (recorded as 'default')
 FLOOR_PROBE_PIECES = 20              # accepted fallback pieces continued per probe run

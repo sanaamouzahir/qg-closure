@@ -27,6 +27,9 @@ Changelog: 0.2 -> 0.3 (fresh review of 349ac74b; each a declared change, needs S
   memmaps store 19 field channels + (n, 4) constants (broadcast at load, X23); a free-space check before every data task
   (a hard stop only when free < the task's estimate; the quota recorded).
 - R7 honest wall estimate (LOG).
+- DISK DECISION FOR SANAA (LOG D3): the job needs ~575 GB, the pool had 259 GB free on 9 Nov. Options: (a) free space /
+  another filesystem; (b) smaller per-window quotas (e.g. 30 / 15: ~310 GB, fit set ~3.3x v1); (c) EXACT_DIAG < 1;
+  (d) RECORD_STATES off. A whole-job disk preflight refuses before any data is generated.
 - minors: test_both = the headline test, test_rung secondary (same time windows as training); no pooled rows in the EV
   tables (per case x rung x third x kind, and per case x rung x kind); a missing / mismatching comparison net is a loud
   failure in the log and the report (rc unchanged); net B's directory from the earlier runs' scripts.

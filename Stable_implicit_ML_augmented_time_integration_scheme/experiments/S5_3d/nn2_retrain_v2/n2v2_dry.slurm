@@ -35,7 +35,7 @@ res "A v1 test_n2sf (old entry points)" $a 0
 for B in 0.92 0.95; do
   want=0; [ $B = 0.95 ] && want=4
   env N2V2_OUT=$W/B$B/out N2V2_POOL=$W/B$B/pool N2V2_LASTFIELD=$W/B$B/lf N2V2_MON=$W/B$B/mon N2V2_DUMP=$W/B$B/dump \
-      N2V2_NO_GPU_CHECK=1 N2V2_STOP_AFTER_PREFLIGHT=1 N2V2_SIM_DIR=$W/B$B/sim N2V2_BUDGET=$B bash $ND/code/n2v2_body.sh \
+      N2V2_NO_GPU_CHECK=1 N2V2_NO_DISKCHECK=1 N2V2_STOP_AFTER_PREFLIGHT=1 N2V2_SIM_DIR=$W/B$B/sim N2V2_BUDGET=$B bash $ND/code/n2v2_body.sh \
       > $W/B$B.log 2>&1
   r=$?; tail -2 $W/B$B.log; res "B body to preflight, budget $B" $r $want
 done

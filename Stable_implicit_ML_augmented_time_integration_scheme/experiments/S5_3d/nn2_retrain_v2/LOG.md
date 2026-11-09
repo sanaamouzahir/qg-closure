@@ -124,3 +124,19 @@ Peak ~0.55-0.6 TB. Switches to shrink: EXACT_DIAG (the y_exact column), RECORD_S
 4. On ORCD: the floor probe (in the job and in the dry run), the dry run itself, the v1 / A / B model dirs.
 5. The a-posteriori arms with the v2 nets: a follow-up job (not built here).
 6. Production preset: N2V2_PRESET (g10s with its pass-1 stop defect, or g10).
+
+## D3. 9 Nov: deployed 356b3fd2; CPU dry run submitted (lead's slot); disk is a DECISION FOR SANAA
+- Deploy: /home/sanaamz/s5_trees/356b3fd2/ (DEPLOY OK 495 files). The four comparison nets exist with the expected
+  weights sha prefixes (net B 14ac168d = n2rt/models/n2rt_A_newdata; net A 66884ca4; v1 out 8395a6bb; v1 in 5426eafa).
+- Dry run: job 28498041 (n2v2_dry.slurm on tree 356b3fd2).
+- Disk: the pool (/orcd/pool/005/sanaamz, 1.0 T) had 259 GB free on 9 Nov; the job needs ~575 GB (code:
+  n2v2.job_disk_need_mb: records out 223 / in 113, memmaps 63 / 96, spool 80 GB). The builder does NOT change the plan.
+  New (after 356b3fd2): `n2v2.py diskcheck` runs in the job body BEFORE the scheduler (nothing launched, exit 4) and refuses
+  when free + what the run folder already holds < the whole job's estimate; the per-task check stays as a second guard.
+  DECISION FOR SANAA (one or a mix):
+  (a) free ~320+ GB on the pool (or point N2V2_POOL_BASE at another filesystem with room);
+  (b) smaller per-window quotas (PER_WINDOW out 55 / in 28 -> e.g. 30 / 15: ~310 GB; the fit set falls to ~960 records,
+      3.3x v1 instead of 6x);
+  (c) EXACT_DIAG < 1 (the v1-target diagnostic column y_exact on a fraction of the solves: saves ~5 MB per record
+      without it and its exact NK solve);
+  (d) RECORD_STATES off (no u* - u_k / Lpt - u_k per record: saves ~10 MB per record; loses A1's stored states).

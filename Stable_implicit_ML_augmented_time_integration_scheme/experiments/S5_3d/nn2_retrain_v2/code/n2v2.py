@@ -103,6 +103,50 @@ def apply_floor(case):
     return V.thresholds()
 
 
+def job_disk_need_mb():
+    """the WHOLE job's pool estimate (MB): every record of both phases, the memmaps of both training rounds (fit +
+    select sets, 2/3 + 1/3 of the training rungs' records), and two concurrent runs' spool"""
+    out = {}
+    n_rec = {}
+    for ph in ("out", "in"):
+        n_rec[ph] = sum(len(ladder(c)) * NM.N_WINDOWS * V.per_window(ph) for c in N.cases())
+        out["records_" + ph] = n_rec[ph] * NM.REC_MB
+    tr = {ph: sum((len(ladder(c)) - len([n for n in ladder(c) if n in NM.HOLDOUT_RUNGS.get(c, ())])) * NM.N_WINDOWS *
+                  V.per_window(ph) for c in N.cases()) for ph in ("out", "in")}
+    out["memmaps_out"] = tr["out"] * NM.MEMMAP_MB_REC
+    out["memmaps_in"] = (tr["out"] + tr["in"]) * NM.MEMMAP_MB_REC
+    out["spool"] = 2 * NM.SPOOL_MB_RUN
+    out["total"] = sum(out.values())
+    return out
+
+
+def diskcheck(_a):
+    """the job's free-space preflight (n2v2_body.sh step 2, BEFORE any task generates data): exit 2 (the body stops
+    with 4, nothing launched) when the pool's free space is below the whole job's estimate minus what this run folder
+    already holds (a requeued job keeps its records).  An OOM-type check: the only hard stop added (spec R6)."""
+    import shutil as sh_
+    need = job_disk_need_mb()
+    held = 0.0
+    for dp, _dn, fn in os.walk(N.pool()):
+        for f in fn:
+            try:
+                held += os.path.getsize(os.path.join(dp, f)) / 1e6
+            except OSError:
+                pass
+    du = sh_.disk_usage(N.pool())
+    rec = dict(need_mb=need, held_by_this_run_mb=held, free_mb=du.free / 1e6, total_mb=du.total / 1e6,
+               rule="refuse when free + held < need total", utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    N.wjson(os.path.join(N.jroot(N.out_eval()), "n2v2_disk", "job_preflight.json"), rec)
+    say("disk preflight: need %.0f GB (records out %.0f / in %.0f, memmaps %.0f / %.0f, spool %.0f), this run holds %.0f "
+        "GB, free %.0f GB" % (need["total"] / 1e3, need["records_out"] / 1e3, need["records_in"] / 1e3,
+                              need["memmaps_out"] / 1e3, need["memmaps_in"] / 1e3, need["spool"] / 1e3, held / 1e3,
+                              du.free / 1e9))
+    if du.free / 1e6 + held < need["total"]:
+        raise Refused("disk preflight: the job needs ~%.0f GB on %s, free %.0f GB + %.0f GB already held: decision for "
+                      "Sanaa (LOG D3)" % (need["total"] / 1e3, N.pool(), du.free / 1e9, held / 1e3))
+    return 0
+
+
 def disk_check(phase, case):
     """review 6: free space on the pool before a data task.  Record only (json), EXCEPT a hard stop when the free
     space is below the task's estimate (an OOM-type preflight): rungs x 6 windows x PER_WINDOW x REC_MB + one run's
@@ -594,7 +638,8 @@ def main(argv=None):
     import argparse
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("config", "seed", "floorprobe", "gen", "train", "evalnets", "report", "dryprep"))
+    ap.add_argument("cmd", choices=("config", "diskcheck", "seed", "floorprobe", "gen", "train", "evalnets", "report",
+                                    "dryprep"))
     ap.add_argument("--phase", default=None)
     ap.add_argument("--case", default=None)
     ap.add_argument("--which", default=None)
@@ -614,7 +659,7 @@ def main(argv=None):
         if dry():
             N.register_dry()
             os.environ.pop("SLURM_JOB_ID", None)
-        return {"config": config, "seed": N.seed, "floorprobe": floorprobe, "gen": gen, "train": train, "evalnets": evalnets, "report": report,
+        return {"config": config, "diskcheck": diskcheck, "seed": N.seed, "floorprobe": floorprobe, "gen": gen, "train": train, "evalnets": evalnets, "report": report,
                 "dryprep": N.dryprep}[a.cmd](a)
     except (Refused, L.Refused, S.Refused, F.Refused, H.Refused) as e:
         print("REFUSED: %s" % e, file=sys.stderr)
