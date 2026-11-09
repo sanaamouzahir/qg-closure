@@ -406,8 +406,34 @@ def t_report_and_check():
               SC.main(["--dry-root", td, "--out", td, "--case-root", td, "--require", "G"]) == 1)
 
 
+def t_review():
+    """fresh review of d4b45c8a (8 Nov): lamprobe summary, refusals"""
+    S_ = SH.lam_summary([("u0", 1.0e4), ("T", 2.6e4)], 1.9e-4)
+    check("lam_summary: ratios to u0, lambda h/k, the 2.51 bound flags", abs(S_[1]["ratio_to_u0"] - 2.6) < 1e-12
+          and abs(S_[0]["lam_h_over_2"] - 0.95) < 1e-12 and not S_[0]["h_over_2_exceeds_bound"]
+          and S_[1]["h_over_2_exceeds_bound"] is False and abs(S_[1]["lam_h_over_2"] - 2.47) < 1e-12
+          and SH.lam_summary([("u0", 3e4)], 1.9e-4)[0]["h_over_2_exceeds_bound"] is True
+          and SH.lam_summary([("u0", 3e4)], 1.9e-4)[0]["h_over_4_exceeds_bound"] is False)
+    os.environ["LTJ_JOB"] = "3"
+    for cmd in ("refresume", "selftest", "armsmoke"):
+        check("%s refused (ltj's SHV/TGC branches would build TGC)" % cmd, SH.main([cmd, "--case", "SHC_64"]) == 2)
+    check("lamprobe refused for another case", SH.main(["lamprobe", "--case", "SHV_64", "--root", "x"]) == 2)
+    os.environ.pop("LTJ_CASE_ROOT", None)
+    check("lamprobe refused without LTJ_CASE_ROOT", SH.main(["lamprobe", "--root", "x"]) == 2)
+    check("arms refused unless --rungs auto --window-h auto", SH.main(
+        ["arms", "--case", "SHC_64", "--arm", "g10_plain", "--rungs", "4,3", "--window-h", "auto"]) == 2 and SH.main(
+        ["arms", "--case", "SHC_64", "--arm", "g10_plain", "--rungs", "auto", "--window-h", "8"]) == 2)
+    with tempfile.TemporaryDirectory() as td:
+        os.environ["SHC_DRY"] = "1"
+        check("drywindow without a record under a dry root -> rc 2 (REFUSED, no traceback)",
+              SH.main(["drywindow", "--case-root", os.path.join(td, "dry"), "--window", "8", "--rungs", "4,3"]) == 2)
+        os.environ.pop("SHC_DRY", None)
+    check("ljc.Refused is in shc.main's refusal tuple", "LJ.Refused" in open(SH.__file__, encoding="utf-8").read())
+    os.environ.pop("LTJ_JOB", None)
+
+
 def main():
-    for f in (t_config, t_patches, t_wire_subprocess, t_ljc, t_shv_unchanged, t_drywindow, t_report_and_check):
+    for f in (t_review, t_config, t_patches, t_wire_subprocess, t_ljc, t_shv_unchanged, t_drywindow, t_report_and_check):
         try:
             f()
         except Exception as ex:                          # noqa: BLE001

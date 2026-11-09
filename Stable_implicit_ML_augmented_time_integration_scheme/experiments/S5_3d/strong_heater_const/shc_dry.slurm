@@ -7,6 +7,7 @@
 #SBATCH --requeue
 #SBATCH --open-mode=append
 #SBATCH -J shc_dry
+#SBATCH -o /orcd/pool/005/sanaamz/S5_3d/strong_heater_const/dry/shc_dry.%j.log
 # CPU dry run of the SHC job (constant-density strong heater SHC_64; LOG.md).  No GPU.  Every stage is idempotent under a
 # requeue (W is keyed on the job id; setup / ref / arms / comparators reuse their records).
 #   sbatch -o /orcd/pool/005/sanaamz/S5_3d/strong_heater_const/dry/shc_dry.%j.log --export=ALL,S5_CODE_ROOT=<tree> shc_dry.slurm
@@ -15,6 +16,9 @@
 #      REFUSING an oversubscribed budget (LTJ_BUDGET 0.95 -> rc 4)
 #   D  `setup SHC_64` with LJC_DRY=1 on CPU: real JAX-Fluids u(0), h_RK3, window, rung table, heater check, IC numbers
 #   E  shc.py fluxcheck: smooth flux + spos sigma 0.5 on the REAL f of SHC_64 at u(0): finite f, min rho / p, theta<1
+#   L  RECORD ONLY (review M1): shc.py lamprobe on a REAL setup (full window, own case root): smooth flux + spos, the
+#      48 h_RK3 warm-up and RK3 h/4 over the window with the probe; lambda_max(J) at u0 / end of warm-up / mid / T;
+#      lambda h/2, h/4, h/8 vs RK3's 2.51 (does the reference's h/2 leg stay stable as the heater raises T?)
 #   S  (cheap) g1s armsmoke on TGV16 for g10s_plain (injected fallbacks: pieces, stop kinds, e_ref sources) + g10_plain
 #   G  a SMALL REAL RUN of SHC_64 through the job's own entry points: a real (non-dry) setup into a dry case root, the
 #      window shrunk by shc.py drywindow (dry only, recorded), the L40S-rule price table on CPU, the real ref (checkpoints
@@ -69,6 +73,13 @@ if ! skip E; then
   res "E fluxcheck SHC_64 (smooth flux + spos sigma 0.5, real f at u(0))" $g 0; grep -E "fluxcheck|REFUSED|Error|tree check" $W/E.log | tail -5
   REQ="$REQ,E"
 fi
+# ---- L (record only, early: its answer decides whether the reference's h/2 leg survives the heated core)
+if ! skip L; then
+  LTJ_CASE_ROOT=$W/L/cases $SHC setup --case SHC_64 > $W/L0_setup.log 2>&1; res "L0 real setup SHC_64 (own case root, full window)" $? 0
+  grep -E "\[ljc" $W/L0_setup.log | tail -8
+  LTJ_CASE_ROOT=$W/L/cases $SHC lamprobe --case SHC_64 --root $W/L > $W/L.log 2>&1; res "L lamprobe (record only)" $? 0
+  grep -E "lamprobe|REFUSED|Error" $W/L.log | tail -10; REQ="$REQ,L"
+fi
 # ---- S (cheap): pieces / stop kinds / e_ref sources of g10s on TGV16 (the low-q tiny SHC run has no fallback)
 if ! skip S; then
   for arm in g10s_plain g10_plain; do
@@ -116,7 +127,7 @@ fi
 # ---- H: the triple check
 PRARG=""; [ "${SHC_DRY_PRICES:-1}" = 1 ] && PRARG="--price-root $W/G/prices"     # no price stage: cost rows NOT EXERCISED
 $SHC checktable --dry-root $W --out $W/G/out --case-root $W/G/cases $PRARG --setup-dry-root $W/D/cases \
-  --fluxcheck-root $W/E/fc --require "${REQ#,}" > $W/H.log 2>&1; res "H checktable (no ABSENT among the run stages ${REQ#,})" $? 0
+  --fluxcheck-root $W/E/fc --lamprobe-root $W/L --require "${REQ#,}" > $W/H.log 2>&1; res "H checktable (no ABSENT among the run stages ${REQ#,})" $? 0
 cat $W/H.log
 echo "== SUMMARY $(date)"
 for x in "${R[@]}"; do echo "== $x"; done

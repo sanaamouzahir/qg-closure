@@ -23,6 +23,8 @@ Commands (LTJ_JOB must be 3 in every jax process):
   <jax py> -B shc.py ident|setup|prices|ref|ark3|cmp ...      ltj.main, unchanged
   <jax py> -B shc.py arms --out O --work W --case SHC_64 --arm g10_plain|g10s_plain --rungs auto --window-h auto
   <jax py> -B shc.py fluxcheck --root R                       (CPU dry run) smooth flux + spos on the REAL f of SHC_64
+  <jax py> -B shc.py lamprobe --case SHC_64 --root R          (record only) lambda_max(J) along the warm-up + h/4 window
+                                                               from the REAL setup record (LTJ_CASE_ROOT), vs RK3's 2.51
   python -B shc.py drywindow --case-root CR --window W --rungs a,b   (dry run only, SHC_DRY=1) a tiny window, recorded
   python -B shc.py report --out OUT --price-root P --work W [--sched-state S] [--final]   (no jax) ltj report + both arms
   python -B shc.py checktable --dry-root R --out O --case-root CR --price-root P --require D,E,G   (no jax) dry triple check
@@ -43,6 +45,7 @@ for _d in (os.path.join(S5, "lean_two_jobs", "code"), os.path.join(S5, "g10_stop
     if _d not in sys.path:
         sys.path.insert(0, _d)
 import g1s as G1  # noqa: E402  (imports ltj: sfc -> foc -> lowq -> hfa ... no jax; installs the Monitor.dump fix)
+import ljc as LJ  # noqa: E402  (pure python at import)
 
 L = G1.L
 S, F, H = L.S, L.F, L.H
@@ -242,6 +245,104 @@ def drywindow(a):
     return 0
 
 
+# ------------------------------------------------------------------------------------------------ lamprobe (record only)
+RK3_BOUND = 2.51                                         # RK3's real-axis stability bound (the h_RK3 rule's 2.51)
+
+
+def lam_summary(lams, h, bound=RK3_BOUND):
+    """lams: [(where, lambda_max)] (the first = u0) -> per point: lambda / lambda(u0) and lambda h / k for k = 2, 4, 8
+    (the reference legs h/2, h/4, h/8) against the RK3 bound; pure (laptop test)"""
+    l0 = lams[0][1] if lams else None
+    out = []
+    for w, lam in lams:
+        out.append(dict(where=w, lambda_max=lam, ratio_to_u0=(lam / l0) if (l0 and lam is not None) else None,
+                        **{"lam_h_over_%d" % k: (lam * h / k) if lam is not None else None for k in (2, 4, 8)},
+                        **{"h_over_%d_exceeds_bound" % k: (lam is not None and lam * h / k > bound) for k in (2, 4, 8)}))
+    return out
+
+
+def lamprobe(a):
+    """RECORD ONLY (review M1, 8 Nov: at u(0) the core T = 1 is heat-dominated; the heater raises T and kappa ~ T^3, so the
+    reference's h/2 leg may approach RK3's 2.51).  From the REAL setup record of this case root (full window, never a
+    drywindow record): smooth flux (d by sfc's rule at the start) + spos sigma 0.5 + the probe exactly as the ref process
+    installs them (ltj.install_x verify True), the 48 h_RK3 warm-up at h/4, then RK3 at h/4 over the window with the probe
+    every step; lambda_max(J) of the smooth-flux f (40 power iterations, seed 7001 = ljc._power) at u0, the end of the
+    warm-up, mid-window and T.  Changes no rule, no h, no flux: it measures.  Writes <root>/lamprobe_SHC_64.json."""
+    import ljc
+    jax = ljc._jax()
+    import jax.numpy as jnp
+    import numpy as np
+    from integrators.baseline import rk3 as RK
+    root = os.environ.get(L.CASE_ROOT_ENV)
+    rec = ljc.load_record(root, CASE) if root else None
+    if not (rec and rec.get("complete") is True):
+        raise Refused("lamprobe: no complete setup record of %s under %s=%s" % (CASE, L.CASE_ROOT_ENV, root))
+    if "dry_override" in rec:
+        raise Refused("lamprobe: the record under %s is a drywindow (shrunk) record; run it on the real window" % root)
+    case = ljc.build_case(CASE)
+    g = float(case.cx.gas[0])
+    d = S.SOFT_D * S.mean_sound_speed(np.asarray(case.u0), g, np)
+    inst = L.install_x(case, jax, jnp, d, case.u0, verify=True)
+    h, W = float(case.h), int(rec["window"])
+    nwarm = 4 * S.WARM_H
+    step = RK.make_rk3(case.prob._f, jit=jax.jit)
+    jv = case.prob.jvp
+    lams, series, t1 = [], [], time.perf_counter()
+
+    def lam(where, u):
+        v = float(ljc._power(jv, u))
+        lams.append((where, v))
+        say("lamprobe %s: lambda_max %.6g (lambda h/2 %.4g, h/4 %.4g, h/8 %.4g; bound %.2f)" % (where, v, v * h / 2,
+                                                                                            v * h / 4, v * h / 8, RK3_BOUND))
+
+    def obs(k, u):
+        x = np.asarray(u)
+        rho, _vel, p, T = ljc.primitives(x)
+        pr = [float(z) for z in case.ltj_probe(u)]
+        series.append([k, pr[0], pr[1], pr[2], pr[3], pr[4], pr[5], float(np.nanmax(T))])
+        return pr[0] == 1.0 and pr[1] == 1.0
+    lam("u0", case.u0)
+    u, ok, k = case.u0, True, 0
+    obs(0, u)
+    for _ in range(nwarm):
+        u = step(u, h / 4)
+        k += 1
+        if not obs(k, u):
+            ok = False
+            break
+    if ok:
+        lam("end of warm-up (48 h_RK3)", u)
+        for c in range(1, W + 1):
+            for _ in range(4):
+                u = step(u, h / 4)
+                k += 1
+                if not obs(k, u):
+                    ok = False
+                    break
+            if not ok:
+                break
+            if c == W // 2:
+                lam("mid-window (c %d)" % c, u)
+        if ok:
+            lam("T_window (c %d)" % W, u)
+    S_ = np.asarray(series)
+    summ = lam_summary(lams, h)
+    out = dict(case=CASE, record=ljc.record_path(root, CASE), h_rk3=h, window=W, warm_steps_h4=nwarm, steps_h4=k,
+               completed=ok, first_nonfinite_step=None if ok else k, rk3_bound=RK3_BOUND, lambda_points=summ,
+               any_leg_exceeds_bound={"h/%d" % kk: any(x["h_over_%d_exceeds_bound" % kk] for x in summ) for kk in (2, 4, 8)},
+               rho_min=float(np.nanmin(S_[:, 3])), p_min=float(np.nanmin(S_[:, 4])), T_max_core=float(np.nanmax(S_[:, 7])),
+               T_max_at_u0=float(S_[0, 7]), steps_theta_lt_1=int(np.sum(S_[:, 5] > 0)),
+               faces_theta_lt_1_max=float(np.nanmax(S_[:, 5])), flux_limiter_steps=int(np.sum(S_[:, 6] > 0)),
+               smooth_flux=dict(d=d, d_repr=repr(d), install_label=inst.get("label")), sigma=L.SIGMA,
+               lambda_rule="lambda_max of the smooth-flux + spos f's Jacobian (prob.jvp), ljc._power: 40 iterations, seed 7001",
+               wall_s=time.perf_counter() - t1, note="RECORD ONLY: no rule, h or flux changed", job=os.environ.get("SLURM_JOB_ID"))
+    H.wjson(os.path.join(a.root, "lamprobe_%s.json" % CASE), out)
+    say("lamprobe %s: %s after %d h/4 steps; T max %.4g (u0 %.4g); min rho %.4g, min p %.4g; legs above the RK3 bound: %s" % (
+        CASE, "completed" if ok else "NON-FINITE", k, out["T_max_core"], out["T_max_at_u0"], out["rho_min"], out["p_min"],
+        out["any_leg_exceeds_bound"]))
+    return 0
+
+
 # ------------------------------------------------------------------------------------------------ CLI
 def _ap(argv, spec):
     import argparse
@@ -281,7 +382,19 @@ def main(argv=None):
             rc2 = SR.write(a.out, a.price_root, a.work)
             say("report: ltj report rc %s, both-arms table rc %s" % (rc, rc2))
             return 1 if (rc or rc2) else 0
+        if cmd in ("refresume", "selftest", "armsmoke"):
+            raise Refused("%s: not an SHC command (ltj.py fluxcheck / refresume branch on SHV_64 vs TGC and would build "
+                          "a TGC context for SHC_64; use shc.py fluxcheck / lamprobe)" % cmd)
         _need_job()
+        if cmd == "lamprobe":
+            a = _ap(argv, [("case", dict(default=CASE)), ("root", dict(required=True))])
+            if a.case != CASE:
+                raise Refused("lamprobe: case %r (this job: %s only)" % (a.case, CASE))
+            G1.atexit_tree()
+            if not os.environ.get(L.CASE_ROOT_ENV):
+                raise Refused("lamprobe needs %s (the case root of a REAL, complete setup record)" % L.CASE_ROOT_ENV)
+            L.wire(JOB)
+            return lamprobe(a)
         if cmd == "fluxcheck":
             G1.atexit_tree()
             if not os.environ.get(L.CASE_ROOT_ENV):
@@ -292,6 +405,8 @@ def main(argv=None):
             arm, c = L._opt(argv, "--arm"), L._opt(argv, "--case")
             if c != CASE:
                 raise Refused("arms: case %r (this job: %s only)" % (c, CASE))
+            if L._opt(argv, "--rungs") != "auto" or L._opt(argv, "--window-h") != "auto":
+                raise Refused("arms: --rungs auto and --window-h auto only (the ladder of the setup record)")
             check_arm(arm)
             ok, pw = check_patches()
             if not ok:
@@ -308,7 +423,7 @@ def main(argv=None):
                 raise Refused("ark3: --arm-prefix must be %r (both arms' rows)" % ARK3_PREFIX)
             return L.main(argv)
         raise Refused("unknown command %r" % cmd)
-    except (Refused, G1.Refused, L.Refused, S.Refused, F.Refused, H.Refused) as e:
+    except (Refused, G1.Refused, L.Refused, LJ.Refused, S.Refused, F.Refused, H.Refused) as e:
         print("REFUSED: %s" % e, file=sys.stderr)
         return 2
 

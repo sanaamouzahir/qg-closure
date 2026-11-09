@@ -100,6 +100,7 @@ def main(argv=None):
     ap.add_argument("--price-root", default=None)
     ap.add_argument("--setup-dry-root", default=None)
     ap.add_argument("--fluxcheck-root", default=None)
+    ap.add_argument("--lamprobe-root", default=None)
     ap.add_argument("--require", default="")
     a = ap.parse_args(argv)
     t = T([x for x in a.require.split(",") if x])
@@ -119,6 +120,17 @@ def main(argv=None):
         (fc.get("f_finite_smooth"), pr.get("finite_f")), fc.get("f_finite_smooth") is True and pr.get("finite_f") == 1.0)
     t.q("E", "min rho / min p / faces theta<1 at u(0)", "fluxcheck:probe_at_u0", (pr.get("rho_min"), pr.get("p_min"),
         pr.get("faces_theta_lt_1")), fin(pr.get("rho_min")) and fin(pr.get("p_min")) and fin(pr.get("faces_theta_lt_1")))
+    # ---- L: lamprobe (record only)
+    lp = (load(os.path.join(a.lamprobe_root, "lamprobe_%s.json" % CASE)) if a.lamprobe_root else None) or {}
+    pts = lp.get("lambda_points") or []
+    t.q("L", "lambda_max at u0 / warm-up end / mid / T", "lamprobe:lambda_points[].lambda_max",
+        [(x.get("where", "")[:12], x.get("lambda_max")) for x in pts], len(pts) >= 1 and all(fin(x.get("lambda_max")) for x in pts))
+    t.q("L", "lambda h/2, h/4, h/8 vs 2.51", "lamprobe:lambda_points[].lam_h_over_k, any_leg_exceeds_bound",
+        ([round(x.get("lam_h_over_2") or 0, 3) for x in pts], lp.get("any_leg_exceeds_bound")),
+        bool(pts) and isinstance(lp.get("any_leg_exceeds_bound"), dict))
+    t.q("L", "min rho / min p / core T max over warm-up + window", "lamprobe:rho_min, p_min, T_max_core",
+        (lp.get("rho_min"), lp.get("p_min"), lp.get("T_max_core"), lp.get("completed")),
+        fin(lp.get("rho_min")) and fin(lp.get("p_min")) and fin(lp.get("T_max_core")))
     # ---- G: the small real run
     rec = load(os.path.join(a.case_root, CASE, "setup.json")) or {}
     setup_checks(t, "G", rec, "G setup.json")

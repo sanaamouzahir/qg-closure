@@ -19,8 +19,10 @@ The case
   (cell (32,32,32), next to 1/2) p, T, rho; min / max of p, T, rho, sound speed c = sqrt(gamma p / rho), kappa = 0.216 T^3,
   thermal diffusivity kappa / (rho c_v) (c_v = R / (gamma - 1) = 0.9); h_RK3 / the stored H1_64 h_rk3
   1.1148977326439335e-05.  Laptop numbers on the numpy IC: background p 6e-4, T 1e-3; core p 0.59999998, T 0.99999996;
-  c 0.0316 .. 1.0.  Expected rung table at h = the stored H1 h (synthetic rate 64 / unit time): N 212 151 108 77 55 39 28 20
-  14 10 7 6 5 4 (the real one is the setup's, at the recomputed h and the measured smax).
+  c 0.0316 .. 1.0.  CORRECTED (review of d4b45c8a): at u(0) the core is T = 1, heat-dominated, so the recomputed h_RK3 is
+  expected ~1.9e-4 (~17x the stored H1_64 h, which came from a hotter state) and W ~ 200; the ladder then has ~5 rungs.
+  (N 212 ... 4 in test_shc is the rung rule on a SYNTHETIC rate at the stored h, a rule test, not a prediction.)  The real
+  h, W and rungs come from the setup record.
 
 "Exactly the same changes and fixes" = the same code, not a copy
 - ljc.py: additive (LABELS + "SHC_64", HEATERS, SRC / T_PHYS entries = SHV's, shc_case, WORDS / CASE_WORDS, ic_numbers,
@@ -78,12 +80,26 @@ Interpretations (each recorded here; flag any to Sanaa)
 8. shc_dry.slurm runs on mit_preemptable (the brief), with -c 8 / 48G like ltj_dry, 1 day, requeue; every stage is idempotent
    (setup / ref / arms / comparator records are reused on a requeue).
 
+## D1b. 8 Nov: fresh review of d4b45c8a (no CRITICAL), applied in one follow-up commit
+- M1 (numerics risk, RECORD ONLY): over warm-up + window the heater raises the core T (~1.3-1.4 expected), kappa ~ T^3 grows
+  2.2-2.9x; the reference's h/2 leg starts at lambda h/2 ~ 1.13 and may cross RK3's 2.51 -> GuardAbort -> ref rc 1 twice ->
+  exit 11.  New command shc.py lamprobe (and dry stage L, right after D / E): from a REAL setup record (full window, own
+  case root, never a drywindow record: refused), smooth flux + spos sigma 0.5 + probe as the ref installs them, the 48 h_RK3
+  warm-up and RK3 h/4 over the window with the probe every step; lambda_max(J) of the smooth-flux f (ljc._power: 40
+  iterations, seed 7001; prob.jvp) at u0, end of warm-up, mid-window and T; lambda / lambda(u0), lambda h/2, h/4, h/8 vs
+  2.51; min rho, min p, core T max -> <root>/lamprobe_SHC_64.json.  No rule, h or flux changed.  Decision on its answer:
+  the lane builder / Sanaa.
+- Minors: test_ljc LABELS assertion accepts SHC_64 (test_ljc.py in the commit); shc.main catches ljc.Refused (rc 2);
+  refresume / selftest / armsmoke refused by shc.py (ltj's SHV-vs-TGC branches would build a TGC context); arms refused
+  unless --rungs auto and --window-h auto; shc_dry.slurm carries its own #SBATCH -o; SHC_MANIFEST adds shc.slurm,
+  shc_dry.slurm, ltj_checks.py; checktable has an L section.
+
 ## D2. Tests (laptop)
-- test_shc.py 75/75 (config tasks / deps / commands / LTJ_JOB 3, preflight + budget 0.95 refusal, patches, prefix rule,
+- test_shc.py 84/84 after D1b (config tasks / deps / commands / LTJ_JOB 3, preflight + budget 0.95 refusal, patches, prefix rule,
   foc.arm_rows with both arms, Monitor.dump fix on a first non-finite state, refusals, ltj.wire('3') in a fresh process,
   ljc SHC rules / IC numbers / rung table on a synthetic rate / heater check, SHV record byte-identical to 36da3db4's,
   drywindow, the both-arms report, checktable verdicts).
-- test_ltj.py 73/73.  test_ljc.py: all but the LABELS assertion (interpretation 7).
+- test_ltj.py 73/73.  test_ljc.py ALL OK (58 checks; the LABELS assertion updated in D1b, superseding interpretation 7).
 
 ## D3. Dry run (CPU) -- what each stage proves
 - A scheduler sim (ltj_drytest, case-independent).  B shc_body.sh to the preflight (rc 0) and budget 0.95 refused (rc 4),
@@ -92,14 +108,19 @@ Interpretations (each recorded here; flag any to Sanaa)
   TGV16 (g10s pieces, stop kinds, e_ref sources; g10 control).  G a small REAL run of SHC_64 (real setup, drywindow 8 h_RK3,
   rungs 4, 3; CPU price table; real ref with checkpoints; both arms; RK3 / RK4 / ARK3 / ARK4 both norms; report).  H
   shc.py checktable: PRESENT / ABSENT / NOT EXERCISED for every recorded quantity, rc 1 on ABSENT.
+- L (record only) lamprobe on a real full-window setup: lambda along warm-up + window vs RK3's bound (D1b).
+- Coverage gaps (stated, not hidden): stage A is the generic ltj scheduler sim (no SHC task graph is run by it; B only
+  preflights the SHC config); the identity and the GPU scheduler are never run on SHC before the job; in G the price
+  table's dt is the middle coarse rung of the SHRUNK window (the job's comes from the real window).
 - Not exercisable on CPU: the identity (an E31 context needs a GPU), the L40S check, the GPU scheduler run and USR1 requeue
   (the sim covers them), fallback pieces on SHC (S covers them on TGV16), a guard BREAK (test_shc / ltj selftest).
 - Result: (to be filled by the lane builder: dry job id, summary lines)
 
 ## D4. Wall estimate
-- PLACEHOLDER (lane builder).  Rough basis only: at h_RK3 ~ the stored H1 h (W ~ 3393), the reference is ~4.8e4 RK3 steps
-  (h/4 + h/8 + h/2) vs SHV's ~7.9e5, and each arm ladder ~740 steps vs SHV's ~12 300; the comparator searches dominate
-  (RK3 / RK4 near their stability limits over W). The real h comes from the setup.
+- PLACEHOLDER (lane builder).  CORRECTED basis: h_RK3 ~1.9e-4 at u(0) (heat-dominated core) -> W ~ 200, the reference
+  ~3e3 RK3 steps (h/4 + h/8 + h/2) + 192 warm-up, ~5 rungs per arm (a few hundred steps): minutes to an hour of GPU; the
+  comparator searches dominate.  The earlier figures (W ~ 3393, 14 rungs) assumed the stored H1 h and are withdrawn.  The
+  real h, W and rungs come from the setup record (and the dry D / L stages print them).
 
 ## D5. Submit lines (lane builder fills in the sha and submits)
 T=/home/sanaamz/s5_trees/<sha>/Stable_implicit_ML_augmented_time_integration_scheme
