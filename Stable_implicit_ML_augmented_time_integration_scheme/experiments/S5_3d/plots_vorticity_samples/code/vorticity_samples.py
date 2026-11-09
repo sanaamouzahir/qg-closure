@@ -153,10 +153,10 @@ def render(run, U, t_file, out):
 
     num = (r"periodic cube $[0,1]^3$,  $64^3$ cells,  linear upwind-5 finite volumes;   %s   " % run.get("method", "HERMES (plain Picard)") +
            r"$N=%d$ steps,  $\Delta t=%s$,  $\Delta t/h_{RK3}=%.4g$  ($h_{RK3}=%s$);   run from $t_0=%s$, shown at "
-           r"$t=%.4g$" % (run["N"], sci(run["dt"]), run["M"], sci(run["h"]), sci(run["t0"]) if run["t0"] < 1e-2 else "%.4g" % run["t0"], run["t"]))
+           r"$t=%.4g$" % (run["N"], sci(run["dt"]), run["M"], sci(run["h"]), sci(run["t0"]) if 0 < run["t0"] < 1e-2 else "%.4g" % run["t0"], run["t"]))
     fig.text(0.5, 0.08, num, ha="center", va="center", fontsize=15)
     above = run["acfl"] > 1
-    fig.text(0.5, 0.035, r"max acoustic CFL $=\ %.3g$  (%s 1)" % (run["acfl"], ">" if above else "<"),
+    fig.text(0.5, 0.035, r"max acoustic CFL $=\ %s$  (%s 1)" % (sci(run["acfl"], 2) if run["acfl"] < 1e-3 else "%.3g" % run["acfl"], ">" if above else "<"),
              ha="center", va="center", fontsize=19, weight="bold", color="#b00000" if above else "#0030a0",
              bbox=dict(boxstyle="round,pad=0.35", fc="white", ec="#b00000" if above else "#0030a0", lw=1.5))
     fig.savefig(out, dpi=100, facecolor="white")
@@ -164,8 +164,12 @@ def render(run, U, t_file, out):
     return vmax
 
 
-# LATEST states (Sanaa 8 Nov: show the flow as late as possible).  No HERMES run goes past its window end T; the latest
-# stored states of these two cases are the last frames of the long SSP-RK3 runs (dt = h_RK3/4, stock flux, job 27934483,
+HEATER_IC2 = (r"$\mathbf{u}(0,\mathbf{x})=0,\quad \rho(0,\mathbf{x})=1,\quad p(0,\mathbf{x})=0.6\,[10^{-3}+0.999\,"
+              r"\frac{1}{2}(1-\tanh(128\,(r-0.08)))],\quad r=|\mathbf{x}-\mathbf{x}_c|,\quad T=p/(\rho R)$")
+
+
+# LATEST states (Sanaa 8 Nov: show the flow as late as possible, from the long RK3 runs made for the videos).  The
+# latest stored states of the five long-run cases are the last frames of the long SSP-RK3 runs (dt = h_RK3/4, stock flux; jobs 27934483 / 28003881,
 # run_lrf/<case>/frames/u_<step>.npy, raw conserved state, axes (x, y, z)); t = the run's T_end, max acoustic CFL = the
 # max of acfl_wave (smax dt / dx) over its scalars.jsonl.  Selected with --late.
 RUNS_LATE = [
@@ -175,6 +179,29 @@ RUNS_LATE = [
     dict(RUNS[1], file="TGVL_64_u_0100000.npy", sha="1843077adc6a3cfbfafafbef6eda7013f4bb728e458c7d79af1ddbad2b9b4fac",
          method="SSP-RK3 (explicit)", t0=1.200002502511097, N=100000, dt=0.000102003756846445,
          h=0.00040801502738578, M=0.25, acfl=0.00933641756945815, t=11.400378187155598),
+    dict(name="Strong heater", file="H1_64_u_0013572.npy",
+         sha="ceb18f201f56dceb0e934210f8c390ee3fae6eebe3e8b92611f8b645519c52ac",
+         rhs=r"Q(\mathbf{x})", lam=r"\lambda(T)=0.216\,T^3",
+         ic=[r"$Q(\mathbf{x})=8.36\,e^{-|\mathbf{x}-\mathbf{x}_c|^2/0.005},\quad \mathbf{x}_c=(\frac{1}{2},"
+             r"\frac{1}{2},\frac{1}{2})$", HEATER_IC2],
+         method="SSP-RK3 (explicit)", t0=1.1000093072655746, N=13572, dt=2.787244331609834e-06,
+         h=1.1148977326439335e-05, M=0.25, acfl=0.00015451340415854038, t=1.1378377873341832),
+    dict(name="Weak heater", file="Q1a_64_u_0004040.npy",
+         sha="332315604e27725d1e45284fcd9fef2f36b4afb59d994260576a9eb8208deadf",
+         rhs=r"Q(\mathbf{x})", lam=r"\lambda(T)=0.216\,T^3",
+         ic=[r"$Q(\mathbf{x})=0.836\,e^{-|\mathbf{x}-\mathbf{x}_c|^2/0.005},\quad \mathbf{x}_c=(\frac{1}{2},"
+             r"\frac{1}{2},\frac{1}{2})$", HEATER_IC2],
+         method="SSP-RK3 (explicit)", t0=0.6000233500242771, N=4040, dt=2.316931590076185e-05,
+         h=9.26772636030474e-05, M=0.25, acfl=0.0009574994576523819, t=0.693627386263355),
+    dict(name="Hot conduction bump", file="HOT_64_u_0372000.npy",
+         sha="f8d724833c8a11996cd01711413e3dda798af59a3eb44b07f4c92b499e5ea435",
+         rhs="0", lam=r"\lambda(T)=0.216\,T^3",
+         ic=[r"$\mathbf{u}(0,\mathbf{x})=0,\quad p(0,\mathbf{x})=6\times10^{-4},\quad \rho=p/(RT),\quad "
+             r"\mathbf{x}_c=(\frac{1}{2},\frac{1}{2},\frac{1}{2})$",
+             r"$T(0,\mathbf{x})=T_b\,(1+3\,e^{-|\mathbf{x}-\mathbf{x}_c|^2/2\sigma^2}),\quad T_b=0.392556,\quad "
+             r"\sigma=0.09375$"],
+         method="SSP-RK3 (explicit)", t0=0.0, N=372000, dt=8.076197536638303e-09,
+         h=3.2304790146553213e-08, M=0.25, acfl=6.451690661544461e-07, t=0.003004345483629449),
 ]
 
 
@@ -194,7 +221,7 @@ def main():
         assert U.shape == (5, N_GRID, N_GRID, N_GRID) and np.isfinite(U).all()
         name = "%s_vorticity_slices_and_box_N%d.png" % (run["name"].replace(" ", "-"), run["N"])
         if late:
-            name = "%s_vorticity_slices_and_box_latest_t%.2f_RK3.png" % (run["name"].replace(" ", "-"), run["t"])
+            name = "%s_vorticity_slices_and_box_latest_t%s_RK3.png" % (run["name"].replace(" ", "-"), ("%.4g" % run["t"]))
         vmax = render(run, U, t, os.path.join(odir, name))
         print(name, "omega_z range +-%.4g" % vmax)
 
