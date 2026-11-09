@@ -122,6 +122,28 @@ def stage_test(check):
               and os.path.exists(J(a.price_root_lq, "SHV_64", "t.json")))
         n0 = len(tree_sig(a.out))
         check("staging idempotent", G.stage(a) == 0 and len(tree_sig(a.out)) == n0 and len(links) == 4)
+        # the requeue with REAL links (job 28376919, 8 Nov): a directory junction resolves like a symlink under realpath
+        # (laptop: no symlink privilege), so the stage's own link WORK/reference/<case> points into the lean pool
+        if os.name == "nt":
+            import _winapi
+
+            class SJ(G.Stager):
+                def __init__(self, *a_):
+                    super().__init__(*a_)
+                    self.symlink = lambda s, d: _winapi.CreateJunction(s, d)
+                    self.islink = lambda d: os.path.isjunction(d)
+                    self.target = os.path.realpath
+            dj = J(t, "g1s_junction")
+            aj = types.SimpleNamespace(out=J(dj, "out"), work=J(dj, "work"), case_root=J(dj, "cases"), price_root_lq=J(dj, "prices"),
+                                       src_out2=lo2, src_out1=lo1, src_pool=pool, old_hq_prices=None, stager=SJ)
+            r1 = G.stage(aj)
+            nj = sum(1 for c in G.CASES if os.path.isjunction(J(aj.work, "reference", c)))
+            try:
+                r2 = G.stage(aj)                         # the requeue: the same stage in the same folders
+            except G.Refused as ex:
+                r2 = "REFUSED: %s" % ex
+            check("stage twice with real links (requeue): rc %s then %s, %d links kept, sources unchanged" % (r1, r2, nj),
+                  r1 == 0 and r2 == 0 and nj == 4 and sig0 == tree_sig(J(t, "lean")) + tree_sig(pool))
     except AssertionError:
         raise
     finally:

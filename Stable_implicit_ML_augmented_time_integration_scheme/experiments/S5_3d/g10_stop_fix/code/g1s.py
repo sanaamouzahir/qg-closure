@@ -182,7 +182,10 @@ class Stager:
         par = os.path.dirname(os.path.abspath(dst))
         os.makedirs(par, exist_ok=True)
         rp = os.path.join(os.path.realpath(par), os.path.basename(dst))
-        if not any(_under(rp, d) for d in self.dst_roots) or any(_under(rp, s) for s in self.src_roots):
+        # the LEAF is never resolved (job 28376919 restart, 8 Nov: the stage's own symlink WORK/reference/<case> -> the lean
+        # pool resolved into a source root, so the requeued stage refused its own earlier link)
+        inside = lambda r: rp == r or rp.startswith(r.rstrip(os.sep) + os.sep)          # noqa: E731
+        if not any(inside(d) for d in self.dst_roots) or any(inside(s) for s in self.src_roots):
             raise Refused("stage: refusing to write %s (outside the destination roots or inside a source)" % dst)
         return rp
 

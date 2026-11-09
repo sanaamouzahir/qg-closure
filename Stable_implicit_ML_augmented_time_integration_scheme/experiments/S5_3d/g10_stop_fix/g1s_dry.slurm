@@ -35,6 +35,7 @@ P=$W/pool; O=$W/out
 sig() { find "$LEAN/run_ltj2/json" "$LP/prices/run_ltj1t" "$LP/cases/run_ltj1t" -type f -printf '%p %s %T@\n' | sort | sha256sum; }
 S0=$(sig)
 env G1S_POOL=$P G1S_OUT=$O LTJ_NO_GPU_CHECK=1 G1S_STOP_AFTER_PREFLIGHT=1 LTJ_SIM_DIR=$W/simB bash $GD/code/g1s_body.sh; res "B body to preflight (stage into temp pool)" $? 0
+env G1S_POOL=$P G1S_OUT=$O LTJ_NO_GPU_CHECK=1 G1S_STOP_AFTER_PREFLIGHT=1 LTJ_SIM_DIR=$W/simB bash $GD/code/g1s_body.sh; res "B body again in the same folders (a requeue: stage idempotent with its own links)" $? 0
 S1=$(sig); [ "$S0" = "$S1" ]; res "B staging left the read-only sources unchanged (paths, sizes, mtimes)" $? 0
 find $W -maxdepth 5 -type l | head -5
 env G1S_POOL=$P G1S_OUT=$O LTJ_NO_GPU_CHECK=1 G1S_STOP_AFTER_PREFLIGHT=1 LTJ_SIM_DIR=$W/simBx LTJ_BUDGET=0.95 bash $GD/code/g1s_body.sh; res "B body refuses budget 0.95" $? 4
