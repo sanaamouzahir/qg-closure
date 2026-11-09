@@ -73,6 +73,40 @@ def eligible_q(q, gate=NM.ELIG_GATE):
     return math.isfinite(q) and min(1.0, q) > float(gate)
 
 
+def clean_q(k, li, li_prev, secant, prev_net):
+    """items 2-3 (v2.1): (q_clean, q_in_clean, status) of pass k.  q_clean = the gate secant of pass k (uncapped: after
+    a pass without the net |d_k| / |d_(k-1)|, after a net pass |d_k - d_(k-1) + D_(k-1)| / |D_(k-1)|) ONLY when passes
+    k-1 and k ran under the same L (L-refresh index li == li_prev); else None ('missing: cross-L' / 'missing: pass 0' /
+    'missing: no secant').  q_in_clean = rhem3.g7_q_in applied to the clean secant (the cap convention of the q the net
+    is fed: min(1, .) after a net pass, uncapped otherwise).  The cross-L secant is never returned."""
+    if int(k) < 1 or li_prev is None:
+        return None, None, "missing: pass 0"
+    if int(li) != int(li_prev):
+        return None, None, "missing: cross-L (L refreshed between passes %d and %d)" % (int(k) - 1, int(k))
+    try:
+        q = float(secant)
+    except (TypeError, ValueError):
+        return None, None, "missing: no secant"
+    if not math.isfinite(q):
+        return None, None, "missing: non-finite secant"
+    from integrators.scheme.rhem3 import g7_q_in
+    return q, float(g7_q_in(1, 1.0, q, bool(prev_net))), "same L"
+
+
+def train_filter(sc):
+    """items 2-5 (v2.1): (ok, reason) of one record for training AND scoring (one population for every net): the clean
+    q exists, the gate is open on it (min(1, q_clean) > CLEAN_GATE), and |d_k| / nu > FLOOR_DROP_FACTOR x PICARD_FLOOR"""
+    q = sc.get("q_clean")
+    if q is None or sc.get("q_in_clean") is None:
+        return False, "no clean q"
+    if not eligible_q(q, NM.CLEAN_GATE):
+        return False, "gate closed on the clean q"
+    nd, nu = sc.get("nd"), sc.get("nu")
+    if nd is None or nu is None or not (float(nd) / float(nu) > NM.FLOOR_DROP_FACTOR * NM.PICARD_FLOOR):
+        return False, "near the Picard floor"
+    return True, "ok"
+
+
 THR = {"floor": NM.FLOOR_DEFAULT, "src": "default (no floor probe)"}
 
 
@@ -235,14 +269,15 @@ class V2Recorder(D.Recorder):
     def _offer(self, kind, w, r, sc, ctx, ctx_arrs):
         self.n_offer[kind][w] += 1
         self.cand.append({k: sc.get(k) for k in ("kind", "k", "k_band", "window", "q_in", "nd", "drop_margin", "sub_kind",
-                                                  "depth", "accepted", "h", "t_step", "t_piece")})
+                                                  "depth", "accepted", "h", "t_step", "t_piece",
+                                                  "L_index", "L_index_prev", "q_clean", "q_clean_status")})
         res = self.res["att"][w] if kind == "att" else self.res["piece"][w][int(sc["k_band"])]
         res.offer(r, lambda rr: self._keep_row(kind, rr, sc, ctx, ctx_arrs), self._evict)
 
     # ------------------------------------------------------------------ pieces
     def sub_begin(self, kind, u0, t0, h, uP):
         s = self._sch()
-        self.sub = dict(kind=kind, u0=u0, t0=float(t0), h=float(h), uP=uP, rows=[], Lpts=[u0], n=0,
+        self.sub = dict(kind=kind, u0=u0, t0=float(t0), h=float(h), uP=uP, rows=[], Lpts=[u0], n=0, li_last=None, L_series=[],
                         depth=int(getattr(s, "_pdepth", 0) or 0) if s is not None else 0, step_t=self.step_t,
                         nu=None)
         if s is not None:
@@ -258,8 +293,13 @@ class V2Recorder(D.Recorder):
         if int(r.get("Lfresh", 0)) == 1:                          # L was re-formed at THIS iterate (rhem3: Lpt is u)
             sb["Lpts"].append(r["u"])
         li = len(sb["Lpts"]) - 1
+        li_prev, sb["li_last"] = sb.get("li_last"), li             # v2.1: the L-refresh index of every pass
+        sb["L_series"].append(li)
         gq = getattr(s, "_last_gate_q", None) if s is not None else None
         prev = sb.get("prev_net", False)
+        # the gate secant; without one, |d_k| / |D_(k-1)| is the secant only after a plain pass (review minor 3)
+        sec_ = gq if gq is not None else (None if prev else r.get("rate"))
+        qc, qic, qcs = clean_q(k, li, li_prev, sec_ if k >= 1 else None, prev)
         if k == 0:
             q_in, rule = 1.0, "pass 0 (no net in pieces)"
         elif gq is not None:                                      # _subnet_pass evaluated the gate on this pass
@@ -287,7 +327,8 @@ class V2Recorder(D.Recorder):
         if sb["nu"] is None:
             sb["nu"] = 1.0 + self._norm(sb["uP"])
         sb["rows"].append(dict(r, q_in=q_in, q_in_rule=rule, q_gate=(None if gq is None else float(gq)), L_index=li,
-                               nd=nd, nu=sb["nu"]))
+                               nd=nd, nu=sb["nu"], L_index_prev=li_prev, q_clean=qc, q_in_clean=qic,
+                               q_clean_status=qcs))
 
     def sub_end(self, accepted, reason, u):
         sb = self.sub
@@ -338,6 +379,8 @@ class V2Recorder(D.Recorder):
                                third=third_of_window(w), depth=sb["depth"], q_in=r["q_in"], q_in_rule=r["q_in_rule"],
                                q_gate=r["q_gate"], L_index=int(r["L_index"]), L_final=lf,
                                L_is_final=int(r["L_index"] == lf), nd=r["nd"], nu=r["nu"], drop_margin=dm,
+                               L_index_prev=r["L_index_prev"], q_clean=r["q_clean"], q_in_clean=r["q_in_clean"],
+                               q_clean_status=r["q_clean_status"], L_series=list(sb["L_series"]),
                                k_band=NM.k_band(int(r["k"])),
                                gamma=self.gamma, v2kind="piece", piece_npass=int(sb["n"])))
             if dm < 1.0:
@@ -356,6 +399,18 @@ class V2Recorder(D.Recorder):
         w = window_of(S_hist["t"], self.t0, self.T)
         ctx = "ctx_three_%07d.npz" % self.n_steps
         nu = None
+        Lix, lp, pnet, kp = [], None, False, None                     # v2.1: L-refresh index per pass, per attempt
+        for r in rows:
+            k_ = int(r["k"])
+            if kp is None or k_ <= kp:                                # a new attempt (k restarts)
+                li_, lp_, pn_ = 0, None, False
+            else:
+                li_, lp_, pn_ = lp + int(r.get("Lfresh", 0)), lp, pnet
+            ent_ = r.get("ent") or {}
+            sec = ent_.get("q_phi_uncapped", r.get("q_unc"))
+            # no uncapped secant recorded -> missing (never the capped q_phi as a clean q: review minor 4)
+            Lix.append((li_, lp_) + clean_q(k_, li_, lp_ if (kp is not None and k_ == kp + 1) else None, sec, pn_))
+            lp, pnet, kp = li_, bool(int(r.get("net_on", 0))), k_
 
         def ctx_arrs():
             a = {kk: np.asarray(S_hist[kk], dtype=np.float64) for kk in D.HIST_KEYS}
@@ -363,7 +418,7 @@ class V2Recorder(D.Recorder):
                      u_pred=np.asarray(u_pred if u_pred is not None else S_new["u"], dtype=np.float64),
                      h=np.float64(h), formula_ok=np.float64(1.0 if formula_ok else 0.0), kind=np.array("three"))
             return a
-        for r in rows:
+        for r, (li_, lp_, qc_, qic_, qcs_) in zip(rows, Lix):
             k = int(r["k"])
             ent = r.get("ent") or {}
             qg = ent.get("q_phi")
@@ -387,7 +442,8 @@ class V2Recorder(D.Recorder):
                                   t_step=float(S_hist["t"]), window=w, third=third_of_window(w), depth=0,
                                   q_in=float(r["q_in"]) if r.get("q_in") is not None else None, q_in_rule="rhem3 g7_q_in",
                                   q_gate=float(qg), nd=nd, nu=nu, drop_margin=dm, gamma=self.gamma, v2kind="att",
-                                  k_band=NM.k_band(k), formula_ok=int(bool(formula_ok))))
+                                  k_band=NM.k_band(k), formula_ok=int(bool(formula_ok)), L_index=li_,
+                                  L_index_prev=lp_, q_clean=qc_, q_in_clean=qic_, q_clean_status=qcs_))
             if dm < 1.0:
                 self.n_drop["att"][w] += 1
                 continue
@@ -705,17 +761,29 @@ class TargetCache:
             os._exit(137)
 
 
+UNIT_NORM = {"rule": NM.TARGET_NORM_RULE, "sigma": [1.0] * len(F.FIELDS)}   # s = max|d_k| per field (sigma = 1)
+
+
+def raw_of(r, gamma, q):
+    """the 4 raw constants of one record at q (features.raw_consts, q floored at 1e-3 as pass_channels does)"""
+    vel = F.axis_speeds(r["u"], float(gamma), np)
+    return np.asarray(F.raw_consts(float(r["h"]), float(np.max(r["kappa"])), vel, tuple(r["dx"]), max(float(q), 1e-3), np),
+                      dtype=np.float64)
+
+
 def features_of(r, c, gamma, q):
-    """(x19 float64, raw4 float64, s (5,)) of one record: features.pass_channels with the fixed divisor (channels 0..18
-    do not depend on the constants) and features.raw_consts (the trainer standardises them by its (mu, sd))"""
+    """(x19 float64, raw4 float64, s (5,), sd (5,)) of one record: features.pass_channels with the fixed divisor
+    (channels 0..18 do not depend on the constants or on q) and features.raw_consts (the trainer standardises them by its
+    (mu, sd)); s = the legacy target scale max(q, 1e-3) max|d_k| (nets A / B / v1), sd = max|d_k| per field (the v2.1
+    q-free scale, from the same builder via target_norm sigma = 1)"""
     un = c["u"] if c["kind"] == "three" else c["u0"]
     dp = None if int(r["k"]) == 0 else r.get("dup_prev")
     ch, s = F.pass_channels(r["dup"], dp, r["u"], un, r["kappa"], float(gamma), float(r["h"]), tuple(r["dx"]), None,
                             rate=q, xp=np)
-    vel = F.axis_speeds(r["u"], float(gamma), np)
-    raw = np.asarray(F.raw_consts(float(r["h"]), float(np.max(r["kappa"])), vel, tuple(r["dx"]), max(float(q), 1e-3), np),
-                     dtype=np.float64)
-    return np.asarray(ch[:19], dtype=np.float64), raw, np.asarray(s, dtype=np.float64)
+    _ch, sd = F.pass_channels(r["dup"], dp, r["u"], un, r["kappa"], float(gamma), float(r["h"]), tuple(r["dx"]), None,
+                              rate=q, xp=np, target_norm=UNIT_NORM)
+    return (np.asarray(ch[:19], dtype=np.float64), raw_of(r, gamma, q), np.asarray(s, dtype=np.float64),
+            np.asarray(sd, dtype=np.float64))
 
 
 def cast32(a):
@@ -788,13 +856,14 @@ def write_run(sch, rec, root, cache_dir, case, N, phase, dt, info, net_meta=None
             solved[key] = (got, ex, sha)
         (u_fd, inf_fd), ex, sha = solved[key]
         q = float(sc["q_in"])
-        x19, raw4, s = features_of(r, c, rec.gamma, q)
+        x19, raw4, s, sd = features_of(r, c, rec.gamma, q)
+        raw4c = raw_of(r, rec.gamma, sc["q_in_clean"]) if sc.get("q_in_clean") is not None else None
         cols, bad = {}, False
         x32 = cast32(x19)
         dt_ = None
         if u_fd is not None and x32 is not None:
             dt_ = d_tight(sch, c, r["u"], sc.get("L_index"))
-            sb = s[:, None, None, None]
+            sb = sd[:, None, None, None]                          # v2.1 item 1: q-free, (u* - u_k - d) / max|d_k|
             for k_, v in (("y_fd_tight", (u_fd - r["u"] - dt_) / sb), ("y_fd", (u_fd - r["u"] - r["dup"]) / sb)) + (
                     (("y_exact", (ex[0] - r["u"] - r["dup"]) / sb),) if (ex is not None and ex[0] is not None) else ()):
                 v32 = cast32(v)
@@ -813,7 +882,9 @@ def write_run(sch, rec, root, cache_dir, case, N, phase, dt, info, net_meta=None
             continue
         dtr = nrm(dt_ - r["dup"]) / max(nrm(r["dup"]), 1e-300)
         tdiff.append(dtr)
-        arrs = dict(x19=x32, raw4=raw4, s=s, **cols)
+        arrs = dict(x19=x32, raw4=raw4, s=s, sd=sd, **cols)
+        if raw4c is not None:
+            arrs["raw4_clean"] = raw4c
         if ex is not None and ex[0] is not None:
             st["with_exact"] += 1
             sc["dist_v1_target"] = nrm(ex[0] - u_fd) / (1.0 + nrm(u_fd))

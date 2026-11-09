@@ -1661,6 +1661,7 @@ class RHEM3(R2.RHEM2):
                 nd = p.norm(du)
                 rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0
                 D, nD, net_on = du, nd, False
+                self._v21_crossL = bool(it == 0 or Lpt is u)    # NN2 v2.1 only: pass k under a new L (no clean q)
                 if use_net and (it > 0 or net0):
                     D, nD, rate, net_on = self._subnet_pass(du, nd, rate, du_prev, D_prev, nd_prev, prev_net, u, u0, h,
                                                             slog)
@@ -1884,6 +1885,9 @@ class RHEM3(R2.RHEM2):
         else:
             qphi_u = float(rate)
         self._last_gate_q = qphi_u                       # record only (piece_log: the gate secant per pass)
+        if _is_v21_net(self.pass_net) and getattr(self, "_v21_crossL", False):
+            self._v21_off = getattr(self, "_v21_off", 0) + 1          # NN2 v2.1: no clean q -> plain pass
+            return du, nd, rate, False
         if not (math.isfinite(float(nd)) and math.isfinite(qphi_u) and min(1.0, qphi_u) > float(self.o["pass_gate"])):
             self.subnet["n_gate_off"] += 1
             return du, nd, rate, False
@@ -2372,6 +2376,19 @@ class RHEM3(R2.RHEM2):
         """NN2, the pass correction c_k = s * net(channels) (ml3d/nn12.nn2_channels; s = max(q, 1e-3) max|d_k| per field)"""
         net, xp = self.pass_net, self.p.xp
         kap = self.kappa(u)
+        if _is_g7_net(net) and net.meta.get("target_norm") is not None:
+            # NN2 training v2 (spec NN2_RETRAIN_V2p1 item 1; additive: a manifest WITHOUT 'target_norm' never enters):
+            # the q-free target scale s = sigma * max|d_k| per field (sigma fitted on the training records, in the
+            # manifest); q_in still feeds the log10 q channel.  c_k = s * net(x), the trainer's inverse exactly.
+            g7f = _g7features()
+            x, sc = self._feat(lambda: g7f.pass_channels(d, d_prev, u, un, kap, self.fields.g, h, self.fields.dx,
+                                                         consts=net.meta.get("consts"), rate=q_in, xp=xp,
+                                                         target_norm=net.meta["target_norm"]),
+                               key="feat[pass_channels_g7]")
+            y = self._nn(net, x)
+            self.cnt.d["n_MAC"] += int(net.meta["macs_per_point"]) * _cells(x)
+            self._V("scale", _size(d))
+            return _bcast(xp, sc, y) * y
         if _is_g7_net(net):                              # the g7-port net (ml3d/g7): its own 23-channel builder, no FiLM
             g7f = _g7features()
             x, sc = self._feat(lambda: g7f.pass_channels(d, d_prev, u, un, kap, self.fields.g, h, self.fields.dx,
@@ -2705,6 +2722,9 @@ class RHEM3(R2.RHEM2):
                 if it > 0 and rate_ok:
                     self._q_meas = qphi
                 net_on = rate_ok and net is not None and qphi > gate
+                if net_on and _is_v21_net(net) and (it == 0 or self.Lpoint is u):    # NN2 v2.1: no clean q
+                    net_on = False
+                    self._v21_off = getattr(self, "_v21_off", 0) + 1
                 q_in = g7_q_in(it, st["crate_p"], qphi_u, prev_net)      # ruling 3: THE q the net sees = the record's q_in
                 ent.update(d=float(nd_d), q_phi=float(qphi), q_phi_uncapped=float(qphi_u), net_on=bool(net_on))
                 if drec is not None:                                     # record only (the g7 data rule)
@@ -3226,6 +3246,8 @@ class RHEM3(R2.RHEM2):
                     # (1e-3 before any); 23 channels incl. the 4 constants (no FiLM); c_k = s * net(x), s per field
                     g7f = _g7features()
                     net = self.pass_net
+                    if net.meta.get("target_norm") is not None:      # NN2 v2 nets (q-free s): only via _nn2_corr
+                        raise ValueError("a pass net with 'target_norm' (NN2 training v2) is not supported in this loop")
                     qin = rate if it > 0 else (st["q_meas"] if st["q_meas"] is not None else 1e-3)
                     q_in = max(float(qin), 1e-3)
                     kap = self.kappa(u)
@@ -3586,6 +3608,13 @@ def _features3d():
 
 _G7F = [None]
 G7_FEATURES_VERSION = "A-N.2-g7port-3d"          # = ml3d/g7/features.FEATURES_VERSION (asserted on first use)
+
+
+def _is_v21_net(net):
+    """an NN2 training v2.1 pass net (g7 features + a q-free 'target_norm' in its manifest): fed and gated only on a
+    clean q (the secant of two passes under the SAME L); on a pass right after an L refresh (or pass 0) it is not
+    applied, as it never saw such passes in training (spec NN2_RETRAIN_V2p1 items 3-4).  Older nets: False."""
+    return _is_g7_net(net) and net.meta.get("target_norm") is not None
 
 
 def _is_g7_net(net):

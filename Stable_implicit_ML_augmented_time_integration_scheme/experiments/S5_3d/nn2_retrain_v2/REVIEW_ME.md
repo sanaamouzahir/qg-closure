@@ -1,6 +1,7 @@
 # Files for the fresh-context review (NN2 training v2)
 
-Read first: experiments/S5_3d/spec/NN2_RETRAIN_V2_spec.md (v0.2) and LOG.md (this folder).
+Read first: experiments/S5_3d/spec/NN2_RETRAIN_V2p1_spec.md (v0.4, on top of NN2_RETRAIN_V2_spec.md v0.3) and LOG.md
+(this folder; D5 = the v2.1 training list).
 
 Code (new):
 - code/n2v2_names.py      every number (PROVISIONAL ones marked)
@@ -11,7 +12,9 @@ Code (new):
 - code/n2v2_body.sh, n2v2.slurm (GPU job, NOT submitted), n2v2_dry.slurm (CPU dry run)
 - code/test_n2v2.py       laptop tests
 
-Changed (shared module): ml3d/g7/models.py -- one additive ARCHS entry ('dil2t_w8').
+Changed (shared modules, additive): ml3d/g7/models.py -- one ARCHS entry ('dil2t_w8'); ml3d/g7/features.py --
+pass_channels(target_norm=None) + target_scale; integrators/scheme/rhem3.py -- v2.1 branch in _nn2_corr and the
+same-L run-time rule (_is_v21_net), 29 inserted lines, none removed.
 
 Points worth a hard look:
 1. V2Recorder.sub_row: L index bookkeeping (Lfresh row = L re-formed at that iterate) vs rhem3._onestep_1d_solve.

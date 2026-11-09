@@ -448,10 +448,11 @@ def train(a):
     rec = dict(which=a.which, model=os.path.join(models_root(), model_name(a.which)), weights_sha256=m["weights_sha256"],
                best_val=m["best_val"], zero_net_val=m["zero_net_val"], best_epoch=m["best_epoch"],
                params=net.meta.get("params"), macs_per_point=m["macs_per_point"], data=m["data"],
-               selection=m.get("selection"), utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+               selection=m.get("selection"), target_norm=m.get("target_norm"), q_input=m.get("q_input"),
+               filters=m.get("filters"), loss_share=m.get("loss_share"), utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     N.wjson(jdir("n2v2_train", "%s.json" % model_name(a.which)), rec)
-    say("train %s: %s sha %s best val %.4e (zero %.4e)" % (a.which, rec["model"], m["weights_sha256"][:12], m["best_val"],
-                                                           m["zero_net_val"]))
+    say("train %s: %s sha %s (selection score on the select set is not a result; see the report)" % (
+        a.which, rec["model"], m["weights_sha256"][:12]))
     return 0
 
 
@@ -490,10 +491,11 @@ def evalnets(_a):
             if not ok:
                 continue
             net = Mo.load_net(d)
-            nets[lab] = (TR.predictor(net), (np.asarray(m["consts"][0]), np.asarray(m["consts"][1])))
+            nets[lab] = TR.net_spec_of_manifest(TR.predictor(net), m)     # its own q input and output scale
+            info[lab].update(q_input=nets[lab]["q_input"], target_norm=nets[lab]["target_norm"])
         except Exception as ex:                               # noqa: BLE001  record: a missing comparison net
             info[lab] = dict(dir=d, error="%s: %s" % (type(ex).__name__, str(ex)[:300]))
-    splits = [s for s in NM.SPLITS] + [s + "_loop" for s in NM.SPLITS]
+    splits = [s for s in NM.SCORED_SPLITS] + [s + "_loop" for s in NM.SCORED_SPLITS]   # item 9/10: tests only
     recs = list(V.iter_records(records_root(), splits))
     say("evalnets: %d nets (%s), %d records" % (len(nets), sorted(nets), len(recs)))
     res = TR.ev_tables(nets, recs, list(NM.TARGET_COLUMNS))
@@ -511,7 +513,8 @@ def evalnets(_a):
                     rows.append([lab, col, g, wk, v["n"], v["EV0"], v["EVm"], v["mse"], v["zero"]])
     p = jdir("n2v2_eval", "ev_tables.csv")
     with open(p + ".tmp", "w") as fh:
-        fh.write("net,target_column,group(split|case|rung|third|kind),weighting,n_records,EV0,EVm,mse,zero_mse\n")
+        fh.write("net,target_column,group(split|case|rung|third|kind[|q band]),weighting,n_records,EV0_uncentred,"
+                 "EVm_centred,mse,zero_mse\n")
         for r in rows:
             fh.write(",".join("not recorded" if x is None else str(x) for x in r) + "\n")
     os.replace(p + ".tmp", p)
@@ -551,12 +554,24 @@ def report(_a):
     lines += ["", "## 2. Training", ""]
     for p in sorted(glob.glob(jdir("n2v2_train", "*.json"))):
         t = json.load(open(p))
-        lines.append("- %s: %s, sha %s, best val %.4e at epoch %s, zero net %.4e (EV0_w on the stop set %.3f); fit %s / "
-                     "stop %s records; selection %s" % (
-                         t["which"], t["model"], t["weights_sha256"][:12], t["best_val"], t["best_epoch"], t["zero_net_val"],
-                         1 - t["best_val"] / t["zero_net_val"] if t["zero_net_val"] else float("nan"),
-                         t["data"].get("n_fit"), t["data"].get("n_stop"), (t.get("selection") or {}).get("reason")))
-    lines += ["", "## 3. Explained fraction (C7), weight_w, per net x column x split x case x rung x kind", "",
+        lines.append("- %s: %s, sha %s, best epoch %s (selected on the select set; its score is NOT a result); fit %s / "
+                     "stop %s records; selection %s; sigma %s; excluded from fit %s" % (
+                         t["which"], t["model"], t["weights_sha256"][:12], t["best_epoch"], t["data"].get("n_fit"),
+                         t["data"].get("n_stop"), (t.get("selection") or {}).get("reason"),
+                         (t.get("target_norm") or {}).get("sigma"), (t.get("filters") or {}).get("excluded_fit")))
+        sh = t.get("loss_share") or {}
+        if sh:                                                    # item 11: with every training run
+            lines += ["", "Loss share per kind x clean-q band (%s):" % t["which"], "",
+                      "| set | kind / q band | n | share |", "|---|---|---|---|"]
+            for k_ in ("fit_zero", "fit_net", "stop_zero", "stop_net"):
+                for g, v in (sh.get(k_) or {}).items():
+                    lines.append("| %s | %s | %s | %s |" % (k_, g, v.get("n"), "not recorded" if v.get("share") is None
+                                                           else "%.4f" % v["share"]))
+            if sh.get("net_error"):
+                lines.append("trained-net shares not recorded: %s" % sh["net_error"])
+            lines.append("")
+    lines += ["", "## 3. Explained fraction (C7 / item 10), weight_w, per net x column x test split x case x rung x kind "
+              "(x third, x clean-q band); test records only (train / select are never scored)", "",
               "HEADLINE test = test_both (held-out rungs, last time third: out of rung AND out of time).  test_rung "
               "(held-out rungs, thirds 0-1) is SECONDARY: it shares its time windows with the training rungs (the flow "
               "at the same times on neighbouring rungs is close), so it is out of rung but in time.  select = early "
@@ -569,7 +584,7 @@ def report(_a):
             lines += ["- %s: %s" % (k, json.dumps(v, default=str)[:300]) for k, v in ev["failed_nets"].items()] + [""]
         lines.append(ev["rule"])
         lines.append("")
-        lines.append("| net | column | group | n | EV0 | EVm |")
+        lines.append("| net | column | group | n | EV0 (uncentred) | EVm (centred) |")
         lines.append("|---|---|---|---|---|---|")
         order = {"test_both": 0, "test_rung": 1, "select": 2, "train": 3}
 

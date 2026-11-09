@@ -69,7 +69,7 @@ def raw_consts(h, kmax, vel, dx, q, xp=np):
     return xp.stack([xp.asarray(np.log10(h)), xp.log10(sig + 1e-300), xp.log10(C + 1e-12), xp.asarray(np.log10(q))])   # np.log10 as 1-D
 
 
-def pass_channels(dup, dup_prev, u, un, kappa, gamma, h, dx, consts=None, rate=1.0, xp=None):
+def pass_channels(dup, dup_prev, u, un, kappa, gamma, h, dx, consts=None, rate=1.0, xp=None, target_norm=None):
     """N_2 inputs: (23, N, N, N) array and the target scale s (5,).
     dup: the Picard increment Phi(u^(k)) - u^(k) (5, N, N, N); dup_prev: the previous one (None on the first pass); u: the
     iterate; un: u_n; kappa: the diffusivity of L at the iterate (N, N, N); gamma: the gas's ratio of specific heats (the
@@ -79,6 +79,8 @@ def pass_channels(dup, dup_prev, u, un, kappa, gamma, h, dx, consts=None, rate=1
     su = xp.maximum(xp.max(xp.abs(u - un), axis=AX), 1e-300)
     q = max(float(rate), 1e-3)
     s = q * sd
+    if target_norm is not None:                  # NN2 training v2 (additive; None = the line above, bit for bit)
+        s = target_scale(target_norm, sd, xp)
     vel = axis_speeds(u, gamma, xp)
     vmax = xp.max(xp.abs(vel), axis=AX)
     v = xp.abs(vel) / _b(vmax + 1e-300)
@@ -90,6 +92,23 @@ def pass_channels(dup, dup_prev, u, un, kappa, gamma, h, dx, consts=None, rate=1
     ch = xp.concatenate([dup / _b(sd), dp, (u - un) / _b(su), (kappa / (kmax + 1e-300))[None], v,
                          xp.stack([one * c[0], one * c[1], one * c[2], one * c[3]])], axis=0)
     return ch, s
+
+
+TARGET_NORM_RULES = ('dmax',)
+
+
+def target_scale(target_norm, sd, xp=None):
+    """NN2 training v2 (spec NN2_RETRAIN_V2p1 item 1; additive, used only when a manifest carries 'target_norm'): the
+    q-free target scale s = sigma * max|dup| per field.  target_norm = {'rule': 'dmax', 'sigma': [5 floats]} (sigma =
+    the per-field rms of (u* - u_k - d_k) / max|d_k| over the TRAINING records, fitted once by the trainer; the net's
+    output y is in units of s, so c_k = s * y at run time).  sd = the per-field max|dup| (pass_channels' own sd)."""
+    xp = xp or xp_of(sd)
+    if not isinstance(target_norm, dict) or target_norm.get('rule') not in TARGET_NORM_RULES:
+        raise ValueError('target_norm %r: a dict with rule in %s' % (target_norm, TARGET_NORM_RULES))
+    sig = xp.asarray(np.asarray(target_norm['sigma'], dtype=np.float64))
+    if sig.shape != (len(FIELDS),):
+        raise ValueError('target_norm sigma: %d per-field values, got shape %s' % (len(FIELDS), sig.shape))
+    return sig.astype(sd.dtype) * sd
 
 
 def target(ustar, u, dup, s, xp=None):

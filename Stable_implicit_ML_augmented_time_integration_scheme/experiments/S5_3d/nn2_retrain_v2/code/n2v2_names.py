@@ -58,7 +58,38 @@ FIT_SPLIT, STOP_SPLIT = "train", "select"
 # ---- nets compared by the one EV function (C7); dirs come from the job environment (N2V2_COMPARE_NETS)
 COMPARE_SHA = {"v1_out": "8395a6bb", "v1_in": "5426eafa", "netA": "66884ca4", "netB": "14ac168d"}
 RULE_LABEL = "g7 + preset %s (rhem3.PRESETS['%s'])" % (PRESET, PRESET)
-FORMAT = "n2v2-record-3"             # the record file format (features ready, three target columns, u*, L point)
+FORMAT = "n2v2-record-4"             # v2.1: q-free target columns (/ max|d_k|), sd, raw4_clean, clean-q scalars
+# ---- v2.1 (Sanaa's approved list, 9 Nov; spec NN2_RETRAIN_V2p1)
+# item 1: the target is ALWAYS normalised, never by q: y = (u* - u_k - d_k) / (sigma_f max|d_k|_f), per field;
+# sigma_f = the rms of (u* - u_k - d_k) / max|d_k| over the TRAINING (fit) records only (one number per field);
+# the manifest carries {'rule': 'dmax', 'sigma': [...]} and rhem3._nn2_corr applies s = sigma max|d_k| (the inverse)
+TARGET_NORM_RULE = "dmax"
+SIGMA_MIN = 1e-30                    # floor of a fitted sigma_f (a field whose target is identically 0)
+# items 2-4: the CLEAN q = the gate secant of pass k only when passes k-1 and k ran under the SAME L (same L-refresh
+# index); otherwise missing -> the record is not trained on and not scored (never the cross-L secant)
+CLEAN_GATE = 0.2                     # item 4: trained only where the net's gate is open on the clean q, min(1, q) > 0.2
+# item 5: drop records near the Picard floor: |d_k| / nu <= FLOOR_DROP_FACTOR x PICARD_FLOOR, nu = 1 + |u^P|
+PICARD_FLOOR = 3e-10                 # the agreed plain floor |D| / nu <= 3e-10
+FLOOR_DROP_FACTOR = 3.0              # declared: |c_k| >= ~0.25 x 9e-10 at q 0.2 keeps the label noise (target tol ~3e-11) <~ 15 %
+# item 11: q bands (clean q) of the loss-share and score tables; the last band = divergent secants
+Q_BANDS = ((0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 0.9), (0.9, 0.97), (0.97, 1.0), (1.0, float("inf")))
+SCORED_SPLITS = ("test_both", "test_rung")   # item 10: the scores are on the test records only (select is never reported)
+
+
+def q_band(q):
+    """the index of the clean-q band (Q_BANDS: (lo, hi]), None outside (q <= 0.2 or missing)"""
+    if q is None:
+        return None
+    q = float(q)
+    for i, (a, b) in enumerate(Q_BANDS):
+        if a < q <= b:
+            return i
+    return None
+
+
+def q_band_label(i):
+    a, b = Q_BANDS[i]
+    return "q(%g,%s]" % (a, "inf" if b == float("inf") else "%g" % b)
 
 
 def k_band(k):

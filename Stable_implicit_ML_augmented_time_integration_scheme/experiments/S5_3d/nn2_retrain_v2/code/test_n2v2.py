@@ -441,10 +441,10 @@ cons = (np.array([-1.0, -2.0, 0.5, -0.3]), np.array([0.7, 1.3, 0.9, 1.1]))
 slot0 = next(s for s in slots if s["sc"]["v2kind"] == "piece" and s["sc"]["k"] >= 1)
 rr = D.read_row(slot0["file"])
 cc = D.load_ctx(os.path.join(spool, slot0["ctx"]))
-x19b, raw4b, sb = V.features_of(rr, cc, GAMMA, slot0["sc"]["q_in"])
+x19b, raw4b, sb, sdb = V.features_of(rr, cc, GAMMA, slot0["sc"]["q_in"])
 ref, s_ref = Fe.pass_channels(rr["dup"], rr["dup_prev"], rr["u"], cc["u0"], rr["kappa"], GAMMA, rr["h"], tuple(rr["dx"]),
                               cons, rate=slot0["sc"]["q_in"], xp=np)
-mine = TR.x_of({"x19": V.cast32(x19b), "raw4": raw4b}, cons)
+mine = TR.x_of({"x19": V.cast32(x19b), "raw4": raw4b}, cons, "legacy")
 check("features: the trainer's x (19 stored channels + standardised constants) == features.pass_channels(..., consts) "
       "cast to float32, bit for bit; s identical", np.array_equal(mine, ref.astype(np.float32)) and np.array_equal(sb, s_ref))
 
@@ -474,22 +474,26 @@ S2 = TR.ev_final(TR.ev_sums(Y.astype(np.float32), Pp.astype(np.float32), (w / w.
 check("C7 v1's explained fraction 1 - val / zero (train.zero_net_loss, one grid) == EV0 weight_w (%.6f vs %.6f)" % (
     1 - nv / zv, S2["EV0"]), abs((1 - nv / zv) - S2["EV0"]) < 1e-9)
 check("C7 zero_val (chunked) == train.zero_net_loss", abs(TR.zero_val(Gv, chunk=2) - zv) < 1e-12 * max(zv, 1))
-oracle = TR.ev_tables({"zero": (lambda X: np.zeros((len(X), 5) + X.shape[2:]), cons)}, recs, list(NM.TARGET_COLUMNS))
+oracle = TR.ev_tables({"zero": TR.net_spec(lambda X: np.zeros((len(X), 5) + X.shape[2:]), cons, "legacy")}, recs,
+                      list(NM.TARGET_COLUMNS))
 g_all = list(oracle["tables"]["zero"]["y_fd_tight"])
 check("C7 ev_tables: groups per split x case x rung x (third) x kind only -- no pooled rows; zero net EV0 == 0 in every "
-      "group", g_all and all(abs(oracle["tables"]["zero"]["y_fd_tight"][g]["weight_w"]["EV0"]) < 1e-12 for g in g_all)
+      "group", g_all and all(abs(oracle["tables"]["zero"]["y_fd_tight"][g]["weight_w"]["EV0"]) < 1e-12 for g in g_all
+                    if oracle["tables"]["zero"]["y_fd_tight"][g]["weight_w"]["n"])
       and not any("all_rungs" in g or g.endswith("|all") for g in g_all)
       and all(g.split("|")[2].startswith("N") and g.split("|")[4] in ("piece", "att") for g in g_all))
 sel, nread = TR.select(root, ["train"], "y_fd_tight")
 consts = TR.consts_of(sel)
+sig = TR.sigma_of(sel, "y_fd_tight")
 mmd = os.path.join(TMP, "mm")
-X_, Y_, w_ = TR.build_memmap(mmd, "fit", sel, consts, "y_fd_tight")
+X_, Y_, w_ = TR.build_memmap(mmd, "fit", sel, consts, "y_fd_tight", sig)
 with np.load(sel[1][0]) as z:
-    okx = np.array_equal(X_[1], TR.x_of(z, consts)) and np.array_equal(Y_[1], z["y_fd_tight"])
-check("memmap: X / Y rows == the record's x_of / target column; w = min(1, max(q, 1e-2))",
+    okx = np.array_equal(X_[1], TR.x_of(z, consts)) and np.array_equal(
+        Y_[1], (np.asarray(z["y_fd_tight"], dtype=np.float64) / sig[:, None, None, None]).astype(np.float32))
+check("memmap: X / Y rows == the record's x_of (clean q) / target column / sigma; w = min(1, max(q_clean, 1e-2))",
       okx and abs(float(w_[1]) - TR.weight_of(sel[1][1])) < 1e-7)
 st0 = os.stat(os.path.join(mmd, "fit.X19.npy")).st_mtime_ns
-TR.build_memmap(mmd, "fit", sel, consts, "y_fd_tight")
+TR.build_memmap(mmd, "fit", sel, consts, "y_fd_tight", sig)
 check("memmap: reused when the same records / constants / column (no rewrite)",
       os.stat(os.path.join(mmd, "fit.X19.npy")).st_mtime_ns == st0)
 G_plain = {3: (np.asarray(X_[0:len(X_)]), np.asarray(Y_), w_)}
@@ -500,7 +504,8 @@ check("review 6 memmap: X stored as 19 field channels + (n, 4) constants (X23 br
 # memmap restart: a killed build (subprocess, N2V2_KILL_IN_MEMMAP=1) leaves no json; the rebuild equals a clean build
 kdir = os.path.join(TMP, "mmk")
 code = ("import sys; sys.path.insert(0, %r); import numpy as np, n2v2_train as TR; sel, _ = TR.select(%r, ['train'], "
-        "'y_fd_tight'); TR.build_memmap(%r, 'fit', sel, TR.consts_of(sel), 'y_fd_tight')" % (HERE, root, kdir))
+        "'y_fd_tight'); TR.build_memmap(%r, 'fit', sel, TR.consts_of(sel), 'y_fd_tight', "
+        "TR.sigma_of(sel, 'y_fd_tight'))" % (HERE, root, kdir))
 rk = subprocess.run([sys.executable, "-B", "-c", code], env=dict(os.environ, N2V2_KILL_IN_MEMMAP="1"),
                     capture_output=True, text=True)
 nojson = not os.path.exists(os.path.join(kdir, "fit.json"))
@@ -535,12 +540,320 @@ elif base.returncode == 0:
 else:
     check("old entry points: base branch models.py readable by git (%s)" % base.stderr.strip()[:100], False)
 diff = subprocess.run(["git", "-C", HERE, "diff", "--stat", "nn2-smoothflux-retrain-20261108", "--",
-                       os.path.join(V.SI, "integrators"), os.path.join(V.SI, "ml3d", "g7", "train.py"),
-                       os.path.join(V.SI, "ml3d", "g7", "data.py"), os.path.join(V.SI, "ml3d", "g7", "features.py")],
+                       os.path.join(V.SI, "ml3d", "g7", "train.py"), os.path.join(V.SI, "ml3d", "g7", "data.py")],
                       capture_output=True, text=True)
 if IN_GIT:
-    check("rhem3.py / every integrators file, ml3d/g7 train.py / data.py / features.py: byte-identical to the base branch",
+    check("ml3d/g7 train.py / data.py: byte-identical to the base branch",
           diff.returncode == 0 and diff.stdout.strip() == "")
+    # v2.1: features.py and rhem3.py change ADDITIVELY (behind target_norm); every other integrators file is unchanged
+    nd = subprocess.run(["git", "-C", HERE, "diff", "--numstat", "nn2-smoothflux-retrain-20261108", "--",
+                         os.path.join(V.SI, "integrators")], capture_output=True, text=True).stdout.split("\n")
+    nd = [x.split("\t") for x in nd if x.strip()]
+    check("v2.1 integrators: only rhem3.py differs from the base branch, by pure insertions (0 lines removed): %s" % nd,
+          len(nd) == 1 and nd[0][2].endswith("integrators/scheme/rhem3.py") and nd[0][1] == "0")
+    fd = subprocess.run(["git", "-C", HERE, "diff", "-U0", "nn2-smoothflux-retrain-20261108", "--",
+                         os.path.join(V.SI, "ml3d", "g7", "features.py")], capture_output=True, text=True).stdout
+    removed = [x for x in fd.split("\n") if x.startswith("-") and not x.startswith("---")]
+    check("v2.1 features.py: the one removed line is the pass_channels signature (gains target_norm=None): %s" % removed,
+          len(removed) == 1 and removed[0].startswith("-def pass_channels(") and "target_norm" not in removed[0])
+    bf = subprocess.run(["git", "-C", HERE, "show", "nn2-smoothflux-retrain-20261108:Stable_implicit_ML_augmented_time_"
+                         "integration_scheme/ml3d/g7/features.py"], capture_output=True, text=True)
+    nsf = {"__name__": "features_base"}
+    exec(compile(bf.stdout, "features_base", "exec"), nsf)
+    rb = np.random.default_rng(11)
+    same_f = True
+    for qq in (0.0, 0.05, 0.5, 0.97, 3.0):
+        ub = state(500 + int(100 * qq))
+        dpb, dpp = 1e-3 * rb.standard_normal(SH), 1e-3 * rb.standard_normal(SH)
+        for cs_ in (None, cons):
+            a_, sa = nsf["pass_channels"](dpb, dpp, ub, u0, np.ones(SH[1:]) * 0.02, GAMMA, 0.1, DX, cs_, rate=qq, xp=np)
+            b_, sb_ = Fe.pass_channels(dpb, dpp, ub, u0, np.ones(SH[1:]) * 0.02, GAMMA, 0.1, DX, cs_, rate=qq, xp=np)
+            same_f = same_f and np.array_equal(a_, b_) and np.array_equal(sa, sb_)
+    check("old entry point: features.pass_channels WITHOUT target_norm == the base branch's, bit for bit (x and s; q in "
+          "{0, 0.05, 0.5, 0.97, 3}, with / without consts)", same_f)
+
+# ================================================================================================ 6b. v2.1 (Sanaa's list, 9 Nov)
+import types  # noqa: E402
+from integrators.scheme import rhem3 as R3  # noqa: E402
+
+# ---- items 2-3: the clean q on a synthetic pass series with KNOWN refresh points (the real recorder)
+recq = V.V2Recorder(os.path.join(TMP, "spool_q"), GAMMA, "out/TOY/N0007", t0_, T_, "out", parent_dt=1.0,
+                    sch_ref=lambda: rs)
+recq.step_t = 0.0
+u0q = state(901)
+prq, ueq, _ = picard_piece(rs, u0q, 0.2, npass=10, refresh_at=(0, 3, 6))
+recq.sub_begin("fallback", u0q, 0.0, 0.2, u0q + 0.2 * rs.f(u0q))
+for r_ in prq:
+    recq.sub_row(r_)
+recq.sub_end(True, "stop", ueq)
+cq = {int(c_["k"]): c_ for c_ in recq.cand if c_["kind"] == "one"}
+want_L = {1: 1, 2: 1, 3: 1, 4: 2, 5: 2, 6: 2, 7: 3, 8: 3, 9: 3}
+want_clean = {2, 3, 5, 6, 8, 9}
+check("items 2-3 clean q (pieces, L refreshed after passes 0, 3, 6): L index per pass %s; clean (same-L) q at passes "
+      "%s = |d_k| / |d_(k-1)| exactly; missing (cross-L) at 1, 4, 7 -- never the cross-L secant" % (
+          {k: cq[k]["L_index"] for k in sorted(cq)}, sorted(want_clean)),
+      sorted(cq) == list(range(1, 10)) and all(cq[k]["L_index"] == want_L[k] for k in cq)
+      and all((cq[k]["q_clean"] is not None) == (k in want_clean) for k in cq)
+      and all(cq[k]["q_clean"] == prq[k]["rate"] for k in want_clean)
+      and all(cq[k]["q_clean_status"].startswith("missing: cross-L") for k in (1, 4, 7)))
+recq.begin("main", state(902))
+lf_pat = [1, 1, 0, 0, 1, 0]                                  # L kept on passes 2, 3 and 5 (a 'keep L' rule)
+for k in range(6):
+    uu = state(910 + k)
+    recq.row(dict(k=k, u=uu, dup=0.01 * uu, dup_prev=None if k == 0 else 0.01 * uu, kappa=np.ones(SH[1:]) * 0.01,
+                  rate=0.5, q_in=0.5, placeholder=int(k == 0), Lfresh=lf_pat[k], net_on=int(k == 2), dx=DX,
+                  ent=dict(d=P.norm(0.01 * uu), q_phi=min(1.0, 0.3 + 0.2 * k), q_phi_uncapped=0.3 + 0.2 * k)))
+recq.end(False, "rate")
+recq.confirm(dict(t=0.0, u=u0, um=u0, uq=u0, f=u0, fm=u0, fq=u0, Jf=u0), dict(u=u0), False, True, 0.2)
+ca = {int(c_["k"]): c_ for c_ in recq.cand if c_["kind"] == "three"}
+check("items 2-3 clean q (full-step attempt, Lfresh 1,1,0,0,1,0): L index 1,1,1,2,2 at passes 1-5; clean q at passes "
+      "2, 3 (same L) and 5; missing at 1 and 4; the clean q is the uncapped gate secant: %s" % (
+          {k: (ca[k]["L_index"], ca[k]["q_clean"]) for k in sorted(ca)}),
+      [ca[k]["L_index"] for k in range(1, 6)] == [1, 1, 1, 2, 2]
+      and [ca[k]["q_clean"] is not None for k in range(1, 6)] == [False, True, True, False, True]
+      and abs(ca[3]["q_clean"] - 0.9) < 1e-15 and abs(ca[5]["q_clean"] - 1.3) < 1e-15)
+qa, qia, _s = V.clean_q(3, 1, 1, 1.3, True)
+qb_, qib, _s = V.clean_q(3, 1, 1, 1.3, False)
+check("items 2-3 q_in_clean = rhem3.g7_q_in on the clean secant (capped at 1 after a net pass, uncapped otherwise); a "
+      "non-finite secant / pass 0 / cross-L -> missing",
+      (qa, qia, qb_, qib) == (1.3, 1.0, 1.3, 1.3) and V.clean_q(3, 1, 1, float("nan"), False)[0] is None
+      and V.clean_q(0, 0, None, 0.5, False)[0] is None and V.clean_q(2, 2, 1, 0.5, False)[0] is None)
+check("the attempt draw is UNCHANGED (data generation out of scope): the cross-L attempt pass 1 is still offered on "
+      "today's q (k %s offered)" % sorted(ca), 1 in ca)
+
+# ---- items 4-5: the gate on the clean q and the Picard-floor drop
+fl_ = NM.FLOOR_DROP_FACTOR * NM.PICARD_FLOOR
+base_sc = dict(q_clean=0.5, q_in_clean=0.5, nd=10 * fl_, nu=1.0)
+cases_f = [(dict(base_sc), True), (dict(base_sc, q_clean=None, q_in_clean=None), False),
+           (dict(base_sc, q_clean=0.2, q_in_clean=0.2), False), (dict(base_sc, q_clean=0.2001, q_in_clean=0.2001), True),
+           (dict(base_sc, q_clean=float("nan"), q_in_clean=float("nan")), False), (dict(base_sc, q_clean=4.0), True),
+           (dict(base_sc, nd=fl_ * 2.0, nu=2.0), False), (dict(base_sc, nd=fl_ * 2.0 * 1.0001, nu=2.0), True)]
+got_f = [V.train_filter(sc_)[0] for sc_, _w in cases_f]
+check("items 4-5 train_filter: no clean q -> out; min(1, q_clean) <= 0.2 -> out (0.2 out, 0.2001 in, NaN out, 4 in); "
+      "|d_k| / nu <= %g x %g -> out (boundary out, 1.0001 x in): %s" % (NM.FLOOR_DROP_FACTOR, NM.PICARD_FLOOR, got_f),
+      got_f == [w_ for _s, w_ in cases_f])
+tally = {}
+sel_all, nr_all = TR.select(root, ["train", "select"], "y_fd_tight", tally=tally)
+check("items 2-5 on the written records: every selected record has a clean q, an open gate on it and is above the floor; "
+      "the excluded are counted per reason %s; no k = 1 piece record (always cross-L: L refreshed after pass 0) and no "
+      "attempt (L re-formed every pass) is selected" % tally,
+      sel_all and all(V.train_filter(s_)[0] for _f, s_ in sel_all) and sum(tally.values()) + len(sel_all) == nr_all
+      and any(k_.startswith("no clean q | piece | kband 0") for k_ in tally) and not any(s_["v2kind"] == "piece" and int(s_["k"]) == 1 for _f, s_ in sel_all)
+      and not any(s_["v2kind"] == "att" for _f, s_ in sel_all))
+
+# ---- item 7: the four constants are stored as scalars and broadcast at load: X == the old 23-field version, byte for byte
+slot1 = next(s for s in slots if s["sc"]["v2kind"] == "piece" and s["sc"].get("q_in_clean") is not None)
+rr1 = D.read_row(slot1["file"])
+cc1 = D.load_ctx(os.path.join(spool, slot1["ctx"]))
+x19c, raw4c, sc1, sd1 = V.features_of(rr1, cc1, GAMMA, slot1["sc"]["q_in"])
+refc, _sref = Fe.pass_channels(rr1["dup"], rr1["dup_prev"], rr1["u"], cc1["u0"], rr1["kappa"], GAMMA, rr1["h"],
+                               tuple(rr1["dx"]), cons, rate=slot1["sc"]["q_in_clean"], xp=np)
+minec = TR.x_of({"x19": V.cast32(x19c), "raw4_clean": V.raw_of(rr1, GAMMA, slot1["sc"]["q_in_clean"])}, cons, "clean")
+idx = np.array([2, 0, len(sel) - 1])
+old23 = []
+for i_ in idx:
+    with np.load(sel[int(i_)][0]) as z:
+        old23.append(TR.x_of(z, consts))
+check("item 7: the clean-q x (19 stored channels + 4 scalars broadcast) == features.pass_channels(..., consts, rate = "
+      "q_in_clean) cast to float32 byte for byte; the memmap X23[index array] == the stacked 23-field arrays byte for "
+      "byte (%s channels on disk)" % X_.base.shape[1],
+      np.array_equal(minec, refc.astype(np.float32)) and minec.tobytes() == refc.astype(np.float32).tobytes()
+      and X_[idx].tobytes() == np.stack(old23).tobytes() and X_.base.shape[1] == 19)
+
+# ---- item 1: the q-free normalisation (train-only sigma) and its inverse at RUN TIME (rhem3._nn2_corr), round trip
+with np.load(sel[0][0]) as z:
+    t_q = np.asarray(z["y_fd_tight"], dtype=np.float64)
+    sd_r, s_r = np.asarray(z["sd"]), np.asarray(z["s"])
+    u_m = np.asarray(z["ustar_minus_u"], dtype=np.float64)
+tt_ = sum(np.sum(np.asarray(np.load(f_)["y_fd_tight"], dtype=np.float64).reshape(5, -1) ** 2, axis=1) for f_, _s in sel)
+n_ = sum(int(np.prod(np.load(f_)["y_fd_tight"].shape[1:])) for f_, _s in sel)
+sig_sel = TR.sigma_of(sel_all, "y_fd_tight")
+check("item 1 sigma = the per-field rms of the q-free target over the TRAIN records only (%s); a set incl. select gives "
+      "another sigma; s_legacy / sd = max(q_in, 1e-3) (q-free sd from the same builder)" % np.round(sig, 4),
+      np.allclose(sig, np.sqrt(tt_ / n_), rtol=1e-12, atol=0) and not np.allclose(sig, sig_sel, rtol=1e-9, atol=0)
+      and np.allclose(s_r / sd_r, max(float(sel[0][1]["q_in"]), 1e-3), rtol=1e-14, atol=0))
+tn = TR.target_norm_of(sig)
+_xr, s_run = Fe.pass_channels(rr1["dup"], rr1["dup_prev"], rr1["u"], cc1["u0"], rr1["kappa"], GAMMA, rr1["h"],
+                              tuple(rr1["dx"]), cons, rate=0.37, xp=np, target_norm=tn)
+_xl, s_leg = Fe.pass_channels(rr1["dup"], rr1["dup_prev"], rr1["u"], cc1["u0"], rr1["kappa"], GAMMA, rr1["h"],
+                              tuple(rr1["dx"]), cons, rate=0.37, xp=np)
+check("item 1 run-time scale s = sigma x max|d_k| per field, q-free (rate 0.37 changes the legacy s by 0.37, not this "
+      "one); the inputs x are unchanged by target_norm",
+      np.allclose(s_run, sig * sd1, rtol=1e-15, atol=0) and np.allclose(s_leg, 0.37 * sd1, rtol=1e-15, atol=0)
+      and np.array_equal(_xr, _xl))
+
+
+class _FakeScheme:
+    """the attributes rhem3.RHEM3._nn2_corr touches: the production method runs on them unchanged"""
+
+    def __init__(self, net, y):
+        self.pass_net, self.p, self._y = net, P(), y
+        self.fields = types.SimpleNamespace(g=GAMMA, dx=tuple(rr1["dx"]))
+        self.cnt = types.SimpleNamespace(d={"n_MAC": 0})
+
+    def kappa(self, u):
+        return rr1["kappa"]
+
+    def _feat(self, fn, key=None):
+        return fn()
+
+    def _nn(self, net, x):
+        self.x_seen = x
+        return self._y
+
+    def _V(self, *a):
+        pass
+
+
+Ytr = (t_q / sig[:, None, None, None])                       # the trained target of record sel[0] (training units)
+net_v21 = types.SimpleNamespace(meta=dict(features_version=Fe.FEATURES_VERSION, consts=[list(cons[0]), list(cons[1])],
+                                          macs_per_point=2592, target_norm=tn))
+fk = _FakeScheme(net_v21, Ytr)
+rrk, cck, sdk, rk = rr1, cc1, sd1, slot1                    # a drawn piece pass with a clean q
+c_run = R3.RHEM3._nn2_corr(fk, rrk["dup"], rrk["dup_prev"], rrk["u"], cck["u0"], rrk["h"], rk["sc"]["q_in_clean"])
+check("item 1 round trip through the PRODUCTION run-time path (rhem3._nn2_corr with a v2.1 manifest): a net that outputs "
+      "the trained target y = t / sigma gives c_k = sigma max|d_k| y == t max|d_k| (the q-free target x its scale)",
+      np.allclose(c_run, (Ytr * sig[:, None, None, None]) * sdk[:, None, None, None], rtol=1e-14, atol=0)
+      and np.allclose(Ytr * sig[:, None, None, None], t_q, rtol=1e-14, atol=0))
+net_leg = types.SimpleNamespace(meta=dict(features_version=Fe.FEATURES_VERSION, consts=[list(cons[0]), list(cons[1])],
+                                          macs_per_point=549))
+fl2 = _FakeScheme(net_leg, Ytr)
+c_leg = R3.RHEM3._nn2_corr(fl2, rrk["dup"], rrk["dup_prev"], rrk["u"], cck["u0"], rrk["h"], 0.37)
+_xx, s_l2 = Fe.pass_channels(rrk["dup"], rrk["dup_prev"], rrk["u"], cck["u0"], rrk["kappa"], GAMMA, rrk["h"],
+                             tuple(rrk["dx"]), cons, rate=0.37, xp=np)
+check("old entry point: a manifest WITHOUT target_norm (nets A / B / v1) takes rhem3's unchanged path: c = max(q, 1e-3) "
+      "max|d_k| y, bit for bit", np.array_equal(c_leg, s_l2[:, None, None, None] * Ytr))
+fl3 = _FakeScheme(net_v21, Ytr)
+fl3.pass_net = types.SimpleNamespace(meta=dict(net_v21.meta, target_norm={"rule": "bogus", "sigma": [1] * 5}))
+try:
+    R3.RHEM3._nn2_corr(fl3, rrk["dup"], rrk["dup_prev"], rrk["u"], cck["u0"], rrk["h"], 0.37)
+    bad_rule = False
+except ValueError:
+    bad_rule = True
+check("item 1: an unknown target_norm rule is refused at run time (units are a contract)", bad_rule)
+
+# ---- item 8: splits on written records (a held-out rung written too)
+summ5 = V.write_run(rs, rec, root, os.path.join(TMP, "tcache5"), "TGV16", 5, "out", 1.0, dict(toy=True),
+                    log=lambda *_: None)
+allr = list(V.iter_records(root, list(NM.SPLITS)))
+by_sp = {}
+for f_, s_ in allr:
+    by_sp.setdefault(s_["split"], []).append((f_, s_))
+files_ = [f_ for f_, _s in allr]
+rungs = {sp: set((s_["case"], int(s_["N"])) for _f, s_ in v) for sp, v in by_sp.items()}
+times = {sp: set(int(s_["third"]) for _f, s_ in v) for sp, v in by_sp.items()}
+check("item 8 splits on written records: 4 splits, no file in two; train / select rungs never in a test; test_both = "
+      "held-out rung AND the last third; select = training rungs' last third only: %s" % {k: len(v) for k, v in by_sp.items()},
+      set(by_sp) == set(NM.SPLITS) and len(files_) == len(set(files_))
+      and not ((rungs["train"] | rungs["select"]) & (rungs["test_rung"] | rungs["test_both"]))
+      and times["test_both"] == {2} and times["select"] == {2} and 2 not in times["train"] | times["test_rung"]
+      and all(int(s_["N"]) in NM.HOLDOUT_RUNGS["TGV16"] for sp in ("test_rung", "test_both") for _f, s_ in by_sp[sp]))
+check("item 9: the fit uses train, early stopping select only; evalnets scores the test splits only (never select)",
+      NM.FIT_SPLIT == "train" and NM.STOP_SPLIT == "select" and set(NM.SCORED_SPLITS) == {"test_both", "test_rung"}
+      and NM.HEADLINE_TEST == "test_both")
+
+# ---- item 10: ONE score function, identical numbers for identical inputs across nets (legacy and v2.1 specs)
+test_recs = [x for x in allr if x[1]["split"] in NM.SCORED_SPLITS]
+rq = np.random.default_rng(21)
+want_p = {}
+for f_, s_ in test_recs:
+    if TR.usable(s_, "y_fd_tight"):
+        with np.load(f_) as z:
+            t_ = np.asarray(z["y_fd_tight"], dtype=np.float64)
+            key_ = np.asarray(z["x19"], dtype=np.float32).tobytes()
+            want_p[key_] = (t_ + 0.3 * rq.standard_normal(t_.shape) * np.std(t_), np.asarray(z["s"]) / np.asarray(z["sd"]))
+
+
+def lookup_predict(kind):
+    def pr(X):
+        out = []
+        for x_ in np.asarray(X):
+            p_, f_leg = want_p[np.ascontiguousarray(x_[:19]).tobytes()]
+            out.append(p_ / (sig if kind == "v21" else f_leg)[:, None, None, None])
+        return np.stack(out)
+    return pr
+
+
+nets_ = {"v21_a": TR.net_spec(lookup_predict("v21"), consts, "clean", tn),
+         "v21_b": TR.net_spec(lookup_predict("v21"), consts, "clean", tn),
+         "legacy": TR.net_spec(lookup_predict("leg"), cons, "legacy")}
+evx = TR.ev_tables(nets_, test_recs, ["y_fd_tight"])
+ta, tb, tl = (evx["tables"][k]["y_fd_tight"] for k in ("v21_a", "v21_b", "legacy"))
+same_ab = ta == tb
+close_l = set(ta) == set(tl) and all(
+    ta[g][w]["n"] == tl[g][w]["n"] and (ta[g][w]["n"] == 0 or (abs(ta[g][w]["EV0"] - tl[g][w]["EV0"]) < 1e-12
+                                                               and abs(ta[g][w]["EVm"] - tl[g][w]["EVm"]) < 1e-12))
+    for g in ta for w in ta[g])
+gk = list(ta)
+check("item 10 one score: two v2.1 nets with identical outputs -> identical tables; a legacy net (own consts, q_in, own "
+      "scale s) predicting the SAME q-free correction -> the same n, EV0 and EVm in every group (|diff| < 1e-12): %d "
+      "groups, all test splits, per kind and per clean-q band, centred and uncentred" % len(gk),
+      same_ab and close_l and gk and all(g.split("|")[0] in NM.SCORED_SPLITS for g in gk)
+      and any(g.split("|")[-1].startswith("q(") for g in gk)
+      and all("EV0" in ta[g]["weight_w"] and "EVm" in ta[g]["weight_w"] for g in gk))
+att_rows = [g for g in gk if g.endswith("|att") or "|att|" in g]
+check("review BLOCKER: every kind and every clean-q band of every scored (split, case, rung) has a row; the full-step "
+      "('att') rows exist with n = 0 and EV 'not recorded' (no full-step record has a clean q under L re-formed every "
+      "pass): %d att rows" % len(att_rows),
+      att_rows and all(ta[g]["weight_w"]["n"] == 0 and ta[g]["weight_w"]["EV0"] is None for g in att_rows)
+      and all(any(g.endswith("|piece|" + NM.q_band_label(i)) for g in gk) for i in range(len(NM.Q_BANDS))))
+kc = TR.kind_counts(sel)
+check("review BLOCKER: the fit set's counts per kind (and per k band / L index) are recorded: %s" % {
+    k_: v_["n"] for k_, v_ in kc.items()}, kc["att"]["n"] == 0 and kc["piece"]["n"] == len(sel)
+      and sum(kc["piece"]["per_k_band"].values()) == len(sel))
+
+
+class _FakeSub:
+    """the attributes rhem3.RHEM3._subnet_pass touches (the production method runs on them unchanged)"""
+
+    def __init__(self, net, crossL):
+        self.pass_net, self.p, self._v21_crossL = net, P(), crossL
+        self.o = {"pass_gate": 0.2}
+        self.subnet = {"n_gate_off": 0, "n_pass": 0, "n_nonfinite": 0}
+        self.piece_log = None
+        self.called = 0
+
+    def _V(self, *a):
+        pass
+
+    def _nn2_corr(self, d, d_prev, u, un, h, q_in):
+        self.called += 1
+        return 0.1 * d
+
+
+dd_ = 0.01 * state(950)
+runs_ = {}
+for lab_, net_ in (("v21", net_v21), ("legacy", net_leg)):
+    for cl_ in (True, False):
+        fs = _FakeSub(net_, cl_)
+        out_ = R3.RHEM3._subnet_pass(fs, dd_, P.norm(dd_), 0.5, 0.02 * dd_, 0.02 * dd_, P.norm(0.02 * dd_), False,
+                                     state(951), u0, 0.2, {"n_net": 0, "n_nonfinite": 0})
+        runs_[(lab_, cl_)] = (bool(out_[3]), fs.called)
+check("review MAJOR, run time (production rhem3._subnet_pass): a v2.1 net is NOT applied on a pass right after an L "
+      "refresh (no clean q) and IS applied on a same-L pass; a legacy net is applied in both (unchanged): %s" % runs_,
+      runs_ == {("v21", True): (False, 0), ("v21", False): (True, 1), ("legacy", True): (True, 1),
+                ("legacy", False): (True, 1)} and R3._is_v21_net(net_v21) and not R3._is_v21_net(net_leg))
+check("item 10: the population is the SAME for every net (one skip count per reason): %s" % evx["skipped"]["y_fd_tight"],
+      bool(evx["skipped"]["y_fd_tight"]) and all(ta[g]["weight_1"]["n"] == tl[g]["weight_1"]["n"] for g in ta))
+try:
+    TR.ev_tables({"bad": (lambda X: X, cons)}, test_recs, ["y_fd_tight"])
+    tup_ok = False
+except ValueError:
+    tup_ok = True
+check("item 10: a net without a declared q input / output scale (the old tuple) is refused", tup_ok)
+
+# ---- item 11: the loss share per (kind, clean-q band)
+wz = (w_ / w_.mean()).astype(np.float32)
+shz = TR.loss_share(Y_, None, wz, [s_ for _f, s_ in sel])
+direct = {}
+for i_, (_f, s_) in enumerate(sel):
+    g_ = "%s|%s" % (s_["v2kind"], NM.q_band_label(NM.q_band(s_["q_clean"])))
+    direct[g_] = direct.get(g_, 0.0) + float(wz[i_]) * float(np.sum(np.asarray(Y_[i_], dtype=np.float64) ** 2))
+tot_d = sum(direct.values())
+check("item 11 loss share per kind x clean-q band (zero net = the targets' own weighted loss): == the direct sums, total "
+      "1: %s" % {g: round(v["share"], 4) for g, v in shz.items()},
+      set(shz) == set(direct) and abs(sum(v["share"] for v in shz.values()) - 1.0) < 1e-12
+      and all(abs(shz[g]["share"] - direct[g] / tot_d) < 1e-12 for g in shz))
 
 # ================================================================================================ 7. driver: task graph
 import n2v2 as N2  # noqa: E402

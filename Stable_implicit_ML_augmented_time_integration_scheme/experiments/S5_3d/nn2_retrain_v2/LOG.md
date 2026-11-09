@@ -158,3 +158,40 @@ Peak ~0.55-0.6 TB. Switches to shrink: EXACT_DIAG (the y_exact column), RECORD_S
 - FAIL 3, report rc 1: the per-run 'windows' table ends with a totals row; the report summed a key that row lacks.
   Fixed; a laptop test now runs report() on a real write_run summary + a floor json.
 - The disk preflight (c85b0e12) was not in 356b3fd2; the dry run's B section skips it (N2V2_NO_DISKCHECK) from now on.
+
+## D5. 9 Nov: v2.1 = Sanaa's approved TRAINING list (spec NN2_RETRAIN_V2p1_spec.md v0.4); build + laptop tests only
+Nothing submitted, no deploy, no dry run (Sanaa decides after the data part). Data-generation sampling unchanged.
+Per item (done / already present / changed how):
+1. Target normalisation, q-free: DONE. y = (u* - u_k - d_k) / (sigma_f max|d_k|_f); sigma_f = rms of the q-free target
+   over the fit records only (n2v2_train.sigma_of), in the manifest as target_norm. Records store the q-free columns +
+   sd. Run time: an INSERTED branch in rhem3._nn2_corr (manifest with target_norm only) with features.target_scale;
+   nets A/B/v1 unchanged (tested bit for bit). In-loop warm + fresh fallback keep the parent's sigma (one unit for
+   select_after_fallback).
+2. Weight from the clean q: DONE. Recorder: L-refresh index per pass (pieces: Lfresh count; attempts: per attempt),
+   q_clean = the gate secant only on same-L pass pairs, else missing with a status; w = min(1, max(q_clean, 1e-2)).
+3. Input q = clean q: DONE (raw4_clean = log10 max(q_in_clean, 1e-3); q_in_clean = rhem3.g7_q_in on the clean secant).
+4. Gate on the clean q: DONE in training selection (n2v2_data.train_filter); the draw still gates on today's q_in.
+5. Floor drop |d_k|/nu <= 3 x 3e-10: DONE in training selection (FLOOR_DROP_FACTOR 3 declared).
+6. dil2t_w8: ALREADY PRESENT, verified: 2613 parameters, 2592 multiply-adds per cell (+21 bias adds).
+7. Scalar constants: ALREADY PRESENT (x19 + raw4 in records, X19 + C memmaps, X23); now also raw4_clean; tested byte
+   identical to the 23-field build.
+8. Splits: ALREADY PRESENT, verified on written records (disjoint files, rungs, thirds; headline test_both).
+9. Early stopping on select only: PRESENT; CHANGED: evalnets scores test splits only; the report and the train line no
+   longer print the select score.
+10. One score: CHANGED: ev_tables takes net_specs (own consts, own q input, own output scale), maps every net to the
+   q-free unit, one population (the v2.1 filter) for all nets, groups + per clean-q band, EV0 and EVm.
+11. Loss share per (kind, clean-q band): DONE (manifest loss_share, training log, report section 2).
+Record format n2v2-record-4. Consequence today: no full-step record and no piece pass-1 record has a clean q (L
+re-formed every full-step pass; piece L refreshed after pass 0), so they are excluded until the new L-refresh rule.
+Fresh review (separate agent, diff + list only): 1 BLOCKER, 1 MAJOR, 5 MINOR. Fixed: BLOCKER (no full-step record
+has a clean q; invisible) -> n = 0 rows per kind x q band in every score table, per-kind fit / select counts in the
+manifest, loud record-only WARN when a kind has no fit record; the coverage itself needs the new L-refresh rule (Sanaa).
+MAJOR (run time fed / gated the cross-L q) -> rhem3: a v2.1 net is not applied on pass 0 or a pass right after an L
+refresh (pieces and full steps), so it acts only where it was trained; older nets unchanged (tested). MINOR 2-4 fixed
+(selection score labelled, no fallback to a wrong or capped secant, exclusion tally per reason x kind x k band);
+MINOR 1 recorded (counts per k band / L index), MINOR 5 (features built twice per record) left: correct, cost only.
+Tests: test_n2v2 79/79 (55 -> 79; old byte-identity check split into train.py/data.py byte-identical + features.py
+behaviour bit-identical to the base branch + rhem3 pure insertion), v1 test_n2sf 69/69, integrators test_rhem3_hooks pass.
+Shared files: features.py (+20/-1: signature gains target_norm=None), rhem3.py (+29/-0). train.py, data.py unchanged.
+Earlier q-priority sampling (for Sanaa's data decision, NOT changed): ml3d/g7/data.py 'qquota' draw (commit 30be0cb1,
+29 Oct; constants L96-112, q_band L344, pick_qquota L385, draw_thirds_qquota L415, draw_run L315).

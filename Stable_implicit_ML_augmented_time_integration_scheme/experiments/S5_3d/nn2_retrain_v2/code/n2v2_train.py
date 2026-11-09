@@ -25,47 +25,108 @@ import n2v2_data as V  # noqa: E402
 import n2v2_names as NM  # noqa: E402
 
 
+def usable_reason(sc, column, kmax=NM.KMAX):
+    """(ok, reason): a trainable (and scored) record: v2.1 format, usable (finite inputs, a fd root), the asked target
+    column present, k <= kmax, and n2v2_data.train_filter (items 2-5: a clean same-L q, the gate open on it, above the
+    Picard-floor drop)"""
+    if sc.get("format") != NM.FORMAT:
+        return False, "format %s (want %s)" % (sc.get("format"), NM.FORMAT)
+    if int(sc.get("usable", 0)) != 1 or column not in (sc.get("_arrays") or ()):
+        return False, "no %s column" % column
+    if int(sc["k"]) > int(kmax):
+        return False, "k > kmax"
+    return V.train_filter(sc)
+
+
 def usable(sc, column, kmax=NM.KMAX):
-    """a trainable record: v2 format, usable (finite inputs, a fd root), the asked target column present, k <= kmax"""
-    return (sc.get("format") == NM.FORMAT and int(sc.get("usable", 0)) == 1 and column in (sc.get("_arrays") or ())
-            and int(sc["k"]) <= int(kmax))
+    return usable_reason(sc, column, kmax)[0]
 
 
-def select(root, splits, column, cases=None):
-    """[(path, scalars)] of the usable records of the splits, in iter_records order, and the counts read / kept"""
+def select(root, splits, column, cases=None, tally=None):
+    """[(path, scalars)] of the usable records of the splits, in iter_records order, and the count read; tally (a dict)
+    receives the count per exclusion reason"""
     out, n = [], 0
     for f, sc in V.iter_records(root, splits, cases):
         n += 1
-        if usable(sc, column):
+        ok, why = usable_reason(sc, column)
+        if ok:
             out.append((f, sc))
+        elif tally is not None:
+            tk = "%s | %s | kband %s" % (why, sc.get("v2kind"), sc.get("k_band"))
+            tally[tk] = tally.get(tk, 0) + 1
     return out, n
 
 
-def consts_of(recs):
+def kind_counts(recs):
+    """{kind: {'n', 'per_k_band', 'per_L_index'}} of selected records: what the fit / stop sets hold per kind"""
+    out = {k: dict(n=0, per_k_band={}, per_L_index={}) for k in V.KINDS}
+    for _f, sc in recs:
+        d_ = out.setdefault(sc.get("v2kind"), dict(n=0, per_k_band={}, per_L_index={}))
+        d_["n"] += 1
+        for key_, v_ in (("per_k_band", sc.get("k_band")), ("per_L_index", sc.get("L_index"))):
+            d_[key_][str(v_)] = d_[key_].get(str(v_), 0) + 1
+    return out
+
+
+Q_INPUTS = ("clean", "legacy")
+
+
+def raw_key(q_input):
+    """item 3: the v2.1 nets are fed log10 of the CLEAN q (raw4_clean); nets A / B / v1 the q they see at run time
+    today (raw4, the record's q_in)"""
+    if q_input not in Q_INPUTS:
+        raise ValueError("q_input %r: one of %s" % (q_input, Q_INPUTS))
+    return "raw4_clean" if q_input == "clean" else "raw4"
+
+
+def consts_of(recs, q_input="clean"):
     """(mu, sd) of the four raw constant channels over exactly these records (= train._consts_n2's rule: mean, std + 1e-12)"""
     C = []
     for f, _sc in recs:
         with np.load(f, allow_pickle=False) as z:
-            C.append(np.asarray(z["raw4"], dtype=np.float64))
+            C.append(np.asarray(z[raw_key(q_input)], dtype=np.float64))
     C = np.array(C, dtype=np.float64)
     if not len(C):
         raise ValueError("no training records")
     return C.mean(0), C.std(0) + 1e-12
 
 
-def x_of(z, consts):
+def x_of(z, consts, q_input="clean"):
     """the 23 input channels of one record (float32): the 19 stored field channels + the 4 standardised constants as
-    constant fields -- exactly features.pass_channels(..., consts) cast to float32 (test)"""
+    constant fields -- exactly features.pass_channels(..., consts, rate=q) cast to float32 (test), q = the clean q
+    (q_input 'clean') or the record's q_in ('legacy')"""
     x19 = np.asarray(z["x19"], dtype=np.float32)
-    c = (np.asarray(z["raw4"], dtype=np.float64) - np.asarray(consts[0])) / np.asarray(consts[1])
+    c = (np.asarray(z[raw_key(q_input)], dtype=np.float64) - np.asarray(consts[0])) / np.asarray(consts[1])
     cc = np.broadcast_to(c.astype(np.float64)[:, None, None, None], (4,) + x19.shape[1:]).astype(np.float32)
     return np.concatenate([x19, cc], axis=0)
 
 
 def weight_of(sc):
-    """the training weight before normalisation (train.record_weight: min(1, max(q, 1e-2)))"""
-    q = float(sc["q_in"])
-    return float(min(1.0, max(q, 1e-2)))
+    """item 2: the training weight before normalisation, train.record_weight's rule min(1, max(q, 1e-2)) on the CLEAN
+    q (a record without one is never here: usable_reason)"""
+    q = sc.get("q_clean")
+    if q is None:
+        raise ValueError("weight_of: no clean q (the record should have been excluded)")
+    return float(min(1.0, max(float(q), 1e-2)))
+
+
+def sigma_of(recs, column):
+    """item 1: sigma_f = the rms over the TRAINING records and cells of the q-free target column (u* - u_k - d) /
+    max|d_k|, per field (floored at SIGMA_MIN); the trained target is column / sigma"""
+    ss, n = None, 0
+    for f, _sc in recs:
+        with np.load(f, allow_pickle=False) as z:
+            t = np.asarray(z[column], dtype=np.float64)
+        a = np.sum(t.reshape(t.shape[0], -1) ** 2, axis=1)
+        ss = a if ss is None else ss + a
+        n += int(np.prod(t.shape[1:]))
+    if ss is None:
+        raise ValueError("sigma_of: no training records")
+    return np.maximum(np.sqrt(ss / n), NM.SIGMA_MIN)
+
+
+def target_norm_of(sigma):
+    return {"rule": NM.TARGET_NORM_RULE, "sigma": [float(x) for x in np.asarray(sigma, dtype=np.float64)]}
 
 
 def ids_of(recs):
@@ -110,14 +171,17 @@ def digest_v2(G, Gv):
     return h.hexdigest()
 
 
-def build_memmap(dst, name, recs, consts, column):
+def build_memmap(dst, name, recs, consts, column, sigma=None):
     """X19 (n, 19, N, N, N) / Y (n, 5, N, N, N) float32 memmaps + C (n, 4) standardised constants + w (n,) of these
     records, written to <dst>/<name>.*; X = X23(X19, C).  Reused when <name>.json names the same records, constants and
     column (resumable: a kill leaves no json, the rerun rewrites).  Returns (X, Y, w), X19 / Y opened read-only."""
     os.makedirs(dst, exist_ok=True)
+    if sigma is None:
+        raise ValueError("build_memmap %s: the target needs its train-fitted sigma (item 1)" % name)
     ids = ids_of(recs)
     want = dict(ids_sha=hashlib.sha256("\n".join(ids).encode()).hexdigest(), n=len(ids), column=column,
-                consts=[np.asarray(consts[0]).tolist(), np.asarray(consts[1]).tolist()])
+                consts=[np.asarray(consts[0]).tolist(), np.asarray(consts[1]).tolist()],
+                sigma=[float(x) for x in np.asarray(sigma, dtype=np.float64)], q_input="clean")
     mp = os.path.join(dst, name + ".json")
     if os.path.exists(mp):
         with open(mp) as fh:
@@ -139,8 +203,10 @@ def build_memmap(dst, name, recs, consts, column):
     for i, (f, sc) in enumerate(recs):
         with np.load(f, allow_pickle=False) as z:
             X[i] = np.asarray(z["x19"], dtype=np.float32)
-            C[i] = ((np.asarray(z["raw4"], dtype=np.float64) - np.asarray(consts[0])) / np.asarray(consts[1])).astype(np.float32)
-            Y[i] = np.asarray(z[column], dtype=np.float32)
+            C[i] = ((np.asarray(z["raw4_clean"], dtype=np.float64) - np.asarray(consts[0])) /
+                    np.asarray(consts[1])).astype(np.float32)
+            Y[i] = (np.asarray(z[column], dtype=np.float64) /
+                    np.asarray(sigma, dtype=np.float64)[:, None, None, None]).astype(np.float32)
         w[i] = weight_of(sc)
         if kill and i + 1 >= int(kill) and i + 1 < len(recs):
             print("[n2v2] N2V2_KILL_IN_MEMMAP=%s: exit 137 mid-build (restart test)" % kill, flush=True)
@@ -201,65 +267,154 @@ def ev_final(S):
 
 
 def group_keys(sc):
-    """never pooled (review): per (split, case, rung, third, kind) and per (split, case, rung, kind); no row pools rungs,
-    cases or kinds"""
+    """never pooled: per (split, case, rung, third, kind), per (split, case, rung, kind) and (item 10) per (split, case,
+    rung, kind, clean-q band); no row pools rungs, cases or kinds"""
     sp, c = sc.get("split"), sc.get("case")
     kd = sc.get("v2kind")
+    qb = NM.q_band(sc.get("q_clean"))
     return ["%s|%s|N%04d|third%s|%s" % (sp, c, int(sc["N"]), sc.get("third"), kd),
-            "%s|%s|N%04d|all_thirds|%s" % (sp, c, int(sc["N"]), kd)]
+            "%s|%s|N%04d|all_thirds|%s" % (sp, c, int(sc["N"]), kd),
+            "%s|%s|N%04d|all_thirds|%s|%s" % (sp, c, int(sc["N"]), kd, "q_none" if qb is None else NM.q_band_label(qb))]
 
 
-EV_RULE = ("EV0 = 1 - sum w|t-p|^2 / sum w|t|^2; EVm = 1 - sum w|t-p|^2 / sum w|t-m|^2 (m = the weighted per-field mean "
-           "of the group); sums over cells and fields; weight_w: w = min(1, max(q_in, 1e-2)); weight_1: w = 1.  v1's "
-           "explained fraction (1 - val / zero val) = EV0 weight_w on one grid size")
+EV_RULE = ("ONE score for every net, on the SAME records (n2v2_train.usable_reason: v2.1 records with a clean same-L q, "
+           "the gate open on it, above the Picard-floor drop).  Unit: the q-free target t = (u* - u_k - d_k) / max|d_k| "
+           "per field; each net's output y is put in that unit by ITS OWN scale: v2.1 nets p = sigma_f y (manifest "
+           "target_norm), nets A / B / v1 p = (s / sd) y with s = max(q_in, 1e-3) max|d_k| their legacy scale (the "
+           "record's s, written by features.pass_channels).  Inputs: v2.1 nets log10 of the clean q, nets A / B / v1 the "
+           "record's q_in (what they are fed at run time today).  EV0 = 1 - sum w|t-p|^2 / sum w|t|^2 (uncentred); EVm = "
+           "1 - sum w|t-p|^2 / sum w|t-m|^2 (centred, m = the weighted per-field mean of the group); sums over cells and "
+           "fields; weight_w: w = min(1, max(q_clean, 1e-2)); weight_1: w = 1.")
+
+
+def net_spec(predict, consts, q_input="legacy", target_norm=None):
+    """one net for ev_tables: its predict, its OWN constants, the q it is fed ('clean' | 'legacy') and its output
+    scale (target_norm {'rule': 'dmax', 'sigma'} for v2.1 nets; None = the legacy s = max(q_in, 1e-3) max|d_k|)"""
+    if (target_norm is None) != (q_input == "legacy"):
+        raise ValueError("net_spec: a v2.1 net has q_input 'clean' AND a target_norm; a legacy net neither")
+    raw_key(q_input)
+    return dict(predict=predict, consts=consts, q_input=q_input, target_norm=target_norm)
+
+
+def net_spec_of_manifest(predict, m):
+    """the net_spec of a models manifest: 'target_norm' present -> v2.1 (clean q in, sigma out), else legacy"""
+    tn = m.get("target_norm")
+    return net_spec(predict, (np.asarray(m["consts"][0]), np.asarray(m["consts"][1])),
+                    "clean" if tn is not None else "legacy", tn)
+
+
+def to_qfree(spec, y, z):
+    """a net's raw output y (5, ...) -> the q-free unit of the score (and of the run-time correction c_k / max|d_k|)"""
+    y = np.asarray(y, dtype=np.float64)
+    if spec["target_norm"] is not None:
+        f = np.asarray(spec["target_norm"]["sigma"], dtype=np.float64)
+    else:
+        f = np.asarray(z["s"], dtype=np.float64) / np.asarray(z["sd"], dtype=np.float64)
+    return y * f[:, None, None, None]
 
 
 def ev_tables(nets, recs, columns, batch=8):
-    """THE explained-fraction function (C7): every net {label: (predict, consts)} (predict(X float32 (b, 23, ...)) ->
-    (b, 5, ...); each net with its OWN constants) on the same records [(path, scalars)] for every target column; each
-    record file is read once.  Per (net, column, group): both weightings and EV0 / EVm (ev_final).  A record without a
-    column (or not usable) is skipped for that column (counted)."""
+    """THE explained-fraction function (C7, item 10): every net {label: net_spec} (predict(X float32 (b, 23, ...)) ->
+    (b, 5, ...); each net with its OWN constants, its own q input and its own output scale, put in one unit by to_qfree)
+    on the SAME records [(path, scalars)] for every target column; each record file is read once; a record outside the
+    v2.1 population (usable_reason) is skipped for every net alike (counted per reason).  Per (net, column, group): both
+    weightings and EV0 (uncentred) / EVm (centred) (ev_final)."""
+    for lab, sp_ in nets.items():
+        if not isinstance(sp_, dict) or set(sp_) != {"predict", "consts", "q_input", "target_norm"}:
+            raise ValueError("ev_tables: net %s is not a net_spec" % lab)
     acc = {}
-    skipped = {c: 0 for c in columns}
+    skipped = {c: {} for c in columns}
     buf = []
+    seen = set()
 
     def flush():
         if not buf:
             return
-        for lab, (predict, consts) in nets.items():
-            X = np.stack([x_of(b[0], consts) for b in buf])
-            P = np.asarray(predict(X), dtype=np.float64)
-            for i, (_z, ys, sc) in enumerate(buf):
+        for lab, spec in nets.items():
+            X = np.stack([x_of(b[0], spec["consts"], spec["q_input"]) for b in buf])
+            P = np.asarray(spec["predict"](X), dtype=np.float64)
+            for i, (z_, ys, sc) in enumerate(buf):
+                p_ = to_qfree(spec, P[i], z_)[None]
                 for col, y in ys.items():
                     for wk, wv in (("w", weight_of(sc)), ("1", 1.0)):
-                        s_ = ev_sums(y[None], P[i:i + 1], np.array([wv]))
+                        s_ = ev_sums(y[None], p_, np.array([wv]))
                         for g in group_keys(sc):
                             acc[(lab, col, g, wk)] = ev_merge(acc.get((lab, col, g, wk)), s_)
         buf.clear()
     for f, sc in recs:
-        with np.load(f, allow_pickle=False) as z:
-            ys = {}
-            for col in columns:
-                if col in z.files and int(sc.get("usable", 0)) == 1:
-                    ys[col] = np.asarray(z[col], dtype=np.float32)
-                else:
-                    skipped[col] += 1
-            if ys:
-                buf.append(({"x19": np.array(z["x19"]), "raw4": np.array(z["raw4"])}, ys, sc))
+        seen.add((sc.get("split"), sc.get("case"), int(sc["N"]), sc.get("third")))
+        ys = {}
+        z_, zc = None, None
+        for col in columns:
+            ok, why = usable_reason(sc, col)
+            if not ok:
+                wk_ = "%s | %s" % (why, sc.get("v2kind"))
+                skipped[col][wk_] = skipped[col].get(wk_, 0) + 1
+                continue
+            if z_ is None:
+                with np.load(f, allow_pickle=False) as z:
+                    z_ = {k: np.array(z[k]) for k in ("x19", "raw4", "raw4_clean", "s", "sd")}
+                    zc = {c_: np.asarray(z[c_], dtype=np.float64) for c_ in columns if c_ in z.files}
+            ys[col] = zc[col]
+        if ys:
+            buf.append((z_, ys, sc))
         if len(buf) >= batch:
             flush()
     flush()
     out = {}
     for (lab, col, g, wk), S in sorted(acc.items()):
         out.setdefault(lab, {}).setdefault(col, {}).setdefault(g, {})["weight_" + wk] = ev_final(S)
+    empty = set()                                                 # every kind x band of every run seen: n = 0 rows
+    for sp, c, N_, th in seen:
+        for kd in V.KINDS:
+            empty.add("%s|%s|N%04d|third%s|%s" % (sp, c, N_, th, kd))
+            empty.add("%s|%s|N%04d|all_thirds|%s" % (sp, c, N_, kd))
+            for i in range(len(NM.Q_BANDS)):
+                empty.add("%s|%s|N%04d|all_thirds|%s|%s" % (sp, c, N_, kd, NM.q_band_label(i)))
+    for lab in nets:
+        for col in columns:
+            tb = out.setdefault(lab, {}).setdefault(col, {})
+            for g in empty:
+                if g not in tb:
+                    tb[g] = {"weight_w": ev_final(None), "weight_1": ev_final(None)}
+            out[lab][col] = dict(sorted(tb.items()))
     return dict(tables=out, skipped=skipped, rule=EV_RULE)
 
 
-def ev_table(predict, consts, recs, column, batch=8):
-    """ev_tables for one net and one column: {group: {weight_w, weight_1}}"""
-    r = ev_tables({"net": (predict, consts)}, recs, [column], batch)
+def ev_table(spec, recs, column, batch=8):
+    """ev_tables for one net_spec and one column: {group: {weight_w, weight_1}}"""
+    r = ev_tables({"net": spec}, recs, [column], batch)
     return dict(groups=r["tables"].get("net", {}).get(column, {}), skipped=r["skipped"][column], column=column,
                 rule=EV_RULE)
+
+
+def loss_share(Y, P, w, scs, chunk=16):
+    """item 11: the share of the weighted training loss per (kind, clean-q band) = sum over the group of w_i x the
+    record's squared error / the whole set's.  Y (n, 5, ...) targets in training units, P the predictions (None = the
+    zero net: the data's own loss share), w (n,) the normalised weights, scs the records' scalars.  Returns {group:
+    dict(n, loss, share)}; a group never pools kinds."""
+    per = {}
+    tot = 0.0
+    for i0 in range(0, len(scs), chunk):
+        yb = np.asarray(Y[i0:i0 + chunk], dtype=np.float64)
+        pb = 0.0 if P is None else np.asarray(P[i0:i0 + chunk], dtype=np.float64)
+        e = np.sum(((yb - pb) ** 2).reshape(len(yb), -1), axis=1) * np.asarray(w[i0:i0 + chunk], dtype=np.float64)
+        for j, sc in enumerate(scs[i0:i0 + chunk]):
+            qb = NM.q_band(sc.get("q_clean"))
+            g = "%s|%s" % (sc.get("v2kind"), "q_none" if qb is None else NM.q_band_label(qb))
+            d_ = per.setdefault(g, dict(n=0, loss=0.0))
+            d_["n"] += 1
+            d_["loss"] += float(e[j])
+            tot += float(e[j])
+    for d_ in per.values():
+        d_["share"] = d_["loss"] / tot if tot > 0 else None
+    return dict(sorted(per.items()))
+
+
+def predict_set(predict, X, chunk=16):
+    """a net's predictions over an X23 / array set, in chunks (float64)"""
+    return np.concatenate([np.asarray(predict(np.asarray(X[i:i + chunk])), dtype=np.float64)
+                           for i in range(0, len(X), chunk)], axis=0)
 
 
 def predictor(net):
@@ -291,17 +446,21 @@ def model_dir(models, name):
 
 
 def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epochs, lr, seed, init, parent=None,
-                consts=None, log=sys.stdout, stop_after=None, extra=None):
+                consts=None, log=sys.stdout, stop_after=None, extra=None, target_norm=None):
     """one fit: records -> memmaps (train / stop sets) -> train.fit (unchanged) -> models.save_net.  init 'fresh' (build,
     seed) | 'warm' (parent = (params, consts, info): its weights and constants).  An existing complete model of the same
-    name is returned as is.  Returns (net, manifest) or (None, None) when stop_after left the fit early."""
+    name is returned as is.  Returns (net, manifest) or (None, None) when stop_after left the fit early.
+    v2.1: records filtered by usable_reason (clean q, gate on it, floor drop; counted per reason); the target column
+    divided by sigma (item 1: fitted on the fit records, or the warm parent's target_norm); inputs with the clean q;
+    weights from the clean q; the loss share per (kind, clean-q band) recorded (item 11)."""
     from ml3d.g7 import train as T
     d = model_dir(models, name)
     if os.path.exists(os.path.join(d, "manifest.json")) and Mo.load_manifest(d).get("complete") is True:
         print("n2v2 %s: complete model exists; nothing to do" % name, file=log, flush=True)
         return Mo.load_net(d), Mo.load_manifest(d)
-    tr, n_tr = select(root, fit_splits, column)
-    va, n_va = select(root, stop_splits, column)
+    ex_tr, ex_va = {}, {}
+    tr, n_tr = select(root, fit_splits, column, tally=ex_tr)
+    va, n_va = select(root, stop_splits, column, tally=ex_va)
     if not tr:
         raise SystemExit("REFUSED: %s: no usable training records in %s (%d read)" % (name, fit_splits, n_tr))
     if not va:
@@ -309,9 +468,20 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
     own = consts_of(tr)
     if consts is None:
         consts = own
+    kc_fit, kc_stop = kind_counts(tr), kind_counts(va)
+    for kd in V.KINDS:                                            # review BLOCKER: record only, loud, never a stop
+        if kc_fit[kd]["n"] == 0:
+            print("== WARN %s: NO %s record in the fit set (%s); the net is trained without them.  At run time a v2.1 "
+                  "net acts only on same-L passes (rhem3._is_v21_net), so under L re-formed every full-step pass it "
+                  "never acts on full steps; excluded %s" % (name, kd, fit_splits,
+                                                              {k_: v_ for k_, v_ in ex_tr.items() if ("| %s |" % kd) in k_}),
+                  file=log, flush=True)
+    if target_norm is None:                                       # item 1: sigma from the TRAINING records only
+        target_norm = target_norm_of(sigma_of(tr, column))
+    sigma = np.asarray(target_norm["sigma"], dtype=np.float64)
     mm = os.path.join(models, "_memmap", name)
-    X, Y, w = build_memmap(mm, "fit", tr, consts, column)
-    Xv, Yv, wv = build_memmap(mm, "stop", va, consts, column)
+    X, Y, w = build_memmap(mm, "fit", tr, consts, column, sigma)
+    Xv, Yv, wv = build_memmap(mm, "stop", va, consts, column, sigma)
     wm = float(np.mean(w))
     G = {int(X.shape[-1]): (X, Y, (w / wm).astype(np.float32))}
     Gv = {int(Xv.shape[-1]): (Xv, Yv, (wv / wm).astype(np.float32))}
@@ -338,27 +508,50 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
         return None, None
     best, ep, hist = r
     zv = zero_val(Gv)
+    wfit, wstop = G[int(X.shape[-1])][2], Gv[int(Xv.shape[-1])][2]
+    shares = dict(rule="share of the weighted loss per (kind, clean-q band); zero = the targets' own (net output 0)",
+                  fit_zero=loss_share(Y, None, wfit, [s_ for _f, s_ in tr]),
+                  stop_zero=loss_share(Yv, None, wstop, [s_ for _f, s_ in va]))
+    try:                                                          # the trained net's shares (jax; record only)
+        pr = predictor(net)
+        shares["fit_net"] = loss_share(Y, predict_set(pr, X), wfit, [s_ for _f, s_ in tr])
+        shares["stop_net"] = loss_share(Yv, predict_set(pr, Xv), wstop, [s_ for _f, s_ in va])
+    except Exception as ex:                                       # noqa: BLE001
+        shares["net_error"] = "%s: %s" % (type(ex).__name__, str(ex)[:200])
     meta = dict(kind="N2", arch=arch, cin=23, cout=5, features_version=F.FEATURES_VERSION, channels=F.N2_CHANNELS,
                 consts=(np.asarray(consts[0]).tolist(), np.asarray(consts[1]).tolist()),
                 consts_own=(own[0].tolist(), own[1].tolist()), macs_per_point=net.macs_per_point(), variant="picard",
-                target=column + " (spec NN2_RETRAIN_V2 C2), s = max(q,1e-3) max|d_k| per field",
-                loss="mse weighted by min(1, max(q,1e-2)), normalised by the fit set's mean",
+                target=column + " / sigma: (u* - u_k - d) / (sigma_f max|d_k|_f), q-free (spec NN2_RETRAIN_V2p1 item 1)",
+                target_norm=target_norm, q_input="clean",
+                q_input_rule="log10 max(q_in_clean, 1e-3): the gate secant of a SAME-L pass pair (items 2-3)",
+                loss="mse weighted by min(1, max(q_clean,1e-2)), normalised by the fit set's mean (item 2)",
+                filters=dict(rule="clean q exists; min(1, q_clean) > %g; |d_k| / nu > %g x %g" % (
+                    NM.CLEAN_GATE, NM.FLOOR_DROP_FACTOR, NM.PICARD_FLOOR), excluded_fit=ex_tr, excluded_stop=ex_va),
+                loss_share=shares,
                 data=dict(root=root, fit=list(fit_splits), stop=list(stop_splits), n_fit=len(tr), n_stop=len(va),
                           n_read_fit=n_tr, n_read_stop=n_va, column=column, kmax=NM.KMAX,
                           loop=any(s.endswith("_loop") for s in fit_splits),
                           per_case_fit={c: sum(1 for _f, s in tr if s["case"] == c) for c in sorted(set(s["case"] for _f, s in tr))},
-                          kinds_fit={k: sum(1 for _f, s in tr if s["v2kind"] == k) for k in V.KINDS}),
+                          kinds_fit={k: sum(1 for _f, s in tr if s["v2kind"] == k) for k in V.KINDS},
+                          kind_counts_fit=kc_fit, kind_counts_stop=kc_stop),
                 best_val=best, best_epoch=ep, zero_net_val=zv, history=hist, epochs=epochs, seed=seed, init_kind=init,
                 warm_start=(dict(parent[2], parent_val_epoch0=pv0) if parent else None),
                 optimizer=dict(name="Adam (torch semantics, ml3d/g7/train.fit)", lr=lr, weight_decay=1e-6),
                 schedule=dict(name="StepLR", step_size=max(epochs // 3, 1), gamma=T.GAMMA), batch=32, patience=40,
                 names=dict(KMAX=NM.KMAX, ELIG_GATE=NM.ELIG_GATE, DROP_K=NM.DROP_K, TOL_FACTOR=NM.TOL_FACTOR,
                            ACCEPT_FACTOR=NM.ACCEPT_FACTOR, HOLDOUT=NM.HOLDOUT_RUNGS, N_WINDOWS=NM.N_WINDOWS),
-                spec="NN2_RETRAIN_V2 v0.1", complete=True, date=time.strftime("%Y-%m-%d %H:%M"), **(extra or {}))
+                spec="NN2_RETRAIN_V2p1 v0.4", complete=True, date=time.strftime("%Y-%m-%d %H:%M"), **(extra or {}))
     Mo.save_net(d, net, meta)
-    print("n2v2 %s: best val %.4e at epoch %d (zero net %.4e; EV0_w %.3f)%s; saved %s" % (
+    print("n2v2 %s: SELECTION ONLY (select set, not a result): best val %.4e at epoch %d (zero net %.4e; EV0_w %.3f)%s; "
+          "saved %s" % (
         name, best, ep, zv, 1 - best / zv if zv > 0 else float("nan"),
         "" if pv0 is None else "; parent at epoch 0 %.4e" % pv0, d), file=log, flush=True)
+    print("n2v2 %s: sigma %s; excluded fit %s / stop %s" % (name, [float("%.4g" % x) for x in sigma], ex_tr, ex_va),
+          file=log, flush=True)
+    for k_ in ("fit_zero", "fit_net", "stop_zero", "stop_net"):  # item 11: with every training run
+        for g, v in (shares.get(k_) or {}).items():
+            print("n2v2 %s: loss share %-9s %-28s n %5d share %s" % (
+                name, k_, g, v["n"], "not recorded" if v["share"] is None else "%.4f" % v["share"]), file=log, flush=True)
     return net, Mo.load_manifest(d)
 
 
@@ -370,8 +563,10 @@ def warm_parent(d):
     if m.get("complete") is not True or m.get("weights_sha256") != got:
         raise SystemExit("REFUSED: parent %s: complete %r, weights sha %s vs manifest %s" % (
             d, m.get("complete"), got, m.get("weights_sha256")))
+    if m.get("target_norm") is None:
+        raise SystemExit("REFUSED: parent %s has no target_norm (not a v2.1 net)" % d)
     return Mo.load_params(d), (np.asarray(m["consts"][0]), np.asarray(m["consts"][1])), dict(
-        parent=d, weights_sha256=got, parent_best_val=m.get("best_val"))
+        parent=d, weights_sha256=got, parent_best_val=m.get("best_val"), target_norm=m["target_norm"])
 
 
 def train_out(root, models, name, column=NM.TARGET_COLUMN, arch=NM.ARCH, epochs=NM.EPOCHS, log=sys.stdout,
@@ -385,13 +580,15 @@ def train_in(root, models, name, parent_dir, column=NM.TARGET_COLUMN, arch=NM.AR
              stop_after=None):
     """the round "data with the parent net in the loop, supervised" (A7; DAgger-style; C5: the unrolled variant is not
     built): fit = train + train_loop, stop = select + select_loop (never a test split); warm from the out-of-loop net with its constants, lr / 3, epochs / 2; the parent's epoch-0 val on the same
-    stop set is recorded; warm best >= parent -> a fresh-init run (full recipe, own constants) and train.select_after_
-    fallback (unchanged); the selected model is written as <name> with 'selection'."""
+    stop set is recorded; warm best >= parent -> a fresh-init run (full recipe, own input constants) and train.select_after_
+    fallback (unchanged); the selected model is written as <name> with 'selection'.  v2.1: warm AND fresh keep the
+    parent's target_norm (sigma), so the parent's epoch-0 val and both best vals are in ONE unit (item 1)."""
     from ml3d.g7 import train as T
     par = warm_parent(parent_dir)
     fit_s, stop_s = ["train", "train_loop"], ["select", "select_loop"]
     _, wm = train_stage(name + "_warm", root, models, fit_s, stop_s, column, arch, max(epochs // T.WARM_EPOCH_DIV, 1),
                         T.LR / T.WARM_LR_DIV, NM.SEED, "warm", parent=par, consts=par[1], log=log, stop_after=stop_after,
+                        target_norm=par[2]["target_norm"],
                         extra=dict(round="data with the parent net in the loop, supervised (warm)"))
     if wm is None:
         return None, None
@@ -401,7 +598,8 @@ def train_in(root, models, name, parent_dir, column=NM.TARGET_COLUMN, arch=NM.AR
     src = name + "_warm"
     if bv >= pv:
         _, fm = train_stage(name + "_fresh", root, models, fit_s, stop_s, column, arch, epochs, T.LR, NM.SEED, "fresh",
-                            log=log, stop_after=stop_after, extra=dict(round="data with the parent net in the loop, supervised (fresh fallback)"))
+                            log=log, stop_after=stop_after, extra=dict(round="data with the parent net in the loop, supervised (fresh fallback)"),
+                            target_norm=par[2]["target_norm"])   # the parent's sigma: the three val losses share units
         if fm is None:
             return None, None
         which, event, reason = T.select_after_fallback(pv, bv, float(fm["best_val"]))
