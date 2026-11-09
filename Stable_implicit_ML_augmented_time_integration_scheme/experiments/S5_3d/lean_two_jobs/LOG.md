@@ -325,3 +325,27 @@ Spec: experiments/S5_3d/spec/LEAN_TWO_JOBS_spec.md (v1 + Job 1 v2, 6 Nov). Super
                (rungs 1821 and 1300 print nothing: their match JSONs exist and are skipped; 8350 / 8699 load from disk)
     task log (log/task_cmp_TGC_64_ark4.log): the same with ARK4, rung N_arm 663, from rung N_arm 929 (N* 5075), p 4.
     RK3 / RK4 task logs: no "search start: WARM" line.
+
+## D12. 9 Nov: warm-start deployed, dry-run passed, 28252585 cancelled, job 1 resubmitted as 28521298 (tree 611337bb)
+- Deploy: 611337bb -> /home/sanaamz/s5_trees/611337bb (DEPLOY OK 444 files; DEPLOY_COMMIT.txt = 611337bb54a3...).
+- Dry run 28502674: A-D all OK, but stage E never exited 77: the cmp tasks wire their case from the case root (ljc) and
+  never reach e31ctx.context, so S5_TEST_STOP_AT_CONTEXT cannot fire; the first new N started a real CPU ARK3 run
+  (in the copy only).  Cancelled.  Fix e544a0f8 (ltj_warm_dry.slurm only): stage E under `timeout 420`, 124 counted
+  as 77, warm lines required for ARK3 / ARK4, none for RK3, no Traceback.  Shipped by sha (2f03261e) to
+  /orcd/pool/005/sanaamz/S5_3d/lean_two_jobs/dry/fix_e544a0f8/ and run against the 611337bb tree (tree unchanged).
+- Dry run 28506106 (CPU, node3310): every stage OK.  A1 62/62-replay, A2 OK; C: ARK3 / ARK4 commands warm, RK3 / RK4
+  cold; D: 8 ARK3 / ARK4 commands rc 78, copy byte-identical; E: ARK3 / ARK4 / RK3 real entry point + real case
+  wiring into the first new run.  Warm lines: TGC_64 ARK3 rung 929 from rung 1300 (N* 9633), p 3 -> guess 8816,
+  29 runs on disk; TGC_64 ARK4 rung 663 from rung 929 (N* 5075), p 4 -> guess 3490, 21 runs on disk.
+- Two independent read-only verifiers (Sonnet): both GO on data safety (rc markers + match / per-N JSONs present
+  and read by the new code via the writers' own path functions; wjson is temp + os.replace, so a killed probe leaves
+  no N*.json; the scheduler only deletes a launched task's own peak / rc; ltj1.slurm, ltj_body.sh, ltj_sched.py
+  byte-identical to fb21a303; RK3 / RK4 get no flag).  Both made it conditional on deploy + dry run first and on
+  letting the ARK4 probe finish.
+- Timing (judgement): the in-flight ARK3 probe (N 8734) and ARK4 probe (N 3250) were runs the warm search needs as
+  well, so waiting cost nothing: waited for both (ARK3 17:20:51, ARK4 17:25:52; both rung pairs now closed:
+  ARK3 rung 929 N* 8735 / 8734, ARK4 rung 663 N* 3251 / 3250).  scancel 28252585 at 17:26:48 (CANCELLED, restarts 2,
+  no requeue copy).  Lost: ARK3 ~6 min, ARK4 ~1 min, RK3 ~4 min, RK4 ~42 min of in-flight probes (~0.9 probe-h).
+- Resubmit 17:28:08: job 28521298, line of D11 verbatim (tree 611337bb); scontrol: mit_preemptable,
+  ExcNodeList node[3006,4207], 1 L40S, 16 cpu, 128G, 2-00:00:00, Requeue=1, StdOut run_ltj1t/log/ltj1_3d.28521298.log;
+  every LTJ_* path equal to 28252585's SubmitLine.  All 10 rc markers rc 0 (no reset-failed needed).
