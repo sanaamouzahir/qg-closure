@@ -95,7 +95,8 @@ def test_exact_render_and_tables(tmp=None):
         assert o.n['exact_ratio_at_equal_error_vs_M'] == 3 and o.n['exact_ratio_at_equal_error_vs_q'] == 1
         assert o.n['composites'] == 3 and o.n['cost_vs_M_at_equal_error_vs_comparators'] == 0 and o.n['order_of_accuracy_base_only'] == 0
         files = os.listdir(out)
-        assert all(n.endswith('.png') or n in ('captions.txt', 'manifest_herm_plots_v2.csv') for n in files)
+        assert all(n.endswith('.png') or n in ('captions.txt', 'manifest_herm_plots_v2.csv', 'coverage_herm_plots_v2.csv')
+                   for n in files)
         cap = open(os.path.join(out, 'captions.txt'), encoding='utf-8').read()
         assert 'exact equal-error pair (N* meets, N*-1 misses)' in cap and not V.FORBIDDEN.search(cap)
         assert 'interpolat' not in cap.replace('Nothing is interpolated', '').replace('never interpolated', '')

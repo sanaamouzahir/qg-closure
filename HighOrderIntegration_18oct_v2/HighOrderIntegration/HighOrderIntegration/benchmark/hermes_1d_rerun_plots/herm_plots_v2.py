@@ -14,6 +14,10 @@ and against the measured q (all cases). Runs without a pair are drawn as a marke
 v3 (9 Nov 2026): titles name the matched error eps* by its norm; no marker-style legend entries (captions explain the markers);
 every work-ratio axis linear; the ratio against M is drawn as one curve per comparator, one PNG per decade error level
 (file names ..._eps1e-06), from the one HERM run per M within half a decade of the level; numbers and pairs unchanged.
+9 Nov 2026 (all cases): --json may be the CAMPAIGN folder; every run folder of the g7 halves rules in it is merged (job 1904765 plus
+the missing-resolution runs of ml/hermes_1d_missing_M, which land beside it), a (case, M) in two run folders is refused. Every run
+writes coverage_herm_plots_v2.csv: one row per (case, M) with its q class (low q = every recorded q < 0.4), the figures that drew it
+and the reason for every expected kind it is absent from; a case silently skipped by a core kind exits 3. No q filter anywhere.
 
 Output (PNG only, never PDF): NEW_FOLDER/<kind>/herm/<file>.png, one captions.txt per folder (or, with --flat, every PNG and one
 captions.txt in NEW_FOLDER itself), NEW_FOLDER/composites/ (2x2 / 1x2 composites built
@@ -191,10 +195,28 @@ def lp(path):
 
 
 # ------------------------------------------------------------------------------------------------ inputs
+# 9 Nov 2026: the run folders of ONE campaign are merged. A --json folder that holds no .json file itself but holds run folders
+# (the campaign folder .../json/HERMES_1d_rerun/plain_picard_halves_g7_vs_comparators) is read as ALL its run folders of the g7
+# halves rules: job 1904765's run_2026-11-03_2217_rules_g7_20261024_halves and the missing-resolution runs
+# run_<date>_<HHMM>_rules_g7_20261024_halves_missingM_lowq / _missingM_highq (ml/hermes_1d_missing_M). A (case, M) present in two
+# run folders is refused (never silently picked).
+RUN_DIR_RE = re.compile(r'^run_.*_rules_g7_20261024_halves')
+
+
+def run_dirs(folder):
+    """the run folders inside a campaign folder (sorted), [] if it is not one"""
+    try: names = sorted(os.listdir(lp(folder)))
+    except OSError: return []
+    return [os.path.join(folder, n) for n in names if RUN_DIR_RE.match(n) and os.path.isdir(lp(os.path.join(folder, n)))]
+
+
 def json_files(paths):
     out = []
     for p in paths:
-        if os.path.isdir(lp(p)): out += [os.path.join(p, n) for n in sorted(os.listdir(lp(p))) if n.endswith('.json')]
+        if os.path.isdir(lp(p)):
+            here = [os.path.join(p, n) for n in sorted(os.listdir(lp(p))) if n.endswith('.json')]
+            if here: out += here; continue
+            for d in run_dirs(p): out += [os.path.join(d, n) for n in sorted(os.listdir(lp(d))) if n.endswith('.json')]
         elif os.path.isfile(lp(p)): out.append(p)
         else: raise InputError(f'--json {p}: no such file or folder')
     if not out: raise InputError(f'--json {paths}: no .json file')
@@ -212,7 +234,7 @@ def slim(r):
 
 def load(paths, only=None):
     """[case dict with slim 'rows'] from the per-case JSON files; refuses anything outside the schema. only = (substring, M or None)"""
-    cases, seen, conv = [], set(), set()
+    cases, seen, conv = [], {}, set()
     for p in json_files(paths):
         with open(lp(p), encoding='utf-8') as fh: d = json.load(fh)
         if d.get('schema') != SCHEMA: raise InputError(f'{p}: schema {d.get("schema")!r}, expected {SCHEMA!r}')
@@ -220,8 +242,8 @@ def load(paths, only=None):
         miss = [k for k in CASE_REQ if k not in c]
         if miss: raise InputError(f'{p}: case block lacks {miss}')
         key = (c['case_stem'], int(c['M_grid']))
-        if key in seen: raise InputError(f'{p}: case {key} appears twice')
-        seen.add(key); conv.add(c['cost_convention'])
+        if key in seen: raise InputError(f'{p}: case {key} appears twice (also in {seen[key]}): remove one run folder from --json')
+        seen[key] = p; conv.add(c['cost_convention'])
         rows = d.get('rows')
         if not isinstance(rows, list) or not rows: raise InputError(f'{p}: no rows')
         for i, r in enumerate(rows):
@@ -523,6 +545,10 @@ class Out:
     def __init__(self, root, flat=False):
         self.root, self.n, self.cap, self.bad, self.files = root, collections.Counter(), collections.defaultdict(list), [], []
         self.flat = flat
+        self.skip = {}            # (json path, kind) -> why a figure of that kind was not drawn for that case (coverage file)
+
+    def skipped(self, cases, kind, why):
+        for c in cases: self.skip.setdefault((c['path'], kind), why)
 
     def folder(self, kind):
         if self.flat: return self.root
@@ -1472,7 +1498,9 @@ def exact_pair_words(case, norm, methods):
 def k_exact_vs_dt(o, case, norm, baselines):
     methods = [HERM] + baselines
     rs = herm_runs(case, norm)
-    if not rs: return
+    if not rs:
+        o.skipped([case], 'exact_work_at_equal_error_vs_dt', 'no HERM run reached T')
+        o.skipped([case], 'exact_ratio_at_equal_error_vs_dt_full', 'no HERM run reached T'); return
     hs_st, _ = herm_status_handles(case, norm)
     nleg = len(methods)
     fig, axes, h = composite_fig(1, 2, 'Work at ' + EPSLAB, panel_h=2.75, legend_rows=math.ceil(nleg / 5), top_pad=0.84,
@@ -1480,7 +1508,10 @@ def k_exact_vs_dt(o, case, norm, baselines):
     fig.text(0.5, 1 - 0.30 / h, f'{short_name(case, with_M=True)}, $T={case["T"]:g}$', ha='center', va='top', fontsize=7.6)
     a, b = axes[0]
     drawn, gaps, AX, AYw, AYr, nonmono = draw_exact_vs_dt(a, b, case, norm, methods)
-    if len(drawn) < 2: plt.close(fig); return
+    if len(drawn) < 2:
+        for k in ('exact_work_at_equal_error_vs_dt', 'exact_ratio_at_equal_error_vs_dt_full'):
+            o.skipped([case], k, 'no baseline comparator was run on this case')
+        plt.close(fig); return
     for ax in (a, b): log_axis(ax, 'x', AX); grid(ax)
     log_axis(a, 'y', AYw); ratio_axis(b, AYr)
     panel_title(a, 'a', 'work at the HERM run\'s own error', case)
@@ -1600,8 +1631,11 @@ LEVEL_CAPTION = ('Error level: one figure per decade level eps_L = 10^k. At each
 def k_exact_ratio_vs_M(o, cs, norm, baselines, levels=None):
     """v3: one PNG per matched-error level (file name ..._eps1e-06), comparator curves against M, per equation (never pooled)"""
     c0 = cs[0]
-    if len(cs) < 2 or not any(herm_runs(c, norm) for c in cs): return
-    for eps in (levels if levels else auto_levels(cs, norm)):
+    K = 'exact_ratio_at_equal_error_vs_M'
+    if len(cs) < 2: o.skipped(cs, K, f'only one resolution (M = {c0["M"]}) was run: a curve against M needs two'); return
+    if not any(herm_runs(c, norm) for c in cs): o.skipped(cs, K, 'no HERM run reached T'); return
+    lv = levels if levels else auto_levels(cs, norm); n0 = o.n[K]
+    for eps in lv:
         sel = [level_run(c, norm, eps) for c in cs]
         if sum(r is not None for r in sel) < 2: continue
         fig, ax, _ = single_fig('Work ratio at ' + EPSLAB, dict(c0, M=[c['M'] for c in cs]), h=4.4, legend_rows=2,
@@ -1614,6 +1648,9 @@ def k_exact_ratio_vs_M(o, cs, norm, baselines, levels=None):
                f'{case_words(dict(c0, M=[c["M"] for c in cs]))} eps* = {ERRDEF[norm]}. {LEVEL_CAPTION} {EXACT_CAPTION} '
                f'HERM runs used: {level_words(sel, norm)}. {gap_words(gaps)} Values: {level_values(sel, norm, [HERM] + baselines)}. '
                f'Baselines: {"; ".join(METHOD_WORDS[m] for m in baselines)}. {COSTDEF}', [c['path'] for c in cs])
+    if o.n[K] == n0:
+        o.skipped(cs, K, 'no ' + ('requested' if levels else 'decade') + ' error level at which two resolutions both have a HERM run '
+                  'within half a decade of it')
 
 
 def k_exact_ratio_vs_q(o, cases, norm):
@@ -1697,7 +1734,8 @@ def run(json_paths, out, norm='l2', eps_levels=(1e-3, 1e-6, 1e-8), baselines=Non
          f'baselines {baselines}; only {only}')
     o = Out(out, flat=flat)
     for c in cases:
-        if not wanted(c, only) or not of(c, HERM): continue
+        if not wanted(c, only): continue
+        if not of(c, HERM): o.skipped([c], '*', 'the file holds no HERM run'); continue
         if not exact_only:
             k_order_base(o, c, norm); k_order_vs(o, c, norm, baselines); full_grid(o, c, norm, 'order')
             k_iter_fb(o, c, norm)
@@ -1717,6 +1755,7 @@ def run(json_paths, out, norm='l2', eps_levels=(1e-3, 1e-6, 1e-8), baselines=Non
     for m in composites(o, cases, norm, baselines, regimes, list(comp_M), detail_M, comp_eps, exact, exact_only): echo('  note: ' + m)
     rc = 0
     if o.files: o.finish()
+    if o.files: rc = max(rc, coverage(o, [c for c in cases if wanted(c, only)], norm, exact, exact_only, echo))
     for p, why in o.bad: echo(f'herm_plots_v2: ERROR: {p}: {why}'); rc = 3
     if not o.files: echo('herm_plots_v2: ERROR: nothing written'); rc = 3
     echo('OUTPUTS (PNG figures per kind):')
@@ -1726,9 +1765,68 @@ def run(json_paths, out, norm='l2', eps_levels=(1e-3, 1e-6, 1e-8), baselines=Non
     return rc, o
 
 
+# 9 Nov 2026: the coverage file. Every loaded (case, M) gets one row: its q class, which kinds drew it (from the manifest) and, for an
+# expected kind it is absent from, the recorded reason. A case with a HERM run that reached T but no figure of a CORE kind and no
+# recorded reason is a silent skip: exit 3.
+PER_CASE_KINDS = ('order_of_accuracy_base_only', 'order_of_accuracy_vs_comparators', 'order_of_accuracy_vs_comparators_full',
+                  'passes_per_step_base_only', 'fallbacks_base_only', 'largest_stable_step_base_only',
+                  'largest_stable_step_vs_comparators', 'cost_vs_error_base_only', 'cost_vs_error_ladder_with_fallback_rungs',
+                  'cost_vs_error_vs_comparators', 'cost_vs_error_vs_comparators_full', 'cost_breakdown')
+EXACT_KINDS = ('exact_work_at_equal_error_vs_dt', 'exact_ratio_at_equal_error_vs_dt_full', 'exact_ratio_at_equal_error_vs_M',
+               'exact_ratio_at_equal_error_vs_q')
+CORE_KINDS = {'exact': ('exact_work_at_equal_error_vs_dt', 'exact_ratio_at_equal_error_vs_dt_full', 'exact_ratio_at_equal_error_vs_M'),
+              'plain': ('order_of_accuracy_base_only', 'cost_vs_error_base_only')}
+
+
+def q_class(case, norm):
+    """(class, n low, n high, n not recorded) over the HERM runs that reached T: class 'low q' (every recorded q < 0.4), 'high q'
+    (every recorded q >= 0.4), 'mixed', or 'no q recorded'"""
+    lo = hi = nq = 0
+    for r in herm_runs(case, norm):
+        q = f(r.get('q_map'))
+        if not math.isfinite(q): nq += 1
+        elif q < Q_HIGH: lo += 1
+        else: hi += 1
+    cls = 'no q recorded' if not (lo or hi) else ('low q' if not hi else ('high q' if not lo else 'mixed'))
+    return cls, lo, hi, nq
+
+
+def coverage(o, cases, norm, exact, exact_only, echo=print):
+    """write coverage_herm_plots_v2.csv; return 3 if a case was silently skipped by a core kind, else 0"""
+    want = (() if exact_only else PER_CASE_KINDS) + (EXACT_KINDS if exact else ())
+    core = (CORE_KINDS['exact'] if exact else ()) + (() if exact_only else CORE_KINDS['plain'])
+    drew = collections.defaultdict(collections.Counter)
+    for k, _p, srcs in o.files:
+        for b in srcs.split(';'): drew[b][k] += 1
+    rows, silent = [], []
+    for c in cases:
+        b = os.path.basename(c['path']); cls, lo, hi, nq = q_class(c, norm)
+        got = drew.get(b, collections.Counter()); absent = []
+        for k in want:
+            if got[k]: continue
+            why = o.skip.get((c['path'], k)) or o.skip.get((c['path'], '*'))
+            if k == 'exact_ratio_at_equal_error_vs_q' and not why and not (lo or hi): why = 'no HERM run with a recorded q'
+            if not why and k in core and herm_runs(c, norm): silent.append((b, k))
+            absent.append(f'{k}: {why or "no plottable data of this kind"}')
+        rows.append([c['case_stem'], re.sub(r'\$|\\', '', short_name(c)), c['M'], os.path.basename(os.path.dirname(c['path'])), b,
+                     len(herm_runs(c, norm)), lo, hi, nq, cls, sum(got.values()), ';'.join(f'{k}={n}' for k, n in sorted(got.items())),
+                     ' | '.join(absent)])
+    with open(lp(os.path.join(o.root, 'coverage_herm_plots_v2.csv')), 'w', encoding='utf-8', newline='') as fh:
+        w = csv.writer(fh)
+        w.writerow(['case_stem', 'case', 'M', 'run_folder', 'json_file', 'herm_runs_reaching_T', 'low_q_runs', 'high_q_runs',
+                    'no_q_runs', 'q_class', 'figures', 'figures_by_kind', 'kinds_not_drawn_and_why'])
+        w.writerows(rows)
+    by = collections.Counter(r[9] for r in rows)
+    echo(f'coverage: {len(rows)} (case, M) files from {len(set(r[3] for r in rows))} run folder(s); q classes {dict(by)}; '
+         f'{sum(1 for r in rows if r[10])} with figures; file {os.path.join(o.root, "coverage_herm_plots_v2.csv")}')
+    for b, k in silent: echo(f'herm_plots_v2: ERROR: {b}: silently skipped by {k} (a HERM run reached T, no figure, no reason)')
+    return 3 if silent else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--json', nargs='+', required=True, help='per-case JSON files or folders holding them')
+    ap.add_argument('--json', nargs='+', required=True, help='per-case JSON files, folders holding them, or the campaign '
+                    'folder (every run folder of the g7 halves rules inside it is read and merged: job 1904765 plus the missing-resolution runs)')
     ap.add_argument('--out', required=True, help='a NEW output folder')
     ap.add_argument('--norm', choices=('l2', 'linf'), default='l2', help='error norm on every canvas (default l2)')
     ap.add_argument('--eps', default=None, help='target errors of the matched-error figures (interpolated mode default '
