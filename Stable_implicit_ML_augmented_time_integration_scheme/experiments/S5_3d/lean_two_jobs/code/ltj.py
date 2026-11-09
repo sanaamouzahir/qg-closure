@@ -23,6 +23,13 @@ edited.  On top, in EVERY process of the job (references and every method):
                       LTJ_REF_CKPT_S = 600 s or LTJ_REF_CKPT_STEPS steps, and at each leg end); bit-identical to an
                       uninterrupted run; resumes recorded in json/<camp>/ltj_ref_resume/<case>.json, the folder deleted
                       after the final reference record.  Arms / comparators: hfa / foc's own rung and run caches.
+  warm search         (9 Nov, Sanaa option A) ARK3 / ARK4 ONLY: `ark3 ... --search-start warm` and `cmp --scheme ark4 ...
+                      --search-start warm` swap hfa.search (in-process, hfa.py / foc.py unchanged) for ltj_warm's search:
+                      the same exact measured pair (N* meets, N* - 1 misses, + the N* - 2 check run), started from the
+                      nearest finished rung N*_prev (e_prev / e)^(1/p) and the runs already on disk; no finished rung, or
+                      a non-monotone / unclosed warm search -> hfa.search's cold start, unchanged (record only).  RK3 /
+                      RK4: cold, unchanged (the flag is refused for them).  LTJ_SEARCH_DRY=1 (CPU dry run only): the case
+                      wiring is stubbed and the search stops (rc 78) at the first step count with no run on disk.
 Commands
   python -B ltj.py config --job J --py PY --out OUT --work W --stock-work WH --sched-state S [--nets ...]  (no jax)
   <jax py> -B ltj.py ident --out OUT --case C       the one-step production identity (stock flux + stock limiter, RK3 h/4
@@ -61,6 +68,7 @@ for _d in (os.path.join(S5, "smooth_positivity", "code"), os.path.join(S5, "smoo
 import sfc as S  # noqa: E402  (foc -> lowq -> hfa ... before any jax; no jax here)
 import spos as SP  # noqa: E402
 import ltj_checks as LC  # noqa: E402  (pure python)
+import ltj_warm as WS  # noqa: E402  (pure python; 9 Nov: ARK3 / ARK4 warm-started search)
 
 F, H, Q = S.F, S.H, S.Q
 SIGMA = SP.SIGMA
@@ -1080,16 +1088,18 @@ def task_config(a):
                        "--window-h", w)
             add("arms:%s:%s" % (c, m), "arms_plain" if m == "plain" else "arms_net", ["ref:%s" % c], [cm])
             T[-1]["arms"] = True                        # every arms task failed -> the scheduler exits 13 (7 Nov)
+    # 9 Nov (Sanaa option A, the low-q job only): warm-started equal-error search for ARK3 / ARK4; RK3 / RK4 cold
+    ws = ("--search-start", "warm") if a.job == "1" else ()
     for s in COMPS:
         for c in order:
             w = "auto" if job["new"] else SPEC_LADDERS[c][0]
             deps = ["ref:%s" % c] + ["~arms:%s:%s" % (c, m) for m in job["arms"]]   # arms FINISHED (any rc)
             if s == "ark3":
                 cmds = [L("ark3", *base, "--case", c, "--allow-ark3", "--window-h", w, "--norm", n, "--ark3-variant", "cold",
-                          "--arm-prefix", "g10_") for n in ("rel_l2", "scheme")]
+                          "--arm-prefix", "g10_", *ws) for n in ("rel_l2", "scheme")]
             else:
-                cmds = [L("cmp", *base, "--case", c, "--scheme", s, "--variant", "cold", "--norm", n)
-                        for n in ("rel_l2", "scheme")]
+                cmds = [L("cmp", *base, "--case", c, "--scheme", s, "--variant", "cold", "--norm", n,
+                          *(ws if s in WS.ORDER else ())) for n in ("rel_l2", "scheme")]
             add("cmp:%s:%s" % (c, s), "cmp_%s" % s, deps, cmds)
     return dict(budget=a.budget, margin_mib=a.margin_mib, max_procs=a.max_procs, poll_s=5, settle_s=20, max_tries=2,
                 declared_mib=dict(DECLARED_MIB), tasks=T, job=a.job, words=job["words"])
@@ -1143,6 +1153,75 @@ def report(argv):
 
 
 # ------------------------------------------------------------------------------------------------ CLI
+def search_start(argv):
+    """(9 Nov) pop --search-start cold|warm from an ark3 / cmp argv (hfa / foc do not know it); warm: swap hfa.search
+    for ltj_warm's (ARK3 / ARK4 only).  Returns the argv for sfc / foc / hfa."""
+    out, val = [], None
+    i = 0
+    while i < len(argv):
+        x = argv[i]
+        if x == "--search-start" and i + 1 < len(argv):
+            val = argv[i + 1]
+            i += 2
+            continue
+        if x.startswith("--search-start="):
+            val = x.split("=", 1)[1]
+            i += 1
+            continue
+        out.append(x)
+        i += 1
+    if val in (None, "cold"):
+        return out
+    if val != "warm":
+        raise Refused("--search-start %s is not cold | warm" % val)
+    cmd, case, norm = out[0], _opt(out, "--case"), _opt(out, "--norm") or "rel_l2"
+    o = _opt(out, "--out")
+    if not (case and o):
+        raise Refused("--search-start warm needs --case and --out")
+    scheme = "ark3" if cmd == "ark3" else _opt(out, "--scheme")
+    if scheme not in WS.ORDER:
+        raise Refused("--search-start warm is for ARK3 / ARK4 only (Sanaa 9 Nov), not %s" % scheme)
+    if cmd == "ark3":
+        variant = _opt(out, "--ark3-variant") or "cold"
+        win = int(_opt(out, "--window-h") or H.WINDOW)
+        run_dir = os.path.dirname(H.ark3_path(o, case, 0, win, variant))
+        mg = os.path.join(os.path.dirname(os.path.dirname(H.match_path(o, "x", case, 0, norm, variant))), "*",
+                          "%s_N*.json" % case)
+    else:
+        variant = _opt(out, "--variant") or "cold"
+        if case not in F.ALL:
+            raise Refused("--search-start warm: case %s has no registry entry" % case)
+        win = F.win_of(case)
+        run_dir = os.path.dirname(F.cmp_run_path(o, scheme, variant, case, 0))
+        mg = os.path.join(os.path.dirname(os.path.dirname(F.cmp_match_path(o, scheme, variant, norm, "x", case, 0))),
+                          "*", "%s_N*.json" % case)
+    dry = os.environ.get("LTJ_SEARCH_DRY") == "1"
+    ctx = WS.Ctx(scheme, case, norm, run_dir, mg, win, say, dry=dry)
+    if "search" not in _ORIG:
+        _ORIG["search"] = H.search
+    H.search = WS.make_search_x(_ORIG["search"], ctx, H.C.load, H.MAX_PROBES)
+    STATE["search_start"] = dict(scheme=scheme, case=case, norm=norm, variant=variant, window=win, dry=dry)
+    say("search start: WARM for %s %s %s (variant %s, window %d; runs %s; finished rungs %s)%s" % (
+        case, scheme.upper(), norm, variant, win, run_dir, mg, "  ** LTJ_SEARCH_DRY=1: DRY RUN **" if dry else ""))
+    if dry:
+        _ORIG.setdefault("patch_dry", S.patch)
+
+        def patch_dry(out_):
+            _ORIG["patch_dry"](out_)
+            import types
+            say("DRY: hfa.wire_case / provenance stubbed (no E31 context); no run is started")
+            H.wire_case = lambda a_, name: (types.SimpleNamespace(name=name, spec={"cend": win}, h=None), None,
+                                            {"base_dir": None, "c_base": None, "_record_sha256": None}, {})
+            H.provenance = lambda *a_, **k_: None
+
+            def one_run_dry(case_, sname, M, N, *a_, **k_):
+                raise WS.DryStop("DRY (LTJ_SEARCH_DRY=1): %s %s would now RUN N %d (one_run; not on disk)" % (
+                    case_.name, sname, int(N)))
+            H.one_run = one_run_dry
+        S.patch = patch_dry
+    return out
+
+
 def _opt(argv, k):
     for i, x in enumerate(argv):
         if x == k and i + 1 < len(argv):
@@ -1360,6 +1439,8 @@ def main(argv=None):
             return ljc.prices(a.case, a.price_root)
         if cmd in ("arms", "ark3", "cmp", "ref"):
             argv = resolve_auto(argv)
+        if cmd in ("ark3", "cmp"):
+            argv = search_start(argv)
         if cmd in ("ref", "arms", "ark3", "cmp", "plan"):
             if cmd == "ref":
                 wk, cs = _opt(argv, "--work"), _opt(argv, "--case")
@@ -1378,7 +1459,11 @@ def main(argv=None):
                     if fin:
                         say("ref %s: %d resume(s) from checkpoints; checkpoint folder deleted" % (cs, fin["resumes"]))
                 return rc
-            return S.main(argv)
+            try:
+                return S.main(argv)
+            except WS.DryStop as ex:                    # LTJ_SEARCH_DRY=1 only (CPU dry run)
+                say(str(ex))
+                return 78
         raise Refused("unknown command %r" % cmd)
     except (Refused, S.Refused, SP.Refused, F.Refused, H.Refused, Q.Refused) as e:
         print("REFUSED: %s" % e, file=sys.stderr)
