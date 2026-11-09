@@ -151,7 +151,7 @@ def render(run, U, t_file, out):
     ax3.tick_params(labelsize=11)
     ax3.set_title(r"planes $x=1/2,\ y=1/2,\ z=1/2$ in the box", fontsize=15)
 
-    num = (r"periodic cube $[0,1]^3$,  $64^3$ cells,  linear upwind-5 finite volumes;   HERMES (plain Picard)   "
+    num = (r"periodic cube $[0,1]^3$,  $64^3$ cells,  linear upwind-5 finite volumes;   %s   " % run.get("method", "HERMES (plain Picard)") +
            r"$N=%d$ steps,  $\Delta t=%s$,  $\Delta t/h_{RK3}=%.4g$  ($h_{RK3}=%s$);   run from $t_0=%s$, shown at "
            r"$t=%.4g$" % (run["N"], sci(run["dt"]), run["M"], sci(run["h"]), sci(run["t0"]) if run["t0"] < 1e-2 else "%.4g" % run["t0"], run["t"]))
     fig.text(0.5, 0.08, num, ha="center", va="center", fontsize=15)
@@ -164,17 +164,37 @@ def render(run, U, t_file, out):
     return vmax
 
 
+# LATEST states (Sanaa 8 Nov: show the flow as late as possible).  No HERMES run goes past its window end T; the latest
+# stored states of these two cases are the last frames of the long SSP-RK3 runs (dt = h_RK3/4, stock flux, job 27934483,
+# run_lrf/<case>/frames/u_<step>.npy, raw conserved state, axes (x, y, z)); t = the run's T_end, max acoustic CFL = the
+# max of acfl_wave (smax dt / dx) over its scalars.jsonl.  Selected with --late.
+RUNS_LATE = [
+    dict(RUNS[0], file="KHr_64_u_0160000.npy", sha="9d0d9723cd4b2f91e15ce9ef7996d564c23c8f7e445bf26c01711fd6497dfbf6",
+         method="SSP-RK3 (explicit)", t0=1.6003562338377446, N=160000, dt=9.58648387893379e-05,
+         h=0.0003834593551573516, M=0.25, acfl=0.013848760872154026, t=16.93873044013181),
+    dict(RUNS[1], file="TGVL_64_u_0100000.npy", sha="1843077adc6a3cfbfafafbef6eda7013f4bb728e458c7d79af1ddbad2b9b4fac",
+         method="SSP-RK3 (explicit)", t0=1.200002502511097, N=100000, dt=0.000102003756846445,
+         h=0.00040801502738578, M=0.25, acfl=0.00933641756945815, t=11.400378187155598),
+]
+
+
 def main():
     fdir, odir = sys.argv[1], sys.argv[2]
+    late = "--late" in sys.argv
     os.makedirs(odir, exist_ok=True)
-    for run in RUNS:
+    for run in (RUNS_LATE if late else RUNS):
         p = os.path.join(fdir, run["file"])
         h = hashlib.sha256(open(p, "rb").read()).hexdigest()
         assert h == run["sha"], (p, h)
-        z = np.load(p)
-        U, t = np.asarray(z["u"], dtype=np.float64), float(z["t"])
+        if p.endswith(".npy"):
+            U, t = np.asarray(np.load(p), dtype=np.float64), run["t"]
+        else:
+            z = np.load(p)
+            U, t = np.asarray(z["u"], dtype=np.float64), float(z["t"])
         assert U.shape == (5, N_GRID, N_GRID, N_GRID) and np.isfinite(U).all()
         name = "%s_vorticity_slices_and_box_N%d.png" % (run["name"].replace(" ", "-"), run["N"])
+        if late:
+            name = "%s_vorticity_slices_and_box_latest_t%.2f_RK3.png" % (run["name"].replace(" ", "-"), run["t"])
         vmax = render(run, U, t, os.path.join(odir, name))
         print(name, "omega_z range +-%.4g" % vmax)
 
