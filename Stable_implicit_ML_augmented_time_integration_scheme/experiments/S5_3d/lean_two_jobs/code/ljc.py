@@ -786,10 +786,11 @@ def _setup_heater(label, root, dry):
         icn.update(h_rk3_measured_u0=h_u0, h_rk3_used=H1_H, h_rule=SHC_H_RULE,
                    note="h_rk3 / h_rk3_over_stored_H1_64 = the u(0) MEASUREMENT (record only); the case uses h_rk3_used")
         say("%s: IC background p %.6g T %.6g, core p %.6g T %.6g; c %.4g .. %.4g; kappa %.4g .. %.4g; diffusivity %.4g .. "
-            "%.4g; h_RK3 / stored H1_64 h_rk3 %.8g" % (
+            "%.4g; h_RK3 IN USE %r (fixed, stored H1_64); u(0) MEASUREMENT (record only, not used) %.10g = %.8g x the h in use" % (
                 label, icn["background"]["p"], icn["background"]["T"], icn["core"]["p"], icn["core"]["T"],
                 icn["sound_speed"]["min"], icn["sound_speed"]["max"], icn["kappa"]["min"], icn["kappa"]["max"],
-                icn["thermal_diffusivity"]["min"], icn["thermal_diffusivity"]["max"], icn["h_rk3_over_stored_H1_64"]))
+                icn["thermal_diffusivity"]["min"], icn["thermal_diffusivity"]["max"], H1_H, h_u0,
+                icn["h_rk3_over_stored_H1_64"]))
     if not dry:
         rec["start"] = _save_start(root, label, u0)
     return rec
