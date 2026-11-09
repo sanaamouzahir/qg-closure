@@ -386,6 +386,15 @@ def task_config(a):
     def addn(tid, typ, cmds, deps=(), **kw):
         T.append(dict(id=tid, type=typ, deps=list(deps), cmds=cmds, env=dict(nenv), cwd=n2tree, exclusive=False,
                       log=os.path.join(a.out, "log", "task_%s.log" % tid.replace(":", "_")), **kw))
+    if os.environ.get("G1S_PART2") == "1":               # Part 2 (Sanaa 8 Nov): the KH / TGV g10s ladders through the retrain's gen
+        if not os.environ.get("G1S_N2SF_TREE"):
+            raise Refused("Part 2 needs G1S_N2SF_TREE (the retrain's deployed tree)")
+        addn("seed:n2sf", "n2sf_seed", [n2 + ["seed"]])
+        for c in ("KHr_64", "TGVL_64"):
+            addn("gen:%s" % c, "gen", [n2 + ["gen", "--phase", "out", "--case", c]], deps=["~seed:n2sf"], arms=True)
+        return dict(budget=a.budget, margin_mib=a.margin_mib, max_procs=a.max_procs, poll_s=5, settle_s=20, max_tries=2,
+                    declared_mib=dict(DECLARED_MIB), tasks=T, job="g1s_part2",
+                    words="g10 stop fix Part 2: KH / TGV g10s ladders via n2sf gen --phase out (tree %s)" % n2tree)
     check_ids = []                                       # Part 1: no retrain tree, no gen; the KH / TGV gen tasks are Part 2's job
     for c, d in CASES.items():
         env = {"FOC_WALL_CONDITION": wc, "LTJ_JOB": d["job"]}

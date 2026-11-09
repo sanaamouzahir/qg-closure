@@ -238,6 +238,32 @@ def exit_path_test(check):
           and body.index("g1s.py verify") < body.rindex("exit $src"))
 
 
+def part2_test(check):
+    """Part 2: seed + gen KH / TGV on the retrain tree, its environment, nothing else"""
+    a = types.SimpleNamespace(py="PY", out="/o", work="/w", case_root="/c", code_root="/d", budget=0.92, margin_mib=2048, max_procs=8,
+                              price_root_hq="/ph", price_root_lq="/pl")
+    keep = {k: os.environ.get(k) for k in ("G1S_PART2", "G1S_N2SF_TREE")}
+    os.environ.update(G1S_PART2="1", G1S_N2SF_TREE="/t2")
+    try:
+        cfg = G.task_config(a)
+        by = {t["id"]: t for t in cfg["tasks"]}
+        check("Part 2: tasks seed + gen KH + gen TGV only", sorted(by) == ["gen:KHr_64", "gen:TGVL_64", "seed:n2sf"])
+        g = by["gen:KHr_64"]
+        check("Part 2: gen = the retrain tree's n2sf.py gen --phase out, its env, after seed", g["cmds"][0][2] == os.path.join("/t2", "experiments", "S5_3d",
+              "nn2_smoothflux_retrain", "code", "n2sf.py") and g["cmds"][0][3:] == ["gen", "--phase", "out", "--case", "KHr_64"] and
+              g["env"]["S5_CODE_ROOT"] == "/t2" and g["cwd"] == "/t2" and g["deps"] == ["~seed:n2sf"] and g["env"]["LTJ_JOB"] == "2" and
+              g["env"]["N2SF_POOL"].endswith("run_n2sf") and g.get("arms") is True and all(t["type"] in G.DECLARED_MIB for t in cfg["tasks"]))
+        os.environ.pop("G1S_N2SF_TREE")
+        try:
+            G.task_config(a)
+            check("Part 2 refuses without the retrain tree", False)
+        except G.Refused:
+            check("Part 2 refuses without the retrain tree", True)
+    finally:
+        for k, v in keep.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
 def check_mode_test(check):
     """the tight arms, the disabled relative test, the table on synthetic rows"""
     import g1c_table as GC
@@ -293,6 +319,7 @@ def check_mode_test(check):
 def run(check):
     config_test(check)
     check_mode_test(check)
+    part2_test(check)
     stage_test(check)
     monitor_test(check)
     eq_test(check)
