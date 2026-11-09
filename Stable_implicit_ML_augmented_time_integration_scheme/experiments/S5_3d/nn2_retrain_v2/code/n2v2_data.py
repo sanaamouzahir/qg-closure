@@ -41,7 +41,9 @@ def env_int(k, dflt):
 
 
 def per_window(phase):
-    """records per window and run (dry run: N2V2_PER_WINDOW)"""
+    """records per window and run (dry run: N2V2_PER_WINDOW); the floor probe draws none"""
+    if phase == "probe":
+        return 0
     return env_int("N2V2_PER_WINDOW", NM.PER_WINDOW[phase])
 
 
@@ -71,9 +73,42 @@ def eligible_q(q, gate=NM.ELIG_GATE):
     return math.isfinite(q) and min(1.0, q) > float(gate)
 
 
+THR = {"floor": NM.FLOOR_DEFAULT, "src": "default (no floor probe)"}
+
+
+def set_floor(floor, src):
+    """the measured floor of the piece map (task floorprobe) for this process's case; every threshold derives from it"""
+    THR.update(floor=float(floor), src=str(src))
+
+
+def thresholds():
+    f = float(THR["floor"])
+    return dict(floor=f, floor_src=THR["src"], tol=NM.TOL_FACTOR * f, accept=NM.ACCEPT_FACTOR * f, drop=NM.DROP_K * f,
+                cap=NM.PIECE_CAP, stall_window=NM.STALL_WINDOW, stall_rate=NM.STALL_RATE, maxit=NM.TARGET_MAXIT)
+
+
+def load_floor(path):
+    """the floor json of a probe run (floor_probe), or None"""
+    if not os.path.exists(path):
+        return None
+    with open(path) as fh:
+        m = json.load(fh)
+    f = m.get("floor")
+    return float(f) if (f is not None and math.isfinite(float(f)) and float(f) > 0) else None
+
+
 def drop_margin(nd, nu):
-    """|d_k| / (DROP_K x NOISE_FLOOR x (1 + |u^P|)); < 1 = dropped (C2 drop rule)"""
-    return float(nd) / max(NM.DROP_K * NM.NOISE_FLOOR * float(nu), 1e-300)
+    """|d_k| / (DROP_K x floor x (1 + |u^P|)); < 1 = dropped (C2 drop rule; floor = the measured one)"""
+    return float(nd) / max(NM.DROP_K * float(THR["floor"]) * float(nu), 1e-300)
+
+
+def code_sha():
+    """sha256 of this module and n2v2_names.py (part of every target-cache key)"""
+    h = hashlib.sha256()
+    for f in (os.path.join(CODE, "n2v2_data.py"), os.path.join(CODE, "n2v2_names.py")):
+        with open(f, "rb") as fh:
+            h.update(fh.read())
+    return h.hexdigest()
 
 
 def arr_sha(arrs):
@@ -130,13 +165,13 @@ class V2Recorder(D.Recorder):
     Pieces: the L points of the solve (u0, then the iterate of every Lfresh row) go into the ctx; each row records the
     index of the L point in force (L_index) and the ctx the final one (L_final), for the frozen-L target (C2)."""
 
-    def __init__(self, d, gamma, key, t0, T, phase, kmax=NM.KMAX, parent_dt=None, sch_ref=None):
+    def __init__(self, d, gamma, key, t0, T, phase, kmax=NM.KMAX, parent_dt=None, sch_ref=None, probe_keep=0):
         super().__init__(d, gamma, "g7", kmax=kmax, probe=False, parent_dt=parent_dt)
         self.key, self.t0, self.T, self.phase = key, float(t0), float(T), phase
         self.pw = per_window(phase)
         self.sch_ref = sch_ref
         nb = len(NM.K_BANDS)
-        self.band_cap = int(math.ceil(NM.BAND_CAP_FACTOR * self.pw / float(nb)))
+        self.band_cap = int(math.ceil(NM.BAND_CAP_FACTOR * self.pw))
 
         def rng(*x):
             return np.random.default_rng([NM.SEED, zlib.crc32("/".join(map(str, (key,) + x)).encode())])
@@ -156,6 +191,7 @@ class V2Recorder(D.Recorder):
         self.n_steps = 0
         self.npass_piece = []                                         # passes per fallback piece (coverage, why 7)
         self.cand = []                                                # compact scalars of every offered candidate
+        self.probe_res = Reservoir(int(probe_keep), rng("probe")) if probe_keep else None   # floor probe: accepted pieces
 
     # ------------------------------------------------------------------ helpers
     def _sch(self):
@@ -236,6 +272,8 @@ class V2Recorder(D.Recorder):
             s._last_gate_q = None
         if sb["kind"] != "fallback" or k < 1:                     # the ramp and pass 0: the net never runs there
             return
+        nd = self._norm(r["dup"])
+        sb["last"] = (float(r["rate"]), nd)                       # the piece's claimed final error F(q) |d| (review 2)
         if not eligible_q(q_in):
             self.n_gate_closed["piece"] += 1
             return
@@ -248,7 +286,6 @@ class V2Recorder(D.Recorder):
             return
         if sb["nu"] is None:
             sb["nu"] = 1.0 + self._norm(sb["uP"])
-        nd = self._norm(r["dup"])
         sb["rows"].append(dict(r, q_in=q_in, q_in_rule=rule, q_gate=(None if gq is None else float(gq)), L_index=li,
                                nd=nd, nu=sb["nu"]))
 
@@ -260,10 +297,12 @@ class V2Recorder(D.Recorder):
         if sb["kind"] != "fallback":
             return
         self.npass_piece.append(int(sb["n"]))
-        if not sb["rows"]:
-            return
         w = window_of(sb["step_t"], self.t0, self.T)
         lf = len(sb["Lpts"]) - 1
+        claim = None
+        if accepted and sb.get("last") is not None:               # F(q) |d| of the last pass (rhem3.fac_g7)
+            from integrators.scheme.rhem3 import fac_g7
+            claim = float(fac_g7(sb["last"][0]) * sb["last"][1])
         self.n_ctx += 1
         ctx = "ctx_piece_%07d.npz" % self.n_ctx
 
@@ -271,10 +310,25 @@ class V2Recorder(D.Recorder):
             a = dict(u0=np.asarray(sb["u0"], dtype=np.float64), t0=np.float64(sb["t0"]), h=np.float64(sb["h"]),
                      uP=np.asarray(sb["uP"], dtype=np.float64), kind=np.array("one"),
                      accepted=np.float64(1.0 if accepted else 0.0), L_final=np.int64(lf),
+                     claim=np.float64(np.nan if claim is None else claim),
                      Lpts=np.stack([np.asarray(x, dtype=np.float64) for x in sb["Lpts"]]))
             if u is not None:
                 a["u_acc"] = np.asarray(u, dtype=np.float64)
             return a
+        if self.probe_res is not None and accepted and u is not None:
+            pc = "ctx_probe_%07d.npz" % self.n_ctx
+
+            def keep_probe(_x, pc=pc):
+                D._savez(os.path.join(self.d, pc), **ctx_arrs())
+                return pc
+
+            def drop_probe(old):
+                f_ = os.path.join(self.d, old)
+                if os.path.exists(f_):
+                    os.remove(f_)
+            self.probe_res.offer(None, keep_probe, drop_probe)
+        if not sb["rows"]:
+            return
         for r in sb["rows"]:
             dm = drop_margin(r["nd"], r["nu"])
             sc = _scalars(dict(r, accepted=int(bool(accepted)), reason="" if accepted else reason, attempt="one-step",
@@ -347,34 +401,50 @@ class V2Recorder(D.Recorder):
         return (a / float(a + p) if (a + p) else 0.0), "measured (gate-open attempt passes / all gate-open passes, every k)"
 
     def select(self):
-        """C1 / A4: per window n_att = round(min(share, MAX_ATT_SHARE) x PW) (<= its reservoir); the piece quota PW - n_att
-        is spread over the k bands by allocate() (at least one per non-empty band, then proportional to the band's
-        gate-open piece passes in that window, each <= its reservoir, shortfalls passed on); a window short of pieces
-        gives the rest to attempts.  A uniform subsample of each reservoir (own seeded generator).  Returns (slots, table)."""
+        """C1 / A4 / review 4: per window n_att = round(min(share, MAX_ATT_SHARE) x PW) (<= its reservoir); the piece quota
+        PW - n_att is spread over the k bands by allocate() (one per non-empty band, then by the band's gate-open piece
+        passes, each <= its reservoir); a window's piece shortfall goes to the OTHER windows' piece reservoirs (allocate
+        over every (window, band) with room), never to attempts; finally attempts <= floor(MAX_ATT_SHARE x drawn).  A
+        uniform subsample of each stratum (own seeded generator); the rest of each stratum, shuffled, is kept as the
+        refill list of failed targets.  Returns (slots, table, leftovers {stratum: [slots]})."""
         sh, _ = self.share()
         sh = min(sh, NM.MAX_ATT_SHARE)
         rng = np.random.default_rng([NM.SEED, zlib.crc32((self.key + "/select").encode())])
-        out, tab = [], []
-        for w in range(NM.N_WINDOWS):
-            ra = self.res["att"][w].items
-            rpb = [r_.items for r_ in self.res["piece"][w]]
-            na = min(len(ra), int(math.floor(sh * self.pw + 0.5)))
-            alloc = allocate(self.pw - na, self.n_open_wb[w], [len(x) for x in rpb])
-            npc = sum(alloc)
-            if npc < self.pw - na:
-                na = min(len(ra), self.pw - npc)
-            for items, n in [(ra, na)] + list(zip(rpb, alloc)):
-                if n >= len(items):
-                    pick = list(range(len(items)))
-                else:
-                    pick = sorted(int(i) for i in rng.choice(len(items), n, replace=False))
-                out += [items[i] for i in pick]
-            tab.append(dict(window=w, att=na, piece=npc, piece_per_band=alloc, att_reservoir=len(ra),
-                            piece_reservoir_per_band=[len(x) for x in rpb], gate_open_per_band=list(self.n_open_wb[w]),
-                            att_offered=self.n_offer["att"][w], piece_offered=self.n_offer["piece"][w],
-                            att_dropped=self.n_drop["att"][w], piece_dropped=self.n_drop["piece"][w],
-                            short=self.pw - na - npc))
-        return out, tab
+        nb = len(NM.K_BANDS)
+        W = NM.N_WINDOWS
+        ra = [self.res["att"][w].items for w in range(W)]
+        rp = [[self.res["piece"][w][b].items for b in range(nb)] for w in range(W)]
+        na = [min(len(ra[w]), int(math.floor(sh * self.pw + 0.5))) for w in range(W)]
+        alloc = [allocate(self.pw - na[w], self.n_open_wb[w], [len(x) for x in rp[w]]) for w in range(W)]
+        short = sum(self.pw - na[w] - sum(alloc[w]) for w in range(W))
+        moved = 0
+        if short > 0:
+            flat_w = [self.n_open_wb[w][b] for w in range(W) for b in range(nb)]
+            flat_a = [len(rp[w][b]) - alloc[w][b] for w in range(W) for b in range(nb)]
+            extra = allocate(short, flat_w, flat_a)
+            for i, e in enumerate(extra):
+                alloc[i // nb][i % nb] += e
+            moved = sum(extra)
+        npc = sum(sum(a) for a in alloc)
+        while sum(na) > 0 and sum(na) > int(math.floor(NM.MAX_ATT_SHARE * (sum(na) + npc))):
+            na[int(np.argmax(na))] -= 1
+        out, left, tab = [], {}, []
+        for w in range(W):
+            for key_, items, n in [(("att", w), ra[w], na[w])] + [(("piece", w, b), rp[w][b], alloc[w][b])
+                                                                   for b in range(nb)]:
+                perm = [int(i) for i in rng.permutation(len(items))]
+                pick, rest = sorted(perm[:n]), perm[n:]
+                for i in pick:
+                    out.append(dict(items[i], stratum=key_))
+                left[key_] = [dict(items[i], stratum=key_) for i in rest]
+            tab.append(dict(window=w, att=na[w], piece=sum(alloc[w]), piece_per_band=list(alloc[w]),
+                            att_reservoir=len(ra[w]), piece_reservoir_per_band=[len(x) for x in rp[w]],
+                            gate_open_per_band=list(self.n_open_wb[w]), att_offered=self.n_offer["att"][w],
+                            piece_offered=self.n_offer["piece"][w], att_dropped=self.n_drop["att"][w],
+                            piece_dropped=self.n_drop["piece"][w]))
+        tab.append(dict(total_att=sum(na), total_piece=npc, moved_across_windows=moved, quota=W * self.pw,
+                        short=W * self.pw - sum(na) - npc, share_att_drawn=sum(na) / float(max(sum(na) + npc, 1))))
+        return out, tab, left
 
     def summary(self):
         sh, rule = self.share()
@@ -462,65 +532,77 @@ def _gm(sch):
     return keep
 
 
-def piece_root(sch, c, start):
+def piece_root(sch, c, start, cap=None, record_series=False):
     """A1: the fixed point of the SAME piece map the scheme iterates -- L at the piece's last refresh point, the scheme's
     J.f ('fd'), tight solves (S5_SOLVE_TOL; the inexact rule acts only inside rhem3._G_at) -- by continuing its Picard
     passes on a copy from `start` (the accepted end state u_acc; the predictor when the piece was rejected) until
-    |d| <= PIECE_TOL (1 + |u|).  Stops early when non-finite, diverging (|d| > 1e3 x best) or stalled (no halving of the
-    best |d| in STALL_WINDOW passes).  Returns (u, info): status 'converged' (u + d at the stop), 'stalled_accepted' (the
-    best iterate + its d, best residual <= STALL_ACCEPT, PROVISIONAL), else u None."""
+    |d| <= tol (1 + |u|), tol = TOL_FACTOR x the measured floor, at most PIECE_CAP passes (review 1d).  Stops early when
+    non-finite, diverging (|d| > 1e3 x best) or stalled (review 3, rate-aware: no new minimum of |d| in STALL_WINDOW
+    passes, or the median of the last 5 ratios |d_j| / |d_(j-1)| >= STALL_RATE).  Returns (u, info): status 'converged'
+    (u + d at the stop), 'stalled_accepted' (best iterate + its d; best residual <= ACCEPT_FACTOR x floor), else u None.
+    record_series: info['series'] = every residual (the floor probe)."""
     xp, p = sch.p.xp, sch.p
+    th = thresholds()
+    cap = int(th["cap"] if cap is None else cap)
+    tol = th["tol"] if not record_series else 0.0
     setup, G, _ = sch._onestep_ops(xp.asarray(c["u0"]), float(c["t0"]), float(c["h"]))
     setup(xp.asarray(c["Lpts"][int(c["L_final"])]))
     u = xp.asarray(start)
-    best_r, best_u, best_it, last_halve, ref_r = float("inf"), None, -1, 0, float("inf")
+    best_r, best_u, best_it, prev_r = float("inf"), None, -1, None
+    ratios, series = [], []
     status, it, r = "cap", 0, float("nan")
-    for it in range(int(NM.PIECE_CAP)):
+    for it in range(cap):
         d = -1.0 * G(u)
         nd, nu = float(p.norm(d)), 1.0 + float(p.norm(u))
         r = nd / nu
+        series.append(r)
         if not math.isfinite(r):
             status = "nonfinite"
             break
-        if r <= NM.PIECE_TOL:
+        if prev_r is not None and prev_r > 0:
+            ratios.append(r / prev_r)
+        prev_r = r
+        if r <= tol:
             best_r, best_u, best_it, status = r, u + d, it, "converged"
             break
-        if r <= 0.5 * ref_r:
-            last_halve, ref_r = it, r
         if r < best_r:
             best_r, best_u, best_it = r, u + d, it
         if r > 1e3 * best_r:
             status = "diverged"
             break
-        if it - last_halve >= int(NM.STALL_WINDOW):
+        if not record_series and (it - best_it >= int(th["stall_window"]) or
+                                  (len(ratios) >= 5 and float(np.median(ratios[-5:])) >= th["stall_rate"])):
             status = "stalled"
             break
         u = u + d
-    if status != "converged" and best_u is not None and best_r <= NM.STALL_ACCEPT:
+    if status != "converged" and best_u is not None and best_r <= th["accept"]:
         status = "stalled_accepted"
     ok = status in ("converged", "stalled_accepted")
     info = dict(converged=ok, status=status, res=best_r, res_last=r, passes=it + 1, best_pass=best_it,
+                rate_last5=(float(np.median(ratios[-5:])) if len(ratios) >= 5 else None),
                 start="u_acc" if c.get("u_acc") is not None else "uP",
-                map="piece G, L frozen at Lpts[L_final], J.f %s, tight solves" % sch.o.get("jf"), tol=NM.PIECE_TOL,
-                stall_accept=NM.STALL_ACCEPT)
+                map="piece G, L frozen at Lpts[L_final], J.f %s, tight solves" % sch.o.get("jf"), **th)
+    if record_series:
+        info["series"] = series
     return (np.asarray(best_u, dtype=np.float64) if ok else None), info
 
 
 def root_fd(sch, c):
     """u*_fd: the fixed point of the map the passes iterate, with the scheme's own J.f (the run's 'fd'), tight solves.
-    three: fixed_point_full_nk (L re-formed at the iterate, as rules g7), converged, or stalled at <= STALL_ACCEPT;
+    three: fixed_point_full_nk (L re-formed at the iterate, as rules g7) to tol, or accepted at <= ACCEPT_FACTOR x floor;
     one: piece_root (A1) from u_acc (else the predictor)."""
     xp = sch.p.xp
+    th = thresholds()
     keep = _gm(sch)
     try:
         if c["kind"] == "three":
             S = D._hist(xp, c)
-            u, info = sch.fixed_point_full_nk(S, float(c["h"]), xp.asarray(c["u_pred"]), tol=NM.TARGET_TOL_FD,
-                                              maxit=NM.TARGET_MAXIT)
-            info = dict(D._scalars(info), gmres=info.get("gmres"), jf=sch.o.get("jf"), tol=NM.TARGET_TOL_FD)
+            u, info = sch.fixed_point_full_nk(S, float(c["h"]), xp.asarray(c["u_pred"]), tol=th["tol"],
+                                              maxit=th["maxit"])
+            info = dict(D._scalars(info), gmres=info.get("gmres"), jf=sch.o.get("jf"), **th)
             res = float(info.get("res", float("nan")))
             st = "converged" if info.get("converged") else (
-                "stalled_accepted" if (math.isfinite(res) and res <= NM.STALL_ACCEPT) else str(info.get("reason", "failed")))
+                "stalled_accepted" if (math.isfinite(res) and res <= th["accept"]) else str(info.get("reason", "failed")))
             info.update(status=st, converged=st in ("converged", "stalled_accepted"))
         else:
             start = c["u_acc"] if c.get("u_acc") is not None else c["uP"]
@@ -528,6 +610,35 @@ def root_fd(sch, c):
     finally:
         sch.gmres_max = keep
     return (np.asarray(u, dtype=np.float64) if (info.get("converged") and u is not None) else None), info
+
+
+def floor_probe(sch, rec, out_json, log=print):
+    """review 1a: the floor of the real piece map: every probe piece (accepted fallback pieces of this run, a reservoir)
+    continued from its u_acc for FLOOR_PROBE_PASSES passes, no tolerance stop; per piece the plateau = the median
+    residual of the passes after its minimum; floor = the median plateau over the pieces.  Written to out_json."""
+    if rec.probe_res is None or not rec.probe_res.items:
+        D._wjson(out_json, dict(floor=None, n=0, note="no accepted fallback piece in the probe run"))
+        return None
+    per = []
+    for pc in rec.probe_res.items:
+        c = D.load_ctx(os.path.join(rec.d, pc))
+        _u, inf = piece_root(sch, c, c["u_acc"], cap=NM.FLOOR_PROBE_PASSES, record_series=True)
+        sr = np.asarray(inf["series"], dtype=float)
+        sr = sr[np.isfinite(sr)]
+        if not len(sr):
+            continue
+        i0 = int(np.argmin(sr))
+        tail = sr[i0:] if len(sr) - i0 >= 5 else sr[-5:]
+        per.append(dict(h=float(c["h"]), t0=float(c["t0"]), r_first=float(sr[0]), r_min=float(sr[i0]),
+                        plateau=float(np.median(tail)), argmin=i0, n=int(len(sr)), claim=float(c["claim"])))
+    fl = float(np.median([x["plateau"] for x in per])) if per else None
+    D._wjson(out_json, dict(floor=fl, n=len(per), pieces=per, rule="floor = median over pieces of the median residual "
+                            "|d| / (1 + |u|) after each piece's minimum, continuing the piece's own map from u_acc for %d "
+                            "passes (L at its last refresh point, FD J.f, tight solves)" % NM.FLOOR_PROBE_PASSES,
+                            accept_factor=NM.ACCEPT_FACTOR, tol_factor=NM.TOL_FACTOR, drop_k=NM.DROP_K,
+                            utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+    log("[n2v2] floor probe %s: floor %s over %d pieces" % (rec.key, fl, len(per)))
+    return fl
 
 
 def d_tight(sch, c, u, L_index=None):
@@ -542,9 +653,13 @@ def d_tight(sch, c, u, L_index=None):
     return np.asarray(-1.0 * G(xp.asarray(u)), dtype=np.float64)
 
 
+V1_CODE = os.path.join(os.path.dirname(os.path.dirname(CODE)), "nn2_smoothflux_retrain", "code")
+
+
 def root_exact(sch, c, key):
     """v1's target (diagnostic column): n2sf_data.target_solve = data.ustar_of with J.f exact and tol 1e-11, L at the root"""
-    sys.path.insert(1, os.path.join(os.path.dirname(os.path.dirname(CODE)), "nn2_smoothflux_retrain", "code"))
+    if V1_CODE not in sys.path:
+        sys.path.insert(1, V1_CODE)
     import n2sf_data as ND1
     c1 = {k: v for k, v in c.items() if k not in ("Lpts", "L_final")}
     u, info = ND1.target_solve(sch, c1, {}, key)
@@ -552,16 +667,23 @@ def root_exact(sch, c, key):
 
 
 class TargetCache:
-    """per-solve roots, keyed by the sha of the solve's arrays, on disk under <dir>: a killed task's solved roots are
-    reused by the rerun when the re-drawn solve is byte-identical (C2 restart path)"""
+    """per-solve roots on disk under <dir>, keyed by the sha of the solve's arrays AND of the target settings (floor,
+    factors, cap, stall rule, iterations) and the code (review 5): a killed task's solved roots are reused by the rerun
+    when the re-drawn solve, the settings and the code are identical.  Only SUCCESSFUL roots are cached (a failure is
+    retried).  The directory is deleted once the run's records are written (review 6)."""
 
     def __init__(self, d):
         self.d = d
         os.makedirs(d, exist_ok=True)
         self.hits = self.new = 0
+        self.salt = hashlib.sha256(json.dumps(dict(thresholds(), code=code_sha(), exact_tol="v1 1e-11"),
+                                              sort_keys=True, default=str).encode()).hexdigest()
+
+    def _f(self, sha, which):
+        return os.path.join(self.d, "%s_%s_%s.npz" % (sha[:32], self.salt[:16], which))
 
     def get(self, sha, which):
-        f = os.path.join(self.d, "%s_%s.npz" % (sha[:40], which))
+        f = self._f(sha, which)
         if not os.path.exists(f):
             return None
         with np.load(f, allow_pickle=False) as z:
@@ -571,11 +693,10 @@ class TargetCache:
         return u, dict(info, cache="hit")
 
     def put(self, sha, which, u, info):
-        f = os.path.join(self.d, "%s_%s.npz" % (sha[:40], which))
-        arrs = {"_info": np.array(json.dumps(info, default=D._jd))}
-        if u is not None:
-            arrs["u"] = np.asarray(u, dtype=np.float64)
-        D._savez(f, **arrs)
+        if u is None:                                             # a failure is never cached: the rerun retries it
+            return
+        f = self._f(sha, which)
+        D._savez(f, _info=np.array(json.dumps(info, default=D._jd)), u=np.asarray(u, dtype=np.float64))
         self.new += 1
         kill = os.environ.get("N2V2_KILL_AFTER_TARGETS")          # restart test only: die like a preempted job
         if kill and self.new >= int(kill):
@@ -607,12 +728,22 @@ def rdir(root, phase, split, case, N):
     return os.path.join(root, phase, split, case, "N%04d" % int(N))
 
 
+def _savez_c(path_, **arrs):
+    np.savez_compressed(path_ + ".tmp.npz", **arrs)
+    os.replace(path_ + ".tmp.npz", path_)
+
+
 def write_run(sch, rec, root, cache_dir, case, N, phase, dt, info, net_meta=None, log=print, probe=None):
     """after a finished run: the C1 draw, the targets (C2; per solve, cached across restarts), the features and the
-    record files routed to the four splits (C6), a meta.json per split folder (written last).  Returns the summary."""
+    record files (compressed) routed to the four splits (C6), a meta.json per split folder (written last).  A drawn
+    record whose target fails (no root, non-finite) is NOT written: its scalars go to the meta ('failed') and the next
+    member of the same stratum (window x k band, or window for attempts) replaces it (review 1b).  The run's yield
+    (usable / quota) below MIN_YIELD is a WARN (record only, review 1c).  The target cache is deleted at the end."""
     t1 = time.time()
-    slots, wtab = rec.select()
+    slots, wtab, left = rec.select()
+    quota = len(slots)
     tc = TargetCache(cache_dir)
+    th = thresholds()
     splits = sorted(set(split_of(case, N, j, phase) for j in range(3)))
     dirs = {}
     for sp in splits:
@@ -620,13 +751,15 @@ def write_run(sch, rec, root, cache_dir, case, N, phase, dt, info, net_meta=None
         if os.path.isdir(d):
             shutil.rmtree(d)                                  # an interrupted earlier write of this run only
         os.makedirs(d)
-        dirs[sp] = dict(dir=d, n=0, stats=dict(piece=0, att=0, with_fd=0, no_fd_root=0, with_exact=0, no_exact_root=0,
-                                               nonfinite=0, target_error=0, acc_gate_fail=0, stalled_accepted=0,
-                                               per_third=[0, 0, 0]))
+        dirs[sp] = dict(dir=d, n=0, stats=dict(piece=0, att=0, with_exact=0, no_exact_root=0, stalled_accepted=0,
+                                               sanity_fail=0, per_third=[0, 0, 0]))
     solved = {}
     exact_rng = np.random.default_rng([NM.SEED, zlib.crc32((rec.key + "/exact").encode())])
-    tdiff = []
-    for slot in slots:
+    tdiff, failed, refills = [], [], 0
+    queue = list(slots)
+    nrm = lambda a: float(sch.p.norm(sch.p.xp.asarray(a)))                         # noqa: E731
+    while queue:
+        slot = queue.pop(0)
         r = D.read_row(slot["file"])
         c = D.load_ctx(os.path.join(rec.d, slot["ctx"]))
         sc = json.loads(json.dumps(slot["sc"], default=D._jd))
@@ -640,11 +773,10 @@ def write_run(sch, rec, root, cache_dir, case, N, phase, dt, info, net_meta=None
                 try:
                     got = root_fd(sch, c)
                 except D.NUMERIC_ERRORS as e:
-                    got = (None, dict(converged=False, error="%s: %s" % (type(e).__name__, str(e)[:160])))
-                    st["target_error"] += 1
+                    got = (None, dict(converged=False, status="error", error="%s: %s" % (type(e).__name__, str(e)[:160])))
                 tc.put(sha, "fd", got[0], got[1])
             ex = None
-            if float(exact_rng.random()) < float(NM.EXACT_DIAG):
+            if got[0] is not None and float(exact_rng.random()) < float(NM.EXACT_DIAG):
                 ex = tc.get(sha, "exact")
                 if ex is None:
                     try:
@@ -656,89 +788,97 @@ def write_run(sch, rec, root, cache_dir, case, N, phase, dt, info, net_meta=None
         (u_fd, inf_fd), ex, sha = solved[key]
         q = float(sc["q_in"])
         x19, raw4, s = features_of(r, c, rec.gamma, q)
-        dt_ = d_tight(sch, c, r["u"], sc.get("L_index"))
-        nrm = lambda a: float(sch.p.norm(sch.p.xp.asarray(a)))                     # noqa: E731
+        cols, bad = {}, False
+        x32 = cast32(x19)
+        dt_ = None
+        if u_fd is not None and x32 is not None:
+            dt_ = d_tight(sch, c, r["u"], sc.get("L_index"))
+            sb = s[:, None, None, None]
+            for k_, v in (("y_fd_tight", (u_fd - r["u"] - dt_) / sb), ("y_fd", (u_fd - r["u"] - r["dup"]) / sb)) + (
+                    (("y_exact", (ex[0] - r["u"] - r["dup"]) / sb),) if (ex is not None and ex[0] is not None) else ()):
+                v32 = cast32(v)
+                if v32 is None:
+                    bad = True if k_ != "y_exact" else bad
+                else:
+                    cols[k_] = v32
+        if u_fd is None or x32 is None or bad:
+            why = ("no target: %s" % (inf_fd or {}).get("status")) if u_fd is None else "non-finite inputs / target"
+            failed.append(dict({k: sc.get(k) for k in ("v2kind", "k", "k_band", "window", "q_in", "nd", "h", "depth")},
+                               split=sp, reason=why, fd_root=inf_fd, stratum=list(slot.get("stratum") or ())))
+            alt = left.get(slot.get("stratum"))
+            if alt:
+                queue.append(alt.pop(0))                          # review 1b: refill from the same stratum
+                refills += 1
+            continue
         dtr = nrm(dt_ - r["dup"]) / max(nrm(r["dup"]), 1e-300)
         tdiff.append(dtr)
-        sb = s[:, None, None, None]
-        arrs = dict(x19=cast32(x19), raw4=raw4, s=s)
-        cols = {}
-        if u_fd is not None:
-            cols["y_fd_tight"] = (u_fd - r["u"] - dt_) / sb
-            cols["y_fd"] = (u_fd - r["u"] - r["dup"]) / sb
-            st["with_fd"] += 1
-        else:
-            st["no_fd_root"] += 1
+        arrs = dict(x19=x32, raw4=raw4, s=s, **cols)
         if ex is not None and ex[0] is not None:
-            cols["y_exact"] = (ex[0] - r["u"] - r["dup"]) / sb
             st["with_exact"] += 1
-            sc["dist_v1_target"] = nrm(ex[0] - u_fd) / (1.0 + nrm(u_fd)) if u_fd is not None else None
+            sc["dist_v1_target"] = nrm(ex[0] - u_fd) / (1.0 + nrm(u_fd))
         elif ex is not None:
             st["no_exact_root"] += 1
-        bad = arrs["x19"] is None
-        for k_, v in cols.items():
-            v32 = cast32(v)
-            if v32 is None:
-                bad = True
-            else:
-                arrs[k_] = v32
-        if bad:
-            st["nonfinite"] += 1
-            arrs["x19"] = arrs["x19"] if arrs["x19"] is not None else np.zeros((1,), np.float32)
-        e_fd = nrm(r["u"] - u_fd) if u_fd is not None else None
-        # A1 gate: |u* - u_acc| > ACC_GATE |u* - u_k - d_k| -> flagged, not trained (only where the SAME map has an
-        # accepted end state: an accepted piece's u_acc, an accepted formula step's u_next)
-        if c["kind"] == "one":
-            acc = c.get("u_acc")
-        else:
-            acc = c["u_next"] if float(c.get("formula_ok", 0.0)) == 1.0 else None
-        gate_ok, gap, cn = None, None, None
-        if u_fd is not None and acc is not None and NM.ACC_GATE is not None:
-            gap, cn = nrm(u_fd - acc), nrm(u_fd - r["u"] - dt_)
-            gate_ok = int(gap <= NM.ACC_GATE * cn)
-            if not gate_ok:
-                st["acc_gate_fail"] += 1
+        e_fd = nrm(r["u"] - u_fd)
+        # review 2 (record only, replaces A1's gate): u* vs the scheme's accepted end state of the SAME map, relative to
+        # the piece's claimed final error F(q) |d| at its stop; accepted pieces only (no claim for a full step here)
+        sane, gap, claim = None, None, None
+        if c["kind"] == "one" and c.get("u_acc") is not None and math.isfinite(float(c.get("claim", np.nan))):
+            gap, claim = nrm(u_fd - c["u_acc"]), float(c["claim"])
+            sane = int(gap <= NM.SANITY_FACTOR * max(claim, 1e-300))
+            st["sanity_fail"] += int(not sane)
         if (inf_fd or {}).get("status") == "stalled_accepted":
             st["stalled_accepted"] += 1
-        if NM.RECORD_STATES and u_fd is not None:
-            arrs["ustar"] = np.asarray(u_fd, dtype=np.float64)
+        if NM.RECORD_STATES:                                      # A1: u* and the L point, as float32 differences to u_k
+            arrs["ustar_minus_u"] = np.asarray(u_fd - r["u"], dtype=np.float32)
             if c["kind"] == "one":
-                arrs["Lpt"] = np.asarray(c["Lpts"][int(sc["L_index"])], dtype=np.float32)
+                arrs["Lpt_minus_u"] = np.asarray(c["Lpts"][int(sc["L_index"])] - r["u"], dtype=np.float32)
         sc.update(format=NM.FORMAT, case=case, N=int(N), phase=phase, split=sp, run_key=rec.key, solve_sha=sha,
-                  fd_root=dict(inf_fd, cache=None) if inf_fd else None, has_fd=int(u_fd is not None),
+                  fd_root={k: v for k, v in (inf_fd or {}).items() if k != "series"}, has_fd=1,
                   exact_root=(ex[1] if ex is not None else None), has_exact=int(ex is not None and ex[0] is not None),
-                  d_tight_vs_rec=dtr, e_k_fd=e_fd,
-                  q_exact_fd=(nrm(r["u"] + r["dup"] - u_fd) / max(e_fd, 1e-300) if e_fd else None),
-                  acc_gate_ok=gate_ok, acc_gap=gap, c_norm=cn, target_status=(inf_fd or {}).get("status"),
-                  usable=int((not bad) and u_fd is not None and gate_ok != 0), cols=sorted(cols))
+                  d_tight_vs_rec=dtr, e_k_fd=e_fd, q_exact_fd=nrm(r["u"] + r["dup"] - u_fd) / max(e_fd, 1e-300),
+                  sanity_ok=sane, acc_gap=gap, claim=claim, sanity_ratio=(gap / claim if (gap is not None and claim)
+                                                                           else None),
+                  target_status=(inf_fd or {}).get("status"), usable=1, refill=int(slot not in slots),
+                  cols=sorted(cols))
         arrs["_scalars"] = np.array(json.dumps(sc, default=D._jd))
         j = dirs[sp]["n"]
-        D._savez(os.path.join(dirs[sp]["dir"], "r_%d.npz" % j), **arrs)
+        _savez_c(os.path.join(dirs[sp]["dir"], "r_%d.npz" % j), **arrs)
         dirs[sp]["n"] += 1
         st[sc["v2kind"]] += 1
         st["per_third"][int(sc["third"])] += 1
     if probe is not None:
         probe(sch, rec, slots)
-    summ = dict(key=rec.key, drawn=len(slots), windows=wtab, recorder=rec.summary(), splits={sp: dict(dirs[sp]["stats"],
-                n=dirs[sp]["n"]) for sp in dirs}, wall_targets_s=time.time() - t1, cache_hits=tc.hits, cache_new=tc.new,
-                n_solves=len(solved), d_tight_vs_rec_median=(float(np.median(tdiff)) if tdiff else None),
+    n_ok = sum(dd["n"] for dd in dirs.values())
+    n_piece = sum(dd["stats"]["piece"] for dd in dirs.values())
+    yld = n_ok / float(max(quota, 1))
+    warn = None
+    if yld < NM.MIN_YIELD:                                        # review 1c: record only, never a stop
+        warn = "WARN yield %.3f < MIN_YIELD %.2f (usable %d of quota %d; failed %d, refills %d)" % (
+            yld, NM.MIN_YIELD, n_ok, quota, len(failed), refills)
+        log("[n2v2] %s: %s" % (rec.key, warn))
+    summ = dict(key=rec.key, drawn=quota, usable=n_ok, yield_=yld, yield_warn=warn, failed=len(failed), refills=refills,
+                share_piece_usable=n_piece / float(max(n_ok, 1)), windows=wtab, recorder=rec.summary(),
+                thresholds=th, splits={sp: dict(dirs[sp]["stats"], n=dirs[sp]["n"]) for sp in dirs},
+                wall_targets_s=time.time() - t1, cache_hits=tc.hits, cache_new=tc.new, n_solves=len(solved),
+                d_tight_vs_rec_median=(float(np.median(tdiff)) if tdiff else None),
                 d_tight_vs_rec_max=(float(np.max(tdiff)) if tdiff else None))
     for sp, dd in dirs.items():
         meta = dict(format=NM.FORMAT, case=case, N=int(N), phase=phase, split=sp, dt=float(dt), t0=rec.t0, T=rec.T,
                     rules=NM.RULE_LABEL, kmax=NM.KMAX, n_windows=NM.N_WINDOWS, per_window=rec.pw, elig_gate=NM.ELIG_GATE,
-                    drop=dict(k=NM.DROP_K, floor=NM.NOISE_FLOOR, provisional=True), target_tol_fd=NM.TARGET_TOL_FD,
-                    piece_tol=NM.PIECE_TOL, stall_accept=NM.STALL_ACCEPT, acc_gate=NM.ACC_GATE, preset=NM.PRESET,
+                    thresholds=th, sanity_factor=NM.SANITY_FACTOR, preset=NM.PRESET,
                     k_bands=[list(b) for b in NM.K_BANDS], max_att_share=NM.MAX_ATT_SHARE,
                     exact_diag=NM.EXACT_DIAG, holdout=list(NM.HOLDOUT_RUNGS.get(case, ())), n_records=dd["n"],
-                    stats=dd["stats"], run_summary=summ, loop_net=net_meta, info=info, finished=True,
-                    utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+                    stats=dd["stats"], failed=[x for x in failed if x["split"] == sp], run_summary=summ,
+                    loop_net=net_meta, info=info, finished=True, utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         D._wjson(os.path.join(dd["dir"], "meta.json"), meta)
     cd = os.path.join(root, phase, "_candidates")
     os.makedirs(cd, exist_ok=True)
     D._wjson(os.path.join(cd, "%s_N%04d.json.gz" % (case, int(N))), rec.cand, gz=True)
-    log("[n2v2] %s: %d records (%s), share_att %.4f, solves %d (cache hits %d), targets %.0f s" % (
-        rec.key, len(slots), {sp: dirs[sp]["n"] for sp in dirs}, summ["recorder"]["share_att"], len(solved), tc.hits,
-        summ["wall_targets_s"]))
+    shutil.rmtree(cache_dir, ignore_errors=True)                  # review 6: the records are written
+    log("[n2v2] %s: %d usable of quota %d (%s), failed %d, refills %d, piece share %.3f, solves %d (cache hits %d), "
+        "floor %.3g (%s), targets %.0f s" % (rec.key, n_ok, quota, {sp: dirs[sp]["n"] for sp in dirs}, len(failed),
+                                             refills, summ["share_piece_usable"], len(solved), tc.hits, th["floor"],
+                                             th["floor_src"], summ["wall_targets_s"]))
     return summ
 
 

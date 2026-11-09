@@ -21,3 +21,6 @@ Points worth a hard look:
 5. n2v2.install_gen_hooks: step_t set before every macro step; marker / stale-row logic on a rerun.
 6. train_stage: train.fit on np.memmap (fancy indexing, _digest over memmaps), weight normalisation.
 7. Old entry points: models.py change only additive; v1's test_n2sf.py still 69/69.
+8. (D2) floorprobe (n2v2.floorprobe, n2v2_data.floor_probe) and the thresholds derived from it; select's cross-window
+   redistribution and the 10 % attempt cap; write_run's refill loop and yield WARN; the X23 memmap wrapper and
+   digest_v2 (train.fit's resume cfg); the free-space check (the only hard stop added).

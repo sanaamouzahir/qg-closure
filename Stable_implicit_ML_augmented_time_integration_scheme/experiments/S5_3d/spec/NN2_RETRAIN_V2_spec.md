@@ -1,12 +1,35 @@
 # NN2 training v2 (3-D, high q): spec
 
-**Version 0.2 (DRAFT), 2026-11-09.** v0.1 = the builder's draft from the lead's build brief; v0.2 = + the audit lead's
-amendments A1-A7 (binding for the build). NOT ratified: every change is declared with its reason and needs Sanaa's yes.
+**Version 0.3 (DRAFT), 2026-11-09.** v0.1 = the builder's draft from the lead's build brief; v0.2 = + the audit lead's
+amendments A1-A7 (binding for the build); v0.3 = + the fresh-review fixes R1-R7 and minors (coordinator, 9 Nov). NOT ratified: every change is declared with its reason and needs Sanaa's yes.
 Nothing is submitted (training / GPU) until then. All numbers live in experiments/S5_3d/nn2_retrain_v2/code/n2v2_names.py.
 Base: v1 = experiments/S5_3d/spec/NN2_SMOOTHFLUX_RETRAIN_spec.md (v1, 8 Nov) + nn2_smoothflux_retrain/LOG.md D1-D7
 (branch nn2-smoothflux-retrain-20261108, deployed tree 1baf2d98). Study folder: experiments/S5_3d/nn2_retrain_v2/.
 Unchanged: the scheme (rhem3.py byte-identical), the smooth flux and smooth positivity, the cases (KHr_64, TGVL_64), the
 ladders (KH N 100..20, TGV N 80..20 over 2000 h_RK3), the 23 inputs / 5 outputs and the features of the net.
+
+Changelog: 0.2 -> 0.3 (fresh review of 349ac74b; each a declared change, needs Sanaa's yes):
+- R1 target yield: every threshold is now a factor x the MEASURED floor of the piece map (new task floorprobe per case:
+  ~20 accepted pieces of one rung continued to their plateau; floor = median plateau): converged at <= 1 x floor,
+  stalled accepted at <= 3 x floor, drop rule 10 x floor (was 1e-13 / 1e-11 / 10 x 3e-11, with 1e-13 unreachable at
+  S5_SOLVE_TOL 1e-12); a failed target is refilled from its stratum; per-run yield < 0.8 is a WARN (record only);
+  continuation capped at 200 passes (was 500).
+- R2 the A1 acceptance gate (dropped the last passes before every stop: a high-q bias) is REPLACED by a record-only
+  sanity check |u* - u_acc| <= 10 x the piece's claimed final error F(q)|d| at its stop; the ratio is recorded.
+- R3 stall test rate-aware: no new minimum of |d| in 25 passes, OR the median of the last 5 ratios >= 0.999 (was: no
+  halving in 25 passes, which flagged healthy q >= 0.97 convergence).
+- R4 piece share: reservoirs ceil(0.5 PER_WINDOW) per (window, band) (was ceil(1.5 PER_WINDOW / 6)); a window's piece
+  shortfall goes to other windows' pieces, never to attempts; attempts <= floor(10 % of the drawn records) per run; the
+  measured shares recorded per run.
+- R5 target cache key = solve arrays + thresholds + code sha; failures never cached; the cache is deleted once the run's
+  records are written.
+- R6 disk: compressed records, u* and the L point stored as float32 differences to u_k, failed records not written; the
+  memmaps store 19 field channels + (n, 4) constants (broadcast at load, X23); a free-space check before every data task
+  (a hard stop only when free < the task's estimate; the quota recorded).
+- R7 honest wall estimate (LOG).
+- minors: test_both = the headline test, test_rung secondary (same time windows as training); no pooled rows in the EV
+  tables (per case x rung x third x kind, and per case x rung x kind); a missing / mismatching comparison net is a loud
+  failure in the log and the report (rc unchanged); net B's directory from the earlier runs' scripts.
 
 Changelog: 0.1 -> 0.2: piece target by continuing the piece's own map (A1, replaces the frozen-L NK), acceptance gate
 (A1), passes up to the cap with k-band strata and pieces >= 90 % (A4, replaces kmax 6), splits renamed train / select /
@@ -37,40 +60,46 @@ Candidates: piece passes 1 <= k <= 60 (the pass cap) of every halves-fallback pi
 rejected pieces) and full-step attempt passes 0 <= k <= 60 without the placeholder, only where the gate is open,
 min(1, q) > 0.2 (A2; q = the q_in the net is / would be fed), and |d_k| above the drop floor (C2). Strata: pieces by
 (window, k band), bands k = 1 | 2 | 3-4 | 5-8 | 9-16 | 17-60; attempts by window. Reservoirs (Algorithm R, own seeded
-generator per run and stratum) choose during the run: pieces ceil(1.5 PER_WINDOW / 6) per (window, band), attempts 12 per
+generator per run and stratum) choose during the run: pieces ceil(0.5 PER_WINDOW) per (window, band), attempts 12 per
 window. At the run's end, per window: n_att = round(min(s_att, 0.10) PER_WINDOW) with s_att the MEASURED gate-open share of
 attempt passes in this run (all k); the piece quota PER_WINDOW - n_att is spread over the bands: one per non-empty band
 first, then proportional to the band's gate-open piece passes in that window, each capped by its reservoir, shortfalls
-passed on (allocate); a window short of pieces gives the rest to attempts. PER_WINDOW: 55 out of loop, 28 in loop.
-Pieces are >= 90 % of the records (A4). Changed against Sanaa's 8 Nov ruling "keep kmax 6" (v1 LOG D6): DECLARED, needs her
+passed on (allocate); a window's remaining piece shortfall goes to the other windows' piece reservoirs (allocate over
+every (window, band) with room), NEVER to attempts; finally attempts <= floor(0.10 x drawn) per run (R4). The rest of
+each stratum is the refill list for failed targets (R1). PER_WINDOW: 55 out of loop, 28 in loop. Pieces are >= 90 % of
+the records (A4); the measured shares are in every run's meta. Changed against Sanaa's 8 Nov ruling "keep kmax 6" (v1 LOG D6): DECLARED, needs her
 yes (audit G1 / A4).
 
 **C2 / A1 / A3 Targets = the fixed point of the scheme's own map.**
+- floor (R1): task floorprobe, one rung per case (KH N 100, TGV N 80) under the plain arm in its own folder, before the
+  main draw: ~20 accepted fallback pieces (a reservoir) continued from u_acc with the piece's own map (below) for 120
+  passes without a tolerance stop; per piece the plateau = the median residual |d| / (1 + |u|) after its minimum; floor
+  = the median plateau over the pieces (json/.../n2v2_floor/<case>.json, every value recorded). Thresholds: tol =
+  1 x floor, accept = 3 x floor, drop = 10 x floor. No probe json -> the default floor 3e-11, recorded as 'default'.
 - piece (A1): continue the piece's own map on a copy -- L at the piece's last refresh point (recorded per piece: u0 and
   the iterate of every Lfresh row; each record carries the L index in force and the final one), J.f by finite
   difference (the run's 'fd'), tight solves (S5_SOLVE_TOL; the inexact rule acts only inside rhem3._G_at) -- from the
-  piece's accepted end state u_acc (the predictor if the piece was rejected) until |d| <= 1e-13 (1 + |u|), at most 500
-  passes. Status 'converged'; or 'stalled' (no halving of the best |d| in 25 passes) / 'diverged' / 'nonfinite' / 'cap':
-  then the best iterate is accepted as 'stalled_accepted' only when its residual <= STALL_ACCEPT = 1e-11 (PROVISIONAL:
-  the FD J.f noise makes 1e-13 unreachable in general; the laptop stand-in already stalls at 1.7e-12; c_stop.md:
-  rejected pieces stall at ~3e-11), else no target.
+  piece's accepted end state u_acc (the predictor if the piece was rejected) until |d| <= tol (1 + |u|), at most 200
+  passes (R1). Status 'converged'; or 'stalled' (R3: no new minimum of |d| in 25 passes, or the median of the last 5
+  ratios >= 0.999) / 'diverged' / 'nonfinite' / 'cap': then the best iterate is accepted as 'stalled_accepted' only when
+  its residual <= accept, else no target.
 - full step: the step map's own fixed point (L re-formed at every iterate, as the g7 passes), FD J.f, tight solves, by
-  fixed_point_full_nk to 1e-12 (1 + |u|); the same stall acceptance.
+  fixed_point_full_nk to tol (1 + |u|); accepted at <= accept when NK ends early.
 - d_tight (A3): d_k recomputed at u_k with tight solves and L at the record's own L point (record only, after the run;
   the trajectory is untouched). Both the recorded (inexact) d_k -- the net's run-time input, in the features -- and
   d_tight are kept; |d_tight - d_rec| / |d_rec| is a column (measures T2).
 - target columns (same s = max(q, 1e-3) max|d_k| per field): y_fd_tight = (u* - u_k - d_tight) / s (TRAINED),
   y_fd = (u* - u_k - d_rec) / s, y_exact = v1's target (exact J.f, L re-formed at the root, NK 1e-11:
   n2sf_data.target_solve, unchanged) as the diagnostic column with its distance to u* (dist_v1_target).
-- per record: u* (float64) and the record's L point (float32) are stored (A1).
-- acceptance gate (A1): where the SAME map has an accepted end state (accepted piece: u_acc; accepted formula step:
-  u_next), a record with |u* - u_acc| > 0.1 |u* - u_k - d_tight| is flagged (acc_gate_ok 0) and not trained. Observed on
-  the stand-in: it removes the passes just before a piece's stop (3 of 24 records). OPEN POINT for the lead: this is the
-  literal rule; if the intent was a sanity check of u* against u_acc, it should be relative to |u_acc - u_k| or a fixed
-  tolerance.
-- drop rule: a candidate with |d_k| < DROP_K x NOISE_FLOOR x (1 + |u^P|) is not offered (counted). DROP_K 10,
-  NOISE_FLOOR 3e-11: PROVISIONAL until the lead sends the measured gap.
-- no target -> record kept (counted), not trained.
+- per record: u* - u_k and (pieces) the record's L point - u_k, float32 (A1, R6).
+- sanity check (R2, record only; replaces A1's gate): accepted pieces: |u* - u_acc| <= 10 x the piece's claimed final
+  error F(q)|d| of its last pass (rhem3.fac_g7); the ratio is a column; no record is dropped by it. No post-step
+  positivity fix touches u_acc (rhem3 has none; smooth positivity is inside f), so u_acc is the map's own end state.
+- drop rule: a candidate with |d_k| < 10 x floor x (1 + |u^P|) is not offered (counted).
+- no target / non-finite -> not written (scalars in the run's meta 'failed'), refilled from the same stratum (R1); the
+  run's yield (usable / quota) < 0.8 is a WARN in its meta and log (record only, R1).
+- target cache (restart path): keyed by the solve's arrays + the thresholds + the code sha; failures never cached;
+  deleted once the run's records are written (R5).
 
 **C3 Wider net.** arch 'dil2t_w8' (layers 23->8 dil 1, 8->8 dil 4, 8->5 dil 8; 'sep'; receptive field 27): 2613
 parameters (4.8x dil2t's 549), 2592 MAC per cell (4.8x; charged by the ledger at run time). Same inputs, outputs, features
@@ -80,10 +109,10 @@ default rule drawn by numpy default_rng(0) (no torch-drawn file for this shape).
 ml3d/g7/models.ARCHS; every old arch and the torch-init table unchanged (test).
 
 **C4 More data.** All rungs of both cases: 15 x 330 = 4950 out-of-loop records drawn (10.9x v1's 456); fit split
-(8 training-rung runs x 220) ~1760 (6.0x v1's 293); in loop 15 x 168. Record files hold the inputs ready (19 field channels
-float32 + 4 raw constants), three target columns float32, u* float64, the L point float32, s, q and every scalar:
-~46 MB per record at 64^3 (~230 GB out of loop, ~115 GB in loop, pool). Training reads float32 memmaps built once per
-split set (resumable).
+(8 training-rung runs x 220) ~1760 (6.0x v1's 293); in loop 15 x 168. Record files (compressed npz) hold the inputs
+ready (19 field channels float32 + 4 raw constants), three target columns float32, u* - u_k and the L point - u_k float32,
+s, q and every scalar: <= ~45 MB per record at 64^3 (R6). Training reads float32 memmaps built once per split set
+(resumable): 19 field channels + (n, 4) constants, broadcast to 23 at load. Disk and wall estimates: LOG.
 
 **C5 / A7 Unrolled in-loop: NOT BUILT (infeasible); the in-loop round is "data with the parent net in the loop,
 supervised" (DAgger-style).** Reverse mode through the piece map is not available: the map is host-driven Python (GMRES
@@ -102,7 +131,9 @@ Splits (all records of one macro step in one split):
 - select: training rungs, third 2 (early stopping and selection ONLY; never reported as a test);
 - test_rung: held-out rungs, thirds 0-1; test_both: held-out rungs, third 2 (the reported tests);
 - in loop: the same with suffix _loop.
-Reported per record kind (pieces / full steps), per case x rung, per window third; never pooled across cases.
+Reported per record kind (pieces / full steps), per case x rung, per window third; never pooled (no row pools cases,
+rungs or kinds). HEADLINE = test_both (out of rung and out of time); test_rung is secondary: it shares its time windows
+with the training rungs (the flow at the same times on neighbouring rungs is close).
 
 **C7 One explained-fraction function.** For records with targets t, predictions p, weights w (training weight, or 1),
 sums over cells and fields: EV0 = 1 - sum w |t - p|^2 / sum w |t|^2 and EVm = 1 - sum w |t - p|^2 / sum w |t - m|^2

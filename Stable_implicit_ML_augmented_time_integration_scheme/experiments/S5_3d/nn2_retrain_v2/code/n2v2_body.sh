@@ -31,7 +31,7 @@ export N2SF_SRC_OUT=${N2SF_SRC_OUT:-$MAIN/experiments/S5_3d/lean_two_jobs/run_lt
 export N2SF_SRC_WORK=${N2SF_SRC_WORK:-$LP/work/run_ltj2}                                    # READ ONLY
 export N2SF_PRICE_ROOT=${N2SF_PRICE_ROOT:-$MAIN/experiments/S5_3d/fullT_group_meeting_plots_3d/run_fullT3d/prices/cost_breakeven_3d_like_1d}
 V1M=/orcd/pool/005/sanaamz/S5_3d/nn2_smoothflux_retrain/run_n2sf/models
-export N2V2_COMPARE_NETS=${N2V2_COMPARE_NETS:-v1_out=$V1M/n2sf_out_picard,v1_in=$V1M/n2sf_in_picard_loop1,netA=/orcd/pool/005/sanaamz/S5_3d/g7port/v4/models/n2_v3_3d_picard_loop1_noslab,netB=${N2V2_NETB_DIR:-/orcd/pool/005/sanaamz/S5_3d/nn2_retrain_3d/models/n2rt_A_newdata}}
+export N2V2_COMPARE_NETS=${N2V2_COMPARE_NETS:-v1_out=$V1M/n2sf_out_picard,v1_in=$V1M/n2sf_in_picard_loop1,netA=/orcd/pool/005/sanaamz/S5_3d/g7port/v4/models/n2_v3_3d_picard_loop1_noslab,netB=${N2V2_NETB_DIR:-/orcd/pool/005/sanaamz/S5_3d/n2rt/models/n2rt_A_newdata}}
 export FOC_LASTFIELD=${N2V2_LASTFIELD:-$P/lastfield/$RUN}
 export LTJ_MON=${N2V2_MON:-$P/monitor/$RUN}
 export LTJ_DUMP=${N2V2_DUMP:-$P/dumps/$RUN}

@@ -8,6 +8,7 @@ N2SF_SRC_WORK; n2v2_body.sh points them at this study's folders); v1's model nam
 Commands (one task type each):
   python -B n2v2.py config --py PY --write CFG.json             the scheduler config (no jax)
   python -B n2v2.py seed                                        v1's seed: reference records (+ v1's comparison copies)
+  <jax py> -B n2v2.py floorprobe --case C                       the piece-map floor (one rung, ~20 accepted pieces)
   <jax py> -B n2v2.py gen --phase out|in --case C               data: one case's ladder, records to POOL/records_v2
   <jax py> -B n2v2.py train --which out|in                      training (out of loop; "data with the parent net in
                                                                 the loop, supervised" round)
@@ -43,7 +44,8 @@ import n2v2_names as NM  # noqa: E402
 L, S, H, F = N.L, N.S, N.H, N.F
 N.NAME = {"out": "n2v2_out", "in": "n2v2_in"}                  # v1's resolver / arm ids serve the v2 nets
 CASES = N.CASES
-DECLARED_MIB = {"seed": 1024, "gen": 16384, "train": 24576, "evalnets": 8192, "report": 1024}
+DECLARED_MIB = {"seed": 1024, "floorprobe": 16384, "gen": 16384, "train": 24576, "evalnets": 8192, "report": 1024}
+_LADDER = {}                                                   # a one-rung override (the floor probe)
 _GEN = {"run": None}
 say = N.say
 Refused = N.Refused
@@ -59,6 +61,8 @@ if dry():                                                      # the toy's windo
 
 
 def ladder(case):
+    if case in _LADDER:
+        return list(_LADDER[case])
     if dry():
         return [int(x) for x in os.environ.get("N2V2_DRY_LADDER", "6,5").split(",")]
     return list(N.LADDERS[case][1])
@@ -82,6 +86,44 @@ def models_root():
 def model_name(which):
     tag = os.environ.get("N2V2_MODEL_TAG", "")
     return N.NAME[which] + (("_" + tag) if tag else "")
+
+
+def floor_json(case):
+    return os.path.join(N.jroot(N.out_gen("out")), "n2v2_floor", "%s.json" % case)
+
+
+def apply_floor(case):
+    """every data process: the thresholds from the case's measured floor (task floorprobe), else the declared default"""
+    f = V.load_floor(floor_json(case))
+    if f is None:
+        V.set_floor(NM.FLOOR_DEFAULT, "default %g (no floor probe for %s)" % (NM.FLOOR_DEFAULT, case))
+        say("WARN floor: no measured floor for %s, default %g used (record only)" % (case, NM.FLOOR_DEFAULT))
+    else:
+        V.set_floor(f, "measured: %s" % floor_json(case))
+    return V.thresholds()
+
+
+def disk_check(phase, case):
+    """review 6: free space on the pool before a data task.  Record only (json), EXCEPT a hard stop when the free
+    space is below the task's estimate (an OOM-type preflight): rungs x 6 windows x PER_WINDOW x REC_MB + one run's
+    spool.  The user quota (lfs quota) is recorded when the command exists."""
+    import shutil as sh_
+    import subprocess as sp_
+    pw = V.per_window(phase) if phase in NM.PER_WINDOW else 0
+    need = len(ladder(case)) * NM.N_WINDOWS * pw * NM.REC_MB + NM.SPOOL_MB_RUN
+    du = sh_.disk_usage(N.pool())
+    q = None
+    try:
+        q = sp_.run(["lfs", "quota", "-h", "-u", os.environ.get("USER", ""), N.pool()], capture_output=True, text=True,
+                    timeout=30).stdout[-800:]
+    except Exception as ex:                                   # noqa: BLE001  record only
+        q = "not recorded (%s)" % type(ex).__name__
+    rec = dict(phase=phase, case=case, need_mb=need, free_mb=du.free / 1e6, total_mb=du.total / 1e6, lfs_quota=q,
+               rule="hard stop only when free < need", utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    N.wjson(os.path.join(N.jroot(N.out_gen(phase)), "n2v2_disk", "%s.json" % case), rec)
+    say("disk %s %s: need %.0f MB, free %.0f MB" % (phase, case, need, du.free / 1e6))
+    if du.free / 1e6 < need:
+        raise Refused("disk: %s %s needs ~%.0f MB on %s, %.0f MB free" % (phase, case, need, N.pool(), du.free / 1e6))
 
 
 def gen_marker(phase, case, Nn):
@@ -113,7 +155,7 @@ def install_gen_hooks(phase, net_meta):
             return sch
         g["sch"] = sch
         rec = V.V2Recorder(g["spool"], float(sch.fields.g), g["key"], g["t0"], g["T"], phase, parent_dt=g["dt"],
-                           sch_ref=lambda: sch)
+                           sch_ref=lambda: sch, probe_keep=(NM.FLOOR_PROBE_PIECES if phase == "probe" else 0))
         sch.data_recorder = rec
         g["rec"] = rec
         st0, step0 = sch.start_ramp1d, sch.step
@@ -151,6 +193,16 @@ def install_gen_hooks(phase, net_meta):
             row, kind = orig(case, sname, M, Nn, mon, rel, extra)
         finally:
             _GEN["run"] = None
+        if phase == "probe":                                   # the floor probe: no records, the floor json only
+            fl = None
+            if kind == "completed" and g["rec"] is not None and g["sch"] is not None:
+                fl = V.floor_probe(g["sch"], g["rec"], floor_json(case.name), log=say)
+            summ = dict(drawn=False, floor=fl, kind=kind)
+            shutil.rmtree(g["spool"], ignore_errors=True)
+            row["n2v2_probe"] = summ
+            N.wjson(gen_marker(phase, case.name, Nn), dict(summ, case=case.name, N=int(Nn), phase=phase,
+                                                            utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+            return row, kind
         if kind == "completed" and g["rec"] is not None and g["sch"] is not None:
             info = dict(case=case.name, phase=phase, arm=extra.get("arm"), arm_id=extra.get("arm_id"), N=int(Nn),
                         dt_over_h_rk3=dt / float(case.h),
@@ -199,6 +251,8 @@ def gen(a):
         net_args = ["--net", d, "--expect-sha", sha]
         aid = N.gen_aid(H.arm_id(NM.ARM_NET, sha), case)
     Ns = ladder(case)
+    disk_check(phase, case)
+    th = apply_floor(case)
     moved = stale_rows(phase, case, aid, Ns)
     install_gen_hooks(phase, net_meta)
     N.install_verified_flux()
@@ -209,16 +263,43 @@ def gen(a):
     N.wjson(os.path.join(N.jroot(N.out_gen(phase)), "n2v2_gen", "%s__summary.json" % case),
             dict(case=case, phase=phase, arm=arm, arm_id=aid, ladder=Ns, rungs_with_marker=done, moved_aside=moved, rc=rc,
                  loop_net=net_meta, install_check=N.GEN_REC["install"], dry=dry(), holdout=NM.HOLDOUT_RUNGS.get(case),
+                 thresholds=th,
                  utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
     say("gen %s %s: rc %s, data markers %s of %s" % (phase, case, rc, done, Ns))
     return 0 if (rc == 0 and len(done) == len(Ns)) else 1
+
+
+def floorprobe(a):
+    """review 1a: one rung of the case (PROBE_RUNG; dry: the first toy rung) under the plain arm in its own folder
+    (gen/probe: its hfa rows never shadow gen_out's), ~FLOOR_PROBE_PIECES accepted fallback pieces continued to their
+    plateau -> json/.../n2v2_floor/<case>.json (read by every data task of the case).  Done when that json exists."""
+    case = a.case
+    if case not in N.cases():
+        raise Refused("floorprobe --case %s" % (N.cases(),))
+    if V.load_floor(floor_json(case)) is not None:
+        say("floorprobe %s: done (%s)" % (case, floor_json(case)))
+        return 0
+    Nn = ladder(case)[0] if dry() else NM.PROBE_RUNG[case]
+    src = os.path.join(N.jroot(N.out_gen("out")), "reference", "%s.json" % case)
+    F.B._copy(src, os.path.join(N.jroot(N.out_gen("probe")), "reference", "%s.json" % case))
+    _LADDER[case] = [Nn]
+    p_ = H.run_path(N.out_gen("probe"), N.gen_aid(NM.ARM_PLAIN, case), case, Nn)
+    if os.path.exists(p_):                                     # a row without a floor json: rerun the probe
+        os.replace(p_, p_[:-5] + ".no_floor.bak")
+    install_gen_hooks("probe", None)
+    N.install_verified_flux()
+    rc = L.main(["arms", "--out", N.out_gen("probe"), "--work", N.src_work(), "--case", case, "--arm", NM.ARM_PLAIN] +
+                N.ladder_argv(case))
+    f = V.load_floor(floor_json(case))
+    say("floorprobe %s N %d: rc %s, floor %s" % (case, Nn, rc, f))
+    return 0 if f is not None else 1
 
 
 # ------------------------------------------------------------------------------------------------ C5 probe (dry run)
 _PROBED = []
 T_PASS_PROD_S = 0.29          # the production piece-pass wall on the L40S: KH N 100 plain, ~700 s march (v1 LOG D1) for
 #                               2418 piece passes (run5 arms table, 9 Nov report): an order-of-magnitude figure
-N_FIT_PLANNED = 1760          # spec C4 (11 training-rung runs x 160 records)
+N_FIT_PLANNED = 1760          # spec C4 (8 training-rung runs x 220 records)
 
 
 def probe_unroll(sch, rec, slots):
@@ -373,6 +454,10 @@ def evalnets(_a):
     say("evalnets: %d nets (%s), %d records" % (len(nets), sorted(nets), len(recs)))
     res = TR.ev_tables(nets, recs, list(NM.TARGET_COLUMNS))
     res["nets"] = info
+    fails = {lab: v for lab, v in info.items() if v.get("error") or not v.get("comparable") or v.get("sha_ok") is False}
+    res["failed_nets"] = fails
+    for lab, v in fails.items():                               # loud, never the task's rc (record only)
+        say("== EVALNETS FAILURE: net %s NOT evaluated or not as expected: %s" % (lab, json.dumps(v, default=str)[:400]))
     N.wjson(jdir("n2v2_eval", "ev_tables.json"), res)
     rows = []
     for lab, cols in res["tables"].items():
@@ -414,6 +499,10 @@ def report(_a):
                 {k: v["n"] for k, v in m["splits"].items()}, rs["share_att"], rs["gate_open"]["att"],
                 rs["gate_open"]["piece"], dr[0], dr[1], m["n_solves"], m["cache_hits"], rs["piece_npass_le2"],
                 rs["n_fallback_pieces"], m.get("d_tight_vs_rec_median"), m.get("d_tight_vs_rec_max")))
+    lines += ["", "Floors (task floorprobe; every threshold = a factor x the floor):"]
+    for fj in sorted(glob.glob(os.path.join(N.jroot(N.out_gen("out")), "n2v2_floor", "*.json"))):
+        m = json.load(open(fj))
+        lines.append("- %s: floor %s over %s pieces" % (os.path.basename(fj)[:-5], m.get("floor"), m.get("n")))
     lines += ["", "## 2. Training", ""]
     for p in sorted(glob.glob(jdir("n2v2_train", "*.json"))):
         t = json.load(open(p))
@@ -422,17 +511,30 @@ def report(_a):
                          t["which"], t["model"], t["weights_sha256"][:12], t["best_val"], t["best_epoch"], t["zero_net_val"],
                          1 - t["best_val"] / t["zero_net_val"] if t["zero_net_val"] else float("nan"),
                          t["data"].get("n_fit"), t["data"].get("n_stop"), (t.get("selection") or {}).get("reason")))
-    lines += ["", "## 3. Explained fraction (C7), weight_w, per net x column x split x case x rung", ""]
+    lines += ["", "## 3. Explained fraction (C7), weight_w, per net x column x split x case x rung x kind", "",
+              "HEADLINE test = test_both (held-out rungs, last time third: out of rung AND out of time).  test_rung "
+              "(held-out rungs, thirds 0-1) is SECONDARY: it shares its time windows with the training rungs (the flow "
+              "at the same times on neighbouring rungs is close), so it is out of rung but in time.  select = early "
+              "stopping / selection, NOT a test.  train = in sample.", ""]
     ep = jdir("n2v2_eval", "ev_tables.json")
     if os.path.exists(ep):
         ev = json.load(open(ep))
+        if ev.get("failed_nets"):
+            lines += ["**FAILED COMPARISON NETS (not evaluated or not as expected):**", ""]
+            lines += ["- %s: %s" % (k, json.dumps(v, default=str)[:300]) for k, v in ev["failed_nets"].items()] + [""]
         lines.append(ev["rule"])
         lines.append("")
         lines.append("| net | column | group | n | EV0 | EVm |")
         lines.append("|---|---|---|---|---|---|")
+        order = {"test_both": 0, "test_rung": 1, "select": 2, "train": 3}
+
+        def gkey(g):
+            sp_ = g.split("|")[0]
+            return (order.get(sp_.replace("_loop", ""), 9), sp_.endswith("_loop"), g)
         for lab, cols in ev["tables"].items():
             for col, groups in cols.items():
-                for g, ws in groups.items():
+                for g in sorted(groups, key=gkey):
+                    ws = groups[g]
                     v = ws.get("weight_w") or {}
                     f = lambda x: "not recorded" if x is None else "%.3f" % x                      # noqa: E731
                     lines.append("| %s | %s | %s | %s | %s | %s |" % (lab, col, g, v.get("n"), f(v.get("EV0")),
@@ -466,7 +568,9 @@ def task_config(py, max_procs=8, budget=0.92, margin=2048):
     cs = N.cases()
     add("seed", "seed", [], [Lc("seed")])
     for c in cs:
-        add("gen_out:%s" % c, "gen", ["seed"], [Lc("gen", "--phase", "out", "--case", c)], gate=True)
+        add("floorprobe:%s" % c, "floorprobe", ["seed"], [Lc("floorprobe", "--case", c)])
+    for c in cs:
+        add("gen_out:%s" % c, "gen", ["floorprobe:%s" % c], [Lc("gen", "--phase", "out", "--case", c)], gate=True)
     add("train_out", "train", ["gen_out:%s" % c for c in cs], [Lc("train", "--which", "out")])
     for c in cs:
         add("gen_in:%s" % c, "gen", ["train_out"], [Lc("gen", "--phase", "in", "--case", c)])
@@ -490,7 +594,7 @@ def main(argv=None):
     import argparse
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("config", "seed", "gen", "train", "evalnets", "report", "dryprep"))
+    ap.add_argument("cmd", choices=("config", "seed", "floorprobe", "gen", "train", "evalnets", "report", "dryprep"))
     ap.add_argument("--phase", default=None)
     ap.add_argument("--case", default=None)
     ap.add_argument("--which", default=None)
@@ -501,7 +605,7 @@ def main(argv=None):
     ap.add_argument("--margin-mib", type=int, default=2048)
     a = ap.parse_args(argv)
     import atexit
-    if a.cmd in ("gen", "train", "evalnets", "dryprep"):
+    if a.cmd in ("floorprobe", "gen", "train", "evalnets", "dryprep"):
         atexit.register(L._tree_check_at_exit)
     L.STATE["cmd"] = a.cmd
     atexit.register(L._peak_at_exit)
@@ -510,7 +614,7 @@ def main(argv=None):
         if dry():
             N.register_dry()
             os.environ.pop("SLURM_JOB_ID", None)
-        return {"config": config, "seed": N.seed, "gen": gen, "train": train, "evalnets": evalnets, "report": report,
+        return {"config": config, "seed": N.seed, "floorprobe": floorprobe, "gen": gen, "train": train, "evalnets": evalnets, "report": report,
                 "dryprep": N.dryprep}[a.cmd](a)
     except (Refused, L.Refused, S.Refused, F.Refused, H.Refused) as e:
         print("REFUSED: %s" % e, file=sys.stderr)

@@ -13,7 +13,7 @@
 #   B. the job body to the preflight (simulated card): rc 0; budget 0.95 refused: rc 4
 #   C. the PRODUCTION path of every task type on the TGV16 toy (N2SF_DRY=1, window 60 h_RK3, rungs N 6 (training) and 5
 #      (held out): dt 10 / 12 h_RK3, so fallback pieces run; 2 records per window; 2 epochs):
-#      dryprep -> seed -> gen out KILLED after 1 target (rc 137) -> gen out RESUMED (cache hits; + the C5 unroll probe)
+#      dryprep -> seed -> floorprobe (the measured floor of the toy's piece map) -> gen out KILLED after 1 target (rc 137) -> gen out RESUMED (cache hits; + the C5 unroll probe)
 #      -> train out KILLED mid-memmap (137) -> KILLED after epoch 0 (137) -> RESUMED (0) -> twin clean run (same sha)
 #      -> gen in (the out net in the loop) -> train in -> evalnets (+ net A, a dil2t net) -> report
 #   D. the production command line of gen out on KHr_64 to the E31 context (S5_TEST_STOP_AT_CONTEXT=1: exit 77)
@@ -62,6 +62,8 @@ step() {  # name want cmd...
 export N2SF_DRY=1 N2V2_DRY_WINDOW=60 N2V2_DRY_LADDER=6,5 N2V2_PER_WINDOW=2 N2V2_EPOCHS=2
 step dryprep 0 $N2 dryprep
 step seed 0 $N2 seed
+step floorprobe 0 $N2 floorprobe --case TGV16
+cat $W/C/out/gen/out/json/*/n2v2_floor/TGV16.json 2>/dev/null | head -c 600; echo
 N2V2_KILL_AFTER_TARGETS=1 step gen_out_killed 137 $N2 gen --phase out --case TGV16
 N2V2_UNROLL_PROBE=1 step gen_out_resumed 0 $N2 gen --phase out --case TGV16
 hits=$(grep -ho '"cache_hits": [0-9]*' $W/C/out/gen/out/json/*/n2v2_gen/TGV16_N0006.json 2>/dev/null | head -1)

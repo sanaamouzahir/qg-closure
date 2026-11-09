@@ -74,10 +74,46 @@ def ids_of(recs):
                                 (sc.get("solve_sha") or "")[:12]) for f, sc in recs]
 
 
+class X23:
+    """the 23 input channels of a memmap set WITHOUT storing the 4 constant channels as fields (review 6): base (n, 19,
+    N, N, N) float32 memmap + C (n, 4) float32 standardised constants, broadcast at indexing.  X23[idx] (an int, a slice
+    or an index array) is exactly the float32 array x_of builds (test); train.fit only takes len() and [idx]."""
+
+    def __init__(self, base, C):
+        self.base, self.C = base, np.asarray(C, dtype=np.float32)
+        self.shape = (len(base), 23) + tuple(base.shape[2:])
+        self.dtype = np.dtype(np.float32)
+        self.ndim = len(self.shape)
+
+    def __len__(self):
+        return len(self.base)
+
+    def __getitem__(self, idx):
+        x = np.asarray(self.base[idx], dtype=np.float32)
+        c = np.asarray(self.C[idx], dtype=np.float32)
+        if x.ndim == self.ndim - 1:                               # one record
+            return np.concatenate([x, np.broadcast_to(c[:, None, None, None], (4,) + x.shape[1:])], axis=0)
+        return np.concatenate([x, np.broadcast_to(c[:, :, None, None, None], (len(x), 4) + x.shape[2:])], axis=1)
+
+
+def digest_v2(G, Gv):
+    """train._digest's byte stream with an X23 hashed by its two parts (base memmap, C), never materialised (review 6:
+    the 23-channel array is not stored); used for fit's resume cfg in this study only (train.py unchanged)"""
+    h = hashlib.sha256()
+    for D_ in (G, Gv):
+        for n, (a, b, w) in D_.items():
+            parts = (a.base, a.C, b, w) if isinstance(a, X23) else (a, b, w)
+            for x in parts:
+                h.update(repr((np.shape(x), str(np.asarray(x).dtype) if not hasattr(x, "dtype") else str(x.dtype))).encode())
+                x = np.ascontiguousarray(x)
+                h.update(memoryview(x).cast("B") if (x.ndim and x.size) else x.tobytes())
+    return h.hexdigest()
+
+
 def build_memmap(dst, name, recs, consts, column):
-    """X (n, 23, N, N, N) / Y (n, 5, N, N, N) float32 memmaps + w (n,) of these records, written to <dst>/<name>.*;
-    reused when <name>.json names the same records, constants and column (resumable: a kill leaves no json, the rerun
-    rewrites).  Returns (X, Y, w) opened read-only."""
+    """X19 (n, 19, N, N, N) / Y (n, 5, N, N, N) float32 memmaps + C (n, 4) standardised constants + w (n,) of these
+    records, written to <dst>/<name>.*; X = X23(X19, C).  Reused when <name>.json names the same records, constants and
+    column (resumable: a kill leaves no json, the rerun rewrites).  Returns (X, Y, w), X19 / Y opened read-only."""
     os.makedirs(dst, exist_ok=True)
     ids = ids_of(recs)
     want = dict(ids_sha=hashlib.sha256("\n".join(ids).encode()).hexdigest(), n=len(ids), column=column,
@@ -93,15 +129,17 @@ def build_memmap(dst, name, recs, consts, column):
         raise ValueError("build_memmap %s: no records" % name)
     with np.load(recs[0][0], allow_pickle=False) as z:
         sh = tuple(z["x19"].shape[1:])
-    X = np.lib.format.open_memmap(os.path.join(dst, name + ".X.npy"), mode="w+", dtype=np.float32,
-                                  shape=(len(recs), 23) + sh)
+    X = np.lib.format.open_memmap(os.path.join(dst, name + ".X19.npy"), mode="w+", dtype=np.float32,
+                                  shape=(len(recs), 19) + sh)
+    C = np.zeros((len(recs), 4), dtype=np.float32)
     Y = np.lib.format.open_memmap(os.path.join(dst, name + ".Y.npy"), mode="w+", dtype=np.float32,
                                   shape=(len(recs), 5) + sh)
     w = np.zeros(len(recs), dtype=np.float32)
     kill = os.environ.get("N2V2_KILL_IN_MEMMAP")
     for i, (f, sc) in enumerate(recs):
         with np.load(f, allow_pickle=False) as z:
-            X[i] = x_of(z, consts)
+            X[i] = np.asarray(z["x19"], dtype=np.float32)
+            C[i] = ((np.asarray(z["raw4"], dtype=np.float64) - np.asarray(consts[0])) / np.asarray(consts[1])).astype(np.float32)
             Y[i] = np.asarray(z[column], dtype=np.float32)
         w[i] = weight_of(sc)
         if kill and i + 1 >= int(kill) and i + 1 < len(recs):
@@ -111,6 +149,7 @@ def build_memmap(dst, name, recs, consts, column):
     Y.flush()
     del X, Y
     np.save(os.path.join(dst, name + ".w.npy"), w)
+    np.save(os.path.join(dst, name + ".C.npy"), C)
     tmp = mp + ".tmp"
     with open(tmp, "w") as fh:
         json.dump(dict(want, ids=ids, shape=list(sh), utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())), fh)
@@ -120,7 +159,7 @@ def build_memmap(dst, name, recs, consts, column):
 
 
 def open_memmap(dst, name, meta):
-    X = np.load(os.path.join(dst, name + ".X.npy"), mmap_mode="r")
+    X = X23(np.load(os.path.join(dst, name + ".X19.npy"), mmap_mode="r"), np.load(os.path.join(dst, name + ".C.npy")))
     Y = np.load(os.path.join(dst, name + ".Y.npy"), mmap_mode="r")
     w = np.load(os.path.join(dst, name + ".w.npy"))
     if len(X) != meta["n"] or len(Y) != meta["n"] or len(w) != meta["n"]:
@@ -162,11 +201,12 @@ def ev_final(S):
 
 
 def group_keys(sc):
-    """never pooled across cases: (split, case, rung, third, kind) and (split, case, kind) and (split, case, all)"""
+    """never pooled (review): per (split, case, rung, third, kind) and per (split, case, rung, kind); no row pools rungs,
+    cases or kinds"""
     sp, c = sc.get("split"), sc.get("case")
     kd = sc.get("v2kind")
-    return ["%s|%s|N%04d|third%s|%s" % (sp, c, int(sc["N"]), sc.get("third"), kd), "%s|%s|all_rungs|%s" % (sp, c, kd),
-            "%s|%s|all_rungs|all" % (sp, c)]
+    return ["%s|%s|N%04d|third%s|%s" % (sp, c, int(sc["N"]), sc.get("third"), kd),
+            "%s|%s|N%04d|all_thirds|%s" % (sp, c, int(sc["N"]), kd)]
 
 
 EV_RULE = ("EV0 = 1 - sum w|t-p|^2 / sum w|t|^2; EVm = 1 - sum w|t-p|^2 / sum w|t-m|^2 (m = the weighted per-field mean "
@@ -287,8 +327,13 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
     print("n2v2 %s: %s, %d params, %d MAC/cell; fit %d records (%s, %d read), stop %d (%s, %d read); column %s; init %s; "
           "lr %g epochs %d" % (name, arch, net.meta["params"], net.macs_per_point(), len(tr), fit_splits, n_tr, len(va),
                                stop_splits, n_va, column, init, lr, epochs), file=log, flush=True)
-    r = T.fit(net, G, Gv, epochs, lr=lr, seed=seed, log=log, state_path=os.path.join(d, "state", "fit_state.pkl"),
-              stop_after=stop_after, parent_sha=(parent[2]["weights_sha256"] if parent else None), init_kind=init)
+    keep_digest = T._digest                                       # in-process, this call only (train.py unchanged)
+    T._digest = digest_v2
+    try:
+        r = T.fit(net, G, Gv, epochs, lr=lr, seed=seed, log=log, state_path=os.path.join(d, "state", "fit_state.pkl"),
+                  stop_after=stop_after, parent_sha=(parent[2]["weights_sha256"] if parent else None), init_kind=init)
+    finally:
+        T._digest = keep_digest
     if r is None:
         return None, None
     best, ep, hist = r
@@ -307,8 +352,8 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
                 warm_start=(dict(parent[2], parent_val_epoch0=pv0) if parent else None),
                 optimizer=dict(name="Adam (torch semantics, ml3d/g7/train.fit)", lr=lr, weight_decay=1e-6),
                 schedule=dict(name="StepLR", step_size=max(epochs // 3, 1), gamma=T.GAMMA), batch=32, patience=40,
-                names=dict(KMAX=NM.KMAX, ELIG_GATE=NM.ELIG_GATE, DROP_K=NM.DROP_K, NOISE_FLOOR=NM.NOISE_FLOOR,
-                           TARGET_TOL_FD=NM.TARGET_TOL_FD, HOLDOUT=NM.HOLDOUT_RUNGS, N_WINDOWS=NM.N_WINDOWS),
+                names=dict(KMAX=NM.KMAX, ELIG_GATE=NM.ELIG_GATE, DROP_K=NM.DROP_K, TOL_FACTOR=NM.TOL_FACTOR,
+                           ACCEPT_FACTOR=NM.ACCEPT_FACTOR, HOLDOUT=NM.HOLDOUT_RUNGS, N_WINDOWS=NM.N_WINDOWS),
                 spec="NN2_RETRAIN_V2 v0.1", complete=True, date=time.strftime("%Y-%m-%d %H:%M"), **(extra or {}))
     Mo.save_net(d, net, meta)
     print("n2v2 %s: best val %.4e at epoch %d (zero net %.4e; EV0_w %.3f)%s; saved %s" % (

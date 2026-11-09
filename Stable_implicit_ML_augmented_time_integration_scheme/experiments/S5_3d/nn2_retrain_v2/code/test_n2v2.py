@@ -8,6 +8,7 @@ map the passes iterate; it differs from the L-at-root root and from the exact-J.
 1 - val / zero), the C3 parameter count, the restart paths that need no jax (target cache, memmap kill + rebuild), and
 that the old entry points are bit-identical (models: every old arch, the torch-init table, dil2t init; v1's test suite).
     S5_EXPERIMENTS=<main tree>/experiments python -B test_n2v2.py"""
+import json
 import math
 import os
 import shutil
@@ -178,6 +179,7 @@ def picard_piece(sch, u0, h, npass=12, refresh_at=(0,)):
 
 
 # ================================================================================================ 1. C2 target roots
+V.set_floor(2e-12, "test: the stand-in's FD floor ~1.7e-12")
 sch = StubScheme("fd")
 u0 = state(1)
 h = 0.2
@@ -207,7 +209,7 @@ Ge2 = sch._onestep_ops(u0, 0.0, h)[1]
 sch._onestep_ops(u0, 0.0, h)[0](c["Lpts"][1])
 check("C2 the FD root solves the FD map (|G_fd(u*_fd)| / (1 + |u|) = %.2e) and the exact root does not to that level "
       "(%.2e)" % (sch.p.norm(Ge2(u_fd)) / (1 + sch.p.norm(u_fd)), sch.p.norm(Ge2(ue)) / (1 + sch.p.norm(ue))),
-      sch.p.norm(Ge2(u_fd)) / (1 + sch.p.norm(u_fd)) <= NM.STALL_ACCEPT and
+      sch.p.norm(Ge2(u_fd)) / (1 + sch.p.norm(u_fd)) <= V.thresholds()["accept"] and
       sch.p.norm(Ge2(ue)) > sch.p.norm(Ge2(u_fd)))
 dt3 = V.d_tight(sch, c, rows[3]["u"], 1)
 check("C2 d_tight at the record's own L point reproduces the recorded d_k (exact solves in the stand-in: %.1e)" %
@@ -230,8 +232,29 @@ check("A4 allocate: one per non-empty band first, then by weight, capped by the 
       V.allocate(3, [1, 1, 1, 1, 1, 1], [5, 5, 5, 5, 5, 5]) == [1, 1, 1, 0, 0, 0] and
       V.allocate(50, [9, 1, 0, 0, 0, 0], [4, 4, 4, 0, 0, 0]) == [4, 4, 4, 0, 0, 0] and
       sum(V.allocate(7, [5, 3, 2], [9, 9, 9])) == 7)
-check("C2 drop rule: |d| / (K floor (1 + |u^P|)) (margin 1 at the boundary)",
-      abs(V.drop_margin(NM.DROP_K * NM.NOISE_FLOOR * 3.0, 3.0) - 1.0) < 1e-12 and V.drop_margin(1e-12, 2.0) < 1.0)
+check("C2 drop rule: |d| / (K x measured floor x (1 + |u^P|)) (margin 1 at the boundary)",
+      abs(V.drop_margin(NM.DROP_K * V.THR["floor"] * 3.0, 3.0) - 1.0) < 1e-12 and V.drop_margin(1e-14, 2.0) < 1.0)
+
+
+class LinStub(StubScheme):
+    """G(u) = (1 - q)(u - u*) (+ noise): a Picard contraction at rate q exactly"""
+    def __init__(self, q, noise=0.0):
+        super().__init__("fd")
+        self.q, self.noise, self.us, self.r = q, noise, state(77), np.random.default_rng(3)
+
+    def _onestep_ops(self, u0, t0, h):
+        return (lambda Lu: None), (lambda u: (1 - self.q) * (u - self.us) + self.noise * self.r.standard_normal(SH)), None
+
+
+cl = dict(kind="one", u0=u0, t0=0.0, h=h, uP=u0, Lpts=np.stack([u0]), L_final=0, u_acc=state(78))
+_u, i_slow = V.piece_root(LinStub(0.97), cl, cl["u_acc"])
+_u, i_noise = V.piece_root(LinStub(0.3, noise=1e-9), cl, cl["u_acc"])
+check("review 3: slow healthy convergence (q 0.97) is NOT flagged stalled (status %s after %d passes = the cap %d); a "
+      "noise plateau is (status %s)" % (i_slow["status"], i_slow["passes"], NM.PIECE_CAP, i_noise["status"]),
+      i_slow["status"] == "cap" and i_slow["passes"] == NM.PIECE_CAP and i_noise["status"] == "stalled")
+_u, i_flat = V.piece_root(LinStub(0.9995), cl, cl["u_acc"])
+check("review 3: a rate >= STALL_RATE (q 0.9995) is stalled within a few passes (%d)" % i_flat["passes"],
+      i_flat["status"] == "stalled" and i_flat["passes"] < 10)
 
 # ================================================================================================ 2. the recorder (C1)
 os.environ["N2V2_PER_WINDOW"] = "4"
@@ -245,13 +268,13 @@ class Rsch(StubScheme):
 
 
 rs = Rsch("fd")
-rec = V.V2Recorder(spool, GAMMA, "out/TOY/N0006", t0_, T_, "out", parent_dt=1.0, sch_ref=lambda: rs)
+rec = V.V2Recorder(spool, GAMMA, "out/TOY/N0006", t0_, T_, "out", parent_dt=1.0, sch_ref=lambda: rs, probe_keep=3)
 def all_res(rec_):
     return list(rec_.res["att"]) + [r_ for w_ in rec_.res["piece"] for r_ in w_]
 
 
-check("C1 / A4 reservoir caps: pieces per (window, k band) ceil(1.5 x PW / 6) = %d, attempts min(PW, ATT_CAP_W)" %
-      rec.band_cap, rec.band_cap == 1 and all(r_.cap == 1 for w_ in rec.res["piece"] for r_ in w_) and
+check("C1 / A4 reservoir caps: pieces per (window, k band) ceil(0.5 x PW) = %d, attempts min(PW, ATT_CAP_W)" %
+      rec.band_cap, rec.band_cap == 2 and all(r_.cap == 2 for w_ in rec.res["piece"] for r_ in w_) and
       len(rec.res["piece"][0]) == len(NM.K_BANDS) and all(r_.cap == min(4, NM.ATT_CAP_W) for r_ in rec.res["att"]))
 n_pieces_rows = 0
 expect_gate_open = {"piece": 0, "att": 0}
@@ -292,14 +315,22 @@ check("C1 every reservoir holds <= its cap; members are on disk (rows + ctx), ev
       all(os.path.exists(s_["file"]) and os.path.exists(os.path.join(spool, s_["ctx"]))
           for r_ in all_res(rec) for s_ in r_.items) and
       len([f for f in os.listdir(spool) if f.startswith("row_")]) == sum(len(r_.items) for r_ in all_res(rec)))
-slots, wtab = rec.select()
-check("C1 / A4 per-window quota: att = round(min(share, %.2f) x PW), pieces spread over the k bands; total %d = 6 x 4; "
-      "pieces >= 90 %%" % (NM.MAX_ATT_SHARE, len(slots)),
-      all(w["att"] + w["piece"] == 4 for w in wtab) and
-      all(w["att"] == min(w["att_reservoir"], int(math.floor(min(sm["share_att"], NM.MAX_ATT_SHARE) * 4 + 0.5)))
-          for w in wtab) and sum(w["piece"] for w in wtab) >= 0.9 * len(slots)
-      and all(w["piece_per_band"] == V.allocate(4 - w["att"], w["gate_open_per_band"], w["piece_reservoir_per_band"])
-              for w in wtab))
+slots, wtab_all, left = rec.select()
+wtab, wtot = wtab_all[:-1], wtab_all[-1]
+check("C1 / A4 / review 4 quota: total %d = 6 x 4; attempts %d <= floor(10 %% of drawn); pieces %d; no shortfall goes to "
+      "attempts; refill lists hold the rest of every stratum" % (len(slots), wtot["total_att"], wtot["total_piece"]),
+      len(slots) == 24 and wtot["total_att"] <= int(math.floor(0.1 * len(slots))) and
+      wtot["total_piece"] + wtot["total_att"] == 24 and
+      all(w["piece"] <= sum(w["piece_reservoir_per_band"]) for w in wtab) and
+      sum(len(v) for v in left.values()) == sum(len(r_.items) for r_ in all_res(rec)) - 24)
+# a window short of pieces: its shortfall goes to the other windows' pieces, never to attempts
+rec.res["piece"][5] = [V.Reservoir(2, np.random.default_rng(0)) for _ in NM.K_BANDS]
+slots_s, tab_s, _l = rec.select()
+check("review 4: a window with NO piece records -> its quota moves to other windows' pieces (%d moved), attempts still "
+      "<= 10 %% (%d of %d)" % (tab_s[-1]["moved_across_windows"], tab_s[-1]["total_att"], len(slots_s)),
+      tab_s[-1]["moved_across_windows"] >= 3 and tab_s[-1]["total_att"] <= int(math.floor(0.1 * len(slots_s)))
+      and len(slots_s) == 24)
+slots = [dict(s_) for s_ in slots]
 check("C1 one window per macro step: a piece starting in the step's second half is in the step's window",
       all(s_["sc"]["window"] == int(s_["sc"]["t_step"]) for s_ in slots) and
       any(cd_.get("t_piece") is not None and cd_["t_piece"] % 1 == 0.5 and cd_["window"] == int(cd_["t_step"])
@@ -312,17 +343,23 @@ check("C1 no placeholder / pass-0 piece / k > kmax / gate-closed record drawn",
           V.eligible_q(s_["sc"]["q_gate"] if s_["sc"]["v2kind"] == "att" else s_["sc"]["q_in"]) and
           int(s_["sc"].get("placeholder", 0)) == 0 for s_ in slots))
 # drop rule inside the recorder
+fp = os.path.join(TMP, "floor.json")
+fl = V.floor_probe(rs, rec, fp, log=lambda *_: None)
+fj = json.load(open(fp))
+check("review 1a floor probe: %d accepted pieces continued to their plateau, floor %.2e (the stand-in's FD noise ~1e-12 "
+      "-- 1e-11), json written" % (fj["n"], fl), fj["n"] == 3 and fl is not None and 1e-13 < fl < 1e-10 and
+      V.load_floor(fp) == fl)
 rec2 = V.V2Recorder(os.path.join(TMP, "spool2"), GAMMA, "out/TOY/N0005", t0_, T_, "out", parent_dt=1.0,
                     sch_ref=lambda: rs)
 rec2.begin("main", state(1))
 for k in range(1, 4):
     uu = state(300 + k)
-    tiny = 1e-14 * uu if k == 2 else 0.01 * uu
+    tiny = 1e-16 * uu if k == 2 else 0.01 * uu
     rec2.row(dict(k=k, u=uu, dup=tiny, dup_prev=tiny, kappa=np.ones(SH[1:]), rate=0.9, q_in=0.9, placeholder=0,
                   Lfresh=1, net_on=0, dx=DX, ent=dict(d=P.norm(tiny), q_phi=0.9)))
 rec2.end(False, "rate")
 rec2.confirm(dict(t=0.0, u=u0, um=u0, uq=u0, f=u0, fm=u0, fq=u0, Jf=u0), dict(u=u0), False, True, 1.0)
-check("C1/C2 drop rule in the recorder: the |d| ~ 1e-14 row is dropped (counted), the others offered",
+check("C1/C2 drop rule in the recorder: the |d| ~ 1e-16 row is dropped (counted), the others offered",
       rec2.n_drop["att"][0] == 1 and rec2.n_offer["att"][0] == 2)
 
 # ================================================================================================ 3. splits (C6)
@@ -351,36 +388,57 @@ root = os.path.join(TMP, "records")
 cdir = os.path.join(TMP, "tcache")
 summ = V.write_run(rs, rec, root, cdir, "TGV16", 6, "out", 1.0, dict(toy=True), log=lambda *_: None)
 recs = list(V.iter_records(root, list(NM.SPLITS)))
-check("write_run: every drawn record written once, routed by third (TGV16 N 6 is a training rung: train / select only)",
-      len(recs) == len(slots) and set(sc["split"] for _f, sc in recs) <= {"train", "select"} and
+check("write_run: every usable record written once (failed ones -> meta, refilled), routed by third: %d usable of %d"
+      % (summ["usable"], summ["drawn"]),
+      len(recs) == summ["usable"] and summ["usable"] + summ["failed"] >= summ["drawn"] and
+      set(sc["split"] for _f, sc in recs) <= {"train", "select"} and
       all(sc["split"] == ("select" if sc["third"] == 2 else "train") for _f, sc in recs))
-check("write_run: every record has the three target columns, x19, raw4, s, u* and (pieces) its L point",
-      all(set(NM.TARGET_COLUMNS) | {"ustar"} <= set(sc["_arrays"]) and (sc["v2kind"] == "att" or "Lpt" in sc["_arrays"])
-          for _f, sc in recs))
-gate_ok_ = all((sc["acc_gate_ok"] is None or sc["acc_gate_ok"] == int(sc["acc_gap"] <= NM.ACC_GATE * sc["c_norm"])) and
-               int(sc["usable"]) == int(sc["acc_gate_ok"] != 0) for _f, sc in recs)
-n_fail_ = sum(1 for _f, sc in recs if sc["acc_gate_ok"] == 0)
-check("A1 gate |u* - u_acc| <= 0.1 |u* - u_k - d_k| on accepted pieces (none for rejected attempts); a failing record is "
-      "kept but not usable (%d of %d fail: the passes just before the piece's stop)" % (n_fail_, len(recs)),
-      gate_ok_ and all(sc["acc_gate_ok"] is None for _f, sc in recs if sc["v2kind"] == "att")
-      and 0 < n_fail_ < len(recs))
+check("write_run: compressed records with the three target columns, x19, raw4, s, u* - u_k and (pieces) Lpt - u_k "
+      "(float32)", all(set(NM.TARGET_COLUMNS) | {"ustar_minus_u"} <= set(sc["_arrays"]) and
+                       (sc["v2kind"] == "att" or "Lpt_minus_u" in sc["_arrays"]) for _f, sc in recs)
+      and all(np.load(f)["ustar_minus_u"].dtype == np.float32 for f, _s in recs[:3]))
+san = [sc for _f, sc in recs if sc.get("sanity_ok") is not None]
+check("review 2: the sanity check |u* - u_acc| <= 10 x the piece's claimed final error is RECORDED (ratio), never a "
+      "drop (%d checked, max ratio %.2g); attempts have none" % (len(san), max(sc["sanity_ratio"] for sc in san)),
+      san and all(sc["sanity_ok"] == int(sc["acc_gap"] <= 10 * sc["claim"]) for sc in san) and
+      all(int(sc["usable"]) == 1 for _f, sc in recs) and all(sc.get("sanity_ok") is None for _f, sc in recs
+                                                              if sc["v2kind"] == "att"))
 f0, sc0 = next((f, s) for f, s in recs if s["v2kind"] == "piece")
 with np.load(f0) as z:
     x19, raw4, s_, y_t, y_f = z["x19"], z["raw4"], z["s"], z["y_fd_tight"], z["y_fd"]
 check("write_run: y_fd_tight == y_fd when d_tight == d_rec (the stand-in solves exactly): max diff %.1e" %
       float(np.max(np.abs(y_t - y_f))), float(np.max(np.abs(y_t - y_f))) < 1e-5 * max(1.0, float(np.max(np.abs(y_f)))))
-check("write_run: one root per solve (cache: %d solves, %d new cache entries incl. the exact column)" % (
-    summ["n_solves"], summ["cache_new"]), summ["cache_new"] == 2 * summ["n_solves"] and summ["cache_hits"] == 0)
-summ2 = V.write_run(rs, rec, os.path.join(TMP, "records_b"), cdir, "TGV16", 6, "out", 1.0, dict(toy=True),
-                    log=lambda *_: None)
+check("write_run: one root per solve (%d solves, %d cache entries incl. the exact column); the cache dir is deleted "
+      "after the records are written" % (summ["n_solves"], summ["cache_new"]),
+      summ["cache_new"] == 2 * summ["n_solves"] and summ["cache_hits"] == 0 and not os.path.exists(cdir))
+tcd = os.path.join(TMP, "tc2")
+tc = V.TargetCache(tcd)
+tc.put("a" * 64, "fd", None, dict(status="stalled"))
+tc.put("b" * 64, "fd", np.ones(3), dict(status="converged"))
+hit_b, miss_a = tc.get("b" * 64, "fd"), tc.get("a" * 64, "fd")
+V.set_floor(4e-12, "test: another floor")
+tc2 = V.TargetCache(tcd)
+check("review 5 cache: a failure is never cached; a success is; another floor (or factor, cap, code) is another key",
+      miss_a is None and hit_b is not None and tc2.get("b" * 64, "fd") is None and tc2.salt != tc.salt)
+V.set_floor(2e-12, "test: the stand-in's FD floor ~1.7e-12")
+summ2 = V.write_run(rs, rec, os.path.join(TMP, "records_b"), os.path.join(TMP, "tcache_b"), "TGV16", 6, "out", 1.0,
+                    dict(toy=True), log=lambda *_: None)
 recs_b = list(V.iter_records(os.path.join(TMP, "records_b"), list(NM.SPLITS)))
-same = all(np.array_equal(np.load(fa)["y_fd_tight"], np.load(fb)["y_fd_tight"]) for (fa, _a), (fb, _b) in zip(recs, recs_b))
-check("restart (targets): a rerun of the same draw takes every root from the cache (%d hits, 0 new) and writes "
-      "byte-identical targets" % summ2["cache_hits"], summ2["cache_new"] == 0 and summ2["cache_hits"] == 2 * summ["n_solves"]
-      and same)
+same = len(recs_b) == len(recs) and all(np.array_equal(np.load(fa)["y_fd_tight"], np.load(fb)["y_fd_tight"])
+                                        for (fa, _a), (fb, _b) in zip(recs, recs_b))
+check("rerun of the same draw: byte-identical targets (deterministic draw and roots)", same)
+V.set_floor(1e-17, "test: an unreachable floor")
+summ3 = V.write_run(rs, rec, os.path.join(TMP, "records_c"), os.path.join(TMP, "tcache_c"), "TGV16", 6, "out", 1.0,
+                    dict(toy=True), log=lambda *_: None)
+check("review 1b/1c: every target fails -> nothing written, each failure refilled from its stratum until the stratum is "
+      "empty (%d failed, %d refills), yield %.2f -> a WARN in the summary (record only, rc unchanged)" % (
+          summ3["failed"], summ3["refills"], summ3["yield_"]),
+      summ3["usable"] == 0 and summ3["refills"] > 0 and summ3["failed"] == summ3["drawn"] + summ3["refills"] and
+      summ3["yield_warn"] and not list(V.iter_records(os.path.join(TMP, "records_c"), list(NM.SPLITS))))
+V.set_floor(2e-12, "test: the stand-in's FD floor ~1.7e-12")
 # features: x_of == features.pass_channels(consts) cast to float32, bit for bit
 cons = (np.array([-1.0, -2.0, 0.5, -0.3]), np.array([0.7, 1.3, 0.9, 1.1]))
-slot0 = next(s for s in slots if s["sc"]["v2kind"] == "piece" and s["sc"]["k"] >= 2)
+slot0 = next(s for s in slots if s["sc"]["v2kind"] == "piece" and s["sc"]["k"] >= 1)
 rr = D.read_row(slot0["file"])
 cc = D.load_ctx(os.path.join(spool, slot0["ctx"]))
 x19b, raw4b, sb = V.features_of(rr, cc, GAMMA, slot0["sc"]["q_in"])
@@ -417,10 +475,11 @@ check("C7 v1's explained fraction 1 - val / zero (train.zero_net_loss, one grid)
     1 - nv / zv, S2["EV0"]), abs((1 - nv / zv) - S2["EV0"]) < 1e-9)
 check("C7 zero_val (chunked) == train.zero_net_loss", abs(TR.zero_val(Gv, chunk=2) - zv) < 1e-12 * max(zv, 1))
 oracle = TR.ev_tables({"zero": (lambda X: np.zeros((len(X), 5) + X.shape[2:]), cons)}, recs, list(NM.TARGET_COLUMNS))
-g_all = [g for g in oracle["tables"]["zero"]["y_fd_tight"] if g.endswith("all_rungs|all")]
-check("C7 ev_tables: groups per split x case (never across cases), zero net EV0 == 0 in every group",
-      g_all and all(abs(oracle["tables"]["zero"]["y_fd_tight"][g]["weight_w"]["EV0"]) < 1e-12 for g in g_all)
-      and all(g.split("|")[1] == "TGV16" for g in oracle["tables"]["zero"]["y_fd_tight"]))
+g_all = list(oracle["tables"]["zero"]["y_fd_tight"])
+check("C7 ev_tables: groups per split x case x rung x (third) x kind only -- no pooled rows; zero net EV0 == 0 in every "
+      "group", g_all and all(abs(oracle["tables"]["zero"]["y_fd_tight"][g]["weight_w"]["EV0"]) < 1e-12 for g in g_all)
+      and not any("all_rungs" in g or g.endswith("|all") for g in g_all)
+      and all(g.split("|")[2].startswith("N") and g.split("|")[4] in ("piece", "att") for g in g_all))
 sel, nread = TR.select(root, ["train"], "y_fd_tight")
 consts = TR.consts_of(sel)
 mmd = os.path.join(TMP, "mm")
@@ -429,10 +488,15 @@ with np.load(sel[1][0]) as z:
     okx = np.array_equal(X_[1], TR.x_of(z, consts)) and np.array_equal(Y_[1], z["y_fd_tight"])
 check("memmap: X / Y rows == the record's x_of / target column; w = min(1, max(q, 1e-2))",
       okx and abs(float(w_[1]) - TR.weight_of(sel[1][1])) < 1e-7)
-st0 = os.stat(os.path.join(mmd, "fit.X.npy")).st_mtime_ns
+st0 = os.stat(os.path.join(mmd, "fit.X19.npy")).st_mtime_ns
 TR.build_memmap(mmd, "fit", sel, consts, "y_fd_tight")
 check("memmap: reused when the same records / constants / column (no rewrite)",
-      os.stat(os.path.join(mmd, "fit.X.npy")).st_mtime_ns == st0)
+      os.stat(os.path.join(mmd, "fit.X19.npy")).st_mtime_ns == st0)
+G_plain = {3: (np.asarray(X_[0:len(X_)]), np.asarray(Y_), w_)}
+check("review 6 memmap: X stored as 19 field channels + (n, 4) constants (X23 broadcasts them; X23[a:b] == the 23-channel "
+      "rows); digest_v2 == train._digest on plain arrays",
+      X_.base.shape[1] == 19 and np.array_equal(X_[0:2], np.stack([X_[0], X_[1]])) and
+      TR.digest_v2(G_plain, G_plain) == T._digest(G_plain, G_plain))
 # memmap restart: a killed build (subprocess, N2V2_KILL_IN_MEMMAP=1) leaves no json; the rebuild equals a clean build
 kdir = os.path.join(TMP, "mmk")
 code = ("import sys; sys.path.insert(0, %r); import numpy as np, n2v2_train as TR; sel, _ = TR.select(%r, ['train'], "
@@ -442,9 +506,9 @@ rk = subprocess.run([sys.executable, "-B", "-c", code], env=dict(os.environ, N2V
 nojson = not os.path.exists(os.path.join(kdir, "fit.json"))
 rr2 = subprocess.run([sys.executable, "-B", "-c", code], env={k: v for k, v in os.environ.items()
                                                              if k != "N2V2_KILL_IN_MEMMAP"}, capture_output=True, text=True)
-Xk = np.load(os.path.join(kdir, "fit.X.npy"))
+Xk = np.load(os.path.join(kdir, "fit.X19.npy"))
 check("restart (memmap): a build killed mid-way (rc %d) leaves no meta; the rerun (rc %d) equals the clean build" % (
-    rk.returncode, rr2.returncode), rk.returncode == 137 and nojson and rr2.returncode == 0 and np.array_equal(Xk, X_))
+    rk.returncode, rr2.returncode), rk.returncode == 137 and nojson and rr2.returncode == 0 and np.array_equal(Xk, X_.base))
 
 # ================================================================================================ 6. C3 + old entry points
 net = Mo.build("N2", NM.ARCH, 23, 5, d=3, seed=0)
@@ -476,10 +540,12 @@ check("rhem3.py / every integrators file, ml3d/g7 train.py / data.py / features.
 import n2v2 as N2  # noqa: E402
 cfg = N2.task_config("PY")
 Tk = {t["id"]: t for t in cfg["tasks"]}
-check("task graph: seed -> gen_out (gate) -> train_out -> gen_in -> train_in -> evalnets (after train_out, ~train_in) -> "
-      "report (~evalnets)", sorted(Tk) == sorted(["seed", "gen_out:KHr_64", "gen_out:TGVL_64", "train_out", "gen_in:KHr_64",
-                                                  "gen_in:TGVL_64", "train_in", "evalnets", "report"])
-      and Tk["gen_out:KHr_64"]["deps"] == ["seed"] and Tk["gen_out:KHr_64"].get("gate")
+check("task graph: seed -> floorprobe -> gen_out (gate) -> train_out -> gen_in -> train_in -> evalnets (after "
+      "train_out, ~train_in) -> report (~evalnets)",
+      sorted(Tk) == sorted(["seed", "floorprobe:KHr_64", "floorprobe:TGVL_64", "gen_out:KHr_64", "gen_out:TGVL_64",
+                            "train_out", "gen_in:KHr_64", "gen_in:TGVL_64", "train_in", "evalnets", "report"])
+      and Tk["floorprobe:KHr_64"]["deps"] == ["seed"]
+      and Tk["gen_out:KHr_64"]["deps"] == ["floorprobe:KHr_64"] and Tk["gen_out:KHr_64"].get("gate")
       and sorted(Tk["train_out"]["deps"]) == ["gen_out:KHr_64", "gen_out:TGVL_64"]
       and Tk["gen_in:TGVL_64"]["deps"] == ["train_out"] and sorted(Tk["train_in"]["deps"]) == ["gen_in:KHr_64", "gen_in:TGVL_64"]
       and Tk["evalnets"]["deps"] == ["train_out", "~train_in"] and Tk["report"]["deps"] == ["~evalnets"])

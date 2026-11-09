@@ -38,7 +38,7 @@ Not in the job: the arm ladders / equal-error searches with the v2 nets (follow-
 - A6: N2V2_PRESET (g10s default, g10 allowed).
 
 ### Tests (laptop, numpy)
-- code/test_n2v2.py: 47/47 OK (stand-in scheme driving the REAL recorder / targets / writer / loader / memmaps / EV:
+- code/test_n2v2.py: 47/47 OK at D1 (54/54 after D2) (stand-in scheme driving the REAL recorder / targets / writer / loader / memmaps / EV:
   piece target = the fixed point the piece's passes converge to (5.7e-12), v1's L-at-root root is another point
   (1.3e-7), exact vs FD root differ by the FD error; d_tight with the right / wrong L point; a stalled full-step NK gives no
   target; allocate; gate counts, measured share, quotas, k bands, one window per macro step, L indices, drop rule; splits
@@ -67,19 +67,60 @@ Submit (once the slot is free):
       /home/sanaamz/s5_trees/<sha>/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/nn2_retrain_v2/n2v2.slurm
 (-p mit_preemptable, 1 L40S, -c 16, --mem 160G, 2 days, requeue; --exclude=node3006,node4207.)
 
-### Wall / disk estimate (L40S, shared card)
-- gen per run: march ~700-740 s (v1) + targets: one continuation per drawn piece (<= 500 passes, typically tens) +
-  v1's exact NK for the diagnostic column (~10-20 s) + d_tight per record: ~1-1.5 h per run with ~150-250 solves;
-  gen_out ~6-9 h (2 cases in parallel, rungs sequential), gen_in ~4-6 h.
-- train out ~1-2 h (memmap read ~80 GB per epoch-equivalent for fit + select), train in ~1-2 h (+ fresh fallback).
-- evalnets ~0.5-1 h (each record read once, 6 nets). Critical path ~14-20 h.
-- Disk (pool): records ~46 MB each: ~230 GB out of loop + ~115 GB in loop; memmaps ~2 x the fit + select sets
-  (~100-150 GB); spool per running run ~20-40 GB transient. EXACT_DIAG / RECORD_STATES are the switches to shrink it.
+### Wall / disk estimate, open points: SUPERSEDED by D2 below.
+
+## D2. 9 Nov: fresh-review fixes (spec v0.3 changelog R1-R7 + minors; nothing deployed or submitted, ORCD down)
+- R1 (BLOCKER, yield): new task floorprobe per case (seed -> floorprobe:<case> -> gen_out:<case>): one rung (KH N 100,
+  TGV N 80; own folder gen/probe), ~20 accepted pieces continued 120 passes, floor = median plateau ->
+  json/.../n2v2_floor/<case>.json; every data process reads it (n2v2.apply_floor): tol 1 x, accept 3 x, drop 10 x floor;
+  no json -> default 3e-11, recorded + WARN. Failed targets are not written and are refilled from their stratum;
+  yield < 0.8 per run = WARN (record only). Continuation cap 200.
+- R2: A1's gate replaced by the record-only sanity ratio |u* - u_acc| / F(q)|d|_last (<= 10 = ok). Checked: rhem3 has no
+  post-step positivity fix (grep: none; smooth positivity is inside f), and the piece's u_acc is the iterate handed to
+  sub_end by _onestep_1d_solve itself.
+- R3: stall = no new minimum in 25 passes OR median of the last 5 ratios >= 0.999 (test: q 0.97 runs to the cap, not
+  stalled; a noise plateau and q 0.9995 are stalled).
+- R4: band reservoirs ceil(0.5 PER_WINDOW); cross-window piece redistribution; attempts <= floor(10 % drawn); shares in
+  every run's meta (share_piece_usable, windows[-1].share_att_drawn).
+- R5: cache key = solve sha + thresholds + code sha (n2v2_data.py, n2v2_names.py); failures not cached; cache deleted
+  after the run's records.
+- R6: compressed records; u* - u_k and Lpt - u_k float32; memmaps X19 + C (X23 wrapper; train.fit unchanged, its
+  digest replaced in-process by digest_v2 for that call only, equal to train._digest on plain arrays: test); disk check
+  before every data task (hard stop only if free < estimate; lfs quota recorded).
+- minors: test_both headline / test_rung secondary with the time caveat (report); no pooled EV rows; evalnets failures
+  loud ("== EVALNETS FAILURE", report section), rc unchanged; root_exact sys.path once; probe comment 8 x 220.
+- Net B: /orcd/pool/005/sanaamz/S5_3d/n2rt/models/n2rt_A_newdata (the dir the earlier runs' scripts name for 14ac168d:
+  beat_ark3_night/bn.slurm, faster_scheme/fs.slurm); net A /orcd/pool/005/sanaamz/S5_3d/g7port/v4/models/
+  n2_v3_3d_picard_loop1_noslab; v1 out / in: /orcd/pool/005/sanaamz/S5_3d/nn2_smoothflux_retrain/run_n2sf/models/
+  {n2sf_out_picard, n2sf_in_picard_loop1} = n2sf_body.sh's default -- NOT verified on ORCD (socket down); every sha is
+  checked against its expected prefix by evalnets (a mismatch is a loud failure).
+- Tests: test_n2v2.py 54/54, v1 test_n2sf.py 69/69, pyflakes clean.
+
+### Wall estimate (honest; v1 measured 4.5 h per 60 epochs on 1899 records with dil2t, job 27409097)
+Training scales as MAC x epochs x records: x 4.8 (dil2t_w8) x 2 (120 epochs) x 1760 / 1899.
+- floorprobe ~0.3-0.5 h per case (one march + 20 x 120 map passes), in parallel.
+- gen_out ~8-10 h (march ~700 s/run + ~200-250 continuations, exact NK diagnostic, d_tight; 2 cases in parallel).
+- train_out 4.5 h x 4.8 x 2 x 0.93 = ~40 h (less if early stopping (patience 40) fires).
+- gen_in ~5-7 h.
+- train_in (warm, 60 epochs, fit 1760 + ~900 loop records): 4.5 x 4.8 x 1 x 1.40 = ~30 h; + ~60 h if the fresh-init
+  fallback fires.
+- evalnets ~1 h, report minutes.
+Critical path ~85 h (~145 h with the fallback): 2-4 segments of the 2-day limit. Preemption / requeue: train.fit writes
+its full state every epoch (params, Adam, lr, best, patience, rng) and resumes bit-exactly (old test (c); dry run C
+repeats it); memmaps are reused (their json); data tasks resume per rung (markers) and per solve (target cache);
+ltj_sched rc markers skip finished tasks. Options to shorten (need Sanaa): fewer epochs, width 4, a faster input
+pipeline (v1's per-epoch time was host-bound, so the 4.8x MAC factor may overstate it).
+
+### Disk estimate (pool)
+- records <= ~45 MB each (compressed; float32): out of loop 4950 -> ~220 GB, in loop 2520 -> ~115 GB;
+- memmaps (24 channels per record incl. Y; constants as scalars): out ~65 GB, in ~95 GB;
+- transient: spool <= ~40 GB per running run (2 at once), the target cache per run (deleted when its records are written).
+Peak ~0.55-0.6 TB. Switches to shrink: EXACT_DIAG (the y_exact column), RECORD_STATES.
 
 ### Open points for Sanaa / the lead
-1. Ratify the spec (all of C1-C7, A1-A7); kmax 6 -> 60 overrides her 8 Nov ruling.
-2. PROVISIONAL numbers: NOISE_FLOOR 3e-11, DROP_K 10, STALL_ACCEPT 1e-11 (the lead's measured gap).
-3. The A1 acceptance gate as literally specified removes the last passes before each piece's stop; confirm or replace.
-4. Net B's model dir on ORCD (N2V2_NETB_DIR; the default in n2v2_body.sh is a guess, evalnets records a missing net).
+1. Ratify the spec (v0.3; kmax 6 -> 60 overrides her 8 Nov ruling).
+2. The floor factors (tol 1x, accept 3x, drop 10x) and MIN_YIELD 0.8: declared defaults.
+3. The wall time (~85 h critical path): accept, or shorten (epochs / width).
+4. On ORCD: the floor probe (in the job and in the dry run), the dry run itself, the v1 / A / B model dirs.
 5. The a-posteriori arms with the v2 nets: a follow-up job (not built here).
-6. Production preset (g10s with its pass-1 stop defect, or g10): N2V2_PRESET.
+6. Production preset: N2V2_PRESET (g10s with its pass-1 stop defect, or g10).
