@@ -11,6 +11,9 @@ HERM run: N* = the smallest whole comparator step count whose stable error <= th
 unstable), never the interpolation. An exact pair exists only at each HERM run's own error, so the fixed-eps work-vs-M figures are
 replaced by: work of HERM and of each comparator at N* against the HERM dt (per case and M), the work ratio against M (per equation)
 and against the measured q (all cases). Runs without a pair are drawn as a marked gap. --exact-only renders only those figures.
+v3 (9 Nov 2026): titles name the matched error eps* by its norm; no marker-style legend entries (captions explain the markers);
+every work-ratio axis linear; the ratio against M is drawn as one curve per comparator, one PNG per decade error level
+(file names ..._eps1e-06), from the one HERM run per M within half a decade of the level; numbers and pairs unchanged.
 
 Output (PNG only, never PDF): NEW_FOLDER/<kind>/herm/<file>.png, one captions.txt per folder (or, with --flat, every PNG and one
 captions.txt in NEW_FOLDER itself), NEW_FOLDER/composites/ (2x2 / 1x2 composites built
@@ -73,6 +76,11 @@ W1, W2 = 3.5, 7.0                  # printed widths (inches): one column, full t
 ERRLAB_BY = {'l2': r'$\|u_{\Delta t}(T)-u(T)\|_2\,/\,\|u(T)\|_2$',
              'linf': r'$\|u_{\Delta t}(T)-u(T)\|_\infty\,/\,\|u(T)\|_\infty$'}
 ERRLAB = ERRLAB_BY['l2']           # set from --norm in run()
+# v3 (9 Nov 2026): the matched error eps* named by its norm in every equal-error title (hermes_core: err_T_rel_l2 =
+# |u - u_ref|_2 / |u_ref|_2, err_T_rel_linf = max|u - u_ref| / max|u_ref|, u_ref = the Radau IIA reference at T)
+EPSLAB_BY = {'l2': r'$\epsilon^* = \|u(T)-u_{\mathrm{ref}}(T)\|_2\,/\,\|u_{\mathrm{ref}}(T)\|_2$',
+             'linf': r'$\epsilon^* = \|u(T)-u_{\mathrm{ref}}(T)\|_\infty\,/\,\|u_{\mathrm{ref}}(T)\|_\infty$'}
+EPSLAB = EPSLAB_BY['l2']           # set from --norm in run()
 WORKLAB = 'work (RHS evaluations)'
 ERRDEF = {'l2': 'relative error at T = ||u_dt(T) - u(T)||_2 / ||u(T)||_2 over all M grid points',
           'linf': 'relative error at T = ||u_dt(T) - u(T)||_inf / ||u(T)||_inf over all M grid points'}
@@ -491,6 +499,14 @@ def log_axis(ax, axis, vals):
     A.set_minor_locator(FixedLocator([])); A.set_minor_formatter(NullFormatter())
 
 
+def ratio_axis(ax, vals):
+    """v3: every work-ratio axis is LINEAR, from 0 to just above the largest ratio (ratio 1 always in range)"""
+    v = [x for x in vals if math.isfinite(x) and x > 0] + [1.0]
+    ax.set_yscale('linear'); ax.set_ylim(0.0, 1.16 * max(v))   # headroom: the no-pair marks sit along the top edge
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=[1, 2, 2.5, 5, 10]))
+    ax.yaxis.set_minor_locator(FixedLocator([]))
+
+
 def grid(ax):
     ax.grid(True, which='major', lw=0.35, color='0.85'); ax.set_axisbelow(True)
 
@@ -702,7 +718,7 @@ def draw_wp_methods(ax, case, norm, methods):
 def herm_status_handles(case, norm, rows=None):
     rs = rows if rows is not None else of(case, HERM)
     present = [s for s in STATUS if any(status(r, norm) == s for r in rs)]
-    return [status_handle(s) for s in present if s != 'failed'], present
+    return [], present          # v3: no run-status (filled / half-filled / hollow) legend entries; the captions explain the markers
 
 
 def method_handles(methods, herm_line=True):
@@ -871,8 +887,6 @@ def largest_handles(methods, herm=True):
         hs.append(Line2D([0], [0], ls='-', lw=1.2, color=HUE, marker='o', ms=4.5, label=r'HERM, no fallback to $\Delta t/2$'))
     for m in methods:
         if m != HERM: hs.append(handle(m))
-    hs.append(Line2D([0], [0], ls='none', marker='o', ms=4.5, mfc='white', mec='0.3', color='0.3',
-                     label='hollow: completed at the largest $\\Delta t$ tested'))
     return hs
 
 
@@ -1104,9 +1118,7 @@ def k_largest_vs(o, case, norm):
     ax.grid(True, axis='x', which='major', lw=0.35, color='0.85'); ax.set_axisbelow(True)
     ax.set_xlabel(r'largest completed time step $\Delta t$')
     hs = [Line2D([0], [0], ls='none', marker='o', ms=5, color='0.3', label=r'completed, no fallback to $\Delta t/2$'),
-          Line2D([0], [0], ls='none', marker='D', ms=5, color=HUE, label=r'HERM completed, fallback to $\Delta t/2$ allowed'),
-          Line2D([0], [0], ls='none', marker='o', ms=5, mfc='white', mec='0.3', color='0.3',
-                 label=r'hollow + arrow: completed at the largest $\Delta t$ tested')]
+          Line2D([0], [0], ls='none', marker='D', ms=5, color=HUE, label=r'HERM completed, fallback to $\Delta t/2$ allowed')]
     single_legend(fig, hs, 1, h)
     tested = '; '.join(f'{m}: {max(dt_(r) for r in of(case, m) if dt_(r) > 0):.3g}' for m, *_ in rows)
     o.save(fig, 'largest_stable_step_vs_comparators', stem(case),
@@ -1137,8 +1149,7 @@ def k_cost_vs_M(o, cs, norm, eps, baselines):
                             extra_line=r'target error $\varepsilon=%s$' % tex_pow(eps))
     drawn, missing = draw_cost_vs_M(ax, cs, norm, eps, methods)
     if HERM not in drawn or len(drawn) < 2: plt.close(fig); return
-    hs = method_handles(drawn) + [Line2D([0], [0], ls='none', marker='o', ms=4.5, mfc='white', mec='0.3', color='0.3',
-                                         label='hollow: interpolated')]
+    hs = method_handles(drawn)
     single_legend(fig, hs, 2, fig.get_figheight())
     e_tag = f'{eps:.0e}'.replace('e-0', 'e-').replace('e+0', 'e+')
     o.save(fig, 'cost_vs_M_at_equal_error_vs_comparators', f'{slug(c0, False)}_Mall_eps{e_tag}',
@@ -1155,8 +1166,7 @@ def k_cost_vs_M(o, cs, norm, eps, baselines):
         panel_title(ax, LETTERS[i], ' and '.join(pair) + ' with HERM', c0)
     ys = [l.get_ydata()[0] for ax in axes.ravel() for l in ax.get_lines() if l.get_label() == '_p']
     for ax in axes.ravel(): log_axis(ax, 'y', ys)
-    hs = method_handles([m for m in METHODS if m in drawn_all]) + [
-        Line2D([0], [0], ls='none', marker='o', ms=4.5, mfc='white', mec='0.3', color='0.3', label='hollow: interpolated')]
+    hs = method_handles([m for m in METHODS if m in drawn_all])
     composite_legend(fig, [(hs, 5)], h)
     o.save(fig, 'cost_vs_M_at_equal_error_vs_comparators_full', f'{slug(c0, False)}_Mall_eps{e_tag}',
            f'Computational work at matched error, all baselines (supplement); the four panels share the same axis limits. '
@@ -1192,7 +1202,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps, e
     if any(not r for r in R):
         return [f'composites skipped: regime stem(s) not loaded: {[s for s, r in zip(regimes, R) if not r]}']
     note = regimes_note(R)
-    if exact or exact_only: exact_composite(o, R, norm, baselines, note)
+    if exact or exact_only: exact_composite(o, R, norm, baselines, note, EXACT_LEVELS)
     if exact_only: return []
     pick = lambda cs, M: next((c for c in cs if c['M'] == M), None)
     methods = [HERM] + baselines
@@ -1214,9 +1224,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps, e
                 log_axis(ax, 'x', xs); log_axis(ax, 'y', ys); grid(ax)
                 drawn_all += [m for m in d if m not in drawn_all]
                 panel_title(ax, LETTERS[k], short_name(c, with_M=True), c); k += 1
-        hs_st = []
-        for s in STATUS[:3]:
-            if any(status(r, norm) == s for row in cells for c in row for r in of(c, HERM)): hs_st.append(status_handle(s))
+        hs_st = []                # v3: no run-status legend entries
         composite_legend(fig, [(method_handles([m for m in methods if m in drawn_all]), 5), (hs_st, 3)], h)
         eqs = ' '.join(f'Row {i + 1} ({REGIME_WORDS[i]}): {long_name(R[i][0])}, {eq_line(R[i][0]).replace("$", "")}, T = {R[i][0]["T"]:g}.'
                        for i in range(2))
@@ -1248,8 +1256,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps, e
             d, miss = draw_cost_vs_M(ax, R[i], norm, comp_eps, methods)
             allmiss += [f'({LETTERS[i]}) ' + x for x in miss]; drawn_all += [m for m in d if m not in drawn_all]
             panel_title(ax, LETTERS[i], short_name(R[i][0]) + r';  $\varepsilon=%s$' % tex_pow(comp_eps), R[i][0])
-        hs = method_handles([m for m in methods if m in drawn_all]) + [
-            Line2D([0], [0], ls='none', marker='o', ms=4.5, mfc='white', mec='0.3', color='0.3', label='hollow: interpolated')]
+        hs = method_handles([m for m in methods if m in drawn_all])
         composite_legend(fig, [(hs, 6)], h)
         o.save(fig, 'composites', 'matched_error_cost_vs_resolution_1x2',
                'Computational work at matched error against resolution, HERM and selected baselines. ' +
@@ -1274,7 +1281,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps, e
                         f'Iterations per step: ' + '; '.join(f'dt = {dt_(r):.3g}: {pps(r):.2f}' for r in r1 or []) +
                         '. Fallback counts (steps redone / main steps): ' +
                         '; '.join(f'dt = {dt_(r):.3g}: {int(fallbacks(r))} of {int(steps_main(r))}' for r in r2 or []) + '.')
-        hs_st = [status_handle(s) for s in STATUS[:3] if any(status(r, norm) == s for c in det for r in of(c, HERM))]
+        hs_st = []                # v3: no run-status legend entries
         composite_legend(fig, [(hs_st, 3)], h)
         o.save(fig, 'composites', 'iterations_and_fallback_2x2',
                f'Iterations and fallback of HERM. {note}Left column: mean fixed-point iterations per time step = (all iterations after '
@@ -1301,7 +1308,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps, e
                 caps.append(f'Row {i + 1} ({REGIME_WORDS[i]}): {long_name(c)}, M = {c["M"]}, T = {c["T"]:g}. ' + status_counts_words(c, norm) +
                             ' Excluded bookkeeping as a share of the counted work: ' +
                             '; '.join(f'dt = {dt_(r):.3g}: {100 * f(r["bookkeeping_excluded_feq"]) / cost(r):.1f} %' for r in info['rows']) + '.')
-        hs_st = [status_handle(s) for s in STATUS[:3] if any(status(r, norm) == s for c in det for r in of(c, HERM))]
+        hs_st = []                # v3: no run-status legend entries
         composite_legend(fig, [(hs_st, 3), (hb_all, 4)], h)
         o.save(fig, 'composites', 'herm_cost_diagnostics_2x2',
                f'HERM cost diagnostics. {note}Left column: work-precision of HERM with run-status markers (x = {ERRDEF[norm]}, error '
@@ -1322,6 +1329,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps, e
 
 
 # ------------------------------------------------------------------------------------------------ exact equal-error pairs (--exact)
+EXACT_LEVELS = None                 # v3: matched-error levels of the ratio-vs-M figures (None = every decade that has a curve)
 Q_HIGH = 0.4                        # the project's rule: a HERM run with measured q >= 0.4 is a high-q run
 EXACT_WHY = {
     'floor': 'the smallest comparator step count tried (N = 4, the ladder floor) already meets the error, so N* <= 4 and N*-1 was not run',
@@ -1384,23 +1392,17 @@ def exact_marker_kw(m, p, ms=None):
     return kw
 
 
-def gap_mark(ax, x, k, color):
-    """a run with no exact pair: an x in the method colour at the bottom of the panel, at that run's abscissa (stacked by method)"""
+def gap_mark(ax, x, k, color, top=False):
+    """a run with no exact pair: an x in the method colour at the bottom of the panel (top=True: along the top edge, used on the
+    linear ratio axes where the bottom holds small ratios), at that run's abscissa (stacked by method)"""
     from matplotlib.transforms import blended_transform_factory
-    ax.plot([x], [0.03 + 0.03 * k], transform=blended_transform_factory(ax.transData, ax.transAxes), ls='none', marker='x',
+    ax.plot([x], [(0.97 - 0.03 * k) if top else (0.03 + 0.03 * k)], transform=blended_transform_factory(ax.transData, ax.transAxes), ls='none', marker='x',
             ms=4.0, mew=1.0, color=color, zorder=6, clip_on=False, label='_gap')
 
 
 def exact_handles(methods, herm_status=None, nonmono=False, gaps=False, extra=()):
-    hs = method_handles(methods)
-    hs += list(herm_status or [])
-    hs.append(Line2D([0], [0], ls='none', marker='o', ms=4.5, color='0.3', label='filled: exact pair ($N^*$ meets, $N^*-1$ misses)'))
-    if nonmono:
-        hs.append(Line2D([0], [0], ls='none', marker='o', ms=4.5, color='0.3', fillstyle='left', markerfacecoloralt='white',
-                         label='half-filled: exact pair, non-monotone search'))
-    if gaps:
-        hs.append(Line2D([0], [0], ls='none', marker='x', ms=4.5, mew=1.0, color='0.3', label='at the bottom of the panel: no exact pair'))
-    return hs + list(extra)
+    """v3: plain method names only (no filled / half-filled / gap legend entries; the captions explain the markers)"""
+    return method_handles(methods) + list(extra)
 
 
 def gap_words(gaps):
@@ -1436,14 +1438,14 @@ def draw_exact_vs_dt(ax_w, ax_r, case, norm, methods):
                 if p['kind'] == 'exact':
                     ax.plot([dt_(r)], [y], zorder=4, label='_p', **exact_marker_kw(m, p)); acc.append(y)
                 else:
-                    gap_mark(ax, dt_(r), k, st['color'])
+                    gap_mark(ax, dt_(r), k, st['color'], top=ax is ax_r)
         for r, p in P:
             if p['kind'] != 'exact': gaps.append((m, f'dt = {dt_(r):.3g}', p['kind']))
             nonmono |= p['kind'] == 'exact' and p['nonmono']
         drawn.append(m)
     for ax in (ax_w, ax_r):
         if ax is None: continue
-        ax.set_xscale('log'); ax.set_yscale('log'); ax.set_xlabel(r'HERM time step $\Delta t$')
+        ax.set_xscale('log'); ax.set_yscale('log' if ax is ax_w else 'linear'); ax.set_xlabel(r'HERM time step $\Delta t$')
     if ax_w is not None: ax_w.set_ylabel(WORKLAB + ' at equal error')
     if ax_r is not None:
         ax_r.axhline(1.0, color='0.35', lw=0.7, ls=':', zorder=1, label='_one'); AYr.append(1.0)
@@ -1472,18 +1474,18 @@ def k_exact_vs_dt(o, case, norm, baselines):
     rs = herm_runs(case, norm)
     if not rs: return
     hs_st, _ = herm_status_handles(case, norm)
-    nleg = len(methods) + len(hs_st) + 3
-    fig, axes, h = composite_fig(1, 2, 'Work at exact matched error', panel_h=2.75, legend_rows=math.ceil(nleg / 4), top_pad=0.84,
+    nleg = len(methods)
+    fig, axes, h = composite_fig(1, 2, 'Work at ' + EPSLAB, panel_h=2.75, legend_rows=math.ceil(nleg / 5), top_pad=0.84,
                                  wspace=0.38)
     fig.text(0.5, 1 - 0.30 / h, f'{short_name(case, with_M=True)}, $T={case["T"]:g}$', ha='center', va='top', fontsize=7.6)
     a, b = axes[0]
     drawn, gaps, AX, AYw, AYr, nonmono = draw_exact_vs_dt(a, b, case, norm, methods)
     if len(drawn) < 2: plt.close(fig); return
-    for ax, ys in ((a, AYw), (b, AYr)):
-        log_axis(ax, 'x', AX); log_axis(ax, 'y', ys); grid(ax)
+    for ax in (a, b): log_axis(ax, 'x', AX); grid(ax)
+    log_axis(a, 'y', AYw); ratio_axis(b, AYr)
     panel_title(a, 'a', 'work at the HERM run\'s own error', case)
     panel_title(b, 'b', 'work ratio at equal error', case)
-    composite_legend(fig, [(exact_handles(drawn, hs_st, nonmono, bool(gaps)), 4)], h)
+    composite_legend(fig, [(exact_handles(drawn, hs_st, nonmono, bool(gaps)), 5)], h)
     cap = (f'Work at exact matched error against the HERM time step. {case_words(case)} Error = {ERRDEF[norm]}. (a) work of each HERM '
            f'run (line, run-status markers: filled = no fallback, half-filled = some steps redone by the fallback, hollow = '
            f'fallback-dominated, flagged rejected) and the work of each comparator at N*, drawn at the dt of the HERM run it is matched '
@@ -1493,14 +1495,14 @@ def k_exact_vs_dt(o, case, norm, baselines):
            f'{"; ".join(METHOD_WORDS[m] for m in baselines)}. {COSTDEF}')
     o.save(fig, 'exact_work_at_equal_error_vs_dt', stem(case), cap, [case['path']])
     # supplement: the ratio for every comparator, 2x2 pair grid, common limits
-    fig, axes, h = composite_fig(2, 2, 'Work ratio at exact matched error, all baselines', panel_h=2.55, legend_rows=3, top_pad=0.84)
+    fig, axes, h = composite_fig(2, 2, 'Work ratio at ' + EPSLAB + ', all baselines', panel_h=2.55, legend_rows=2, top_pad=0.84)
     fig.text(0.5, 1 - 0.30 / h, f'{short_name(case, with_M=True)}, $T={case["T"]:g}$', ha='center', va='top', fontsize=7.6)
     drawn_all, gaps_all, AXa, AYa, nm_all = [], [], [], [], False
     for i, (ax, pair) in enumerate(zip(axes.ravel(), PAIRS)):
         d, g, xs, _, ys, nm = draw_exact_vs_dt(None, ax, case, norm, list(pair))
         drawn_all += [m for m in d if m not in drawn_all]; gaps_all += g; AXa += xs; AYa += ys; nm_all |= nm
         panel_title(ax, LETTERS[i], ' and '.join(pair), case)
-    for ax in axes.ravel(): log_axis(ax, 'x', AXa); log_axis(ax, 'y', AYa); grid(ax)
+    for ax in axes.ravel(): log_axis(ax, 'x', AXa); ratio_axis(ax, AYa); grid(ax)
     composite_legend(fig, [(exact_handles([m for m in METHODS if m in drawn_all], None, nm_all, bool(gaps_all)), 5)], h)
     o.save(fig, 'exact_ratio_at_equal_error_vs_dt_full', stem(case),
            f'Work ratio HERM / comparator at exact matched error, every comparator (supplement); one panel per comparator pair, '
@@ -1508,54 +1510,116 @@ def k_exact_vs_dt(o, case, norm, baselines):
            f'{gap_words(gaps_all)} Values: {exact_pair_words(case, norm, METHODS)}. {COSTDEF}', [case['path']])
 
 
-def draw_exact_ratio_vs_M(ax, cases, norm, methods):
-    """every completed, non-rejected HERM run at its M: the ratio against each comparator, methods side by side around M"""
-    Ms = sorted({c['M'] for c in cases}); ys, gaps, drawn, nonmono = [], [], [], False
-    comps = [m for m in methods if m != HERM]; K = len(comps)
-    for k, m in enumerate(comps):
-        dodge = 2.0 ** (0.09 * (k - (K - 1) / 2))
-        any_pt = False
-        for c in cases:
-            for r in herm_runs(c, norm):
-                if r.get('rejected_regime'): continue
-                p = exact_pair(c, r, m, norm)
-                if p['kind'] == 'not_run': continue
-                any_pt = True
-                if p['kind'] == 'exact':
-                    ax.plot([c['M'] * dodge], [p['ratio']], zorder=4, label='_p', **exact_marker_kw(m, p, ms=3.6)); ys.append(p['ratio'])
-                    nonmono |= p['nonmono']
-                else:
-                    gap_mark(ax, c['M'] * dodge, 0, MSTYLE[m]['color']); gaps.append((m, f'M = {c["M"]}, dt = {dt_(r):.3g}', p['kind']))
-        if any_pt: drawn.append(m)
-    ax.axhline(1.0, color='0.35', lw=0.7, ls=':', zorder=1, label='_one'); ys.append(1.0)
-    ax.set_xscale('log', base=2); ax.set_yscale('log')
+def level_tag(eps):
+    """the error level in a file name: 1e-06 style (v3)"""
+    return f'{eps:.0e}'
+
+
+def level_run(case, norm, eps):
+    """v3: the ONE HERM run of this case at the matched-error level eps: among the completed, non-fallback-dominated HERM runs whose
+    own error lies within half a decade of eps (eps/sqrt(10) <= error < eps*sqrt(10), so every run belongs to exactly one decade
+    level), the run whose error is closest to eps in log; None if there is none. Its exact pairs are used unchanged: eps* is that
+    run's own error, never a moved or interpolated one."""
+    lo, hi = eps / math.sqrt(10.0), eps * math.sqrt(10.0)
+    rs = [r for r in herm_runs(case, norm) if not r.get('rejected_regime') and lo <= err(r, norm) < hi]
+    if not rs: return None
+    return min(rs, key=lambda r: (abs(math.log10(err(r, norm) / eps)), dt_(r)))
+
+
+def auto_levels(cases, norm, need=2):
+    """every decade 10^k at which at least `need` resolutions of this equation have a level run (a curve needs two points)"""
+    ks = collections.Counter()
+    for c in cases:
+        seen = set()
+        for r in herm_runs(c, norm):
+            e = err(r, norm)
+            if r.get('rejected_regime') or not e > 0: continue
+            seen.add(int(math.floor(math.log10(e) + 0.5)))
+        ks.update(seen)
+    return [10.0 ** k for k in sorted(ks, reverse=True) if ks[k] >= need]
+
+
+def draw_exact_ratio_vs_M(ax, cases, norm, methods, eps):
+    """v3: at the error level eps, one HERM run per M (level_run) and, per comparator, ONE CURVE through its exact-pair ratios
+    against M (a gap breaks the curve and is marked along the top edge of the panel). Linear ratio axis."""
+    cs = sorted(cases, key=lambda c: c['M']); Ms = [c['M'] for c in cs]
+    sel = [(c, level_run(c, norm, eps)) for c in cs]
+    ys, gaps, drawn, nonmono = [], [], [], False
+    for k, m in enumerate([x for x in methods if x != HERM]):
+        P = [(c, r, exact_pair(c, r, m, norm) if r is not None else None) for c, r in sel]
+        if all(p is None or p['kind'] == 'not_run' for _, _, p in P): continue
+        st = mstyle(m)
+        yv = [p['ratio'] if p is not None and p['kind'] == 'exact' else math.nan for _, _, p in P]
+        ax.plot(Ms, yv, color=st['color'], ls=st['ls'], lw=st['lw'] + 0.3, zorder=3, label='_l')
+        for (c, r, p), y in zip(P, yv):
+            if p is None: continue
+            if p['kind'] == 'exact':
+                ax.plot([c['M']], [y], zorder=4, label='_p', **exact_marker_kw(m, p, ms=3.8)); ys.append(y); nonmono |= p['nonmono']
+            elif p['kind'] != 'not_run':
+                gap_mark(ax, c['M'], k, st['color'], top=True); gaps.append((m, f'M = {c["M"]}, dt = {dt_(r):.3g}', p['kind']))
+        drawn.append(m)
+    ax.axhline(1.0, color='0.35', lw=0.7, ls=':', zorder=1, label='_one')
+    ax.set_xscale('log', base=2)
     ax.set_xticks(Ms); ax.set_xticklabels([str(M) for M in Ms]); ax.minorticks_off()
-    ax.set_xlim(min(Ms) / 1.45, max(Ms) * 1.45)
-    log_axis(ax, 'y', ys); grid(ax)
+    ax.set_xlim(min(Ms) / 1.3, max(Ms) * 1.3)
+    ratio_axis(ax, ys); grid(ax)
     ax.set_xlabel('grid points $M$'); ax.set_ylabel('work ratio HERM / comparator')
-    return drawn, gaps, nonmono
+    return drawn, gaps, nonmono, sel
 
 
-def k_exact_ratio_vs_M(o, cs, norm, baselines):
+def level_words(sel, norm):
+    """the HERM run used at each M at this level, with its own error eps* (for the caption)"""
+    return '; '.join((f'M = {c["M"]}: HERM dt = {dt_(r):.3g} (N = {int(r["Nt"])}), eps* = {err(r, norm):.3g}, work {cost(r):.4g}'
+                      if r is not None else f'M = {c["M"]}: no HERM run within half a decade of the level') for c, r in sel)
+
+
+def level_values(sel, norm, methods):
+    out = []
+    for c, r in sel:
+        if r is None: continue
+        cells = []
+        for m in methods:
+            if m == HERM: continue
+            p = exact_pair(c, r, m, norm)
+            if p['kind'] == 'exact':
+                cells.append(f'{m} N* {p["N"]}, {p["cost"]:.4g}, ratio {p["ratio"]:.3g}' + (' (non-monotone)' if p['nonmono'] else ''))
+            elif p['kind'] != 'not_run':
+                cells.append(f'{m} no pair ({EXACT_SHORT.get(p["kind"], p["kind"])})')
+        out.append(f'M = {c["M"]}: ' + '; '.join(cells))
+    return ' | '.join(out)
+
+
+LEVEL_CAPTION = ('Error level: one figure per decade level eps_L = 10^k. At each M the HERM run used is the completed, '
+                 'non-fallback-dominated run whose own error lies within half a decade of eps_L (eps_L/sqrt(10) <= error < '
+                 'eps_L*sqrt(10)) and is closest to it; eps* = that run\'s own error, so eps* can differ slightly between the M values '
+                 '(listed below). Each comparator curve joins its exact-pair ratios at those runs, in order of M; a comparator with no '
+                 'pair at some M is marked with an x along the top edge of the panel and its curve is broken there. A left-half-filled marker '
+                 '= the exact search flagged a non-monotone error curve near N*. Linear ratio axis; dotted line = 1 (below: HERM cheaper).')
+
+
+def k_exact_ratio_vs_M(o, cs, norm, baselines, levels=None):
+    """v3: one PNG per matched-error level (file name ..._eps1e-06), comparator curves against M, per equation (never pooled)"""
     c0 = cs[0]
-    if not any(herm_runs(c, norm) for c in cs): return
-    fig, ax, _ = single_fig('Work ratio at exact matched error', dict(c0, M=[c['M'] for c in cs]), h=4.6, legend_rows=4)
-    drawn, gaps, nm = draw_exact_ratio_vs_M(ax, cs, norm, [HERM] + baselines)
-    if not drawn: plt.close(fig); return
-    single_legend(fig, exact_handles(drawn, None, nm, bool(gaps)), 2, fig.get_figheight())
-    o.save(fig, 'exact_ratio_at_equal_error_vs_M', f'{slug(c0, False)}_Mall',
-           f'Work ratio HERM / comparator at exact matched error against the number of grid points M; one point per HERM run (every '
-           f'tested dt that reached T without being fallback-dominated) and comparator, comparators drawn side by side around each M; '
-           f'dotted line = 1. {case_words(dict(c0, M=[c["M"] for c in cs]))} Error = {ERRDEF[norm]}. {EXACT_CAPTION} Fallback-dominated '
-           f'HERM runs (flagged rejected) are left out here (they are in the per-case figures and the tables). {gap_words(gaps)} '
-           f'Values per M: ' + ' || '.join(f'M = {c["M"]}: {exact_pair_words(c, norm, [HERM] + baselines)}' for c in cs) + f'. {COSTDEF}',
-           [c['path'] for c in cs])
+    if len(cs) < 2 or not any(herm_runs(c, norm) for c in cs): return
+    for eps in (levels if levels else auto_levels(cs, norm)):
+        sel = [level_run(c, norm, eps) for c in cs]
+        if sum(r is not None for r in sel) < 2: continue
+        fig, ax, _ = single_fig('Work ratio at ' + EPSLAB, dict(c0, M=[c['M'] for c in cs]), h=4.4, legend_rows=2,
+                                extra_line=r'error level $\epsilon^* \approx %s$' % tex_pow(eps))
+        drawn, gaps, nm, sel = draw_exact_ratio_vs_M(ax, cs, norm, [HERM] + baselines, eps)
+        if not drawn: plt.close(fig); continue
+        single_legend(fig, exact_handles(drawn), 4, fig.get_figheight())
+        o.save(fig, 'exact_ratio_at_equal_error_vs_M', f'{slug(c0, False)}_Mall_eps{level_tag(eps)}',
+               f'Work ratio HERM / comparator at the matched error eps* near {eps:.0e}, against the number of grid points M. '
+               f'{case_words(dict(c0, M=[c["M"] for c in cs]))} eps* = {ERRDEF[norm]}. {LEVEL_CAPTION} {EXACT_CAPTION} '
+               f'HERM runs used: {level_words(sel, norm)}. {gap_words(gaps)} Values: {level_values(sel, norm, [HERM] + baselines)}. '
+               f'Baselines: {"; ".join(METHOD_WORDS[m] for m in baselines)}. {COSTDEF}', [c['path'] for c in cs])
 
 
 def k_exact_ratio_vs_q(o, cases, norm):
     """the exact version of the ratio-vs-q cloud (hermes_plots.kind_vs_q): every completed, non-rejected HERM run with a measured q,
     every comparator (2x2 pair grid); no fit, nothing interpolated"""
-    fig, axes, h = composite_fig(2, 2, 'Work ratio at exact matched error against the measured $q$', panel_h=2.6, legend_rows=4)
+    fig, axes, h = composite_fig(2, 2, 'Work ratio at ' + EPSLAB + ' against the measured $q$', panel_h=2.6, legend_rows=2)
     drawn_all, nm_all, allq, ally, nq_none, counts = [], False, [], [], 0, collections.Counter()
     for c in cases:
         nq_none += sum(1 for r in herm_runs(c, norm) if not r.get('rejected_regime') and not math.isfinite(f(r.get('q_map'))))
@@ -1576,11 +1640,11 @@ def k_exact_ratio_vs_q(o, cases, norm):
     if not ally: plt.close(fig); return
     lo = max(0.0, math.floor(min(allq) * 10) / 10 - 0.02)
     for ax in axes.ravel():
-        ax.set_yscale('log'); log_axis(ax, 'y', ally + [1.0]); ax.set_xlim(lo, 1.0)
+        ratio_axis(ax, ally); ax.set_xlim(lo, 1.0)
         ax.set_xticks([t for t in np.round(np.arange(0.0, 1.01, 0.2), 1) if lo <= t <= 1.0]); grid(ax)
         ax.set_xlabel('measured contraction rate $q$ of the HERM run'); ax.set_ylabel('work ratio HERM / comparator')
-    extra = [Line2D([0], [0], color='0.5', lw=0.9, ls='--', label='$q=0.4$ (high $q$ at and above)')]
-    composite_legend(fig, [(exact_handles([m for m in METHODS if m in drawn_all], None, nm_all, False, extra), 4)], h)
+    extra = [Line2D([0], [0], color='0.5', lw=0.9, ls='--', label='$q=0.4$')]
+    composite_legend(fig, [(exact_handles([m for m in METHODS if m in drawn_all], None, nm_all, False, extra), 5)], h)
     cnt = '; '.join(f'{m}: {counts[(m, "exact")]} exact' + ''.join(f', {counts[(m, k)]} {EXACT_SHORT[k]}' for k in EXACT_SHORT
                                                                     if counts[(m, k)]) for m in COMPARATORS)
     o.save(fig, 'exact_ratio_at_equal_error_vs_q', 'all_cases_all_runs',
@@ -1592,27 +1656,35 @@ def k_exact_ratio_vs_q(o, cases, norm):
            [c['path'] for c in cases])
 
 
-def exact_composite(o, R, norm, baselines, note):
-    """the exact replacement of the matched-error 1x2 composite: ratio against M for the two regimes"""
-    fig, axes, h = composite_fig(1, 2, 'Work ratio at exact matched error', panel_h=2.75, legend_rows=2)
-    drawn_all, gaps_all, nm_all = [], [], False
-    for i in range(2):
-        d, g, nm = draw_exact_ratio_vs_M(axes[0][i], R[i], norm, [HERM] + baselines)
-        drawn_all += [m for m in d if m not in drawn_all]; gaps_all += [(m, f'({LETTERS[i]}) ' + lab, k) for m, lab, k in g]
-        nm_all |= nm
-        panel_title(axes[0][i], LETTERS[i], short_name(R[i][0]), R[i][0])
-    composite_legend(fig, [(exact_handles(drawn_all, None, nm_all, bool(gaps_all)), 4)], h)
-    o.save(fig, 'composites', 'exact_matched_error_ratio_vs_resolution_1x2',
-           f'Work ratio HERM / comparator at exact matched error against resolution, HERM and selected baselines; one point per HERM '
-           f'run that reached T without being fallback-dominated, comparators side by side around each M; dotted line = 1. {note}'
-           f'Error = {ERRDEF[norm]}. {EXACT_CAPTION} {gap_words(gaps_all)} {COSTDEF}', [c['path'] for cs in R for c in cs])
+def exact_composite(o, R, norm, baselines, note, levels=None):
+    """v3: the exact replacement of the matched-error 1x2 composite, one PNG per error level: ratio curves against M for the two
+    regimes"""
+    lv = levels if levels else sorted(set(auto_levels(R[0], norm)) | set(auto_levels(R[1], norm)), reverse=True)
+    for eps in lv:
+        if not all(sum(level_run(c, norm, eps) is not None for c in R[i]) >= 2 for i in range(2)): continue   # both panels carry a curve
+        fig, axes, h = composite_fig(1, 2, 'Work ratio at ' + EPSLAB, panel_h=2.75, legend_rows=1, top_pad=0.84)
+        fig.text(0.5, 1 - 0.36 / h, r'error level $\epsilon^* \approx %s$' % tex_pow(eps), ha='center', va='top', fontsize=7.6)
+        drawn_all, gaps_all, sels = [], [], []
+        for i in range(2):
+            d, g, nm, sel = draw_exact_ratio_vs_M(axes[0][i], R[i], norm, [HERM] + baselines, eps)
+            drawn_all += [m for m in d if m not in drawn_all]; gaps_all += [(m, f'({LETTERS[i]}) ' + lab, k) for m, lab, k in g]
+            sels.append(sel)
+            panel_title(axes[0][i], LETTERS[i], short_name(R[i][0]), R[i][0])
+        composite_legend(fig, [(exact_handles(drawn_all), 4)], h)
+        o.save(fig, 'composites', f'exact_matched_error_ratio_vs_resolution_1x2_eps{level_tag(eps)}',
+               f'Work ratio HERM / comparator at the matched error eps* near {eps:.0e} against resolution, HERM and selected '
+               f'baselines. {note}eps* = {ERRDEF[norm]}. {LEVEL_CAPTION} {EXACT_CAPTION} HERM runs used: ' +
+               ' '.join(f'({LETTERS[i]}) {level_words(sels[i], norm)}.' for i in range(2)) + f' {gap_words(gaps_all)} Values: ' +
+               ' '.join(f'({LETTERS[i]}) {level_values(sels[i], norm, [HERM] + baselines)}.' for i in range(2)) + f' {COSTDEF}',
+               [c['path'] for cs in R for c in cs])
 
 
 # ------------------------------------------------------------------------------------------------ driver
 def run(json_paths, out, norm='l2', eps_levels=(1e-3, 1e-6, 1e-8), baselines=None, regimes=None, comp_M=(256, 2048),
-        detail_M=1024, comp_eps=1e-8, only=None, flat=False, echo=print, exact=False, exact_only=False):
-    global ERRLAB
-    ERRLAB = ERRLAB_BY[norm]
+        detail_M=1024, comp_eps=1e-8, only=None, flat=False, echo=print, exact=False, exact_only=False, exact_levels=None):
+    global ERRLAB, EPSLAB, EXACT_LEVELS
+    ERRLAB = ERRLAB_BY[norm]; EPSLAB = EPSLAB_BY[norm]
+    EXACT_LEVELS = list(exact_levels) if exact_levels else None
     if os.path.exists(lp(out)): raise InputError(f'--out {out} exists already: never overwritten (choose a new folder)')
     baselines = list(baselines or BASELINES_DEFAULT); regimes = list(regimes or REGIMES_DEFAULT)
     bad = [b for b in baselines if b not in COMPARATORS]
@@ -1620,7 +1692,8 @@ def run(json_paths, out, norm='l2', eps_levels=(1e-3, 1e-6, 1e-8), baselines=Non
     exact = exact or exact_only
     cases = load(json_paths)
     mode = 'exact-only' if exact_only else ('exact' if exact else 'interpolated')
-    echo(f'herm_plots_v2: {len(cases)} cases; norm {norm}; equal-error mode {mode}; eps {list(eps_levels) if not exact else "-"}; '
+    echo(f'herm_plots_v2: {len(cases)} cases; norm {norm}; equal-error mode {mode}; '
+         f'eps {list(eps_levels) if not exact else (EXACT_LEVELS or "every decade with a curve")}; '
          f'baselines {baselines}; only {only}')
     o = Out(out, flat=flat)
     for c in cases:
@@ -1637,7 +1710,7 @@ def run(json_paths, out, norm='l2', eps_levels=(1e-3, 1e-6, 1e-8), baselines=Non
         cs = sorted(cs, key=lambda c: c['M'])
         if only and only[0] not in s: continue
         if not exact_only: k_largest_base(o, cs, norm)
-        if exact: k_exact_ratio_vs_M(o, cs, norm, baselines)
+        if exact: k_exact_ratio_vs_M(o, cs, norm, baselines, EXACT_LEVELS)
         else:
             for eps in eps_levels: k_cost_vs_M(o, cs, norm, eps, baselines)
     if exact: k_exact_ratio_vs_q(o, cases, norm)
@@ -1658,7 +1731,9 @@ def main(argv=None):
     ap.add_argument('--json', nargs='+', required=True, help='per-case JSON files or folders holding them')
     ap.add_argument('--out', required=True, help='a NEW output folder')
     ap.add_argument('--norm', choices=('l2', 'linf'), default='l2', help='error norm on every canvas (default l2)')
-    ap.add_argument('--eps', default='1e-3,1e-6,1e-8', help='target errors of the matched-error figures')
+    ap.add_argument('--eps', default=None, help='target errors of the matched-error figures (interpolated mode default '
+                    '1e-3,1e-6,1e-8; with --exact / --exact-only: the error levels of the ratio-vs-M figures, one PNG each, default every '
+                    'decade at which the equation has a curve)')
     ap.add_argument('--baselines', default=','.join(BASELINES_DEFAULT), help='the representative baselines of the paper figures')
     ap.add_argument('--regimes', default=','.join(REGIMES_DEFAULT),
                     help='two case stems for the composites: diffusion-dominated, then front/transport')
@@ -1673,13 +1748,14 @@ def main(argv=None):
     ap.add_argument('--exact-only', action='store_true', help='as --exact, but render only the exact equal-error figures')
     a = ap.parse_args(argv)
     try:
-        eps = [float(x) for x in a.eps.split(',') if x.strip()]
+        eps = [float(x) for x in (a.eps or '1e-3,1e-6,1e-8').split(',') if x.strip()]
         only = None
         if a.only:
             s, _, m = a.only.partition(':'); only = (s, int(m) if m else None)
         rc, _ = run(a.json, a.out, a.norm, eps, [x.strip() for x in a.baselines.split(',') if x.strip()],
                     [x.strip() for x in a.regimes.split(',') if x.strip()], [int(x) for x in a.composite_M.split(',')],
-                    a.detail_M, a.composite_eps, only, a.flat, exact=a.exact, exact_only=a.exact_only)
+                    a.detail_M, a.composite_eps, only, a.flat, exact=a.exact, exact_only=a.exact_only,
+                    exact_levels=eps if a.eps else None)
     except (InputError, ValueError, KeyError) as e:
         print(f'herm_plots_v2: ERROR: {e}', file=sys.stderr, flush=True); return 2
     return rc

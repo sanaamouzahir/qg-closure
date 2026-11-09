@@ -91,8 +91,9 @@ def test_exact_render_and_tables(tmp=None):
         assert rc == 0, o.bad
         assert not calls, 'exact-only mode called the interpolation'
         assert o.n['exact_work_at_equal_error_vs_dt'] == 2 and o.n['exact_ratio_at_equal_error_vs_dt_full'] == 2
-        assert o.n['exact_ratio_at_equal_error_vs_M'] == 1 and o.n['exact_ratio_at_equal_error_vs_q'] == 1
-        assert o.n['composites'] == 1 and o.n['cost_vs_M_at_equal_error_vs_comparators'] == 0 and o.n['order_of_accuracy_base_only'] == 0
+        # v3: one ratio-vs-M PNG (and one composite) per decade error level with a curve: synthetic errors give 1e-3, 1e-4, 1e-5
+        assert o.n['exact_ratio_at_equal_error_vs_M'] == 3 and o.n['exact_ratio_at_equal_error_vs_q'] == 1
+        assert o.n['composites'] == 3 and o.n['cost_vs_M_at_equal_error_vs_comparators'] == 0 and o.n['order_of_accuracy_base_only'] == 0
         files = os.listdir(out)
         assert all(n.endswith('.png') or n in ('captions.txt', 'manifest_herm_plots_v2.csv') for n in files)
         cap = open(os.path.join(out, 'captions.txt'), encoding='utf-8').read()
@@ -107,7 +108,7 @@ def test_exact_render_and_tables(tmp=None):
         assert any(n.startswith('temporal_convergence_HERM__') for n in names)
         assert not any(n.startswith('work_at_matched_error_vs_resolution') for n in names)
         assert 'composite__matched_error_cost_vs_resolution_1x2.png' not in names
-        assert 'composite__exact_matched_error_ratio_vs_resolution_1x2.png' in names
+        assert 'composite__exact_matched_error_ratio_vs_resolution_1x2_eps1e-04.png' in names
         assert 'work_ratio_at_exact_matched_error_vs_q__all_cases_all_runs.png' in names
         # the old interpolated mode is still there
         out3 = os.path.join(tmp, 'interp')
@@ -131,5 +132,70 @@ def test_exact_render_and_tables(tmp=None):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+MARKER_WORDS = ('filled', 'hollow', 'half-filled', 'half filled', 'exact pair', 'bottom of the panel', 'interpolated', 'no fallback',
+                'fallback to', 'high $q$ at')
+
+
+def test_v3_canvases(tmp=None):
+    """v3 (9 Nov 2026): eps* titles name the norm; no marker-style legend text; ratio axes linear; ratio vs M = curves, one figure
+    per decade level, the level run = the run within half a decade closest to the level, pairs unchanged"""
+    import matplotlib.pyplot as plt
+    tmp = tmp or tempfile.mkdtemp(prefix='herm_exact_test_')
+    figs = []
+    real_save = V.Out.save
+
+    def spy(self, fig, kind, stem, caption, sources):
+        texts = V.canvas_texts(fig)
+        legs = [t.get_text() for lg in fig.legends for t in lg.get_texts()]
+        ratio_axes = [ax.get_yscale() for ax in fig.axes if 'ratio' in ax.get_ylabel()]
+        curves = [l for ax in fig.axes for l in ax.get_lines() if l.get_label() == '_l']
+        figs.append(dict(kind=kind, stem=stem, texts=texts, legs=legs, ratio=ratio_axes, curves=curves, cap=caption))
+        return real_save(self, fig, kind, stem, caption, sources)
+    V.Out.save = spy
+    try:
+        jd = os.path.join(tmp, 'json'); write_cases(jd)
+        stem = 'burgers_steep_shock_synthetic'
+        for norm, sub in (('l2', r'\|_2'), ('linf', r'\|_\infty')):
+            figs.clear()
+            rc, o = V.run([jd], os.path.join(tmp, 'v3_' + norm), norm=norm, regimes=[stem, stem], flat=True, exact_only=True,
+                          echo=lambda s: None)
+            assert rc == 0, o.bad
+            for d in figs:
+                assert not any('exact matched error' in t for t in d['texts']), (d['stem'], 'old title')
+                assert any(r'\epsilon^* = \|u(T)-u_{\mathrm{ref}}(T)' in t and sub in t and r'\mathrm{ref}}(T)\|' in t
+                           for t in d['texts']), (d['stem'], 'eps* title missing the norm')
+                assert not any(w in l.lower() for l in d['legs'] for w in MARKER_WORDS), (d['stem'], d['legs'])
+                assert d['ratio'] and all(sc == 'linear' for sc in d['ratio']), (d['stem'], d['ratio'])
+                assert not any(r'\tfrac' in t for t in d['texts'])
+            vsM = [d for d in figs if d['kind'] == 'exact_ratio_at_equal_error_vs_M']
+            assert sorted(d['stem'][-8:] for d in vsM) == ['eps1e-03', 'eps1e-04', 'eps1e-05'] or norm == 'linf'
+            for d in vsM + [d for d in figs if d['kind'] == 'composites']:
+                assert '_eps' in d['stem'] and d['curves'], d['stem']
+                assert any(sum(1 for y in l.get_ydata() if math.isfinite(y)) >= 2 for l in d['curves']), 'a level figure without a curve'
+        # level selection: half a decade, closest in log, rejected runs never used; the pair is the stored one, unchanged
+        cases = sorted(V.load([jd]), key=lambda c: c['M'])
+        for c in cases:
+            for k in range(-7, 0):
+                eps = 10.0 ** k; r = V.level_run(c, 'l2', eps)
+                band = [x for x in V.herm_runs(c, 'l2') if not x.get('rejected_regime')
+                        and eps / math.sqrt(10) <= V.err(x, 'l2') < eps * math.sqrt(10)]
+                if not band: assert r is None; continue
+                assert r is not None and not r.get('rejected_regime')
+                assert all(abs(math.log10(V.err(r, 'l2') / eps)) <= abs(math.log10(V.err(x, 'l2') / eps)) for x in band)
+        c512 = cases[1]
+        assert V.level_run(c512, 'l2', 1e-4) is not None and not V.level_run(c512, 'l2', 1e-4).get('rejected_regime')
+        assert V.level_tag(1e-6) == '1e-06'
+        # the curve values ARE the stored exact ratios
+        fig, ax = plt.subplots()
+        drawn, gaps, nm, sel = V.draw_exact_ratio_vs_M(ax, cases, 'l2', [V.HERM, V.COMPARATORS[5]], 1e-4)
+        line = [l for l in ax.get_lines() if l.get_label() == '_l'][0]
+        want = [V.exact_pair(c, r, V.COMPARATORS[5], 'l2')['ratio'] for c, r in sel]
+        assert all(abs(a - b) <= 1e-15 * abs(b) for a, b in zip(line.get_ydata(), want))
+        plt.close(fig)
+    finally:
+        V.Out.save = real_save
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == '__main__':
-    test_exact_pair_logic(); test_exact_render_and_tables(); print('test_herm_plots_v2_exact: OK')
+    test_exact_pair_logic(); test_exact_render_and_tables(); test_v3_canvases(); print('test_herm_plots_v2_exact: OK')
