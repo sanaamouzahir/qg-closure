@@ -223,6 +223,15 @@ CASE_WORDS = {"SHV_64": "the H1 strong-heater setup verbatim except the initial 
                         "tanh(128 (r - 0.08)))); nothing changed)"}
 
 
+SHC_H_RULE = "fixed_stored_H1_64"
+SHC_H_WORDS = ("FIXED to the stored H1_64 h_RK3 %r (lowq.CASES H1_64, measured on the hot state of the original strong "
+               "heater; Sanaa 8 Nov), not measured at u(0): at u(0) the core is T = 1 and the measured h (dry run: "
+               "1.7367e-4) gives only W = 218 / 6 rungs, and the heater heats the core so the u(0) h may be outside RK3 "
+               "stability for the reference's h/2 leg over the window; the stored hot-state h keeps the original window "
+               "%d h_RK3 and the finer ladder.  The u(0) measurement (0.9 x 2.51 / |lambda_max(J(u0))|, 40 power "
+               "iterations) is recorded as h_rk3_measured_u0 / lambda_max_u0 only" % (H1_H, H1_WIN))
+
+
 def ic_numbers(u, lam0, h, gamma=GAMMA, rgas=RGAS, h_parent=H1_H, N=N_GRID):
     """record only (SHC_64): background (the corner cell (0, 0, 0)) and core (cell (N/2, N/2, N/2), next to 1/2) p, T,
     rho; min / max of p, T, rho, the sound speed c = sqrt(gamma p / rho), kappa = lam0 T^3 and the thermal diffusivity
@@ -737,6 +746,13 @@ def _setup_heater(label, root, dry):
     files = write_setup_files(setup_dir(root, label), case, num)
     cx = _make_ctx(label, setup_dir(root, label), SRC[label]["family"], words, heater=True)
     u0 = cx.S.u
+    if label == "SHC_64":                         # Sanaa 8 Nov: h FIXED to the stored H1_64 h; u(0) h recorded only
+        h_u0, lam_u0 = float(cx.S.h_rk3), float(cx.lambda_max)
+        _rebuild_ops(cx, H1_H)
+        if float(cx.S.h_rk3) != H1_H:
+            raise Refused("%s: the context h_RK3 %r is not the fixed H1_64 h %r" % (label, cx.S.h_rk3, H1_H))
+        say("%s: h_RK3 FIXED to the stored H1_64 h %r (measured at u(0): %r, lambda_max %.6g; ratio %.4g)" % (
+            label, H1_H, h_u0, lam_u0, h_u0 / H1_H))
     chk = check_start(u0, label)
     icd = ic_rel_diff(u0, case)
     if not icd["max"] <= IC_TOL:
@@ -759,8 +775,16 @@ def _setup_heater(label, root, dry):
                           rungs=RUNG_WORDS,
                           heat="r_cv = dt kappa_max sum 1/dx^2, kappa = 0.216 T^3 / (rho c_v); r_cp = r_cv / gamma",
                           h_rk3="0.9 x 2.51 / |lambda_max(J(u0))|, 40 power iterations (ctx16.make_ctx)"))
-    if label == "SHC_64":                         # record only (SHV_64's record keys unchanged)
-        icn = rec["ic_numbers"] = ic_numbers(u0, SRC[label]["lam0"], nb["h"])
+    if label == "SHC_64":                         # SHV_64's record keys unchanged
+        if nb["window"]["W"] != H1_WIN or nb["h"] != H1_H or repr(nb["h"]) != repr(H1_H):
+            raise Refused("%s: fixed h %r must give W = %d exactly (got W %s, h %r)" % (label, H1_H, H1_WIN,
+                                                                                     nb["window"]["W"], nb["h"]))
+        rec.update(h_rule=SHC_H_RULE, h_rk3_measured_u0=h_u0, h_rk3_measured_u0_repr=repr(h_u0), lambda_max_u0=lam_u0,
+                   h_rk3_measured_u0_over_fixed=h_u0 / H1_H)
+        rec["rules"]["h_rk3"] = SHC_H_WORDS
+        icn = rec["ic_numbers"] = ic_numbers(u0, SRC[label]["lam0"], h_u0)
+        icn.update(h_rk3_measured_u0=h_u0, h_rk3_used=H1_H, h_rule=SHC_H_RULE,
+                   note="h_rk3 / h_rk3_over_stored_H1_64 = the u(0) MEASUREMENT (record only); the case uses h_rk3_used")
         say("%s: IC background p %.6g T %.6g, core p %.6g T %.6g; c %.4g .. %.4g; kappa %.4g .. %.4g; diffusivity %.4g .. "
             "%.4g; h_RK3 / stored H1_64 h_rk3 %.8g" % (
                 label, icn["background"]["p"], icn["background"]["T"], icn["core"]["p"], icn["core"]["T"],
@@ -989,7 +1013,11 @@ def build_case(label, cend=None):
             say("WARN (record only): %s: the rebuilt u(0) is not the stored start state bit for bit (the stored "
                 "state is used)" % label)
         h = float(cx.S.h_rk3)
-        if not abs(h - hr) <= H_TOL * hr:
+        if rec.get("h_rule") == SHC_H_RULE:          # SHC_64: h fixed; compare the rebuild with the recorded u(0) value
+            hm = rec.get("h_rk3_measured_u0")
+            say("%s: fixed h: measured u(0) h %r (record %r%s), pinned to the record h %r" % (
+                label, h, hm, "" if (hm and abs(h - hm) <= H_TOL * hm) else "; WARN (record only): differs", hr))
+        elif not abs(h - hr) <= H_TOL * hr:
             say("WARN (record only): %s: rebuilt h_RK3 %r differs from the record's %r by more than %g (the record's "
                 "h is pinned)" % (label, h, hr, H_TOL))
         if h != hr:

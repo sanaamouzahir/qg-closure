@@ -76,7 +76,12 @@ def setup_checks(t, stage, rec, where):
         fin(icn.get("h_rk3_over_stored_H1_64")))
     t.q(stage, "h_RK3 (+repr)", where + ":h_rk3, h_rk3_repr", (dig(rec, "h_rk3"), dig(rec, "h_rk3_repr")),
         fin(dig(rec, "h_rk3")) and repr(float(dig(rec, "h_rk3") or 0)) == dig(rec, "h_rk3_repr"))
+    t.q(stage, "h_RK3 FIXED = stored H1_64 h (Sanaa 8 Nov); u(0) h recorded", where + ":h_rule, h_rk3, h_rk3_measured_u0",
+        (dig(rec, "h_rule"), dig(rec, "h_rk3"), dig(rec, "h_rk3_measured_u0")),
+        dig(rec, "h_rule") == "fixed_stored_H1_64" and dig(rec, "h_rk3") == 1.1148977326439335e-05
+        and fin(dig(rec, "h_rk3_measured_u0")))
     wr = dig(rec, "dry_override", "window_rule") or dig(rec, "window_rule") or {}
+    t.q(stage, "window W = 3393 h_RK3 exactly", where + ":window_rule.W (setup's)", wr.get("W"), wr.get("W") == 3393)
     t.q(stage, "window (T_phys / h_RK3)", where + ":window_rule (setup's)", (wr.get("W"), wr.get("T_phys")),
         isinstance(wr.get("W"), int) and fin(wr.get("T_phys")))
     tab = dig(rec, "dry_override", "rung_table") or dig(rec, "rung_table") or []

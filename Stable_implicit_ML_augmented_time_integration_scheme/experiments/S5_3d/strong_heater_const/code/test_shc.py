@@ -251,6 +251,8 @@ def t_ljc():
     check("rung_table (TRIMMED: 16 x 1.4^k union coarse, CFL <= 1.5): %s" % (rg,), rg == want and rg[0] == 212 and rg[-1] == 4)
     check("rung_table rows: dt/h, acoustic CFL", all(abs(r["dt_over_h_rk3"] - W / float(r["N"])) < 1e-12 and
                                                      abs(r["acoustic_cfl"] - rate * Tw / r["N"]) < 1e-12 for r in tab))
+    wf = ljc.window_rule(ljc.T_PHYS["SHC_64"], ljc.H1_H)
+    check("fixed h = H1_H: window_rule gives W 3393 exactly", wf["W"] == 3393 and ljc.H1_H == 1.1148977326439335e-05)
     w = ljc.window_rule(ljc.T_PHYS["SHC_64"], hh * 1.01)
     check("window follows the recomputed h (W = round(T / h))", w["W"] == ljc.round_half_up(3393 / 1.01) and not w["shortened"])
     xc = (np.arange(64) + 0.5) / 64
@@ -288,8 +290,13 @@ def _mock(mod, u0):
     mod.ic_rel_diff = lambda u, case: dict(max=0.0)
     mod._heater_check = lambda arr, N=64, label="SHV_64": dict(verified=True, buf=arr)
     mod._numbers = lambda label, cx_, u, lam, W_rule: dict(
-        h=6.7395e-07, window=dict(W=56129, T_window=0.0378), rungs=(11, 8), table=[dict(N=11), dict(N=8)], smax=1.0,
-        acfl_per_dt=64.0, dx=[1 / 64.] * 3, kappa_max_cv=0.9)
+        h=float(cx_.S.h_rk3), window=mod.window_rule(mod.T_PHYS[label], float(cx_.S.h_rk3)), rungs=(11, 8),
+        table=[dict(N=11), dict(N=8)], smax=1.0, acfl_per_dt=64.0, dx=[1 / 64.] * 3, kappa_max_cv=0.9)
+
+    def rebuild(cx_, h):
+        cx_.S.h_rk3 = float(h)
+        return cx_
+    mod._rebuild_ops = rebuild
     mod._power = lambda jv, u: 1.23e6
     mod._print_numbers = lambda *a, **k: None
     mod._save_start = lambda root, label, u: dict(path="p", sha256="s")
@@ -311,7 +318,7 @@ def t_shv_unchanged():
                                                         for k in ("SHV_64", "TGC_64")))
     u0 = ljc.conserved(ljc.eval_ic(ljc.shv_case(parent)))
     keep = {k: getattr(ljc, k) for k in ("write_setup_files", "_make_ctx", "ic_rel_diff", "_heater_check", "_numbers",
-                                          "_power", "_print_numbers", "_save_start")}
+                                          "_power", "_print_numbers", "_save_start", "_rebuild_ops")}
     try:
         _mock(old, u0)
         _mock(ljc, u0)
@@ -325,8 +332,20 @@ def t_shv_unchanged():
         uc = ljc.conserved(ljc.eval_ic(ljc.shc_case(ljc.load_src("SHC_64")[0])))
         _mock(ljc, uc)
         s = ljc._setup_heater("SHC_64", "ROOT", True)
-        check("SHC record: SHV's keys + ic_numbers; words / rules.case the constant-density ones; no start in dry",
-              set(s) == set(a) - {"start"} | {"ic_numbers"} and s["words"] == ljc.WORDS["SHC_64"]
+        H1H = 1.1148977326439335e-05
+        check("SHC record (Sanaa 8 Nov): h_rk3 FIXED = H1_64's %r bit for bit (repr round-trips), W 3393, the u(0) "
+              "measurement recorded only (h %r, lambda %r), h_rule, rules.h_rk3 words" % (s["h_rk3"], s.get(
+                  "h_rk3_measured_u0"), s.get("lambda_max_u0")),
+              s["h_rk3"] == H1H and s["h_rk3_repr"] == repr(H1H) and float(s["h_rk3_repr"]) == H1H and s["window"] == 3393
+              and s["window_rule"]["W"] == 3393 and s["h_rk3_measured_u0"] == 6.7395e-07 and s["lambda_max_u0"] == 3.35e6
+              and s["h_rule"] == "fixed_stored_H1_64" and s["rules"]["h_rk3"].startswith("FIXED to the stored H1_64 h_RK3")
+              and s["ic_numbers"]["h_rk3_used"] == H1H and s["ic_numbers"]["h_rk3_measured_u0"] == 6.7395e-07
+              and abs(s["ic_numbers"]["h_rk3_over_stored_H1_64"] - 6.7395e-07 / H1H) < 1e-15)
+        check("SHC record: SHV's keys + ic_numbers + the fixed-h fields; words / rules.case the constant-density ones; no "
+              "start in dry", set(s) == set(a) - {"start"} | {"ic_numbers", "h_rule", "h_rk3_measured_u0",
+                                                             "h_rk3_measured_u0_repr", "lambda_max_u0",
+                                                             "h_rk3_measured_u0_over_fixed"}
+              and s["words"] == ljc.WORDS["SHC_64"]
               and s["rules"]["case"] == ljc.CASE_WORDS["SHC_64"] and s["label"] == "SHC_64"
               and abs(s["ic_numbers"]["background"]["p"] - 6e-4) < 1e-15 and s["heater"]["installed"])
     finally:

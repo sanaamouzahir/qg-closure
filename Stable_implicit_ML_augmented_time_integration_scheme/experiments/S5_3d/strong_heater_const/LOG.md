@@ -94,8 +94,26 @@ Interpretations (each recorded here; flag any to Sanaa)
   unless --rungs auto and --window-h auto; shc_dry.slurm carries its own #SBATCH -o; SHC_MANIFEST adds shc.slurm,
   shc_dry.slurm, ltj_checks.py; checktable has an L section.
 
+## D1c. 8 Nov: Sanaa's ruling -- h_RK3 FIXED to the stored H1_64 h (supersedes measuring h at u(0))
+- Dry stage D measured at u(0): h_RK3 1.7367e-4 (15.58 x the stored H1_64 h), acoustic rate 64.0 per unit dt, smax 1.0;
+  that h gives W = 218 and 6 rungs, and the heater heats the core so the u(0) h may leave RK3's stability region for the
+  reference's h/2 leg over the window.
+- Ruling: SHC_64's h_RK3 = ljc.H1_H = 1.1148977326439335e-05 exactly (lowq.CASES H1_64, measured on the hot state of the
+  original strong heater).  W = 3393 h_RK3 (T_window = 3393 H1_H; the setup refuses unless window_rule gives exactly 3393).
+- Code (ljc._setup_heater, SHC_64 only; SHV_64 / TGC_64 unchanged, SHV record byte-identical by test): h and lambda_max
+  are still measured at u(0) and recorded (h_rk3_measured_u0 (+ repr), lambda_max_u0, ratio); then the context is pinned
+  to H1_H (ljc._rebuild_ops, as build_case does), so h_rk3 = H1_H (repr round-trips), and the window, rungs and heat
+  numbers use H1_H.  Record: h_rule 'fixed_stored_H1_64', rules.h_rk3 = the ruling's words.  ic_numbers keeps the u(0)
+  measurement (h_rk3, h_rk3_over_stored_H1_64) and adds h_rk3_used = H1_H.  build_case (every process): the bit-for-bit
+  pin to the record's h stays (sfc.apply_smooth compares h exactly); for SHC the record-only line compares the rebuilt
+  u(0) h with the recorded h_rk3_measured_u0 ("fixed h: measured u(0) h X, pinned to the record h Y") instead of the
+  misleading 'rebuilt h differs' warning.  lamprobe reports lambda h/2, h/4, h/8 with the record h (H1_H).
+- Expected ladder (trimmed rule at the real acoustic rate 64.0): N 212 151 108 77 55 39 28 20 14 10 7 6 5 4 (14 rungs,
+  ~736 steps per arm); the setup record holds the real one.
+- Interpretation 1 of D1 and the D1 / D1b h expectations (h ~1.9e-4, W ~200, ~5 rungs) are superseded.
+
 ## D2. Tests (laptop)
-- test_shc.py 84/84 after D1b (config tasks / deps / commands / LTJ_JOB 3, preflight + budget 0.95 refusal, patches, prefix rule,
+- test_shc.py 86/86 after D1c (config tasks / deps / commands / LTJ_JOB 3, preflight + budget 0.95 refusal, patches, prefix rule,
   foc.arm_rows with both arms, Monitor.dump fix on a first non-finite state, refusals, ltj.wire('3') in a fresh process,
   ljc SHC rules / IC numbers / rung table on a synthetic rate / heater check, SHV record byte-identical to 36da3db4's,
   drywindow, the both-arms report, checktable verdicts).
@@ -117,10 +135,10 @@ Interpretations (each recorded here; flag any to Sanaa)
 - Result: (to be filled by the lane builder: dry job id, summary lines)
 
 ## D4. Wall estimate
-- PLACEHOLDER (lane builder).  CORRECTED basis: h_RK3 ~1.9e-4 at u(0) (heat-dominated core) -> W ~ 200, the reference
-  ~3e3 RK3 steps (h/4 + h/8 + h/2) + 192 warm-up, ~5 rungs per arm (a few hundred steps): minutes to an hour of GPU; the
-  comparator searches dominate.  The earlier figures (W ~ 3393, 14 rungs) assumed the stored H1 h and are withdrawn.  The
-  real h, W and rungs come from the setup record (and the dry D / L stages print them).
+- PLACEHOLDER (lane builder).  Basis after D1c: reference 4 x 3393 = 13 572 RK3 steps at h/4 + 27 144 at h/8 + 6 786 at h/2
+  + 192 warm-up (~4.8e4 RK3 steps, vs SHV's ~7.9e5); each arm ~736 steps over 14 rungs (vs SHV's ~12 300); the comparator
+  searches (RK3 / RK4 near their stability limits over W = 3393, ARK3 / ARK4) dominate.
+- The CPU dry stage L marches the full window (13 764 RK3 steps at 64^3 + 4 power iterations): hours on CPU.
 
 ## D5. Submit lines (lane builder fills in the sha and submits)
 T=/home/sanaamz/s5_trees/<sha>/Stable_implicit_ML_augmented_time_integration_scheme
