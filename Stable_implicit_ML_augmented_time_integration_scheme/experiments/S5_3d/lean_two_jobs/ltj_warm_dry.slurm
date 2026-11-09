@@ -89,12 +89,16 @@ for pat in ark3 ark4 rk3; do
   f=$(ls "$W"/cmds_cmp_TGC_64_${pat}_0.json 2>/dev/null | head -1)
   [ -n "$f" ] || { res "E $pat command line present" 1 0; continue; }
   mapfile -t AV < <($PY -c "import json,sys; [print(x) for x in json.load(open(sys.argv[1]))]" "$f")
-  S5_TEST_STOP_AT_CONTEXT=1 "${AV[@]}" > "$W/E_$pat.log" 2>&1; g=$?
-  echo "---- E $pat (rc $g)"; grep -E "search start|REACHED_CONTEXT|tree check|REFUSED|Traceback" "$W/E_$pat.log" | cut -c1-300
+  # 9 Nov (dry run 28502674): the cmp tasks wire their case from the stored case root (ljc), so they never call
+  # e31ctx.context and S5_TEST_STOP_AT_CONTEXT never fires: the first NEW step count starts a real CPU run (in the
+  # copy).  Bound each command by a wall timeout instead: rc 124 (timed out inside the first new run) or 77 passes.
+  S5_TEST_STOP_AT_CONTEXT=1 timeout ${LTJ_WDRY_E_SECONDS:-420} "${AV[@]}" > "$W/E_$pat.log" 2>&1; g=$?
+  echo "---- E $pat (rc $g)"; grep -E "search start|\[warm\]|REACHED_CONTEXT|tree check|REFUSED|Traceback" "$W/E_$pat.log" | cut -c1-300
   w=$(grep -c "search start: WARM" "$W/E_$pat.log")
-  if [ $pat = rk3 ]; then [ $w = 0 ] || g=93; else [ $w = 1 ] || g=94; fi
-  [ $g = 77 ] && ! grep -q "\[ltj\] tree check: OK" "$W/E_$pat.log" && g=92
-  res "E $pat real entry point to the E31 context (warm line only for ARK3 / ARK4, tree check OK)" $g 77
+  [ $g = 124 ] && g=77
+  if [ $pat = rk3 ]; then [ $w = 0 ] || g=93; else [ $w = 1 ] || g=94; grep -q "\[warm\]" "$W/E_$pat.log" || g=95; fi
+  grep -qE "Traceback|REFUSED" "$W/E_$pat.log" && g=96
+  res "E $pat real entry point, real case wiring, into its first new run (warm lines only for ARK3 / ARK4, no Traceback; 124 counted as 77)" $g 77
 done
 ( cd "$W/out" && find json -type f | sort | xargs sha256sum ) > "$W/after2.sha"
 echo "== E wrote (record only; provenance at the start of a real process): $(diff $W/after.sha $W/after2.sha | grep -c '^>') file(s)"
