@@ -140,3 +140,21 @@ Peak ~0.55-0.6 TB. Switches to shrink: EXACT_DIAG (the y_exact column), RECORD_S
   (c) EXACT_DIAG < 1 (the v1-target diagnostic column y_exact on a fraction of the solves: saves ~5 MB per record
       without it and its exact NK solve);
   (d) RECORD_STATES off (no u* - u_k / Lpt - u_k per record: saves ~10 MB per record; loses A1's stored states).
+
+## D4. 9 Nov: CPU dry run 28498041 (tree 356b3fd2, mit_normal, ~10 min): 17 of 20 OK, 3 failures, all fixed after it
+- OK: v1's test_n2sf (old entry points); body to the preflight (0.92 rc 0, 0.95 rc 4); dryprep; seed; data generation
+  out (TGV16 N 6 and N 5: 7 + 10 usable records, quota met, 0 failed, piece share 1.0); the kill after one target
+  (rc 137) and its resume (rc 0, 1 cache hit); training out killed mid-memmap (137), killed after epoch 0 (137),
+  resumed (0) == the clean twin (weights sha ef6f08b5091b both: resume bit-identical); data in (net in the loop);
+  training in; evalnets (3 nets incl. net A, 34 records, 288 rows); KHr_64 data generation to the GPU context (77).
+- C5 probe on the real 16^3 piece map: jax.jvp AND jax.vjp both fail (ConcretizationTypeError: the map is not
+  traceable); one map 0.032 s, one central-difference tangent 0.161 s (5.0x a map); forward mode at the production pass
+  wall: ~7500 s per record per epoch, ~150 days per epoch at 1760 records (the spec's 31 days assumed tangent = map).
+- FAIL 1, test_n2v2 (2 checks): the git-based old-entry-point / byte-identity checks cannot run in a deployed tree (no
+  git). Fixed: skipped with a SKIP line outside a git repository (laptop: they run, 55/55 OK).
+- FAIL 2, floorprobe rc 1: floor_probe wrote its json into a folder that did not exist (data._wjson does not create it).
+  Fixed (makedirs); the laptop test now writes into a missing folder. The probe itself ran (one march + continuations);
+  the data tasks then used the default floor 3e-11, recorded as 'default'. The measured toy floor is still to come.
+- FAIL 3, report rc 1: the per-run 'windows' table ends with a totals row; the report summed a key that row lacks.
+  Fixed; a laptop test now runs report() on a real write_run summary + a floor json.
+- The disk preflight (c85b0e12) was not in 356b3fd2; the dry run's B section skips it (N2V2_NO_DISKCHECK) from now on.

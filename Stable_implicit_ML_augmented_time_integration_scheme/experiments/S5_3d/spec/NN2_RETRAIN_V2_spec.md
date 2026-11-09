@@ -121,8 +121,9 @@ s, q and every scalar: <= ~45 MB per record at 64^3 (R6). Training reads float32
 supervised" (DAgger-style).** Reverse mode through the piece map is not available: the map is host-driven Python (GMRES
 with float() conversions, the norm-based FD J.f step, admissibility checks), not traceable by jax.vjp (the dry run
 records the exception on the real map). Forward mode needs P x m map tangents per record per epoch: P = 2613, m = 2 ->
-5226; at the production piece pass ~0.29 s on the L40S (KH N 100: ~700 s march, 2418 piece passes) that is ~25 min per
-record per epoch, ~31 days per epoch at 1760 records. The dry run measures the map / tangent walls on the CPU toy and
+5226; measured in the dry run 28498041 (16^3 CPU toy): jax.jvp and jax.vjp of the real map both fail
+(ConcretizationTypeError), one tangent costs 5.0 maps; at the production piece pass ~0.29 s on the L40S (KH N 100: ~700 s
+march, 2418 piece passes) that is ~7500 s per record per epoch, ~150 days per epoch at 1760 records. The dry run measures the map / tangent walls on the CPU toy and
 writes the arithmetic (json/.../n2v2_probe/unroll_probe.json). The supervised round: records made with the out-of-loop
 net in the attempt and in every piece; fit = train + train_loop, select = select + select_loop; warm start from the
 out-of-loop net (its constants), lr / 3, epochs / 2; the parent's epoch-0 select loss recorded; warm worse -> fresh-init

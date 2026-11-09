@@ -616,6 +616,7 @@ def floor_probe(sch, rec, out_json, log=print):
     """review 1a: the floor of the real piece map: every probe piece (accepted fallback pieces of this run, a reservoir)
     continued from its u_acc for FLOOR_PROBE_PASSES passes, no tolerance stop; per piece the plateau = the median
     residual of the passes after its minimum; floor = the median plateau over the pieces.  Written to out_json."""
+    os.makedirs(os.path.dirname(out_json), exist_ok=True)        # dry run 28498041: data._wjson does not create it
     if rec.probe_res is None or not rec.probe_res.items:
         D._wjson(out_json, dict(floor=None, n=0, note="no accepted fallback piece in the probe run"))
         return None

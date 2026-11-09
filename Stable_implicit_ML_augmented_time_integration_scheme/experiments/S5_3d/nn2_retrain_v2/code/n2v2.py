@@ -537,7 +537,8 @@ def report(_a):
                                                                                 m.get("reason")))
                 continue
             rs = m["recorder"]
-            dr = [sum(w["att_dropped"] for w in m["windows"]), sum(w["piece_dropped"] for w in m["windows"])]
+            wins = [w for w in m["windows"] if "window" in w]     # the last entry is the run totals (dry run 28498041)
+            dr = [sum(w["att_dropped"] for w in wins), sum(w["piece_dropped"] for w in wins)]
             lines.append("| %s | %s | %s | %s | %d | %s | %.4f | %d / %d | %d / %d | %d (%d) | %d / %d | %s / %s |" % (
                 phase, m["case"], m["N"], int(m["N"]) in NM.HOLDOUT_RUNGS.get(m["case"], ()), m["drawn"],
                 {k: v["n"] for k, v in m["splits"].items()}, rs["share_att"], rs["gate_open"]["att"],

@@ -343,7 +343,7 @@ check("C1 no placeholder / pass-0 piece / k > kmax / gate-closed record drawn",
           V.eligible_q(s_["sc"]["q_gate"] if s_["sc"]["v2kind"] == "att" else s_["sc"]["q_in"]) and
           int(s_["sc"].get("placeholder", 0)) == 0 for s_ in slots))
 # drop rule inside the recorder
-fp = os.path.join(TMP, "floor.json")
+fp = os.path.join(TMP, "not_yet", "floor.json")               # the probe creates its folder (dry run 28498041)
 fl = V.floor_probe(rs, rec, fp, log=lambda *_: None)
 fj = json.load(open(fp))
 check("review 1a floor probe: %d accepted pieces continued to their plateau, floor %.2e (the stand-in's FD noise ~1e-12 "
@@ -515,9 +515,14 @@ net = Mo.build("N2", NM.ARCH, 23, 5, d=3, seed=0)
 check("C3 dil2t_w8: %d parameters (>= 549 of dil2t), %d MAC per cell, receptive field %d" % (
     net.meta["params"], net.macs_per_point(), net.meta["receptive_field"]),
       net.meta["params"] == 2613 and net.macs_per_point() == 2592 and net.meta["receptive_field"] == 27)
+IN_GIT = subprocess.run(["git", "-C", HERE, "rev-parse", "--git-dir"], capture_output=True, text=True).returncode == 0
+if not IN_GIT:                                              # a deployed tree (ORCD): no git; these two are laptop checks
+    print("SKIP old-entry-point and byte-identity checks: no git repository here (they run on the laptop)", flush=True)
 base = subprocess.run(["git", "-C", HERE, "show", "nn2-smoothflux-retrain-20261108:Stable_implicit_ML_augmented_time_"
                        "integration_scheme/ml3d/g7/models.py"], capture_output=True, text=True)
-if base.returncode == 0:
+if not IN_GIT:
+    pass
+elif base.returncode == 0:
     ns = {"__name__": "models_base", "__file__": Mo.__file__}
     exec(compile(base.stdout, "models_base", "exec"), ns)
     same_archs = {k: v for k, v in Mo.ARCHS.items() if k != "dil2t_w8"} == ns["ARCHS"]
@@ -533,8 +538,9 @@ diff = subprocess.run(["git", "-C", HERE, "diff", "--stat", "nn2-smoothflux-retr
                        os.path.join(V.SI, "integrators"), os.path.join(V.SI, "ml3d", "g7", "train.py"),
                        os.path.join(V.SI, "ml3d", "g7", "data.py"), os.path.join(V.SI, "ml3d", "g7", "features.py")],
                       capture_output=True, text=True)
-check("rhem3.py / every integrators file, ml3d/g7 train.py / data.py / features.py: byte-identical to the base branch",
-      diff.returncode == 0 and diff.stdout.strip() == "")
+if IN_GIT:
+    check("rhem3.py / every integrators file, ml3d/g7 train.py / data.py / features.py: byte-identical to the base branch",
+          diff.returncode == 0 and diff.stdout.strip() == "")
 
 # ================================================================================================ 7. driver: task graph
 import n2v2 as N2  # noqa: E402
@@ -556,6 +562,13 @@ check("A6 the preset is a config value (g10s default, g10 allowed) and names the
       NM.PRESET == "g10s" and NM.ARM_PLAIN == "g10s_plain" and "g10" in NM.PRESETS_ALLOWED and
       subprocess.run([sys.executable, "-B", "-c", "import n2v2_names as M; print(M.ARM_NET)"], cwd=HERE,
                      env=dict(os.environ, N2V2_PRESET="g10"), capture_output=True, text=True).stdout.strip() == "g10_net")
+N2.N.wjson(N2.gen_marker("out", "TGV16", 6), dict(summ, case="TGV16", N=6, phase="out", kind="completed"))
+os.makedirs(os.path.dirname(N2.floor_json("TGV16")), exist_ok=True)
+shutil.copy(fp, N2.floor_json("TGV16"))
+rc_rep = N2.report(None)
+rep_txt = open(os.path.join(N2.N.out_eval(), "md", "N2V2_REPORT.md")).read()
+check("report on a real write_run summary + a floor json (dry run 28498041 crashed on the totals row): rc %s" % rc_rep,
+      rc_rep == 0 and "| out | TGV16 | 6 |" in rep_txt and "TGV16: floor" in rep_txt)
 check("the ladders are v1's (KH 8 rungs, TGV 7) and the held-out rungs are on them",
       N2.ladder("KHr_64") == [100, 80, 65, 50, 40, 33, 25, 20] and N2.ladder("TGVL_64") == [80, 65, 50, 40, 33, 25, 20]
       and all(n in N2.ladder(c) for c in ("KHr_64", "TGVL_64") for n in NM.HOLDOUT_RUNGS[c]))
