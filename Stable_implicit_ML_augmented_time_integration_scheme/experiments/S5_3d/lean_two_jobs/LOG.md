@@ -281,3 +281,47 @@ Spec: experiments/S5_3d/spec/LEAN_TWO_JOBS_spec.md (v1 + Job 1 v2, 6 Nov). Super
   $HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python -B $T/experiments/S5_3d/lean_two_jobs/code/ltj_sched.py reset-failed --state $R/state)
 - Standing rule (INCIDENT_LOG): every dry run exercises each task type's REAL entry point; a provenance line "loaded
   from outside the stamped tree" for integrators / ml3d is a defect, not a note.
+
+## D11. 9 Nov: ARK3 / ARK4 warm-started equal-error search (Sanaa, option A) -- built, NOT deployed, NOT submitted
+(Asked for as "D10"; D10 already exists, so this is D11.)
+- Why: job 28252585 (ltj1_3d, tree fb21a303, run_ltj1t) spends 6-19 ARK3 / ARK4 runs per rung at ~2 h each; the
+  TGC_64 ARK3 / ARK4 error curves are monotone at every measured point.  RK3 / RK4 sit on a jagged stability cliff
+  (a different start can change the pair): they keep the cold search, unchanged.
+- Commit 611337bb (branch ark-warmstart-20261109 off 728a2231, so rhem3 / g10 = the running tree's): ltj_warm.py +
+  ltj.py search_start(); hfa.py / foc.py NOT edited (their sha gates hold).  Job-1 config adds `--search-start warm`
+  to the ARK3 and ARK4 commands only; ltj.py strips it and swaps hfa.search in that process.
+  Rule: guess N*_prev (e_prev / e)^(1/p), p 3 / 4, from the nearest finished rung (same case, comparator, norm,
+  window); runs on disk = cache; secant / bisection to the same measured pair (N* meets, N*-1 misses) + the N*-2 check
+  run.  No finished rung, unclosed, N*-1 breaks, or ANY measured run inconsistent with the pair -> hfa.search cold
+  from the arm's N, unchanged; the match JSON records search_start, warm_fallback, warm_attempt (record only).
+- Tests (laptop): test_ltj_warm 62/62, test_ltj 79/79.  Replay of the measured TGC_64 rel l2 probes (warm guess
+  values between measured points are log-log interpolated; every pair and N*-2 is a measured run):
+    ARK3 rung 1821: cold 9906 (6 runs), warm = cold (first rung)   ARK3 rung 1300: 9633 / 9633, 6 -> 3 runs (13.1 -> 6.6 h)
+    ARK4 rung 1821: cold 5604 (6 runs), warm = cold (first rung)   ARK4 rung 1300: 5482 / 5482, 6 -> 4 runs (10.9 -> 8.2 h)
+                                                                   ARK4 rung  929: 5075 / 5075, 6 -> 4 runs ( 9.9 -> 7.6 h)
+- Fresh review (one agent, diff + spec only): no blocker; minor: stale ltj.py hash in LTJ_MANIFEST (fixed before
+  commit); residual risk only on a multi-crossing curve (watch warm_fallback / non_monotone); the swap's reach into the
+  real hfa.ark3 / foc.cmp is covered by the dry run (stage D), not by laptop tests.
+- PENDING (ORCD socket down at 13:5x 9 Nov, orcd_safe exit 99): deploy, then the CPU dry run on a COPY of run_ltj1t:
+    bash <scratchpad>/deploy_safe.sh --wt <worktree> --ref 611337bb --dest s5_trees/611337bb   (ORCD_TIMEOUT=1800)
+    T=/home/sanaamz/s5_trees/611337bb/Stable_implicit_ML_augmented_time_integration_scheme
+    cd $T/experiments/S5_3d/lean_two_jobs && sbatch --export=ALL,S5_CODE_ROOT=$T ltj_warm_dry.slurm
+  Pass = A1/A2 rc 0, D every ARK3 / ARK4 command rc 78 or 0 with a [warm] line naming the previous rung, copy
+  byte-identical, E ARK3 / ARK4 / RK3 rc 77 (WARM line for ARK3 / ARK4 only, tree check OK).
+- READY resubmit (do NOT run until the verifiers pass and Sanaa says so; same script and flags as 28252585):
+  scancel 28252585; then, once ltj1_3d has left the queue:
+  P=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs; R=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/lean_two_jobs/run_ltj1t; T=/home/sanaamz/s5_trees/611337bb/Stable_implicit_ML_augmented_time_integration_scheme; squeue -h -u $USER -n ltj1_3d | grep -q . && echo "STOP: ltj1_3d still queued/running" || { ls $R/state/rc; cd $T/experiments/S5_3d/lean_two_jobs && sbatch -p mit_preemptable --exclude=node3006,node4207 -o $R/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,LTJ_OUT=$R,LTJ_WORK=$P/work/run_ltj1t,LTJ_LASTFIELD=$P/lastfield/run_ltj1t,LTJ_MON=$P/monitor/run_ltj1t,LTJ_DUMP=$P/dumps/run_ltj1t,LTJ_CASE_ROOT=$P/cases/run_ltj1t,LTJ_PRICE_ROOT=$P/prices/run_ltj1t ltj1.slurm; }
+  (--requeue, the L40S request, 2-00:00:00 and USR1@900 come from ltj1.slurm itself; reset-failed only if a marker
+  with rc != 0 is listed: $HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python -B $T/experiments/S5_3d/lean_two_jobs/code/ltj_sched.py reset-failed --state $R/state)
+  Check the flags against `scontrol show job 28252585` before use (not verified: ORCD was down).
+- Expected first lines that prove a resume:
+    main log:  == lean job 1  tree /home/sanaamz/s5_trees/611337bb/... (611337bb...)  out .../run_ltj1t ...
+               == lean_two_jobs manifest: ok (8 files)
+               [sched ...] launch cmp:TGC_64:ark3 / cmp:TGC_64:ark4 / ... (NO launch of the rc-0 setup / prices / ref /
+               arms tasks: their markers are kept)
+    task log (log/task_cmp_TGC_64_ark3.log):
+               [ltj HH:MM:SS] search start: WARM for TGC_64 ARK3 rel_l2 (variant cold, window <W>; runs .../ark3/TGC_64__T<W>; ...)
+               [ltj HH:MM:SS] [warm] TGC_64 ARK3 rel_l2 rung N_arm 929 (e 8.42e-10): from rung N_arm 1300 (N* 9633, e 6.45e-10), p 3 -> guess N ...; <n> runs on disk
+               (rungs 1821 and 1300 print nothing: their match JSONs exist and are skipped; 8350 / 8699 load from disk)
+    task log (log/task_cmp_TGC_64_ark4.log): the same with ARK4, rung N_arm 663, from rung N_arm 929 (N* 5075), p 4.
+    RK3 / RK4 task logs: no "search start: WARM" line.
