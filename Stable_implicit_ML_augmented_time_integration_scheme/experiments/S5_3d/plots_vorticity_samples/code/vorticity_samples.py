@@ -81,14 +81,26 @@ def omega_z(U):
     return d4(v, 0, dx) - d4(u, 1, dx)
 
 
+def mid_slices(U):
+    """omega_z on the three mid-planes, array order: (wz[IDX,:,:], wz[:,IDX,:], wz[:,:,IDX])."""
+    wz = omega_z(U)
+    return wz[IDX, :, :].copy(), wz[:, IDX, :].copy(), wz[:, :, IDX].copy()
+
+
 def render(run, U, t_file, out):
     assert abs(t_file - run["t"]) < 1e-12, (t_file, run["t"])
-    wz = omega_z(U)
+    return render_slices(run, *mid_slices(U), out)
+
+
+def render_slices(run, s_x, s_y, s_z, out, vmax=None):
+    """Draw the approved layout from the three mid-plane slices; vmax=None: symmetric scale = this frame's max |omega_z|
+    (the stills); a number: that fixed scale (the movies)."""
     # panel images, [row = vertical axis, col = horizontal axis]
-    sx = wz[IDX, :, :].T     # x = 1/2: horizontal y, vertical z
-    sy = wz[:, IDX, :].T     # y = 1/2: horizontal x, vertical z
-    sz = wz[:, :, IDX].T     # z = 1/2: horizontal x, vertical y
-    vmax = float(max(np.abs(sx).max(), np.abs(sy).max(), np.abs(sz).max()))
+    sx = s_x.T     # x = 1/2: horizontal y, vertical z
+    sy = s_y.T     # y = 1/2: horizontal x, vertical z
+    sz = s_z.T     # z = 1/2: horizontal x, vertical y
+    if vmax is None:
+        vmax = float(max(np.abs(sx).max(), np.abs(sy).max(), np.abs(sz).max()))
     norm = colors.Normalize(-vmax, vmax)
     cmap = plt.get_cmap("seismic")
 
@@ -127,7 +139,7 @@ def render(run, U, t_file, out):
     e = np.linspace(0, 1, N_GRID + 1)
     kw = dict(rstride=1, cstride=1, shade=False, linewidth=0, antialiased=False)
     H2 = N_GRID // 2
-    for axis, sl in ((0, wz[IDX, :, :]), (1, wz[:, IDX, :]), (2, wz[:, :, IDX])):
+    for axis, sl in ((0, s_x), (1, s_y), (2, s_z)):
         fc = cmap(norm(sl))
         for qa in ((0, H2), (H2, N_GRID)):
             for qb in ((0, H2), (H2, N_GRID)):
