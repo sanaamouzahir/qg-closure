@@ -31,6 +31,9 @@ import numpy as np
 FRAMEWORK = 'jax-g7port'
 ARCHS = {'dil2t': [(2, 1), (2, 4), (None, 8)], 'dil4': [(4, 1), (4, 2), (4, 4), (None, 8)], 'tiny': [(3, 1), (None, 1)],
          'small': [(4, 1), (4, 1), (None, 1)]}                     # 1-D models.py:18, verbatim
+# NN2 retrain v2 (spec NN2_RETRAIN_V2 C3, 9 Nov): dil2t at hidden width 8 (same dilations / receptive field 27).  Additive:
+# used only when named (--arch dil2t_w8); every arch above and the TORCH_INIT table are unchanged.
+ARCHS['dil2t_w8'] = [(8, 1), (8, 4), (None, 8)]
 K = 3                                                               # 1-D kernel size (models.py:25)
 FORMS = ('sep', 'full')
 DEFAULT_FORM = 'sep'

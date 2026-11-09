@@ -1,0 +1,521 @@
+"""n2v2.py -- the driver of NN2 training v2, ONE GPU job (spec experiments/S5_3d/spec/NN2_RETRAIN_V2_spec.md; decisions
+../LOG.md).  Thin: the scheme / run path is v1's (nn2_smoothflux_retrain/code/n2sf.py, imported as N: ltj -> sfc -> foc ->
+hfa arms ARM_PLAIN / ARM_NET -> rhem3 preset g10s, halves, NN2 in the pieces; the smooth flux + smooth positivity
+installed in every process with the install check), with v2's recorder / draw / targets / records (n2v2_data) and v2's
+training and EV tables (n2v2_train).  n2sf.py's environment names are kept (N2SF_OUT, N2SF_POOL, N2SF_SRC_OUT,
+N2SF_SRC_WORK; n2v2_body.sh points them at this study's folders); v1's model names are replaced in-process
+(N.NAME = n2v2_out / n2v2_in) so v1's net resolver / arm ids serve the v2 nets.
+Commands (one task type each):
+  python -B n2v2.py config --py PY --write CFG.json             the scheduler config (no jax)
+  python -B n2v2.py seed                                        v1's seed: reference records (+ v1's comparison copies)
+  <jax py> -B n2v2.py gen --phase out|in --case C               data: one case's ladder, records to POOL/records_v2
+  <jax py> -B n2v2.py train --which out|in                      training (out of loop; "data with the parent net in
+                                                                the loop, supervised" round)
+  <jax py> -B n2v2.py evalnets                                  C7: one EV function on v2 / v1 / A / B nets, every split
+  python -B n2v2.py report                                      tables (no jax)
+  <jax py> -B n2v2.py dryprep                                   N2SF_DRY=1 only: v1's toy reference record
+Test-only environment (the CPU dry run): N2SF_DRY=1 (the TGV16 toy), N2V2_DRY_WINDOW / N2V2_DRY_LADDER, N2V2_PER_WINDOW,
+N2V2_EPOCHS, N2V2_UNROLL_PROBE=1 (C5 probe after the first data run), N2V2_KILL_AFTER_TARGETS / N2V2_KILL_AFTER_EPOCH /
+N2V2_KILL_IN_MEMMAP (die with 137 like a preempted task: the restart path), N2V2_MODEL_TAG (a twin model name).
+Exit 0 ok; 1 failed; 2 refused."""
+import glob
+import json
+import os
+import shutil
+import sys
+import time
+
+CODE = os.path.dirname(os.path.abspath(__file__))
+STUDY = os.path.dirname(CODE)
+S5 = os.path.dirname(STUDY)
+SI = os.path.dirname(os.path.dirname(S5))
+while SI in sys.path:                                          # stamped tree FIRST
+    sys.path.remove(SI)
+sys.path.insert(0, SI)
+V1_CODE = os.path.join(S5, "nn2_smoothflux_retrain", "code")
+for _d in (V1_CODE, CODE):
+    if _d not in sys.path:
+        sys.path.insert(1, _d)
+import n2sf as N  # noqa: E402  (v1 driver: ltj / sfc / foc / hfa, no jax at import)
+import n2v2_data as V  # noqa: E402
+import n2v2_names as NM  # noqa: E402
+
+L, S, H, F = N.L, N.S, N.H, N.F
+N.NAME = {"out": "n2v2_out", "in": "n2v2_in"}                  # v1's resolver / arm ids serve the v2 nets
+CASES = N.CASES
+DECLARED_MIB = {"seed": 1024, "gen": 16384, "train": 24576, "evalnets": 8192, "report": 1024}
+_GEN = {"run": None}
+say = N.say
+Refused = N.Refused
+
+
+def dry():
+    return N.dry()
+
+
+if dry():                                                      # the toy's window / ladder (test switches; v1's n2sf_dry_pieces)
+    N.DRY_W = V.env_int("N2V2_DRY_WINDOW", 60)
+    N.DRY_N = int(os.environ.get("N2V2_DRY_LADDER", "6,5").split(",")[0])
+
+
+def ladder(case):
+    if dry():
+        return [int(x) for x in os.environ.get("N2V2_DRY_LADDER", "6,5").split(",")]
+    return list(N.LADDERS[case][1])
+
+
+N.ladder = ladder                                              # n2sf.ladder_argv / waitdata read it at call time
+
+
+def records_root():
+    return os.path.join(N.pool(), "records_v2")
+
+
+def cache_root():
+    return os.path.join(N.pool(), "target_cache_v2")
+
+
+def models_root():
+    return N.models_root()
+
+
+def model_name(which):
+    tag = os.environ.get("N2V2_MODEL_TAG", "")
+    return N.NAME[which] + (("_" + tag) if tag else "")
+
+
+def gen_marker(phase, case, Nn):
+    return os.path.join(N.jroot(N.out_gen(phase)), "n2v2_gen", "%s_N%04d.json" % (case, int(Nn)))
+
+
+def jdir(*p):
+    return os.path.join(N.jroot(N.out_eval()), *p)
+
+
+# ------------------------------------------------------------------------------------------------ gen
+def install_gen_hooks(phase, net_meta):
+    """v1's hook structure (n2sf.install_gen_hooks) with the v2 recorder: the recorder in the arm's scheme (nnj.scheme,
+    after hfa's wiring); the macro step's start time set before every step (one window / split per step); after a
+    finished run the v2 draw / targets / records (n2v2_data.write_run) and the gen marker"""
+    import nnj as NJ
+    H.wire_scheme()
+    if getattr(NJ.scheme, "_n2v2", False):
+        return
+    inner = NJ.scheme
+
+    def scheme_gen(case, **kw):
+        sch = inner(case, **kw)
+        g = _GEN["run"]
+        if g is None:
+            return sch
+        if g.get("sch") is not None:
+            g["extra_schemes"] += 1
+            return sch
+        g["sch"] = sch
+        rec = V.V2Recorder(g["spool"], float(sch.fields.g), g["key"], g["t0"], g["T"], phase, parent_dt=g["dt"],
+                           sch_ref=lambda: sch)
+        sch.data_recorder = rec
+        g["rec"] = rec
+        st0, step0 = sch.start_ramp1d, sch.step
+
+        def start(u0, t0, dt):
+            rec.step_t = float(t0)
+            S_, recs = st0(u0, t0, dt)
+            rec.confirm_start(S_)
+            g["nsteps"] += len(recs)
+            return S_, recs
+
+        def step(S_, dt, tight=False):
+            rec.step_t = float(S_["t"])
+            S2, r = step0(S_, dt, tight=tight)
+            rec.parent_dt = float(dt)
+            rec.confirm(S_, S2, r.get("kind") == "three_step", True, dt)
+            g["nsteps"] += 1
+            return S2, r
+        sch.start_ramp1d, sch.step = start, step
+        return sch
+    scheme_gen._n2v2 = True
+    NJ.scheme = scheme_gen
+    orig = H.one_run
+
+    def one_run_gen(case, sname, M, Nn, mon, rel, extra):
+        cend = float(case.spec["cend"])
+        dt = cend * float(case.h) / int(Nn)
+        g = dict(spool=os.path.join(N.pool(), "spool_v2", phase, case.name, "N%04d" % int(Nn)),
+                 key="%s/%s/N%04d" % (phase, case.name, int(Nn)), nsteps=0, sch=None, rec=None, extra_schemes=0,
+                 t0=float(case.t0), T=float(case.t0) + cend * float(case.h), dt=dt)
+        shutil.rmtree(g["spool"], ignore_errors=True)
+        os.makedirs(g["spool"])
+        _GEN["run"] = g
+        try:
+            row, kind = orig(case, sname, M, Nn, mon, rel, extra)
+        finally:
+            _GEN["run"] = None
+        if kind == "completed" and g["rec"] is not None and g["sch"] is not None:
+            info = dict(case=case.name, phase=phase, arm=extra.get("arm"), arm_id=extra.get("arm_id"), N=int(Nn),
+                        dt_over_h_rk3=dt / float(case.h),
+                        smooth_flux=dict((getattr(case, "sfc", None) or {}).get("install") or {},
+                                         d_repr=(getattr(case, "sfc", None) or {}).get("d_repr")),
+                        scheme_options={k: (v if not callable(v) else "callable")
+                                        for k, v in sorted(g["sch"].o.items()) if k != "inloop_record"},
+                        install_check=list(N.GEN_REC["install"]), extra_schemes=g["extra_schemes"])
+            probe = probe_unroll if (os.environ.get("N2V2_UNROLL_PROBE") == "1" and not _PROBED) else None
+            summ = V.write_run(g["sch"], g["rec"], records_root(),
+                               os.path.join(cache_root(), phase, case.name, "N%04d" % int(Nn)), case.name, Nn, phase, dt,
+                               info, net_meta, log=say, probe=probe)
+            summ["drawn"] = True
+        else:
+            summ = dict(drawn=False, reason="run %s (nothing is drawn from a run that did not finish)" % kind)
+        summ.update(extra_schemes=g["extra_schemes"], steps_seen=g["nsteps"])
+        shutil.rmtree(g["spool"], ignore_errors=True)
+        row["n2v2_data"] = {k: v for k, v in summ.items() if k in ("drawn", "key", "splits", "recorder", "windows")}
+        N.wjson(gen_marker(phase, case.name, Nn), dict(summ, case=case.name, N=int(Nn), phase=phase, kind=kind,
+                                                        err_T_rel_l2=row.get("err_T_rel_l2"), nsubfb=row.get("nsubfb"),
+                                                        utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+        return row, kind
+    H.one_run = one_run_gen
+
+
+def stale_rows(phase, case, aid, Ns):
+    """an hfa row without our marker (a kill between the two, or an older code's row) is moved aside: the rung reruns"""
+    moved = []
+    for Nn in Ns:
+        p = H.run_path(N.out_gen(phase), aid, case, Nn)
+        if os.path.exists(p) and not os.path.exists(gen_marker(phase, case, Nn)):
+            os.replace(p, p[:-5] + ".no_n2v2_records.bak")
+            moved.append(Nn)
+    return moved
+
+
+def gen(a):
+    """one case's ladder: phase out = ARM_PLAIN (no net), phase in = ARM_NET with the v2 out-of-loop net in the attempt
+    and in every piece; every rung's records through n2v2_data.write_run"""
+    phase, case = a.phase, a.case
+    if phase not in ("out", "in") or case not in N.cases():
+        raise Refused("gen --phase out|in --case %s" % (N.cases(),))
+    net_args, net_meta, aid = [], None, N.gen_aid(NM.ARM_PLAIN, case)
+    if phase == "in":
+        d, sha, net_meta = N.resolve_net("out")
+        net_args = ["--net", d, "--expect-sha", sha]
+        aid = N.gen_aid(H.arm_id(NM.ARM_NET, sha), case)
+    Ns = ladder(case)
+    moved = stale_rows(phase, case, aid, Ns)
+    install_gen_hooks(phase, net_meta)
+    N.install_verified_flux()
+    arm = NM.ARM_NET if phase == "in" else NM.ARM_PLAIN
+    rc = L.main(["arms", "--out", N.out_gen(phase), "--work", N.src_work(), "--case", case, "--arm", arm] + net_args +
+                N.ladder_argv(case))
+    done = [Nn for Nn in Ns if os.path.exists(gen_marker(phase, case, Nn))]
+    N.wjson(os.path.join(N.jroot(N.out_gen(phase)), "n2v2_gen", "%s__summary.json" % case),
+            dict(case=case, phase=phase, arm=arm, arm_id=aid, ladder=Ns, rungs_with_marker=done, moved_aside=moved, rc=rc,
+                 loop_net=net_meta, install_check=N.GEN_REC["install"], dry=dry(), holdout=NM.HOLDOUT_RUNGS.get(case),
+                 utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+    say("gen %s %s: rc %s, data markers %s of %s" % (phase, case, rc, done, Ns))
+    return 0 if (rc == 0 and len(done) == len(Ns)) else 1
+
+
+# ------------------------------------------------------------------------------------------------ C5 probe (dry run)
+_PROBED = []
+T_PASS_PROD_S = 0.29          # the production piece-pass wall on the L40S: KH N 100 plain, ~700 s march (v1 LOG D1) for
+#                               2418 piece passes (run5 arms table, 9 Nov report): an order-of-magnitude figure
+N_FIT_PLANNED = 1760          # spec C4 (11 training-rung runs x 160 records)
+
+
+def probe_unroll(sch, rec, slots):
+    """C5 measurement on the real piece map of this run (record only): wall of one frozen-L piece map G(u) and of one
+    tangent J v (central differences = 2 maps), and whether jax can differentiate the map (jax.jvp / jax.vjp of G); the
+    forward-mode cost arithmetic of an m = 2 unrolled loss.  json/.../n2v2_probe/unroll_probe.json"""
+    import numpy as np
+    from ml3d.g7 import models as Mo
+    _PROBED.append(1)
+    out = dict(rule="spec NN2_RETRAIN_V2 C5", case=rec.key, ok=False)
+    try:
+        sl = next((s for s in slots if s["sc"].get("v2kind") == "piece"), None)
+        if sl is None:
+            out["note"] = "no piece record in this run"
+        else:
+            import jax
+            c = V.D.load_ctx(os.path.join(rec.d, sl["ctx"]))
+            xp, p = sch.p.xp, sch.p
+            setup, G, _ = sch._onestep_ops(xp.asarray(c["u0"]), float(c["t0"]), float(c["h"]))
+            setup(xp.asarray(c["Lpts"][int(c["L_final"])]))
+            u = xp.asarray(c["uP"])
+            v = G(u)
+            float(p.norm(v))
+            tg = []
+            for _ in range(3):
+                t0 = time.perf_counter()
+                float(p.norm(G(u)))
+                tg.append(time.perf_counter() - t0)
+            e = 1e-5 * (1.0 + float(p.norm(u))) / max(float(p.norm(v)), 1e-300)
+            t0 = time.perf_counter()
+            float(p.norm((G(u + e * v) - G(u - e * v)) * (0.5 / e)))
+            tj = time.perf_counter() - t0
+            res = {}
+            for name, fn in (("jax.jvp", lambda: jax.jvp(G, (u,), (v,))), ("jax.vjp", lambda: jax.vjp(G, u))):
+                try:
+                    fn()
+                    res[name] = "OK (differentiable)"
+                except Exception as ex:                       # noqa: BLE001  the finding itself
+                    res[name] = "%s: %s" % (type(ex).__name__, str(ex).splitlines()[0][:300] if str(ex) else "")
+            P = int(Mo.build("N2", NM.ARCH, 23, 5, d=3, seed=0).meta["params"])
+            ratio = tj / max(float(np.median(tg)), 1e-12)
+            m = 2
+            per_rec = P * m * ratio * T_PASS_PROD_S
+            out.update(ok=True, grid=list(np.shape(c["u0"])), t_map_s=tg, t_tangent_cd_s=tj, tangent_over_map=ratio,
+                       autodiff=res, params=P, m=m, t_pass_prod_s=T_PASS_PROD_S,
+                       t_pass_prod_source="v1 LOG D1 (~700 s march per KH run) / run5 arms table (2418 piece passes, KH N 100)",
+                       forward_mode_per_record_epoch_s=per_rec, n_fit=N_FIT_PLANNED,
+                       forward_mode_per_epoch_days=per_rec * N_FIT_PLANNED / 86400.0,
+                       verdict=("unrolled training through the real piece map: reverse mode %s; forward mode needs P x m = %d "
+                                "map tangents per record per epoch (~%.0f s), ~%.1f days per epoch at %d records: "
+                                "infeasible on one L40S; the on-policy (DAgger-style) round is kept" % (
+                                    "NOT available (" + res["jax.vjp"][:80] + ")" if not res["jax.vjp"].startswith("OK")
+                                    else "traceable", P * m, per_rec, per_rec * N_FIT_PLANNED / 86400.0, N_FIT_PLANNED)))
+    except Exception as ex:                                   # noqa: BLE001  record only
+        out["error"] = "%s: %s" % (type(ex).__name__, str(ex)[:400])
+    N.wjson(os.path.join(N.jroot(N.out_gen("out")), "n2v2_probe", "unroll_probe.json"), out)
+    say("unroll probe: %s" % (out.get("verdict") or out.get("error") or out.get("note")))
+
+
+# ------------------------------------------------------------------------------------------------ train
+def epochs():
+    return V.env_int("N2V2_EPOCHS", 2 if dry() else NM.EPOCHS)
+
+
+def train(a):
+    import n2v2_train as TR
+    if a.which not in ("out", "in"):
+        raise Refused("train --which out|in")
+    kill = os.environ.get("N2V2_KILL_AFTER_EPOCH")
+    stop_after = int(kill) if kill not in (None, "") else None
+    logp = jdir("n2v2_train", "%s.log" % model_name(a.which))
+    os.makedirs(os.path.dirname(logp), exist_ok=True)
+
+    class Tee:
+        def __init__(self, fh):
+            self.fh = fh
+
+        def write(self, s):
+            sys.stdout.write(s)
+            self.fh.write(s)
+
+        def flush(self):
+            sys.stdout.flush()
+            self.fh.flush()
+    with open(logp, "a") as fh:
+        log = Tee(fh)
+        try:
+            if a.which == "out":
+                net, m = TR.train_out(records_root(), models_root(), model_name("out"), epochs=epochs(), log=log,
+                                      stop_after=stop_after)
+            else:
+                d, _sha, _m = N.resolve_net("out")
+                net, m = TR.train_in(records_root(), models_root(), model_name("in"), d, epochs=epochs(), log=log,
+                                     stop_after=stop_after)
+        except SystemExit as ex:
+            say("train %s: refused: %s" % (a.which, ex))
+            return 2
+    if m is None:
+        say("train %s: N2V2_KILL_AFTER_EPOCH=%s reached: exit 137 (restart test)" % (a.which, kill))
+        sys.stdout.flush()
+        os._exit(137)
+    rec = dict(which=a.which, model=os.path.join(models_root(), model_name(a.which)), weights_sha256=m["weights_sha256"],
+               best_val=m["best_val"], zero_net_val=m["zero_net_val"], best_epoch=m["best_epoch"],
+               params=net.meta.get("params"), macs_per_point=m["macs_per_point"], data=m["data"],
+               selection=m.get("selection"), utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    N.wjson(jdir("n2v2_train", "%s.json" % model_name(a.which)), rec)
+    say("train %s: %s sha %s best val %.4e (zero %.4e)" % (a.which, rec["model"], m["weights_sha256"][:12], m["best_val"],
+                                                           m["zero_net_val"]))
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------ evalnets (C7)
+def compare_nets():
+    """{label: dir}: the v2 nets of this job + N2V2_COMPARE_NETS ('label=dir,label=dir': v1 out / in, nets A / B)"""
+    out = {}
+    for w in ("out", "in"):
+        d = os.path.join(models_root(), model_name(w))
+        if os.path.exists(os.path.join(d, "manifest.json")):
+            out["v2_" + w] = d
+    for item in [x for x in os.environ.get("N2V2_COMPARE_NETS", "").split(",") if x.strip()]:
+        lab, d = item.split("=", 1)
+        out[lab.strip()] = d.strip()
+    return out
+
+
+def evalnets(_a):
+    import hashlib
+    import numpy as np
+    from ml3d.g7 import features as Fe
+    from ml3d.g7 import models as Mo
+    import n2v2_train as TR
+    nets, info = {}, {}
+    for lab, d in compare_nets().items():
+        try:
+            m = Mo.load_manifest(d)
+            with open(os.path.join(d, "weights.pkl"), "rb") as fh:
+                sha = hashlib.sha256(fh.read()).hexdigest()
+            want = NM.COMPARE_SHA.get(lab)
+            ok = m.get("features_version") == Fe.FEATURES_VERSION and int(m.get("cin", 0)) == 23 and \
+                int(m.get("cout", 0)) == 5 and m.get("consts")
+            info[lab] = dict(dir=d, sha256=sha, expected_prefix=want, sha_ok=(None if want is None else sha.startswith(want)),
+                             arch=m.get("arch"), params=m.get("params"), features_version=m.get("features_version"),
+                             comparable=bool(ok))
+            if not ok:
+                continue
+            net = Mo.load_net(d)
+            nets[lab] = (TR.predictor(net), (np.asarray(m["consts"][0]), np.asarray(m["consts"][1])))
+        except Exception as ex:                               # noqa: BLE001  record: a missing comparison net
+            info[lab] = dict(dir=d, error="%s: %s" % (type(ex).__name__, str(ex)[:300]))
+    splits = [s for s in NM.SPLITS] + [s + "_loop" for s in NM.SPLITS]
+    recs = list(V.iter_records(records_root(), splits))
+    say("evalnets: %d nets (%s), %d records" % (len(nets), sorted(nets), len(recs)))
+    res = TR.ev_tables(nets, recs, list(NM.TARGET_COLUMNS))
+    res["nets"] = info
+    N.wjson(jdir("n2v2_eval", "ev_tables.json"), res)
+    rows = []
+    for lab, cols in res["tables"].items():
+        for col, groups in cols.items():
+            for g, ws in groups.items():
+                for wk, v in ws.items():
+                    rows.append([lab, col, g, wk, v["n"], v["EV0"], v["EVm"], v["mse"], v["zero"]])
+    p = jdir("n2v2_eval", "ev_tables.csv")
+    with open(p + ".tmp", "w") as fh:
+        fh.write("net,target_column,group(split|case|rung|third|kind),weighting,n_records,EV0,EVm,mse,zero_mse\n")
+        for r in rows:
+            fh.write(",".join("not recorded" if x is None else str(x) for x in r) + "\n")
+    os.replace(p + ".tmp", p)
+    say("evalnets: %d rows -> %s" % (len(rows), p))
+    return 0 if nets else 1
+
+
+# ------------------------------------------------------------------------------------------------ report (no jax)
+def report(_a):
+    """md/N2V2_REPORT.md + csv: data per case x rung x window x kind (counts, share, drops, d_tight vs d_rec), training
+    (per net: records, best / zero val, epoch, selection), the EV tables (per net x column x split x case x rung)"""
+    lines = ["# NN2 training v2: report (spec NN2_RETRAIN_V2)", "", "Never pooled across cases.  Splits: train = fit; "
+             "select = early stopping / selection (NOT a test); test_rung / test_both = the reported tests.  Preset %s."
+             % NM.PRESET, "", "## 1. Data per case x rung (both phases)", "",
+             "| phase | case | rung | held out | records | splits | share_att | gate-open att / piece | dropped att / "
+             "piece | solves (cache hits) | pieces with <= 2 passes / all | d_tight vs d_rec median / max |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for phase in ("out", "in"):
+        for mk in sorted(glob.glob(os.path.join(N.jroot(N.out_gen(phase)), "n2v2_gen", "*_N*.json"))):
+            m = json.load(open(mk))
+            if not m.get("drawn"):
+                lines.append("| %s | %s | %s | | not drawn (%s) | | | | | | | |" % (phase, m.get("case"), m.get("N"),
+                                                                                m.get("reason")))
+                continue
+            rs = m["recorder"]
+            dr = [sum(w["att_dropped"] for w in m["windows"]), sum(w["piece_dropped"] for w in m["windows"])]
+            lines.append("| %s | %s | %s | %s | %d | %s | %.4f | %d / %d | %d / %d | %d (%d) | %d / %d | %s / %s |" % (
+                phase, m["case"], m["N"], int(m["N"]) in NM.HOLDOUT_RUNGS.get(m["case"], ()), m["drawn"],
+                {k: v["n"] for k, v in m["splits"].items()}, rs["share_att"], rs["gate_open"]["att"],
+                rs["gate_open"]["piece"], dr[0], dr[1], m["n_solves"], m["cache_hits"], rs["piece_npass_le2"],
+                rs["n_fallback_pieces"], m.get("d_tight_vs_rec_median"), m.get("d_tight_vs_rec_max")))
+    lines += ["", "## 2. Training", ""]
+    for p in sorted(glob.glob(jdir("n2v2_train", "*.json"))):
+        t = json.load(open(p))
+        lines.append("- %s: %s, sha %s, best val %.4e at epoch %s, zero net %.4e (EV0_w on the stop set %.3f); fit %s / "
+                     "stop %s records; selection %s" % (
+                         t["which"], t["model"], t["weights_sha256"][:12], t["best_val"], t["best_epoch"], t["zero_net_val"],
+                         1 - t["best_val"] / t["zero_net_val"] if t["zero_net_val"] else float("nan"),
+                         t["data"].get("n_fit"), t["data"].get("n_stop"), (t.get("selection") or {}).get("reason")))
+    lines += ["", "## 3. Explained fraction (C7), weight_w, per net x column x split x case x rung", ""]
+    ep = jdir("n2v2_eval", "ev_tables.json")
+    if os.path.exists(ep):
+        ev = json.load(open(ep))
+        lines.append(ev["rule"])
+        lines.append("")
+        lines.append("| net | column | group | n | EV0 | EVm |")
+        lines.append("|---|---|---|---|---|---|")
+        for lab, cols in ev["tables"].items():
+            for col, groups in cols.items():
+                for g, ws in groups.items():
+                    v = ws.get("weight_w") or {}
+                    f = lambda x: "not recorded" if x is None else "%.3f" % x                      # noqa: E731
+                    lines.append("| %s | %s | %s | %s | %s | %s |" % (lab, col, g, v.get("n"), f(v.get("EV0")),
+                                                                     f(v.get("EVm"))))
+        lines += ["", "Nets: " + json.dumps(ev.get("nets"), default=str)]
+    else:
+        lines.append("not recorded (evalnets did not finish)")
+    pr = os.path.join(N.jroot(N.out_gen("out")), "n2v2_probe", "unroll_probe.json")
+    if os.path.exists(pr):
+        lines += ["", "## 4. Unroll probe (C5)", "", json.dumps(json.load(open(pr)), indent=1, default=str)]
+    p = os.path.join(N.out_eval(), "md", "N2V2_REPORT.md")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    say("report: %s (%d lines)" % (p, len(lines)))
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------ config (no jax)
+def task_config(py, max_procs=8, budget=0.92, margin=2048):
+    me = os.path.abspath(__file__)
+    Lc = lambda *x: [py, "-B", me] + [str(y) for y in x]                    # noqa: E731
+    T = []
+    envd = {"FOC_WALL_CONDITION": "shared GPU (n2v2 job: up to %d processes on one L40S, admitted by measured memory)"
+                                  % max_procs, "LTJ_JOB": "2"}
+    logd = os.path.join(N.out_eval(), "log")
+
+    def add(tid, typ, deps, cmds, **kw):
+        T.append(dict(id=tid, type=typ, deps=list(deps), cmds=cmds, env=envd, cwd=SI, exclusive=False,
+                      log=os.path.join(logd, "task_%s.log" % tid.replace(":", "_")), **kw))
+    cs = N.cases()
+    add("seed", "seed", [], [Lc("seed")])
+    for c in cs:
+        add("gen_out:%s" % c, "gen", ["seed"], [Lc("gen", "--phase", "out", "--case", c)], gate=True)
+    add("train_out", "train", ["gen_out:%s" % c for c in cs], [Lc("train", "--which", "out")])
+    for c in cs:
+        add("gen_in:%s" % c, "gen", ["train_out"], [Lc("gen", "--phase", "in", "--case", c)])
+    add("train_in", "train", ["gen_in:%s" % c for c in cs], [Lc("train", "--which", "in")])
+    add("evalnets", "evalnets", ["train_out", "~train_in"], [Lc("evalnets")])
+    add("report", "report", ["~evalnets"], [Lc("report")])
+    return dict(budget=budget, margin_mib=margin, max_procs=max_procs, poll_s=5, settle_s=20, max_tries=2,
+                declared_mib=dict(DECLARED_MIB), tasks=T, job="n2v2",
+                words="NN2 training v2: data (out / on-policy), targets, training, EV tables, report")
+
+
+def config(a):
+    cfg = task_config(a.py, a.max_procs, a.budget, a.margin_mib)
+    N.wjson(a.write, cfg)
+    say("config: %d tasks -> %s" % (len(cfg["tasks"]), a.write))
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------ CLI
+def main(argv=None):
+    import argparse
+    argv = list(sys.argv[1:] if argv is None else argv)
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("cmd", choices=("config", "seed", "gen", "train", "evalnets", "report", "dryprep"))
+    ap.add_argument("--phase", default=None)
+    ap.add_argument("--case", default=None)
+    ap.add_argument("--which", default=None)
+    ap.add_argument("--py", default=sys.executable)
+    ap.add_argument("--write", default=None)
+    ap.add_argument("--max-procs", type=int, default=8)
+    ap.add_argument("--budget", type=float, default=0.92)
+    ap.add_argument("--margin-mib", type=int, default=2048)
+    a = ap.parse_args(argv)
+    import atexit
+    if a.cmd in ("gen", "train", "evalnets", "dryprep"):
+        atexit.register(L._tree_check_at_exit)
+    L.STATE["cmd"] = a.cmd
+    atexit.register(L._peak_at_exit)
+    try:
+        L.wire("2")
+        if dry():
+            N.register_dry()
+            os.environ.pop("SLURM_JOB_ID", None)
+        return {"config": config, "seed": N.seed, "gen": gen, "train": train, "evalnets": evalnets, "report": report,
+                "dryprep": N.dryprep}[a.cmd](a)
+    except (Refused, L.Refused, S.Refused, F.Refused, H.Refused) as e:
+        print("REFUSED: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
