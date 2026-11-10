@@ -18,7 +18,7 @@ import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib import colors, cm  # noqa: E402
+from matplotlib import colors, cm, ticker  # noqa: E402
 
 N_GRID = 64
 IDX = 32
@@ -68,6 +68,19 @@ RUNS = [
 def sci(x, nd=3):
     m, e = ("%.*e" % (nd, x)).split("e")
     return r"%s\times10^{%d}" % (m, int(e))
+
+
+def num(x, nd=4):
+    """A canvas number with nd significant digits (mathtext): 0 -> "0"; 1e-3 <= |x| < 10^nd -> plain "%.<nd>g";
+    otherwise m x 10^e with nd significant digits.  Never python's raw e-notation and never digits lost to fixed
+    decimals (10 Nov: the hot-bump movie frames printed t = 2.423e-06)."""
+    x = float(x)
+    if x == 0:
+        return "0"
+    s = "%.*g" % (nd, x)
+    if 1e-3 <= abs(x) and "e" not in s:   # %g is fixed-point below 10^nd (after rounding: 999.96 -> '1e+03')
+        return s
+    return sci(x, nd - 1)
 
 
 def d4(f, ax, dx):
@@ -125,9 +138,11 @@ def render_slices(run, s_x, s_y, s_z, out, vmax=None):
         ax.set_xlabel(xl, fontsize=15)
         ax.set_ylabel(yl, fontsize=15)
         ax.tick_params(labelsize=12)
-    fig.text(W0 + 1.5 * PW + GAP, B + PH + 0.045, r"$t=%.4g$" % run["t"], ha="center", va="bottom", fontsize=18)
+    fig.text(W0 + 1.5 * PW + GAP, B + PH + 0.045, r"$t=%s$" % num(run["t"]), ha="center", va="bottom", fontsize=18)
     cax = fig.add_axes([W0 + 3 * PW + 2 * GAP + 0.008, B + 0.04 * PH, 0.010, 0.92 * PH])
     cb = fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax)
+    cb.formatter = ticker.ScalarFormatter(useMathText=True)   # colorbar offset as x10^e, not raw "1e-5" (hot bump)
+    cb.update_ticks()
     cb.set_label(r"$\omega_z$", fontsize=18)
     cb.ax.tick_params(labelsize=12)
 
@@ -163,12 +178,12 @@ def render_slices(run, s_x, s_y, s_z, out, vmax=None):
     ax3.tick_params(labelsize=11)
     ax3.set_title(r"planes $x=1/2,\ y=1/2,\ z=1/2$ in the box", fontsize=15)
 
-    num = (r"periodic cube $[0,1]^3$,  $64^3$ cells,  linear upwind-5 finite volumes;   %s   " % run.get("method", "HERMES (plain Picard)") +
-           r"$N=%d$ steps,  $\Delta t=%s$,  $\Delta t/h_{RK3}=%.4g$  ($h_{RK3}=%s$);   run from $t_0=%s$, shown at "
-           r"$t=%.4g$" % (run["N"], sci(run["dt"]), run["M"], sci(run["h"]), sci(run["t0"]) if 0 < run["t0"] < 1e-2 else "%.4g" % run["t0"], run["t"]))
-    fig.text(0.5, 0.08, num, ha="center", va="center", fontsize=15)
+    line = (r"periodic cube $[0,1]^3$,  $64^3$ cells,  linear upwind-5 finite volumes;   %s   " % run.get("method", "HERMES (plain Picard)") +
+           r"$N=%d$ steps,  $\Delta t=%s$,  $\Delta t/h_{RK3}=%s$  ($h_{RK3}=%s$);   run from $t_0=%s$, shown at "
+           r"$t=%s$" % (run["N"], sci(run["dt"]), num(run["M"]), sci(run["h"]), num(run["t0"]), num(run["t"])))
+    fig.text(0.5, 0.08, line, ha="center", va="center", fontsize=15)
     above = run["acfl"] > 1
-    fig.text(0.5, 0.035, r"max acoustic CFL $=\ %s$  (%s 1)" % (sci(run["acfl"], 2) if run["acfl"] < 1e-3 else "%.3g" % run["acfl"], ">" if above else "<"),
+    fig.text(0.5, 0.035, r"max acoustic CFL $=\ %s$  (%s 1)" % (num(run["acfl"], 3), ">" if above else "<"),
              ha="center", va="center", fontsize=19, weight="bold", color="#b00000" if above else "#0030a0",
              bbox=dict(boxstyle="round,pad=0.35", fc="white", ec="#b00000" if above else "#0030a0", lw=1.5))
     fig.savefig(out, dpi=100, facecolor="white")

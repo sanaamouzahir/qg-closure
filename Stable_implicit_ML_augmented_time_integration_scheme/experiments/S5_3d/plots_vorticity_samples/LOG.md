@@ -85,3 +85,22 @@ heater checked). For the heater's expanding blast front, nonlinear WENO5-Z weigh
 different front profiles and positions, so the momentum, which sits at the front, differs by 22%. Taylor–Green is smooth,
 and there the same two schemes agree to 1.6e-4 overall. The data are kept. The weak-heater movie caption states the
 jump at the window start.
+
+## D3 (10 Nov): canvas numbers — one formatter, every number with its significant digits
+**Report.** "max CFL < 0.0000" on the Taylor–Green movie from t = 0. **Not reproduced:** every 40th frame of that MP4 and
+every 60th frame of the weak-heater one, plus all their stills, read 0.00943 / 0.00934 / 0.00148 (< 1); the strong-heater
+movie (8 Nov) reads 1.55×10⁻⁴. The 6c74a34f rule (CFL < 1e-3 → a×10^e) was already in this tree.
+**Real defect found while checking.** The hot-conduction-bump movie (8 Nov) printed python's raw e-notation on its first
+~41 frames: t = 2.423e−06 (top label and the bottom line), and its colorbar offset read "1e−5".
+**Fix** (`code/vorticity_samples.py`): `num(x, nd)` = "0" for 0; plain %.<nd>g when |x| ≥ 1e-3 and %g stays fixed-point
+after rounding (999.96 → '1e+03' is caught); otherwise m×10^e with nd significant digits. Used for t (both labels), t0,
+Δt/h_RK3 and the CFL (nd 3). Δt and h_RK3 keep sci(). The colorbar uses ScalarFormatter(useMathText=True) (offset ×10^e).
+A shadowing bug (a local `num` in render_slices) was renamed `line`. Unchanged on canvas: every existing CFL, Δt/h_RK3,
+t ≥ 1e-3. Changed: t < 1e-3 (hot bump; weak-heater pre-run t = 2.780×10⁻⁴ instead of 0.000278).
+**Test** `code/test_canvas_numbers.py`: num() over 1e-12..1e6 (both signs, nd 3/4) parses back within half a unit of the
+last digit, no raw e-notation, no all-zero decimals; render_slices end to end on every RUNS_LATE run + the hot-bump
+N = 300 / t = 0 frames + a weak-heater pre-run frame: no raw e-notation in any fig.text or axis offset, t / t0 / Δt/h /
+CFL parse back, colorbar offset in ×10^e form. ALL OK. test_vortfull --render: ALL OK. vmt0 gates restamped.
+**Re-render** `vmrl.slurm` (CPU, mit_normal, 16 CPUs, 1 h): Taylor–Green + weak heater from t = 0, hot bump long window,
+from the existing saved states only, into /orcd/pool/005/sanaamz/S5_3d/vorticity_movies_relabel_20261110.
+KH job 28621958 (tree ca05a04e) is unaffected: KH pre-run frames are every 200 steps (t ≥ 0.019), CFL 0.0138.
