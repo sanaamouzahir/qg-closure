@@ -308,3 +308,10 @@ resume from markers), --exclude=node3006,node4207, no preallocation / no memory 
   only PENDING / RUNNING jobs for the 5-job cap: the cancelled job sat in CG on the dead node). STARTED 18:15:31 on
   node4204; smoke OK; GPU total 44.99 GiB; P 6 (initial split KH 4, TGV 2); dynamic scheduler running.
   Standing rule: every GPU job also --exclude=node4203 until it is seen healthy.
+- FINDING (10 Nov 18:40): **P sized by memory over-subscribes the compute.** Later jobs choose P by MEASURED
+  THROUGHPUT, with memory only as the upper bound. Seconds per Newton GMRES iteration per worker (the dominant work):
+  P 4 (pilot 2) KH 0.43 / TGV 0.45; P 6 (reduced, first 30 steps) KH 0.93 / TGV 0.88. Total rate: P 4 9.1 it/s,
+  P 6 6.6 it/s (0.73 x). KH N20 step 366 s (P 4) vs mean 691 s (P 6); TGV N20 86 s vs 185 s. Commit 09158701
+  (P = min(memory P, N2D3_P_OVERRIDE or P_THROUGHPUT = 4), applied before the case split; never more than P started),
+  tree s5_trees/09158701 (full manifest 476 OK). The running segment 28640481 is not restarted; its second segment
+  (requeue or resubmit) runs on tree 09158701 with P 4.
