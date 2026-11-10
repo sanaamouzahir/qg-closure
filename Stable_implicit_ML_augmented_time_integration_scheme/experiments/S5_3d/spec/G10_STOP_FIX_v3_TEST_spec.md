@@ -1,7 +1,8 @@
 # G10_STOP_FIX v3 TEST: proposed plain-Picard stop rule vs the two existing rules, high q, 3-D
 
-Version v1.1 (9 Nov 2026, ~21:00). Approved by Sanaa on 9 Nov, GPU submission included. Phase 1 trimmed by Sanaa on 9 Nov ("results QUICKLY").
+Version v1.2 (9 Nov 2026, ~21:40). Approved by Sanaa on 9 Nov, GPU submission included. Phase 1 trimmed by Sanaa on 9 Nov ("results QUICKLY").
 Changelog:
+- v1.2 (Sanaa's order, 9 Nov ~21:30): driver restructured per sample = (case, rung, c0): the reference levels are computed IN MEMORY (RK3 h_RK3/4 from the stored grid state; no reference cache on disk); the three schemes, the truth and the tight tree run from the same start; every comparison and P1-P4 are computed for the sample; one atomic summary JSON + log lines, then a done-marker; arrays freed. On a restart, samples with a marker are skipped and a half-done sample is redone from its start (no partial state). Job request cut to --time 3 h, --time-min 1 h, 8 CPUs, 48 GB. Job 28540274 (v1.1) cancelled before it started.
 - v1.1 (Sanaa's ruling, 9 Nov ~21:00): in V9, L is RE-FORMED AT THE CURRENT ITERATE ON EVERY PASS, full steps and pieces (pass 0: at the predictor / the piece's initial iterate). This replaces the v1.0 rule "keep L while q < 0.9, refresh at q >= 0.9" and its "no decision after a refresh" clause. The iteration is one map Psi(u) = Phi(u; L(u)); every rate from pass 2 on is a rate of that map. L is formed ONCE per pass (no refresh-then-redo). The phase-2 variants of v1.0 (refresh after pass 0; q in [0.9, 1] refresh vs reject) are void and removed. Review fixes of v1.0 kept (q > 1 rejects before the relative stop). Job 28534605 (v1.0 tree fdfff5fc) cancelled and resubmitted on the v1.1 tree.
 - v1.0: first version. Rules, test design, the two references, the tight-tree run, the pass criteria, phase 1 / phase 2 split.
 
@@ -86,5 +87,5 @@ Option name: `stop_v3` (off | on).
 - Code: rhem3 (option-guarded), experiments/S5_3d/g10p_test/code/{g10p_core.py, g10p.py, g10p_body.sh, test_g10p.py}; job scripts g10p1.slurm (GPU), g10p_dry.slurm (CPU).
 - Laptop tests: test_g10p.py (g10 / g10s bit-identical to be3d847f on the numpy toy with and without forced fallbacks and with the record-only stop hook; the V9 rules on synthetic pass series; the toy march; the driver core with truth and tight tree), test_g1s.py core (the existing identity tests).
 - CPU dry run (mit_normal): plan; the real KH path up to the GPU check; the 16³ wiring case end to end on CPU; summary.
-- GPU job: mit_preemptable, --requeue, l40s:1, --exclude=node3006,node4207. First task = GPU smoke (one tiny sample end to end: KH N 100, c0 1000, V9, one step + truth + tight tree); a failure aborts the job with its rc. The job exits with the WORST task rc.
-- Outputs: $HOME/.../experiments/S5_3d/g10p_test/run_g10p1/{samples, summary, md/G10P_PHASE1.md, log}; reference-state cache /orcd/pool/005/sanaamz/S5_3d/g10p_test/refcache. run_ltj2 is read only.
+- GPU job: mit_preemptable, --requeue, l40s:1, --exclude=node3006,node4207, --time 3 h, --time-min 1 h, 8 CPUs, 48 GB. First task = GPU smoke (one tiny sample end to end: KH N 100, c0 1000, V9, one step + truth + tight tree); a failure aborts the job with its rc. The job exits with the WORST task rc.
+- Outputs: $HOME/.../experiments/S5_3d/g10p_test/run_g10p1/{samples, summary, md/G10P_PHASE1.md, log}; no reference cache (in memory, v1.2). run_ltj2 is read only.

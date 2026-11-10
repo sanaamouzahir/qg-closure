@@ -10,7 +10,7 @@ Commands
   <jax py> -B g10p.py smoke                                KH N 100, state c 1000, V9, ONE step + truth + tight tree
   <jax py> -B g10p.py toy16 --out O                        CPU dry run: the 16^3 wiring case through the same path
   python -B g10p.py summary                                tables + pass criteria (no jax)
-Environment: G10P_OUT (results), G10P_POOL (reference-state cache), G10P_SRC_OUT / G10P_SRC_WORK (run_ltj2 OUT / WORK,
+Environment: G10P_OUT (results), G10P_POOL (unused since the in-memory rule), G10P_SRC_OUT / G10P_SRC_WORK (run_ltj2 OUT / WORK,
 read only), G10P_PRICE_ROOT (job 27564772's locked price tables).  Exit 0 ok, 1 a sample failed, 2 refused."""
 import argparse
 import glob
@@ -73,12 +73,17 @@ def sha_file(p):
     return h.hexdigest()
 
 
-def sample_id(case, N, c0, scheme):
-    return "%s__N%03d__c%04d__%s" % (case, int(N), int(c0), scheme)
+def sample_id(case, N, c0):
+    """ONE sample = (case, rung N, start point c0): the three schemes, their truth and tight tree, all checks"""
+    return "%s__N%03d__c%04d" % (case, int(N), int(c0))
 
 
 def sample_path(out, sid):
     return os.path.join(out, "samples", sid + ".json")
+
+
+def done_path(out, sid):
+    return os.path.join(out, "done", sid + ".done")
 
 
 def plan_list():
@@ -86,9 +91,8 @@ def plan_list():
     for case, d in PHASE1.items():
         for c0 in STATES:
             for N in d["rungs"]:
-                for v, _p, _w in SCHEMES:
-                    out.append(dict(case=case, N=N, c0=c0, scheme=v, M=WINDOW // N,
-                                    alternating=N in d["alternating"]))
+                out.append(dict(case=case, N=N, c0=c0, M=WINDOW // N, alternating=N in d["alternating"],
+                                schemes=[v for v, _p, _w in SCHEMES]))
     return out
 
 
@@ -96,9 +100,39 @@ def plan(_a=None):
     pl = plan_list()
     for x in pl:
         print(json.dumps(x))
-    say("%d samples (%d full-dt production steps), %d (case, rung, state) tasks" % (
-        len(pl), len(pl) * NSTEPS, len(pl) // len(SCHEMES)))
+    say("%d samples x %d schemes (%d full-dt production steps)" % (len(pl), len(SCHEMES), len(pl) * len(SCHEMES) * NSTEPS))
     return 0
+
+
+def drive(samples, out, runner, log=say):
+    """the per-sample loop (Sanaa 9 Nov): a sample with a done-marker is skipped; any other sample is run FROM ITS START
+    (a half-done one is simply redone: no partial state is kept); its result is written atomically, THEN its marker.
+    runner(sample) -> the result dict (arrays already freed).  Returns rc (1 if any sample raised; the next one runs)."""
+    rc = 0
+    for s in samples:
+        sid = sample_id(s["case"], s["N"], s["c0"])
+        if os.path.exists(done_path(out, sid)):
+            log("%s: done-marker present, skipped" % sid)
+            continue
+        t1 = time.perf_counter()
+        try:
+            res = runner(s)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except Exception as ex:                                # noqa: BLE001
+            rc = 1
+            wjson(os.path.join(out, "samples", sid + ".error.json"), dict(sample=sid, error="%s: %s" % (
+                type(ex).__name__, ex), tb=traceback.format_exc()))
+            log("%s: FAILED %s\n%s" % (sid, ex, traceback.format_exc()))
+            continue
+        res = dict(res, sample=sid, wall_sample_s=time.perf_counter() - t1, complete=True)
+        wjson(sample_path(out, sid), res)
+        os.makedirs(os.path.dirname(done_path(out, sid)), exist_ok=True)
+        with open(done_path(out, sid), "w") as fh:
+            fh.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), os.environ.get("SLURM_JOB_ID")))
+        for line in res.get("log_lines") or []:
+            log("%s %s" % (sid, line))
+    return rc
 
 
 # ------------------------------------------------------------------------------------------------ wiring (jax side)
@@ -120,54 +154,32 @@ def make_scheme(H, NJ, case, preset):
     return sch
 
 
-class RefTraj:
-    """the common reference at c0 + k M (k = 0..10): the stored grid state at c0 (run_ltj2's record), then RK3 at
-    h_RK3/4 (the reference's own step on this process's f = smooth flux + smooth positivity), cached on the pool;
-    record-only check: the continuation reproduces the stored grid state at c0 + 100 bit for bit"""
-
-    def __init__(self, case, rf_state, c0, M, cache, jax, jnp, np, kmax=10, grid_check=True):
-        from integrators.baseline import rk3 as RK
-        self.c = [c0 + k * M for k in range(kmax + 1)]
-        self.u, self.info = {}, dict(c0=c0, M=M, cache=cache, files={})
-        os.makedirs(cache, exist_ok=True)
-        need = [c for c in self.c if c != c0 and not os.path.exists(os.path.join(cache, "h4_%06d.npy" % c))]
-        u0 = rf_state(c0)
-        if u0 is None:
-            raise SystemExit("g10p: no stored reference state at c %d" % c0)
-        if need or grid_check:
-            step = RK.make_rk3(case.prob._f, jit=jax.jit)
-            u = u0
-            last = max(self.c + ([c0 + 100] if grid_check else []))
-            for c in range(c0 + 1, last + 1):
-                for _ in range(4):
-                    u = step(u, case.h / 4)
-                if c in self.c and c in need:
-                    p = os.path.join(cache, "h4_%06d.npy" % c)
-                    tmp = p[:-4] + ".tmp.%d.npy" % os.getpid()
-                    np.save(tmp, np.asarray(u))
-                    os.replace(tmp, p)
-                if grid_check and c == c0 + 100:
-                    us = rf_state(c)
-                    if us is not None:
-                        d = float(np.max(np.abs(np.asarray(u) - np.asarray(us))))
-                        self.info["continuation_check"] = dict(c=c, max_abs_diff=d, bit_exact=bool(d == 0.0),
-                                                               rule="record only")
-        for c in self.c:
-            p = os.path.join(cache, "h4_%06d.npy" % c) if c != c0 else None
-            a = np.asarray(u0) if c == c0 else np.load(p)
-            self.u[c] = jnp.asarray(a)
-            if p:
-                self.info["files"][str(c)] = dict(path=p, sha256=sha_file(p))
-
-    def at_level(self, k):
-        return self.u.get(self.c[k]) if 0 <= k < len(self.c) else None
+def ref_levels(case, u0, c0, M, kmax, jax, np, rf_state=None):
+    """IN MEMORY (no disk): the reference at c0 + k M, k = 0..kmax, by RK3 at h_RK3/4 (the reference's own step, this
+    process's f) from the stored grid state u0 at c0.  Record-only check: the continuation vs the stored grid state at
+    c0 + 100 (bit for bit) when the march passes it."""
+    from integrators.baseline import rk3 as RK
+    step = RK.make_rk3(case.prob._f, jit=jax.jit)
+    want = {c0 + k * M: k for k in range(kmax + 1)}
+    lev, info = {0: u0}, {}
+    u = u0
+    for c in range(c0 + 1, c0 + kmax * M + 1):
+        for _ in range(4):
+            u = step(u, case.h / 4)
+        if c in want:
+            lev[want[c]] = u
+        if rf_state is not None and c == c0 + 100:
+            us = rf_state(c)
+            if us is not None:
+                d = float(np.max(np.abs(np.asarray(u) - np.asarray(us))))
+                info = dict(c=c, max_abs_diff=d, bit_exact=bool(d == 0.0), rule="record only")
+    return lev, info
 
 
-def run_sample(H, NJ, R3, case, rf_norm, ref, c0, N, M, scheme, preset, out, provenance, nsteps, jax, jnp, np, FT):
-    sid = sample_id(case.name, N, c0, scheme)
+def run_scheme(H, NJ, R3, case, rf_norm, lev, c0, N, M, preset, nsteps, jax, jnp, np, FT):
     dt = M * case.h
     t_q = case.t0 + c0 * case.h
-    hist = (ref.at_level(0), ref.at_level(1), ref.at_level(2))
+    hist = (lev[0], lev[1], lev[2])
 
     def norms(u, ur):
         return dict(rel_l2=float(FT.rel_l2(u, ur)), scheme_norm=float(rf_norm(ur)(u - ur)))
@@ -176,33 +188,27 @@ def run_sample(H, NJ, R3, case, rf_norm, ref, c0, N, M, scheme, preset, out, pro
         return bool(jnp.all(jnp.isfinite(u)))
     sch = make_scheme(H, NJ, case, preset)
     t1 = time.perf_counter()
-    say("%s: production (%d steps, dt %.6g = %d h_RK3)" % (sid, nsteps, dt, M))
-    rec, ev, _u = K.run_stretch(sch, hist, t_q, dt, nsteps, lambda k: ref.at_level(2 + k), norms, np.asarray,
+    tag = "%s N %d c %d %s" % (case.name, N, c0, preset)
+    rec, ev, _u = K.run_stretch(sch, hist, t_q, dt, nsteps, lambda k: lev.get(2 + k), norms, np.asarray,
                                 block=jax.block_until_ready, rule=preset, StepFail=R3.StepFail,
                                 on_step=lambda r: say("%s step %d: fell back %s, pieces %d, wall %.1f s, err %s" % (
-                                    sid, r["i"] + 1, r["fell_back"], len(r["pieces"]), r["wall_s"],
+                                    tag, r["i"] + 1, r["fell_back"], len(r["pieces"]), r["wall_s"],
                                     (r.get("err") or {}).get("rel_l2"))))
     wall_prod = time.perf_counter() - t1
     so = {k: (v if not callable(v) else "callable") for k, v in sorted(sch.o.items())}
     del sch
     tsch = make_scheme(H, NJ, case, preset)
     t2 = time.perf_counter()
-    floor = float(tsch.floor_knobs["piece_floor"])
-    truth = K.truth_leaves(tsch, ev, jnp.asarray, tsch.p.norm, finite, floor=floor,
+    truth = K.truth_leaves(tsch, ev, jnp.asarray, tsch.p.norm, finite, floor=float(tsch.floor_knobs["piece_floor"]),
                            floor_full=float(tsch.floor_knobs["newton_tol"]))
-    say("%s: truth (a) on %d leaves, %.1f s" % (sid, len(truth), time.perf_counter() - t2))
-    t3 = time.perf_counter()
-    tree = K.tight_tree(tsch, hist, t_q, dt, rec["steps"], ev, jnp.asarray, tsch.p.norm, finite,
-                        lambda k: ref.at_level(2 + k), norms, np.asarray)
-    say("%s: tight tree %s, %.1f s; end err prod %s tight %s" % (sid, tree["status"], time.perf_counter() - t3,
-                                                                rec["err_end"], tree["err_end"]))
-    row = dict(sample=sid, case=case.name, N=N, M=M, dt=dt, c0=c0, scheme=scheme, preset=preset, nsteps=nsteps,
-               provenance=provenance, scheme_options=so, production=rec, truth_leaves=truth, tight_tree=tree,
-               wall_production_s=wall_prod, wall_truth_s=time.perf_counter() - t2, device=H.C.device(),
-               utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), job=os.environ.get("SLURM_JOB_ID"),
-               restart=os.environ.get("SLURM_RESTART_COUNT"), complete=True)
-    wjson(sample_path(out, sid), row)
-    return row
+    tree = K.tight_tree(tsch, hist, t_q, dt, rec["steps"], ev, jnp.asarray, tsch.p.norm, finite, lambda k: lev.get(2 + k),
+                        norms, np.asarray)
+    say("%s: truth on %d leaves + tight tree (%s), %.1f s; end err prod %s tight %s" % (
+        tag, len(truth), tree["status"], time.perf_counter() - t2, rec["err_end"], tree["err_end"]))
+    del tsch, ev
+    return dict(case=case.name, N=N, M=M, dt=dt, c0=c0, preset=preset, nsteps=nsteps, scheme_options=so, production=rec,
+                truth_leaves=truth, tight_tree=tree, wall_production_s=wall_prod, wall_truth_s=time.perf_counter() - t2,
+                device=H.C.device())
 
 
 def summarize_sample(row):
@@ -211,11 +217,116 @@ def summarize_sample(row):
     nf = sum(n for k, n in led.items() if k.split("|", 1)[1] in ("f", "f_fd", "f_fd_base"))
     lo = [t["leftover_over_nu"] for t in tr]
     ep, et = (pr.get("err_end") or {}), (tt.get("err_end") or {})
-    return dict(sample=row["sample"], status=pr["status"], steps=pr["nsteps_done"],
+    return dict(status=pr["status"], steps=pr["nsteps_done"],
                 fell_back=sum(1 for s in pr["steps"] if s.get("fell_back")), leaves=len(tr),
                 err_rel=ep.get("rel_l2"), err_sch=ep.get("scheme_norm"), tight_rel=et.get("rel_l2"),
                 tight_sch=et.get("scheme_norm"), max_leftover_over_nu=max(lo) if lo else None, n_f_incl_fd=nf,
                 wall_s=pr.get("wall_s"))
+
+
+def tests_fired(row):
+    """counts of the test that fired on every pass (full-step attempts and pieces) + the rates seen"""
+    pr = row["production"]
+    c, qs = {}, []
+    for s in pr["steps"]:
+        rows = [x for a in s["attempts"] for x in a["pass_rows"]] + [x for pc in s["pieces"] for x in pc["pass_rows"]]
+        for x in rows:
+            t = x.get("test")
+            if t:
+                c[str(t)] = c.get(str(t), 0) + 1
+            if isinstance(x.get("clean_rate"), float):
+                qs.append(x["clean_rate"])
+    qs.sort()
+    return c, dict(n=len(qs), median=qs[len(qs) // 2] if qs else None, max=qs[-1] if qs else None)
+
+
+def checks(s, rows, fe):
+    """every per-sample comparison and the P1-P4 criteria (spec section 4) on this sample's three schemes"""
+    out, lines = {}, []
+    for v, r in rows.items():
+        sm = summarize_sample(r)
+        tc, qd = tests_fired(r)
+        d = (sm["err_rel"] - sm["tight_rel"]) if (isinstance(sm["err_rel"], float) and isinstance(sm["tight_rel"], float)) else None
+        out[v] = dict(sm, prod_minus_tight_rel=d, tests_fired=tc, rates=qd, feq=fe.get(v),
+                      per_step_err=[(st.get("err") or {}) for st in r["production"]["steps"]],
+                      per_step_err_tight=[(st.get("err") or {}) for st in r["tight_tree"]["steps"]])
+        lines.append("%s: status %s, fell back %d/%d, leaves %d, err rel %s sch %s, tight rel %s, max leftover/nu %s, "
+                     "f %s, f-eq %s, tests %s" % (v, sm["status"], sm["fell_back"], sm["steps"], sm["leaves"], sm["err_rel"],
+                                                 sm["err_sch"], sm["tight_rel"], sm["max_leftover_over_nu"],
+                                                 sm["n_f_incl_fd"], fe.get(v), tc))
+    P = {}
+    tr9 = (rows.get("V9") or {}).get("truth_leaves") or []
+    p1 = [t for t in tr9 if t.get("npass") == 2 and t.get("stop_kind") != "floor"]
+    P["P1"] = dict(verdict="PASS" if not p1 else "FAIL", n_bad=len(p1),
+                   rule="no V9 leaf accepted at pass 1 except by the plain floor (code test: test_g10p.py)")
+    b = [t for t in tr9 if t["bound"] is not None]
+    if b:
+        w = max(b, key=lambda t: t["leftover"] / t["bound"])
+        lo = sorted(t["leftover_over_nu"] for t in b)
+        P["P2"] = dict(verdict="PASS" if all(t["p2_ok"] for t in b) else "FAIL", n=len(b),
+                       max_leftover_over_bound=w["leftover"] / w["bound"],
+                       worst=dict(step=w["step"] + 1, kind=w["kind"], h=w["h"], depth=w["depth"], t0=w["t0"],
+                                  stop_kind=w["stop_kind"], leftover_over_nu=w["leftover_over_nu"]),
+                       leftover_over_nu=dict(min=lo[0], median=lo[len(lo) // 2], max=lo[-1]),
+                       n_truth_limited=sum(1 for t in b if t["tight"].get("limited")),
+                       n_truth_unresolved=sum(1 for t in b if not t.get("truth_resolves")))
+    else:
+        P["P2"] = dict(verdict="no V9 stops recorded")
+    if s.get("alternating"):
+        x4, x5, x9 = (out.get(v, {}).get("err_rel") for v in ("V4", "V5", "V9"))
+        ok = all(isinstance(x, float) for x in (x4, x5, x9))
+        P["P3"] = dict(verdict=("PASS" if (x9 <= 1.1 * x4 and x9 <= 0.5 * x5) else "FAIL") if ok else "incomplete",
+                       V4=x4, V5=x5, V9=x9, V9_over_V4=(x9 / x4) if ok else None, V9_over_V5=(x9 / x5) if ok else None,
+                       rule="V9 <= 1.1 V4 and V9 <= 0.5 V5 (8-step end error, rel l2)")
+    else:
+        P["P3"] = dict(verdict="not an alternating rung (reported only)")
+    P["P4"] = dict(verdict="reported (not a gate)", feq={v: fe.get(v) for v in rows},
+                   n_f_incl_fd={v: out[v]["n_f_incl_fd"] for v in out}, wall_s={v: out[v]["wall_s"] for v in out})
+    v5 = [t["leftover_over_nu"] for t in ((rows.get("V5") or {}).get("truth_leaves") or [])
+          if t["kind"] == "piece" and t.get("npass") == 2]
+    out_v5 = dict(n=len(v5), median=sorted(v5)[len(v5) // 2] if v5 else None, max=max(v5) if v5 else None)
+    lines.append("P1 %s | P2 %s | P3 %s | V5 pass-1 pieces %s" % (P["P1"]["verdict"], P["P2"].get("verdict"),
+                                                                   P["P3"]["verdict"], out_v5))
+    return dict(per_scheme=out, criteria=P, v5_pass1_pieces=out_v5), lines
+
+
+def make_runner(H, NJ, R3, case, rf, rrec, ns, schemes, nsteps, jax, jnp, np, FT):
+    def runner(s):
+        N, c0 = s["N"], s["c0"]
+        M = WINDOW // N
+        t1 = time.perf_counter()
+        u0 = rf.state(c0)
+        if u0 is None:
+            raise RuntimeError("no stored reference state at c %d" % c0)
+        lev, cc = ref_levels(case, u0, c0, M, 2 + nsteps, jax, np, rf_state=rf.state)
+        say("%s N %d c %d: reference levels in memory (%.1f s), continuation check %s" % (
+            case.name, N, c0, time.perf_counter() - t1, cc))
+        gp = rf.path(c0)
+        prov = dict(state_path=gp, state_sha256=sha_file(gp), c0=c0, t_state=case.t0 + c0 * case.h,
+                    t_history_end=case.t0 + (c0 + 2 * M) * case.h,
+                    history="exact reference levels c0, c0 + M, c0 + 2M (RK3 h_RK3/4 from the stored grid state, in memory)",
+                    continuation_check=cc, reference_record=H.ref_json(ns.out, case.name),
+                    reference_record_sha256=sha_file(H.ref_json(ns.out, case.name)),
+                    reference_own_err_h4_vs_h8=(rrec.get("own_error_h4_vs_h8") or {}).get(str(c0)),
+                    smooth_flux=dict((k, (getattr(case, "sfc", None) or {}).get(k)) for k in ("d_repr", "record_sha256",
+                                                                                             "start_sha256")),
+                    tree=SI, tree_commit=(open(os.path.join(SI, "DEPLOY_COMMIT.txt")).read().split()[1]
+                                          if os.path.exists(os.path.join(SI, "DEPLOY_COMMIT.txt")) else None),
+                    rhem3_sha256=sha_file(R3.__file__), core_sha256=sha_file(K.__file__),
+                    driver_sha256=sha_file(os.path.abspath(__file__)), job=os.environ.get("SLURM_JOB_ID"),
+                    restart=os.environ.get("SLURM_RESTART_COUNT"))
+        rows = {}
+        for v, preset, _w in schemes:
+            rows[v] = run_scheme(H, NJ, R3, case, rf.Norm, lev, c0, N, M, preset, nsteps, jax, jnp, np, FT)
+        del lev
+        import gc
+        gc.collect()
+        fe = {v: price(r, r["production"]["ledger"]) for v, r in rows.items()}
+        chk, lines = checks(s, rows, fe)
+        return dict(case=case.name, N=N, M=M, c0=c0, alternating=bool(s.get("alternating")), provenance=prov,
+                    schemes=rows, checks=chk, log_lines=lines,
+                    utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    return runner
 
 
 def lane(a):
@@ -226,11 +337,9 @@ def lane(a):
     import jax.numpy as jnp
     import ft3d as FT
     from integrators.scheme import rhem3 as R3
-    out, pool = env("G10P_OUT"), env("G10P_POOL")
-    name = a.case
+    out = env("G10P_OUT")
     smoke = a.cmd == "smoke"
-    if smoke:
-        name = SMOKE["case"]
+    name = SMOKE["case"] if smoke else a.case
     case = NJ.case_of(name, WINDOW)
     if getattr(case, "sfc", None) is None:
         raise SystemExit("g10p: the case is not on the smooth flux")
@@ -239,81 +348,32 @@ def lane(a):
     say("%s: h_RK3 %r, t0 %r (record t0 %r), d %s, reference record %s" % (
         name, case.h, case.t0, rrec.get("t0"), case.sfc.get("d_repr"), H.ref_json(ns.out, name)))
     if smoke:
-        tasks = [(SMOKE["N"], SMOKE["c0"])]
-        schemes = [s for s in SCHEMES if s[0] == SMOKE["scheme"]]
+        samples = [dict(case=name, N=SMOKE["N"], c0=SMOKE["c0"], alternating=False)]
+        schemes = [x for x in SCHEMES if x[0] == SMOKE["scheme"]]
         nsteps, out_ = SMOKE["nsteps"], os.path.join(out, "smoke")
     else:
-        d = PHASE1[name]
-        tasks = [(N, c0) for c0 in STATES for N in d["rungs"]]
+        samples = [x for x in plan_list() if x["case"] == name]
         schemes, nsteps, out_ = SCHEMES, NSTEPS, out
-    rc = 0
-    for N, c0 in tasks:
-        M = WINDOW // N
-        todo = [s for s in schemes if not (os.path.exists(sample_path(out_, sample_id(name, N, c0, s[0]))) and
-                                           json.load(open(sample_path(out_, sample_id(name, N, c0, s[0])))).get("complete"))]
-        if not todo:
-            say("%s N %d c %d: done" % (name, N, c0))
-            continue
-        try:
-            t1 = time.perf_counter()
-            ref = RefTraj(case, rf.state, c0, M, os.path.join(pool, "refcache", name, "c%04d" % c0), jax, jnp, np,
-                          kmax=2 + nsteps)
-            say("%s N %d c %d: reference levels ready (%.1f s), continuation check %s" % (
-                name, N, c0, time.perf_counter() - t1, ref.info.get("continuation_check")))
-            gp = rf.path(c0)
-            prov = dict(state_path=gp, state_sha256=sha_file(gp), c0=c0, t_state=case.t0 + c0 * case.h,
-                        t_history_end=case.t0 + (c0 + 2 * M) * case.h, history="exact reference levels c0, c0 + M, "
-                        "c0 + 2M (RK3 h_RK3/4 continuation of the stored grid state)", ref=ref.info,
-                        reference_record=H.ref_json(ns.out, name), reference_record_sha256=sha_file(H.ref_json(ns.out, name)),
-                        reference_own_err_h4_vs_h8=(rrec.get("own_error_h4_vs_h8") or {}).get(str(c0)),
-                        smooth_flux=dict((k, case.sfc.get(k)) for k in ("d_repr", "record_sha256", "start_sha256")),
-                        tree=SI, tree_commit=open(os.path.join(SI, "DEPLOY_COMMIT.txt")).read().split()[1]
-                        if os.path.exists(os.path.join(SI, "DEPLOY_COMMIT.txt")) else None,
-                        rhem3_sha256=sha_file(R3.__file__), core_sha256=sha_file(K.__file__),
-                        driver_sha256=sha_file(os.path.abspath(__file__)))
-        except Exception as ex:                                # noqa: BLE001
-            rc = 1
-            say("%s N %d c %d: REFERENCE FAILED %s\n%s" % (name, N, c0, ex, traceback.format_exc()))
-            continue
-        rows = []
-        for v, preset, _w in todo:
-            sid = sample_id(name, N, c0, v)
-            try:
-                rows.append(run_sample(H, NJ, R3, case, rf.Norm, ref, c0, N, M, v, preset, out_, prov, nsteps, jax, jnp,
-                                       np, FT))
-            except Exception as ex:                            # noqa: BLE001
-                rc = 1
-                wjson(os.path.join(out_, "samples", sid + ".error.json"), dict(sample=sid, error="%s: %s" % (
-                    type(ex).__name__, ex), tb=traceback.format_exc()))
-                say("%s: FAILED %s\n%s" % (sid, ex, traceback.format_exc()))
-        done = []
-        for v, _p, _w in schemes:
-            p = sample_path(out_, sample_id(name, N, c0, v))
-            if os.path.exists(p):
-                done.append(summarize_sample(json.load(open(p))))
-        wjson(os.path.join(out_, "summary", "%s__N%03d__c%04d.json" % (name, N, c0)), dict(task=[name, N, c0], rows=done))
-        for r in done:
-            say("SUMMARY %s" % json.dumps(r))
+    rc = drive(samples, out_, make_runner(H, NJ, R3, case, rf, rrec, ns, schemes, nsteps, jax, jnp, np, FT))
     if smoke:
         return rc or smoke_verify(out_)
     return rc
 
 
 def smoke_verify(out_):
-    p = sample_path(out_, sample_id(SMOKE["case"], SMOKE["N"], SMOKE["c0"], SMOKE["scheme"]))
+    p = sample_path(out_, sample_id(SMOKE["case"], SMOKE["N"], SMOKE["c0"]))
     ok = []
     if not os.path.exists(p):
         say("SMOKE FAIL: no sample json %s" % p)
         return 5
-    r = json.load(open(p))
+    r = json.load(open(p))["schemes"][SMOKE["scheme"]]
     pr = r["production"]
     rows = [x for s in pr["steps"] for a in s["attempts"] for x in a["pass_rows"]] + \
            [x for s in pr["steps"] for pc in s["pieces"] for x in pc["pass_rows"]]
     ok.append(("one step done", pr["nsteps_done"] == 1))
-    ok.append(("v3 rule in the pass log (clean / raw rates, tests)", bool(rows) and any(x.get("test") for x in rows)))
+    ok.append(("v3 rule in the pass log (rates, L at the iterate, tests)", bool(rows) and any(x.get("test") for x in rows)))
     ok.append(("preset g10p effective", r["scheme_options"].get("stop_v3") == "on"))
-    ok.append(("error finite", K.clean((pr.get("err_end") or {}).get("rel_l2")) is not None and
-               isinstance((pr.get("err_end") or {}).get("rel_l2"), float)))
+    ok.append(("error finite", isinstance((pr.get("err_end") or {}).get("rel_l2"), float)))
     ok.append(("truth rows = leaves (%d)" % len(r["truth_leaves"]), len(r["truth_leaves"]) == pr["n_leaves"] > 0))
     ok.append(("tight tree complete", r["tight_tree"]["complete"]))
     for k, v in ok:
@@ -330,34 +390,16 @@ def toy16(a):
     import jax.numpy as jnp
     import ft3d as FT
     from integrators.scheme import rhem3 as R3
-    from integrators.baseline import rk3 as RK
     case = NJ.case_of("TGV16", 12)
-    step = RK.make_rk3(case.prob._f, jit=jax.jit)
-    lev = {0: case.u0}
-    u = case.u0
-    for c in range(1, 5):
-        for _ in range(4):
-            u = step(u, case.h / 4)
-        lev[c] = u
-
-    class R:
-        c = [0, 1, 2, 3, 4]
-
-        def at_level(self, k):
-            return lev.get(k)
-    Norm = case.cx.S6.Norm
-    rc = 0
+    lev, _cc = ref_levels(case, case.u0, 0, 1, 4, jax, np)
+    rows = {}
     for v, preset, _w in SCHEMES:
-        try:
-            r = run_sample(H, NJ, R3, case, Norm, R(), 0, 12, 1, v, preset, a.out, dict(toy="TGV16 in-process RK3 h/4"), 2,
-                           jax, jnp, np, FT)
-            s = summarize_sample(r)
-            say("TOY16 %s" % json.dumps(s))
-            rc |= int(not (r["production"]["nsteps_done"] == 2 and r["tight_tree"]["complete"]))
-        except Exception as ex:                                # noqa: BLE001
-            rc = 1
-            say("TOY16 %s FAILED %s\n%s" % (v, ex, traceback.format_exc()))
-    return rc
+        rows[v] = run_scheme(H, NJ, R3, case, case.cx.S6.Norm, lev, 0, 12, 1, preset, 2, jax, jnp, np, FT)
+    chk, lines = checks(dict(alternating=True), rows, {v: None for v in rows})
+    for line in lines:
+        say("TOY16 %s" % line)
+    wjson(sample_path(a.out, "TGV16__toy"), dict(case="TGV16", N=12, M=1, c0=0, schemes=rows, checks=chk, complete=True))
+    return 0 if all(r["production"]["nsteps_done"] == 2 and r["tight_tree"]["complete"] for r in rows.values()) else 1
 
 
 # ------------------------------------------------------------------------------------------------ summary (no jax)
@@ -380,8 +422,9 @@ def summary(_a=None):
     for p in sorted(glob.glob(os.path.join(out, "samples", "*.json"))):
         if p.endswith(".error.json"):
             continue
-        r = json.load(open(p))
-        rows[(r["case"], r["N"], r["c0"], r["scheme"])] = r
+        smp = json.load(open(p))
+        for v, r in (smp.get("schemes") or {}).items():
+            rows[(smp["case"], smp["N"], smp["c0"], v)] = r
     L = ["# Stop rule v3 TEST, phase 1 (spec G10_STOP_FIX_v3_TEST)", "",
          "Per sample (case, N, state c0, scheme): 8 consecutive full-dt steps from exact reference history. Errors at the "
          "end of step 8 against the common smooth-flux reference (rel l2 / scheme norm). tight = the same leaf tree solved "

@@ -297,11 +297,67 @@ def core_toy():
     rows9 = [r_ for s in res["g10p"][0]["steps"] for pc in s["pieces"] for r_ in pc["pass_rows"]]
     check("core g10p: every piece pass from 1 on is under L at its iterate (rate reported, refreshed_before True)",
           rows9 and all((r_["k"] == 0) or (r_["refreshed_before"] and r_["clean_rate"] is not None) for r_ in rows9))
-    # a tight tree with stops already tight reproduces production to ~ the stop level
+    # the per-sample checks and the summary tables on the toy rows (driver functions, no jax)
+    import tempfile
+    import g10p as GP
+    rows = {}
+    for v, pre in (("V4", "g10"), ("V5", "g10s"), ("V9", "g10p")):
+        rec, ev, tr, tt = res[pre]
+        rows[v] = dict(case="TOY", N=6, M=1, dt=0.6, c0=0, preset=pre, production=rec, truth_leaves=tr, tight_tree=tt,
+                       scheme_options={}, device=None)
+    chk, lines = GP.checks(dict(alternating=True), rows, {v: None for v in rows})
+    check("checks on the toy sample: P1 %s, P2 %s, P3 %s; %d log lines" % (
+        chk["criteria"]["P1"]["verdict"], chk["criteria"]["P2"].get("verdict"), chk["criteria"]["P3"]["verdict"], len(lines)),
+        chk["criteria"]["P1"]["verdict"] == "PASS" and chk["criteria"]["P3"]["verdict"] in ("PASS", "FAIL") and
+        set(chk["per_scheme"]) == {"V4", "V5", "V9"})
+    out = tempfile.mkdtemp(prefix="g10p_sum_")
+    GP.wjson(GP.sample_path(out, "TOY__N006__c0000"), dict(case="TOY", N=6, c0=0, schemes=rows, checks=chk))
+    os.environ["G10P_OUT"] = out
+    os.environ.setdefault("G10P_PRICE_ROOT", out)
+    rc = GP.summary()
+    md = open(os.path.join(out, "md", "G10P_PHASE1.md"), encoding="utf-8").read()
+    check("summary on the toy sample: rc %s, %d table rows" % (rc, md.count("| TOY |")), rc == 0 and md.count("| TOY |") >= 3)
     return res
 
 
+def restart():
+    """drive(): a killed run (KeyboardInterrupt in sample 2) then a restart: sample 1 (done-marker) skipped, sample 2
+    redone from its start, sample 3 run; results written atomically before the marker; plan = 8 samples x 3 schemes"""
+    import tempfile
+    import g10p as GP
+    out = tempfile.mkdtemp(prefix="g10p_restart_")
+    smp = [dict(case="KHr_64", N=100, c0=c, alternating=True) for c in (1000, 1500, 1700)]
+    calls = []
+
+    def runner(kill):
+        def r(s):
+            calls.append(s["c0"])
+            if kill and s["c0"] == 1500:
+                raise KeyboardInterrupt("simulated preemption")
+            return dict(case=s["case"], N=s["N"], c0=s["c0"], value=len(calls))
+        return r
+    try:
+        GP.drive(smp, out, runner(True), log=lambda m: None)
+        killed = False
+    except KeyboardInterrupt:
+        killed = True
+    sid = [GP.sample_id(s["case"], s["N"], s["c0"]) for s in smp]
+    m1 = [os.path.exists(GP.done_path(out, x)) for x in sid]
+    check("restart: the kill interrupts sample 2; only sample 1 has a marker and a result: %s" % m1,
+          killed and m1 == [True, False, False] and os.path.exists(GP.sample_path(out, sid[0]))
+          and not os.path.exists(GP.sample_path(out, sid[1])))
+    calls.clear()
+    rc = GP.drive(smp, out, runner(False), log=lambda m: None)
+    m2 = [os.path.exists(GP.done_path(out, x)) for x in sid]
+    check("restart: sample 1 skipped, sample 2 redone from its start, sample 3 run (calls %s, rc %s)" % (calls, rc),
+          calls == [1500, 1700] and m2 == [True, True, True] and rc == 0)
+    pl = GP.plan_list()
+    check("plan: %d samples (case, N, c0), each with V4 / V5 / V9" % len(pl),
+          len(pl) == 8 and all(x["schemes"] == ["V4", "V5", "V9"] for x in pl))
+
+
 if __name__ == "__main__":
+    restart()
     identity()
     synthetic()
     toy_march()
