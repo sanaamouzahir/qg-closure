@@ -12,7 +12,8 @@ def synth_row(scheme, Nt, T, h, M, rng_off, order, c0, stable=True, rejected=Fal
     r = dict(scheme=scheme, Nt=Nt, dt=dt, dt_over_h_rk3=dt / h, err_T_rel_l2=e if stable else None,
              err_T_rel_linf=3 * e if stable else None, cost_feq=cost, cost_components_feq={k: v * cost for k, v in comps.items()},
              bookkeeping_excluded_feq=0.02 * cost, wall_s=1e-4 * cost, status='ok' if stable and not rejected else ('rejected_regime' if stable else 'unstable'),
-             stable=stable, rejected_regime=rejected,
+             stable=stable, rejected_regime=rejected, T=T,
+             start_span_steps=(3 if scheme in (HP.HERMES, 'BDF4') else 1) if stable else None,   # as hermes_core.run_one records it
              counts=dict(steps_main=Nt, passes_total=6 * Nt + 4, passes_start=4, substep_fallbacks=fb, pass_cap_rejects=cap,
                          rate_gt1_rejects=0, f_evals=20 * Nt, einv_solves=6 * Nt))
     if scheme == HP.HERMES: r.update(q_map=q, max_halving_depth=1 if fb else 0)
