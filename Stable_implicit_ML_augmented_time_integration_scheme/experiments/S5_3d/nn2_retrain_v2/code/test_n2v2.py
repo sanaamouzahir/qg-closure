@@ -549,8 +549,19 @@ if IN_GIT:
     nd = subprocess.run(["git", "-C", HERE, "diff", "--numstat", "nn2-smoothflux-retrain-20261108", "--",
                          os.path.join(V.SI, "integrators")], capture_output=True, text=True).stdout.split("\n")
     nd = [x.split("\t") for x in nd if x.strip()]
-    check("v2.1 integrators: only rhem3.py differs from the base branch, by pure insertions (0 lines removed): %s" % nd,
-          len(nd) == 1 and nd[0][2].endswith("integrators/scheme/rhem3.py") and nd[0][1] == "0")
+    # 10 Nov (ruling 3): rhem3.py also carries the g10p merge (bb022135); its removed lines are exactly g10p's own
+    rm_ = lambda a, b: sorted(x for x in subprocess.run(                                   # noqa: E731
+        ["git", "-C", HERE, "diff", "-U0", a, b, "--", os.path.join(V.SI, "integrators", "scheme", "rhem3.py")],
+        capture_output=True, text=True).stdout.split("\n") if x.startswith("-") and not x.startswith("---"))
+    rm_ours_wt = sorted(x for x in subprocess.run(
+        ["git", "-C", HERE, "diff", "-U0", "nn2-smoothflux-retrain-20261108", "--",
+         os.path.join(V.SI, "integrators", "scheme", "rhem3.py")], capture_output=True, text=True).stdout.split("\n")
+        if x.startswith("-") and not x.startswith("---"))
+    rm_g10p = rm_("4db4917c", "bb022135")
+    check("v2.1 integrators: only rhem3.py differs from the base branch, by insertions plus exactly the lines the g10p "
+          "merge (bb022135) itself replaces (%d): %s" % (len(rm_g10p), nd),
+          len(nd) == 1 and nd[0][2].endswith("integrators/scheme/rhem3.py") and rm_ours_wt == rm_g10p and
+          int(nd[0][1]) == len(rm_g10p))
     fd = subprocess.run(["git", "-C", HERE, "diff", "-U0", "nn2-smoothflux-retrain-20261108", "--",
                          os.path.join(V.SI, "ml3d", "g7", "features.py")], capture_output=True, text=True).stdout
     removed = [x for x in fd.split("\n") if x.startswith("-") and not x.startswith("---")]

@@ -235,3 +235,26 @@ Earlier q-priority sampling (for Sanaa's data decision, NOT changed): ml3d/g7/da
 - Tests: test_n2v2 101/101 (83 -> 101; body refusals POSIX-only, run on ORCD), v1 test_n2sf 69/69, nn2_data_v3
   test_n2d3 74/74 with this trainer extract (N2D3_TRAINER_CODE).  n2v2_dry.slurm updated to the required inputs (plan
   full); new CPU dry run n2v2_inputs_dry.slurm (refusals + the nn2_data_v3 dry-run records).
+
+## D7. 10 Nov: Sanaa ruling 3: the two rhem3 lines merged; a v2.1 net can run inside g10p's pass loop
+- integrators/scheme/rhem3.py = this branch (v2.1: target_norm branch, v21_cross_l) + g10p-test-20261109 bb022135
+  (stop_v3 / preset g10p), 3-way merge on base 4db4917c with no conflict (git merge-file; file-level, path-limited).
+  The data branch's pass_hook (nn2-data-v3 86eeec09, +24 lines on 36b1cc93) is NOT in this merge.
+- New (stop_v3 only): pass_net may be an NN2 v2.1 net (any other net refused at construction / first use).
+  Full steps (_passes_v3): the net acts on a CLEAN pass (v21_cross_l false: k >= 2, L re-formed at the iterate on both
+  passes) with min(1, q_gate) > pass_gate; q_gate = the g7 gate secant (plain previous pass: |d_k| / |D_(k-1)|; net
+  previous pass: |d_k - d_(k-1) + D_(k-1)| / |D_(k-1)|); the net is fed q_in = g7_q_in (the trainer's q).
+  D_k = d_k + c_k; the plain floor |D_k| <= 3e-10 nu, the reject q > 1 from pass 2 and the full-step relative stop all
+  read |D_k| and q = |D_k| / |D_(k-1)| (as g7 tests the applied update).  Non-finite |D_k| -> reject (as g7).
+  Pieces (_piece_v3): the same rule with substep_net 'on' only (as the old piece loop); non-finite |D_k| -> c_k = 0 for
+  that pass (as _subnet_pass).  The start ramp is unchanged (no net).
+- Without a net nothing changes: L re-formed at the iterate once per pass; plain floor; reject at q > 1 from pass 2; no
+  skip; pieces floor-only; full-step relative stop with the same-dt e_ref, unscaled.
+- Test test_rhem3_g10p_merge.py (production modules: this rhem3 vs bb022135's rhem3 by git show, march3 on the
+  beat_ark3_night toy): no net, g10p / g10 / g10s x dt 0.25 / 0.9 x injected rejections: byte-identical (final state,
+  counters, ledger, e_log, v3 counters, every full-step attempt's (k, |d|, |D|, test), every piece's |D| sequence, every
+  accepted state, floor knobs); with a stubbed v2.1 net (_nn2_corr on the instance only): never on pass 0 / 1, D = d + c,
+  q_in = gate secant, zero net = the plain run, legacy net refused, pieces only with substep_net on.  20/20.
+  test_n2v2 101/101 (the integrators diff check now allows exactly bb022135's own 2 replaced lines), v1 test_n2sf 69/69,
+  integrators test_rhem3_hooks ALL PASS, test_rhem3_nk PASS.  test_rhem3_id1d fails with the SAME assertion on
+  bb022135 and 7158c4c1 (pre-existing, not this change).

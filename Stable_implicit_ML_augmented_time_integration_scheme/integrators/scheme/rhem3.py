@@ -310,6 +310,16 @@ OPTIONS = {
                                    # preset switch is preset_override
     "preset_override": None,       # None | {switch: value}: replaces the named preset switches (keys must be preset keys;
                                    # e.g. the identity stage's g10 minus switch 7 and minus the e_ref bug fix)
+    # ---- stop rule v3 TEST (spec experiments/S5_3d/spec/G10_STOP_FIX_v3_TEST_spec.md, Sanaa 9 Nov; preset 'g10p').
+    # 'off' = today (bit-identical: no line of the g10 / g10s paths changes).
+    "stop_v3": "off",              # 'off' | 'on' (spec v1.1, Sanaa 9 Nov ~21:00): full steps (_passes_v3) and fallback
+                                   # pieces (_piece_v3): L re-formed ONCE per pass at the current iterate (pass 0: at the
+                                   # predictor / the piece's initial iterate), i.e. ONE map Psi(u) = Phi(u; L(u)); plain
+                                   # floor |D_k| <= floor nu (newton_tol / piece_floor, no F(q)); never a stop / reject on
+                                   # the pass-0 -> 1 ratio; reject at q > 1 from pass 2; full steps: relative stop
+                                   # F(q)|D_k| <= theta e_ref, e_ref = the last ACCEPTED full step's estimate at the SAME dt
+                                   # (no scaling), none -> floor only; pieces: no relative stop; a rejected attempt goes
+                                   # straight to the halves fallback (no retry)
 }
 # g10 (LOCKED, spec G10_LOCK_AND_FULLRUN v1): g7 + these 7 switches.  Everything else is g7 / the driver's wiring (theta
 # 0.1, q cap 0.98, <= 3 slow passes, full-step floor newton_tol 1e-9, halves fallback depth <= 4, NN2 gate 0.2, the start
@@ -334,6 +344,16 @@ G10S_SWITCHES = (
      {"stop_unified": "on", "newton_tol": 1e-10, "piece_floor": 1e-10, "piece_stop_cap": None}),)
 PRESETS["g10s"] = dict(PRESETS["g10"], **{k: v for _n, _w, d in G10S_SWITCHES for k, v in d.items()})
 PRESET_RULES["g10s"] = "g7"
+# g10p (TEST preset, spec G10_STOP_FIX_v3_TEST, Sanaa 9 Nov): g10 + stop rule v3 (option stop_v3) + skip-after-fallback
+# OFF + floors 3e-10 (plain, no F(q)) + no 1e-7 piece cap.  g10 and g10s above are untouched.
+G10P_SWITCHES = (
+    ("V3", "stop rule v3: L re-formed at the iterate every pass; plain floor |D_k| <= 3e-10 (1 + |u^P|); no pass-1 "
+           "decisions; reject q > 1 from pass 2; full-step relative stop with e_ref from the last accepted full "
+           "step at the same dt; no piece relative stop; no retry",
+     {"stop_v3": "on", "newton_tol": 3.0e-10, "piece_floor": 3.0e-10, "piece_stop_cap": None}),
+    ("NS", "skip-after-fallback OFF: the full dt is attempted on every step", {"skip_after_fallback": "off"}))
+PRESETS["g10p"] = dict(PRESETS["g10"], **{k: v for _n, _w, d in G10P_SWITCHES for k, v in d.items()})
+PRESET_RULES["g10p"] = "g7"
 
 
 def preset_switches(name, override=None):
@@ -843,6 +863,28 @@ class RHEM3(R2.RHEM2):
         self._rtag = []                                  # explicit role tags (sub-step fallback, first-step estimate)
         self._ws = {}                                    # warm start: (family, shift, dt, complex) -> last solve's y
         self._a0 = {}
+        assert o["stop_v3"] in ("off", "on"), o["stop_v3"]
+        self._v3 = o["stop_v3"] == "on"
+        if self._v3:
+            # merge of 10 Nov (Sanaa ruling 3): stop_v3 runs plain Picard (no pass net: bit-identical to bb022135) OR an
+            # NN2 v2.1 pass net under the clean-q rule v21_cross_l (_passes_v3 / _piece_v3); any other pass net is refused
+            assert o["rules"] == "g7" and (pass_net is None or _is_v21_net(pass_net)) and o["pass_accel"] == "off" and \
+                not self._unified, ("stop_v3 needs rules g7, no pass net or an NN2 v2.1 pass net, no Anderson, "
+                                    "stop_unified off")
+            assert (o["substep_net"] == "off" or _is_v21_net(pass_net)) and o["inloop_record"] is None and \
+                o["first"] != "tight", "stop_v3: plain, or an NN2 v2.1 net (substep_net 'on' only with one)"
+            self.floor_knobs["stop_v3"] = dict(L="re-formed at the iterate every pass (v1.1)")
+            if pass_net is not None:
+                self.floor_knobs["stop_v3"]["net"] = ("NN2 v2.1 net: applied only on clean passes (v21_cross_l: k >= 2 "
+                                                      "under L re-formed every pass) with min(1, q_gate) > pass_gate; "
+                                                      "floor / stop / reject on the applied update D_k = d_k + c_k")
+        self._v3_eref = {}                               # stop_v3: {dt: estimate of the last ACCEPTED full step at that dt}
+        self.v3cnt = {"n_refresh": 0, "n_stop_floor": 0, "n_stop_theta": 0, "n_reject_gt1": 0, "n_reject_q09": 0,
+                      "n_reject_cap": 0, "n_reject_nonfinite": 0}   # record only
+        self.stop_hook = None                            # record only: callable(dict) at every ACCEPTED full step and
+                                                         # fallback piece (start state, h, the L point of the stopping pass,
+                                                         # accepted state, nu); the numerics never read it.  None = off
+        self._last_piece_stop = None
         self._kern = self._build_kernels()
 
     # ------------------------------------------------------------------------------------------- kernels (jitted on jax)
@@ -1380,6 +1422,20 @@ class RHEM3(R2.RHEM2):
                             self._e_last = (e_acc_, float(dt), "full_step")
                 except (TypeError, ValueError):
                     pass
+                if self._v3:                                   # stop_v3: e_ref of later steps at the SAME dt
+                    try:
+                        e_v3 = float(S2.get("e_prev"))
+                        if math.isfinite(e_v3) and e_v3 > 0.0:
+                            self._v3_eref[float(dt)] = e_v3
+                    except (TypeError, ValueError):
+                        pass
+                if self.stop_hook is not None:                 # record only
+                    lst_h = getattr(self, "_last_st", None) or {}
+                    self.stop_hook(dict(kind="full", S=S, h=float(dt), u=u, Lpt=lst_h.get("Lpt_stop"),
+                                        nu=lst_h.get("nu_stop"), stop=dict(lst_h.get("stop") or {}),
+                                        npass=lst_h.get("npass_step"),
+                                        e_ref=(lst_h.get("e_ref_used") if lst_h.get("e_ref_used") is not None else
+                                               (lst_h.get("stop") or {}).get("e_prev_used"))))
                 if self._pending_formula_stop is not None:     # record only: the accepted step's stop-error estimate
                     self.stop_sum["formula"] += self._pending_formula_stop
                     self.stop_sum["n_formula"] += 1
@@ -1579,8 +1635,11 @@ class RHEM3(R2.RHEM2):
         p, xp = self.p, self.p.xp
         try:
             self._pdepth = depth                             # record only (piece_log)
+            self._last_piece_stop = None
             u = self._onestep_1d_solve(u0, t0, h)
             if bool(xp.all(xp.isfinite(u))) and p.admissible(u):
+                if self.stop_hook is not None and self._subnet_live and self._last_piece_stop is not None:   # record only
+                    self.stop_hook(dict(self._last_piece_stop, kind="piece", depth=int(depth), u=u))
                 return u
             if self.piece_log and self._subnet_live and self.piece_log[-1].get("ok"):   # record only
                 self.piece_log[-1].update(ok=False, rule="inadmissible", reason="end state inadmissible / non-finite",
@@ -1619,6 +1678,9 @@ class RHEM3(R2.RHEM2):
         uP = self._piece_initial_iterate(u0, t0, h, uP0)
         u = uP
         nu = 1.0 + p.norm(u)
+        self._piece_nu = float(nu)                           # record only (piece_log 'nu')
+        if self._v3 and self._subnet_live:              # stop rule v3 (fallback pieces only; the start ramp unchanged)
+            return self._piece_v3(u0, t0, h, u, nu, G, setup, plog, _pl0 if plog else None, _pt0 if plog else None)
         g = G(u)
         Lpt = u0                                             # record only: the point of the current L
         drec = self.data_recorder
@@ -1726,6 +1788,9 @@ class RHEM3(R2.RHEM2):
                     if stop_now and rel:
                         slog["stop_kind"] = "abs_noest"
                 if stop_now:
+                    if self.stop_hook is not None:                       # record only (the stop's L point)
+                        self._last_piece_stop = dict(u0=u0, t0=float(t0), h=float(h), Lpt=Lpt, nu=float(nu), npass=it + 1,
+                                                     stop_kind=slog.get("stop_kind"))
                     sk_ = "pieces" if self._subnet_live else "start"       # record only: the stop-error estimate
                     self.stop_sum[sk_] += float(fac_g7(rate) * nD)
                     self.stop_sum["n_" + sk_] += 1
@@ -1868,7 +1933,7 @@ class RHEM3(R2.RHEM2):
                                    n_refresh=int(refreshed), ok=bool(ok), reason=reason,
                                    **({k: slog.get(k) for k in ("stop_rule", "stop_kind", "e_piece", "e_ref", "dt_ref",
                                                                 "e_ref_src", "four_levels", "est_prev", "est_prev_h")} if "stop_rule" in slog else {}),
-                                   rule=None if ok else self._piece_rule(reason),
+                                   rule=None if ok else self._piece_rule(reason), nu=getattr(self, "_piece_nu", None),
                                    rule_set=self.o["piece_reject"], schedule=self.o["fallback_schedule"],
                                    map="one-step member (Pade (2,3), one_step_1d numerators)",
                                    ledger=_ckeys(self.led.diff(l0)), wall_s=time.perf_counter() - tw0, u_end=u))
@@ -2224,7 +2289,7 @@ class RHEM3(R2.RHEM2):
         else:
             # ---------------- first step (1-D semantics): estimate at the predictor ----------------
             first_est = False
-            if first and self._unified:                  # the unified stop: no estimate at the predictor (e_ref: _passes_g7)
+            if first and (self._unified or self._v3):    # the unified stop / v3: no estimate at the predictor
                 first_est = True                         # (the 1-D first-step rejection semantics are unchanged)
             elif first:
                 d = Nvec(Sd[0] if Sd[0] is not None else setup0())
@@ -2420,6 +2485,15 @@ class RHEM3(R2.RHEM2):
         st["retry"] = None
         fb = uR is not None
         rej = (_Reject, ValueError, FloatingPointError)      # 1-D solve_from: RuntimeError / ValueError / LinAlgError
+        if self._v3:
+            # stop rule v3: ONE attempt from u_P (L at the predictor); a reject -> StepFail -> the halves fallback (no retry)
+            try:
+                Sd[0] = setup(uP)
+                return self._passes_g7(uP, st, Sd, setup, G, un, h, tn1, theta, "main", False)
+            except rej as ex:
+                raise self._fail3("v3: the attempt was rejected (%s); no retry" % (getattr(ex, "kind", None)
+                                                                                 or type(ex).__name__),
+                                  {"k": getattr(ex, "k", None), "mode": "picard", "reject": getattr(ex, "kind", "v3")})
         if first_est:
             # the 1-D g7 first step: solve_from(u_P, fb or first_est) -> the rate fallback is ON; a _PredFallback, or any
             # reject (1-D solve_from turns it into _PredFallback when fb), -> 'first step: corrections did not contract'
@@ -2656,6 +2730,8 @@ class RHEM3(R2.RHEM2):
         """the 1-D g7 corrections loop (corrected_rate + pass_gate + Phi-first + floor after the net); see RULES_G7"""
         if self.o["pass_accel"] == "anderson":           # beat_ark3_night lever 2 ('off': never reached, bit-identical)
             return self._passes_aa(u0, st, Sd, setup, G, un, h, tn1, theta, attempt)
+        if self._v3:                                     # stop rule v3 ('off': never reached, bit-identical)
+            return self._passes_v3(u0, st, Sd, setup, G, un, h, tn1, theta, attempt)
         p, xp, o = self.p, self.p.xp, self.o
         n = _size(u0)
         e_prev = st["e_prev"]
@@ -2851,6 +2927,8 @@ class RHEM3(R2.RHEM2):
                     stop_now_ = bound <= theta * e_prev or floor_ok
                     kind = "theta" if bound <= theta * e_prev else "floor"
                 if stop_now_:
+                    st["Lpt_stop"] = Sd[0].get("Lpt") if isinstance(Sd[0], dict) else None   # record only
+                    st["nu_stop"] = float(nu)
                     ent["stop"] = kind
                     st["stop"].update(kind=kind, npass=it + 1, e_prev_used=float(e_prev) if e_prev is not None else None,
                                       rate_stop=float(qs_), stop_fac=float(fac))
@@ -2873,6 +2951,261 @@ class RHEM3(R2.RHEM2):
             if drec is not None:
                 drec.end(False, att["reason"])
             raise
+
+    # ------------------------------------------------------------------------------------------- stop rule v3 (TEST)
+    def _v3_decide(self, it, nd, nu, q, floor, e_ref=None):
+        """stop rule v3, ONE pass k = it (pure; spec G10_STOP_FIX_v3_TEST v1.1).  L is re-formed at the iterate before
+        every pass, so the iteration is ONE map Psi(u) = Phi(u; L(u)) and q = |D_k| / |D_(k-1)| is its rate.  Returns
+        (action, kind), action 'stop' | 'reject' | None: plain floor |D_k| <= floor nu at any pass; from pass k >= 2 only
+        (never on the pass-0 -> 1 ratio): reject at q > 1, then the relative stop F(q) |D_k| <= theta e_ref (full steps:
+        e_ref given; pieces: None)"""
+        if nd <= float(floor) * nu:
+            return "stop", "floor"
+        if q is not None and it >= 2:
+            if q > 1.0:
+                return "reject", "rate_gt1"
+            if e_ref is not None and fac_g7(q) * nd <= self.theta * float(e_ref):
+                return "stop", "theta"
+        return None, None
+
+    def _passes_v3(self, u0, st, Sd, setup, G, un, h, tn1, theta, attempt):
+        """stop rule v3, the full-step attempt (plain Picard).  Pass 0 runs under L at the predictor (the caller's
+        setup(u_P)); after every pass that does not stop, L (and r) are re-formed ONCE at the new iterate."""
+        p, xp, o = self.p, self.p.xp, self.o
+        n = _size(u0)
+        e_ref = self._v3_eref.get(float(h))
+        log = []
+        att = {"attempt": attempt, "passes": log, "reason": None, "crate_p_start": float(st["crate_p"]),
+               "e_prev": None, "thr": (float(theta * e_ref) if e_ref is not None else None), "rule": "v3",
+               "e_ref": e_ref, "e_ref_src": "accepted_full_step_same_dt" if e_ref is not None else "none"}
+        st["attempts"].append(att)
+        st.update(e_ref_used=e_ref, e_ref_src=att["e_ref_src"])
+        st["vecs"] = []
+        st["stop"].clear()
+        st["hist"] = hist = []
+        st["refreshed"] = 0
+        st["Lref_at"] = []
+        u = u0
+        nu = 1.0 + p.norm(u)
+        floor = float(o["newton_tol"])
+        sl = getattr(self.prob_raw, "solves", None)
+        self._g7_si = len(sl) if isinstance(sl, list) else 0
+        g = G(u)
+        nd_prev, nform = None, 0
+        net = self.pass_net                              # merge 10 Nov: None = plain (bb022135 g10p, bit-identical)
+        nv = self._v3_net_state(net)
+        self._att = {"loop": "v3 " + attempt, "corr": hist, "fail_corr": None}
+        try:
+            for it in range(PASS_CAP):
+                self.cnt.d["n_corr"] += 1
+                self.cnt.d["n_pass"] += 1
+                self.cnt.d["n_corr_func"] += 1
+                d = -1.0 * g
+                nd = float(p.norm(d))
+                self._V("scale", n)
+                nd_d, D, ninfo = nd, d, None
+                if net is not None:                      # NN2 v2.1: D_k = d_k + c_k on clean passes; nd = |D_k| below
+                    fresh = isinstance(Sd[0], dict) and Sd[0].get("Lpt") is u
+                    D, nd, ninfo = self._v3_net(it, d, nd, u, un, h, nv, fresh, piece=False)
+                q = (nd / nd_prev) if (nd_prev is not None and nd_prev > 0) else None
+                ent = {"k": it, "d": nd_d, "D": nd, "D_over_nu": nd / nu, "raw_rate": q, "clean_rate": q,
+                       "refreshed_before": it >= 1, "L_at": "iterate" if it >= 1 else "predictor", "test": None}
+                if ninfo is not None:
+                    ent.update(ninfo)
+                log.append(ent)
+                if not math.isfinite(nd):
+                    self.v3cnt["n_reject_nonfinite"] += 1
+                    ent["test"] = ent["reject"] = "rate_nonfinite"
+                    raise _Reject("rate_nonfinite", it, nd)
+                u = u + D
+                self._last_iter = u
+                self._V("axpy", n)
+                hist.append({"k": it, "mode": "picard", "rho": None, "du": nd, "rate": q, "gmres_its": 0,
+                             "bound": float(fac_g7(q) * nd) if q is not None else float("nan"),
+                             "thr": att["thr"] if att["thr"] is not None else float("nan")})
+                self._g7_solves(ent, sl)
+                if not bool(xp.all(xp.isfinite(u))):
+                    self.v3cnt["n_reject_nonfinite"] += 1
+                    ent["test"] = ent["reject"] = "diverged"
+                    raise _Reject("diverged", it)
+                act, kind = self._v3_decide(it, nd, nu, q, floor, e_ref)
+                if act == "stop":
+                    ent["test"] = ent["stop"] = kind
+                    self.v3cnt["n_stop_" + kind] += 1
+                    st["Lpt_stop"] = Sd[0].get("Lpt") if isinstance(Sd[0], dict) else None
+                    st["nu_stop"] = float(nu)
+                    st["stop"].update(kind=kind, npass=it + 1, e_prev_used=None, rate_stop=q,
+                                      stop_fac=(float(fac_g7(q)) if q is not None else None), e_ref_exists=e_ref is not None,
+                                      e_ref_src=att["e_ref_src"])
+                    self._pending_formula_stop = float(fac_g7(q) * nd) if q is not None else float(nd)   # record only
+                    st["npass_step"] = it + 1
+                    st["refreshed"] = nform
+                    return u
+                if act == "reject":
+                    ent["test"] = ent["reject"] = kind
+                    self.v3cnt["n_reject_gt1"] += 1
+                    raise _Reject(kind, it, q)
+                Sd[0] = setup(u)                         # L (and r) re-formed ONCE, at the new iterate
+                nform += 1
+                self.v3cnt["n_refresh"] += 1
+                nd_prev = nd
+                g = self._G_at(G, u, nd, nu)
+            self.v3cnt["n_reject_cap"] += 1
+            log[-1]["test"] = log[-1]["reject"] = "pass_cap"
+            raise _Reject("pass_cap", PASS_CAP)
+        except _Reject as ex:
+            att["reason"] = getattr(ex, "kind", "v3")
+            st["refreshed"] = nform
+            raise
+
+    def _piece_v3(self, u0, t0, h, u, nu, G, setup, plog, pl0, pt0):
+        """stop rule v3, one fallback piece (plain Picard, no relative stop).  Pass 0 runs under L at the piece's initial
+        iterate u_P (the caller formed L at u0 only for the guess); after every pass that does not stop, L (and r) are
+        re-formed ONCE at the new iterate"""
+        p = self.p
+        assert self.data_recorder is None, "stop_v3 pieces keep no data-recorder rows"
+        floor = float(self.floor_knobs["piece_floor"])
+        slog = {"kind": getattr(self, "_sub_kind", "ramp"), "h": float(h), "npass": 0, "n_net": 0, "n_nonfinite": 0,
+                "rates": [], "stop_rule": "v3", "e_piece": None, "e_ref": None, "dt_ref": None,
+                "e_ref_src": "none (v3: no piece relative stop)"}
+        passes = slog["v3_passes"] = []
+        nd_prev, nform = None, 0
+        # merge 10 Nov: the net acts in fallback pieces only with substep_net 'on' (as the old piece loop); else plain
+        net = self.pass_net if (self.o["substep_net"] == "on" and self._subnet_live) else None
+        nv = self._v3_net_state(net)
+        try:
+            setup(u)                                     # pass 0: L at the piece's initial iterate
+            Lpt = u
+            g = G(u)
+            for it in range(PASS_CAP):
+                du = -1.0 * g
+                nd = float(p.norm(du))
+                nd_d, ninfo = nd, None
+                if net is not None:                      # NN2 v2.1: D_k = d_k + c_k on clean passes; nd = |D_k| below
+                    du, nd, ninfo = self._v3_net(it, du, nd, u, u0, h, nv, Lpt is u, piece=True, slog=slog)
+                q = (nd / nd_prev) if (nd_prev is not None and nd_prev > 0) else None
+                ent = dict(k=it, D=nd, D_over_nu=nd / nu, raw_rate=q, clean_rate=q, refreshed_before=it >= 1,
+                           L_at="iterate" if it >= 1 else "initial iterate", test=None)
+                if ninfo is not None:
+                    ent.update(ninfo, d=nd_d)
+                passes.append(ent)
+                slog["npass"] = it + 1
+                if it > 0:
+                    slog["rates"].append(float(q) if q is not None else float("nan"))
+                if plog:
+                    slog.setdefault("d", []).append(nd_d)
+                    slog.setdefault("D", []).append(nd)
+                self.cnt.d["n_corr"] += 1
+                self.cnt.d["n_corr_func"] += 1
+                if not math.isfinite(nd):
+                    self.v3cnt["n_reject_nonfinite"] += 1
+                    ent["test"] = "reject_nonfinite"
+                    raise _OneStepFail("start corrections diverged (v3: non-finite |D|)")
+                u = u + du
+                if not bool(p.xp.all(p.xp.isfinite(u))):
+                    self.v3cnt["n_reject_nonfinite"] += 1
+                    ent["test"] = "reject_nonfinite"
+                    raise _OneStepFail("start corrections diverged")
+                act, kind = self._v3_decide(it, nd, nu, q, floor, None)
+                if act == "stop":
+                    ent["test"] = kind
+                    slog["stop_kind"] = kind
+                    self.v3cnt["n_stop_" + kind] += 1
+                    self.piece_stop_cnt["n_floor"] += 1
+                    self.stop_sum["pieces"] += float(fac_g7(q) * nd) if q is not None else float(nd)
+                    self.stop_sum["n_pieces"] += 1
+                    self._last_piece_stop = dict(u0=u0, t0=float(t0), h=float(h), Lpt=Lpt, nu=float(nu), npass=it + 1,
+                                                 stop_kind=kind)
+                    if self.sub_log is not None:
+                        self.sub_log.append(dict({k: v for k, v in slog.items() if k not in PLOG_ONLY}, ok=True,
+                                                 n_refresh=int(nform)))
+                    if plog:
+                        slog["stop_value"] = [nd, None, nd, floor * nu]
+                        self._piece_rec(slog, True, nform, None, t0, h, u, pl0, pt0)
+                        self.piece_log[-1]["v3_passes"] = list(passes)
+                    return u
+                if act == "reject":
+                    ent["test"] = "reject_" + kind
+                    self.v3cnt["n_reject_gt1"] += 1
+                    raise _OneStepFail("piece: pass rate %.4g > 1 (rate_gt1 rule, v3)" % float(q))
+                setup(u)                                 # L (and r) re-formed ONCE, at the new iterate
+                Lpt = u
+                nform += 1
+                self.v3cnt["n_refresh"] += 1
+                self.cnt.d["n_Lrefresh"] += 1
+                self.cnt.d["n_Lrefresh_sub"] += 1
+                nd_prev = nd
+                g = self._G_at(G, u, nd, nu)
+            self.v3cnt["n_reject_cap"] += 1
+            passes[-1]["test"] = "reject_cap"
+            raise _OneStepFail("start corrections did not converge in %d iterations" % PASS_CAP)
+        except Exception as ex:
+            if self.sub_log is not None:
+                self.sub_log.append(dict({k: v for k, v in slog.items() if k not in PLOG_ONLY}, ok=False,
+                                         n_refresh=int(nform), reason=str(ex)[:80]))
+            if plog:
+                self._piece_rec(slog, False, nform, str(ex)[:120], t0, h, None, pl0, pt0)
+                self.piece_log[-1]["v3_passes"] = list(passes)
+            raise
+
+    def _v3_net_state(self, net):
+        """stop_v3 with an NN2 v2.1 pass net (merge of 10 Nov, Sanaa ruling 3): the per-solve state of the clean-q rule
+        and the g7 gate secant.  Only v2.1 nets are allowed in the v3 loops (trained on clean-q passes)."""
+        if net is None:
+            return None
+        if not _is_v21_net(net):
+            raise ValueError("stop_v3: only an NN2 v2.1 pass net (manifest with target_norm) may run in the v3 loops")
+        return dict(d_prev=None, D_prev=None, nD_prev=None, prev_net=False, fresh_prev=False)
+
+    def _v3_net(self, it, d, nd, u, un, h, nv, fresh, piece, slog=None):
+        """stop_v3 + an NN2 v2.1 net, ONE pass k = it.  fresh = L of this pass formed at this pass's iterate (always true
+        under v3: pass 0 at the predictor / the piece's initial iterate, later passes at the iterate).  The net acts only
+        where it was trained: a clean pass (v21_cross_l false: k >= 2, both passes under L re-formed at their own
+        iterate) with min(1, q_gate) > pass_gate, q_gate = the g7 gate secant (after a plain pass |d_k| / |D_(k-1)|,
+        after a net pass |d_k - d_(k-1) + D_(k-1)| / |D_(k-1)|), fed q_in = g7_q_in (the trainer's q).  Returns
+        (D_k, |D_k|, record fields); the caller's floor / stop / reject read |D_k| and |D_k| / |D_(k-1)|.  A non-finite
+        |D_k|: full step -> the caller rejects (rate_nonfinite, as g7); piece -> c_k = 0 for this pass (as _subnet_pass)."""
+        p = self.p
+        n = _size(d)
+        cross = v21_cross_l(it, fresh, nv["fresh_prev"])
+        nv["fresh_prev"] = bool(fresh)
+        qg = None
+        if it > 0 and nv["nD_prev"] is not None:
+            if nv["prev_net"]:
+                qg = float(p.norm(d - nv["d_prev"] + nv["D_prev"])) / max(float(nv["nD_prev"]), 1e-300)
+                self._V("axpy", n, 2)
+            else:
+                qg = float(nd) / nv["nD_prev"] if nv["nD_prev"] > 0 else 1.0
+        info = dict(net_on=False, cross_l=bool(cross), q_gate=qg, c=0.0)
+        D, nD, c = d, nd, None
+        if cross:
+            if it > 0:
+                self._v21_off = getattr(self, "_v21_off", 0) + 1
+        elif not (math.isfinite(float(nd)) and qg is not None and math.isfinite(qg) and
+                  min(1.0, qg) > float(self.o["pass_gate"])):
+            if piece:
+                self.subnet["n_gate_off"] += 1
+            else:
+                self.cnt.d["n_gate_off"] += 1
+        else:
+            q_in = g7_q_in(it, 1.0, qg, nv["prev_net"])
+            c = self._nn2_corr(d, nv["d_prev"], u, un, h, q_in)
+            D = d + c
+            self._V("axpy", n)
+            nD = float(p.norm(D))
+            info.update(net_on=True, q_in=float(q_in), c=float(p.norm(c)))
+            if piece and not math.isfinite(nD):          # as _subnet_pass: plain pass, never a piece failure
+                self.subnet["n_nonfinite"] += 1
+                slog["n_nonfinite"] += 1
+                D, nD, c = d, nd, None
+                info.update(net_on=False, c=0.0, nonfinite_net=True)
+            elif piece:
+                self.subnet["n_pass"] += 1
+                slog["n_net"] += 1
+            else:
+                self.cnt.d["n_net_pass"] += 1
+        nv.update(d_prev=d, D_prev=D, nD_prev=nD, prev_net=c is not None)
+        return D, nD, info
 
     def _g7_solves(self, ent, sl):
         """record only: the shifted solves since the previous pass record (count, GMRES iterations, worst true residual)"""
