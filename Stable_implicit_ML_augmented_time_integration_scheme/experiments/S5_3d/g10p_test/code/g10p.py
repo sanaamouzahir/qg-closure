@@ -188,7 +188,8 @@ def run_sample(H, NJ, R3, case, rf_norm, ref, c0, N, M, scheme, preset, out, pro
     tsch = make_scheme(H, NJ, case, preset)
     t2 = time.perf_counter()
     floor = float(tsch.floor_knobs["piece_floor"])
-    truth = K.truth_leaves(tsch, ev, jnp.asarray, tsch.p.norm, finite, floor=floor)
+    truth = K.truth_leaves(tsch, ev, jnp.asarray, tsch.p.norm, finite, floor=floor,
+                           floor_full=float(tsch.floor_knobs["newton_tol"]))
     say("%s: truth (a) on %d leaves, %.1f s" % (sid, len(truth), time.perf_counter() - t2))
     t3 = time.perf_counter()
     tree = K.tight_tree(tsch, hist, t_q, dt, rec["steps"], ev, jnp.asarray, tsch.p.norm, finite,
@@ -255,7 +256,7 @@ def lane(a):
             continue
         try:
             t1 = time.perf_counter()
-            ref = RefTraj(case, rf.state, c0, M, os.path.join(pool, "refcache", name), jax, jnp, np,
+            ref = RefTraj(case, rf.state, c0, M, os.path.join(pool, "refcache", name, "c%04d" % c0), jax, jnp, np,
                           kmax=2 + nsteps)
             say("%s N %d c %d: reference levels ready (%.1f s), continuation check %s" % (
                 name, N, c0, time.perf_counter() - t1, ref.info.get("continuation_check")))

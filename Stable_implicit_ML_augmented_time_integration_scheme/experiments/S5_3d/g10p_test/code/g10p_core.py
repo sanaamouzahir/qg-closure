@@ -26,10 +26,15 @@ def clean(x):
         return x
     if isinstance(x, float):
         return x if math.isfinite(x) else str(x)
+    if hasattr(x, "shape") and getattr(x, "ndim", 1) == 0:      # numpy / jax 0-d scalar -> float
+        try:
+            return clean(float(x))
+        except (TypeError, ValueError):
+            return str(x)
     if isinstance(x, dict):
-        return {str(k): clean(v) for k, v in x.items() if not hasattr(v, "shape")}
+        return {str(k): clean(v) for k, v in x.items() if not (hasattr(v, "shape") and getattr(v, "ndim", 1) > 0)}
     if isinstance(x, (list, tuple)):
-        return [clean(v) for v in x if not hasattr(v, "shape")]
+        return [clean(v) for v in x if not (hasattr(v, "shape") and getattr(v, "ndim", 1) > 0)]
     try:
         v = float(x)
         return v if math.isfinite(v) else str(v)
@@ -182,7 +187,8 @@ def run_stretch(sch, hist, t_q, dt, nsteps, ref_at, norms, host, block=lambda u:
         wall_tot += w
         st = getattr(sch, "_last_st", None) or {}
         atts = st.get("attempts") or []
-        nu_att = (1.0 + float(p.norm(st["uP"]))) if st.get("uP") is not None else None
+        # the raw problem's norm: never charged to the production ledger (review 9 Nov)
+        nu_att = (1.0 + float(sch.prob_raw.norm(st["uP"]))) if st.get("uP") is not None else None
         pcs = []
         for pc in sch.piece_log[n_pl:]:
             for k in PIECE_ARRAYS:
@@ -241,7 +247,7 @@ def _devS(S, dev):
     return {k: (dev(v) if k != "t" else v) for k, v in S.items()}
 
 
-def truth_leaves(tsch, events, dev, norm, finite, theta=0.1, floor=None):
+def truth_leaves(tsch, events, dev, norm, finite, theta=0.1, floor=None, floor_full=None):
     """reference (a) per accepted leaf; P2 bound per leaf (floor stop: 3 floor nu; relative full-step stop: 3 theta e_ref)"""
     rows = []
     for j, ev in enumerate(events):
@@ -253,8 +259,9 @@ def truth_leaves(tsch, events, dev, norm, finite, theta=0.1, floor=None):
         ut, info = tight_solve(G, ua, ev["nu"], norm, finite)
         lo = float(norm(ua - ut))
         bound = None
-        if ev.get("stop_kind") == "floor" and floor is not None:
-            bound = P2_FACTOR * float(floor) * ev["nu"]
+        fl = floor_full if (ev["kind"] == "full" and floor_full is not None) else floor
+        if ev.get("stop_kind") == "floor" and fl is not None:
+            bound = P2_FACTOR * float(fl) * ev["nu"]
         elif ev.get("stop_kind") == "theta" and ev.get("e_ref") is not None:
             bound = P2_FACTOR * float(theta) * float(ev["e_ref"])
         rows.append(dict(j=j, kind=ev["kind"], step=ev["step"], t0=ev["t0"], h=ev["h"], depth=ev.get("depth"),

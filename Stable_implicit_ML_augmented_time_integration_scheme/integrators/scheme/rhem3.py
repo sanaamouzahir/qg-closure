@@ -2937,10 +2937,10 @@ class RHEM3(R2.RHEM2):
         if decide and nd <= float(floor) * nu:
             return "stop", "floor"
         if decide and q is not None and it >= 2:
+            if q > 1.0:                                  # rule 3 before the relative stop (review 9 Nov)
+                return "reject", "rate_gt1"
             if e_ref is not None and fac_g7(q) * nd <= self.theta * float(e_ref):
                 return "stop", "theta"
-            if q > 1.0:
-                return "reject", "rate_gt1"
         if q is not None and q >= V3_Q_REFRESH:
             if o["v3_q09"] == "reject" and it >= 2:
                 return "reject", "q_ge_0.9"
@@ -3042,6 +3042,7 @@ class RHEM3(R2.RHEM2):
     def _piece_v3(self, u0, t0, h, u, nu, g, G, setup, slog, plog, pl0, pt0):
         """stop rule v3, one fallback piece (L at the piece's start state u0, set by the caller; no relative stop)"""
         p = self.p
+        assert self.data_recorder is None, "stop_v3 pieces keep no data-recorder rows"
         floor = float(self.floor_knobs["piece_floor"])
         passes = slog["v3_passes"] = []
         slog.update(stop_rule="v3", e_piece=None, e_ref=None, dt_ref=None, e_ref_src="none (v3: no piece relative stop)")

@@ -188,6 +188,9 @@ def synthetic():
           [p["test"] for p in ps] == [None, "refresh", None, "reject_rate_gt1"] and len(setups) == 1)
     r, att, setups = full_series([1e-6, 5e-7, 1.5e-6])
     check("full step: clean q 3 at pass 2 -> reject rate_gt1 at pass 2: %s" % (r,), r == ("reject", "rate_gt1", 2))
+    r, att, setups = full_series([1e-6, 1e-7, 2e-7], e_ref=1.0)
+    check("full step: clean q 2 at pass 2 with a huge e_ref -> reject (reject before the relative stop): %s" % (r,),
+          r == ("reject", "rate_gt1", 2))
     # rule 5: refresh at q >= 0.9, no decision until the next clean pair, at the CURRENT iterate
     r, ps, setups = piece_series([1e-6, 9.5e-7, 1e-12, 5e-13])
     check("piece: q 0.95 at pass 1 -> refresh; pass 2 |D| below the floor but NOT clean -> no stop; floor at pass 3: %s"
