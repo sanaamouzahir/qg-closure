@@ -6,6 +6,9 @@
    p(centre) = 0.6 (1e-3 + 0.999 (1 - tanh(-0.08 * 128 + ...)) / 2); with --stored-t0, Kelvin-Helmholtz / Taylor-Green
    equal the archived t = 0 snapshots to rel l2 <= 1e-14 per field.
 2. vortpre.schedule: n_full dt + dt_last == t0 to roundoff, 0 < dt_last <= dt, dt = the long run's dt.
+2b. the sub-step rule (10 Nov, job 28546431 KH NaN): on each case's t = 0 state (numpy, no simulation), h_RK3/4 has the
+   logged diffusion number (KH 4.021 > the RK3 limit), and the chosen sub-step keeps the diffusion number <= DN_CAP and
+   the JAX-Fluids CFL 0.5 rule; max kappa/(rho c_v) = ml3d.Fields.kappa (the pipeline's own code path).
 3. --render: vortfull_movies end to end on synthetic states in a temp dir (a stub ffmpeg), checks frame order, segment
    canvas numbers (t0 = 0 / window start), the 4 stills, vmax over all frames, resume skip.  Deletes its temp dir.
 """
@@ -65,6 +68,43 @@ def t_schedule():
         b = vs.RUNS_LATE[vm.CASES[c][0]]
         check(abs(b["t0"] - VP.CASES[c]["t0"]) < 1e-15 and abs(b["dt"] - VP.H_RK3[c] / 4) < 1e-20,
               "%s window start / dt = the existing movie's" % c)
+
+
+def t_substep():
+    import vortpre as VP
+    sys.path.insert(0, VP.SI)
+    from ml3d.fields3d import Fields
+    from ml3d.features3d import sigma_sum
+    logged = {"KHr_64": 4.021, "TGVL_64": None, "Q1a_64": 0.2733}       # job 28546431, frame step 0
+    for c in VP.CASES:
+        U, _ = ic_t0.build(c)
+        d = ic_t0.load_setup(c)
+        eos = d["material_properties"]["equation_of_state"]
+        g, R = float(eos["specific_heat_ratio"]), float(eos["specific_gas_constant"])
+        kappa_fn = eval(d["material_properties"]["transport"]["thermal_conductivity"]["value"], {"jnp": np, "np": np})
+        dx = (1.0 / 64,) * 3
+        F = Fields.from_constants(g, R, kappa_fn, dx)
+        lim = VP.stab_limits(U, g, R, kappa_fn, VP.case_mu(c), dx, np)
+        kmax = float(np.max(F.kappa(U)))
+        check(abs(float(lim[3]) / kmax - 1) < 1e-13, "%s max kappa/(rho c_v) %.6g = Fields.kappa" % (c, kmax))
+        sig = sigma_sum(dx)
+        H = VP.H_RK3[c] / 4
+        dn_old = H * kmax * sig
+        if logged[c] is not None:
+            check(abs(dn_old - logged[c]) < 5e-4, "%s diffusion number at h_RK3/4 = %.4f (job log %.4g)" % (c, dn_old,
+                                                                                                     logged[c]))
+        dts = VP.stable_dt(lim, dx)
+        dt_n, n, dl, te = VP.schedule(c, VP.H_RK3[c])
+        for HH, tag in ((dt_n, "full"), (dl, "last")):
+            m = VP.n_sub(HH, dts)
+            sub = HH / m
+            dn = sub * kmax * sig
+            jxf = VP.CFL_JXF * min(float(x) for x in lim[:3])
+            check(dn <= VP.DN_CAP * (1 + 1e-12) and sub <= jxf * (1 + 1e-12) and abs(m * sub / HH - 1) < 1e-14
+                  and (m == 1 or HH / (m - 1) > dts),
+                  "%s %s step %.4g: %d sub-steps of %.4g, diffusion number %.4f <= %.2g, <= JAX-Fluids CFL 0.5 dt %.4g"
+                  % (c, tag, HH, m, sub, dn, VP.DN_CAP, jxf))
+    check(dn_old > 0 and VP.n_sub(VP.H_RK3["KHr_64"] / 4, 1.0) == 1, "n_sub = 1 when the outer step is already stable")
 
 
 def t_render():
@@ -167,6 +207,7 @@ if __name__ == "__main__":
     t_ic(st)
     if "--no-schedule" not in sys.argv:
         t_schedule()
+        t_substep()
     if "--render" in sys.argv:
         t_render()
     print("== %s (%d failures)" % ("ALL OK" if not FAILS else "FAILED", len(FAILS)))

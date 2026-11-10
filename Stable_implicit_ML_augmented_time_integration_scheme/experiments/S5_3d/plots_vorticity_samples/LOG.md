@@ -53,3 +53,35 @@ t = 0, synthetic end-to-end render with a stub ffmpeg), plot venv + ffmpeg; stop
 **Tests** (`code/test_vortfull.py`, laptop): IC builders (shapes, heater values, KH / TGV vs stored t = 0), the step
 schedule (n dt + dt_last = t0), end-to-end render on synthetic states (frame order, per-segment canvas numbers, vmax
 over all frames, 4 stills, PNG-only stills folder, resume skip): ALL OK.
+
+## D2 (10 Nov): job 28546431 — Kelvin–Helmholtz NaN at step 20; fix = stability-limited sub-steps
+**Symptom.** Job 28546431 (tree s5_trees/b053e518): Taylor–Green and the weak heater rendered; the KH pre-window run
+tripped the guard at step 20 (t = 0.0019, all scalars NaN), so KH was not rendered (worst rc 3).
+**Cause.** The pre-run took dt = h_RK3/4 = 9.586e-5 from the long run. h_RK3 is JAX-Fluids' CFL-0.5 step of the WINDOW
+state (t0 = 1.6), not of the t = 0 state. At t = 0 the hot layer has T = 4, ρ = 0.25, so λ(T)/(ρ c_v) = 3e-3·4³/(0.25·0.9)
+= 0.853 and the diffusion number dt·κ/(ρc_v)·Σ4/dx² = 4.02 (log: 4.021). That is above the explicit RK3 limit for the
+CENTRAL4 heat stencil (≈ 2.5/(4/3) ≈ 1.9). No dt limit was applied: the step was never checked against the diffusion number.
+**Fix** (`code/vortpre.py`): the outer grid is unchanged (dt = h_RK3/4, n_full steps + one dt_last landing exactly on t0;
+frames every K outer steps). The renderer's contract is therefore unchanged: meta dt, frame times t = k·dt, layout, colour rule
+and fps. Each outer step H is split into m = ceil(H/dt_stab(u)) equal RK3 sub-steps. dt_stab is computed from the state at the
+start of that outer step: dt_stab = min(JAX-Fluids' own rule at CFL 0.5, DN_CAP = 1.0 / (max κ/(ρc_v)·Σ4/dx²)). The JAX-Fluids
+rule (time_step_size.py, 0.2.1) is CFL·min(dx/max Σ_i(|u_i|+c), 3/14·dx²/max ν, 0.1·dx²/max λ/(ρc_p)). For γ = 5/3 on a cubic
+grid its heat limit is exactly DN = 1.0, so the cap is an explicit guard on the same number. m = 1 wherever h_RK3/4 is
+already stable. Recorded per frame: m, dt_stab, the sub-step's CFL and diffusion number; DONE.json: rk3_steps, max_sub_steps.
+Canvas "N" stays the outer-step count (renderer untouched). KH t = 0: 5 sub-steps of 1.92e-5 (DN 0.80). Last step:
+4 sub-steps (DN 0.89). Upper bound ≈ 16694 × 5 ≈ 83k RK3 steps, ≈ 31 min at the measured ≈ 22 ms/step on an L40S.
+`vmt0_body.sh`: VMT0_CASES selects a subset of cases (default: all three, unchanged).
+**Test** (`test_vortfull.py` 2b, numpy only): on each case's t = 0 state, h_RK3/4 reproduces the logged diffusion number
+(KH 4.0209, heater 0.2733). For every sub-step: DN ≤ 1.0, sub-step ≤ the JAX-Fluids CFL-0.5 dt, m·sub = H, and m is minimal.
+max κ/(ρc_v) equals ml3d Fields.kappa. ALL OK.
+**Weak-heater continuity (record, not fixed).** At t0 = 0.6, new vs stored window start: rel ℓ2 0.054 overall; ρ 0.053,
+ρu/ρv/ρw 0.221, E 0.198. For scale, one long-run frame changes these by 3e-4 to 1e-3. Cause: the stored window start is a
+different run with a different flux. It is the archived P2 JAX-Fluids run's own t = 0.6 snapshot (E4 state Q1a_64,
+source_kind archive, snapshot_diff bitwise). That run used reconstruction WENO5-Z on characteristic-primitive variables,
+HLLC/Einfeldt, NASA positivity flux limiter + interpolation limiter, CENTRAL4 dissipative fluxes, and adaptive CFL-0.5 steps
+(binding: heat). The pre-run uses the long run's production flux: UPWIND5 linear weights (e31ctx forces
+RUN["recon"] = "UPWIND5") in the same HLLC/positivity lane, at fixed h_RK3/4. The setup is the same (case JSON byte-equal,
+heater checked). For the heater's expanding blast front, nonlinear WENO5-Z weights and linear UPWIND5 weights give
+different front profiles and positions, so the momentum, which sits at the front, differs by 22%. Taylor–Green is smooth,
+and there the same two schemes agree to 1.6e-4 overall. The data are kept. The weak-heater movie caption states the
+jump at the window start.

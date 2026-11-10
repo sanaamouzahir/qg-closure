@@ -1,7 +1,7 @@
 #!/bin/bash
 # vmt0_body.sh -- the vorticity movies from t = 0 (one job; called by vmt0.slurm (GPU) or vmt0_dry.slurm (CPU, DRYRUN=1)).
 #   1. per case (Kelvin-Helmholtz KHr_64, Taylor-Green TGVL_64, weak heater Q1a_64): code/vortpre.py, SSP-RK3 with the long
-#      run's solver and dt = h_RK3/4 from the rebuilt analytic u(0) to the long run's window start t0; frames as the
+#      run's solver on the outer grid dt = h_RK3/4 (each outer step in stability-limited sub-steps, 10 Nov) from the rebuilt analytic u(0) to the long run's window start t0; frames as the
 #      long run (KH / TGV every 200 steps; heater every 12 steps); CFL logged at every frame; continuity record at t0.
 #      Resumable (frames = checkpoints); DONE.json per case = done marker.
 #   2. code/vortfull_movies.py (plot venv, no jax): one movie per case, pre-run frames then every long-run frame, the
@@ -18,7 +18,7 @@ D=$CODE_ROOT
 LRF=${VMT0_LRF:-/orcd/pool/005/sanaamz/S5_3d/long_rk3_flow/run_lrf}
 W=${VMT0_OUT:-/orcd/pool/005/sanaamz/S5_3d/vorticity_movies_from_t0_20261109}
 PRE=$W/pre_runs
-CASES="KHr_64 TGVL_64 Q1a_64"
+CASES="${VMT0_CASES:-KHr_64 TGVL_64 Q1a_64}"   # VMT0_CASES (10 Nov): rerun a subset, e.g. "KHr_64"
 echo "== code root $CODE_ROOT (deployed: $(head -1 $CODE_ROOT/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))"
 echo "== long runs $LRF (read only)  out $W"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_RESTART_COUNT:-0}${DRY:+  DRY RUN}"
@@ -32,11 +32,11 @@ chk() { local f=$1 want=$2 got; [ -f "$f" ] || { echo "== STOP $f is missing (no
         got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; NG=$((NG + 1)); echo "== sha ok $f"; }
 #SHA-BEGIN (vmt0_stamp.py)
 chk $D/experiments/S5_3d/plots_vorticity_samples/code/ic_t0.py 4fb176db21e528af3a486452c2fd3e5a7f20d36735b0b5c1e885c4c4b1193d55
-chk $D/experiments/S5_3d/plots_vorticity_samples/code/vortpre.py bff2a8a106206917984b3ab4d3094491a8e18b59b175594bbf7f74cbf54cae12
+chk $D/experiments/S5_3d/plots_vorticity_samples/code/vortpre.py 5bc193a2d34cd577cb8059880006ee3405150166aa016e0600d8ae8f37814884
 chk $D/experiments/S5_3d/plots_vorticity_samples/code/vortfull_movies.py cd3ed6272a565146712c8cf4667a860d7fb4ab4aee829f09389c140cc581b8b7
 chk $D/experiments/S5_3d/plots_vorticity_samples/code/vorticity_movies.py 1465145911728faf437cf8639213ec40e80fed8fc2fca6761d4d6fe71c3d5bee
 chk $D/experiments/S5_3d/plots_vorticity_samples/code/vorticity_samples.py eed418ff2a4a040de1d68c8b7f33c6512569f8f482c64331820478483965edf9
-chk $D/experiments/S5_3d/plots_vorticity_samples/code/test_vortfull.py 8f31650c45a3f63f586e8f7f287ec99fecdcf45ead95e11cd656ebf36cea2521
+chk $D/experiments/S5_3d/plots_vorticity_samples/code/test_vortfull.py 396fd40737eaf152792f073db41e914fdb3e79631904f42bbe0750f7a5577dd5
 chk $D/experiments/S5_3d/long_rk3_flow/code/lrf.py 9349cee1d6be39a2bbb3c265d668aa8dfdfcbe8a653564568e946e347628c445
 chk $D/experiments/S5_3d/long_rk3_flow/code/lrf_ops.py 5dd31dd147c2d694432e3af5a2838f1f4742250e2fff933f47686712bb1687df
 chk $D/experiments/S5_3d/code/s5_run.py 0db32318ea1d1fd269ccd0c9279a81b4da8bf2e6243644074e077ffb6472ef6a
@@ -107,7 +107,7 @@ for c in $CASES; do
 done
 NW=$(( ${SLURM_CPUS_PER_TASK:-16} - 1 ))
 echo "== STAGE render ($NW workers)  $(date)"
-( cd "$C" && $PPY -B vortfull_movies.py "$LRF" "$PRE" "$W" --workers $NW --cases KHr_64,TGVL_64,Q1a_64 ) & p=$!; wait $p; r=$?
+( cd "$C" && $PPY -B vortfull_movies.py "$LRF" "$PRE" "$W" --workers $NW --cases "$(echo $CASES | tr " " ",")" ) & p=$!; wait $p; r=$?
 echo "== render rc $r  $(date)"
 [ "$r" -gt "$worst" ] && worst=$r
 ls -la $W/final/*/ 2>/dev/null
