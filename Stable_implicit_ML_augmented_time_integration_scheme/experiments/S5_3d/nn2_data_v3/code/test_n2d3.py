@@ -560,6 +560,23 @@ def rulings():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def restart_toy():
+    """the restart test's toy lane (n2d3_restart_test.lane, in-process) must yield MORE records than its kill triggers
+    (phase A kills after 13, D2 after 3), else the kills never fire and phases R / A / C / D2 fail (dry run 28557066:
+    ruling 2 dropped every toy solve -> 0 records); and the lane must leave the production polish ruling switched on"""
+    import json
+    import n2d3_restart_test as RT
+    tmp = tempfile.mkdtemp(prefix="n2d3_rt_")
+    try:
+        keep = NM.NEWTON_POLISH_REQUIRED
+        rc = RT.lane(tmp)
+        n = sum(json.load(open(os.path.join(K.step_dir(tmp, p["sid"]), "DONE.json")))["n_records"] for p in RT.PLAN)
+        check("restart-test toy lane: rc %d, %d records > 13 (the phase-A kill trigger); polish ruling restored (%s)" % (
+            rc, n, NM.NEWTON_POLISH_REQUIRED), rc == 0 and n > 13 and NM.NEWTON_POLISH_REQUIRED is keep is True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     identity()
     events()
@@ -569,6 +586,7 @@ if __name__ == "__main__":
     features()
     plan()
     rulings()
+    restart_toy()
     tmp, root = one_step()
     try:
         trainer(root)

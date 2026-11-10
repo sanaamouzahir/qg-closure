@@ -81,3 +81,16 @@ Spec file not edited (lanes never edit specs): these rulings resolve open choice
   run only, because the toy's FD floor cannot reach 1e-12, and the ruling-2 check shows the same toy step dropping).
   n2d3_restart_test.py not run on the laptop this time (multi-process); the ORCD CPU dry run is the authority.
 - Trainer side (branch nn2-retrain-v2-20261109): the v2.1 cross-L rule fixed for g10p (see that branch's LOG D5).
+
+## D4. 10 Nov ~00:10: CPU dry run 28557066 of tree e18c7ea9 FAILED ("DRY worst rc 1"): the restart test, not the code
+- Symptom: n2d3_restart_test 11/15: R "8 steps done, 0 records"; A "killed with rc 0 (137 expected)"; C "assemble on the
+  resumed output (0 folders)"; D2 "killed worker rc 0". Plan, the real KH path (stopped at the GPU check, expected) and
+  the 16^3 case (7 records via Picard, assembled) all rc 0.
+- Cause: ruling 2 (Newton labels need the FD-map polish to converge to 1e-12) works as designed; the toy's FD map stalls
+  at ~4e-11, so every toy solve (all are pieces cut -> Newton-routed) is dropped -> 0 records. The restart test's kills
+  trigger on the record count (A after 13, D2 after 3), so they never fired. test_n2d3.one_step had been given the
+  polish lift for this reason; the restart test (multi-process, not run on the laptop in D3) had not.
+- Fix (test only; NEWTON_POLISH_REQUIRED stays True in production): n2d3_restart_test.lane lifts the polish requirement
+  for the toy lane only and restores it on exit. New check test_n2d3.restart_toy: the restart test's toy lane must give
+  > 13 records and leave the ruling on (fails on e18c7ea9: 0 records). Laptop: test_n2d3 71/71 (no trainer extract);
+  n2d3_restart_test 12/12 (phase C is POSIX-only, skipped on Windows; 80 records in the reference lane).

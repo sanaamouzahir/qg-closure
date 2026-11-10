@@ -46,11 +46,25 @@ def say(m):
 
 
 def lane(out, qdir=None, wid=None):
-    """one lane process: the toy plan through n2d3_core.lane_loop / run_step; with qdir: one queue WORKER instead"""
+    """one lane process: the toy plan through n2d3_core.lane_loop / run_step; with qdir: one queue WORKER instead.
+    The toy's FD map stalls at ~4e-11 and never reaches the 1e-12 polish of ruling 2 (9 Nov night), so with the ruling on
+    every toy solve is Newton-routed and DROPPED: 0 records, and the record-count kill triggers of phases A / D2 never
+    fire (dry run 28557066, INCIDENT_LOG 2026-11-10).  This test checks restart MECHANICS, not labels: the polish
+    requirement is lifted for the toy lane only (as test_n2d3.one_step does) and restored on exit; production unchanged"""
     import numpy as np
     import test_bn as TB
     import n2d3_core as K
+    import n2d3_names as NM
     from integrators.scheme import rhem3 as R3
+    keep_req = NM.NEWTON_POLISH_REQUIRED
+    NM.NEWTON_POLISH_REQUIRED = False
+    try:
+        return _lane(out, qdir, wid, np, TB, K, R3)
+    finally:
+        NM.NEWTON_POLISH_REQUIRED = keep_req
+
+
+def _lane(out, qdir, wid, np, TB, K, R3):
     prob = TB.ToyProb()
     o = dict(R3.RULES_G7, preset="g10p", warm_start="off", fallback_schedule="halves", substep_net="off")
 
