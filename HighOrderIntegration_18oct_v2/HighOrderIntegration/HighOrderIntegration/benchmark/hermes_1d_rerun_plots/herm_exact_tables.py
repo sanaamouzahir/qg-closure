@@ -8,10 +8,8 @@ smallest whole comparator step count whose stable error at T is <= this HERM run
 The pair logic is herm_plots_v2.exact_pair (the same code the --exact figures use). Writes ALL_TABLES.md, herm_runs_exact.csv (one
 row per HERM run, every comparator x norm in columns) and exact_pairs_long.csv (one row per HERM run x comparator x norm).
 --check-tableA recomputes Table A of BEST_RUNS_EQUAL_ERROR.md (lowest L2 ratio over the fair runs: status ok, start < 25 %) and
-fails (exit 3) on any mismatch (Table A was made under the v3 cost, so the check compares the v3 = raw ratio).
-10 Nov 2026: every work and ratio is the start-free cost metric of herm_plots_v2.steady_cost (startfree_v1: start not counted,
-post-start work scaled to the full horizon by T / (T - t_start)); the raw (v3) work and ratio, the start steps and the factor are
-kept beside it in the csv files, and every row carries the metric tag."""
+fails (exit 3) on any mismatch.
+10 Nov 2026: work is never scaled (herm_plots_v2.cost); the start steps of each HERM run are recorded beside it."""
 import os, sys, csv, math, argparse, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import herm_plots_v2 as V
@@ -43,7 +41,7 @@ def pair_flags(p):
         if p['nonmono']: out.append('non-monotone search')
         if p['nm1_unstable']: out.append('N*-1 unstable')
         if p['stab_limited']: out.append('stability-limited')
-        if 'start_extrapolated' in V.point_classes(p): out.append('start-extrapolated')
+        if 'start_extrapolated' in V.point_classes(p): out.append('short run (start >= 25 %)')
     return out
 
 
@@ -61,7 +59,6 @@ def build(cases):
     md.append('# HERM 1-D: every run against every comparator, exact equal error\n')
     md.append('Cell = N* / comparator work at N* / ratio, for the L2 error (first line) and the max-norm error (second line). '
               'Ratio = HERM work / comparator work at N*; **bold** = ratio > 1 (comparator cheaper). Definitions in README.md.\n')
-    md.append(f'Cost metric {V.COST_METRIC}: {V.COSTDEF}\n')
     toc = []
     for c in cases:
         rows = sorted(V.of(c, V.HERM), key=lambda r: int(r['Nt']))
@@ -87,8 +84,7 @@ def build(cases):
                         rejected_regime=bool(r.get('rejected_regime')), start_fraction=V.f(r.get('start_fraction')),
                         start_ge_25pct=V.f(r.get('start_fraction')) >= 0.25, fallbacks=V.fallbacks(r),
                         err_l2=V.err(r, 'l2'), err_max=V.err(r, 'linf'), herm_work_feq=V.cost(r), herm_start_feq=V.f(r.get('C_start_feq')),
-                        cost_metric=V.COST_METRIC, herm_work_raw_feq=V.raw_cost(r), herm_start_steps=V.steady_cost(r)['span'],
-                        herm_scale_factor=V.steady_cost(r)['scale'], herm_start_extrapolated=V.extrapolated(r))
+                        herm_start_steps=V.start_info(r)['span'], herm_short_run=V.extrapolated(r))
             w = dict(base)
             cells = []
             for m in comps:
@@ -102,7 +98,6 @@ def build(cases):
                     pr = 'exact' if p['kind'] == 'exact' else 'no pair: ' + V.EXACT_WHY.get(p['kind'], p['kind'])
                     w.update({f'{m}_{lab}_Nstar': p['N'] if p['kind'] == 'exact' else '', f'{m}_{lab}_work_feq': p['cost'] if p['kind'] == 'exact' else '',
                               f'{m}_{lab}_ratio': p['ratio'] if p['kind'] == 'exact' else '', f'{m}_{lab}_pair': pr,
-                              f'{m}_{lab}_ratio_raw': p['ratio_raw'] if p['kind'] == 'exact' else '',
                               f'{m}_{lab}_flags': '; '.join(pair_flags(p))})
                     longr.append(dict(base, comparator=m, norm=lab, pair=pr, N_star=p['N'] if p['kind'] == 'exact' else '',
                                       N_star_minus_1=p['Nm1'] if p['kind'] == 'exact' else '',
@@ -110,8 +105,6 @@ def build(cases):
                                       comp_err_at_N_star_minus_1=(p['err_Nm1'] if math.isfinite(p['err_Nm1']) else 'unstable') if p['kind'] == 'exact' else '',
                                       comp_work_feq=p['cost'] if p['kind'] == 'exact' else '',
                                       ratio_herm_over_comp=p['ratio'] if p['kind'] == 'exact' else '', flags='; '.join(pair_flags(p)),
-                                      comp_work_raw_feq=p['cost_raw'] if p['kind'] == 'exact' else '',
-                                      ratio_raw=p['ratio_raw'] if p['kind'] == 'exact' else '',
                                       marker_classes=';'.join(V.point_classes(p)) if p['kind'] == 'exact' else '',
                                       search_flags=' | '.join(p['flags'])))
                 cells.append('<br>'.join(lines))
@@ -139,7 +132,7 @@ def check_tableA(cases, path):
             fair = [r for r in V.of(c, V.HERM) if r.get('status') == 'ok' and not V.f(r.get('start_fraction')) >= 0.25]
             for m in V.COMPARATORS:
                 want = V.f(row.get(f'best_ratio_L2_{m}'))
-                rs = [p['ratio_raw'] for p in (V.exact_pair(c, r, m, 'l2') for r in fair) if p['kind'] == 'exact']
+                rs = [p['ratio'] for p in (V.exact_pair(c, r, m, 'l2') for r in fair) if p['kind'] == 'exact']
                 got = min(rs) if rs else math.nan
                 n += 1
                 if not ((math.isnan(want) and math.isnan(got)) or abs(got - want) <= 1e-9 * abs(want)):

@@ -93,8 +93,7 @@ def test_every_case_in_manifest(tmp=None):
             assert low_vsM and all(f'{LOW}__M256.json' in m['data_files'] for m in low_vsM)
             assert 'all_cases_all_runs' in ' '.join(m['png'] for m in man if m['kind'] == 'exact_ratio_at_equal_error_vs_q')
             names = os.listdir(out)
-            assert all(n.endswith('.png') or n in ('captions.txt', 'manifest_herm_plots_v2.csv', 'coverage_herm_plots_v2.csv', 'startfree_cost_rows.csv',
-                                                 'startfree_pairs.csv')
+            assert all(n.endswith('.png') or n in ('captions.txt', 'manifest_herm_plots_v2.csv', 'coverage_herm_plots_v2.csv', 'cost_rows.csv')
                        for n in names)
         # a silent skip is an error: a core kind that drew nothing for a case with HERM runs and recorded no reason
         real = V.k_exact_vs_dt

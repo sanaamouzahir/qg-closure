@@ -1,0 +1,188 @@
+"""test_herm_plots_v3_rulings.py -- (10 Nov 2026, Sanaa's rulings as revised the same day) on SYNTHETIC ledgers and per-case JSONs in
+a temporary folder that is deleted; no simulation.
+  1. the cost is NEVER scaled: cost = cost_feq whatever the start; start_info only records the start (steps, time, share);
+  2. the marker classes (stability-limited star, short-run hollow marker with a centre dot, non-monotone half fill);
+  3. every ratio axis logarithmic; ONE x label and ONE y label on every multi-panel figure of one quantity, none per panel;
+     panel titles = the name only (no equation line);
+  4. the --by-case folder layout: combined work vs dt one PNG per M AND per level, ratio vs M one PNG per level, no all-levels PNG;
+     fallback-dominated HERM runs out of the ratio-vs-dt panels; cost_rows.csv records the start without any scaled cost.
+python test_herm_plots_v3_rulings.py  (or pytest)"""
+import os, sys, json, math, csv, shutil, tempfile, collections
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import herm_plots_v2 as V
+from test_herm_plots_v2_exact import with_searches
+from test_hermes_plots import synth_case
+
+SHARED_KINDS = ('order_of_accuracy_vs_comparators_full', 'cost_vs_error_vs_comparators_full', 'exact_ratio_at_equal_error_vs_dt_full',
+                'exact_ratio_at_equal_error_vs_q', 'combined_work_at_equal_error_vs_dt', 'combined_ratio_at_equal_error_vs_M')
+SHARED_COMPOSITES = ('exact_matched_error_ratio_vs_resolution_1x2', 'temporal_convergence_2x2', 'work_precision_2x2',
+                     'largest_completed_step_1x2')
+
+
+def row(scheme, N, span, cost, T=1.0, stable=True):
+    return dict(scheme=scheme, method=scheme, Nt=N, dt=T / N, T=T, start_span_steps=span if stable else None, stable=stable,
+                cost_feq=cost)
+
+
+def test_cost_never_scaled():
+    for N, s in ((4, 3), (8, 3), (12, 3), (13, 3), (4, 1), (5, 1), (471, 1), (9, 0)):
+        r = row('X', N, s, 123.4, T=0.3)
+        assert V.cost(r) == 123.4                                   # exactly the stored post-start cost, any start
+        si = V.start_info(r)
+        assert si['span'] == s and abs(si['t_start'] - s * 0.3 / N) <= 1e-15 and abs(si['share'] - s / N) <= 1e-15
+        assert si['extrapolated'] == (s / N >= 0.25) and set(si) == {'span', 't_start', 'share', 'extrapolated'}
+    assert V.extrapolated(row('H', 12, 3, 1.0)) and not V.extrapolated(row('H', 13, 3, 1.0))
+    assert V.extrapolated(row('C', 4, 1, 1.0)) and not V.extrapolated(row('C', 5, 1, 1.0))
+    si = V.start_info(row('X', 10, 1, 2.0, stable=False))
+    assert si['span'] is None and not si['extrapolated']
+    assert not hasattr(V, 'steady_cost') and not hasattr(V, 'COST_METRIC') and 'scaled' not in V.COSTDEF
+
+
+def test_marker_classes():
+    import matplotlib.pyplot as plt
+    base = dict(kind='exact', nonmono=False, nm1_unstable=False, err_N=0.9e-6, herm_extrap=False, comp_extrap=False, stab_limited=False)
+    assert V.stability_limited(dict(base, nm1_unstable=True, err_N=0.9e-8), 1e-6)
+    assert not V.stability_limited(dict(base, nm1_unstable=True, err_N=0.5e-6), 1e-6)
+    assert not V.stability_limited(dict(base, nm1_unstable=False, err_N=1e-9), 1e-6)
+    cases = {
+        'plain': (dict(base), [], 's', 'filled'),
+        'stab': (dict(base, stab_limited=True), ['stability_limited'], '*', 'filled'),
+        'herm_short': (dict(base, herm_extrap=True), ['start_extrapolated'], 's', 'hollow'),
+        'comp_short': (dict(base, comp_extrap=True), ['start_extrapolated'], 's', 'hollow'),
+        'nonmono': (dict(base, nonmono=True), ['non_monotone'], 's', 'left'),
+        'stab_short': (dict(base, stab_limited=True, herm_extrap=True), ['stability_limited', 'start_extrapolated'], '*', 'hollow')}
+    for name, (p, want, mk, fill) in cases.items():
+        assert V.point_classes(p, 'ratio') == want, name
+        fig, ax = plt.subplots()
+        V.plot_exact_point(ax, 1.0, 1.0, 'ARK3', p, 'ratio')
+        ls = ax.get_lines()
+        assert ls[0].get_marker() == mk, (name, ls[0].get_marker())
+        if fill == 'hollow':
+            assert len(ls) == 2 and ls[0].get_markerfacecolor() == 'white' and ls[1].get_marker() == 'o', name
+            assert ls[1].get_markersize() < ls[0].get_markersize()
+        else:
+            assert len(ls) == 1 and ls[0].get_markerfacecolor() != 'white', name
+            assert ls[0].get_fillstyle() == ('left' if fill == 'left' else 'full'), name
+        plt.close(fig)
+    assert V.point_classes(dict(base, herm_extrap=True), 'comp') == []
+
+
+def campaign(tmp):
+    C = os.path.join(tmp, 'plain_picard_halves_g7_vs_comparators', 'run_2026-11-03_2217_rules_g7_20261024_halves')
+    os.makedirs(C)
+    stems = ('burgers_steep_shock_synthetic', 'fisher_kpp__fisherkpp')
+    for s in stems:
+        for M in (256, 512):
+            d = with_searches(synth_case(s, M))
+            if s == stems[1]:                          # a stability-limited pair: N*-1 unstable, err(N*) far below eps*
+                for r in d['rows']:
+                    if r['scheme'] == V.JSON_HERM:
+                        e = r['equal_error_exact'][V.COMPARATORS[3]]['l2']
+                        N = e['N_star']; e['err_N_star'] = e['e_hermes'] / 50
+                        for x in d['rows']:
+                            if x['scheme'] == V.COMPARATORS[3] and x['Nt'] == N and x['err_T_rel_l2'] is not None \
+                                    and abs(x['err_T_rel_l2'] - 0.99 * e['e_hermes']) <= 1e-12 * e['e_hermes']:
+                                x['err_T_rel_l2'] = e['err_N_star']
+            with open(os.path.join(C, f'{s}__M{M}.json'), 'w') as fh: json.dump(d, fh)
+    return os.path.dirname(C), stems
+
+
+def test_render_by_case(tmp=None):
+    tmp = tmp or tempfile.mkdtemp(prefix='herm_v3_rulings_')
+    figs = []
+    real_save = V.Out.save
+
+    def spy(self, fig, kind, stem, caption, sources, **kw):
+        sup = lambda name: getattr(fig, name, None)
+        figs.append(dict(kind=kind, stem=stem, cap=caption, n=len(fig.axes),
+                         ratio=[ax.get_yscale() for ax in fig.axes if 'ratio' in V.ylabel_of(ax)],
+                         own=[(ax.get_xlabel(), ax.get_ylabel()) for ax in fig.axes],
+                         supx=sup('_supxlabel').get_text() if sup('_supxlabel') else '',
+                         supy=sup('_supylabel').get_text() if sup('_supylabel') else '',
+                         titles=[ax.get_title(loc='left') for ax in fig.axes],
+                         ratio_pts=[[x for l in ax.get_lines() if l.get_label() == '_p' for x in l.get_xdata()]
+                                    for ax in fig.axes if 'ratio' in V.ylabel_of(ax)],
+                         work_pts=[[x for l in ax.get_lines() if l.get_label() in ('_p', '_s', '_extrap') for x in l.get_xdata()]
+                                   for ax in fig.axes if V.ylabel_of(ax).startswith('work (')]))
+        return real_save(self, fig, kind, stem, caption, sources, **kw)
+    V.Out.save = spy
+    try:
+        C, stems = campaign(tmp)
+        out = os.path.join(tmp, 'plots_v3')
+        assert V.main(['--json', C, '--out', out, '--exact', '--by-case', '--regimes', f'{stems[0]},{stems[1]}',
+                       '--composite-M', '256,512', '--detail-M', '256']) == 0
+        assert any(d['stem'].startswith('temporal_convergence_2x2') for d in figs)
+        # ---- layout
+        top = sorted(os.listdir(out)); pngs = [n for n in top if n.endswith('.png')]
+        vs_dt = [n for n in pngs if n.startswith('work_at_exact_matched_error_vs_dt__all_cases_M')]
+        vs_M = [n for n in pngs if n.startswith('work_ratio_at_exact_matched_error_vs_resolution__all_cases_')]
+        assert sorted(vs_dt + vs_M) == pngs and vs_dt and vs_M, pngs
+        assert all('_eps' in n for n in pngs) and not any('all_levels' in n for n in pngs)
+        assert {n.split('_M')[1].split('_')[0] for n in vs_dt} == {'256', '512'}           # per M AND per level
+        assert len(vs_dt) > 2
+        files = [n for n in top if os.path.isfile(os.path.join(out, n))]
+        assert set(files) - set(pngs) == {'captions.txt', 'manifest_herm_plots_v2.csv', 'coverage_herm_plots_v2.csv', 'cost_rows.csv'}
+        eqs = sorted({V.gslug(c) for c in V.load([C])})
+        assert sorted(n for n in top if os.path.isdir(os.path.join(out, n))) == sorted(eqs + [V.CROSS])
+        for d in eqs + [V.CROSS]:
+            names = os.listdir(os.path.join(out, d))
+            assert 'captions.txt' in names and all(n.endswith('.png') or n == 'captions.txt' for n in names), names
+        # ---- every combined vs-dt panel holds only HERM runs of its level band
+        cases = V.load([C])
+        for d in figs:
+            if d['kind'] != 'combined_work_at_equal_error_vs_dt': continue
+            M = int(d['stem'].split('_M')[1].split('_')[0]); eps = float(d['stem'].split('_eps')[1])
+            band = {round(V.dt_(r), 15) for c in cases if c['M'] == M for r in V.herm_runs(c, 'l2') if V.in_band(r, 'l2', eps)}
+            for xs in d['work_pts']: assert {round(x, 15) for x in xs} <= band, d['stem']
+        # ---- axes, labels, titles, captions
+        for d in figs:
+            assert all(sc == 'log' for sc in d['ratio']), (d['stem'], d['ratio'])
+            shared = d['kind'] in SHARED_KINDS or (d['kind'] == 'composites' and d['stem'].startswith(SHARED_COMPOSITES))
+            if shared:
+                assert d['supx'] and d['supy'], (d['kind'], d['stem'])
+                assert all(x == '' and y == '' for x, y in d['own']), (d['stem'], d['own'])
+                assert all('\n' not in t for t in d['titles']), (d['stem'], d['titles'])          # name only, no equation line
+            if d['supy'].startswith('work') or any(y.startswith('work (') for _, y in d['own']):
+                assert all(not y or y.startswith(('work (RHS-evaluation equivalents)', 'work ratio', 'share of counted work')) for _, y in d['own'])
+            assert '(RHS evaluations)' not in d['cap'] and 'startfree' not in d['cap'] and 'scaled' not in d['cap']
+            assert not V.FORBIDDEN.search(d['cap'])
+            if d['kind'] in V.EXACT_KINDS + V.MAIN_KINDS:
+                assert "comparator's cheapest stable run; its error is below the target" in d['cap'], d['stem']
+        # ---- fallback-dominated HERM runs: on the work axis, never on the ratio axes
+        case = next(c for c in cases if c['M'] == 512 and c['case_stem'] == stems[0])
+        rej = [V.dt_(r) for r in V.herm_runs(case, 'l2') if r.get('rejected_regime')]
+        assert rej
+        for d in figs:
+            if d['kind'] in ('exact_work_at_equal_error_vs_dt', 'exact_ratio_at_equal_error_vs_dt_full') and d['stem'] == V.stem(case):
+                for xs in d['ratio_pts']: assert not any(abs(x - rej[0]) <= 1e-12 for x in xs), d['stem']
+                if d['kind'] == 'exact_work_at_equal_error_vs_dt': assert any(abs(x - rej[0]) <= 1e-12 for x in d['work_pts'][0])
+        # ---- the record: start steps, no scaled cost
+        rows = list(csv.DictReader(open(os.path.join(out, 'cost_rows.csv'), encoding='utf-8')))
+        assert rows and not any('scale' in k or 'startfree' in k for k in rows[0])
+        for r in rows:
+            if r['stable'] != 'True': assert r['start_steps'] == ''; continue
+            N, s = int(r['Nt']), int(r['start_steps'])
+            assert (r['short_run_start_ge_25pct'] == 'True') == (s / N >= 0.25)
+        man = list(csv.DictReader(open(os.path.join(out, 'manifest_herm_plots_v2.csv'), encoding='utf-8')))
+        assert set(man[0]) == {'kind', 'png', 'data_files'}
+    finally:
+        V.Out.save = real_save
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_load_refuses_missing_span(tmp=None):
+    tmp = tmp or tempfile.mkdtemp(prefix='herm_v3_rulings_')
+    try:
+        d = with_searches(synth_case('burgers_steep_shock_synthetic', 256))
+        next(r for r in d['rows'] if r['stable'])['start_span_steps'] = None
+        p = os.path.join(tmp, 'x__M256.json')
+        with open(p, 'w') as fh: json.dump(d, fh)
+        try: V.load([p]); raise AssertionError('a completed row without its start span was accepted')
+        except V.InputError as e: assert 'start_span_steps' in str(e)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    test_cost_never_scaled(); test_marker_classes(); test_load_refuses_missing_span(); test_render_by_case()
+    print('test_herm_plots_v3_rulings: OK')

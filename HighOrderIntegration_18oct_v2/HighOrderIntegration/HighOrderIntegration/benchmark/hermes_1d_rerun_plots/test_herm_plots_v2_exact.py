@@ -7,8 +7,7 @@ import herm_plots_v2 as V
 import herm_exact_tables as TB
 from test_hermes_plots import synth_case
 
-COMP_COST = 5.0          # synthetic comparator work per step: raw post-start work = COMP_COST x (N - start steps), so the
-                         # start-free work (startfree_v1, scaled to the full horizon) is COMP_COST x N
+COMP_COST = 5.0          # synthetic comparator work per step
 
 
 def with_searches(d):
@@ -35,8 +34,8 @@ def with_searches(d):
                     for NN, e in ((N, eN), (N - 1, eM)):
                         rr = dict(next(x for x in rows if x['scheme'] == m))
                         sp = rr['start_span_steps']
-                        rr.update(Nt=NN, dt=d['case']['T'] / NN, cost_feq=COMP_COST * (NN - sp),
-                                  cost_components_feq={'main': COMP_COST * (NN - sp)},
+                        rr.update(Nt=NN, dt=d['case']['T'] / NN, cost_feq=COMP_COST * NN,
+                                  cost_components_feq={'main': COMP_COST * NN},
                                   stable=e is not None, status='ok' if e is not None else 'unstable',
                                   start_span_steps=sp if e is not None else None)
                         other = 'err_T_rel_linf' if nm == 'l2' else 'err_T_rel_l2'
@@ -99,8 +98,7 @@ def test_exact_render_and_tables(tmp=None):
         assert o.n['exact_ratio_at_equal_error_vs_M'] == 3 and o.n['exact_ratio_at_equal_error_vs_q'] == 1
         assert o.n['composites'] == 3 and o.n['cost_vs_M_at_equal_error_vs_comparators'] == 0 and o.n['order_of_accuracy_base_only'] == 0
         files = os.listdir(out)
-        assert all(n.endswith('.png') or n in ('captions.txt', 'manifest_herm_plots_v2.csv', 'coverage_herm_plots_v2.csv', 'startfree_cost_rows.csv',
-                                                 'startfree_pairs.csv')
+        assert all(n.endswith('.png') or n in ('captions.txt', 'manifest_herm_plots_v2.csv', 'coverage_herm_plots_v2.csv', 'cost_rows.csv')
                    for n in files)
         cap = open(os.path.join(out, 'captions.txt'), encoding='utf-8').read()
         assert 'exact equal-error pair (N* meets, N*-1 misses)' in cap and not V.FORBIDDEN.search(cap)
@@ -130,7 +128,6 @@ def test_exact_render_and_tables(tmp=None):
         assert r0[f'{c[0]}_L2_pair'].startswith('no pair') and r0[f'{c[1]}_max_pair'].startswith('no pair')
         assert r0[f'{c[5]}_L2_pair'] == 'exact'
         assert abs(float(r0[f'{c[5]}_L2_work_feq']) - COMP_COST * int(r0[f'{c[5]}_L2_Nstar'])) <= 1e-12 * float(r0[f'{c[5]}_L2_work_feq'])
-        assert r0['cost_metric'] == V.COST_METRIC and r0[f'{c[5]}_L2_ratio_raw']
         assert abs(float(r0[f'{c[5]}_L2_ratio']) - float(r0['herm_work_feq']) / float(r0[f'{c[5]}_L2_work_feq'])) < 1e-12
         assert 'non-monotone' in r0[f'{c[2]}_L2_flags'] and 'unstable' in r0[f'{c[3]}_max_flags']
         md = open(os.path.join(tout, 'ALL_TABLES.md'), encoding='utf-8').read()
@@ -145,7 +142,7 @@ MARKER_WORDS = ('filled', 'hollow', 'half-filled', 'half filled', 'exact pair', 
 
 
 def test_v3_canvases(tmp=None):
-    """v3 (9 Nov 2026): eps* titles name the norm; no marker-style legend text; ratio axes logarithmic since startfree_v1 (10 Nov); ratio vs M = curves, one figure
+    """v3 (9 Nov 2026): eps* titles name the norm; no marker-style legend text; ratio axes logarithmic since 10 Nov; ratio vs M = curves, one figure
     per decade level, the level run = the run within half a decade closest to the level, pairs unchanged"""
     import matplotlib.pyplot as plt
     tmp = tmp or tempfile.mkdtemp(prefix='herm_exact_test_')
@@ -155,7 +152,7 @@ def test_v3_canvases(tmp=None):
     def spy(self, fig, kind, stem, caption, sources, **kw):
         texts = V.canvas_texts(fig)
         legs = [t.get_text() for lg in fig.legends for t in lg.get_texts()]
-        ratio_axes = [ax.get_yscale() for ax in fig.axes if 'ratio' in ax.get_ylabel()]
+        ratio_axes = [ax.get_yscale() for ax in fig.axes if 'ratio' in V.ylabel_of(ax)]
         curves = [l for ax in fig.axes for l in ax.get_lines() if l.get_label() == '_l']
         figs.append(dict(kind=kind, stem=stem, texts=texts, legs=legs, ratio=ratio_axes, curves=curves, cap=caption))
         return real_save(self, fig, kind, stem, caption, sources, **kw)
@@ -174,7 +171,7 @@ def test_v3_canvases(tmp=None):
                            for t in d['texts']), (d['stem'], 'eps* title missing the norm')
                 assert not any(w in l.lower() for l in d['legs'] for w in MARKER_WORDS), (d['stem'], d['legs'])
                 if d['kind'] != 'combined_work_at_equal_error_vs_dt':      # the only exact kind with no ratio axis
-                    assert d['ratio'] and all(sc == 'log' for sc in d['ratio']), (d['stem'], d['ratio'])   # startfree_v1: log
+                    assert d['ratio'] and all(sc == 'log' for sc in d['ratio']), (d['stem'], d['ratio'])   # log since 10 Nov
                 assert not any(r'\tfrac' in t for t in d['texts'])
             vsM = [d for d in figs if d['kind'] == 'exact_ratio_at_equal_error_vs_M']
             assert sorted(d['stem'][-8:] for d in vsM) == ['eps1e-03', 'eps1e-04', 'eps1e-05'] or norm == 'linf'
