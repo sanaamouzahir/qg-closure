@@ -1,7 +1,8 @@
 # G10_STOP_FIX v3 TEST: proposed plain-Picard stop rule vs the two existing rules, high q, 3-D
 
-Version v1.0 (9 Nov 2026). Approved by Sanaa on 9 Nov, GPU submission included. Phase 1 trimmed by Sanaa on 9 Nov ("results QUICKLY").
+Version v1.1 (9 Nov 2026, ~21:00). Approved by Sanaa on 9 Nov, GPU submission included. Phase 1 trimmed by Sanaa on 9 Nov ("results QUICKLY").
 Changelog:
+- v1.1 (Sanaa's ruling, 9 Nov ~21:00): in V9, L is RE-FORMED AT THE CURRENT ITERATE ON EVERY PASS, full steps and pieces (pass 0: at the predictor / the piece's initial iterate). This replaces the v1.0 rule "keep L while q < 0.9, refresh at q >= 0.9" and its "no decision after a refresh" clause. The iteration is one map Psi(u) = Phi(u; L(u)); every rate from pass 2 on is a rate of that map. L is formed ONCE per pass (no refresh-then-redo). The phase-2 variants of v1.0 (refresh after pass 0; q in [0.9, 1] refresh vs reject) are void and removed. Review fixes of v1.0 kept (q > 1 rejects before the relative stop). Job 28534605 (v1.0 tree fdfff5fc) cancelled and resubmitted on the v1.1 tree.
 - v1.0: first version. Rules, test design, the two references, the tight-tree run, the pass criteria, phase 1 / phase 2 split.
 
 Plain Picard only: no NN2 anywhere. The existing specs (G10_STOP_FIX_spec.md v2.3 and others) are not edited.
@@ -17,13 +18,11 @@ Wiring of all three: the lean job-2 / Part 2 path (ltj.wire, sfc.patch, nnj.case
 ν = 1 + ‖u^P‖ (u^P = the initial iterate: the predictor of a full step, the piece's initial iterate). ‖·‖ = the scheme norm.
 1. **Floor**: stop when ‖D_k‖/ν ≤ 3e-10. Plain, no F(q). Full steps and pieces.
 2. **Never stop and never reject on the pass-0 → pass-1 ratio** ‖D₁‖/‖D₀‖. (Rate tests use passes k ≥ 2 only. A floor stop at pass 0 or 1 is allowed: it uses no ratio.)
-3. **Clean rate** q_k = ‖D_k‖/‖D_(k−1)‖ only when passes k−1 and k ran under the SAME L.
-   - Reject when a clean q > 1 at pass k ≥ 2 (full steps AND pieces). This REPLACES the full step's "4th pass rate > 0.98" and the pieces' "rate > 0.98 after 3 refreshes".
+3. **Rate** q_k = ‖D_k‖/‖D_(k−1)‖ of the one map Ψ(u) = Φ(u; L(u)) (rule 5).
+   - Reject when q > 1 at pass k ≥ 2 (full steps AND pieces); this test comes before the relative stop. This REPLACES the full step's "4th pass rate > 0.98" and the pieces' "rate > 0.98 after 3 refreshes".
    - The 60-pass cap and the non-finite reject are kept.
 4. **Skip-after-fallback OFF**: the full Δt is attempted on every step.
-5. **L refresh**: L starts at the predictor (full step) and at the piece's start state (piece). L is kept while the latest clean q < 0.9; at a clean q ≥ 0.9, L is refreshed at the current iterate (the existing refresh code: E⁻¹ weights, N = f − L·u, r). Pass 0's forced q = 1 does NOT refresh.
-   - After a refresh, no stop or reject decision (floor included) until a clean q exists under the new L.
-   - Interpretation (recorded): a clean q ≥ 0.9 at pass 1 refreshes (rule 2 forbids only stop / reject there).
+5. **L at the iterate, every pass** (v1.1): pass 0 runs under L at the predictor (full step) / at the piece's initial iterate (piece; the piece's L at its start state u0 is formed only to build the rational guess). After every pass that does not stop, L (with E⁻¹ weights, N = f − L·u, r) is re-formed ONCE at the new iterate, by the existing setup code. No "refresh then redo the pass" (removed in 1-D g6 rule 2). Tested: L formations per pass = 1.
 6. **Relative stop, full steps**: F(q)‖D_k‖ ≤ 0.1·e_ref, F(q) = q/(1−q), q = min(0.98, the clean q of pass k), k ≥ 2.
    - e_ref = the estimate of the last ACCEPTED full step at the SAME Δt (the preset's estimate: est_mode bound), no (h/h_last)⁵ scaling. Kept across fallbacks.
    - No such estimate: the floor alone decides. No estimate is computed at the predictor.
@@ -32,7 +31,7 @@ Wiring of all three: the lean job-2 / Part 2 path (ltj.wire, sfc.patch, nnj.case
    - Note: g10 / g10s keep their rule-5 retry (it runs only when the rejected attempt was not the first after the start or a fallback).
 9. **Unchanged**: predictor (quintic, rational at the start), finite-difference J·f, inexact solves on passes k ≥ 1, warm start, the start ramp.
 
-Option names: `stop_v3` (off | on), variants `v3_refresh_pass0` (off | on), `v3_q09` (refresh | reject); constant `V3_Q_REFRESH = 0.9`. The variants are built and unit-tested but run only in phase 2.
+Option name: `stop_v3` (off | on).
 
 ## 3. Test design
 ### States and history
@@ -46,7 +45,7 @@ Option names: `stop_v3` (off | on), variants `v3_refresh_pass0` (off | on), `v3_
 ### Runs per sample
 - One sample = case × rung N × state c0 × scheme: 8 consecutive full-Δt steps from the exact history.
 - The single-step result = step 1 of the stretch (Sanaa 9 Nov: not run separately).
-- Recorded per pass: k; L refreshed before it; ‖D_k‖/ν; raw rate; clean rate (or none); the test that fired (floor / theta / reject reason / refresh / none). g10/g10s full steps refresh L every pass (no clean rate); their piece refresh flags are reconstructed from the |D| series by the code's own rule (record only).
+- Recorded per pass: k; L re-formed before it (V9: every pass k ≥ 1); ‖D_k‖/ν; raw rate; clean rate (or none; V9: the rate of Ψ); the test that fired (floor / theta / reject reason / refresh / none). g10/g10s full steps refresh L every pass (no clean rate); their piece refresh flags are reconstructed from the |D| series by the code's own rule (record only).
 - Recorded per piece and step: h, depth, passes, accepted or rejected, ν.
 - Cost: f-equivalents of the production steps by the existing f-eq convention (hfa_report.price_ckeys: f, FD J·f, shifted solves with their Krylov iterations, L forms / refreshes, vector work; job 27564772's locked L40S tables). f counts include every FD J·f evaluation. Wall time is a side column only. The start (exact history) is excluded.
 
@@ -81,7 +80,7 @@ Option names: `stop_v3` (off | on), variants `v3_refresh_pass0` (off | on), `v3_
 
 **Phase 2** (later, not submitted):
 - More states (early c0 = 100 or 200, a second middle), and rungs KH N 50, 25, 40; TGV N 25, 80.
-- V9 variants: (a) refresh after pass 0 (`v3_refresh_pass0 = on`) vs none; (b) a clean 0.9 ≤ q ≤ 1: refresh then continue (base) vs reject (`v3_q09 = reject`).
+- (The v1.0 V9 variants are void under v1.1.)
 
 ## 6. Process and job
 - Code: rhem3 (option-guarded), experiments/S5_3d/g10p_test/code/{g10p_core.py, g10p.py, g10p_body.sh, test_g10p.py}; job scripts g10p1.slurm (GPU), g10p_dry.slurm (CPU).

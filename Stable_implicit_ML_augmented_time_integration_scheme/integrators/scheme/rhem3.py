@@ -312,17 +312,14 @@ OPTIONS = {
                                    # e.g. the identity stage's g10 minus switch 7 and minus the e_ref bug fix)
     # ---- stop rule v3 TEST (spec experiments/S5_3d/spec/G10_STOP_FIX_v3_TEST_spec.md, Sanaa 9 Nov; preset 'g10p').
     # 'off' = today (bit-identical: no line of the g10 / g10s paths changes).
-    "stop_v3": "off",              # 'off' | 'on': full steps (_passes_v3) and fallback pieces (_piece_v3): plain floor
-                                   # |D_k| <= floor nu (newton_tol / piece_floor, no F(q)); the CLEAN rate q_k = |D_k| /
-                                   # |D_(k-1)| only when passes k-1 and k ran under the SAME L; never a stop / reject on the
-                                   # pass-0 -> 1 ratio; reject on a clean q > 1 at pass k >= 2; L kept while the clean q <
-                                   # 0.9, refreshed at the iterate when q >= 0.9; after a refresh no decision until a clean
-                                   # q exists; full steps: relative stop F(q)|D_k| <= theta e_ref, e_ref = the last ACCEPTED
-                                   # full step's estimate at the SAME dt (no scaling), none -> floor only; pieces: no
-                                   # relative stop; a rejected attempt goes straight to the halves fallback (no retry)
-    "v3_refresh_pass0": "off",     # stop_v3 variant (phase 2): 'on' = also refresh L after pass 0 (today's piece habit)
-    "v3_q09": "refresh",           # stop_v3 variant (phase 2): a clean 0.9 <= q (<= 1) at pass k >= 2: 'refresh' (base)
-                                   # | 'reject'
+    "stop_v3": "off",              # 'off' | 'on' (spec v1.1, Sanaa 9 Nov ~21:00): full steps (_passes_v3) and fallback
+                                   # pieces (_piece_v3): L re-formed ONCE per pass at the current iterate (pass 0: at the
+                                   # predictor / the piece's initial iterate), i.e. ONE map Psi(u) = Phi(u; L(u)); plain
+                                   # floor |D_k| <= floor nu (newton_tol / piece_floor, no F(q)); never a stop / reject on
+                                   # the pass-0 -> 1 ratio; reject at q > 1 from pass 2; full steps: relative stop
+                                   # F(q)|D_k| <= theta e_ref, e_ref = the last ACCEPTED full step's estimate at the SAME dt
+                                   # (no scaling), none -> floor only; pieces: no relative stop; a rejected attempt goes
+                                   # straight to the halves fallback (no retry)
 }
 # g10 (LOCKED, spec G10_LOCK_AND_FULLRUN v1): g7 + these 7 switches.  Everything else is g7 / the driver's wiring (theta
 # 0.1, q cap 0.98, <= 3 slow passes, full-step floor newton_tol 1e-9, halves fallback depth <= 4, NN2 gate 0.2, the start
@@ -350,14 +347,13 @@ PRESET_RULES["g10s"] = "g7"
 # g10p (TEST preset, spec G10_STOP_FIX_v3_TEST, Sanaa 9 Nov): g10 + stop rule v3 (option stop_v3) + skip-after-fallback
 # OFF + floors 3e-10 (plain, no F(q)) + no 1e-7 piece cap.  g10 and g10s above are untouched.
 G10P_SWITCHES = (
-    ("V3", "stop rule v3: plain floor |D_k| <= 3e-10 (1 + |u^P|); clean rates only (same L); no pass-1 decisions; reject "
-           "clean q > 1 from pass 2; L refresh at q >= 0.9; full-step relative stop with e_ref from the last accepted full "
+    ("V3", "stop rule v3: L re-formed at the iterate every pass; plain floor |D_k| <= 3e-10 (1 + |u^P|); no pass-1 "
+           "decisions; reject q > 1 from pass 2; full-step relative stop with e_ref from the last accepted full "
            "step at the same dt; no piece relative stop; no retry",
      {"stop_v3": "on", "newton_tol": 3.0e-10, "piece_floor": 3.0e-10, "piece_stop_cap": None}),
     ("NS", "skip-after-fallback OFF: the full dt is attempted on every step", {"skip_after_fallback": "off"}))
 PRESETS["g10p"] = dict(PRESETS["g10"], **{k: v for _n, _w, d in G10P_SWITCHES for k, v in d.items()})
 PRESET_RULES["g10p"] = "g7"
-V3_Q_REFRESH = 0.9                                      # stop_v3: refresh L when the clean rate reaches this
 
 
 def preset_switches(name, override=None):
@@ -868,14 +864,12 @@ class RHEM3(R2.RHEM2):
         self._ws = {}                                    # warm start: (family, shift, dt, complex) -> last solve's y
         self._a0 = {}
         assert o["stop_v3"] in ("off", "on"), o["stop_v3"]
-        assert o["v3_refresh_pass0"] in ("off", "on") and o["v3_q09"] in ("refresh", "reject"), (
-            o["v3_refresh_pass0"], o["v3_q09"])
         self._v3 = o["stop_v3"] == "on"
         if self._v3:
             assert o["rules"] == "g7" and pass_net is None and o["pass_accel"] == "off" and not self._unified, (
                 "stop_v3 needs rules g7, no pass net (plain Picard only), no Anderson, stop_unified off")
             assert o["substep_net"] == "off" and o["inloop_record"] is None and o["first"] != "tight", "stop_v3: plain only"
-            self.floor_knobs["stop_v3"] = dict(refresh_pass0=o["v3_refresh_pass0"], q09=o["v3_q09"], q_refresh=V3_Q_REFRESH)
+            self.floor_knobs["stop_v3"] = dict(L="re-formed at the iterate every pass (v1.1)")
         self._v3_eref = {}                               # stop_v3: {dt: estimate of the last ACCEPTED full step at that dt}
         self.v3cnt = {"n_refresh": 0, "n_stop_floor": 0, "n_stop_theta": 0, "n_reject_gt1": 0, "n_reject_q09": 0,
                       "n_reject_cap": 0, "n_reject_nonfinite": 0}   # record only
@@ -1677,6 +1671,8 @@ class RHEM3(R2.RHEM2):
         u = uP
         nu = 1.0 + p.norm(u)
         self._piece_nu = float(nu)                           # record only (piece_log 'nu')
+        if self._v3 and self._subnet_live:              # stop rule v3 (fallback pieces only; the start ramp unchanged)
+            return self._piece_v3(u0, t0, h, u, nu, G, setup, plog, _pl0 if plog else None, _pt0 if plog else None)
         g = G(u)
         Lpt = u0                                             # record only: the point of the current L
         drec = self.data_recorder
@@ -1713,9 +1709,6 @@ class RHEM3(R2.RHEM2):
                 slog.update(e_piece=None, e_ref=None, dt_ref=None, e_ref_src="none", stop_rule="unified")
             else:
                 slog.update(e_piece=None, e_ref_src="none", stop_rule="abs (no estimate)")
-        if self._v3 and self._subnet_live:              # stop rule v3 (fallback pieces only; the start ramp unchanged)
-            return self._piece_v3(u0, t0, h, u, nu, g, G, setup, slog, plog, _pl0 if plog else None,
-                                  _pt0 if plog else None)
         try:
             for it in range(PASS_CAP):
                 du = -1.0 * g
@@ -2926,31 +2919,24 @@ class RHEM3(R2.RHEM2):
             raise
 
     # ------------------------------------------------------------------------------------------- stop rule v3 (TEST)
-    def _v3_decide(self, it, nd, nu, q, refreshed, floor, e_ref=None):
-        """stop rule v3, ONE pass k = it (pure; spec G10_STOP_FIX_v3_TEST rules 1-7): returns (action, kind) with action
-        'stop' | 'reject' | 'refresh' | None.  q = the CLEAN rate of this pass (None: pass k-1 ran under another L, or k = 0);
-        refreshed = refreshes made so far in this solve.  Decisions (floor, relative, reject) only when no refresh was
-        made yet or a clean q exists; never on the pass-1 ratio (rate tests from k >= 2); refresh at a clean q >= 0.9
-        (variant v3_q09 'reject': reject instead, k >= 2); v3_refresh_pass0 'on': also refresh after pass 0"""
-        o = self.o
-        decide = refreshed == 0 or q is not None
-        if decide and nd <= float(floor) * nu:
+    def _v3_decide(self, it, nd, nu, q, floor, e_ref=None):
+        """stop rule v3, ONE pass k = it (pure; spec G10_STOP_FIX_v3_TEST v1.1).  L is re-formed at the iterate before
+        every pass, so the iteration is ONE map Psi(u) = Phi(u; L(u)) and q = |D_k| / |D_(k-1)| is its rate.  Returns
+        (action, kind), action 'stop' | 'reject' | None: plain floor |D_k| <= floor nu at any pass; from pass k >= 2 only
+        (never on the pass-0 -> 1 ratio): reject at q > 1, then the relative stop F(q) |D_k| <= theta e_ref (full steps:
+        e_ref given; pieces: None)"""
+        if nd <= float(floor) * nu:
             return "stop", "floor"
-        if decide and q is not None and it >= 2:
-            if q > 1.0:                                  # rule 3 before the relative stop (review 9 Nov)
+        if q is not None and it >= 2:
+            if q > 1.0:
                 return "reject", "rate_gt1"
             if e_ref is not None and fac_g7(q) * nd <= self.theta * float(e_ref):
                 return "stop", "theta"
-        if q is not None and q >= V3_Q_REFRESH:
-            if o["v3_q09"] == "reject" and it >= 2:
-                return "reject", "q_ge_0.9"
-            return "refresh", None
-        if it == 0 and o["v3_refresh_pass0"] == "on":
-            return "refresh", None
         return None, None
 
     def _passes_v3(self, u0, st, Sd, setup, G, un, h, tn1, theta, attempt):
-        """stop rule v3, the full-step attempt (plain Picard; L at the predictor from the caller's setup(u_P))"""
+        """stop rule v3, the full-step attempt (plain Picard).  Pass 0 runs under L at the predictor (the caller's
+        setup(u_P)); after every pass that does not stop, L (and r) are re-formed ONCE at the new iterate."""
         p, xp, o = self.p, self.p.xp, self.o
         n = _size(u0)
         e_ref = self._v3_eref.get(float(h))
@@ -2971,7 +2957,7 @@ class RHEM3(R2.RHEM2):
         sl = getattr(self.prob_raw, "solves", None)
         self._g7_si = len(sl) if isinstance(sl, list) else 0
         g = G(u)
-        refreshed, n_same, nd_prev, just_ref = 0, 0, None, False
+        nd_prev, nform = None, 0
         self._att = {"loop": "v3 " + attempt, "corr": hist, "fail_corr": None}
         try:
             for it in range(PASS_CAP):
@@ -2981,10 +2967,9 @@ class RHEM3(R2.RHEM2):
                 d = -1.0 * g
                 nd = float(p.norm(d))
                 self._V("scale", n)
-                raw = (nd / nd_prev) if (nd_prev is not None and nd_prev > 0) else None
-                q = raw if (n_same >= 1 and raw is not None) else None
-                ent = {"k": it, "d": nd, "D": nd, "D_over_nu": nd / nu, "raw_rate": raw, "clean_rate": q,
-                       "refreshed_before": bool(just_ref), "L_gen": refreshed, "test": None}
+                q = (nd / nd_prev) if (nd_prev is not None and nd_prev > 0) else None
+                ent = {"k": it, "d": nd, "D": nd, "D_over_nu": nd / nu, "raw_rate": q, "clean_rate": q,
+                       "refreshed_before": it >= 1, "L_at": "iterate" if it >= 1 else "predictor", "test": None}
                 log.append(ent)
                 if not math.isfinite(nd):
                     self.v3cnt["n_reject_nonfinite"] += 1
@@ -3001,7 +2986,7 @@ class RHEM3(R2.RHEM2):
                     self.v3cnt["n_reject_nonfinite"] += 1
                     ent["test"] = ent["reject"] = "diverged"
                     raise _Reject("diverged", it)
-                act, kind = self._v3_decide(it, nd, nu, q, refreshed, floor, e_ref)
+                act, kind = self._v3_decide(it, nd, nu, q, floor, e_ref)
                 if act == "stop":
                     ent["test"] = ent["stop"] = kind
                     self.v3cnt["n_stop_" + kind] += 1
@@ -3012,23 +2997,15 @@ class RHEM3(R2.RHEM2):
                                       e_ref_src=att["e_ref_src"])
                     self._pending_formula_stop = float(fac_g7(q) * nd) if q is not None else float(nd)   # record only
                     st["npass_step"] = it + 1
-                    st["refreshed"] = refreshed
+                    st["refreshed"] = nform
                     return u
                 if act == "reject":
                     ent["test"] = ent["reject"] = kind
-                    self.v3cnt["n_reject_gt1" if kind == "rate_gt1" else "n_reject_q09"] += 1
+                    self.v3cnt["n_reject_gt1"] += 1
                     raise _Reject(kind, it, q)
-                if act == "refresh":
-                    ent["test"] = "refresh"
-                    refreshed += 1
-                    self.v3cnt["n_refresh"] += 1
-                    self.cnt.d["n_Lrefresh"] += 1
-                    self.cnt.d["n_Lrefresh_pass"] += 1
-                    st["Lref_at"].append([it, q])
-                    Sd[0] = setup(u)
-                    n_same, just_ref = 0, True
-                else:
-                    n_same, just_ref = n_same + 1, False
+                Sd[0] = setup(u)                         # L (and r) re-formed ONCE, at the new iterate
+                nform += 1
+                self.v3cnt["n_refresh"] += 1
                 nd_prev = nd
                 g = self._G_at(G, u, nd, nu)
             self.v3cnt["n_reject_cap"] += 1
@@ -3036,30 +3013,35 @@ class RHEM3(R2.RHEM2):
             raise _Reject("pass_cap", PASS_CAP)
         except _Reject as ex:
             att["reason"] = getattr(ex, "kind", "v3")
-            st["refreshed"] = refreshed
+            st["refreshed"] = nform
             raise
 
-    def _piece_v3(self, u0, t0, h, u, nu, g, G, setup, slog, plog, pl0, pt0):
-        """stop rule v3, one fallback piece (L at the piece's start state u0, set by the caller; no relative stop)"""
+    def _piece_v3(self, u0, t0, h, u, nu, G, setup, plog, pl0, pt0):
+        """stop rule v3, one fallback piece (plain Picard, no relative stop).  Pass 0 runs under L at the piece's initial
+        iterate u_P (the caller formed L at u0 only for the guess); after every pass that does not stop, L (and r) are
+        re-formed ONCE at the new iterate"""
         p = self.p
         assert self.data_recorder is None, "stop_v3 pieces keep no data-recorder rows"
         floor = float(self.floor_knobs["piece_floor"])
+        slog = {"kind": getattr(self, "_sub_kind", "ramp"), "h": float(h), "npass": 0, "n_net": 0, "n_nonfinite": 0,
+                "rates": [], "stop_rule": "v3", "e_piece": None, "e_ref": None, "dt_ref": None,
+                "e_ref_src": "none (v3: no piece relative stop)"}
         passes = slog["v3_passes"] = []
-        slog.update(stop_rule="v3", e_piece=None, e_ref=None, dt_ref=None, e_ref_src="none (v3: no piece relative stop)")
-        refreshed, n_same, nd_prev, just_ref = 0, 0, None, False
-        Lpt = u0
+        nd_prev, nform = None, 0
         try:
+            setup(u)                                     # pass 0: L at the piece's initial iterate
+            Lpt = u
+            g = G(u)
             for it in range(PASS_CAP):
                 du = -1.0 * g
                 nd = float(p.norm(du))
-                raw = (nd / nd_prev) if (nd_prev is not None and nd_prev > 0) else None
-                q = raw if (n_same >= 1 and raw is not None) else None
-                ent = dict(k=it, D=nd, D_over_nu=nd / nu, raw_rate=raw, clean_rate=q, refreshed_before=bool(just_ref),
-                           L_gen=refreshed, test=None)
+                q = (nd / nd_prev) if (nd_prev is not None and nd_prev > 0) else None
+                ent = dict(k=it, D=nd, D_over_nu=nd / nu, raw_rate=q, clean_rate=q, refreshed_before=it >= 1,
+                           L_at="iterate" if it >= 1 else "initial iterate", test=None)
                 passes.append(ent)
                 slog["npass"] = it + 1
                 if it > 0:
-                    slog["rates"].append(float(raw) if raw is not None else float("nan"))
+                    slog["rates"].append(float(q) if q is not None else float("nan"))
                 if plog:
                     slog.setdefault("d", []).append(nd)
                     slog.setdefault("D", []).append(nd)
@@ -3074,7 +3056,7 @@ class RHEM3(R2.RHEM2):
                     self.v3cnt["n_reject_nonfinite"] += 1
                     ent["test"] = "reject_nonfinite"
                     raise _OneStepFail("start corrections diverged")
-                act, kind = self._v3_decide(it, nd, nu, q, refreshed, floor, None)
+                act, kind = self._v3_decide(it, nd, nu, q, floor, None)
                 if act == "stop":
                     ent["test"] = kind
                     slog["stop_kind"] = kind
@@ -3086,29 +3068,22 @@ class RHEM3(R2.RHEM2):
                                                  stop_kind=kind)
                     if self.sub_log is not None:
                         self.sub_log.append(dict({k: v for k, v in slog.items() if k not in PLOG_ONLY}, ok=True,
-                                                 n_refresh=int(refreshed)))
+                                                 n_refresh=int(nform)))
                     if plog:
                         slog["stop_value"] = [nd, None, nd, floor * nu]
-                        self._piece_rec(slog, True, refreshed, None, t0, h, u, pl0, pt0)
+                        self._piece_rec(slog, True, nform, None, t0, h, u, pl0, pt0)
                         self.piece_log[-1]["v3_passes"] = list(passes)
                     return u
                 if act == "reject":
                     ent["test"] = "reject_" + kind
-                    self.v3cnt["n_reject_gt1" if kind == "rate_gt1" else "n_reject_q09"] += 1
-                    if kind == "rate_gt1":
-                        raise _OneStepFail("piece: pass rate %.4g > 1 (rate_gt1 rule, v3 clean rate)" % float(q))
-                    raise _OneStepFail("start: functional corrections do not contract (v3: clean rate %.4g >= 0.9)" % float(q))
-                if act == "refresh":
-                    ent["test"] = "refresh"
-                    refreshed += 1
-                    self.v3cnt["n_refresh"] += 1
-                    self.cnt.d["n_Lrefresh"] += 1
-                    self.cnt.d["n_Lrefresh_sub"] += 1
-                    setup(u)
-                    Lpt = u
-                    n_same, just_ref = 0, True
-                else:
-                    n_same, just_ref = n_same + 1, False
+                    self.v3cnt["n_reject_gt1"] += 1
+                    raise _OneStepFail("piece: pass rate %.4g > 1 (rate_gt1 rule, v3)" % float(q))
+                setup(u)                                 # L (and r) re-formed ONCE, at the new iterate
+                Lpt = u
+                nform += 1
+                self.v3cnt["n_refresh"] += 1
+                self.cnt.d["n_Lrefresh"] += 1
+                self.cnt.d["n_Lrefresh_sub"] += 1
                 nd_prev = nd
                 g = self._G_at(G, u, nd, nu)
             self.v3cnt["n_reject_cap"] += 1
@@ -3117,9 +3092,9 @@ class RHEM3(R2.RHEM2):
         except Exception as ex:
             if self.sub_log is not None:
                 self.sub_log.append(dict({k: v for k, v in slog.items() if k not in PLOG_ONLY}, ok=False,
-                                         n_refresh=int(refreshed), reason=str(ex)[:80]))
+                                         n_refresh=int(nform), reason=str(ex)[:80]))
             if plog:
-                self._piece_rec(slog, False, refreshed, str(ex)[:120], t0, h, None, pl0, pt0)
+                self._piece_rec(slog, False, nform, str(ex)[:120], t0, h, None, pl0, pt0)
                 self.piece_log[-1]["v3_passes"] = list(passes)
             raise
 

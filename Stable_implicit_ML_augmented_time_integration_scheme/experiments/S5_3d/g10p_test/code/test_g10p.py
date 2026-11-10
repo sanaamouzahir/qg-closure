@@ -107,8 +107,7 @@ def identity():
           diff == ["newton_tol", "piece_floor", "piece_stop_cap", "skip_after_fallback", "stop_v3"] and p["stop_v3"] == "on"
           and p["skip_after_fallback"] == "off" and p["newton_tol"] == 3e-10 and p["piece_floor"] == 3e-10
           and p["piece_stop_cap"] is None)
-    check("OPTIONS defaults: stop_v3 off, variants base", R3.OPTIONS["stop_v3"] == "off" and
-          R3.OPTIONS["v3_refresh_pass0"] == "off" and R3.OPTIONS["v3_q09"] == "refresh")
+    check("OPTIONS default: stop_v3 off", R3.OPTIONS["stop_v3"] == "off")
 
 
 # ------------------------------------------------------------------------------------------------ synthetic series
@@ -138,14 +137,15 @@ def piece_series(cs, opts=None):
     nu = 1.0 + prob.norm(u0)
     G, calls = stub(prob, cs, nu)
     setups = []
-    slog = {"kind": "fallback", "h": 0.1, "npass": 0, "n_net": 0, "n_nonfinite": 0, "rates": []}
-    g = G(u0)
+    sch.sub_log = []
     try:
-        sch._piece_v3(u0, 0.0, 0.1, u0, nu, g, G, lambda u: setups.append(u.copy()), slog, False, None, None)
-        res = ("stop", slog["stop_kind"], slog["npass"] - 1)
+        sch._piece_v3(u0, 0.0, 0.1, u0, nu, G, lambda u: setups.append(u.copy()), False, None, None)
+        sl = sch.sub_log[-1]
+        res = ("stop", sl["stop_kind"], sl["npass"] - 1)
     except Exception as ex:                                  # noqa: BLE001
-        res = ("reject", str(ex), slog["npass"] - 1)
-    return res, slog["v3_passes"], setups
+        sl = sch.sub_log[-1]
+        res = ("reject", str(ex), sl["npass"] - 1)
+    return res, sl["v3_passes"], setups, calls
 
 
 def full_series(cs, e_ref=None, h=0.1, opts=None, eref_dt=None):
@@ -171,68 +171,48 @@ def full_series(cs, e_ref=None, h=0.1, opts=None, eref_dt=None):
 
 def synthetic():
     # rule 2: never stop / reject on the pass-0 -> 1 ratio; relative only from pass 2
-    r, ps, _ = piece_series([1e-6, 1e-9, 5e-11])
+    r, ps, su, _c = piece_series([1e-6, 1e-9, 5e-11])
     check("piece: tiny pass-1 ratio (1e-3) above the floor -> no stop at pass 1; floor at pass 2: %s" % (r,),
           r == ("stop", "floor", 2))
     r, att, _ = full_series([1e-6, 1e-9, 5e-10], e_ref=1.0)
-    check("full step, e_ref huge: no relative stop at pass 1 (clean q exists there); theta at pass 2: %s" % (r,),
-          r == ("stop", "theta", 2))
+    check("full step, e_ref huge: no relative stop at pass 1; theta at pass 2: %s" % (r,), r == ("stop", "theta", 2))
     r, att, _ = full_series([1e-6, 1e-9, 5e-10], e_ref=1.0, h=0.2, eref_dt=0.1)
-    check("full step: e_ref of ANOTHER dt is not used (floor-only, no stop at pass 2): %s, e_ref %s" % (
-        r[:2], att.get("e_ref")), att.get("e_ref") is None and r[1] != "theta")
-    # rule 3: reject at a clean q > 1 only from pass 2; pass 1 q > 1 -> refresh, not reject
-    r, ps, setups = piece_series([1e-6, 2e-6, 4e-6, 8e-6])
-    check("piece: q 2 at pass 1 -> refresh (no reject); pass 2 after the refresh not clean (no decision); reject at "
-          "pass 3 (clean q 2): %s; tests %s" % (r[0::2], [p["test"] for p in ps]),
-          r[0] == "reject" and r[2] == 3 and "rate_gt1" in r[1] and
-          [p["test"] for p in ps] == [None, "refresh", None, "reject_rate_gt1"] and len(setups) == 1)
+    check("full step: e_ref of ANOTHER dt is not used (no theta stop): %s, e_ref %s" % (r[:2], att.get("e_ref")),
+          att.get("e_ref") is None and r[1] != "theta")
+    # rule 3: reject at q > 1 only from pass 2
+    r, ps, su, _c = piece_series([1e-6, 2e-6, 4e-6, 8e-6])
+    check("piece: q 2 at pass 1 -> no reject; reject at pass 2 (q 2): %s; tests %s" % (r[0::2], [p["test"] for p in ps]),
+          r[0] == "reject" and r[2] == 2 and "rate_gt1" in r[1] and [p["test"] for p in ps] == [None, None, "reject_rate_gt1"])
     r, att, setups = full_series([1e-6, 5e-7, 1.5e-6])
-    check("full step: clean q 3 at pass 2 -> reject rate_gt1 at pass 2: %s" % (r,), r == ("reject", "rate_gt1", 2))
+    check("full step: q 3 at pass 2 -> reject rate_gt1 at pass 2: %s" % (r,), r == ("reject", "rate_gt1", 2))
     r, att, setups = full_series([1e-6, 1e-7, 2e-7], e_ref=1.0)
-    check("full step: clean q 2 at pass 2 with a huge e_ref -> reject (reject before the relative stop): %s" % (r,),
+    check("full step: q 2 at pass 2 with a huge e_ref -> reject (reject before the relative stop): %s" % (r,),
           r == ("reject", "rate_gt1", 2))
-    # rule 5: refresh at q >= 0.9, no decision until the next clean pair, at the CURRENT iterate
-    r, ps, setups = piece_series([1e-6, 9.5e-7, 1e-12, 5e-13])
-    check("piece: q 0.95 at pass 1 -> refresh; pass 2 |D| below the floor but NOT clean -> no stop; floor at pass 3: %s"
-          % (r,), r == ("stop", "floor", 3) and len(setups) == 1)
-    n_ = len(setups[0]) if setups else 1
-    v_ = np.ones(n_) / math.sqrt(n_)
-    nu_ = 1.0 + math.sqrt(n_)
-    check("piece: the refresh is at the current iterate (u_2 = u_0 + D_0 + D_1)", len(setups) == 1 and np.allclose(
-        setups[0], np.ones(n_) + v_ * nu_ * (1e-6 + 9.5e-7), rtol=0, atol=1e-15))
-    r, ps, setups = piece_series([1e-6, 8.9e-7, 1e-12])
-    check("piece: q 0.89 < 0.9 -> L kept (no refresh); floor at pass 2: %s, refreshes %d" % (r, len(setups)),
-          r == ("stop", "floor", 2) and not setups)
-    # pass 0's forced q = 1 never refreshes (base); variant v3_refresh_pass0 refreshes after pass 0
-    r, ps, setups = piece_series([1e-6, 1e-7, 1e-12])
-    check("base: no refresh after pass 0 (pass-1 rate clean): %s" % ([p["clean_rate"] is not None for p in ps],),
-          not setups and ps[1]["clean_rate"] is not None)
-    r, ps, setups = piece_series([1e-6, 1e-7, 1e-12], {"v3_refresh_pass0": "on"})
-    check("variant refresh-after-pass-0: refresh after pass 0, pass 1 not clean, pass 2 clean: %s" % (r,),
-          len(setups) == 1 and ps[1]["clean_rate"] is None and ps[1]["refreshed_before"] and r == ("stop", "floor", 2))
-    r, ps, setups = piece_series([1e-6, 5e-7, 4.75e-7, 4.5e-7], {"v3_q09": "reject"})
-    check("variant q09 reject: clean q 0.95 at pass 2 -> reject (pass 1 q 0.5 kept L): %s" % (r[0::2],),
-          r[0] == "reject" and r[2] == 2 and not setups)
+    # ruling 9 Nov ~21:00: L re-formed ONCE per pass, at the current iterate; pass 0 at the initial iterate
+    r, ps, su, calls = piece_series([1e-6, 1e-7, 1e-8, 1e-12])
+    check("piece: L formations = passes (%d setups, %d passes, %d G calls): one per pass, no redo" % (
+        len(su), r[2] + 1, len(calls)), r == ("stop", "floor", 3) and len(su) == 4 and len(calls) == 4)
+    check("piece: each pass's L is formed at that pass's iterate (pass 0 at the initial iterate)",
+          all(np.array_equal(su[k], calls[k]) for k in range(4)))
+    r, att, su = full_series([1e-6, 1e-7, 1e-8, 1e-12])
+    check("full step: L re-formations = passes - 1 (pass 0 under the caller's L at the predictor): %d for %d passes" % (
+        len(su), r[2] + 1), r == ("stop", "floor", 3) and len(su) == 3)
+    check("every pass from 1 on reports a rate (one map Psi): %s" % [p.get("clean_rate") is not None for p in att["passes"]],
+          [p.get("clean_rate") is not None for p in att["passes"]] == [False, True, True, True])
     # rule 1: plain floor (no F(q)): q 0.97 at the floor still stops
-    r, ps, _ = piece_series([1e-6, 3.05e-10, 2.96e-10])
-    check("plain floor: |D|/nu 2.96e-10 <= 3e-10 at clean q 0.97 stops (F(q) not applied): %s" % (r,),
-          r == ("stop", "floor", 2))
+    r, ps, _s, _c = piece_series([1e-6, 3.05e-10, 2.96e-10])
+    check("plain floor: |D|/nu 2.96e-10 <= 3e-10 at q 0.97 stops (F(q) not applied): %s" % (r,), r == ("stop", "floor", 2))
     r, att, _ = full_series([2e-10])
-    check("floor at pass 0 (no refresh yet, plain |D|): %s" % (r,), r == ("stop", "floor", 0))
-    # 60-pass cap
-    r, ps, _ = piece_series([1e-3 * 0.89 ** k for k in range(0, 70)])
+    check("floor at pass 0 (plain |D|): %s" % (r,), r == ("stop", "floor", 0))
+    r, ps, _s, _c = piece_series([1e-3 * 0.89 ** k for k in range(0, 70)])
     check("60-pass cap -> reject: %s" % (r[0::2],), r[0] == "reject" and r[2] == 59)
-    # decide grid: _v3_decide never stops / rejects at k <= 1 on a rate
     sch, _p = mk()
     bad = 0
     for it in (0, 1):
         for q in (None, 1e-4, 0.5, 0.95, 2.0):
             for nd in (1e-12, 1e-6):
-                act, kind = sch._v3_decide(it, nd, 1.0, q, 0, 3e-10, 1.0)
-                if act == "stop" and kind != "floor":
-                    bad += 1
-                if act == "reject":
-                    bad += 1
+                act, kind = sch._v3_decide(it, nd, 1.0, q, 3e-10, 1.0)
+                bad += int((act == "stop" and kind != "floor") or act == "reject")
     check("_v3_decide: no rate-based stop / reject at passes 0 and 1 (grid)", bad == 0)
 
 
@@ -250,6 +230,14 @@ def toy_march():
     pcs = [e for e in c[3] if e["kind"] == "piece"]
     check("g10p large dt (0.9): real fallbacks %d, pieces accepted %d, status %s" % (
         c[0].cnt.d["n_subfb"], len(pcs), c[1]["status"]), c[0].cnt.d["n_subfb"] > 0 and len(pcs) > 0)
+    # L formations inside the v3 piece loop: pass 0 one form at the initial iterate, then one per further pass
+    c2 = march(R3, dict(preset="g10p"), 0.9, hook=True)
+    okp = [x for x in c2[0].piece_log if x.get("ok")]
+    check("g10p toy: every accepted piece re-formed L exactly npass - 1 times inside its loop (%d pieces)" % len(okp),
+          okp and all(int(x["n_refresh"]) == int(x["npass"]) - 1 for x in okp))
+    nf0, np0 = c2[0].cnt.d["n_Lform"], sum(int(x["npass"]) for x in c2[0].piece_log)
+    check("g10p toy: total L forms %d vs piece passes %d (+ guess / predictor / full-step forms only)" % (nf0, np0),
+          nf0 >= np0)
     # P1 as code: no accepted stop on the pass-0 -> 1 ratio (a pass-1 stop can only be the plain floor)
     badp = [e for e in c[3] + a[3] if e.get("npass") == 2 and e.get("stop_kind") != "floor"]
     check("P1 (code): no leaf accepted at pass 1 except on the plain floor (%d leaves checked)" % len(c[3] + a[3]),
@@ -307,9 +295,8 @@ def core_toy():
     check("core g10p: P2 bound evaluated on %d floor / theta stops; all within 3x: %s" % (
         len(p2), all(t["p2_ok"] for t in p2)), len(p2) > 0)
     rows9 = [r_ for s in res["g10p"][0]["steps"] for pc in s["pieces"] for r_ in pc["pass_rows"]]
-    check("core g10p: clean rates appear and none on a pass right after a refresh",
-          any(r_["clean_rate"] is not None for r_ in rows9) and not any(
-              r_["refreshed_before"] and r_["clean_rate"] is not None for r_ in rows9))
+    check("core g10p: every piece pass from 1 on is under L at its iterate (rate reported, refreshed_before True)",
+          rows9 and all((r_["k"] == 0) or (r_["refreshed_before"] and r_["clean_rate"] is not None) for r_ in rows9))
     # a tight tree with stops already tight reproduces production to ~ the stop level
     return res
 
