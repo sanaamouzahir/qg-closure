@@ -127,3 +127,24 @@ KH job 28621958 (tree ca05a04e) is unaffected: KH pre-run frames are every 200 s
   Without cfl_mode: unchanged. test_renderer_spec t_cfl_modes ALL OK. Values from the stored max(|u|+c) (W = 2000 h):
   TGV  t=0 / 1.2 / 11.4: run 0.00927 / 0.00882 / 0.00773; N=50 (dt 1.632e-2) 1.48 / 1.41 / 1.24; N=100 (8.160e-3) 0.742 / 0.706 / 0.618.
   KH   t=0 / 1.6 / 16.94: run 0.0153 / 0.0122 / 0.0113; N=50 (dt 1.534e-2) 2.45 / 1.96 / 1.80; N=100 (7.669e-3) 1.23 / 0.978 / 0.902.
+
+## D5 (10 Nov): final movies (Sanaa's final spec) — ARK3 GPU job + one CPU render job
+- `code/vmark3.py` + `vmark3.slurm` (GPU, mit_preemptable, 1 L40S, -c 8, 64G, 3 h / time-min 1.5 h, requeue + USR1@300
+  requeue, --exclude=node3006,node4207, two parallel processes, XLA_PYTHON_CLIENT_PREALLOCATE=false, done markers):
+  ARK3 (integrators/baseline/ark3.py, unchanged) from t = 0, landing exactly on the target times (n equal steps per
+  interval), guard after every step (non-finite / blow-up / inadmissible -> the interval retried with 2x .. 32x steps;
+  else FAILED.json).
+  KH: 0 -> 1.6003562 (the stored long window's start) at frames every 50 h, dt = 10 h_RK3 (5 steps per frame); the movie
+  JOINS the 801 stored long-window frames (faster than re-running the window). Margin: ARK3 limit 25 h at the window
+  state (smax 1.99); smax 2.50 at t = 0 -> ~19.9 h; CFL at t = 0 ~0.61.
+  TGC (low q, lambda 1.242 T^3; ctx16.make_ctx on the lean-jobs setup, UPWIND5 linear weights, production flux): 0 ->
+  11.400378 at EXACTLY the high-q movie's 560 frame times (+ t = 1.2 record vs the RK3 spin-up), dt = 12.5 h_RK3(TGVL) =
+  frame_dt / 4: acoustic CFL ~0.46 vs TGVL's ARK3 limit 30.77 h (CFL 1.09). TGC's own ARK3 limit is not measured: the
+  heat term is implicit; the guard halves on failure.
+- `code/vortfinal.py` + `vmfinal.slurm` (CPU, mit_preemptable, 32 CPUs, 96G, 2 h, afterok on vmark3): 7 cases, no CFL
+  (cfl_mode none), plain box, vorticity everywhere, temperature for both strong heaters, the weak heater, the hot bump.
+  Strong heaters from stored states only: constant density (H1 = SHC): the SHC smooth-flux reference (u(0); warm-up end
+  48 h = 5.35e-4; then every 100 h to 48 h + 3393 h = 0.0384) and the stored long window 1.1 -> 1.138 (RK3 h/4), two
+  movies; variable density (SHV): u(0), warm-up end 48 h = 3.23e-5, then every 100 h to 0.0379 (smooth-flux reference).
+- Tests: test_vmfinal ALL OK (targets = the high-q times exactly, n minimal / lands, 7 cases rendered, captions, no CFL,
+  missing ARK3 -> not rendered), test_renderer_spec ALL OK, test_canvas_numbers ALL OK.

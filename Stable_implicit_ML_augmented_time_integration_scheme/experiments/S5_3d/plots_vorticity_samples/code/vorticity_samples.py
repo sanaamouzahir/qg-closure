@@ -142,7 +142,7 @@ def scale_of(arrays, field):
     return float(min(a.min() for a in arrays)), float(max(a.max() for a in arrays))
 
 
-CFL_MODES = ("run", "ref", "both")
+CFL_MODES = ("run", "ref", "both")      # plus "none": no CFL box (render_slices)
 
 
 def cfl_line(run):
@@ -246,11 +246,12 @@ def render_slices(run, s_x, s_y, s_z, out, vmax=None, faces=None, field="wz", li
            r"$N=%d$ steps,  $\Delta t=%s$,  $\Delta t/h_{RK3}=%s$  ($h_{RK3}=%s$);   run from $t_0=%s$, shown at "
            r"$t=%s$" % (run["N"], sci(run["dt"]), num(run["M"]), sci(run["h"]), num(run["t0"]), num(run["t"])))
     fig.text(0.5, 0.08, line, ha="center", va="center", fontsize=15)
-    cfl_text, shown = cfl_line(run)
-    above = shown > 1
-    fig.text(0.5, 0.035, cfl_text,
-             ha="center", va="center", fontsize=19, weight="bold", color="#b00000" if above else "#0030a0",
-             bbox=dict(boxstyle="round,pad=0.35", fc="white", ec="#b00000" if above else "#0030a0", lw=1.5))
+    if run.get("cfl_mode") != "none":          # 'none' (Sanaa, final movies 10 Nov): no CFL anywhere on the canvas
+        cfl_text, shown = cfl_line(run)
+        above = shown > 1
+        fig.text(0.5, 0.035, cfl_text,
+                 ha="center", va="center", fontsize=19, weight="bold", color="#b00000" if above else "#0030a0",
+                 bbox=dict(boxstyle="round,pad=0.35", fc="white", ec="#b00000" if above else "#0030a0", lw=1.5))
     fig.savefig(out, dpi=100, facecolor="white")
     plt.close(fig)
     return lim[1]
