@@ -196,9 +196,32 @@ def t_samples(tmp):
           "colour ranges = the all-frames rule (vorticity symmetric max|wz|, T [min, max]; mid-planes + faces)")
 
 
+def t_cfl_modes(tmp):
+    """the three CFL modes on the high-q Taylor-Green numbers: smax 1.4205 (t = 0), run dt = h/4, N 50 rung dt = 40 h"""
+    h = vs.RUNS_LATE[1]["h"]
+    base = dict(vs.RUNS_LATE[1], N=0, t=0.0, t0=0.0, dt=h / 4, M=0.25, smax=1.4205190244142716, ref_dt=2000 * h / 50,
+                ref_name="N=50")
+    a_run, a_ref = 1.4205190244142716 * h / 4 * 64, 1.4205190244142716 * 40 * h * 64
+    t, v = vs.cfl_line(dict(base, cfl_mode="run"))
+    check(v == a_run and "0.00927" in t and "ref" not in t, "mode run: %s" % t)
+    t, v = vs.cfl_line(dict(base, cfl_mode="ref"))
+    check(np.isclose(v, a_ref, rtol=1e-13, atol=0) and "1.48" in t and "N=50" in t and "1.632" in t, "mode ref: %s" % t)
+    t, v = vs.cfl_line(dict(base, cfl_mode="both"))
+    check(np.isclose(v, a_ref, rtol=1e-13, atol=0) and "0.00927" in t and "1.48" in t, "mode both: %s" % t)
+    t, v = vs.cfl_line(dict(base, acfl=0.5))
+    check(t.startswith("max acoustic CFL") and v == 0.5, "no mode: the old label and number")
+    U = state(3)
+    mids, faces = vs.views(U, "wz")
+    fig = capture(lambda: vs.render_slices(dict(base, cfl_mode="both"), *mids, os.path.join(tmp, "m.png"),
+                                           faces=faces))
+    txt = [x.get_text() for x in fig.texts if "CFL" in x.get_text()][0]
+    check("0.00927" in txt and "1.48" in txt, "rendered canvas carries both numbers")
+
+
 if __name__ == "__main__":
     tmp = tempfile.mkdtemp(prefix="rspec_")
     try:
+        t_cfl_modes(tmp)
         t_formula()
         t_render(tmp)
         t_samples(tmp)

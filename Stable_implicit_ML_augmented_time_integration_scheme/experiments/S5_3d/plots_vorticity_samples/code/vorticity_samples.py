@@ -142,6 +142,33 @@ def scale_of(arrays, field):
     return float(min(a.min() for a in arrays)), float(max(a.max() for a in arrays))
 
 
+CFL_MODES = ("run", "ref", "both")
+
+
+def cfl_line(run):
+    """(text, value that sets the box colour) of the CFL box.  Without run["cfl_mode"]: run["acfl"] under
+    run["cfl_label"] (default "max acoustic CFL"), as before.  With cfl_mode (the movies; Sanaa decides which):
+      'run'  the frame's CFL at the run's own step: run["smax"] * run["dt"] / dx;
+      'ref'  the frame's CFL at a named reference step run["ref_dt"] (e.g. a scheme rung's dt, named run["ref_name"]):
+             run["smax"] * ref_dt / dx, smax = max(|u| + c) of THAT frame's state;
+      'both' both numbers; the colour follows the reference one."""
+    mode = run.get("cfl_mode")
+    if mode is None:
+        a = float(run["acfl"])
+        return r"%s $=\ %s$  (%s 1)" % (run.get("cfl_label", "max acoustic CFL"), num(a, 3), ">" if a > 1 else "<"), a
+    assert mode in CFL_MODES, mode
+    dx = 1.0 / N_GRID
+    a_run = float(run["smax"]) * float(run["dt"]) / dx
+    if mode == "run":
+        return r"acoustic CFL $=\ %s$  (%s 1)" % (num(a_run, 3), ">" if a_run > 1 else "<"), a_run
+    a_ref = float(run["smax"]) * float(run["ref_dt"]) / dx
+    ref = r"acoustic CFL at $\Delta t_{ref}=%s$ (%s) $=\ %s$  (%s 1)" % (sci(run["ref_dt"]), run["ref_name"],
+                                                                       num(a_ref, 3), ">" if a_ref > 1 else "<")
+    if mode == "ref":
+        return ref, a_ref
+    return r"acoustic CFL $=\ %s$ (run $\Delta t$);   %s" % (num(a_run, 3), ref), a_ref
+
+
 def render(run, U, t_file, out, field="wz"):
     assert abs(t_file - run["t"]) < 1e-12, (t_file, run["t"])
     mids, faces = views(U, field)
@@ -219,9 +246,9 @@ def render_slices(run, s_x, s_y, s_z, out, vmax=None, faces=None, field="wz", li
            r"$N=%d$ steps,  $\Delta t=%s$,  $\Delta t/h_{RK3}=%s$  ($h_{RK3}=%s$);   run from $t_0=%s$, shown at "
            r"$t=%s$" % (run["N"], sci(run["dt"]), num(run["M"]), sci(run["h"]), num(run["t0"]), num(run["t"])))
     fig.text(0.5, 0.08, line, ha="center", va="center", fontsize=15)
-    above = run["acfl"] > 1
-    fig.text(0.5, 0.035, r"%s $=\ %s$  (%s 1)" % (run.get("cfl_label", "max acoustic CFL"), num(run["acfl"], 3),
-                                                  ">" if above else "<"),
+    cfl_text, shown = cfl_line(run)
+    above = shown > 1
+    fig.text(0.5, 0.035, cfl_text,
              ha="center", va="center", fontsize=19, weight="bold", color="#b00000" if above else "#0030a0",
              bbox=dict(boxstyle="round,pad=0.35", fc="white", ec="#b00000" if above else "#0030a0", lw=1.5))
     fig.savefig(out, dpi=100, facecolor="white")

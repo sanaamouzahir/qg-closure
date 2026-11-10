@@ -118,3 +118,12 @@ KH job 28621958 (tree ca05a04e) is unaffected: KH pre-run frames are every 200 s
 - `vmsamp.slurm` (CPU, mit_normal, 16 CPUs, 64G, 1 h): the samples. No GPU job is submitted until Sanaa approves them.
 - Arithmetic note: high-q Taylor-Green at the run's dt = h_RK3/4 = 1.02e-4: max(|u|+c) ~ 1.45 -> CFL ~ 1.45 x 1.02e-4 x 64 =
   0.0095 (pre-run frame record 0.00927 at t = 0). An O(0.1-1) CFL is not possible at this dt.
+- Samples job 28625529 (tree s5_trees/b39a6185; moved from mit_normal, 1020 jobs ahead, to mit_preemptable): COMPLETED in
+  4 min, tests ALL OK on ORCD. Per-frame CFL from each state = the stored acfl_wave to <= 4.4e-16 on every frame of all 5
+  cases (TGV 560, weak heater 3170, strong heater 1132, hot bump 1241, KH 801). Copied (40 files, sha256 all match) to
+  C:\Users\mouza\Downloads\vorticity_movies_from_t0_20261109\SAMPLES_new_renderer\.
+- CFL mode option (supervisor, 10 Nov; Sanaa to choose): render_slices reads run["cfl_mode"] in run / ref / both:
+  run = smax dt_run / dx; ref = smax dt_ref / dx at a named reference step (e.g. a scheme rung); both = the two numbers.
+  Without cfl_mode: unchanged. test_renderer_spec t_cfl_modes ALL OK. Values from the stored max(|u|+c) (W = 2000 h):
+  TGV  t=0 / 1.2 / 11.4: run 0.00927 / 0.00882 / 0.00773; N=50 (dt 1.632e-2) 1.48 / 1.41 / 1.24; N=100 (8.160e-3) 0.742 / 0.706 / 0.618.
+  KH   t=0 / 1.6 / 16.94: run 0.0153 / 0.0122 / 0.0113; N=50 (dt 1.534e-2) 2.45 / 1.96 / 1.80; N=100 (7.669e-3) 1.23 / 0.978 / 0.902.
