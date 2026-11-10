@@ -25,7 +25,21 @@ def ns(part, d):
                               budget=0.92, margin_mib=2048, max_procs=8)
 
 
+def offenders(cfg, roots):
+    """/orcd or /home paths in a config that do not start with one of the given input / tree roots"""
+    import re
+    blob = json.dumps(cfg)
+    for root in roots:
+        blob = blob.replace(json.dumps(root)[1:-1], "<ROOT>").replace(root, "<ROOT>")
+    return sorted(set(re.findall(r"(/orcd[^\"]*|/home/[^\"]*)", blob)))
+
+
 def main():
+    # the ORCD layout (dry runs 28634524 / 28636808): inputs under /orcd or /tmp, the tree under /home/<u>/s5_trees/<sha>
+    T_, I_ = "/home/u/s5_trees/abc/SI", "/orcd/pool/x/dry"
+    ok("path check on the ORCD layout: tree + inputs are not offenders, a stray /orcd path is",
+       offenders({"c": [T_ + "/experiments/cgp.py", I_ + "/out/log"]}, (I_, T_)) == [] and
+       offenders({"c": [T_ + "/x.py", "/orcd/pool/hard/coded"]}, (I_, T_)) == ["/orcd/pool/hard/coded"])
     good, pw = CG.check_patches()
     ok("patches active (%s)" % pw, good)
     ok("hfa arm g10p_plain = plain, preset g10p", CG.H.ARMS["g10p_plain"]["opts"] == {"preset": "g10p"}
@@ -69,8 +83,10 @@ def main():
             ok("%s: RK3 / RK4 never warm" % part, not any("--search-start" in x for c in cases for s in ("rk3", "rk4")
                                                            for x in T["cmp:%s:%s" % (c, s)]["cmds"]))
             # dry run 28634524: on ORCD the temp dir itself lies under /home or /orcd; strip the inputs (d) first
-            blob = json.dumps(cfg).replace(json.dumps(d)[1:-1], "<INPUT>").replace(d, "<INPUT>")
-            ok("%s: no hard-coded /orcd or /home path in the config" % part, "/orcd" not in blob and "/home/" not in blob)
+            # dry run 28636808: the task commands name cgp.py inside the deployed tree (/home/.../s5_trees/<sha>): the
+            # tree root is a legitimate path too; strip it as well and name any offender
+            bad = offenders(cfg, (d, CG.SI))
+            ok("%s: no hard-coded /orcd or /home path in the config (offenders %s)" % (part, bad[:3]), not bad)
             cp = os.path.join(d, "cfg_%s.json" % part)
             json.dump(cfg, open(cp, "w"))
             sim = os.path.join(d, "sim_%s" % part)

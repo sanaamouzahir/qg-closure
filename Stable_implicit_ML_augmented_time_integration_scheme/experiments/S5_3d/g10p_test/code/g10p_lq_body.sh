@@ -36,6 +36,8 @@ if [ -n "${G10P_DRY:-}" ]; then
   G10P_OUT=$DRY/tgc timeout ${G10P_DRY_TIMEOUT:-900} $PY -B $C/g10p_lq.py smoke > $DRY/tgc_smoke.log 2>&1; r1=$?
   grep -E "g10p|REFUSED|Traceback|Error" $DRY/tgc_smoke.log | tail -15
   if grep -q "no GPU visible to JAX" $DRY/tgc_smoke.log; then echo "== real TGC path reached the GPU check (rc $r1): OK"; a=0
+  elif [ $r1 = 0 ] && grep -q "smoke: OK   tight tree complete" $DRY/tgc_smoke.log && ! grep -q "smoke: FAIL" $DRY/tgc_smoke.log; then
+    echo "== real TGC smoke COMPLETED on CPU (one V9 step + truth + tight tree, rc 0): OK"; a=0
   elif [ $r1 = 124 ]; then echo "== real TGC path ran into the CPU step (timeout): wiring OK"; a=0
   else echo "== real TGC path FAILED (rc $r1):"; tail -30 $DRY/tgc_smoke.log; a=1; fi
   echo "== DRY worst rc $a"; exit $a
