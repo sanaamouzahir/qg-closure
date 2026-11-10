@@ -728,10 +728,43 @@ def worker_loop(qdir, case, wid, run_group, log=print):
     return rc
 
 
-def choose_p(peak_bytes=None, limit_bytes=None):
-    """P workers: fill GPU_FILL of the GPU memory with per-worker max(PEAK_MARGIN x the smoke's measured peak,
-    PER_WORKER_FLOOR_GB) + CONTEXT_GB; (P, per-worker GB, budget GB, reason)"""
-    tot = (float(limit_bytes) / 2 ** 30) if limit_bytes else NM.GPU_TOTAL_GB
+def todo_cost(qdir, case):
+    """(groups, expected seconds) still in the case's todo list"""
+    todo = queue_dirs(qdir, case)[0]
+    n, c = 0, 0.0
+    for name in (sorted(os.listdir(todo)) if os.path.isdir(todo) else []):
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(todo, name)) as fh:
+                c += float(json.load(fh).get("cost", 0.0))
+            n += 1
+        except (OSError, ValueError):                   # claimed (renamed away) while we read: not todo any more
+            continue
+    return n, c
+
+
+def next_case(qdir, running, cases=NM.CASES):
+    """the dynamic re-split (10 Nov): the case a FREE worker slot should start a worker for = among the cases whose
+    todo list is not empty, the one with the largest expected todo seconds per worker it would have (running + 1);
+    None when no case has todo work (the slot stays empty).  running: {case: workers of that case still alive}"""
+    best, bc = None, -1.0
+    for c in cases:
+        n, cost = todo_cost(qdir, c)
+        if n == 0:
+            continue
+        v = (cost if cost > 0 else float(n)) / (1.0 + int(running.get(c, 0)))
+        if v > bc:
+            best, bc = c, v
+    return best
+
+
+def choose_p(peak_bytes=None, limit_bytes=None, total_gb=None):
+    """P workers: fill GPU_FILL of the GPU memory with per-worker max(PEAK_MARGIN x the measured peak,
+    PER_WORKER_FLOOR_GB) + CONTEXT_GB; (P, per-worker GB, budget GB, reason).  total_gb = the PHYSICAL GPU memory
+    (nvidia-smi memory.total, GiB) when known (10 Nov): JAX's bytes_limit is a PER-PROCESS cap (~75 % of the card with
+    preallocation off: 33.3 GiB of the L40S's 45.0 GiB), not the memory the P processes share"""
+    tot = float(total_gb) if total_gb else ((float(limit_bytes) / 2 ** 30) if limit_bytes else NM.GPU_TOTAL_GB)
     meas = (float(peak_bytes) / 2 ** 30) if peak_bytes else None
     per = max(NM.PER_WORKER_FLOOR_GB, NM.PEAK_MARGIN * meas if meas else 0.0) + NM.CONTEXT_GB
     budget = NM.GPU_FILL * tot

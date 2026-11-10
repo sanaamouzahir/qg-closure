@@ -127,3 +127,21 @@ Spec file not edited (lanes never edit specs): these rulings resolve open choice
 - Deploy: s5_trees/b884e145 = copy of s5_trees/86eeec09 + the 5 files changed 86eeec09..b884e145 (sha256 checked; the
   other 471 manifest files re-checked OK; DEPLOY_COMMIT.txt says overlay). Job **28635101** (mit_normal_gpu, 1 L40S,
   --time 1 h, --time-min 1 h, N2D3_WHICH=pilot), out /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_pilot2.
+
+## D6. 10 Nov evening: pilot 2 result; reconciliation; reduced-set run prepared (dynamic re-split, P from the GPU total)
+- Pilot 2 (job 28635101, tree b884e145, run_pilot2): COMPLETED rc 0, 13.6 min. Recount from the DONE.json files of
+  both pilots, per step: identical scheme runs (passes 90/65/21/15/44/26/23/18, solves 17/11/3/3/9/5/3/3, useful
+  10/6/4/1/10/5/7/5 in both). Useful passes 48 in both; records 3 -> 48, dropped 45 -> 0. A report headline that said
+  "51 of 51" was an arithmetic slip in the report, not a count: the data say 48 / 48. Deterministic: no STOP.
+- Dynamic re-split (Sanaa 10 Nov: no lane left alone at the end): a worker holds ONE case and exits when its case's
+  todo is empty; the job body now runs n2d3_sched.sh: P slots kept busy, every freed slot gets a NEW worker for the case
+  with the largest expected todo seconds per worker (n2d3_core.next_case, 'n2d3.py nextcase'), while any todo remains.
+  Claims, queue rebuild at a (re)start, DONE markers: unchanged. Worst worker rc still the job rc.
+- P from the PHYSICAL GPU memory: pcount used JAX's bytes_limit (33.3 GiB = a per-process cap, ~75 % of the card with
+  preallocation off) as the GPU total -> budget 0.82 x 33.3 = 27.3 GiB -> P 4. Now N2D3_GPU_TOTAL_GB = nvidia-smi
+  memory.total (46068 MiB = 45.0 GiB): budget 0.82 x 45.0 = 36.9 GiB; per worker max(5.5 floor, 1.3 x peak) + 0.6
+  context = 6.1 GiB (largest measured peak 3.10 GiB, KH N20 s007: 1.3 x 3.10 = 4.0 < 5.5) -> P 6 (36.6 GiB = 81 %).
+  pcount now takes the LARGEST peak of the smoke and of every finished step (the smoke's 2.18 GiB was below the KH N20
+  peak). OOM preflight unchanged.
+- Tests: test_n2d3 82/82 (new: next_case; the real n2d3_sched.sh with fake workers on a real queue: every group once,
+  freed KH slots re-split to TGV, <= P alive, worst rc propagated; restart rebuild unchanged). slurm_rc_lint 0 findings.

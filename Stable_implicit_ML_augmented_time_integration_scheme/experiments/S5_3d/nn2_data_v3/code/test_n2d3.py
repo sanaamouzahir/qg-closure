@@ -604,6 +604,84 @@ def rulings():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def dynamic_split():
+    """10 Nov: the dynamic re-split.  (a) next_case: the case with the largest todo seconds per (running + 1) worker;
+    'none' when no todo is left.  (b) end to end through the REAL n2d3_sched.sh (bash) with fake workers that run
+    n2d3_core.worker_loop (the production claim / finish) on a real queue_build queue: KH has 1 group, TGV 6 groups;
+    P 3 started as KH 2 + TGV 1.  Checks: every group run exactly once, queue drained; once KH's todo is empty the freed
+    slots start NEW TGV workers (> 1 TGV worker over the run); never more than P alive; worst rc propagated (one
+    fake worker exits 3 -> SCHED_RC 3); the restart semantics (queue_build on a partly DONE plan) unchanged."""
+    import json
+    import time as _t
+    tmp = tempfile.mkdtemp(prefix="n2d3_ds_")
+    try:
+        out = os.path.join(tmp, "out")
+        rows = ([dict(sid="KHr_64__N100__s%03d" % i, case="KHr_64", N=100, c0=10.0 + i, map_full=0, map_tot=2)
+                 for i in range(2)] +
+                [dict(sid="TGVL_64__N020__s%03d" % i, case="TGVL_64", N=20, c0=100.0 * i, map_full=1, map_tot=10)
+                 for i in range(6)])
+        qd = os.path.join(out, "queue_reduced")
+        groups = K.queue_build(qd, rows, out, log=lambda m: None)
+        nk = sum(1 for g in groups if g["case"] == "KHr_64")
+        nt = sum(1 for g in groups if g["case"] == "TGVL_64")
+        c1 = K.next_case(qd, {"KHr_64": 0, "TGVL_64": 0})
+        c2 = K.next_case(qd, {"KHr_64": 0, "TGVL_64": 50})
+        check("dynamic split (a): next_case picks the most todo seconds per worker (%s; with 50 TGV workers %s); "
+              "KH %d group(s), TGV %d" % (c1, c2, nk, nt), c1 == "TGVL_64" and c2 == "KHr_64" and nk == 1 and nt == 6)
+        os.makedirs(os.path.join(out, "log"), exist_ok=True)
+        ran = os.path.join(tmp, "ran.txt")
+        alive = os.path.join(tmp, "alive")
+        os.makedirs(alive)
+        fake = os.path.join(tmp, "fake_worker.py")
+        with open(fake, "w") as fh:
+            fh.write("import os, sys, time\nsys.path.insert(0, %r)\nimport n2d3_core as K\n"
+                     "qd, case, wid, ran, alive = sys.argv[1:6]\n"
+                     "open(os.path.join(alive, wid), 'w').close()\n"
+                     "def rg(g):\n    n = len(os.listdir(alive))\n"
+                     "    open(ran, 'a').write('%%s %%s %%s %%d\\n' %% (wid, case, g['gid'], n))\n"
+                     "    time.sleep(1.5 if case == 'TGVL_64' else 0.3)\n    return 0\n"
+                     "rc = K.worker_loop(qd, case, wid, rg, log=lambda m: None)\n"
+                     "os.remove(os.path.join(alive, wid))\n"
+                     "sys.exit(3 if wid == 't3' else rc)\n" % HERE)
+        py = sys.executable.replace("\\", "/")
+        sh = ("set -u; PIDS=''; export N2D3_OUT='%s' N2D3_SCHED_POLL=0.3\n"
+              "n2d3_launch() { '%s' -B '%s' '%s' \"$1\" \"$2\" '%s' '%s' & }\n"
+              "n2d3_nextcase() { '%s' -B '%s' nextcase --which reduced --running \"$1\" | tail -1; }\n"
+              "source '%s'\nn2d3_schedule 3 2 1\necho \"SCHED_RC=$SCHED_RC STARTED=$SCHED_STARTED\"\n") % (
+            out.replace("\\", "/"), py, fake.replace("\\", "/"), qd.replace("\\", "/"), ran.replace("\\", "/"),
+            alive.replace("\\", "/"), py, os.path.join(HERE, "n2d3.py").replace("\\", "/"),
+            os.path.join(HERE, "n2d3_sched.sh").replace("\\", "/"))
+        t0 = _t.time()
+        gb = "C:/Program Files/Git/bin/bash.exe"           # Windows: Git Bash, not the WSL bash.exe
+        r = subprocess.run([gb if os.name == "nt" and os.path.exists(gb) else "bash", "-c", sh], capture_output=True,
+                           text=True, timeout=300)
+        if r.returncode != 0 or "SCHED_RC" not in r.stdout:
+            print(r.stdout[-2000:], r.stderr[-2000:])
+        lines = [ln.split() for ln in open(ran).read().splitlines()] if os.path.exists(ran) else []
+        gids = [ln[2] for ln in lines]
+        tw = sorted(set(ln[0] for ln in lines if ln[1] == "TGVL_64"))
+        mx = max([int(ln[3]) for ln in lines] or [0])
+        _td, cl, fi = K.queue_dirs(qd)
+        left = [f for c in ("KHr_64", "TGVL_64") for f in os.listdir(K.queue_dirs(qd, c)[0])]
+        check("dynamic split (b): real n2d3_sched.sh, P 3 (KH 2 + TGV 1 at start): %d group runs, %d distinct of %d; TGV "
+              "workers over the run %s (> 1: freed KH slots re-split to TGV); max alive %d <= 3; todo left %d, claimed "
+              "%d, finished %d; %s (%.1f s)" % (len(gids), len(set(gids)), len(groups), tw, mx, len(left),
+                                               len(os.listdir(cl)), len(os.listdir(fi)), r.stdout.strip().splitlines()[-1:],
+                                               _t.time() - t0),
+              sorted(gids) == sorted(g["gid"] for g in groups) and len(tw) > 1 and mx <= 3 and not left and
+              not os.listdir(cl) and len(os.listdir(fi)) == len(groups) and "SCHED_RC=3" in r.stdout)
+        # restart semantics unchanged: a rebuild skips DONE samples and drops stale claims
+        os.makedirs(K.step_dir(out, rows[2]["sid"]), exist_ok=True)
+        with open(os.path.join(K.step_dir(out, rows[2]["sid"]), "DONE.json"), "w") as fh:
+            json.dump({}, fh)
+        g2 = K.queue_build(qd, rows, out, log=lambda m: None)
+        check("dynamic split (c): a restart rebuild skips the DONE sample and leaves no stale claim",
+              all(rows[2]["sid"] not in g["sids"] for g in g2) and not os.listdir(K.queue_dirs(qd)[1]) and
+              sum(len(g["sids"]) for g in g2) == len(rows) - 1)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def restart_toy():
     """the restart test's toy lane (n2d3_restart_test.lane, in-process) must yield MORE records than its kill triggers
     (phase A kills after 13, D2 after 3), else the kills never fire and phases R / A / C / D2 fail (dry run 28557066:
@@ -631,6 +709,7 @@ if __name__ == "__main__":
     plan()
     rulings()
     restart_toy()
+    dynamic_split()
     tmp, root = one_step()
     try:
         trainer(root)

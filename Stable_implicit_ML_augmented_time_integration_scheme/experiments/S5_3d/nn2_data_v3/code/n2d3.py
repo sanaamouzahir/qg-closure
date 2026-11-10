@@ -265,11 +265,15 @@ def pcount(a):
     (workers per case in proportion to the expected cost of the PENDING queue, each case >= 1 while it has work);
     exit 8 = the OOM preflight refuses (one sample does not fit)"""
     out = env("N2D3_OUT")
-    pk = lim = None
-    for p in glob.glob(os.path.join(out, "smoke", "steps", "*", "DONE.json")):
+    pk = lim = None                 # the LARGEST measured peak of the smoke and of every step already done (10 Nov)
+    for p in (glob.glob(os.path.join(out, "smoke", "steps", "*", "DONE.json")) +
+              glob.glob(os.path.join(out, "steps", "*", "DONE.json"))):
         pm = (json.load(open(p)).get("peak_memory") or {})
-        pk, lim = pm.get("peak_bytes_in_use"), pm.get("bytes_limit")
-    P, per, budget, why = K.choose_p(pk, lim)
+        if pm.get("peak_bytes_in_use") is not None and (pk is None or pm["peak_bytes_in_use"] > pk):
+            pk = pm["peak_bytes_in_use"]
+        lim = pm.get("bytes_limit") or lim
+    tg = os.environ.get("N2D3_GPU_TOTAL_GB")
+    P, per, budget, why = K.choose_p(pk, lim, float(tg) if tg else None)
     if P == 0:
         say("OOM PREFLIGHT: %s" % why)
         print("P 0 0 0")
@@ -288,6 +292,19 @@ def pcount(a):
         "sample time KH %.1f h, TGV %.1f h" % (P, per, budget, 100 * NM.GPU_FILL, why, nk, P - nk, cost["KHr_64"] / 3600,
                                                cost["TGVL_64"] / 3600))
     print("P %d %d %d" % (P, nk, P - nk))
+    return 0
+
+
+def nextcase(a):
+    """the dynamic re-split (no jax): prints the case a free worker slot should take, or 'none'.  --running
+    'KHr_64=2,TGVL_64=1' = the workers of each case still alive"""
+    run = {}
+    for kv in (a.running or "").split(","):
+        if "=" in kv:
+            k, v = kv.split("=", 1)
+            run[k.strip()] = int(v)
+    c = K.next_case(qdir_of(env("N2D3_OUT"), a.which), run)
+    print(c or "none")
     return 0
 
 
@@ -450,7 +467,7 @@ def summary(_a=None):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=("plan", "makeplan", "lane", "smoke", "toy16", "assemble", "summary", "queue", "worker",
-                                    "pcount"))
+                                    "pcount", "nextcase"))
     ap.add_argument("--wid", default="0")
     ap.add_argument("--case", default=None)
     ap.add_argument("--which", default=NM.DEFAULT_WHICH, choices=("pilot", "full", "reduced", "all"))   # ruling 1: reduced
@@ -458,6 +475,7 @@ def main(argv=None):
     ap.add_argument("--diag-both", action="store_true")
     ap.add_argument("--out", default=None)
     ap.add_argument("--root", default=None)
+    ap.add_argument("--running", default="")
     a = ap.parse_args(argv)
     if a.cmd == "plan":
         return plan(a)
@@ -467,6 +485,8 @@ def main(argv=None):
         return queue(a)
     if a.cmd == "pcount":
         return pcount(a)
+    if a.cmd == "nextcase":
+        return nextcase(a)
     if a.cmd == "summary":
         return summary(a)
     if a.cmd == "assemble":
