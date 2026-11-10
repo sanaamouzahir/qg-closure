@@ -33,6 +33,29 @@ Symptom:  run_ltj2 cmp:*:rk4 rc 1, no RK4 run on KH or TGV: rows N01000.error.js
 Cause:    the first attempts ran on tree 6d5663ac, where integrators resolved to the MAIN tree (fixed in fb21a303, lean_two_jobs LOG D10). They wrote .attempts.json with n = 2 in the run folder; the corrected tree read that counter and refused without running.
 Action:   no rerun (Sanaa: no comparator runs). The g10_stop_fix stage step never copies .error.json / .attempts.json. High-q RK4 is reported 'not bracketed'.
 Rule:     after a code fix, code-error try counters written by the broken tree must be cleared with the error rows; a resubmit into an old run folder inherits them. reset-failed clears scheduler markers only.
+## 2026-11-09 [ark-warmstart-20261109] Low-q job: ARK3 / ARK4 equal-error searches restarted cold every rung (4-6 day ETA)
+Symptom:  job 28252585 (ltj1_3d, run_ltj1t) spent 6-19 ARK3 / ARK4 probes per rung at ~1.5-2 h each; every rung's
+          search started from 4x the reference step count and bisected down, giving a 4-6 day ETA for the low-q job.
+Cause:    hfa.search starts every rung cold from the arm's N; it never uses the previous rung's answer, although the
+          TGC_64 ARK3 / ARK4 error curves are monotone at every measured point (order p 3 / 4 predicts the next N*).
+Action:   Sanaa option A (9 Nov): ltj_warm.py (611337bb) swaps hfa.search for ARK3 / ARK4 only: guess
+          N*_prev (e_prev/e)^(1/p) from the nearest finished rung, per-N runs on disk as cache, same measured pair
+          (N* meets, N*-1 misses) + N*-2 check; any inconsistency -> the cold search, recorded. RK3 / RK4 unchanged.
+          Tests 62/62 + 79/79; CPU dry run 28506106 on a copy of run_ltj1t all OK; two independent verifiers GO;
+          28252585 cancelled after its ARK3 / ARK4 probes finished, resubmitted into the same run_ltj1t (LOG D12).
+Rule:     a search over a monotone family warm-starts from the previous answer and keeps the cold search only as the
+          fallback (ltj_warm.py); jagged families (RK3 / RK4 stability cliff) stay cold.
+
+## 2026-11-09 [ark-warmstart-20261109] Warm-search dry run: stage E never stopped at exit 77 (ran a real CPU ARK3)
+Symptom:  dry run 28502674 (ltj_warm_dry.slurm, stage E, real entry point with S5_TEST_STOP_AT_CONTEXT=1) printed
+          the WARM and [warm] lines, then kept running at 4 cores / 8.6 GB for 8+ min instead of exiting 77.
+Cause:    the cmp tasks wire their case from the stored case root (ljc), so they never call e31ctx.context, where the
+          test stop lives; the first new step count started a real ARK3 run on CPU (in the copy folder only).
+Action:   cancelled 28502674; stage E now runs each command under `timeout 420` and counts 124 as 77, requiring the
+          warm lines for ARK3 / ARK4, none for RK3, and no Traceback / REFUSED (e544a0f8; the script only, shipped to
+          the pool dry folder by sha 2f03261e, the 611337bb tree untouched). Rerun 28506106: every stage OK.
+Rule:     a test stop hook must sit on the path the entry point really takes; when it cannot, bound the call by a
+          wall timeout and assert on the lines printed before the first real run.
 
 ## 2026-10-01 [e1-land] STV time-error table: E3 local-step size read from the ladder row instead of the plan dt0
 Symptom:  experiments/solve_tolerance_vs_step_error/code/stv_compare.py, consistency check (L003) E3 pe_rms vs

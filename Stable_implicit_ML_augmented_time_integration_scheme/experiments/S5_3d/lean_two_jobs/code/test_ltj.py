@@ -134,7 +134,42 @@ check("job 2: 2 identities, 2 refs, 6 arm ladders, 8 comparator tasks", len(ids)
 cm = [t for t in cfg["tasks"] if t["id"] == "cmp:KHr_64:ark3"][0]
 check("ark3 task: cold, both norms, after every arm of the case", len(cm["cmds"]) == 2 and "cold" in cm["cmds"][0] and
       set(cm["deps"]) == {"ref:KHr_64", "~arms:KHr_64:plain", "~arms:KHr_64:netA", "~arms:KHr_64:netB"})
-check("no warm variant anywhere", not any("warm" in " ".join(c) for t in cfg["tasks"] for c in t["cmds"]))
+check("no warm variant anywhere", not any(("--variant", "warm") == tuple(c[i:i + 2]) or ("--ark3-variant", "warm") ==
+                                         tuple(c[i:i + 2]) for t in cfg["tasks"] for c in t["cmds"] for i in range(len(c))))
+check("job 2: no warm-started search (9 Nov: the low-q job only)",
+      not any("--search-start" in c for t in cfg["tasks"] for c in t["cmds"]))
+a.job = "1"
+cfg1 = L.task_config(a)
+a.job = "2"
+ws1 = {t["id"].split(":")[2]: all(c[-2:] == ["--search-start", "warm"] for c in t["cmds"]) for t in cfg1["tasks"]
+       if t["id"].startswith("cmp:")}
+nows1 = {t["id"].split(":")[2]: not any("--search-start" in c for c in t["cmds"]) for t in cfg1["tasks"]
+         if t["id"].startswith("cmp:")}
+check("job 1 (9 Nov, Sanaa option A): --search-start warm on ARK3 / ARK4 (both norms), RK3 / RK4 untouched",
+      ws1["ark3"] and ws1["ark4"] and nows1["rk3"] and nows1["rk4"] and len(ws1) == 4)
+check("job 1: ARK3 / ARK4 still the cold VARIANT", all(("--variant", "cold") in [tuple(c[i:i + 2]) for i in range(len(c))]
+                                                       or ("--ark3-variant", "cold") in [tuple(c[i:i + 2])
+                                                                                          for i in range(len(c))]
+                                                       for t in cfg1["tasks"] if t["id"].startswith("cmp:")
+                                                       for c in t["cmds"]))
+_r = []
+for _sch in ("rk3", "rk4"):
+    try:
+        L.search_start(["cmp", "--out", "/o", "--case", "KHr_64", "--scheme", _sch, "--norm", "rel_l2",
+                        "--search-start", "warm"])
+        _r.append(False)
+    except L.Refused:
+        _r.append(True)
+check("search_start: RK3 / RK4 refuse --search-start warm", all(_r) and L.H.search.__name__ == "search")
+_s0 = L.H.search
+_av = L.search_start(["cmp", "--out", "/o", "--case", "KHr_64", "--scheme", "ark4", "--variant", "cold", "--norm",
+                      "scheme", "--search-start", "warm"])
+check("search_start: ARK4 warm swaps hfa.search, strips the flag, finished rungs = foc's cmpmatch folder",
+      L.H.search.__name__ == "search_x" and "--search-start" not in _av and L._ORIG["search"] is _s0 and
+      L.STATE["search_start"]["scheme"] == "ark4")
+L.H.search = _s0
+_av = L.search_start(["cmp", "--out", "/o", "--case", "KHr_64", "--scheme", "rk3", "--search-start", "cold"])
+check("search_start: cold = no swap, flag stripped", L.H.search is _s0 and "--search-start" not in _av)
 check("job 2 preflight ok", SC.check_config(cfg, TOT, env) == [])
 check("scope: foc's cases = KH + TGV", sorted(L.F.ALL) == ["KHr_64", "TGVL_64"])
 check("resolve_auto: rungs + window", L.resolve_auto(["arms", "--case", "KHr_64", "--rungs", "auto", "--window-h", "auto"])
