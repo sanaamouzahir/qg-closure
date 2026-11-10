@@ -32,10 +32,12 @@ cd "$ND/code"
 $PY -B test_n2v2.py > $W/A1.log 2>&1; a=$?; tail -3 $W/A1.log; res "A test_n2v2" $a 0
 ( cd $D/experiments/S5_3d/nn2_smoothflux_retrain/code && $PY -B test_n2sf.py ) > $W/A2.log 2>&1; a=$?; tail -2 $W/A2.log
 res "A v1 test_n2sf (old entry points)" $a 0
+mkdir -p $W/C/pool/records_v2          # 10 Nov: the records root is a job input (plan full: the generator writes into it)
 for B in 0.92 0.95; do
   want=0; [ $B = 0.95 ] && want=4
-  env N2V2_OUT=$W/B$B/out N2V2_POOL=$W/B$B/pool N2V2_LASTFIELD=$W/B$B/lf N2V2_MON=$W/B$B/mon N2V2_DUMP=$W/B$B/dump \
-      N2V2_NO_GPU_CHECK=1 N2V2_NO_DISKCHECK=1 N2V2_STOP_AFTER_PREFLIGHT=1 N2V2_SIM_DIR=$W/B$B/sim N2V2_BUDGET=$B bash $ND/code/n2v2_body.sh \
+  env N2V2_OUT=$W/B$B/out N2V2_POOL=$W/B$B/pool N2V2_RECORDS=$W/C/pool/records_v2 N2V2_PLAN=full N2V2_PRESET=g10s \
+      N2V2_COMPARE_NETS=none N2V2_SRC_OUT=$MAIN/experiments/S5_3d/lean_two_jobs/run_ltj2 \
+      N2V2_SRC_WORK=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs/work/run_ltj2 N2V2_NO_GPU_CHECK=1 N2V2_NO_DISKCHECK=1 N2V2_STOP_AFTER_PREFLIGHT=1 N2V2_SIM_DIR=$W/B$B/sim N2V2_BUDGET=$B bash $ND/code/n2v2_body.sh \
       > $W/B$B.log 2>&1
   r=$?; tail -2 $W/B$B.log; res "B body to preflight, budget $B" $r $want
 done
@@ -45,6 +47,7 @@ export HFA_MAINCHAIN=$D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchai
 export HFA_MAINALL=$D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainall.sha256
 export S5_CODE_ROOT=$D S5_SOLVE_TOL=1e-12 S5_PIECE_FLOOR=1e-9 S5_ENFORCE_ACFL=0 C3D_ARK3_RULED=1
 export N2SF_OUT=$W/C/out N2SF_POOL=$W/C/pool N2SF_PRICE_ROOT=$W/C/prices
+export N2V2_RECORDS=$W/C/pool/records_v2 N2V2_PLAN=full N2V2_PRESET=g10s   # 10 Nov: job inputs (legacy generating plan)
 export N2SF_SRC_OUT=$W/C/src_out N2SF_SRC_WORK=$W/C/src_work          # the dry stand-in for run_ltj2 (dryprep)
 export FOC_LASTFIELD=$W/C/lf LTJ_MON=$W/C/mon LTJ_DUMP=$W/C/dump
 mkdir -p $W/C/out $W/C/pool $W/C/src_out $W/C/src_work $W/C/prices

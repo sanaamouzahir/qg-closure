@@ -992,3 +992,103 @@ def read_scalars(f):
         sc = json.loads(str(z["_scalars"]))
         sc["_arrays"] = [k for k in z.files if k != "_scalars"]
     return sc
+
+
+# ------------------------------------------------------------------------------------------------ job inputs (10 Nov)
+class InputRefused(Exception):
+    """the records root (a job input) is missing, malformed, unlabelled, mixed or labelled against the job's flag"""
+
+
+DATA_MANIFEST_RULE = ("sha256 of the canonical JSON list, sorted by folder, of [<phase>/<split>/<case>/<rung>, "
+                      "sha256(meta.json bytes), [[r_<j>.npz, size in bytes, sha256(the record's _scalars JSON)], ...]] "
+                      "over every folder with a meta.json (record arrays are not hashed: their size and scalars are)")
+
+
+def data_inputs(root, env_preset=None, allow_empty=False, hash_scalars=True):
+    """Sanaa 10 Nov rulings 1-2: the records root is a JOB INPUT (never a default); its preset LABEL is read from the
+    data's own meta.json files (and the first record's scalars of every folder, when they carry one), never trusted
+    from a flag.  Refuses (InputRefused) when: the root is unset / not a directory; it holds no finished folder (unless
+    allow_empty: the legacy generating plan); a folder's meta format is not NM.FORMAT; a record file is missing; a
+    folder has no preset label; the folders carry more than one label; the label is not in NM.PRESETS_ALLOWED; a
+    record's scalars name another preset than its folder; env_preset (N2V2_PRESET, when set) differs from the label.
+    Returns the inputs record: resolved root, label + its source, counts per split / folder, data_manifest_sha256."""
+    if not root:
+        raise InputRefused("the records root is not set (N2V2_RECORDS is a required job input; no default)")
+    if not os.path.isdir(root):
+        raise InputRefused("the records root %s does not exist or is not a directory" % root)
+    rr = os.path.realpath(root)
+    entries, labels, formats, per_split, folders, unfinished = [], {}, set(), {}, {}, []
+    known = set(NM.SPLITS) | set(s_ + "_loop" for s_ in NM.SPLITS)
+    for phase in ("out", "in"):
+        b = os.path.join(rr, phase)
+        if not os.path.isdir(b):
+            continue
+        for sp in sorted(os.listdir(b)):
+            if sp.startswith("_") or not os.path.isdir(os.path.join(b, sp)):
+                continue                                          # _candidates (the generator's draw log)
+            if sp not in known:
+                raise InputRefused("%s/%s: unknown split folder (known: %s)" % (phase, sp, sorted(known)))
+            for case in sorted(os.listdir(os.path.join(b, sp))):
+                cd = os.path.join(b, sp, case)
+                if not os.path.isdir(cd):
+                    continue
+                for lab in sorted(os.listdir(cd)):
+                    dd = os.path.join(cd, lab)
+                    rel = "/".join((phase, sp, case, lab))
+                    mp = os.path.join(dd, "meta.json")
+                    if not os.path.isdir(dd):
+                        continue
+                    if not os.path.exists(mp):
+                        unfinished.append(rel)
+                        continue
+                    with open(mp, "rb") as fh:
+                        raw = fh.read()
+                    m = json.loads(raw.decode("utf-8"))
+                    formats.add(m.get("format"))
+                    if m.get("format") != NM.FORMAT:
+                        raise InputRefused("%s: record format %r, this trainer reads %r" % (rel, m.get("format"), NM.FORMAT))
+                    n = int(m["n_records"])
+                    lab_ = m.get("preset")
+                    if not lab_:
+                        raise InputRefused("%s: meta.json carries no preset label (unlabelled data are refused)" % rel)
+                    labels.setdefault(lab_, []).append(rel)
+                    recs = []
+                    for j in range(n):
+                        f = os.path.join(dd, "r_%d.npz" % j)
+                        if not os.path.isfile(f):
+                            raise InputRefused("%s: record r_%d.npz missing (meta says %d records)" % (rel, j, n))
+                        h = None
+                        if hash_scalars or j == 0:
+                            with np.load(f, allow_pickle=False) as z:
+                                sraw = str(z["_scalars"])
+                            h = hashlib.sha256(sraw.encode("utf-8")).hexdigest()
+                            if j == 0:
+                                sp_lab = json.loads(sraw).get("preset")
+                                if sp_lab is not None and sp_lab != lab_:
+                                    raise InputRefused("%s: record r_0 says preset %r, its meta.json %r" % (rel, sp_lab, lab_))
+                        recs.append(["r_%d.npz" % j, os.path.getsize(f), h if hash_scalars else None])
+                    entries.append([rel, hashlib.sha256(raw).hexdigest(), recs])
+                    per_split[sp] = per_split.get(sp, 0) + n
+                    folders[rel] = n
+    if not entries and not allow_empty:
+        raise InputRefused("the records root %s holds no finished record folder (<phase>/<split>/<case>/<rung>/meta.json)"
+                           % rr)
+    if len(labels) > 1:
+        raise InputRefused("the records carry %d preset labels %s: one training run reads ONE scheme's data" % (
+            len(labels), {k: len(v) for k, v in labels.items()}))
+    label = next(iter(labels)) if labels else None
+    if label is not None and label not in NM.PRESETS_ALLOWED:
+        raise InputRefused("data preset label %r is not allowed (%s)" % (label, NM.PRESETS_ALLOWED))
+    if env_preset and label is not None and env_preset != label:
+        raise InputRefused("N2V2_PRESET=%s but the data say %s (read from %d meta.json files): refused (the data's own "
+                           "label wins; unset N2V2_PRESET or fix the records root)" % (env_preset, label, len(entries)))
+    if label is None:
+        label = env_preset or None
+    blob = json.dumps(entries, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return dict(records_root=root, records_root_resolved=rr, preset=label,
+                preset_source=("data: preset of %d meta.json files (+ the first record's scalars of each)" % len(entries)
+                               if entries else ("N2V2_PRESET (no data yet)" if label else "none")),
+                env_preset=env_preset or None, format=sorted(str(x) for x in formats), n_folders=len(entries),
+                n_records=sum(folders.values()), per_split=per_split, folders=folders, unfinished=unfinished,
+                data_manifest_sha256=hashlib.sha256(blob).hexdigest(), data_manifest_rule=DATA_MANIFEST_RULE,
+                hash_scalars=bool(hash_scalars))

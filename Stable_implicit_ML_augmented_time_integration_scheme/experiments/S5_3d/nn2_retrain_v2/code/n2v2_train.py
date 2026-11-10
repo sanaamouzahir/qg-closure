@@ -570,14 +570,15 @@ def warm_parent(d):
 
 
 def train_out(root, models, name, column=NM.TARGET_COLUMN, arch=NM.ARCH, epochs=NM.EPOCHS, log=sys.stdout,
-              stop_after=None):
+              stop_after=None, extra=None):
+    """extra (10 Nov): the job inputs (records root, data preset label, data manifest sha) into the model manifest"""
     from ml3d.g7 import train as T
     return train_stage(name, root, models, [NM.FIT_SPLIT], [NM.STOP_SPLIT], column, arch, epochs, T.LR, NM.SEED, "fresh", log=log,
-                       stop_after=stop_after, extra=dict(round="out of loop"))
+                       stop_after=stop_after, extra=dict(extra or {}, round="out of loop"))
 
 
 def train_in(root, models, name, parent_dir, column=NM.TARGET_COLUMN, arch=NM.ARCH, epochs=NM.EPOCHS, log=sys.stdout,
-             stop_after=None):
+             stop_after=None, extra=None):
     """the round "data with the parent net in the loop, supervised" (A7; DAgger-style; C5: the unrolled variant is not
     built): fit = train + train_loop, stop = select + select_loop (never a test split); warm from the out-of-loop net with its constants, lr / 3, epochs / 2; the parent's epoch-0 val on the same
     stop set is recorded; warm best >= parent -> a fresh-init run (full recipe, own input constants) and train.select_after_
@@ -589,7 +590,7 @@ def train_in(root, models, name, parent_dir, column=NM.TARGET_COLUMN, arch=NM.AR
     _, wm = train_stage(name + "_warm", root, models, fit_s, stop_s, column, arch, max(epochs // T.WARM_EPOCH_DIV, 1),
                         T.LR / T.WARM_LR_DIV, NM.SEED, "warm", parent=par, consts=par[1], log=log, stop_after=stop_after,
                         target_norm=par[2]["target_norm"],
-                        extra=dict(round="data with the parent net in the loop, supervised (warm)"))
+                        extra=dict(extra or {}, round="data with the parent net in the loop, supervised (warm)"))
     if wm is None:
         return None, None
     pv, bv = float(wm["warm_start"]["parent_val_epoch0"]), float(wm["best_val"])
@@ -598,7 +599,7 @@ def train_in(root, models, name, parent_dir, column=NM.TARGET_COLUMN, arch=NM.AR
     src = name + "_warm"
     if bv >= pv:
         _, fm = train_stage(name + "_fresh", root, models, fit_s, stop_s, column, arch, epochs, T.LR, NM.SEED, "fresh",
-                            log=log, stop_after=stop_after, extra=dict(round="data with the parent net in the loop, supervised (fresh fallback)"),
+                            log=log, stop_after=stop_after, extra=dict(extra or {}, round="data with the parent net in the loop, supervised (fresh fallback)"),
                             target_norm=par[2]["target_norm"])   # the parent's sigma: the three val losses share units
         if fm is None:
             return None, None

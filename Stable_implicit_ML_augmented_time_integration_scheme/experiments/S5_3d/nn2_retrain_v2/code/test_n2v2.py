@@ -926,6 +926,159 @@ check("the ladders are v1's (KH 8 rungs, TGV 7) and the held-out rungs are on th
       N2.ladder("KHr_64") == [100, 80, 65, 50, 40, 33, 25, 20] and N2.ladder("TGVL_64") == [80, 65, 50, 40, 33, 25, 20]
       and all(n in N2.ladder(c) for c in ("KHr_64", "TGVL_64") for n in NM.HOLDOUT_RUNGS[c]))
 
+# ================================================================================================ 8. job inputs (Sanaa 10 Nov)
+# ruling 1: the records root is a required job input (no default, no fallback); ruling 2: g10p allowed, the label read
+# from the data, refused on mismatch with the flag; the run manifest records the resolved paths and the data sha
+
+
+def fake_root(root, preset="g10p", fmt=None, splits=("train", "select", "test_both"), sc_preset="same", n=2):
+    for sp in splits:
+        d = os.path.join(root, "out", sp, "KHr_64", "N0100")
+        os.makedirs(d, exist_ok=True)
+        for j in range(n):
+            sc = dict(split=sp, case="KHr_64", N=100, v2kind="att", j=j)
+            if sc_preset is not None:
+                sc["preset"] = preset if sc_preset == "same" else sc_preset
+            np.savez(os.path.join(d, "r_%d.npz" % j), x=np.zeros(2), _scalars=np.array(json.dumps(sc)))
+        m = dict(format=fmt or NM.FORMAT, n_records=n, split=sp, case="KHr_64", N=100)
+        if preset is not None:
+            m["preset"] = preset
+        with open(os.path.join(d, "meta.json"), "w") as fh:
+            json.dump(m, fh)
+    return root
+
+
+def refused_with(fn, word):
+    try:
+        fn()
+        return False
+    except (V.InputRefused, N2.Refused) as ex:
+        return word in str(ex)
+
+
+IR = os.path.join(TMP, "inputs")
+os.environ.pop("N2V2_RECORDS", None)
+os.environ.pop("N2V2_PRESET", None)
+check("ruling 1: records_root() refuses when N2V2_RECORDS is unset (no default)",
+      refused_with(N2.records_root, "N2V2_RECORDS is not set"))
+os.environ["N2V2_RECORDS"] = os.path.join(IR, "does_not_exist")
+check("ruling 1: records_root() refuses a path that does not exist", refused_with(N2.records_root, "does not exist"))
+src_n2v2 = open(os.path.join(HERE, "n2v2.py"), encoding="utf-8").read()
+body = open(os.path.join(HERE, "n2v2_body.sh"), encoding="utf-8").read()
+slurm = open(os.path.join(os.path.dirname(HERE), "n2v2.slurm"), encoding="utf-8").read()
+rr_src = src_n2v2.split("def records_root():", 1)[1].split("\ndef ", 1)[0].split('"""')[-1]   # code only
+check("ruling 1: no hard-coded data / output path left: records_root has no POOL/records_v2 fallback; the body has no "
+      "default OUT / POOL / records / price root / comparison nets / sources and refuses each required input unset; the "
+      "slurm header has no -o path",
+      "records_v2" not in rr_src and "N.pool()" not in rr_src and "/orcd/pool" not in body and "N2SF_PRICE_ROOT=" not in body
+      and "run_ltj2" not in body and "N2V2_OUT:-" not in body and "N2V2_POOL:-" not in body and
+      "for v in N2V2_RECORDS N2V2_OUT N2V2_POOL N2V2_COMPARE_NETS" in body and '[ -d "$N2V2_RECORDS" ]' in body
+      and "#SBATCH -o" not in slurm and "N2V2_PRESET:-g" not in body and "N2V2_RECORDS:-" not in body)
+check("ruling 2: g10p is an allowed data label; the generator's own arms stay g10s / g10 (g10p data: nn2_data_v3)",
+      "g10p" in NM.PRESETS_ALLOWED and "g10p" not in NM.GEN_PRESETS and
+      subprocess.run([sys.executable, "-B", "-c", "import n2v2_names as M; print(M.PRESET)"], cwd=HERE,
+                     env=dict(os.environ, N2V2_PRESET="g10p"), capture_output=True, text=True).stdout.strip() == "g10p")
+r1 = fake_root(os.path.join(IR, "r1"))
+a1 = V.data_inputs(r1)
+a1b = V.data_inputs(r1)
+check("ruling 2: the label is READ FROM THE DATA (g10p, %s); counts per split %s; the data manifest sha is stable (%s)"
+      % (a1["preset_source"], a1["per_split"], a1["data_manifest_sha256"][:12]),
+      a1["preset"] == "g10p" and a1["per_split"] == {"train": 2, "select": 2, "test_both": 2} and a1["n_folders"] == 3 and
+      a1["data_manifest_sha256"] == a1b["data_manifest_sha256"] and a1["preset_source"].startswith("data"))
+check("ruling 2: N2V2_PRESET=g10s against g10p data is REFUSED; N2V2_PRESET=g10p is accepted",
+      refused_with(lambda: V.data_inputs(r1, env_preset="g10s"), "the data say g10p") and
+      V.data_inputs(r1, env_preset="g10p")["preset"] == "g10p")
+r2 = fake_root(os.path.join(IR, "r2"))
+fake_root(os.path.join(IR, "r2x"), preset="g10s", splits=("train",))
+shutil.copytree(os.path.join(IR, "r2x", "out", "train", "KHr_64", "N0100"), os.path.join(r2, "out", "train", "TGVL_64", "N0080"))
+check("refused: records with two preset labels (one run reads ONE scheme's data)",
+      refused_with(lambda: V.data_inputs(r2), "2 preset labels"))
+check("refused: unlabelled data (a meta.json without preset)",
+      refused_with(lambda: V.data_inputs(fake_root(os.path.join(IR, "r3"), preset=None)), "no preset label"))
+check("refused: a label outside PRESETS_ALLOWED",
+      refused_with(lambda: V.data_inputs(fake_root(os.path.join(IR, "r4"), preset="g99")), "not allowed"))
+check("refused: a record's scalars naming another preset than its meta.json",
+      refused_with(lambda: V.data_inputs(fake_root(os.path.join(IR, "r5"), sc_preset="g10s")), "record r_0 says"))
+check("refused: another record format",
+      refused_with(lambda: V.data_inputs(fake_root(os.path.join(IR, "r6"), fmt="n2v2-record-3")), "record format"))
+r7 = fake_root(os.path.join(IR, "r7"))
+os.remove(os.path.join(r7, "out", "select", "KHr_64", "N0100", "r_1.npz"))
+check("refused: a record file missing", refused_with(lambda: V.data_inputs(r7), "r_1.npz missing"))
+os.makedirs(os.path.join(IR, "empty"))
+check("refused: an empty records root (outofloop); allow_empty (plan full) passes with no label",
+      refused_with(lambda: V.data_inputs(os.path.join(IR, "empty")), "holds no finished") and
+      V.data_inputs(os.path.join(IR, "empty"), allow_empty=True)["preset"] is None)
+r8 = fake_root(os.path.join(IR, "r8"))
+s0 = V.data_inputs(r8)["data_manifest_sha256"]
+np.savez(os.path.join(r8, "out", "train", "KHr_64", "N0100", "r_1.npz"), x=np.zeros(2),
+         _scalars=np.array(json.dumps(dict(split="train", case="KHr_64", N=100, v2kind="piece", j=1, preset="g10p"))))
+s1 = V.data_inputs(r8)["data_manifest_sha256"]
+with open(os.path.join(r8, "out", "train", "KHr_64", "N0100", "meta.json"), "a") as fh:
+    fh.write(" ")
+s2 = V.data_inputs(r8)["data_manifest_sha256"]
+check("the data manifest sha changes with a record's scalars and with a meta.json byte", len({s0, s1, s2}) == 3)
+# the job step `n2v2.py inputs` -> RUN_MANIFEST.json, and the resume guard
+import io  # noqa: E402
+import contextlib  # noqa: E402
+os.environ["N2V2_RECORDS"] = r1
+os.environ["N2V2_COMPARE_NETS"] = "none"
+os.environ.pop("N2V2_PLAN", None)
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rc_in = N2.main(["inputs"])
+man = json.load(open(N2.run_manifest_path()))
+check("`n2v2.py inputs`: rc 0, RUN_MANIFEST.json in N2V2_OUT with the resolved records / out / pool / models paths, the "
+      "data's label g10p, the data manifest sha, the plan; the last stdout line is N2V2_DATA_PRESET=g10p (rc %s)" % rc_in,
+      rc_in == 0 and man["data"]["preset"] == "g10p" and man["paths"]["records_resolved"] == os.path.realpath(r1) and
+      man["paths"]["out"] == os.path.realpath(os.environ["N2SF_OUT"]) and man["paths"]["pool"] ==
+      os.path.realpath(os.environ["N2SF_POOL"]) and man["data"]["data_manifest_sha256"] == a1["data_manifest_sha256"] and
+      man["plan"] == "outofloop" and man["paths"]["compare_nets"] == {} and
+      buf.getvalue().strip().splitlines()[-1] == "N2V2_DATA_PRESET=g10p")
+os.environ["N2V2_PRESET"] = "g10s"
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    rc_mis = N2.main(["inputs"])
+os.environ.pop("N2V2_PRESET")
+np.savez(os.path.join(r1, "out", "train", "KHr_64", "N0100", "r_0.npz"), x=np.ones(2),
+         _scalars=np.array(json.dumps(dict(split="train", case="KHr_64", N=100, v2kind="att", j=7, preset="g10p"))))
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    rc_chg = N2.main(["inputs"])
+os.environ["N2V2_RECORDS"] = r8
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    rc_oth = N2.main(["inputs"])
+check("refused (rc 2): flag/data label mismatch %s; data changed under the same run %s; another records root for the "
+      "same run %s" % (rc_mis, rc_chg, rc_oth), rc_mis == 2 and rc_chg == 2 and rc_oth == 2)
+os.remove(N2.run_manifest_path())
+cfo = N2.task_config("PY", plan_="outofloop")
+check("plan outofloop (default): train_out -> evalnets -> report only (no seed / gen / in-loop round); N2V2_PLAN checked",
+      [t["id"] for t in cfo["tasks"]] == ["train_out", "evalnets", "report"] and cfo["tasks"][1]["deps"] == ["train_out"]
+      and N2.plan() == "outofloop" and refused_with(lambda: (os.environ.__setitem__("N2V2_PLAN", "x"), N2.plan()), "N2V2_PLAN"))
+os.environ.pop("N2V2_PLAN", None)
+keep_p = NM.PRESET
+NM.PRESET = "g10p"
+g_ref = refused_with(N2.gen_preset_ok, "no arm in this generator")
+NM.PRESET = keep_p
+check("the generator refuses a g10p preset (its arms are g10s / g10 only)", g_ref)
+BASH = shutil.which("bash")
+if BASH and os.name != "nt":
+    def body_rc(**kw):
+        e = {k: v for k, v in os.environ.items() if not k.startswith("N2V2_")}
+        e.update(S5_CODE_ROOT=os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(HERE)))), **kw)
+        r = subprocess.run([BASH, os.path.join(HERE, "n2v2_body.sh")], env=e, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout
+    b1 = body_rc(N2V2_OUT=os.path.join(TMP, "bo"), N2V2_POOL=os.path.join(TMP, "bp"), N2V2_COMPARE_NETS="none")
+    b2 = body_rc(N2V2_RECORDS=os.path.join(IR, "nope"), N2V2_OUT=os.path.join(TMP, "bo"), N2V2_POOL=os.path.join(TMP, "bp"),
+                 N2V2_COMPARE_NETS="none")
+    b3 = body_rc(N2V2_RECORDS=r8, N2V2_OUT=os.path.join(TMP, "bo"), N2V2_POOL=os.path.join(TMP, "bp"),
+                 N2V2_COMPARE_NETS="x=" + os.path.join(IR, "nope"))
+    check("the job body refuses (exit 2, before anything runs): N2V2_RECORDS unset %s; records path missing %s; a "
+          "comparison net dir missing %s" % (b1[0], b2[0], b3[0]),
+          b1[0] == 2 and "N2V2_RECORDS is not set" in b1[1] and b2[0] == 2 and "does not exist" in b2[1] and b3[0] == 2
+          and not os.path.exists(os.path.join(TMP, "bo")))
+else:
+    print("SKIP the body refusal check (no POSIX bash here; the ORCD dry run runs it)")
+os.environ.pop("N2V2_RECORDS", None)
+os.environ.pop("N2V2_COMPARE_NETS", None)
+
 shutil.rmtree(TMP, ignore_errors=True)
 n_bad = sum(1 for _n, ok in OK if not ok)
 print("ALL OK (%d checks)" % len(OK) if not n_bad else "%d FAILED of %d" % (n_bad, len(OK)))

@@ -3,9 +3,14 @@ stdlib only).  PROVISIONAL marks a value the lead / Sanaa must confirm (measured
 every record's meta and every model manifest.  Amendments A1-A7 of the 9 Nov audit lead are in the spec."""
 import os
 
-# ---- A6: the data runs' rule preset is a config value (hfa arms <preset>_plain / <preset>_net exist for both)
-PRESETS_ALLOWED = ("g10s", "g10")
-PRESET = os.environ.get("N2V2_PRESET", "g10s")
+# ---- A6: the data runs' rule preset is a config value (hfa arms <preset>_plain / <preset>_net exist for g10s / g10)
+# Sanaa 10 Nov ruling 2: g10p is an allowed DATA label (records of nn2_data_v3, rhem3.PRESETS['g10p']).  The label of a
+# training run is READ FROM THE DATA (every meta.json under the records root, n2v2_data.data_inputs); N2V2_PRESET, when
+# set, must equal it (refused on mismatch).  This generator (gen / floorprobe) has hfa arms only for GEN_PRESETS: the g10p
+# records come from nn2_data_v3, never from this branch's generator.
+PRESETS_ALLOWED = ("g10s", "g10", "g10p")
+GEN_PRESETS = ("g10s", "g10")
+PRESET = os.environ.get("N2V2_PRESET") or "g10s"
 if PRESET not in PRESETS_ALLOWED:
     raise ValueError("N2V2_PRESET=%r: one of %s" % (PRESET, PRESETS_ALLOWED))
 ARM_PLAIN = PRESET + "_plain"

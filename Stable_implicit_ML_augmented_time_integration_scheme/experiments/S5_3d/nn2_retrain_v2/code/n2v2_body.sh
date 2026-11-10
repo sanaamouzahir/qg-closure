@@ -1,10 +1,19 @@
 #!/bin/bash
 # n2v2_body.sh -- the body of the ONE NN2 training v2 GPU job (spec experiments/S5_3d/spec/NN2_RETRAIN_V2_spec.md; ../LOG.md).
 # Sourced by n2v2.slurm with S5_CODE_ROOT=<deployed tree>.  Mirrors nn2_smoothflux_retrain/code/n2sf_body.sh (the lean
-# job-2 environment verbatim; LTJ_JOB=2); v1's environment names N2SF_* are pointed at THIS study's folders (n2v2.py reuses
-# n2sf.py's functions).  0. environment; 1. record-only gates + the L40S check (kept refusal); 2. config + preflight
-# (memory: kept refusal); 3. the scheduler (ltj_sched.py: admission by measured memory, rc markers resume on requeue);
-# 4. the report.  USR1 (900 s before the limit): the scheduler is TERMed, requeue, exit 0.  run_ltj2 is READ ONLY.
+# job-2 environment verbatim; LTJ_JOB=2); v1's environment names N2SF_* are pointed at THIS job's folders (n2v2.py reuses
+# n2sf.py's functions).  0. environment + the job inputs (refusals); 1. record-only gates + the L40S check (kept refusal);
+# 1b. the inputs check + RUN_MANIFEST.json; 2. config + preflight (memory: kept refusal); 3. the scheduler (ltj_sched.py:
+# admission by measured memory, rc markers resume on requeue); 4. the report.  USR1 (900 s before the limit): the
+# scheduler is TERMed, requeue, exit 0.
+# Sanaa 10 Nov: data location is a JOB INPUT, never hard-coded.  Required (sbatch --export), no defaults:
+#   N2V2_RECORDS       the records root (read only; <root>/out/<split>/<case>/N####/meta.json + r_<j>.npz)
+#   N2V2_OUT           this run's output folder (log, state, json, md, RUN_MANIFEST.json)
+#   N2V2_POOL          this run's pool folder (models, memmaps, monitor, dumps, last fields)
+#   N2V2_COMPARE_NETS  'none' or label=dir,label=dir (the comparison nets of evalnets; every dir must exist)
+# Optional: N2V2_PLAN outofloop (default) | full (legacy generating pipeline: then also N2V2_SRC_OUT / N2V2_SRC_WORK).
+# The data's preset label is READ FROM THE DATA (n2v2.py inputs); N2V2_PRESET, when set, must equal it.
+# The slurm log goes where the submit line says (sbatch -o $N2V2_OUT/log/%x.%j.log).
 set -u
 export LTJ_JOB=2
 export XLA_FLAGS="${XLA_FLAGS:-} --xla_gpu_deterministic_ops=true"
@@ -13,36 +22,53 @@ unset XLA_PYTHON_CLIENT_MEM_FRACTION
 MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
 D=${S5_CODE_ROOT:?S5_CODE_ROOT (the deployed tree) must be set}
 ND=$D/experiments/S5_3d/nn2_retrain_v2
-PY=$MAIN/env/bin/python
+PY=${N2V2_PY:-$MAIN/env/bin/python}
+# ---- 0. the job inputs (refusal: exit 2, nothing written)
+for v in N2V2_RECORDS N2V2_OUT N2V2_POOL N2V2_COMPARE_NETS; do
+  [ -n "${!v:-}" ] || { echo "== STOP: $v is not set: a required job input (sbatch --export=ALL,$v=...); no default"; exit 2; }
+done
+[ -d "$N2V2_RECORDS" ] || { echo "== STOP: N2V2_RECORDS=$N2V2_RECORDS does not exist (or is not a directory)"; exit 2; }
+if [ "$(printf '%s' "$N2V2_COMPARE_NETS" | tr 'A-Z' 'a-z')" != none ]; then
+  for item in $(printf '%s' "$N2V2_COMPARE_NETS" | tr ',' ' '); do
+    d=${item#*=}
+    [ "$d" != "$item" ] && [ -d "$d" ] || { echo "== STOP: N2V2_COMPARE_NETS entry '$item': not label=<existing dir>"; exit 2; }
+  done
+fi
+PLAN=${N2V2_PLAN:-outofloop}
+case "$PLAN" in outofloop|full) ;; *) echo "== STOP: N2V2_PLAN=$PLAN: outofloop | full"; exit 2;; esac
+export N2V2_PLAN=$PLAN
 [ -x "$PY" ] || { echo "== STOP: no venv python $PY"; exit 4; }
-export S5_EXPERIMENTS=$MAIN/experiments INTEGRATORS_EXPERIMENTS=$MAIN/experiments
+if [ "$PLAN" = full ]; then
+  for v in N2V2_SRC_OUT N2V2_SRC_WORK; do
+    [ -d "${!v:-/nonexistent}" ] || { echo "== STOP: plan full: $v (read-only source) unset or missing"; exit 2; }
+  done
+  export N2SF_SRC_OUT=$N2V2_SRC_OUT N2SF_SRC_WORK=$N2V2_SRC_WORK
+else
+  unset N2SF_SRC_OUT N2SF_SRC_WORK
+fi
+unset N2SF_PRICE_ROOT                                                    # not used by this job (v1's report only)
 export HFA_MAIN_ROOT=$MAIN HFA_MAIN_EXPERIMENTS=$MAIN/experiments
+export S5_EXPERIMENTS=$MAIN/experiments INTEGRATORS_EXPERIMENTS=$MAIN/experiments
 export HFA_MAINCHAIN=$D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256
 export HFA_MAINALL=$D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainall.sha256
 export S5_SOLVE_TOL=1e-12 S5_PIECE_FLOOR=1e-9 S5_ENFORCE_ACFL=0 C3D_ARK3_RULED=1
-export N2V2_PRESET=${N2V2_PRESET:-g10s}
 unset JAX_PLATFORMS
-LP=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs
-P=${N2V2_POOL_BASE:-/orcd/pool/005/sanaamz/S5_3d/nn2_retrain_v2}
-RUN=${N2V2_RUN:-run_n2v2}
-export N2SF_OUT=${N2V2_OUT:-$MAIN/experiments/S5_3d/nn2_retrain_v2/$RUN}
-export N2SF_POOL=${N2V2_POOL:-$P/$RUN}
-export N2SF_SRC_OUT=${N2SF_SRC_OUT:-$MAIN/experiments/S5_3d/lean_two_jobs/run_ltj2}          # READ ONLY
-export N2SF_SRC_WORK=${N2SF_SRC_WORK:-$LP/work/run_ltj2}                                    # READ ONLY
-export N2SF_PRICE_ROOT=${N2SF_PRICE_ROOT:-$MAIN/experiments/S5_3d/fullT_group_meeting_plots_3d/run_fullT3d/prices/cost_breakeven_3d_like_1d}
-V1M=/orcd/pool/005/sanaamz/S5_3d/nn2_smoothflux_retrain/run_n2sf/models
-export N2V2_COMPARE_NETS=${N2V2_COMPARE_NETS:-v1_out=$V1M/n2sf_out_picard,v1_in=$V1M/n2sf_in_picard_loop1,netA=/orcd/pool/005/sanaamz/S5_3d/g7port/v4/models/n2_v3_3d_picard_loop1_noslab,netB=${N2V2_NETB_DIR:-/orcd/pool/005/sanaamz/S5_3d/n2rt/models/n2rt_A_newdata}}
-export FOC_LASTFIELD=${N2V2_LASTFIELD:-$P/lastfield/$RUN}
-export LTJ_MON=${N2V2_MON:-$P/monitor/$RUN}
-export LTJ_DUMP=${N2V2_DUMP:-$P/dumps/$RUN}
-case "$N2SF_OUT" in *lean_two_jobs*|*nn2_smoothflux_retrain*) echo "== STOP: N2SF_OUT is another study's"; exit 4;; esac
-case "$N2SF_POOL" in *lean_two_jobs*|*nn2_smoothflux_retrain*) echo "== STOP: N2SF_POOL is another study's"; exit 4;; esac
+export N2SF_OUT=$N2V2_OUT N2SF_POOL=$N2V2_POOL
+export FOC_LASTFIELD=$N2V2_POOL/lastfield LTJ_MON=$N2V2_POOL/monitor LTJ_DUMP=$N2V2_POOL/dumps
+for x in "$N2SF_OUT" "$N2SF_POOL"; do
+  case "$x" in *lean_two_jobs*|*nn2_smoothflux_retrain*) echo "== STOP: $x is another study's folder"; exit 2;; esac
+  case "$(readlink -f "$x" 2>/dev/null || echo "$x")/" in "$(readlink -f "$N2V2_RECORDS")"/*) echo "== STOP: output $x inside the records input"; exit 2;; esac
+done
 ST=$N2SF_OUT/state
 SEG="${SLURM_JOB_ID:-nojob}_${SLURM_RESTART_COUNT:-0}"
-mkdir -p "$N2SF_OUT/log" "$ST" "$N2SF_POOL" "$FOC_LASTFIELD" "$LTJ_MON" "$LTJ_DUMP"
-echo "== n2v2 job  tree $D ($(head -1 $D/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  out $N2SF_OUT  pool $N2SF_POOL  preset $N2V2_PRESET"
-echo "== sources (read only): $N2SF_SRC_OUT  $N2SF_SRC_WORK;  compare nets: $N2V2_COMPARE_NETS"
+mkdir -p "$N2SF_OUT/log" "$ST" "$N2SF_POOL" "$FOC_LASTFIELD" "$LTJ_MON" "$LTJ_DUMP" || { echo "== STOP: cannot create the output folders"; exit 2; }
+echo "== n2v2 job  tree $D ($(head -1 $D/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  plan $PLAN"
+echo "== inputs: records $N2V2_RECORDS  compare nets $N2V2_COMPARE_NETS;  outputs: out $N2SF_OUT  pool $N2SF_POOL"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_RESTART_COUNT:-0}  segment $SEG"
+if [ -n "${SLURM_JOB_ID:-}" ] && command -v scontrol > /dev/null; then              # record only: where the slurm log goes
+  so=$(scontrol show job "$SLURM_JOB_ID" 2>/dev/null | sed -n 's/.*StdOut=\([^ ]*\).*/\1/p' | head -1)
+  case "$so" in "$N2SF_OUT"/*) echo "== slurm log: $so";; *) echo "== WARN (record only): slurm log $so is not under N2V2_OUT (submit with -o \$N2V2_OUT/log/%x.%j.log)";; esac
+fi
 df -h "$N2SF_POOL" | tail -1 | sed 's/^/== pool disk: /'
 MAXRESTART=${N2V2_MAX_RESTARTS:-200}
 if [ "${SLURM_RESTART_COUNT:-0}" -gt "$MAXRESTART" ]; then
@@ -54,13 +80,21 @@ echo "== n2v2 manifest: $(grep -c . $ND/code/N2V2_MANIFEST.sha256) files"
 DRYRUN=1 S5_CODE_ROOT=$D SFC_OUT=$N2SF_OUT/sfc_gates SFC_WORK=$N2SF_POOL/sfc_gates_work bash $D/experiments/S5_3d/smooth_flux_cmp/sfc.slurm \
   > "$N2SF_OUT/log/gates_$SEG.log" 2>&1 || { echo "== WARN (record only): the tree's gates failed (log/gates_$SEG.log)"; tail -5 "$N2SF_OUT/log/gates_$SEG.log"; }
 echo "== tree gates: $(grep -c '== sha ok' $N2SF_OUT/log/gates_$SEG.log) sha gates ok"
+# ---- 1b. the inputs: records root checked, the preset label READ FROM THE DATA, RUN_MANIFEST.json (refusal: exit 2)
+cd "$D"
+$PY -B $ND/code/n2v2.py inputs > "$N2SF_OUT/log/inputs_$SEG.log" 2>&1; ri=$?
+cat "$N2SF_OUT/log/inputs_$SEG.log" | grep -v '^N2V2_DATA_PRESET=' | tail -4
+[ $ri = 0 ] || { echo "== STOP: inputs refused (rc $ri; log/inputs_$SEG.log)"; exit 2; }
+DP=$(sed -n 's/^N2V2_DATA_PRESET=//p' "$N2SF_OUT/log/inputs_$SEG.log" | tail -1)
+if [ -n "$DP" ]; then export N2V2_PRESET=$DP; fi
+[ -n "${N2V2_PRESET:-}" ] || { echo "== STOP: no preset label (no data and no N2V2_PRESET)"; exit 2; }
+echo "== data preset $N2V2_PRESET (from the data's meta.json); run manifest $N2SF_OUT/RUN_MANIFEST.json"
 if [ -z "${N2V2_NO_GPU_CHECK:-}" ]; then
   $PY -c "import jax; d = jax.devices()[0]; assert d.platform == 'gpu', d; assert 'L40S' in d.device_kind, d.device_kind; print('== GPU visible to JAX:', d.device_kind)" \
     || { echo "== NO L40S visible to JAX: refusing to run"; exit 3; }
   nvidia-smi --query-gpu=name,memory.total,memory.used,driver_version --format=csv
 fi
 # ---- 2. config + preflight (memory: kept refusal)
-cd "$D"
 $PY -B $ND/code/n2v2.py config --py $PY --max-procs ${N2V2_MAX_PROCS:-8} --budget ${N2V2_BUDGET:-0.92} \
   --margin-mib ${N2V2_MARGIN_MIB:-2048} --write "$ST/config.json" || { echo "== STOP: config refused"; exit 4; }
 [ -n "${N2V2_NO_DISKCHECK:-}" ] && echo "== disk preflight SKIPPED (N2V2_NO_DISKCHECK: test only)" || $PY -B $ND/code/n2v2.py diskcheck || { echo "== STOP: disk preflight refused (nothing launched; LOG D3)"; exit 4; }

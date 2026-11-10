@@ -6,7 +6,8 @@ training and EV tables (n2v2_train).  n2sf.py's environment names are kept (N2SF
 N2SF_SRC_WORK; n2v2_body.sh points them at this study's folders); v1's model names are replaced in-process
 (N.NAME = n2v2_out / n2v2_in) so v1's net resolver / arm ids serve the v2 nets.
 Commands (one task type each):
-  python -B n2v2.py config --py PY --write CFG.json             the scheduler config (no jax)
+  python -B n2v2.py inputs [--write RUN_MANIFEST.json]          the job inputs check + the run manifest (no jax)
+  python -B n2v2.py config --py PY --write CFG.json             the scheduler config (no jax; N2V2_PLAN)
   python -B n2v2.py seed                                        v1's seed: reference records (+ v1's comparison copies)
   <jax py> -B n2v2.py floorprobe --case C                       the piece-map floor (one rung, ~20 accepted pieces)
   <jax py> -B n2v2.py gen --phase out|in --case C               data: one case's ladder, records to POOL/records_v2
@@ -18,6 +19,10 @@ Commands (one task type each):
 Test-only environment (the CPU dry run): N2SF_DRY=1 (the TGV16 toy), N2V2_DRY_WINDOW / N2V2_DRY_LADDER, N2V2_PER_WINDOW,
 N2V2_EPOCHS, N2V2_UNROLL_PROBE=1 (C5 probe after the first data run), N2V2_KILL_AFTER_TARGETS / N2V2_KILL_AFTER_EPOCH /
 N2V2_KILL_IN_MEMMAP (die with 137 like a preempted task: the restart path), N2V2_MODEL_TAG (a twin model name).
+Job inputs (Sanaa 10 Nov): N2V2_RECORDS (the records root, REQUIRED, read only), N2V2_COMPARE_NETS ('none' or
+label=dir,...); outputs N2V2_OUT / N2V2_POOL (n2v2_body.sh maps them to N2SF_OUT / N2SF_POOL); N2V2_PLAN outofloop
+(default: train_out -> evalnets -> report on the input records) | full (the legacy generating pipeline).  The data's preset
+label is read from the records (N2V2_PRESET, when set, must equal it).
 Exit 0 ok; 1 failed; 2 refused."""
 import glob
 import json
@@ -72,7 +77,94 @@ N.ladder = ladder                                              # n2sf.ladder_arg
 
 
 def records_root():
-    return os.path.join(N.pool(), "records_v2")
+    """Sanaa 10 Nov ruling 1: the records root is a REQUIRED job input (N2V2_RECORDS, passed by sbatch --export); no
+    default, no fallback to the old POOL/records_v2.  Refused when unset or not a directory."""
+    r = os.environ.get("N2V2_RECORDS")
+    if not r:
+        raise Refused("N2V2_RECORDS is not set: the records root is a required job input (no default)")
+    if not os.path.isdir(r):
+        raise Refused("N2V2_RECORDS=%s does not exist or is not a directory" % r)
+    return r
+
+
+PLANS = ("outofloop", "full")
+
+
+def plan():
+    """the job's task plan (N2V2_PLAN): 'outofloop' = train_out -> evalnets -> report on the INPUT records (default);
+    'full' = the legacy v2 pipeline (seed, floorprobe, gen out/in into N2V2_RECORDS, both trainings)"""
+    p = os.environ.get("N2V2_PLAN") or "outofloop"
+    if p not in PLANS:
+        raise Refused("N2V2_PLAN=%r: one of %s" % (p, PLANS))
+    return p
+
+
+def run_manifest_path():
+    return os.path.join(N.out_eval(), "RUN_MANIFEST.json")
+
+
+def check_inputs(allow_empty=False):
+    """the job inputs (records root + its preset label READ FROM THE DATA, refused on mismatch with N2V2_PRESET), checked
+    against the run manifest when one exists (a resumed run must read the SAME data: same resolved root and data
+    manifest sha).  Returns the inputs record (n2v2_data.data_inputs)."""
+    try:
+        inp = V.data_inputs(records_root(), env_preset=os.environ.get("N2V2_PRESET") or None, allow_empty=allow_empty)
+    except V.InputRefused as ex:
+        raise Refused("inputs: %s" % ex)
+    mp = run_manifest_path()
+    if os.path.exists(mp):
+        with open(mp) as fh:
+            old = json.load(fh).get("data") or {}
+        if old.get("records_root_resolved") not in (None, inp["records_root_resolved"]):
+            raise Refused("inputs: this run (%s) read %s, now N2V2_RECORDS resolves to %s: use a new N2V2_OUT" % (
+                mp, old.get("records_root_resolved"), inp["records_root_resolved"]))
+        if old.get("n_records") and old.get("data_manifest_sha256") != inp["data_manifest_sha256"] and plan() != "full":
+            raise Refused("inputs: the data under %s changed since this run's manifest (%s: sha %s, now %s): use a new "
+                          "N2V2_OUT" % (inp["records_root_resolved"], mp, old.get("data_manifest_sha256"),
+                                        inp["data_manifest_sha256"]))
+    return inp
+
+
+def inputs_brief(inp):
+    return dict(records_root=inp["records_root"], records_root_resolved=inp["records_root_resolved"],
+                preset=inp["preset"], preset_source=inp["preset_source"], n_records=inp["n_records"],
+                data_manifest_sha256=inp["data_manifest_sha256"], run_manifest=run_manifest_path())
+
+
+def _deploy_commit():
+    try:
+        with open(os.path.join(SI, "DEPLOY_COMMIT.txt")) as fh:
+            return fh.readline().strip()
+    except OSError:
+        return None
+
+
+def inputs(a):
+    """job step 1b (n2v2_body.sh, before the config): check the inputs and write RUN_MANIFEST.json into N2V2_OUT: the
+    resolved paths (records, out, pool, models, compare nets), the tree, the job, the plan, the data's preset label and
+    the data manifest sha (+ the per-folder counts).  A requeued segment re-checks and appends itself.  Prints
+    N2V2_DATA_PRESET=<label> last (the body exports it to every task)."""
+    pl = plan()
+    inp = check_inputs(allow_empty=(pl == "full"))
+    mp = a.write or run_manifest_path()
+    old = json.load(open(mp)) if os.path.exists(mp) else {}
+    cn = compare_nets_env()
+    man = dict(rule="Sanaa 10 Nov: inputs come in via the job (N2V2_RECORDS, N2V2_COMPARE_NETS), outputs go where the job "
+                    "says (N2V2_OUT, N2V2_POOL); the data preset label is read from the data",
+               plan=pl, paths=dict(records=inp["records_root"], records_resolved=inp["records_root_resolved"],
+                                   out=os.path.realpath(N.out_eval()), pool=os.path.realpath(N.pool()),
+                                   models=os.path.realpath(models_root()), compare_nets=cn,
+                                   compare_nets_env=os.environ.get("N2V2_COMPARE_NETS")),
+               tree=dict(S5_CODE_ROOT=os.environ.get("S5_CODE_ROOT"), deploy_commit=_deploy_commit(), code=CODE),
+               data=inp, segments=list(old.get("segments") or []) + [dict(
+                   job=os.environ.get("SLURM_JOB_ID"), restart=os.environ.get("SLURM_RESTART_COUNT"),
+                   utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))])
+    N.wjson(mp, man)
+    say("inputs: records %s (-> %s), preset %s (%s), %d records in %d folders %s, data manifest sha %s; plan %s; "
+        "manifest %s" % (inp["records_root"], inp["records_root_resolved"], inp["preset"], inp["preset_source"],
+                         inp["n_records"], inp["n_folders"], inp["per_split"], inp["data_manifest_sha256"], pl, mp))
+    print("N2V2_DATA_PRESET=%s" % (inp["preset"] or ""))
+    return 0
 
 
 def cache_root():
@@ -107,6 +199,12 @@ def job_disk_need_mb():
     """the WHOLE job's pool estimate (MB): every record of both phases, the memmaps of both training rounds (fit +
     select sets, 2/3 + 1/3 of the training rungs' records), and two concurrent runs' spool"""
     out = {}
+    if plan() == "outofloop":                                  # no generation: the fit + select memmaps of train_out only
+        inp = check_inputs()
+        n_fs = sum(v for k, v in inp["per_split"].items() if k in (NM.FIT_SPLIT, NM.STOP_SPLIT))
+        out["memmaps_out"] = n_fs * NM.MEMMAP_MB_REC
+        out["total"] = out["memmaps_out"]
+        return out
     n_rec = {}
     for ph in ("out", "in"):
         n_rec[ph] = sum(len(ladder(c)) * NM.N_WINDOWS * V.per_window(ph) for c in N.cases())
@@ -137,10 +235,9 @@ def diskcheck(_a):
     rec = dict(need_mb=need, held_by_this_run_mb=held, free_mb=du.free / 1e6, total_mb=du.total / 1e6,
                rule="refuse when free + held < need total", utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     N.wjson(os.path.join(N.jroot(N.out_eval()), "n2v2_disk", "job_preflight.json"), rec)
-    say("disk preflight: need %.0f GB (records out %.0f / in %.0f, memmaps %.0f / %.0f, spool %.0f), this run holds %.0f "
-        "GB, free %.0f GB" % (need["total"] / 1e3, need["records_out"] / 1e3, need["records_in"] / 1e3,
-                              need["memmaps_out"] / 1e3, need["memmaps_in"] / 1e3, need["spool"] / 1e3, held / 1e3,
-                              du.free / 1e9))
+    say("disk preflight (plan %s): need %.0f GB (%s), this run holds %.0f GB, free %.0f GB" % (
+        plan(), need["total"] / 1e3, ", ".join("%s %.0f" % (k, v / 1e3) for k, v in need.items() if k != "total"),
+        held / 1e3, du.free / 1e9))
     if du.free / 1e6 + held < need["total"]:
         raise Refused("disk preflight: the job needs ~%.0f GB on %s, free %.0f GB + %.0f GB already held: decision for "
                       "Sanaa (LOG D3)" % (need["total"] / 1e3, N.pool(), du.free / 1e9, held / 1e3))
@@ -272,6 +369,13 @@ def install_gen_hooks(phase, net_meta):
     H.one_run = one_run_gen
 
 
+def gen_preset_ok():
+    """this generator has hfa arms only for NM.GEN_PRESETS (g10p data come from nn2_data_v3)"""
+    if NM.PRESET not in NM.GEN_PRESETS:
+        raise Refused("gen / floorprobe: preset %s has no arm in this generator (%s); g10p records come from "
+                      "experiments/S5_3d/nn2_data_v3" % (NM.PRESET, NM.GEN_PRESETS))
+
+
 def stale_rows(phase, case, aid, Ns):
     """an hfa row without our marker (a kill between the two, or an older code's row) is moved aside: the rung reruns"""
     moved = []
@@ -287,6 +391,7 @@ def gen(a):
     """one case's ladder: phase out = ARM_PLAIN (no net), phase in = ARM_NET with the v2 out-of-loop net in the attempt
     and in every piece; every rung's records through n2v2_data.write_run"""
     phase, case = a.phase, a.case
+    gen_preset_ok()
     if phase not in ("out", "in") or case not in N.cases():
         raise Refused("gen --phase out|in --case %s" % (N.cases(),))
     net_args, net_meta, aid = [], None, N.gen_aid(NM.ARM_PLAIN, case)
@@ -318,6 +423,7 @@ def floorprobe(a):
     (gen/probe: its hfa rows never shadow gen_out's), ~FLOOR_PROBE_PIECES accepted fallback pieces continued to their
     plateau -> json/.../n2v2_floor/<case>.json (read by every data task of the case).  Done when that json exists."""
     case = a.case
+    gen_preset_ok()
     if case not in N.cases():
         raise Refused("floorprobe --case %s" % (N.cases(),))
     if V.load_floor(floor_json(case)) is not None:
@@ -414,6 +520,10 @@ def train(a):
         raise Refused("train --which out|in")
     kill = os.environ.get("N2V2_KILL_AFTER_EPOCH")
     stop_after = int(kill) if kill not in (None, "") else None
+    inp = check_inputs()
+    brief = inputs_brief(inp)
+    say("train %s: records %s, data preset %s, data manifest sha %s" % (a.which, inp["records_root_resolved"],
+                                                                        inp["preset"], inp["data_manifest_sha256"][:16]))
     logp = jdir("n2v2_train", "%s.log" % model_name(a.which))
     os.makedirs(os.path.dirname(logp), exist_ok=True)
 
@@ -433,11 +543,11 @@ def train(a):
         try:
             if a.which == "out":
                 net, m = TR.train_out(records_root(), models_root(), model_name("out"), epochs=epochs(), log=log,
-                                      stop_after=stop_after)
+                                      stop_after=stop_after, extra=dict(inputs=brief))
             else:
                 d, _sha, _m = N.resolve_net("out")
                 net, m = TR.train_in(records_root(), models_root(), model_name("in"), d, epochs=epochs(), log=log,
-                                     stop_after=stop_after)
+                                     stop_after=stop_after, extra=dict(inputs=brief))
         except SystemExit as ex:
             say("train %s: refused: %s" % (a.which, ex))
             return 2
@@ -449,7 +559,12 @@ def train(a):
                best_val=m["best_val"], zero_net_val=m["zero_net_val"], best_epoch=m["best_epoch"],
                params=net.meta.get("params"), macs_per_point=m["macs_per_point"], data=m["data"],
                selection=m.get("selection"), target_norm=m.get("target_norm"), q_input=m.get("q_input"),
-               filters=m.get("filters"), loss_share=m.get("loss_share"), utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+               filters=m.get("filters"), loss_share=m.get("loss_share"), inputs=brief, model_inputs=m.get("inputs"),
+               utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    if (m.get("inputs") or {}).get("data_manifest_sha256") != brief["data_manifest_sha256"]:
+        say("== WARN train %s: the model %s records data sha %s, the job's inputs are %s (an existing complete model "
+            "was reused?)" % (a.which, rec["model"], (m.get("inputs") or {}).get("data_manifest_sha256"),
+                              brief["data_manifest_sha256"]))
     N.wjson(jdir("n2v2_train", "%s.json" % model_name(a.which)), rec)
     say("train %s: %s sha %s (selection score on the select set is not a result; see the report)" % (
         a.which, rec["model"], m["weights_sha256"][:12]))
@@ -464,7 +579,17 @@ def compare_nets():
         d = os.path.join(models_root(), model_name(w))
         if os.path.exists(os.path.join(d, "manifest.json")):
             out["v2_" + w] = d
-    for item in [x for x in os.environ.get("N2V2_COMPARE_NETS", "").split(",") if x.strip()]:
+    out.update(compare_nets_env())
+    return out
+
+
+def compare_nets_env():
+    """N2V2_COMPARE_NETS ('label=dir,label=dir' or 'none'): a job input; 'none' / unset = no comparison nets"""
+    out = {}
+    v = (os.environ.get("N2V2_COMPARE_NETS") or "").strip()
+    if v.lower() == "none":
+        return out
+    for item in [x for x in v.split(",") if x.strip()]:
         lab, d = item.split("=", 1)
         out[lab.strip()] = d.strip()
     return out
@@ -496,10 +621,12 @@ def evalnets(_a):
         except Exception as ex:                               # noqa: BLE001  record: a missing comparison net
             info[lab] = dict(dir=d, error="%s: %s" % (type(ex).__name__, str(ex)[:300]))
     splits = [s for s in NM.SCORED_SPLITS] + [s + "_loop" for s in NM.SCORED_SPLITS]   # item 9/10: tests only
+    inp = check_inputs()
     recs = list(V.iter_records(records_root(), splits))
     say("evalnets: %d nets (%s), %d records" % (len(nets), sorted(nets), len(recs)))
     res = TR.ev_tables(nets, recs, list(NM.TARGET_COLUMNS))
     res["nets"] = info
+    res["inputs"] = inputs_brief(inp)
     fails = {lab: v for lab, v in info.items() if v.get("error") or not v.get("comparable") or v.get("sha_ok") is False}
     res["failed_nets"] = fails
     for lab, v in fails.items():                               # loud, never the task's rc (record only)
@@ -526,9 +653,25 @@ def evalnets(_a):
 def report(_a):
     """md/N2V2_REPORT.md + csv: data per case x rung x window x kind (counts, share, drops, d_tight vs d_rec), training
     (per net: records, best / zero val, epoch, selection), the EV tables (per net x column x split x case x rung)"""
+    rm = json.load(open(run_manifest_path())) if os.path.exists(run_manifest_path()) else {}
+    dm = rm.get("data") or {}
     lines = ["# NN2 training v2: report (spec NN2_RETRAIN_V2)", "", "Never pooled across cases.  Splits: train = fit; "
-             "select = early stopping / selection (NOT a test); test_rung / test_both = the reported tests.  Preset %s."
-             % NM.PRESET, "", "## 1. Data per case x rung (both phases)", "",
+             "select = early stopping / selection (NOT a test); test_rung / test_both = the reported tests.  Data preset "
+             "%s (%s)." % (dm.get("preset", "not recorded"), dm.get("preset_source", "no RUN_MANIFEST.json")), "",
+             "## 0. Inputs (RUN_MANIFEST.json)", ""]
+    if rm:
+        pa = rm.get("paths") or {}
+        lines += ["- plan: %s" % rm.get("plan"),
+                  "- records: %s (resolved %s)" % (dm.get("records_root"), dm.get("records_root_resolved")),
+                  "- data manifest sha256: %s (%s)" % (dm.get("data_manifest_sha256"), dm.get("data_manifest_rule")),
+                  "- records per split: %s; folders %s" % (dm.get("per_split"), dm.get("n_folders")),
+                  "- out / pool / models: %s / %s / %s" % (pa.get("out"), pa.get("pool"), pa.get("models")),
+                  "- comparison nets: %s" % pa.get("compare_nets"), "- tree: %s" % rm.get("tree"), "",
+                  "| folder (phase/split/case/rung) | records |", "|---|---|"]
+        lines += ["| %s | %d |" % (k, v) for k, v in sorted((dm.get("folders") or {}).items())]
+    else:
+        lines.append("not recorded (no RUN_MANIFEST.json: `n2v2.py inputs` did not run)")
+    lines += ["", "## 1. Data generated by this job per case x rung (plan full only)", "",
              "| phase | case | rung | held out | records | splits | share_att | gate-open att / piece | dropped att / "
              "piece | solves (cache hits) | pieces with <= 2 passes / all | d_tight vs d_rec median / max |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
@@ -614,7 +757,7 @@ def report(_a):
 
 
 # ------------------------------------------------------------------------------------------------ config (no jax)
-def task_config(py, max_procs=8, budget=0.92, margin=2048):
+def task_config(py, max_procs=8, budget=0.92, margin=2048, plan_="full"):
     me = os.path.abspath(__file__)
     Lc = lambda *x: [py, "-B", me] + [str(y) for y in x]                    # noqa: E731
     T = []
@@ -625,6 +768,13 @@ def task_config(py, max_procs=8, budget=0.92, margin=2048):
     def add(tid, typ, deps, cmds, **kw):
         T.append(dict(id=tid, type=typ, deps=list(deps), cmds=cmds, env=envd, cwd=SI, exclusive=False,
                       log=os.path.join(logd, "task_%s.log" % tid.replace(":", "_")), **kw))
+    if plan_ == "outofloop":                                   # the input records only: no generation, no in-loop round
+        add("train_out", "train", [], [Lc("train", "--which", "out")])
+        add("evalnets", "evalnets", ["train_out"], [Lc("evalnets")])
+        add("report", "report", ["~evalnets"], [Lc("report")])
+        return dict(budget=budget, margin_mib=margin, max_procs=max_procs, poll_s=5, settle_s=20, max_tries=2,
+                    declared_mib=dict(DECLARED_MIB), tasks=T, job="n2v2", plan=plan_,
+                    words="NN2 training v2.1 out of loop on the input records (N2V2_RECORDS): training, EV tables, report")
     cs = N.cases()
     add("seed", "seed", [], [Lc("seed")])
     for c in cs:
@@ -638,14 +788,14 @@ def task_config(py, max_procs=8, budget=0.92, margin=2048):
     add("evalnets", "evalnets", ["train_out", "~train_in"], [Lc("evalnets")])
     add("report", "report", ["~evalnets"], [Lc("report")])
     return dict(budget=budget, margin_mib=margin, max_procs=max_procs, poll_s=5, settle_s=20, max_tries=2,
-                declared_mib=dict(DECLARED_MIB), tasks=T, job="n2v2",
+                declared_mib=dict(DECLARED_MIB), tasks=T, job="n2v2", plan=plan_,
                 words="NN2 training v2: data (out / on-policy), targets, training, EV tables, report")
 
 
 def config(a):
-    cfg = task_config(a.py, a.max_procs, a.budget, a.margin_mib)
+    cfg = task_config(a.py, a.max_procs, a.budget, a.margin_mib, plan())
     N.wjson(a.write, cfg)
-    say("config: %d tasks -> %s" % (len(cfg["tasks"]), a.write))
+    say("config (plan %s): %d tasks -> %s" % (cfg["plan"], len(cfg["tasks"]), a.write))
     return 0
 
 
@@ -654,8 +804,8 @@ def main(argv=None):
     import argparse
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("config", "diskcheck", "seed", "floorprobe", "gen", "train", "evalnets", "report",
-                                    "dryprep"))
+    ap.add_argument("cmd", choices=("config", "inputs", "diskcheck", "seed", "floorprobe", "gen", "train", "evalnets",
+                                    "report", "dryprep"))
     ap.add_argument("--phase", default=None)
     ap.add_argument("--case", default=None)
     ap.add_argument("--which", default=None)
@@ -675,7 +825,7 @@ def main(argv=None):
         if dry():
             N.register_dry()
             os.environ.pop("SLURM_JOB_ID", None)
-        return {"config": config, "diskcheck": diskcheck, "seed": N.seed, "floorprobe": floorprobe, "gen": gen, "train": train, "evalnets": evalnets, "report": report,
+        return {"config": config, "inputs": inputs, "diskcheck": diskcheck, "seed": N.seed, "floorprobe": floorprobe, "gen": gen, "train": train, "evalnets": evalnets, "report": report,
                 "dryprep": N.dryprep}[a.cmd](a)
     except (Refused, L.Refused, S.Refused, F.Refused, H.Refused) as e:
         print("REFUSED: %s" % e, file=sys.stderr)

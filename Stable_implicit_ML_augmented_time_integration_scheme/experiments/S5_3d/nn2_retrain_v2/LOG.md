@@ -210,3 +210,28 @@ Earlier q-priority sampling (for Sanaa's data decision, NOT changed): ml3d/g7/da
   g10p entry (the v3 data come from nn2_data_v3, not from this branch's generator).
 - Tests: test_n2v2 83/83 (79 -> 83: truth table, pieces with L re-formed every pass, full-step mixed pattern, run-time
   loops use the rule); integrators test_rhem3_hooks ALL PASS. Manifest updated.
+
+## D6. 10 Nov: Sanaa's rulings 1-2 (data location is a job input; g10p label from the data)
+- Ruling 1: `records_root()` = N2V2_RECORDS, REQUIRED (Refused when unset or not a directory); the POOL/records_v2 default
+  is gone, no fallback.  The job body refuses (exit 2, before anything is written) when N2V2_RECORDS, N2V2_OUT, N2V2_POOL
+  or N2V2_COMPARE_NETS is unset, the records path does not exist, a comparison-net dir is missing, or an output lies
+  inside the records input.  Removed defaults: OUT (~/.../run_n2v2), POOL (/orcd/pool/.../nn2_retrain_v2/<run>), the
+  v1 price root (not used by this job: unset), the run_ltj2 sources (plan full only: N2V2_SRC_OUT / N2V2_SRC_WORK
+  required there), the four comparison nets (now an explicit input, 'none' allowed), the slurm header's -o path.
+  last field / monitor / dumps derive from N2V2_POOL.
+- Plans (N2V2_PLAN): outofloop (default) = train_out -> evalnets -> report on the input records (no seed / gen /
+  in-loop round); full = the legacy generating pipeline (records written into N2V2_RECORDS).  Disk preflight is
+  plan-aware (outofloop: the fit + select memmaps only).
+- New job step 1b `n2v2.py inputs`: RUN_MANIFEST.json in N2V2_OUT with the resolved paths (records, out, pool, models,
+  comparison nets), tree / DEPLOY_COMMIT, job segments, plan, the data's preset label and the DATA MANIFEST SHA (sha256 of
+  the sorted [folder, sha256(meta.json), [record name, size, sha256(_scalars)]] list).  A resumed run re-checks: another
+  records root or changed data -> refused (use a new N2V2_OUT).  train / evalnets re-check the inputs; the model
+  manifest and the train json carry inputs {records root, preset, data manifest sha}; the report has a section 0.
+- Ruling 2: PRESETS_ALLOWED += g10p.  The label is READ FROM THE DATA (n2v2_data.data_inputs: every meta.json + the
+  first record's scalars per folder); refused when unlabelled, mixed labels, a label outside PRESETS_ALLOWED, a record's
+  scalars disagreeing with its meta, another format, a missing record, or N2V2_PRESET set and different.  The body
+  exports N2V2_PRESET = the data's label to every task.  The generator (gen / floorprobe) keeps g10s / g10 only
+  (GEN_PRESETS) and refuses g10p (g10p records come from nn2_data_v3).
+- Tests: test_n2v2 101/101 (83 -> 101; body refusals POSIX-only, run on ORCD), v1 test_n2sf 69/69, nn2_data_v3
+  test_n2d3 74/74 with this trainer extract (N2D3_TRAINER_CODE).  n2v2_dry.slurm updated to the required inputs (plan
+  full); new CPU dry run n2v2_inputs_dry.slurm (refusals + the nn2_data_v3 dry-run records).
