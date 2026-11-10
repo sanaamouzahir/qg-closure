@@ -234,3 +234,15 @@ Open (Sanaa): with a net, does the stop/floor/reject read D = d + c (current) or
   C:\Users\mouza\Downloads\vorticity_movies_from_t0_20261109\SAMPLES_new_renderer\ (sha256 all match).
 - 8 Nov movie set copied to C:\Users\mouza\Downloads\vorticity_movies_20261108\ (21 files, sha256 all match).
 - WAITING for Sanaa: sample approval, the CFL mode, and the GPU list (no GPU job submitted).
+
+## 2026-11-10 (evening) — final movies: GPU job 28631850 (ARK3) + CPU render 28631852 (afterok)
+- Sanaa's final spec (GO). Tree s5_trees/ca7f819c (branch vort-movies-t0-khdt-20261110, DEPLOY OK 390 files).
+- **28631850 vmark3** (mit_preemptable, 1 L40S, -c 8, 64G, --time 3 h / --time-min 1.5 h, requeue + USR1 requeue,
+  --exclude=node3006,node4207; two parallel processes, no preallocation, done markers): ARK3 from t = 0.
+  KH 0 -> 1.6003562 at 10 h_RK3 (418 steps, 84 movie frames), joined to the 801 stored long-window frames (faster).
+  Low-q Taylor-Green 0 -> 11.400378 at 12.5 h_RK3(TGVL) (2237 steps) landing on the high-q movie's 560 frame times.
+- **28631852 vmfinal** (CPU, mit_preemptable, 32 CPUs, 96G, 2 h, afterok:28631850): 7 cases, no CFL, plain box,
+  vorticity everywhere + temperature for the four heat cases; strong heaters from stored states only (constant density:
+  SHC smooth-flux reference 0 -> 0.0384 and the stored window 1.1 -> 1.138; variable density: SHV reference 0 -> 0.0379).
+- Output on ORCD: /orcd/pool/005/sanaamz/S5_3d/vorticity_movies_final_20261110/movies/<case folder>/; then copied to
+  C:\Users\mouza\Downloads\vorticity_movies_from_t0_20261109\ (old MP4s kept as *_old.mp4).
