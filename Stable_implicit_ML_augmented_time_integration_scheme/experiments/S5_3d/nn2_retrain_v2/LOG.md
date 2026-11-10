@@ -195,3 +195,18 @@ behaviour bit-identical to the base branch + rhem3 pure insertion), v1 test_n2sf
 Shared files: features.py (+20/-1: signature gains target_norm=None), rhem3.py (+29/-0). train.py, data.py unchanged.
 Earlier q-priority sampling (for Sanaa's data decision, NOT changed): ml3d/g7/data.py 'qquota' draw (commit 30be0cb1,
 29 Oct; constants L96-112, q_band L344, pick_qquota L385, draw_thirds_qquota L415, draw_run L315).
+
+## D5. 9 Nov night: cross-L fix (Sanaa, approved 9 Nov; must-fix before any training on g10p data)
+- Defect: the v2.1 rule called every pass whose L was re-formed at its own iterate "cross-L". Under g10p L is re-formed
+  at the iterate EVERY pass, so all passes from pass 2 are passes of ONE map Psi(u) = Phi(u; L(u)) and their successive
+  rates are clean; the old rule would have switched a v2.1 net off on every g10p pass and dropped every g10p record.
+- Fix: one rule, rhem3.v21_cross_l(k, fresh, fresh_prev), used by run time (pieces _onestep_1d_solve, full steps
+  _passes_g7) and by the trainer (n2v2_data.clean_q; both recorder paths pass the previous pass's Lfresh). Clean when the
+  L is unchanged (same L, as before) OR when L was re-formed at the iterate on passes k-1 AND k with k >= 2 (status
+  'same map Psi'). Cross-L only on a true frozen -> re-formed switch; pass 0 and pass 1 stay excluded.
+- Unchanged: older nets; every pattern of the earlier tests (refresh after passes 0, 3, 6; Lfresh 1,1,0,0,1,0).
+- Not in scope: stop_v3 (g10p) is plain-only on branch g10p-test (asserts no pass net); a v2.1 net inside g10p still
+  needs that loop wired to the net with this rule (merge of the two rhem3 lines), and n2v2_names.PRESETS_ALLOWED has no
+  g10p entry (the v3 data come from nn2_data_v3, not from this branch's generator).
+- Tests: test_n2v2 83/83 (79 -> 83: truth table, pieces with L re-formed every pass, full-step mixed pattern, run-time
+  loops use the rule); integrators test_rhem3_hooks ALL PASS. Manifest updated.

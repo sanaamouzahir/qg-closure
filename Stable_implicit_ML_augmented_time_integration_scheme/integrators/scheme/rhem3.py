@@ -1625,6 +1625,7 @@ class RHEM3(R2.RHEM2):
         if drec is not None:
             drec.sub_begin(getattr(self, "_sub_kind", "ramp"), u0, t0, h, uP)
         refreshed, want_refresh = 0, False
+        fresh_prev_ = False                                  # NN2 v2.1 rule: was pass k-1's L re-formed at its own iterate
         # substep_net 'on' (fallback study 1A): the net acts only in the sub-step FALLBACK (never the start ramp); nd_prev
         # is then |D_(k-1)|, the applied update (= |d_(k-1)| on every pass without the net: 'off' is bit-identical)
         use_net = o["substep_net"] == "on" and self.pass_net is not None and self._subnet_live
@@ -1661,7 +1662,9 @@ class RHEM3(R2.RHEM2):
                 nd = p.norm(du)
                 rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0
                 D, nD, net_on = du, nd, False
-                self._v21_crossL = bool(it == 0 or Lpt is u)    # NN2 v2.1 only: pass k under a new L (no clean q)
+                fresh_ = Lpt is u                                # L re-formed at THIS iterate
+                self._v21_crossL = v21_cross_l(it, fresh_, fresh_prev_)   # NN2 v2.1 only: no clean q on this pass
+                fresh_prev_ = fresh_
                 if use_net and (it > 0 or net0):
                     D, nD, rate, net_on = self._subnet_pass(du, nd, rate, du_prev, D_prev, nd_prev, prev_net, u, u0, h,
                                                             slog)
@@ -2692,6 +2695,7 @@ class RHEM3(R2.RHEM2):
         self._g7_si = len(sl) if isinstance(sl, list) else 0
         g = G(u)
         ndD_prev, d_prev, D_prev, prev_net, slow = 0.0, None, None, False, 0
+        fresh_prev_ = False                              # NN2 v2.1 rule: was pass k-1's L re-formed at its own iterate
         self._att = {"loop": "g7 " + attempt, "corr": hist, "fail_corr": None}
         drec = self.data_recorder
         if drec is not None:
@@ -2722,9 +2726,11 @@ class RHEM3(R2.RHEM2):
                 if it > 0 and rate_ok:
                     self._q_meas = qphi
                 net_on = rate_ok and net is not None and qphi > gate
-                if net_on and _is_v21_net(net) and (it == 0 or self.Lpoint is u):    # NN2 v2.1: no clean q
+                fresh_ = self.Lpoint is u                                # L re-formed at THIS iterate
+                if net_on and _is_v21_net(net) and v21_cross_l(it, fresh_, fresh_prev_):    # NN2 v2.1: no clean q
                     net_on = False
                     self._v21_off = getattr(self, "_v21_off", 0) + 1
+                fresh_prev_ = fresh_
                 q_in = g7_q_in(it, st["crate_p"], qphi_u, prev_net)      # ruling 3: THE q the net sees = the record's q_in
                 ent.update(d=float(nd_d), q_phi=float(qphi), q_phi_uncapped=float(qphi_u), net_on=bool(net_on))
                 if drec is not None:                                     # record only (the g7 data rule)
@@ -3615,6 +3621,20 @@ def _is_v21_net(net):
     clean q (the secant of two passes under the SAME L); on a pass right after an L refresh (or pass 0) it is not
     applied, as it never saw such passes in training (spec NN2_RETRAIN_V2p1 items 3-4).  Older nets: False."""
     return _is_g7_net(net) and net.meta.get("target_norm") is not None
+
+
+def v21_cross_l(k, fresh, fresh_prev):
+    """NN2 v2.1 clean-q rule (fix of 9 Nov, Sanaa): True when pass k and pass k-1 are NOT two passes of one map, i.e.
+    the secant |d_k| / |d_(k-1)| is not a clean rate.  Pass 0: no secant (True).  L not re-formed at pass k: the same L
+    as pass k-1 (one frozen map Phi(.; L)): clean.  L re-formed at pass k's iterate: clean ONLY when pass k-1's L was
+    ALSO re-formed at its own iterate and k >= 2 -- both are passes of the one map Psi(u) = Phi(u; L(u)) (g10p / L at
+    the iterate every pass); after a frozen-L pass it is a true frozen -> re-formed switch (cross-L).  Pass 1 stays
+    excluded (pass-0 -> 1 ratio: no decisions, no records).  ONE rule for run time and the trainer (n2v2_data.clean_q)."""
+    if int(k) < 1:
+        return True
+    if not fresh:
+        return False
+    return not (int(k) >= 2 and bool(fresh_prev))
 
 
 def _is_g7_net(net):

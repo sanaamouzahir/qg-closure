@@ -73,15 +73,20 @@ def eligible_q(q, gate=NM.ELIG_GATE):
     return math.isfinite(q) and min(1.0, q) > float(gate)
 
 
-def clean_q(k, li, li_prev, secant, prev_net):
+def clean_q(k, li, li_prev, secant, prev_net, fresh_prev=False):
     """items 2-3 (v2.1): (q_clean, q_in_clean, status) of pass k.  q_clean = the gate secant of pass k (uncapped: after
     a pass without the net |d_k| / |d_(k-1)|, after a net pass |d_k - d_(k-1) + D_(k-1)| / |D_(k-1)|) ONLY when passes
     k-1 and k ran under the same L (L-refresh index li == li_prev); else None ('missing: cross-L' / 'missing: pass 0' /
     'missing: no secant').  q_in_clean = rhem3.g7_q_in applied to the clean secant (the cap convention of the q the net
-    is fed: min(1, .) after a net pass, uncapped otherwise).  The cross-L secant is never returned."""
+    is fed: min(1, .) after a net pass, uncapped otherwise).  The cross-L secant is never returned.
+    Fix of 9 Nov (Sanaa): L re-formed at pass k's iterate (li != li_prev) AND at pass k-1's own iterate (fresh_prev),
+    k >= 2, is ONE map Psi(u) = Phi(u; L(u)) (g10p): clean ('same map Psi').  Only a true frozen -> re-formed switch
+    is cross-L.  The rule is rhem3.v21_cross_l (one rule for run time and training)."""
     if int(k) < 1 or li_prev is None:
         return None, None, "missing: pass 0"
-    if int(li) != int(li_prev):
+    from integrators.scheme.rhem3 import v21_cross_l
+    fresh = int(li) != int(li_prev)
+    if v21_cross_l(k, fresh, fresh_prev):
         return None, None, "missing: cross-L (L refreshed between passes %d and %d)" % (int(k) - 1, int(k))
     try:
         q = float(secant)
@@ -90,7 +95,8 @@ def clean_q(k, li, li_prev, secant, prev_net):
     if not math.isfinite(q):
         return None, None, "missing: non-finite secant"
     from integrators.scheme.rhem3 import g7_q_in
-    return q, float(g7_q_in(1, 1.0, q, bool(prev_net))), "same L"
+    return q, float(g7_q_in(1, 1.0, q, bool(prev_net))), ("same map Psi (L at the iterate on passes k-1 and k)" if fresh
+                                                          else "same L")
 
 
 def train_filter(sc):
@@ -294,12 +300,13 @@ class V2Recorder(D.Recorder):
             sb["Lpts"].append(r["u"])
         li = len(sb["Lpts"]) - 1
         li_prev, sb["li_last"] = sb.get("li_last"), li             # v2.1: the L-refresh index of every pass
+        fresh_prev, sb["fresh_last"] = sb.get("fresh_last", False), int(r.get("Lfresh", 0)) == 1
         sb["L_series"].append(li)
         gq = getattr(s, "_last_gate_q", None) if s is not None else None
         prev = sb.get("prev_net", False)
         # the gate secant; without one, |d_k| / |D_(k-1)| is the secant only after a plain pass (review minor 3)
         sec_ = gq if gq is not None else (None if prev else r.get("rate"))
-        qc, qic, qcs = clean_q(k, li, li_prev, sec_ if k >= 1 else None, prev)
+        qc, qic, qcs = clean_q(k, li, li_prev, sec_ if k >= 1 else None, prev, fresh_prev)
         if k == 0:
             q_in, rule = 1.0, "pass 0 (no net in pieces)"
         elif gq is not None:                                      # _subnet_pass evaluated the gate on this pass
@@ -399,18 +406,18 @@ class V2Recorder(D.Recorder):
         w = window_of(S_hist["t"], self.t0, self.T)
         ctx = "ctx_three_%07d.npz" % self.n_steps
         nu = None
-        Lix, lp, pnet, kp = [], None, False, None                     # v2.1: L-refresh index per pass, per attempt
+        Lix, lp, pnet, kp, fp = [], None, False, None, False          # v2.1: L-refresh index per pass, per attempt
         for r in rows:
             k_ = int(r["k"])
             if kp is None or k_ <= kp:                                # a new attempt (k restarts)
-                li_, lp_, pn_ = 0, None, False
+                li_, lp_, pn_, fp_ = 0, None, False, False
             else:
-                li_, lp_, pn_ = lp + int(r.get("Lfresh", 0)), lp, pnet
+                li_, lp_, pn_, fp_ = lp + int(r.get("Lfresh", 0)), lp, pnet, fp
             ent_ = r.get("ent") or {}
             sec = ent_.get("q_phi_uncapped", r.get("q_unc"))
             # no uncapped secant recorded -> missing (never the capped q_phi as a clean q: review minor 4)
-            Lix.append((li_, lp_) + clean_q(k_, li_, lp_ if (kp is not None and k_ == kp + 1) else None, sec, pn_))
-            lp, pnet, kp = li_, bool(int(r.get("net_on", 0))), k_
+            Lix.append((li_, lp_) + clean_q(k_, li_, lp_ if (kp is not None and k_ == kp + 1) else None, sec, pn_, fp_))
+            lp, pnet, kp, fp = li_, bool(int(r.get("net_on", 0))), k_, int(r.get("Lfresh", 0)) == 1
 
         def ctx_arrs():
             a = {kk: np.asarray(S_hist[kk], dtype=np.float64) for kk in D.HIST_KEYS}

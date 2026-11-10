@@ -618,6 +618,46 @@ check("items 2-3 q_in_clean = rhem3.g7_q_in on the clean secant (capped at 1 aft
       "non-finite secant / pass 0 / cross-L -> missing",
       (qa, qia, qb_, qib) == (1.3, 1.0, 1.3, 1.3) and V.clean_q(3, 1, 1, float("nan"), False)[0] is None
       and V.clean_q(0, 0, None, 0.5, False)[0] is None and V.clean_q(2, 2, 1, 0.5, False)[0] is None)
+# ---- cross-L fix (Sanaa 9 Nov): L re-formed at the iterate on passes k-1 AND k (k >= 2) = ONE map Psi (g10p): clean
+tt_ = {(k_, f_, fp_): R3.v21_cross_l(k_, f_, fp_) for k_ in (0, 1, 2, 5) for f_ in (False, True) for fp_ in (False, True)}
+check("cross-L fix: rhem3.v21_cross_l -- pass 0 always cross; frozen pass (no re-form) clean; re-formed after re-formed "
+      "clean from k 2; re-formed after frozen (a true switch) cross; k 1 re-formed always cross: %s" % tt_,
+      all(tt_[(0, f_, fp_)] for f_ in (False, True) for fp_ in (False, True))
+      and all(not tt_[(k_, False, fp_)] for k_ in (1, 2, 5) for fp_ in (False, True))
+      and not tt_[(2, True, True)] and not tt_[(5, True, True)] and tt_[(2, True, False)] and tt_[(5, True, False)]
+      and tt_[(1, True, True)] and tt_[(1, True, False)])
+recp = V.V2Recorder(os.path.join(TMP, "spool_q_every"), GAMMA, "out/TOY/N0007", t0_, T_, "out", parent_dt=1.0,
+                    sch_ref=lambda: rs)
+recp.step_t = 0.0
+pre_, uee_, _ = picard_piece(rs, u0q, 0.2, npass=8, refresh_at=tuple(range(8)))   # L at the iterate EVERY pass
+recp.sub_begin("fallback", u0q, 0.0, 0.2, u0q + 0.2 * rs.f(u0q))
+for r_ in pre_:
+    recp.sub_row(r_)
+recp.sub_end(True, "stop", uee_)
+ce_ = {int(c_["k"]): c_ for c_ in recp.cand if c_["kind"] == "one"}
+check("cross-L fix (pieces, L re-formed at the iterate every pass, as g10p): Lfresh %s; clean q at every pass k >= 2 "
+      "(= |d_k| / |d_(k-1)| exactly, status 'same map Psi'), missing at k 1 (frozen L(u0) -> re-formed): %s" % (
+          [r_["Lfresh"] for r_ in pre_], {k: ce_[k]["q_clean_status"][:14] for k in sorted(ce_)}),
+      [r_["Lfresh"] for r_ in pre_] == [0] + [1] * 7 and sorted(ce_) == list(range(1, 8))
+      and ce_[1]["q_clean"] is None and all(ce_[k]["q_clean"] == pre_[k]["rate"] and
+                                            ce_[k]["q_clean_status"].startswith("same map Psi") for k in range(2, 8)))
+recp.begin("main", state(903))
+lf2_ = [1, 1, 1, 0, 1, 1, 0]                                # re-formed, kept once (same L), a frozen -> re-formed switch
+for k in range(7):
+    uu = state(920 + k)
+    recp.row(dict(k=k, u=uu, dup=0.01 * uu, dup_prev=None if k == 0 else 0.01 * uu, kappa=np.ones(SH[1:]) * 0.01,
+                  rate=0.5, q_in=0.5, placeholder=int(k == 0), Lfresh=lf2_[k], net_on=0, dx=DX,
+                  ent=dict(d=P.norm(0.01 * uu), q_phi=0.5, q_phi_uncapped=0.5)))
+recp.end(False, "rate")
+recp.confirm(dict(t=0.0, u=u0, um=u0, uq=u0, f=u0, fm=u0, fq=u0, Jf=u0), dict(u=u0), False, True, 0.2)
+cf_ = {int(c_["k"]): c_ for c_ in recp.cand if c_["kind"] == "three"}
+check("cross-L fix (full-step attempt, Lfresh 1,1,1,0,1,1,0): clean at 2 (Psi), 3 (same L), 5 (Psi), 6 (same L); "
+      "missing at 1 (pass 1) and 4 (frozen -> re-formed switch): %s" % {k: cf_[k]["q_clean"] for k in sorted(cf_)},
+      [cf_[k]["q_clean"] is not None for k in range(1, 7)] == [False, True, True, False, True, True])
+src_ = open(R3.__file__, encoding="utf-8").read()
+check("cross-L fix, run time: both pass loops (pieces _onestep_1d_solve, full steps _passes_g7) decide by "
+      "v21_cross_l (no 'Lpt is u' / 'Lpoint is u' cross-L test left)", src_.count("v21_cross_l(it, fresh_, fresh_prev_)")
+      == 2 and "bool(it == 0 or Lpt is u)" not in src_ and "(it == 0 or self.Lpoint is u)" not in src_)
 check("the attempt draw is UNCHANGED (data generation out of scope): the cross-L attempt pass 1 is still offered on "
       "today's q (k %s offered)" % sorted(ca), 1 in ca)
 
