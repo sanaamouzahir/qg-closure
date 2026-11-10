@@ -200,6 +200,9 @@ def render_slices(run, s_x, s_y, s_z, out, vmax=None, faces=None, field="wz", li
     fig.text(0.5, 0.795, run["ic"][1], ha="center", va="top", fontsize=15)
 
     W0, PW, GAP, B = 0.03, 0.205, 0.022, 0.155
+    box = run.get("box", True)
+    if not box:          # no 3-D panel (Sanaa 10 Nov, heaters / hot bump): the same panel sizes (no stretching),
+        W0 = 0.5 - (3 * PW + 2 * GAP + 0.018 + 0.03) / 2 + 0.015   # the slices + colorbar block centred on the canvas
     PH = PW * 30 / 12
     titles = [(sx, r"$x=1/2$", r"$y$", r"$z$"), (sy, r"$y=1/2$", r"$x$", r"$z$"), (sz, r"$z=1/2$", r"$x$", r"$y$")]
     for i, (img, tt, xl, yl) in enumerate(titles):
@@ -218,29 +221,30 @@ def render_slices(run, s_x, s_y, s_z, out, vmax=None, faces=None, field="wz", li
     cb.set_label(FIELDS[field]["label"], fontsize=18)
     cb.ax.tick_params(labelsize=12)
 
-    # the plain 3-D box: its three visible faces (x = 1, y = 0, z = 1), coloured by the boundary cells
-    ax3 = fig.add_axes([W0 + 3 * PW + 2 * GAP + 0.045, B - 0.03, 0.235, PH + 0.06], projection="3d")
-    e = np.linspace(0, 1, N_GRID + 1)
-    kw = dict(rstride=1, cstride=1, shade=False, linewidth=0, antialiased=False)
-    if faces is not None:
-        for axis, val, img in ((0, 1.0, faces[0]), (1, 0.0, faces[1]), (2, 1.0, faces[2])):
-            A, Bm = np.meshgrid(e, e, indexing="ij")
-            xyz = [None, None, None]
-            xyz[axis] = np.full_like(A, val)
-            rest = [k for k in range(3) if k != axis]
-            xyz[rest[0]], xyz[rest[1]] = A, Bm
-            ax3.plot_surface(*xyz, facecolors=cmap(norm(img)), **kw)
-    for a in (0, 1):
-        for b in (0, 1):
-            ax3.plot([0, 1], [a, a], [b, b], "k-", lw=1)
-            ax3.plot([a, a], [0, 1], [b, b], "k-", lw=1)
-            ax3.plot([a, a], [b, b], [0, 1], "k-", lw=1)
-    ax3.set_xlim(0, 1); ax3.set_ylim(0, 1); ax3.set_zlim(0, 1)
-    ax3.set_box_aspect((1, 1, 1))
-    ax3.view_init(elev=24, azim=-58)
-    ax3.set_xlabel(r"$x$", fontsize=15); ax3.set_ylabel(r"$y$", fontsize=15); ax3.set_zlabel(r"$z$", fontsize=15)
-    ax3.set_xticks([0, 0.5, 1]); ax3.set_yticks([0, 0.5, 1]); ax3.set_zticks([0, 0.5, 1])
-    ax3.tick_params(labelsize=11)
+    if box:
+        # the plain 3-D box: its three visible faces (x = 1, y = 0, z = 1), coloured by the boundary cells
+        ax3 = fig.add_axes([W0 + 3 * PW + 2 * GAP + 0.045, B - 0.03, 0.235, PH + 0.06], projection="3d")
+        e = np.linspace(0, 1, N_GRID + 1)
+        kw = dict(rstride=1, cstride=1, shade=False, linewidth=0, antialiased=False)
+        if faces is not None:
+            for axis, val, img in ((0, 1.0, faces[0]), (1, 0.0, faces[1]), (2, 1.0, faces[2])):
+                A, Bm = np.meshgrid(e, e, indexing="ij")
+                xyz = [None, None, None]
+                xyz[axis] = np.full_like(A, val)
+                rest = [k for k in range(3) if k != axis]
+                xyz[rest[0]], xyz[rest[1]] = A, Bm
+                ax3.plot_surface(*xyz, facecolors=cmap(norm(img)), **kw)
+        for a in (0, 1):
+            for b in (0, 1):
+                ax3.plot([0, 1], [a, a], [b, b], "k-", lw=1)
+                ax3.plot([a, a], [0, 1], [b, b], "k-", lw=1)
+                ax3.plot([a, a], [b, b], [0, 1], "k-", lw=1)
+        ax3.set_xlim(0, 1); ax3.set_ylim(0, 1); ax3.set_zlim(0, 1)
+        ax3.set_box_aspect((1, 1, 1))
+        ax3.view_init(elev=24, azim=-58)
+        ax3.set_xlabel(r"$x$", fontsize=15); ax3.set_ylabel(r"$y$", fontsize=15); ax3.set_zlabel(r"$z$", fontsize=15)
+        ax3.set_xticks([0, 0.5, 1]); ax3.set_yticks([0, 0.5, 1]); ax3.set_zticks([0, 0.5, 1])
+        ax3.tick_params(labelsize=11)
 
     line = (r"periodic cube $[0,1]^3$,  $64^3$ cells,  linear upwind-5 finite volumes;   %s   " % run.get("method", "HERMES (plain Picard)") +
            r"$N=%d$ steps,  $\Delta t=%s$,  $\Delta t/h_{RK3}=%s$  ($h_{RK3}=%s$);   run from $t_0=%s$, shown at "

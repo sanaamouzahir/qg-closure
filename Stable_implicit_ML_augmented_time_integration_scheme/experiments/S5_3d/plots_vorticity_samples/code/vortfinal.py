@@ -32,6 +32,7 @@ REF_WORDS = ("SSP-RK3 at h_RK3/4, the lean-jobs reference: smooth Rusanov flux (
              "runs' HLLC flux")
 H1_H, SHV_H = 1.1148977326439335e-05, 6.739527085098602e-07
 WARM = 48
+BOX_SLUGS = ("Kelvin-Helmholtz", "Taylor-Green_high-q", "Taylor-Green_low-q")   # the rest (heat cases): no 3-D box
 
 
 def seg_pre_long(case, lrf, pre, label_pre, label_long):
@@ -116,6 +117,12 @@ def movies(a):
     return out
 
 
+def run_dicts(base, name, slug, fr):
+    """the canvas dict of every frame (the test renders these): no CFL (cfl_mode 'none'), the box only for BOX_SLUGS"""
+    return [dict(base, name=name, N=f["N"], t=f["t"], t0=f["t0"], dt=f["dt"], M=f["M"], h=f["h"], method=f["method"],
+                 cfl_mode="none", acfl=0.0, box=slug in BOX_SLUGS) for f in fr]
+
+
 def _load(args):
     path, fields = args
     U = np.asarray(np.load(path), dtype=np.float64)
@@ -129,7 +136,7 @@ def _render(args):
     return out
 
 
-def caption(name, part, fr, field, fps, lim):
+def caption(name, part, fr, field, fps, lim, box=True):
     segs = []
     for f in fr:
         if not segs or segs[-1]["seg"] != f["seg"]:
@@ -149,8 +156,10 @@ def caption(name, part, fr, field, fps, lim):
                 "%.4g" % (WARM * s["h"], 100 * s["h"])) if s["method"] == REF else s["method"]
         lines.append("- %s: t = %.6g -> %.6g, %d frames; %s; %s (= %.4g .. %.4g h_RK3, h_RK3 = %.4g)." % (
             s["seg"], s["t_first"], s["t_last"], s["n"], meth, dtw, d[0] / s["h"], d[-1] / s["h"], s["h"]))
-    lines.append("Panels: omega_z or T on the mid-planes x = 1/2, y = 1/2, z = 1/2 (imshow, gaussian interpolation) and the "
-                 "plain 3-D box (its three visible faces x = 1, y = 0, z = 1, boundary cells). No CFL on the canvas.")
+    lines.append("Panels: %s on the mid-planes x = 1/2, y = 1/2, z = 1/2 (imshow, gaussian interpolation)%s. No CFL "
+                 "number on the canvas." % ("omega_z" if field == "wz" else "T", " and the plain 3-D box (its three "
+                                            "visible faces x = 1, y = 0, z = 1, boundary cells)" if box else
+                                            "; no 3-D box panel"))
     return "\n".join(lines)
 
 
@@ -189,8 +198,7 @@ def main():
                 print("== %s %s: done markers present" % (slug, part), flush=True)
                 continue
             res = pool.map(_load, [(f["path"], todo) for f in fr], chunksize=4)
-            runs = [dict(base, name=name, N=f["N"], t=f["t"], t0=f["t0"], dt=f["dt"], M=f["M"], h=f["h"],
-                         method=f["method"], cfl_mode="none", acfl=0.0) for f in fr]
+            runs = run_dicts(base, name, slug, fr)
             segs = [f["seg"] for f in fr]
             k_ws = next((k for k in range(1, len(fr)) if segs[k] != segs[k - 1]), None)
             k_mid = int(np.argmin(np.abs(tt - 0.5 * (tt[0] + tt[-1]))))
@@ -214,7 +222,7 @@ def main():
                     sp = os.path.join(sdir, "%s_%s_%s_%s_t%s.png" % (slug, tag, part, lab, "%.4g" % tt[k]))
                     shutil.copyfile(os.path.join(fdir, "frame_%05d.png" % k), sp)
                     st.append(dict(tag=lab, frame=k, t=float(tt[k]), file=os.path.basename(sp)))
-                cap = caption(name, part, fr, f, fps, lim)
+                cap = caption(name, part, fr, f, fps, lim, box=slug in BOX_SLUGS)
                 with open(os.path.join(cdir, "caption_%s_%s.txt" % (tag, part)), "w") as fh:
                     fh.write(cap + "\n")
                 shutil.rmtree(fdir)

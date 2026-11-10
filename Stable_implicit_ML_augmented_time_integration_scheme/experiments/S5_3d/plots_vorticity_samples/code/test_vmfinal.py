@@ -26,6 +26,7 @@ sys.path.insert(0, HERE)
 import vorticity_samples as vs  # noqa: E402
 import vmark3 as V  # noqa: E402
 import test_renderer_spec as TR  # noqa: E402
+import matplotlib.pyplot as plt  # noqa: E402
 
 FAILS = []
 
@@ -179,6 +180,41 @@ def t_final(tmp, lrf, pre, tk, tg):
                cfl_mode="none", acfl=0.0)
     fig = TR.capture(lambda: vs.render_slices(run, *mids, os.path.join(tmp, "nocfl.png"), faces=faces, field="T"))
     check(not [t.get_text() for t in fig.texts if "CFL" in t.get_text()], "cfl_mode none: no CFL text on the canvas")
+    # every movie's first and last frame, both fields, rendered in-process from vortfinal's own run dicts
+    import argparse
+    ns = argparse.Namespace(lrf=lrf, pre=pre, ark3=ark, shc_ref=refs["shc"][0], shc_start=refs["shc"][1],
+                            shc_stock=refs["shc"][2], shv_ref=refs["shv"][0], shv_start=refs["shv"][1],
+                            shv_stock=refs["shv"][2])
+    bad, n = [], 0
+    for folder, slug, part, base, name, fr, fields, fps in VF.movies(ns):
+        runs = VF.run_dicts(base, name, slug, fr)
+        for k in (0, len(fr) - 1):
+            U = np.load(fr[k]["path"])
+            for f in fields:
+                mids, faces = vs.views(U, f)
+                fig = TR.capture(lambda: vs.render_slices(runs[k], *mids, os.path.join(tmp, "chk.png"), faces=faces,
+                                                          field=f, lim=vs.scale_of(list(mids) + list(faces), f)))
+                n += 1
+                txt = [t.get_text() for t in fig.texts] + [x for ax in fig.axes for x in (
+                    ax.get_title(), ax.get_xlabel(), ax.get_ylabel())]
+                ims = [im for ax in fig.axes for im in ax.get_images()]
+                has3d = any(ax.name == "3d" for ax in fig.axes)
+                W, H = fig.get_size_inches()
+                sq = [abs(ax.get_position().width * W - ax.get_position().height * H) < 1e-9
+                      for ax in fig.axes if ax.get_images()]
+                if any("CFL" in t for t in txt):
+                    bad.append((slug, f, "CFL text"))
+                if len(ims) != 3 or any(im.get_interpolation() != "gaussian" for im in ims):
+                    bad.append((slug, f, "interpolation", [im.get_interpolation() for im in ims]))
+                if has3d != (slug in VF.BOX_SLUGS):
+                    bad.append((slug, f, "box panel", has3d))
+                if not (len(sq) == 3 and all(sq)):
+                    bad.append((slug, f, "slice panels not square", sq))
+                if any(ax.get_position().x0 < 0 or ax.get_position().x1 > 1 for ax in fig.axes):
+                    bad.append((slug, f, "panel outside the canvas"))
+                plt.close("all")
+    check(not bad and n >= 26, "%d frames of all movies: no CFL text, 3 gaussian imshows, box only for KH / both "
+          "Taylor-Greens, square unstretched slice panels inside the canvas (%s)" % (n, bad[:3]))
     # a missing ARK3 run: KH not rendered, rc 1
     shutil.rmtree(os.path.join(ark, "KHr_64"))
     r = subprocess.run(args[:3] + [os.path.join(tmp, "final2")] + args[4:] + ["--only", "Kelvin-Helmholtz"],

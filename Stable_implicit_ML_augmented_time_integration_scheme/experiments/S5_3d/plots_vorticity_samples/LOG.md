@@ -148,3 +148,8 @@ KH job 28621958 (tree ca05a04e) is unaffected: KH pre-run frames are every 200 s
   movies; variable density (SHV): u(0), warm-up end 48 h = 3.23e-5, then every 100 h to 0.0379 (smooth-flux reference).
 - Tests: test_vmfinal ALL OK (targets = the high-q times exactly, n minimal / lands, 7 cases rendered, captions, no CFL,
   missing ARK3 -> not rendered), test_renderer_spec ALL OK, test_canvas_numbers ALL OK.
+- D5b (10 Nov, Sanaa after the samples): no 3-D box for the heat cases (both strong heaters, weak heater, hot bump): the
+  three slice panels + colorbar keep their sizes and are centred (no stretching); KH and both Taylor-Greens keep the plain
+  box. No CFL on any frame (cfl_mode none) or caption. test_vmfinal now renders the first and last frame of every movie,
+  both fields, from vortfinal's own run dicts: no 'CFL' in any text, exactly 3 imshows all 'gaussian', the box only for
+  KH / both Taylor-Greens, square slice panels inside the canvas: ALL OK. Render job 28631852 replaced (see AUTONOMY note).
