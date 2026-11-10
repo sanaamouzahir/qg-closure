@@ -124,3 +124,6 @@ Spec file not edited (lanes never edit specs): these rulings resolve open choice
   polish -> polished root; stalled / accepted / failed polish -> the Newton root itself; non-converged Newton -> dropped;
   no root -> dropped; end-to-end toy: Newton-routed solves labelled +newton_root with residual <= tol, no 'not polished'
   drops; ruling 2 still selectable). The restart-test toy lane is unaffected (its lift is now a no-op).
+- Deploy: s5_trees/b884e145 = copy of s5_trees/86eeec09 + the 5 files changed 86eeec09..b884e145 (sha256 checked; the
+  other 471 manifest files re-checked OK; DEPLOY_COMMIT.txt says overlay). Job **28635101** (mit_normal_gpu, 1 L40S,
+  --time 1 h, --time-min 1 h, N2D3_WHICH=pilot), out /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_pilot2.
