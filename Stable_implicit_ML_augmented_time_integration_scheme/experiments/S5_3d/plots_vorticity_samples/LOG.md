@@ -104,3 +104,17 @@ CFL parse back, colorbar offset in ×10^e form. ALL OK. test_vortfull --render: 
 **Re-render** `vmrl.slurm` (CPU, mit_normal, 16 CPUs, 1 h): Taylor–Green + weak heater from t = 0, hot bump long window,
 from the existing saved states only, into /orcd/pool/005/sanaamz/S5_3d/vorticity_movies_relabel_20261110.
 KH job 28621958 (tree ca05a04e) is unaffected: KH pre-run frames are every 200 steps (t ≥ 0.019), CFL 0.0138.
+
+## D4 (10 Nov): renderer spec (Sanaa) — per-frame CFL, plain box, temperature; SAMPLES before any run
+- `vorticity_samples.py`: wave_speed_max / acoustic_cfl (max(|u|+c) dt/dx = nnj.py acfl), temperature, views (mid-planes +
+  the three visible cube faces x = 1, y = 0, z = 1), scale_of (vorticity symmetric max|wz|; T [min, max]; over mid-planes AND
+  faces); render_slices(field = 'wz' | 'T', lim, faces): the box panel is the plain 3-D box (its three visible faces coloured
+  by the boundary cells; the cut-away planes and their title removed); the CFL label comes from the run ("acoustic CFL" for
+  per-frame values; HERMES sample stills keep "max acoustic CFL", whose number is the max over the run).
+- `vortsamples.py`: stills (t = 0, window start, middle, end) + 10 s clips from existing states; per frame the CFL from ITS
+  state and ITS dt, cross-checked against the stored scalars' acfl_wave of the same step; colour range = the all-frames rule.
+- `test_renderer_spec.py` ALL OK: gaussian interpolation, box = three faces only with the right colours, per-frame CFL from
+  the state (= stored acfl_wave, varies over frames), heater stills in both fields, all-frames colour rule.
+- `vmsamp.slurm` (CPU, mit_normal, 16 CPUs, 64G, 1 h): the samples. No GPU job is submitted until Sanaa approves them.
+- Arithmetic note: high-q Taylor-Green at the run's dt = h_RK3/4 = 1.02e-4: max(|u|+c) ~ 1.45 -> CFL ~ 1.45 x 1.02e-4 x 64 =
+  0.0095 (pre-run frame record 0.00927 at t = 0). An O(0.1-1) CFL is not possible at this dt.

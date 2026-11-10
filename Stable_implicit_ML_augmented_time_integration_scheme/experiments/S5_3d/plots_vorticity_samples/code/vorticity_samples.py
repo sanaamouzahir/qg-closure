@@ -94,27 +94,72 @@ def omega_z(U):
     return d4(v, 0, dx) - d4(u, 1, dx)
 
 
+GAMMA, R_GAS = 5.0 / 3.0, 0.6        # every case on the canvas (gamma = 5/3, R = 0.6); the movie drivers assert meta["gas"]
+
+
+def temperature(U, g=GAMMA, R=R_GAS):
+    """T = (gamma - 1)(E - ke) / (rho R), the cell-centre temperature (= ml3d.Fields.temperature without the clamp)"""
+    rho = U[0]
+    ke = 0.5 * (U[1] ** 2 + U[2] ** 2 + U[3] ** 2) / rho
+    return (g - 1.0) * (U[4] - ke) / (rho * R)
+
+
+def wave_speed_max(U, g=GAMMA):
+    """max over cells of |u| + c, c = sqrt(gamma p / rho): the formula of nn12_job/code/nnj.py acfl (case.smax =
+    e31_run make_smax) and of lrf's max_wave_speed; a frame's acoustic CFL = wave_speed_max(U) * dt / min(dx)"""
+    rho = U[0]
+    v2 = (U[1] ** 2 + U[2] ** 2 + U[3] ** 2) / (rho * rho)
+    p = (g - 1.0) * (U[4] - 0.5 * rho * v2)
+    return float(np.max(np.sqrt(np.maximum(g * p / rho, 0.0)) + np.sqrt(v2)))
+
+
+def acoustic_cfl(U, dt, dx=1.0 / N_GRID):
+    return wave_speed_max(U) * float(dt) / float(dx)
+
+
+FIELDS = {"wz": dict(fn=lambda U: omega_z(U), label=r"$\omega_z$", tag="vorticity", symmetric=True),
+          "T": dict(fn=lambda U: temperature(U), label=r"$T$", tag="temperature", symmetric=False)}
+
+
+def views(U, field="wz"):
+    """(mids, faces) of one field: mids = the three mid-planes (f[IDX,:,:], f[:,IDX,:], f[:,:,IDX]); faces = the three
+    cube faces seen in the 3-D view (elev 24, azim -58: x = 1, y = 0, z = 1), cells (f[-1,:,:], f[:,0,:], f[:,:,-1])"""
+    f = FIELDS[field]["fn"](U)
+    return ((f[IDX, :, :].copy(), f[:, IDX, :].copy(), f[:, :, IDX].copy()),
+            (f[-1, :, :].copy(), f[:, 0, :].copy(), f[:, :, -1].copy()))
+
+
 def mid_slices(U):
     """omega_z on the three mid-planes, array order: (wz[IDX,:,:], wz[:,IDX,:], wz[:,:,IDX])."""
-    wz = omega_z(U)
-    return wz[IDX, :, :].copy(), wz[:, IDX, :].copy(), wz[:, :, IDX].copy()
+    return views(U, "wz")[0]
 
 
-def render(run, U, t_file, out):
+def scale_of(arrays, field):
+    """colour range over displayed arrays: vorticity symmetric (-vmax, vmax), vmax = max |f|; temperature (min, max)"""
+    if FIELDS[field]["symmetric"]:
+        v = float(max(np.abs(a).max() for a in arrays))
+        return -v, v
+    return float(min(a.min() for a in arrays)), float(max(a.max() for a in arrays))
+
+
+def render(run, U, t_file, out, field="wz"):
     assert abs(t_file - run["t"]) < 1e-12, (t_file, run["t"])
-    return render_slices(run, *mid_slices(U), out)
+    mids, faces = views(U, field)
+    return render_slices(run, *mids, out, faces=faces, field=field)
 
 
-def render_slices(run, s_x, s_y, s_z, out, vmax=None):
-    """Draw the approved layout from the three mid-plane slices; vmax=None: symmetric scale = this frame's max |omega_z|
-    (the stills); a number: that fixed scale (the movies)."""
-    # panel images, [row = vertical axis, col = horizontal axis]
+def render_slices(run, s_x, s_y, s_z, out, vmax=None, faces=None, field="wz", lim=None):
+    """Draw the approved layout: the three mid-plane slices (imshow, interpolation 'gaussian') and the plain 3-D box (its
+    three visible faces x = 1, y = 0, z = 1 coloured by the field; no cut-away planes; faces None: the box edges only).
+    Colour range: lim = (lo, hi), or for vorticity vmax (symmetric); None: this frame's own range (the stills).
+    The CFL box reads run["acfl"] under run["cfl_label"] (default "max acoustic CFL": the HERMES sample stills, whose
+    number is the max over the run; the movies pass "acoustic CFL" with the frame's own value)."""
     sx = s_x.T     # x = 1/2: horizontal y, vertical z
     sy = s_y.T     # y = 1/2: horizontal x, vertical z
     sz = s_z.T     # z = 1/2: horizontal x, vertical y
-    if vmax is None:
-        vmax = float(max(np.abs(sx).max(), np.abs(sy).max(), np.abs(sz).max()))
-    norm = colors.Normalize(-vmax, vmax)
+    if lim is None:
+        lim = (-vmax, vmax) if vmax is not None else scale_of((sx, sy, sz), field)
+    norm = colors.Normalize(*lim)
     cmap = plt.get_cmap("seismic")
 
     fig = plt.figure(figsize=(30, 12), dpi=100)
@@ -143,28 +188,21 @@ def render_slices(run, s_x, s_y, s_z, out, vmax=None):
     cb = fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax)
     cb.formatter = ticker.ScalarFormatter(useMathText=True)   # colorbar offset as x10^e, not raw "1e-5" (hot bump)
     cb.update_ticks()
-    cb.set_label(r"$\omega_z$", fontsize=18)
+    cb.set_label(FIELDS[field]["label"], fontsize=18)
     cb.ax.tick_params(labelsize=12)
 
-    # 3-D view of the cube with the three planes in place
+    # the plain 3-D box: its three visible faces (x = 1, y = 0, z = 1), coloured by the boundary cells
     ax3 = fig.add_axes([W0 + 3 * PW + 2 * GAP + 0.045, B - 0.03, 0.235, PH + 0.06], projection="3d")
-    # each plane is drawn as 4 quadrant patches split on the other two planes' lines, so matplotlib's per-patch depth
-    # sort draws the intersecting planes in the right order; the planes sit at 1/2 (the cell-centre slice is at 0.5078,
-    # half a cell away, invisible at this size)
     e = np.linspace(0, 1, N_GRID + 1)
     kw = dict(rstride=1, cstride=1, shade=False, linewidth=0, antialiased=False)
-    H2 = N_GRID // 2
-    for axis, sl in ((0, s_x), (1, s_y), (2, s_z)):
-        fc = cmap(norm(sl))
-        for qa in ((0, H2), (H2, N_GRID)):
-            for qb in ((0, H2), (H2, N_GRID)):
-                A, Bm = np.meshgrid(e[qa[0]:qa[1] + 1], e[qb[0]:qb[1] + 1], indexing="ij")
-                C = np.full_like(A, 0.5)
-                xyz = [None, None, None]
-                xyz[axis] = C
-                rest = [k for k in range(3) if k != axis]
-                xyz[rest[0]], xyz[rest[1]] = A, Bm
-                ax3.plot_surface(*xyz, facecolors=fc[qa[0]:qa[1], qb[0]:qb[1]], **kw)
+    if faces is not None:
+        for axis, val, img in ((0, 1.0, faces[0]), (1, 0.0, faces[1]), (2, 1.0, faces[2])):
+            A, Bm = np.meshgrid(e, e, indexing="ij")
+            xyz = [None, None, None]
+            xyz[axis] = np.full_like(A, val)
+            rest = [k for k in range(3) if k != axis]
+            xyz[rest[0]], xyz[rest[1]] = A, Bm
+            ax3.plot_surface(*xyz, facecolors=cmap(norm(img)), **kw)
     for a in (0, 1):
         for b in (0, 1):
             ax3.plot([0, 1], [a, a], [b, b], "k-", lw=1)
@@ -176,19 +214,19 @@ def render_slices(run, s_x, s_y, s_z, out, vmax=None):
     ax3.set_xlabel(r"$x$", fontsize=15); ax3.set_ylabel(r"$y$", fontsize=15); ax3.set_zlabel(r"$z$", fontsize=15)
     ax3.set_xticks([0, 0.5, 1]); ax3.set_yticks([0, 0.5, 1]); ax3.set_zticks([0, 0.5, 1])
     ax3.tick_params(labelsize=11)
-    ax3.set_title(r"planes $x=1/2,\ y=1/2,\ z=1/2$ in the box", fontsize=15)
 
     line = (r"periodic cube $[0,1]^3$,  $64^3$ cells,  linear upwind-5 finite volumes;   %s   " % run.get("method", "HERMES (plain Picard)") +
            r"$N=%d$ steps,  $\Delta t=%s$,  $\Delta t/h_{RK3}=%s$  ($h_{RK3}=%s$);   run from $t_0=%s$, shown at "
            r"$t=%s$" % (run["N"], sci(run["dt"]), num(run["M"]), sci(run["h"]), num(run["t0"]), num(run["t"])))
     fig.text(0.5, 0.08, line, ha="center", va="center", fontsize=15)
     above = run["acfl"] > 1
-    fig.text(0.5, 0.035, r"max acoustic CFL $=\ %s$  (%s 1)" % (num(run["acfl"], 3), ">" if above else "<"),
+    fig.text(0.5, 0.035, r"%s $=\ %s$  (%s 1)" % (run.get("cfl_label", "max acoustic CFL"), num(run["acfl"], 3),
+                                                  ">" if above else "<"),
              ha="center", va="center", fontsize=19, weight="bold", color="#b00000" if above else "#0030a0",
              bbox=dict(boxstyle="round,pad=0.35", fc="white", ec="#b00000" if above else "#0030a0", lw=1.5))
     fig.savefig(out, dpi=100, facecolor="white")
     plt.close(fig)
-    return vmax
+    return lim[1]
 
 
 HEATER_IC2 = (r"$\mathbf{u}(0,\mathbf{x})=0,\quad \rho(0,\mathbf{x})=1,\quad p(0,\mathbf{x})=0.6\,[10^{-3}+0.999\,"
