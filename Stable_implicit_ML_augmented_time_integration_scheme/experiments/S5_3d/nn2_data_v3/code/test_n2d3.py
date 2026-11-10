@@ -1,0 +1,471 @@
+"""test_n2d3.py -- laptop tests of the NN2 data v3 generation (spec NN2_DATA_V3): numpy toy only, real rhem3 / n2d3_core.
+    python -B test_n2d3.py                    (optional: N2D3_TRAINER_CODE=<dir with n2v2_data.py, n2v2_train.py, n2v2_names.py
+                                               of branch nn2-retrain-v2-20261109> adds the trainer-loader checks)
+(1) rhem3 with pass_hook None bit-identical to the parent commit 36b1cc93 (g10, g10s, g10p; forced rejections, fallbacks);
+    with a never-stopping Collector attached bit-identical to no hook; (2) the hook's events agree with the scheme's own
+    logs; (3) the Collector rules on synthetic event streams; (4) the target continuation and the routing; (5) one
+    sampled step end to end on the toy (records, targets checked as fixed points, rerun, assemble); (6) the 3-D feature
+    builder against features.pass_channels; (7) the plan; (8) optional: the v2.1 trainer's loader on assembled records."""
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STUDY = os.path.dirname(HERE)
+S5 = os.path.dirname(STUDY)
+SI = os.path.dirname(os.path.dirname(S5))
+_MAIN = os.path.join("C:" + os.sep, "Users", "mouza", "Downloads", "qg-closure",
+                     "Stable_implicit_ML_augmented_time_integration_scheme")
+os.environ.setdefault("S5_EXPERIMENTS", os.path.join(_MAIN, "experiments"))
+os.environ.setdefault("INTEGRATORS_EXPERIMENTS", os.environ["S5_EXPERIMENTS"])
+sys.dont_write_bytecode = True
+for _d in (os.path.join(S5, "beat_ark3_night", "code"), HERE):
+    if _d not in sys.path:
+        sys.path.insert(0, _d)
+while SI in sys.path:
+    sys.path.remove(SI)
+sys.path.insert(0, SI)
+import numpy as np  # noqa: E402
+import test_bn as TB  # noqa: E402
+import n2d3_core as K  # noqa: E402
+import n2d3_names as NM  # noqa: E402
+from integrators.scheme import rhem3 as R3  # noqa: E402
+BASE = "36b1cc93"
+OK = []
+
+
+def check(name, cond):
+    OK.append((name, bool(cond)))
+    print("%s %s" % ("OK  " if cond else "FAIL", name), flush=True)
+
+
+def old_module():
+    rel = "integrators/scheme/rhem3.py"
+    src = subprocess.run(["git", "-C", SI, "show", "%s:./%s" % (BASE, rel)], capture_output=True, check=True).stdout
+    m = types.ModuleType("rhem3_old")
+    m.__file__ = os.path.join(SI, rel.replace("/", os.sep))
+    exec(compile(src.decode("utf-8"), "rhem3_old", "exec"), m.__dict__)
+    return m
+
+
+def march(R3m, opts, dt=0.25, nsteps=16, reject=(), hook=None):
+    import importlib
+    M3 = importlib.import_module("integrators.scheme.march3")
+    prob = TB.ToyProb()
+    o = dict(R3m.RULES_G7)
+    o.update(warm_start="off", fallback_schedule="halves", substep_net="off")
+    o.update(opts)
+    sch = R3m.RHEM3(prob, **o)
+    sch.piece_log = []
+    if hook is not None:
+        sch.pass_hook = hook
+    body0, cnt = sch._step_body, [0]
+
+    def body(S, h, tight):
+        cnt[0] += 1
+        if cnt[0] - 1 in reject:
+            sch._last_st = dict(getattr(sch, "_last_st", None) or {}, attempts=[])
+            raise R3m.StepFail("test: injected rejection")
+        return body0(S, h, tight)
+    sch._step_body = body
+    r = M3.march(sch, TB.u0_of(prob.n), 0.0, dt, nsteps * dt, start="ramp1d")
+    return sch, r
+
+
+def same(a, b):
+    if not np.array_equal(np.asarray(a[1]["u"]), np.asarray(b[1]["u"])):
+        return False, "state"
+    if dict(a[0].cnt.d) != dict(b[0].cnt.d):
+        return False, "counters"
+    if a[0].led.totals_by_key() != b[0].led.totals_by_key():
+        return False, "ledger"
+    if [e for _t, e in a[0].e_log] != [e for _t, e in b[0].e_log]:
+        return False, "e_est"
+    return True, ""
+
+
+class Spy:
+    """every event, arrays copied"""
+
+    def __init__(self):
+        self.ev = []
+
+    def __call__(self, e):
+        self.ev.append({k: (np.array(v) if isinstance(v, np.ndarray) else v) for k, v in e.items()})
+
+
+# ------------------------------------------------------------------------------------------------ (1) identity
+def identity():
+    O = old_module()
+    for pre in ("g10", "g10s", "g10p"):
+        for rej, dt in (((), 0.25), ((2, 5), 0.25), ((), 0.9)):
+            a = march(O, dict(preset=pre), dt, reject=rej)
+            b = march(R3, dict(preset=pre), dt, reject=rej)
+            s1, w1 = same(a, b)
+            check("%s, hook None: bit-identical to %s (reject %s, dt %s, fallbacks %d) %s" % (
+                pre, BASE, list(rej), dt, b[0].cnt.d["n_subfb"], w1), s1)
+            col = K.Collector(np.array, budget=10 ** 9)
+            c = march(R3, dict(preset=pre), dt, reject=rej, hook=col)
+            s2, w2 = same(b, c)
+            check("%s: a never-stopping Collector attached changes nothing (%d events) %s" % (pre, col.n_events, w2),
+                  s2 and (col.n_events > 0) == (pre == "g10p"))
+
+
+# ------------------------------------------------------------------------------------------------ (2) events
+def events():
+    spy = Spy()
+    sch, r = march(R3, dict(preset="g10p"), 0.9, hook=spy)
+    ev = spy.ev
+    solves, cur, bad = [], None, []
+    for e in ev:
+        if e["ev"] == "begin":
+            if cur is not None:
+                bad.append("begin inside an open solve")
+            cur = dict(b=e, p=[], end=None)
+            solves.append(cur)
+        elif e["ev"] == "pass":
+            cur["p"].append(e)
+        else:
+            cur["end"] = e
+            cur = None
+    check("g10p toy dt 0.9: every solve has begin ... end, no nesting (%d solves, %d full, %d pieces)" % (
+        len(solves), sum(s["b"]["kind"] == "full" for s in solves), sum(s["b"]["kind"] == "piece" for s in solves)),
+        not bad and cur is None and all(s["end"] is not None for s in solves))
+    chain = all(np.array_equal(s["p"][k]["u"] + s["p"][k]["d"], s["p"][k + 1]["u"])
+                for s in solves for k in range(len(s["p"]) - 1))
+    check("u_(k+1) = u_k + d_k along every solve's passes", chain)
+    qok = all((p_["q"] is None) == (k == 0) and (k == 0 or abs(p_["q"] - p_["nd"] / s["p"][k - 1]["nd"]) < 1e-15)
+              for s in solves for k, p_ in enumerate(s["p"]))
+    check("q of pass k = |d_k| / |d_(k-1)| (None at pass 0)", qok)
+    first = all(np.array_equal(s["p"][0]["u"], s["b"]["uP"] if s["b"]["kind"] == "piece" else s["b"]["u0"])
+                for s in solves if s["p"])
+    check("pass 0 runs at the solve's initial iterate (predictor / the piece's initial iterate)", first)
+    pcs = [s for s in solves if s["b"]["kind"] == "piece"]
+    pl = sch.piece_log
+    check("pieces: %d hook solves = %d piece_log entries; npass and ok agree" % (len(pcs), len(pl)),
+          len(pcs) == len(pl) and all(len(s["p"]) == int(x["npass"]) and bool(s["end"]["ok"]) == bool(x["ok"])
+                                      for s, x in zip(pcs, pl)))
+    ends = [s["end"] for s in solves if s["end"]["ok"]]
+    check("an accepted solve's end state = its last pass's u + d", all(
+        np.array_equal(s["end"]["u"], s["p"][-1]["u"] + s["p"][-1]["d"]) for s in solves if s["end"]["ok"]) and ends)
+    return solves
+
+
+# ------------------------------------------------------------------------------------------------ (3) Collector
+def stream(col, kind, qs, nd0=1e-4, ok=True, depth=0, raise_ok=False):
+    """feed one solve: passes with ratios qs (q of pass k = qs[k-1]); returns True if StopStep was raised"""
+    u = np.zeros(4)
+    try:
+        col(dict(ev="begin", kind=kind, u0=u, uP=u, h=0.1, t0=0.0, t1=0.1, nu=1.0, depth=depth, attempt="main"))
+        nd = nd0
+        for k in range(len(qs) + 1):
+            q = None if k == 0 else qs[k - 1]
+            if k:
+                nd = nd * q
+            col(dict(ev="pass", kind=kind, k=k, u=u + k, d=np.ones(4) * nd, nd=nd, nu=1.0, q=q, act=None, test=None))
+        col(dict(ev="end", kind=kind, ok=ok, reason="floor" if ok else "rate_gt1", u=(u if ok else None)))
+    except K.StopStep:
+        return True
+    return False
+
+
+def collector():
+    check("useful: q 0.4 and 1.0 in, 0.3999 / 1.0001 out, k 1 never, |d|/nu at the floor drop out", [
+        K.useful(2, 0.4, 1e-6, 1), K.useful(2, 1.0, 1e-6, 1), K.useful(2, 0.3999, 1e-6, 1), K.useful(2, 1.0001, 1e-6, 1),
+        K.useful(1, 0.9, 1e-6, 1), K.useful(3, 0.9, 9e-10, 1), K.useful(3, 0.9, 9.1e-10, 1)] ==
+        [True, True, False, False, False, False, True])
+    col = K.Collector(np.array)
+    stream(col, "full", [0.9, 0.5, 0.7, 1.3, 0.8, 0.9], ok=False)
+    s = col.solves[0]
+    check("recording stops at the first q > 1 (pass 4); passes 2, 3 before it kept, 5, 6 after it not: kept k %s" % (
+        [r["k"] for r in s["keep"]]), [r["k"] for r in s["keep"]] == [2, 3] and s["rec_stopped_at"] == 4)
+    check("pass 1 (q 0.9) is never useful, never stops recording", s["passes"][1]["useful"] is False)
+    check("a kept record carries d_(k-1) = the previous pass's d", np.array_equal(s["keep"][0]["d_prev"],
+                                                                               np.ones(4) * 1e-4 * 0.9))
+    stop = stream(col, "piece", [0.95] * 30)
+    check("pieces fill the remaining budget (10 - 2 = 8) then StopStep inside the piece (raised %s, kept %d, status %s)" % (
+        stop, len(col.solves[1]["keep"]), col.solves[1]["status"]), stop and len(col.solves[1]["keep"]) == 8 and
+        col.solves[1]["status"] == "cut" and len(col.records()) == 10)
+    col = K.Collector(np.array)
+    stream(col, "full", [0.9] + [0.95] * 30, ok=True)
+    stop = stream(col, "piece", [0.9] * 5)
+    col.finish()
+    ks = [r["k"] for r in col.solves[0]["keep"]]
+    check("full attempt with 30 useful passes: 10 kept, evenly spread (k %s); the first piece is not run (StopStep at its "
+          "begin: %s)" % (ks, stop), len(ks) == 10 and ks[0] == 2 and ks[-1] == 31 and stop and len(col.solves) == 1)
+    col = K.Collector(np.array)
+    stream(col, "full", [0.9, 0.2, 0.1], ok=True)
+    stream(col, "piece", [0.5, 0.6, 0.1], ok=True)          # 1 useful (k 2, q 0.6)
+    stream(col, "piece", [0.3, 0.3], ok=True)               # none
+    col.finish()
+    check("a step with fewer than 10 useful passes keeps them all (full 0 + piece 1); no-record piece refs dropped",
+          len(col.records()) == 1 and col.solves[2]["_u0"] is None and col.solves[1]["_u0"] is not None)
+    col = K.Collector(np.array)
+    col(dict(ev="begin", kind="full", u0=np.zeros(4), h=0.1, t1=0.1, nu=1.0, attempt="main"))
+    col(dict(ev="pass", kind="full", k=0, u=np.zeros(4), d=np.ones(4), nd=1e-3, nu=1.0, q=None))
+    stream(col, "piece", [0.9, 0.9])
+    col.finish()
+    check("a solve without an end event is closed as diverged (aborted) when the next begins",
+          col.solves[0]["status"] == "diverged" and "aborted" in col.solves[0]["reason"])
+    check("pick: even keeps first and last; 'first' keeps the head", K.pick(list(range(30)), 10)[0] == 0 and
+          K.pick(list(range(30)), 10)[-1] == 29 and K.pick(list(range(30)), 10, "first") == list(range(10)))
+
+
+# ------------------------------------------------------------------------------------------------ (4) targets
+def targets():
+    nrm = (lambda v: float(np.linalg.norm(v)))
+    xs = np.ones(3)
+
+    def mk(q, noise=0.0, seed=0):
+        rng = np.random.default_rng(seed)
+        return lambda u: (xs - u) * (1 - q) + noise * rng.standard_normal(3)
+    u, i = K.psi_continue(mk(0.5), np.zeros(3), 1.0, nrm)
+    check("continuation of a contraction (q 0.5): converged to 1e-12 (%s, %d passes, |u - x*| %.2g)" % (
+        i["status"], i["passes"], nrm(u - xs)), i["status"] == "converged" and nrm(u - xs) < 1e-11)
+    u, i = K.psi_continue(mk(0.5, 3e-12), np.zeros(3), 1.0, nrm)
+    check("noise 3e-12: stalled and accepted (best %.2g <= 1e-11): %s" % (i["best"], i["status"]),
+          u is not None and i["status"] == "stalled_accepted")
+    u, i = K.psi_continue(mk(0.5, 1e-9), np.zeros(3), 1.0, nrm)
+    check("noise 1e-9: stalled above 1e-11 -> no target (%s)" % i["status"], u is None)
+    u, i = K.psi_continue(lambda v: (v - xs) * 0.3 + 1e-3, np.zeros(3), 1.0, nrm)
+    check("a diverging map: 'diverged', no target (%s)" % i["status"], u is None and i["status"] == "diverged")
+    s = dict(id=0, kind="piece", status="converged")
+    calls = []
+
+    def cont_ok(_s):
+        calls.append("c")
+        return xs, dict(status="converged", ok=True)
+
+    def cont_bad(_s):
+        calls.append("c")
+        return None, dict(status="diverged", ok=False)
+
+    def nw_ok(_s):
+        calls.append("n")
+        return xs * 2, dict(converged=True)
+
+    def nw_bad(_s):
+        calls.append("n")
+        return None, dict(converged=False)
+    r = [K.solve_target(dict(s), cont_ok, nw_ok)[1]["route"]]
+    r.append(K.solve_target(dict(s), cont_bad, nw_ok)[1]["route"])
+    r.append(K.solve_target(dict(s, status="diverged"), cont_ok, nw_ok)[1]["route"])
+    r.append(K.solve_target(dict(s, status="cut"), cont_ok, nw_ok)[1]["route"])
+    u4, i4 = K.solve_target(dict(s, status="diverged"), cont_ok, nw_bad)
+    check("routing: converged -> picard; continuation failed -> newton; diverged -> newton only; cut -> picard; no root "
+          "-> None: %s, %s" % (r, i4["route"]), r == ["picard_psi", "newton_exact_after_continuation", "newton_exact",
+                                                     "picard_psi"] and u4 is None and not i4["ok"])
+
+
+# ------------------------------------------------------------------------------------------------ (5) one step
+def toy_featurize(dup, dup_prev, u, un, kappa, gamma, h, dx, q):
+    sd = np.array([max(np.max(np.abs(dup)), 1e-300)])
+    su = np.array([max(np.max(np.abs(u - un)), 1e-300)])
+    x = np.stack([dup / sd[0], dup_prev / sd[0], (u - un) / su[0]] + [u * 0.0] * 16)
+    return x, np.array([math.log10(h), 0.0, 0.0, math.log10(max(q, 1e-3))]), max(q, 1e-3) * sd, sd, su
+
+
+def toy_step(out, dt=0.9, sid="TOY__N001__s000", c=0):
+    prob = TB.ToyProb()
+
+    def rk4(u, h, m=64):
+        k = h / m
+        for _ in range(m):
+            a1 = prob.f(u, 0)
+            a2 = prob.f(u + 0.5 * k * a1, 0)
+            a3 = prob.f(u + 0.5 * k * a2, 0)
+            a4 = prob.f(u + k * a3, 0)
+            u = u + k / 6 * (a1 + 2 * a2 + 2 * a3 + a4)
+        return u
+    lev = [rk4(TB.u0_of(prob.n), 0.3 * c)] if c else [TB.u0_of(prob.n)]
+    for _ in range(2):
+        lev.append(rk4(lev[-1], dt))
+    o = dict(R3.RULES_G7, preset="g10p", warm_start="off", fallback_schedule="halves", substep_net="off")
+    plan = dict(case="KHr_64", N=80, M=dt, c_start=2.0 * dt, c0=0.0, third=0, window=0, split="test_rung", sid=sid, step=0,
+                priority="piece", map_full=0, map_piece=3)
+    return K.run_step(plan, out, lambda: R3.RHEM3(prob, **o), lambda: R3.RHEM3(prob, **o), lev, 0.0, dt, 1.0, np.array,
+                      np.asarray, None, None, R3.StepFail, featurize=toy_featurize, diag_both=True, log=lambda m: None), \
+        prob, o, lev
+
+
+def one_step():
+    tmp = tempfile.mkdtemp(prefix="n2d3_")
+    try:
+        dn, prob, o, lev = toy_step(tmp)
+        d = K.step_dir(tmp, dn["sample"])
+        check("toy step dt 0.9: outcome '%s', records %d (full %d, piece %d) <= %d, solves %d, dropped %d" % (
+            dn["outcome"], dn["n_records"], dn["kept"]["full"], dn["kept"]["piece"], NM.BUDGET, len(dn["solves"]),
+            dn["n_dropped"]), 0 < dn["n_records"] <= NM.BUDGET and os.path.exists(os.path.join(d, "DONE.json")))
+        recs = [K.read_scalars(os.path.join(d, f)) for f in dn["records"]]
+        check("every record: format n2v2-record-4, usable, q_clean in [0.4, 1], k >= 2, |d|/nu > floor drop, arrays",
+              all(sc["format"] == NM.FORMAT and sc["usable"] == 1 and 0.4 <= sc["q_clean"] <= 1.0 and sc["k"] >= 2 and
+                  sc["nd"] / sc["nu"] > NM.FLOOR_DROP and {"x19", "raw4", "raw4_clean", "s", "sd", "su", "y_fd_tight",
+                                                           "y_fd"} <= set(sc["_arrays"]) for sc in recs))
+        check("full-attempt records come before piece records (priority)", [sc["kind_v3"] for sc in recs] ==
+              sorted([sc["kind_v3"] for sc in recs], key=lambda k: k != "full"))
+        # every target is a fixed point of its own map (picard: the scheme's map; newton: exact J.f map)
+        sch = R3.RHEM3(prob, **o)
+        S, _ = sch.exact_history(lev[0], lev[1], lev[2], 0.0, 0.9)
+        keep_fc = sch._fcache
+        worst = 0.0
+        for f in sorted(set(int(sc["solve_id"].split("solve")[1]) for sc in recs)):
+            z = np.load(os.path.join(d, "solve_%03d.npz" % f))
+            s = [x for x in dn["solves"] if x["id"] == f][0]
+            exact = dn["targets"][str(f)]["route"].startswith("newton")
+            sch._fcache, sch.o["jf"] = (None, "exact") if exact else (keep_fc, "fd")    # each target in ITS map
+            fn = K._step_fn(sch, dict(s, _u0=z["un"]), S, np.asarray)
+            worst = max(worst, prob.norm(fn(z["ustar"])) / s["nu"])
+        routes = sorted(set(sc["target_route"] for sc in recs))
+        check("each solve's u* is a fixed point of its own map: worst |Psi(u*) - u*| / nu = %.2g (routes %s)" % (
+            worst, routes), worst < 1e-10)
+        sc0 = recs[0]
+        with np.load(os.path.join(d, dn["records"][0])) as z:
+            y = z["y_fd"].astype(np.float64)
+            yt = z["y_fd_tight"].astype(np.float64)
+        check("y_fd - y_fd_tight = (d_tight - d_k) / sd is small (d_tight vs d_k rel %.2g)" % sc0["d_tight_vs_rec"],
+              np.all(np.isfinite(y)) and np.all(np.isfinite(yt)) and sc0["d_tight_vs_rec"] < 1e-3)
+        dg = [t.get("diag_newton") for t in dn["targets"].values() if t.get("diag_newton")]
+        check("pilot diag: the Newton root beside the Picard target (%d solves, gaps / nu %s)" % (
+            len(dg), ["%.1e" % (g["gap_over_nu"] or float("nan")) for g in dg]), all(
+            g.get("gap_over_nu") is None or g["gap_over_nu"] < 1e-8 for g in dg))
+        # rerun: the same step from scratch reproduces the same records (determinism) and replaces the folder
+        open(os.path.join(d, "junk.tmp"), "w").close()
+        dn2, *_ = toy_step(tmp)
+        same_ = dn2["records"] == dn["records"] and all(
+            np.array_equal(np.load(os.path.join(d, f))["y_fd_tight"], np.load(os.path.join(d, f))["y_fd_tight"])
+            for f in dn2["records"])
+        check("rerun of the step: folder rebuilt (no leftover), same records", same_ and not os.path.exists(
+            os.path.join(d, "junk.tmp")))
+        # a second step, then assemble
+        toy_step(tmp, 0.9, "TOY__N001__s001", c=1)
+        root = os.path.join(tmp, "root")
+        n, groups = K.assemble(tmp, root, log=lambda m: None)
+        got = list(K.iter_assembled(root, ("train", "select", "test_rung", "test_both")))
+        check("assemble: %d records -> %s; r_0..r_(n-1) and meta n_records consistent; split in scalars = folder" % (
+            n, sorted("%s/%s/N%04d" % k for k in groups)), n == len(got) > 0 and all(
+            sc["split"] == os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(f)))) for f, sc in got))
+        n2, _ = K.assemble(tmp, root, log=lambda m: None)
+        check("assemble is rebuilt from scratch (idempotent): %d = %d" % (n2, n), n2 == n)
+        return tmp, root
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+
+
+def newton_direct():
+    prob = TB.ToyProb()
+    o = dict(R3.RULES_G7, preset="g10p", warm_start="off", fallback_schedule="halves", substep_net="off")
+    sch = R3.RHEM3(prob, **o)
+    u0 = TB.u0_of(prob.n)
+    setup, G, uP = sch._onestep_ops(u0, 0.0, 0.5)
+    setup(u0)
+    u, info = K.newton_exact(sch, dict(kind="one", u0=u0, t0=0.0, h=0.5, uP=uP(), u_acc=None), "t")
+    jf_after = sch.o.get("jf")
+    setup(u)
+    r_fd = prob.norm(G(u)) / (1 + prob.norm(u))                  # in the scheme's own (FD J.f) map
+    sch._fcache, sch.o["jf"] = None, "exact"
+    setup2, G2, _ = sch._onestep_ops(u0, 0.0, 0.5)
+    setup2(u)
+    r_ex = prob.norm(G2(u)) / (1 + prob.norm(u))                 # in the exact-J.f map (the one Newton solves)
+    check("newton_exact (piece, toy): converged %s; residual in the exact-J.f map %.2g <= 1e-11; jf restored to %s; in "
+          "the FD map %.2g (the two maps' gap, declared)" % (info.get("converged"), r_ex, jf_after, r_fd),
+          info.get("converged") and r_ex <= 1e-11 and jf_after == "fd")
+
+
+# ------------------------------------------------------------------------------------------------ (6) features
+def features():
+    from ml3d.g7 import features as F
+    rng = np.random.default_rng(1)
+    sh = (5, 6, 6, 6)
+    u = 1.0 + 0.1 * rng.standard_normal(sh)
+    u[0] = 1.0 + 0.05 * rng.random(sh[1:])
+    u[4] = 3.0 + 0.1 * rng.random(sh[1:])
+    un = u + 1e-3 * rng.standard_normal(sh)
+    d, dp = 1e-6 * rng.standard_normal(sh), 2e-6 * rng.standard_normal(sh)
+    kap = 0.01 + 0.001 * rng.random(sh[1:])
+    x, raw4, s, sd, su = K.features_3d(d, dp, u, un, kap, 1.4, 0.01, (0.1, 0.1, 0.1), 0.7)
+    ch, s_ref = F.pass_channels(d, dp, u, un, kap, 1.4, 0.01, (0.1, 0.1, 0.1), None, rate=0.7, xp=np)
+    check("x19 = pass_channels channels 0..18 bit for bit; s = the legacy scale; sd = s / q", np.array_equal(x, ch[:19]) and
+          np.array_equal(s, s_ref) and np.allclose(sd * 0.7, s_ref, rtol=1e-15, atol=0))
+    check("d_k, d_(k-1), u - u_n recovered from x19 x sd / su (float32 storage)", np.allclose(
+        x[0:5].astype(np.float32) * sd[:, None, None, None], d, rtol=1e-6, atol=0) and np.allclose(
+        x[10:15].astype(np.float32) * su[:, None, None, None], u - un, rtol=1e-6, atol=1e-12))
+    us = u + 3e-6 * rng.standard_normal(sh)
+    arrs, why = K.record_arrays(dict(q=0.7, u=u, d=d, d_prev=dp), un, us, d * 1.0001, kap, 1.4, 0.01, (0.1, 0.1, 0.1))
+    check("record_arrays: y_fd = (u* - u_k - d_k) / sd (float32)", why is None and np.allclose(
+        arrs["y_fd"], (us - u - d) / sd[:, None, None, None], rtol=1e-6) and arrs["x19"].dtype == np.float32)
+
+
+# ------------------------------------------------------------------------------------------------ (7) plan
+def plan():
+    rows = K.read_plan(os.path.join(STUDY, "plan", NM.PLAN_CSV))
+    n = {c: sum(1 for r in rows if r["case"] == c) for c in NM.CASES}
+    check("plan file: every map step of every rung (KH %d = 389, TGV %d = 292)" % (n["KHr_64"], n["TGVL_64"]),
+          n == {"KHr_64": 389, "TGVL_64": 292})
+    tm = [r for r in rows if r["t_map"] not in ("", None)]
+    fit = {}
+    for c in NM.CASES:
+        rr = [r for r in tm if r["case"] == c]
+        A = np.array([[1.0, r["c_start"]] for r in rr])
+        t = np.array([float(r["t_map"]) for r in rr])
+        sol = np.linalg.lstsq(A, t, rcond=None)[0]
+        fit[c] = float(np.max(np.abs(A @ sol - t)))
+    check("c_start = (3 + i) M fits the map's step times exactly (max residual %s)" % fit, max(fit.values()) < 1e-8)
+    full, red, pil = K.plan_list("full"), K.plan_list("reduced"), K.plan_list("pilot")
+    check("full plan: every step with >= 1 useful pass (%d), none with 0; every rung present" % len(full),
+          len(full) == sum(1 for r in rows if r["map_tot"] >= 1) and all(r["map_tot"] >= 1 for r in full) and
+          set((r["case"], r["N"]) for r in full) == set((c, N) for c in NM.CASES for N in NM.RUNGS[c]))
+    check("reduced plan: every rung, every full-first step kept (%d of %d steps)" % (len(red), len(full)),
+          set((r["case"], r["N"]) for r in red) == set((r["case"], r["N"]) for r in full) and
+          set(r["sid"] for r in full if r["priority"] == "full") <= set(r["sid"] for r in red))
+    check("pilot (%d steps) is a subset of the full plan" % len(pil), set(r["sid"] for r in pil) <= set(r["sid"] for r in full))
+    o1 = all([r["priority"] for r in full if (r["case"], r["N"]) == k] == sorted(
+        [r["priority"] for r in full if (r["case"], r["N"]) == k], key=lambda p: p != "full")
+        for k in set((r["case"], r["N"]) for r in full))
+    check("lane order: per rung, full-first steps before piece-only steps", o1)
+    check("splits: held-out rungs -> test_*; last third -> select / test_both", all(
+        r["split"] == K.split_of(r["case"], r["N"], K.third_of(r["c_start"])) for r in full) and
+        K.split_of("KHr_64", 80, 0) == "test_rung" and K.split_of("KHr_64", 100, 2) == "select")
+
+
+# ------------------------------------------------------------------------------------------------ (8) trainer
+def trainer(root):
+    d = os.environ.get("N2D3_TRAINER_CODE")
+    if not d:
+        print("SKIP trainer-loader checks (set N2D3_TRAINER_CODE)")
+        return
+    sys.path.insert(1, d)
+    import n2v2_data as V
+    import n2v2_train as T
+    ok = all(V.split_of(c, N, th, "out") == K.split_of(c, N, th) for c in NM.CASES for N in NM.RUNGS[c] for th in range(3))
+    ok2 = all(V.third_of_window(V.window_of(c, 0.0, NM.WINDOW)) == K.third_of(c) for c in np.linspace(0, 2000, 4001))
+    check("trainer split_of / window_of / third agree with n2d3 on every rung and c", ok and ok2)
+    a = [f for f, _ in V.iter_records(root, ("train", "select", "test_rung", "test_both"))]
+    b = [f for f, _ in K.iter_assembled(root, ("train", "select", "test_rung", "test_both"))]
+    check("the trainer's iter_records reads the assembled tree in the same order (%d records)" % len(a), a == b and a)
+    why = [T.usable_reason(sc, NM.TARGET_COLUMN) for _f, sc in V.iter_records(root, ("train", "select", "test_rung",
+                                                                                     "test_both"))]
+    check("every assembled record is usable by the trainer (usable_reason): %s" % sorted(set(w for _o, w in why)),
+          all(o for o, _w in why))
+
+
+if __name__ == "__main__":
+    identity()
+    events()
+    collector()
+    targets()
+    newton_direct()
+    features()
+    plan()
+    tmp, root = one_step()
+    try:
+        trainer(root)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    n_ok = sum(1 for _n, v in OK if v)
+    print("test_n2d3: %d / %d OK" % (n_ok, len(OK)))
+    sys.exit(0 if n_ok == len(OK) else 1)

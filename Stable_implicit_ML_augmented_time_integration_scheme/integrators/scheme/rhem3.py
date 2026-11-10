@@ -877,6 +877,9 @@ class RHEM3(R2.RHEM2):
                                                          # fallback piece (start state, h, the L point of the stopping pass,
                                                          # accepted state, nu); the numerics never read it.  None = off
         self._last_piece_stop = None
+        self.pass_hook = None                            # record only (NN2 data v3, spec NN2_DATA_V3): callable(dict) at
+                                                         # every stop_v3 solve begin / pass / end (full attempts and fallback
+                                                         # pieces); the numerics never read it.  None = off (bit-identical)
         self._kern = self._build_kernels()
 
     # ------------------------------------------------------------------------------------------- kernels (jitted on jax)
@@ -2959,6 +2962,8 @@ class RHEM3(R2.RHEM2):
         g = G(u)
         nd_prev, nform = None, 0
         self._att = {"loop": "v3 " + attempt, "corr": hist, "fail_corr": None}
+        if self.pass_hook is not None:                   # record only
+            self.pass_hook(dict(ev="begin", kind="full", attempt=attempt, u0=u, h=float(h), t1=float(tn1), nu=float(nu)))
         try:
             for it in range(PASS_CAP):
                 self.cnt.d["n_corr"] += 1
@@ -2975,6 +2980,7 @@ class RHEM3(R2.RHEM2):
                     self.v3cnt["n_reject_nonfinite"] += 1
                     ent["test"] = ent["reject"] = "rate_nonfinite"
                     raise _Reject("rate_nonfinite", it, nd)
+                uk = u                                   # record only: the iterate of pass k (pass_hook)
                 u = u + d
                 self._last_iter = u
                 self._V("axpy", n)
@@ -2987,6 +2993,9 @@ class RHEM3(R2.RHEM2):
                     ent["test"] = ent["reject"] = "diverged"
                     raise _Reject("diverged", it)
                 act, kind = self._v3_decide(it, nd, nu, q, floor, e_ref)
+                if self.pass_hook is not None:           # record only
+                    self.pass_hook(dict(ev="pass", kind="full", k=it, u=uk, d=d, nd=nd, nu=float(nu), q=q, act=act,
+                                        test=kind))
                 if act == "stop":
                     ent["test"] = ent["stop"] = kind
                     self.v3cnt["n_stop_" + kind] += 1
@@ -2998,6 +3007,8 @@ class RHEM3(R2.RHEM2):
                     self._pending_formula_stop = float(fac_g7(q) * nd) if q is not None else float(nd)   # record only
                     st["npass_step"] = it + 1
                     st["refreshed"] = nform
+                    if self.pass_hook is not None:       # record only
+                        self.pass_hook(dict(ev="end", kind="full", ok=True, reason=kind, u=u))
                     return u
                 if act == "reject":
                     ent["test"] = ent["reject"] = kind
@@ -3014,6 +3025,8 @@ class RHEM3(R2.RHEM2):
         except _Reject as ex:
             att["reason"] = getattr(ex, "kind", "v3")
             st["refreshed"] = nform
+            if self.pass_hook is not None:               # record only
+                self.pass_hook(dict(ev="end", kind="full", ok=False, reason=att["reason"], u=None))
             raise
 
     def _piece_v3(self, u0, t0, h, u, nu, G, setup, plog, pl0, pt0):
@@ -3028,6 +3041,9 @@ class RHEM3(R2.RHEM2):
                 "e_ref_src": "none (v3: no piece relative stop)"}
         passes = slog["v3_passes"] = []
         nd_prev, nform = None, 0
+        if self.pass_hook is not None:                   # record only
+            self.pass_hook(dict(ev="begin", kind="piece", u0=u0, uP=u, t0=float(t0), h=float(h), nu=float(nu),
+                                depth=int(getattr(self, "_pdepth", 0) or 0)))
         try:
             setup(u)                                     # pass 0: L at the piece's initial iterate
             Lpt = u
@@ -3051,12 +3067,16 @@ class RHEM3(R2.RHEM2):
                     self.v3cnt["n_reject_nonfinite"] += 1
                     ent["test"] = "reject_nonfinite"
                     raise _OneStepFail("start corrections diverged (v3: non-finite |D|)")
+                uk = u                                   # record only: the iterate of pass k (pass_hook)
                 u = u + du
                 if not bool(p.xp.all(p.xp.isfinite(u))):
                     self.v3cnt["n_reject_nonfinite"] += 1
                     ent["test"] = "reject_nonfinite"
                     raise _OneStepFail("start corrections diverged")
                 act, kind = self._v3_decide(it, nd, nu, q, floor, None)
+                if self.pass_hook is not None:           # record only
+                    self.pass_hook(dict(ev="pass", kind="piece", k=it, u=uk, d=du, nd=nd, nu=float(nu), q=q, act=act,
+                                        test=kind))
                 if act == "stop":
                     ent["test"] = kind
                     slog["stop_kind"] = kind
@@ -3073,6 +3093,8 @@ class RHEM3(R2.RHEM2):
                         slog["stop_value"] = [nd, None, nd, floor * nu]
                         self._piece_rec(slog, True, nform, None, t0, h, u, pl0, pt0)
                         self.piece_log[-1]["v3_passes"] = list(passes)
+                    if self.pass_hook is not None:       # record only
+                        self.pass_hook(dict(ev="end", kind="piece", ok=True, reason=kind, u=u))
                     return u
                 if act == "reject":
                     ent["test"] = "reject_" + kind
@@ -3096,6 +3118,8 @@ class RHEM3(R2.RHEM2):
             if plog:
                 self._piece_rec(slog, False, nform, str(ex)[:120], t0, h, None, pl0, pt0)
                 self.piece_log[-1]["v3_passes"] = list(passes)
+            if self.pass_hook is not None:               # record only
+                self.pass_hook(dict(ev="end", kind="piece", ok=False, reason=str(ex)[:120], u=None))
             raise
 
     def _g7_solves(self, ent, sl):
