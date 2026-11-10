@@ -53,3 +53,21 @@ t = 0, synthetic end-to-end render with a stub ffmpeg), plot venv + ffmpeg; stop
 **Tests** (`code/test_vortfull.py`, laptop): IC builders (shapes, heater values, KH / TGV vs stored t = 0), the step
 schedule (n dt + dt_last = t0), end-to-end render on synthetic states (frame order, per-segment canvas numbers, vmax
 over all frames, 4 stills, PNG-only stills folder, resume skip): ALL OK.
+
+## D2 (9 Nov): deploy attempt, status, submit line (NOT submitted; Sanaa decides)
+- Commit b053e518 pushed (branch vort-movies-t0-20261109). Deploy to `~/s5_trees/b053e518` via the safe wrapper: the
+  transfer hit the wrapper's 90 s default timeout (rc 124), and right after the ORCD control socket was down (rc 99).
+  STOP per the ORCD rule: no DEPLOY OK, CPU dry run NOT submitted. To finish once the socket is back
+  (`wsl -e ssh -fN orcdw`): redeploy the same commit with the transfer timeout passed into WSL
+  (`deploy_safe.sh --wt <worktree> --ref b053e518 --dest s5_trees/b053e518`, wrapper call
+  `wsl.exe -e env ORCD_TIMEOUT=1800 bash orcd_safe.sh`), check `DEPLOY OK 390 files`, then the CPU dry run:
+
+      T=$HOME/s5_trees/b053e518/Stable_implicit_ML_augmented_time_integration_scheme
+      mkdir -p /orcd/pool/005/sanaamz/S5_3d/vorticity_movies_from_t0_20261109/logs
+      cd $T/experiments/S5_3d/plots_vorticity_samples && sbatch --export=ALL,S5_CODE_ROOT=$T vmt0_dry.slurm
+
+- The GPU job (exact submit line, after a passing dry run):
+
+      T=$HOME/s5_trees/b053e518/Stable_implicit_ML_augmented_time_integration_scheme; mkdir -p /orcd/pool/005/sanaamz/S5_3d/vorticity_movies_from_t0_20261109/logs && cd $T/experiments/S5_3d/plots_vorticity_samples && sbatch --export=ALL,S5_CODE_ROOT=$T vmt0.slurm
+
+- Submissions: dry run = 3rd of 5, GPU job = 4th of 5 (2 used: 28521298, 28534605).
