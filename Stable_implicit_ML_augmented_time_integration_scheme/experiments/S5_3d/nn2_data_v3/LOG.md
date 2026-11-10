@@ -94,3 +94,33 @@ Spec file not edited (lanes never edit specs): these rulings resolve open choice
   for the toy lane only and restores it on exit. New check test_n2d3.restart_toy: the restart test's toy lane must give
   > 13 records and leave the ruling on (fails on e18c7ea9: 0 records). Laptop: test_n2d3 71/71 (no trainer extract);
   n2d3_restart_test 12/12 (phase C is POSIX-only, skipped on Windows; 80 records in the reference lane).
+
+## D5. 10 Nov evening: Sanaa's ruling: NO polish requirement (supersedes ruling 2 of D3); pilot rerun as run_pilot2
+- Why: pilot 28630019 (tree s5_trees/86eeec09, out run_pilot) completed rc 0 in 12.6 min but kept 3 records of 48
+  useful passes: 45 were dropped because the FD map, continued from the Newton root, stalls at ~1e-11 to 3e-11 and
+  never polishes it to 1e-12. Almost every solve was routed to Newton. The one diagnostic (TGV N 65 s031): Newton res
+  1.3e-13, gap / nu 1.0e-12 against the Picard target.
+- Change: n2d3_names.NEWTON_POLISH_REQUIRED = False. Label rule now in effect (n2d3_core.solve_target):
+  1. Picard route unchanged: continuation root (converged to |d|/nu <= 1e-12, or a stall / cap accepted at <= 1e-11).
+  2. Newton route: the root is used ONLY when Newton converged by its own test |Phi(u) - u| <= NEWTON_TOL (1 + |u|),
+     NEWTON_TOL = 1e-11 (ustar_of returns no root otherwise; solve_target now also refuses a returned iterate whose
+     info is not converged). Then: polish CONVERGED to 1e-12 -> the polished root (route +fd_polish); otherwise the
+     Newton ROOT itself (route +newton_root). A stalled / accepted polish iterate is never the label (the old False
+     branch would have used it: fixed).
+  3. Newton not converged / no root -> no label; records dropped and counted (reason in dropped[]).
+  NEWTON_POLISH_REQUIRED True still restores ruling 2 (tested).
+- Stored per record (scalars): target_route, target_label, target_newton_converged / _res / _tol, target_polish_status /
+  _best (reached level) / _passes, target_polish_gap_over_nu (Newton root vs the polish's best iterate, now computed
+  even when the polish is not accepted), target_cont_status / _best, target_cont_gap_over_nu (Newton root vs the
+  continuation's best iterate, when the continuation ran and failed), target_diag_gap_over_nu (pilot diag, Picard
+  route), newton_polish_required. The summary gains a per-solve target table (md/N2D3_SUMMARY.md).
+- Continuation -> Newton rule (UNCHANGED, reported): a solve the scheme ended 'diverged' goes to Newton directly. A
+  'converged' / 'cut' / 'capped' solve is continued with its own map (from u_acc / the last iterate, L at the iterate,
+  tight solves, <= 120 passes) and goes to Newton when the continuation is not accepted: accepted = |d|/nu <= 1e-12, or
+  'stalled' (no new minimum by > 0.1 % in 4 passes) / 'cap' with best |d|/nu <= 1e-11. Not accepted = best > 1e-11 at
+  a stall / cap, 'diverged' (from the 3rd continuation pass |d|/nu > 10 x best, or a stall whose last 4 passes all grew
+  and end above 2 x best), or nonfinite. A map floor at 1e-11 to 3e-11 therefore sends converged solves to Newton.
+- Tests: test_n2d3.py 79/79 on the laptop (no trainer extract; ruling-2 checks replaced by 10 Nov checks: converged
+  polish -> polished root; stalled / accepted / failed polish -> the Newton root itself; non-converged Newton -> dropped;
+  no root -> dropped; end-to-end toy: Newton-routed solves labelled +newton_root with residual <= tol, no 'not polished'
+  drops; ruling 2 still selectable). The restart-test toy lane is unaffected (its lift is now a no-op).

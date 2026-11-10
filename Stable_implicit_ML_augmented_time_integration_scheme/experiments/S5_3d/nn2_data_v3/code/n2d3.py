@@ -415,6 +415,31 @@ def summary(_a=None):
         for sm, sid, g in gaps:
             L.append("| %s | %s | %s | %s | %s | %s |" % (sm, sid, g.get("converged"), fmt(g.get("res")),
                                                          fmt(g.get("gap_over_nu")), fmt(g.get("wall_s"))))
+    # per solve with records (Sanaa 10 Nov: label route, Newton residual, polish status + reached level, gaps)
+    L += ["", "## Targets per solve (every solve that had useful passes; never pooled)", "",
+          "label: picard = continuation root; newton_root = the converged Newton root itself (polish not required, "
+          "Sanaa 10 Nov); fd_polish = Newton root polished to 1e-12. Newton res = |Phi(u) - u| / (1 + |u|). "
+          "cont / polish best = the lowest |d| / nu the FD map reached. gaps / nu: Newton root vs the continuation's "
+          "best iterate (cont), vs the polish's best iterate (polish), Picard root vs a diagnostic Newton (diag).", "",
+          "| case | N | step | solve | kind | solve status | useful kept | records | dropped | route | cont status | "
+          "cont best | Newton conv | Newton res | polish status | polish best | gap cont | gap polish | gap diag |",
+          "|" + "---|" * 19]
+    for d in sorted(dn, key=lambda d: (d["plan"]["case"], -int(d["plan"]["N"]), d["sample"])):
+        drop_n = {}
+        for x in d["dropped"]:
+            drop_n[str(x["solve"])] = drop_n.get(str(x["solve"]), 0) + int(x["n"])
+        for sv in d["solves"]:
+            t = d["targets"].get(str(sv["id"]))
+            if t is None:
+                continue
+            c, nw, po = t.get("cont") or {}, t.get("newton") or {}, t.get("polish") or {}
+            nd_ = drop_n.get(str(sv["id"]), 0)
+            L.append("| %s | %d | %s | %d | %s | %s | %d | %d | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+                d["plan"]["case"], int(d["plan"]["N"]), d["sample"], sv["id"], sv["kind"], sv["status"], sv["kept"],
+                sv["kept"] - nd_, nd_, t.get("route") if t.get("ok") else "DROPPED (%s)" % t.get("route"),
+                c.get("status", "-"), fmt(c.get("best")), nw.get("converged", "-"), fmt(nw.get("res")),
+                po.get("status", "-"), fmt(po.get("best")), fmt(t.get("cont_gap_over_nu")),
+                fmt(t.get("polish_gap_over_nu")), fmt((t.get("diag_newton") or {}).get("gap_over_nu"))))
     os.makedirs(os.path.join(out, "md"), exist_ok=True)
     with open(os.path.join(out, "md", "N2D3_SUMMARY.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(L) + "\n")

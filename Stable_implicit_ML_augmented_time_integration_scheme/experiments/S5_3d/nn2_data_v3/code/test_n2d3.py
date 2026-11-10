@@ -515,25 +515,60 @@ def rulings():
     check("ruling 6: 'predictor' rule (old ruling c) still selectable; no useful pass -> predictor",
           K.newton_start(s0, "predictor")[1] == "predictor" and
           K.newton_start(dict(s0, _uuse=None), "last_useful")[1] == "predictor")
-    # ruling 2: Newton labels only when polished to 1e-12
+    # Sanaa 10 Nov (supersedes ruling 2): no polish requirement; label = the converged Newton ROOT itself unless the
+    # polish CONVERGED to 1e-12 (then the polished root); never a partially polished (stalled / accepted) map iterate
     xs = np.ones(3)
     s = dict(id=0, kind="full", status="diverged")
 
     def nw(_s):
-        return xs, dict(converged=True)
+        return xs, dict(converged=True, res=1e-13)
 
-    def pol(status):
-        return lambda u: ((u if status != "failed" else None), dict(status=status, gap_over_nu=1e-12))
-    rs = {st: K.solve_target(dict(s), lambda _s: (None, {}), nw, polish=pol(st)) for st in
-          ("converged", "stalled_accepted", "cap_accepted", "failed")}
-    check("ruling 2: a Newton root is a label only if the FD-map polish CONVERGED to 1e-12 (%s); stalled / capped "
-          "acceptances and failures -> dropped with a reason" % {k: (v[0] is not None, v[1]["route"]) for k, v in rs.items()},
-          NM.NEWTON_POLISH_REQUIRED and rs["converged"][0] is not None and
-          rs["converged"][1]["route"] == "newton_exact+fd_polish" and
-          all(rs[k][0] is None and not rs[k][1]["ok"] and "not polished" in rs[k][1]["dropped_reason"]
-              for k in ("stalled_accepted", "cap_accepted", "failed")))
+    def nw_nc(_s):                                    # a non-converged Newton that still hands back its last iterate
+        return xs * 3.0, dict(converged=False, res=1e-6)
+
+    def pol(status):                                  # the polish moves the iterate (0.5 u): distinguishable from u
+        return lambda u: ((0.5 * u if status in ("converged", "stalled_accepted", "cap_accepted") else None),
+                          dict(status=status, best=(1e-13 if status == "converged" else 2e-11), gap_over_nu=1e-12))
+    sts = ("converged", "stalled_accepted", "cap_accepted", "stalled", "failed")
+    rs = {st: K.solve_target(dict(s), lambda _s: (None, {}), nw, polish=pol(st)) for st in sts}
+    check("10 Nov ruling: NEWTON_POLISH_REQUIRED is False", NM.NEWTON_POLISH_REQUIRED is False)
+    check("10 Nov ruling: polish CONVERGED -> the polished root (route +fd_polish) (%s)" % rs["converged"][1]["route"],
+          rs["converged"][1]["ok"] and np.array_equal(rs["converged"][0], 0.5 * xs) and
+          rs["converged"][1]["route"] == "newton_exact+fd_polish")
+    check("10 Nov ruling: polish not converged (stalled / cap accepted at 1e-11, stalled, failed) -> the Newton ROOT itself "
+          "is kept, never the polish iterate (%s)" % {k: (v[1]["route"], None if v[0] is None else float(v[0][0]))
+                                                       for k, v in rs.items()},
+          all(rs[k][1]["ok"] and np.array_equal(rs[k][0], xs) and rs[k][1]["route"] == "newton_exact+newton_root" and
+              rs[k][1]["map"] == "exact J.f" and "dropped_reason" not in rs[k][1] for k in sts[1:]))
+    check("10 Nov ruling: the polish status and reached level are kept in the target info (%s)" % {
+        k: (v[1]["polish"].get("status"), v[1]["polish"].get("best")) for k, v in rs.items()},
+          all(rs[k][1]["polish"]["status"] == k and rs[k][1]["polish_gap_over_nu"] == 1e-12 for k in sts))
     u_np, i_np = K.solve_target(dict(s), lambda _s: (None, {}), nw, polish=None)
-    check("ruling 2: no polish available -> dropped (never an exact-J.f-only label)", u_np is None and not i_np["ok"])
+    check("10 Nov ruling: no polish available -> the converged Newton root (%s)" % i_np["route"],
+          i_np["ok"] and np.array_equal(u_np, xs) and i_np["route"] == "newton_exact+newton_root")
+    u_nc, i_nc = K.solve_target(dict(s), lambda _s: (None, {}), nw_nc, polish=pol("converged"))
+    check("10 Nov ruling: Newton NOT converged -> no label, dropped with a reason (even if it returned an iterate): %s" %
+          i_nc.get("dropped_reason"), u_nc is None and not i_nc["ok"] and "not converged" in i_nc["dropped_reason"])
+    u_nb, i_nb = K.solve_target(dict(s), lambda _s: (None, {}), lambda _s: (None, dict(converged=False)),
+                                polish=pol("converged"))
+    check("10 Nov ruling: Newton found no root -> dropped", u_nb is None and not i_nb["ok"])
+    cb = np.ones(3) * 1.1                            # continuation failed but had a best iterate: gap reported
+    u_g, i_g = K.solve_target(dict(s, status="converged"), lambda _s: (None, dict(status="stalled", best=2e-11,
+                                                                                    _best_u=cb)),
+                              nw, polish=pol("stalled"), gap=lambda a, b: float(np.abs(a - b).max()))
+    check("10 Nov ruling: continuation stalled -> Newton root, gap to the continuation's best iterate recorded (%s, %s)"
+          % (i_g["route"], i_g.get("cont_gap_over_nu")),
+          i_g["route"] == "newton_exact_after_continuation+newton_root" and abs(i_g["cont_gap_over_nu"] - 0.1) < 1e-12
+          and "_best_u" not in i_g["cont"] and np.array_equal(u_g, xs))
+    keep_req = NM.NEWTON_POLISH_REQUIRED
+    NM.NEWTON_POLISH_REQUIRED = True
+    try:
+        r2 = {st: K.solve_target(dict(s), lambda _s: (None, {}), nw, polish=pol(st)) for st in sts}
+    finally:
+        NM.NEWTON_POLISH_REQUIRED = keep_req
+    check("ruling 2 still selectable (NEWTON_POLISH_REQUIRED True): only a CONVERGED polish labels, else dropped",
+          r2["converged"][1]["ok"] and all(r2[k][0] is None and "not polished" in r2[k][1]["dropped_reason"]
+                                           for k in sts[1:]))
     # ruling 6 wired through run_step: the Newton solver receives the last useful iterate (pilot diag path)
     seen = []
 
@@ -549,13 +584,22 @@ def rulings():
         check("ruling 6 in run_step: every Newton call starts from its solve's last useful iterate (%s)" % seen, ok)
         rt = {k: v.get("route") for k, v in dn["targets"].items()}
         dr = [x for x in dn["dropped"] if "not polished" in str(x.get("reason"))]
-        check("ruling 2 end to end (toy, whose FD-map floor ~4e-11 cannot reach 1e-12): the Newton-routed solve's records "
-              "are DROPPED with the reason, never labelled by the exact-J.f root (routes %s, dropped %s)" % (
-                  rt, [(x["solve"], x["n"]) for x in dr]),
-              all((v or "").startswith("picard") or v.endswith("+fd_polish") or v.endswith("+unpolished_dropped")
-                  for v in rt.values()) and all(
-                  dn["targets"][str(x["solve"])]["route"].endswith("+unpolished_dropped") for x in dr) and
+        nr = [k for k, v in rt.items() if (v or "").endswith("+newton_root")]
+        recs = [K.read_scalars(os.path.join(K.step_dir(tmp, dn["sample"]), f)) for f in dn["records"]]
+        rn = [r for r in recs if str(r.get("target_route")).endswith("+newton_root")]
+        check("10 Nov ruling end to end (toy, FD-map floor ~4e-11 cannot reach 1e-12): the Newton-routed solves are "
+              "labelled by the converged Newton root (routes %s, newton_root records %d of %d, 'not polished' drops %d)" % (
+                  rt, len(rn), len(recs), len(dr)),
+              not dr and nr and rn and all((v or "").startswith("picard") or v.endswith("+fd_polish") or
+                                           v.endswith("+newton_root") for v in rt.values()) and
               dn["n_records"] + dn["n_dropped"] == dn["kept"]["full"] + dn["kept"]["piece"])
+        check("10 Nov ruling: every Newton-root record stores route, Newton residual (<= tol), polish status + level and "
+              "the polish gap (%s)" % [(r.get("target_newton_res"), r.get("target_polish_status"),
+                                        r.get("target_polish_best"), r.get("target_polish_gap_over_nu")) for r in rn[:2]],
+              all(r.get("target_newton_converged") and r.get("target_newton_res") is not None and
+                  r["target_newton_res"] <= r["target_newton_tol"] and r.get("target_polish_status") is not None and
+                  r.get("target_polish_best") is not None and r.get("target_polish_status") != "converged" and
+                  r.get("newton_polish_required") is False and "target_label" in r for r in rn))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -572,7 +616,7 @@ def restart_toy():
         rc = RT.lane(tmp)
         n = sum(json.load(open(os.path.join(K.step_dir(tmp, p["sid"]), "DONE.json")))["n_records"] for p in RT.PLAN)
         check("restart-test toy lane: rc %d, %d records > 13 (the phase-A kill trigger); polish ruling restored (%s)" % (
-            rc, n, NM.NEWTON_POLISH_REQUIRED), rc == 0 and n > 13 and NM.NEWTON_POLISH_REQUIRED is keep is True)
+            rc, n, NM.NEWTON_POLISH_REQUIRED), rc == 0 and n > 13 and NM.NEWTON_POLISH_REQUIRED is keep)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

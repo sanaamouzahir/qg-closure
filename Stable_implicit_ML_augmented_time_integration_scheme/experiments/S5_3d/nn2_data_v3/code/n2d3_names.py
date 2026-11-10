@@ -58,7 +58,13 @@ NEWTON_START = "last_useful"         # RULING 6 (Sanaa 9 Nov night): Newton star
 # RULING 2 (Sanaa 9 Nov night): a Newton (exact-J.f) root is a label ONLY if the scheme's own FD-J.f map, continued from
 # it, CONVERGES to |d| / nu <= PICARD_TOL = 1e-12 (status 'converged'; a stall accepted at 1e-11 is NOT enough);
 # otherwise the solve's records are DROPPED and counted (no exact-J.f-only labels)
-NEWTON_POLISH_REQUIRED = True
+# RULING (Sanaa 10 Nov, supersedes ruling 2 above): NO polish requirement.  The pilot (job 28630019) kept 3 of 48 useful
+# passes: the FD map stalls at ~1e-11 to 3e-11 and never polishes a Newton root to 1e-12.  Label of a Newton-routed solve:
+#   polish CONVERGED (|d| / nu <= PICARD_TOL)  -> the polished root (route ...+fd_polish)
+#   otherwise                                 -> the Newton ROOT itself (route ...+newton_root), never a partially
+#                                                polished map iterate (a stall accepted at 1e-11 is NOT used)
+#   Newton not converged (its own residual > NEWTON_TOL (1 + |u|))  -> no label, records dropped and counted
+NEWTON_POLISH_REQUIRED = False
 TARGET_COLUMN = "y_fd_tight"         # the trainer's column: (u* - u_k - d_tight) / max|d_k|  (d_tight = Psi(u_k) - u_k,
 #                                      tight solves, L at u_k); y_fd = (u* - u_k - d_k) / max|d_k| kept beside it
 
