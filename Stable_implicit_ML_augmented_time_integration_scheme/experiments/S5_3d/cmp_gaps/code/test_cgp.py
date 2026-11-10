@@ -68,8 +68,19 @@ def main():
                (len(warm) == len(cases)) if part == "lq" else not warm)
             ok("%s: RK3 / RK4 never warm" % part, not any("--search-start" in x for c in cases for s in ("rk3", "rk4")
                                                            for x in T["cmp:%s:%s" % (c, s)]["cmds"]))
-            blob = json.dumps(cfg)
+            # dry run 28634524: on ORCD the temp dir itself lies under /home or /orcd; strip the inputs (d) first
+            blob = json.dumps(cfg).replace(json.dumps(d)[1:-1], "<INPUT>").replace(d, "<INPUT>")
             ok("%s: no hard-coded /orcd or /home path in the config" % part, "/orcd" not in blob and "/home/" not in blob)
+            cp = os.path.join(d, "cfg_%s.json" % part)
+            json.dump(cfg, open(cp, "w"))
+            sim = os.path.join(d, "sim_%s" % part)
+            os.makedirs(sim, exist_ok=True)
+            import subprocess
+            sch = os.path.join(CG.S5, "lean_two_jobs", "code", "ltj_sched.py")
+            pr = subprocess.run([sys.executable, "-B", sch, "preflight", "--config", cp, "--sim", sim],
+                                capture_output=True, text=True, env=dict(os.environ, XLA_PYTHON_CLIENT_PREALLOCATE="false"))
+            ok("%s: ltj_sched preflight accepts the config on a simulated card (rc %s %s)" % (
+                part, pr.returncode, (pr.stdout + pr.stderr).strip()[-160:]), pr.returncode == 0)
             if part == "lq":
                 ok("lq: SHC setup -> prices (exclusive) -> ref", T["prices:SHC_64"]["exclusive"] and
                    "setup:SHC_64" in T["ref:SHC_64"]["deps"] and T["ref:SHC_64"]["env"].get("LTJ_CASE_ROOT"))
@@ -140,6 +151,12 @@ def main():
         ok("a task with the wrong LTJ_JOB for its case -> rc 2", rc == 2)
     finally:
         shutil.rmtree(d, ignore_errors=True)
+    dry = open(os.path.join(os.path.dirname(CG.CODE), "cgp_dry.slurm"), encoding="utf-8").read()
+    body = open(os.path.join(CG.CODE, "cgp_body.sh"), encoding="utf-8").read()
+    # dry run 28634524: stage B ran the body's preflight on a CPU node without a simulated card -> nvidia-smi rc 9 -> rc 4
+    ok("dry run stage B gives the body a simulated card (LTJ_SIM_DIR) and the body passes it to preflight",
+       "LTJ_SIM_DIR=" in dry.split("# ---- B", 1)[1].split("# ---- C", 1)[0]
+       and "preflight --config" in body and "${LTJ_SIM_DIR:+--sim $LTJ_SIM_DIR}" in body.split("preflight --config", 1)[1][:200])
     n = sum(1 for _k, v in R if v)
     print("== test_cgp %d/%d" % (n, len(R)))
     return 0 if n == len(R) else 1

@@ -11,7 +11,8 @@
 #          CGP_SRC_WORK=<run_ltj2 work>,CGP_SRC_PRICES=<locked tables>,LQ_SRC_OUT=<run_ltj1t>,LQ_SRC_WORK=<run_ltj1t work>,
 #          LQ_CASE_ROOT=<run_ltj1t cases>,LQ_PRICES=<run_ltj1t prices> cgp_dry.slurm
 #   A  test_cgp.py on ORCD's python (patches, real rhem3 g10p preset, both task graphs, stage filter + idempotence)
-#   B  both job bodies to the preflight (CGP_STOP_AFTER_PREFLIGHT, no GPU check), twice (a requeue)
+#   B  both job bodies to the preflight (CGP_STOP_AFTER_PREFLIGHT, no GPU check, a SIMULATED card LTJ_SIM_DIR as
+#      ltj_dry / shc_dry: a CPU node has no nvidia-smi; dry run 28634524 failed here with rc 4), twice (a requeue)
 #   C  the REAL hq stage from run_ltj2 (read only) into the dry OUT, twice (requeue: nothing new); the lq stage
 #   D  armsmoke: hfa's real arms entry point, g10p_plain, TGV16 toy on CPU (row completed, preset g10p effective)
 #   E  real entry points of the job's task command lines (timeout; 77 = reached the E31 context, 124 = inside the first
@@ -42,7 +43,7 @@ cd "$CD"; $PY -B test_cgp.py > "$W/A.log" 2>&1; res "A test_cgp" $? 0; tail -1 "
 # ---- B
 for p in hq lq; do
   for k in 1 2; do
-    ( export CGP_DRY=1 LTJ_NO_GPU_CHECK=1 CGP_STOP_AFTER_PREFLIGHT=1 CGP_OUT=$W/$p/out CGP_POOL=$W/$p/pool
+    ( export CGP_DRY=1 LTJ_NO_GPU_CHECK=1 CGP_STOP_AFTER_PREFLIGHT=1 CGP_OUT=$W/$p/out CGP_POOL=$W/$p/pool LTJ_SIM_DIR=$W/$p/sim_$k
       [ $p = hq ] && export CGP_SRC_OUT CGP_SRC_WORK
       export CGP_PART=$p; source $CD/cgp_body.sh ) > "$W/B_${p}_$k.log" 2>&1
     res "B body $p to the preflight (pass $k)" $? 0
