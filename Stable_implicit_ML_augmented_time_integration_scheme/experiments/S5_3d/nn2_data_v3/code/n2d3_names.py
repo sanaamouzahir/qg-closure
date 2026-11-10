@@ -11,9 +11,10 @@ Q_LO, Q_HI = 0.4, 1.0                # a useful pass: clean q in [0.4, 1] ...
 K_MIN = 2                            # ... counted from pass 2 (q of pass k = |D_k| / |D_(k-1)|, the rate of Psi)
 # a pass whose |d_k| / nu is at or below the trainer's Picard-floor drop (v2.1 item 5: 3 x 3e-10) is NOT counted as useful
 # (it would be dropped by the trainer's filter and waste a slot); declared, open choice in the spec
-FLOOR_DROP = 3.0 * 3.0e-10
-FULL_PICK = "even"                   # a full attempt with more than BUDGET useful passes: BUDGET of them, evenly spread
-#                                      over the pass order ('first' = the first BUDGET); open choice in the spec
+FLOOR_DROP = 3.0 * 3.0e-10          # RULING 3 (Sanaa 9 Nov night): KEEP this exclusion (|d_k| / nu <= 9e-10 not counted)
+FULL_PICK = "even"                   # RULING 4 (Sanaa 9 Nov night): a full attempt with more than BUDGET useful passes
+#                                      gives BUDGET of them EVENLY SPREAD over its useful passes (first and last kept),
+#                                      not the first BUDGET
 
 # ---- sampling (Sanaa 9 Nov, binding): COVER EVERY RUNG of the useful-iteration map and, per rung, every time step where
 # ANY of the three old runs (MAP_RULES: old rule / smooth flux, new rule / smooth flux, old rule / production flux) had
@@ -25,6 +26,14 @@ MAP_RULES = ("old rule, smooth flux", "new rule, smooth flux", "old rule, produc
 MAP_RULE_MODEL = "new rule, smooth flux"      # the rule closest to g10p: its yields are the expected-record model
 PLAN_CSV = "plan_map_steps.csv"      # in experiments/S5_3d/nn2_data_v3/plan/ (all 681 map steps + their map yields)
 REDUCED_STRIDE = 2                   # the reduced fallback plan: every rung kept, every 2nd eligible step (even spread)
+# RULING 1 (Sanaa 9 Nov night): the REDUCED set (404 steps) runs first; the full set only after Sanaa has looked at it.
+# Default plan of every command = reduced; the job body refuses 'full' unless N2D3_FULL_APPROVED=1 is exported.
+DEFAULT_WHICH = "reduced"
+FULL_GUARD_ENV = "N2D3_FULL_APPROVED"
+# RULING 5 (Sanaa 9 Nov night): held-out split ~ half of the records, split by WHOLE STEP (a step's records are never in
+# two splits): the split is a property of the sampled step (its rung and the third of its start c), never of a record;
+# assemble refuses a sample whose records name two splits.
+SPLIT_UNIT = "step"
 # held-out rungs / thirds = the v2.1 trainer's (n2v2_names.HOLDOUT_RUNGS, VAL_THIRD): the split is a LABEL of each record
 HOLDOUT_RUNGS = {"KHr_64": (80, 50, 33, 20), "TGVL_64": (65, 40, 25)}
 N_THIRDS = 3
@@ -43,7 +52,13 @@ DIVERGE_FACTOR = 10.0                # a continuation pass k >= 2 with |d| / nu 
 #                                      a q > 1 below that is the map's noise floor (the stall rule decides)
 NEWTON_TOL = 1e-11                   # diverged solves: Newton-Krylov on u = Psi(u), L at u, J.f exact (v1 LOG D7)
 NEWTON_JF = "exact"
-NEWTON_START = "predictor"           # ruling c (27 Oct): from the predictor / the piece's initial iterate only, no retry
+NEWTON_START = "last_useful"         # RULING 6 (Sanaa 9 Nov night): Newton starts from the solve's LAST USEFUL ITERATE
+#                                      (u_k of its last useful pass before the first q > 1: the smallest-residual iterate of
+#                                      the contracting run), not the predictor (supersedes ruling c of 27 Oct here); no retry
+# RULING 2 (Sanaa 9 Nov night): a Newton (exact-J.f) root is a label ONLY if the scheme's own FD-J.f map, continued from
+# it, CONVERGES to |d| / nu <= PICARD_TOL = 1e-12 (status 'converged'; a stall accepted at 1e-11 is NOT enough);
+# otherwise the solve's records are DROPPED and counted (no exact-J.f-only labels)
+NEWTON_POLISH_REQUIRED = True
 TARGET_COLUMN = "y_fd_tight"         # the trainer's column: (u* - u_k - d_tight) / max|d_k|  (d_tight = Psi(u_k) - u_k,
 #                                      tight solves, L at u_k); y_fd = (u* - u_k - d_k) / max|d_k| kept beside it
 

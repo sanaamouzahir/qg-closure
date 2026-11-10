@@ -140,7 +140,7 @@ def _even(items, stride):
     return list(items[::max(1, int(stride))])
 
 
-def plan_list(which="full", cases=None, path=None):
+def plan_list(which=NM.DEFAULT_WHICH, cases=None, path=None):
     """[dict(case, N, M, step, c_start, c0, third, window, split, sid, priority, map_*)] in lane order.
     which: 'full' = every map step where ANY of the three rules had >= 1 useful pass, every rung (Sanaa 9 Nov); 'reduced' = every rung, all steps
     whose FULL attempt had useful passes (any rule) + every REDUCED_STRIDE-th of the piece-only steps; 'all' = every map step;
@@ -232,6 +232,7 @@ class Collector:
         s["_u0"] = ev.get("u0")                       # device refs (dropped at close unless the solve keeps records)
         s["_uP"] = ev.get("uP", ev.get("u0"))
         s["_dprev"], s["_ulast"], s["_uacc"], s["_lastpair"] = None, None, None, None
+        s["_uuse"], s["k_last_useful"] = None, None   # ruling 6: u_k of the solve's last useful pass (Newton start)
         self.solves.append(s)
         self.cur = s
 
@@ -254,13 +255,13 @@ class Collector:
 
     def _hostify(self, s):
         h = self.host
-        for k in ("_u0", "_uP", "_ulast", "_uacc"):
+        for k in ("_u0", "_uP", "_ulast", "_uacc", "_uuse"):
             if s.get(k) is not None and not isinstance(s.get(k), np.ndarray):
                 s[k] = h(s[k])
 
     def _drop_refs(self, s):
         if s["kind"] != "full" and not s["keep"]:
-            for k in ("_u0", "_uP", "_ulast", "_uacc"):
+            for k in ("_u0", "_uP", "_ulast", "_uacc", "_uuse"):
                 s[k] = None
         s["_dprev"] = None
 
@@ -305,6 +306,7 @@ class Collector:
             take = u_ok
             if u_ok:
                 s["useful_seen"] += 1
+                s["_uuse"], s["k_last_useful"] = ev["u"], k
                 if s["kind"] == "piece":
                     take = self.left is None or self.left > 0
             if take:
@@ -339,6 +341,7 @@ class Collector:
             out.append(dict(id=s["id"], kind=s["kind"], depth=s["depth"], h=s["h"], t0=s["t0"], nu=s["nu"],
                             status=s["status"], reason=s["reason"], npass=len(s["passes"]), useful_seen=s["useful_seen"],
                             kept=len(s["keep"]), full_candidates=s.get("n_cands"), rec_stopped_at=s["rec_stopped_at"],
+                            k_last_useful=s.get("k_last_useful"),
                             passes=s["passes"]))
         return out
 
@@ -407,18 +410,27 @@ def solve_target(s, cont, newton, log=None, polish=None):
         if u is not None:
             info["route"] = "newton_exact" if s["status"] == "diverged" else "newton_exact_after_continuation"
             info["map"] = "exact J.f"
+            up, pi = None, dict(status="no polish")
             if polish is not None:                      # one map for every label where it converges (review, 9 Nov)
                 t1 = time.perf_counter()
                 up, pi = polish(u)
                 info.update(polish={k: v for k, v in pi.items() if k != "series"}, wall_polish_s=time.perf_counter() - t1)
-                if up is not None:
-                    info["polish_gap_over_nu"] = float(pi.get("gap_over_nu")) if pi.get("gap_over_nu") is not None else None
-                    u, info["route"], info["map"] = up, info["route"] + "+fd_polish", "FD J.f (the scheme's)"
+                if pi.get("gap_over_nu") is not None:
+                    info["polish_gap_over_nu"] = float(pi.get("gap_over_nu"))
+            if up is not None and (pi.get("status") == "converged" or not NM.NEWTON_POLISH_REQUIRED):
+                u, info["route"], info["map"] = up, info["route"] + "+fd_polish", "FD J.f (the scheme's)"
+            elif NM.NEWTON_POLISH_REQUIRED:             # ruling 2 (9 Nov night): not polished to 1e-12 -> no label
+                info["dropped_reason"] = "Newton root not polished to %.0e by the scheme's FD map (polish %s)" % (
+                    NM.PICARD_TOL, pi.get("status"))
+                info["route"] += "+unpolished_dropped"
+                info["map"] = None
+                u = None
     elif info["route"] == "picard_psi":
         info["map"] = "FD J.f (the scheme's)"
     info["ok"] = u is not None
     if log is not None:
-        log("solve %d (%s, %s): target %s" % (s["id"], s["kind"], s["status"], info["route"] or "NONE (dropped)"))
+        log("solve %d (%s, %s): target %s" % (s["id"], s["kind"], s["status"],
+                                              info["route"] if u is not None else "NONE (dropped: %s)" % info["route"]))
     return u, info
 
 
@@ -507,7 +519,8 @@ def record_scalars(plan, s, r, tinfo, extra, sid, j):
                           else (tinfo.get("newton") or {}).get("res")),
               preset=NM.PRESET, budget=NM.BUDGET, q_band_useful=[NM.Q_LO, NM.Q_HI], k_min=NM.K_MIN,
               floor_drop=NM.FLOOR_DROP, target_column=NM.TARGET_COLUMN, cols=["y_fd", "y_fd_tight"], target_map=tinfo.get("map"),
-              target_polish_gap_over_nu=tinfo.get("polish_gap_over_nu"))
+              target_polish_gap_over_nu=tinfo.get("polish_gap_over_nu"),
+              target_newton_start=(tinfo.get("newton") or {}).get("start"), split_unit=NM.SPLIT_UNIT)
     sc.update({k: v for k, v in extra.items() if k not in sc})
     return sc
 
@@ -725,9 +738,14 @@ def assemble(out, root, log=print):
             continue
         with open(os.path.join(sd, sid, "DONE.json")) as fh:
             dn = json.load(fh)
+        sp_ = set()
         for rf in dn.get("records", []):
             f = os.path.join(sd, sid, rf)
             sc = read_scalars(f)
+            sp_.add(sc["split"])
+            if len(sp_) > 1 or (dn.get("plan") or {}).get("split", sc["split"]) != sc["split"]:
+                raise RuntimeError("assemble: sample %s has records in two splits %s (ruling 5: a step's records in ONE "
+                                   "split)" % (sid, sorted(str(x) for x in sp_ | {(dn.get("plan") or {}).get("split")})))
             groups.setdefault((sc["split"], sc["case"], int(sc["N"])), []).append((f, sc))
     tot = 0
     for (sp, case, N), recs in sorted(groups.items()):
@@ -747,7 +765,8 @@ def assemble(out, root, log=print):
                     stats=st, preset=NM.PRESET, holdout=list(NM.HOLDOUT_RUNGS.get(case, ())), budget=NM.BUDGET,
                     useful=dict(q=[NM.Q_LO, NM.Q_HI], k_min=NM.K_MIN, floor_drop=NM.FLOOR_DROP),
                     targets=dict(picard_tol=NM.PICARD_TOL, picard_cap=NM.PICARD_CAP, stall_accept=NM.STALL_ACCEPT,
-                                 newton_tol=NM.NEWTON_TOL, newton_jf=NM.NEWTON_JF, newton_start=NM.NEWTON_START),
+                                 newton_tol=NM.NEWTON_TOL, newton_jf=NM.NEWTON_JF, newton_start=NM.NEWTON_START,
+                                 newton_polish_required=NM.NEWTON_POLISH_REQUIRED), split_unit=NM.SPLIT_UNIT,
                     sources=sorted(set(os.path.basename(os.path.dirname(f)) for f, _ in recs)), finished=True,
                     utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         wjson(os.path.join(d, "meta.json"), meta)
@@ -794,7 +813,8 @@ def newton_exact(tsch, c, key):
         tsch.o["jf"] = NM.NEWTON_JF
     try:
         u, info = D.ustar_of(tsch, c, {}, key)
-        return u, dict(info, jf=NM.NEWTON_JF, tol=NM.NEWTON_TOL)
+        return u, dict(info, jf=NM.NEWTON_JF, tol=NM.NEWTON_TOL, start=c.get("start_name", "predictor"),
+                       start_k=c.get("start_k"))
     finally:
         D.NK_TOL = keep_tol
         if has:
@@ -812,6 +832,16 @@ def _step_fn(tsch, s, S, dev):
         setup(u)
         return -1.0 * G(u)
     return fn
+
+
+def newton_start(s, rule=None):
+    """ruling 6 (Sanaa 9 Nov night): (state, name, k) the Newton target solve starts from: 'last_useful' = u_k of the
+    solve's last useful pass (the Collector's _uuse; every solve with records has one); 'predictor' = the predictor /
+    the piece's initial iterate (the old ruling c); the predictor also when no useful iterate exists"""
+    rule = rule or NM.NEWTON_START
+    if rule == "last_useful" and s.get("_uuse") is not None:
+        return s["_uuse"], "last useful iterate", s.get("k_last_useful")
+    return s["_uP"], "predictor", 0
 
 
 def _no_start(_s):
@@ -873,12 +903,14 @@ def run_step(plan, out, make_sch, make_tsch, hist, t_q, dt, h_rk3, host, dev, ga
             t1 = time.perf_counter()
             fn = _step_fn(tsch, s, S, dev)
             start = s["_uacc"] if s["status"] == "converged" else s["_ulast"]
+            u_ns, ns_name, ns_k = newton_start(s)      # ruling 6: the last useful iterate (ustar_of starts from u_pred / uP)
             if s["kind"] == "full":
-                ctx = dict({k: S[k] for k in HIST_KEYS}, kind="three", u_pred=dev(s["_uP"]), h=float(s["h"]), u_next=None)
+                ctx = dict({k: S[k] for k in HIST_KEYS}, kind="three", u_pred=dev(u_ns), h=float(s["h"]), u_next=None,
+                           start_name=ns_name, start_k=ns_k)
                 un_feat = host(S["u"])
             else:
-                ctx = dict(kind="one", u0=dev(s["_u0"]), t0=float(s["t0"]), h=float(s["h"]), uP=dev(s["_uP"]),
-                           u_acc=(dev(s["_uacc"]) if s["_uacc"] is not None else None))
+                ctx = dict(kind="one", u0=dev(s["_u0"]), t0=float(s["t0"]), h=float(s["h"]), uP=dev(u_ns),
+                           u_acc=(dev(s["_uacc"]) if s["_uacc"] is not None else None), start_name=ns_name, start_k=ns_k)
                 un_feat = host(s["_u0"])
             key = "%s/solve%03d" % (sid, s["id"])
 
@@ -903,7 +935,7 @@ def run_step(plan, out, make_sch, make_tsch, hist, t_q, dt, h_rk3, host, dev, ga
             tinfos[s["id"]] = ti
             if ustar is None:
                 dropped.append(dict(solve=s["id"], kind=s["kind"], status=s["status"], n=len(s["keep"]),
-                                    reason="no root"))
+                                    reason=ti.get("dropped_reason") or "no root"))
                 continue
             t1 = time.perf_counter()
             us = np.asarray(host(ustar), dtype=np.float64)

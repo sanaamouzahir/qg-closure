@@ -56,3 +56,28 @@ n2d3.slurm: mit_preemptable, l40s:1, --time=04:00:00, --time-min=01:00:00, --req
     # full (670 samples, ~5-6 h wall at P = 6: two segments of the 4 h request, requeue resumes) -- after the pilot
     O=/orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_full; mkdir -p $O/log && cd $T/experiments/S5_3d/nn2_data_v3 && sbatch -o $O/log/%x.%j.log --export=ALL,N2D3_WHICH=full,N2D3_OUT=$O,S5_CODE_ROOT=$T n2d3.slurm
     # reduced fallback: the same with N2D3_WHICH=reduced and O=.../run_reduced
+
+## D3. 9 Nov night: Sanaa's six rulings (approved "yes" to all six; spec v0.2 section 9) implemented as the defaults
+Spec file not edited (lanes never edit specs): these rulings resolve open choices 1-5 and 7 of NN2_DATA_V3 v0.2 section
+9; the reviewer folds them into the next spec version. Also recorded in experiments/S5_3d/AUTONOMY_ORDERS_20261108.md.
+1. REDUCED set first (404 steps): n2d3_names.DEFAULT_WHICH = reduced (plan_list and every --which default); the job body
+   defaults N2D3_WHICH to reduced and refuses full unless N2D3_FULL_APPROVED=1 (after Sanaa has looked at the reduced).
+2. Newton labels only when polished to 1e-12: a Newton (exact-J.f) root becomes the label only if the scheme's own FD map
+   continued from it CONVERGES to |d|/nu <= 1e-12 (status converged; a stall accepted at 1e-11 is not enough). Otherwise
+   the solve's records are dropped and counted (dropped reason "Newton root not polished ...", route
+   "...+unpolished_dropped"). NEWTON_POLISH_REQUIRED = True. The Picard-continuation route is unchanged.
+   Consequence to watch in the first run: the toy's FD map stalls at ~4e-11 (all its Newton labels drop); v1 saw 3-D FD
+   NK stall at 3e-12 to 1.4e-11, so some 3-D Newton-routed solves may drop. The summary's dropped column counts them.
+3. Near-floor exclusion kept (|d_k|/nu <= 9e-10 not counted): unchanged default, now asserted by a test.
+4. More than 10 useful full-attempt passes: 10 evenly spread (first and last kept): unchanged default, now asserted.
+5. Held-out ~ half, split by WHOLE STEP: the split is a property of the sampled step (its rung and the third of its start
+   c), never of a record; held-out share of the expected records 0.47 (reduced) / 0.48 (full). assemble now refuses a
+   sample whose records name two splits. SPLIT_UNIT = step.
+6. Newton starts from the LAST USEFUL ITERATE: u_k of the solve's last useful pass (before its first q > 1), held by the
+   Collector (_uuse, k_last_useful in the solve summary); passed to ml3d/g7/data.ustar_of as u_pred / uP;
+   NEWTON_START = last_useful (supersedes ruling c of 27 Oct for this data). The Newton info records start and start_k.
+- Tests: test_n2d3.py 73/73 with the trainer extract of nn2-retrain-v2-20261109 (61 -> 73: 12 ruling checks; the
+  routing test now passes a converged polish; the pre-ruling end-to-end toy lifts the polish requirement for its own
+  run only, because the toy's FD floor cannot reach 1e-12, and the ruling-2 check shows the same toy step dropping).
+  n2d3_restart_test.py not run on the laptop this time (multi-process); the ORCD CPU dry run is the authority.
+- Trainer side (branch nn2-retrain-v2-20261109): the v2.1 cross-L rule fixed for g10p (see that branch's LOG D5).

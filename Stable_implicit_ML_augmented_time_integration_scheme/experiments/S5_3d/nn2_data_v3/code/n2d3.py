@@ -5,7 +5,7 @@ tree under the Collector (n2d3_core: at most 10 useful passes, full attempt firs
 the records, and is marked done.  Thin: the case, smooth flux, scheme wiring = the phase-1 driver g10p.py (wire,
 make_scheme), unchanged.  All numerics of the data: n2d3_core.py; every number: n2d3_names.py.
 Commands
-  python -B n2d3.py plan [--which pilot|full]               the sampling table and totals (no jax)
+  python -B n2d3.py plan [--which pilot|reduced|full]       the sampling table and totals (no jax; default reduced)
   python -B n2d3.py makeplan --map-dir D                    freeze the useful-iteration map into plan/plan_map_steps.csv
   <jax py> -B n2d3.py lane --case C --which pilot|full|reduced|all [--diag-both]   every planned step of case C (resumable)
   <jax py> -B n2d3.py smoke                                 ONE pilot step (KH N 100, step 33) end to end + diag
@@ -428,7 +428,7 @@ def main(argv=None):
                                     "pcount"))
     ap.add_argument("--wid", default="0")
     ap.add_argument("--case", default=None)
-    ap.add_argument("--which", default="full", choices=("pilot", "full", "reduced", "all"))
+    ap.add_argument("--which", default=NM.DEFAULT_WHICH, choices=("pilot", "full", "reduced", "all"))   # ruling 1: reduced
     ap.add_argument("--map-dir", default=None)
     ap.add_argument("--diag-both", action="store_true")
     ap.add_argument("--out", default=None)

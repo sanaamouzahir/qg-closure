@@ -251,14 +251,15 @@ def targets():
     def nw_bad(_s):
         calls.append("n")
         return None, dict(converged=False)
-    r = [K.solve_target(dict(s), cont_ok, nw_ok)[1]["route"]]
-    r.append(K.solve_target(dict(s), cont_bad, nw_ok)[1]["route"])
-    r.append(K.solve_target(dict(s, status="diverged"), cont_ok, nw_ok)[1]["route"])
-    r.append(K.solve_target(dict(s, status="cut"), cont_ok, nw_ok)[1]["route"])
-    u4, i4 = K.solve_target(dict(s, status="diverged"), cont_ok, nw_bad)
+    pz = (lambda u: (u, dict(status="converged")))       # ruling 2: Newton labels need a converged polish
+    r = [K.solve_target(dict(s), cont_ok, nw_ok, polish=pz)[1]["route"]]
+    r.append(K.solve_target(dict(s), cont_bad, nw_ok, polish=pz)[1]["route"])
+    r.append(K.solve_target(dict(s, status="diverged"), cont_ok, nw_ok, polish=pz)[1]["route"])
+    r.append(K.solve_target(dict(s, status="cut"), cont_ok, nw_ok, polish=pz)[1]["route"])
+    u4, i4 = K.solve_target(dict(s, status="diverged"), cont_ok, nw_bad, polish=pz)
     check("routing: converged -> picard; continuation failed -> newton; diverged -> newton only; cut -> picard; no root "
-          "-> None: %s, %s" % (r, i4["route"]), r == ["picard_psi", "newton_exact_after_continuation", "newton_exact",
-                                                     "picard_psi"] and u4 is None and not i4["ok"])
+          "-> None: %s, %s" % (r, i4["route"]), r == ["picard_psi", "newton_exact_after_continuation+fd_polish",
+                                                     "newton_exact+fd_polish", "picard_psi"] and u4 is None and not i4["ok"])
 
 
 # ------------------------------------------------------------------------------------------------ (5) one step
@@ -269,7 +270,7 @@ def toy_featurize(dup, dup_prev, u, un, kappa, gamma, h, dx, q):
     return x, np.array([math.log10(h), 0.0, 0.0, math.log10(max(q, 1e-3))]), max(q, 1e-3) * sd, sd, su
 
 
-def toy_step(out, dt=0.9, sid="TOY__N001__s000", c=0):
+def toy_step(out, dt=0.9, sid="TOY__N001__s000", c=0, newton_fn=None):
     prob = TB.ToyProb()
 
     def rk4(u, h, m=64):
@@ -288,12 +289,18 @@ def toy_step(out, dt=0.9, sid="TOY__N001__s000", c=0):
     plan = dict(case="KHr_64", N=80, M=dt, c_start=2.0 * dt, c0=0.0, third=0, window=0, split="test_rung", sid=sid, step=0,
                 priority="piece", map_full=0, map_piece=3)
     return K.run_step(plan, out, lambda: R3.RHEM3(prob, **o), lambda: R3.RHEM3(prob, **o), lev, 0.0, dt, 1.0, np.array,
-                      np.asarray, None, None, R3.StepFail, featurize=toy_featurize, diag_both=True, log=lambda m: None), \
+                      np.asarray, None, None, R3.StepFail, featurize=toy_featurize, diag_both=True, log=lambda m: None,
+                      newton_fn=newton_fn), \
         prob, o, lev
 
 
 def one_step():
+    """the pre-ruling end-to-end toy path (records, targets, rerun, assemble, trainer loader).  The toy's FD map stalls at
+    ~4e-11, so under ruling 2 its Newton-routed solve has no label (checked in rulings()); here the polish requirement is
+    lifted (NEWTON_POLISH_REQUIRED False, restored after) so that the rest of the path is still exercised on records"""
     tmp = tempfile.mkdtemp(prefix="n2d3_")
+    keep_req = NM.NEWTON_POLISH_REQUIRED
+    NM.NEWTON_POLISH_REQUIRED = False
     try:
         dn, prob, o, lev = toy_step(tmp)
         d = K.step_dir(tmp, dn["sample"])
@@ -354,6 +361,8 @@ def one_step():
     except Exception:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
+    finally:
+        NM.NEWTON_POLISH_REQUIRED = keep_req
 
 
 def newton_direct():
@@ -453,6 +462,104 @@ def trainer(root):
           all(o for o, _w in why))
 
 
+# ------------------------------------------------------------------------------------------------ (9) rulings 9 Nov night
+def rulings():
+    # ruling 1: reduced first
+    red, full = K.plan_list("reduced"), K.plan_list("full")
+    check("ruling 1: the default plan is the REDUCED set (%d steps = 404) and the driver's --which default is reduced" % len(
+        K.plan_list()), NM.DEFAULT_WHICH == "reduced" and [r["sid"] for r in K.plan_list()] == [r["sid"] for r in red]
+        and len(red) == 404 and 'default=NM.DEFAULT_WHICH' in open(os.path.join(HERE, "n2d3.py"), encoding="utf-8").read())
+    body = open(os.path.join(HERE, "n2d3_body.sh"), encoding="utf-8").read()
+    check("ruling 1: the job body defaults to reduced and refuses full without N2D3_FULL_APPROVED=1",
+          "WHICH=${N2D3_WHICH:-reduced}" in body and '"${N2D3_FULL_APPROVED:-0}" != "1"' in body)
+    # ruling 3 / 4: kept defaults
+    check("ruling 3: near-floor exclusion kept (|d_k| / nu <= 9e-10 not useful): FLOOR_DROP %.3g" % NM.FLOOR_DROP,
+          abs(NM.FLOOR_DROP - 9e-10) < 1e-24 and not K.useful(2, 0.5, 9e-10, 1.0) and K.useful(2, 0.5, 9.0001e-10, 1.0))
+    ev = K.pick(list(range(23)), 10)
+    check("ruling 4: > 10 useful full-attempt passes -> 10 EVENLY SPREAD (default 'even'): of 23 -> %s" % ev,
+          NM.FULL_PICK == "even" and len(ev) == 10 and ev[0] == 0 and ev[-1] == 22 and
+          max(b - a for a, b in zip(ev, ev[1:])) - min(b - a for a, b in zip(ev, ev[1:])) <= 1)
+    # ruling 5: split by whole step; held out ~ half
+    exp = lambda rows, sp: sum(min(NM.BUDGET, r["map_tot"]) for r in rows if r["split"] in sp)   # noqa: E731
+    fr = {w: exp(rows, ("test_rung", "test_both")) / float(max(exp(rows, ("train", "select", "test_rung", "test_both")), 1))
+          for w, rows in (("reduced", red), ("full", full))}
+    check("ruling 5: held-out share of the expected records ~ half (reduced %.2f, full %.2f; within 0.35-0.65); the split "
+          "is a property of the step (one per sample id)" % (fr["reduced"], fr["full"]),
+          all(0.35 <= v <= 0.65 for v in fr.values()) and NM.SPLIT_UNIT == "step" and
+          len(set(r["sid"] for r in full)) == len(full))
+    tmp = tempfile.mkdtemp(prefix="n2d3_split_")
+    try:
+        d = K.step_dir(tmp, "X__N080__s000")
+        os.makedirs(d)
+        for j, sp in enumerate(("test_rung", "train")):
+            np.savez(os.path.join(d, "r_%03d.npz" % j), x=np.zeros(1), _scalars=np.array(
+                '{"split": "%s", "case": "KHr_64", "N": 80, "v2kind": "piece", "third": 0}' % sp))
+        K.wjson(os.path.join(d, "DONE.json"), dict(plan=dict(split="test_rung"), records=["r_000.npz", "r_001.npz"]))
+        try:
+            K.assemble(tmp, os.path.join(tmp, "root"), log=lambda m: None)
+            refused = False
+        except RuntimeError as ex:
+            refused = "two splits" in str(ex)
+        check("ruling 5: assemble REFUSES a sample whose records name two splits", refused)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    # ruling 6: Newton from the last useful iterate
+    col = K.Collector(np.array)
+    stream(col, "full", [0.9, 0.5, 0.7, 1.3, 0.8], ok=False)       # useful k 2, 3; first q > 1 at k 4
+    col.finish()
+    s0 = col.solves[0]
+    u_s, name, k_s = K.newton_start(s0)
+    check("ruling 6: the Newton start = u_k of the LAST useful pass (k %s = 3, before the first q > 1; not a later "
+          "pass, not the predictor): %s" % (k_s, name), NM.NEWTON_START == "last_useful" and k_s == 3 and
+          name == "last useful iterate" and np.array_equal(u_s, np.zeros(4) + 3))
+    check("ruling 6: 'predictor' rule (old ruling c) still selectable; no useful pass -> predictor",
+          K.newton_start(s0, "predictor")[1] == "predictor" and
+          K.newton_start(dict(s0, _uuse=None), "last_useful")[1] == "predictor")
+    # ruling 2: Newton labels only when polished to 1e-12
+    xs = np.ones(3)
+    s = dict(id=0, kind="full", status="diverged")
+
+    def nw(_s):
+        return xs, dict(converged=True)
+
+    def pol(status):
+        return lambda u: ((u if status != "failed" else None), dict(status=status, gap_over_nu=1e-12))
+    rs = {st: K.solve_target(dict(s), lambda _s: (None, {}), nw, polish=pol(st)) for st in
+          ("converged", "stalled_accepted", "cap_accepted", "failed")}
+    check("ruling 2: a Newton root is a label only if the FD-map polish CONVERGED to 1e-12 (%s); stalled / capped "
+          "acceptances and failures -> dropped with a reason" % {k: (v[0] is not None, v[1]["route"]) for k, v in rs.items()},
+          NM.NEWTON_POLISH_REQUIRED and rs["converged"][0] is not None and
+          rs["converged"][1]["route"] == "newton_exact+fd_polish" and
+          all(rs[k][0] is None and not rs[k][1]["ok"] and "not polished" in rs[k][1]["dropped_reason"]
+              for k in ("stalled_accepted", "cap_accepted", "failed")))
+    u_np, i_np = K.solve_target(dict(s), lambda _s: (None, {}), nw, polish=None)
+    check("ruling 2: no polish available -> dropped (never an exact-J.f-only label)", u_np is None and not i_np["ok"])
+    # ruling 6 wired through run_step: the Newton solver receives the last useful iterate (pilot diag path)
+    seen = []
+
+    def spy(ts, ctx, key):
+        seen.append((ctx.get("start_name"), ctx.get("start_k"), key))
+        return K.newton_exact(ts, ctx, key)
+    tmp = tempfile.mkdtemp(prefix="n2d3_r6_")
+    try:
+        dn, *_ = toy_step(tmp, newton_fn=spy)
+        klu = {sv["id"]: sv["k_last_useful"] for sv in dn["solves"]}
+        ok = bool(seen) and all(nm == "last useful iterate" and k_ is not None and k_ >= 2 and
+                                k_ == klu[int(key.split("solve")[1][:3])] for nm, k_, key in seen)
+        check("ruling 6 in run_step: every Newton call starts from its solve's last useful iterate (%s)" % seen, ok)
+        rt = {k: v.get("route") for k, v in dn["targets"].items()}
+        dr = [x for x in dn["dropped"] if "not polished" in str(x.get("reason"))]
+        check("ruling 2 end to end (toy, whose FD-map floor ~4e-11 cannot reach 1e-12): the Newton-routed solve's records "
+              "are DROPPED with the reason, never labelled by the exact-J.f root (routes %s, dropped %s)" % (
+                  rt, [(x["solve"], x["n"]) for x in dr]),
+              all((v or "").startswith("picard") or v.endswith("+fd_polish") or v.endswith("+unpolished_dropped")
+                  for v in rt.values()) and all(
+                  dn["targets"][str(x["solve"])]["route"].endswith("+unpolished_dropped") for x in dr) and
+              dn["n_records"] + dn["n_dropped"] == dn["kept"]["full"] + dn["kept"]["piece"])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     identity()
     events()
@@ -461,6 +568,7 @@ if __name__ == "__main__":
     newton_direct()
     features()
     plan()
+    rulings()
     tmp, root = one_step()
     try:
         trainer(root)

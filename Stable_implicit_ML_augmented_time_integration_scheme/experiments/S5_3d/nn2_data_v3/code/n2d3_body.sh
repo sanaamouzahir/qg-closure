@@ -30,8 +30,11 @@ export LTJ_JOB=2
 POOLR=/orcd/pool/005/sanaamz/S5_3d
 export G10P_SRC_OUT=$MAIN/experiments/S5_3d/lean_two_jobs/run_ltj2                     # READ ONLY
 export G10P_SRC_WORK=$POOLR/lean_two_jobs/work/run_ltj2                               # READ ONLY
-WHICH=${N2D3_WHICH:-pilot}
+WHICH=${N2D3_WHICH:-reduced}                                                         # ruling 1 (9 Nov night): reduced first
 case "$WHICH" in pilot|full|reduced) ;; *) echo "== STOP: N2D3_WHICH=$WHICH (pilot | full | reduced)"; exit 2;; esac
+if [ "$WHICH" = "full" ] && [ "${N2D3_FULL_APPROVED:-0}" != "1" ]; then
+  echo "== STOP: N2D3_WHICH=full needs N2D3_FULL_APPROVED=1 (ruling 1: the full set only after Sanaa has looked at the reduced set)"; exit 2
+fi
 export N2D3_OUT=${N2D3_OUT:-$POOLR/nn2_data_v3/run_$WHICH}                            # records on the pool (~420 GB free)
 DIAG=""; [ "$WHICH" = "pilot" ] && DIAG="--diag-both"
 C=$D/experiments/S5_3d/nn2_data_v3/code
