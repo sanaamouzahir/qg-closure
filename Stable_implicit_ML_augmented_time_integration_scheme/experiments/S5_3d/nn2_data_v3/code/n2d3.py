@@ -278,6 +278,10 @@ def pcount(a):
         say("OOM PREFLIGHT: %s" % why)
         print("P 0 0 0")
         return 8
+    ov = os.environ.get("N2D3_P_OVERRIDE") or (str(NM.P_THROUGHPUT) if NM.P_THROUGHPUT else "")
+    if ov:                          # 10 Nov: P by measured THROUGHPUT, never above the memory P (the OOM bound)
+        say("P by memory %d; throughput choice %s -> P %d" % (P, ov, min(P, int(ov))))
+        P = max(1, min(P, int(ov)))
     cost = {c: 0.0 for c in NM.CASES}
     for r in K.plan_list(a.which):
         if not K.step_done(out, r["sid"]):

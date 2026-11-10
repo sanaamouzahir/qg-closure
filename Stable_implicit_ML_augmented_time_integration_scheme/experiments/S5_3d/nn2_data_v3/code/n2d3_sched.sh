@@ -31,8 +31,8 @@ n2d3_schedule() {
   local P=$1 NK=$2 NT=$3 i p r c
   declare -gA N2D3_PCASE=()
   SCHED_RC=0; SCHED_STARTED=0
-  for i in $(seq 1 "$NK"); do n2d3_start KHr_64; done
-  for i in $(seq 1 "$NT"); do n2d3_start TGVL_64; done
+  for i in $(seq 1 "$NK"); do [ ${#N2D3_PCASE[@]} -lt "$P" ] && n2d3_start KHr_64; done   # never more than P alive
+  for i in $(seq 1 "$NT"); do [ ${#N2D3_PCASE[@]} -lt "$P" ] && n2d3_start TGVL_64; done
   while [ ${#N2D3_PCASE[@]} -gt 0 ]; do
     sleep "${N2D3_SCHED_POLL:-10}" & wait $!          # interruptible: the USR1 trap runs at once
     for p in "${!N2D3_PCASE[@]}"; do

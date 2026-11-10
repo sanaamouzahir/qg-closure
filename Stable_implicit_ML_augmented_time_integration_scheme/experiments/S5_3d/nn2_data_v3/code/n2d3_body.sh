@@ -91,8 +91,7 @@ PL=$($PY -B $C/n2d3.py pcount --which $WHICH 2> "$N2D3_OUT/log/pcount_$SEG.log" 
 cat "$N2D3_OUT/log/pcount_$SEG.log"; echo "== $PL"
 read -r _ P NK NT <<< "$PL"
 if [ "${P:-0}" -eq 0 ]; then echo "== OOM PREFLIGHT refused (pcount rc $rp): no worker started"; exit 8; fi
-P=${N2D3_P_OVERRIDE:-$P}
-export N2D3_P=$P
+export N2D3_P=$P                      # pcount already applies N2D3_P_OVERRIDE / P_THROUGHPUT (<= the memory P)
 # dynamic re-split (10 Nov): P slots kept busy; a worker exits when its case's todo is empty and the free slot gets a
 # new worker for the case with the most expected todo seconds per worker (n2d3_sched.sh, n2d3_core.next_case)
 n2d3_launch() { N2D3_WID=$2 $PY -B $C/n2d3.py worker --case $1 --which $WHICH --wid $2 $DIAG > "$N2D3_OUT/log/worker_$1_$2_$SEG.log" 2>&1 & }

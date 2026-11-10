@@ -145,3 +145,16 @@ Spec file not edited (lanes never edit specs): these rulings resolve open choice
   peak). OOM preflight unchanged.
 - Tests: test_n2d3 82/82 (new: next_case; the real n2d3_sched.sh with fake workers on a real queue: every group once,
   freed KH slots re-split to TGV, <= P alive, worst rc propagated; restart rebuild unchanged). slurm_rc_lint 0 findings.
+
+## D7. 10 Nov 18:40: P sized by memory OVER-SUBSCRIBES the compute -> P = min(memory P, P_THROUGHPUT = 4)
+- Reduced job 28640481 (P 6) runs slower in TOTAL than P 4. Work-normalized walls from the DONE.json files (target
+  solves dominate the step wall): seconds per Newton GMRES iteration per worker: P 4 (pilot 2) KH 0.43, TGV 0.45;
+  P 6 (reduced, first 30 steps) KH 0.93, TGV 0.88. Total iteration rate: P 4 = 4 / 0.44 = 9.1 it/s; P 6 = 6 / 0.90 =
+  6.6 it/s (0.73 x). Same picture in raw step walls: KH N20 366 s at P 4 vs 518-859 s (mean 691) at P 6 (x 1.9);
+  TGV N20 86 s vs 149-259 s (mean 185, x 2.2). The 64^3 kernels saturate the L40S at <= 4 processes; memory (6 x 6.1
+  GiB = 81 %) was not the limit. P 1 (the smoke, includes the JIT compile) 0.78 s/it: P 3 is not measured.
+- Change: n2d3_names.P_THROUGHPUT = 4; pcount takes P = min(memory P, N2D3_P_OVERRIDE or P_THROUGHPUT) BEFORE the case
+  split (the body applied the override after the split: KH + TGV could exceed P); the scheduler never starts more than
+  P workers at the start. Memory preflight still bounds P from above. Tests 82/82 (the scheduler test now asks KH 3 +
+  TGV 1 at P 3).
+- The running segment is NOT restarted; the second segment (requeue or resubmit) runs on the new tree with P 4.

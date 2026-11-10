@@ -642,12 +642,12 @@ def dynamic_split():
                      "    time.sleep(1.5 if case == 'TGVL_64' else 0.3)\n    return 0\n"
                      "rc = K.worker_loop(qd, case, wid, rg, log=lambda m: None)\n"
                      "os.remove(os.path.join(alive, wid))\n"
-                     "sys.exit(3 if wid == 't3' else rc)\n" % HERE)
+                     "sys.exit(3 if wid == 't4' else rc)\n" % HERE)
         py = sys.executable.replace("\\", "/")
         sh = ("set -u; PIDS=''; export N2D3_OUT='%s' N2D3_SCHED_POLL=0.3\n"
               "n2d3_launch() { '%s' -B '%s' '%s' \"$1\" \"$2\" '%s' '%s' & }\n"
               "n2d3_nextcase() { '%s' -B '%s' nextcase --which reduced --running \"$1\" | tail -1; }\n"
-              "source '%s'\nn2d3_schedule 3 2 1\necho \"SCHED_RC=$SCHED_RC STARTED=$SCHED_STARTED\"\n") % (
+              "source '%s'\nn2d3_schedule 3 3 1\necho \"SCHED_RC=$SCHED_RC STARTED=$SCHED_STARTED\"\n") % (
             out.replace("\\", "/"), py, fake.replace("\\", "/"), qd.replace("\\", "/"), ran.replace("\\", "/"),
             alive.replace("\\", "/"), py, os.path.join(HERE, "n2d3.py").replace("\\", "/"),
             os.path.join(HERE, "n2d3_sched.sh").replace("\\", "/"))
@@ -663,7 +663,7 @@ def dynamic_split():
         mx = max([int(ln[3]) for ln in lines] or [0])
         _td, cl, fi = K.queue_dirs(qd)
         left = [f for c in ("KHr_64", "TGVL_64") for f in os.listdir(K.queue_dirs(qd, c)[0])]
-        check("dynamic split (b): real n2d3_sched.sh, P 3 (KH 2 + TGV 1 at start): %d group runs, %d distinct of %d; TGV "
+        check("dynamic split (b): real n2d3_sched.sh, P 3 asked as KH 3 + TGV 1 (initial starts capped at P): %d group runs, %d distinct of %d; TGV "
               "workers over the run %s (> 1: freed KH slots re-split to TGV); max alive %d <= 3; todo left %d, claimed "
               "%d, finished %d; %s (%.1f s)" % (len(gids), len(set(gids)), len(groups), tw, mx, len(left),
                                                len(os.listdir(cl)), len(os.listdir(fi)), r.stdout.strip().splitlines()[-1:],

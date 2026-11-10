@@ -88,6 +88,10 @@ PER_WORKER_FLOOR_GB = 5.5            # per-worker peak floor: Newton's Krylov ba
 PEAK_MARGIN = 1.3                    # the smoke's measured peak x this
 CONTEXT_GB = 0.6                     # CUDA context + XLA runtime per process (not in peak_bytes_in_use)
 P_MAX = 8
+# 10 Nov (reduced run 28640481): P sized by MEMORY over-subscribes the COMPUTE.  Measured target cost per GMRES iteration
+# (the dominant work): P 4 (pilot 2) 0.43 s KH / 0.45 s TGV per worker -> ~9.1 it/s in total; P 6 (reduced) 0.93 / 0.88 s
+# -> ~6.6 it/s in total (0.73 x).  P = min(memory P, P_THROUGHPUT); N2D3_P_OVERRIDE in the job env wins over this.
+P_THROUGHPUT = 4
 SHARED_SLOWDOWN = 0.25               # scaling assumption: each extra worker slows every worker by 25 % (64^3 kernels are
 #                                      launch-bound; to be measured by the pilot)
 # expected cost per sample (s, single worker) for the longest-first order: the rung's Newton wall per target solve
