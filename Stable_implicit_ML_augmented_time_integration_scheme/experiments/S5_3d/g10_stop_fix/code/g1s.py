@@ -83,7 +83,7 @@ CASES = {
 }
 COMPS = ("rk3", "rk4", "ark3", "ark4")                   # cold, one variant each (the lean jobs' columns)
 NORMS = (("rel_l2", "err_T_rel_l2"), ("scheme", "err_T_scheme_norm"))
-DECLARED_MIB = {"fpcheck": 8192, "arms_plain": 10240}
+DECLARED_MIB = {"fpcheck": 8192, "arms_plain": 10240, "gen": 16384, "n2sf_seed": 1024, "table": 1024}
 
 
 class Refused(Exception):
@@ -182,7 +182,10 @@ class Stager:
         par = os.path.dirname(os.path.abspath(dst))
         os.makedirs(par, exist_ok=True)
         rp = os.path.join(os.path.realpath(par), os.path.basename(dst))
-        if not any(_under(rp, d) for d in self.dst_roots) or any(_under(rp, s) for s in self.src_roots):
+        # the LEAF is never resolved (job 28376919 restart, 8 Nov: the stage's own symlink WORK/reference/<case> -> the lean
+        # pool resolved into a source root, so the requeued stage refused its own earlier link)
+        inside = lambda r: rp == r or rp.startswith(r.rstrip(os.sep) + os.sep)          # noqa: E731
+        if not any(inside(d) for d in self.dst_roots) or any(inside(s) for s in self.src_roots):
             raise Refused("stage: refusing to write %s (outside the destination roots or inside a source)" % dst)
         return rp
 
@@ -345,12 +348,57 @@ def _tight_stop(arm):
     say("%s: relative test DISABLED (rhem3.stop_unified sees no e_ref), floor %g" % (arm, TIGHT_ARMS[arm]))
 
 
+def n2sf_out():
+    return os.environ.get("N2SF_OUT") or os.path.join(MAIN, "experiments", "S5_3d", "nn2_smoothflux_retrain", "run_n2sf")
+
+
+def n2sf_rows_root():
+    """the KH / TGV g10s_plain rows of this job: written by the retrain's gen --phase out (the rows' json/<camp> root)"""
+    # Part 1 (Sanaa 8 Nov "split the job"): KH / TGV rows are this job's own; the retrain's rows are read only when Part 2 sets this
+    return os.path.join(n2sf_out(), "gen", "out", "json", CAMP) if os.environ.get("G1S_USE_N2SF_ROWS") == "1" else os.path.join(os.sep, "nonexistent_g1s_part1")
+
+
+def n2sf_env(wc):
+    """the retrain's gen / seed environment (nn2_smoothflux_retrain/code/n2sf_body.sh; run_ltj2 read only)"""
+    P_ = "/orcd/pool/005/sanaamz/S5_3d/nn2_smoothflux_retrain"
+    Ln = os.environ.get("N2SF_POOL_BASE") or P_
+    return {"FOC_WALL_CONDITION": wc, "LTJ_JOB": "2", "N2SF_OUT": n2sf_out(),
+            "N2SF_POOL": os.environ.get("N2SF_POOL") or os.path.join(Ln, "run_n2sf"),
+            "N2SF_SRC_OUT": os.environ.get("N2SF_SRC_OUT") or os.path.join(MAIN, "experiments", "S5_3d", "lean_two_jobs", "run_ltj2"),
+            "N2SF_SRC_WORK": os.environ.get("N2SF_SRC_WORK") or os.path.join(LEAN_POOL, "work", "run_ltj2"),
+            "N2SF_PRICE_ROOT": OLD_HQ_PRICES, "FOC_LASTFIELD": os.path.join(Ln, "lastfield", "run_n2sf"),
+            "LTJ_MON": os.path.join(Ln, "monitor", "run_n2sf"), "LTJ_DUMP": os.path.join(Ln, "dumps", "run_n2sf")}
+
+
 def task_config(a):
+    """spec v2.3: the floor-check rungs and the tight controls first, then the full ladders.  KH / TGV plain: the retrain's gen
+    --phase out (its recorder, the full ladder); SHV / TGC: this job's arms.  A mid-job table once the check tasks are done"""
     py, me = a.py, os.path.abspath(__file__)
     Lc = lambda *x: [py, "-B", me] + [str(y) for y in x]                    # noqa: E731
     base = ["--out", a.out, "--work", a.work]
     T = []
     wc = "shared GPU (g10 stop-fix job: up to %d processes on one L40S, admitted by measured memory)" % a.max_procs
+    # KH / TGV plain run from the retrain's deployed tree (G1S_N2SF_TREE, default this tree): same g10s bytes, its recorder
+    n2tree = os.environ.get("G1S_N2SF_TREE") or a.code_root
+    n2 = [py, "-B", os.path.join(n2tree, "experiments", "S5_3d", "nn2_smoothflux_retrain", "code", "n2sf.py")]
+    nenv = n2sf_env(wc)
+    nenv["S5_CODE_ROOT"] = n2tree
+    for k_, f_ in (("HFA_MAINCHAIN", "hfa_mainchain.sha256"), ("HFA_MAINALL", "hfa_mainall.sha256")):
+        nenv[k_] = os.path.join(n2tree, "experiments", "S5_3d", "halves_fullT_vs_ark3", "code", f_)
+
+    def addn(tid, typ, cmds, deps=(), **kw):
+        T.append(dict(id=tid, type=typ, deps=list(deps), cmds=cmds, env=dict(nenv), cwd=n2tree, exclusive=False,
+                      log=os.path.join(a.out, "log", "task_%s.log" % tid.replace(":", "_")), **kw))
+    if os.environ.get("G1S_PART2") == "1":               # Part 2 (Sanaa 8 Nov): the KH / TGV g10s ladders through the retrain's gen
+        if not os.environ.get("G1S_N2SF_TREE"):
+            raise Refused("Part 2 needs G1S_N2SF_TREE (the retrain's deployed tree)")
+        addn("seed:n2sf", "n2sf_seed", [n2 + ["seed"]])
+        for c in ("KHr_64", "TGVL_64"):
+            addn("gen:%s" % c, "gen", [n2 + ["gen", "--phase", "out", "--case", c]], deps=["~seed:n2sf"], arms=True)
+        return dict(budget=a.budget, margin_mib=a.margin_mib, max_procs=a.max_procs, poll_s=5, settle_s=20, max_tries=2,
+                    declared_mib=dict(DECLARED_MIB), tasks=T, job="g1s_part2",
+                    words="g10 stop fix Part 2: KH / TGV g10s ladders via n2sf gen --phase out (tree %s)" % n2tree)
+    check_ids = []                                       # Part 1: no retrain tree, no gen; the KH / TGV gen tasks are Part 2's job
     for c, d in CASES.items():
         env = {"FOC_WALL_CONDITION": wc, "LTJ_JOB": d["job"]}
         if d["job"] == "1":
@@ -360,19 +408,26 @@ def task_config(a):
         def add(tid, typ, cmds, deps=(), **kw):
             T.append(dict(id=tid, type=typ, deps=list(deps), cmds=cmds, env=dict(env), cwd=a.code_root, exclusive=False,
                           log=os.path.join(a.out, "log", "task_%s.log" % tid.replace(":", "_")), **kw))
+        env["G1S_CHECK"] = "1"                           # the tight-control arms need it
         add("fpcheck:%s" % c, "fpcheck", [Lc("fpcheck", *base, "--case", c)])     # record only: no task depends on it
-        if CHECK:
-            env["G1S_CHECK"] = "1"
-            T[-1]["env"] = dict(env)
-            for key, arm_ in (("main", ARM), ("tight12", "g10s_tight12_plain"), ("tight11", "g10s_tight11_plain")):
-                if CHECK_RUNGS[c][key]:
-                    add("arms:%s:%s" % (c, key), "arms_plain",
-                        [Lc("arms", *base, "--case", c, "--arm", arm_, "--rungs", ",".join(str(x) for x in CHECK_RUNGS[c][key]),
-                            "--window-h", d["window"])], deps=["~fpcheck:%s" % c], arms=True)
-            continue
-        add("arms:%s:plain" % c, "arms_plain",                # '~': the check FINISHED, any rc (record only, never blocks)
+        for key, arm_ in (("tight12", "g10s_tight12_plain"), ("tight11", "g10s_tight11_plain")):
+            if CHECK_RUNGS[c][key]:                      # '~': the check FINISHED, any rc (record only, never blocks)
+                add("arms:%s:%s" % (c, key), "arms_plain",
+                    [Lc("arms", *base, "--case", c, "--arm", arm_, "--rungs", ",".join(str(x) for x in CHECK_RUNGS[c][key]),
+                        "--window-h", d["window"])], deps=["~fpcheck:%s" % c], arms=True)
+                check_ids.append("~arms:%s:%s" % (c, key))
+        add("arms:%s:check" % c, "arms_plain",
+            [Lc("arms", *base, "--case", c, "--arm", ARM, "--rungs", ",".join(str(x) for x in CHECK_RUNGS[c]["main"]),
+                "--window-h", d["window"])], deps=["~fpcheck:%s" % c], arms=True)
+        check_ids.append("~arms:%s:check" % c)
+        if c in ("KHr_64", "TGVL_64"):
+            continue                                     # the full KH / TGV ladders are Part 2 (the retrain's gen)
+        add("arms:%s:plain" % c, "arms_plain",           # the full ladder (the check rungs' rows are reused)
             [Lc("arms", *base, "--case", c, "--arm", ARM, "--rungs", rs, "--window-h", d["window"])],
-            deps=["~fpcheck:%s" % c], arms=True)
+            deps=["~arms:%s:check" % c], arms=True)
+    T.append(dict(id="table:check", type="table", deps=check_ids, env={"FOC_WALL_CONDITION": wc}, cwd=a.code_root, exclusive=False,
+                  cmds=[Lc("checktable", "--out", a.out, "--price-root-hq", a.price_root_hq, "--price-root-lq", a.price_root_lq)],
+                  log=os.path.join(a.out, "log", "task_table_check.log")))
     return dict(budget=a.budget, margin_mib=a.margin_mib, max_procs=a.max_procs, poll_s=5, settle_s=20, max_tries=2,
                 declared_mib=dict(DECLARED_MIB), tasks=T, job="g1s",
                 words="g10 stop fix: %s (preset %s, floors %g) on %s; no comparator runs" % (ARM, PRESET, FLOOR,
@@ -443,14 +498,14 @@ def fpcheck(a):
 
 
 # ------------------------------------------------------------------------------------------------ armsmoke (CPU dry run)
-SMOKE_N = 8                                              # window 4 h_RK3, N 8: 2 ramp levels + 5 formula steps + T
-INJECT = (0, 3)                                          # g10s smoke: formula steps rejected on purpose (test hook below)
+SMOKE_N = 16                                             # window 4 h_RK3, N 16: 2 ramp levels + 13 formula steps + T
+INJECT = (1, 2, 3, 4)                                          # g10s smoke: formula steps rejected on purpose (test hook below)
 
 
 def _inject_rejections(R3, which):
-    """dry run only: formula steps in `which` raise StepFail before their attempt, so the real fallback runs and the
-    halves pieces exist on the toy (step 0: no estimate yet -> e_ref source none; step 3: after accepted steps
-    -> e_ref source full_step)"""
+    """dry run only: attempted formula steps in `which` raise StepFail before their attempt, so the real fallback runs: the
+    first attempted step is accepted (a full-step estimate exists), then consecutive fallbacks give contiguous halves pieces,
+    four equal piece levels, the per-piece estimate and e_ref source 'piece'; afterwards full steps are accepted again"""
     orig = R3.RHEM3._step_body
     box = {}
 
@@ -528,6 +583,13 @@ def armsmoke(a):
         ok.append(("rule_preset.g10s_switches recorded", bool((row.get("rule_preset") or {}).get("g10s_switches"))))
         np_ = sum(len(s_.get("pieces") or []) for s_ in row.get("steps_detail") or [])
         ok.append(("injected fallbacks produced pieces (%d)" % np_, np_ > 0))
+        pcs_ = [p_ for s_ in row.get("steps_detail") or [] for p_ in (s_.get("pieces") or []) if p_.get("ok")]
+        ats_ = [a_ for s_ in row.get("steps_detail") or [] for a_ in (s_.get("attempts") or [])]
+        n4_ = [p_.get("est_prev") for p_ in pcs_ if p_.get("four_levels")]
+        ok.append(("pieces with four equal levels and a positive per-piece estimate: %d (values %s)" % (len(n4_), ["%.3g" % x for x in n4_[:4]]),
+                   len(n4_) > 0 and all(x and x > 0 for x in n4_)))
+        ok.append(("e_ref sources: pieces %s, attempts %s" % (sorted({str(p_.get("e_ref_src")) for p_ in pcs_}), sorted({str(a_.get("e_ref_src")) for a_ in ats_})),
+                   "piece" in {p_.get("e_ref_src") for p_ in pcs_} and "piece" in {a_.get("e_ref_src") for a_ in ats_}))
     else:
         pf = float(os.environ.get("S5_PIECE_FLOOR", "1e-9"))
         ok.append(("floors newton_tol, piece_floor, cap, rule = %s" % (fl,), fl == (1e-9, pf, 1e-7, None)))
@@ -680,6 +742,7 @@ def main(argv=None):
         if cmd == "config":
             a = _ap(argv, [("py", dict(required=True)), ("out", dict(required=True)), ("work", dict(required=True)),
                            ("case-root", dict(required=True)), ("code-root", dict(required=True)),
+                           ("price-root-hq", dict(required=True)), ("price-root-lq", dict(required=True)),
                            ("write", dict(required=True)), ("budget", dict(type=float, default=0.92)),
                            ("margin-mib", dict(type=int, default=2048)), ("max-procs", dict(type=int, default=8))])
             return config(a)

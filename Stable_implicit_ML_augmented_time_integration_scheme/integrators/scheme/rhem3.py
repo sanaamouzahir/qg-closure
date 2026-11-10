@@ -320,6 +320,11 @@ OPTIONS = {
                                    # F(q)|D_k| <= theta e_ref, e_ref = the last ACCEPTED full step's estimate at the SAME dt
                                    # (no scaling), none -> floor only; pieces: no relative stop; a rejected attempt goes
                                    # straight to the halves fallback (no retry)
+    "v3_net_stop_reads": "D",      # 'D' | 'd' (merge of 10 Nov, OPEN QUESTION for Sanaa -- not decided here): with stop_v3
+                                   # and an NN2 v2.1 pass net, what the floor / stop / reject of _passes_v3 / _piece_v3
+                                   # read: 'D' = the applied update D_k = d_k + c_k and q = |D_k| / |D_(k-1)| (the merge
+                                   # f8dbba3c, default, unchanged); 'd' = the plain update d_k alone and q = |d_k| /
+                                   # |d_(k-1)|.  The iterate is u + D_k either way.  No net: d_k = D_k, bit-identical
 }
 # g10 (LOCKED, spec G10_LOCK_AND_FULLRUN v1): g7 + these 7 switches.  Everything else is g7 / the driver's wiring (theta
 # 0.1, q cap 0.98, <= 3 slow passes, full-step floor newton_tol 1e-9, halves fallback depth <= 4, NN2 gate 0.2, the start
@@ -865,6 +870,8 @@ class RHEM3(R2.RHEM2):
         self._a0 = {}
         assert o["stop_v3"] in ("off", "on"), o["stop_v3"]
         self._v3 = o["stop_v3"] == "on"
+        assert o["v3_net_stop_reads"] in ("D", "d") and (o["v3_net_stop_reads"] == "D" or self._v3), \
+            ("v3_net_stop_reads 'D' | 'd' ('d' only with stop_v3 on)", o["v3_net_stop_reads"])
         if self._v3:
             # merge of 10 Nov (Sanaa ruling 3): stop_v3 runs plain Picard (no pass net: bit-identical to bb022135) OR an
             # NN2 v2.1 pass net under the clean-q rule v21_cross_l (_passes_v3 / _piece_v3); any other pass net is refused
@@ -878,6 +885,10 @@ class RHEM3(R2.RHEM2):
                 self.floor_knobs["stop_v3"]["net"] = ("NN2 v2.1 net: applied only on clean passes (v21_cross_l: k >= 2 "
                                                       "under L re-formed every pass) with min(1, q_gate) > pass_gate; "
                                                       "floor / stop / reject on the applied update D_k = d_k + c_k")
+                if o["v3_net_stop_reads"] == "d":
+                    self.floor_knobs["stop_v3"]["net"] = self.floor_knobs["stop_v3"]["net"].replace(
+                        "on the applied update D_k = d_k + c_k", "on the plain update d_k (iterate u + D_k)")
+                self.floor_knobs["stop_v3"]["stop_reads"] = o["v3_net_stop_reads"]   # open question (Sanaa), recorded
         self._v3_eref = {}                               # stop_v3: {dt: estimate of the last ACCEPTED full step at that dt}
         self.v3cnt = {"n_refresh": 0, "n_stop_floor": 0, "n_stop_theta": 0, "n_reject_gt1": 0, "n_reject_q09": 0,
                       "n_reject_cap": 0, "n_reject_nonfinite": 0}   # record only
@@ -885,6 +896,11 @@ class RHEM3(R2.RHEM2):
                                                          # fallback piece (start state, h, the L point of the stopping pass,
                                                          # accepted state, nu); the numerics never read it.  None = off
         self._last_piece_stop = None
+        self.pass_hook = None                            # record only (NN2 data v3, spec NN2_DATA_V3): callable(dict) at
+                                                         # every stop_v3 solve begin / pass / end (full attempts and fallback
+                                                         # pieces); the numerics never read it.  None = off (bit-identical).
+                                                         # Merge 10 Nov: with a v2.1 net the pass event also carries the
+                                                         # net's c_k, the applied D_k and both rates (d and D)
         self._kern = self._build_kernels()
 
     # ------------------------------------------------------------------------------------------- kernels (jitted on jax)
@@ -2994,7 +3010,11 @@ class RHEM3(R2.RHEM2):
         nd_prev, nform = None, 0
         net = self.pass_net                              # merge 10 Nov: None = plain (bb022135 g10p, bit-identical)
         nv = self._v3_net_state(net)
+        rd = net is not None and o["v3_net_stop_reads"] == "d"    # open question (Sanaa): the stop reads d_k, not D_k
+        ndd_prev = None
         self._att = {"loop": "v3 " + attempt, "corr": hist, "fail_corr": None}
+        if self.pass_hook is not None:                   # record only
+            self.pass_hook(dict(ev="begin", kind="full", attempt=attempt, u0=u, h=float(h), t1=float(tn1), nu=float(nu)))
         try:
             for it in range(PASS_CAP):
                 self.cnt.d["n_corr"] += 1
@@ -3010,13 +3030,19 @@ class RHEM3(R2.RHEM2):
                 q = (nd / nd_prev) if (nd_prev is not None and nd_prev > 0) else None
                 ent = {"k": it, "d": nd_d, "D": nd, "D_over_nu": nd / nu, "raw_rate": q, "clean_rate": q,
                        "refreshed_before": it >= 1, "L_at": "iterate" if it >= 1 else "predictor", "test": None}
+                nds, qs = nd, q                          # what the floor / stop / reject read (default: |D_k|, its rate)
                 if ninfo is not None:
                     ent.update(ninfo)
+                    q_d = ninfo["q_d"] = (nd_d / ndd_prev) if (ndd_prev is not None and ndd_prev > 0) else None
+                    if rd:
+                        nds, qs = nd_d, q_d
+                    ent.update(stop_reads=o["v3_net_stop_reads"], q_D=q, q_d=q_d, q_stop=qs, nd_stop=nds)
                 log.append(ent)
                 if not math.isfinite(nd):
                     self.v3cnt["n_reject_nonfinite"] += 1
                     ent["test"] = ent["reject"] = "rate_nonfinite"
                     raise _Reject("rate_nonfinite", it, nd)
+                uk = u                                   # record only: the iterate of pass k (pass_hook)
                 u = u + D
                 self._last_iter = u
                 self._V("axpy", n)
@@ -3028,27 +3054,32 @@ class RHEM3(R2.RHEM2):
                     self.v3cnt["n_reject_nonfinite"] += 1
                     ent["test"] = ent["reject"] = "diverged"
                     raise _Reject("diverged", it)
-                act, kind = self._v3_decide(it, nd, nu, q, floor, e_ref)
+                act, kind = self._v3_decide(it, nds, nu, qs, floor, e_ref)
+                if self.pass_hook is not None:           # record only
+                    self.pass_hook(self._v3_hook_pass("full", it, uk, d, D, nds, nu, qs, act, kind, ninfo, nv, nd_d, nd, q))
                 if act == "stop":
                     ent["test"] = ent["stop"] = kind
                     self.v3cnt["n_stop_" + kind] += 1
                     st["Lpt_stop"] = Sd[0].get("Lpt") if isinstance(Sd[0], dict) else None
                     st["nu_stop"] = float(nu)
-                    st["stop"].update(kind=kind, npass=it + 1, e_prev_used=None, rate_stop=q,
-                                      stop_fac=(float(fac_g7(q)) if q is not None else None), e_ref_exists=e_ref is not None,
+                    st["stop"].update(kind=kind, npass=it + 1, e_prev_used=None, rate_stop=qs,
+                                      stop_fac=(float(fac_g7(qs)) if qs is not None else None), e_ref_exists=e_ref is not None,
                                       e_ref_src=att["e_ref_src"])
-                    self._pending_formula_stop = float(fac_g7(q) * nd) if q is not None else float(nd)   # record only
+                    self._pending_formula_stop = float(fac_g7(qs) * nds) if qs is not None else float(nds)   # record only
                     st["npass_step"] = it + 1
                     st["refreshed"] = nform
+                    if self.pass_hook is not None:       # record only
+                        self.pass_hook(dict(ev="end", kind="full", ok=True, reason=kind, u=u))
                     return u
                 if act == "reject":
                     ent["test"] = ent["reject"] = kind
                     self.v3cnt["n_reject_gt1"] += 1
-                    raise _Reject(kind, it, q)
+                    raise _Reject(kind, it, qs)
                 Sd[0] = setup(u)                         # L (and r) re-formed ONCE, at the new iterate
                 nform += 1
                 self.v3cnt["n_refresh"] += 1
                 nd_prev = nd
+                ndd_prev = nd_d
                 g = self._G_at(G, u, nd, nu)
             self.v3cnt["n_reject_cap"] += 1
             log[-1]["test"] = log[-1]["reject"] = "pass_cap"
@@ -3056,6 +3087,8 @@ class RHEM3(R2.RHEM2):
         except _Reject as ex:
             att["reason"] = getattr(ex, "kind", "v3")
             st["refreshed"] = nform
+            if self.pass_hook is not None:               # record only
+                self.pass_hook(dict(ev="end", kind="full", ok=False, reason=att["reason"], u=None))
             raise
 
     def _piece_v3(self, u0, t0, h, u, nu, G, setup, plog, pl0, pt0):
@@ -3073,6 +3106,11 @@ class RHEM3(R2.RHEM2):
         # merge 10 Nov: the net acts in fallback pieces only with substep_net 'on' (as the old piece loop); else plain
         net = self.pass_net if (self.o["substep_net"] == "on" and self._subnet_live) else None
         nv = self._v3_net_state(net)
+        rd = net is not None and self.o["v3_net_stop_reads"] == "d"   # open question (Sanaa): the stop reads d_k
+        ndd_prev = None
+        if self.pass_hook is not None:                   # record only
+            self.pass_hook(dict(ev="begin", kind="piece", u0=u0, uP=u, t0=float(t0), h=float(h), nu=float(nu),
+                                depth=int(getattr(self, "_pdepth", 0) or 0)))
         try:
             setup(u)                                     # pass 0: L at the piece's initial iterate
             Lpt = u
@@ -3081,13 +3119,19 @@ class RHEM3(R2.RHEM2):
                 du = -1.0 * g
                 nd = float(p.norm(du))
                 nd_d, ninfo = nd, None
+                d_plain = du                             # record only (pass_hook): the plain d_k of this pass
                 if net is not None:                      # NN2 v2.1: D_k = d_k + c_k on clean passes; nd = |D_k| below
                     du, nd, ninfo = self._v3_net(it, du, nd, u, u0, h, nv, Lpt is u, piece=True, slog=slog)
                 q = (nd / nd_prev) if (nd_prev is not None and nd_prev > 0) else None
                 ent = dict(k=it, D=nd, D_over_nu=nd / nu, raw_rate=q, clean_rate=q, refreshed_before=it >= 1,
                            L_at="iterate" if it >= 1 else "initial iterate", test=None)
+                nds, qs = nd, q                          # what the floor / stop / reject read (default: |D_k|, its rate)
                 if ninfo is not None:
                     ent.update(ninfo, d=nd_d)
+                    q_d = ninfo["q_d"] = (nd_d / ndd_prev) if (ndd_prev is not None and ndd_prev > 0) else None
+                    if rd:
+                        nds, qs = nd_d, q_d
+                    ent.update(stop_reads=self.o["v3_net_stop_reads"], q_D=q, q_d=q_d, q_stop=qs, nd_stop=nds)
                 passes.append(ent)
                 slog["npass"] = it + 1
                 if it > 0:
@@ -3101,18 +3145,22 @@ class RHEM3(R2.RHEM2):
                     self.v3cnt["n_reject_nonfinite"] += 1
                     ent["test"] = "reject_nonfinite"
                     raise _OneStepFail("start corrections diverged (v3: non-finite |D|)")
+                uk = u                                   # record only: the iterate of pass k (pass_hook)
                 u = u + du
                 if not bool(p.xp.all(p.xp.isfinite(u))):
                     self.v3cnt["n_reject_nonfinite"] += 1
                     ent["test"] = "reject_nonfinite"
                     raise _OneStepFail("start corrections diverged")
-                act, kind = self._v3_decide(it, nd, nu, q, floor, None)
+                act, kind = self._v3_decide(it, nds, nu, qs, floor, None)
+                if self.pass_hook is not None:           # record only
+                    self.pass_hook(self._v3_hook_pass("piece", it, uk, d_plain, du, nds, nu, qs, act, kind, ninfo, nv,
+                                                      nd_d, nd, q))
                 if act == "stop":
                     ent["test"] = kind
                     slog["stop_kind"] = kind
                     self.v3cnt["n_stop_" + kind] += 1
                     self.piece_stop_cnt["n_floor"] += 1
-                    self.stop_sum["pieces"] += float(fac_g7(q) * nd) if q is not None else float(nd)
+                    self.stop_sum["pieces"] += float(fac_g7(qs) * nds) if qs is not None else float(nds)
                     self.stop_sum["n_pieces"] += 1
                     self._last_piece_stop = dict(u0=u0, t0=float(t0), h=float(h), Lpt=Lpt, nu=float(nu), npass=it + 1,
                                                  stop_kind=kind)
@@ -3120,14 +3168,16 @@ class RHEM3(R2.RHEM2):
                         self.sub_log.append(dict({k: v for k, v in slog.items() if k not in PLOG_ONLY}, ok=True,
                                                  n_refresh=int(nform)))
                     if plog:
-                        slog["stop_value"] = [nd, None, nd, floor * nu]
+                        slog["stop_value"] = [nds, None, nds, floor * nu]
                         self._piece_rec(slog, True, nform, None, t0, h, u, pl0, pt0)
                         self.piece_log[-1]["v3_passes"] = list(passes)
+                    if self.pass_hook is not None:       # record only
+                        self.pass_hook(dict(ev="end", kind="piece", ok=True, reason=kind, u=u))
                     return u
                 if act == "reject":
                     ent["test"] = "reject_" + kind
                     self.v3cnt["n_reject_gt1"] += 1
-                    raise _OneStepFail("piece: pass rate %.4g > 1 (rate_gt1 rule, v3)" % float(q))
+                    raise _OneStepFail("piece: pass rate %.4g > 1 (rate_gt1 rule, v3)" % float(qs))
                 setup(u)                                 # L (and r) re-formed ONCE, at the new iterate
                 Lpt = u
                 nform += 1
@@ -3135,6 +3185,7 @@ class RHEM3(R2.RHEM2):
                 self.cnt.d["n_Lrefresh"] += 1
                 self.cnt.d["n_Lrefresh_sub"] += 1
                 nd_prev = nd
+                ndd_prev = nd_d
                 g = self._G_at(G, u, nd, nu)
             self.v3cnt["n_reject_cap"] += 1
             passes[-1]["test"] = "reject_cap"
@@ -3146,7 +3197,21 @@ class RHEM3(R2.RHEM2):
             if plog:
                 self._piece_rec(slog, False, nform, str(ex)[:120], t0, h, None, pl0, pt0)
                 self.piece_log[-1]["v3_passes"] = list(passes)
+            if self.pass_hook is not None:               # record only
+                self.pass_hook(dict(ev="end", kind="piece", ok=False, reason=str(ex)[:120], u=None))
             raise
+
+    def _v3_hook_pass(self, kind, it, uk, d, D, nds, nu, qs, act, test, ninfo, nv, nd_d, nD, qD):
+        """record only: the pass_hook 'pass' event.  No net: the nn2_data_v3 event of 86eeec09 (d = D, nd = |d_k|, q =
+        the rate the stop read).  With a v2.1 net (merge 10 Nov) also the net's correction c_k as the net returned it
+        (D_k = d_k + c_k; None when the net did not act on this pass), the applied D_k, |d_k|, |D_k|, both rates and the
+        stop-reads switch; nd / q stay what the floor / stop / reject read (v3_net_stop_reads)"""
+        ev = dict(ev="pass", kind=kind, k=it, u=uk, d=d, nd=nds, nu=float(nu), q=qs, act=act, test=test)
+        if ninfo is not None:
+            ev.update(D=D, c=(nv.get("c_last") if ninfo.get("net_on") else None), nd_d=float(nd_d), nD=float(nD),
+                      q_D=qD, q_d=ninfo.get("q_d"), net_on=bool(ninfo.get("net_on")), q_gate=ninfo.get("q_gate"),
+                      q_in=ninfo.get("q_in"), cross_l=ninfo.get("cross_l"), stop_reads=self.o["v3_net_stop_reads"])
+        return ev
 
     def _v3_net_state(self, net):
         """stop_v3 with an NN2 v2.1 pass net (merge of 10 Nov, Sanaa ruling 3): the per-solve state of the clean-q rule
@@ -3204,7 +3269,7 @@ class RHEM3(R2.RHEM2):
                 slog["n_net"] += 1
             else:
                 self.cnt.d["n_net_pass"] += 1
-        nv.update(d_prev=d, D_prev=D, nD_prev=nD, prev_net=c is not None)
+        nv.update(d_prev=d, D_prev=D, nD_prev=nD, prev_net=c is not None, c_last=c)   # c_last: record only (pass_hook)
         return D, nD, info
 
     def _g7_solves(self, ent, sl):

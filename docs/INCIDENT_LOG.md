@@ -16,6 +16,12 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-11-08 [g10-stop-fix-20261108] g10 stop-fix Part 2 (job 28376919) died on requeue: the stage refused its own symlink (FIXED)
+Symptom:  after a preemption at 20:07, the requeued segment 28376919_1 stopped at 20:57 with exit 4: "REFUSED: stage: refusing to write .../g10_stop_fix/work/run_g1s_p2/reference/KHr_64 (outside the destination roots or inside a source)". Slurm then cancelled the chained retrain 28377021 (afterok never satisfiable). 26 min of gen work from segment 0 is kept (markers: KH N 100, 80; TGV N 80, 65, 50).
+Cause:    `Stager._check_dst` (g10_stop_fix/code/g1s.py) tested the destination with `_under`, which resolves the LEAF with realpath. The first stage creates WORK/reference/<case> as a symlink into the lean pool (a read-only source root). On the requeue the same path resolved into the source root, so the stage refused its own earlier link. The laptop tests faked links with plain files, and the dry run ran the body once, so the restart path was never exercised.
+Action:   the leaf is no longer resolved (parent realpath + basename); new test `stage twice with real links (requeue)` uses directory junctions (they resolve like symlinks); it fails on the old code and passes on the fix. Other restart paths checked: scheduler markers (rc files, tries only on written markers), n2sf seed (same bytes kept, differing refused), gen (rows with markers kept, unmarked rows moved aside). Part 2 resubmitted into the same run folder; retrain re-chained.
+Rule:     every job's restart path is exercised in its dry run: run the job body twice in the same folders (a requeue) and require the second run to pass; links in tests must be real links (or junctions), not files.
+
 ## 2026-11-08 [g10-stop-fix-20261108] Lean job 2: TGV RK3 equal-error search died at N 2 (non-finite first state crashed the monitor)
 Symptom:  run_ltj2 task cmp:TGVL_64:rk3 rc 1: "rk3 N 2: code error cannot unpack non-iterable NoneType object", then "given up after 2 attempts"; no TGV RK3 search results.
 Cause:    ltj.Monitor.dump unpacks self.last, which is None when the FIRST observed state of a run is already non-finite (the stability search probed N 2, where RK3 blows up at once). The guard's TypeError turned a blow-up into a code error, and the 2-try cap ended the search.

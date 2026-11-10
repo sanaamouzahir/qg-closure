@@ -54,7 +54,7 @@ cd "$D"
 $PY -B $GD/code/g1s.py stage --out "$OUT" --work "$WORK" --case-root "$CASEROOT" --price-root-lq "$PRICE_LQ" \
   || { echo "== STOP: stage refused"; exit 4; }
 # ---- 3. config + preflight
-$PY -B $GD/code/g1s.py config --py $PY --out "$OUT" --work "$WORK" --case-root "$CASEROOT" --code-root "$D" \
+$PY -B $GD/code/g1s.py config --py $PY --out "$OUT" --work "$WORK" --case-root "$CASEROOT" --code-root "$D" --price-root-hq "$PRICE_HQ" --price-root-lq "$PRICE_LQ" \
   --max-procs ${LTJ_MAX_PROCS:-8} --budget ${LTJ_BUDGET:-0.92} --margin-mib ${LTJ_MARGIN_MIB:-2048} \
   --write "$ST/config.json" || { echo "== STOP: config refused"; exit 4; }
 if [ -n "${G1S_TEST_FAIL_ARMS:-}" ] && [ -n "${LTJ_SIM_DIR:-}" ]; then   # dry run only: every task command fails at once
@@ -74,11 +74,14 @@ SPID=$!
 wait $SPID; src=$?
 SPID=""
 echo "== scheduler rc $src  $(date)"
-if [ "${G1S_CHECK:-}" = 1 ]; then                         # the short check: its own table, not the full report
-  $PY -B $GD/code/g1s.py checktable --out "$OUT" --price-root-hq "$PRICE_HQ" --price-root-lq "$PRICE_LQ" > "$OUT/log/checktable_$SEG.log" 2>&1
-  echo "== checktable rc $? (md/G10_FLOOR_CHECK.md; log/checktable_$SEG.log)"
-  exit $src
+if [ "${G1S_PART2:-}" = 1 ] && [ "$src" = 0 ]; then         # Part 2: BOTH gen tasks must end rc 0 (the scheduler returns 0 when any task passes)
+  for c in KHr_64 TGVL_64; do
+    g=$(cat "$ST/rc/gen__$c.rc" 2>/dev/null || echo missing)
+    [ "$g" = 0 ] || { echo "== Part 2: gen $c rc $g: exit 14"; src=14; }
+  done
 fi
+$PY -B $GD/code/g1s.py checktable --out "$OUT" --price-root-hq "$PRICE_HQ" --price-root-lq "$PRICE_LQ" > "$OUT/log/checktable_$SEG.log" 2>&1
+echo "== checktable rc $? (md/G10_FLOOR_CHECK.md; log/checktable_$SEG.log)"
 # ---- 5. report + verify (no jax)
 $PY -B $GD/code/g1s.py report --out "$OUT" --price-root-hq "$PRICE_HQ" --price-root-lq "$PRICE_LQ" --final > "$OUT/log/report_$SEG.log" 2>&1; rrc=$?
 echo "== report rc $rrc (md/G10_STOP_FIX.md; log/report_$SEG.log)"

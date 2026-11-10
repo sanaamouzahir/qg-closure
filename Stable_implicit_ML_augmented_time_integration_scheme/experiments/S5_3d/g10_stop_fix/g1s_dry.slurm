@@ -35,14 +35,13 @@ P=$W/pool; O=$W/out
 sig() { find "$LEAN/run_ltj2/json" "$LP/prices/run_ltj1t" "$LP/cases/run_ltj1t" -type f -printf '%p %s %T@\n' | sort | sha256sum; }
 S0=$(sig)
 env G1S_POOL=$P G1S_OUT=$O LTJ_NO_GPU_CHECK=1 G1S_STOP_AFTER_PREFLIGHT=1 LTJ_SIM_DIR=$W/simB bash $GD/code/g1s_body.sh; res "B body to preflight (stage into temp pool)" $? 0
+env G1S_POOL=$P G1S_OUT=$O LTJ_NO_GPU_CHECK=1 G1S_STOP_AFTER_PREFLIGHT=1 LTJ_SIM_DIR=$W/simB bash $GD/code/g1s_body.sh; res "B body again in the same folders (a requeue: stage idempotent with its own links)" $? 0
 S1=$(sig); [ "$S0" = "$S1" ]; res "B staging left the read-only sources unchanged (paths, sizes, mtimes)" $? 0
 find $W -maxdepth 5 -type l | head -5
 env G1S_POOL=$P G1S_OUT=$O LTJ_NO_GPU_CHECK=1 G1S_STOP_AFTER_PREFLIGHT=1 LTJ_SIM_DIR=$W/simBx LTJ_BUDGET=0.95 bash $GD/code/g1s_body.sh; res "B body refuses budget 0.95" $? 4
-# ---- B2. the short GPU check's config, to preflight
-env G1S_POOL=$P G1S_OUT=$W/outB2 G1S_RUN=run_g1c G1S_CHECK=1 LTJ_NO_GPU_CHECK=1 G1S_STOP_AFTER_PREFLIGHT=1 LTJ_SIM_DIR=$W/simB2 bash $GD/code/g1s_body.sh; res "B2 check body to preflight" $? 0
 # ---- C. every arms task fails -> exit 13 through the body (no jax)
 mkdir -p $W/simC
-env G1S_POOL=$W/poolC G1S_OUT=$W/outC LTJ_NO_GPU_CHECK=1 LTJ_SIM_DIR=$W/simC G1S_TEST_FAIL_ARMS=1 bash $GD/code/g1s_body.sh > $W/C.log 2>&1; res "C every arms task fails: job body exit 13" $? 13
+env G1S_POOL=$W/poolC G1S_OUT=$W/outC LTJ_NO_GPU_CHECK=1 LTJ_SIM_DIR=$W/simC G1S_TEST_FAIL_ARMS=1 bash $GD/code/g1s_body.sh > $W/C.log 2>&1; res "C every task fails (fpcheck too): job body exit 10, non-zero; 13 when only the arms fail is the unit test" $? 10
 tail -5 $W/C.log
 # ---- A / D / E (CPU jax)
 export JAX_PLATFORMS=cpu XLA_PYTHON_CLIENT_PREALLOCATE=false FOC_LASTFIELD=$P/lastfield/run_g1s LTJ_MON=$P/monitor/run_g1s LTJ_DUMP=$P/dumps/run_g1s
@@ -65,6 +64,6 @@ tail -5 $W/F_report.log
 $PY -B $GD/code/g1s.py verify --out $O --toy-case TGV16 > $W/F_verify.log 2>&1; res "F verify on the dry output" $? 0
 cut -c1-200 $W/F_verify.log
 # ---- G. fallback chains on the toy
-$PY -B $GD/code/g1s.py chains $O/json/halves_fullT_vs_ark3_3d/runs/g10s_plain*/TGV16_N0008.json; res "G fallback-chain record printed" $? 0
+$PY -B $GD/code/g1s.py chains $O/json/halves_fullT_vs_ark3_3d/runs/g10s_plain*/TGV16_N0016.json; res "G fallback-chain record printed" $? 0
 echo "== SUMMARY $(date)"
 for x in "${R[@]}"; do echo "== $x"; done
