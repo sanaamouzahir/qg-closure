@@ -246,3 +246,64 @@ Open (Sanaa): with a net, does the stop/floor/reject read D = d + c (current) or
   SHC smooth-flux reference 0 -> 0.0384 and the stored window 1.1 -> 1.138; variable density: SHV reference 0 -> 0.0379).
 - Output on ORCD: /orcd/pool/005/sanaamz/S5_3d/vorticity_movies_final_20261110/movies/<case folder>/; then copied to
   C:\Users\mouza\Downloads\vorticity_movies_from_t0_20261109\ (old MP4s kept as *_old.mp4).
+
+## 2026-11-10 (evening) — comparator-gap jobs PREPARED (not submitted); low-q rule = g10p; low-q rescale planned
+Launch only when: the movie job and the low-q job 28546430 have finished, AND no NN training / eval is running. Do not
+touch 28546430, 28630019 or the movie jobs. Branch cmp-gaps-3d-20261110 (commit 6d41cd92, pushed) = g10p-test bb022135 +
+shc-lowq 8cd1452f + ark-warmstart 9f19941e; new code experiments/S5_3d/cmp_gaps/ (LOG.md D1-D3). Tree s5_trees/6d41cd92.
+- **Why run_ltj2's RK4 (KH, TGV) and TGV RK3 tasks ended rc 1** (their logs): RK4 = the old tree's ImportError (no
+  baseline/rk4.py in the MAIN tree) written twice as N01000.error.json + attempts n 2; the fixed tree then hit the 2-try cap
+  and ran nothing. TGV RK3 = the stability search jumped N 1000 -> N 2, RK3 blew up at step 1, ltj.Monitor.dump crashed on
+  last = None -> code error x2 -> cap. Fix: a new run folder whose stage never copies error / attempts rows, plus the g1s
+  Monitor.dump fix in every process. (INCIDENT_LOG 8 Nov entries already state both causes.)
+- **Rule for the new low-q cases (Sanaa 10 Nov): g10p, default, no switch.** The running low-q job (TGC, SHV) stays g10.
+- **PLANNED (Sanaa 10 Nov): rescale the old-rule low-q costs (conduction Taylor-Green TGC_64, variable-density heater
+  SHV_64) with the old-vs-new comparison** — measured at low q by the optional probe below, not borrowed from high q.
+
+**Job HQ** (cgp_hq.slurm): Kelvin–Helmholtz and Taylor–Green, smooth flux, run_ltj2's reference record and window 2000
+h_RK3 (copied / grid symlinked read only). New rule g10p plain Picard, FULL T, KH N 100 80 65 50 40 33 25 20 (dt = 20 …
+100 h_RK3), TGV N 80 65 50 40 33 25 20 (dt = 25 … 100 h_RK3). Old-rule g10 rows = run_ltj2's (copied, not rerun).
+RK3 / RK4 / ARK3 / ARK4 cold, exact integer search (N* meets, N*−1 misses, both measured; cap N = 4 W) at every rung of
+BOTH rules, both norms; run_ltj2's ~1000 stored comparator runs and finished searches are the cache, so only missing N
+run (deeper than stored where the new error has no bracket). Includes: RK4 everywhere (never ran), TGV RK3 stability +
+searches (never ran). TGV RK3 priced with TGV's own locked table: 3.0934 f-eq per step (KH 3.1016; bridged table borrowed
+3.10). Records per rung and arm: q (median/max of every pass rate), passes, fallbacks, leaves, f counts, f-eq (head /
+start / total), errors in both norms, wall; per comparator the search record and the bracket with the cost ratio
+(md/CMP_GAPS_HQ.md + csv).
+```
+T=/home/sanaamz/s5_trees/6d41cd92/Stable_implicit_ML_augmented_time_integration_scheme; MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme; O=$MAIN/experiments/S5_3d/cmp_gaps/run_hq; P=/orcd/pool/005/sanaamz/S5_3d/cmp_gaps/run_hq; mkdir -p $O/log $P && cd $T/experiments/S5_3d/cmp_gaps && sbatch -o $O/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,CGP_OUT=$O,CGP_POOL=$P,CGP_SRC_PRICES=$MAIN/experiments/S5_3d/fullT_group_meeting_plots_3d/run_fullT3d/prices/cost_breakeven_3d_like_1d,CGP_SRC_OUT=$MAIN/experiments/S5_3d/lean_two_jobs/run_ltj2,CGP_SRC_WORK=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs/work/run_ltj2 cgp_hq.slurm
+```
+Wall estimate: ~31 process-hours (g10p arms ~1 h; ARK4 ~3.6 h; ARK3 ~6 h; RK3 ~8 h incl. TGV from scratch; RK4 ~12 h,
+jagged stability cliff like RK3's 744-run KH search). Up to 8 processes on one L40S (measured shared walls already include
+the sharing); critical path = the RK4 / TGV RK3 tasks, ~6–8 h -> **3–4 segments of 3 h** (each loses ~15–20 min to the
+restart: gates, compile, in-flight runs).
+
+**Job LQ** (cgp_lq.slurm): hot bump HOT_64 (W 6200, N 124 62 31 16 8 4), weak heater Q1a_64 (W 1010, N 10 8),
+constant-density strong heater SHC_64 (= H1 verbatim, stored h_RK3 1.1149e-5, W 3393, the setup's 14 trimmed rungs
+212 … ). Smooth-flux reference triple built in the job (HOT ~1.5 h shared, the longest); SHC setup (~4 min CPU-measured)
+-> L40S price table (exclusive) -> reference. g10p plain Picard at every rung; RK3 / RK4 / ARK3 / ARK4 exact searches, both
+norms (ARK3 / ARK4 warm-started as the running low-q job; RK3 / RK4 cold). Same records and report (md/CMP_GAPS_LQ.md).
+```
+T=/home/sanaamz/s5_trees/6d41cd92/Stable_implicit_ML_augmented_time_integration_scheme; MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme; O=$MAIN/experiments/S5_3d/cmp_gaps/run_lq; P=/orcd/pool/005/sanaamz/S5_3d/cmp_gaps/run_lq; mkdir -p $O/log $P && cd $T/experiments/S5_3d/cmp_gaps && sbatch -o $O/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,CGP_OUT=$O,CGP_POOL=$P,CGP_SRC_PRICES=$MAIN/experiments/S5_3d/fullT_group_meeting_plots_3d/run_fullT3d/prices/cost_breakeven_3d_like_1d cgp_lq.slurm
+```
+Wall estimate: dominated by the implicit searches at low q (no smooth-flux ARK3 / ARK4 run exists for these cases; on TGC
+each ARK run took ~2 h and a rung 3–6 runs warm): **~6–10 segments of 3 h (18–30 h)**, uncertain by ~2×. RK3 / RK4 near
+their stability limits (~W steps per run) ~2–3 h each per case.
+
+**Optional low-q rescale probe** (g10p_test/g10p_lq.slurm; separate, ready): phase-1 style, in memory, old g10 vs new
+g10p plain Picard on IDENTICAL 8-step stretches from exact reference history (run_ltj1t's smooth-flux references, read
+only): TGC_64 N 1300 / 474 (M 22 / 61 h_RK3) and SHV_64 N 2506 / 913 (M 22 / 61), starts TGC c0 14500 / 22000, SHV c0
+28000 / 42000; per-leaf truth + tight tree; per sample the factors new/old of error (both norms) and f-eq
+(md/G10P_PHASE1.md + md/rescale_factors.json). M = W // N is up to 2 % below the production W / N (recorded).
+```
+T=/home/sanaamz/s5_trees/6d41cd92/Stable_implicit_ML_augmented_time_integration_scheme; MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme; L=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs; O=$MAIN/experiments/S5_3d/g10p_test/run_g10p_lq; mkdir -p $O/log && cd $T/experiments/S5_3d/g10p_test && sbatch -o $O/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,G10P_OUT=$O,G10P_SRC_OUT=$MAIN/experiments/S5_3d/lean_two_jobs/run_ltj1t,G10P_SRC_WORK=$L/work/run_ltj1t,LTJ_CASE_ROOT=$L/cases/run_ltj1t,G10P_PRICE_ROOT=$L/prices/run_ltj1t g10p_lq.slurm
+```
+Wall estimate: ~1–1.5 GPU-h (phase 1 was 8 samples × 3 schemes in that range) -> **1 segment**.
+All three: mit_preemptable, 1 L40S, --time 03:00:00, --time-min 01:00:00, --requeue, USR1 before the limit (self-requeue,
+resume from markers), --exclude=node3006,node4207, no preallocation / no memory fraction. GPU jobs: at most 2 running.
+- CPU dry run of tree 6d41cd92 + the probe: job **28634524** (mit_preemptable, 4 CPU, 1 h; log /orcd/pool/005/sanaamz/S5_3d/cmp_gaps/dry/cgp_dry.28634524.log; expect '== DRY FAILS 0'). PENDING at the time of writing: read its SUMMARY before any submit.
+- (later, 10 Nov) Sanaa approved the KH / Taylor-Green samples; final-render changes: no CFL anywhere; gaussian on every
+  imshow (asserted per movie in test_vmfinal); NO 3-D box for the heat cases (both strong heaters, weak heater, hot bump;
+  slice panels centred, same sizes), KH and both Taylor-Greens keep the plain box. Commit 99f6d194 (pushed), tree
+  s5_trees/99f6d194 (DEPLOY OK 390 files). Render job 28631852 CANCELLED before start; resubmitted as **28634804**
+  (same resources, --dependency=afterok:28631850). GPU job 28631850 untouched (PENDING, Priority).
