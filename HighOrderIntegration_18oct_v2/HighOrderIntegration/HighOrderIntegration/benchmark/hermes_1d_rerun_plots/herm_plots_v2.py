@@ -28,9 +28,8 @@ and the reason for every expected kind it is absent from; a case silently skippe
   * every ratio axis is logarithmic; the work label is "work (RHS-evaluation equivalents)".
   * every multi-panel figure whose panels show one quantity carries ONE x label and ONE y label for the whole figure.
   * --by-case: one sub-folder per equation with all its PNGs, cross_case/ for the regime composites and the ratio-vs-q figure,
-    and in the output folder itself the combined figures, one panel per case: work at equal error vs dt, one PNG per M and per
-    decade error level (the HERM runs whose own error lies within half a decade of the level), and the ratio at equal error vs
-    M, one PNG per level.
+    and in the output folder itself the combined figures, one panel per case: A the ratio at equal error vs M (one PNG per
+    decade level, M linear), B error vs dt and C work vs error (one PNG per M each).
 
 Output (PNG only, never PDF): NEW_FOLDER/<kind>/herm/<file>.png, one captions.txt per folder (or, with --flat, every PNG and one
 captions.txt in NEW_FOLDER itself), NEW_FOLDER/composites/ (2x2 / 1x2 composites built
@@ -152,16 +151,17 @@ KIND_FILE = {  # descriptive file-name prefix of each kind in the flat layout
     'exact_ratio_at_equal_error_vs_dt_full': 'work_ratio_at_exact_matched_error_vs_dt_all_baselines',
     'exact_ratio_at_equal_error_vs_M': 'work_ratio_at_exact_matched_error_vs_resolution',
     'exact_ratio_at_equal_error_vs_q': 'work_ratio_at_exact_matched_error_vs_q',
-    'combined_work_at_equal_error_vs_dt': 'work_at_exact_matched_error_vs_dt',
+    'combined_order_vs_dt': 'temporal_convergence_by_method',
+    'combined_work_vs_error': 'work_precision_by_method',
     'combined_ratio_at_equal_error_vs_M': 'work_ratio_at_exact_matched_error_vs_resolution'}
 KINDS = ('order_of_accuracy_base_only', 'order_of_accuracy_vs_comparators', 'order_of_accuracy_vs_comparators_full',
          'passes_per_step_base_only', 'fallbacks_base_only', 'largest_stable_step_base_only', 'largest_stable_step_vs_comparators',
          'cost_vs_error_base_only', 'cost_vs_error_ladder_with_fallback_rungs', 'cost_vs_error_vs_comparators',
          'cost_vs_error_vs_comparators_full', 'cost_breakdown', 'cost_vs_M_at_equal_error_vs_comparators',
          'cost_vs_M_at_equal_error_vs_comparators_full', 'exact_work_at_equal_error_vs_dt', 'exact_ratio_at_equal_error_vs_dt_full',
-         'exact_ratio_at_equal_error_vs_M', 'exact_ratio_at_equal_error_vs_q', 'composites', 'combined_work_at_equal_error_vs_dt',
+         'exact_ratio_at_equal_error_vs_M', 'exact_ratio_at_equal_error_vs_q', 'composites', 'combined_order_vs_dt', 'combined_work_vs_error',
          'combined_ratio_at_equal_error_vs_M')
-MAIN_KINDS = ('combined_work_at_equal_error_vs_dt', 'combined_ratio_at_equal_error_vs_M')   # --by-case: in the output folder itself
+MAIN_KINDS = ('combined_ratio_at_equal_error_vs_M', 'combined_order_vs_dt', 'combined_work_vs_error')   # --by-case: in the output folder itself
 CROSS = 'cross_case'               # --by-case: the regime composites and the ratio-vs-q figure
 STATUSES_JSON = ('ok', 'rejected_regime', 'unstable', 'failed', 'not_run')
 CASE_REQ = ('case_stem', 'M_grid', 'test_group', 'family', 'setting', 'title_tex', 'title_tex_all_M', 'T', 'cost_convention')
@@ -1962,52 +1962,47 @@ def grid_fig(n, title, sub=None, ncols=4, legend_rows=1, pw=PANEL_W, ph=PANEL_H)
     return fig, axes, H
 
 
-def in_band(r, norm, eps):
-    """the HERM run's own error lies within half a decade of the level: eps/sqrt(10) <= error < eps*sqrt(10) (each run in exactly
-    one decade level, as level_run)"""
-    e = err(r, norm)
-    return eps / math.sqrt(10.0) <= e < eps * math.sqrt(10.0)
-
-
-def k_combined_vs_dt(o, cases, norm, baselines, Ms=None, levels=None):
-    """combined (a), Sanaa 10 Nov: work at exact matched error against the HERM dt, ONE PNG PER M AND PER DECADE ERROR LEVEL, one
-    panel per case. The points have no level of their own (each sits at its HERM run's own eps*), so the split is by the HERM run:
-    a (M, level) figure draws, per case, the HERM runs whose own error lies within half a decade of the level (fallback-dominated
-    ones included, with their status marker, as panel (a) of the per-case figure) and the comparators at N* matched to them."""
-    K = 'combined_work_at_equal_error_vs_dt'
+def k_combined_per_M(o, cases, norm, baselines, what, Ms=None):
+    """Sanaa 10 Nov (final combined set): B = error against dt (temporal convergence), C = work against error (work-precision),
+    one subplot per case, ONE PNG PER M (each subplot holds one resolution, like the other combined figures); log-log; the same
+    drawing as the per-case 'by method' figures (HERM run-status and short-run markers on the curves)."""
+    K = 'combined_order_vs_dt' if what == 'order' else 'combined_work_vs_error'
     methods = [HERM] + baselines
     for M in sorted({c['M'] for c in cases}):
         if Ms and M not in Ms: continue
-        csM = [c for c in cases if c['M'] == M and herm_runs(c, norm) and any(of(c, b) for b in baselines)]
-        lv = list(levels) if levels else sorted({10.0 ** math.floor(math.log10(err(r, norm)) + 0.5) for c in csM
-                                                 for r in herm_runs(c, norm)}, reverse=True)
-        for eps in lv:
-            sel = [(c, [r for r in herm_runs(c, norm) if in_band(r, norm, eps)]) for c in csM]
-            sel = [(c, rs) for c, rs in sel if rs]
-            if not sel: continue
-            fig, axes, H = grid_fig(len(sel), 'Work at ' + EPSLAB, r'$M=%d$;  error level $\epsilon^* \approx %s$' % (M, tex_pow(eps)),
-                                    legend_rows=math.ceil(len(methods) / 5))
-            drawn_all, caps = [], []
-            for i, (ax, (c, rs)) in enumerate(zip(axes, sel)):
-                d, g, AX, AYw, _, _ = draw_exact_vs_dt(ax, None, c, norm, methods, runs=rs)
-                log_axis(ax, 'x', AX); log_axis(ax, 'y', AYw); grid(ax)
-                sn = short_name(c)
-                panel_title(ax, letter(i), sn + ('' if '$T=' in sn else f', $T={c["T"]:g}$'), c)   # some names carry T already
-                drawn_all += [m for m in d if m not in drawn_all]
-                cl = class_words(c, norm, methods, ratio=False, runs=rs)
-                caps.append(f'({letter(i)}) {case_words(c)} {cl} {gap_words(g)} Values: '
-                            f'{exact_pair_words(c, norm, methods, runs=rs)}.')
-            share_labels(fig, axes, r'HERM time step $\Delta t$', WORKLAB + ' at equal error')
-            composite_legend(fig, [(exact_handles([m for m in METHODS if m in drawn_all]), 5)], H)
-            o.save(fig, K, f'all_cases_M{M}_eps{level_tag(eps)}',
-                   f'Work at exact matched error against the HERM time step, every case at M = {M}, error level eps* near {eps:.0e}: '
-                   f'one panel per case (each panel its own axes), drawing the HERM runs whose own error lies within half a decade '
-                   f'of the level (eps/sqrt(10) <= eps* < eps*sqrt(10); each run belongs to exactly one level) and the work of each '
-                   f'comparator at N* matched to them, at the HERM dt. Cases with no HERM run at this level are not drawn. Error = '
-                   f'{ERRDEF[norm]}. HERM run-status markers: filled = no fallback, half-filled = some steps redone by the fallback, '
-                   f'hollow = fallback-dominated, flagged rejected. {EXACT_CAPTION} Half-filled comparator markers: non-monotone error '
-                   f'curve near N*. {MARKER_CAPTION} ' + ' '.join(caps) +
-                   f' Baselines: {"; ".join(METHOD_WORDS[m] for m in baselines)}. {COSTDEF}', [c['path'] for c, _ in sel])
+        cs = [c for c in cases if c['M'] == M and done(of(c, HERM), norm)]
+        if not cs: continue
+        title = 'Temporal convergence by method' if what == 'order' else 'Work–precision comparison'
+        fig, axes, H = grid_fig(len(cs), title, f'$M={M}$', legend_rows=math.ceil(len(methods) / 5))
+        drawn_all, caps = [], []
+        for i, (ax, c) in enumerate(zip(axes, cs)):
+            d, xs, ys = (draw_conv_methods if what == 'order' else draw_wp_methods)(ax, c, norm, methods)
+            log_axis(ax, 'x', xs); log_axis(ax, 'y', ys); grid(ax)
+            sn = short_name(c)
+            panel_title(ax, letter(i), sn + ('' if '$T=' in sn else f', $T={c["T"]:g}$'), c)
+            drawn_all += [m for m in d if m not in drawn_all]
+            if what == 'order':
+                ps = '; '.join((f'{m} {fit_order(of(c, m), norm)[0]:.2f}' if math.isfinite(fit_order(of(c, m), norm)[0]) else
+                                f'{m} not fitted') for m in d)
+                caps.append(f'({letter(i)}) {case_words(c)} Fitted orders: {ps}.{missing_words(c, norm, methods)}')
+            else:
+                caps.append(f'({letter(i)}) {case_words(c)}{missing_words(c, norm, methods)}{start_words(c, methods, norm)}')
+        if what == 'order': share_labels(fig, axes, r'time step $\Delta t$', ERRLAB)
+        else: share_labels(fig, axes, ERRLAB, WORKLAB)
+        composite_legend(fig, [(method_handles([m for m in METHODS if m in drawn_all]), 5)], H)
+        head = (f'Temporal convergence by method, every case at M = {M}, one panel per case (each panel its own axes). y = '
+                f'{ERRDEF[norm]}. {REFDEF} Each line joins one method\'s completed runs in order of dt. Fitted orders: same window '
+                f'rule as the per-case convergence figure (no fallback, start below 25 % of the steps, error between 10x the reference '
+                f'floor and 1e-3).' if what == 'order' else
+                f'Work-precision comparison, every case at M = {M}, one panel per case (each panel its own axes). x = {ERRDEF[norm]} '
+                f'(error decreases to the right); y = work, one cost convention for every method. {REFDEF} Each line joins one '
+                f'method\'s completed runs in order of dt. Hollow markers with a centre dot = short runs (start >= 25 % of the '
+                f'steps), on their curves.')
+        o.save(fig, K, f'all_cases_M{M}',
+               head + ' HERM markers: filled = completed with no fallback, half-filled = some steps redone by the fallback, hollow = '
+               f'fallback-dominated (flagged rejected). {FALLBACKDEF} ' + ' '.join(caps) +
+               f' Baselines: {"; ".join(METHOD_WORDS[m] for m in baselines)}.' + ('' if what == 'order' else f' {COSTDEF}'),
+               [c['path'] for c in cs])
 
 
 def k_combined_vs_M(o, cases, norm, baselines, levels=None):
@@ -2100,9 +2095,11 @@ def run(json_paths, out, norm='l2', eps_levels=(1e-3, 1e-6, 1e-8), baselines=Non
         if exact: k_exact_ratio_vs_M(o, cs, norm, baselines, EXACT_LEVELS)
         else:
             for eps in eps_levels: k_cost_vs_M(o, cs, norm, eps, baselines)
-    if exact:                       # 10 Nov 2026: the combined figures (every case; in the output folder itself with --by-case)
-        k_combined_vs_dt(o, cases, norm, baselines, combined_M, EXACT_LEVELS)
-        k_combined_vs_M(o, cases, norm, baselines, EXACT_LEVELS)
+    # 10 Nov 2026, Sanaa's final combined set (every case; in the output folder itself with --by-case): A = ratio at equal error
+    # vs M per level (exact modes), B = error vs dt per M, C = work vs error per M
+    if exact: k_combined_vs_M(o, cases, norm, baselines, EXACT_LEVELS)
+    k_combined_per_M(o, cases, norm, baselines, 'order', combined_M)
+    k_combined_per_M(o, cases, norm, baselines, 'wp', combined_M)
     if cross_case:
         if exact: k_exact_ratio_vs_q(o, cases, norm)
         for m in composites(o, cases, norm, baselines, regimes, list(comp_M), detail_M, comp_eps, exact, exact_only):
@@ -2198,8 +2195,8 @@ def main(argv=None):
     ap.add_argument('--flat', action='store_true', help='every PNG and one captions.txt directly in --out (no sub-folders)')
     ap.add_argument('--by-case', action='store_true', help='(10 Nov 2026) one sub-folder per equation holding all its PNGs, '
                     'cross_case/ for the regime composites and the ratio-vs-q figure, the combined figures in --out itself')
-    ap.add_argument('--combined-M', default=None, help='resolutions of the combined work-vs-dt figures (one PNG per M and per error '
-                    'level; default every M)')
+    ap.add_argument('--combined-M', default=None, help='resolutions of the combined error-vs-dt and work-vs-error figures (one PNG '
+                    'per M; default every M)')
     ap.add_argument('--only', default=None, help='restrict the per-case figures to case stems containing this text, optionally :M '
                     '(several: comma-separated)')
     ap.add_argument('--exact', action='store_true',

@@ -3,6 +3,7 @@ a temporary folder that is deleted; no simulation.
   1. the cost is NEVER scaled: cost = cost_feq whatever the start; start_info only records the start (steps, time, share);
   2. the marker classes (stability-limited star, short-run hollow marker with a centre dot, non-monotone half fill);
   3. every ratio axis logarithmic; ONE x label and ONE y label on every multi-panel figure of one quantity, none per panel;
+     the combined set is A ratio vs M per level, B error vs dt per M, C work vs error per M;
      panel titles carry the equation (as before 10 Nov); every axis log-log except an axis of M (linear M, log y); the
      non-numeric / percent canvases (fallback %, cost-breakdown bars, largest-step dot plot) keep their axes;
      a marked point (short run, stability-limited) stays ON its curve, and a fallback-dominated exclusion never breaks a curve;
@@ -16,7 +17,8 @@ from test_herm_plots_v2_exact import with_searches
 from test_hermes_plots import synth_case
 
 SHARED_KINDS = ('order_of_accuracy_vs_comparators_full', 'cost_vs_error_vs_comparators_full', 'exact_ratio_at_equal_error_vs_dt_full',
-                'exact_ratio_at_equal_error_vs_q', 'combined_work_at_equal_error_vs_dt', 'combined_ratio_at_equal_error_vs_M')
+                'exact_ratio_at_equal_error_vs_q', 'combined_ratio_at_equal_error_vs_M', 'combined_order_vs_dt',
+                'combined_work_vs_error')
 SHARED_COMPOSITES = ('exact_matched_error_ratio_vs_resolution_1x2', 'temporal_convergence_2x2', 'work_precision_2x2',
                      'largest_completed_step_1x2')
 
@@ -137,12 +139,13 @@ def test_render_by_case(tmp=None):
         assert any(d['stem'].startswith('temporal_convergence_2x2') for d in figs)
         # ---- layout
         top = sorted(os.listdir(out)); pngs = [n for n in top if n.endswith('.png')]
-        vs_dt = [n for n in pngs if n.startswith('work_at_exact_matched_error_vs_dt__all_cases_M')]
-        vs_M = [n for n in pngs if n.startswith('work_ratio_at_exact_matched_error_vs_resolution__all_cases_')]
-        assert sorted(vs_dt + vs_M) == pngs and vs_dt and vs_M, pngs
-        assert all('_eps' in n for n in pngs) and not any('all_levels' in n for n in pngs)
-        assert {n.split('_M')[1].split('_')[0] for n in vs_dt} == {'256', '512'}           # per M AND per level
-        assert len(vs_dt) > 2
+        vs_M = [n for n in pngs if n.startswith('work_ratio_at_exact_matched_error_vs_resolution__all_cases_eps')]  # A: per level
+        order = [n for n in pngs if n.startswith('temporal_convergence_by_method__all_cases_M')]                     # B: per M
+        wp = [n for n in pngs if n.startswith('work_precision_by_method__all_cases_M')]                             # C: per M
+        assert sorted(vs_M + order + wp) == pngs and vs_M and order and wp, pngs
+        assert sorted(order) == ['temporal_convergence_by_method__all_cases_M256.png', 'temporal_convergence_by_method__all_cases_M512.png']
+        assert sorted(wp) == ['work_precision_by_method__all_cases_M256.png', 'work_precision_by_method__all_cases_M512.png']
+        assert not any('all_levels' in n or n.startswith('work_at_exact_matched_error_vs_dt') for n in pngs)
         files = [n for n in top if os.path.isfile(os.path.join(out, n))]
         assert set(files) - set(pngs) == {'captions.txt', 'manifest_herm_plots_v2.csv', 'coverage_herm_plots_v2.csv', 'cost_rows.csv'}
         eqs = sorted({V.gslug(c) for c in V.load([C])})
@@ -150,13 +153,7 @@ def test_render_by_case(tmp=None):
         for d in eqs + [V.CROSS]:
             names = os.listdir(os.path.join(out, d))
             assert 'captions.txt' in names and all(n.endswith('.png') or n == 'captions.txt' for n in names), names
-        # ---- every combined vs-dt panel holds only HERM runs of its level band
         cases = V.load([C])
-        for d in figs:
-            if d['kind'] != 'combined_work_at_equal_error_vs_dt': continue
-            M = int(d['stem'].split('_M')[1].split('_')[0]); eps = float(d['stem'].split('_eps')[1])
-            band = {round(V.dt_(r), 15) for c in cases if c['M'] == M for r in V.herm_runs(c, 'l2') if V.in_band(r, 'l2', eps)}
-            for xs in d['work_pts']: assert {round(x, 15) for x in xs} <= band, d['stem']
         # ---- axes, labels, titles, captions
         for d in figs:
             assert all(sc == 'log' for sc in d['ratio']), (d['stem'], d['ratio'])
@@ -175,7 +172,7 @@ def test_render_by_case(tmp=None):
                 assert all(not y or y.startswith(('work (RHS-evaluation equivalents)', 'work ratio', 'share of counted work')) for _, y in d['own'])
             assert '(RHS evaluations)' not in d['cap'] and 'startfree' not in d['cap'] and 'scaled' not in d['cap']
             assert not V.FORBIDDEN.search(d['cap'])
-            if d['kind'] in V.EXACT_KINDS + V.MAIN_KINDS:
+            if d['kind'] in V.EXACT_KINDS + ('combined_ratio_at_equal_error_vs_M',):   # exact-pair figures
                 assert "comparator's cheapest stable run; its error is below the target" in d['cap'], d['stem']
         # ---- fallback-dominated HERM runs: on the work axis, never on the ratio axes
         case = next(c for c in cases if c['M'] == 512 and c['case_stem'] == stems[0])

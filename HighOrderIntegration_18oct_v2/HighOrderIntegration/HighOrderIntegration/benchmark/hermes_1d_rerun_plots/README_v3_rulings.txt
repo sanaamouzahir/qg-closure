@@ -10,7 +10,7 @@ HERM 1-D plots v3 (10 Nov 2026, Sanaa's rulings as revised the same day). herm_p
 - Log-log everywhere, except axes of M: linear M, log y. (Fallback %, cost-breakdown bars and the largest-step dot plot keep
   their percent / categorical axes.)
 - Short-run and stability-limited points stay on their curve (open marker, the line passes through).
-- --by-case: one sub-folder per equation; cross_case/ = regime composites + ratio vs q; the output folder itself = combined
-  figures, one panel per case: work at equal error vs dt, one PNG per M and per decade error level (..._M1024_eps1e-06: the
-  HERM runs whose own error lies within half a decade of the level), and ratio at equal error vs M, one PNG per level.
+- --by-case: one sub-folder per equation (full per-case figures); cross_case/ = regime composites + ratio vs q; the output
+  folder itself = the combined set, one panel per case: A work ratio at equal error vs M, one PNG per decade level (M linear,
+  y log); B error vs dt, one PNG per M; C work vs error, one PNG per M (log-log).
 - Unchanged: exact pairs only, nothing interpolated, the figure set, colours, titles with the eps* norm.

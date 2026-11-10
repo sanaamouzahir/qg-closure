@@ -166,12 +166,12 @@ def test_v3_canvases(tmp=None):
                           echo=lambda s: None)
             assert rc == 0, o.bad
             for d in figs:
+                if d['kind'] in ('combined_order_vs_dt', 'combined_work_vs_error'): continue     # not equal-error figures
                 assert not any('exact matched error' in t for t in d['texts']), (d['stem'], 'old title')
                 assert any(r'\epsilon^* = \|u(T)-u_{\mathrm{ref}}(T)' in t and sub in t and r'\mathrm{ref}}(T)\|' in t
                            for t in d['texts']), (d['stem'], 'eps* title missing the norm')
                 assert not any(w in l.lower() for l in d['legs'] for w in MARKER_WORDS), (d['stem'], d['legs'])
-                if d['kind'] != 'combined_work_at_equal_error_vs_dt':      # the only exact kind with no ratio axis
-                    assert d['ratio'] and all(sc == 'log' for sc in d['ratio']), (d['stem'], d['ratio'])   # log since 10 Nov
+                assert d['ratio'] and all(sc == 'log' for sc in d['ratio']), (d['stem'], d['ratio'])   # log since 10 Nov
                 assert not any(r'\tfrac' in t for t in d['texts'])
             vsM = [d for d in figs if d['kind'] == 'exact_ratio_at_equal_error_vs_M']
             assert sorted(d['stem'][-8:] for d in vsM) == ['eps1e-03', 'eps1e-04', 'eps1e-05'] or norm == 'linf'
