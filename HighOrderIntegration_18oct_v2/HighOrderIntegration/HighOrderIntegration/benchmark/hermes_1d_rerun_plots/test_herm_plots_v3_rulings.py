@@ -71,6 +71,36 @@ def test_marker_classes():
     assert V.point_classes(dict(base, herm_extrap=True), 'comp') == []
 
 
+def test_wins_rule_synthetic_pairs():
+    """the wins-only rule on synthetic pairs: a case enters iff for EVERY comparator the share of its exact l2 pairs with ratio < 1
+    is above 0.5, over the non-fallback-dominated HERM runs; no exact pair against a comparator keeps it out"""
+    real = V.exact_pair
+    table = {}                                       # (run id, comparator) -> ratio, or None = no exact pair
+
+    def fake(case, r, m, norm):
+        assert norm == 'l2'
+        x = table.get((r['id'], m))
+        return dict(kind='not_reached') if x is None else dict(kind='exact', ratio=x)
+    V.exact_pair = fake
+    try:
+        runs = [dict(id=i, rejected_regime=False) for i in range(5)]
+        items = [(None, r) for r in runs]
+        def setr(m, ratios):
+            for i, x in enumerate(ratios): table[(i, m)] = x
+        table.clear(); setr('A', [0.5, 0.5, 0.5, 2, 2]); setr('B', [0.1] * 5)              # A 3/5 = 0.6, B 5/5
+        rec = V.win_record(items, ['A', 'B']); assert rec == {'A': (3, 5), 'B': (5, 5)} and V.herm_wins(rec) == (True, [])
+        table.clear(); setr('A', [0.5, 0.5, 2, 2, None]); setr('B', [0.1] * 5)             # A 2/4 = 0.5: not ABOVE 0.5
+        rec = V.win_record(items, ['A', 'B']); assert rec['A'] == (2, 4) and V.herm_wins(rec) == (False, ['A'])
+        table.clear(); setr('A', [None] * 5); setr('B', [0.1] * 5)                         # no pair against A: left out
+        assert V.herm_wins(V.win_record(items, ['A', 'B'])) == (False, ['A'])
+        runs[3]['rejected_regime'] = runs[4]['rejected_regime'] = True                    # fallback-dominated runs do not count
+        table.clear(); setr('A', [0.5, 0.5, 2, 9, 9]); setr('B', [0.1] * 5)
+        rec = V.win_record(items, ['A', 'B']); assert rec == {'A': (2, 3), 'B': (3, 3)} and V.herm_wins(rec)[0]
+        assert V.win_record([(None, None)], ['A']) == {'A': (0, 0)}                       # a level with no HERM run at this M
+    finally:
+        V.exact_pair = real
+
+
 def campaign(tmp):
     C = os.path.join(tmp, 'plain_picard_halves_g7_vs_comparators', 'run_2026-11-03_2217_rules_g7_20261024_halves')
     os.makedirs(C)
@@ -135,7 +165,7 @@ def test_render_by_case(tmp=None):
         C, stems = campaign(tmp)
         out = os.path.join(tmp, 'plots_v3')
         assert V.main(['--json', C, '--out', out, '--exact', '--by-case', '--regimes', f'{stems[0]},{stems[1]}',
-                       '--composite-M', '256,512', '--detail-M', '256']) == 0
+                       '--composite-M', '256,512', '--detail-M', '256', '--baselines', 'SDIRK3,ETDRK4,EXPRB43,ROS3P']) == 0
         assert any(d['stem'].startswith('temporal_convergence_2x2') for d in figs)
         # ---- layout
         top = sorted(os.listdir(out)); pngs = [n for n in top if n.endswith('.png')]
@@ -149,7 +179,12 @@ def test_render_by_case(tmp=None):
         files = [n for n in top if os.path.isfile(os.path.join(out, n))]
         assert set(files) - set(pngs) == {'captions.txt', 'manifest_herm_plots_v2.csv', 'coverage_herm_plots_v2.csv', 'cost_rows.csv'}
         eqs = sorted({V.gslug(c) for c in V.load([C])})
-        assert sorted(n for n in top if os.path.isdir(os.path.join(out, n))) == sorted(eqs + [V.CROSS])
+        assert sorted(n for n in top if os.path.isdir(os.path.join(out, n))) == sorted(eqs + [V.CROSS, V.WINS_DIR])
+        wo = sorted(os.listdir(os.path.join(out, V.WINS_DIR)))                 # wins-only versions: suffix, same kinds, subset
+        assert 'captions.txt' in wo and all(n == 'captions.txt' or (n.endswith('__wins_only.png') and n.replace('__wins_only', '') in pngs)
+                                            for n in wo), wo
+        wcap = open(os.path.join(out, V.WINS_DIR, 'captions.txt'), encoding='utf-8').read()
+        assert len(wo) > 1 and wcap.count('Wins only: the same figure restricted') >= len(wo) - 1 and 'Cases excluded' in wcap
         for d in eqs + [V.CROSS]:
             names = os.listdir(os.path.join(out, d))
             assert 'captions.txt' in names and all(n.endswith('.png') or n == 'captions.txt' for n in names), names
@@ -210,5 +245,5 @@ def test_load_refuses_missing_span(tmp=None):
 
 
 if __name__ == '__main__':
-    test_cost_never_scaled(); test_marker_classes(); test_load_refuses_missing_span(); test_render_by_case()
+    test_cost_never_scaled(); test_marker_classes(); test_wins_rule_synthetic_pairs(); test_load_refuses_missing_span(); test_render_by_case()
     print('test_herm_plots_v3_rulings: OK')

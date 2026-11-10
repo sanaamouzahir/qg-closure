@@ -13,4 +13,7 @@ HERM 1-D plots v3 (10 Nov 2026, Sanaa's rulings as revised the same day). herm_p
 - --by-case: one sub-folder per equation (full per-case figures); cross_case/ = regime composites + ratio vs q; the output
   folder itself = the combined set, one panel per case: A work ratio at equal error vs M, one PNG per decade level (M linear,
   y log); B error vs dt, one PNG per M; C work vs error, one PNG per M (log-log).
+- wins_only/ (in the output folder): every combined figure again with only the cases where HERM wins in that slice (suffix
+  __wins_only): for every comparator drawn, HERM cheaper in more than half of its exact l2 pairs (non-fallback-dominated
+  HERM runs of the slice). captions.txt lists included and excluded cases (with the comparators that beat HERM).
 - Unchanged: exact pairs only, nothing interpolated, the figure set, colours, titles with the eps* norm.

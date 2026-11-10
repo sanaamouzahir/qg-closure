@@ -611,6 +611,9 @@ def canvas_texts(fig):
     return out
 
 
+NO_FIG = 'no figure (no case qualifies): '
+
+
 class Out:
     """the output: PNG only (standing rule: no PDF). Tree <kind>/herm/<stem>.png with captions.txt per folder, or flat: every PNG
     as <what>__<case>.png and one captions.txt in the output folder; a manifest of every figure"""
@@ -626,7 +629,7 @@ class Out:
         """--by-case (10 Nov 2026): the combined figures in the output folder itself, every per-case and per-equation PNG in the
         equation's own sub-folder, the regime composites and the ratio-vs-q figure in cross_case/"""
         if self.by_case:
-            if kind in MAIN_KINDS: return self.root
+            if kind in MAIN_KINDS: return os.path.join(self.root, group) if group else self.root    # group 'wins_only' (10 Nov)
             if kind in ('composites', 'exact_ratio_at_equal_error_vs_q') or not group: return os.path.join(self.root, CROSS)
             return os.path.join(self.root, group)
         if self.flat: return self.root
@@ -647,10 +650,17 @@ class Out:
         self.files.append((kind, p, ';'.join(sorted({os.path.basename(s) for s in sources}))))
         return p
 
+    def no_figure(self, kind, group, stem, text):
+        """a slice that draws no PNG (e.g. a wins-only slice where no case wins): its caption entry is still written"""
+        name = f'{KIND_FILE.get(kind, kind)}__{stem}' if (self.flat or self.by_case) else stem
+        self.cap[self.folder(kind, group)].append((NO_FIG + name, text))
+
     def finish(self):
         for folder, entries in self.cap.items():
+            os.makedirs(lp(folder), exist_ok=True)
             with open(lp(os.path.join(folder, 'captions.txt')), 'w', encoding='utf-8', newline='\n') as fh:
-                for name, text in sorted(entries): fh.write(f'{name}.png\n{text}\n\n')
+                for name, text in sorted(entries):
+                    fh.write((f'{name}\n' if name.startswith(NO_FIG) else f'{name}.png\n') + f'{text}\n\n')
         with open(lp(os.path.join(self.root, 'manifest_herm_plots_v2.csv')), 'w', encoding='utf-8', newline='') as fh:
             w = csv.writer(fh); w.writerow(['kind', 'png', 'data_files'])
             for k, p, s in self.files: w.writerow([k, os.path.abspath(p), s])
@@ -1962,7 +1972,51 @@ def grid_fig(n, title, sub=None, ncols=4, legend_rows=1, pw=PANEL_W, ph=PANEL_H)
     return fig, axes, H
 
 
-def k_combined_per_M(o, cases, norm, baselines, what, Ms=None):
+WIN_NORM = 'l2'                    # the wins rule is on the exact l2 pairs (Sanaa 10 Nov)
+WIN_SHARE = 0.5
+WINS_DIR = 'wins_only'
+WINS_RULE = ('Wins only: the same figure restricted to the cases where HERM wins in this slice (this M, or this error level). A '
+             'case enters if, for EVERY comparator drawn in the figure, HERM is cheaper (work ratio HERM / comparator < 1) in more '
+             'than half (share > 0.5) of that comparator\'s exact equal-error pairs in the l2 norm, over the HERM runs of the slice '
+             'that are not fallback-dominated (per M: every such HERM run of the case at that M; per level: the one HERM run per M '
+             'used by the ratio figure). A comparator with no exact pair in the slice leaves the case out (a win is not established).')
+
+
+def win_record(items, comparators, norm=WIN_NORM):
+    """THE wins rule, part 1: items = [(case, HERM run)] of one slice; per comparator (pairs with ratio < 1, exact pairs), over the
+    non-fallback-dominated HERM runs only, from exact_pair (the same pairs the ratio figures draw)"""
+    rec = {}
+    for m in comparators:
+        w = n = 0
+        for c, r in items:
+            if r is None or r.get('rejected_regime'): continue
+            pr = exact_pair(c, r, m, norm)
+            if pr['kind'] != 'exact': continue
+            n += 1; w += pr['ratio'] < 1
+        rec[m] = (w, n)
+    return rec
+
+
+def herm_wins(rec):
+    """THE wins rule, part 2: (enters, comparators that keep it out): enters iff for every comparator w / n > 0.5 (n > 0)"""
+    out = [m for m, (w, n) in rec.items() if not (n > 0 and w / n > WIN_SHARE)]
+    return not out, out
+
+
+def wins_words(name, rec, out):
+    return (f'{name}: ' + ', '.join(f'{m} (HERM cheaper in {rec[m][0]} of {rec[m][1]} pairs)' for m in out) if out else
+            f'{name} (' + ', '.join(f'{m} {w}/{n}' for m, (w, n) in rec.items()) + ')')
+
+
+def wins_caption(entered, left):
+    """entered / left = [(name, rec, out)]"""
+    return (f'{WINS_RULE} Cases included (HERM cheaper in w of n pairs, per comparator): ' +
+            ('; '.join(wins_words(nm, r, o) for nm, r, o in entered) or 'none') +
+            '. Cases excluded, with the comparator(s) that beat HERM (HERM cheaper in w of n pairs): ' +
+            ('; '.join(wins_words(nm, r, o) for nm, r, o in left) or 'none') + '.')
+
+
+def k_combined_per_M(o, cases, norm, baselines, what, Ms=None, wins_only=False):
     """Sanaa 10 Nov (final combined set): B = error against dt (temporal convergence), C = work against error (work-precision),
     one subplot per case, ONE PNG PER M (each subplot holds one resolution, like the other combined figures); log-log; the same
     drawing as the per-case 'by method' figures (HERM run-status and short-run markers on the curves)."""
@@ -1971,6 +2025,15 @@ def k_combined_per_M(o, cases, norm, baselines, what, Ms=None):
     for M in sorted({c['M'] for c in cases}):
         if Ms and M not in Ms: continue
         cs = [c for c in cases if c['M'] == M and done(of(c, HERM), norm)]
+        wcap = ''
+        if wins_only:
+            ent, left = [], []
+            for c in cs:
+                rec = win_record([(c, r) for r in herm_runs(c, WIN_NORM)], baselines); ok, out = herm_wins(rec)
+                (ent if ok else left).append((c, rec, out))
+            cs = [c for c, _, _ in ent]
+            wcap = wins_caption([(long_name(c), r, x) for c, r, x in ent], [(long_name(c), r, x) for c, r, x in left]) + ' '
+            if not cs and left: o.no_figure(K, WINS_DIR, f'all_cases_M{M}__wins_only', wcap)
         if not cs: continue
         title = 'Temporal convergence by method' if what == 'order' else 'Work–precision comparison'
         fig, axes, H = grid_fig(len(cs), title, f'$M={M}$', legend_rows=math.ceil(len(methods) / 5))
@@ -1998,14 +2061,14 @@ def k_combined_per_M(o, cases, norm, baselines, what, Ms=None):
                 f'(error decreases to the right); y = work, one cost convention for every method. {REFDEF} Each line joins one '
                 f'method\'s completed runs in order of dt. Hollow markers with a centre dot = short runs (start >= 25 % of the '
                 f'steps), on their curves.')
-        o.save(fig, K, f'all_cases_M{M}',
-               head + ' HERM markers: filled = completed with no fallback, half-filled = some steps redone by the fallback, hollow = '
+        o.save(fig, K, f'all_cases_M{M}' + ('__wins_only' if wins_only else ''),
+               wcap + head + ' HERM markers: filled = completed with no fallback, half-filled = some steps redone by the fallback, hollow = '
                f'fallback-dominated (flagged rejected). {FALLBACKDEF} ' + ' '.join(caps) +
                f' Baselines: {"; ".join(METHOD_WORDS[m] for m in baselines)}.' + ('' if what == 'order' else f' {COSTDEF}'),
-               [c['path'] for c in cs])
+               [c['path'] for c in cs], group=WINS_DIR if wins_only else None)
 
 
-def k_combined_vs_M(o, cases, norm, baselines, levels=None):
+def k_combined_vs_M(o, cases, norm, baselines, levels=None, wins_only=False):
     """combined (b): the work ratio at exact matched error against M, one panel per equation with at least two resolutions at the
     level, one PNG per decade level (..._eps1e-06). (The all-levels PNG was dropped, Sanaa 10 Nov: not as readable.)"""
     K = 'combined_ratio_at_equal_error_vs_M'
@@ -2019,6 +2082,15 @@ def k_combined_vs_M(o, cases, norm, baselines, levels=None):
     has = lambda cs, eps: sum(level_run(c, norm, eps) is not None for c in cs) >= 2
     for eps in lv:
         eqs = [cs for cs in groups if has(cs, eps)]
+        wcap = ''
+        if wins_only:
+            ent, left = [], []
+            for cs in eqs:
+                rec = win_record([(c, level_run(c, WIN_NORM, eps)) for c in cs], baselines); ok, out = herm_wins(rec)
+                (ent if ok else left).append((cs, rec, out))
+            eqs = [cs for cs, _, _ in ent]
+            wcap = wins_caption([(long_name(cs[0]), r, x) for cs, r, x in ent], [(long_name(cs[0]), r, x) for cs, r, x in left]) + ' '
+            if not eqs and left: o.no_figure(K, WINS_DIR, f'all_cases_eps{level_tag(eps)}__wins_only', wcap)
         if not eqs: continue
         fig, axes, H = grid_fig(len(eqs), 'Work ratio at ' + EPSLAB, r'error level $\epsilon^* \approx %s$' % tex_pow(eps),
                                 legend_rows=1)
@@ -2031,11 +2103,12 @@ def k_combined_vs_M(o, cases, norm, baselines, levels=None):
                         f'used: {level_words(sel, norm)}. {gap_words(g)} Values: {level_values(sel, norm, methods)}.')
         share_labels(fig, axes, 'grid points $M$', 'work ratio HERM / comparator')
         composite_legend(fig, [(exact_handles([m for m in METHODS if m in drawn_all]), 5)], H)
-        o.save(fig, K, f'all_cases_eps{level_tag(eps)}',
-               f'Work ratio HERM / comparator at the matched error eps* near {eps:.0e} against the number of grid points M, one panel '
+        o.save(fig, K, f'all_cases_eps{level_tag(eps)}' + ('__wins_only' if wins_only else ''),
+               wcap + f'Work ratio HERM / comparator at the matched error eps* near {eps:.0e} against the number of grid points M, one panel '
                f'per equation that has a HERM run at this level at two or more resolutions (each panel its own axes). eps* = '
                f'{ERRDEF[norm]}. {LEVEL_CAPTION} {EXACT_CAPTION} {MARKER_CAPTION} ' + ' '.join(caps) +
-               f' Baselines: {"; ".join(METHOD_WORDS[m] for m in baselines)}. {COSTDEF}', [c['path'] for cs in eqs for c in cs])
+               f' Baselines: {"; ".join(METHOD_WORDS[m] for m in baselines)}. {COSTDEF}', [c['path'] for cs in eqs for c in cs],
+               group=WINS_DIR if wins_only else None)
 
 
 # ------------------------------------------------------------------------------------------------ the run record (10 Nov)
@@ -2097,9 +2170,10 @@ def run(json_paths, out, norm='l2', eps_levels=(1e-3, 1e-6, 1e-8), baselines=Non
             for eps in eps_levels: k_cost_vs_M(o, cs, norm, eps, baselines)
     # 10 Nov 2026, Sanaa's final combined set (every case; in the output folder itself with --by-case): A = ratio at equal error
     # vs M per level (exact modes), B = error vs dt per M, C = work vs error per M
-    if exact: k_combined_vs_M(o, cases, norm, baselines, EXACT_LEVELS)
-    k_combined_per_M(o, cases, norm, baselines, 'order', combined_M)
-    k_combined_per_M(o, cases, norm, baselines, 'wp', combined_M)
+    for w in (False, True):         # 10 Nov: every combined figure also as a wins-only version (wins_only/, __wins_only)
+        if exact: k_combined_vs_M(o, cases, norm, baselines, EXACT_LEVELS, wins_only=w)
+        k_combined_per_M(o, cases, norm, baselines, 'order', combined_M, wins_only=w)
+        k_combined_per_M(o, cases, norm, baselines, 'wp', combined_M, wins_only=w)
     if cross_case:
         if exact: k_exact_ratio_vs_q(o, cases, norm)
         for m in composites(o, cases, norm, baselines, regimes, list(comp_M), detail_M, comp_eps, exact, exact_only):
