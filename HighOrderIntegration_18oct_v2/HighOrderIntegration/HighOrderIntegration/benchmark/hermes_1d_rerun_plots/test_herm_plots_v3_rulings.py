@@ -3,7 +3,9 @@ a temporary folder that is deleted; no simulation.
   1. the cost is NEVER scaled: cost = cost_feq whatever the start; start_info only records the start (steps, time, share);
   2. the marker classes (stability-limited star, short-run hollow marker with a centre dot, non-monotone half fill);
   3. every ratio axis logarithmic; ONE x label and ONE y label on every multi-panel figure of one quantity, none per panel;
-     panel titles = the name only (no equation line);
+     panel titles carry the equation (as before 10 Nov); every axis log-log except an axis of M (linear M, log y); the
+     non-numeric / percent canvases (fallback %, cost-breakdown bars, largest-step dot plot) keep their axes;
+     a marked point (short run, stability-limited) stays ON its curve, and a fallback-dominated exclusion never breaks a curve;
   4. the --by-case folder layout: combined work vs dt one PNG per M AND per level, ratio vs M one PNG per level, no all-levels PNG;
      fallback-dominated HERM runs out of the ratio-vs-dt panels; cost_rows.csv records the start without any scaled cost.
 python test_herm_plots_v3_rulings.py  (or pytest)"""
@@ -58,10 +60,10 @@ def test_marker_classes():
         ls = ax.get_lines()
         assert ls[0].get_marker() == mk, (name, ls[0].get_marker())
         if fill == 'hollow':
-            assert len(ls) == 2 and ls[0].get_markerfacecolor() == 'white' and ls[1].get_marker() == 'o', name
+            assert len(ls) == 2 and ls[0].get_markerfacecolor() == 'none' and ls[1].get_marker() == 'o', name
             assert ls[1].get_markersize() < ls[0].get_markersize()
         else:
-            assert len(ls) == 1 and ls[0].get_markerfacecolor() != 'white', name
+            assert len(ls) == 1 and ls[0].get_markerfacecolor() not in ('none', 'white'), name
             assert ls[0].get_fillstyle() == ('left' if fill == 'left' else 'full'), name
         plt.close(fig)
     assert V.point_classes(dict(base, herm_extrap=True), 'comp') == []
@@ -87,6 +89,25 @@ def campaign(tmp):
     return os.path.dirname(C), stems
 
 
+NOT_LOGLOG = ('fallbacks_base_only', 'cost_breakdown', 'largest_stable_step_vs_comparators')   # percent / categorical canvases
+
+
+def on_curve(ax):
+    """every marked point (short run: '_extrap' / '_p' with an open face; star) lies on a drawn curve of the same colour"""
+    import matplotlib.colors as mc
+    curves = [l for l in ax.get_lines() if l.get_label() in ('_l', '_herm_line', '_sweep') or
+              (l.get_label().startswith('_') and l.get_linestyle() not in ('None', 'none', '') and len(l.get_xdata()) > 1)]
+    bad = []
+    for l in ax.get_lines():
+        marked = l.get_label() == '_extrap' or (l.get_label() == '_p' and (l.get_marker() == '*' or l.get_markerfacecolor() == 'none'))
+        if not marked: continue
+        x, y = l.get_xdata()[0], l.get_ydata()[0]
+        if not any(any(abs(a - x) <= 1e-12 * abs(x) and abs(b - y) <= 1e-12 * abs(y) for a, b in zip(c.get_xdata(), c.get_ydata()))
+                   for c in curves if mc.same_color(c.get_color(), l.get_markeredgecolor())):
+            bad.append((x, y))
+    return bad
+
+
 def test_render_by_case(tmp=None):
     tmp = tmp or tempfile.mkdtemp(prefix='herm_v3_rulings_')
     figs = []
@@ -100,6 +121,8 @@ def test_render_by_case(tmp=None):
                          supx=sup('_supxlabel').get_text() if sup('_supxlabel') else '',
                          supy=sup('_supylabel').get_text() if sup('_supylabel') else '',
                          titles=[ax.get_title(loc='left') for ax in fig.axes],
+                         scales=[(V.xlabel_of(ax), ax.get_xscale(), ax.get_yscale()) for ax in fig.axes],
+                         on_curve=[on_curve(ax) for ax in fig.axes],
                          ratio_pts=[[x for l in ax.get_lines() if l.get_label() == '_p' for x in l.get_xdata()]
                                     for ax in fig.axes if 'ratio' in V.ylabel_of(ax)],
                          work_pts=[[x for l in ax.get_lines() if l.get_label() in ('_p', '_s', '_extrap') for x in l.get_xdata()]
@@ -137,11 +160,17 @@ def test_render_by_case(tmp=None):
         # ---- axes, labels, titles, captions
         for d in figs:
             assert all(sc == 'log' for sc in d['ratio']), (d['stem'], d['ratio'])
+            if d['kind'] not in NOT_LOGLOG and not d['stem'].startswith(('iterations_and_fallback', 'herm_cost_diagnostics')):
+                for xl, xs, ys in d['scales']:
+                    want = ('linear', 'log') if '$M$' in xl else ('log', 'log')
+                    assert (xs, ys) == want, (d['kind'], d['stem'], xl, xs, ys)
+            if d['kind'] != 'exact_ratio_at_equal_error_vs_q': assert not any(d['on_curve']), (d['stem'], d['on_curve'])  # a scatter there
             shared = d['kind'] in SHARED_KINDS or (d['kind'] == 'composites' and d['stem'].startswith(SHARED_COMPOSITES))
             if shared:
                 assert d['supx'] and d['supy'], (d['kind'], d['stem'])
                 assert all(x == '' and y == '' for x, y in d['own']), (d['stem'], d['own'])
-                assert all('\n' not in t for t in d['titles']), (d['stem'], d['titles'])          # name only, no equation line
+                if d['kind'] != 'exact_ratio_at_equal_error_vs_q':                                # pair names only there, as before
+                    assert all('\n' in t for t in d['titles'] if t), (d['stem'], d['titles'])       # the equation line is back
             if d['supy'].startswith('work') or any(y.startswith('work (') for _, y in d['own']):
                 assert all(not y or y.startswith(('work (RHS-evaluation equivalents)', 'work ratio', 'share of counted work')) for _, y in d['own'])
             assert '(RHS evaluations)' not in d['cap'] and 'startfree' not in d['cap'] and 'scaled' not in d['cap']

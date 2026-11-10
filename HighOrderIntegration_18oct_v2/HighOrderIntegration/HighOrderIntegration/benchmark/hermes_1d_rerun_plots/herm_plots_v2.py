@@ -539,7 +539,7 @@ def status_handle(s, color=HUE):
 def extrap_point(ax, x, y, color, marker='o', ms=4.6, zorder=6, mew=1.0, label='_extrap'):
     """a run whose start covers >= 25 % of its steps (its work counts only the few steps after the start): hollow marker of the
     method's own shape with a centre dot in the method colour"""
-    ax.plot([x], [y], ls='none', marker=marker, ms=ms, mew=mew, mfc='white', mec=color, color=color, zorder=zorder, label=label)
+    ax.plot([x], [y], ls='none', marker=marker, ms=ms, mew=mew, mfc='none', mec=color, color=color, zorder=zorder, label=label)
     ax.plot([x], [y], ls='none', marker='o', ms=max(1.2, 0.34 * ms), mew=0, mfc=color, mec=color, color=color, zorder=zorder + 0.1,
             label='_extrap_dot')
 
@@ -583,6 +583,13 @@ def log_axis(ax, axis, vals):
         if len(t) >= 3: break
     A.set_major_locator(FixedLocator(t)); A.set_major_formatter(FixedFormatter([f'{x:g}' for x in t]))
     A.set_minor_locator(FixedLocator([])); A.set_minor_formatter(NullFormatter())
+
+
+def M_axis(ax, Ms):
+    """Sanaa 10 Nov: every axis of M is LINEAR (the y axis stays log); ticks at the resolutions run"""
+    Ms = sorted(set(Ms)); span = (max(Ms) - min(Ms)) or max(Ms)
+    ax.set_xscale('linear'); ax.set_xticks(Ms); ax.set_xticklabels([str(M) for M in Ms])
+    ax.xaxis.set_minor_locator(FixedLocator([])); ax.set_xlim(min(Ms) - 0.08 * span, max(Ms) + 0.08 * span)
 
 
 def ratio_axis(ax, vals):
@@ -1000,9 +1007,7 @@ def draw_largest_vs_M(ax, cases, norm, methods):
                     ally.append(v * 2.0)
                 ally.append(v)
             if m not in drawn: drawn.append(m)
-    ax.set_xscale('log', base=2); ax.set_yscale('log')
-    ax.set_xticks(Ms); ax.set_xticklabels([str(M) for M in Ms]); ax.minorticks_off()
-    ax.set_xlim(min(Ms) / 1.35, max(Ms) * 1.35)
+    ax.set_yscale('log'); M_axis(ax, Ms)
     log_axis(ax, 'y', ally); grid(ax)
     ax.set_xlabel('grid points $M$'); ax.set_ylabel(r'largest completed $\Delta t$')
     return drawn
@@ -1045,9 +1050,7 @@ def draw_cost_vs_M(ax, cases, norm, eps, methods):
                     mfc=st['color'] if exact else 'white', mec=st['color'], zorder=5, label='_p')
             ally.append(v)
         drawn.append(m)
-    ax.set_xscale('log', base=2); ax.set_yscale('log')
-    ax.set_xticks(Ms); ax.set_xticklabels([str(M) for M in Ms]); ax.minorticks_off()
-    ax.set_xlim(min(Ms) / 1.35, max(Ms) * 1.35)
+    ax.set_yscale('log'); M_axis(ax, Ms)
     log_axis(ax, 'y', ally); grid(ax)
     ax.set_xlabel('spatial degrees of freedom $M$'); ax.set_ylabel(WORKLAB + r' at error $\varepsilon$')
     return drawn, missing
@@ -1110,7 +1113,7 @@ def full_grid(o, case, norm, what):
         if what == 'order': d, xs, ys = draw_conv_methods(ax, case, norm, ms)
         else: d, xs, ys = draw_wp_methods(ax, case, norm, ms)
         AX += xs; AY += ys; drawn_all += [m for m in d if m not in drawn_all]
-        panel_title(ax, LETTERS[i], ' and '.join(pair) + ' with HERM')
+        panel_title(ax, LETTERS[i], ' and '.join(pair) + ' with HERM', case)
     for ax in axes.ravel():
         log_axis(ax, 'x', AX); log_axis(ax, 'y', AY); grid(ax)
     share_labels(fig, axes, r'time step $\Delta t$' if what == 'order' else ERRLAB, ERRLAB if what == 'order' else WORKLAB)
@@ -1292,7 +1295,7 @@ def k_cost_vs_M(o, cs, norm, eps, baselines):
     for i, (ax, pair) in enumerate(zip(axes.ravel(), PAIRS)):
         d, miss = draw_cost_vs_M(ax, cs, norm, eps, [HERM] + list(pair)); allmiss += [x for x in miss if x not in allmiss]
         drawn_all += [m for m in d if m not in drawn_all]
-        panel_title(ax, LETTERS[i], ' and '.join(pair) + ' with HERM')
+        panel_title(ax, LETTERS[i], ' and '.join(pair) + ' with HERM', c0)
     ys = [l.get_ydata()[0] for ax in axes.ravel() for l in ax.get_lines() if l.get_label() == '_p']
     for ax in axes.ravel(): log_axis(ax, 'y', ys)
     share_labels(fig, axes, 'spatial degrees of freedom $M$', WORKLAB + r' at error $\varepsilon$')
@@ -1304,9 +1307,8 @@ def k_cost_vs_M(o, cs, norm, eps, baselines):
 
 
 def sub_line(case):
-    """the subtitle of a one-case multi-panel figure: name, M, T and the equation (the panels then carry only their own name)"""
-    eq = eq_parts(case)[0]
-    return f'{short_name(case, with_M=True)}, $T={case["T"]:g}$' + (';  ' + eq if eq else '')
+    """the subtitle of a one-case multi-panel figure (as before 10 Nov): name, M, T; the equation is on every panel title"""
+    return f'{short_name(case, with_M=True)}, $T={case["T"]:g}$'
 
 
 def slug(case, with_M=True):
@@ -1362,7 +1364,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps, e
                 d, xs, ys = (draw_conv_methods if what == 'order' else draw_wp_methods)(ax, c, norm, methods)
                 log_axis(ax, 'x', xs); log_axis(ax, 'y', ys); grid(ax)
                 drawn_all += [m for m in d if m not in drawn_all]
-                panel_title(ax, LETTERS[k], short_name(c, with_M=True)); k += 1
+                panel_title(ax, LETTERS[k], short_name(c, with_M=True), c); k += 1
         share_labels(fig, axes, r'time step $\Delta t$' if what == 'order' else ERRLAB, ERRLAB if what == 'order' else WORKLAB)
         hs_st = []                # v3: no run-status legend entries
         composite_legend(fig, [(method_handles([m for m in methods if m in drawn_all]), 5), (hs_st, 3)], h)
@@ -1397,7 +1399,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps, e
             ax = axes[0][i]
             d, miss = draw_cost_vs_M(ax, R[i], norm, comp_eps, methods)
             allmiss += [f'({LETTERS[i]}) ' + x for x in miss]; drawn_all += [m for m in d if m not in drawn_all]
-            panel_title(ax, LETTERS[i], short_name(R[i][0]) + r';  $\varepsilon=%s$' % tex_pow(comp_eps))
+            panel_title(ax, LETTERS[i], short_name(R[i][0]) + r';  $\varepsilon=%s$' % tex_pow(comp_eps), R[i][0])
         share_labels(fig, axes, 'spatial degrees of freedom $M$', WORKLAB + r' at error $\varepsilon$')
         hs = method_handles([m for m in methods if m in drawn_all])
         composite_legend(fig, [(hs, 6)], h)
@@ -1464,7 +1466,7 @@ def composites(o, cases, norm, baselines, regimes, comp_M, detail_M, comp_eps, e
     fig, axes, h = composite_fig(1, 2, 'Largest tested time step completed', panel_h=2.75, legend_rows=2)
     for i in range(2):
         draw_largest_vs_M(axes[0][i], R[i], norm, methods)
-        panel_title(axes[0][i], LETTERS[i], short_name(R[i][0]))
+        panel_title(axes[0][i], LETTERS[i], short_name(R[i][0]), R[i][0])
     share_labels(fig, axes, 'grid points $M$', r'largest completed $\Delta t$')
     composite_legend(fig, [(largest_handles(methods), 4)], h)
     o.save(fig, 'composites', 'largest_completed_step_1x2',
@@ -1610,7 +1612,8 @@ def draw_exact_vs_dt(ax_w, ax_r, case, norm, methods, ls=None, runs=None):
             keep = [not (side == 'ratio' and r.get('rejected_regime')) for r, _ in P]
             xs = [dt_(r) if p['kind'] == 'exact' and kp else math.nan for (r, p), kp in zip(P, keep)]
             ys = [p[key] if p['kind'] == 'exact' and kp else math.nan for (_, p), kp in zip(P, keep)]
-            ax.plot(xs, ys, color=st['color'], ls=ls or st['ls'], lw=st['lw'], zorder=3, label='_l')
+            lx = [x for x, kp in zip(xs, keep) if kp]; ly = [y for y, kp in zip(ys, keep) if kp]   # excluded: off the curve
+            ax.plot(lx, ly, color=st['color'], ls=ls or st['ls'], lw=st['lw'], zorder=3, label='_l')
             for (r, p), y, kp in zip(P, ys, keep):
                 if not kp: continue
                 if p['kind'] == 'exact':
@@ -1725,7 +1728,7 @@ def k_exact_vs_dt(o, case, norm, baselines):
     for i, (ax, pair) in enumerate(zip(axes.ravel(), PAIRS)):
         d, g, xs, _, ys, nm = draw_exact_vs_dt(None, ax, case, norm, list(pair))
         drawn_all += [m for m in d if m not in drawn_all]; gaps_all += g; AXa += xs; AYa += ys; nm_all |= nm
-        panel_title(ax, LETTERS[i], ' and '.join(pair))
+        panel_title(ax, LETTERS[i], ' and '.join(pair), case)
     for ax in axes.ravel(): log_axis(ax, 'x', AXa); ratio_axis(ax, AYa); grid(ax)
     share_labels(fig, axes, r'HERM time step $\Delta t$', 'work ratio HERM / comparator')
     composite_legend(fig, [(exact_handles([m for m in METHODS if m in drawn_all], None, nm_all, bool(gaps_all)), 5)], h)
@@ -1786,9 +1789,7 @@ def draw_exact_ratio_vs_M(ax, cases, norm, methods, eps, ls=None, ms=3.8):
                 gap_mark(ax, c['M'], k, st['color'], top=True); gaps.append((m, f'M = {c["M"]}, dt = {dt_(r):.3g}', p['kind']))
         drawn.append(m)
     ax.axhline(1.0, color='0.35', lw=0.7, ls=':', zorder=1, label='_one')
-    ax.set_xscale('log', base=2)
-    ax.set_xticks(Ms); ax.set_xticklabels([str(M) for M in Ms]); ax.minorticks_off()
-    ax.set_xlim(min(Ms) / 1.3, max(Ms) * 1.3)
+    M_axis(ax, Ms)
     ratio_axis(ax, ys); grid(ax)
     ax.set_xlabel('grid points $M$'); ax.set_ylabel('work ratio HERM / comparator')
     return drawn, gaps, nonmono, sel
@@ -1885,10 +1886,8 @@ def k_exact_ratio_vs_q(o, cases, norm):
         ax.axvline(Q_HIGH, color='0.5', lw=0.7, ls='--', zorder=1, label='_qhigh')
         ax.set_title(f'({LETTERS[i]}) ' + ' and '.join(pair), fontsize=7.4, loc='left', pad=4)
     if not ally: plt.close(fig); return
-    lo = max(0.0, math.floor(min(allq) * 10) / 10 - 0.02)
-    for ax in axes.ravel():
-        ratio_axis(ax, ally); ax.set_xlim(lo, 1.0)
-        ax.set_xticks([t for t in np.round(np.arange(0.0, 1.01, 0.2), 1) if lo <= t <= 1.0]); grid(ax)
+    for ax in axes.ravel():                         # Sanaa 10 Nov: log-log (q on a log axis too)
+        ratio_axis(ax, ally); ax.set_xscale('log'); log_axis(ax, 'x', allq + [Q_HIGH]); grid(ax)
     share_labels(fig, axes, 'measured contraction rate $q$ of the HERM run', 'work ratio HERM / comparator')
     extra = [Line2D([0], [0], color='0.5', lw=0.9, ls='--', label='$q=0.4$')]
     composite_legend(fig, [(exact_handles([m for m in METHODS if m in drawn_all], None, nm_all, False, extra), 5)], h)
@@ -1921,7 +1920,7 @@ def exact_composite(o, R, norm, baselines, note, levels=None):
             d, g, nm, sel = draw_exact_ratio_vs_M(axes[0][i], R[i], norm, [HERM] + baselines, eps)
             drawn_all += [m for m in d if m not in drawn_all]; gaps_all += [(m, f'({LETTERS[i]}) ' + lab, k) for m, lab, k in g]
             sels.append(sel)
-            panel_title(axes[0][i], LETTERS[i], short_name(R[i][0]))
+            panel_title(axes[0][i], LETTERS[i], short_name(R[i][0]), R[i][0])
         share_labels(fig, axes, 'grid points $M$', 'work ratio HERM / comparator')
         composite_legend(fig, [(exact_handles(drawn_all), 4)], h)
         o.save(fig, 'composites', f'exact_matched_error_ratio_vs_resolution_1x2_eps{level_tag(eps)}',
@@ -1992,7 +1991,8 @@ def k_combined_vs_dt(o, cases, norm, baselines, Ms=None, levels=None):
             for i, (ax, (c, rs)) in enumerate(zip(axes, sel)):
                 d, g, AX, AYw, _, _ = draw_exact_vs_dt(ax, None, c, norm, methods, runs=rs)
                 log_axis(ax, 'x', AX); log_axis(ax, 'y', AYw); grid(ax)
-                panel_title(ax, letter(i), short_name(c))
+                sn = short_name(c)
+                panel_title(ax, letter(i), sn + ('' if '$T=' in sn else f', $T={c["T"]:g}$'), c)   # some names carry T already
                 drawn_all += [m for m in d if m not in drawn_all]
                 cl = class_words(c, norm, methods, ratio=False, runs=rs)
                 caps.append(f'({letter(i)}) {case_words(c)} {cl} {gap_words(g)} Values: '
@@ -2030,7 +2030,7 @@ def k_combined_vs_M(o, cases, norm, baselines, levels=None):
         drawn_all, caps = [], []
         for i, (ax, cs) in enumerate(zip(axes, eqs)):
             d, g, nm, sel = draw_exact_ratio_vs_M(ax, cs, norm, methods, eps)
-            panel_title(ax, letter(i), short_name(cs[0]))
+            panel_title(ax, letter(i), short_name(cs[0]), cs[0])
             drawn_all += [m for m in d if m not in drawn_all]
             caps.append(f'({letter(i)}) {case_words(dict(cs[0], M=[c["M"] for c in cs]))} {level_class_words(sel, norm, baselines)} HERM runs '
                         f'used: {level_words(sel, norm)}. {gap_words(g)} Values: {level_values(sel, norm, methods)}.')
