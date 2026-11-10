@@ -72,31 +72,39 @@ def test_marker_classes():
 
 
 def test_wins_rule_synthetic_pairs():
-    """the wins-only rule on synthetic pairs: a case enters iff for EVERY comparator the share of its exact l2 pairs with ratio < 1
-    is above 0.5, over the non-fallback-dominated HERM runs; no exact pair against a comparator keeps it out"""
+    """the wins-only rule on synthetic pairs: per comparator, with exact l2 pairs HERM wins it iff the share with ratio < 1 is above
+    0.5 (non-fallback-dominated HERM runs only); with NO exact pair HERM wins it iff the comparator never reaches the HERM error
+    (stability-limited / can't reach HERM error level), any other missing pair (not run, ladder floor) keeps the case out"""
     real = V.exact_pair
-    table = {}                                       # (run id, comparator) -> ratio, or None = no exact pair
+    table = {}                                       # (run id, comparator) -> ratio, or a non-exact kind
 
     def fake(case, r, m, norm):
         assert norm == 'l2'
-        x = table.get((r['id'], m))
-        return dict(kind='not_reached') if x is None else dict(kind='exact', ratio=x)
+        x = table.get((r['id'], m), 'not_run')
+        return dict(kind=x) if isinstance(x, str) else dict(kind='exact', ratio=x)
     V.exact_pair = fake
     try:
         runs = [dict(id=i, rejected_regime=False) for i in range(5)]
         items = [(None, r) for r in runs]
-        def setr(m, ratios):
-            for i, x in enumerate(ratios): table[(i, m)] = x
+        def setr(m, vals):
+            for i, x in enumerate(vals): table[(i, m)] = x
         table.clear(); setr('A', [0.5, 0.5, 0.5, 2, 2]); setr('B', [0.1] * 5)              # A 3/5 = 0.6, B 5/5
-        rec = V.win_record(items, ['A', 'B']); assert rec == {'A': (3, 5), 'B': (5, 5)} and V.herm_wins(rec) == (True, [])
-        table.clear(); setr('A', [0.5, 0.5, 2, 2, None]); setr('B', [0.1] * 5)             # A 2/4 = 0.5: not ABOVE 0.5
-        rec = V.win_record(items, ['A', 'B']); assert rec['A'] == (2, 4) and V.herm_wins(rec) == (False, ['A'])
-        table.clear(); setr('A', [None] * 5); setr('B', [0.1] * 5)                         # no pair against A: left out
-        assert V.herm_wins(V.win_record(items, ['A', 'B'])) == (False, ['A'])
+        rec = V.win_record(items, ['A', 'B']); assert rec == {'A': (3, 5, ()), 'B': (5, 5, ())}
+        assert V.herm_wins(rec) == (True, [], [])
+        table.clear(); setr('A', [0.5, 0.5, 2, 2, 'not_reached']); setr('B', [0.1] * 5)    # A 2/4 = 0.5: not ABOVE 0.5
+        rec = V.win_record(items, ['A', 'B']); assert rec['A'] == (2, 4, ('not_reached',)) and V.herm_wins(rec) == (False, ['A'], [])
+        table.clear(); setr('A', ['not_reached'] * 5); setr('B', [0.1] * 5)                # A never reaches the error: a HERM win
+        assert V.herm_wins(V.win_record(items, ['A', 'B'])) == (True, [], ['A'])
+        table.clear(); setr('A', ['not_reached'] * 4 + ['floor']); setr('B', [0.1] * 5)     # A meets at its floor once: out
+        assert V.herm_wins(V.win_record(items, ['A', 'B'])) == (False, ['A'], [])
+        table.clear(); setr('B', [0.1] * 5)                                                  # A not run: out
+        assert V.herm_wins(V.win_record(items, ['A', 'B'])) == (False, ['A'], [])
         runs[3]['rejected_regime'] = runs[4]['rejected_regime'] = True                    # fallback-dominated runs do not count
         table.clear(); setr('A', [0.5, 0.5, 2, 9, 9]); setr('B', [0.1] * 5)
-        rec = V.win_record(items, ['A', 'B']); assert rec == {'A': (2, 3), 'B': (3, 3)} and V.herm_wins(rec)[0]
-        assert V.win_record([(None, None)], ['A']) == {'A': (0, 0)}                       # a level with no HERM run at this M
+        rec = V.win_record(items, ['A', 'B']); assert rec == {'A': (2, 3, ()), 'B': (3, 3, ())} and V.herm_wins(rec)[0]
+        assert V.win_record([(None, None)], ['A']) == {'A': (0, 0, ())}                   # a level with no HERM run at this M
+        assert V.herm_wins({'A': (0, 0, ())}) == (False, ['A'], [])
+        assert V.NOPAIR == "stability-limited / can't reach HERM error level"
     finally:
         V.exact_pair = real
 

@@ -1979,41 +1979,72 @@ WINS_RULE = ('Wins only: the same figure restricted to the cases where HERM wins
              'case enters if, for EVERY comparator drawn in the figure, HERM is cheaper (work ratio HERM / comparator < 1) in more '
              'than half (share > 0.5) of that comparator\'s exact equal-error pairs in the l2 norm, over the HERM runs of the slice '
              'that are not fallback-dominated (per M: every such HERM run of the case at that M; per level: the one HERM run per M '
-             'used by the ratio figure). A comparator with no exact pair in the slice leaves the case out (a win is not established).')
+             'used by the ratio figure). A comparator with NO exact pair in the slice because it never reaches the HERM error (its '
+             'search stopped before meeting it: stability-limited / can\'t reach HERM error level) counts as a HERM win for that '
+             'comparator and is marked with a cross in the method colour in that panel. A comparator with no exact '
+             'pair for any other reason (not run, meets the error already at its smallest step count, no stored search) leaves '
+             'the case out.')
+NOPAIR = "stability-limited / can't reach HERM error level"
+NOPAIR_WIN_KINDS = ('not_reached',)   # exact_pair kinds of a comparator that never reached the HERM error
 
 
 def win_record(items, comparators, norm=WIN_NORM):
-    """THE wins rule, part 1: items = [(case, HERM run)] of one slice; per comparator (pairs with ratio < 1, exact pairs), over the
-    non-fallback-dominated HERM runs only, from exact_pair (the same pairs the ratio figures draw)"""
+    """THE wins rule, part 1: items = [(case, HERM run)] of one slice; per comparator (pairs with ratio < 1, exact pairs, the
+    sorted kinds of its non-exact runs), over the non-fallback-dominated HERM runs only, from exact_pair (the same pairs the ratio
+    figures draw)"""
     rec = {}
     for m in comparators:
-        w = n = 0
+        w = n = 0; kinds = set()
         for c, r in items:
             if r is None or r.get('rejected_regime'): continue
             pr = exact_pair(c, r, m, norm)
-            if pr['kind'] != 'exact': continue
+            if pr['kind'] != 'exact': kinds.add(pr['kind']); continue
             n += 1; w += pr['ratio'] < 1
-        rec[m] = (w, n)
+        rec[m] = (w, n, tuple(sorted(kinds)))
     return rec
 
 
 def herm_wins(rec):
-    """THE wins rule, part 2: (enters, comparators that keep it out): enters iff for every comparator w / n > 0.5 (n > 0)"""
-    out = [m for m, (w, n) in rec.items() if not (n > 0 and w / n > WIN_SHARE)]
-    return not out, out
+    """THE wins rule, part 2: (enters, comparators that keep it out, comparators won by 'no pair'). Per comparator: with exact
+    pairs, HERM wins it iff w / n > 0.5; with NO exact pair, HERM wins it iff every HERM run of the slice found the comparator
+    unable to reach its error (kind 'not_reached': stability-limited / can't reach HERM error level); otherwise it keeps the case out"""
+    out, nop = [], []
+    for m, (w, n, kinds) in rec.items():
+        if n > 0:
+            if not w / n > WIN_SHARE: out.append(m)
+        elif kinds and all(k in NOPAIR_WIN_KINDS for k in kinds): nop.append(m)
+        else: out.append(m)
+    return not out, out, nop
 
 
-def wins_words(name, rec, out):
-    return (f'{name}: ' + ', '.join(f'{m} (HERM cheaper in {rec[m][0]} of {rec[m][1]} pairs)' for m in out) if out else
-            f'{name} (' + ', '.join(f'{m} {w}/{n}' for m, (w, n) in rec.items()) + ')')
+def wins_cell(m, rec, nop):
+    w, n, kinds = rec[m]
+    if n: return f'{m} {w}/{n}'
+    return f'{m} ({NOPAIR})' if m in nop else f'{m} (no exact pair: {", ".join(EXACT_SHORT.get(k, k) for k in kinds) or "no HERM run"})'
+
+
+def wins_words(name, rec, out, nop, included):
+    if included: return f'{name} (' + ', '.join(wins_cell(m, rec, nop) for m in rec) + ')'
+    return f'{name}: ' + ', '.join((f'{m} (HERM cheaper in {rec[m][0]} of {rec[m][1]} pairs)' if rec[m][1] else wins_cell(m, rec, nop))
+                                    for m in out)
 
 
 def wins_caption(entered, left):
-    """entered / left = [(name, rec, out)]"""
+    """entered / left = [(name, rec, out, nop)]"""
+    nopl = [f'{nm}: {", ".join(n)}' for nm, _, _, n in entered + left if n]
     return (f'{WINS_RULE} Cases included (HERM cheaper in w of n pairs, per comparator): ' +
-            ('; '.join(wins_words(nm, r, o) for nm, r, o in entered) or 'none') +
+            ('; '.join(wins_words(nm, r, o, n, True) for nm, r, o, n in entered) or 'none') +
             '. Cases excluded, with the comparator(s) that beat HERM (HERM cheaper in w of n pairs): ' +
-            ('; '.join(wins_words(nm, r, o) for nm, r, o in left) or 'none') + '.')
+            ('; '.join(wins_words(nm, r, o, n, False) for nm, r, o, n in left) or 'none') +
+            f'. Comparators counted as a HERM win with no exact pair ({NOPAIR}; cross marker in the panel): ' +
+            ('; '.join(nopl) or 'none') + '.')
+
+
+def nopair_marks(ax, comps):
+    """a cross in each 'no pair' comparator's colour, top-left inside the panel (wins-only figures); no text"""
+    for k, m in enumerate(comps):
+        ax.plot([0.05 + 0.065 * k], [0.93], transform=ax.transAxes, ls='none', marker='x', ms=6.0, mew=1.6,
+                color=MSTYLE[m]['color'], zorder=9, clip_on=False, label='_nopair')
 
 
 def k_combined_per_M(o, cases, norm, baselines, what, Ms=None, wins_only=False):
@@ -2027,12 +2058,12 @@ def k_combined_per_M(o, cases, norm, baselines, what, Ms=None, wins_only=False):
         cs = [c for c in cases if c['M'] == M and done(of(c, HERM), norm)]
         wcap = ''
         if wins_only:
-            ent, left = [], []
+            ent, left, nopby = [], [], {}
             for c in cs:
-                rec = win_record([(c, r) for r in herm_runs(c, WIN_NORM)], baselines); ok, out = herm_wins(rec)
-                (ent if ok else left).append((c, rec, out))
-            cs = [c for c, _, _ in ent]
-            wcap = wins_caption([(long_name(c), r, x) for c, r, x in ent], [(long_name(c), r, x) for c, r, x in left]) + ' '
+                rec = win_record([(c, r) for r in herm_runs(c, WIN_NORM)], baselines); ok, out, nop = herm_wins(rec)
+                (ent if ok else left).append((c, rec, out, nop)); nopby[id(c)] = nop
+            cs = [c for c, _, _, _ in ent]
+            wcap = wins_caption([(long_name(c), r, x, n) for c, r, x, n in ent], [(long_name(c), r, x, n) for c, r, x, n in left]) + ' '
             if not cs and left: o.no_figure(K, WINS_DIR, f'all_cases_M{M}__wins_only', wcap)
         if not cs: continue
         title = 'Temporal convergence by method' if what == 'order' else 'Work–precision comparison'
@@ -2041,6 +2072,7 @@ def k_combined_per_M(o, cases, norm, baselines, what, Ms=None, wins_only=False):
         for i, (ax, c) in enumerate(zip(axes, cs)):
             d, xs, ys = (draw_conv_methods if what == 'order' else draw_wp_methods)(ax, c, norm, methods)
             log_axis(ax, 'x', xs); log_axis(ax, 'y', ys); grid(ax)
+            if wins_only: nopair_marks(ax, nopby.get(id(c), []))
             sn = short_name(c)
             panel_title(ax, letter(i), sn + ('' if '$T=' in sn else f', $T={c["T"]:g}$'), c)
             drawn_all += [m for m in d if m not in drawn_all]
@@ -2084,12 +2116,13 @@ def k_combined_vs_M(o, cases, norm, baselines, levels=None, wins_only=False):
         eqs = [cs for cs in groups if has(cs, eps)]
         wcap = ''
         if wins_only:
-            ent, left = [], []
+            ent, left, nopby = [], [], {}
             for cs in eqs:
-                rec = win_record([(c, level_run(c, WIN_NORM, eps)) for c in cs], baselines); ok, out = herm_wins(rec)
-                (ent if ok else left).append((cs, rec, out))
-            eqs = [cs for cs, _, _ in ent]
-            wcap = wins_caption([(long_name(cs[0]), r, x) for cs, r, x in ent], [(long_name(cs[0]), r, x) for cs, r, x in left]) + ' '
+                rec = win_record([(c, level_run(c, WIN_NORM, eps)) for c in cs], baselines); ok, out, nop = herm_wins(rec)
+                (ent if ok else left).append((cs, rec, out, nop)); nopby[id(cs[0])] = nop
+            eqs = [cs for cs, _, _, _ in ent]
+            wcap = wins_caption([(long_name(cs[0]), r, x, n) for cs, r, x, n in ent],
+                                [(long_name(cs[0]), r, x, n) for cs, r, x, n in left]) + ' '
             if not eqs and left: o.no_figure(K, WINS_DIR, f'all_cases_eps{level_tag(eps)}__wins_only', wcap)
         if not eqs: continue
         fig, axes, H = grid_fig(len(eqs), 'Work ratio at ' + EPSLAB, r'error level $\epsilon^* \approx %s$' % tex_pow(eps),
@@ -2097,6 +2130,7 @@ def k_combined_vs_M(o, cases, norm, baselines, levels=None, wins_only=False):
         drawn_all, caps = [], []
         for i, (ax, cs) in enumerate(zip(axes, eqs)):
             d, g, nm, sel = draw_exact_ratio_vs_M(ax, cs, norm, methods, eps)
+            if wins_only: nopair_marks(ax, nopby.get(id(cs[0]), []))
             panel_title(ax, letter(i), short_name(cs[0]), cs[0])
             drawn_all += [m for m in d if m not in drawn_all]
             caps.append(f'({letter(i)}) {case_words(dict(cs[0], M=[c["M"] for c in cs]))} {level_class_words(sel, norm, baselines)} HERM runs '
