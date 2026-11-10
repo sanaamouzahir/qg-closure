@@ -307,3 +307,15 @@ resume from markers), --exclude=node3006,node4207, no preallocation / no memory 
   slice panels centred, same sizes), KH and both Taylor-Greens keep the plain box. Commit 99f6d194 (pushed), tree
   s5_trees/99f6d194 (DEPLOY OK 390 files). Render job 28631852 CANCELLED before start; resubmitted as **28634804**
   (same resources, --dependency=afterok:28631850). GPU job 28631850 untouched (PENDING, Priority).
+
+## 2026-11-10 (evening) — Sanaa's RULING: NN2 data v3 pilot rerun with NO polish requirement
+- Ruling (Sanaa, 10 Nov): rerun the NN2 data v3 PILOT with no polish requirement (supersedes ruling 2 of 9 Nov night).
+  Why: pilot 28630019 (tree 86eeec09, out run_pilot) kept 3 records of 48 useful passes; 45 were dropped because the
+  FD map stalls at ~1e-11 to 3e-11 and never polishes a Newton root to 1e-12.
+- Commit b884e145 (branch nn2-data-v3-20261109, pushed; LOG D5): NEWTON_POLISH_REQUIRED = False. Label of a
+  Newton-routed solve = the polished root if the polish converged to 1e-12, else the converged Newton root itself
+  (Newton's own test |Phi(u) - u| <= 1e-11 (1 + |u|)); never a stalled polish iterate; Newton not converged -> dropped,
+  counted. Per-record route, Newton residual, polish status + reached level, gaps. Picard / continuation rule unchanged.
+- Tree s5_trees/b884e145 (overlay of s5_trees/86eeec09 + the 5 changed files, every sha256 checked). Job **28635101**
+  (n2d3_3d, mit_normal_gpu, 1 L40S, --time 1 h, --time-min 1 h; N2D3_WHICH=pilot), out
+  /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_pilot2 (run_pilot kept for comparison).
