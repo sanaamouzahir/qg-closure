@@ -249,8 +249,8 @@ Open (Sanaa): with a net, does the stop/floor/reject read D = d + c (current) or
 
 ## 2026-11-10 (evening) — comparator-gap jobs PREPARED (not submitted); low-q rule = g10p; low-q rescale planned
 Launch only when: the movie job and the low-q job 28546430 have finished, AND no NN training / eval is running. Do not
-touch 28546430, 28630019 or the movie jobs. Branch cmp-gaps-3d-20261110 (commit 6d41cd92, pushed) = g10p-test bb022135 +
-shc-lowq 8cd1452f + ark-warmstart 9f19941e; new code experiments/S5_3d/cmp_gaps/ (LOG.md D1-D3). Tree s5_trees/6d41cd92.
+touch 28546430, 28630019 or the movie jobs. Branch cmp-gaps-3d-20261110 (commit 4927a8eb, pushed) = g10p-test bb022135 +
+shc-lowq 8cd1452f + ark-warmstart 9f19941e; new code experiments/S5_3d/cmp_gaps/ (LOG.md D1-D3). Tree s5_trees/4927a8eb.
 - **Why run_ltj2's RK4 (KH, TGV) and TGV RK3 tasks ended rc 1** (their logs): RK4 = the old tree's ImportError (no
   baseline/rk4.py in the MAIN tree) written twice as N01000.error.json + attempts n 2; the fixed tree then hit the 2-try cap
   and ran nothing. TGV RK3 = the stability search jumped N 1000 -> N 2, RK3 blew up at step 1, ltj.Monitor.dump crashed on
@@ -271,7 +271,7 @@ searches (never ran). TGV RK3 priced with TGV's own locked table: 3.0934 f-eq pe
 start / total), errors in both norms, wall; per comparator the search record and the bracket with the cost ratio
 (md/CMP_GAPS_HQ.md + csv).
 ```
-T=/home/sanaamz/s5_trees/6d41cd92/Stable_implicit_ML_augmented_time_integration_scheme; MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme; O=$MAIN/experiments/S5_3d/cmp_gaps/run_hq; P=/orcd/pool/005/sanaamz/S5_3d/cmp_gaps/run_hq; mkdir -p $O/log $P && cd $T/experiments/S5_3d/cmp_gaps && sbatch -o $O/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,CGP_OUT=$O,CGP_POOL=$P,CGP_SRC_PRICES=$MAIN/experiments/S5_3d/fullT_group_meeting_plots_3d/run_fullT3d/prices/cost_breakeven_3d_like_1d,CGP_SRC_OUT=$MAIN/experiments/S5_3d/lean_two_jobs/run_ltj2,CGP_SRC_WORK=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs/work/run_ltj2 cgp_hq.slurm
+T=/home/sanaamz/s5_trees/4927a8eb/Stable_implicit_ML_augmented_time_integration_scheme; MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme; O=$MAIN/experiments/S5_3d/cmp_gaps/run_hq; P=/orcd/pool/005/sanaamz/S5_3d/cmp_gaps/run_hq; mkdir -p $O/log $P && cd $T/experiments/S5_3d/cmp_gaps && sbatch -o $O/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,CGP_OUT=$O,CGP_POOL=$P,CGP_SRC_PRICES=$MAIN/experiments/S5_3d/fullT_group_meeting_plots_3d/run_fullT3d/prices/cost_breakeven_3d_like_1d,CGP_SRC_OUT=$MAIN/experiments/S5_3d/lean_two_jobs/run_ltj2,CGP_SRC_WORK=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs/work/run_ltj2 cgp_hq.slurm
 ```
 Wall estimate: ~31 process-hours (g10p arms ~1 h; ARK4 ~3.6 h; ARK3 ~6 h; RK3 ~8 h incl. TGV from scratch; RK4 ~12 h,
 jagged stability cliff like RK3's 744-run KH search). Up to 8 processes on one L40S (measured shared walls already include
@@ -284,7 +284,7 @@ constant-density strong heater SHC_64 (= H1 verbatim, stored h_RK3 1.1149e-5, W 
 -> L40S price table (exclusive) -> reference. g10p plain Picard at every rung; RK3 / RK4 / ARK3 / ARK4 exact searches, both
 norms (ARK3 / ARK4 warm-started as the running low-q job; RK3 / RK4 cold). Same records and report (md/CMP_GAPS_LQ.md).
 ```
-T=/home/sanaamz/s5_trees/6d41cd92/Stable_implicit_ML_augmented_time_integration_scheme; MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme; O=$MAIN/experiments/S5_3d/cmp_gaps/run_lq; P=/orcd/pool/005/sanaamz/S5_3d/cmp_gaps/run_lq; mkdir -p $O/log $P && cd $T/experiments/S5_3d/cmp_gaps && sbatch -o $O/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,CGP_OUT=$O,CGP_POOL=$P,CGP_SRC_PRICES=$MAIN/experiments/S5_3d/fullT_group_meeting_plots_3d/run_fullT3d/prices/cost_breakeven_3d_like_1d cgp_lq.slurm
+T=/home/sanaamz/s5_trees/4927a8eb/Stable_implicit_ML_augmented_time_integration_scheme; MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme; O=$MAIN/experiments/S5_3d/cmp_gaps/run_lq; P=/orcd/pool/005/sanaamz/S5_3d/cmp_gaps/run_lq; mkdir -p $O/log $P && cd $T/experiments/S5_3d/cmp_gaps && sbatch -o $O/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,CGP_OUT=$O,CGP_POOL=$P,CGP_SRC_PRICES=$MAIN/experiments/S5_3d/fullT_group_meeting_plots_3d/run_fullT3d/prices/cost_breakeven_3d_like_1d cgp_lq.slurm
 ```
 Wall estimate: dominated by the implicit searches at low q (no smooth-flux ARK3 / ARK4 run exists for these cases; on TGC
 each ARK run took ~2 h and a rung 3–6 runs warm): **~6–10 segments of 3 h (18–30 h)**, uncertain by ~2×. RK3 / RK4 near
@@ -296,55 +296,15 @@ only): TGC_64 N 1300 / 474 (M 22 / 61 h_RK3) and SHV_64 N 2506 / 913 (M 22 / 61)
 28000 / 42000; per-leaf truth + tight tree; per sample the factors new/old of error (both norms) and f-eq
 (md/G10P_PHASE1.md + md/rescale_factors.json). M = W // N is up to 2 % below the production W / N (recorded).
 ```
-T=/home/sanaamz/s5_trees/6d41cd92/Stable_implicit_ML_augmented_time_integration_scheme; MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme; L=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs; O=$MAIN/experiments/S5_3d/g10p_test/run_g10p_lq; mkdir -p $O/log && cd $T/experiments/S5_3d/g10p_test && sbatch -o $O/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,G10P_OUT=$O,G10P_SRC_OUT=$MAIN/experiments/S5_3d/lean_two_jobs/run_ltj1t,G10P_SRC_WORK=$L/work/run_ltj1t,LTJ_CASE_ROOT=$L/cases/run_ltj1t,G10P_PRICE_ROOT=$L/prices/run_ltj1t g10p_lq.slurm
+T=/home/sanaamz/s5_trees/4927a8eb/Stable_implicit_ML_augmented_time_integration_scheme; MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme; L=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs; O=$MAIN/experiments/S5_3d/g10p_test/run_g10p_lq; mkdir -p $O/log && cd $T/experiments/S5_3d/g10p_test && sbatch -o $O/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,G10P_OUT=$O,G10P_SRC_OUT=$MAIN/experiments/S5_3d/lean_two_jobs/run_ltj1t,G10P_SRC_WORK=$L/work/run_ltj1t,LTJ_CASE_ROOT=$L/cases/run_ltj1t,G10P_PRICE_ROOT=$L/prices/run_ltj1t g10p_lq.slurm
 ```
 Wall estimate: ~1–1.5 GPU-h (phase 1 was 8 samples × 3 schemes in that range) -> **1 segment**.
 All three: mit_preemptable, 1 L40S, --time 03:00:00, --time-min 01:00:00, --requeue, USR1 before the limit (self-requeue,
 resume from markers), --exclude=node3006,node4207, no preallocation / no memory fraction. GPU jobs: at most 2 running.
-- CPU dry run of tree 6d41cd92 + the probe: job **28634524** (mit_preemptable, 4 CPU, 1 h; log /orcd/pool/005/sanaamz/S5_3d/cmp_gaps/dry/cgp_dry.28634524.log; expect '== DRY FAILS 0'). PENDING at the time of writing: read its SUMMARY before any submit.
-- (later, 10 Nov) Sanaa approved the KH / Taylor-Green samples; final-render changes: no CFL anywhere; gaussian on every
-  imshow (asserted per movie in test_vmfinal); NO 3-D box for the heat cases (both strong heaters, weak heater, hot bump;
-  slice panels centred, same sizes), KH and both Taylor-Greens keep the plain box. Commit 99f6d194 (pushed), tree
-  s5_trees/99f6d194 (DEPLOY OK 390 files). Render job 28631852 CANCELLED before start; resubmitted as **28634804**
-  (same resources, --dependency=afterok:28631850). GPU job 28631850 untouched (PENDING, Priority).
-
-## 2026-11-10 (evening) — Sanaa's RULING: NN2 data v3 pilot rerun with NO polish requirement
-- Ruling (Sanaa, 10 Nov): rerun the NN2 data v3 PILOT with no polish requirement (supersedes ruling 2 of 9 Nov night).
-  Why: pilot 28630019 (tree 86eeec09, out run_pilot) kept 3 records of 48 useful passes; 45 were dropped because the
-  FD map stalls at ~1e-11 to 3e-11 and never polishes a Newton root to 1e-12.
-- Commit b884e145 (branch nn2-data-v3-20261109, pushed; LOG D5): NEWTON_POLISH_REQUIRED = False. Label of a
-  Newton-routed solve = the polished root if the polish converged to 1e-12, else the converged Newton root itself
-  (Newton's own test |Phi(u) - u| <= 1e-11 (1 + |u|)); never a stalled polish iterate; Newton not converged -> dropped,
-  counted. Per-record route, Newton residual, polish status + reached level, gaps. Picard / continuation rule unchanged.
-- Tree s5_trees/b884e145 (overlay of s5_trees/86eeec09 + the 5 changed files, every sha256 checked). Job **28635101**
-  (n2d3_3d, mit_normal_gpu, 1 L40S, --time 1 h, --time-min 1 h; N2D3_WHICH=pilot), out
-  /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_pilot2 (run_pilot kept for comparison).
-- **Pilot rerun result (job 28635101, COMPLETED rc 0, 13.6 min):** the same 48 useful passes as pilot 1 (the scheme runs
-  are identical step by step: passes, solves and useful counts match), records 3 -> 48, dropped 45 -> 0. Newton roots
-  1e-16 to 2e-12; the FD map from them stalls at 1.6e-12 to 5.6e-10 (gap to the root of the same size).
-  Reconciliation: a report headline said "51 of 51"; that was an arithmetic slip in the report; the DONE.json files
-  say 48 / 48 in both pilots. The scheme is deterministic, so this is no STOP.
-
-## 2026-11-10 (evening) — Sanaa APPROVED the REDUCED set (mit_normal_gpu); 3-D lane changes before the submit
-- Dynamic re-split of the workers (Sanaa: no lane alone at the end): a worker holds one case and exits when its case's
-  todo is empty; every freed slot starts a new worker for the case with the most expected todo seconds per worker
-  (n2d3_sched.sh, n2d3_core.next_case). Restart semantics unchanged (queue rebuilt at a restart; DONE markers).
-- GPU memory (Sanaa: fill ~80-85 %, never risk OOM): P had been computed from JAX's per-process cap (33.3 GiB), not
-  the card -> P 4. Now from nvidia-smi memory.total 45.0 GiB: budget 0.82 x 45.0 = 36.9 GiB; per worker
-  max(5.5 GiB floor, 1.3 x largest measured peak 3.10 GiB = 4.0) + 0.6 GiB context = 6.1 GiB -> **P 6** (36.6 GiB,
-  81 %). Real use expected 6 x (3.1 + 0.6) = 22 GiB at simultaneous peaks. OOM preflight kept. Host RAM: pilot 2
-  MaxRSS 23.8 GB with 4 workers -> ~36 GB with 6 (128 GB requested). CPUs 16 = 2 per worker + 4 spare.
-- Commit de0630ca (branch nn2-data-v3-20261109, pushed; LOG D6); tests 82/82; slurm_rc_lint 0 findings. Tree
-  s5_trees/de0630ca (overlay of b884e145 + the 6 changed files; full manifest of 476 files sha256 OK). Pool free 410 GB.
-- **Reduced job 28638841** (n2d3_3d, mit_normal_gpu, --time 3 h, --time-min 3 h, N2D3_WHICH=reduced), out
-  /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_reduced. If it ends unfinished: resubmit the same line ONCE (it resumes
-  from the DONE markers).
-- INCIDENT (written here because docs/INCIDENT_LOG.md holds other lanes' uncommitted edits):
-  - Symptom: on 10 Nov at about 16:43 the 3-D data lane overwrote the shared scratchpad file deploy_safe.sh with cp
-    (and changed its wrapper timeout from 600 s to 85 s). Two other lanes' deploys were running from that file at the
-    time (refs 6d41cd92 and 99f6d194).
-  - Root cause: a generic file name in the session-shared scratchpad, and no existence check before cp.
-  - Action: the timeout was restored to 600 s and the lane moved to its own file. Checked afterwards: s5_trees/6d41cd92
-    (commit 6d41cd92, 487 files) and s5_trees/99f6d194 (commit 99f6d194, 390 files) both pass the FULL sha256 manifest.
-  - Standing rule: in the shared scratchpad, never cp or overwrite a file the lane did not create; use lane-prefixed
-    names and check that the name does not exist first.
+- CPU dry runs: 28634524 (tree 6d41cd92) DRY FAILS 5 and 28636808 (tree 49053bc4) DRY FAILS 2 -- test-harness defects only (the config path check flagged the tree / input roots that lie under /home and /orcd on ORCD; the CPU dry run gave the preflight no simulated card; the probe's dry body did not accept a completed CPU smoke), fixed in 49053bc4 / 4927a8eb with tests (test_cgp 40/40), INCIDENT_LOG 10 Nov. **FINAL: dry run 28639023 on tree s5_trees/4927a8eb: COMPLETED, "== DRY FAILS 0"** (A tests, B both bodies to the preflight x2, C real stage hq x2 + lq, D armsmoke g10p, E real entry points ref KH 0 / arms, RK4, ARK3 KH, RK3 TGV, ref HOT 77 / setup SHC 0, F report, G low-q probe smoke). Log /orcd/pool/005/sanaamz/S5_3d/cmp_gaps/dry/cgp_dry.28639023.log.
+- FIX (autonomous, 10 Nov 18:00): reduced job 28638841 started 17:49 on node4203 but wrote NOTHING in 9.5 min (no
+  slurm stdout file, no output, empty sstat); cancelled (log dir empty, nothing lost); node4203 then stuck in
+  'completing' (node fault). Resubmitted the same line + --exclude=node3006,node4207,node4203 as **28640481** (counting
+  only PENDING / RUNNING jobs for the 5-job cap: the cancelled job sat in CG on the dead node). STARTED 18:15:31 on
+  node4204; smoke OK; GPU total 44.99 GiB; P 6 (initial split KH 4, TGV 2); dynamic scheduler running.
+  Standing rule: every GPU job also --exclude=node4203 until it is seen healthy.
