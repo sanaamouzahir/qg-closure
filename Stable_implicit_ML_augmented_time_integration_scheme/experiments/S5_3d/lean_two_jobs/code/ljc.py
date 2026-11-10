@@ -42,6 +42,12 @@ Stiffness ratio: lambda_diff = power iteration on the heat-only Jacobian (ops._j
 J - J_G (convective + viscous; mu = 1e-6 so ~acoustic), both at the state, 40 iterations; also recorded:
 lambda_max(J) / (smax / min dx).
 
+  SHC_64  (8 Nov, Sanaa: "for the low q cases, let's also add the strong heater ... but with the constant density
+          version"; strong_heater_const/LOG.md) = the parent H1 case VERBATIM (deepcopy, nothing changed: rho 1, u 0,
+          p = 0.6 (1e-3 + 0.999 (1/2)(1 - tanh(128 (r - 0.08)))), the same heater, kappa, mu, gamma, R, limiters).
+          Everything else is SHV_64's code path (start u(0), t0 0, h_RK3 rule, window T_PHYS, rung table, heater check);
+          the setup record also carries ic_numbers (background / core p and T, sound speed, kappa, diffusivity, h_RK3 vs
+          the stored H1_64 h_rk3).  SHV_64's record content is unchanged (shv_case, words, keys, values).
 API (ltj.py): LABELS, Refused, say, record_complete(root, label), setup(label, root) -> 0 (env LJC_DRY=1: CPU dry run,
 setup_dry.json only, no spin-up, no start file), wire(root, labels), prices(label, price_root), build_case(label),
 plus the pure rules (rung_rule, window_rule, kappa_calibrate, heat_number, register, ...) the laptop test uses.
@@ -58,7 +64,8 @@ CODE = os.path.dirname(os.path.abspath(__file__))
 STUDY = os.path.dirname(CODE)
 S5 = os.path.dirname(STUDY)
 EXP = os.path.dirname(S5)
-LABELS = ("SHV_64", "TGC_64")
+LABELS = ("SHV_64", "TGC_64", "SHC_64")
+HEATERS = ("SHV_64", "SHC_64")                 # the strong-heater cases (one code path; SHC = the parent IC)
 GAMMA, RGAS = 5.0 / 3.0, 0.6
 CV = RGAS / (GAMMA - 1.0)
 N_GRID = 64
@@ -68,12 +75,14 @@ H1_SETUP = ("P2_point_explosion", "cases", "blast_g1.667_kappa0.216T3_mu1e-6_T01
 TGV_SETUP = ("P3_physics_variety", "cases", "TGV_M0.35_dT0.5_g1.667_kappa0.05T3_mu1e-6", "runs", "N64_t4.5", "setup")
 SRC = {"SHV_64": dict(rel=H1_SETUP, case="case_Q10_64.json", family="heat", lam0=0.216, heater=True),
        "TGC_64": dict(rel=TGV_SETUP, case="case_TGV_k2_64.json", family="taylor_green", lam0=None, heater=False)}
+SRC["SHC_64"] = dict(SRC["SHV_64"])            # the same parent, family, kappa law, heater
 
 # windows: the parents' step counts x their h_RK3 (lowq.CASES H1_64 h_rk3; TGVL_64 h_RK3 as stored in the repo,
 # spec value 4.08015e-4)
 H1_WIN, H1_H = 3393, 1.1148977326439335e-05
 TGVL_WIN, TGVL_H = 2000, 4.0801502738578e-04
 T_PHYS = {"SHV_64": H1_WIN * H1_H, "TGC_64": TGVL_WIN * TGVL_H}
+T_PHYS["SHC_64"] = T_PHYS["SHV_64"]            # the old strong-heater physical window
 REF_CAP, REF_SHORT = 4.0e6, 1000000            # TGC: 4 W > REF_CAP -> W = REF_SHORT
 T0_TGC = 1.2
 NPOWER, SEED = 40, 7001
@@ -196,6 +205,57 @@ def shv_case(parent):
     c = copy.deepcopy(parent)
     c["initial_condition"] = {"rho": _lam("(0.6)/(%r*%s)" % (RGAS, T_shv())), "u": 0.0, "v": 0.0, "w": 0.0, "p": 0.6}
     return c
+
+
+def shc_case(parent):
+    """the Q10 heater case VERBATIM (constant density rho 1; nothing replaced)"""
+    return copy.deepcopy(parent)
+
+
+CASE_OF = {"SHV_64": shv_case, "SHC_64": shc_case}
+WORDS = {"SHV_64": "strong heater, variable density (u 0, uniform p 0.6, T 1 -> 4 hot core, rho = p / (R T), heater Q "
+                   "kept)",
+         "SHC_64": "strong heater, constant density (the H1 strong heater verbatim: rho 1, u 0, p = 0.6 (1e-3 + 0.999 "
+                   "(1/2)(1 - tanh(128 (r - 0.08)))), T 1e-3 -> 1 hot core, heater Q kept)"}
+CASE_WORDS = {"SHV_64": "the H1 strong-heater setup verbatim except the initial condition (u 0, p 0.6, T = 1 + 3 (1/2)(1 - "
+                        "tanh(128 (r - 0.08))), rho = p / (R T))",
+              "SHC_64": "the H1 strong-heater setup VERBATIM (constant density rho 1, u 0, p = 0.6 (1e-3 + 0.999 (1/2)(1 - "
+                        "tanh(128 (r - 0.08)))); nothing changed)"}
+
+
+SHC_H_RULE = "fixed_stored_H1_64"
+SHC_H_WORDS = ("FIXED to the stored H1_64 h_RK3 %r (lowq.CASES H1_64, measured on the hot state of the original strong "
+               "heater; Sanaa 8 Nov), not measured at u(0): at u(0) the core is T = 1 and the measured h (dry run: "
+               "1.7367e-4) gives only W = 218 / 6 rungs, and the heater heats the core so the u(0) h may be outside RK3 "
+               "stability for the reference's h/2 leg over the window; the stored hot-state h keeps the original window "
+               "%d h_RK3 and the finer ladder.  The u(0) measurement (0.9 x 2.51 / |lambda_max(J(u0))|, 40 power "
+               "iterations) is recorded as h_rk3_measured_u0 / lambda_max_u0 only" % (H1_H, H1_WIN))
+
+
+def ic_numbers(u, lam0, h, gamma=GAMMA, rgas=RGAS, h_parent=H1_H, N=N_GRID):
+    """record only (SHC_64): background (the corner cell (0, 0, 0)) and core (cell (N/2, N/2, N/2), next to 1/2) p, T,
+    rho; min / max of p, T, rho, the sound speed c = sqrt(gamma p / rho), kappa = lam0 T^3 and the thermal diffusivity
+    kappa / (rho c_v); h_RK3 / the stored H1_64 h_rk3 (lowq.CASES)"""
+    import numpy as np
+    a = np.asarray(u, dtype=np.float64)
+    rho = a[0]
+    vel = a[1:4] / rho
+    p = (gamma - 1.0) * (a[4] - 0.5 * rho * np.sum(vel * vel, axis=0))
+    T = p / (rho * rgas)
+    c = np.sqrt(gamma * p / rho)
+    kap = lam0 * T ** 3
+    dif = kap / (rho * rgas / (gamma - 1.0))
+    i0, ic = (0, 0, 0), (N // 2, N // 2, N // 2)
+
+    def mm(x):
+        return dict(min=float(x.min()), max=float(x.max()))
+    return dict(background=dict(cell=list(i0), p=float(p[i0]), T=float(T[i0]), rho=float(rho[i0])),
+                core=dict(cell=list(ic), p=float(p[ic]), T=float(T[ic]), rho=float(rho[ic])),
+                p=mm(p), T=mm(T), rho=mm(rho), sound_speed=mm(c), kappa=mm(kap), thermal_diffusivity=mm(dif),
+                h_rk3=float(h), h_rk3_stored_H1_64=float(h_parent), h_rk3_over_stored_H1_64=float(h) / float(h_parent),
+                rule="at u(0): background = cell (0, 0, 0) (corner), core = cell (N/2, N/2, N/2); c = sqrt(gamma p / rho); "
+                     "kappa = %r T^3; diffusivity = kappa / (rho c_v), c_v = R / (gamma - 1); h ratio = the recomputed "
+                     "h_RK3 / lowq.CASES H1_64 h_rk3 %r (the window follows the recomputed h)" % (lam0, h_parent))
 
 
 def kappa_string(k):
@@ -623,7 +683,7 @@ def setup(label, root):
         return 0
     t1 = time.perf_counter()
     _jax()
-    rec = _setup_shv(root, dry) if label == "SHV_64" else _setup_tgc(root, dry)
+    rec = _setup_heater(label, root, dry) if label in HEATERS else _setup_tgc(root, dry)
     rec.update(_prov(t1))
     if dry:
         rec.update(complete=False, dry=True)
@@ -648,7 +708,7 @@ def _save_start(root, label, u):
     return dict(path=p, sha256=sha256_file(p))
 
 
-def _heater_check(arr, N=N_GRID):
+def _heater_check(arr, N=N_GRID, label="SHV_64"):
     """the heater buffer: (5, N, N, N) with only the energy row non-zero and its max = 8.36 exp(-3 / (128^2 0.005))
     (the 8 cell centres nearest 1/2, |x - 1/2|^2 = 3 (1/128)^2 at N = 64) to 1e-12 rel, else Refused.  Another layout:
     the values are recorded, verified False (no gate)."""
@@ -665,7 +725,7 @@ def _heater_check(arr, N=N_GRID):
         out["energy_max_rel_dev"] = abs(out["energy_max"] - want) / want
         out["energy_field_rel_l2_vs_formula"] = float(np.linalg.norm(a[4] - q) / np.linalg.norm(q))
         if not (all(v == 0.0 for v in out["absmax_per_row"][:4]) and out["energy_max_rel_dev"] <= 1e-12):
-            raise Refused("SHV_64: heater buffer is not the Q10 source in the energy row only: %s" % out)
+            raise Refused("%s: heater buffer is not the Q10 source in the energy row only: %s" % (label, out))
         out["verified"] = True
     else:
         out.update(absmax=float(np.abs(a).max()), note="layout is not (5, N, N, N): values recorded, not verified")
@@ -673,18 +733,31 @@ def _heater_check(arr, N=N_GRID):
 
 
 def _setup_shv(root, dry):
-    label = "SHV_64"
+    return _setup_heater("SHV_64", root, dry)
+
+
+def _setup_heater(label, root, dry):
+    """SHV_64 (record content unchanged) and SHC_64 (the parent verbatim; + ic_numbers): one code path"""
+    if label not in HEATERS:
+        raise Refused("_setup_heater: %s is not one of %s" % (label, HEATERS))
     parent, num, src = load_src(label)
-    case = shv_case(parent)
-    words = "strong heater, variable density (u 0, uniform p 0.6, T 1 -> 4 hot core, rho = p / (R T), heater Q kept)"
+    case = CASE_OF[label](parent)
+    words = WORDS[label]
     files = write_setup_files(setup_dir(root, label), case, num)
     cx = _make_ctx(label, setup_dir(root, label), SRC[label]["family"], words, heater=True)
     u0 = cx.S.u
+    if label == "SHC_64":                         # Sanaa 8 Nov: h FIXED to the stored H1_64 h; u(0) h recorded only
+        h_u0, lam_u0 = float(cx.S.h_rk3), float(cx.lambda_max)
+        _rebuild_ops(cx, H1_H)
+        if float(cx.S.h_rk3) != H1_H:
+            raise Refused("%s: the context h_RK3 %r is not the fixed H1_64 h %r" % (label, cx.S.h_rk3, H1_H))
+        say("%s: h_RK3 FIXED to the stored H1_64 h %r (measured at u(0): %r, lambda_max %.6g; ratio %.4g)" % (
+            label, H1_H, h_u0, lam_u0, h_u0 / H1_H))
     chk = check_start(u0, label)
     icd = ic_rel_diff(u0, case)
     if not icd["max"] <= IC_TOL:
         raise Refused("%s: JAX-Fluids u(0) differs from the numpy IC by %.3g (> %g)" % (label, icd["max"], IC_TOL))
-    heat = _heater_check(cx.ops.RC.source_array())
+    heat = _heater_check(cx.ops.RC.source_array(), label=label)
     nb = _numbers(label, cx, u0, SRC[label]["lam0"], W_rule=False)
     lam_final = _power(cx.ops._jC, u0)
     _print_numbers(label, nb)
@@ -696,13 +769,28 @@ def _setup_shv(root, dry):
                heater=dict(heat, installed=True, forcing=case["forcings"]["custom_forcing"]["p"]),
                lambda_max_final_ops=lam_final, interpretations=_interp(label),
                setup=dict(files=files, parent=src, recon=cx.recon_info),
-               rules=dict(case="the H1 strong-heater setup verbatim except the initial condition (u 0, p 0.6, T = 1 + "
-                               "3 (1/2)(1 - tanh(128 (r - 0.08))), rho = p / (R T))",
+               rules=dict(case=CASE_WORDS[label],
                           start="u0 = u(0), t0 = 0; the 48 h_RK3 warm-up is the sfc ref stage's",
                           window="W = round(%d x %r / h_RK3)" % (H1_WIN, H1_H),
                           rungs=RUNG_WORDS,
                           heat="r_cv = dt kappa_max sum 1/dx^2, kappa = 0.216 T^3 / (rho c_v); r_cp = r_cv / gamma",
                           h_rk3="0.9 x 2.51 / |lambda_max(J(u0))|, 40 power iterations (ctx16.make_ctx)"))
+    if label == "SHC_64":                         # SHV_64's record keys unchanged
+        if nb["window"]["W"] != H1_WIN or nb["h"] != H1_H or repr(nb["h"]) != repr(H1_H):
+            raise Refused("%s: fixed h %r must give W = %d exactly (got W %s, h %r)" % (label, H1_H, H1_WIN,
+                                                                                     nb["window"]["W"], nb["h"]))
+        rec.update(h_rule=SHC_H_RULE, h_rk3_measured_u0=h_u0, h_rk3_measured_u0_repr=repr(h_u0), lambda_max_u0=lam_u0,
+                   h_rk3_measured_u0_over_fixed=h_u0 / H1_H)
+        rec["rules"]["h_rk3"] = SHC_H_WORDS
+        icn = rec["ic_numbers"] = ic_numbers(u0, SRC[label]["lam0"], h_u0)
+        icn.update(h_rk3_measured_u0=h_u0, h_rk3_used=H1_H, h_rule=SHC_H_RULE,
+                   note="h_rk3 / h_rk3_over_stored_H1_64 = the u(0) MEASUREMENT (record only); the case uses h_rk3_used")
+        say("%s: IC background p %.6g T %.6g, core p %.6g T %.6g; c %.4g .. %.4g; kappa %.4g .. %.4g; diffusivity %.4g .. "
+            "%.4g; h_RK3 IN USE %r (fixed, stored H1_64); u(0) MEASUREMENT (record only, not used) %.10g = %.8g x the h in use" % (
+                label, icn["background"]["p"], icn["background"]["T"], icn["core"]["p"], icn["core"]["T"],
+                icn["sound_speed"]["min"], icn["sound_speed"]["max"], icn["kappa"]["min"], icn["kappa"]["max"],
+                icn["thermal_diffusivity"]["min"], icn["thermal_diffusivity"]["max"], H1_H, h_u0,
+                icn["h_rk3_over_stored_H1_64"]))
     if not dry:
         rec["start"] = _save_start(root, label, u0)
     return rec
@@ -893,6 +981,10 @@ def _interp(label):
                          "start (100 = TGVL's largest old rung dt / h_RK3); the new rungs' N = 4 rung is far above it")
     else:
         out["window_cap"] = "no step cap applied (the brief applies it to TGC only)"
+    if label == "SHC_64":
+        out["case"] = ("the constant-density strong heater = the parent H1 case_Q10_64.json verbatim (Sanaa 8 Nov: 'the "
+                       "strong heater ... with the constant density version'); every rule (start, h_RK3, window, rungs, "
+                       "heater check) is SHV_64's; the window follows the recomputed h_RK3")
     return out
 
 
@@ -917,12 +1009,16 @@ def build_case(label, cend=None):
     if repr(hr) != rec["h_rk3_repr"]:
         raise Refused("%s: the record's h_RK3 does not round-trip (%r vs %s)" % (label, hr, rec["h_rk3_repr"]))
     cx = _make_ctx(label, d, SRC[label]["family"], rec["words"], heater=SRC[label]["heater"])
-    if label == "SHV_64":
+    if label in HEATERS:                          # start = u(0): rebuild check + the record's h pinned
         if not np.array_equal(np.asarray(cx.S.u), u_st):
             say("WARN (record only): %s: the rebuilt u(0) is not the stored start state bit for bit (the stored "
                 "state is used)" % label)
         h = float(cx.S.h_rk3)
-        if not abs(h - hr) <= H_TOL * hr:
+        if rec.get("h_rule") == SHC_H_RULE:          # SHC_64: h fixed; compare the rebuild with the recorded u(0) value
+            hm = rec.get("h_rk3_measured_u0")
+            say("%s: fixed h: measured u(0) h %r (record %r%s), pinned to the record h %r" % (
+                label, h, hm, "" if (hm and abs(h - hm) <= H_TOL * hm) else "; WARN (record only): differs", hr))
+        elif not abs(h - hr) <= H_TOL * hr:
             say("WARN (record only): %s: rebuilt h_RK3 %r differs from the record's %r by more than %g (the record's "
                 "h is pinned)" % (label, h, hr, H_TOL))
         if h != hr:

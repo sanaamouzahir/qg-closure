@@ -45,7 +45,8 @@ def main():
     new = set(sys.modules) - _before
     ok("jax" not in sys.modules and "numpy" not in new and not any(m.startswith("jax") for m in new),
        "import ljc: no jax, no numpy (pure python at import)")
-    ok(L.LABELS == ("SHV_64", "TGC_64") and all(x.endswith("_64") for x in L.LABELS), "LABELS")
+    ok(L.LABELS == ("SHV_64", "TGC_64", "SHC_64") and all(x.endswith("_64") for x in L.LABELS),
+       "LABELS (8 Nov: + SHC_64, the constant-density strong heater; strong_heater_const/LOG.md)")
     import numpy as np
 
     # ---------------------------------------------------------------- SHV initial condition
