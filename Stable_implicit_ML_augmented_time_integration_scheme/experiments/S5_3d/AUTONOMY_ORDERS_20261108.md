@@ -319,3 +319,32 @@ resume from markers), --exclude=node3006,node4207, no preallocation / no memory 
 - Tree s5_trees/b884e145 (overlay of s5_trees/86eeec09 + the 5 changed files, every sha256 checked). Job **28635101**
   (n2d3_3d, mit_normal_gpu, 1 L40S, --time 1 h, --time-min 1 h; N2D3_WHICH=pilot), out
   /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_pilot2 (run_pilot kept for comparison).
+- **Pilot rerun result (job 28635101, COMPLETED rc 0, 13.6 min):** the same 48 useful passes as pilot 1 (the scheme runs
+  are identical step by step: passes, solves and useful counts match), records 3 -> 48, dropped 45 -> 0. Newton roots
+  1e-16 to 2e-12; the FD map from them stalls at 1.6e-12 to 5.6e-10 (gap to the root of the same size).
+  Reconciliation: a report headline said "51 of 51"; that was an arithmetic slip in the report; the DONE.json files
+  say 48 / 48 in both pilots. The scheme is deterministic, so this is no STOP.
+
+## 2026-11-10 (evening) — Sanaa APPROVED the REDUCED set (mit_normal_gpu); 3-D lane changes before the submit
+- Dynamic re-split of the workers (Sanaa: no lane alone at the end): a worker holds one case and exits when its case's
+  todo is empty; every freed slot starts a new worker for the case with the most expected todo seconds per worker
+  (n2d3_sched.sh, n2d3_core.next_case). Restart semantics unchanged (queue rebuilt at a restart; DONE markers).
+- GPU memory (Sanaa: fill ~80-85 %, never risk OOM): P had been computed from JAX's per-process cap (33.3 GiB), not
+  the card -> P 4. Now from nvidia-smi memory.total 45.0 GiB: budget 0.82 x 45.0 = 36.9 GiB; per worker
+  max(5.5 GiB floor, 1.3 x largest measured peak 3.10 GiB = 4.0) + 0.6 GiB context = 6.1 GiB -> **P 6** (36.6 GiB,
+  81 %). Real use expected 6 x (3.1 + 0.6) = 22 GiB at simultaneous peaks. OOM preflight kept. Host RAM: pilot 2
+  MaxRSS 23.8 GB with 4 workers -> ~36 GB with 6 (128 GB requested). CPUs 16 = 2 per worker + 4 spare.
+- Commit de0630ca (branch nn2-data-v3-20261109, pushed; LOG D6); tests 82/82; slurm_rc_lint 0 findings. Tree
+  s5_trees/de0630ca (overlay of b884e145 + the 6 changed files; full manifest of 476 files sha256 OK). Pool free 410 GB.
+- **Reduced job 28638841** (n2d3_3d, mit_normal_gpu, --time 3 h, --time-min 3 h, N2D3_WHICH=reduced), out
+  /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_reduced. If it ends unfinished: resubmit the same line ONCE (it resumes
+  from the DONE markers).
+- INCIDENT (written here because docs/INCIDENT_LOG.md holds other lanes' uncommitted edits):
+  - Symptom: on 10 Nov at about 16:43 the 3-D data lane overwrote the shared scratchpad file deploy_safe.sh with cp
+    (and changed its wrapper timeout from 600 s to 85 s). Two other lanes' deploys were running from that file at the
+    time (refs 6d41cd92 and 99f6d194).
+  - Root cause: a generic file name in the session-shared scratchpad, and no existence check before cp.
+  - Action: the timeout was restored to 600 s and the lane moved to its own file. Checked afterwards: s5_trees/6d41cd92
+    (commit 6d41cd92, 487 files) and s5_trees/99f6d194 (commit 99f6d194, 390 files) both pass the FULL sha256 manifest.
+  - Standing rule: in the shared scratchpad, never cp or overwrite a file the lane did not create; use lane-prefixed
+    names and check that the name does not exist first.
