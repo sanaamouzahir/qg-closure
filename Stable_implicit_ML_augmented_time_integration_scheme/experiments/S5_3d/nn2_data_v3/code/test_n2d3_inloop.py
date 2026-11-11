@@ -65,21 +65,21 @@ def in_git():
         return False
 
 
-def old_modules():
-    """86eeec09's rhem3, n2d3_names and n2d3_core as separate modules (the core bound to the OLD names)"""
-    r3 = types.ModuleType("rhem3_" + DATA)
+def old_modules(rev=DATA):
+    """rev's (default DATA) rhem3, n2d3_names and n2d3_core as separate modules (the core bound to the OLD names)"""
+    r3 = types.ModuleType("rhem3_" + rev)
     r3.__file__ = os.path.join(SI, "integrators", "scheme", "rhem3.py")
-    exec(compile(git_src("integrators/scheme/rhem3.py").decode("utf-8"), r3.__name__, "exec"), r3.__dict__)
+    exec(compile(git_src("integrators/scheme/rhem3.py", rev).decode("utf-8"), r3.__name__, "exec"), r3.__dict__)
     nm = types.ModuleType("n2d3_names")
-    exec(compile(git_src("experiments/S5_3d/nn2_data_v3/code/n2d3_names.py").decode("utf-8"), "n2d3_names_old", "exec"),
-         nm.__dict__)
+    exec(compile(git_src("experiments/S5_3d/nn2_data_v3/code/n2d3_names.py", rev).decode("utf-8"), "n2d3_names_old",
+                 "exec"), nm.__dict__)
     keep = sys.modules.get("n2d3_names")
     sys.modules["n2d3_names"] = nm
     try:
-        core = types.ModuleType("n2d3_core_" + DATA)
+        core = types.ModuleType("n2d3_core_" + rev)
         core.__file__ = os.path.join(HERE, "n2d3_core.py")
-        exec(compile(git_src("experiments/S5_3d/nn2_data_v3/code/n2d3_core.py").decode("utf-8"), core.__name__, "exec"),
-             core.__dict__)
+        exec(compile(git_src("experiments/S5_3d/nn2_data_v3/code/n2d3_core.py", rev).decode("utf-8"), core.__name__,
+                     "exec"), core.__dict__)
     finally:
         sys.modules["n2d3_names"] = keep
     return r3, nm, core
@@ -233,9 +233,11 @@ def with_net():
                   np.allclose(r["c_k"], -0.2 * r["d_k"], rtol=2e-7, atol=0) if sc["net_on"] else not np.any(r["c_k"])
                   for r, sc in zip(rs, scs))
         check("c_k = the net's correction (-0.2 d_k) where net_on, zeros elsewhere; d_k = the plain update", cok)
-        qok = all(sc["q_clean"] == sc["q_D"] and (sc["nd"] == sc["nD"]) for sc in scs)
-        check("q_clean / nd = the rate / norm the stop read (default 'D': |D_k| and its rate); q_d, |d_k| kept beside",
-              qok)
+        qok = all(sc["q_clean"] == sc["q_phi"] == sc["q_gate"] and sc["q_stop"] == sc["q_D"] and
+                  sc["select_rate"] == "q_phi" and sc["nd"] == sc["nD"] and NM.Q_LO <= sc["q_phi"] <= NM.Q_HI
+                  for sc in scs)
+        check("Sanaa 11 Nov: q_clean = q_phi = q_gate (the selection rate, in [0.4, 1]); q_stop = q_D and nd = |D_k| (what "
+              "the stop read); select_rate 'q_phi'; q_d, q_in_net, |d_k| kept beside", qok)
         check("DONE.json names the net input and the switch", dn["net_input"] == dict(
             net=rec["net"], net_weights_sha256=rec["net_weights_sha256"], net_preset="g10p", v3_net_stop_reads="D"))
     finally:
@@ -259,6 +261,91 @@ def with_net():
     check("Collector with a net: the kept pass has c, the net scalars, d_prev = the plain d_(k-1); the solve's last "
           "iterate = u_k + D_k", len(kp) == 1 and np.array_equal(kp[0]["c"], c2) and kp[0]["net"]["net_on"] is True and
           np.array_equal(kp[0]["d_prev"], d1) and np.array_equal(s["_ulast"], u2 + d2 + c2))
+
+
+# ------------------------------------------------------------------------------------------------ (2b) select on q_Phi
+PREV = "47460e5e"                      # the in-loop round's code before Sanaa's 11 Nov selection ruling
+
+
+def no_net_vs_prev():
+    """Sanaa 11 Nov: with no net the selection is unchanged -- this tree's records are byte-identical to PREV's (every
+    array AND every scalar, no new key; the record files' payloads): with the net off q_Phi = the plain rate"""
+    R3o, NMo, Ko = old_modules(PREV)
+    t1, t2 = tempfile.mkdtemp(prefix="n2d3p_"), tempfile.mkdtemp(prefix="n2d3q_")
+    try:
+        a = run(Ko, R3o, NMo, t1, net=Ko.net_input("none"))
+        b = run(K, R3, NM, t2, net=K.net_input("none"))
+        ra, rb = records(t1, a), records(t2, b)
+        same = len(ra) == len(rb) > 0 and a["outcome"] == b["outcome"] and a["records"] == b["records"]
+        for x, y in zip(ra, rb):
+            same = same and set(x) == set(y) and all(
+                x[k].dtype == y[k].dtype and x[k].shape == y[k].shape and x[k].tobytes() == y[k].tobytes() for k in x)
+        check("no net: %d records, every array and every scalar byte-identical to %s's (q_Phi = the plain rate)" % (
+            len(rb), PREV), same)
+        check("no net: the solves log (every pass row, useful flags) equals %s's" % PREV,
+              [[(p_["k"], p_["q"], p_["useful"]) for p_ in s_["passes"]] for s_ in a["solves"]] ==
+              [[(p_["k"], p_["q"], p_["useful"]) for p_ in s_["passes"]] for s_ in b["solves"]] and
+              all(set(p_) == set(q_) for s1, s2 in zip(a["solves"], b["solves"])
+                  for p_, q_ in zip(s1["passes"], s2["passes"])))
+    finally:
+        shutil.rmtree(t1, ignore_errors=True)
+        shutil.rmtree(t2, ignore_errors=True)
+
+
+def _ev(k, u, d, q_gate, q_D, net_on=False, c=None, D=None):
+    D = d if D is None else D
+    return dict(ev="pass", kind="piece", k=k, u=u, d=d, nd=float(np.linalg.norm(D)), nu=1.0, q=q_D, act=None, test=None,
+                D=D, c=c, nd_d=float(np.linalg.norm(d)), nD=float(np.linalg.norm(D)), q_d=None, q_D=q_D, net_on=net_on,
+                q_gate=q_gate, q_in=(q_gate if net_on else None), cross_l=False, stop_reads="D")
+
+
+def select_qphi():
+    """Sanaa 11 Nov: with a net in the loop the useful window [0.4, 1] (k >= 2) is evaluated on q_Phi = q_gate, not on the
+    D-rate the stop reads: (a) Collector events: q_D < 0.4 with 0.4 <= q_Phi <= 1 IS selected; q_Phi < 0.4 with
+    0.4 <= q_D <= 1 is NOT; q_Phi > 1 with q_D in the window is NOT; (b) a toy net in run_step: every logged pass's
+    useful flag = the window on q_sel = q_gate (the recording stop still on the stop's rate)"""
+    col = K.Collector(np.array, budget=10 ** 9)
+    u0 = np.ones(4)
+    col(dict(ev="begin", kind="piece", u0=u0, uP=u0, t0=0.0, h=0.5, nu=1.0, depth=0))
+    d = [np.full(4, 1e-2 * 0.5 ** i) for i in range(6)]
+    col(_ev(0, u0, d[0], None, None))
+    col(_ev(1, u0, d[1], 0.5, 0.5))
+    col(_ev(2, u0, d[2], 0.6, 0.3, net_on=True, c=-0.5 * d[2], D=0.5 * d[2]))    # q_D 0.3 < 0.4 <= q_Phi 0.6: IN
+    col(_ev(3, u0, d[3], 0.3, 0.6))                                              # q_Phi 0.3 < 0.4 <= q_D 0.6: OUT
+    col(_ev(4, u0, d[4], 1.2, 0.7))                                              # q_Phi 1.2 > 1, q_D 0.7: OUT
+    col(_ev(5, u0, d[5], 0.9, 0.95))                                             # both in the window: IN
+    s = col.cur
+    col(dict(ev="end", kind="piece", ok=False, reason="test", u=None))
+    flags = [p_["useful"] for p_ in s["passes"]]
+    kept = [r["k"] for r in s["keep"]]
+    check("Collector, net in the loop: q_D 0.3 / q_Phi 0.6 SELECTED; q_D 0.6 / q_Phi 0.3 NOT; q_D 0.7 / q_Phi 1.2 NOT "
+          "(flags %s, kept passes %s)" % (flags, kept), flags == [False, False, True, False, False, True] and
+          kept == [2, 5] and [r["q_sel"] for r in s["keep"]] == [0.6, 0.9] and s["rec_stopped_at"] is None)
+    t = tempfile.mkdtemp(prefix="n2d3qs_")
+
+    def inq(q_):
+        return q_ is not None and NM.Q_LO <= float(q_) <= NM.Q_HI
+    try:
+        n_disc, n_rev, bad, n_rows = 0, 0, [], 0
+        for fac in (-0.2, -0.6):
+            dn = run(K, R3, NM, os.path.join(t, "f%g" % fac), net=dict(net="stub", net_weights_sha256="2" * 64,
+                                                                        net_preset="g10p"),
+                     net_scheme_fn=(lambda R3m, prob, o, f_=fac: net_scheme(R3m, prob, o, f_)), newton_fn=no_newton)
+            for s_ in dn["solves"]:
+                for p_ in s_["passes"]:
+                    n_rows += 1
+                    stop_ok = s_["rec_stopped_at"] is None or p_["k"] < s_["rec_stopped_at"]
+                    want = bool(K.useful(p_["k"], p_.get("q_gate"), p_["D_over_nu"], 1.0)) and stop_ok
+                    if p_.get("q_sel") != p_.get("q_gate") or bool(p_["useful"]) != want:
+                        bad.append((fac, s_["id"], p_["k"]))
+                    if p_["k"] >= NM.K_MIN and stop_ok:
+                        n_disc += int(inq(p_.get("q_gate")) and not inq(p_.get("q_D")) and bool(p_["useful"]))
+                        n_rev += int(inq(p_.get("q_D")) and not inq(p_.get("q_gate")) and bool(p_["useful"]))
+        check("run_step, toy net (c = -0.2 d and -0.6 d; %d logged passes): every useful flag = [0.4, 1] on q_sel = "
+              "q_gate (bad %s); q_D out / q_Phi in selected %d; q_D in / q_Phi out selected %d" % (
+                  n_rows, bad[:3], n_disc, n_rev), n_rows > 0 and not bad and n_rev == 0)
+    finally:
+        shutil.rmtree(t, ignore_errors=True)
 
 
 # ------------------------------------------------------------------------------------------------ (3) the net input
@@ -446,6 +533,8 @@ if __name__ == "__main__":
         sys.exit(0)
     no_net_equal()
     with_net()
+    no_net_vs_prev()
+    select_qphi()
     net_input()
     assemble_mixed()
     pinned_sha()

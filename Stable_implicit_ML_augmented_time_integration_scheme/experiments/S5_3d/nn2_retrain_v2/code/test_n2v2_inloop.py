@@ -239,6 +239,27 @@ try:
           "#SBATCH -p mit_normal_gpu" in slurm and "#SBATCH --time=03:00:00" in slurm and "#SBATCH --requeue" in slurm
           and "USR1" in slurm and "--exclude=node3006,node4207,node4203" in slurm and "N2V2_PLAN=inloop" in slurm and
           "#SBATCH -o" not in slurm)
+    # ---- (7) Sanaa 11 Nov (settled): in-loop records are filtered / weighted / q-banded on q_Phi = q_gate, the
+    #      out-of-loop records on q_clean (= q_Phi with no net); the input (raw4_clean) is not touched
+    base = dict(format=NM.FORMAT, usable=1, k=3, nd=1e-6, nu=1.0, q_in_clean=0.3, v2kind="piece", case="KHr_64", N=100,
+                third=0)
+    oo = dict(base, phase="out", split="train", q_clean=0.5)
+    il_in = dict(base, phase="in", split="train_loop", q_clean=0.6, q_gate=0.6, q_D=0.1, select_rate="q_phi")
+    il_out = dict(base, phase="in", split="train_loop", q_clean=0.1, q_gate=0.1, q_D=0.6, select_rate="q_phi")
+    il_stale = dict(base, phase="in", split="select_loop", q_clean=0.1, q_gate=0.7, q_D=0.1)   # q_clean != q_gate
+    il_nog = dict(base, phase="in", split="train_loop", q_clean=0.6, q_D=0.6)                   # no q_gate
+    check("q_select: out-of-loop -> q_clean; in-loop -> q_gate (q_Phi), never q_D; in-loop without q_gate -> None",
+          V.q_select(oo) == 0.5 and V.q_select(il_in) == 0.6 and V.q_select(il_out) == 0.1 and
+          V.q_select(il_stale) == 0.7 and V.q_select(il_nog) is None and V.is_loop(il_in) and not V.is_loop(oo))
+    check("train_filter on q_Phi: in-loop q_D 0.1 / q_Phi 0.6 kept; q_D 0.6 / q_Phi 0.1 dropped (gate closed); "
+          "out-of-loop q_clean 0.5 kept; no q_gate dropped ('no clean q')",
+          V.train_filter(il_in) == (True, "ok") and V.train_filter(il_out)[1] == "gate closed on the clean q" and
+          V.train_filter(oo) == (True, "ok") and V.train_filter(il_nog)[1] == "no clean q" and
+          V.train_filter(il_stale) == (True, "ok"))
+    check("weight_of / group_keys q band read q_select: in-loop weight min(1, q_gate) (0.7, not q_clean 0.1 or q_D); "
+          "band label of q_gate 0.7 = (0.6, 0.8]",
+          TR.weight_of(il_stale) == 0.7 and TR.weight_of(oo) == 0.5 and
+          TR.group_keys(il_stale)[2].endswith("|" + NM.q_band_label(NM.q_band(0.7))))
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
 n_bad = sum(1 for _n, ok in OK if not ok)

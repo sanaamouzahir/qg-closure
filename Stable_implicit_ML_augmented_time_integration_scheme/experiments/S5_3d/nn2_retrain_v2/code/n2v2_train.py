@@ -103,8 +103,9 @@ def x_of(z, consts, q_input="clean"):
 
 def weight_of(sc):
     """item 2: the training weight before normalisation, train.record_weight's rule min(1, max(q, 1e-2)) on the CLEAN
-    q (a record without one is never here: usable_reason)"""
-    q = sc.get("q_clean")
+    q (a record without one is never here: usable_reason); q = n2v2_data.q_select (Sanaa 11 Nov: q_gate = q_Phi on in-loop
+    records, q_clean out of loop)"""
+    q = V.q_select(sc)
     if q is None:
         raise ValueError("weight_of: no clean q (the record should have been excluded)")
     return float(min(1.0, max(float(q), 1e-2)))
@@ -271,7 +272,7 @@ def group_keys(sc):
     rung, kind, clean-q band); no row pools rungs, cases or kinds"""
     sp, c = sc.get("split"), sc.get("case")
     kd = sc.get("v2kind")
-    qb = NM.q_band(sc.get("q_clean"))
+    qb = NM.q_band(V.q_select(sc))                     # Sanaa 11 Nov: q_Phi on in-loop records
     return ["%s|%s|N%04d|third%s|%s" % (sp, c, int(sc["N"]), sc.get("third"), kd),
             "%s|%s|N%04d|all_thirds|%s" % (sp, c, int(sc["N"]), kd),
             "%s|%s|N%04d|all_thirds|%s|%s" % (sp, c, int(sc["N"]), kd, "q_none" if qb is None else NM.q_band_label(qb))]
@@ -400,7 +401,7 @@ def loss_share(Y, P, w, scs, chunk=16):
         pb = 0.0 if P is None else np.asarray(P[i0:i0 + chunk], dtype=np.float64)
         e = np.sum(((yb - pb) ** 2).reshape(len(yb), -1), axis=1) * np.asarray(w[i0:i0 + chunk], dtype=np.float64)
         for j, sc in enumerate(scs[i0:i0 + chunk]):
-            qb = NM.q_band(sc.get("q_clean"))
+            qb = NM.q_band(V.q_select(sc))             # Sanaa 11 Nov: q_Phi on in-loop records
             g = "%s|%s" % (sc.get("v2kind"), "q_none" if qb is None else NM.q_band_label(qb))
             d_ = per.setdefault(g, dict(n=0, loss=0.0))
             d_["n"] += 1
@@ -775,9 +776,13 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
                 target=column + " / sigma: (u* - u_k - d) / (sigma_f max|d_k|_f), q-free (spec NN2_RETRAIN_V2p1 item 1)",
                 target_norm=target_norm, q_input="clean",
                 q_input_rule="log10 max(q_in_clean, 1e-3): the gate secant of a SAME-L pass pair (items 2-3)",
-                loss="mse weighted by min(1, max(q_clean,1e-2)), normalised by the fit set's mean (item 2)",
+                loss="mse weighted by min(1, max(q,1e-2)), q = n2v2_data.q_select (q_clean; q_gate on in-loop records), "
+                     "normalised by the fit set's mean (item 2)",
                 filters=dict(rule="clean q exists; min(1, q_clean) > %g; |d_k| / nu > %g x %g" % (
-                    NM.CLEAN_GATE, NM.FLOOR_DROP_FACTOR, NM.PICARD_FLOOR), excluded_fit=ex_tr, excluded_stop=ex_va),
+                    NM.CLEAN_GATE, NM.FLOOR_DROP_FACTOR, NM.PICARD_FLOOR), excluded_fit=ex_tr, excluded_stop=ex_va,
+                    select_rate=dict(out=V.SELECT_RATE_OUT, loop=V.SELECT_RATE_LOOP, rule="Sanaa 11 Nov (settled): "
+                                     "filter / weight / q bands on q_Phi (n2v2_data.q_select); the input stays "
+                                     "raw4_clean")),
                 loss_share=shares,
                 data=dict(root=root, fit=list(fit_splits), stop=list(stop_splits), n_fit=len(tr), n_stop=len(va),
                           n_read_fit=n_tr, n_read_stop=n_va, column=column, kmax=NM.KMAX,

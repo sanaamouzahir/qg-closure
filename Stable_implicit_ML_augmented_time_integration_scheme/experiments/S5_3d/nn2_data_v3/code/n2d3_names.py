@@ -15,6 +15,13 @@ FLOOR_DROP = 3.0 * 3.0e-10          # RULING 3 (Sanaa 9 Nov night): KEEP this ex
 FULL_PICK = "even"                   # RULING 4 (Sanaa 9 Nov night): a full attempt with more than BUDGET useful passes
 #                                      gives BUDGET of them EVENLY SPREAD over its useful passes (first and last kept),
 #                                      not the first BUDGET
+# RULING (Sanaa 11 Nov, SETTLED): with a net in the loop the useful-pass window [Q_LO, Q_HI] (k >= K_MIN) is evaluated on
+# the GATE rate q_Phi = rhem3's uncapped gate secant q_gate (after a plain pass |d_k| / |D_(k-1)|, after a net pass
+# |d_k + c_(k-1)| / |D_(k-1)|), NOT on the D-rate |D_k| / |D_(k-1)| the stop reads.  With the net off q_Phi = the plain
+# rate |d_k| / |d_(k-1)| of the out-of-loop records: one population definition for both data sets.  The recording stop
+# (the solve's first q > 1), the floor exclusion, the budget, the split and the label rule are unchanged (the scheme's).
+SELECT_RATE_LOOP = "q_phi"
+SELECT_RATE_OUT = "q (plain rate |d_k| / |d_(k-1)| = q_phi with no net)"
 
 # ---- sampling (Sanaa 9 Nov, binding): COVER EVERY RUNG of the useful-iteration map and, per rung, every time step where
 # ANY of the three old runs (MAP_RULES: old rule / smooth flux, new rule / smooth flux, old rule / production flux) had

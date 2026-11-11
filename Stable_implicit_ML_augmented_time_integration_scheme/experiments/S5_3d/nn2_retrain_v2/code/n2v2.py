@@ -184,7 +184,9 @@ COMBINED = "records_combined"
 INLOOP_CHANGES = ("the training data gain the in-loop records (train_loop / select_loop: nn2_data_v3, same plan, cases, "
                   "steps and split rule, generated with the parent in the loop, stop reads D by Sanaa's ruling of 11 Nov); "
                   "init = warm from the parent (its constants and sigma, lr / 3, epochs / 2; fresh-init fallback per spec "
-                  "C5); nothing else")
+                  "C5); the in-loop records are selected, filtered, weighted and q-banded on the gate rate q_Phi = "
+                  "q_gate (Sanaa's ruling of 11 Nov, settled: the out-of-loop records' plain rate when the net is off; "
+                  "select_rate q_phi); nothing else")
 
 
 def combined_root():
@@ -319,6 +321,7 @@ def combine_roots(ool, loop, dst, par, log=None):
                     "nn2_data_v3 with the pinned parent in the loop (meta net sha checked)",
                sources=src, combined=dict(root=dst, data_manifest_sha256=ic["data_manifest_sha256"],
                                           n_records=ic["n_records"], per_split=ic["per_split"]),
+               select_rate=dict(out=V.SELECT_RATE_OUT, loop=V.SELECT_RATE_LOOP, generator="q_phi"),
                hard_links=nl, copies=nc, utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     N.wjson(os.path.join(tmp, "COMBINE.json"), rec)
     os.replace(tmp, dst)

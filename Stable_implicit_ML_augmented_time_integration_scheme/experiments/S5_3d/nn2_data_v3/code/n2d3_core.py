@@ -316,11 +316,15 @@ class Collector:
             k, q, nd, nu = int(ev["k"]), ev.get("q"), float(ev["nd"]), float(ev["nu"])
             row = dict(k=k, D_over_nu=nd / nu, q=(None if q is None else float(q)), test=ev.get("test"),
                        act=ev.get("act"))
+            q_sel = q                                  # no net: the plain rate (= q_Phi), the 86eeec09 rule exactly
             if "D" in ev:                              # a net in the loop only (no net: the 86eeec09 row exactly)
-                row.update(net_on=bool(ev.get("net_on")), q_d=ev.get("q_d"), q_D=ev.get("q_D"))
+                q_sel = ev.get("q_gate")               # Sanaa 11 Nov (settled): select on the gate rate q_Phi
+                row.update(net_on=bool(ev.get("net_on")), q_d=ev.get("q_d"), q_D=ev.get("q_D"),
+                           q_gate=ev.get("q_gate"), q_sel=(None if q_sel is None else float(q_sel)))
             if s["rec_stopped_at"] is None and q is not None and k >= NM.K_MIN and float(q) > 1.0:
-                s["rec_stopped_at"] = k                # Sanaa: recording within a solve STOPS at its first q > 1
-            u_ok = useful(k, q, nd, nu) and s["rec_stopped_at"] is None
+                s["rec_stopped_at"] = k                # Sanaa: recording within a solve STOPS at its first q > 1 (the
+                #                                        rate the scheme's stop reads: its own end / reject, unchanged)
+            u_ok = useful(k, q_sel, nd, nu) and s["rec_stopped_at"] is None
             row["useful"] = bool(u_ok)
             s["passes"].append(row)
             take = u_ok
@@ -336,6 +340,7 @@ class Collector:
                 if "D" in ev:                          # merge 10 Nov, a v2.1 net in the loop: c_k (None = net off on
                     rr["net"] = {kk: ev.get(kk) for kk in NET_EVENT_KEYS}   # this pass) beside the plain d_k
                     rr["c"] = h(ev["c"]) if ev.get("c") is not None else None
+                    rr["q_sel"] = float(q_sel)         # the selection rate (q_Phi, Sanaa 11 Nov)
                 s["keep"].append(rr)
                 if s["kind"] == "piece" and self.left is not None:
                     self.left -= 1
@@ -591,7 +596,12 @@ def record_scalars(plan, s, r, tinfo, extra, sid, j):
         sc.update(net_on=int(bool(nm.get("net_on"))), nd_d=nm.get("nd_d"), nD=nm.get("nD"), q_d=nm.get("q_d"),
                   q_D=nm.get("q_D"), q_gate=nm.get("q_gate"), q_in_net=nm.get("q_in"), cross_l=nm.get("cross_l"),
                   q_stop_reads=nm.get("stop_reads"), cols_net=["d_k", "c_k"],
-                  q_clean_note="q_clean = q_stop: the rate the scheme's floor / stop / reject read (v3_net_stop_reads)")
+                  q_stop=q, q_phi=r.get("q_sel"), q_clean=r.get("q_sel"), select_rate=NM.SELECT_RATE_LOOP,
+                  q_clean_note="Sanaa 11 Nov (settled): q_clean = q_phi = q_gate, the uncapped gate secant (the rate the "
+                               "useful-pass window [0.4, 1] was evaluated on; = the plain rate |d_k| / |d_(k-1)| of the "
+                               "out-of-loop records when the net is off); q_stop = q_D = the rate the scheme's floor / "
+                               "stop / reject read (v3_net_stop_reads 'D'); rate, q_in, q_in_clean and the raw4 / "
+                               "raw4_clean arrays are built from q_stop (unchanged)")
     sc.update({k: v for k, v in extra.items() if k not in sc})
     ph, sp = loop_phase_split(plan["split"], extra.get("net"))
     if ph != sc["phase"] or sp != sc["split"]:          # a net in the loop: the trainer's '_loop' split (11 Nov)
@@ -934,7 +944,9 @@ def assemble(out, root, log=print):
             st["routes"][str(sc.get("target_route"))] = st["routes"].get(str(sc.get("target_route")), 0) + 1
         meta = dict(format=NM.FORMAT, format_v3=NM.FORMAT_V3, case=case, N=N, phase=phase_of_split(sp), split=sp, n_records=len(recs),
                     stats=st, preset=NM.PRESET, holdout=list(NM.HOLDOUT_RUNGS.get(case, ())), budget=NM.BUDGET,
-                    useful=dict(q=[NM.Q_LO, NM.Q_HI], k_min=NM.K_MIN, floor_drop=NM.FLOOR_DROP),
+                    useful=dict(q=[NM.Q_LO, NM.Q_HI], k_min=NM.K_MIN, floor_drop=NM.FLOOR_DROP,
+                                select_rate=(NM.SELECT_RATE_OUT if sorted(nets)[0][0] in (None, "none")
+                                             else NM.SELECT_RATE_LOOP)),
                     targets=dict(picard_tol=NM.PICARD_TOL, picard_cap=NM.PICARD_CAP, stall_accept=NM.STALL_ACCEPT,
                                  newton_tol=NM.NEWTON_TOL, newton_jf=NM.NEWTON_JF, newton_start=NM.NEWTON_START,
                                  newton_polish_required=NM.NEWTON_POLISH_REQUIRED), split_unit=NM.SPLIT_UNIT,

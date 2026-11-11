@@ -99,10 +99,33 @@ def clean_q(k, li, li_prev, secant, prev_net, fresh_prev=False):
                                                           else "same L")
 
 
+SELECT_RATE_OUT, SELECT_RATE_LOOP = "q_clean", "q_gate"
+
+
+def is_loop(sc):
+    """an in-loop record (made with a net in the loop): phase 'in' / a '_loop' split"""
+    return sc.get("phase") == "in" or str(sc.get("split", "")).endswith("_loop")
+
+
+def q_select(sc):
+    """Sanaa's ruling (11 Nov, SETTLED): THE q a record is filtered (train_filter), weighted (n2v2_train.weight_of) and
+    banded (q bands of the EV groups and the loss shares) on, ONE definition for both record sets = the gate rate q_Phi:
+    out-of-loop records q_clean (the plain gate secant |d_k| / |d_(k-1)|, = q_Phi with no net); in-loop records q_gate
+    (rhem3's uncapped gate secant: after a plain pass |d_k| / |D_(k-1)|, after a net pass |d_k + c_(k-1)| / |D_(k-1)|),
+    never the D-rate q_D the stop reads.  An in-loop record without a clean q (q_clean None: cross-L / pass 0) or
+    without q_gate has none (excluded as 'no clean q').  What the net is FED is not this: raw4_clean / q_in_clean."""
+    q = sc.get("q_clean")
+    if q is None or not is_loop(sc):
+        return q
+    qg = sc.get("q_gate")
+    return None if qg is None else float(qg)
+
+
 def train_filter(sc):
     """items 2-5 (v2.1): (ok, reason) of one record for training AND scoring (one population for every net): the clean
-    q exists, the gate is open on it (min(1, q_clean) > CLEAN_GATE), and |d_k| / nu > FLOOR_DROP_FACTOR x PICARD_FLOOR"""
-    q = sc.get("q_clean")
+    q exists, the gate is open on it (min(1, q) > CLEAN_GATE), and |d_k| / nu > FLOOR_DROP_FACTOR x PICARD_FLOOR;
+    q = q_select (Sanaa 11 Nov: q_clean out of loop, q_gate = q_Phi in loop)"""
+    q = q_select(sc)
     if q is None or sc.get("q_in_clean") is None:
         return False, "no clean q"
     if not eligible_q(q, NM.CLEAN_GATE):
