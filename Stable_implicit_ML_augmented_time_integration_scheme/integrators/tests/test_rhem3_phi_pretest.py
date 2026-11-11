@@ -1,19 +1,23 @@
-"""test_rhem3_phi_pretest.py -- option v3_phi_pretest (Sanaa 11 Nov): the g7 rule 3 / g6 "plain Phi tested before the
-net" (HOI 1-D integrators/sanaa/rhem3.py:817-831) restored in the 3-D g10p scheme with an NN2 v2.1 pass net.
+"""test_rhem3_phi_pretest.py -- the plain-Phi tests before the net in the 3-D g10p scheme with an NN2 v2.1 pass net
+(Sanaa 11 Nov): option v3_phi_pretest (FULL steps: floor |d_k| <= floor nu, and from pass 2 with e_ref the relative
+F(q_Phi)|d_k| <= theta e_ref; the g7 rule 3 / g6 of HOI 1-D integrators/sanaa/rhem3.py:817-831, extended to the floor by
+Sanaa's order) and option v3_phi_pretest_piece (PIECES: the floor only).
     python -B integrators/tests/test_rhem3_phi_pretest.py      (needs git: the reference is 4ff4bdab's rhem3.py)
 Production modules only: integrators.scheme.rhem3 (this tree) and 4ff4bdab's rhem3.py (git show), marched by
 integrators.scheme.march3 on the 24-point toy of experiments/S5_3d/beat_ark3_night/code/test_bn.py (numpy, CPU).  The
 net's evaluation _nn2_corr is stubbed on the instance (as test_rhem3_g10p_merge.py); every loop is the production one.
-(a) no net (g10p, g10, g10s; dt 0.25 / 0.9; injected rejections): byte-identical to 4ff4bdab (states, counters, ledger,
-    e_log, v3 counters, pass sequences, piece passes, accepted states, floor knobs) and the same pass_hook event stream.
-(b) a v2.1 net with v3_phi_pretest 'off': byte-identical to 4ff4bdab with the same net (the floor knobs differ only by
-    the added record key stop_v3.phi_pretest = 'off'), the same net calls and the same pass_hook event stream.
-(c) a v2.1 net with 'on' (the default): where the plain relative test F(q_Phi)|d_k| <= theta e_ref holds on an open-gate
-    pass k >= 2, the step stops at k with u_k + d_k ('theta_pre'), no net call; net calls drop; everything before the
-    first firing is identical to 'off'; on every pass where the net WAS called the pre-test did not hold; with theta
-    1e-30 (the pre-test can never hold) 'on' == 'off' byte for byte.
-(d) pieces: _v3_net is never given a pre-test threshold in a piece; no piece pass carries phi_pre; with the pre-test
-    unable to fire, piece passes are identical to 'off'."""
+(a) no net (g10p, g10, g10s; dt 0.25 / 0.9; injected rejections; every setting of both options): byte-identical to
+    4ff4bdab (states, counters, ledger, e_log, v3 counters, pass sequences, piece passes, accepted states, floor knobs)
+    and the same pass_hook event stream.
+(b) a v2.1 net with BOTH options 'off': byte-identical to 4ff4bdab with the same net (the floor knobs differ only by the
+    added record keys stop_v3.phi_pretest / phi_pretest_piece = 'off'), same net calls, same pass_hook event stream.
+(c) full steps, v3_phi_pretest 'on' (pieces 'off'): a gate-open pass whose plain d_k meets the floor (phi_pre_floor) or,
+    from pass 2 with e_ref, the relative test (phi_pre_theta) stops with u_k + d_k, no net call; net calls drop; before
+    the first firing everything is identical to 'off'; on every net-called pass neither pre-test held.  The floor one
+    is exercised with theta 1e-30 (no relative stop: every step ends on the floor).
+(d) pieces, v3_phi_pretest_piece 'floor' (full 'off'): a gate-open piece pass whose plain d_k meets piece_floor nu stops
+    with u_k + d_k, no net call; net calls drop; no relative pre-test in pieces; before the first firing identical to
+    'off'; on every net-called piece pass the floor pre-test did not hold."""
 import copy
 import math
 import os
@@ -108,7 +112,7 @@ def march(R3m, opts, dt=0.25, nsteps=16, reject=(), net=None, corr=None, hook=No
         v3n = sch._v3_net
 
         def _v3_net(*a, **kw):
-            spy_net.append((bool(kw.get("piece")), kw.get("pre_thr")))
+            spy_net.append((bool(kw.get("piece")), kw.get("pre_thr"), kw.get("pre_floor")))
             return v3n(*a, **kw)
         sch._v3_net = _v3_net
     body0, cnt = sch._step_body, [0]
@@ -135,14 +139,19 @@ def pieces(sch):
     return [[(e["k"], e["D"], e["test"], e.get("net_on")) for e in x.get("v3_passes", [])] for x in sch.piece_log]
 
 
+PRE_KNOBS = ("phi_pretest", "phi_pretest_piece")
+PRE_CNT = ("n_stop_phi_pre_floor", "n_stop_phi_pre_theta")
+
+
 def knobs_wo_pretest(fk):
     fk = copy.deepcopy(fk)
     if isinstance(fk.get("stop_v3"), dict):
-        fk["stop_v3"].pop("phi_pretest", None)
+        for k in PRE_KNOBS:
+            fk["stop_v3"].pop(k, None)
     return fk
 
 
-def same(a, b, knobs="exact", pre_zero=False):
+def same(a, b, knobs="exact"):
     sa, ra, ta, ca = a
     sb, rb, tb, cb = b
     if not np.array_equal(np.asarray(ra["u"]), np.asarray(rb["u"])):
@@ -153,11 +162,7 @@ def same(a, b, knobs="exact", pre_zero=False):
         return False, "ledger"
     if [e for _t, e in sa.e_log] != [e for _t, e in sb.e_log]:
         return False, "e_log"
-    va, vb = dict(sa.v3cnt), dict(sb.v3cnt)
-    if pre_zero:                                         # 'on' adds the record key n_stop_theta_pre; it must be 0
-        if vb.pop("n_stop_theta_pre", 0) != 0 or va.pop("n_stop_theta_pre", 0) != 0:
-            return False, "n_stop_theta_pre != 0"
-    if va != vb:
+    if sa.v3cnt != sb.v3cnt:
         return False, "v3 counters"
     if ta.att != tb.att:
         return False, "full-step pass sequences"
@@ -168,11 +173,17 @@ def same(a, b, knobs="exact", pre_zero=False):
         return False, "accepted states"
     if ca != cb:
         return False, "net calls"
+    if subnet_of(sa) != subnet_of(sb):
+        return False, "subnet counters"
     if knobs == "exact" and sa.floor_knobs != sb.floor_knobs:
         return False, "floor knobs"
     if knobs == "wo_pretest" and knobs_wo_pretest(sa.floor_knobs) != knobs_wo_pretest(sb.floor_knobs):
-        return False, "floor knobs (without phi_pretest)"
+        return False, "floor knobs (without the pre-test keys)"
     return True, ""
+
+
+def subnet_of(s):
+    return dict(getattr(s, "subnet", {}) or {})
 
 
 def same_events(a, b):
@@ -197,147 +208,189 @@ NETS = (("zero", lambda d: 0.0 * d), ("-0.2 d", lambda d: -0.2 * d), ("+0.3 d", 
 
 # ------------------------------------------------------------------------------------------------ (a) no net
 def no_net(B):
-    check("option default v3_phi_pretest = 'on'", R3.OPTIONS["v3_phi_pretest"] == "on")
+    check("option defaults: v3_phi_pretest 'on', v3_phi_pretest_piece 'floor'",
+          R3.OPTIONS["v3_phi_pretest"] == "on" and R3.OPTIONS["v3_phi_pretest_piece"] == "floor")
     for pre in ("g10p", "g10", "g10s"):
         for rej, dt in RUNS:
-            for setting in ("on", "off"):
+            for full, piece in (("on", "floor"), ("off", "off"), ("on", "off"), ("off", "floor")):
                 a = march(B, dict(preset=pre), dt, reject=rej)
-                b = march(R3, dict(preset=pre, v3_phi_pretest=setting), dt, reject=rej)
+                b = march(R3, dict(preset=pre, v3_phi_pretest=full, v3_phi_pretest_piece=piece), dt, reject=rej)
                 ok, why = same(a, b)
-                check("(a) %s, no net, v3_phi_pretest %s: byte-identical to %s (reject %s, dt %s; %d steps) %s" % (
-                    pre, setting, BASE, list(rej), dt, len(b[2].att), why), ok)
+                check("(a) %s, no net, pretest %s / piece %s: byte-identical to %s (reject %s, dt %s; %d steps) %s" % (
+                    pre, full, piece, BASE, list(rej), dt, len(b[2].att), why), ok)
     for rej, dt in RUNS:
         sa, sb = Spy(), Spy()
         march(B, dict(preset="g10p"), dt, reject=rej, hook=sa)
         march(R3, dict(preset="g10p"), dt, reject=rej, hook=sb)
         ok, why = same_events(sa.ev, sb.ev)
-        check("(a) g10p, no net: the pass_hook event stream = %s's (reject %s, dt %s; %d events) %s" % (
+        check("(a) g10p, no net, defaults: the pass_hook event stream = %s's (reject %s, dt %s; %d events) %s" % (
             BASE, list(rej), dt, len(sb.ev), why), ok and len(sb.ev) > 0)
 
 
-# ------------------------------------------------------------------------------------------------ (b) net, pretest off
+# ------------------------------------------------------------------------------------------------ (b) net, both off
+OFF = dict(v3_phi_pretest="off", v3_phi_pretest_piece="off")
+
+
 def net_off(B):
     for nm, corr in NETS:
         for opts, rej, dt in ((dict(preset="g10p"), (), 0.25), (dict(preset="g10p"), (2, 5), 0.25),
                               (dict(preset="g10p", substep_net="on"), (), 0.9),
+                              (dict(preset="g10p", substep_net="on", theta=1e-30), (), 0.25),
                               (dict(preset="g10p", v3_net_stop_reads="d"), (), 0.25)):
             sa, sb = Spy(), Spy()
             a = march(B, opts, dt, reject=rej, net=StubNet(), corr=corr, hook=sa)
-            b = march(R3, dict(opts, v3_phi_pretest="off"), dt, reject=rej, net=StubNet(), corr=corr, hook=sb)
+            b = march(R3, dict(opts, **OFF), dt, reject=rej, net=StubNet(), corr=corr, hook=sb)
             ok, why = same(a, b, knobs="wo_pretest")
             ok2, why2 = same_events(sa.ev, sb.ev)
-            check("(b) net %s, %s, v3_phi_pretest off: byte-identical to %s with the same net (reject %s, dt %s; %d net "
+            fk = b[0].floor_knobs["stop_v3"]
+            check("(b) net %s, %s, both pre-tests off: byte-identical to %s with the same net (reject %s, dt %s; %d net "
                   "calls; hook events %d) %s %s" % (nm, opts, BASE, list(rej), dt, len(b[3]), len(sb.ev), why, why2),
-                  ok and ok2 and len(b[3]) > 0 and b[0].floor_knobs["stop_v3"]["phi_pretest"] == "off" and
-                  "n_stop_theta_pre" not in b[0].v3cnt)
+                  ok and ok2 and len(b[3]) > 0 and fk["phi_pretest"] == "off" and fk["phi_pretest_piece"] == "off" and
+                  not any(k in b[0].v3cnt for k in PRE_CNT))
 
 
-# ------------------------------------------------------------------------------------------------ (c) net, pretest on
-def fired_passes(tr):
-    out = []
-    for i, st in enumerate(tr.attfull):
-        for j, a in enumerate(st):
-            for e in a["passes"]:
-                if e.get("phi_pre"):
-                    out.append((i, j, a, e))
+# ------------------------------------------------------------------------------------------------ helpers (c), (d)
+def nu_of(e):
+    return float(e["D"]) / float(e["D_over_nu"])
+
+
+def full_entries(tr):
+    return [(i, a, e) for i, st in enumerate(tr.attfull) for a in st for e in a["passes"]]
+
+
+def piece_entries(sch):
+    return [(x, e) for x in sch.piece_log for e in x.get("v3_passes", [])]
+
+
+def hook_firings(ev, kind):
+    """(pass event, end event) of every firing pass of solves of this kind"""
+    out, cur, beg = [], None, None
+    for e in ev:
+        if e["ev"] == "begin":
+            beg = e["kind"]
+        elif e["ev"] == "pass":
+            cur = e
+        elif e["ev"] == "end":
+            if cur is not None and cur.get("phi_pre") and beg == kind:
+                out.append((cur, e))
+            cur = None
     return out
 
 
-def net_on():
-    theta = None
-    total_fired = 0
+def first_fire_prefix(ev_on, ev_off):
+    """events before the first firing identical; at that index 'off' has a pass where the net acted"""
+    i0 = next((i for i, e in enumerate(ev_on) if e["ev"] == "pass" and e.get("phi_pre")), None)
+    if i0 is None:
+        return None, True
+    ok, _w = same_events(ev_on[:i0], ev_off[:i0])
+    e_off = ev_off[i0] if len(ev_off) > i0 else {}
+    return i0, ok and e_off.get("ev") == "pass" and bool(e_off.get("net_on")) and e_off.get("k") == ev_on[i0]["k"]
+
+
+# ------------------------------------------------------------------------------------------------ (c) full steps
+def full_steps():
+    tot = {"phi_pre_floor": 0, "phi_pre_theta": 0}
     for nm, corr in NETS:
         for opts, dt in ((dict(preset="g10p"), 0.25), (dict(preset="g10p"), 0.5),
-                         (dict(preset="g10p", v3_net_stop_reads="d"), 0.25)):
+                         (dict(preset="g10p", v3_net_stop_reads="d"), 0.25),
+                         (dict(preset="g10p", theta=1e-30), 0.25), (dict(preset="g10p", theta=1e-30), 0.5)):
+            tag = "(c) full, net %s, %s, dt %s" % (nm, opts, dt)
+            so, sp = Spy(), Spy()
+            off = march(R3, dict(opts, **OFF), dt, net=StubNet(), corr=corr, hook=so)
             spn = []
-            off = march(R3, dict(opts, v3_phi_pretest="off"), dt, net=StubNet(), corr=corr)
-            sp = Spy()
-            on = march(R3, dict(opts), dt, net=StubNet(), corr=corr, hook=sp, spy_net=spn)
+            on = march(R3, dict(opts, v3_phi_pretest="on", v3_phi_pretest_piece="off"), dt, net=StubNet(), corr=corr,
+                       hook=sp, spy_net=spn)
             s, tr = on[0], on[2]
-            theta = s.theta
-            fired = fired_passes(tr)
-            total_fired += len(fired)
-            tag = "(c) net %s, %s, dt %s" % (nm, opts, dt)
-            # every firing: k >= 2, the last pass of its attempt, test theta_pre, D = d, no net, the stop held on q_Phi
-            fok = all(e["k"] >= 2 and e is a["passes"][-1] and e.get("test") == "theta_pre" and e.get("stop") ==
-                      "theta_pre" and e["D"] == e["d"] and not e.get("net_on") and a["e_ref"] is not None and
-                      e["q_stop"] == e["q_gate"] and e["nd_stop"] == e["d"] and
-                      R3.fac_g7(e["q_gate"]) * e["d"] <= theta * a["e_ref"] for _i, _j, a, e in fired)
-            check("%s: %d pre-test stops, each at k >= 2 on the plain update (D = d, net off, test 'theta_pre', "
-                  "F(q_Phi)|d| <= theta e_ref, q_Phi = the gate secant); v3cnt n_stop_theta_pre = %d" % (
-                      tag, len(fired), s.v3cnt.get("n_stop_theta_pre", -1)),
-                  fok and s.v3cnt.get("n_stop_theta_pre") == len(fired) and
-                  s.floor_knobs["stop_v3"]["phi_pretest"] == "on")
-            # no net call on a firing pass: calls == net_on passes (full steps; pieces off here)
-            n_on = sum(1 for st in tr.attfull for a in st for e in a["passes"] if e.get("net_on"))
-            check("%s: net calls = net passes (%d = %d): the firing passes call no net; calls on %d vs off %d" % (
-                tag, len(on[3]), n_on, len(on[3]), len(off[3])),
-                len(on[3]) == n_on == s.cnt.d["n_net_pass"] and (len(on[3]) < len(off[3]) if fired else True))
-            # where the net WAS called on a full step k >= 2 with e_ref, the pre-test did not hold
-            nh = all(not (e.get("net_on") and e["k"] >= 2 and a["e_ref"] is not None) or
-                     R3.fac_g7(e["q_gate"]) * e["d"] > theta * a["e_ref"]
-                     for st in tr.attfull for a in st for e in a["passes"])
-            check("%s: on every net-called pass the pre-test did not hold (F(q_Phi)|d| > theta e_ref)" % tag, nh)
-            # hook: the firing pass event c None, D = d, phi_pre True, act stop; the solve ends at u_k + d_k
-            hev = [e for e in sp.ev if e["ev"] == "pass" and e.get("phi_pre")]
-            ends = []
-            cur = None
-            for e in sp.ev:
-                if e["ev"] == "pass":
-                    cur = e
-                elif e["ev"] == "end" and cur is not None and cur.get("phi_pre"):
-                    ends.append(e["ok"] and np.array_equal(e["u"], cur["u"] + cur["d"]) and e["reason"] == "theta_pre")
-            hok = len(hev) == len(fired) and all(e["c"] is None and np.array_equal(e["D"], e["d"]) and
-                                                 e["net_on"] is False and e["act"] == "stop" and e["test"] == "theta_pre"
-                                                 for e in hev) and len(ends) == len(hev) and all(ends)
-            check("%s: pass_hook firing events (%d): c None, D = d, net_on False, phi_pre True, stop; the solve ends at "
-                  "u_k + d_k" % (tag, len(hev)), hok)
-            # identical to 'off' before the first firing (steps, and the firing step's earlier passes)
-            if fired:
-                i0, j0, a0, e0 = fired[0]
-                pre_same = tr.att[:i0] == off[2].att[:i0] and len(off[2].att) > i0
-                k0 = e0["k"]
-                st_on, st_off = tr.att[i0], off[2].att[i0]
-                prefix = st_on[:j0] == st_off[:j0] and st_on[j0][:k0] == st_off[j0][:k0]
-                acc_same = all(x[0] == y[0] and x[1] == y[1] and np.array_equal(x[2], y[2])
-                               for x, y in zip(tr.acc[:i0], off[2].acc[:i0]))
-                check("%s: before the first firing (step %d, pass %d) identical to 'off' (pass sequences, accepted "
-                      "states); 'off' continued with the net there" % (tag, i0, k0),
-                      pre_same and prefix and acc_same and st_off[j0][k0][4])
-            check("%s: _v3_net never gets a pre-test threshold in a piece; full steps get one only from pass 2" % tag,
-                  all(t is None for pc, t in spn if pc))
-    check("(c) the pre-test fired in the scenarios above (%d firings in total)" % total_fired, total_fired > 0)
-    # theta 1e-30: the relative stop (and so the pre-test) can never hold -> 'on' == 'off' byte for byte
-    for nm, corr in NETS:
-        for opts, dt in ((dict(preset="g10p"), 0.25), (dict(preset="g10p", substep_net="on"), 0.9)):
-            a = march(R3, dict(opts, v3_phi_pretest="off", theta=1e-30), dt, net=StubNet(), corr=corr)
-            b = march(R3, dict(opts, theta=1e-30), dt, net=StubNet(), corr=corr)
-            ok, why = same(a, b, knobs="wo_pretest", pre_zero=True)
-            check("(c) net %s, %s, dt %s, theta 1e-30 (pre-test can never hold): 'on' = 'off' (states, counters, "
-                  "ledger, passes, pieces, net calls %d; v3cnt only + n_stop_theta_pre 0) %s" % (
-                      nm, opts, dt, len(b[3]), why), ok)
+            theta, floor = s.theta, float(s.o["newton_tol"])
+            ents = full_entries(tr)
+            fired = [(i, a, e) for i, a, e in ents if e.get("phi_pre")]
+            kinds = {}
+            for _i, _a, e in fired:
+                kinds[e["phi_pre"]] = kinds.get(e["phi_pre"], 0) + 1
+                tot[e["phi_pre"]] += 1
+
+            def held(a, e):
+                fl = e["d"] <= floor * nu_of(e)
+                th = e["k"] >= 2 and a["e_ref"] is not None and R3.fac_g7(e["q_gate"]) * e["d"] <= theta * a["e_ref"]
+                return fl, th
+            fok = all(e["k"] >= 2 and e is a["passes"][-1] and e["test"] == e["phi_pre"] == e["stop"] and
+                      e["D"] == e["d"] and not e["net_on"] and e["nd_stop"] == e["d"] and
+                      ((e["phi_pre"] == "phi_pre_floor" and held(a, e)[0]) or
+                       (e["phi_pre"] == "phi_pre_theta" and not held(a, e)[0] and held(a, e)[1]))
+                      for _i, a, e in fired)
+            cnt_ok = s.v3cnt["n_stop_phi_pre_floor"] == kinds.get("phi_pre_floor", 0) and \
+                s.v3cnt["n_stop_phi_pre_theta"] == kinds.get("phi_pre_theta", 0)
+            check("%s: firings %s, each at k >= 2 on the last pass, D = d, net off, the test that fired held on |d_k| "
+                  "(floor first, then theta); v3cnt matches" % (tag, kinds), fok and cnt_ok)
+            n_on = sum(1 for _i, _a, e in ents if e.get("net_on"))
+            check("%s: net calls = net passes (%d = %d); calls on %d vs off %d" % (tag, len(on[3]), n_on, len(on[3]),
+                                                                                  len(off[3])),
+                  len(on[3]) == n_on == s.cnt.d["n_net_pass"] and (len(on[3]) < len(off[3]) if fired else
+                                                                  len(on[3]) == len(off[3])))
+            nh = all(not any(held(a, e)) for _i, a, e in ents if e.get("net_on"))
+            check("%s: on every net-called pass neither pre-test held" % tag, nh)
+            hf = hook_firings(sp.ev, "full")
+            hok = len(hf) == len(fired) and all(
+                p["c"] is None and np.array_equal(p["D"], p["d"]) and p["net_on"] is False and p["act"] == "stop" and
+                p["test"] == p["phi_pre"] and en["ok"] and en["reason"] == p["phi_pre"] and
+                np.array_equal(en["u"], p["u"] + p["d"]) for p, en in hf)
+            check("%s: pass_hook firings (%d): c None, D = d, net_on False, phi_pre = the kind, stop; ends at u_k + d_k"
+                  % (tag, len(hf)), hok)
+            i0, pok = first_fire_prefix(sp.ev, so.ev)
+            check("%s: before the first firing (event %s) identical to both-off; there 'off' called the net" % (tag, i0),
+                  pok)
+            check("%s: _v3_net gets no relative threshold in pieces and no floor in pieces (piece option off)" % tag,
+                  all(t is None and f is None for pc, t, f in spn if pc))
+    check("(c) full steps: both kinds fired across the scenarios %s" % tot, tot["phi_pre_floor"] > 0 and
+          tot["phi_pre_theta"] > 0)
 
 
 # ------------------------------------------------------------------------------------------------ (d) pieces
-def pieces_unchanged(B):
+def pieces_floor():
+    tot = 0
     for nm, corr in NETS:
-        spn = []
-        a = march(B, dict(preset="g10p", substep_net="on", theta=1e-30), 0.9, net=StubNet(), corr=corr)
-        b = march(R3, dict(preset="g10p", substep_net="on", theta=1e-30), 0.9, net=StubNet(), corr=corr, spy_net=spn)
-        npc = sum(1 for pc, _t in spn if pc)
-        okp, whyp = same(a, b, knobs="wo_pretest", pre_zero=True)
-        ok = pieces(a[0]) == pieces(b[0]) and okp and len(b[0].piece_log) > 0 and npc > 0
-        nopre = not any(e.get("phi_pre") for x in b[0].piece_log for e in x.get("v3_passes", []))
-        check("(d) net %s, substep_net on, dt 0.9, pretest on: %d pieces, every piece pass identical to %s; %d piece "
-              "_v3_net calls, none given a pre-test threshold; no piece pass carries phi_pre" % (
-                  nm, len(b[0].piece_log), BASE, npc),
-              ok and nopre and all(t is None for pc, t in spn if pc))
-        spn2 = []
-        c = march(R3, dict(preset="g10p", substep_net="on"), 0.9, net=StubNet(), corr=corr, spy_net=spn2)
-        check("(d) net %s, substep_net on, dt 0.9, pretest on, theta 0.1: no piece pass carries phi_pre, no piece "
-              "_v3_net call has a threshold (%d pieces)" % (nm, len(c[0].piece_log)),
-              not any(e.get("phi_pre") for x in c[0].piece_log for e in x.get("v3_passes", [])) and
-              all(t is None for pc, t in spn2 if pc))
+        for opts, dt in ((dict(preset="g10p", substep_net="on"), 0.9),
+                         (dict(preset="g10p", substep_net="on", v3_net_stop_reads="d"), 0.9)):
+            tag = "(d) pieces, net %s, %s, dt %s" % (nm, opts, dt)
+            so, sp = Spy(), Spy()
+            off = march(R3, dict(opts, **OFF), dt, net=StubNet(), corr=corr, hook=so)
+            spn = []
+            on = march(R3, dict(opts, v3_phi_pretest="off", v3_phi_pretest_piece="floor"), dt, net=StubNet(),
+                       corr=corr, hook=sp, spy_net=spn)
+            s = on[0]
+            pfl = float(s.floor_knobs["piece_floor"])
+            pe = piece_entries(s)
+            fired = [(x, e) for x, e in pe if e.get("phi_pre")]
+            tot += len(fired)
+            fok = all(e["phi_pre"] == "phi_pre_floor" == e["test"] == x.get("stop_kind") and e is x["v3_passes"][-1]
+                      and e["D"] == e["d"] and not e["net_on"] and e["d"] <= pfl * nu_of(e) and e["k"] >= 2
+                      for x, e in fired)
+            check("%s: %d piece firings, all 'phi_pre_floor', last pass of the piece, D = d, net off, |d_k| <= "
+                  "piece_floor nu; v3cnt n_stop_phi_pre_floor = %d; no theta key" % (
+                      tag, len(fired), s.v3cnt.get("n_stop_phi_pre_floor", -1)),
+                  fok and s.v3cnt.get("n_stop_phi_pre_floor") == len(fired) and "n_stop_phi_pre_theta" not in s.v3cnt)
+            n_net = sum(1 for _x, e in pe if e.get("net_on")) + sum(
+                1 for _i, _a, e in full_entries(on[2]) if e.get("net_on"))
+            check("%s: net calls = net passes (%d = %d); calls on %d vs off %d" % (tag, len(on[3]), n_net, len(on[3]),
+                                                                                  len(off[3])),
+                  len(on[3]) == n_net and (len(on[3]) < len(off[3]) if fired else len(on[3]) == len(off[3])))
+            check("%s: on every net-called piece pass |d_k| > piece_floor nu" % tag,
+                  all(e["d"] > pfl * nu_of(e) for _x, e in pe if e.get("net_on")))
+            check("%s: no full-step firing (full option off)" % tag,
+                  not any(e.get("phi_pre") for _i, _a, e in full_entries(on[2])))
+            hf = hook_firings(sp.ev, "piece")
+            hok = len(hf) == len(fired) and all(
+                p["c"] is None and np.array_equal(p["D"], p["d"]) and p["net_on"] is False and p["act"] == "stop" and
+                p["phi_pre"] == "phi_pre_floor" and en["ok"] and np.array_equal(en["u"], p["u"] + p["d"])
+                for p, en in hf)
+            check("%s: pass_hook piece firings (%d): c None, D = d, net_on False, stop; ends at u_k + d_k" % (
+                tag, len(hf)), hok)
+            i0, pok = first_fire_prefix(sp.ev, so.ev)
+            check("%s: before the first firing (event %s) identical to both-off; there 'off' called the net" % (tag, i0),
+                  pok)
+            check("%s: pieces get a floor threshold only, never a relative one" % tag,
+                  all(t is None and f is not None for pc, t, f in spn if pc) and any(pc for pc, _t, _f in spn))
+    check("(d) pieces: the floor pre-test fired across the scenarios (%d)" % tot, tot > 0)
 
 
 if __name__ == "__main__":
@@ -347,8 +400,8 @@ if __name__ == "__main__":
     B = base_module()
     no_net(B)
     net_off(B)
-    net_on()
-    pieces_unchanged(B)
+    full_steps()
+    pieces_floor()
     n_bad = sum(1 for _n, ok in OK if not ok)
     print("ALL OK (%d checks)" % len(OK) if not n_bad else "%d FAILED of %d" % (n_bad, len(OK)))
     sys.exit(1 if n_bad else 0)

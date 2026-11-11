@@ -326,13 +326,22 @@ OPTIONS = {
                                    # f8dbba3c, default, unchanged); 'd' = the plain update d_k alone and q = |d_k| /
                                    # |d_(k-1)|.  The iterate is u + D_k either way.  No net: d_k = D_k, bit-identical
     "v3_phi_pretest": "on",        # 'on' | 'off' (Sanaa 11 Nov: the g7 rule 3 / g6 "plain Phi tested before the net",
-                                   # HOI 1-D rhem3.py:817-831, restored in g10p).  stop_v3 with an NN2 v2.1 pass net, FULL
-                                   # steps only: on a pass k >= 2 whose gate is open, BEFORE the net is called, if
-                                   # F(q_Phi) |d_k| <= theta e_ref (q_Phi = the gate secant of _v3_net, F = fac_g7, q cap
-                                   # 0.98; e_ref as the relative stop, none -> no test) the step stops with u_k + d_k
-                                   # (stop 'theta_pre'): no net call, no features, no net charge.  The floor is NOT tested
-                                   # before the net (24 Oct ruling).  Pieces: no relative stop, nothing to pre-test
-                                   # (unchanged).  'off' = 4ff4bdab bit for bit.  No net: never read (bit-identical)
+                                   # HOI 1-D rhem3.py:817-831, restored in g10p and extended by Sanaa's order of 11 Nov
+                                   # to the floor).  stop_v3 with an NN2 v2.1 pass net, FULL steps: on a pass whose gate
+                                   # is open, BEFORE the net is called, the step stops with u_k + d_k (no net call, no
+                                   # features, no net charge) if (i) |d_k| <= floor nu (the full-step floor / nu of
+                                   # _v3_decide; stop 'phi_pre_floor'; overrides the 24 Oct "no plain-floor accept before
+                                   # the net" rule) or (ii) from pass 2 with e_ref present, F(q_Phi) |d_k| <= theta e_ref
+                                   # (q_Phi = the gate secant of _v3_net, F = fac_g7, q cap 0.98; stop 'phi_pre_theta').
+                                   # Pieces: v3_phi_pretest_piece.  'off' = 4ff4bdab bit for bit.  No net: never read
+    "v3_phi_pretest_piece": "floor",  # 'floor' | 'off' (Sanaa 11 Nov, explicit order; PIECES only, deliberately
+                                   # overriding there the 24 Oct "no plain-floor accept before the net"): stop_v3 with an
+                                   # NN2 v2.1 net in fallback pieces (substep_net 'on'), on a pass whose gate is open (the
+                                   # full-step gate of _v3_net), BEFORE the net is called: |d_k| <= piece_floor nu (the
+                                   # floor and nu of _v3_decide for pieces; v3 pieces have no e_ref) -> the piece stops
+                                   # with u_k + d_k (stop 'phi_pre_floor'): no net call, no features, no net charge.  Full
+                                   # steps: v3_phi_pretest.  'off' = 4ff4bdab bit for bit.  No net: never
+                                   # read (bit-identical)
 }
 # g10 (LOCKED, spec G10_LOCK_AND_FULLRUN v1): g7 + these 7 switches.  Everything else is g7 / the driver's wiring (theta
 # 0.1, q cap 0.98, <= 3 slow passes, full-step floor newton_tol 1e-9, halves fallback depth <= 4, NN2 gate 0.2, the start
@@ -898,13 +907,18 @@ class RHEM3(R2.RHEM2):
                         "on the applied update D_k = d_k + c_k", "on the plain update d_k (iterate u + D_k)")
                 self.floor_knobs["stop_v3"]["stop_reads"] = o["v3_net_stop_reads"]   # open question (Sanaa), recorded
                 self.floor_knobs["stop_v3"]["phi_pretest"] = o["v3_phi_pretest"]   # g7 rule 3 restored (11 Nov)
+                self.floor_knobs["stop_v3"]["phi_pretest_piece"] = o["v3_phi_pretest_piece"]   # pieces (11 Nov)
         self._v3_eref = {}                               # stop_v3: {dt: estimate of the last ACCEPTED full step at that dt}
         self.v3cnt = {"n_refresh": 0, "n_stop_floor": 0, "n_stop_theta": 0, "n_reject_gt1": 0, "n_reject_q09": 0,
                       "n_reject_cap": 0, "n_reject_nonfinite": 0}   # record only
         assert o["v3_phi_pretest"] in ("on", "off"), o["v3_phi_pretest"]
         self._v3_pre = self._v3 and pass_net is not None and o["v3_phi_pretest"] == "on"
+        assert o["v3_phi_pretest_piece"] in ("floor", "off"), o["v3_phi_pretest_piece"]
+        self._v3_pre_piece = self._v3 and pass_net is not None and o["v3_phi_pretest_piece"] == "floor"
+        if self._v3_pre or self._v3_pre_piece:           # (the keys exist only under the rules: other records unchanged)
+            self.v3cnt["n_stop_phi_pre_floor"] = 0
         if self._v3_pre:
-            self.v3cnt["n_stop_theta_pre"] = 0           # (the key exists only under the rule: other records unchanged)
+            self.v3cnt["n_stop_phi_pre_theta"] = 0
         self.stop_hook = None                            # record only: callable(dict) at every ACCEPTED full step and
                                                          # fallback piece (start state, h, the L point of the stopping pass,
                                                          # accepted state, nu); the numerics never read it.  None = off
@@ -3040,10 +3054,12 @@ class RHEM3(R2.RHEM2):
                 pre = False
                 if net is not None:                      # NN2 v2.1: D_k = d_k + c_k on clean passes; nd = |D_k| below
                     fresh = isinstance(Sd[0], dict) and Sd[0].get("Lpt") is u
-                    # v3_phi_pretest (g7 rule 3): the relative stop's threshold, tested on the plain d_k before the net
+                    # v3_phi_pretest: the floor and the relative stop's threshold, tested on the plain d_k before the net
                     pre_thr = (self.theta * float(e_ref)) if (self._v3_pre and it >= 2 and e_ref is not None) else None
-                    D, nd, ninfo = self._v3_net(it, d, nd, u, un, h, nv, fresh, piece=False, pre_thr=pre_thr)
-                    pre = bool(ninfo.get("phi_pre"))
+                    pfl = (floor * nu) if self._v3_pre else None
+                    D, nd, ninfo = self._v3_net(it, d, nd, u, un, h, nv, fresh, piece=False, pre_thr=pre_thr,
+                                                pre_floor=pfl)
+                    pre = ninfo.get("phi_pre")           # None | 'phi_pre_floor' | 'phi_pre_theta'
                 q = (nd / nd_prev) if (nd_prev is not None and nd_prev > 0) else None
                 ent = {"k": it, "d": nd_d, "D": nd, "D_over_nu": nd / nu, "raw_rate": q, "clean_rate": q,
                        "refreshed_before": it >= 1, "L_at": "iterate" if it >= 1 else "predictor", "test": None}
@@ -3053,7 +3069,7 @@ class RHEM3(R2.RHEM2):
                     q_d = ninfo["q_d"] = (nd_d / ndd_prev) if (ndd_prev is not None and ndd_prev > 0) else None
                     if rd:
                         nds, qs = nd_d, q_d
-                    if pre:                              # the pre-test read |d_k| and q_Phi (the gate secant)
+                    if pre:                              # the pre-test read |d_k| (and q_Phi, the gate secant)
                         nds, qs = nd_d, ninfo["q_gate"]
                     ent.update(stop_reads=o["v3_net_stop_reads"], q_D=q, q_d=q_d, q_stop=qs, nd_stop=nds)
                 log.append(ent)
@@ -3073,7 +3089,7 @@ class RHEM3(R2.RHEM2):
                     self.v3cnt["n_reject_nonfinite"] += 1
                     ent["test"] = ent["reject"] = "diverged"
                     raise _Reject("diverged", it)
-                act, kind = ("stop", "theta_pre") if pre else self._v3_decide(it, nds, nu, qs, floor, e_ref)
+                act, kind = ("stop", pre) if pre else self._v3_decide(it, nds, nu, qs, floor, e_ref)
                 if self.pass_hook is not None:           # record only
                     self.pass_hook(self._v3_hook_pass("full", it, uk, d, D, nds, nu, qs, act, kind, ninfo, nv, nd_d, nd, q))
                 if act == "stop":
@@ -3139,8 +3155,12 @@ class RHEM3(R2.RHEM2):
                 nd = float(p.norm(du))
                 nd_d, ninfo = nd, None
                 d_plain = du                             # record only (pass_hook): the plain d_k of this pass
+                pre = False
                 if net is not None:                      # NN2 v2.1: D_k = d_k + c_k on clean passes; nd = |D_k| below
-                    du, nd, ninfo = self._v3_net(it, du, nd, u, u0, h, nv, Lpt is u, piece=True, slog=slog)
+                    # v3_phi_pretest_piece 'floor': the plain floor tested on |d_k| before the net (gate-open passes)
+                    pfl = (floor * nu) if self._v3_pre_piece else None
+                    du, nd, ninfo = self._v3_net(it, du, nd, u, u0, h, nv, Lpt is u, piece=True, slog=slog, pre_floor=pfl)
+                    pre = ninfo.get("phi_pre")           # None | 'phi_pre_floor'
                 q = (nd / nd_prev) if (nd_prev is not None and nd_prev > 0) else None
                 ent = dict(k=it, D=nd, D_over_nu=nd / nu, raw_rate=q, clean_rate=q, refreshed_before=it >= 1,
                            L_at="iterate" if it >= 1 else "initial iterate", test=None)
@@ -3170,7 +3190,7 @@ class RHEM3(R2.RHEM2):
                     self.v3cnt["n_reject_nonfinite"] += 1
                     ent["test"] = "reject_nonfinite"
                     raise _OneStepFail("start corrections diverged")
-                act, kind = self._v3_decide(it, nds, nu, qs, floor, None)
+                act, kind = ("stop", pre) if pre else self._v3_decide(it, nds, nu, qs, floor, None)
                 if self.pass_hook is not None:           # record only
                     self.pass_hook(self._v3_hook_pass("piece", it, uk, d_plain, du, nds, nu, qs, act, kind, ninfo, nv,
                                                       nd_d, nd, q))
@@ -3230,8 +3250,8 @@ class RHEM3(R2.RHEM2):
             ev.update(D=D, c=(nv.get("c_last") if ninfo.get("net_on") else None), nd_d=float(nd_d), nD=float(nD),
                       q_D=qD, q_d=ninfo.get("q_d"), net_on=bool(ninfo.get("net_on")), q_gate=ninfo.get("q_gate"),
                       q_in=ninfo.get("q_in"), cross_l=ninfo.get("cross_l"), stop_reads=self.o["v3_net_stop_reads"])
-            if ninfo.get("phi_pre"):                     # v3_phi_pretest fired: no net call on this pass (c = None)
-                ev["phi_pre"] = True
+            if ninfo.get("phi_pre"):                     # a plain-Phi pre-test fired: no net call on this pass (c = None)
+                ev["phi_pre"] = ninfo["phi_pre"]         # 'phi_pre_floor' | 'phi_pre_theta'
         return ev
 
     def _v3_net_state(self, net):
@@ -3243,7 +3263,7 @@ class RHEM3(R2.RHEM2):
             raise ValueError("stop_v3: only an NN2 v2.1 pass net (manifest with target_norm) may run in the v3 loops")
         return dict(d_prev=None, D_prev=None, nD_prev=None, prev_net=False, fresh_prev=False)
 
-    def _v3_net(self, it, d, nd, u, un, h, nv, fresh, piece, slog=None, pre_thr=None):
+    def _v3_net(self, it, d, nd, u, un, h, nv, fresh, piece, slog=None, pre_thr=None, pre_floor=None):
         """stop_v3 + an NN2 v2.1 net, ONE pass k = it.  fresh = L of this pass formed at this pass's iterate (always true
         under v3: pass 0 at the predictor / the piece's initial iterate, later passes at the iterate).  The net acts only
         where it was trained: a clean pass (v21_cross_l false: k >= 2, both passes under L re-formed at their own
@@ -3251,8 +3271,10 @@ class RHEM3(R2.RHEM2):
         after a net pass |d_k - d_(k-1) + D_(k-1)| / |D_(k-1)|), fed q_in = g7_q_in (the trainer's q).  Returns
         (D_k, |D_k|, record fields); the caller's floor / stop / reject read |D_k| and |D_k| / |D_(k-1)|.  A non-finite
         |D_k|: full step -> the caller rejects (rate_nonfinite, as g7); piece -> c_k = 0 for this pass (as _subnet_pass).
-        pre_thr (v3_phi_pretest, full steps only; None = no test): on an open gate, fac_g7(q_gate) |d_k| <= pre_thr ->
-        the net is NOT called (D_k = d_k, record phi_pre True) and the caller stops with u + d_k."""
+        Plain-Phi pre-tests (None = no test), on an open gate, BEFORE the net: pre_floor (v3_phi_pretest on full steps,
+        v3_phi_pretest_piece in pieces): |d_k| <= pre_floor -> phi_pre 'phi_pre_floor'; else pre_thr (v3_phi_pretest,
+        full steps only): fac_g7(q_gate) |d_k| <= pre_thr -> phi_pre 'phi_pre_theta'.  Either: the net is NOT called
+        (D_k = d_k, c None, no charge) and the caller stops with u + d_k."""
         p = self.p
         n = _size(d)
         cross = v21_cross_l(it, fresh, nv["fresh_prev"])
@@ -3275,8 +3297,10 @@ class RHEM3(R2.RHEM2):
                 self.subnet["n_gate_off"] += 1
             else:
                 self.cnt.d["n_gate_off"] += 1
+        elif pre_floor is not None and float(nd) <= float(pre_floor):
+            info.update(phi_pre="phi_pre_floor")         # plain Phi on the floor: no net call, no charge
         elif pre_thr is not None and fac_g7(qg) * float(nd) <= float(pre_thr):
-            info.update(phi_pre=True)                    # plain Phi passes the relative stop: no net call, no charge
+            info.update(phi_pre="phi_pre_theta")         # plain Phi passes the relative stop: no net call, no charge
         else:
             q_in = g7_q_in(it, 1.0, qg, nv["prev_net"])
             c = self._nn2_corr(d, nv["d_prev"], u, un, h, q_in)
