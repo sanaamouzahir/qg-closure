@@ -22,7 +22,7 @@ import numpy as np
 
 F = ("rho", "mx", "my", "mz", "E")
 SIG = dict(rho=0.1479557923377978, mx=0.15509320373956112, my=0.20945540117091507, mz=0.1414935696372088,
-           E=0.07893744754375563)          # manifest target_norm.sigma of n2v2_out (f7cb49b1)
+           E=0.07893744754375563)          # manifest target_norm.sigma of n2v2_out (f7cb49b1); replaced by --manifest
 BANDS = ["q(0.2,0.4]", "q(0.4,0.6]", "q(0.6,0.8]", "q(0.8,0.9]", "q(0.9,0.97]", "q(0.97,1]"]
 ORDER = {"train": 0, "select": 1, "test_rung": 2, "test_both": 3}
 LABEL = {"train": "train (IN-SAMPLE)", "select": "select (early stop, IN-SAMPLE-ish)", "test_rung": "test_rung",
@@ -37,8 +37,11 @@ def fl(x):
         return np.nan
 
 
-def main(pr, sdir, od):
+def main(pr, sdir, od, manifest=None):
     import glob
+    if manifest:
+        sg = json.load(open(manifest))["target_norm"]["sigma"]
+        SIG.update({f: float(sg[i]) for i, f in enumerate(F)})
     os.makedirs(od, exist_ok=True)
     A = {r["path"]: r for r in csv.DictReader(open(pr))}
     S = [r for p_ in sorted(glob.glob(os.path.join(sdir, "scheme_norm_per_record_*.csv"))) for r in csv.DictReader(open(p_))]
@@ -66,12 +69,22 @@ def main(pr, sdir, od):
     print("check production sq_e1_f vs w_f^2 sd_f^2 N ms_t_f: min %.8f max %.8f" % (np.nanmin(chk), np.nanmax(chk)))
     # ---- fits on TRAINING records, per case and field
     beta, alpha = {}, {}
-    for c in W:
-        tr = [r for r in recs if r["case"] == c and r["split"] == "train"]
-        beta[c] = {f: sum(r["_a_" + f] * r["_td_" + f] for r in tr) / sum(r["_a_" + f] * r["_dd_" + f] for r in tr) for f in F}
-        alpha[c] = {f: sum(r["_a_" + f] * r["_tp_" + f] for r in tr) / sum(r["_a_" + f] * r["_pp_" + f] for r in tr) for f in F}
-    json.dump(dict(beta_damping=beta, alpha_rescale=alpha, fit="least squares on split train, per case and field, "
-                   "scheme norm (= per-field L2 with the fixed weight w_f)"), open(os.path.join(od, "fits.json"), "w"), indent=1)
+    fits_in = os.environ.get("HQ_FITS")          # task (b): reuse the TRAIN fits of the main records (never refit on b)
+    if fits_in:
+        fj = json.load(open(fits_in))
+        beta, alpha = fj["beta_damping"], fj["alpha_rescale"]
+        src = "loaded from %s" % fits_in
+    else:
+        src = "least squares on split train of THIS folder, per case and field, scheme norm (= per-field L2 with w_f)"
+        for c in W:
+            tr = [r for r in recs if r["case"] == c and r["split"] == "train"]
+
+            beta[c] = {f: (sum(r["_a_" + f] * r["_td_" + f] for r in tr) / sum(r["_a_" + f] * r["_dd_" + f] for r in tr))
+                       if tr else float("nan") for f in F}
+            alpha[c] = {f: (sum(r["_a_" + f] * r["_tp_" + f] for r in tr) / sum(r["_a_" + f] * r["_pp_" + f] for r in tr))
+                        if tr else float("nan") for f in F}
+    json.dump(dict(beta_damping=beta, alpha_rescale=alpha, fit=src, n_train={c: sum(1 for r in recs if r["case"] == c and
+                   r["split"] == "train") for c in W}), open(os.path.join(od, "fits.json"), "w"), indent=1)
     # ---- per-record scores
     for r in recs:
         c = r["case"]
@@ -86,6 +99,8 @@ def main(pr, sdir, od):
         r["Q_resc"] = sum(r["_tt_" + f] - 2 * alpha[c][f] * r["_tp_" + f] + alpha[c][f] ** 2 * r["_pp_" + f] for f in F) / 5.0
         for k in ("net", "damp", "resc"):
             r["ratio_" + k] = math.sqrt(max(r["S_" + k], 0.0) / e1) if e1 > 0 else np.nan
+        qx = fl(r["q_exact"])
+        r["err_after_net_over_e_k"] = r["ratio_net"] * qx if np.isfinite(qx) else np.nan   # |e1 - c| / |e_k|
         # addition 5: field shares of the net residual, training loss vs scheme norm
         trl = {f: fl(r["ms_r_" + f]) / SIG[f] ** 2 for f in F}
         sch = {f: fl(r["sq_r_" + f]) for f in F}
@@ -99,7 +114,7 @@ def main(pr, sdir, od):
             r["scheme_share_target_" + f] = fl(r["sq_e1_" + f]) / e1 if e1 > 0 else np.nan
     keep = ["path", "case", "split", "N", "v2kind", "k", "q_clean", "q_band", "q_exact", "weight_w", "solve_id", "sample",
             "nd", "nu", "n_d", "chk_nd"] + ["sd_" + f for f in F] + ["n_e1", "n_r", "n_c", "S_e1", "S_net", "S_damp", "S_resc",
-            "ratio_net", "ratio_damp", "ratio_resc", "Q_t", "Q_net", "Q_damp", "Q_resc", "mismatch_max", "mismatch_min"] + \
+            "ratio_net", "ratio_damp", "ratio_resc", "err_after_net_over_e_k", "Q_t", "Q_net", "Q_damp", "Q_resc", "mismatch_max", "mismatch_min"] + \
         ["sq_e1_" + f for f in F] + ["sq_r_" + f for f in F] + ["sq_c_" + f for f in F] + \
         ["train_share_resid_" + f for f in F] + ["scheme_share_resid_" + f for f in F]
     with open(os.path.join(od, "per_record_scheme.csv"), "w", newline="") as fh:
@@ -185,4 +200,4 @@ def main(pr, sdir, od):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], sys.argv[3])
+    main(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)

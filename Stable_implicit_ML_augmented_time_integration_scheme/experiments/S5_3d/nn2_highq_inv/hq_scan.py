@@ -255,6 +255,8 @@ def scan(a):
         for i, (f, sc) in enumerate(V.iter_records(a.root, list(SPLITS))):
             if i % a.nshard != a.shard or f in have:
                 continue
+            if a.limit and n >= a.limit:
+                break
             try:
                 row = record_row(f, sc, spec, done.get(sc.get("sample")))
                 row["net_sha256"] = sha
@@ -279,6 +281,8 @@ def pred(a):
     for i, (f, sc) in enumerate(V.iter_records(a.root, list(SPLITS))):
         if i % a.nshard != a.shard:
             continue
+        if a.limit and n >= a.limit:
+            break
         dst = os.path.join(od, "%s__%s__N%04d__%s.npy" % (sc["split"], sc["case"], int(sc["N"]),
                                                           os.path.basename(f)[:-4]))
         if os.path.exists(dst):
@@ -370,6 +374,7 @@ def main(argv=None):
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--nshard", type=int, default=1)
     ap.add_argument("--list")
+    ap.add_argument("--limit", type=int, default=0)        # smoke only: at most this many new records per shard
     a = ap.parse_args(argv)
     {"scan": scan, "merge": merge, "plots": plots, "pred": pred}[a.cmd](a)
 
