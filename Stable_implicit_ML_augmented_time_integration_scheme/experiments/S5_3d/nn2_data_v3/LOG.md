@@ -95,7 +95,71 @@ Spec file not edited (lanes never edit specs): these rulings resolve open choice
   > 13 records and leave the ruling on (fails on e18c7ea9: 0 records). Laptop: test_n2d3 71/71 (no trainer extract);
   n2d3_restart_test 12/12 (phase C is POSIX-only, skipped on Windows; 80 records in the reference lane).
 
-## D5. 10 Nov: in-loop merge (branch nn2-inloop-merge-20261110, off nn2-retrain-v2-20261109 f8dbba3c)
+## D5. 10 Nov evening: Sanaa's ruling: NO polish requirement (supersedes ruling 2 of D3); pilot rerun as run_pilot2
+- Why: pilot 28630019 (tree s5_trees/86eeec09, out run_pilot) completed rc 0 in 12.6 min but kept 3 records of 48
+  useful passes: 45 were dropped because the FD map, continued from the Newton root, stalls at ~1e-11 to 3e-11 and
+  never polishes it to 1e-12. Almost every solve was routed to Newton. The one diagnostic (TGV N 65 s031): Newton res
+  1.3e-13, gap / nu 1.0e-12 against the Picard target.
+- Change: n2d3_names.NEWTON_POLISH_REQUIRED = False. Label rule now in effect (n2d3_core.solve_target):
+  1. Picard route unchanged: continuation root (converged to |d|/nu <= 1e-12, or a stall / cap accepted at <= 1e-11).
+  2. Newton route: the root is used ONLY when Newton converged by its own test |Phi(u) - u| <= NEWTON_TOL (1 + |u|),
+     NEWTON_TOL = 1e-11 (ustar_of returns no root otherwise; solve_target now also refuses a returned iterate whose
+     info is not converged). Then: polish CONVERGED to 1e-12 -> the polished root (route +fd_polish); otherwise the
+     Newton ROOT itself (route +newton_root). A stalled / accepted polish iterate is never the label (the old False
+     branch would have used it: fixed).
+  3. Newton not converged / no root -> no label; records dropped and counted (reason in dropped[]).
+  NEWTON_POLISH_REQUIRED True still restores ruling 2 (tested).
+- Stored per record (scalars): target_route, target_label, target_newton_converged / _res / _tol, target_polish_status /
+  _best (reached level) / _passes, target_polish_gap_over_nu (Newton root vs the polish's best iterate, now computed
+  even when the polish is not accepted), target_cont_status / _best, target_cont_gap_over_nu (Newton root vs the
+  continuation's best iterate, when the continuation ran and failed), target_diag_gap_over_nu (pilot diag, Picard
+  route), newton_polish_required. The summary gains a per-solve target table (md/N2D3_SUMMARY.md).
+- Continuation -> Newton rule (UNCHANGED, reported): a solve the scheme ended 'diverged' goes to Newton directly. A
+  'converged' / 'cut' / 'capped' solve is continued with its own map (from u_acc / the last iterate, L at the iterate,
+  tight solves, <= 120 passes) and goes to Newton when the continuation is not accepted: accepted = |d|/nu <= 1e-12, or
+  'stalled' (no new minimum by > 0.1 % in 4 passes) / 'cap' with best |d|/nu <= 1e-11. Not accepted = best > 1e-11 at
+  a stall / cap, 'diverged' (from the 3rd continuation pass |d|/nu > 10 x best, or a stall whose last 4 passes all grew
+  and end above 2 x best), or nonfinite. A map floor at 1e-11 to 3e-11 therefore sends converged solves to Newton.
+- Tests: test_n2d3.py 79/79 on the laptop (no trainer extract; ruling-2 checks replaced by 10 Nov checks: converged
+  polish -> polished root; stalled / accepted / failed polish -> the Newton root itself; non-converged Newton -> dropped;
+  no root -> dropped; end-to-end toy: Newton-routed solves labelled +newton_root with residual <= tol, no 'not polished'
+  drops; ruling 2 still selectable). The restart-test toy lane is unaffected (its lift is now a no-op).
+- Deploy: s5_trees/b884e145 = copy of s5_trees/86eeec09 + the 5 files changed 86eeec09..b884e145 (sha256 checked; the
+  other 471 manifest files re-checked OK; DEPLOY_COMMIT.txt says overlay). Job **28635101** (mit_normal_gpu, 1 L40S,
+  --time 1 h, --time-min 1 h, N2D3_WHICH=pilot), out /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_pilot2.
+
+## D6. 10 Nov evening: pilot 2 result; reconciliation; reduced-set run prepared (dynamic re-split, P from the GPU total)
+- Pilot 2 (job 28635101, tree b884e145, run_pilot2): COMPLETED rc 0, 13.6 min. Recount from the DONE.json files of
+  both pilots, per step: identical scheme runs (passes 90/65/21/15/44/26/23/18, solves 17/11/3/3/9/5/3/3, useful
+  10/6/4/1/10/5/7/5 in both). Useful passes 48 in both; records 3 -> 48, dropped 45 -> 0. A report headline that said
+  "51 of 51" was an arithmetic slip in the report, not a count: the data say 48 / 48. Deterministic: no STOP.
+- Dynamic re-split (Sanaa 10 Nov: no lane left alone at the end): a worker holds ONE case and exits when its case's
+  todo is empty; the job body now runs n2d3_sched.sh: P slots kept busy, every freed slot gets a NEW worker for the case
+  with the largest expected todo seconds per worker (n2d3_core.next_case, 'n2d3.py nextcase'), while any todo remains.
+  Claims, queue rebuild at a (re)start, DONE markers: unchanged. Worst worker rc still the job rc.
+- P from the PHYSICAL GPU memory: pcount used JAX's bytes_limit (33.3 GiB = a per-process cap, ~75 % of the card with
+  preallocation off) as the GPU total -> budget 0.82 x 33.3 = 27.3 GiB -> P 4. Now N2D3_GPU_TOTAL_GB = nvidia-smi
+  memory.total (46068 MiB = 45.0 GiB): budget 0.82 x 45.0 = 36.9 GiB; per worker max(5.5 floor, 1.3 x peak) + 0.6
+  context = 6.1 GiB (largest measured peak 3.10 GiB, KH N20 s007: 1.3 x 3.10 = 4.0 < 5.5) -> P 6 (36.6 GiB = 81 %).
+  pcount now takes the LARGEST peak of the smoke and of every finished step (the smoke's 2.18 GiB was below the KH N20
+  peak). OOM preflight unchanged.
+- Tests: test_n2d3 82/82 (new: next_case; the real n2d3_sched.sh with fake workers on a real queue: every group once,
+  freed KH slots re-split to TGV, <= P alive, worst rc propagated; restart rebuild unchanged). slurm_rc_lint 0 findings.
+
+## D7. 10 Nov 18:40: P sized by memory OVER-SUBSCRIBES the compute -> P = min(memory P, P_THROUGHPUT = 4)
+- Reduced job 28640481 (P 6) runs slower in TOTAL than P 4. Work-normalized walls from the DONE.json files (target
+  solves dominate the step wall): seconds per Newton GMRES iteration per worker: P 4 (pilot 2) KH 0.43, TGV 0.45;
+  P 6 (reduced, first 30 steps) KH 0.93, TGV 0.88. Total iteration rate: P 4 = 4 / 0.44 = 9.1 it/s; P 6 = 6 / 0.90 =
+  6.6 it/s (0.73 x). Same picture in raw step walls: KH N20 366 s at P 4 vs 518-859 s (mean 691) at P 6 (x 1.9);
+  TGV N20 86 s vs 149-259 s (mean 185, x 2.2). The 64^3 kernels saturate the L40S at <= 4 processes; memory (6 x 6.1
+  GiB = 81 %) was not the limit. P 1 (the smoke, includes the JIT compile) 0.78 s/it: P 3 is not measured.
+- Change: n2d3_names.P_THROUGHPUT = 4; pcount takes P = min(memory P, N2D3_P_OVERRIDE or P_THROUGHPUT) BEFORE the case
+  split (the body applied the override after the split: KH + TGV could exceed P); the scheduler never starts more than
+  P workers at the start. Memory preflight still bounds P from above. Tests 82/82 (the scheduler test now asks KH 3 +
+  TGV 1 at P 3).
+- The running segment is NOT restarted; the second segment (requeue or resubmit) runs on the new tree with P 4.
+
+## D5m. 10 Nov: in-loop merge (branch nn2-inloop-merge-20261110, off nn2-retrain-v2-20261109 f8dbba3c)
 - 3-way git merge of nn2-data-v3-20261109 (86eeec09) into the trainer line (base 4db4917c). rhem3.py: the trainer's merged
   g10p + v2.1-net loops kept; the data branch's record-only pass_hook re-applied in them (begin / pass / end, full attempts
   and fallback pieces). Without a net the hook events are 86eeec09's exactly (test_rhem3_g10p_merge, every key and array).

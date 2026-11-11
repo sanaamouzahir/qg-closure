@@ -355,11 +355,12 @@ class Collector:
 
 
 # ------------------------------------------------------------------------------------------------ targets
-def psi_continue(step_fn, u, nu, norm, finite=None, tol=NM.PICARD_TOL, cap=NM.PICARD_CAP):
+def psi_continue(step_fn, u, nu, norm, finite=None, tol=NM.PICARD_TOL, cap=NM.PICARD_CAP, keep_best=False):
     """continue the solve's own map: d = step_fn(u) = Psi(u) - u (L re-formed at u, tight solves); u <- u + d until
     |d| / nu <= tol.  Stall: no new minimum (> 0.1 %) in STALL_PASSES passes; cap.  Diverged: |d| / nu above
     DIVERGE_FACTOR x its best at a continuation pass k >= 2 (a smaller q > 1 is the map's noise: the stall rule decides).
-    Returns (u* or None, info); a stalled / capped run is accepted when its best |d| / nu <= STALL_ACCEPT."""
+    Returns (u* or None, info); a stalled / capped run is accepted when its best |d| / nu <= STALL_ACCEPT.
+    keep_best: info['_best_u'] = the best iterate even when not accepted (for the gap diagnostics only, never a label)."""
     series, best, best_u, since, status = [], float("inf"), None, 0, "cap"
     for k in range(int(cap)):
         d = step_fn(u)
@@ -390,24 +391,35 @@ def psi_continue(step_fn, u, nu, norm, finite=None, tol=NM.PICARD_TOL, cap=NM.PI
     ok = status == "converged" or (status in ("stalled", "cap") and best <= NM.STALL_ACCEPT)
     if ok and status != "converged":
         status += "_accepted"
-    return (best_u if ok else None), dict(status=status, ok=ok, passes=len(series), best=(best if math.isfinite(best)
-                                                                                           else None),
-                                          final=(series[-1] if series else None), series=series)
+    info = dict(status=status, ok=ok, passes=len(series), best=(best if math.isfinite(best) else None),
+                final=(series[-1] if series else None), series=series)
+    if keep_best:
+        info["_best_u"] = best_u
+    return (best_u if ok else None), info
 
 
-def solve_target(s, cont, newton, log=None, polish=None):
+_PRIVATE = ("series", "_best_u")
+
+
+def solve_target(s, cont, newton, log=None, polish=None, gap=None):
     """the target of one solve (one u* for all its recorded passes).  s: the Collector's solve; cont(s) -> (u, info) =
     psi_continue from u_acc (converged) or from the last iterate (cut); newton(s) -> (u, info) = Newton on u = Psi(u),
     L at u, exact J.f, from the predictor.  Route: converged / cut / capped -> continuation, then Newton if it fails or
     diverges; diverged -> Newton.  polish(u_newton) -> (u, info): the scheme's own map continued from the Newton root;
     when it converges its root is the label (one map, FD J.f, for every label it can); else the exact-J.f root is kept
-    and the record says so (info['map']).  Returns (u* or None, info with route, map, both infos, walls)."""
+    and the record says so (info['map']).  Returns (u* or None, info with route, map, both infos, walls).
+    Label rule (Sanaa 10 Nov, NEWTON_POLISH_REQUIRED False): a Newton root is used only when Newton CONVERGED (its own
+    residual |Phi(u) - u| <= NEWTON_TOL (1 + |u|), info converged True); then the polished root if the polish CONVERGED to
+    PICARD_TOL, else the Newton root itself (route '+newton_root'); a stalled / accepted polish iterate is never the
+    label.  NEWTON_POLISH_REQUIRED True restores ruling 2 (unpolished -> dropped).  gap(a, b) -> |a - b| / nu: the gap
+    of the Newton root to the continuation's best iterate (info cont_gap_over_nu) when both exist."""
     info = dict(solve_status=s["status"], route=None)
-    u = None
+    u, cont_best = None, None
     if s["status"] in ("converged", "cut", "capped"):
         t1 = time.perf_counter()
         u, ci = cont(s)
-        info.update(cont={k: v for k, v in ci.items() if k != "series"}, cont_series=ci.get("series"),
+        cont_best = ci.get("_best_u")
+        info.update(cont={k: v for k, v in ci.items() if k not in _PRIVATE}, cont_series=ci.get("series"),
                     wall_cont_s=time.perf_counter() - t1)
         if u is not None:
             info["route"] = "picard_psi"
@@ -415,19 +427,29 @@ def solve_target(s, cont, newton, log=None, polish=None):
         t1 = time.perf_counter()
         u, ni = newton(s)
         info.update(newton=ni, wall_newton_s=time.perf_counter() - t1)
+        if u is not None and not ni.get("converged"):   # never a non-converged Newton iterate
+            u = None
+            info["dropped_reason"] = "Newton not converged (res %s)" % ni.get("res")
         if u is not None:
             info["route"] = "newton_exact" if s["status"] == "diverged" else "newton_exact_after_continuation"
             info["map"] = "exact J.f"
+            if gap is not None and cont_best is not None:   # Newton root vs the continuation's best (Picard) iterate
+                info["cont_gap_over_nu"] = float(gap(u, cont_best))
             up, pi = None, dict(status="no polish")
             if polish is not None:                      # one map for every label where it converges (review, 9 Nov)
                 t1 = time.perf_counter()
                 up, pi = polish(u)
-                info.update(polish={k: v for k, v in pi.items() if k != "series"}, wall_polish_s=time.perf_counter() - t1)
+                info.update(polish={k: v for k, v in pi.items() if k not in _PRIVATE},
+                            wall_polish_s=time.perf_counter() - t1)
                 if pi.get("gap_over_nu") is not None:
                     info["polish_gap_over_nu"] = float(pi.get("gap_over_nu"))
-            if up is not None and (pi.get("status") == "converged" or not NM.NEWTON_POLISH_REQUIRED):
+            if up is not None and pi.get("status") == "converged":
                 u, info["route"], info["map"] = up, info["route"] + "+fd_polish", "FD J.f (the scheme's)"
-            elif NM.NEWTON_POLISH_REQUIRED:             # ruling 2 (9 Nov night): not polished to 1e-12 -> no label
+                info["label"] = "polished root (FD map converged to %.0e)" % NM.PICARD_TOL
+            elif not NM.NEWTON_POLISH_REQUIRED:         # Sanaa 10 Nov: the Newton ROOT itself, never a polish iterate
+                info["route"] += "+newton_root"
+                info["label"] = "Newton root (exact J.f, converged to %.0e (1 + |u|))" % NM.NEWTON_TOL
+            else:                                       # ruling 2 (9 Nov night): not polished to 1e-12 -> no label
                 info["dropped_reason"] = "Newton root not polished to %.0e by the scheme's FD map (polish %s)" % (
                     NM.PICARD_TOL, pi.get("status"))
                 info["route"] += "+unpolished_dropped"
@@ -435,6 +457,7 @@ def solve_target(s, cont, newton, log=None, polish=None):
                 u = None
     elif info["route"] == "picard_psi":
         info["map"] = "FD J.f (the scheme's)"
+        info["label"] = "Picard continuation root (%s)" % (info.get("cont") or {}).get("status")
     info["ok"] = u is not None
     if log is not None:
         log("solve %d (%s, %s): target %s" % (s["id"], s["kind"], s["status"],
@@ -535,7 +558,17 @@ def record_scalars(plan, s, r, tinfo, extra, sid, j):
                           else (tinfo.get("newton") or {}).get("res")),
               preset=NM.PRESET, budget=NM.BUDGET, q_band_useful=[NM.Q_LO, NM.Q_HI], k_min=NM.K_MIN,
               floor_drop=NM.FLOOR_DROP, target_column=NM.TARGET_COLUMN, cols=["y_fd", "y_fd_tight"], target_map=tinfo.get("map"),
-              target_polish_gap_over_nu=tinfo.get("polish_gap_over_nu"),
+              target_polish_gap_over_nu=tinfo.get("polish_gap_over_nu"), target_label=tinfo.get("label"),
+              target_newton_converged=(tinfo.get("newton") or {}).get("converged"),
+              target_newton_res=(tinfo.get("newton") or {}).get("res"), target_newton_tol=NM.NEWTON_TOL,
+              target_polish_status=(tinfo.get("polish") or {}).get("status"),
+              target_polish_best=(tinfo.get("polish") or {}).get("best"),
+              target_polish_passes=(tinfo.get("polish") or {}).get("passes"),
+              target_cont_status=(tinfo.get("cont") or {}).get("status"),
+              target_cont_best=(tinfo.get("cont") or {}).get("best"),
+              target_cont_gap_over_nu=tinfo.get("cont_gap_over_nu"),
+              target_diag_gap_over_nu=(tinfo.get("diag_newton") or {}).get("gap_over_nu"),
+              newton_polish_required=NM.NEWTON_POLISH_REQUIRED,
               target_newton_start=(tinfo.get("newton") or {}).get("start"), split_unit=NM.SPLIT_UNIT)
     nm = r.get("net")
     if nm is not None:                                   # a net in the loop: what the net saw / did on this pass
@@ -765,10 +798,43 @@ def worker_loop(qdir, case, wid, run_group, log=print):
     return rc
 
 
-def choose_p(peak_bytes=None, limit_bytes=None):
-    """P workers: fill GPU_FILL of the GPU memory with per-worker max(PEAK_MARGIN x the smoke's measured peak,
-    PER_WORKER_FLOOR_GB) + CONTEXT_GB; (P, per-worker GB, budget GB, reason)"""
-    tot = (float(limit_bytes) / 2 ** 30) if limit_bytes else NM.GPU_TOTAL_GB
+def todo_cost(qdir, case):
+    """(groups, expected seconds) still in the case's todo list"""
+    todo = queue_dirs(qdir, case)[0]
+    n, c = 0, 0.0
+    for name in (sorted(os.listdir(todo)) if os.path.isdir(todo) else []):
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(todo, name)) as fh:
+                c += float(json.load(fh).get("cost", 0.0))
+            n += 1
+        except (OSError, ValueError):                   # claimed (renamed away) while we read: not todo any more
+            continue
+    return n, c
+
+
+def next_case(qdir, running, cases=NM.CASES):
+    """the dynamic re-split (10 Nov): the case a FREE worker slot should start a worker for = among the cases whose
+    todo list is not empty, the one with the largest expected todo seconds per worker it would have (running + 1);
+    None when no case has todo work (the slot stays empty).  running: {case: workers of that case still alive}"""
+    best, bc = None, -1.0
+    for c in cases:
+        n, cost = todo_cost(qdir, c)
+        if n == 0:
+            continue
+        v = (cost if cost > 0 else float(n)) / (1.0 + int(running.get(c, 0)))
+        if v > bc:
+            best, bc = c, v
+    return best
+
+
+def choose_p(peak_bytes=None, limit_bytes=None, total_gb=None):
+    """P workers: fill GPU_FILL of the GPU memory with per-worker max(PEAK_MARGIN x the measured peak,
+    PER_WORKER_FLOOR_GB) + CONTEXT_GB; (P, per-worker GB, budget GB, reason).  total_gb = the PHYSICAL GPU memory
+    (nvidia-smi memory.total, GiB) when known (10 Nov): JAX's bytes_limit is a PER-PROCESS cap (~75 % of the card with
+    preallocation off: 33.3 GiB of the L40S's 45.0 GiB), not the memory the P processes share"""
+    tot = float(total_gb) if total_gb else ((float(limit_bytes) / 2 ** 30) if limit_bytes else NM.GPU_TOTAL_GB)
     meas = (float(peak_bytes) / 2 ** 30) if peak_bytes else None
     per = max(NM.PER_WORKER_FLOOR_GB, NM.PEAK_MARGIN * meas if meas else 0.0) + NM.CONTEXT_GB
     budget = NM.GPU_FILL * tot
@@ -1001,16 +1067,21 @@ def run_step(plan, out, make_sch, make_tsch, hist, t_q, dt, h_rk3, host, dev, ga
             key = "%s/solve%03d" % (sid, s["id"])
 
             def cont(s_, fn=fn, start=start):
-                return psi_continue(fn, dev(start), s_["nu"], norm, finite)
+                return psi_continue(fn, dev(start), s_["nu"], norm, finite, keep_best=True)
 
             def newton(_s, ctx=ctx, key=key, ts=tsch):
                 return newton_fn(ts, ctx, key)
             def polish(u_n, fn=fn, nu=s["nu"]):
-                up, pi = psi_continue(fn, dev(u_n), nu, norm, finite)
-                if up is not None:
-                    pi["gap_over_nu"] = float(norm(dev(up) - dev(u_n))) / nu
+                up, pi = psi_continue(fn, dev(u_n), nu, norm, finite, keep_best=True)
+                ub = pi.pop("_best_u", None)               # the polish's best iterate: the gap only, never the label
+                if ub is not None:
+                    pi["gap_over_nu"] = float(norm(dev(ub) - dev(u_n))) / nu
                 return up, pi
-            ustar, ti = solve_target(s, cont if start is not None else _no_start, newton, log=log, polish=polish)
+
+            def gap(a, b, nu=s["nu"]):
+                return float(norm(dev(a) - dev(b))) / nu
+            ustar, ti = solve_target(s, cont if start is not None else _no_start, newton, log=log, polish=polish,
+                                     gap=gap)
             W["targets_s"] += time.perf_counter() - t1
             if diag_both and ustar is not None and ti.get("route") == "picard_psi":
                 t2 = time.perf_counter()               # pilot only: the other route on the same solve (label consistency)

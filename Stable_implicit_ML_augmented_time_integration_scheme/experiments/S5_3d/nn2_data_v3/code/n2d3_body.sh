@@ -88,6 +88,9 @@ fi
 $PY -c "import jax; d = jax.devices()[0]; assert d.platform == 'gpu', d; assert 'L40S' in d.device_kind, d.device_kind; print('== GPU visible to JAX:', d.device_kind)" \
   || { echo "== NO L40S visible to JAX: refusing to run"; exit 3; }
 nvidia-smi --query-gpu=name,memory.total,memory.used,driver_version --format=csv
+# the PHYSICAL GPU memory for P (10 Nov): JAX's bytes_limit is a per-process cap, not what the P workers share
+GT=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -dc '0-9')
+[ -n "$GT" ] && export N2D3_GPU_TOTAL_GB=$(awk -v m="$GT" 'BEGIN{printf "%.2f", m/1024}') && echo "== GPU total $N2D3_GPU_TOTAL_GB GiB (for P)"
 # ---- USR1 (600 s before the limit) at ANY stage: stop the children, requeue (DONE markers resume)
 PIDS=""
 on_usr1() { echo "== USR1 $(date): time limit near: stop the workers, requeue (DONE markers resume)"
@@ -108,20 +111,15 @@ PL=$($PY -B $C/n2d3.py pcount --which $WHICH 2> "$N2D3_OUT/log/pcount_$SEG.log" 
 cat "$N2D3_OUT/log/pcount_$SEG.log"; echo "== $PL"
 read -r _ P NK NT <<< "$PL"
 if [ "${P:-0}" -eq 0 ]; then echo "== OOM PREFLIGHT refused (pcount rc $rp): no worker started"; exit 8; fi
-P=${N2D3_P_OVERRIDE:-$P}
-export N2D3_P=$P
-W=0; rk=0
-for i in $(seq 1 $NK); do
-  N2D3_WID=k$i $PY -B $C/n2d3.py worker --case KHr_64 --which $WHICH --wid k$i $DIAG > "$N2D3_OUT/log/worker_KHr_64_k${i}_$SEG.log" 2>&1 &
-  PIDS="$PIDS $!"; W=$((W+1))
-done
-for i in $(seq 1 $NT); do
-  N2D3_WID=t$i $PY -B $C/n2d3.py worker --case TGVL_64 --which $WHICH --wid t$i $DIAG > "$N2D3_OUT/log/worker_TGVL_64_t${i}_$SEG.log" 2>&1 &
-  PIDS="$PIDS $!"; W=$((W+1))
-done
-echo "== $W workers started (KH $NK, TGV $NT; P $P) $(date)"
-for p in $PIDS; do wait $p; r=$?; [ $r -gt $rk ] && rk=$r; done
-PIDS=""; rt=0
+export N2D3_P=$P                      # pcount already applies N2D3_P_OVERRIDE / P_THROUGHPUT (<= the memory P)
+# dynamic re-split (10 Nov): P slots kept busy; a worker exits when its case's todo is empty and the free slot gets a
+# new worker for the case with the most expected todo seconds per worker (n2d3_sched.sh, n2d3_core.next_case)
+n2d3_launch() { N2D3_WID=$2 $PY -B $C/n2d3.py worker --case $1 --which $WHICH --wid $2 $DIAG > "$N2D3_OUT/log/worker_$1_$2_$SEG.log" 2>&1 & }
+n2d3_nextcase() { $PY -B $C/n2d3.py nextcase --which $WHICH --running "$1" 2>> "$N2D3_OUT/log/nextcase_$SEG.log" | tail -1; }
+source $C/n2d3_sched.sh
+echo "== initial split KH $NK, TGV $NT; P $P $(date)"
+n2d3_schedule "$P" "$NK" "$NT"
+rk=$SCHED_RC; rt=0
 echo "== workers done, worst rc $rk  $(date); queue left: $(ls $N2D3_OUT/queue_$WHICH/todo/*/ 2>/dev/null | grep -c json) todo, $(ls $N2D3_OUT/queue_$WHICH/claimed 2>/dev/null | wc -l) claimed"
 # ---- 4. assemble + summary (no jax)
 $PY -B $C/n2d3.py assemble > "$N2D3_OUT/log/assemble_$SEG.log" 2>&1; ra=$?

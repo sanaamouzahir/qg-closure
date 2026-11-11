@@ -58,7 +58,13 @@ NEWTON_START = "last_useful"         # RULING 6 (Sanaa 9 Nov night): Newton star
 # RULING 2 (Sanaa 9 Nov night): a Newton (exact-J.f) root is a label ONLY if the scheme's own FD-J.f map, continued from
 # it, CONVERGES to |d| / nu <= PICARD_TOL = 1e-12 (status 'converged'; a stall accepted at 1e-11 is NOT enough);
 # otherwise the solve's records are DROPPED and counted (no exact-J.f-only labels)
-NEWTON_POLISH_REQUIRED = True
+# RULING (Sanaa 10 Nov, supersedes ruling 2 above): NO polish requirement.  The pilot (job 28630019) kept 3 of 48 useful
+# passes: the FD map stalls at ~1e-11 to 3e-11 and never polishes a Newton root to 1e-12.  Label of a Newton-routed solve:
+#   polish CONVERGED (|d| / nu <= PICARD_TOL)  -> the polished root (route ...+fd_polish)
+#   otherwise                                 -> the Newton ROOT itself (route ...+newton_root), never a partially
+#                                                polished map iterate (a stall accepted at 1e-11 is NOT used)
+#   Newton not converged (its own residual > NEWTON_TOL (1 + |u|))  -> no label, records dropped and counted
+NEWTON_POLISH_REQUIRED = False
 TARGET_COLUMN = "y_fd_tight"         # the trainer's column: (u* - u_k - d_tight) / max|d_k|  (d_tight = Psi(u_k) - u_k,
 #                                      tight solves, L at u_k); y_fd = (u* - u_k - d_k) / max|d_k| kept beside it
 
@@ -82,6 +88,10 @@ PER_WORKER_FLOOR_GB = 5.5            # per-worker peak floor: Newton's Krylov ba
 PEAK_MARGIN = 1.3                    # the smoke's measured peak x this
 CONTEXT_GB = 0.6                     # CUDA context + XLA runtime per process (not in peak_bytes_in_use)
 P_MAX = 8
+# 10 Nov (reduced run 28640481): P sized by MEMORY over-subscribes the COMPUTE.  Measured target cost per GMRES iteration
+# (the dominant work): P 4 (pilot 2) 0.43 s KH / 0.45 s TGV per worker -> ~9.1 it/s in total; P 6 (reduced) 0.93 / 0.88 s
+# -> ~6.6 it/s in total (0.73 x).  P = min(memory P, P_THROUGHPUT); N2D3_P_OVERRIDE in the job env wins over this.
+P_THROUGHPUT = 4
 SHARED_SLOWDOWN = 0.25               # scaling assumption: each extra worker slows every worker by 25 % (64^3 kernels are
 #                                      launch-bound; to be measured by the pilot)
 # expected cost per sample (s, single worker) for the longest-first order: the rung's Newton wall per target solve

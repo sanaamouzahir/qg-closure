@@ -320,15 +320,23 @@ def pcount(a):
     (workers per case in proportion to the expected cost of the PENDING queue, each case >= 1 while it has work);
     exit 8 = the OOM preflight refuses (one sample does not fit)"""
     out = env("N2D3_OUT")
-    pk = lim = None
-    for p in glob.glob(os.path.join(out, "smoke", "steps", "*", "DONE.json")):
+    pk = lim = None                 # the LARGEST measured peak of the smoke and of every step already done (10 Nov)
+    for p in (glob.glob(os.path.join(out, "smoke", "steps", "*", "DONE.json")) +
+              glob.glob(os.path.join(out, "steps", "*", "DONE.json"))):
         pm = (json.load(open(p)).get("peak_memory") or {})
-        pk, lim = pm.get("peak_bytes_in_use"), pm.get("bytes_limit")
-    P, per, budget, why = K.choose_p(pk, lim)
+        if pm.get("peak_bytes_in_use") is not None and (pk is None or pm["peak_bytes_in_use"] > pk):
+            pk = pm["peak_bytes_in_use"]
+        lim = pm.get("bytes_limit") or lim
+    tg = os.environ.get("N2D3_GPU_TOTAL_GB")
+    P, per, budget, why = K.choose_p(pk, lim, float(tg) if tg else None)
     if P == 0:
         say("OOM PREFLIGHT: %s" % why)
         print("P 0 0 0")
         return 8
+    ov = os.environ.get("N2D3_P_OVERRIDE") or (str(NM.P_THROUGHPUT) if NM.P_THROUGHPUT else "")
+    if ov:                          # 10 Nov: P by measured THROUGHPUT, never above the memory P (the OOM bound)
+        say("P by memory %d; throughput choice %s -> P %d" % (P, ov, min(P, int(ov))))
+        P = max(1, min(P, int(ov)))
     cost = {c: 0.0 for c in NM.CASES}
     for r in K.plan_list(a.which):
         if not K.step_done(out, r["sid"]):
@@ -343,6 +351,19 @@ def pcount(a):
         "sample time KH %.1f h, TGV %.1f h" % (P, per, budget, 100 * NM.GPU_FILL, why, nk, P - nk, cost["KHr_64"] / 3600,
                                                cost["TGVL_64"] / 3600))
     print("P %d %d %d" % (P, nk, P - nk))
+    return 0
+
+
+def nextcase(a):
+    """the dynamic re-split (no jax): prints the case a free worker slot should take, or 'none'.  --running
+    'KHr_64=2,TGVL_64=1' = the workers of each case still alive"""
+    run = {}
+    for kv in (a.running or "").split(","):
+        if "=" in kv:
+            k, v = kv.split("=", 1)
+            run[k.strip()] = int(v)
+    c = K.next_case(qdir_of(env("N2D3_OUT"), a.which), run)
+    print(c or "none")
     return 0
 
 
@@ -472,6 +493,31 @@ def summary(_a=None):
         for sm, sid, g in gaps:
             L.append("| %s | %s | %s | %s | %s | %s |" % (sm, sid, g.get("converged"), fmt(g.get("res")),
                                                          fmt(g.get("gap_over_nu")), fmt(g.get("wall_s"))))
+    # per solve with records (Sanaa 10 Nov: label route, Newton residual, polish status + reached level, gaps)
+    L += ["", "## Targets per solve (every solve that had useful passes; never pooled)", "",
+          "label: picard = continuation root; newton_root = the converged Newton root itself (polish not required, "
+          "Sanaa 10 Nov); fd_polish = Newton root polished to 1e-12. Newton res = |Phi(u) - u| / (1 + |u|). "
+          "cont / polish best = the lowest |d| / nu the FD map reached. gaps / nu: Newton root vs the continuation's "
+          "best iterate (cont), vs the polish's best iterate (polish), Picard root vs a diagnostic Newton (diag).", "",
+          "| case | N | step | solve | kind | solve status | useful kept | records | dropped | route | cont status | "
+          "cont best | Newton conv | Newton res | polish status | polish best | gap cont | gap polish | gap diag |",
+          "|" + "---|" * 19]
+    for d in sorted(dn, key=lambda d: (d["plan"]["case"], -int(d["plan"]["N"]), d["sample"])):
+        drop_n = {}
+        for x in d["dropped"]:
+            drop_n[str(x["solve"])] = drop_n.get(str(x["solve"]), 0) + int(x["n"])
+        for sv in d["solves"]:
+            t = d["targets"].get(str(sv["id"]))
+            if t is None:
+                continue
+            c, nw, po = t.get("cont") or {}, t.get("newton") or {}, t.get("polish") or {}
+            nd_ = drop_n.get(str(sv["id"]), 0)
+            L.append("| %s | %d | %s | %d | %s | %s | %d | %d | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+                d["plan"]["case"], int(d["plan"]["N"]), d["sample"], sv["id"], sv["kind"], sv["status"], sv["kept"],
+                sv["kept"] - nd_, nd_, t.get("route") if t.get("ok") else "DROPPED (%s)" % t.get("route"),
+                c.get("status", "-"), fmt(c.get("best")), nw.get("converged", "-"), fmt(nw.get("res")),
+                po.get("status", "-"), fmt(po.get("best")), fmt(t.get("cont_gap_over_nu")),
+                fmt(t.get("polish_gap_over_nu")), fmt((t.get("diag_newton") or {}).get("gap_over_nu"))))
     os.makedirs(os.path.join(out, "md"), exist_ok=True)
     with open(os.path.join(out, "md", "N2D3_SUMMARY.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(L) + "\n")
@@ -482,7 +528,7 @@ def summary(_a=None):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=("plan", "makeplan", "lane", "smoke", "toy16", "assemble", "summary", "queue", "worker",
-                                    "pcount", "dummynet"))
+                                    "pcount", "nextcase", "dummynet"))
     ap.add_argument("--label", default=NM.PRESET)
     ap.add_argument("--wid", default="0")
     ap.add_argument("--case", default=None)
@@ -491,6 +537,7 @@ def main(argv=None):
     ap.add_argument("--diag-both", action="store_true")
     ap.add_argument("--out", default=None)
     ap.add_argument("--root", default=None)
+    ap.add_argument("--running", default="")
     a = ap.parse_args(argv)
     if a.cmd == "plan":
         return plan(a)
@@ -500,6 +547,8 @@ def main(argv=None):
         return queue(a)
     if a.cmd == "pcount":
         return pcount(a)
+    if a.cmd == "nextcase":
+        return nextcase(a)
     if a.cmd == "summary":
         return summary(a)
     if a.cmd == "assemble":

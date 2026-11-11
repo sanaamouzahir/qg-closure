@@ -515,25 +515,60 @@ def rulings():
     check("ruling 6: 'predictor' rule (old ruling c) still selectable; no useful pass -> predictor",
           K.newton_start(s0, "predictor")[1] == "predictor" and
           K.newton_start(dict(s0, _uuse=None), "last_useful")[1] == "predictor")
-    # ruling 2: Newton labels only when polished to 1e-12
+    # Sanaa 10 Nov (supersedes ruling 2): no polish requirement; label = the converged Newton ROOT itself unless the
+    # polish CONVERGED to 1e-12 (then the polished root); never a partially polished (stalled / accepted) map iterate
     xs = np.ones(3)
     s = dict(id=0, kind="full", status="diverged")
 
     def nw(_s):
-        return xs, dict(converged=True)
+        return xs, dict(converged=True, res=1e-13)
 
-    def pol(status):
-        return lambda u: ((u if status != "failed" else None), dict(status=status, gap_over_nu=1e-12))
-    rs = {st: K.solve_target(dict(s), lambda _s: (None, {}), nw, polish=pol(st)) for st in
-          ("converged", "stalled_accepted", "cap_accepted", "failed")}
-    check("ruling 2: a Newton root is a label only if the FD-map polish CONVERGED to 1e-12 (%s); stalled / capped "
-          "acceptances and failures -> dropped with a reason" % {k: (v[0] is not None, v[1]["route"]) for k, v in rs.items()},
-          NM.NEWTON_POLISH_REQUIRED and rs["converged"][0] is not None and
-          rs["converged"][1]["route"] == "newton_exact+fd_polish" and
-          all(rs[k][0] is None and not rs[k][1]["ok"] and "not polished" in rs[k][1]["dropped_reason"]
-              for k in ("stalled_accepted", "cap_accepted", "failed")))
+    def nw_nc(_s):                                    # a non-converged Newton that still hands back its last iterate
+        return xs * 3.0, dict(converged=False, res=1e-6)
+
+    def pol(status):                                  # the polish moves the iterate (0.5 u): distinguishable from u
+        return lambda u: ((0.5 * u if status in ("converged", "stalled_accepted", "cap_accepted") else None),
+                          dict(status=status, best=(1e-13 if status == "converged" else 2e-11), gap_over_nu=1e-12))
+    sts = ("converged", "stalled_accepted", "cap_accepted", "stalled", "failed")
+    rs = {st: K.solve_target(dict(s), lambda _s: (None, {}), nw, polish=pol(st)) for st in sts}
+    check("10 Nov ruling: NEWTON_POLISH_REQUIRED is False", NM.NEWTON_POLISH_REQUIRED is False)
+    check("10 Nov ruling: polish CONVERGED -> the polished root (route +fd_polish) (%s)" % rs["converged"][1]["route"],
+          rs["converged"][1]["ok"] and np.array_equal(rs["converged"][0], 0.5 * xs) and
+          rs["converged"][1]["route"] == "newton_exact+fd_polish")
+    check("10 Nov ruling: polish not converged (stalled / cap accepted at 1e-11, stalled, failed) -> the Newton ROOT itself "
+          "is kept, never the polish iterate (%s)" % {k: (v[1]["route"], None if v[0] is None else float(v[0][0]))
+                                                       for k, v in rs.items()},
+          all(rs[k][1]["ok"] and np.array_equal(rs[k][0], xs) and rs[k][1]["route"] == "newton_exact+newton_root" and
+              rs[k][1]["map"] == "exact J.f" and "dropped_reason" not in rs[k][1] for k in sts[1:]))
+    check("10 Nov ruling: the polish status and reached level are kept in the target info (%s)" % {
+        k: (v[1]["polish"].get("status"), v[1]["polish"].get("best")) for k, v in rs.items()},
+          all(rs[k][1]["polish"]["status"] == k and rs[k][1]["polish_gap_over_nu"] == 1e-12 for k in sts))
     u_np, i_np = K.solve_target(dict(s), lambda _s: (None, {}), nw, polish=None)
-    check("ruling 2: no polish available -> dropped (never an exact-J.f-only label)", u_np is None and not i_np["ok"])
+    check("10 Nov ruling: no polish available -> the converged Newton root (%s)" % i_np["route"],
+          i_np["ok"] and np.array_equal(u_np, xs) and i_np["route"] == "newton_exact+newton_root")
+    u_nc, i_nc = K.solve_target(dict(s), lambda _s: (None, {}), nw_nc, polish=pol("converged"))
+    check("10 Nov ruling: Newton NOT converged -> no label, dropped with a reason (even if it returned an iterate): %s" %
+          i_nc.get("dropped_reason"), u_nc is None and not i_nc["ok"] and "not converged" in i_nc["dropped_reason"])
+    u_nb, i_nb = K.solve_target(dict(s), lambda _s: (None, {}), lambda _s: (None, dict(converged=False)),
+                                polish=pol("converged"))
+    check("10 Nov ruling: Newton found no root -> dropped", u_nb is None and not i_nb["ok"])
+    cb = np.ones(3) * 1.1                            # continuation failed but had a best iterate: gap reported
+    u_g, i_g = K.solve_target(dict(s, status="converged"), lambda _s: (None, dict(status="stalled", best=2e-11,
+                                                                                    _best_u=cb)),
+                              nw, polish=pol("stalled"), gap=lambda a, b: float(np.abs(a - b).max()))
+    check("10 Nov ruling: continuation stalled -> Newton root, gap to the continuation's best iterate recorded (%s, %s)"
+          % (i_g["route"], i_g.get("cont_gap_over_nu")),
+          i_g["route"] == "newton_exact_after_continuation+newton_root" and abs(i_g["cont_gap_over_nu"] - 0.1) < 1e-12
+          and "_best_u" not in i_g["cont"] and np.array_equal(u_g, xs))
+    keep_req = NM.NEWTON_POLISH_REQUIRED
+    NM.NEWTON_POLISH_REQUIRED = True
+    try:
+        r2 = {st: K.solve_target(dict(s), lambda _s: (None, {}), nw, polish=pol(st)) for st in sts}
+    finally:
+        NM.NEWTON_POLISH_REQUIRED = keep_req
+    check("ruling 2 still selectable (NEWTON_POLISH_REQUIRED True): only a CONVERGED polish labels, else dropped",
+          r2["converged"][1]["ok"] and all(r2[k][0] is None and "not polished" in r2[k][1]["dropped_reason"]
+                                           for k in sts[1:]))
     # ruling 6 wired through run_step: the Newton solver receives the last useful iterate (pilot diag path)
     seen = []
 
@@ -549,13 +584,100 @@ def rulings():
         check("ruling 6 in run_step: every Newton call starts from its solve's last useful iterate (%s)" % seen, ok)
         rt = {k: v.get("route") for k, v in dn["targets"].items()}
         dr = [x for x in dn["dropped"] if "not polished" in str(x.get("reason"))]
-        check("ruling 2 end to end (toy, whose FD-map floor ~4e-11 cannot reach 1e-12): the Newton-routed solve's records "
-              "are DROPPED with the reason, never labelled by the exact-J.f root (routes %s, dropped %s)" % (
-                  rt, [(x["solve"], x["n"]) for x in dr]),
-              all((v or "").startswith("picard") or v.endswith("+fd_polish") or v.endswith("+unpolished_dropped")
-                  for v in rt.values()) and all(
-                  dn["targets"][str(x["solve"])]["route"].endswith("+unpolished_dropped") for x in dr) and
+        nr = [k for k, v in rt.items() if (v or "").endswith("+newton_root")]
+        recs = [K.read_scalars(os.path.join(K.step_dir(tmp, dn["sample"]), f)) for f in dn["records"]]
+        rn = [r for r in recs if str(r.get("target_route")).endswith("+newton_root")]
+        check("10 Nov ruling end to end (toy, FD-map floor ~4e-11 cannot reach 1e-12): the Newton-routed solves are "
+              "labelled by the converged Newton root (routes %s, newton_root records %d of %d, 'not polished' drops %d)" % (
+                  rt, len(rn), len(recs), len(dr)),
+              not dr and nr and rn and all((v or "").startswith("picard") or v.endswith("+fd_polish") or
+                                           v.endswith("+newton_root") for v in rt.values()) and
               dn["n_records"] + dn["n_dropped"] == dn["kept"]["full"] + dn["kept"]["piece"])
+        check("10 Nov ruling: every Newton-root record stores route, Newton residual (<= tol), polish status + level and "
+              "the polish gap (%s)" % [(r.get("target_newton_res"), r.get("target_polish_status"),
+                                        r.get("target_polish_best"), r.get("target_polish_gap_over_nu")) for r in rn[:2]],
+              all(r.get("target_newton_converged") and r.get("target_newton_res") is not None and
+                  r["target_newton_res"] <= r["target_newton_tol"] and r.get("target_polish_status") is not None and
+                  r.get("target_polish_best") is not None and r.get("target_polish_status") != "converged" and
+                  r.get("newton_polish_required") is False and "target_label" in r for r in rn))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def dynamic_split():
+    """10 Nov: the dynamic re-split.  (a) next_case: the case with the largest todo seconds per (running + 1) worker;
+    'none' when no todo is left.  (b) end to end through the REAL n2d3_sched.sh (bash) with fake workers that run
+    n2d3_core.worker_loop (the production claim / finish) on a real queue_build queue: KH has 1 group, TGV 6 groups;
+    P 3 started as KH 2 + TGV 1.  Checks: every group run exactly once, queue drained; once KH's todo is empty the freed
+    slots start NEW TGV workers (> 1 TGV worker over the run); never more than P alive; worst rc propagated (one
+    fake worker exits 3 -> SCHED_RC 3); the restart semantics (queue_build on a partly DONE plan) unchanged."""
+    import json
+    import time as _t
+    tmp = tempfile.mkdtemp(prefix="n2d3_ds_")
+    try:
+        out = os.path.join(tmp, "out")
+        rows = ([dict(sid="KHr_64__N100__s%03d" % i, case="KHr_64", N=100, c0=10.0 + i, map_full=0, map_tot=2)
+                 for i in range(2)] +
+                [dict(sid="TGVL_64__N020__s%03d" % i, case="TGVL_64", N=20, c0=100.0 * i, map_full=1, map_tot=10)
+                 for i in range(6)])
+        qd = os.path.join(out, "queue_reduced")
+        groups = K.queue_build(qd, rows, out, log=lambda m: None)
+        nk = sum(1 for g in groups if g["case"] == "KHr_64")
+        nt = sum(1 for g in groups if g["case"] == "TGVL_64")
+        c1 = K.next_case(qd, {"KHr_64": 0, "TGVL_64": 0})
+        c2 = K.next_case(qd, {"KHr_64": 0, "TGVL_64": 50})
+        check("dynamic split (a): next_case picks the most todo seconds per worker (%s; with 50 TGV workers %s); "
+              "KH %d group(s), TGV %d" % (c1, c2, nk, nt), c1 == "TGVL_64" and c2 == "KHr_64" and nk == 1 and nt == 6)
+        os.makedirs(os.path.join(out, "log"), exist_ok=True)
+        ran = os.path.join(tmp, "ran.txt")
+        alive = os.path.join(tmp, "alive")
+        os.makedirs(alive)
+        fake = os.path.join(tmp, "fake_worker.py")
+        with open(fake, "w") as fh:
+            fh.write("import os, sys, time\nsys.path.insert(0, %r)\nimport n2d3_core as K\n"
+                     "qd, case, wid, ran, alive = sys.argv[1:6]\n"
+                     "open(os.path.join(alive, wid), 'w').close()\n"
+                     "def rg(g):\n    n = len(os.listdir(alive))\n"
+                     "    open(ran, 'a').write('%%s %%s %%s %%d\\n' %% (wid, case, g['gid'], n))\n"
+                     "    time.sleep(1.5 if case == 'TGVL_64' else 0.3)\n    return 0\n"
+                     "rc = K.worker_loop(qd, case, wid, rg, log=lambda m: None)\n"
+                     "os.remove(os.path.join(alive, wid))\n"
+                     "sys.exit(3 if wid == 't4' else rc)\n" % HERE)
+        py = sys.executable.replace("\\", "/")
+        sh = ("set -u; PIDS=''; export N2D3_OUT='%s' N2D3_SCHED_POLL=0.3\n"
+              "n2d3_launch() { '%s' -B '%s' '%s' \"$1\" \"$2\" '%s' '%s' & }\n"
+              "n2d3_nextcase() { '%s' -B '%s' nextcase --which reduced --running \"$1\" | tail -1; }\n"
+              "source '%s'\nn2d3_schedule 3 3 1\necho \"SCHED_RC=$SCHED_RC STARTED=$SCHED_STARTED\"\n") % (
+            out.replace("\\", "/"), py, fake.replace("\\", "/"), qd.replace("\\", "/"), ran.replace("\\", "/"),
+            alive.replace("\\", "/"), py, os.path.join(HERE, "n2d3.py").replace("\\", "/"),
+            os.path.join(HERE, "n2d3_sched.sh").replace("\\", "/"))
+        t0 = _t.time()
+        gb = "C:/Program Files/Git/bin/bash.exe"           # Windows: Git Bash, not the WSL bash.exe
+        r = subprocess.run([gb if os.name == "nt" and os.path.exists(gb) else "bash", "-c", sh], capture_output=True,
+                           text=True, timeout=300)
+        if r.returncode != 0 or "SCHED_RC" not in r.stdout:
+            print(r.stdout[-2000:], r.stderr[-2000:])
+        lines = [ln.split() for ln in open(ran).read().splitlines()] if os.path.exists(ran) else []
+        gids = [ln[2] for ln in lines]
+        tw = sorted(set(ln[0] for ln in lines if ln[1] == "TGVL_64"))
+        mx = max([int(ln[3]) for ln in lines] or [0])
+        _td, cl, fi = K.queue_dirs(qd)
+        left = [f for c in ("KHr_64", "TGVL_64") for f in os.listdir(K.queue_dirs(qd, c)[0])]
+        check("dynamic split (b): real n2d3_sched.sh, P 3 asked as KH 3 + TGV 1 (initial starts capped at P): %d group runs, %d distinct of %d; TGV "
+              "workers over the run %s (> 1: freed KH slots re-split to TGV); max alive %d <= 3; todo left %d, claimed "
+              "%d, finished %d; %s (%.1f s)" % (len(gids), len(set(gids)), len(groups), tw, mx, len(left),
+                                               len(os.listdir(cl)), len(os.listdir(fi)), r.stdout.strip().splitlines()[-1:],
+                                               _t.time() - t0),
+              sorted(gids) == sorted(g["gid"] for g in groups) and len(tw) > 1 and mx <= 3 and not left and
+              not os.listdir(cl) and len(os.listdir(fi)) == len(groups) and "SCHED_RC=3" in r.stdout)
+        # restart semantics unchanged: a rebuild skips DONE samples and drops stale claims
+        os.makedirs(K.step_dir(out, rows[2]["sid"]), exist_ok=True)
+        with open(os.path.join(K.step_dir(out, rows[2]["sid"]), "DONE.json"), "w") as fh:
+            json.dump({}, fh)
+        g2 = K.queue_build(qd, rows, out, log=lambda m: None)
+        check("dynamic split (c): a restart rebuild skips the DONE sample and leaves no stale claim",
+              all(rows[2]["sid"] not in g["sids"] for g in g2) and not os.listdir(K.queue_dirs(qd)[1]) and
+              sum(len(g["sids"]) for g in g2) == len(rows) - 1)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -572,7 +694,7 @@ def restart_toy():
         rc = RT.lane(tmp)
         n = sum(json.load(open(os.path.join(K.step_dir(tmp, p["sid"]), "DONE.json")))["n_records"] for p in RT.PLAN)
         check("restart-test toy lane: rc %d, %d records > 13 (the phase-A kill trigger); polish ruling restored (%s)" % (
-            rc, n, NM.NEWTON_POLISH_REQUIRED), rc == 0 and n > 13 and NM.NEWTON_POLISH_REQUIRED is keep is True)
+            rc, n, NM.NEWTON_POLISH_REQUIRED), rc == 0 and n > 13 and NM.NEWTON_POLISH_REQUIRED is keep)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -587,6 +709,7 @@ if __name__ == "__main__":
     plan()
     rulings()
     restart_toy()
+    dynamic_split()
     tmp, root = one_step()
     try:
         trainer(root)
