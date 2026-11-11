@@ -141,7 +141,8 @@ def main(argv=None):
     ap.add_argument("--toy-case", default=None)
     a = ap.parse_args(argv)
     v = V()
-    ps = sorted(p for p in glob.glob(os.path.join(G.jroot(a.out), "runs", G.ARM + "*", "*_N*.json")) if G._json_ok(p))
+    ps = sorted(p for root in (G.jroot(a.out), G.n2sf_rows_root())
+                for p in glob.glob(os.path.join(root, "runs", G.ARM + "*", "*_N*.json")) if G._json_ok(p))
     v.add("run rows of %s" % G.ARM, "json/<camp>/runs/%s*" % G.ARM, len(ps), bool(ps))
     npieces, naccepted, srcs, nreal = 0, 0, set(), 0
     for p in ps:
@@ -158,7 +159,7 @@ def main(argv=None):
     v.add("pieces exist (non-trivial piece records)", "steps_detail[].pieces[]", npieces, npieces > 0)
     v.add("accepted full steps exist", "steps_detail[]", naccepted, naccepted > 0)
     v.add("both e_ref sources seen across the rows", "pieces[].e_ref_src", sorted(str(x) for x in srcs),
-          (bool(a.toy_case) and {"full_step", "none"} <= srcs) or (not a.toy_case and bool(srcs)))
+          (bool(a.toy_case) and {"full_step", "piece"} <= srcs) or (not a.toy_case and bool(srcs)))
     # ---- report stage
     rows = csv_rows(a.out, "g1s_rows")
     v.add("report: rung table", "csv/g1s_rows.csv", None if rows is None else len(rows), bool(rows))

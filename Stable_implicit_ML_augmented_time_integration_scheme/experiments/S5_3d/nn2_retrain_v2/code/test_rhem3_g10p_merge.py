@@ -8,7 +8,16 @@ both marched by integrators.scheme.march3 on the 24-point toy of beat_ark3_night
     full-step attempt and the same per-pass |D| of every fallback piece, the same accepted states (stop_hook).
 (2) with a v2.1 net (the net's evaluation _nn2_corr stubbed on the instance; the loops run unchanged): never on pass 0 or
     1; on clean passes k >= 2 with an open gate; D_k = d_k + c_k; q_in = the gate secant; a zero net gives the plain run's
-    states and |D| sequences; a legacy (non-v2.1) net is refused under g10p; pieces use the net only with substep_net on."""
+    states and |D| sequences; a legacy (non-v2.1) net is refused under g10p; pieces use the net only with substep_net on.
+(3) merge of 10 Nov (nn2_data_v3 86eeec09 pass hook): the hook ON in record-only mode (a recorder and a never-stopping
+    nn2_data_v3 Collector), no net: the run byte-identical to bb022135 (no hook) and the event stream identical (every key,
+    scalar and array) to 86eeec09's rhem3 with the same recorder.
+(4) the hook with a v2.1 net (stub net on the toy, full steps and pieces): record-only (the run equals the same run
+    without the hook); per pass the plain d_k, the net's c_k (None when the net did not act), D_k = d_k + c_k exactly,
+    u_(k+1) = u_k + D_k; nd / q = what the stop read (|D_k| and its rate under the default).
+(5) the open stop-reads switch v3_net_stop_reads (OPEN QUESTION for Sanaa; default 'D' = the merge f8dbba3c): 'd' makes
+    the floor / stop / reject read |d_k| and |d_k| / |d_(k-1)|; recorded in the floor knobs and the pass log; a zero net
+    under 'd' = the plain run; 'd' without stop_v3 refused."""
 import copy
 import math
 import os
@@ -30,6 +39,7 @@ import numpy as np  # noqa: E402
 import test_bn as TB  # noqa: E402
 from integrators.scheme import rhem3 as R3  # noqa: E402
 BASE = "bb022135"
+DATA = "86eeec09"                                        # nn2-data-v3-20261109 tip: the pass hook's reference module
 OK = []
 
 
@@ -46,12 +56,12 @@ def in_git():
         return False
 
 
-def base_module():
+def base_module(rev=BASE):
     rel = "integrators/scheme/rhem3.py"
-    src = subprocess.run(["git", "-C", SI, "show", "%s:./%s" % (BASE, rel)], capture_output=True, check=True).stdout
-    m = types.ModuleType("rhem3_bb022135")
+    src = subprocess.run(["git", "-C", SI, "show", "%s:./%s" % (rev, rel)], capture_output=True, check=True).stdout
+    m = types.ModuleType("rhem3_" + rev)
     m.__file__ = os.path.join(SI, rel.replace("/", os.sep))
-    exec(compile(src.decode("utf-8"), "rhem3_bb022135", "exec"), m.__dict__)
+    exec(compile(src.decode("utf-8"), "rhem3_" + rev, "exec"), m.__dict__)
     return m
 
 
@@ -66,7 +76,7 @@ class Trace:
         self.acc.append((e["kind"], float(e["h"]), np.array(e["u"])))
 
 
-def march(R3m, opts, dt=0.25, nsteps=16, reject=(), net=None, corr=None):
+def march(R3m, opts, dt=0.25, nsteps=16, reject=(), net=None, corr=None, hook=None):
     import importlib
     M3 = importlib.import_module("integrators.scheme.march3")
     prob = TB.ToyProb()
@@ -77,6 +87,8 @@ def march(R3m, opts, dt=0.25, nsteps=16, reject=(), net=None, corr=None):
     sch.piece_log = []
     tr = Trace()
     sch.stop_hook = tr.stop_hook
+    if hook is not None:
+        sch.pass_hook = hook
     calls = []
     if corr is not None:                                 # the net's evaluation only; every loop is the production one
         def _nn2_corr(d, d_prev, u, un, h, q_in):
@@ -196,12 +208,151 @@ def with_net():
           "passes, k %s)" % (np_off, np_on, k_on), np_off == 0 and np_on > 0 and min(k_on) >= 2)
 
 
+# ------------------------------------------------------------------------------------------------ (3) the hook, no net
+class Spy:
+    """every pass_hook event, arrays copied (record only)"""
+
+    def __init__(self):
+        self.ev = []
+
+    def __call__(self, e):
+        self.ev.append({k: (np.array(v) if isinstance(v, np.ndarray) else v) for k, v in e.items()})
+
+
+def same_events(a, b):
+    if len(a) != len(b):
+        return False, "event count %d vs %d" % (len(a), len(b))
+    for i, (x, y) in enumerate(zip(a, b)):
+        if set(x) != set(y):
+            return False, "event %d keys %s vs %s" % (i, sorted(x), sorted(y))
+        for k in x:
+            vx, vy = x[k], y[k]
+            if isinstance(vx, np.ndarray) or isinstance(vy, np.ndarray):
+                if vx is None or vy is None or not np.array_equal(vx, vy):
+                    return False, "event %d key %s (array)" % (i, k)
+            elif vx != vy and not (isinstance(vx, float) and isinstance(vy, float) and math.isnan(vx) and math.isnan(vy)):
+                return False, "event %d key %s: %r vs %r" % (i, k, vx, vy)
+    return True, ""
+
+
+def collector_mod():
+    """the nn2_data_v3 core of this tree (its Collector; a huge budget never raises StopStep)"""
+    d = os.path.join(S5, "nn2_data_v3", "code")
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import n2d3_core as K
+    return K
+
+
+def hook_identity():
+    B, Dm = base_module(), base_module(DATA)
+    K = collector_mod()
+    for rej, dt in (((), 0.25), ((2, 5), 0.25), ((), 0.9), ((1,), 0.9)):
+        a = march(B, dict(preset="g10p"), dt, reject=rej)
+        sp_new, sp_old = Spy(), Spy()
+        b = march(R3, dict(preset="g10p"), dt, reject=rej, hook=sp_new)
+        ok, why = same(a, b)
+        npass = sum(1 for e in sp_new.ev if e["ev"] == "pass")
+        check("g10p, no net, hook ON (record only): byte-identical to %s without a hook (reject %s, dt %s; %d events, "
+              "%d passes) %s" % (BASE, list(rej), dt, len(sp_new.ev), npass, why), ok and npass > 0)
+        march(Dm, dict(preset="g10p"), dt, reject=rej, hook=sp_old)
+        ok2, why2 = same_events(sp_old.ev, sp_new.ev)
+        check("g10p, no net: the hook's event stream = %s's (every key, scalar, array; %d events) %s" % (
+            DATA, len(sp_old.ev), why2), ok2)
+        col = K.Collector(np.array, budget=10 ** 9)
+        c = march(R3, dict(preset="g10p"), dt, reject=rej, hook=col)
+        ok3, why3 = same(a, c)
+        check("g10p, no net, a never-stopping nn2_data_v3 Collector attached: byte-identical to %s (%d events) %s" % (
+            BASE, col.n_events, why3), ok3 and col.n_events == len(sp_new.ev))
+
+
+# ------------------------------------------------------------------------------------------------ (4) the hook + a net
+def solves_of(ev):
+    out, cur = [], None
+    for e in ev:
+        if e["ev"] == "begin":
+            cur = dict(b=e, p=[], end=None)
+            out.append(cur)
+        elif e["ev"] == "pass":
+            cur["p"].append(e)
+        else:
+            cur["end"] = e
+            cur = None
+    return out
+
+
+def net_hook():
+    for opts, dt in ((dict(preset="g10p"), 0.25), (dict(preset="g10p", substep_net="on"), 0.9)):
+        tag = "full steps" if dt == 0.25 else "full steps + pieces (substep_net on)"
+        a = march(R3, opts, dt, net=StubNet(), corr=lambda d: -0.2 * d)
+        sp = Spy()
+        b = march(R3, opts, dt, net=StubNet(), corr=lambda d: -0.2 * d, hook=sp)
+        ok, why = same(a, b)
+        check("v2.1 net, %s: the hook is record only (same run as without it) %s" % (tag, why), ok)
+        sv = solves_of(sp.ev)
+        ps = [p for s in sv for p in s["p"]]
+        on = [p for p in ps if p.get("net_on")]
+        kinds = sorted(set(s["b"]["kind"] for s in sv for p in s["p"] if p.get("net_on")))
+        keys = {"d", "c", "D", "nd_d", "nD", "q_d", "q_D", "net_on", "q_gate", "stop_reads"}
+        check("v2.1 net, %s: every pass event carries d, c, D, |d|, |D|, q_d, q_D, stop_reads; net acted on %d of %d "
+              "passes (%s)" % (tag, len(on), len(ps), kinds),
+              bool(ps) and all(keys <= set(p) for p in ps) and bool(on) and (dt == 0.25 or "piece" in kinds))
+        dc = all(np.array_equal(p["D"], p["d"] + p["c"]) and np.allclose(p["c"], -0.2 * p["d"], rtol=1e-14, atol=0)
+                 for p in on) and all(p["c"] is None and np.array_equal(p["D"], p["d"]) for p in ps if not p.get("net_on"))
+        check("v2.1 net, %s: D_k = d_k + c_k exactly (c = the net's output, -0.2 d); c = None and D = d off the net" % tag,
+              dc)
+        chain = all(np.array_equal(s["p"][k]["u"] + s["p"][k]["D"], s["p"][k + 1]["u"])
+                    for s in sv for k in range(len(s["p"]) - 1))
+        endok = all(np.array_equal(s["end"]["u"], s["p"][-1]["u"] + s["p"][-1]["D"]) for s in sv
+                    if s["end"] is not None and s["end"]["ok"] and s["p"])
+        check("v2.1 net, %s: u_(k+1) = u_k + D_k along every solve; an accepted solve ends at u_k + D_k" % tag,
+              chain and endok)
+        rd = all(p["stop_reads"] == "D" and p["nd"] == p["nD"] and p["q"] == p["q_D"] for p in ps)
+        check("v2.1 net, %s, default stop_reads 'D': the event's nd / q = |D_k| / its rate (what the stop read)" % tag, rd)
+
+
+# ------------------------------------------------------------------------------------------------ (5) stop-reads switch
+def stop_reads():
+    check("v3_net_stop_reads default = 'D' (the merge f8dbba3c behaviour, unchanged)",
+          R3.OPTIONS["v3_net_stop_reads"] == "D")
+    base = march(R3, dict(preset="g10p"), 0.25)
+    z = march(R3, dict(preset="g10p", v3_net_stop_reads="d"), 0.25, net=StubNet(), corr=lambda d: 0.0 * d)
+    check("stop_reads 'd' + a ZERO net = the plain run (final state, every pass's |d|, |D|, test)",
+          np.array_equal(np.asarray(base[1]["u"]), np.asarray(z[1]["u"])) and
+          [[[(k, dd, DD, t) for k, dd, DD, t, _n in p] for p in s] for s in base[2].att] ==
+          [[[(k, dd, DD, t) for k, dd, DD, t, _n in p] for p in s] for s in z[2].att])
+    for opts, dt in ((dict(preset="g10p"), 0.25), (dict(preset="g10p", substep_net="on"), 0.9)):
+        Dr = march(R3, opts, dt, net=StubNet(), corr=lambda d: -0.5 * d)
+        sp = Spy()
+        dr = march(R3, dict(opts, v3_net_stop_reads="d"), dt, net=StubNet(), corr=lambda d: -0.5 * d, hook=sp)
+        ents = [e for a in (dr[0]._last_st or {}).get("attempts", []) for e in a.get("passes", [])] +             [e for x in dr[0].piece_log for e in x.get("v3_passes", [])]
+        rd = all(e.get("stop_reads") == "d" and e.get("q_stop") == e.get("q_d") and e.get("nd_stop") == e.get("d")
+                 for e in ents if "stop_reads" in e) and any("stop_reads" in e for e in ents)
+        ps = [e for e in sp.ev if e["ev"] == "pass"]
+        rd2 = bool(ps) and all(p["nd"] == p["nd_d"] and p["q"] == p["q_d"] and p["stop_reads"] == "d" for p in ps)
+        differ = not np.array_equal(np.asarray(Dr[1]["u"]), np.asarray(dr[1]["u"])) or Dr[2].att != dr[2].att or             pieces(Dr[0]) != pieces(dr[0])
+        check("stop_reads 'd' (%s): floor / stop / reject read |d_k| and q_d (pass log and hook events); the decisions "
+              "differ from 'D' with a -0.5 d net (%s); floor knobs record 'd' / 'D'" % (
+                  "dt 0.25" if dt == 0.25 else "pieces, dt 0.9", "yes" if differ else "no"),
+              rd and rd2 and differ and dr[0].floor_knobs["stop_v3"]["stop_reads"] == "d" and
+              Dr[0].floor_knobs["stop_v3"]["stop_reads"] == "D")
+    try:
+        march(R3, dict(preset="g10", v3_net_stop_reads="d"), 0.25)
+        refused = False
+    except AssertionError as ex:
+        refused = "stop_v3" in str(ex)
+    check("stop_reads 'd' without stop_v3 (preset g10) is refused", refused)
+
+
 if __name__ == "__main__":
     if not in_git():
         print("SKIP test_rhem3_g10p_merge: no git checkout with %s (the reference module is read by git show)" % BASE)
         sys.exit(0)
     identity()
     with_net()
+    hook_identity()
+    net_hook()
+    stop_reads()
     n_bad = sum(1 for _n, ok in OK if not ok)
     print("ALL OK (%d checks)" % len(OK) if not n_bad else "%d FAILED of %d" % (n_bad, len(OK)))
     sys.exit(1 if n_bad else 0)

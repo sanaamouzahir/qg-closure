@@ -169,6 +169,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     from integrators.scheme import rhem3 as R3
     new = rows_of(G.jroot(a.out), G.ARM)
+    new.update(rows_of(G.n2sf_rows_root(), G.ARM))       # KH / TGV: written by the retrain's gen --phase out (same arm)
     md = ["# g10 stop fix: one arm (g10s_plain) against the production g10_plain rows", "",
           "Arm: plain Picard + halves, rhem3 preset `%s` = one stop rule for full steps and pieces, F(q) |D_k| <= 0.1 e_ref "
           "or F(q) |D_k| <= 1e-10 (1 + |u^P|), e_ref from accepted full-step estimates only (spec v2.1). "
