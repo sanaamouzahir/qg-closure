@@ -10,7 +10,7 @@ Scores (per record, then summed per cell):
 Error bars: 90 % bootstrap over whole SOLVES within the cell (2000 draws, seed 0).
 Mismatch (addition 5): per record and field, share of the TRAINING loss (raw err^2 / (sigma_f max|d_f|)^2) vs share of the
 SCHEME error (w_f^2 raw err^2) of the net's residual; M = max_f train share / scheme share.
-  python hq_taskA.py <per_record.csv> <scheme_norm_per_record.csv> <norm_check.json> <manifest sigma json or ''> <out>"""
+  python hq_taskA.py <per_record.csv> <dir with scheme_norm_per_record_<case>.csv + norm_check_<case>.json> <out>"""
 import csv
 import json
 import math
@@ -37,11 +37,14 @@ def fl(x):
         return np.nan
 
 
-def main(pr, ps, nc, od):
+def main(pr, sdir, od):
+    import glob
     os.makedirs(od, exist_ok=True)
     A = {r["path"]: r for r in csv.DictReader(open(pr))}
-    S = list(csv.DictReader(open(ps)))
-    W = {c: np.array(v["w_per_field"]) for c, v in json.load(open(nc)).items()}
+    S = [r for p_ in sorted(glob.glob(os.path.join(sdir, "scheme_norm_per_record_*.csv"))) for r in csv.DictReader(open(p_))]
+    W = {}
+    for p_ in sorted(glob.glob(os.path.join(sdir, "norm_check_*.json"))):
+        W.update({c: np.array(v["w_per_field"]) for c, v in json.load(open(p_)).items()})
     recs = []
     chk = []
     for s in S:
@@ -182,4 +185,4 @@ def main(pr, ps, nc, od):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4])
+    main(sys.argv[1], sys.argv[2], sys.argv[3])
