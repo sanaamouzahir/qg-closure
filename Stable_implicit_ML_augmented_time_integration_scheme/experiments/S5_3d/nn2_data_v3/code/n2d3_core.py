@@ -12,6 +12,7 @@ No jax import: the same functions run on the numpy toy (laptop tests) and on the
   record_arrays   features (ml3d/g7/features.pass_channels, the ONE builder of training and run time), target columns,
                   scalars of one record in the trainer's format n2v2-record-4 (+ v3 provenance fields)
   Writer          atomic compressed npz writes on one background thread; step DONE marker written last
+  install_rescue  N2D3_RESCUE (default off): rejected full attempts continued M passes, rescue records
   assemble        the trainer's folder layout (<root>/out/<split>/<case>/N%04d/r_<j>.npz + meta.json) by hard links"""
 import hashlib
 import json
@@ -64,6 +65,140 @@ def in_band(q, band=None):
     """q inside the useful-pass window: closed [lo, hi] by default, open (lo, hi) when the band is a job option"""
     lo, hi, op = band or q_band()
     return (lo < q < hi) if op else (lo <= q <= hi)
+
+
+# RESCUE records (11 Nov, default OFF): training records for the FULL attempts g10p rejects at q > 1.  Unset (or '0'):
+# the generator is exactly as before (test_n2d3_rescue).  Set:
+#   N2D3_RESCUE=1       a full attempt that the stop rule v3 rejects at its first q > 1 (pass k0 >= 2) is NOT stopped
+#                       there: it keeps iterating its own map for up to N2D3_RESCUE_M more passes (default 6), then it is
+#                       rejected exactly as production rejects it (same _Reject(kind, k0, q0) -> the same fallback; a
+#                       floor / theta stop inside the window, a non-finite pass or a solver error also end the window and
+#                       restore the production reject).  Every pass k >= 2 of such an attempt that is not already a
+#                       production record becomes a RESCUE record (any q, incl. q > 1; the floor drop is not applied),
+#                       labelled by the solve's target from solve_target (status 'diverged' -> the exact-J.f Newton root
+#                       from newton_start: the last useful iterate, else the predictor -- the production route for
+#                       diverging solves, unchanged).  Rescue records are outside the BUDGET (the pieces' records, their
+#                       file names and their bytes are unchanged) and are written after every production record.
+#   N2D3_RESCUE_M=m     the extra passes after k0 (0 <= m <= 50; 0 = record the rejecting pass only, production untouched)
+#   N2D3_RESCUE_DMAX=x  blow-up guard (default 1.0): the window also ends at the first pass with |d_k| / nu > x (that
+#                       pass is recorded; 'inf' = off).  A diverging iterate whose correction exceeds the state carries
+#                       nothing a pass net can use and costs passes (toy: q ~ 1e28 within 5 passes)
+#   N2D3_RESCUE_K1=1    also pass k = 1 of a rescued attempt (needs N2D3_RESCUE=1).  The label is well defined (the same
+#                       u*); the input rate q_1 = |d_1| / |d_0| is pre-asymptotic, the scheme never acts on it and the
+#                       gate never calls the net there: such records are for analysis, flagged rescue_class 'pass1'.
+RESCUE_ENV = "N2D3_RESCUE"
+RESCUE_M_ENV = "N2D3_RESCUE_M"
+RESCUE_K1_ENV = "N2D3_RESCUE_K1"
+RESCUE_DMAX_ENV = "N2D3_RESCUE_DMAX"
+RESCUE_DMAX_DEFAULT = 1.0
+RESCUE_M_DEFAULT = 6
+RESCUE_M_MAX = 50                     # rhem3.PASS_CAP is 60; k0 >= 2
+RESCUE_PRE_CAP = 8                    # non-useful passes k >= 2 BEFORE k0 kept per attempt (the latest; memory bound)
+
+
+def rescue_opts():
+    """None (N2D3_RESCUE unset / '0': production) or dict(M, k1, dmax, pre_cap).  Malformed values raise ValueError"""
+    v = os.environ.get(RESCUE_ENV, "").strip()
+    k1 = os.environ.get(RESCUE_K1_ENV, "").strip()
+    if k1 not in ("", "0", "1"):
+        raise ValueError("%s=%r: expected 0 or 1" % (RESCUE_K1_ENV, k1))
+    if v in ("", "0"):
+        if k1 == "1":
+            raise ValueError("%s=1 needs %s=1" % (RESCUE_K1_ENV, RESCUE_ENV))
+        return None
+    if v != "1":
+        raise ValueError("%s=%r: expected 0 or 1" % (RESCUE_ENV, v))
+    m = os.environ.get(RESCUE_M_ENV, "").strip()
+    try:
+        M = int(m) if m else RESCUE_M_DEFAULT
+    except ValueError:
+        raise ValueError("%s=%r: expected an integer" % (RESCUE_M_ENV, m))
+    if not 0 <= M <= RESCUE_M_MAX:
+        raise ValueError("%s=%d: need 0 <= M <= %d" % (RESCUE_M_ENV, M, RESCUE_M_MAX))
+    x = os.environ.get(RESCUE_DMAX_ENV, "").strip()
+    try:
+        dmax = float(x) if x else RESCUE_DMAX_DEFAULT
+    except ValueError:
+        raise ValueError("%s=%r: expected a number or inf" % (RESCUE_DMAX_ENV, x))
+    if not dmax > 0.0:                                     # nan / <= 0 refused; inf = no guard
+        raise ValueError("%s=%r: need > 0" % (RESCUE_DMAX_ENV, x))
+    return dict(M=M, k1=(k1 == "1"), dmax=dmax, pre_cap=RESCUE_PRE_CAP)
+
+
+def install_rescue(sch, M, dmax=float("inf")):
+    """wrap the production scheme INSTANCE (no rhem3 edit): _passes_v3 (the full attempt of stop rule v3) and _v3_decide.
+    Inside a full attempt, the first 'reject' (q > 1 at k0 >= 2) is turned into 'continue' for up to M passes; any later
+    decision (stop, reject at pass k0 + M) becomes the production reject; the attempt then raises _Reject(kind0, k0, q0),
+    the exception production raises at k0, so the fallback is entered exactly as in production.  Pieces call _v3_decide
+    outside a full attempt: untouched.  dmax: the window ends at the first pass with |d_k| / nu > dmax (also at k0:
+    then the attempt is rejected at k0 as production).  Returns rx: {'attempts': [per attempt: k0, q0, kind0, n_extra, end], 'cur'}"""
+    if not getattr(sch, "_v3", False):
+        raise ValueError("%s=1 needs the stop rule v3 (preset g10p): this scheme has stop_v3 off" % RESCUE_ENV)
+    from integrators.scheme.rhem3 import _Reject
+    o_dec, o_pas = sch._v3_decide, sch._passes_v3
+    rx = dict(on=False, cur=None, attempts=[], M=int(M), dmax=float(dmax))
+
+    def decide(it, nd, nu, q, floor, e_ref=None):
+        act, kind = o_dec(it, nd, nu, q, floor, e_ref)
+        if not rx["on"]:
+            return act, kind
+        a = rx["cur"]
+        if a["k0"] is None:
+            if act != "reject":
+                return act, kind
+            a.update(k0=int(it), q0=q, kind0=kind)
+            if rx["M"] == 0:
+                a["end"] = "M = 0: rejected at k0 as production"
+                return act, kind
+            if not float(nd) / float(nu) <= rx["dmax"]:
+                a["end"] = "blow-up guard at k0: |d| / nu %.3g > %g" % (float(nd) / float(nu), rx["dmax"])
+                return act, kind
+            return None, None
+        a["n_extra"] = int(it) - a["k0"]
+        if act == "stop":
+            a["end"] = "stop (%s) at pass %d inside the window" % (kind, it)
+            return "reject", a["kind0"]
+        if a["n_extra"] >= rx["M"]:
+            a["end"] = "window of %d passes done" % rx["M"]
+            return "reject", a["kind0"]
+        if not float(nd) / float(nu) <= rx["dmax"]:
+            a["end"] = "blow-up guard at pass %d: |d| / nu %.3g > %g" % (it, float(nd) / float(nu), rx["dmax"])
+            return "reject", a["kind0"]
+        return None, None
+
+    def passes(u0, st, *a, **kw):
+        cur = dict(k0=None, q0=None, kind0=None, n_extra=0, end=None)
+        rx["cur"] = cur
+        rx["attempts"].append(cur)
+        rx["on"] = True
+        try:
+            return o_pas(u0, st, *a, **kw)
+        except Exception as ex:                                # noqa: BLE001  (only re-raised)
+            if cur["k0"] is None:
+                raise                                          # production's own reject (cap, non-finite): unchanged
+            if cur["end"] is None:
+                cur["end"] = "%s: %s" % (type(ex).__name__, str(ex)[:160])
+            att = (st.get("attempts") or [None])[-1]
+            if isinstance(att, dict):                          # the logs say what production would have said
+                att["reason"] = cur["kind0"]
+                att["rescue"] = dict(cur, q0=(None if cur["q0"] is None else float(cur["q0"])))
+                pl = att.get("passes") or []
+                if len(pl) > cur["k0"]:
+                    pl[cur["k0"]]["test"] = pl[cur["k0"]]["reject"] = cur["kind0"]
+                    for e_ in pl[cur["k0"] + 1:]:
+                        e_["rescue"] = True
+            raise _Reject(cur["kind0"], cur["k0"], cur["q0"]) from None
+        finally:
+            rx["on"] = False
+    sch._v3_decide, sch._passes_v3 = decide, passes
+    return rx
+
+
+def max_abs_f(a):
+    """max |a| per field (axis 0 = fields), float64 list"""
+    a = np.asarray(a, dtype=np.float64)
+    ax = tuple(range(1, a.ndim))
+    return (np.max(np.abs(a), axis=ax) if ax else np.array([np.max(np.abs(a))])).tolist()
 
 
 def deadline():
@@ -290,13 +425,14 @@ class Collector:
     then StopStep.  Device arrays are referenced only for the open solve (and its start states), copied to the host
     for kept records and for solves that need a target."""
 
-    def __init__(self, host, budget=NM.BUDGET):
+    def __init__(self, host, budget=NM.BUDGET, rescue=None):
         self.host, self.budget = host, int(budget)
         self.solves, self.cur = [], None
         self.full_done = False           # the full phase is closed (first piece seen) -> budget_left fixed
         self.left = None
         self.stopped = False
         self.n_events = 0
+        self.rescue = rescue             # N2D3_RESCUE (11 Nov): dict(M, k1, pre_cap, rx = install_rescue's state); None = off
 
     # ---- helpers
     def _open(self, ev):
@@ -309,6 +445,8 @@ class Collector:
         s["_uP"] = ev.get("uP", ev.get("u0"))
         s["_dprev"], s["_ulast"], s["_uacc"], s["_lastpair"] = None, None, None, None
         s["_uuse"], s["k_last_useful"] = None, None   # ruling 6: u_k of the solve's last useful pass (Newton start)
+        if self.rescue is not None and s["kind"] == "full":
+            s["rescue"], s["_rpre"], s["_ratt"] = [], [], (self.rescue.get("rx") or {}).get("cur")
         self.solves.append(s)
         self.cur = s
 
@@ -324,6 +462,10 @@ class Collector:
         s["reason"] = reason
         if ok:
             s["_uacc"] = u
+        if s.get("_rpre") is not None:                  # rescue: an attempt never rejected at q > 1 keeps no rescue rows
+            if s.get("rescue_k0") is None:
+                s["rescue"] = []
+            s["_rpre"] = None
         if s["kind"] == "full" or s["keep"]:
             self._hostify(s)
         self._drop_refs(s)
@@ -352,6 +494,9 @@ class Collector:
         ids = set(id(r) for _s, r in chosen)
         for s in full:
             s["n_cands"] = len(s["keep"])
+            if self.rescue is not None and s.get("rescue_k0") is not None:   # rescue: unpicked useful passes
+                s["rescue"] = sorted(s["rescue"] + [dict(r, rescue_class="pre_reject_budget_unpicked")
+                                                    for r in s["keep"] if id(r) not in ids], key=lambda r: r["k"])
             s["keep"] = [r for r in s["keep"] if id(r) in ids]
         self.left = self.budget - len(chosen)
 
@@ -391,6 +536,8 @@ class Collector:
                                       d_prev=h(s["_dprev"]), solve=s["id"]))
                 if s["kind"] == "piece" and self.left is not None:
                     self.left -= 1
+            if self.rescue is not None and s["kind"] == "full":
+                self._rescue_pass(s, ev, k, q, nd, nu, take)
             s["_dprev"] = ev["d"]
             s["_lastpair"] = (ev["u"], ev["d"])
             if take and s["kind"] == "piece" and self.left is not None and self.left <= 0:
@@ -400,6 +547,38 @@ class Collector:
             return
         if e == "end":
             self._close(bool(ev.get("ok")), str(ev.get("reason")), ev.get("u"))
+
+    def _rescue_pass(self, s, ev, k, q, nd, nu, take):
+        """N2D3_RESCUE: the rescue rows of a full attempt.  The pass of k0 (the first q > 1 the production rejects) and
+        every pass after it (the rescue window), plus the attempt's earlier non-useful passes k >= 2 (at most pre_cap,
+        the latest) and, with k1, pass 1; production records (take) are never duplicated.  Host copies (u_k, d_k,
+        d_(k-1)) as the production records."""
+        rz = self.rescue
+        a = s.get("_ratt") or {}
+        k0 = a.get("k0")
+        if take or q is None or k < (1 if rz["k1"] else NM.K_MIN):
+            return
+        h = self.host
+        row = dict(k=k, q=float(q), nd=nd, nu=nu, test=ev.get("test"), u=h(ev["u"]), d=h(ev["d"]),
+                   d_prev=h(s["_dprev"]), solve=s["id"])
+        if k0 is None or k < k0:                       # before the reject: tentative (dropped if never rejected)
+            if s.get("_rpre") is None:
+                return
+            row["rescue_class"] = "pass1" if k == 1 else "pre_reject_not_useful"
+            s["_rpre"].append(row)
+            pre = [r for r in s["_rpre"] if r["k"] >= NM.K_MIN]
+            if len(pre) > rz["pre_cap"]:
+                s["_rpre"].remove(pre[0])
+            return
+        if s.get("rescue_k0") is None:
+            s["rescue_k0"] = k0
+            s["rescue"].extend(s["_rpre"] or [])
+            s["_rpre"] = []
+        row["rescue_class"] = "reject_pass" if k == k0 else "past_reject"
+        s["rescue"].append(row)
+
+    def rescue_records(self):
+        return [r for s in self.solves for r in (s.get("rescue") or [])]
 
     def finish(self):
         """after the step (returned, StopStep or StepFail): close an open solve; the full phase if no piece began"""
@@ -419,6 +598,11 @@ class Collector:
                             kept=len(s["keep"]), full_candidates=s.get("n_cands"), rec_stopped_at=s["rec_stopped_at"],
                             k_last_useful=s.get("k_last_useful"),
                             passes=s["passes"]))
+            if self.rescue is not None and s["kind"] == "full":      # N2D3_RESCUE only: no key added otherwise
+                a = s.get("_ratt") or {}
+                out[-1].update(rescue_k0=s.get("rescue_k0"), rescue_rows=len(s.get("rescue") or []),
+                               rescue_n_extra=a.get("n_extra"), rescue_end=a.get("end"),
+                               rescue_q0=(None if a.get("q0") is None else float(a["q0"])))
         return out
 
 
@@ -534,6 +718,25 @@ def solve_target(s, cont, newton, log=None, polish=None, gap=None):
 
 
 # ------------------------------------------------------------------------------------------------ records
+def rescue_scalars(r, s, ti, sc, rz):
+    """the extra scalars of a RESCUE record (N2D3_RESCUE): out of loop q_Phi = q_D = q_d = q (no net); the pass index; the
+    attempt kind; past / at the production reject; max|d_f| (and of d_(k-1)) per field; the label route / status"""
+    a = s.get("_ratt") or {}
+    k, k0 = int(r["k"]), s.get("rescue_k0")
+    mdp = max_abs_f(r["d_prev"]) if r.get("d_prev") is not None else None
+    mdf = max_abs_f(r["d"])
+    return dict(rescue=True, rescue_class=r.get("rescue_class"), q_phi=float(r["q"]), q_D=float(r["q"]),
+                q_d=float(r["q"]), select_rate=SELECT_RATE_OUT, pass_index=k, attempt_kind=s["kind"],
+                attempt=s.get("attempt"), k_reject=k0, q_reject=(None if a.get("q0") is None else float(a["q0"])),
+                past_production_reject=bool(k0 is not None and k > k0),
+                at_production_reject=bool(k0 is not None and k == k0), rescue_M=int(rz["M"]), rescue_k1=bool(rz["k1"]),
+                rescue_dmax=float(rz["dmax"]),
+                rescue_n_extra=a.get("n_extra"), rescue_end=a.get("end"),
+                q_identity="no net: q_Phi = q_D = q_d = q by construction (one value under three names)",
+                label_route=ti.get("route"), label_ok=bool(ti.get("ok", True)), label_status=sc.get("target_status"),
+                max_abs_d_f=mdf, max_abs_d_prev_f=mdp, n_fields=len(mdf))
+
+
 def k_band(k):
     for i, (a, b) in enumerate(NM.K_BANDS):
         if a <= int(k) <= b:
@@ -1039,7 +1242,12 @@ def run_step(plan, out, make_sch, make_tsch, hist, t_q, dt, h_rk3, host, dev, ga
     t1 = time.perf_counter()
     sch = make_sch()
     W["construct_production_s"] = time.perf_counter() - t1
-    col = Collector(host)
+    rz = rescue_opts()                                     # N2D3_RESCUE (11 Nov); None = production
+    if rz is None:
+        col = Collector(host)
+    else:
+        rx = install_rescue(sch, rz["M"], rz["dmax"])
+        col = Collector(host, rescue=dict(rz, rx=rx))
     t1 = time.perf_counter()
     S, _ = sch.exact_history(dev(hist[0]), dev(hist[1]), dev(hist[2]), float(t_q), float(dt))
     sch.pass_hook = col
@@ -1072,79 +1280,110 @@ def run_step(plan, out, make_sch, make_tsch, hist, t_q, dt, h_rk3, host, dev, ga
     recs, dropped, tinfos, nbytes = [], [], {}, 0
     W["targets_s"], W["records_s"], W["diag_s"] = 0.0, 0.0, 0.0
     j = 0
+    tcache = {}
+
+    def target_of(s):
+        """(fn, un_feat, ustar or None, target info) of solve s: one target per solve (production route), cached"""
+        if s["id"] in tcache:
+            return tcache[s["id"]]
+        t1 = time.perf_counter()
+        fn = _step_fn(tsch, s, S, dev)
+        start = s["_uacc"] if s["status"] == "converged" else s["_ulast"]
+        u_ns, ns_name, ns_k = newton_start(s)      # ruling 6: the last useful iterate (ustar_of starts from u_pred / uP)
+        if s["kind"] == "full":
+            ctx = dict({k: S[k] for k in HIST_KEYS}, kind="three", u_pred=dev(u_ns), h=float(s["h"]), u_next=None,
+                       start_name=ns_name, start_k=ns_k)
+            un_feat = host(S["u"])
+        else:
+            ctx = dict(kind="one", u0=dev(s["_u0"]), t0=float(s["t0"]), h=float(s["h"]), uP=dev(u_ns),
+                       u_acc=(dev(s["_uacc"]) if s["_uacc"] is not None else None), start_name=ns_name, start_k=ns_k)
+            un_feat = host(s["_u0"])
+        key = "%s/solve%03d" % (sid, s["id"])
+
+        def cont(s_, fn=fn, start=start):
+            return psi_continue(fn, dev(start), s_["nu"], norm, finite, keep_best=True)
+
+        def newton(_s, ctx=ctx, key=key, ts=tsch):
+            return newton_fn(ts, ctx, key)
+        def polish(u_n, fn=fn, nu=s["nu"]):
+            up, pi = psi_continue(fn, dev(u_n), nu, norm, finite, keep_best=True)
+            ub = pi.pop("_best_u", None)               # the polish's best iterate: the gap only, never the label
+            if ub is not None:
+                pi["gap_over_nu"] = float(norm(dev(ub) - dev(u_n))) / nu
+            return up, pi
+
+        def gap(a, b, nu=s["nu"]):
+            return float(norm(dev(a) - dev(b))) / nu
+        ustar, ti = solve_target(s, cont if start is not None else _no_start, newton, log=log, polish=polish,
+                                 gap=gap)
+        W["targets_s"] += time.perf_counter() - t1
+        if diag_both and ustar is not None and ti.get("route") == "picard_psi":
+            t2 = time.perf_counter()               # pilot only: the other route on the same solve (label consistency)
+            un_, ni = newton_fn(tsch, ctx, key + "/diag")
+            ti["diag_newton"] = dict(ni, wall_s=time.perf_counter() - t2, gap_over_nu=(
+                float(norm(dev(un_) - dev(ustar))) / s["nu"] if un_ is not None else None))
+            W["diag_s"] += time.perf_counter() - t2
+        tinfos[s["id"]] = ti
+        tcache[s["id"]] = (fn, un_feat, ustar, ti)
+        return tcache[s["id"]]
+
+    def write_records(s, rows, fn, un_feat, ustar, ti, resc=False):
+        """the records of rows (production keep, or rescue rows when resc) of solve s, labelled by its target ustar"""
+        nonlocal j
+        t1 = time.perf_counter()
+        us = np.asarray(host(ustar), dtype=np.float64)
+        us_d = dev(us)
+        for r in rows:
+            uk = dev(r["u"])
+            dtg = host(fn(uk))
+            kap = host(kappa_fn(tsch, uk)) if kappa_fn is not None else None
+            arrs, why = record_arrays(r, un_feat, us, dtg, kap, gamma, s["h"], dx, featurize)
+            if arrs is None:
+                dropped.append(dict(solve=s["id"], kind=s["kind"], status=s["status"], n=1, reason=why, k=r["k"],
+                                    **({"rescue": True} if resc else {})))
+                continue
+            ek = float(norm(uk - us_d))
+            ex = dict(h_rk3=float(h_rk3), t_step=float(t_q) + 2.0 * float(dt),
+                      cfl=(float(cfl_fn(uk, s["h"])) if cfl_fn is not None else None),
+                      d_tight_vs_rec=float(np.linalg.norm(dtg - r["d"]) / max(np.linalg.norm(r["d"]), 1e-300)),
+                      e_k_over_nu=ek / s["nu"], q_exact=float(norm(uk + dev(r["d"]) - us_d)) / max(ek, 1e-300),
+                      step_outcome=outcome)
+            sc = record_scalars(plan, s, r, ti, ex, sid, j)
+            if resc:
+                sc.update(rescue_scalars(r, s, ti, sc, rz))
+            arrs["_scalars"] = np.array(json.dumps(sc, default=_jd))
+            name = "r_%03d.npz" % j
+            writer.put(os.path.join(d, name), **arrs)
+            recs.append(name)
+            if resc:
+                rrecs.append(name)
+            j += 1
+        if NM.SOLVE_FILE and not (resc and s["keep"]):    # one solve file per solve (a rescued solve with production
+            writer.put(os.path.join(d, "solve_%03d.npz" % s["id"]), un=np.asarray(un_feat, dtype=np.float64),
+                       ustar=us)                           # records has it already)
+        W["records_s"] += time.perf_counter() - t1
+
+    rrecs = []
     try:
         for s in solves:
             if not s["keep"]:
                 continue
-            t1 = time.perf_counter()
-            fn = _step_fn(tsch, s, S, dev)
-            start = s["_uacc"] if s["status"] == "converged" else s["_ulast"]
-            u_ns, ns_name, ns_k = newton_start(s)      # ruling 6: the last useful iterate (ustar_of starts from u_pred / uP)
-            if s["kind"] == "full":
-                ctx = dict({k: S[k] for k in HIST_KEYS}, kind="three", u_pred=dev(u_ns), h=float(s["h"]), u_next=None,
-                           start_name=ns_name, start_k=ns_k)
-                un_feat = host(S["u"])
-            else:
-                ctx = dict(kind="one", u0=dev(s["_u0"]), t0=float(s["t0"]), h=float(s["h"]), uP=dev(u_ns),
-                           u_acc=(dev(s["_uacc"]) if s["_uacc"] is not None else None), start_name=ns_name, start_k=ns_k)
-                un_feat = host(s["_u0"])
-            key = "%s/solve%03d" % (sid, s["id"])
-
-            def cont(s_, fn=fn, start=start):
-                return psi_continue(fn, dev(start), s_["nu"], norm, finite, keep_best=True)
-
-            def newton(_s, ctx=ctx, key=key, ts=tsch):
-                return newton_fn(ts, ctx, key)
-            def polish(u_n, fn=fn, nu=s["nu"]):
-                up, pi = psi_continue(fn, dev(u_n), nu, norm, finite, keep_best=True)
-                ub = pi.pop("_best_u", None)               # the polish's best iterate: the gap only, never the label
-                if ub is not None:
-                    pi["gap_over_nu"] = float(norm(dev(ub) - dev(u_n))) / nu
-                return up, pi
-
-            def gap(a, b, nu=s["nu"]):
-                return float(norm(dev(a) - dev(b))) / nu
-            ustar, ti = solve_target(s, cont if start is not None else _no_start, newton, log=log, polish=polish,
-                                     gap=gap)
-            W["targets_s"] += time.perf_counter() - t1
-            if diag_both and ustar is not None and ti.get("route") == "picard_psi":
-                t2 = time.perf_counter()               # pilot only: the other route on the same solve (label consistency)
-                un_, ni = newton_fn(tsch, ctx, key + "/diag")
-                ti["diag_newton"] = dict(ni, wall_s=time.perf_counter() - t2, gap_over_nu=(
-                    float(norm(dev(un_) - dev(ustar))) / s["nu"] if un_ is not None else None))
-                W["diag_s"] += time.perf_counter() - t2
-            tinfos[s["id"]] = ti
+            fn, un_feat, ustar, ti = target_of(s)
             if ustar is None:
                 dropped.append(dict(solve=s["id"], kind=s["kind"], status=s["status"], n=len(s["keep"]),
                                     reason=ti.get("dropped_reason") or "no root"))
                 continue
-            t1 = time.perf_counter()
-            us = np.asarray(host(ustar), dtype=np.float64)
-            us_d = dev(us)
-            for r in s["keep"]:
-                uk = dev(r["u"])
-                dtg = host(fn(uk))
-                kap = host(kappa_fn(tsch, uk)) if kappa_fn is not None else None
-                arrs, why = record_arrays(r, un_feat, us, dtg, kap, gamma, s["h"], dx, featurize)
-                if arrs is None:
-                    dropped.append(dict(solve=s["id"], kind=s["kind"], status=s["status"], n=1, reason=why, k=r["k"]))
+            write_records(s, s["keep"], fn, un_feat, ustar, ti)
+        if rz is not None:                                 # N2D3_RESCUE: after every production record (names kept)
+            for s in solves:
+                if not s.get("rescue"):
                     continue
-                ek = float(norm(uk - us_d))
-                ex = dict(h_rk3=float(h_rk3), t_step=float(t_q) + 2.0 * float(dt),
-                          cfl=(float(cfl_fn(uk, s["h"])) if cfl_fn is not None else None),
-                          d_tight_vs_rec=float(np.linalg.norm(dtg - r["d"]) / max(np.linalg.norm(r["d"]), 1e-300)),
-                          e_k_over_nu=ek / s["nu"], q_exact=float(norm(uk + dev(r["d"]) - us_d)) / max(ek, 1e-300),
-                          step_outcome=outcome)
-                sc = record_scalars(plan, s, r, ti, ex, sid, j)
-                arrs["_scalars"] = np.array(json.dumps(sc, default=_jd))
-                name = "r_%03d.npz" % j
-                writer.put(os.path.join(d, name), **arrs)
-                recs.append(name)
-                j += 1
-            if NM.SOLVE_FILE:
-                writer.put(os.path.join(d, "solve_%03d.npz" % s["id"]), un=np.asarray(un_feat, dtype=np.float64),
-                           ustar=us)
-            W["records_s"] += time.perf_counter() - t1
+                fn, un_feat, ustar, ti = target_of(s)      # the SAME target (cached when the solve had records)
+                if ustar is None:
+                    dropped.append(dict(solve=s["id"], kind=s["kind"], status=s["status"], n=len(s["rescue"]),
+                                        reason=ti.get("dropped_reason") or "no root", rescue=True))
+                    continue
+                write_records(s, s["rescue"], fn, un_feat, ustar, ti, resc=True)
         t1 = time.perf_counter()
         nbytes = writer.wait()
         W["write_wait_s"] = time.perf_counter() - t1
@@ -1153,6 +1392,22 @@ def run_step(plan, out, make_sch, make_tsch, hist, t_q, dt, h_rk3, host, dev, ga
     del tsch
     nk = dict(full=sum(1 for s in solves for _r in s["keep"] if s["kind"] == "full"),
               piece=sum(1 for s in solves for _r in s["keep"] if s["kind"] == "piece"))
+    resc = {}
+    if rz is not None:                                     # N2D3_RESCUE only: no key added otherwise
+        nk["rescue"] = sum(len(s.get("rescue") or []) for s in solves)
+        rd = [x for x in dropped if x.get("rescue")]
+        resc = {"rescue": dict(
+            M=rz["M"], k1=rz["k1"], dmax=rz["dmax"], pre_cap=rz["pre_cap"], n_rows=nk["rescue"], n_records=len(rrecs), records=rrecs,
+            n_dropped=sum(x["n"] for x in rd), n_rows_past_reject=sum(1 for s in solves for r in (s.get("rescue") or [])
+                                                                 if r["rescue_class"] == "past_reject"),
+            attempts=[dict(a, q0=(None if a.get("q0") is None else float(a["q0"]))) for a in rx["attempts"]],
+            rule="full attempts rejected at q > 1 (k0 >= 2) continue up to M passes (or to |d| / nu > dmax), then the "
+                 "production reject; "
+                 "every pass k >= %d of such an attempt that is not a production record is a rescue record (any q); "
+                 "label = the solve's production target (diverged -> exact-J.f Newton from newton_start)" % (
+                     1 if rz["k1"] else NM.K_MIN),
+            note="walls / ledger of the production step include the rescue passes (extra full passes + one Newton "
+                 "target per rescued solve)")}
     done = dict(sample=sid, plan=plan, outcome=outcome, step_failed=fail, budget=NM.BUDGET, kept=nk,
                 n_records=len(recs), records=recs, dropped=dropped, n_dropped=sum(x["n"] for x in dropped),
                 solves=col.summary(), targets={str(k): v for k, v in tinfos.items()}, walls=W, bytes=nbytes,
@@ -1164,10 +1419,13 @@ def run_step(plan, out, make_sch, make_tsch, hist, t_q, dt, h_rk3, host, dev, ga
                 peak_memory=(mem_fn() if mem_fn is not None else None),
                 **({"q_band": dict(lo=q_band()[0], hi=q_band()[1], open=True, rule=SELECT_RATE_OUT)}
                    if q_band()[2] else {}),
+                **resc,
                 wall_note="walls are SHARED-GPU walls: %s worker process(es) on one GPU" % os.environ.get("N2D3_P", "1"),
                 utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     wjson(os.path.join(d, "DONE.json"), done)
-    log("%s: %s; records %d (full %d, piece %d), dropped %d, solves %d, walls %s, %.1f MB" % (
+    log("%s: %s; records %d (full %d, piece %d), dropped %d, solves %d, walls %s, %.1f MB%s" % (
         sid, outcome, len(recs), nk["full"], nk["piece"], done["n_dropped"], len(solves),
-        dict((k, round(v, 1)) for k, v in W.items()), nbytes / 1e6))
+        dict((k, round(v, 1)) for k, v in W.items()), nbytes / 1e6,
+        "" if rz is None else "; rescue records %d (rows past the reject %d)" % (
+            len(rrecs), resc["rescue"]["n_rows_past_reject"])))
     return done

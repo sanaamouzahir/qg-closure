@@ -16,7 +16,8 @@ Commands
   python -B n2d3.py pcount --which W                        P workers from the smoke's measured peak memory (no jax)
   <jax py> -B n2d3.py worker --case C --which W --wid i     one worker: claim groups (atomic rename) until the queue is empty
 Environment: N2D3_OUT (results; nothing else is written), G10P_SRC_OUT / G10P_SRC_WORK (run_ltj2 OUT / WORK, read only;
-the names of the phase-1 driver, which reads them).  Exit: the worst rc (0 ok, 1 a step failed, 5 smoke check, 7 disk)."""
+the names of the phase-1 driver, which reads them).  Job options (default off): N2D3_QBAND / N2D3_PLAN_PER_CELL /
+N2D3_PLAN_ONLY / N2D3_DEADLINE_EPOCH (task b), N2D3_RESCUE / N2D3_RESCUE_M / N2D3_RESCUE_K1 (rescue records; n2d3_core).  Exit: the worst rc (0 ok, 1 a step failed, 5 smoke check, 7 disk)."""
 import argparse
 import glob
 import hashlib
@@ -377,6 +378,41 @@ def fmt(x, f="%.3g"):
     return (f % x) if isinstance(x, (int, float)) and math.isfinite(x) else "-"
 
 
+def rescue_table(dn):
+    """N2D3_RESCUE: per (case, rung, split) the full attempts rejected at q > 1 and continued, and their rescue records"""
+    L = ["", "## Rescue records (N2D3_RESCUE: full attempts rejected at q > 1, continued up to M passes; outside the budget)",
+         "", "| case | N | split | steps | M | attempts rejected at q > 1 | k0 seen | extra passes (min-max) | window ends | "
+         "rescue rows | records | past the reject | dropped | label routes | target s |", "|" + "---|" * 15]
+    grp = {}
+    for d in dn:
+        if d.get("rescue"):
+            p_ = d["plan"]
+            grp.setdefault((p_["case"], int(p_["N"]), p_["split"]), []).append(d)
+    for k in sorted(grp, key=lambda k: (k[0], -k[1], k[2])):
+        ds = grp[k]
+        att = [a for d in ds for a in d["rescue"]["attempts"] if a.get("k0") is not None]
+        ends, routes, past = {}, {}, 0
+        for a in att:
+            e = str(a.get("end")).split(" at ")[0].split(":")[0]
+            ends[e] = ends.get(e, 0) + 1
+        for d in ds:
+            for sv in d["solves"]:
+                if sv.get("rescue_k0") is not None:
+                    t = d["targets"].get(str(sv["id"])) or {}
+                    r_ = str(t.get("route")) if t.get("ok") else "DROPPED"
+                    routes[r_] = routes.get(r_, 0) + 1
+            past += int(d["rescue"].get("n_rows_past_reject") or 0)
+        ne = [int(a.get("n_extra") or 0) for a in att]
+        L.append("| %s | %d | %s | %d | %s | %d | %s | %s | %s | %d | %d | %d | %d | %s | %s |" % (
+            k[0], k[1], k[2], len(ds), ",".join(sorted(set(str(d["rescue"]["M"]) for d in ds))), len(att),
+            ",".join(str(x) for x in sorted(set(a["k0"] for a in att))) or "-",
+            ("%d-%d" % (min(ne), max(ne))) if ne else "-", "; ".join("%s %d" % kv for kv in sorted(ends.items())) or "-",
+            sum(d["rescue"]["n_rows"] for d in ds), sum(d["rescue"]["n_records"] for d in ds), past,
+            sum(d["rescue"]["n_dropped"] for d in ds), "; ".join("%s %d" % kv for kv in sorted(routes.items())) or "-",
+            fmt(sum(d["walls"].get("targets_s", 0.0) for d in ds) / len(ds))))
+    return L
+
+
 def summary(_a=None):
     out = env("N2D3_OUT")
     dn = []
@@ -406,6 +442,8 @@ def summary(_a=None):
             sum(d["n_dropped"] for d in ds), routes.get("picard_psi", 0),
             sum(v for r, v in routes.items() if r.startswith("newton")), fmt(w("production_s")), fmt(w("targets_s")),
             fmt(w("records_s")), fmt(w("write_wait_s")), fmt(sum(d["bytes"] for d in ds) / 1e6 / max(nrec, 1))))
+    if any(d.get("rescue") for d in dn):                       # N2D3_RESCUE runs only (no line added otherwise)
+        L += rescue_table(dn)
     L += ["", "## Useful passes seen per solve kind (all passes logged, kept or not)", "",
           "| case | N | kind | solves | passes | %s | q > 1 stops | converged | diverged | cut |" % (
               "useful (q in [0.4, 1], k >= 2)" if not K.q_band()[2] else
