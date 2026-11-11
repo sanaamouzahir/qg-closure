@@ -198,3 +198,10 @@ window: 4040 steps x ~37 ms = ~3 min (+ 1011 frame writes, 10.6 GB). TGC: ~2,240
   frames come from the archived run with a different flux (WENO5-Z), so there is a jump at the join, with the measured
   ratio. Every other join stays gated (refused -> not rendered, FAILED json, rc 3; tested on a bad high-q Taylor-Green
   seam). The GPU job keeps only KH (ARK3 0 -> 16.94, no join) + the low-q Taylor-Green. The render is CPU only.
+- **D6c (10 Nov): CPU smoke 28652510 (tree 14114bdb) caught a pre-existing job-script bug.** Plans on the real inputs OK
+  (KH 885 frames, 4418 ARK3 steps; low-q TG 560 frames, 2237 steps), test_vmfinal ALL OK on ORCD, but the KH ARK3 run died
+  at import: `No module named 'e31_run_x4r2_v3'`. vmark3.slurm (from ca7f819c) never exported S5_EXPERIMENTS, which is how
+  e31ctx finds the E31 runner in the main tree (lrf.slurm / vmt0_body.sh export it). The cancelled original 28631850 would
+  have died the same way. Fix: vmark3.slurm + vmfix_smoke.slurm export S5_EXPERIMENTS=$MAIN/experiments.
+  GPU job 28652512 and render 28652514 were cancelled while pending (Sanaa's order: no dependency chains in the queue;
+  sacct CANCELLED, 0 elapsed). Next job only after the previous has passed and on Sanaa's go.

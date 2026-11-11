@@ -16,7 +16,7 @@ S=$W/smoke_${SLURM_JOB_ID:-x}
 mkdir -p $S
 export JAX_PLATFORMS=cpu
 export XLA_FLAGS="${XLA_FLAGS:-} --xla_gpu_deterministic_ops=true"
-export INTEGRATORS_EXPERIMENTS=$MAIN/experiments
+export S5_EXPERIMENTS=$MAIN/experiments INTEGRATORS_EXPERIMENTS=$MAIN/experiments   # the E31 runner (e31ctx) lives in the main tree
 PY=$MAIN/env/bin/python
 echo "== $(hostname) $(date) job ${SLURM_JOB_ID:-none} tree $S5_CODE_ROOT ($(head -1 $S5_CODE_ROOT/DEPLOY_COMMIT.txt 2>/dev/null))"
 sha256sum $D/vmark3.py $D/seam_gate.py $D/vortfinal.py $D/test_vmfinal.py

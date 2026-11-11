@@ -26,7 +26,7 @@ OUT=$W/ark3
 mkdir -p $OUT $W/logs
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 export XLA_FLAGS="${XLA_FLAGS:-} --xla_gpu_deterministic_ops=true"
-export INTEGRATORS_EXPERIMENTS=$MAIN/experiments
+export S5_EXPERIMENTS=$MAIN/experiments INTEGRATORS_EXPERIMENTS=$MAIN/experiments   # the E31 runner (e31ctx) lives in the main tree
 PY=$MAIN/env/bin/python
 echo "== $(hostname) $(date) job ${SLURM_JOB_ID:-none} restarts ${SLURM_RESTART_COUNT:-0}  tree $S5_CODE_ROOT ($(head -1 $S5_CODE_ROOT/DEPLOY_COMMIT.txt 2>/dev/null))"
 sha256sum $D/vmark3.py
