@@ -1115,3 +1115,62 @@ def data_inputs(root, env_preset=None, allow_empty=False, hash_scalars=True):
                 n_records=sum(folders.values()), per_split=per_split, folders=folders, unfinished=unfinished,
                 data_manifest_sha256=hashlib.sha256(blob).hexdigest(), data_manifest_rule=DATA_MANIFEST_RULE,
                 hash_scalars=bool(hash_scalars))
+
+
+# ------------------------------------------------------------------------------------------------ extra inputs (11 Nov)
+EXTRA_ENV = ("N2V2_EXTRA_K", "N2V2_EXTRA_PIECE", "N2V2_EXTRA_DSCALE")
+
+
+def extra_spec_env(env=None):
+    """the job's extra-input switches (default OFF -> None = the 23-channel net, bit for bit): N2V2_EXTRA_K = off | logk |
+    onehot, N2V2_EXTRA_PIECE = 0 | 1, N2V2_EXTRA_DSCALE = 0 | 1; any other value is refused (InputRefused)"""
+    env = os.environ if env is None else env
+    km = (env.get("N2V2_EXTRA_K") or "off").strip()
+    flags = []
+    for k_ in ("N2V2_EXTRA_PIECE", "N2V2_EXTRA_DSCALE"):
+        v = (env.get(k_) or "0").strip()
+        if v not in ("0", "1"):
+            raise InputRefused("%s=%r: 0 or 1" % (k_, v))
+        flags.append(v == "1")
+    try:
+        return F.extra_spec(None if km == "off" else km, flags[0], flags[1])
+    except ValueError as e:
+        raise InputRefused("N2V2_EXTRA_K=%r: %s" % (km, e))
+
+
+def record_dt(sc):
+    """the macro step of a record: 'dt' (nn2_data_v3 records, M h_rk3) or 'parent_dt' (n2v2 generator records, the
+    run's macro dt); refused (InputRefused) when it has neither or both disagree"""
+    a, b = sc.get("dt"), sc.get("parent_dt")
+    if a is None and b is None:
+        raise InputRefused("record %s: no dt / parent_dt scalar (the piece switch needs the macro step)"
+                           % sc.get("solve_id", sc.get("run_key")))
+    if a is not None and b is not None and abs(float(a) - float(b)) > 1e-12 * abs(float(a)):
+        raise InputRefused("record: dt %r != parent_dt %r" % (a, b))
+    return float(a if a is not None else b)
+
+
+def record_is_piece(sc):
+    v = sc.get("v2kind")
+    if v not in KINDS:
+        raise InputRefused("record: v2kind %r, one of %s" % (v, KINDS))
+    return v == "piece"
+
+
+def extra_of(sc, sd, spec):
+    """the (n_extra,) float64 extra constants of one stored record: features.extra_values from the record's k, v2kind,
+    h, macro dt and stored sd (= the run time's call with the same values).  A full-step record with h != dt or a
+    piece with h >= dt is refused (ValueError from the builder)."""
+    if spec is None:
+        return np.zeros(0, dtype=np.float64)
+    pc = record_is_piece(sc) if spec["piece"] else None
+    dt = record_dt(sc) if spec["piece"] else None
+    return np.asarray(F.extra_values(spec, sc.get("k"), pc, sc.get("h"), dt, np.asarray(sd, dtype=np.float64), np),
+                      dtype=np.float64)
+
+
+def x_extra(sc, sd, spec, shape):
+    """the extra channels of one record as float32 constant fields (n_extra,) + shape: the float64 values cast once,
+    as the trainer casts the 4 standardised constants (n2v2_train.x_of)"""
+    e = extra_of(sc, sd, spec)
+    return np.broadcast_to(e[:, None, None, None], (len(e),) + tuple(shape)).astype(np.float32)
