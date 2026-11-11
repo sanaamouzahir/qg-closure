@@ -158,3 +158,9 @@ Spec file not edited (lanes never edit specs): these rulings resolve open choice
   P workers at the start. Memory preflight still bounds P from above. Tests 82/82 (the scheduler test now asks KH 3 +
   TGV 1 at P 3).
 - The running segment is NOT restarted; the second segment (requeue or resubmit) runs on the new tree with P 4.
+
+## D8. 10 Nov 20:40: reduced set DONE (job 28640481, tree de0630ca, P 6)
+- 28638841 hung on node4203 (no output in 9.5 min; node stuck 'completing'), cancelled; 28640481 (exclude node4203).
+- COMPLETED rc 0 in 2 h 25 min, one segment: 404 / 404 steps, 0 errors, 2608 records (KH 1398 / 218 steps, TGV 1210 /
+  186 steps), 0 dropped; Newton roots <= 9.7e-12 (1 + |u|); 77 GiB; out /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/
+  run_reduced (md/N2D3_SUMMARY.md, trainer_root assembled).
