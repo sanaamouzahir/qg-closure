@@ -164,3 +164,14 @@ Spec file not edited (lanes never edit specs): these rulings resolve open choice
 - COMPLETED rc 0 in 2 h 25 min, one segment: 404 / 404 steps, 0 errors, 2608 records (KH 1398 / 218 steps, TGV 1210 /
   186 steps), 0 dropped; Newton roots <= 9.7e-12 (1 + |u|); 77 GiB; out /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/
   run_reduced (md/N2D3_SUMMARY.md, trainer_root assembled).
+
+## D9. 10 Nov night: record check before training (Sanaa: CPU check job, then the out-of-loop training if clean)
+- New code/n2d3_check_records.py (numpy, CPU): every record of a trainer_root read with the TRAINER's own modules
+  (n2v2_data.data_inputs + iter_records, n2v2_train.consts_of / sigma_of / x_of / usable_reason; trainer tree
+  f8dbba3c, which contains 264a89fe and 442c5fca): counts per split vs expected, every listed file exists, no orphan,
+  no step in two splits, all arrays finite (np.isfinite), the 23-channel input and target / sigma finite in float32,
+  required arrays / scalars present, one shape / dtype signature per case, preset = the data label, the label's own
+  residual and target_res <= 1e-11.  Table per (case, N, split) + bad-record list; rc 0 only if clean.
+- code/test_n2d3_check_records.py: toy records from the real path (test_n2d3.toy_step -> run_step -> assemble), a 3-D
+  twin through record_arrays + features_3d, nine single defects each caught (rc 1, named).  Laptop 15/15.
+- n2d3_check.slurm: mit_normal CPU, 8 CPUs, 32G, 1 h, --exclude=node3006,node4207,node4203.
