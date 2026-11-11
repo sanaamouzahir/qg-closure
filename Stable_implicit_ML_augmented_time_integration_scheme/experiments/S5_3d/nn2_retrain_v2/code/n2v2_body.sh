@@ -125,6 +125,16 @@ if [ "$PLAN" = inloop ]; then
   [ $rcb = 0 ] || { echo "== STOP: plan inloop: parent / records refused (rc $rcb; log/combine_$SEG.log)"; exit 2; }
   export N2V2_RECORDS=$(sed -n 's/^N2V2_RECORDS=//p' "$N2SF_OUT/log/combine_$SEG.log" | tail -1)
   echo "== plan inloop: parent $N2V2_PARENT_NET (sha ${N2V2_PARENT_SHA256:0:16}), records $N2V2_RECORDS_OUT + $N2V2_RECORDS_LOOP -> $N2V2_RECORDS"
+  # loss E in-loop (11 Nov): the parent's training loss read from its manifest (loss_E.mode; no key = A, the 1a020498
+  # nets).  Doctrine: warm from the ACCURACY CHAMPION (scored in the solver's measure), whichever loss trained it.
+  # N2V2_PARENT_LOSS (optional, A | E): the submitter's declaration of which net was chosen; refused (rc 2) if it is
+  # not the parent's own mode.  Unset: record only.
+  PL=$($PY -c "import json,sys; m=json.load(open(sys.argv[1])); print((m.get('loss_E') or {}).get('mode') or 'A')" "$N2V2_PARENT_NET/manifest.json" 2>/dev/null)
+  case "$PL" in A|E) ;; *) echo "== STOP: plan inloop: parent manifest loss mode unreadable ($PL)"; exit 2;; esac
+  if [ -n "${N2V2_PARENT_LOSS:-}" ] && [ "$N2V2_PARENT_LOSS" != "$PL" ]; then
+    echo "== STOP: plan inloop: N2V2_PARENT_LOSS=$N2V2_PARENT_LOSS but the parent was trained with loss $PL"; exit 2
+  fi
+  echo "== plan inloop: parent trained with loss $PL${N2V2_PARENT_LOSS:+ (declared)}; this round trains with loss $N2V2_LOSS$([ "$PL" = "$N2V2_LOSS" ] || echo '  (WARN record only: parent and round losses differ)')"
 fi
 # ---- 1b. the inputs: records root checked, the preset label READ FROM THE DATA, RUN_MANIFEST.json (refusal: exit 2)
 $PY -B $ND/code/n2v2.py inputs > "$N2SF_OUT/log/inputs_$SEG.log" 2>&1; ri=$?
