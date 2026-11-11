@@ -381,3 +381,5 @@ Job 28640481 COMPLETED 0:0 (2h25m). 404 steps, assembly wrote 2608 records in 30
   Sanaa's go; the render goes in only after the GPU job has COMPLETED.
 
 - Training 28653738 started on node3205. The movie GPU job **28654466** (vmark3, tree e151de14) was submitted after it, on mit_normal_gpu by Sanaa's order: KH ARK3 0 to 16.94 with no join, plus low-q TGV, as two processes on one L40S with no preallocation. No chain: the render goes in only after vmark3 COMPLETES.
+
+- Movie GPU job 28654466 COMPLETED rc 0 in 15.5 min. KH: 885 frames, 4418 ARK3 steps, 0 halvings, max acoustic CFL 0.60, peak 1.4 GiB. TGC: 561 frames, 2237 steps, 0 halvings, max CFL 0.51, peak 1.4 GiB. CPU render **28659030** (vmfinal, tree e151de14) submitted on mit_normal by Sanaa's order.
