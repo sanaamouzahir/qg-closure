@@ -37,6 +37,9 @@ export S5_SOLVE_TOL=1e-12 S5_PIECE_FLOOR=1e-9 S5_ENFORCE_ACFL=0 C3D_ARK3_RULED=1
 export G10P_SRC_OUT=$MAIN/experiments/S5_3d/lean_two_jobs/run_ltj2
 export G10P_SRC_WORK=/orcd/pool/005/sanaamz/S5_3d/lean_two_jobs/work/run_ltj2
 cd $S5_CODE_ROOT
-$PY -B $B/code/hq_scheme.py --list $B/out_scan/per_record.csv --pred $B/out_scheme/pred --out $B/out_scheme \
-   --lsq $B/code/lsq_weights.json
-rc=$?; echo "end $(date -u) rc $rc"; exit $rc
+rc=0
+for C in KHr_64 TGVL_64; do
+  $PY -B $B/code/hq_scheme.py --list $B/out_scan/per_record.csv --pred $B/out_scheme/pred --out $B/out_scheme \
+     --lsq $B/code/lsq_weights.json --case $C; r=$?; echo "case $C rc $r"; [ $r -gt $rc ] && rc=$r
+done
+echo "end $(date -u) rc $rc"; exit $rc
