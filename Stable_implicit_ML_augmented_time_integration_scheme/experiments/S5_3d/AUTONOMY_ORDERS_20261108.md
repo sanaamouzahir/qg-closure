@@ -364,3 +364,13 @@ Job 28640481 COMPLETED 0:0 (2h25m). 404 steps, assembly wrote 2608 records in 30
   E31 runner in the main tree. The cancelled original 28631850 would have died the same way. Fix: commit e151de14,
   tree s5_trees/e151de14 (overlay, 392 OK). Re-smoke 28653602 (CPU, mit_preemptable, 8 CPUs, 32G, 1 h) also runs one
   low-q TG ARK3 target. The GPU job waits for the smoke result AND Sanaa's go.
+
+## 10 Nov, late: NN2 out-of-loop training submitted (supervisor, Sanaa's order "skip [the CPU check] and submit now")
+- The separate CPU record check was dropped (its job 28653061 was cancelled before it started). The trainer's own guards stand in for it:
+  - `n2v2_data.py` inputs refuses unknown splits, missing r_j.npz, and unlabelled or mixed-preset data;
+  - `cast32` returns None for any non-finite array.
+- Tree s5_trees/f8dbba3c, which contains 442c5fca (the cross-L fix). The splits train / select / test_rung / test_both match `n2v2_names.SPLITS`.
+- Job **28653738**, mit_normal_gpu, 3 h, `--exclude=node3006,node4207,node4203`, no dependency.
+  - R = nn2_data_v3/run_reduced/trainer_root (2,608 records).
+  - O = nn2_retrain_v2/run_v21_out (a fresh folder); P = $O/pool; N2V2_COMPARE_NETS=none.
+- The local branch nn2-train-guard-20261110 (the stopped lane's guard work) is not used.
