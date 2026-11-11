@@ -1,6 +1,6 @@
 """make_lform_recost_zip.py -- PACKAGING (laptop only; reads git and this folder, runs nothing; NOT shipped).
 
-Writes <out>/HOI_lform_speed_recost_20261110.zip (+ .sha256) holding ONE folder, lform_speed_recost/, for
+Writes <out>/HOI_lform_speed_recost_20261111.zip (+ .sha256) holding ONE folder, lform_speed_recost/, for
 `cd D/HighOrderIntegration/ml && unzip -n <zip> && rm <zip>`:
   lform_speed_recost/{lform_recost_job,expected_factors}.py, submit_lform_recost.sh, README.md, EXPECTED_*.csv
   lform_speed_recost/pinned/package/COMMIT        the commit the package is taken from (HEAD of herm1d-lform-speed-20261110)
@@ -17,7 +17,7 @@ PKG_IN_REPO = 'HighOrderIntegration_18oct_v2/HighOrderIntegration/HighOrderInteg
 FOLDER = 'lform_speed_recost'; PIN = 'pinned/package'
 PATCHED = ('integrators/sanaa/rhem2.py', 'integrators/sanaa/rhem3.py')
 MODULES = ('lform_recost_job.py', 'expected_factors.py', 'submit_lform_recost.sh', 'README.md', 'EXPECTED_by_cell.csv', 'EXPECTED_pairs.csv')
-ZIP = 'HOI_lform_speed_recost_20261110.zip'
+ZIP = 'HOI_lform_speed_recost_20261111.zip'
 
 
 def git(*a, binary=False):
@@ -65,7 +65,7 @@ def main(argv):
     if os.path.exists(zp): raise SystemExit(f'{zp} exists: move it aside')
     with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
         for k in sorted(files):
-            zi = zipfile.ZipInfo(f'{FOLDER}/{k}', date_time=(2026, 11, 10, 0, 0, 0)); zi.compress_type = zipfile.ZIP_DEFLATED
+            zi = zipfile.ZipInfo(f'{FOLDER}/{k}', date_time=(2026, 11, 11, 0, 0, 0)); zi.compress_type = zipfile.ZIP_DEFLATED
             zi.external_attr = (0o755 if k.endswith('.sh') else 0o644) << 16
             z.writestr(zi, files[k])
     sha = hashlib.sha256(open(zp, 'rb').read()).hexdigest()

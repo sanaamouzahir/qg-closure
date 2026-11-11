@@ -57,7 +57,7 @@ The job reads the 1904765 folders and never writes to them.
 
 ## Submit (Sanaa, on mseas)
 ```
-cd /gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator/HighOrderIntegration/ml && unzip -n HOI_lform_speed_recost_20261110.zip && rm HOI_lform_speed_recost_20261110.zip
+cd /gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator/HighOrderIntegration/ml && mv lform_speed_recost lform_speed_recost_failed_1906625 && unzip -n HOI_lform_speed_recost_20261111.zip && rm HOI_lform_speed_recost_20261111.zip
 bash lform_speed_recost/submit_lform_recost.sh --dry-run
 qsub lform_speed_recost/submit_lform_recost.sh
 ```

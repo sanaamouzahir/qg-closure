@@ -13,8 +13,9 @@
 # BDF4) with hermes_core.price_record under the original and the three new tables. README.md = what it does and writes.
 # The 16 slots keep the node quiet for the single-threaded price measurement (the 1904765 protocol: prices measured alone).
 # UNPACK (ONE new folder; -n never overwrites):
-#   cd /gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator/HighOrderIntegration/ml && unzip -n HOI_lform_speed_recost_20261110.zip && rm HOI_lform_speed_recost_20261110.zip
-# DRY RUN (login node: manifest, package, source folders, child-env check; measures and writes nothing), then SUBMIT, from ml/:
+#   cd /gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator/HighOrderIntegration/ml && mv lform_speed_recost lform_speed_recost_failed_1906625 && unzip -n HOI_lform_speed_recost_20261111.zip && rm HOI_lform_speed_recost_20261111.zip
+#   (11 Nov: the mv is REQUIRED -- unzip -n keeps old files; the 10 Nov folder holds the echo bug of job 1906625)
+# DRY RUN (login node: manifest, package, source folders, child-env check, stage-0 price call path in dry mode; measures and writes nothing), then SUBMIT, from ml/:
 #   bash lform_speed_recost/submit_lform_recost.sh --dry-run
 #   qsub lform_speed_recost/submit_lform_recost.sh
 # RESUME: the same qsub line (finished tables and stages are kept). Options: --only case_id[,case_id] (restrict cases).

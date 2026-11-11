@@ -39,7 +39,10 @@ SCHEMA = 'lform_recost_v1'
 PRICE_KEYS_REPORTED = ('f', 'jv', 'jv_stiff', 'cond', 'kappa', 'L_apply')     # + every L_form[*] / jac_assemble[*] key present
 
 
-def echo(*a): print(*a, flush=True)
+def echo(*a, **k):
+    """print + flush; accepts print's keywords (benchmark/group.py measure_prices_stage0 calls echo(..., flush=True):
+    the 1-arg signature failed every table of job 1906625 with TypeError)"""
+    k['flush'] = True; print(*a, **k)
 
 
 def _sha(p):
@@ -286,6 +289,16 @@ def preflight(a):
         r = subprocess.run([sys.executable, '-c', 'from HighOrderIntegration.equations import operators as op; print(op.lform_mode())'],
                            env=env, capture_output=True, text=True)
         got = r.stdout.strip(); echo(f"  child with HOI_LFORM={m}: mode {got!r}{'' if got == m else '  <- MISMATCH'}"); ok &= got == m
+    # exercise the REAL stage-0 call path (job 1906625 died there, the old dry run never reached it): measure_prices_stage0 in
+    # dry_run mode against a folder that does not exist -> every table takes the 'to measure' branch (echo(..., flush=True)),
+    # nothing is measured or written
+    from HighOrderIntegration.benchmark import group as BG
+    nd = needed_tables(a) if fs else []; ghost = os.path.join(a.out, 'prices_DRYRUN_never_created')
+    try:
+        res = [r for fm in nd for r in BG.measure_prices_stage0([fm], ghost, dry_run=True, echo=echo)]
+        echo(f'  stage-0 call path (dry): {len(res)} table(s) would be measured per mode'); ok &= len(res) == len(nd) and not os.path.exists(ghost)
+    except (Exception, SystemExit) as e:
+        echo(f'  stage-0 call path FAILED: {type(e).__name__}: {e}'); ok = False
     return ok
 
 
