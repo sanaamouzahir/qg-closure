@@ -38,7 +38,8 @@ STEP_COLS = ("arm", "case", "N", "step", "t_from", "t", "dt", "kind", "fell_back
              "n_pieces_failed", "depth_max", "piece_h_over_dt", "piece_passes", "net_calls", "net_calls_attempts",
              "net_calls_pieces", "gate_opens", "rejections_rate_gt1", "rejections_other", "stop", "npass_accepted",
              "q_phi_max", "q_D_max", "n_rhs", "n_f", "n_f_fd", "n_krylov", "feq_step", "feq_pieces",
-             "feq_attempts_rejected", "feq_attempts_accepted", "wall_step_s", "net_fwd_s", "failed")
+             "feq_attempts_rejected", "feq_attempts_accepted", "eps_scheme", "eps_rel_l2", "eps_ref_source", "wall_step_s",
+             "net_fwd_s", "failed")
 F_KEYS = ("f",)
 FD_KEYS = ("f_fd", "f_fd_base")
 KRY_KEYS = ("gmres_it_r", "gmres_it_c")
@@ -254,7 +255,7 @@ def install(sch, rec, block=None, clock=time.perf_counter, guard_finite=None, ma
 
 
 # ------------------------------------------------------------------------------------------------ tables
-def step_table(rec, meta, row=None, priced=None):
+def step_table(rec, meta, row=None, priced=None, eps=None):
     """one row per formula step: the recorder's passes / solves of the step + the scheme's own step record
     (row['steps_detail'], hfa._install_log) where it exists; priced = {step: dict(feq_step, ...)} (hfa_report.step_rows)"""
     det = {int(s.get("i")): s for s in ((row or {}).get("steps_detail") or [])}
@@ -297,6 +298,8 @@ def step_table(rec, meta, row=None, priced=None):
                         feq_step=pr.get("feq_step"), feq_pieces=pr.get("feq_pieces"),
                         feq_attempts_rejected=pr.get("feq_attempts_rejected"),
                         feq_attempts_accepted=pr.get("feq_attempts_accepted"),
+                        eps_scheme=(eps or {}).get(i, {}).get("scheme"), eps_rel_l2=(eps or {}).get(i, {}).get("rel_l2"),
+                        eps_ref_source=(eps or {}).get(i, {}).get("source"),
                         wall_step_s=st["wall_step_s"], net_fwd_s=st["net_fwd_s"], failed=st.get("failed")))
     return out
 
@@ -450,7 +453,8 @@ SIDE_COLS = (("passes / step", "passes_per_step", "%.3f"), ("full-attempt passes
              ("pieces (ok / failed)", None, None), ("piece passes (total)", "passes_pieces", "%d"),
              ("net calls (full / pieces)", None, None), ("cost f-eq head (start excluded)", "cost_head", "%.6g"),
              ("cost f-eq total", "cost_total", "%.6g"), ("RHS evaluations (steps)", "n_rhs_steps", "%d"),
-             ("wall, steps (s)", "wall_steps_s", "%.1f"), ("wall, run incl. compile (s)", "wall_run_s", "%.1f"),
+             ("wall, steps (s; incl. I/O: reference reads at grid points, syncs)", "wall_steps_s", "%.1f"),
+             ("wall, run incl. compile and I/O (s)", "wall_run_s", "%.1f"),
              ("net forward wall (s)", "net_forward_s", "%.2f"), ("error at T, scheme norm", "err_T_scheme_norm", "%.6g"),
              ("error at T, rel l2", "err_T_rel_l2", "%.6g"), ("completed", "completed", "%s"))
 

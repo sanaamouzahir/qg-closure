@@ -174,12 +174,17 @@ def run(a):
     box = {}
     meta = dict(arm=arm, case=case_name, N=N)
     orig = NJ.scheme
+    import numpy as np
+    states = []                                                # (step, t, host copy of the accepted state): eps per step
+
+    def keep(i, S2):                                           # after the step's wall is taken (record only)
+        states.append((i, float(S2["t"]), np.array(S2["u"], dtype=np.float64)))
 
     def scheme_nof(case_, **kw):                               # record only: the instrumentation of the live scheme
         sch = orig(case_, **kw)
         rec = K.PassRecorder(sch, R3.g7_q_in, meta=meta)
         K.install(sch, rec, block=jax.block_until_ready, guard_finite=lambda u: bool(jnp.all(jnp.isfinite(u))),
-                  max_steps=a.max_steps)
+                  max_steps=a.max_steps, on_step=None if a.toy16 else keep)
         box["sch"], box["rec"] = sch, rec
         return sch
     NJ.scheme = scheme_nof
@@ -216,7 +221,24 @@ def run(a):
     if rec is None:
         raise RuntimeError("the instrumented scheme was never built (wiring)")
     rec.finish()
-    row["peak_memory"] = jaxstats.peak_memory()
+    row["peak_memory"] = jaxstats.peak_memory()                # the run's peak (before the eps sweep below)
+    eps, eps_bad = {}, []
+    if states:                                                 # eps per main step, AFTER the run (outside every wall):
+        import ft3d as FT                                      # the reference at the step's time = n2d3.RefSweep (the
+        import n2d3 as GEN                                     # in-loop generator's: stored grid state + RK3 h/4, a
+        sw = GEN.RefSweep(case, rf.state, jax, jnp, np)        # fractional c by <= h/4 substeps); hfa's two norms
+        t1 = time.perf_counter()
+        for i, t, u in states:
+            c = (t - case.t0) / case.h
+            ur, src = sw.at(c)
+            uj = jnp.asarray(u)
+            eps[i] = dict(c=c, scheme=float(rf.Norm(ur)(uj - ur)), rel_l2=float(FT.rel_l2(uj, ur)), source=src)
+            g = (row.get("errors") or {}).get(int(round(c)), (row.get("errors") or {}).get(str(int(round(c)))))
+            if abs(c - round(c)) < 1e-6 and g is not None and abs(float(g) - eps[i]["scheme"]) > 1e-9 * max(abs(float(g)), 1e-300):
+                eps_bad.append("step %d c %d: eps %r != the run's grid error %r" % (i, int(round(c)), eps[i]["scheme"], g))
+        row["eps_sweep"] = dict(wall_s=time.perf_counter() - t1, n=len(eps), restarts=sw.n_restart, substeps=sw.n_sub,
+                                stored_state_checks=dict(sw.checks), rule="n2d3.RefSweep; record only, after the run")
+        del states[:]
     row["wall_process_run_s"] = wall_proc
     row["window_h_rk3"] = window
     row["dt_over_h_rk3"] = M
@@ -229,6 +251,19 @@ def run(a):
            "pass_net": (sch.pass_net is net) if spec["net"] else (sch.pass_net is None),
            "v3_net_stop_reads": o.get("v3_net_stop_reads") == STOP_READS,
            "preset_switches": all(o.get(k_) == v_ for k_, v_ in R3.preset_switches(PRESET).items())}
+    # only the net differs: the live scheme's options = the plain production path's (g10p.make_scheme, the in-loop
+    # generator's no-net scheme), except the two net switches on the net arm (substep_net, v3_net_stop_reads)
+    NJ.scheme = orig
+    try:
+        ref_o = dict(G1.make_scheme(H, NJ, case, PRESET).o)
+        skip = {"substep_net", "v3_net_stop_reads"} if spec["net"] else set()
+        diff = {k_: (o.get(k_), ref_o.get(k_)) for k_ in sorted(set(o) | set(ref_o))
+                if k_ not in skip and _orepr(o.get(k_)) != _orepr(ref_o.get(k_))}
+        chk["options_equal_plain_path"] = not diff
+        row["options_vs_plain_path"] = dict(diff=diff, skipped=sorted(skip), rule="g10p.make_scheme options")
+    except Exception as ex:                                    # noqa: BLE001  recorded; the check then fails
+        chk["options_equal_plain_path"] = False
+        row["options_vs_plain_path"] = dict(error="%s: %s" % (type(ex).__name__, str(ex)[:300]))
     row["scheme_check"] = chk
     row["floor_knobs"] = dict(getattr(sch, "floor_knobs", {}) or {})
     row["v3_counters"] = dict(getattr(sch, "v3cnt", {}) or {})
@@ -240,7 +275,7 @@ def run(a):
     K.wjson(os.path.join(d, "row.json"), row)
     # tables
     cost, priced = price(row, a.toy16)
-    steps = K.step_table(rec, meta, row, priced)
+    steps = K.step_table(rec, meta, row, priced, eps)
     K.write_csv(os.path.join(d, "passes.csv"), rec.passes, K.PASS_COLS)
     K.write_csv(os.path.join(d, "solves.csv"), [dict(s, h_over_dt=s["h"] / (M * case.h)) for s in rec.solves],
                 K.SOLVE_COLS)
@@ -249,7 +284,7 @@ def run(a):
     K.write_csv(os.path.join(d, "errors.csv"), [dict(c=c, t=case.t0 + c * case.h, scheme_norm=(row.get("errors") or {}).get(
         c, (row.get("errors") or {}).get(str(c))), rel_l2=(row.get("errors_rel_l2") or {}).get(str(c))) for c in errs],
         ("c", "t", "scheme_norm", "rel_l2"))
-    bad = K.consistency(rec, row)
+    bad = K.consistency(rec, row) + eps_bad
     gd = dict(complete=False, kind=kind, stopped=stopped, scheme_check=chk, consistency_findings=bad,
               peak_memory=row["peak_memory"], wall_process_run_s=wall_proc, dt_over_h=M, window=window,
               provenance=provenance(nrec), net=ninfo, reference=extra["reference"], status=row.get("status"))
@@ -278,6 +313,10 @@ def run(a):
             sm["net_calls"], (cost or {}).get("cost_head"), sm["err_T_scheme_norm"], sm["err_T_rel_l2"], wall_proc,
             (row["peak_memory"] or {}).get("peak_bytes_in_use"), len(bad)))
     return rc
+
+
+def _orepr(v):
+    return "callable" if callable(v) else repr(v)
 
 
 def price(row, toy):
@@ -361,14 +400,18 @@ def compare(a):
           "and rel l2, as the existing tables). Cost = f-eq at the locked L40S prices, start ramp excluded (headline). "
           "Walls are measured on a SHARED GPU (the arms and the other tasks run concurrently).", ""]
     md += K.side_by_side(sums)
-    rows = os.environ.get("NOF_G10_ROWS")
-    if rows:
-        md += ["## Cross-check: net OFF (g10p) vs the stored g10_plain full-window row (run_ltj2)", "",
-               "No full-window g10p run existed before this job, so a bitwise reproduction is not possible. The stored "
-               "row is the OLD rule (preset g10). The table shows both side by side for orientation only.", "",
-               "| case | N | quantity | g10p net OFF (this job) | g10_plain (run_ltj2) |", "|---|---|---|---|---|"]
+    xc = [(lab, os.environ.get(ev), sub) for lab, ev, sub in (
+        ("g10_plain (run_ltj2, rule g10)", "NOF_G10_ROWS", "g10_plain"),
+        ("g10s_plain (run_n2sf, rule g10s)", "NOF_G10S_ROWS", "g10s_plain"))]
+    for lab, rows, sub in xc:
+        if not rows:
+            continue
+        md += ["## Cross-check: net OFF (g10p) vs the stored %s full-window row" % lab, "",
+               "Different rule, same case: no full-window g10p run existed before this job, so no exact match is "
+               "possible. Shown side by side for orientation only.", "",
+               "| case | N | quantity | g10p net OFF (this job) | %s |" % lab, "|---|---|---|---|---|"]
         for s in [x for x in sums if x["arm"] == "plain"]:
-            p = os.path.join(rows, "g10_plain", "%s_N%04d.json" % (s["case"], int(s["N"])))
+            p = os.path.join(rows, sub, "%s_N%04d.json" % (s["case"], int(s["N"])))
             if not os.path.exists(p):
                 md.append("| %s | %d | - | - | no stored row %s |" % (s["case"], int(s["N"]), p))
                 continue

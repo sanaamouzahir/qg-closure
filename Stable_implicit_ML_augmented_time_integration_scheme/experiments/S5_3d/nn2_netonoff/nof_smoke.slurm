@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH -p mit_preemptable
 #SBATCH --gres=gpu:l40s:1
-#SBATCH --exclude=node3006,node4207,node4203
+#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319
 #SBATCH -c 8
 #SBATCH --mem=64G
 #SBATCH --time=00:20:00

@@ -32,6 +32,7 @@ export G10P_SRC_OUT=${G10P_SRC_OUT:-$MAIN/experiments/S5_3d/lean_two_jobs/run_lt
 export G10P_SRC_WORK=${G10P_SRC_WORK:-$POOLR/lean_two_jobs/work/run_ltj2}                      # READ ONLY
 export G10P_PRICE_ROOT=${G10P_PRICE_ROOT:-$MAIN/experiments/S5_3d/fullT_group_meeting_plots_3d/run_fullT3d/prices/cost_breakeven_3d_like_1d}
 export NOF_G10_ROWS=${NOF_G10_ROWS:-$G10P_SRC_OUT/json/halves_fullT_vs_ark3_3d/runs}
+export NOF_G10S_ROWS=${NOF_G10S_ROWS:-$MAIN/experiments/S5_3d/nn2_smoothflux_retrain/run_n2sf/json/halves_fullT_vs_ark3_3d/runs}
 export N2D3_NET=${N2D3_NET:-$POOLR/nn2_retrain_v2/run_v22_out/pool/models/n2v2_out}
 export N2D3_NET_SHA256=${N2D3_NET_SHA256:-f7cb49b1f0f94ee9fd5020657bac7592673e6277db9335246f4bdf2393848d03}
 export N2D3_V3_NET_STOP_READS=D                                                                 # Sanaa 11 Nov (settled)
