@@ -2,14 +2,16 @@
 interpolation 'gaussian', NO CFL on the canvas, the plain 3-D box (three visible faces) beside the x/y/z mid-plane panels;
 vorticity movies for every case, temperature movies for the four heat cases (both strong heaters, weak heater, hot bump).
 
-    python -B vortfinal.py OUT --lrf RUN_LRF --pre PRE_ROOT --ark3 ARK3_OUT --q1a-window WIN_ROOT --shc-ref DIR
-           --shc-start DIR --shc-stock F --shv-ref DIR --shv-start DIR --shv-stock F [--workers N] [--only SLUG,...]
+    python -B vortfinal.py OUT --lrf RUN_LRF --pre PRE_ROOT --ark3 ARK3_OUT --shc-ref DIR --shc-start DIR --shc-stock F
+           --shv-ref DIR --shv-start DIR --shv-stock F [--workers N] [--only SLUG,...]
 
-One solver per movie (11 Nov fix): Kelvin-Helmholtz = ARK3 from t = 0 to the end (no stored frames); weak heater = the
-pre-run from t = 0 + the window re-run from the pre-run's OWN state at t0 (vwin.py, WIN_ROOT/Q1a_64), never the stored
-window.  Continuity GATE at every join between two segments of a movie (seam_gate.gate, factor 10): the earlier run's
-own state at the join time vs the later segment's first frame, against the later segment's one-frame change; a refused
-join -> that movie is NOT rendered, OUT/FAILED_<slug>_<part>.json, exit 3.  OUT/continuity/<slug>_<part>.json always.
+Joins (10-11 Nov fix): Kelvin-Helmholtz = ARK3 from t = 0 to the end, one solver, no stored frames.  Continuity GATE at
+every join between two segments of a movie (seam_gate.gate, factor 10): the earlier run's own state at the join time vs
+the later segment's first frame, against the later segment's one-frame change; a refused join -> that movie is NOT
+rendered, OUT/FAILED_<slug>_<part>.json, exit 3.  OUT/continuity/<slug>_<part>.json always.  ONE waiver, by Sanaa's
+order (10 Nov): the weak heater keeps its existing join (pre-run -> the stored window, which started from the archived
+run's state with a different flux); its gate is computed and recorded (refused, ratio ~250) but the movie is rendered,
+and its caption states the jump at the join (GATE_WAIVED).  The window re-run (vwin.py) is not used (same order).
 
 Movies (one folder per case, OUT/<Folder>/): per field <slug>_<field>[_<part>].mp4 + stills/ (start, window start when
 there are two segments, middle, end) + caption.txt (solver, step and time span of every segment, frames, fps, colour
@@ -39,6 +41,10 @@ REF_WORDS = ("SSP-RK3 at h_RK3/4, the lean-jobs reference: smooth Rusanov flux (
 H1_H, SHV_H = 1.1148977326439335e-05, 6.739527085098602e-07
 WARM = 48
 BOX_SLUGS = ("Kelvin-Helmholtz", "Taylor-Green_high-q", "Taylor-Green_low-q")   # the rest (heat cases): no 3-D box
+# Sanaa's order (10 Nov): the weak heater keeps the existing joined output; gate recorded, not enforced; caption says why
+GATE_WAIVED = {"Weak-heater": ("the window frames come from the stored long run, which started from the archived "
+                               "JAX-Fluids run's state (WENO5-Z flux, not this pre-run's UPWIND5 linear-weight flux), so "
+                               "there is a jump at the join")}
 
 
 def seg_pre_long(case, lrf, pre, label_pre, label_long):
@@ -146,13 +152,9 @@ def movies(a):
     fr = seg_ref(a.shv_stock, a.shv_start, a.shv_ref, SHV_H, "smooth-flux reference")
     out.append((nm, "Strong-heater_variable-density", "t0_to_%.4g_reference" % fr[-1]["t"], R[3], nm, fr, ["wz", "T"],
                 31.5))
-    # 6 weak heater: the pre-run from t = 0, then the window re-run from the pre-run's own state at t0 (vwin.py)
-    fr = []
-    if os.path.exists(os.path.join(a.q1a_window, "Q1a_64", "DONE.json")):
-        b, fr = seg_pre_long("Q1a_64", a.q1a_window, a.pre, "RK3 from t = 0, before the window",
-                             "RK3 window, continued from the run's own state at t0")
-    out.append(("Weak heater", "Weak-heater", "from_t0", L[3], "Weak heater", fr, ["wz", "T"],
-                31.5))                                           # no re-run -> not rendered (never the stored window)
+    # 6 weak heater: the existing RK3 runs (pre + stored long window), re-rendered; join gate waived (GATE_WAIVED)
+    b, fr = seg_pre_long("Q1a_64", a.lrf, a.pre, "pre-window RK3 from t = 0", "long window (stored)")
+    out.append(("Weak heater", "Weak-heater", "from_t0", L[3], "Weak heater", fr, ["wz", "T"], 31.5))
     # 7 hot bump: the stored long run (it starts at t = 0)
     b, fr = seg_pre_long("HOT_64", a.lrf, a.pre, "pre", "long run from t = 0 (stored)")
     out.append(("Hot bump", "Hot-bump", "from_t0", L[4], "Hot conduction bump", fr, ["wz", "T"], 21.0))
@@ -178,7 +180,7 @@ def _render(args):
     return out
 
 
-def caption(name, part, fr, field, fps, lim, box=True, gates=()):
+def caption(name, part, fr, field, fps, lim, box=True, gates=(), waiver=None):
     segs = []
     for f in fr:
         if not segs or segs[-1]["seg"] != f["seg"]:
@@ -199,6 +201,10 @@ def caption(name, part, fr, field, fps, lim, box=True, gates=()):
         lines.append("- %s: t = %.6g -> %.6g, %d frames; %s; %s (= %.4g .. %.4g h_RK3, h_RK3 = %.4g)." % (
             s["seg"], s["t_first"], s["t_last"], s["n"], meth, dtw, d[0] / s["h"], d[-1] / s["h"], s["h"]))
     for g in gates:
+        if waiver and not g["ok"]:
+            lines.append("Segment join at t = %.6g: %s (largest field change across the join = %.3g times one frame's "
+                         "change)." % (g["t"], waiver, g["max_ratio"]))
+            continue
         lines.append("Segment join at t = %.6g: continuity gate passed; %s (largest field change across the join = %.3g "
                      "of one frame's change; limit %g)." % (
                          g["t"], "the window continues from the earlier run's own state" if g["bit_equal"] else
@@ -214,7 +220,7 @@ def main():
     import argparse
     p = argparse.ArgumentParser()
     p.add_argument("out")
-    for k in ("lrf", "pre", "ark3", "q1a_window", "shc_ref", "shc_start", "shc_stock", "shv_ref", "shv_start", "shv_stock"):
+    for k in ("lrf", "pre", "ark3", "shc_ref", "shc_start", "shc_stock", "shv_ref", "shv_start", "shv_stock"):
         p.add_argument("--" + k.replace("_", "-"), required=True)
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--only", default=None)
@@ -238,9 +244,14 @@ def main():
             assert np.all(np.diff(tt) > 0), (slug, part, "frame times not increasing")
             g_ok, gates = gate_movie(fr)
             os.makedirs(os.path.join(a.out, "continuity"), exist_ok=True)
+            waiver = GATE_WAIVED.get(slug)
             with open(os.path.join(a.out, "continuity", "%s_%s.json" % (slug, part)), "w") as fh:
-                json.dump(dict(slug=slug, part=part, ok=g_ok, joins=gates), fh, indent=1)
-            if not g_ok:
+                json.dump(dict(slug=slug, part=part, ok=g_ok, joins=gates, waived_by_order=bool(waiver and not g_ok),
+                               waiver=waiver), fh, indent=1)
+            if not g_ok and waiver:
+                print("== %s %s: continuity gate refused (%s) but WAIVED by order: rendered, caption states the jump" % (
+                    slug, part, ", ".join("t %.6g ratio %s" % (g["t"], g.get("max_ratio")) for g in gates)), flush=True)
+            elif not g_ok:
                 with open(os.path.join(a.out, "FAILED_%s_%s.json" % (slug, part)), "w") as fh:
                     json.dump(dict(slug=slug, part=part, reason="continuity gate refused", joins=gates), fh, indent=1)
                 print("== %s %s: CONTINUITY GATE REFUSED (%s): not rendered" % (
@@ -280,7 +291,7 @@ def main():
                     sp = os.path.join(sdir, "%s_%s_%s_%s_t%s.png" % (slug, tag, part, lab, "%.4g" % tt[k]))
                     shutil.copyfile(os.path.join(fdir, "frame_%05d.png" % k), sp)
                     st.append(dict(tag=lab, frame=k, t=float(tt[k]), file=os.path.basename(sp)))
-                cap = caption(name, part, fr, f, fps, lim, box=slug in BOX_SLUGS, gates=gates)
+                cap = caption(name, part, fr, f, fps, lim, box=slug in BOX_SLUGS, gates=gates, waiver=waiver)
                 with open(os.path.join(cdir, "caption_%s_%s.txt" % (tag, part)), "w") as fh:
                     fh.write(cap + "\n")
                 shutil.rmtree(fdir)

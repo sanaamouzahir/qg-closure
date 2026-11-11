@@ -191,3 +191,10 @@ a seam > 10x -> refused, not rendered, FAILED json, rc 3; all earlier checks (no
 **Estimates.** KH ARK3: ~4,420 steps at the measured 0.12-0.16 s/step (64^3, L40S) = 9-12 min alone; with the two other
 processes on the same GPU, under ~45 min: fits one 3 h job, not split (resume per frame covers preemption). Weak-heater
 window: 4040 steps x ~37 ms = ~3 min (+ 1011 frame writes, 10.6 GB). TGC: ~2,240 ARK3 steps.
+- **D6b (10 Nov late, Sanaa's order): weak-heater window re-run DROPPED.** Not submitted anywhere (the only trace, a
+  4-step CPU smoke call inside smoke job 28649056, was cancelled while that job was still PENDING, 0 elapsed). vwin.py is
+  kept in the tree (the lane guard refuses deletions) but no job runs it. The weak-heater movie uses the existing joined output (pre-run + stored window). vortfinal records its gate
+  (refused, ratio ~250) and WAIVES it for this one movie only (GATE_WAIVED). The caption states the cause: the stored
+  frames come from the archived run with a different flux (WENO5-Z), so there is a jump at the join, with the measured
+  ratio. Every other join stays gated (refused -> not rendered, FAILED json, rc 3; tested on a bad high-q Taylor-Green
+  seam). The GPU job keeps only KH (ARK3 0 -> 16.94, no join) + the low-q Taylor-Green. The render is CPU only.

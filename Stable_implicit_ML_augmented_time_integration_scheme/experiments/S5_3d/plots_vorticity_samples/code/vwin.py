@@ -1,4 +1,6 @@
-"""vwin.py -- the weak-heater movie window re-run from the pre-run's OWN state (11 Nov fix; incident: the movie joined
+"""NOT USED -- dropped by Sanaa's order (10 Nov): no job runs this; the weak heater keeps its joined output.
+
+vwin.py -- the weak-heater movie window re-run from the pre-run's OWN state (11 Nov fix; incident: the movie joined
 the pre-run onto the stored window, whose start state came from the archived WENO5-Z run: seam rho_u rel l2 0.22 vs a
 one-frame change of 1e-3).  One solver for the whole movie: the pre-run's (= the long run's production numerics).
 
