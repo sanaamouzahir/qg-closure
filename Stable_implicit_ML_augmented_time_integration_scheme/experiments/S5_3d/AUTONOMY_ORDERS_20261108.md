@@ -379,3 +379,5 @@ Job 28640481 COMPLETED 0:0 (2h25m). 404 steps, assembly wrote 2608 records in 30
   built on a CPU node (by design). Low-q TG ARK3 ran 4 real steps on CPU from t = 0 (acoustic CFL 0.444 vs estimate 0.46,
   no halvings). Plans OK on the real inputs. test_vmfinal ALL OK (32 checks). NOT submitted: the GPU job waits for
   Sanaa's go; the render goes in only after the GPU job has COMPLETED.
+
+- Training 28653738 started on node3205. The movie GPU job **28654466** (vmark3, tree e151de14) was submitted after it, on mit_normal_gpu by Sanaa's order: KH ARK3 0 to 16.94 with no join, plus low-q TGV, as two processes on one L40S with no preallocation. No chain: the render goes in only after vmark3 COMPLETES.
