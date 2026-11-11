@@ -274,7 +274,20 @@ def merge(a):
     rows = []
     for p in sorted(glob.glob(os.path.join(a.out, "rows_*.jsonl"))):
         with open(p) as fh:
-            rows += [json.loads(ln) for ln in fh if ln.strip()]
+            for ln in fh:
+                if not ln.strip():
+                    continue
+                try:
+                    rows.append(json.loads(ln))
+                except ValueError:                        # a line cut by a kill (scancel / preemption)
+                    print("merge: skipped a partial line in %s" % p)
+    seen, uniq = set(), []
+    for r in rows:                                        # a record re-done after a partial line: keep the first
+        if r.get("path") in seen:
+            continue
+        seen.add(r.get("path"))
+        uniq.append(r)
+    rows = uniq
     keys = []
     for r in rows:
         for k in r:
