@@ -33,6 +33,7 @@ def main():
     ap.add_argument("--pred", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--lsq", required=True)
+    ap.add_argument("--case", required=True)     # nnj.case_of: ONE case per process
     a = ap.parse_args()
     import numpy as np
     import g10p as G1
@@ -41,7 +42,7 @@ def main():
     import jax.numpy as jnp
     import n2d3_names as DN
     os.makedirs(a.out, exist_ok=True)
-    rows = list(csv.DictReader(open(a.list)))
+    rows = [r for r in csv.DictReader(open(a.list)) if r["case"] == a.case]
     lsq = json.load(open(a.lsq))
     info, out = {}, []
     for case in sorted(set(r["case"] for r in rows)):
@@ -60,7 +61,7 @@ def main():
         print("[hq_scheme] %s: norm %s, w shape %s, per field %s, lsq %s, rel diff %s" % (
             case, info[case]["norm_fn"], w.shape, wf, ls, rel), flush=True)
         if rel is None or max(rel) > 1e-6:
-            json.dump(info, open(os.path.join(a.out, "norm_check.json"), "w"), indent=1)
+            json.dump(info, open(os.path.join(a.out, "norm_check_%s.json" % a.case), "w"), indent=1)
             print("[hq_scheme] STOP: production weights and least-squares weights disagree", flush=True)
             sys.exit(3)
         for r in [r for r in rows if r["case"] == case]:
@@ -87,9 +88,9 @@ def main():
                 row["sq_c_" + fn] = P.dot(C * M, C * M)
             out.append(row)
         print("[hq_scheme] %s: %d records in %.1f s" % (case, len(out), time.time() - t1), flush=True)
-    json.dump(info, open(os.path.join(a.out, "norm_check.json"), "w"), indent=1)
+    json.dump(info, open(os.path.join(a.out, "norm_check_%s.json" % a.case), "w"), indent=1)
     keys = list(out[0].keys())
-    with open(os.path.join(a.out, "scheme_norm_per_record.csv"), "w", newline="") as fh:
+    with open(os.path.join(a.out, "scheme_norm_per_record_%s.csv" % a.case), "w", newline="") as fh:
         wr = csv.DictWriter(fh, fieldnames=keys)
         wr.writeheader()
         for r in out:
