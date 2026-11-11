@@ -322,3 +322,22 @@ on a GPU with N2V2_DETERMINISTIC=1; A + B with the default 0.
   with the trainer loader), test_n2d3_inloop 41/41. slurm_rc_lint 0 findings. Deploy: overlay of s5_trees/e1823c11 + 44
   files (sha256 OK), full manifest 529 files OK, N2V2 code manifest OK on ORCD.
 - Declared, not changed: in-loop records' q_clean = the rate the stop read (D-rate); out-of-loop q_clean = plain rate.
+
+## D10. 11 Nov: select on the gate rate q_Phi (Sanaa's ruling, SETTLED); commit 1a020498, tree s5_trees/1a020498
+- Ruling: in the in-loop data the useful-pass window 0.4 <= q <= 1, k >= 2, is evaluated on q_Phi = q_gate (rhem3's uncapped
+  gate secant), not on the D-rate the stop reads; both record sets share one population definition (net off: q_Phi = the
+  plain rate). Supersedes D9's declaration "in-loop q_clean = the D-rate".
+- Generator (n2d3_core.py:319-327 Collector selects on q_gate when a net is in the loop; :343 rr q_sel; :599 records
+  q_clean = q_phi = q_gate, q_stop = q_D, select_rate 'q_phi'; :948 meta useful.select_rate; n2d3_names.py:18-24).
+  Unchanged: recording stop at first q > 1 (stop rate), floor 9e-10, budget 10 even, split by step, Newton labels.
+- Trainer: n2v2_data.py:105-128 is_loop / q_select (in-loop -> q_gate, out -> q_clean) used by train_filter;
+  n2v2_train.py:108 weight_of, :275 group_keys q band, :404 loss-share q band, :783 manifest select_rate; n2v2.py:189,
+  :324 INLOOP_CHANGES / COMBINE.json select_rate. The net's input (raw4_clean) is NOT changed.
+- Reported, not changed: in-loop raw4 / raw4_clean (the q input channel) and the scalars rate / q_in / q_in_clean are
+  built at q_D; the net at run time is fed g7_q_in(q_gate) (recorded as q_in_net). Needs a ruling.
+- Tests (laptop, one file at a time): test_n2d3_inloop 45/45 (new: no net byte-identical to 47460e5e, arrays + scalars;
+  Collector q_D 0.3 / q_Phi 0.6 selected, q_D 0.6 / q_Phi 0.3 and q_D 0.7 / q_Phi 1.2 not; toy-net run_step 88 passes,
+  every flag = window on q_gate, 1 pass with q_D out / q_Phi in selected, 0 reverse), test_n2v2_inloop 33/33,
+  test_n2v2 101/101, test_rhem3_g10p_merge 47/47, test_n2d3 85/85 (with the trainer loader).
+- Deploy: s5_trees/1a020498 = overlay of s5_trees/47460e5e + 10 files (sha256 OK), rest 520 OK, full manifest 530 OK.
+  Submit lines in INLOOP_PLAN_20261111.md now name tree 1a020498. Nothing submitted; jobs 28662367 / 28664342 untouched.

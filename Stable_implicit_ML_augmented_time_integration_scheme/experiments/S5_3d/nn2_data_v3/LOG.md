@@ -191,3 +191,9 @@ Spec file not edited (lanes never edit specs): these rulings resolve open choice
 - n2d3_inloop.slurm: mit_normal_gpu, 3 h, requeue, USR1 600, exclude node3006,node4207,node4203; P = min(memory P, 4).
 - test_n2d3_inloop's no-net reference moved 86eeec09 -> 09158701 (the merged no-polish rule adds target scalars).
   Tests: test_n2d3_inloop 41/41, test_n2d3 82/82. Plan: ../nn2_retrain_v2/INLOOP_PLAN_20261111.md.
+
+## D9. 11 Nov: in-loop selection on the gate rate q_Phi (Sanaa's ruling, SETTLED); commit 1a020498, tree s5_trees/1a020498
+- With a net in the loop the Collector's useful window [0.4, 1], k >= 2, reads q_gate (uncapped gate secant), not the
+  D-rate; the recording stop (first q > 1), floor, budget, split and label rules are the scheme's / unchanged. In-loop
+  records: q_clean = q_phi = q_gate, q_stop = q_D, select_rate 'q_phi' (q_d, q_in_net kept). No net: records
+  byte-identical to 47460e5e (test_n2d3_inloop 45/45). Details: nn2_retrain_v2/LOG.md D10.

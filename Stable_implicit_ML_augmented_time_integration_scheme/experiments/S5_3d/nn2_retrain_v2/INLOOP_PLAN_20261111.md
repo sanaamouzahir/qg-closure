@@ -1,7 +1,7 @@
 # NN2 in-loop round: plan (11 Nov 2026)
 
-Prepared, NOT submitted. Code: branch `nn2-inloop-round-20261111`, commit `47460e5e`.
-Tree: `s5_trees/47460e5e`. It is an overlay of `e1823c11` plus 44 changed files. The full manifest has 529 files, all sha256 OK.
+Prepared, NOT submitted. Code: branch `nn2-inloop-round-20261111`, commit `1a020498` (select on q_Phi, ruling 11 Nov).
+Tree: `s5_trees/1a020498`. It is an overlay of `s5_trees/47460e5e` plus the 10 files changed 47460e5e..1a020498 (all sha256 OK); the other 520 files re-checked OK; the full manifest has 530 files, all sha256 OK. `s5_trees/47460e5e` is superseded: do not submit from it.
 
 ## What the round changes relative to out of loop (one change, declared)
 
@@ -10,13 +10,14 @@ Tree: `s5_trees/47460e5e`. It is an overlay of `e1823c11` plus 44 changed files.
 - **Fit and select sets:** fit = train + train_loop; select = select + select_loop. The source is the spec, NN2_RETRAIN_V2 C5 / A7 ("records made with the out-of-loop net in the attempt and in every piece; fit = train + train_loop, select = select + select_loop; warm start from the out-of-loop net (its constants), lr / 3, epochs / 2; ... fresh-init fallback"). So the out-of-loop records ARE included.
 - **Initialisation:** warm from the parent, with the parent's constants and sigma. The fresh-init fallback follows the spec.
 - **Stop rule with the net on:** the stop reads D = d + c. This is **Sanaa's ruling of 11 Nov, SETTLED**. It is the job input `N2D3_V3_NET_STOP_READS`, default `D`.
+- **Useful-pass selection with the net on: the GATE rate q_Phi. Sanaa's ruling of 11 Nov, SETTLED.** The window 0.4 <= q <= 1, pass >= 2, is evaluated on q_Phi = q_gate (the uncapped gate secant: |d_k| / |D_(k-1)| after a plain pass, |d_k + c_(k-1)| / |D_(k-1)| after a net pass), not on the D-rate. With the net off q_Phi equals the out-of-loop plain rate |d_k| / |d_(k-1)|, so both data sets share one population definition. Unchanged: the recording stop at the solve's first q > 1 (the scheme's own stop rate, D), the floor exclusion 9e-10, up to 10 per step evenly spread, split by whole step, the Newton label rule. The trainer filters, weights and q-bands in-loop records on q_gate (`n2v2_data.q_select`), out-of-loop records on q_clean. Every in-loop record carries `select_rate='q_phi'`, `q_clean = q_phi = q_gate`, `q_stop = q_D`, `q_d`, `q_in_net`; folder meta `useful.select_rate`; train manifest / COMBINE.json `select_rate`.
 - Nothing else changes.
 
 ## Order (NO dependency chains: submit each job only after the previous one has passed)
 
 Common:
 ```
-T=/home/sanaamz/s5_trees/47460e5e/Stable_implicit_ML_augmented_time_integration_scheme
+T=/home/sanaamz/s5_trees/1a020498/Stable_implicit_ML_augmented_time_integration_scheme
 NET=/orcd/pool/005/sanaamz/S5_3d/nn2_retrain_v2/run_v22_out/pool/models/n2v2_out
 ```
 
@@ -32,13 +33,13 @@ python3 -c "import json;m=json.load(open('$NET/manifest.json'));print(m['complet
 
 **1a. CPU dry run of the generator** (the existing dry run, now also covering the sha pin and the in/_loop layout). It can run any time.
 ```
-O=/orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/dry_47460e5e; mkdir -p $O/log && cd $T/experiments/S5_3d/nn2_data_v3 && sbatch -p mit_preemptable --exclude=node3006,node4207,node4203 -o $O/log/%x.%j.log --export=ALL,N2D3_WHICH=pilot,N2D3_NET=none,N2D3_OUT=$O,S5_CODE_ROOT=$T n2d3_dry.slurm
+O=/orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/dry_1a020498; mkdir -p $O/log && cd $T/experiments/S5_3d/nn2_data_v3 && sbatch -p mit_preemptable --exclude=node3006,node4207,node4203 -o $O/log/%x.%j.log --export=ALL,N2D3_WHICH=pilot,N2D3_NET=none,N2D3_OUT=$O,S5_CODE_ROOT=$T n2d3_dry.slurm
 ```
 Pass: `== DRY worst rc 0`, including "pinned sha mismatch refused" and "net run assembled under in/<split>_loop".
 
 **1b. CPU smoke of the whole in-loop chain on toy data** (toy parent, toy in-loop records, combine, train_in, evalnets, report). It can run any time.
 ```
-O=/orcd/pool/005/sanaamz/S5_3d/nn2_retrain_v2/dry_inloop_47460e5e; mkdir -p $O && cd $T/experiments/S5_3d/nn2_retrain_v2 && sbatch -o $O/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,DRY_OUT=$O n2v2_inloop_dry.slurm
+O=/orcd/pool/005/sanaamz/S5_3d/nn2_retrain_v2/dry_inloop_1a020498; mkdir -p $O && cd $T/experiments/S5_3d/nn2_retrain_v2 && sbatch -o $O/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,DRY_OUT=$O n2v2_inloop_dry.slurm
 ```
 Pass: `== ALL OK`.
 
@@ -84,5 +85,6 @@ O=/orcd/pool/005/sanaamz/S5_3d/nn2_retrain_v2/run_v22_inloop; mkdir -p $O/log $O
 
 ## Open / to note
 
-- Records made with the net carry `q_clean` = the rate the stop read, which is the D-based rate (ruling 11 Nov). The features use the same q. The rate the net was fed is recorded beside it as `q_in_net` (LOG D5m of nn2_data_v3). The trainer's clean-q filters therefore read the D-rate on in-loop records and the plain rate on out-of-loop records. This is declared here and not changed.
+- SETTLED (Sanaa 11 Nov): in-loop records are selected, filtered, weighted and q-banded on q_Phi = q_gate (above). Superseded: the earlier declaration that in-loop q_clean is the D-rate.
+- REPORTED, not changed (input channel): on in-loop records the trainer's q INPUT is `raw4_clean` (= `raw4`), which the generator builds at the stop's rate q_D (n2d3_core.record_arrays -> features_3d raw_consts at r['q']); the scalars `rate`, `q_in`, `q_in_clean` are also from q_D. At run time the net is fed q_in = g7_q_in(q_gate) (= q_Phi after a plain pass, min(1, q_Phi) after a net pass), recorded as `q_in_net` (net-on passes only). Out of loop the two coincide. A ruling is needed on whether the in-loop input channel should be rebuilt at g7_q_in(q_gate).
 - The records count of the in-loop set is unknown until job 2 ends. The wall estimate for job 3 scales with it.
