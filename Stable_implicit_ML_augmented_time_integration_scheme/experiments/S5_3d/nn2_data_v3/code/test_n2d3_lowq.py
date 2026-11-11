@@ -343,9 +343,79 @@ def task_script():
     fresh = "/orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_lowq_band"
     check("task script refuses run_reduced / run_full / run_pilot* / run_reduced_inloop as N2D3_OUT (%s) and accepts a "
           "fresh run_lowq_band" % hit, all(hit.values()) and not any(fnmatch.fnmatch(fresh, g) for g in globs))
-    check("task script: scorer step clearly marked, called once with --root/--steps of the new folder and HQ_FITS",
-          txt.count("hq_score_task.py --root \"$N2D3_OUT/trainer_root\"") == 1 and "STEP 6 SCORE" in txt and
-          "HQ_FITS" in txt)
+    sc = open(os.path.join(HERE, "n2d3_lowq_score.sh")).read()
+    check("task script: STEP 6 clearly marked, runs n2d3_lowq_score.sh with the checker rc; the scorer is called once "
+          "there, with --root/--steps of the new folder and the --fits FLAG",
+          "STEP 6 SCORE" in txt and "LOWQ_CHECK_RC=$rc5" in txt and "n2d3_lowq_score.sh" in txt and
+          sc.count('hq_score_task.py --root "$N2D3_OUT/trainer_root"') == 1 and '--fits "$HQ_FITS"' in sc)
+    score_stub()
+
+
+STUB = '''import argparse, json, os, sys
+# stub of task (a)'s hq_score_task.py (873da6c0) CLI: the same arguments and the same m7 refusal off run_reduced
+ap = argparse.ArgumentParser()
+ap.add_argument("--root", required=True); ap.add_argument("--steps", required=True); ap.add_argument("--out", required=True)
+ap.add_argument("--stages", default="scan,pred,scheme,tables,check"); ap.add_argument("--limit", type=int, default=0)
+ap.add_argument("--fits", default=None)
+a = ap.parse_args()
+os.makedirs(a.out, exist_ok=True)
+json.dump(dict(argv=sys.argv[1:], fits=a.fits, env_fits=os.environ.get("HQ_FITS")), open(os.path.join(a.out, "stub_call.json"), "w"))
+main_root = os.path.normpath(a.root).replace(os.sep, "/").endswith("nn2_data_v3/run_reduced/trainer_root")
+if not main_root and not a.fits:
+    print("[hq_score] REFUSED: --root is not the main run_reduced records and no --fits given"); sys.exit(2)
+sys.exit(0)
+'''
+
+
+def score_stub():
+    """runs the REAL n2d3_lowq_score.sh against a stub scorer with a's CLI rule: --fits passed; gate on a's rc_check.txt"""
+    sh = shutil.which("bash")
+    if sh is None:
+        check("score step against a stub (SKIP: no bash)", True)
+        return
+    t = tempfile.mkdtemp(prefix="lowq_sc_")
+    try:
+        hq, aout = os.path.join(t, "hq"), os.path.join(t, "a_out")
+        os.makedirs(hq)
+        os.makedirs(os.path.join(aout, "tables"))
+        open(os.path.join(hq, "hq_score_task.py"), "w").write(STUB)
+        fits = os.path.join(aout, "tables", "fits.json")
+        open(fits, "w").write('{"beta_f": [1, 2, 3, 4, 5]}')
+        u = lambda p: p.replace("\\", "/")                                        # noqa: E731
+
+        def run(case, rc_check, check_rc="0"):
+            out = os.path.join(t, "b_" + case)
+            os.makedirs(os.path.join(out, "trainer_root"))
+            arc = os.path.join(aout, "rc_check.txt")
+            if rc_check is None:
+                if os.path.exists(arc):
+                    os.remove(arc)
+            else:
+                open(arc, "w").write(rc_check + "\n")
+            e = dict(os.environ, N2D3_OUT=u(out), PY=u(sys.executable), SEG="t", LOWQ_CHECK_RC=check_rc, HQ_CODE=u(hq),
+                     HQ_FITS=u(fits), N2D3_LOWQ_FITS_WAIT_S="0")
+            r = subprocess.run([sh, u(os.path.join(HERE, "n2d3_lowq_score.sh"))], capture_output=True, text=True, env=e)
+            call = os.path.join(out, "score", "stub_call.json")
+            return r.returncode, (json.load(open(call)) if os.path.exists(call) else None), r.stdout
+        rc, call, so = run("ok", "0")
+        check("score step, a's rc_check 0: the scorer ran with --fits <a's fits.json> (argv %s), rc %d, done marker" % (
+            call and call["argv"], rc), rc == 0 and call is not None and call["fits"] == u(fits) and
+            "--fits" in call["argv"] and os.path.exists(os.path.join(t, "b_ok", "score", "LOWQ_SCORE_DONE")) and
+            os.path.exists(os.path.join(t, "b_ok", "score", "fits_provenance.txt")))
+        rc, call, so = run("afail", "4")
+        check("score step, a's rc_check 4: refused, scorer not called, rc %d (want 10)" % rc, rc == 10 and call is None)
+        rc, call, so = run("amissing", None)
+        check("score step, a's rc_check absent (wait 0): refused, scorer not called, rc %d (want 10)" % rc,
+              rc == 10 and call is None)
+        rc, call, so = run("bfail", "0", check_rc="9")
+        check("score step, b's own checker rc 9: scorer not called, rc %d (want 9)" % rc, rc == 9 and call is None)
+        e = dict(os.environ, N2D3_OUT=u(os.path.join(t, "b_unwired")), PY=u(sys.executable), LOWQ_CHECK_RC="0")
+        e.pop("HQ_CODE", None)
+        e.pop("HQ_FITS", None)
+        r = subprocess.run([sh, u(os.path.join(HERE, "n2d3_lowq_score.sh"))], capture_output=True, text=True, env=e)
+        check("score step unwired (no HQ_CODE / HQ_FITS): rc %d (want 10)" % r.returncode, r.returncode == 10)
+    finally:
+        shutil.rmtree(t, ignore_errors=True)
 
 
 if __name__ == "__main__":

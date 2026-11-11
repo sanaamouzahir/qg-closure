@@ -643,6 +643,8 @@ def record_scalars(plan, s, r, tinfo, extra, sid, j):
         sc.update(q_band_open=True, q_band_rule="%g < q_Phi < %g (open), k >= %d, |d_k| / nu > %g" % (
                       band[0], band[1], NM.K_MIN, NM.FLOOR_DROP),
                   q_phi=q, q_D=q, q_d=q, select_rate=SELECT_RATE_OUT, pass_index=int(r["k"]),
+                  q_identity="no net: q_Phi = q_D = q_d = q by construction (one value under three names; the "
+                             "independent check of q against the stored d_k is the scorer's)",
                   label_route=tinfo.get("route"), label_ok=bool(tinfo.get("ok", True)), label_status=sc["target_status"],
                   max_abs_d_f=mdf.tolist(), max_abs_d_prev_f=mdp, n_fields=int(mdf.size))
     sc.update({k: v for k, v in extra.items() if k not in sc})

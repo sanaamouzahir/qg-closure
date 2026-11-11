@@ -6,8 +6,11 @@ and the assembled trainer root; writes
   <out>/lowq/lowq_steps.csv      one row per finished step: outcome, records, dropped, solves, walls, peak memory
   <out>/lowq/LOWQ_CHECK.json     the checks, counts, the last clean record, rc
 Checks (each record): the scalars carry the band keys; lo < q_phi < hi (open) and q_phi = q_D = q_clean; k >= 2;
-|d_k| / nu > floor drop; max_abs_d_f = the stored sd (two paths: the record's d_k on the host in float64 vs
-pass_channels' own sd); every scalar number and every array finite; arrays right-shaped (sd / su length = n_fields,
+|d_k| / nu > floor drop; max_abs_d_f = the stored sd (a CONSISTENCY check: both are max|d_k| of the same host array;
+the independent check, production |d_k| vs the scalar nd, is the scorer's (task a) check stage).  q_phi = q_D = q_d is
+one value under three names out of loop (q_identity), not checked here.  Deadline completeness: the planned steps (the
+plan with the job options) vs the finished ones, per cell, with the unstarted sids; a step error file counts as a
+violation; every scalar number and every array finite; arrays right-shaped (sd / su length = n_fields,
 x19 leading dim 19, y columns same shape as the state).  Assembled: every record linked once; meta.json useful band.
 rc: 0 OK; 9 a non-finite number (the finite guard); 5 a band / key / shape / count violation; 2 bad input
     python -B n2d3_lowq_check.py --out <N2D3_OUT> [--no-big]   (--no-big: skip x19 / y_fd* finiteness)"""
@@ -93,8 +96,6 @@ def check(out, big=True, log=print):
                     q = float(sc["q_phi"])
                     if not (lo < q < hi):
                         bad.append(("V", "q_phi %r outside (%g, %g)" % (q, lo, hi)))
-                    if not (sc["q_D"] == q and sc["q_clean"] == q and sc["q_d"] == q):
-                        bad.append(("V", "q_phi / q_D / q_clean differ"))
                     if int(sc["k"]) < NM.K_MIN or int(sc["pass_index"]) != int(sc["k"]):
                         bad.append(("V", "pass index %r" % sc["k"]))
                     if not float(sc["nd"]) / float(sc["nu"]) > NM.FLOOR_DROP:
@@ -117,7 +118,7 @@ def check(out, big=True, log=print):
                     if sdv.shape != mdf.shape or int(sc["n_fields"]) != sdv.size:
                         bad.append(("V", "sd shape %s vs max_abs_d_f %s" % (sdv.shape, mdf.shape)))
                     elif not np.allclose(sdv, np.maximum(mdf, 1e-300), rtol=1e-12, atol=0.0):
-                        bad.append(("V", "max_abs_d_f != stored sd (two paths)"))
+                        bad.append(("V", "max_abs_d_f != stored sd (consistency)"))
                 if big and "x19" in z.files and "y_fd_tight" in z.files:
                     x, y = z["x19"].shape, z["y_fd_tight"].shape
                     if x[0] != 19 or z["y_fd"].shape != y or ("su" in z.files and z["su"].size != int(sc.get("n_fields", -1))):
@@ -135,6 +136,23 @@ def check(out, big=True, log=print):
             rows[-1]["file"] = f
     for ep in sorted(glob.glob(os.path.join(out, "errors", "*.error.json"))):
         res["steps_with_errors"].append(os.path.basename(ep))
+    if res["steps_with_errors"]:
+        res["n_violation"] += 1
+        res["problems"].append("%d step error file(s): %s" % (len(res["steps_with_errors"]), res["steps_with_errors"][:5]))
+    # deadline completeness: planned (the plan under the same job options) vs finished, per cell
+    done = set(r["sample"] for r in srows)
+    try:
+        plan = K.plan_list("reduced")
+    except Exception as ex:                                # noqa: BLE001
+        plan = []
+        res["problems"].append("plan not readable: %s" % ex)
+    res["n_planned"] = len(plan)
+    res["n_done"] = len(done)
+    res["unstarted"] = {}
+    for r in plan:
+        if r["sid"] not in done:
+            res["unstarted"].setdefault("%s|N%d|%s" % (r["case"], int(r["N"]), r["split"]), []).append(r["sid"])
+    res["n_unstarted"] = sum(len(v) for v in res["unstarted"].values())
     # the assembled trainer root (n2d3.py assemble): every record once, meta's band
     root = os.path.join(out, "trainer_root", NM.PHASE)
     n_as = 0
@@ -166,13 +184,19 @@ def check(out, big=True, log=print):
     res["per_cell"] = {}
     for r in srows:
         key = "%s|N%d|%s" % (r["case"], int(r["N"]), r["split"])
-        c = res["per_cell"].setdefault(key, dict(steps=0, records=0, dropped=0))
+        c = res["per_cell"].setdefault(key, dict(steps=0, records=0, dropped=0, planned=0))
         c["steps"] += 1
         c["records"] += int(r["n_records"])
         c["dropped"] += int(r["n_dropped"])
+    for r in plan:
+        key = "%s|N%d|%s" % (r["case"], int(r["N"]), r["split"])
+        res["per_cell"].setdefault(key, dict(steps=0, records=0, dropped=0, planned=0))["planned"] += 1
+    for key, c in res["per_cell"].items():
+        c["unstarted"] = res["unstarted"].get(key, [])
     K.wjson(os.path.join(od, "LOWQ_CHECK.json"), res)
-    log("lowq check: %d steps, %d records (%d assembled), non-finite %d, violations %d, step errors %d -> rc %d" % (
-        res["n_steps"], res["n_records"], n_as, res["n_nonfinite"], res["n_violation"], len(res["steps_with_errors"]),
+    log("lowq check: %d of %d planned steps done (%d unstarted at the deadline), %d records (%d assembled), "
+        "non-finite %d, violations %d, step errors %d -> rc %d" % (
+        res["n_steps"], res["n_planned"], res["n_unstarted"], res["n_records"], n_as, res["n_nonfinite"], res["n_violation"], len(res["steps_with_errors"]),
         res["rc"]))
     for p in res["problems"][:20]:
         log("  PROBLEM " + p)

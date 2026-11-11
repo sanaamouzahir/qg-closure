@@ -11,6 +11,8 @@
 #   N2D3_LOWQ_GEN_S=4800 (no new step starts after this many seconds; unfinished steps resume on a re-run)
 #   N2D3_PLAN_ONLY='sid,...' (smoke)  N2D3_LOWQ_CHECK_BIG=1 (finite guard reads x19 / y_fd* too)
 #   scorer (STEP 6): HQ_CODE, HQ_FITS (task a's tables/fits.json: damping / rescale fitted on the MAIN train split),
+#   HQ_A_OUT (task a's output folder; default: two levels above HQ_FITS) -- b scores ONLY after <HQ_A_OUT>/rc_check.txt
+#   exists and reads 0 (task a's own finite check passed; fits.json is then complete), else rc 10;
 #   N2D3_LOWQ_FITS_WAIT_S=3600, LOWQ_SCORE_ARGS (extra args, e.g. '--limit 2' in a smoke), N2D3_LOWQ_SCORE=skip
 #   (smoke without the scorer: rc 10 is NOT returned, the skip is logged); the scorer's own env (TRAINER_TREE,
 #   DATA_TREE, MODEL, LSQ, NSHARD, HQ_MEM_FRACTION, PY) comes from the task env file.
@@ -107,36 +109,13 @@ echo "== check rc $rc5  ($(( TC - TG )) s)"
 w=$rk; for r in $ra $rs $rc5; do [ $r -gt $w ] && w=$r; done
 # ======================================================================================================================
 # ---- 6. SCORE: task (a)'s scorer on the new records (both norms), in this process sequence.  INTEGRATOR: this is the
-#      one wiring point.  Contract (a/READY.txt): $PY $HQ_CODE/hq_score_task.py --root <b>/trainer_root --steps <b>/steps
-#      --out <b>/score with HQ_FITS=<task a out>/tables/fits.json (beta_f, alpha_f from the MAIN train split, never refitted
-#      on b's records).  task (a) runs concurrently: wait (poll 60 s) up to N2D3_LOWQ_FITS_WAIT_S for its fits.json.
+#      one wiring point, in n2d3_lowq_score.sh: $PY $HQ_CODE/hq_score_task.py --root <b>/trainer_root --steps <b>/steps
+#      --out <b>/score --fits <task a out>/tables/fits.json (beta_f, alpha_f from the MAIN train split, never refitted on
+#      b's records), only after task a's rc_check.txt reads 0 (poll 60 s up to N2D3_LOWQ_FITS_WAIT_S), else rc 10.
 # ======================================================================================================================
 rc6=0
-if [ "${N2D3_LOWQ_SCORE:-run}" = "skip" ]; then
-  echo "== STEP 6 SCORE: SKIPPED by N2D3_LOWQ_SCORE=skip (smoke only)"
-elif [ $rc5 -ne 0 ]; then
-  echo "== STEP 6 SCORE: not run (the checker failed rc $rc5)"
-elif [ -f "$N2D3_OUT/score/LOWQ_SCORE_DONE" ]; then
-  echo "== STEP 6 SCORE: done earlier ($N2D3_OUT/score/LOWQ_SCORE_DONE): skipped"
-elif [ -z "${HQ_CODE:-}" ] || [ ! -f "${HQ_CODE:-/nonexistent}/hq_score_task.py" ] || [ -z "${HQ_FITS:-}" ]; then
-  echo "== STEP 6 SCORE: NOT WIRED (HQ_CODE=${HQ_CODE:-unset}, HQ_FITS=${HQ_FITS:-unset}): rc 10"; rc6=10
-else
-  WAIT=${N2D3_LOWQ_FITS_WAIT_S:-3600}; t=0
-  while [ ! -s "$HQ_FITS" ] && [ $t -lt $WAIT ]; do sleep 60 & PIDS=$!; wait $PIDS; PIDS=""; t=$((t + 60)); done
-  if [ ! -s "$HQ_FITS" ]; then
-    echo "== STEP 6 SCORE: task a's fits $HQ_FITS did not appear in $WAIT s: rc 10"; rc6=10
-  else
-    mkdir -p "$N2D3_OUT/score"
-    cp "$HQ_FITS" "$N2D3_OUT/score/fits_used.json"
-    sha256sum "$HQ_FITS" "$HQ_CODE"/*.py > "$N2D3_OUT/score/scorer_sha.txt"
-    echo "== STEP 6 SCORE $(date) (fits waited $t s): $PY $HQ_CODE/hq_score_task.py --root $N2D3_OUT/trainer_root --steps $N2D3_OUT/steps --out $N2D3_OUT/score ${LOWQ_SCORE_ARGS:-}"
-    HQ_FITS=$HQ_FITS $PY -B $HQ_CODE/hq_score_task.py --root "$N2D3_OUT/trainer_root" --steps "$N2D3_OUT/steps" \
-      --out "$N2D3_OUT/score" ${LOWQ_SCORE_ARGS:-} > "$N2D3_OUT/log/score_$SEG.log" 2>&1 &
-    PIDS=$!; wait $PIDS; rc6=$?; PIDS=""
-    tail -15 "$N2D3_OUT/log/score_$SEG.log"
-    [ $rc6 -eq 0 ] && date > "$N2D3_OUT/score/LOWQ_SCORE_DONE"
-  fi
-fi
+LOWQ_CHECK_RC=$rc5 PY=$PY SEG=$SEG bash $C/n2d3_lowq_score.sh &
+PIDS=$!; wait $PIDS; rc6=$?; PIDS=""
 echo "== STEP 6 SCORE rc $rc6  ($(( $(date +%s) - TC )) s)"
 [ $rc6 -gt $w ] && w=$rc6
 echo "== task b walls: generation $(( TG - T0 )) s, assemble+check $(( TC - TG )) s, total $(( $(date +%s) - T0 )) s"
