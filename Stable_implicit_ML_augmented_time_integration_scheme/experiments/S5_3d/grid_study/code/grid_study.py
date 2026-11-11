@@ -40,7 +40,9 @@ for _p in (SI, os.path.join(S5, "code"), os.path.join(S5, "smooth_flux_cmp", "co
         sys.path.insert(0, _p)
 os.environ.setdefault("INTEGRATORS_EXPERIMENTS", EXP)
 
-P3 = os.path.join(EXP, "P3_physics_variety", "cases")
+# the base experiments (E6 / E17 / X3 / P3 setups): INTEGRATORS_EXPERIMENTS, as the comparison jobs set it (ltj_body.sh:
+# the main checkout's experiments/), else this tree's
+P3 = os.path.join(os.environ.get("INTEGRATORS_EXPERIMENTS") or EXP, "P3_physics_variety", "cases")
 TGV_DIR = os.path.join(P3, "TGV_M0.35_dT0.5_g1.667_kappa0.05T3_mu1e-6", "runs", "N64_t4.5", "setup")
 KH_DIR = os.path.join(P3, "KH_dU1_Th4_Tc1_a0.03_g1.667_kappa3e-3T3_mu1e-6", "runs", "N64_t2.0", "setup")
 # d of the smooth flux: the 64^3 study's own reference records (ORCD .../halves_fullT_vs_ark3_3d/reference/<case>.json,
@@ -391,7 +393,8 @@ def run(a):
     info.update(schedule={k: v for k, v in sch.items() if k != "samples"}, samples=sch["samples"],
                 code_sha256=sha_file(__file__), commit=os.environ.get("GS_COMMIT"), device=str(jax.devices()[0]), tag=tag,
                 env={k: os.environ.get(k) for k in ("XLA_PYTHON_CLIENT_PREALLOCATE", "XLA_PYTHON_CLIENT_MEM_FRACTION",
-                                                      "XLA_FLAGS", "S5_SOLVE_TOL", "GS_TREE", "SLURM_JOB_ID")},
+                                                      "XLA_FLAGS", "S5_SOLVE_TOL", "GS_TREE", "SLURM_JOB_ID",
+                                                      "INTEGRATORS_EXPERIMENTS", "GS_MAIN_COMMIT")},
                 rules=dict(dt="nested: 32^3 counts x N/32; dt_32 = %g (1/32) / %g, landing on t0 and T" % (
                     CFL_TARGET, CASES[case]["smax_bound"]),
                     start="analytic t = 0 initial condition at N^3, spun up by the same ARK3 to t0",

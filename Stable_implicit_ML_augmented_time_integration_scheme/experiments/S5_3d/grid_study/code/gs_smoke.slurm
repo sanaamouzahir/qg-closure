@@ -14,7 +14,10 @@ set -uo pipefail
 export XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_FLAGS="${XLA_FLAGS:-} --xla_gpu_deterministic_ops=true"
 unset XLA_PYTHON_CLIENT_MEM_FRACTION JAX_PLATFORMS
 export GS_TREE=$HOME/s5_trees/611337bb/Stable_implicit_ML_augmented_time_integration_scheme
-export INTEGRATORS_EXPERIMENTS=$GS_TREE/experiments S5_SOLVE_TOL=1e-12
+MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme          # base modules + P3 setups, as ltj_body.sh
+export INTEGRATORS_EXPERIMENTS=$MAIN/experiments S5_EXPERIMENTS=$MAIN/experiments S5_SOLVE_TOL=1e-12
+export HFA_MAIN_ROOT=$MAIN HFA_MAIN_EXPERIMENTS=$MAIN/experiments
+export GS_MAIN_COMMIT=$(git -C "$MAIN" rev-parse HEAD 2>/dev/null || echo unknown)
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
 [ -x "$PY" ] || { echo "STOP: no python at $PY"; exit 4; }
 OUT=/orcd/pool/005/sanaamz/S5_3d/grid_study/smoke_${SLURM_JOB_ID}
