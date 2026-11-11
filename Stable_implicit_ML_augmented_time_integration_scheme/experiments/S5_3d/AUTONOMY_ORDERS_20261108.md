@@ -315,3 +315,6 @@ resume from markers), --exclude=node3006,node4207, no preallocation / no memory 
   (P = min(memory P, N2D3_P_OVERRIDE or P_THROUGHPUT = 4), applied before the case split; never more than P started),
   tree s5_trees/09158701 (full manifest 476 OK). The running segment 28640481 is not restarted; its second segment
   (requeue or resubmit) runs on tree 09158701 with P 4.
+
+## 10 Nov 20:50 EST: reduced NN2 data v3 assembly done
+Job 28640481 COMPLETED 0:0 (2h25m). 404 steps, assembly wrote 2608 records in 30 folders: train 1202, select 291, test_both 274, test_rung 841. trainer_root = /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_reduced/trainer_root (61G). No training submitted.
