@@ -193,7 +193,7 @@ def run(a):
     H._CUR["start_err"] = None
     extra = dict(case=case_name, arm=key, arm_id=key, arm_words=spec["words"], M=M, N=N, net=ninfo,
                  substep_net=spec["substep_net"], preset=PRESET, code_commit=tree_commit(),
-                 job=os.environ.get("SLURM_JOB_ID"), node=os.environ.get("SLURMD_NODENAME"), device=str(jax.devices()[0]),
+                 job=os.environ.get("SLURM_JOB_ID"), node=os.environ.get("SLURMD_NODENAME"), device=H.C.device(),
                  solve_tol=os.environ.get("S5_SOLVE_TOL"), reference=dict(
                      record=(H.ref_json(env("G10P_SRC_OUT"), case_name) if not a.toy16 else None),
                      record_sha256=rrec.get("_record_sha256"), base_dir=rrec.get("base_dir"), c_base=rrec.get("c_base"),
