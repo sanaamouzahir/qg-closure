@@ -177,6 +177,10 @@ def default_unchanged():
             check("(1) %s exercises fallback pieces (%d) and rejected full attempts (%d)" % (
                 name, len(b[0].piece_log), sum(1 for s in b[4].solves if s["kind"] == "full" and s["ok"] is False)),
                 len(b[0].piece_log) > 0 and any(s["kind"] == "full" and s["ok"] is False for s in b[4].solves))
+    if not os.path.isdir(os.path.join(os.path.dirname(SI), ".git")) and not os.path.isfile(
+            os.path.join(os.path.dirname(SI), ".git")):
+        print("SKIP (1) git diff: not a git checkout (a deployed tree: its files are sha-checked at deploy)", flush=True)
+        return
     try:
         d = subprocess.run(["git", "-C", SI, "diff", "--stat", "1a020498", "--", "integrators/", "ml3d/"],
                            capture_output=True, timeout=60, text=True)
