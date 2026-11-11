@@ -60,7 +60,9 @@ def main():
                           norm_fn="%s.%s" % (type(P).__module__, type(P).__qualname__), dtype_test=str(jnp.zeros(1).dtype))
         print("[hq_scheme] %s: norm %s, w shape %s, per field %s, lsq %s, rel diff %s" % (
             case, info[case]["norm_fn"], w.shape, wf, ls, rel), flush=True)
-        if rel is None or max(rel) > 1e-6:
+        spread_ok = wspread is not None and all(sp <= 1e-15 * max(abs(x), 1e-300) for sp, x in zip(wspread, wf))
+        info[case]["w_constant_within_field"] = bool(spread_ok)       # review m2: asserted, not only recorded
+        if rel is None or max(rel) > 1e-6 or not spread_ok:
             json.dump(info, open(os.path.join(a.out, "norm_check_%s.json" % a.case), "w"), indent=1)
             print("[hq_scheme] STOP: production weights and least-squares weights disagree", flush=True)
             sys.exit(3)
@@ -86,6 +88,7 @@ def main():
                 row["sq_e1_" + fn] = P.dot(E1 * M, E1 * M)
                 row["sq_r_" + fn] = P.dot((E1 - C) * M, (E1 - C) * M)
                 row["sq_c_" + fn] = P.dot(C * M, C * M)
+                row["sq_d_" + fn] = P.dot(D * M, D * M)              # review m3: |d_f|^2 in the scheme norm
             out.append(row)
         print("[hq_scheme] %s: %d records in %.1f s" % (case, len(out), time.time() - t1), flush=True)
     json.dump(info, open(os.path.join(a.out, "norm_check_%s.json" % a.case), "w"), indent=1)

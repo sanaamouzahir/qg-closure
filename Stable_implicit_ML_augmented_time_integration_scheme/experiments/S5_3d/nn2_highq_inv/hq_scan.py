@@ -222,6 +222,8 @@ def record_row(f, sc, spec, done):
             row["cos_t_p_" + fn] = _cos(t[i], p[i])
             row["beta_p_" + fn] = _dot(p[i], dh[i]) / max(_dot(dh[i], dh[i]), 1e-300)
             row["ms_r_" + fn] = float(np.mean(r[i] ** 2))
+            row["ms_rt_" + fn] = float(np.mean((tt[i] - p[i]) ** 2))     # residual vs the TRAINED column y_fd_tight
+            row["ms_tt_" + fn] = float(np.mean(tt[i] ** 2))
             row["ms_t_" + fn] = float(np.mean(t[i] ** 2))
         # counterfactual q inputs (H7): the same record with the q channel at another rate
         for nm, qv in (("qexact", qx), ("qnext", qn), ("q05", 0.5), ("q03", 0.3), ("q09", 0.9)):
@@ -296,6 +298,26 @@ def pred(a):
     print("[pred %d] %d records, net sha %s" % (a.shard, n, sha), flush=True)
 
 
+def count(a):
+    """review B1: the reader's own population of the root (n2v2_data.iter_records over SPLITS: every record the scan
+    visits) and its usable part (n2v2_train.usable_reason on the score column), with the smoke limit applied per
+    shard exactly as scan applies it -> <out>/n_expected.json; check() requires per_record.csv to have exactly
+    n_expected rows"""
+    per_shard, n_use, per_split = [0] * a.nshard, 0, {}
+    for i, (f, sc) in enumerate(V.iter_records(a.root, list(SPLITS))):
+        per_shard[i % a.nshard] += 1
+        per_split[sc.get("split")] = per_split.get(sc.get("split"), 0) + 1
+        n_use += int(TR.usable_reason(sc, COL)[0])
+    n_all = sum(per_shard)
+    n_exp = sum(min(n, a.limit) for n in per_shard) if a.limit else n_all
+    res = dict(n_expected=n_exp, n_records=n_all, n_usable_fd=n_use, per_split=per_split, per_shard=per_shard,
+               limit=a.limit, nshard=a.nshard, root=a.root,
+               rule="n2v2_data.iter_records(root, %s); usable = n2v2_train.usable_reason(sc, '%s')" % (list(SPLITS), COL))
+    with open(os.path.join(a.out, "n_expected.json"), "w") as fh:
+        json.dump(res, fh, indent=1)
+    print("count: %s" % res, flush=True)
+
+
 def merge(a):
     import csv
     import glob
@@ -366,7 +388,7 @@ def plots(a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("scan", "merge", "plots", "pred"))
+    ap.add_argument("cmd", choices=("scan", "merge", "plots", "pred", "count"))
     ap.add_argument("--root")
     ap.add_argument("--steps")
     ap.add_argument("--model", default="none")
@@ -376,7 +398,7 @@ def main(argv=None):
     ap.add_argument("--list")
     ap.add_argument("--limit", type=int, default=0)        # smoke only: at most this many new records per shard
     a = ap.parse_args(argv)
-    {"scan": scan, "merge": merge, "plots": plots, "pred": pred}[a.cmd](a)
+    {"scan": scan, "merge": merge, "plots": plots, "pred": pred, "count": count}[a.cmd](a)
 
 
 if __name__ == "__main__":

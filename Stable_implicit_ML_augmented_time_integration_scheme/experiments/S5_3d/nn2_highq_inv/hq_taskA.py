@@ -67,6 +67,16 @@ def main(pr, sdir, od, manifest=None):
         recs.append(r)
     chk = np.array(chk)
     print("check production sq_e1_f vs w_f^2 sd_f^2 N ms_t_f: min %.8f max %.8f" % (np.nanmin(chk), np.nanmax(chk)))
+    tc = dict(prod_dot_over_moment_min=float(np.nanmin(chk)), prod_dot_over_moment_max=float(np.nanmax(chk)),
+              n_nonfinite=int(np.sum(~np.isfinite(chk))), tol=1e-6,
+              rule="production sch.p.dot(e1_f, e1_f) = w_f^2 max|d_f|^2 N mean(t_f^2): the moment path the beta / alpha fits "
+                   "use must equal the production norm")
+    tc["ok"] = bool(tc["n_nonfinite"] == 0 and abs(tc["prod_dot_over_moment_min"] - 1) <= 1e-6 and
+                    abs(tc["prod_dot_over_moment_max"] - 1) <= 1e-6)
+    json.dump(tc, open(os.path.join(od, "taskA_checks.json"), "w"), indent=1)
+    if not tc["ok"]:
+        print("STOP: production dot and moment path disagree", tc)
+        sys.exit(4)
     # ---- fits on TRAINING records, per case and field
     beta, alpha = {}, {}
     fits_in = os.environ.get("HQ_FITS")          # task (b): reuse the TRAIN fits of the main records (never refit on b)
@@ -102,7 +112,9 @@ def main(pr, sdir, od, manifest=None):
         qx = fl(r["q_exact"])
         r["err_after_net_over_e_k"] = r["ratio_net"] * qx if np.isfinite(qx) else np.nan   # |e1 - c| / |e_k|
         # addition 5: field shares of the net residual, training loss vs scheme norm
-        trl = {f: fl(r["ms_r_" + f]) / SIG[f] ** 2 for f in F}
+        tight = ("ms_rt_" + F[0]) in r and np.isfinite(fl(r.get("ms_rt_" + F[0])))
+        r["mismatch_column"] = "y_fd_tight (trained)" if tight else "y_fd (score column; trained column not in this CSV)"
+        trl = {f: fl(r[("ms_rt_" if tight else "ms_r_") + f]) / SIG[f] ** 2 for f in F}
         sch = {f: fl(r["sq_r_" + f]) for f in F}
         T, Sx = sum(trl.values()), sum(sch.values())
         mm = {f: (trl[f] / T) / (sch[f] / Sx) if sch[f] > 0 and T > 0 else np.nan for f in F}
@@ -114,8 +126,9 @@ def main(pr, sdir, od, manifest=None):
             r["scheme_share_target_" + f] = fl(r["sq_e1_" + f]) / e1 if e1 > 0 else np.nan
     keep = ["path", "case", "split", "N", "v2kind", "k", "q_clean", "q_band", "q_exact", "weight_w", "solve_id", "sample",
             "nd", "nu", "n_d", "chk_nd"] + ["sd_" + f for f in F] + ["n_e1", "n_r", "n_c", "S_e1", "S_net", "S_damp", "S_resc",
-            "ratio_net", "ratio_damp", "ratio_resc", "err_after_net_over_e_k", "Q_t", "Q_net", "Q_damp", "Q_resc", "mismatch_max", "mismatch_min"] + \
+            "ratio_net", "ratio_damp", "ratio_resc", "err_after_net_over_e_k", "Q_t", "Q_net", "Q_damp", "Q_resc", "mismatch_max", "mismatch_min", "mismatch_column"] + \
         ["sq_e1_" + f for f in F] + ["sq_r_" + f for f in F] + ["sq_c_" + f for f in F] + \
+        [k for k in ["sq_d_" + f for f in F] if k in recs[0]] + \
         ["train_share_resid_" + f for f in F] + ["scheme_share_resid_" + f for f in F]
     with open(os.path.join(od, "per_record_scheme.csv"), "w", newline="") as fh:
         w = csv.writer(fh)
@@ -130,24 +143,21 @@ def main(pr, sdir, od, manifest=None):
             sol[r["solve_id"]].append(r)
         keys = list(sol)
 
-        def ev(rr, num, den, wt):
-            a = sum((fl(r["weight_w"]) if wt else 1.0) * r[num] for r in rr)
-            b = sum((fl(r["weight_w"]) if wt else 1.0) * r[den] for r in rr)
-            return 1 - a / b if b > 0 else np.nan
         out = [len(rs), len(keys), len(set(r["sample"] for r in rs))]
+        # solve bootstrap (2000 draws of whole solves, the SAME draws for every scorer): per-solve sums of numerator and
+        # denominator, EV = 1 - sum num / sum den over the drawn solves (= the record-level formula, records grouped)
+        pick = rng.integers(0, len(keys), (2000, len(keys))) if len(keys) > 1 else None
         for num, den, wt in (("S_net", "S_e1", False), ("Q_net", "Q_t", True), ("S_damp", "S_e1", False),
                              ("Q_damp", "Q_t", True), ("S_resc", "S_e1", False), ("Q_resc", "Q_t", True)):
-            v0 = ev(rs, num, den, wt)
-            if num in ("S_net", "Q_net") and len(keys) > 1:
-                bs = []
-                for _ in range(2000):
-                    pick = rng.integers(0, len(keys), len(keys))
-                    bs.append(ev([r for i in pick for r in sol[keys[i]]], num, den, wt))
+            A = np.array([sum((fl(r["weight_w"]) if wt else 1.0) * r[num] for r in sol[k]) for k in keys])
+            B = np.array([sum((fl(r["weight_w"]) if wt else 1.0) * r[den] for r in sol[k]) for k in keys])
+            v0 = 1 - A.sum() / B.sum() if B.sum() > 0 else np.nan
+            if pick is not None:
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    bs = 1 - A[pick].sum(1) / B[pick].sum(1)
                 out += [v0, float(np.nanpercentile(bs, 5)), float(np.nanpercentile(bs, 95))]
-            elif num in ("S_net", "Q_net"):
-                out += [v0, np.nan, np.nan]
             else:
-                out.append(v0)
+                out += [v0, np.nan, np.nan]
         rt = np.array([r["ratio_net"] for r in rs])
         out += [float(np.median(rt)), float(np.percentile(rt, 90)), float(rt.max()), int((rt > 1).sum()),
                 float(np.median([r["ratio_damp"] for r in rs])), float(np.median([r["mismatch_max"] for r in rs]))]
@@ -159,18 +169,22 @@ def main(pr, sdir, od, manifest=None):
         out += [shares[f] for f in F] + [tsh[f] for f in F]
         return out
     hdr = ["n", "independent solves", "steps", "EV_scheme net", "EV_scheme net p5", "EV_scheme net p95",
-           "EV_qfree net (w)", "EV_qfree p5", "EV_qfree p95", "EV_scheme damp", "EV_qfree damp", "EV_scheme rescaled net",
-           "EV_qfree rescaled net", "ratio median", "ratio p90", "ratio max", "count ratio>1", "damp ratio median",
+           "EV_qfree net (w)", "EV_qfree p5", "EV_qfree p95", "EV_scheme damp", "EV_scheme damp p5", "EV_scheme damp p95",
+           "EV_qfree damp", "EV_qfree damp p5", "EV_qfree damp p95", "EV_scheme rescaled net", "EV_scheme rescaled p5",
+           "EV_scheme rescaled p95", "EV_qfree rescaled net", "EV_qfree rescaled p5", "EV_qfree rescaled p95", "ratio median", "ratio p90", "ratio max", "count ratio>1", "damp ratio median",
            "median mismatch max", "field carrying most residual"] + ["resid share " + f for f in F] + \
         ["target share " + f for f in F]
     for name, keyf, srt in (("table_cells.csv", lambda r: r["q_band"], lambda s: BANDS.index(s) if s in BANDS else 99),
-                            ("table_pass.csv", lambda r: "k=%02d" % int(r["k"]), lambda s: s)):
+                            ("table_pass.csv", lambda r: "k=%02d" % int(r["k"]), lambda s: s),
+                            ("table_qband_x_pass.csv", lambda r: "%s|k=%02d" % (r["q_band"], int(r["k"])),
+                             lambda s: (BANDS.index(s.split("|")[0]) if s.split("|")[0] in BANDS else 99, s))):
         g = defaultdict(list)
         for r in recs:
             g[(r["case"], r["split"], int(r["N"]), r["v2kind"], keyf(r))].append(r)
         with open(os.path.join(od, name), "w", newline="") as fh:
             w = csv.writer(fh)
-            w.writerow(["case", "split", "rung", "kind", "q band" if "cells" in name else "pass"] + hdr)
+            w.writerow(["case", "split", "rung", "kind", {"table_cells.csv": "q band", "table_pass.csv": "pass"}.get(
+                name, "q band|pass")] + hdr)
             for k in sorted(g, key=lambda k: (k[0], ORDER[k[1]], k[2], k[3], srt(k[4]))):
                 w.writerow([k[0], LABEL[k[1]], "N%d" % k[2], k[3], k[4]] +
                            [("%.4g" % x) if isinstance(x, float) else x for x in cell_stats(g[k])])
