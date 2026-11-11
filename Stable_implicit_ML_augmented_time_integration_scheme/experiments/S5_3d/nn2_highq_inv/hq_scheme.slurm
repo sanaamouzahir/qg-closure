@@ -2,7 +2,7 @@
 #SBATCH -J hq_scheme
 #SBATCH -p mit_normal_gpu
 #SBATCH --gres=gpu:1
-#SBATCH --exclude=node3006,node4207,node4203
+#SBATCH --exclude=node3006,node4207,node4203,node4106
 #SBATCH -c 8
 #SBATCH --mem=64G
 #SBATCH -t 01:30:00
