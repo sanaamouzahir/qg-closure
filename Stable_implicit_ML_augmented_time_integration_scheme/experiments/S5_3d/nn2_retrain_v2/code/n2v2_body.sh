@@ -12,7 +12,11 @@
 #   N2V2_POOL          this run's pool folder (models, memmaps, monitor, dumps, last fields)
 #   N2V2_COMPARE_NETS  'none' or label=dir,label=dir (the comparison nets of evalnets; every dir must exist)
 # Optional: N2V2_DETERMINISTIC 0 (default) | 1 (speed fix A: the train task's GPU determinism).
-# Optional: N2V2_PLAN outofloop (default) | full (legacy generating pipeline: then also N2V2_SRC_OUT / N2V2_SRC_WORK).
+# Optional: N2V2_PLAN outofloop (default) | full (legacy generating pipeline: then also N2V2_SRC_OUT / N2V2_SRC_WORK)
+#   | inloop (11 Nov: train_in from an EXISTING parent).  Plan inloop replaces N2V2_RECORDS by FOUR required inputs:
+#   N2V2_PARENT_NET (the out-of-loop model dir), N2V2_PARENT_SHA256 (its pinned weights sha256), N2V2_RECORDS_OUT (the
+#   parent's out-of-loop records root), N2V2_RECORDS_LOOP (the in-loop records root, nn2_data_v3 with the parent in the
+#   loop); step 0b `n2v2.py combine` checks them and builds N2V2_OUT/records_combined (hard links) = N2V2_RECORDS.
 # The data's preset label is READ FROM THE DATA (n2v2.py inputs); N2V2_PRESET, when set, must equal it.
 # The slurm log goes where the submit line says (sbatch -o $N2V2_OUT/log/%x.%j.log).
 set -u
@@ -30,19 +34,29 @@ D=${S5_CODE_ROOT:?S5_CODE_ROOT (the deployed tree) must be set}
 ND=$D/experiments/S5_3d/nn2_retrain_v2
 PY=${N2V2_PY:-$MAIN/env/bin/python}
 # ---- 0. the job inputs (refusal: exit 2, nothing written)
+PLAN=${N2V2_PLAN:-outofloop}
+case "$PLAN" in outofloop|full|inloop) ;; *) echo "== STOP: N2V2_PLAN=$PLAN: outofloop | full | inloop"; exit 2;; esac
+export N2V2_PLAN=$PLAN
+if [ "$PLAN" = inloop ]; then
+  [ -z "${N2V2_RECORDS+set}" ] || { echo "== STOP: plan inloop: N2V2_RECORDS must NOT be set (it is built: N2V2_OUT/records_combined)"; exit 2; }
+  for v in N2V2_PARENT_NET N2V2_PARENT_SHA256 N2V2_RECORDS_OUT N2V2_RECORDS_LOOP; do
+    [ -n "${!v:-}" ] || { echo "== STOP: plan inloop: $v is not set: a required job input; no default"; exit 2; }
+  done
+  for v in N2V2_PARENT_NET N2V2_RECORDS_OUT N2V2_RECORDS_LOOP; do
+    [ -d "${!v}" ] || { echo "== STOP: plan inloop: $v=${!v} does not exist (or is not a directory)"; exit 2; }
+  done
+  N2V2_RECORDS=$N2V2_OUT/records_combined                                # built in step 0b (not yet checked)
+fi
 for v in N2V2_RECORDS N2V2_OUT N2V2_POOL N2V2_COMPARE_NETS; do
   [ -n "${!v:-}" ] || { echo "== STOP: $v is not set: a required job input (sbatch --export=ALL,$v=...); no default"; exit 2; }
 done
-[ -d "$N2V2_RECORDS" ] || { echo "== STOP: N2V2_RECORDS=$N2V2_RECORDS does not exist (or is not a directory)"; exit 2; }
+[ "$PLAN" = inloop ] || [ -d "$N2V2_RECORDS" ] || { echo "== STOP: N2V2_RECORDS=$N2V2_RECORDS does not exist (or is not a directory)"; exit 2; }
 if [ "$(printf '%s' "$N2V2_COMPARE_NETS" | tr 'A-Z' 'a-z')" != none ]; then
   for item in $(printf '%s' "$N2V2_COMPARE_NETS" | tr ',' ' '); do
     d=${item#*=}
     [ "$d" != "$item" ] && [ -d "$d" ] || { echo "== STOP: N2V2_COMPARE_NETS entry '$item': not label=<existing dir>"; exit 2; }
   done
 fi
-PLAN=${N2V2_PLAN:-outofloop}
-case "$PLAN" in outofloop|full) ;; *) echo "== STOP: N2V2_PLAN=$PLAN: outofloop | full"; exit 2;; esac
-export N2V2_PLAN=$PLAN
 [ -x "$PY" ] || { echo "== STOP: no venv python $PY"; exit 4; }
 if [ "$PLAN" = full ]; then
   for v in N2V2_SRC_OUT N2V2_SRC_WORK; do
@@ -61,9 +75,12 @@ export S5_SOLVE_TOL=1e-12 S5_PIECE_FLOOR=1e-9 S5_ENFORCE_ACFL=0 C3D_ARK3_RULED=1
 unset JAX_PLATFORMS
 export N2SF_OUT=$N2V2_OUT N2SF_POOL=$N2V2_POOL
 export FOC_LASTFIELD=$N2V2_POOL/lastfield LTJ_MON=$N2V2_POOL/monitor LTJ_DUMP=$N2V2_POOL/dumps
+RIN="$N2V2_RECORDS"; [ "$PLAN" = inloop ] && RIN="$N2V2_RECORDS_OUT $N2V2_RECORDS_LOOP $N2V2_PARENT_NET"
 for x in "$N2SF_OUT" "$N2SF_POOL"; do
   case "$x" in *lean_two_jobs*|*nn2_smoothflux_retrain*) echo "== STOP: $x is another study's folder"; exit 2;; esac
-  case "$(readlink -f "$x" 2>/dev/null || echo "$x")/" in "$(readlink -f "$N2V2_RECORDS")"/*) echo "== STOP: output $x inside the records input"; exit 2;; esac
+  for r in $RIN; do
+    case "$(readlink -f "$x" 2>/dev/null || echo "$x")/" in "$(readlink -f "$r")"/*) echo "== STOP: output $x inside the input $r"; exit 2;; esac
+  done
 done
 ST=$N2SF_OUT/state
 SEG="${SLURM_JOB_ID:-nojob}_${SLURM_RESTART_COUNT:-0}"
@@ -87,8 +104,18 @@ echo "== n2v2 manifest: $(grep -c . $ND/code/N2V2_MANIFEST.sha256) files"
 DRYRUN=1 S5_CODE_ROOT=$D SFC_OUT=$N2SF_OUT/sfc_gates SFC_WORK=$N2SF_POOL/sfc_gates_work bash $D/experiments/S5_3d/smooth_flux_cmp/sfc.slurm \
   > "$N2SF_OUT/log/gates_$SEG.log" 2>&1 || { echo "== WARN (record only): the tree's gates failed (log/gates_$SEG.log)"; tail -5 "$N2SF_OUT/log/gates_$SEG.log"; }
 echo "== tree gates: $(grep -c '== sha ok' $N2SF_OUT/log/gates_$SEG.log) sha gates ok"
-# ---- 1b. the inputs: records root checked, the preset label READ FROM THE DATA, RUN_MANIFEST.json (refusal: exit 2)
 cd "$D"
+# ---- 0b. plan inloop (no jax): the pinned parent checked (complete, weights sha == manifest == N2V2_PARENT_SHA256) and
+#      the combined records root built (out-of-loop = the parent's training data by data sha; in-loop = made with the
+#      pinned parent in the loop); refusal: exit 2
+if [ "$PLAN" = inloop ]; then
+  $PY -B $ND/code/n2v2.py combine > "$N2SF_OUT/log/combine_$SEG.log" 2>&1; rcb=$?
+  grep -v '^N2V2_RECORDS=' "$N2SF_OUT/log/combine_$SEG.log" | tail -4
+  [ $rcb = 0 ] || { echo "== STOP: plan inloop: parent / records refused (rc $rcb; log/combine_$SEG.log)"; exit 2; }
+  export N2V2_RECORDS=$(sed -n 's/^N2V2_RECORDS=//p' "$N2SF_OUT/log/combine_$SEG.log" | tail -1)
+  echo "== plan inloop: parent $N2V2_PARENT_NET (sha ${N2V2_PARENT_SHA256:0:16}), records $N2V2_RECORDS_OUT + $N2V2_RECORDS_LOOP -> $N2V2_RECORDS"
+fi
+# ---- 1b. the inputs: records root checked, the preset label READ FROM THE DATA, RUN_MANIFEST.json (refusal: exit 2)
 $PY -B $ND/code/n2v2.py inputs > "$N2SF_OUT/log/inputs_$SEG.log" 2>&1; ri=$?
 cat "$N2SF_OUT/log/inputs_$SEG.log" | grep -v '^N2V2_DATA_PRESET=' | tail -4
 [ $ri = 0 ] || { echo "== STOP: inputs refused (rc $ri; log/inputs_$SEG.log)"; exit 2; }

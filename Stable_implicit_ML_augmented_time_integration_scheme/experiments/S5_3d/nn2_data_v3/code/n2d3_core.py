@@ -53,6 +53,22 @@ def split_of(case, N, third):
     return ("test_both" if late else "test_rung") if held else ("select" if late else "train")
 
 
+def loop_phase_split(base_split, net):
+    """in-loop round (11 Nov): (phase, split) of a record.  No net -> ('out', base_split), unchanged.  A net in the loop
+    -> ('in', base_split + '_loop'): the v2.1 trainer's layout for "data with the parent net in the loop" (n2v2_data.
+    split_of phase 'in'; spec NN2_RETRAIN_V2 C6 'in loop: the same with suffix _loop'), so in-loop records never share a
+    folder or an EV group key with the out-of-loop records.  The step plan (case, rung, step, third, base split) is
+    the SAME; only the label differs."""
+    if net in (None, "none"):
+        return NM.PHASE, base_split
+    return "in", base_split + "_loop"
+
+
+def phase_of_split(sp):
+    """the trainer's phase folder of a split name (n2v2_data.iter_records: a '_loop' split lives under 'in')"""
+    return "in" if str(sp).endswith("_loop") else NM.PHASE
+
+
 def c_start_of(N, i):
     """step i of rung N in the old runs starts at c = (3 + i) M (the 3-step start ramp; checked against the map's step
     times: KH N 100 step 0 at t0 + 60 h_RK3, N 20 step 0 at t0 + 300 h_RK3)"""
@@ -577,6 +593,9 @@ def record_scalars(plan, s, r, tinfo, extra, sid, j):
                   q_stop_reads=nm.get("stop_reads"), cols_net=["d_k", "c_k"],
                   q_clean_note="q_clean = q_stop: the rate the scheme's floor / stop / reject read (v3_net_stop_reads)")
     sc.update({k: v for k, v in extra.items() if k not in sc})
+    ph, sp = loop_phase_split(plan["split"], extra.get("net"))
+    if ph != sc["phase"] or sp != sc["split"]:          # a net in the loop: the trainer's '_loop' split (11 Nov)
+        sc.update(phase=ph, split=sp, split_base=plan["split"])
     return sc
 
 
@@ -595,11 +614,13 @@ class NetRefused(SystemExit):
         return self.msg
 
 
-def net_input(spec, preset=None):
+def net_input(spec, preset=None, expect_sha=None):
     """merge 10 Nov: the generator's REQUIRED net input (no default).  'none' = plain g10p (the 86eeec09 data).  Else a
     v2.1 net checkpoint directory (ml3d/g7 models: manifest.json + weights.pkl): complete, weights sha256 = its manifest,
     a v2.1 net (target_norm), and the PRESET LABEL of the data it was trained on (manifest inputs.preset, written by the
     v2.1 trainer from the records' meta.json) = this generator's preset; anything else is refused (NetRefused, exit 2).
+    In-loop round (11 Nov): expect_sha (N2D3_NET_SHA256, the job's pinned weights sha256) -> refused unless the weights
+    file's sha256 equals it (a full 64-hex sha; a prefix is refused as a pin).
     Returns the record of the input: dict(net, net_weights_sha256, net_preset, net_name)"""
     preset = preset or NM.PRESET
     if spec is None or str(spec).strip() == "":
@@ -625,6 +646,12 @@ def net_input(spec, preset=None):
                          "refused" % spec)
     if lab != preset:
         raise NetRefused("n2d3: net %s was trained on %r data; this generator runs preset %r (refused)" % (spec, lab, preset))
+    if expect_sha not in (None, ""):
+        es = str(expect_sha).strip().lower()
+        if len(es) != 64 or any(ch not in "0123456789abcdef" for ch in es):
+            raise NetRefused("n2d3: N2D3_NET_SHA256=%r is not a full sha256 (64 hex)" % expect_sha)
+        if got != es:
+            raise NetRefused("n2d3: net %s: weights sha %s != the pinned N2D3_NET_SHA256 %s" % (spec, got[:16], es[:16]))
     return dict(net=os.path.abspath(spec), net_weights_sha256=got, net_preset=lab, net_name=m.get("name"))
 
 
@@ -861,12 +888,14 @@ def read_scalars(f):
 
 # ------------------------------------------------------------------------------------------------ assemble
 def assemble(out, root, log=print):
-    """the trainer's layout from the finished steps: <root>/out/<split>/<case>/N%04d/r_<j>.npz (hard links, copies where
-    links fail) + meta.json (n_records, format, ...), written last per folder.  Rebuilt from scratch every time (the
-    step folders are the source of truth); records whose scalars do not name the folder's split are refused."""
-    base = os.path.join(root, NM.PHASE)
-    if os.path.isdir(base):
-        shutil.rmtree(base)
+    """the trainer's layout from the finished steps: <root>/<phase>/<split>/<case>/N%04d/r_<j>.npz (hard links, copies
+    where links fail) + meta.json (n_records, format, ...), written last per folder.  phase 'out' without a net; with a
+    net in the loop phase 'in' and split <base>_loop (loop_phase_split, 11 Nov).  Rebuilt from scratch every time (the
+    step folders are the source of truth; both phase folders of <root> are removed first); records whose scalars do not
+    name the step's split are refused."""
+    for ph_ in sorted({NM.PHASE, "in"}):
+        if os.path.isdir(os.path.join(root, ph_)):
+            shutil.rmtree(os.path.join(root, ph_))
     groups, nets = {}, set()
     sd = os.path.join(out, "steps")
     for sid in sorted(os.listdir(sd)) if os.path.isdir(sd) else []:
@@ -879,7 +908,9 @@ def assemble(out, root, log=print):
             f = os.path.join(sd, sid, rf)
             sc = read_scalars(f)
             sp_.add(sc["split"])
-            if len(sp_) > 1 or (dn.get("plan") or {}).get("split", sc["split"]) != sc["split"]:
+            want = loop_phase_split((dn.get("plan") or {}).get("split", sc.get("split_base", sc["split"])),
+                                    (dn.get("net_input") or {}).get("net", sc.get("net", "none")))[1]
+            if len(sp_) > 1 or want != sc["split"]:
                 raise RuntimeError("assemble: sample %s has records in two splits %s (ruling 5: a step's records in ONE "
                                    "split)" % (sid, sorted(str(x) for x in sp_ | {(dn.get("plan") or {}).get("split")})))
             nets.add((sc.get("net", "none"), sc.get("net_weights_sha256"), sc.get("v3_net_stop_reads", "D")))
@@ -889,7 +920,7 @@ def assemble(out, root, log=print):
             groups.setdefault((sc["split"], sc["case"], int(sc["N"])), []).append((f, sc))
     tot = 0
     for (sp, case, N), recs in sorted(groups.items()):
-        d = os.path.join(base, sp, case, "N%04d" % N)
+        d = os.path.join(root, phase_of_split(sp), sp, case, "N%04d" % N)
         os.makedirs(d)
         st = dict(piece=0, att=0, per_third=[0, 0, 0], routes={})
         for j, (f, sc) in enumerate(recs):
@@ -901,7 +932,7 @@ def assemble(out, root, log=print):
             st[sc["v2kind"]] += 1
             st["per_third"][int(sc["third"])] += 1
             st["routes"][str(sc.get("target_route"))] = st["routes"].get(str(sc.get("target_route")), 0) + 1
-        meta = dict(format=NM.FORMAT, format_v3=NM.FORMAT_V3, case=case, N=N, phase=NM.PHASE, split=sp, n_records=len(recs),
+        meta = dict(format=NM.FORMAT, format_v3=NM.FORMAT_V3, case=case, N=N, phase=phase_of_split(sp), split=sp, n_records=len(recs),
                     stats=st, preset=NM.PRESET, holdout=list(NM.HOLDOUT_RUNGS.get(case, ())), budget=NM.BUDGET,
                     useful=dict(q=[NM.Q_LO, NM.Q_HI], k_min=NM.K_MIN, floor_drop=NM.FLOOR_DROP),
                     targets=dict(picard_tol=NM.PICARD_TOL, picard_cap=NM.PICARD_CAP, stall_accept=NM.STALL_ACCEPT,
@@ -913,14 +944,14 @@ def assemble(out, root, log=print):
         wjson(os.path.join(d, "meta.json"), meta)
         tot += len(recs)
         log("assemble %s / %s / N%04d: %d records %s" % (sp, case, N, len(recs), st))
-    log("assemble: %d records in %d folders under %s" % (tot, len(groups), base))
+    log("assemble: %d records in %d folders under %s" % (tot, len(groups), root))
     return tot, groups
 
 
 def iter_assembled(root, splits):
     """(path, scalars) in the order n2v2_data.iter_records reads them (the compatibility test's reference loop)"""
     for sp in splits:
-        b = os.path.join(root, NM.PHASE, sp)
+        b = os.path.join(root, phase_of_split(sp), sp)
         if not os.path.isdir(b):
             continue
         for case in sorted(os.listdir(b)):

@@ -21,8 +21,12 @@ N2V2_EPOCHS, N2V2_UNROLL_PROBE=1 (C5 probe after the first data run), N2V2_KILL_
 N2V2_KILL_IN_MEMMAP (die with 137 like a preempted task: the restart path), N2V2_MODEL_TAG (a twin model name).
 Job inputs (Sanaa 10 Nov): N2V2_RECORDS (the records root, REQUIRED, read only), N2V2_COMPARE_NETS ('none' or
 label=dir,...); outputs N2V2_OUT / N2V2_POOL (n2v2_body.sh maps them to N2SF_OUT / N2SF_POOL); N2V2_PLAN outofloop
-(default: train_out -> evalnets -> report on the input records) | full (the legacy generating pipeline).  The data's preset
-label is read from the records (N2V2_PRESET, when set, must equal it).
+(default: train_out -> evalnets -> report on the input records) | full (the legacy generating pipeline) | inloop (11 Nov:
+the "data with the parent net in the loop, supervised" round from an EXISTING out-of-loop model: train_in -> evalnets ->
+report; job inputs N2V2_PARENT_NET + N2V2_PARENT_SHA256 (the pinned parent), N2V2_RECORDS_OUT (the parent's out-of-loop
+records root) + N2V2_RECORDS_LOOP (the in-loop records root: nn2_data_v3 with the parent in the loop); `combine` builds
+N2V2_OUT/records_combined by hard links and the body points N2V2_RECORDS at it).  The data's preset label is read from
+the records (N2V2_PRESET, when set, must equal it).
 Exit 0 ok; 1 failed; 2 refused."""
 import glob
 import json
@@ -87,12 +91,13 @@ def records_root():
     return r
 
 
-PLANS = ("outofloop", "full")
+PLANS = ("outofloop", "full", "inloop")
 
 
 def plan():
     """the job's task plan (N2V2_PLAN): 'outofloop' = train_out -> evalnets -> report on the INPUT records (default);
-    'full' = the legacy v2 pipeline (seed, floorprobe, gen out/in into N2V2_RECORDS, both trainings)"""
+    'full' = the legacy v2 pipeline (seed, floorprobe, gen out/in into N2V2_RECORDS, both trainings); 'inloop' = train_in
+    warm from the pinned parent (N2V2_PARENT_NET) on the combined records -> evalnets (parent vs in-loop net) -> report"""
     p = os.environ.get("N2V2_PLAN") or "outofloop"
     if p not in PLANS:
         raise Refused("N2V2_PLAN=%r: one of %s" % (p, PLANS))
@@ -162,6 +167,7 @@ def inputs(a):
                         "(other tasks keep it); 0 = not bit-for-bit reproducible, a resumed fit is not exactly the "
                         "uninterrupted one, losses agree within noise",
                    fit_path=os.environ.get("N2V2_FIT_PATH") or "overlap"),
+               inloop=(_inloop_brief() if pl == "inloop" else None),
                data=inp, segments=list(old.get("segments") or []) + [dict(
                    job=os.environ.get("SLURM_JOB_ID"), restart=os.environ.get("SLURM_RESTART_COUNT"),
                    utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))])
@@ -171,6 +177,177 @@ def inputs(a):
                          inp["n_records"], inp["n_folders"], inp["per_split"], inp["data_manifest_sha256"], pl, mp))
     print("N2V2_DATA_PRESET=%s" % (inp["preset"] or ""))
     return 0
+
+
+# ------------------------------------------------------------------------------------------------ in-loop round (11 Nov)
+COMBINED = "records_combined"
+INLOOP_CHANGES = ("the training data gain the in-loop records (train_loop / select_loop: nn2_data_v3, same plan, cases, "
+                  "steps and split rule, generated with the parent in the loop, stop reads D by Sanaa's ruling of 11 Nov); "
+                  "init = warm from the parent (its constants and sigma, lr / 3, epochs / 2; fresh-init fallback per spec "
+                  "C5); nothing else")
+
+
+def combined_root():
+    return os.path.join(N.out_eval(), COMBINED)
+
+
+def _sha64(v, name):
+    v = (v or "").strip().lower()
+    if len(v) != 64 or any(ch not in "0123456789abcdef" for ch in v):
+        raise Refused("%s=%r: the pinned weights sha256 (64 hex) is a required job input of plan inloop" % (name, v))
+    return v
+
+
+def parent_net():
+    """plan inloop: the PARENT (the existing out-of-loop model) is a job input: N2V2_PARENT_NET (model dir) +
+    N2V2_PARENT_SHA256 (pinned).  Refused unless: manifest.json + weights.pkl exist; manifest complete is True; the
+    weights file's sha256 == the manifest's == the pin; a v2.1 net (target_norm); a data preset label (inputs.preset).
+    Returns the record (with the data manifest sha of its training records, inputs.data_manifest_sha256)."""
+    d = (os.environ.get("N2V2_PARENT_NET") or "").strip()
+    if not d:
+        raise Refused("N2V2_PARENT_NET is not set: plan inloop warm-starts from a job-input parent (no default)")
+    pin = _sha64(os.environ.get("N2V2_PARENT_SHA256"), "N2V2_PARENT_SHA256")
+    mp, wp = os.path.join(d, "manifest.json"), os.path.join(d, "weights.pkl")
+    if not (os.path.isfile(mp) and os.path.isfile(wp)):
+        raise Refused("parent %s: no manifest.json + weights.pkl (the out-of-loop training has not finished?)" % d)
+    with open(mp) as fh:
+        m = json.load(fh)
+    got = N.sha_file(wp)
+    if m.get("complete") is not True:
+        raise Refused("parent %s: manifest complete is %r (must be True)" % (d, m.get("complete")))
+    if m.get("weights_sha256") != got:
+        raise Refused("parent %s: weights sha %s != its manifest's %s" % (d, got[:16], str(m.get("weights_sha256"))[:16]))
+    if got != pin:
+        raise Refused("parent %s: weights sha %s != the pinned N2V2_PARENT_SHA256 %s" % (d, got[:16], pin[:16]))
+    if m.get("target_norm") is None:
+        raise Refused("parent %s has no target_norm: not a v2.1 net" % d)
+    inp = m.get("inputs") or {}
+    if not inp.get("preset"):
+        raise Refused("parent %s: its manifest names no data preset label (inputs.preset)" % d)
+    return dict(dir=os.path.abspath(d), dir_resolved=os.path.realpath(d), weights_sha256=got, name=m.get("name"),
+                preset=inp.get("preset"), data_manifest_sha256=inp.get("data_manifest_sha256"),
+                records_root=inp.get("records_root_resolved") or inp.get("records_root"), best_val=m.get("best_val"),
+                best_epoch=m.get("best_epoch"), round=m.get("round"))
+
+
+def _loop_nets(root):
+    """{(net, net_weights_sha256, v3_net_stop_reads): [folders]} from the meta.json files of <root>/in (nn2_data_v3
+    assemble writes meta['net'])"""
+    out = {}
+    for dp, _dn, fn in os.walk(os.path.join(root, "in")):
+        if "meta.json" in fn:
+            with open(os.path.join(dp, "meta.json")) as fh:
+                nt = json.load(fh).get("net") or {}
+            k = (nt.get("net"), nt.get("net_weights_sha256"), nt.get("v3_net_stop_reads"))
+            out.setdefault(k, []).append(os.path.relpath(dp, root))
+    return out
+
+
+def combine_roots(ool, loop, dst, par, log=None):
+    """plan inloop: ONE records root for train_in (spec NN2_RETRAIN_V2 C5 / A7: fit = train + train_loop, select = select
+    + select_loop): <dst>/out = the out-of-loop records (N2V2_RECORDS_OUT), <dst>/in = the in-loop records
+    (N2V2_RECORDS_LOOP), by hard links (copies where a link fails, counted).  Refused unless: the out-of-loop root holds
+    only phase 'out' (no '_loop' split) and its data manifest sha == the parent's training data (the out-of-loop records
+    ARE the parent's); the in-loop root holds only phase 'in' / '_loop' splits, every folder made with the pinned parent
+    in the loop (meta net sha) and ONE stop-reads value; one preset label everywhere.  Idempotent: an existing dst must
+    carry the same COMBINE.json sources (else refused: use a new N2V2_OUT).  Returns the record (<dst>/COMBINE.json)."""
+    log = log or say
+    try:
+        io = V.data_inputs(ool)
+        il = V.data_inputs(loop)
+    except V.InputRefused as ex:
+        raise Refused("combine: %s" % ex)
+    if os.path.isdir(os.path.join(io["records_root_resolved"], "in")) or any(k.endswith("_loop") for k in io["per_split"]):
+        raise Refused("combine: the out-of-loop root %s holds in-loop data (an 'in' folder / '_loop' split)" % ool)
+    if os.path.isdir(os.path.join(il["records_root_resolved"], "out")) or \
+            any(not k.endswith("_loop") for k in il["per_split"]):
+        raise Refused("combine: the in-loop root %s holds out-of-loop data (an 'out' folder / a split without _loop)" % loop)
+    if io["preset"] != il["preset"] or io["preset"] != par["preset"]:
+        raise Refused("combine: preset labels differ: out-of-loop %s, in-loop %s, parent %s" % (
+            io["preset"], il["preset"], par["preset"]))
+    if par.get("data_manifest_sha256") != io["data_manifest_sha256"]:
+        raise Refused("combine: the out-of-loop records %s (data sha %s) are not the parent's training data (parent "
+                      "manifest inputs.data_manifest_sha256 %s)" % (ool, io["data_manifest_sha256"][:16],
+                                                                     str(par.get("data_manifest_sha256"))[:16]))
+    nets = _loop_nets(il["records_root_resolved"])
+    bad = {k: v for k, v in nets.items() if k[1] != par["weights_sha256"]}
+    if not nets or bad:
+        raise Refused("combine: in-loop folders not made with the pinned parent %s in the loop: %s" % (
+            par["weights_sha256"][:16], {str(k): len(v) for k, v in (bad or {"(no meta net)": []}).items()}))
+    reads = sorted(set(str(k[2]) for k in nets))
+    if len(reads) != 1:
+        raise Refused("combine: the in-loop records mix v3_net_stop_reads values %s" % reads)
+    src = dict(out=dict(root=ool, resolved=io["records_root_resolved"], data_manifest_sha256=io["data_manifest_sha256"],
+                        n_records=io["n_records"], per_split=io["per_split"]),
+               loop=dict(root=loop, resolved=il["records_root_resolved"], data_manifest_sha256=il["data_manifest_sha256"],
+                         n_records=il["n_records"], per_split=il["per_split"], v3_net_stop_reads=reads[0],
+                         n_folders=sum(len(v) for v in nets.values())),
+               parent_sha256=par["weights_sha256"])
+    cj = os.path.join(dst, "COMBINE.json")
+    if os.path.exists(dst):
+        if not os.path.exists(cj):
+            raise Refused("combine: %s exists without COMBINE.json (use a new N2V2_OUT)" % dst)
+        with open(cj) as fh:
+            old = json.load(fh)
+        if old.get("sources") != json.loads(json.dumps(src)):
+            raise Refused("combine: %s was combined from other sources (%s): use a new N2V2_OUT" % (dst, cj))
+        log("combine: %s exists with the same sources: reused" % dst)
+        return old
+    tmp = "%s.tmp.%d" % (dst, os.getpid())
+    shutil.rmtree(tmp, ignore_errors=True)
+    nl = nc = 0
+    for ph, r in (("out", io["records_root_resolved"]), ("in", il["records_root_resolved"])):
+        for dp, _dn, fn in os.walk(os.path.join(r, ph)):
+            rel = os.path.relpath(dp, r)
+            os.makedirs(os.path.join(tmp, rel), exist_ok=True)
+            for f in fn:
+                a_, b_ = os.path.join(dp, f), os.path.join(tmp, rel, f)
+                try:
+                    os.link(a_, b_)
+                    nl += 1
+                except OSError:
+                    shutil.copy2(a_, b_)
+                    nc += 1
+    ic = V.data_inputs(tmp)
+    if ic["n_records"] != io["n_records"] + il["n_records"] or \
+            any(ic["per_split"].get(k) != v for d_ in (io["per_split"], il["per_split"]) for k, v in d_.items()):
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise Refused("combine: the combined root does not hold both inputs (%s vs %s + %s)" % (
+            ic["per_split"], io["per_split"], il["per_split"]))
+    rec = dict(rule="plan inloop (11 Nov): fit = train + train_loop, select = select + select_loop (spec NN2_RETRAIN_V2 "
+                    "C5 / A7); out-of-loop records = the parent's training data (data sha checked); in-loop records = "
+                    "nn2_data_v3 with the pinned parent in the loop (meta net sha checked)",
+               sources=src, combined=dict(root=dst, data_manifest_sha256=ic["data_manifest_sha256"],
+                                          n_records=ic["n_records"], per_split=ic["per_split"]),
+               hard_links=nl, copies=nc, utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    N.wjson(os.path.join(tmp, "COMBINE.json"), rec)
+    os.replace(tmp, dst)
+    log("combine: %d + %d records -> %s (%d hard links, %d copies); in-loop stop reads %s" % (
+        io["n_records"], il["n_records"], dst, nl, nc, reads[0]))
+    return rec
+
+
+def combine(_a):
+    """job step 1a of plan inloop (no jax): the parent check + combine_roots into N2V2_OUT/records_combined; prints
+    N2V2_RECORDS=<combined root> last (the body exports it)"""
+    if plan() != "inloop":
+        raise Refused("combine: only plan inloop")
+    par = parent_net()
+    for v in ("N2V2_RECORDS_OUT", "N2V2_RECORDS_LOOP"):
+        if not os.environ.get(v):
+            raise Refused("%s is not set: a required job input of plan inloop" % v)
+    rec = combine_roots(os.environ["N2V2_RECORDS_OUT"], os.environ["N2V2_RECORDS_LOOP"], combined_root(), par)
+    say("combine: parent %s sha %s; combined data sha %s" % (par["dir"], par["weights_sha256"][:16],
+                                                             rec["combined"]["data_manifest_sha256"][:16]))
+    print("N2V2_RECORDS=%s" % combined_root())
+    return 0
+
+
+def _inloop_brief():
+    """plan inloop: the parent record + COMBINE.json + what the round changes, into RUN_MANIFEST.json"""
+    cj = os.path.join(combined_root(), "COMBINE.json")
+    return dict(parent=parent_net(), combine=(json.load(open(cj)) if os.path.exists(cj) else None),
+                changes_vs_outofloop=INLOOP_CHANGES)
 
 
 def cache_root():
@@ -205,6 +382,12 @@ def job_disk_need_mb():
     """the WHOLE job's pool estimate (MB): every record of both phases, the memmaps of both training rounds (fit +
     select sets, 2/3 + 1/3 of the training rungs' records), and two concurrent runs' spool"""
     out = {}
+    if plan() == "inloop":                                     # no generation: warm + (maybe) fresh fit / select memmaps
+        inp = check_inputs()
+        n_fs = sum(v for k, v in inp["per_split"].items() if k.replace("_loop", "") in (NM.FIT_SPLIT, NM.STOP_SPLIT))
+        out["memmaps_in"] = 2 * n_fs * NM.MEMMAP_MB_REC
+        out["total"] = out["memmaps_in"]
+        return out
     if plan() == "outofloop":                                  # no generation: the fit + select memmaps of train_out only
         inp = check_inputs()
         n_fs = sum(v for k, v in inp["per_split"].items() if k in (NM.FIT_SPLIT, NM.STOP_SPLIT))
@@ -552,7 +735,10 @@ def train(a):
                 net, m = TR.train_out(records_root(), models_root(), model_name("out"), epochs=epochs(), log=log,
                                       stop_after=stop_after, extra=dict(inputs=brief))
             else:
-                d, _sha, _m = N.resolve_net("out")
+                if plan() == "inloop":                         # 11 Nov: the pinned job-input parent (never this job's)
+                    d = parent_net()["dir"]
+                else:
+                    d, _sha, _m = N.resolve_net("out")
                 net, m = TR.train_in(records_root(), models_root(), model_name("in"), d, epochs=epochs(), log=log,
                                      stop_after=stop_after, extra=dict(inputs=brief))
         except SystemExit as ex:
@@ -586,8 +772,17 @@ def compare_nets():
         d = os.path.join(models_root(), model_name(w))
         if os.path.exists(os.path.join(d, "manifest.json")):
             out["v2_" + w] = d
+    if plan() == "inloop":                                     # 11 Nov: the parent = the out-of-loop net (job input)
+        out["v2_out"] = parent_net()["dir"]
     out.update(compare_nets_env())
     return out
+
+
+def expected_sha(lab):
+    """the expected weights sha (prefix or full) of a compared net: plan inloop pins v2_out to N2V2_PARENT_SHA256"""
+    if lab == "v2_out" and plan() == "inloop":
+        return parent_net()["weights_sha256"]
+    return NM.COMPARE_SHA.get(lab)
 
 
 def compare_nets_env():
@@ -614,7 +809,7 @@ def evalnets(_a):
             m = Mo.load_manifest(d)
             with open(os.path.join(d, "weights.pkl"), "rb") as fh:
                 sha = hashlib.sha256(fh.read()).hexdigest()
-            want = NM.COMPARE_SHA.get(lab)
+            want = expected_sha(lab)
             ok = m.get("features_version") == Fe.FEATURES_VERSION and int(m.get("cin", 0)) == 23 and \
                 int(m.get("cout", 0)) == 5 and m.get("consts")
             info[lab] = dict(dir=d, sha256=sha, expected_prefix=want, sha_ok=(None if want is None else sha.startswith(want)),
@@ -775,6 +970,14 @@ def task_config(py, max_procs=8, budget=0.92, margin=2048, plan_="full"):
     def add(tid, typ, deps, cmds, **kw):
         T.append(dict(id=tid, type=typ, deps=list(deps), cmds=cmds, env=envd, cwd=SI, exclusive=False,
                       log=os.path.join(logd, "task_%s.log" % tid.replace(":", "_")), **kw))
+    if plan_ == "inloop":                                      # 11 Nov: from an EXISTING parent, on the combined records
+        add("train_in", "train", [], [Lc("train", "--which", "in")])
+        add("evalnets", "evalnets", ["train_in"], [Lc("evalnets")])
+        add("report", "report", ["~evalnets"], [Lc("report")])
+        return dict(budget=budget, margin_mib=margin, max_procs=max_procs, poll_s=5, settle_s=20, max_tries=2,
+                    declared_mib=dict(DECLARED_MIB), tasks=T, job="n2v2", plan=plan_,
+                    words="NN2 training v2.1 in-loop round: train_in warm from the pinned parent on out-of-loop + "
+                          "in-loop records, EV tables (parent vs in-loop net), report")
     if plan_ == "outofloop":                                   # the input records only: no generation, no in-loop round
         add("train_out", "train", [], [Lc("train", "--which", "out")])
         add("evalnets", "evalnets", ["train_out"], [Lc("evalnets")])
@@ -847,7 +1050,7 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=("config", "inputs", "diskcheck", "seed", "floorprobe", "gen", "train", "evalnets",
-                                    "report", "dryprep"))
+                                    "report", "dryprep", "combine"))
     ap.add_argument("--phase", default=None)
     ap.add_argument("--case", default=None)
     ap.add_argument("--which", default=None)
@@ -870,7 +1073,7 @@ def main(argv=None):
             N.register_dry()
             os.environ.pop("SLURM_JOB_ID", None)
         return {"config": config, "inputs": inputs, "diskcheck": diskcheck, "seed": N.seed, "floorprobe": floorprobe, "gen": gen, "train": train, "evalnets": evalnets, "report": report,
-                "dryprep": N.dryprep}[a.cmd](a)
+                "dryprep": N.dryprep, "combine": combine}[a.cmd](a)
     except (Refused, L.Refused, S.Refused, F.Refused, H.Refused) as e:
         print("REFUSED: %s" % e, file=sys.stderr)
         return 2

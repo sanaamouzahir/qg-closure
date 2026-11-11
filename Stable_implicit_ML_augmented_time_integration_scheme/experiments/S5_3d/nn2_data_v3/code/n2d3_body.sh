@@ -40,12 +40,41 @@ fi
 if [ -z "${N2D3_NET:-}" ]; then echo "== STOP: N2D3_NET is not set ('none' or a v2.1 net checkpoint directory; required)"; exit 2; fi
 if [ "$N2D3_NET" != "none" ] && [ ! -f "$N2D3_NET/manifest.json" ]; then echo "== STOP: N2D3_NET=$N2D3_NET has no manifest.json"; exit 2; fi
 export N2D3_NET
+# Sanaa's ruling (11 Nov, SETTLED): with the net on, the stop reads D = d + c.  Job input, default D ('d' only on request)
+export N2D3_V3_NET_STOP_READS=${N2D3_V3_NET_STOP_READS:-D}
+case "$N2D3_V3_NET_STOP_READS" in D|d) ;; *) echo "== STOP: N2D3_V3_NET_STOP_READS=$N2D3_V3_NET_STOP_READS: D | d"; exit 2;; esac
+# in-loop round (11 Nov): a net in the loop needs (a) N2D3_NET_SHA256 = the pinned weights sha256 (n2d3_core.net_input
+# refuses a mismatch, rc 2) and (b) an EXPLICIT fresh N2D3_OUT (never the out-of-loop default run_$WHICH); the first
+# segment writes N2D3_OUT/NET_INPUT.txt and every later segment must name the same net (one data run = one net)
+if [ "$N2D3_NET" != "none" ] && [ -z "${N2D3_DRY:-}" ]; then
+  case "${N2D3_NET_SHA256:-}" in
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) [ ${#N2D3_NET_SHA256} -eq 64 ] || { echo "== STOP: N2D3_NET_SHA256 is not a full sha256"; exit 2; };;
+    *) echo "== STOP: a net in the loop needs N2D3_NET_SHA256 (the pinned 64-hex weights sha256)"; exit 2;;
+  esac
+  [ -n "${N2D3_OUT:-}" ] || { echo "== STOP: a net in the loop needs an explicit fresh N2D3_OUT (no default)"; exit 2; }
+  case "$(readlink -f "$N2D3_OUT" 2>/dev/null || echo "$N2D3_OUT")" in
+    "$(readlink -f "$POOLR/nn2_data_v3/run_$WHICH" 2>/dev/null || echo "$POOLR/nn2_data_v3/run_$WHICH")")
+      echo "== STOP: N2D3_OUT=$N2D3_OUT is the out-of-loop run's folder"; exit 2;;
+  esac
+  export N2D3_NET_SHA256
+fi
 export N2D3_OUT=${N2D3_OUT:-$POOLR/nn2_data_v3/run_$WHICH}                            # records on the pool (~420 GB free)
+if [ -z "${N2D3_DRY:-}" ]; then
+  NI="net $N2D3_NET sha ${N2D3_NET_SHA256:-none} which $WHICH stop_reads $N2D3_V3_NET_STOP_READS"
+  if [ -f "$N2D3_OUT/NET_INPUT.txt" ]; then
+    [ "$(cat "$N2D3_OUT/NET_INPUT.txt")" = "$NI" ] || { echo "== STOP: $N2D3_OUT was made with '$(cat "$N2D3_OUT/NET_INPUT.txt")', this job says '$NI'"; exit 2; }
+  elif [ -d "$N2D3_OUT/steps" ] && [ "$N2D3_NET" != "none" ]; then
+    echo "== STOP: $N2D3_OUT has steps but no NET_INPUT.txt: not a fresh output folder for a net in the loop"; exit 2
+  else
+    mkdir -p "$N2D3_OUT" && printf '%s
+' "$NI" > "$N2D3_OUT/NET_INPUT.txt"
+  fi
+fi
 DIAG=""; [ "$WHICH" = "pilot" ] && DIAG="--diag-both"
 C=$D/experiments/S5_3d/nn2_data_v3/code
 SEG="${SLURM_JOB_ID:-nojob}_${SLURM_RESTART_COUNT:-0}"
 mkdir -p "$N2D3_OUT/log"
-echo "== net input N2D3_NET=$N2D3_NET"
+echo "== net input N2D3_NET=$N2D3_NET  sha ${N2D3_NET_SHA256:-none}  stop reads $N2D3_V3_NET_STOP_READS (net on only)"
 echo "== n2d3 $WHICH  tree $D ($(head -1 $D/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  out $N2D3_OUT"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_RESTART_COUNT:-0}  segment $SEG"
 ( cd $D && sha256sum integrators/scheme/rhem3.py experiments/S5_3d/nn2_data_v3/code/*.py experiments/S5_3d/nn2_data_v3/code/*.sh \
@@ -81,8 +110,17 @@ if [ -n "${N2D3_DRY:-}" ]; then
   echo "== toy16 with the dummy g10p net rc $r6"; grep "net input\|TGV16\|FAILED\|Traceback\|assembled" $DRY/toy16_net.log | head -20
   $PY -B $C/n2d3_netcheck.py $DRY/toy16_net > $DRY/netcheck.log 2>&1; r7=$?
   echo "== net records check rc $r7"; tail -12 $DRY/netcheck.log
+  # ---- in-loop round (11 Nov): a wrong pinned sha is refused (rc 2, nothing run); the right pin runs, and the net run's
+  #      records are assembled under in/<split>_loop (the trainer's in-loop layout)
+  N2D3_NET=$DRY/dummy_g10p N2D3_NET_SHA256=$(printf '0%.0s' $(seq 64)) $PY -B $C/n2d3.py toy16 --out $DRY/toy16_pin_bad > $DRY/toy16_pin_bad.log 2>&1; r8=$?
+  if [ $r8 -eq 2 ] && grep -q "NET INPUT REFUSED" $DRY/toy16_pin_bad.log && [ ! -d $DRY/toy16_pin_bad/steps ]; then
+    echo "== pinned sha mismatch refused (rc 2, nothing run): OK"; c=0
+  else echo "== pinned sha mismatch NOT refused (rc $r8):"; tail -5 $DRY/toy16_pin_bad.log; c=1; fi
+  NL=$(find $DRY/toy16_net/trainer_root/in -name meta.json 2>/dev/null | grep -c _loop/); NO=$(find $DRY/toy16_net/trainer_root/out -name meta.json 2>/dev/null | wc -l)
+  if [ "$NL" -gt 0 ] && [ "$NO" -eq 0 ]; then echo "== net run assembled under in/<split>_loop ($NL folders, 0 under out/): OK"; e=0
+  else echo "== net run layout WRONG: $NL folders under in/*_loop, $NO under out/"; e=1; fi
   w=$(( a > r2 ? a : r2 )); w=$(( w > r3 ? w : r3 )); w=$(( w > r0 ? w : r0 ))
-  for r in $r4 $b $r6 $r7; do [ $r -gt $w ] && w=$r; done; echo "== DRY worst rc $w"; exit $w
+  for r in $r4 $b $r6 $r7 $c $e; do [ $r -gt $w ] && w=$r; done; echo "== DRY worst rc $w"; exit $w
 fi
 # ---- 1. GPU check
 $PY -c "import jax; d = jax.devices()[0]; assert d.platform == 'gpu', d; assert 'L40S' in d.device_kind, d.device_kind; print('== GPU visible to JAX:', d.device_kind)" \

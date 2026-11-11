@@ -41,7 +41,9 @@ import test_bn as TB  # noqa: E402
 import n2d3_core as K  # noqa: E402
 import n2d3_names as NM  # noqa: E402
 from integrators.scheme import rhem3 as R3  # noqa: E402
-DATA = "86eeec09"
+# 11 Nov (in-loop round line): the no-net reference is the data line's HEAD 09158701 (86eeec09 + the 10 Nov no-polish
+# label rule b884e145, which adds target scalars and changes target_route on the toy; rhem3 is unchanged 86eeec09..09158701)
+DATA = "09158701"
 NEW_KEYS = {"net", "net_weights_sha256", "net_preset", "v3_net_stop_reads"}
 OK = []
 
@@ -357,6 +359,87 @@ def assemble_mixed():
         shutil.rmtree(t, ignore_errors=True)
 
 
+def pinned_sha():
+    """in-loop round (11 Nov): N2D3_NET_SHA256 pins the net's weights sha256 (full 64 hex)"""
+    t = tempfile.mkdtemp(prefix="n2d3pin_")
+    try:
+        d = fake_ckpt(os.path.join(t, "good"))
+        sha = hashlib.sha256(b"tiny dummy weights").hexdigest()
+        check("pinned sha = the weights sha: accepted", K.net_input(d, expect_sha=sha)["net_weights_sha256"] == sha)
+        check("pinned sha upper case: accepted", K.net_input(d, expect_sha=sha.upper())["net_weights_sha256"] == sha)
+        for bad, why in (("0" * 64, "another sha"), (sha[:16], "a prefix"), ("zz" * 32, "not hex")):
+            try:
+                K.net_input(d, expect_sha=bad)
+                r = False
+            except K.NetRefused:
+                r = True
+            check("pinned sha %s: refused" % why, r)
+        check("no pin (None / ''): unchanged behaviour", K.net_input(d, expect_sha=None)["net_weights_sha256"] == sha and
+              K.net_input(d, expect_sha="")["net_weights_sha256"] == sha)
+        env = dict(os.environ, N2D3_NET=d, N2D3_NET_SHA256="1" * 64)
+        p = subprocess.run([sys.executable, "-B", os.path.join(HERE, "n2d3.py"), "toy16", "--out", os.path.join(t, "o")],
+                           env=env, capture_output=True, text=True, timeout=120)
+        check("driver: wrong N2D3_NET_SHA256 -> rc 2 (%d), NET INPUT REFUSED, nothing written" % p.returncode,
+              p.returncode == 2 and "NET INPUT REFUSED" in p.stdout + p.stderr and not os.path.exists(os.path.join(t, "o")))
+        # Sanaa's ruling (11 Nov, settled): stop reads D with the net on; a job input, default D, only D | d accepted
+        env = dict(os.environ, N2D3_NET=d, N2D3_NET_SHA256=sha, N2D3_V3_NET_STOP_READS="x")
+        p = subprocess.run([sys.executable, "-B", os.path.join(HERE, "n2d3.py"), "toy16", "--out", os.path.join(t, "o3")],
+                           env=env, capture_output=True, text=True, timeout=120)
+        check("driver: N2D3_V3_NET_STOP_READS=x -> rc 2 (%d), refused before any run" % p.returncode,
+              p.returncode == 2 and "N2D3_V3_NET_STOP_READS" in p.stdout + p.stderr and
+              not os.path.exists(os.path.join(t, "o3")))
+        src = open(os.path.join(HERE, "n2d3.py"), encoding="utf-8").read()
+        body = open(os.path.join(HERE, "n2d3_body.sh"), encoding="utf-8").read()
+        check("stop reads: driver default 'D' passed to rhem3 as an arm option and asserted; body default D, D | d only",
+              'STOP_READS_DEFAULT = "D"' in src and '"v3_net_stop_reads": sr' in src and
+              'assert sch.o["v3_net_stop_reads"] == sr' in src and
+              "N2D3_V3_NET_STOP_READS=${N2D3_V3_NET_STOP_READS:-D}" in body and
+              '"v3_net_stop_reads": "D",' in open(R3.__file__, encoding="utf-8").read())
+    finally:
+        shutil.rmtree(t, ignore_errors=True)
+
+
+def loop_layout():
+    """in-loop round (11 Nov): a net in the loop labels its records phase 'in', split <base>_loop (the v2.1 trainer's
+    in-loop layout); assemble puts them under <root>/in/<split>_loop/...; without a net nothing changes"""
+    check("loop_phase_split: no net -> ('out', base)", K.loop_phase_split("train", "none") == ("out", "train") and
+          K.loop_phase_split("test_both", None) == ("out", "test_both"))
+    check("loop_phase_split: a net -> ('in', base_loop)", K.loop_phase_split("select", "/x/net") == ("in", "select_loop"))
+    check("phase_of_split", K.phase_of_split("train_loop") == "in" and K.phase_of_split("train") == "out")
+    t = tempfile.mkdtemp(prefix="n2d3ll_")
+    try:
+        a = run(K, R3, NM, os.path.join(t, "net"), net=dict(net="stub", net_weights_sha256="1" * 64, net_preset="g10p"),
+                net_scheme_fn=net_scheme, newton_fn=no_newton)
+        b = run(K, R3, NM, os.path.join(t, "plain"), net=K.net_input("none"))
+        root = os.path.join(t, "net", "root")
+        n, groups = K.assemble(os.path.join(t, "net"), root, log=lambda m: None)
+        metas = [os.path.join(dp, "meta.json") for dp, _dn, fn in os.walk(root) if "meta.json" in fn]
+        ms = [json.load(open(m_)) for m_ in metas]
+        check("net run: %d records assembled, every folder under in/<split>_loop with meta phase 'in' (%d folders)" % (
+            n, len(ms)), n == a["n_records"] and n > 0 and ms and
+            all(os.path.relpath(m_, root).split(os.sep)[:2] == ["in", PLAN["split"] + "_loop"] for m_ in metas) and
+            all(m_["phase"] == "in" and m_["split"] == PLAN["split"] + "_loop" for m_ in ms) and
+            not os.path.isdir(os.path.join(root, "out")))
+        scs = [sc for _f, sc in K.iter_assembled(root, [PLAN["split"] + "_loop"])]
+        check("net run records: scalars phase 'in', split %s_loop, split_base %s; iter_assembled reads all %d" % (
+            PLAN["split"], PLAN["split"], len(scs)), len(scs) == n and all(
+            sc["phase"] == "in" and sc["split"] == PLAN["split"] + "_loop" and sc["split_base"] == PLAN["split"]
+            for sc in scs))
+        rootp = os.path.join(t, "plain", "root")
+        n2, _g = K.assemble(os.path.join(t, "plain"), rootp, log=lambda m: None)
+        scp = [sc for _f, sc in K.iter_assembled(rootp, [PLAN["split"]])]
+        check("no net: records under out/%s, scalars phase 'out', no split_base key (unchanged)" % PLAN["split"],
+              n2 == b["n_records"] and len(scp) == n2 and all(sc["phase"] == "out" and sc["split"] == PLAN["split"] and
+                                                               "split_base" not in sc for sc in scp) and
+              not os.path.isdir(os.path.join(rootp, "in")))
+        os.makedirs(os.path.join(rootp, "in", "stale"))
+        K.assemble(os.path.join(t, "plain"), rootp, log=lambda m: None)
+        check("assemble rebuilds from scratch: a stale in/ folder of the root is removed",
+              not os.path.isdir(os.path.join(rootp, "in")))
+    finally:
+        shutil.rmtree(t, ignore_errors=True)
+
+
 if __name__ == "__main__":
     if not in_git():
         print("SKIP test_n2d3_inloop: no git checkout with %s (reference modules read by git show)" % DATA)
@@ -365,6 +448,8 @@ if __name__ == "__main__":
     with_net()
     net_input()
     assemble_mixed()
+    pinned_sha()
+    loop_layout()
     n_ok = sum(1 for _n, v in OK if v)
     print("test_n2d3_inloop: %d / %d OK" % (n_ok, len(OK)))
     sys.exit(0 if n_ok == len(OK) else 1)

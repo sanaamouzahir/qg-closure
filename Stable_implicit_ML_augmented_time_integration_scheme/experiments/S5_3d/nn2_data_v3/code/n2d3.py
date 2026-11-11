@@ -20,7 +20,9 @@ Commands
 Environment: N2D3_OUT (results; nothing else is written), G10P_SRC_OUT / G10P_SRC_WORK (run_ltj2 OUT / WORK, read only;
 the names of the phase-1 driver, which reads them), N2D3_NET (REQUIRED by every command that runs the scheme, merge
 10 Nov: 'none' = plain g10p, or a v2.1 net checkpoint directory trained on g10p data -- the net then acts in full steps
-and pieces (substep_net 'on'), and every record keeps d_k, c_k and the rates; refused on a preset label mismatch, rc 2).
+and pieces (substep_net 'on'), and every record keeps d_k, c_k and the rates; refused on a preset label mismatch, rc 2); in-loop round
+11 Nov: N2D3_NET_SHA256 pins the weights sha (refused on mismatch, rc 2), N2D3_V3_NET_STOP_READS 'D' (default, Sanaa's
+ruling 11 Nov: with the net on the stop reads D = d + c) | 'd'; a net run's records are phase 'in', split <base>_loop).
 Exit: the worst rc (0 ok, 1 a step failed, 2 net input refused, 5 smoke check, 7 disk)."""
 import argparse
 import glob
@@ -163,9 +165,13 @@ _NET = {}
 
 
 def net_in():
-    """N2D3_NET, REQUIRED (no default): checked once per process by n2d3_core.net_input (label g10p, v2.1, sha)"""
+    """N2D3_NET, REQUIRED (no default): checked once per process by n2d3_core.net_input (label g10p, v2.1, sha);
+    N2D3_NET_SHA256 (in-loop round, 11 Nov): when set, the weights sha256 must equal it (the job body requires it for a
+    net outside the dry run)"""
     if "rec" not in _NET:
-        _NET["rec"] = K.net_input(os.environ.get("N2D3_NET"), NM.PRESET)
+        _NET["rec"] = K.net_input(os.environ.get("N2D3_NET"), NM.PRESET, expect_sha=os.environ.get("N2D3_NET_SHA256"))
+        if _NET["rec"]["net"] != "none":
+            stop_reads_in()                                    # refused here, before any jax / reference work
         say("net input: %s" % (_NET["rec"]["net"] if _NET["rec"]["net"] == "none" else "%s (sha %s, data preset %s)" % (
             _NET["rec"]["net"], _NET["rec"]["net_weights_sha256"][:16], _NET["rec"]["net_preset"])))
     return _NET["rec"]
@@ -174,19 +180,33 @@ def net_in():
 def make_scheme_net(G1, H, NJ, case, preset, rec):
     """the production scheme: no net -> the phase-1 driver's make_scheme (unchanged, the 86eeec09 data); a net -> the
     same wiring with the v2.1 net as pass net and substep_net 'on' (full steps and fallback pieces), stop rule option
-    v3_net_stop_reads left at rhem3's default (open question for Sanaa; recorded per record)"""
+    v3_net_stop_reads = the job input N2D3_V3_NET_STOP_READS (stop_reads_in; default 'D' = Sanaa's ruling of 11 Nov:
+    with the net on, the floor / stop / reject read D = d + c; recorded per record)"""
     if rec["net"] == "none":
         return G1.make_scheme(H, NJ, case, preset)
     if "net" not in _NET:
         from ml3d.g7 import models as Mo
         _NET["net"] = Mo.load_net(rec["net"])
-    H._CUR.update(steps=None, substep_net="on", arm_opts={"preset": preset})
+    sr = stop_reads_in()
+    H._CUR.update(steps=None, substep_net="on", arm_opts={"preset": preset, "v3_net_stop_reads": sr})
     try:
         sch = NJ.scheme(case, opts={}, pass_net=_NET["net"])
     finally:
         H._CUR.update(substep_net="off")
     assert sch.o["preset"] == preset and sch.pass_net is _NET["net"] and sch.o["substep_net"] == "on", (sch.o["preset"],)
+    assert sch.o["v3_net_stop_reads"] == sr, (sch.o["v3_net_stop_reads"], sr)
     return sch
+
+
+STOP_READS_DEFAULT = "D"     # Sanaa's ruling (11 Nov, SETTLED): with the net on, the stop reads D = d + c
+
+
+def stop_reads_in():
+    """N2D3_V3_NET_STOP_READS (job input, default 'D' by Sanaa's ruling of 11 Nov): 'D' | 'd'; anything else refused"""
+    v = (os.environ.get("N2D3_V3_NET_STOP_READS") or STOP_READS_DEFAULT).strip()
+    if v not in ("D", "d"):
+        raise K.NetRefused("n2d3: N2D3_V3_NET_STOP_READS=%r: 'D' (default, Sanaa 11 Nov) | 'd'" % v)
+    return v
 
 
 def dummynet(a):
