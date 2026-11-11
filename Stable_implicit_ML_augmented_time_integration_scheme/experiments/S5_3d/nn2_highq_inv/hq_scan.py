@@ -268,6 +268,30 @@ def scan(a):
     print("[hq_scan %d] done %d new records in %.1f s" % (a.shard, n, time.time() - t0), flush=True)
 
 
+def pred(a):
+    """Task A stage 0: the net's q-free output p (float32, 5 x N^3) of every record, through the production x_of /
+    predictor / to_qfree, saved as <out>/pred/<split>__<case>__N<rung>__<r_j>.npy (the scheme-norm stage multiplies by
+    max|d_k| per field: c_k = sigma_f max|d_k|_f y = max|d_k|_f p)"""
+    spec, sha = load_net(a.model)
+    od = os.path.join(a.out, "pred")
+    os.makedirs(od, exist_ok=True)
+    n = 0
+    for i, (f, sc) in enumerate(V.iter_records(a.root, list(SPLITS))):
+        if i % a.nshard != a.shard:
+            continue
+        dst = os.path.join(od, "%s__%s__N%04d__%s.npy" % (sc["split"], sc["case"], int(sc["N"]),
+                                                          os.path.basename(f)[:-4]))
+        if os.path.exists(dst):
+            continue
+        with np.load(f, allow_pickle=False) as zf:
+            z = {k: np.array(zf[k]) for k in ("x19", "raw4", "raw4_clean", "s", "sd")}
+        p = predict(spec, z).astype(np.float32)
+        np.save(dst + ".tmp.npy", p)
+        os.replace(dst + ".tmp.npy", dst)
+        n += 1
+    print("[pred %d] %d records, net sha %s" % (a.shard, n, sha), flush=True)
+
+
 def merge(a):
     import csv
     import glob
@@ -338,7 +362,7 @@ def plots(a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("scan", "merge", "plots"))
+    ap.add_argument("cmd", choices=("scan", "merge", "plots", "pred"))
     ap.add_argument("--root")
     ap.add_argument("--steps")
     ap.add_argument("--model", default="none")
@@ -347,7 +371,7 @@ def main(argv=None):
     ap.add_argument("--nshard", type=int, default=1)
     ap.add_argument("--list")
     a = ap.parse_args(argv)
-    {"scan": scan, "merge": merge, "plots": plots}[a.cmd](a)
+    {"scan": scan, "merge": merge, "plots": plots, "pred": pred}[a.cmd](a)
 
 
 if __name__ == "__main__":
