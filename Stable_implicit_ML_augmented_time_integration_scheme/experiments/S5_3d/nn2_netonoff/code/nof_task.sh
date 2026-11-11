@@ -11,7 +11,9 @@
 # Job inputs: S5_CODE_ROOT, NOF_OUT (required); NOF_CASES (default "KHr_64:80 TGVL_64:65"); N2D3_NET / N2D3_NET_SHA256
 # (default = the spec's pinned n2v2_out; nof.py re-hashes weights.pkl and refuses a mismatch); NOF_SMOKE_STEPS (smoke
 # only: --max-steps); NOF_TOY16=1 (CPU dry run on the 16^3 wiring case); NOF_PARALLEL (1).
-# Exit: the worst rc of the arms and the compare (0 ok, 1 broke / error, 2 refused, 3 finite guard, 5 smoke check).
+# Exit: the worst rc of the arms and the compare (0 ok, 1 broke / error / compare mismatch of the arms' inputs,
+# 2 refused, 3 finite guard, 5 smoke check or the test_nof preflight, 6 run fine but its cost unpriced: fix and run
+# `nof.py reprice` (no jax, no solver re-run; a rerun of this script also reprices instead of re-solving), 124 TERM/USR1).
 set -u
 MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
 D=${S5_CODE_ROOT:?S5_CODE_ROOT (the deployed tree) must be set}
@@ -45,18 +47,30 @@ echo "== net $N2D3_NET sha $N2D3_NET_SHA256 stop reads $N2D3_V3_NET_STOP_READS"
   > "$OUT/log/code_sha_${SLURM_JOB_ID:-nojob}.txt"
 X=""; [ -n "${NOF_SMOKE_STEPS:-}" ] && X="$X --max-steps $NOF_SMOKE_STEPS"; [ "${NOF_TOY16:-0}" = 1 ] && X="$X --toy16"
 cd "$D"
+# preflight (review B2): the bit-identity tests (instrumented == plain path, ledger included, net off and on); a failure
+# stops the task before any run (rc 5)
+"$PY" -B "$C/test_nof.py" > "$OUT/log/test_nof.log" 2>&1; trc=$?
+echo "== preflight test_nof rc $trc: $(tail -1 "$OUT/log/test_nof.log")"
+if [ $trc -ne 0 ]; then echo 5 > "$OUT/rc/task_c.rc"; echo "== STOP: test_nof failed (log/test_nof.log)"; exit 5; fi
 PIDS=""; TAGS=""
+on_term() { echo "== TERM/USR1 $(date): stopping the arms (resumable: finished arms are kept)"
+            [ -n "$PIDS" ] && kill -TERM $PIDS 2>/dev/null; wait; echo 124 > "$OUT/rc/task_c.rc"; exit 124; }
+trap on_term TERM INT USR1
 for cn in ${NOF_CASES:-KHr_64:80 TGVL_64:65}; do
   c=${cn%%:*}; n=${cn##*:}
   for arm in plain net; do
     tag=nof_${c}_N${n}_${arm}
-    ( "$PY" -B "$C/nof.py" run --case "$c" --N "$n" --arm "$arm" $X > "$OUT/log/$tag.log" 2>&1; echo $? > "$OUT/rc/$tag.rc" ) &
+    "$PY" -B "$C/nof.py" run --case "$c" --N "$n" --arm "$arm" $X > "$OUT/log/$tag.log" 2>&1 &
     p=$!
-    if [ "${NOF_PARALLEL:-1}" = 1 ]; then PIDS="$PIDS $p"; else wait $p; fi
+    eval "PID_$tag=$p"
+    PIDS="$PIDS $p"
+    if [ "${NOF_PARALLEL:-1}" != 1 ]; then wait $p; echo $? > "$OUT/rc/$tag.rc"; fi
     TAGS="$TAGS $tag"
   done
 done
-for p in $PIDS; do wait $p; done
+if [ "${NOF_PARALLEL:-1}" = 1 ]; then
+  for t in $TAGS; do eval "p=\$PID_$t"; wait $p; echo $? > "$OUT/rc/$t.rc"; done
+fi
 w=0
 for t in $TAGS; do r=$(cat "$OUT/rc/$t.rc" 2>/dev/null || echo 9); echo "== $t rc $r"; [ "$r" -gt "$w" ] && w=$r; tail -3 "$OUT/log/$t.log"; done
 if [ -z "${NOF_SMOKE_STEPS:-}" ] && [ "${NOF_TOY16:-0}" != 1 ]; then

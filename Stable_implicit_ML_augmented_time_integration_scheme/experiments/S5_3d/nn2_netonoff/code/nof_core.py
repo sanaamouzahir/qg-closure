@@ -36,7 +36,7 @@ SOLVE_COLS = ("arm", "case", "N", "step", "solve", "kind", "attempt", "depth", "
 STEP_COLS = ("arm", "case", "N", "step", "t_from", "t", "dt", "kind", "fell_back", "fallback_reason", "n_attempts",
              "attempt_reasons", "passes_attempts", "passes_pieces", "passes_total", "n_pieces", "n_pieces_ok",
              "n_pieces_failed", "depth_max", "piece_h_over_dt", "piece_passes", "net_calls", "net_calls_attempts",
-             "net_calls_pieces", "gate_opens", "rejections_rate_gt1", "rejections_other", "stop", "npass_accepted",
+             "net_calls_pieces", "net_calls_ledger", "gate_opens", "rejections_rate_gt1", "rejections_other", "stop", "npass_accepted",
              "q_phi_max", "q_D_max", "n_rhs", "n_f", "n_f_fd", "n_krylov", "feq_step", "feq_pieces",
              "feq_attempts_rejected", "feq_attempts_accepted", "eps_scheme", "eps_rel_l2", "eps_ref_source", "wall_step_s",
              "net_fwd_s", "failed")
@@ -88,6 +88,9 @@ class PassRecorder:
         # the scheme norm WITHOUT a ledger charge: rhem3 wraps the problem in _CountedProb (norm charged as a vector op);
         # the record must not change the ledger (= the priced cost), so the wrapped problem's own norm is used
         self._norm = getattr(sch.p, "_p", sch.p).norm
+        # the gate as rhem3._v3_net tests it (record only): not cross-L (k >= 2 under v3) and min(1, q_phi) > pass_gate.
+        # On the net arm gate_open != net_on only where the net was called and returned a non-finite D (piece: c = 0)
+        self.pass_gate = float((getattr(sch, "o", None) or {}).get("pass_gate", 0.2))
         self.meta = dict(meta or {})
         self.passes, self.solves, self.steps = [], [], []
         self.cur = None
@@ -164,11 +167,13 @@ class PassRecorder:
             led = ck(self.sch.led.diff(s["_led"]))
             s["_led"] = self.sch.led.snapshot()
             act, test = ev.get("act"), ev.get("test")
+            crossed = bool(cross) if cross is not None else k < 2
+            gate = int((not crossed) and fin(q_phi) and fin(nd_d) and min(1.0, float(q_phi)) > self.pass_gate)
             row = dict(self.meta, step=s["step"], solve=s["solve"], kind=s["kind"], attempt=s["attempt"], depth=s["depth"],
                        t0=s["t0"], k=k, nu=s["nu"], d=fl(nd_d), D=fl(nD), c=cn, c_over_d=(cn / nd_d if nd_d else None),
                        D_over_nu=(nD / s["nu"] if fin(nD) else None), q_phi=fl(q_phi), q_in=fl(q_in),
                        q_in_fed=int(q_fed is not None), q_D=fl(q_D), q_d=fl(q_d), q_stop=fl(q_stop), nd_stop=fl(nd_stop),
-                       net_on=int(net_on), gate_open=int(net_on), cross_l=(None if cross is None else int(bool(cross))),
+                       net_on=int(net_on), gate_open=gate, cross_l=(None if cross is None else int(bool(cross))),
                        act=act, test=test, stop=(test if act == "stop" else None),
                        reject=(test if act == "reject" else None), n_f=by_key(led, F_KEYS), n_f_fd=by_key(led, FD_KEYS),
                        n_rhs=by_key(led, F_KEYS + FD_KEYS), n_krylov=by_key(led, KRY_KEYS),
@@ -179,7 +184,7 @@ class PassRecorder:
             s["_prev_net"] = net_on
             s["npass"] += 1
             s["n_net"] += int(net_on)
-            s["n_gate_open"] += int(net_on)
+            s["n_gate_open"] += gate
             s["net_fwd_s"] += row["net_fwd_s"]
             s["_rows"].append(row)
             self.passes.append(row)
@@ -282,7 +287,7 @@ def step_table(rec, meta, row=None, priced=None, eps=None):
                         net_calls=sum(p["net_on"] for p in ps),
                         net_calls_attempts=sum(p["net_on"] for p in ps if p["kind"] == "full"),
                         net_calls_pieces=sum(p["net_on"] for p in ps if p["kind"] == "piece"),
-                        gate_opens=sum(p["gate_open"] for p in ps),
+                        gate_opens=sum(p["gate_open"] for p in ps), net_calls_ledger=sum(p["n_nn"] for p in ps),
                         rejections_rate_gt1=sum(1 for s in sv if not s["ok"] and "rate" in str(s["reason"]) and
                                                 ("gt1" in str(s["reason"]) or "> 1" in str(s["reason"]))),
                         rejections_other=sum(1 for s in sv if not s["ok"] and not ("rate" in str(s["reason"]) and
@@ -386,6 +391,8 @@ def summarize(rec, steps, meta, row=None, cost=None, extra=None):
                piece_passes=stats(s["npass"] for s in sv_pc),
                net_calls=sum(p["net_on"] for p in rec.passes), net_calls_full=sum(p["net_on"] for p in full),
                net_calls_pieces=sum(p["net_on"] for p in pcs), gate_opens=sum(p["gate_open"] for p in rec.passes),
+               net_calls_ledger=sum(p["n_nn"] for p in rec.passes),
+               net_calls_ledger_minus_recorded=sum(p["n_nn"] for p in rec.passes) - sum(p["net_on"] for p in rec.passes),
                net_forward_calls_timed=rec.n_net_fwd, net_forward_s=rec.net_s_total,
                rates_full=rates(full), rates_pieces=rates(pcs),
                n_rhs_passes=sum(p["n_rhs"] for p in rec.passes), n_krylov_passes=sum(p["n_krylov"] for p in rec.passes),
@@ -447,8 +454,43 @@ def consistency(rec, row):
     return bad
 
 
+def cost_problems(cost, steps):
+    """review B1: why the cost is NOT a usable comparison measure ([] = priced): run cost_status 'ok', a finite headline
+    (start excluded) and total, no step-pricing error, a finite feq_step on every main step"""
+    c = cost or {}
+    bad = []
+    if c.get("cost_status") != "ok":
+        bad.append("cost_status %r" % (c.get("cost_status"),))
+    for k in ("cost_head", "cost_total"):
+        if not fin(c.get(k)):
+            bad.append("%s %r not finite" % (k, c.get(k)))
+    if c.get("step_pricing_error"):
+        bad.append("step pricing error: %s" % c["step_pricing_error"])
+    nb = [s["step"] for s in steps or [] if not fin(s.get("feq_step"))]
+    if nb or not steps:
+        bad.append("feq_step not finite on %d of %d steps (first %s)" % (len(nb), len(steps or []), nb[:5]))
+    return bad
+
+
+SAME_KEYS = ("tree_commit", "reference_record_sha256", "dt_over_h", "window", "n_steps_planned", "t0", "start_ledger")
+
+
+def arms_identity(plain, net):
+    """review B2 (consistency, not a decision): the two arms of one (case, N) ran on the same tree, reference, dt, step
+    plan and start time, and their start ramps (net-free in both arms) charged the SAME ledger; n_steps equal when both
+    completed.  Returns the list of mismatches ([] = identical inputs)."""
+    bad = []
+    for k in SAME_KEYS:
+        a, b = plain.get(k), net.get(k)
+        if a is None or b is None or a != b:
+            bad.append("%s: plain %r vs net %r" % (k, a, b))
+    if plain.get("completed") and net.get("completed") and plain.get("n_steps") != net.get("n_steps"):
+        bad.append("n_steps: plain %r vs net %r" % (plain.get("n_steps"), net.get("n_steps")))
+    return bad
+
+
 # ------------------------------------------------------------------------------------------------ the two arms
-SIDE_COLS = (("passes / step", "passes_per_step", "%.3f"), ("full-attempt passes / step", "passes_full_per_step", "%.3f"),
+SIDE_COLS = (("passes per main step (attempts + pieces)", "passes_per_step", "%.3f"), ("full-attempt passes / step", "passes_full_per_step", "%.3f"),
              ("full attempts rejected", "full_attempts_rejected", "%d"), ("steps that fell back", "steps_fell_back", "%d"),
              ("pieces (ok / failed)", None, None), ("piece passes (total)", "passes_pieces", "%d"),
              ("net calls (full / pieces)", None, None), ("cost f-eq head (start excluded)", "cost_head", "%.6g"),

@@ -305,7 +305,31 @@ def table_checks():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def review_checks():
+    """review B1 / B2: the cost gate and the arms' input identity"""
+    steps = [dict(step=0, feq_step=1.5), dict(step=1, feq_step=2.0)]
+    good = dict(cost_status="ok", cost_head=3.5, cost_total=4.0)
+    check("(5) cost_problems: a priced cost passes", K.cost_problems(good, steps) == [])
+    for name, c, st in (("cost_status not ok", dict(good, cost_status="price error X"), steps),
+                        ("cost_head None", dict(good, cost_head=None), steps),
+                        ("cost_total nan", dict(good, cost_total=float("nan")), steps),
+                        ("step pricing error", dict(good, step_pricing_error="E"), steps),
+                        ("a step feq None", good, [dict(step=0, feq_step=1.0), dict(step=1, feq_step=None)]),
+                        ("a step feq '' (csv)", good, [dict(step=0, feq_step="")]),
+                        ("no steps", good, [])):
+        check("(5) cost_problems flags: %s" % name, bool(K.cost_problems(c, st)))
+    base = dict(tree_commit="a" * 40, reference_record_sha256="r", dt_over_h=25.0, window=2000, n_steps_planned=80,
+                t0=1.6, start_ledger={"f": 10}, completed=True, n_steps=77)
+    check("(5) arms_identity: identical inputs -> []", K.arms_identity(base, dict(base)) == [])
+    for k, v in (("tree_commit", "b" * 40), ("reference_record_sha256", "s"), ("dt_over_h", 30.0), ("window", 400),
+                 ("n_steps_planned", 79), ("t0", 1.7), ("start_ledger", {"f": 11}), ("n_steps", 76)):
+        check("(5) arms_identity flags a different %s" % k, bool(K.arms_identity(base, dict(base, **{k: v}))))
+    check("(5) arms_identity flags a missing key", bool(K.arms_identity(base, {k: v for k, v in base.items()
+                                                                              if k != "t0"})))
+
+
 def main():
+    review_checks()
     default_unchanged()
     recorder_checks()
     guard_checks()

@@ -131,6 +131,11 @@ def run(a):
     if summary_done(d) and not a.force:
         say("%s N %d %s: done (summary complete), skipped" % (case_name, N, arm))
         return 0
+    try:                                                       # a run that only failed to price: reprice, no solver
+        if not a.force and json.load(open(os.path.join(d, "summary.json"), encoding="utf-8")).get("rc") == 6:
+            return reprice_dir(d)
+    except (OSError, ValueError):
+        pass
     os.makedirs(d, exist_ok=True)
     spec = ARMS[arm]
     nrec = net_input(arm)                                      # refused before any jax work
@@ -287,21 +292,27 @@ def run(a):
     bad = K.consistency(rec, row) + eps_bad
     gd = dict(complete=False, kind=kind, stopped=stopped, scheme_check=chk, consistency_findings=bad,
               peak_memory=row["peak_memory"], wall_process_run_s=wall_proc, dt_over_h=M, window=window,
-              provenance=provenance(nrec), net=ninfo, reference=extra["reference"], status=row.get("status"))
+              provenance=provenance(nrec), net=ninfo, reference=extra["reference"], status=row.get("status"),
+              tree_commit=tree_commit(), reference_record_sha256=extra["reference"].get("record_sha256"),
+              n_steps_planned=row.get("Nt_planned"), t0=float(case.t0), toy16=bool(a.toy16),
+              start_ledger=(row.get("ledger_by_comp") or {}).get("start"))
     sm = K.summarize(rec, steps, meta, row, cost, gd)
     finite_ok = stopped != "finite_guard" and (a.max_steps or a.toy16 or (K.fin(row.get("err_T_scheme_norm")) and
                                                                           K.fin(row.get("err_T_rel_l2"))))
     sm["finite_guard_ok"] = bool(finite_ok)
     if stopped == "finite_guard":
         sm["last_clean_step"] = max([s["step"] for s in rec.steps if s.get("finite")], default=None)
+    cp = K.cost_problems(cost, steps)                          # review B1: an unpriced cost is never rc 0
+    sm["priced"] = not cp
+    sm["cost_problems"] = cp
     if a.max_steps:                                            # smoke: every output key written, finite, right-shaped
-        rc = smoke_check(d, sm, rec, a.max_steps)
+        rc = smoke_check(d, sm, rec, a.max_steps, cp, a.toy16)
     elif stopped == "finite_guard":
         rc = 3
     elif not all(chk.values()):
         rc = 2
     elif kind == "completed" and not bad:
-        rc = 0
+        rc = 6 if cp else 0                                    # 6: the run is fine, its cost is not priced (reprice)
     else:
         rc = 1
     sm["complete"] = rc == 0 and not a.max_steps and kind == "completed"
@@ -313,6 +324,44 @@ def run(a):
             sm["net_calls"], (cost or {}).get("cost_head"), sm["err_T_scheme_norm"], sm["err_T_rel_l2"], wall_proc,
             (row["peak_memory"] or {}).get("peak_bytes_in_use"), len(bad)))
     return rc
+
+
+def reprice_dir(d):
+    """review B1 (no jax): price an arm again from its row.json (a pricing failure never needs a solver re-run); steps.csv's
+    feq columns and summary.json's cost / priced / rc / complete are rewritten; rc 6 while still unpriced"""
+    import csv
+    sp = os.path.join(d, "summary.json")
+    sm = json.load(open(sp, encoding="utf-8"))
+    if sm.get("rc") not in (0, 6):
+        say("reprice %s: the run itself has rc %s (not a pricing failure): nothing done" % (d, sm.get("rc")))
+        return int(sm.get("rc") or 1)
+    row = json.load(open(os.path.join(d, "row.json"), encoding="utf-8"))
+    cost, priced = price(row, bool(sm.get("toy16")))
+    with open(os.path.join(d, "steps.csv"), newline="", encoding="utf-8") as fh:
+        steps = list(csv.DictReader(fh))
+    for s in steps:
+        pr = priced.get(int(s["step"]), {})
+        for k in ("feq_step", "feq_pieces", "feq_attempts_rejected", "feq_attempts_accepted"):
+            s[k] = pr.get(k)
+    cp = K.cost_problems(cost, steps)
+    K.write_csv(os.path.join(d, "steps.csv"), steps, K.STEP_COLS)
+    rc = 6 if cp else 0
+    sm.update(cost=cost, priced=not cp, cost_problems=cp, rc=rc, complete=(rc == 0 and sm.get("kind") == "completed"),
+              repriced_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    K.wjson(sp, sm)
+    say("reprice %s: rc %d, cost head %s, problems %s" % (d, rc, cost.get("cost_head"), cp[:3]))
+    return rc
+
+
+def reprice(a):
+    out = a.out or env("NOF_OUT")
+    ds = sorted(os.path.dirname(p) for p in glob.glob(os.path.join(out, "*", "N*", "*", "summary.json")))
+    if a.case:
+        ds = [x for x in ds if os.sep + a.case + os.sep in x + os.sep]
+    rc = 0
+    for x in ds:
+        rc = max(rc, reprice_dir(x))
+    return rc if ds else 1
 
 
 def _orepr(v):
@@ -362,8 +411,11 @@ def provenance(nrec):
                                                     "LTJ_JOB", "N2D3_V3_NET_STOP_READS", "SLURM_JOB_ID")})
 
 
-def smoke_check(d, sm, rec, nmax):
+def smoke_check(d, sm, rec, nmax, cost_bad=(), toy=False):
     ok = []
+    if not toy:                                                # review B1: the cost must be priced (16^3 case: no table)
+        ok.append(("cost priced: cost_status ok, cost_head / total finite, feq_step finite on every step %s" % (
+            list(cost_bad)[:3],), not cost_bad))
     for f in ("row.json", "passes.csv", "solves.csv", "steps.csv", "errors.csv"):
         ok.append(("%s written" % f, os.path.exists(os.path.join(d, f))))
     ok.append(("%d steps recorded (%d)" % (nmax, len(rec.steps)), len(rec.steps) == int(nmax)))
@@ -378,8 +430,8 @@ def smoke_check(d, sm, rec, nmax):
     ok.append(("scheme check %s" % sm.get("scheme_check"), all((sm.get("scheme_check") or {}).values())))
     ok.append(("no recorder anomalies %s" % rec.anomalies, not rec.anomalies))
     if sm.get("arm") == "net":
-        ok.append(("net forward timed on every net call (%d / %d)" % (rec.n_net_fwd, sm["net_calls"]),
-                   rec.n_net_fwd == sm["net_calls"]))
+        ok.append(("net forward timed on every ledger net call (%d / %d; net_on passes %d)" % (
+            rec.n_net_fwd, sm["net_calls_ledger"], sm["net_calls"]), rec.n_net_fwd == sm["net_calls_ledger"]))
     for k, v in ok:
         say("smoke: %s %s" % ("OK  " if v else "FAIL", k))
     sm["smoke_checks"] = [dict(check=k, ok=bool(v)) for k, v in ok]
@@ -399,6 +451,18 @@ def compare(a):
           "every fallback piece; the stop reads D = d + c. Errors at T against run_ltj2's smooth-flux reference (scheme norm "
           "and rel l2, as the existing tables). Cost = f-eq at the locked L40S prices, start ramp excluded (headline). "
           "Walls are measured on a SHARED GPU (the arms and the other tasks run concurrently).", ""]
+    ident_bad = {}                                             # review B2: the two arms had identical inputs
+    md += ["## Same inputs in both arms (tree, reference sha, dt, window, steps planned, t0, start-ramp ledger)", ""]
+    for case, N in sorted({(s["case"], int(s["N"])) for s in sums}):
+        pl = [s for s in sums if s["case"] == case and int(s["N"]) == N and s["arm"] == "plain"]
+        nt = [s for s in sums if s["case"] == case and int(s["N"]) == N and s["arm"] == "net"]
+        if not (pl and nt):
+            ident_bad[(case, N)] = ["an arm is missing"]
+        else:
+            ident_bad[(case, N)] = K.arms_identity(pl[0], nt[0])
+        md.append("- %s N %d: %s" % (case, N, "IDENTICAL" if not ident_bad[(case, N)] else
+                                       "MISMATCH: " + "; ".join(ident_bad[(case, N)])))
+    md.append("")
     md += K.side_by_side(sums)
     xc = [(lab, os.environ.get(ev), sub) for lab, ev, sub in (
         ("g10_plain (run_ltj2, rule g10)", "NOF_G10_ROWS", "g10_plain"),
@@ -439,7 +503,10 @@ def compare(a):
     say("compare: %d arm summaries -> %s" % (len(sums), os.path.join(out, "md", "NOF_NET_ON_OFF.md")))
     need = {(c, n, arm) for c, n in {(s["case"], int(s["N"])) for s in sums} for arm in ARMS}
     have = {(s["case"], int(s["N"]), s["arm"]) for s in sums}
-    return 0 if sums and need <= have else 1
+    K.wjson(os.path.join(out, "md", "nof_arms_identity.json"), {"%s_N%d" % k: v for k, v in ident_bad.items()})
+    if any(ident_bad.values()):
+        say("compare: arms with different inputs: %s" % {k: v for k, v in ident_bad.items() if v})
+    return 0 if sums and need <= have and not any(ident_bad.values()) else 1
 
 
 FLAT_COLS = ("case", "N", "arm", "rc", "complete", "n_steps", "passes_per_step", "passes_full_per_step", "n_full_attempts",
@@ -474,9 +541,12 @@ def main(argv=None):
     r.add_argument("--force", action="store_true")
     c = sp.add_parser("compare")
     c.add_argument("--out", default=None)
+    rp = sp.add_parser("reprice")
+    rp.add_argument("--out", default=None)
+    rp.add_argument("--case", default=None)
     a = ap.parse_args(argv)
     try:
-        return run(a) if a.cmd == "run" else compare(a)
+        return run(a) if a.cmd == "run" else (compare(a) if a.cmd == "compare" else reprice(a))
     except Refused as ex:
         say("REFUSED: %s" % ex)
         return 2
