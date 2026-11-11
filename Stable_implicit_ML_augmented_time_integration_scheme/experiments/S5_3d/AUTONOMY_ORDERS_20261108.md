@@ -318,3 +318,17 @@ resume from markers), --exclude=node3006,node4207, no preallocation / no memory 
 
 ## 10 Nov 20:50 EST: reduced NN2 data v3 assembly done
 Job 28640481 COMPLETED 0:0 (2h25m). 404 steps, assembly wrote 2608 records in 30 folders: train 1202, select 291, test_both 274, test_rung 841. trainer_root = /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_reduced/trainer_root (61G). No training submitted.
+
+## 2026-11-10 (late) — movies: ONE solver per movie, continuity is a gate (Sanaa approved the fix)
+- **Cancelled (Sanaa's order), both still PENDING, never started:** 28631850 vmark3 and 28634804 vmfinal. sacct: both
+  CANCELLED, Elapsed 00:00:00, Start None. Nothing lost: the low-q Taylor-Green ARK3 run is part of the fixed set.
+- Why: the weak-heater movie joined the pre-run (production UPWIND5 flux) onto a window started from the archived WENO5-Z
+  state (seam rho_u 0.22 vs one-frame change 1e-3); 28631850 would have joined KH the same way. Fix on branch
+  vort-movies-t0-khdt-20261110, commit 62c57e61, tree s5_trees/62c57e61 (overlay of 99f6d194; 9 changed + 383 unchanged
+  files sha-checked, full manifest 392 OK). Details: plots_vorticity_samples/LOG.md D6; INCIDENT_LOG entry 2026-11-10.
+- CPU smoke 28649056 (mit_normal, 8 CPUs, 45 min) on the real inputs before the GPU submit.
+- **Reduced job 28640481 COMPLETED rc 0** (18:15:31 -> 20:40:48, 2 h 25 min, one segment, no requeue): 404 / 404 steps,
+  0 errors, 2608 records (KH 1398 in 218 steps, TGV 1210 in 186), 0 dropped, useful passes = records in every rung;
+  every Newton root <= 9.7e-12 (1 + |u|). 8 workers started over the run (P 6; both TGV workers re-split to KH at
+  20:04). Disk 77 GiB (pool 334 GB free). Assemble + summary rc 0 (run_reduced/md/N2D3_SUMMARY.md). The P 4 fix
+  (09158701) was not needed for this run; it applies to the next job (full set, after Sanaa's look).
