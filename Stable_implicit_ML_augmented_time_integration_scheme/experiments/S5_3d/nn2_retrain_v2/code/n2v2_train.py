@@ -7,6 +7,7 @@ constant channels standardised over exactly the trained records, the on-policy (
 jax is imported lazily (training / evaluation only); the memmap builder, the constants and ev_sums are numpy."""
 import hashlib
 import json
+import math
 import os
 import sys
 import time
@@ -111,6 +112,119 @@ def weight_of(sc):
     return float(min(1.0, max(float(q), 1e-2)))
 
 
+# ------------------------------------------------------------------------------------------------ loss E (11 Nov)
+class LossRefused(SystemExit):
+    """a loss-E input or record refused (the run stops; nothing is trained)"""
+
+
+def loss_mode():
+    """N2V2_LOSS (job input): 'A' (default; today's loss bit for bit) | 'E' (the solver's measure relative to |d_k|_S)"""
+    v = (os.environ.get("N2V2_LOSS") or NM.LOSS_DEFAULT).strip().upper()
+    if v not in NM.LOSS_MODES:
+        raise LossRefused("REFUSED: N2V2_LOSS=%r: one of %s" % (v, NM.LOSS_MODES))
+    return v
+
+
+def solver_weights():
+    """the solver's production norm weights per case (loss E): N2V2_SOLVER_WEIGHTS = a folder of norm_check_<case>.json
+    written by nn2_highq_inv/hq_scheme.py from the production problem (sch.p.w of g10p.make_scheme, the norm the stop rule
+    and the generator's nd read), N2V2_SOLVER_WEIGHTS_SHA256 = 'case=sha256,case=sha256' (every file pinned).  Refused
+    unless every pinned file exists with its sha, names its case, was read from the production wrapper (norm_fn), has w
+    of shape (5,1,1,1) constant within each field, and agrees with the independent least-squares weights to 1e-6.
+    Never hard-coded.  Returns dict(w={case: (5,) float64}, files, sha256, sha256_all, source)."""
+    d = (os.environ.get("N2V2_SOLVER_WEIGHTS") or "").strip()
+    pins = (os.environ.get("N2V2_SOLVER_WEIGHTS_SHA256") or "").strip()
+    if not d or not os.path.isdir(d):
+        raise LossRefused("REFUSED: loss E: N2V2_SOLVER_WEIGHTS=%r is not a folder of norm_check_<case>.json" % d)
+    pin = {}
+    for item in [x for x in pins.split(",") if x.strip()]:
+        if "=" not in item:
+            raise LossRefused("REFUSED: loss E: N2V2_SOLVER_WEIGHTS_SHA256 entry %r is not case=sha256" % item)
+        c, s = item.split("=", 1)
+        s = s.strip().lower()
+        if len(s) != 64 or any(ch not in "0123456789abcdef" for ch in s):
+            raise LossRefused("REFUSED: loss E: pin %r is not a full sha256" % item)
+        pin[c.strip()] = s
+    if not pin:
+        raise LossRefused("REFUSED: loss E: N2V2_SOLVER_WEIGHTS_SHA256 is not set (every weights file must be pinned)")
+    out, files, shas = {}, {}, {}
+    for c, s in sorted(pin.items()):
+        p = os.path.join(d, "norm_check_%s.json" % c)
+        if not os.path.isfile(p):
+            raise LossRefused("REFUSED: loss E: no %s" % p)
+        with open(p, "rb") as fh:
+            raw = fh.read()
+        got = hashlib.sha256(raw).hexdigest()
+        if got != s:
+            raise LossRefused("REFUSED: loss E: %s sha256 %s != pin %s" % (p, got[:16], s[:16]))
+        j = json.loads(raw.decode())
+        if set(j) != {c}:
+            raise LossRefused("REFUSED: loss E: %s holds cases %s, want exactly %s" % (p, sorted(j), c))
+        e = j[c]
+        w = np.asarray(e.get("w_per_field"), dtype=np.float64)
+        spread = np.asarray(e.get("w_spread_within_field"), dtype=np.float64)
+        rel = np.asarray(e.get("rel_diff"), dtype=np.float64)
+        why = []
+        if e.get("norm_fn") != NM.SOLVER_NORM_FN:
+            why.append("norm_fn %r != %r" % (e.get("norm_fn"), NM.SOLVER_NORM_FN))
+        if list(e.get("w_shape") or []) != [5, 1, 1, 1]:
+            why.append("w_shape %s" % e.get("w_shape"))
+        if w.shape != (5,) or not np.all(np.isfinite(w)) or not np.all(w > 0):
+            why.append("w_per_field %s" % (w.tolist(),))
+        if spread.shape != (5,) or np.any(spread != 0.0):
+            why.append("w not constant within a field (%s)" % (spread.tolist(),))
+        if rel.shape != (5,) or not np.all(np.isfinite(rel)) or float(np.max(rel)) > NM.SOLVER_W_RELDIFF_MAX:
+            why.append("production vs least-squares rel diff %s > %g" % (rel.tolist(), NM.SOLVER_W_RELDIFF_MAX))
+        if why:
+            raise LossRefused("REFUSED: loss E: %s: %s" % (p, "; ".join(why)))
+        out[c], files[c], shas[c] = w, os.path.realpath(p), got
+    allsha = hashlib.sha256("\n".join("%s=%s" % (c, shas[c]) for c in sorted(shas)).encode()).hexdigest()
+    return dict(w=out, files=files, sha256=shas, sha256_all=allsha,
+                source="hq_scheme.py norm_check_<case>.json: sch.p.w of the production g10p scheme (%s)" % NM.SOLVER_NORM_FN)
+
+
+def loss_weights_of(sc, x19, sd, w_case, sigma):
+    """loss E for one record: (kappa (5,) float64, nd_x, nd ratio).  |d_k|_S^2 = sum_f w_f^2 sd_f^2 sum_cells x19[f]^2
+    (x19 channels 0-4 = d / max|d_f|) from the record's OWN d, never the scalar nd; on an out-of-loop record nd_x must equal
+    the stored scalar nd (the generator's sch.p.norm(d)) to ND_CHECK_RTOL, an independent check of the weights (else
+    REFUSED: the run stops).  kappa_f = 5N (w_f sigma_f sd_f)^2 / nd_x^2, N = cells, so (1/5N) sum_f kappa_f sum_cells
+    (y_f - yhat_f)^2 = |e - c|_S^2 / |d_k|_S^2 for y = e / (sigma sd), c = sigma sd yhat."""
+    dh = np.asarray(x19[0:5], dtype=np.float64)
+    sd = np.asarray(sd, dtype=np.float64).reshape(5)
+    w = np.asarray(w_case, dtype=np.float64).reshape(5)
+    sg = np.asarray(sigma, dtype=np.float64).reshape(5)
+    ncell = int(np.prod(dh.shape[1:]))
+    sq = np.sum(dh.reshape(5, -1) ** 2, axis=1)
+    nd2 = float(np.sum(w * w * sd * sd * sq))
+    nd_x = float(np.sqrt(nd2)) if nd2 > 0 else 0.0
+    if not (np.all(np.isfinite(sd)) and np.all(np.isfinite(sq)) and math.isfinite(nd2) and nd2 > 0):
+        raise LossRefused("REFUSED: loss E: record %s: |d_k|_S^2 = %r not finite / not positive" % (_rid(sc), nd2))
+    ratio = None
+    if not V.is_loop(sc):
+        nd = sc.get("nd")
+        if nd is None or not (float(nd) > 0):
+            raise LossRefused("REFUSED: loss E: out-of-loop record %s has no scalar nd" % _rid(sc))
+        ratio = nd_x / float(nd)
+        if abs(ratio - 1.0) > NM.ND_CHECK_RTOL:
+            raise LossRefused("REFUSED: loss E: record %s: |d_k|_S from its own d %.9e != stored nd %.9e (ratio %.3e): "
+                              "the weights are not the solver's for case %s" % (_rid(sc), nd_x, float(nd), ratio,
+                                                                                 sc.get("case")))
+    kap = 5.0 * ncell * (w * sg * sd) ** 2 / nd2
+    if not (np.all(np.isfinite(kap)) and np.all(kap >= 0)):
+        raise LossRefused("REFUSED: loss E: record %s: kappa %s not finite" % (_rid(sc), kap.tolist()))
+    return kap, nd_x, ratio
+
+
+def _rid(sc):
+    return "%s|%s|N%s|%s|j%s|k%s" % (sc.get("split"), sc.get("case"), sc.get("N"), sc.get("v2kind"), sc.get("j"), sc.get("k"))
+
+
+def loss_setup(mode=None):
+    """None under A (nothing changes); under E dict(mode='E', weights=solver_weights())"""
+    mode = mode or loss_mode()
+    return None if mode == "A" else dict(mode="E", weights=solver_weights())
+
+
 def sigma_of(recs, column):
     """item 1: sigma_f = the rms over the TRAINING records and cells of the q-free target column (u* - u_k - d) /
     max|d_k|, per field (floored at SIGMA_MIN); the trained target is column / sigma"""
@@ -172,7 +286,7 @@ def digest_v2(G, Gv):
     return h.hexdigest()
 
 
-def build_memmap(dst, name, recs, consts, column, sigma=None):
+def build_memmap(dst, name, recs, consts, column, sigma=None, loss=None):
     """X19 (n, 19, N, N, N) / Y (n, 5, N, N, N) float32 memmaps + C (n, 4) standardised constants + w (n,) of these
     records, written to <dst>/<name>.*; X = X23(X19, C).  Reused when <name>.json names the same records, constants and
     column (resumable: a kill leaves no json, the rerun rewrites).  Returns (X, Y, w), X19 / Y opened read-only."""
@@ -183,6 +297,8 @@ def build_memmap(dst, name, recs, consts, column, sigma=None):
     want = dict(ids_sha=hashlib.sha256("\n".join(ids).encode()).hexdigest(), n=len(ids), column=column,
                 consts=[np.asarray(consts[0]).tolist(), np.asarray(consts[1]).tolist()],
                 sigma=[float(x) for x in np.asarray(sigma, dtype=np.float64)], q_input="clean")
+    if loss is not None:                                          # loss E: K (n, 5) too; A's identity keys unchanged
+        want.update(loss_mode="E", loss_rule=NM.LOSS_E_RULE, solver_weights_sha256=loss["weights"]["sha256_all"])
     mp = os.path.join(dst, name + ".json")
     if os.path.exists(mp):
         with open(mp) as fh:
@@ -200,6 +316,8 @@ def build_memmap(dst, name, recs, consts, column, sigma=None):
     Y = np.lib.format.open_memmap(os.path.join(dst, name + ".Y.npy"), mode="w+", dtype=np.float32,
                                   shape=(len(recs), 5) + sh)
     w = np.zeros(len(recs), dtype=np.float32)
+    K = np.zeros((len(recs), 5), dtype=np.float64) if loss is not None else None
+    ndr, nloop = [], 0
     kill = os.environ.get("N2V2_KILL_IN_MEMMAP")
     for i, (f, sc) in enumerate(recs):
         with np.load(f, allow_pickle=False) as z:
@@ -208,6 +326,15 @@ def build_memmap(dst, name, recs, consts, column, sigma=None):
                     np.asarray(consts[1])).astype(np.float32)
             Y[i] = (np.asarray(z[column], dtype=np.float64) /
                     np.asarray(sigma, dtype=np.float64)[:, None, None, None]).astype(np.float32)
+            if K is not None:
+                c_ = sc.get("case")
+                if c_ not in loss["weights"]["w"]:
+                    raise LossRefused("REFUSED: loss E: no solver weights for case %r (record %s)" % (c_, _rid(sc)))
+                K[i], _ndx, r_ = loss_weights_of(sc, z["x19"], z["sd"], loss["weights"]["w"][c_], sigma)
+                if r_ is None:
+                    nloop += 1
+                else:
+                    ndr.append(r_)
         w[i] = weight_of(sc)
         if kill and i + 1 >= int(kill) and i + 1 < len(recs):
             print("[n2v2] N2V2_KILL_IN_MEMMAP=%s: exit 137 mid-build (restart test)" % kill, flush=True)
@@ -217,12 +344,40 @@ def build_memmap(dst, name, recs, consts, column, sigma=None):
     del X, Y
     np.save(os.path.join(dst, name + ".w.npy"), w)
     np.save(os.path.join(dst, name + ".C.npy"), C)
+    extra = {}
+    if K is not None:
+        np.save(os.path.join(dst, name + ".K.npy"), K)
+        extra = dict(kappa_stats=kappa_stats(K, [s_ for _f, s_ in recs]),
+                     nd_check=dict(rule="|d_k|_S from the record's own d / the stored scalar nd, out-of-loop records; "
+                                        "refused beyond %g" % NM.ND_CHECK_RTOL, n_checked=len(ndr), n_in_loop_unchecked=nloop,
+                                   max_abs_dev=(float(np.max(np.abs(np.asarray(ndr) - 1.0))) if ndr else None)))
     tmp = mp + ".tmp"
     with open(tmp, "w") as fh:
-        json.dump(dict(want, ids=ids, shape=list(sh), utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())), fh)
+        json.dump(dict(want, ids=ids, shape=list(sh), utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **extra), fh)
     os.replace(tmp, mp)
     with open(mp) as fh:
         return open_memmap(dst, name, json.load(fh))
+
+
+def kappa_stats(K, scs):
+    """per case and field: min / p1 / median / p99 / max of kappa (record only)"""
+    out = {}
+    cs = np.array([str(s_.get("case")) for s_ in scs])
+    for c in sorted(set(cs.tolist())):
+        k = K[cs == c]
+        out[c] = {fn: dict(min=float(np.min(k[:, i])), p1=float(np.percentile(k[:, i], 1)),
+                           median=float(np.median(k[:, i])), p99=float(np.percentile(k[:, i], 99)),
+                           max=float(np.max(k[:, i]))) for i, fn in enumerate(("rho", "mx", "my", "mz", "E"))}
+        out[c]["n"] = int(len(k))
+    return out
+
+
+def open_K(dst, name, n):
+    """loss E: the (n, 5) float64 kappa of a memmap set"""
+    K = np.load(os.path.join(dst, name + ".K.npy"))
+    if K.shape != (n, 5) or not np.all(np.isfinite(K)):
+        raise LossRefused("REFUSED: loss E: memmap %s: K shape %s / not finite" % (name, K.shape))
+    return K
 
 
 def open_memmap(dst, name, meta):
@@ -399,7 +554,11 @@ def loss_share(Y, P, w, scs, chunk=16):
     for i0 in range(0, len(scs), chunk):
         yb = np.asarray(Y[i0:i0 + chunk], dtype=np.float64)
         pb = 0.0 if P is None else np.asarray(P[i0:i0 + chunk], dtype=np.float64)
-        e = np.sum(((yb - pb) ** 2).reshape(len(yb), -1), axis=1) * np.asarray(w[i0:i0 + chunk], dtype=np.float64)
+        wb = np.asarray(w[i0:i0 + chunk], dtype=np.float64)
+        if wb.ndim == 1:                                          # loss A (unchanged)
+            e = np.sum(((yb - pb) ** 2).reshape(len(yb), -1), axis=1) * wb
+        else:                                                     # loss E: per-record per-field weights (n, 5)
+            e = np.sum(wb * np.sum(((yb - pb) ** 2).reshape(len(yb), yb.shape[1], -1), axis=2), axis=1)
         for j, sc in enumerate(scs[i0:i0 + chunk]):
             qb = NM.q_band(V.q_select(sc))             # Sanaa 11 Nov: q_Phi on in-loop records
             g = "%s|%s" % (sc.get("v2kind"), "q_none" if qb is None else NM.q_band_label(qb))
@@ -410,6 +569,27 @@ def loss_share(Y, P, w, scs, chunk=16):
     for d_ in per.values():
         d_["share"] = d_["loss"] / tot if tot > 0 else None
     return dict(sorted(per.items()))
+
+
+def field_rms(Y, P, scs):
+    """{case: {field: dict(pred_rms, target_rms, ratio)}} over the records and cells (record only)"""
+    out = {}
+    cs = np.array([str(s_.get("case")) for s_ in scs])
+    for c in sorted(set(cs.tolist())):
+        ii = np.nonzero(cs == c)[0]
+        yy = np.zeros(5)
+        pp = np.zeros(5)
+        n = 0
+        for i in ii:
+            y_ = np.asarray(Y[i], dtype=np.float64).reshape(5, -1)
+            p_ = np.asarray(P[i], dtype=np.float64).reshape(5, -1)
+            yy += np.sum(y_ * y_, axis=1)
+            pp += np.sum(p_ * p_, axis=1)
+            n += y_.shape[1]
+        out[c] = {fn: dict(pred_rms=float(np.sqrt(pp[k] / n)), target_rms=float(np.sqrt(yy[k] / n)),
+                           ratio=(float(np.sqrt(pp[k] / yy[k])) if yy[k] > 0 else None))
+                  for k, fn in enumerate(("rho", "mx", "my", "mz", "E"))}
+    return out
 
 
 def predict_set(predict, X, chunk=16):
@@ -536,11 +716,45 @@ def _prefetch(A, B, W, idxs, depth=PREFETCH):
                 th.join(0.05)
 
 
-def val_loss_overlap(Pf, Gv, spec, d, form, vchunk=256):
-    """train.val_loss with the device-built inputs and the prefetch: the same chunks, the same jitted vsum, the same
-    python-float accumulation order"""
+def _wexp(w, a):
+    """loss E (design item d): the record weights broadcast against a (b, 5, N, N, N): w (b,) -> (b, 1, 1, 1, 1),
+    w (b, 5) -> (b, 5, 1, 1, 1).  train.fit's w.reshape((-1,) + (1,) * (a.ndim - 1)) turns a (1, 5) chunk into
+    (5, 1, 1, 1, 1), which broadcasts against (1, 5, ...) to (5, 5, ...) SILENTLY (batch of 1): never used under E."""
+    return w.reshape(tuple(w.shape) + (1,) * (a.ndim - w.ndim))
+
+
+_VSUM_W = {}
+
+
+def _vsum_fn_w(spec, d, form):
+    """loss E: train._vsum_fn with the per-field weight broadcast _wexp (ml3d/g7/train.py is not edited)"""
+    key = (tuple(tuple(s) for s in spec), int(d), form)
+    if key not in _VSUM_W:
+        import jax
+        import jax.numpy as jnp
+        from ml3d.g7 import train as T
+
+        @jax.jit
+        def vsum(Pf, a, b, w):
+            return jnp.sum(_wexp(w, a) * (Mo.forward(T._unflat(Pf), a, spec, d, form) - b) ** 2)
+        _VSUM_W[key] = vsum
+    return _VSUM_W[key]
+
+
+def net_val_loss_w(net, Gv, vchunk=256):
+    """loss E: train.net_val_loss with per-field weights (the warm parent's epoch-0 value)"""
+    import jax.numpy as jnp
     from ml3d.g7 import train as T
-    vsum = T._vsum_fn(spec, d, form)
+    return val_loss_overlap([jnp.asarray(a, jnp.float32) for a in T._flat(net.params)], Gv, net.spec, net.d, net.form,
+                            vchunk, loss_e=True)
+
+
+def val_loss_overlap(Pf, Gv, spec, d, form, vchunk=256, loss_e=False):
+    """train.val_loss with the device-built inputs and the prefetch: the same chunks, the same jitted vsum, the same
+    python-float accumulation order.  loss_e: the per-field weights (n, 5) of loss E (_vsum_fn_w); the value is then
+    mean over the set of (w_q / wm) |e - c|_S^2 / |d_k|_S^2 = the selection metric"""
+    from ml3d.g7 import train as T
+    vsum = _vsum_fn_w(spec, d, form) if loss_e else T._vsum_fn(spec, d, form)
     per = []
     for A, B, w in Gv.values():
         tot = 0.0
@@ -554,9 +768,12 @@ def val_loss_overlap(Pf, Gv, spec, d, form, vchunk=256):
 
 
 def fit_overlap(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, seed=0, log=sys.stdout, vchunk=256,
-                state_path=None, stop_after=None, parent_sha=None, init_kind=None, family_exclude=(), digest=None):
+                state_path=None, stop_after=None, parent_sha=None, init_kind=None, family_exclude=(), digest=None,
+                loss_e=False):
     """ml3d/g7/train.fit (same arguments, same returns, same resume state file and cfg) with speed fix B (above).
-    digest: the data digest function of the resume cfg (default digest_v2, as train_stage patches train._digest)."""
+    digest: the data digest function of the resume cfg (default digest_v2, as train_stage patches train._digest).
+    loss_e (11 Nov): the weights are per record AND field (n, 5) = (w_q / wm) kappa_f; broadcast by _wexp (any batch
+    size, incl. 1); the resume cfg then carries loss_mode 'E'.  loss_e False = the code path of 1a020498, unchanged."""
     import jax
     import jax.numpy as jnp
     from ml3d.g7 import train as T
@@ -572,7 +789,14 @@ def fit_overlap(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, see
         out = Mo.forward(T._unflat(Pf), a, spec, d, form)
         return jnp.mean(w.reshape((-1,) + (1,) * (a.ndim - 1)) * (out - b) ** 2)
 
-    vg = jax.jit(jax.value_and_grad(loss_fn))
+    def loss_fn_e(Pf, a, b, w):                                   # loss E: (1/(b 5N)) sum W_rf (yhat - y)^2
+        out = Mo.forward(T._unflat(Pf), a, spec, d, form)
+        return jnp.mean(_wexp(w, a) * (out - b) ** 2)
+
+    for _n, (_A, _B, W_) in list(G.items()) + list(Gv.items()):  # the weights' shape must match the loss
+        if np.ndim(W_) != (2 if loss_e else 1):
+            raise ValueError("fit_overlap: weights of ndim %d with loss_e=%s" % (np.ndim(W_), loss_e))
+    vg = jax.jit(jax.value_and_grad(loss_fn_e if loss_e else loss_fn))
     upd = jax.jit(T._adam_step)
 
     Pf = [jnp.asarray(a, jnp.float32) for a in T._flat(net.params)]
@@ -594,6 +818,8 @@ def fit_overlap(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, see
         cfg['init_kind'] = str(init_kind)
     if family_exclude:
         cfg['family_exclude'] = sorted(map(str, family_exclude))
+    if loss_e:                                                    # a loss-A state never resumes under E (and back)
+        cfg['loss_mode'] = 'E'
     if state_path is not None and os.path.exists(state_path):
         with open(state_path, 'rb') as fh:
             S = pickle.load(fh)
@@ -645,7 +871,9 @@ def fit_overlap(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, see
         t_tr = time.time() - t_ep
         if (ep + 1) % step_size == 0:
             lr_cur = lr_cur * T.GAMMA
-        vl = val_loss_overlap(Pf, Gv, spec, d, form, vchunk)
+        vl = val_loss_overlap(Pf, Gv, spec, d, form, vchunk, loss_e=loss_e)
+        if loss_e and not (math.isfinite(vl) and math.isfinite(tl)):   # finite check (loss E): stop loud
+            raise FloatingPointError("fit_overlap (loss E): non-finite loss at epoch %d (train %r, val %r)" % (ep, tl, vl))
         hist.append((ep, tl / max(cnt, 1), vl))
         stop = False
         if vl < best[0] - 1e-12:
@@ -679,7 +907,11 @@ def zero_val(Gv, chunk=64):
         tot, nel = 0.0, 0
         for i in range(0, len(B), chunk):
             b = np.asarray(B[i:i + chunk], dtype=np.float64)
-            tot += float(np.sum(np.asarray(w[i:i + chunk], dtype=np.float64)[:, None] * b.reshape(len(b), -1) ** 2))
+            wb = np.asarray(w[i:i + chunk], dtype=np.float64)
+            if wb.ndim == 1:                                      # loss A (unchanged)
+                tot += float(np.sum(wb[:, None] * b.reshape(len(b), -1) ** 2))
+            else:                                                 # loss E: (n, 5) per-field weights
+                tot += float(np.sum(wb[:, :, None] * b.reshape(len(b), b.shape[1], -1) ** 2))
             nel += int(b.size)
         per.append(tot / max(nel, 1))
     return float(np.mean(per))
@@ -699,9 +931,20 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
     weights from the clean q; the loss share per (kind, clean-q band) recorded (item 11)."""
     from ml3d.g7 import train as T
     d = model_dir(models, name)
+    lmode = loss_mode()                                           # N2V2_LOSS: A (default) | E (refused otherwise)
     if os.path.exists(os.path.join(d, "manifest.json")) and Mo.load_manifest(d).get("complete") is True:
+        have = (Mo.load_manifest(d).get("loss_E") or {}).get("mode", "A")
+        if have != lmode:
+            raise SystemExit("REFUSED: %s: a complete model trained under loss %s exists; this run asks loss %s (use a "
+                             "new pool)" % (name, have, lmode))
         print("n2v2 %s: complete model exists; nothing to do" % name, file=log, flush=True)
         return Mo.load_net(d), Mo.load_manifest(d)
+    fp = fit_path()
+    if lmode == "E" and fp != "overlap":                          # design item f: train.fit's reshape mis-broadcasts
+        raise SystemExit("REFUSED: %s: N2V2_FIT_PATH=%s under N2V2_LOSS=E: ml3d/g7/train.fit broadcasts per-field "
+                         "weights of a 1-record chunk (1, 5) as (5, 1, 1, 1, 1) against (1, 5, N, N, N) into (5, 5, ...) "
+                         "silently; only the overlap path (_wexp) is allowed" % (name, fp))
+    lsetup = loss_setup(lmode)                                    # None under A
     ex_tr, ex_va = {}, {}
     tr, n_tr = select(root, fit_splits, column, tally=ex_tr)
     va, n_va = select(root, stop_splits, column, tally=ex_va)
@@ -724,11 +967,24 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
         target_norm = target_norm_of(sigma_of(tr, column))
     sigma = np.asarray(target_norm["sigma"], dtype=np.float64)
     mm = os.path.join(models, "_memmap", name)
-    X, Y, w = build_memmap(mm, "fit", tr, consts, column, sigma)
-    Xv, Yv, wv = build_memmap(mm, "stop", va, consts, column, sigma)
+    X, Y, w = build_memmap(mm, "fit", tr, consts, column, sigma, loss=lsetup)
+    Xv, Yv, wv = build_memmap(mm, "stop", va, consts, column, sigma, loss=lsetup)
     wm = float(np.mean(w))
-    G = {int(X.shape[-1]): (X, Y, (w / wm).astype(np.float32))}
-    Gv = {int(Xv.shape[-1]): (Xv, Yv, (wv / wm).astype(np.float32))}
+    if lsetup is None:                                            # loss A: unchanged
+        G = {int(X.shape[-1]): (X, Y, (w / wm).astype(np.float32))}
+        Gv = {int(Xv.shape[-1]): (Xv, Yv, (wv / wm).astype(np.float32))}
+    else:                                                         # loss E: W (n, 5) = (w_q / wm) kappa_f, same wm
+        K, Kv = open_K(mm, "fit", len(w)), open_K(mm, "stop", len(wv))
+        WE = ((np.asarray(w, dtype=np.float64) / wm)[:, None] * K).astype(np.float32)
+        WEv = ((np.asarray(wv, dtype=np.float64) / wm)[:, None] * Kv).astype(np.float32)
+        if not (np.all(np.isfinite(WE)) and np.all(np.isfinite(WEv))):
+            raise SystemExit("REFUSED: %s: loss E weights not finite" % name)
+        G = {int(X.shape[-1]): (X, Y, WE)}
+        Gv = {int(Xv.shape[-1]): (Xv, Yv, WEv)}
+        with open(os.path.join(mm, "fit.json")) as fh_:
+            mfit = json.load(fh_)
+        with open(os.path.join(mm, "stop.json")) as fh_:
+            mstop = json.load(fh_)
     net = Mo.build("N2", arch, 23, 5, d=3, seed=seed, name=name)
     if init == "warm":
         Pw = parent[0]
@@ -736,18 +992,22 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
                 [tuple(np.shape(a)) for W_, b_ in net.params for a in (W_, b_)]:
             raise SystemExit("REFUSED: %s: the parent has another shape" % name)
         net.set_params(Pw)
-    pv0 = T.net_val_loss(net, Gv) if init == "warm" else None
+    pv0 = (T.net_val_loss(net, Gv) if lsetup is None else net_val_loss_w(net, Gv)) if init == "warm" else None
     os.makedirs(os.path.join(d, "state"), exist_ok=True)
     print("n2v2 %s: %s, %d params, %d MAC/cell; fit %d records (%s, %d read), stop %d (%s, %d read); column %s; init %s; "
           "lr %g epochs %d" % (name, arch, net.meta["params"], net.macs_per_point(), len(tr), fit_splits, n_tr, len(va),
                                stop_splits, n_va, column, init, lr, epochs), file=log, flush=True)
-    fp = fit_path()
+    print("n2v2 %s: loss %s%s" % (name, lmode, "" if lsetup is None else " = %s (%s); solver weights %s sha %s; nd check %s" % (
+        NM.LOSS_E_FORMULA, NM.LOSS_E_RULE, lsetup["weights"]["files"], lsetup["weights"]["sha256_all"][:16],
+        mfit.get("nd_check"))), file=log, flush=True)
     xr = xla_record()
     print("n2v2 %s: fit path %s; deterministic GPU ops %s (N2V2_DETERMINISTIC=%s)" % (
         name, fp, "ON" if xr["deterministic_ops"] else "OFF", xr["N2V2_DETERMINISTIC"]), file=log, flush=True)
     fkw = dict(lr=lr, seed=seed, log=log, state_path=os.path.join(d, "state", "fit_state.pkl"), stop_after=stop_after,
                parent_sha=(parent[2]["weights_sha256"] if parent else None), init_kind=init)
     if fp == "overlap":                                           # speed fix B (10 Nov); same resume cfg as train.fit
+        if lsetup is not None:
+            fkw["loss_e"] = True
         r = fit_overlap(net, G, Gv, epochs, **fkw)
     else:
         keep_digest = T._digest                                   # in-process, this call only (train.py unchanged)
@@ -760,14 +1020,20 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
         return None, None
     best, ep, hist = r
     zv = zero_val(Gv)
+    if lsetup is not None and not (math.isfinite(best) and math.isfinite(zv)):
+        raise SystemExit("REFUSED: %s: loss E best val %r / zero val %r not finite; nothing saved" % (name, best, zv))
     wfit, wstop = G[int(X.shape[-1])][2], Gv[int(Xv.shape[-1])][2]
     shares = dict(rule="share of the weighted loss per (kind, clean-q band); zero = the targets' own (net output 0)",
                   fit_zero=loss_share(Y, None, wfit, [s_ for _f, s_ in tr]),
                   stop_zero=loss_share(Yv, None, wstop, [s_ for _f, s_ in va]))
     try:                                                          # the trained net's shares (jax; record only)
         pr = predictor(net)
-        shares["fit_net"] = loss_share(Y, predict_set(pr, X), wfit, [s_ for _f, s_ in tr])
-        shares["stop_net"] = loss_share(Yv, predict_set(pr, Xv), wstop, [s_ for _f, s_ in va])
+        P_, Pv_ = predict_set(pr, X), predict_set(pr, Xv)
+        shares["fit_net"] = loss_share(Y, P_, wfit, [s_ for _f, s_ in tr])
+        shares["stop_net"] = loss_share(Yv, Pv_, wstop, [s_ for _f, s_ in va])
+        shares["field_rms"] = dict(rule="per case and field: rms of the net output yhat and of the target y (training "
+                                        "units); the design's watch on starved fields (loss E: KH rho / mx / E)",
+                                   fit=field_rms(Y, P_, [s_ for _f, s_ in tr]), stop=field_rms(Yv, Pv_, [s_ for _f, s_ in va]))
     except Exception as ex:                                       # noqa: BLE001
         shares["net_error"] = "%s: %s" % (type(ex).__name__, str(ex)[:200])
     meta = dict(kind="N2", arch=arch, cin=23, cout=5, features_version=F.FEATURES_VERSION, channels=F.N2_CHANNELS,
@@ -776,8 +1042,21 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
                 target=column + " / sigma: (u* - u_k - d) / (sigma_f max|d_k|_f), q-free (spec NN2_RETRAIN_V2p1 item 1)",
                 target_norm=target_norm, q_input="clean",
                 q_input_rule="log10 max(q_in_clean, 1e-3): the gate secant of a SAME-L pass pair (items 2-3)",
-                loss="mse weighted by min(1, max(q,1e-2)), q = n2v2_data.q_select (q_clean; q_gate on in-loop records), "
-                     "normalised by the fit set's mean (item 2)",
+                loss=("mse weighted by min(1, max(q,1e-2)), q = n2v2_data.q_select (q_clean; q_gate on in-loop records), "
+                      "normalised by the fit set's mean (item 2)") if lsetup is None else (
+                    "loss E (%s): per record and field (w_q / wm) kappa_f (y - yhat)^2, kappa_f = 5N (w_f sigma_f "
+                    "max|d_f|)^2 / |d_k|_S^2, = %s / wm; w_q = min(1, max(q, 1e-2)), q = n2v2_data.q_select, wm = the fit "
+                    "set's mean w_q; |d_k|_S from the record's own d; w_f the solver's production norm weights" % (
+                        NM.LOSS_E_RULE, NM.LOSS_E_FORMULA)),
+                loss_E=(dict(mode="A") if lsetup is None else dict(
+                    mode="E", rule=NM.LOSS_E_RULE, formula=NM.LOSS_E_FORMULA, switch="N2V2_LOSS=E",
+                    selection="best epoch = min over epochs of the same functional on the stop (select) set",
+                    weights_source=lsetup["weights"]["source"], weights_files=lsetup["weights"]["files"],
+                    weights_sha256=lsetup["weights"]["sha256"], weights_sha256_all=lsetup["weights"]["sha256_all"],
+                    w_per_field={c: v.tolist() for c, v in lsetup["weights"]["w"].items()}, wm=wm,
+                    kappa_stats_fit=mfit.get("kappa_stats"), kappa_stats_stop=mstop.get("kappa_stats"),
+                    nd_check_fit=mfit.get("nd_check"), nd_check_stop=mstop.get("nd_check"),
+                    fit_path_original_refused=True)),
                 filters=dict(rule="clean q exists; min(1, q_clean) > %g; |d_k| / nu > %g x %g" % (
                     NM.CLEAN_GATE, NM.FLOOR_DROP_FACTOR, NM.PICARD_FLOOR), excluded_fit=ex_tr, excluded_stop=ex_va,
                     select_rate=dict(out=V.SELECT_RATE_OUT, loop=V.SELECT_RATE_LOOP, rule="Sanaa 11 Nov (settled): "
@@ -805,6 +1084,10 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
         "" if pv0 is None else "; parent at epoch 0 %.4e" % pv0, d), file=log, flush=True)
     print("n2v2 %s: sigma %s; excluded fit %s / stop %s" % (name, [float("%.4g" % x) for x in sigma], ex_tr, ex_va),
           file=log, flush=True)
+    for k_ in ("fit", "stop"):                                     # per-field output scale (design risk: starved fields)
+        for c_, fv in ((shares.get("field_rms") or {}).get(k_) or {}).items():
+            print("n2v2 %s: field rms %-4s %-8s %s" % (name, k_, c_, "  ".join(
+                "%s yhat %.3g / y %.3g" % (fn, v["pred_rms"], v["target_rms"]) for fn, v in fv.items())), file=log, flush=True)
     for k_ in ("fit_zero", "fit_net", "stop_zero", "stop_net"):  # item 11: with every training run
         for g, v in (shares.get(k_) or {}).items():
             print("n2v2 %s: loss share %-9s %-28s n %5d share %s" % (

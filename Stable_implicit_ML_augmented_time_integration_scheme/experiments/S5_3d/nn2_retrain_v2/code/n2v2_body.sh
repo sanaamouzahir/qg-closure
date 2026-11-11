@@ -27,6 +27,16 @@ export XLA_FLAGS="${XLA_FLAGS:-} --xla_gpu_deterministic_ops=true"
 # bit-for-bit reproducible and a resumed fit is not exactly the uninterrupted one (losses agree within noise).
 export N2V2_DETERMINISTIC=${N2V2_DETERMINISTIC:-0}
 case "$N2V2_DETERMINISTIC" in 0|1) ;; *) echo "== STOP: N2V2_DETERMINISTIC=$N2V2_DETERMINISTIC: 0 | 1"; exit 2;; esac
+# Loss E (11 Nov): N2V2_LOSS=A (default, today's loss bit for bit) | E (the solver's measure relative to |d_k|_S; then
+# N2V2_SOLVER_WEIGHTS = folder of norm_check_<case>.json and N2V2_SOLVER_WEIGHTS_SHA256 = case=sha,... are required,
+# checked by `n2v2.py inputs` at step 1b; N2V2_FIT_PATH=original is refused under E).
+export N2V2_LOSS=${N2V2_LOSS:-A}
+case "$N2V2_LOSS" in A|E) ;; *) echo "== STOP: N2V2_LOSS=$N2V2_LOSS: A | E"; exit 2;; esac
+if [ "$N2V2_LOSS" = E ]; then
+  [ -d "${N2V2_SOLVER_WEIGHTS:-/nonexistent}" ] || { echo "== STOP: N2V2_LOSS=E: N2V2_SOLVER_WEIGHTS (folder of norm_check_<case>.json) unset or missing"; exit 2; }
+  [ -n "${N2V2_SOLVER_WEIGHTS_SHA256:-}" ] || { echo "== STOP: N2V2_LOSS=E: N2V2_SOLVER_WEIGHTS_SHA256 (case=sha256,...) not set"; exit 2; }
+  [ "${N2V2_FIT_PATH:-overlap}" = overlap ] || { echo "== STOP: N2V2_LOSS=E: N2V2_FIT_PATH=${N2V2_FIT_PATH} refused (batch-1 mis-broadcast)"; exit 2; }
+fi
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 unset XLA_PYTHON_CLIENT_MEM_FRACTION
 MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
@@ -87,6 +97,7 @@ SEG="${SLURM_JOB_ID:-nojob}_${SLURM_RESTART_COUNT:-0}"
 mkdir -p "$N2SF_OUT/log" "$ST" "$N2SF_POOL" "$FOC_LASTFIELD" "$LTJ_MON" "$LTJ_DUMP" || { echo "== STOP: cannot create the output folders"; exit 2; }
 echo "== n2v2 job  tree $D ($(head -1 $D/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  plan $PLAN"
 echo "== inputs: records $N2V2_RECORDS  compare nets $N2V2_COMPARE_NETS;  outputs: out $N2SF_OUT  pool $N2SF_POOL"
+echo "== training loss: N2V2_LOSS=$N2V2_LOSS${N2V2_SOLVER_WEIGHTS:+  solver weights $N2V2_SOLVER_WEIGHTS}"
 echo "== training GPU determinism: N2V2_DETERMINISTIC=$N2V2_DETERMINISTIC ($([ "$N2V2_DETERMINISTIC" = 1 ] && echo 'deterministic ops ON' || echo 'deterministic ops OFF for the train task; other tasks ON'))"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_RESTART_COUNT:-0}  segment $SEG"
 if [ -n "${SLURM_JOB_ID:-}" ] && command -v scontrol > /dev/null; then              # record only: where the slurm log goes

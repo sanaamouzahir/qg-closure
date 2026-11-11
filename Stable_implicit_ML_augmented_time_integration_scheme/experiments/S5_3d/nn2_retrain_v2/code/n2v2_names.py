@@ -79,6 +79,17 @@ FLOOR_DROP_FACTOR = 3.0              # declared: |c_k| >= ~0.25 x 9e-10 at q 0.2
 # item 11: q bands (clean q) of the loss-share and score tables; the last band = divergent secants
 Q_BANDS = ((0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 0.9), (0.9, 0.97), (0.97, 1.0), (1.0, float("inf")))
 SCORED_SPLITS = ("test_both", "test_rung")   # item 10: the scores are on the test records only (select is never reported)
+# ---- loss E (11 Nov, design nn2_target_rescale_design_20261111 option E; ONE change: the loss only).  Job input
+# N2V2_LOSS = A (default: today's loss, bit for bit) | E.  Under E each record's field f is weighted by
+#   kappa_f = 5N (w_f sigma_f max|d_f|)^2 / |d_k|_S^2   (w_f = the solver's production norm weight of the record's case)
+# so the record loss = w_q |e - c|_S^2 / |d_k|_S^2 exactly.  Target, net, inputs, sigma, w_q and run time unchanged.
+LOSS_MODES = ("A", "E")
+LOSS_DEFAULT = "A"
+LOSS_E_FORMULA = "w_q . |e - c|_S^2 / |d_k|_S^2"
+LOSS_E_RULE = "scheme_rel_d"
+ND_CHECK_RTOL = 1e-5                 # |d_k|_S from the record's own d vs the stored scalar nd (out-of-loop records)
+SOLVER_NORM_FN = "integrators.scheme.rhem3._CountedProb"   # the production problem wrapper the weights were read from
+SOLVER_W_RELDIFF_MAX = 1e-6          # the weights file's production vs least-squares agreement (hq_scheme's own rc-3 rule)
 
 
 def q_band(q):

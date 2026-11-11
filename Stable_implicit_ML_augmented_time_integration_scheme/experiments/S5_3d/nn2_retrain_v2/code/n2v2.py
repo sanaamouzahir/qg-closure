@@ -151,6 +151,7 @@ def inputs(a):
     N2V2_DATA_PRESET=<label> last (the body exports it to every task)."""
     pl = plan()
     inp = check_inputs(allow_empty=(pl == "full"))
+    lrec = loss_record()                                       # loss E (11 Nov): mode + pinned solver weights, or refused
     mp = a.write or run_manifest_path()
     old = json.load(open(mp)) if os.path.exists(mp) else {}
     cn = compare_nets_env()
@@ -168,6 +169,7 @@ def inputs(a):
                         "uninterrupted one, losses agree within noise",
                    fit_path=os.environ.get("N2V2_FIT_PATH") or "overlap"),
                inloop=(_inloop_brief() if pl == "inloop" else None),
+               training_loss=lrec,
                data=inp, segments=list(old.get("segments") or []) + [dict(
                    job=os.environ.get("SLURM_JOB_ID"), restart=os.environ.get("SLURM_RESTART_COUNT"),
                    utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))])
@@ -177,6 +179,23 @@ def inputs(a):
                          inp["n_records"], inp["n_folders"], inp["per_split"], inp["data_manifest_sha256"], pl, mp))
     print("N2V2_DATA_PRESET=%s" % (inp["preset"] or ""))
     return 0
+
+
+def loss_record():
+    """N2V2_LOSS (job input, default A) and, under E, the pinned solver weights (n2v2_train.solver_weights): checked at
+    job step 1b, before anything is scheduled; a refusal is Refused (exit 2)"""
+    import n2v2_train as TR
+    try:
+        m = TR.loss_mode()
+        if m == "A":
+            return dict(N2V2_LOSS="A", rule="today's loss (mse weighted by w_q / wm), bit for bit as 1a020498")
+        sw = TR.solver_weights()
+    except SystemExit as ex:
+        raise Refused(str(ex))
+    return dict(N2V2_LOSS="E", rule=NM.LOSS_E_RULE, formula=NM.LOSS_E_FORMULA, weights_files=sw["files"],
+                weights_sha256=sw["sha256"], weights_sha256_all=sw["sha256_all"],
+                w_per_field={c: v.tolist() for c, v in sw["w"].items()}, source=sw["source"],
+                fit_path=os.environ.get("N2V2_FIT_PATH") or "overlap")
 
 
 # ------------------------------------------------------------------------------------------------ in-loop round (11 Nov)
