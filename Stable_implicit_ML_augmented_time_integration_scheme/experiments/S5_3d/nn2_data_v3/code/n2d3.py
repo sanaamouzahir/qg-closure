@@ -407,7 +407,9 @@ def summary(_a=None):
             sum(v for r, v in routes.items() if r.startswith("newton")), fmt(w("production_s")), fmt(w("targets_s")),
             fmt(w("records_s")), fmt(w("write_wait_s")), fmt(sum(d["bytes"] for d in ds) / 1e6 / max(nrec, 1))))
     L += ["", "## Useful passes seen per solve kind (all passes logged, kept or not)", "",
-          "| case | N | kind | solves | passes | useful (q in [0.4, 1], k >= 2) | q > 1 stops | converged | diverged | cut |",
+          "| case | N | kind | solves | passes | %s | q > 1 stops | converged | diverged | cut |" % (
+              "useful (q in [0.4, 1], k >= 2)" if not K.q_band()[2] else
+              "useful (%g < q < %g, k >= 2; band job option)" % K.q_band()[:2]),
           "|---|---|---|---|---|---|---|---|---|---|"]
     tab = {}
     for d in dn:

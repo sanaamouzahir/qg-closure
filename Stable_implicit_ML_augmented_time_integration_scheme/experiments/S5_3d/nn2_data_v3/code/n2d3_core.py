@@ -27,6 +27,56 @@ import numpy as np
 import n2d3_names as NM
 
 
+# ------------------------------------------------------------------------------------------------ job options (11 Nov)
+# Combined NN2 diagnostic job, task (b) LOW-q RECORDS (Sanaa 11 Nov): out-of-loop records in the OPEN gate-rate band
+# 0.2 < q_Phi < 0.4, made by THIS generator with every other setting unchanged.  Job options, all read from the
+# environment; each one UNSET (the production default) leaves the generator exactly as it was (test_n2d3_lowq):
+#   N2D3_QBAND='lo,hi'        the useful-pass window becomes the OPEN band lo < q < hi (default: [Q_LO, Q_HI], closed)
+#   N2D3_PLAN_PER_CELL=m      the plan keeps at most m steps per (case, rung, split) cell, evenly spread in time; the
+#                             queue runs every cell's first pick before any cell's second (coverage first)
+#   N2D3_PLAN_ONLY='sid,...'  the plan keeps only these samples (smoke runs)
+#   N2D3_DEADLINE_EPOCH=t     no new step / group starts after time.time() > t (unfinished steps stay resumable)
+# Out of loop (no net) q_Phi = q_D = q_d = the plain rate |d_k| / |d_(k-1)| (the rate the stop reads); the band is
+# evaluated on it, as the production window is.
+QBAND_ENV = "N2D3_QBAND"
+PLAN_PER_CELL_ENV = "N2D3_PLAN_PER_CELL"
+PLAN_ONLY_ENV = "N2D3_PLAN_ONLY"
+DEADLINE_ENV = "N2D3_DEADLINE_EPOCH"
+SELECT_RATE_OUT = "q (plain rate |d_k| / |d_(k-1)| = q_Phi = q_D with no net)"
+
+
+def q_band():
+    """(lo, hi, open) of the useful-pass window: (Q_LO, Q_HI, False) = the production [0.4, 1] (N2D3_QBAND unset or
+    empty); N2D3_QBAND='lo,hi' -> (lo, hi, True) = the open band lo < q < hi.  A malformed band raises ValueError"""
+    v = os.environ.get(QBAND_ENV, "").strip()
+    if not v:
+        return NM.Q_LO, NM.Q_HI, False
+    try:
+        lo, hi = (float(x) for x in v.split(","))
+    except ValueError:
+        raise ValueError("%s=%r: expected 'lo,hi'" % (QBAND_ENV, v))
+    if not (math.isfinite(lo) and math.isfinite(hi) and 0.0 <= lo < hi):
+        raise ValueError("%s=%r: need finite 0 <= lo < hi" % (QBAND_ENV, v))
+    return lo, hi, True
+
+
+def in_band(q, band=None):
+    """q inside the useful-pass window: closed [lo, hi] by default, open (lo, hi) when the band is a job option"""
+    lo, hi, op = band or q_band()
+    return (lo < q < hi) if op else (lo <= q <= hi)
+
+
+def deadline():
+    """N2D3_DEADLINE_EPOCH as a float, or None (unset: no deadline)"""
+    v = os.environ.get(DEADLINE_ENV, "").strip()
+    return float(v) if v else None
+
+
+def past_deadline():
+    dl = deadline()
+    return dl is not None and time.time() > dl
+
+
 # ------------------------------------------------------------------------------------------------ plan / splits
 def M_of(N):
     """dt / h_RK3 of rung N (the window is N full steps): 2000 / N, real (N 65, 33: not an integer)"""
@@ -171,6 +221,31 @@ def plan_list(which=NM.DEFAULT_WHICH, cases=None, path=None):
                 th = third_of(c)
                 rows.append(dict(r, M=M, c_start=c, c0=c - 2.0 * M, third=th, window=window_of(c), split=split_of(case, N, th),
                                  sid=sample_id(case, N, r["step"]), priority=("full" if r["map_full"] >= 1 else "piece")))
+    return plan_options(rows)
+
+
+def plan_options(rows):
+    """the job options N2D3_PLAN_PER_CELL / N2D3_PLAN_ONLY (11 Nov) on a plan; both unset -> rows unchanged (same
+    objects).  PER_CELL m: per (case, N, split) cell at most m of its steps, evenly spread over the cell's steps in time
+    order (pick 'even': first and last kept); each kept row gains cell_rank (0 = the cell's earliest kept step) and
+    plan_per_cell; lane order kept.  ONLY: the samples named (comma separated sids), lane order kept"""
+    m = os.environ.get(PLAN_PER_CELL_ENV, "").strip()
+    only = os.environ.get(PLAN_ONLY_ENV, "").strip()
+    if m:
+        m = int(m)
+        if m < 1:
+            raise ValueError("%s=%d: need >= 1" % (PLAN_PER_CELL_ENV, m))
+        cells = {}
+        for r in rows:
+            cells.setdefault((r["case"], int(r["N"]), r["split"]), []).append(r)
+        rank = {}
+        for rr in cells.values():
+            for i, r in enumerate(pick(sorted(rr, key=lambda r: r["step"]), m, "even")):
+                rank[r["sid"]] = i
+        rows = [dict(r, cell_rank=rank[r["sid"]], plan_per_cell=m) for r in rows if r["sid"] in rank]
+    if only:
+        want = set(x.strip() for x in only.split(",") if x.strip())
+        rows = [r for r in rows if r["sid"] in want]
     return rows
 
 
@@ -182,14 +257,15 @@ class StopStep(BaseException):
 
 
 def useful(k, q, nd, nu):
-    """Sanaa 9 Nov: clean q in [0.4, 1], counted from pass 2; plus the trainer's Picard-floor drop (declared)"""
+    """Sanaa 9 Nov: clean q in [0.4, 1], counted from pass 2; plus the trainer's Picard-floor drop (declared).  The
+    window is q_band(): the production [Q_LO, Q_HI] unless the job option N2D3_QBAND sets an open band (11 Nov)"""
     if q is None or int(k) < NM.K_MIN:
         return False
     try:
         q = float(q)
     except (TypeError, ValueError):
         return False
-    if not (math.isfinite(q) and NM.Q_LO <= q <= NM.Q_HI):
+    if not (math.isfinite(q) and in_band(q)):
         return False
     return float(nd) / float(nu) > NM.FLOOR_DROP
 
@@ -540,7 +616,7 @@ def record_scalars(plan, s, r, tinfo, extra, sid, j):
               else (tinfo.get("newton") or {}).get("converged"),
               target_res=((tinfo.get("cont") or {}).get("best") if tinfo.get("route") == "picard_psi"
                           else (tinfo.get("newton") or {}).get("res")),
-              preset=NM.PRESET, budget=NM.BUDGET, q_band_useful=[NM.Q_LO, NM.Q_HI], k_min=NM.K_MIN,
+              preset=NM.PRESET, budget=NM.BUDGET, q_band_useful=list(q_band()[:2]), k_min=NM.K_MIN,
               floor_drop=NM.FLOOR_DROP, target_column=NM.TARGET_COLUMN, cols=["y_fd", "y_fd_tight"], target_map=tinfo.get("map"),
               target_polish_gap_over_nu=tinfo.get("polish_gap_over_nu"), target_label=tinfo.get("label"),
               target_newton_converged=(tinfo.get("newton") or {}).get("converged"),
@@ -554,6 +630,21 @@ def record_scalars(plan, s, r, tinfo, extra, sid, j):
               target_diag_gap_over_nu=(tinfo.get("diag_newton") or {}).get("gap_over_nu"),
               newton_polish_required=NM.NEWTON_POLISH_REQUIRED,
               target_newton_start=(tinfo.get("newton") or {}).get("start"), split_unit=NM.SPLIT_UNIT)
+    band = q_band()
+    if band[2]:                       # the band job option (11 Nov) only: no key added to production records
+        d = np.asarray(r["d"], dtype=np.float64)
+        ax = tuple(range(1, d.ndim))
+        mdf = np.max(np.abs(d), axis=ax) if ax else np.array([np.max(np.abs(d))])
+        dp = r.get("d_prev")
+        mdp = None
+        if dp is not None:
+            dp = np.asarray(dp, dtype=np.float64)
+            mdp = (np.max(np.abs(dp), axis=ax) if ax else np.array([np.max(np.abs(dp))])).tolist()
+        sc.update(q_band_open=True, q_band_rule="%g < q_Phi < %g (open), k >= %d, |d_k| / nu > %g" % (
+                      band[0], band[1], NM.K_MIN, NM.FLOOR_DROP),
+                  q_phi=q, q_D=q, q_d=q, select_rate=SELECT_RATE_OUT, pass_index=int(r["k"]),
+                  label_route=tinfo.get("route"), label_ok=bool(tinfo.get("ok", True)), label_status=sc["target_status"],
+                  max_abs_d_f=mdf.tolist(), max_abs_d_prev_f=mdp, n_fields=int(mdf.size))
     sc.update({k: v for k, v in extra.items() if k not in sc})
     return sc
 
@@ -631,6 +722,10 @@ def lane_loop(rows, out, do_step, log=print, min_free_gb=NM.MIN_FREE_GB, err_dir
             cnt["skipped"] += 1
             log("%s: done (skipped)" % sid)
             continue
+        if past_deadline():                        # job option (11 Nov); unset: never
+            cnt["deadline"] = cnt.get("deadline", 0) + 1
+            log("%s: not started (deadline %s passed; resumable)" % (sid, os.environ.get(DEADLINE_ENV)))
+            continue
         free = shutil.disk_usage(out).free / 1e9
         if free < min_free_gb:
             log("STOP: %.1f GB free on %s < %.0f GB" % (free, out, min_free_gb))
@@ -680,7 +775,7 @@ def queue_build(qdir, rows, out, log=print):
     if os.path.isdir(qdir):
         shutil.rmtree(qdir)
     pend = [r for r in rows if not step_done(out, r["sid"])]
-    groups = sorted(group_rows(pend), key=lambda g: -g["cost"])
+    groups = sorted(group_rows(pend), key=lambda g: (min(int(r.get("cell_rank", 0)) for r in g["rows"]), -g["cost"]))
     for case in sorted(set(r["case"] for r in rows)):
         os.makedirs(queue_dirs(qdir, case)[0], exist_ok=True)
     _t, c, f = queue_dirs(qdir)
@@ -717,6 +812,9 @@ def worker_loop(qdir, case, wid, run_group, log=print):
     """claim -> run_group(group) -> finished, until the case's todo list is empty; worst rc"""
     rc, n = 0, 0
     while True:
+        if past_deadline():                            # job option (11 Nov); unset: never
+            log("worker %s: deadline %s passed: no new group claimed" % (wid, os.environ.get(DEADLINE_ENV)))
+            break
         path, g = queue_claim(qdir, case, wid)
         if path is None:
             break
@@ -748,6 +846,8 @@ def next_case(qdir, running, cases=NM.CASES):
     """the dynamic re-split (10 Nov): the case a FREE worker slot should start a worker for = among the cases whose
     todo list is not empty, the one with the largest expected todo seconds per worker it would have (running + 1);
     None when no case has todo work (the slot stays empty).  running: {case: workers of that case still alive}"""
+    if past_deadline():                                # job option (11 Nov): no new worker after the deadline
+        return None
     best, bc = None, -1.0
     for c in cases:
         n, cost = todo_cost(qdir, c)
@@ -829,7 +929,7 @@ def assemble(out, root, log=print):
             st["routes"][str(sc.get("target_route"))] = st["routes"].get(str(sc.get("target_route")), 0) + 1
         meta = dict(format=NM.FORMAT, format_v3=NM.FORMAT_V3, case=case, N=N, phase=NM.PHASE, split=sp, n_records=len(recs),
                     stats=st, preset=NM.PRESET, holdout=list(NM.HOLDOUT_RUNGS.get(case, ())), budget=NM.BUDGET,
-                    useful=dict(q=[NM.Q_LO, NM.Q_HI], k_min=NM.K_MIN, floor_drop=NM.FLOOR_DROP),
+                    useful=_useful_meta(),
                     targets=dict(picard_tol=NM.PICARD_TOL, picard_cap=NM.PICARD_CAP, stall_accept=NM.STALL_ACCEPT,
                                  newton_tol=NM.NEWTON_TOL, newton_jf=NM.NEWTON_JF, newton_start=NM.NEWTON_START,
                                  newton_polish_required=NM.NEWTON_POLISH_REQUIRED), split_unit=NM.SPLIT_UNIT,
@@ -840,6 +940,14 @@ def assemble(out, root, log=print):
         log("assemble %s / %s / N%04d: %d records %s" % (sp, case, N, len(recs), st))
     log("assemble: %d records in %d folders under %s" % (tot, len(groups), base))
     return tot, groups
+
+
+def _useful_meta():
+    lo, hi, op = q_band()
+    m = dict(q=[lo, hi], k_min=NM.K_MIN, floor_drop=NM.FLOOR_DROP)
+    if op:                            # the band job option (11 Nov) only
+        m.update(q_open=True, select_rate=SELECT_RATE_OUT)
+    return m
 
 
 def iter_assembled(root, splits):
@@ -1052,6 +1160,8 @@ def run_step(plan, out, make_sch, make_tsch, hist, t_q, dt, h_rk3, host, dev, ga
                 names={k: (getattr(NM, k) if not isinstance(getattr(NM, k), dict) else
                            {str(kk): vv for kk, vv in getattr(NM, k).items()}) for k in dir(NM) if k.isupper()},
                 peak_memory=(mem_fn() if mem_fn is not None else None),
+                **({"q_band": dict(lo=q_band()[0], hi=q_band()[1], open=True, rule=SELECT_RATE_OUT)}
+                   if q_band()[2] else {}),
                 wall_note="walls are SHARED-GPU walls: %s worker process(es) on one GPU" % os.environ.get("N2D3_P", "1"),
                 utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     wjson(os.path.join(d, "DONE.json"), done)
