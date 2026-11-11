@@ -2,8 +2,14 @@
 interpolation 'gaussian', NO CFL on the canvas, the plain 3-D box (three visible faces) beside the x/y/z mid-plane panels;
 vorticity movies for every case, temperature movies for the four heat cases (both strong heaters, weak heater, hot bump).
 
-    python -B vortfinal.py OUT --lrf RUN_LRF --pre PRE_ROOT --ark3 ARK3_OUT --shc-ref DIR --shc-start DIR --shc-stock F
-           --shv-ref DIR --shv-start DIR --shv-stock F [--workers N] [--only SLUG,...]
+    python -B vortfinal.py OUT --lrf RUN_LRF --pre PRE_ROOT --ark3 ARK3_OUT --q1a-window WIN_ROOT --shc-ref DIR
+           --shc-start DIR --shc-stock F --shv-ref DIR --shv-start DIR --shv-stock F [--workers N] [--only SLUG,...]
+
+One solver per movie (11 Nov fix): Kelvin-Helmholtz = ARK3 from t = 0 to the end (no stored frames); weak heater = the
+pre-run from t = 0 + the window re-run from the pre-run's OWN state at t0 (vwin.py, WIN_ROOT/Q1a_64), never the stored
+window.  Continuity GATE at every join between two segments of a movie (seam_gate.gate, factor 10): the earlier run's
+own state at the join time vs the later segment's first frame, against the later segment's one-frame change; a refused
+join -> that movie is NOT rendered, OUT/FAILED_<slug>_<part>.json, exit 3.  OUT/continuity/<slug>_<part>.json always.
 
 Movies (one folder per case, OUT/<Folder>/): per field <slug>_<field>[_<part>].mp4 + stills/ (start, window start when
 there are two segments, middle, end) + caption.txt (solver, step and time span of every segment, frames, fps, colour
@@ -36,12 +42,46 @@ BOX_SLUGS = ("Kelvin-Helmholtz", "Taylor-Green_high-q", "Taylor-Green_low-q")   
 
 
 def seg_pre_long(case, lrf, pre, label_pre, label_long):
+    """the pre-run frames (when the pre-run exists) then the window frames of lrf/<case>; the window's first frame
+    carries the join: landing = the pre-run's own state AT the window start (its last file, step nsteps), t_landing"""
     base, fr = smp.frames_of(case, lrf, pre)
+    pd = os.path.join(pre, case, "DONE.json")
+    land = None
+    if os.path.exists(pd):
+        d = json.load(open(pd))
+        land = (os.path.join(pre, case, "frames", "u_%07d.npy" % int(d["nsteps"])), float(d["t_end"]))
     out = []
     for p, o in fr:
-        out.append(dict(path=p, t=o["t"], N=o["N"], dt=o["dt"], M=o["M"], t0=o["t0"], h=base["h"], method=RK3,
-                        seg=label_pre if o["seg"] == "pre" else label_long))
+        f = dict(path=p, t=o["t"], N=o["N"], dt=o["dt"], M=o["M"], t0=o["t0"], h=base["h"], method=RK3,
+                 seg=label_pre if o["seg"] == "pre" else label_long)
+        if out and f["seg"] != out[-1]["seg"] and land:
+            f["landing"], f["t_landing"] = land
+        out.append(f)
     return base, out
+
+
+def joins(fr):
+    """[k]: the frame indices where a new segment starts"""
+    return [k for k in range(1, len(fr)) if fr[k]["seg"] != fr[k - 1]["seg"]]
+
+
+def gate_movie(fr):
+    """the continuity gate of every join of one movie -> (ok, [records])"""
+    import seam_gate as SG
+    recs, ok = [], True
+    for k in joins(fr):
+        if "landing" not in fr[k] or k + 1 >= len(fr):
+            recs.append(dict(ok=False, at_frame=k, t=fr[k]["t"], reason="join without the earlier run's own state at "
+                             "the join time (or no next frame): cannot be checked -> refused"))
+            ok = False
+            continue
+        g_ok, rec = SG.gate(np.load(fr[k]["landing"]), np.load(fr[k]["path"]), np.load(fr[k + 1]["path"]),
+                            t_landing=fr[k]["t_landing"], t_first=fr[k]["t"])
+        rec.update(at_frame=k, t=fr[k]["t"], landing=fr[k]["landing"], first=fr[k]["path"], next=fr[k + 1]["path"],
+                   seg_before=fr[k - 1]["seg"], seg_after=fr[k]["seg"])
+        recs.append(rec)
+        ok = ok and g_ok
+    return ok, recs
 
 
 def seg_ark3(case, ark3, h_case, label):
@@ -77,14 +117,12 @@ def movies(a):
     """[(folder, slug, part, base-run, name, frames, fields, fps)]"""
     R, L = vs.RUNS, vs.RUNS_LATE
     out = []
-    # 1 Kelvin-Helmholtz: ARK3 0 -> 1.6, joined to the stored long window
-    b, longf = seg_pre_long("KHr_64", a.lrf, a.pre, "pre", "long window (stored)")
+    # 1 Kelvin-Helmholtz: ARK3 from t = 0 to the end (16.94), one solver, no stored frames
     tg = os.path.join(a.ark3, "KHr_64", "meta.json")
-    hk = json.load(open(tg))["h_rk3_case"] if os.path.exists(tg) else L[0]["h"]
-    fr = (seg_ark3("KHr_64", a.ark3, hk, "ARK3 from t = 0") if os.path.exists(os.path.join(a.ark3, "KHr_64", "DONE.json"))
-          else [])
-    out.append(("Kelvin-Helmholtz", "Kelvin-Helmholtz", "from_t0", L[0], "Kelvin-Helmholtz", (fr + longf) if fr else [],
-                ["wz"], 21.0))                                   # no ARK3 run -> not rendered (never a window-only "from t0")
+    fr = (seg_ark3("KHr_64", a.ark3, json.load(open(tg))["h_rk3_case"], "ARK3 from t = 0")
+          if os.path.exists(os.path.join(a.ark3, "KHr_64", "DONE.json")) else [])
+    out.append(("Kelvin-Helmholtz", "Kelvin-Helmholtz", "from_t0", L[0], "Kelvin-Helmholtz", fr, ["wz"],
+                21.0))                                           # no ARK3 run -> not rendered (never stored frames)
     # 2 Taylor-Green high q: the existing RK3 runs (pre + long), re-rendered
     b, fr = seg_pre_long("TGVL_64", a.lrf, a.pre, "pre-window RK3 from t = 0", "long window (stored)")
     out.append(("Taylor-Green high q", "Taylor-Green_high-q", "from_t0", L[1], "Taylor-Green, high q", fr, ["wz"], 21.0))
@@ -108,9 +146,13 @@ def movies(a):
     fr = seg_ref(a.shv_stock, a.shv_start, a.shv_ref, SHV_H, "smooth-flux reference")
     out.append((nm, "Strong-heater_variable-density", "t0_to_%.4g_reference" % fr[-1]["t"], R[3], nm, fr, ["wz", "T"],
                 31.5))
-    # 6 weak heater: the existing RK3 runs (pre + long), re-rendered
-    b, fr = seg_pre_long("Q1a_64", a.lrf, a.pre, "pre-window RK3 from t = 0", "long window (stored)")
-    out.append(("Weak heater", "Weak-heater", "from_t0", L[3], "Weak heater", fr, ["wz", "T"], 31.5))
+    # 6 weak heater: the pre-run from t = 0, then the window re-run from the pre-run's own state at t0 (vwin.py)
+    fr = []
+    if os.path.exists(os.path.join(a.q1a_window, "Q1a_64", "DONE.json")):
+        b, fr = seg_pre_long("Q1a_64", a.q1a_window, a.pre, "RK3 from t = 0, before the window",
+                             "RK3 window, continued from the run's own state at t0")
+    out.append(("Weak heater", "Weak-heater", "from_t0", L[3], "Weak heater", fr, ["wz", "T"],
+                31.5))                                           # no re-run -> not rendered (never the stored window)
     # 7 hot bump: the stored long run (it starts at t = 0)
     b, fr = seg_pre_long("HOT_64", a.lrf, a.pre, "pre", "long run from t = 0 (stored)")
     out.append(("Hot bump", "Hot-bump", "from_t0", L[4], "Hot conduction bump", fr, ["wz", "T"], 21.0))
@@ -136,7 +178,7 @@ def _render(args):
     return out
 
 
-def caption(name, part, fr, field, fps, lim, box=True):
+def caption(name, part, fr, field, fps, lim, box=True, gates=()):
     segs = []
     for f in fr:
         if not segs or segs[-1]["seg"] != f["seg"]:
@@ -156,6 +198,11 @@ def caption(name, part, fr, field, fps, lim, box=True):
                 "%.4g" % (WARM * s["h"], 100 * s["h"])) if s["method"] == REF else s["method"]
         lines.append("- %s: t = %.6g -> %.6g, %d frames; %s; %s (= %.4g .. %.4g h_RK3, h_RK3 = %.4g)." % (
             s["seg"], s["t_first"], s["t_last"], s["n"], meth, dtw, d[0] / s["h"], d[-1] / s["h"], s["h"]))
+    for g in gates:
+        lines.append("Segment join at t = %.6g: continuity gate passed; %s (largest field change across the join = %.3g "
+                     "of one frame's change; limit %g)." % (
+                         g["t"], "the window continues from the earlier run's own state" if g["bit_equal"] else
+                         "the window starts from a stored state", g["max_ratio"], g["factor"]))
     lines.append("Panels: %s on the mid-planes x = 1/2, y = 1/2, z = 1/2 (imshow, gaussian interpolation)%s. No CFL "
                  "number on the canvas." % ("omega_z" if field == "wz" else "T", " and the plain 3-D box (its three "
                                             "visible faces x = 1, y = 0, z = 1, boundary cells)" if box else
@@ -167,7 +214,7 @@ def main():
     import argparse
     p = argparse.ArgumentParser()
     p.add_argument("out")
-    for k in ("lrf", "pre", "ark3", "shc_ref", "shc_start", "shc_stock", "shv_ref", "shv_start", "shv_stock"):
+    for k in ("lrf", "pre", "ark3", "q1a_window", "shc_ref", "shc_start", "shc_stock", "shv_ref", "shv_start", "shv_stock"):
         p.add_argument("--" + k.replace("_", "-"), required=True)
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--only", default=None)
@@ -189,6 +236,17 @@ def main():
                 continue
             tt = np.array([f["t"] for f in fr])
             assert np.all(np.diff(tt) > 0), (slug, part, "frame times not increasing")
+            g_ok, gates = gate_movie(fr)
+            os.makedirs(os.path.join(a.out, "continuity"), exist_ok=True)
+            with open(os.path.join(a.out, "continuity", "%s_%s.json" % (slug, part)), "w") as fh:
+                json.dump(dict(slug=slug, part=part, ok=g_ok, joins=gates), fh, indent=1)
+            if not g_ok:
+                with open(os.path.join(a.out, "FAILED_%s_%s.json" % (slug, part)), "w") as fh:
+                    json.dump(dict(slug=slug, part=part, reason="continuity gate refused", joins=gates), fh, indent=1)
+                print("== %s %s: CONTINUITY GATE REFUSED (%s): not rendered" % (
+                    slug, part, ", ".join("t %.6g ratio %s" % (g["t"], g.get("max_ratio")) for g in gates)), flush=True)
+                rc = 3
+                continue
             fps = fps or max(1.0, min(21.0, len(fr) / 6.0))       # a short movie still lasts >= 6 s
             cdir = os.path.join(a.out, folder)
             sdir = os.path.join(cdir, "stills")
@@ -222,7 +280,7 @@ def main():
                     sp = os.path.join(sdir, "%s_%s_%s_%s_t%s.png" % (slug, tag, part, lab, "%.4g" % tt[k]))
                     shutil.copyfile(os.path.join(fdir, "frame_%05d.png" % k), sp)
                     st.append(dict(tag=lab, frame=k, t=float(tt[k]), file=os.path.basename(sp)))
-                cap = caption(name, part, fr, f, fps, lim, box=slug in BOX_SLUGS)
+                cap = caption(name, part, fr, f, fps, lim, box=slug in BOX_SLUGS, gates=gates)
                 with open(os.path.join(cdir, "caption_%s_%s.txt" % (tag, part)), "w") as fh:
                     fh.write(cap + "\n")
                 shutil.rmtree(fdir)

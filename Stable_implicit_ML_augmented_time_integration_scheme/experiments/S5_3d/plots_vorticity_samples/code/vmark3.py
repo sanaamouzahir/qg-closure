@@ -2,13 +2,16 @@
 linearly implicit in the heat term; integrators/baseline/ark3.py, unchanged) at a large STABLE step, landing EXACTLY on
 the movie's frame times.
 
-  KHr_64  Kelvin-Helmholtz, t = 0 -> the stored long window's start t0 = 1.6003562338377446, frames every the long run's
-          frame_dt (0.01917296775786758 = 50 h_RK3); the movie then JOINS the stored long-window frames (run_lrf/KHr_64,
-          801 states, RK3 h/4) -- faster than re-running the window.  Case: the E31 context (s5_run.Case, the long run's
-          numerics: UPWIND5 linear weights, HLLC / positivity lane); u(0) = ic_t0.build (= the archived t = 0 snapshot).
-          dt_max = 10 h_RK3 (KH) = 3.8346e-3: 5 equal steps per frame interval.  Known ARK3 limit 25 h_RK3 at the window
-          state (smax 1.99); at t = 0 smax = 2.50 -> the same acoustic CFL is reached at ~19.9 h: margin ~2 (acoustic
-          CFL 0.61 at t = 0).  Record: the landing state at t0 vs the stored window start (continuity).
+  KHr_64  Kelvin-Helmholtz, ONE solver for the whole movie (11 Nov fix; incident: no join onto frames of another
+          solver): ARK3 runs t = 0 -> 16.93873044013181 (= the stored long window's end) without stopping, writing a
+          movie frame at t = k frame_dt for k frame_dt < t0 = 1.6003562338377446 (frame_dt = 0.01917296775786758 =
+          50 h_RK3) and then at EXACTLY the stored long window's frame times (run_lrf/KHr_64 scalars t at steps 0, 200,
+          ..., 160000: 801 times from t0).  The stored window frames are never shown.  Case: the E31 context
+          (s5_run.Case, the long run's numerics: UPWIND5 linear weights, HLLC / positivity lane); u(0) = ic_t0.build
+          (= the archived t = 0 snapshot).  dt_max = 10 h_RK3 (KH) = 3.8346e-3: 5 equal steps per frame interval.  Known
+          ARK3 limit 25 h_RK3 at the window state (smax 1.99); at t = 0 smax = 2.50 -> the same acoustic CFL is reached at
+          ~19.9 h: margin ~2; the long window's max(|u| + c) peaks at 2.26 (< 2.50).  Record only (not a join, never
+          rendered): the ARK3 state at t0 and at the end vs the stored window's frames there.
   TGC_64  Taylor-Green low q (conduction, lambda = 1.242 T^3), t = 0 -> 11.400378187155598 at EXACTLY the frame times of
           the high-q Taylor-Green movie: its pre-run frames (s dt_TGVL, s = 0, 200, ..., < 11765) and its long run's frames
           (run_lrf/TGVL_64 scalars t at steps 0, 200, ..., 100000).  Plus t = 1.2 (record only, not a movie frame): the
@@ -24,6 +27,7 @@ retries, acoustic CFL = smax dt / dx at the step used, peak GPU memory, wall).  
 file exists (requeue-safe).  DONE.json = the done marker.
 
     <jax python> -B vmark3.py run --case KHr_64|TGC_64 --out OUT [--lrf RUN_LRF] [--pre PRE_ROOT] [--tgc-setup DIR]
+                                  [--max-targets K]     (smoke: stop after K targets, no DONE.json)
     python -B vmark3.py plan --case C [--lrf ..] [--pre ..]        (no jax: the target times and step counts)
 """
 import argparse
@@ -88,7 +92,8 @@ def targets(case, lrf, pre):
         while k * fd < t0 - 1e-9 * fd:
             out.append((k * fd, True, "frame"))
             k += 1
-        out.append((t0, False, "window_start_landing"))
+        steps = list(range(0, int(m["nsteps"]) + 1, int(m["frame_every"])))
+        out += [(t, True, "window_frame") for t in scalar_times(os.path.join(lrf, case, "scalars.jsonl"), steps)]
         return out
     if case == "TGC_64":
         pm = rjson(os.path.join(pre, "TGVL_64", "meta.json"))
@@ -257,17 +262,25 @@ def run(a):
                  acfl=s * h / dx, peak_mib=peak_mib(), wall_s=time.perf_counter() - tw)
         with open(rp, "a") as f:
             f.write(json.dumps(r) + "\n")
+        if a.max_targets and i >= a.max_targets:
+            say("%s: SMOKE stop after target %d (t %.6g, dt %.4g x %d, acfl %.3g, wall %.1f s); no DONE.json" % (
+                a.case, i, tb, h, nn, r["acfl"], r["wall_s"]))
+            return 0
         if i % 20 == 0 or not tt[i][1] or i == len(tt) - 1:
             say("%s: target %d / %d t %.6g dt %.4g x %d (halvings %d) acfl %.3g steps %d peak %.0f MiB wall %.0f s" % (
                 a.case, i, len(tt) - 1, tb, h, nn, hv, r["acfl"], nstep, r["peak_mib"] or -1, r["wall_s"]))
     # ---- record-only comparisons
     import ic_t0 as IC
     cmp = {}
-    if a.case == "KHr_64":
-        st = np.load(os.path.join(a.lrf, "KHr_64", "frames", "u_0000000.npy"))
-        cmp["landing_vs_stored_window_start"] = IC.compare(np.asarray(u), st)
-        nx = np.load(os.path.join(a.lrf, "KHr_64", "frames", "u_0000200.npy"))
-        cmp["scale_one_long_frame"] = IC.compare(nx, st)
+    if a.case == "KHr_64":                                 # record only: no movie frame comes from the stored run
+        lm = rjson(os.path.join(a.lrf, "KHr_64", "meta.json"))
+        kw = [i for i, x in enumerate(tt) if x[2] == "window_frame"]
+        for lab, i, s in (("t0", kw[0], 0), ("end", kw[-1], int(lm["nsteps"]))):
+            st = np.load(os.path.join(a.lrf, "KHr_64", "frames", "u_%07d.npy" % s))
+            cmp["record_only_ark3_vs_stored_window_%s" % lab] = IC.compare(np.load(os.path.join(fdir, "u_%05d.npy" % i)),
+                                                                           st)
+        cmp["note"] = ("record only: the movie is ARK3 from t = 0 to the end, one solver; the stored window (RK3 h/4 "
+                       "from the archived WENO5-Z state at t0) is not joined and not shown")
     else:
         k12 = [i for i, x in enumerate(tt) if x[2] == "spinup_compare"][0]
         if os.path.exists(TGC_SPINUP):
@@ -295,6 +308,7 @@ def main(argv=None):
     p.add_argument("--lrf", default=LRF_DEF)
     p.add_argument("--pre", default=PRE_DEF)
     p.add_argument("--tgc-setup", default=TGC_SETUP)
+    p.add_argument("--max-targets", type=int, default=0, help="smoke: stop after this many targets (no DONE.json)")
     a = p.parse_args(argv)
     if a.cmd == "plan":
         return plan(a)

@@ -153,3 +153,41 @@ KH job 28621958 (tree ca05a04e) is unaffected: KH pre-run frames are every 200 s
   box. No CFL on any frame (cfl_mode none) or caption. test_vmfinal now renders the first and last frame of every movie,
   both fields, from vortfinal's own run dicts: no 'CFL' in any text, exactly 3 imshows all 'gaussian', the box only for
   KH / both Taylor-Greens, square slice panels inside the canvas: ALL OK. Render job 28631852 replaced (see AUTONOMY note).
+
+## D6 (10-11 Nov, Sanaa approved): ONE solver per movie; continuity is a gate
+**Problem.** Movies from t = 0 joined a pre-run (production UPWIND5 linear-weight flux) onto stored window frames whose
+start state came from the archived JAX-Fluids runs (WENO5-Z + HLLC). Weak heater: seam rel l2 rho_u 0.22, E 0.20, rho
+0.053 vs one-frame change 3e-4 to 1e-3 (worst field ratio ~250; D2). The queued KH job 28631850 joined its ARK3 landing
+at t0 = 1.6 onto the stored KH window the same way (record only), and vortfinal joined regardless.
+**Fix.**
+- Weak heater (`code/vwin.py`, new): the window t 0.6 -> 0.6936 re-run from the pre-run's OWN landing state
+  (pre_runs/Q1a_64/frames/u_0025898.npy, its DONE t_end = the window t0 exactly), the production flux, SSP-RK3 at h_RK3/4
+  with vortpre's stability sub-step rule (m = 1 where h/4 is stable), 4040 steps, EXACTLY the stored window's 1011 frame
+  times, run_lrf's folder layout (the renderer reads it in place of run_lrf). continuity.json + gate at the join
+  (bit-equal by construction); record only: the end state vs the stored window's end.
+- Kelvin-Helmholtz (`code/vmark3.py`): ARK3 (dt 10 h_RK3, production flux) from t = 0 straight to t = 16.9387, movie
+  frames every 50 h before t0 and then at EXACTLY the stored window's 801 frame times; no join, no stored frame shown.
+  Record only: the ARK3 state vs the stored window at t0 and at the end. Window max(|u| + c) peaks at 2.26 < 2.50 (t = 0),
+  so the 10 h step keeps its ~2x acoustic margin; the per-step guard / halving retries are unchanged.
+- Low-q Taylor-Green: unchanged (ARK3 0 -> 11.4, no join).
+- Gate (`code/seam_gate.py`, new; used by vortfinal at every segment join and by vwin): per field
+  ||landing - first|| / ||next - first|| (landing = the earlier run's own state at the join time, first / next = the later
+  segment's first two frames); max over fields > 10 or the times differ -> the movie is NOT rendered,
+  FAILED_<slug>_<part>.json, rc 3; continuity/<slug>_<part>.json always. High-q Taylor-Green's join (pre-run -> stored
+  window) passes: worst field rho_w 2.26e-3 vs 2.18e-2 = 0.10.
+- `vortfinal.py`: KH = ARK3 frames only; weak heater = pre-run + the re-run (`--q1a-window`), never the stored window
+  (missing re-run -> not rendered, rc 1); caption line per join "continuity gate passed ... continues from the earlier
+  run's own state"; no 'jump' anywhere. Render settings unchanged (7 cases, no CFL, gaussian, no box for heat cases,
+  temperature movies for the heat cases).
+- `vmark3.slurm`: three parallel processes on one L40S (KH, TGC, weak-heater window), --exclude node3006,node4207,node4203.
+  `vmfinal.slurm`: CPU only (no GPU requested), 32 CPUs, 3 h, output $W/movies/<case folder>/ (new folder; the 9 Nov
+  .../vorticity_movies_from_t0_20261109/final/ is untouched). `vmfix_smoke.slurm`: CPU smoke on the real inputs.
+- Smoke limits: vmark3 `--max-targets K`, vwin `--max-steps K` (no DONE.json).
+**Tests.** test_vmfinal ALL OK locally: gate 0x / 9x pass, 11x / time mismatch / zero one-frame change refused; the
+production numbers: weak-heater stored join ratio 247 REFUSED, high-q TG 0.104 passes; vwin.grid starts from the landing
+file on the stored grid, refuses a t mismatch; KH targets = 84 frames + EXACTLY the window times, all movie; KH movie from
+ARK3 only, no join; weak heater: no stored-window frame, one join, bit-equal (ratio 0), captions without 'jump'/'stored';
+a seam > 10x -> refused, not rendered, FAILED json, rc 3; all earlier checks (no CFL, 3 gaussian imshows, box rule).
+**Estimates.** KH ARK3: ~4,420 steps at the measured 0.12-0.16 s/step (64^3, L40S) = 9-12 min alone; with the two other
+processes on the same GPU, under ~45 min: fits one 3 h job, not split (resume per frame covers preemption). Weak-heater
+window: 4040 steps x ~37 ms = ~3 min (+ 1011 frame writes, 10.6 GB). TGC: ~2,240 ARK3 steps.
