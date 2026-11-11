@@ -56,7 +56,7 @@ CASES = {
 }
 CFL_TARGET = 0.4            # acoustic CFL of the constant step, against the case's bound on max(|v| + c) over the run
 N_SAMPLES = 150
-GUARD_EVERY = 10
+GUARD_EVERY = 25           # abort latency <= 25 steps after a NaN / Inf / rho, p <= 0 onset
 CKPT_S = 600.0
 RESTRICT_TO = (64, 128)
 KH_DU, KH_TC, KH_TH = 1.0, 1.0, 4.0
@@ -358,17 +358,23 @@ def make_diag(cx, case, N):
 
 
 def restrict(u, m):
-    """exact finite-volume restriction of conserved cell averages (5, N, N, N) -> (5, m, m, m) by block means"""
-    import numpy as np
-    a = np.asarray(u)
-    N = a.shape[-1]
+    """exact finite-volume restriction of conserved cell averages (5, N, N, N) -> (5, m, m, m) by block means; works on
+    device (jnp) or host (np) arrays without leaving the device"""
+    N = u.shape[-1]
     r = N // m
     assert r * m == N
-    return a.reshape(5, m, r, m, r, m, r).mean(axis=(2, 4, 6))
+    return u.reshape(5, m, r, m, r, m, r).mean(axis=(2, 4, 6))
 
 
 # ------------------------------------------------------------------------------------------------ the run
 def run(a):
+    """GPU use: the state, every diagnostic and every spectrum stay on the device (jitted reductions, jnp FFT); at a sample
+    the reduced arrays (scalars, spectra, pdfs; and the 4 full fields + their on-device restrictions) are handed to ONE
+    background writer thread that does the device->host copy and the file I/O.  No per-step host sync from this driver:
+    the guard is one boolean every GUARD_EVERY steps; each sample syncs once (also used for the timing profile).
+    (ARK3 itself is the comparator code, unchanged: its shifted solves are host-driven GMRES, so the host syncs inside the
+    solver are the comparator's own and identical to the time study's.)"""
+    import concurrent.futures as cf
     import numpy as np
     import jax
     import jax.numpy as jnp
@@ -377,125 +383,155 @@ def run(a):
     case, N = a.case, int(a.N)
     tag = "%s_N%d_dtx%s" % (case, N, ("%g" % a.dt_factor).replace(".", "p"))
     out = os.path.join(a.out, tag)
-    os.makedirs(out, exist_ok=True)
     work = os.path.join(out, "work")
     os.makedirs(work, exist_ok=True)
     sch = schedule(case, N, a.dt_factor)
     t_wall0 = time.perf_counter()
     cx, prob, info = build(case, N, work)
-    info.update(schedule={k: v for k, v in sch.items() if k != "samples"}, code_sha256=sha_file(__file__),
-                commit=os.environ.get("GS_COMMIT"), device=str(jax.devices()[0]), tag=tag,
-                rules=dict(dt="dt_N = %g dx / %g, rounded to land on t0 and T" % (CFL_TARGET, CASES[case]["smax_bound"]),
-                           start="analytic t = 0 initial condition at N^3, spun up by the same ARK3 to t0",
-                           restriction="2^m block means of the conserved variables (exact FV restriction)"))
+    info.update(schedule={k: v for k, v in sch.items() if k != "samples"}, samples=sch["samples"],
+                code_sha256=sha_file(__file__), commit=os.environ.get("GS_COMMIT"), device=str(jax.devices()[0]), tag=tag,
+                env={k: os.environ.get(k) for k in ("XLA_PYTHON_CLIENT_PREALLOCATE", "XLA_PYTHON_CLIENT_MEM_FRACTION",
+                                                      "XLA_FLAGS", "S5_SOLVE_TOL", "GS_TREE", "SLURM_JOB_ID")},
+                rules=dict(dt="nested: 32^3 counts x N/32; dt_32 = %g (1/32) / %g, landing on t0 and T" % (
+                    CFL_TARGET, CASES[case]["smax_bound"]),
+                    start="analytic t = 0 initial condition at N^3, spun up by the same ARK3 to t0",
+                    restriction="2^m block means of the conserved variables (exact FV restriction), on device"))
     json.dump(info, open(os.path.join(out, "run_info.json"), "w"), indent=1, default=str)
     scal, spec, smeta = make_diag(cx, case, N)
     sc = A3.ARK3(prob)
     ck_u, ck_j = os.path.join(work, "ckpt.npy"), os.path.join(work, "ckpt.json")
-    k, u, rows, specs = 0, cx.S.u, [], {}
+    k, u, rows, specs, solve_its = 0, cx.S.u, [], {}, []
     if os.path.exists(ck_j) and os.path.exists(ck_u):
         ck = json.load(open(ck_j))
         if ck.get("sha256") == sha_file(ck_u) and ck.get("schedule_key") == [sch["n_spin"], sch["n_win"], sch["dt_spin"],
                                                                                sch["dt_win"]]:
             k, u = int(ck["k"]), jnp.asarray(np.load(ck_u))
-            rows = ck["rows"]
+            rows, solve_its = ck["rows"], ck.get("solve_its", [])
             sz = np.load(os.path.join(work, "ckpt_spectra.npz"))
             specs = {kk: list(sz[kk]) for kk in sz.files}
             say("resumed at step %d of %d" % (k, sch["n_total"]))
     samp = set(sch["samples"])
     full = {v: kname for kname, v in sch["full_fields"].items()}
-    last_ck = time.perf_counter()
-    clean, kc = u, k
-    n_end = sch["n_total"] if a.max_steps is None else min(sch["n_total"], k + int(a.max_steps))
+    writer = cf.ThreadPoolExecutor(max_workers=1)
+    pending = []
+    prof = dict(diag_sync_s=0.0, n_diag=0, step_s=0.0, steps=0, compile_first_step_s=None, ckpt_s=0.0)
+
+    def _write(kk, t_k, dt, sdev, pdev, fdev, wall):
+        s = {n: float(v) for n, v in jax.device_get(sdev).items()}
+        s.update(step=kk, t=t_k, dt=dt, wall_s=wall, phase="spin-up" if kk < sch["n_spin"] else "window")
+        rows.append(s)
+        for n, v in jax.device_get(pdev).items():
+            specs.setdefault(n, []).append(np.asarray(v))
+        for fname, arr in fdev.items():
+            np.save(os.path.join(out, fname), np.asarray(jax.device_get(arr)))
+        return kk
 
     def record(kk, uu):
         dt = sch["dt_spin"] if kk < sch["n_spin"] else sch["dt_win"]
-        fu = prob._f(uu)
-        s = {n: float(v) for n, v in scal(uu, dt, fu).items()}
-        s.update(step=kk, t=time_of(sch, kk), dt=dt, wall_s=time.perf_counter() - t_wall0,
-                 phase="spin-up" if kk < sch["n_spin"] else "window")
-        rows.append(s)
-        for n, v in spec(uu).items():
-            specs.setdefault(n, []).append(np.asarray(v))
+        t1 = time.perf_counter()
+        sdev = scal(uu, dt, prob._f(uu))
+        pdev = spec(uu)
+        fdev = {}
         if kk in full:
-            np.save(os.path.join(out, "field_%s_N%d.npy" % (full[kk], N)), np.asarray(uu))
+            fdev["field_%s_N%d.npy" % (full[kk], N)] = uu
             for m in RESTRICT_TO:
                 if m < N:
-                    np.save(os.path.join(out, "field_%s_restricted%d.npy" % (full[kk], m)), restrict(uu, m))
+                    fdev["field_%s_restricted%d.npy" % (full[kk], m)] = restrict(uu, m)
+        jax.block_until_ready((sdev, pdev))
+        prof["diag_sync_s"] += time.perf_counter() - t1
+        prof["n_diag"] += 1
+        pending.append(writer.submit(_write, kk, time_of(sch, kk), dt, sdev, pdev, fdev, time.perf_counter() - t_wall0))
+
+    def drain():
+        while pending:
+            pending.pop(0).result()                      # re-raises a writer error here
 
     def checkpoint():
-        np.save(ck_u + ".tmp.npy", np.asarray(u))
+        drain()
+        t1 = time.perf_counter()
+        np.save(ck_u + ".tmp.npy", np.asarray(jax.device_get(u)))
         np.savez(os.path.join(work, "ckpt_spectra.tmp.npz"), **{n: np.asarray(v) for n, v in specs.items()})
         os.replace(os.path.join(work, "ckpt_spectra.tmp.npz"), os.path.join(work, "ckpt_spectra.npz"))
         os.replace(ck_u + ".tmp.npy", ck_u)
-        json.dump(dict(k=k, sha256=sha_file(ck_u), rows=rows,
+        json.dump(dict(k=k, sha256=sha_file(ck_u), rows=rows, solve_its=solve_its,
                        schedule_key=[sch["n_spin"], sch["n_win"], sch["dt_spin"], sch["dt_win"]]), open(ck_j + ".tmp", "w"))
         os.replace(ck_j + ".tmp", ck_j)
+        prof["ckpt_s"] += time.perf_counter() - t1
 
     if k == 0 and not rows:
         record(0, u)
-    status = "ok"
-    tw = dict(step_s=0.0, steps=0, first_step_s=None, diag_s=0.0, ckpt_s=0.0)
+    n_end = sch["n_total"] if a.max_steps is None else min(sch["n_total"], k + int(a.max_steps))
+    status, clean, kc = "ok", u, k
+    last_ck = t_seg = time.perf_counter()
+    seg_steps, first = 0, True
     while k < n_end:
-        t = time_of(sch, k)
         dt = sch["dt_spin"] if k < sch["n_spin"] else sch["dt_win"]
-        t1 = time.perf_counter()
-        u = sc.step(u, t, dt)
-        jax.block_until_ready(u)
-        dts = time.perf_counter() - t1
-        if tw["first_step_s"] is None:
-            tw["first_step_s"] = dts                     # includes the compile
-        else:
-            tw["step_s"] += dts
-            tw["steps"] += 1
+        u = sc.step(u, time_of(sch, k), dt)
         k += 1
+        seg_steps += 1
         if a.nan_at is not None and k == int(a.nan_at):            # smoke test of the guard only
             u = u.at[0, 0, 0, 0].set(jnp.nan)
+        if first:                                                   # the compile step, timed apart
+            jax.block_until_ready(u)
+            prof["compile_first_step_s"] = time.perf_counter() - t_seg
+            t_seg, seg_steps, first = time.perf_counter(), 0, False
         if k % GUARD_EVERY == 0 or k in samp or k == n_end:
-            if not prob.admissible(u):
-                np.save(os.path.join(out, "last_clean_step%07d.npy" % kc), np.asarray(clean))
-                np.save(os.path.join(out, "first_bad_step%07d.npy" % k), np.asarray(u))
+            if not bool(prob._adm(u)):                              # one host sync per GUARD_EVERY steps
+                drain()
+                np.save(os.path.join(out, "last_clean_step%07d.npy" % kc), np.asarray(jax.device_get(clean)))
+                np.save(os.path.join(out, "first_bad_step%07d.npy" % k), np.asarray(jax.device_get(u)))
                 status = "nonfinite_or_inadmissible at step %d (last clean %d, t %.6f)" % (k, kc, time_of(sch, kc))
                 say("GUARD: " + status)
                 break
             clean, kc = u, k
         if k in samp:
-            t1 = time.perf_counter()
+            jax.block_until_ready(u)
+            prof["step_s"] += time.perf_counter() - t_seg
+            prof["steps"] += seg_steps
+            solve_its.extend(int(r["vcycles"]) for r in prob.take() if isinstance(r, dict) and "vcycles" in r)
             record(k, u)
-            tw["diag_s"] += time.perf_counter() - t1
-            if len(rows) % 10 == 0:
-                r = rows[-1]
-                say("step %d/%d t %.4f Ek %.5g enst %.4g acfl %.3f wall %.0f s" % (
-                    k, sch["n_total"], r["t"], r["E_kin"], r["enstrophy"], r["cfl_acoustic"], r["wall_s"]))
+            t_seg, seg_steps = time.perf_counter(), 0
+            if prof["n_diag"] % 10 == 0:
+                say("step %d/%d t %.4f wall %.0f s, step %.3f s, diag %.3f s/sample" % (
+                    k, sch["n_total"], time_of(sch, k), time.perf_counter() - t_wall0,
+                    prof["step_s"] / max(1, prof["steps"]), prof["diag_sync_s"] / max(1, prof["n_diag"])))
         if time.perf_counter() - last_ck > CKPT_S or k in (sch["n_spin"], n_end):
             t1 = time.perf_counter()
             checkpoint()
-            tw["ckpt_s"] += time.perf_counter() - t1
             last_ck = time.perf_counter()
+            t_seg += last_ck - t1                                   # checkpoint wall excluded from the step time
+    drain()
+    writer.shutdown(wait=True)
+    solve_its.extend(int(r["vcycles"]) for r in prob.take() if isinstance(r, dict) and "vcycles" in r)
+    wall = time.perf_counter() - t_wall0
+    st = prof["step_s"] / prof["steps"] if prof["steps"] else None
+    dg = prof["diag_sync_s"] / prof["n_diag"] if prof["n_diag"] else None
     res = dict(status=status, steps_done=k, n_total=sch["n_total"], complete=(k == sch["n_total"] and status == "ok"),
-               wall_s=time.perf_counter() - t_wall0, solver_counters=sc.c, timing=dict(
-                   tw, step_mean_s=(tw["step_s"] / tw["steps"] if tw["steps"] else None),
-                   diag_per_sample_s=(tw["diag_s"] / max(1, len(rows)))),
-               gmres_iters_per_solve=_solve_stats(prob.take()))
+               wall_s=wall, solver_counters=sc.c,
+               profile=dict(prof, step_mean_s=st, diag_per_sample_s=dg, sample_every=sch["sample_every"],
+                            diag_overhead_pct=(100.0 * dg / (st * sch["sample_every"]) if st and dg else None),
+                            projected_full_run_s=(st * sch["n_total"] + dg * sch["n_samples"] if st and dg else None)),
+               gmres_iters_per_solve=_solve_stats(solve_its))
     try:
-        res["peak_mem_GB"] = jax.devices()[0].memory_stats().get("peak_bytes_in_use", 0) / 1e9
-    except Exception:                                   # noqa: BLE001 (CPU smoke: no memory stats)
+        ms = jax.devices()[0].memory_stats() or {}
+        res["peak_mem_GB"] = ms.get("peak_bytes_in_use", 0) / 1e9
+        res["bytes_limit_GB"] = ms.get("bytes_limit", 0) / 1e9
+    except Exception:                                   # noqa: BLE001 (no memory stats on CPU)
         res["peak_mem_GB"] = None
     json.dump(rows, open(os.path.join(out, "scalars.json"), "w"))
     np.savez(os.path.join(out, "spectra.npz"), steps=np.array([r["step"] for r in rows]),
              t=np.array([r["t"] for r in rows]), **{"meta_" + n: np.asarray(v) for n, v in smeta.items()},
              **{n: np.asarray(v) for n, v in specs.items()})
     json.dump(res, open(os.path.join(out, "result.json"), "w"), indent=1, default=str)
-    say("END %s: %s, %d/%d steps, wall %.0f s, peak %s GB" % (tag, status, k, sch["n_total"], res["wall_s"],
-                                                              res["peak_mem_GB"]))
+    say("END %s: %s, %d/%d steps, wall %.0f s, step %s s, diag overhead %s %%, peak %s GB" % (
+        tag, status, k, sch["n_total"], wall, st, res["profile"]["diag_overhead_pct"], res["peak_mem_GB"]))
     return 0 if status == "ok" else 3
 
 
-def _solve_stats(ss):
-    its = [s["vcycles"] for s in ss if isinstance(s, dict) and "vcycles" in s]
+def _solve_stats(its):
+    its = sorted(its)
     if not its:
         return None
-    its.sort()
     return dict(n=len(its), median=its[len(its) // 2], max=its[-1], mean=sum(its) / len(its))
 
 
