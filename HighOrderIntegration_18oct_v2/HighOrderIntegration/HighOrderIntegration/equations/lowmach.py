@@ -51,7 +51,16 @@ class LowMachHeatedGas1D(Equation):
     # ---- the split operator: the stiff conduction block only ----
     def L(self, w):
         T, p0 = w[:self.M], w[self.M]; bw = 1 if self.diff_order == 2 else 3
-        if self.Lvar == 'frozen':
+        if op.LFORM_MODE == 'analytic':
+            # closed form (operators.LFORM_MODE, item 2): d/dT [T/(p0 c_p) cond(T)] = diag(cond/(p0 c_p)) + diag(T/(p0 c_p)) J_cond;
+            # 'frozen' = pref * (kappa frozen) operator, no diagonal term
+            frozen = self.Lvar == 'frozen'; kc = self.kappa(T); pref = T / (p0 * self.cp)
+            dkc = np.zeros_like(kc) if frozen else op.dkappa_of(T, self.k0, self.n_exp)
+            D = op.diffusion_jacobian_diags(T, kc, dkc, self.dx, self.diff_order, self.kmode)
+            D = {d: pref * Dd for d, Dd in D.items()}
+            if not frozen: D[0] = D[0] + self.cond(T) / (p0 * self.cp)
+            B = op.periodic_banded(D, self.M)
+        elif self.Lvar == 'frozen':
             kc = self.kappa(T); pref = T / (p0 * self.cp)
             lin = lambda v: pref * op.diffusion(v, kc, self.dx, self.diff_order, self.kmode)
             B = op.banded_jacobian(lin, self.M, bw)

@@ -33,9 +33,18 @@ class Diffusive1D(Equation):
     def f_stiff(self, u, t): return self.cond(u)              # the conduction term: what every L variant linearises
     # ---- the split operator ----
     def _L_exact(self, u):
+        if op.LFORM_MODE == 'analytic': return self._L_analytic(u, frozen=False)
+        return self._L_probe(u)
+    def _L_probe(self, u):
+        """the complex-step comb probe of the conduction Jacobian (the reference path; LFORM_MODE 'legacy' / 'vec')"""
         bw = 1 if self.diff_order == 2 else 3
         return op.banded_jacobian(lambda v: op.jvp_complex(self.cond, u, v), self.n, bw)
+    def _L_analytic(self, u, frozen=False):
+        """the same Jacobian in closed form (operators.diffusion_jacobian_diags; frozen: kappa' = 0), no tangent"""
+        kc = self.kappa(u); dkc = np.zeros_like(kc) if frozen else op.dkappa_of(u, self.k0, self.n_exp)
+        return op.periodic_banded(op.diffusion_jacobian_diags(u, kc, dkc, self.dx, self.diff_order, self.kmode), self.n)
     def _L_frozen(self, u):
+        if op.LFORM_MODE == 'analytic': return self._L_analytic(u, frozen=True)
         kc = self.kappa(u); bw = 1 if self.diff_order == 2 else 3
         lin = lambda v: op.diffusion(v, kc, self.dx, self.diff_order, self.kmode)      # linear in v: kappa frozen
         return op.banded_jacobian(lin, self.n, bw)

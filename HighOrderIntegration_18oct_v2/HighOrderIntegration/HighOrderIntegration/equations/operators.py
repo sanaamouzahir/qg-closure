@@ -87,10 +87,102 @@ def comb_period(n, bw):
     if bw < 0 or 2 * bw + 1 > n: raise ValueError(f'comb_period: stencil width 2 bw + 1 = {2 * bw + 1} exceeds n = {n} (bw = {bw}); use the dense Jacobian')
     return next(q for q in range(2 * bw + 1, n + 1) if n % q == 0)      # q = n always qualifies, so next() cannot be exhausted
 
+# ---------------- L-form switch (10 Nov 2026, cost items 1 + 2 of herm_1d_g7_cost_optimizations_20261110.md) ----------------
+# HOI_LFORM (read once at import; set_lform_mode() changes it in-process, for A/B tests and A/B pricing):
+#   'legacy'   the pre-10-Nov code: banded_jacobian scatters the comb columns with a Python double loop; L(u) of the diffusive
+#              families is probed (complex step, comb_period(n, bw) tangents)
+#   'vec'      item 1 only: the same probes, the scatter vectorised (numpy fancy indexing). BIT-IDENTICAL to 'legacy' (same
+#              tangents in the same order, same entries, same corner insertion order)
+#   'analytic' items 1 + 2 (default): 'vec', and the conduction Jacobian of every Diffusive1D family (F1-F4, F6-F11) and the F5
+#              conduction block written in closed form (diffusion_jacobian_diags below), no tangent at all. Equal to the probed
+#              L to round-off (tests/test_lform_speed.py: max |L_new - L_probe| / max |L_probe| <= 1e-12)
+# The switch is SHARED: every scheme that forms L (Integrator._L -> problem.L) or a banded Jacobian (Integrator._jac ->
+# banded_jacobian) runs the same path; no scheme-specific shortcut. Cost keys unchanged (L_form[bw=B], jac_assemble[bw=B]);
+# only their measured prices move.
+import os as _os
+LFORM_MODES = ('legacy', 'vec', 'analytic')
+LFORM_MODE = _os.environ.get('HOI_LFORM', 'analytic') or 'analytic'
+if LFORM_MODE not in LFORM_MODES: raise ValueError(f'HOI_LFORM={LFORM_MODE!r}: one of {LFORM_MODES}')
+
+def set_lform_mode(mode):
+    """set the L-form path in-process; returns the previous mode"""
+    global LFORM_MODE
+    if mode not in LFORM_MODES: raise ValueError(f'lform mode {mode!r}: one of {LFORM_MODES}')
+    old = LFORM_MODE; LFORM_MODE = mode; return old
+
+def lform_mode(): return LFORM_MODE
+
+def _wrap_columns(n, bw, p):
+    """the columns j that own a periodic-wrap (corner) entry, in the legacy insertion order (r = j mod p ascending, then j)"""
+    js = set(range(min(bw, n))) | set(range(max(n - bw, 0), n))
+    return sorted(js, key=lambda j: (j % p, j))
+
 def banded_jacobian(jvp, n, bw, dtype=float, dense=False):
     """the periodic banded operator (half-bandwidth bw) of a stencil, from 2 bw + 1 tangent evaluations (comb vectors
     e_r + e_{r+p} + ..., p = 2 bw + 1): exact to round-off for any stencil, no analytic derivatives. Returns a
-    BandedOperator (v5: O(n) storage and matvec; dense=True gives the old dense n x n array)."""
+    BandedOperator (v5: O(n) storage and matvec; dense=True gives the old dense n x n array).
+    The scatter is vectorised unless LFORM_MODE == 'legacy' (the old double loop, kept for A/B): same tangents in the same
+    order, same entries, same corner insertion order -> bit-identical operators."""
+    if LFORM_MODE == 'legacy': return _banded_jacobian_loop(jvp, n, bw, dtype=dtype, dense=dense)
+    from .banded_operator import BandedOperator
+    p = comb_period(n, bw)
+    diags = {d: np.zeros(n, dtype=dtype) for d in range(-bw, bw + 1)}; corners = {}
+    wrapj = _wrap_columns(n, bw, p)
+    for r in range(p):
+        e = np.zeros(n); e[r::p] = 1.0; col = jvp(e)
+        js = np.arange(r, n, p)
+        for k in range(-bw, bw + 1):
+            i = js + k                                        # entry (i, j) on diagonal offset d = j - i = -k
+            i = i[(i >= 0) & (i < n)]
+            diags[-k][i] = col[i]
+        for j in wrapj:                                       # periodic wrap: explicit corner entries, legacy order
+            if j % p != r: continue
+            for k in range(-bw, bw + 1):
+                i = j + k
+                if not (0 <= i < n): corners[(i % n, j)] = col[i % n]
+    A = BandedOperator(n, diags, corners, dtype=dtype)
+    return A.toarray() if dense else A
+
+# ---------------- analytic Jacobian of the conservative diffusion (item 2) ----------------
+# cond_i = (1/dx) sum_c w_c F_{i+c},  F_m = kf_m g_m,  g_m = (1/dx) sum_s v_s u_{m+s},  kf_m = face_kappa(kappa(u))_m depends on
+# u_m (dkf/du_m = a_m) and u_{m+1} (b_m). Chain rule: dF_m/du_{m+t} = kf_m v_t / dx + [t = 0] a_m g_m + [t = 1] b_m g_m, and
+# J[i, i + d] = (1/dx) sum_c w_c dF_{i+c}/du_{i+d}. Exact (no truncation): the same discrete operator the probe differentiates.
+_GRAD_W = {2: {1: 1.0, 0: -1.0}, 4: {2: -1.0 / 24, 1: 27.0 / 24, 0: -27.0 / 24, -1: 1.0 / 24}}     # gradient_face: u_{m+s}
+_DIV_W = {2: {0: 1.0, -1: -1.0}, 4: {1: -1.0 / 24, 0: 27.0 / 24, -1: -27.0 / 24, -2: 1.0 / 24}}   # divergence_face: F_{i+c}
+
+def diffusion_jacobian_diags(u, kc, dkc, dx, order=2, kmode='arith'):
+    """the periodic diagonals {d: D_d} of d/du diffusion(u, kappa(u), dx, order, kmode), D_d[i] = J[i, (i + d) mod n];
+    kc = kappa(u), dkc = kappa'(u) (zeros: the 'frozen' operator v -> (kappa(u) v_x)_x)"""
+    kp = roll(kc, 1); dkp = roll(dkc, 1)
+    kf = face_kappa(kc, kmode)
+    if kmode == 'arith': a, b = 0.5 * dkc, 0.5 * dkp
+    elif kmode == 'harm':
+        s2 = (kc + kp) ** 2; a, b = 2.0 * kp * kp / s2 * dkc, 2.0 * kc * kc / s2 * dkp
+    else: raise ValueError(kmode)
+    g = gradient_face(u, dx, order)
+    G = {t: kf * (v / dx) for t, v in _GRAD_W[order].items()}
+    G[0] = G[0] + a * g; G[1] = G[1] + b * g
+    D = {}
+    for c, w in _DIV_W[order].items():
+        for t, Gt in G.items():
+            d = t + c; term = (w / dx) * roll(Gt, c)          # roll(Gt, c)[i] = Gt[i + c]
+            D[d] = D[d] + term if d in D else term
+    return D
+
+def periodic_banded(D, n, dtype=float):
+    """BandedOperator from periodic diagonals {d: D_d}; corner entries in the legacy banded_jacobian insertion order"""
+    from .banded_operator import BandedOperator
+    bw = max(abs(d) for d in D); p = comb_period(n, bw)
+    full = {d: (D[d] if d in D else np.zeros(n)) for d in range(-bw, bw + 1)}
+    corners = {}
+    for j in _wrap_columns(n, bw, p):
+        for k in range(-bw, bw + 1):
+            i = j + k
+            if not (0 <= i < n): corners[(i % n, j)] = full[-k][i % n]
+    return BandedOperator(n, full, corners, dtype=dtype)
+
+def _banded_jacobian_loop(jvp, n, bw, dtype=float, dense=False):
+    """the pre-10-Nov assembly (Python double loop), verbatim; selected by LFORM_MODE == 'legacy'"""
     from .banded_operator import BandedOperator
     p = comb_period(n, bw)
     diags = {d: np.zeros(n, dtype=dtype) for d in range(-bw, bw + 1)}; corners = {}
