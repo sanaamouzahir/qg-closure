@@ -374,3 +374,8 @@ Job 28640481 COMPLETED 0:0 (2h25m). 404 steps, assembly wrote 2608 records in 30
   - R = nn2_data_v3/run_reduced/trainer_root (2,608 records).
   - O = nn2_retrain_v2/run_v21_out (a fresh folder); P = $O/pool; N2V2_COMPARE_NETS=none.
 - The local branch nn2-train-guard-20261110 (the stopped lane's guard work) is not used.
+- **Re-smoke 28653602 (tree e151de14): rc 1, 3.5 min, but no code defect left.** The runner import is fixed: KH now gets
+  past e31_run_x4r2_v3 and stops at e31ctx's deliberate `assert ... "no GPU visible to JAX"`, so the KH context cannot be
+  built on a CPU node (by design). Low-q TG ARK3 ran 4 real steps on CPU from t = 0 (acoustic CFL 0.444 vs estimate 0.46,
+  no halvings). Plans OK on the real inputs. test_vmfinal ALL OK (32 checks). NOT submitted: the GPU job waits for
+  Sanaa's go; the render goes in only after the GPU job has COMPLETED.
