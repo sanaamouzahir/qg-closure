@@ -16,8 +16,8 @@
 #SBATCH -p mit_preemptable
 #SBATCH --gres=gpu:h200:3
 #SBATCH -N 1
-#SBATCH -c 24
-#SBATCH --mem=384G
+#SBATCH -c 32
+#SBATCH --mem=256G
 #SBATCH --time=04:00:00
 #SBATCH --requeue
 #SBATCH --exclude=node3006,node4207,node4203,node1319
@@ -33,13 +33,14 @@ export INTEGRATORS_EXPERIMENTS=$MAIN/experiments S5_EXPERIMENTS=$MAIN/experiment
 export HFA_MAIN_ROOT=$MAIN HFA_MAIN_EXPERIMENTS=$MAIN/experiments
 export GS_MAIN_COMMIT=$(git -C "$MAIN" rev-parse HEAD 2>/dev/null || echo unknown)
 export OMP_NUM_THREADS=2
-PY=$MAIN/env/bin/python
+PY=${GS_PY:-$MAIN/env/bin/python}                  # GS_PY / GS_POOL: overrides for the local launcher dry test only
+POOL=${GS_POOL:-/orcd/pool/005/sanaamz/S5_3d/grid_study}
 [ -x "$PY" ] || { echo "STOP: no python at $PY"; exit 4; }
 NG=${GS_NGPU:-3}
 if [ "${GS_SMOKE:-0}" = "1" ]; then
-  OUT=/orcd/pool/005/sanaamz/S5_3d/grid_study/smoke_all_${SLURM_JOB_ID}; NS1=32; NS2=64; NB=128; MS="--max-steps 12"; MB="--max-steps 10"
+  OUT=$POOL/smoke_all_${SLURM_JOB_ID}; NS1=32; NS2=64; NB=128; MS="--max-steps 12"; MB="--max-steps 10"
 else
-  OUT=/orcd/pool/005/sanaamz/S5_3d/grid_study/runs; NS1=64; NS2=128; NB=256; MS=""; MB=""
+  OUT=$POOL/runs; NS1=64; NS2=128; NB=256; MS=""; MB=""
 fi
 mkdir -p "$OUT"
 echo "== $(date) host $(hostname) job ${SLURM_JOB_ID} restart ${SLURM_RESTART_COUNT:-0} commit ${GS_COMMIT:-unset} main $GS_MAIN_COMMIT NG $NG smoke ${GS_SMOKE:-0}"
@@ -80,7 +81,7 @@ else
   wait
 fi
 echo "== all lanes ended $(date)"
-"$PY" -B "$GS_CODE/check_outputs.py" "$OUT"/*_N*_dtx*; echo "rc checker $?"
+"$PY" -B "$GS_CODE/check_outputs.py" "$OUT"/*_N*_dtx*/; echo "rc checker $?"
 for f in "$OUT"/*_N*_dtx*/result.json; do
   "$PY" -c "import json,sys; r=json.load(open(sys.argv[1])); p=r['profile']; print(sys.argv[1].split('/')[-2], r['status'], r['steps_done'], '/', r['n_total'], 'complete', r['complete'], 'wall', round(r['wall_s']), 'step_s', p['step_mean_s'], 'diag_pct', p['diag_overhead_pct'], 'peak_GB', r['peak_mem_GB'])" "$f"
 done
