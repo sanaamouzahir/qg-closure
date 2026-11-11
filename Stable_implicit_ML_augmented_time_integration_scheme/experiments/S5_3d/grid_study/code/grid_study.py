@@ -550,6 +550,8 @@ def main(argv=None):
     if a.cmd == "plan":
         plan()
         return 0
+    import sfc  # noqa: F401  FIRST: its chain (foc -> lowq -> hfa -> a3c -> c3d -> s5_run) sets the XLA flags and
+    #                          S5_SOLVE_TOL and asserts jax is not yet imported, exactly as in the comparison runs
     import jax
     jax.config.update("jax_enable_x64", True)
     try:
