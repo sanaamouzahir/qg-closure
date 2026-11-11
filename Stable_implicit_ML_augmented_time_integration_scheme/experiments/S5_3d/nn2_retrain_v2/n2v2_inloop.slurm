@@ -16,5 +16,8 @@
 # limit -> requeue; the fit resumes from fit_state.pkl, finished tasks from their rc markers.  Required exports (no
 # defaults): N2V2_PARENT_NET, N2V2_PARENT_SHA256, N2V2_RECORDS_OUT, N2V2_RECORDS_LOOP, N2V2_OUT, N2V2_POOL,
 # N2V2_COMPARE_NETS; N2V2_RECORDS must NOT be set (built: N2V2_OUT/records_combined).  Submit line: the plan file.
+# Loss E round (11 Nov; ../INLOOP_PLAN_lossE_20261111.md): also N2V2_LOSS=E, N2V2_SOLVER_WEIGHTS, N2V2_SOLVER_WEIGHTS_SHA256
+# (the SAME pinned files as the loss-E out-of-loop run) and N2V2_PARENT_LOSS=<A|E> (the champion's loss; checked against
+# the parent manifest's loss_E.mode, rc 2 on mismatch).  The in-loop records must be made with THAT parent in the loop.
 export N2V2_PLAN=inloop
 source "${S5_CODE_ROOT:?S5_CODE_ROOT must be set}/experiments/S5_3d/nn2_retrain_v2/code/n2v2_body.sh"
