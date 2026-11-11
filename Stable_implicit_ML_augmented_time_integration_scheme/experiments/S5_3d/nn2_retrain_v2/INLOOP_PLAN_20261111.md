@@ -1,0 +1,88 @@
+# NN2 in-loop round: plan (11 Nov 2026)
+
+Prepared, NOT submitted. Code: branch `nn2-inloop-round-20261111`, commit `47460e5e`.
+Tree: `s5_trees/47460e5e`. It is an overlay of `e1823c11` plus 44 changed files. The full manifest has 529 files, all sha256 OK.
+
+## What the round changes relative to out of loop (one change, declared)
+
+- **Data:** the training data gain the in-loop records. These come from the same generator (nn2_data_v3, g10p), with the same reduced plan (KHr_64 218 steps, TGVL_64 186 steps), the same split rule and the same useful-pass and label rules. The only difference is that the out-of-loop net runs in the loop (full steps and pieces).
+- **Labels:** the records are labelled phase `in`, split `<base>_loop`.
+- **Fit and select sets:** fit = train + train_loop; select = select + select_loop. The source is the spec, NN2_RETRAIN_V2 C5 / A7 ("records made with the out-of-loop net in the attempt and in every piece; fit = train + train_loop, select = select + select_loop; warm start from the out-of-loop net (its constants), lr / 3, epochs / 2; ... fresh-init fallback"). So the out-of-loop records ARE included.
+- **Initialisation:** warm from the parent, with the parent's constants and sigma. The fresh-init fallback follows the spec.
+- **Stop rule with the net on:** the stop reads D = d + c. This is **Sanaa's ruling of 11 Nov, SETTLED**. It is the job input `N2D3_V3_NET_STOP_READS`, default `D`.
+- Nothing else changes.
+
+## Order (NO dependency chains: submit each job only after the previous one has passed)
+
+Common:
+```
+T=/home/sanaamz/s5_trees/47460e5e/Stable_implicit_ML_augmented_time_integration_scheme
+NET=/orcd/pool/005/sanaamz/S5_3d/nn2_retrain_v2/run_v22_out/pool/models/n2v2_out
+```
+
+**0. Wait for out-of-loop job 28662367 (run_v22_out) to end.**
+Then check, read only:
+```
+python3 -c "import json;m=json.load(open('$NET/manifest.json'));print(m['complete'],m['weights_sha256'],m['inputs']['data_manifest_sha256'])"
+```
+- `complete` must be True.
+- The data sha must be `14ea3141...`.
+- Take the full weights sha: `NSHA=<that 64-hex value>`.
+- The jobs re-hash `weights.pkl` themselves and refuse a mismatch.
+
+**1a. CPU dry run of the generator** (the existing dry run, now also covering the sha pin and the in/_loop layout). It can run any time.
+```
+O=/orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/dry_47460e5e; mkdir -p $O/log && cd $T/experiments/S5_3d/nn2_data_v3 && sbatch -p mit_preemptable --exclude=node3006,node4207,node4203 -o $O/log/%x.%j.log --export=ALL,N2D3_WHICH=pilot,N2D3_NET=none,N2D3_OUT=$O,S5_CODE_ROOT=$T n2d3_dry.slurm
+```
+Pass: `== DRY worst rc 0`, including "pinned sha mismatch refused" and "net run assembled under in/<split>_loop".
+
+**1b. CPU smoke of the whole in-loop chain on toy data** (toy parent, toy in-loop records, combine, train_in, evalnets, report). It can run any time.
+```
+O=/orcd/pool/005/sanaamz/S5_3d/nn2_retrain_v2/dry_inloop_47460e5e; mkdir -p $O && cd $T/experiments/S5_3d/nn2_retrain_v2 && sbatch -o $O/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,DRY_OUT=$O n2v2_inloop_dry.slurm
+```
+Pass: `== ALL OK`.
+
+**2. GPU: in-loop records.** Run after 0, 1a and 1b have passed. Fresh output folder.
+```
+O=/orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_reduced_inloop; mkdir -p $O/log && cd $T/experiments/S5_3d/nn2_data_v3 && sbatch -o $O/log/%x.%j.log --export=ALL,N2D3_WHICH=reduced,N2D3_NET=$NET,N2D3_NET_SHA256=$NSHA,N2D3_OUT=$O,S5_CODE_ROOT=$T n2d3_inloop.slurm
+```
+- Wrapper settings: mit_normal_gpu, 3 h, `--requeue`, USR1 600 s before the limit, `--exclude=node3006,node4207,node4203`.
+- P = min(memory P, 4).
+- Pass: `== worst rc 0`; 404 DONE steps; `assemble rc 0` with every folder under `trainer_root/in/*_loop`; `md/N2D3_SUMMARY.md` reviewed (records per case, rung and split; never pooled).
+
+**3. GPU: training.** Run after 2 has passed. Fresh output folder.
+```
+O=/orcd/pool/005/sanaamz/S5_3d/nn2_retrain_v2/run_v22_inloop; mkdir -p $O/log $O/pool && cd $T/experiments/S5_3d/nn2_retrain_v2 && sbatch -o $O/log/%x.%j.log --export=ALL,S5_CODE_ROOT=$T,N2V2_PARENT_NET=$NET,N2V2_PARENT_SHA256=$NSHA,N2V2_RECORDS_OUT=/orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_reduced/trainer_root,N2V2_RECORDS_LOOP=/orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/run_reduced_inloop/trainer_root,N2V2_OUT=$O,N2V2_POOL=$O/pool,N2V2_COMPARE_NETS=none n2v2_inloop.slurm
+```
+- Wrapper settings: mit_normal_gpu, 3 h segments, requeue, USR1 900 s, same exclusions.
+- Plan inloop runs train_in, then evalnets, then report. It uses the speed-fixed fit (overlap, `N2V2_DETERMINISTIC` 0).
+- `N2V2_RECORDS` must not be set in the submitting shell.
+- The job refuses (rc 2) if any of these fail:
+  - the parent is complete, and its weights sha equals both its manifest and `NSHA`;
+  - the out-of-loop records' data sha equals the parent's training data;
+  - every in-loop folder was made with this parent.
+- Pass: rc 0 and `md/N2V2_REPORT.md`.
+
+**4. Evaluation** (inside job 3: the evalnets task). It compares `v2_out` (the parent) with `v2_in`, on the same records. Tables are per net × column × split × case × rung × third × kind (and q band), for test_both, test_rung, test_both_loop and test_rung_loop. Nothing is pooled. Files: `json/.../n2v2_eval/ev_tables.{json,csv}`. The headline is test_both and test_both_loop.
+
+## Expected wall times (from the out-of-loop measurements)
+
+| Job | Expected wall |
+|---|---|
+| 1a, 1b (CPU) | about 20–60 min each |
+| 2 (records) | about 1.75–2.5 h, likely one 3 h segment |
+| 3, warm stage | about 2–4 h |
+| 3, fresh fallback (only if triggered) | about 4–8 h more |
+| 3, evalnets + report | minutes |
+
+**Job 2 (records):** the reduced set took 2 h 25 min at P = 6. P = 4 runs at 1/0.73 of that GMRES-iteration rate (LOG D7), so expect about 1 h 46 min of work, plus the smoke. With the net in the loop the pass counts change, and the target solves still dominate. So expect about 1.75–2.5 h, likely one 3 h segment (a requeue resumes from the DONE markers).
+
+**Job 3 (training):** the out-of-loop fit runs at 122 s per epoch on 1202 fit + 291 select records. The epoch time scales with the record count. With up to about as many in-loop records, expect about 122–245 s per epoch.
+- Warm stage: 120 / 2 = 60 epochs, about 2–4 h. Patience 40 may stop it earlier.
+- Fresh fallback (only if warm best ≥ the parent's epoch-0 select loss): 120 epochs, about 4–8 h more.
+- So expect 1–2 segments (3–4 if the fallback runs). Requeues resume from `fit_state.pkl`. Resumed fits are not bitwise identical with determinism OFF (LOG D8).
+
+## Open / to note
+
+- Records made with the net carry `q_clean` = the rate the stop read, which is the D-based rate (ruling 11 Nov). The features use the same q. The rate the net was fed is recorded beside it as `q_in_net` (LOG D5m of nn2_data_v3). The trainer's clean-q filters therefore read the D-rate on in-loop records and the plain rate on out-of-loop records. This is declared here and not changed.
+- The records count of the in-loop set is unknown until job 2 ends. The wall estimate for job 3 scales with it.

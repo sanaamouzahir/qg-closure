@@ -295,3 +295,30 @@ on a GPU with N2V2_DETERMINISTIC=1; A + B with the default 0.
   subprocess: (1) original train.fit vs fit_overlap, batch 3 (5 steps per epoch, ragged last), 4 epochs: history, best
   and every weight byte-identical; (2) train_stage with N2V2_FIT_PATH original vs overlap: weights sha and history equal;
   (3) stop after epoch 1 + resume == uninterrupted; (4) the flag handling of fix A.
+
+## D9. 11 Nov: in-loop round PREPARED (not submitted); branch nn2-inloop-round-20261111, commit 47460e5e, tree s5_trees/47460e5e
+- One code line: e1823c11 (speed fixes) + merge 3ddc1b07 (g10p in-loop scheme + v2.1 net pass hook; only conflict the
+  N2V2 manifest, restamped) + merge 09158701 (n2d3: no-polish labels, dynamic scheduler, P = min(memory P, 4); conflicts
+  n2d3.py argparse choices and the n2d3 LOG, both sides kept). No net: g10p byte-identical (test_rhem3_g10p_merge 47/47,
+  test_n2d3_inloop no-net vs 09158701 arrays byte-equal).
+- Vehicle: a NEW plan 'inloop', not 'full' ('full' regenerates the out-of-loop data and retrains out of loop on v1's
+  g10s / halves generator; the g10p records come from nn2_data_v3). Plan inloop = train_in -> evalnets -> report.
+- Job inputs (nothing hard-coded): N2V2_PARENT_NET + N2V2_PARENT_SHA256 (refused unless complete True and weights sha ==
+  manifest == pin; v2.1; labelled), N2V2_RECORDS_OUT (the parent's out-of-loop records; refused unless their data sha ==
+  the parent's inputs.data_manifest_sha256) + N2V2_RECORDS_LOOP (refused unless every folder was made with the pinned
+  parent and one stop-reads value). `n2v2.py combine` hard-links both into N2V2_OUT/records_combined (= N2V2_RECORDS).
+- Spec citation (out-of-loop records included): NN2_RETRAIN_V2 C5 / A7, fit = train + train_loop, select = select +
+  select_loop, warm from the out-of-loop net, lr / 3, epochs / 2, fresh-init fallback (n2v2_train.train_in unchanged).
+- WHAT THE ROUND CHANGES vs out of loop (lab doctrine, one change): the training data gain the in-loop records (same
+  generator, plan, cases, steps, split rule; the parent in the loop); init = warm from the parent. Nothing else.
+- Stop reads with the net on: D = d + c, **Sanaa's ruling of 11 Nov, SETTLED** (no longer an open question). Job input
+  N2D3_V3_NET_STOP_READS, default D; recorded in every in-loop record and folder meta; combine refuses mixed values.
+- Evaluation: evalnets compares v2_out (the parent, sha pinned) with v2_in on test_both / test_rung / test_both_loop /
+  test_rung_loop, per case x rung x third x kind (x q band); never pooled.
+- Jobs: n2v2_inloop.slurm (mit_normal_gpu, 3 h, requeue, USR1 900, exclude node3006,node4207,node4203); CPU smoke
+  n2v2_inloop_dry.slurm (toy parent -> toy in-loop records -> body to preflight + refusals -> train_in -> evalnets ->
+  report). Plan + submit lines + wall estimates: INLOOP_PLAN_20261111.md.
+- Laptop tests: test_n2v2_inloop 30/30 (new), test_n2v2 101/101, test_rhem3_g10p_merge 47/47, test_n2d3 82/82 (85/85
+  with the trainer loader), test_n2d3_inloop 41/41. slurm_rc_lint 0 findings. Deploy: overlay of s5_trees/e1823c11 + 44
+  files (sha256 OK), full manifest 529 files OK, N2V2 code manifest OK on ORCD.
+- Declared, not changed: in-loop records' q_clean = the rate the stop read (D-rate); out-of-loop q_clean = plain rate.

@@ -179,3 +179,15 @@ Spec file not edited (lanes never edit specs): these rulings resolve open choice
 - Not built: the in-loop round driver. Features with a net still use q = the rate the stop read (as before); q_in_net
   (what the net was fed) is recorded beside it.
 - Dry run: dummynet (TEST ONLY, untrained tiny v2.1-format net) + toy16 with it + a g10s-labelled refusal + n2d3_netcheck.
+
+## D8. 11 Nov: in-loop records prepared (branch nn2-inloop-round-20261111, 47460e5e; NOT submitted)
+- A net run's records are labelled phase 'in', split <base>_loop (split_base kept); assemble writes <root>/in/<split>_loop
+  (both phase folders rebuilt from scratch). No net: unchanged (tests: no split_base key, out/ only).
+- N2D3_NET_SHA256: the pinned weights sha (full 64 hex; refused on mismatch, rc 2). The body requires it for a net outside
+  the dry run, requires an explicit fresh N2D3_OUT (never run_<which>), and pins net + sha + stop reads across segments
+  in N2D3_OUT/NET_INPUT.txt.
+- N2D3_V3_NET_STOP_READS: job input, default D = **Sanaa's ruling of 11 Nov (SETTLED): with the net on the stop reads
+  D = d + c**; passed to rhem3 as an arm option and asserted; 'd' only on request; other values refused (rc 2).
+- n2d3_inloop.slurm: mit_normal_gpu, 3 h, requeue, USR1 600, exclude node3006,node4207,node4203; P = min(memory P, 4).
+- test_n2d3_inloop's no-net reference moved 86eeec09 -> 09158701 (the merged no-polish rule adds target scalars).
+  Tests: test_n2d3_inloop 41/41, test_n2d3 82/82. Plan: ../nn2_retrain_v2/INLOOP_PLAN_20261111.md.
