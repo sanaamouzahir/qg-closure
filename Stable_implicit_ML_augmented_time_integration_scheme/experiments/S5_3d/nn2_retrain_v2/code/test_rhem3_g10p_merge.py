@@ -151,6 +151,37 @@ class StubNet:
             self.meta["target_norm"] = {"rule": "dmax", "sigma": [1.0] * 5}
 
 
+# 11 Nov (Sanaa): rhem3's plain-Phi pre-tests (nn2-phipre-20261111; options v3_phi_pretest 'on', v3_phi_pretest_piece
+# 'floor' by default): on a gate-open pass the plain d_k is tested first; a stop there is labelled 'phi_pre_floor' /
+# 'phi_pre_theta' (no net call, D = d, the stop reads |d_k| and q_Phi = q_gate).  Both 'off' = the old labels bit for bit.
+PRE_OFF = dict(v3_phi_pretest="off", v3_phi_pretest_piece="off")
+PRE_KINDS = ("phi_pre_floor", "phi_pre_theta")
+
+
+def seq(run, labels=True):
+    return [[[(k, dd, DD, t) if labels else (k, dd, DD) for k, dd, DD, t, _n in p] for p in s] for s in run[2].att]
+
+
+def labels_map(plain, zero):
+    """with a ZERO net the pre-test stops exactly where the plain run stops, on the same |d| = |D|: every pass label is
+    the plain one, except a pre-test stop, which must sit where the plain run stopped with the matching rule
+    (phi_pre_floor <-> floor, phi_pre_theta <-> theta).  Returns (ok, number of pre-test stops)"""
+    a, b = seq(plain), seq(zero)
+    if seq(plain, False) != seq(zero, False):
+        return False, 0
+    n = 0
+    for sa, sb in zip(a, b):
+        for pa, pb in zip(sa, sb):
+            for ea, eb in zip(pa, pb):
+                if eb[3] in PRE_KINDS:
+                    n += 1
+                    if ea[3] != eb[3][len("phi_pre_"):]:
+                        return False, n
+                elif ea[3] != eb[3]:
+                    return False, n
+    return True, n
+
+
 # ------------------------------------------------------------------------------------------------ (1) no net
 def identity():
     B = base_module()
@@ -172,12 +203,19 @@ def identity():
 def with_net():
     base = march(R3, dict(preset="g10p"), 0.25)
     z = march(R3, dict(preset="g10p"), 0.25, net=StubNet(), corr=lambda d: 0.0 * d)
-    same_states = np.array_equal(np.asarray(base[1]["u"]), np.asarray(z[1]["u"])) and \
-        [[[(k, dd, DD, t) for k, dd, DD, t, _n in p] for p in s] for s in base[2].att] == \
-        [[[(k, dd, DD, t) for k, dd, DD, t, _n in p] for p in s] for s in z[2].att]
+    lab_ok, n_pre = labels_map(base, z)
+    same_states = np.array_equal(np.asarray(base[1]["u"]), np.asarray(z[1]["u"])) and lab_ok
     n_on = sum(1 for s in z[2].att for p in s for e in p if e[4])
-    check("a ZERO v2.1 net inside g10p: the plain run's final state and every pass's |d|, |D|, test (%d net passes, "
-          "%d net calls)" % (n_on, len(z[3])), same_states and n_on == len(z[3]) and n_on > 0)
+    check("a ZERO v2.1 net inside g10p (pre-tests on, the defaults): the plain run's final state and every pass's "
+          "|d|, |D|, test, a pre-test stop exactly where the plain run stopped by the matching rule (%d pre-test stops, "
+          "%d net passes, %d net calls)" % (n_pre, n_on, len(z[3])),
+          same_states and n_pre > 0 and n_on == len(z[3]) and n_on > 0)
+    zo = march(R3, dict(preset="g10p", **PRE_OFF), 0.25, net=StubNet(), corr=lambda d: 0.0 * d)
+    n_on_o = sum(1 for s in zo[2].att for p in s for e in p if e[4])
+    check("a ZERO v2.1 net inside g10p, pre-tests OFF: the plain run's final state and every pass's |d|, |D|, test "
+          "exactly (%d net passes, %d net calls)" % (n_on_o, len(zo[3])),
+          np.array_equal(np.asarray(base[1]["u"]), np.asarray(zo[1]["u"])) and seq(base) == seq(zo) and
+          n_on_o == len(zo[3]) and n_on_o > 0)
     s, r, tr, calls = march(R3, dict(preset="g10p"), 0.25, net=StubNet(), corr=lambda d: -0.2 * d)
     full = [e for st in tr.att for p in st for e in p]
     on_k = sorted(set(e[0] for e in full if e[4]))
@@ -307,8 +345,20 @@ def net_hook():
                     if s["end"] is not None and s["end"]["ok"] and s["p"])
         check("v2.1 net, %s: u_(k+1) = u_k + D_k along every solve; an accepted solve ends at u_k + D_k" % tag,
               chain and endok)
-        rd = all(p["stop_reads"] == "D" and p["nd"] == p["nD"] and p["q"] == p["q_D"] for p in ps)
-        check("v2.1 net, %s, default stop_reads 'D': the event's nd / q = |D_k| / its rate (what the stop read)" % tag, rd)
+        pre = [p for p in ps if p.get("phi_pre")]
+        rd = all(p["stop_reads"] == "D" and p["nd"] == p["nD"] and p["q"] == p["q_D"] for p in ps
+                 if not p.get("phi_pre")) and \
+            all(p["phi_pre"] in PRE_KINDS and p["test"] == p["phi_pre"] and p["nd"] == p["nd_d"] == p["nD"] and
+                p["q"] == (p["q_gate"] if p["kind"] == "full" else p["q_D"]) and p["c"] is None for p in pre)
+        check("v2.1 net, %s, default stop_reads 'D', pre-tests on: the event's nd / q = |D_k| / its rate (what the stop "
+              "read); on the %d pre-test stops nd = |d_k| (= |D_k|, no net) and q = q_Phi (full steps; pieces: their D-rate)" % (
+                  tag, len(pre)), rd and len(pre) > 0)
+        spo = Spy()
+        march(R3, dict(opts, **PRE_OFF), dt, net=StubNet(), corr=lambda d: -0.2 * d, hook=spo)
+        pso = [e for e in spo.ev if e["ev"] == "pass"]
+        check("v2.1 net, %s, default stop_reads 'D', pre-tests OFF: the event's nd / q = |D_k| / its rate on every pass; "
+              "no pre-test key" % tag, bool(pso) and not any("phi_pre" in p for p in pso) and
+              all(p["stop_reads"] == "D" and p["nd"] == p["nD"] and p["q"] == p["q_D"] for p in pso))
 
 
 # ------------------------------------------------------------------------------------------------ (5) stop-reads switch
@@ -317,23 +367,33 @@ def stop_reads():
           R3.OPTIONS["v3_net_stop_reads"] == "D")
     base = march(R3, dict(preset="g10p"), 0.25)
     z = march(R3, dict(preset="g10p", v3_net_stop_reads="d"), 0.25, net=StubNet(), corr=lambda d: 0.0 * d)
-    check("stop_reads 'd' + a ZERO net = the plain run (final state, every pass's |d|, |D|, test)",
-          np.array_equal(np.asarray(base[1]["u"]), np.asarray(z[1]["u"])) and
-          [[[(k, dd, DD, t) for k, dd, DD, t, _n in p] for p in s] for s in base[2].att] ==
-          [[[(k, dd, DD, t) for k, dd, DD, t, _n in p] for p in s] for s in z[2].att])
-    for opts, dt in ((dict(preset="g10p"), 0.25), (dict(preset="g10p", substep_net="on"), 0.9)):
+    lab_ok, n_pre = labels_map(base, z)
+    check("stop_reads 'd' + a ZERO net, pre-tests on = the plain run (final state, every pass's |d|, |D|, test; %d "
+          "pre-test stops exactly where the plain run stopped by the matching rule)" % n_pre,
+          np.array_equal(np.asarray(base[1]["u"]), np.asarray(z[1]["u"])) and lab_ok and n_pre > 0)
+    zo = march(R3, dict(preset="g10p", v3_net_stop_reads="d", **PRE_OFF), 0.25, net=StubNet(), corr=lambda d: 0.0 * d)
+    check("stop_reads 'd' + a ZERO net, pre-tests OFF = the plain run (final state, every pass's |d|, |D|, test exactly)",
+          np.array_equal(np.asarray(base[1]["u"]), np.asarray(zo[1]["u"])) and seq(base) == seq(zo))
+    for pre_opts, opts, dt in [(po, dict(o, **po), t) for po in ({}, PRE_OFF)
+                               for o, t in ((dict(preset="g10p"), 0.25), (dict(preset="g10p", substep_net="on"), 0.9))]:
         Dr = march(R3, opts, dt, net=StubNet(), corr=lambda d: -0.5 * d)
         sp = Spy()
         dr = march(R3, dict(opts, v3_net_stop_reads="d"), dt, net=StubNet(), corr=lambda d: -0.5 * d, hook=sp)
         ents = [e for a in (dr[0]._last_st or {}).get("attempts", []) for e in a.get("passes", [])] +             [e for x in dr[0].piece_log for e in x.get("v3_passes", [])]
-        rd = all(e.get("stop_reads") == "d" and e.get("q_stop") == e.get("q_d") and e.get("nd_stop") == e.get("d")
-                 for e in ents if "stop_reads" in e) and any("stop_reads" in e for e in ents)
+        pid = set(id(e) for x in dr[0].piece_log for e in x.get("v3_passes", []))   # piece pass entries
+        # a full-step pre-test stop reads |d_k| and q_Phi (the gate secant); a piece one (floor only) |d_k| and the
+        # piece's own rate; every other pass |d_k| and q_d.  OFF: no pre-test
+        rd = all(e.get("stop_reads") == "d" and e.get("nd_stop") == e.get("d") and
+                 e.get("q_stop") == (e.get("q_gate") if (e.get("phi_pre") and id(e) not in pid) else e.get("q_d"))
+                 for e in ents if "stop_reads" in e) and any("stop_reads" in e for e in ents) and             (not pre_opts or not any(e.get("phi_pre") for e in ents))
         ps = [e for e in sp.ev if e["ev"] == "pass"]
-        rd2 = bool(ps) and all(p["nd"] == p["nd_d"] and p["q"] == p["q_d"] and p["stop_reads"] == "d" for p in ps)
+        rd2 = bool(ps) and all(p["nd"] == p["nd_d"] and p["q"] == (p["q_gate"] if (p.get("phi_pre") and p["kind"] == "full") else p["q_d"]) and
+                               p["stop_reads"] == "d" for p in ps) and             (not pre_opts or not any("phi_pre" in p for p in ps))
         differ = not np.array_equal(np.asarray(Dr[1]["u"]), np.asarray(dr[1]["u"])) or Dr[2].att != dr[2].att or             pieces(Dr[0]) != pieces(dr[0])
-        check("stop_reads 'd' (%s): floor / stop / reject read |d_k| and q_d (pass log and hook events); the decisions "
-              "differ from 'D' with a -0.5 d net (%s); floor knobs record 'd' / 'D'" % (
-                  "dt 0.25" if dt == 0.25 else "pieces, dt 0.9", "yes" if differ else "no"),
+        check("stop_reads 'd' (%s, pre-tests %s): floor / stop / reject read |d_k| and q_d (pre-test stops: |d_k| and "
+              "q_Phi) in the pass log and hook events; the decisions differ from 'D' with a -0.5 d net (%s); floor "
+              "knobs record 'd' / 'D'" % ("dt 0.25" if dt == 0.25 else "pieces, dt 0.9",
+                                          "OFF (old labels exactly)" if pre_opts else "on", "yes" if differ else "no"),
               rd and rd2 and differ and dr[0].floor_knobs["stop_v3"]["stop_reads"] == "d" and
               Dr[0].floor_knobs["stop_v3"]["stop_reads"] == "D")
     try:

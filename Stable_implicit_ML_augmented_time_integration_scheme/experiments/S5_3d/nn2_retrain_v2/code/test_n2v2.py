@@ -558,10 +558,15 @@ if IN_GIT:
          os.path.join(V.SI, "integrators", "scheme", "rhem3.py")], capture_output=True, text=True).stdout.split("\n")
         if x.startswith("-") and not x.startswith("---"))
     rm_g10p = rm_("4db4917c", "bb022135")
-    check("v2.1 integrators: only rhem3.py differs from the base branch, by insertions plus exactly the lines the g10p "
-          "merge (bb022135) itself replaces (%d): %s" % (len(rm_g10p), nd),
-          len(nd) == 1 and nd[0][2].endswith("integrators/scheme/rhem3.py") and rm_ours_wt == rm_g10p and
-          int(nd[0][1]) == len(rm_g10p))
+    # 11 Nov (Sanaa): the plain-Phi pre-test change (nn2-phipre-20261111) adds ONE new test file, allowed explicitly
+    # and only as a pure addition; rhem3.py is still additive except g10p's own replaced lines
+    nd_r = [x for x in nd if x[2].endswith("integrators/scheme/rhem3.py")]
+    nd_t = [x for x in nd if x[2].endswith("integrators/tests/test_rhem3_phi_pretest.py")]
+    check("v2.1 integrators: only rhem3.py (by insertions plus exactly the lines the g10p merge (bb022135) itself "
+          "replaces (%d)) and the new test_rhem3_phi_pretest.py (pure addition) differ from the base branch: %s" % (
+              len(rm_g10p), nd),
+          len(nd) == 2 and len(nd_r) == 1 and len(nd_t) == 1 and rm_ours_wt == rm_g10p and
+          int(nd_r[0][1]) == len(rm_g10p) and int(nd_t[0][1]) == 0 and int(nd_t[0][0]) > 0)
     fd = subprocess.run(["git", "-C", HERE, "diff", "-U0", "nn2-smoothflux-retrain-20261108", "--",
                          os.path.join(V.SI, "ml3d", "g7", "features.py")], capture_output=True, text=True).stdout
     removed = [x for x in fd.split("\n") if x.startswith("-") and not x.startswith("---")]

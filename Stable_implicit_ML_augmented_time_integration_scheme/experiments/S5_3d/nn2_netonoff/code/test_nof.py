@@ -6,16 +6,20 @@ the real march3; the net's evaluation stubbed on the instance (c = fac * d) exac
     finite guard) is record only -- plain g10p and g10p + a stub v2.1 net (full steps and pieces), at dt 0.25 and 0.9
     (fallbacks): the same final state (array_equal), counters, LEDGER (the priced cost), e_log, v3 counters, every
     full-step pass sequence, every piece pass sequence, accepted states, floor knobs, as the same run without it.
-    rhem3.py itself is not modified by this branch (git diff 1a020498 -- integrators/ is empty).
+    rhem3.py = the pinned plain-Phi pre-test version (sha256 929b91d5, every tree); in a git checkout the only
+    difference under integrators/ ml3d/ since 1a020498 is that change (rhem3.py + its test file).
 (2) the recorder against the scheme's own logs (nof_core.consistency): pass counts, |D_k| sequences, |c_k|, pieces;
     rates: plain q_phi = q_D = |d_k| / |d_(k-1)|; net: q_D = |D_k| / |D_(k-1)|, q_in fed = g7_q_in(q_phi), net only k >= 2,
-    |c| = 0.2 |d| on net passes; net forward timed once per net call; per-pass ledger sums = the solve's ledger.
+    |c| = 0.2 |d| on net passes; net forward timed once per net call; per-pass ledger sums = the solve's ledger;
+    the net acts exactly where the gate opens and no plain-Phi pre-test fired (pre-test stops: gate open, no net,
+    D = d, their own test held, counted in v3cnt); both pre-test kinds are exercised.
 (3) the finite guard: a non-finite accepted state raises FiniteGuard (a BaseException no march / scheme handler catches),
     the last clean step recorded; the smoke stop after max_steps.
 (4) tables: per-pass / per-solve / per-step csv with every column, the summary json (finite, right keys), the side-by-side
     table of the two arms."""
 import copy
 import csv
+import hashlib
 import json
 import math
 import os
@@ -40,6 +44,11 @@ import nof_core as K  # noqa: E402
 from integrators.scheme import rhem3 as R3  # noqa: E402
 from integrators.scheme import march3 as M3  # noqa: E402
 OK = []
+# 11 Nov: the one production change since 1a020498 (nn2-phipre-20261111: plain-Phi pre-tests), pinned
+RHEM3_SHA256 = "929b91d57d75c7687cc45cbd11f36300fd7c8b6a25b847ea79520b4112afb048"
+ALLOWED_SINCE_1A = ("integrators/scheme/rhem3.py", "integrators/tests/test_rhem3_phi_pretest.py")
+PRE_KINDS = ("phi_pre_floor", "phi_pre_theta")      # rhem3's plain-Phi pre-test stop kinds
+PRE_SEEN = []
 
 
 def check(name, cond):
@@ -177,15 +186,24 @@ def default_unchanged():
             check("(1) %s exercises fallback pieces (%d) and rejected full attempts (%d)" % (
                 name, len(b[0].piece_log), sum(1 for s in b[4].solves if s["kind"] == "full" and s["ok"] is False)),
                 len(b[0].piece_log) > 0 and any(s["kind"] == "full" and s["ok"] is False for s in b[4].solves))
+    # 11 Nov (Sanaa): the combined tree carries ONE production change since 1a020498, the plain-Phi pre-tests in rhem3.py
+    # (nn2-phipre-20261111), pinned by its sha (LF bytes) in every tree, deployed or git; nothing else under
+    # integrators/ or ml3d/ may differ except that change's own test file
+    with open(os.path.join(SI, "integrators", "scheme", "rhem3.py"), "rb") as fh:
+        got = hashlib.sha256(fh.read().replace(b"\r\n", b"\n")).hexdigest()
+    check("(1) rhem3.py is the pinned plain-Phi pre-test version (sha256 %s, want %s)" % (got[:12], RHEM3_SHA256[:12]),
+          got == RHEM3_SHA256)
     if not os.path.isdir(os.path.join(os.path.dirname(SI), ".git")) and not os.path.isfile(
             os.path.join(os.path.dirname(SI), ".git")):
         print("SKIP (1) git diff: not a git checkout (a deployed tree: its files are sha-checked at deploy)", flush=True)
         return
     try:
-        d = subprocess.run(["git", "-C", SI, "diff", "--stat", "1a020498", "--", "integrators/", "ml3d/"],
+        d = subprocess.run(["git", "-C", SI, "diff", "--name-only", "1a020498", "--", "integrators/", "ml3d/"],
                            capture_output=True, timeout=60, text=True)
-        check("(1) production code untouched: git diff 1a020498 -- integrators/ ml3d/ is empty (%r)" % d.stdout.strip()[:200],
-              d.returncode == 0 and d.stdout.strip() == "")
+        names = sorted(x.strip() for x in d.stdout.split("\n") if x.strip())
+        want = sorted(os.path.basename(SI) + "/" + f for f in ALLOWED_SINCE_1A)
+        check("(1) production code since 1a020498: exactly the plain-Phi change differs under integrators/ ml3d/ (%s)" %
+              names, d.returncode == 0 and names == want)
     except (OSError, subprocess.SubprocessError) as ex:
         check("(1) git diff ran (%s)" % ex, False)
 
@@ -226,8 +244,33 @@ def recorder_checks():
                   [p["q_in"] for p in on] == calls)
             check("(2) %s: net forward timed once per net call (%d timed, %d calls, %d net passes)" % (
                 name, rec.n_net_fwd, len(calls), len(on)), rec.n_net_fwd == len(calls) == len(on))
-            check("(2) %s: the gate opens exactly where the net acts (gate_open = net_on)" % name,
-                  all(p["gate_open"] == p["net_on"] for p in ps))
+            # 11 Nov (Sanaa): on a gate-open pass the plain update is tested first (rhem3 v3_phi_pretest /
+            # v3_phi_pretest_piece); the net is called only where the gate opens AND neither pre-test fired
+            pre = [p for p in ps if p["stop"] in PRE_KINDS]
+            fl_full, fl_piece = float(sch.o["newton_tol"]), float(sch.floor_knobs["piece_floor"])
+
+            def flo(p):
+                return (fl_full if p["kind"] == "full" else fl_piece) * float(p["nu"])
+            check("(2) %s: the net acts exactly where the gate opens and no plain-Phi pre-test fired (net_on = gate_open "
+                  "and not pre; %d pre-test stops: %s)" % (name, len(pre), sorted(set(p["stop"] for p in pre))),
+                  all(bool(p["net_on"]) == (bool(p["gate_open"]) and p["stop"] not in PRE_KINDS) for p in ps))
+            check("(2) %s: every pre-test stop is a gate-open pass at k >= 2 with no net (c = 0, D = d), act stop, the "
+                  "last pass of its solve; phi_pre_floor: |d_k| <= floor nu; phi_pre_theta: full steps only, floor not met"
+                  % name,
+                  all(p["gate_open"] == 1 and p["net_on"] == 0 and p["act"] == "stop" and p["k"] >= 2 and
+                      p["c"] == 0.0 and p["D"] == p["d"] and
+                      p is [x for x in ps if x["solve"] == p["solve"]][-1] and
+                      (p["stop"] != "phi_pre_floor" or p["d"] <= flo(p)) and
+                      (p["stop"] != "phi_pre_theta" or (p["kind"] == "full" and p["d"] > flo(p))) for p in pre))
+            nfl = sum(1 for p in pre if p["stop"] == "phi_pre_floor")
+            nth = sum(1 for p in pre if p["stop"] == "phi_pre_theta")
+            check("(2) %s: the scheme's own pre-test counters match the recorder (v3cnt n_stop_phi_pre_floor %s = %d, "
+                  "n_stop_phi_pre_theta %s = %d)" % (name, sch.v3cnt.get("n_stop_phi_pre_floor"), nfl,
+                                                     sch.v3cnt.get("n_stop_phi_pre_theta"), nth),
+                  sch.v3cnt.get("n_stop_phi_pre_floor") == nfl and sch.v3cnt.get("n_stop_phi_pre_theta") == nth)
+            check("(2) %s: on every net pass the floor pre-test did not hold (|d_k| > floor nu)" % name,
+                  all(p["d"] > flo(p) for p in ps if p["net_on"]))
+            PRE_SEEN.extend(p["stop"] for p in pre)
         led_ok = True
         for s in rec.solves:
             tot = json.loads(s["ledger"])
@@ -242,6 +285,9 @@ def recorder_checks():
         check("(2) %s: step table: one row per step (%d), passes add up (%d = %d)" % (
             name, len(st), sum(s["passes_total"] for s in st), len(ps)),
             len(st) == len(rec.steps) and sum(s["passes_total"] for s in st) == len(ps))
+    check("(2) the plain-Phi pre-tests are exercised on the net cases (%s)" % sorted(
+        (k, PRE_SEEN.count(k)) for k in set(PRE_SEEN)), PRE_SEEN.count("phi_pre_floor") > 0 and
+        PRE_SEEN.count("phi_pre_theta") > 0)
 
 
 # ------------------------------------------------------------------------------------------------ (3)
