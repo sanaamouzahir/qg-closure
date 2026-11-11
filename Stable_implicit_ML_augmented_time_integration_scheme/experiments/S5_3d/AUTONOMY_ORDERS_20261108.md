@@ -332,3 +332,14 @@ Job 28640481 COMPLETED 0:0 (2h25m). 404 steps, assembly wrote 2608 records in 30
   every Newton root <= 9.7e-12 (1 + |u|). 8 workers started over the run (P 6; both TGV workers re-split to KH at
   20:04). Disk 77 GiB (pool 334 GB free). Assemble + summary rc 0 (run_reduced/md/N2D3_SUMMARY.md). The P 4 fix
   (09158701) was not needed for this run; it applies to the next job (full set, after Sanaa's look).
+- **Sanaa's order (late 10 Nov): weak-heater window re-run DROPPED.** Never ran: its only trace, a 4-step CPU smoke call
+  in smoke job 28649056 (tree 62c57e61), was cancelled while PENDING (sacct CANCELLED, 0 elapsed). The weak heater keeps
+  its existing joined output. Its gate is recorded (refused, ratio ~250) and waived for that movie only. Its caption
+  states the jump at the join (stored frames from the archived run with a different flux). Every other join is still
+  gated. Commit 14114bdb, tree s5_trees/14114bdb (overlay of 62c57e61, which overlays 99f6d194: 99f6d194's render
+  changes are an ancestor; 7 changed + 385 unchanged files sha-checked, full manifest 392 OK). test_vmfinal ALL OK locally.
+- **Submitted (all mit_preemptable):** 28652510 vmfix_smoke (CPU, 8 CPUs, 32G, 45 min: plans, KH ARK3 5 steps on CPU,
+  test_vmfinal) -> 28652512 vmark3 (1 L40S, 8 CPUs, 64G, 3 h, afterok smoke, requeue, excludes node3006/4203/4207: KH ARK3
+  0 -> 16.94 with no join + low-q Taylor-Green ARK3 0 -> 11.4; est. well under 1 h) -> 28652514 vmfinal (CPU ONLY, no GPU:
+  32 CPUs, 96G, 3 h, afterok vmark3) -> /orcd/pool/005/sanaamz/S5_3d/vorticity_movies_final_20261110/movies/<case>/.
+  The old render 28634804 had requested no GPU either (ReqTRES cpu=32, mem=96G).
