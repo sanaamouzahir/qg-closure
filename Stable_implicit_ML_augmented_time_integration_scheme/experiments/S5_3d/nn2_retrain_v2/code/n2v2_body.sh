@@ -11,12 +11,18 @@
 #   N2V2_OUT           this run's output folder (log, state, json, md, RUN_MANIFEST.json)
 #   N2V2_POOL          this run's pool folder (models, memmaps, monitor, dumps, last fields)
 #   N2V2_COMPARE_NETS  'none' or label=dir,label=dir (the comparison nets of evalnets; every dir must exist)
+# Optional: N2V2_DETERMINISTIC 0 (default) | 1 (speed fix A: the train task's GPU determinism).
 # Optional: N2V2_PLAN outofloop (default) | full (legacy generating pipeline: then also N2V2_SRC_OUT / N2V2_SRC_WORK).
 # The data's preset label is READ FROM THE DATA (n2v2.py inputs); N2V2_PRESET, when set, must equal it.
 # The slurm log goes where the submit line says (sbatch -o $N2V2_OUT/log/%x.%j.log).
 set -u
 export LTJ_JOB=2
 export XLA_FLAGS="${XLA_FLAGS:-} --xla_gpu_deterministic_ops=true"
+# Speed fix A (Sanaa 10 Nov): N2V2_DETERMINISTIC=0|1 (job input, default 0) -- the TRAINING task only (n2v2.py train)
+# drops --xla_gpu_deterministic_ops=true when 0 (every other task of the job keeps it).  0: the fit is no longer
+# bit-for-bit reproducible and a resumed fit is not exactly the uninterrupted one (losses agree within noise).
+export N2V2_DETERMINISTIC=${N2V2_DETERMINISTIC:-0}
+case "$N2V2_DETERMINISTIC" in 0|1) ;; *) echo "== STOP: N2V2_DETERMINISTIC=$N2V2_DETERMINISTIC: 0 | 1"; exit 2;; esac
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 unset XLA_PYTHON_CLIENT_MEM_FRACTION
 MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
@@ -64,6 +70,7 @@ SEG="${SLURM_JOB_ID:-nojob}_${SLURM_RESTART_COUNT:-0}"
 mkdir -p "$N2SF_OUT/log" "$ST" "$N2SF_POOL" "$FOC_LASTFIELD" "$LTJ_MON" "$LTJ_DUMP" || { echo "== STOP: cannot create the output folders"; exit 2; }
 echo "== n2v2 job  tree $D ($(head -1 $D/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  plan $PLAN"
 echo "== inputs: records $N2V2_RECORDS  compare nets $N2V2_COMPARE_NETS;  outputs: out $N2SF_OUT  pool $N2SF_POOL"
+echo "== training GPU determinism: N2V2_DETERMINISTIC=$N2V2_DETERMINISTIC ($([ "$N2V2_DETERMINISTIC" = 1 ] && echo 'deterministic ops ON' || echo 'deterministic ops OFF for the train task; other tasks ON'))"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  restarts ${SLURM_RESTART_COUNT:-0}  segment $SEG"
 if [ -n "${SLURM_JOB_ID:-}" ] && command -v scontrol > /dev/null; then              # record only: where the slurm log goes
   so=$(scontrol show job "$SLURM_JOB_ID" 2>/dev/null | sed -n 's/.*StdOut=\([^ ]*\).*/\1/p' | head -1)

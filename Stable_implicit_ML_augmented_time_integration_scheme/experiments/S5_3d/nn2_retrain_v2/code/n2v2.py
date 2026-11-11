@@ -156,6 +156,12 @@ def inputs(a):
                                    models=os.path.realpath(models_root()), compare_nets=cn,
                                    compare_nets_env=os.environ.get("N2V2_COMPARE_NETS")),
                tree=dict(S5_CODE_ROOT=os.environ.get("S5_CODE_ROOT"), deploy_commit=_deploy_commit(), code=CODE),
+               training_gpu_determinism=dict(
+                   N2V2_DETERMINISTIC=os.environ.get("N2V2_DETERMINISTIC", "0"),
+                   rule="speed fix A (Sanaa 10 Nov): the train task drops --xla_gpu_deterministic_ops=true when 0 "
+                        "(other tasks keep it); 0 = not bit-for-bit reproducible, a resumed fit is not exactly the "
+                        "uninterrupted one, losses agree within noise",
+                   fit_path=os.environ.get("N2V2_FIT_PATH") or "overlap"),
                data=inp, segments=list(old.get("segments") or []) + [dict(
                    job=os.environ.get("SLURM_JOB_ID"), restart=os.environ.get("SLURM_RESTART_COUNT"),
                    utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))])
@@ -516,6 +522,7 @@ def epochs():
 
 def train(a):
     import n2v2_train as TR
+    train_xla_flags()                                          # again after the imports (an import may have re-added it)
     if a.which not in ("out", "in"):
         raise Refused("train --which out|in")
     kill = os.environ.get("N2V2_KILL_AFTER_EPOCH")
@@ -799,6 +806,41 @@ def config(a):
     return 0
 
 
+# ------------------------------------------------------------------------------------------------ speed fix A
+DET_FLAG = "--xla_gpu_deterministic_ops=true"
+
+
+def determinism_env():
+    """N2V2_DETERMINISTIC (job input, n2v2_body.sh default 0): '0' | '1'; unset = '0' (this trainer's default)"""
+    v = (os.environ.get("N2V2_DETERMINISTIC") or "0").strip()
+    if v not in ("0", "1"):
+        raise Refused("N2V2_DETERMINISTIC=%r: 0 | 1" % v)
+    return v
+
+
+def train_xla_flags():
+    """the TRAINING task only (Sanaa 10 Nov, speed fix A): XLA_FLAGS without --xla_gpu_deterministic_ops=true when
+    N2V2_DETERMINISTIC=0, with it when 1.  Set before jax creates its backend (XLA reads XLA_FLAGS there); refused
+    when a backend already exists in this process."""
+    v = determinism_env()
+    jx = sys.modules.get("jax")
+    if jx is not None:
+        try:
+            from jax._src import xla_bridge as _xb
+            if getattr(_xb, "_backends", None):
+                raise Refused("train: a jax backend exists before the determinism flag was set")
+        except ImportError:
+            pass
+    fl = [x for x in (os.environ.get("XLA_FLAGS") or "").split() if x != DET_FLAG]
+    if v == "1":
+        fl.append(DET_FLAG)
+    os.environ["XLA_FLAGS"] = " ".join(fl)
+    os.environ["N2V2_DETERMINISTIC"] = v
+    say("train: N2V2_DETERMINISTIC=%s -> XLA_FLAGS=%r (deterministic GPU ops %s)" % (v, os.environ["XLA_FLAGS"],
+                                                                                    "ON" if v == "1" else "OFF"))
+    return v
+
+
 # ------------------------------------------------------------------------------------------------ CLI
 def main(argv=None):
     import argparse
@@ -821,6 +863,8 @@ def main(argv=None):
     L.STATE["cmd"] = a.cmd
     atexit.register(L._peak_at_exit)
     try:
+        if a.cmd == "train":                                   # speed fix A: before any jax backend (L.wire on)
+            train_xla_flags()
         L.wire("2")
         if dry():
             N.register_dry()

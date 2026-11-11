@@ -14,6 +14,7 @@
 # NOT SUBMITTED by the builder.  Sanaa 10 Nov: inputs come in via the job, outputs go where the job says; no hard-coded
 # data or output path here (no -o in this header: the submit line gives -o $O/log/%x.%j.log).  Required exports: N2V2_RECORDS
 # (records root, read only), N2V2_OUT, N2V2_POOL, N2V2_COMPARE_NETS ('none' or label=dir,...); see code/n2v2_body.sh.
+# Optional: N2V2_DETERMINISTIC=0 (default: the train task runs WITHOUT --xla_gpu_deterministic_ops, speed fix A) | 1.
 # Pass explicit --time / --time-min on the command line (the partition has DefaultTime=NONE; the header is the cap).
 #   T=/home/sanaamz/s5_trees/<sha>/Stable_implicit_ML_augmented_time_integration_scheme
 #   R=<records root>; O=<out>; P=<pool>

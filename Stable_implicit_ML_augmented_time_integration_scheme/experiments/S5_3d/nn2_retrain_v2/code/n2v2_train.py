@@ -426,6 +426,249 @@ def predictor(net):
     return lambda X: np.asarray(fn(P, jnp.asarray(X, jnp.float32)), dtype=np.float64)
 
 
+# ------------------------------------------------------------------------------------------------ fit with host overlap
+# Speed fix B (10 Nov, Sanaa): train.fit's loop with the host work taken off the GPU's critical path.  The arithmetic
+# and the batch order are train.fit's (same rng.permutation per group per epoch, same jitted value_and_grad and Adam
+# step, same python-float64 accumulation of the train loss in the same order, same validation functional); only
+# (1) where the 23 input channels are built: the 19 field channels go to the device and the 4 constants are broadcast
+#     there (an exact copy, in its own jitted function, so the jitted loss / grad sees the same float32 array);
+# (2) when the host gathers a batch: a background thread gathers and device_puts the next batches (queue depth
+#     PREFETCH) while the GPU works;
+# (3) when the loss is pulled: the per-step device scalars are kept and pulled once per epoch (no per-step sync); the
+#     host never runs more than LAG steps ahead of the device (a lagged block_until_ready, memory only).
+# With deterministic GPU ops ON, fit_overlap == train.fit bit for bit (test_n2v2_fit_overlap.py).
+FIT_PATHS = ("overlap", "original")
+PREFETCH = 2
+LAG = 2
+
+
+def fit_path():
+    """N2V2_FIT_PATH: 'overlap' (default, speed fix B) | 'original' (ml3d/g7/train.fit, the reference)"""
+    v = (os.environ.get("N2V2_FIT_PATH") or "overlap").strip().lower()
+    if v not in FIT_PATHS:
+        raise ValueError("N2V2_FIT_PATH=%r: one of %s" % (v, FIT_PATHS))
+    return v
+
+
+def xla_record():
+    """the GPU determinism setting this process runs under (speed fix A): into the model manifest"""
+    fl = os.environ.get("XLA_FLAGS") or ""
+    return dict(N2V2_DETERMINISTIC=os.environ.get("N2V2_DETERMINISTIC"), XLA_FLAGS=fl,
+                deterministic_ops="--xla_gpu_deterministic_ops=true" in fl.split(),
+                bitwise_reproducible=("--xla_gpu_deterministic_ops=true" in fl.split()),
+                note="deterministic ops off: results are not bit-for-bit reproducible and a resumed fit is not "
+                     "exactly the uninterrupted one; losses agree within noise")
+
+
+_CAT23 = {}
+
+
+def _cat23():
+    """the jitted exact build of the 23 channels on the device: concat(x19, broadcast(c)) -- X23.__getitem__'s bytes"""
+    if "f" not in _CAT23:
+        import jax
+        import jax.numpy as jnp
+
+        @jax.jit
+        def cat(x19, c):
+            return jnp.concatenate([x19, jnp.broadcast_to(c[:, :, None, None, None], (x19.shape[0], 4) + x19.shape[2:])],
+                                   axis=1)
+        _CAT23["f"] = cat
+    return _CAT23["f"]
+
+
+def _host_part(A, idx):
+    """the host gather of one batch: (x19, c) float32 for an X23, else (the array rows, None)"""
+    if isinstance(A, X23):
+        return np.asarray(A.base[idx], dtype=np.float32), np.asarray(A.C[idx], dtype=np.float32)
+    return np.asarray(A[idx]), None
+
+
+def _to_dev(A, B, W, idx):
+    """one batch on the device: (x23, b, w) -- the same float32 arrays train.fit hands to jnp.asarray"""
+    import jax
+    x, c = _host_part(A, idx)
+    b = np.asarray(B[idx])
+    w = np.asarray(W[idx])
+    xd, bd, wd_ = jax.device_put(x), jax.device_put(b), jax.device_put(w)
+    if c is not None:
+        xd = _cat23()(xd, jax.device_put(c))
+    return xd, bd, wd_
+
+
+def _prefetch(A, B, W, idxs, depth=PREFETCH):
+    """yields _to_dev(A, B, W, idx) for idx in idxs, IN ORDER, built by one background thread up to depth ahead"""
+    import queue
+    import threading
+    if depth <= 0:
+        for idx in idxs:
+            yield _to_dev(A, B, W, idx)
+        return
+    q = queue.Queue(maxsize=depth)
+    stop = threading.Event()
+
+    def work():
+        try:
+            for idx in idxs:
+                if stop.is_set():
+                    return
+                q.put(("ok", _to_dev(A, B, W, idx)))
+            q.put(("end", None))
+        except BaseException as ex:                                # noqa: BLE001  re-raised in the consumer
+            q.put(("err", ex))
+    th = threading.Thread(target=work, daemon=True)
+    th.start()
+    try:
+        while True:
+            kind, v = q.get()
+            if kind == "end":
+                return
+            if kind == "err":
+                raise v
+            yield v
+    finally:
+        stop.set()
+        while th.is_alive():                                      # drain so a blocked put can finish
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                th.join(0.05)
+
+
+def val_loss_overlap(Pf, Gv, spec, d, form, vchunk=256):
+    """train.val_loss with the device-built inputs and the prefetch: the same chunks, the same jitted vsum, the same
+    python-float accumulation order"""
+    from ml3d.g7 import train as T
+    vsum = T._vsum_fn(spec, d, form)
+    per = []
+    for A, B, w in Gv.values():
+        tot = 0.0
+        nel = 0
+        sl = [slice(i, i + vchunk) for i in range(0, len(A), vchunk)]
+        for s_, (a, b, ww) in zip(sl, _prefetch(A, B, w, sl, depth=1)):
+            tot += float(vsum(Pf, a, b, ww))
+            nel += int(np.prod(np.shape(B[s_])))
+        per.append(tot / max(nel, 1))
+    return float(np.mean(per))
+
+
+def fit_overlap(net, G, Gv, epochs, lr=2e-3, wd=1e-6, batch=32, patience=40, seed=0, log=sys.stdout, vchunk=256,
+                state_path=None, stop_after=None, parent_sha=None, init_kind=None, family_exclude=(), digest=None):
+    """ml3d/g7/train.fit (same arguments, same returns, same resume state file and cfg) with speed fix B (above).
+    digest: the data digest function of the resume cfg (default digest_v2, as train_stage patches train._digest)."""
+    import jax
+    import jax.numpy as jnp
+    from ml3d.g7 import train as T
+    import pickle
+    if not G or not sum(len(v[0]) for v in G.values()):
+        raise ValueError('fit: empty training set')
+    if not Gv or not sum(len(v[0]) for v in Gv.values()):
+        raise ValueError('fit: empty validation set (early stopping needs one)')
+    rng = np.random.default_rng(seed)
+    spec, d, form = net.spec, net.d, net.form
+
+    def loss_fn(Pf, a, b, w):
+        out = Mo.forward(T._unflat(Pf), a, spec, d, form)
+        return jnp.mean(w.reshape((-1,) + (1,) * (a.ndim - 1)) * (out - b) ** 2)
+
+    vg = jax.jit(jax.value_and_grad(loss_fn))
+    upd = jax.jit(T._adam_step)
+
+    Pf = [jnp.asarray(a, jnp.float32) for a in T._flat(net.params)]
+    Mm = [jnp.zeros_like(a) for a in Pf]
+    Vv = [jnp.zeros_like(a) for a in Pf]
+    t = 0
+    lr_cur = float(lr)
+    step_size = max(epochs // 3, 1)
+    best = (np.inf, -1, None)
+    bad = 0
+    hist = []
+    ep0 = 0
+    done = False
+    cfg = dict(epochs=int(epochs), lr=float(lr), wd=float(wd), batch=int(batch), patience=int(patience), seed=int(seed),
+               shapes=[list(np.shape(a)) for a in Pf], data=(digest or digest_v2)(G, Gv))
+    if parent_sha is not None:
+        cfg['parent_weights_sha256'] = str(parent_sha)
+    if init_kind is not None:
+        cfg['init_kind'] = str(init_kind)
+    if family_exclude:
+        cfg['family_exclude'] = sorted(map(str, family_exclude))
+    if state_path is not None and os.path.exists(state_path):
+        with open(state_path, 'rb') as fh:
+            S = pickle.load(fh)
+        if S['cfg'] != cfg:
+            raise RuntimeError('fit resume: %s was written under another configuration' % state_path)
+        Pf = [jnp.asarray(a) for a in S['P']]
+        Mm = [jnp.asarray(a) for a in S['M']]
+        Vv = [jnp.asarray(a) for a in S['V']]
+        t, lr_cur, bad, hist, ep0, done = S['t'], S['lr'], S['bad'], [tuple(h) for h in S['hist']], S['next_ep'], S['done']
+        best = (S['best'][0], S['best'][1], None if S['best'][2] is None else [jnp.asarray(a) for a in S['best'][2]])
+        rng.bit_generator.state = S['rng']
+        print('  resumed %s at epoch %d (best %s at %d, patience counter %d)' % (state_path, ep0, best[0], best[1], bad),
+              file=log, flush=True)
+
+    def save_state(next_ep, fin):
+        if state_path is None:
+            return
+        S = dict(cfg=cfg, P=[np.asarray(a) for a in Pf], M=[np.asarray(a) for a in Mm], V=[np.asarray(a) for a in Vv], t=t,
+                 lr=lr_cur, bad=bad, hist=[list(h) for h in hist], next_ep=next_ep, done=fin,
+                 best=(best[0], best[1], None if best[2] is None else [np.asarray(a) for a in best[2]]),
+                 rng=rng.bit_generator.state)
+        tmp = state_path + '.tmp'
+        with open(tmp, 'wb') as fh:
+            pickle.dump(S, fh, protocol=4)
+        os.replace(tmp, state_path)
+
+    for ep in range(ep0, epochs):
+        if done:
+            break
+        t_ep = time.time()
+        losses, ns = [], []
+        for n, (A, B, W) in G.items():
+            perm = rng.permutation(len(A))
+            idxs = [perm[i:i + batch] for i in range(0, len(A), batch)]
+            for idx, (a, b, w) in zip(idxs, _prefetch(A, B, W, idxs)):
+                loss, gr = vg(Pf, a, b, w)
+                t += 1
+                ss, b2s = T.adam_scalars(t, lr_cur)
+                Pf, Mm, Vv = upd(Pf, Mm, Vv, gr, jnp.float32(ss), jnp.float32(b2s), jnp.float32(wd))
+                losses.append(loss)
+                ns.append(len(idx))
+                if len(losses) > LAG:                            # bound the run-ahead (memory); no value is read
+                    losses[-1 - LAG].block_until_ready()
+        tl = 0.0
+        cnt = 0
+        for lv, k in zip(jax.device_get(losses), ns):           # train.fit's accumulation, same order, python float64
+            tl += float(lv) * k
+            cnt += k
+        t_tr = time.time() - t_ep
+        if (ep + 1) % step_size == 0:
+            lr_cur = lr_cur * T.GAMMA
+        vl = val_loss_overlap(Pf, Gv, spec, d, form, vchunk)
+        hist.append((ep, tl / max(cnt, 1), vl))
+        stop = False
+        if vl < best[0] - 1e-12:
+            best = (vl, ep, [a for a in Pf])
+            bad = 0
+        else:
+            bad += 1
+            if bad >= patience:
+                stop = True
+        save_state(ep + 1, stop or ep + 1 >= epochs)
+        print('  epoch_time %4d %.1f s (train %.1f s, val %.1f s) train %.3e val %.3e' % (
+            ep, time.time() - t_ep, t_tr, time.time() - t_ep - t_tr, tl / max(cnt, 1), vl), file=log, flush=True)
+        if stop:
+            break
+        if ep % 10 == 0:
+            print('  epoch %4d train %.3e val %.3e' % (ep, tl / max(cnt, 1), vl), file=log, flush=True)
+        if stop_after is not None and ep >= stop_after:
+            return None
+    if best[2] is None:
+        raise RuntimeError('fit: no finite validation loss in %d epochs (last: %s); nothing to save' % (len(hist), hist[-1] if hist else None))
+    net.set_params(T._unflat([np.asarray(a) for a in best[2]]))
+    return best[0], best[1], hist
+
+
 # ------------------------------------------------------------------------------------------------ training
 def zero_val(Gv, chunk=64):
     """train.zero_net_loss's value (mean over grid groups of the group's weighted mse at net output 0), in chunks (the
@@ -497,13 +740,21 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
     print("n2v2 %s: %s, %d params, %d MAC/cell; fit %d records (%s, %d read), stop %d (%s, %d read); column %s; init %s; "
           "lr %g epochs %d" % (name, arch, net.meta["params"], net.macs_per_point(), len(tr), fit_splits, n_tr, len(va),
                                stop_splits, n_va, column, init, lr, epochs), file=log, flush=True)
-    keep_digest = T._digest                                       # in-process, this call only (train.py unchanged)
-    T._digest = digest_v2
-    try:
-        r = T.fit(net, G, Gv, epochs, lr=lr, seed=seed, log=log, state_path=os.path.join(d, "state", "fit_state.pkl"),
-                  stop_after=stop_after, parent_sha=(parent[2]["weights_sha256"] if parent else None), init_kind=init)
-    finally:
-        T._digest = keep_digest
+    fp = fit_path()
+    xr = xla_record()
+    print("n2v2 %s: fit path %s; deterministic GPU ops %s (N2V2_DETERMINISTIC=%s)" % (
+        name, fp, "ON" if xr["deterministic_ops"] else "OFF", xr["N2V2_DETERMINISTIC"]), file=log, flush=True)
+    fkw = dict(lr=lr, seed=seed, log=log, state_path=os.path.join(d, "state", "fit_state.pkl"), stop_after=stop_after,
+               parent_sha=(parent[2]["weights_sha256"] if parent else None), init_kind=init)
+    if fp == "overlap":                                           # speed fix B (10 Nov); same resume cfg as train.fit
+        r = fit_overlap(net, G, Gv, epochs, **fkw)
+    else:
+        keep_digest = T._digest                                   # in-process, this call only (train.py unchanged)
+        T._digest = digest_v2
+        try:
+            r = T.fit(net, G, Gv, epochs, **fkw)
+        finally:
+            T._digest = keep_digest
     if r is None:
         return None, None
     best, ep, hist = r
@@ -540,6 +791,7 @@ def train_stage(name, root, models, fit_splits, stop_splits, column, arch, epoch
                 schedule=dict(name="StepLR", step_size=max(epochs // 3, 1), gamma=T.GAMMA), batch=32, patience=40,
                 names=dict(KMAX=NM.KMAX, ELIG_GATE=NM.ELIG_GATE, DROP_K=NM.DROP_K, TOL_FACTOR=NM.TOL_FACTOR,
                            ACCEPT_FACTOR=NM.ACCEPT_FACTOR, HOLDOUT=NM.HOLDOUT_RUNGS, N_WINDOWS=NM.N_WINDOWS),
+                fit_path=fp, gpu_determinism=xr,
                 spec="NN2_RETRAIN_V2p1 v0.4", complete=True, date=time.strftime("%Y-%m-%d %H:%M"), **(extra or {}))
     Mo.save_net(d, net, meta)
     print("n2v2 %s: SELECTION ONLY (select set, not a result): best val %.4e at epoch %d (zero net %.4e; EV0_w %.3f)%s; "

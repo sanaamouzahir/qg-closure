@@ -258,3 +258,40 @@ Earlier q-priority sampling (for Sanaa's data decision, NOT changed): ml3d/g7/da
   test_n2v2 101/101 (the integrators diff check now allows exactly bb022135's own 2 replaced lines), v1 test_n2sf 69/69,
   integrators test_rhem3_hooks ALL PASS, test_rhem3_nk PASS.  test_rhem3_id1d fails with the SAME assertion on
   bb022135 and 7158c4c1 (pre-existing, not this change).
+
+## D8. 10 Nov: two trainer speed fixes, A + B BUNDLED by Sanaa's order (branch nn2-train-speed-20261110 off f8dbba3c)
+Why: a read-only profile of job 28653738 (tree f8dbba3c): 4.2 min per epoch, about 5.9 s per step (32 records x 64^3,
+dil2t_w8, 2,613 parameters); the GPU reads 100 % busy but draws 98 W of 350 W.  Main cause: XLA_FLAGS
+--xla_gpu_deterministic_ops=true (code/n2v2_body.sh) forces slow deterministic algorithms for the weight-gradient
+backward pass of the dilated 3-D convolutions.  Host side, about 12 %: the per-step gather and 23-channel build (X23),
+the host-to-device copy, and the per-step float(loss) sync.
+BUNDLE DECLARED: lab doctrine is one change at a time; Sanaa ordered A and B together.  Separation: B alone is proven
+bit-identical under determinism (test below), so any loss difference of a run with A + B is A's.  B alone can be timed
+on a GPU with N2V2_DETERMINISTIC=1; A + B with the default 0.
+- Fix A (GPU determinism off for TRAINING only).  New job input N2V2_DETERMINISTIC=0|1, default 0 (n2v2_body.sh; any
+  other value refused, exit 2).  The body still exports the flag for the whole job; n2v2.py drops it from XLA_FLAGS in
+  the train task only (train_xla_flags: at main() before ltj wiring and again at the start of train(), refused if a jax
+  backend already exists).  Every other task (evalnets, report; in plan full gen / floorprobe) keeps the flag; data
+  generation, scheme runs and movies are other jobs and are untouched.  Recorded: RUN_MANIFEST.json
+  training_gpu_determinism; the model manifest gpu_determinism (N2V2_DETERMINISTIC, XLA_FLAGS, deterministic_ops) and
+  fit_path.
+  CONSEQUENCES (0, the default): results are no longer bit-for-bit reproducible; a resumed fit (fit_state.pkl after a
+  requeue) no longer exactly equals an uninterrupted one; final losses should agree within noise.  The resume path is
+  unchanged (same state file, same cfg).  The bitwise resume checks: n2v2_dry.slurm's "train resume == uninterrupted"
+  runs on CPU (deterministic), so it stays bitwise; test_n2v2_fit_overlap.py's resume check is bitwise when the run is
+  deterministic and LOOSENED to rtol 5e-2 on the losses ONLY when determinism is off.  ml3d/g7's own resume tests
+  (train.fit, other trainers) are not affected (train.py unchanged).
+- Fix B (host overlap; results bit-identical).  n2v2_train.fit_overlap = train.fit's loop (same arguments, returns,
+  resume file and cfg) with: the 19 field channels sent to the device and the 4 constants broadcast there (an exact copy
+  in its own jitted function); a background thread gathering and device_put-ting the next batches (depth 2; validation
+  chunks depth 1); the per-step loss kept on the device and pulled once per epoch, summed in python float64 in
+  train.fit's order (host at most 2 steps ahead: a lagged block_until_ready, memory only).  Same rng / batch order,
+  same jitted value_and_grad and Adam step, same validation functional.  New log line per epoch: epoch_time (wall
+  seconds, train / val split) with the losses.  N2V2_FIT_PATH=original keeps the old train.fit path (reference).
+  ml3d/g7/train.py is NOT changed.
+- Tests.  Laptop: test_n2v2 101/101; test_rhem3_g10p_merge 20/20.  New test_n2v2_fit_overlap.py (needs jax; run on
+  ORCD by n2v2_speed_test.slurm, CPU): the toy records written by test_n2v2.py through the real data path
+  (N2V2_KEEP_RECORDS_TO), read by the trainer's loader (select / consts_of / sigma_of / build_memmap); each fit in its own
+  subprocess: (1) original train.fit vs fit_overlap, batch 3 (5 steps per epoch, ragged last), 4 epochs: history, best
+  and every weight byte-identical; (2) train_stage with N2V2_FIT_PATH original vs overlap: weights sha and history equal;
+  (3) stop after epoch 1 + resume == uninterrupted; (4) the flag handling of fix A.

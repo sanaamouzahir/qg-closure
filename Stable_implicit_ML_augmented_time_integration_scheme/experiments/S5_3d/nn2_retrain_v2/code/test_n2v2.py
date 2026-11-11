@@ -1090,6 +1090,13 @@ else:
 os.environ.pop("N2V2_RECORDS", None)
 os.environ.pop("N2V2_COMPARE_NETS", None)
 
+KEEP = os.environ.get("N2V2_KEEP_RECORDS_TO")                 # speed fix B's bit-identity test reads these records
+if KEEP:
+    if os.path.exists(KEEP):
+        print("N2V2_KEEP_RECORDS_TO=%s exists: not overwritten" % KEEP)
+    else:
+        shutil.copytree(root, KEEP)
+        print("records kept for test_n2v2_fit_overlap.py: %s" % KEEP)
 shutil.rmtree(TMP, ignore_errors=True)
 n_bad = sum(1 for _n, ok in OK if not ok)
 print("ALL OK (%d checks)" % len(OK) if not n_bad else "%d FAILED of %d" % (n_bad, len(OK)))
