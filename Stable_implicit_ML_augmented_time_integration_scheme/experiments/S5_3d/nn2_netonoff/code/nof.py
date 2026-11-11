@@ -1,0 +1,446 @@
+"""nof.py -- NET ON / NET OFF solver run (combined NN2 diagnostic job, task c, Sanaa's order 11 Nov 2026).
+The g10p scheme (rhem3 preset 'g10p': stop rule v3, L re-formed at the iterate every pass, plain floor 3e-10, reject at a
+clean q > 1 from pass 2) over the FULL window (2000 h_RK3) of one case at one rung, twice: net OFF (plain Picard) and net
+ON (the out-of-loop NN2 v2.1 net n2v2_out, weights sha pinned; it acts in the full-step attempts AND in every fallback
+piece, substep_net 'on'; the stop reads D = d + c, Sanaa's ruling 11 Nov).
+Thin: nothing numerical is written here.  Wiring = the in-loop generator's (nn2_data_v3/code/n2d3.py make_scheme_net:
+g10p.wire -> ltj.wire('2') + sfc.patch(run_ltj2) + hfa.wire_scheme; arm opts {'preset': 'g10p'} (+ v3_net_stop_reads);
+the net checked by n2d3_core.net_input and loaded by ml3d.g7.models.load_net), the full-window run = hfa.one_run
+(s5_run.cell -> nnj.run_arm -> march3, start 'ramp1d', fallback 'halves'), the reference = run_ltj2's smooth-flux record
+(hfa.load_ref / wire_case: errors at every 100 h_RK3 and at T, scheme norm and rel l2 = the existing tables' measures),
+the per-step record = hfa._install_log, the cost = hfa_report (ledger counts x the locked L40S price table, f-eq, start
+excluded headline = bn.price_row's rule).  Added (record only, nof_core): the per-pass / per-solve recorder on rhem3's
+pass_hook, net forward timing, step walls, the runtime finite guard.
+Commands
+  <jax py> -B nof.py run --case KHr_64 --N 80 --arm plain|net [--max-steps k] [--toy16]   one arm (resumable: skipped
+                                                                                         when its summary is complete)
+  python -B nof.py compare [--out O]                       side-by-side table of every (case, N) with both arms + the
+                                                           cross-check against the stored g10_plain row (no jax)
+Environment (job inputs; refused when unset where needed): NOF_OUT (output root), G10P_SRC_OUT / G10P_SRC_WORK (run_ltj2
+OUT / WORK, READ ONLY: the reference), G10P_PRICE_ROOT (the locked price tables; optional: unpriced without it), net arm:
+N2D3_NET (model dir), N2D3_NET_SHA256 (REQUIRED 64-hex pin), N2D3_V3_NET_STOP_READS (default and only accepted value 'D').
+NOF_G10_ROWS (optional): run_ltj2's runs folder for the g10_plain cross-check.
+Exit 0 ok; 1 the run broke / code error; 2 refused; 3 finite guard (non-finite accepted state); 5 smoke check failed."""
+import argparse
+import glob
+import hashlib
+import json
+import math
+import os
+import sys
+import time
+import traceback
+
+CODE = os.path.dirname(os.path.abspath(__file__))
+STUDY = os.path.dirname(CODE)
+S5 = os.path.dirname(STUDY)
+SI = os.path.dirname(os.path.dirname(S5))
+while SI in sys.path:                                          # the stamped tree FIRST
+    sys.path.remove(SI)
+sys.path.insert(0, SI)
+for _d in (os.path.join(S5, "g10p_test", "code"), os.path.join(S5, "nn2_data_v3", "code"), os.path.join(S5, "code"),
+           os.path.join(S5, "halves_fullT_vs_ark3", "code"), CODE):
+    if _d not in sys.path:
+        sys.path.insert(1, _d)
+import nof_core as K  # noqa: E402  (no jax)
+
+PRESET = "g10p"
+WINDOW = 2000
+DEFAULT_N = {"KHr_64": 80, "TGVL_64": 65}
+STOP_READS = "D"                                               # Sanaa's ruling 11 Nov (settled)
+ARMS = {"plain": dict(net=False, substep_net="off", words="g10p, plain Picard, no net (net OFF)"),
+        "net": dict(net=True, substep_net="on", words="g10p + the out-of-loop NN2 v2.1 net n2v2_out in every full-step "
+                                                      "attempt and every fallback piece, stop reads D = d + c (net ON)")}
+OWN_FILES = ("nof.py", "nof_core.py", "nof_task.sh")
+
+
+def say(msg):
+    print("[nof %s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
+
+
+class Refused(Exception):
+    pass
+
+
+def env(k, required=True):
+    v = os.environ.get(k)
+    if required and not v:
+        raise Refused("job input %s is not set" % k)
+    return v
+
+
+def sha_file(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def arm_dir(out, case, N, arm):
+    return os.path.join(out, case, "N%04d" % int(N), arm)
+
+
+def summary_done(d):
+    p = os.path.join(d, "summary.json")
+    if not os.path.exists(p):
+        return False
+    try:
+        return bool(json.load(open(p, encoding="utf-8")).get("complete"))
+    except ValueError:
+        return False
+
+
+def tree_commit():
+    p = os.path.join(SI, "DEPLOY_COMMIT.txt")
+    if not os.path.isfile(p):
+        return None
+    import re
+    for tok in open(p, encoding="utf-8").read().split():
+        if re.fullmatch(r"[0-9a-f]{40}", tok):
+            return tok
+    return None
+
+
+def net_input(arm):
+    """net arm: n2d3_core.net_input (complete, weights sha = manifest, v2.1, data preset label g10p) with the pin
+    N2D3_NET_SHA256 REQUIRED here; stop reads 'D' only.  plain: none."""
+    if arm == "plain":
+        return dict(net="none", net_weights_sha256=None, net_preset=None, net_name=None)
+    import n2d3_core as NK
+    pin = env("N2D3_NET_SHA256")
+    if len(pin.strip()) != 64:
+        raise Refused("N2D3_NET_SHA256 must be the full 64-hex sha256")
+    sr = (os.environ.get("N2D3_V3_NET_STOP_READS") or STOP_READS).strip()
+    if sr != STOP_READS:
+        raise Refused("N2D3_V3_NET_STOP_READS=%r: this run is ruled 'D' (Sanaa 11 Nov)" % sr)
+    try:
+        return NK.net_input(env("N2D3_NET"), PRESET, expect_sha=pin)
+    except NK.NetRefused as ex:
+        raise Refused(str(ex))
+
+
+# ------------------------------------------------------------------------------------------------ the run (jax)
+def run(a):
+    out = a.out or env("NOF_OUT")
+    case_name, arm = a.case, a.arm
+    if a.toy16 and not a.max_steps:
+        raise Refused("--toy16 is a CPU dry run: it needs --max-steps (the 16^3 case has no reference)")
+    N = 6 if a.toy16 else int(a.N or DEFAULT_N.get(case_name, 80))
+    d = arm_dir(out, case_name + ("_toy16" if a.toy16 else ""), N, arm + ("_smoke" if a.max_steps else ""))
+    if summary_done(d) and not a.force:
+        say("%s N %d %s: done (summary complete), skipped" % (case_name, N, arm))
+        return 0
+    os.makedirs(d, exist_ok=True)
+    spec = ARMS[arm]
+    nrec = net_input(arm)                                      # refused before any jax work
+    import g10p as G1                                          # sets LTJ_JOB=2; imports ltj -> nnj chain (jax after)
+    _L, H = G1.wire(toy=a.toy16)
+    import nnj as NJ
+    import jax
+    import jax.numpy as jnp
+    import jaxstats
+    from integrators.scheme import rhem3 as R3
+    S5R = NJ.S5R
+    if a.toy16:
+        case_name = "TGV16"
+        window = 12
+        case = NJ.case_of(case_name, window)
+        case.err = lambda c, u: None                          # no reference on the 16^3 wiring case
+        rrec, rel = {}, {}
+    else:
+        window = WINDOW
+        ns = argparse.Namespace(out=env("G10P_SRC_OUT"), work=env("G10P_SRC_WORK"), window=window)
+        case, rf, rrec, rel = H.wire_case(ns, case_name)       # the run_ltj2 reference (sha-checked, read only)
+        H._CUR.update(refgen=H.make_refgen(case, rf), case=case, rf=rf)
+    net, ninfo = None, None
+    if spec["net"]:
+        from ml3d.g7 import models as Mo
+        net = Mo.load_net(nrec["net"])
+        if sha_file(os.path.join(nrec["net"], "weights.pkl")) != env("N2D3_NET_SHA256").strip().lower():
+            raise Refused("net weights changed between the check and the load")
+        ninfo = dict(path=nrec["net"], sha256=nrec["net_weights_sha256"], name=nrec.get("net_name"),
+                     preset=nrec.get("net_preset"), macs_per_point=int(net.meta["macs_per_point"]),
+                     tanh_per_point=int(net.meta.get("tanh_per_point") or 0), variant=net.meta.get("variant"),
+                     loader="ml3d.g7.models.load_net")
+    H._CUR["substep_net"] = spec["substep_net"]
+    H._CUR["arm_opts"] = dict({"preset": PRESET}, **({"v3_net_stop_reads": STOP_READS} if spec["net"] else {}))
+    key = "nof_%s" % arm
+    NJ.ARM_NETS[key] = (None, "nof_net" if spec["net"] else None)
+    NJ.ARM_WORDS[key] = spec["words"]
+    nets = {"nof_net": net} if spec["net"] else {}
+    mon = H.new_mon()
+    S5R.RUNNERS["rhem3_" + key] = H.watched(case, lambda c_, M_, obs=None: NJ.run_arm(c_, M_, key, nets, obs=obs), mon)
+    box = {}
+    meta = dict(arm=arm, case=case_name, N=N)
+    orig = NJ.scheme
+
+    def scheme_nof(case_, **kw):                               # record only: the instrumentation of the live scheme
+        sch = orig(case_, **kw)
+        rec = K.PassRecorder(sch, R3.g7_q_in, meta=meta)
+        K.install(sch, rec, block=jax.block_until_ready, guard_finite=lambda u: bool(jnp.all(jnp.isfinite(u))),
+                  max_steps=a.max_steps)
+        box["sch"], box["rec"] = sch, rec
+        return sch
+    NJ.scheme = scheme_nof
+    M = float(window) / N
+    H._CUR["steps"] = []
+    H._CUR["start_err"] = None
+    extra = dict(case=case_name, arm=key, arm_id=key, arm_words=spec["words"], M=M, N=N, net=ninfo,
+                 substep_net=spec["substep_net"], preset=PRESET, code_commit=tree_commit(),
+                 job=os.environ.get("SLURM_JOB_ID"), node=os.environ.get("SLURMD_NODENAME"), device=str(jax.devices()[0]),
+                 solve_tol=os.environ.get("S5_SOLVE_TOL"), reference=dict(
+                     record=(H.ref_json(env("G10P_SRC_OUT"), case_name) if not a.toy16 else None),
+                     record_sha256=rrec.get("_record_sha256"), base_dir=rrec.get("base_dir"), c_base=rrec.get("c_base"),
+                     own_error_at_T=rrec.get("own_error_at_T")),
+                 path="hfa.one_run -> s5_run.cell -> nnj.run_arm (march3, ramp1d, fallback halves), repeats 0",
+                 max_steps=a.max_steps)
+    say("%s N %d (dt/h_RK3 %.6g, window %d) arm %s: start (net %s)" % (case_name, N, M, window, arm,
+                                                                         (ninfo or {}).get("sha256")))
+    stopped, kind = None, None
+    t0 = time.perf_counter()
+    try:
+        row, kind = H.one_run(case, "rhem3_" + key, M, N, mon, rel, extra)
+    except K.FiniteGuard as ex:
+        stopped, kind = "finite_guard", "finite_guard"
+        row = dict(extra, status="stopped:finite_guard", error=str(ex), completed=False)
+        row.update(H._so_far(rel, mon))
+    except K.SmokeStop as ex:
+        stopped, kind = "smoke", "smoke"
+        row = dict(extra, status="stopped:smoke", note=str(ex), completed=False)
+        row.update(H._so_far(rel, mon))
+    wall_proc = time.perf_counter() - t0
+    row["steps_detail"] = H._CUR["steps"] or []
+    H._CUR["steps"] = None
+    rec, sch = box.get("rec"), box.get("sch")
+    if rec is None:
+        raise RuntimeError("the instrumented scheme was never built (wiring)")
+    rec.finish()
+    row["peak_memory"] = jaxstats.peak_memory()
+    row["wall_process_run_s"] = wall_proc
+    row["window_h_rk3"] = window
+    row["dt_over_h_rk3"] = M
+    row["leaf"] = H.leaf_summary(row["steps_detail"], case.h)
+    row["start_errors"] = H._CUR.get("start_err")
+    # the scheme IS g10p (+ the net) -- checked on the live scheme, recorded
+    o = sch.o
+    chk = {"preset": o.get("preset") == PRESET, "stop_v3": o.get("stop_v3") == "on",
+           "substep_net": o.get("substep_net") == spec["substep_net"],
+           "pass_net": (sch.pass_net is net) if spec["net"] else (sch.pass_net is None),
+           "v3_net_stop_reads": o.get("v3_net_stop_reads") == STOP_READS,
+           "preset_switches": all(o.get(k_) == v_ for k_, v_ in R3.preset_switches(PRESET).items())}
+    row["scheme_check"] = chk
+    row["floor_knobs"] = dict(getattr(sch, "floor_knobs", {}) or {})
+    row["v3_counters"] = dict(getattr(sch, "v3cnt", {}) or {})
+    row["subnet_counters"] = dict(getattr(sch, "subnet", {}) or {})
+    row["halve_counts"] = dict(getattr(sch, "halve_cnt", {}) or {})
+    ss_ = dict(getattr(sch, "stop_sum", {}) or {})
+    row["stop_error_sum"] = ss_
+    row["preset_record"] = getattr(sch, "preset_record", None)
+    K.wjson(os.path.join(d, "row.json"), row)
+    # tables
+    cost, priced = price(row, a.toy16)
+    steps = K.step_table(rec, meta, row, priced)
+    K.write_csv(os.path.join(d, "passes.csv"), rec.passes, K.PASS_COLS)
+    K.write_csv(os.path.join(d, "solves.csv"), [dict(s, h_over_dt=s["h"] / (M * case.h)) for s in rec.solves],
+                K.SOLVE_COLS)
+    K.write_csv(os.path.join(d, "steps.csv"), steps, K.STEP_COLS)
+    errs = sorted(set(int(c) for c in (row.get("errors") or {})) | set(int(c) for c in (row.get("errors_rel_l2") or {})))
+    K.write_csv(os.path.join(d, "errors.csv"), [dict(c=c, t=case.t0 + c * case.h, scheme_norm=(row.get("errors") or {}).get(
+        c, (row.get("errors") or {}).get(str(c))), rel_l2=(row.get("errors_rel_l2") or {}).get(str(c))) for c in errs],
+        ("c", "t", "scheme_norm", "rel_l2"))
+    bad = K.consistency(rec, row)
+    gd = dict(complete=False, kind=kind, stopped=stopped, scheme_check=chk, consistency_findings=bad,
+              peak_memory=row["peak_memory"], wall_process_run_s=wall_proc, dt_over_h=M, window=window,
+              provenance=provenance(nrec), net=ninfo, reference=extra["reference"], status=row.get("status"))
+    sm = K.summarize(rec, steps, meta, row, cost, gd)
+    finite_ok = stopped != "finite_guard" and (a.max_steps or a.toy16 or (K.fin(row.get("err_T_scheme_norm")) and
+                                                                          K.fin(row.get("err_T_rel_l2"))))
+    sm["finite_guard_ok"] = bool(finite_ok)
+    if stopped == "finite_guard":
+        sm["last_clean_step"] = max([s["step"] for s in rec.steps if s.get("finite")], default=None)
+    if a.max_steps:                                            # smoke: every output key written, finite, right-shaped
+        rc = smoke_check(d, sm, rec, a.max_steps)
+    elif stopped == "finite_guard":
+        rc = 3
+    elif not all(chk.values()):
+        rc = 2
+    elif kind == "completed" and not bad:
+        rc = 0
+    else:
+        rc = 1
+    sm["complete"] = rc == 0 and not a.max_steps and kind == "completed"
+    sm["rc"] = rc
+    K.wjson(os.path.join(d, "summary.json"), sm)
+    say("%s N %d %s: %s rc %d; passes/step %s, full rejections %s, pieces %s, net calls %s, cost head %s, err T scheme %s"
+        " rel %s, wall %.1f s, peak %s, consistency findings %d" % (
+            case_name, N, arm, kind, rc, sm["passes_per_step"], sm["full_attempts_rejected"], sm["n_pieces"],
+            sm["net_calls"], (cost or {}).get("cost_head"), sm["err_T_scheme_norm"], sm["err_T_rel_l2"], wall_proc,
+            (row["peak_memory"] or {}).get("peak_bytes_in_use"), len(bad)))
+    return rc
+
+
+def price(row, toy):
+    """(run cost, {step: priced step row}) by hfa_report (bn.price_row's rule: headline = total - start ramp)"""
+    pr = os.environ.get("G10P_PRICE_ROOT")
+    if toy or not pr:
+        return dict(cost_status="unpriced (%s)" % ("toy" if toy else "G10P_PRICE_ROOT unset")), {}
+    try:
+        import hfa_report as HR
+        fr = HR.flat_run(row, pr, None)
+        st = (row.get("ledger_by_comp") or {}).get("start") or {}
+        cs = HR.price_ckeys({"start|%s" % k: int(n) for k, n in st.items()}, row, pr) if st else 0.0
+        tot = fr.get("feq")
+        cost = dict(cost_total=tot, cost_start=cs, cost_head=(float(tot) - float(cs)) if K.fin(tot) else None,
+                    cost_status=fr.get("cost_status"), price_table=fr.get("price_table"), C_nn_arith=fr.get("C_nn_arith"),
+                    counts={k: fr.get(k) for k in ("n_f", "n_Jf", "n_Jf_fd", "n_f_fd", "n_solve_real", "n_solve_complex",
+                                                   "n_Einv_actions", "n_krylov", "n_Lform", "n_Lrefresh", "n_net_calls",
+                                                   "net_MACs")},
+                    rule="hfa_report.flat_run (ledger x the locked L40S table; feature builds and bookkeeping excluded, "
+                         "net forward at its arithmetic price); headline = total - the start ramp's priced ledger")
+        priced = {}
+        try:
+            srows, _p = HR.step_rows(row, pr)
+            priced = {int(s["step"]): s for s in srows}
+        except Exception as ex:                                # noqa: BLE001
+            cost["step_pricing_error"] = "%s: %s" % (type(ex).__name__, str(ex)[:200])
+        return cost, priced
+    except Exception as ex:                                    # noqa: BLE001  a record: the cost cannot be priced
+        return dict(cost_status="price error %s: %s" % (type(ex).__name__, str(ex)[:200])), {}
+
+
+def provenance(nrec):
+    files = {f: sha_file(os.path.join(CODE, f)) for f in OWN_FILES if os.path.exists(os.path.join(CODE, f))}
+    for rel in ("integrators/scheme/rhem3.py", "experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py",
+                "experiments/S5_3d/g10p_test/code/g10p.py", "experiments/S5_3d/nn12_job/code/nnj.py",
+                "experiments/S5_3d/nn2_data_v3/code/n2d3_core.py"):
+        p = os.path.join(SI, *rel.split("/"))
+        if os.path.exists(p):
+            files[rel] = sha_file(p)
+    return dict(tree=SI, tree_commit=tree_commit(), files_sha256=files, net_input=nrec,
+                env={k: os.environ.get(k) for k in ("XLA_FLAGS", "XLA_PYTHON_CLIENT_PREALLOCATE",
+                                                    "XLA_PYTHON_CLIENT_MEM_FRACTION", "S5_SOLVE_TOL", "S5_PIECE_FLOOR",
+                                                    "LTJ_JOB", "N2D3_V3_NET_STOP_READS", "SLURM_JOB_ID")})
+
+
+def smoke_check(d, sm, rec, nmax):
+    ok = []
+    for f in ("row.json", "passes.csv", "solves.csv", "steps.csv", "errors.csv"):
+        ok.append(("%s written" % f, os.path.exists(os.path.join(d, f))))
+    ok.append(("%d steps recorded (%d)" % (nmax, len(rec.steps)), len(rec.steps) == int(nmax)))
+    ok.append(("passes recorded (%d)" % len(rec.passes), len(rec.passes) >= 1))
+    ok.append(("every pass |d|, |D| finite or the solve rejected", all(
+        (K.fin(p["d"]) and K.fin(p["D"])) or p["reject"] for p in rec.passes)))
+    ok.append(("every pass row has every column", all(set(K.PASS_COLS) <= set(p) | {"h_over_dt"} for p in rec.passes)))
+    ok.append(("rates finite on k >= 1 passes", all(K.fin(p["q_phi"]) and K.fin(p["q_D"]) for p in rec.passes
+                                                    if p["k"] >= 1 and K.fin(p["d"]))))
+    ok.append(("step walls finite", all(K.fin(s["wall_step_s"]) for s in rec.steps)))
+    ok.append(("no consistency findings (%s)" % sm.get("consistency_findings"), not sm.get("consistency_findings")))
+    ok.append(("scheme check %s" % sm.get("scheme_check"), all((sm.get("scheme_check") or {}).values())))
+    ok.append(("no recorder anomalies %s" % rec.anomalies, not rec.anomalies))
+    if sm.get("arm") == "net":
+        ok.append(("net forward timed on every net call (%d / %d)" % (rec.n_net_fwd, sm["net_calls"]),
+                   rec.n_net_fwd == sm["net_calls"]))
+    for k, v in ok:
+        say("smoke: %s %s" % ("OK  " if v else "FAIL", k))
+    sm["smoke_checks"] = [dict(check=k, ok=bool(v)) for k, v in ok]
+    return 0 if all(v for _k, v in ok) else 5
+
+
+# ------------------------------------------------------------------------------------------------ compare (no jax)
+def compare(a):
+    out = a.out or env("NOF_OUT")
+    sums = []
+    for p in sorted(glob.glob(os.path.join(out, "*", "N*", "*", "summary.json"))):
+        s = json.load(open(p, encoding="utf-8"))
+        if s.get("arm") in ARMS and not str(os.path.basename(os.path.dirname(p))).endswith("_smoke"):
+            sums.append(s)
+    md = ["# Net ON / net OFF: g10p over the full window (%s)" % time.strftime("%Y-%m-%d %H:%M"), "",
+          "One table per case and rung; nothing pooled. Net ON = the out-of-loop net n2v2_out in every full-step attempt and "
+          "every fallback piece; the stop reads D = d + c. Errors at T against run_ltj2's smooth-flux reference (scheme norm "
+          "and rel l2, as the existing tables). Cost = f-eq at the locked L40S prices, start ramp excluded (headline). "
+          "Walls are measured on a SHARED GPU (the arms and the other tasks run concurrently).", ""]
+    md += K.side_by_side(sums)
+    rows = os.environ.get("NOF_G10_ROWS")
+    if rows:
+        md += ["## Cross-check: net OFF (g10p) vs the stored g10_plain full-window row (run_ltj2)", "",
+               "No full-window g10p run existed before this job, so a bitwise reproduction is not possible. The stored "
+               "row is the OLD rule (preset g10). The table shows both side by side for orientation only.", "",
+               "| case | N | quantity | g10p net OFF (this job) | g10_plain (run_ltj2) |", "|---|---|---|---|---|"]
+        for s in [x for x in sums if x["arm"] == "plain"]:
+            p = os.path.join(rows, "g10_plain", "%s_N%04d.json" % (s["case"], int(s["N"])))
+            if not os.path.exists(p):
+                md.append("| %s | %d | - | - | no stored row %s |" % (s["case"], int(s["N"]), p))
+                continue
+            r = json.load(open(p, encoding="utf-8"))
+            pps = r.get("passes_per_step") or []
+            cn = r.get("counters") or {}
+            for nm, mine, theirs in (
+                    ("err T scheme norm", s.get("err_T_scheme_norm"), r.get("err_T_scheme_norm")),
+                    ("err T rel l2", s.get("err_T_rel_l2"), r.get("err_T_rel_l2")),
+                    ("formula steps", s.get("n_steps"), r.get("n_three_step")),
+                    ("accepted-attempt passes median", (s.get("passes_accepted_full_attempts") or {}).get("median"),
+                     sorted(int(x) for x in pps if x is not None)[len(pps) // 2] if pps else None),
+                    ("full-attempt rejections at q > 1", (s.get("full_attempt_reject_reasons") or {}).get("rate_gt1"),
+                     cn.get("n_reject_rate_gt1")),
+                    ("steps with a fallback / subfb counter", s.get("steps_fell_back"), r.get("nsubfb")),
+                    ("RHS evaluations f (ledger)", (s.get("cost") or {}).get("counts", {}).get("n_f"),
+                     (r.get("ledger") or {}).get("f"))):
+                md.append("| %s | %d | %s | %s | %s |" % (s["case"], int(s["N"]), nm, mine, theirs))
+        md.append("")
+    os.makedirs(os.path.join(out, "md"), exist_ok=True)
+    K.write_csv(os.path.join(out, "md", "nof_side_by_side.csv"), [_flat(s) for s in sums], FLAT_COLS)
+    with open(os.path.join(out, "md", "NOF_NET_ON_OFF.md"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(md) + "\n")
+    K.wjson(os.path.join(out, "md", "nof_summaries.json"), sums)
+    say("compare: %d arm summaries -> %s" % (len(sums), os.path.join(out, "md", "NOF_NET_ON_OFF.md")))
+    need = {(c, n, arm) for c, n in {(s["case"], int(s["N"])) for s in sums} for arm in ARMS}
+    have = {(s["case"], int(s["N"]), s["arm"]) for s in sums}
+    return 0 if sums and need <= have else 1
+
+
+FLAT_COLS = ("case", "N", "arm", "rc", "complete", "n_steps", "passes_per_step", "passes_full_per_step", "n_full_attempts",
+             "full_attempts_rejected", "steps_fell_back", "n_pieces", "pieces_ok", "pieces_failed", "passes_pieces",
+             "net_calls", "net_calls_full", "net_calls_pieces", "gate_opens", "net_forward_s", "cost_head", "cost_total",
+             "cost_status", "n_rhs_steps", "wall_steps_s", "wall_run_s", "err_T_scheme_norm", "err_T_rel_l2",
+             "q_phi_full_median", "q_phi_full_max", "q_D_full_median", "q_D_full_max", "q_phi_pieces_median",
+             "q_D_pieces_median", "peak_bytes")
+
+
+def _flat(s):
+    c = s.get("cost") or {}
+    rf, rp = s.get("rates_full") or {}, s.get("rates_pieces") or {}
+    return dict({k: s.get(k) for k in FLAT_COLS}, cost_head=c.get("cost_head"), cost_total=c.get("cost_total"),
+                cost_status=c.get("cost_status"), q_phi_full_median=(rf.get("q_phi") or {}).get("median"),
+                q_phi_full_max=(rf.get("q_phi") or {}).get("max"), q_D_full_median=(rf.get("q_D") or {}).get("median"),
+                q_D_full_max=(rf.get("q_D") or {}).get("max"), q_phi_pieces_median=(rp.get("q_phi") or {}).get("median"),
+                q_D_pieces_median=(rp.get("q_D") or {}).get("median"),
+                peak_bytes=(s.get("peak_memory") or {}).get("peak_bytes_in_use"))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    r = sp.add_parser("run")
+    r.add_argument("--case", default="KHr_64", choices=("KHr_64", "TGVL_64"))
+    r.add_argument("--N", type=int, default=None)
+    r.add_argument("--arm", required=True, choices=tuple(ARMS))
+    r.add_argument("--out", default=None)
+    r.add_argument("--max-steps", type=int, default=None, help="smoke only: stop after this many formula steps")
+    r.add_argument("--toy16", action="store_true", help="CPU dry run on the 16^3 wiring case (no reference)")
+    r.add_argument("--force", action="store_true")
+    c = sp.add_parser("compare")
+    c.add_argument("--out", default=None)
+    a = ap.parse_args(argv)
+    try:
+        return run(a) if a.cmd == "run" else compare(a)
+    except Refused as ex:
+        say("REFUSED: %s" % ex)
+        return 2
+    except Exception as ex:                                    # noqa: BLE001
+        say("FAILED %s: %s\n%s" % (type(ex).__name__, ex, traceback.format_exc()))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
