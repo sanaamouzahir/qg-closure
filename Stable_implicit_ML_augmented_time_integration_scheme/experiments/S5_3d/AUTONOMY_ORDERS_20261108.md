@@ -343,3 +343,24 @@ Job 28640481 COMPLETED 0:0 (2h25m). 404 steps, assembly wrote 2608 records in 30
   0 -> 16.94 with no join + low-q Taylor-Green ARK3 0 -> 11.4; est. well under 1 h) -> 28652514 vmfinal (CPU ONLY, no GPU:
   32 CPUs, 96G, 3 h, afterok vmark3) -> /orcd/pool/005/sanaamz/S5_3d/vorticity_movies_final_20261110/movies/<case>/.
   The old render 28634804 had requested no GPU either (ReqTRES cpu=32, mem=96G).
+
+## 2026-11-10 (night) — reduced NN2 data: CPU record check before training (Sanaa approved: check, then training if clean)
+- Trainer tree s5_trees/f8dbba3c CONTAINS 264a89fe (inputs required) and 442c5fca (cross-L fix): both are ancestors of
+  f8dbba3c (git merge-base --is-ancestor). No other trainer tree needed.
+- Check code: branch nn2-data-check-20261110 (off nn2-data-v3-20261109 31f51db2), commit **f118dd29** (pushed):
+  nn2_data_v3/code/n2d3_check_records.py (reads every record with the trainer's own n2v2_data / n2v2_train: data_inputs,
+  iter_records, consts_of, sigma_of, x_of, usable_reason), test_n2d3_check_records.py (laptop 15/15: toy records from the
+  real run_step + assemble, a 3-D twin via record_arrays + features_3d, nine single defects each caught), n2d3_check.slurm.
+- Tree **s5_trees/f118dd29** = overlay of s5_trees/09158701 + 4 changed files; full manifest 480 files sha256 OK on ORCD
+  (own deploy script copy, not deploy.sh / deploy_safe.sh).
+- **Job 28653061** n2d3_check (mit_normal CPU, 8 CPUs, 32G, 1 h, --exclude=node3006,node4207,node4203); out
+  /orcd/pool/005/sanaamz/S5_3d/nn2_data_v3/check_reduced (N2D3_RECORD_CHECK.md + n2d3_record_check.json).
+- **Sanaa's order (10 Nov ~21:15): no dependency chains waiting in the queue** (MIT complained). Each job is submitted
+  only after the previous one has passed. Cancelled while pending: 28652512 vmark3 (GPU) and 28652514 vmfinal (render).
+  sacct: both CANCELLED, Elapsed 00:00:00, Start None.
+- **Smoke 28652510 (tree 14114bdb) FAILED, rc 1, 1.5 min.** Plans on the real inputs OK (KH 885 frames / 4418 ARK3 steps;
+  low-q TG 560 frames / 2237 steps). test_vmfinal ALL OK on ORCD. The KH ARK3 run died at import: `No module named
+  'e31_run_x4r2_v3'`. Cause: vmark3.slurm (since ca7f819c) never exported S5_EXPERIMENTS, which e31ctx uses to find the
+  E31 runner in the main tree. The cancelled original 28631850 would have died the same way. Fix: commit e151de14,
+  tree s5_trees/e151de14 (overlay, 392 OK). Re-smoke 28653602 (CPU, mit_preemptable, 8 CPUs, 32G, 1 h) also runs one
+  low-q TG ARK3 target. The GPU job waits for the smoke result AND Sanaa's go.
