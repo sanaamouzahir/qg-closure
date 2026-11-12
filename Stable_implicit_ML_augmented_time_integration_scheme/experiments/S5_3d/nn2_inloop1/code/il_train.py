@@ -369,13 +369,35 @@ def parent_of(d, expect_sha=None):
 
 
 # ------------------------------------------------------------------------------------------------ training
+def model_dir(out, name):
+    """IL_MODEL_DIR (the job's stage4/model) when set, else <out>/models/<name>"""
+    return env("IL_MODEL_DIR") or os.path.join(out, "models", name)
+
+
+def ensure_zm(d):
+    """<d>_zm = nzm.stamp_dir(<d>); a partial _zm (killed mid-stamp: not a stamped dir of THIS weights sha) is redone"""
+    import shutil
+    zd = d + "_zm"
+    if os.path.exists(zd):
+        ok = nzm.is_stamped(zd)
+        if ok:
+            zp = Mo.load_manifest(zd).get("zero_mean_parent") or {}
+            ok = zp.get("weights_sha256") == Mo.load_manifest(d)["weights_sha256"]
+        if ok:
+            return zd
+        shutil.rmtree(zd)
+    nzm.stamp_dir(d, zd)
+    return zd
+
+
 def train(roots_out, roots_loop, parent_dir, out, name, epochs, lr, every=5, offset=0, ool_filter="none",
           column=NM.TARGET_COLUMN, parent_sha=None, seed=NM.SEED, log=sys.stdout, stop_after=None):
     """the round-1 fit (see the module docstring); returns the saved manifest (None when stop_after left early)"""
     IN.activate()                                                 # bit-identical first layer of the cin-26 net
     _patch_tr()
-    d = os.path.join(out, "models", name)
+    d = model_dir(out, name)
     if os.path.exists(os.path.join(d, "manifest.json")) and Mo.load_manifest(d).get("complete") is True:
+        ensure_zm(d)                                              # a kill between save and stamp: stamp now
         print("il_train %s: complete model exists; nothing to do" % name, file=log, flush=True)
         return Mo.load_manifest(d)
     loss = TR.loss_setup("E")
@@ -441,8 +463,7 @@ def train(roots_out, roots_loop, parent_dir, out, name, epochs, lr, every=5, off
         seed=seed, init_kind="warm", round="in-loop round 1 (il_train)", complete=True,
         date=time.strftime("%Y-%m-%d %H:%M"), gpu_determinism=TR.xla_record())
     Mo.save_net(d, net, meta)
-    if not os.path.exists(d + "_zm"):
-        nzm.stamp_dir(d, d + "_zm")
+    ensure_zm(d)
     print("il_train %s: SELECTION ONLY: best projected val %.4e at epoch %d (parent epoch 0 %.4e, zero net %.4e); saved "
           "%s and %s_zm" % (name, best, ep, pv0, zv, d, d), file=log, flush=True)
     return Mo.load_manifest(d)
@@ -479,7 +500,7 @@ def main(argv):
     m = train(ro, rl, env("IL_PARENT"), env("IL_OUT"), env("IL_NAME"), epochs, lr, every, offset, oolf, col,
               parent_sha=env("IL_PARENT_SHA256"), stop_after=(int(so) if so else None))
     if m is not None and job:                                     # stage 4 done: written LAST (after the model dirs)
-        d = os.path.join(env("IL_OUT"), "models", env("IL_NAME"))
+        d = model_dir(env("IL_OUT"), env("IL_NAME"))
         done = dict(model=d, model_zm=d + "_zm", weights_sha256=m["weights_sha256"],
                     weights_sha256_zm=Mo.load_manifest(d + "_zm")["weights_sha256"], best_val=m["best_val"],
                     best_epoch=m["best_epoch"], parent_val_epoch0=m["parent_val_epoch0"], zero_net_val=m["zero_net_val"],

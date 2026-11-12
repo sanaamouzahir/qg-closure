@@ -227,6 +227,11 @@ def t4_smoke(work, parent_ext, ro, rl):
     check("4 smoke: saved model + _zm", m is not None and m.get("complete") is True and nzm.is_stamped(d + "_zm"))
     check("4 manifest: per-net counts + fitted extra inputs", set(m["data"]["per_net"]) >= {"none", SHA_A, SHA_B} and
           m["extra_inputs"]["standardise"].startswith("mean"), m["extra_inputs"]["mu"])
+    shutil.rmtree(d + "_zm")                                      # resume after a kill between save and stamp
+    os.makedirs(d + "_zm")
+    m2 = IT.train([ro], [rl], parent_ext["dir"], out, "il1", 1, 1e-4, parent_sha=parent_ext["weights_sha256"])
+    check("4 rerun of a complete model: no retrain, partial _zm redone", m2["weights_sha256"] == m["weights_sha256"] and
+          nzm.is_stamped(d + "_zm"))
     check("4 best val == min of history", abs(m["best_val"] - min(h[2] for h in m["history"])) <= 1e-12 * abs(m["best_val"]))
     mm = os.path.join(out, "_memmap", "il1")
     with open(os.path.join(mm, "stop.json")) as fh:
