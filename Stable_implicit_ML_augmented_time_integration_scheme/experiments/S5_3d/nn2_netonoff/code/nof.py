@@ -340,6 +340,9 @@ def run(a):
     K.write_csv(os.path.join(d, "passes.csv"), rec.passes, K.PASS_COLS)
     K.write_csv(os.path.join(d, "solves.csv"), [dict(s, h_over_dt=s["h"] / (M * case.h)) for s in rec.solves],
                 K.SOLVE_COLS)
+    K.write_csv(os.path.join(d, "pieces.csv"),                 # job 3: one row per fallback piece (record only)
+                [dict(r, h_over_dt=r["h"] / (M * case.h)) for r in K.piece_table(
+                    rec, (getattr(sch, "f3", None) or {}).get("piece_floor_reads"))], K.PIECE_COLS)
     K.write_csv(os.path.join(d, "steps.csv"), steps, K.STEP_COLS)
     errs = sorted(set(int(c) for c in (row.get("errors") or {})) | set(int(c) for c in (row.get("errors_rel_l2") or {})))
     K.write_csv(os.path.join(d, "errors.csv"), [dict(c=c, t=case.t0 + c * case.h, scheme_norm=(row.get("errors") or {}).get(
