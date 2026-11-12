@@ -20,7 +20,35 @@ Logged per pass (v3_passes entry and the pass_hook 'pass' event): e_piece, test_
 and none exists yet), thr = theta_piece e_piece.  Per piece (slog / piece_log): e_piece, e_ref_src 'v3_piece_eref',
 piece_F, piece_theta, stop_value [F |D|, thr, |D|, floor nu].  Counters: self.p4cnt.
 
-Factory: build(prob, **kw) -> RHEM4; scheme_class(arm) -> RHEM4 for arm 'P', rhem3.RHEM3 for every other arm.
+Diagnostic job 2 (Sanaa 11 Nov evening, SPEC diagjob2): three more switches, each DEFAULT OFF (off = rhem3 bit for bit:
+the overrides below delegate to rhem3.RHEM3 unchanged).  They act only in the stop_v3 loops (g10p: _passes_v3 full
+steps, _piece_v3 fallback pieces).
+    s1_tight        'off' (DEFAULT) | 'on'  (arm S1): tight inner solves + exact J.f ONLY near the floor.  rhem3 decides
+                    the solve tolerance of pass k+1 in _G_at(G, u_(k+1), |D_k|, nu), i.e. from the update D_k just
+                    applied (D_k = d_k with the net off).  S1 uses the SAME update: when |D_k| <= s1_factor floor nu
+                    (floor = newton_tol on full steps, piece_floor in pieces; nu = 1 + |u^P| of the loop) the G call of
+                    pass k+1 (its shifted solves and its J.f) runs with
+                        solve tolerance s1_solve_tol (default 1e-12 = arm B3's solve_tol), through the same tolerance
+                        path rhem3 uses for inexact / solve_tol (self._itol -> RHEM3._solve_tol / _solve_pair), and
+                        J.f exact (rhem3's own jf 'exact' branch of jvp: RHEM2.jvp under the 'jv' charge) when
+                        s1_jf = 'exact' (default; 'same' keeps the run's jf rule);
+                    otherwise rhem3._G_at unchanged (the inexact rule).  Pass 0 (G at the predictor / piece start) has
+                    no preceding update: unchanged.  s1_factor default 10.0.
+    g1_gate_max     None (DEFAULT) | float  (arm G1: 1.0): with a pass net, no net call on a pass whose gate secant
+                    q_gate > g1_gate_max (D_k = d_k; tested after rhem3's lower gate and plain-Phi pre-tests, just
+                    before the net would be called).  rhem3 has no upper gate (its test is min(1, q_gate) > pass_gate).
+    g3_cap          'off' (DEFAULT) | 'on'  (arm G3): c_k = the net's correction as _nn2_corr returns it (AFTER the
+                    per-field zero-mean projection when the driver wraps _nn2_corr, arm C2's install_zero_mean);
+                    if |c_k| > |d_k| (scheme norm, d_k the plain update the net corrects): c_k <- c_k |d_k| / |c_k|.
+                    Charged on every net call as one norm (|c_k|, through the counted problem) + one axpy (the scale;
+                    branch-free c min(1, |d|/|c|) on a device), exactly like C2's projection charge.  The factor s =
+                    min(1, |d_k|/|c_k|) (1.0 when not scaled or |c_k| non-finite) is in the pass record (g3_scale,
+                    g3_c_raw, g3_d) and in the pass_hook 'pass' event (g3_scale, g3_c_raw; None when the net did not act).
+    G2 (gate lower limit 0.4) is the existing rhem3 option pass_gate (not a preset switch, so a plain option is live
+    under g10p): pass_gate=0.4.  Nothing added.
+Counters: self.d2cnt; S1 decisions: self.s1_log; option record: self.d2_knobs.
+
+Factory: build(prob, **kw) -> RHEM4; scheme_class(arm) -> RHEM4 for arms P, P2, S1, G1, G3, rhem3.RHEM3 otherwise.
 """
 import math
 
@@ -28,6 +56,9 @@ from integrators.scheme import rhem3 as R3
 
 P4_OPTIONS = {"v3_piece_eref": None, "v3_piece_F": "1", "v3_piece_theta": 1.0}
 P4_F = ("1", "q1mq")
+D2_OPTIONS = {"s1_tight": "off", "s1_factor": 10.0, "s1_solve_tol": 1.0e-12, "s1_jf": "exact", "g1_gate_max": None,
+              "g3_cap": "off"}
+RHEM4_ARMS = ("P", "P2", "S1", "G1", "G3")
 
 
 def piece_F(mode, q):
@@ -42,6 +73,21 @@ class RHEM4(R3.RHEM3):
 
     def __init__(self, prob, **opts):
         p4 = {k: opts.pop(k) for k in list(opts) if k in P4_OPTIONS}
+        d2 = {k: opts.pop(k) for k in list(opts) if k in D2_OPTIONS}
+        self.d2 = dict(D2_OPTIONS, **d2)
+        assert self.d2["s1_tight"] in ("off", "on"), self.d2["s1_tight"]
+        assert self.d2["s1_jf"] in ("exact", "same"), self.d2["s1_jf"]
+        assert self.d2["g3_cap"] in ("off", "on"), self.d2["g3_cap"]
+        self.d2["s1_factor"] = float(self.d2["s1_factor"])
+        self.d2["s1_solve_tol"] = float(self.d2["s1_solve_tol"])
+        if self.d2["g1_gate_max"] is not None:
+            self.d2["g1_gate_max"] = float(self.d2["g1_gate_max"])
+        self._d2_loop = None                             # 'full' | 'piece' inside the stop_v3 loops (S1's floor)
+        self._d2_exact_jf = False
+        self.d2cnt = {"n_s1_G": 0, "n_s1_tight": 0, "n_s1_jv_exact": 0, "n_g1_skip": 0, "n_g3_net": 0,
+                      "n_g3_scaled": 0}
+        self.s1_log = []                                 # S1 only: one row per G call it decided (record only)
+        self.d2_knobs = dict(self.d2)
         self.p4 = dict(P4_OPTIONS, **p4)
         assert self.p4["v3_piece_eref"] is None or callable(self.p4["v3_piece_eref"]), self.p4["v3_piece_eref"]
         assert self.p4["v3_piece_F"] in P4_F, self.p4["v3_piece_F"]
@@ -86,13 +132,135 @@ class RHEM4(R3.RHEM3):
             else:
                 self.p4cnt["n_eref_none"] += 1
         if e_piece is None:                              # option None (or no estimate for this piece): rhem3 unchanged
-            out = R3.RHEM3._piece_v3(self, u0, t0, h, u, nu, G, setup, plog, pl0, pt0)
+            out = self._d2_piece_wrap(R3.RHEM3._piece_v3, self, u0, t0, h, u, nu, G, setup, plog, pl0, pt0)
             if self.p4["v3_piece_eref"] is not None:     # record only: the lag for the callable
                 lp = self._last_piece_stop or {}
                 self._p4_prev = dict(h=float(h), e_piece=None, npass=lp.get("npass"), stop_kind=lp.get("stop_kind"),
                                      stop_value=None)
             return out
-        return self._piece_v3_eref(u0, t0, h, u, nu, G, setup, plog, pl0, pt0, e_piece)
+        return self._d2_piece_wrap(self._piece_v3_eref, u0, t0, h, u, nu, G, setup, plog, pl0, pt0, e_piece)
+
+    # ------------------------------------------------------------------ diagnostic job 2: S1, G1, G3 (default off)
+    def _passes_v3(self, *a, **k):
+        if self.d2["s1_tight"] != "on":
+            return R3.RHEM3._passes_v3(self, *a, **k)
+        keep, self._d2_loop = self._d2_loop, "full"
+        try:
+            return R3.RHEM3._passes_v3(self, *a, **k)
+        finally:
+            self._d2_loop = keep
+
+    def _d2_piece_wrap(self, fn, *a):
+        if self.d2["s1_tight"] != "on":
+            return fn(*a)
+        keep, self._d2_loop = self._d2_loop, "piece"
+        try:
+            return fn(*a)
+        finally:
+            self._d2_loop = keep
+
+    def _G_at(self, G, u, nD, nu):
+        """S1: G of pass k+1 with tight solves + exact J.f when the update just applied |D_k| <= s1_factor floor nu"""
+        if self.d2["s1_tight"] != "on" or self._d2_loop is None:
+            return R3.RHEM3._G_at(self, G, u, nD, nu)
+        piece = self._d2_loop == "piece"
+        floor = float(self.floor_knobs["piece_floor"] if piece else self.o["newton_tol"])
+        thr = self.d2["s1_factor"] * floor * float(nu)
+        tight = math.isfinite(float(nD)) and float(nD) <= thr
+        self.d2cnt["n_s1_G"] += 1
+        self.s1_log.append(dict(loop=self._d2_loop, nD=float(nD), nu=float(nu), floor=floor, thr=thr, tight=bool(tight)))
+        if not tight:
+            return R3.RHEM3._G_at(self, G, u, nD, nu)
+        self.d2cnt["n_s1_tight"] += 1
+        keep = self._itol
+        self._itol = self.d2["s1_solve_tol"]             # rhem3's tolerance path (solve -> _solve_tol; _solve_pair)
+        self._d2_exact_jf = self.d2["s1_jf"] == "exact"
+        try:
+            return G(u)
+        finally:
+            self._itol = keep
+            self._d2_exact_jf = False
+
+    def jvp(self, u, v, t):
+        if self._d2_exact_jf and self._fcache is not None:   # S1 tight G: rhem3's jf 'exact' branch, verbatim
+            self.d2cnt["n_s1_jv_exact"] += 1
+            with self.led.atomic("jv"):
+                return self.timer.time("jv", R3.R2.RHEM2.jvp, self, u, v, t)
+        return R3.RHEM3.jvp(self, u, v, t)
+
+    def _v3_net(self, it, d, nd, u, un, h, nv, fresh, piece, slog=None, pre_thr=None, pre_floor=None):
+        """G1 / G3 on: a COPY of rhem3.RHEM3._v3_net (cd431be4, rhem3.py:3266-3323); changed lines marked  # [G1] / [G3].
+        Both off: rhem3's own method."""
+        if self.d2["g1_gate_max"] is None and self.d2["g3_cap"] != "on":
+            return R3.RHEM3._v3_net(self, it, d, nd, u, un, h, nv, fresh, piece, slog=slog, pre_thr=pre_thr,
+                                    pre_floor=pre_floor)
+        p = self.p
+        n = R3._size(d)
+        cross = R3.v21_cross_l(it, fresh, nv["fresh_prev"])
+        nv["fresh_prev"] = bool(fresh)
+        qg = None
+        if it > 0 and nv["nD_prev"] is not None:
+            if nv["prev_net"]:
+                qg = float(p.norm(d - nv["d_prev"] + nv["D_prev"])) / max(float(nv["nD_prev"]), 1e-300)
+                self._V("axpy", n, 2)
+            else:
+                qg = float(nd) / nv["nD_prev"] if nv["nD_prev"] > 0 else 1.0
+        info = dict(net_on=False, cross_l=bool(cross), q_gate=qg, c=0.0)
+        D, nD, c = d, nd, None
+        if cross:
+            if it > 0:
+                self._v21_off = getattr(self, "_v21_off", 0) + 1
+        elif not (math.isfinite(float(nd)) and qg is not None and math.isfinite(qg) and
+                  min(1.0, qg) > float(self.o["pass_gate"])):
+            if piece:
+                self.subnet["n_gate_off"] += 1
+            else:
+                self.cnt.d["n_gate_off"] += 1
+        elif pre_floor is not None and float(nd) <= float(pre_floor):
+            info.update(phi_pre="phi_pre_floor")         # plain Phi on the floor: no net call, no charge
+        elif pre_thr is not None and R3.fac_g7(qg) * float(nd) <= float(pre_thr):
+            info.update(phi_pre="phi_pre_theta")         # plain Phi passes the relative stop: no net call, no charge
+        elif self.d2["g1_gate_max"] is not None and qg > self.d2["g1_gate_max"]:                           # [G1]
+            info.update(g1_gate_hi=True)                 # gate secant above the upper limit: no net call     # [G1]
+            self.d2cnt["n_g1_skip"] += 1                                                                       # [G1]
+        else:
+            q_in = R3.g7_q_in(it, 1.0, qg, nv["prev_net"])
+            c = self._nn2_corr(d, nv["d_prev"], u, un, h, q_in)
+            if self.d2["g3_cap"] == "on":                                                                      # [G3]
+                nc = float(p.norm(c))                    # one norm (charged by the counted problem)          # [G3]
+                self._V("axpy", n)                       # one axpy: the scale, charged on every net call    # [G3]
+                s = (float(nd) / nc) if (math.isfinite(nc) and math.isfinite(float(nd)) and nc > float(nd)) else 1.0
+                if s != 1.0:                                                                                   # [G3]
+                    c = c * s                                                                                  # [G3]
+                    self.d2cnt["n_g3_scaled"] += 1                                                             # [G3]
+                self.d2cnt["n_g3_net"] += 1                                                                    # [G3]
+                info.update(g3_scale=float(s), g3_c_raw=nc, g3_d=float(nd))                                    # [G3]
+            D = d + c
+            self._V("axpy", n)
+            nD = float(p.norm(D))
+            info.update(net_on=True, q_in=float(q_in), c=float(p.norm(c)))
+            if piece and not math.isfinite(nD):          # as _subnet_pass: plain pass, never a piece failure
+                self.subnet["n_nonfinite"] += 1
+                slog["n_nonfinite"] += 1
+                D, nD, c = d, nd, None
+                info.update(net_on=False, c=0.0, nonfinite_net=True)
+            elif piece:
+                self.subnet["n_pass"] += 1
+                slog["n_net"] += 1
+            else:
+                self.cnt.d["n_net_pass"] += 1
+        nv.update(d_prev=d, D_prev=D, nD_prev=nD, prev_net=c is not None, c_last=c)   # c_last: record only (pass_hook)
+        return D, nD, info
+
+    def _v3_hook_pass(self, kind, it, uk, d, D, nds, nu, qs, act, test, ninfo, nv, nd_d, nD, qD):
+        ev = R3.RHEM3._v3_hook_pass(self, kind, it, uk, d, D, nds, nu, qs, act, test, ninfo, nv, nd_d, nD, qD)
+        if ninfo is not None:                            # record only: G1 / G3 fields (only when the switch is on)
+            if self.d2["g1_gate_max"] is not None:
+                ev["g1_gate_hi"] = bool(ninfo.get("g1_gate_hi", False))
+            if self.d2["g3_cap"] == "on":
+                ev["g3_scale"] = ninfo.get("g3_scale") if ninfo.get("net_on") else None
+                ev["g3_c_raw"] = ninfo.get("g3_c_raw") if ninfo.get("net_on") else None
+        return ev
 
     def _piece_v3_eref(self, u0, t0, h, u, nu, G, setup, plog, pl0, pt0, e_piece):
         """a COPY of rhem3.RHEM3._piece_v3 (6ee867e7, rhem3.py:3129-3255); the changed lines are marked  # [P4]"""
@@ -217,8 +385,9 @@ class RHEM4(R3.RHEM3):
 
 
 def scheme_class(arm):
-    """the scheme class of a diagnostic-job arm: RHEM4 for arm 'P' only, rhem3.RHEM3 (unchanged) for every other arm"""
-    return RHEM4 if str(arm).upper() == "P" else R3.RHEM3
+    """the scheme class of a diagnostic-job arm: RHEM4 for arms P, P2, S1, G1, G3 (RHEM4_ARMS), rhem3.RHEM3 (unchanged)
+    for every other arm (G2 = rhem3 option pass_gate 0.4; S2 = B3's settings)"""
+    return RHEM4 if str(arm).upper() in RHEM4_ARMS else R3.RHEM3
 
 
 def build(prob, **kw):
