@@ -34,7 +34,7 @@ sys.path.insert(0, SI)
 import nof_core as K  # noqa: E402  (no jax)
 import nzm  # noqa: E402  (no jax, no rhem3)
 
-IL_ARMS = ("IL1", "IL0", "ILF")
+IL_ARMS = ("IL1", "IL0", "ILF", "IL2")
 GATE = {"il_gate": "on", "il_gate_full_max": 2.5, "il_gate_piece_max": 1.1}       # SPEC s3
 FLOOR_D = {"piece_floor_reads": "d"}           # Sanaa 12 Nov night (binding): piece floor on a net pass reads d, ON
 _EXPECT = {"o.newton_tol": K.G10P_FLOOR, "d2.g1_gate_max": None, "d2.g3_cap": "off", "d2.s1_tight": "off"}
@@ -52,6 +52,18 @@ K.DIAG_ARMS.update({
                 il={"il_gate": "off"}, floor="d",
                 words="start-up check (b): the generation settings without the gate caps (= job 28774270 arm FA), rhem5"),
 })
+def _extra_inputs(k, member, dt, h, shape, xp, dtype):
+    """rhem5 il_inputs_fn of arm IL2: il_net's run-time builder (H1) with the loaded net's manifest spec"""
+    import il_net
+    spec = ST["sch"].pass_net.meta["extra_inputs"]
+    return il_net.extra_fields(il_net.extra_raw(k, member, dt, h), spec, shape, xp=xp, dtype=dtype)
+
+
+K.DIAG_ARMS["IL2"] = dict(net=True, cases=(K.KH, K.TGV), opts=dict(GATE, il_inputs_fn=_extra_inputs, **FLOOR_D),
+                          zero_mean=False, scheme="rhem4", baseline="FA",
+                          expect=dict(_EXPECT, **{"f3.piece_floor_reads": "d"}), il=dict(GATE), floor="d",
+                          words="stage 5: the TRAINED net (cin 26, inputs ON, stamped zero-mean) on the generation "
+                                "settings (gate caps + floor reads d), rhem5")
 ST = dict(il=None, arm=None, installs=0, rec_objs=[])
 
 
@@ -96,6 +108,10 @@ def _arm_checks(sch):
     want = K.DIAG_ARMS[ST["arm"]]["il"]
     il = getattr(sch, "il", None) or {}
     out = {k: dict(live=il.get(k), want=v, ok=il.get(k) == v) for k, v in want.items()}
+    if ST["arm"] == "IL2":
+        ex = (getattr(sch, "pass_net", None) and sch.pass_net.meta.get("extra_inputs")) is not None
+        out["inputs_on"] = dict(live=bool(ex and sch.il.get("il_inputs_fn") is not None), want=True,
+                                ok=bool(ex and sch.il.get("il_inputs_fn") is not None))
     out["class_rhem5"] = dict(live=type(sch).__name__, want="RHEM5", ok=type(sch).__name__ == "RHEM5")
     zm = bool(getattr(sch, "nzm_installed", False)) and isinstance(getattr(sch, "pass_net", None), nzm.ZeroMeanNet)
     out["projection_nzm"] = dict(live=zm, want=True, ok=zm)
@@ -265,6 +281,9 @@ def main(argv=None):
               flush=True)
         return 2
     install_hooks()
+    if ST["arm"] == "IL2":                                # a cin-26 net: il_net's split first layer (bit-identical start)
+        import il_net
+        il_net.activate()
     import nzm_nof                                        # lock 2 entry: stamped-net rule + nzm.activate()
     import nof
     if ST["arm"] in IL_ARMS:

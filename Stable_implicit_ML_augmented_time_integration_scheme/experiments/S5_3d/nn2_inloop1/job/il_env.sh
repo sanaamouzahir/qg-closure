@@ -31,7 +31,7 @@ export N2D3_V3_NET_STOP_READS=D                                                 
 export JAX_COMPILATION_CACHE_DIR=${JAX_COMPILATION_CACHE_DIR:-/orcd/pool/005/sanaamz/S5_3d/jax_cache}
 export JAX_PERSISTENT_CACHE_ENABLE_XLA_CACHES=none
 # in-loop round 1 (Sanaa 12 Nov): every stage's bulk data on scratch (1 TB); small final products copied to the pool by stage 5
-export IL_DATA_ROOT=${IL_DATA_ROOT:?IL_DATA_ROOT (the job's data root on /orcd/scratch) must be set}
+export IL_DATA_ROOT=${IL_DATA_ROOT:?IL_DATA_ROOT (the data root of the job on /orcd/scratch) must be set}
 export IL_JOB=.                                                    # stage dirs directly under IL_DATA_ROOT (il_rec / il_roots: <root>/<job>/stage<N>)
 export IL_POOL_ROOT=${IL_POOL_ROOT:-$POOLR/nn2_inloop1}
 export IL_NET_PARENT=$POOLR/nn2_retrain_v2/run_lossE_20261111/pool/models/n2v2_out_E
@@ -43,3 +43,5 @@ export IL_SELECT_EVERY=${IL_SELECT_EVERY:-5} IL_SELECT_OFFSET=${IL_SELECT_OFFSET
 export IL_S5_RUNS=${IL_S5_RUNS:-"KHr_64:80 TGVL_64:65"} IL_S5_ARM=${IL_S5_ARM:-IL2}
 export IL_REF_FA=/orcd/pool/005/sanaamz/S5_3d/diag_pieces_20261111/run_5/arms                    # job 28774270 arm FA
 export IL_REF_NETOFF=/orcd/pool/005/sanaamz/S5_3d/diag_pieces_20261111/run_2/arms                # run_2 arm A (net off)
+export IL_RECORDS_OUT=${IL_RECORDS_OUT:-$POOLR/nn2_data_v3/run_reduced/trainer_root/out}        # the 2,608 stored out-of-loop records
+export IL_OOL_FILTER=${IL_OOL_FILTER:-round1}                                                     # Sanaa 12 Nov night (H1 rule)

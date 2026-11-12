@@ -49,7 +49,8 @@ def strip(ev, keys=IL_KEYS):
 def zero():
     with open(os.path.join(SI, "integrators", "scheme", "rhem3.py"), "rb") as f:
         check("(0) rhem3.py sha256 = 929b91d5...", hashlib.sha256(f.read()).hexdigest() == SHA_RHEM3)
-    check("(0) option defaults", R5.IL_OPTIONS == {"il_gate": "off", "il_gate_full_max": 2.5, "il_gate_piece_max": 1.1})
+    check("(0) option defaults", R5.IL_OPTIONS == {"il_gate": "off", "il_gate_full_max": 2.5, "il_gate_piece_max": 1.1,
+                                                 "il_inputs_fn": None})
 
 
 def identity(tag, extra, keys=()):

@@ -1,0 +1,15 @@
+FIX_1 (lead, 12 Nov 2026, job 28777904)
+symptom: the driver log shows "il_env.sh: line 34: unexpected EOF while looking for matching `'" at source time; the
+  early runs' il_rec data landed under <IL_DATA_ROOT>/28777904/stage1/runs, not <IL_DATA_ROOT>/./stage1/runs.
+cause: the apostrophe in the ${IL_DATA_ROOT:?...job's data root...} message opened a quote; bash stopped sourcing at
+  line 34, so IL_JOB (.), IL_POOL_ROOT, IL_NET_PARENT*, DJ_OPEN_DEADLINE_S (scheduler deadline back to its 9600 s
+  default) and the stage-5 variables were NOT exported for this job (lines 1-33, the numerics env and the net, were).
+  il_rec then used SLURM_JOB_ID as the job folder. bash -n of il.slurm does not parse a sourced file; il_env.sh was never
+  sourced in a test before deployment.
+fix: (running job, no restart; every start-up check had passed) a symlink <DATA>/stage1/runs -> ../28777904/stage1/runs,
+  so il_rec.write_stage_done(<DATA>) and stage 2 find the runs; the stage 2..5b scripts deployed into the job dir are
+  wrappers that export the missing variables before running the owners' scripts. Code: line 34 reworded (no
+  apostrophe); IL_RECORDS_OUT / IL_OOL_FILTER added. Generation deadline 9600 s per segment: the 6 runs are expected
+  to end well inside it (est 30-45 min after the checks).
+rule: every sourced shell file is test-sourced (set -u, dummy required vars) before deployment, and the job dir
+  deploy script refuses a file that fails `bash -n` AND a test source.
