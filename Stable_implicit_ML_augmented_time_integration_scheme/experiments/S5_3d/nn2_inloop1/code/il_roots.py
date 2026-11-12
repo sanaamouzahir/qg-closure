@@ -27,6 +27,7 @@ Commands (env IL_DATA_ROOT = the data root, never hard-coded; <job> = a folder u
   <jax py> -B il_roots.py work   --job J --wid i --nproc P          one worker: solves i, i+P, ... (resumable)
   python   -B il_roots.py finish --job J                            merge drops, counts per cell, stage2/DONE.json LAST
   python   -B il_roots.py list   --job J [--nproc P]                the work split and the expected walls (no jax)
+  <jax py> -B il_roots.py casecheck --job J --flow F            build one flow's case + targets' scheme (preflight)
 Exit: 0 ok (stage2/DONE.json written; solves that raised are recorded and their records counted as drops, up to
 IL_ROOTS_MAX_ERROR_FRAC = 0.05 of the solves); 3 stage 1 not done (timeout); 4 unfinished solves at finish; 5 more
 solves raised than that fraction (no DONE; FAILED_errors.json).  'work' returns 1 when a solve raised."""
@@ -205,6 +206,18 @@ class Backend:
         self.block = self.jax.block_until_ready
 
     def case(self, flow):
+        if self.cases and flow not in self.cases:
+            raise CaseUnavailable("one case per process (nnj.case_of): this worker has %s, asked %s" % (
+                list(self.cases), flow))
+        if getattr(self, "_case_error", None) is not None:   # never rebuild after a failure (the E31 state_dir
+            raise CaseUnavailable(self._case_error)            # patches re-wrap on every attempt -> RecursionError)
+        try:
+            return self._case(flow)
+        except Exception as ex:                                # noqa: BLE001
+            self._case_error = "%s: %s" % (type(ex).__name__, str(ex)[:400])
+            raise
+
+    def _case(self, flow):
         if flow not in self.cases:
             c = self.NJ.case_of(flow, NM.WINDOW)
             if getattr(c, "sfc", None) is None:
@@ -444,6 +457,29 @@ def work_split(paths, nproc):
     return out, load
 
 
+def flow_of(path):
+    """the flow of a stage-1 solve file from its run folder <flow>_N<NNN> (no file read)"""
+    run = os.path.basename(os.path.dirname(os.path.dirname(path)))
+    return run.rsplit("_N", 1)[0]
+
+
+def flow_workers(paths, nproc):
+    """FIX 12 Nov (job 28780482): nnj.case_of allows ONE case per process, so a worker serves ONE flow.  Workers per
+    flow in proportion to the flow's expected wall, >= 1 per flow with work (so the total may exceed nproc when there
+    are more flows than processes).  Returns [(flow, n_workers_of_that_flow)] in flow order."""
+    by = {}
+    for p in paths:
+        by.setdefault(flow_of(p), []).append(exp_wall(read_meta(p)))
+    if not by:
+        return []
+    tot = sum(sum(v) for v in by.values()) or 1.0
+    alloc = {f: max(1, int(round(int(nproc) * sum(v) / tot))) for f, v in by.items()}
+    while sum(alloc.values()) > max(int(nproc), len(alloc)):  # trim the largest allocation first
+        f = max(alloc, key=lambda k: (alloc[k], k))
+        alloc[f] -= 1
+    return sorted(alloc.items())
+
+
 def solve_done(out2, path):
     return os.path.exists(os.path.join(out2, "records", solve_name(path), "DONE.json"))
 
@@ -452,11 +488,30 @@ def err_path(out2, path):
     return os.path.join(out2, "errors", solve_name(path).replace("/", "__") + ".error.json")
 
 
-def work(jd, wid, nproc, be=None, log=say):
+class CaseUnavailable(RuntimeError):
+    """the flow's case cannot be built in this process (a missing input / wiring failure): NOT a per-solve error and
+    NOT a drop -- the worker stops; its solves stay without DONE (finish refuses, rc 4)"""
+
+
+def work(jd, wid, nproc, be=None, log=say, flow=None):
+    """one worker: the solves of ONE flow (flow given; the production path) split over nproc workers of that flow,
+    wid-th share.  The flow's case is built ONCE before the first solve; if that fails the worker stops with rc 2 and
+    writes no per-solve error (FIX 12 Nov, job 28780482: a missing case input was booked as 1,993 solve errors)."""
     out2 = os.path.join(jd, "stage2")
     paths = solve_files(jd)
+    if flow is not None:
+        paths = [p for p in paths if flow_of(p) == flow]
     mine = work_split(paths, nproc)[0][int(wid)]
     be = be or Backend()
+    if flow is not None and hasattr(be, "case") and mine:
+        try:
+            be.case(flow)
+        except BaseException as ex:                            # noqa: BLE001  incl. RecursionError
+            K.wjson(os.path.join(out2, "log", "case_failed_%s_w%s.json" % (flow, wid)),
+                    dict(flow=flow, error="%s: %s" % (type(ex).__name__, str(ex)[:500]), tb=traceback.format_exc()))
+            log("worker %s/%s (%s): the case cannot be built (%s: %s): STOP, no solve touched" % (
+                wid, nproc, flow, type(ex).__name__, str(ex)[:300]))
+            return 2
     rc, n = 0, 0
     for p in mine:
         if solve_done(out2, p):
@@ -582,6 +637,21 @@ def run(jd, nproc, wait_s, log=say):
     os.makedirs(os.path.join(jd, "stage2", "log"), exist_ok=True)
     env = dict(os.environ)
     env.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+    # PREFLIGHT (standing rule, 12 Nov, job 28780482): build EVERY flow's case, one process per flow (nnj: one case
+    # per process), before any per-solve work; a failure stops the stage as a missing input (rc 3), nothing booked
+    flows = sorted({flow_of(p) for p in missing_solves(jd)})
+    bad = []
+    for flow in flows:
+        lp = os.path.join(jd, "stage2", "log", "preflight_case_%s.log" % flow)
+        with open(lp, "a") as lf:
+            r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__), "casecheck", "--job", jd, "--flow",
+                                flow], env=env, stdout=lf, stderr=subprocess.STDOUT).returncode
+        log("preflight: case %s -> rc %d (%s)" % (flow, r, lp))
+        if r != 0:
+            bad.append(flow)
+    if bad:
+        log("preflight FAILED: the case(s) %s cannot be built: STOP before any solve (missing input, not drops)" % bad)
+        return 3
     rounds = []
     P = int(nproc)
     while P >= 1:
@@ -591,38 +661,63 @@ def run(jd, nproc, wait_s, log=say):
         miss = missing_solves(jd)
         if not miss:
             break
-        P = max(1, min(P, len(miss)))
-        log("round %d: %d solves without DONE, %d worker process(es)" % (rnd, len(miss), P))
-        ps = []
-        for i in range(P):
-            lf = open(os.path.join(jd, "stage2", "log", "worker_r%d_w%d.log" % (rnd, i)), "a")
-            ps.append((subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "work", "--job", jd, "--wid",
-                                         str(i), "--nproc", str(P)], env=env, stdout=lf, stderr=subprocess.STDOUT), lf))
-        for pr, lf in ps:
+        fw = flow_workers(miss, max(1, min(P, len(miss))))
+        log("round %d: %d solves without DONE; workers per flow %s" % (rnd, len(miss), fw))
+        ps, case_fail = [], False
+        for flow, nf in fw:
+            for i in range(nf):
+                lf = open(os.path.join(jd, "stage2", "log", "worker_r%d_%s_w%d.log" % (rnd, flow, i)), "a")
+                ps.append((subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "work", "--job", jd,
+                                             "--flow", flow, "--wid", str(i), "--nproc", str(nf)], env=env, stdout=lf,
+                                            stderr=subprocess.STDOUT), lf, flow))
+        for pr, lf, flow in ps:
             rc = pr.wait()
             lf.close()
-            log("round %d worker rc %s" % (rnd, rc))
+            log("round %d worker (%s) rc %s" % (rnd, flow, rc))
+            case_fail = case_fail or rc == 2
+        if case_fail:                                          # a missing input: retry rounds cannot help
+            log("round %d: a flow's case could not be built (stage2/log/case_failed_*.json): no further rounds" % rnd)
+            break
     return finish(jd, log=log)
+
+
+def casecheck(flow, log=say):
+    """build ONE flow's case and its targets' scheme (the stage-2 wiring), nothing else; rc 0 ok, 3 failed"""
+    try:
+        be = Backend()
+        c, fl = be.case(flow)
+        ts = be.G1.make_scheme(be.H, be.NJ, c, NM.PRESET)
+        log("casecheck %s: ok (t0 %r, h_RK3 %r, u0 %s, scheme %s, jf %s)" % (
+            flow, float(c.t0), float(c.h), tuple(c.u0.shape), type(ts).__name__, ts.o.get("jf")))
+        return 0
+    except BaseException as ex:                                # noqa: BLE001
+        log("casecheck %s: FAILED %s: %s | %s" % (flow, type(ex).__name__, str(ex)[:500], traceback.format_exc()))
+        return 3
 
 
 def listing(jd, nproc, log=say):
     paths = solve_files(jd)
-    split, load = work_split(paths, nproc)
-    log("%d stage-1 solves; expected wall per worker (s, measured n2d3 medians at 6 workers/GPU): %s" % (
-        len(paths), [round(x) for x in load]))
+    for flow, nf in flow_workers(paths, nproc):
+        fp = [p for p in paths if flow_of(p) == flow]
+        split, load = work_split(fp, nf)
+        log("%s: %d stage-1 solves, %d workers; expected wall per worker (s, measured n2d3 medians at 6 workers/GPU): "
+            "%s" % (flow, len(fp), nf, [round(x) for x in load]))
     return 0
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for c in ("run", "work", "finish", "list"):
+    for c in ("run", "work", "finish", "list", "casecheck"):
         s = sub.add_parser(c)
         s.add_argument("--job", required=True)
         if c in ("run", "work", "list"):
             s.add_argument("--nproc", type=int, default=6)
         if c == "work":
             s.add_argument("--wid", type=int, required=True)
+            s.add_argument("--flow", default=None)
+        if c == "casecheck":
+            s.add_argument("--flow", required=True)
         if c == "run":
             s.add_argument("--wait-s", type=float, default=0.0)
     a = ap.parse_args(argv)
@@ -630,9 +725,11 @@ def main(argv=None):
     if a.cmd == "run":
         return run(jd, a.nproc, a.wait_s)
     if a.cmd == "work":
-        return work(jd, a.wid, a.nproc)
+        return work(jd, a.wid, a.nproc, flow=a.flow)
     if a.cmd == "finish":
         return finish(jd)
+    if a.cmd == "casecheck":
+        return casecheck(a.flow)
     return listing(jd, a.nproc)
 
 
