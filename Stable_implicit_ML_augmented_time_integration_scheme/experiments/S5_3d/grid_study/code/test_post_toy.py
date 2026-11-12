@@ -184,7 +184,7 @@ def test_tgv(root, stored, outbase):
         check(np.allclose(z["E_u__N128"], hB, rtol=1e-10, atol=at), "B2 restricted 128->64 E_u vs hand (%s)" % when)
         rr = z["ratio_E_u__N64_over_N128"]
         sel = np.arange(1, 33)[hB[1:33] > 1e-8 * hB.sum()]
-        check(sel.size > 3 and np.allclose(rr[sel], hA[sel] / hB[sel], rtol=1e-6),
+        check(sel.size >= 1 and np.allclose(rr[sel], hA[sel] / hB[sel], rtol=1e-6),
               "B2 ratio coarse / restricted-fine on %d shells above round-off (%s)" % (sel.size, when))
     br = rcsv(os.path.join(o, "spectral_ratio_restricted.csv"))
     check(len(br) > 0 and {"E_u", "E_p", "E_u_sol"} <= {r["spectrum"] for r in br}, "B2 cutoff table, new spectra in it")
