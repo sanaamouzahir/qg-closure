@@ -7,8 +7,9 @@ of test_nof (the REAL rhem3 / rhem4 of this tree, preset g10p, marched by the re
 (2) every arm's settings take effect on the live scheme (o / floor_knobs / p4: nof_core.arm_expect_check) and every arm
     runs 2 toy steps instrumented; every recorded key exists, every diag value finite.
 (3) rhem4 wiring: build_scheme_class gives RHEM4 for P / P2 through a driver-like constructor and restores rhem3.RHEM3;
-    P with the option off (no e_piece callable) = arm A bit for bit; P / P2 acting: e_piece / source (law, lagged) /
-    theta-fired recorded per pass, P2's law value = 0.5 x P's; the frozen law file matches its pin.
+    P with the option off (no e_piece callable) = arm A bit for bit; P / P2 acting: e_piece / source ('law_C(t)': the
+    law at EVERY piece's own t0, no lag -- main's ruling 11 Nov) / theta-fired recorded per pass, P2 = 0.5 x P at every
+    piece; the frozen law file matches its pin.
 (4) C2: the correction's per-field mean is removed before it is added (D = d + c - mean(c)); the removed mean and the mean
     after are recorded per net pass; the projection is charged (norm + axpy) and nothing else changes.
 (5) saved states: one toy fallback step saved complete (macro history S, output state, every solve's start / last
@@ -41,7 +42,8 @@ def check(name, cond):
 
 
 def toy_law(scale=1.0, C=2e-5):
-    return K.PieceLaw([0.0, 0.0, float(np.log10(C))], 0.0, 1.0, 1e-9, 1e9, scale=scale, label="toy")
+    # a time-DEPENDENT toy law (log10 C linear in log10 c) so "the law at each piece's own t0" is actually exercised
+    return K.PieceLaw([0.0, -0.5, float(np.log10(C))], 0.0, 1.0, 1e-9, 1e9, scale=scale, label="toy")
 
 
 def arm_opts(arm, law=None):
@@ -182,23 +184,29 @@ def rhem4_checks():
         srcs = sorted(set(p["e_piece_src"] for p in pc))
         res[arm] = (law, rec, sch)
         check("(3) %s: every piece pass has e_piece, its source (%s), test value and threshold = theta e_piece" % (
-            arm, srcs), pc and all(K.fin(p["e_piece"]) and p["e_piece_src"] in ("law", "lagged") and
+            arm, srcs), pc and all(K.fin(p["e_piece"]) and p["e_piece_src"] == "law_C(t)" and
                                     abs(p["theta_thr"] - p["e_piece"]) <= 1e-15 * p["e_piece"] for p in pc))
         th = [p for p in pc if p["theta_fired"]]
         check("(3) %s: theta stops recorded from the pass test (%d), each with |D| <= theta e_piece; recorder's books = "
               "scheme v3cnt n_stop_theta %s" % (arm, len(th), sch.v3cnt.get("n_stop_theta")),
               all(p["stop"] == "theta" and p["D"] <= p["e_piece"] for p in th) and
               len(th) == int(sch.v3cnt.get("n_stop_theta", 0)))
-        check("(3) %s: the law was asked once per piece (%d calls, %d pieces), sources law + lagged %s" % (
+        check("(3) %s: the law was asked once per piece (%d calls, %d pieces), every source 'law_C(t)' %s" % (
             arm, len(law.log), sum(1 for s in rec.solves if s["kind"] == "piece"),
             sorted(set(x["src"] for x in law.log))), len(law.log) == sum(1 for s in rec.solves if s["kind"] == "piece")
-            and law.log[0]["src"] == "law")
-        lg = [x for x in law.log if x["src"] == "lagged"]
-        check("(3) %s: lagged e = prev_e (h / prev_h)^5 (%d lagged)" % (arm, len(lg)),
-              all(abs(x["e"] - x["prev_e_piece"] * (x["h"] / x["prev_h"]) ** 5) <= 1e-15 * x["e"] for x in lg))
-    lp, lp2 = res["P"][0].log[0], res["P2"][0].log[0]
-    check("(3) P2's law value = 0.5 x P's at the same piece (%r vs %r)" % (lp2["e_law"], lp["e_law"]),
-          lp["t0"] == lp2["t0"] and lp["h"] == lp2["h"] and abs(lp2["e_law"] - 0.5 * lp["e_law"]) <= 1e-16)
+            and all(x["src"] == "law_C(t)" for x in law.log))
+        nprev = sum(1 for x in law.log if x["prev_e_piece"] is not None)
+        sc = K.DIAG_ARMS[arm]["law_scale"]
+        check("(3) %s: EVERY piece (incl. %d with a previous accepted piece) gets scale C(c(t0)) (h/h_RK3)^5 at its own "
+              "t0 -- no lag; C differs across pieces (%d distinct)" % (arm, nprev, len(set(x["C"] for x in law.log))),
+              nprev > 0 and len(set(x["C"] for x in law.log)) > 1 and
+              all(abs(x["e"] - sc * law.C((x["t0"] - law.T0) / law.h_rk3)[0] * (x["h"] / law.h_rk3) ** 5) <= 1e-15 * x["e"]
+                  and x["e"] == x["e_law"] for x in law.log))
+    lp, lp2 = res["P"][0], res["P2"][0]
+    check("(3) P2 = 0.5 x P: at every piece time t0, P2's e = 0.5 C(t0) h^5 (%d P2 pieces)" % len(lp2.log),
+          lp2.log and all(abs(x["e"] - 0.5 * lp.C((x["t0"] - lp.T0) / lp.h_rk3)[0] * (x["h"] / lp.h_rk3) ** 5)
+                          <= 1e-15 * x["e"] for x in lp2.log))
+    check("(3) e_piece is absolute (no division by nu): div_nu False on P and P2", not lp.div_nu and not lp2.div_nu)
     law, rec = K.load_piece_law(NOF.PIECE_LAW, "KHr_64", NOF.PIECE_LAW_SHA256)
     check("(3) frozen law nof_piece_law.json matches its pin (%s); KH C(1000) = %.4g (check 5: ~2.4e-15)" % (
         rec["sha256"][:12], law.C(1000.0)[0]), 1.5e-15 < law.C(1000.0)[0] < 4e-15)

@@ -325,7 +325,7 @@ def run(a):
         row["p4_counters"] = dict(getattr(sch, "p4cnt", {}) or {})
         if law is not None:
             row["piece_law"] = dict(law_rec, describe=law.describe(), n_calls=len(law.log),
-                                    n_law=sum(1 for x in law.log if x["src"] == "law"),
+                                    n_law=sum(1 for x in law.log if x["src"] == "law_C(t)"),
                                     n_lagged=sum(1 for x in law.log if x["src"] == "lagged"),
                                     n_clamped=sum(1 for x in law.log if x["clamped"]))
             K.write_csv(os.path.join(d, "piece_law_calls.csv"), law.log, K.LAW_COLS)
