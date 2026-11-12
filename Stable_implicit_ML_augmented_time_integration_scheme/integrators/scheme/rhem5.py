@@ -1,0 +1,77 @@
+"""integrators.scheme.rhem5 -- rhem4.RHEM4 + the in-loop round-1 per-member gate (Sanaa 12 Nov, SPEC inloop1 section 3).
+rhem3.py and rhem4.py are NOT touched; this module subclasses RHEM4 and overrides ONLY _v3_net and _v3_hook_pass.
+
+Option (popped here, never seen by RHEM4 / RHEM3's option check):
+    il_gate        'off' (DEFAULT) | 'on'.  'off': the class IS rhem4.RHEM4 (both overrides delegate; bit-identical,
+                   tested).  'on': the net is called on a pass only when the recorded q_phi (rhem3's gate secant q_gate,
+                   = |d_k + c_(k-1)| / |D_(k-1)| after a net pass, |d_k| / |d_(k-1)| after a plain pass) lies in the
+                   member's range:
+                       full step          pass_gate < q_phi <= il_gate_full_max   (0.2, 2.5]
+                       piece (any size)   pass_gate < q_phi <= il_gate_piece_max  (0.2, 1.1]
+                   The lower limit is rhem3's own (min(1, q_gate) > pass_gate, pass_gate 0.2 under g10p), the pass >= 2
+                   rule is rhem3's own (v21_cross_l: no clean secant before pass 2), the plain-Phi pre-tests come first
+                   (rhem3 order).  The upper limit is RHEM4's G1 test (qg > limit -> no net call), with the limit set
+                   per call from the member (full / piece) and restored afterwards.  Outside the range: plain pass.
+    il_gate_full_max   2.5 (DEFAULT)
+    il_gate_piece_max  1.1 (DEFAULT)
+Needs g1_gate_max None (the two upper limits are one mechanism).
+Record only (switch on): the pass_hook 'pass' event carries il_member ('full' | 'piece'), il_gate_max (the limit used)
+and g1_gate_hi (True when the upper limit closed the gate: nof_core's g1_net_skipped column).  Counters self.ilcnt.
+Factory: build(prob, **kw) -> RHEM5."""
+import math
+
+from integrators.scheme import rhem4 as R4
+
+_BASE = R4.RHEM4            # bound at import: a driver may rebind R4.RHEM4 to RHEM5 (nof's "rhem4" arm class)
+IL_OPTIONS = {"il_gate": "off", "il_gate_full_max": 2.5, "il_gate_piece_max": 1.1}
+
+
+class RHEM5(_BASE):
+    """rhem4.RHEM4 + the per-member q_phi gate (il_gate).  See the module docstring."""
+
+    def __init__(self, prob, **opts):
+        il = {k: opts.pop(k) for k in list(opts) if k in IL_OPTIONS}
+        self.il = dict(IL_OPTIONS, **il)
+        assert self.il["il_gate"] in ("off", "on"), self.il["il_gate"]
+        self.il["il_gate_full_max"] = float(self.il["il_gate_full_max"])
+        self.il["il_gate_piece_max"] = float(self.il["il_gate_piece_max"])
+        for k in ("il_gate_full_max", "il_gate_piece_max"):
+            assert math.isfinite(self.il[k]) and self.il[k] > 0.0, (k, self.il[k])
+        self.ilcnt = {"n_calls_full": 0, "n_calls_piece": 0, "n_hi_full": 0, "n_hi_piece": 0}
+        self._il_last = None
+        _BASE.__init__(self, prob, **opts)
+        if self.il["il_gate"] == "on":
+            assert self.d2["g1_gate_max"] is None, ("il_gate needs g1_gate_max None", self.d2["g1_gate_max"])
+        self.il_knobs = dict(self.il, pass_gate=float(self.o["pass_gate"]))
+
+    def _v3_net(self, it, d, nd, u, un, h, nv, fresh, piece, slog=None, pre_thr=None, pre_floor=None):
+        if self.il["il_gate"] != "on":
+            return _BASE._v3_net(self, it, d, nd, u, un, h, nv, fresh, piece, slog=slog, pre_thr=pre_thr,
+                                    pre_floor=pre_floor)
+        lim = self.il["il_gate_piece_max"] if piece else self.il["il_gate_full_max"]
+        keep, n0 = self.d2["g1_gate_max"], self.d2cnt["n_g1_skip"]
+        self.d2["g1_gate_max"] = lim
+        try:
+            out = _BASE._v3_net(self, it, d, nd, u, un, h, nv, fresh, piece, slog=slog, pre_thr=pre_thr,
+                                   pre_floor=pre_floor)
+        finally:
+            self.d2["g1_gate_max"] = keep
+        mem = "piece" if piece else "full"
+        hi = self.d2cnt["n_g1_skip"] > n0
+        self.ilcnt["n_hi_" + mem] += int(hi)
+        self.ilcnt["n_calls_" + mem] += int(bool(out[2].get("net_on")))
+        out[2].update(il_member=mem, il_gate_max=lim)
+        self._il_last = dict(member=mem, lim=lim, hi=bool(hi))
+        return out
+
+    def _v3_hook_pass(self, kind, it, uk, d, D, nds, nu, qs, act, test, ninfo, nv, nd_d, nD, qD):
+        ev = _BASE._v3_hook_pass(self, kind, it, uk, d, D, nds, nu, qs, act, test, ninfo, nv, nd_d, nD, qD)
+        if self.il["il_gate"] == "on" and ninfo is not None:     # record only
+            ev["il_member"] = ninfo.get("il_member")
+            ev["il_gate_max"] = ninfo.get("il_gate_max")
+            ev["g1_gate_hi"] = bool(ninfo.get("g1_gate_hi", False))
+        return ev
+
+
+def build(prob, **kw):
+    return RHEM5(prob, **kw)
