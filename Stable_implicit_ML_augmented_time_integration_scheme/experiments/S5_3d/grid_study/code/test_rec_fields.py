@@ -13,6 +13,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import rec_fields as rf  # noqa: E402
 import toy_fixture as tf  # noqa: E402
+import grid_study as gs  # noqa: E402
 
 G, R = tf.GAS_TRUTH
 MU, K0 = 1e-6, 3e-3
@@ -38,8 +39,11 @@ def test_meta_complete():
     for case, toy in (("TG", tf.toy_tg_state), ("KH", tf.toy_kh_state)):
         fn, meta = rec(16, case)
         out = fn(toy(16))
-        assert set(out) == set(meta["units"]) == set(meta["cadence"]), set(out) ^ set(meta["units"])
-        assert sorted(sum(meta["items"].values(), [])) == sorted(out)
+        ext = set(meta["external"])
+        assert not (set(out) & ext), set(out) & ext                    # no duplicate of grid_study's spectra.npz keys
+        assert ext == set(gs.SHELL_KEYS) | set(gs.SHELL_SCALARS) | {"meta_mode_count"}
+        assert set(out) | ext == set(meta["units"]) == set(meta["cadence"]), (set(out) | ext) ^ set(meta["units"])
+        assert sorted(sum(meta["items"].values(), [])) == sorted(set(out) | ext)
         assert len(meta["items"]) + len(meta["missing"]) == 9
         for k, a in out.items():
             a = np.asarray(a)
@@ -111,7 +115,9 @@ def test_parseval_and_split():
     N = 32
     fn, _ = rec(N, "TG")
     u = tf.toy_tg_state(N, broken=0.02)
-    o = fn(u)
+    o = dict(fn(u))
+    grid = gs.shell_grid(np, N)                       # the shell spectra the run writes (grid_study, imported)
+    o.update(gs.shell_spectra(np, u, G, R, grid), mode_count=gs.mode_count(np, grid))
     rho, v, p, T = prim(u)
     e = 0.5 * np.mean(np.sum(v * v, axis=0))
     assert abs(o["E_u"].sum() - e) < 1e-13 * e

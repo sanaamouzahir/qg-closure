@@ -11,7 +11,9 @@ case = the FAMILY, "TG" or "KH" ("TGV" / "TGC" map to "TG").  params (never hard
 rho0=1.0, y_layers=(0.25, 0.75), V0=0.35, L_ref=1/(2 pi), delta=0.03 (KH tanh half-thickness; delta_omega = 2 delta),
 hist_ranges=None (dict name -> (lo, hi) overriding the config-derived ranges).
 meta = {"units": {key: units}, "cadence": {key: "tier3"}, "static": {name: array}, "static_units": {name: units},
-        "notes": {topic: text}, "items": {spec item id: [keys]}, "missing": {item id: reason}}.  Every key of out is in meta["units"] and meta["cadence"].
+        "notes": {topic: text}, "items": {spec item id: [keys]}, "missing": {item id: reason}, "external": [keys]}.
+Every key of out is in meta["units"] and meta["cadence"]; units/cadence/items also list meta["external"] = the shell
+spectra keys (gs.SHELL_KEYS + gs.SHELL_SCALARS) and meta_mode_count, which grid_study.make_diag writes, not fn.
 
 Population: every cell of the periodic unit box (no mask exists for these cases).
 Units: code units of the case JSON (box length 1).  Legend: M mass, L length, t time, K temperature.
@@ -114,7 +116,6 @@ def make_field_recorder(xp, N, gas, mu, kappa0, case, **params):
     HR = hist_ranges(fam, gas, P)
     h = N // 2
     is_np = getattr(xp, "__name__", "") == "numpy"
-    mc_x = gs.mode_count(xp, grid)
 
     def d(a, ax):
         return (xp.roll(a, -1, axis=ax) - xp.roll(a, 1, axis=ax)) / (2.0 * dx)
@@ -149,9 +150,8 @@ def make_field_recorder(xp, N, gas, mu, kappa0, case, **params):
         c = xp.sqrt(g * p / rho)
         mach = xp.sqrt(xp.sum(vel * vel, axis=0)) / c
         out = {}
-        # ---- C3 shell spectra (all from grid_study.shell_spectra)
-        out.update(gs.shell_spectra(xp, u, g, R, grid))
-        out["mode_count"] = mc_x
+        # ---- C3 shell spectra: NOT emitted here; grid_study.make_diag already writes every key of
+        # gs.SHELL_KEYS + gs.SHELL_SCALARS (and meta_mode_count) to the same spectra.npz (no FFTs computed twice)
         # ---- C3 1-D spectra along x and z at interpolated heights
         for y, (j0, j1, w) in zip(heights, hw):
             t = _tag(y)
@@ -252,7 +252,9 @@ def make_field_recorder(xp, N, gas, mu, kappa0, case, **params):
         return out
 
     # ---------------------------------------------------------------- meta (units and cadence for every key)
-    units = dict(SHELL_UNITS, mode_count="modes per shell (sums to N^3)")
+    EXTERNAL = tuple(gs.SHELL_KEYS) + tuple(gs.SHELL_SCALARS) + ("meta_mode_count",)
+    assert set(gs.SHELL_KEYS) | set(gs.SHELL_SCALARS) == set(SHELL_UNITS), "SHELL_UNITS out of step with grid_study"
+    units = dict(SHELL_UNITS, meta_mode_count="modes per shell (sums to N^3)")
     for y in heights:
         for nm in PRIM:
             for a in ("x", "z"):
@@ -310,7 +312,9 @@ def make_field_recorder(xp, N, gas, mu, kappa0, case, **params):
         derivatives="2nd-order central differences, periodic, for omega, theta, grad u, grad T and d/dy of profiles",
         shell_spectra="grid_study.shell_spectra (imported): velocity E_u, sqrt(rho) u E_sqrtrho_u, solenoidal E_u_sol, "
                       "dilatational E_u_dil, rho, p, T, entropy s = c_v ln(p/rho^gamma) E_entropy, momentum E_mom; "
-                      "mode count per shell in static mode_count",
+                      "mode count per shell in static mode_count.  These keys (meta['external']) are WRITTEN BY "
+                      "grid_study.make_diag into the same spectra.npz, not by fn; they are listed in units, cadence "
+                      "and items so the manifest ticks C3.spectra3d / C3.modecount",
         spectra_1d="E1x / E1z: one-sided (weights 1, 2, ..., 2, 1) so sum over k = mean square over the plane; "
                    "k = 0 kept (holds the line mean); averaged over z (E1x) or x (E1z); fields rho u v w p T",
         y_interpolation="heights %s; linear interpolation between the two cell-centre rows y_j = (j+1/2)/N straddling "
@@ -339,7 +343,7 @@ def make_field_recorder(xp, N, gas, mu, kappa0, case, **params):
                      "called without fu",
         family=fam, params={k: (list(v) if isinstance(v, tuple) else v) for k, v in P.items()})
     ks = list(units)
-    items = {"C3.spectra3d": [k for k in ks if k in SHELL_UNITS], "C3.modecount": ["mode_count"],
+    items = {"C3.spectra3d": [k for k in ks if k in SHELL_UNITS], "C3.modecount": ["meta_mode_count"],
              "C3.spectra1d": [k for k in ks if k.startswith("E1")], "C3.slices": [k for k in ks if k.startswith("slice_")],
              "C3.hist": [k for k in ks if k.startswith("hist_")]}
     missing = {}
@@ -354,7 +358,7 @@ def make_field_recorder(xp, N, gas, mu, kappa0, case, **params):
         missing["C5.mirror"] = "not applicable: Taylor-Green item, this run is the KH family"
     assert sorted(sum(items.values(), [])) == sorted(ks)
     meta = dict(units=units, cadence=cadence, static=static, static_units=static_units, notes=notes, items=items,
-                missing=missing)
+                missing=missing, external=list(EXTERNAL))
     if not is_np:
         import jax
         return jax.jit(fn), meta
