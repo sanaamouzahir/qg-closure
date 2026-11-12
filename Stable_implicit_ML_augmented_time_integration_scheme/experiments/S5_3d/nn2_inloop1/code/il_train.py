@@ -314,6 +314,18 @@ def install_projected_selection(net):
     return key
 
 
+def vchunk_setting():
+    """IL_VCHUNK (Sanaa 12 Nov, job 28873864 GPU OOM): the validation chunk of the selection sum (n2v2_train
+    val_loss_overlap's vchunk); unset = 256, the n2v2_train default (behaviour unchanged).  Only how the sum is chunked
+    changes, never its terms."""
+    v = (os.environ.get("IL_VCHUNK") or "").strip()
+    if not v:
+        return 256
+    if not v.isdigit() or int(v) < 1:
+        raise Refused("REFUSED: IL_VCHUNK=%r: a positive integer" % v)
+    return int(v)
+
+
 # ------------------------------------------------------------------------------------------------ memmaps
 def build_memmap(dst, name, recs, consts4, ex_spec, column, sigma, loss):
     """n2v2_train.build_memmap with C (n, 7) (the 4 constants + the 3 extra) and the per-row net sha in the ids;
@@ -504,14 +516,16 @@ def train(roots_out, roots_loop, parent_dir, out, name, epochs, lr, every=5, off
     net = Mo.load_net(parent_dir)
     net.set_params(P0)
     install_projected_selection(net)
-    pv0 = TR.net_val_loss_w(net, Gv)                              # projected: the parent's epoch-0 selection value
+    vchunk = vchunk_setting()
+    pv0 = TR.net_val_loss_w(net, Gv, vchunk=vchunk)               # projected: the parent's epoch-0 selection value
     zv = TR.zero_val(Gv)
     print("il_train %s: parent %s (sha %s, cin %d); fit %d records / %d steps, select %d / %d (%s); per net %s; per "
           "source %s; excluded %s" % (name, parent_dir, psha[:16], IN.CIN, len(g["fit"]), g["n_steps"]["fit"],
                                       len(g["stop"]), g["n_steps"]["stop"], g["split_rule"], g["per_net"],
                                       g["per_source"], g["excluded"]), file=log, flush=True)
     print("il_train %s: extra inputs mu %s sd %s; loss E (training unprojected; selection projected); parent epoch-0 "
-          "selection %.6e, zero net %.6e; lr %g epochs %d" % (name, mu.tolist(), sd.tolist(), pv0, zv, lr, epochs),
+          "selection %.6e, zero net %.6e; lr %g epochs %d; vchunk %d" % (name, mu.tolist(), sd.tolist(), pv0, zv, lr,
+                                                                         epochs, vchunk),
           file=log, flush=True)
     sp = state_path(d)
     os.makedirs(os.path.dirname(sp), exist_ok=True)
@@ -521,7 +535,7 @@ def train(roots_out, roots_loop, parent_dir, out, name, epochs, lr, every=5, off
             name, _next_ep(sp) - 1, int(stop_after)), file=log, flush=True)   # a requeued 4a never runs an extra epoch
     else:
         r = TR.fit_overlap(net, G, Gv, epochs, lr=lr, seed=seed, log=log, state_path=sp,
-                           stop_after=stop_after, parent_sha=psha, init_kind="warm", loss_e=True)
+                           stop_after=stop_after, parent_sha=psha, init_kind="warm", loss_e=True, vchunk=vchunk)
     stage = None
     if r is None:                                                 # stop_after: the best of the epochs run so far
         if not snapshot:
