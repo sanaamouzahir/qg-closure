@@ -14,7 +14,8 @@ Split (spec s5, s8b): by WHOLE STEP.  Step key = (case, N, step) -- every pass o
   labels (train / select / test_rung / test_both) are ignored (s8f: no held-out step count in round 1).
 Eligibility (selection on inputs only, s4): structural only -- format n2v2-record-4, usable, the target column present,
   k <= KMAX, a q_phi (q_select) for the weight, the 3 extra inputs buildable exactly.  In-loop records: no other filter
-  (the generator's gate is the selection).  Out-of-loop records: IL_OOL_FILTER none (default: "all 2,608 eligible") |
+  (the generator's gate is the selection).  Out-of-loop records: IL_OOL_FILTER round1 (default, Sanaa 12 Nov: plain floor pre-test + member q_phi caps; the
+  relative pre-test is not applied: no e_ref stored) | none (structural only) |
   v21 (n2v2_data.train_filter: clean-q gate 0.2 + Picard-floor drop, the old rule).  Every exclusion is counted per reason.
 Net: warm start from the EXTENDED unmarked net (il_net.extend of 8ddd6f83): its weights, its 4 constants and its sigma.
   The 3 extra channels are standardised by the mean / std + 1e-12 of the FIT records (the 4 constants' own rule);
@@ -51,7 +52,13 @@ from ml3d.g7 import models as Mo  # noqa: E402
 ENV = ("IL_RECORDS_OUT", "IL_RECORDS_LOOP", "IL_PARENT", "IL_PARENT_SHA256", "IL_OUT", "IL_NAME", "IL_EPOCHS", "IL_LR",
        "IL_SELECT_EVERY", "IL_SELECT_OFFSET", "IL_OOL_FILTER", "IL_COLUMN", "N2V2_SOLVER_WEIGHTS",
        "N2V2_SOLVER_WEIGHTS_SHA256")
-OOL_FILTERS = ("none", "v21")
+OOL_FILTERS = ("round1", "none", "v21")
+# round 1 (Sanaa 12 Nov) on the STORED out-of-loop records: drop where a plain pre-test would have fired, apply the
+# member q_phi caps of the generation gate.  Floors = rhem3.PRESETS['g10p'] newton_tol (full) / piece_floor (pieces)
+# (test_il_train checks them against rhem3).  The RELATIVE pre-test (full steps, k >= 2, F(q_phi) |d_k| <= theta e_ref)
+# is NOT applied: the stored records carry no e_ref (STOP, reported; never guessed).
+R1_FLOOR = {"full": 3.0e-10, "piece": 3.0e-10}
+R1_QCAP = {"full": (0.2, 2.5), "piece": (0.2, 1.1)}       # lo < q_phi <= hi
 NC = 4 + IN.NEXTRA                                                # constant channels: the 4 + the 3 extra
 SPLIT_RULE = ("by whole step: key (case, N, step); select iff step %% %d == %d, else fit; every pass of a step "
               "(full attempt + pieces) in one set; old split labels ignored")
@@ -136,6 +143,10 @@ def eligible(sc, column, ool_filter):
         return False, "k > kmax"
     if V.q_select(s2) is None:
         return False, "no q_phi"
+    if not V.is_loop(s2) and ool_filter == "round1":
+        why = round1_drop(s2)
+        if why:
+            return False, "round1: " + why
     if not V.is_loop(s2) and ool_filter == "v21":
         ok, why = V.train_filter(s2)
         if not ok:
@@ -148,7 +159,36 @@ def eligible(sc, column, ool_filter):
     return True, "ok"
 
 
-def gather(roots_out, roots_loop, column, every=5, offset=0, ool_filter="none"):
+def member_of(sc):
+    return "full" if sc.get("v2kind") == "att" else "piece"
+
+
+def round1_drop(sc):
+    """the round-1 drop reason of a stored out-of-loop record ('' = kept): plain floor pre-test |d_k| <= floor nu (nd =
+    the stored |d_k|, net off so d = D; nu = the stored 1 + |u^P|), member q_phi cap (q_phi = q_clean)"""
+    m = member_of(sc)
+    why = []
+    nd, nu = sc.get("nd"), sc.get("nu")
+    if nd is None or nu is None:
+        raise Refused("REFUSED: round1 filter: record %s has no nd / nu" % IN._rid(sc))
+    if float(nd) <= R1_FLOOR[m] * float(nu):
+        why.append("floor pre-test")
+    q = V.q_select(sc)
+    lo, hi = R1_QCAP[m]
+    if q is None or not (lo < float(q) <= hi):
+        why.append("q_phi cap")
+    return " + ".join(why)
+
+
+def cell_of(sc):
+    """the s6 cell: flow x member x size (dt, dt/2, ...) x pass (2, 3, >=4) x third of the window"""
+    r = int(IN.extra_raw_of_scalars(sc)[2])
+    k = int(sc["k"])
+    return "%s|%s|%s|%s|third%s" % (sc.get("case"), member_of(sc), "dt" if r == 0 else "dt/%d" % (2 ** r),
+                                     "k2" if k == 2 else ("k3" if k == 3 else "k>=4"), sc.get("third"))
+
+
+def gather(roots_out, roots_loop, column, every=5, offset=0, ool_filter="round1"):
     """the merged record list and its split: dict(fit, stop, excluded, per_source, per_net, steps)"""
     if ool_filter not in OOL_FILTERS:
         raise Refused("REFUSED: IL_OOL_FILTER=%r: one of %s" % (ool_filter, OOL_FILTERS))
@@ -157,7 +197,7 @@ def gather(roots_out, roots_loop, column, every=5, offset=0, ool_filter="none"):
         allr += [(f, sc, "out_of_loop") for f, sc in list_dir_records(r)]
     for r in roots_loop:
         allr += [(f, sc, "in_loop") for f, sc in list_dir_records(r)]
-    fit, stop, exc = [], [], {}
+    fit, stop, exc, dcell = [], [], {}, {}
     per_net, per_src = {}, {}
     steps = {"fit": set(), "stop": set()}
     for f, sc, src in allr:
@@ -170,6 +210,9 @@ def gather(roots_out, roots_loop, column, every=5, offset=0, ool_filter="none"):
         if not ok:
             k_ = "%s | %s" % (src, why)
             exc[k_] = exc.get(k_, 0) + 1
+            if why.startswith("round1"):
+                c_ = dcell.setdefault(cell_of(sc), {})
+                c_[why] = c_.get(why, 0) + 1
             continue
         s2 = dict(loopified(sc), il_net_sha=sha, il_source=src)
         sel = in_select(s2, every, offset)
@@ -179,7 +222,10 @@ def gather(roots_out, roots_loop, column, every=5, offset=0, ool_filter="none"):
         for d_, key in ((per_net, sha), (per_src, src)):
             e = d_.setdefault(key, dict(fit=0, stop=0))
             e[part] += 1
-    return dict(fit=fit, stop=stop, excluded=exc, per_net=per_net, per_source=per_src, n_read=len(allr),
+    return dict(fit=fit, stop=stop, excluded=exc, dropped_per_cell=dict(sorted(dcell.items())),
+                round1_relative_pretest=("NOT applied: the stored out-of-loop records carry no e_ref (and no theta); "
+                                         "STOP reported, not guessed") if ool_filter == "round1" else None,
+                per_net=per_net, per_source=per_src, n_read=len(allr),
                 n_steps=dict(fit=len(steps["fit"]), stop=len(steps["stop"])),
                 split_rule=SPLIT_RULE % (int(every), int(offset)))
 
@@ -390,8 +436,42 @@ def ensure_zm(d):
     return zd
 
 
-def train(roots_out, roots_loop, parent_dir, out, name, epochs, lr, every=5, offset=0, ool_filter="none",
-          column=NM.TARGET_COLUMN, parent_sha=None, seed=NM.SEED, log=sys.stdout, stop_after=None):
+def state_path(d):
+    """the fit state: IL_STATE_DIR (shared by stages 4a and 4b) when set, else <model dir>/state"""
+    return os.path.join(env("IL_STATE_DIR") or os.path.join(d, "state"), "fit_state.pkl")
+
+
+def _next_ep(sp):
+    """the next epoch of a fit state (0 = none); a finished (patience / all epochs) state counts as unlimited -> the
+    fit is called and returns its best normally"""
+    import pickle
+    if not os.path.exists(sp):
+        return 0
+    with open(sp, "rb") as fh:
+        S = pickle.load(fh)
+    return -1 if S.get("done") else int(S["next_ep"])
+
+
+def best_of_state(sp, net, epochs):
+    """stage 4a: the fit stopped by stop_after; the BEST-selection checkpoint of the epochs run so far, from the fit
+    state (fit_overlap keeps best = (val, epoch, params) every epoch); net gets those params.  Returns ((best, ep, hist),
+    stage record)"""
+    import pickle
+    from ml3d.g7 import train as T
+    with open(sp, "rb") as fh:
+        S = pickle.load(fh)
+    if S["best"][2] is None:
+        raise Refused("REFUSED: %s holds no best checkpoint" % sp)
+    net.set_params(T._unflat([np.asarray(a) for a in S["best"][2]]))
+    hist = [tuple(h) for h in S["hist"]]
+    return (float(S["best"][0]), int(S["best"][1]), hist), dict(
+        epochs_run=int(S["next_ep"]), epochs_planned=int(epochs), state=sp,
+        rule="best-selection checkpoint of epochs 0..%d of the %d-epoch fit (stage 4a); the fit resumes from this "
+             "state to %d epochs (stage 4b)" % (int(S["next_ep"]) - 1, int(epochs), int(epochs)))
+
+
+def train(roots_out, roots_loop, parent_dir, out, name, epochs, lr, every=5, offset=0, ool_filter="round1",
+          column=NM.TARGET_COLUMN, parent_sha=None, seed=NM.SEED, log=sys.stdout, stop_after=None, snapshot=False):
     """the round-1 fit (see the module docstring); returns the saved manifest (None when stop_after left early)"""
     IN.activate()                                                 # bit-identical first layer of the cin-26 net
     _patch_tr()
@@ -433,11 +513,20 @@ def train(roots_out, roots_loop, parent_dir, out, name, epochs, lr, every=5, off
     print("il_train %s: extra inputs mu %s sd %s; loss E (training unprojected; selection projected); parent epoch-0 "
           "selection %.6e, zero net %.6e; lr %g epochs %d" % (name, mu.tolist(), sd.tolist(), pv0, zv, lr, epochs),
           file=log, flush=True)
-    os.makedirs(os.path.join(d, "state"), exist_ok=True)
-    r = TR.fit_overlap(net, G, Gv, epochs, lr=lr, seed=seed, log=log, state_path=os.path.join(d, "state", "fit_state.pkl"),
-                       stop_after=stop_after, parent_sha=psha, init_kind="warm", loss_e=True)
-    if r is None:
-        return None
+    sp = state_path(d)
+    os.makedirs(os.path.dirname(sp), exist_ok=True)
+    r = None
+    if snapshot and stop_after is not None and _next_ep(sp) > int(stop_after):
+        print("il_train %s: the state already holds epochs 0..%d (>= the stage's %d): no further epoch" % (
+            name, _next_ep(sp) - 1, int(stop_after)), file=log, flush=True)   # a requeued 4a never runs an extra epoch
+    else:
+        r = TR.fit_overlap(net, G, Gv, epochs, lr=lr, seed=seed, log=log, state_path=sp,
+                           stop_after=stop_after, parent_sha=psha, init_kind="warm", loss_e=True)
+    stage = None
+    if r is None:                                                 # stop_after: the best of the epochs run so far
+        if not snapshot:
+            return None
+        r, stage = best_of_state(sp, net, epochs)
     best, ep, hist = r
     if not (math.isfinite(best) and math.isfinite(zv)):
         raise Refused("REFUSED: best val %r / zero val %r not finite; nothing saved" % (best, zv))
@@ -457,8 +546,11 @@ def train(roots_out, roots_loop, parent_dir, out, name, epochs, lr, every=5, off
         data=dict(records_out=list(roots_out), records_loop=list(roots_loop), n_read=g["n_read"], n_fit=len(g["fit"]),
                   n_stop=len(g["stop"]), n_steps=g["n_steps"], split_rule=g["split_rule"], per_net=g["per_net"],
                   per_source=g["per_source"], excluded=g["excluded"], ool_filter=ool_filter, column=column,
+                  dropped_per_cell=g["dropped_per_cell"], round1_relative_pretest=g["round1_relative_pretest"],
                   merge="records of different generating nets and of the net-off base set merged by design; each row's "
                         "net sha in the memmap ids"),
+        il_stage=stage or dict(epochs_run=len(hist), epochs_planned=epochs, rule="the fit ended (all epochs or patience)",
+                               state=sp),
         best_val=best, best_epoch=ep, zero_net_val=zv, parent_val_epoch0=pv0, history=hist, epochs=epochs, lr=lr,
         seed=seed, init_kind="warm", round="in-loop round 1 (il_train)", complete=True,
         date=time.strftime("%Y-%m-%d %H:%M"), gpu_determinism=TR.xla_record())
@@ -478,12 +570,13 @@ def main(argv):
         rl = [os.path.join(env("IL_JOB"), "stage2", "records")]
         os.environ["IL_RECORDS_LOOP"] = rl[0]
     every, offset = int(env("IL_SELECT_EVERY", 5)), int(env("IL_SELECT_OFFSET", 0))
-    col, oolf = env("IL_COLUMN", NM.TARGET_COLUMN), env("IL_OOL_FILTER", "none")
+    col, oolf = env("IL_COLUMN", NM.TARGET_COLUMN), env("IL_OOL_FILTER", "round1")
     if cmd == "list":
         g = gather(ro, rl, col, every, offset, oolf)
         print(json.dumps(dict(n_read=g["n_read"], n_fit=len(g["fit"]), n_stop=len(g["stop"]), n_steps=g["n_steps"],
                               per_net=g["per_net"], per_source=g["per_source"], excluded=g["excluded"],
-                              split_rule=g["split_rule"], split_bad=check_split(g["fit"], g["stop"], every, offset)),
+                              dropped_per_cell=g["dropped_per_cell"],
+                              round1_relative_pretest=g["round1_relative_pretest"], split_rule=g["split_rule"], split_bad=check_split(g["fit"], g["stop"], every, offset)),
                          indent=1))
         return 0
     if cmd != "train":
@@ -494,23 +587,25 @@ def main(argv):
     epochs = int(env("IL_EPOCHS", max(NM.EPOCHS // T.WARM_EPOCH_DIV, 1)))
     lr = float(env("IL_LR", T.LR / T.WARM_LR_DIV))
     so = env("IL_STOP_AFTER")
-    job = env("IL_JOB")
-    if job:                                                       # the lead's stage interface
-        wait_done(os.path.join(job, "stage3", "DONE.json"), float(env("IL_WAIT_S", 0)))
+    wf = env("IL_WAIT_FOR")                                       # the previous stage's DONE marker (stage scripts)
+    if wf:
+        wait_done(wf, float(env("IL_WAIT_S", 0)))
     m = train(ro, rl, env("IL_PARENT"), env("IL_OUT"), env("IL_NAME"), epochs, lr, every, offset, oolf, col,
-              parent_sha=env("IL_PARENT_SHA256"), stop_after=(int(so) if so else None))
-    if m is not None and job:                                     # stage 4 done: written LAST (after the model dirs)
+              parent_sha=env("IL_PARENT_SHA256"), stop_after=(int(so) if so else None), snapshot=bool(so))
+    dp = env("IL_DONE")
+    if m is not None and dp:                                      # the stage's DONE: written LAST (after the model dirs)
         d = model_dir(env("IL_OUT"), env("IL_NAME"))
         done = dict(model=d, model_zm=d + "_zm", weights_sha256=m["weights_sha256"],
                     weights_sha256_zm=Mo.load_manifest(d + "_zm")["weights_sha256"], best_val=m["best_val"],
                     best_epoch=m["best_epoch"], parent_val_epoch0=m["parent_val_epoch0"], zero_net_val=m["zero_net_val"],
-                    n_fit=m["data"]["n_fit"], n_stop=m["data"]["n_stop"], per_net=m["data"]["per_net"],
+                    il_stage=m.get("il_stage"), n_fit=m["data"]["n_fit"], n_stop=m["data"]["n_stop"],
+                    per_net=m["data"]["per_net"], excluded=m["data"]["excluded"],
+                    dropped_per_cell=m["data"].get("dropped_per_cell"),
                     utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-        os.makedirs(os.path.join(job, "stage4"), exist_ok=True)
-        p = os.path.join(job, "stage4", "DONE.json")
-        with open(p + ".tmp", "w") as fh:
+        os.makedirs(os.path.dirname(dp), exist_ok=True)
+        with open(dp + ".tmp", "w") as fh:
             json.dump(done, fh, indent=1)
-        os.replace(p + ".tmp", p)
+        os.replace(dp + ".tmp", dp)
     return 0
 
 

@@ -50,7 +50,7 @@ def check(name, cond, info=""):
 
 
 # ------------------------------------------------------------------------------------------------ toy records
-def write_record(d, j, sc, rng, loop):
+def write_record(d, j, sc, rng, loop, over=None):
     x19 = rng.standard_normal((19, NG, NG, NG)).astype(np.float32)
     x19[0:5] /= np.max(np.abs(x19[0:5]), axis=(1, 2, 3), keepdims=True)          # d / max|d_f|
     sd = 10.0 ** rng.uniform(-8, -5, 5)
@@ -66,6 +66,8 @@ def write_record(d, j, sc, rng, loop):
     else:
         sc = dict(sc, nd=nd)
     sc = dict(sc, nu=nd / 1e-3)
+    if over:
+        sc.update(over(sc))
     arrs["_scalars"] = np.array(json.dumps(sc))
     np.savez_compressed(os.path.join(d, "r_%d.npz" % j), **arrs)
 
@@ -217,6 +219,76 @@ def t3_split(work, extra_roots_loop=()):
     return ro, rl, g
 
 
+def t3b_round1(work):
+    """the round-1 filter on stored out-of-loop records: floor pre-test and member q_phi caps; per-cell drop counts;
+    floors == rhem3.PRESETS['g10p']; in-loop records never filtered by it"""
+    from integrators.scheme import rhem3 as R3
+    pg = R3.PRESETS["g10p"]
+    check("3b floors == rhem3 g10p newton_tol / piece_floor", IT.R1_FLOOR["full"] == float(pg["newton_tol"]) and
+          IT.R1_FLOOR["piece"] == float(pg["piece_floor"]), (pg["newton_tol"], pg["piece_floor"]))
+    rng = np.random.default_rng(7)
+    root = os.path.join(work, "rec_r1")
+    d = os.path.join(root, "out", "train", "KHr_64", "N0080")
+    os.makedirs(d)
+    base = dict(format=NM.FORMAT, usable=1, phase="out", split="train", case="KHr_64", N=80, third=1, step=3, q_in_clean=0.5)
+    full = dict(base, k=2, v2kind="att", kind_v3="full", depth=0, h=0.01, dt=0.01)
+    pc = dict(base, k=4, v2kind="piece", kind_v3="piece", depth=0, h=0.005, dt=0.01)
+    cases = [(full, 0.6, None, ""), (full, 2.5, None, ""), (full, 2.6, None, "q_phi cap"), (full, 0.2, None, "q_phi cap"),
+             (pc, 1.1, None, ""), (pc, 1.2, None, "q_phi cap"),
+             (full, 0.6, 2.99e-10, "floor pre-test"), (pc, 0.6, 2.9e-10, "floor pre-test"), (pc, 0.6, 3.1e-10, ""),
+             (dict(pc, h=0.000625, depth=3), 0.6, None, "")]                  # the dt/16 piece is kept
+    for j, (sc, q, ratio, _w) in enumerate(cases):
+        write_record(d, j, dict(sc, q_clean=q), rng, False,
+                     over=(lambda s_, r_=ratio: dict(nu=s_["nd"] / r_)) if ratio else None)
+    with open(os.path.join(d, "meta.json"), "w") as fh:
+        json.dump(dict(n_records=len(cases)), fh)
+    got = [IT.round1_drop(sc) for _f, sc in IT.list_dir_records(root)]
+    check("3b round1 drop reasons", got == [w for *_x, w in cases], got)
+    g = IT.gather([root], [], NM.TARGET_COLUMN, 5, 0, "round1")
+    nd_ = sum(1 for *_x, w in cases if w)
+    tot = sum(sum(v.values()) for v in g["dropped_per_cell"].values())
+    check("3b per-cell drop counts sum to the drops", tot == nd_ and
+          sum(v for k, v in g["excluded"].items() if "round1" in k) == nd_, g["dropped_per_cell"])
+    check("3b cell labels", set(g["dropped_per_cell"]) == {"KHr_64|full|dt|k2|third1", "KHr_64|piece|dt/2|k>=4|third1"},
+          sorted(g["dropped_per_cell"]))
+    check("3b relative pre-test reported as not applied", "e_ref" in (g["round1_relative_pretest"] or ""))
+    g0 = IT.gather([root], [], NM.TARGET_COLUMN, 5, 0, "none")
+    check("3b filter none keeps all", len(g0["fit"]) + len(g0["stop"]) == len(cases))
+
+
+def t5_stages(work, parent_ext, ro, rl):
+    """stage 4a / 4b: one fit of E epochs; 4a = stop_after (snapshot of the best of epochs 0..s), 4b = resume to E;
+    4b == an uninterrupted E-epoch fit (history + weights, CPU bitwise); a requeued 4a runs no extra epoch"""
+    E, SA = 3, 0
+    base = dict(parent_sha=parent_ext["weights_sha256"])
+    os.environ["IL_STATE_DIR"] = os.path.join(work, "st_ref")
+    os.environ["IL_MODEL_DIR"] = os.path.join(work, "ref_model")
+    mr = IT.train([ro], [rl], parent_ext["dir"], os.path.join(work, "s4"), "fit", E, 1e-4, **base)
+    os.environ["IL_STATE_DIR"] = os.path.join(work, "st")
+    os.environ["IL_MODEL_DIR"] = os.path.join(work, "s4a", "model")
+    ma = IT.train([ro], [rl], parent_ext["dir"], os.path.join(work, "s4"), "fit", E, 1e-4, stop_after=SA, snapshot=True,
+                  **base)
+    check("4a: snapshot model saved, complete, stamped", ma is not None and ma["complete"] is True and
+          nzm.is_stamped(os.path.join(work, "s4a", "model_zm")) and ma["il_stage"]["epochs_run"] == SA + 1,
+          ma and ma.get("il_stage"))
+    check("4a: best == min of its epochs", ma["best_val"] == min(h[2] for h in ma["history"]) and
+          len(ma["history"]) == SA + 1)
+    shutil.rmtree(os.path.join(work, "s4a"))                     # requeue of 4a after the epochs, before the model
+    ma2 = IT.train([ro], [rl], parent_ext["dir"], os.path.join(work, "s4"), "fit", E, 1e-4, stop_after=SA,
+                   snapshot=True, **base)
+    check("4a requeued: no extra epoch, same model", ma2["weights_sha256"] == ma["weights_sha256"] and
+          IT._next_ep(os.path.join(work, "st", "fit_state.pkl")) == SA + 1)
+    os.environ["IL_MODEL_DIR"] = os.path.join(work, "s4b", "model")
+    mb = IT.train([ro], [rl], parent_ext["dir"], os.path.join(work, "s4"), "fit", E, 1e-4, **base)
+    check("4b: resumed to E epochs == the uninterrupted fit (history, best, weights)",
+          [tuple(h) for h in mb["history"]] == [tuple(h) for h in mr["history"]] and mb["best_val"] == mr["best_val"]
+          and all(np.array_equal(a, b) for (a, _), (b, _) in zip(Mo.load_params(os.path.join(work, "s4b", "model")),
+                                                                  Mo.load_params(os.path.join(work, "ref_model")))),
+          (mb["history"], mr["history"]))
+    for k in ("IL_STATE_DIR", "IL_MODEL_DIR"):
+        del os.environ[k]
+
+
 def t4_smoke(work, parent_ext, ro, rl):
     import jax.numpy as jnp
     pins = TL.weights_dir(os.path.join(work, "sw"), {"KHr_64": TL.KH_W, "TGVL_64": TL.TG_W})
@@ -288,7 +360,9 @@ def main(work):
     except ImportError:
         print("INFO il_fixture not importable: synthetic n2d3-format records only")
     ro, rl, _g = t3_split(work, fx)
+    t3b_round1(work)
     t4_smoke(work, r, ro, rl)
+    t5_stages(work, r, ro, rl)
     print("== %s (%d failures: %s)" % ("ALL OK" if not FAIL else "FAILED", len(FAIL), FAIL))
     return 1 if FAIL else 0
 
