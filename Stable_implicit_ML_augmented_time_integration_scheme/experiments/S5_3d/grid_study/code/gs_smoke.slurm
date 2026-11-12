@@ -7,7 +7,7 @@
 #SBATCH -c 8
 #SBATCH --mem=96G
 #SBATCH --time=01:30:00
-#SBATCH --exclude=node3006,node4207,node4203,node1319
+#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509
 #SBATCH -J gs_smoke
 #SBATCH -o /home/%u/logs/%x.%j.log
 set -uo pipefail

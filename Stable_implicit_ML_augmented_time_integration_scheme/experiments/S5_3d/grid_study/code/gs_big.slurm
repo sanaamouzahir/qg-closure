@@ -5,13 +5,16 @@
 # Resumable: checkpoint every CKPT_S of wall; a requeue / resubmission resumes bit for bit.  No chains: resubmit only after
 # this job has ended.  GS_MAXSTEPS (optional) = a probe of that many steps (profile + memory at this N).
 #   cd <code dir> && sbatch --export=ALL,GS_CODE=$PWD,GS_COMMIT=<sha>,GS_CASE=KH,GS_N=256 gs_big.slurm
+# TIMEOUT (C5): --requeue covers preemption and node failure ONLY. A job that reaches --time is NOT requeued: resubmit
+#   it by hand AFTER it has ENDED (the same sbatch line; no afterok chains). Complete runs are skipped, unfinished ones
+#   resume from their last checkpoint (<= 600 s of work lost), guard-stopped ones are skipped (guard_stopped.json).
 #SBATCH -p mit_preemptable
 #SBATCH --gres=gpu:h100:1
 #SBATCH -c 16
 #SBATCH --mem=256G
 #SBATCH --time=03:00:00
 #SBATCH --requeue
-#SBATCH --exclude=node3006,node4207,node4203,node1319
+#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509
 #SBATCH -J gs_big
 #SBATCH -o /home/%u/logs/%x.%j.log
 #SBATCH --open-mode=append
@@ -32,7 +35,8 @@ mkdir -p "$OUT"
 echo "== $(date) host $(hostname) job $SLURM_JOB_ID case $GS_CASE N $GS_N commit ${GS_COMMIT:-unset} main $GS_MAIN_COMMIT"
 sha256sum "$GS_CODE"/*.py; nvidia-smi --query-gpu=name,memory.total --format=csv
 EXTRA=""; [ -n "${GS_MAXSTEPS:-}" ] && EXTRA="--max-steps $GS_MAXSTEPS"
-$PY -B $GS_CODE/grid_study.py run --out "$OUT" --case "$GS_CASE" --N "$GS_N" $EXTRA; rc=$?
+echo "===== start: job $SLURM_JOB_ID restart ${SLURM_RESTART_COUNT:-0} host $(hostname)"   # job log is appended
+$PY -B $GS_CODE/grid_study.py run --out "$OUT" --case "$GS_CASE" --N "$GS_N" $EXTRA; rc=$?   # guard-stopped: skips, rc 3
 echo "rc run $rc"
 $PY -B $GS_CODE/check_outputs.py "$OUT/${GS_CASE}_N${GS_N}_dtx1"; echo "rc checker $?"
 echo "== END $(date)"

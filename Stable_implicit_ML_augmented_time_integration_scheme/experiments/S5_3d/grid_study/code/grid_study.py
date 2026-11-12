@@ -19,8 +19,15 @@ by exact 2^m block averaging (finite-volume restriction of the conserved cell av
 Population: every cell of the periodic unit box (no mask exists for these cases).
 
     <jax py> -B grid_study.py run --case TGV|TGC|KH --N 128 --out OUT [--dt-factor 1] [--max-steps K] [--nan-at K]
+                                                                                              [--retry-guard]
     python -B grid_study.py plan        (no jax: dt, steps, samples, sizes per case and N)
-Exit 0 ok, 3 non-finite / inadmissible (dumped), 2 refused.
+Exit 0 ok, 3 non-finite / inadmissible (dumped; guard_stopped.json written, and a later call SKIPS the run with exit 3
+unless --retry-guard), 2 refused.
+11 Nov late fixes (AUDIT_RECORDING.md): A1 mom_mean_x/y/z + dmass_dt; A2 result.json ledger (ledger3d counts) + n/a
+fields; A3 counters / ledger / profile / cumulative wall / segments survive resume; A4 run_info.provenance; A6
+solves.json; B5 E1x_slab_* (same physical slab on every grid); B8 E_p, E_entropy, E_Etot, E_mom, E_u_sol, E_u_dil,
+meta_mode_count, enstrophy_spectral; C3 guard marker.  shell_grid / shell_spectra / restrict are shared with
+postprocess.py (imported there).
 """
 import argparse
 import hashlib
@@ -124,6 +131,100 @@ def plan():
             s = schedule(c, N)
             out["%s_%d" % (c, N)] = dict({k: v for k, v in s.items() if k != "samples"}, **sizes(N))
     print(json.dumps(out, indent=1))
+
+
+# ------------------------------------------------------------------------------------------------ shared shell spectra
+# ONE routine for the run (xp = jax.numpy, inside make_diag's jit) and for postprocess (xp = numpy, e.g. restricted fine
+# fields): postprocess IMPORTS it, never copies it.  Shells: nearest integer of |k| in units of 2 pi / L (L = 1), bins
+# 0 .. ceil(sqrt(3) N / 2) + 1; FFT / N^3 so the shells sum to the volume mean (Parseval); raw sums, not averages
+# (meta_mode_count = modes per shell, for averaging).  Population: all N^3 cells.
+SHELL_KEYS = ("E_u", "enstrophy_spectrum", "E_uu", "E_vv", "E_ww", "E_dilatational", "E_sqrtrho_u", "E_T", "E_rho",
+              "E_p", "E_entropy", "E_Etot", "E_mom", "E_u_sol", "E_u_dil")
+SHELL_SCALARS = ("enstrophy_spectral",)         # 0-d outputs of shell_spectra that go into scalars.json, not spectra.npz
+
+
+def shell_grid(xp, N):
+    """(KX, KY, KZ, shell, nb): integer wavenumber grids (fftfreq order), the flattened shell index per mode, the bin count"""
+    k1 = xp.fft.fftfreq(N, 1.0 / N)
+    KX, KY, KZ = xp.meshgrid(k1, k1, k1, indexing="ij")
+    shell = xp.rint(xp.sqrt(KX ** 2 + KY ** 2 + KZ ** 2)).astype(xp.int32).ravel()
+    nb = int(math.ceil(math.sqrt(3.0) * N / 2.0)) + 2
+    return KX, KY, KZ, shell, nb
+
+
+def shell_sum(xp, e, shell, nb):
+    """sum of the per-mode array e over each shell (numpy: bincount; jax: scatter-add, the run's original form)"""
+    if getattr(xp, "__name__", "") == "numpy":
+        return xp.bincount(shell, weights=xp.real(e).ravel(), minlength=nb).astype(xp.float64)
+    return xp.zeros(nb).at[shell].add(e.ravel())
+
+
+def shell_spectra(xp, u, g, R, grid):
+    """every shell spectrum of the conserved state u (5, N, N, N), plus the 0-d SHELL_SCALARS.  g, R: gas constants.
+    grid = shell_grid(xp, N).  Velocity and momentum are NOT mean-subtracted (k = 0 holds the mean flow); T, rho, p,
+    entropy and the energy variable ARE.  E_u = E_u_sol + E_u_dil per mode: E_u_dil = 1/2 |k . v^|^2 / |k|^2 (k != 0;
+    0 at k = 0, so the mean flow sits in E_u_sol).  E_dilatational = 1/2 |theta^|^2 of the 2nd-order-difference dilatation
+    (a divergence spectrum, kept as before).  enstrophy_spectral = mean |curl v|^2 with exact spectral derivatives
+    = sum over modes of (2 pi)^2 (|k|^2 |v^|^2 - |k . v^|^2)."""
+    KX, KY, KZ, shell, nb = grid
+    N = u.shape[-1]
+    dx = 1.0 / N
+    rho = u[0]
+    v = u[1:4] / rho
+    p = (g - 1.0) * (u[4] - 0.5 * rho * xp.sum(v * v, axis=0))
+    T = p / (rho * R)
+
+    def sh(e):
+        return shell_sum(xp, e, shell, nb)
+    uh = xp.fft.fftn(v, axes=(1, 2, 3)) / N ** 3
+    wh = xp.fft.fftn(xp.sqrt(rho)[None] * v, axes=(1, 2, 3)) / N ** 3
+    Th = xp.fft.fftn(T - xp.mean(T)) / N ** 3
+    rh = xp.fft.fftn(rho - xp.mean(rho)) / N ** 3
+    kk2 = (2.0 * math.pi) ** 2 * (KX ** 2 + KY ** 2 + KZ ** 2)
+    Eu_cells = 0.5 * xp.sum(xp.abs(uh) ** 2, axis=0)
+    th = sum((xp.roll(v[i], -1, axis=i) - xp.roll(v[i], 1, axis=i)) / (2.0 * dx) for i in range(3))
+    out = dict(E_u=sh(Eu_cells), enstrophy_spectrum=sh(2.0 * kk2 * Eu_cells),
+               E_uu=sh(0.5 * xp.abs(uh[0]) ** 2), E_vv=sh(0.5 * xp.abs(uh[1]) ** 2), E_ww=sh(0.5 * xp.abs(uh[2]) ** 2),
+               E_dilatational=sh(0.5 * xp.abs(xp.fft.fftn(th) / N ** 3) ** 2),
+               E_sqrtrho_u=sh(0.5 * xp.sum(xp.abs(wh) ** 2, axis=0)),
+               E_T=sh(0.5 * xp.abs(Th) ** 2), E_rho=sh(0.5 * xp.abs(rh) ** 2))
+    # B8 additions (new keys only; the ones above are the original expressions)
+    s_ent = (R / (g - 1.0)) * xp.log(p / rho ** g)
+    ph = xp.fft.fftn(p - xp.mean(p)) / N ** 3
+    sh_ = xp.fft.fftn(s_ent - xp.mean(s_ent)) / N ** 3
+    eh = xp.fft.fftn(u[4] - xp.mean(u[4])) / N ** 3
+    mh = xp.fft.fftn(u[1:4], axes=(1, 2, 3)) / N ** 3
+    k2i = KX ** 2 + KY ** 2 + KZ ** 2
+    kdv = KX * uh[0] + KY * uh[1] + KZ * uh[2]
+    dil = xp.where(k2i > 0, 0.5 * xp.abs(kdv) ** 2 / xp.where(k2i > 0, k2i, 1.0), 0.0)
+    sol = Eu_cells - dil
+    out.update(E_p=sh(0.5 * xp.abs(ph) ** 2), E_entropy=sh(0.5 * xp.abs(sh_) ** 2), E_Etot=sh(0.5 * xp.abs(eh) ** 2),
+               E_mom=sh(0.5 * xp.sum(xp.abs(mh) ** 2, axis=0)), E_u_sol=sh(sol), E_u_dil=sh(dil),
+               enstrophy_spectral=xp.sum(2.0 * kk2 * sol))
+    return out
+
+
+def mode_count(xp, grid):
+    """number of Fourier modes per shell (sums to N^3)"""
+    KX, _, _, shell, nb = grid
+    return shell_sum(xp, xp.ones(KX.shape), shell, nb)
+
+
+KH_LAYERS = (("y025", 0.25), ("y075", 0.75))
+
+
+def kh_slab_rows(N):
+    """B5: the rows of an N^3 grid spanning the SAME physical slab on every grid = the 64^3 cell nearest the layer
+    (y in [j64/64, (j64+1)/64)).  Returns [(label, j0, j1, (y_lo, y_hi) target, (j0/N, j1/N) covered)].  N >= 64: the
+    covered slab equals the target exactly; N < 64: the one cell containing it."""
+    out = []
+    for lab, yc in KH_LAYERS:
+        j64 = int(round(yc * 64 - 0.5))
+        ylo, yhi = j64 / 64.0, (j64 + 1) / 64.0
+        j0 = int(math.floor(ylo * N + 1e-9))
+        j1 = max(j0 + 1, int(math.ceil(yhi * N - 1e-9)))
+        out.append((lab, j0, j1, (ylo, yhi), (j0 / float(N), j1 / float(N))))
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ the operator
@@ -277,6 +378,9 @@ def make_diag(cx, case, N):
                    cfl_acoustic=jnp.max(vm + c) * dt / dx, cfl_advective=jnp.max(vm) * dt / dx,
                    cfl_thermal_cv_3d=3.0 * jnp.max(a_cv) * dt / dx ** 2,
                    cfl_viscous_3d=3.0 * jnp.max(mu / rho) * dt / dx ** 2)
+        # A1: momentum means (conserved variables, all cells) and the mass-rate identity mean f_rho (= 0, periodic)
+        out.update(mom_mean_x=jnp.mean(u[1]), mom_mean_y=jnp.mean(u[2]), mom_mean_z=jnp.mean(u[3]),
+                   dmass_dt=jnp.mean(fu[0]))
         if case == "KH":
             ub = jnp.mean(v[0], axis=(0, 2))                      # <u>(y), averaged over x and z
             Tb = jnp.mean(T, axis=(0, 2))
@@ -294,14 +398,10 @@ def make_diag(cx, case, N):
             out["cells_across_layer_mixing"] = out["mixing_width_T_10_90"] / dx
         return out
 
-    k1 = jnp.fft.fftfreq(N, 1.0 / N)
-    KX, KY, KZ = jnp.meshgrid(k1, k1, k1, indexing="ij")
-    shell = jnp.rint(jnp.sqrt(KX ** 2 + KY ** 2 + KZ ** 2)).astype(jnp.int32).ravel()
-    nb = int(math.ceil(math.sqrt(3.0) * N / 2.0)) + 2
+    grid = shell_grid(jnp, N)
+    nb = grid[4]
     jy = [int(round(0.25 * N - 0.5)), int(round(0.75 * N - 0.5))]          # the cell rows nearest the two layers
-
-    def sh(e):
-        return jnp.zeros(nb).at[shell].add(e.ravel())
+    slabs = kh_slab_rows(N)                                                # B5: the same physical slab on every grid
 
     pe_edges = jnp.linspace(-4.0, 3.0, 57)                 # log10 cell Peclet bins (0.125 decades)
     pe_loc_edges = jnp.linspace(-4.0, 6.0, 81)             # log10 local Peclet bins
@@ -312,13 +412,7 @@ def make_diag(cx, case, N):
         pe = jnp.sqrt(jnp.sum(v * v, axis=0)) * dx * rho * cp / kap
         lpe = jnp.log10(jnp.maximum(pe, 1e-300)).ravel()
         idx = jnp.clip(jnp.searchsorted(pe_edges, lpe) - 1, 0, pe_edges.size - 2)
-        uh = jnp.fft.fftn(v, axes=(1, 2, 3)) / N ** 3
-        wh = jnp.fft.fftn(jnp.sqrt(rho)[None] * v, axes=(1, 2, 3)) / N ** 3
-        Th = jnp.fft.fftn(T - jnp.mean(T)) / N ** 3
-        rh = jnp.fft.fftn(rho - jnp.mean(rho)) / N ** 3
-        kk2 = (2.0 * math.pi) ** 2 * (KX ** 2 + KY ** 2 + KZ ** 2)
-        Eu_cells = 0.5 * jnp.sum(jnp.abs(uh) ** 2, axis=0)
-        gT = jnp.stack([(jnp.roll(T, -1, axis=j) - jnp.roll(T, 1, axis=j)) / (2.0 * dx) for j in range(3)])
+        gT =jnp.stack([(jnp.roll(T, -1, axis=j) - jnp.roll(T, 1, axis=j)) / (2.0 * dx) for j in range(3)])
         lpe_loc = jnp.log10(jnp.maximum(jnp.sqrt(jnp.sum(v * v, axis=0)) * (jnp.max(T) - jnp.min(T)) /
                                         jnp.maximum(jnp.sqrt(jnp.sum(gT * gT, axis=0)), 1e-300) * rho * cp / kap,
                                         1e-300)).ravel()
@@ -332,17 +426,14 @@ def make_diag(cx, case, N):
             i = jnp.clip(jnp.searchsorted(e, x.ravel()) - 1, 0, nbin - 1)
             return jnp.zeros(nbin).at[i].add(1.0) / x.size
         sc_g = jnp.sqrt(jnp.mean(G[0][0] ** 2))
-        out = dict(E_u=sh(Eu_cells), enstrophy_spectrum=sh(2.0 * kk2 * Eu_cells),
-                   E_uu=sh(0.5 * jnp.abs(uh[0]) ** 2), E_vv=sh(0.5 * jnp.abs(uh[1]) ** 2), E_ww=sh(0.5 * jnp.abs(uh[2]) ** 2),
-                   E_dilatational=sh(0.5 * jnp.abs(jnp.fft.fftn(th) / N ** 3) ** 2),
+        out = dict(shell_spectra(jnp, u, g, R, grid),
                    Pe_local_hist=jnp.zeros(pe_loc_edges.size - 1).at[il].add(1.0) / lpe_loc.size,
                    pdf_dudx_norm=pdf(G[0][0] / sc_g, -15.0, 15.0), pdf_dvdx_norm=pdf(G[1][0] / sc_g, -15.0, 15.0),
                    pdf_vorticity_mag_norm=pdf(omm / jnp.sqrt(jnp.mean(omm ** 2)), 0.0, 10.0),
                    pdf_dilatation_norm=pdf(th / jnp.maximum(jnp.sqrt(jnp.mean(th ** 2)), 1e-300), -15.0, 15.0),
                    pdf_T=pdf(T, 0.5, 4.5), pdf_rho=pdf(rho, 0.0, 2.5), pdf_mach=pdf(jnp.sqrt(jnp.sum(v * v, axis=0)) /
                                                                                    jnp.sqrt(g * p / rho), 0.0, 1.5),
-                   norm_scale_dudx=sc_g, E_sqrtrho_u=sh(0.5 * jnp.sum(jnp.abs(wh) ** 2, axis=0)),
-                   E_T=sh(0.5 * jnp.abs(Th) ** 2), E_rho=sh(0.5 * jnp.abs(rh) ** 2),
+                   norm_scale_dudx=sc_g,
                    Pe_cell_hist=jnp.zeros(pe_edges.size - 1).at[idx].add(1.0) / lpe.size)
         if case == "KH":
             for lab, j in zip(("y025", "y075"), jy):
@@ -350,12 +441,22 @@ def make_diag(cx, case, N):
                     line = fld[:, j, :]                                      # (x, z) at the layer row
                     a = jnp.fft.rfft(line - jnp.mean(line, axis=0, keepdims=True), axis=0) / N
                     out["E1x_%s_%s" % (nm, lab)] = jnp.mean(jnp.abs(a) ** 2, axis=1)
+            for lab, j0, j1, _, _ in slabs:                                  # B5: average over the common slab's rows
+                for nm, fld in (("u", v[0]), ("v", v[1]), ("w", v[2]), ("T", T)):
+                    blk = fld[:, j0:j1, :]                                   # (x, rows, z)
+                    a = jnp.fft.rfft(blk - jnp.mean(blk, axis=0, keepdims=True), axis=0) / N
+                    out["E1x_slab_%s_%s" % (nm, lab)] = jnp.mean(jnp.abs(a) ** 2, axis=(1, 2))
         return out
     meta = dict(k_phys_shell=(2.0 * math.pi / 1.0) * jnp.arange(nb), k_phys_1d=(2.0 * math.pi / 1.0) * jnp.arange(N // 2 + 1),
                 log10_Pe_cell_edges=pe_edges, log10_Pe_local_edges=pe_loc_edges,
                 pdf_edges_grad=jnp.linspace(-15.0, 15.0, 81), pdf_edges_vort=jnp.linspace(0.0, 10.0, 81),
                 pdf_edges_T=jnp.linspace(0.5, 4.5, 81), pdf_edges_rho=jnp.linspace(0.0, 2.5, 81),
-                pdf_edges_mach=jnp.linspace(0.0, 1.5, 81), L_box=1.0, kh_layer_rows=jnp.asarray(jy))
+                pdf_edges_mach=jnp.linspace(0.0, 1.5, 81), L_box=1.0, kh_layer_rows=jnp.asarray(jy),
+                mode_count=mode_count(jnp, grid))
+    if case == "KH":
+        meta.update(kh_slab_rows=jnp.asarray([[j0, j1] for _, j0, j1, _, _ in slabs]),
+                    kh_slab_bounds_target=jnp.asarray([list(b) for _, _, _, b, _ in slabs]),
+                    kh_slab_bounds_covered=jnp.asarray([list(c) for _, _, _, _, c in slabs]))
     return jax.jit(scalars), jax.jit(spectra), meta
 
 
@@ -368,6 +469,44 @@ def restrict(u, m):
     return u.reshape(5, m, r, m, r, m, r).mean(axis=(2, 4, 6))
 
 
+LEDGER_NA = {"picard_passes": "n/a (ARK3: no Picard iteration)", "J_f": "n/a (ARK3: no J.f products)",
+             "accepted": "n/a (ARK3 here: fixed steps, no acceptance test)", "rejected": "n/a (fixed steps, no rejection)",
+             "pieces": "n/a (fixed steps, no step halving)", "depth": "n/a (fixed steps, no halving depth)"}
+PROV_MODULES = ("sfc", "ctx16", "s5_run", "ark3", "jaxfluids_heat", "ledger3d", "e6_core", "e6_scheme", "e17_gpu",
+                "e2_wrapper")
+GUARD_MARKER = "guard_stopped.json"
+
+
+def ledger_counts_json(led):
+    """{(comp, key): n} -> {'comp|key': n}: the time-study comparator's ledger dump form (a3c / c3d.ck)"""
+    return {"%s|%s" % (c, k): int(n) for (c, k), n in led.counts.items() if n}
+
+
+def provenance():
+    """A4: the main-tree deploy stamp, the sha256 of every reused module file (via its __file__), jax / jaxlib, host"""
+    import socket
+    root = os.environ.get("HFA_MAIN_ROOT") or ""
+    dc, mf = os.path.join(root, "DEPLOY_COMMIT.txt"), os.path.join(root, "DEPLOY_MANIFEST.sha256")
+    out = dict(main_root=root, deploy_commit_txt=(open(dc).read().strip() if root and os.path.exists(dc) else "not found"),
+               deploy_manifest_sha256=(sha_file(mf) if root and os.path.exists(mf) else "not found"),
+               hostname=socket.gethostname())
+    try:
+        import jax
+        import jaxlib
+        out.update(jax_version=jax.__version__, jaxlib_version=getattr(jaxlib, "__version__", None) or
+                   getattr(getattr(jaxlib, "version", None), "__version__", None))
+    except ImportError:
+        out.update(jax_version=None, jaxlib_version=None)
+    mods = {}
+    for m in list(sys.modules.values()):
+        f = getattr(m, "__file__", None) or ""
+        base = os.path.splitext(os.path.basename(f))[0]
+        if base in PROV_MODULES and f.endswith(".py") and os.path.exists(f):
+            mods.setdefault(base, []).append(dict(module=m.__name__, file=os.path.abspath(f), sha256=sha_file(f)))
+    out["modules"] = {b: mods.get(b, "not loaded in this process") for b in PROV_MODULES}
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ the run
 def run(a):
     """GPU use: the state, every diagnostic and every spectrum stay on the device (jitted reductions, jnp FFT); at a sample
@@ -375,7 +514,10 @@ def run(a):
     background writer thread that does the device->host copy and the file I/O.  No per-step host sync from this driver:
     the guard is one boolean every GUARD_EVERY steps; each sample syncs once (also used for the timing profile).
     (ARK3 itself is the comparator code, unchanged: its shifted solves are host-driven GMRES, so the host syncs inside the
-    solver are the comparator's own and identical to the time study's.)"""
+    solver are the comparator's own and identical to the time study's.)
+    Resume (A3): counters, ledger, profile sums, cumulative wall, segments and solve records are in work/ckpt.json and are
+    restored; wall_s (scalars and result) is CUMULATIVE over segments, counting each segment up to its last checkpoint
+    (work redone after a preemption is counted once, at its redo)."""
     import concurrent.futures as cf
     import numpy as np
     import jax
@@ -387,43 +529,71 @@ def run(a):
     out = os.path.join(a.out, tag)
     work = os.path.join(out, "work")
     os.makedirs(work, exist_ok=True)
+    gm = os.path.join(out, GUARD_MARKER)
+    if os.path.exists(gm):                                          # C3: a guard stop is final unless retried on purpose
+        if not getattr(a, "retry_guard", False):
+            say("SKIP: %s exists (stopped by the guard: %s); --retry-guard to run again" % (
+                GUARD_MARKER, json.load(open(gm)).get("status")))
+            return 3
+        os.replace(gm, gm + ".retried_%d" % int(time.time()))
     sch = schedule(case, N, a.dt_factor)
     t_wall0 = time.perf_counter()
     cx, prob, info = build(case, N, work)
+    scal, spec, smeta = make_diag(cx, case, N)
+    sc = A3.ARK3(prob)
     info.update(schedule={k: v for k, v in sch.items() if k != "samples"}, samples=sch["samples"],
                 code_sha256=sha_file(__file__), commit=os.environ.get("GS_COMMIT"), device=str(jax.devices()[0]), tag=tag,
+                gas=[float(cx.gas[0]), float(cx.gas[1])],
                 env={k: os.environ.get(k) for k in ("XLA_PYTHON_CLIENT_PREALLOCATE", "XLA_PYTHON_CLIENT_MEM_FRACTION",
                                                       "XLA_FLAGS", "S5_SOLVE_TOL", "GS_TREE", "SLURM_JOB_ID",
-                                                      "INTEGRATORS_EXPERIMENTS", "GS_MAIN_COMMIT")},
+                                                      "SLURM_RESTART_COUNT", "INTEGRATORS_EXPERIMENTS", "GS_MAIN_COMMIT",
+                                                      "HFA_MAIN_ROOT")},
+                provenance=provenance(),
                 rules=dict(dt="nested: 32^3 counts x N/32; dt_32 = %g (1/32) / %g, landing on t0 and T" % (
                     CFL_TARGET, CASES[case]["smax_bound"]),
                     start="analytic t = 0 initial condition at N^3, spun up by the same ARK3 to t0",
-                    restriction="2^m block means of the conserved variables (exact FV restriction), on device"))
+                    restriction="2^m block means of the conserved variables (exact FV restriction), on device",
+                    kh_slab="E1x_slab_*: rows j0..j1-1 spanning the 64^3 cell nearest y = 0.25 / 0.75 (meta_kh_slab_*)",
+                    solves="solves.json: one row per shifted solve; step = 1-based index of the step taken, stage 1..3",
+                    wall="wall_s cumulative over segments (each counted to its last checkpoint)"))
     json.dump(info, open(os.path.join(out, "run_info.json"), "w"), indent=1, default=str)
-    scal, spec, smeta = make_diag(cx, case, N)
-    sc = A3.ARK3(prob)
     ck_u, ck_j = os.path.join(work, "ckpt.npy"), os.path.join(work, "ckpt.json")
-    k, u, rows, specs, solve_its = 0, cx.S.u, [], {}, []
+    k, u, rows, specs, solve_its, solves = 0, cx.S.u, [], {}, [], []
+    prof = dict(diag_sync_s=0.0, n_diag=0, step_s=0.0, steps=0, compile_first_step_s=None, ckpt_s=0.0)
+    wall_off, segments = 0.0, []
     if os.path.exists(ck_j) and os.path.exists(ck_u):
         ck = json.load(open(ck_j))
         if ck.get("sha256") == sha_file(ck_u) and ck.get("schedule_key") == [sch["n_spin"], sch["n_win"], sch["dt_spin"],
                                                                                sch["dt_win"]]:
             k, u = int(ck["k"]), jnp.asarray(np.load(ck_u))
-            rows, solve_its = ck["rows"], ck.get("solve_its", [])
-            sz = np.load(os.path.join(work, "ckpt_spectra.npz"))
-            specs = {kk: list(sz[kk]) for kk in sz.files}
-            say("resumed at step %d of %d" % (k, sch["n_total"]))
+            rows, solve_its, solves = ck["rows"], ck.get("solve_its", []), ck.get("solves", [])
+            with np.load(os.path.join(work, "ckpt_spectra.npz")) as sz:        # closed: the file is replaced later
+                specs = {kk: list(sz[kk]) for kk in sz.files}
+            if "counters" in ck:                                    # A3: counters, ledger, profile, wall, segments
+                sc.c.update({kk: int(v) for kk, v in ck["counters"].items()})
+                sc.led.counts = {tuple(kk.split("|", 1)): int(v) for kk, v in ck["ledger_counts"].items()}
+                prof.update(ck["profile"])
+                wall_off, segments = float(ck["wall_s_cum"]), list(ck["segments"])
+            say("resumed at step %d of %d (segment %d)" % (k, sch["n_total"], len(segments) + 1))
+    seg = dict(segment=len(segments) + 1, slurm_job=os.environ.get("SLURM_JOB_ID"),
+               slurm_restart=os.environ.get("SLURM_RESTART_COUNT"), host=info["provenance"]["hostname"], start_step=k,
+               setup_s=time.perf_counter() - t_wall0, compile_first_step_s=None, end_step=k, wall_s=0.0)
     samp = set(sch["samples"])
     full = {v: kname for kname, v in sch["full_fields"].items()}
     writer = cf.ThreadPoolExecutor(max_workers=1)
     pending = []
-    prof = dict(diag_sync_s=0.0, n_diag=0, step_s=0.0, steps=0, compile_first_step_s=None, ckpt_s=0.0)
+
+    def wall_now():
+        return wall_off + (time.perf_counter() - t_wall0)
 
     def _write(kk, t_k, dt, sdev, pdev, fdev, wall):
         s = {n: float(v) for n, v in jax.device_get(sdev).items()}
+        pd = dict(jax.device_get(pdev))
+        for n in SHELL_SCALARS:                                     # 0-d spectral scalars -> scalars.json
+            s[n] = float(pd.pop(n))
         s.update(step=kk, t=t_k, dt=dt, wall_s=wall, phase="spin-up" if kk < sch["n_spin"] else "window")
         rows.append(s)
-        for n, v in jax.device_get(pdev).items():
+        for n, v in pd.items():
             specs.setdefault(n, []).append(np.asarray(v))
         for fname, arr in fdev.items():
             np.save(os.path.join(out, fname), np.asarray(jax.device_get(arr)))
@@ -443,11 +613,20 @@ def run(a):
         jax.block_until_ready((sdev, pdev))
         prof["diag_sync_s"] += time.perf_counter() - t1
         prof["n_diag"] += 1
-        pending.append(writer.submit(_write, kk, time_of(sch, kk), dt, sdev, pdev, fdev, time.perf_counter() - t_wall0))
+        pending.append(writer.submit(_write, kk, time_of(sch, kk), dt, sdev, pdev, fdev, wall_now()))
 
     def drain():
         while pending:
             pending.pop(0).result()                      # re-raises a writer error here
+
+    def take_solves(kstep):
+        """A6: the solve records of the step just taken, labelled (step, stage)"""
+        for i, r in enumerate(prob.take()):
+            if isinstance(r, dict) and "vcycles" in r:
+                solve_its.append(int(r["vcycles"]))
+                solves.append(dict(step=kstep, stage=i + 1, kind=r.get("g"), iterations=int(r["vcycles"]),
+                                   rel_true=(None if r.get("rel_true") is None else float(r["rel_true"])),
+                                   nB=(None if r.get("nB") is None else int(r["nB"]))))
 
     def checkpoint():
         drain()
@@ -456,10 +635,13 @@ def run(a):
         np.savez(os.path.join(work, "ckpt_spectra.tmp.npz"), **{n: np.asarray(v) for n, v in specs.items()})
         os.replace(os.path.join(work, "ckpt_spectra.tmp.npz"), os.path.join(work, "ckpt_spectra.npz"))
         os.replace(ck_u + ".tmp.npy", ck_u)
-        json.dump(dict(k=k, sha256=sha_file(ck_u), rows=rows, solve_its=solve_its,
-                       schedule_key=[sch["n_spin"], sch["n_win"], sch["dt_spin"], sch["dt_win"]]), open(ck_j + ".tmp", "w"))
-        os.replace(ck_j + ".tmp", ck_j)
         prof["ckpt_s"] += time.perf_counter() - t1
+        seg.update(end_step=k, wall_s=time.perf_counter() - t_wall0)
+        json.dump(dict(k=k, sha256=sha_file(ck_u), rows=rows, solve_its=solve_its, solves=solves,
+                       schedule_key=[sch["n_spin"], sch["n_win"], sch["dt_spin"], sch["dt_win"]],
+                       counters=dict(sc.c), ledger_counts=ledger_counts_json(sc.led), profile=dict(prof),
+                       wall_s_cum=wall_now(), segments=segments + [dict(seg)]), open(ck_j + ".tmp", "w"))
+        os.replace(ck_j + ".tmp", ck_j)
 
     if k == 0 and not rows:
         record(0, u)
@@ -472,11 +654,14 @@ def run(a):
         u = sc.step(u, time_of(sch, k), dt)
         k += 1
         seg_steps += 1
+        take_solves(k)
         if a.nan_at is not None and k == int(a.nan_at):            # smoke test of the guard only
             u = u.at[0, 0, 0, 0].set(jnp.nan)
         if first:                                                   # the compile step, timed apart
             jax.block_until_ready(u)
-            prof["compile_first_step_s"] = time.perf_counter() - t_seg
+            seg["compile_first_step_s"] = time.perf_counter() - t_seg
+            if prof["compile_first_step_s"] is None:
+                prof["compile_first_step_s"] = seg["compile_first_step_s"]
             t_seg, seg_steps, first = time.perf_counter(), 0, False
         if k % GUARD_EVERY == 0 or k in samp or k == n_end:
             if not bool(prob._adm(u)):                              # one host sync per GUARD_EVERY steps
@@ -484,6 +669,9 @@ def run(a):
                 np.save(os.path.join(out, "last_clean_step%07d.npy" % kc), np.asarray(jax.device_get(clean)))
                 np.save(os.path.join(out, "first_bad_step%07d.npy" % k), np.asarray(jax.device_get(u)))
                 status = "nonfinite_or_inadmissible at step %d (last clean %d, t %.6f)" % (k, kc, time_of(sch, kc))
+                json.dump(dict(status=status, first_bad_step=k, last_clean_step=kc, t_last_clean=time_of(sch, kc),
+                               slurm_job=os.environ.get("SLURM_JOB_ID"),
+                               utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())), open(gm, "w"), indent=1)
                 say("GUARD: " + status)
                 break
             clean, kc = u, k
@@ -491,12 +679,11 @@ def run(a):
             jax.block_until_ready(u)
             prof["step_s"] += time.perf_counter() - t_seg
             prof["steps"] += seg_steps
-            solve_its.extend(int(r["vcycles"]) for r in prob.take() if isinstance(r, dict) and "vcycles" in r)
             record(k, u)
             t_seg, seg_steps = time.perf_counter(), 0
             if prof["n_diag"] % 10 == 0:
                 say("step %d/%d t %.4f wall %.0f s, step %.3f s, diag %.3f s/sample" % (
-                    k, sch["n_total"], time_of(sch, k), time.perf_counter() - t_wall0,
+                    k, sch["n_total"], time_of(sch, k), wall_now(),
                     prof["step_s"] / max(1, prof["steps"]), prof["diag_sync_s"] / max(1, prof["n_diag"])))
         if time.perf_counter() - last_ck > CKPT_S or k in (sch["n_spin"], n_end):
             t1 = time.perf_counter()
@@ -505,8 +692,8 @@ def run(a):
             t_seg += last_ck - t1                                   # checkpoint wall excluded from the step time
     drain()
     writer.shutdown(wait=True)
-    solve_its.extend(int(r["vcycles"]) for r in prob.take() if isinstance(r, dict) and "vcycles" in r)
-    wall = time.perf_counter() - t_wall0
+    wall = wall_now()
+    seg.update(end_step=k, wall_s=time.perf_counter() - t_wall0)
     st = prof["step_s"] / prof["steps"] if prof["steps"] else None
     dg = prof["diag_sync_s"] / prof["n_diag"] if prof["n_diag"] else None
     res = dict(status=status, steps_done=k, n_total=sch["n_total"], complete=(k == sch["n_total"] and status == "ok"),
@@ -514,7 +701,13 @@ def run(a):
                profile=dict(prof, step_mean_s=st, diag_per_sample_s=dg, sample_every=sch["sample_every"],
                             diag_overhead_pct=(100.0 * dg / (st * sch["sample_every"]) if st and dg else None),
                             projected_full_run_s=(st * sch["n_total"] + dg * sch["n_samples"] if st and dg else None)),
-               gmres_iters_per_solve=_solve_stats(solve_its))
+               gmres_iters_per_solve=_solve_stats(solve_its),
+               ledger=dict(counts=ledger_counts_json(sc.led), totals_by_key=sc.led.totals_by_key(),
+                           form="ledger3d.Ledger.counts as {'component|key': n}, the time-study comparator's dump (a3c); "
+                                "the diagnostics' f calls are NOT charged (by design)",
+                           not_applicable=dict(LEDGER_NA)),
+               n_segments=len(segments) + 1, segments=segments + [seg],
+               wall_s_this_segment=time.perf_counter() - t_wall0)
     try:
         ms = jax.devices()[0].memory_stats() or {}
         res["peak_mem_GB"] = ms.get("peak_bytes_in_use", 0) / 1e9
@@ -522,6 +715,11 @@ def run(a):
     except Exception:                                   # noqa: BLE001 (no memory stats on CPU)
         res["peak_mem_GB"] = None
     json.dump(rows, open(os.path.join(out, "scalars.json"), "w"))
+    json.dump(dict(columns=["step", "stage", "kind", "iterations", "rel_true", "nB"],
+                   note="one row per shifted solve of ARK3 (3 real solves per step); step = 1-based index of the step "
+                        "taken; iterations = GMRES iterations (one V-cycle each); rel_true = the solver's true relative "
+                        "residual; nB = operator applications", rows=solves),
+              open(os.path.join(out, "solves.json"), "w"))
     np.savez(os.path.join(out, "spectra.npz"), steps=np.array([r["step"] for r in rows]),
              t=np.array([r["t"] for r in rows]), **{"meta_" + n: np.asarray(v) for n, v in smeta.items()},
              **{n: np.asarray(v) for n, v in specs.items()})
@@ -548,6 +746,7 @@ def main(argv=None):
     r.add_argument("--dt-factor", type=float, default=1.0)
     r.add_argument("--max-steps", type=int, default=None)
     r.add_argument("--nan-at", type=int, default=None)
+    r.add_argument("--retry-guard", action="store_true", help="run again although guard_stopped.json exists")
     sub.add_parser("plan")
     a = ap.parse_args(argv)
     if a.cmd == "plan":

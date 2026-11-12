@@ -13,6 +13,12 @@
 # (every 600 s of wall).  A requeue (preemption) or a manual resubmission after this job ENDS continues.  No chains.
 # GS_SMOKE=1: the same launcher at tiny settings (small = 32^3 [TGC 64^3], big = 64^3, a few steps) into smoke_all_<job>.
 #   cd <code dir> && sbatch --export=ALL,GS_CODE=$PWD,GS_COMMIT=<sha> gs_all.slurm
+# TIMEOUT (C5): --requeue covers preemption and node failure ONLY. A job that reaches --time is NOT requeued: resubmit
+#   it by hand AFTER it has ENDED (the same sbatch line; no afterok chains). Complete runs are skipped, unfinished ones
+#   resume from their last checkpoint (<= 600 s of work lost), guard-stopped ones are skipped (guard_stopped.json).
+# Per-run logs are APPENDED (>>) with a header line per start (job, restart count): a requeue never overwrites one.
+# GS_SMOKE=1 also runs the low-q Taylor-Green 64^3 (dt) run in FULL (all 472 steps: its spin-up from t = 0 is the
+#   unproven part, the 32^3 version fails at step 2).
 #SBATCH -p mit_preemptable
 #SBATCH --gres=gpu:h200:3
 #SBATCH -N 1
@@ -20,7 +26,7 @@
 #SBATCH --mem=256G
 #SBATCH --time=04:00:00
 #SBATCH --requeue
-#SBATCH --exclude=node3006,node4207,node4203,node1319
+#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509
 #SBATCH -J gs_all
 #SBATCH -o /home/%u/logs/%x.%j.log
 #SBATCH --open-mode=append
@@ -50,22 +56,30 @@ done_run() {   # case N dtx -> 0 if the run's result.json says complete
   local r="$OUT/${1}_N${2}_dtx${3}/result.json"
   [ -f "$r" ] && "$PY" -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('complete') else 1)" "$r"
 }
+guard_run() {  # case N dtx -> 0 if the run was stopped by the guard (C3: never retried by a requeue)
+  [ -f "$OUT/${1}_N${2}_dtx${3}/guard_stopped.json" ]
+}
 launch() {     # gpu frac case N dtfactor extra
   local g=$1 fr=$2 c=$3 n=$4 f=$5 ex=$6 tag
   tag=$( [ "$f" = "1" ] && echo 1 || echo 0p5 )
   if [ -z "$ex" ] && done_run "$c" "$n" "$tag"; then echo "skip (complete) $c N$n dt x$f"; return 0; fi
+  if guard_run "$c" "$n" "$tag"; then echo "skip (guard-stopped, see guard_stopped.json) $c N$n dt x$f"; return 3; fi
+  local lg="$OUT/log_${c}_N${n}_dtx${tag}.${SLURM_JOB_ID}.txt"
   echo "$(date +%T) start $c N$n dt x$f on GPU $g (mem fraction $fr)"
+  echo "===== $(date) start: job ${SLURM_JOB_ID} restart ${SLURM_RESTART_COUNT:-0} host $(hostname) GPU $g" >> "$lg"
   CUDA_VISIBLE_DEVICES=$g XLA_PYTHON_CLIENT_MEM_FRACTION=$fr \
     "$PY" -B "$GS_CODE/grid_study.py" run --out "$OUT" --case "$c" --N "$n" --dt-factor "$f" $ex \
-    > "$OUT/log_${c}_N${n}_dtx${tag}.${SLURM_JOB_ID}.txt" 2>&1
+    >> "$lg" 2>&1
   local rc=$?; echo "$(date +%T) end   $c N$n dt x$f rc $rc"; return $rc
 }
 small_case_N() { [ "${GS_SMOKE:-0}" = "1" ] && [ "$1" = "TGC" ] && [ "$2" = "32" ] && echo 96 || echo "$2"; }   # smoke only: TGC 32^3 is inadmissible
+ms_for() {     # case N -> the --max-steps of a wave-1 dt run; smoke: low-q Taylor-Green 64^3 in FULL (472 steps)
+  [ "${GS_SMOKE:-0}" = "1" ] && [ "$1" = "TGC" ] && [ "$2" = "64" ] && echo "" || echo "$MS"; }
 wave1() {      # gpu
   for c in TGV TGC KH; do
     launch $1 0.02 $c $(small_case_N $c $NS1) 1 "$MS" &
     launch $1 0.02 $c $(small_case_N $c $NS1) 0.5 "$MS" &
-    launch $1 0.07 $c $NS2 1 "$MS" &
+    launch $1 0.07 $c $NS2 1 "$(ms_for $c $NS2)" &
   done; wait
 }
 wave2() { for c in TGV TGC KH; do launch $1 0.07 $c $NS2 0.5 "$MS" & done; wait; }
