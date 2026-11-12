@@ -43,24 +43,35 @@ C=$D/experiments/S5_3d/nn2_netonoff/code
 mkdir -p "$OUT/log" "$OUT/rc"
 echo "== nof (task c) tree $D ($(head -1 $D/DEPLOY_COMMIT.txt 2>/dev/null || echo 'no DEPLOY_COMMIT.txt'))  out $OUT  $(date)"
 echo "== net $N2D3_NET sha $N2D3_NET_SHA256 stop reads $N2D3_V3_NET_STOP_READS"
-( cd "$D" && sha256sum integrators/scheme/rhem3.py experiments/S5_3d/nn2_netonoff/code/*.py experiments/S5_3d/nn2_netonoff/code/*.sh ) \
+( cd "$D" && sha256sum integrators/scheme/rhem3.py integrators/scheme/rhem4.py experiments/S5_3d/nn2_netonoff/code/nof_piece_law.json experiments/S5_3d/nn2_netonoff/code/*.py experiments/S5_3d/nn2_netonoff/code/*.sh ) \
   > "$OUT/log/code_sha_${SLURM_JOB_ID:-nojob}.txt"
 X=""; [ -n "${NOF_SMOKE_STEPS:-}" ] && X="$X --max-steps $NOF_SMOKE_STEPS"; [ "${NOF_TOY16:-0}" = 1 ] && X="$X --toy16"
 cd "$D"
 # preflight (review B2): the bit-identity tests (instrumented == plain path, ledger included, net off and on); a failure
 # stops the task before any run (rc 5)
 "$PY" -B "$C/test_nof.py" > "$OUT/log/test_nof.log" 2>&1; trc=$?
+# diagnostic job 11 Nov: the arms' settings / A == plain / C2 / P wiring / saved states (test_nof_diag)
+if [ $trc -eq 0 ]; then "$PY" -B "$C/test_nof_diag.py" > "$OUT/log/test_nof_diag.log" 2>&1; trc=$?
+  echo "== preflight test_nof_diag rc $trc: $(tail -1 "$OUT/log/test_nof_diag.log")"; fi
 echo "== preflight test_nof rc $trc: $(tail -1 "$OUT/log/test_nof.log")"
 if [ $trc -ne 0 ]; then echo 5 > "$OUT/rc/task_c.rc"; echo "== STOP: test_nof failed (log/test_nof.log)"; exit 5; fi
 PIDS=""; TAGS=""
 on_term() { echo "== TERM/USR1 $(date): stopping the arms (resumable: finished arms are kept)"
             [ -n "$PIDS" ] && kill -TERM $PIDS 2>/dev/null; wait; echo 124 > "$OUT/rc/task_c.rc"; exit 124; }
 trap on_term TERM INT USR1
-for cn in ${NOF_CASES:-KHr_64:80 TGVL_64:65}; do
-  c=${cn%%:*}; n=${cn##*:}
-  for arm in plain net; do
+# NOF_ARMS (diagnostic job): e.g. "A B1 B2 B3 C1 C2 C3 P P2" -> the task list of `nof.py tasks` (each arm on its SPEC
+# cases, longest first); unset = the original two arms plain / net on NOF_CASES.  NOF_RUN_ARGS: extra run flags
+# (e.g. --save-states for C1, --no-eps).
+if [ -n "${NOF_ARMS:-}" ]; then
+  LIST=$("$PY" -B "$C/nof.py" tasks --arms "$NOF_ARMS" | awk '{print $1":"$2":"$3}')
+else
+  LIST=""; for cn in ${NOF_CASES:-KHr_64:80 TGVL_64:65}; do for arm in plain net; do LIST="$LIST $cn:$arm"; done; done
+fi
+for cna in $LIST; do
+  c=${cna%%:*}; rest=${cna#*:}; n=${rest%%:*}; arm=${rest#*:}
+  for _once in 1; do
     tag=nof_${c}_N${n}_${arm}
-    "$PY" -B "$C/nof.py" run --case "$c" --N "$n" --arm "$arm" $X > "$OUT/log/$tag.log" 2>&1 &
+    "$PY" -B "$C/nof.py" run --case "$c" --N "$n" --arm "$arm" $X ${NOF_RUN_ARGS:-} > "$OUT/log/$tag.log" 2>&1 &
     p=$!
     eval "PID_$tag=$p"
     PIDS="$PIDS $p"

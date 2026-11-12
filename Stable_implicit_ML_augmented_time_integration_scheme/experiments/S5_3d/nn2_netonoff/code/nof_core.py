@@ -29,17 +29,26 @@ import time
 PASS_COLS = ("arm", "case", "N", "step", "solve", "kind", "attempt", "depth", "h_over_dt", "t0", "k", "nu", "d", "D", "c",
              "c_over_d", "D_over_nu", "q_phi", "q_in", "q_in_fed", "q_D", "q_d", "q_stop", "nd_stop", "net_on",
              "gate_open", "cross_l", "act", "test", "stop", "reject", "n_f", "n_f_fd", "n_rhs", "n_krylov", "n_solve",
-             "n_nn", "ledger", "wall_pass_s", "net_fwd_s")
+             "n_nn", "ledger", "wall_pass_s", "net_fwd_s",
+             # diagnostic job 11 Nov (record only; DIAG_PASS_COLS below)
+             "h", "phi_pre", "floor", "floor_thr", "e_ref", "theta", "theta_val", "theta_thr", "F_q",
+             "d_share", "D_share", "d_mean", "c_mean", "c_mean_raw", "c_mean_after",
+             "n_solves_log", "solve_its", "solve_its_max", "solve_tol_min", "solve_tol_max", "solve_rel_true_max",
+             "solve_rel_true", "solve_its_list", "e_piece", "e_piece_src", "theta_fired", "rec_s")
+DIAG_PASS_COLS = PASS_COLS[PASS_COLS.index("h"):]
 SOLVE_COLS = ("arm", "case", "N", "step", "solve", "kind", "attempt", "depth", "h", "h_over_dt", "t0", "nu", "npass",
               "n_pass_rows", "n_net", "n_gate_open", "ok", "reason", "accepted_by_step", "q_phi_list", "q_D_list",
-              "D_list", "n_rhs", "n_krylov", "ledger", "wall_solve_s", "net_fwd_s")
+              "D_list", "n_rhs", "n_krylov", "ledger", "wall_solve_s", "net_fwd_s",
+              "parent", "stop_kind", "floor", "e_ref", "n_solves_log", "solve_its", "solve_rel_true_max", "e_piece_list",
+              "e_piece_src_list", "theta_fired_any", "saved", "rec_s")
 STEP_COLS = ("arm", "case", "N", "step", "t_from", "t", "dt", "kind", "fell_back", "fallback_reason", "n_attempts",
              "attempt_reasons", "passes_attempts", "passes_pieces", "passes_total", "n_pieces", "n_pieces_ok",
              "n_pieces_failed", "depth_max", "piece_h_over_dt", "piece_passes", "net_calls", "net_calls_attempts",
              "net_calls_pieces", "net_calls_ledger", "gate_opens", "rejections_rate_gt1", "rejections_other", "stop", "npass_accepted",
              "q_phi_max", "q_D_max", "n_rhs", "n_f", "n_f_fd", "n_krylov", "feq_step", "feq_pieces",
              "feq_attempts_rejected", "feq_attempts_accepted", "eps_scheme", "eps_rel_l2", "eps_ref_source", "wall_step_s",
-             "net_fwd_s", "failed")
+             "net_fwd_s", "failed",
+             "field_mean", "stop_kinds_full", "stop_kinds_pieces", "saved", "record_s")
 F_KEYS = ("f",)
 FD_KEYS = ("f_fd", "f_fd_base")
 KRY_KEYS = ("gmres_it_r", "gmres_it_c")
@@ -78,12 +87,254 @@ def nn_calls(ckd):
     return int(sum(int(n) for s, n in (ckd or {}).items() if str(s).split("|", 1)[-1].startswith("nn[")))
 
 
+def jl(xs):
+    """a list of floats (None for a non-finite value) as compact json"""
+    if xs is None:
+        return None
+    return json.dumps([fl(x) for x in xs])
+
+
+# ------------------------------------------------------------------------------------------------ fields (record only)
+class FieldOps:
+    """per-field reductions of a state-shaped array (record only: the backend's own ops, NEVER the scheme's counted norm,
+    so nothing reaches the ledger).  Layout: a state of ndim >= 2 has its fields on axis 0 (3-D: (5, N, N, N)); a 1-D
+    state is one field.  Weighted squares use the problem's norm weights w (the scheme norm |a|^2 = sum (w a)^2), so the
+    field shares of |d|^2 add up to 1 in the scheme norm.  Means are plain cell means (uniform grid)."""
+
+    def __init__(self, xp, w=None, to_host=None):
+        self.xp, self.w = xp, w
+        self.to_host = to_host or (lambda a: __import__("numpy").asarray(a))
+
+    def nf(self, a):
+        return int(a.shape[0]) if getattr(a, "ndim", 1) >= 2 else 1
+
+    def _rows(self, a):
+        return a.reshape((self.nf(a), -1))
+
+    def sq(self, a):
+        xp = self.xp
+        r = xp.real(a)
+        s = (self.w * self.w) * r * r if self.w is not None else r * r
+        return [float(x) for x in self.to_host(xp.sum(self._rows(s), axis=1))]
+
+    def share(self, a):
+        s = self.sq(a)
+        t = sum(s)
+        return [x / t for x in s] if t > 0 and math.isfinite(t) else [None] * len(s)
+
+    def mean_dev(self, a):
+        """per-field cell means, ON THE DEVICE (shape (nf,))"""
+        return self.xp.mean(self._rows(self.xp.real(a)), axis=1)
+
+    def mean(self, a):
+        return [float(x) for x in self.to_host(self.mean_dev(a))]
+
+    def remove_mean(self, a):
+        """a minus each field's cell mean (the zero-mean projection) and the removed means (device)"""
+        m = self.mean_dev(a)
+        if getattr(a, "ndim", 1) >= 2:
+            return a - m.reshape((m.shape[0],) + (1,) * (a.ndim - 1)), m
+        return a - m[0], m
+
+
+def install_zero_mean(sch, fops, rec):
+    """ARM C2 (Sanaa 11 Nov: driver side, rhem3 untouched): the pass net's correction c_k is returned with each field's
+    cell mean removed, c_k <- c_k - mean_f(c_k), BEFORE the scheme adds it (D_k = d_k + c_k).  Wraps the instance's
+    _nn2_corr (installed BEFORE nof_core.install, so the net timing includes the projection).  Charged to the scheme's
+    ledger as one 'norm' (the per-field reductions) + one 'axpy' (the subtraction) of the state length: it is part of the
+    arm's scheme, not of the record.  The removed means and the means after are recorded per pass (c_mean_raw /
+    c_mean_after)."""
+    corr0 = sch._nn2_corr
+
+    def _nn2_corr(d, *a, **k):
+        c = corr0(d, *a, **k)
+        c2, m = fops.remove_mean(c)
+        n = int(getattr(c, "size", 1))
+        sch._V("norm", n)
+        sch._V("axpy", n)
+        t1 = rec.clock()
+        rec.note_zm([float(x) for x in fops.to_host(m)], fops.mean(c2))
+        rec.rec_extra += rec.clock() - t1
+        return c2
+    sch._nn2_corr = _nn2_corr
+    sch.nof_zero_mean = True
+    return sch
+
+
+class StepSaver:
+    """saved states (record only, Sanaa's spec 11 Nov): WHOLE formula steps only (the index set `steps`), every solve of
+    the step (full attempts and fallback pieces): its start state u0, initial iterate uP (pieces), last iterate (ok: the
+    returned state; failed: the last pass's u_k + D_k), accepted flag, depth, h, t0, parent; plus the step's macro
+    history S (every array entry: u, um, uq, f, fm, fq, Jf when present -- the first half-piece's uq_half start reads
+    u_(n-2), u_(n-1), u_n and their f) and the accepted output state.  One step_XXXX.npz per saved step + index.csv (one
+    row per array saved).  Device references are held during the step and copied to the host AFTER the step's wall."""
+
+    def __init__(self, out, steps, to_host=None, meta=None):
+        self.out, self.steps = out, set(int(s) for s in steps)
+        self.to_host = to_host or (lambda a: __import__("numpy").asarray(a))
+        self.meta = dict(meta or {})
+        self.cur = None
+        self.bytes = 0
+        self.n_files = 0
+        self.index = os.path.join(out, "index.csv")
+        os.makedirs(out, exist_ok=True)
+
+    def active(self):
+        return self.cur is not None
+
+    def begin(self, i, S):
+        if int(i) not in self.steps:
+            self.cur = None
+            return
+        self.cur = dict(i=int(i), S={k: v for k, v in S.items() if hasattr(v, "shape") and getattr(v, "ndim", 0) >= 1},
+                        t=float(S["t"]), solves=[])
+
+    def solve_begin(self, sid, ev, meta):
+        if self.cur is None:
+            return
+        self.cur["solves"].append(dict(meta, sid=sid, u0=ev.get("u0"), uP=ev.get("uP"), last_u=None, last_D=None,
+                                       u_end=None))
+
+    def solve_pass(self, uk, D):
+        if self.cur is None or not self.cur["solves"]:
+            return
+        s = self.cur["solves"][-1]
+        s["last_u"], s["last_D"] = uk, D
+
+    def solve_end(self, ok, reason, u):
+        if self.cur is None or not self.cur["solves"]:
+            return
+        self.cur["solves"][-1].update(ok=bool(ok), reason=str(reason), u_end=u)
+
+    def end(self, S2, solves_meta):
+        """write the step (host copies); solves_meta = {sid: the recorder's solve row} (accepted_by_step, npass, ...)"""
+        if self.cur is None:
+            return None
+        import numpy as np
+        c, self.cur = self.cur, None
+        arrs, rows = {}, []
+        h = self.to_host
+        for k, v in c["S"].items():
+            arrs["S_" + k] = np.asarray(h(v))
+            rows.append(dict(name="S_" + k, role="macro history S[%r]" % k))
+        if S2 is not None:
+            arrs["out_u"] = np.asarray(h(S2["u"]))
+            rows.append(dict(name="out_u", role="accepted output state of the step"))
+        for j, s in enumerate(c["solves"]):
+            m = solves_meta.get(s["sid"], {})
+            base = dict(solve=s["sid"], j=j, kind=s.get("kind"), attempt=s.get("attempt"), depth=s.get("depth"),
+                        h=s.get("h"), t0=s.get("t0"), parent=m.get("parent"), ok=int(bool(s.get("ok"))),
+                        accepted=m.get("accepted_by_step"), npass=m.get("npass"), reason=s.get("reason"))
+            for nm, v in (("u0", s.get("u0")), ("uP", s.get("uP"))):
+                if v is not None:
+                    arrs["s%02d_%s" % (j, nm)] = np.asarray(h(v))
+                    rows.append(dict(base, name="s%02d_%s" % (j, nm), role=(
+                        "initial iterate (full attempt: the predictor; its start state is S_u)" if s.get("kind") == "full"
+                        else ("piece start state u0" if nm == "u0" else "piece initial iterate uP"))))
+            if s.get("u_end") is not None:
+                arrs["s%02d_last" % j] = np.asarray(h(s["u_end"]))
+                rows.append(dict(base, name="s%02d_last" % j, role="last iterate (returned state)"))
+            elif s.get("last_u") is not None and s.get("last_D") is not None:
+                arrs["s%02d_last" % j] = np.asarray(h(s["last_u"])) + np.asarray(h(s["last_D"]))
+                rows.append(dict(base, name="s%02d_last" % j, role="last iterate u_k + D_k (failed solve)"))
+            else:
+                rows.append(dict(base, name="", role="no iterate (failed before its first pass)"))
+        fn = "step_%04d.npz" % c["i"]
+        p = os.path.join(self.out, fn)
+        tmp = p + ".tmp.npz"
+        np.savez(tmp, **arrs)
+        os.replace(tmp, p)
+        self.bytes += os.path.getsize(p)
+        self.n_files += 1
+        new = not os.path.exists(self.index)
+        cols = ("step", "t", "file", "name", "role", "solve", "j", "kind", "attempt", "depth", "h", "t0", "parent", "ok",
+                "accepted", "npass", "reason", "shape", "dtype")
+        with open(self.index, "a", newline="", encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(cols), extrasaction="ignore")
+            if new:
+                w.writeheader()
+            for r in rows:
+                a = arrs.get(r["name"])
+                w.writerow({k: _cell(v) for k, v in dict(r, step=c["i"], t=c["t"], file=fn,
+                                                          shape=(list(a.shape) if a is not None else None),
+                                                          dtype=(str(a.dtype) if a is not None else None)).items()})
+        return dict(file=fn, n_arrays=len(arrs), bytes=os.path.getsize(p))
+
+
+class PieceLaw:
+    """ARM P / P2 (Sanaa 11 Nov): rhem4's v3_piece_eref callable.  e_piece of a fallback piece of size h starting at t0:
+      lagged (a previous ACCEPTED piece exists, rhem4 piece_info prev_h / prev_e_piece):  e = prev_e_piece (h / prev_h)^5
+      law (otherwise):  e = scale C(c) (h / h_RK3)^5,  log10 C(c) = polyval(coef, log10 c),  c = (t0 - T0) / h_RK3
+                        clamped to the fit's range [c_min, c_max] (no extrapolation of the quadratic)
+    C = the per-flow trend fit of check 5 (pstop_check5_C_variation_20261111, c_variation.py: quadratic in log10 c of
+    log10 C over the 147 Richardson triples), FROZEN in nof_piece_law.json (sha pinned in nof.py).  C is measured on the
+    ABSOLUTE scheme norm of the piece error (REPORT: 'absolute scheme norm, not divided by nu'), and rhem4 compares the
+    ABSOLUTE |D_k| with theta e_piece, so e is absolute: div_nu False (default; True divides by nu = 1 + |u^P|, recorded).
+    scale: P 1.0, P2 0.5 (the KH law over-predicts phase-1's measured errors by 1.6-2x).  Every call is logged (.log) and
+    the last one is .last (the recorder books e_piece_src per piece from it)."""
+    __name__ = "nof_piece_law"
+
+    def __init__(self, coef, T0, h_rk3, c_min, c_max, scale=1.0, div_nu=False, lag=True, label=None):
+        self.coef = [float(x) for x in coef]
+        self.T0, self.h_rk3, self.c_min, self.c_max = float(T0), float(h_rk3), float(c_min), float(c_max)
+        self.scale, self.div_nu, self.lag, self.label = float(scale), bool(div_nu), bool(lag), label
+        self.log, self.last = [], None
+
+    def C(self, c):
+        cc = min(max(float(c), self.c_min), self.c_max)
+        x = math.log10(cc)
+        y = 0.0
+        for a in self.coef:                              # numpy.polyval order: highest power first
+            y = y * x + a
+        return 10.0 ** y, cc != float(c)
+
+    def __call__(self, info):
+        h, t0 = float(info["h"]), float(info["t0"])
+        c = (t0 - self.T0) / self.h_rk3
+        C, clamped = self.C(c)
+        law = self.scale * C * (h / self.h_rk3) ** 5
+        if self.div_nu:
+            law = law / float(info["nu"])
+        ph, pe = info.get("prev_h"), info.get("prev_e_piece")
+        if self.lag and ph is not None and pe is not None and float(ph) > 0:
+            e, src = float(pe) * (h / float(ph)) ** 5, "lagged"
+        else:
+            e, src = law, "law"
+        self.last = dict(t0=t0, h=h, depth=info.get("depth"), nu=info.get("nu"), c=c, C=C, clamped=bool(clamped),
+                         e_law=law, e=e, src=src, prev_h=ph, prev_e_piece=pe, scale=self.scale)
+        self.log.append(self.last)
+        return e
+
+    def describe(self):
+        return dict(rule="lagged prev_e (h/prev_h)^5 if a previous accepted piece exists, else scale C(c) (h/h_RK3)^5",
+                    coef=self.coef, T0=self.T0, h_rk3=self.h_rk3, c_min=self.c_min, c_max=self.c_max,
+                    scale=self.scale, div_nu=self.div_nu, lag=self.lag, label=self.label)
+
+
+def save_steps_plan(n_steps, n_save=20):
+    """about n_save whole-step indices spread evenly over 0..n_steps-1 (first and last included)"""
+    n = int(n_steps)
+    if n <= 0:
+        return []
+    if n <= n_save:
+        return list(range(n))
+    return sorted({int(round(i * (n - 1) / float(n_save - 1))) for i in range(n_save)})
+
+
 # ------------------------------------------------------------------------------------------------ the recorder
+class StepLimit(BaseException):
+    """a PRODUCTION step budget (arm B3: the first 16 formula steps) is reached: the run ends there on purpose"""
+
+
 class PassRecorder:
     """rhem3.pass_hook (record only).  sch: the live scheme (p.norm for |c_k|, led for the ledger); q_in_fn = rhem3.g7_q_in.
-    Holds NO array reference after an event returns."""
+    Diagnostic job (11 Nov, all optional, record only): fac_fn = rhem3.fac_g7 (the relative test's value F(q) |D_k|);
+    fops = FieldOps (per-field shares of |d_k|^2 / |D_k|^2, per-field means of d_k and c_k); saver = StepSaver; the
+    inner solves of each pass from the problem's own solve log (prob_raw.solves: iterations, target tol, achieved true
+    residual).  The recorder's own wall (rec_s per pass, record_s per step) is a SEPARATE record-only category: it never
+    reaches the ledger.  Holds NO array reference after an event returns (except the saver's, on saved steps only)."""
 
-    def __init__(self, sch, q_in_fn, clock=time.perf_counter, meta=None):
+    def __init__(self, sch, q_in_fn, clock=time.perf_counter, meta=None, fac_fn=None, fops=None, saver=None):
         self.sch, self.q_in_fn, self.clock = sch, q_in_fn, clock
         # the scheme norm WITHOUT a ledger charge: rhem3 wraps the problem in _CountedProb (norm charged as a vector op);
         # the record must not change the ledger (= the priced cost), so the wrapped problem's own norm is used
@@ -92,6 +343,7 @@ class PassRecorder:
         # On the net arm gate_open != net_on only where the net was called and returned a non-finite D (piece: c = 0)
         self.pass_gate = float((getattr(sch, "o", None) or {}).get("pass_gate", 0.2))
         self.meta = dict(meta or {})
+        self.fac_fn, self.fops, self.saver = fac_fn, fops, saver
         self.passes, self.solves, self.steps = [], [], []
         self.cur = None
         self.step_i = 0                     # the index of the formula step being run (the step wrapper sets it)
@@ -100,11 +352,39 @@ class PassRecorder:
         self.net_s_total = 0.0
         self.n_events = 0
         self.anomalies = []                 # consistency findings (never silent; written to the summary)
+        self.rec_s_total = 0.0              # the recorder's own wall (record-only category)
+        self.rec_extra = 0.0                # record-only wall spent outside the hook (zero-mean record, saver, means)
+        self._zm = None                     # C2: (removed means, means after) of the last net call
+        self._sl = (None, 0)                # (the problem's solve list object, index) at the previous event
+        self._last_row = None
+        self._step_fail_by_depth = {}       # this step: depth -> the last failed solve (parent of the next pieces)
 
     def note_net(self, s):
         self.net_s += float(s)
         self.net_s_total += float(s)
         self.n_net_fwd += 1
+
+    def note_zm(self, raw, after):
+        self._zm = (raw, after)
+
+    # the inner solves since the previous event (record only): prob_raw.solves is a list the problem appends to and the
+    # driver swaps (take()) only between steps
+    def _solve_list(self):
+        sl = getattr(getattr(self.sch, "prob_raw", None), "solves", None)
+        return sl if isinstance(sl, list) else None
+
+    def _mark_solves(self, i0=None):
+        sl = self._solve_list()
+        self._sl = (sl, len(sl) if (sl is not None and i0 is None) else (i0 or 0))
+
+    def _new_solves(self):
+        sl = self._solve_list()
+        if sl is None:
+            return []
+        o, i0 = self._sl
+        new = sl[i0:] if (o is sl and i0 <= len(sl)) else list(sl)
+        self._sl = (sl, len(sl))
+        return new
 
     def _close(self, ok, reason):
         s = self.cur
@@ -113,30 +393,86 @@ class PassRecorder:
         t = self.clock()
         led = ck(self.sch.led.diff(s.pop("_led0")))
         s.pop("_led", None)
+        rows = s["_rows"]
         s.update(ok=ok, reason=reason, wall_solve_s=t - s.pop("_t0"), ledger=json.dumps(led), n_rhs=by_key(led, F_KEYS + FD_KEYS),
-                 n_krylov=by_key(led, KRY_KEYS), n_pass_rows=len(s["_rows"]),
-                 q_phi_list=json.dumps([r["q_phi"] for r in s["_rows"]]),
-                 q_D_list=json.dumps([r["q_D"] for r in s["_rows"]]), D_list=json.dumps([r["D"] for r in s["_rows"]]))
+                 n_krylov=by_key(led, KRY_KEYS), n_pass_rows=len(rows),
+                 q_phi_list=json.dumps([r["q_phi"] for r in rows]),
+                 q_D_list=json.dumps([r["q_D"] for r in rows]), D_list=json.dumps([r["D"] for r in rows]),
+                 stop_kind=(rows[-1]["stop"] if (ok and rows) else None),
+                 n_solves_log=sum(int(r["n_solves_log"] or 0) for r in rows),
+                 solve_its=sum(int(r["solve_its"] or 0) for r in rows),
+                 solve_rel_true_max=max([r["solve_rel_true_max"] for r in rows if fin(r["solve_rel_true_max"])],
+                                        default=None),
+                 e_piece_list=json.dumps([r["e_piece"] for r in rows]),
+                 e_piece_src_list=json.dumps([r["e_piece_src"] for r in rows]),
+                 theta_fired_any=int(any(r["theta_fired"] for r in rows)),
+                 rec_s=sum(float(r["rec_s"] or 0.0) for r in rows))
+        if ok is False:
+            self._step_fail_by_depth[s["depth"] if s["kind"] == "piece" else -1] = s["solve"]
         s.pop("_tl", None)
+        s.pop("_esrc", None)
         s.pop("_rows", None)
         s.pop("_prev_net", None)
         self.cur = None
 
     def __call__(self, ev):
+        t_in = self.clock()
+        try:
+            self._event(ev, t_in)
+        finally:
+            dt_ = self.clock() - t_in
+            self.rec_s_total += dt_
+            if self._last_row is not None:
+                self._last_row["rec_s"] = dt_
+                self._last_row = None
+            if self.cur is not None:
+                self.cur["_tl"] = self.clock()          # the pass wall excludes the recorder's own work
+
+    def _piece_src(self, ev):
+        """arm P: the source of this piece's e_piece as the callable recorded it (PieceLaw.last: 'law' | 'lagged')"""
+        fn = (getattr(self.sch, "p4", None) or {}).get("v3_piece_eref")
+        last = getattr(fn, "last", None)
+        if not last:
+            return None
+        if fl(last.get("t0")) == fl(ev.get("t0")) and fl(last.get("h")) == fl(ev.get("h")):
+            return last.get("src")
+        self.anomalies.append("piece t0 %r: the e_piece callable's last call (t0 %r) is not this piece" % (
+            ev.get("t0"), last.get("t0")))
+        return None
+
+    def _event(self, ev, t):
         self.n_events += 1
-        t = self.clock()
         e = ev.get("ev")
         if e == "begin":
             if self.cur is not None:
                 self.anomalies.append("solve %d: no end event before the next begin" % self.cur["solve"])
                 self._close(None, "no end event")
             kind = ev["kind"]
+            depth = (0 if kind == "full" else int(ev.get("depth") or 0))
+            # parent: a piece at depth 0 = the step's last failed full attempt; at depth d >= 1 = the last failed piece
+            # of depth d - 1 in this step (the halving recursion); a full attempt has none
+            parent = None if kind == "full" else self._step_fail_by_depth.get(depth - 1 if depth >= 1 else -1)
+            o = getattr(self.sch, "o", None) or {}
+            fk = getattr(self.sch, "floor_knobs", None) or {}
+            floor = o.get("newton_tol") if kind == "full" else fk.get("piece_floor")
+            e_ref = (getattr(self.sch, "_v3_eref", None) or {}).get(float(ev["h"])) if kind == "full" else None
             self.cur = dict(self.meta, step=self.step_i, solve=len(self.solves), kind=kind, attempt=ev.get("attempt"),
-                            depth=(0 if kind == "full" else int(ev.get("depth") or 0)), h=float(ev["h"]),
+                            depth=depth, h=float(ev["h"]),
                             t0=fl(ev.get("t0")), nu=float(ev["nu"]), npass=0, n_net=0, n_gate_open=0, net_fwd_s=0.0,
-                            accepted_by_step=None, _t0=t, _tl=t, _led0=self.sch.led.snapshot(),
+                            accepted_by_step=None, parent=parent, floor=fl(floor), e_ref=fl(e_ref),
+                            saved=int(bool(self.saver is not None and self.saver.active())),
+                            _esrc=self._piece_src(ev) if kind == "piece" else None,
+                            _t0=t, _tl=t, _led0=self.sch.led.snapshot(),
                             _led=self.sch.led.snapshot(), _rows=[], _prev_net=False)
+            # the full attempt's pass 0 solves run BEFORE its begin event: rhem3 marks the solve list there (_g7_si)
+            if kind == "full" and isinstance(getattr(self.sch, "_g7_si", None), int):
+                self._mark_solves(self.sch._g7_si)
+            else:
+                self._mark_solves()
             self.solves.append(self.cur)
+            if self.saver is not None:
+                self.saver.solve_begin(self.cur["solve"], ev, dict(kind=kind, attempt=ev.get("attempt"), depth=depth,
+                                                                   h=float(ev["h"]), t0=fl(ev.get("t0"))))
             return
         s = self.cur
         if s is None:
@@ -157,6 +493,7 @@ class PassRecorder:
                 nd_d = nD = nd_stop
                 q_D = q_d = q_phi = q_stop
                 net_on, cross, cn, q_fed = False, None, 0.0, None
+                c = None
             q_in = None
             if k >= 1 and q_phi is not None:
                 q_in = float(self.q_in_fn(k, 1.0, float(q_phi), bool(s["_prev_net"])))
@@ -169,18 +506,61 @@ class PassRecorder:
             act, test = ev.get("act"), ev.get("test")
             crossed = bool(cross) if cross is not None else k < 2
             gate = int((not crossed) and fin(q_phi) and fin(nd_d) and min(1.0, float(q_phi)) > self.pass_gate)
+            # the tests' values against their thresholds (raw: the would-fire flags are computed post-run from these)
+            nu = s["nu"]
+            floor_thr = s["floor"] * nu if s["floor"] is not None else None
+            Fq = float(self.fac_fn(q_stop)) if (self.fac_fn is not None and q_stop is not None) else None
+            theta = float(getattr(self.sch, "theta", float("nan")))
+            e_piece = ev.get("e_piece")                  # rhem4 (arm P) only; absent in rhem3
+            e_cmp = s["e_ref"] if s["kind"] == "full" else (fl(e_piece) if e_piece is not None else None)
+            theta_p = ev.get("theta_piece")
+            if theta_p is None and s["kind"] == "piece" and e_piece is not None:
+                theta_p = (getattr(self.sch, "p4", None) or {}).get("v3_piece_theta")
+            th = float(theta_p) if (theta_p is not None and s["kind"] == "piece") else theta
+            # the inner solves of this pass (problem's own log; the ledger's gmres_it keys are the priced counts)
+            sv = self._new_solves()
+            its = [int(r.get("vcycles") or 0) for r in sv]
+            tols = [float(r["tol"]) for r in sv if r.get("tol") is not None]
+            rels = [float(r["rel_true"]) for r in sv if r.get("rel_true") is not None]
             row = dict(self.meta, step=s["step"], solve=s["solve"], kind=s["kind"], attempt=s["attempt"], depth=s["depth"],
-                       t0=s["t0"], k=k, nu=s["nu"], d=fl(nd_d), D=fl(nD), c=cn, c_over_d=(cn / nd_d if nd_d else None),
-                       D_over_nu=(nD / s["nu"] if fin(nD) else None), q_phi=fl(q_phi), q_in=fl(q_in),
+                       t0=s["t0"], k=k, nu=nu, d=fl(nd_d), D=fl(nD), c=cn, c_over_d=(cn / nd_d if nd_d else None),
+                       D_over_nu=(nD / nu if fin(nD) else None), q_phi=fl(q_phi), q_in=fl(q_in),
                        q_in_fed=int(q_fed is not None), q_D=fl(q_D), q_d=fl(q_d), q_stop=fl(q_stop), nd_stop=fl(nd_stop),
                        net_on=int(net_on), gate_open=gate, cross_l=(None if cross is None else int(bool(cross))),
                        act=act, test=test, stop=(test if act == "stop" else None),
                        reject=(test if act == "reject" else None), n_f=by_key(led, F_KEYS), n_f_fd=by_key(led, FD_KEYS),
                        n_rhs=by_key(led, F_KEYS + FD_KEYS), n_krylov=by_key(led, KRY_KEYS),
                        n_solve=by_key(led, SOLVE_KEYS), n_nn=nn_calls(led), ledger=json.dumps(led),
-                       wall_pass_s=t - s["_tl"], net_fwd_s=self.net_s, h=s["h"])
+                       wall_pass_s=t - s["_tl"], net_fwd_s=self.net_s, h=s["h"],
+                       phi_pre=ev.get("phi_pre"), floor=s["floor"], floor_thr=fl(floor_thr), e_ref=s["e_ref"],
+                       theta=fl(th),
+                       theta_val=(fl(ev["test_value"]) if "test_value" in ev else
+                                  (fl(Fq * nd_stop) if Fq is not None else None)),
+                       theta_thr=(fl(ev["thr"]) if "thr" in ev else (fl(th * e_cmp) if e_cmp is not None else None)),
+                       F_q=fl(Fq),
+                       d_share=None, D_share=None, d_mean=None, c_mean=None, c_mean_raw=None, c_mean_after=None,
+                       n_solves_log=len(sv), solve_its=sum(its), solve_its_max=max(its, default=None),
+                       solve_tol_min=min(tols, default=None), solve_tol_max=max(tols, default=None),
+                       solve_rel_true_max=max(rels, default=None), solve_rel_true=jl(rels), solve_its_list=json.dumps(its),
+                       e_piece=fl(e_piece), e_piece_src=(ev.get("e_piece_src") or (s.get("_esrc") if e_piece is not None
+                                                                                    else None)),
+                       theta_fired=(int(bool(ev["theta_fired"])) if ev.get("theta_fired") is not None else
+                                    int(act == "stop" and test == "theta")), rec_s=None)
+            if self.fops is not None:                    # per-field (record only; backend ops, no ledger)
+                dv = ev.get("d")
+                if dv is not None:
+                    row["d_share"] = jl(self.fops.share(dv))
+                    row["d_mean"] = jl(self.fops.mean(dv))
+                    Dv = ev.get("D") if has_net else dv
+                    row["D_share"] = row["d_share"] if (Dv is dv or Dv is None) else jl(self.fops.share(Dv))
+                if net_on and c is not None:
+                    row["c_mean"] = jl(self.fops.mean(c))
+            if net_on and self._zm is not None:          # C2: the means the projection removed / left
+                row["c_mean_raw"], row["c_mean_after"] = jl(self._zm[0]), jl(self._zm[1])
+            self._zm = None
+            if self.saver is not None and self.saver.active():
+                self.saver.solve_pass(ev.get("u"), ev.get("D") if has_net else ev.get("d"))
             self.net_s = 0.0
-            s["_tl"] = t
             s["_prev_net"] = net_on
             s["npass"] += 1
             s["n_net"] += int(net_on)
@@ -188,8 +568,11 @@ class PassRecorder:
             s["net_fwd_s"] += row["net_fwd_s"]
             s["_rows"].append(row)
             self.passes.append(row)
+            self._last_row = row
             return
         if e == "end":
+            if self.saver is not None and self.saver.active():
+                self.saver.solve_end(ev.get("ok"), ev.get("reason"), ev.get("u"))
             self._close(bool(ev.get("ok")), str(ev.get("reason")))
 
     def finish(self):
@@ -197,10 +580,13 @@ class PassRecorder:
             self._close(None, "no end event (run ended)")
 
 
-def install(sch, rec, block=None, clock=time.perf_counter, guard_finite=None, max_steps=None, on_step=None):
+def install(sch, rec, block=None, clock=time.perf_counter, guard_finite=None, max_steps=None, on_step=None,
+            limit_steps=None):
     """the driver's instrumentation of ONE live scheme (record only; default off everywhere else):
     sch.pass_hook = rec; net arm: _nn2_corr timed (block(c) before the clock stops); sch.step wrapped: step index, step
-    wall, finite guard (guard_finite(u) -> bool; False -> FiniteGuard), smoke stop after max_steps steps."""
+    wall, finite guard (guard_finite(u) -> bool; False -> FiniteGuard), smoke stop after max_steps steps, production stop
+    after limit_steps steps (StepLimit); the saver (rec.saver) and the per-field means of the accepted state (rec.fops)
+    AFTER the step's wall (record_s)."""
     sch.pass_hook = rec
     if getattr(sch, "pass_net", None) is not None:
         corr0 = sch._nn2_corr
@@ -218,6 +604,10 @@ def install(sch, rec, block=None, clock=time.perf_counter, guard_finite=None, ma
     def step(S, dt, tight=False):
         i = len(rec.steps)
         rec.step_i = i
+        rec._step_fail_by_depth = {}
+        if rec.saver is not None:
+            rec.saver.begin(i, S)
+        r0, x0 = rec.rec_s_total, rec.rec_extra
         t1 = clock()
         t_from = float(S["t"])
         n0 = len(rec.solves)
@@ -229,17 +619,18 @@ def install(sch, rec, block=None, clock=time.perf_counter, guard_finite=None, ma
             rec.steps.append(dict(step=i, t_from=t_from, t=None, dt=float(dt), wall_step_s=clock() - t1,
                                   net_fwd_s=rec.net_s_total - net0, n_net_fwd=rec.n_net_fwd - nfwd0,
                                   solves=list(range(n0, len(rec.solves))), failed="%s: %s" % (type(ex).__name__,
-                                                                                            str(ex)[:300])))
+                                                                                            str(ex)[:300]),
+                                  record_s=(rec.rec_s_total - r0) + (rec.rec_extra - x0)))
+            if rec.saver is not None:
+                rec.saver.cur = None
             raise
         rec.finish()
+        wall = clock() - t1
         ok = True if guard_finite is None else bool(guard_finite(S2["u"]))
-        rec.steps.append(dict(step=i, t_from=t_from, t=float(S2["t"]), dt=float(dt), wall_step_s=clock() - t1,
-                              net_fwd_s=rec.net_s_total - net0, n_net_fwd=rec.n_net_fwd - nfwd0,
-                              solves=list(range(n0, len(rec.solves))), failed=None, finite=ok,
-                              kind=r.get("kind"), fell_back=bool(r.get("substep_fallback")), npass=r.get("npass"),
-                              stop=r.get("stop")))
-        # the accepted solve of the step: the last ok solve of a kept full step; every ok piece of a fallback step
+        t2 = clock()                                     # record only, after the step's wall
+        fm = jl(rec.fops.mean(S2["u"])) if rec.fops is not None else None
         sv = [rec.solves[j] for j in range(n0, len(rec.solves))]
+        # the accepted solve of the step: the last ok solve of a kept full step; every ok piece of a fallback step
         if r.get("substep_fallback"):
             for s in sv:
                 s["accepted_by_step"] = int(s["kind"] == "piece" and bool(s["ok"]))
@@ -247,6 +638,16 @@ def install(sch, rec, block=None, clock=time.perf_counter, guard_finite=None, ma
             okf = [s for s in sv if s["kind"] == "full" and s["ok"]]
             for s in sv:
                 s["accepted_by_step"] = int(bool(okf) and s is okf[-1])
+        saved = None
+        if rec.saver is not None and rec.saver.active():
+            saved = rec.saver.end(S2, {s["solve"]: s for s in sv})
+        rec.rec_extra += clock() - t2
+        rec.steps.append(dict(step=i, t_from=t_from, t=float(S2["t"]), dt=float(dt), wall_step_s=wall,
+                              net_fwd_s=rec.net_s_total - net0, n_net_fwd=rec.n_net_fwd - nfwd0,
+                              solves=list(range(n0, len(rec.solves))), failed=None, finite=ok,
+                              kind=r.get("kind"), fell_back=bool(r.get("substep_fallback")), npass=r.get("npass"),
+                              stop=r.get("stop"), field_mean=fm, saved=saved,
+                              record_s=(rec.rec_s_total - r0) + (rec.rec_extra - x0)))
         if not ok:
             raise FiniteGuard("non-finite accepted state after step %d (t %.9g); last clean step %d" % (
                 i, float(S2["t"]), i - 1))
@@ -254,6 +655,8 @@ def install(sch, rec, block=None, clock=time.perf_counter, guard_finite=None, ma
             on_step(i, S2)
         if max_steps is not None and len(rec.steps) >= int(max_steps):
             raise SmokeStop("smoke: %d steps done" % len(rec.steps))
+        if limit_steps is not None and len(rec.steps) >= int(limit_steps):
+            raise StepLimit("step limit: %d steps done" % len(rec.steps))
         return S2, r
     sch.step = step
     return sch
@@ -305,7 +708,11 @@ def step_table(rec, meta, row=None, priced=None, eps=None):
                         feq_attempts_accepted=pr.get("feq_attempts_accepted"),
                         eps_scheme=(eps or {}).get(i, {}).get("scheme"), eps_rel_l2=(eps or {}).get(i, {}).get("rel_l2"),
                         eps_ref_source=(eps or {}).get(i, {}).get("source"),
-                        wall_step_s=st["wall_step_s"], net_fwd_s=st["net_fwd_s"], failed=st.get("failed")))
+                        wall_step_s=st["wall_step_s"], net_fwd_s=st["net_fwd_s"], failed=st.get("failed"),
+                        field_mean=st.get("field_mean"),
+                        stop_kinds_full=json.dumps(_hist(s.get("stop_kind") for s in full if s.get("ok"))),
+                        stop_kinds_pieces=json.dumps(_hist(s.get("stop_kind") for s in pcs if s.get("ok"))),
+                        saved=(json.dumps(st["saved"]) if st.get("saved") else None), record_s=st.get("record_s")))
     return out
 
 
@@ -401,7 +808,23 @@ def summarize(rec, steps, meta, row=None, cost=None, extra=None):
                wall_run_s=row.get("wall_single_s"), err_T_scheme_norm=row.get("err_T_scheme_norm"),
                err_T_rel_l2=row.get("err_T_rel_l2"), errors_scheme_grid=row.get("errors"),
                errors_rel_l2_grid=row.get("errors_rel_l2"), counters=row.get("counters"),
-               nsubfb=row.get("nsubfb"), cost=cost, anomalies=list(rec.anomalies), n_hook_events=rec.n_events)
+               nsubfb=row.get("nsubfb"), cost=cost, anomalies=list(rec.anomalies), n_hook_events=rec.n_events,
+               # diagnostic job 11 Nov: stop kinds booked by the RECORDER from each solve's last pass (test / act), never
+               # from the scheme's counters (rhem3 books every v3 piece stop as n_floor)
+               stop_kinds_full=_hist(s.get("stop_kind") for s in sv_full if s["ok"]),
+               stop_kinds_pieces=_hist(s.get("stop_kind") for s in sv_pc if s["ok"]),
+               piece_stop_counter_scheme=dict(getattr(rec.sch, "piece_stop_cnt", {}) or {}),
+               theta_fired_pieces=sum(int(s.get("theta_fired_any") or 0) for s in sv_pc),
+               inner_solves=dict(n_logged=sum(int(p["n_solves_log"] or 0) for p in rec.passes),
+                                 its=sum(int(p["solve_its"] or 0) for p in rec.passes),
+                                 rel_true_max=stats(p["solve_rel_true_max"] for p in rec.passes)),
+               record_only=dict(rule="the recorder's own wall (hook + field means + saved states + C2 mean record); "
+                                     "never in the ledger, never in the priced cost",
+                                hook_s=rec.rec_s_total, extra_s=rec.rec_extra,
+                                total_s=rec.rec_s_total + rec.rec_extra,
+                                steps_s=sum(float(s.get("record_s") or 0.0) for s in rec.steps)),
+               saved_states=(dict(dir=rec.saver.out, files=rec.saver.n_files, bytes=rec.saver.bytes,
+                                  steps=sorted(rec.saver.steps)) if rec.saver is not None else None))
     out.update(extra or {})
     return out
 
@@ -507,9 +930,10 @@ def side_by_side(sums):
     keys = sorted({(s["case"], int(s["N"])) for s in sums})
     for case, N in keys:
         ss = [s for s in sums if s["case"] == case and int(s["N"]) == N]
-        ss.sort(key=lambda s: 0 if s["arm"] == "plain" else 1)
+        ss.sort(key=lambda s: (0 if s["arm"] in ("plain", "A") else 1, str(s["arm"])))
         md += ["### %s, N %d (dt = %s h_RK3)" % (case, N, ss[0].get("dt_over_h")), "",
-               "| quantity | " + " | ".join("net %s" % ("OFF (plain)" if s["arm"] == "plain" else "ON") for s in ss) + " |",
+               "| quantity | " + " | ".join(("net %s" % ("OFF (plain)" if s["arm"] == "plain" else "ON")) if s["arm"] in
+                                            ("plain", "net") else "arm %s" % s["arm"] for s in ss) + " |",
                "|---|" + "---|" * len(ss)]
         for name, key, f in SIDE_COLS:
             vals = []
@@ -542,3 +966,120 @@ def _fmt(v, f):
         return f % float(v) if math.isfinite(float(v)) else str(v)
     except (TypeError, ValueError):
         return str(v)
+
+
+# ------------------------------------------------------------------------------------------------ the diagnostic arms
+# 11 Nov (Sanaa, team spec SPEC.txt): each arm changes ONE thing against A; the same quantities are recorded in every arm.
+# opts = the arm's rhem3 options on top of {'preset': 'g10p'} (+ v3_net_stop_reads 'D' on net arms).  Under the preset
+# its switches WIN over plain options, so floors / inexact / jf go through preset_override (solver READY, rhem3.py:751).
+# expect = the live values each arm must show (checked on the live scheme: o[...] / floor_knobs[...]).
+KH, TGV = "KHr_64", "TGVL_64"
+G10P_FLOOR = 3.0e-10
+DIAG_ARMS = {
+    "A": dict(net=False, cases=(KH, TGV), opts={}, save="always",
+              expect={"o.newton_tol": G10P_FLOOR, "fk.piece_floor": G10P_FLOOR, "o.inexact": "on", "o.jf": "fd"},
+              words="g10p plain Picard, net off, fully instrumented (= today's plain arm)"),
+    "B1": dict(net=False, cases=(KH, TGV), opts={"preset_override": {"newton_tol": 1.0e-9, "piece_floor": 1.0e-9}},
+               expect={"o.newton_tol": 1.0e-9, "fk.piece_floor": 1.0e-9}, words="floor 1e-9 (full steps and pieces), net off"),
+    "B2": dict(net=False, cases=(KH,), opts={"preset_override": {"newton_tol": 1.5e-9, "piece_floor": 1.5e-9}},
+               expect={"o.newton_tol": 1.5e-9, "fk.piece_floor": 1.5e-9}, words="floor 1.5e-9 (full steps and pieces), net off"),
+    "B3": dict(net=False, cases=(KH,), opts={"preset_override": {"inexact": "off", "jf": "exact"}, "solve_tol": 1.0e-12},
+               expect={"o.inexact": "off", "o.jf": "exact", "o.solve_tol": 1.0e-12}, limit_steps=16,
+               words="tight inner solves (inexact off, every solve to 1e-12) + exact J.f, net off, first 16 steps"),
+    "C1": dict(net=True, cases=(KH, TGV), opts={}, save="flag", expect={"o.newton_tol": G10P_FLOOR},
+               words="net on (n2v2_out), stop reads D"),
+    "C2": dict(net=True, cases=(KH, TGV), opts={}, zero_mean=True, expect={"o.newton_tol": G10P_FLOOR},
+               words="net on + zero-mean projection of the correction (each field's cell mean removed from c_k)"),
+    "C3": dict(net=True, cases=(KH, TGV), opts={"preset_override": {"newton_tol": 1.0e-9, "piece_floor": 1.0e-9}},
+               expect={"o.newton_tol": 1.0e-9, "fk.piece_floor": 1.0e-9}, words="net on + floor 1e-9"),
+    "P": dict(net=False, cases=(KH,), opts={}, scheme="rhem4", law_scale=1.0, piece_F="1", piece_theta=1.0,
+              expect={"p4.v3_piece_F": "1", "p4.v3_piece_theta": 1.0},
+              words="relative piece test, F = 1, theta = 1, e_piece = fitted law C(t) h^5 (lagged when a previous "
+                    "accepted piece exists), net off, rhem4"),
+    "P2": dict(net=False, cases=(KH,), opts={}, scheme="rhem4", law_scale=0.5, piece_F="1", piece_theta=1.0,
+               expect={"p4.v3_piece_F": "1", "p4.v3_piece_theta": 1.0},
+               words="as P with the law's estimate halved (scale 0.5), net off, rhem4"),
+}
+# longest first (the launcher's queue order): full window net arms, then full plain arms, then P, then the 16-step B3
+ARM_ORDER = ("C1", "C2", "C3", "A", "B1", "B2", "P", "P2", "B3")
+
+
+def diag_arm_opts(arm, preset="g10p", stop_reads="D"):
+    """the arm's rhem3 options as nof hands them to hfa (H._CUR['arm_opts']); A = {'preset': 'g10p'} = today's plain arm"""
+    a = DIAG_ARMS[arm]
+    o = {"preset": preset}
+    if a["net"]:
+        o["v3_net_stop_reads"] = stop_reads
+    for k, v in a["opts"].items():
+        o[k] = dict(v) if isinstance(v, dict) else v
+    return o
+
+
+def arm_expect_check(arm, sch):
+    """{key: (live, want, ok)} for the arm's expected live values (o.<option>, fk.<floor knob>, p4.<rhem4 option>)"""
+    out = {}
+    for k, want in DIAG_ARMS[arm].get("expect", {}).items():
+        src, name = k.split(".", 1)
+        d = {"o": getattr(sch, "o", {}), "fk": getattr(sch, "floor_knobs", {}), "p4": getattr(sch, "p4", {})}[src] or {}
+        live = d.get(name)
+        ok = (live == want) if not isinstance(want, float) else (fin(live) and float(live) == want)
+        out[k] = dict(live=live, want=want, ok=bool(ok))
+    return out
+
+
+def build_scheme_class(orig, cls, R3, *a, **kw):
+    """build the scheme through the driver's normal wiring `orig` (hfa / nnj: options, logs, fields), but of class `cls`
+    (arm P / P2: rhem4.RHEM4) -- nnj.scheme constructs rhem3.RHEM3 by name, so for the duration of THIS call only the
+    module attribute rhem3.RHEM3 is a factory whose __new__ builds cls (rhem3.RHEM3 restored around cls's own __init__,
+    which calls R3.RHEM3.__init__, and in a finally).  cls is R3.RHEM3 -> orig unchanged."""
+    real = R3.RHEM3
+    if cls is real:
+        return orig(*a, **kw)
+
+    class _Factory(object):
+        def __new__(_c, *aa, **kk):
+            R3.RHEM3 = real
+            try:
+                return cls(*aa, **kk)
+            finally:
+                R3.RHEM3 = _Factory
+    R3.RHEM3 = _Factory
+    try:
+        sch = orig(*a, **kw)
+    finally:
+        R3.RHEM3 = real
+    if type(sch) is not cls:
+        raise RuntimeError("build_scheme_class: built %s, wanted %s" % (type(sch).__name__, cls.__name__))
+    return sch
+
+
+def load_piece_law(path, case, sha_pin=None, scale=1.0, div_nu=False):
+    """the frozen law of `case` from nof_piece_law.json (sha256 checked against sha_pin when given) -> (PieceLaw, record)"""
+    import hashlib
+    raw = open(path, "rb").read()
+    sha = hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
+    if sha_pin is not None and sha != sha_pin:
+        raise ValueError("piece law %s sha256 %s != the pin %s" % (path, sha, sha_pin))
+    js = json.loads(raw.decode("utf-8"))
+    f = js["flows"][case]
+    law = PieceLaw(f["coef"], f["T0"], f["h_rk3"], f["c_min"], f["c_max"], scale=scale, div_nu=div_nu,
+                   label="%s scale %g" % (case, scale))
+    return law, dict(path=path, sha256=sha, case=case, scale=scale, div_nu=div_nu, fit=f, rule=js.get("rule"))
+
+
+LAW_COLS = ("t0", "h", "depth", "nu", "c", "C", "clamped", "e_law", "e", "src", "prev_h", "prev_e_piece", "scale")
+
+
+def diag_finite(rec):
+    """every recorded diag value is finite or None (json lists element-wise); rec_s finite on every pass"""
+    for p in rec.passes:
+        if not fin(p.get("rec_s")):
+            return False
+        for k in DIAG_PASS_COLS:
+            v = p.get(k)
+            if isinstance(v, float) and not math.isfinite(v):
+                return False
+            if isinstance(v, str) and v.startswith("["):
+                if any(isinstance(x, float) and not math.isfinite(x) for x in json.loads(v)):
+                    return False
+    return True
