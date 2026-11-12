@@ -134,7 +134,7 @@ def test_new_quantities(gs):
         for i, ax in enumerate("xyz"):
             assert abs(s["mom_mean_" + ax] - u[1 + i].mean()) <= 1e-14 * max(1.0, abs(u[1 + i]).mean()), ax
         lap = sum(np.roll(u, -1, axis=a) - 2 * u + np.roll(u, 1, axis=a) for a in (1, 2, 3)) * N ** 2
-        assert abs(s["dmass_dt"] - tf.NU * lap[0].mean()) <= 1e-12 and np.allclose(fu, tf.NU * lap, rtol=1e-12, atol=1e-12)
+        assert abs(s["dmass_dt"] - tf.nu(N) * lap[0].mean()) <= 1e-12 and np.allclose(fu, tf.nu(N) * lap, rtol=1e-12, atol=1e-12)
         # B8 spectra: independent numpy
         F = lambda a: np.fft.fftn(a) / N ** 3                                            # noqa: E731
         vh = np.stack([F(v[i]) for i in range(3)])

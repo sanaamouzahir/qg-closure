@@ -1,7 +1,7 @@
 """toy_fixture.py -- the ONE toy fixture of the grid-study tests (laptop, CPU jax, no JAX-Fluids, no GPU).
 
 It drives the REAL grid_study.run() (schedule, diagnostics, spectra, checkpoint / resume, guard, every file written) with
-a fake operator in place of build(): f(u) = NU * (2nd-order periodic Laplacian of every conserved variable) (conservative:
+a fake operator in place of build(): f(u) = nu(N) * (2nd-order periodic Laplacian of every conserved variable) (conservative:
 mean f = 0 for every variable), L = 0 (ARK3 then reduces to its explicit tableau; every shifted solve returns its
 right-hand side and records one labelled solve: vcycles 1, rel_true 0.0, nB 1).  The state is a smooth compressible
 Taylor-Green-like field with positive density and pressure (toy_state).
@@ -46,6 +46,12 @@ if HERE not in sys.path:
 
 GAS = (5.0 / 3.0, 1.0)
 NU = 0.01
+
+
+def nu(N):
+    """the fake diffusivity at N: NU x min(1, 32/N), so NU dt/dx^2 stays ~0.085 on every grid (dt ~ dx; NU fixed was
+    unstable at 128^3: 0.35)"""
+    return NU * min(1.0, 32.0 / N)
 SHORT = {"TGV": (0.05, 0.1), "TGC": (0.05, 0.1), "KH": (0.05, 0.1)}     # (t0, T) of the shortened toy windows
 
 
@@ -143,10 +149,11 @@ class FakeProb:
         import jax.numpy as jnp
         dx = 1.0 / N
         g = GAS[0]
+        nu_N = nu(N)
 
         def f(u):
             lap = sum(jnp.roll(u, -1, axis=a) - 2.0 * u + jnp.roll(u, 1, axis=a) for a in (1, 2, 3)) / dx ** 2
-            return NU * lap
+            return nu_N * lap
 
         def adm(u):
             rho = u[0]
