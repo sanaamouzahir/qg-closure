@@ -342,6 +342,13 @@ OPTIONS = {
                                    # with u_k + d_k (stop 'phi_pre_floor'): no net call, no features, no net charge.  Full
                                    # steps: v3_phi_pretest.  'off' = 4ff4bdab bit for bit.  No net: never
                                    # read (bit-identical)
+    "net_zero_mean": "on",         # 'on' | 'off' (Sanaa 11 Nov, "lock 2": ON for the production net path): the pass
+                                   # net's correction c_k has EACH field's cell mean removed, c_k <- c_k - mean_f(c_k)
+                                   # (fields on axis 0; a 1-D state is one field), BEFORE it is added (D_k = d_k + c_k),
+                                   # at every place the net is applied (_net_corr: full steps, pieces, sub-step
+                                   # fallback); charged one 'norm' + one 'axpy' of the state length per net call (= the
+                                   # diagnostic arm C2's wrapper, bit for bit).  'off' = 929b91d5 bit for bit.  No net:
+                                   # never read (bit-identical)
 }
 # g10 (LOCKED, spec G10_LOCK_AND_FULLRUN v1): g7 + these 7 switches.  Everything else is g7 / the driver's wiring (theta
 # 0.1, q cap 0.98, <= 3 slow passes, full-step floor newton_tol 1e-9, halves fallback depth <= 4, NN2 gate 0.2, the start
@@ -919,6 +926,8 @@ class RHEM3(R2.RHEM2):
             self.v3cnt["n_stop_phi_pre_floor"] = 0
         if self._v3_pre:
             self.v3cnt["n_stop_phi_pre_theta"] = 0
+        assert o["net_zero_mean"] in ("on", "off"), o["net_zero_mean"]
+        self._net_zm = pass_net is not None and o["net_zero_mean"] == "on"
         self.stop_hook = None                            # record only: callable(dict) at every ACCEPTED full step and
                                                          # fallback piece (start state, h, the L point of the stopping pass,
                                                          # accepted state, nu); the numerics never read it.  None = off
@@ -2002,7 +2011,7 @@ class RHEM3(R2.RHEM2):
         if not (math.isfinite(float(nd)) and math.isfinite(qphi_u) and min(1.0, qphi_u) > float(self.o["pass_gate"])):
             self.subnet["n_gate_off"] += 1
             return du, nd, rate, False
-        c = self._nn2_corr(du, d_prev, u, u0, h, g7_q_in(1, 1.0, qphi_u, prev_net))
+        c = self._net_corr(du, d_prev, u, u0, h, g7_q_in(1, 1.0, qphi_u, prev_net))
         D = du + c
         self._V("axpy", n)
         nD = p.norm(D)
@@ -2483,6 +2492,25 @@ class RHEM3(R2.RHEM2):
         self._V("axpy", _size(un))
         return uR + _bcast(xp, sc, y) * y
 
+    def _net_corr(self, d, d_prev, u, un, h, q_in):
+        """the pass correction AS APPLIED: c_k = _nn2_corr(...), then (net_zero_mean 'on') each field's cell mean removed,
+        c_k - mean_f(c_k), charged one 'norm' (the per-field reductions) + one 'axpy' (the subtraction) of the state
+        length.  'off': _nn2_corr's c_k unchanged and uncharged (929b91d5 bit for bit)."""
+        c = self._nn2_corr(d, d_prev, u, un, h, q_in)
+        if not self._net_zm:
+            return c
+        xp = self.p.xp
+        nf = int(c.shape[0]) if getattr(c, "ndim", 1) >= 2 else 1
+        m = xp.mean(xp.real(c).reshape((nf, -1)), axis=1)       # per-field cell means (uniform grid), on the device
+        if getattr(c, "ndim", 1) >= 2:
+            c = c - m.reshape((nf,) + (1,) * (c.ndim - 1))
+        else:
+            c = c - m[0]
+        n = _size(c)
+        self._V("norm", n)
+        self._V("axpy", n)
+        return c
+
     def _nn2_corr(self, d, d_prev, u, un, h, q_in):
         """NN2, the pass correction c_k = s * net(channels) (ml3d/nn12.nn2_channels; s = max(q, 1e-3) max|d_k| per field)"""
         net, xp = self.pass_net, self.p.xp
@@ -2918,7 +2946,7 @@ class RHEM3(R2.RHEM2):
                             drec.end(True, "phi_first")
                         return u
                     # ruling 3: the net gets q_in = g7_q_in (above), the record's q_in (k = 0: min(1, p), 28 Oct ruling)
-                    corr = self._nn2_corr(d, d_prev if it > 0 else None, u, un, h, q_in)
+                    corr = self._net_corr(d, d_prev if it > 0 else None, u, un, h, q_in)
                     self.cnt.d["n_net_pass"] += 1
                     D = d + corr
                     self._V("axpy", n)
@@ -3303,7 +3331,7 @@ class RHEM3(R2.RHEM2):
             info.update(phi_pre="phi_pre_theta")         # plain Phi passes the relative stop: no net call, no charge
         else:
             q_in = g7_q_in(it, 1.0, qg, nv["prev_net"])
-            c = self._nn2_corr(d, nv["d_prev"], u, un, h, q_in)
+            c = self._net_corr(d, nv["d_prev"], u, un, h, q_in)
             D = d + c
             self._V("axpy", n)
             nD = float(p.norm(D))
