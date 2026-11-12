@@ -46,7 +46,11 @@ from integrators.scheme import march3 as M3  # noqa: E402
 OK = []
 # 11 Nov: the one production change since 1a020498 (nn2-phipre-20261111: plain-Phi pre-tests), pinned
 RHEM3_SHA256 = "929b91d57d75c7687cc45cbd11f36300fd7c8b6a25b847ea79520b4112afb048"
-ALLOWED_SINCE_1A = ("integrators/scheme/rhem3.py", "integrators/tests/test_rhem3_phi_pretest.py")
+ALLOWED_SINCE_1A = ("integrators/scheme/rhem3.py", "integrators/tests/test_rhem3_phi_pretest.py",
+                    # diagnostic job 11 Nov (coordinator's order): arm P's rhem3 SUBCLASS and its test, PURE ADDITIONS
+                    # (new files; rhem3.py itself stays pinned at 929b91d5 below)
+                    "integrators/scheme/rhem4.py", "integrators/tests/test_rhem4_piece_eref.py")
+PURE_ADDITIONS = ("integrators/scheme/rhem4.py", "integrators/tests/test_rhem4_piece_eref.py")
 PRE_KINDS = ("phi_pre_floor", "phi_pre_theta")      # rhem3's plain-Phi pre-test stop kinds
 PRE_SEEN = []
 
@@ -202,8 +206,16 @@ def default_unchanged():
                            capture_output=True, timeout=60, text=True)
         names = sorted(x.strip() for x in d.stdout.split("\n") if x.strip())
         want = sorted(os.path.basename(SI) + "/" + f for f in ALLOWED_SINCE_1A)
-        check("(1) production code since 1a020498: exactly the plain-Phi change differs under integrators/ ml3d/ (%s)" %
-              names, d.returncode == 0 and names == want)
+        check("(1) production code since 1a020498: exactly the plain-Phi change (+ the diag job's pure additions "
+              "rhem4.py, test_rhem4_piece_eref.py) differs under integrators/ ml3d/ (%s)" % names,
+              d.returncode == 0 and names == want)
+        # the two diag-job files must be NEW files (added, never a modification of a file 1a020498 had)
+        a = subprocess.run(["git", "-C", SI, "diff", "--name-only", "--diff-filter=A", "1a020498", "--", "integrators/",
+                            "ml3d/"], capture_output=True, timeout=60, text=True)
+        added = sorted(x.strip() for x in a.stdout.splitlines() if x.strip())
+        pa = [os.path.basename(SI) + "/" + f for f in PURE_ADDITIONS]
+        check("(1) rhem4.py and test_rhem4_piece_eref.py are pure additions since 1a020498 (added: %s)" % added,
+              a.returncode == 0 and all(f in added for f in pa))
     except (OSError, subprocess.SubprocessError) as ex:
         check("(1) git diff ran (%s)" % ex, False)
 

@@ -1,0 +1,32 @@
+{
+ "flows": {
+  "KHr_64": {
+   "T0": 1.6187622828852974,
+   "c_max": 1949.9999999999995,
+   "c_min": 153.84615384615418,
+   "coef": [
+    0.6850794584059587,
+    -4.619542544700515,
+    -6.918757889586691
+   ],
+   "h_rk3": 0.0003834593551573516,
+   "n": 100
+  },
+  "TGVL_64": {
+   "T0": 1.2195872238256145,
+   "c_max": 1839.9999999999998,
+   "c_min": 240.0000000000001,
+   "coef": [
+    -0.4591986500237429,
+    0.8935182938456306,
+    -14.731272115267664
+   ],
+   "h_rk3": 0.00040801502738578,
+   "n": 47
+  }
+ },
+ "frozen_utc": "2026-11-12T00:24:31Z",
+ "rule": "log10 C = polyval(coef, log10 c) (highest power first), c = (t - T0) / h_RK3 clamped to [c_min, c_max]; e_piece = C (h / h_RK3)^5, ABSOLUTE scheme norm (check 5 REPORT); fit = c_variation.py tfit",
+ "source": "C:\\Users\\mouza\\Downloads\\piece_pass_validity_20261111\\richardson_pairs.csv",
+ "source_sha256": "7c3c7ce931561fb5219cd830c934ef3f79dbbf04fd3ea3c8ddc4c22462e2b252"
+}

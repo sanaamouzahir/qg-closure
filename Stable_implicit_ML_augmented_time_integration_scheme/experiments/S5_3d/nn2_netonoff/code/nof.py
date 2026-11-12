@@ -51,7 +51,14 @@ STOP_READS = "D"                                               # Sanaa's ruling 
 ARMS = {"plain": dict(net=False, substep_net="off", words="g10p, plain Picard, no net (net OFF)"),
         "net": dict(net=True, substep_net="on", words="g10p + the out-of-loop NN2 v2.1 net n2v2_out in every full-step "
                                                       "attempt and every fallback piece, stop reads D = d + c (net ON)")}
-OWN_FILES = ("nof.py", "nof_core.py", "nof_task.sh")
+# 11 Nov diagnostic job (SPEC.txt): arms A, B1, B2, B3, C1, C2, C3, P, P2 (nof_core.DIAG_ARMS); 'plain' / 'net' kept
+for _k, _v in K.DIAG_ARMS.items():
+    ARMS[_k] = dict(net=_v["net"], substep_net=("on" if _v["net"] else "off"), words=_v["words"], diag=True)
+OWN_FILES = ("nof.py", "nof_core.py", "nof_task.sh", "nof_piece_law.json")
+PIECE_LAW = os.path.join(CODE, "nof_piece_law.json")
+PIECE_LAW_SHA256 = "1cfebbffcac0d962caa85a439e43ca293ad8f29680ad272341b63ee7d2c2a353"           # frozen fit (nof.py freeze-law); arms P / P2 refuse any other bytes
+PIECE_LAW_SRC = os.path.join("C:" + os.sep, "Users", "mouza", "Downloads", "piece_pass_validity_20261111",
+                             "richardson_pairs.csv")
 
 
 def say(msg):
@@ -105,7 +112,7 @@ def tree_commit():
 def net_input(arm):
     """net arm: n2d3_core.net_input (complete, weights sha = manifest, v2.1, data preset label g10p) with the pin
     N2D3_NET_SHA256 REQUIRED here; stop reads 'D' only.  plain: none."""
-    if arm == "plain":
+    if not ARMS[arm]["net"]:
         return dict(net="none", net_weights_sha256=None, net_preset=None, net_name=None)
     import n2d3_core as NK
     pin = env("N2D3_NET_SHA256")
@@ -127,6 +134,9 @@ def run(a):
     if a.toy16 and not a.max_steps:
         raise Refused("--toy16 is a CPU dry run: it needs --max-steps (the 16^3 case has no reference)")
     N = 6 if a.toy16 else int(a.N or DEFAULT_N.get(case_name, 80))
+    dg = K.DIAG_ARMS.get(arm)
+    if dg is not None and case_name not in dg["cases"] and not a.toy16:
+        raise Refused("arm %s runs on %s only (SPEC), not %s" % (arm, dg["cases"], case_name))
     d = arm_dir(out, case_name + ("_toy16" if a.toy16 else ""), N, arm + ("_smoke" if a.max_steps else ""))
     if summary_done(d) and not a.force:
         say("%s N %d %s: done (summary complete), skipped" % (case_name, N, arm))
@@ -170,6 +180,25 @@ def run(a):
                      loader="ml3d.g7.models.load_net")
     H._CUR["substep_net"] = spec["substep_net"]
     H._CUR["arm_opts"] = dict({"preset": PRESET}, **({"v3_net_stop_reads": STOP_READS} if spec["net"] else {}))
+    law, law_rec, cls = None, None, R3.RHEM3
+    if dg is not None:
+        H._CUR["arm_opts"] = K.diag_arm_opts(arm, PRESET, STOP_READS)
+        if dg.get("scheme") == "rhem4":                        # arms P / P2 only: rhem4.RHEM4 (rhem3 untouched)
+            from integrators.scheme import rhem4 as R4
+            cls = R4.RHEM4
+            lcase = "KHr_64" if a.toy16 else case_name
+            law, law_rec = K.load_piece_law(PIECE_LAW, lcase, PIECE_LAW_SHA256, scale=dg["law_scale"])
+            if not a.toy16:                                    # the fit's time origin / unit = this run's
+                if abs(float(case.t0) - law.T0) > 1e-9 * max(1.0, abs(law.T0)) or \
+                        abs(float(case.h) - law.h_rk3) > 1e-9 * law.h_rk3:
+                    raise Refused("piece law T0 %r / h_RK3 %r != this case's t0 %r / h %r" % (
+                        law.T0, law.h_rk3, float(case.t0), float(case.h)))
+            else:                                              # 16^3 dry run: the toy's own origin and unit
+                law.T0, law.h_rk3 = float(case.t0), float(case.h)
+            H._CUR["arm_opts"].update(v3_piece_eref=law, v3_piece_F=dg["piece_F"], v3_piece_theta=dg["piece_theta"])
+    save_on = bool(dg is not None and (dg.get("save") == "always" or (dg.get("save") == "flag" and a.save_states)))
+    if a.no_save:
+        save_on = False
     key = "nof_%s" % arm
     NJ.ARM_NETS[key] = (None, "nof_net" if spec["net"] else None)
     NJ.ARM_WORDS[key] = spec["words"]
@@ -185,11 +214,22 @@ def run(a):
     def keep(i, S2):                                           # after the step's wall is taken (record only)
         states.append((i, float(S2["t"]), np.array(S2["u"], dtype=np.float64)))
 
+    def to_host(x):
+        return np.asarray(x)
+
     def scheme_nof(case_, **kw):                               # record only: the instrumentation of the live scheme
-        sch = orig(case_, **kw)
-        rec = K.PassRecorder(sch, R3.g7_q_in, meta=meta)
+        sch = K.build_scheme_class(orig, cls, R3, case_, **kw)
+        fops = K.FieldOps(jnp, getattr(getattr(sch, "prob_raw", None), "w", None), to_host)
+        saver = None
+        if save_on:
+            saver = K.StepSaver(os.path.join(d, "saved_states"), K.save_steps_plan(a.max_steps or N),
+                                to_host=to_host, meta=meta)
+        rec = K.PassRecorder(sch, R3.g7_q_in, meta=meta, fac_fn=R3.fac_g7, fops=fops, saver=saver)
+        if dg is not None and dg.get("zero_mean"):            # arm C2: the projection is part of the arm's scheme
+            K.install_zero_mean(sch, fops, rec)
         K.install(sch, rec, block=jax.block_until_ready, guard_finite=lambda u: bool(jnp.all(jnp.isfinite(u))),
-                  max_steps=a.max_steps, on_step=None if a.toy16 else keep)
+                  max_steps=a.max_steps, on_step=None if (a.toy16 or a.no_eps) else keep,
+                  limit_steps=(dg or {}).get("limit_steps"))
         box["sch"], box["rec"] = sch, rec
         return sch
     NJ.scheme = scheme_nof
@@ -218,6 +258,10 @@ def run(a):
     except K.SmokeStop as ex:
         stopped, kind = "smoke", "smoke"
         row = dict(extra, status="stopped:smoke", note=str(ex), completed=False)
+        row.update(H._so_far(rel, mon))
+    except K.StepLimit as ex:                                  # arm B3: the planned production stop (16 steps)
+        stopped, kind = "step_limit", "step_limit"
+        row = dict(extra, status="stopped:step_limit", note=str(ex), completed=False)
         row.update(H._so_far(rel, mon))
     wall_proc = time.perf_counter() - t0
     row["steps_detail"] = H._CUR["steps"] or []
@@ -252,6 +296,7 @@ def run(a):
     # the scheme IS g10p (+ the net) -- checked on the live scheme, recorded
     o = sch.o
     chk = {"preset": o.get("preset") == PRESET, "stop_v3": o.get("stop_v3") == "on",
+           "scheme_class": type(sch) is cls,
            "substep_net": o.get("substep_net") == spec["substep_net"],
            "pass_net": (sch.pass_net is net) if spec["net"] else (sch.pass_net is None),
            "v3_net_stop_reads": o.get("v3_net_stop_reads") == STOP_READS,
@@ -262,6 +307,10 @@ def run(a):
     try:
         ref_o = dict(G1.make_scheme(H, NJ, case, PRESET).o)
         skip = {"substep_net", "v3_net_stop_reads"} if spec["net"] else set()
+        if dg is not None:                                     # the arm's own declared changes (and nothing else)
+            ao = K.diag_arm_opts(arm, PRESET, STOP_READS)
+            skip |= set(ao) - {"preset"}
+            skip |= set(ao.get("preset_override") or {})
         diff = {k_: (o.get(k_), ref_o.get(k_)) for k_ in sorted(set(o) | set(ref_o))
                 if k_ not in skip and _orepr(o.get(k_)) != _orepr(ref_o.get(k_))}
         chk["options_equal_plain_path"] = not diff
@@ -269,6 +318,21 @@ def run(a):
     except Exception as ex:                                    # noqa: BLE001  recorded; the check then fails
         chk["options_equal_plain_path"] = False
         row["options_vs_plain_path"] = dict(error="%s: %s" % (type(ex).__name__, str(ex)[:300]))
+    if dg is not None:                                         # each arm's settings took effect on the live scheme
+        row["arm_expect"] = K.arm_expect_check(arm, sch)
+        chk["arm_settings_live"] = all(v["ok"] for v in row["arm_expect"].values())
+        row["p4_knobs"] = dict(getattr(sch, "p4_knobs", {}) or {})
+        row["p4_counters"] = dict(getattr(sch, "p4cnt", {}) or {})
+        if law is not None:
+            row["piece_law"] = dict(law_rec, describe=law.describe(), n_calls=len(law.log),
+                                    n_law=sum(1 for x in law.log if x["src"] == "law"),
+                                    n_lagged=sum(1 for x in law.log if x["src"] == "lagged"),
+                                    n_clamped=sum(1 for x in law.log if x["clamped"]))
+            K.write_csv(os.path.join(d, "piece_law_calls.csv"), law.log, K.LAW_COLS)
+        row["zero_mean"] = bool(getattr(sch, "nof_zero_mean", False))
+        row["arm_diag"] = dict(arm=arm, words=dg["words"], opts=K.diag_arm_opts(arm, PRESET, STOP_READS),
+                               scheme=dg.get("scheme", "rhem3"), law_scale=dg.get("law_scale"),
+                               limit_steps=dg.get("limit_steps"), save=save_on)
     row["scheme_check"] = chk
     row["floor_knobs"] = dict(getattr(sch, "floor_knobs", {}) or {})
     row["v3_counters"] = dict(getattr(sch, "v3cnt", {}) or {})
@@ -295,7 +359,9 @@ def run(a):
               provenance=provenance(nrec), net=ninfo, reference=extra["reference"], status=row.get("status"),
               tree_commit=tree_commit(), reference_record_sha256=extra["reference"].get("record_sha256"),
               n_steps_planned=row.get("Nt_planned"), t0=float(case.t0), toy16=bool(a.toy16),
-              start_ledger=(row.get("ledger_by_comp") or {}).get("start"))
+              start_ledger=(row.get("ledger_by_comp") or {}).get("start"),
+              arm_expect=row.get("arm_expect"), piece_law=row.get("piece_law"), p4_counters=row.get("p4_counters"),
+              arm_diag=row.get("arm_diag"), price_table_fingerprint=price_fingerprint())
     sm = K.summarize(rec, steps, meta, row, cost, gd)
     finite_ok = stopped != "finite_guard" and (a.max_steps or a.toy16 or (K.fin(row.get("err_T_scheme_norm")) and
                                                                           K.fin(row.get("err_T_rel_l2"))))
@@ -307,6 +373,9 @@ def run(a):
     sm["cost_problems"] = cp
     if a.max_steps:                                            # smoke: every output key written, finite, right-shaped
         rc = smoke_check(d, sm, rec, a.max_steps, cp, a.toy16)
+    elif stopped == "step_limit":                              # B3: complete at its planned 16 steps
+        rc = (6 if cp else 0) if (all(chk.values()) and not bad and len(rec.steps) == int(dg["limit_steps"])) else 1
+        kind = "completed" if rc in (0, 6) else kind
     elif stopped == "finite_guard":
         rc = 3
     elif not all(chk.values()):
@@ -316,6 +385,7 @@ def run(a):
     else:
         rc = 1
     sm["complete"] = rc == 0 and not a.max_steps and kind == "completed"
+    sm["stopped"] = stopped
     sm["rc"] = rc
     K.wjson(os.path.join(d, "summary.json"), sm)
     say("%s N %d %s: %s rc %d; passes/step %s, full rejections %s, pieces %s, net calls %s, cost head %s, err T scheme %s"
@@ -397,6 +467,22 @@ def price(row, toy):
         return dict(cost_status="price error %s: %s" % (type(ex).__name__, str(ex)[:200])), {}
 
 
+def price_fingerprint():
+    """sha256 over the locked price table folder's files (one table for every arm; recorded per arm)"""
+    pr = os.environ.get("G10P_PRICE_ROOT")
+    if not pr or not os.path.isdir(pr):
+        return None
+    h = hashlib.sha256()
+    n = 0
+    for root, _ds, fs in sorted(os.walk(pr)):
+        for f in sorted(fs):
+            p = os.path.join(root, f)
+            h.update(os.path.relpath(p, pr).replace(os.sep, "/").encode())
+            h.update(sha_file(p).encode())
+            n += 1
+    return dict(root=pr, files=n, sha256=h.hexdigest())
+
+
 def provenance(nrec):
     files = {f: sha_file(os.path.join(CODE, f)) for f in OWN_FILES if os.path.exists(os.path.join(CODE, f))}
     for rel in ("integrators/scheme/rhem3.py", "experiments/S5_3d/halves_fullT_vs_ark3/code/hfa.py",
@@ -423,6 +509,9 @@ def smoke_check(d, sm, rec, nmax, cost_bad=(), toy=False):
     ok.append(("every pass |d|, |D| finite or the solve rejected", all(
         (K.fin(p["d"]) and K.fin(p["D"])) or p["reject"] for p in rec.passes)))
     ok.append(("every pass row has every column", all(set(K.PASS_COLS) <= set(p) | {"h_over_dt"} for p in rec.passes)))
+    if sm.get("arm_expect") is not None:
+        ok.append(("arm settings live %s" % sm.get("arm_expect"), all(v["ok"] for v in sm["arm_expect"].values())))
+    ok.append(("per-pass diag fields finite where defined (shares, means, solve log, rec_s)", K.diag_finite(rec)))
     ok.append(("rates finite on k >= 1 passes", all(K.fin(p["q_phi"]) and K.fin(p["q_D"]) for p in rec.passes
                                                     if p["k"] >= 1 and K.fin(p["d"]))))
     ok.append(("step walls finite", all(K.fin(s["wall_step_s"]) for s in rec.steps)))
@@ -456,7 +545,13 @@ def compare(a):
     for case, N in sorted({(s["case"], int(s["N"])) for s in sums}):
         pl = [s for s in sums if s["case"] == case and int(s["N"]) == N and s["arm"] == "plain"]
         nt = [s for s in sums if s["case"] == case and int(s["N"]) == N and s["arm"] == "net"]
-        if not (pl and nt):
+        dga = [s for s in sums if s["case"] == case and int(s["N"]) == N and s["arm"] in K.DIAG_ARMS]
+        if dga:                                                # diagnostic job: every arm vs arm A (same inputs)
+            A_ = [s for s in dga if s["arm"] == "A"]
+            ident_bad[(case, N)] = (["arm A is missing"] if not A_ else
+                                    sum((["%s: %s" % (s["arm"], x) for x in K.arms_identity(A_[0], s)
+                                          if not x.startswith("n_steps")] for s in dga if s["arm"] != "A"), []))
+        elif not (pl and nt):
             ident_bad[(case, N)] = ["an arm is missing"]
         else:
             ident_bad[(case, N)] = K.arms_identity(pl[0], nt[0])
@@ -501,7 +596,9 @@ def compare(a):
         fh.write("\n".join(md) + "\n")
     K.wjson(os.path.join(out, "md", "nof_summaries.json"), sums)
     say("compare: %d arm summaries -> %s" % (len(sums), os.path.join(out, "md", "NOF_NET_ON_OFF.md")))
-    need = {(c, n, arm) for c, n in {(s["case"], int(s["N"])) for s in sums} for arm in ARMS}
+    need = {(c, n, arm) for c, n in {(s["case"], int(s["N"])) for s in sums} for arm in ARMS
+            if (arm in K.DIAG_ARMS and c in K.DIAG_ARMS[arm]["cases"] and any(x["arm"] in K.DIAG_ARMS for x in sums))
+            or (arm in ("plain", "net") and any(x["arm"] in ("plain", "net") for x in sums))}
     have = {(s["case"], int(s["N"]), s["arm"]) for s in sums}
     K.wjson(os.path.join(out, "md", "nof_arms_identity.json"), {"%s_N%d" % k: v for k, v in ident_bad.items()})
     if any(ident_bad.values()):
@@ -528,6 +625,47 @@ def _flat(s):
                 peak_bytes=(s.get("peak_memory") or {}).get("peak_bytes_in_use"))
 
 
+def freeze_law(a):
+    """arms P / P2: freeze check 5's per-flow trend fit of the piece truncation constant (pstop_check5_C_variation_20261111
+    code/c_variation.py, verbatim rule: T0 = median over step-first pieces of t0 - c_start h_RK3, c = (t0 - T0) / h_RK3,
+    coef = numpy.polyfit(log10 c, log10 C, 2) over ALL rungs of the flow) from richardson_pairs.csv into a JSON file"""
+    import csv as _csv
+    import statistics as _S
+    import numpy as np
+    rows = list(_csv.DictReader(open(a.src, encoding="utf-8")))
+    flows = {}
+    for case in ("KHr_64", "TGVL_64"):
+        rc = [r for r in rows if r["case"] == case]
+        for r in rc:
+            for k in ("C", "t0", "hh", "H", "c_start"):
+                r[k] = float(r[k])
+            r["hrk3"] = r["H"] / r["hh"]
+        T0s = [r["t0"] - r["c_start"] * r["hrk3"] for r in rc
+               if abs(r["t0"] - min(x["t0"] for x in rc if x["step"] == r["step"])) < 1e-12]
+        T0 = _S.median(T0s)
+        c = np.array([(r["t0"] - T0) / r["hrk3"] for r in rc])
+        coef = np.polyfit(np.log10(c), np.log10([r["C"] for r in rc]), 2)
+        flows[case] = dict(coef=[float(x) for x in coef], T0=float(T0), h_rk3=float(rc[0]["hrk3"]), c_min=float(c.min()),
+                           c_max=float(c.max()), n=len(rc))
+    js = dict(rule="log10 C = polyval(coef, log10 c) (highest power first), c = (t - T0) / h_RK3 clamped to [c_min, "
+                   "c_max]; e_piece = C (h / h_RK3)^5, ABSOLUTE scheme norm (check 5 REPORT); fit = c_variation.py tfit",
+              source=a.src, source_sha256=sha_file(a.src), flows=flows,
+              frozen_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    with open(a.out, "w", encoding="utf-8", newline=chr(10)) as fh:
+        json.dump(js, fh, indent=1, sort_keys=True)
+        fh.write(chr(10))
+    say("froze %s sha256 %s" % (a.out, sha_file(a.out)))
+    return 0
+
+
+def tasks(a):
+    """the diagnostic job's task list, longest first: '<case> <N> <arm>' per line (the launcher's queue)"""
+    for arm in a.arms.split():
+        for case in K.DIAG_ARMS[arm]["cases"]:
+            print("%s %d %s" % (case, DEFAULT_N[case], arm))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -539,6 +677,14 @@ def main(argv=None):
     r.add_argument("--max-steps", type=int, default=None, help="smoke only: stop after this many formula steps")
     r.add_argument("--toy16", action="store_true", help="CPU dry run on the 16^3 wiring case (no reference)")
     r.add_argument("--force", action="store_true")
+    r.add_argument("--save-states", action="store_true", help="C1: also save the whole-step states (A always does)")
+    r.add_argument("--no-save", action="store_true", help="never save whole-step states (disk)")
+    r.add_argument("--no-eps", action="store_true", help="skip the in-job per-step error sweep (post-run instead)")
+    fz = sp.add_parser("freeze-law")
+    fz.add_argument("--src", default=PIECE_LAW_SRC)
+    fz.add_argument("--out", default=PIECE_LAW)
+    tk = sp.add_parser("tasks")
+    tk.add_argument("--arms", default=" ".join(K.ARM_ORDER))
     c = sp.add_parser("compare")
     c.add_argument("--out", default=None)
     rp = sp.add_parser("reprice")
@@ -546,6 +692,10 @@ def main(argv=None):
     rp.add_argument("--case", default=None)
     a = ap.parse_args(argv)
     try:
+        if a.cmd == "freeze-law":
+            return freeze_law(a)
+        if a.cmd == "tasks":
+            return tasks(a)
         return run(a) if a.cmd == "run" else (compare(a) if a.cmd == "compare" else reprice(a))
     except Refused as ex:
         say("REFUSED: %s" % ex)
