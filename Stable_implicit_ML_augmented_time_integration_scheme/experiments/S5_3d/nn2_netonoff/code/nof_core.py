@@ -262,19 +262,21 @@ class StepSaver:
 
 
 class PieceLaw:
-    """ARM P / P2 (Sanaa 11 Nov): rhem4's v3_piece_eref callable.  e_piece of a fallback piece of size h starting at t0:
-      lagged (a previous ACCEPTED piece exists, rhem4 piece_info prev_h / prev_e_piece):  e = prev_e_piece (h / prev_h)^5
-      law (otherwise):  e = scale C(c) (h / h_RK3)^5,  log10 C(c) = polyval(coef, log10 c),  c = (t0 - T0) / h_RK3
-                        clamped to the fit's range [c_min, c_max] (no extrapolation of the quadratic)
+    """ARM P / P2 (Sanaa 11 Nov; main's ruling 11 Nov: no lag): rhem4's v3_piece_eref callable.  EVERY fallback piece of
+    size h starting at t0 gets the law at its OWN start time (source label 'law_C(t)'):
+        e = scale C(c) (h / h_RK3)^5,  log10 C(c) = polyval(coef, log10 c),  c = (t0 - T0) / h_RK3
+        clamped to the fit's range [c_min, c_max] (no extrapolation of the quadratic)
+    (there is no per-piece measurement, so a 'lagged' estimate would only carry an OLD law value and miss C's drift,
+    ~x0.8 per 100 h_RK3; lag=True is kept only as a recorded, non-default switch: prev_e (h / prev_h)^5)
     C = the per-flow trend fit of check 5 (pstop_check5_C_variation_20261111, c_variation.py: quadratic in log10 c of
     log10 C over the 147 Richardson triples), FROZEN in nof_piece_law.json (sha pinned in nof.py).  C is measured on the
     ABSOLUTE scheme norm of the piece error (REPORT: 'absolute scheme norm, not divided by nu'), and rhem4 compares the
-    ABSOLUTE |D_k| with theta e_piece, so e is absolute: div_nu False (default; True divides by nu = 1 + |u^P|, recorded).
+    ABSOLUTE F |D_k| with theta e_piece, so e is absolute, NO division by nu (main's ruling 11 Nov; div_nu stays False).
     scale: P 1.0, P2 0.5 (the KH law over-predicts phase-1's measured errors by 1.6-2x).  Every call is logged (.log) and
     the last one is .last (the recorder books e_piece_src per piece from it)."""
     __name__ = "nof_piece_law"
 
-    def __init__(self, coef, T0, h_rk3, c_min, c_max, scale=1.0, div_nu=False, lag=True, label=None):
+    def __init__(self, coef, T0, h_rk3, c_min, c_max, scale=1.0, div_nu=False, lag=False, label=None):
         self.coef = [float(x) for x in coef]
         self.T0, self.h_rk3, self.c_min, self.c_max = float(T0), float(h_rk3), float(c_min), float(c_max)
         self.scale, self.div_nu, self.lag, self.label = float(scale), bool(div_nu), bool(lag), label
@@ -299,14 +301,14 @@ class PieceLaw:
         if self.lag and ph is not None and pe is not None and float(ph) > 0:
             e, src = float(pe) * (h / float(ph)) ** 5, "lagged"
         else:
-            e, src = law, "law"
+            e, src = law, "law_C(t)"
         self.last = dict(t0=t0, h=h, depth=info.get("depth"), nu=info.get("nu"), c=c, C=C, clamped=bool(clamped),
                          e_law=law, e=e, src=src, prev_h=ph, prev_e_piece=pe, scale=self.scale)
         self.log.append(self.last)
         return e
 
     def describe(self):
-        return dict(rule="lagged prev_e (h/prev_h)^5 if a previous accepted piece exists, else scale C(c) (h/h_RK3)^5",
+        return dict(rule="every piece: scale C(c(t0)) (h/h_RK3)^5, absolute, no nu" + (" (lag on)" if self.lag else ""),
                     coef=self.coef, T0=self.T0, h_rk3=self.h_rk3, c_min=self.c_min, c_max=self.c_max,
                     scale=self.scale, div_nu=self.div_nu, lag=self.lag, label=self.label)
 
@@ -429,7 +431,7 @@ class PassRecorder:
                 self.cur["_tl"] = self.clock()          # the pass wall excludes the recorder's own work
 
     def _piece_src(self, ev):
-        """arm P: the source of this piece's e_piece as the callable recorded it (PieceLaw.last: 'law' | 'lagged')"""
+        """arm P: the source of this piece's e_piece as the callable recorded it (PieceLaw.last: 'law_C(t)')"""
         fn = (getattr(self.sch, "p4", None) or {}).get("v3_piece_eref")
         last = getattr(fn, "last", None)
         if not last:
