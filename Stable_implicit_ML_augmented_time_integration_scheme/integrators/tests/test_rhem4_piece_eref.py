@@ -368,12 +368,119 @@ def g3_tests():
         n_scaled_all, n_order_differs), n_scaled_all > 0 and n_order_differs > 0)
 
 
+# ------------------------------------------------------------------ diagnostic job 3: piece_floor_reads (Sanaa 12 Nov)
+def l2(x):
+    x = np.asarray(x, dtype=float)
+    return float(np.sqrt(np.sum(x * x)))
+
+
+def f3_hand(mode, w, nd, nD, nu, q, k, net_on, floor=G10P_FLOOR):
+    """independent hand rule of one PIECE pass (no pre-test fired): returns (act, kind)"""
+    fl = floor * nu
+    if net_on and mode == "d":
+        hit = nd <= fl
+    elif net_on and mode == "d_within":
+        hit = nD <= fl and nd <= w * fl
+    else:
+        hit = nD <= fl                                   # plain pass: D = d; today's rule
+    if hit:
+        return "stop", "floor"
+    if q is not None and k >= 2 and q > 1.0:
+        return "reject", "rate_gt1"
+    return None, None
+
+
+def f3_tests():
+    """(9) piece_floor_reads.  "D" (explicit): RHEM4 == RHEM3 bit for bit (the full identity suite).  No net: "d" and
+    "d_within:1.5" == RHEM3 (no net pass exists).  Acting (substep_net on; pre-test on as in the job AND off so that net
+    passes can have |d| <= floor nu): on every piece pass event the decision equals the hand rule computed from numpy
+    |d| = |ev.d|, |D| = |ev.D| (l2 on the toy), ev.nu and the test's own floor 3e-10: arm "d" stops a net pass only when
+    |d| <= floor nu; arm "d_within:1.5" only when |D| <= floor nu AND |d| <= 1.5 floor nu; plain passes = today's rule;
+    full-step events never carry the switch; before the first pass where the hand rule differs from today's the event
+    stream equals RHEM3's."""
+    identity("9", lambda: dict(piece_floor_reads="D"))
+    check("(9) scheme_class F0 / FA / FB -> RHEM4; option default 'D'",
+          all(R4.scheme_class(a) is R4.RHEM4 for a in ("F0", "FA", "FB")) and R4.F3_OPTIONS == {"piece_floor_reads": "D"})
+    for v in ("d", "d_within:1.5"):
+        for rej, dt in RUNS:
+            a = TP.march(R3, dict(preset="g10p"), dt, reject=rej)
+            b = TP.march(M4, dict(preset="g10p", piece_floor_reads=v), dt, reject=rej)
+            ok, why = TP.same(a, b)
+            check("(9) no net, piece_floor_reads %s: RHEM4 == RHEM3 (reject %s, dt %s; %d pieces) %s" % (
+                v, list(rej), dt, n_pieces(b[0]), why), ok)
+    bad_opt = False
+    try:
+        R4.parse_floor_reads("x")
+    except AssertionError:
+        bad_opt = True
+    check("(9) an unknown value is refused", bad_opt)
+    tot = {"d": [0, 0, 0], "d_within": [0, 0, 0]}        # net piece passes, decisions differing from today, stops
+    for v in ("d", "d_within:1.5"):
+        mode, w = R4.parse_floor_reads(v)
+        for nm, corr in TP.NETS[1:] + (("-0.5 d", lambda d: -0.5 * d), ("+0.05 d", lambda d: 0.05 * d)):
+            for extra, rej, dt in ((dict(), (), 0.9), (dict(), (0, 3, 6), 0.9), (dict(), (), 0.25),
+                                   (dict(v3_phi_pretest_piece="off"), (), 0.9),
+                                   (dict(v3_phi_pretest_piece="off"), (), 0.25)):
+                opts = dict(preset="g10p", substep_net="on", **extra)
+                sa, sb = TP.Spy(), TP.Spy()
+                TP.march(R3, opts, dt, reject=rej, net=TP.StubNet(), corr=corr, hook=sa)
+                b = TP.march(M4, dict(opts, piece_floor_reads=v), dt, reject=rej, net=TP.StubNet(), corr=corr, hook=sb)
+                s = b[0]
+                bad, nnet, ndiff, nstop, first = [], 0, 0, 0, None
+                fl_ok = float(s.floor_knobs["piece_floor"]) == G10P_FLOOR
+                for i, e in enumerate(sb.ev):
+                    if e.get("ev") != "pass":
+                        continue
+                    if e.get("kind") != "piece":
+                        if any(k in e for k in R4.F3_REC):
+                            bad.append(("full-step event carries f3", i))
+                        continue
+                    if e.get("phi_pre"):
+                        if not (e["act"] == "stop" and e["test"] == e["phi_pre"] and not e["net_on"]):
+                            bad.append(("pre", i))
+                        continue
+                    net_on = bool(e.get("net_on"))
+                    nd = l2(e["d"])
+                    nD = l2(e["D"]) if "D" in e else nd
+                    if abs(nd - (e["nd_d"] if "nd_d" in e else e["nd"])) > 1e-12 * nd or abs(nD - e["nd"]) > 1e-12 * max(nD, 1e-300):
+                        bad.append(("norm", i, nd, nD))
+                    want = f3_hand(mode, w, nd, nD, e["nu"], e["q"], e["k"], net_on)
+                    today = f3_hand("D", None, nd, nD, e["nu"], e["q"], e["k"], net_on)
+                    if (e["act"], e["test"]) != want:
+                        bad.append(("decision", i, e["k"], net_on, nd, nD, e["nu"], (e["act"], e["test"]), want))
+                    if net_on:
+                        nnet += 1
+                        if e.get("f3_D_floor") != (nD <= G10P_FLOOR * e["nu"]) or \
+                                e.get("f3_d_floor") != (nd <= G10P_FLOOR * e["nu"]) or e.get("f3_reads") != v:
+                            bad.append(("f3 record", i))
+                        if want[1] == "floor":
+                            nstop += 1
+                    if want != today:
+                        ndiff += 1
+                        first = i if first is None else first
+                pre_ok = True
+                if first is not None:
+                    pre_ok, _w = TP.same_events(sa.ev[:first], strip(sb.ev[:first], R4.F3_REC))
+                else:
+                    pre_ok, _w = TP.same_events(sa.ev, strip(sb.ev, R4.F3_REC))
+                tot[mode][0] += nnet
+                tot[mode][1] += ndiff
+                tot[mode][2] += nstop
+                check("(9) %s net %s %s (reject %s, dt %s): %d net piece passes, %d decisions differ from today, %d net "
+                      "floor stops; every piece decision = hand rule; RHEM3 stream before the first difference %s" % (
+                          v, nm, extra, list(rej), dt, nnet, ndiff, nstop, bad[:2]),
+                      fl_ok and not bad and pre_ok and s.f3cnt["n_net_floor_tests"] == nnet)
+    check("(9) acting overall: d %s / d_within %s (net passes, differing decisions, net floor stops)" % (
+        tot["d"], tot["d_within"]), all(t[0] > 0 and t[1] > 0 for t in tot.values()))
+
+
 def main():
     zero()
     d2_off_identity()
     s1_tests()
     g1_tests()
     g3_tests()
+    f3_tests()
     identity("1", lambda: {})
     identity("1b", lambda: dict(v3_piece_eref=None, v3_piece_F="q1mq", v3_piece_theta=0.5))
     identity("2", lambda: dict(v3_piece_eref=lambda info: None), expect_asked=True)
