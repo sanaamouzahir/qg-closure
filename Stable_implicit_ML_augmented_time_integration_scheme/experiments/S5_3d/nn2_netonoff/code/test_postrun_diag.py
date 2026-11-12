@@ -55,8 +55,10 @@ def write(path, rows, cols):
             w.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in cols})
 
 
-def solve(step, sid, kind, depth, h, t0, D, ok, qplain=None, net=None, cod=None, qgate=None, reason=None):
-    """D = |D_k|/nu sequence (nu = 1); last pass = the production stop (floor if ok else rate_gt1)"""
+def solve(step, sid, kind, depth, h, t0, D, ok, qplain=None, net=None, cod=None, qgate=None, reason=None, nu=1.0,
+          thr=False):
+    """D = |D_k|/nu sequence (nu = 1 unless given); last pass = the production stop (floor if ok else rate_gt1);
+    thr: the passes log the floor 3e-10 and floor_thr = floor * nu (the diag recorder's columns)"""
     rows = []
     for k, x in enumerate(D):
         q = D[k] / D[k - 1] if k else None
@@ -65,20 +67,21 @@ def solve(step, sid, kind, depth, h, t0, D, ok, qplain=None, net=None, cod=None,
         test = ("floor" if ok else "rate_gt1") if last else None
         n_on = (net or [0] * len(D))[k]
         rows.append(dict(step=step, solve=sid, kind=kind, attempt="main" if kind == "full" else None, depth=depth,
-                         t0=t0 if kind == "piece" else None, k=k, nu=1.0, d=x, D=x, D_over_nu=x, q_phi=(qgate or {}).get(k, q),
+                         t0=t0 if kind == "piece" else None, k=k, nu=nu, d=x, D=x, D_over_nu=x, q_phi=(qgate or {}).get(k, q),
+                         floor=(3e-10 if thr else None), floor_thr=(3e-10 * nu if thr else None),
                          q_D=q, q_d=(qplain or {}).get(k, q), q_stop=q, net_on=n_on,
                          c_over_d=(cod or {}).get(k, 0.0), act=act, test=test, n_krylov=3,
                          solve_its=4 + k, solve_rel_true_max=1e-12 * (k + 1), solve_tol_max=1e-11,
                          c_mean=json.dumps([1e-12, -2e-12]) if n_on else None, D_share=json.dumps([0.75, 0.25]),
                          e_piece=None, ledger=json.dumps({"main|L_apply": 2, "main|L_form[3d]": 1})))
-    sv = dict(step=step, solve=sid, kind=kind, depth=depth, h=h, t0=t0 if kind == "piece" else None, nu=1.0,
+    sv = dict(step=step, solve=sid, kind=kind, depth=depth, h=h, t0=t0 if kind == "piece" else None, nu=nu,
               npass=len(D), ok=bool(ok), reason=reason or ("floor" if ok else "rate_gt1"),
               stop_kind="floor" if ok else None, parent=None, e_piece_list=json.dumps([None] * len(D)),
               ledger=json.dumps({"main|L_apply": 2 * len(D), "main|L_form[3d]": len(D)}))
     return rows, sv
 
 
-def toy_run(root, arm, case, N, errs, net_arm=False):
+def toy_run(root, arm, case, N, errs, net_arm=False, nu=1.0, thr=False):
     d = os.path.join(root, case, "N%04d" % N, arm)
     P, S, ST = [], [], []
     t = 0.0
@@ -90,15 +93,15 @@ def toy_run(root, arm, case, N, errs, net_arm=False):
         # and |c| > |d|
         sol.append(solve(step, 0, "full", 0, DT, t0, [1e-4, 5e-5, 2e-5, 2.4e-5], False,
                          net=[0, 0, 1, 1] if net_arm else None, qgate={3: 1.3} if net_arm else None,
-                         cod={3: 1.5} if net_arm else None))
+                         cod={3: 1.5} if net_arm else None, nu=nu, thr=thr))
         # piece 1 (depth 0): rejected at pass 4, rate 1.03, D at the reject 2.06e-9 (floor 3e-9 holds there)
         sol.append(solve(step, 1, "piece", 0, DT / 2, t0, [1e-6, 1e-7, 1e-8, 2e-9, 2.06e-9], False,
-                         reason="piece: pass rate 1.03 > 1 (rate_gt1 rule, v3)"))
+                         reason="piece: pass rate 1.03 > 1 (rate_gt1 rule, v3)", nu=nu, thr=thr))
         # pieces 2, 3 (depth 1, inside piece 1's span): accepted at the floor, q = 0.1
-        sol.append(solve(step, 2, "piece", 1, DT / 4, t0, [1e-6, 1e-7, 1e-8, 1e-9, 1e-10], True))
-        sol.append(solve(step, 3, "piece", 1, DT / 4, t0 + DT / 4, [1e-6, 1e-7, 1e-8, 1e-9, 1e-10], True))
+        sol.append(solve(step, 2, "piece", 1, DT / 4, t0, [1e-6, 1e-7, 1e-8, 1e-9, 1e-10], True, nu=nu, thr=thr))
+        sol.append(solve(step, 3, "piece", 1, DT / 4, t0 + DT / 4, [1e-6, 1e-7, 1e-8, 1e-9, 1e-10], True, nu=nu, thr=thr))
         # piece 4 (depth 0, second half): accepted
-        sol.append(solve(step, 4, "piece", 0, DT / 2, t0 + DT / 2, [1e-6, 1e-7, 1e-8, 1e-9, 1e-10], True))
+        sol.append(solve(step, 4, "piece", 0, DT / 2, t0 + DT / 2, [1e-6, 1e-7, 1e-8, 1e-9, 1e-10], True, nu=nu, thr=thr))
         for rows, sv in sol:
             for r in rows:
                 r.update(arm=arm, case=case, N=N)
@@ -144,10 +147,12 @@ def test_toy():
         toy_run(root, "net", "TGVL_64", 65, [1e-8, 1e-8, 1e-8, 1.6e-8], net_arm=True)
         # a smoke folder is ignored; arm P logs an ABSOLUTE e_piece (nu = 1 here, so e/nu = e)
         toy_run(root, "plain_smoke", "KHr_64", 80, [5e-8] * 4)
-        # hermite estimate for one piece (step 0 solve 2) + an exact leftover for the rejected piece (step 0 solve 1)
+        # hermite estimate for one piece (step 0 solve 2; ABSOLUTE values, nu_state = the log's nu = 1) + an exact
+        # leftover for the rejected piece (step 0 solve 1)
         hp = os.path.join(tmp, "herm.csv")
-        write(hp, [dict(arm="A", case="KHr_64", step=0, piece=2, nu=2.0, e_herm_E=4e-10, e_herm_noE=8e-10, e_prod=1e-9)],
-              ["arm", "case", "step", "piece", "nu", "e_herm_E", "e_herm_noE", "e_prod"])
+        write(hp, [dict(arm="A", case="KHr_64", N="N0080", step=0, solve=2, piece=2, nu_state=1.0, e_herm_E=4e-10,
+                        e_herm_noE=8e-10, e_prod=1e-9)],
+              ["arm", "case", "N", "step", "solve", "piece", "nu_state", "e_herm_E", "e_herm_noE", "e_prod"])
         tp = os.path.join(tmp, "truth.csv")
         write(tp, [dict(case="KHr_64", step=0, solve=1, k=5, E_over_nu=1e-10)], ["case", "step", "solve", "k", "E_over_nu"])
         out = os.path.join(tmp, "out")
@@ -212,7 +217,7 @@ def test_toy():
         sol = [r for r in rows_of(os.path.join(out, "KHr_64_N80", "wouldfire_solves.csv"))
                if r["estimate"] == "hermite" and r["arm"] == "A" and r["step"] == "0" and r["solve"] == "2"
                and r["candidate"] == "floor 1e-09"]
-        check(len(sol) == 1 and close(float(sol[0]["e_over_nu"]), 2e-10), "hermite e/nu %s" % [x["e_over_nu"] for x in sol])
+        check(len(sol) == 1 and close(float(sol[0]["e_over_nu"]), 4e-10), "hermite e/nu %s" % [x["e_over_nu"] for x in sol])
         # lagged: the first solve of the run has no previous accepted solve
         c = cellget(wf, arm="A", family="floor", candidate="floor 1e-09", estimate="lagged", scope="full", depth="all")
         check(c["e_missing"] == "1", "lagged missing %s" % c["e_missing"])
@@ -259,6 +264,58 @@ def test_toy():
         check(PD.verdict("PASS", "FAIL", "").startswith("FAIL: up-jump"), "jump verdict")
         check(PD.direction([0.8]) == "better" and PD.direction([1.2, 0.8]) == "mixed", "direction")
         del pts
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_nu_join():
+    """nu per solve = the logged floor threshold / the logged floor; the Hermite table's ABSOLUTE values are divided by
+    it; nu recomputed from the saved state must equal it (NuMismatch otherwise); solves.csv nu disagreeing with the
+    threshold is an anomaly; a table without the recorder's solve id is refused"""
+    tmp = tempfile.mkdtemp(prefix="pdiag_nu_")
+    try:
+        root = os.path.join(tmp, "run")
+        nu = 1.5878965230792113                       # a real logged nu (run_2 early smoke, KH step 0)
+        toy_run(root, "plain", "KHr_64", 80, [1e-8] * 4, nu=nu, thr=True)
+        hcols = ["arm", "case", "N", "step", "solve", "nu_state", "e_herm_E", "e_herm_noE", "e_prod"]
+        hp = os.path.join(tmp, "herm.csv")
+        write(hp, [dict(arm="A", case="KHr_64", N="N0080", step=1, solve=3, nu_state=nu * (1 + 3e-16), e_herm_E=6e-10,
+                        e_herm_noE=9e-10, e_prod=3e-10)], hcols)
+        out = os.path.join(tmp, "out")
+        rc = PD.main(["--run", root, "--out", out, "--alias", "plain=A", "--hermite", hp])
+        check(rc == 0, "nu toy rc %r" % rc)
+        run = rows_of(os.path.join(out, "KHr_64_N80", "runs.csv"))[0]
+        check(run["nu_checked"] == "1" and run["nu_checked_from_floor_thr"] == "1" and float(run["nu_max_rel_diff"]) < 1e-15,
+              "nu check counted from the floor threshold %s" % run)
+        sol = [r for r in rows_of(os.path.join(out, "KHr_64_N80", "wouldfire_solves.csv"))
+               if r["estimate"] == "hermite" and r["step"] == "1" and r["solve"] == "3" and r["candidate"] == "floor 1e-09"]
+        check(len(sol) == 1 and close(float(sol[0]["e_over_nu"]), 6e-10 / nu), "hermite / log nu %s" % [x["e_over_nu"] for x in sol])
+        r = PD.Run(os.path.join(root, "KHr_64", "N0080", "plain"), {"plain": "A"})
+        check(all(s["nu_src"] == "floor_thr / floor" and close(s["nu"], nu, 1e-15) for s in r.solves), "nu from floor_thr")
+        # the assert: a state nu that differs from the log's (1e-9 relative) stops postrun
+        write(hp, [dict(arm="A", case="KHr_64", N="N0080", step=1, solve=3, nu_state=nu * (1 + 1e-9), e_herm_E=6e-10)], hcols)
+        try:
+            PD.main(["--run", root, "--out", out, "--alias", "plain=A", "--hermite", hp])
+            raised = False
+        except PD.NuMismatch:
+            raised = True
+        check(raised, "NuMismatch on a 1e-9 nu difference")
+        # solves.csv nu != floor_thr / floor -> anomaly (the threshold wins)
+        sp = os.path.join(root, "KHr_64", "N0080", "plain", "solves.csv")
+        S = rows_of(sp)
+        S[7]["nu"] = "1.0"
+        write(sp, S, list(S[0].keys()))
+        r = PD.Run(os.path.join(root, "KHr_64", "N0080", "plain"), {"plain": "A"})
+        check(any("!= solves.csv nu" in x for x in r.anom) and close(r.solves[7]["nu"], nu, 1e-15), "solves nu anomaly")
+        # an old table (no 'solve' column) is refused
+        write(hp, [dict(arm="A", case="KHr_64", step=1, piece=3, nu=nu, e_herm_E=6e-10)],
+              ["arm", "case", "step", "piece", "nu", "e_herm_E"])
+        try:
+            PD.load_hermite(hp)
+            refused = False
+        except ValueError:
+            refused = True
+        check(refused, "old hermite table without 'solve' refused")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -317,6 +374,7 @@ def test_real():
 
 if __name__ == "__main__":
     test_toy()
+    test_nu_join()
     test_jump()
     test_real()
     print("FAILURES: %d" % len(FAILS) if FAILS else "ALL PASS")

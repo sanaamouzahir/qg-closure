@@ -62,6 +62,13 @@ import numpy as np
 
 QCAP, KMIN = 0.98, 2
 FLOOR_DEFAULT = 3e-10
+# nu of a solve from the LOG (floor_thr / floor of that solve) against nu recomputed by the reference task from the SAVED
+# state (1 + |u^P| in the solver norm): the same float up to rounding, so any real difference is a wrong join or state
+NU_RTOL = 1e-12
+
+
+class NuMismatch(AssertionError):
+    """nu from the log != nu recomputed from the saved state (never silent: postrun stops)"""
 FLOOR_CANDS = (1e-9, 1.5e-9, 3e-9)
 REJ_THR = (1.05, 1.1)
 THETAS = (0.1, 0.3, 1.0)
@@ -303,6 +310,9 @@ class Run:
     def __init__(self, d, alias):
         self.dir = d
         self.anom = []
+        self.nu_checks = []                           # rel |nu_state - nu_log| / nu_log per joined saved solve
+        self.nu_checks_thr = 0                        # ... of which nu_log came from the logged floor threshold
+        self.nu_unchecked = 0                         # joined saved solves without a finite nu on one side
         P = read_csv(os.path.join(d, "passes.csv"))
         S = read_csv(os.path.join(d, "solves.csv"))
         self.steps = read_csv(os.path.join(d, "steps.csv"))
@@ -354,6 +364,28 @@ class Run:
         with open(p, encoding="utf8") as f:
             return json.load(f)
 
+    def _nu(self, s, rows, key):
+        """nu of ONE solve, from what the job logs: the logged floor threshold of that same solve, nu = floor_thr / floor
+        (recorder: floor_thr = floor * nu, nu = the scheme's own pass_hook nu; rhem3: piece nu = 1 + |u^P|, full attempt
+        nu = 1 + |predictor|, floor test |D_k| <= floor nu; arm A floor = 3e-10 = g10p's newton_tol = piece_floor).
+        Every pass of the solve must give the same nu and solves.csv 'nu' must agree (anomaly otherwise).  Logs without
+        floor_thr (older recorder): solves.csv 'nu'."""
+        nu_s = fnum(s.get("nu"))
+        v = []
+        for r in rows:
+            t, f = fnum(r.get("floor_thr")), fnum(r.get("floor"))
+            if math.isfinite(t) and math.isfinite(f) and f > 0:
+                v.append(t / f)
+        if not v:
+            return nu_s, "solves.csv nu"
+        nu = v[0]
+        if any(abs(x - nu) > NU_RTOL * nu for x in v):
+            self.anom.append("%s %s solve %s: floor_thr / floor differs between passes %s" % (self.arm, self.flow, key, v))
+        if math.isfinite(nu_s) and abs(nu_s - nu) > NU_RTOL * nu:
+            self.anom.append("%s %s solve %s: floor_thr / floor %r != solves.csv nu %r" % (self.arm, self.flow, key, nu,
+                                                                                          nu_s))
+        return nu, "floor_thr / floor"
+
     def _seq(self, rows, key):
         c = self.col[key]
         return np.array([fnum(r[c]) for r in rows]) if c else np.full(len(rows), math.nan)
@@ -364,7 +396,7 @@ class Run:
         if not math.isfinite(t0):
             t0 = t_from.get(key[0], math.nan)
         h = fnum(s["h"])
-        nu = fnum(s["nu"])
+        nu, nu_src = self._nu(s, rows, key)
         D = self._seq(rows, "D_nu")
         qa = self._seq(rows, "q_applied")
         acc = fbool(s["ok"])
@@ -376,7 +408,8 @@ class Run:
             self.anom.append("%s %s solve %s accepted with D/nu %.3g > floor %.3g (stop %s)" % (
                 self.arm, self.flow, key, D[-1], self.floor, last.get("test")))
         rej_rate = (not acc) and (last.get("test") == "rate_gt1" or "rate" in str(reason))
-        sv = dict(step=key[0], solve=key[1], kind=kind, depth=int(fnum(s.get("depth")) or 0), h=h, nu=nu, t0=t0,
+        sv = dict(step=key[0], solve=key[1], kind=kind, depth=int(fnum(s.get("depth")) or 0), h=h, nu=nu, nu_src=nu_src,
+                  t0=t0,
                   c0=(t0 - self.tc0) / self.hr if math.isfinite(self.hr) else math.nan, Hh=h / self.hr,
                   acc=acc, n=n, k_end=n - 1, D=D, qa=qa, qp=self._seq(rows, "q_plain"), qg=self._seq(rows, "q_gate"),
                   net=self._seq(rows, "net_on"), cod=self._seq(rows, "c_over_d"), it=self._seq(rows, "inner_it"),
@@ -399,8 +432,11 @@ def attach_estimates(run, rich, herm, rho):
         s["e_law"] = Cv * s["Hh"] ** 5 / s["nu"] if math.isfinite(Cv) else math.nan
         base = s["e_logged"] if math.isfinite(s["e_logged"]) else s["e_law"]
         s["e_lagged"] = (prev[0] * (s["h"] / prev[1]) ** 5 / s["nu"]) if prev else math.nan
-        for hk, hv in herm.get((run.arm, run.arm_logged, run.case, s["step"], s["solve"]), {}).items():
-            s["e_" + hk] = hv
+        hrow = herm.get((run.arm, run.arm_logged, run.case, run.N, s["step"], s["solve"]))
+        if hrow:
+            check_nu(run, s, hrow)
+            for hk, (hv, rel) in hrow["vals"].items():
+                s["e_" + hk] = hv if rel else hv / s["nu"]          # absolute -> divided by the LOG's nu of this solve
         if s["acc"] and math.isfinite(base):
             prev = (base * s["nu"], s["h"])
             nlag += 1
@@ -411,34 +447,57 @@ def attach_estimates(run, rich, herm, rho):
     run.e_lag_src = "logged per-piece estimate" if run.e_logged_col else "law e of the previous accepted solve"
 
 
+def check_nu(run, s, hrow):
+    """the assert: nu recomputed from the saved state (reference task, 1 + |u^P| through the solver's norm) == nu from
+    the log (floor_thr / floor of the same solve), on every joined saved solve where both exist"""
+    ns, nl = hrow.get("nu_state", math.nan), s["nu"]
+    if not (math.isfinite(ns) and math.isfinite(nl)):
+        run.nu_unchecked += 1
+        return
+    rel = abs(ns - nl) / abs(nl)
+    run.nu_checks.append(rel)
+    run.nu_checks_thr += int(s.get("nu_src") == "floor_thr / floor")
+    if not rel <= NU_RTOL:
+        raise NuMismatch("%s %s step %s solve %s: nu from the saved state %r != nu from the log (%s) %r (rel %.3g > %g)"
+                         % (run.arm, run.flow, s["step"], s["solve"], ns, s.get("nu_src"), nl, rel, NU_RTOL))
+
+
 def nxt(s, kk):
     """next-update leftover E_(kk+1) (contracting solves only)"""
     return s["rho"] * s["D"][kk + 1] if kk + 1 < s["n"] else s["tail"]
 
 
+def _n_of(x):
+    """'N0080' / '80' / 80 -> 80; '' / None -> None"""
+    t = "" if x is None else str(x).strip().lstrip("Nn")
+    return int(float(t)) if t not in ("", "None", "nan") else None
+
+
 def load_hermite(path):
-    """The reference task's saved-steps table (ref_pieces.py report/saved_<arm>_pieces.csv): arm, case, step,
-    solve (or piece), nu, e_herm_E (Hermite with E^-1), e_herm_noE (without), e_prod (|u1 - u_ref|, the piece's
-    measured error against the RK3 h_RK3/4 reference).  Absolute values are divided by the row's nu.  Also accepted:
-    e_herm[_over_nu], e_herm_noEinv[_over_nu].  Key: (case, step, solve); arm tried as label, logged name, any."""
+    """The reference task's saved-steps table (ref_pieces.py report/saved_<arm>_pieces.csv): arm, case, N, step,
+    solve (= the recorder's solve id, the join key with passes.csv / solves.csv), nu_state (1 + |u^P| recomputed from
+    the saved state), e_herm_E (Hermite with E^-1), e_herm_noE (without), e_prod (|u1 - u_ref|, the piece's measured
+    error against the RK3 h_RK3/4 reference).  Values are ABSOLUTE: attach_estimates divides them by the LOG's nu of
+    the joined solve (never by the file's), after check_nu.  Also accepted (already / nu): e_herm_over_nu,
+    e_herm_noEinv_over_nu.  Key: (case, N, step, solve); arm tried as label, logged name, any."""
     out = {}
     if not path:
         return out
-    for r in read_csv(path):
-        nu = fnum(r.get("nu"))
+    rows = read_csv(path)
+    if rows and "solve" not in rows[0]:
+        raise ValueError("%s: no 'solve' column (the recorder's solve id); an older reference-task table cannot be "
+                         "joined" % path)
+    for r in rows:
         vals = {}
         for name, cands in (("hermite", ("e_herm_E", "e_herm_over_nu", "e_herm")),
                             ("hermite_noEinv", ("e_herm_noE", "e_herm_noEinv_over_nu", "e_herm_noEinv")),
                             ("ref_measured", ("e_prod",))):
             for c in cands:
                 if c in r and math.isfinite(fnum(r[c])):
-                    v = fnum(r[c]) if c.endswith("_over_nu") else fnum(r[c]) / nu
-                    if math.isfinite(v):
-                        vals[name] = v
+                    vals[name] = (fnum(r[c]), c.endswith("_over_nu"))
                     break
-        sid = r.get("solve") if str(r.get("solve", "")).strip() != "" else r.get("piece")
-        key = (r.get("case"), int(fnum(r["step"])), int(fnum(sid)))
-        out.setdefault(key, {}).setdefault(r.get("arm") or "*", {}).update(vals)
+        key = (r.get("case"), _n_of(r.get("N")), int(fnum(r["step"])), int(fnum(r["solve"])))
+        out.setdefault(key, {})[r.get("arm") or "*"] = dict(vals=vals, nu_state=fnum(r.get("nu_state")))
     return out
 
 
@@ -448,14 +507,14 @@ class HermLookup(dict):
         self.raw = raw
 
     def get(self, key, default=None):
-        arm, logged, case, step, solve = key
-        d = self.raw.get((case, step, solve))
+        arm, logged, case, N, step, solve = key
+        d = self.raw.get((case, N, step, solve)) or self.raw.get((case, None, step, solve))
         if not d:
-            return default if default is not None else {}
+            return default
         for a in (arm, logged, "*"):
             if a in d:
                 return d[a]
-        return default if default is not None else {}
+        return default
 
 
 def load_truth(path):
@@ -923,7 +982,7 @@ def md_table(rows, cols, heads=None):
     return out
 
 
-def report(out, flows, runs_info, rho_src, rich, herm_path, truth_path, baseline, anomalies):
+def report(out, flows, runs_info, rho_src, rich, herm_path, truth_path, baseline, anomalies, nu_line=None):
     L = []
     w = L.append
     w("# Diagnostic job: post-run report\n")
@@ -937,6 +996,9 @@ def report(out, flows, runs_info, rho_src, rich, herm_path, truth_path, baseline
     w("Error estimates e: 'law' = fitted law C times (h / h_RK3) to the fifth (C from %s); 'lagged' = the previous "
       "accepted solve's estimate rescaled by (h / h_prev) to the fifth; 'hermite' = Hermite reconstruction on the "
       "saved steps (%s).\n" % (rich.src, herm_path or "no file given: NOT DETERMINED"))
+    if nu_line:
+        w("Per-solve nu = the logged floor threshold divided by the logged floor; the Hermite / measured errors are "
+          "divided by it. %s.\n" % nu_line)
     w("Exact leftover from the reference solves: %s.\n" % (truth_path or "no file given: rejected pieces that a candidate "
       "would accept have NO determined leftover"))
     for flow, d in flows.items():
@@ -1116,12 +1178,21 @@ def main(argv=None):
         write_csv(os.path.join(fd, "runs.csv"), [dict(arm=r.arm, arm_logged=r.arm_logged, dir=r.dir, solves=len(r.solves),
                                                       floor=r.floor, h_rk3=r.hr, lagged_source=r.e_lag_src,
                                                       q_plain_col=r.col["q_plain"], q_gate_col=r.col["q_gate"],
-                                                      q_applied_col=r.col["q_applied"]) for r in rs])
+                                                      q_applied_col=r.col["q_applied"],
+                                                      nu_checked=len(r.nu_checks), nu_checked_from_floor_thr=r.nu_checks_thr,
+                                                      nu_max_rel_diff=(max(r.nu_checks) if r.nu_checks else None),
+                                                      nu_unchecked=r.nu_unchecked) for r in rs])
         out_flows[flow] = dict(arms=arms, acc=accs, wf=cells)
     with open(os.path.join(a.out, "anomalies.txt"), "w", encoding="utf8") as f:
         f.write("\n".join(anomalies) + ("\n" if anomalies else ""))
-    report(a.out, out_flows, None, rho_src, rich, a.hermite, a.truth, a.baseline, anomalies)
-    print("postrun_diag: %d runs, %d flows -> %s (anomalies %d)" % (len(runs), len(out_flows), a.out, len(anomalies)))
+    nuc = [x for r in runs for x in r.nu_checks]
+    nu_line = ("nu check (log floor_thr / floor vs the saved state's 1 + |u^P|): %d saved solves, %d from the floor "
+               "threshold, max rel diff %s, %d without a value on one side" % (
+                   len(nuc), sum(r.nu_checks_thr for r in runs), ("%.3g" % max(nuc)) if nuc else "-",
+                   sum(r.nu_unchecked for r in runs)))
+    report(a.out, out_flows, None, rho_src, rich, a.hermite, a.truth, a.baseline, anomalies, nu_line)
+    print("postrun_diag: %d runs, %d flows -> %s (anomalies %d); %s" % (len(runs), len(out_flows), a.out, len(anomalies),
+                                                                       nu_line))
     return 0
 
 
