@@ -1,0 +1,34 @@
+#!/bin/bash
+#SBATCH -p mit_quicktest
+#SBATCH -c 8
+#SBATCH --mem=32G
+#SBATCH --time=00:15:00
+#SBATCH -J rcs_pre
+# CPU preflight of the re-timing job on a compute node (LOG.md): gates, the laptop tests, the real stage, every real
+# module imported, a CPU smoke of THIS job's run path (HERMES 3 steps + ARK3 2 steps, timers, solve records, observers)
+# on the TGV16 toy, the toy price path, the stored ledgers and a report on them.  Never the login node.
+# sbatch -D <scratch run dir> -o <scratch run dir>/log/pre_%j.out --export=ALL,S5_CODE_ROOT=<tree> rcs_pre.slurm
+set -u
+source "${S5_CODE_ROOT:?}/experiments/S5_3d/lowq_recost/code/rcs_env.sh"
+export JAX_PLATFORMS=cpu
+unset JAX_COMPILATION_CACHE_DIR
+PRE=$SCR/pre_${SLURM_JOB_ID:-x}
+mkdir -p "$PRE"
+echo "== recost preflight  host $(hostname)  $(date)  job ${SLURM_JOB_ID:-none}  tree $D  pre $PRE"
+RES=()
+res() { RES+=("$1: rc $2 $([ "$2" = 0 ] && echo OK || echo FAIL)"); echo "== RESULT $1 rc $2"; }
+rcs_gates; res "A gates (RCS manifest, rhem3 pin, venv)" $?
+cd "$D"
+timeout 120 $PY -B $RD/code/test_rcs.py; res "B test_rcs.py on ORCD" $?
+timeout 120 $PY -B $RD/code/rcs.py stage --out "$OUT" --work "$WORK" --case-root "$LTJ_CASE_ROOT" --src-out1 "$SRC1" \
+  --src-pool "$LEAN_POOL"; res "C stage (the job's real roots; T state restored)" $?
+timeout 180 $PY -B $RD/code/rcs.py imports; res "D every real module imported" $?
+timeout 420 $PY -B $RD/code/rcs.py smoke --out "$PRE/out" --work "$PRE/work" --schemes hermes,ark3 --prices
+res "E CPU smoke: HERMES 3 steps + ARK3 2 steps + toy prices (this job's run path, real modules)" $?
+timeout 150 $PY -B $RD/code/rcs.py ledgers --out "$OUT" --old-out1 "$SRC1" --old-outg "$SRCG"; res "F stored ledgers" $?
+timeout 60 $PY -B $RD/code/rcs.py report --out "$OUT" --old-price "$OLDPRICE"; res "G report on the stored ledgers" $?
+echo "== preflight summary $(date)"
+bad=0
+for x in "${RES[@]}"; do echo "   $x"; case "$x" in *FAIL) bad=1 ;; esac; done
+echo "== preflight $([ $bad = 0 ] && echo ALL OK || echo FAILED)"
+exit $bad

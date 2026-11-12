@@ -1,0 +1,28 @@
+# lowq_recost: low-q Taylor-Green re-timing job (Sanaa approved, 12 Nov 2026)
+
+## Why
+The in-job L40S price table of lean job 1 (ljc.prices) timed cold, converged shifted solves (14-17 GMRES iterations)
+at one dt (0.0389) on the production flux. The runs it prices use the smooth flux, warm-started inexact solves
+(HERMES: tolerances 1e-10 to 3e-8) and their own dt. This job re-times everything alone on one L40S.
+
+## What runs (one job, one L40S, one process at a time)
+1. Price table at the runs' start state (smooth flux + smooth positivity, warmed start): non-solve keys by the
+   prices3d protocol; shifted solves at each scheme's own dt and shift, cold and warm-started, tolerances 1e-12 .. 3e-8;
+   overhead a and per-iteration price b fitted apart (joint fit adds c = the warm guess's residual); fresh set-ups apart.
+2. One timed rung per scheme, in-run timers on (the schemes' own SyncTimer hooks; RK3 / RK4 timed per fused step),
+   every shifted solve recorded, observers timed apart, compile seconds inside the wall recorded:
+   HERMES (g10s stop-fix rule) N 339; ARK3 cold N 2420; ARK3 warm-started N 2420; ARK4 N 1689; RK3 N 29123; RK4 N 26266.
+   An untimed warm-up of the same runner at the same dt precedes each timed run.
+3. Stored ledgers of every lean TGC_64 row; report: per-key in-run seconds per call vs old and new tables, fair unit
+   prices, wall / priced, equal-error table at 1e-8, 3e-8, 1e-7 (both norms) under the old, new and fair prices.
+
+## Code
+New files only (code/rcs.py, rcs_env.sh, rcs_body.sh, test_rcs.py; rcs.slurm, rcs_pre.slurm). Nothing existing is
+edited: ltj / sfc / foc / hfa / s5_run / rhem3 are wrapped in-process. rhem3.py untouched (sha256 929b91d5).
+
+## Reference at T (finding, 12 Nov)
+The lean reference grid /orcd/pool/005/sanaamz/S5_3d/lean_two_jobs/work/run_ltj1t/reference/TGC_64 (292 h4 files) is
+no longer on the pool (folder emptied 12 Nov 01:54). The start state (reference_start) is there. The stage step restores
+the state at T from lean job 1's RK3 h/4 run (N 116520, the reference's own computation, stored error 0.0 in both
+norms) and checks its sha256 against the record's h4_029130 entry. The job's derived reference record has grid {0, T}:
+errors are measured at T only (the per-grid-point error evaluations of the old runs are not repeated).
