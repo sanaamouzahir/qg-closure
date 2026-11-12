@@ -14,6 +14,8 @@ flow, truth_predictions per run.  Nothing judges; every return code is printed.
 
     python -B truth_campaign.py run  --out OUT [--ngpu 4] [--priorities P1,P2,P3]
     python -B truth_campaign.py dry  --out OUT [--ngpu 4] [...]   (no jax, no GPU: inputs verified, lanes, estimates)
+    python -B truth_campaign.py plan --out OUT [--priorities ...] (no jax: every task's schedule as 'run' builds it; dry
+                                                                   calls it in a fresh process)
 """
 import argparse
 import hashlib
@@ -55,10 +57,17 @@ def say(msg):
     print("[campaign %s] %s" % (time.strftime("%H:%M:%S"), msg), flush=True)
 
 
-def tasks(priorities):
+def tasks(priorities, cases_dir=None):
     import grid_study as gs
     import truth_cases as TC
     import truth_run as TR
+    # E runs (TRUTH_RUNS_SPEC section E): their case definitions live in truth_cases (TC.E_CASES), NOT in gs.CASES; they
+    # are registered here (written under cases_dir = OUT/_truth_cases, the dir truth_run.py uses) before any schedule.
+    # 12 Nov crash 28776494: 'run' called tasks() without this and died on KeyError 'E1'; 'dry' had registered them first.
+    if cases_dir is not None:
+        need = sorted(set(r["case"] for r in TC.campaign(priorities) if r["case"] in TC.E_CASES and r["case"] not in gs.CASES))
+        if need:
+            TC.register(gs, cases_dir, names=need)
     out = []
     for r in TC.campaign(priorities):
         fam = TC.family(r["case"])
@@ -193,7 +202,7 @@ def run(a):
     out = a.out
     logs = os.path.join(out, "logs")
     os.makedirs(logs, exist_ok=True)
-    ts = tasks(tuple(a.priorities.split(",")))
+    ts = tasks(tuple(a.priorities.split(",")), cases_dir=os.path.join(out, "_truth_cases"))
     if a.layout == "single":
         rcs = {}
         say("layout single: one GPU, 256^3 chain + memory-budgeted pool (budget %g)" % SINGLE_BUDGET)
@@ -202,7 +211,7 @@ def run(a):
         for n, rc in sorted(rcs.items()):
             say("rc %-40s %d" % (n, rc))
         finish(py, out, ts)
-        return 0
+        return campaign_rc(ts, rcs)
     L = lanes(ts, a.ngpu)
     rcs = {}
     threads = []
@@ -241,7 +250,54 @@ def run(a):
     for n, rc in sorted(rcs.items()):
         say("rc %-40s %d" % (n, rc))
     finish(py, out, ts)
-    return 0
+    return campaign_rc(ts, rcs)
+
+
+def campaign_rc(ts, rcs):
+    """job exit code: 0 when every task ended 0 (done) or 3 (guard-stopped, a recorded outcome); else 5, failures listed"""
+    bad = [(t["name"], rcs.get(t["name"])) for t in ts if rcs.get(t["name"]) not in (0, 3)]
+    for n, rc in bad:
+        say("FAILED task %s rc %s" % (n, "never launched" if rc is None else rc))
+    say("campaign rc %d (%d of %d tasks failed)" % (5 if bad else 0, len(bad), len(ts)))
+    return 5 if bad else 0
+
+
+def plan(a):
+    """every task's schedule, built exactly as 'run' builds it (tasks() with the E registration), one line per task;
+    exit 1 if any task's schedule cannot be built.  'dry' runs this in a FRESH process, so nothing dry registered
+    earlier in its own process can hide a missing case (the 12 Nov crash)."""
+    import grid_study as gs
+    import truth_cases as TC
+    import truth_run as TR
+    pr = tuple(a.priorities.split(","))
+    fails = []
+    try:
+        ts = tasks(pr, cases_dir=os.path.join(a.out, "_truth_cases"))
+    except Exception as e:                                                      # noqa: BLE001 (reported, exit 1)
+        ts = None
+        fails.append("tasks() (the run path): %s: %s" % (type(e).__name__, e))
+    want = TC.campaign(pr)
+    print("== PLAN: %d tasks; schedule of every task (as 'run' builds it)" % len(want))
+    print("   %-30s %-4s %4s %5s %4s %6s %10s %6s %10s %7s %7s %7s %5s %9s" % (
+        "task", "case", "N", "dtx", "frac", "n_spin", "dt_spin", "n_win", "dt_win", "n_total", "n_steps", "samples",
+        "full", "t_end"))
+    for r in want:
+        try:
+            sch = TR.make_truth_schedule(gs, gs.schedule, r["case"], TC.family(r["case"]))(r["case"], r["N"], r["dtx"])
+            n = sch["n_total"] if r["frac"] == 1.0 else int(round(r["frac"] * sch["n_total"]))
+            print("   %-30s %-4s %4d %5g %4g %6d %10.4g %6d %10.4g %7d %7d %7d %5d %9.5g" % (
+                r["name"], r["case"], r["N"], r["dtx"], r["frac"], sch["n_spin"], sch["dt_spin"], sch["n_win"],
+                sch["dt_win"], sch["n_total"], n, len([k for k in sch["samples"] if k <= n]),
+                len([k for k in sch["full_fields"].values() if k <= n]), gs.time_of(sch, n)))
+        except Exception as e:                                                  # noqa: BLE001
+            fails.append("%s: %s: %s" % (r["name"], type(e).__name__, e))
+    if ts is not None and len(ts) != len(want):
+        fails.append("tasks() gave %d tasks, campaign() lists %d" % (len(ts), len(want)))
+    for m in fails:
+        print("PLAN FAIL: " + m)
+    print("PLAN %s: %d of %d task schedules built" % ("PASS" if not fails else "FAIL", len(want) - len(
+        [m for m in fails if not m.startswith("tasks()")]), len(want)))
+    return 0 if not fails else 1
 
 
 def finish(py, out, ts):
@@ -299,6 +355,11 @@ def dry(a):
         ok(os.path.exists(os.path.join(sroot, sub, "h4_000000.npy")), "stored start missing: %s" % sub)
     rows = TC.verify_params(gs)
     mism = [r for r in rows if r["status"] == "MISMATCH"]
+    # every task's schedule, built by the RUN path in a fresh process (no registration from this process can mask it)
+    prc = subprocess.call([sys.executable, "-B", os.path.join(HERE, "truth_campaign.py"), "plan", "--out", a.out,
+                           "--priorities", a.priorities])
+    sys.stdout.flush()
+    ok(prc == 0, "plan (every task's schedule via the run path, fresh process) rc %d" % prc)
     TC.register(gs, os.path.join(a.out, "_dry_cases"))
     for n in TC.E_CASES:
         ok(os.path.exists(os.path.join(gs.CASES[n]["dir"], "case.json")), "E case %s not generated" % n)
@@ -349,13 +410,15 @@ def dry(a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("run", "dry"))
+    ap.add_argument("cmd", choices=("run", "dry", "plan"))
     ap.add_argument("--out", required=True)
     ap.add_argument("--ngpu", type=int, default=4)
     ap.add_argument("--priorities", default="P1,P2,P3")
     ap.add_argument("--python", default=None)
     ap.add_argument("--layout", choices=("lanes", "single"), default=os.environ.get("GS_LAYOUT", "lanes"))
     a = ap.parse_args(argv)
+    if a.cmd == "plan":
+        return plan(a)
     return dry(a) if a.cmd == "dry" else run(a)
 
 

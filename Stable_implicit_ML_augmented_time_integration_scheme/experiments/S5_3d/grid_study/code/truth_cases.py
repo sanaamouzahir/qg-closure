@@ -217,10 +217,16 @@ def register(gs, work, names=None):
         cj["general"]["end_time"] = e["T"]
         d = os.path.join(work, "cases", name)
         os.makedirs(d, exist_ok=True)
-        json.dump(cj, open(os.path.join(d, "case.json"), "w"), indent=1)
-        with open(os.path.join(base["dir"], "numerical_setup.json"), "rb") as a, \
-                open(os.path.join(d, "numerical_setup.json"), "wb") as b:
+        # atomic (tmp + os.replace): several truth_run processes of one E case (64^3 and 128^3 start together in the
+        # pool) re-register the same files; a reader must never see a half-written case.json
+        tmp = os.path.join(d, "case.json.tmp%d" % os.getpid())
+        with open(tmp, "w") as fh:
+            json.dump(cj, fh, indent=1)
+        os.replace(tmp, os.path.join(d, "case.json"))
+        tmp = os.path.join(d, "numerical_setup.json.tmp%d" % os.getpid())
+        with open(os.path.join(base["dir"], "numerical_setup.json"), "rb") as a, open(tmp, "wb") as b:
             b.write(a.read())
+        os.replace(tmp, os.path.join(d, "numerical_setup.json"))
         gs.CASES[name] = dict(dir=d, case="case.json", kappa0=None, t0=e["t0"], T=e["T"], smax_bound=e["smax"],
                               words=e["words"], study_case=None)
         gs.D_RECORD[name] = gs.D_RECORD[e["base"]]

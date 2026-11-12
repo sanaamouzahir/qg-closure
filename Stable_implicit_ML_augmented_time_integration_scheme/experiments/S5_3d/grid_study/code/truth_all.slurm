@@ -42,7 +42,11 @@ echo "== $(date) host $(hostname) job ${SLURM_JOB_ID:-none} restart ${SLURM_REST
 nvidia-smi --query-gpu=index,name,memory.total --format=csv
 cd "$GS_CODE" && "$PY" -B truth_campaign.py dry --out "$OUT" --ngpu "${GS_NGPU:-4}" --python "$PY" || { echo "STOP: dry failed"; exit 4; }
 "$PY" -B truth_campaign.py run --out "$OUT" --ngpu "${GS_NGPU:-4}" --python "$PY"
-echo "== END $(date) rc $?"
+RC=$?                       # captured at once: '$?' inside a "$(date)" echo is the date's status (12 Nov: printed rc 0)
+echo "== END $(date) rc $RC"
+# job exit = the campaign's rc (non-zero on a crash or any failed task); the copy-back below still runs, then a
+#   copy-back failure is reported (exit 6) only when the campaign itself was clean.
+CPRC=0
 # ONE GPU (Sanaa 12 Nov: one job per GPU): resources overridden on the sbatch line (-p, --gres, -c, --mem, --time) and
 #   GS_LAYOUT=single (truth_campaign.py: 256^3 runs one at a time + a memory-budgeted pool on the same GPU).
 # Output root = GS_TRUTH_OUT (e.g. scratch).  GS_TRUTH_KEEP set: at the end, copy the tables, manifests, scalars, spectra,
@@ -55,7 +59,12 @@ if [ -n "${GS_TRUTH_KEEP:-}" ]; then
     rsync -a --prune-empty-dirs --exclude='work/' --exclude='*.npy' --exclude='*.tmp.npz' --include='*/' \
       --include='*.json' --include='*.npz' --include='*.csv' --include='*.txt' --include='*.log' --exclude='*' \
       "$d/" "$GS_TRUTH_KEEP/$(basename "$d")/"
-    echo "== copy-back $d -> $GS_TRUTH_KEEP/$(basename "$d") rc $?"
+    r=$?
+    [ $r -eq 0 ] || CPRC=6
+    echo "== copy-back $d -> $GS_TRUTH_KEEP/$(basename "$d") rc $r"
   done
   du -sh "$GS_TRUTH_KEEP"
 fi
+[ $RC -ne 0 ] && { echo "== JOB EXIT $RC (campaign failed; copy-back rc $CPRC)"; exit $RC; }
+echo "== JOB EXIT $CPRC"
+exit $CPRC
