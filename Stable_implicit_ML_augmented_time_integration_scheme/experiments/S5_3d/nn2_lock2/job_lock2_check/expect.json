@@ -1,0 +1,645 @@
+{
+ "_doc": "built from combined_job/<t>/READY.txt; see check_outputs.py for the format",
+ "tasks": {
+  "a": {
+   "out": "a",
+   "checks": [
+    {
+     "glob": "rc.txt",
+     "type": "text",
+     "exact": "0"
+    },
+    {
+     "glob": "per_record.csv",
+     "type": "csv",
+     "columns": [
+      "case",
+      "path"
+     ],
+     "rows": {
+      "full": 2608,
+      "smoke": {
+       "min": 2,
+       "max": 16
+      }
+     },
+     "allow_nan": []
+    },
+    {
+     "glob": "pred/*.npy",
+     "type": "npy",
+     "shapes": {
+      "": [
+       5,
+       64,
+       64,
+       64
+      ]
+     },
+     "count": {
+      "full": 2608
+     },
+     "min_count": {
+      "smoke": 2
+     }
+    },
+    {
+     "glob": "scheme_norm_per_record_*.csv",
+     "type": "csv",
+     "count": {
+      "full": 2
+     },
+     "columns": [
+      "path",
+      "n_e1",
+      "n_r",
+      "n_c",
+      "n_d",
+      "chk_nd",
+      "sq_e1_rho",
+      "sq_e1_mx",
+      "sq_e1_my",
+      "sq_e1_mz",
+      "sq_e1_E",
+      "sq_r_rho",
+      "sq_r_mx",
+      "sq_r_my",
+      "sq_r_mz",
+      "sq_r_E",
+      "sq_c_rho",
+      "sq_c_mx",
+      "sq_c_my",
+      "sq_c_mz",
+      "sq_c_E"
+     ],
+     "rows": {
+      "min": 1
+     },
+     "min_count": 1
+    },
+    {
+     "glob": "norm_check_*.json",
+     "type": "json",
+     "count": {
+      "full": 2
+     },
+     "min_count": 1
+    },
+    {
+     "glob": "check.json",
+     "type": "json",
+     "equals": {
+      "ok": true,
+      "n_nonfinite": 0,
+      "n_scan_errors": 0,
+      "n_nd_mismatch": 0
+     }
+    },
+    {
+     "glob": "tables/per_record_scheme.csv",
+     "type": "csv",
+     "rows": {
+      "full": 2608,
+      "smoke": {
+       "min": 2,
+       "max": 16
+      }
+     }
+    },
+    {
+     "glob": "tables/table_cells.csv",
+     "type": "csv",
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "tables/table_pass.csv",
+     "type": "csv",
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "tables/table_pass_allrungs.csv",
+     "type": "csv",
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "tables/fits.json",
+     "type": "json"
+    },
+    {
+     "glob": "tables/mismatch_summary.json",
+     "type": "json"
+    },
+    {
+     "glob": "rc_check.txt",
+     "type": "text",
+     "exact": "0"
+    }
+   ]
+  },
+  "b": {
+   "out": "b",
+   "checks": [
+    {
+     "glob": "log/RC_task_b_*.txt",
+     "type": "text",
+     "exact": "0"
+    },
+    {
+     "glob": "COMMIT_task_b.txt",
+     "type": "text",
+     "contains": [
+      "f14eb873"
+     ]
+    },
+    {
+     "glob": "LOWQ_OUT.txt",
+     "type": "text",
+     "contains": [
+      "band 0.2,0.4"
+     ]
+    },
+    {
+     "glob": "lowq/LOWQ_CHECK.json",
+     "type": "json",
+     "keys": [
+      "n_records",
+      "n_planned",
+      "n_done",
+      "n_unstarted",
+      "n_assembled"
+     ],
+     "equals": {
+      "rc": 0,
+      "n_nonfinite": 0,
+      "n_violation": 0
+     }
+    },
+    {
+     "glob": "lowq/lowq_records.csv",
+     "type": "csv",
+     "columns": [
+      "case",
+      "split",
+      "q_phi",
+      "q_D",
+      "pass_index"
+     ],
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "lowq/lowq_steps.csv",
+     "type": "csv",
+     "rows": {
+      "full": {
+       "min": 30,
+       "max": 60
+      },
+      "smoke": 1
+     }
+    },
+    {
+     "glob": "md/N2D3_SUMMARY.md",
+     "type": "text"
+    },
+    {
+     "glob": "steps/*/DONE.json",
+     "type": "json",
+     "min_count": {
+      "full": 30,
+      "smoke": 1
+     }
+    },
+    {
+     "glob": "score/rc.txt",
+     "type": "text",
+     "exact": "0"
+    },
+    {
+     "glob": "score/LOWQ_SCORE_DONE",
+     "type": "any"
+    },
+    {
+     "glob": "score/fits_used.json",
+     "type": "json"
+    },
+    {
+     "glob": "score/task_a_rc_check.txt",
+     "type": "text",
+     "exact": "0"
+    },
+    {
+     "glob": "score/check.json",
+     "type": "json",
+     "equals": {
+      "ok": true,
+      "n_nonfinite": 0,
+      "n_scan_errors": 0,
+      "n_nd_mismatch": 0
+     }
+    },
+    {
+     "glob": "score/per_record.csv",
+     "type": "csv",
+     "columns": [
+      "case",
+      "path"
+     ],
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "score/scheme_norm_per_record_*.csv",
+     "type": "csv",
+     "min_count": 1,
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "score/tables/per_record_scheme.csv",
+     "type": "csv",
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "score/tables/table_cells.csv",
+     "type": "csv",
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "score/tables/table_pass.csv",
+     "type": "csv",
+     "rows": {
+      "min": 1
+     }
+    }
+   ]
+  },
+  "c": {
+   "out": "c",
+   "checks": [
+    {
+     "glob": "rc/task_c.rc",
+     "type": "text",
+     "exact": "0"
+    },
+    {
+     "glob": "rc/nof_*.rc",
+     "type": "text",
+     "exact": "0",
+     "count": 4
+    },
+    {
+     "glob": "*/N*/*/summary.json",
+     "type": "json",
+     "count": 4,
+     "numeric": [
+      "cost.cost_head",
+      "cost.cost_total",
+      "err_T_scheme_norm",
+      "err_T_rel_l2",
+      "passes_per_step"
+     ],
+     "equals": {
+      "complete": {
+       "full": true,
+       "smoke": false
+      },
+      "cost.cost_status": "ok"
+     }
+    },
+    {
+     "glob": "*/N*/*/row.json",
+     "type": "json",
+     "count": 4
+    },
+    {
+     "glob": "*/N*/*/passes.csv",
+     "type": "csv",
+     "count": 4,
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "*/N*/*/solves.csv",
+     "type": "csv",
+     "count": 4,
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "KHr_64/N0080/*/steps.csv",
+     "type": "csv",
+     "count": 2,
+     "rows": {
+      "full": 77,
+      "smoke": 2
+     },
+     "numeric_columns": [
+      "feq_step"
+     ]
+    },
+    {
+     "glob": "TGVL_64/N0065/*/steps.csv",
+     "type": "csv",
+     "count": 2,
+     "rows": {
+      "full": 62,
+      "smoke": 2
+     },
+     "numeric_columns": [
+      "feq_step"
+     ]
+    },
+    {
+     "glob": "*/N*/*/errors.csv",
+     "type": "csv",
+     "count": 4,
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "md/NOF_NET_ON_OFF.md",
+     "type": "text",
+     "count": {
+      "full": 1,
+      "smoke": 0
+     }
+    },
+    {
+     "glob": "md/nof_side_by_side.csv",
+     "type": "csv",
+     "count": {
+      "full": 1,
+      "smoke": 0
+     },
+     "rows": {
+      "min": 2
+     }
+    }
+   ]
+  },
+  "d": {
+   "out": "d",
+   "checks": [
+    {
+     "glob": "rc/task_c.rc",
+     "type": "text",
+     "exact": "0"
+    },
+    {
+     "glob": "rc/nof_*.rc",
+     "type": "text",
+     "exact": "0",
+     "count": 4
+    },
+    {
+     "glob": "*/N*/*/summary.json",
+     "type": "json",
+     "count": 4,
+     "numeric": [
+      "cost.cost_head",
+      "cost.cost_total",
+      "err_T_scheme_norm",
+      "err_T_rel_l2",
+      "passes_per_step"
+     ],
+     "equals": {
+      "complete": {
+       "full": true,
+       "smoke": false
+      },
+      "cost.cost_status": "ok"
+     }
+    },
+    {
+     "glob": "*/N*/*/row.json",
+     "type": "json",
+     "count": 4
+    },
+    {
+     "glob": "*/N*/*/passes.csv",
+     "type": "csv",
+     "count": 4,
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "*/N*/*/solves.csv",
+     "type": "csv",
+     "count": 4,
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "KHr_64/N0080/*/steps.csv",
+     "type": "csv",
+     "count": 2,
+     "rows": {
+      "full": 77,
+      "smoke": 2
+     },
+     "numeric_columns": [
+      "feq_step"
+     ]
+    },
+    {
+     "glob": "TGVL_64/N0065/*/steps.csv",
+     "type": "csv",
+     "count": 2,
+     "rows": {
+      "full": 62,
+      "smoke": 2
+     },
+     "numeric_columns": [
+      "feq_step"
+     ]
+    },
+    {
+     "glob": "*/N*/*/errors.csv",
+     "type": "csv",
+     "count": 4,
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "md/NOF_NET_ON_OFF.md",
+     "type": "text",
+     "count": {
+      "full": 1,
+      "smoke": 0
+     }
+    },
+    {
+     "glob": "md/nof_side_by_side.csv",
+     "type": "csv",
+     "count": {
+      "full": 1,
+      "smoke": 0
+     },
+     "rows": {
+      "min": 2
+     }
+    }
+   ]
+  },
+  "e": {
+   "out": "e",
+   "checks": [
+    {
+     "glob": "rc/task_c.rc",
+     "type": "text",
+     "exact": "0"
+    },
+    {
+     "glob": "rc/nof_*.rc",
+     "type": "text",
+     "exact": "0",
+     "count": 4
+    },
+    {
+     "glob": "*/N*/*/summary.json",
+     "type": "json",
+     "count": 4,
+     "numeric": [
+      "cost.cost_head",
+      "cost.cost_total",
+      "err_T_scheme_norm",
+      "err_T_rel_l2",
+      "passes_per_step"
+     ],
+     "equals": {
+      "complete": {
+       "full": true,
+       "smoke": false
+      },
+      "cost.cost_status": "ok"
+     }
+    },
+    {
+     "glob": "*/N*/*/row.json",
+     "type": "json",
+     "count": 4
+    },
+    {
+     "glob": "*/N*/*/passes.csv",
+     "type": "csv",
+     "count": 4,
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "*/N*/*/solves.csv",
+     "type": "csv",
+     "count": 4,
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "KHr_64/N0080/*/steps.csv",
+     "type": "csv",
+     "count": 2,
+     "rows": {
+      "full": 77,
+      "smoke": 2
+     },
+     "numeric_columns": [
+      "feq_step"
+     ]
+    },
+    {
+     "glob": "TGVL_64/N0065/*/steps.csv",
+     "type": "csv",
+     "count": 2,
+     "rows": {
+      "full": 62,
+      "smoke": 2
+     },
+     "numeric_columns": [
+      "feq_step"
+     ]
+    },
+    {
+     "glob": "*/N*/*/errors.csv",
+     "type": "csv",
+     "count": 4,
+     "rows": {
+      "min": 1
+     }
+    },
+    {
+     "glob": "md/NOF_NET_ON_OFF.md",
+     "type": "text",
+     "count": {
+      "full": 1,
+      "smoke": 0
+     }
+    },
+    {
+     "glob": "md/nof_side_by_side.csv",
+     "type": "csv",
+     "count": {
+      "full": 1,
+      "smoke": 0
+     },
+     "rows": {
+      "min": 2
+     }
+    },
+    {
+     "glob": "stamp/STAMP.json",
+     "type": "json",
+     "equals": {
+      "ok": true,
+      "manifest_net_zero_mean": true,
+      "is_stamped": true,
+      "params_bit_identical_to_parent": true
+     }
+    },
+    {
+     "glob": "*/N*/*/zm/zm_record.json",
+     "type": "json",
+     "count": 4
+    },
+    {
+     "glob": "*/N*/*/zm/zm_state_means.csv",
+     "type": "csv",
+     "count": 4,
+     "rows": {
+      "min": 2
+     },
+     "finite": false
+    },
+    {
+     "glob": "*/N*/net/zm/zm_net_calls.csv",
+     "type": "csv",
+     "count": 2,
+     "rows": {
+      "min": 1
+     },
+     "finite": false
+    }
+   ]
+  }
+ }
+}
