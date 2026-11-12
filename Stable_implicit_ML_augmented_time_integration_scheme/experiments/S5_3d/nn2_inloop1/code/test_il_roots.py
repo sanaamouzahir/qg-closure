@@ -142,10 +142,14 @@ def no_newton_full(ts, ctx, key):
     return K.newton_exact(ts, ctx, key)
 
 
+FD_NEWTON_TOL = 1e-10
+
+
 def fd_newton_full(ts, ctx, key):
     """TEST ONLY (the full-step newton_exact needs jax): Newton-Krylov on G(u) = Psi(u) - u of the full step's own map
-    (finite-difference directional derivatives, scipy GMRES), from ctx['u_pred']; converged when |G| <= NEWTON_TOL
-    (1 + |u|) (n2d3's rule); at most 12 Newton steps.  Pieces: the production newton_exact (numpy)."""
+    (finite-difference directional derivatives, scipy GMRES), from ctx['u_pred']; converged when |G| <= FD_NEWTON_TOL
+    (1 + |u|) = 1e-10 (1 + |u|): the FD Jacobian floors the residual at ~1.5e-11 on this toy, just above n2d3's
+    NEWTON_TOL 1e-11 (measured, 12 Nov); at most 12 Newton steps.  Pieces: the production newton_exact (numpy)."""
     if ctx.get("kind") != "three":
         return K.newton_exact(ts, ctx, key)
     from scipy.sparse.linalg import LinearOperator, gmres
@@ -159,8 +163,8 @@ def fd_newton_full(ts, ctx, key):
         res = ts.p.norm(g) / (1.0 + ts.p.norm(u))
         if not math.isfinite(res):
             break
-        if res <= K.NM.NEWTON_TOL:
-            return u, dict(converged=True, res=res, iters=it, status="laptop FD Newton-Krylov")
+        if res <= FD_NEWTON_TOL:
+            return u, dict(converged=True, res=res, iters=it, tol=FD_NEWTON_TOL, status="laptop FD Newton-Krylov")
         un = float(np.linalg.norm(u))
 
         def mv(v, u=u, g=g, un=un):
@@ -461,6 +465,8 @@ def main():
         # (1) roots + (2) leftovers, per written record
         n_rec, bad_root, bad_left, bad_fmt, routes = 0, [], [], [], {}
         ts = be.tsch(None)
+        ts_x = be.tsch(None)                                   # the exact-J.f map, switched as newton_exact does (the
+        ts_x._fcache, ts_x.o["jf"] = None, K.NM.NEWTON_JF       # preset g10p overrides a jf= constructor option)
         for f in files:
             sd_ = os.path.join(out2, "records", IR.solve_name(f))
             if not os.path.exists(os.path.join(sd_, "DONE.json")):
@@ -472,9 +478,16 @@ def main():
             us = np.load(os.path.join(sd_, "solve.npz"))["ustar"]
             routes[dj["target"]["route"]] = routes.get(dj["target"]["route"], 0) + 1
             fn = K._step_fn(ts, s, S, np.asarray)               # an independent no-net scheme
-            res = prob.norm(fn(us)) / s["nu"]
             r = dj["target"]["route"]
-            lim = 1e-11 if (r == "picard_psi" or r.endswith("fd_polish")) else                 K.NM.NEWTON_TOL * (1.0 + prob.norm(us)) / s["nu"]
+            # the equation the label is a root of: Picard / polished = the scheme's FD-J.f map Psi; a piece's Newton
+            # root = the one-step equation G1 (rhem3.onestep_full_ops, exact J.f: newton_exact's), its own residual
+            # rule |G1(u)| <= NEWTON_TOL (1 + |u|) (the label rule of 10 Nov keeps that root)
+            if s["kind"] == "piece" and r.endswith("newton_root"):
+                G1, _J = ts_x.onestep_full_ops(np.asarray(s["_u0"]), float(s["t0"]), float(s["h"]))
+                res = prob.norm(G1(us)) / s["nu"]
+            else:
+                res = prob.norm(fn(us)) / s["nu"]
+            lim = 1e-11 if (r == "picard_psi" or r.endswith("fd_polish")) else                 (K.NM.NEWTON_TOL if s["kind"] == "piece" else FD_NEWTON_TOL) * (1.0 + prob.norm(us)) / s["nu"]
             if not res <= lim:
                 bad_root.append((IR.solve_name(f), r, res, lim))
             for j, rn in enumerate(dj["records"]):
@@ -505,7 +518,8 @@ def main():
                     bad_fmt.append((rn, sorted(keys ^ want), sc["format"], sc["phase"], sc["split"]))
                 n_rec += 1
         check("roots: every root is a fixed point of its own map, re-evaluated on a fresh no-net scheme (Picard / "
-              "polished: |Psi(u*)-u*|/nu <= 1e-11; Newton root: |Psi(u*)-u*| <= NEWTON_TOL (1 + |u*|)); "
+              "polished: |Psi(u*)-u*|/nu <= 1e-11 in the FD-J.f map; piece Newton root: |G1(u*)| <= NEWTON_TOL (1 + |u*|) for its "
+              "one-step equation G1 (exact J.f); full: the laptop FD tol 1e-10); "
               "routes %s %s" % (routes, bad_root[:2]), not bad_root and n_rec > 0)
         check("leftovers: %d records, per field (e_k, plain, applied, update) == hand numpy sqrt(sum (w a)^2) to 1e-12; "
               "fields square-sum to the total; sd x y_fd_tight == plain leftover (float32) %s" % (n_rec, bad_left[:2]),
