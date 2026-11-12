@@ -380,12 +380,27 @@ class PassRecorder:
         self._zm = None                     # C2: (removed means, means after) of the last net call
         self._sl = (None, 0)                # (the problem's solve list object, index) at the previous event
         self._last_row = None
+        self._s1_i = None                   # job 2 S1: sch.s1_log index at the previous pass event
         self._step_fail_by_depth = {}       # this step: depth -> the last failed solve (parent of the next pieces)
 
     def note_net(self, s):
         self.net_s += float(s)
         self.net_s_total += float(s)
         self.n_net_fwd += 1
+
+    def _s1_new(self, ev):
+        """S1 (record only): 1 if any S1 decision since the previous pass event was tight, 0 if S1 decided and none was,
+        None when the scheme has no S1 log or S1 made no decision for this pass (pass 0).  A test may put the flag in
+        the event itself under 's1_tight' (taken as is)."""
+        if ev.get("s1_tight") is not None:
+            return int(bool(ev["s1_tight"]))
+        lg = getattr(self.sch, SW["s1_log"], None)
+        if not isinstance(lg, list):
+            return None
+        i0 = self._s1_i if (self._s1_i is not None and self._s1_i <= len(lg)) else 0
+        new = lg[i0:]
+        self._s1_i = len(lg)
+        return None if not new else int(any(bool(r.get("tight")) for r in new))
 
     def note_zm(self, raw, after):
         self._zm = (raw, after)
@@ -569,7 +584,7 @@ class PassRecorder:
                                                                                     else None)),
                        theta_fired=(int(bool(ev["theta_fired"])) if ev.get("theta_fired") is not None else
                                     int(act == "stop" and test == "theta")),
-                       s1_tight=_ev_flag(ev, SW["s1_ev"]), g1_net_skipped=_ev_flag(ev, SW["g1_ev"]),
+                       s1_tight=self._s1_new(ev), g1_net_skipped=_ev_flag(ev, SW["g1_ev"]),
                        g3_scale=fl(ev.get(SW["g3_ev"])) if ev.get(SW["g3_ev"]) is not None else None, rec_s=None)
             if self.fops is not None:                    # per-field (record only; backend ops, no ledger)
                 dv = ev.get("d")
@@ -1030,31 +1045,33 @@ DIAG_ARMS = {
 # pass_hook event keys come from scratchpad/diagjob2/solver/READY.txt; until then they are PLACEHOLDER_* names, and
 # test_nof_diag fails while any PLACEHOLDER remains (placeholders_left()).
 PLACEHOLDER = "PLACEHOLDER_"
+# solver READY 245a5a29 (rhem4.RHEM4 job-2 options, record dict sch.d2; all default off = rhem3 bit for bit)
 SW = dict(
-    s1_opt="PLACEHOLDER_S1_OPT", s1_val="PLACEHOLDER_S1_VAL",      # S1: tight inner solves + exact J.f within 10x floor
-    g1_opt="PLACEHOLDER_G1_OPT", g1_val="PLACEHOLDER_G1_VAL",      # G1: no net call when the gate rate is above 1
-    g3_opt="PLACEHOLDER_G3_OPT", g3_val="PLACEHOLDER_G3_VAL",      # G3: ||c|| > ||d|| -> c scaled to ||d||
-    s1_ev="PLACEHOLDER_S1_EV",     # pass event key: S1's tight solve was active on this pass (bool)
-    g1_ev="PLACEHOLDER_G1_EV",     # pass event key: G1 skipped the net on this pass (bool)
-    g3_ev="PLACEHOLDER_G3_EV")     # pass event key: G3's scale factor on c (float; 1 = not scaled)
+    s1_opt="s1_tight", s1_val="on",          # S1: tight inner solves (1e-12) + exact J.f when |D_k| <= 10 floor nu
+    g1_opt="g1_gate_max", g1_val=1.0,        # G1: no net call when the gate rate q_gate > 1
+    g3_opt="g3_cap", g3_val="on",            # G3: ||c|| > ||d|| -> c scaled to ||d|| (after C2's projection)
+    s1_log="s1_log",               # S1 has no pass-event key: sch.s1_log rows (one per G call, 'tight') since the previous
+    #                                event belong to this pass (pass k's G call runs between events k-1 and k)
+    g1_ev="g1_gate_hi",            # pass event key: G1 skipped the net on this pass (bool)
+    g3_ev="g3_scale")              # pass event key: G3's scale factor on c (float, None when the net did not act)
 G2_GATE = 0.4
 B3_OPTS = {"preset_override": {"inexact": "off", "jf": "exact"}, "solve_tol": 1.0e-12}
 DIAG_ARMS.update({
     "S1": dict(net=False, cases=(KH, TGV), opts={SW["s1_opt"]: SW["s1_val"]}, scheme="rhem4",
-               expect={"p4." + SW["s1_opt"]: SW["s1_val"]},
+               expect={"d2." + SW["s1_opt"]: SW["s1_val"]},
                words="tight inner solves (+ exact J.f) ONLY when the update is within 10x of the floor, net off, rhem4"),
     "S2": dict(net=False, cases=(KH,), opts=B3_OPTS,
                expect={"o.inexact": "off", "o.jf": "exact", "o.solve_tol": 1.0e-12},
                words="tight inner solves (inexact off, every solve to 1e-12) + exact J.f everywhere (= B3's settings), "
                      "net off, FULL window"),
     "G1": dict(net=True, cases=(KH, TGV), opts={SW["g1_opt"]: SW["g1_val"]}, zero_mean=True, scheme="rhem4",
-               expect={"o.newton_tol": G10P_FLOOR, "p4." + SW["g1_opt"]: SW["g1_val"]},
+               expect={"o.newton_tol": G10P_FLOOR, "d2." + SW["g1_opt"]: SW["g1_val"]},
                words="C2 (net on + zero-mean projection) + no net call when the gate rate is above 1, rhem4"),
     "G2": dict(net=True, cases=(KH, TGV), opts={"pass_gate": G2_GATE}, zero_mean=True,
                expect={"o.newton_tol": G10P_FLOOR, "o.pass_gate": G2_GATE},
                words="C2 (net on + zero-mean projection) + gate lower limit 0.4 (instead of 0.2)"),
     "G3": dict(net=True, cases=(KH, TGV), opts={SW["g3_opt"]: SW["g3_val"]}, zero_mean=True, scheme="rhem4",
-               expect={"o.newton_tol": G10P_FLOOR, "p4." + SW["g3_opt"]: SW["g3_val"]},
+               expect={"o.newton_tol": G10P_FLOOR, "d2." + SW["g3_opt"]: SW["g3_val"]},
                words="C2 (net on + zero-mean projection) + correction limited to the plain update: ||c|| > ||d|| "
                      "(solver norm) -> c scaled to ||d||, rhem4"),
 })
@@ -1101,11 +1118,13 @@ def diag_arm_opts(arm, preset="g10p", stop_reads="D"):
 
 
 def arm_expect_check(arm, sch):
-    """{key: (live, want, ok)} for the arm's expected live values (o.<option>, fk.<floor knob>, p4.<rhem4 option>)"""
+    """{key: (live, want, ok)} for the arm's expected live values (o.<option>, fk.<floor knob>, p4.<rhem4 option>,
+    d2.<rhem4 job-2 switch>)"""
     out = {}
     for k, want in DIAG_ARMS[arm].get("expect", {}).items():
         src, name = k.split(".", 1)
-        d = {"o": getattr(sch, "o", {}), "fk": getattr(sch, "floor_knobs", {}), "p4": getattr(sch, "p4", {})}[src] or {}
+        d = {"o": getattr(sch, "o", {}), "fk": getattr(sch, "floor_knobs", {}), "p4": getattr(sch, "p4", {}),
+             "d2": getattr(sch, "d2", {})}[src] or {}
         live = d.get(name)
         ok = (live == want) if not isinstance(want, float) else (fin(live) and float(live) == want)
         out[k] = dict(live=live, want=want, ok=bool(ok))

@@ -615,7 +615,7 @@ def job2_checks():
     check("(7) step-limited, unpriced -> rc 6 (as the full run)", rp[0] == 6)
     # per-pass switch recording (record only): the event keys land in the pass rows, the run is unchanged
     a0 = march_prod("C2", 0.25, 6)
-    a1 = march_prod("C2", 0.25, 6, ev_extra={K.SW["s1_ev"]: True, K.SW["g1_ev"]: False, K.SW["g3_ev"]: 0.5})
+    a1 = march_prod("C2", 0.25, 6, ev_extra={"s1_tight": True, K.SW["g1_ev"]: False, K.SW["g3_ev"]: 0.5})
     same = (len(a0[1].acc) == len(a1[1].acc) > 0 and all(x[:2] == y[:2] and np.array_equal(x[2], y[2])
                                                           for x, y in zip(a0[1].acc, a1[1].acc)) and
             [(p["d"], p["D"], p["stop"]) for p in a0[2].passes] ==
@@ -623,7 +623,7 @@ def job2_checks():
     sc = K.switch_counts(a1[2])
     check("(7) switch recording: s1_tight / g1_net_skipped / g3_scale per pass from the event keys %s; counts %s; "
           "absent keys -> None (%s); the run unchanged (passes, ledger)" % (
-              (K.SW["s1_ev"], K.SW["g1_ev"], K.SW["g3_ev"]), sc, K.switch_counts(a0[2])["s1_tight"]),
+              ("s1_tight", K.SW["g1_ev"], K.SW["g3_ev"]), sc, K.switch_counts(a0[2])["s1_tight"]),
           same and all(p["s1_tight"] == 1 and p["g1_net_skipped"] == 0 and p["g3_scale"] == 0.5 for p in a1[2].passes)
           and sc["s1_tight"]["n_active"] == len(a1[2].passes) and sc["g3_scale"]["n_active"] == len(a1[2].passes)
           and all(p["s1_tight"] is None and p["g3_scale"] is None for p in a0[2].passes))
