@@ -15,7 +15,7 @@ _nn2_corr is stubbed on the instance (c = -0.2 d + 0.01 (f+1): a non-zero mean i
     (ledger included); install twice is refused.
 (5) guard: a ZeroMeanNet refuses infer outside an installed projection and runs inside one; its ledger key
     nn[<name>] is the inner net's.
-(6) checkpoints: stamp_dir byte-copies the weights (same sha) and stamps the manifest; the OLD loader
+(6) checkpoints: stamp_dir re-pickles the same arrays (its own sha) and stamps the manifest; the OLD loader
     (ml3d.g7.models.load_net) refuses the stamped dir; nzm.load_net(d) = the old loader; nzm.load_net(stamped,
     zero_mean=True) = the same parameters, meta + net_zero_mean; the record writer's net_input accepts the stamped dir
     and records it under ITS directory (the stamp), and the in-loop combine key (net dir, sha, stop reads) differs."""
@@ -331,10 +331,19 @@ def checkpoint_checks():
         nzm.stamp_dir(src, dst)
         sh = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()   # noqa: E731
         m = json.load(open(os.path.join(dst, "manifest.json")))
-        check("(6) stamp_dir: weights byte-identical (sha %s), manifest net_zero_mean %s, framework %r, parent recorded" % (
-            sh(os.path.join(dst, "weights.pkl"))[:12], m.get("net_zero_mean"), m.get("framework")),
-            sh(os.path.join(dst, "weights.pkl")) == sh(os.path.join(src, "weights.pkl")) and m.get("net_zero_mean") is True
-            and m["framework"].endswith("+zero_mean") and m["zero_mean_parent"]["dir"] == os.path.abspath(src))
+        import pickle
+        pa, pb = (pickle.load(open(os.path.join(x, "weights.pkl"), "rb")) for x in (src, dst))
+        check("(6) stamp_dir: the same parameter arrays, its OWN weights sha (%s vs parent %s, = its manifest), manifest "
+              "net_zero_mean %s, framework %r, parent dir + sha recorded" % (
+                  sh(os.path.join(dst, "weights.pkl"))[:12], sh(os.path.join(src, "weights.pkl"))[:12],
+                  m.get("net_zero_mean"), m.get("framework")),
+              sh(os.path.join(dst, "weights.pkl")) != sh(os.path.join(src, "weights.pkl")) and
+              m["weights_sha256"] == sh(os.path.join(dst, "weights.pkl")) and
+              len(pa["params"]) == len(pb["params"]) and all(np.array_equal(x, y) for (W1, b1), (W2, b2) in
+                                                             zip(pa["params"], pb["params"]) for x, y in ((W1, W2), (b1, b2)))
+              and m.get("net_zero_mean") is True and m["framework"].endswith("+zero_mean") and
+              m["zero_mean_parent"]["dir"] == os.path.abspath(src) and
+              m["zero_mean_parent"]["weights_sha256"] == sh(os.path.join(src, "weights.pkl")))
         try:
             Mo.load_net(dst)
             check("(6) the OLD loader refuses the stamped dir", False)
@@ -343,13 +352,15 @@ def checkpoint_checks():
         a = Mo.load_net(src)
         b = nzm.load_net(src)
         c = nzm.load_net(dst, zero_mean=True)
+        drop = lambda mm: {k: v for k, v in mm.items() if k not in (                  # noqa: E731
+            "net_zero_mean", "zero_mean_parent", "weights_sha256")}
         same_p = lambda x, y: len(x.params) == len(y.params) and all(       # noqa: E731
             np.array_equal(W1, W2) and np.array_equal(b1, b2) for (W1, b1), (W2, b2) in zip(x.params, y.params))
         check("(6) nzm.load_net(d) = the old loader (params, meta); load_net(stamped, zero_mean=True) = ZeroMeanNet with "
               "the same params, inner meta = the parent's, meta + net_zero_mean",
               type(b) is type(a) and same_p(a, b) and b.meta == a.meta and isinstance(c, nzm.ZeroMeanNet) and
-              same_p(a, c.inner) and c.inner.meta == a.meta and c.meta.get("net_zero_mean") is True and
-              {k: v for k, v in c.meta.items() if k not in ("net_zero_mean", "zero_mean_parent")} == a.meta)
+              same_p(a, c.inner) and drop(c.inner.meta) == drop(a.meta) and c.meta.get("net_zero_mean") is True and
+              drop(c.meta) == drop(a.meta) and c.meta["weights_sha256"] == m["weights_sha256"])
         for bad in ((src, True),):
             try:
                 nzm.load_net(*bad)
@@ -361,10 +372,11 @@ def checkpoint_checks():
         k0 = (r0["net"], r0["net_weights_sha256"], "D")
         k1 = (r1["net"], r1["net_weights_sha256"], "D")
         check("(6) the record writer (n2d3_core.net_input) accepts the stamped dir and records it under its own dir "
-              "(%s vs %s; sha equal %s); the in-loop combine key differs" % (
+              "(%s vs %s; sha differs %s); the in-loop combine key differs" % (
                   os.path.basename(r1["net"]), os.path.basename(r0["net"]),
-                  r1["net_weights_sha256"] == r0["net_weights_sha256"]),
-              r1["net"] == os.path.abspath(dst) and r0["net"] == os.path.abspath(src) and k0 != k1)
+                  r1["net_weights_sha256"] != r0["net_weights_sha256"]),
+              r1["net"] == os.path.abspath(dst) and r0["net"] == os.path.abspath(src) and k0 != k1 and
+              r1["net_weights_sha256"] == m["weights_sha256"] != r0["net_weights_sha256"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
