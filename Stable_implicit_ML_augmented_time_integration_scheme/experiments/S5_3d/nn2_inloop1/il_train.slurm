@@ -21,7 +21,7 @@
 #   IL_OUT, IL_NAME    output folder / model name
 #   N2V2_SOLVER_WEIGHTS, N2V2_SOLVER_WEIGHTS_SHA256   the pinned production solver weights (same as the loss-E run)
 # Optional: IL_RECORDS_LOOP (space-separated roots; overrides the stage-2 default), IL_EPOCHS (60 = 120/2), IL_LR
-# (2e-3/3), IL_SELECT_EVERY (5), IL_SELECT_OFFSET (0), IL_OOL_FILTER (none | v21), N2V2_DETERMINISTIC (0).
+# (2e-3/3), IL_SELECT_EVERY (5), IL_SELECT_OFFSET (0), IL_OOL_FILTER (round1 | none | v21), N2V2_DETERMINISTIC (0).
 set -u
 for v in S5_CODE_ROOT IL_JOB IL_RECORDS_OUT IL_SRC_NET IL_SRC_SHA256 IL_OUT IL_NAME N2V2_SOLVER_WEIGHTS N2V2_SOLVER_WEIGHTS_SHA256; do
   [ -n "${!v:-}" ] || { echo "== STOP: $v not set (a required job input; no default)"; exit 2; }
