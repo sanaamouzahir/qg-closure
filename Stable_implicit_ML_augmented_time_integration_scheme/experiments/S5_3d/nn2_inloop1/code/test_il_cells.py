@@ -16,6 +16,7 @@ with a net record + step / t_step / rho / cell (the fixture), drops in <stage2>/
     unprojected and NOT made worse once projected (the projection is applied in the score).
 (6) made-worse counts per cell, new net vs generating net = a hand count (independent projection + independent norm).
 (7) the table writer: CSV rows = cells, summary JSON.
+(10) il_accept compare: per-flow tables trained / net off / FA from each summary; consistency flags; refusals.
 (9) stage helpers: one-line JSONL drop log, select_filter, the il_train population hook (stub).
 (8) contract / stage: record_scalars-made records: derived cell = the record's own 'cell'; stage 3 waits for
     stage2/DONE.json, reads drops.jsonl into the cells, writes stage3/DONE.json last; shares = hand."""
@@ -425,6 +426,64 @@ def test_stage_helpers(tmp):
         check(True, "")
 
 
+def fake_summary(case, N, arm, n_steps, err, cost, completed=True, dt_over_h=25.0):
+    rq = {q: dict(median=0.5, max=0.9, n=10) for q in ("q_phi", "q_in", "q_D")}
+    return dict(case=case, N=N, arm=arm, n_steps=n_steps, n_steps_planned=n_steps, completed=completed,
+                dt_over_h=dt_over_h, window=2000, t0=0.0, tree_commit=arm * 8, err_T_scheme_norm=err, err_T_rel_l2=err / 2,
+                cost=dict(cost_head=cost, cost_total=cost * 1.1), passes_per_step=3.0, pieces_ok=1, pieces_failed=0,
+                net_calls_full=5, net_calls_pieces=2, rates_full=rq, rates_pieces=rq)
+
+
+def test_compare(tmp):
+    """(10) the run comparison: one table per flow, three columns in the order trained / net off / FA, each value from
+    its own summary; the consistency line flags a different dt / step count; refusals: a missing reference, a summary
+    of the wrong flow, a smoke run"""
+    root = os.path.join(tmp, "cmp")
+    refs = {}
+    want = {}
+    for case, N in (("KHr_64", 80), ("TGVL_64", 65)):
+        for role, arm, err, cost in (("trained", "IL2", 1e-5, 100.0), ("net off", "A", 3e-5, 150.0),
+                                     ("FA", "FA", 2e-5, 120.0)):
+            d = os.path.join(root, role.replace(" ", "_"), case, "N%04d" % N, arm)
+            os.makedirs(d)
+            s = fake_summary(case, N, arm, 80 if case == "KHr_64" else 65, err, cost,
+                             dt_over_h=(26.0 if (role == "FA" and case == "TGVL_64") else 25.0))
+            with open(os.path.join(d, "summary.json"), "w") as fh:
+                json.dump(s, fh)
+            want[(case, role)] = (err, cost)
+            if role != "trained":
+                refs.setdefault("%s:%d" % (case, N), {})[role] = d if role == "net off" else os.path.join(d, "summary.json")
+    md, res = IA.compare_runs(os.path.join(root, "trained"), "IL2", refs, ["KHr_64:80", "TGVL_64:65"],
+                              os.path.join(tmp, "cmp_out"))
+    for (case, role), (err, cost) in want.items():
+        cn = "%s:%d" % (case, 80 if case == "KHr_64" else 65)
+        r = res[cn]["values"]["%s (IL2)" % role if role == "trained" else role]
+        check(r["err_T_scheme_norm"] == err and r["cost_head"] == cost, "compare values %s %s" % (case, role))
+    check(res["KHr_64:80"]["consistency"] == [], "KH: consistent")
+    check(any("dt_over_h" in x for x in res["TGVL_64:65"]["consistency"]), "TGV: FA dt flagged")
+    hdr = [ln for ln in md if ln.startswith("| quantity |")]
+    check(len(hdr) == 2 and all(h.index("trained") < h.index("net off") < h.index("FA") for h in hdr),
+          "one table per flow, columns trained / net off / FA: %s" % hdr)
+    check(os.path.exists(os.path.join(tmp, "cmp_out", "compare_runs.md")), "compare_runs.md written")
+    for bad, why in (({"KHr_64:80": {"net off": refs["KHr_64:80"]["net off"]}}, "missing FA"),
+                     ({"KHr_64:80": {"net off": refs["TGVL_64:65"]["net off"], "FA": refs["KHr_64:80"]["FA"]}},
+                      "wrong flow")):
+        try:
+            IA.compare_runs(os.path.join(root, "trained"), "IL2", bad, ["KHr_64:80"], os.path.join(tmp, "cmp_bad"))
+            check(False, "compare accepted: %s" % why)
+        except SystemExit:
+            check(True, "")
+    sm = os.path.join(root, "x", "IL2_smoke")
+    os.makedirs(sm)
+    with open(os.path.join(sm, "summary.json"), "w") as fh:
+        json.dump(fake_summary("KHr_64", 80, "IL2", 2, 1.0, 1.0), fh)
+    try:
+        IA._summary(sm)
+        check(False, "smoke summary accepted")
+    except SystemExit:
+        check(True, "")
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="il_cells_test_")
     try:
@@ -434,6 +493,7 @@ def main():
         test_accept(tmp)
         test_contract_stage(tmp)
         test_stage_helpers(tmp)
+        test_compare(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("test_il_cells: %d passed, %d failed" % (NPASS[0], len(FAILS)), flush=True)
