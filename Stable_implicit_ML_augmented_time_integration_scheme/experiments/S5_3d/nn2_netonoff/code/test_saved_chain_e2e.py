@@ -21,7 +21,8 @@ Checks:
  (4) postrun: rc 0, the nu assert ran on EVERY saved piece with nu from the floor threshold (independent of the
      state recompute), max rel diff <= 1e-12; every joined estimate = the table's absolute value / the log's nu
      (recomputed here from passes.csv floor_thr / floor, csv module); arm A's saved rows reach no other arm
- (5) a corrupted log nu (floor_thr scaled 1 + 1e-9 on one saved piece) makes postrun raise NuMismatch"""
+ (5) a corrupted log nu (floor_thr scaled 1 + 1e-9 on one saved piece) makes postrun raise NuMismatch, whose
+     message names the run folder, the step, the solve id and both nu values"""
 import os
 for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_v, "1")
@@ -259,6 +260,8 @@ def main():
         for p in P:
             if (int(p["step"]), int(p["solve"])) == tgt:
                 p["floor_thr"] = repr(float(p["floor_thr"]) * (1 + 1e-9))
+        pt = next(p for p in P if (int(p["step"]), int(p["solve"])) == tgt)
+        nu_bad = float(pt["floor_thr"]) / float(pt["floor"])     # the corrupted log nu, as postrun forms it
         bad_root = os.path.join(tmp, "run_bad")
         shutil.copytree(root, bad_root)
         with open(os.path.join(bad_root, CASE, NFOLD, ARM, "passes.csv"), "w", newline="", encoding="utf-8") as fh:
@@ -269,8 +272,13 @@ def main():
             PD.main(["--run", bad_root, "--out", os.path.join(tmp, "post_bad"), "--hermite", tab])
             raised = False
         except PD.NuMismatch as ex:
-            raised = "step %d solve %d" % tgt in str(ex)
-        check("(5) a log nu off by 1e-9 on saved piece %s -> NuMismatch naming it" % (tgt,), raised)
+            m = str(ex)
+            print("    NuMismatch: " + m)
+            nu_t = next(float(t["nu_state"]) for t in trows if (int(t["step"]), int(t["solve"])) == tgt)
+            raised = ("step %d solve id %d" % tgt in m and os.path.join(CASE, NFOLD, ARM) in m and
+                      repr(nu_t) in m and repr(nu_bad) in m)
+        check("(5) a log nu off by 1e-9 on saved piece %s -> NuMismatch naming the run, solve id and both nu" % (tgt,),
+              raised)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     nf = sum(1 for _n, c in OK if not c)
