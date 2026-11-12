@@ -129,6 +129,49 @@ def meta_of(sch, rec):
     return m
 
 
+def _zm_record(sch, rec):
+    """record only (= the Lock 2 check job's nzm_nof_rec.py check 2): an OUTERMOST wrapper of sch._nn2_corr keeping, per
+    net call, each field's cell mean and rms of the correction RETURNED to the scheme (after the projection); device
+    reductions, no ledger, read once after the run (write_zm)"""
+    if getattr(sch, "pass_net", None) is None:
+        return
+    xp = sch.p.xp
+    corr1 = sch._nn2_corr
+
+    def _nn2_corr(*a, **k):
+        c = corr1(*a, **k)
+        try:
+            r = nzm._rows(xp.real(c))
+            ST.setdefault("zm", []).append((rec.step_i, len(rec.passes), xp.mean(r, axis=1),
+                                            xp.sqrt(xp.mean(r * r, axis=1))))
+        except Exception as ex:                           # noqa: BLE001  record only
+            ST.setdefault("zm_err", []).append(str(ex)[:200])
+        return c
+    sch._nn2_corr = _nn2_corr
+
+
+def write_zm():
+    import numpy as np
+    if not ST.get("arm_dir") or "zm" not in ST:
+        return None
+    rows = []
+    for i, (step, prow, m, r) in enumerate(ST["zm"]):
+        m, r = np.asarray(m, dtype=np.float64).ravel(), np.asarray(r, dtype=np.float64).ravel()
+        row = dict(call=i, step=step, pass_row=prow)
+        for j, f in enumerate(FIELDS[:len(m)]):
+            row.update({"mean_%s" % f: float(m[j]), "rms_%s" % f: float(r[j]),
+                        "mean_over_rms_%s" % f: (abs(float(m[j])) / float(r[j]) if r[j] else None)})
+        rows.append(row)
+    d = os.path.join(ST["arm_dir"], "zm")
+    os.makedirs(d, exist_ok=True)
+    K.write_csv(os.path.join(d, "zm_net_calls.csv"), rows, ["call", "step", "pass_row"] +
+                ["%s_%s" % (k, f) for f in FIELDS for k in ("mean", "rms", "mean_over_rms")])
+    return len(rows)
+
+
+FIELDS = ("rho", "mx", "my", "mz", "E")
+
+
 def install_hooks():
     patch0 = nzm._patch_scheme
 
@@ -159,6 +202,10 @@ def install_hooks():
         ST["installs"] += 1
         ST["note_ctx"] = (rec, rec.fops)
         ST["sch"] = sch
+        _zm_record(sch, rec)
+        if os.environ.get("IL_REC_OFF") == "1":          # start-up check only: the same run without the recording
+            print("[il_gen] IL_REC_OFF=1: il_rec NOT installed (toy on/off identity check)", flush=True)
+            return sch
         import il_rec
         ST["il"] = il_rec.install(sch, rec, ST.get("arm_dir"), meta_of(sch, rec))
         return sch
@@ -185,12 +232,17 @@ def alpha_post():
         meta = json.loads(str(z["_meta"]))
         S = {k: xp.asarray(z["S_" + k]) for k in ("u", "um", "uq", "f", "fm", "fq", "Jf")}
         its = np.array(z["it_u"])
+    # the estimate's J.f rule on the shadow (rhem3.jvp): FD when jf 'fd' and jf_est 'same' (f cached by its own f call)
+    rule = "exact" if (sch.o.get("jf") != "fd" or sch.o.get("jf_est") == "exact") else "fd"
     out = []
     for j, ps in enumerate(meta.get("passes", [])):
         if ps.get("est") is None or j >= its.shape[0]:
             continue
-        e = C.alpha_hand(sch.prob_raw, S, xp.asarray(its[j]), float(meta["h"]), float(meta["t1"]))
-        out.append(dict(step=0, attempt="main", k=int(ps.get("k", j)), est_recorded=float(ps["est"]), est_hand=e))
+        uk = xp.asarray(its[j])
+        e = C.alpha_hand(sch.prob_raw, S, uk, float(meta["h"]), float(meta["t1"]), jf=rule)
+        ex = C.alpha_hand(sch.prob_raw, S, uk, float(meta["h"]), float(meta["t1"]), jf="exact")
+        out.append(dict(step=0, attempt="main", k=int(ps.get("k", j)), est_recorded=float(ps["est"]), est_hand=e,
+                        est_hand_exactjf=ex, jf_rule=rule))
     d = os.path.join(ST["arm_dir"], "il")
     os.makedirs(d, exist_ok=True)
     C.wjson(os.path.join(d, "alpha_check.json"), out)
@@ -220,11 +272,15 @@ def main(argv=None):
     try:
         rc = nzm_nof.main(argv)
     finally:
+        try:
+            print("[il_gen] per-net-call projection record: %s calls (errors %s)" % (write_zm(), ST.get("zm_err")),
+                  flush=True)
+        except Exception as ex:                           # noqa: BLE001  record only; il_checks projection then fails
+            print("[il_gen] zm record write failed: %s: %s" % (type(ex).__name__, ex), flush=True)
         if ST.get("il") is not None:
             try:
                 rc = max(int(rc or 0), int(ST["il"].finish(rc) or 0))
-                if ST["arm"] == "IL1":
-                    print("[il_gen] alpha check: %s passes" % alpha_post(), flush=True)
+                print("[il_gen] alpha check: %s passes" % alpha_post(), flush=True)
             except Exception as ex:                       # noqa: BLE001  a recording failure is a stage failure
                 print("[il_gen] il_rec.finish failed: %s: %s" % (type(ex).__name__, ex), flush=True)
                 rc = max(int(rc or 0), 5)

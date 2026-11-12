@@ -23,11 +23,27 @@ CHK = "experiments/S5_3d/nn2_inloop1/code/il_checks.py"
 
 
 def build(tree_sha):
-    t = [dict(id="preflight", stage=1, kind="preflight", critical=True, prio=3, gpu=False, est_s=300,
+    """stage-1 gating (Sanaa's go, 12 Nov night): EVERY start-up check passes before any generation run starts (each
+    IL1 run is 'after' all of them; every check is critical: a failure STOPS the job)."""
+    t = [dict(id="preflight", stage=1, kind="preflight", critical=True, prio=3, gpu=False, est_s=400,
               cmd="( JAX_PLATFORMS=cpu {PY} -B integrators/tests/test_rhem5_gate.py && JAX_PLATFORMS=cpu {PY} -B "
                   "experiments/S5_3d/nn2_netonoff/code/test_nof.py ) > {OUT}/log/preflight_tests.log 2>&1")]
+    gates = ["preflight"]
+    # (i) the 16^3 toy, recording ON vs OFF, bit for bit (CPU)
+    for tag, extra in (("on", ""), ("off", "IL_REC_OFF=1 ")):
+        t.append(dict(id="toy16_%s" % tag, stage=1, kind="early", critical=True, prio=3, gpu=False, est_s=400,
+                      env=dict(NETENV, IL_DATA_ROOT="{OUT}/toy16_data_%s" % tag),
+                      cmd="%sJAX_PLATFORMS=cpu {PY} -B %s run --case TGVL_64 --arm IL1 --toy16 --max-steps 2 --no-eps "
+                          "--out {OUT}/toy16_%s" % (extra, GEN, tag)))
+    t.append(dict(id="toy16_cmp", stage=1, kind="gate", critical=True, prio=3, gpu=False, est_s=10,
+                  after=["toy16_on", "toy16_off"],
+                  cmd="{PY} -B {JOBDIR}/gate_stage1.py --steps 2 --report {OUT}/log/gate_toy16.json "
+                      "--new {OUT}/toy16_on/TGVL_64_toy16/N0006/IL1_smoke --old {OUT}/toy16_off/TGVL_64_toy16/N0006/IL1_smoke"))
+    gates.append("toy16_cmp")
+    # (ii) s10(a): IL0 (switches off) 2 steps == the Lock 2 check run, both flows
     for case, N in (("KHr_64", 80), ("TGVL_64", 65)):
-        t.append(dict(id="IL0e_%s" % case[:3], stage=1, kind="early", critical=True, prio=3, est_s=300, env=dict(NETENV),
+        t.append(dict(id="IL0e_%s" % case[:3], stage=1, kind="early", critical=True, prio=3, est_s=300,
+                      env=dict(NETENV, IL_DATA_ROOT="{OUT}/early_data_IL0"),
                       cmd="{PY} -B %s run --case %s --N %d --arm IL0 --out {OUT}/early --max-steps 2 --no-save" % (
                           GEN, case, N)))
     t.append(dict(id="gate_early", stage=1, kind="gate", critical=True, prio=3, gpu=False, est_s=10,
@@ -35,12 +51,26 @@ def build(tree_sha):
                   cmd="{PY} -B {JOBDIR}/gate_stage1.py --steps 2 --report {OUT}/log/gate_early.json "
                       "--new {OUT}/early/KHr_64/N0080/IL0_smoke --old %s/KHr_64/N0080/net "
                       "--new {OUT}/early/TGVL_64/N0065/IL0_smoke --old %s/TGVL_64/N0065/net" % (LOCK2, LOCK2)))
+    gates.append("gate_early")
+    # (iii) s10(b)(c)(e) on IL1 (the generation arm) over 2 steps, both flows: gate, projection, alpha hand check
+    for case, N in (("KHr_64", 80), ("TGVL_64", 65)):
+        i = "IL1e_%s" % case[:3]
+        t.append(dict(id=i, stage=1, kind="early", critical=True, prio=3, est_s=300,
+                      env=dict(NETENV, IL_DATA_ROOT="{OUT}/early_data_IL1"),
+                      cmd="{PY} -B %s run --case %s --N %d --arm IL1 --out {OUT}/early --max-steps 2 --no-save" % (
+                          GEN, case, N)))
+        for c in ("gate", "projection", "alpha"):
+            cid = "chk_%s_%s" % (c, i)
+            t.append(dict(id=cid, stage=1, kind="gate", critical=True, prio=3, gpu=False, est_s=10, after=[i],
+                          cmd="{PY} -B %s %s --run {OUT}/early/%s/N%04d/IL1_smoke" % (CHK, c, case, N)))
+            gates.append(cid)
     ids = []
     for case, N, prio, est in RUNS:
         i = "IL1_%s_N%d" % (case[:3], N)
         ids.append((i, case, N))
         t.append(dict(id=i, stage=2, kind="arm", arm="IL1", flow=case, N=N, prio=prio, est_s=est, net=True,
-                      env=dict(NETENV), cmd="{PY} -B %s run --case %s --N %d --arm IL1 --out {OUT}/arms" % (GEN, case, N)))
+                      after=list(gates), env=dict(NETENV),
+                      cmd="{PY} -B %s run --case %s --N %d --arm IL1 --out {OUT}/arms" % (GEN, case, N)))
     for i, case, N in ids:
         d = "{OUT}/arms/%s/N%04d/IL1" % (case, N)
         for c in ("gate", "projection", "alpha"):

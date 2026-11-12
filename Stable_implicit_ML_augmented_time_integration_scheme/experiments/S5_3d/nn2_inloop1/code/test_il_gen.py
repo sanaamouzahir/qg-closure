@@ -68,6 +68,9 @@ def build(case, arm, net, kinstall, cls_of):
 
 
 def main():
+    if REAL_REC:
+        os.environ["IL_DATA_ROOT"] = tempfile.mkdtemp(prefix="il_data_")
+        os.environ["IL_JOB"] = "."
     R3.RHEM3 = TE.ToyNetRHEM3                              # the one test override (test_nzm_entries)
     Net0 = Mo.Net.infer
     Mo.Net.infer = TE.stub_infer
@@ -133,6 +136,15 @@ def main():
                 ac = il_gen._arm_checks(s1)
                 TE.march(s1, TE.Case(shape), dt, n)
                 r1.finish()
+                if REAL_REC and fmax == 2.5:              # (7) the alpha start-up check through il_gen's own post step
+                    il_gen.ST["arm_dir"] = os.path.join(tmp, "arm_%d" % len(shape))
+                    rcf = il_gen.ST["il"].finish(0)
+                    na = il_gen.alpha_post()
+                    import il_checks as C
+                    oka, ia = C.alpha(os.path.join(il_gen.ST["arm_dir"], "il", "alpha_check.json"))
+                    check("(7) %s: il_rec finish rc %s; alpha check on the first full attempt: %s passes, max rel diff "
+                          "%.2e (recorded est_bound vs independent hand path) %s" % (
+                              shape, rcf, na, ia["max_rel_diff"], "PASS" if oka else "FAIL"), rcf == 0 and oka and na)
                 d = os.path.join(tmp, "IL1_%d_%g" % (len(shape), fmax))
                 os.makedirs(d)
                 K.write_csv(os.path.join(d, "passes.csv"), r1.passes, K.PASS_COLS)

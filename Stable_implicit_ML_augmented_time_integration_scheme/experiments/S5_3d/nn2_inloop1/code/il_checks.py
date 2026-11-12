@@ -15,7 +15,8 @@ except alpha_hand (called in-process by il_rec on the live problem; see its docs
 (c) projection: il_gen's per-net-call record (zm_net_calls.csv): per field |mean(c after projection)| / rms(c) <= tol.
 (d) records: every stage-2 record carries its cell labels (case, v2kind, h, dt, k, third + 'cell') and its net checksum.
 (e) alpha: on the first full-step attempt, the recorded estimate (3/10) h |alpha(u_k)| at every pass == alpha_hand on the
-    saved fields, an independent path (below), within rtol (the scheme's J.f is FD under g10p; the hand path is exact)."""
+    saved fields, an independent path (below), within rtol 1e-8 (summation-order rounding; toy measured 1.5e-11), with the estimate's own J.f rule (FD under g10p);
+    the exact-J.f hand value is recorded beside it."""
 import argparse
 import csv
 import glob
@@ -136,16 +137,32 @@ ALPHA_DOC = (-1.0 / 36.0, 0.25, 0.25, 0.5, -17.0 / 36.0, 1.0 / 6.0)
 EW_OM0 = 0.3
 
 
-def alpha_hand(prob, S, u, h, t1, xp=None):
+FD_EPS_HAND = 2.220446049250313e-16 ** 0.5                     # sqrt(float64 machine epsilon)
+
+
+def jf_hand(prob, u, v, t, rule):
+    """J(u) v: 'exact' = prob.jvp; 'fd' = the forward difference [f(u + e v) - f(u)] / e, e = sqrt(eps_mach) (1 + |u|)/|v|
+    (the definition of the scheme's jf 'fd' rule, restated; the scheme's own code is not called)"""
+    if rule == "exact":
+        return prob.jvp(u, v, t)
+    nv = float(prob.norm(v))
+    if nv == 0.0:
+        return 0.0 * v
+    e = FD_EPS_HAND * (1.0 + float(prob.norm(u))) / nv
+    return (prob.f(u + e * v, t) - prob.f(u, t)) * (1.0 / e)
+
+
+def alpha_hand(prob, S, u, h, t1, xp=None, jf="exact"):
     """(3/10) h |alpha(u)| by an INDEPENDENT path: the module docstring formula of rhem3 (not its ALPHA3 table, not its
     jitted alpha_parts kernel, not est_bound), with the problem's own operators (prob = the RAW problem, no ledger):
         alpha = -1/36 N_(n-2) + 1/4 N_(n-1) + 1/4 N_n + 1/2 h Ndot_n - 17/36 N_(n+1) + 1/6 h Ndot_(n+1),
         N = f - L u,  Ndot = J.f - L f  (f_t = 0 for these cases),  L = prob.Lmake(u) (L formed at u_k),
-    J.f EXACT (prob.jvp), norm prob.norm.  History S: u, um, uq (u_n, u_(n-1), u_(n-2)); f, fm, fq; Jf (J.f at u_n)."""
+    J.f by the rule the estimate uses (jf: 'exact' = prob.jvp, 'fd' = jf_hand's restated forward difference), norm
+    prob.norm.  History S: u, um, uq (u_n, u_(n-1), u_(n-2)); f, fm, fq; Jf (J.f at u_n)."""
     L = prob.Lmake(u)
     A = L.apply
     fu = prob.f(u, t1)
-    Jfu = prob.jvp(u, fu, t1)
+    Jfu = jf_hand(prob, u, fu, t1, jf)
     N_q = S["fq"] - A(S["uq"])
     N_m = S["fm"] - A(S["um"])
     N_n = S["f"] - A(S["u"])
@@ -157,7 +174,7 @@ def alpha_hand(prob, S, u, h, t1, xp=None):
     return float(EW_OM0 * h * prob.norm(alpha))
 
 
-def alpha(check_json, rtol=1e-6):
+def alpha(check_json, rtol=1e-8):
     """il_rec writes alpha_check.json: [{step, attempt, k, est_recorded, est_hand}] for the first full attempt"""
     ent = json.load(open(check_json, encoding="utf-8"))
     bad, worst = [], 0.0
@@ -168,8 +185,9 @@ def alpha(check_json, rtol=1e-6):
         if r > rtol:
             bad.append(dict(e, rel_diff=r))
     return bool(ent) and not bad, dict(n_passes=len(ent), max_rel_diff=worst, rtol=rtol, violations=bad,
-                                       note="hand path: docstring formula, raw problem, exact J.f; recorded: est_bound "
-                                            "(alpha_parts + ALPHA3 + EWom[0], scheme J.f rule)")
+                                       note="hand path: docstring formula, raw problem, the estimate's J.f rule restated "
+                                            "(est_hand_exactjf = the same with exact J.f, record only); recorded: est_bound "
+                                            "(alpha_parts + ALPHA3 + EWom[0], the shadow scheme)")
 
 
 # ------------------------------------------------------------------------------------------------ cli
@@ -192,7 +210,7 @@ def main(argv=None):
     r.add_argument("--root", required=True)
     e = sp.add_parser("alpha")
     e.add_argument("--run", required=True)
-    e.add_argument("--rtol", type=float, default=1e-6)
+    e.add_argument("--rtol", type=float, default=1e-8)
     x = ap.parse_args(argv)
     try:
         if x.cmd == "bitident":

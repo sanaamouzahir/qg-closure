@@ -4,7 +4,7 @@
 #SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509 # = diag job 3's list (node3006 CUDA init; node4207 foreign GPU memory; 4203 Sanaa; 4106 / 1319 hung; 3509)
 #SBATCH -c 16
 #SBATCH --mem=160G
-#SBATCH --time=06:00:00
+#SBATCH --time=03:00:00           # 3-h segments, requeued (USR1 600 s before the limit); stages resume from DONE.json
 #SBATCH --requeue
 #SBATCH --signal=B:USR1@600
 #SBATCH -J inloop1_3d
