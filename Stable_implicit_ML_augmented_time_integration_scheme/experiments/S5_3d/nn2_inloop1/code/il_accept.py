@@ -1,6 +1,7 @@
-"""il_accept.py -- in-loop round 1, spec section 8e (first half): the per-cell MADE-WORSE share against exact roots,
-new net vs generating net, in the solver measure, with the projection applied.  (The second half of 8e, one solver run
-per flow against net off, is a later job and is not built here.)
+"""il_accept.py -- in-loop round 1, spec section 8e: (1) the per-cell MADE-WORSE share against exact roots, new net vs
+generating net, in the solver measure, with the projection applied; (2) 'compare': the side-by-side table of the solver
+runs per flow -- the trained net vs net off vs job 28774270's FA arm (floor reads d, current net), from EXISTING outputs
+of the two references (nothing rerun), through nof_core.side_by_side (the diag jobs' own table, one table per flow).
 
 Per record (the trainer's population: n2v2_train.usable_reason on the scored column):
   e      = the leftover against the EXACT root after the plain update = y_fd x max|d_k|_f = u* - u_k - d_k (field units;
@@ -16,6 +17,8 @@ Per cell (il_cells.cell_of: flow x member x size x pass x third):
   (records whose net sha is the generating net's).
 Footnote rows per flow come after the full table.
 
+  python il_accept.py compare --trained ROOT --arm IL2 --refs REFS.json --runs "KHr_64:80 TGVL_64:65" --out DIR
+      REFS.json = {"KHr_64:80": {"net off": <dir or summary.json>, "FA": <dir or summary.json>}, ...}
   python il_accept.py --gen-net DIR --new-net DIR --out DIR [--root R --splits ...] [--dirs ...] [--column y_fd]
                       [--wait <run>/stage4/DONE.json] [--done <run>/stage5/DONE.json]
 The new net may carry the round-1 extra inputs (cin != 23): its x builder is il_net.x_of(z, sc, consts, q_input,
@@ -32,6 +35,9 @@ CODE = os.path.dirname(os.path.abspath(__file__))
 if CODE not in sys.path:
     sys.path.insert(0, CODE)
 import il_cells as IC  # noqa: E402  (sets the paths)
+_NOF = os.path.join(os.path.dirname(os.path.dirname(CODE)), "nn2_netonoff", "code")
+if _NOF not in sys.path:
+    sys.path.insert(1, _NOF)
 import n2v2_train as TR  # noqa: E402
 import nzm  # noqa: E402
 
@@ -146,7 +152,93 @@ def net_corrector(d):
     return corr, m.get("weights_sha256")
 
 
+# ------------------------------------------------------------------------------------------------ run comparison
+def _summary(p):
+    """a run's summary.json (p = the file or its arm folder); refused if missing / a smoke run"""
+    f = p if p.endswith(".json") else os.path.join(p, "summary.json")
+    if not os.path.isfile(f):
+        raise SystemExit("il_accept compare: REFUSED: no %s" % f)
+    if os.path.basename(os.path.dirname(os.path.abspath(f))).endswith("_smoke"):
+        raise SystemExit("il_accept compare: REFUSED: %s is a smoke run" % f)
+    with open(f, encoding="utf-8") as fh:
+        return json.load(fh), os.path.abspath(f)
+
+
+def compare_runs(trained_root, arm, refs, runs, out, label="trained"):
+    """per flow (case:N in runs): the trained net's run (<trained_root>/<case>/N%04d/<arm>/summary.json) vs the
+    references' EXISTING summaries refs[case:N] = {'net off': ..., 'FA': ...}; one markdown table per flow
+    (nof_core.side_by_side: never pooled) + a JSON of the same numbers.  Consistency (record only): the same flow, N,
+    dt / h, window, planned steps and t0 (nof_core.SAME_KEYS minus the tree / ledger keys, which differ by design across
+    jobs), and the step count of completed runs.  Returns (md lines, json dict)."""
+    import nof_core as K
+    md = ["# In-loop round 1: %s net vs net off vs FA (floor reads d, current net), per flow" % label, "",
+          "One table per flow and size; nothing pooled. Net off and FA are the EXISTING outputs of their jobs (not "
+          "rerun). Walls were measured on shared GPUs in different jobs: compare costs in f-eq, not walls.", ""]
+    res = {}
+    for cn in runs:
+        case, N = cn.split(":")[0], int(cn.split(":")[1])
+        if cn not in refs:
+            raise SystemExit("il_accept compare: REFUSED: no references for %s in the refs file" % cn)
+        st, ft = _summary(os.path.join(trained_root, case, "N%04d" % N, arm))
+        srcs = [("%s (%s)" % (label, arm), st, ft)]
+        for role in ("net off", "FA"):
+            if role not in refs[cn]:
+                raise SystemExit("il_accept compare: REFUSED: refs[%s] has no %r" % (cn, role))
+            s_, f_ = _summary(refs[cn][role])
+            srcs.append((role, s_, f_))
+        chk = []
+        for role, s_, f_ in srcs:
+            if s_.get("case") != case or int(s_.get("N", -1)) != N:
+                raise SystemExit("il_accept compare: REFUSED: %s summary %s is %s N %s, want %s N %d" % (
+                    role, f_, s_.get("case"), s_.get("N"), case, N))
+        off = srcs[1][1]
+        for role, s_, _f in (srcs[0], srcs[2]):
+            for k in ("dt_over_h", "window", "n_steps_planned", "t0"):
+                if off.get(k) != s_.get(k):
+                    chk.append("%s vs net off: %s %r vs %r" % (role, k, s_.get(k), off.get(k)))
+            if off.get("completed") and s_.get("completed") and off.get("n_steps") != s_.get("n_steps"):
+                chk.append("%s vs net off: n_steps %r vs %r" % (role, s_.get("n_steps"), off.get("n_steps")))
+        sums = []
+        for i, (role, s_, _f) in enumerate(srcs):     # side_by_side orders 'A' / 'plain' first: column order by label
+            sums.append(dict(s_, arm="%d %s" % (i + 1, role)))
+        md += ["## %s N %d" % (case, N), ""] + ["- %s: %s (arm %s, tree %s)" % (role, f_, s_.get("arm"),
+                                                                              str(s_.get("tree_commit"))[:8])
+                                                 for role, s_, f_ in srcs]
+        md += ["- same flow / size / dt / window / planned steps / t0 / steps: %s" % ("YES" if not chk else
+                                                                                     "NO: " + "; ".join(chk)), ""]
+        md += K.side_by_side(sums)
+        res[cn] = dict(sources={role: f_ for role, _s, f_ in srcs}, consistency=chk,
+                       values={role: {key: ((s_.get("cost") or {}).get(key) if key in ("cost_head", "cost_total")
+                                            else s_.get(key)) for _n, key, _f in K.SIDE_COLS if key}
+                               for role, s_, _f in srcs})
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "compare_runs.md"), "w", encoding="utf-8") as fh:
+        fh.write(chr(10).join(md) + chr(10))
+    with open(os.path.join(out, "compare_runs.json"), "w") as fh:
+        json.dump(res, fh, indent=1)
+    return md, res
+
+
+def main_compare(argv):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--trained", required=True, help="the trained net's run root (<root>/<case>/N%%04d/<arm>)")
+    ap.add_argument("--arm", required=True)
+    ap.add_argument("--refs", required=True)
+    ap.add_argument("--runs", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--label", default="trained")
+    a = ap.parse_args(argv)
+    with open(a.refs) as fh:
+        refs = json.load(fh)
+    md, _res = compare_runs(a.trained, a.arm, refs, a.runs.split(), a.out, a.label)
+    print(chr(10).join(md), flush=True)
+    return 0
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] == "compare":
+        return main_compare(argv[1:])
     ap = argparse.ArgumentParser()
     ap.add_argument("--gen-net", required=True)
     ap.add_argument("--new-net", required=True)

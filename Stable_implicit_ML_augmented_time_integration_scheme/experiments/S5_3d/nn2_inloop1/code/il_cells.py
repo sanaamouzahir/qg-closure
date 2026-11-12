@@ -157,13 +157,13 @@ POPULATIONS = ("trainer", "il_train")
 def population(name="trainer"):
     """(usable(sc, column) -> (ok, why), view(sc) -> the scalars the loss reads) of a record population:
     'trainer'  n2v2_train.usable_reason (the v2.1 trainer's population), scalars as stored;
-    'il_train' H1's round-1 trainer (il_train.eligible with IL_OOL_FILTER, default 'none'; il_train.loopified scalars):
+    'il_train' H1's round-1 trainer (il_train.eligible with IL_OOL_FILTER, default 'round1', as stage 4; il_train.loopified scalars):
                the population stage 4 actually trains on"""
     if name == "trainer":
         return TR.usable_reason, (lambda sc: sc)
     if name == "il_train":
         import il_train as IT
-        oolf = os.environ.get("IL_OOL_FILTER") or "none"
+        oolf = os.environ.get("IL_OOL_FILTER") or "round1"                 # = stage4.sh default (H1, Sanaa item 3)
         return (lambda sc, col: IT.eligible(sc, col, oolf)), IT.loopified
     raise ValueError("population %r: one of %s" % (name, POPULATIONS))
 
