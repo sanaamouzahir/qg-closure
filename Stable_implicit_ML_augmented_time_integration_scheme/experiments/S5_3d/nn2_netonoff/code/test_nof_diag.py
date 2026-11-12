@@ -12,11 +12,21 @@ of test_nof (the REAL rhem3 / rhem4 of this tree, preset g10p, marched by the re
     piece; the frozen law file matches its pin.
 (4) C2: the correction's per-field mean is removed before it is added (D = d + c - mean(c)); the removed mean and the mean
     after are recorded per net pass; the projection is charged (norm + axpy) and nothing else changes.
+(6) C2 on a real-shaped (5, 4, 4, 4) state (review B1): FieldOps.remove_mean removes EACH field's cell mean separately
+    (= an independent numpy per-field projection, != one global mean); a full toy march on the (5,4,4,4) state: C2 (the
+    wrapper on a raw stub net) == C1 whose stub returns the independently projected correction, bit for bit (state,
+    counters, e_log, v3 counters, pass / piece sequences, accepted states); the ledgers differ by exactly one norm + one
+    axpy of length 320 per net call (the projection's charge).
 (5) saved states: one toy fallback step saved complete (macro history S, output state, every solve's start / last
     iterate) with its index.csv."""
+import os
+# (6) marches a 320-point toy with dense numpy solves: a multi-threaded BLAS makes each 320 x 320 solve ~1 s on the laptop
+# (thread contention), single-threaded ~3 ms.  Set before numpy is imported; both arms of every comparison run in this
+# same process, so the bit-for-bit checks are unaffected.
+for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
 import csv
 import json
-import os
 import shutil
 import sys
 import tempfile
@@ -32,6 +42,7 @@ import nof as NOF  # noqa: E402
 from integrators.scheme import rhem3 as R3  # noqa: E402
 from integrators.scheme import rhem4 as R4  # noqa: E402
 from integrators.scheme import march3 as M3  # noqa: E402
+from integrators.tools import ledger3d as LG  # noqa: E402
 TB = TN.TB
 OK = []
 
@@ -276,11 +287,147 @@ def saved_state_checks():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+class _L5:
+    """the toy L on the flat vector, seen through the (5, 4, 4, 4) state shape"""
+
+    def __init__(self, L, shape):
+        self._L, self.shape, self.dS = L, shape, L.dS
+
+    def _f(self, v):
+        return v.reshape(-1)
+
+    def _s(self, w):
+        return w.reshape(self.shape)
+
+    def apply(self, v):
+        return self._s(self._L.apply(self._f(v)))
+
+    def solve(self, g, v, dt, cycles=None):
+        w, n = self._L.solve(g, self._f(v), dt, cycles)
+        return self._s(w), n
+
+    def solve_x0(self, g, v, dt, x0=None):
+        w, n = self._L.solve_x0(g, self._f(v), dt, None if x0 is None else self._f(x0))
+        return self._s(w), n
+
+    def solve_tx(self, g, v, dt, tol, x0=None, warm=False):
+        w, n = self._L.solve_tx(g, self._f(v), dt, tol, None if x0 is None else self._f(x0), warm)
+        return self._s(w), n
+
+    def solve_pair(self, g1, g2, v, dt, tol, x0r=None, x0c=None):
+        a, b, r = self._L.solve_pair(g1, g2, self._f(v), dt, tol)
+        return self._s(a), self._s(b), r
+
+
+class Prob5(TB.ToyProb):
+    """test_bn's toy on n = 320 points, carried as a (5, 4, 4, 4) state (fields on axis 0, as the 3-D state)"""
+    SHAPE = (5, 4, 4, 4)
+
+    def __init__(self):
+        TB.ToyProb.__init__(self, n=320, kappa=0.002)
+
+    def f(self, u, t):
+        return TB.ToyProb.f(self, u.reshape(-1), t).reshape(u.shape)
+
+    def jvp(self, u, v, t=None):
+        return TB.ToyProb.jvp(self, u.reshape(-1), v.reshape(-1), t).reshape(u.shape)
+
+    def hvp(self, u, v, w, t=None):
+        return TB.ToyProb.hvp(self, u.reshape(-1), v.reshape(-1), w.reshape(-1), t).reshape(u.shape)
+
+    def Lmake(self, u):
+        return _L5(TB.ToyProb.Lmake(self, u.reshape(-1)), u.shape)
+
+
+def proj_indep(c):
+    """independent per-field projection: c minus each field's mean over its own cells (numpy, keepdims)"""
+    return c - np.mean(c, axis=(1, 2, 3), keepdims=True)
+
+
+C2_DT, C2_STEPS = 0.05, 8            # pass rates ~0.3-0.6: the gate opens, the net acts (18 calls)
+
+
+def c2_real_shape_checks():
+    rng = np.random.default_rng(0)
+    c = rng.standard_normal((5, 4, 4, 4)) + np.arange(1.0, 6.0).reshape(5, 1, 1, 1)
+    fo = K.FieldOps(np)
+    got, m = fo.remove_mean(c)
+    ind = proj_indep(c)
+    glob = c - np.mean(c)
+    check("(6) remove_mean on (5,4,4,4): each field's mean removed separately (max |got - per-field| = %.2e, removed "
+          "means %s)" % (float(np.max(np.abs(got - ind))), np.round(m, 3).tolist()),
+          got.shape == c.shape and np.max(np.abs(got - ind)) <= 1e-15 and
+          np.allclose(m, c.reshape(5, -1).mean(axis=1), rtol=0, atol=1e-15) and
+          np.max(np.abs(got.reshape(5, -1).mean(axis=1))) <= 1e-15)
+    check("(6) ... and NOT one global mean (max |got - global| = %.3f)" % float(np.max(np.abs(got - glob))),
+          np.max(np.abs(got - glob)) > 0.5)
+    check("(6) FieldOps.mean / share on (5,4,4,4): 5 fields, shares add to 1",
+          len(fo.mean(c)) == 5 and abs(sum(fo.share(c)) - 1.0) < 1e-14)
+    off = 0.01 * np.arange(1.0, 6.0).reshape(5, 1, 1, 1)
+
+    def run(arm, proj_in_stub):
+        prob = Prob5()
+        o = dict(R3.RULES_G7)
+        o.update(warm_start="off", fallback_schedule="halves", substep_net="off")
+        o.update(arm_opts(arm))
+        sch = R3.RHEM3(prob, pass_net=TN.StubNet(), **o)
+        sch.piece_log = []
+        tr = TN.Trace()
+        sch.stop_hook = tr.stop_hook
+        calls = []
+
+        def _nn2_corr(d, d_prev, u, un, h, q_in):
+            calls.append(1)
+            cc = -0.2 * d + off
+            return proj_indep(cc) if proj_in_stub else cc
+        sch._nn2_corr = _nn2_corr
+        body0 = sch._step_body
+
+        def body(S, h, tight):
+            try:
+                return body0(S, h, tight)
+            finally:
+                st = getattr(sch, "_last_st", None) or {}
+                tr.att.append([[(e.get("k"), e.get("d"), e.get("D"), e.get("test"), e.get("net_on"))
+                                for e in a.get("passes", [])] for a in st.get("attempts", [])])
+        sch._step_body = body
+        rec = K.PassRecorder(sch, R3.g7_q_in, fac_fn=R3.fac_g7, fops=K.FieldOps(np))
+        if arm == "C2":
+            K.install_zero_mean(sch, K.FieldOps(np), rec)
+        K.install(sch, rec, guard_finite=TN.finite)
+        u0 = TB.u0_of(320).reshape(Prob5.SHAPE)
+        r = M3.march(sch, u0, 0.0, C2_DT, C2_STEPS * C2_DT, start="ramp1d")
+        return sch, r, tr, calls, rec
+    a = run("C1", True)
+    b = run("C2", False)
+    sa, sb = a[0], b[0]
+    la, lb = dict(sa.led.counts), dict(sb.led.counts)
+    ok, why = TN.same((sa, a[1], a[2]), (sb, b[1], b[2]))
+    ncall = len(b[3])
+    if not ok and why == "ledger":                      # the ledger is checked separately below; the rest must hold
+        sb.led.counts, keep = sa.led.counts, sb.led.counts
+        ok, why = TN.same((sa, a[1], a[2]), (sb, b[1], b[2]))
+        sb.led.counts = keep
+    check("(6) march on (5,4,4,4): C2 (wrapper) == C1 with the independently projected stub, bit for bit (state, counters, "
+          "e_log, v3 counters, pass / piece sequences, accepted states) %s; %d net calls each (%d), %d steps, status %s" % (
+              why, ncall, len(a[3]), len(b[4].steps), b[1]["status"]),
+          ok and ncall > 0 and ncall == len(a[3]) and b[1]["status"] == a[1]["status"])
+    diff = {k[-1] if isinstance(k, tuple) else k: lb.get(k, 0) - la.get(k, 0) for k in set(la) | set(lb)
+            if lb.get(k, 0) != la.get(k, 0)}            # ledger keys are (component, key)
+    want = {LG.vkey("norm", 320): ncall, LG.vkey("axpy", 320): ncall}
+    check("(6) ledger C2 - C1 = exactly one norm + one axpy of length 320 per net call (%s)" % diff, diff == want)
+    on = [p for p in b[4].passes if p["net_on"]]
+    check("(6) C2 records 5 removed means per net pass, means after ~0 (%d net passes)" % len(on),
+          on and all(len(json.loads(p["c_mean_raw"])) == 5 and max(abs(x) for x in json.loads(p["c_mean_after"])) < 1e-15
+                     for p in on))
+
+
 def main():
     arm_a_identity()
     arms_settings_and_smoke()
     rhem4_checks()
     zero_mean_checks()
+    c2_real_shape_checks()
     saved_state_checks()
     n_ok = sum(1 for _n, v in OK if v)
     print("== test_nof_diag: %d / %d %s" % (n_ok, len(OK), "ALL OK" if n_ok == len(OK) else "FAILURES"), flush=True)
