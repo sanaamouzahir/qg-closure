@@ -34,7 +34,9 @@ PASS_COLS = ("arm", "case", "N", "step", "solve", "kind", "attempt", "depth", "h
              "h", "phi_pre", "floor", "floor_thr", "e_ref", "theta", "theta_val", "theta_thr", "F_q",
              "d_share", "D_share", "d_mean", "c_mean", "c_mean_raw", "c_mean_after",
              "n_solves_log", "solve_its", "solve_its_max", "solve_tol_min", "solve_tol_max", "solve_rel_true_max",
-             "solve_rel_true", "solve_its_list", "e_piece", "e_piece_src", "theta_fired", "rec_s")
+             "solve_rel_true", "solve_its_list", "e_piece", "e_piece_src", "theta_fired",
+             # diagnostic job 2 (record only, from the pass_hook event; None when the scheme has no such switch)
+             "s1_tight", "g1_net_skipped", "g3_scale", "rec_s")
 DIAG_PASS_COLS = PASS_COLS[PASS_COLS.index("h"):]
 SOLVE_COLS = ("arm", "case", "N", "step", "solve", "kind", "attempt", "depth", "h", "h_over_dt", "t0", "nu", "npass",
               "n_pass_rows", "n_net", "n_gate_open", "ok", "reason", "accepted_by_step", "q_phi_list", "q_D_list",
@@ -328,6 +330,25 @@ class StepLimit(BaseException):
     """a PRODUCTION step budget (arm B3: the first 16 formula steps) is reached: the run ends there on purpose"""
 
 
+def _ev_flag(ev, key):
+    """a job-2 switch flag from a pass event: 1 / 0, None when the event does not carry it (record only)"""
+    v = ev.get(key)
+    return None if v is None else int(bool(v))
+
+
+def switch_counts(rec):
+    """job 2 (record only): passes where S1's tight solve was active, where G1 skipped the net, where G3 scaled c (scale
+    < 1); n_recorded = passes whose event carried the key (0 = the switch is absent on this scheme)"""
+    out = {}
+    for col, test in (("s1_tight", lambda v: v == 1), ("g1_net_skipped", lambda v: v == 1),
+                      ("g3_scale", lambda v: fin(v) and float(v) < 1.0)):
+        vals = [p.get(col) for p in rec.passes if p.get(col) is not None]
+        out[col] = dict(n_recorded=len(vals), n_active=sum(1 for v in vals if test(v)))
+    sc = [float(p["g3_scale"]) for p in rec.passes if fin(p.get("g3_scale"))]
+    out["g3_scale"].update(min=min(sc, default=None), median=(sorted(sc)[len(sc) // 2] if sc else None))
+    return out
+
+
 class PassRecorder:
     """rhem3.pass_hook (record only).  sch: the live scheme (p.norm for |c_k|, led for the ledger); q_in_fn = rhem3.g7_q_in.
     Diagnostic job (11 Nov, all optional, record only): fac_fn = rhem3.fac_g7 (the relative test's value F(q) |D_k|);
@@ -547,7 +568,9 @@ class PassRecorder:
                        e_piece=fl(e_piece), e_piece_src=(ev.get("e_piece_src") or (s.get("_esrc") if e_piece is not None
                                                                                     else None)),
                        theta_fired=(int(bool(ev["theta_fired"])) if ev.get("theta_fired") is not None else
-                                    int(act == "stop" and test == "theta")), rec_s=None)
+                                    int(act == "stop" and test == "theta")),
+                       s1_tight=_ev_flag(ev, SW["s1_ev"]), g1_net_skipped=_ev_flag(ev, SW["g1_ev"]),
+                       g3_scale=fl(ev.get(SW["g3_ev"])) if ev.get(SW["g3_ev"]) is not None else None, rec_s=None)
             if self.fops is not None:                    # per-field (record only; backend ops, no ledger)
                 dv = ev.get("d")
                 if dv is not None:
@@ -1002,8 +1025,68 @@ DIAG_ARMS = {
                expect={"p4.v3_piece_F": "1", "p4.v3_piece_theta": 1.0},
                words="as P with the law's estimate halved (scale 0.5), net off, rhem4"),
 }
+# ---- diagnostic job 2 (11 Nov evening, SPEC diagjob2): S1 S2 G1 G2 G3 (+ A / B1 at other step counts, JOB2_TASKS) ----
+# The solver role adds the S1 / G1 / G3 switches to rhem4.RHEM4 (rhem3 untouched).  Their option keys / values and the
+# pass_hook event keys come from scratchpad/diagjob2/solver/READY.txt; until then they are PLACEHOLDER_* names, and
+# test_nof_diag fails while any PLACEHOLDER remains (placeholders_left()).
+PLACEHOLDER = "PLACEHOLDER_"
+SW = dict(
+    s1_opt="PLACEHOLDER_S1_OPT", s1_val="PLACEHOLDER_S1_VAL",      # S1: tight inner solves + exact J.f within 10x floor
+    g1_opt="PLACEHOLDER_G1_OPT", g1_val="PLACEHOLDER_G1_VAL",      # G1: no net call when the gate rate is above 1
+    g3_opt="PLACEHOLDER_G3_OPT", g3_val="PLACEHOLDER_G3_VAL",      # G3: ||c|| > ||d|| -> c scaled to ||d||
+    s1_ev="PLACEHOLDER_S1_EV",     # pass event key: S1's tight solve was active on this pass (bool)
+    g1_ev="PLACEHOLDER_G1_EV",     # pass event key: G1 skipped the net on this pass (bool)
+    g3_ev="PLACEHOLDER_G3_EV")     # pass event key: G3's scale factor on c (float; 1 = not scaled)
+G2_GATE = 0.4
+B3_OPTS = {"preset_override": {"inexact": "off", "jf": "exact"}, "solve_tol": 1.0e-12}
+DIAG_ARMS.update({
+    "S1": dict(net=False, cases=(KH, TGV), opts={SW["s1_opt"]: SW["s1_val"]}, scheme="rhem4",
+               expect={"p4." + SW["s1_opt"]: SW["s1_val"]},
+               words="tight inner solves (+ exact J.f) ONLY when the update is within 10x of the floor, net off, rhem4"),
+    "S2": dict(net=False, cases=(KH,), opts=B3_OPTS,
+               expect={"o.inexact": "off", "o.jf": "exact", "o.solve_tol": 1.0e-12},
+               words="tight inner solves (inexact off, every solve to 1e-12) + exact J.f everywhere (= B3's settings), "
+                     "net off, FULL window"),
+    "G1": dict(net=True, cases=(KH, TGV), opts={SW["g1_opt"]: SW["g1_val"]}, zero_mean=True, scheme="rhem4",
+               expect={"o.newton_tol": G10P_FLOOR, "p4." + SW["g1_opt"]: SW["g1_val"]},
+               words="C2 (net on + zero-mean projection) + no net call when the gate rate is above 1, rhem4"),
+    "G2": dict(net=True, cases=(KH, TGV), opts={"pass_gate": G2_GATE}, zero_mean=True,
+               expect={"o.newton_tol": G10P_FLOOR, "o.pass_gate": G2_GATE},
+               words="C2 (net on + zero-mean projection) + gate lower limit 0.4 (instead of 0.2)"),
+    "G3": dict(net=True, cases=(KH, TGV), opts={SW["g3_opt"]: SW["g3_val"]}, zero_mean=True, scheme="rhem4",
+               expect={"o.newton_tol": G10P_FLOOR, "p4." + SW["g3_opt"]: SW["g3_val"]},
+               words="C2 (net on + zero-mean projection) + correction limited to the plain update: ||c|| > ||d|| "
+                     "(solver norm) -> c scaled to ||d||, rhem4"),
+})
 # longest first (the launcher's queue order): full window net arms, then full plain arms, then P, then the 16-step B3
 ARM_ORDER = ("C1", "C2", "C3", "A", "B1", "B2", "P", "P2", "B3")
+# job 2: A and B1 at other step counts (KH N 65 / 100, TGV N 50 / 80; N 80 / 65 exist in run_2), the new arms at the
+# default N.  (case, N, arm), longest first: net arms (G), then the S arms, then A / B1 by N descending.
+JOB2_NS = {KH: (100, 65), TGV: (80, 50)}
+JOB2_DEFAULT_N = {KH: 80, TGV: 65}
+JOB2_ARMS = ("G1", "G2", "G3", "S2", "S1")
+JOB2_TASKS = tuple([(c, JOB2_DEFAULT_N[c], arm) for arm in JOB2_ARMS for c in DIAG_ARMS[arm]["cases"]] +
+                   sorted([(c, n, arm) for arm in ("A", "B1") for c in (KH, TGV) for n in JOB2_NS[c]],
+                          key=lambda x: (-x[1], x[2], x[0])))
+
+
+def placeholders_left():
+    """every PLACEHOLDER_* still in the job-2 switch keys / the arm table (must be empty before the job is built)"""
+    out = sorted(k for k, v in SW.items() if PLACEHOLDER in str(v))
+    out += sorted("%s: %r" % (a, DIAG_ARMS[a]) for a in DIAG_ARMS if PLACEHOLDER in repr(DIAG_ARMS[a]))
+    return out
+
+
+def declared_overrides(arm, net):
+    """the arm's OWN declared changes = the ONE skip set of every check that compares live options with a preset / the
+    plain path (FIX_2 standing rule): every key of diag_arm_opts except 'preset', every preset_override key, and on net
+    arms the two net switches"""
+    sk = {"substep_net", "v3_net_stop_reads"} if net else set()
+    if arm in DIAG_ARMS:
+        ao = diag_arm_opts(arm)
+        sk |= set(ao) - {"preset"}
+        sk |= set(ao.get("preset_override") or {})
+    return sk
 
 
 def diag_arm_opts(arm, preset="g10p", stop_reads="D"):
@@ -1085,3 +1168,43 @@ def diag_finite(rec):
                 if any(isinstance(x, float) and not math.isfinite(x) for x in json.loads(v)):
                     return False
     return True
+
+
+def _walk_nonfinite(x, path, out, limit):
+    """append the path of every non-finite number under x (dict / list / tuple / float / numpy scalar; a str that is a
+    json list or object is parsed and walked; other text skipped; None = not recorded, not counted)"""
+    if isinstance(x, bool) or x is None:
+        return 0
+    if isinstance(x, dict):
+        return sum(_walk_nonfinite(v, "%s.%s" % (path, k), out, limit) for k, v in x.items())
+    if isinstance(x, (list, tuple)):
+        return sum(_walk_nonfinite(v, "%s[%d]" % (path, i), out, limit) for i, v in enumerate(x))
+    if isinstance(x, str):
+        t = x.lstrip()
+        if t[:1] in ("[", "{"):
+            try:
+                return _walk_nonfinite(json.loads(t), path, out, limit)
+            except ValueError:
+                return 0
+        return 0
+    if isinstance(x, int):
+        return 0
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return 0
+    if math.isfinite(v):
+        return 0
+    if len(out) < limit:
+        out.append("%s = %r" % (path, v))
+    return 1
+
+
+def nonfinite_outputs(objs, limit=20):
+    """(number of non-finite numeric values, the first `limit` paths) over every numeric output of a run: objs =
+    {name: object} (row.json, passes / solves / steps / errors rows, the summary).  The meaning of finite_guard_ok
+    (diagnostic job 2): no non-finite value anywhere, whether or not the run reached T."""
+    out = []
+    n = sum(_walk_nonfinite(v, k, out, limit) for k, v in objs.items())
+    return n, out
+
