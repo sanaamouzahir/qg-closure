@@ -429,9 +429,33 @@ def main():
         check("run() preflight: a case that cannot be built stops the stage (rc %d) before any solve; nothing booked"
               % rc_pf, rc_pf == 3 and not os.path.isdir(os.path.join(out2, "records")) and
               not os.path.isdir(os.path.join(out2, "errors")) and not os.path.exists(os.path.join(out2, "DONE.json")))
+        # IL_ROOTS_WORKERS (Sanaa 12 Nov): the first round's workers per flow as a setting; default unchanged
+        dflt = IR.flow_workers(files, 6)
+        st = IR.workers_setting({"IL_ROOTS_WORKERS": "KHr_64:4,TGVL_64:2"})
+        refused = False
+        try:
+            IR.workers_setting({"IL_ROOTS_WORKERS": "KHr_64:0"})
+        except SystemExit:
+            refused = True
+        check("IL_ROOTS_WORKERS: parsed %s; unset -> None (default split %s unchanged); applied to listed flows only "
+              "(%s); n < 1 refused" % (st, dflt, IR.apply_setting([("KHr_64", 5), ("TGVL_64", 1), ("X", 3)], st)),
+              st == {"KHr_64": 4, "TGVL_64": 2} and IR.workers_setting({}) is None and
+              IR.apply_setting(dflt, None) == dflt and
+              IR.apply_setting([("KHr_64", 5), ("TGVL_64", 1), ("X", 3)], st) == [("KHr_64", 4), ("TGVL_64", 2),
+                                                                                    ("X", 3)] and refused)
         rcs = [IR.work(jd, i, 2, be=be, log=print) for i in (0, 1)]
         check("workers: rc 1 (the injected corrupt file raised, recorded): %s" % rcs, max(rcs) == 1 and
               os.path.exists(IR.err_path(out2, bad2)))
+        # a restart keeps finished solves: per-solve DONE.json -> skipped (never rerun), under any worker split
+        dones = sorted(glob.glob(os.path.join(out2, "records", "*", "*", "DONE.json")))
+        mt = {p: os.path.getmtime(p) for p in dones}
+        seen = []
+        for nw in (1, 3):
+            for i in range(nw):
+                IR.work(jd, i, nw, be=be, log=lambda m: seen.append(m))
+        check("restart: %d finished solves skipped under 1 and 3 workers (DONE.json untouched; only the raising "
+              "file retried)" % len(dones), len(dones) > 0 and all(os.path.getmtime(p) == mt[p] for p in dones) and
+              not any(": piece (" in m or ": full (" in m for m in seen))
         os.environ["IL_ROOTS_MAX_ERROR_FRAC"] = "0"
         rc5 = IR.finish(jd, log=print)
         check("finish with error fraction above the cap: rc 5, no stage2/DONE.json, FAILED_errors.json", rc5 == 5 and

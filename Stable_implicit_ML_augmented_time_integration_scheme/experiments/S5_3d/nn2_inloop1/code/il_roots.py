@@ -480,6 +480,29 @@ def flow_workers(paths, nproc):
     return sorted(alloc.items())
 
 
+def workers_setting(env=None):
+    """IL_ROOTS_WORKERS = 'KHr_64:4,TGVL_64:2' (Sanaa 12 Nov): the workers per flow of the FIRST round; unset/empty =
+    the default flow_workers split (unchanged).  Returns {flow: n} (n >= 1) or None; a malformed value is refused."""
+    v = (os.environ if env is None else env).get("IL_ROOTS_WORKERS", "").strip()
+    if not v:
+        return None
+    out = {}
+    for item in v.split(","):
+        f, _, n = item.strip().rpartition(":")
+        if not f or not n.strip().isdigit() or int(n) < 1:
+            raise SystemExit("il_roots: IL_ROOTS_WORKERS=%r: expected 'flow:n,flow:n' with n >= 1" % v)
+        out[f.strip()] = int(n)
+    return out
+
+
+def apply_setting(fw, setting):
+    """the default split fw with each listed flow's count replaced by the setting (flows without work are ignored;
+    unlisted flows keep the default count)"""
+    if not setting:
+        return fw
+    return [(f, int(setting.get(f, n))) for f, n in fw]
+
+
 def solve_done(out2, path):
     return os.path.exists(os.path.join(out2, "records", solve_name(path), "DONE.json"))
 
@@ -662,6 +685,11 @@ def run(jd, nproc, wait_s, log=say):
         if not miss:
             break
         fw = flow_workers(miss, max(1, min(P, len(miss))))
+        if rnd == 0:                                           # Sanaa 12 Nov: IL_ROOTS_WORKERS sets the first round
+            st = workers_setting()
+            if st:
+                log("round 0: IL_ROOTS_WORKERS %s replaces the default split %s" % (st, fw))
+                fw = apply_setting(fw, st)
         log("round %d: %d solves without DONE; workers per flow %s" % (rnd, len(miss), fw))
         ps, case_fail = [], False
         for flow, nf in fw:
