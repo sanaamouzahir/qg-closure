@@ -613,6 +613,27 @@ def job2_checks():
     check("(7) a consistency finding -> rc 1 on BOTH paths (one check set)", rb[0] == 1 and rb2[0] == 1)
     rp = NOF.decide_rc("step_limit", "step_limit", dict(r["chk"]), [], True, False, 16, 16, ["unpriced"])
     check("(7) step-limited, unpriced -> rc 6 (as the full run)", rp[0] == 6)
+    # G arms = C2 + exactly ONE declared change (Sanaa 11 Nov), from the arm table through the production option path
+    # (diag_arm_opts -> the scheme class the arm declares -> the live scheme, zero-mean wrapper as nof.run installs it)
+    def live(arm):
+        sch_ = march_prod(arm, 0.25, 2)[0]
+        lo = dict(sch_.o)
+        lo.update({"d2." + k: v for k, v in dict(getattr(R4, "D2_OPTIONS", {}), **(getattr(sch_, "d2", None) or {})).items()})
+        lo.update({"p4." + k: v for k, v in dict(R4.P4_OPTIONS, **(getattr(sch_, "p4", None) or {})).items()})
+        lo.update(net_on=sch_.pass_net is not None, zero_mean=bool(getattr(sch_, "nof_zero_mean", False)),
+                  floor_knobs=repr(sorted((getattr(sch_, "floor_knobs", None) or {}).items())))
+        return lo
+    c2 = live("C2")
+    for g in ("G1", "G2", "G3"):
+        lg = live(g)
+        dif = sorted(k for k in set(lg) | set(c2) if repr(lg.get(k)) != repr(c2.get(k)))
+        own = list(K.DIAG_ARMS[g]["opts"])
+        check("(7) %s live options = C2's live options except the ONE declared key %s (diff %s); net on, zero-mean on; "
+              "baseline %s" % (g, own, dif, K.baseline_of(g)),
+              len(own) == 1 and dif in ([own[0]], ["d2." + own[0]]) and own[0] in ("pass_gate", "g1_gate_max", "g3_cap")
+              and lg["net_on"] and lg["zero_mean"] and K.baseline_of(g) == "C2")
+    check("(7) baselines: S1 S2 -> A, every old arm -> A", all(K.baseline_of(a) == "A" for a in ALL_ARMS
+                                                              if a not in ("G1", "G2", "G3")))
     # per-pass switch recording (record only): the event keys land in the pass rows, the run is unchanged
     a0 = march_prod("C2", 0.25, 6)
     a1 = march_prod("C2", 0.25, 6, ev_extra={"s1_tight": True, K.SW["g1_ev"]: False, K.SW["g3_ev"]: 0.5})

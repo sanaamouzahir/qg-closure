@@ -1075,6 +1075,20 @@ DIAG_ARMS.update({
                words="C2 (net on + zero-mean projection) + correction limited to the plain update: ||c|| > ||d|| "
                      "(solver norm) -> c scaled to ||d||, rhem4"),
 })
+# baseline arm of each job-2 arm (Sanaa 11 Nov): G1 G2 G3 = C2 + one change -> compared with C2; S1 S2 (and A / B1 at
+# the new N) -> A.  Set HERE (DIAG_ARMS[arm]["baseline"]); read by baseline_of(), recorded in row/summary arm_diag and
+# in nof.py compare's baseline table.
+for _a in ("G1", "G2", "G3"):
+    DIAG_ARMS[_a]["baseline"] = "C2"
+for _a in ("S1", "S2"):
+    DIAG_ARMS[_a]["baseline"] = "A"
+
+
+def baseline_of(arm):
+    """the arm each arm is compared with: DIAG_ARMS[arm]['baseline'] (G arms: C2), A for every other diag arm"""
+    return DIAG_ARMS.get(arm, {}).get("baseline", "A")
+
+
 # longest first (the launcher's queue order): full window net arms, then full plain arms, then P, then the 16-step B3
 ARM_ORDER = ("C1", "C2", "C3", "A", "B1", "B2", "P", "P2", "B3")
 # job 2: A and B1 at other step counts (KH N 65 / 100, TGV N 50 / 80; N 80 / 65 exist in run_2), the new arms at the

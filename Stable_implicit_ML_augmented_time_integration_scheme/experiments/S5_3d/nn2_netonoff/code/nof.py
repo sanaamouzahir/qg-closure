@@ -324,7 +324,7 @@ def run(a):
         row["zero_mean"] = bool(getattr(sch, "nof_zero_mean", False))
         row["arm_diag"] = dict(arm=arm, words=dg["words"], opts=K.diag_arm_opts(arm, PRESET, STOP_READS),
                                scheme=dg.get("scheme", "rhem3"), law_scale=dg.get("law_scale"),
-                               limit_steps=dg.get("limit_steps"), save=save_on)
+                               limit_steps=dg.get("limit_steps"), save=save_on, baseline=K.baseline_of(arm))
     row["scheme_check"] = chk
     row["floor_knobs"] = dict(getattr(sch, "floor_knobs", {}) or {})
     row["v3_counters"] = dict(getattr(sch, "v3cnt", {}) or {})
@@ -612,6 +612,11 @@ def compare(a):
         md.append("- %s N %d: %s" % (case, N, "IDENTICAL" if not ident_bad[(case, N)] else
                                        "MISMATCH: " + "; ".join(ident_bad[(case, N)])))
     md.append("")
+    bl = sorted({(s["arm"], K.baseline_of(s["arm"])) for s in sums if s["arm"] in K.DIAG_ARMS})
+    if bl:                                                     # job 2: each arm's baseline (G arms: C2; set in nof_core)
+        md += ["## Baseline of each arm (nof_core.DIAG_ARMS[arm]['baseline']; G1 G2 G3 -> C2, others -> A)", ""]
+        md += ["- %s -> %s" % x for x in bl] + [""]
+        K.wjson(os.path.join(out, "md", "nof_baselines.json"), dict(bl))
     md += K.side_by_side(sums)
     xc = [(lab, os.environ.get(ev), sub) for lab, ev, sub in (
         ("g10_plain (run_ltj2, rule g10)", "NOF_G10_ROWS", "g10_plain"),
