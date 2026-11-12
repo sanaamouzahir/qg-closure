@@ -12,9 +12,11 @@
 # IN-LOOP ROUND 1 (Sanaa 12 Nov, SPEC inloop1 + her binding structure): ONE job, five stages; stage N starts only when
 # stage N-1's check file $IL_DATA_ROOT/stage<N-1>/DONE.json exists AND its own script $JOBDIR/stage<N>.sh exists (a
 # stage script deployed later is waited for, never skipped).  Each stage script is read when its stage starts.
-#   1 generation (built in: dj_sched.py + tasks_stage1.json; early 2-step IL0 gate vs Lock 2 = STOP on failure)
-#   2 exact roots + records (stage2.sh)  3 per-cell share table (stage3.sh)  4 training (stage4.sh)
-#   5 projected per-cell scores + the solver run per flow against net off + copy of the small products to the pool
+#   1 generation (built in: dj_sched.py + tasks_stage1.json; every start-up check passes before any generation run)
+#   2 exact roots + records (stage2.sh)  3 per-cell share table (stage3.sh)
+#   4a training to 20 epochs (stage4a.sh)  5a projected per-cell scores + solver runs vs net off and vs 28774270 FA (stage5a.sh)
+#   4b training resumed to 60 epochs (stage4b.sh)  5b the same as 5a on it (stage5b.sh); 5a / 5b copy small products to the pool
+# Order: 1, 2, 3, 4a, 5a, 4b, 5b; each waits on the PREVIOUS one's DONE.json.
 # A stage is done when ITS DONE.json exists (written last by the stage); a requeue resumes at the first stage without one.
 # Required exports: IL_DATA_ROOT (a FRESH folder on /orcd/scratch), S5_CODE_ROOT (the deployed tree), IL_JOBDIR.
 # Submit (from the deployed job dir):
@@ -58,9 +60,9 @@ if ! done_of 1; then
 fi
 
 # ---------------------------------------------------------------- stages 2..5 (scripts deployed while stage 1 runs)
-for N in 2 3 4 5; do
-  done_of $N && { echo "== stage $N: done (resume)"; continue; }
-  P=$((N - 1))
+P=1
+for N in 2 3 4a 5a 4b 5b; do                                      # Sanaa 12 Nov night: 4a = 20 epochs -> 5a on it; 4b = resume to 60 -> 5b
+  if done_of $N; then echo "== stage $N: done (resume)"; P=$N; continue; fi
   while ! done_of $P || [ ! -f "$JOBDIR/stage$N.sh" ]; do
     [ $USR1 = 1 ] && { echo "== USR1 while waiting for stage $N: requeue"; scontrol requeue "$SLURM_JOB_ID"; exit 0; }
     [ -f "$DATA/stage$P/FAILED" ] && { echo "== STOP: stage $P FAILED"; exit 1; }
@@ -76,6 +78,7 @@ for N in 2 3 4 5; do
   if [ $rc -ne 0 ] || ! done_of $N; then echo "== STOP: stage $N rc $rc, DONE.json $(done_of $N && echo ok || echo missing)"
     echo $rc > "$DATA/stage$N/FAILED"; exit 1; fi
   echo "== stage $N done $(date)"
+  P=$N
 done
 echo "== inloop1 all stages done $(date)"
 exit 0

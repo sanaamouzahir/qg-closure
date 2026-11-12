@@ -37,3 +37,9 @@ export IL_POOL_ROOT=${IL_POOL_ROOT:-$POOLR/nn2_inloop1}
 export IL_NET_PARENT=$POOLR/nn2_retrain_v2/run_lossE_20261111/pool/models/n2v2_out_E
 export IL_NET_PARENT_SHA256=8ddd6f8350131c2b5b473ec749ee9008a1daa98b1c96b34feccaa1bbd01aa805
 export DJ_OPEN_DEADLINE_S=${DJ_OPEN_DEADLINE_S:-43200}                                             # stage 1 ends when every task ends (SEALED)
+# stage 5 (H2) defaults, Sanaa 12 Nov night: solver runs KH N80 + TGV N65 (the step counts of job 28774270), the trained net
+# on the generation settings (arm IL2: gate caps + floor reads d), compared with the EXISTING net-off and FA outputs
+export IL_SELECT_EVERY=${IL_SELECT_EVERY:-5} IL_SELECT_OFFSET=${IL_SELECT_OFFSET:-0}
+export IL_S5_RUNS=${IL_S5_RUNS:-"KHr_64:80 TGVL_64:65"} IL_S5_ARM=${IL_S5_ARM:-IL2}
+export IL_REF_FA=/orcd/pool/005/sanaamz/S5_3d/diag_pieces_20261111/run_5/arms                    # job 28774270 arm FA
+export IL_REF_NETOFF=/orcd/pool/005/sanaamz/S5_3d/diag_pieces_20261111/run_2/arms                # run_2 arm A (net off)

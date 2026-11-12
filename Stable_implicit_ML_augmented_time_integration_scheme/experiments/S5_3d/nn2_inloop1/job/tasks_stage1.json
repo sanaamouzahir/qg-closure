@@ -1,0 +1,635 @@
+{
+ "_doc": "in-loop round 1, STAGE 1 (generation) for dj_sched.py; built by gen_il_tasks.py; pre-SEALED",
+ "tree_sha": "816e63b76aec2f8287d6631bd64524c0f7afb10b",
+ "vars": {
+  "TREE_SHA": "816e63b76aec2f8287d6631bd64524c0f7afb10b"
+ },
+ "inputs_must_exist": [
+  "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm/weights.pkl",
+  "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm/manifest.json",
+  "{CODE}/COMMIT.txt",
+  "{CODE}/experiments/S5_3d/nn2_inloop1/code/il_gen.py",
+  "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/lock2_check_be578786/e/KHr_64/N0080/net/passes.csv",
+  "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/lock2_check_be578786/e/TGVL_64/N0065/net/passes.csv",
+  "/orcd/pool/005/sanaamz/S5_3d/diag_pieces_20261111/run_5/arms/KHr_64/N0080/FA/passes.csv",
+  "/orcd/pool/005/sanaamz/S5_3d/diag_pieces_20261111/run_5/arms/TGVL_64/N0065/FA/passes.csv"
+ ],
+ "tasks": [
+  {
+   "id": "preflight",
+   "stage": 1,
+   "kind": "preflight",
+   "critical": true,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 400,
+   "cmd": "( JAX_PLATFORMS=cpu {PY} -B integrators/tests/test_rhem5_gate.py && JAX_PLATFORMS=cpu {PY} -B experiments/S5_3d/nn2_netonoff/code/test_nof.py ) > {OUT}/log/preflight_tests.log 2>&1"
+  },
+  {
+   "id": "toy16_on",
+   "stage": 1,
+   "kind": "early",
+   "critical": true,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 400,
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D",
+    "IL_DATA_ROOT": "{OUT}/toy16_data_on",
+    "NOF_OUT": "{OUT}/toy16_on"
+   },
+   "cmd": "JAX_PLATFORMS=cpu {PY} -B {JOBDIR}/toy16_drv.py on {OUT}/toy16_on.pkl 2"
+  },
+  {
+   "id": "toy16_off",
+   "stage": 1,
+   "kind": "early",
+   "critical": true,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 400,
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D",
+    "IL_DATA_ROOT": "{OUT}/toy16_data_off",
+    "NOF_OUT": "{OUT}/toy16_off"
+   },
+   "cmd": "JAX_PLATFORMS=cpu {PY} -B {JOBDIR}/toy16_drv.py off {OUT}/toy16_off.pkl 2"
+  },
+  {
+   "id": "toy16_cmp",
+   "stage": 1,
+   "kind": "gate",
+   "critical": true,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 10,
+   "after": [
+    "toy16_on",
+    "toy16_off"
+   ],
+   "cmd": "{PY} -B {JOBDIR}/toy16_cmp.py {OUT}/toy16_off.pkl {OUT}/toy16_on.pkl > {OUT}/log/toy16_cmp.txt 2>&1"
+  },
+  {
+   "id": "IL0e_KHr",
+   "stage": 1,
+   "kind": "early",
+   "critical": true,
+   "prio": 3,
+   "est_s": 300,
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D",
+    "IL_DATA_ROOT": "{OUT}/early_data_IL0"
+   },
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_gen.py run --case KHr_64 --N 80 --arm IL0 --out {OUT}/early --max-steps 2 --no-save"
+  },
+  {
+   "id": "IL0e_TGV",
+   "stage": 1,
+   "kind": "early",
+   "critical": true,
+   "prio": 3,
+   "est_s": 300,
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D",
+    "IL_DATA_ROOT": "{OUT}/early_data_IL0"
+   },
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_gen.py run --case TGVL_64 --N 65 --arm IL0 --out {OUT}/early --max-steps 2 --no-save"
+  },
+  {
+   "id": "gate_early",
+   "stage": 1,
+   "kind": "gate",
+   "critical": true,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 10,
+   "after": [
+    "IL0e_KHr",
+    "IL0e_TGV"
+   ],
+   "cmd": "{PY} -B {JOBDIR}/gate_stage1.py --steps 2 --report {OUT}/log/gate_early.json --new {OUT}/early/KHr_64/N0080/IL0_smoke --old /orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/lock2_check_be578786/e/KHr_64/N0080/net --new {OUT}/early/TGVL_64/N0065/IL0_smoke --old /orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/lock2_check_be578786/e/TGVL_64/N0065/net"
+  },
+  {
+   "id": "ILFe_KHr",
+   "stage": 1,
+   "kind": "early",
+   "critical": true,
+   "prio": 3,
+   "est_s": 300,
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D",
+    "IL_DATA_ROOT": "{OUT}/early_data_ILF"
+   },
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_gen.py run --case KHr_64 --N 80 --arm ILF --out {OUT}/early --max-steps 2 --no-save"
+  },
+  {
+   "id": "ILFe_TGV",
+   "stage": 1,
+   "kind": "early",
+   "critical": true,
+   "prio": 3,
+   "est_s": 300,
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D",
+    "IL_DATA_ROOT": "{OUT}/early_data_ILF"
+   },
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_gen.py run --case TGVL_64 --N 65 --arm ILF --out {OUT}/early --max-steps 2 --no-save"
+  },
+  {
+   "id": "gate_early_FA",
+   "stage": 1,
+   "kind": "gate",
+   "critical": true,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 10,
+   "after": [
+    "ILFe_KHr",
+    "ILFe_TGV"
+   ],
+   "cmd": "{PY} -B {JOBDIR}/gate_stage1.py --steps 2 --report {OUT}/log/gate_early_FA.json --new {OUT}/early/KHr_64/N0080/ILF_smoke --old /orcd/pool/005/sanaamz/S5_3d/diag_pieces_20261111/run_5/arms/KHr_64/N0080/FA --new {OUT}/early/TGVL_64/N0065/ILF_smoke --old /orcd/pool/005/sanaamz/S5_3d/diag_pieces_20261111/run_5/arms/TGVL_64/N0065/FA"
+  },
+  {
+   "id": "IL1e_KHr",
+   "stage": 1,
+   "kind": "early",
+   "critical": true,
+   "prio": 3,
+   "est_s": 300,
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D",
+    "IL_DATA_ROOT": "{OUT}/early_data_IL1"
+   },
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_gen.py run --case KHr_64 --N 80 --arm IL1 --out {OUT}/early --max-steps 2 --no-save"
+  },
+  {
+   "id": "cmp_FA_IL1e_KHr",
+   "stage": 1,
+   "kind": "gate",
+   "critical": false,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 10,
+   "after": [
+    "IL1e_KHr"
+   ],
+   "cmd": "{PY} -B {JOBDIR}/gate_stage1.py --steps 2 --report {OUT}/log/cmp_IL1_vs_FA_KHr.json --new {OUT}/early/KHr_64/N0080/IL1_smoke --old /orcd/pool/005/sanaamz/S5_3d/diag_pieces_20261111/run_5/arms/KHr_64/N0080/FA > {OUT}/log/cmp_IL1_vs_FA_KHr.txt 2>&1; echo \"IL1 vs FA rc $?\" >> {OUT}/log/cmp_IL1_vs_FA_KHr.txt; true"
+  },
+  {
+   "id": "chk_gate_IL1e_KHr",
+   "stage": 1,
+   "kind": "gate",
+   "critical": true,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 10,
+   "after": [
+    "IL1e_KHr"
+   ],
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py gate --run {OUT}/early/KHr_64/N0080/IL1_smoke"
+  },
+  {
+   "id": "chk_projection_IL1e_KHr",
+   "stage": 1,
+   "kind": "gate",
+   "critical": true,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 10,
+   "after": [
+    "IL1e_KHr"
+   ],
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py projection --run {OUT}/early/KHr_64/N0080/IL1_smoke"
+  },
+  {
+   "id": "chk_alpha_IL1e_KHr",
+   "stage": 1,
+   "kind": "gate",
+   "critical": true,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 10,
+   "after": [
+    "IL1e_KHr"
+   ],
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py alpha --run {OUT}/early/KHr_64/N0080/IL1_smoke"
+  },
+  {
+   "id": "IL1e_TGV",
+   "stage": 1,
+   "kind": "early",
+   "critical": true,
+   "prio": 3,
+   "est_s": 300,
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D",
+    "IL_DATA_ROOT": "{OUT}/early_data_IL1"
+   },
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_gen.py run --case TGVL_64 --N 65 --arm IL1 --out {OUT}/early --max-steps 2 --no-save"
+  },
+  {
+   "id": "cmp_FA_IL1e_TGV",
+   "stage": 1,
+   "kind": "gate",
+   "critical": false,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 10,
+   "after": [
+    "IL1e_TGV"
+   ],
+   "cmd": "{PY} -B {JOBDIR}/gate_stage1.py --steps 2 --report {OUT}/log/cmp_IL1_vs_FA_TGV.json --new {OUT}/early/TGVL_64/N0065/IL1_smoke --old /orcd/pool/005/sanaamz/S5_3d/diag_pieces_20261111/run_5/arms/TGVL_64/N0065/FA > {OUT}/log/cmp_IL1_vs_FA_TGV.txt 2>&1; echo \"IL1 vs FA rc $?\" >> {OUT}/log/cmp_IL1_vs_FA_TGV.txt; true"
+  },
+  {
+   "id": "chk_gate_IL1e_TGV",
+   "stage": 1,
+   "kind": "gate",
+   "critical": true,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 10,
+   "after": [
+    "IL1e_TGV"
+   ],
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py gate --run {OUT}/early/TGVL_64/N0065/IL1_smoke"
+  },
+  {
+   "id": "chk_projection_IL1e_TGV",
+   "stage": 1,
+   "kind": "gate",
+   "critical": true,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 10,
+   "after": [
+    "IL1e_TGV"
+   ],
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py projection --run {OUT}/early/TGVL_64/N0065/IL1_smoke"
+  },
+  {
+   "id": "chk_alpha_IL1e_TGV",
+   "stage": 1,
+   "kind": "gate",
+   "critical": true,
+   "prio": 3,
+   "gpu": false,
+   "est_s": 10,
+   "after": [
+    "IL1e_TGV"
+   ],
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py alpha --run {OUT}/early/TGVL_64/N0065/IL1_smoke"
+  },
+  {
+   "id": "IL1_KHr_N80",
+   "stage": 2,
+   "kind": "arm",
+   "arm": "IL1",
+   "flow": "KHr_64",
+   "N": 80,
+   "prio": 2,
+   "est_s": 1700,
+   "net": true,
+   "after": [
+    "preflight",
+    "toy16_cmp",
+    "gate_early",
+    "gate_early_FA",
+    "chk_gate_IL1e_KHr",
+    "chk_projection_IL1e_KHr",
+    "chk_alpha_IL1e_KHr",
+    "chk_gate_IL1e_TGV",
+    "chk_projection_IL1e_TGV",
+    "chk_alpha_IL1e_TGV"
+   ],
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D"
+   },
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_gen.py run --case KHr_64 --N 80 --arm IL1 --out {OUT}/arms"
+  },
+  {
+   "id": "IL1_TGV_N65",
+   "stage": 2,
+   "kind": "arm",
+   "arm": "IL1",
+   "flow": "TGVL_64",
+   "N": 65,
+   "prio": 2,
+   "est_s": 1250,
+   "net": true,
+   "after": [
+    "preflight",
+    "toy16_cmp",
+    "gate_early",
+    "gate_early_FA",
+    "chk_gate_IL1e_KHr",
+    "chk_projection_IL1e_KHr",
+    "chk_alpha_IL1e_KHr",
+    "chk_gate_IL1e_TGV",
+    "chk_projection_IL1e_TGV",
+    "chk_alpha_IL1e_TGV"
+   ],
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D"
+   },
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_gen.py run --case TGVL_64 --N 65 --arm IL1 --out {OUT}/arms"
+  },
+  {
+   "id": "IL1_KHr_N100",
+   "stage": 2,
+   "kind": "arm",
+   "arm": "IL1",
+   "flow": "KHr_64",
+   "N": 100,
+   "prio": 1,
+   "est_s": 2100,
+   "net": true,
+   "after": [
+    "preflight",
+    "toy16_cmp",
+    "gate_early",
+    "gate_early_FA",
+    "chk_gate_IL1e_KHr",
+    "chk_projection_IL1e_KHr",
+    "chk_alpha_IL1e_KHr",
+    "chk_gate_IL1e_TGV",
+    "chk_projection_IL1e_TGV",
+    "chk_alpha_IL1e_TGV"
+   ],
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D"
+   },
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_gen.py run --case KHr_64 --N 100 --arm IL1 --out {OUT}/arms"
+  },
+  {
+   "id": "IL1_KHr_N65",
+   "stage": 2,
+   "kind": "arm",
+   "arm": "IL1",
+   "flow": "KHr_64",
+   "N": 65,
+   "prio": 1,
+   "est_s": 1400,
+   "net": true,
+   "after": [
+    "preflight",
+    "toy16_cmp",
+    "gate_early",
+    "gate_early_FA",
+    "chk_gate_IL1e_KHr",
+    "chk_projection_IL1e_KHr",
+    "chk_alpha_IL1e_KHr",
+    "chk_gate_IL1e_TGV",
+    "chk_projection_IL1e_TGV",
+    "chk_alpha_IL1e_TGV"
+   ],
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D"
+   },
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_gen.py run --case KHr_64 --N 65 --arm IL1 --out {OUT}/arms"
+  },
+  {
+   "id": "IL1_TGV_N80",
+   "stage": 2,
+   "kind": "arm",
+   "arm": "IL1",
+   "flow": "TGVL_64",
+   "N": 80,
+   "prio": 1,
+   "est_s": 1500,
+   "net": true,
+   "after": [
+    "preflight",
+    "toy16_cmp",
+    "gate_early",
+    "gate_early_FA",
+    "chk_gate_IL1e_KHr",
+    "chk_projection_IL1e_KHr",
+    "chk_alpha_IL1e_KHr",
+    "chk_gate_IL1e_TGV",
+    "chk_projection_IL1e_TGV",
+    "chk_alpha_IL1e_TGV"
+   ],
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D"
+   },
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_gen.py run --case TGVL_64 --N 80 --arm IL1 --out {OUT}/arms"
+  },
+  {
+   "id": "IL1_TGV_N50",
+   "stage": 2,
+   "kind": "arm",
+   "arm": "IL1",
+   "flow": "TGVL_64",
+   "N": 50,
+   "prio": 1,
+   "est_s": 1000,
+   "net": true,
+   "after": [
+    "preflight",
+    "toy16_cmp",
+    "gate_early",
+    "gate_early_FA",
+    "chk_gate_IL1e_KHr",
+    "chk_projection_IL1e_KHr",
+    "chk_alpha_IL1e_KHr",
+    "chk_gate_IL1e_TGV",
+    "chk_projection_IL1e_TGV",
+    "chk_alpha_IL1e_TGV"
+   ],
+   "env": {
+    "N2D3_NET": "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm",
+    "N2D3_NET_SHA256": "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406",
+    "N2D3_V3_NET_STOP_READS": "D"
+   },
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_gen.py run --case TGVL_64 --N 50 --arm IL1 --out {OUT}/arms"
+  },
+  {
+   "id": "chk_gate_IL1_KHr_N80",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py gate --run {OUT}/arms/KHr_64/N0080/IL1"
+  },
+  {
+   "id": "chk_projection_IL1_KHr_N80",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py projection --run {OUT}/arms/KHr_64/N0080/IL1"
+  },
+  {
+   "id": "chk_alpha_IL1_KHr_N80",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py alpha --run {OUT}/arms/KHr_64/N0080/IL1"
+  },
+  {
+   "id": "chk_gate_IL1_TGV_N65",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py gate --run {OUT}/arms/TGVL_64/N0065/IL1"
+  },
+  {
+   "id": "chk_projection_IL1_TGV_N65",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py projection --run {OUT}/arms/TGVL_64/N0065/IL1"
+  },
+  {
+   "id": "chk_alpha_IL1_TGV_N65",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py alpha --run {OUT}/arms/TGVL_64/N0065/IL1"
+  },
+  {
+   "id": "chk_gate_IL1_KHr_N100",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py gate --run {OUT}/arms/KHr_64/N0100/IL1"
+  },
+  {
+   "id": "chk_projection_IL1_KHr_N100",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py projection --run {OUT}/arms/KHr_64/N0100/IL1"
+  },
+  {
+   "id": "chk_alpha_IL1_KHr_N100",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py alpha --run {OUT}/arms/KHr_64/N0100/IL1"
+  },
+  {
+   "id": "chk_gate_IL1_KHr_N65",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py gate --run {OUT}/arms/KHr_64/N0065/IL1"
+  },
+  {
+   "id": "chk_projection_IL1_KHr_N65",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py projection --run {OUT}/arms/KHr_64/N0065/IL1"
+  },
+  {
+   "id": "chk_alpha_IL1_KHr_N65",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py alpha --run {OUT}/arms/KHr_64/N0065/IL1"
+  },
+  {
+   "id": "chk_gate_IL1_TGV_N80",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py gate --run {OUT}/arms/TGVL_64/N0080/IL1"
+  },
+  {
+   "id": "chk_projection_IL1_TGV_N80",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py projection --run {OUT}/arms/TGVL_64/N0080/IL1"
+  },
+  {
+   "id": "chk_alpha_IL1_TGV_N80",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py alpha --run {OUT}/arms/TGVL_64/N0080/IL1"
+  },
+  {
+   "id": "chk_gate_IL1_TGV_N50",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py gate --run {OUT}/arms/TGVL_64/N0050/IL1"
+  },
+  {
+   "id": "chk_projection_IL1_TGV_N50",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py projection --run {OUT}/arms/TGVL_64/N0050/IL1"
+  },
+  {
+   "id": "chk_alpha_IL1_TGV_N50",
+   "stage": 3,
+   "kind": "check",
+   "critical": true,
+   "gpu": false,
+   "est_s": 20,
+   "cmd": "{PY} -B experiments/S5_3d/nn2_inloop1/code/il_checks.py alpha --run {OUT}/arms/TGVL_64/N0050/IL1"
+  }
+ ]
+}

@@ -15,6 +15,7 @@ import json
 NET = "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/nets_zm/n2v2_out_E_zm"
 NET_SHA = "532d65afb3a27ba3ca1e6c5376349089a1375c13f89a28ac0ee33078914a4406"
 LOCK2 = "/orcd/pool/005/sanaamz/S5_3d/nn2_lossE_eval/lock2_check_be578786/e"
+FA5 = "/orcd/pool/005/sanaamz/S5_3d/diag_pieces_20261111/run_5/arms"          # job 28774270 arm FA (floor reads d)
 RUNS = (("KHr_64", 80, 2, 1700), ("TGVL_64", 65, 2, 1250), ("KHr_64", 100, 1, 2100), ("KHr_64", 65, 1, 1400),
         ("TGVL_64", 80, 1, 1500), ("TGVL_64", 50, 1, 1000))      # prio: dj_sched runs HIGHER prio first      # est_s: diag job 3 FA (1400 / 1000 s) x N ratio + 20 %
 NETENV = {"N2D3_NET": NET, "N2D3_NET_SHA256": NET_SHA, "N2D3_V3_NET_STOP_READS": "D"}
@@ -29,16 +30,15 @@ def build(tree_sha):
               cmd="( JAX_PLATFORMS=cpu {PY} -B integrators/tests/test_rhem5_gate.py && JAX_PLATFORMS=cpu {PY} -B "
                   "experiments/S5_3d/nn2_netonoff/code/test_nof.py ) > {OUT}/log/preflight_tests.log 2>&1")]
     gates = ["preflight"]
-    # (i) the 16^3 toy, recording ON vs OFF, bit for bit (CPU)
-    for tag, extra in (("on", ""), ("off", "IL_REC_OFF=1 ")):
+    # (i) the 16^3 toy, recording ON vs OFF, bit for bit (CPU; helper B's driver + comparer, which also checks the shadow
+    #     is not the live scheme and does not share its counted problem)
+    for tag in ("on", "off"):
         t.append(dict(id="toy16_%s" % tag, stage=1, kind="early", critical=True, prio=3, gpu=False, est_s=400,
-                      env=dict(NETENV, IL_DATA_ROOT="{OUT}/toy16_data_%s" % tag),
-                      cmd="%sJAX_PLATFORMS=cpu {PY} -B %s run --case TGVL_64 --arm IL1 --toy16 --max-steps 2 --no-eps "
-                          "--out {OUT}/toy16_%s" % (extra, GEN, tag)))
+                      env=dict(NETENV, IL_DATA_ROOT="{OUT}/toy16_data_%s" % tag, NOF_OUT="{OUT}/toy16_%s" % tag),
+                      cmd="JAX_PLATFORMS=cpu {PY} -B {JOBDIR}/toy16_drv.py %s {OUT}/toy16_%s.pkl 2" % (tag, tag)))
     t.append(dict(id="toy16_cmp", stage=1, kind="gate", critical=True, prio=3, gpu=False, est_s=10,
                   after=["toy16_on", "toy16_off"],
-                  cmd="{PY} -B {JOBDIR}/gate_stage1.py --steps 2 --report {OUT}/log/gate_toy16.json "
-                      "--new {OUT}/toy16_on/TGVL_64_toy16/N0006/IL1_smoke --old {OUT}/toy16_off/TGVL_64_toy16/N0006/IL1_smoke"))
+                  cmd="{PY} -B {JOBDIR}/toy16_cmp.py {OUT}/toy16_off.pkl {OUT}/toy16_on.pkl > {OUT}/log/toy16_cmp.txt 2>&1"))
     gates.append("toy16_cmp")
     # (ii) s10(a): IL0 (switches off) 2 steps == the Lock 2 check run, both flows
     for case, N in (("KHr_64", 80), ("TGVL_64", 65)):
@@ -52,6 +52,18 @@ def build(tree_sha):
                       "--new {OUT}/early/KHr_64/N0080/IL0_smoke --old %s/KHr_64/N0080/net "
                       "--new {OUT}/early/TGVL_64/N0065/IL0_smoke --old %s/TGVL_64/N0065/net" % (LOCK2, LOCK2)))
     gates.append("gate_early")
+    # (ii-b) the production floor (reads d) without the caps (arm ILF) 2 steps == job 28774270 arm FA, both flows
+    for case, N in (("KHr_64", 80), ("TGVL_64", 65)):
+        t.append(dict(id="ILFe_%s" % case[:3], stage=1, kind="early", critical=True, prio=3, est_s=300,
+                      env=dict(NETENV, IL_DATA_ROOT="{OUT}/early_data_ILF"),
+                      cmd="{PY} -B %s run --case %s --N %d --arm ILF --out {OUT}/early --max-steps 2 --no-save" % (
+                          GEN, case, N)))
+    t.append(dict(id="gate_early_FA", stage=1, kind="gate", critical=True, prio=3, gpu=False, est_s=10,
+                  after=["ILFe_KHr", "ILFe_TGV"],
+                  cmd="{PY} -B {JOBDIR}/gate_stage1.py --steps 2 --report {OUT}/log/gate_early_FA.json "
+                      "--new {OUT}/early/KHr_64/N0080/ILF_smoke --old %s/KHr_64/N0080/FA "
+                      "--new {OUT}/early/TGVL_64/N0065/ILF_smoke --old %s/TGVL_64/N0065/FA" % (FA5, FA5)))
+    gates.append("gate_early_FA")
     # (iii) s10(b)(c)(e) on IL1 (the generation arm) over 2 steps, both flows: gate, projection, alpha hand check
     for case, N in (("KHr_64", 80), ("TGVL_64", 65)):
         i = "IL1e_%s" % case[:3]
@@ -59,6 +71,13 @@ def build(tree_sha):
                       env=dict(NETENV, IL_DATA_ROOT="{OUT}/early_data_IL1"),
                       cmd="{PY} -B %s run --case %s --N %d --arm IL1 --out {OUT}/early --max-steps 2 --no-save" % (
                           GEN, case, N)))
+        # record only (never fails the job): does IL1 (caps ON) still equal FA over 2 steps?  If not, the caps changed
+        # a decision there (the report names the first difference); ILF == FA above is the strict check
+        t.append(dict(id="cmp_FA_%s" % i, stage=1, kind="gate", critical=False, prio=3, gpu=False, est_s=10, after=[i],
+                      cmd="{PY} -B {JOBDIR}/gate_stage1.py --steps 2 --report {OUT}/log/cmp_IL1_vs_FA_%s.json --new "
+                          "{OUT}/early/%s/N%04d/IL1_smoke --old %s/%s/N%04d/FA > {OUT}/log/cmp_IL1_vs_FA_%s.txt 2>&1; "
+                          "echo \"IL1 vs FA rc $?\" >> {OUT}/log/cmp_IL1_vs_FA_%s.txt; true" % (
+                              case[:3], case, N, FA5, case, N, case[:3], case[:3])))
         for c in ("gate", "projection", "alpha"):
             cid = "chk_%s_%s" % (c, i)
             t.append(dict(id=cid, stage=1, kind="gate", critical=True, prio=3, gpu=False, est_s=10, after=[i],
@@ -79,7 +98,8 @@ def build(tree_sha):
     return dict(_doc="in-loop round 1, STAGE 1 (generation) for dj_sched.py; built by gen_il_tasks.py; pre-SEALED",
                 tree_sha=tree_sha, vars=dict(TREE_SHA=tree_sha),
                 inputs_must_exist=[NET + "/weights.pkl", NET + "/manifest.json", "{CODE}/COMMIT.txt", "{CODE}/" + GEN,
-                                   LOCK2 + "/KHr_64/N0080/net/passes.csv", LOCK2 + "/TGVL_64/N0065/net/passes.csv"],
+                                   LOCK2 + "/KHr_64/N0080/net/passes.csv", LOCK2 + "/TGVL_64/N0065/net/passes.csv",
+                                   FA5 + "/KHr_64/N0080/FA/passes.csv", FA5 + "/TGVL_64/N0065/FA/passes.csv"],
                 tasks=t)
 
 

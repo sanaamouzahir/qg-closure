@@ -3,11 +3,13 @@
     (any nof.py command line; arms IL1 / IL0 added here)
 = the Lock 2 check-run path (job 28768402: nzm_nof.py -> nof.py -> hfa.one_run, the full window, continuous), run in this
 process with NO existing file edited.  What this entry adds, all in-process:
-  1. two arms registered in nof_core.DIAG_ARMS BEFORE nof is imported (nof builds its ARMS table at import):
+  1. three arms registered in nof_core.DIAG_ARMS BEFORE nof is imported (nof builds its ARMS table at import):
        IL1  net on (stamped zero-mean net), projection, the per-member q_phi gate ON (rhem5 il_gate 'on': full steps
             0.2 < q_phi <= 2.5, pieces 0.2 < q_phi <= 1.1), stop reads D, plain-Phi pre-tests (g10p preset, as Lock 2),
-            piece floor reads D (rhem4 default, OFF), no exit acting (nothing exists to switch on): THE GENERATION ARM;
-       IL0  the same with il_gate 'off' = the Lock 2 check run's scheme (start-up check s10(a)).
+            piece floor on a net pass reads d (rhem4 piece_floor_reads 'd', Sanaa 12 Nov night), no exit acting:
+            THE GENERATION ARM;
+       IL0  every new switch off (il_gate off, floor reads D) = the Lock 2 check run's scheme (start-up check (a));
+       ILF  floor reads d, il_gate off = job 28774270's arm FA (start-up check (b)).
      Scheme class: nof's "rhem4" arms take rhem4.RHEM4; here rhem4.RHEM4 is rebound (this process only) to
      rhem5.RHEM5 (a subclass of the original RHEM4, which it binds at its own import), so nof's scheme_class check holds.
   2. the projection: lock 2's own path (nzm_nof entry: the stamped net loads as a ZeroMeanNet, rhem3.RHEM3's nzm
@@ -32,18 +34,23 @@ sys.path.insert(0, SI)
 import nof_core as K  # noqa: E402  (no jax)
 import nzm  # noqa: E402  (no jax, no rhem3)
 
-IL_ARMS = ("IL1", "IL0")
+IL_ARMS = ("IL1", "IL0", "ILF")
 GATE = {"il_gate": "on", "il_gate_full_max": 2.5, "il_gate_piece_max": 1.1}       # SPEC s3
-_EXPECT = {"o.newton_tol": K.G10P_FLOOR, "f3.piece_floor_reads": "D", "d2.g1_gate_max": None, "d2.g3_cap": "off",
-           "d2.s1_tight": "off"}
+FLOOR_D = {"piece_floor_reads": "d"}           # Sanaa 12 Nov night (binding): piece floor on a net pass reads d, ON
+_EXPECT = {"o.newton_tol": K.G10P_FLOOR, "d2.g1_gate_max": None, "d2.g3_cap": "off", "d2.s1_tight": "off"}
 K.DIAG_ARMS.update({
-    "IL1": dict(net=True, cases=(K.KH, K.TGV), opts=dict(GATE), zero_mean=False, scheme="rhem4", baseline="C2",
-                expect=dict(_EXPECT), il=dict(GATE),
+    "IL1": dict(net=True, cases=(K.KH, K.TGV), opts=dict(GATE, **FLOOR_D), zero_mean=False, scheme="rhem4",
+                baseline="FA", expect=dict(_EXPECT, **{"f3.piece_floor_reads": "d"}), il=dict(GATE), floor="d",
                 words="in-loop round 1 generation: lock 2 (net on + zero-mean projection, stop reads D, plain-Phi "
-                      "pre-tests) + per-member q_phi gate (full 0.2-2.5, pieces 0.2-1.1), rhem5; round-1 recording"),
+                      "pre-tests) + per-member q_phi gate (full 0.2-2.5, pieces 0.2-1.1) + piece floor reads d, rhem5; "
+                      "round-1 recording"),
     "IL0": dict(net=True, cases=(K.KH, K.TGV), opts={"il_gate": "off"}, zero_mean=False, scheme="rhem4", baseline="C2",
-                expect=dict(_EXPECT), il={"il_gate": "off"},
-                words="start-up check s10(a): IL1 with every switch off (= the Lock 2 check run 28768402), rhem5"),
+                expect=dict(_EXPECT, **{"f3.piece_floor_reads": "D"}), il={"il_gate": "off"}, floor="D",
+                words="start-up check (a): every new switch off (= the Lock 2 check run 28768402), rhem5"),
+    "ILF": dict(net=True, cases=(K.KH, K.TGV), opts=dict({"il_gate": "off"}, **FLOOR_D), zero_mean=False,
+                scheme="rhem4", baseline="FA", expect=dict(_EXPECT, **{"f3.piece_floor_reads": "d"}),
+                il={"il_gate": "off"}, floor="d",
+                words="start-up check (b): the generation settings without the gate caps (= job 28774270 arm FA), rhem5"),
 })
 ST = dict(il=None, arm=None, installs=0, rec_objs=[])
 
@@ -96,8 +103,9 @@ def _arm_checks(sch):
     pt = (sch.o.get("v3_phi_pretest"), sch.o.get("v3_phi_pretest_piece"))
     out["phi_pretest"] = dict(live=list(pt), want=["on", "floor"], ok=pt == ("on", "floor"))
     out["stop_reads"] = dict(live=sch.o.get("v3_net_stop_reads"), want="D", ok=sch.o.get("v3_net_stop_reads") == "D")
-    out["piece_floor_reads"] = dict(live=sch.f3.get("piece_floor_reads"), want="D",
-                                    ok=sch.f3.get("piece_floor_reads") == "D")
+    fw = K.DIAG_ARMS[ST["arm"]]["floor"]
+    out["piece_floor_reads"] = dict(live=sch.f3.get("piece_floor_reads"), want=fw,
+                                    ok=sch.f3.get("piece_floor_reads") == fw)
     return out
 
 
