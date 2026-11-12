@@ -218,9 +218,12 @@ def test_toy():
                if r["estimate"] == "hermite" and r["arm"] == "A" and r["step"] == "0" and r["solve"] == "2"
                and r["candidate"] == "floor 1e-09"]
         check(len(sol) == 1 and close(float(sol[0]["e_over_nu"]), 4e-10), "hermite e/nu %s" % [x["e_over_nu"] for x in sol])
-        # lagged: the first solve of the run has no previous accepted solve
+        # lagged = the previous accepted PIECE: full attempts never get one (4 of 4 missing); pieces: the run's first two
+        # pieces (step 0 solves 1, 2) come before any accepted piece (2 of 16 missing)
         c = cellget(wf, arm="A", family="floor", candidate="floor 1e-09", estimate="lagged", scope="full", depth="all")
-        check(c["e_missing"] == "1", "lagged missing %s" % c["e_missing"])
+        check(c["e_missing"] == "4", "lagged missing (full) %s" % c["e_missing"])
+        c = cellget(wf, arm="A", family="floor", candidate="floor 1e-09", estimate="lagged", scope="piece", depth="all")
+        check(c["e_missing"] == "2", "lagged missing (piece) %s" % c["e_missing"])
         # plain-rate reject on A = no change
         c = cellget(wf, arm="A", family="reject_plain_rate", scope="piece")
         check(c["acc_would_reject"] == "0" and c["rej_earlier"] == "0", "plain-rate on A %s" % c)
@@ -320,6 +323,113 @@ def test_nu_join():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_lagged_piece():
+    """SPEC 'lagged previous piece': an accepted FULL attempt between two pieces is skipped; e = e(prev piece) (h/h_prev)^5"""
+    import numpy as np
+
+    class Rich:
+        src = "toy"
+
+        def C(self, case, c):
+            return 1.0
+
+    class Rn:
+        case, arm, arm_logged, N, e_logged_col = "KHr_64", "A", "A", 80, "e_piece_list"
+    run = Rn()
+    one = dict(D=np.array([1e-9]), qa=np.array([0.1]), n=1, c0=0.0, nu=2.0)
+    run.solves = [dict(one, step=0, solve=0, kind="piece", acc=True, h=0.1, Hh=1.0, e_logged=7.0 / 2.0),
+                  dict(one, step=1, solve=1, kind="full", acc=True, h=0.4, Hh=4.0, e_logged=5.0 / 2.0),
+                  dict(one, step=2, solve=2, kind="piece", acc=False, h=0.2, Hh=2.0, e_logged=float("nan"))]
+    PD.attach_estimates(run, Rich(), PD.HermLookup({}), {})
+    s0, f, s2 = run.solves
+    check(close(s2["e_lagged"], 7.0 * 2.0 ** 5 / 2.0) and s2["e_lagged_src"] == "piece step 0 solve 0",
+          "lagged from the previous piece %s %s" % (s2["e_lagged"], s2["e_lagged_src"]))
+    check(math.isnan(f["e_lagged"]) and math.isnan(s0["e_lagged"]), "no lagged on a full attempt / the first piece")
+
+
+def test_price_table():
+    """one locked price table: equal fingerprints pass; a different sha or a missing one on some arm stops postrun"""
+    tmp = tempfile.mkdtemp(prefix="pdiag_price_")
+    try:
+        root = os.path.join(tmp, "run")
+        toy_run(root, "plain", "KHr_64", 80, [1e-8] * 4)
+        toy_run(root, "net", "KHr_64", 80, [1e-8] * 4, net_arm=True)
+
+        def stamp(arm, sha):
+            sp = os.path.join(root, "KHr_64", "N0080", arm, "summary.json")
+            d = json.load(open(sp))
+            if sha is None:
+                d.pop("price_table_fingerprint", None)
+            else:
+                d["price_table_fingerprint"] = dict(root="/prices/locked", files=10, sha256=sha)
+            json.dump(d, open(sp, "w"))
+        out = os.path.join(tmp, "out")
+        stamp("plain", "a" * 64)
+        stamp("net", "a" * 64)
+        rc = PD.main(["--run", root, "--out", out, "--alias", "plain=A", "--alias", "net=C1"])
+        rep_ = open(os.path.join(out, "REPORT.md"), encoding="utf8").read()
+        check(rc == 0 and "one fingerprint for all 2 runs" in rep_, "price table: equal fingerprints pass")
+        for other in ("b" * 64, None):
+            stamp("net", other)
+            try:
+                PD.main(["--run", root, "--out", out, "--alias", "plain=A", "--alias", "net=C1"])
+                raised = False
+            except PD.PriceTableMismatch:
+                raised = True
+            check(raised, "price table: %s on one arm stops postrun" % ("another sha" if other else "no fingerprint"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+CHECK9_TABLE = r"C:/Users/mouza/Downloads/pstop_check9_theta_sweep_20261111/table_flow_depth_theta.csv"
+
+
+def test_check9_table():
+    """check 7/9 logic is re-implemented (check9.py / check78.py run their analysis at import, so they cannot be
+    imported): on the real run_c2 net-off logs, EVERY overlapping cell of check 9's published table (C current = law,
+    F in {1, q/(1-q)}, theta in {0.1, 1}, per flow x depth) is reproduced: counts exactly, medians / p95 / unsafe
+    fractions to 1e-9 relative"""
+    if not (os.path.isdir(REAL) and os.path.isfile(CHECK9_TABLE)):
+        print("SKIP check 9 table (absent)")
+        return
+    import hashlib
+    check(hashlib.sha256(open(CHECK9_TABLE, "rb").read()).hexdigest() == PD.CHECK9_TABLE_SHA256,
+          "published check 9 table sha256 = the one named in REPORT.md")
+    tmp = tempfile.mkdtemp(prefix="pdiag_c9_")
+    try:
+        rc = PD.main(["--run", REAL, "--out", tmp, "--alias", "plain=A", "--alias", "net=C1"])
+        check(rc == 0, "check9 table rc")
+        pub = [r for r in rows_of(CHECK9_TABLE) if r["C_variant"] == "C current" and float(r["theta"]) in (0.1, 1.0)]
+        flows = {"KHr_64": "KHr_64_N80", "TGVL_64": "TGVL_64_N65"}
+        fmap = {"F=1": "F=1", "F=q/(1-q)": "F=q/(1-q)"}
+        # published column -> (postrun column, kind)    kind: int = exact, float = 1e-9 relative (blank == blank)
+        cols = (("n_accepted", "n_acc", int), ("n_rejected", "n_rej", int), ("passes_accepted", "passes_acc", int),
+                ("fired_before_floor", "acc_fired", int), ("saved_total", "passes_saved_acc", int),
+                ("rejected_stopped_by_candidate", "rej_would_accept", int),
+                ("NXT_over_e_median", "left_over_e_median", float), ("NXT_over_e_p95", "left_over_e_p95", float),
+                ("NXT_unsafe_frac", "unsafe_frac", float), ("floor_over_e_median", "floor_over_e_median", float))
+        n_cells, bad = 0, []
+        for r in pub:
+            wf = rows_of(os.path.join(tmp, flows[r["flow"]], "wouldfire.csv"))
+            c = cellget(wf, arm="A", family="relative", candidate="%s theta=%g" % (fmap[r["F"]], float(r["theta"])),
+                        estimate="law", scope="piece", depth=r["depth"])
+            n_cells += 1
+            for pc, oc, kind in cols:
+                a, b = r[pc].strip(), c[oc].strip()
+                if kind is int:
+                    if pc == "rejected_stopped_by_candidate" and a == "" and r["n_rejected"] == "0":
+                        a = "0"                          # check 9 writes no value when a cell has no rejected piece
+                    ok = a != "" and int(float(a)) == int(float(b))
+                else:
+                    ok = (a == "" and b == "") or (a != "" and b != "" and close(float(a), float(b), 1e-9))
+                if not ok:
+                    bad.append((r["flow"], r["depth"], r["F"], r["theta"], pc, a, b))
+        check(n_cells == len(pub) and n_cells >= 12 and not bad, "check 9 published table reproduced on %d cells (%d mismatches %s)" % (
+            n_cells, len(bad), bad[:4]))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_jump():
     """accuracy(): an arm up-jump above 1.5x between checkpoints after c = 600 fails, a late level within 15% passes"""
     class R:
@@ -375,6 +485,9 @@ def test_real():
 if __name__ == "__main__":
     test_toy()
     test_nu_join()
+    test_lagged_piece()
+    test_price_table()
+    test_check9_table()
     test_jump()
     test_real()
     print("FAILURES: %d" % len(FAILS) if FAILS else "ALL PASS")

@@ -29,8 +29,9 @@ INPUT  every folder under --run that holds passes.csv + solves.csv + steps.csv (
       law     C(flow, c0)*(h/h_RK3)^5/nu, C = median of the Richardson pairs within +-300 h_RK3 of the piece start
               (>= 3, else the flow median); pairs of piece_pass_validity_20261111 embedded below (same as valid.py,
               check 9, check 7/8), or --rich CSV.
-      lagged  the previous ACCEPTED solve's e (its logged per-piece estimate if the log has one, else its law e),
-              rescaled by (h/h_prev)^5.
+      lagged  (pieces only, SPEC 'lagged previous piece') the previous ACCEPTED PIECE's e of the same run (its
+              logged per-piece estimate if the log has one, else its law e), rescaled by (h/h_prev)^5; full attempts
+              never feed it and get none; the source piece is recorded per row (e_src).
       hermite the reconstructed Hermite estimate on the saved steps (--hermite = the reference task's
               saved_<arm>_pieces.csv), with E^-1 ('hermite') and without ('hermite_noEinv'); the same file's
               e_prod (the piece's error against the RK3 reference) is used as a fourth unit, 'ref_measured'.
@@ -69,6 +70,30 @@ NU_RTOL = 1e-12
 
 class NuMismatch(AssertionError):
     """nu from the log != nu recomputed from the saved state (never silent: postrun stops)"""
+
+
+class PriceTableMismatch(AssertionError):
+    """the arms were not priced with ONE locked price table (SPEC pricing contract): postrun stops"""
+
+
+def price_table_check(runs):
+    """summary.json 'price_table_fingerprint' ({root, files, sha256}, nof.price_fingerprint) of EVERY run must carry the
+    same sha256.  Missing on some runs while others have it = a mismatch (identity unknown).  Missing on all runs (logs
+    older than the diag recorder) -> NOT RECORDED, returned for the report.  Returns the one-line verdict."""
+    fp = {}
+    for r in runs:
+        v = r.summary.get("price_table_fingerprint")
+        fp[r.dir] = (v.get("sha256") if isinstance(v, dict) else (v if isinstance(v, str) and v else None))
+    have = {k: v for k, v in fp.items() if v}
+    if not have:
+        return "price table fingerprint NOT RECORDED in any run (older logs): the one-table contract is not checked"
+    shas = sorted(set(have.values()))
+    miss = sorted(k for k, v in fp.items() if not v)
+    if len(shas) > 1 or miss:
+        raise PriceTableMismatch("STOP: the arms were not priced with one locked price table: %s%s" % (
+            "; ".join("%s -> %s" % (k, v) for k, v in sorted(have.items())),
+            ("; no fingerprint: %s" % ", ".join(miss)) if miss else ""))
+    return "price table: one fingerprint for all %d runs (sha256 %s)" % (len(fp), shas[0])
 FLOOR_CANDS = (1e-9, 1.5e-9, 3e-9)
 REJ_THR = (1.05, 1.1)
 THETAS = (0.1, 0.3, 1.0)
@@ -76,6 +101,11 @@ LATE_WINDOW, ACC_TOL, JUMP, JUMP_FROM_C = 1000.0, 0.15, 1.5, 600.0
 # rho = median E_(k+1)/D_(k+1), converged data-run solves  [measured, check 9 run_log.txt]
 RHO_MEASURED = {"KHr_64": 0.8403917062696963, "TGVL_64": 0.9766772279082734}
 # fade rate per h_RK3 (check 12: run_c2 KH N80 g 0.955 at dt = 25 h_RK3, TGV N65 g 0.96)  [inferred]
+# the check 7/8/9 sources this file re-implements (not importable: module-level analysis) and the published table the
+# equivalence test reproduces
+CHECK9_SHA256 = "f085484030e12170dd945a7ed5a3c2982396227663c7ba681ca739e3b94f0fe4"        # pstop_check9_theta_sweep_20261111/code/check9.py
+CHECK78_SHA256 = "f05ed1c2053b364ae2b6b8768e79a7957d9973e521d65440113e4150b6d9eb1c"       # pstop_check7_8_coarse_20261111/code/check78.py
+CHECK9_TABLE_SHA256 = "5027fd5d4963fa5b7851dd823036ec77f215b51c3509c7574195c51753d18759"  # .../table_flow_depth_theta.csv
 LAM_FADE = {"KHr_64": 0.0018, "TGVL_64": 0.0013}
 
 # column aliases: first match wins (new recorder names first, then the run_c2 / nof_core names)
@@ -425,26 +455,28 @@ class Run:
 
 # ----------------------------------------------------------------------------------------------- estimates per solve
 def attach_estimates(run, rich, herm, rho):
-    prev = None  # (e_abs, h) of the previous accepted solve
+    prev = None  # (e_abs, h, (step, solve)) of the previous accepted PIECE (SPEC: lagged previous piece)
     nlag = 0
     for s in run.solves:
         Cv = rich.C(run.case, s["c0"])
         s["e_law"] = Cv * s["Hh"] ** 5 / s["nu"] if math.isfinite(Cv) else math.nan
         base = s["e_logged"] if math.isfinite(s["e_logged"]) else s["e_law"]
-        s["e_lagged"] = (prev[0] * (s["h"] / prev[1]) ** 5 / s["nu"]) if prev else math.nan
+        is_piece = s["kind"] == "piece"
+        s["e_lagged"] = (prev[0] * (s["h"] / prev[1]) ** 5 / s["nu"]) if (prev and is_piece) else math.nan
+        s["e_lagged_src"] = ("piece step %d solve %d" % prev[2]) if (prev and is_piece) else None
         hrow = herm.get((run.arm, run.arm_logged, run.case, run.N, s["step"], s["solve"]))
         if hrow:
             check_nu(run, s, hrow)
             for hk, (hv, rel) in hrow["vals"].items():
                 s["e_" + hk] = hv if rel else hv / s["nu"]          # absolute -> divided by the LOG's nu of this solve
-        if s["acc"] and math.isfinite(base):
-            prev = (base * s["nu"], s["h"])
+        if is_piece and s["acc"] and math.isfinite(base):
+            prev = (base * s["nu"], s["h"], (s["step"], s["solve"]))
             nlag += 1
         r = rho.get(run.case, 1.0)
         D, qa, n = s["D"], s["qa"], s["n"]
         s["tail"] = r * min(qa[-1], QCAP) * D[-1] if math.isfinite(qa[-1]) else r * QCAP * D[-1]
         s["rho"] = r
-    run.e_lag_src = "logged per-piece estimate" if run.e_logged_col else "law e of the previous accepted solve"
+    run.e_lag_src = ("logged per-piece estimate" if run.e_logged_col else "law e") + " of the previous accepted piece"
 
 
 def check_nu(run, s, hrow):
@@ -458,8 +490,9 @@ def check_nu(run, s, hrow):
     run.nu_checks.append(rel)
     run.nu_checks_thr += int(s.get("nu_src") == "floor_thr / floor")
     if not rel <= NU_RTOL:
-        raise NuMismatch("%s %s step %s solve %s: nu from the saved state %r != nu from the log (%s) %r (rel %.3g > %g)"
-                         % (run.arm, run.flow, s["step"], s["solve"], ns, s.get("nu_src"), nl, rel, NU_RTOL))
+        raise NuMismatch("STOP (reconcile before any verdict): run %s (arm %s, flow %s) step %s solve id %s: nu "
+                         "recomputed from the saved state = %r, nu from the log (%s) = %r, rel diff %.3g > %g"
+                         % (run.dir, run.arm, run.flow, s["step"], s["solve"], ns, s.get("nu_src"), nl, rel, NU_RTOL))
 
 
 def nxt(s, kk):
@@ -621,7 +654,8 @@ def evaluate(run, ests, truth):
                                            subtree_passes=(s["sub"] if not s["acc"] else 0), top_most=s["_top"],
                                            D_fire_over_nu=s["D"][k], q_fire=s["qa"][k], e_over_nu=e,
                                            left_NXT_over_nu=s["_left"], left_NXT_over_e=s["_left"] / e if s["acc"] else math.nan,
-                                           left_EXACT_over_e=ex / e))
+                                           left_EXACT_over_e=ex / e,
+                                           e_src=(s.get("e_lagged_src") if en == "lagged" else en)))
             for scope in scopes:
                 sel = [s for s in run.solves if s["kind"] == scope and (s["step"], s["solve"]) in res]
                 depths = sorted({s["depth"] for s in sel}) if scope == "piece" else []
@@ -982,7 +1016,8 @@ def md_table(rows, cols, heads=None):
     return out
 
 
-def report(out, flows, runs_info, rho_src, rich, herm_path, truth_path, baseline, anomalies, nu_line=None):
+def report(out, flows, runs_info, rho_src, rich, herm_path, truth_path, baseline, anomalies, nu_line=None,
+           price_line=None):
     L = []
     w = L.append
     w("# Diagnostic job: post-run report\n")
@@ -994,8 +1029,15 @@ def report(out, flows, runs_info, rho_src, rich, herm_path, truth_path, baseline
       "e. A value above 1 means the stop leaves more iteration error than the step's own error budget: that piece is "
       "counted as unsafe.\n" % rho_src)
     w("Error estimates e: 'law' = fitted law C times (h / h_RK3) to the fifth (C from %s); 'lagged' = the previous "
-      "accepted solve's estimate rescaled by (h / h_prev) to the fifth; 'hermite' = Hermite reconstruction on the "
+      "accepted piece's estimate rescaled by (h / h_prev) to the fifth (pieces only); 'hermite' = Hermite reconstruction on the "
       "saved steps (%s).\n" % (rich.src, herm_path or "no file given: NOT DETERMINED"))
+    if price_line:
+        w("%s.\n" % price_line)
+    w("Check 7/8/9 logic (rho calibration, rejected-piece subtree, next-update leftover) is re-implemented here, not "
+      "imported: check9.py (sha256 %s) and check78.py (sha256 %s) run their whole analysis at import (file reads, "
+      "outputs, pandas). Equivalence is tested: test_postrun_diag test_check9_table reproduces every overlapping cell "
+      "of check 9's published table_flow_depth_theta.csv (sha256 %s) on the real run_c2 logs.\n" % (
+          CHECK9_SHA256, CHECK78_SHA256, CHECK9_TABLE_SHA256))
     if nu_line:
         w("Per-solve nu = the logged floor threshold divided by the logged floor; the Hermite / measured errors are "
           "divided by it. %s.\n" % nu_line)
@@ -1129,6 +1171,7 @@ def main(argv=None):
         print("no run folders under %s" % a.run, file=sys.stderr)
         return 2
     runs = [Run(d, alias) for d in dirs]
+    price_line = price_table_check(runs)
     anomalies = []
     for r in runs:
         attach_estimates(r, rich, herm, rho)
@@ -1190,7 +1233,7 @@ def main(argv=None):
                "threshold, max rel diff %s, %d without a value on one side" % (
                    len(nuc), sum(r.nu_checks_thr for r in runs), ("%.3g" % max(nuc)) if nuc else "-",
                    sum(r.nu_unchecked for r in runs)))
-    report(a.out, out_flows, None, rho_src, rich, a.hermite, a.truth, a.baseline, anomalies, nu_line)
+    report(a.out, out_flows, None, rho_src, rich, a.hermite, a.truth, a.baseline, anomalies, nu_line, price_line)
     print("postrun_diag: %d runs, %d flows -> %s (anomalies %d); %s" % (len(runs), len(out_flows), a.out, len(anomalies),
                                                                        nu_line))
     return 0
