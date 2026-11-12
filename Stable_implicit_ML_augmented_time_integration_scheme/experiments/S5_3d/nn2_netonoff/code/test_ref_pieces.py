@@ -312,8 +312,38 @@ def t_report():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t_check_failures():
+    """review F2 / F3: a failed check A (h/4 vs h/8) or a check B mismatch (not bit-exact) -> report rc 5 and a WARNING
+    line per failure at the top of REF_PIECES.md; a skipped check B and OK checks -> rc 0, no WARNING"""
+    d = tempfile.mkdtemp()
+    try:
+        out = os.path.join(d, "out")
+
+        def mk(case, key, **kw):
+            R.wjson(R.marker_path(out, "checks", case, key), dict(kw, case=case, key=key, ok=True))
+        mk("KHr_64", "h8_a", stage="h8", size=10.0, n4=40, n8=80, e8=1e-9, e4=1e-9, d48=1e-11, d48_over_e4=0.01, verdict="OK")
+        mk("KHr_64", "refcheck_a", stage="refcheck", u0_bit_exact=True, uref_bit_exact=True)
+        mk("TGVL_64", "refcheck_s", stage="refcheck", skipped="size 3.3 not on the quarter-h_RK3 grid")
+        rc = R.main(["report", "--out", out])
+        md = open(R.refdir(out, "report", "REF_PIECES.md"), encoding="utf-8").read()
+        check("(6) checks OK / skipped: report rc 0, no WARNING (rc %d)" % rc, rc == 0 and "WARNING" not in md)
+        mk("KHr_64", "h8_b", stage="h8", size=20.0, n4=80, n8=160, e8=1e-9, e4=1e-9, d48=5e-10, d48_over_e4=0.5, verdict="REFERENCE NOT CONVERGED ENOUGH")
+        mk("TGVL_64", "refcheck_b", stage="refcheck", u0_bit_exact=True, uref_bit_exact=False, uref_vs_sweep_maxabs=3e-15)
+        rc = R.main(["report", "--out", out])
+        md = open(R.refdir(out, "report", "REF_PIECES.md"), encoding="utf-8").read().splitlines()
+        w = [x for x in md if x.startswith("WARNING:")]
+        check("(6) failed check A + check B mismatch: report rc %d (5), WARNING lines at the top %s" % (rc, w),
+              rc == R.RC_CHECK == 5 and len(w) == 2 and md.index(w[0]) == 2 and "h8_b" in w[0] + w[1] and
+              "refcheck_b" in w[0] + w[1])
+        check("(6) per-case failures (the run's rc): KH 1, TGV 1, all 2",
+              len(R.check_failures(out, "KHr_64")) == 1 and len(R.check_failures(out, "TGVL_64")) == 1 and
+              len(R.check_failures(out)) == 2)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == "__main__":
-    for t in (t_reference, t_hermite, t_resume, t_plan, t_law_lag, t_saved_adapter, t_report):
+    for t in (t_reference, t_hermite, t_resume, t_plan, t_law_lag, t_saved_adapter, t_report, t_check_failures):
         try:
             t()
         except Exception as ex:                                # noqa: BLE001

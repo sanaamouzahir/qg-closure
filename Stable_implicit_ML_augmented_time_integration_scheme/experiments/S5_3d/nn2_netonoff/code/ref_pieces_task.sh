@@ -13,7 +13,8 @@
 # REF_STAGE (reduced | saved | report); REF_NSHARD (processes per case, default 1); REF_ONLY (e.g. "KHr_64:0 TGVL_64:1":
 # run just these case:shard processes, for a launcher that gives every process its own slot); REF_SAVED, REF_ARM (A);
 # REF_SMOKE_MAX=k (smoke: at most k pieces + k checks per process; no task done marker, so the full run still runs).
-# Exit: worst rc (0 ok, 1 a piece raised, 2 refused / missing input, 3 non-finite, 4 no python, 124 TERM).
+# Exit: worst rc (0 ok, 1 a piece raised, 2 refused / missing input, 3 non-finite, 4 no python, 5 a reference
+# check failed (h/4 vs h/8 or stored grid; WARNING lines in the report; no done marker), 124 TERM).
 set -u
 MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme
 D=${S5_CODE_ROOT:?S5_CODE_ROOT (the deployed tree) must be set}

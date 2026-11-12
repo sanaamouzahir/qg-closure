@@ -39,7 +39,9 @@ Commands
   python -B ref_pieces.py report --out O                                      (4) csv + md (no jax)
 Environment (jax commands): G10P_SRC_OUT / G10P_SRC_WORK (run_ltj2 OUT / WORK, READ ONLY: the smooth-flux record the
 case wiring and check B read), as for the generator.  Outputs: O/ref/... only.
-Exit: 0 ok; 1 a piece raised (its .err.json kept, a rerun retries it); 2 refused (missing inputs); 3 non-finite result."""
+Exit: 0 ok; 1 a piece raised (its .err.json kept, a rerun retries it); 2 refused (missing inputs); 3 non-finite result;
+      5 a reference check FAILED (check A: |u_ref4 - u_ref8| > 0.1 e_piece; check B: start or end not bit-exact on the
+        stored grid) -- every result is still written, the report opens with a WARNING line per failed check."""
 import argparse
 import glob
 import json
@@ -62,7 +64,8 @@ REFCHECK_PER_CASE = 2                    # check B
 LAW_WIN = 300.0                          # h_RK3, the window of the fitted law (piece_pass_validity valid.py WIN)
 LAW_MIN = 3
 HERM_CONST = 1.0 / 30.0                  # local error of the one-step member = (h/30) E^-1 gamma (coderead 2(b))
-H8_OK = 0.1                              # check A verdict: |u_ref4 - u_ref8| <= 0.1 e_piece (record only)
+H8_OK = 0.1                              # check A verdict: |u_ref4 - u_ref8| <= 0.1 e_piece
+RC_CHECK = 5                             # rc of run / report when a reference check failed (check A or B)
 
 # fitted production norm weights (nn2_highq_failure_investigation_20261111/tables/scheme_norm_weights.json; record-only
 # cross-check of case.prob.w)
@@ -582,6 +585,26 @@ class Ctx:
         return L, einv
 
 
+def check_failures(out, case=None):
+    """the failed reference checks among the check markers (of one case, or all): check A verdict != OK (reference not
+    converged enough, or e_piece = 0 so the test cannot pass); check B start or end not bit-exact (a skipped piece, off
+    the quarter-h_RK3 grid, is not a failure).  -> list of WARNING texts"""
+    bad = []
+    for r in _markers(out, "checks"):
+        if case is not None and r.get("case") != case:
+            continue
+        if r.get("stage") == "h8" and r.get("verdict") != "OK":
+            bad.append("check A (h_RK3/4 vs h_RK3/8) FAILED on %s %s: |u4 - u8| = %s, e(h/4) = %s, ratio %s > %g (%s)" % (
+                r.get("case"), r.get("key"), _fmt(r.get("d48")), _fmt(r.get("e4")), _fmt(r.get("d48_over_e4")), H8_OK,
+                r.get("verdict")))
+        elif r.get("stage") == "refcheck" and not r.get("skipped") and not (r.get("u0_bit_exact") and
+                                                                              r.get("uref_bit_exact")):
+            bad.append("check B (stored grid) FAILED on %s %s: u0 bit-exact %s (max %s), u_ref bit-exact %s (max %s)" % (
+                r.get("case"), r.get("key"), r.get("u0_bit_exact"), _fmt(r.get("u0_vs_sweep_maxabs")),
+                r.get("uref_bit_exact"), _fmt(r.get("uref_vs_sweep_maxabs"))))
+    return bad
+
+
 def _cap(items, a, stage):
     """--max k (smoke only): at most k pieces still to do"""
     if not a.max:
@@ -648,6 +671,11 @@ def cmd_run(a):
             rB, cB = run_loop([dict(p, key="refcheck_" + p["key"]) for p in rcp], out, "checks", a.case, workB)
             say("check B (stored grid) %s: %s rc %d" % (a.case, cB, rB))
             rc = max(rc, rB)
+        fails = check_failures(out, a.case)
+        for f in fails:
+            say("WARNING " + f)
+        if fails:
+            rc = max(rc, RC_CHECK)
     wjson(refdir(out, "done", "reduced_%s_%d_of_%d.json" % (a.case, a.shard, a.nshard)),
           dict(rc=rc, counts=cnt, utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
     return rc
@@ -734,6 +762,8 @@ SAVED_REPORT_COLS = ["key", "arm", "case", "N", "step", "solve", "piece", "j", "
 def cmd_report(a):
     out = a.out
     md = ["# Task R: piece reference errors (record only; drives nothing)", ""]
+    fails = check_failures(out)
+    md += ["WARNING: " + f for f in fails] + ([""] if fails else [])
     plan = rjson(refdir(out, "plan_reduced.json")) if os.path.exists(refdir(out, "plan_reduced.json")) else None
     red = _markers(out, "reduced")
     errs = len(glob.glob(refdir(out, "reduced", "*", "*.err.json")))
@@ -821,8 +851,11 @@ def cmd_report(a):
     md += ["", "Medians in these tables are cell summaries for diagnosis; the per-piece csv files are the result."]
     with open(refdir(out, "report", "REF_PIECES.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(md) + "\n")
-    say("report: %d reduced pieces (%d failed), %d checks -> %s" % (len(red), errs, len(chk), refdir(out, "report")))
-    return 0
+    say("report: %d reduced pieces (%d failed), %d checks (%d FAILED) -> %s" % (len(red), errs, len(chk), len(fails),
+                                                                           refdir(out, "report")))
+    for f in fails:
+        say("WARNING " + f)
+    return RC_CHECK if fails else 0
 
 
 def cmd_plan(a):
