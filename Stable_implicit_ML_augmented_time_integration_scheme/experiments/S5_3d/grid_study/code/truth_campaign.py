@@ -40,6 +40,15 @@ SETUP_S = {64: 60, 128: 180, 256: 540}
 TESTED_SHAS = {   # the reused-tree modules the toy tests ran against (sha256 prefix, 16)
     "integrators/baseline/ark3.py": "8f581a2c61d32abb", "integrators/tools/ledger3d.py": "697545d261730c4f",
     "integrators/rhs/jaxfluids_heat.py": "39506d105a4c66e4"}
+# Layout 'single' (Sanaa 12 Nov: ONE job per GPU): every task on ONE GPU (H200 141 GB).  The 256^3 runs go one at a time
+# (two do not fit: 2 x (59.4 measured + recorders) > 85 %), longest first; beside them a memory-budgeted pool of every
+# 64^3 / 128^3 task (P1 first, longest first), at most SINGLE_K at once, the sum of the caps <= SINGLE_BUDGET.
+# Caps (XLA_PYTHON_CLIENT_MEM_FRACTION of 141 GB): 256^3 0.60 = 84.6 GB (59.4 GB H100 peak + recorders); 128^3 0.07 =
+# 9.9 GB (6.7-7.3 GB measured); 64^3 0.02 = 2.8 GB (0.83-0.85 GB measured, recorders included at 64^3 in the smoke).
+# Selected by --layout single or GS_LAYOUT=single; the default 'lanes' is the 4-GPU layout above, unchanged.
+SINGLE_FRAC = {64: 0.02, 128: 0.07, 256: 0.60}
+SINGLE_BUDGET = 0.85
+SINGLE_K = 6
 
 
 def say(msg):
@@ -87,6 +96,59 @@ def est_lane(l):
     return max(big * share, side * share, pool * share)
 
 
+def single_plan(ts):
+    """layout 'single': (256^3 chain longest first, small pool P1 first + longest first)"""
+    big = sorted([t for t in ts if t["N"] >= 256], key=lambda t: -t["est_s"])
+    small = sorted([t for t in ts if t["N"] < 256], key=lambda t: (t["tag"], -t["est_s"]))
+    return big, small
+
+
+def est_single(big, small):
+    chain = sum(t["est_s"] for t in big)
+    pool = sum(t["est_s"] for t in small) / (SINGLE_K / 2.0)
+    share = 1.3 if (big and small) else 1.0
+    return max(chain * share, pool * share), chain, pool
+
+
+def run_single(py, out, logs, ts, rcs, gpu=0):
+    """one GPU: the 256^3 chain in one thread, the small pool in SINGLE_K workers under the memory budget"""
+    big, small = single_plan(ts)
+    cv = threading.Condition()
+    used = [SINGLE_FRAC[256] if big else 0.0]                 # the chain's cap is reserved until the chain ends
+    todo = list(small)
+
+    def chain():
+        for t in big:
+            rcs[t["name"]] = launch(py, out, t, gpu, SINGLE_FRAC[256], logs)
+        with cv:
+            used[0] -= SINGLE_FRAC[256] if big else 0.0
+            cv.notify_all()
+
+    def worker():
+        while True:
+            with cv:
+                while True:
+                    if not todo:
+                        return
+                    pick = next((t for t in todo if used[0] + SINGLE_FRAC[t["N"]] <= SINGLE_BUDGET + 1e-9), None)
+                    if pick is not None:
+                        todo.remove(pick)
+                        used[0] += SINGLE_FRAC[pick["N"]]
+                        break
+                    cv.wait()
+            try:
+                rcs[pick["name"]] = launch(py, out, pick, gpu, SINGLE_FRAC[pick["N"]], logs)
+            finally:
+                with cv:
+                    used[0] -= SINGLE_FRAC[pick["N"]]
+                    cv.notify_all()
+    ths = [threading.Thread(target=chain)] + [threading.Thread(target=worker) for _ in range(SINGLE_K)]
+    for th in ths:
+        th.start()
+    for th in ths:
+        th.join()
+
+
 def run_dir_of(out, name):
     w = os.path.join(out, name + ".where.json")
     return json.load(open(w))["dir"] if os.path.exists(w) else os.path.join(out, name)
@@ -132,6 +194,15 @@ def run(a):
     logs = os.path.join(out, "logs")
     os.makedirs(logs, exist_ok=True)
     ts = tasks(tuple(a.priorities.split(",")))
+    if a.layout == "single":
+        rcs = {}
+        say("layout single: one GPU, 256^3 chain + memory-budgeted pool (budget %g)" % SINGLE_BUDGET)
+        run_single(py, out, logs, ts, rcs)
+        say("all lanes ended")
+        for n, rc in sorted(rcs.items()):
+            say("rc %-40s %d" % (n, rc))
+        finish(py, out, ts)
+        return 0
     L = lanes(ts, a.ngpu)
     rcs = {}
     threads = []
@@ -257,6 +328,19 @@ def dry(a):
                 print("   %-5s %-32s %s %6d steps  est %6.0f s  %s" % (k, t["name"], t["tag"], t["n_steps"], t["est_s"],
                                                                       state(a.out, t)))
     print("== expected wall (critical lane): %.2f h" % (max(est_lane(l) for l in L.values()) / 3600.0))
+    if a.layout == "single":
+        big, small = single_plan(ts)
+        w, ch, pl = est_single(big, small)
+        print("== LAYOUT single (this is what 'run' will do; the lanes above are NOT used): one GPU, budget %g, "
+              "caps %s, pool K %d" % (SINGLE_BUDGET, SINGLE_FRAC, SINGLE_K))
+        for t in big:
+            print("   chain %-32s %s %6d steps  est %6.0f s  cap %.2f  %s" % (t["name"], t["tag"], t["n_steps"], t["est_s"],
+                                                                         SINGLE_FRAC[256], state(a.out, t)))
+        for t in small:
+            print("   pool  %-32s %s %6d steps  est %6.0f s  cap %.2f  %s" % (t["name"], t["tag"], t["n_steps"], t["est_s"],
+                                                                         SINGLE_FRAC[t["N"]], state(a.out, t)))
+        print("== single: chain %.2f h, pool %.2f h packed, expected wall %.2f h (x1.3 sharing)" % (
+            ch / 3600.0, pl / 3600.0, w / 3600.0))
     for m in bad:
         print("DRY FAIL: " + m)
     print("DRY %s" % ("PASS" if not bad else "FAIL"))
@@ -270,6 +354,7 @@ def main(argv=None):
     ap.add_argument("--ngpu", type=int, default=4)
     ap.add_argument("--priorities", default="P1,P2,P3")
     ap.add_argument("--python", default=None)
+    ap.add_argument("--layout", choices=("lanes", "single"), default=os.environ.get("GS_LAYOUT", "lanes"))
     a = ap.parse_args(argv)
     return dry(a) if a.cmd == "dry" else run(a)
 

@@ -43,3 +43,19 @@ nvidia-smi --query-gpu=index,name,memory.total --format=csv
 cd "$GS_CODE" && "$PY" -B truth_campaign.py dry --out "$OUT" --ngpu "${GS_NGPU:-4}" --python "$PY" || { echo "STOP: dry failed"; exit 4; }
 "$PY" -B truth_campaign.py run --out "$OUT" --ngpu "${GS_NGPU:-4}" --python "$PY"
 echo "== END $(date) rc $?"
+# ONE GPU (Sanaa 12 Nov: one job per GPU): resources overridden on the sbatch line (-p, --gres, -c, --mem, --time) and
+#   GS_LAYOUT=single (truth_campaign.py: 256^3 runs one at a time + a memory-budgeted pool on the same GPU).
+# Output root = GS_TRUTH_OUT (e.g. scratch).  GS_TRUTH_KEEP set: at the end, copy the tables, manifests, scalars, spectra,
+#   steps and logs (NOT the full states *.npy, NOT work/) of OUT and of post_truth to GS_TRUTH_KEEP.  Unset = no copy.
+#   A preempted or timed-out job never reaches this line: rerun the same rsync by hand after the last job.
+if [ -n "${GS_TRUTH_KEEP:-}" ]; then
+  for d in "$OUT" "$(dirname "$OUT")/post_truth"; do
+    [ -d "$d" ] || continue
+    mkdir -p "$GS_TRUTH_KEEP/$(basename "$d")"
+    rsync -a --prune-empty-dirs --exclude='work/' --exclude='*.npy' --exclude='*.tmp.npz' --include='*/' \
+      --include='*.json' --include='*.npz' --include='*.csv' --include='*.txt' --include='*.log' --exclude='*' \
+      "$d/" "$GS_TRUTH_KEEP/$(basename "$d")/"
+    echo "== copy-back $d -> $GS_TRUTH_KEEP/$(basename "$d") rc $?"
+  done
+  du -sh "$GS_TRUTH_KEEP"
+fi
