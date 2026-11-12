@@ -240,7 +240,8 @@ def main():
         keep = os.environ.get("IL_REC_KEEP")
         if keep:
             shutil.copytree(os.path.join(tmp, "arm_0.05", "il_stage1_job"), keep, dirs_exist_ok=True)
-            print("toy output kept at %s" % keep)
+            shutil.copytree(os.path.join(tmp, "arm_0.12", "il_stage1_job"), keep + "_dt012", dirs_exist_ok=True)
+            print("toy output kept at %s and %s_dt012" % (keep, keep))
     finally:
         Mo.Net.infer = Net0
         shutil.rmtree(tmp, ignore_errors=True)
