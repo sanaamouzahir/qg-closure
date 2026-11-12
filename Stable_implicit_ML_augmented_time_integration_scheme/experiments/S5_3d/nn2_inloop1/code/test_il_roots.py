@@ -410,6 +410,20 @@ def main():
               sorted(sum(sp, [])) == sorted(files))
         check("finish before any work: rc 4, no stage2/DONE.json", IR.finish(jd, log=lambda m: None) == 4 and
               not os.path.exists(os.path.join(out2, "DONE.json")))
+        # FIX 12 Nov (job 28780482): one flow per worker; a case that cannot be built stops the worker, books nothing
+        fw = IR.flow_workers(files, 6)
+        flows = sorted({IR.flow_of(f) for f in files})
+        check("flow_workers: every flow gets >= 1 worker, total <= max(6, n flows): %s" % fw,
+              [f for f, _n in fw] == flows and all(n >= 1 for _f, n in fw) and sum(n for _f, n in fw) <= max(6, len(fw)))
+
+        class BadCase(ToyBackend):
+            def case(self, flow):
+                raise FileNotFoundError("TEST: the case's state file is missing")
+        rc_bad = IR.work(jd, 0, 1, be=BadCase(prob), log=print, flow=flows[0])
+        check("a flow whose case cannot be built: worker rc 2, no solve folder, no error file, case_failed_*.json",
+              rc_bad == 2 and not os.path.isdir(os.path.join(out2, "records")) and
+              not os.path.isdir(os.path.join(out2, "errors")) and
+              glob.glob(os.path.join(out2, "log", "case_failed_%s_w0.json" % flows[0])))
         rcs = [IR.work(jd, i, 2, be=be, log=print) for i in (0, 1)]
         check("workers: rc 1 (the injected corrupt file raised, recorded): %s" % rcs, max(rcs) == 1 and
               os.path.exists(IR.err_path(out2, bad2)))
