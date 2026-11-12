@@ -131,7 +131,7 @@ def arm_a_identity():
 
 # ------------------------------------------------------------------------------------------------ (2)
 def arms_settings_and_smoke():
-    for arm in tuple(K.ARM_ORDER) + tuple(K.JOB2_ARMS):
+    for arm in tuple(K.ARM_ORDER) + tuple(K.JOB2_ARMS) + tuple(K.JOB3_ARMS):
         dg = K.DIAG_ARMS[arm]
         law = toy_law(dg.get("law_scale") or 1.0) if dg.get("law_scale") is not None else None
         cls = R4.RHEM4 if dg.get("scheme") == "rhem4" else R3.RHEM3
@@ -427,13 +427,13 @@ def c2_real_shape_checks():
 
 
 # ------------------------------------------------------------------------------------------------ (7) job 2
-ALL_ARMS = tuple(K.ARM_ORDER) + tuple(K.JOB2_ARMS)
+ALL_ARMS = tuple(K.ARM_ORDER) + tuple(K.JOB2_ARMS) + tuple(K.JOB3_ARMS)
 A_TODAY = dict(net=False, cases=(K.KH, K.TGV), opts={}, save="always",
                expect={"o.newton_tol": K.G10P_FLOOR, "fk.piece_floor": K.G10P_FLOOR, "o.inexact": "on", "o.jf": "fd"},
                words="g10p plain Picard, net off, fully instrumented (= today's plain arm)")
 
 
-def march_prod(arm, dt=0.9, nsteps=6, ev_extra=None):
+def march_prod(arm, dt=0.9, nsteps=6, ev_extra=None, keep_net=None):
     """one toy march of `arm` the PRODUCTION way: no smoke stop (max_steps None), the arm's own limit_steps (StepLimit),
     rhem4 / net / zero-mean as the arm declares, the hfa-like scheme step record (steps_detail) for the consistency
     check.  ev_extra: {key: value} added to every pass event BEFORE the recorder sees it (switch-recording test only).
@@ -452,7 +452,10 @@ def march_prod(arm, dt=0.9, nsteps=6, ev_extra=None):
     sch.stop_hook = tr.stop_hook
     if net is not None:
         def _nn2_corr(d, d_prev, u, un, h, q_in):
-            return -0.2 * d + 0.01
+            c = -0.2 * d + 0.01
+            if keep_net is not None:                     # job 3 test only: the d handed to the net and its raw c
+                keep_net.append((np.array(d), np.array(c)))
+            return c
         sch._nn2_corr = _nn2_corr
     step0 = sch.step
 
@@ -620,6 +623,7 @@ def job2_checks():
         lo = dict(sch_.o)
         lo.update({"d2." + k: v for k, v in dict(getattr(R4, "D2_OPTIONS", {}), **(getattr(sch_, "d2", None) or {})).items()})
         lo.update({"p4." + k: v for k, v in dict(R4.P4_OPTIONS, **(getattr(sch_, "p4", None) or {})).items()})
+        lo.update({"f3." + k: v for k, v in dict(R4.F3_OPTIONS, **(getattr(sch_, "f3", None) or {})).items()})
         lo.update(net_on=sch_.pass_net is not None, zero_mean=bool(getattr(sch_, "nof_zero_mean", False)),
                   floor_knobs=repr(sorted((getattr(sch_, "floor_knobs", None) or {}).items())))
         return lo
@@ -632,8 +636,17 @@ def job2_checks():
               "baseline %s" % (g, own, dif, K.baseline_of(g)),
               len(own) == 1 and dif in ([own[0]], ["d2." + own[0]]) and own[0] in ("pass_gate", "g1_gate_max", "g3_cap")
               and lg["net_on"] and lg["zero_mean"] and K.baseline_of(g) == "C2")
+    for g in K.JOB3_ARMS:
+        lg = live(g)
+        dif = sorted(k for k in set(lg) | set(c2) if repr(lg.get(k)) != repr(c2.get(k)))
+        want = [] if g == "F0" else ["f3.piece_floor_reads"]
+        check("(8) %s live options = C2's except %s (diff %s); net on, zero-mean on, stop reads D; rhem4; baseline %s" % (
+            g, want, dif, K.baseline_of(g)),
+            dif == want and lg["net_on"] and lg["zero_mean"] and lg["v3_net_stop_reads"] == "D" and
+            K.baseline_of(g) == "C2" and K.DIAG_ARMS[g]["scheme"] == "rhem4")
     check("(7) baselines: S1 S2 -> A, every old arm -> A", all(K.baseline_of(a) == "A" for a in ALL_ARMS
-                                                              if a not in ("G1", "G2", "G3")))
+                                                              if a not in ("G1", "G2", "G3") + K.JOB3_ARMS))
+    job3_checks()
     # per-pass switch recording (record only): the event keys land in the pass rows, the run is unchanged
     a0 = march_prod("C2", 0.25, 6)
     a1 = march_prod("C2", 0.25, 6, ev_extra={"s1_tight": True, K.SW["g1_ev"]: False, K.SW["g3_ev"]: 0.5})
@@ -657,6 +670,81 @@ def job2_checks():
             except Exception as ex:                   # noqa: BLE001
                 n = "%s: %s" % (type(ex).__name__, ex)
             check("(7) %s: its switch is recorded per pass (%s on %s passes)" % (arm, col, n), isinstance(n, int) and n > 0)
+
+
+def job3_checks():
+    """(8) job 3 (12 Nov): F0 (piece_floor_reads 'D') == C2 bit for bit on the toy through the production march;
+    the record-only additions (net_c_mean_raw, net_d_mean, pieces.csv) change nothing and equal an independent numpy
+    computation; the per-piece record (net calls per piece; the pass where today's rule would have stopped vs the
+    actual one) recomputed by hand from the SOLVER's own piece log (rhem4 v3_passes), FA / FB on the toy."""
+    a0, a1 = march_prod("C2", 0.9, 6), march_prod("F0", 0.9, 6)
+    same = (len(a0[1].acc) == len(a1[1].acc) > 0 and all(x[:2] == y[:2] and np.array_equal(x[2], y[2])
+                                                          for x, y in zip(a0[1].acc, a1[1].acc)) and
+            dict(a0[0].led.counts) == dict(a1[0].led.counts) and a0[0].v3cnt == a1[0].v3cnt and
+            [{k: p.get(k) for k in K.PASS_COLS if k not in ("arm", "wall_pass_s", "net_fwd_s", "rec_s")} for p in a0[2].passes]
+            == [{k: p.get(k) for k in K.PASS_COLS if k not in ("arm", "wall_pass_s", "net_fwd_s", "rec_s")}
+                for p in a1[2].passes])
+    check("(8) F0 (rhem4, piece_floor_reads 'D') == C2 (rhem3) on the toy: accepted states, ledger, v3 counters, every "
+          "pass row (%d passes)" % len(a1[2].passes), same and len(a1[2].passes) > 0)
+    tot = dict(net=0, pieces=0, added=0, pieces_net=0)
+    for arm in ("C2", "F0", "FA", "FB"):
+        for dt in (0.9, 0.25):
+            sch, tr, rec = march_prod(arm, dt, 8)[:3]
+            on = [p for p in rec.passes if p["net_on"]]
+            bad = []
+            for p in rec.passes:
+                if p["net_on"]:
+                    if p["net_c_mean_raw"] != p["c_mean_raw"] or p["net_d_mean"] != p["d_mean"]:
+                        bad.append(("cols", p["solve"], p["k"]))
+                elif p["net_c_mean_raw"] is not None or p["net_d_mean"] is not None:
+                    bad.append(("non-net row carries a net mean", p["solve"], p["k"]))
+            tot["net"] += len(on)
+            pt = K.piece_table(rec, (getattr(sch, "f3", None) or {}).get("piece_floor_reads"))
+            # hand: from the SOLVER's own piece log (v3_passes with D, net_on, test), not from the recorder's rows
+            pl = [x for x in sch.piece_log if "v3_passes" in x]
+            fl = K.G10P_FLOOR
+            hand = []
+            for x in pl:
+                vp = x["v3_passes"]
+                nu = x.get("nu")
+                net_calls = sum(1 for e in vp if e.get("net_on"))
+                stop = (vp[-1]["k"] + 1) if (x.get("ok") and vp and vp[-1].get("test") in
+                                             ("floor", "phi_pre_floor", "theta")) else None
+                hand.append((len(vp), net_calls, stop, [e["D"] for e in vp]))
+            got = [(r["npass"], r["n_net_calls"], r["stop_pass"]) for r in pt]
+            ok_pieces = len(pt) == len(hand) and got == [h[:3] for h in hand]
+            for r, h in zip(pt, hand):
+                thr = r["floor_thr"]
+                tp = next((i + 1 for i, D in enumerate(h[3]) if D <= thr), None)
+                ok_pieces &= (r["today_stop_pass"] == tp and abs(thr - fl * r["nu"]) <= 1e-15 * thr and
+                              r["passes_added"] == ((r["stop_pass"] - tp) if (tp and r["stop_pass"]) else None))
+                tot["added"] += int((r["passes_added"] or 0) > 0)
+                tot["pieces_net"] += int(r["n_net_calls"] > 0)
+            tot["pieces"] += len(pt)
+            if arm in ("C2", "F0"):                      # today's rule IS the rule: never a pass added
+                ok_pieces &= all(r["passes_added"] in (None, 0) for r in pt)
+            check("(8) %s dt %s: %d net calls carry net_c_mean_raw = c_mean_raw (before the projection) and net_d_mean = "
+                  "d_mean, None elsewhere %s; %d pieces: npass / net calls per piece / stop pass / today's stop pass / "
+                  "passes added = hand from the solver's piece log %s" % (
+                      arm, dt, len(on), bad[:2], len(pt), [(r["npass"], r["n_net_calls"], r["stop_pass"],
+                                                             r["today_stop_pass"]) for r in pt][:4]),
+                  not bad and ok_pieces)
+    check("(8) overall: %s (net calls, pieces, pieces with a net call, pieces with passes added)" % tot,
+          tot["net"] > 0 and tot["pieces"] > 0 and tot["pieces_net"] > 0)
+    # independent numpy check of the two net means on real arrays: hook the stub to keep its d and raw c
+    seen = []
+    sch, tr, rec = march_prod("FA", 0.9, 6, keep_net=seen)[:3]
+    on = [p for p in rec.passes if p["net_on"]]
+    ok = len(seen) == len(on) > 0 and all(
+        abs(json.loads(p["net_d_mean"])[0] - float(np.mean(d))) <= 1e-15 * max(1.0, abs(float(np.mean(d)))) and
+        abs(json.loads(p["net_c_mean_raw"])[0] - float(np.mean(c))) <= 1e-15 * max(1.0, abs(float(np.mean(c))))
+        for p, (d, c) in zip(on, seen))
+    check("(8) FA: net_d_mean / net_c_mean_raw on every net call = numpy mean of the d handed to the net / of the net's "
+          "raw output (%d calls)" % len(on), ok)
+    # record only: the new columns / pieces.csv change nothing (rows equal with the new columns removed vs a run whose
+    # recorder never computes them is not separable; the scheme side is: ledger + states equal C2 above, and the
+    # recorder has no ledger access -- PassRecorder's norms are uncharged)
+    check("(8) pieces.csv columns", K.PIECE_COLS[:3] == ("arm", "case", "N") and "today_stop_pass" in K.PIECE_COLS)
 
 
 def main():

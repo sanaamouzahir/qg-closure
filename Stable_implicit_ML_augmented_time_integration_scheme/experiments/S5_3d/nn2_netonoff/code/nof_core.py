@@ -36,7 +36,11 @@ PASS_COLS = ("arm", "case", "N", "step", "solve", "kind", "attempt", "depth", "h
              "n_solves_log", "solve_its", "solve_its_max", "solve_tol_min", "solve_tol_max", "solve_rel_true_max",
              "solve_rel_true", "solve_its_list", "e_piece", "e_piece_src", "theta_fired",
              # diagnostic job 2 (record only, from the pass_hook event; None when the scheme has no such switch)
-             "s1_tight", "g1_net_skipped", "g3_scale", "rec_s")
+             "s1_tight", "g1_net_skipped", "g3_scale",
+             # diagnostic job 3 (12 Nov, record only): on every NET CALL the per-field mean of the net's correction
+             # BEFORE the zero-mean projection (net arms without the projection: of c as returned) and of the plain
+             # update d_k the net was handed (None on passes without a net call); piece_floor_reads' per-pass flags
+             "net_c_mean_raw", "net_d_mean", "f3_D_floor", "f3_d_floor", "rec_s")
 DIAG_PASS_COLS = PASS_COLS[PASS_COLS.index("h"):]
 SOLVE_COLS = ("arm", "case", "N", "step", "solve", "kind", "attempt", "depth", "h", "h_over_dt", "t0", "nu", "npass",
               "n_pass_rows", "n_net", "n_gate_open", "ok", "reason", "accepted_by_step", "q_phi_list", "q_D_list",
@@ -585,7 +589,10 @@ class PassRecorder:
                        theta_fired=(int(bool(ev["theta_fired"])) if ev.get("theta_fired") is not None else
                                     int(act == "stop" and test == "theta")),
                        s1_tight=self._s1_new(ev), g1_net_skipped=_ev_flag(ev, SW["g1_ev"]),
-                       g3_scale=fl(ev.get(SW["g3_ev"])) if ev.get(SW["g3_ev"]) is not None else None, rec_s=None)
+                       g3_scale=fl(ev.get(SW["g3_ev"])) if ev.get(SW["g3_ev"]) is not None else None,
+                       net_c_mean_raw=None, net_d_mean=None,
+                       f3_D_floor=(None if ev.get("f3_D_floor") is None else int(bool(ev["f3_D_floor"]))),
+                       f3_d_floor=(None if ev.get("f3_d_floor") is None else int(bool(ev["f3_d_floor"]))), rec_s=None)
             if self.fops is not None:                    # per-field (record only; backend ops, no ledger)
                 dv = ev.get("d")
                 if dv is not None:
@@ -597,6 +604,9 @@ class PassRecorder:
                     row["c_mean"] = jl(self.fops.mean(c))
             if net_on and self._zm is not None:          # C2: the means the projection removed / left
                 row["c_mean_raw"], row["c_mean_after"] = jl(self._zm[0]), jl(self._zm[1])
+            if net_on:                                   # job 3 (record only): every net call, uniform across arms
+                row["net_c_mean_raw"] = row["c_mean_raw"] if self._zm is not None else row["c_mean"]
+                row["net_d_mean"] = row["d_mean"]
             self._zm = None
             if self.saver is not None and self.saver.active():
                 self.saver.solve_pass(ev.get("u"), ev.get("D") if has_net else ev.get("d"))
@@ -1084,6 +1094,24 @@ for _a in ("S1", "S2"):
     DIAG_ARMS[_a]["baseline"] = "A"
 
 
+# ---- diagnostic job 3 (Sanaa 12 Nov, step 2): where the piece floor reads on a net pass (rhem4 piece_floor_reads) ----
+# Each = C2 (net on + zero-mean projection, stop reads D) on rhem4 + ONE option; baseline C2 (= the Lock 2 run).
+# F0 is the control: the option at its default "D" (must reproduce Lock 2 / run_4 bit for bit).
+F3_OPT = "piece_floor_reads"
+DIAG_ARMS.update({
+    "FA": dict(net=True, cases=(KH, TGV), opts={F3_OPT: "d"}, zero_mean=True, scheme="rhem4", baseline="C2",
+               expect={"o.newton_tol": G10P_FLOOR, "f3." + F3_OPT: "d"},
+               words="C2 + the piece floor test on a net pass reads the plain update d only (|d_k| <= floor nu), rhem4"),
+    "FB": dict(net=True, cases=(KH, TGV), opts={F3_OPT: "d_within:1.5"}, zero_mean=True, scheme="rhem4",
+               baseline="C2", expect={"o.newton_tol": G10P_FLOOR, "f3." + F3_OPT: "d_within:1.5"},
+               words="C2 + the piece floor test on a net pass reads D only when |d_k| <= 1.5 floor nu, rhem4"),
+    "F0": dict(net=True, cases=(KH, TGV), opts={F3_OPT: "D"}, zero_mean=True, scheme="rhem4", baseline="C2",
+               expect={"o.newton_tol": G10P_FLOOR, "f3." + F3_OPT: "D"},
+               words="control: C2 on rhem4 with piece_floor_reads 'D' (today's rule) = the Lock 2 run bit for bit"),
+})
+JOB3_ARMS = ("FA", "FB", "F0")
+
+
 def baseline_of(arm):
     """the arm each arm is compared with: DIAG_ARMS[arm]['baseline'] (G arms: C2), A for every other diag arm"""
     return DIAG_ARMS.get(arm, {}).get("baseline", "A")
@@ -1138,10 +1166,46 @@ def arm_expect_check(arm, sch):
     for k, want in DIAG_ARMS[arm].get("expect", {}).items():
         src, name = k.split(".", 1)
         d = {"o": getattr(sch, "o", {}), "fk": getattr(sch, "floor_knobs", {}), "p4": getattr(sch, "p4", {}),
-             "d2": getattr(sch, "d2", {})}[src] or {}
+             "d2": getattr(sch, "d2", {}), "f3": getattr(sch, "f3", {})}[src] or {}
         live = d.get(name)
         ok = (live == want) if not isinstance(want, float) else (fin(live) and float(live) == want)
         out[k] = dict(live=live, want=want, ok=bool(ok))
+    return out
+
+
+# ---- diagnostic job 3 (Sanaa 12 Nov, step 2): the per-piece record (record only, from the pass rows) ----------------
+PIECE_COLS = ("arm", "case", "N", "step", "solve", "depth", "h", "h_over_dt", "t0", "nu", "floor", "floor_thr", "ok",
+              "reason", "accepted_by_step", "npass", "n_net_calls", "stop_kind", "stop_pass", "today_stop_pass",
+              "today_stop_net", "today_stop_D", "passes_added", "n_net_D_floor", "piece_floor_reads")
+
+
+def piece_table(rec, piece_floor_reads=None):
+    """one row per fallback PIECE (solves.csv kind 'piece'): n_net_calls = its passes with a net call (net_on);
+    stop_pass = the pass COUNT at which it stopped (k + 1 of the stopping pass; None when the piece failed);
+    today_stop_pass = the pass count at which TODAY's floor rule |D_k| <= piece_floor nu (D = d on plain passes) would
+    have stopped it -- the first pass of this piece with D <= floor_thr (the run is identical up to that pass, so the
+    counterfactual is exact there); today_stop_net = 1 when that pass had a net call; passes_added = stop_pass -
+    today_stop_pass (both present); n_net_D_floor = net passes with |D_k| <= floor nu.  Record only."""
+    by = {}
+    for p in rec.passes:
+        if p.get("kind") == "piece":
+            by.setdefault(p["solve"], []).append(p)
+    out = []
+    for s in rec.solves:
+        if s.get("kind") != "piece":
+            continue
+        rows = sorted(by.get(s["solve"], []), key=lambda r: r["k"])
+        thr = rows[0]["floor_thr"] if rows else None
+        stop_pass = (rows[-1]["k"] + 1) if (s.get("ok") and rows and rows[-1].get("stop")) else None
+        today = next((r for r in rows if thr is not None and fin(r["D"]) and float(r["D"]) <= float(thr)), None)
+        tp = today["k"] + 1 if today is not None else None
+        out.append(dict(s, floor_thr=thr, n_net_calls=sum(int(r["net_on"]) for r in rows), stop_pass=stop_pass,
+                        today_stop_pass=tp, today_stop_net=(int(today["net_on"]) if today is not None else None),
+                        today_stop_D=(today["D"] if today is not None else None),
+                        passes_added=(stop_pass - tp if (stop_pass is not None and tp is not None) else None),
+                        n_net_D_floor=sum(1 for r in rows if r["net_on"] and thr is not None and fin(r["D"]) and
+                                          float(r["D"]) <= float(thr)),
+                        piece_floor_reads=piece_floor_reads))
     return out
 
 
