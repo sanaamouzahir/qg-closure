@@ -81,7 +81,8 @@ def solve(step, sid, kind, depth, h, t0, D, ok, qplain=None, net=None, cod=None,
     return rows, sv
 
 
-def toy_run(root, arm, case, N, errs, net_arm=False, nu=1.0, thr=False):
+def toy_run(root, arm, case, N, errs, net_arm=False, nu=1.0, thr=False, cost_head=None, summary_extra=None,
+            row_extra=None):
     d = os.path.join(root, case, "N%04d" % N, arm)
     P, S, ST = [], [], []
     t = 0.0
@@ -116,13 +117,13 @@ def toy_run(root, arm, case, N, errs, net_arm=False, nu=1.0, thr=False):
     # checkpoints every 100 h_RK3 = every 4 steps: use c = 25 * (step + 1) as 'checkpoints' (toy)
     E = [dict(c=25 * (i + 1), t=1.0 + (i + 1) * DT, scheme_norm=errs[i], rel_l2=errs[i]) for i in range(4)]
     write(os.path.join(d, "errors.csv"), E, ["c", "t", "scheme_norm", "rel_l2"])
-    cost = dict(cost_head=1000.0 * (1.5 if net_arm else 1.0), cost_total=1100.0, cost_status="ok", price_table="toy.csv",
+    cost = dict(cost_head=(1000.0 * (1.5 if net_arm else 1.0)) if cost_head is None else cost_head, cost_total=1100.0, cost_status="ok", price_table="toy.csv",
                 counts=dict(n_f=100, n_Jf=99, n_solve_real=40, n_solve_complex=40, n_krylov=300, n_Lform=50))
     with open(os.path.join(d, "summary.json"), "w") as f:
-        json.dump(dict(arm=arm, case=case, N=N, completed=True, status="ok", cost=cost, priced=True,
-                       record_only=dict(total_s=1.25)), f)
+        json.dump(dict(dict(arm=arm, case=case, N=N, completed=True, status="ok", cost=cost, priced=True,
+                            record_only=dict(total_s=1.25)), **(summary_extra or {})), f)
     with open(os.path.join(d, "row.json"), "w") as f:
-        json.dump(dict(case=case, h_rk3=HR, floor_knobs=dict(piece_floor=3e-10)), f)
+        json.dump(dict(dict(case=case, h_rk3=HR, floor_knobs=dict(piece_floor=3e-10)), **(row_extra or {})), f)
 
 
 def rows_of(path):
@@ -430,6 +431,121 @@ def test_check9_table():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+WINDOW = 2000.0          # toy window in h_RK3 (as the cases)
+T0 = 1.0
+
+
+def job2_run(root, arm, case, N, cost, err, errs=None, net=False, **over):
+    """a toy run with the job-2 recorder fields: row h_rk3 / dt / Nt_planned / T, summary finite_guard_ok /
+    err_T_finite / err_T_scheme_norm / t0 / priced / rc (over: replacements, to test the typed reader)"""
+    se = dict(finite_guard_ok=True, finite_guard_fired=False, n_nonfinite_outputs=0, err_T_finite=True,
+              err_T_scheme_norm=err, err_T_rel_l2=err * 10, t0=T0, priced=True, rc=0)
+    re_ = dict(h_rk3=HR, dt=WINDOW * HR / N, Nt_planned=N, T=T0 + WINDOW * HR)
+    for k, v in over.items():
+        (se if k in se else re_)[k] = v
+    toy_run(root, arm, case, N, errs or [1e-8] * 4, net_arm=net, cost_head=cost, summary_extra=se, row_extra=re_)
+
+
+NS = {"KHr_64": (65, 80, 100), "TGVL_64": (50, 65, 80)}
+DEF_N = {"KHr_64": 80, "TGVL_64": 65}
+
+
+def wp_a(N):
+    """arm A: cost = 10 N, error = 1e-2 / cost^2 (a power law, so log-log interpolation is exact)"""
+    c = 10.0 * N
+    return c, 1e-2 / c ** 2
+
+
+def wp_b(N):
+    """arm B1: 0.8 x A's cost and 1.21 x A's error at the same N -> at EQUAL error B1 / A = 0.8 x 1.1 = 0.88"""
+    c, e = wp_a(N)
+    return 0.8 * c, 1.21 * e
+
+
+def test_job2():
+    """diag job 2: per-arm baseline from nof_core.baseline_of (G -> C2), two roots joined by (flow, N, arm), a
+    duplicate is an error, work-precision ratio at equal error (hand value 0.88), typed recorder fields"""
+    sys.path.insert(0, HERE)
+    import nof_core as K
+    if not hasattr(K, "baseline_of"):
+        print("SKIP test_job2: this folder's nof_core has no baseline_of (job-1 recorder); run on the job-2 merged tree")
+        return
+    tmp = tempfile.mkdtemp(prefix="pdiag_job2_")
+    try:
+        r2, r3, r4 = (os.path.join(tmp, x) for x in ("run_2", "run_3", "run_dup"))
+        for case in NS:
+            n = DEF_N[case]
+            job2_run(r2, "A", case, n, *wp_a(n))
+            job2_run(r2, "B1", case, n, *wp_b(n))
+            job2_run(r2, "C2", case, n, 1500.0, 2e-8, net=True)
+            for m in NS[case]:
+                if m != n:
+                    job2_run(r3, "A", case, m, *wp_a(m))
+                    job2_run(r3, "B1", case, m, *wp_b(m))
+        job2_run(r3, "G1", "KHr_64", 80, 1400.0, 2e-8, errs=[1e-8, 1e-8, 1e-8, 1.6e-8], net=True)
+        job2_run(r3, "G3", "KHr_64", 80, 1450.0, 2e-8, net=True, T=99.0)          # plan identity broken
+        job2_run(r3, "G2", "TGVL_64", 65, 1500.0, 2e-8, net=True, finite_guard_ok="yes")   # wrong dtype
+        out = os.path.join(tmp, "out")
+        rc = PD.main(["--run", r3, "--run", r2, "--out", out])
+        check(rc == 0, "job2 rc %r" % rc)
+        acc = {(f, v["arm"]): v for f in ("KHr_64_N80", "TGVL_64_N65")
+               for v in rows_of(os.path.join(out, f, "accuracy_verdict.csv"))}
+        want = {("KHr_64_N80", "G1"): "C2", ("KHr_64_N80", "G3"): "C2", ("KHr_64_N80", "B1"): "A",
+                ("KHr_64_N80", "C2"): "A", ("TGVL_64_N65", "G2"): "C2", ("TGVL_64_N65", "B1"): "A"}
+        check(all(acc.get(k, {}).get("baseline") == b for k, b in want.items()) and ("KHr_64_N80", "A") not in acc,
+              "per-arm baseline from nof_core.baseline_of: %s" % {k: acc.get(k, {}).get("baseline") for k in want})
+        check(acc[("KHr_64_N80", "G1")]["verdict"].startswith("FAIL"), "G1 judged against C2 (1.6x at the end)")
+        arms = {a["arm"]: a for a in rows_of(os.path.join(out, "KHr_64_N80", "arms.csv"))}
+        check(set(arms) == {"A", "B1", "C2", "G1", "G3"} and arms["G1"]["baseline"] == "C2" and
+              close(float(arms["G1"]["cost_head_vs_baseline"]), 1400.0 / 1500.0) and
+              close(float(arms["G1"]["cost_head_vs_A"]), 1400.0 / 800.0), "two roots joined at KH N80; cost vs baseline")
+        an = open(os.path.join(out, "anomalies.txt")).read()
+        check("finite_guard_ok = 'yes' is not a bool" in an and "x Nt_planned" in an and "T 99.0" in an,
+              "typed recorder fields: wrong dtype and broken dt x Nt = T - t0 flagged")
+        runs = {(r["arm"]): r for r in rows_of(os.path.join(out, "KHr_64_N80", "runs.csv"))}
+        check(close(float(runs["A"]["row_dt"]), WINDOW * HR / 80) and runs["A"]["row_Nt_planned"] == "80" and
+              runs["A"]["summary_finite_guard_ok"] == "True" and runs["A"]["summary_err_T_finite"] == "True",
+              "row / summary fields read into runs.csv")
+        # work-precision: hand values
+        wp = rows_of(os.path.join(out, "work_precision", "work_precision.csv"))
+        bad = []
+        for case, ns in NS.items():
+            for at, n, ok in (("B1", ns[0], False), ("B1", ns[1], True), ("B1", ns[2], True),
+                              ("A", ns[0], True), ("A", ns[1], True), ("A", ns[2], False)):
+                r = [x for x in wp if x["flow"] == case and x["point_arm"] == at and x["N"] == str(n)]
+                if len(r) != 1:
+                    bad.append((case, at, n, "rows %d" % len(r)))
+                    continue
+                r = r[0]
+                if ok and not (r["cost_ratio_B1_over_A"] and close(float(r["cost_ratio_B1_over_A"]), 0.88, 1e-12)):
+                    bad.append((case, at, n, r["cost_ratio_B1_over_A"]))
+                if not ok and (r["cost_ratio_B1_over_A"] or "NOT DETERMINED" not in r["note"]):
+                    bad.append((case, at, n, "expected NOT DETERMINED", r["note"]))
+        check(not bad and len(wp) == 12, "work-precision: B1 / A = 0.88 at equal error, outside range NOT DETERMINED %s"
+              % bad[:3])
+        check(all(os.path.isfile(os.path.join(out, "work_precision", c + ".png")) for c in NS), "work-precision figures")
+        rep_ = open(os.path.join(out, "REPORT.md"), encoding="utf8").read()
+        check("log(cost) linear in log(error at T)" in rep_ and "G1 vs C2" in rep_, "report states interpolation and baselines")
+        # a point without a finite error at T is left out of the curve, with the reason
+        class Rr:
+            pass
+        x = Rr()
+        x.case, x.arm, x.N, x.dir = "KHr_64", "A", 65, "d"
+        x.summary, x.sf = dict(cost=dict(cost_head=650.0)), dict(err_T_finite=False, err_T_scheme_norm=None, priced=True)
+        pts, out_ = PD.wp_curve([x], "KHr_64", "A")
+        check(pts == [] and out_ == [(65, "no finite error at T")], "wp_curve leaves a point without error at T out")
+        # the same (flow, N, arm) under two roots is an error
+        job2_run(r4, "A", "KHr_64", 80, *wp_a(80))
+        try:
+            PD.main(["--run", r3, "--run", r2, "--run", r4, "--out", os.path.join(tmp, "out_dup")])
+            raised = False
+        except PD.DuplicateRun as ex:
+            raised = "KHr_64 N 80 arm A found twice" in str(ex)
+        check(raised, "duplicate (flow, N, arm) across roots -> DuplicateRun")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_jump():
     """accuracy(): an arm up-jump above 1.5x between checkpoints after c = 600 fails, a late level within 15% passes"""
     class R:
@@ -488,6 +604,7 @@ if __name__ == "__main__":
     test_lagged_piece()
     test_price_table()
     test_check9_table()
+    test_job2()
     test_jump()
     test_real()
     print("FAILURES: %d" % len(FAILS) if FAILS else "ALL PASS")

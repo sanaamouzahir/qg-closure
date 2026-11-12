@@ -44,10 +44,20 @@ INPUT  every folder under --run that holds passes.csv + solves.csv + steps.csv (
     checkpoint and every step, time integral, and the fade-weighted integral with the measured fade rate
     lam = 0.0018 (KH) / 0.0013 (TGV) per h_RK3, so the reader sees how much of an early change the end still holds).
 
-OUTPUT --out/<flow>/{wouldfire.csv, wouldfire_solves.csv, arms.csv, accuracy_points.csv, accuracy_steps.csv,
-       accuracy_verdict.csv, runs.csv}, --out/REPORT.md (plain English, no LaTeX), --out/anomalies.txt.
+(4) JOB 2 (diagjob2 SPEC): every arm is compared with ITS baseline = the recorder's arm table (nof_core.baseline_of,
+    imported from this folder: G1 G2 G3 -> C2, every other arm -> A; --baseline X overrides it for every arm).  Several
+    --run roots (run_3 + run_2) are joined by (flow, N, arm); the same (flow, N, arm) in two folders is an ERROR.
+    WORK-PRECISION per flow: today's scheme (A) against floor 1e-9 (B1) at every step count found, cost (cost_head,
+    the one locked price table) against the error at T (scheme norm); the cost ratio B1 / A at EQUAL error, read at
+    each arm's points on the other arm's curve by linear interpolation of log(cost) in log(error) between the two
+    step counts whose errors bracket it (no extrapolation: outside the other curve's error range = NOT DETERMINED).
+    The recorder's per-run fields are read by an explicit typed list (ROW_FIELDS, SUMMARY_FIELDS).
 
-usage  python postrun_diag.py --run ROOT [--run ROOT2] --out OUT [--alias plain=A] [--baseline A]
+OUTPUT --out/<flow>/{wouldfire.csv, wouldfire_solves.csv, arms.csv, accuracy_points.csv, accuracy_steps.csv,
+       accuracy_verdict.csv, runs.csv}, --out/work_precision/{work_precision.csv, work_precision_points.csv,
+       <case>.png}, --out/REPORT.md (plain English, no LaTeX), --out/anomalies.txt.
+
+usage  python postrun_diag.py --run ROOT [--run ROOT2] --out OUT [--alias plain=A] [--baseline X (all arms)]
                               [--hermite CSV] [--truth CSV] [--rich CSV] [--calib PER_RECORD PER_PASS]
 """
 import argparse
@@ -70,6 +80,186 @@ NU_RTOL = 1e-12
 
 class NuMismatch(AssertionError):
     """nu from the log != nu recomputed from the saved state (never silent: postrun stops)"""
+
+
+class DuplicateRun(AssertionError):
+    """the same (flow, N, arm) found in two run folders (several --run roots): which one is meant is undecidable"""
+
+
+# job 2: the recorder's per-run fields (nof.py plan_fields / finite_outputs), explicit list with each one's dtype
+ROW_FIELDS = (("h_rk3", "float"), ("dt", "float"), ("Nt_planned", "int"), ("T", "float"))
+SUMMARY_FIELDS = (("finite_guard_ok", "bool"), ("finite_guard_fired", "bool"), ("n_nonfinite_outputs", "int"),
+                  ("err_T_finite", "bool"), ("err_T_scheme_norm", "float"), ("err_T_rel_l2", "float"), ("t0", "float"),
+                  ("priced", "bool"), ("rc", "int"))
+
+
+def typed_field(v, dtype):
+    """(value, ok) of one JSON value by its declared dtype; None = absent (ok); a wrong type -> (None, False)"""
+    if v is None:
+        return None, True
+    if dtype == "bool":
+        return (v, True) if isinstance(v, bool) else (None, False)
+    if dtype == "int":
+        if isinstance(v, bool):
+            return None, False
+        if isinstance(v, int):
+            return v, True
+        if isinstance(v, float) and math.isfinite(v) and v == int(v):
+            return int(v), True
+        return None, False
+    if dtype == "float":
+        if isinstance(v, bool):
+            return None, False
+        if isinstance(v, (int, float)):
+            return float(v), True
+        if isinstance(v, str) and v.strip().lower() in ("nan", "inf", "-inf", "infinity", "-infinity"):
+            return float(v), True
+        return None, False
+    raise ValueError("unknown dtype %r" % dtype)
+
+
+def read_typed(src, fields, where, anom):
+    out = {}
+    for k, dt in fields:
+        v, ok = typed_field(src.get(k), dt)
+        if not ok:
+            anom.append("%s: %s = %r is not a %s" % (where, k, src.get(k), dt))
+        out[k] = v
+    return out
+
+
+def baseline_source():
+    """(fn(arm) -> baseline arm, description): the recorder's arm table nof_core.baseline_of, imported from THIS folder
+    (nof_core is backend-free: no jax, no file access at import).  A job-1 recorder has no baseline_of: its arm table
+    has no baseline key, which baseline_of reads as A for every arm -- said so in the report."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import nof_core as K
+    fn = getattr(K, "baseline_of", None)
+    if fn is None:
+        return (lambda arm: "A"), "nof_core without baseline_of (job-1 arm table: no baseline key = A for every arm)"
+    return fn, "the recorder's arm table (nof_core.baseline_of: %s)" % ", ".join(
+        "%s -> %s" % (a, fn(a)) for a in sorted(getattr(K, "DIAG_ARMS", {})))
+
+
+def check_duplicates(runs):
+    seen = {}
+    for r in runs:
+        k = (r.case, r.N, r.arm)
+        if k in seen:
+            raise DuplicateRun("STOP: flow %s N %d arm %s found twice: %s and %s (one (flow, N, arm) per analysis; "
+                               "drop a --run root or relabel with --alias)" % (r.case, r.N, r.arm, seen[k], r.dir))
+        seen[k] = r.dir
+
+
+# work-precision (job 2 group W): today's scheme against floor 1e-9, cost against the error at T
+WP_ARMS = ("A", "B1")
+WP_INTERP = ("log(cost) linear in log(error at T) between the two step counts (adjacent in N) whose errors bracket the "
+             "point's error; no extrapolation")
+FLOW_WORDS = {"KHr_64": "Kelvin-Helmholtz", "TGVL_64": "Taylor-Green"}
+
+
+def wp_curve(runs, case, arm):
+    """[(N, cost_head, err_T, run)] of (case, arm), sorted by N; points without a priced cost or a finite error at T
+    are left out and returned as (N, why)"""
+    pts, out = [], []
+    for r in runs:
+        if r.case != case or r.arm != arm:
+            continue
+        cost = fnum((r.summary.get("cost") or {}).get("cost_head"))
+        err = r.sf.get("err_T_scheme_norm")
+        why = []
+        if r.sf.get("priced") is False or not math.isfinite(cost):
+            why.append("cost not priced")
+        if r.sf.get("err_T_finite") is False or err is None or not (math.isfinite(err) and err > 0):
+            why.append("no finite error at T")
+        if r.sf.get("finite_guard_ok") is False:
+            why.append("finite_guard_ok False")
+        if why:
+            out.append((r.N, "; ".join(why)))
+        else:
+            pts.append((r.N, cost, err, r))
+    return sorted(pts, key=lambda x: x[0]), out
+
+
+def loglog_at(curve, e):
+    """cost on the curve at error e: [(cost, (N_lo, N_hi))] for every N-adjacent segment whose errors bracket e"""
+    hits = []
+    le = math.log(e)
+    for (n0, c0, e0, _), (n1, c1, e1, _) in zip(curve[:-1], curve[1:]):
+        a, b = math.log(e0), math.log(e1)
+        if min(a, b) <= le <= max(a, b):
+            w = 0.0 if a == b else (le - a) / (b - a)
+            hits.append((math.exp(math.log(c0) + w * (math.log(c1) - math.log(c0))), (n0, n1)))
+    return hits
+
+
+def work_precision(runs, out):
+    """per flow: the points table and the equal-error cost ratio B1 / A (both directions); figure per flow"""
+    rows, prow, made = [], [], []
+    for case in sorted({r.case for r in runs}):
+        cur, skip = {}, {}
+        for arm in WP_ARMS:
+            cur[arm], skip[arm] = wp_curve(runs, case, arm)
+            for n, c, e, r in cur[arm]:
+                prow.append(dict(flow=case, arm=arm, N=n, cost_head=c, err_T_scheme_norm=e,
+                                 err_T_rel_l2=r.sf.get("err_T_rel_l2"), dt=r.rf.get("dt"), h_rk3=r.rf.get("h_rk3"),
+                                 T=r.rf.get("T"), Nt_planned=r.rf.get("Nt_planned"), dir=r.dir, used=True, why=""))
+            for n, why in skip[arm]:
+                prow.append(dict(flow=case, arm=arm, N=n, used=False, why=why))
+        if not (cur["A"] and cur["B1"]):
+            continue
+        for at, other in (("B1", "A"), ("A", "B1")):
+            for n, c, e, _r in cur[at]:
+                hits = loglog_at(cur[other], e)
+                row = dict(flow=case, point_arm=at, N=n, err_T_scheme_norm=e, cost_point=c, curve_arm=other,
+                           interpolation=WP_INTERP)
+                if not hits:
+                    lo = min(x[2] for x in cur[other])
+                    hi = max(x[2] for x in cur[other])
+                    row.update(cost_curve=None, segment=None, cost_ratio_B1_over_A=None,
+                               note="NOT DETERMINED: error %.3g outside the %s curve's range [%.3g, %.3g]" % (e, other, lo, hi))
+                else:
+                    cc, seg = hits[0]
+                    ratio = (c / cc) if at == "B1" else (cc / c)
+                    row.update(cost_curve=cc, segment="N%d-N%d" % seg, cost_ratio_B1_over_A=ratio,
+                               note=("" if len(hits) == 1 else "error not monotone in N on the %s curve: %d segments "
+                                     "bracket it, the first (lowest N) is used" % (other, len(hits))))
+                rows.append(row)
+        made.append(wp_figure(out, case, cur))
+    d = os.path.join(out, "work_precision")
+    write_csv(os.path.join(d, "work_precision.csv"), rows,
+              ["flow", "point_arm", "N", "err_T_scheme_norm", "cost_point", "curve_arm", "cost_curve", "segment",
+               "cost_ratio_B1_over_A", "note", "interpolation"])
+    write_csv(os.path.join(d, "work_precision_points.csv"), prow,
+              ["flow", "arm", "N", "cost_head", "err_T_scheme_norm", "err_T_rel_l2", "dt", "h_rk3", "T", "Nt_planned",
+               "used", "why", "dir"])
+    return rows, prow, [m for m in made if m]
+
+
+def wp_figure(out, case, cur):
+    """cost against the error at T, log-log, both arms (markers at the step counts); PNG; no text on the canvas"""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return None
+    fig, ax = plt.subplots(figsize=(6.0, 4.5))
+    for arm, lab, mk in (("A", "today's scheme (floor 3e-10)", "o"), ("B1", "floor 1e-9", "s")):
+        if cur.get(arm):
+            ax.loglog([x[2] for x in cur[arm]], [x[1] for x in cur[arm]], marker=mk, label=lab)
+    ax.set_xlabel("error at T (scheme norm)")
+    ax.set_ylabel("cost (f-equivalents, locked L40S price table)")
+    ax.set_title("Work-precision: %s" % FLOW_WORDS.get(case, case))
+    ax.legend()
+    fig.tight_layout()
+    p = os.path.join(out, "work_precision", "%s.png" % case)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    fig.savefig(p, dpi=150)
+    plt.close(fig)
+    return p
 
 
 class PriceTableMismatch(AssertionError):
@@ -349,6 +539,14 @@ class Run:
         self.errors = read_csv(os.path.join(d, "errors.csv")) if os.path.isfile(os.path.join(d, "errors.csv")) else []
         self.summary = self._json("summary.json")
         self.row = self._json("row.json")
+        self.rf = read_typed(self.row, ROW_FIELDS, "%s row.json" % d, self.anom)
+        self.sf = read_typed(self.summary, SUMMARY_FIELDS, "%s summary.json" % d, self.anom)
+        if self.sf["finite_guard_ok"] is False:
+            self.anom.append("%s: finite_guard_ok False (%s non-finite outputs; guard fired %s)" % (
+                d, self.sf["n_nonfinite_outputs"], self.sf["finite_guard_fired"]))
+        dt_, nt_, T_, t0_ = self.rf["dt"], self.rf["Nt_planned"], self.rf["T"], self.sf["t0"]
+        if None not in (dt_, nt_, T_, t0_) and not abs(dt_ * nt_ - (T_ - t0_)) <= 1e-9 * abs(T_ - t0_):
+            self.anom.append("%s: dt %r x Nt_planned %r != T %r - t0 %r" % (d, dt_, nt_, T_, t0_))
         first = (P or S or self.steps or [{}])[0]
         logged = str(first.get("arm") or self.summary.get("arm") or os.path.basename(d))
         leaf = os.path.basename(os.path.normpath(d))
@@ -1017,7 +1215,7 @@ def md_table(rows, cols, heads=None):
 
 
 def report(out, flows, runs_info, rho_src, rich, herm_path, truth_path, baseline, anomalies, nu_line=None,
-           price_line=None):
+           price_line=None, wp=None):
     L = []
     w = L.append
     w("# Diagnostic job: post-run report\n")
@@ -1045,7 +1243,9 @@ def report(out, flows, runs_info, rho_src, rich, herm_path, truth_path, baseline
       "would accept have NO determined leftover"))
     for flow, d in flows.items():
         w("\n## %s\n" % flow)
-        w("Arms found: %s. Baseline for accuracy: arm %s.\n" % (", ".join(r["arm"] for r in d["arms"]), baseline))
+        w("Arms found: %s. Each arm is compared with its baseline (%s): %s.\n" % (
+            ", ".join(r["arm"] for r in d["arms"]), baseline,
+            ", ".join("%s vs %s" % (r["arm"], r.get("baseline")) for r in d["arms"] if r.get("baseline") != r["arm"])))
         w("\n### Cost and structure (raw counts and priced cost, one table)\n")
         cols = ["arm", "steps", "cost_head", "cost_total", "passes_total", "passes_per_step", "n_f", "n_Jf", "L_apply",
                 "inner_solves", "n_krylov", "net_calls", "full_accepted", "full_rejected", "pieces_accepted", "pieces_rejected"]
@@ -1075,18 +1275,18 @@ def report(out, flows, runs_info, rho_src, rich, herm_path, truth_path, baseline
             w(md_table(d["arms"], ["arm"] + ccols))
         w("\nAccepted solves by stop kind: " + "; ".join("%s: %s" % (r["arm"], r.get("stop_kinds_accepted") or "-")
                                                            for r in d["arms"]) + "\n")
-        w("\n### Accuracy rule (versus arm %s)\n" % baseline)
-        w("Rule: every checkpoint in the last %d h_RK3 within plus or minus %d%% of arm %s, and no up-jump above %.1f "
+        w("\n### Accuracy rule (each arm versus its baseline)\n")
+        w("Rule: every checkpoint in the last %d h_RK3 within plus or minus %d%% of the arm's baseline (%s), and no up-jump above %.1f "
           "times between consecutive checkpoints after c = %d. The whole curve is shown too: an early change fades "
           "(only about %s of it is left 1000 h_RK3 later, from the measured fade rate), so the end value alone cannot "
           "show it.\n\n" % (LATE_WINDOW, ACC_TOL * 100, baseline, JUMP, JUMP_FROM_C,
                             g3(d["acc"][0].get("early_damping_at_end")) if d["acc"] else "-"))
         w("At the reference checkpoints (every 100 h_RK3 where a step ends on one):\n\n")
-        w(md_table(d["acc"], ["arm", "verdict", "n_points", "late_points", "late_min_ratio", "late_max_ratio",
+        w(md_table(d["acc"], ["arm", "baseline", "verdict", "n_points", "late_points", "late_min_ratio", "late_max_ratio",
                               "upjumps_arm_over_1p5", "upjumps_A_over_1p5", "whole_min_ratio", "whole_max_ratio",
                               "integral_ratio", "fade_weighted_integral_ratio", "final_ratio"]))
         w("\nSame rule on the error at every step (every step is compared with the reference):\n\n")
-        w(md_table(d["acc"], ["arm", "steps_verdict", "steps_matched", "steps_late_n", "steps_late_min_ratio",
+        w(md_table(d["acc"], ["arm", "baseline", "steps_verdict", "steps_matched", "steps_late_n", "steps_late_min_ratio",
                               "steps_late_max_ratio", "steps_upjumps_arm_over_1p5", "steps_ratio_min", "steps_ratio_max"]))
         w("\n### Would-fire flags (all depths; per-depth rows in wouldfire.csv)\n")
         wf = d["wf"]
@@ -1118,6 +1318,18 @@ def report(out, flows, runs_info, rho_src, rich, herm_path, truth_path, baseline
         w("\nGate upper limit and correction cap (net passes where they would act):\n\n")
         w(md_table(ot, ["arm", "scope", "candidate", "net_calls", "net_passes_hit", "solves_hit", "solves_hit_rejected",
                         "hit_at_reject_pass"]))
+    if wp is not None:
+        wrows, wpts, wfigs = wp
+        w("\n## Work-precision: today's scheme (A) against floor 1e-9 (B1)\n")
+        w("Cost = cost_head (the one locked price table, start ramp excluded); error = the error at T in the scheme "
+          "norm. Cost ratio B1 / A at EQUAL error: each arm's point is read on the other arm's curve, %s. A ratio below "
+          "1 means floor 1e-9 is cheaper at the same error. Figures: %s.\n\n" % (
+              WP_INTERP, ", ".join(os.path.relpath(f, out) for f in wfigs) or "none (matplotlib missing or no curve)"))
+        w(md_table(wpts, ["flow", "arm", "N", "cost_head", "err_T_scheme_norm", "err_T_rel_l2", "used", "why"]))
+        w("\n")
+        w(md_table(wrows, ["flow", "point_arm", "N", "err_T_scheme_norm", "cost_point", "curve_arm", "cost_curve",
+                           "segment", "cost_ratio_B1_over_A", "note"]) if wrows else
+          "NOT DETERMINED: no flow has both arms with priced, finite points.\n")
     w("\n## Files\n")
     w("Per flow folder: arms.csv (cost and structure), accuracy_points.csv (every checkpoint), accuracy_steps.csv "
       "(every step), accuracy_verdict.csv, wouldfire.csv (every candidate x estimate x scope x depth), "
@@ -1147,7 +1359,8 @@ def main(argv=None):
     ap.add_argument("--run", action="append", required=True, help="root folder(s) holding the arms' run folders")
     ap.add_argument("--out", required=True)
     ap.add_argument("--alias", action="append", default=[], help="logged-arm-or-folder=LABEL")
-    ap.add_argument("--baseline", default="A")
+    ap.add_argument("--baseline", default=None, help="one baseline arm for EVERY arm (default: each arm's baseline from "
+                                                         "the recorder's arm table, nof_core.baseline_of)")
     ap.add_argument("--include-smoke", action="store_true", help="also read <arm>_smoke folders")
     ap.add_argument("--hermite", default=None)
     ap.add_argument("--truth", default=None)
@@ -1171,7 +1384,12 @@ def main(argv=None):
         print("no run folders under %s" % a.run, file=sys.stderr)
         return 2
     runs = [Run(d, alias) for d in dirs]
+    check_duplicates(runs)
     price_line = price_table_check(runs)
+    if a.baseline:
+        base_of, base_src = (lambda arm, b=a.baseline: b), "--baseline %s for every arm" % a.baseline
+    else:
+        base_of, base_src = baseline_source()
     anomalies = []
     for r in runs:
         attach_estimates(r, rich, herm, rho)
@@ -1184,10 +1402,7 @@ def main(argv=None):
         flows.setdefault(r.flow, []).append(r)
     out_flows = {}
     for flow, rs in sorted(flows.items()):
-        rs.sort(key=lambda r: (r.arm != a.baseline, r.arm))
-        labels = [r.arm for r in rs]
-        if len(set(labels)) != len(labels):
-            anomalies.append("%s: duplicate arm labels %s (use --alias)" % (flow, labels))
+        rs.sort(key=lambda r: (r.arm != "A", r.arm))
         fd = os.path.join(a.out, flow)
         cells, fired, arms, accs, apts, asteps = [], [], [], [], [], []
         for r in rs:
@@ -1196,22 +1411,28 @@ def main(argv=None):
             fired += f
             arms.append(arm_row(r))
             anomalies += r.anom
-        base = next((r for r in rs if r.arm == a.baseline), None)
-        if base is None:
-            anomalies.append("%s: baseline arm %s not found; accuracy NOT DETERMINED" % (flow, a.baseline))
-        else:
-            for r in rs:
-                if r is base:
-                    continue
-                p, s, v = accuracy(base, r)
-                apts += p
-                asteps += s
-                accs.append(v)
-        b0 = next((x for x in arms if x["arm"] == a.baseline), None)
+        byarm = {r.arm: r for r in rs}
+        for r in rs:
+            b = base_of(r.arm)
+            if b == r.arm:
+                continue
+            base = byarm.get(b)
+            if base is None:
+                anomalies.append("%s: arm %s's baseline %s not found under any --run root; its accuracy NOT DETERMINED"
+                                 % (flow, r.arm, b))
+                continue
+            p, s, v = accuracy(base, r)
+            apts += p
+            asteps += s
+            accs.append(v)
+        rowof = {x["arm"]: x for x in arms}
         for x in arms:
+            b = base_of(x["arm"])
+            x["baseline"] = b
             for k in ("cost_head", "cost_total", "passes_total", "net_calls"):
-                bv, xv = fnum(b0.get(k)) if b0 else math.nan, fnum(x.get(k))
-                x[k + "_vs_A"] = xv / bv if (math.isfinite(bv) and bv) else math.nan
+                for tag, ref in (("_vs_A", rowof.get("A")), ("_vs_baseline", rowof.get(b))):
+                    bv, xv = fnum(ref.get(k)) if ref else math.nan, fnum(x.get(k))
+                    x[k + tag] = xv / bv if (math.isfinite(bv) and bv) else math.nan
         write_csv(os.path.join(fd, "wouldfire.csv"), cells)
         write_csv(os.path.join(fd, "wouldfire_solves.csv"), fired)
         write_csv(os.path.join(fd, "arms.csv"), arms)
@@ -1224,8 +1445,12 @@ def main(argv=None):
                                                       q_applied_col=r.col["q_applied"],
                                                       nu_checked=len(r.nu_checks), nu_checked_from_floor_thr=r.nu_checks_thr,
                                                       nu_max_rel_diff=(max(r.nu_checks) if r.nu_checks else None),
-                                                      nu_unchecked=r.nu_unchecked) for r in rs])
+                                                      nu_unchecked=r.nu_unchecked, baseline=base_of(r.arm),
+                                                      **dict({"row_" + k: v for k, v in r.rf.items()},
+                                                             **{"summary_" + k: v for k, v in r.sf.items()}))
+                                       for r in rs])
         out_flows[flow] = dict(arms=arms, acc=accs, wf=cells)
+    wp_rows, wp_pts, wp_figs = work_precision(runs, a.out)
     with open(os.path.join(a.out, "anomalies.txt"), "w", encoding="utf8") as f:
         f.write("\n".join(anomalies) + ("\n" if anomalies else ""))
     nuc = [x for r in runs for x in r.nu_checks]
@@ -1233,7 +1458,8 @@ def main(argv=None):
                "threshold, max rel diff %s, %d without a value on one side" % (
                    len(nuc), sum(r.nu_checks_thr for r in runs), ("%.3g" % max(nuc)) if nuc else "-",
                    sum(r.nu_unchecked for r in runs)))
-    report(a.out, out_flows, None, rho_src, rich, a.hermite, a.truth, a.baseline, anomalies, nu_line, price_line)
+    report(a.out, out_flows, None, rho_src, rich, a.hermite, a.truth, base_src, anomalies, nu_line, price_line,
+           (wp_rows, wp_pts, wp_figs))
     print("postrun_diag: %d runs, %d flows -> %s (anomalies %d); %s" % (len(runs), len(out_flows), a.out, len(anomalies),
                                                                        nu_line))
     return 0
