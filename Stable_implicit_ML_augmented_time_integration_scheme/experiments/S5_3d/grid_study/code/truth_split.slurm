@@ -32,6 +32,10 @@ export INTEGRATORS_EXPERIMENTS=$MAIN/experiments S5_EXPERIMENTS=$MAIN/experiment
 export HFA_MAIN_ROOT=$MAIN HFA_MAIN_EXPERIMENTS=$MAIN/experiments
 export GS_MAIN_COMMIT=$(git -C "$MAIN" rev-parse HEAD 2>/dev/null || echo unknown)
 export OMP_NUM_THREADS=2
+# 12 Nov fix (28855059 died: "No module named 'sfc'"): truth_run.main imports sfc BEFORE grid_study, and grid_study is what
+#   puts the reused-tree dirs on sys.path at import.  Give every process those same three dirs, in grid_study's order
+#   (it inserts SI, S5/code, smooth_flux_cmp/code each at position 0).  No code file is changed.
+export PYTHONPATH="$GS_TREE/experiments/S5_3d/smooth_flux_cmp/code:$GS_TREE/experiments/S5_3d/code:$GS_TREE${PYTHONPATH:+:$PYTHONPATH}"
 : "${GS_CODE:?GS_CODE}"
 : "${GS_SPLIT:?GS_SPLIT (small | big)}"
 : "${GS_TRUTH_OUT:?GS_TRUTH_OUT (per-split output root)}"
@@ -48,6 +52,18 @@ echo "== $(date) host $(hostname) job ${SLURM_JOB_ID:-none} restart ${SLURM_REST
 ( cd "$GS_CODE" && sha256sum -c DEPLOY_MANIFEST.sha256 ) || { echo "STOP: deploy manifest check failed"; exit 4; }
 nvidia-smi --query-gpu=index,name,memory.total --format=csv
 cd "$GS_CODE" && "$PY" -B truth_split.py check || { echo "STOP: split check failed"; exit 4; }
+# IMPORT PREFLIGHT (machine check, 12 Nov: second "dry passed, real run failed on env"): a fresh process imports the real
+#   task entry chain exactly as truth_run.main does (sfc FIRST, then jax, grid_study, the reused integrator modules and every
+#   truth module), on CPU so no GPU memory is taken.  Any failure stops the job before a task starts.
+JAX_PLATFORMS=cpu "$PY" -B -c "
+import sys; sys.argv = ['preflight']
+import sfc
+import jax; jax.config.update('jax_enable_x64', True)
+import grid_study, ctx16, truth_run, truth_cases, truth_manifest, truth_predictions, rec_steps, rec_fields, check_outputs
+from integrators.baseline import ark3
+from integrators.rhs import jaxfluids_heat
+print('IMPORT PREFLIGHT OK sfc=%s ark3=%s' % (sfc.__file__, ark3.__file__))
+" || { echo "STOP: IMPORT PREFLIGHT FAILED (truth_run's import chain; check PYTHONPATH / GS_TREE / venv)"; exit 4; }
 "$PY" -B truth_split.py dry --split "$GS_SPLIT" --out "$OUT" --ngpu "$NGPU" --layout "$LAYOUT" --python "$PY" || { echo "STOP: dry failed"; exit 4; }
 "$PY" -B truth_split.py run --split "$GS_SPLIT" --out "$OUT" --ngpu "$NGPU" --layout "$LAYOUT" --python "$PY"
 RC=$?
