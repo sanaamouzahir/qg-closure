@@ -131,13 +131,17 @@ def arm_a_identity():
 
 # ------------------------------------------------------------------------------------------------ (2)
 def arms_settings_and_smoke():
-    for arm in K.ARM_ORDER:
+    for arm in tuple(K.ARM_ORDER) + tuple(K.JOB2_ARMS):
         dg = K.DIAG_ARMS[arm]
-        law = toy_law(dg.get("law_scale") or 1.0) if dg.get("scheme") == "rhem4" else None
+        law = toy_law(dg.get("law_scale") or 1.0) if dg.get("law_scale") is not None else None
         cls = R4.RHEM4 if dg.get("scheme") == "rhem4" else R3.RHEM3
-        sch, r, tr, _c, rec = march(arm_opts(arm, law), 0.9, net=dg["net"], fac=(-0.2 if dg["net"] else None),
-                                    add=(0.01 if dg.get("zero_mean") else 0.0), cls=cls, instrument=True,
-                                    zero_mean=bool(dg.get("zero_mean")), max_steps=2)
+        try:
+            sch, r, tr, _c, rec = march(arm_opts(arm, law), 0.9, net=dg["net"], fac=(-0.2 if dg["net"] else None),
+                                        add=(0.01 if dg.get("zero_mean") else 0.0), cls=cls, instrument=True,
+                                        zero_mean=bool(dg.get("zero_mean")), max_steps=2)
+        except Exception as ex:                       # noqa: BLE001  (placeholder keys: the scheme refuses them)
+            check("(2) %s: builds and runs 2 toy steps (%s: %s)" % (arm, type(ex).__name__, str(ex)[:120]), False)
+            continue
         ex = K.arm_expect_check(arm, sch)
         check("(2) %s: settings live on the scheme %s" % (arm, {k: (v["live"], v["want"]) for k, v in ex.items()}),
               ex and all(v["ok"] for v in ex.values()))
@@ -422,7 +426,241 @@ def c2_real_shape_checks():
                      for p in on))
 
 
+# ------------------------------------------------------------------------------------------------ (7) job 2
+ALL_ARMS = tuple(K.ARM_ORDER) + tuple(K.JOB2_ARMS)
+A_TODAY = dict(net=False, cases=(K.KH, K.TGV), opts={}, save="always",
+               expect={"o.newton_tol": K.G10P_FLOOR, "fk.piece_floor": K.G10P_FLOOR, "o.inexact": "on", "o.jf": "fd"},
+               words="g10p plain Picard, net off, fully instrumented (= today's plain arm)")
+
+
+def march_prod(arm, dt=0.9, nsteps=6, ev_extra=None):
+    """one toy march of `arm` the PRODUCTION way: no smoke stop (max_steps None), the arm's own limit_steps (StepLimit),
+    rhem4 / net / zero-mean as the arm declares, the hfa-like scheme step record (steps_detail) for the consistency
+    check.  ev_extra: {key: value} added to every pass event BEFORE the recorder sees it (switch-recording test only).
+    -> (sch, tr, rec, stopped, cls, net)"""
+    dg = K.DIAG_ARMS[arm]
+    cls = R4.RHEM4 if dg.get("scheme") == "rhem4" else R3.RHEM3
+    law = toy_law(dg["law_scale"]) if dg.get("law_scale") is not None else None
+    prob = TB.ToyProb()
+    o = dict(R3.RULES_G7)
+    o.update(warm_start="off", fallback_schedule="halves", substep_net="off")
+    o.update(arm_opts(arm, law))
+    net = TN.StubNet() if dg["net"] else None
+    sch = cls(prob, pass_net=net, **o) if net is not None else cls(prob, **o)
+    sch.piece_log = []
+    tr = TN.Trace()
+    sch.stop_hook = tr.stop_hook
+    if net is not None:
+        def _nn2_corr(d, d_prev, u, un, h, q_in):
+            return -0.2 * d + 0.01
+        sch._nn2_corr = _nn2_corr
+    step0 = sch.step
+
+    def step_logged(S, h, tight=False):
+        n0 = len(sch.piece_log)
+        S2, r = step0(S, h, tight=tight)
+        st = getattr(sch, "_last_st", None) or {}
+        tr.steps.append(dict(i=len(tr.steps), attempts=[dict(attempt=a.get("attempt"), reason=a.get("reason"),
+                                                             passes=[dict(e) for e in a.get("passes", [])])
+                                                        for a in st.get("attempts", [])],
+                             pieces=[dict(npass=p["npass"], t0=p["t0"], ok=p["ok"]) for p in sch.piece_log[n0:]]))
+        return S2, r
+    sch.step = step_logged
+    fops = K.FieldOps(np, getattr(prob, "w", None))
+    rec = K.PassRecorder(sch, R3.g7_q_in, meta=dict(arm=arm, case="TOY", N=nsteps), fac_fn=R3.fac_g7, fops=fops)
+    if dg.get("zero_mean"):
+        K.install_zero_mean(sch, fops, rec)
+    K.install(sch, rec, guard_finite=TN.finite, max_steps=None, limit_steps=dg.get("limit_steps"))
+    if ev_extra:
+        hook = sch.pass_hook
+
+        def hook2(ev):
+            if ev.get("ev") == "pass":
+                ev = dict(ev, **ev_extra)
+            return hook(ev)
+        sch.pass_hook = hook2
+    stopped = None
+    try:
+        M3.march(sch, TB.u0_of(prob.n), 0.0, dt, nsteps * dt, start="ramp1d")
+    except K.StepLimit:
+        stopped = "step_limit"
+    return sch, tr, rec, stopped, cls, net
+
+
+def prod_rc(arm, sch, tr, rec, stopped, cls, net, ref_o, tamper_row=None):
+    """nof.run's production rc path on a toy run (no jax): scheme_checks + options_vs_plain + arm_expect_check ->
+    chk; plan_fields; consistency; step_table; summarize; finite_outputs; decide_rc.  The toy has no reference, so a
+    full run's row carries a stand-in finite error at T (as test_nof (4)); a step-limited row carries none (as on ORCD)."""
+    import types
+    chk = NOF.scheme_checks(arm, sch, cls, net, R3)
+    diff, skip = NOF.options_vs_plain(arm, sch.o, ref_o)
+    chk["options_equal_plain_path"] = not diff
+    ex = K.arm_expect_check(arm, sch)
+    chk["arm_settings_live"] = all(v["ok"] for v in ex.values())
+    if stopped == "step_limit":
+        row = dict(status="stopped:step_limit", completed=False)
+        kind = "step_limit"
+    else:
+        row = dict(status="ok", completed=True, err_T_scheme_norm=1e-8, err_T_rel_l2=2e-8, h_rk3=0.125, dt=0.9,
+                   Nt_planned=len(rec.steps), T=0.9 * len(rec.steps))
+        kind = "completed"
+    row["steps_detail"] = tr.steps
+    N = len(rec.steps)
+    NOF.plan_fields(row, types.SimpleNamespace(h=0.125, t0=0.0), 0.9 / 0.125, N, 0.9 / 0.125 * N)
+    if tamper_row:
+        tamper_row(row, rec)
+    meta = dict(arm=arm, case="TOY", N=N)
+    steps = K.step_table(rec, meta, row)
+    bad = K.consistency(rec, row)
+    sm = K.summarize(rec, steps, meta, row, {}, dict(scheme_check=chk, consistency_findings=bad))
+    sm["switch_passes"] = K.switch_counts(rec)
+    sm.update(NOF.finite_outputs(row, rec, steps, {}, sm))
+    rc, kind2, rck = NOF.decide_rc(stopped, kind, chk, bad, sm["finite_guard_ok"], sm["err_T_finite"], len(rec.steps),
+                                   K.DIAG_ARMS[arm].get("limit_steps"), [])
+    return dict(rc=rc, kind=kind2, rc_checks=rck, chk=chk, diff=diff, skip=skip, row=row, sm=sm, bad=bad)
+
+
+def job2_checks():
+    left = K.placeholders_left()
+    check("(7) no PLACEHOLDER left in the job-2 switch keys / arm table (solver READY keys filled in): %s" % left[:4],
+          not left)
+    check("(7) arm A's table entry = today's A (options {'preset': 'g10p'}, expect, save) -> A's run is today's A",
+          K.DIAG_ARMS["A"] == A_TODAY and K.diag_arm_opts("A") == {"preset": "g10p"})
+    check("(7) S2 = B3's settings exactly, full window (no limit_steps), KH",
+          K.DIAG_ARMS["S2"]["opts"] == K.DIAG_ARMS["B3"]["opts"] and K.DIAG_ARMS["S2"].get("limit_steps") is None
+          and K.DIAG_ARMS["S2"]["cases"] == (K.KH,))
+    check("(7) G1 / G2 / G3 = C2 (net on, zero-mean projection, stop reads D) + exactly one declared option each",
+          all(K.DIAG_ARMS[a]["net"] and K.DIAG_ARMS[a].get("zero_mean") and len(K.DIAG_ARMS[a]["opts"]) == 1 and
+              K.diag_arm_opts(a)["v3_net_stop_reads"] == "D" for a in ("G1", "G2", "G3")) and
+          K.DIAG_ARMS["G2"]["opts"] == {"pass_gate": 0.4})
+    tk = list(K.JOB2_TASKS)
+    want = ({(c, n, a) for a in ("A", "B1") for c, ns in ((K.KH, (65, 100)), (K.TGV, (50, 80))) for n in ns} |
+            {(c, K.JOB2_DEFAULT_N[c], a) for a in ("S1", "G1", "G2", "G3") for c in (K.KH, K.TGV)} | {(K.KH, 80, "S2")})
+    check("(7) job-2 task list = SPEC (A, B1 at KH N 65/100, TGV N 50/80; S1 G1 G2 G3 on KH + TGV; S2 on KH): %d tasks, "
+          "net arms first" % len(tk), set(tk) == want and len(tk) == len(want) == 17 and
+          [a for _c, _n, a in tk[:6]] == ["G1", "G1", "G2", "G2", "G3", "G3"])
+    import io
+    import contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        NOF.main(["tasks", "--job2"])
+    check("(7) `nof.py tasks --job2` prints the 17 tasks '<case> <N> <arm>'",
+          buf.getvalue().split("\n")[:-1] == ["%s %d %s" % t for t in tk])
+    # the plain production path's options (production: g10p.make_scheme = preset only, no net)
+    ref = R3.RHEM3(TB.ToyProb(), **dict(R3.RULES_G7, warm_start="off", fallback_schedule="halves", substep_net="off",
+                                        **K.diag_arm_opts("A")))
+    ref_o = dict(ref.o)
+    for arm in ALL_ARMS:
+        dg = K.DIAG_ARMS[arm]
+        try:
+            nst = 20 if dg.get("limit_steps") else 6
+            sch, tr, rec, stopped, cls, net = march_prod(arm, 0.9, nst)
+        except Exception as ex:                       # noqa: BLE001  (placeholder keys: the scheme refuses them)
+            check("(7) %s: runs on the toy through the production path (%s: %s)" % (arm, type(ex).__name__, str(ex)[:120]),
+                  False)
+            continue
+        r = prod_rc(arm, sch, tr, rec, stopped, cls, net, ref_o)
+        lim = dg.get("limit_steps")
+        check("(7) %s: PRODUCTION rc path rc 0, kind completed (%s steps, stopped %s); checks %s; scheme %s; options diff "
+              "%s; findings %s" % (arm, len(rec.steps), stopped, r["rc_checks"],
+                                   {k: v for k, v in r["chk"].items() if not v}, r["diff"], r["bad"][:2]),
+              r["rc"] == 0 and r["kind"] == "completed" and (len(rec.steps) == lim if lim else stopped is None))
+        check("(7) %s: finite_guard_ok True (0 non-finite outputs), err_T_finite %s (%s)" % (
+            arm, r["sm"]["err_T_finite"], "step-limited: no error at T" if lim else "full run"),
+            r["sm"]["finite_guard_ok"] and r["sm"]["n_nonfinite_outputs"] == 0 and
+            r["sm"]["err_T_finite"] == (lim is None))
+        check("(7) %s: row.json has h_rk3 / dt / Nt_planned / T (%s)" % (arm, r["row"].get("h_rk3")),
+              all(K.fin(r["row"].get(k)) for k in ("h_rk3", "dt", "Nt_planned", "T")))
+        # every check that decides rc skips EXACTLY the arm's declared overrides, and nothing else
+        decl = K.declared_overrides(arm, dg["net"])
+        sw = R3.preset_switches("g10p")
+        ok_decl = True
+        for k in sorted(decl & set(sw)):              # a declared preset switch at a non-preset value: still passes
+            s2 = __import__("copy").copy(sch)
+            s2.o = dict(sch.o, **{k: "DECLARED_DRIFT"})
+            ok_decl &= NOF.scheme_checks(arm, s2, cls, net, R3)["preset_switches"]
+        und = [k for k in ("pred", "warm_start", "est_mode") if k not in decl]
+        s3 = __import__("copy").copy(sch)
+        s3.o = dict(sch.o, **{und[0]: "UNDECLARED_DRIFT"})
+        c3 = NOF.scheme_checks(arm, s3, cls, net, R3)
+        d3, _sk = NOF.options_vs_plain(arm, s3.o, ref_o)
+        c3["options_equal_plain_path"] = not d3
+        rc3 = NOF.decide_rc(stopped, "step_limit" if lim else "completed", c3, [], True, lim is None, len(rec.steps),
+                            lim, [])[0]
+        check("(7) %s: skip set = declared overrides %s (same set for preset_switches and options_vs_plain); a declared "
+              "switch drift passes, an undeclared one (%s) fails BOTH checks -> rc 2" % (arm, sorted(decl), und[0]),
+              ok_decl and r["skip"] == decl and not c3["preset_switches"] and d3 and rc3 == 2)
+        # a non-finite value anywhere in the outputs -> finite_guard_ok False -> rc 1 (same on the step-limited path)
+
+        def nan_in_steps_detail(row, rec_):
+            row["steps_detail"] = list(row["steps_detail"]) + [dict(i=-1, wall=float("nan"))]
+        rn = prod_rc(arm, sch, tr, rec, stopped, cls, net, ref_o, tamper_row=nan_in_steps_detail)
+        check("(7) %s: a NaN in row.json -> finite_guard_ok False (%s) -> rc 1" % (arm, rn["sm"]["nonfinite_where"][:1]),
+              not rn["sm"]["finite_guard_ok"] and rn["rc"] == 1)
+    # B3 FINDINGS defects, on B3 itself: today's B3 got finite_guard_ok False (err_T required) and no h_rk3
+    sch, tr, rec, stopped, cls, net = march_prod("B3", 0.9, 20)
+    r = prod_rc("B3", sch, tr, rec, stopped, cls, net, ref_o)
+    check("(7) B3 (step-limited, %d steps): rc 0 complete, finite_guard_ok True, err_T_finite False (separate, not in "
+          "rc), h_rk3 %s in row" % (len(rec.steps), r["row"].get("h_rk3")),
+          stopped == "step_limit" and r["rc"] == 0 and r["sm"]["finite_guard_ok"] and not r["sm"]["err_T_finite"]
+          and r["row"]["h_rk3"] == 0.125)
+    rs = NOF.decide_rc("step_limit", "step_limit", dict(r["chk"]), [], True, False, 15, 16, [])
+    check("(7) step-limited with the wrong step count -> rc 1 (end requirement) %s" % (rs[2],), rs[0] == 1)
+    rf = NOF.decide_rc(None, "completed", dict(r["chk"]), [], True, False, 80, None, [])
+    check("(7) full run without a finite error at T -> rc 1 (err_T_finite is the full run's end requirement)", rf[0] == 1)
+    rb = NOF.decide_rc("step_limit", "step_limit", dict(r["chk"]), ["x"], True, False, 16, 16, [])
+    rb2 = NOF.decide_rc(None, "completed", dict(r["chk"]), ["x"], True, True, 80, None, [])
+    check("(7) a consistency finding -> rc 1 on BOTH paths (one check set)", rb[0] == 1 and rb2[0] == 1)
+    rp = NOF.decide_rc("step_limit", "step_limit", dict(r["chk"]), [], True, False, 16, 16, ["unpriced"])
+    check("(7) step-limited, unpriced -> rc 6 (as the full run)", rp[0] == 6)
+    # G arms = C2 + exactly ONE declared change (Sanaa 11 Nov), from the arm table through the production option path
+    # (diag_arm_opts -> the scheme class the arm declares -> the live scheme, zero-mean wrapper as nof.run installs it)
+    def live(arm):
+        sch_ = march_prod(arm, 0.25, 2)[0]
+        lo = dict(sch_.o)
+        lo.update({"d2." + k: v for k, v in dict(getattr(R4, "D2_OPTIONS", {}), **(getattr(sch_, "d2", None) or {})).items()})
+        lo.update({"p4." + k: v for k, v in dict(R4.P4_OPTIONS, **(getattr(sch_, "p4", None) or {})).items()})
+        lo.update(net_on=sch_.pass_net is not None, zero_mean=bool(getattr(sch_, "nof_zero_mean", False)),
+                  floor_knobs=repr(sorted((getattr(sch_, "floor_knobs", None) or {}).items())))
+        return lo
+    c2 = live("C2")
+    for g in ("G1", "G2", "G3"):
+        lg = live(g)
+        dif = sorted(k for k in set(lg) | set(c2) if repr(lg.get(k)) != repr(c2.get(k)))
+        own = list(K.DIAG_ARMS[g]["opts"])
+        check("(7) %s live options = C2's live options except the ONE declared key %s (diff %s); net on, zero-mean on; "
+              "baseline %s" % (g, own, dif, K.baseline_of(g)),
+              len(own) == 1 and dif in ([own[0]], ["d2." + own[0]]) and own[0] in ("pass_gate", "g1_gate_max", "g3_cap")
+              and lg["net_on"] and lg["zero_mean"] and K.baseline_of(g) == "C2")
+    check("(7) baselines: S1 S2 -> A, every old arm -> A", all(K.baseline_of(a) == "A" for a in ALL_ARMS
+                                                              if a not in ("G1", "G2", "G3")))
+    # per-pass switch recording (record only): the event keys land in the pass rows, the run is unchanged
+    a0 = march_prod("C2", 0.25, 6)
+    a1 = march_prod("C2", 0.25, 6, ev_extra={"s1_tight": True, K.SW["g1_ev"]: False, K.SW["g3_ev"]: 0.5})
+    same = (len(a0[1].acc) == len(a1[1].acc) > 0 and all(x[:2] == y[:2] and np.array_equal(x[2], y[2])
+                                                          for x, y in zip(a0[1].acc, a1[1].acc)) and
+            [(p["d"], p["D"], p["stop"]) for p in a0[2].passes] ==
+            [(p["d"], p["D"], p["stop"]) for p in a1[2].passes] and dict(a0[0].led.counts) == dict(a1[0].led.counts))
+    sc = K.switch_counts(a1[2])
+    check("(7) switch recording: s1_tight / g1_net_skipped / g3_scale per pass from the event keys %s; counts %s; "
+          "absent keys -> None (%s); the run unchanged (passes, ledger)" % (
+              ("s1_tight", K.SW["g1_ev"], K.SW["g3_ev"]), sc, K.switch_counts(a0[2])["s1_tight"]),
+          same and all(p["s1_tight"] == 1 and p["g1_net_skipped"] == 0 and p["g3_scale"] == 0.5 for p in a1[2].passes)
+          and sc["s1_tight"]["n_active"] == len(a1[2].passes) and sc["g3_scale"]["n_active"] == len(a1[2].passes)
+          and all(p["s1_tight"] is None and p["g3_scale"] is None for p in a0[2].passes))
+    # the real switches (once the solver keys are in): each arm's own switch is recorded on its passes
+    if not left:
+        for arm, col in (("S1", "s1_tight"), ("G1", "g1_net_skipped"), ("G3", "g3_scale")):
+            try:
+                rec = march_prod(arm, 0.9, 6)[2]
+                n = K.switch_counts(rec)[col]["n_recorded"]
+            except Exception as ex:                   # noqa: BLE001
+                n = "%s: %s" % (type(ex).__name__, ex)
+            check("(7) %s: its switch is recorded per pass (%s on %s passes)" % (arm, col, n), isinstance(n, int) and n > 0)
+
+
 def main():
+    job2_checks()
     arm_a_identity()
     arms_settings_and_smoke()
     rhem4_checks()

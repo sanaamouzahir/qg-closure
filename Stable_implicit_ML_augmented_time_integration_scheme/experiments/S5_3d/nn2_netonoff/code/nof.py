@@ -183,9 +183,10 @@ def run(a):
     law, law_rec, cls = None, None, R3.RHEM3
     if dg is not None:
         H._CUR["arm_opts"] = K.diag_arm_opts(arm, PRESET, STOP_READS)
-        if dg.get("scheme") == "rhem4":                        # arms P / P2 only: rhem4.RHEM4 (rhem3 untouched)
+        if dg.get("scheme") == "rhem4":                        # P / P2 / S1 / G1 / G3: rhem4.RHEM4 (rhem3 untouched)
             from integrators.scheme import rhem4 as R4
             cls = R4.RHEM4
+        if dg.get("law_scale") is not None:                    # arms P / P2 only: the frozen piece law
             lcase = "KHr_64" if a.toy16 else case_name
             law, law_rec = K.load_piece_law(PIECE_LAW, lcase, PIECE_LAW_SHA256, scale=dg["law_scale"])
             if not a.toy16:                                    # the fit's time origin / unit = this run's
@@ -264,6 +265,7 @@ def run(a):
         row = dict(extra, status="stopped:step_limit", note=str(ex), completed=False)
         row.update(H._so_far(rel, mon))
     wall_proc = time.perf_counter() - t0
+    plan_fields(row, case, M, N, window)                       # job 2: h_RK3 / dt / Nt_planned / T on EVERY run
     row["steps_detail"] = H._CUR["steps"] or []
     H._CUR["steps"] = None
     rec, sch = box.get("rec"), box.get("sch")
@@ -295,27 +297,14 @@ def run(a):
     row["start_errors"] = H._CUR.get("start_err")
     # the scheme IS g10p (+ the net) -- checked on the live scheme, recorded
     o = sch.o
-    chk = {"preset": o.get("preset") == PRESET, "stop_v3": o.get("stop_v3") == "on",
-           "scheme_class": type(sch) is cls,
-           "substep_net": o.get("substep_net") == spec["substep_net"],
-           "pass_net": (sch.pass_net is net) if spec["net"] else (sch.pass_net is None),
-           "v3_net_stop_reads": o.get("v3_net_stop_reads") == STOP_READS,
-           # FIX_2 (diag job 28746728): a diag arm's own preset_override keys are its declared change, not a drift
-           "preset_switches": all(o.get(k_) == v_ for k_, v_ in R3.preset_switches(PRESET).items()
-                                  if k_ not in set((K.diag_arm_opts(arm, PRESET, STOP_READS).get("preset_override") or {})
-                                                   if dg is not None else ()))}
+    chk = scheme_checks(arm, sch, cls, net, R3)
     # only the net differs: the live scheme's options = the plain production path's (g10p.make_scheme, the in-loop
-    # generator's no-net scheme), except the two net switches on the net arm (substep_net, v3_net_stop_reads)
+    # generator's no-net scheme), except the arm's declared overrides (K.declared_overrides: the SAME skip set as
+    # preset_switches -- FIX_2 standing rule)
     NJ.scheme = orig
     try:
         ref_o = dict(G1.make_scheme(H, NJ, case, PRESET).o)
-        skip = {"substep_net", "v3_net_stop_reads"} if spec["net"] else set()
-        if dg is not None:                                     # the arm's own declared changes (and nothing else)
-            ao = K.diag_arm_opts(arm, PRESET, STOP_READS)
-            skip |= set(ao) - {"preset"}
-            skip |= set(ao.get("preset_override") or {})
-        diff = {k_: (o.get(k_), ref_o.get(k_)) for k_ in sorted(set(o) | set(ref_o))
-                if k_ not in skip and _orepr(o.get(k_)) != _orepr(ref_o.get(k_))}
+        diff, skip = options_vs_plain(arm, o, ref_o)
         chk["options_equal_plain_path"] = not diff
         row["options_vs_plain_path"] = dict(diff=diff, skipped=sorted(skip), rule="g10p.make_scheme options")
     except Exception as ex:                                    # noqa: BLE001  recorded; the check then fails
@@ -335,7 +324,7 @@ def run(a):
         row["zero_mean"] = bool(getattr(sch, "nof_zero_mean", False))
         row["arm_diag"] = dict(arm=arm, words=dg["words"], opts=K.diag_arm_opts(arm, PRESET, STOP_READS),
                                scheme=dg.get("scheme", "rhem3"), law_scale=dg.get("law_scale"),
-                               limit_steps=dg.get("limit_steps"), save=save_on)
+                               limit_steps=dg.get("limit_steps"), save=save_on, baseline=K.baseline_of(arm))
     row["scheme_check"] = chk
     row["floor_knobs"] = dict(getattr(sch, "floor_knobs", {}) or {})
     row["v3_counters"] = dict(getattr(sch, "v3cnt", {}) or {})
@@ -366,9 +355,8 @@ def run(a):
               arm_expect=row.get("arm_expect"), piece_law=row.get("piece_law"), p4_counters=row.get("p4_counters"),
               arm_diag=row.get("arm_diag"), price_table_fingerprint=price_fingerprint())
     sm = K.summarize(rec, steps, meta, row, cost, gd)
-    finite_ok = stopped != "finite_guard" and (a.max_steps or a.toy16 or (K.fin(row.get("err_T_scheme_norm")) and
-                                                                          K.fin(row.get("err_T_rel_l2"))))
-    sm["finite_guard_ok"] = bool(finite_ok)
+    sm["switch_passes"] = K.switch_counts(rec)                 # job 2: S1 tight / G1 skipped / G3 scaled (record only)
+    sm.update(finite_outputs(row, rec, steps, eps, sm))
     if stopped == "finite_guard":
         sm["last_clean_step"] = max([s["step"] for s in rec.steps if s.get("finite")], default=None)
     cp = K.cost_problems(cost, steps)                          # review B1: an unpriced cost is never rc 0
@@ -376,17 +364,9 @@ def run(a):
     sm["cost_problems"] = cp
     if a.max_steps:                                            # smoke: every output key written, finite, right-shaped
         rc = smoke_check(d, sm, rec, a.max_steps, cp, a.toy16)
-    elif stopped == "step_limit":                              # B3: complete at its planned 16 steps
-        rc = (6 if cp else 0) if (all(chk.values()) and not bad and len(rec.steps) == int(dg["limit_steps"])) else 1
-        kind = "completed" if rc in (0, 6) else kind
-    elif stopped == "finite_guard":
-        rc = 3
-    elif not all(chk.values()):
-        rc = 2
-    elif kind == "completed" and not bad:
-        rc = 6 if cp else 0                                    # 6: the run is fine, its cost is not priced (reprice)
-    else:
-        rc = 1
+    else:                                                      # production: ONE check set, full run or step-limited
+        rc, kind, sm["rc_checks"] = decide_rc(stopped, kind, chk, bad, sm["finite_guard_ok"], sm["err_T_finite"],
+                                              len(rec.steps), (dg or {}).get("limit_steps"), cp)
     sm["complete"] = rc == 0 and not a.max_steps and kind == "completed"
     sm["stopped"] = stopped
     sm["rc"] = rc
@@ -397,6 +377,77 @@ def run(a):
             sm["net_calls"], (cost or {}).get("cost_head"), sm["err_T_scheme_norm"], sm["err_T_rel_l2"], wall_proc,
             (row["peak_memory"] or {}).get("peak_bytes_in_use"), len(bad)))
     return rc
+
+
+def plan_fields(row, case, M, N, window):
+    """job 2 (B3 FINDINGS): a stopped run (step limit, smoke, finite guard) never reached hfa's row builder, so its
+    row.json had no h_rk3 / dt / Nt_planned / T.  Filled the way the full run's row has them (dt = window h_RK3 / N);
+    setdefault only: a full run's own values are never touched."""
+    h = getattr(case, "h", None)
+    if h is None:
+        return row
+    row.setdefault("h_rk3", float(h))
+    row.setdefault("dt", float(M) * float(h))
+    row.setdefault("Nt_planned", int(N))
+    if getattr(case, "t0", None) is not None:
+        row.setdefault("T", float(case.t0) + float(window) * float(h))
+    return row
+
+
+def scheme_checks(arm, sch, cls, net, R3):
+    """the live scheme IS g10p (+ the net) with ONLY the arm's declared changes; every entry decides rc.
+    preset_switches skips K.declared_overrides(arm) (FIX_2) -- the same set options_vs_plain skips"""
+    spec = ARMS[arm]
+    o = sch.o
+    skip = K.declared_overrides(arm, spec["net"])
+    return {"preset": o.get("preset") == PRESET, "stop_v3": o.get("stop_v3") == "on",
+            "scheme_class": type(sch) is cls,
+            "substep_net": o.get("substep_net") == spec["substep_net"],
+            "pass_net": (sch.pass_net is net) if spec["net"] else (sch.pass_net is None),
+            "v3_net_stop_reads": o.get("v3_net_stop_reads") == STOP_READS,
+            "preset_switches": all(o.get(k_) == v_ for k_, v_ in R3.preset_switches(PRESET).items() if k_ not in skip)}
+
+
+def options_vs_plain(arm, o, ref_o):
+    """(diff, skip): the live options vs the plain production path's, the arm's declared overrides skipped"""
+    skip = K.declared_overrides(arm, ARMS[arm]["net"])
+    diff = {k_: (o.get(k_), ref_o.get(k_)) for k_ in sorted(set(o) | set(ref_o))
+            if k_ not in skip and _orepr(o.get(k_)) != _orepr(ref_o.get(k_))}
+    return diff, skip
+
+
+def finite_outputs(row, rec, steps, eps, sm):
+    """job 2: finite_guard_ok = the runtime finite guard never fired AND no non-finite value in ANY numeric output
+    (row.json, passes, solves, steps, per-step eps, summary), whether or not the run reached T.
+    err_T_finite = the end-time error requirement, SEPARATE (a step-limited run has no error at T: False there)."""
+    n, where = K.nonfinite_outputs(dict(row=row, passes=rec.passes, solves=rec.solves, steps=steps, eps=eps, summary=sm))
+    fired = row.get("status") == "stopped:finite_guard"
+    return dict(finite_guard_ok=bool(not fired and n == 0), finite_guard_fired=fired, n_nonfinite_outputs=n,
+                nonfinite_where=where,
+                err_T_finite=bool(K.fin(row.get("err_T_scheme_norm")) and K.fin(row.get("err_T_rel_l2"))))
+
+
+def decide_rc(stopped, kind, chk, bad, finite_ok, err_T_ok, n_steps, limit_steps, cp):
+    """(rc, kind, checks) of a PRODUCTION run (never the smoke path).  ONE check set for a full run and a step-limited run
+    (job 2: the step-limit branch used to have its own smaller set):
+        3  the runtime finite guard fired
+        2  a scheme check failed (scheme_checks + options_equal_plain_path + arm_settings_live)
+        0  every check holds: no consistency finding, finite_guard_ok, and the END requirement --
+           full run: completed with a finite error at T (err_T_finite);  step-limited: exactly limit_steps steps
+        6  as 0, but the cost is not priced (reprice)
+        1  otherwise"""
+    limited = stopped == "step_limit"
+    end_ok = (limit_steps is not None and n_steps == int(limit_steps)) if limited else (kind == "completed" and err_T_ok)
+    checks = dict(scheme_checks=all(chk.values()), no_consistency_findings=not bad, finite_guard_ok=bool(finite_ok),
+                  end_requirement=bool(end_ok),
+                  end_rule=("%s steps (step-limited)" % limit_steps) if limited else "completed, err_T_finite")
+    if stopped == "finite_guard":
+        return 3, kind, checks
+    if not checks["scheme_checks"]:
+        return 2, kind, checks
+    if checks["no_consistency_findings"] and checks["finite_guard_ok"] and checks["end_requirement"]:
+        return (6 if cp else 0), "completed", checks
+    return 1, kind, checks
 
 
 def reprice_dir(d):
@@ -561,6 +612,11 @@ def compare(a):
         md.append("- %s N %d: %s" % (case, N, "IDENTICAL" if not ident_bad[(case, N)] else
                                        "MISMATCH: " + "; ".join(ident_bad[(case, N)])))
     md.append("")
+    bl = sorted({(s["arm"], K.baseline_of(s["arm"])) for s in sums if s["arm"] in K.DIAG_ARMS})
+    if bl:                                                     # job 2: each arm's baseline (G arms: C2; set in nof_core)
+        md += ["## Baseline of each arm (nof_core.DIAG_ARMS[arm]['baseline']; G1 G2 G3 -> C2, others -> A)", ""]
+        md += ["- %s -> %s" % x for x in bl] + [""]
+        K.wjson(os.path.join(out, "md", "nof_baselines.json"), dict(bl))
     md += K.side_by_side(sums)
     xc = [(lab, os.environ.get(ev), sub) for lab, ev, sub in (
         ("g10_plain (run_ltj2, rule g10)", "NOF_G10_ROWS", "g10_plain"),
@@ -662,7 +718,12 @@ def freeze_law(a):
 
 
 def tasks(a):
-    """the diagnostic job's task list, longest first: '<case> <N> <arm>' per line (the launcher's queue)"""
+    """the diagnostic job's task list, longest first: '<case> <N> <arm>' per line (the launcher's queue); --job2: job 2's
+    list (K.JOB2_TASKS: G1 G2 G3 S2 S1 at the default N, then A / B1 at KH N 100 / 65, TGV N 80 / 50)"""
+    if a.job2:
+        for case, N, arm in K.JOB2_TASKS:
+            print("%s %d %s" % (case, N, arm))
+        return 0
     for arm in a.arms.split():
         for case in K.DIAG_ARMS[arm]["cases"]:
             print("%s %d %s" % (case, DEFAULT_N[case], arm))
@@ -688,6 +749,7 @@ def main(argv=None):
     fz.add_argument("--out", default=PIECE_LAW)
     tk = sp.add_parser("tasks")
     tk.add_argument("--arms", default=" ".join(K.ARM_ORDER))
+    tk.add_argument("--job2", action="store_true", help="diagnostic job 2's task list (nof_core.JOB2_TASKS)")
     c = sp.add_parser("compare")
     c.add_argument("--out", default=None)
     rp = sp.add_parser("reprice")
