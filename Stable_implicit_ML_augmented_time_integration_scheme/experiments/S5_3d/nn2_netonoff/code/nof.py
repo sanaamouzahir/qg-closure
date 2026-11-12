@@ -300,7 +300,10 @@ def run(a):
            "substep_net": o.get("substep_net") == spec["substep_net"],
            "pass_net": (sch.pass_net is net) if spec["net"] else (sch.pass_net is None),
            "v3_net_stop_reads": o.get("v3_net_stop_reads") == STOP_READS,
-           "preset_switches": all(o.get(k_) == v_ for k_, v_ in R3.preset_switches(PRESET).items())}
+           # FIX_2 (diag job 28746728): a diag arm's own preset_override keys are its declared change, not a drift
+           "preset_switches": all(o.get(k_) == v_ for k_, v_ in R3.preset_switches(PRESET).items()
+                                  if k_ not in set((K.diag_arm_opts(arm, PRESET, STOP_READS).get("preset_override") or {})
+                                                   if dg is not None else ()))}
     # only the net differs: the live scheme's options = the plain production path's (g10p.make_scheme, the in-loop
     # generator's no-net scheme), except the two net switches on the net arm (substep_net, v3_net_stop_reads)
     NJ.scheme = orig
