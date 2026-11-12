@@ -27,6 +27,7 @@ Commands (env IL_DATA_ROOT = the data root, never hard-coded; <job> = a folder u
   <jax py> -B il_roots.py work   --job J --wid i --nproc P          one worker: solves i, i+P, ... (resumable)
   python   -B il_roots.py finish --job J                            merge drops, counts per cell, stage2/DONE.json LAST
   python   -B il_roots.py list   --job J [--nproc P]                the work split and the expected walls (no jax)
+  <jax py> -B il_roots.py casecheck --job J --flow F            build one flow's case + targets' scheme (preflight)
 Exit: 0 ok (stage2/DONE.json written; solves that raised are recorded and their records counted as drops, up to
 IL_ROOTS_MAX_ERROR_FRAC = 0.05 of the solves); 3 stage 1 not done (timeout); 4 unfinished solves at finish; 5 more
 solves raised than that fraction (no DONE; FAILED_errors.json).  'work' returns 1 when a solve raised."""
@@ -636,6 +637,21 @@ def run(jd, nproc, wait_s, log=say):
     os.makedirs(os.path.join(jd, "stage2", "log"), exist_ok=True)
     env = dict(os.environ)
     env.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+    # PREFLIGHT (standing rule, 12 Nov, job 28780482): build EVERY flow's case, one process per flow (nnj: one case
+    # per process), before any per-solve work; a failure stops the stage as a missing input (rc 3), nothing booked
+    flows = sorted({flow_of(p) for p in missing_solves(jd)})
+    bad = []
+    for flow in flows:
+        lp = os.path.join(jd, "stage2", "log", "preflight_case_%s.log" % flow)
+        with open(lp, "a") as lf:
+            r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__), "casecheck", "--job", jd, "--flow",
+                                flow], env=env, stdout=lf, stderr=subprocess.STDOUT).returncode
+        log("preflight: case %s -> rc %d (%s)" % (flow, r, lp))
+        if r != 0:
+            bad.append(flow)
+    if bad:
+        log("preflight FAILED: the case(s) %s cannot be built: STOP before any solve (missing input, not drops)" % bad)
+        return 3
     rounds = []
     P = int(nproc)
     while P >= 1:
@@ -665,6 +681,20 @@ def run(jd, nproc, wait_s, log=say):
     return finish(jd, log=log)
 
 
+def casecheck(flow, log=say):
+    """build ONE flow's case and its targets' scheme (the stage-2 wiring), nothing else; rc 0 ok, 3 failed"""
+    try:
+        be = Backend()
+        c, fl = be.case(flow)
+        ts = be.G1.make_scheme(be.H, be.NJ, c, NM.PRESET)
+        log("casecheck %s: ok (t0 %r, h_RK3 %r, u0 %s, scheme %s, jf %s)" % (
+            flow, float(c.t0), float(c.h), tuple(c.u0.shape), type(ts).__name__, ts.o.get("jf")))
+        return 0
+    except BaseException as ex:                                # noqa: BLE001
+        log("casecheck %s: FAILED %s: %s | %s" % (flow, type(ex).__name__, str(ex)[:500], traceback.format_exc()))
+        return 3
+
+
 def listing(jd, nproc, log=say):
     paths = solve_files(jd)
     for flow, nf in flow_workers(paths, nproc):
@@ -678,7 +708,7 @@ def listing(jd, nproc, log=say):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for c in ("run", "work", "finish", "list"):
+    for c in ("run", "work", "finish", "list", "casecheck"):
         s = sub.add_parser(c)
         s.add_argument("--job", required=True)
         if c in ("run", "work", "list"):
@@ -686,6 +716,8 @@ def main(argv=None):
         if c == "work":
             s.add_argument("--wid", type=int, required=True)
             s.add_argument("--flow", default=None)
+        if c == "casecheck":
+            s.add_argument("--flow", required=True)
         if c == "run":
             s.add_argument("--wait-s", type=float, default=0.0)
     a = ap.parse_args(argv)
@@ -696,6 +728,8 @@ def main(argv=None):
         return work(jd, a.wid, a.nproc, flow=a.flow)
     if a.cmd == "finish":
         return finish(jd)
+    if a.cmd == "casecheck":
+        return casecheck(a.flow)
     return listing(jd, a.nproc)
 
 

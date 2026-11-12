@@ -424,6 +424,11 @@ def main():
               rc_bad == 2 and not os.path.isdir(os.path.join(out2, "records")) and
               not os.path.isdir(os.path.join(out2, "errors")) and
               glob.glob(os.path.join(out2, "log", "case_failed_%s_w0.json" % flows[0])))
+        # preflight (standing rule): run() builds every flow's case first; here (no jax) the case build fails -> rc 3
+        rc_pf = IR.run(jd, 2, 0, log=print)
+        check("run() preflight: a case that cannot be built stops the stage (rc %d) before any solve; nothing booked"
+              % rc_pf, rc_pf == 3 and not os.path.isdir(os.path.join(out2, "records")) and
+              not os.path.isdir(os.path.join(out2, "errors")) and not os.path.exists(os.path.join(out2, "DONE.json")))
         rcs = [IR.work(jd, i, 2, be=be, log=print) for i in (0, 1)]
         check("workers: rc 1 (the injected corrupt file raised, recorded): %s" % rcs, max(rcs) == 1 and
               os.path.exists(IR.err_path(out2, bad2)))
