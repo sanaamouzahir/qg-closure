@@ -29,8 +29,11 @@ Per cell:
 
 Footnote rows (spec rule: an aggregate only after the full table): totals per flow.
 
-  python il_cells.py --out DIR [--root R --splits train_loop select_loop ...] [--dirs D ...] [--drops F ...]
-                     [--column y_fd_tight]
+  python il_cells.py --out DIR [--stage-in <run>/stage2] [--done <run>/stage3/DONE.json]
+                     [--root R --splits train_loop select_loop ...] [--dirs D ...] [--drops F ...] [--column y_fd_tight]
+Stage interface (lead, 12 Nov): --stage-in DIR waits for DIR/DONE.json, then reads every record npz under DIR and the
+exact-root drop log DIR/drops.jsonl (one JSON object per dropped record, the record scalars + reason; REQUIRED: no
+silent drops); --done FILE is written LAST (the summary + the table paths).
 Solver weights: the loss-E pins (N2V2_SOLVER_WEIGHTS, N2V2_SOLVER_WEIGHTS_SHA256), read by n2v2_train.solver_weights."""
 import argparse
 import csv
@@ -38,6 +41,7 @@ import json
 import math
 import os
 import sys
+import time
 
 import numpy as np
 
@@ -209,23 +213,69 @@ def write_table(out, rows, foot, summary):
         json.dump(summary, fh, indent=1)
 
 
+def wait_for(path, hours=48.0, every=30.0, log=print):
+    """block until <path> exists (a stage's DONE.json); SystemExit after <hours>"""
+    t0 = time.time()
+    while not os.path.exists(path):
+        if time.time() - t0 > hours * 3600.0:
+            raise SystemExit("il: %s did not appear within %g h" % (path, hours))
+        log("[il] waiting for %s" % path)
+        time.sleep(every)
+    return path
+
+
+def write_done(path, obj):
+    """the stage's DONE.json, written atomically and last"""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(dict(obj, utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())), fh, indent=1)
+    os.replace(tmp, path)
+
+
+def stage_inputs(stage_in, hours=48.0):
+    """(record dirs, drop logs) of a finished stage folder (waits for its DONE.json; the drop log is required)"""
+    wait_for(os.path.join(stage_in, "DONE.json"), hours)
+    dl = os.path.join(stage_in, "drops.jsonl")
+    if not os.path.exists(dl):
+        raise SystemExit("il_cells: REFUSED: %s missing (exact-root drops must be counted, never silent)" % dl)
+    return [stage_in], [dl]
+
+
+def run(recs, w_of_case, out, column=TR.NM.TARGET_COLUMN, drops=(), done=None, extra=None):
+    """the table from records + weights: written to <out>, then <done> last.  Returns the summary."""
+    rows, foot, summary = cell_table(recs, w_of_case, column, drops)
+    summary.update(extra or {})
+    write_table(out, rows, foot, summary)
+    if done:
+        write_done(done, dict(summary, out=os.path.abspath(out), stage="il_cells (spec s6 / s8d): table written, STOP"))
+    return rows, summary
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
+    ap.add_argument("--stage-in")
+    ap.add_argument("--done")
+    ap.add_argument("--wait-hours", type=float, default=48.0)
     ap.add_argument("--root")
     ap.add_argument("--splits", nargs="*", default=())
     ap.add_argument("--dirs", nargs="*", default=())
     ap.add_argument("--drops", nargs="*", default=())
     ap.add_argument("--column", default=TR.NM.TARGET_COLUMN)
     a = ap.parse_args(argv)
+    dirs, dls = list(a.dirs), list(a.drops)
+    if a.stage_in:
+        d_, l_ = stage_inputs(a.stage_in, a.wait_hours)
+        dirs += d_
+        dls += l_
     recs = list(V.iter_records(a.root, a.splits)) if a.root else []
-    recs += list(iter_dirs(a.dirs))
+    recs += list(iter_dirs(dirs))
     if not recs:
         raise SystemExit("il_cells: no records")
     W = TR.solver_weights()
-    rows, foot, summary = cell_table(recs, W["w"], a.column, read_drops(a.drops))
-    summary["solver_weights_sha256_all"] = W["sha256_all"]
-    write_table(a.out, rows, foot, summary)
+    rows, summary = run(recs, W["w"], a.out, a.column, read_drops(dls), a.done,
+                        dict(solver_weights_sha256_all=W["sha256_all"]))
     for r in rows:
         print("%-8s %-9s %-5s %-3s %d  n %5d  share %.4f  med |e|/|d| %.4g  med q_phi %.3f  dropped %d%s" % (
             r["flow"], r["member"], r["size"], r["pass"], r["third"], r["records"], r["share_zero_loss"],

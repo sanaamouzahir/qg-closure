@@ -2,8 +2,8 @@
     python -B experiments/S5_3d/nn2_inloop1/code/test_il_cells.py
 Records: synthetic records in the n2d3 on-disk record format (npz: _scalars JSON + x19 / sd / y_fd / y_fd_tight /
 d_k / c_k), built here from field-unit d, e, c that the test keeps, so every expected number is computed by hand from
-those (never through the code under test); plus, when the lead's fixture is importable (il_fixture.make_records, from
-IL_FIXTURE_DIR or this folder), the same structural checks on its records.
+those (never through the code under test).  Record contract (lead, 12 Nov): scalars made by n2d3_core.record_scalars
+with a net record + step / t_step / rho / cell (the fixture), drops in <stage2>/drops.jsonl, stage DONE.json files.
 (1) cell labels: flow / member / size (from dt / h; an out-of-loop piece of depth 0 is dt/2) / pass (2, 3, >=4, <2) /
     third; a record's own 'cell' labels must agree (refused otherwise); a non power-of-two dt / h is refused.
 (2) shares: per cell = hand sum of weight_of x |e|_S^2 / |d|_S^2 over the cell / hand total; shares sum to 1; the
@@ -15,7 +15,9 @@ IL_FIXTURE_DIR or this folder), the same structural checks on its records.
     fields, mean = sum / count), NOT nzm.project_np; a correction that is e + a per-field constant is made worse
     unprojected and NOT made worse once projected (the projection is applied in the score).
 (6) made-worse counts per cell, new net vs generating net = a hand count (independent projection + independent norm).
-(7) the table writer: CSV rows = cells, summary JSON."""
+(7) the table writer: CSV rows = cells, summary JSON.
+(8) contract / stage: record_scalars-made records: derived cell = the record's own 'cell'; stage 3 waits for
+    stage2/DONE.json, reads drops.jsonl into the cells, writes stage3/DONE.json last; shares = hand."""
 import json
 import math
 import os
@@ -303,30 +305,83 @@ def test_accept(tmp):
               "stored c_k check (%s): %s" % (what, [r["gen_vs_stored_c_k_max_rel"] for r in rows2]))
 
 
-# ------------------------------------------------------------------------------------------------ the lead's fixture
-def test_fixture(tmp):
-    dirs = [x for x in (os.environ.get("IL_FIXTURE_DIR"), HERE) if x]
-    for d in dirs:
-        if os.path.exists(os.path.join(d, "il_fixture.py")):
-            sys.path.insert(0, d)
-            break
+# ------------------------------------------------------------------------------------------------ the record contract
+def contract_scalars(case, N, kind, depth, k, third, q_phi, rho, step, sha=SHA_GEN):
+    """the lead's record contract (12 Nov): scalars = n2d3_core.record_scalars with a net record (the fixture), plus
+    step, t_step, rho and cell = dict(flow, member, size, pass, third)"""
+    import n2d3_core as NC
+    h_rk3 = 1e-3
+    M = 2000.0 / N
+    dt = M * h_rk3
+    h = dt if kind == "full" else dt / 2 ** (depth + 1)
+    plan = dict(case=case, N=N, split=("select" if third == 2 else "train"), third=third, window=3 * third, M=M,
+                c0=0.0, c_start=10.0, step=step)
+    sv = dict(kind=kind, attempt=("main" if kind == "full" else None), depth=depth, h=h, t0=None, id=step, status="ok",
+              reason="conv", passes=list(range(k + 1)), useful_seen=1, rec_stopped_at=None)
+    r = dict(q=rho, k=k, nd=1e-3, nu=1.0, test=None, net=dict(net_on=1, q_gate=q_phi, q_D=rho, stop_reads="D"),
+             q_sel=q_phi)
+    sc = NC.record_scalars(plan, sv, r, {}, dict(h_rk3=h_rk3, t_step=0.1 * step, net="/x/net", net_weights_sha256=sha),
+                           "%s__N%03d__s%03d" % (case, N, step), k)
+    sc.update(step=step, t_step=0.1 * step, rho=rho,
+              cell=dict(flow=case, member=("full step" if kind == "full" else "piece"),
+                        size=("dt" if kind == "full" else "dt/%d" % 2 ** (depth + 1)),
+                        **{"pass": IC.pass_label(k), "third": third}))
+    return sc
+
+
+def test_contract_stage(tmp):
+    """stage 2 -> 3 on records whose scalars are made by n2d3_core.record_scalars (the lead's contract): labels from
+    the real writer agree with the record's own 'cell'; drops.jsonl; DONE.json waited on and written last; shares
+    = hand"""
+    import n2d3_core as NC
+    rng = np.random.default_rng(4)
+    st2 = os.path.join(tmp, "run", "stage2")
+    os.makedirs(st2)
+    specs = [("KHr_64", 65, "full", 0, 2, 0), ("KHr_64", 65, "full", 0, 3, 0), ("KHr_64", 80, "piece", 0, 2, 1),
+             ("KHr_64", 100, "piece", 1, 5, 2), ("TGVL_64", 50, "piece", 2, 4, 2), ("TGVL_64", 80, "full", 0, 2, 1)]
+    recs = []
+    for j, (case, N, kind, depth, k, third) in enumerate(specs * 2):
+        sc = contract_scalars(case, N, kind, depth, k, third, float(0.3 + 0.6 * rng.random()), 0.7, j)
+        check(sc["phase"] == "in" and sc["split"].endswith("_loop") and sc["q_gate"] == sc["q_phi"] == sc["q_clean"],
+              "record_scalars: in-loop phase / split / q_phi")
+        sh = (5, 3, 3, 3)
+        d = rng.standard_normal(sh)
+        p = os.path.join(st2, "steps", "s%03d" % j, "r_0.npz")
+        os.makedirs(os.path.dirname(p))
+        fl = write_record(p, sc, d, 0.1 * rng.standard_normal(sh), 0.1 * rng.standard_normal(sh),
+                          hand_project(rng.standard_normal(sh)))
+        sc2 = NC.read_scalars(p)
+        check(IC.cell_of(sc2) == tuple(sc["cell"][kk] for kk in IC.CELL_KEYS), "derived cell = the record's own cell %s"
+              % (sc["cell"],))
+        recs.append((p, sc2, fl))
+    drops = [dict(contract_scalars("KHr_64", 65, "full", 0, 2, 0, 0.5, 0.7, 99), reason="newton not converged"),
+             dict(contract_scalars("TGVL_64", 50, "piece", 2, 4, 2, 0.5, 0.7, 98), reason="no root")]
+    with open(os.path.join(st2, "drops.jsonl"), "w") as fh:
+        for e in drops:
+            fh.write(json.dumps(e) + chr(10))
     try:
-        import il_fixture
-    except ImportError:
-        print("[fixture] il_fixture not importable (IL_FIXTURE_DIR unset / not published): skipped", flush=True)
-        return
-    import inspect
-    print("[fixture] il_fixture.make_records%s" % (inspect.signature(il_fixture.make_records),), flush=True)
-    out = il_fixture.make_records(os.path.join(tmp, "fx"))
-    print("[fixture] returned %s" % type(out).__name__, flush=True)
-    recs = list(IC.iter_dirs([os.path.join(tmp, "fx")]))
-    check(len(recs) > 0, "fixture: records found on disk")
-    for p, sc in recs:
-        try:
-            IC.cell_of(sc)
-            check(True, "")
-        except Exception as ex:  # noqa: BLE001
-            check(False, "fixture record %s: cell_of %r" % (p, ex))
+        IC.stage_inputs(st2, hours=1e-9)
+        check(False, "stage_inputs did not wait for DONE.json")
+    except SystemExit:
+        check(True, "")
+    IC.write_done(os.path.join(st2, "DONE.json"), dict(stage="2"))
+    dirs, dls = IC.stage_inputs(st2)
+    got = list(IC.iter_dirs(dirs))
+    check(len(got) == len(recs), "stage records found: %d vs %d" % (len(got), len(recs)))
+    done = os.path.join(tmp, "run", "stage3", "DONE.json")
+    rows, summ = IC.run(got, W, os.path.join(tmp, "run", "stage3"), drops=IC.read_drops(dls), done=done)
+    check(os.path.exists(done) and summ["dropped_exact_root"] == 2, "stage3 DONE.json written, 2 drops")
+    byc = {tuple(r[k] for k in IC.CELL_KEYS): r for r in rows}
+    check(byc[("KHr_64", "full step", "dt", "2", 0)]["dropped_exact_root"] == 1 and
+          byc[("TGVL_64", "piece", "dt/8", ">=4", 2)]["dropped_exact_root"] == 1, "drops land in their cells")
+    hand = hand_table(recs)
+    tot = sum(g["L"] for g in hand.values())
+    for c, g in hand.items():
+        check(byc[c]["records"] == g["n"] and close(byc[c]["share_zero_loss"], g["L"] / tot, 1e-6),
+              "contract share %s" % (c,))
+    check(close(summ["share_sum"], 1.0, 1e-12), "contract shares sum to 1")
+    check({r["size"] for r in rows} == {"dt", "dt/2", "dt/4", "dt/8"}, "sizes dt..dt/8 present: %s"
+          % sorted({r["size"] for r in rows}))
 
 
 def main():
@@ -336,7 +391,7 @@ def main():
         test_table(tmp)
         test_projection()
         test_accept(tmp)
-        test_fixture(tmp)
+        test_contract_stage(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("test_il_cells: %d passed, %d failed" % (NPASS[0], len(FAILS)), flush=True)

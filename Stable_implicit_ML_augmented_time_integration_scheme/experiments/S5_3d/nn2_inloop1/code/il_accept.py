@@ -17,8 +17,9 @@ Per cell (il_cells.cell_of: flow x member x size x pass x third):
 Footnote rows per flow come after the full table.
 
   python il_accept.py --gen-net DIR --new-net DIR --out DIR [--root R --splits ...] [--dirs ...] [--column y_fd]
-The new net may carry the round-1 extra inputs (cin != 23): its x builder is il_net.x_of(z, sc, consts, q_input) (H1's
-il_net.py); without it such a net is refused."""
+                      [--wait <run>/stage4/DONE.json] [--done <run>/stage5/DONE.json]
+The new net may carry the round-1 extra inputs (cin != 23): its x builder is il_net.x_of(z, sc, consts, q_input,
+manifest extra_inputs) (H1's il_net.py), after il_net.activate(); without them such a net is refused."""
 import argparse
 import csv
 import json
@@ -118,11 +119,13 @@ def net_corrector(d):
             return TR.x_of(z, spec["consts"], spec["q_input"])
     else:
         import il_net                               # H1's builder of the round-1 extra input channels
-        if not hasattr(il_net, "x_of"):
-            raise SystemExit("il_accept: net %s has cin %d; il_net.x_of(z, sc, consts, q_input) is missing" % (d, cin))
+        if not hasattr(il_net, "x_of") or m.get("extra_inputs") is None:
+            raise SystemExit("il_accept: net %s has cin %d; needs il_net.x_of and manifest extra_inputs" % (d, cin))
+        il_net.activate()                           # H1: required before the first forward of a cin-26 net
+        ex = m["extra_inputs"]
 
         def xb(z, sc):
-            return il_net.x_of(z, sc, spec["consts"], spec["q_input"])
+            return il_net.x_of(z, sc, spec["consts"], spec["q_input"], ex)
 
     def corr(_f, z, sc):
         x = xb(z, sc)
@@ -142,7 +145,12 @@ def main(argv=None):
     ap.add_argument("--splits", nargs="*", default=())
     ap.add_argument("--dirs", nargs="*", default=())
     ap.add_argument("--column", default=COLUMN)
+    ap.add_argument("--wait", help="a stage DONE.json to wait for first (stage 4, the training)")
+    ap.add_argument("--done", help="this stage's DONE.json, written last")
+    ap.add_argument("--wait-hours", type=float, default=48.0)
     a = ap.parse_args(argv)
+    if a.wait:
+        IC.wait_for(a.wait, a.wait_hours)
     recs = list(IC.V.iter_records(a.root, a.splits)) if a.root else []
     recs += list(IC.iter_dirs(a.dirs))
     if not recs:
@@ -163,6 +171,9 @@ def main(argv=None):
         json.dump(dict(gen_net=os.path.abspath(a.gen_net), gen_sha=gsha, new_net=os.path.abspath(a.new_net),
                        new_sha=nsha, column=a.column, projection="nzm.project_np on both nets' corrections",
                        solver_weights_sha256_all=W["sha256_all"], records=len(per), cells=len(rows)), fh, indent=1)
+    if a.done:
+        IC.write_done(a.done, dict(stage="il_accept (spec s8e, first half)", out=os.path.abspath(a.out), gen_sha=gsha,
+                                   new_sha=nsha, records=len(per), cells=len(rows)))
     for r in rows:
         print("%-8s %-9s %-5s %-3s %d  n %5d  made worse gen %d (%.3f)  new %d (%.3f)" % (
             r["flow"], r["member"], r["size"], r["pass"], r["third"], r["records"], r["made_worse_gen"],
