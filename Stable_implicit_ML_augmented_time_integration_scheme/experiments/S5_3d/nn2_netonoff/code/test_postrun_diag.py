@@ -142,6 +142,8 @@ def test_toy():
         toy_run(root, "net", "KHr_64", 80, [1e-8, 1.05e-8, 1.1e-8, 1.1e-8], net_arm=True)
         toy_run(root, "plain", "TGVL_64", 65, [1e-8, 1e-8, 1e-8, 1e-8])
         toy_run(root, "net", "TGVL_64", 65, [1e-8, 1e-8, 1e-8, 1.6e-8], net_arm=True)
+        # a smoke folder is ignored; arm P logs an ABSOLUTE e_piece (nu = 1 here, so e/nu = e)
+        toy_run(root, "plain_smoke", "KHr_64", 80, [5e-8] * 4)
         # hermite estimate for one piece (step 0 solve 2) + an exact leftover for the rejected piece (step 0 solve 1)
         hp = os.path.join(tmp, "herm.csv")
         write(hp, [dict(arm="A", case="KHr_64", step=0, piece=2, nu=2.0, e_herm_E=4e-10, e_herm_noE=8e-10, e_prod=1e-9)],

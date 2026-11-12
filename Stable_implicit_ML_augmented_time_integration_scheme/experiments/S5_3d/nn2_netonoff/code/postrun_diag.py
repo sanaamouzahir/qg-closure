@@ -325,6 +325,10 @@ class Run:
         else:
             self.tc0 = fnum(self.summary.get("t0") or self.row.get("t0"))
         self.cols = list(P[0].keys()) if P else []
+        if "floor" in self.cols:                      # the live floor logged per pass (recorder 11 Nov) wins
+            fv = finite([fnum(r.get("floor")) for r in P])
+            if len(fv):
+                self.floor = float(np.median(fv))
         self.scols = list(S[0].keys()) if S else []
         self.stcols = list(self.steps[0].keys()) if self.steps else []
         self.col = {k: pick(self.cols, k) for k in ALIASES}
@@ -377,7 +381,8 @@ class Run:
                   acc=acc, n=n, k_end=n - 1, D=D, qa=qa, qp=self._seq(rows, "q_plain"), qg=self._seq(rows, "q_gate"),
                   net=self._seq(rows, "net_on"), cod=self._seq(rows, "c_over_d"), it=self._seq(rows, "inner_it"),
                   tol=self._seq(rows, "inner_tol"), tolt=self._seq(rows, "inner_tol_target"), reason=reason, rej_rate=rej_rate, stop_test=last.get("test"),
-                  e_logged=first_finite(s.get(self.e_logged_col)) if self.e_logged_col else math.nan,
+                  # the recorder's e_piece is ABSOLUTE (recorder READY, flag 1: C fitted on the absolute norm) -> / nu
+                  e_logged=(first_finite(s.get(self.e_logged_col)) / nu) if self.e_logged_col else math.nan,
                   stop_kind=s.get("stop_kind") or (last.get("test") if acc else None),
                   extra={k: v for k, v in rows[-1].items()})
         if not np.isfinite(D).all():
@@ -1021,11 +1026,13 @@ def report(out, flows, runs_info, rho_src, rich, herm_path, truth_path, baseline
 
 
 # ----------------------------------------------------------------------------------------------- main
-def discover(roots):
+def discover(roots, smoke=False):
     found = []
     for root in roots:
         for p in glob.glob(os.path.join(root, "**", "passes.csv"), recursive=True):
             d = os.path.dirname(p)
+            if os.path.basename(os.path.normpath(d)).endswith("_smoke") and not smoke:
+                continue                              # 2-step smoke runs are not arms
             if all(os.path.isfile(os.path.join(d, f)) for f in ("solves.csv", "steps.csv")):
                 found.append(d)
     return sorted(set(found))
@@ -1037,6 +1044,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--alias", action="append", default=[], help="logged-arm-or-folder=LABEL")
     ap.add_argument("--baseline", default="A")
+    ap.add_argument("--include-smoke", action="store_true", help="also read <arm>_smoke folders")
     ap.add_argument("--hermite", default=None)
     ap.add_argument("--truth", default=None)
     ap.add_argument("--rich", default=None)
@@ -1054,7 +1062,7 @@ def main(argv=None):
         rho_src = "recomputed from %s: %s" % (os.path.basename(a.calib[0]), ", ".join("%s %.3f" % kv for kv in sorted(rr.items())))
     herm = HermLookup(load_hermite(a.hermite))
     truth = load_truth(a.truth)
-    dirs = discover(a.run)
+    dirs = discover(a.run, a.include_smoke)
     if not dirs:
         print("no run folders under %s" % a.run, file=sys.stderr)
         return 2
