@@ -411,8 +411,8 @@ def test_stage_helpers(tmp):
     sys.modules["il_train"] = stub
     try:
         u, v = IC.population("il_train")
-        check(u(dict(ok=False), "y_fd_tight") == (False, "stub") and calls[-1] == ("y_fd_tight", "none"),
-              "il_train population: eligible called with the column and IL_OOL_FILTER default 'none'")
+        check(u(dict(ok=False), "y_fd_tight") == (False, "stub") and calls[-1] == ("y_fd_tight", "round1"),
+              "il_train population: eligible called with the column and IL_OOL_FILTER default 'round1' (= stage 4)")
         check(v(dict(a=1)).get("_loopified") is True, "il_train population: loopified view")
     finally:
         if old is None:
