@@ -14,6 +14,12 @@ Interfaces for the tests (test_run_toy.py, test_post_toy.py):
   make_tree(root, case="TGV", grids=(32, 64, 128), half=(32, 64), gs=None) -> complete run tree root/<case>_N<N>_dtx<f>/
                                         with every file a production run writes (dt runs for every grid, dt/2 for half)
   make_stored_start(path, N=64, seed=1) -> writes a (5, N, N, N) float64 .npy like the stored 64^3 study starts
+  Truth runs (TRUTH_RUNS_SPEC.md): GAS_TRUTH = (5/3, 0.6) (spec section A);
+  toy_tg_state(N, gas=GAS_TRUTH, broken=0.0) -> TG-like state, C5 mirror symmetries exact on the grid (cell i <-> N-1-i):
+                                        u odd in x, v odd in y, w odd in z, rho/p/T even under each flip; broken > 0 breaks all
+  toy_kh_state(N, gas=GAS_TRUTH, broken=0.0, dU=1, delta=0.03, Tc=1, Th=4) -> double shear layer (y = 0.25, 0.75), uniform p,
+                                        C6 symmetries exact (N % 4 == 0): (a) x+1/2; (b) (x+1/4, 1-y) with v -> -v; (c) z -> 1-z
+                                        with w -> -w; seeded v mode kx = 2; broken > 0 adds a kx = 1 subharmonic + asymmetry
 
 Names the run now writes (11 Nov late fixes), for postprocess:
   scalars.json rows: + mom_mean_x, mom_mean_y, mom_mean_z, dmass_dt (A1), enstrophy_spectral (B8/B7)
@@ -58,6 +64,65 @@ def toy_state(N, seed=0):
     p = 1.0 + 0.1 * np.cos(tp * (X + Y + Z))
     E = p / (g - 1.0) + 0.5 * rho * (vx * vx + vy * vy + vz * vz)
     return np.stack([rho, rho * vx, rho * vy, rho * vz, E]).astype(np.float64)
+
+
+# ---- truth-runs toys (TRUTH_RUNS_SPEC.md): exact discrete symmetries on the N^3 cell centres; GAS_TRUTH = spec section A
+GAS_TRUTH = (5.0 / 3.0, 0.6)
+
+
+def _cons(rho, vx, vy, vz, p, g):
+    E = p / (g - 1.0) + 0.5 * rho * (vx * vx + vy * vy + vz * vz)
+    return np.stack([rho, rho * vx, rho * vy, rho * vz, E]).astype(np.float64)
+
+
+def _grid(N):
+    x = (np.arange(N) + 0.5) / N
+    return np.meshgrid(x, x, x, indexing="ij")
+
+
+def toy_tg_state(N, gas=GAS_TRUTH, broken=0.0):
+    """Taylor-Green-like state with the C5 mirror symmetries EXACT on the grid (cell i <-> N-1-i): u odd under x -> 1-x,
+    v odd under y -> 1-y, w odd under z -> 1-z; rho, p, T even under each flip.  It has a dilatational part, a (1,1,1)
+    mode in T, rho and p, and a w component.  broken > 0 adds a term that breaks every mirror symmetry (amplitude broken)."""
+    g, R = gas
+    X, Y, Z = _grid(N)
+    tp = 2.0 * np.pi
+    c = lambda a: np.cos(tp * a)                                                  # noqa: E731
+    s = lambda a: np.sin(tp * a)                                                  # noqa: E731
+    vx = 0.35 * s(X) * c(Y) * c(Z) + 0.05 * s(2 * X) * c(Y)
+    vy = -0.35 * c(X) * s(Y) * c(Z) + 0.03 * s(Y) * c(2 * Z)
+    vz = 0.04 * s(Z) * c(X) * c(2 * Y)
+    T = 1.0 + 0.3 * c(X) * c(Y) * c(Z) + 0.05 * c(2 * X)
+    rho = 1.0 + 0.2 * c(X) * c(Y) * c(Z) + 0.05 * c(2 * Y) * c(Z)
+    if broken:
+        vx = vx + broken * c(X + 0.1) * s(Y + 0.2)
+        vy = vy + broken * c(Y + 0.3)
+        vz = vz + broken * c(Z + 0.15)
+        rho = rho + broken * s(X + Y + Z)
+        T = T + broken * s(X + 2 * Z)
+    return _cons(rho, vx, vy, vz, rho * R * T, g)
+
+
+def toy_kh_state(N, gas=GAS_TRUTH, broken=0.0, dU=1.0, delta=0.03, Tc=1.0, Th=4.0):
+    """double shear layer at y = 0.25 and 0.75 (hot band in the middle, uniform p) with the C6 symmetries EXACT on the
+    grid (N divisible by 4): (a) x -> x + 1/2 unchanged; (b) (x, y) -> (x + 1/4, 1 - y) with v -> -v; (c) z -> 1 - z with
+    w -> -w.  Seeded v mode kx = 2, a 3-D w mode.  broken > 0 adds a kx = 1 subharmonic and asymmetric terms."""
+    g, R = gas
+    X, Y, Z = _grid(N)
+    tp = 2.0 * np.pi
+    band = 0.5 * (np.tanh((Y - 0.25) / delta) - np.tanh((Y - 0.75) / delta))   # 1 in the middle band, 0 outside
+    vx = dU * (band - 0.5)
+    ge = np.exp(-((Y - 0.25) / 0.05) ** 2) + np.exp(-((Y - 0.75) / 0.05) ** 2)   # even under y -> 1 - y
+    go = np.exp(-((Y - 0.25) / 0.05) ** 2) - np.exp(-((Y - 0.75) / 0.05) ** 2)   # odd
+    vy = 0.01 * np.sin(2 * tp * X) * ge
+    vz = 0.005 * np.sin(tp * Z) * np.cos(2 * tp * X) * go
+    T = Tc + (Th - Tc) * band
+    p = np.ones_like(T)
+    if broken:
+        vy = vy + broken * np.sin(tp * X) * ge
+        vz = vz + broken * np.cos(tp * Z) * ge
+        T = T + broken * np.cos(tp * X) * go
+    return _cons(p / (R * T), vx, vy, vz, p, g)
 
 
 class _L:
