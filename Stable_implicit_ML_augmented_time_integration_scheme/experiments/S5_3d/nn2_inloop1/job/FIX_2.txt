@@ -1,0 +1,17 @@
+FIX_2 (lead, 12 Nov 2026, job 28777904 -> resubmit)
+symptom: job 28777904 exit 1 after 20 min; $DATA/stage1/FAILED = 1. Every stage-1 task rc 0 (44 markers: all start-up
+  checks, the 6 IL1 generation runs, their gate / projection / alpha checks PASS); the driver log ends with
+  il_rec.py line 48 `import nof_core as K` -> ModuleNotFoundError: No module named 'nof_core', then
+  "STOP: stage 1 DONE.json not written".
+cause: il.slurm writes stage1/DONE.json with `python -c "sys.path.insert(0, 'experiments/S5_3d/nn2_inloop1/code');
+  import il_rec; ..."`; il_rec imports nof_core, which lives in experiments/S5_3d/nn2_netonoff/code (not on that path).
+  The laptop tests import il_rec with the nof dir already on sys.path (through il_gen / test harnesses), so the bare
+  call was never exercised.  Not a numerics defect; no locked choice involved.
+fix: the call puts both code dirs on sys.path (nn2_inloop1/code, nn2_netonoff/code).  Checked: reproduced the error on the
+  laptop with the old call; the new call imports; on ORCD the new call ran write_stage_done on COPIES of the 6 real
+  RUN.json files (6 runs) in /tmp.  Resubmitted ONCE on the same data root: dj_sched skips every task with rc 0 (resume;
+  no generation rerun), then the fixed call writes stage1/DONE.json.  The failed job's marker is kept as
+  $DATA/stage1/FAILED.28777904 (moved aside).  The job dir is a new one (job_<h8>) with this il.slurm and the FIX_1
+  il_env.sh; stage 1 still runs on tree baba5bea (the finished runs' tree), stages 2-5b on b23a67ee via the wrappers.
+rule: every `python -c` / entry call in a job script is run once on the laptop in a FRESH interpreter with exactly
+  the sys.path the script gives it (no harness-provided paths) before deployment.

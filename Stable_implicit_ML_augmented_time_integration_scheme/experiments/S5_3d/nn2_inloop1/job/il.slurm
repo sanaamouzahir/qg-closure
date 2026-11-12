@@ -56,7 +56,7 @@ if ! done_of 1; then
   wait $!; rc=$?
   if [ $USR1 = 1 ]; then echo "== USR1 during stage 1: dj_sched requeued the job"; exit 0; fi
   if [ $rc -ne 0 ]; then echo "== STOP: stage 1 rc $rc"; echo $rc > "$DATA/stage1/FAILED"; exit 1; fi
-  ( cd "$S5_CODE_ROOT" && "$PY" -B -c "import sys; sys.path.insert(0, 'experiments/S5_3d/nn2_inloop1/code'); import il_rec; il_rec.write_stage_done('$DATA')" )     && done_of 1 || { echo "== STOP: stage 1 DONE.json not written"; echo 1 > "$DATA/stage1/FAILED"; exit 1; }
+  ( cd "$S5_CODE_ROOT" && "$PY" -B -c "import sys; sys.path[:0] = ['experiments/S5_3d/nn2_inloop1/code', 'experiments/S5_3d/nn2_netonoff/code']; import il_rec; il_rec.write_stage_done('$DATA')" )     && done_of 1 || { echo "== STOP: stage 1 DONE.json not written"; echo 1 > "$DATA/stage1/FAILED"; exit 1; }
 fi
 
 # ---------------------------------------------------------------- stages 2..5 (scripts deployed while stage 1 runs)
