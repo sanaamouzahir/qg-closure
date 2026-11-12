@@ -58,14 +58,21 @@ def score_record(e, c_gen, c_new, w):
                 ratio_new=(float(np.sqrt(rn / ne)) if ne > 0 else float("nan")), proj_gen=pg, proj_new=pn)
 
 
-def accept_table(recs, corr_gen, corr_new, w_of_case, column=COLUMN, gen_sha=None):
+def select_filter(recs, every, offset):
+    """the selection set (spec s8b, H1's split rule): records whose run step % every == offset (every pass of a step)"""
+    return [(f, sc) for f, sc in recs if int(sc["step"]) % int(every) == int(offset)]
+
+
+def accept_table(recs, corr_gen, corr_new, w_of_case, column=COLUMN, gen_sha=None, pop="trainer"):
     """recs [(path, scalars)]; corr_gen / corr_new (path, z, sc) -> correction in field units (unprojected or not:
     the projection is applied here).  Returns (rows, foot, per_record)."""
+    usable, view = IC.population(pop)
     cells, per = {}, []
     for f, sc in recs:
         c = IC.cell_of(sc)
         g = cells.setdefault(c, dict(n=0, wg=0, wn=0, nwg=0, rg=[], rn=[], excl=0, ck=0.0))
-        ok, _why = TR.usable_reason(sc, column)
+        ok, _why = usable(sc, column)
+        sc = view(sc)
         if not ok:
             g["excl"] += 1
             continue
@@ -107,22 +114,25 @@ def accept_table(recs, corr_gen, corr_new, w_of_case, column=COLUMN, gen_sha=Non
 def net_corrector(d):
     """(path, z, sc) -> the net's correction in field units (unprojected; accept_table projects).  A stamped zero-mean
     dir is loaded through nzm.load_net and its INNER net evaluated (the projection is applied by accept_table)."""
+    with open(os.path.join(d, "manifest.json")) as fh:
+        m = json.load(fh)
+    cin = int(m.get("cin", 23))
+    if cin != 23:
+        import il_net                               # H1's builder of the round-1 extra input channels
+        if not hasattr(il_net, "x_of") or m.get("extra_inputs") is None:
+            raise SystemExit("il_accept: net %s has cin %d; needs il_net.x_of and manifest extra_inputs" % (d, cin))
+        il_net.activate()                           # H1: required before the first load / forward of a cin-26 net
+        ex = m["extra_inputs"]
     zm = nzm.is_stamped(d)
     net = nzm.load_net(d, zero_mean=zm)
     inner = net.inner if zm else net
-    with open(os.path.join(d, "manifest.json")) as fh:
-        m = json.load(fh)
     spec = TR.net_spec_of_manifest(TR.predictor(inner), m)
-    cin = int(inner.meta.get("cin", 23))
+    if int(inner.meta.get("cin", cin)) != cin:
+        raise SystemExit("il_accept: net %s: manifest cin %d != loaded %s" % (d, cin, inner.meta.get("cin")))
     if cin == 23:
         def xb(z, sc):
             return TR.x_of(z, spec["consts"], spec["q_input"])
     else:
-        import il_net                               # H1's builder of the round-1 extra input channels
-        if not hasattr(il_net, "x_of") or m.get("extra_inputs") is None:
-            raise SystemExit("il_accept: net %s has cin %d; needs il_net.x_of and manifest extra_inputs" % (d, cin))
-        il_net.activate()                           # H1: required before the first forward of a cin-26 net
-        ex = m["extra_inputs"]
 
         def xb(z, sc):
             return il_net.x_of(z, sc, spec["consts"], spec["q_input"], ex)
@@ -148,17 +158,23 @@ def main(argv=None):
     ap.add_argument("--wait", help="a stage DONE.json to wait for first (stage 4, the training)")
     ap.add_argument("--done", help="this stage's DONE.json, written last")
     ap.add_argument("--wait-hours", type=float, default=48.0)
+    ap.add_argument("--population", default="trainer", choices=IC.POPULATIONS)
+    ap.add_argument("--select-every", type=int, default=0, help="> 0: score only the selection set (step %% every)")
+    ap.add_argument("--select-offset", type=int, default=0)
     a = ap.parse_args(argv)
     if a.wait:
         IC.wait_for(a.wait, a.wait_hours)
     recs = list(IC.V.iter_records(a.root, a.splits)) if a.root else []
     recs += list(IC.iter_dirs(a.dirs))
+    n_all = len(recs)
+    if a.select_every > 0:
+        recs = select_filter(recs, a.select_every, a.select_offset)
     if not recs:
         raise SystemExit("il_accept: no records")
     W = TR.solver_weights()
     cg, gsha = net_corrector(a.gen_net)
     cn, nsha = net_corrector(a.new_net)
-    rows, foot, per = accept_table(recs, cg, cn, W["w"], a.column, gen_sha=gsha)
+    rows, foot, per = accept_table(recs, cg, cn, W["w"], a.column, gen_sha=gsha, pop=a.population)
     os.makedirs(a.out, exist_ok=True)
     for name, rr in (("il_accept_cells.csv", rows), ("il_accept_footnote_per_flow.csv", foot),
                      ("il_accept_per_record.csv", per)):
@@ -170,7 +186,10 @@ def main(argv=None):
     with open(os.path.join(a.out, "il_accept_summary.json"), "w") as fh:
         json.dump(dict(gen_net=os.path.abspath(a.gen_net), gen_sha=gsha, new_net=os.path.abspath(a.new_net),
                        new_sha=nsha, column=a.column, projection="nzm.project_np on both nets' corrections",
-                       solver_weights_sha256_all=W["sha256_all"], records=len(per), cells=len(rows)), fh, indent=1)
+                       solver_weights_sha256_all=W["sha256_all"], records=len(per), cells=len(rows),
+                       records_read=n_all, population=a.population,
+                       select=(dict(every=a.select_every, offset=a.select_offset) if a.select_every > 0 else "all")),
+                  fh, indent=1)
     if a.done:
         IC.write_done(a.done, dict(stage="il_accept (spec s8e, first half)", out=os.path.abspath(a.out), gen_sha=gsha,
                                    new_sha=nsha, records=len(per), cells=len(rows)))

@@ -1,5 +1,6 @@
 """il_cells.py -- in-loop round 1, spec sections 6 and 8d: the per-cell share table before training.  Writes the table
-and STOPS (nothing is trained, nothing is rebalanced here; S. decides on rebalancing).
+and ends (nothing is trained or rebalanced here; the s8d trigger is a FLAG in the table / summary only.  Sanaa 12 Nov:
+the job continues with the default rule, no stop).
 
 Cell (spec s6) = flow x member x size x pass x third of the window:
   flow    the record's case (KHr_64, TGVL_64, ...)
@@ -13,7 +14,9 @@ A record that carries its own cell labels (scalar 'cell', a dict with these five
 derived here: a disagreement is refused (two definitions of one cell never coexist silently).
 
 Per cell:
-  records                  usable records (the trainer's own population: n2v2_train.usable_reason on the trained column)
+  records                  usable records: --population trainer (default) = n2v2_train.usable_reason on the trained
+                           column; --population il_train = H1's round-1 trainer (il_train.eligible / loopified), the
+                           population stage 4 trains on (stage3.sh uses this)
   share_zero_loss          the cell's share of the total ZERO-CORRECTION loss E over the usable records:
                            loss_i = weight_of(sc_i) x |e_i|_S^2 / |d_k,i|_S^2  (n2v2_train: weight_of = min(1, max(q_phi,
                            1e-2)), the solver measure |.|_S from n2v2_train.loss_weights_of with sigma = 1, i.e. the
@@ -138,22 +141,45 @@ def read_drops(paths):
             txt = fh.read()
         try:
             j = json.loads(txt)
-            out.extend(j.get("drops", []) if isinstance(j, dict) else j)
+            if isinstance(j, dict):                 # {'drops': [...]}, or a one-line JSONL file (one entry)
+                out.extend(j["drops"] if "drops" in j else [j])
+            else:
+                out.extend(j)
         except ValueError:
             out.extend(json.loads(x) for x in txt.splitlines() if x.strip())
     return out
 
 
 # ------------------------------------------------------------------------------------------------ the table
-def cell_table(recs, w_of_case, column=TR.NM.TARGET_COLUMN, drops=()):
-    """recs [(path, scalars)], w_of_case {case: (5,) solver weights}, drops [entry].  Returns (rows, foot, summary)."""
+POPULATIONS = ("trainer", "il_train")
+
+
+def population(name="trainer"):
+    """(usable(sc, column) -> (ok, why), view(sc) -> the scalars the loss reads) of a record population:
+    'trainer'  n2v2_train.usable_reason (the v2.1 trainer's population), scalars as stored;
+    'il_train' H1's round-1 trainer (il_train.eligible with IL_OOL_FILTER, default 'none'; il_train.loopified scalars):
+               the population stage 4 actually trains on"""
+    if name == "trainer":
+        return TR.usable_reason, (lambda sc: sc)
+    if name == "il_train":
+        import il_train as IT
+        oolf = os.environ.get("IL_OOL_FILTER") or "none"
+        return (lambda sc, col: IT.eligible(sc, col, oolf)), IT.loopified
+    raise ValueError("population %r: one of %s" % (name, POPULATIONS))
+
+
+def cell_table(recs, w_of_case, column=TR.NM.TARGET_COLUMN, drops=(), pop="trainer"):
+    """recs [(path, scalars)], w_of_case {case: (5,) solver weights}, drops [entry], pop a population name.  Returns
+    (rows, foot, summary)."""
+    usable, view = population(pop)
     cells = {}
 
     def cell(c):
         return cells.setdefault(c, dict(n=0, loss=0.0, loss_u=0.0, ratio=[], q=[], drop=0, excl={}, nets={}))
     for f, sc in recs:
         c = cell_of(sc)
-        ok, why = TR.usable_reason(sc, column)
+        ok, why = usable(sc, column)
+        sc = view(sc)
         if not ok:
             cell(c)["excl"][why] = cell(c)["excl"].get(why, 0) + 1
             continue
@@ -191,7 +217,7 @@ def cell_table(recs, w_of_case, column=TR.NM.TARGET_COLUMN, drops=()):
                          dropped_exact_root=sum(r["dropped_exact_root"] for r in rr),
                          excluded_by_trainer=sum(r["excluded_by_trainer"] for r in rr)))
     flagged = [r for r in rows if r["rebalance_trigger"]]
-    summary = dict(column=column, records=sum(r["records"] for r in rows), cells=len(rows),
+    summary = dict(column=column, population=pop, records=sum(r["records"] for r in rows), cells=len(rows),
                    cells_with_records=sum(1 for r in rows if r["records"]),
                    share_sum=sum(r["share_zero_loss"] for r in rows if r["records"]),
                    dropped_exact_root=sum(r["dropped_exact_root"] for r in rows),
@@ -239,12 +265,13 @@ def stage_inputs(stage_in, hours=48.0):
     dl = os.path.join(stage_in, "drops.jsonl")
     if not os.path.exists(dl):
         raise SystemExit("il_cells: REFUSED: %s missing (exact-root drops must be counted, never silent)" % dl)
-    return [stage_in], [dl]
+    rd = os.path.join(stage_in, "records")
+    return [rd if os.path.isdir(rd) else stage_in], [dl]
 
 
-def run(recs, w_of_case, out, column=TR.NM.TARGET_COLUMN, drops=(), done=None, extra=None):
+def run(recs, w_of_case, out, column=TR.NM.TARGET_COLUMN, drops=(), done=None, extra=None, pop="trainer"):
     """the table from records + weights: written to <out>, then <done> last.  Returns the summary."""
-    rows, foot, summary = cell_table(recs, w_of_case, column, drops)
+    rows, foot, summary = cell_table(recs, w_of_case, column, drops, pop)
     summary.update(extra or {})
     write_table(out, rows, foot, summary)
     if done:
@@ -263,6 +290,7 @@ def main(argv=None):
     ap.add_argument("--dirs", nargs="*", default=())
     ap.add_argument("--drops", nargs="*", default=())
     ap.add_argument("--column", default=TR.NM.TARGET_COLUMN)
+    ap.add_argument("--population", default="trainer", choices=POPULATIONS)
     a = ap.parse_args(argv)
     dirs, dls = list(a.dirs), list(a.drops)
     if a.stage_in:
@@ -275,14 +303,14 @@ def main(argv=None):
         raise SystemExit("il_cells: no records")
     W = TR.solver_weights()
     rows, summary = run(recs, W["w"], a.out, a.column, read_drops(dls), a.done,
-                        dict(solver_weights_sha256_all=W["sha256_all"]))
+                        dict(solver_weights_sha256_all=W["sha256_all"]), a.population)
     for r in rows:
         print("%-8s %-9s %-5s %-3s %d  n %5d  share %.4f  med |e|/|d| %.4g  med q_phi %.3f  dropped %d%s" % (
             r["flow"], r["member"], r["size"], r["pass"], r["third"], r["records"], r["share_zero_loss"],
             r["median_leftover_over_update"], r["median_q_phi"], r["dropped_exact_root"],
             "  <== ABOVE HALF (s8d)" if r["rebalance_trigger"] else ""))
-    print("[il_cells] %d records, %d cells, share sum %.12f, trigger fired: %s. STOP: table written to %s; S. decides "
-          "on rebalancing." % (summary["records"], summary["cells"], summary["share_sum"],
+    print("[il_cells] %d records, %d cells, share sum %.12f, trigger fired: %s. Table written to %s (nothing "
+          "rebalanced here; Sanaa 12 Nov: the job continues with the default rule)." % (summary["records"], summary["cells"], summary["share_sum"],
                                summary["rebalance_trigger_fired"], a.out), flush=True)
     return summary
 

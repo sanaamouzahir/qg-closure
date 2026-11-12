@@ -16,6 +16,7 @@ with a net record + step / t_step / rho / cell (the fixture), drops in <stage2>/
     unprojected and NOT made worse once projected (the projection is applied in the score).
 (6) made-worse counts per cell, new net vs generating net = a hand count (independent projection + independent norm).
 (7) the table writer: CSV rows = cells, summary JSON.
+(9) stage helpers: one-line JSONL drop log, select_filter, the il_train population hook (stub).
 (8) contract / stage: record_scalars-made records: derived cell = the record's own 'cell'; stage 3 waits for
     stage2/DONE.json, reads drops.jsonl into the cells, writes stage3/DONE.json last; shares = hand."""
 import json
@@ -384,6 +385,46 @@ def test_contract_stage(tmp):
           % sorted({r["size"] for r in rows}))
 
 
+def test_stage_helpers(tmp):
+    """(9) drop logs: a ONE-line JSONL (parses as a single JSON object) counts as one drop (the smoke caught it), a
+    list and {'drops': [...]} too; il_accept.select_filter = step % every == offset by hand; the 'il_train' population
+    routes through il_train.eligible / loopified (a stub module here: the wiring, not H1's rule)"""
+    import types
+    e = dict(case="KHr_64", v2kind="att", h=0.02, dt=0.02, k=2, third=0)
+    for name, txt in (("one.jsonl", json.dumps(e) + "\n"), ("two.jsonl", json.dumps(e) + "\n" + json.dumps(e) + "\n"),
+                      ("list.json", json.dumps([e, e, e])), ("dict.json", json.dumps(dict(drops=[e])))):
+        p = os.path.join(tmp, name)
+        with open(p, "w") as fh:
+            fh.write(txt)
+        want = {"one.jsonl": 1, "two.jsonl": 2, "list.json": 3, "dict.json": 1}[name]
+        check(len(IC.read_drops([p])) == want, "read_drops %s: %d" % (name, len(IC.read_drops([p]))))
+    recs = [("p%d" % s, dict(step=s)) for s in range(23)]
+    got = [sc["step"] for _f, sc in IA.select_filter(recs, 5, 0)]
+    check(got == [0, 5, 10, 15, 20], "select_filter every 5 offset 0: %s" % got)
+    check([sc["step"] for _f, sc in IA.select_filter(recs, 5, 2)] == [2, 7, 12, 17, 22], "select_filter offset 2")
+    calls = []
+    stub = types.ModuleType("il_train")
+    stub.eligible = lambda sc, col, oolf: (calls.append((col, oolf)) or (sc.get("ok", True), "stub"))
+    stub.loopified = lambda sc: dict(sc, _loopified=True)
+    old = sys.modules.get("il_train")
+    sys.modules["il_train"] = stub
+    try:
+        u, v = IC.population("il_train")
+        check(u(dict(ok=False), "y_fd_tight") == (False, "stub") and calls[-1] == ("y_fd_tight", "none"),
+              "il_train population: eligible called with the column and IL_OOL_FILTER default 'none'")
+        check(v(dict(a=1)).get("_loopified") is True, "il_train population: loopified view")
+    finally:
+        if old is None:
+            del sys.modules["il_train"]
+        else:
+            sys.modules["il_train"] = old
+    try:
+        IC.population("nope")
+        check(False, "unknown population accepted")
+    except ValueError:
+        check(True, "")
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="il_cells_test_")
     try:
@@ -392,6 +433,7 @@ def main():
         test_projection()
         test_accept(tmp)
         test_contract_stage(tmp)
+        test_stage_helpers(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("test_il_cells: %d passed, %d failed" % (NPASS[0], len(FAILS)), flush=True)
