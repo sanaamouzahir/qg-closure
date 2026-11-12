@@ -13,7 +13,7 @@ What it measures, per fallback piece (the one-step member, Pade (2,3) denominato
                Check A: RK3 h_RK3/4 against h_RK3/8 on 10 pieces (5 per case, sizes spread): |u_ref4 - u_ref8| vs e_piece.
                Check B (record only): on up to 2 pieces per case that start at a stored-grid level (depth 0, first half,
                whole c), u0 vs RefSweep.at(c) and u_ref vs RefSweep.at(c + size): bit-exact expected.
-  (2) saved    arm A's saved WHOLE steps (the recorder's format, see load_saved_step): every piece (accepted or rejected),
+  (2) saved    arm A's saved WHOLE steps (the recorder's format, see saved_layout): every piece (accepted or rejected),
                the same reference from its start state; e_prod = ||u1 - u_ref||, u1 = the accepted state (accepted) or
                the last iterate (rejected).  Production error of the piece (truncation + leftover at the stop).
   (3) hermite  on the saved steps only, labelled "reconstructed" (pstop_coderead_1to4_20261111/REPORT.txt section 2(b);
@@ -39,7 +39,9 @@ Commands
   python -B ref_pieces.py report --out O                                      (4) csv + md (no jax)
 Environment (jax commands): G10P_SRC_OUT / G10P_SRC_WORK (run_ltj2 OUT / WORK, READ ONLY: the smooth-flux record the
 case wiring and check B read), as for the generator.  Outputs: O/ref/... only.
-Exit: 0 ok; 1 a piece raised (its .err.json kept, a rerun retries it); 2 refused (missing inputs); 3 non-finite result."""
+Exit: 0 ok; 1 a piece raised (its .err.json kept, a rerun retries it); 2 refused (missing inputs); 3 non-finite result;
+      5 a reference check FAILED (check A: |u_ref4 - u_ref8| > 0.1 e_piece; check B: start or end not bit-exact on the
+        stored grid) -- every result is still written, the report opens with a WARNING line per failed check."""
 import argparse
 import glob
 import json
@@ -62,7 +64,8 @@ REFCHECK_PER_CASE = 2                    # check B
 LAW_WIN = 300.0                          # h_RK3, the window of the fitted law (piece_pass_validity valid.py WIN)
 LAW_MIN = 3
 HERM_CONST = 1.0 / 30.0                  # local error of the one-step member = (h/30) E^-1 gamma (coderead 2(b))
-H8_OK = 0.1                              # check A verdict: |u_ref4 - u_ref8| <= 0.1 e_piece (record only)
+H8_OK = 0.1                              # check A verdict: |u_ref4 - u_ref8| <= 0.1 e_piece
+RC_CHECK = 5                             # rc of run / report when a reference check failed (check A or B)
 
 # fitted production norm weights (nn2_highq_failure_investigation_20261111/tables/scheme_norm_weights.json; record-only
 # cross-check of case.prob.w)
@@ -354,48 +357,168 @@ def run_loop(items, out, stage, case, work, log=say):
 
 
 # ------------------------------------------------------------------------------------------------ saved steps (format)
-SAVED_U1_KEYS = ("u_acc", "u_accepted", "u_last", "u_end", "u")
+# The recorder's REAL layout, read from its code (nof_core.StepSaver.end, diag-recorder-20261111 e7623a7f / a81acfca, the
+# code of the job tree 5e7cde3e; nof.py arm_dir + run): <out>/<case>/N<NNNN>/<arm>/saved_states/ holds one step_XXXX.npz
+# per saved whole step and ONE index.csv (one row per saved array, appended step by step).  Arrays: S_<k> = the step's
+# macro history (S_u = u_n, S_um = u_(n-1), S_uq = u_(n-2), S_f, S_fm, S_fq, S_Jf; rhem3's S dict), out_u = the accepted
+# output, and per solve j of the step: sJJ_u0 (piece: its start state; full attempt: the PREDICTOR, its start is S_u),
+# sJJ_uP (pieces only: the initial iterate), sJJ_last (ok: the returned state; failed: the last pass's u_k + D_k).
+# 'solve' = the recorder's run-global solve id (= solves.csv / passes.csv 'solve'); 'step' = its step index.
+SAVED_INDEX_COLS = ("step", "t", "file", "name", "role", "solve", "j", "kind", "attempt", "depth", "h", "t0", "parent",
+                    "ok", "accepted", "npass", "reason", "shape", "dtype")          # StepSaver.end 'cols', verbatim
+_IDX_INT = ("step", "solve", "j", "depth", "parent", "ok", "accepted", "npass")
+_IDX_FLOAT = ("t", "h", "t0")
+_IDX_TEXT = ("file", "name", "role", "kind", "attempt", "reason", "shape", "dtype")
+assert sorted(_IDX_INT + _IDX_FLOAT + _IDX_TEXT) == sorted(SAVED_INDEX_COLS)
 
 
-def load_saved_step(step_dir, np):
-    """ONE saved whole step of the recorder.  ASSUMED format (adapter: the only place to change when the recorder's
-    READY.txt states another): <step_dir>/step.json = {case, step, t_n, dt, pieces: [{id, t0, h, depth, parent,
-    accepted, reason, nu?, file}], macro_file}; piece npz: u0 + one of SAVED_U1_KEYS (accepted state / last iterate);
-    macro npz: u_n, u_m (= u_(n-1)) [, u_q].  Returns (meta, macro, pieces) with arrays as float64 numpy"""
-    sj = rjson(os.path.join(step_dir, "step.json"))
-    macro = None
-    if sj.get("macro_file"):
-        z = np.load(os.path.join(step_dir, sj["macro_file"]))
-        um = z["u_m"] if "u_m" in z.files else (z["u_nm1"] if "u_nm1" in z.files else None)
-        macro = dict(t_n=float(sj["t_n"]), dt=float(sj["dt"]), u_n=np.asarray(z["u_n"], dtype=np.float64),
-                     u_m=None if um is None else np.asarray(um, dtype=np.float64))
-    pieces = []
-    for p in sj["pieces"]:
-        pieces.append(dict(p, t0=float(p["t0"]), h=float(p["h"]), accepted=bool(p["accepted"]),
-                           path=os.path.join(step_dir, p["file"])))
-    return sj, macro, pieces
+def _idx_val(col, s):
+    """one index.csv cell by its declared type (the recorder writes None as '', floats by repr, ints / bools as text)"""
+    s = "" if s is None else str(s).strip()
+    if s in ("", "None"):
+        return None
+    if col in _IDX_TEXT:
+        return s
+    if s in ("True", "False"):
+        return int(s == "True")
+    if col in _IDX_INT:
+        v = float(s)
+        if v != int(v):
+            raise ValueError("index.csv %s = %r is not an integer" % (col, s))
+        return int(v)
+    return float(s)
 
 
-def load_piece_arrays(path, np):
-    z = np.load(path)
-    k1 = next((k for k in SAVED_U1_KEYS if k in z.files), None)
-    if "u0" not in z.files or k1 is None:
-        raise KeyError("%s: needs u0 and one of %s (has %s)" % (path, SAVED_U1_KEYS, z.files))
-    return np.asarray(z["u0"], dtype=np.float64), np.asarray(z[k1], dtype=np.float64), k1
+def read_saved_index(path):
+    """index.csv -> typed rows; the header must be exactly the recorder's column list (refused otherwise)"""
+    import csv
+    with open(path, newline="", encoding="utf-8") as fh:
+        rd = csv.DictReader(fh)
+        hdr = tuple(rd.fieldnames or ())
+        if hdr != SAVED_INDEX_COLS:
+            raise ValueError("%s: header %s != the recorder's StepSaver columns %s" % (path, hdr, SAVED_INDEX_COLS))
+        return [{c: _idx_val(c, r.get(c)) for c in SAVED_INDEX_COLS} for r in rd]
 
 
-def saved_items(root, case):
-    """every piece of every saved step of the case: items {key, step_dir, piece id, h}"""
-    items = []
-    for sj in sorted(glob.glob(os.path.join(root, "**", "step.json"), recursive=True)):
-        d = rjson(sj)
-        if d.get("case") != case:
+def saved_layout(sdir):
+    """ONE saved_states folder -> {step: dict(step, t, file, path, macro {k: array name}, out, solves {solve id: dict(
+    solve, j, kind, attempt, depth, h, t0, parent, ok, accepted, npass, reason, arrays {u0 | uP | last: array name})})}"""
+    steps = {}
+    for r in read_saved_index(os.path.join(sdir, "index.csv")):
+        st = steps.setdefault(r["step"], dict(step=r["step"], t=r["t"], file=r["file"], path=os.path.join(sdir, r["file"]),
+                                              macro={}, out=None, solves={}))
+        if (st["t"], st["file"]) != (r["t"], r["file"]):
+            raise ValueError("%s step %s: t / file differ between index rows" % (sdir, r["step"]))
+        nm = r["name"]
+        if r["solve"] is None:                               # macro history / output rows
+            if nm and nm.startswith("S_"):
+                st["macro"][nm[2:]] = nm
+            elif nm == "out_u":
+                st["out"] = nm
             continue
-        sd = os.path.dirname(sj)
-        for p in d["pieces"]:
-            items.append(dict(key="%s__p%03d" % (os.path.basename(sd), int(p["id"])), step_dir=sd, pid=int(p["id"]),
-                              h=float(p["h"])))
+        sv = st["solves"].setdefault(r["solve"], {c: r[c] for c in ("solve", "j", "kind", "attempt", "depth", "h", "t0",
+                                                                    "parent", "ok", "accepted", "npass", "reason")})
+        sv.setdefault("arrays", {})
+        if nm:
+            pre, _, role = nm.partition("_")
+            if pre != "s%02d" % r["j"] or role not in ("u0", "uP", "last"):
+                raise ValueError("%s step %s: array %r does not belong to solve %s (j %s)" % (sdir, r["step"], nm,
+                                                                                               r["solve"], r["j"]))
+            sv["arrays"][role] = nm
+    return steps
+
+
+def saved_case_dirs(root, case, arm):
+    """the saved_states folders of (case, arm) under root: <..>/<case>/N<NNNN>/<arm>/saved_states (nof.py arm_dir; the
+    smoke folder '<arm>_smoke' and every other arm never match) -> [(sdir, N folder name)]"""
+    out = []
+    for p in sorted(glob.glob(os.path.join(root, "**", "saved_states", "index.csv"), recursive=True)):
+        sdir = os.path.dirname(p)
+        adir = os.path.dirname(sdir)
+        ndir = os.path.dirname(adir)
+        if os.path.basename(adir) != arm or os.path.basename(os.path.dirname(ndir)) != case:
+            continue
+        out.append((sdir, os.path.basename(ndir)))
+    return out
+
+
+def saved_items(root, case, arm="A"):
+    """every fallback PIECE (accepted and rejected) of every saved whole step of (case, arm): items {key, sdir, nfold,
+    step, solve, h}; key = <N folder>__step_XXXX__sNNNNN (solve = the recorder's solve id)"""
+    items = []
+    for sdir, nfold in saved_case_dirs(root, case, arm):
+        lay = saved_layout(sdir)
+        for i in sorted(lay):
+            for sid in sorted(lay[i]["solves"]):
+                sv = lay[i]["solves"][sid]
+                if sv["kind"] != "piece":
+                    continue
+                items.append(dict(key="%s__step_%04d__s%05d" % (nfold, i, sid), sdir=sdir, nfold=nfold, step=i, solve=sid,
+                                  h=float(sv["h"])))
     return items
+
+
+def step_dt(st):
+    """the step's dt = the h of its full attempts (every saved step begins with one; all carry the step's dt)"""
+    hs = sorted({float(sv["h"]) for sv in st["solves"].values() if sv["kind"] == "full"})
+    if len(hs) > 1:
+        raise ValueError("step %s: full attempts with different h %s" % (st["step"], hs))
+    return hs[0] if hs else None
+
+
+def saved_piece_row(cx, it, st, z, arm, case):
+    """parts (2) + (3) on ONE saved piece (st = saved_layout()[step], z = its npz).  cx: norm(a) (the solver's own norm),
+    finite(a), ref(u0, h), prob (f, jvp, Lmake), einv_at(uL, h), h_rk3, t0, np, jnp.
+    nu_state = 1 + |u^P| in the solver norm, recomputed from the SAVED initial iterate (rhem3 _onestep_1d_solve:
+    nu = 1 + p.norm(u_P), the nu its _piece_v3 floor reads).  The log's nu (floor_thr / floor) is the independent source
+    postrun_diag checks it against."""
+    np, jnp = cx.np, cx.jnp
+    sv = st["solves"][it["solve"]]
+    ar = sv["arrays"]
+    h, t0 = float(sv["h"]), float(sv["t0"])
+    row = dict(stage="saved", arm=arm, case=case, N=it.get("nfold"), step=st["step"], solve=sv["solve"], piece=sv["solve"],
+               j=sv["j"], kind=sv["kind"], depth=sv["depth"], parent=sv["parent"], ok=sv["ok"],
+               accepted=bool(sv["accepted"]), reason=sv["reason"], npass=sv["npass"], h=h, t0=t0, h_rk3=cx.h_rk3,
+               size=h / cx.h_rk3, c_piece=(t0 - cx.t0) / cx.h_rk3, c_step=(float(st["t"]) - cx.t0) / cx.h_rk3,
+               step_file=st["file"])
+    if "uP" not in ar or "u0" not in ar:
+        raise KeyError("step %s solve %s: piece without u0 / uP arrays (%s)" % (st["step"], sv["solve"], sorted(ar)))
+    nu = 1.0 + cx.norm(jnp.asarray(np.asarray(z[ar["uP"]], dtype=np.float64)))
+    row.update(nu_state=nu, nu_state_src="1 + norm(saved u^P) (rhem3 piece nu)")
+    if "last" not in ar:
+        row.update(e_prod=None, u1_key=None, finite=math.isfinite(nu), herm_label="reconstructed",
+                   herm_skip="no iterate saved (failed before its first pass)")
+        return row
+    u0 = jnp.asarray(np.asarray(z[ar["u0"]], dtype=np.float64))
+    u1 = jnp.asarray(np.asarray(z[ar["last"]], dtype=np.float64))
+    ur, n, sub = cx.ref(u0, h)
+    e = cx.norm(u1 - ur)
+    row.update(n_sub=n, u1_key=ar["last"], e_prod=e, e_over_nu_state=e / nu, du_piece=cx.norm(ur - u0),
+               finite=cx.finite(ur) and cx.finite(u1) and math.isfinite(e) and math.isfinite(nu))
+    # (3) the Hermite estimate, reconstructed (drives nothing)
+    dt = step_dt(st)
+    um = st["macro"].get("um")
+    macro = dict(t_n=float(st["t"]), dt=dt, u_m=um) if (dt is not None and um is not None) else None
+    acc = [(float(q["t0"]), float(q["h"]), q["arrays"]["u0"], str(q["solve"])) for q in st["solves"].values()
+           if q["kind"] == "piece" and q["accepted"] and q["solve"] != sv["solve"] and "u0" in q["arrays"]]
+    up, tp, src = prev_level(t0, h, macro, acc)
+    row.update(herm_label="reconstructed", herm_prev=src)
+    if up is None:
+        row.update(herm_r=None, e_herm_noE=None, e_herm_E=None, herm_skip=src)
+        return row
+    r = (t0 - tp) / h
+    w = hermite_weights(r)
+    um_ = jnp.asarray(np.asarray(z[up], dtype=np.float64))
+    fm, f0, f1 = cx.prob.f(um_, tp), cx.prob.f(u0, t0), cx.prob.f(u1, t0 + h)
+    Jf0, Jf1 = cx.prob.jvp(u0, f0), cx.prob.jvp(u1, f1)
+    a_f, a_u = hermite_parts(w, h, um_, u0, u1, fm, f0, f1, Jf0, Jf1)
+    L, einv = cx.einv_at(u1, h)
+    gamma = a_f - L.apply(a_u)
+    e0, e1 = hermite_estimate(h, gamma, cx.norm, einv)
+    row.update(herm_r=r, herm_weights=w, herm_L_at="u1 (the piece result)", herm_Jf="exact (prob.jvp)",
+               e_herm_noE=e0, e_herm_E=e1, ratio_herm_noE=(e0 / e if e > 0 else None),
+               ratio_herm_E=(e1 / e if e > 0 else None), gamma_norm=cx.norm(gamma))
+    return row
 
 
 # ------------------------------------------------------------------------------------------------ jax side
@@ -460,6 +583,26 @@ class Ctx:
             w2, _ = L.solve(R3.G2, v, h)
             return R3.C1 * w1 + 2.0 * jnp.real(R3.C2 * w2)
         return L, einv
+
+
+def check_failures(out, case=None):
+    """the failed reference checks among the check markers (of one case, or all): check A verdict != OK (reference not
+    converged enough, or e_piece = 0 so the test cannot pass); check B start or end not bit-exact (a skipped piece, off
+    the quarter-h_RK3 grid, is not a failure).  -> list of WARNING texts"""
+    bad = []
+    for r in _markers(out, "checks"):
+        if case is not None and r.get("case") != case:
+            continue
+        if r.get("stage") == "h8" and r.get("verdict") != "OK":
+            bad.append("check A (h_RK3/4 vs h_RK3/8) FAILED on %s %s: |u4 - u8| = %s, e(h/4) = %s, ratio %s > %g (%s)" % (
+                r.get("case"), r.get("key"), _fmt(r.get("d48")), _fmt(r.get("e4")), _fmt(r.get("d48_over_e4")), H8_OK,
+                r.get("verdict")))
+        elif r.get("stage") == "refcheck" and not r.get("skipped") and not (r.get("u0_bit_exact") and
+                                                                              r.get("uref_bit_exact")):
+            bad.append("check B (stored grid) FAILED on %s %s: u0 bit-exact %s (max %s), u_ref bit-exact %s (max %s)" % (
+                r.get("case"), r.get("key"), r.get("u0_bit_exact"), _fmt(r.get("u0_vs_sweep_maxabs")),
+                r.get("uref_bit_exact"), _fmt(r.get("uref_vs_sweep_maxabs"))))
+    return bad
 
 
 def _cap(items, a, stage):
@@ -528,6 +671,11 @@ def cmd_run(a):
             rB, cB = run_loop([dict(p, key="refcheck_" + p["key"]) for p in rcp], out, "checks", a.case, workB)
             say("check B (stored grid) %s: %s rc %d" % (a.case, cB, rB))
             rc = max(rc, rB)
+        fails = check_failures(out, a.case)
+        for f in fails:
+            say("WARNING " + f)
+        if fails:
+            rc = max(rc, RC_CHECK)
     wjson(refdir(out, "done", "reduced_%s_%d_of_%d.json" % (a.case, a.shard, a.nshard)),
           dict(rc=rc, counts=cnt, utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
     return rc
@@ -535,64 +683,35 @@ def cmd_run(a):
 
 def cmd_saved(a):
     out = a.out
-    items = _cap(shard_of(saved_items(a.saved, a.case), a.shard, a.nshard, cost=lambda p: p["h"]), a, "saved_" + a.arm)
+    items = _cap(shard_of(saved_items(a.saved, a.case, a.arm), a.shard, a.nshard, cost=lambda p: p["h"]), a,
+                 "saved_" + a.arm)
     say("saved %s arm %s shard %d/%d: %d pieces under %s" % (a.case, a.arm, a.shard, a.nshard, len(items), a.saved))
     if not items:
-        say("saved: no step.json of case %s under %s (nothing to do)" % (a.case, a.saved))
+        say("saved: no saved piece of case %s arm %s under %s (<case>/N*/<arm>/saved_states/index.csv)" % (
+            a.case, a.arm, a.saved))
         return 2
     cx = Ctx(a.case)
-    np, jnp = cx.np, cx.jnp
     wjson(refdir(out, "meta", "%s_saved_%s_%d.json" % (a.case, a.arm, a.shard)), cx.meta())
-    cache = {}
-
-    def step_of(sd):
-        if sd not in cache:
-            cache.clear()
-            cache[sd] = load_saved_step(sd, np)
-        return cache[sd]
-
-    def work(it):
-        sj, macro, pieces = step_of(it["step_dir"])
-        p = next(q for q in pieces if int(q["id"]) == it["pid"])
-        u0n, u1n, k1 = load_piece_arrays(p["path"], np)
-        u0, u1 = jnp.asarray(u0n), jnp.asarray(u1n)
-        h, t0 = p["h"], p["t0"]
-        ur, n, sub = cx.ref(u0, h)
-        e = cx.norm(u1 - ur)
-        row = dict(stage="saved", arm=a.arm, case=a.case, step=sj.get("step"), step_dir=os.path.basename(it["step_dir"]),
-                   sid=os.path.basename(it["step_dir"]), piece=p["id"], depth=p.get("depth"), parent=p.get("parent"),
-                   accepted=p["accepted"], reason=p.get("reason"), nu=p.get("nu"), h=h, t0=t0, h_rk3=cx.h_rk3,
-                   size=h / cx.h_rk3, c_piece=(t0 - cx.t0) / cx.h_rk3,
-                   c_step=((macro["t_n"] - cx.t0) / cx.h_rk3) if macro else (t0 - cx.t0) / cx.h_rk3,
-                   n_sub=n, u1_key=k1, e_prod=e, e_over_nu=(e / float(p["nu"]) if p.get("nu") else None),
-                   du_piece=cx.norm(ur - u0), finite=cx.finite(ur) and cx.finite(u1) and math.isfinite(e))
-        # (3) the Hermite estimate, reconstructed (drives nothing)
-        acc = [(q["t0"], q["h"], q, str(q["id"])) for q in pieces if q["accepted"] and int(q["id"]) != int(p["id"])]
-        up, tp, src = prev_level(t0, h, macro, acc)
-        if isinstance(up, dict):                               # an accepted piece: its start state
-            up = load_piece_arrays(up["path"], np)[0]
-        row.update(herm_label="reconstructed", herm_prev=src)
-        if up is None:
-            row.update(herm_r=None, e_herm_noE=None, e_herm_E=None, herm_skip=src)
-            return row
-        r = (t0 - tp) / h
-        w = hermite_weights(r)
-        um = jnp.asarray(up)
-        fm, f0, f1 = cx.prob.f(um, tp), cx.prob.f(u0, t0), cx.prob.f(u1, t0 + h)
-        Jf0, Jf1 = cx.prob.jvp(u0, f0), cx.prob.jvp(u1, f1)
-        a_f, a_u = hermite_parts(w, h, um, u0, u1, fm, f0, f1, Jf0, Jf1)
-        L, einv = cx.einv_at(u1, h)
-        gamma = a_f - L.apply(a_u)
-        e0, e1 = hermite_estimate(h, gamma, cx.norm, einv)
-        row.update(herm_r=r, herm_weights=w, herm_L_at="u1 (the piece result)", herm_Jf="exact (case.prob.jvp)",
-                   e_herm_noE=e0, e_herm_E=e1, ratio_herm_noE=(e0 / e if e > 0 else None),
-                   ratio_herm_E=(e1 / e if e > 0 else None), gamma_norm=cx.norm(gamma))
-        return row
-    rc, cnt = run_loop(items, out, "saved_" + a.arm, a.case, work)
+    rc, cnt = run_loop(items, out, "saved_" + a.arm, a.case, saved_worker(cx, a.arm, a.case))
     say("saved %s arm %s shard %d: %s rc %d" % (a.case, a.arm, a.shard, cnt, rc))
     wjson(refdir(out, "done", "saved_%s_%s_%d_of_%d.json" % (a.arm, a.case, a.shard, a.nshard)),
           dict(rc=rc, counts=cnt, utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
     return rc
+
+
+def saved_worker(cx, arm, case):
+    """work(item) for run_loop: the layout of each saved_states folder and the current step's npz are cached"""
+    lays, npz = {}, {}
+
+    def work(it):
+        if it["sdir"] not in lays:
+            lays[it["sdir"]] = saved_layout(it["sdir"])
+        st = lays[it["sdir"]][it["step"]]
+        if npz.get("path") != st["path"]:
+            npz.clear()
+            npz.update(path=st["path"], z=cx.np.load(st["path"]))
+        return saved_piece_row(cx, it, st, npz["z"], arm, case)
+    return work
 
 
 # ------------------------------------------------------------------------------------------------ report (stdlib)
@@ -631,9 +750,20 @@ def _cells(rows, keyf, val):
     return tab
 
 
+# saved_<arm>_pieces.csv (postrun_diag --hermite reads it): 'solve' = the recorder's solve id (join key with step and
+# case), nu_state = 1 + |u^P| recomputed from the saved state (absolute e values; postrun divides by the LOG's nu)
+SAVED_REPORT_COLS = ["key", "arm", "case", "N", "step", "solve", "piece", "j", "kind", "depth", "parent", "ok", "accepted",
+                     "reason", "npass", "h", "size", "t0", "c_piece", "c_step", "nu_state", "nu_state_src", "n_sub",
+                     "u1_key", "e_prod", "e_over_nu_state", "herm_label", "herm_prev", "herm_skip", "herm_r",
+                     "e_herm_noE", "e_herm_E", "ratio_herm_noE", "ratio_herm_E", "C_law", "e_law", "ratio_law", "e_lag",
+                     "ratio_lag", "lag_src", "finite", "wall_s"]
+
+
 def cmd_report(a):
     out = a.out
     md = ["# Task R: piece reference errors (record only; drives nothing)", ""]
+    fails = check_failures(out)
+    md += ["WARNING: " + f for f in fails] + ([""] if fails else [])
     plan = rjson(refdir(out, "plan_reduced.json")) if os.path.exists(refdir(out, "plan_reduced.json")) else None
     red = _markers(out, "reduced")
     errs = len(glob.glob(refdir(out, "reduced", "*", "*.err.json")))
@@ -696,19 +826,15 @@ def cmd_report(a):
         arm = os.path.basename(arm_dir)[len("saved_"):]
         sv = _markers(out, "saved_" + arm)
         sq = {}
-        for r in sv:
-            r["key"] = "%s__p%03d" % (r["sid"], int(r["piece"]))
+        for r in sv:                                         # key = the marker's (N folder, step, recorder solve id)
             r["c_law_at"] = r["c_step"]
-            sq.setdefault(r["case"], []).append(r)
+            r["sid"] = r["step"]
+            sq.setdefault((r["case"], str(r.get("N"))), []).append(r)
         for k in sq:
-            sq[k].sort(key=lambda r: (r["c_step"], int(r["piece"])))       # solve order: step, then piece id
+            sq[k].sort(key=lambda r: (int(r["step"]), int(r["solve"])))   # solve order: step, then the recorder's id
             add_law_lag(sq[k], "e_prod")
         rows = [r for k in sorted(sq) for r in sq[k]]
-        _csv(refdir(out, "report", "saved_%s_pieces.csv" % arm), rows,
-             ["key", "arm", "case", "step", "piece", "depth", "parent", "accepted", "reason", "h", "size", "t0", "c_piece",
-              "nu", "n_sub", "u1_key", "e_prod", "e_over_nu", "herm_label", "herm_prev", "herm_r", "e_herm_noE",
-              "e_herm_E", "ratio_herm_noE", "ratio_herm_E", "C_law", "e_law", "ratio_law", "e_lag", "ratio_lag",
-              "lag_src", "finite", "wall_s"])
+        _csv(refdir(out, "report", "saved_%s_pieces.csv" % arm), rows, SAVED_REPORT_COLS)
         md += ["", "## (2)+(3) arm %s saved steps: e_prod = |u1 - u_ref| (u1 = accepted state / last iterate); Hermite "
                    "estimate RECONSTRUCTED (drives nothing)" % arm, "",
                "| case | depth | accepted | n | e_prod med | herm noE / e med (min-max) | herm E / e med (min-max) | "
@@ -725,8 +851,11 @@ def cmd_report(a):
     md += ["", "Medians in these tables are cell summaries for diagnosis; the per-piece csv files are the result."]
     with open(refdir(out, "report", "REF_PIECES.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(md) + "\n")
-    say("report: %d reduced pieces (%d failed), %d checks -> %s" % (len(red), errs, len(chk), refdir(out, "report")))
-    return 0
+    say("report: %d reduced pieces (%d failed), %d checks (%d FAILED) -> %s" % (len(red), errs, len(chk), len(fails),
+                                                                           refdir(out, "report")))
+    for f in fails:
+        say("WARNING " + f)
+    return RC_CHECK if fails else 0
 
 
 def cmd_plan(a):

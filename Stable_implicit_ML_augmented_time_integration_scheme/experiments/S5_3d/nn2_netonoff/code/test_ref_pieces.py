@@ -7,7 +7,8 @@
   (3) resumability: the piece loop with a fault after 2 pieces, rerun computes only the rest, markers unchanged; a
       stale .tmp or a broken marker is not 'done'; an error marker is cleared on success
   (4) plan from fake DONE.json + solve files; the h/8 and stored-grid picks; shard balance
-  (5) the fitted law and the lagged rule; the previous accepted level of a saved piece; the saved-step adapter
+  (5) the fitted law and the lagged rule; the previous accepted level of a saved piece; the saved-step reader (the recorder's
+      npz + index.csv layout, nof_core.StepSaver)
 Run: python -B test_ref_pieces.py   (exit 0 = all passed)"""
 import json
 import math
@@ -233,27 +234,61 @@ def t_law_lag():
     check("(5) no accepted level ends at t0 -> none", u is None)
 
 
+# index.csv exactly as nof_core.StepSaver.end writes it (header = its 'cols'; None -> ''; floats by repr), typed by hand
+_INDEX_TXT = """step,t,file,name,role,solve,j,kind,attempt,depth,h,t0,parent,ok,accepted,npass,reason,shape,dtype
+7,1.0,step_0007.npz,S_u,macro history S['u'],,,,,,,,,,,,,[4],float64
+7,1.0,step_0007.npz,S_um,macro history S['um'],,,,,,,,,,,,,[4],float64
+7,1.0,step_0007.npz,out_u,accepted output state of the step,,,,,,,,,,,,,[4],float64
+7,1.0,step_0007.npz,s00_u0,initial iterate (full attempt: the predictor; its start state is S_u),41,0,full,main,0,0.4,,,0,0,6,rate_gt1,[4],float64
+7,1.0,step_0007.npz,s00_last,last iterate u_k + D_k (failed solve),41,0,full,main,0,0.4,,,0,0,6,rate_gt1,[4],float64
+7,1.0,step_0007.npz,s01_u0,piece start state u0,42,1,piece,,0,0.2,1.0,41,0,0,5,piece: pass rate 1.03 > 1,[4],float64
+7,1.0,step_0007.npz,s01_uP,piece initial iterate uP,42,1,piece,,0,0.2,1.0,41,0,0,5,piece: pass rate 1.03 > 1,[4],float64
+7,1.0,step_0007.npz,s01_last,last iterate u_k + D_k (failed solve),42,1,piece,,0,0.2,1.0,41,0,0,5,piece: pass rate 1.03 > 1,[4],float64
+7,1.0,step_0007.npz,s02_u0,piece start state u0,43,2,piece,,1,0.1,1.0,42,1,1,4,floor,[4],float64
+7,1.0,step_0007.npz,s02_uP,piece initial iterate uP,43,2,piece,,1,0.1,1.0,42,1,1,4,floor,[4],float64
+7,1.0,step_0007.npz,s02_last,last iterate (returned state),43,2,piece,,1,0.1,1.0,42,1,1,4,floor,[4],float64
+"""
+
+
 def t_saved_adapter():
+    """the recorder's layout <case>/N<NNNN>/<arm>/saved_states/{step_XXXX.npz, index.csv} (nof_core.StepSaver)"""
     d = tempfile.mkdtemp()
     try:
-        sd = os.path.join(d, "KHr_64", "step_0007")
-        os.makedirs(sd)
-        np.savez(os.path.join(sd, "macro.npz"), u_n=np.ones(4), u_m=np.zeros(4))
-        np.savez(os.path.join(sd, "p0.npz"), u0=np.ones(4), u_last=2 * np.ones(4))
-        np.savez(os.path.join(sd, "p1.npz"), u0=np.ones(4), u_acc=3 * np.ones(4))
-        json.dump(dict(case="KHr_64", step=7, t_n=1.0, dt=0.4, macro_file="macro.npz",
-                       pieces=[dict(id=0, t0=1.0, h=0.2, depth=0, parent=None, accepted=False, reason="q>1", file="p0.npz"),
-                               dict(id=1, t0=1.0, h=0.1, depth=1, parent=0, accepted=True, reason="floor", file="p1.npz")]),
-                  open(os.path.join(sd, "step.json"), "w"))
-        it = R.saved_items(d, "KHr_64")
-        check("(5) saved adapter: items of the case (%s)" % [x["key"] for x in it], [x["key"] for x in it] ==
-              ["step_0007__p000", "step_0007__p001"] and R.saved_items(d, "TGVL_64") == [])
-        sj, mac, pcs = R.load_saved_step(sd, np)
-        u0, u1, k = R.load_piece_arrays(pcs[1]["path"], np)
-        check("(5) saved adapter: macro + piece arrays (accepted -> u_acc)", mac["u_m"] is not None and k == "u_acc" and
-              float(u1[0]) == 3.0 and u0.dtype == np.float64)
-        k0 = R.load_piece_arrays(pcs[0]["path"], np)[2]
-        check("(5) saved adapter: rejected -> last iterate key", k0 == "u_last")
+        for arm in ("A", "A_smoke", "C1"):
+            sd = os.path.join(d, "KHr_64", "N0080", arm, "saved_states")
+            os.makedirs(sd)
+            with open(os.path.join(sd, "index.csv"), "w", newline="", encoding="utf-8") as fh:
+                fh.write(_INDEX_TXT.replace("\n", "\r\n"))          # csv.DictWriter writes CRLF
+            arrs = dict(S_u=np.ones(4), S_um=np.zeros(4), out_u=3 * np.ones(4), s00_u0=np.ones(4), s00_last=np.ones(4),
+                        s01_u0=np.ones(4), s01_uP=2 * np.ones(4), s01_last=np.ones(4), s02_u0=np.ones(4),
+                        s02_uP=np.ones(4), s02_last=3 * np.ones(4))
+            np.savez(os.path.join(sd, "step_0007.npz"), **arrs)
+        it = R.saved_items(d, "KHr_64", "A")
+        check("(5) saved adapter: pieces of (case, arm) only, keyed by the recorder's solve id (%s)" % [x["key"] for x in it],
+              [x["key"] for x in it] == ["N0080__step_0007__s00042", "N0080__step_0007__s00043"] and
+              [x["solve"] for x in it] == [42, 43] and R.saved_items(d, "TGVL_64", "A") == [] and
+              len(R.saved_items(d, "KHr_64", "C1")) == 2 and R.saved_items(d, "KHr_64", "B1") == [])
+        lay = R.saved_layout(it[0]["sdir"])
+        st = lay[7]
+        p1, p2, f0 = st["solves"][42], st["solves"][43], st["solves"][41]
+        check("(5) saved adapter: typed index (ints, floats, text, empty -> None)",
+              st["t"] == 1.0 and st["macro"] == {"u": "S_u", "um": "S_um"} and st["out"] == "out_u" and
+              f0["kind"] == "full" and f0["t0"] is None and f0["parent"] is None and f0["attempt"] == "main" and
+              p1["parent"] == 41 and p1["accepted"] == 0 and p1["reason"] == "piece: pass rate 1.03 > 1" and
+              p2["depth"] == 1 and p2["accepted"] == 1 and p2["h"] == 0.1 and p2["npass"] == 4 and
+              p1["arrays"] == {"u0": "s01_u0", "uP": "s01_uP", "last": "s01_last"} and f0["arrays"] == {
+                  "u0": "s00_u0", "last": "s00_last"})
+        check("(5) saved adapter: step dt = the full attempt's h", R.step_dt(st) == 0.4)
+        bad = os.path.join(d, "bad")
+        os.makedirs(bad)
+        with open(os.path.join(bad, "index.csv"), "w", encoding="utf-8") as fh:
+            fh.write(_INDEX_TXT.replace("dtype\n", "dtype,nu\n", 1))
+        try:
+            R.saved_layout(bad)
+            refused = False
+        except ValueError:
+            refused = True
+        check("(5) saved adapter: an index header other than the recorder's columns is refused", refused)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -277,8 +312,38 @@ def t_report():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t_check_failures():
+    """review F2 / F3: a failed check A (h/4 vs h/8) or a check B mismatch (not bit-exact) -> report rc 5 and a WARNING
+    line per failure at the top of REF_PIECES.md; a skipped check B and OK checks -> rc 0, no WARNING"""
+    d = tempfile.mkdtemp()
+    try:
+        out = os.path.join(d, "out")
+
+        def mk(case, key, **kw):
+            R.wjson(R.marker_path(out, "checks", case, key), dict(kw, case=case, key=key, ok=True))
+        mk("KHr_64", "h8_a", stage="h8", size=10.0, n4=40, n8=80, e8=1e-9, e4=1e-9, d48=1e-11, d48_over_e4=0.01, verdict="OK")
+        mk("KHr_64", "refcheck_a", stage="refcheck", u0_bit_exact=True, uref_bit_exact=True)
+        mk("TGVL_64", "refcheck_s", stage="refcheck", skipped="size 3.3 not on the quarter-h_RK3 grid")
+        rc = R.main(["report", "--out", out])
+        md = open(R.refdir(out, "report", "REF_PIECES.md"), encoding="utf-8").read()
+        check("(6) checks OK / skipped: report rc 0, no WARNING (rc %d)" % rc, rc == 0 and "WARNING" not in md)
+        mk("KHr_64", "h8_b", stage="h8", size=20.0, n4=80, n8=160, e8=1e-9, e4=1e-9, d48=5e-10, d48_over_e4=0.5, verdict="REFERENCE NOT CONVERGED ENOUGH")
+        mk("TGVL_64", "refcheck_b", stage="refcheck", u0_bit_exact=True, uref_bit_exact=False, uref_vs_sweep_maxabs=3e-15)
+        rc = R.main(["report", "--out", out])
+        md = open(R.refdir(out, "report", "REF_PIECES.md"), encoding="utf-8").read().splitlines()
+        w = [x for x in md if x.startswith("WARNING:")]
+        check("(6) failed check A + check B mismatch: report rc %d (5), WARNING lines at the top %s" % (rc, w),
+              rc == R.RC_CHECK == 5 and len(w) == 2 and md.index(w[0]) == 2 and "h8_b" in w[0] + w[1] and
+              "refcheck_b" in w[0] + w[1])
+        check("(6) per-case failures (the run's rc): KH 1, TGV 1, all 2",
+              len(R.check_failures(out, "KHr_64")) == 1 and len(R.check_failures(out, "TGVL_64")) == 1 and
+              len(R.check_failures(out)) == 2)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == "__main__":
-    for t in (t_reference, t_hermite, t_resume, t_plan, t_law_lag, t_saved_adapter, t_report):
+    for t in (t_reference, t_hermite, t_resume, t_plan, t_law_lag, t_saved_adapter, t_report, t_check_failures):
         try:
             t()
         except Exception as ex:                                # noqa: BLE001
