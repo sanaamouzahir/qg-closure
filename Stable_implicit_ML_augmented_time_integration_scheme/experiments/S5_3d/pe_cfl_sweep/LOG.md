@@ -124,3 +124,20 @@ probe wrapper) and reuses cgp.py's hfa arm g10p_plain (plain Picard, rhem3 prese
   job's MEASURED peaks x 1.25 (setup 2720, ref 5375, arms 5323 MiB; the job then uses its own measured KH peaks), per-
   process OOM cap decoupled = max(1.25 x declared, 11264 MiB), budget 0.85 of the card, max_procs 16.  Laptop: config
   of phase all, KH = 40 tasks (PK5..PK1), declared as above, caps 11264; comma guard exits 4 with KH set.
+
+## D13. 13 Nov: KH rows 4 and 5 start from the stored production KH state + relax (Sanaa, option b)
+- Why: the RK3 spin-up from u(0) to t0 = 1.6 needs 510k (row 4) / 1.19M (row 5) steps (h_RK3 at u(0) is tiny: hot layer
+  Th = 4), ~0.1 s / step shared -> 12 h / 30 h.  Row 2 is in its SECOND spin-up (k1 = 0.011, 124,678 steps: its trial
+  kappa0 0.0075 missed the Pi target), not a restart.
+- code/pec_relax.py (pec_setup re-bound for PEC_RELAX_LABELS = PK4_64, PK5_64 only): start = the stored production KH
+  state (E4 states KHr_64/output/state.npy, t = 1.6003562338, sha 79ff9fff..., copied pool -> scratch
+  /orcd/scratch/orcd/010/sanaamz/pe_cfl_sweep/inputs/KHr_64_t1.6/ with sha), relax under the row's kappa0 by RK3 on the
+  production f for T_relax = min(0.5, max(0.1, 3 a^2 / alpha_max)), a = 0.03 (>= 3 layer diffusion times, >= 3 shear
+  times), constant dt <= h_RK3 at the stored state (a few thousand steps); kappa0 calibration as pec (second relax at
+  k1 from the same stored state); t0 = 1.6003562338 + T_relax; label 'start: production KH at t0 = 1.6 + relax under
+  kappa0' in every record (start_label) and every table row (pec_report_v5).  Config pec_v3 (= pec_v2 + every task
+  enters via pec_relax.py); body pec_body_v5 (stored start required, sha-checked, refused on the pool) behind the comma
+  guard pec_body_v6; pec4.slurm; CPU preflight pec_dry_relax.slurm (real stored state block-averaged to 16^3, real
+  builder, forced k1, want rc 0).  test_pec_relax 11/11, test_pec_v3 9/9, test_pec_v4 5/5.
+- Switch (keeps the job count): cancel 28964249 and resubmit IN PLACE (same run_KH, same pool): rc markers skip row 1's
+  finished tasks, rows 2 / 3 resume their spin-ups from the last 5000-step checkpoint, rows 4 / 5 take the relax start.
