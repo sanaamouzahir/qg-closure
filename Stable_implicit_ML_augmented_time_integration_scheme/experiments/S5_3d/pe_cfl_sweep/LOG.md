@@ -81,3 +81,18 @@ probe wrapper) and reuses cgp.py's hfa arm g10p_plain (plain Picard, rhem3 prese
   recorded), 2 RK3 steps per spin-up, h_RK3 + Pi + the 6-rung table, setup_dry.json written.  Want rc 0 only; a check of
   setup_dry.json (k1 branch taken, 6 rungs) follows.  mit_quicktest's limit is 15 min, so option (a) was not possible.
   Body-to-preflight runs trimmed to TGV x2 + KH x1 to fit the slot.  test_pec 70/70.
+
+## D9. 13 Nov: /orcd/pool reads hang (main) -> scratch, watchdog, excludes
+- Working roots on SCRATCH: PEC_POOL / case root / OUT must not resolve under /orcd/pool (the body, pec_rcs.slurm and the
+  import check refuse it, exit 4).  Inputs: the sweep reads NO pool data -- parent case files from the deployed tree /
+  $MAIN/experiments (home), its own spun-up starts (written to the scratch case root), no stored production state, no
+  low-q reference reused; the import check also refuses any imported module or parent setup that resolves (symlinks
+  followed) under /orcd/pool.  So nothing had to be copied.  Only the final tables go to PEC_KEEP (pool keep), by a
+  sha-checked, time-bounded copy at the end; Downloads by main.
+- Stall evidence: every task process runs faulthandler (crash tracebacks) + periodic all-thread tracebacks every
+  PEC_TB_EVERY_S (3600 s, the shim) + a heartbeat watchdog (pec.start_watchdog: beats on every observed state, every
+  reference RK3 step, every 100 spin-up steps, every context build; no beat for PEC_STALL_S = 1800 s -> all-thread
+  traceback + exit 75, the scheduler retries).  Import check (900 s) and report (1800 s) under timeout; price tables
+  under timeout 3600 each with -X faulthandler.
+- Exclude (all three slurm files): node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,
+  node4204,node1600.  test_pec 75/75.

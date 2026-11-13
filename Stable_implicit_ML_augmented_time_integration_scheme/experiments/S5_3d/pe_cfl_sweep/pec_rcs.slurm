@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH -p mit_normal_gpu
 #SBATCH --gres=gpu:l40s:1
-#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402
+#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600
 #SBATCH -c 8
 #SBATCH --mem=64G
 #SBATCH --time=05:00:00
@@ -21,6 +21,7 @@ D=${S5_CODE_ROOT:?}
 CD=$D/experiments/S5_3d/pe_cfl_sweep/code
 PY=$MAIN/env/bin/python
 for v in PEC_POOL PEC_OUT_TGV PEC_OUT_KH; do [ -n "${!v:-}" ] || { echo "== STOP: $v is not set"; exit 4; }; done
+for v in PEC_POOL PEC_OUT_TGV PEC_OUT_KH; do case "$(readlink -f ${!v})" in /orcd/pool*) echo "== STOP: $v on /orcd/pool (use scratch)"; exit 4;; esac; done
 export S5_EXPERIMENTS=$MAIN/experiments INTEGRATORS_EXPERIMENTS=$MAIN/experiments HFA_MAIN_ROOT=$MAIN HFA_MAIN_EXPERIMENTS=$MAIN/experiments
 export HFA_MAINCHAIN=$D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256
 export HFA_MAINALL=$D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainall.sha256
@@ -30,12 +31,12 @@ mkdir -p $FOC_LASTFIELD $LTJ_MON $LTJ_DUMP
 trap 'echo "== USR1 $(date): requeue (finished tables are skipped)"; [ -n "${SLURM_JOB_ID:-}" ] && scontrol requeue $SLURM_JOB_ID; exit 0' USR1
 cd "$D"
 $PY -c "import jax; d = jax.devices()[0]; assert 'L40S' in d.device_kind, d.device_kind; print('== GPU', d.device_kind)" || exit 3
-JAX_PLATFORMS=cpu $PY -B $CD/pec.py importcheck > /dev/null 2>&1 || { echo "== STOP: import preflight failed"; exit 4; }
+JAX_PLATFORMS=cpu timeout 900 $PY -B $CD/pec.py importcheck > /dev/null 2>&1 || { echo "== STOP: import preflight failed"; exit 4; }
 fail=0
 for L in $($PY -B $CD/pec_rcs.py rows); do
   case $L in PT*) O=$PEC_OUT_TGV;; *) O=$PEC_OUT_KH;; esac
   t0=$(date +%s)
-  $PY -B $CD/pec_rcs.py table --out "$O" --work "$PEC_POOL/work" --case $L > "$O/log/rcs_table_$L.log" 2>&1 & wait $!; rc=$?
+  timeout 3600 $PY -X faulthandler -B $CD/pec_rcs.py table --out "$O" --work "$PEC_POOL/work" --case $L > "$O/log/rcs_table_$L.log" 2>&1 & wait $!; rc=$?
   echo "== table $L rc $rc $(( $(date +%s) - t0 )) s"; [ $rc = 0 ] || fail=1
 done
 exit $fail

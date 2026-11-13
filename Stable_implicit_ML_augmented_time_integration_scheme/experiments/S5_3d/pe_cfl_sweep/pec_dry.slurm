@@ -4,6 +4,7 @@
 #SBATCH --mem=32G
 #SBATCH --time=00:15:00
 #SBATCH -J pec_dry
+#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600
 # CPU dry run of the CFL x Peclet sweep (../LOG.md).  No GPU.  All writes under PEC_DRY_ROOT:
 #   sbatch -o <PEC_DRY_ROOT>/%x.%j.log --export=ALL,S5_CODE_ROOT=<tree>,PEC_DRY_ROOT=<dir> pec_dry.slurm
 #   A  test_pec.py on ORCD's python (real modules: patches, check_arm on the real rhem3 g10p preset, the grid, the task

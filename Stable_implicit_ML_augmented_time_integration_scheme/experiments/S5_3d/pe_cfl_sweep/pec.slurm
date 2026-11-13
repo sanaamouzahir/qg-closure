@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH -p mit_normal_gpu
 #SBATCH --gres=gpu:l40s:1
-#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402
+#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600
 #SBATCH -c 16
 #SBATCH --mem=128G
 #SBATCH --time=06:00:00

@@ -12,7 +12,8 @@
 #   PEC_OUT     run folder (state/, log/, json/, tables/)
 #   PEC_POOL    pool folder: work/, lastfield/, monitor/, dumps/, cases/, prices/ of this run are made under it
 #   PEC_PHASE   pilot | fill | smoke          PEC_CASES  TGV | KH | TGV,KH
-#   optional: PEC_LABELS (explicit label list: balance two jobs by work), PEC_OLD_PRICES (1: the old exclusive
+#   optional: PEC_KEEP (final tables copied there, sha-checked; may be on the pool), PEC_STALL_S (1800: watchdog),
+#   PEC_TB_EVERY_S (3600: periodic tracebacks), PEC_LABELS (explicit label list: balance two jobs by work), PEC_OLD_PRICES (1: the old exclusive
 #   in-job price table), PEC_MAX_PROCS (12), PEC_BUDGET (0.90), PEC_MARGIN_MIB (2048), PEC_CASE_ROOT (default PEC_POOL/cases: a
 #   later phase points at the pilot's case root to reuse its setups, references are found under the same PEC_POOL/work)
 # USR1 (Slurm, 900 s before the limit): the scheduler is TERMed (no rc for its tasks), requeue, exit 0.
@@ -30,6 +31,11 @@ PY=$MAIN/env/bin/python
 [ -x "$PY" ] || { echo "== STOP: no venv python $PY"; exit 4; }
 need() { [ -n "${!1:-}" ] || { echo "== STOP: job input $1 is not set"; exit 4; }; }
 need PEC_OUT; need PEC_POOL; need PEC_PHASE; need PEC_CASES
+# 13 Nov (main): /orcd/pool reads hung jobs at zero CPU: the working roots must be on scratch (or home), never the pool
+for v in PEC_OUT PEC_POOL PEC_CASE_ROOT; do
+  [ -n "${!v:-}" ] && case "$(readlink -f ${!v} 2>/dev/null || echo ${!v})" in /orcd/pool*) echo "== STOP: $v=${!v} is on /orcd/pool (use scratch)"; exit 4;; esac
+done
+export PEC_STALL_S=${PEC_STALL_S:-1800} PEC_TB_EVERY_S=${PEC_TB_EVERY_S:-3600}
 export S5_EXPERIMENTS=$MAIN/experiments INTEGRATORS_EXPERIMENTS=$MAIN/experiments
 export HFA_MAIN_ROOT=$MAIN HFA_MAIN_EXPERIMENTS=$MAIN/experiments
 export HFA_MAINCHAIN=$D/experiments/S5_3d/halves_fullT_vs_ark3/code/hfa_mainchain.sha256
@@ -59,7 +65,7 @@ if [ -z "${LTJ_NO_GPU_CHECK:-}" ]; then
 fi
 # ---- 2. the in-job import preflight (fresh CPU process: the real import chain of every task)
 cd "$D"
-JAX_PLATFORMS=cpu LTJ_JOB=pec LTJ_CASE_ROOT=$CASEROOT $PY -B $CD/pec.py importcheck > "$OUT/log/importcheck_$SEG.log" 2>&1 \
+JAX_PLATFORMS=cpu LTJ_JOB=pec LTJ_CASE_ROOT=$CASEROOT timeout 900 $PY -X faulthandler -B $CD/pec.py importcheck > "$OUT/log/importcheck_$SEG.log" 2>&1 \
   || { echo "== STOP: import preflight failed (log/importcheck_$SEG.log)"; tail -20 "$OUT/log/importcheck_$SEG.log"; exit 4; }
 tail -1 "$OUT/log/importcheck_$SEG.log"
 # ---- 3. config + preflight
@@ -82,6 +88,13 @@ wait $SPID; src=$?
 SPID=""
 echo "== scheduler rc $src  $(date)"
 # ---- 5. report (no jax, no PNG)
-$PY -B $CD/pec.py report --out "$OUT" --case-root "$CASEROOT" --price-root "$PRICE_ROOT" --final > "$OUT/log/report_$SEG.log" 2>&1; rrc=$?
+timeout 1800 $PY -X faulthandler -B $CD/pec.py report --out "$OUT" --case-root "$CASEROOT" --price-root "$PRICE_ROOT" --final > "$OUT/log/report_$SEG.log" 2>&1; rrc=$?
 echo "== report rc $rrc (tables/: SUMMARY.md, cases.md, cells_TGV.md, cells_KH.md, *_all_columns.csv; log/report_$SEG.log)"
+# ---- 6. ONLY the final tables to the keep folder (PEC_KEEP, e.g. on the pool): copy + sha256 check, bounded in time
+if [ -n "${PEC_KEEP:-}" ] && [ $rrc = 0 ] && [ -d "$OUT/tables" ]; then
+  K=$PEC_KEEP/$(basename $OUT)_tables_$SEG
+  ( cd "$OUT/tables" && find . -type f -exec sha256sum {} + > "$OUT/tables.sha256" ) && timeout 1200 mkdir -p "$K" && \
+    timeout 1800 cp -r "$OUT/tables/." "$K/" && ( cd "$K" && timeout 1200 sha256sum -c --quiet "$OUT/tables.sha256" ) \
+    && echo "== tables kept: $K (sha256 OK)" || echo "== WARN: keep copy to $K failed or timed out (the tables stay in $OUT/tables)"
+fi
 exit $src

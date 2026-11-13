@@ -285,13 +285,35 @@ def main():
         ok("raw tables on a REAL stored hfa row (%s): %s" % (os.path.basename(real), {k: st_[k] for k in (
             "n_attempt_rows", "n_pass_rows", "n_piece_rows", "n_solve_rows", "n_steplog_rows")}),
            st_["n_pass_rows"] > 0 and st_["n_solve_rows"] > 0 and st_["n_steplog_rows"] > 0)
+    # ---- 13 Nov: stall watchdog, pool-free roots, excludes
+    wd = os.path.join(d, "wd.py")
+    with open(wd, "w") as fh:
+        fh.write("import sys, time\nsys.path.insert(0, %r)\nimport pec as P\nP.start_watchdog('test')\n"
+                 "P.beat('one')\ntime.sleep(30)\nprint('NOT KILLED')\n" % HERE)
+    e3 = dict(os.environ, PEC_STALL_S="2")
+    t_ = __import__("time").time()
+    o3 = subprocess.run([sys.executable, "-B", wd], capture_output=True, text=True, env=e3, timeout=120)
+    ok("watchdog: no beat for PEC_STALL_S -> every thread's traceback + exit 75 (rc %s, %.0f s)" % (
+        o3.returncode, __import__("time").time() - t_),
+       o3.returncode == 75 and "pec watchdog" in o3.stderr and "Thread" in o3.stderr and "NOT KILLED" not in o3.stdout)
+    ok("pool_paths: no imported module / parent setup under /orcd/pool on this machine", P.pool_paths() == [])
+    bd2 = open(os.path.join(HERE, "pec_body.sh")).read()
+    ok("body: refuses PEC_OUT / PEC_POOL / PEC_CASE_ROOT on /orcd/pool; timeouts on import check + report; keep copy "
+       "sha-checked", "/orcd/pool*) echo \"== STOP" in bd2 and "timeout 900" in bd2 and "timeout 1800 $PY" in bd2
+       and "sha256sum -c" in bd2)
+    exc = "node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600"
+    ok("11-node exclude on pec.slurm, pec_rcs.slurm, pec_dry.slurm",
+       all(exc in open(os.path.join(os.path.dirname(HERE), f)).read() for f in ("pec.slurm", "pec_rcs.slurm",
+                                                                                   "pec_dry.slurm")))
+    sh = open(os.path.join(HERE, "pec_shim.py")).read()
+    ok("shim: faulthandler on + periodic tracebacks", "faulthandler.enable" in sh and "dump_traceback_later" in sh)
     # ---- static checks of the job scripts
     sl = open(os.path.join(os.path.dirname(HERE), "pec.slurm")).read()
     bd = open(os.path.join(HERE, "pec_body.sh")).read()
     dr = open(os.path.join(os.path.dirname(HERE), "pec_dry.slurm")).read()
     ok("pec.slurm: mit_normal_gpu, l40s:1, 7-node exclude, requeue, USR1, no h_vmem / dependency",
        "-p mit_normal_gpu" in sl and "gpu:l40s:1" in sl and "--exclude=node3006,node4207,node4203,node4106,node1319,node3509,"
-       "node3402" in sl and "--requeue" in sl and "USR1@900" in sl and "h_vmem" not in sl and "dependency" not in sl)
+       "node3402,node3511,node4200,node4204,node1600" in sl and "--requeue" in sl and "USR1@900" in sl and "h_vmem" not in sl and "dependency" not in sl)
     ok("body: PREALLOCATE false, job-level fraction unset, import preflight before config, budget 0.90",
        "XLA_PYTHON_CLIENT_PREALLOCATE=false" in bd and "unset XLA_PYTHON_CLIENT_MEM_FRACTION" in bd
        and bd.index("pec.py importcheck") < bd.index("pec.py config --phase") and "PEC_BUDGET:-0.90" in bd)

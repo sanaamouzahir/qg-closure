@@ -73,6 +73,11 @@ def main(argv=None):
     print("[pec_shim] cap %d MiB, card %s MiB -> XLA_PYTHON_CLIENT_MEM_FRACTION=%s, PREALLOCATE=false; run %s" % (
         int(cap), total, os.environ.get("XLA_PYTHON_CLIENT_MEM_FRACTION", "(unset: no card)"), " ".join(tail)),
         flush=True)
+    import faulthandler
+    faulthandler.enable(all_threads=True)                 # a hard crash / SIGABRT leaves every thread's traceback
+    tb = float(os.environ.get("PEC_TB_EVERY_S", "3600"))
+    if tb > 0:                                             # 13 Nov: periodic tracebacks (a stall shows where)
+        faulthandler.dump_traceback_later(tb, repeat=True)
     target = os.path.abspath(tail[0])
     sys.argv = [target] + tail[1:]
     d = os.path.dirname(target)

@@ -231,6 +231,46 @@ def _patch():
 
 
 _ORIG = {}
+# ------------------------------------------------------------------------------------------------ stall watchdog
+# 13 Nov (main): /orcd/pool reads hung jobs at zero CPU.  Every task process of the sweep beats a heartbeat (each observed
+# state of a run, each reference RK3 step, every GUARD_EVERY spin-up steps, each power-iteration context); a daemon
+# thread dumps EVERY thread's traceback (faulthandler) and exits 75 when no beat came for PEC_STALL_S seconds (default
+# 1800; 0 = off).  The scheduler then retries the task (rc marker 75, max_tries); the traceback is in the task log.
+HEART = [time.time(), "start"]
+STALL_RC = 75
+
+
+def beat(where=None):
+    HEART[0] = time.time()
+    if where:
+        HEART[1] = where
+
+
+def start_watchdog(what):
+    import faulthandler
+    import threading
+    lim = float(os.environ.get("PEC_STALL_S", "1800"))
+    faulthandler.enable(all_threads=True)
+    if lim <= 0:
+        return None
+    beat("start %s" % what)
+
+    def run():
+        while True:
+            time.sleep(min(30.0, lim / 4.0))
+            idle = time.time() - HEART[0]
+            if idle > lim:
+                sys.stderr.write("\n== [pec watchdog] %s: no progress for %.0f s (last beat: %s): tracebacks of every "
+                                 "thread follow, exit %d\n" % (what, idle, HEART[1], STALL_RC))
+                sys.stderr.flush()
+                faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
+                sys.stderr.flush()
+                os._exit(STALL_RC)
+    t = threading.Thread(target=run, name="pec-watchdog", daemon=True)
+    t.start()
+    return t
+
+
 EXTRA_COLS = ("dt", "acoustic_rate", "kappa_max_cv", "mean_rho", "mean_rho_u", "mean_rho_v", "mean_rho_w", "mean_E",
               "T_min", "T_max")
 N_EXTRA_PROBE = len(EXTRA_COLS) - 1                    # all but dt come from probe.pec_extra
@@ -241,6 +281,7 @@ def _monitor_class(base):
         _pec = True
 
         def observe(self, t, u, extra=None):
+            beat("observe t %.6g" % float(t))
             ex = [float(x) for x in extra][:1] if extra else [float("nan")]
             fx = getattr(self.probe, "pec_extra", None)
             more = [float(x) for x in fx(u)] if fx is not None else [float("nan")] * N_EXTRA_PROBE
@@ -363,6 +404,7 @@ def _spinup(root, label, cx, h0, kappa, t0, dry=False):
     for k in range(k0 + 1, n + 1):
         u = step(u, dt)
         if k % GUARD_EVERY == 0 or k == n:
+            beat("spin-up %s step %d / %d" % (label, k, n))
             if not bool(jnp.all(jnp.isfinite(u))):
                 np.save(os.path.join(sd, "last_clean_step%07d.npy" % kc), np.asarray(clean))
                 np.save(os.path.join(sd, "first_bad_step%07d.npy" % k), np.asarray(u))
@@ -387,6 +429,7 @@ def _spinup(root, label, cx, h0, kappa, t0, dry=False):
 
 
 def _ctx(root, label, case, parent, num, kappa, sub):
+    beat("context %s kappa %r" % (label, kappa))
     words = CASEDEF[case]["words"] % float(kappa)
     d = os.path.join(ljc.case_dir(root, label), sub)
     files = ljc.write_setup_files(d, ljc.tgc_case(parent, kappa), num)   # tgc_case: ONLY the conductivity coefficient
@@ -614,6 +657,24 @@ IMPORTS = ("nnj", "jax", "ctx16", "e6_core", "e6_scheme", "kcache", "e2_wrapper"
            "e17_gpu")
 
 
+def pool_paths():
+    """every imported module file and every parent setup file of the sweep that resolves (realpath, symlinks followed)
+    under /orcd/pool"""
+    out = []
+    for m in list(sys.modules.values()):
+        f = getattr(m, "__file__", None)
+        if f and os.path.realpath(f).startswith("/orcd/pool"):
+            out.append(f)
+    for lab in LABELS:
+        try:
+            d = ljc.src_dir(lab)
+            if os.path.realpath(d).startswith("/orcd/pool"):
+                out.append(d)
+        except Exception:                                # noqa: BLE001  (a missing parent: setup refuses it)
+            pass
+    return sorted(set(out))
+
+
 def importcheck():
     """the standing in-job IMPORT PREFLIGHT: this process imports the real chain of every task (pec -> cgp -> g1s ->
     ltj -> sfc -> foc -> lowq -> hfa, then nnj FIRST, jax, the ctx16 / E6 / E17 operators, rk3, rhem3, the cost tools),
@@ -642,6 +703,12 @@ def importcheck():
     n, out = L.tree_check()
     if not n or out:
         bad.append("integrators / ml3d modules outside the stamped tree: %s" % out[:5])
+    pool = pool_paths()
+    if pool:
+        bad.append("modules / inputs resolved under /orcd/pool (13 Nov: pool reads hang): %s" % pool[:5])
+    for k in ("LTJ_CASE_ROOT", "FOC_LASTFIELD", "LTJ_MON", "LTJ_DUMP"):
+        if os.path.realpath(os.environ.get(k) or "").startswith("/orcd/pool"):
+            bad.append("%s is on /orcd/pool (%s): use scratch" % (k, os.environ.get(k)))
     say("importcheck: %d modules from the stamped tree; patches %s" % (n, PATCHES))
     if bad:
         for b in bad:
@@ -714,6 +781,7 @@ def main(argv=None):
             import pec_report as PR
             return PR.main(argv[1:])
         if cmd in ("setup", "prices", "ref", "arms"):
+            start_watchdog("%s %s" % (cmd, L._opt(argv, "--case")))
             c = L._opt(argv, "--case")
             if c not in LABELS:
                 raise Refused("%s: case %r is not one of %s" % (cmd, c, LABELS))
