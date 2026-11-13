@@ -72,3 +72,12 @@ probe wrapper) and reuses cgp.py's hfa arm g10p_plain (plain Picard, rhem3 prese
   references longest first, then arms with the pilot cells first; phase 'all' (every cell) fills the gap while the two
   long low-Pi references run; work-balanced label sets A / B (pec.GPU_SETS) for two cards; max_procs 12, budget 0.90.
 - Tests: test_pec 66/66 (incl. raw tables on a real stored g10s row), test_cgp 40/40.
+
+## D8. 12 Nov (night): dry-run gate fixed (main)
+- The real-setup step of pec_dry.slurm no longer passes on timeout (a gate that scores rc 124 as "reached" cannot fail).
+  Option (b): the REAL setup path completes inside the 15-min mit_quicktest slot on a 16^3 grid -- PEC_DRY_N=16 (dry only;
+  refused outside PEC_DRY=1; ljc.N_GRID set per process), the real ctx16 / JAX-Fluids builder, the real P3 KH case files,
+  the real kappa0 calibration INCLUDING the second spin-up at k1 (PEC_DRY_FORCE_K1=1; dry: out-of-band k clipped and
+  recorded), 2 RK3 steps per spin-up, h_RK3 + Pi + the 6-rung table, setup_dry.json written.  Want rc 0 only; a check of
+  setup_dry.json (k1 branch taken, 6 rungs) follows.  mit_quicktest's limit is 15 min, so option (a) was not possible.
+  Body-to-preflight runs trimmed to TGV x2 + KH x1 to fit the slot.  test_pec 70/70.

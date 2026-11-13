@@ -415,6 +415,17 @@ def _kappa_of(cx):
     return float(v[len(pre):-len(" * T**3")])
 
 
+def dry_grid(dry):
+    """the grid of the setup: 64 (production; anything else refused); a DRY run may set PEC_DRY_N (e.g. 16) so the REAL
+    builder / calibration / case files complete inside the CPU dry-run slot (L011: no mock, only a coarser grid)"""
+    n = int(os.environ.get("PEC_DRY_N", "64"))
+    if n != 64 and not dry:
+        raise Refused("PEC_DRY_N=%d outside a dry run (production grid is 64^3)" % n)
+    if n < 8:
+        raise Refused("PEC_DRY_N=%d is below 8" % n)
+    return n
+
+
 def pec_setup(label, root):
     dry = os.environ.get(DRY_ENV) == "1"
     if not dry and ljc.record_complete(root, label):
@@ -422,6 +433,8 @@ def pec_setup(label, root):
         return 0
     t1 = time.perf_counter()
     ljc._jax()
+    n_grid = dry_grid(dry)
+    ljc.N_GRID = n_grid                                  # 64 in production (refused otherwise); dry: PEC_DRY_N
     case, rw = row_of(label)
     cd = CASEDEF[case]
     parent, num, src = ljc.load_src(label)
@@ -429,6 +442,10 @@ def pec_setup(label, root):
     t0 = float(cd["t0"])
 
     def band(k, what):
+        if not (cd["k_lo"] <= k <= cd["k_hi"]) and dry:      # dry (coarse grid, 2-step state): clipped, recorded
+            kc = min(max(k, cd["k_lo"]), cd["k_hi"])
+            say("setup %s DRY: %s %r outside the band, clipped to %r (record only)" % (label, what, k, kc))
+            return kc
         if not (cd["k_lo"] <= k <= cd["k_hi"]):
             raise Refused("%s: %s = %r is outside the case band [%g, %g] (STOP this row)" % (
                 label, what, k, cd["k_lo"], cd["k_hi"]))
@@ -436,7 +453,7 @@ def pec_setup(label, root):
     kt = band(float(rw["kappa_trial"]), "trial kappa0")
     cx_t, files_t, _ = _ctx(root, label, case, parent, num, kt, os.path.join("calib", "k%r" % kt))
     chk0 = ljc.check_start(cx_t.S.u, label + " u(0)")
-    icd = ljc.ic_rel_diff(cx_t.S.u, ljc.tgc_case(parent, kt))
+    icd = ljc.ic_rel_diff(cx_t.S.u, ljc.tgc_case(parent, kt), N=n_grid)
     if not icd["max"] <= ljc.IC_TOL:
         raise Refused("%s: JAX-Fluids u(0) differs from the numpy IC by %.3g (> %g)" % (label, icd["max"], ljc.IC_TOL))
     u_t, spin_t = _spinup(root, label, cx_t, float(cx_t.S.h_rk3), kt, t0, dry=dry)
@@ -452,14 +469,19 @@ def pec_setup(label, root):
     else:
         ok, k1 = calibrate_step(kt, m_t["pi"], rw["pi_target"])
         cal.update(k1=k1)
-        if ok or dry:
+        if dry and os.environ.get("PEC_DRY_FORCE_K1") == "1":
+            ok = False                                   # dry: exercise the second-spin-up branch of the calibration
+            cal["dry_forced_k1"] = True
+        if ok:
             kap, u, spin, cx, files = kt, u_t, spin_t, cx_t, files_t
-            cal.update(accepted="trial" if ok else "trial (DRY: k1 recorded only)", second_spinup=False)
+            cal.update(accepted="trial", second_spinup=False)
         else:
             kap = band(k1, "k1")
             cx, files, _ = _ctx(root, label, case, parent, num, kap, os.path.join("calib", "k%r" % kap))
             ljc.check_start(cx.S.u, label + " u(0) at k1")
-            u, spin = _spinup(root, label, cx, float(cx.S.h_rk3), kap, t0)
+            u, spin = _spinup(root, label, cx, float(cx.S.h_rk3), kap, t0, dry=dry)
+            if dry:
+                t_state = DRY_SPIN_STEPS * spin["dt"]
             cal.update(accepted="k1", second_spinup=True)
     import gc
     gc.collect()

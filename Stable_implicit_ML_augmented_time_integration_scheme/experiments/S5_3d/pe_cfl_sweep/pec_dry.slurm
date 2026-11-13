@@ -11,8 +11,9 @@
 #   B  the in-job import preflight (pec.py importcheck, CPU): the real chain incl. jax, ctx16, e6_core, rk3, rhem3, hfa
 #   C  the job body to the scheduler preflight on a SIMULATED card (TGV and KH bodies, pilot phase), twice (requeue)
 #   D  the shim: a child sees PREALLOCATE false + MEM_FRACTION = cap / card, the parent environment has none
-#   E  the real setup path on CPU (PEC_DRY=1: IC checks, 2 RK3 steps, h_RK3 + Pi + rung table at that state; no save),
-#      one KH row (timeout 420 s: rc 124 = still inside the real CPU build, recorded, counted as reached)
+#   E  the REAL setup path on CPU, to completion (L011: real builder ctx16 / JAX-Fluids, real case files, the real kappa0
+#      calibration INCLUDING the second spin-up at k1): PEC_DRY=1 on a 16^3 grid (PEC_DRY_N=16), PEC_DRY_FORCE_K1=1, KH row 3:
+#      IC checks, 2 RK3 steps per spin-up, h_RK3 + Pi + rung table, setup_dry.json written; a TIMEOUT (rc 124) is a FAIL
 set -u
 D=${S5_CODE_ROOT:?}
 [ -n "${PEC_DRY_ROOT:-}" ] || { echo "== STOP: PEC_DRY_ROOT is not set"; exit 4; }
@@ -35,7 +36,7 @@ cd "$CD"; $PY -B test_pec.py > "$W/A.log" 2>&1; res "A test_pec" $? 0; tail -1 "
 cd "$D"
 LTJ_JOB=pec LTJ_CASE_ROOT=$W/B/cases $PY -B $CD/pec.py importcheck > "$W/B.log" 2>&1; res "B importcheck (CPU)" $? 0; tail -3 "$W/B.log"
 for c in TGV KH; do
-  for k in 1 2; do
+  for k in $([ $c = TGV ] && echo 1 2 || echo 1); do
     ( export PEC_DRY_BODY=1 LTJ_NO_GPU_CHECK=1 PEC_STOP_AFTER_PREFLIGHT=1 PEC_OUT=$W/C_$c/out PEC_POOL=$W/C_pool \
              PEC_PHASE=pilot PEC_CASES=$c LTJ_SIM_DIR=$W/C_$c/sim_$k
       source $CD/pec_body.sh ) > "$W/C_${c}_$k.log" 2>&1
@@ -52,8 +53,10 @@ EOF
 res "D shim sets the per-process fraction" $? 0; cat "$W/D.log"
 [ -z "${XLA_PYTHON_CLIENT_MEM_FRACTION:-}" ]; res "D parent environment has no fraction" $? 0
 mkdir -p $W/E/cases
-PEC_DRY=1 LTJ_JOB=pec LTJ_CASE_ROOT=$W/E/cases timeout 420 $PY -B $CD/pec.py setup --case PK3_64 > "$W/E.log" 2>&1
-g=$?; res "E setup PK3_64 dry (CPU)" $g "0 124"; grep -E "pec |REFUSED|Traceback|Error" "$W/E.log" | tail -12
+PEC_DRY=1 PEC_DRY_N=16 PEC_DRY_FORCE_K1=1 LTJ_JOB=pec LTJ_CASE_ROOT=$W/E/cases timeout 480 $PY -B $CD/pec.py setup --case PK3_64 > "$W/E.log" 2>&1
+g=$?; res "E setup PK3_64 dry 16^3 to completion (CPU; timeout = FAIL)" $g "0"; grep -E "pec |REFUSED|Traceback|Error" "$W/E.log" | tail -14
+$PY -c "import json,sys; r=json.load(open(sys.argv[1])); c=r['kappa_calibration']; ok=c.get('second_spinup') is True and c.get('accepted')=='k1' and len(r['cfl_table'])==6; print('setup_dry.json: k1', c.get('k1'), 'second spin-up', c.get('second_spinup'), 'Pi', r.get('pi_start'), 'h_RK3', r.get('h_rk3'), 'W', r.get('window')); sys.exit(0 if ok else 9)" $W/E/cases/PK3_64/setup_dry.json
+res "E setup_dry.json: calibration took the k1 branch, 6 rungs" $? 0
 echo "== SUMMARY"
 nf=0
 for x in "${R[@]}"; do echo "  $x"; case "$x" in *FAIL) nf=$((nf+1));; esac; done

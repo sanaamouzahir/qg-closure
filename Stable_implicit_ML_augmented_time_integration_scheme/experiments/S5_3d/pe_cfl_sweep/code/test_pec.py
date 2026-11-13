@@ -296,6 +296,19 @@ def main():
        "XLA_PYTHON_CLIENT_PREALLOCATE=false" in bd and "unset XLA_PYTHON_CLIENT_MEM_FRACTION" in bd
        and bd.index("pec.py importcheck") < bd.index("pec.py config --phase") and "PEC_BUDGET:-0.90" in bd)
     ok("dry: mit_quicktest, CPU only, 15 min", "-p mit_quicktest" in dr and "gres" not in dr and "00:15:00" in dr)
+    ok("dry: the real setup must COMPLETE (want rc 0 only, a timeout fails), 16^3, k1 branch forced",
+       '"E setup PK3_64 dry 16^3 to completion (CPU; timeout = FAIL)" $g "0"' in dr and "PEC_DRY_N=16" in dr
+       and "PEC_DRY_FORCE_K1=1" in dr and '"0 124"' not in dr)
+    os.environ.pop("PEC_DRY", None)
+    os.environ["PEC_DRY_N"] = "16"
+    try:
+        P.dry_grid(False)
+        ok("PEC_DRY_N refused outside a dry run", False)
+    except P.Refused:
+        ok("PEC_DRY_N refused outside a dry run", True)
+    ok("PEC_DRY_N=16 accepted in a dry run", P.dry_grid(True) == 16)
+    os.environ.pop("PEC_DRY_N")
+    ok("production grid 64", P.dry_grid(False) == 64)
     # ---- the component-table wrapper (rcs.py imported LAST: it sets its own memory env at import)
     import pec_rcs as PRC
     env_keep = {k: os.environ.get(k) for k in ("XLA_PYTHON_CLIENT_PREALLOCATE", "XLA_PYTHON_CLIENT_MEM_FRACTION")}
