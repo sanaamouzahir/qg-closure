@@ -96,3 +96,16 @@ probe wrapper) and reuses cgp.py's hfa arm g10p_plain (plain Picard, rhem3 prese
   under timeout 3600 each with -X faulthandler.
 - Exclude (all three slurm files): node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,
   node4204,node1600.  test_pec 75/75.
+
+## D10. 13 Nov: incidents of job 28922344 (both mine) and the additive fixes
+- I1 (KH never ran): sbatch --export splits its value on commas, so PEC_CASES=TGV,KH arrived as PEC_CASES=TGV plus a stray
+  variable KH; the job ran 5 TGV rows x (setup, reference, 6 CFL cells) = 40 tasks, all rc 0.  Fix (additive):
+  pec2.slurm -> code/pec_body_v2.sh refuses (exit 4) a variable named KH / TGV and a PEC_CASES other than TGV / KH, then
+  sources the unchanged pec_body.sh; one case per job.  The KH rerun (PEC_CASES=KH, run_KH, same pool) is prepared, NOT
+  submitted (Sanaa decides).  (Submitted once as 28961721 before the hold arrived; cancelled while pending, nothing ran.)
+- I2 ("0 cells HERM enough"): a REPORT bug, not a result.  g10p rows store the pass rate as clean_rate / raw_rate (not the
+  g10 / g10s keys pec_report reads) and count a rejected full attempt only in the step's fallback reason (counter
+  n_reject_rate_gt1 = 0) -> every q_map blank, every rejection 0, every verdict 'net needed'.  Fix (additive):
+  code/pec_report_v3.py re-binds the q extraction (clean_rate first) and takes the rejections from the steps; its GATE
+  exits 3 when every q_map is blank (machine check); pec_report_v3.slurm rebuilds into tables_v3 (old tables kept).
+- test_pec_v3 9/9 (g10p-format rows, the gate, the comma guard run with KH set).
