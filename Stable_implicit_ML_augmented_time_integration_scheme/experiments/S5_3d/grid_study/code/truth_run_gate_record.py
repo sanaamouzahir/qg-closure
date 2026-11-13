@@ -134,19 +134,53 @@ def selftest():
     print("[selftest] (3) unpatched context: installed %s (%r)" % (pid0["installed"], pid0))
     if pid0["installed"]:
         bad.append("(3)")
+    # (2) the wrapper's RECORD path on real modules: a stand-in for the original that installs the REAL patch (the
+    #     unchanged sfc function, verify False) and then raises the REAL 28861220 refusal message (the real gate cannot
+    #     be driven under its 1e-10 cutoff at 64^3: on a uniform state f = 0 and sfc divides by a python float 0).
+    #     (2b) the same with finite False must still refuse.
+    import types
+
+    def stand_in(finite):
+        def fake(case, jax_, jnp_, d, u_at, verify=True):
+            sfc.install_smooth_flux.original(case, jax_, jnp_, d, u_at, verify=False)
+            raise sfc.Refused("smooth flux patch not active (rel change of f 7.56e-10, J v 7.81e-11, hvp None, "
+                              "finite %s)" % finite)
+        return types.SimpleNamespace(install_smooth_flux=fake, Refused=sfc.Refused, soft_flux=sfc.soft_flux,
+                                     RULE_FLUX=getattr(sfc, "RULE_FLUX", None))
     pr2 = gs._Prob(cx2, cx2.norm_weights)
-    u = cx2.S.u
-    uni = jnp.stack([jnp.full_like(u[i], jnp.mean(u[i])) for i in range(u.shape[0])])
     try:
-        rec = sfc.install_smooth_flux(gs._Shim(cx2, pr2), jax, jnp, gs.D_RECORD["TGC"], uni, verify=True)
-        print("[selftest] (2) uniform state: outcome %s f %r jv %r identity %s" % (
-            rec["verify_gate_outcome"], rec["rel_change_of_f"], rec["rel_change_of_jv"], rec["patch_identity"]["installed"]))
-        if not rec["verify_gate_outcome"].startswith("would refuse") or not rec["patch_identity"]["installed"]:
+        rec = make_record_only(stand_in(True))(gs._Shim(cx2, pr2), jax, jnp, gs.D_RECORD["TGC"], cx2.S.u, verify=True)
+        print("[selftest] (2) real refusal message: outcome %s f %r jv %r identity %s" % (
+            rec["verify_gate_outcome"], rec["rel_change_of_f"], rec["rel_change_of_jv"], rec["patch_identity"]))
+        if (not rec["verify_gate_outcome"].startswith("would refuse") or not rec["patch_identity"]["installed"]
+                or rec["rel_change_of_jv"] != 7.81e-11):
             bad.append("(2)")
+    except Exception as ex:                                  # noqa: BLE001
+        print("[selftest] (2) FAILED: %s: %s" % (type(ex).__name__, ex))
+        bad.append("(2) raised")
+    cx2b = ctx16.make_ctx("GS_TGC", 64)
+    pr2b = gs._Prob(cx2b, cx2b.norm_weights)
+    try:
+        make_record_only(stand_in(False))(gs._Shim(cx2b, pr2b), jax, jnp, gs.D_RECORD["TGC"], cx2b.S.u, verify=True)
+        print("[selftest] (2b) finite False: NOT refused")
+        bad.append("(2b)")
     except sfc.Refused as ex:
-        print("[selftest] (2) uniform state: REFUSED %s" % ex)
-        bad.append("(2) refused")
-    # (4) non-finite state on a third fresh context
+        print("[selftest] (2b) finite False: refused as required: %s" % ex)
+    # (2c) identity proof false -> Refused even when the gate message is the record-only one: a stand-in that installs
+    #      NOTHING and raises the 256^3 message
+    cx2c = ctx16.make_ctx("GS_TGC", 64)
+    pr2c = gs._Prob(cx2c, cx2c.norm_weights)
+
+    def fake_none(case, jax_, jnp_, d, u_at, verify=True):
+        raise sfc.Refused("smooth flux patch not active (rel change of f 7.56e-10, J v 7.81e-11, hvp None, finite True)")
+    ns = types.SimpleNamespace(install_smooth_flux=fake_none, Refused=sfc.Refused, soft_flux=sfc.soft_flux)
+    try:
+        make_record_only(ns)(gs._Shim(cx2c, pr2c), jax, jnp, gs.D_RECORD["TGC"], cx2c.S.u, verify=True)
+        print("[selftest] (2c) missing patch: NOT refused")
+        bad.append("(2c)")
+    except sfc.Refused as ex:
+        print("[selftest] (2c) missing patch: refused as required: %s" % str(ex)[:160])
+    # (4) the real gate on a non-finite state (third fresh context) still stops
     cx3 = ctx16.make_ctx("GS_TGC", 64)
     pr3 = gs._Prob(cx3, cx3.norm_weights)
     nanu = jnp.asarray(cx3.S.u).at[0, 0, 0, 0].set(jnp.nan)
