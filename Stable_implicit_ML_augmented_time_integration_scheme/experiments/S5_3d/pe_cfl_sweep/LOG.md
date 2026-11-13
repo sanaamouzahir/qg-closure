@@ -117,3 +117,10 @@ probe wrapper) and reuses cgp.py's hfa arm g10p_plain (plain Picard, rhem3 prese
   median / p90 / max / n / fraction > 1 each.  Why: q_map (the pre-registered median over all passes) hides the final
   divergence of rejected attempts (q_map 0.61 on a cell where every attempt crossed 1 at pass 3-6) and at small CFL is
   dominated by floor-level pass-1 rates (the non-monotone q_map in CFL).  pec_report_v4.slurm -> tables_v4.  test_pec_v4 5/5.
+
+## D12. 13 Nov: KH sweep approved (Sanaa) -- dense packing, additive
+- pec3.slurm -> code/pec_body_v4.sh (pec_body_v2's comma guard) -> code/pec_body_v3.sh (a copy of pec_body.sh with two
+  lines changed: config by code/pec_v2.py, tables by pec_report_v4.py into $OUT/tables).  pec_v2: admission from the TGV
+  job's MEASURED peaks x 1.25 (setup 2720, ref 5375, arms 5323 MiB; the job then uses its own measured KH peaks), per-
+  process OOM cap decoupled = max(1.25 x declared, 11264 MiB), budget 0.85 of the card, max_procs 16.  Laptop: config
+  of phase all, KH = 40 tasks (PK5..PK1), declared as above, caps 11264; comma guard exits 4 with KH set.
