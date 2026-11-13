@@ -110,7 +110,7 @@ def label(out_case, wins):
         rows = list(csv.DictReader(open(p, newline="")))
         if not rows:
             continue
-        keys = [k for k in rows[0].keys() if k != "population"] + ["dt2_run", "window"] + (
+        keys = [k for k in rows[0].keys() if k not in ("population", "dt2_run", "window")] + ["dt2_run", "window"] + (  # idempotent on a rerun
             ["population"] if "population" in rows[0] else [])
         for r in rows:
             w = by.get(int(float(r["grid"])))
