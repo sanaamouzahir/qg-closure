@@ -2042,8 +2042,8 @@ def treport(a):
         rep["xcheck"] = x
         md += ["", "## 6. In-run cross-check (optional)", "", "HERMES %d steps at the N %d dt from state %s: wall %.2f s, "
                "table-predicted %.2f s, wall / predicted %s." % (x["steps"], x["N_dt"], x["state"]["name"],
-                                                                 x["wall_s"] or float("nan"), x["predicted_s"],
-                                                                 _g(x["wall_over_predicted"]))]
+                                                                 x["wall_s"] or float("nan"), x.get("predicted_s", x.get("predicted_linear_s")) or float("nan"),
+                                                                 _g(x.get("wall_over_predicted", x.get("wall_over_linear"))))]
     os.makedirs(os.path.join(a.out, "md"), exist_ok=True)
     mp = os.path.join(a.out, "md", "COMPONENT_TABLE_%s.md" % CASE)
     with open(mp, "w", encoding="utf-8", newline="\n") as fh:
@@ -2127,8 +2127,9 @@ def close1(x):
 # the stored points, and prices a ledger's solves as n (a + b kbar + c2 kbar^2) + n_r0 w with kbar = the ledger's
 # iterations (net of the warm residuals) per solve.  The per-solve spread of k is not in the ledgers: the k^2 term is
 # then a lower bound by c2 n var(k) (said in the report).
-VALIDATION = {"hermes": "VALIDATED (in-run cross-check, wall / predicted 1.06)", "ark3": "PENDING (ARK3 cross-check)",
-              "ark3w": "PENDING", "ark4": "PENDING (ARK3 cross-check covers the ARK solve model)",
+VALIDATION = {"hermes": "VALIDATED (in-run cross-check; quadratic model wall / predicted 1.02)",
+              "ark3": "VALIDATED (ARK3 cross-check 28921948: wall / predicted 0.99)", "ark3w": "not cross-checked",
+              "ark4": "same solve model as ARK3 (validated through ARK3)",
               "rk3": "fused step measured", "rk4": "fused step measured"}
 
 
@@ -2426,8 +2427,8 @@ def treport2(a):
                "Validation: " + "; ".join("%s %s" % (k.upper().replace("HERMES", "HERM"), v) for k, v in VALIDATION.items()
                                           if k in ("hermes", "ark3", "ark4", "rk3")), ""]
         for key, nm in NORMS:
-            md += ["### %s" % nm, "", "| target | HERM stop-fix ops | HERM standard ops | RK3 | RK4 | ARK3 (pending) | "
-                   "ARK4 (pending) | HERM stop-fix ops ratio vs RK3 / RK4 / ARK3 / ARK4 |", "|---|---|---|---|---|---|---|---|"]
+            md += ["### %s" % nm, "", "| target | HERM stop-fix ops | HERM standard ops | RK3 | RK4 | ARK3 | "
+                   "ARK4 | HERM stop-fix ops ratio vs RK3 / RK4 / ARK3 / ARK4 |", "|---|---|---|---|---|---|---|---|"]
             for t in TARGETS:
                 cl, cq = eql[key]["%g" % t], eqq[key]["%g" % t]
 
