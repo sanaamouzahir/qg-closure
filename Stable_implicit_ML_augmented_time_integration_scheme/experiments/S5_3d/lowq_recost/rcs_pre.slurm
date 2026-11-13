@@ -19,11 +19,14 @@ RES=()
 res() { RES+=("$1: rc $2 $([ "$2" = 0 ] && echo OK || echo FAIL)"); echo "== RESULT $1 rc $2"; }
 rcs_gates; res "A gates (RCS manifest, rhem3 pin, venv)" $?
 cd "$D"
-timeout 120 $PY -B $RD/code/test_rcs.py; res "B test_rcs.py on ORCD" $?
-timeout 120 $PY -B $RD/code/rcs.py stage --out "$OUT" --work "$WORK" --case-root "$LTJ_CASE_ROOT" --src-out1 "$SRC1" \
-  --src-pool "$LEAN_POOL"; res "C stage (the job's real roots; T state restored)" $?
-timeout 180 $PY -B $RD/code/rcs.py imports; res "D every real module imported" $?
-timeout 420 $PY -B $RD/code/rcs.py tsmoke --out "$PRE/out" --work "$PRE/work"
+RCS_NO_POOL=0 timeout 120 $PY -B $RD/code/test_rcs.py; res "B test_rcs.py on ORCD" $?
+export PYTHONFAULTHANDLER=1
+rcs_stage; res "C stage: T state restored, every pool input copied to scratch (sha-checked), records localized" $?
+grep -rhoE "/orcd/pool/[^\"]*" "$OUT/json" "$LTJ_CASE_ROOT" 2>/dev/null | sort -u | while read x; do [ -e "$x" ] && echo "   POOL PATH LEFT (exists): $x"; done
+timeout 180 $PY -B $RD/code/rcs.py imports; res "D every real module imported (RCS_NO_POOL=1)" $?
+timeout -s ABRT 360 $PY -B $RD/code/rcs.py wirecheck --out "$OUT" --work "$WORK"
+res "D2 the REAL case wired on CPU with every /orcd/pool open forbidden" $?
+RCS_NO_POOL=0 timeout 300 $PY -B $RD/code/rcs.py tsmoke --out "$PRE/out" --work "$PRE/work"
 res "E CPU smoke of the table path on the toy (sample states, every component, solve families, f-eq tables, xcheck)" $?
 timeout 150 $PY -B $RD/code/rcs.py ledgers --out "$OUT" --old-out1 "$SRC1" --old-outg "$SRCG"; res "F stored ledgers" $?
 timeout 60 $PY -B $RD/code/rcs.py treport --out "$OUT" --old-price "$OLDPRICE"; res "G report on the stored ledgers" $?

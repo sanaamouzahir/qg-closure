@@ -44,3 +44,11 @@ errors are measured at T only (the per-grid-point error evaluations of the old r
   bookkeeping dropped, residual at its own price; old: L_apply + axpy).
 - xcheck (OFF by default, RCS_XCHECK=1): HERMES 30 steps at the N 339 dt from the mid-window state, plain wall vs the
   same state's table prediction.
+
+## 13 Nov: no /orcd/pool reads (jobs 28913339 / 28914870 blocked at 0 CPU on pool reads)
+- The stage (the only step allowed to read the pool, once) copies every pool input byte for byte, sha256 checked, to
+  $R/local (the start state, the setup records' start / stock / setup files, the reference start dir, the old price
+  table) and writes the job's records (the derived reference record in OUT, the case root cases_local) with those paths.
+- Every other step runs with RCS_NO_POOL=1: an open / listdir / scandir of a /orcd/pool path (symlinks resolved) raises
+  at once with the path. The preflight wires the REAL case on CPU under that rule (wirecheck).
+- New run folder run_rcs2.

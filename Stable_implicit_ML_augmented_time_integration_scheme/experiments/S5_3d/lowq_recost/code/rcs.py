@@ -71,6 +71,32 @@ def env_shim():
 
 ENV_AT_START = env_shim()
 
+# ---- no /orcd/pool reads (13 Nov: three steps blocked at 0 CPU on pool reads; overnight jobs read no pool paths).
+# RCS_NO_POOL=1: every open / listdir / scandir of a path under POOL_PREFIX (symlinks resolved) raises at once and is
+# logged, so a pool read fails fast with its path instead of blocking.  The stage (which reads the pool sources ONCE
+# and localizes them) runs without it.
+POOL_PREFIX = "/orcd/pool/"
+POOL_HITS = []
+
+
+def _pool_hook(event, args):
+    if event not in ("open", "os.listdir", "os.scandir") or not args:
+        return
+    pth = args[0]
+    if isinstance(pth, bytes):
+        pth = pth.decode("utf-8", "replace")
+    if not isinstance(pth, str) or not pth:
+        return
+    if pth.startswith(POOL_PREFIX) or (not pth.startswith(("/proc", "/sys", "/dev")) and
+                                       os.path.realpath(pth).startswith(POOL_PREFIX)):
+        POOL_HITS.append(pth)
+        raise RuntimeError("RCS_NO_POOL: %s of a /orcd/pool path: %s" % (event, pth))
+
+
+if os.environ.get("RCS_NO_POOL") == "1":
+    import sys as _sys
+    _sys.addaudithook(_pool_hook)
+
 CODE = os.path.dirname(os.path.abspath(__file__))
 STUDY = os.path.dirname(CODE)
 S5 = os.path.dirname(STUDY)
@@ -379,6 +405,7 @@ def stage(a):
     der = json.loads(json.dumps(rec))
     der["grid"] = [c for c in rec["grid"] if int(c) in (0, W)]
     der["files_written_sha256"] = {str(W): dict(path=dst_T, sha256=t_sha)}
+    der = localize(der, a.local, items) if getattr(a, "local", None) else der
     der["rcs_derived"] = dict(
         source_record=src_j, source_record_sha256=sha_file(src_j), grid_was=len(rec["grid"]), grid_now=der["grid"],
         T_file=dst_T, T_file_sha256=t_sha, T_file_from=lf["path"], T_file_from_sha256=lf_sha,
@@ -408,6 +435,28 @@ def stage(a):
                 continue
             sp = os.path.join(root, f)
             items.append(_copy(sp, os.path.join(a.case_root, CASE, os.path.relpath(sp, cs))))
+    if getattr(a, "local", None):                       # the job's case root: the copies with every pool path localized
+        loc_root = a.case_root.rstrip("/\\") + "_local"
+        for root, _ds, fs in os.walk(os.path.join(a.case_root, CASE)):
+            for f in sorted(fs):
+                sp = os.path.join(root, f)
+                dp = os.path.join(loc_root, os.path.relpath(sp, a.case_root))
+                os.makedirs(os.path.dirname(dp), exist_ok=True)
+                if f.endswith(".json"):
+                    blob_ = json.dumps(localize(rjson(sp), a.local, items), indent=1, default=repr) + "\n"
+                    tmp_ = "%s.tmp.%d" % (dp, os.getpid())
+                    with open(tmp_, "w", encoding="utf-8", newline="\n") as fh:
+                        fh.write(blob_)
+                    os.replace(tmp_, dp)
+                elif not (os.path.exists(dp) and sha_file(dp) == sha_file(sp)):
+                    shutil.copyfile(sp, dp + ".tmp")
+                    os.replace(dp + ".tmp", dp)
+        if getattr(a, "old_price", None):
+            items.append(dict(kind="old_price", local=_local_file(a.old_price, a.local, items)))
+        left = sorted(set(x for k_, v_ in der.items() if k_ != "rcs_derived" for x in _strings(v_)
+                           if x.startswith(POOL_PREFIX) and os.path.exists(x)))   # rcs_derived = provenance only
+        if left:
+            raise Refused("pool paths left in the derived record: %s" % left[:5])
     st = der.get("start") or {}
     miss = [p_ for p_ in (st.get("path"), der.get("base_dir")) if p_ and not os.path.exists(p_)]
     if miss:
@@ -418,6 +467,86 @@ def stage(a):
     say("stage: %d items (%d new); T file restored bit for bit: %s" % (
         len(items), sum(1 for x in items if x["status"] == "new"), bit))
     return 0
+
+
+LOCAL_DIR_MAX = 300 << 20                              # a referenced pool DIRECTORY is copied when at most 300 MB
+
+
+def _strings(o):
+    if isinstance(o, str):
+        yield o
+    elif isinstance(o, dict):
+        for v in o.values():
+            yield from _strings(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _strings(v)
+
+
+def _local_path(pth, local):
+    return os.path.join(local, pth[len(POOL_PREFIX):])
+
+
+def _local_file(src, local, items):
+    """src (a pool file) copied byte for byte to local/<path below /orcd/pool/>, sha256 checked; the copy's path"""
+    dst = _local_path(src, local)
+    h = sha_file(src)
+    if os.path.exists(dst):
+        if sha_file(dst) != h:
+            raise Refused("%s exists and differs from %s" % (dst, src))
+        items.append(dict(kind="local", src=src, dst=dst, status="exists", sha256=h))
+        return dst
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp = "%s.tmp.%d" % (dst, os.getpid())
+    shutil.copyfile(src, tmp)
+    if sha_file(tmp) != h:
+        raise Refused("copy of %s does not match its sha256" % src)
+    os.replace(tmp, dst)
+    items.append(dict(kind="local", src=src, dst=dst, status="new", sha256=h, size=os.path.getsize(dst)))
+    return dst
+
+
+def localize(o, local, items):
+    """every string of o naming an EXISTING /orcd/pool file (or a directory of at most LOCAL_DIR_MAX) replaced by its
+    scratch copy (made here, sha256 checked); strings naming nothing that exists (provenance of deleted files) are kept"""
+    if isinstance(o, dict):
+        return {k: localize(v, local, items) for k, v in o.items()}
+    if isinstance(o, list):
+        return [localize(v, local, items) for v in o]
+    if isinstance(o, str) and o.startswith(POOL_PREFIX):
+        if os.path.isfile(o):
+            return _local_file(o, local, items)
+        if os.path.isdir(o):
+            fs = [os.path.join(r_, f_) for r_, _d, ff in os.walk(o) for f_ in ff if ".tmp" not in f_]
+            if sum(os.path.getsize(f_) for f_ in fs) <= LOCAL_DIR_MAX:
+                for f_ in fs:
+                    _local_file(f_, local, items)
+                os.makedirs(_local_path(o, local), exist_ok=True)
+                return _local_path(o, local)
+            items.append(dict(kind="local_dir_skipped", src=o, note="larger than LOCAL_DIR_MAX"))
+    return o
+
+
+def wirecheck(a):
+    """CPU check of the REAL case under RCS_NO_POOL=1: ljc wiring, smooth flux, the derived reference record, one f,
+    the T state, one RK3 step -- every file the job's table process opens before timing; a pool open raises"""
+    if os.environ.get("RCS_NO_POOL") != "1":
+        raise Refused("wirecheck needs RCS_NO_POOL=1")
+    L = _stack(True)
+    import nnj  # noqa: F401  (FIRST: no jax before it)
+    L.S.patch(a.out)
+    from integrators.tools import ledger3d as LG
+    from integrators.baseline import rk3 as RK
+    import jax
+    ns = argparse.Namespace(out=a.out, work=a.work, case=CASE, window=None, toy_base=None, grid_every=None)
+    case, rf, _r, _l = L.F._wire(ns)
+    LG.block(case.prob.f(case.u0, 0.0))
+    uT = rf.state(int(case.spec["cend"]))
+    st = RK.make_rk3(case.prob._f, jit=jax.jit)
+    LG.block(st(case.u0, float(case.h)))
+    say("wirecheck: TGC_64 built (window %s, h %r), f and one RK3 step finite, T state %s; pool opens: %d" % (
+        case.spec["cend"], case.h, uT is not None, len(POOL_HITS)))
+    return 0 if (uT is not None and not POOL_HITS) else 1
 
 
 def _copy(src, dst):
@@ -1995,7 +2124,7 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=("stage", "imports", "prices", "run", "ledgers", "report", "smoke", "table",
-                                    "xcheck", "treport", "tsmoke"))
+                                    "xcheck", "treport", "tsmoke", "wirecheck"))
     ap.add_argument("--out", default=None)
     ap.add_argument("--work", default=None)
     ap.add_argument("--case-root", default=None)
@@ -2009,6 +2138,7 @@ def main(argv=None):
     ap.add_argument("--old-price", default=None)
     ap.add_argument("--schemes", default="hermes,ark3")
     ap.add_argument("--prices", action="store_true")
+    ap.add_argument("--local", default=None)
     a = ap.parse_args(argv)
     try:
         if a.cmd == "imports":
@@ -2041,6 +2171,8 @@ def main(argv=None):
             return xcheck(a)
         if a.cmd == "tsmoke":
             return tsmoke(a)
+        if a.cmd == "wirecheck":
+            return wirecheck(a)
     except Refused as e:
         print("REFUSED: %s" % e, file=sys.stderr)
         return 2

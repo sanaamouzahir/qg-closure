@@ -21,10 +21,10 @@ nvidia-smi --query-gpu=name,memory.total,memory.used,driver_version --format=csv
 # sha checks of the start and T files).
 export PYTHONFAULTHANDLER=1
 STAGED=$OUT/json/halves_fullT_vs_ark3_3d/reference/TGC_64.json
-if [ -s "$STAGED" ] && [ -s "$WORK/reference/TGC_64/h4_029130.npy" ] && [ -s "$LTJ_CASE_ROOT/TGC_64/setup.json" ]; then
-  echo "== stage skipped: the derived reference record, the T state and the setup record are in place"
+if [ -s "$STAGED" ] && [ -s "$WORK/reference/TGC_64/h4_029130.npy" ] && [ -s "$LTJ_CASE_ROOT/TGC_64/setup.json" ]    && [ -s "$OLDPRICE" ]; then
+  echo "== stage skipped: the localized records, the T state and the old table copy are in place (preflight)"
 else
-  timeout -s ABRT 300 $PY -B $RD/code/rcs.py stage --out "$OUT" --work "$WORK" --case-root "$LTJ_CASE_ROOT"     --src-out1 "$SRC1" --src-pool "$LEAN_POOL" || { echo "== STOP: stage refused or blocked"; exit 4; }
+  rcs_stage || { echo "== STOP: stage refused or blocked"; exit 4; }
 fi
 fail=0
 echo "== card before the table: $(nvidia-smi --query-compute-apps=pid --format=csv,noheader | wc -l) compute process(es)"

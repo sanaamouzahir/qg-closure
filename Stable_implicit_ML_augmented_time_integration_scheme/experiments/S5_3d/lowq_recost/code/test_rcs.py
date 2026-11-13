@@ -358,5 +358,28 @@ check("cli: table / treport / tsmoke / xcheck registered", R.main(["table", "--o
 check("FAM_TOLS: HERMES covers the run tolerances 1e-10 .. 3e-8", min(t for t in R.FAM_TOLS["hermes"] if t > 1e-12) == 1e-10
       and max(R.FAM_TOLS["hermes"]) == 3e-8)
 
+# ---- localize: pool paths copied (sha-checked) and replaced; missing paths kept; directories copied
+tmp3 = tempfile.mkdtemp(prefix="rcs_t3_")
+try:
+    fake = os.path.join(tmp3, "pool") + "/"
+    old_pref = R.POOL_PREFIX
+    R.POOL_PREFIX = fake
+    os.makedirs(fake + "a/dir")
+    with open(fake + "a/f.npy", "wb") as fh:
+        fh.write(b"abc")
+    with open(fake + "a/dir/g.json", "w") as fh:
+        fh.write("{}")
+    loc = os.path.join(tmp3, "local")
+    its = []
+    o = R.localize({"x": fake + "a/f.npy", "y": [fake + "a/dir"], "z": fake + "gone.npy", "w": "keep"}, loc, its)
+    check("localize: file copied + replaced", o["x"] == os.path.join(loc, "a/f.npy") and open(o["x"], "rb").read() == b"abc")
+    check("localize: dir copied + replaced", o["y"][0] == os.path.join(loc, "a/dir") and os.path.exists(os.path.join(loc, "a/dir/g.json")))
+    check("localize: missing pool path kept, others kept", o["z"] == fake + "gone.npy" and o["w"] == "keep")
+    o2 = R.localize({"x": fake + "a/f.npy"}, loc, its)
+    check("localize: idempotent", o2["x"] == o["x"] and its[-1]["status"] == "exists")
+    R.POOL_PREFIX = old_pref
+finally:
+    shutil.rmtree(tmp3, ignore_errors=True)
+
 print("test_rcs: %d passed, %d failed" % (N_OK[0], N_FAIL[0]))
 sys.exit(0 if N_FAIL[0] == 0 else 1)
