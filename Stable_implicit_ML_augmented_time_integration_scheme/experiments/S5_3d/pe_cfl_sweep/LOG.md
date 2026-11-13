@@ -43,3 +43,15 @@ probe wrapper) and reuses cgp.py's hfa arm g10p_plain (plain Picard, rhem3 prese
 - Nits recorded, not changed: hfa's ladders/<arm>/<case>.json is last-writer-wins with one task per rung (the report reads
   runs/ only); the parents' gas constant R = 0.6 = ljc's (checked), so record and per-step Pi agree.
 - Tests: test_pec 49/49.
+
+## D6. 12 Nov: Sanaa's checklist answers
+- States: at most three stills per simulation.  sfc.grid_of patched (in-process) -> the reference keeps its warmed
+  start, W/2 and T only (no every-100-h_RK3 grid); every run's error is measured at W/2 and T only (no stored states, so
+  no 100-h_RK3 error series: an on-the-fly comparison would need a reference integration inside every arms process).
+  Spin-up: one checkpoint file, overwritten, deleted at the end (the end state is kept).  Arms: the last field only.
+  Guard dumps on non-finite only.
+- Cost: raw counts kept; repricing with the new component table (lowq_recost rcs.py, 65f87fd7) is a report-time step;
+  the table itself is TGC_64-specific and must be built per sweep case (open decision, see the hand-back).
+- Training records (out-of-loop n2d3 format; in-loop il_stage1 format is net-on only): not hooked into the HERM runs
+  (needs rhem3's pass hook from another tree + ~37 MB per record); proposed as a separate sampled job on the sweep's
+  references (see the hand-back).  test_pec 50/50.

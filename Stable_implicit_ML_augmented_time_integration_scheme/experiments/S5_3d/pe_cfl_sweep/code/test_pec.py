@@ -71,6 +71,8 @@ def main():
         ok("check_arm g10p_plain against the real rhem3 preset g10p", True)
     except Exception as ex:                              # noqa: BLE001
         ok("check_arm g10p_plain (%s)" % ex, False)
+    ok("sfc.grid_of patched: reference stills at W/2 and T only (%s)" % P.S.grid_of(29130),
+       P.S.grid_of(29130) == [14565, 29130] and P.S.grid_of(3) == [1, 3])
     # ---- parents: the real setup files, only kappa changes
     for lab in ("PT3_64", "PK3_64"):
         try:

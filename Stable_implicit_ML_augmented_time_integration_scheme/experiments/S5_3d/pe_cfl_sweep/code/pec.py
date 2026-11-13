@@ -93,7 +93,7 @@ DECLARED_MIB["arms_plain"] = 11264
 # peaks (<= 0.92 x card); at 10240 MiB a 2-case fill (10 setups) was refused.  The setup peak measured 2390 MiB in the
 # lean job (the same ljc context + power iterations + RK3 spin-up): declared 4096 (cap 5120 MiB per process)
 DECLARED_MIB["setup"] = 4096
-GUARD_EVERY, CKPT_EVERY = 100, 5000
+GUARD_EVERY, CKPT_EVERY = 100, 5000      # ONE checkpoint file, overwritten, deleted when the spin-up ends
 DRY_SPIN_STEPS = 2
 RULE_WORDS = dict(
     start="RK3 spin-up from u(0) to t0 on the production f (ctx16, no smooth flux), constant dt = t0 / ceil(t0 / "
@@ -219,6 +219,10 @@ def _patch():
         _ORIG["make_probe"] = L.make_probe
         L.make_probe = make_probe_x
         PATCHES.append("ltj.make_probe = make_probe_x (+ pec_extra)")
+    if not getattr(S.grid_of, "_pec", False):
+        _ORIG["grid_of"] = S.grid_of
+        S.grid_of = grid_x
+        PATCHES.append("sfc.grid_of = grid_x (reference stills at W/2 and T only; Sanaa 12 Nov)")
 
 
 _ORIG = {}
@@ -283,6 +287,17 @@ def make_probe_x(case, jax, jnp, np):
 
 
 make_probe_x._pec = True
+
+
+def grid_x(window, every=None):
+    """Sanaa 12 Nov: at most three stills per simulation.  The reference keeps its warmed start (sfc's start file), the
+    mid-window state (c = W // 2) and T; the errors of every run are then measured at those two times only (the common
+    grid every 100 h_RK3 is NOT stored, so no error series at 100-h_RK3 spacing)"""
+    w = int(window)
+    return sorted({max(1, w // 2), w})
+
+
+grid_x._pec = True
 
 
 # ------------------------------------------------------------------------------------------------ setup (jax side)
@@ -356,6 +371,9 @@ def _spinup(root, label, cx, h0, kappa, t0, dry=False):
     np.save(fu + ".tmp.npy", np.asarray(u))
     os.replace(fu + ".tmp.npy", fu)
     ljc.wjson(fj, dict(key=key, sha256=ljc.sha256_file(fu), info=info))
+    for x in (pu, pj):                                   # Sanaa 12 Nov: no intermediate states once the end is saved
+        if os.path.exists(x):
+            os.remove(x)
     return u, info
 
 
