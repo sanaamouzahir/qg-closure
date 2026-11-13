@@ -452,7 +452,7 @@ def stage(a):
                     shutil.copyfile(sp, dp + ".tmp")
                     os.replace(dp + ".tmp", dp)
         if getattr(a, "old_price", None):
-            items.append(dict(kind="old_price", local=_local_file(a.old_price, a.local, items)))
+            items.append(dict(kind="old_price", src=a.old_price, dst=_local_file(a.old_price, a.local, items), status="copied"))
         left = sorted(set(x for k_, v_ in der.items() if k_ != "rcs_derived" for x in _strings(v_)
                            if x.startswith(POOL_PREFIX) and os.path.exists(x)))   # rcs_derived = provenance only
         if left:
@@ -465,7 +465,7 @@ def stage(a):
           dict(utc=utc(), items=items, sources=dict(out1=a.src_out1, pool=a.src_pool), T_restored_bit_identical=bit,
                rule="read-only sources; copies tmp + rename, never overwritten (sha-compared when present)"))
     say("stage: %d items (%d new); T file restored bit for bit: %s" % (
-        len(items), sum(1 for x in items if x["status"] == "new"), bit))
+        len(items), sum(1 for x in items if x.get("status") == "new"), bit))
     return 0
 
 
