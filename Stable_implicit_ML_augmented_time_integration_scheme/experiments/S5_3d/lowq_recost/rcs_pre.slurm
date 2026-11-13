@@ -26,10 +26,14 @@ grep -rhoE "/orcd/pool/[^\"]*" "$OUT/json" "$LTJ_CASE_ROOT" 2>/dev/null | sort -
 timeout 180 $PY -B $RD/code/rcs.py imports; res "D every real module imported (RCS_NO_POOL=1)" $?
 timeout -s ABRT 360 $PY -B $RD/code/rcs.py wirecheck --out "$OUT" --work "$WORK"
 res "D2 the REAL case wired on CPU with every /orcd/pool open forbidden" $?
+timeout -s ABRT 420 $PY -B $RD/code/rcs.py fcheck --out "$OUT" --work "$WORK" --reps 3
+res "D3 f check: production build vs the runs' build in one process (CPU, 3 reps)" $?
 RCS_NO_POOL=0 timeout 300 $PY -B $RD/code/rcs.py tsmoke --out "$PRE/out" --work "$PRE/work"
 res "E CPU smoke of the table path on the toy (sample states, every component, solve families, f-eq tables, xcheck)" $?
+RCS_NO_POOL=0 timeout 240 $PY -B $RD/code/rcs.py tsmoke2 --out "$PRE/out" --work "$PRE/work"
+res "E2 ARK3 cross-check path on the toy (xcheck2, straight-line + quadratic prediction)" $?
 timeout 150 $PY -B $RD/code/rcs.py ledgers --out "$OUT" --old-out1 "$SRC1" --old-outg "$SRCG"; res "F stored ledgers" $?
-timeout 60 $PY -B $RD/code/rcs.py treport --out "$OUT" --old-price "$OLDPRICE"; res "G report on the stored ledgers" $?
+timeout 90 $PY -B $RD/code/rcs.py treport2 --out "$OUT" --old-price "$OLDPRICE"; res "G report on the stored ledgers" $?
 echo "== preflight summary $(date)"
 bad=0
 for x in "${RES[@]}"; do echo "   $x"; case "$x" in *FAIL) bad=1 ;; esac; done

@@ -381,5 +381,18 @@ try:
 finally:
     shutil.rmtree(tmp3, ignore_errors=True)
 
+# ---- V2: quadratic solve model
+ptsq = [dict(mode="cold", its=k, t_med_s=0.001 + 0.003 * k + 0.0002 * k * k, nA_r0=0) for k in (7, 9, 11, 13, 16)]
+ptsq += [dict(mode="warm", its=k, t_med_s=0.001 + 0.003 * k + 0.0002 * k * k + 0.0005, nA_r0=1) for k in (6, 8, 10, 12)]
+q1 = R.quad_fit([p for p in ptsq if p["mode"] == "cold"], False)
+check("quad_fit cold exact", close(q1["a"], 0.001, 1e-6) and close(q1["b"], 0.003, 1e-6) and close(q1["c2"], 0.0002, 1e-6))
+q2 = R.quad_fit(ptsq, True)
+check("quad_fit joint: w = the residual", close(q2["w"], 0.0005, 1e-6) and close(q2["c2"], 0.0002, 1e-6))
+tq = {"f": 1.0, "q_a_r": 0.1, "q_b_r": 1.0, "q_c2_r": 0.05, "q_w_r": 0.2, "solve_setup_r": 0.07, "L_apply": 0.13}
+lq = {"f": 10, "solve_r": 4, "gmres_it_r": 44, "warm_resid_r": 4, "solve_setup_r": 2, "L_apply": 3, "vcycle_r": 40}
+cq, _m = R.priced_q(lq, tq)
+check("priced_q: n (a + b kbar + c2 kbar^2) + n_r0 w", close(cq, 10 + 4 * (0.1 + 10 + 0.05 * 100) + 4 * 0.2 + 2 * 0.07 + 3 * 0.13))
+check("cli: v2 commands registered", R.main(["xcheck2", "--out", "x"]) == 2 and R.main(["fcheck", "--out", "x"]) == 2)
+
 print("test_rcs: %d passed, %d failed" % (N_OK[0], N_FAIL[0]))
 sys.exit(0 if N_FAIL[0] == 0 else 1)

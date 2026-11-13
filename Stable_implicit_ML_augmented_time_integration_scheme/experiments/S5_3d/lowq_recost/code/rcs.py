@@ -2119,12 +2119,380 @@ def close1(x):
     return fin(x) and abs(x - 1.0) < 1e-12
 
 
+# ================================================================================================ V2 (13 Nov): quadratic solve cost,
+# the ARK3 in-run cross-check, the f old-vs-new build check.  Additive: the functions above are unchanged.
+# The solve time grows faster than linearly in the GMRES iterations k (measured: 30 / 41 / 54.5 / 70 / 94 ms at
+# k = 7 / 9 / 11 / 13 / 16 -- the Gram-Schmidt host syncs grow with k), so the straight-line fit t = a + b k has a
+# negative intercept.  V2 fits t = a + b k + c2 k^2 (+ w r0 for the warm-started schemes) per state and family, from
+# the stored points, and prices a ledger's solves as n (a + b kbar + c2 kbar^2) + n_r0 w with kbar = the ledger's
+# iterations (net of the warm residuals) per solve.  The per-solve spread of k is not in the ledgers: the k^2 term is
+# then a lower bound by c2 n var(k) (said in the report).
+VALIDATION = {"hermes": "VALIDATED (in-run cross-check, wall / predicted 1.06)", "ark3": "PENDING (ARK3 cross-check)",
+              "ark3w": "PENDING", "ark4": "PENDING (ARK3 cross-check covers the ARK solve model)",
+              "rk3": "fused step measured", "rk4": "fused step measured"}
+
+
+def quad_fit(points, warm):
+    """t = a + b k + c2 k^2 (+ w r0 when warm and r0 varies) by least squares; dict(a, b, c2, w, r2, n)"""
+    ts = [float(p["t_med_s"]) for p in points]
+    ks = [float(p["its"]) for p in points]
+    rs = [float(p.get("nA_r0") or 0) for p in points]
+    cols = [[1.0] * len(ts), ks, [k * k for k in ks]]
+    use_w = warm and len(set(rs)) > 1
+    if use_w:
+        cols.append(rs)
+    m = len(cols)
+    n = len(ts)
+    if n < m + 1:
+        return dict(a=None, b=None, c2=None, w=None, r2=None, n=n)
+    A = [[sum(cols[i][r] * cols[j][r] for r in range(n)) for j in range(m)] for i in range(m)]
+    y = [sum(cols[i][r] * ts[r] for r in range(n)) for i in range(m)]
+    sol = _solve(A, y)
+    if sol is None:
+        return dict(a=None, b=None, c2=None, w=None, r2=None, n=n)
+    fit = [sum(sol[i] * cols[i][r] for i in range(m)) for r in range(n)]
+    mt = sum(ts) / n
+    sst = sum((t - mt) ** 2 for t in ts)
+    sse = sum((t - f) ** 2 for t, f in zip(ts, fit))
+    return dict(a=sol[0], b=sol[1], c2=sol[2], w=(sol[3] if use_w else None), n=n,
+                r2=(1 - sse / sst) if sst > 0 else None,
+                rel_resid_max=max(abs(t - f) / t for t, f in zip(ts, fit) if t > 0))
+
+
+def quad_tables(T):
+    """per-scheme f-eq tables with the quadratic solve model: the linear table's non-solve keys + q_a_<k>, q_b_<k>,
+    q_c2_<k>, q_w_<k> (f-eq, mean over states of the per-state fit / that state's f); plus the per-family fits"""
+    lin = T.get("feq_tables") or {}
+    fams = {}
+    for fam, sch, _g_, kind in TFAMILIES:
+        per = []
+        for ps in T["per_state"]:
+            if fam not in ps["fams"]:
+                continue
+            f = ps["keys"]["f"]["mean"]
+            pts = ps["fams"][fam]["points"]
+            fc = quad_fit([p for p in pts if p["mode"] == "cold"], False)
+            fj = quad_fit(pts, True)
+            per.append(dict(state=ps["state"], f=f, cold=fc, joint=fj))
+        out = {}
+        for mode in ("cold", "joint"):
+            d = {}
+            for par in ("a", "b", "c2", "w"):
+                vs = [p[mode][par] / p["f"] for p in per if fin(p[mode].get(par))]
+                d[par] = across(vs)
+            d["r2_min"] = min((p[mode]["r2"] for p in per if fin(p[mode].get("r2"))), default=None)
+            d["rel_resid_max"] = max((p[mode].get("rel_resid_max") for p in per if fin(p[mode].get("rel_resid_max"))),
+                                     default=None)
+            out[mode] = d
+        fams[fam] = dict(kind=kind, scheme=sch, per_state=per, **out)
+    tabs = {}
+    for s, parts in TSCHEME.items():
+        t = {k: v for k, v in (lin.get(s) or {}).items() if not k.startswith(("solve_r", "solve_c", "gmres_it_"))
+             or k.startswith("solve_setup_")}
+        for fam, mode in parts:
+            k = fams[fam]["kind"]
+            fm = fams[fam][mode]
+            t.update({"q_a_" + k: fm["a"]["mean"], "q_b_" + k: fm["b"]["mean"], "q_c2_" + k: fm["c2"]["mean"]})
+            if fin(fm["w"]["mean"]):
+                t["q_w_" + k] = fm["w"]["mean"]
+        tabs[s] = t
+    return tabs, fams
+
+
+def priced_q(ledger, tab, ops_only=False):
+    """sum(count x price) with the quadratic solve model: solve_<k> / gmres_it_<k> / warm_resid_<k> priced as
+    n (a + b kbar + c2 kbar^2) + n_r0 w (kbar = (gmres_it - warm_resid) / n); every other key as priced()"""
+    L = dict(ledger or {})
+    extra = 0.0
+    for k in ("r", "c"):
+        n = int(L.get("solve_" + k, 0) or 0)
+        if not n or not fin(tab.get("q_b_" + k)):
+            continue
+        nw = int(L.get("warm_resid_" + k, 0) or 0)
+        K = float(L.get("gmres_it_" + k, 0) or 0) - nw
+        kb = K / n
+        extra += n * (tab["q_a_" + k] + tab["q_b_" + k] * kb + tab["q_c2_" + k] * kb * kb)
+        if nw and fin(tab.get("q_w_" + k)):
+            extra += nw * tab["q_w_" + k]
+        for key in ("solve_", "gmres_it_"):
+            L.pop(key + k, None)
+    c, miss = priced(L, tab, ops_only=ops_only)
+    return c + extra, miss
+
+
+def cost_feq_q(row, tab, ops=False):
+    c, miss = priced_q(row["ledger"], tab, ops_only=ops)
+    if ops:
+        c -= priced_q(row.get("ledger_start") or {}, tab, ops_only=True)[0]
+    return c, miss
+
+
+def eq_table_q(LR, qtabs):
+    """the equal-error cells under the quadratic solve model (new prices); same rules as eq_table"""
+    by = {}
+    for r in LR:
+        by.setdefault(r["scheme"], []).append(r)
+    out = {}
+    for key, _nm in NORMS:
+        out[key] = {}
+        for t in TARGETS:
+            cell = {}
+            tab = qtabs.get("hermes") or {}
+            for arm in ("hermes_g10s", "hermes_g10"):
+                rows = [dict(r, _c=cost_feq_q(r, tab)[0], _o=cost_feq_q(r, tab, True)[0])
+                        for r in by.get(arm, []) if r.get("completed")]
+                h = eq_hermes(rows, t, key, lambda r: r["_c"]) if rows else None
+                if h:
+                    h["cost_ops"] = eq_hermes(rows, t, key, lambda r: r["_o"])["cost"]
+                cell[arm] = h
+            for sc in ("rk3", "rk4", "ark3", "ark4"):
+                rows = by.get(sc, [])
+                tb = qtabs.get(sc) or {}
+                cell[sc] = eq_comp(sc, rows, t, key, lambda r, tb=tb: cost_feq_q(r, tb)[0]) if rows else None
+            out[key]["%g" % t] = cell
+    return out
+
+
+def xcheck2(a, real=True):
+    """the in-run cross-check for --scheme hermes | ark3 | ark4: XCHECK_STEPS steps at the scheme's N dt from the
+    mid-window sample state, plain wall (no observers, no timers) against the SAME state's table prediction, with the
+    straight-line and the quadratic solve model"""
+    scheme = a.scheme or "ark3"
+    tj = os.path.join(rroot(a.out), "table", "%s.json" % CASE_OF[0])
+    if not os.path.exists(tj):
+        raise Refused("xcheck2 needs the table %s" % tj)
+    T = rjson(tj)
+    L = _stack(real)
+    import nnj as NJ
+    F, H = L.F, L.H
+    if real:
+        L.S.patch(a.out)
+    from integrators.tools import ledger3d as LG
+    import jax.numpy as jnp
+    import numpy as np
+    ns = argparse.Namespace(out=a.out, work=a.work, case=CASE_OF[0], window=None, toy_base=None, grid_every=None)
+    if real:
+        case, rf, _rrec, _rel = F._wire(ns)
+    else:
+        ns.window = str(a.window)
+        case, rf, _rrec, _rel = H.wire_case(ns, CASE_OF[0])
+    mid = [s for s in T["samples"]["states"] if s.get("path")]
+    st = mid[len(mid) // 2]
+    u = jnp.asarray(np.load(st["path"]))
+    P = get_probe(LG)
+    mon = H.new_mon()
+    name, _aid = make_runner(scheme, case, H, F, NJ, mon, rf)
+    N = int(T["N"][scheme])
+    M = float(case.spec["cend"]) / N
+    u0, t0_, spec0 = case.u0, case.t0, case.spec
+    out = {}
+    try:
+        case.u0, case.t0 = u, case.t0 + float(st["c"]) * case.h
+        wu = warmup(scheme, case, NJ, name, M, P)
+        case.spec = dict(spec0, cend=float(XCHECK_STEPS) * M)
+        _u, _t, wall, info = NJ.S5R.RUNNERS[name](case, M)
+        out = dict(wall_s=wall, ledger=info.get("ledger"), status=info.get("status"),
+                   nsteps=info.get("nsteps") or info.get("steps"), warmup=wu)
+    finally:
+        case.u0, case.t0, case.spec = u0, t0_, spec0
+    case.prob.take()
+    ps = [p for p in T["per_state"] if p["state"] == st["name"]][0]
+    sec = {k: v["mean"] for k, v in ps["keys"].items()}
+    secq = dict(sec)
+    for fam, mode in TSCHEME[scheme]:
+        k = "c" if fam.endswith("_c") else "r"
+        fm = ps["fams"][fam]["fit_" + mode]
+        sec.update({"solve_" + k: fm.get("a"), "gmres_it_" + k: fm.get("b"), "warm_resid_" + k: fm.get("c"),
+                    "solve_setup_" + k: ps["fams"][fam]["setup_s"]})
+        qf = quad_fit(ps["fams"][fam]["points"] if mode == "joint" else
+                      [p for p in ps["fams"][fam]["points"] if p["mode"] == "cold"], mode == "joint")
+        secq.update({"q_a_" + k: qf["a"], "q_b_" + k: qf["b"], "q_c2_" + k: qf["c2"],
+                     "solve_setup_" + k: ps["fams"][fam]["setup_s"]})
+        if fin(qf.get("w")):
+            secq["q_w_" + k] = qf["w"]
+    wr = {k: sec["warm_resid_" + k] for k in ("r", "c") if fin(sec.get("warm_resid_" + k))}
+    led = out.get("ledger") or {}
+    pred, miss = priced(led, sec, warm_resid=wr)
+    predq, missq = priced_q(led, secq)
+    w = out.get("wall_s")
+    rec = dict(scheme=scheme, state=st, steps=XCHECK_STEPS, N_dt=N, dt=M * case.h, wall_s=w, predicted_linear_s=pred,
+               predicted_quad_s=predq, wall_over_linear=(w / pred) if (w and pred) else None,
+               wall_over_quad=(w / predq) if (w and predq) else None, missing_keys=sorted(set(miss) | set(missq)),
+               run=out, utc=utc(), rule="plain wall of the runner (no observers, no timers); predicted = the run's "
+                                        "ledger x the same state's measured seconds")
+    wjson(os.path.join(rroot(a.out), "xcheck", "%s_%s.json" % (CASE_OF[0], scheme)), rec)
+    say("xcheck2: %s %d steps from %s: wall %.2f s, predicted linear %.2f s (ratio %s), quadratic %.2f s (ratio %s)" % (
+        scheme, XCHECK_STEPS, st["name"], w or float("nan"), pred, _r(w, pred), predq, _r(w, predq)))
+    return 0
+
+
+def fcheck(a):
+    """f under the OLD in-job table's build (ljc.build_case: production flux + stock limiters, the setup record's start
+    state at t 1.2) and under the runs' build (smooth flux + smooth positivity, the warmed start), timed in ONE process
+    by one protocol; the production build is timed FIRST (before any smooth patch) and again after (a global patch
+    would show)"""
+    reps = int(a.reps or REP_N)
+    L = _stack(True)
+    import nnj as NJ  # noqa: F401
+    import ljc
+    from integrators.tools import ledger3d as LG
+    cp = ljc.build_case(CASE)
+    rs = cp.cx.ops.RC.ss.convective_flux_solver.riemann_solver
+    prod_flag = getattr(rs, "_sfc_d", None) is None and getattr(rs, "_sfc_alpha0", None) is None
+    u_stock = cp.u0
+    res = {}
+    res["production_f_at_stock_start"] = time_keys({"f": lambda: cp.prob.f(u_stock, 0.0)}, LG, n=reps)["f"]
+    L.S.patch(a.out)
+    ns = argparse.Namespace(out=a.out, work=a.work, case=CASE, window=None, toy_base=None, grid_every=None)
+    cs, _rf, _r, _l = L.F._wire(ns)
+    res["smooth_f_at_warmed_start"] = time_keys({"f": lambda: cs.prob.f(cs.u0, 0.0)}, LG, n=reps)["f"]
+    res["smooth_f_at_stock_start"] = time_keys({"f": lambda: cs.prob.f(u_stock, 0.0)}, LG, n=reps)["f"]
+    res["production_f_at_warmed_start"] = time_keys({"f": lambda: cp.prob.f(cs.u0, 0.0)}, LG, n=reps)["f"]
+    res["production_f_at_stock_start_after_patch"] = time_keys({"f": lambda: cp.prob.f(u_stock, 0.0)}, LG, n=reps)["f"]
+    rs2 = cp.cx.ops.RC.ss.convective_flux_solver.riemann_solver
+    rec = dict(case=CASE, reps=reps, rounds=REP_ROUNDS, production_case_is_production=prod_flag,
+               production_solver_untouched_after_patch=(getattr(rs2, "_sfc_d", None) is None), times=res,
+               device=L.H.C.device(), utc=utc(), job=os.environ.get("SLURM_JOB_ID"),
+               ratio_production_over_smooth_same_state=(res["production_f_at_stock_start"]["mean"] /
+                                                        res["smooth_f_at_stock_start"]["mean"]),
+               rule="one process, one protocol (time_keys: warm call, %d interleaved rounds x reps synchronised calls)"
+                    % REP_ROUNDS)
+    wjson(os.path.join(rroot(a.out), "fcheck", "%s.json" % CASE), rec)
+    say("fcheck: production f %.4g s (stock start), smooth f %.4g s (warmed start) / %.4g s (stock start); "
+        "production after the patch %.4g s; production / smooth on the same state %.3g" % (
+            res["production_f_at_stock_start"]["mean"], res["smooth_f_at_warmed_start"]["mean"],
+            res["smooth_f_at_stock_start"]["mean"], res["production_f_at_stock_start_after_patch"]["mean"],
+            rec["ratio_production_over_smooth_same_state"]))
+    return 0
+
+
+def tsmoke2(a):
+    """CPU preflight of xcheck2 on the TGV16 toy (after tsmoke built the toy table in the same OUT)"""
+    L = _stack(real=True)
+    import nnj as NJ
+    W = L.SMOKE_W
+    CASE_OF[0] = L.SMOKE_CASE
+    NJ.case_of(L.SMOKE_CASE, W)
+    ok = []
+    for s in ("ark3",):
+        try:
+            rc = xcheck2(argparse.Namespace(out=a.out, work=a.work, window=W, scheme=s), real=False)
+        except Exception as ex:                          # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            rc = "%s: %s" % (type(ex).__name__, ex)
+        xp = os.path.join(rroot(a.out), "xcheck", "%s_%s.json" % (L.SMOKE_CASE, s))
+        x = rjson(xp) if os.path.exists(xp) else {}
+        ok.append(("xcheck2 %s (toy) rc %r, wall %s, linear %s, quadratic %s" % (
+            s, rc, x.get("wall_s"), x.get("predicted_linear_s"), x.get("predicted_quad_s")),
+            rc == 0 and fin(x.get("wall_s")) and fin(x.get("predicted_quad_s"))))
+    for k, v in ok:
+        say("tsmoke2: %s %s" % ("OK  " if v else "FAIL", k))
+    return 0 if all(v for _k, v in ok) else 1
+
+
+def treport2(a):
+    """md/COMPONENT_TABLE_V2_<case>.md: the V1 report (unchanged, written first), then the quadratic solve model, the
+    equal-error table straight-line vs quadratic (new prices), the validation labels, the cross-checks, the f check"""
+    treport(a)
+    R_ = rroot(a.out)
+    tj = os.path.join(R_, "table", "%s.json" % CASE)
+    T = rjson(tj) if os.path.exists(tj) else {}
+    lp = os.path.join(R_, "ledgers_%s.json" % CASE)
+    LR = rjson(lp)["rows"] if os.path.exists(lp) else []
+    old = _old_table(a.old_price)
+    md = ["# Low-q Taylor-Green component price table V2 -- %s" % utc(), "",
+          "V1 report (straight-line solve fit): COMPONENT_TABLE_%s.md. V2 adds the quadratic solve model "
+          "t = a + b k + c2 k^2 (+ w r0) and the cross-checks." % CASE, "",
+          "Prices of the earlier 'exact f-eq' tables built on the OLD in-job table (production flux at the stock "
+          "start, f = 11.33 ms) are SUPERSEDED: the runs use the smooth flux + smooth positivity (f = 4.1 ms).", ""]
+    rep = dict(utc=utc())
+    if T and LR:
+        qtabs, qfams = quad_tables(T)
+        rep["quad_fams"] = {k: {m: v[m] for m in ("cold", "joint")} for k, v in qfams.items()}
+        rep["quad_tables"] = qtabs
+        md += ["## 1. Quadratic solve model (f-eq, mean over states; min..max)", "",
+               "| family | fit | a | b | c2 | w (warm residual) | R^2 min | max rel residual |", "|---|---|---|---|---|---|---|---|"]
+        for fam, v in qfams.items():
+            for mode in ("cold", "joint"):
+                d = v[mode]
+                md.append("| %s | %s | %s (%s..%s) | %s | %s | %s | %s | %s |" % (
+                    fam, mode, _g(d["a"]["mean"]), _g(d["a"]["min"]), _g(d["a"]["max"]), _g(d["b"]["mean"]),
+                    _g(d["c2"]["mean"]), _g(d["w"]["mean"]), _g(d["r2_min"]), _g(d["rel_resid_max"])))
+        eql = eq_table(LR, old, T["feq_tables"])
+        eqq = eq_table_q(LR, qtabs)
+        rep["eq_linear"], rep["eq_quad"] = eql, eqq
+        md += ["", "## 2. Equal-error cost, new prices: straight-line | quadratic solve model (f-eq)", "",
+               "Validation: " + "; ".join("%s %s" % (k.upper().replace("HERMES", "HERM"), v) for k, v in VALIDATION.items()
+                                          if k in ("hermes", "ark3", "ark4", "rk3")), ""]
+        for key, nm in NORMS:
+            md += ["### %s" % nm, "", "| target | HERM stop-fix ops | HERM standard ops | RK3 | RK4 | ARK3 (pending) | "
+                   "ARK4 (pending) | HERM stop-fix ops ratio vs RK3 / RK4 / ARK3 / ARK4 |", "|---|---|---|---|---|---|---|---|"]
+            for t in TARGETS:
+                cl, cq = eql[key]["%g" % t], eqq[key]["%g" % t]
+
+                def two(xl, xq, fld="cost"):
+                    return "%s │ %s" % (("%.0f" % xl[fld]) if xl else "-", ("%.0f" % xq[fld]) if xq else "-")
+                hl, hq = cl["hermes_g10s"]["new"], cq["hermes_g10s"]
+                sl, sq = cl["hermes_g10"]["new"], cq["hermes_g10"]
+                rl = " / ".join(_r(hl["cost_ops"], cl[sc]["new"]["cost"]) if (hl and cl[sc]["new"]) else "-"
+                                for sc in ("rk3", "rk4", "ark3", "ark4"))
+                rq = " / ".join(_r(hq["cost_ops"], cq[sc]["cost"]) if (hq and cq[sc]) else "-"
+                                for sc in ("rk3", "rk4", "ark3", "ark4"))
+                md.append("| %.0e | %s | %s | %s | %s | %s | %s | %s │ %s |" % (
+                    t, two(hl, hq, "cost_ops"), two(sl, sq, "cost_ops"), two(cl["rk3"]["new"], cq["rk3"]),
+                    two(cl["rk4"]["new"], cq["rk4"]), two(cl["ark3"]["new"], cq["ark3"]),
+                    two(cl["ark4"]["new"], cq["ark4"]), rl, rq))
+            md.append("")
+        ag = T["aggregate"]["keys"]
+        md += ["## 3. RK steps: ledger convention vs measured fused step (f-eq per step)", "",
+               "| scheme | ledger convention | measured fused step |", "|---|---|---|",
+               "| RK3 | %s (3 f + 5 axpy + 2 scale) | %s |" % (_g(3 + 5 * ag["axpy[n=1310720]"]["feq"]["mean"] + 2 *
+                                                             ag["scale[n=1310720]"]["feq"]["mean"]),
+                                                          _g(ag["step[rk3]"]["feq"]["mean"])),
+               "| RK4 | %s (4 f + 7 axpy) | %s |" % (_g(4 + 7 * ag["axpy[n=1310720]"]["feq"]["mean"]),
+                                                    _g(ag["step[rk4]"]["feq"]["mean"])), ""]
+    md += ["## 4. In-run cross-checks", "", "| scheme | steps | dt (N) | wall s | predicted linear s | wall/linear | "
+           "predicted quadratic s | wall/quadratic |", "|---|---|---|---|---|---|---|---|"]
+    for s in ("hermes", "ark3", "ark4"):
+        xp = os.path.join(R_, "xcheck", "%s_%s.json" % (CASE, s))
+        if not os.path.exists(xp):
+            continue
+        x = rjson(xp)
+        md.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            "HERM" if s == "hermes" else s.upper(), x.get("steps"), x.get("N_dt"), _g(x.get("wall_s")),
+            _g(x.get("predicted_linear_s", x.get("predicted_s"))),
+            _g(x.get("wall_over_linear", x.get("wall_over_predicted"))), _g(x.get("predicted_quad_s")),
+            _g(x.get("wall_over_quad"))))
+    fp = os.path.join(R_, "fcheck", "%s.json" % CASE)
+    if os.path.exists(fp):
+        x = rjson(fp)
+        rep["fcheck"] = x
+        md += ["", "## 5. f: old in-job table build vs the runs' build (one process, one protocol)", "",
+               "| build | state | f mean s | cv |", "|---|---|---|---|"]
+        for k, v in x["times"].items():
+            md.append("| %s | %s | %s | %s |" % (k.split("_f_at_")[0], k.split("_f_at_")[1], _g(v["mean"]), _g(v["cv"])))
+        md.append("")
+        md.append("production / smooth on the same state: %s; production case is production: %s; production solver "
+                  "untouched after the smooth patch: %s" % (_g(x["ratio_production_over_smooth_same_state"]),
+                                                            x["production_case_is_production"],
+                                                            x["production_solver_untouched_after_patch"]))
+    os.makedirs(os.path.join(a.out, "md"), exist_ok=True)
+    mp = os.path.join(a.out, "md", "COMPONENT_TABLE_V2_%s.md" % CASE)
+    with open(mp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(md) + "\n")
+    wjson(os.path.join(R_, "treport2.json"), rep)
+    say("treport2: %s" % mp)
+    return 0
+
+
 # ------------------------------------------------------------------------------------------------ CLI
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=("stage", "imports", "prices", "run", "ledgers", "report", "smoke", "table",
-                                    "xcheck", "treport", "tsmoke", "wirecheck"))
+                                    "xcheck", "treport", "tsmoke", "wirecheck", "xcheck2", "fcheck", "tsmoke2",
+                                    "treport2"))
     ap.add_argument("--out", default=None)
     ap.add_argument("--work", default=None)
     ap.add_argument("--case-root", default=None)
@@ -2157,6 +2525,8 @@ def main(argv=None):
             return report(a)
         if a.cmd == "treport":
             return treport(a)
+        if a.cmd == "treport2":
+            return treport2(a)
         if not a.work:
             raise Refused("%s needs --work" % a.cmd)
         if a.cmd == "prices":
@@ -2173,6 +2543,14 @@ def main(argv=None):
             return tsmoke(a)
         if a.cmd == "wirecheck":
             return wirecheck(a)
+        if a.cmd == "treport2":
+            return treport2(a)
+        if a.cmd == "xcheck2":
+            return xcheck2(a)
+        if a.cmd == "fcheck":
+            return fcheck(a)
+        if a.cmd == "tsmoke2":
+            return tsmoke2(a)
     except Refused as e:
         print("REFUSED: %s" % e, file=sys.stderr)
         return 2

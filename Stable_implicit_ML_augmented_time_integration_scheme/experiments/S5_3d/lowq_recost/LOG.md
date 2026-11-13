@@ -52,3 +52,13 @@ errors are measured at T only (the per-grid-point error evaluations of the old r
 - Every other step runs with RCS_NO_POOL=1: an open / listdir / scandir of a /orcd/pool path (symlinks resolved) raises
   at once with the path. The preflight wires the REAL case on CPU under that rule (wirecheck).
 - New run folder run_rcs2.
+
+## V2 (13 Nov): quadratic solve model, ARK3 cross-check, f build check
+- The solve time is superlinear in the GMRES iterations k (30 / 41 / 54.5 / 70 / 94 ms at k 7 / 9 / 11 / 13 / 16):
+  the straight-line fit has a negative intercept. V2 fits t = a + b k + c2 k^2 (+ w r0) per state and family from the
+  stored points; a ledger's solves are priced n (a + b kbar + c2 kbar^2) + n_r0 w (kbar per solve; the per-solve
+  spread of k is not in the ledgers, so the k^2 part is a lower bound).
+- rcs_x.slurm (20 min, not submitted until main says "submit xcheck"): fcheck (f under the old table's production build
+  and the runs' smooth build, one process), xcheck2 ARK3 and HERM (30 steps from the mid state, straight-line and
+  quadratic predictions), treport2. No /orcd/pool reads.
+- Labels: HERM rows VALIDATED (cross-check 1.06), ARK rows PENDING until the ARK3 cross-check passes.
