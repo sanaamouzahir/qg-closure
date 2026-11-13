@@ -109,3 +109,11 @@ probe wrapper) and reuses cgp.py's hfa arm g10p_plain (plain Picard, rhem3 prese
   code/pec_report_v3.py re-binds the q extraction (clean_rate first) and takes the rejections from the steps; its GATE
   exits 3 when every q_map is blank (machine check); pec_report_v3.slurm rebuilds into tables_v3 (old tables kept).
 - test_pec_v3 9/9 (g10p-format rows, the gate, the comma guard run with KH set).
+
+## D11. 13 Nov: three more q columns (main / Sanaa: record everything)
+- code/pec_report_v4.py (wraps v3, nothing edited): per attempt the rate at the stopping / rejecting pass (q_last_*), the
+  largest rate (q_attmax_*), and passes k >= 2 whose previous update is above 10 x the g10p plain floor,
+  |d_(k-1)| / nu > 3e-9 (q_ge2_abovefloor_*; threshold also in q_ge2_floor_threshold_over_nu and q_columns_rule_v4);
+  median / p90 / max / n / fraction > 1 each.  Why: q_map (the pre-registered median over all passes) hides the final
+  divergence of rejected attempts (q_map 0.61 on a cell where every attempt crossed 1 at pass 3-6) and at small CFL is
+  dominated by floor-level pass-1 rates (the non-monotone q_map in CFL).  pec_report_v4.slurm -> tables_v4.  test_pec_v4 5/5.
