@@ -53,6 +53,26 @@ def main():
                 worst = max(worst, caps + 0.5 * k / card)
     ok(worst <= 0.90, "worst-case L40S use %.3f > 0.90" % worst)
     print("worst-case L40S use %.3f of the card (caps + 0.5 GB context per process)" % worst)
+    # 4. a run with failed_deterministic.json is skipped (rc 3, never relaunched); without it the state is unchanged
+    import tempfile
+    import json as _json
+    with tempfile.TemporaryDirectory() as out:
+        t = dict(small[0])
+        d = os.path.join(out, t["name"])
+        os.makedirs(d)
+        ok(CAMP.state(out, t) == "todo", "state without marker")
+        _json.dump(dict(reason="test"), open(os.path.join(d, S.FAILED_MARK), "w"))
+        ok(CAMP.state(out, t) == "failed_det", "state with marker")
+        called = []
+        orig_call = CAMP.subprocess.call
+        CAMP.subprocess.call = lambda *a, **k: called.append(a) or 0
+        try:
+            rc = CAMP.launch("py", out, t, 0, 0.1, out)
+        finally:
+            CAMP.subprocess.call = orig_call
+        ok(rc == 3 and not called, "launch of a failed_det task: rc %s, launched %d" % (rc, len(called)))
+        open(os.path.join(d, "truth_done.json"), "w").write("{}")
+        ok(CAMP.state(out, t) == "done", "done wins over the marker")
     for m in bad:
         print("FAIL: " + m)
     print("test_truth_split %s" % ("ALL OK" if not bad else "FAILED"))

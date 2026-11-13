@@ -36,6 +36,19 @@ def subset(split, priorities):
     return [r for r in _FULL(priorities) if SPLITS[split](r)]
 
 
+FAILED_MARK = "failed_deterministic.json"    # 12 Nov: a run directory with this record is a recorded failure, never re-run
+_STATE = CAMP.state
+
+
+def state(out, t):
+    """truth_campaign.state + one extra outcome: 'failed_det' when the run directory holds FAILED_MARK (launch() then
+    skips the task with rc 3, a recorded outcome, exactly like a guard-stopped run)"""
+    s = _STATE(out, t)
+    if s == "todo" and os.path.exists(os.path.join(CAMP.run_dir_of(out, t["name"]), FAILED_MARK)):
+        return "failed_det"
+    return s
+
+
 def select(split):
     """wrap truth_cases.campaign in this process; 'small' also gets the L40S memory caps"""
     keep = SPLITS[split]
@@ -43,6 +56,7 @@ def select(split):
     def campaign(priorities=("P1",)):
         return [r for r in _FULL(priorities) if keep(r)]
     TC.campaign = campaign
+    CAMP.state = state
     if split == "small":
         CAMP.SINGLE_FRAC = dict(L40S_FRAC)
         CAMP.SINGLE_BUDGET = L40S_BUDGET
