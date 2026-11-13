@@ -1,0 +1,45 @@
+# pe_cfl_sweep: decision log
+
+Branch pe-cfl-sweep-20261112 = cmp-gaps-3d-20261110 (4927a8eb) + this folder ONLY. No existing file is edited:
+code/pec.py patches ljc / ltj in-process (P1 sweep labels + setup dispatch, P2 ltj.JOBS['pec'], P3 Monitor subclass +
+probe wrapper) and reuses cgp.py's hfa arm g10p_plain (plain Picard, rhem3 preset g10p, stop rule v3).
+
+## D1. 12 Nov: scope (Sanaa via the coordinator)
+- Tier A: HERM only in this job (g10p plain Picard, smooth wave-speed flux, smooth positivity sigma 0.5). No comparators.
+  HERMES joins later as its own job once the round-1 in-loop net is accepted.
+- kappa0 calibrated to Pi targets at the developed start (anchors keep the production kappa0); eigen h_RK3 rule; strict
+  verdict + the rejection-rate companion (<= 0.5 % of steps).
+- Record as much as possible; tables only (md + all-columns csv), no PNG.
+- GPU: PREALLOCATE false; admission by measured memory with budget 0.90 (10 % headroom); a per-process
+  XLA_PYTHON_CLIENT_MEM_FRACTION set by code/pec_shim.py inside each task process (cap = 1.25 x the type's declared peak /
+  card), because ltj_body-style bodies unset the fraction and ltj_sched's preflight refuses a job-level one.
+  One job per case (TGV, KH) so both mit_normal L40S are used.
+
+## D2. 12 Nov: start times (CORRECTION to the plan's KH t0 = 0.3)
+- KHr_64 (the production high-q KH) IS the P3 case KH_dU1_Th4_Tc1_a0.03 kappa 3e-3 T^3, at its stored state t0 = 1.6004
+  (E31 / E30 registries; dxa_state.py).  The conduction sweep's KH (t0 = 0.3) is the same PDE at the early state KHm_64.
+  So the developed start of the production KH is t0 = 1.6, and the sweep uses t0 = 1.6 for every KH row.  The plan's
+  "KH t0 = 0.3" came from reading the conduction sweep's start as the KH start; Sanaa to confirm before the pilot.
+- TGVL_64 (high-q TGV) is stored at t0 = 1.2 (E31 TGV64) and TGC_64 (low-q TGV) was spun up to 1.2: both TGV ends already
+  started developed.  The plan's remark that the high-q TGV cells started near the IC is withdrawn.
+- Both cases: spin-up from u(0) by RK3 on the production f (ljc TGC rule) to t0, per kappa0; the 48 h_RK3 smooth-flux
+  warm-up of sfc ref follows, as in every lean job.
+
+## D3. Windows, rungs, Pi
+- Window = the parent production window in physical time: TGV 2000 x 4.08015e-4 = 0.816; KH 2000 x 3.8346e-4 = 0.767.
+- Rungs: N(c) = max(3, round_half_up(T rate / c)), c in {0.05, 0.1, 0.2, 0.4, 0.8, 1.2}; pilot = c in {0.1, 0.4, 1.2},
+  rows 1, 3, 5 per case.  One arms task per (row, c) so cells pack on the card.
+- Pi = acoustic CFL / heat r_cp = (smax / min dx) / (kappa_max_cv sum 1/dx^2 / gamma), at the spun-up start.
+
+## D4. Tests (laptop, real modules, INTEGRATORS_EXPERIMENTS = the main tree): test_pec 43/43; test_cgp 40/40 unchanged.
+
+## D5. 12 Nov: fresh-context review (closure-reviewer) and fixes
+- BLOCKER fixed: the scheduler preflight sums the first wave's DECLARED peaks; setup declared 10240 MiB refused a 2-case /
+  fill config.  Setup declared 4096 MiB (measured 2390 in the lean job); arms_plain declared 11264 (measured 10626).
+  test_pec checks the preflight for pilot and fill, one and two cases.
+- Shared rung: two CFL targets with the same N keep both table rows; the later one's arms task exits rc 0 ("same rung as
+  CFL x") instead of failing; the record's rungs are the distinct N.
+- Report docstring: no per-reference series CSV (the reference monitor stays in ltj's own record).
+- Nits recorded, not changed: hfa's ladders/<arm>/<case>.json is last-writer-wins with one task per rung (the report reads
+  runs/ only); the parents' gas constant R = 0.6 = ljc's (checked), so record and per-step Pi agree.
+- Tests: test_pec 49/49.
