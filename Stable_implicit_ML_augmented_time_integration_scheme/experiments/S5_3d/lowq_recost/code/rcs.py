@@ -1,5 +1,16 @@
 """rcs.py -- the low-q Taylor-Green (TGC_64) re-timing job ("recost"; Sanaa approved 12 Nov; decisions ../LOG.md).
 
+THE JOB (Sanaa's correction, 12 Nov): a COMPONENT PRICE TABLE -- commands stage, imports, table, ledgers, treport (and
+the optional xcheck, off by default); CPU preflight: tsmoke.  See the section COMPONENT TABLE below:
+  table    5 sample states (start, W/4, W/2, 3W/4 by an untimed RK3 integration under the case's f, and T = the restored
+           reference); on each, every component timed many times (synchronised, interleaved rounds) at each scheme's
+           own dt and shift; shifted solves cold and warm-started at the run tolerances with the overhead a, the
+           per-iteration price b and the warm-guess residual c fitted apart; every price / f (same state, same session)
+  treport  the component table (mean, spread within a state, spread across states), the solve fits, the stored ledgers
+           repriced as sum(count x f-eq), the equal-error table at 1e-8, 3e-8, 1e-7 in both norms, old | new
+  xcheck   OPTIONAL: HERMES 30 steps at the N 339 dt from the mid-window state, plain wall vs the table's prediction
+The first design (timed full runs: prices / run / report / smoke below) is kept as code but is NOT run by the job.
+
 Why: the in-job L40S price table of lean job 1 (ljc.prices) timed COLD, CONVERGED shifted solves (14-17 GMRES iterations)
 at ONE dt (0.0389, the middle of the coarse ladder) on the production flux.  The runs it prices use the smooth flux, warm-
 started INEXACT solves (HERMES: tolerances 1e-10 .. 3e-8) and their own dt.  This job measures, ALONE on one L40S, one
@@ -933,7 +944,7 @@ def prices(a, real=True):
     return 0
 
 
-def solve_family(prob, u0, g, dt, kind, LG, jnp, reps=SOLVE_REPS):
+def solve_family(prob, u0, g, dt, kind, LG, jnp, reps=SOLVE_REPS, tols=TOLS):
     """the shifted solve (I - g dt L) w = v at (g, dt): cold and warm points over TOLS, the fits, the fresh set-up"""
     f0 = prob.f(u0, 0.0)
     LG.block(f0)
@@ -948,7 +959,7 @@ def solve_family(prob, u0, g, dt, kind, LG, jnp, reps=SOLVE_REPS):
     prob.take()
     pts = []
     for mode in ("cold", "warm"):
-        for tol in TOLS:
+        for tol in tols:
             x0 = None
             if mode == "warm":
                 yp, _ = L.solve_tx(g, vp, dt, tol, None, warm=False)
@@ -1435,11 +1446,556 @@ def _r(x, y):
     return "-" if not (fin(x) and fin(y) and y) else "%.3f" % (x / y)
 
 
+# ================================================================================================ COMPONENT TABLE
+# Sanaa's correction (12 Nov): the job is a COMPONENT PRICE TABLE, not timed full runs.  Every component the schemes use,
+# timed many times (synchronised) on several sample states across the window, at each scheme's own dt and shift; every
+# price also in f-equivalents (price / the f price of the same session on the same state); the stored ledgers repriced
+# as sum(count x f-eq price); the equal-error table redone (old table and new side by side).  The full timed runs are
+# dropped; one short optional in-run cross-check (HERMES N 339 dt, a short mid-window segment) stays behind a flag.
+GEN_N = 26000                    # RK3 steps over the window for the sample states: dt = W h / 26000 = 1.12 h_RK3 (the
+GEN_AT = (0.25, 0.5, 0.75)       # stored RK3 ladder is stable down to N 24122 = 1.21 h); untimed; states at W/4, W/2, 3W/4
+REP_N, REP_ROUNDS = 20, 3        # per state and key: 3 interleaved rounds of 20 synchronised calls (one warm call first)
+STEP_REP_N = 10                  # RK3 / RK4 fused steps: 3 rounds of 10
+FAM_TOLS = {"hermes": (1e-12, 1e-10, 3e-10, 1e-9, 3e-9, 1e-8, 3e-8),     # HERMES: the start / tight solves + the inexact band
+            "ark3": (1e-12, 1e-11, 1e-10, 1e-9), "ark4": (1e-12, 1e-11, 1e-10, 1e-9)}   # ARK: 1e-12 + spread for the fit
+TFAMILIES = (("hermes_r", "hermes", "G1", "r"), ("hermes_c", "hermes", "G2", "c"), ("ark3_r", "ark3", "A3G", "r"),
+             ("ark4_r", "ark4", "A4G", "r"))
+TSCHEME = {"hermes": (("hermes_r", "joint"), ("hermes_c", "joint")), "ark3": (("ark3_r", "cold"),),
+           "ark3w": (("ark3_r", "joint"),), "ark4": (("ark4_r", "cold"),), "rk3": (), "rk4": ()}
+XCHECK_STEPS = 30                # the optional in-run cross-check: HERMES at the N 339 dt, 30 steps from the mid state
+
+
+def stats(ts):
+    """mean, sd, median, min, max, n, cv of a list of timings"""
+    n = len(ts)
+    if not n:
+        return dict(n=0, mean=None, sd=None, median=None, min=None, max=None, cv=None)
+    m = sum(ts) / n
+    sd = math.sqrt(sum((t - m) ** 2 for t in ts) / (n - 1)) if n > 1 else 0.0
+    return dict(n=n, mean=m, sd=sd, median=median(ts), min=min(ts), max=max(ts), cv=(sd / m) if m else None)
+
+
+def across(vals):
+    """the spread of per-state values: mean, sd, min, max, cv"""
+    v = [x for x in vals if fin(x)]
+    s = stats(v)
+    return dict(mean=s["mean"], sd=s["sd"], min=s["min"], max=s["max"], cv=s["cv"], n_states=len(v))
+
+
+def aggregate(per_state):
+    """per_state: [{state, keys: {k: stats}, fams: {fam: {fit_cold, fit_joint, setup_s}}}] ->
+    {keys: {k: {s (across), feq (across), cv_within_median}}, fams: {fam: {mode: {a, b, c (s and f-eq, across)}}}}"""
+    out = {"keys": {}, "fams": {}}
+    keys = sorted(set(k for st in per_state for k in st["keys"]))
+    for k in keys:
+        s_ = [st["keys"][k]["mean"] for st in per_state if k in st["keys"]]
+        fq = [st["keys"][k]["mean"] / st["keys"]["f"]["mean"] for st in per_state
+              if k in st["keys"] and st["keys"].get("f", {}).get("mean")]
+        cvw = [st["keys"][k]["cv"] for st in per_state if k in st["keys"] and fin(st["keys"][k].get("cv"))]
+        out["keys"][k] = dict(s=across(s_), feq=across(fq), cv_within_median=median(cvw),
+                              n_per_state=[st["keys"][k]["n"] for st in per_state if k in st["keys"]])
+    fams = sorted(set(f for st in per_state for f in st.get("fams", {})))
+    for fam in fams:
+        out["fams"][fam] = {}
+        for mode in ("cold", "joint", "warm"):
+            d = {}
+            for par in ("a", "b", "c"):
+                s_ = [((st["fams"][fam].get("fit_" + mode) or {}).get(par)) for st in per_state if fam in st["fams"]]
+                fq = [x / st["keys"]["f"]["mean"] if fin(x) else None for x, st in
+                      zip(s_, [st for st in per_state if fam in st["fams"]])]
+                d[par] = dict(s=across(s_), feq=across(fq))
+            out["fams"][fam][mode] = d
+        su = [st["fams"][fam].get("setup_s") for st in per_state if fam in st["fams"]]
+        fq = [x / st["keys"]["f"]["mean"] if fin(x) else None for x, st in
+              zip(su, [st for st in per_state if fam in st["fams"]])]
+        out["fams"][fam]["setup"] = dict(s=across(su), feq=across(fq))
+    return out
+
+
+def feq_tables(agg):
+    """the per-scheme f-eq price tables {scheme: {key: f-eq}} from the aggregate (cross-state means): every component key,
+    plus the scheme's own shifted-solve keys (solve_<k> = a, gmres_it_<k> = b, warm_resid_<k> = c, solve_setup_<k>)"""
+    base = {k: v["feq"]["mean"] for k, v in agg["keys"].items() if fin(v["feq"]["mean"])}
+    base.setdefault("f", 1.0)
+    out = {}
+    for s, parts in TSCHEME.items():
+        t = dict(base)
+        for fam, mode in parts:
+            if fam not in agg["fams"]:
+                continue
+            k = "c" if fam.endswith("_c") else "r"
+            fm = agg["fams"][fam][mode]
+            t["solve_" + k] = fm["a"]["feq"]["mean"]
+            t["gmres_it_" + k] = fm["b"]["feq"]["mean"]
+            if fin(fm["c"]["feq"]["mean"]):              # cold schemes: no guess, no residual key
+                t["warm_resid_" + k] = fm["c"]["feq"]["mean"]
+            t["solve_setup_" + k] = agg["fams"][fam]["setup"]["feq"]["mean"]
+        out[s] = t
+    return out
+
+
+def old_feq(old):
+    """the old in-job table in f-equivalents (price / the table's own f)"""
+    pf = old.get("f")
+    return {k: v / pf for k, v in old.items()} if pf else {}
+
+
+def cost_feq(row, tab, kind, ops=False, old=False):
+    """sum(count x f-eq price) of a stored row.  New tables: the warm-start residual priced at its own key
+    (warm_resid_<k>; gmres_it count net of it).  Old table: 'all' prices the residual as a GMRES iteration (the ledger's
+    charge); 'ops' = the audit's convention (residual at L_apply + axpy).  ops: start excluded, bookkeeping dropped."""
+    if old:
+        wr = {k: tab.get("L_apply", 0.0) + tab.get("axpy[n=1310720]", 0.0) for k in ("r", "c")} if ops else None
+    else:
+        wr = {k: tab["warm_resid_" + k] for k in ("r", "c") if fin(tab.get("warm_resid_" + k))}
+    c, miss = priced(row["ledger"], tab, warm_resid=wr, ops_only=ops)
+    if ops:
+        c -= priced(row.get("ledger_start") or {}, tab, warm_resid=wr, ops_only=True)[0]
+    return c, miss
+
+
+def eq_table(LR, old, new):
+    """{norm: {target: {schemeset: {old: .., new: ..}}}} -- HERMES stop-fix / standard (all and ops) and the four
+    comparators, each priced with the old table and with its own new f-eq table"""
+    by = {}
+    for r in LR:
+        by.setdefault(r["scheme"], []).append(r)
+    oq = old_feq(old)
+    out = {}
+    for key, _nm in NORMS:
+        out[key] = {}
+        for t in TARGETS:
+            cell = {}
+            for arm in ("hermes_g10s", "hermes_g10"):
+                rows = [r for r in by.get(arm, []) if r.get("completed")]
+                d = {}
+                for nm, tab, isold in (("old", oq, True), ("new", new.get("hermes") or {}, False)):
+                    if not (rows and tab):
+                        d[nm] = None
+                        continue
+                    rr = [dict(r, _c=cost_feq(r, tab, "hermes", False, isold)[0],
+                               _o=cost_feq(r, tab, "hermes", True, isold)[0]) for r in rows]
+                    h = eq_hermes(rr, t, key, lambda r: r["_c"])
+                    if h:
+                        h["cost_ops"] = eq_hermes(rr, t, key, lambda r: r["_o"])["cost"]
+                    d[nm] = h
+                cell[arm] = d
+            for sc in ("rk3", "rk4", "ark3", "ark4"):
+                rows = by.get(sc, [])
+                d = {}
+                for nm, tab, isold in (("old", oq, True), ("new", new.get(sc) or {}, False)):
+                    d[nm] = eq_comp(sc, rows, t, key, lambda r, tab=tab, isold=isold: cost_feq(r, tab, sc, False, isold)[0]) \
+                        if (rows and tab) else None
+                cell[sc] = d
+            out[key]["%g" % t] = cell
+    return out
+
+
+def gen_states(case, rf, LG, np, jax, work, n_gen=GEN_N):
+    """the sample states: c 0 (the start), W/4, W/2, 3W/4 by an UNTIMED RK3 integration under the case's own f (smooth
+    flux + smooth positivity) at dt = W h / n_gen, and T (the restored reference state); saved / reused under
+    WORK/samples/<case>/"""
+    from integrators.baseline import rk3 as RK
+    W = float(case.spec["cend"])
+    d = os.path.join(work, "samples", CASE_OF[0])
+    os.makedirs(d, exist_ok=True)
+    marks = [int(round(fr * n_gen)) for fr in GEN_AT]
+    paths = {k: os.path.join(d, "u_k%06d_of_%d.npy" % (k, n_gen)) for k in marks}
+    info = dict(n_gen=n_gen, dt_over_h=W / n_gen, rule="RK3 (integrators/baseline/rk3.make_rk3 on prob._f, the "
+                "reference's own step) at dt = W h / n_gen from the start state; untimed")
+    t1 = time.perf_counter()
+    if not all(os.path.exists(p) for p in paths.values()):
+        step = RK.make_rk3(case.prob._f, jit=jax.jit)
+        dt = W * case.h / n_gen
+        u = case.u0
+        for k in range(1, max(marks) + 1):
+            u = step(u, dt)
+            if k in paths:
+                a_ = np.asarray(u)
+                if not np.all(np.isfinite(a_)):
+                    raise Refused("sample state at step %d is not finite" % k)
+                tmp = paths[k][:-4] + ".tmp.%d.npy" % os.getpid()
+                np.save(tmp, a_)
+                os.replace(tmp, paths[k])
+    info["gen_wall_s"] = time.perf_counter() - t1
+    import jax.numpy as jnp
+    states = [("c0", 0.0, case.u0)]
+    for k in marks:
+        states.append(("c%d" % int(round(k * W / n_gen)), k * W / n_gen, jnp.asarray(np.load(paths[k]))))
+    uT = rf.state(int(W))
+    if uT is not None:
+        states.append(("T", W, uT))
+    info["states"] = []
+    for nm, c, u in states:
+        info["states"].append(dict(name=nm, c=c, finite=bool(np.all(np.isfinite(np.asarray(u)))),
+                                   admissible=bool(case.prob.admissible(u)),
+                                   path=paths.get(int(round(c * n_gen / W))) if nm.startswith("c") and c else None))
+    return states, info
+
+
+def time_keys(keys, LG, n=REP_N, rounds=REP_ROUNDS):
+    """{k: stats}: one warm call each, then `rounds` interleaved rounds of n synchronised calls per key"""
+    for fn in keys.values():
+        LG.block(fn())
+    raw = {k: [] for k in keys}
+    for _ in range(rounds):
+        for k, fn in keys.items():
+            for _i in range(n):
+                t1 = time.perf_counter()
+                LG.block(fn())
+                raw[k].append(time.perf_counter() - t1)
+    return {k: stats(v) for k, v in raw.items()}
+
+
+def state_keys(case, u, NJ, LG, jnp, jax, dts):
+    """the component callables at the state u (closures return device arrays / host values)"""
+    prob = case.prob
+    f0 = prob.f(u, 0.0)
+    LG.block(f0)
+    L = prob.Lmake(u)
+    n = int(u.size)
+    nu = prob.norm(u)
+    nv = prob.norm(f0)
+    eps = 1.4901161193847656e-08 * (1.0 + nu) / nv if nv > 0 else 1e-8
+    ue = u + eps * f0
+    keys = {
+        "f": lambda: prob.f(u, 0.0),
+        "f_fd": lambda: prob.f(ue, 0.0),                                # the FD J.f's f call (a perturbed state)
+        "jf_fd[composite]": lambda: (prob.f(u + (1.4901161193847656e-08 * (1.0 + prob.norm(u)) / prob.norm(f0)) * f0,
+                                            0.0) - f0) * (prob.norm(f0) / (1.4901161193847656e-08 * (1.0 + prob.norm(u)))),
+        "jv": lambda: prob.jvp(u, f0),
+        "hv": lambda: prob.hvp(u, f0, f0),
+        "L_form[3d]": lambda: prob.Lmake(u).uP,
+        "L_apply": lambda: L.apply(f0),
+        "admissible": lambda: prob.admissible(u),
+        LG.vkey("axpy", n): lambda: u + 0.3 * f0,
+        LG.vkey("scale", n): lambda: 0.3 * f0,
+        LG.vkey("norm", n): lambda: prob.norm(f0),
+        LG.vkey("dot", n): lambda: prob.dot(f0, u),
+        LG.vkey("vop", n): lambda: jnp.isfinite(f0),
+    }
+    N = int(round((u.size // u.shape[0]) ** (1.0 / 3.0))) if getattr(u, "ndim", 1) == 4 else None
+    if N:
+        keys[LG.fft_key(N)] = lambda: jnp.fft.rfftn(u[4])
+    return keys, f0
+
+
+def rk_step_keys(case, u, jax, dts):
+    from integrators.baseline import rk3 as RK, rk4 as RK4
+    s3 = RK.make_rk3(case.prob._f, jit=jax.jit)
+    s4 = RK4.make_rk4(case.prob._f, jit=jax.jit)
+    return {"step[rk3]": lambda: s3(u, dts["rk3"]), "step[rk4]": lambda: s4(u, dts["rk4"])}
+
+
+def table(a, real=True):
+    """the component price table (module section COMPONENT TABLE): rcs/table/<case>.json + per-scheme f-eq csv"""
+    tj = os.path.join(rroot(a.out), "table", "%s.json" % CASE_OF[0])
+    if os.path.exists(tj) and rjson(tj).get("complete"):
+        say("table: %s exists" % tj)
+        return 0
+    envrec = _jax_env_check()
+    L = _stack(real)
+    import nnj as NJ
+    F, H = L.F, L.H
+    if real:
+        L.S.patch(a.out)
+    from integrators.tools import ledger3d as LG, prices3d as PZ
+    from integrators.scheme import rhem3 as R3
+    from integrators.baseline import ark3 as A3m, ark4 as A4m
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
+    ns = argparse.Namespace(out=a.out, work=a.work, case=CASE_OF[0], window=None, toy_base=None, grid_every=None)
+    if real:
+        case, rf, _rrec, _rel = F._wire(ns)
+    else:
+        ns.window = str(a.window)
+        case, rf, _rrec, _rel = H.wire_case(ns, CASE_OF[0])
+    W = float(case.spec["cend"])
+    Ns = dict((s, SCHEMES[s]["N"]) for s in SCHEMES) if real else dict(a.toy_N)
+    dts = {s: W * case.h / float(Ns[s]) for s in Ns}
+    t0 = time.perf_counter()
+    states, ginfo = gen_states(case, rf, LG, np, jax, a.work, n_gen=int(getattr(a, "n_gen", None) or GEN_N))
+    say("table: %d sample states (%s), generated in %.0f s" % (len(states), [s[0] for s in states], ginfo["gen_wall_s"]))
+    shifts = {"G1": float(R3.G1), "G2": complex(R3.G2), "A3G": float(A3m.G), "A4G": float(A4m.G)}
+    per_state = []
+    nrep = int(getattr(a, "rep_n", None) or REP_N)
+    for nm, c, u in states:
+        ts1 = time.perf_counter()
+        keys, _f0 = state_keys(case, u, NJ, LG, jnp, jax, dts)
+        res = time_keys(keys, LG, n=nrep)
+        res.update(time_keys(rk_step_keys(case, u, jax, dts), LG, n=min(nrep, STEP_REP_N)))
+        fams = {}
+        for fam, sch, gname, kind in TFAMILIES:
+            fams[fam] = solve_family(case.prob, u, shifts[gname], dts[sch], kind, LG, jnp,
+                                     reps=int(a.reps or SOLVE_REPS), tols=FAM_TOLS[sch])
+            fams[fam].update(scheme=sch, shift_name=gname, shift=repr(shifts[gname]))
+        per_state.append(dict(state=nm, c=c, keys=res, fams=fams, wall_s=time.perf_counter() - ts1))
+        say("table: state %s (c %.0f): f %.4g s (cv %.2g), L_apply %.3g, gmres_it_r(hermes, joint) %.3g s, %.0f s" % (
+            nm, c, res["f"]["mean"], res["f"]["cv"] or 0, res["L_apply"]["mean"],
+            fams["hermes_r"]["fit_joint"]["b"] or float("nan"), per_state[-1]["wall_s"]))
+    agg = aggregate(per_state)
+    tabs = feq_tables(agg)
+    gpu = PZ.gpu_model()
+    for s, t in tabs.items():
+        _write_csv(os.path.join(a.out, "prices", "rcs", "%s__%s__feq.csv" % (CASE_OF[0], s)), t, gpu, case,
+                   dts.get(s.rstrip("w"), dts["hermes"]), s + " (f-equivalents)")
+    rec = dict(complete=True, case=CASE_OF[0], gpu=gpu, utc=utc(), job=os.environ.get("SLURM_JOB_ID"),
+               node=os.environ.get("SLURMD_NODENAME"), env=envrec, dts=dts, N=Ns, samples=ginfo, per_state=per_state,
+               aggregate=agg, feq_tables=tabs, wall_s=time.perf_counter() - t0,
+               protocol=dict(keys="per state: one warm call, %d interleaved rounds x %d synchronised calls (RK steps %d)"
+                                  % (REP_ROUNDS, nrep, min(nrep, STEP_REP_N)),
+                             solves="per state and family (scheme dt, shift): cold (no guess) and warm (guess = the "
+                                    "energy row of the solve for f(u + dt f/2)) at each tolerance of %s, one untimed + "
+                                    "%s timed solves; fits t = a + b k (cold) and t = a + b k + c r0 (joint; c = the "
+                                    "warm guess's residual, its own key warm_resid_<k>)" % (
+                                        {k: list(v) for k, v in FAM_TOLS.items()}, a.reps or SOLVE_REPS),
+                             feq="every price / the f price measured in the same session on the same state; the "
+                                 "table value = the mean over states; spreads = sd over repeats (cv within a state) "
+                                 "and over states"))
+    wjson(tj, rec)
+    say("table: %s (%.0f s)" % (tj, rec["wall_s"]))
+    return 0
+
+
+def xcheck(a, real=True):
+    """OPTIONAL (off by default): HERMES (g10s) at the N 339 dt for XCHECK_STEPS steps from the mid-window sample state,
+    plain wall (no observers) against the table-predicted wall (the ledger x the SAME state's measured seconds)"""
+    tj = os.path.join(rroot(a.out), "table", "%s.json" % CASE_OF[0])
+    if not os.path.exists(tj):
+        raise Refused("xcheck needs the table %s" % tj)
+    T = rjson(tj)
+    L = _stack(real)
+    import nnj as NJ
+    F, H = L.F, L.H
+    if real:
+        L.S.patch(a.out)
+    from integrators.tools import ledger3d as LG
+    import jax.numpy as jnp
+    import numpy as np
+    ns = argparse.Namespace(out=a.out, work=a.work, case=CASE_OF[0], window=None, toy_base=None, grid_every=None)
+    if real:
+        case, rf, _rrec, _rel = F._wire(ns)
+    else:
+        ns.window = str(a.window)
+        case, rf, _rrec, _rel = H.wire_case(ns, CASE_OF[0])
+    mid = [s for s in T["samples"]["states"] if s.get("path")]
+    st = mid[len(mid) // 2]
+    u = jnp.asarray(np.load(st["path"]))
+    P = get_probe(LG)
+    mon = H.new_mon()
+    name, _aid = make_runner("hermes", case, H, F, NJ, mon, rf)
+    N = int(T["N"]["hermes"])
+    M = float(case.spec["cend"]) / N
+    u0, t0_, spec0 = case.u0, case.t0, case.spec
+    out = {}
+    try:
+        case.u0, case.t0 = u, case.t0 + float(st["c"]) * case.h
+        wu = warmup("hermes", case, NJ, name, M, P)
+        case.spec = dict(spec0, cend=float(XCHECK_STEPS) * M)
+        _u, _t, wall, info = NJ.S5R.RUNNERS[name](case, M)
+        out = dict(wall_s=wall, ledger=info.get("ledger"), status=info.get("status"), nsteps=info.get("nsteps"),
+                   warmup=wu)
+    finally:
+        case.u0, case.t0, case.spec = u0, t0_, spec0
+    ps = [p for p in T["per_state"] if p["state"] == st["name"]][0]
+    sec = {k: v["mean"] for k, v in ps["keys"].items()}
+    for fam, mode in TSCHEME["hermes"]:
+        k = "c" if fam.endswith("_c") else "r"
+        fm = ps["fams"][fam]["fit_" + mode]
+        sec.update({"solve_" + k: fm.get("a"), "gmres_it_" + k: fm.get("b"), "warm_resid_" + k: fm.get("c"),
+                    "solve_setup_" + k: ps["fams"][fam]["setup_s"]})
+    wr = {k: sec["warm_resid_" + k] for k in ("r", "c") if fin(sec.get("warm_resid_" + k))}
+    pred, miss = priced(out.get("ledger") or {}, sec, warm_resid=wr)
+    rec = dict(state=st, steps=XCHECK_STEPS, N_dt=N, dt=M * case.h, wall_s=out.get("wall_s"), predicted_s=pred,
+               wall_over_predicted=(out["wall_s"] / pred) if (out.get("wall_s") and pred) else None, missing_keys=miss,
+               run=out, utc=utc(), rule="plain wall of the runner (no observers, no timers); predicted = ledger x the "
+                                        "same state's measured seconds (warm residual at its own price)")
+    wjson(os.path.join(rroot(a.out), "xcheck", "%s_hermes.json" % CASE_OF[0]), rec)
+    say("xcheck: HERMES %d steps from %s: wall %.2f s, predicted %.2f s, ratio %s" % (
+        XCHECK_STEPS, st["name"], out.get("wall_s") or float("nan"), pred, _r(out.get("wall_s"), pred)))
+    return 0
+
+
+def treport(a):
+    """md/COMPONENT_TABLE_<case>.md + rcs/treport.json: the component table, the GMRES fits, the equal-error table"""
+    R_ = rroot(a.out)
+    tj = os.path.join(R_, "table", "%s.json" % CASE)
+    T = rjson(tj) if os.path.exists(tj) else {}
+    old = _old_table(a.old_price)
+    oq = old_feq(old)
+    lp = os.path.join(R_, "ledgers_%s.json" % CASE)
+    LR = rjson(lp)["rows"] if os.path.exists(lp) else []
+    agg = T.get("aggregate") or {"keys": {}, "fams": {}}
+    new = T.get("feq_tables") or {}
+    md = ["# Low-q Taylor-Green component price table -- %s" % utc(), "",
+          "One L40S, one process. Prices in f-equivalents (price / f on the same state, same session); table value = "
+          "mean over the sample states. Spread: cv within a state (median over states) and cv across states.", ""]
+    if T:
+        md += ["## 1. Sample states", "", "| state | c (h_RK3) | finite | admissible |", "|---|---|---|---|"]
+        for s in T["samples"]["states"]:
+            md.append("| %s | %.0f | %s | %s |" % (s["name"], s["c"], s["finite"], s["admissible"]))
+        md += ["", "Generated by an untimed RK3 integration at dt = %.3g h_RK3 (%.0f s)." % (
+            T["samples"]["dt_over_h"], T["samples"].get("gen_wall_s") or 0), ""]
+        md += ["## 2. Components", "", "| key | f-eq (mean over states) | f-eq min..max | seconds (mean) | cv within state | "
+               "cv across states | old f-eq | old s |", "|---|---|---|---|---|---|---|---|"]
+        for k, v in sorted(agg["keys"].items()):
+            md.append("| %s | %s | %s..%s | %s | %s | %s | %s | %s |" % (
+                k, _g(v["feq"]["mean"]), _g(v["feq"]["min"]), _g(v["feq"]["max"]), _g(v["s"]["mean"]),
+                _g(v["cv_within_median"]), _g(v["s"]["cv"]), _g(oq.get(k)), _g(old.get(k))))
+        md += ["", "## 3. Shifted solves (per family: the scheme's dt and shift)", "",
+               "| family | dt | tolerances | fit | a overhead f-eq | b per iteration f-eq | c warm residual f-eq | set-up f-eq | "
+               "b seconds (min..max over states) |", "|---|---|---|---|---|---|---|---|---|"]
+        for fam, sch, _g_, _k in TFAMILIES:
+            if fam not in agg["fams"]:
+                continue
+            for mode in ("cold", "joint"):
+                fm = agg["fams"][fam][mode]
+                md.append("| %s | %.4g | %s | %s | %s | %s | %s | %s | %s..%s |" % (
+                    fam, T["dts"][sch], ", ".join("%g" % x for x in FAM_TOLS[sch]), mode, _g(fm["a"]["feq"]["mean"]),
+                    _g(fm["b"]["feq"]["mean"]), _g(fm["c"]["feq"]["mean"]), _g(agg["fams"][fam]["setup"]["feq"]["mean"]),
+                    _g(fm["b"]["s"]["min"]), _g(fm["b"]["s"]["max"])))
+        if old:
+            md.append("| old table | 0.0389 | 1e-12 (cold, converged) | - | %s / %s | %s / %s | (as an iteration) | %s / %s | |" % (
+                _g(oq.get("solve_r")), _g(oq.get("solve_c")), _g(oq.get("gmres_it_r")), _g(oq.get("gmres_it_c")),
+                _g(oq.get("solve_setup_r")), _g(oq.get("solve_setup_c"))))
+    rep = dict(utc=utc(), table=bool(T), n_rows=len(LR))
+    if LR and new:
+        eq = eq_table(LR, old, new)
+        rep["equal_error"] = eq
+        md += ["", "## 4. Equal-error cost in f-equivalents (stored ladders repriced; old table | new table)", "",
+               "HERMES interpolated log-log in error between rungs %s; 'ops' = start excluded, bookkeeping (%s) dropped, "
+               "warm residual at its own price (old: L_apply + axpy). Ratio = HERMES / comparator." % (
+                   list(HERMES_GOOD), ", ".join(BOOKKEEPING)), ""]
+        for key, nm in NORMS:
+            md += ["### %s" % nm, "", "| target | HERMES stop-fix all / ops: old  new | HERMES standard all / ops: old  new | "
+                   "RK3 old  new | RK4 old  new | ARK3 old  new | ARK4 old  new | stop-fix ops ratio vs RK3 / RK4 / ARK3 / "
+                   "ARK4: old  new |", "|---|---|---|---|---|---|---|---|"]
+            for t in TARGETS:
+                c = eq[key]["%g" % t]
+
+                def hs(d):
+                    return " │ ".join(("%.0f / %.0f" % (d[x]["cost"], d[x]["cost_ops"])) if d.get(x) else "-"
+                                           for x in ("old", "new"))
+
+                def cs(d):
+                    return " │ ".join(("N %s: %.0f" % (("%d" % d[x]["N"]) if isinstance(d[x]["N"], int) else
+                                                           "~%.0f" % d[x]["N"], d[x]["cost"])) if d.get(x) else "-"
+                                           for x in ("old", "new"))
+
+                rat = []
+                for x in ("old", "new"):
+                    h = c["hermes_g10s"].get(x)
+                    rat.append(" / ".join(_r(h["cost_ops"], c[sc][x]["cost"]) if (h and c[sc].get(x)) else "-"
+                                          for sc in ("rk3", "rk4", "ark3", "ark4")))
+                md.append("| %.0e | %s | %s | %s | %s | %s | %s | %s |" % (
+                    t, hs(c["hermes_g10s"]), hs(c["hermes_g10"]), cs(c["rk3"]), cs(c["rk4"]), cs(c["ark3"]),
+                    cs(c["ark4"]), " │ ".join(rat)))
+            md.append("")
+        rows = []
+        for r in LR:
+            if r["scheme"].startswith("hermes") and r.get("completed"):
+                tn = new.get("hermes") or {}
+                rows.append(dict(scheme=r["scheme"], N=r["N"], old=cost_feq(r, oq, "hermes", False, True)[0],
+                                 old_ops=cost_feq(r, oq, "hermes", True, True)[0],
+                                 new=cost_feq(r, tn, "hermes", False, False)[0],
+                                 new_ops=cost_feq(r, tn, "hermes", True, False)[0]))
+        rep["hermes_rows"] = rows
+        md += ["## 5. HERMES rungs repriced (f-eq)", "", "| arm | N | old all | old ops | new all | new ops |",
+               "|---|---|---|---|---|---|"]
+        for r in sorted(rows, key=lambda r: (r["scheme"], -r["N"])):
+            md.append("| %s | %d | %.0f | %.0f | %.0f | %.0f |" % (
+                "stop-fix" if r["scheme"] == "hermes_g10s" else "standard", r["N"], r["old"], r["old_ops"], r["new"],
+                r["new_ops"]))
+    xp = os.path.join(R_, "xcheck", "%s_hermes.json" % CASE)
+    if os.path.exists(xp):
+        x = rjson(xp)
+        rep["xcheck"] = x
+        md += ["", "## 6. In-run cross-check (optional)", "", "HERMES %d steps at the N %d dt from state %s: wall %.2f s, "
+               "table-predicted %.2f s, wall / predicted %s." % (x["steps"], x["N_dt"], x["state"]["name"],
+                                                                 x["wall_s"] or float("nan"), x["predicted_s"],
+                                                                 _g(x["wall_over_predicted"]))]
+    os.makedirs(os.path.join(a.out, "md"), exist_ok=True)
+    mp = os.path.join(a.out, "md", "COMPONENT_TABLE_%s.md" % CASE)
+    with open(mp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(md) + "\n")
+    wjson(os.path.join(R_, "treport.json"), rep)
+    say("treport: %s (table %s, %d stored rows)" % (mp, bool(T), len(LR)))
+    return 0
+
+
+def tsmoke(a):
+    """CPU preflight of the component-table path on the TGV16 toy: the real import chain incl. ljc's TGC_64 wiring, hfa's
+    toy ref, then THIS file's table (sample states, every component, every solve family, f-eq tables) with small
+    repeats, and the optional cross-check path"""
+    L = _stack(real=True)
+    import nnj as NJ
+    H = L.H
+    W = L.SMOKE_W
+    CASE_OF[0] = L.SMOKE_CASE
+    NJ.case_of(L.SMOKE_CASE, W)
+    sj = os.environ.pop("SLURM_JOB_ID", None)
+    ok = []
+    try:
+        if not os.path.exists(H.ref_json(a.out, L.SMOKE_CASE)):
+            rc = H.main(["ref", "--out", a.out, "--work", a.work, "--case", L.SMOKE_CASE, "--toy-base", "2",
+                         "--window", str(W), "--grid-every", "2"])
+            ok.append(("hfa ref (toy) rc 0", rc == 0))
+    finally:
+        if sj is not None:
+            os.environ["SLURM_JOB_ID"] = sj
+    ok.append(("ljc wired TGC_64 (window %s)" % (L.F.win_of(CASE) if CASE in L.F.ALL else None),
+               CASE in L.F.ALL and L.F.win_of(CASE) == WIN))
+    ta = argparse.Namespace(out=a.out, work=a.work, reps=2, window=W, n_gen=8, rep_n=3,
+                            toy_N={"hermes": 3, "ark3": 2, "ark3w": 2, "ark4": 2, "rk3": 8, "rk4": 8})
+    try:
+        rc = table(ta, real=False)
+    except Exception as ex:                              # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        rc = "%s: %s" % (type(ex).__name__, ex)
+    tj = os.path.join(rroot(a.out), "table", "%s.json" % L.SMOKE_CASE)
+    T = rjson(tj) if os.path.exists(tj) else {}
+    ok.append(("table (toy) rc %r" % (rc,), rc == 0 and bool(T)))
+    if T:
+        ks = set(T["aggregate"]["keys"])
+        need = {"f", "f_fd", "L_apply", "L_form[3d]", "admissible", "step[rk3]", "step[rk4]", "jv", "hv"}
+        ok.append(("components %s present (missing %s)" % (len(ks), sorted(need - ks)), need <= ks))
+        ok.append(("sample states %s" % [s["name"] for s in T["samples"]["states"]], len(T["samples"]["states"]) == 5
+                   and all(s["finite"] for s in T["samples"]["states"])))
+        ok.append(("f-eq of f = 1", close1(T["aggregate"]["keys"]["f"]["feq"]["mean"])))
+        tb = T["feq_tables"]
+        ok.append(("hermes table has gmres_it_r/c, warm_resid_r/c, solve_setup_r/c", all(
+            fin(tb["hermes"].get(k)) for k in ("gmres_it_r", "gmres_it_c", "warm_resid_r", "warm_resid_c",
+                                               "solve_setup_r", "solve_setup_c"))))
+        ok.append(("ark3 / ark4 tables have gmres_it_r", fin(tb["ark3"].get("gmres_it_r")) and fin(tb["ark4"].get("gmres_it_r"))))
+    try:
+        rc = xcheck(argparse.Namespace(out=a.out, work=a.work, window=W), real=False)
+    except Exception as ex:                              # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        rc = "%s: %s" % (type(ex).__name__, ex)
+    xp = os.path.join(rroot(a.out), "xcheck", "%s_hermes.json" % L.SMOKE_CASE)
+    x = rjson(xp) if os.path.exists(xp) else {}
+    ok.append(("xcheck (toy) rc %r, wall %s, predicted %s" % (rc, x.get("wall_s"), x.get("predicted_s")),
+               rc == 0 and fin(x.get("wall_s")) and fin(x.get("predicted_s"))))
+    n, bad = L.tree_check()
+    ok.append(("all %d integrators / ml3d modules from the stamped tree (outside: %s)" % (n, bad[:3]), n > 0 and not bad))
+    for k, v in ok:
+        say("tsmoke: %s %s" % ("OK  " if v else "FAIL", k))
+    return 0 if all(v for _k, v in ok) else 1
+
+
+def close1(x):
+    return fin(x) and abs(x - 1.0) < 1e-12
+
+
 # ------------------------------------------------------------------------------------------------ CLI
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=("stage", "imports", "prices", "run", "ledgers", "report", "smoke"))
+    ap.add_argument("cmd", choices=("stage", "imports", "prices", "run", "ledgers", "report", "smoke", "table",
+                                    "xcheck", "treport", "tsmoke"))
     ap.add_argument("--out", default=None)
     ap.add_argument("--work", default=None)
     ap.add_argument("--case-root", default=None)
@@ -1469,6 +2025,8 @@ def main(argv=None):
             return ledgers(a)
         if a.cmd == "report":
             return report(a)
+        if a.cmd == "treport":
+            return treport(a)
         if not a.work:
             raise Refused("%s needs --work" % a.cmd)
         if a.cmd == "prices":
@@ -1477,6 +2035,12 @@ def main(argv=None):
             return run(a)
         if a.cmd == "smoke":
             return smoke(a)
+        if a.cmd == "table":
+            return table(a)
+        if a.cmd == "xcheck":
+            return xcheck(a)
+        if a.cmd == "tsmoke":
+            return tsmoke(a)
     except Refused as e:
         print("REFUSED: %s" % e, file=sys.stderr)
         return 2

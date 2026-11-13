@@ -265,5 +265,98 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
+# ---- the component table (pure parts): stats, aggregation, f-eq tables, repricing, equal error, the report
+s_ = R.stats([1.0, 2.0, 3.0])
+check("stats: mean / sd / cv", close(s_["mean"], 2.0) and close(s_["sd"], 1.0) and close(s_["cv"], 0.5))
+
+
+def fake_state(nm, fsec, scale):
+    keys = {"f": dict(mean=fsec, cv=0.01, n=60), "L_apply": dict(mean=0.06 * fsec, cv=0.02, n=60),
+            "axpy[n=1310720]": dict(mean=0.01 * fsec * scale, cv=0.05, n=60),
+            "norm[n=1310720]": dict(mean=0.012 * fsec, cv=0.05, n=60), "admissible": dict(mean=0.013 * fsec, cv=0.1, n=60),
+            "L_form[3d]": dict(mean=0.06 * fsec, cv=0.02, n=60), "scale[n=1310720]": dict(mean=0.008 * fsec, cv=0.05, n=60),
+            "vop[n=1310720]": dict(mean=0.005 * fsec, cv=0.05, n=60), "step[rk3]": dict(mean=3.0 * fsec, cv=0.01, n=30)}
+    fams = {}
+    for fam, _s, _gn, _k in R.TFAMILIES:
+        fams[fam] = dict(fit_cold=dict(a=0.1 * fsec, b=0.5 * fsec, c=None),
+                         fit_joint=dict(a=0.05 * fsec, b=0.5 * fsec, c=0.07 * fsec), setup_s=0.03 * fsec)
+    return dict(state=nm, c=0.0, keys=keys, fams=fams)
+
+
+PS = [fake_state("c0", 0.010, 1.0), fake_state("c7282", 0.012, 1.0), fake_state("T", 0.011, 2.0)]
+AG = R.aggregate(PS)
+check("aggregate: f-eq of f = 1 on every state", close(AG["keys"]["f"]["feq"]["mean"], 1.0) and close(AG["keys"]["f"]["feq"]["sd"], 0.0))
+check("aggregate: f-eq of L_apply = 0.06 (state-independent ratio)", close(AG["keys"]["L_apply"]["feq"]["mean"], 0.06))
+check("aggregate: spread across states seen", close(AG["keys"]["axpy[n=1310720]"]["feq"]["max"], 0.02)
+      and close(AG["keys"]["axpy[n=1310720]"]["feq"]["min"], 0.01))
+check("aggregate: seconds across states", close(AG["keys"]["f"]["s"]["mean"], 0.011))
+check("aggregate: GMRES b f-eq 0.5, c 0.07", close(AG["fams"]["hermes_r"]["joint"]["b"]["feq"]["mean"], 0.5)
+      and close(AG["fams"]["hermes_r"]["joint"]["c"]["feq"]["mean"], 0.07))
+TB = R.feq_tables(AG)
+check("feq_tables: hermes = joint fits incl. warm_resid", close(TB["hermes"]["gmres_it_c"], 0.5)
+      and close(TB["hermes"]["warm_resid_r"], 0.07) and close(TB["hermes"]["solve_r"], 0.05))
+check("feq_tables: ark3 / ark4 = cold fits, no warm residual", close(TB["ark3"]["solve_r"], 0.1) and "warm_resid_r" not in TB["ark3"]
+      and close(TB["ark4"]["gmres_it_r"], 0.5))
+check("feq_tables: ark3w = the ARK3 family's joint fit", close(TB["ark3w"]["warm_resid_r"], 0.07))
+check("feq_tables: rk tables have the fused step", close(TB["rk3"]["step[rk3]"], 3.0) and "gmres_it_r" not in TB["rk3"])
+row = dict(ledger={"f": 10, "gmres_it_r": 20, "warm_resid_r": 4, "solve_r": 5, "norm[n=1310720]": 3, "admissible": 2,
+                   "L_apply": 10}, ledger_start={"f": 2, "gmres_it_r": 3})
+c_all, _ = R.cost_feq(row, TB["hermes"], "hermes")
+want = 10 + 16 * 0.5 + 4 * 0.07 + 5 * 0.05 + 3 * 0.012 + 2 * 0.013 + 10 * 0.06
+check("cost_feq new: warm residual at its own key", close(c_all, want))
+c_ops, _ = R.cost_feq(row, TB["hermes"], "hermes", ops=True)
+check("cost_feq new ops: start excluded, bookkeeping dropped", close(c_ops, want - 3 * 0.012 - 2 * 0.013 - (2 + 3 * 0.5)))
+OLDT = {"f": 0.0113, "gmres_it_r": 0.0062, "solve_r": 0.0, "L_apply": 7.2e-4, "axpy[n=1310720]": 1.2e-4,
+        "norm[n=1310720]": 1.3e-4, "admissible": 1.45e-4}
+oq = R.old_feq(OLDT)
+co, _ = R.cost_feq(row, oq, "hermes", old=True)
+check("cost_feq old all: residual charged as an iteration", close(co, 10 + 20 * 0.0062 / 0.0113 + 3 * 1.3e-4 / 0.0113
+                                                                 + 2 * 1.45e-4 / 0.0113 + 10 * 7.2e-4 / 0.0113))
+coo, _ = R.cost_feq(row, oq, "hermes", ops=True, old=True)
+check("cost_feq old ops: residual at L_apply + axpy (the audit)", close(
+    coo, 10 + 16 * 0.0062 / 0.0113 + 4 * (7.2e-4 + 1.2e-4) / 0.0113 + 10 * 7.2e-4 / 0.0113 - (2 + 3 * 0.0062 / 0.0113)))
+hled = {"f": 2600, "gmres_it_r": 15000, "warm_resid_r": 2200, "solve_r": 2245, "gmres_it_c": 15400, "warm_resid_c": 2200,
+        "solve_c": 2245, "L_apply": 11673, "norm[n=1310720]": 6655, "admissible": 1368, "axpy[n=1310720]": 78541}
+LRt = [dict(scheme=arm, N=n, completed=True, err_T_rel_l2=3e-8 * (400.0 / n) ** 4, err_T_scheme_norm=2.9e-8 * (400.0 / n) ** 4,
+            ledger={k: v * n / 339.0 for k, v in hled.items()}, ledger_start={"f": 100})
+       for arm in ("hermes_g10s", "hermes_g10") for n in (929, 663, 474, 339, 242, 173)]
+LRt += [dict(scheme="rk3", N=n, completed=True, err_T_rel_l2=e_, err_T_scheme_norm=0.96 * e_,
+             ledger={"f": 3 * n, "axpy[n=1310720]": 5 * n, "scale[n=1310720]": 2 * n})
+        for n, e_ in ((29121, 1e-7), (29122, 5.6e-8), (29123, 2.9e-8), (29126, 8e-9), (29127, 4e-9))]
+LRt += [dict(scheme="ark3", N=n, completed=True, err_T_rel_l2=1e-2 * (100.0 / n) ** 3, err_T_scheme_norm=0.6e-2 * (100.0 / n) ** 3,
+             ledger={"f": 4 * n, "L_apply": 8 * n, "solve_r": 3 * n, "gmres_it_r": 30 * n, "axpy[n=1310720]": 27 * n})
+        for n in (929, 1300, 1821, 2420, 4027)]
+EQ = R.eq_table(LRt, OLDT, TB)
+c3 = EQ["err_T_rel_l2"]["3e-08"]
+check("eq_table: RK3 measured in both price sets", c3["rk3"]["old"]["N"] == 29123 and c3["rk3"]["new"]["N"] == 29123)
+check("eq_table: RK3 new = 3 f + 5 axpy + 2 scale per step (f-eq)", close(
+    c3["rk3"]["new"]["cost"], 29123 * (3 + 5 * TB["rk3"]["axpy[n=1310720]"] + 2 * TB["rk3"]["scale[n=1310720]"])))
+check("eq_table: HERMES both arms, old and new, ops below all", all(
+    c3[arm][x] and c3[arm][x]["cost_ops"] < c3[arm][x]["cost"] for arm in ("hermes_g10s", "hermes_g10") for x in ("old", "new")))
+check("eq_table: ARK3 found, ARK4 absent -> None", c3["ark3"]["new"] is not None and c3["ark4"]["new"] is None)
+tmp2 = tempfile.mkdtemp(prefix="rcs_t2_")
+try:
+    out2 = os.path.join(tmp2, "out")
+    R.wjson(os.path.join(R.rroot(out2), "table", "TGC_64.json"), dict(
+        complete=True, aggregate=AG, feq_tables=TB, dts={"hermes": 0.0024, "ark3": 3.4e-4, "ark4": 4.8e-4},
+        samples=dict(dt_over_h=1.12, gen_wall_s=600, states=[dict(name="c0", c=0.0, finite=True, admissible=True)])))
+    R.wjson(os.path.join(R.rroot(out2), "ledgers_TGC_64.json"), dict(rows=LRt))
+    R.wjson(os.path.join(R.rroot(out2), "xcheck", "TGC_64_hermes.json"), dict(
+        steps=30, N_dt=339, state=dict(name="c14565"), wall_s=12.0, predicted_s=10.0, wall_over_predicted=1.2))
+    oc = os.path.join(tmp2, "old.csv")
+    with open(oc, "w") as fh:
+        fh.write("key,median_s\n" + "".join("%s,%r\n" % kv for kv in OLDT.items()))
+    import argparse as _ap
+    rc = R.treport(_ap.Namespace(out=out2, old_price=oc))
+    mdt = open(os.path.join(out2, "md", "COMPONENT_TABLE_TGC_64.md"), encoding="utf-8").read()
+    check("treport rc 0 + every section", rc == 0 and all(x in mdt for x in (
+        "## 1.", "## 2.", "## 3.", "## 4.", "## 5.", "## 6.", "### relative l2", "### scheme norm")))
+    check("treport: the old table row in the solve section", "| old table |" in mdt)
+finally:
+    shutil.rmtree(tmp2, ignore_errors=True)
+check("cli: table / treport / tsmoke / xcheck registered", R.main(["table", "--out", "x"]) == 2)
+check("FAM_TOLS: HERMES covers the run tolerances 1e-10 .. 3e-8", min(t for t in R.FAM_TOLS["hermes"] if t > 1e-12) == 1e-10
+      and max(R.FAM_TOLS["hermes"]) == 3e-8)
+
 print("test_rcs: %d passed, %d failed" % (N_OK[0], N_FAIL[0]))
 sys.exit(0 if N_FAIL[0] == 0 else 1)
