@@ -12,7 +12,8 @@
 #   PEC_OUT     run folder (state/, log/, json/, tables/)
 #   PEC_POOL    pool folder: work/, lastfield/, monitor/, dumps/, cases/, prices/ of this run are made under it
 #   PEC_PHASE   pilot | fill | smoke          PEC_CASES  TGV | KH | TGV,KH
-#   optional: PEC_MAX_PROCS (10), PEC_BUDGET (0.90), PEC_MARGIN_MIB (2048), PEC_CASE_ROOT (default PEC_POOL/cases: a
+#   optional: PEC_LABELS (explicit label list: balance two jobs by work), PEC_OLD_PRICES (1: the old exclusive
+#   in-job price table), PEC_MAX_PROCS (12), PEC_BUDGET (0.90), PEC_MARGIN_MIB (2048), PEC_CASE_ROOT (default PEC_POOL/cases: a
 #   later phase points at the pilot's case root to reuse its setups, references are found under the same PEC_POOL/work)
 # USR1 (Slurm, 900 s before the limit): the scheduler is TERMed (no rc for its tasks), requeue, exit 0.
 # Exit: the scheduler's (10 every task failed, 11 every reference failed, 13 every arms task failed), 4 import check /
@@ -63,7 +64,8 @@ JAX_PLATFORMS=cpu LTJ_JOB=pec LTJ_CASE_ROOT=$CASEROOT $PY -B $CD/pec.py importch
 tail -1 "$OUT/log/importcheck_$SEG.log"
 # ---- 3. config + preflight
 $PY -B $CD/pec.py config --phase $PEC_PHASE --cases $PEC_CASES --py $PY --out "$OUT" --work "$WORK" --code-root "$D" \
-  --case-root "$CASEROOT" --price-root "$PRICE_ROOT" --max-procs ${PEC_MAX_PROCS:-10} --budget ${PEC_BUDGET:-0.90} \
+  --case-root "$CASEROOT" --price-root "$PRICE_ROOT" --max-procs ${PEC_MAX_PROCS:-12} --budget ${PEC_BUDGET:-0.90} \
+  ${PEC_LABELS:+--labels $PEC_LABELS} ${PEC_OLD_PRICES:+--old-prices} \
   --margin-mib ${PEC_MARGIN_MIB:-2048} --write "$ST/config.json" || { echo "== STOP: config refused"; exit 4; }
 $PY -B $LD/code/ltj_sched.py preflight --config "$ST/config.json" ${LTJ_SIM_DIR:+--sim $LTJ_SIM_DIR} \
   || { echo "== STOP: preflight refused (nothing launched)"; exit 4; }

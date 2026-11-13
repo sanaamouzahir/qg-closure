@@ -14,6 +14,8 @@ per-step monitor series (npz on the pool, when present), and writes markdown + a
   <tables>/series/<label>_N<N>.csv                    per observed state (monitor): t, finite u / f, min rho, min p,
                                                       faces theta < 1, flux-limiter sum, dt, smax / min dx, kappa_max_cv,
                                                       derived acoustic CFL, heat r_cv / r_cp, Pi, cell / box Peclet
+  <tables>/{attempts,passes_all,pieces,solves,stepsdetail,stepslog,rowseries}/<label>_N<N>.csv  every key of every
+                                                      attempt / pass / piece / inexact solve / step the run recorded
   <tables>/SUMMARY.md                                 what ran, verdict maps, not-recorded list, rules
 Verdicts (pre-registered): strict = completed, 0 rate > 1 rejections, 0 pass-cap rejections, q_map < 0.9; rate companion
 = completed, rate > 1 rejections <= 0.5 % of steps, 0 pass-cap rejections, q_map < 0.9.  q_map = the median over full-step
@@ -161,7 +163,7 @@ def verdicts(c):
 
 # ------------------------------------------------------------------------------------------------ monitor series
 COLS = ("t", "finite_u", "finite_f", "rho_min", "p_min", "faces_theta_lt_1", "flux_limiter_sum", "dt", "acoustic_rate",
-        "kappa_max_cv")
+        "kappa_max_cv", "mean_rho", "mean_rho_u", "mean_rho_v", "mean_rho_w", "mean_E", "T_min", "T_max")
 
 
 def series_rows(path, rec, dt_run=None):
@@ -194,9 +196,101 @@ def series_rows(path, rec, dt_run=None):
     return out
 
 
+def _flat(d, skip=()):
+    """the scalar entries of a dict; lists / dicts as compact json (the CSV keeps everything the row recorded)"""
+    out = {}
+    for k, v in (d or {}).items():
+        if k in skip:
+            continue
+        out[k] = json.dumps(v, default=repr) if isinstance(v, (dict, list, tuple)) else v
+    return out
+
+
+def _count(it):
+    out = {}
+    for x in it:
+        out[str(x)] = out.get(str(x), 0) + 1
+    return out
+
+
+def raw_tables(r, tables, tag):
+    """EVERY per-attempt, per-pass, per-piece, per-solve and per-step quantity the hfa row recorded (the diagnostics the
+    in-loop / out-of-loop pipelines logged that this scheme path records too), one CSV each, all keys:
+      attempts/<tag>.csv    step, attempt index + every attempt key (reason, thr, e_prev, e_ref, e_ref_src, crate_p_start)
+      passes_all/<tag>.csv  step, where, attempt / piece index + every pass key (k, d, D, c, q_phi, q_phi_uncapped, q_D,
+                            rate_tested, bound, slow, n_solves, gmres_its, gmres_rel_max, stop, net_on); piece passes from
+                            the piece's d / D / rates / gate lists
+      pieces/<tag>.csv      step + every piece key (h, t0, depth, npass, ok, rule, reason, stop_kind, stop_rule,
+                            stop_value, e_piece, e_ref, est_prev, n_refresh, map, four_levels, ledger)
+      solves/<tag>.csv      step + every inexact shifted solve (solves_inexact: where, kind r / c, tolerance, GMRES its, rel)
+      stepsdetail/<tag>.csv every step key (stop, npass, predictor, fallback / attempt reason, skip state, fd_jv, counters,
+                            ledger, wall); stepslog/<tag>.csv the scheme's steps_log (e_est, attempt rates, retry)
+      rowseries/<tag>.csv   t, acoustic CFL (cfl_series) and the heat-CFL entries (heat_cfl_series) per step"""
+    att, pas, pcs, sol, std = [], [], [], [], []
+    for s in r.get("steps_detail") or []:
+        i = s.get("i")
+        std.append(dict(step=i, **_flat(s, skip=("attempts", "pieces"))))
+        for j, at in enumerate(s.get("attempts") or []):
+            att.append(dict(step=i, attempt_index=j, n_passes=len(at.get("passes") or []), **_flat(at, skip=("passes",))))
+            for p in at.get("passes") or []:
+                pas.append(dict(step=i, where="attempt", index=j, attempt=at.get("attempt"), **_flat(p)))
+        for j, pc in enumerate(s.get("pieces") or []):
+            pcs.append(dict(step=i, piece_index=j, **_flat(pc)))
+            ds, Ds, rs = pc.get("d") or [], pc.get("D") or [], pc.get("rates") or []
+            gate = {}
+            for g in pc.get("gate") or []:
+                if isinstance(g, (list, tuple)) and g:
+                    try:
+                        gate[int(g[0])] = list(g[1:])
+                    except (TypeError, ValueError):
+                        pass
+            for k in range(max(len(ds), len(Ds))):
+                pas.append(dict(step=i, where="piece", index=j, attempt=None, k=k, d=ds[k] if k < len(ds) else None,
+                                D=Ds[k] if k < len(Ds) else None,
+                                rate=(rs[k - 1] if 0 < k <= len(rs) else None) if isinstance(rs, list) else None,
+                                gate=json.dumps(gate.get(k)) if k in gate else None, piece_ok=pc.get("ok"),
+                                piece_depth=pc.get("depth"), piece_h=pc.get("h")))
+        for x in s.get("solves_inexact") or []:
+            x = list(x) + [None] * 5
+            sol.append(dict(step=i, where=x[0], kind=x[1], tol=x[2], gmres_its=x[3], rel=x[4]))
+    sl = [dict(index=j, **_flat(x)) for j, x in enumerate(r.get("steps_log") or [])]
+    hs = {}
+    for e in r.get("heat_cfl_series") or []:
+        if e:
+            hs[round(float(e[0]), 9)] = list(e[1:])
+    rs_ = []
+    for e in r.get("cfl_series") or []:
+        rs_.append(dict(t=e[0], acoustic_cfl=e[1], heat_cfl_entries=json.dumps(hs.get(round(float(e[0]), 9)))))
+    for sub, rows in (("attempts", att), ("passes_all", pas), ("pieces", pcs), ("solves", sol), ("stepsdetail", std),
+                      ("stepslog", sl), ("rowseries", rs_)):
+        wcsv(os.path.join(tables, sub, tag + ".csv"), rows)
+    its = [int(x["gmres_its"]) for x in sol if fin(x["gmres_its"])]
+    tols = [float(x["tol"]) for x in sol if fin(x["tol"])]
+    est = [float(x["e_est"]) for x in sl if fin(x.get("e_est"))]
+    return dict(n_attempt_rows=len(att), n_pass_rows=len(pas), n_piece_rows=len(pcs), n_solve_rows=len(sol),
+                n_steplog_rows=len(sl), solve_gmres_its_total=sum(its), solve_gmres_its_max=max(its) if its else None,
+                solve_gmres_its_mean=(sum(its) / len(its)) if its else None,
+                solve_tol_min=min(tols) if tols else None, solve_tol_max=max(tols) if tols else None,
+                pass_bound_median=med([p.get("bound") for p in pas if p.get("where") == "attempt"]),
+                pass_gmres_its_mean=med([p.get("gmres_its") for p in pas if p.get("where") == "attempt"]),
+                stop_kinds_full=json.dumps(_count(p.get("stop") for p in pas if p.get("where") == "attempt" and p.get("stop"))),
+                stop_kinds_pieces=json.dumps(_count(pc.get("stop_kind") for pc in pcs)),
+                attempt_reasons=json.dumps(_count(a_.get("reason") for a_ in att)),
+                slow_passes=sum(1 for p in pas if p.get("slow")),
+                e_est_median=med(est), e_est_max=max(est) if est else None)
+
+
 def series_stats(rows, tag=""):
     o = {}
-    for k in ("acoustic_cfl", "heat_r_cp", "heat_r_cv", "Pi", "pe_cell", "rho_min", "p_min", "faces_theta_lt_1"):
+    m0 = next((r for r in rows if fin(r.get("mean_rho"))), None)
+    if m0:
+        for k in ("mean_rho", "mean_rho_u", "mean_rho_v", "mean_rho_w", "mean_E"):
+            x = [abs(float(r[k]) - float(m0[k])) for r in rows if fin(r.get(k))]
+            o["%s%s_drift_max" % (tag, k)] = max(x) if x else None
+            if k in ("mean_rho", "mean_E") and float(m0[k]):
+                o["%s%s_drift_rel_max" % (tag, k)] = (max(x) / abs(float(m0[k]))) if x else None
+    for k in ("acoustic_cfl", "heat_r_cp", "heat_r_cv", "Pi", "pe_cell", "rho_min", "p_min", "faces_theta_lt_1",
+              "T_min", "T_max"):
         x = [r.get(k) for r in rows]
         x = [float(v) for v in x if fin(v)]
         if x:
@@ -271,7 +365,7 @@ def case_row(lab, rec):
                 code_commit=rec.get("code_commit"), setup_wall_s=rec.get("wall_s"))
 
 
-def cell_of(r, rec, ref, price_root, tables, write_detail=True):
+def cell_of(r, rec, ref, price_root, tables, write_detail=True, outs=None, recs=None):
     import hfa_report as HR
     lab, N = r["case"], int(r["N"])
     by = {}
@@ -317,6 +411,11 @@ def cell_of(r, rec, ref, price_root, tables, write_detail=True):
     c["start_errors"] = r.get("start_errors")
     c["scheme_preset"] = ((r.get("rule_preset") or {}).get("name"))
     c.update(verdicts(c))
+    try:                                                 # the NEW component table (pec_rcs job), raw counts x f-eq
+        import pec_rcs as PRC
+        c.update(PRC.reprice(r, list(outs or []), recs or {}))
+    except Exception as ex:                              # noqa: BLE001
+        c["component_table_note"] = "reprice failed: %s: %s" % (type(ex).__name__, str(ex)[:200])
     tag = "%s_N%04d" % (lab, N)
     sp = (lm.get("series") or {}).get("path")
     c["series_file"] = sp
@@ -330,7 +429,14 @@ def cell_of(r, rec, ref, price_root, tables, write_detail=True):
             c["series_error"] = "%s: %s" % (type(ex).__name__, ex)
     else:
         c["series_error"] = "series file not on this machine"
+    for k, v in r.items():                               # every remaining scalar of the row, prefixed
+        if not isinstance(v, (dict, list, tuple)) and k not in c and ("row_" + k) not in c:
+            c["row_" + k] = v
     if write_detail:
+        try:
+            c.update(raw_tables(r, tables, tag))
+        except Exception as ex:                          # noqa: BLE001
+            c["raw_tables_error"] = "%s: %s" % (type(ex).__name__, ex)
         try:
             s, p = HR.step_rows(r, price_root)
             wcsv(os.path.join(tables, "steps", tag + ".csv"), s)
@@ -347,7 +453,9 @@ MAP_QUANTITIES = (("q_map", "q_map (median over attempts of the median pass q, k
                   ("passes_per_step_mean", "passes per step (mean)"), ("passes_per_step_max", "passes per step (max)"),
                   ("rejections_rate_gt1", "rate > 1 rejections"), ("rejections_pass_cap", "60-pass cap rejections"),
                   ("fallback_frac", "fallback share of steps"), ("err_T_rel_l2", "error vs reference, rel l2"),
-                  ("err_T_scheme_norm", "error vs reference, scheme norm"), ("feq", "f-eq total (case price table)"),
+                  ("err_T_scheme_norm", "error vs reference, scheme norm"), ("feq_component", "f-eq total (NEW component table; start included)"),
+                  ("feq_component_ops", "f-eq, ops only (component table; start + bookkeeping excluded)"),
+                  ("component_table", "component table used"), ("feq", "f-eq total (old in-job table, if built)"),
                   ("feq_per_step", "f-eq per step"), ("dt_over_h_rk3", "dt / h_RK3 (eigen rule)"),
                   ("series_acoustic_cfl_max", "acoustic CFL (max over the run)"),
                   ("series_heat_r_cp_max", "heat number r_cp (max over the run)"), ("series_Pi_median", "Pi (median)"),
@@ -399,7 +507,8 @@ def main(argv=None):
     for o in outs:
         refs.update(ref_records(o))
         rows += run_rows(o, set(recs))
-    cells = [cell_of(r, recs[r["case"]], refs.get(r["case"]), a.price_root, tables, not a.no_detail) for r in rows]
+    cells = [cell_of(r, recs[r["case"]], refs.get(r["case"]), a.price_root, tables, not a.no_detail, outs, recs)
+             for r in rows]
     wcsv(os.path.join(tables, "cells_all_columns.csv"), cells)
     refrows = []
     for lab, rr in refs.items():

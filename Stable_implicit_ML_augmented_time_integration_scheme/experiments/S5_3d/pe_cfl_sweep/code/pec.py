@@ -81,7 +81,12 @@ ROWS = {"TGV": ((1, 0.23, 0.05, True), (2, 0.10, 0.11, False), (3, 0.042, 0.25, 
                (5, 0.014, 0.105, False))}
 PHASES = {"pilot": dict(rows=(1, 3, 5), cfls=(0.1, 0.4, 1.2)),
           "fill": dict(rows=(1, 2, 3, 4, 5), cfls=CFLS),
+          "all": dict(rows=(1, 2, 3, 4, 5), cfls=CFLS),
           "smoke": dict(rows=(1,), cfls=(1.2,))}
+PILOT_CELLS = (PHASES["pilot"]["rows"], PHASES["pilot"]["cfls"])   # "all": these cells are admitted first
+# balancing two cards by WORK (reference RK3 steps ~ 14 W, from the plan's Pi targets): ~594k / ~600k steps
+GPU_SETS = {"A": ("PT5_64", "PK4_64", "PT2_64", "PK2_64", "PK1_64"),
+            "B": ("PK5_64", "PT4_64", "PT3_64", "PK3_64", "PT1_64")}
 PI_ACCEPT, PI_FLAG = 0.10, 0.15
 CAP_FACTOR = 1.25                                        # pec_shim: per-process cap = 1.25 x the declared peak
 DECLARED_MIB = dict(L.DECLARED_MIB)
@@ -226,7 +231,9 @@ def _patch():
 
 
 _ORIG = {}
-EXTRA_COLS = ("dt", "acoustic_rate", "kappa_max_cv")
+EXTRA_COLS = ("dt", "acoustic_rate", "kappa_max_cv", "mean_rho", "mean_rho_u", "mean_rho_v", "mean_rho_w", "mean_E",
+              "T_min", "T_max")
+N_EXTRA_PROBE = len(EXTRA_COLS) - 1                    # all but dt come from probe.pec_extra
 
 
 def _monitor_class(base):
@@ -236,7 +243,7 @@ def _monitor_class(base):
         def observe(self, t, u, extra=None):
             ex = [float(x) for x in extra][:1] if extra else [float("nan")]
             fx = getattr(self.probe, "pec_extra", None)
-            more = [float(x) for x in fx(u)] if fx is not None else [float("nan"), float("nan")]
+            more = [float(x) for x in fx(u)] if fx is not None else [float("nan")] * N_EXTRA_PROBE
             return base.observe(self, t, u, extra=ex + more)
 
         def save(self, path):
@@ -280,7 +287,9 @@ def make_probe_x(case, jax, jnp, np):
         p = (g - 1.0) * (u[4] - 0.5 * rho * v2)
         c = jnp.sqrt(jnp.where(p > 0, g * p / rho, jnp.nan))
         T = p / (rho * R)
-        return jnp.stack([jnp.max(c + jnp.sqrt(v2)) / mdx, jnp.max(kk * T ** 3 / (rho * cv))])
+        mu = jnp.mean(u.reshape(u.shape[0], -1), axis=1)       # per-field means (conservation; nof's field_mean)
+        return jnp.concatenate([jnp.stack([jnp.max(c + jnp.sqrt(v2)) / mdx, jnp.max(kk * T ** 3 / (rho * cv))]), mu,
+                                jnp.stack([jnp.min(T), jnp.max(T)])])
     jx = jax.jit(ex)
     probe.pec_extra = lambda u: np.asarray(jx(u))
     return probe
@@ -503,14 +512,33 @@ def shim_cmd(py, typ, *args):
             os.path.abspath(__file__)] + [str(x) for x in args]
 
 
+def ref_work(label):
+    """expected reference length in RK3 steps (~ 14 W, W ~ T rate / (0.35 Pi)): the ordering key (longest first)"""
+    case, rw = row_of(label)
+    rate = 90.0 if case == "TGV" else 133.0
+    return 14.0 * CASEDEF[case]["T_phys"] * rate / (0.35 * rw["pi_target"])
+
+
 def task_config(a):
-    """per label: setup -> prices (exclusive) -> ref (gate) -> one arms task PER RUNG (the phase's CFLs), so cells pack
-    in parallel on the card.  The rung N is resolved from the setup record at run time ('cfl:<c>')."""
+    """per label: setup -> ref (gate) -> one arms task PER RUNG (the phase's CFLs), so cells pack in parallel on the
+    card.  ORDER (ltj_sched admits ready tasks in config order; a held task never blocks the others): every setup,
+    longest reference first; then every reference, longest first; then the arms, smallest CFL (longest cell) first --
+    the long low-Peclet references start at once and the short rows' arms fill the card around them.  The old in-job
+    price table (exclusive: it waits for an EMPTY card) is OFF by default (--old-prices): costs are repriced from the raw
+    counts with the component tables of the separate pec_rcs job.  --labels overrides the phase's label set (balance two
+    jobs by work)."""
     cases = [c for c in a.cases.split(",") if c]
     for c in cases:
         if c not in CASEDEF:
             raise Refused("config: case %r is not one of %s" % (c, sorted(CASEDEF)))
     labs = labels_of(a.phase, cases)
+    if getattr(a, "labels", None):
+        want = [x for x in (",".join(GPU_SETS[a.labels]) if a.labels in GPU_SETS else a.labels).split(",") if x]
+        bad = [x for x in want if x not in LABELS]
+        if bad:
+            raise Refused("config: --labels %s are not sweep labels" % bad)
+        labs = want
+    labs = sorted(labs, key=lambda x: -ref_work(x))
     base = ["--out", a.out, "--work", a.work]
     wc = "shared GPU (pec %s: up to %d processes on one L40S, admitted by measured memory)" % (a.phase, a.max_procs)
     env = {"FOC_WALL_CONDITION": wc, "LTJ_JOB": JOB, "LTJ_CASE_ROOT": a.case_root}
@@ -522,18 +550,23 @@ def task_config(a):
                       **kw))
     for c in labs:
         add("setup:%s" % c, "setup", [], [shim_cmd(a.py, "setup", "setup", "--case", c)])
-        add("prices:%s" % c, "prices", ["setup:%s" % c],
-            [shim_cmd(a.py, "prices", "prices", "--case", c, "--price-root", a.price_root)], exclusive=True)
+    for c in labs:
         add("ref:%s" % c, "ref", ["setup:%s" % c],
             [shim_cmd(a.py, "ref", "ref", *base, "--case", c, *(["--stock-work", a.stock_work] if a.stock_work else []))],
             gate=True)
-        for cfl in PHASES[a.phase]["cfls"]:
-            add("arms:%s:cfl%s" % (c, cfl), "arms_plain", ["ref:%s" % c],
-                [shim_cmd(a.py, "arms_plain", "arms", *base, "--case", c, "--arm", ARM, "--rungs", "cfl:%r" % cfl,
-                          "--window-h", "auto")], arms=True)
+    if getattr(a, "old_prices", False):
+        for c in labs:
+            add("prices:%s" % c, "prices", ["setup:%s" % c],
+                [shim_cmd(a.py, "prices", "prices", "--case", c, "--price-root", a.price_root)], exclusive=True)
+    cells = [(c, cfl) for cfl in sorted(PHASES[a.phase]["cfls"]) for c in labs]
+    cells.sort(key=lambda x: (not (row_of(x[0])[1]["row"] in PILOT_CELLS[0] and x[1] in PILOT_CELLS[1]), x[1]))
+    for c, cfl in cells:
+        add("arms:%s:cfl%s" % (c, cfl), "arms_plain", ["ref:%s" % c],
+            [shim_cmd(a.py, "arms_plain", "arms", *base, "--case", c, "--arm", ARM, "--rungs", "cfl:%r" % cfl,
+                      "--window-h", "auto")], arms=True)
     return dict(budget=a.budget, margin_mib=a.margin_mib, max_procs=a.max_procs, poll_s=5, settle_s=20, max_tries=2,
                 declared_mib=dict(DECLARED_MIB), tasks=T, job="pec_%s_%s" % (a.phase, "+".join(cases)),
-                words="CFL x Peclet sweep, phase %s, cases %s, HERM only" % (a.phase, cases), patches=list(PATCHES),
+                words="CFL x Peclet sweep, phase %s, labels %s, HERM only" % (a.phase, labs), patches=list(PATCHES),
                 labels=labs, cfls=list(PHASES[a.phase]["cfls"]), cap_factor=CAP_FACTOR)
 
 
@@ -650,7 +683,8 @@ def main(argv=None):
                            ("code-root", dict(default=None)), ("case-root", dict(default=None)),
                            ("price-root", dict(default=None)), ("stock-work", dict(default=None)),
                            ("write", dict(default=None)), ("budget", dict(type=float, default=0.90)),
-                           ("margin-mib", dict(type=int, default=2048)), ("max-procs", dict(type=int, default=10))])
+                           ("margin-mib", dict(type=int, default=2048)), ("max-procs", dict(type=int, default=12)),
+                           ("labels", dict(default=None)), ("old-prices", dict(action="store_true"))])
             return config(a)
         if cmd == "importcheck":
             return importcheck()

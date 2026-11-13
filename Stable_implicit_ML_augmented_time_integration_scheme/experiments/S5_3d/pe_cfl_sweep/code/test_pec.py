@@ -25,7 +25,7 @@ def ok(name, cond):
 def ns(d, phase="pilot", cases="TGV", budget=0.90):
     return argparse.Namespace(phase=phase, cases=cases, py="PY", out=d + "/out", work=d + "/work", code_root=d + "/tree",
                               case_root=d + "/cases", price_root=d + "/prices", stock_work=None, write=d + "/cfg.json",
-                              budget=budget, margin_mib=2048, max_procs=10)
+                              budget=budget, margin_mib=2048, max_procs=12, labels=None, old_prices=False)
 
 
 class FakeProbe:
@@ -38,7 +38,8 @@ class FakeProbe:
         return self.np.array([fin, fin, a.min(), a.min(), 0.0, 0.0])
 
     def pec_extra(self, u):
-        return self.np.array([90.0, 2.5])
+        a = self.np.asarray(u, dtype=float)
+        return self.np.array([90.0, 2.5, a.mean(), 0.0, 0.0, 0.0, a.mean(), 1.0, 2.0])
 
 
 def rec_fake(np):
@@ -124,10 +125,21 @@ def main():
     d = tempfile.mkdtemp(prefix="pec_t_")
     cfg = P.task_config(ns(d))
     T = {x["id"]: x for x in cfg["tasks"]}
-    ok("pilot TGV: 3 labels x (setup, prices, ref, 3 arms) = 18 tasks (%d)" % len(T), len(T) == 18)
-    ok("deps: prices/ref after setup, arms after ref; prices exclusive; ref gate; arms flagged",
-       all(T["prices:%s" % c]["deps"] == ["setup:%s" % c] and T["prices:%s" % c]["exclusive"]
-           and T["ref:%s" % c]["deps"] == ["setup:%s" % c] and T["ref:%s" % c].get("gate")
+    ok("pilot TGV: 3 labels x (setup, ref, 3 arms) = 15 tasks, no price task by default (%d)" % len(T),
+       len(T) == 15 and not any(x.startswith("prices:") for x in T))
+    ids = [x["id"] for x in cfg["tasks"]]
+    ok("order: setups, then refs longest first (PT5, PT3, PT1), then arms smallest CFL first (%s)" % ids[:7],
+       ids[:6] == ["setup:PT5_64", "setup:PT3_64", "setup:PT1_64", "ref:PT5_64", "ref:PT3_64", "ref:PT1_64"]
+       and ids[6] == "arms:PT5_64:cfl0.1" and ids[-1] == "arms:PT1_64:cfl1.2")
+    a2 = ns(d)
+    a2.old_prices = True
+    a2.labels = "PK5_64,PT1_64"
+    c2 = P.task_config(a2)
+    ok("--old-prices adds the exclusive price tasks; --labels overrides the set",
+       sorted(c2["labels"]) == ["PK5_64", "PT1_64"] and sum(1 for x in c2["tasks"] if x["type"] == "prices") == 2
+       and all(x["exclusive"] for x in c2["tasks"] if x["type"] == "prices"))
+    ok("deps: ref after setup, arms after ref; ref gate; arms flagged",
+       all(T["ref:%s" % c]["deps"] == ["setup:%s" % c] and T["ref:%s" % c].get("gate")
            and all(T["arms:%s:cfl%s" % (c, f)]["deps"] == ["ref:%s" % c] and T["arms:%s:cfl%s" % (c, f)].get("arms")
                    for f in (0.1, 0.4, 1.2)) for c in ("PT1_64", "PT3_64", "PT5_64")))
     ok("every command runs through pec_shim with cap = 1.25 x declared",
@@ -152,11 +164,22 @@ def main():
         ok("config refuses budget 0.95 (10 % headroom)", True)
     rc = P.config(ns(d, phase="fill", cases="TGV,KH"))
     cf = json.load(open(d + "/cfg.json"))
-    ok("fill TGV+KH config written: 10 labels x (3 + 6 arms) = 90 tasks (%d)" % len(cf["tasks"]),
-       rc == 0 and len(cf["tasks"]) == 90)
-    for ph, cs in (("fill", "TGV,KH"), ("fill", "TGV"), ("fill", "KH"), ("pilot", "TGV,KH")):
+    ok("fill TGV+KH config written: 10 labels x (2 + 6 arms) = 80 tasks (%d)" % len(cf["tasks"]),
+       rc == 0 and len(cf["tasks"]) == 80)
+    a3 = ns(d, phase="all", cases="TGV,KH")
+    a3.labels = "A"
+    c3 = P.task_config(a3)
+    ar = [x["id"] for x in c3["tasks"] if x["type"] == "arms_plain"]
+    ok("phase all, GPU set A: 5 labels, 30 cells, the pilot cells first (%s ...)" % ar[:2],
+       sorted(c3["labels"]) == sorted(P.GPU_SETS["A"]) and len(ar) == 30
+       and all(P.row_of(t.split(":")[1])[1]["row"] in (1, 3, 5) and float(t.split("cfl")[1]) in (0.1, 0.4, 1.2)
+               for t in ar[:3 * sum(1 for x in P.GPU_SETS["A"] if P.row_of(x)[1]["row"] in (1, 3, 5))]))
+    ok("GPU sets A + B = all 10 labels, balanced by reference work within 5 %",
+       sorted(P.GPU_SETS["A"] + P.GPU_SETS["B"]) == sorted(P.LABELS)
+       and abs(sum(map(P.ref_work, P.GPU_SETS["A"])) / sum(map(P.ref_work, P.GPU_SETS["B"])) - 1) < 0.05)
+    for ph, cs in (("fill", "TGV,KH"), ("fill", "TGV"), ("fill", "KH"), ("pilot", "TGV,KH"), ("all", "TGV,KH")):
         b2 = LS.check_config(P.task_config(ns(d, phase=ph, cases=cs)), 46068, env=env)
-        ok("ltj_sched preflight accepts %s %s at max_procs 10 (%s)" % (ph, cs, b2), b2 == [])
+        ok("ltj_sched preflight accepts %s %s at max_procs 12 (%s)" % (ph, cs, b2), b2 == [])
     t2 = P.rung_rows(1.0, 0.1, 10.0, 1.0, dx, cfls=(1.0, 1.2, 4.0))
     ok("shared rung: CFL 4.0 -> N 3 = CFL 1.2's? rows kept for every CFL, duplicates point at the first",
        len(t2) == 3 and P.unique_ns(t2) == sorted({r["N"] for r in t2}, reverse=True)
@@ -191,8 +214,8 @@ def main():
         M.observe(0.1 * i, np.ones(5) * (1 + i))
     M.observe(0.5, np.ones(5), extra=(1e-3,))
     Rr = M.rows
-    ok("monitor rows: 10 columns (probe 6 + dt + rate + kappa_max_cv), dt nan for arms, kept for ref",
-       Rr.shape == (5, 10) and math.isnan(Rr[0, 7]) and Rr[4, 7] == 1e-3 and Rr[0, 8] == 90.0 and Rr[0, 9] == 2.5)
+    ok("monitor rows: 17 columns (probe 6 + dt + rate + kappa_max_cv + 5 field means + T min/max), dt nan for arms, kept for ref",
+       Rr.shape == (5, 17) and math.isnan(Rr[0, 7]) and Rr[4, 7] == 1e-3 and Rr[0, 8] == 90.0 and Rr[0, 9] == 2.5)
     sp = os.path.join(d, "mon", "s.npz")
     sv = M.save(sp)
     z = np.load(sp)
@@ -222,7 +245,7 @@ def main():
         steps.append(dict(i=i, t=i * 0.01, kind="full", fell_back=(i == 3), dt=0.01,
                           attempts=[dict(attempt=0, passes=[dict(k=0, d=1.0), dict(k=1, d=0.3, q_phi_uncapped=0.3),
                                                             dict(k=2, d=0.1, q_phi_uncapped=0.5 if i != 3 else 1.2)])],
-                          pieces=([dict(npass=3, ok=True, gate=[[1, 0.2], [2, 0.4]], depth=1, h=0.005, t0=0.0)]
+                          pieces=([dict(npass=3, ok=True, gate=[[1, 0.2], [2, 0.4]], depth=1, h=0.005, t0=0.0, d=[1.0, 0.2, 0.08], D=[1.0, 0.2, 0.08], rates=[0.2, 0.4])]
                                   if i == 3 else [])))
     row = dict(case="PT5_64", N=N, arm_id="g10p_plain__T%d" % rec["window"], arm="g10p_plain", dt=0.01, status="ok",
                completed=True, steps_detail=steps, counters=dict(n_reject_rate_gt1=1, n_reject_cap=0),
@@ -247,6 +270,21 @@ def main():
        ser and abs(float(ser[1]["Pi"]) - P.pi_of(90.0, 2.5, rec["dx"])) < 1e-9 and abs(float(ser[1]["acoustic_cfl"]) - 0.9) < 1e-9)
     ok("per-case md tables written", os.path.isfile(os.path.join(d, "out", "tables", "cells_TGV.md"))
        and "q_map" in open(os.path.join(d, "out", "tables", "cells_TGV.md")).read())
+    ok("raw tables: attempts / passes_all / pieces / solves / stepsdetail written for the cell",
+       all(os.path.isfile(os.path.join(d, "out", "tables", sub, "PT5_64_N%04d.csv" % N))
+           for sub in ("attempts", "passes_all", "pieces", "solves", "stepsdetail", "stepslog", "rowseries"))
+       and int(c.get("n_attempt_rows") or 0) == 6 and int(c.get("n_piece_rows") or 0) == 1)
+    pa = list(csv.DictReader(open(os.path.join(d, "out", "tables", "passes_all", "PT5_64_N%04d.csv" % N))))
+    ok("passes_all: 18 attempt passes + 3 piece passes, every pass key kept (q_phi_uncapped column)",
+       len(pa) == 18 + 3 and "q_phi_uncapped" in pa[0])
+    ok("field-mean drift columns from the monitor series", "series_mean_rho_drift_max" in c)
+    real = os.environ.get("PEC_TEST_REAL_ROW")
+    if real and os.path.isfile(real):
+        rr = json.load(open(real))
+        st_ = PR.raw_tables(rr, os.path.join(d, "realrow"), "real")
+        ok("raw tables on a REAL stored hfa row (%s): %s" % (os.path.basename(real), {k: st_[k] for k in (
+            "n_attempt_rows", "n_pass_rows", "n_piece_rows", "n_solve_rows", "n_steplog_rows")}),
+           st_["n_pass_rows"] > 0 and st_["n_solve_rows"] > 0 and st_["n_steplog_rows"] > 0)
     # ---- static checks of the job scripts
     sl = open(os.path.join(os.path.dirname(HERE), "pec.slurm")).read()
     bd = open(os.path.join(HERE, "pec_body.sh")).read()
@@ -258,6 +296,57 @@ def main():
        "XLA_PYTHON_CLIENT_PREALLOCATE=false" in bd and "unset XLA_PYTHON_CLIENT_MEM_FRACTION" in bd
        and bd.index("pec.py importcheck") < bd.index("pec.py config --phase") and "PEC_BUDGET:-0.90" in bd)
     ok("dry: mit_quicktest, CPU only, 15 min", "-p mit_quicktest" in dr and "gres" not in dr and "00:15:00" in dr)
+    # ---- the component-table wrapper (rcs.py imported LAST: it sets its own memory env at import)
+    import pec_rcs as PRC
+    env_keep = {k: os.environ.get(k) for k in ("XLA_PYTHON_CLIENT_PREALLOCATE", "XLA_PYTHON_CLIENT_MEM_FRACTION")}
+    try:
+        Rm = PRC.load_rcs()
+        ok("rcs.py = the 65f87fd7 blob (byte copy, not edited)", PRC.git_blob_sha(Rm.__file__) == PRC.RCS_BLOB)
+        ok("table rows: TGV 1, 3, 5 and KH 1, 3, 5", PRC.table_labels() == ["PT1_64", "PT3_64", "PT5_64", "PK1_64",
+                                                                            "PK3_64", "PK5_64"])
+        PRC.patch(Rm, "PT3_64", 184)
+        ok("rcs patched: case, HERM only (N 184, arm g10p_plain), HERM solve families only, no RK step keys",
+           Rm.CASE == "PT3_64" and Rm.CASE_OF[0] == "PT3_64" and list(Rm.SCHEMES) == ["hermes"]
+           and Rm.SCHEMES["hermes"]["N"] == 184 and Rm.SCHEMES["hermes"]["arm"] == "g10p_plain"
+           and [x[0] for x in Rm.TFAMILIES] == ["hermes_r", "hermes_c"] and list(Rm.TSCHEME) == ["hermes"]
+           and Rm.rk_step_keys(None, None, None, None) == {})
+        fam = {m: {p: dict(feq=dict(mean=v)) for p, v in (("a", 2.0), ("b", 0.5), ("c", 0.25))} for m in ("cold", "joint",
+                                                                                                     "warm")}
+        agg = dict(keys={"f": dict(feq=dict(mean=1.0)), "L_apply": dict(feq=dict(mean=0.3))},
+                   fams={"hermes_r": dict(fam, setup=dict(feq=dict(mean=4.0))), "hermes_c": dict(fam, setup=dict(
+                       feq=dict(mean=8.0)))})
+        tb = Rm.feq_tables(agg)
+        ok("feq_tables (real rcs code, patched): HERM table only, solve keys from the joint fits (%s)" % sorted(tb),
+           list(tb) == ["hermes"] and tb["hermes"]["gmres_it_r"] == 0.5 and tb["hermes"]["warm_resid_c"] == 0.25)
+        dd = tempfile.mkdtemp(prefix="pec_r_")
+        for lab, pi in (("PT1_64", 0.2), ("PT5_64", 0.008)):
+            Rm.wjson(os.path.join(Rm.rroot(dd), "table", "%s.json" % lab),
+                     dict(complete=True, feq_tables=tb, pec=dict(pi_start=pi)))
+        recs = {"PT1_64": dict(case_family="TGV", pi_start=0.2), "PT5_64": dict(case_family="TGV", pi_start=0.008),
+                "PT3_64": dict(case_family="TGV", pi_start=0.05)}
+        row = dict(case="PT3_64", ledger={"f": 10, "L_apply": 10, "gmres_it_r": 4, "warm_resid_r": 1},
+                   ledger_start={"f": 2})
+        rp = PRC.reprice(row, [dd], recs)
+        want = 10 * 1.0 + 10 * 0.3 + 3 * 0.5 + 1 * 0.25
+        ok("reprice: nearest table by Pi (%s), sum counts x f-eq with the warm residual at its own price (%s vs %s)" % (
+            rp.get("component_table"), rp.get("feq_component"), want),
+           rp["component_table"] == "PT1_64" and abs(rp["feq_component"] - want) < 1e-12
+           and abs(rp["feq_component_ops"] - (want - 2.0)) < 1e-12)
+        row["case"] = "PT5_64"
+        rp2 = PRC.reprice(row, [dd], recs, cache={})
+        ok("reprice: the row's own table when it exists", rp2["component_table"] == "PT5_64"
+           and rp2["component_table_note"] == "own row")
+        import shutil as _sh
+        _sh.rmtree(dd, ignore_errors=True)
+    finally:
+        for k, v in env_keep.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    rs = open(os.path.join(os.path.dirname(HERE), "pec_rcs.slurm")).read()
+    ok("pec_rcs.slurm: mit_normal_gpu l40s:1, 7-node exclude, requeue, import preflight, one table at a time",
+       "gpu:l40s:1" in rs and "node3402" in rs and "--requeue" in rs and "importcheck" in rs and "pec_rcs.py table" in rs)
     import shutil
     shutil.rmtree(d, ignore_errors=True)                  # no test artefacts left behind
     n = sum(1 for _, v in R if v)

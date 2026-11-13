@@ -55,3 +55,20 @@ probe wrapper) and reuses cgp.py's hfa arm g10p_plain (plain Picard, rhem3 prese
 - Training records (out-of-loop n2d3 format; in-loop il_stage1 format is net-on only): not hooked into the HERM runs
   (needs rhem3's pass hook from another tree + ~37 MB per record); proposed as a separate sampled job on the sweep's
   references (see the hand-back).  test_pec 50/50.
+
+## D7. 12 Nov (late): Sanaa's decisions + packing
+- Price tables, option A: code/pec_rcs.py wraps lowq_recost/code/rcs.py (byte copy of 65f87fd7's blob e4137f69 added to this
+  branch at its own path; not edited) by in-process patches (case = the sweep label, HERM only at the row's CFL-0.4 rung,
+  HERM solve families only, no RK step keys, sample states by RK3 at dt = h_RK3); rows 1, 3, 5 per case (6 tables);
+  pec_rcs.slurm runs them one at a time AFTER the HERM job.  pec_report reprices every row with its own table, else the
+  nearest table of the same case by Pi (labelled); raw counts kept.
+- NN2 training records: SKIPPED (Sanaa).  Diagnostics cross-check against nof_core PASS/SOLVE/STEP/PIECE_COLS and
+  n2d3 record_scalars: this tree's rhem3 (0bbb0074..) has NO pass_hook, so nothing is added inside the scheme; every key
+  the hfa row already records is now dumped (attempts, passes_all, pieces, solves (inexact shifted solves: tol, GMRES its,
+  rel), stepsdetail, stepslog (e_est), rowseries (cfl + heat-CFL series)) plus every remaining row scalar; the monitor gains
+  per-field means (rho, rho u, rho v, rho w, E: nof's field_mean, conservation drift) and T min / max.
+- KH t0 = 1.6 confirmed.
+- Packing: the old exclusive in-job price task is OFF by default (it waits for an empty card); order = setups, then
+  references longest first, then arms with the pilot cells first; phase 'all' (every cell) fills the gap while the two
+  long low-Pi references run; work-balanced label sets A / B (pec.GPU_SETS) for two cards; max_procs 12, budget 0.90.
+- Tests: test_pec 66/66 (incl. raw tables on a real stored g10s row), test_cgp 40/40.
