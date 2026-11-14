@@ -91,11 +91,13 @@ fi
 # under il_env.sh's --xla_gpu_deterministic_ops=true (deterministic conv backward); the FIT processes drop that flag
 # (= n2v2's speed fix A, N2V2_DETERMINISTIC=0 default of il_train.slurm); the solver runs (stage E) keep it.  Numerics of
 # the fit: same loss / data / schedule, not bit-reproducible (recorded by TR.xla_record in each manifest).
-TRAIN_XLA=$(echo "${XLA_FLAGS:-}" | sed 's/--xla_gpu_deterministic_ops=true//g')
+# FIX 2 (job 29083749): an all-blank XLA_FLAGS (' ') is read by XLA as a FILE name -> fatal; trimmed, and unset when empty
+TRAIN_XLA=$(echo "${XLA_FLAGS:-}" | sed 's/--xla_gpu_deterministic_ops=true//g' | xargs)
 [ "${IL2_TRAIN_DETERMINISTIC:-0}" = 1 ] && TRAIN_XLA=${XLA_FLAGS:-}
 echo "== fit XLA_FLAGS: '$TRAIN_XLA'"
 run_variant() {   # name rule select lr epochs seed mf
-  env XLA_FLAGS="$TRAIN_XLA" N2V2_DETERMINISTIC=${IL2_TRAIN_DETERMINISTIC:-0} IL_OUT=$RUN/train IL_NAME=$1 IL2_WRULE=$2 IL2_SELECT=$3 IL_LR=$4 IL_EPOCHS=$5 IL2_SEED=$6 IL_VCHUNK=${IL2_VCHUNK:-32} \
+  local X=(XLA_FLAGS="$TRAIN_XLA"); [ -z "$TRAIN_XLA" ] && X=(-u XLA_FLAGS)
+  env "${X[@]}" N2V2_DETERMINISTIC=${IL2_TRAIN_DETERMINISTIC:-0} IL_OUT=$RUN/train IL_NAME=$1 IL2_WRULE=$2 IL2_SELECT=$3 IL_LR=$4 IL_EPOCHS=$5 IL2_SEED=$6 IL_VCHUNK=${IL2_VCHUNK:-32} \
       IL_DONE=$RUN/train/$1/DONE.json XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=$7 \
       $PY -B $R2/il_train2.py train >> $RUN/log/train_$1.log 2>&1
 }
@@ -115,6 +117,9 @@ while read -r name rule sel lr ep seed; do                        # failed ones:
   run_variant $name $rule $sel $lr $ep $seed 0.9 & CH=$!; wait $CH; CH=""
   [ -f $RUN/train/$name/DONE.json ] || echo "== variant $name FAILED (see log)"
 done < $RUN/variants.txt
+NFAIL=0                                                           # FIX 2: no eval / no 'done' while a variant is missing
+for name in $(awk '!/^#/ && NF {print $1}' $RUN/variants.txt); do [ -f $RUN/train/$name/DONE.json ] || NFAIL=$((NFAIL+1)); done
+[ $NFAIL = 0 ] || { echo "== STOP: $NFAIL variant(s) without DONE.json: eval not run"; exit 1; }
 # ---- E. solver runs (recording off, --no-save --no-eps: lad.py's HERMES command) of each trained variant and of the
 #      warm parent, at the ladder rungs IL2_EVAL_RUNS (default x1, x1/2, x1/4 per flow), IL2_EVAL_NPROC at a time.
 #      Cost = the in-job f-eq ledger x the locked L40S table, net forward INCLUDED at its arithmetic price (C_nn_arith).
