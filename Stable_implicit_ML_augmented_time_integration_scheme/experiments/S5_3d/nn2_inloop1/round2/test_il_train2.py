@@ -104,7 +104,9 @@ def main(work):
     piece2 = dict(k=2, v2kind="piece", q_clean=0.5, phase="out")
     check("3 multiplier full k3 q2 = 4 x 2", abs(I2.multiplier(full3, rule, "base") - 8.0) < 1e-12)
     check("3 multiplier piece k2 q0.5 new = 2", abs(I2.multiplier(piece2, rule, "new") - 2.0) < 1e-12)
-    for bad in ("full", "kge:3", "zzz:1", "full:-1", "full:nan"):
+    check("3 qflat: q 0.5 -> x2, q 2 -> x1", abs(I2.multiplier(piece2, I2.parse_rule("qflat"), "base") - 2.0) < 1e-12 and
+          abs(I2.multiplier(full3, I2.parse_rule("qflat"), "base") - 1.0) < 1e-12)
+    for bad in ("full", "kge:3", "qflat:2", "zzz:1", "full:-1", "full:nan"):
         try:
             I2.parse_rule(bad)
             check("3 refused rule %r" % bad, False)

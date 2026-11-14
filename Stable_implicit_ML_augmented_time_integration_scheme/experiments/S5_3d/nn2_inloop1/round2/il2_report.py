@@ -10,7 +10,7 @@ import glob
 import json
 import os
 
-COLS = ("net", "case", "N", "rc", "cost_head", "cost_total", "err_T_scheme_norm", "err_T_rel_l2", "full_attempts",
+COLS = ("net", "case", "N", "rc", "cost_head", "cost_total", "C_nn_arith_in_cost", "net_forward_wall_s", "err_T_scheme_norm", "err_T_rel_l2", "full_attempts",
         "full_accepted", "full_reject_reasons", "steps_fell_back", "pieces", "pieces_ok", "pieces_failed", "depth_hist",
         "passes_total", "passes_full_per_step", "net_calls_full", "net_calls_pieces", "q_phi_full_median",
         "q_D_full_median", "q_D_full_max", "wall_steps_s_shared_gpu", "peak_gpu_bytes")
@@ -32,6 +32,7 @@ def solver_rows(run, names):
                 s = json.load(fh)
             rows.append(dict(net=name, case=s.get("case"), N=s.get("N"), rc=s.get("rc"),
                              cost_head=g(s, "cost", "cost_head"), cost_total=g(s, "cost", "cost_total"),
+                             C_nn_arith_in_cost=g(s, "cost", "C_nn_arith"), net_forward_wall_s=s.get("net_forward_s"),
                              err_T_scheme_norm=s.get("err_T_scheme_norm"), err_T_rel_l2=s.get("err_T_rel_l2"),
                              full_attempts=s.get("n_full_attempts"),
                              full_accepted=(s.get("n_full_attempts") or 0) - (s.get("full_attempts_rejected") or 0),

@@ -19,8 +19,8 @@
 #   P  il_train2.py prep (memmaps: round 1's REUSED read only; new group built once)
 #   T  the variants of $RUN/variants.txt IN PARALLEL on the one L40S (allocator cap IL2_MF each); a variant that fails
 #      (e.g. OOM) is rerun ALONE at cap 0.9 after the others
-#   E  per variant (+ the warm parent, same job): il_gen_nocap.py IL2 solver runs KHr_64 N 80 + TGVL_64 N 65, recording
-#      OFF (IL_REC_OFF=1), all at once -> $RUN/eval/<name>/...; il2_report.py -> $RUN/report/
+#   E  per variant (+ the warm parent, same job): il_gen_nocap.py IL2 solver runs at the ladder rungs x1, x1/2, x1/4 of
+#      KHr_64 / TGVL_64, recording OFF, 10 at a time -> $RUN/eval/<name>/...; il2_report.py -> $RUN/report/
 # variants.txt: one line per variant  "<name> <IL2_WRULE> <IL2_SELECT> <IL_LR> <IL_EPOCHS> <IL2_SEED>"
 # Submit (from scratch):  sbatch -D $RUN -o $RUN/log/%x.%j.log --export=ALL,IL2_ROOT=...,RUN=...,S5_CODE_ROOT=... il2.slurm
 set -u
@@ -106,24 +106,30 @@ while read -r name rule sel lr ep seed; do                        # failed ones:
   run_variant $name $rule $sel $lr $ep $seed 0.9 & CH=$!; wait $CH; CH=""
   [ -f $RUN/train/$name/DONE.json ] || echo "== variant $name FAILED (see log)"
 done < $RUN/variants.txt
-# ---- E. solver runs (recording off) of each trained variant and of the warm parent
+# ---- E. solver runs (recording off, --no-save --no-eps: lad.py's HERMES command) of each trained variant and of the
+#      warm parent, at the ladder rungs IL2_EVAL_RUNS (default x1, x1/2, x1/4 per flow), IL2_EVAL_NPROC at a time.
+#      Cost = the in-job f-eq ledger x the locked L40S table, net forward INCLUDED at its arithmetic price (C_nn_arith).
 if ! ok eval; then
-  PIDS=""
+  : > $RUN/eval/tasks.txt
   for name in parent $(awk '!/^#/ && NF {print $1}' $RUN/variants.txt); do
     if [ $name = parent ]; then Z=$N2D3_NET; else
       [ -f $RUN/train/$name/DONE.json ] || continue; Z=$RUN/train/models/${name}_zm; fi
     S=$($PY -c "import json; print(json.load(open('$Z/manifest.json'))['weights_sha256'])")
-    for cn in KHr_64:80 TGVL_64:65; do
-      c=${cn%%:*}; N=${cn##*:}; o=$RUN/eval/$name
-      [ -f $o/${c}_N$N.rc ] && [ "$(cat $o/${c}_N$N.rc)" = 0 ] && continue
-      mkdir -p $o
-      ( env IL_REC_OFF=1 IL_DATA_ROOT=$o/scratch_rec XLA_PYTHON_CLIENT_MEM_FRACTION=${IL2_EVAL_MF:-0.11} NOF_OUT=$o/runs \
-          N2D3_NET=$Z N2D3_NET_SHA256=$S N2D3_V3_NET_STOP_READS=D \
-          $PY -B $C1/il_gen_nocap.py run --case $c --N $N --arm IL2 --out $o/runs > $o/${c}_N$N.log 2>&1; echo $? > $o/${c}_N$N.rc ) &
-      PIDS="$PIDS $!"
+    for cn in ${IL2_EVAL_RUNS:-KHr_64:80 KHr_64:160 KHr_64:320 TGVL_64:65 TGVL_64:130 TGVL_64:260}; do
+      echo "$name $Z $S ${cn%%:*} ${cn##*:}" >> $RUN/eval/tasks.txt
     done
   done
-  CH=$PIDS; [ -n "$PIDS" ] && wait $PIDS; CH=""
+  one_eval() {   # name net sha case N
+    o=$RUN/eval/$1; mkdir -p $o
+    [ -f $o/${4}_N$5.rc ] && [ "$(cat $o/${4}_N$5.rc)" = 0 ] && return 0
+    env IL_REC_OFF=1 IL_DATA_ROOT=$o/no_rec XLA_PYTHON_CLIENT_PREALLOCATE=false         XLA_PYTHON_CLIENT_MEM_FRACTION=${IL2_EVAL_MF:-0.085} NOF_OUT=$o/runs N2D3_NET=$2 N2D3_NET_SHA256=$3         N2D3_V3_NET_STOP_READS=D $PY -B $C1/il_gen_nocap.py run --case $4 --N $5 --arm IL2 --out $o/runs --no-save --no-eps         > $o/${4}_N$5.log 2>&1
+    echo $? > $o/${4}_N$5.rc
+  }
+  export -f one_eval; export RUN PY C1
+  xargs -P ${IL2_EVAL_NPROC:-10} -L 1 bash -c 'one_eval "$@"' _ < $RUN/eval/tasks.txt &
+  CH=$!; wait $CH; CH=""
+  echo "== eval rc: $(cat $RUN/eval/*/*.rc 2>/dev/null | sort | uniq -c | tr '
+' ' ')"
   mark eval
 fi
 $PY -B $R2/il2_report.py --run $RUN --out $RUN/report > $RUN/log/report.log 2>&1; echo "== report rc $?"

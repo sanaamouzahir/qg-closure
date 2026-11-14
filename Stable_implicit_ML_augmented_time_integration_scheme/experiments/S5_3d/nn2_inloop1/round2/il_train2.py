@@ -17,6 +17,8 @@ What differs from il_train.train (each a declared option; defaults = il_train's 
        kge:K:A              records with pass index k >= K x A
        fullk:K:A            full-step records with k >= K x A
        qcap:C               w_q = min(C, max(q, 1e-2)) instead of min(1, ...)
+       qflat                w_q = 1 for every record (the q weight removed from the FIT loss; ladder 14 Nov: the net is
+                            used and accepted at q_phi 0.2-1, where min(1, q) down-weights it up to 5x)
        new:A                round-2 (new group) records x A
      terms joined by '+', applied in order (multiplicative); then normalised so the mean fit multiplier is 1 (the
      lr scale of round 1 is kept).  The weight shares per group before / after are logged and stored.
@@ -176,6 +178,8 @@ def parse_rule(s):
         try:
             if p[0] == "base" and len(p) == 1:
                 out.append(("base", ()))
+            elif p[0] == "qflat" and len(p) == 1:
+                out.append(("qflat", ()))
             elif p[0] in ("full", "new") and len(p) == 2:
                 out.append((p[0], (float(p[1]),)))
             elif p[0] in ("kge", "fullk") and len(p) == 3:
@@ -185,8 +189,8 @@ def parse_rule(s):
             else:
                 raise ValueError(t)
         except ValueError:
-            raise Refused("REFUSED: IL2_WRULE term %r (base | full:A | kge:K:A | fullk:K:A | qcap:C | new:A)" % t)
-        if out[-1][0] != "base" and not all(math.isfinite(a) and a > 0 for a in out[-1][1]):
+            raise Refused("REFUSED: IL2_WRULE term %r (base | full:A | kge:K:A | fullk:K:A | qcap:C | qflat | new:A)" % t)
+        if out[-1][0] not in ("base", "qflat") and not all(math.isfinite(a) and a > 0 for a in out[-1][1]):
             raise Refused("REFUSED: IL2_WRULE term %r: factors must be finite and > 0" % t)
     return out
 
@@ -204,6 +208,8 @@ def multiplier(sc, rule, group):
             m *= a[1]
         elif kind == "new" and group == "new":
             m *= a[0]
+        elif kind == "qflat":
+            m *= 1.0 / min(1.0, max(float(IT.V.q_select(sc)), 1e-2))
         elif kind == "qcap":
             q = float(IT.V.q_select(sc))
             m *= min(a[0], max(q, 1e-2)) / min(1.0, max(q, 1e-2))
