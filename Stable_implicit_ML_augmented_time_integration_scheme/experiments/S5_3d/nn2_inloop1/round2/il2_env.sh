@@ -26,6 +26,8 @@ export N2D3_NET=$IL2_ROOT/stage/net60/model_zm N2D3_NET_SHA256=$IL2_PARENT_ZM_SH
 export N2V2_LOSS=E N2V2_FIT_PATH=overlap
 # --- unset: round-1 stage inputs on the pool that no round-2 entry reads
 unset IL_NET_PARENT IL_NET_PARENT_SHA256 IL_REF_FA IL_REF_NETOFF IL_POOL_ROOT NOF_G10S_ROWS
-# --- pool guard (10a988be) + stall locator (d5e12e76), loaded by sitecustomize through PYTHONPATH
+# --- pool guard + stall locator + dead-pool stat short-circuit (commit 49390bf0, sitecustomize sha256 8ab4aac3...), via PYTHONPATH
 export IL_POOL_GUARD=1 IL_FAULT_LOG=$IL2_ROOT/log/faulthandler IL_FAULT_EVERY=600
-export PYTHONPATH=/home/sanaamz/s5_trees/d5e12e76/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/nn2_inloop1/ladder/pool_guard${PYTHONPATH:+:$PYTHONPATH}
+export PYTHONPATH=/home/sanaamz/s5_trees/49390bf0/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/nn2_inloop1/ladder/pool_guard${PYTHONPATH:+:$PYTHONPATH}
+IL2_GUARD=/home/sanaamz/s5_trees/49390bf0/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/nn2_inloop1/ladder/pool_guard/sitecustomize.py
+[ "$(sha256sum $IL2_GUARD | cut -c1-64)" = 8ab4aac3cf6e035a5bd6f3efed911d3b016c517c222e00767cfe71b5f67262a0 ] || { echo "== STOP: pool guard sha"; exit 2; }
