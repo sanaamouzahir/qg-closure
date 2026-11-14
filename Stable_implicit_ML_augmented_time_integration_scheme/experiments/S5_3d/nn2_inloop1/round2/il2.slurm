@@ -29,7 +29,7 @@ echo "== il2 START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
 C1=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/code
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
-MF=${IL2_MF:-0.30}
+MF=${IL2_MF:-0.45}
 mkdir -p $RUN/done $RUN/log $RUN/train $RUN/eval $RUN/report
 ok() { [ -f $RUN/done/$1 ]; }
 mark() { date > $RUN/done/$1; }
@@ -86,8 +86,16 @@ if ! ok prep; then
   for f in $(ls $IL2_MEMMAP/*/*.npy 2>/dev/null); do cat $f > /dev/null & done; wait
 fi
 # ---- T. variants in parallel
+# FIX 1 (job 29076933, 14 Nov): (a) 3 processes at cap 0.30 OOMed (one train step needs ~17 GB on the L40S, the CPU
+# estimate was 7.5); now IL2_PAR (2) at a time, cap IL2_MF (0.45); (b) training was GPU-bound at 100 % with ~907 s/epoch
+# under il_env.sh's --xla_gpu_deterministic_ops=true (deterministic conv backward); the FIT processes drop that flag
+# (= n2v2's speed fix A, N2V2_DETERMINISTIC=0 default of il_train.slurm); the solver runs (stage E) keep it.  Numerics of
+# the fit: same loss / data / schedule, not bit-reproducible (recorded by TR.xla_record in each manifest).
+TRAIN_XLA=$(echo "${XLA_FLAGS:-}" | sed 's/--xla_gpu_deterministic_ops=true//g')
+[ "${IL2_TRAIN_DETERMINISTIC:-0}" = 1 ] && TRAIN_XLA=${XLA_FLAGS:-}
+echo "== fit XLA_FLAGS: '$TRAIN_XLA'"
 run_variant() {   # name rule select lr epochs seed mf
-  env IL_OUT=$RUN/train IL_NAME=$1 IL2_WRULE=$2 IL2_SELECT=$3 IL_LR=$4 IL_EPOCHS=$5 IL2_SEED=$6 IL_VCHUNK=${IL2_VCHUNK:-32} \
+  env XLA_FLAGS="$TRAIN_XLA" N2V2_DETERMINISTIC=${IL2_TRAIN_DETERMINISTIC:-0} IL_OUT=$RUN/train IL_NAME=$1 IL2_WRULE=$2 IL2_SELECT=$3 IL_LR=$4 IL_EPOCHS=$5 IL2_SEED=$6 IL_VCHUNK=${IL2_VCHUNK:-32} \
       IL_DONE=$RUN/train/$1/DONE.json XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=$7 \
       $PY -B $R2/il_train2.py train >> $RUN/log/train_$1.log 2>&1
 }
@@ -97,6 +105,7 @@ while read -r name rule sel lr ep seed; do
   [ -f $RUN/train/$name/DONE.json ] && continue
   run_variant $name $rule $sel $lr $ep $seed $MF & PIDS="$PIDS $!"; NAMES="$NAMES $name"
   sleep 20
+  if [ $(echo $PIDS | wc -w) -ge ${IL2_PAR:-2} ]; then CH=$PIDS; wait $PIDS; CH=""; PIDS=""; fi
 done < $RUN/variants.txt
 CH=$PIDS; [ -n "$PIDS" ] && wait $PIDS; CH=""
 while read -r name rule sel lr ep seed; do                        # failed ones: alone, cap 0.9
