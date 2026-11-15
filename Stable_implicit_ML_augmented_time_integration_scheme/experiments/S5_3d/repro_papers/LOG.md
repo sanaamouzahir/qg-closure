@@ -95,3 +95,12 @@ manifest-vs-blob comparison before any job ran and redeployed with core.autocrlf
 - Job B: all nine at once on the L40S, 9 slots, fraction cap 0.10 each (4.8 GB vs 3.54 GB peak: 35 % margin;
   total 0.9). Sum of work ~18 h (x1.3 = 23.4 h = 4 segments of 6 h on mit_normal_gpu, self-requeue). TP7 (7.7 h alone)
   is the longest single run.
+
+### 15 Nov 18:16 -- job A 29241702 submitted (pending); job B 29241703 FAILED (OOM at cap 0.10)
+TP10, KS5, TP6 (64^3) DONE in 29241703. The six 128^3 runs OOMed at the 4.6 GB cap (2.66 GB single allocation +
+fragmentation; incident in docs/INCIDENT_LOG.md). Resubmitted as **29243309**: 6 slots, cap 0.15 (6.9 GB = 1.95x peak).
+Runtime finiteness guard (driver): t and dt_next are read back after EVERY step and checked finite and > 0 (a NaN or Inf
+anywhere in the state makes JAX-Fluids' CFL dt non-finite within one step); every 0.01 output also checks all scalars
+finite and rho_min, p_min > 0. On a hit: FAILED.json (status, step, t), exit 3, no requeue loop. The clean scalars up to
+the last checkpoint are in work/ckpt.npz (host json); the abort does not write a partial CSV (noted, not changed
+mid-campaign).
