@@ -180,6 +180,31 @@ def main(work):
     check("7 train loss differs from the plain variant (different functional)",
           abs(mp["history"][0][1] - mb["history"][0][1]) > 1e-9 * abs(mb["history"][0][1]),
           (mp["history"][0][1], mb["history"][0][1]))
+    # (8) band loss (round 4): the low-pass is a projector that keeps |k| < K0; the selection is unchanged; the fit
+    #     loss changes; refusals.  (Run last: it rebinds models.forward / n2v2_train._to_dev in this process.)
+    import jax.numpy as jnp
+    lp = I2.lowpass_fn((8, 8, 8), 2)
+    g = np.arange(8) * 2 * np.pi / 8
+    c1 = np.cos(g)[:, None, None] * np.ones((1, 8, 8))
+    c3 = np.cos(3 * g)[:, None, None] * np.ones((1, 8, 8))
+    xx = jnp.asarray(np.stack([c1, c3])[None], jnp.float32)
+    yy = np.asarray(lp(xx))
+    check("8 low-pass keeps |k|=1, removes |k|=3, idempotent", np.allclose(yy[0, 0], c1, atol=1e-5) and
+          np.allclose(yy[0, 1], 0, atol=1e-5) and np.allclose(np.asarray(lp(jnp.asarray(yy))), yy, atol=1e-6))
+    for bad in ("8", "0:4", "8:0", "8:x"):
+        try:
+            I2.parse_band(bad)
+            check("8 refused band %r" % bad, False)
+        except SystemExit:
+            check("8 refused band %r" % bad, True)
+    setenv(IL2_FIT_LOSS="plain", IL2_BAND="2:4", IL_OUT=os.path.join(work, "v_band"), IL_NAME="vband",
+           IL_DONE=os.path.join(work, "v_band", "DONE.json"))
+    mband = I2.train()
+    check("8 band: epoch-0 selection == the plain variant's (selection unchanged)",
+          abs(mband["parent_val_epoch0"] - mb["parent_val_epoch0"]) <= 1e-5 * abs(mb["parent_val_epoch0"]),
+          "%.9e vs %.9e" % (mband["parent_val_epoch0"], mb["parent_val_epoch0"]))
+    check("8 band: manifest records the band", (mband["il2"]["band"] or {}).get("k0") == 2)
+    check("8 band: saved net is the plain 5-output net", int(Mo.load_manifest(os.path.join(work, "v_band", "models", "vband"))["cout"]) == 5)
     print("== %s (%d failures: %s)" % ("ALL OK" if not FAIL else "FAILED", len(FAIL), FAIL))
     return 1 if FAIL else 0
 

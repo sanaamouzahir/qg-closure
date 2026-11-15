@@ -21,7 +21,7 @@
 #      (e.g. OOM) is rerun ALONE at cap 0.9 after the others
 #   E  per variant (+ the warm parent, same job): il_gen_nocap.py IL2 solver runs at the ladder rungs x1, x1/2, x1/4 of
 #      KHr_64 / TGVL_64, recording OFF, 10 at a time -> $RUN/eval/<name>/...; il2_report.py -> $RUN/report/
-# variants.txt: one line per variant  "<name> <IL2_WRULE> <IL2_SELECT> <IL_LR> <IL_EPOCHS> <IL2_SEED> [<IL2_FIT_LOSS>]"
+# variants.txt: one line per variant  "<name> <IL2_WRULE> <IL2_SELECT> <IL_LR> <IL_EPOCHS> <IL2_SEED> [<IL2_FIT_LOSS> [<IL2_BAND K0:LAM>]]"
 # Submit (from scratch):  sbatch -D $RUN -o $RUN/log/%x.%j.log --export=ALL,IL2_ROOT=...,RUN=...,S5_CODE_ROOT=... il2.slurm
 set -u
 echo "== il2 START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
@@ -96,26 +96,26 @@ fi
 TRAIN_XLA=$(echo "${XLA_FLAGS:-}" | sed 's/--xla_gpu_deterministic_ops=true//g' | xargs)
 [ "${IL2_TRAIN_DETERMINISTIC:-0}" = 1 ] && TRAIN_XLA=${XLA_FLAGS:-}
 echo "== fit XLA_FLAGS: '$TRAIN_XLA'"
-run_variant() {   # name rule select lr epochs seed mf fitloss
+run_variant() {   # name rule select lr epochs seed mf fitloss band
   local X=(XLA_FLAGS="$TRAIN_XLA"); [ -z "$TRAIN_XLA" ] && X=(-u XLA_FLAGS)
-  env "${X[@]}" N2V2_DETERMINISTIC=${IL2_TRAIN_DETERMINISTIC:-0} IL_OUT=$RUN/train IL_NAME=$1 IL2_WRULE=$2 IL2_SELECT=$3 IL_LR=$4 IL_EPOCHS=$5 IL2_SEED=$6 IL2_FIT_LOSS=${8:-plain} IL_VCHUNK=${IL2_VCHUNK:-32} \
+  env "${X[@]}" N2V2_DETERMINISTIC=${IL2_TRAIN_DETERMINISTIC:-0} IL_OUT=$RUN/train IL_NAME=$1 IL2_WRULE=$2 IL2_SELECT=$3 IL_LR=$4 IL_EPOCHS=$5 IL2_SEED=$6 IL2_FIT_LOSS=${8:-plain} IL2_BAND=${9:-} IL_VCHUNK=${IL2_VCHUNK:-32} \
       IL_DONE=$RUN/train/$1/DONE.json XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=$7 \
       $PY -B $R2/il_train2.py train >> $RUN/log/train_$1.log 2>&1
 }
 PIDS=""; NAMES=""
-while read -r name rule sel lr ep seed fit; do
+while read -r name rule sel lr ep seed fit band; do
   [ -z "${name:-}" ] || [ "${name:0:1}" = "#" ] && continue
   [ -f $RUN/train/$name/DONE.json ] && continue
-  run_variant $name $rule $sel $lr $ep $seed $MF ${fit:-plain} & PIDS="$PIDS $!"; NAMES="$NAMES $name"
+  run_variant $name $rule $sel $lr $ep $seed $MF ${fit:-plain} ${band:-} & PIDS="$PIDS $!"; NAMES="$NAMES $name"
   sleep 20
   if [ $(echo $PIDS | wc -w) -ge ${IL2_PAR:-2} ]; then CH=$PIDS; wait $PIDS; CH=""; PIDS=""; fi
 done < $RUN/variants.txt
 CH=$PIDS; [ -n "$PIDS" ] && wait $PIDS; CH=""
-while read -r name rule sel lr ep seed fit; do                        # failed ones: alone, cap 0.9
+while read -r name rule sel lr ep seed fit band; do                        # failed ones: alone, cap 0.9
   [ -z "${name:-}" ] || [ "${name:0:1}" = "#" ] && continue
   [ -f $RUN/train/$name/DONE.json ] && continue
   echo "== variant $name failed in parallel: rerun alone (cap 0.9) $(date)"; tail -5 $RUN/log/train_$name.log
-  run_variant $name $rule $sel $lr $ep $seed 0.9 ${fit:-plain} & CH=$!; wait $CH; CH=""
+  run_variant $name $rule $sel $lr $ep $seed 0.9 ${fit:-plain} ${band:-} & CH=$!; wait $CH; CH=""
   [ -f $RUN/train/$name/DONE.json ] || echo "== variant $name FAILED (see log)"
 done < $RUN/variants.txt
 NFAIL=0                                                           # FIX 2: no eval / no 'done' while a variant is missing

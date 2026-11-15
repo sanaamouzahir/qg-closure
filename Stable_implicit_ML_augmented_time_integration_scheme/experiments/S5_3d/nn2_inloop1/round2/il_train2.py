@@ -30,6 +30,14 @@ What differs from il_train.train (each a declared option; defaults = il_train's 
      projection the solver applies at run time (nzm, lock 2) and the selection functional already uses, so training,
      selection and run time optimise one functional.  Implemented by wrapping models.forward in this process only
      (out - mean over the cells, per sample and field); the selection's own mean removal is then a no-op.
+  8. BAND LOSS (IL2_BAND = "K0:LAM", round 4, 15 Nov): the FIT loss gets an extra term LAM x the same loss-E weights on
+     the low-wavenumber part of the leftover, P_K0 (yhat - y), P_K0 = keep the Fourier modes with integer |k| < K0 (per
+     sample and field, over the 3 space axes).  Why: the round-2 per-field error at T shows the nets' extra error is
+     smooth (|k| < 8-16) momentum error that grows linearly in time (weakly damped), while HERM's is high-k.
+     Mechanism (this process only): models.forward returns [out, P_K0 out] (10 channels) and n2v2_train._to_dev appends
+     P_K0 y to the target and LAM x w (fit set) or 0 x w (selection / report sets) to the weights, so the SELECTION
+     functional and its normalisation (n2v2_train counts the stored 5-channel target) are unchanged; the saved net is
+     the plain 5-channel net.
   6. REPORT: per group (case x member x pass bucket x source) projected selection loss of the parent and of the best
      checkpoint -> <model>/il2_groups.json; DONE json with shas.
 Env: IL2_PARENT, IL2_PARENT_SHA256, IL2_PARENT_ZM_SHA256, IL_RECORDS_OUT, IL_RECORDS_LOOP, IL2_RECORDS_NEW (optional),
@@ -362,6 +370,65 @@ def install_fit_loss(kind):
     return kind
 
 
+# ------------------------------------------------------------------------------------------------ band loss
+def parse_band(s):
+    """'' -> None; 'K0:LAM' -> (K0 int >= 1, LAM float > 0)"""
+    if not s:
+        return None
+    try:
+        k0, lam = s.split(":")
+        k0, lam = int(k0), float(lam)
+    except ValueError:
+        raise Refused("REFUSED: IL2_BAND=%r: 'K0:LAM'" % s)
+    if k0 < 1 or not (math.isfinite(lam) and lam > 0):
+        raise Refused("REFUSED: IL2_BAND=%r: K0 >= 1, LAM > 0" % s)
+    return k0, lam
+
+
+_BAND = {}
+
+
+def lowpass_fn(shape, k0):
+    """jitted P_K0 over the last 3 axes of an array of spatial shape `shape`: keep |k| < k0 (integer wavenumbers)"""
+    import jax
+    import jax.numpy as jnp
+    key = (tuple(shape), int(k0))
+    if key not in _BAND:
+        ks = [np.fft.fftfreq(n) * n for n in shape]
+        K = np.sqrt(ks[0][:, None, None] ** 2 + ks[1][None, :, None] ** 2 + ks[2][None, None, :] ** 2)
+        mask = jnp.asarray((K < k0).astype(np.float32))
+
+        @jax.jit
+        def lp(x):
+            f = jnp.fft.fftn(x, axes=(-3, -2, -1))
+            return jnp.real(jnp.fft.ifftn(f * mask, axes=(-3, -2, -1))).astype(x.dtype)
+        _BAND[key] = lp
+    return _BAND[key]
+
+
+def install_band(band, fit_X):
+    """the band term (module docstring item 8); fit_X = the fit set's X (its batches get LAM x w, every other set 0)"""
+    if band is None:
+        return None
+    import jax.numpy as jnp
+    k0, lam = band
+    inner = Mo.forward
+
+    def forward_band(P, x, spec, d, form=Mo.DEFAULT_FORM):
+        out = inner(P, x, spec, d, form)
+        return jnp.concatenate([out, lowpass_fn(out.shape[-3:], k0)(out)], axis=1)
+    Mo.forward = forward_band
+    to_dev0 = TR._to_dev
+
+    def to_dev_band(A, B, W, idx):
+        xd, bd, wd_ = to_dev0(A, B, W, idx)
+        bd = jnp.concatenate([bd, lowpass_fn(bd.shape[-3:], k0)(bd)], axis=1)
+        wd_ = jnp.concatenate([wd_, wd_ * (lam if A is fit_X else 0.0)], axis=1)
+        return xd, bd, wd_
+    TR._to_dev = to_dev_band
+    return dict(k0=k0, lam=lam, rule="fit loss += LAM x loss-E weights on P_K0(yhat - y), |k| < K0; selection unchanged")
+
+
 # ------------------------------------------------------------------------------------------------ train
 def train(log=sys.stdout):
     import jax.numpy as jnp
@@ -369,6 +436,7 @@ def train(log=sys.stdout):
     IN.activate()
     IT._patch_tr()
     fit_loss = install_fit_loss(env("IL2_FIT_LOSS", "plain"))
+    band = parse_band(env("IL2_BAND", ""))
     out, name = env("IL_OUT"), env("IL_NAME")
     if not out or not name:
         raise Refused("REFUSED: IL_OUT / IL_NAME not set")
@@ -428,6 +496,7 @@ def train(log=sys.stdout):
         raise Refused("REFUSED: weights not finite")
     sh_before = shares(keys_f, (wq / wm) * K_f.sum(1))
     sh_after = shares(keys_f, WE.astype(np.float64).sum(1))
+    band_rec = install_band(band, X)
     G = {int(X.shape[-1]): (X, Y, WE)}
     Gv = {int(Xv.shape[-1]): (Xv, Yv, WEv)}
     net = Mo.load_net(env("IL2_PARENT"))
@@ -438,8 +507,9 @@ def train(log=sys.stdout):
     gv0 = group_vals(Pf0, net, Xv, Yv, WEv, keys_v, vchunk)
     zv = TR.zero_val(Gv)
     print("il_train2 %s: warm parent %s (sha %s); fit %d rows %s; select %s %d rows; rule %s; fit loss %s; lr %g epochs %d "
-          "seed %d vchunk %d" % (name, env("IL2_PARENT"), L["psha"][:16], len(X), {k: len(v["fit"]) for k, v in sets.items()},
-                                 sel, len(Xv), rule_s, fit_loss, lr, epochs, seed, vchunk), file=log, flush=True)
+          "seed %d vchunk %d; band %s" % (name, env("IL2_PARENT"), L["psha"][:16], len(X),
+                                         {k: len(v["fit"]) for k, v in sets.items()}, sel, len(Xv), rule_s, fit_loss, lr,
+                                         epochs, seed, vchunk, band_rec), file=log, flush=True)
     print("il_train2 %s: fit weight shares before %s" % (name, json.dumps(sh_before)), file=log, flush=True)
     print("il_train2 %s: fit weight shares after  %s" % (name, json.dumps(sh_after)), file=log, flush=True)
     print("il_train2 %s: parent epoch-0 projected selection %.6e (zero net %.6e); per group %s" % (
@@ -447,7 +517,8 @@ def train(log=sys.stdout):
     sp = IT.state_path(d)
     os.makedirs(os.path.dirname(sp), exist_ok=True)
     best, ep, hist = TR.fit_overlap(net, G, Gv, epochs, lr=lr, seed=seed, log=log, state_path=sp,
-                                    parent_sha=L["psha"], init_kind="warm_round2" + ("" if fit_loss == "plain" else "_" + fit_loss), loss_e=True, vchunk=vchunk,
+                                    parent_sha=L["psha"], init_kind="warm_round2" + ("" if fit_loss == "plain" else "_" + fit_loss) + (
+                                        "" if band is None else "_band%dx%g" % band), loss_e=True, vchunk=vchunk,
                                     digest=digest_parts)
     if not (math.isfinite(best) and math.isfinite(zv)):
         raise Refused("REFUSED: best val %r not finite; nothing saved" % best)
@@ -458,7 +529,7 @@ def train(log=sys.stdout):
                                                      "best_epoch", "zero_net_val", "warm_start", "selection",
                                                      "loss_share", "data", "date", "il_stage", "parent_val_epoch0")}
     meta.update(
-        il2=dict(round="in-loop round 2+ (il_train2)", fit_loss=fit_loss, parent=dict(dir=os.path.abspath(env("IL2_PARENT")),
+        il2=dict(round="in-loop round 2+ (il_train2)", fit_loss=fit_loss, band=band_rec, parent=dict(dir=os.path.abspath(env("IL2_PARENT")),
                                                                    weights_sha256=L["psha"],
                                                                    zm_sha256=env("IL2_PARENT_ZM_SHA256")),
                  wrule=rule_s, select=sel, shares_before=sh_before, shares_after=sh_after,
