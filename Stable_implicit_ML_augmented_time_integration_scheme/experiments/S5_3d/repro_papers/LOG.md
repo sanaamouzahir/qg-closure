@@ -63,3 +63,35 @@ integers for N = 64, 128, 256; nearest centre is h/2 away, so the sharp step is 
   `wall_s`. Plane products are saved for every TGV run (superset of the listed runs; small).
 
 ## Entries (newest last)
+
+### 15 Nov 17:35 -- CPU smoke 29237596 (node1410, 2 min 17 s): ALL PASS
+numpy unit tests (Parseval, Helmholtz curl/div, M = lambda, planes, blocks, SF, CENTRAL4 order 3.96, truth numerics
+identity) and real JAX-Fluids at 32^3 on CPU: output times exact; t = 0 checks (TGV Ek 0.125000, max Mach 0.493,
+<rho> = 1, mu(1) = 1/400; KH Ek 0.187575 exact, rho in {1,2}, M = 0.01); resume after --t-stop bit for bit; TP7 100
+steps of 5e-4; JAX diag on the JAX-Fluids IC == numpy diag on the analytic IC (1.5e-16).
+Deploy note: the first deploy of code_84c99ace used `git archive` under core.autocrlf (CRLF bytes); caught by the
+manifest-vs-blob comparison before any job ran and redeployed with core.autocrlf=false (LF, blob sha256 equal).
+
+### 15 Nov 18:01 -- dry runs (code_84c99ace)
+- A-dry 29239640 (node4300, H200, no preallocation): 256^3 20-step probes.
+  TP1 (TGV, viscous + heat): 2.93 s/step, peak 24.6 GB, dt0 1.753e-3, compile 51 s, all products 0.09 s.
+  KS2 (KH, Euler): 1.30 s/step, peak 22.9 GB, dt0 2.945e-4, compile 19 s, all products 0.19 s.
+- B-dry 29239642 (node4205, L40S): TP10 64^3 full run to t = 10 (1001 rows, 2000 steps, 111 s, 0.038 s/step,
+  peak 0.57 GB, dt 2.9e-3..7.1e-3, Ek(10) = 0.0578, eps(10) = 0.0075); KS5 64^3 to t = 5 (501 rows, 4430 steps, 107 s,
+  0.020 s/step, peak 0.39 GB). 128^3 probes: TP9 1.39 s/step 3.54 GB; KS4 0.88 s/step 3.33 GB; TP5 1.39 s/step 3.54 GB.
+- Compute-bound at 128^3 (L40S) and 256^3 (H200): steps scale with N (dry runs), time per step ~ x8 per doubling.
+- Step-count extrapolation: steps(N) = steps(64^3 dry) x N/64, Mach-scaled by the initial acoustic dt
+  (sum_i |u_i| + c: 7.3 / 4.3 / 3.3 / 2.8 at Ma 0.5 / 1 / 1.5 / 2; KH 6.1 / 6.7 / 5.85 at alpha 0.5 / 1 / 0.25);
+  TP7 = 20,000 fixed steps; KS6 = 2 x KS4.
+- Estimated alone-walls (h): KS2 7.0, TP1 6.5, KS1 6.4, KS3 6.1, TP2 3.8, TP3 2.9, TP4 2.3 (job A, H200);
+  TP7 7.7, KS6 4.3, KS4 2.2, TP8 1.55, TP9 1.55, TP5 0.55, 64^3 runs ~0.04 each (job B, L40S).
+
+### Packing decision (Sanaa's rule, via main)
+- Job A: (a) one run per GPU is possible (3 H200 lanes as truth_big); (b) 2 per H200 fits: 2 x 24.6 = 49 GB of
+  141 GB (65 % margin) -> **2 slots per H200, fraction cap 0.45 each, no preallocation**. Static lanes balance the
+  estimated work: GPU0 KS1 + KS3 (12.5 h), GPU1 KS2 + TP2 (10.8 h), GPU2 TP1 + TP3 + TP4 (11.7 h). The runs are
+  compute-bound, so sharing a GPU does not shorten its total; the lanes set the makespan (~12.5 h, x1.3 = 16.3 h =
+  4 segments of 4:45 on mit_preemptable, self-requeue).
+- Job B: all nine at once on the L40S, 9 slots, fraction cap 0.10 each (4.8 GB vs 3.54 GB peak: 35 % margin;
+  total 0.9). Sum of work ~18 h (x1.3 = 23.4 h = 4 segments of 6 h on mit_normal_gpu, self-requeue). TP7 (7.7 h alone)
+  is the longest single run.

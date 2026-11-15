@@ -62,6 +62,9 @@ def main(argv=None):
     ap.add_argument("--frac", type=float, default=None)
     ap.add_argument("--ckpt-s", type=float, default=1800.0)
     ap.add_argument("--post-only", action="store_true")
+    ap.add_argument("--assign", default=None,
+                    help="static GPU lanes, e.g. 'KS1,KS3;KS2,TP2;TP1,TP3,TP4': lane i = i-th visible GPU; a run "
+                         "starts only in a slot of its own GPU (load balance from the dry-run estimates)")
     a = ap.parse_args(argv)
     os.makedirs(os.path.join(a.out, "logs"), exist_ok=True)
     rc_all = 0
@@ -87,10 +90,19 @@ def run_job(a):
     G = gpus()
     K = max(1, int(a.slots_per_gpu))
     frac = a.frac if a.frac is not None else round(0.9 / K, 3)
-    slots = [(g, i) for g in G for i in range(K)]
-    queue = [r for r in ORDER[a.job] if not done(a.out, r)]
-    say("job %s: GPUs %s, %d slot(s)/GPU, frac %.3f, preallocate %s; queue %s" % (
-        a.job, G, K, frac, "true" if K == 1 else "false", " ".join(queue)))
+    slots = [(g, i) for i in range(K) for g in G]
+    lane = {}
+    if a.assign:
+        for gi, grp in enumerate(a.assign.split(";")):
+            for rid in [x for x in grp.split(",") if x]:
+                lane[rid] = G[gi % len(G)]
+        order = [r for grp in a.assign.split(";") for r in grp.split(",") if r]
+        assert sorted(order) == sorted(ORDER[a.job]), (order, ORDER[a.job])
+    else:
+        order = list(ORDER[a.job])
+    queue = [r for r in order if not done(a.out, r)]
+    say("job %s: GPUs %s, %d slot(s)/GPU, frac %.3f, preallocate %s; queue %s; lanes %s" % (
+        a.job, G, K, frac, "true" if K == 1 else "false", " ".join(queue), lane or "dynamic"))
     running = {}                       # slot -> (rid, Popen, log fh, t0)
     rcs = {}
     while queue or running:
@@ -108,7 +120,11 @@ def run_job(a):
             return 99
         for s in slots:
             if s not in running and queue:
-                rid = queue.pop(0)
+                cand = [r for r in queue if lane.get(r, s[0]) == s[0]]
+                if not cand:
+                    continue
+                rid = cand[0]
+                queue.remove(rid)
                 env = dict(os.environ, CUDA_VISIBLE_DEVICES=s[0], XLA_PYTHON_CLIENT_MEM_FRACTION="%.3f" % frac)
                 if K > 1:
                     env["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
