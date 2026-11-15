@@ -158,6 +158,28 @@ def main(work):
     check("6 full k3 share up, piece k2 share down", all(sa[k]["share"] > sb[k]["share"] for k in kf) and
           all(sa[k]["share"] < sb[k]["share"] for k in kp), (kf[:1], kp[:1]))
     check("4 reused memmap folder unchanged at the end", tree_sha(mm1) == before)
+    # (7) projected fit loss (round 3): unknown kind refused; same epoch-0 selection (projection idempotent there);
+    #     the installed forward is mean-free per sample and field; the fit runs and records fit_loss
+    try:
+        I2.install_fit_loss("zzz")
+        check("7 refused: unknown fit loss", False)
+    except SystemExit:
+        check("7 refused: unknown fit loss", True)
+    setenv(IL2_RECORDS_NEW=None, IL2_WRULE="base", IL2_SELECT="base", IL2_FIT_LOSS="projected",
+           IL_OUT=os.path.join(work, "v_proj"), IL_NAME="vp", IL_DONE=os.path.join(work, "v_proj", "DONE.json"))
+    mp = I2.train()
+    check("7 projected: epoch-0 selection == plain variant's (projection idempotent in the selection)",
+          abs(mp["parent_val_epoch0"] - mb["parent_val_epoch0"]) <= 1e-6 * abs(mb["parent_val_epoch0"]),
+          "%.9e vs %.9e" % (mp["parent_val_epoch0"], mb["parent_val_epoch0"]))
+    check("7 projected: manifest records fit_loss", mp["il2"]["fit_loss"] == "projected")
+    import jax.numpy as jnp
+    net = Mo.load_net(d1)
+    x = jnp.asarray(rng.standard_normal((2, 26, 8, 8, 8)), jnp.float32)
+    y = np.asarray(Mo.forward(net.params, x, net.spec, net.d, net.form))
+    check("7 projected forward is mean-free per (sample, field)", float(np.max(np.abs(y.mean(axis=(2, 3, 4))))) < 1e-6)
+    check("7 train loss differs from the plain variant (different functional)",
+          abs(mp["history"][0][1] - mb["history"][0][1]) > 1e-9 * abs(mb["history"][0][1]),
+          (mp["history"][0][1], mb["history"][0][1]))
     print("== %s (%d failures: %s)" % ("ALL OK" if not FAIL else "FAILED", len(FAIL), FAIL))
     return 1 if FAIL else 0
 

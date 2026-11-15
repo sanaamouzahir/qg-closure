@@ -25,6 +25,11 @@ What differs from il_train.train (each a declared option; defaults = il_train's 
   5. SELECTION (IL2_SELECT): 'base' (default: the round-1 select set only, the same population as round 1's
      selection, comparable across variants and with the 60-epoch net's 3.588e-2) | 'all' (base + new select records).
      Functional unchanged: projected loss E (il_train.install_projected_selection).
+  7. FIT LOSS (IL2_FIT_LOSS, round 3, 15 Nov): 'plain' (default: n2v2_train.fit_overlap's loss E on the raw output, =
+     rounds 1-2) | 'projected': the fit loss sees the output with each sample's per-field mean removed -- the same
+     projection the solver applies at run time (nzm, lock 2) and the selection functional already uses, so training,
+     selection and run time optimise one functional.  Implemented by wrapping models.forward in this process only
+     (out - mean over the cells, per sample and field); the selection's own mean removal is then a no-op.
   6. REPORT: per group (case x member x pass bucket x source) projected selection loss of the parent and of the best
      checkpoint -> <model>/il2_groups.json; DONE json with shas.
 Env: IL2_PARENT, IL2_PARENT_SHA256, IL2_PARENT_ZM_SHA256, IL_RECORDS_OUT, IL_RECORDS_LOOP, IL2_RECORDS_NEW (optional),
@@ -333,12 +338,37 @@ def group_vals(Pf, net, X, Y, W, keys, vchunk):
     return out
 
 
+# ------------------------------------------------------------------------------------------------ fit loss
+FIT_LOSSES = ("plain", "projected")
+_FWD = {}
+
+
+def install_fit_loss(kind):
+    """'plain': nothing; 'projected': models.forward -> its output minus the per-(sample, channel) mean over the cells
+    (idempotent; wraps whatever forward is installed, i.e. il_net.forward_split after IN.activate)"""
+    if kind not in FIT_LOSSES:
+        raise Refused("REFUSED: IL2_FIT_LOSS=%r: one of %s" % (kind, FIT_LOSSES))
+    if kind == "plain" or "inner" in _FWD:
+        return kind
+    import jax.numpy as jnp
+    inner = Mo.forward
+    _FWD["inner"] = inner
+
+    def forward_projected(P, x, spec, d, form=Mo.DEFAULT_FORM):
+        out = inner(P, x, spec, d, form)
+        return out - jnp.mean(out, axis=tuple(range(2, out.ndim)), keepdims=True)
+    forward_projected.il2_projected = True
+    Mo.forward = forward_projected
+    return kind
+
+
 # ------------------------------------------------------------------------------------------------ train
 def train(log=sys.stdout):
     import jax.numpy as jnp
     from ml3d.g7 import train as T
     IN.activate()
     IT._patch_tr()
+    fit_loss = install_fit_loss(env("IL2_FIT_LOSS", "plain"))
     out, name = env("IL_OUT"), env("IL_NAME")
     if not out or not name:
         raise Refused("REFUSED: IL_OUT / IL_NAME not set")
@@ -407,9 +437,9 @@ def train(log=sys.stdout):
     pv0 = TR.val_loss_overlap(Pf0, Gv, net.spec, net.d, net.form, vchunk, loss_e=True)
     gv0 = group_vals(Pf0, net, Xv, Yv, WEv, keys_v, vchunk)
     zv = TR.zero_val(Gv)
-    print("il_train2 %s: warm parent %s (sha %s); fit %d rows %s; select %s %d rows; rule %s; lr %g epochs %d seed %d "
-          "vchunk %d" % (name, env("IL2_PARENT"), L["psha"][:16], len(X), {k: len(v["fit"]) for k, v in sets.items()},
-                         sel, len(Xv), rule_s, lr, epochs, seed, vchunk), file=log, flush=True)
+    print("il_train2 %s: warm parent %s (sha %s); fit %d rows %s; select %s %d rows; rule %s; fit loss %s; lr %g epochs %d "
+          "seed %d vchunk %d" % (name, env("IL2_PARENT"), L["psha"][:16], len(X), {k: len(v["fit"]) for k, v in sets.items()},
+                                 sel, len(Xv), rule_s, fit_loss, lr, epochs, seed, vchunk), file=log, flush=True)
     print("il_train2 %s: fit weight shares before %s" % (name, json.dumps(sh_before)), file=log, flush=True)
     print("il_train2 %s: fit weight shares after  %s" % (name, json.dumps(sh_after)), file=log, flush=True)
     print("il_train2 %s: parent epoch-0 projected selection %.6e (zero net %.6e); per group %s" % (
@@ -417,7 +447,7 @@ def train(log=sys.stdout):
     sp = IT.state_path(d)
     os.makedirs(os.path.dirname(sp), exist_ok=True)
     best, ep, hist = TR.fit_overlap(net, G, Gv, epochs, lr=lr, seed=seed, log=log, state_path=sp,
-                                    parent_sha=L["psha"], init_kind="warm_round2", loss_e=True, vchunk=vchunk,
+                                    parent_sha=L["psha"], init_kind="warm_round2" + ("" if fit_loss == "plain" else "_" + fit_loss), loss_e=True, vchunk=vchunk,
                                     digest=digest_parts)
     if not (math.isfinite(best) and math.isfinite(zv)):
         raise Refused("REFUSED: best val %r not finite; nothing saved" % best)
@@ -428,7 +458,7 @@ def train(log=sys.stdout):
                                                      "best_epoch", "zero_net_val", "warm_start", "selection",
                                                      "loss_share", "data", "date", "il_stage", "parent_val_epoch0")}
     meta.update(
-        il2=dict(round="in-loop round 2 (il_train2)", parent=dict(dir=os.path.abspath(env("IL2_PARENT")),
+        il2=dict(round="in-loop round 2+ (il_train2)", fit_loss=fit_loss, parent=dict(dir=os.path.abspath(env("IL2_PARENT")),
                                                                    weights_sha256=L["psha"],
                                                                    zm_sha256=env("IL2_PARENT_ZM_SHA256")),
                  wrule=rule_s, select=sel, shares_before=sh_before, shares_after=sh_after,
