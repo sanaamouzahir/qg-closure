@@ -17,12 +17,15 @@ nvidia-smi --query-gpu=index,name,memory.total,memory.used --format=csv,noheader
 OUT=$SCR/run
 mkdir -p $OUT/logs
 cd $REPRO_CODE
+# job A lanes (dry-run load balance, LOG 15 Nov 18:01); REPRO_LANES=0 on the sbatch line -> dynamic slots
+ASSIGN=()
+if [ "$REPRO_JOB" = A ] && [ "${REPRO_LANES:-1}" = 1 ]; then ASSIGN=(--assign "KS1,KS3;KS2,TP2;TP1,TP3,TP4"); fi
 CH=""
 requeue() { echo "== signal $(date): checkpoint + requeue"; [ -n "$CH" ] && kill -USR1 $CH 2>/dev/null; wait $CH; \
             scontrol requeue $SLURM_JOB_ID; exit 0; }
 trap requeue USR1 TERM
 $PY -B repro_campaign.py --job $REPRO_JOB --out $OUT --python $PY --slots-per-gpu ${REPRO_SLOTS:-1} \
-    ${REPRO_FRAC:+--frac $REPRO_FRAC} --ckpt-s ${REPRO_CKPT_S:-1800} &
+    ${REPRO_FRAC:+--frac $REPRO_FRAC} --ckpt-s ${REPRO_CKPT_S:-1800} "${ASSIGN[@]}" &
 CH=$!
 wait $CH
 RC=$?
