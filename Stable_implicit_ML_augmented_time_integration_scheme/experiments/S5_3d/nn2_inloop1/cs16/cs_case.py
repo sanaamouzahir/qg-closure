@@ -1,0 +1,315 @@
+"""cs_case.py -- the conduction-strength (kappa0) sweep cases (16 Nov; coord/cs_build_spec.md, Sanaa's rulings).
+Fixed-kappa0 twins of the lean job's TGC builder (lean_two_jobs/code/ljc.py, imported, never edited): ONLY the
+conductivity coefficient kappa0 of the parent setup file changes (no kappa0 calibration).
+  TGV  parent TGVL_64 (P3 TGV_M0.35_dT0.5_g1.667_kappa0.05T3_mu1e-6, N64_t4.5, case_TGV_k2_64.json), t0 1.2,
+       T_phys = 2000 x 4.0801502738578e-4 (TGVL's window); kappa0 0.1 0.2 0.252 0.317 0.4 0.8
+  KH   parent KHr_64 (P3 KH_dU1_Th4_Tc1_a0.03_g1.667_kappa3e-3T3_mu1e-6, N64_t2.0, case_KH_k2_64.json),
+       t0 1.6003562338377446, T_phys = 2000 x 3.834593551573516e-4 (KHr's window); kappa0 0.0101 0.0336 0.0502 0.0750
+       0.112 0.373
+Developed start (ljc's TGC procedure, the KH twin with its own t0): RK3 (rk3.make_rk3) on the PRODUCTION f from u(0) to
+t0 at the constant step t0 / ceil(t0 / h_RK3(kappa0, u(0))), finiteness guard every 100 steps, resumable checkpoints;
+h_RK3 = 0.9 x 2.51 / |lambda_max(J)| (40 power iterations, seed 7001) at the spun-up state, pinned bit for bit;
+window W = round(T_phys / h_RK3) (ljc.window_rule with the 4 W > 4e6 cap); rungs / heat numbers / stiffness = ljc's.
+Labels: <flow>k<kappa0 with p for the point>_64 (trailing _64 read by cost3d.grid_of).  extend() adds them to ljc's
+LABELS / SRC / T_PHYS in memory, so ljc.wire / build_case / prices accept them.
+Commands
+    <jax py> -B cs_case.py setup  --case L --root R            the case build (spin-up, h, window, record, start)
+    <jax py> -B cs_case.py hprobe --flow TGV|KH --root R --dev U.npy [--kappas k ...]   the h_RK3 probe (no spin-up):
+             h at u(0) and at the PARENT's developed state with only kappa0 swapped, stiffness split, step timings,
+             cost estimates (spin-up / reference / window) -> R/probe/<label>.json
+    python -B cs_case.py labels                                 (no jax)
+Exit 0 ok; 1 failed; 2 refused."""
+import argparse
+import gc
+import hashlib
+import json
+import math
+import os
+import sys
+import time
+import traceback
+
+CODE = os.path.dirname(os.path.abspath(__file__))
+INL = os.path.dirname(CODE)
+S5 = os.path.dirname(INL)
+SI = os.path.dirname(os.path.dirname(S5))
+while SI in sys.path:
+    sys.path.remove(SI)
+sys.path.insert(0, SI)
+for _d in (os.path.join(S5, "lean_two_jobs", "code"), CODE):
+    if _d not in sys.path:
+        sys.path.insert(1, _d)
+import ljc  # noqa: E402  (pure python at import)
+
+KH_SETUP = ("P3_physics_variety", "cases", "KH_dU1_Th4_Tc1_a0.03_g1.667_kappa3e-3T3_mu1e-6", "runs", "N64_t2.0", "setup")
+FLOWS = {
+    "TGV": dict(rel=ljc.TGV_SETUP, case="case_TGV_k2_64.json", t0=1.2, win=2000, h_parent=4.0801502738578e-04,
+                kappa_parent=0.05, parent="TGVL_64", kappas=(0.1, 0.2, 0.252, 0.317, 0.4, 0.8),
+                words="Taylor-Green (TGVL, kappa0 %r T^3)"),
+    "KH": dict(rel=KH_SETUP, case="case_KH_k2_64.json", t0=1.6003562338377446, win=2000,
+               h_parent=3.834593551573516e-4, kappa_parent=0.003, parent="KHr_64",
+               kappas=(0.0101, 0.0336, 0.0502, 0.0750, 0.112, 0.373), words="Kelvin-Helmholtz (KHr, kappa0 %r T^3)"),
+}
+FAMILY = "taylor_green"            # the E31 / ctx16 family of both parents (e31_run KHr_64: 'taylor_green')
+REF_SUBSTEPS = 4 + 8 + 2           # sfc ref: RK3 at h/4 (the reference), h/8 and h/2 (its self-convergence triple)
+WARM_STEPS = 48 * 4                # sfc ref warm-up: 48 h_RK3 at h/4
+
+
+def label_of(flow, k):
+    return "%sk%s_64" % (flow, repr(float(k)).replace(".", "p"))
+
+
+def all_cases():
+    out = {}
+    for fl, d in FLOWS.items():
+        for k in d["kappas"]:
+            out[label_of(fl, k)] = dict(flow=fl, kappa0=float(k))
+    return out
+
+
+CASES = all_cases()
+
+
+def say(m):
+    print("[cs_case %s] %s" % (time.strftime("%H:%M:%S"), m), flush=True)
+
+
+def extend(labels=None):
+    """ljc's registries extended IN MEMORY by the sweep cases (ljc.py unchanged on disk)"""
+    labels = list(labels or CASES)
+    for lab in labels:
+        c = CASES[lab]
+        fd = FLOWS[c["flow"]]
+        ljc.SRC[lab] = dict(rel=fd["rel"], case=fd["case"], family=FAMILY, lam0=None, heater=False)
+        ljc.T_PHYS[lab] = fd["win"] * fd["h_parent"]
+    ljc.LABELS = tuple(ljc.LABELS) + tuple(x for x in labels if x not in ljc.LABELS)
+    return labels
+
+
+def _ctx(root, label, kappa, sub):
+    parent, num, src = ljc.load_src(label)
+    d = os.path.join(ljc.case_dir(root, label), sub)
+    case = ljc.tgc_case(parent, kappa)              # the parent verbatim except the conductivity coefficient
+    files = ljc.write_setup_files(d, case, num)
+    words = FLOWS[CASES[label]["flow"]]["words"] % float(kappa)
+    cx = ljc._make_ctx(label, d, FAMILY, words, heater=False)
+    return cx, files, words, case, parent, src
+
+
+def spinup(root, label, cx, h0, kappa, T0):
+    """ljc._spinup's loop with the label's own folder and t0 (ljc's is bound to TGC_64 / 1.2)"""
+    import numpy as np
+    import jax
+    import jax.numpy as jnp
+    from integrators.baseline import rk3 as RK
+    n = int(math.ceil(T0 / h0 - 1e-9))
+    dt = T0 / n
+    sd = os.path.join(ljc.case_dir(root, label), "spinup", "k%r" % float(kappa))
+    os.makedirs(sd, exist_ok=True)
+    pj, pu = os.path.join(sd, "ckpt.json"), os.path.join(sd, "ckpt.npy")
+    fj, fu = os.path.join(sd, "final.json"), os.path.join(sd, "final.npy")
+    key = dict(kappa_repr=repr(float(kappa)), n=n, dt_repr=repr(dt), h0_repr=repr(h0), t0_repr=repr(T0),
+               case_sha256=hashlib.sha256(json.dumps(cx.S.case, sort_keys=True).encode()).hexdigest())
+    rule = ("RK3 (integrators/baseline/rk3.make_rk3) on the PRODUCTION f (ctx16 operators at kappa %r, dt closed over "
+            "= h_RK3(kappa, u(0))), constant dt = %r / ceil(%r / h0), from u(0) at t 0 (ljc._spinup's rule)" % (
+                float(kappa), T0, T0))
+    if os.path.exists(fj) and os.path.exists(fu):
+        try:
+            fin = json.load(open(fj, encoding="utf-8"))
+            if fin.get("key") == key and ljc.sha256_file(fu) == fin.get("sha256"):
+                say("%s spin-up: final state reused (%s)" % (label, fu))
+                return jnp.asarray(np.load(fu)), dict(fin["info"], reused=True)
+        except (OSError, ValueError, KeyError):
+            pass
+    k0, u = 0, cx.S.u
+    if os.path.exists(pj) and os.path.exists(pu):
+        try:
+            ck = json.load(open(pj, encoding="utf-8"))
+            if ck.get("key") == key and ljc.sha256_file(pu) == ck.get("sha256"):
+                k0, u = int(ck["k"]), jnp.asarray(np.load(pu))
+                say("%s spin-up: resumed at step %d of %d" % (label, k0, n))
+        except (OSError, ValueError, KeyError):
+            k0, u = 0, cx.S.u
+    step = RK.make_rk3(cx.ops._f, jit=jax.jit)
+    clean, kc = u, k0
+    t1 = time.perf_counter()
+    for k in range(k0 + 1, n + 1):
+        u = step(u, dt)
+        if k % ljc.GUARD_EVERY == 0 or k == n:
+            if not bool(jnp.all(jnp.isfinite(u))):
+                np.save(os.path.join(sd, "last_clean_step%07d.npy" % kc), np.asarray(clean))
+                np.save(os.path.join(sd, "first_bad_step%07d.npy" % k), np.asarray(u))
+                raise ljc.Refused("%s spin-up: non-finite at step %d (t %.6g); last clean step %d dumped" % (
+                    label, k, k * dt, kc))
+            clean, kc = u, k
+        if k % ljc.CKPT_EVERY == 0 and k < n:
+            np.save(pu + ".tmp.npy", np.asarray(u))
+            os.replace(pu + ".tmp.npy", pu)
+            ljc.wjson(pj, dict(key=key, k=k, sha256=ljc.sha256_file(pu)))
+            say("%s spin-up: step %d / %d (%.0f s)" % (label, k, n, time.perf_counter() - t1))
+    jax.block_until_ready(u)
+    info = dict(kappa=float(kappa), n=n, dt=dt, dt_repr=repr(dt), h0=h0, t0=T0, resumed_from=k0,
+                wall_s=time.perf_counter() - t1, guard_every=ljc.GUARD_EVERY, rule=rule, reused=False, dir=sd)
+    np.save(fu + ".tmp.npy", np.asarray(u))
+    os.replace(fu + ".tmp.npy", fu)
+    ljc.wjson(fj, dict(key=key, sha256=ljc.sha256_file(fu), info=info))
+    return u, info
+
+
+def setup(label, root):
+    if label not in CASES:
+        raise ljc.Refused("setup: %s is not a sweep case" % label)
+    extend([label])
+    if ljc.record_complete(root, label):
+        say("setup %s: complete record exists, skip" % label)
+        return 0
+    t1 = time.perf_counter()
+    ljc._jax()
+    c = CASES[label]
+    fd = FLOWS[c["flow"]]
+    k, T0 = c["kappa0"], fd["t0"]
+    cx, files, words, case, parent, src = _ctx(root, label, k, "setup")
+    chk0 = ljc.check_start(cx.S.u, label + " u(0)")
+    icd = ljc.ic_rel_diff(cx.S.u, case)
+    if not icd["max"] <= ljc.IC_TOL:
+        raise ljc.Refused("%s: JAX-Fluids u(0) differs from the numpy IC by %.3g (> %g)" % (label, icd["max"], ljc.IC_TOL))
+    h0 = float(cx.S.h_rk3)
+    say("%s: kappa0 %r, h_RK3(u(0)) %.6g -> spin-up %d steps to t0 %r" % (label, k, h0, math.ceil(T0 / h0 - 1e-9), T0))
+    u, spin = spinup(root, label, cx, h0, k, T0)
+    chk = ljc.check_start(u, label + " spun-up start")
+    gc.collect()
+    cx2 = ljc._ctx_at(cx, u, T0)
+    nb = ljc._numbers(label, cx2, u, k, W_rule=True)
+    st = ljc._stiffness(cx2, u, nb["acfl_per_dt"])
+    lam_final = ljc._power(cx2.ops._jC, u)
+    ljc._print_numbers(label, nb, extra=" [spun-up start t0 %r, kappa0 %r; lambda_diff/lambda_ac %.4g]" % (
+        T0, k, st["ratio_diff_over_ac"]))
+    k_parent = parent["material_properties"]["transport"]["thermal_conductivity"]["value"]
+    rec = dict(label=label, flow=c["flow"], words=words, kappa0=k, kappa0_repr=repr(k), kappa_parent=k_parent,
+               outside_net_training=True,
+               h_rk3=nb["h"], h_rk3_repr=repr(nb["h"]), h_rk3_u0=h0, lambda_max=float(cx2.lambda_max),
+               lambda_max_final_ops=lam_final, window=nb["window"]["W"], window_rule=nb["window"],
+               rungs=list(nb["rungs"]), rung_table=nb["table"], t0=T0, smax_start=nb["smax"],
+               acfl_per_dt=nb["acfl_per_dt"], dx=nb["dx"], kappa_max_cv_start=nb["kappa_max_cv"],
+               stiffness_start=st, spinup=spin, ic_checks=dict(start=chk, u0_ic=chk0, u0_vs_numpy_ic=icd, tol=ljc.IC_TOL),
+               start=ljc._save_start(root, label, u), setup=dict(files=files, parent=src, recon=cx.recon_info),
+               start_rule=ljc.START_RULE, interpretations=dict(
+                   ljc._interp("TGC_64"), kappa0="FIXED by Sanaa's ruling (16 Nov); no calibration"),
+               rules=dict(case="the %s setup verbatim except the conductivity coefficient (%s -> %r T^3)" % (
+                   fd["parent"], k_parent, k), kappa0="fixed (Sanaa 16 Nov), no calibration",
+                   start="spin-up t 0 -> %r at kappa0 (spinup.rule); h_RK3 recomputed at the spun-up state" % T0,
+                   window="W = round(%d x %r / h_RK3); 4 W > %g -> W = %d" % (fd["win"], fd["h_parent"], ljc.REF_CAP,
+                                                                               ljc.REF_SHORT),
+                   rungs=ljc.RUNG_WORDS,
+                   heat="r_cv = dt kappa_max sum 1/dx^2, kappa = kappa0 T^3 / (rho c_v); r_cp = r_cv / gamma"))
+    rec.update(ljc._prov(t1))
+    rec.update(complete=True, dry=False)
+    ljc.wjson(ljc.record_path(root, label), rec)
+    say("setup %s: complete, %s" % (label, ljc.record_path(root, label)))
+    return 0
+
+
+def _time(fn, n):
+    import jax
+    jax.block_until_ready(fn())
+    t1 = time.perf_counter()
+    for _ in range(n):
+        y = fn()
+    jax.block_until_ready(y)
+    return (time.perf_counter() - t1) / n
+
+
+def hprobe(a):
+    """h_RK3 per kappa0 at u(0) and at the parent's developed state (kappa swapped), costs estimated"""
+    import numpy as np
+    jax = ljc._jax()
+    import jax.numpy as jnp
+    from integrators.baseline import rk3 as RK
+    fd = FLOWS[a.flow]
+    ks = [float(x) for x in (a.kappas or fd["kappas"])]
+    u_dev = jnp.asarray(np.load(a.dev))
+    dev_sha = ljc.sha256_file(a.dev)
+    rc = 0
+    for k in ks:
+        lab = label_of(a.flow, k)
+        if lab not in CASES:                       # control rows (the parent kappa, TGC 1.242)
+            CASES[lab] = dict(flow=a.flow, kappa0=k, control=True)
+        extend([lab])
+        p = os.path.join(a.root, "probe", lab + ".json")
+        t1 = time.perf_counter()
+        try:
+            cx, files, words, case, parent, src = _ctx(a.root, lab, k, os.path.join("probe_setup"))
+            h0, lam0 = float(cx.S.h_rk3), float(cx.lambda_max)
+            import ctx16
+            r0 = float(ctx16.smax_fn(cx)(cx.S.u)) / min(float(x) for x in cx.ops.sc.dx)
+            st0 = ljc._stiffness(cx, cx.S.u, r0)
+            cxd = ljc._ctx_at(cx, u_dev, fd["t0"])
+            hd = float(cxd.S.h_rk3)
+            smax = float(__import__("ctx16").smax_fn(cxd)(u_dev))
+            rate = smax / min(float(x) for x in cxd.ops.sc.dx)
+            std = ljc._stiffness(cxd, u_dev, rate)
+            win = ljc.window_rule(fd["win"] * fd["h_parent"], hd, cap=True)
+            step = RK.make_rk3(cxd.ops._f, jit=jax.jit)
+            f = cxd.ops._f
+            t_step = _time(lambda: step(u_dev, hd / 4), 40)
+            t_f = _time(lambda: f(u_dev), 40)
+            n_spin = int(math.ceil(fd["t0"] / h0 - 1e-9))
+            W = win["W"]
+            ref_steps = REF_SUBSTEPS * W + WARM_STEPS
+            # the ltj reference process probes every step (finite u, finite f, rho / p min, faces): ~ one more f
+            ref_s = ref_steps * (t_step + t_f)
+            rec = dict(label=lab, flow=a.flow, kappa0=k, control=bool(CASES[lab].get("control")),
+                       h_u0=h0, lambda_u0=lam0, stiff_u0=dict(lambda_diff=st0["lambda_diff"], lambda_ac=st0["lambda_ac"]),
+                       h_dev=hd, lambda_dev=float(cxd.lambda_max), stiff_dev=std,
+                       dev_state=dict(path=a.dev, sha256=dev_sha, t0=fd["t0"],
+                                      note="the PARENT's developed start (kappa0 %r), kappa swapped: an ESTIMATE of the "
+                                           "start-state h (the own spin-up smooths T at high kappa0 -> h likely >= "
+                                           "this)" % fd["kappa_parent"]),
+                       window=win, h_over_parent=hd / fd["h_parent"], step_rk3_s=t_step, f_s=t_f,
+                       est=dict(spinup_steps=n_spin, spinup_s=n_spin * t_step, ref_steps=ref_steps,
+                                ref_s=ref_s, ref_h4_only_s=(4 * W + WARM_STEPS) * (t_step + t_f),
+                                rule="ref = sfc ref (h/4 + h/8 + h/2 legs over W, + 48 h warm-up at h/4) x (RK3 step "
+                                     "+ one f for the ltj per-step probe), timings ALONE on the L40S at this state"),
+                       wall_s=time.perf_counter() - t1, outside_net_training=not CASES[lab].get("control"))
+            say("%s: h(u0) %.4g, h(dev) %.4g (x%.3g of the parent's), diff/ac %.3g; W %d; RK3 step %.4g s, f %.4g s; "
+                "spin-up %d steps ~%.2f h; reference %d steps ~%.2f h" % (
+                    lab, h0, hd, hd / fd["h_parent"], std["ratio_diff_over_ac"], W, t_step, t_f, n_spin,
+                    n_spin * t_step / 3600, ref_steps, ref_s / 3600))
+            del cx, cxd, step
+        except Exception as ex:                    # noqa: BLE001  recorded, next kappa
+            rec = dict(label=lab, kappa0=k, error="%s: %s" % (type(ex).__name__, ex), tb=traceback.format_exc()[-2000:])
+            say("%s: FAILED %s" % (lab, rec["error"]))
+            rc = 1
+        ljc.wjson(p, rec)
+        gc.collect()
+    return rc
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    s = sp.add_parser("setup")
+    s.add_argument("--case", required=True)
+    s.add_argument("--root", required=True)
+    h = sp.add_parser("hprobe")
+    h.add_argument("--flow", required=True, choices=tuple(FLOWS))
+    h.add_argument("--root", required=True)
+    h.add_argument("--dev", required=True)
+    h.add_argument("--kappas", nargs="*", type=float, default=None)
+    sp.add_parser("labels")
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "labels":
+            for lab, c in CASES.items():
+                print(lab, c["flow"], repr(c["kappa0"]))
+            return 0
+        if a.cmd == "setup":
+            return setup(a.case, a.root)
+        return hprobe(a)
+    except ljc.Refused as ex:
+        say("REFUSED: %s" % ex)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
