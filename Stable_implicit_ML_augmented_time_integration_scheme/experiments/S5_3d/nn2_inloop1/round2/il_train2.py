@@ -483,12 +483,17 @@ def log_band(net, X, Y, WE, sub, band, ep_done, log, from_state_path=None):
             P = T._unflat([np.asarray(x) for x in pickle.load(fh)["P"]])
     else:
         P = net.params
-    xd, bd, wd_ = TR._to_dev(X, Y, WE, sub)
-    out = Mo.forward(P, xd, net.spec, net.d, net.form)
-    r = TR._wexp(wd_, out) * (out - bd) ** 2
+    # FIX (job 29260398): in chunks of 8 rows -- one 128-row forward OOMed beside the fit at cap 0.45
+    base = bnd = 0.0
+    for i in range(0, len(sub), 8):
+        xd, bd, wd_ = TR._to_dev(X, Y, WE, sub[i:i + 8])
+        out = Mo.forward(P, xd, net.spec, net.d, net.form)
+        r = TR._wexp(wd_, out) * (out - bd) ** 2
+        base += float(jnp.sum(r[:, :5]))
+        bnd += float(jnp.sum(r[:, 5:])) if r.shape[1] > 5 else 0.0
+        del xd, bd, wd_, out, r
     nel = float(np.prod(np.shape(Y[sub[:1]])[1:])) * len(sub)
-    base = float(jnp.sum(r[:, :5])) / nel
-    bnd = float(jnp.sum(r[:, 5:])) / nel if r.shape[1] > 5 else 0.0
+    base, bnd = base / nel, bnd / nel
     print("il_train2 band-term after epoch %d: base part %.6e, band part %.6e (band %s; %d fit rows)" % (
         ep_done - 1, base, bnd, band, len(sub)), file=log, flush=True)
 
