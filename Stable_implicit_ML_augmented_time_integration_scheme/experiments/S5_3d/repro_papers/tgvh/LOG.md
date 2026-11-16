@@ -72,3 +72,8 @@ Code: `experiments/S5_3d/repro_papers/tgvh/` (new subfolder; the 15 Nov code is 
   (x1.3 = 6.8 h) > the 4:45 segment, so TH5 needs one USR1 checkpoint + requeue. Job B: 3 processes at cap 0.25
   (11.5 GB = 3.5x the 3.33 GB peak), no preallocation; ~1.3 h.
 ### 16 Nov 01:50 -- main jobs submitted: A **29284202**, B **29284203** (code c4771b18; output $SCR/tgvh_run)
+- Agreed with main (01:55): at the first tick after job A's USR1 requeue (~06:35), if the requeued 29284202 is
+  PENDING, cancel it (TH5's checkpoint is then on scratch) and resubmit tgvh_job.slurm on ONE H200
+  (-p mit_preemptable --gres=gpu:h200:1 -c 8 --mem=96G --time=04:45:00, REPRO_JOB=A REPRO_LANES=0 REPRO_SLOTS=1):
+  the campaign queue holds only runs without DONE.json (TH5), which resumes from work/ckpt.npz; post runs at its end
+  if all 6 are DONE.
