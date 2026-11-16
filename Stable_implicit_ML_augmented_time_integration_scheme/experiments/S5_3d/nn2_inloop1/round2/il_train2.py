@@ -590,9 +590,6 @@ def train(log=sys.stdout):
                   "" if band is None else "_band%dx%g" % band), loss_e=True, vchunk=vchunk, digest=digest_parts)
     ck = int(env("IL2_CKPT_EVERY", 0) or 0)                   # round 5: checkpoints every ck epochs (+ the last)
     sub = np.arange(min(128, len(X)))                         # fixed fit sub-sample for the band-term log
-    # machine check (2nd GPU-memory incident, 16 Nov): exercise the band-term log path at THIS process's allocator cap
-    # before the long fit, so an OOM there fails in the first minute, not after hours of training
-    log_band(net, X, Y, WE, sub[:8], band, 0, log)
     if ck > 0:
         for stop in range(ck - 1, epochs - 1, ck):
             if IT._next_ep(sp) in (-1,) or IT._next_ep(sp) > stop:
