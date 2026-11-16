@@ -86,6 +86,12 @@ def extend(labels=None):
     return labels
 
 
+def _stack():
+    """the lean-job import chain (ltj -> sfc -> foc -> lowq -> hfa -> nnj ...; no jax), as in ltj job 1's setup process"""
+    import ltj  # noqa: F401
+    return ltj
+
+
 def _ctx(root, label, kappa, sub):
     parent, num, src = ljc.load_src(label)
     d = os.path.join(ljc.case_dir(root, label), sub)
@@ -156,6 +162,14 @@ def spinup(root, label, cx, h0, kappa, T0):
     return u, info
 
 
+def dry_opts():
+    """cs.py dry: CS_DRY_T0_H (spin-up to t0 = this x h_RK3(u(0))) and CS_DRY_W (window, h_RK3); None in production"""
+    t, w = os.environ.get("CS_DRY_T0_H"), os.environ.get("CS_DRY_W")
+    if not (t and w):
+        return None
+    return dict(t0_h=float(t), W=int(w))
+
+
 def setup(label, root):
     if label not in CASES:
         raise ljc.Refused("setup: %s is not a sweep case" % label)
@@ -164,6 +178,7 @@ def setup(label, root):
         say("setup %s: complete record exists, skip" % label)
         return 0
     t1 = time.perf_counter()
+    _stack()
     ljc._jax()
     c = CASES[label]
     fd = FLOWS[c["flow"]]
@@ -174,6 +189,13 @@ def setup(label, root):
     if not icd["max"] <= ljc.IC_TOL:
         raise ljc.Refused("%s: JAX-Fluids u(0) differs from the numpy IC by %.3g (> %g)" % (label, icd["max"], ljc.IC_TOL))
     h0 = float(cx.S.h_rk3)
+    dry = dry_opts()
+    if dry:                                         # DRY RUN ONLY (cs.py dry): short spin-up, short window, recorded
+        T0 = dry["t0_h"] * h0
+        w0 = ljc.window_rule
+        ljc.window_rule = lambda T_phys, h, cap=None: dict(w0(T_phys, h, cap), W=dry["W"], T_window=dry["W"] * h,
+                                                            ref_steps=4 * dry["W"], dry_shortened=True)
+        say("%s: DRY (t0 = %g h_RK3(u(0)), window %d h_RK3)" % (label, dry["t0_h"], dry["W"]))
     say("%s: kappa0 %r, h_RK3(u(0)) %.6g -> spin-up %d steps to t0 %r" % (label, k, h0, math.ceil(T0 / h0 - 1e-9), T0))
     u, spin = spinup(root, label, cx, h0, k, T0)
     chk = ljc.check_start(u, label + " spun-up start")
@@ -203,7 +225,7 @@ def setup(label, root):
                    rungs=ljc.RUNG_WORDS,
                    heat="r_cv = dt kappa_max sum 1/dx^2, kappa = kappa0 T^3 / (rho c_v); r_cp = r_cv / gamma"))
     rec.update(ljc._prov(t1))
-    rec.update(complete=True, dry=False)
+    rec.update(complete=True, dry=bool(dry), dry_opts=dry or None)
     ljc.wjson(ljc.record_path(root, label), rec)
     say("setup %s: complete, %s" % (label, ljc.record_path(root, label)))
     return 0
@@ -222,6 +244,7 @@ def _time(fn, n):
 def hprobe(a):
     """h_RK3 per kappa0 at u(0) and at the parent's developed state (kappa swapped), costs estimated"""
     import numpy as np
+    _stack()
     jax = ljc._jax()
     import jax.numpy as jnp
     from integrators.baseline import rk3 as RK
