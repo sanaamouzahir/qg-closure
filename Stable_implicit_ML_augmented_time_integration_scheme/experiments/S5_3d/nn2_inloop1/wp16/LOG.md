@@ -44,3 +44,20 @@ s5_trees/51efd6f6, RUN /orcd/scratch/orcd/010/sanaamz/inloop1/wp16/run_1 (TREE /
 submit: only round 6 (29351947); no other work-precision job. Estimate: runs about 1-1.5 h (critical path ARK3 warm KH,
 4611 steps x 0.64 s), tables about 0.5-1 h (+ per-rung if the 3-dt fits disagree), report minutes: 2-3.5 h, one
 segment expected. No incident fixed in this build (nothing for INCIDENT_LOG).
+
+Final stage (16 Nov, evening):
+- Main job 29362856 COMPLETED (1:33, rc 0); resume job 29369395 COMPLETED (4:21, rc 0): ARK4 warm KH N 164, 190, 222, 275,
+  340, 347 all completed, solves_k checks ok (alone on the GPU: walls 31-48 s, NOT comparable to the shared-GPU walls of
+  the other rows).
+- Arithmetic net price found to be noise: the locked tables' 4 axpy rows sit on the launch floor, slope -> 1.010 f/call
+  (KH) vs 0.509 f/call (TGV), physically impossible bandwidth (INCIDENT_LOG 16 Nov). Sanaa ruled option (a): MEASURED
+  net price is the headline; the arithmetic column stays beside it, labelled UNRELIABLE.
+- wp_report5.py / .slurm (309f71cb): ruling (a) + hermes_pricing_effect table. First run 29379375 failed: wp_report4's
+  read wrapper lost the name default (TypeError, INCIDENT_LOG). wp_report5b.py / .slurm (b734d6da): wrapper fixed; job
+  29379800 rc 0: 1385 runs, 299 paired equal-error cells (114 with a measured ratio), 6 leftover-solve repairs.
+  report_wp_report2/ keeps the superseded built-in report.
+- wp_runtable.py / .slurm (324c6597): per-run table per flow (report/runs_table_<case>.csv/.md); job 29381134
+  (mit_quicktest; 29380647 on mit_normal cancelled while pending) rc 0.
+- Cross-check, independent re-pricing from the stored ledgers / solves_k / table JSONs: ARK4 warm KH N 80 and RK4 KH
+  N 1000 exact; HERMES TGV N 20 and KH N 80 exact once f_fd is priced at its own table key (0.985 f) as the report does;
+  eps in both norms identical to the summaries.
