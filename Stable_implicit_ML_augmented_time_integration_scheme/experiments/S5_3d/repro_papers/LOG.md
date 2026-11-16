@@ -110,3 +110,15 @@ Steady state from job B logs: TP5 0.88 s/step with 6 runs sharing the L40S (alon
 1.39). Revised ETAs: B about 21:00, A about 22:00-22:45 (both one segment). Incident logged.
 Job B 29243309 (node3408): TP5, TP8, TP9 DONE; TP7 t=2, KS4 t=2, KS6 t=1. Job A 29241702 started 19:17 on node4602
 (3 H200): 6 runs started, t = 0 checks pass; TP1, TP2, TP3 at t = 1. DONE 6/16.
+
+### 15 Nov 19:50 -- GPU0 tail (KS1 ETA 23:30-23:40 vs limit 00:02): moving KS1 to GPU2 REJECTED as not clean
+- Main proposed to checkpoint KS1 when GPU2 frees (~21:30) and relaunch it pinned to GPU2.
+- Why not: repro_campaign treats ANY child exit 99 as a stop request -- it forwards USR1 to every child, exits 99, and
+  the batch script requeues the whole job (code f8713fda). Signalling KS1 alone would therefore checkpoint and requeue
+  all running runs. A process started outside the campaign (srun --overlap) would not be covered by the job's USR1
+  handler. Changing the campaign mid-job is not allowed (the running job uses the deployed code).
+- Kept: the current plan. The --signal=B:USR1@900 (23:47) -> trap -> campaign forwards USR1 -> KS1/KS3 checkpoint
+  (bit-for-bit tested resume) -> scontrol requeue. DONE runs are skipped on the next segment.
+- Fallback if the requeued job A waits long for a 3xH200 node: cancel it (after the checkpoint is written) and
+  submit the same script on ONE H200 with REPRO_LANES=0 REPRO_SLOTS=1 (dynamic slots: the queue holds only the
+  runs without DONE.json, i.e. KS1, which resumes from work/ckpt.npz). No code change needed.
