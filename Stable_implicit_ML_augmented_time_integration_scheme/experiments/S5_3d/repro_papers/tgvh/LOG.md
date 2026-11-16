@@ -58,3 +58,17 @@ Code: `experiments/S5_3d/repro_papers/tgvh/` (new subfolder; the 15 Nov code is 
   (raw max + local maxima of a 0.2-time running mean, to show a double peak), time-step error, REPORT.
 
 ## Entries (newest last)
+
+### 16 Nov 00:26 -- CPU smoke 29276134 (node1390, 1 min 10 s): ALL PASS (incl. bit-for-bit resume; 15 Nov tests unchanged)
+### 16 Nov 01:00 -- dry runs (code c4771b18)
+- A-dry 29278890 (node4300, H200): TH1 256^3 probe, 3 warm-up steps (64.6 s, both compiles) discarded, 20 timed:
+  **0.390 s/step steady**, peak 22.86 GB, dt0 1.045e-3, all products 0.11 s.
+- B-dry 29278891 (node3102, L40S): TH3 64^3 full run to t = 20: 2001 rows, 6000 steps, 138 s (0.017 s/step steady
+  between the t = 1 lines), peak 0.36 GB, dt 4.0-4.3e-3, no limiter activations, K(20) = 0.0279 (K/K0 = 0.223).
+  TH2 128^3 probe: **0.125 s/step steady**, peak 3.33 GB.
+- Steps: TH3 6000 -> 128^3 12000, 256^3 24000 (CFL 0.5); x2 at CFL 0.25; TH4 (Ms 0.35) x 9.8/11.9.
+- Walls alone: TH5 48000 x 0.39 = 5.2 h, TH1 2.6 h, TH4 2.15 h; TH6 50 min, TH2 25 min, TH3 2 min.
+- Packing: job A one run per H200 (lanes TH5 | TH1 | TH4), fraction 0.9 preallocated (spec 1.3); makespan 5.2 h
+  (x1.3 = 6.8 h) > the 4:45 segment, so TH5 needs one USR1 checkpoint + requeue. Job B: 3 processes at cap 0.25
+  (11.5 GB = 3.5x the 3.33 GB peak), no preallocation; ~1.3 h.
+### 16 Nov 01:50 -- main jobs submitted: A **29284202**, B **29284203** (code c4771b18; output $SCR/tgvh_run)
