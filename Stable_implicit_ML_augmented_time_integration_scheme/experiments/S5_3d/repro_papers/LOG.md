@@ -104,3 +104,9 @@ anywhere in the state makes JAX-Fluids' CFL dt non-finite within one step); ever
 finite and rho_min, p_min > 0. On a hit: FAILED.json (status, step, t), exit 3, no requeue loop. The clean scalars up to
 the last checkpoint are in work/ckpt.npz (host json); the abort does not write a partial CSV (noted, not changed
 mid-campaign).
+
+### 15 Nov 19:28 -- tick; dry-run step times were inflated (second compile inside the probe average)
+Steady state from job B logs: TP5 0.88 s/step with 6 runs sharing the L40S (alone about 0.15 s/step, not the probe's
+1.39). Revised ETAs: B about 21:00, A about 22:00-22:45 (both one segment). Incident logged.
+Job B 29243309 (node3408): TP5, TP8, TP9 DONE; TP7 t=2, KS4 t=2, KS6 t=1. Job A 29241702 started 19:17 on node4602
+(3 H200): 6 runs started, t = 0 checks pass; TP1, TP2, TP3 at t = 1. DONE 6/16.
