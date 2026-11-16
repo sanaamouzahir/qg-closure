@@ -150,7 +150,7 @@ def do_events(rid, rdir, D, u, k, t, names, host):
     import numpy as np
     import jax
     case = D["case"]
-    xk = k * 0.01                                     # t* (TGV) or t (KH) of this output
+    xk = k / 100.0                                    # t* (TGV) or t (KH) of this output (exact label)
     tk = HC.tkey(xk)
     pre = prefix(rid)
     if "spectra" in names:
@@ -514,10 +514,12 @@ def run(a):
         raw = {kk: float(v) for kk, v in jax.device_get(D["scalars"](uu)).items()}
         if not ok_adm or not all(np.isfinite(v) for v in raw.values()):
             return False, raw
-        t = k * do
+        t = (k / 100.0) if r["case"] == "KH" else k * do     # KH: exact label; TGV: raw t = k dt_out
         host["rows"].append(row_of(r["case"], raw, t, host["steps"], dt if k else 0.0,
                                    dict(gmres_iters_cum=host["gmres"],
                                         wall_s=host["wall_cum"] + (time.perf_counter() - seg_t0))))
+        if r["case"] == "TGV":
+            host["rows"][-1]["t_star"] = k / 100.0          # exact output label (closest double to k * 0.01)
         if k == 0 and host["t0"] is None:
             host["t0"] = {kk: raw[kk] for kk in ("Ek", "mach_max", "rho_min", "rho_max", "T_min", "T_max", "mass",
                                                  "Etot")}

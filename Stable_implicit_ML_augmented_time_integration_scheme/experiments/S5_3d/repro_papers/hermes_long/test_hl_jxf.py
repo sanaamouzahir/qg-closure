@@ -47,7 +47,7 @@ def main(out):
     if tdir:
         ti = json.load(open(os.path.join(tdir, "TGV_N64_dtx1", "run_info.json")))
         check("rule 1: case.json sha256 == the truth's", info["truth_build_info"]["case_file_sha256"] ==
-              ti["case_file_sha256"], info["case_file_sha256"][:16])
+              ti["case_file_sha256"], info["case_json_sha256"][:16])
         check("rule 1: numerical_setup.json sha256 == the truth's", info["truth_build_info"]["numerical_setup_sha256"]
               == ti["numerical_setup_sha256"])
         check("same smooth-flux d and reconstruction as the truth", info["truth_build_info"]["d"] == ti["d"] and
