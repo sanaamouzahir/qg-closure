@@ -122,3 +122,22 @@ Job B 29243309 (node3408): TP5, TP8, TP9 DONE; TP7 t=2, KS4 t=2, KS6 t=1. Job A 
 - Fallback if the requeued job A waits long for a 3xH200 node: cancel it (after the checkpoint is written) and
   submit the same script on ONE H200 with REPRO_LANES=0 REPRO_SLOTS=1 (dynamic slots: the queue holds only the
   runs without DONE.json, i.e. KS1, which resumes from work/ckpt.npz). No code change needed.
+
+### 15 Nov 20:45 -- job B 29243309 COMPLETED rc 0 (2 h 09): all 9 runs DONE (TP7 20000 fixed steps)
+### 15 Nov 22:47 -- ORCD socket down (exit 99) at the tick; no calls until the reconnect; jobs unaffected
+### 15 Nov 23:22 -- job A 29241702 COMPLETED rc 0 (4 h 05, one segment, no requeue): 16/16 DONE; post rc 0
+- 256^3 walls (2 per H200, shared): TP1 1.72 h, TP2 1.18, TP3 0.94, TP4 0.89, KS1 4.08, KS2 2.70, KS3 3.95; peaks
+  25.3 GB (TGV), 23.6 GB (KH). No FAILED.json, no requeue, no limiter activations reported in the logs.
+- **Pressure reading:** rhoRT (primary) reproduces Peng Fig. 14 at Ma 0.5: max <rho k> (t <= 1) 0.1414 at t = 0.50
+  (paper ~0.142 at 0.5, read by eye); first max <p theta>/(gamma Ma^2) 0.0576 (paper ~0.057). TP8 (rhoU2) gives
+  0.1250 and 0.0003: rejected.
+- **Table I (Ma 2.0):** the time averages over [0, 10] (the paper's overbar) at 256^3: u' 0.2291 (paper 0.229),
+  eps 0.00575 (0.0060), rho' 0.2746 (0.275). omega': ours 0.6548 with the spec's (<|w|^2>/3)^1/2; times sqrt(3) =
+  1.134 = the paper's 1.134 exactly (128^3: 0.6531 x sqrt(3) = 1.131 vs 1.132). So **Peng's omega' is
+  <|omega|^2>^1/2 (magnitude rms) while their u' is (<|u|^2>/3)^1/2** -- the spec's sqrt(3) check, answered:
+  omega_rms x sqrt(3) = sqrt(omega2), both in the scalars CSV.
+- **Table 1 (KH, t = 5, 256^3 3-D vs their 2-D 16384^2):** M_mean / M_max = 0.242/0.662 (alpha 1; paper 2-D
+  0.55/1.40), 0.188/0.553 (0.5; 0.30/1.28), 0.141/0.325 (0.25; 0.15/0.73). Lower than 2-D, as expected in 3-D
+  (energy goes to w and small scales); their 3-D values are not published.
+- Note: at 64^3 and 128^3 Ma 2.0 the CFL step exceeds the 0.01 output spacing, so TP6 took every step at dt = 0.01
+  (shortened to the output grid, spec 1.5) and TP5 at <= 0.01. TP7 (fixed 5e-4) is the time-step check.
