@@ -61,3 +61,9 @@ Final stage (16 Nov, evening):
 - Cross-check, independent re-pricing from the stored ledgers / solves_k / table JSONs: ARK4 warm KH N 80 and RK4 KH
   N 1000 exact; HERMES TGV N 20 and KH N 80 exact once f_fd is priced at its own table key (0.985 f) as the report does;
   eps in both norms identical to the summaries.
+- CORRECTION (coordinator, 16 Nov): HERM / HERMES cost is not monotone in N, so the ladder interpolation of wp_report
+  overstated HERM's cost at equal error (KH 1e-8: ~31,500 f interpolated vs 14,955 f for N 320 which meets it).
+  wp_report6.py / .slurm (ec4908af): cost at eps = Pareto lower envelope per arm (cheapest run meeting eps, log-log
+  interpolation only between consecutive front points), the setting run(s) listed per cell. Job 29385970
+  (mit_quicktest) rc 0: report/equal_error_envelope.csv, pareto_fronts.csv, summary_envelope.md; the ladder tables kept
+  as equal_error_interp*.csv/md and summary_interp.md (superseded). INCIDENT_LOG entry.
