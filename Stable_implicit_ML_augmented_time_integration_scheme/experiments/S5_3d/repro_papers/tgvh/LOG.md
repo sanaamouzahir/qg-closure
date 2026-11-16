@@ -77,3 +77,17 @@ Code: `experiments/S5_3d/repro_papers/tgvh/` (new subfolder; the 15 Nov code is 
   (-p mit_preemptable --gres=gpu:h200:1 -c 8 --mem=96G --time=04:45:00, REPRO_JOB=A REPRO_LANES=0 REPRO_SLOTS=1):
   the campaign queue holds only runs without DONE.json (TH5), which resumes from work/ckpt.npz; post runs at its end
   if all 6 are DONE.
+
+### 16 Nov 03:01-06:35 -- all 6 DONE, post rc 0 (job B 29284203 COMPLETED 1 h 12; job A 29284202 COMPLETED 4 h 29,
+one segment, no requeue: TH5 finished 06:35:02, one minute before the USR1 at 06:36; the fallback was not needed)
+- ORCD socket down between the 03:47 tick and 12:26 (exit 99, no calls); jobs unaffected.
+- Walls: TH1 2.26 h (20815 steps), TH4 1.88 h (17341), TH5 4.47 h (41142), TH2 0.84 h, TH6 1.19 h, TH3 0.08 h.
+  Peaks 22.1 GB (256^3), 3.2 GB (128^3). No limiter activations, no FAILED.json.
+- t = 0: K = 0.125000 all runs; max Mach -0.02 % (256^3) .. -0.36 % (64^3) from Ms; <p> = p0 to 1e-9.
+- Decay exponents (8.4-10 / 10-20): TH1 1.488 / 2.029, TH5 1.488 / 2.050, TH2 1.180 / 1.691, TH3 1.280 / 1.349,
+  TH4 1.452 / 2.163. Goffrey 256^3: 1.26-1.28 / 1.83-1.92 (their second window runs to t ~ 100).
+- Peaks: TH1 max -dK/dt 0.0164 at t = 8.74 (smoothed peaks 8.75, 9.35, 10.63: a multi-peak); TH2 0.0142 at 10.27
+  (peaks 8.32, 9.26, 10.24: double peak as Goffrey's 128^3); enstrophy max at 8.69 (TH1).
+- Time step: TH5 - TH1 scalars <= 0.21 % (K), 0.9 % (eps), 1.2 % (enstrophy). Pointwise u at t = 20 differs by
+  L2_rel 0.64 (TH5 vs TH1): the late-time turbulence is chaotic, so pointwise fields decorrelate while the
+  statistics agree; TH6 vs TH2 0.053.
