@@ -205,6 +205,23 @@ def main(work):
           "%.9e vs %.9e" % (mband["parent_val_epoch0"], mb["parent_val_epoch0"]))
     check("8 band: manifest records the band", (mband["il2"]["band"] or {}).get("k0") == 2)
     check("8 band: saved net is the plain 5-output net", int(Mo.load_manifest(os.path.join(work, "v_band", "models", "vband"))["cout"]) == 5)
+    # (9) checkpoints every 2 epochs of a 4-epoch fit (round 5): ep02 + ep04 dirs with DONE; ep04 == the fit's last
+    #     state params; the chunked fit's history == an unchunked 4-epoch fit's (same cfg, resumed exactly)
+    setenv(IL2_BAND="2:4", IL_EPOCHS=4, IL2_CKPT_EVERY=2, IL_OUT=os.path.join(work, "v_ck"), IL_NAME="vck",
+           IL_DONE=os.path.join(work, "v_ck", "DONE.json"))
+    mck = I2.train()
+    setenv(IL2_CKPT_EVERY=0, IL_OUT=os.path.join(work, "v_nock"), IL_NAME="vnock", IL_DONE=os.path.join(work, "v_nock", "DONE.json"))
+    mno = I2.train()
+    okd = all(os.path.isfile(os.path.join(work, "v_ck", "vck_ep%02d" % e, "DONE.json")) for e in (2, 4))
+    check("9 checkpoints ep02, ep04 written with DONE", okd)
+    import pickle
+    from ml3d.g7 import train as T
+    S = pickle.load(open(os.path.join(work, "v_ck", "models", "vck", "state", "fit_state.pkl"), "rb"))
+    P4 = [np.asarray(a) for a in T._flat(Mo.load_params(os.path.join(work, "v_ck", "models", "vck_ep04")))]
+    check("9 ep04 == the final state params", all(np.array_equal(a, np.asarray(b)) for a, b in zip(P4, S["P"])))
+    h1 = [round(h[2], 6) for h in mck["history"]]
+    h2 = [round(h[2], 6) for h in mno["history"]]
+    check("9 chunked history == unchunked (selection values, 6 digits)", h1 == h2, (h1, h2))
     print("== %s (%d failures: %s)" % ("ALL OK" if not FAIL else "FAILED", len(FAIL), FAIL))
     return 1 if FAIL else 0
 

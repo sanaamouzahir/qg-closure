@@ -429,6 +429,70 @@ def install_band(band, fit_X):
     return dict(k0=k0, lam=lam, rule="fit loss += LAM x loss-E weights on P_K0(yhat - y), |k| < K0; selection unchanged")
 
 
+# ------------------------------------------------------------------------------------------------ checkpoints
+def write_ckpt(d, sp, net, pm, ep_done, log, from_state=True):
+    """<d>_ep<NN> (+ _zm, + DONE.json under <IL_OUT>/<name>_ep<NN>/) from the fit state's CURRENT params (= after epoch
+    ep_done - 1); skipped when it exists (requeue).  The selection stage picks among these on the target metric."""
+    import pickle
+    from ml3d.g7 import train as T
+    tag = "_ep%02d" % ep_done
+    dst = d + tag
+    done = os.path.join(env("IL_OUT"), env("IL_NAME") + tag, "DONE.json")
+    if os.path.exists(done):
+        return
+    with open(sp, "rb") as fh:
+        raw = fh.read()
+    S = pickle.loads(raw)
+    if int(S["next_ep"]) != int(ep_done):
+        raise Refused("REFUSED: checkpoint %s: state next_ep %s != %s" % (tag, S["next_ep"], ep_done))
+    import copy
+    n2 = copy.copy(net)
+    n2.set_params(T._unflat([np.asarray(x) for x in S["P"]]))
+    last = [tuple(h) for h in S["hist"]][-1]
+    meta = {k: v for k, v in pm.items() if k not in ("weights_sha256", "name", "framework", "history", "best_val",
+                                                     "best_epoch", "date", "il_stage", "parent_val_epoch0")}
+    meta.update(complete=True, best_val=float(last[2]), best_epoch=int(last[0]), date=time.strftime("%Y-%m-%d %H:%M"),
+                il2_ckpt=dict(epoch_done=int(ep_done), state_sha256=hashlib.sha256(raw).hexdigest(),
+                              wrule=env("IL2_WRULE", "base"), band=env("IL2_BAND", ""), fit_loss=env("IL2_FIT_LOSS", "plain"),
+                              rule="params after epoch %d of the fit (checkpoint for target-metric selection)" % (ep_done - 1)))
+    if os.path.exists(dst):
+        import shutil
+        shutil.rmtree(dst)                                    # a partial dir of THIS job (no DONE yet): redone
+        if os.path.exists(dst + "_zm"):
+            shutil.rmtree(dst + "_zm")
+    Mo.save_net(dst, n2, meta)
+    IT.ensure_zm(dst)
+    os.makedirs(os.path.dirname(done), exist_ok=True)
+    dd = dict(model=dst, model_zm=dst + "_zm", weights_sha256=Mo.load_manifest(dst)["weights_sha256"],
+              weights_sha256_zm=Mo.load_manifest(dst + "_zm")["weights_sha256"], epoch_done=int(ep_done),
+              val=float(last[2]), train=float(last[1]), utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    with open(done + ".tmp", "w") as fh:
+        json.dump(dd, fh, indent=1)
+    os.replace(done + ".tmp", done)
+    print("il_train2 checkpoint %s: epoch %d val %.4e -> %s" % (tag, ep_done - 1, last[2], dst), file=log, flush=True)
+
+
+def log_band(net, X, Y, WE, sub, band, ep_done, log, from_state_path=None):
+    """the band term ON ITS OWN (round-5 order): on a fixed fit sub-sample, sum W (yhat - y)^2 over the 5 base channels
+    and, with IL2_BAND, the LAM-weighted band channels, each / the base element count (the fit loss's normalisation)"""
+    import pickle
+    import jax.numpy as jnp
+    from ml3d.g7 import train as T
+    if from_state_path:
+        with open(from_state_path, "rb") as fh:
+            P = T._unflat([np.asarray(x) for x in pickle.load(fh)["P"]])
+    else:
+        P = net.params
+    xd, bd, wd_ = TR._to_dev(X, Y, WE, sub)
+    out = Mo.forward(P, xd, net.spec, net.d, net.form)
+    r = TR._wexp(wd_, out) * (out - bd) ** 2
+    nel = float(np.prod(np.shape(Y[sub[:1]])[1:])) * len(sub)
+    base = float(jnp.sum(r[:, :5])) / nel
+    bnd = float(jnp.sum(r[:, 5:])) / nel if r.shape[1] > 5 else 0.0
+    print("il_train2 band-term after epoch %d: base part %.6e, band part %.6e (band %s; %d fit rows)" % (
+        ep_done - 1, base, bnd, band, len(sub)), file=log, flush=True)
+
+
 # ------------------------------------------------------------------------------------------------ train
 def train(log=sys.stdout):
     import jax.numpy as jnp
@@ -516,10 +580,23 @@ def train(log=sys.stdout):
         name, pv0, zv, json.dumps(gv0)), file=log, flush=True)
     sp = IT.state_path(d)
     os.makedirs(os.path.dirname(sp), exist_ok=True)
-    best, ep, hist = TR.fit_overlap(net, G, Gv, epochs, lr=lr, seed=seed, log=log, state_path=sp,
-                                    parent_sha=L["psha"], init_kind="warm_round2" + ("" if fit_loss == "plain" else "_" + fit_loss) + (
-                                        "" if band is None else "_band%dx%g" % band), loss_e=True, vchunk=vchunk,
-                                    digest=digest_parts)
+    kw = dict(lr=lr, seed=seed, log=log, state_path=sp, parent_sha=L["psha"],
+              init_kind="warm_round2" + ("" if fit_loss == "plain" else "_" + fit_loss) + (
+                  "" if band is None else "_band%dx%g" % band), loss_e=True, vchunk=vchunk, digest=digest_parts)
+    ck = int(env("IL2_CKPT_EVERY", 0) or 0)                   # round 5: checkpoints every ck epochs (+ the last)
+    sub = np.arange(min(128, len(X)))                         # fixed fit sub-sample for the band-term log
+    if ck > 0:
+        for stop in range(ck - 1, epochs - 1, ck):
+            if IT._next_ep(sp) in (-1,) or IT._next_ep(sp) > stop:
+                pass                                          # already past this checkpoint (requeue)
+            else:
+                TR.fit_overlap(net, G, Gv, epochs, stop_after=stop, **kw)
+            write_ckpt(d, sp, net, L["pm"], stop + 1, log)
+            log_band(net, X, Y, WE, sub, band, stop + 1, log)
+    best, ep, hist = TR.fit_overlap(net, G, Gv, epochs, **kw)
+    if ck > 0:
+        write_ckpt(d, sp, net, L["pm"], epochs, log, from_state=True)
+        log_band(net, X, Y, WE, sub, band, epochs, log, from_state_path=sp)
     if not (math.isfinite(best) and math.isfinite(zv)):
         raise Refused("REFUSED: best val %r not finite; nothing saved" % best)
     Pf1 = [jnp.asarray(a, jnp.float32) for a in T._flat(net.params)]
