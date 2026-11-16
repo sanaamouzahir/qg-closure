@@ -1,0 +1,409 @@
+{
+ "window": 2000,
+ "flows": [
+  "KHr_64",
+  "TGVL_64"
+ ],
+ "herm_N": {
+  "KHr_64": [
+   20,
+   40,
+   80,
+   160,
+   320,
+   640,
+   1280
+  ],
+  "TGVL_64": [
+   20,
+   33,
+   65,
+   130,
+   260,
+   520,
+   1040
+  ]
+ },
+ "eps_floor": {
+  "KHr_64": 4e-11,
+  "TGVL_64": 6.5e-11
+ },
+ "ladder_factor": 1.5,
+ "n_cap": 8000,
+ "champion": {
+  "dir_rel": "stage/champ_r5_b8x64",
+  "unmarked_sha256": "01cd5f9e70d8c396268ed91718fab7001b83976528a4ab25e9d713a11bc87a0f",
+  "zm_sha256": "6ae0b75c767a6add4cad07e85a5fa96330e4f64929b6dd5bc6b8f6f766cb4364",
+  "ruling": "Sanaa 16 Nov: the round-5 champion, fixed; round 6 does not enter this job"
+ },
+ "tasks": [
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "KHr_64",
+   "N": 20,
+   "id": "HERM_KHr_64_N0020"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "KHr_64",
+   "N": 40,
+   "id": "HERM_KHr_64_N0040"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "KHr_64",
+   "N": 80,
+   "id": "HERM_KHr_64_N0080"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "KHr_64",
+   "N": 160,
+   "id": "HERM_KHr_64_N0160"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "KHr_64",
+   "N": 320,
+   "id": "HERM_KHr_64_N0320"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "KHr_64",
+   "N": 640,
+   "id": "HERM_KHr_64_N0640"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "KHr_64",
+   "N": 1280,
+   "id": "HERM_KHr_64_N1280"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "KHr_64",
+   "N": 20,
+   "id": "HERMES_KHr_64_N0020"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "KHr_64",
+   "N": 40,
+   "id": "HERMES_KHr_64_N0040"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "KHr_64",
+   "N": 80,
+   "id": "HERMES_KHr_64_N0080"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "KHr_64",
+   "N": 160,
+   "id": "HERMES_KHr_64_N0160"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "KHr_64",
+   "N": 320,
+   "id": "HERMES_KHr_64_N0320"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "KHr_64",
+   "N": 640,
+   "id": "HERMES_KHr_64_N0640"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "KHr_64",
+   "N": 1280,
+   "id": "HERMES_KHr_64_N1280"
+  },
+  {
+   "kind": "cmp",
+   "scheme": "ark3",
+   "variant": "warm",
+   "case": "KHr_64",
+   "Ns": [
+    20,
+    25,
+    33,
+    40,
+    50,
+    65,
+    80,
+    100,
+    130,
+    160,
+    270,
+    313,
+    371,
+    428,
+    493,
+    600,
+    702,
+    731
+   ],
+   "rule": "the cold rows' N ladder (census) thinned: standard rungs + N >= 1.15 x last kept + the largest cold N",
+   "cold_Ns": 140,
+   "id": "ark3_warm_KHr_64"
+  },
+  {
+   "kind": "cmp",
+   "scheme": "ark4",
+   "variant": "warm",
+   "case": "KHr_64",
+   "Ns": [
+    20,
+    25,
+    33,
+    40,
+    50,
+    65,
+    80,
+    100,
+    115,
+    142,
+    164,
+    190,
+    222,
+    275,
+    340,
+    347
+   ],
+   "rule": "the cold rows' N ladder (census) thinned: standard rungs + N >= 1.15 x last kept + the largest cold N",
+   "cold_Ns": 98,
+   "id": "ark4_warm_KHr_64"
+  },
+  {
+   "kind": "cmp",
+   "scheme": "ark4",
+   "variant": "cold",
+   "case": "KHr_64",
+   "Ns": [
+    400,
+    460,
+    529,
+    609,
+    701,
+    750
+   ],
+   "rule": "ARK4 cold extension past N 347 to N 750, ratio 1.15",
+   "id": "ark4_cold_KHr_64"
+  },
+  {
+   "kind": "cmp",
+   "scheme": "rk4",
+   "variant": "cold",
+   "case": "KHr_64",
+   "Ns": [],
+   "search": true,
+   "rule": "stability record (foc: rel l2 <= 0.1, hfa.search from N 1000, cap 8000), then N_lim x 1.5^k until eps_scheme <= 4e-11 or N > 8000",
+   "id": "rk4_cold_KHr_64"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "TGVL_64",
+   "N": 20,
+   "id": "HERM_TGVL_64_N0020"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "TGVL_64",
+   "N": 33,
+   "id": "HERM_TGVL_64_N0033"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "TGVL_64",
+   "N": 65,
+   "id": "HERM_TGVL_64_N0065"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "TGVL_64",
+   "N": 130,
+   "id": "HERM_TGVL_64_N0130"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "TGVL_64",
+   "N": 260,
+   "id": "HERM_TGVL_64_N0260"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "TGVL_64",
+   "N": 520,
+   "id": "HERM_TGVL_64_N0520"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERM",
+   "case": "TGVL_64",
+   "N": 1040,
+   "id": "HERM_TGVL_64_N1040"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "TGVL_64",
+   "N": 20,
+   "id": "HERMES_TGVL_64_N0020"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "TGVL_64",
+   "N": 33,
+   "id": "HERMES_TGVL_64_N0033"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "TGVL_64",
+   "N": 65,
+   "id": "HERMES_TGVL_64_N0065"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "TGVL_64",
+   "N": 130,
+   "id": "HERMES_TGVL_64_N0130"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "TGVL_64",
+   "N": 260,
+   "id": "HERMES_TGVL_64_N0260"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "TGVL_64",
+   "N": 520,
+   "id": "HERMES_TGVL_64_N0520"
+  },
+  {
+   "kind": "solver",
+   "arm": "HERMES",
+   "case": "TGVL_64",
+   "N": 1040,
+   "id": "HERMES_TGVL_64_N1040"
+  },
+  {
+   "kind": "cmp",
+   "scheme": "ark3",
+   "variant": "warm",
+   "case": "TGVL_64",
+   "Ns": [
+    20,
+    25,
+    33,
+    40,
+    50,
+    65,
+    80,
+    100,
+    165,
+    226,
+    262,
+    365,
+    422,
+    486,
+    585,
+    682,
+    746
+   ],
+   "rule": "the cold rows' N ladder (census) thinned: standard rungs + N >= 1.15 x last kept + the largest cold N",
+   "cold_Ns": 142,
+   "id": "ark3_warm_TGVL_64"
+  },
+  {
+   "kind": "cmp",
+   "scheme": "ark4",
+   "variant": "warm",
+   "case": "TGVL_64",
+   "Ns": [
+    20,
+    25,
+    33,
+    40,
+    50,
+    65,
+    75,
+    80,
+    96,
+    117,
+    162,
+    187,
+    216,
+    254,
+    318
+   ],
+   "rule": "the cold rows' N ladder (census) thinned: standard rungs + N >= 1.15 x last kept + the largest cold N",
+   "cold_Ns": 114,
+   "id": "ark4_warm_TGVL_64"
+  },
+  {
+   "kind": "cmp",
+   "scheme": "ark4",
+   "variant": "cold",
+   "case": "TGVL_64",
+   "Ns": [
+    366,
+    421,
+    485,
+    558,
+    600
+   ],
+   "rule": "ARK4 cold extension past N 318 to N 600, ratio 1.15",
+   "id": "ark4_cold_TGVL_64"
+  },
+  {
+   "kind": "cmp",
+   "scheme": "rk4",
+   "variant": "cold",
+   "case": "TGVL_64",
+   "Ns": [],
+   "search": true,
+   "rule": "stability record (foc: rel l2 <= 0.1, hfa.search from N 1000, cap 8000), then N_lim x 1.5^k until eps_scheme <= 6.5e-11 or N > 8000",
+   "id": "rk4_cold_TGVL_64"
+  },
+  {
+   "kind": "cmp",
+   "scheme": "rk3",
+   "variant": "cold",
+   "case": "TGVL_64",
+   "Ns": [],
+   "search": true,
+   "rule": "as RK4 (stability limit, then the ladder toward the fine end)",
+   "id": "rk3_cold_TGVL_64"
+  }
+ ],
+ "reused_old_rows": "ltj2 cold ARK3 / ARK4 / RK3 rows of the census CSV: stored f-eq kept AS IS (pre-recost straight-line table); V2 lower bound reported apart (information only)"
+}
