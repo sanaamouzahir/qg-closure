@@ -37,3 +37,10 @@ Dry job 29359908 (mit_normal_gpu, node4206, 14:34-14:43, all rc 0; /orcd/scratch
 - Smooth flux of the comparator runs = the in-loop rows: KH d 0.13150288086955494, alpha0 2.0912293758796867, start
   37d72d66, record a7374bf5; TGV d 0.09821241365715326, alpha0 1.3514367492098178, start 96c662bc, record 249ee5ef
   (the old ltj2 rows carry record 3a216615 / 30eccd17: same d / alpha0 / start, an earlier copy of the record).
+
+Submitted 16 Nov ~14:55 EST: job 29362856 (wp2.slurm, mit_normal_gpu, 1 x L40S, 6 h, requeue on USR1), tree
+s5_trees/51efd6f6, RUN /orcd/scratch/orcd/010/sanaamz/inloop1/wp16/run_1 (TREE / INPUTS / CODE sha files, census copy
+76853386...). WP_NPROC 10, WP_MF_SOLVER = WP_MF_CMP = 0.085 (4.05 GB), WP_MF_TABLE 0.95 (tables alone). squeue before
+submit: only round 6 (29351947); no other work-precision job. Estimate: runs about 1-1.5 h (critical path ARK3 warm KH,
+4611 steps x 0.64 s), tables about 0.5-1 h (+ per-rung if the 3-dt fits disagree), report minutes: 2-3.5 h, one
+segment expected. No incident fixed in this build (nothing for INCIDENT_LOG).
