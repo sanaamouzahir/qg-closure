@@ -210,7 +210,7 @@ def build_tasks(out, cases, qsteps, ref_extra=(), setup_dry=False):
                                      P["ref_work"], "--case", c, "--stock-work", P["ref_work"]] + list(ref_extra),
                       dict(E, LTJ_MON=os.path.join(out, "mon"), LTJ_DUMP=os.path.join(out, "dump")), "ref",
                       ["setup:%s" % c], est_case(out, c, "ref")))
-        T.append(Task("prices:%s" % c, [PY, "-B", os.path.join(CODE, "cs_ltj.py"), "prices", "--case", c,
+        T.append(Task("prices:%s" % c, [PY, "-B", os.path.join(CODE, "cs_prices.py"), "--case", c,
                                         "--price-root", P["prices"]], E, "prices", ["setup:%s" % c], 100.0))
         for N in QRUNGS[fl]:
             cmd, e = solver_cmd(out, "HERM", c, N, P["qprobe"], max_steps=qsteps)
@@ -324,7 +324,7 @@ def dry(a):
                                      P["ref_work"], "--case", c, "--stock-work", P["ref_work"]],
                       dict(E, LTJ_MON=os.path.join(a.out, "mon"), LTJ_DUMP=os.path.join(a.out, "dump")), "ref",
                       ["setup:%s" % c], 1.0))
-        T.append(Task("prices:%s" % c, [PY, "-B", os.path.join(CODE, "cs_ltj.py"), "prices", "--case", c, "--price-root",
+        T.append(Task("prices:%s" % c, [PY, "-B", os.path.join(CODE, "cs_prices.py"), "--case", c, "--price-root",
                                         P["prices"]], E, "prices", ["setup:%s" % c], 1.0))
         for N in (8, 20):
             cmd, e = solver_cmd(a.out, "HERM", c, N, P["qprobe"], max_steps=2)
