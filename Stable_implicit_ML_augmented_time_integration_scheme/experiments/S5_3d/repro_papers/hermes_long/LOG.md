@@ -67,3 +67,28 @@ dt_out = 0.01 L/V0 = 4.5473e-3 (TGV), 0.01 (KH). (Exact values in each run's run
 8. Snapshots in raw units (TGV paper units: divide u, v, w by V0; noted in the file).
 
 ## Entries (newest last)
+
+### 16 Nov 15:43 -- CPU smoke 29370468 FAILED (two bugs, no science impact): t* labels with round-off
+(0.010000000000000002) -> outputs labelled k/100 (TGV t* and KH t); the test read a wrong key before the rule-1
+comparison. Fixed in dbff5a61. (HOLD by Sanaa until wp16 / wp16_fit / wp16_res finished.)
+- Ek(0) = 0.12994 (paper units) checked by main: it is the exact value of OUR TGV IC (rho = p/(0.6 T), T = 1 +
+  cos cos cos / 2, <rho> = 1.0363, 1/T heaviest where |u|^2 peaks); with rho = 1 the same field gives 0.125.
+### 16 Nov 17:01 -- CPU smoke 29380094 (code dbff5a61): ALL PASS (rule 1: case.json / numerical_setup.json sha256
+== the truth's run_info; same d and reconstruction; every truth-recorder product; bit-for-bit resume; exact labels)
+### 16 Nov 17:35 -- dry job 29381255 (1 H200, no preallocation): rc 0
+- 64^3 full run path: HT3 to t* = 0.5 (100 steps, 36 s incl. compile), HK3 to t = 0.2 (80 steps): checkpoint +
+  exit 98 as designed.  t = 0: HT3 mach_max 0.361, rho 0.718-2.144, T 0.502-1.498; HK3 rho 0.25-1.0, T 1-4.
+- Probes (3 warm-up steps discarded, 10 timed, every product once), H200:
+  HT2 128^3 0.357 s/step, peak 7.54 GB; HK2 128^3 0.406 s/step, 7.54 GB;
+  HT1 256^3 2.159 s/step, peak 59.23 GB; HK1 256^3 2.487 s/step, 59.29 GB.
+- Walls (alone): HT1 10000 x 2.16 = 6.0 h (+ samples ~0.3 h); HK1 7000 x 2.49 = 4.8 h (+0.3 h) -> job A 2 segments
+  of 4:45 (USR1 checkpoint + requeue; 1xH200 fallback REPRO_LANES=0 REPRO_SLOTS=1 if the requeue sits pending).
+- Job B packing: L40S 46 GB; the 1.8x rule at the 7.54 GB peak needs 13.6 GB per 128^3 process -> 3 slots at
+  fraction 0.295 (13.6 GB) each, in the order HT4, HK4, HT2, then HK2, HT3, HK3 as slots free. L40S 128^3 rate not
+  measured on L40S (dry on H200); estimated ~1.0-1.5 s/step with 3 sharing (truth: 1.6-2.1 s with 7 sharing):
+  HT4 24000 steps ~7-10 h (the makespan, 2 segments of 6 h), HK4 ~4-6 h, HT2 ~2-2.5 h, HK2 ~1-1.5 h, 64^3 minutes.
+### 16 Nov 17:40 -- submitted: job A **29385642** (mit_preemptable, 2 H200, -c 16, 256G, 4:45, lanes HT1;HK1, slots 1,
+fraction 0.9), job B **29385643** (mit_normal_gpu, 1 L40S, -c 16, 128G, 6:00, slots 3, fraction 0.295). Code dbff5a61.
+Fallback line for A after a pending requeue:
+  cd $C && sbatch -D $R/hermes_long/run -o $R/logs/%x.%j.log -J hl_A1 -p mit_preemptable --gres=gpu:h200:1 -N 1 -c 8
+  --mem=128G --time=04:45:00 --export=ALL,REPRO_CODE=$C,REPRO_JOB=A,REPRO_LANES=0,REPRO_SLOTS=1 hermes_long/hl_job.slurm
