@@ -197,14 +197,16 @@ def setup(label, root):
                                                             ref_steps=4 * dry["W"], dry_shortened=True)
         rt0 = ljc.rung_table
 
-        def rung_table_dry(W, h, *a_, **k_):            # the short dry window can push ljc's rung rule below N 3
+        def rung_table_dry(W, h, acfl_per_dt, kappa_max_cv, dx):   # the short dry window: ljc's rule can give N < 3
             try:
-                return rt0(W, h, *a_, **k_)
+                return rt0(W, h, acfl_per_dt, kappa_max_cv, dx)
             except ljc.Refused as ex:
                 N = max(3, int(W) // 20)
+                dt = W * h / N
+                rcv, rcp = ljc.heat_number(dt, kappa_max_cv, dx)
                 say("%s: DRY: rung rule refused on the short window (%s): one registry rung N %d" % (label, ex, N))
-                return (N,), [dict(N=N, dt=W * h / N, dt_over_h_rk3=W / float(N), acoustic_cfl=None, heat_r_cv=None,
-                                   heat_r_cp=None, dry=True)]
+                return (N,), [dict(N=N, dt=dt, dt_over_h_rk3=W / float(N), acoustic_cfl=ljc.acfl(acfl_per_dt, dt),
+                                   heat_r_cv=rcv, heat_r_cp=rcp, dry=True)]
         ljc.rung_table = rung_table_dry
         say("%s: DRY (t0 = %g h_RK3(u(0)), window %d h_RK3)" % (label, dry["t0_h"], dry["W"]))
     say("%s: kappa0 %r, h_RK3(u(0)) %.6g -> spin-up %d steps to t0 %r" % (label, k, h0, math.ceil(T0 / h0 - 1e-9), T0))
