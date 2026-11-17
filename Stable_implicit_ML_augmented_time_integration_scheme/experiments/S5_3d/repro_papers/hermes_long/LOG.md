@@ -111,3 +111,8 @@ step 4770; HK1 k = 345, t = 3.45, step 4830), exit 99, requeued; main set the li
 ### 17 Nov 13:35 -- HT4 segfault (rc -11, ~12:46, step ~19200) in job B; job B FAILED rc 5 with HK2, HK3, HK4, HT3
 DONE. Resubmitted HT4 alone: 29448305 (L40S, 3:00, PYTHONFAULTHANDLER=1), resumes at k = 1476. Job A (HT1 saved at
 k = 1910 on the 12:42 USR1) pending 50 min: cancelled, fallback 29448308 (1 H200, 1:30). DONE 6/8. Incident logged.
+### 17 Nov 16:40 -- watchdog off for every further HERMES-long submission (main / sweep lane: both segfaults began
+2-3 s after a 600 s all-thread faulthandler dump). New file hl_job_nowd.slurm (unset IL_FAULT_LOG IL_FAULT_EVERY,
+PYTHONFAULTHANDLER=1); tree f46a11a2 (hl_run / hl_campaign byte-identical to dbff5a61). HT1 fallback 29448308
+(pending 3 h) cancelled and replaced by **29467856** (1 H200, mit_preemptable, 1:30, watchdog off); HT1 resumes at
+k = 1910 (step 9550).
