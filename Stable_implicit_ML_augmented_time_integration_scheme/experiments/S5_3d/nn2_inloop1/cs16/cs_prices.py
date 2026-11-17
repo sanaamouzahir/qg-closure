@@ -18,6 +18,8 @@ import cs_wire  # noqa: E402
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     L = cs_wire.wire()
+    import cs_case
+    cs_case._peak_at_exit("prices:%s" % (argv[argv.index("--case") + 1] if "--case" in argv else "?"))
     import ljc
     man = json.load(open(os.path.join(os.environ["WP_NET_ZM"], "manifest.json")))
     consts = man.get("consts")

@@ -66,11 +66,20 @@ def main(argv=None):
             sm = json.load(open(os.path.join(d, "summary.json")))
         except (OSError, ValueError):
             sm = {}
+        try:
+            rw = json.load(open(os.path.join(d, "row.json")))
+        except (OSError, ValueError):
+            rw = {}
+        try:
+            import cs_case as CC
+            k0 = (CC.CASES.get(case) or {}).get("kappa0")
+        except Exception:                                   # noqa: BLE001
+            k0 = None
         for r in summarise(p):
-            r.update(case=case, N=N, dt_over_h=sm.get("dt_over_h"), steps=sm.get("n_steps"),
+            r.update(case=case, kappa0=k0, N=N, dt=rw.get("dt"), dt_over_h=sm.get("dt_over_h"), steps=sm.get("n_steps"),
                      stopped=sm.get("stopped"), rc=sm.get("rc"))
             allr.append(r)
-    cols = ("case", "N", "dt_over_h", "which", "depth", "level", "passes", "n_q", "q_median", "q_max", "q_min",
+    cols = ("case", "kappa0", "N", "dt", "dt_over_h", "which", "depth", "level", "passes", "n_q", "q_median", "q_max", "q_min",
             "frac_q_gt1", "n_units", "steps", "stopped", "rc")
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     with open(a.out, "w", newline="", encoding="utf-8") as fh:
@@ -79,14 +88,17 @@ def main(argv=None):
         w.writerows(allr)
     if a.md:
         with open(a.md, "w", encoding="utf-8") as fh:
-            fh.write("| case | N | dt/h | level | passes | q median | q max | frac q>1 |\n|---|---|---|---|---|---|---|---|\n")
-            for r in allr:
+            fh.write("Plain q_phi of HERM's passes (main steps, start excluded). dt is absolute; dt/h_RK3 is NOT comparable "
+                     "with the endpoint cases (ljc's h rule gives 1.9x the parents' stored h).\n\n")
+            fh.write("| case | kappa0 | N | dt | dt/h | level | passes | q median | q max | frac q>1 |\n"
+                     "|---|---|---|---|---|---|---|---|---|---|\n")
+            for r in sorted(allr, key=lambda r: (r["case"], r["N"], r["depth"])):
                 if r["which"] != "main":
                     continue
                 f = lambda v: "-" if v is None else ("%.3g" % v)          # noqa: E731
-                fh.write("| %s | %d | %s | %s | %d | %s | %s | %s |\n" % (r["case"], r["N"], f(r["dt_over_h"]),
-                                                                            r["level"], r["passes"], f(r["q_median"]),
-                                                                            f(r["q_max"]), f(r["frac_q_gt1"])))
+                fh.write("| %s | %s | %d | %s | %s | %s | %d | %s | %s | %s |\n" % (
+                    r["case"], r["kappa0"], r["N"], f(r["dt"]), f(r["dt_over_h"]), r["level"], r["passes"],
+                    f(r["q_median"]), f(r["q_max"]), f(r["frac_q_gt1"])))
     print("[cs_qsum] %d rows -> %s" % (len(allr), a.out), flush=True)
     return 0
 

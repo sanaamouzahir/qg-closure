@@ -32,6 +32,8 @@ import cs_case as CC  # noqa: E402  (pure python)
 # candidate rungs of the q probe = wp16's HERM ladders, interleaved by sqrt(2) (same T_phys: N <-> the same physical dt)
 QRUNGS = {"KH": (20, 28, 40, 57, 80, 113, 160, 226, 320, 453, 640, 905, 1280),
           "TGV": (20, 26, 33, 46, 65, 92, 130, 184, 260, 368, 520, 735, 1040)}
+STAGE1 = ("TGVk0p1_64", "TGVk0p2_64", "TGVk0p252_64", "TGVk0p317_64", "TGVk0p4_64", "TGVk0p8_64",
+          "KHk0p0101_64", "KHk0p0336_64", "KHk0p0502_64", "KHk0p075_64")       # Sanaa 16 Nov: KH 0.112, 0.373 left out
 WP16_LADDER = {"KH": (20, 40, 80, 160, 320, 640, 1280), "TGV": (20, 33, 65, 130, 260, 520, 1040)}
 
 
@@ -69,7 +71,8 @@ def env_common(out):
 
 def mf(kind):
     return os.environ.get({"setup": "CS_MF_SETUP", "ref": "CS_MF_REF", "prices": "CS_MF_PRICES", "q": "CS_MF_SOLVER",
-                           "solver": "CS_MF_SOLVER", "table": "CS_MF_TABLE"}[kind], "0.085" if kind != "table" else "0.95")
+                           "solver": "CS_MF_SOLVER", "table": "CS_MF_TABLE", "samples": "CS_MF_REF"}[kind],
+                          "0.085" if kind != "table" else "0.95")
 
 
 # ------------------------------------------------------------------------------------------------ the DAG pool
@@ -212,6 +215,10 @@ def build_tasks(out, cases, qsteps, ref_extra=(), setup_dry=False):
                       ["setup:%s" % c], est_case(out, c, "ref")))
         T.append(Task("prices:%s" % c, [PY, "-B", os.path.join(CODE, "cs_prices.py"), "--case", c,
                                         "--price-root", P["prices"]], E, "prices", ["setup:%s" % c], 100.0))
+        T.append(Task("samples:%s" % c, [PY, "-B", os.path.join(CODE, "cs_samples.py"), "--case", c, "--work",
+                                         os.path.join(out, "work")], E, "samples", ["ref:%s" % c],
+                      0.75 * est_case(out, c, "ref") / 3.5,
+                      done=lambda c=c: _samples_done(out, c)))
         for N in QRUNGS[fl]:
             cmd, e = solver_cmd(out, "HERM", c, N, P["qprobe"], max_steps=qsteps)
             T.append(Task("q:%s:%d" % (c, N), cmd, e, "q", ["ref:%s" % c, "prices:%s" % c], 50.0 + N / 100.0,
@@ -247,10 +254,34 @@ def run_tasks(out):
 
 
 # ------------------------------------------------------------------------------------------------ phases
+def _samples_done(out, c):
+    d = os.path.join(out, "work", "samples", c)
+    return os.path.isdir(d) and len([f for f in os.listdir(d) if f.startswith("u_k") and f.endswith(".npy")]) >= 3
+
+
+def table_tasks(out, cases, tag="main"):
+    """the V2 table per case ALONE, HERMES families at 3 dts of the q-probe rungs (smallest, middle, largest N)"""
+    E = env_common(out)
+    T = []
+    for c in cases:
+        r = QRUNGS[CC.CASES[c]["flow"]]
+        sel = sorted(set([r[0], r[len(r) // 2], r[-1]]))
+        T.append(Task("table_%s_%s" % (c, tag), [PY, "-B", os.path.join(CODE, "cs_table.py"), "table", "--case", c,
+                                                 "--out", out, "--work", os.path.join(out, "work"), "--tag", tag,
+                                                 "--dts", "hermes:%s" % ",".join(str(n) for n in sel)],
+                      E, "table", ["samples:%s" % c], 1.0,
+                      done=lambda c=c: bool((rjson(os.path.join(out, "tables", "%s__%s.json" % (c, tag)), {}) or {}).get(
+                          "complete"))))
+    return T
+
+
 def build(a):
-    cases = a.cases or list(CC.CASES)
+    """Job A (Sanaa 16 Nov): builds, references, prices, sample states, q probe (packed), then the V2 tables ALONE"""
+    cases = a.cases or list(STAGE1)
     rc = run_dag(a.out, build_tasks(a.out, cases, int(os.environ.get("CS_QSTEPS", "3"))),
                  int(os.environ.get("CS_NPROC", "10")), "build")
+    done_s = [c for c in cases if _samples_done(a.out, c)]
+    rc = max(rc, run_dag(a.out, table_tasks(a.out, done_s), 1, "tables (alone)"))
     subprocess.call([PY, "-B", os.path.join(CODE, "cs_qsum.py"), "--root", os.path.join(paths(a.out)["qprobe"], "HERM"),
                      "--out", os.path.join(a.out, "report", "qprobe.csv"), "--md",
                      os.path.join(a.out, "report", "qprobe.md")])
@@ -326,6 +357,8 @@ def dry(a):
                       ["setup:%s" % c], 1.0))
         T.append(Task("prices:%s" % c, [PY, "-B", os.path.join(CODE, "cs_prices.py"), "--case", c, "--price-root",
                                         P["prices"]], E, "prices", ["setup:%s" % c], 1.0))
+        T.append(Task("samples:%s" % c, [PY, "-B", os.path.join(CODE, "cs_samples.py"), "--case", c, "--work",
+                                         os.path.join(a.out, "work")], E, "samples", ["ref:%s" % c], 1.0))
         for N in (8, 20):
             cmd, e = solver_cmd(a.out, "HERM", c, N, P["qprobe"], max_steps=2)
             T.append(Task("q:%s:%d" % (c, N), cmd, dict(E, **e), "q", ["ref:%s" % c, "prices:%s" % c], 1.0))
@@ -341,6 +374,8 @@ def dry(a):
                                                                 "--case", c, "--out", a.out, "--work",
                                                                 os.path.join(a.out, "work"), "--dts", "hermes:20"],
                                           E, "table", (), 1.0)], 1, "dry table %s" % c))
+        if os.environ.get("CS_DRY_FULLTABLE") == "1":       # the production table step (all states / tolerances)
+            rc = max(rc, run_dag(a.out, table_tasks(a.out, [c], tag="dryfull"), 1, "dry full table %s" % c))
     return rc
 
 

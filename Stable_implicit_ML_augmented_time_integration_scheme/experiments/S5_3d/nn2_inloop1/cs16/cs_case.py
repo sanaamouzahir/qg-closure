@@ -20,6 +20,8 @@ Commands
     python -B cs_case.py labels                                 (no jax)
 Exit 0 ok; 1 failed; 2 refused."""
 import argparse
+import atexit
+import copy
 import gc
 import hashlib
 import json
@@ -53,6 +55,32 @@ FLOWS = {
 FAMILY = "taylor_green"            # the E31 / ctx16 family of both parents (e31_run KHr_64: 'taylor_green')
 REF_SUBSTEPS = 4 + 8 + 2           # sfc ref: RK3 at h/4 (the reference), h/8 and h/2 (its self-convergence triple)
 WARM_STEPS = 48 * 4                # sfc ref warm-up: 48 h_RK3 at h/4
+# ADAPTIVE spin-up (Sanaa 16 Nov, cost cut (b); a DEVIATION from ljc's fixed step h_RK3(u(0))): the same stability rule
+# h = 0.9 x 2.51 / |lambda_max(J(u))| (40 power iterations, seed 7001, operators traced at dt 1.0) RE-MEASURED at the
+# current state every SPIN_CHUNK steps; the step = the last adopted h (<= the measured h at adoption); the stepping
+# operators (whose positivity flux limiter closes over dt) are rebuilt at the adopted h whenever the measured h falls
+# below it or exceeds it by more than SPIN_REGROW; the last step is shortened to land exactly on t0.
+SPIN_CHUNK, SPIN_REGROW = 1000, 1.10
+SPIN_RULE = ("ADAPTIVE spin-up (Sanaa 16 Nov, cost cut (b); deviation from ljc's fixed-step rule): RK3 (rk3.make_rk3) "
+             "on the PRODUCTION f from u(0) to t0; h_RK3 = 0.9 x 2.51 / |lambda_max(J(u))| (40 power iterations, seed "
+             "7001, operators traced at dt 1.0) re-measured every %d steps; step = the adopted h (re-adopted, and the "
+             "stepping operators rebuilt at it, when the measured h is below it or more than %g x it); last step "
+             "shortened to land on t0; finiteness guard every %d steps" % (SPIN_CHUNK, SPIN_REGROW, ljc.GUARD_EVERY))
+
+
+def _peak_at_exit(tag):
+    """record only: the process's XLA allocator peak (for the memory caps), printed at exit when jax was used"""
+    def pr():
+        if "jax" not in sys.modules:
+            return
+        try:
+            import jax
+            ms = jax.devices()[0].memory_stats() or {}
+            print("[cs_peak] %s peak_bytes_in_use %s bytes_limit %s" % (tag, ms.get("peak_bytes_in_use"),
+                                                                       ms.get("bytes_limit")), flush=True)
+        except Exception as ex:                       # noqa: BLE001
+            print("[cs_peak] %s unavailable: %s" % (tag, ex), flush=True)
+    atexit.register(pr)
 
 
 def label_of(flow, k):
@@ -162,6 +190,105 @@ def spinup(root, label, cx, h0, kappa, T0):
     return u, info
 
 
+def spinup_adaptive(root, label, cx, kappa, T0):
+    """the adaptive spin-up (SPIN_RULE); resumable (checkpoint every ljc.CKPT_EVERY steps: u, t, k, adopted h, history)"""
+    import numpy as np
+    import jax
+    import jax.numpy as jnp
+    import ctx16
+    ctx16._paths()
+    import e6_core as C
+    from integrators.baseline import rk3 as RK
+
+    def ops_at(h):
+        S2 = copy.copy(cx.S)
+        S2.case, S2.num = copy.deepcopy(cx.S.case), copy.deepcopy(cx.S.num)
+        S2.h_rk3 = float(h)
+        o = C.Ops(S2)
+        if float(h) != 1.0:                             # as make_ctx / _ctx_at build the stepping operators
+            assert o.sc is not None, o.scalar_error
+            C.install_temperature_jvp(o.sc)
+        return o
+    ops1 = ops_at(1.0)                                  # the measuring operators (make_ctx / _ctx_at rule: dt 1.0)
+
+    def hmeas(u):
+        return ljc.H_FAC / ljc._power(ops1._jC, u)
+    sd = os.path.join(ljc.case_dir(root, label), "spinup", "adaptive_k%r" % float(kappa))
+    os.makedirs(sd, exist_ok=True)
+    pj, pu = os.path.join(sd, "ckpt.json"), os.path.join(sd, "ckpt.npy")
+    fj, fu = os.path.join(sd, "final.json"), os.path.join(sd, "final.npy")
+    key = dict(kappa_repr=repr(float(kappa)), t0_repr=repr(T0), chunk=SPIN_CHUNK, regrow=SPIN_REGROW, rule="adaptive v1",
+               case_sha256=hashlib.sha256(json.dumps(cx.S.case, sort_keys=True).encode()).hexdigest())
+    if os.path.exists(fj) and os.path.exists(fu):
+        try:
+            fin = json.load(open(fj, encoding="utf-8"))
+            if fin.get("key") == key and ljc.sha256_file(fu) == fin.get("sha256"):
+                say("%s adaptive spin-up: final state reused (%s)" % (label, fu))
+                return jnp.asarray(np.load(fu)), dict(fin["info"], reused=True)
+        except (OSError, ValueError, KeyError):
+            pass
+    k, t, u, hist, hb = 0, 0.0, cx.S.u, [], None
+    if os.path.exists(pj) and os.path.exists(pu):
+        try:
+            ck = json.load(open(pj, encoding="utf-8"))
+            if ck.get("key") == key and ljc.sha256_file(pu) == ck.get("sha256"):
+                k, t, hb, hist = int(ck["k"]), float(ck["t"]), float(ck["hb"]), list(ck["hist"])
+                u = jnp.asarray(np.load(pu))
+                say("%s adaptive spin-up: resumed at step %d, t %.6g" % (label, k, t))
+        except (OSError, ValueError, KeyError):
+            k, t, u, hist, hb = 0, 0.0, cx.S.u, [], None
+    t1 = time.perf_counter()
+    nreb = 0
+    hm = hmeas(u)
+    if hb is None or hm < hb or hm > SPIN_REGROW * hb:
+        hb = hm
+    step = RK.make_rk3(ops_at(hb)._f, jit=jax.jit)
+    hist.append(dict(k=k, t=t, h_meas=hm, h_adopted=hb, rebuilt=True))
+    clean, kc = u, k
+    while t < T0:
+        last = False
+        for _ in range(SPIN_CHUNK):
+            last = t + hb >= T0 * (1.0 - 1e-14)
+            dt = (T0 - t) if last else hb
+            u = step(u, dt)
+            t = T0 if last else t + dt
+            k += 1
+            if k % ljc.GUARD_EVERY == 0 or last:
+                if not bool(jnp.all(jnp.isfinite(u))):
+                    np.save(os.path.join(sd, "last_clean_step%07d.npy" % kc), np.asarray(clean))
+                    np.save(os.path.join(sd, "first_bad_step%07d.npy" % k), np.asarray(u))
+                    raise ljc.Refused("%s adaptive spin-up: non-finite at step %d (t %.6g); last clean step %d dumped"
+                                      % (label, k, t, kc))
+                clean, kc = u, k
+            if k % ljc.CKPT_EVERY == 0 and not last:
+                np.save(pu + ".tmp.npy", np.asarray(u))
+                os.replace(pu + ".tmp.npy", pu)
+                ljc.wjson(pj, dict(key=key, k=k, t=t, hb=hb, hist=hist, sha256=ljc.sha256_file(pu)))
+            if last:
+                break
+        if last:
+            break
+        hm = hmeas(u)
+        reb = hm < hb or hm > SPIN_REGROW * hb
+        if reb:
+            hb = hm
+            step = RK.make_rk3(ops_at(hb)._f, jit=jax.jit)
+            nreb += 1
+            say("%s adaptive spin-up: step %d, t %.6g / %r, h %.4g (%.0f s)" % (label, k, t, T0, hb,
+                                                                                time.perf_counter() - t1))
+        hist.append(dict(k=k, t=t, h_meas=hm, h_adopted=hb, rebuilt=reb))
+    jax.block_until_ready(u)
+    info = dict(kappa=float(kappa), n=k, t0=T0, h_first=hist[0]["h_meas"], h_last_measured=hist[-1]["h_meas"],
+                rebuilds=nreb, wall_s=time.perf_counter() - t1, guard_every=ljc.GUARD_EVERY, rule=SPIN_RULE,
+                history=hist, reused=False, dir=sd, deviation="adaptive step (Sanaa 16 Nov, cut (b)); ljc's rule is "
+                "the fixed step t0 / ceil(t0 / h_RK3(u(0)))")
+    np.save(fu + ".tmp.npy", np.asarray(u))
+    os.replace(fu + ".tmp.npy", fu)
+    ljc.wjson(fj, dict(key=key, sha256=ljc.sha256_file(fu), info=info))
+    say("%s adaptive spin-up: %d steps to t0 %r (h %.4g -> %.4g, %d rebuilds, %.0f s)" % (
+        label, k, T0, info["h_first"], info["h_last_measured"], nreb, info["wall_s"]))
+    return u, info
+
 def dry_opts():
     """cs.py dry: CS_DRY_T0_H (spin-up to t0 = this x h_RK3(u(0))) and CS_DRY_W (window, h_RK3); None in production"""
     t, w = os.environ.get("CS_DRY_T0_H"), os.environ.get("CS_DRY_W")
@@ -210,7 +337,7 @@ def setup(label, root):
         ljc.rung_table = rung_table_dry
         say("%s: DRY (t0 = %g h_RK3(u(0)), window %d h_RK3)" % (label, dry["t0_h"], dry["W"]))
     say("%s: kappa0 %r, h_RK3(u(0)) %.6g -> spin-up %d steps to t0 %r" % (label, k, h0, math.ceil(T0 / h0 - 1e-9), T0))
-    u, spin = spinup(root, label, cx, h0, k, T0)
+    u, spin = spinup_adaptive(root, label, cx, k, T0)
     chk = ljc.check_start(u, label + " spun-up start")
     gc.collect()
     cx2 = ljc._ctx_at(cx, u, T0)
@@ -232,7 +359,8 @@ def setup(label, root):
                    ljc._interp("TGC_64"), kappa0="FIXED by Sanaa's ruling (16 Nov); no calibration"),
                rules=dict(case="the %s setup verbatim except the conductivity coefficient (%s -> %r T^3)" % (
                    fd["parent"], k_parent, k), kappa0="fixed (Sanaa 16 Nov), no calibration",
-                   start="spin-up t 0 -> %r at kappa0 (spinup.rule); h_RK3 recomputed at the spun-up state" % T0,
+                   start="ADAPTIVE spin-up t 0 -> %r at kappa0 (spinup.rule; deviation from ljc's fixed step, Sanaa "
+                         "16 Nov); h_RK3 recomputed at the spun-up state" % T0,
                    window="W = round(%d x %r / h_RK3); 4 W > %g -> W = %d" % (fd["win"], fd["h_parent"], ljc.REF_CAP,
                                                                                ljc.REF_SHORT),
                    rungs=ljc.RUNG_WORDS,
@@ -340,6 +468,7 @@ def main(argv=None):
                 print(lab, c["flow"], repr(c["kappa0"]))
             return 0
         if a.cmd == "setup":
+            _peak_at_exit("setup:" + a.case)
             return setup(a.case, a.root)
         return hprobe(a)
     except ljc.Refused as ex:
