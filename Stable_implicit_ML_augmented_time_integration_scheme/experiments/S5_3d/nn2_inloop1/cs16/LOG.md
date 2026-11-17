@@ -137,3 +137,7 @@ or piece (rhem3 _piece_level at each fallback piece start, as the unified path c
 (h / h_last)^5, src last_full / last_piece; FALLBACK while none was ever accepted: the capped _piece_eref (self._fb), src
 capped_fallback; else none (floor only). Per piece: eref_pieces.csv (t0, h, src, e_piece, stop) + row v3_counters cs_src_*.
 Order floor -> reject -> theta (k >= 2), theta 0.1, D-based for HERMES, off = no hook. test_cs_eref.py 3/3.
+
+17 Nov -- Sanaa: cs16_S2 / cs16_K cancelled (coordinator). STAGE 2 as ONE job, 4 arms, mit_normal_gpu: cs8.py / cs8.slurm
+(gate = the Eref smoke TGV 0.2 N 20 / 65, HERM + HERMES, base / off / on; off != base -> no Eref arms; then 604 runs in one
+pool, 12 at a time, cap 0.07 = 3.34 GB >= 1.8 x 1.51 GB; tables; reports floor + Eref + 4 arms). KH rebuild not resubmitted.
