@@ -111,3 +111,7 @@ resuming from their newest checkpoints (0.0101: the k 5000 one -- no later check
 v2 checkpoints) and waiting for the main job's setup task of the same case to be over. The main job's given-up KH markers
 stay until it ends (else its scheduler would relaunch them under the old guard), then go to superseded_spinup_v1/.
 Tests: test_cs4.py 3/3, test_cs3.py 2/2, test_cs.py 5/5.
+
+17 Nov: table race closed (coordinator): cs5.py / cs5.slurm -- the kh2 job computes KH V2 tables only after the main job
+(CS_MAIN_JOB 29429010) is gone from squeue (the main job's table code cannot honour a lock without an edit); wp_table writes
+its json atomically (temp + os.replace) and a complete table is skipped. Pending 29437200 (cs4) replaced by cs5.
