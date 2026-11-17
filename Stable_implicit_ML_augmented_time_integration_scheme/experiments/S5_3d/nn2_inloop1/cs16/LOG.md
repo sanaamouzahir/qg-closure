@@ -57,7 +57,15 @@ SUBMITTED 16 Nov (Sanaa: mit_preemptable instead of mit_normal_gpu, same resourc
 ReqNodeNotAvail (reserved for maintenance), no start estimate.
 
 Job A 29411090 STARTED 21:03 (node3504; time limit 2:55 set by the coordinator before the 17 Nov maintenance; USR1 at
--600 s -> requeue). Preemption: mit_preemptable PreemptMode=REQUEUE, Requeue=1, GraceTime=0 -> requeued by the scheduler;
+-600 s -> requeue). Preemption: mit_preemptable PreemptMode=REQUEUE, Requeue=1 -> requeued by the scheduler; CORRECTION (coordinator):
+GraceTime 0 does NOT mean no time -- Slurm's KillWait (~30 s) still separates SIGTERM and SIGKILL (HERMES-long A,
+preempted 20:35:39, saved its restart states in ~17 s), so a TERM trap is worth having;
 finished tasks skipped (rc / outputs; ref and prices idempotent on their records), running ones resume from their
 checkpoints. cs2.slurm (+ TERM trap) and cs_progress.py (running progress record) deployed in s5_trees/26e36418 for
 later submissions / ticks; first tick 21:08 (all 10 builds running).
+
+cs2.slurm (bounded TERM path: children TERMed, at most 15 s wait, requeue; nothing saved in the trap, the tasks'
+checkpoints are periodic) is the script for EVERY requeue / resubmission. The running segment 29411090 still uses
+cs.slurm (a requeue reuses the job's own script), so after its USR1 requeue (~23:48): scancel the PENDING requeued job,
+update run_1/TREE.txt + CODE_SHA256.txt to the cs2 tree (stamps only; nothing of the run changes), resubmit with
+cs2.slurm (same resources, -p mit_preemptable, the coordinator's time limit), squeue first.

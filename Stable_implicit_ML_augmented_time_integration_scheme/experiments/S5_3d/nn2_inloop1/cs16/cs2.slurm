@@ -33,8 +33,13 @@ mark() { date > $RUN/done/phase_$1; }
 CH=""
 stop_requeue() {   # USR1 (time limit) or TERM (preemption / scancel): children stopped, finished tasks keep their rc files,
                    # running tasks resume from their own checkpoints (spin-up 5000 steps, reference 600 s); requeue once
+  # TERM (preemption): Slurm's KillWait (~30 s) follows -> the whole path is bounded to ~15 s.  Nothing is saved here:
+  # the tasks' own checkpoints are periodic (spin-up 5000 steps, reference 600 s); finished tasks keep rc / outputs.
+  # cs.py (the recorded PID in CH) TERMs its own task processes.
   echo "== $1 $(date): stop + requeue"; trap '' USR1 TERM
-  for p in $CH; do kill -TERM $p 2>/dev/null; done; wait
+  for p in $CH; do kill -TERM $p 2>/dev/null; done
+  for i in $(seq 15); do alive=0; for p in $CH; do kill -0 $p 2>/dev/null && alive=1; done; [ $alive = 0 ] && break; sleep 1; done
+  echo "== stopped after ${i}s $(date)"
   scontrol requeue $SLURM_JOB_ID 2>/dev/null || echo "== requeue refused (already requeued by the scheduler?)"; exit 0
 }
 trap 'stop_requeue USR1' USR1
