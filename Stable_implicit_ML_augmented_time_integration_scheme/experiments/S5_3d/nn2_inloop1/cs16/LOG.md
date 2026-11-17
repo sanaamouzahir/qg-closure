@@ -82,3 +82,21 @@ re-stamped to 7bac924b, resubmitted cs2.slurm mit_preemptable 6:00 as job 294289
 v1 outcomes: KH 0.0101 / 0.0502 / 0.075 blew up (t 1.027 / 0.613 / 0.516); their v2 resumes start from v1 checkpoints
 at k 5000 / 15000 / 20000 (0.075: only 900 steps before its blowup -> watch the recorded high-k fraction). KH 0.0336
 FINISHED under v1 (finite; setup complete, q probes ran on it): flagged, kept unless ruled otherwise.
+
+17 Nov 00:05 -- coordinator decisions on the KH spin-ups (cs_spinguard.py, cs3.py, cs3.slurm; additive):
+(1) Resume-point override (run_1/spinup_override.json): the spin-up keeps only its LATEST checkpoint, so no earlier one
+    exists; rule ">= 3000 steps before the blowup, else restart" -> KH 0.075 (k 20000 vs blowup 20900) and KH 0.0502
+    (k 15000 vs 17900) RESTART from u(0) under the v2 step (their v1 checkpoints moved to superseded_ckpt_v1/, kept).
+    KH 0.0101 resumes from k 5000 (4600 steps before its blowup at 9600).
+(2) KH 0.0336 cleanliness check (high-k energy fraction |k| > 24 per field rho, rho u, rho v, rho w, E):
+      0.0336 ckpt k 20000 (t 1.225): 7.6e-5 1.5e-6 1.7e-5 4.3e-3 5.4e-5
+      0.0336 final k 23387 (t 1.600): 1.3e-5 5.7e-6 1.4e-5 9.8e-3 1.9e-5   (max growth 3.8x rho u, 2.3x rho w; no 10x)
+      other KH states: 0.0101 ckpt k5000 max 8.9e-4; 0.0502 ckpt k15000 max 7.9e-3; 0.075 ckpt k20000 max 1.5e-2
+    -> comparable, no 10x growth: KH 0.0336 KEPT (built under the v1 step, finished finite; flagged).
+    Caveat: this fraction is a WEAK detector of the RK3 instability here: the last clean states 100 steps before each
+    blowup (0.0101 k9500 max 3.2e-3; 0.0502 k17800 9.8e-3; 0.075 k20800 1.9e-2) look like the earlier ones -- the
+    growth goes from invisible to non-finite within < 100 steps.
+(3) Hard guard on every KH spin-up: the high-k fraction at each 1000-step check; > 10x growth between consecutive
+    checks (values floored at 1e-4) -> the task stops, flagged, recorded in <spinup dir>/hf_guard.json. Given the caveat
+    above it may only catch slower growth; the finiteness guard (every 100 steps) stays.
+Tests: test_cs.py 5/5, test_cs3.py 2/2 (override moves once and keeps later v2 checkpoints; guard passes 4x, stops 100x).
