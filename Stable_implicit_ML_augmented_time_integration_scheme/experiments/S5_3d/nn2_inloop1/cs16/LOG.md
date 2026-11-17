@@ -69,3 +69,9 @@ checkpoints are periodic) is the script for EVERY requeue / resubmission. The ru
 cs.slurm (a requeue reuses the job's own script), so after its USR1 requeue (~23:48): scancel the PENDING requeued job,
 update run_1/TREE.txt + CODE_SHA256.txt to the cs2 tree (stamps only; nothing of the run changes), resubmit with
 cs2.slurm (same resources, -p mit_preemptable, the coordinator's time limit), squeue first.
+
+BUG FIX (coordinator-approved, 16 Nov ~22:15; INCIDENT_LOG): KH 0.0101's adaptive spin-up went non-finite at step 9600
+(t 1.027). The v1 step used ljc's real-axis RK3 factor 2.51; v2 steps at 0.9 x sqrt(3) / |lambda_max| (0.69x), recorded
+h_RK3 / window rule unchanged; KH spin-ups resume from their last clean v1 checkpoints. sqrt(3) vs 2.51 accounts for a
+factor 1.45 only: of the 1.91x gap between ljc's h rule and the parents' stored h, 1.91 / 1.45 = 1.32 remains UNEXPLAINED.
+Next segment (after the USR1 requeue ~23:48, start after maintenance): the new tree with cs2.slurm, --time 6:00.

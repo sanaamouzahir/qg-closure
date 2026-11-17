@@ -61,11 +61,44 @@ WARM_STEPS = 48 * 4                # sfc ref warm-up: 48 h_RK3 at h/4
 # operators (whose positivity flux limiter closes over dt) are rebuilt at the adopted h whenever the measured h falls
 # below it or exceeds it by more than SPIN_REGROW; the last step is shortened to land exactly on t0.
 SPIN_CHUNK, SPIN_REGROW = 1000, 1.10
+# BUG FIX (16 Nov, coordinator-approved; INCIDENT_LOG): the spin-up STEP uses RK3's worst-direction limit, the imaginary
+# axis sqrt(3), not ljc's real-axis 2.51: step = 0.9 x sqrt(3) / |lambda_max| = SPIN_STEP_FAC x ljc's h.  v1 (step = ljc's
+# h) blew up on KH 0.0101 at t 1.027 (job 29411090) once the spectrum turned convective.  The RECORDED h_RK3 and the
+# window rule stay ljc's (0.9 x 2.51 / |lambda_max|).
+SPIN_STEP_FAC = math.sqrt(3.0) / 2.51
+SPIN_RULE_V = "adaptive v2"
+SPIN_RULES_RESUMABLE = ("adaptive v1", "adaptive v2")
 SPIN_RULE = ("ADAPTIVE spin-up (Sanaa 16 Nov, cost cut (b); deviation from ljc's fixed-step rule): RK3 (rk3.make_rk3) "
              "on the PRODUCTION f from u(0) to t0; h_RK3 = 0.9 x 2.51 / |lambda_max(J(u))| (40 power iterations, seed "
              "7001, operators traced at dt 1.0) re-measured every %d steps; step = the adopted h (re-adopted, and the "
              "stepping operators rebuilt at it, when the measured h is below it or more than %g x it); last step "
-             "shortened to land on t0; finiteness guard every %d steps" % (SPIN_CHUNK, SPIN_REGROW, ljc.GUARD_EVERY))
+             "shortened to land on t0; finiteness guard every %d steps" % (SPIN_CHUNK, SPIN_REGROW, ljc.GUARD_EVERY)
+             + "; v2 (bug fix 16 Nov): the STEP = sqrt(3) / 2.51 x that h (RK3 imaginary-axis limit), the recorded h_RK3 "
+               "unchanged; a v1 checkpoint (the last clean one) is resumed")
+
+
+def ckpt_resumable(ck_key, key):
+    """pure: a checkpoint key is resumable under `key` when every field but the rule matches and its rule is v1 or v2"""
+    if not isinstance(ck_key, dict):
+        return False
+    a = {x: y for x, y in ck_key.items() if x != "rule"}
+    b = {x: y for x, y in key.items() if x != "rule"}
+    return a == b and ck_key.get("rule") in SPIN_RULES_RESUMABLE
+
+
+def hf_fraction(u, np, kcut=24):
+    """record only: the fraction of the state's fluctuation energy (per field, mean removed) in |k| > kcut (64^3 box)"""
+    a = np.asarray(u, dtype=np.float64)
+    n = a.shape[-1]
+    k1 = np.fft.fftfreq(n) * n
+    kx, ky, kz = np.meshgrid(k1, k1, k1, indexing="ij")
+    hi = np.sqrt(kx ** 2 + ky ** 2 + kz ** 2) > kcut
+    out = []
+    for f in a:
+        F = np.abs(np.fft.fftn(f - f.mean())) ** 2
+        tot = float(F.sum())
+        out.append(float(F[hi].sum()) / tot if tot > 0 else 0.0)
+    return out
 
 
 def _peak_at_exit(tag, every=5.0):
@@ -163,7 +196,7 @@ def spinup(root, label, cx, h0, kappa, T0):
     if os.path.exists(fj) and os.path.exists(fu):
         try:
             fin = json.load(open(fj, encoding="utf-8"))
-            if fin.get("key") == key and ljc.sha256_file(fu) == fin.get("sha256"):
+            if ckpt_resumable(fin.get("key"), key) and ljc.sha256_file(fu) == fin.get("sha256"):
                 say("%s spin-up: final state reused (%s)" % (label, fu))
                 return jnp.asarray(np.load(fu)), dict(fin["info"], reused=True)
         except (OSError, ValueError, KeyError):
@@ -203,7 +236,7 @@ def spinup(root, label, cx, h0, kappa, T0):
     return u, info
 
 
-def spinup_adaptive(root, label, cx, kappa, T0):
+def spinup_adaptive(root, label, cx, kappa, T0, max_steps=None):
     """the adaptive spin-up (SPIN_RULE); resumable (checkpoint every ljc.CKPT_EVERY steps: u, t, k, adopted h, history)"""
     import numpy as np
     import jax
@@ -224,13 +257,14 @@ def spinup_adaptive(root, label, cx, kappa, T0):
         return o
     ops1 = ops_at(1.0)                                  # the measuring operators (make_ctx / _ctx_at rule: dt 1.0)
 
-    def hmeas(u):
-        return ljc.H_FAC / ljc._power(ops1._jC, u)
+    def hmeas(u):                                       # ljc's h (recorded) and the v2 step
+        h = ljc.H_FAC / ljc._power(ops1._jC, u)
+        return h, h * SPIN_STEP_FAC
     sd = os.path.join(ljc.case_dir(root, label), "spinup", "adaptive_k%r" % float(kappa))
     os.makedirs(sd, exist_ok=True)
     pj, pu = os.path.join(sd, "ckpt.json"), os.path.join(sd, "ckpt.npy")
     fj, fu = os.path.join(sd, "final.json"), os.path.join(sd, "final.npy")
-    key = dict(kappa_repr=repr(float(kappa)), t0_repr=repr(T0), chunk=SPIN_CHUNK, regrow=SPIN_REGROW, rule="adaptive v1",
+    key = dict(kappa_repr=repr(float(kappa)), t0_repr=repr(T0), chunk=SPIN_CHUNK, regrow=SPIN_REGROW, rule=SPIN_RULE_V,
                case_sha256=hashlib.sha256(json.dumps(cx.S.case, sort_keys=True).encode()).hexdigest())
     if os.path.exists(fj) and os.path.exists(fu):
         try:
@@ -241,24 +275,36 @@ def spinup_adaptive(root, label, cx, kappa, T0):
         except (OSError, ValueError, KeyError):
             pass
     k, t, u, hist, hb = 0, 0.0, cx.S.u, [], None
+    resumed = None
     if os.path.exists(pj) and os.path.exists(pu):
         try:
             ck = json.load(open(pj, encoding="utf-8"))
-            if ck.get("key") == key and ljc.sha256_file(pu) == ck.get("sha256"):
-                k, t, hb, hist = int(ck["k"]), float(ck["t"]), float(ck["hb"]), list(ck["hist"])
+            if ckpt_resumable(ck.get("key"), key) and ljc.sha256_file(pu) == ck.get("sha256"):
+                k, t, hist = int(ck["k"]), float(ck["t"]), list(ck["hist"])
+                rule0 = ck["key"].get("rule")
+                hb = float(ck["hb"]) if rule0 == SPIN_RULE_V else None      # a v1 step is never re-used
                 u = jnp.asarray(np.load(pu))
-                say("%s adaptive spin-up: resumed at step %d, t %.6g" % (label, k, t))
+                if not bool(jnp.all(jnp.isfinite(u))):
+                    raise ValueError("checkpoint state not finite")
+                resumed = dict(k=k, t=t, from_rule=rule0, sha256=ck.get("sha256"),
+                               hf_fraction_k_gt_24=hf_fraction(u, np))
+                hist.append(dict(k=k, t=t, resumed_from=rule0, hf_fraction=resumed["hf_fraction_k_gt_24"]))
+                say("%s adaptive spin-up: resumed at step %d, t %.6g from a %s checkpoint (high-k energy fraction %s)"
+                    % (label, k, t, rule0, ["%.2e" % x for x in resumed["hf_fraction_k_gt_24"]]))
         except (OSError, ValueError, KeyError):
-            k, t, u, hist, hb = 0, 0.0, cx.S.u, [], None
+            k, t, u, hist, hb, resumed = 0, 0.0, cx.S.u, [], None, None
     t1 = time.perf_counter()
     nreb = 0
-    hm = hmeas(u)
+    hl, hm = hmeas(u)
     if hb is None or hm < hb or hm > SPIN_REGROW * hb:
         hb = hm
     step = RK.make_rk3(ops_at(hb)._f, jit=jax.jit)
-    hist.append(dict(k=k, t=t, h_meas=hm, h_adopted=hb, rebuilt=True))
+    hist.append(dict(k=k, t=t, h_ljc=hl, h_meas=hm, h_adopted=hb, rebuilt=True))
     clean, kc = u, k
+    k_start = k
     while t < T0:
+        if max_steps is not None and k - k_start >= max_steps:
+            raise StepCheckDone("%d steps from k %d: t %.6g, finite, step %.4g" % (k - k_start, k_start, t, hb))
         last = False
         for _ in range(SPIN_CHUNK):
             last = t + hb >= T0 * (1.0 - 1e-14)
@@ -277,11 +323,11 @@ def spinup_adaptive(root, label, cx, kappa, T0):
                 np.save(pu + ".tmp.npy", np.asarray(u))
                 os.replace(pu + ".tmp.npy", pu)
                 ljc.wjson(pj, dict(key=key, k=k, t=t, hb=hb, hist=hist, sha256=ljc.sha256_file(pu)))
-            if last:
+            if last or (max_steps is not None and k - k_start >= max_steps):
                 break
         if last:
             break
-        hm = hmeas(u)
+        hl, hm = hmeas(u)
         reb = hm < hb or hm > SPIN_REGROW * hb
         if reb:
             hb = hm
@@ -289,9 +335,10 @@ def spinup_adaptive(root, label, cx, kappa, T0):
             nreb += 1
             say("%s adaptive spin-up: step %d, t %.6g / %r, h %.4g (%.0f s)" % (label, k, t, T0, hb,
                                                                                 time.perf_counter() - t1))
-        hist.append(dict(k=k, t=t, h_meas=hm, h_adopted=hb, rebuilt=reb))
+        hist.append(dict(k=k, t=t, h_ljc=hl, h_meas=hm, h_adopted=hb, rebuilt=reb))
     jax.block_until_ready(u)
-    info = dict(kappa=float(kappa), n=k, t0=T0, h_first=hist[0]["h_meas"], h_last_measured=hist[-1]["h_meas"],
+    info = dict(kappa=float(kappa), n=k, t0=T0, h_first=hist[0].get("h_meas"), h_last_measured=hist[-1].get("h_meas"),
+                resumed=resumed, step_factor=SPIN_STEP_FAC,
                 rebuilds=nreb, wall_s=time.perf_counter() - t1, guard_every=ljc.GUARD_EVERY, rule=SPIN_RULE,
                 history=hist, reused=False, dir=sd, deviation="adaptive step (Sanaa 16 Nov, cut (b)); ljc's rule is "
                 "the fixed step t0 / ceil(t0 / h_RK3(u(0)))")
@@ -301,6 +348,26 @@ def spinup_adaptive(root, label, cx, kappa, T0):
     say("%s adaptive spin-up: %d steps to t0 %r (h %.4g -> %.4g, %d rebuilds, %.0f s)" % (
         label, k, T0, info["h_first"], info["h_last_measured"], nreb, info["wall_s"]))
     return u, info
+
+class StepCheckDone(Exception):
+    """spincheck: the requested number of steps ran (finite)"""
+
+
+def spincheck(label, root, steps):
+    """a short resume check of the adaptive spin-up from the checkpoint under root (no record written)"""
+    _stack()
+    ljc._jax()
+    extend([label])
+    c = CASES[label]
+    cx, files, words, case, parent, src = _ctx(root, label, c["kappa0"], "spincheck")
+    try:
+        spinup_adaptive(root, label, cx, c["kappa0"], FLOWS[c["flow"]]["t0"], max_steps=steps)
+    except StepCheckDone as ex:
+        say("spincheck %s: OK %s" % (label, ex))
+        return 0
+    say("spincheck %s: reached t0 within %d steps" % (label, steps))
+    return 0
+
 
 def dry_opts():
     """cs.py dry: CS_DRY_T0_H (spin-up to t0 = this x h_RK3(u(0))) and CS_DRY_W (window, h_RK3); None in production"""
@@ -474,12 +541,18 @@ def main(argv=None):
     h.add_argument("--dev", required=True)
     h.add_argument("--kappas", nargs="*", type=float, default=None)
     sp.add_parser("labels")
+    q = sp.add_parser("spincheck")
+    q.add_argument("--case", required=True)
+    q.add_argument("--root", required=True)
+    q.add_argument("--steps", type=int, default=200)
     a = ap.parse_args(argv)
     try:
         if a.cmd == "labels":
             for lab, c in CASES.items():
                 print(lab, c["flow"], repr(c["kappa0"]))
             return 0
+        if a.cmd == "spincheck":
+            return spincheck(a.case, a.root, a.steps)
         if a.cmd == "setup":
             _peak_at_exit("setup:" + a.case)
             return setup(a.case, a.root)
