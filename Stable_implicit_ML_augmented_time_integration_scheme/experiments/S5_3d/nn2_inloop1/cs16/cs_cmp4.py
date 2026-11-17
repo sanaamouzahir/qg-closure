@@ -30,6 +30,16 @@ def rcsv(p):
         return []
 
 
+def src_counts(d):
+    """the Eref runs' e_ref source counts per fallback piece (row v3_counters cs_src_*); floor-only runs: empty"""
+    import json
+    try:
+        v3 = json.load(open(os.path.join(d or "", "row.json"))).get("v3_counters") or {}
+    except (OSError, ValueError):
+        return {}
+    return {"src_" + k[7:]: v for k, v in v3.items() if k.startswith("cs_src_")}
+
+
 def piece_stats(d):
     R = rcsv(os.path.join(d or "", "pieces.csv"))
     kinds, npass = {}, []
@@ -53,7 +63,7 @@ def main(argv=None):
     for tree, suffix in ((out, ""), (os.path.join(out, "eref"), "+Eref")):
         for r in rcsv(os.path.join(tree, "report", "runs_all.csv")):
             if r.get("arm") in ("HERM", "HERMES"):
-                rows.append(dict(r, arm=r["arm"] + suffix, **piece_stats(r.get("dir"))))
+                rows.append(dict(r, arm=r["arm"] + suffix, **piece_stats(r.get("dir")), **src_counts(r.get("dir"))))
     eq = []
     for case in sorted(set(r["case"] for r in rows)):
         arms = {a: [r for r in rows if r["case"] == case and r["arm"] == a] for a in ARMS}
@@ -78,7 +88,8 @@ def main(argv=None):
             w.writerows(eq)
     cols = ("case", "N", "arm", "eps_scheme", "eps_rel_l2", "C_measured_nn", "C_arith_nn", "passes_per_step",
             "full_rejected", "n_full_attempts", "n_pieces", "pieces", "piece_theta", "piece_floor", "piece_other",
-            "passes_per_piece_mean", "passes_per_piece_max", "net_calls", "completed", "dir")
+            "passes_per_piece_mean", "passes_per_piece_max", "src_last_full", "src_last_piece", "src_capped_fallback",
+            "src_none", "net_calls", "completed", "dir")
     rows.sort(key=lambda r: (r["case"], int(float(r["N"])), ARMS.index(r["arm"])))
     with open(os.path.join(R, "runs_4arm.csv"), "w", newline="") as fh:
         w = csv.DictWriter(fh, cols, extrasaction="ignore")

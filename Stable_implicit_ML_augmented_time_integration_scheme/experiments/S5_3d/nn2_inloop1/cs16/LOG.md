@@ -131,3 +131,9 @@ KH 0.0336 N 40 57 80 113 160; TGV 0.1 / 0.2 N 20 26 33 46 65 92; TGV 0.252 / 0.3
 Eref follow-up job ready: cs7.py / cs7.slurm (runs in RUN/eref, same refs / tables), cs_cmp4.py (4-arm envelope at
 half decades 1e-3..1e-10, both norms, both pricings; runs_4arm.csv with piece stop kinds and passes per piece).
 Submission order (5 jobs now): smoke cs_erefsmoke.slurm when a slot frees -> check with the coordinator -> cs7.slurm.
+
+17 Nov -- RULING (Sanaa) on the Eref e_ref source: PRIMARY the most recent ACCEPTED estimate, full step (rhem3 _eref_acc)
+or piece (rhem3 _piece_level at each fallback piece start, as the unified path calls it, -> _e_last), e_piece = e_last
+(h / h_last)^5, src last_full / last_piece; FALLBACK while none was ever accepted: the capped _piece_eref (self._fb), src
+capped_fallback; else none (floor only). Per piece: eref_pieces.csv (t0, h, src, e_piece, stop) + row v3_counters cs_src_*.
+Order floor -> reject -> theta (k >= 2), theta 0.1, D-based for HERMES, off = no hook. test_cs_eref.py 3/3.

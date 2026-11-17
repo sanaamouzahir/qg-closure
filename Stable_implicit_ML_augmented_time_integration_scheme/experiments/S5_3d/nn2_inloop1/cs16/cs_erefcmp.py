@@ -39,6 +39,7 @@ def stats(d):
                 passes_per_piece_mean=(statistics.mean(np_) if np_ else None), passes_per_piece_max=max(np_, default=None),
                 cs_eref_none=v3.get("cs_eref_none"), cs_eref_some=v3.get("cs_eref_some"),
                 cs_piece_theta=v3.get("cs_piece_theta"), passes_total=sm.get("passes_total"),
+                src={k[7:]: v for k, v in v3.items() if k.startswith("cs_src_")},
                 full_rejected=sm.get("full_attempts_rejected"), n_full_attempts=sm.get("n_full_attempts"), rc=sm.get("rc"))
 
 
@@ -46,7 +47,7 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     smoke = argv[argv.index("--smoke") + 1]
     out, md = [], ["| arm | case | N | off == base | pieces off / on | e_ref none / some (on) | theta stops (on) | "
-                   "passes per piece off / on (mean, max) | stop kinds on |", "|" + "---|" * 9]
+                   "passes per piece off / on (mean, max) | stop kinds on | e_ref source counts (on) |", "|" + "---|" * 10]
     for d in sorted(glob.glob(os.path.join(smoke, "on", "*", "*", "N*"))):
         arm, case, N = d.split(os.sep)[-3], d.split(os.sep)[-2], int(d.split(os.sep)[-1][1:])
         rec = dict(arm=arm, case=case, N=N)
@@ -73,10 +74,10 @@ def main(argv=None):
         out.append(rec)
         if "on" in rec:
             f, n = rec["off"], rec["on"]
-            md.append("| %s | %s | %d | %s | %s / %s | %s / %s | %s | %.2f, %s / %.2f, %s | %s |" % (
+            md.append("| %s | %s | %d | %s | %s / %s | %s / %s | %s | %.2f, %s / %.2f, %s | %s | %s |" % (
                 arm, case, N, same, f["n_pieces"], n["n_pieces"], n["cs_eref_none"], n["cs_eref_some"],
                 n["cs_piece_theta"], f["passes_per_piece_mean"] or 0, f["passes_per_piece_max"],
-                n["passes_per_piece_mean"] or 0, n["passes_per_piece_max"], n["stop_kinds"]))
+                n["passes_per_piece_mean"] or 0, n["passes_per_piece_max"], n["stop_kinds"], n["src"]))
     json.dump(out, open(os.path.join(smoke, "eref_smoke.json"), "w"), indent=1)
     open(os.path.join(smoke, "eref_smoke.md"), "w").write("\n".join(md) + "\n")
     print("\n".join(md), flush=True)

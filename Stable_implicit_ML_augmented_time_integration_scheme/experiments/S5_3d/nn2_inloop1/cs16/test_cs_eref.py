@@ -20,10 +20,19 @@ def test_pure():
 
 
 class Fake:
+    """a scheme stand-in: decisions say 'no decision'; _piece_level returns a piece estimate when told to"""
     def __init__(self, kind="fallback"):
         self.v3cnt, self.floor_knobs, self._sub_kind = {}, {"piece_theta": 0.1}, kind
-        self._fb = {"e_ref": 1e-6, "dt_ref": 0.02}
-        self.seen = []
+        self._fb = {"e_ref": 1e-6, "dt_ref": 0.02}                 # the capped value (fallback source)
+        self._eref_acc, self._e_last, self._last_f0, self._last_Ndf0 = None, None, "f0", "Jf0"
+        self.next_level = None                                     # (e, s): the estimate _piece_level will produce
+        self.seen, self.levels = [], []
+
+    def _piece_level(self, t, u, f, Jf, h_est=None):
+        self.levels.append((t, f, Jf))
+        if self.next_level is not None:
+            self._e_last = (self.next_level[0], self.next_level[1], "piece")
+            self.next_level = None
 
     def _v3_decide(self, it, nd, nu, q, floor, e_ref=None):
         return (None, None)
@@ -37,24 +46,47 @@ class Fake:
         return u
 
 
-def test_install():
+def piece(s, t0=0.0, h=0.01):
+    return s._piece_v3("u0", t0, h, "u", 1, None, None, False, None, None)
+
+
+def test_sources():
     s = E.install(Fake())
-    s._piece_v3(0, 0, 0.01, "u", 1, None, None, False, None, None)
-    assert s.seen[-1] == (("stop", "theta"), ("stop", "theta"))
-    assert s.v3cnt["cs_piece_theta"] == 2 and s.v3cnt["cs_eref_some"] == 1 and s.v3cnt["cs_eref_none"] == 0
-    assert s._v3_decide(2, 1e-15, 1.0, 0.5, 3e-10) == (None, None)                   # outside a piece: unchanged
-    r = E.install(Fake(kind="ramp"))
-    r._piece_v3(0, 0, 0.01, "u", 1, None, None, False, None, None)
-    assert r.seen[-1] == ((None, None), (None, None)) and r.v3cnt["cs_eref_pieces"] == 0      # start ramp unchanged
+    piece(s)                                                       # nothing accepted yet: the capped fallback
+    assert s.cs_eref_log[-1]["src"] == "capped_fallback" and s.cs_eref_log[-1]["e_piece"] == 1e-6 * 0.5 ** 5
+    assert s.levels[-1] == (0.0, "f0", "Jf0")                     # rhem3's own _piece_level call at the piece start
+    s._eref_acc = (2e-6, 0.04)                                     # an accepted full step
+    piece(s, 0.1)
+    assert s.cs_eref_log[-1]["src"] == "last_full" and abs(s.cs_eref_log[-1]["e_piece"] - 2e-6 * 0.25 ** 5) < 1e-25
+    s.next_level = (3e-9, 0.005)                                   # an accepted piece's end estimate, more recent
+    piece(s, 0.2)
+    assert s.cs_eref_log[-1]["src"] == "last_piece" and abs(s.cs_eref_log[-1]["e_piece"] - 3e-9 * 2.0 ** 5) < 1e-20
+    piece(s, 0.21)                                                 # nothing new: still the piece estimate
+    assert s.cs_eref_log[-1]["src"] == "last_piece"
+    s._eref_acc = (4e-6, 0.04)                                     # a NEW accepted full step (new tuple): most recent
+    piece(s, 0.3)
+    assert s.cs_eref_log[-1]["src"] == "last_full"
+    assert s.v3cnt["cs_src_capped_fallback"] == 1 and s.v3cnt["cs_src_last_full"] == 2 and s.v3cnt["cs_src_last_piece"] == 2
+    assert s.seen[-1] == (("stop", "theta"), ("stop", "theta"))     # plain and net passes both get the theta test
+
+
+def test_none_and_ramp():
     n = Fake()
     n._fb = {"e_ref": None, "dt_ref": None, "e_ref_src": "none"}
-    E.install(n)._piece_v3(0, 0, 0.01, "u", 1, None, None, False, None, None)
-    assert n.seen[-1] == ((None, None), (None, None)) and n.v3cnt["cs_eref_none"] == 1      # no e_ref: floor only
+    piece(E.install(n))
+    assert n.cs_eref_log[-1]["src"] == "none" and n.seen[-1] == ((None, None), (None, None))
+    r = E.install(Fake(kind="ramp"))
+    piece(r)
+    assert r.v3cnt["cs_eref_pieces"] == 0 and r.levels == [] and r.seen[-1] == ((None, None), (None, None))
+    s = E.install(Fake())
+    assert s._v3_decide(2, 1e-15, 1.0, 0.5, 3e-10) == (None, None)  # outside a piece: unchanged
 
 
 if __name__ == "__main__":
     test_pure()
     print("ok test_pure")
-    test_install()
-    print("ok test_install")
-    print("2 tests passed")
+    test_sources()
+    print("ok test_sources")
+    test_none_and_ramp()
+    print("ok test_none_and_ramp")
+    print("3 tests passed")
