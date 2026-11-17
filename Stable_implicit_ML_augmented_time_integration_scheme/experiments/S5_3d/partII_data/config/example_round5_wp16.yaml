@@ -1,0 +1,370 @@
+# EXAMPLE configuration: the CURRENT state (round-5 champion net, the 16 Nov work-precision cases and ladders).
+# Every value the package uses is here (nothing is hard-coded in p2d/).  Values marked "<FILL ...>" are refused by
+# every stage that needs them.  YAML rule: write floats with a decimal point (1.0e-13, never 1e-13: PyYAML reads
+# 1e-13 as a STRING; the package casts explicitly, but keep the rule).
+# Paths are the ORCD scratch locations named in partII_inventory_20261117/INVENTORY.md.
+
+campaign:
+  tag: r5wp16
+  date: auto                                   # yyyymmdd or auto (UTC today)
+  results_root: /orcd/scratch/orcd/010/sanaamz/inloop1/partII/results
+  seed: 0                                      # every random choice (kNN sampling / probe, GBT, shell step choice)
+
+code:
+  tree_root: "<FILL: deployed tree, /home/sanaamz/s5_trees/<commit>/Stable_implicit_ML_augmented_time_integration_scheme>"
+  commit: auto                                 # or the 40-hex commit the tree must be at (refused if different)
+  python: /home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
+  module_dirs:                                 # relative to tree_root, searched after it (wp_solver's order)
+    - experiments/S5_3d/nn2_inloop1/wp16
+    - experiments/S5_3d/nn2_inloop1/round2
+    - experiments/S5_3d/nn2_inloop1/code
+    - experiments/S5_3d/nn2_netonoff/code
+    - experiments/S5_3d/nn2_lock2/code
+    - experiments/S5_3d/nn2_retrain_v2/code
+    - experiments/S5_3d/nn2_data_v3/code
+    - experiments/S5_3d/g10p_test/code
+    - experiments/S5_3d/halves_fullT_vs_ark3/code
+    - experiments/S5_3d/nn12_job/code
+    - experiments/S5_3d/lowq_recost/code
+    - experiments/S5_3d/code
+  modules:                                     # role -> module (wiring.CONTRACT lists what is called on each)
+    rhem3: integrators.scheme.rhem3
+    rhem4: integrators.scheme.rhem4
+    rhem5: integrators.scheme.rhem5
+    ledger: integrators.tools.ledger3d
+    features: ml3d.g7.features
+    models: ml3d.g7.models
+    nof_core: nof_core
+    nof: nof
+    il_gen: il_gen
+    il_gen_nocap: il_gen_nocap
+    il_net: il_net
+    nzm: nzm
+    wp_solver: wp_solver
+    wp_solvek: wp_solvek
+    wp_report: wp_report
+    wp_report6: wp_report6
+    wp_cmp: wp_cmp
+    il_train: il_train
+    il_train2: il_train2
+    il_train3: il_train3
+    n2v2_train: n2v2_train
+    il2_select: il2_select
+    trace_pool: trace_pool
+    g10p: g10p
+  cmp_runner: experiments/S5_3d/nn2_inloop1/wp16/wp_cmp.py
+
+solver:
+  preset: g10p
+  stop_reads: D
+  window_h_rk3: 2000
+  env:                                         # set in every solver process BEFORE the production imports
+    S5_SOLVE_TOL: "1e-12"
+    S5_PIECE_FLOOR: "1e-9"
+  run_env:
+    IL_REC_OFF: "1"                            # recording off (= the wp16 / in-loop eval commands)
+  wp_flags: ["--no-save", "--no-eps"]
+  methods:
+    HERM: {wp_who: HERM, wp_arm: plain}
+    HERMES: {wp_who: HERMES, wp_arm: IL2, net: r5_champion_zm}
+  carried_state: [_ws, _v3_eref, _q_meas, _eref_acc, _e_last, _eref_last, _levels, _skip, _crate_measured]
+  norm_identity_tol: 1.0e-10
+
+cases:
+  - name: KHr_64
+    grid_n: 64
+    family: 3d
+    mem_class: solver64
+    ladder_N: [20, 40, 80, 160, 320, 640, 1280]
+    price_table:
+      main_json: /orcd/scratch/orcd/010/sanaamz/inloop1/wp16/run_1/tables/KHr_64__main.json
+      rungs_json: /orcd/scratch/orcd/010/sanaamz/inloop1/wp16/run_1/tables/KHr_64__rungs.json
+      agree_json: /orcd/scratch/orcd/010/sanaamz/inloop1/wp16/run_1/tables/agree.json
+  - name: TGVL_64
+    grid_n: 64
+    family: 3d
+    mem_class: solver64
+    ladder_N: [20, 33, 65, 130, 260, 520, 1040]
+    price_table:
+      main_json: /orcd/scratch/orcd/010/sanaamz/inloop1/wp16/run_1/tables/TGVL_64__main.json
+      rungs_json: /orcd/scratch/orcd/010/sanaamz/inloop1/wp16/run_1/tables/TGVL_64__rungs.json
+      agree_json: /orcd/scratch/orcd/010/sanaamz/inloop1/wp16/run_1/tables/agree.json
+  - name: KHr_128
+    grid_n: 128
+    family: 3d
+    mem_class: solver128
+    ladder_N: ["<FILL: N with CFL_a matched to the 64^3 run>"]
+    price_table:
+      main_json: "<FILL: a 128^3 V2 component table (wp_table.py on KHr_128)>"
+
+nets:
+  - name: r5_champion_zm
+    dir: /orcd/scratch/orcd/010/sanaamz/inloop1/round2/stage/champ_r5_b8x64/model_zm
+    weights_sha256: 6ae0b75c767a6add4cad07e85a5fa96330e4f64929b6dd5bc6b8f6f766cb4364
+  - name: n2lin_zm
+    dir: "<FILL: the N2lin retrain's selected checkpoint, _zm dir (p9-retrain + selection)>"
+    weights_sha256: "<FILL>"
+  - name: nodt_zm
+    dir: "<FILL: the noDt retrain's selected checkpoint, _zm dir>"
+    weights_sha256: "<FILL>"
+
+pricing:
+  exclude_components: [start]                  # start ramp excluded (spec 2); feature builds / bookkeeping: wp_report
+  solve_family_method: hermes                  # wp_report.FIT_OF family of the HERM / HERMES shifted solves
+  net_prices:                                  # f-eq per call, MEASURED (projection included); the table's own
+    KHr_64:                                    # nn_net key (nn[b8x64_ep20]) is priced from the table itself
+      "nn[omegaML]": "<FILL: measured f-eq per omegaML call>"
+      "nn[knn16]": "<FILL: measured f-eq per kNN call>"
+    TGVL_64:
+      "nn[omegaML]": "<FILL: measured f-eq per omegaML call>"
+      "nn[knn16]": "<FILL: measured f-eq per kNN call>"
+
+variants:
+  HERM:
+    scheme_class: "integrators.scheme.rhem3:RHEM3"
+    run_as: HERM
+    rules: [R-std]
+    expect_scheme_options_json: /orcd/scratch/orcd/010/sanaamz/inloop1/wp16/run_1/solver/HERM/KHr_64/N0080/plain/row.json
+  HERMES:
+    scheme_class: "integrators.scheme.rhem5:RHEM5"
+    arm: IL2                                   # nof_core.DIAG_ARMS['IL2'] as il_gen_nocap registers it (no-cap gate)
+    arm_module: il_gen_nocap
+    net: r5_champion_zm
+    run_as: HERMES
+    provider: {kind: net}
+    rules: [R-std]
+    expect_scheme_options_json: /orcd/scratch/orcd/010/sanaamz/inloop1/wp16/run_1/solver/HERMES/KHr_64/N0080/IL2/row.json
+  Aitken:   {like: HERMES, provider: {kind: aitken, clip: [-10.0, 10.0]}, rules: [R-std, R-acc]}
+  AA1_b1:   {like: HERMES, provider: {kind: anderson, m: 1, beta: 1.0, cond_max: 1.0e8}, rules: [R-std, R-acc]}
+  AA2_b1:   {like: HERMES, provider: {kind: anderson, m: 2, beta: 1.0, cond_max: 1.0e8}, rules: [R-std, R-acc]}
+  AA3_b1:   {like: HERMES, provider: {kind: anderson, m: 3, beta: 1.0, cond_max: 1.0e8}, rules: [R-std, R-acc]}
+  AA1_b0:   {like: HERMES, provider: {kind: anderson, m: 1, beta: 0.0, cond_max: 1.0e8}, rules: [R-std, R-acc]}
+  AA2_b0:   {like: HERMES, provider: {kind: anderson, m: 2, beta: 0.0, cond_max: 1.0e8}, rules: [R-std, R-acc]}
+  AA3_b0:   {like: HERMES, provider: {kind: anderson, m: 3, beta: 0.0, cond_max: 1.0e8}, rules: [R-std, R-acc]}
+  alt2:     {like: HERMES, provider: {kind: schedule, every: 2}}
+  alt3:     {like: HERMES, provider: {kind: schedule, every: 3}}
+  omegaML:
+    like: HERMES
+    provider: {kind: omega_ml, model_path: /orcd/scratch/orcd/010/sanaamz/inloop1/partII/models/omegaML.pkl,
+               model_sha256: "<FILL: written by p9-fit (model .json)>", price_key: "nn[omegaML]"}
+    rules: [R-std, R-acc]
+  kNN:
+    like: HERMES
+    provider: {kind: knn, model_path: /orcd/scratch/orcd/010/sanaamz/inloop1/partII/models/knn16.pkl,
+               model_sha256: "<FILL: written by p9-fit>", price_key: "nn[knn16]", projection: true}
+  N2lin:    {like: HERMES, net: n2lin_zm, net_activation: identity}
+  noDt:     {like: HERMES, net: nodt_zm, drop_channels: ["log10 h (std)"]}
+  HERMES128: {like: HERMES}
+
+protocols:
+  same_state:
+    include: [P2, P3, P4, P5, P6, P7, P16]     # the same-state campaign (ruling 3: after the converters)
+    mem_class_hook: solver64_hook              # a hooked reference run (shadow schemes + Newton) has its own peak
+  P1:
+    cases: [KHr_64, TGVL_64]
+    methods: [HERM, HERMES]
+    reference_method: HERM
+  P2:
+    # FIRST pass (ruling 3): the reference and the deployed net.  The variant pass after p9-fit / p9-retrain:
+    #   run.py p3 --config ... --set 'protocols.P2.variants=["HERM","HERMES","Aitken","omegaML","AA1_b1","AA2_b1",
+    #   "AA3_b1","AA1_b0","AA2_b0","AA3_b0","kNN","N2lin","alt2","alt3","noDt"]'
+    variants: [HERM, HERMES]
+    sdiag: {every: 10, include_rejected: true}
+    selfcheck: {case: KHr_64, N: 80, steps: 20, mem_class: probe}   # its row.json peak sets solver64_hook
+  P3:
+    racc_variants: [Aitken, omegaML, AA1_b1, AA2_b1, AA3_b1, AA1_b0, AA2_b0, AA3_b0]
+  P4:
+    newton: {tol: 1.0e-13, maxit: 20, gmres_rtol: 1.0e-8, flag_above: 1.0e-12}
+    scheme_overrides: {jf: exact}              # the Newton scheme only (net-free, its own ledger)
+    halves_opts: {member_only: "on", fallback_schedule: halves}
+  P5:
+    eps_min: 3.0e-13
+    cap: 200
+    grids: [64]
+    variants: [HERM, HERMES, AA2_b1]
+    precheck: {case: KHr_64, N: 80, step: 10, variants: [HERM]}
+    proceed_if_unreachable: false              # only main may set true (a deviation: logged)
+  P6:
+    rejected_every: 3
+    accepted_per_run: 10
+    variants: [HERMES, HERMES128]
+  P7:
+    m_max: 8
+  P8:
+    cases: [KHr_128]
+    N: {KHr_128: "<FILL: the 128^3 rung, CFL_a matched to the 64^3 run>"}
+    variants: [HERM, HERMES128]
+    trajectory_methods: [HERMES]
+    reference_record_json: ["<FILL: run_ltj2-style 128^3 reference record (hfa.load_ref) for KHr_128>"]
+    env: {G10P_SRC_OUT: "<FILL: the 128^3 reference OUT>", G10P_SRC_WORK: "<FILL: the 128^3 reference WORK>"}
+  P9:
+    deployed_net: r5_champion_zm
+    omegaML:
+      model_path: /orcd/scratch/orcd/010/sanaamz/inloop1/partII/models/omegaML.pkl
+      params: {n_estimators: 400, max_depth: 3, learning_rate: 0.05, subsample: 0.8}
+    kNN:
+      model_path: /orcd/scratch/orcd/010/sanaamz/inloop1/partII/models/knn16.pkl
+      n_points: 1000000
+      k: 16
+      bandwidth_probe: 20000
+  P10:
+    cases: [KHr_64, TGVL_64]
+    variants: [HERM, HERMES, Aitken, omegaML, AA1_b1, AA2_b1, AA3_b1, AA1_b0, AA2_b0, AA3_b0, kNN, N2lin, alt2, alt3, noDt]
+    targets: [1.0e-8, 1.0e-10]
+    norms:
+      - {column: eps_T_scheme, label: scheme norm}
+      - {column: eps_T_rel, label: relative l2}
+    extra_runs_csv: []                         # runs-schema CSVs of runs made elsewhere (e.g. 1-D on mseas)
+  P11:
+    warm_start_definition_file: "<FILL: the ark-warmstart-20261109 definition text (ltj D11 611337bb), copied to LOG.md>"
+    mem_class: cmp64
+    plan_globals: {window: 2000, flows: [KHr_64, TGVL_64], eps_floor: {KHr_64: 4.0e-11, TGVL_64: 6.5e-11},
+                   ladder_factor: 1.5, n_cap: 8000}
+    tasks:                                     # INVENTORY D10 gap: ARK3 to 1e-10 both starts, ARK4 warm to 1e-10
+      - {scheme: ark3, variant: warm, case: KHr_64, Ns: [1000, 1500, 2000, 2560]}
+      - {scheme: ark3, variant: cold, case: KHr_64, Ns: [1000, 1500, 2000, 2560]}
+      - {scheme: ark3, variant: warm, case: TGVL_64, Ns: [900, 1200, 1635]}
+      - {scheme: ark3, variant: cold, case: TGVL_64, Ns: [900, 1200, 1635]}
+      - {scheme: ark4, variant: warm, case: KHr_64, Ns: [400, 500, 595]}
+      - {scheme: ark4, variant: warm, case: TGVL_64, Ns: [380, 450, 531]}
+  P12:
+    unavailable_note: "Phase A (INVENTORY.md D11): no deployed 3-D NN1 model file on ORCD inloop1, the pool S5_3d tree or any branch; only 1-D NN1 nets exist (mseas models/n1_s1_*)."
+  P14:
+    data_runs: []                              # [{name, round, case, N, row_json}] (row.json ledgers, re-priced on V2)
+    training_stages:
+      - {name: round1_stage4a, round: "1", n_epochs: 20, n_records: 6281, source: "converted:INVENTORY.md D13"}
+      - {name: round1_stage4b, round: "1", n_epochs: 40, n_records: 6281, source: "converted:INVENTORY.md D13"}
+      - {name: round5_b8x64, round: "5", n_epochs: 20, n_records: 6281, source: "converted:inloop_round5 train_b8x64.log"}
+    cfb:
+      case: KHr_64
+      net: r5_champion_zm
+      record_path: "<FILL: one in-loop record r_000.npz (stage2/records/...)>"
+      q_input: clean
+      target_column: y_fd_tight
+      reps: 50
+      warmup: 5
+      mem_class: cfb
+  P15:
+    sources:
+      - {kind: selection_csv, round: "5", path: /orcd/scratch/orcd/010/sanaamz/inloop1/round2/run_5/select/selection.csv,
+         train_dir: /orcd/scratch/orcd/010/sanaamz/inloop1/round2/run_5/train}
+      - {kind: train_csv, round: "4", path: /orcd/scratch/orcd/010/sanaamz/inloop1/round2/run_4/report/train.csv}
+      - {kind: train_csv, round: "2", path: /orcd/scratch/orcd/010/sanaamz/inloop1/round2/run_A/report/train.csv}
+    sel_runs: ["KHr_64:240", "TGVL_64:195"]
+    net_method: HERMES
+    parent_net: r5_champion_zm
+  P16:
+    save_every: 5
+    from_stage: same_state
+    pairs: [{kind: herm_vs_hermes, ref: HERM, other: HERMES}]
+
+records:
+  env:                                         # the loss-E solver weights (n2v2_train.solver_weights: pinned files)
+    N2V2_SOLVER_WEIGHTS: /orcd/scratch/orcd/010/sanaamz/inloop1/round2/stage/solver_weights
+    N2V2_SOLVER_WEIGHTS_SHA256: "KHr_64=d1ca77326735ad95f0d66c39f293b3104ac28812b4f5c469d62fca6f03bd2a43,TGVL_64=bad6b361820cdea8df482a3c8ef185d8aebcd8a41fb95e101a242867e9f38b1a"
+  roots_out: [/orcd/scratch/orcd/010/sanaamz/inloop1/ool_copy/trainer_root/out]
+  roots_loop: [/orcd/scratch/orcd/010/sanaamz/inloop1/run_1/stage2/records]
+  column: y_fd_tight
+  select_every: 5
+  select_offset: 0
+  ool_filter: round1
+  q_input: clean
+  q_in_keys: [q_in_net, q_in, q_clean]         # P13 q_in: the first present (before log10 and the 1e-3 clip)
+  sets:
+    - {name: out_of_loop, roots: [/orcd/scratch/orcd/010/sanaamz/inloop1/ool_copy/trainer_root/out]}
+    - {name: in_loop_r1, roots: [/orcd/scratch/orcd/010/sanaamz/inloop1/run_1/stage2/records]}
+  ustar_roots: [/orcd/scratch/orcd/010/sanaamz/inloop1/run_1/stage2/records]
+
+retrain:
+  variants: [N2lin, noDt]
+  entry_role: il_train2
+  preload_roles: [il_train3]                   # its GPU smoke of the band-term path (round-6 entry)
+  mem_class: train
+  common:
+    env:                                       # the round-5 recipe (round2/run_5 variants.txt + il2_env.sh)
+      IL2_ROOT: /orcd/scratch/orcd/010/sanaamz/inloop1/round2
+      IL2_PARENT: "<FILL: warm parent of the retrain (main to decide: the round-5 parent, or a full chain)>"
+      IL2_PARENT_SHA256: "<FILL>"
+      IL2_PARENT_ZM_SHA256: "<FILL>"
+      IL_RECORDS_OUT: /orcd/scratch/orcd/010/sanaamz/inloop1/ool_copy/trainer_root/out
+      IL_RECORDS_LOOP: /orcd/scratch/orcd/010/sanaamz/inloop1/run_1/stage2/records
+      IL_OOL_FILTER: round1
+      IL2_MEMMAP_REUSE: /orcd/scratch/orcd/010/sanaamz/inloop1/run_1/stage4/_memmap/fit
+      IL2_MEMMAP: /orcd/scratch/orcd/010/sanaamz/inloop1/partII/memmap
+      N2V2_SOLVER_WEIGHTS: /orcd/scratch/orcd/010/sanaamz/inloop1/round2/stage/solver_weights
+      N2V2_SOLVER_WEIGHTS_SHA256: "KHr_64=d1ca77326735ad95f0d66c39f293b3104ac28812b4f5c469d62fca6f03bd2a43,TGVL_64=bad6b361820cdea8df482a3c8ef185d8aebcd8a41fb95e101a242867e9f38b1a"
+      N2V2_LOSS: E
+      N2V2_FIT_PATH: overlap
+      IL_SELECT_EVERY: "5"
+      IL_SELECT_OFFSET: "0"
+      IL2_WRULE: base
+      IL2_SELECT: base
+      IL_LR: "2e-4"
+      IL_EPOCHS: "20"
+      IL2_SEED: "0"
+      IL2_FIT_LOSS: plain
+      IL2_BAND: "8:64"
+      IL2_CKPT_EVERY: "5"
+      IL_VCHUNK: "32"
+      IL_OUT: /orcd/scratch/orcd/010/sanaamz/inloop1/partII/retrain/train
+  N2lin:
+    env: {IL_NAME: n2lin, IL_DONE: /orcd/scratch/orcd/010/sanaamz/inloop1/partII/retrain/train/n2lin/DONE.json}
+  noDt:
+    env: {IL_NAME: nodt, IL_DONE: /orcd/scratch/orcd/010/sanaamz/inloop1/partII/retrain/train/nodt/DONE.json}
+
+converters:
+  wp16:
+    root: /orcd/scratch/orcd/010/sanaamz/inloop1/wp16/run_1
+    runs_all_csv: /orcd/scratch/orcd/010/sanaamz/inloop1/wp16/run_1/report/runs_all.csv
+    cases: [KHr_64, TGVL_64]
+    methods: {HERM: plain, HERMES: IL2}
+    passes_for: [HERM, HERMES]
+
+collect:
+  include_smoke: false
+
+assemble:
+  stage_order: [convert_wp16, collect, p2_selfcheck, p5_precheck, p10_envelope, p13, p14, p15, p16]
+
+resources:
+  gpu_mem_gb: 46.0                             # L40S usable
+  cap_factor: 1.8                              # cap >= 1.8 x the measured peak (refused below)
+  peaks_gb:                                    # MEASURED peaks per memory class (wp16 row.json peak_bytes ~1.5 GB / run)
+    solver64: 1.6
+    solver64_hook: "<FILL: measured peak of a hooked reference run (p2-selfcheck LOG line)>"
+    probe: 8.0                                 # a deliberately generous cap for the two one-off probe runs
+    solver128: "<FILL: measured 128^3 peak>"
+    cmp64: "<FILL: measured comparator peak (wp16 log)>"
+    train: "<FILL: measured il_train2 peak (round-5 log)>"
+    cfb: "<FILL: measured>"
+  cpu_workers: 4
+  max_tries: 2
+  stop_timeout_s: 120
+
+slurm:
+  partition: mit_normal_gpu
+  gres: "gpu:l40s:1"
+  time: "06:00:00"
+  cpus: 16
+  mem: 160G
+  exclude: [node3006, node4207, node4203, node4106, node1319, node3509, node3402, node3511, node4200, node4204, node1600,
+            node3205, node3505, node3512]
+  signal_lead_s: 600
+  stop_timeout_s: 180
+  env_file: "<FILL: the campaign's env file (round2/il2_env.sh pattern; example config/partII_env.example.sh)>"
+  trace_pool: "<FILL: <tree>/experiments/S5_3d/nn2_inloop1/round2/trace_pool.py>"
+  trace_trees: ["<FILL: the deployed tree>", "<FILL: S5_EXPERIMENTS overlay>"]
+  gpu_check: L40S
+  log_dir: /orcd/scratch/orcd/010/sanaamz/inloop1/partII/log
+  job_name_prefix: p2_
+  stages:
+    p13: {gres: "gpu:0", time: "04:00:00"}
+
+schema:
+  override_file: null                          # Section 6 headers when they arrive: {table: [[col, type, nullable]]}
+
+validate:
+  children_per_rejection: 2                    # the halves fallback: two children per rejected attempt / piece
+  replay_variant: HERM
+  racc_variants: [Aitken, omegaML, AA1_b1, AA2_b1, AA3_b1, AA1_b0, AA2_b0, AA3_b0]
+  verdict_words: [better, worse, good, bad, wins, loses, beats, superior, inferior]

@@ -1,0 +1,110 @@
+# PLACEHOLDER configuration for the real campaign: the ROUND-6 net and the conduction-sweep cases, after
+#   (1) the kappa0 conduction sweep has finished, (2) in-loop round 6 has finished, (3) the sweep has been rerun with
+#   the round-6 net (ruling 4).  Until every <FILL> below is filled, every stage that needs one is REFUSED.
+# It extends the round-5 example (every other value, e.g. solver settings, protocols, resources, is inherited);
+# lists and scalars given here REPLACE the example's.
+
+extends: example_round5_wp16.yaml
+
+campaign:
+  tag: r6sweep
+
+nets:
+  - name: r6_champion_zm
+    dir: "<FILL: round-6 selected checkpoint, stamped zero-mean dir (round2/run_6/train/models/<v>_zm)>"
+    weights_sha256: "<FILL: its weights.pkl sha256>"
+  - name: n2lin_zm
+    dir: "<FILL: N2lin retrain (round-6 recipe) _zm dir>"
+    weights_sha256: "<FILL>"
+  - name: nodt_zm
+    dir: "<FILL: noDt retrain (round-6 recipe) _zm dir>"
+    weights_sha256: "<FILL>"
+
+solver:
+  methods:
+    HERM: {wp_who: HERM, wp_arm: plain}
+    HERMES: {wp_who: HERMES, wp_arm: IL2, net: r6_champion_zm}
+
+variants:
+  HERMES:
+    scheme_class: "integrators.scheme.rhem5:RHEM5"
+    arm: IL2
+    arm_module: il_gen_nocap
+    net: r6_champion_zm
+    run_as: HERMES
+    provider: {kind: net}
+    rules: [R-std]
+    expect_scheme_options_json: "<FILL: a round-6 sweep HERMES row.json (production run of the rerun sweep)>"
+
+cases:
+  # the conduction-sweep cases as rerun with the round-6 net (cs16 stage 2): one entry per case, its ladder and its
+  # V2 table.  Names / kappa0 values are those of the sweep (INVENTORY S5: TGV kappa0 0.1 0.2 0.252 0.317 0.4 0.8;
+  # KH 0.0101 0.0336 0.0502 0.075), but the case names, ladders and tables come from the rerun: FILL them.
+  - name: "<FILL: sweep case 1 (e.g. the TGV kappa0 case name of cs16)>"
+    grid_n: 64
+    family: 3d
+    mem_class: solver64
+    ladder_N: ["<FILL: the rerun sweep's ladder>"]
+    price_table:
+      main_json: "<FILL: cs16 prices/<case>__main.json>"
+      rungs_json: "<FILL>"
+      agree_json: "<FILL>"
+  - name: KHr_64
+    grid_n: 64
+    family: 3d
+    mem_class: solver64
+    ladder_N: [20, 40, 80, 160, 320, 640, 1280]
+    price_table:
+      main_json: "<FILL: the V2 table measured with the round-6 net price (or the wp16 table + net_prices)>"
+  - name: TGVL_64
+    grid_n: 64
+    family: 3d
+    mem_class: solver64
+    ladder_N: [20, 33, 65, 130, 260, 520, 1040]
+    price_table:
+      main_json: "<FILL: as above>"
+
+pricing:
+  net_prices:
+    KHr_64:
+      "nn[<FILL: round-6 net name>]": "<FILL: measured f-eq per call, projection included>"
+      "nn[omegaML]": "<FILL>"
+      "nn[knn16]": "<FILL>"
+
+protocols:
+  P1:
+    cases: ["<FILL: the sweep cases to run (and KHr_64 / TGVL_64 if wanted)>"]
+    methods: [HERM, HERMES]
+    reference_method: HERM
+  P9:
+    deployed_net: r6_champion_zm
+    omegaML:
+      model_path: "<FILL: models/omegaML_r6.pkl>"
+      params: {n_estimators: 400, max_depth: 3, learning_rate: 0.05, subsample: 0.8}
+    kNN:
+      model_path: "<FILL: models/knn16_r6.pkl>"
+      n_points: 1000000
+      k: 16
+      bandwidth_probe: 20000
+  P10:
+    cases: ["<FILL: every case of the cost tables (3-D here; 1-D runs through extra_runs_csv)>"]
+  P15:
+    sources:
+      - {kind: selection_csv, round: "6", path: "<FILL: round2/run_6/select/selection.csv>",
+         train_dir: "<FILL: round2/run_6/train>"}
+      - {kind: selection_csv, round: "5", path: /orcd/scratch/orcd/010/sanaamz/inloop1/round2/run_5/select/selection.csv,
+         train_dir: /orcd/scratch/orcd/010/sanaamz/inloop1/round2/run_5/train}
+    parent_net: r6_champion_zm
+
+retrain:
+  common:
+    env:
+      IL2_PARENT: "<FILL: the round-6 warm parent>"
+      IL2_PARENT_SHA256: "<FILL>"
+      IL2_PARENT_ZM_SHA256: "<FILL>"
+
+converters:
+  wp16:
+    root: "<FILL: the rerun sweep's run folder (wp16 layout: solver/<method>/<case>/N####/<arm>)>"
+    runs_all_csv: "<FILL: its report/runs_all.csv>"
+    cases: ["<FILL: the sweep cases>"]

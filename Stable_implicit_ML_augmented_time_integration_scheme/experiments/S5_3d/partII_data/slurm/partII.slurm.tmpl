@@ -1,0 +1,43 @@
+#!/bin/bash
+#SBATCH -p @PARTITION@
+#SBATCH --gres=@GRES@
+#SBATCH --exclude=@EXCLUDE@
+#SBATCH -c @CPUS@
+#SBATCH --mem=@MEM@
+#SBATCH --time=@TIME@
+#SBATCH --requeue
+#SBATCH --signal=B:USR1@@SIGNAL_LEAD@
+#SBATCH -J @JOB_NAME@
+#SBATCH -o @LOG_DIR@/@JOB_NAME@.%j.log
+#SBATCH --open-mode=append
+# Part II data package: ONE stage (@STAGE@), every value from the config (rendered by p2d.slurm; TEMPLATE, nothing
+# here is submitted by the package).  Startup reads no /orcd/pool: the environment file below is the round2/il2_env.sh
+# pattern (scratch copies, overlay, pool guard), then trace_pool.py --fail refuses the job if any env path or tree
+# symlink still resolves into the pool.  Requeue: USR1 (time limit lead) and TERM -> stop the NAMED child with a
+# timeout (never a bare 'wait'), then requeue on USR1.  The stage itself is resumable (done markers).
+set -u
+echo "== @JOB_NAME@ START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
+CHILD=""
+stop() {   # $1 = USR1 | TERM
+  echo "== $1 $(date): stopping child ${CHILD:-none}"
+  if [ -n "$CHILD" ] && kill -0 "$CHILD" 2>/dev/null; then
+    kill -TERM "$CHILD" 2>/dev/null
+    for _i in $(seq 1 @STOP_TIMEOUT@); do kill -0 "$CHILD" 2>/dev/null || break; sleep 1; done
+    if kill -0 "$CHILD" 2>/dev/null; then echo "== child $CHILD still alive after @STOP_TIMEOUT@ s: KILL"; kill -KILL "$CHILD" 2>/dev/null; fi
+  fi
+  if [ "$1" = USR1 ]; then scontrol requeue "${SLURM_JOB_ID}"; fi
+  exit 0
+}
+trap 'stop USR1' USR1
+trap 'stop TERM' TERM
+. "@ENV_FILE@" || { echo "== STOP: environment file"; exit 2; }
+"@PYTHON@" -B "@TRACE_POOL@" --fail @TRACE_TREES@ --maxdepth 3 || { echo "== STOP: pool"; exit 2; }
+nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee "@LOG_DIR@/gpu_${SLURM_JOB_ID:-x}.txt" \
+  | grep -q "@GPU_CHECK@" || { echo "== STOP: GPU is not @GPU_CHECK@"; exit 3; }
+cd "@PKG@" || exit 2
+"@PYTHON@" -B run.py @STAGE@ --config "@CONFIG@" @SETS@ &
+CHILD=$!
+while kill -0 "$CHILD" 2>/dev/null; do sleep 10; done
+wait "$CHILD"; RC=$?
+echo "== @JOB_NAME@ END $(date) rc $RC"
+exit $RC
