@@ -100,3 +100,7 @@ FINISHED under v1 (finite; setup complete, q probes ran on it): flagged, kept un
     checks (values floored at 1e-4) -> the task stops, flagged, recorded in <spinup dir>/hf_guard.json. Given the caveat
     above it may only catch slower growth; the finiteness guard (every 100 steps) stays.
 Tests: test_cs.py 5/5, test_cs3.py 2/2 (override moves once and keeps later v2 checkpoints; guard passes 4x, stops 100x).
+
+17 Nov 00:10: run_1/spinup_override.json staged (KH 0.075, 0.0502 restart), run_1 re-stamped to 2fa4ab30 (old stamps in
+done/superseded_spinup_v1/), pending job 29428984 (cs2.slurm) cancelled before start and replaced by cs3.slurm: job
+29429010 (mit_preemptable, 6:00, PENDING: maintenance).
