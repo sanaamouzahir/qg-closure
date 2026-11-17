@@ -104,3 +104,10 @@ Tests: test_cs.py 5/5, test_cs3.py 2/2 (override moves once and keeps later v2 c
 17 Nov 00:10: run_1/spinup_override.json staged (KH 0.075, 0.0502 restart), run_1 re-stamped to 2fa4ab30 (old stamps in
 done/superseded_spinup_v1/), pending job 29428984 (cs2.slurm) cancelled before start and replaced by cs3.slurm: job
 29429010 (mit_preemptable, 6:00, PENDING: maintenance).
+
+17 Nov ~12:00 -- ruling: absolute KH guard (any field |k|>24 fraction > 5e-2 stops), cs_spinguard2.py; KH 0.0101 / 0.0502 /
+0.075 re-built by a second job (cs4.py / cs4.slurm, markers kh2_*, phase build_kh2, stamps TREE_kh2 / CODE_SHA256_kh2) in run_1,
+resuming from their newest checkpoints (0.0101: the k 5000 one -- no later checkpoint was written; 0.0502 / 0.075: their
+v2 checkpoints) and waiting for the main job's setup task of the same case to be over. The main job's given-up KH markers
+stay until it ends (else its scheduler would relaunch them under the old guard), then go to superseded_spinup_v1/.
+Tests: test_cs4.py 3/3, test_cs3.py 2/2, test_cs.py 5/5.
