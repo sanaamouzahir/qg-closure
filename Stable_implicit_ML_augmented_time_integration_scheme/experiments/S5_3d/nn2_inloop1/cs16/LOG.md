@@ -75,3 +75,10 @@ BUG FIX (coordinator-approved, 16 Nov ~22:15; INCIDENT_LOG): KH 0.0101's adaptiv
 h_RK3 / window rule unchanged; KH spin-ups resume from their last clean v1 checkpoints. sqrt(3) vs 2.51 accounts for a
 factor 1.45 only: of the 1.91x gap between ljc's h rule and the parents' stored h, 1.91 / 1.45 = 1.32 remains UNEXPLAINED.
 Next segment (after the USR1 requeue ~23:48, start after maintenance): the new tree with cs2.slurm, --time 6:00.
+
+17 Nov 00:00: 29411090 ended TIMEOUT 23:58:56 (USR1 trap hung on the monitor loop; INCIDENT_LOG); checkpoints sha-intact.
+Swap (~/cs16_swap.sh, job-gone mode, DRY first): 54 markers moved to run_1/done/superseded_spinup_v1/ (README), run_1
+re-stamped to 7bac924b, resubmitted cs2.slurm mit_preemptable 6:00 as job 29428984 (PENDING, maintenance).
+v1 outcomes: KH 0.0101 / 0.0502 / 0.075 blew up (t 1.027 / 0.613 / 0.516); their v2 resumes start from v1 checkpoints
+at k 5000 / 15000 / 20000 (0.075: only 900 steps before its blowup -> watch the recorded high-k fraction). KH 0.0336
+FINISHED under v1 (finite; setup complete, q probes ran on it): flagged, kept unless ruled otherwise.
