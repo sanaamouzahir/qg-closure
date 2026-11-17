@@ -164,3 +164,8 @@ scancel of a RUNNING cs8/cs9 job: the TERM trap requeues it (needed a second sca
 
 17 Nov ~18:30 -- segfault vs watchdog: HERM KH N1280 crash (end 16:10:16) 2-3 s after a watchdog dump cut off mid-write
 (file last written 16:10:13.6), same pattern as HERMES-long HT4. cs10.slurm: watchdog OFF (IL_FAULT_LOG unset), PYTHONFAULTHANDLER=1.
+
+17 Nov ~18:45 -- decision (coordinator, option B): cs16_S9 29467377 keeps running with the watchdog on (crashed attempts are
+retried). If it requeues at its 6 h limit, ~/cs16_swap10.sh (refuses unless PENDING) replaces it by cs10.slurm (watchdog off),
+same settings, carrying the s9 phase markers over to s10. ALL future sweep submissions (KH stage 2, Eref arms if approved)
+use cs10.slurm.
