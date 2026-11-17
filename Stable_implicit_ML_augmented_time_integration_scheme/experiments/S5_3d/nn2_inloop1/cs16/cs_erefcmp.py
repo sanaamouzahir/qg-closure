@@ -10,7 +10,7 @@ import os
 import statistics
 import sys
 
-TIMING = {"wall_pass_s", "net_fwd_s", "rec_s", "wall_s", "wall_step_s", "t_wall", "wall"}
+TIMING = {"wall_pass_s", "net_fwd_s", "rec_s", "record_s", "wall_s", "wall_step_s", "t_wall", "wall"}   # record_s: 17 Nov fix (timing; job 29456263 false FAIL)
 
 
 def rows(p):

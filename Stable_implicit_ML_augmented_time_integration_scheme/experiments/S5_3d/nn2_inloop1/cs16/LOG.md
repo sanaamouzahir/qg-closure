@@ -141,3 +141,7 @@ Order floor -> reject -> theta (k >= 2), theta 0.1, D-based for HERMES, off = no
 17 Nov -- Sanaa: cs16_S2 / cs16_K cancelled (coordinator). STAGE 2 as ONE job, 4 arms, mit_normal_gpu: cs8.py / cs8.slurm
 (gate = the Eref smoke TGV 0.2 N 20 / 65, HERM + HERMES, base / off / on; off != base -> no Eref arms; then 604 runs in one
 pool, 12 at a time, cap 0.07 = 3.34 GB >= 1.8 x 1.51 GB; tables; reports floor + Eref + 4 arms). KH rebuild not resubmitted.
+
+17 Nov ~17:40 -- coordinator decision: cancel 29456263, resubmit floor-only with fixes (cs9.py / cs9.slurm: packing check vs the card
+total, OOM retry; cs_report5c.py: rc 6 pricing-only = completed, flag arith_price_failed; comparator fix). Eref arms ON HOLD
+(CS_EREF_GO unset) until the two smoke questions are explained.
