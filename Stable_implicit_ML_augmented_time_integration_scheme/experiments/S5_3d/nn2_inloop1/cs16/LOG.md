@@ -39,3 +39,15 @@ prices 2.55, HERM / HERMES / q 1.51, V2 table 3.2 (alone). Caps (1.8 x peak, L40
 ref / samples / q; 0.10 (4.77 GB) for prices; 0.95 for the tables (alone). The 4.3 GB nvidia-smi process of dry 2 was
 the prices task at cap 0.085 (XLA's pool grows to the cap; its allocator peak is 2.55 GB -> 1.8 x = 4.59 GB > 4.05: cap
 raised to 0.10).
+
+Job A READY, NOT SUBMITTED (Sanaa 16 Nov: mit_normal_gpu only, submitted when round 6 29351947 or HERMES-long B 29385643
+is gone from squeue). Tree s5_trees/ca9b3088 (commit ca9b3088071bc18d4d639a6985f8d5a77ce69d6e; this LOG addendum is a
+later, text-only commit), RUN /orcd/scratch/orcd/010/sanaamz/inloop1/cs16/run_1 staged (TREE, INPUTS, RUN_INPUTS 16 files,
+CODE_SHA256 14 files). Before submitting: squeue (<= 5 jobs; no mit_normal_gpu slot unless one of the two is gone).
+    T=~/s5_trees/ca9b3088/Stable_implicit_ML_augmented_time_integration_scheme; RUN=/orcd/scratch/orcd/010/sanaamz/inloop1/cs16/run_1
+    sbatch -p mit_normal_gpu --time=06:00:00 -J cs16_A -D $RUN -o $RUN/log/slurm_%j.out --export=ALL,RUN=$RUN,S5_CODE_ROOT=$T,CS_MODE=build,CS_NPROC=10,CS_QSTEPS=3,CS_MF_SETUP=0.085,CS_MF_REF=0.085,CS_MF_PRICES=0.10,CS_MF_SOLVER=0.085,CS_MF_TABLE=0.95 $T/experiments/S5_3d/nn2_inloop1/cs16/cs.slurm
+(cs.slurm carries the L40S gres, the 14-node exclude, -c 16, --mem 160G, --requeue, --signal B:USR1@600; startup:
+tree / inputs / code sha checks, il2_env.sh overlay + guard, trace_pool --fail, L40S + GPU smoke.)
+Contents: 10 cases x (setup, reference, prices, samples, 13 q-probe runs) = 170 packed tasks (10 at a time, longest
+first), then 10 V2 tables alone, then report/qprobe.csv / .md + ladder_proposed.json. Wall estimate 3.5-4.5 h (critical
+path KH 0.075: adaptive spin-up ~1 h, reference ~1-1.3 h, q probe ~0.5 h; tables ~0.5-0.8 h); one segment expected.
