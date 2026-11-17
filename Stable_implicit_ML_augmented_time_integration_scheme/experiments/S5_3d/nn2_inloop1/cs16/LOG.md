@@ -55,3 +55,9 @@ path KH 0.075: adaptive spin-up ~1 h, reference ~1-1.3 h, q probe ~0.5 h; tables
 SUBMITTED 16 Nov (Sanaa: mit_preemptable instead of mit_normal_gpu, same resources / tree ca9b3088 / run_1): job 29411090
 (squeue before: hl_B 29385643 running, hl_A 29385642 and il6_train 29351947 pending; 3 jobs). State at submit: PENDING,
 ReqNodeNotAvail (reserved for maintenance), no start estimate.
+
+Job A 29411090 STARTED 21:03 (node3504; time limit 2:55 set by the coordinator before the 17 Nov maintenance; USR1 at
+-600 s -> requeue). Preemption: mit_preemptable PreemptMode=REQUEUE, Requeue=1, GraceTime=0 -> requeued by the scheduler;
+finished tasks skipped (rc / outputs; ref and prices idempotent on their records), running ones resume from their
+checkpoints. cs2.slurm (+ TERM trap) and cs_progress.py (running progress record) deployed in s5_trees/26e36418 for
+later submissions / ticks; first tick 21:08 (all 10 builds running).
