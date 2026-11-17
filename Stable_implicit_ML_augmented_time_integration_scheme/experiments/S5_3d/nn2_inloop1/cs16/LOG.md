@@ -51,3 +51,7 @@ tree / inputs / code sha checks, il2_env.sh overlay + guard, trace_pool --fail, 
 Contents: 10 cases x (setup, reference, prices, samples, 13 q-probe runs) = 170 packed tasks (10 at a time, longest
 first), then 10 V2 tables alone, then report/qprobe.csv / .md + ladder_proposed.json. Wall estimate 3.5-4.5 h (critical
 path KH 0.075: adaptive spin-up ~1 h, reference ~1-1.3 h, q probe ~0.5 h; tables ~0.5-0.8 h); one segment expected.
+
+SUBMITTED 16 Nov (Sanaa: mit_preemptable instead of mit_normal_gpu, same resources / tree ca9b3088 / run_1): job 29411090
+(squeue before: hl_B 29385643 running, hl_A 29385642 and il6_train 29351947 pending; 3 jobs). State at submit: PENDING,
+ReqNodeNotAvail (reserved for maintenance), no start estimate.
