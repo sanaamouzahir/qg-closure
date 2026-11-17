@@ -115,3 +115,7 @@ Tests: test_cs4.py 3/3, test_cs3.py 2/2, test_cs.py 5/5.
 17 Nov: table race closed (coordinator): cs5.py / cs5.slurm -- the kh2 job computes KH V2 tables only after the main job
 (CS_MAIN_JOB 29429010) is gone from squeue (the main job's table code cannot honour a lock without an edit); wp_table writes
 its json atomically (temp + os.replace) and a complete table is skipped. Pending 29437200 (cs4) replaced by cs5.
+
+17 Nov -- STAGE 2 GO (Sanaa) on the 7 ready cases: cs6.py / cs6.slurm (HERM + HERMES, net from CS_NET_DIR / CS_NET_SHA256,
+CS_ARMS; cs.py runs / tables; wp_report5b + wp_report6 + cs_runtable + cs_optcheck + cs_report), ladder_stage2.json (copied to
+run_1/ladder.json), stamps TREE_s2 / CODE_SHA256_s2, inputs + wp16_hermes_row.json (option check).
