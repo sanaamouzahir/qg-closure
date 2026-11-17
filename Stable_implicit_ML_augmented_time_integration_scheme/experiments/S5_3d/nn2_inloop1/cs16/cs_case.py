@@ -68,18 +68,31 @@ SPIN_RULE = ("ADAPTIVE spin-up (Sanaa 16 Nov, cost cut (b); deviation from ljc's
              "shortened to land on t0; finiteness guard every %d steps" % (SPIN_CHUNK, SPIN_REGROW, ljc.GUARD_EVERY))
 
 
-def _peak_at_exit(tag):
-    """record only: the process's XLA allocator peak (for the memory caps), printed at exit when jax was used"""
+def _peak_at_exit(tag, every=5.0):
+    """record only: the process's XLA allocator peak (for the memory caps).  memory_stats() reads 0 at exit (jax's own
+    atexit clears the backend first: ltj's peak records are all 0), so a daemon thread polls peak_bytes_in_use every
+    `every` s once a jax backend is up (never initialising one itself) and the last value is printed at exit."""
+    import threading
+    box = {"peak": None, "limit": None}
+
+    def poll():
+        while True:
+            try:
+                xb = sys.modules.get("jax._src.xla_bridge")
+                if xb is not None and getattr(xb, "_backends", None):
+                    import jax
+                    ms = jax.local_devices()[0].memory_stats() or {}
+                    if ms.get("peak_bytes_in_use"):
+                        box["peak"] = max(int(ms["peak_bytes_in_use"]), box["peak"] or 0)
+                        box["limit"] = ms.get("bytes_limit")
+            except Exception:                             # noqa: BLE001  record only
+                pass
+            time.sleep(every)
+    threading.Thread(target=poll, daemon=True).start()
+
     def pr():
-        if "jax" not in sys.modules:
-            return
-        try:
-            import jax
-            ms = jax.devices()[0].memory_stats() or {}
-            print("[cs_peak] %s peak_bytes_in_use %s bytes_limit %s" % (tag, ms.get("peak_bytes_in_use"),
-                                                                       ms.get("bytes_limit")), flush=True)
-        except Exception as ex:                       # noqa: BLE001
-            print("[cs_peak] %s unavailable: %s" % (tag, ex), flush=True)
+        print("[cs_peak] %s peak_bytes_in_use %s bytes_limit %s (polled every %g s)" % (tag, box["peak"], box["limit"],
+                                                                                         every), flush=True)
     atexit.register(pr)
 
 

@@ -66,6 +66,7 @@ if [ $MODE = dry ]; then
 fi
 if [ $MODE = build ] || [ $MODE = all ]; then
   if ! ok build; then step build $PY -B $C/cs.py build --out $RUN && mark build; fi
+  JAX_PLATFORMS=cpu $PY -B $C/cs_ladder.py --out $RUN > $RUN/log/ladder.log 2>&1; echo "== ladder draft rc $?"
   [ $MODE = build ] && { kill $MONP 2>/dev/null; echo "== cs16 END (build) $(date)"; exit 0; }
 fi
 [ -f $RUN/ladder.json ] || { echo "== STOP: no ladder.json (fix the ladders from report/qprobe.md first)"; kill $MONP; exit 0; }

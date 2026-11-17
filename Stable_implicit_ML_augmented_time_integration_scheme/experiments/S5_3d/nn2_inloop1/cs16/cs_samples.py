@@ -29,7 +29,13 @@ def main(argv=None):
     while SI in sys.path:
         sys.path.remove(SI)
     sys.path.insert(0, SI)
-    import rcs as R
+    mf0 = {k: os.environ.get(k) for k in ("XLA_PYTHON_CLIENT_PREALLOCATE", "XLA_PYTHON_CLIENT_MEM_FRACTION")}
+    import rcs as R                                     # rcs sets the table's 0.95 cap at import: this process is PACKED
+    for k, v in mf0.items():                            # -> the job's cap restored before any jax backend exists
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
     import g10p as G1
     L, H = G1.wire()
     R.CASE_OF[0] = a.case
