@@ -161,3 +161,6 @@ holds only the 10-min watchdog dumps; the last, ~10 min before the crash, is ins
 jax Array.__float__ device sync); copy kept in run_1/report/segfault/. The HERMES-long lane's HT4.log (repro_papers/
 hermes_long/run/logs) ends with 'DONE HT4' and holds no segfault text: its crash record must be elsewhere (asked).
 scancel of a RUNNING cs8/cs9 job: the TERM trap requeues it (needed a second scancel on 29456263); to cancel, scancel twice.
+
+17 Nov ~18:30 -- segfault vs watchdog: HERM KH N1280 crash (end 16:10:16) 2-3 s after a watchdog dump cut off mid-write
+(file last written 16:10:13.6), same pattern as HERMES-long HT4. cs10.slurm: watchdog OFF (IL_FAULT_LOG unset), PYTHONFAULTHANDLER=1.
