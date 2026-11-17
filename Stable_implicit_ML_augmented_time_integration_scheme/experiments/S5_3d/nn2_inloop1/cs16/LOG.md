@@ -119,3 +119,11 @@ its json atomically (temp + os.replace) and a complete table is skipped. Pending
 17 Nov -- STAGE 2 GO (Sanaa) on the 7 ready cases: cs6.py / cs6.slurm (HERM + HERMES, net from CS_NET_DIR / CS_NET_SHA256,
 CS_ARMS; cs.py runs / tables; wp_report5b + wp_report6 + cs_runtable + cs_optcheck + cs_report), ladder_stage2.json (copied to
 run_1/ladder.json), stamps TREE_s2 / CODE_SHA256_s2, inputs + wp16_hermes_row.json (option check).
+
+17 Nov -- Eref arms (Sanaa): design confirmed by the coordinator (points 1-6): cs_eref.py installs on the scheme INSTANCE
+(fallback pieces only): floor -> reject rho>1 (k>=2) -> F(q)|D_k| <= 0.1 e_ref (h/dt_ref)^5 (k>=2); e_ref = rhem3 _piece_eref
+'capped' (self._fb, computed at every g10p fallback, unread by v3 pieces); none -> floor only. cs_solver_eref.py
+(CS_PIECE_EREF on/off), test_cs_eref.py 2/2, cs_erefsmoke.slurm + cs_erefcmp.py (TGV 0.2 N 20 / 65, HERM + HERMES, base / off / on).
+Coverage concern (coordinator): e_ref only from accepted full steps; q-probe cells with ZERO accepted full steps in 3 steps:
+KH 0.0336 N 40 57 80 113 160; TGV 0.1 / 0.2 N 20 26 33 46 65 92; TGV 0.252 / 0.317 N 26 33 46 65 92 130; TGV 0.4 N 33 46 65 92
+130; TGV 0.8 N 46 65 92 130.
