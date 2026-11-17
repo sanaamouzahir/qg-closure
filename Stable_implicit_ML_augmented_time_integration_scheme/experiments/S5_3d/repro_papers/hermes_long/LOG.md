@@ -92,3 +92,6 @@ fraction 0.9), job B **29385643** (mit_normal_gpu, 1 L40S, -c 16, 128G, 6:00, sl
 Fallback line for A after a pending requeue:
   cd $C && sbatch -D $R/hermes_long/run -o $R/logs/%x.%j.log -J hl_A1 -p mit_preemptable --gres=gpu:h200:1 -N 1 -c 8
   --mem=128G --time=04:45:00 --export=ALL,REPRO_CODE=$C,REPRO_JOB=A,REPRO_LANES=0,REPRO_SLOTS=1 hermes_long/hl_job.slurm
+### 16 Nov 20:35 -- job A preempted (not a failure): TERM trap -> both runs checkpointed (HT1 k = 954, t* 9.54,
+step 4770; HK1 k = 345, t = 3.45, step 4830), exit 99, requeued; main set the limit to 2:00 (maintenance 17 Nov
+00:00-21:00). HK1 healthy past t = 2.4 (t = 3.06: rho_min 0.378, p_min 0.394). Incident in docs/INCIDENT_LOG.md.
