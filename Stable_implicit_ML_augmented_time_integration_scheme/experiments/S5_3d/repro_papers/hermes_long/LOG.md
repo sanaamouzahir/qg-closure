@@ -95,3 +95,16 @@ Fallback line for A after a pending requeue:
 ### 16 Nov 20:35 -- job A preempted (not a failure): TERM trap -> both runs checkpointed (HT1 k = 954, t* 9.54,
 step 4770; HK1 k = 345, t = 3.45, step 4830), exit 99, requeued; main set the limit to 2:00 (maintenance 17 Nov
 00:00-21:00). HK1 healthy past t = 2.4 (t = 3.06: rho_min 0.378, p_min 0.394). Incident in docs/INCIDENT_LOG.md.
+### 16 Nov 22:50 -- rule-2 overlap gap of HK1 reconciled (main's check): NOT a setup difference
+- HK1 is compared with the 256^3 KH truth (split_big KH_N256_dtx1: tag KH_N256_dtx1, commit 4a180575, status ok,
+  3264/3264 steps, UPWIND5, d 0.13150288086955494, dt_spin 7.246e-4 / dt_win 7.266e-4; ours 7.143e-4).
+- At the EXACT common times (t = 0.2 k: multiples of both the truth sample spacing 6 dt_spin = 1/230 and our 0.01
+  grid) the differences are 1e-11 .. 4e-6: t = 0.4: E_kin 4.4e-9, enstrophy 3.4e-9, eps_visc 3.7e-6; t = 0.8,
+  1.2, 1.6: <= 2.5e-7. At t = 0: 0.  Same definitions (both are grid_study.make_diag: eps_visc = <mu (2 S:S - (2/3)
+  theta^2)>, 2nd-order central, mu = 1e-6, no heat term) evaluated on our state.
+- The maxima (E_kin 0.17 %, enstrophy 0.46 %, eps_visc 18.7 %) all sit at t = 0.16-0.45, where eps_visc has a spike
+  of width < 0.02 (ours: 5.31e-5 at 0.16, 8.06e-5 at 0.17, 5.81e-5 at 0.18): linearly interpolating our 0.01-grid
+  output to the truth's off-grid sample times (0.1739) cannot follow it. The metric, not the run, is at fault.
+- HT2: <= 6.7e-6 at every listed time. HT1, HK2 not finished (no compare yet).
+- Action for post (new file, before delivery): report rule 2 at the exact common times as the primary number,
+  the interpolated maximum as secondary with its time.
