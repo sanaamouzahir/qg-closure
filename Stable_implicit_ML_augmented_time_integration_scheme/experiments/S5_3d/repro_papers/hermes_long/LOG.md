@@ -108,3 +108,6 @@ step 4770; HK1 k = 345, t = 3.45, step 4830), exit 99, requeued; main set the li
 - HT2: <= 6.7e-6 at every listed time. HT1, HK2 not finished (no compare yet).
 - Action for post (new file, before delivery): report rule 2 at the exact common times as the primary number,
   the interpolated maximum as secondary with its time.
+### 17 Nov 13:35 -- HT4 segfault (rc -11, ~12:46, step ~19200) in job B; job B FAILED rc 5 with HK2, HK3, HK4, HT3
+DONE. Resubmitted HT4 alone: 29448305 (L40S, 3:00, PYTHONFAULTHANDLER=1), resumes at k = 1476. Job A (HT1 saved at
+k = 1910 on the 12:42 USR1) pending 50 min: cancelled, fallback 29448308 (1 H200, 1:30). DONE 6/8. Incident logged.
