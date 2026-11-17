@@ -127,3 +127,7 @@ run_1/ladder.json), stamps TREE_s2 / CODE_SHA256_s2, inputs + wp16_hermes_row.js
 Coverage concern (coordinator): e_ref only from accepted full steps; q-probe cells with ZERO accepted full steps in 3 steps:
 KH 0.0336 N 40 57 80 113 160; TGV 0.1 / 0.2 N 20 26 33 46 65 92; TGV 0.252 / 0.317 N 26 33 46 65 92 130; TGV 0.4 N 33 46 65 92
 130; TGV 0.8 N 46 65 92 130.
+
+Eref follow-up job ready: cs7.py / cs7.slurm (runs in RUN/eref, same refs / tables), cs_cmp4.py (4-arm envelope at
+half decades 1e-3..1e-10, both norms, both pricings; runs_4arm.csv with piece stop kinds and passes per piece).
+Submission order (5 jobs now): smoke cs_erefsmoke.slurm when a slot frees -> check with the coordinator -> cs7.slurm.
