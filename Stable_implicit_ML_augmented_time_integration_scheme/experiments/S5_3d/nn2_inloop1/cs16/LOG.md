@@ -145,3 +145,19 @@ pool, 12 at a time, cap 0.07 = 3.34 GB >= 1.8 x 1.51 GB; tables; reports floor +
 17 Nov ~17:40 -- coordinator decision: cancel 29456263, resubmit floor-only with fixes (cs9.py / cs9.slurm: packing check vs the card
 total, OOM retry; cs_report5c.py: rc 6 pricing-only = completed, flag arith_price_failed; comparator fix). Eref arms ON HOLD
 (CS_EREF_GO unset) until the two smoke questions are explained.
+
+17 Nov ~18:00 -- Eref smoke explained from the records (job 29456263, run_1/eref_smoke; Eref arms still ON HOLD):
+1. HERMES N65 passes per piece 9.67 -> 11.42: pieces 0-3 identical off / on (no e_ref for 0-2; piece 3 has one but the
+   pre-floor fires first). Piece 4 (t0 1.27195) is the FIRST difference: on = theta stop at pass 5 (D/nu 1.7e-9; off reached
+   the floor at pass 8, D/nu 2.5e-10). From piece 5 on, the pieces start from that looser end state and converge more
+   slowly: pass-1 D/nu 1.6e-6 vs 8.1e-7 off, rates up to 0.83 vs <= 0.69, theta at 12-14 passes vs the pre-floor at 9.
+   The theta test itself fired correctly; the looser piece end makes later pieces harder (the trajectories diverge).
+2. HERM+Eref 0 theta stops: theta e_piece / (floor nu) = 0.165..322, median 0.28 (N20; most pieces' e_piece is BELOW the
+   floor) and 1.29..1.59 (N65). HERM piece rates near the end are slow (q median 0.57 at N20, 0.85 at N65), so the closest
+   any pass came to the theta test is F(q)|D| = 3.8 (N20) / 3.45 (N65) x 0.1 e_piece: the floor fires first.  Expected design
+   consequence, not a bug.
+Segfault (HERM KH 0.0336 N1280, attempt 1, rc -11): no Python fatal-error record was written (run_1/log/faulthandler.3428666
+holds only the 10-min watchdog dumps; the last, ~10 min before the crash, is inside GMRES: jaxfluids_heat._gmres_right_x0 ->
+jax Array.__float__ device sync); copy kept in run_1/report/segfault/. The HERMES-long lane's HT4.log (repro_papers/
+hermes_long/run/logs) ends with 'DONE HT4' and holds no segfault text: its crash record must be elsewhere (asked).
+scancel of a RUNNING cs8/cs9 job: the TERM trap requeues it (needed a second scancel on 29456263); to cancel, scancel twice.
