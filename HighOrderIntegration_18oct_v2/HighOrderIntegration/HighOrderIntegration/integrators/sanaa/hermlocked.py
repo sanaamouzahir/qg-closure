@@ -596,7 +596,7 @@ class RHEM3HermLocked(RHEM3):
                 D_prev = self._last_delta if it > 0 else 0.0     # |D_{k-1}| (trace / record only: D_rate below)
                 u_k = u; u = u + du; nd = np.linalg.norm(du); self._last_delta = nd; _V('axpy', u.size); _B('norm', u.size); _B('vop', u.size)   # update, its norm, isfinite
                 if mode == 'picard': self._du_prev = du          # the APPLIED update (after net / spectral / Anderson): the secant's delta_{k-1}
-                if self.opts.get('pass_trace') is not None: self.opts['pass_trace'].append((float(tn), it, mode, float(rate), float(nd), float(theta * self.e_prev), refreshed))   # Stage A evaluation (off by default)
+                if self.opts.get('pass_trace') is not None: self.opts['pass_trace'].append((float(tn), it, mode, float(rate), float(nd), (float(theta * self.e_prev) if self.e_prev is not None else float('nan')), refreshed))   # Stage A evaluation (off by default)   # hermLOCKED[eref]: record only, nan without an e_ref (no crash)
                 _fin(nd, '|D_k|')
                 # ML-N stop rules (21 Oct; self._pass_rules): the bound is fac(q) |d_k| + |c_k|, d_k = Phi(u_k) - u_k the PICARD residual,
                 # q the Phi-secant; |c_k| is added in full by the triangle inequality (e_{k+1} = (Phi(u_k) - u*) + c_k), so the test is never

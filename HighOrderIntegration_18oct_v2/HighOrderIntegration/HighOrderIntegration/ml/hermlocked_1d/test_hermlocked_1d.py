@@ -114,7 +114,8 @@ FLAG_REMOVED = ("if self.e_prev is None and thE1 is not None and self.opts.get('
                 "if self._slow_noop:",
                 "if bound <= theta * self.e_prev or floor_ok:",
                 "rs.stop('bound' if bound <= theta * self.e_prev else 'floor', it); stop['npass'] = it + 1; stop['e_prev_used'] = float(self.e_prev);",
-                "tol = self.opts.get('start_tol', 1e-7); picard_rate")
+                "tol = self.opts.get('start_tol', 1e-7); picard_rate",
+                "if self.opts.get('pass_trace') is not None: self.opts['pass_trace'].append(")
 
 
 def method_src(text, name):
@@ -157,7 +158,7 @@ def test_copy(H):
                     bad.append((name, d))
                 else: nrem.add(x)
     check('(0) copied methods == working copy except %d added lines marked hermLOCKED[...] replacing the %d listed originals, and '
-          'the listed record-only edits %s' % (nflag, len(nrem), bad[:3]), not bad and nflag == 12 and len(nrem) == len(FLAG_REMOVED) + len(RECORD_REMOVED))
+          'the listed record-only edits %s' % (nflag, len(nrem), bad[:3]), not bad and nflag == 13 and len(nrem) == len(FLAG_REMOVED) + len(RECORD_REMOVED))
     import hashlib
     sh = {f: hashlib.sha256(open(os.path.join(SAN_MAIN, f), 'rb').read()).hexdigest() for f in H.SOURCE_SHA256}
     check('(0) the production files are the ones copied (sha256 = hermlocked.SOURCE_SHA256) %s' % (

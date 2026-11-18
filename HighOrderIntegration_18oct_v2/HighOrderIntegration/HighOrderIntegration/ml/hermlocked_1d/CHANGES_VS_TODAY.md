@@ -91,3 +91,9 @@ No other rule differs. No STOP.
 - one flag at a time;
 - the rules of the table;
 - git HEAD anchoring.
+
+## Record-only guard (no arithmetic change)
+
+The record hook `pass_trace` wrote θ·e_ref. On a threshold-only step there is no e_ref, so that line would crash.
+It now writes NaN there (hermlocked.py, the line marked `hermLOCKED[eref]: record only`). `evaluate._attach_trace` sets this
+hook after construction.
