@@ -169,3 +169,9 @@ scancel of a RUNNING cs8/cs9 job: the TERM trap requeues it (needed a second sca
 retried). If it requeues at its 6 h limit, ~/cs16_swap10.sh (refuses unless PENDING) replaces it by cs10.slurm (watchdog off),
 same settings, carrying the s9 phase markers over to s10. ALL future sweep submissions (KH stage 2, Eref arms if approved)
 use cs10.slurm.
+
+17 Nov ~20:15 -- Sanaa: Eref arms GO (hold lifted). Gate re-evaluated with the fixed comparator (record_s excluded) on copies of
+the smoke records: off == base bit for bit on all 4 runs (passes / pieces / steps / ledger) -> run_1/done/eref_gate_v2.json
+(ok true; eref_gate.json of 29456263 kept). Own job cs11.slurm (cs11.py: cs7 tasks + cs9 packing / OOM rules, 9 x 0.085,
+watchdog off, round-5 net), reports on RUN/eref + cs_cmp4 + cs_passcmp.py (passes floor-only vs Eref per run and on the
+Pareto envelope of eps vs total passes).
