@@ -219,3 +219,7 @@ rerun): per arm x cell tables, cap closures, first update / floor, exit-rule rej
 TGV 0.8 N73 / N92 watch. cs_runtable (wp_runtable has no main) and wp_report6 (needs a comparator grid) dropped from the chain.
 Tests: test_r4.py 180/180 (real rhem3 / rhem5 on the numpy toy: inert hooks bit-identical, exit / rate decisions recomputed,
 Eref composition, arm table); report chain run on laptop copies of 3 cells.
+
+18 Nov -- E11 COMPLETE (05:37, 302 / 302: 254 rc 0, 34 rc 6, 14 broken coarse HERMES+Eref N 6-14). Its report crashed
+(wp_report5 pricing effect, None arithmetic price; INCIDENT_LOG). Fix: cs_report5d.py (None-safe, skipped rows listed, broken
+runs listed as failures) + CPU-only report job cs_rep.slurm for both trees, then cs_cmp4 / cs_passcmp / cs_progress.
