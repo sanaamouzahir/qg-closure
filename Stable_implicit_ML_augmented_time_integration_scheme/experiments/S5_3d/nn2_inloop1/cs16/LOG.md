@@ -228,3 +228,8 @@ runs listed as failures) + CPU-only report job cs_rep.slurm for both trees, then
 (their cost_problems also hold "step pricing error ... axpy_slope" / "feq_step not finite", missed by cs_report5c's test) and
 (b) cs_runtable called a non-existent wp_runtable.main. Fix: cs_report5e.py (pricing-only test widened), cs_runtable2.py
 (wp_runtable.build), cs_rep2.slurm; rerun as a CPU job.
+
+18 Nov 09:20 -- rep2 29531184 COMPLETED 07:43 (all steps rc 0). Not completed: Eref 14 = 13 HERMES+Eref + 1 HERM+Eref (KH N 6, start
+ramp), all broken; floor-only 25 = 23 never run (S9 ended + S10 cancelled) + 2 failed, i.e. 279 summaries = 277 completed + 2 failed
+(my 256 was the 23:23 count; S10 ran a while before it was cancelled). KNOWN_DEFECT_fullstep_counts.md added to both report folders
+(summary.json undercounts full-step rejections when a full step dies with LinAlgError, 139 runs at N <= 34; no rerun).
