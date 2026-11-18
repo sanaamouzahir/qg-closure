@@ -186,3 +186,7 @@ E11 29480557 RUNNING since ~20:20.
 17 Nov 23:23 -- S9 29467377 requeued at its limit (USR1 23:15:41, clean stop in 2 s; 3 segfaults in total, all retried); swapped by
 ~/cs16_swap10.sh to cs10 (watchdog off): cs16_S10 29498737 (mit_normal_gpu, 9 x 0.085). Floor-only 256 / 302 runs done; Eref
 E11 118 / 302. r6 rerun NOT submitted (Sanaa paused the in-loop / net work). Round 7 and the KH rerun cancelled by Sanaa.
+
+18 Nov -- Sanaa: floor-only continuation cs16_S10 29498737 CANCELLED (scancel by another agent; note a RUNNING cs10 job
+needs scancel twice, its TERM trap requeues). Floor-only arms stop at ~256 / 302 finished runs (kept as they are); no
+resubmit / swap. Ticks monitor only E11 29480557 (Eref arms). r6 rerun on hold.
