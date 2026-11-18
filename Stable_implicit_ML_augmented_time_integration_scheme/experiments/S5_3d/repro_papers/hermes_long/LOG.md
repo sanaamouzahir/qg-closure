@@ -116,3 +116,16 @@ k = 1910 on the 12:42 USR1) pending 50 min: cancelled, fallback 29448308 (1 H200
 PYTHONFAULTHANDLER=1); tree f46a11a2 (hl_run / hl_campaign byte-identical to dbff5a61). HT1 fallback 29448308
 (pending 3 h) cancelled and replaced by **29467856** (1 H200, mit_preemptable, 1:30, watchdog off); HT1 resumes at
 k = 1910 (step 9550).
+### 17 Nov 20:21 -- HT1 DONE (fallback 29467856, node4301, 19 min, watchdog off); all 8 DONE; in-job post rc 0
+### 17 Nov ~21:30 -- delivered: Downloads\hermes_long_20261117\ (144 files + INDEX/SHA256SUMS, 1.12 GB)
+- Fetched file by file against the ORCD hash list (job 29482445); every delivered data file, REPORT.md and
+  PROVENANCE.txt match it; SHA256SUMS checks on the laptop. The first fetch attempt was killed (laptop memory) after
+  KH/HK3/steps.npz failed 3 tries; the resumed fetch got it on retry (sha matches ORCD).
+- The 8 truth_spectra.npz (5.0 GB) stay on ORCD, listed with sha256 in post/ORCD_ONLY.txt.
+- Rule 2 at the exact common times (hl_rule2_exact, post/rule2_*.csv): KH (5 common times each) max rel E_kin
+  4.4e-9 / 2.0e-8 / 7.0e-7, enstrophy 5.5e-9 / 3.0e-8 / 2.5e-6, eps_visc 3.7e-6 / 5.1e-6 / 5.7e-6 (HK1 / HK2 / HK3).
+  TGV: only t = 0 is common (truth and our times are incommensurate) -> interpolated values are the information:
+  E_kin <= 3.7e-5, enstrophy <= 8.9e-6, eps_visc <= 4.9e-5.
+- Caveat for the reader: the TGV "max eps_num" (0.0500 at t* = 0.75 on every grid) is the acoustic start-up
+  transient of our TG case (T perturbed by 50 %, initial pressure not in acoustic balance), not the t* ~ 9 dissipation
+  peak; the enstrophy maximum is at t* = 9.58 (256^3).
