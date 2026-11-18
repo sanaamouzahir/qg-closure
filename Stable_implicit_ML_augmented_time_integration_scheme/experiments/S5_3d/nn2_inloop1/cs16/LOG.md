@@ -175,3 +175,10 @@ the smoke records: off == base bit for bit on all 4 runs (passes / pieces / step
 (ok true; eref_gate.json of 29456263 kept). Own job cs11.slurm (cs11.py: cs7 tasks + cs9 packing / OOM rules, 9 x 0.085,
 watchdog off, round-5 net), reports on RUN/eref + cs_cmp4 + cs_passcmp.py (passes floor-only vs Eref per run and on the
 Pareto envelope of eps vs total passes).
+
+17 Nov ~20:45 -- Sanaa: (1) HERMES RERUN with the round-6 net b16x64 epoch 20 (zm 9ebf7611b24e89fa8964e7d5c33847de71f8a8d30d6b8a580390faebb93ada15, unmarked
+f8f4ff1e6c5d71c032666b41098f79d903b74ed4e670b2054111aee54e551f59; both verified on ORCD; 2,829 params, 2,808 MAC/pt = round 5's
+architecture -> 9 x 0.085 and the measured prices kept): cs12.py / cs12.slurm, tree RUN/r6 (HERM reused by symlink), submit ONLY
+after the floor-only (S9/cs10) and Eref (E11) jobs ended, no afterok. (2) PENDING, rebuild LATER: KH kappa0 0.0101, 0.0502, 0.075
+(their v1 spin-ups blew up; v2 restart / resume prepared in cs_spinguard2 / cs4-cs5; markers in done/superseded_spinup_v1/).
+E11 29480557 RUNNING since ~20:20.
