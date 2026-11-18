@@ -1,0 +1,252 @@
+{
+ "_doc": "HERMES benign training set, spec v1 (experiments/spec/HERMES_benign_training_spec_v1_20261118.md) + rulings (HERMES_benign_training_rulings_20261118.md). Every [RULING] value lives here; code reads it, never hard-codes it. Numbers are written with a mantissa dot (3.0e-10), never 3e-10, so YAML/JSON readers keep them floats; every reader also casts with float().",
+ "spec": "experiments/spec/HERMES_benign_training_spec_v1_20261118.md",
+ "rulings": "experiments/spec/HERMES_benign_training_rulings_20261118.md",
+ "status": {
+  "G3_q_lower": "RULED 18 Nov: 0.4 (rulings item 1, corrected from 0.3)",
+  "G4_q_upper": "PENDING ruling 2 (spec proposal 2.5)",
+  "G5_level": "PENDING ruling 3 (spec proposal full steps only)",
+  "split": "PENDING ruling 4",
+  "ladders": "PENDING ruling 5 (after the census)",
+  "quotas": "PENDING ruling 6",
+  "tight_tol": "PENDING ruling 7",
+  "exit_rule_generation": "PENDING ruling 8"
+ },
+ "gate": {
+  "G1_k_min": 2,
+  "G3_q_lower": 0.4,
+  "G3_strict": true,
+  "G4_q_upper": 2.5,
+  "G5_level": "full",
+  "G6_channels": [
+   19,
+   20,
+   21,
+   22,
+   23,
+   24,
+   25
+  ],
+  "G6_margin": 0.1,
+  "G6_margin_rule": "range [lo - m*(hi-lo), hi + m*(hi-lo)] in RAW (destandardised) units; m = G6_margin",
+  "rate_test_after_net_reads": "q_d",
+  "stop_full_reads": "D",
+  "exit_rule_generation": "off",
+  "exit_rule_evaluation": "deployed"
+ },
+ "floor_over_nu": 3e-10,
+ "pass_cap": 60,
+ "classes": {
+  "F_max_passes": 5,
+  "M_max_passes": 9,
+  "L_min_reject_pass": 6,
+  "rate_from_pass": 2,
+  "wild_rate": 1.5,
+  "eligible": [
+   "M",
+   "S",
+   "L"
+  ],
+  "late_rate_n": 3,
+  "reject_pass_is": "index",
+  "wild_includes_reject_pass": true,
+  "_doc": "Spec \u00a72 literal reading: reject pass = solver pass index k, wild test over every rate from pass 2 incl. the rejecting pass. This reading does NOT reproduce the \u00a717 table (8 cells differ). The reading that reproduces \u00a717 exactly is reject_pass_is 'count' + wild_includes_reject_pass false (alt17 below); RULING NEEDED."
+ },
+ "split": {
+  "FIT": {
+   "TGV": [
+    0.05,
+    0.1,
+    0.252,
+    0.8
+   ],
+   "KH": [
+    0.003,
+    0.0336
+   ]
+  },
+  "SELECT": {
+   "TGV": [
+    0.2
+   ],
+   "KH": []
+  },
+  "TEST": {
+   "TGV": [
+    0.317,
+    0.4
+   ],
+   "KH": [
+    0.0101
+   ]
+  },
+  "select_tail_frac": 0.2
+ },
+ "case_labels": {
+  "_doc": "kappa0 -> solver case label. 0.05 / 0.003 are the parents (cs_case.FLOWS kappa_parent).",
+  "TGV": {
+   "0.05": "TGVL_64",
+   "0.1": "TGVk0p1_64",
+   "0.2": "TGVk0p2_64",
+   "0.252": "TGVk0p252_64",
+   "0.317": "TGVk0p317_64",
+   "0.4": "TGVk0p4_64",
+   "0.8": "TGVk0p8_64"
+  },
+  "KH": {
+   "0.003": "KHr_64",
+   "0.0336": "KHk0p0336_64",
+   "0.0101": "KHk0p0101_64"
+  }
+ },
+ "build_optional": {
+  "KH_0p0101": false,
+  "_doc": "Ruling 4: build KH kappa0 0.0101 for TEST? false = not built; its census rows are reported as 'not built'."
+ },
+ "ladders": {
+  "TGV": [
+   123,
+   130,
+   138,
+   147,
+   156,
+   165,
+   175,
+   184,
+   200,
+   220
+  ],
+  "KH": [
+   151,
+   160,
+   170,
+   181,
+   192,
+   203,
+   215,
+   226,
+   246,
+   271
+  ]
+ },
+ "eval_extra_rungs": {
+  "TGV": [
+   260
+  ],
+  "KH": [
+   320
+  ]
+ },
+ "stage_b": {
+  "drop_first_steps": 5,
+  "n_thirds": 3,
+  "min_distinct_steps_per_cell": 100,
+  "seed": 20261118
+ },
+ "stage_c": {
+  "min_d_over_floor": 2.0,
+  "netoff_max_per_step": 2,
+  "inloop_max_per_step": 3,
+  "inloop_nonconverged_max_frac": 0.25,
+  "bands": [
+   [
+    2.0,
+    5.0,
+    "near"
+   ],
+   [
+    5.0,
+    30.0,
+    "middle"
+   ],
+   [
+    30.0,
+    1e+300,
+    "far"
+   ]
+  ]
+ },
+ "stage_d": {
+  "tight_tol_over_nu": 1e-12,
+  "tight_solve_tol": 1e-12,
+  "picard_max_passes": 400,
+  "newton_max_its": 40,
+  "newton_classes": [
+   "L"
+  ],
+  "c6_agree_over_nu": 1e-11,
+  "c6_steps_per_case": 20,
+  "c7_passes": 50,
+  "c7_rel": 0.02
+ },
+ "rounds": {
+  "n_base": 3,
+  "third_round_if_pass_change_gt": 0.05,
+  "train_from_scratch": true
+ },
+ "quotas": {
+  "fit_per_case_per_round": {
+   "M": 150,
+   "S": 200,
+   "L": 150
+  },
+  "select": {
+   "tail_netoff": 400,
+   "tail_inloop": 800,
+   "select_case_netoff": 400,
+   "select_case_inloop": 800
+  },
+  "pieces": 0
+ },
+ "checks": {
+  "C8_tol": 0.2,
+  "C13_steps": 30,
+  "C13_first_update_ratio_max": 1.5,
+  "C14_price_agree": 0.05,
+  "C3_steps": 20,
+  "C3_cases": {
+   "TGV": "TGVk0p2_64",
+   "KH": "KHk0p0336_64",
+   "TGV_parent": "TGVL_64"
+  },
+  "C3_rungs": {
+   "TGV": 147,
+   "KH": 160,
+   "TGV_parent": 147
+  },
+  "_C3_doc": "spec C3 = one TGV + one KH case; TGV_parent added so the parents' entry path (wp_solver) is also checked"
+ },
+ "eval": {
+  "fixed_factor": 0.6,
+  "passes_target_SM": 5.0,
+  "first_update_ratio_target": 1.0
+ },
+ "job": {
+  "partition": "mit_normal_gpu",
+  "time": "06:00:00",
+  "exclude": "node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512",
+  "card_gb": 46.0,
+  "card_frac": 0.9,
+  "per_proc_peak_gb": 7.0,
+  "max_procs": 5,
+  "oom_retries": 2,
+  "stop_wait_s": 120,
+  "abs_instability_norm": 1000000.0
+ },
+ "classes_alt17": {
+  "F_max_passes": 5,
+  "M_max_passes": 9,
+  "L_min_reject_pass": 6,
+  "rate_from_pass": 2,
+  "wild_rate": 1.5,
+  "eligible": [
+   "M",
+   "S",
+   "L"
+  ],
+  "late_rate_n": 3,
+  "reject_pass_is": "count",
+  "wild_includes_reject_pass": false,
+  "_doc": "the reading that reproduces spec \u00a717 exactly (reported beside the literal one)"
+ }
+}
