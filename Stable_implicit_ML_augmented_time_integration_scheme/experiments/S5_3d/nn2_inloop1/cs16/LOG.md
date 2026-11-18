@@ -182,3 +182,7 @@ architecture -> 9 x 0.085 and the measured prices kept): cs12.py / cs12.slurm, t
 after the floor-only (S9/cs10) and Eref (E11) jobs ended, no afterok. (2) PENDING, rebuild LATER: KH kappa0 0.0101, 0.0502, 0.075
 (their v1 spin-ups blew up; v2 restart / resume prepared in cs_spinguard2 / cs4-cs5; markers in done/superseded_spinup_v1/).
 E11 29480557 RUNNING since ~20:20.
+
+17 Nov 23:23 -- S9 29467377 requeued at its limit (USR1 23:15:41, clean stop in 2 s; 3 segfaults in total, all retried); swapped by
+~/cs16_swap10.sh to cs10 (watchdog off): cs16_S10 29498737 (mit_normal_gpu, 9 x 0.085). Floor-only 256 / 302 runs done; Eref
+E11 118 / 302. r6 rerun NOT submitted (Sanaa paused the in-loop / net work). Round 7 and the KH rerun cancelled by Sanaa.
