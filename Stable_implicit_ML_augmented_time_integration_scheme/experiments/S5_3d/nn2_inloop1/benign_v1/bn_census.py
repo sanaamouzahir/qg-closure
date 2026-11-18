@@ -105,7 +105,7 @@ def herm_cmd(o, label, n, max_steps=None, entry="bn_herm.py"):
     cmd = [PY, "-B", os.path.join(CODE, entry), "run", "--case", label, "--N", str(n), "--arm", "plain", "--out", o,
            "--no-save", "--no-eps"]
     if entry != "bn_herm.py":                             # cs_solver.py / wp_solver.py take the arm name first
-        cmd = [PY, "-B", entry, "HERM", "run"] + cmd[5:]
+        cmd = [PY, "-B", entry, "HERM", "run"] + cmd[4:]          # cmd[4:] starts at --case (fix 18 Nov, job 29556590)
     if max_steps:
         cmd += ["--max-steps", str(int(max_steps))]
     return cmd

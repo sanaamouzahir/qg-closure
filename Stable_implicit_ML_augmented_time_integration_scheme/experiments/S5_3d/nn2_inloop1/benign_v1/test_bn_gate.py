@@ -99,6 +99,20 @@ def b_identity():
         check("(b) force-closed passes counted", b[0].bncnt["n_force_closed"] > 0)
 
 
+def b2_rates_recorded():
+    """force-closed: every full pass k >= 1 carries a finite gate rate = |d_k| / |D_(k-1)| (nof's smoke check; job 29556590)"""
+    sp = TP.Spy()
+    TP.march(mod(R6), dict(preset="g10p", il_gate="on", bn_force_closed=True), 0.25, net=TP.StubNet(), hook=sp)
+    ev = [e for e in sp.ev if e.get("ev") == "pass" and e.get("kind") == "full"]
+    ok, prev = len(ev) > 0, None
+    for e in ev:
+        if e["k"] >= 1 and prev is not None:
+            q = e.get("q_gate")
+            ok = ok and q is not None and abs(q - float(e["nd_d"]) / float(prev["nD"])) <= 1e-15 * max(1.0, q)
+        prev = e
+    check("(b2) force-closed: q_gate recorded = |d_k| / |D_(k-1)| on every k >= 1 (%d passes)" % len(ev), ok)
+
+
 def c_rate_after_net():
     g = gate_block(g3=0.05, g4=50.0)
     g6_even_closed = lambda k: [2.0 if k % 2 == 1 else 0.5] * 7       # noqa: E731  out of [0,1]+10% on odd k
@@ -184,6 +198,7 @@ def e_fixed():
 if __name__ == "__main__":
     a_c1()
     b_identity()
+    b2_rates_recorded()
     c_rate_after_net()
     d_gate_values()
     e_fixed()

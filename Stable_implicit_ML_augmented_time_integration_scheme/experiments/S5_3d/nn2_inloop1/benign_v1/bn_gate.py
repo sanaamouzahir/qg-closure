@@ -218,7 +218,10 @@ def make_class(R5):
             self._bn_last_vals = None
             if self.bn["bn_force_closed"]:
                 self.bncnt["n_force_closed"] += 1
-                D, nD, info = d, nd, dict(net_on=False, cross_l=None, q_gate=None, c=0.0, bn_force_closed=True)
+                # record only: the gate secant of a plain pass, |d_k| / |D_(k-1)| (no norm computed; nof's smoke check
+                # needs a finite rate on k >= 1, fix 18 Nov after job 29556590)
+                qg = (float(nd) / float(nv["nD_prev"])) if (int(it) > 0 and nv.get("nD_prev")) else None
+                D, nD, info = d, nd, dict(net_on=False, cross_l=None, q_gate=qg, c=0.0, bn_force_closed=True)
                 nv.update(d_prev=d, D_prev=d, nD_prev=nd, prev_net=False, c_last=None)
             else:
                 st0 = dict(d_prev=nv.get("d_prev"), D_prev=nv.get("D_prev"), nD_prev=nv.get("nD_prev"))
