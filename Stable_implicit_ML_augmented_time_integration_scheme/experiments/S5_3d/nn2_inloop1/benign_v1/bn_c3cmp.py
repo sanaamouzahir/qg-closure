@@ -17,7 +17,10 @@ RECORD_ONLY = {"arm", "q_phi", "q_in", "q_in_fed", "q_D", "q_d", "q_stop", "nd_s
                "act", "n_nn", "n_net", "n_gate_open", "net_calls", "net_calls_attempts", "net_calls_pieces",
                "net_calls_ledger", "gate_opens", "q_phi_list", "q_D_list", "c", "c_over_d", "phi_pre", "g1_net_skipped",
                "g3_scale", "net_c_mean_raw", "net_d_mean", "f3_D_floor", "f3_d_floor", "c_mean", "c_mean_raw",
-               "c_mean_after", "D_share", "theta_fired", "theta_fired_any", "saved"}
+               "c_mean_after", "D_share", "theta_fired", "theta_fired_any", "saved",
+               "piece_floor_reads"}   # the label of rhem4's piece-floor SETTING ('' without a net, 'D' in the net class);
+                                      # added 18 Nov after job 29560721: only differing column, all 40 KH piece rows equal
+                                      # in every numeric column
 ROW_KEYS = ("ledger", "ledger_by_comp", "nsteps", "nsubfb", "t_end", "status", "halvings")
 
 
