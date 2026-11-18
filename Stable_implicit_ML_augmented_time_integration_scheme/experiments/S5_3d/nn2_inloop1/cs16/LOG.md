@@ -233,3 +233,10 @@ runs listed as failures) + CPU-only report job cs_rep.slurm for both trees, then
 ramp), all broken; floor-only 25 = 23 never run (S9 ended + S10 cancelled) + 2 failed, i.e. 279 summaries = 277 completed + 2 failed
 (my 256 was the 23:23 count; S10 ran a while before it was cancelled). KNOWN_DEFECT_fullstep_counts.md added to both report folders
 (summary.json undercounts full-step rejections when a full step dies with LinAlgError, 139 runs at N <= 34; no rerun).
+
+18 Nov 09:20 -- rules4 main 29517505 COMPLETED 08:02 (one segment, node4102): 192/192 runs ok (164 rc 0, 28 rc 6 = in-run
+arithmetic net price refused). Report stage rc 1: cs_report5c (i) did not count 14 HERMES rc-6 runs per tree (TGV 0.317 /
+0.4, every N; problem text 'step pricing error: PricingError' outside its keyword list) as completed -> left out of the
+envelopes in the new arms AND the sweep baselines; (ii) wp_report5.effect crashed on their None arithmetic price after
+runs_all.csv was written (A1, A2, B_floor, B_eref). Additive fix: r4_report5d.py (pricing_only also accepts
+PricingError; effect None-safe), r4_rerep.py + r4_rerep.slurm (report stage again on a CPU node; nothing rerun).
