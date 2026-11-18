@@ -223,3 +223,8 @@ Eref composition, arm table); report chain run on laptop copies of 3 cells.
 18 Nov -- E11 COMPLETE (05:37, 302 / 302: 254 rc 0, 34 rc 6, 14 broken coarse HERMES+Eref N 6-14). Its report crashed
 (wp_report5 pricing effect, None arithmetic price; INCIDENT_LOG). Fix: cs_report5d.py (None-safe, skipped rows listed, broken
 runs listed as failures) + CPU-only report job cs_rep.slurm for both trees, then cs_cmp4 / cs_passcmp / cs_progress.
+
+18 Nov 07:21 -- report job 29530959 (cs_rep): both trees reported, but (a) 34 Eref + floor rc 6 runs were not counted completed
+(their cost_problems also hold "step pricing error ... axpy_slope" / "feq_step not finite", missed by cs_report5c's test) and
+(b) cs_runtable called a non-existent wp_runtable.main. Fix: cs_report5e.py (pricing-only test widened), cs_runtable2.py
+(wp_runtable.build), cs_rep2.slurm; rerun as a CPU job.
