@@ -93,13 +93,15 @@ START_TOL_LOCKED = 3.0e-10        # start ramp sub-step accept (today 1e-7)
 PIECE_TOL = 1.0e-7                # fallback pieces: unchanged ("as is"; today's shared start_tol default)
 TODAY_TAU = 1.0e-9                # today's full-step threshold (rhem3.py: kw tol = opts newton_tol, default 1e-9)
 
-FLAGS = ('threshold', 'no_retry', 'no_slow', 'exit_rule', 'eref', 'start_tol')
+FLAGS = ('threshold', 'no_retry', 'no_slow', 'exit_rule', 'eref', 'start_tol', 'no_quintic')
 FLAGS_TODAY = {k: False for k in FLAGS}
 FLAGS_LOCKED = {k: True for k in FLAGS}
 # tested switches NOT in the lock (pending Sanaa): default off; FLAGS_TODAY / FLAGS_LOCKED leave them off
 # 'piece_tol' (HERM_LOCKED_1D_piece_tol_switch_20261118.md): the fallback-piece accept min(1, q_k)|d_k| <= tol nu, tol 1e-7 -> 3e-10
-SWITCHES = ('piece_tol',)
-SWITCHES_DEFAULT = {k: False for k in SWITCHES}
+# 'budget' (Sanaa, later the same evening): B of the exit rule, a tested switch: 19 (default) or 13
+SWITCHES = ('piece_tol', 'budget')
+SWITCHES_DEFAULT = {'piece_tol': False, 'budget': 19}
+BUDGETS_ALLOWED = (13, 19)
 PIECE_TOL_SWITCH = 3.0e-10        # piece tolerance with the piece_tol switch on (the number only; the test is unchanged)
 
 HERM_DEFAULTS = dict(solver='hybrid', picard_rate=G6_RATE, stop_bound='exact', rules_v=RULES_G7)   # = hermes_scheme.HERMES_DEFAULTS
@@ -169,8 +171,12 @@ class RHEM3HermLocked(RHEM3):
     def __init__(self, problem, flags=None, **kw):
         fl = dict(FLAGS_LOCKED if flags is None else flags)
         sw = {**SWITCHES_DEFAULT, **{k: fl.pop(k) for k in SWITCHES if k in fl}}     # tested switches (not in the lock): default off
-        if set(fl) != set(FLAGS) or not all(isinstance(v, bool) for v in fl.values()) or not all(isinstance(v, bool) for v in sw.values()):
-            raise ValueError(f'hermLOCKED flags must be exactly {FLAGS} (bool), plus optionally {SWITCHES}: got {fl}, {sw}')
+        if set(fl) != set(FLAGS) or not all(isinstance(v, bool) for v in fl.values()) or not isinstance(sw['piece_tol'], bool) \
+                or isinstance(sw['budget'], bool) or sw['budget'] not in BUDGETS_ALLOWED:
+            raise ValueError(f'hermLOCKED flags must be exactly {FLAGS} (bool), plus optionally piece_tol (bool) and budget '
+                             f'(one of {BUDGETS_ALLOWED}): got {fl}, {sw}')
+        if fl['no_quintic'] and not fl['no_retry']:
+            raise ValueError('hermLOCKED: no_quintic needs no_retry (u_Q is read only by the rule-5 retry, which no_retry removes)')
         bad = sorted(k for k in kw if k in REFUSED_OPTS)
         if bad: raise ValueError(f'hermLOCKED: options {bad} are refused (locked scheme: no net / ML / ablation / override)')
         for k, v in FIXED_OPTS.items():
@@ -178,6 +184,7 @@ class RHEM3HermLocked(RHEM3):
         kw = {**HERM_DEFAULTS, **kw}
         RHEM3.__init__(self, problem, **kw)
         self.hl_flags = {**fl, **sw}
+        self.hl_budget = int(sw['budget'])
         # the working copy's constructor attributes the copied methods read (identical values; set here so HEAD works too)
         self.e_raw = None; self.e_floor_val = float('nan'); self.e_floor_active = 0.0; self.n_e_floor = 0; self.n_e_zero = 0
         self._att_last = None; self._att_uP = None; self._rej_reason = None; self._fb_reason = None
@@ -190,19 +197,19 @@ class RHEM3HermLocked(RHEM3):
         self.hl_name = NAME; self.n_reject_exit = 0; self.n_exit_tests = 0; self.exit_log = []; self.n_threshold_only_steps = 0
         self.n_retry_removed = 0; self.n_slow_ignored = 0
         self.hl_tags = dict(name=NAME, spec=SPEC, flags=dict(fl), tau=(TAU if fl['threshold'] else TODAY_TAU), theta=THETA,
-                            budget=(BUDGET if fl['exit_rule'] else None),
+                            budget=(self.hl_budget if fl['exit_rule'] else None),
                             start_tol=(START_TOL_LOCKED if fl['start_tol'] else 1e-7),
                             piece_tol=(PIECE_TOL_SWITCH if sw['piece_tol'] else PIECE_TOL), switches=dict(sw))
 
     def _hl_exit(self, it, nd, rate, ntol, theta, rs):
         """the exit rule after the accept tests found nothing (k >= 2): reject -> RuntimeError (the fallback)"""
-        rej, T, j = exit_rejects(it, nd, rate, ntol, theta, self.e_prev)
+        rej, T, j = exit_rejects(it, nd, rate, ntol, theta, self.e_prev, budget=self.hl_budget)
         if T is not None: self.n_exit_tests += 1
         if rej:
             self.n_reject_exit += 1; self._fb_reason = ('exit_rule', it, float(rate), float(nd), float(T))
             self.exit_log.append(dict(k=int(it), nd=float(nd), q=float(rate), T=float(T), j=(None if j == math.inf else int(j)),
                                       e_ref=(None if self.e_prev is None else float(self.e_prev)), tau_nu=float(ntol)))
-            rs.reject('other'); raise RuntimeError(f'exit rule: pass {it}, |d| {float(nd):.3e}, q {float(rate):.4f}, T {float(T):.3e}, j {j} -> k + j > {BUDGET}')
+            rs.reject('other'); raise RuntimeError(f'exit rule: pass {it}, |d| {float(nd):.3e}, q {float(rate):.4f}, T {float(T):.3e}, j {j} -> k + j > {self.hl_budget}')
 
     # ---- copied verbatim: rhem3.py:344-357 RHEM3._v3_qin, _q_net_record (record only on HERM) (working copy) ----
     def _v3_qin(self, it, rate):
@@ -344,8 +351,9 @@ class RHEM3HermLocked(RHEM3):
         if pmode == 'ml3' and getattr(self, '_ml_off', 0) > 0: self._ml_off -= 1; pmode = 'rational'; self.c.nmloff += 1
         if pmode == 'ml3' and not uniform: pmode = 'quintic'
         free_pred = pmode in ('quintic', 'ml3')
-        _pd_ = _push('pred'); _V('axpy', self.n, 5); _V('scale', self.n)     # uQ: 6 weighted levels
-        uQ = QUIN[0] * uq + QUIN[1] * h * fq + QUIN[2] * um + QUIN[3] * h * fm + QUIN[4] * un + QUIN[5] * h * fn
+        _pd_ = _push('pred')   # hermLOCKED[no_quintic]: the original line, split (push unchanged)
+        if not self.hl_flags['no_quintic']: _V('axpy', self.n, 5); _V('scale', self.n)     # uQ: 6 weighted levels   # hermLOCKED[no_quintic]: not charged when on
+        uQ = None if self.hl_flags['no_quintic'] else QUIN[0] * uq + QUIN[1] * h * fq + QUIN[2] * um + QUIN[3] * h * fm + QUIN[4] * un + QUIN[5] * h * fn   # hermLOCKED[no_quintic]: not formed when on (read only by the removed retry)
         # pred_given (ML-1e tight-target regeneration only; default None = production path unchanged): the corrections start
         # from this given state (a record's stored predictor uP, already guarded in production), not from a predictor
         pgiven = self.opts.get('pred_given')

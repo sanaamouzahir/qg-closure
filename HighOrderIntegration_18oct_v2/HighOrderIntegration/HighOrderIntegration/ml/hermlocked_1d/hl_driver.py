@@ -121,7 +121,15 @@ def write_plan(out_root, rows):
 
 
 # ------------------------------------------------------------------------------------------------ the scheme
-def build_scheme(eq, arm, piece_tol=False, **opts):
+def series_name(piece_tol=False, budget=19):
+    """the campaign series of the late-evening ruling: piece tolerance {1e-7, 3e-10} x B {19, 13}, all six lock flags on"""
+    return f"ptol{'3e-10' if piece_tol else '1e-7'}_B{int(budget)}"
+
+
+SERIES = tuple((pt, b) for b in (19, 13) for pt in (False, True))
+
+
+def build_scheme(eq, arm, piece_tol=False, budget=19, **opts):
     """hermLOCKED on the production back-end; arm 'on' | 'off'; every option of REFUSED_OPTS is refused (and any other option:
     the locked scheme takes none from the driver)"""
     from HighOrderIntegration.integrators.sanaa import hermlocked as H
@@ -130,7 +138,7 @@ def build_scheme(eq, arm, piece_tol=False, **opts):
     if bad: raise ValueError(f'hl_driver: options {bad} are refused (hermlocked.REFUSED_OPTS)')
     if opts: raise ValueError(f'hl_driver: the locked scheme takes no option from the driver (got {sorted(opts)})')
     if arm not in ARMS: raise ValueError(f'hl_driver: arm {arm!r} not in {sorted(ARMS)}')
-    flags = dict(H.FLAGS_LOCKED if arm == 'on' else H.FLAGS_TODAY, piece_tol=bool(piece_tol))   # piece_tol: tested switch, not in the lock
+    flags = dict(H.FLAGS_LOCKED if arm == 'on' else H.FLAGS_TODAY, piece_tol=bool(piece_tol), budget=int(budget))   # tested switches
     s = H.make_hermlocked(eq, flags=dict(flags), backend=PR.BACKEND)
     return s, dict(s.hl_flags)
 
@@ -147,7 +155,7 @@ def provenance(s, flags, price_path='', price_sha='', ref=None, stamp=None):
                 node=socket.gethostname(), date=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'))
 
 
-def run_one(case, N, arm, out_root, price_dir=None, eq=None, refp=None, stamp=None, write=True, piece_tol=False):
+def run_one(case, N, arm, out_root, price_dir=None, eq=None, refp=None, stamp=None, write=True, piece_tol=False, budget=19):
     """one hermLOCKED run with its records -> (row, checks, scheme, recorder). eq / refp: given for toys (no reference cache);
     else hermes_core.case_eq (the job's reference cache, HOI_REF_DIR)."""
     import numpy as np
@@ -156,9 +164,10 @@ def run_one(case, N, arm, out_root, price_dir=None, eq=None, refp=None, stamp=No
     import hl_records as R
     if eq is None: eq, refp = CO.case_eq(case)
     refp = refp or {}
-    s, flags = build_scheme(eq, arm, piece_tol=piece_tol)
-    tag = ARMS[arm] + ('__piece_tol_on' if piece_tol else '')
-    rid = f"{case['case_id']}_N{int(N)}_{ARM_SHORT[arm]}" + ('_piece_tol_on' if piece_tol else '')     # the shared run id <case_code>_N<N>_<arm>
+    s, flags = build_scheme(eq, arm, piece_tol=piece_tol, budget=budget)
+    ser = '' if (not piece_tol and int(budget) == 19) else '__' + series_name(piece_tol, budget)
+    tag = ARMS[arm] + ser
+    rid = f"{case['case_id']}_N{int(N)}_{ARM_SHORT[arm]}" + ser.replace('__', '_')     # the shared run id <case_code>_N<N>_<arm>[_series]
     rec = R.HLRecorder(rid).attach(s)
     T = float(eq.T); fail = ''
     try:
@@ -182,7 +191,7 @@ def run_one(case, N, arm, out_root, price_dir=None, eq=None, refp=None, stamp=No
     row = R.run_row(s, rec, meta, prices)
     checks = R.check_run(s, rec, row, T, int(N), flags, prices)
     if write:
-        d = run_dir(out_root, case['case_id'], N, arm) + ('__piece_tol_on' if piece_tol else '')
+        d = run_dir(out_root, case['case_id'], N, arm) + ser
         sr = R.write_run(d, rec, row)
         with open(os.path.join(d, 'checks.json'), 'w') as fh:
             json.dump([dict(check=n, ok=o, detail=dt) for n, o, dt in checks], fh, indent=1)

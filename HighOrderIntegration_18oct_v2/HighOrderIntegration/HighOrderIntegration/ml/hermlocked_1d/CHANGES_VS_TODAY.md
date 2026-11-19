@@ -161,3 +161,26 @@ hermlocked.py:111 `FIXED_OPTS pred='rational'` (any other value refused, :176; `
 :365 the guess is `rational_pred()`. The quintic branch (:353) and the ML branches are unreachable copies. Note: the quintic
 extrapolation u_Q is still formed and charged (5 axpy + 1 scale, component 'pred', :347-348) as in today's code and in every stored
 run; under the lock it is used by nothing (its only reader is the removed retry, :684). Left as built (no arithmetic change).
+
+## Sanaa's rulings, later the evening of 18 Nov (HERM_LOCKED_rulings_20261118_evening.md, "Later the same evening")
+
+| Item | Today (file:line) | hermLOCKED | Changed? | In the lock? |
+|---|---|---|---|---|
+| 1. O2: headline C = stored convention hermes_1d_v1 (estimate's E^-1 action charged); column C_estimate_Einv_1d kept | hermes_core.price_record | unchanged | no | as ruled |
+| 2. B as a tested switch `budget`: 19 (default) or 13 | none (exit rule new) | hermlocked.py `SWITCHES` / `BUDGETS_ALLOWED`; `self.hl_budget`; `_hl_exit` passes it to `exit_rejects` | switch | default 19 = the present build bit for bit |
+| 5. Seventh flag `no_quintic`: u_Q not formed and not charged | rhem3.py:657-658 (working copy), copied: 5 axpy + 1 scale per full-step attempt, component 'pred' | hermlocked.py:354-356, the three lines marked `hermLOCKED[no_quintic]` in `_step_core` | **yes** (flag `no_quintic`) | **yes** (in FLAGS_LOCKED). Needs no_retry (u_Q's only reader is the removed retry; refused otherwise) |
+
+Tests (test_hl_records_driver.py): (B) budget 19 explicit = the default build bit for bit (4 toys); budget 13: every exit test rejects
+exactly when k + j > 13, every Section 10 check passes with B = 13 (incl. "no full-step attempt above B + 1 passes"), at least one
+reject on the toys; other values refused. (Q) lock with no_quintic on vs off: states, counters, e_log and bookkeeping identical, run
+ledger differs by exactly 5 axpy + 1 scale (component 'pred') per full-step attempt (6 toys, 2 with injected rejections); all flags
+off = today; no_quintic without no_retry refused. test_hermlocked_1d.py (0): 16 flagged lines replacing 9 listed originals.
+
+Campaign (hl_job.py, mode campaign): four series, all lock flags on (incl. no_quintic), piece tolerance {1e-7, 3e-10} x B {19, 13},
+one output folder per series; gates and the identity run (all flags off) once; Section 10 checks per series read the run's own B and
+piece tolerance; hl_post.py at the end: exact P* per series from pieces.csv, B rule floor(median P*) - 1, the 42-run before / after
+table (before side: build_before42.py -> expected/before_42.csv). NOTE_over20_correction_20261118.md corrects the lock note's
+"no step above 16 passes".
+
+**Statement:** the differences from today are exactly the listed changes: the six of the lock plus `no_quintic` (cost only: states
+bit-identical), record-only code, and the tested switches `piece_tol` (off by default) and `budget` (19 by default).

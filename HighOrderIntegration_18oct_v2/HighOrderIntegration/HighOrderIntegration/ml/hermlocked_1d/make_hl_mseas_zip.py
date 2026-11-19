@@ -36,7 +36,8 @@ PIECE_TOL_CASES = (   # (case_id, Nt, why): families, q bands (stored q_k), grid
     ('F8_buckley_leverett_sharp__M1024', 24, 'Buckley-Leverett low diffusion; completed; 10 fallbacks; q 0.75-1; M 1024'),
     ('F9_zeldovich__M1024', 6, 'Zeldovich combustion front; 3 fallbacks; q 0.75-1; M 1024'),
 )
-CAMP = {'campaign': 'HERM_LOCKED_1d/hermLOCKED_all_flags_on_B19', 'piece_tol_check': 'HERM_LOCKED_1d/piece_tol_check'}
+CAMP = {'campaign': 'HERM_LOCKED_1d/hermLOCKED_four_series', 'piece_tol_check': 'HERM_LOCKED_1d/piece_tol_check'}
+FOLDERS = {'campaign': 'hermlocked_1d_campaign_v2', 'piece_tol_check': 'hermlocked_1d_piece_tol_check'}   # v2: four series (late 18 Nov)
 
 SUBMIT = r'''#!/bin/bash
 #$ -S /bin/bash
@@ -48,7 +49,7 @@ SUBMIT = r'''#!/bin/bash
 #$ -j y
 # submit_{folder}.sh -- ONE mseas SGE CPU job: {what}
 # Code: pinned/{pin}/ (commit {commit} of branch hermlocked-1d-20261118 + the working-tree rhem2.py / rhem3.py of every stored g7 run);
-# the job runs ml/hermlocked_1d/hl_job.py of that package (stages 0-3; its docstring is the contract). B = 19 (pending Sanaa, R3 / R7).
+# the job runs ml/hermlocked_1d/hl_job.py of that package (stages 0-3; its docstring is the contract).
 # UNPACK (ONE new folder; -n never overwrites):
 #   cd /gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator/HighOrderIntegration/ml && unzip -n {zipname} && rm {zipname}
 # DRY RUN (login node: manifest, package, plan, stored references / price tables present; runs and writes nothing), then SUBMIT, from ml/:
@@ -135,8 +136,8 @@ def git(repo, *a, binary=False):
     return r.stdout if binary else r.stdout.decode()
 
 
-def build(mode, commit, repo, wc_root, inv, stored_json):
-    folder = {'campaign': 'hermlocked_1d_campaign', 'piece_tol_check': 'hermlocked_1d_piece_tol_check'}[mode]
+def build(mode, commit, repo, wc_root, inv, stored_json, before42=None):
+    folder = FOLDERS[mode]
     full = git(repo, 'rev-parse', commit).strip(); pin = f'pinned/{full[:8]}_wt20261030'
     files = {}; notes = []
     for line in git(repo, 'ls-tree', '-r', full, '--', PKG_IN_REPO).splitlines():
@@ -165,15 +166,20 @@ def build(mode, commit, repo, wc_root, inv, stored_json):
     files['expected/prices.csv'] = _csv(['family', 'M', 'price_table', 'price_table_sha256'], rows)
     if mode == 'campaign':
         files['expected/identity.json'] = json.dumps(identity_expected(stored_json), indent=1, sort_keys=True).encode()
+        if not before42: raise SystemExit('campaign: --before-42 (build_before42.py output) is required')
+        files['expected/before_42.csv'] = open(before42, 'rb').read().replace(b'
+', b'
+')
     else:
         files['expected/piece_tol_cases.csv'] = _csv(['case_id', 'Nt', 'why'], [dict(case_id=c, Nt=n, why=w) for c, n, w in PIECE_TOL_CASES])
     zipname = f'HOI_{folder}_20261118.zip'
-    what = ('the hermLOCKED 1-D campaign (spec v2 Section 6.1: 60 settings, every stored rung + fill-in rungs, all flags on, Banded), '
-            'after the gates of Section 5 (toy smoke, price-key dry run per (family, M), identity run)' if mode == 'campaign' else
+    what = ('the hermLOCKED 1-D campaign, four series (late-evening ruling: all lock flags on; piece tolerance 1e-7 / 3e-10 x B 19 / 13; '
+            'spec v2 Section 6.1: 60 settings, every stored rung + fill-in rungs, Banded), after the gates of Section 5 (toy smoke, '
+            'price-key dry run per (family, M), identity run once); then exact P* per series and the 42-run before / after table' if mode == 'campaign' else
             'the piece_tol check (12 stored fallback runs x {today, lock} x {piece_tol off, on}), after the toy smoke and the price-key dry runs')
     sub = SUBMIT.format(jobname=('hl1d_campaign' if mode == 'campaign' else 'hl1d_piecetol'), folder=folder, what=what, pin=pin.split('/')[1],
                         commit=full[:8], zipname=zipname, camp=CAMP[mode], mode=mode,
-                        runtag=('hermLOCKED_B19' if mode == 'campaign' else 'piece_tol_check'))
+                        runtag=('hermLOCKED_4series' if mode == 'campaign' else 'piece_tol_check'))
     files[f'submit_{folder}.sh'] = sub.encode()
     bad = [k for k, v in files.items() if k.endswith(('.py', '.sh', '.txt', '.json', '.md', '.csv')) and b'\r' in v]
     if bad: raise SystemExit(f'CRLF in {bad[:10]}')
@@ -208,9 +214,10 @@ def main(argv=None):
     ap.add_argument('--wc-root', required=True, help='the laptop working-tree package dir holding the stored runs\' rhem2.py / rhem3.py')
     ap.add_argument('--inventory', required=True, help='herm_locked_inventory_20261118/evidence/1d')
     ap.add_argument('--stored-json', required=True, help='local job-1904765 case JSON folder')
+    ap.add_argument('--before-42', default=None, help='campaign: before_42.csv made by build_before42.py')
     a = ap.parse_args(argv)
     repo = git(a.repo, 'rev-parse', '--show-toplevel').strip()
-    folder, zipname, files, full = build(a.mode, a.commit, repo, a.wc_root, a.inventory, a.stored_json)
+    folder, zipname, files, full = build(a.mode, a.commit, repo, a.wc_root, a.inventory, a.stored_json, a.before_42)
     os.makedirs(a.out, exist_ok=True); zp = os.path.join(a.out, zipname)
     if os.path.exists(zp): raise SystemExit(f'{zp} exists: move it aside')
     with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:

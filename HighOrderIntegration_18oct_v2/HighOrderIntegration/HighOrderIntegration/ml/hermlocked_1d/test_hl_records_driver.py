@@ -161,7 +161,7 @@ def test_driver(H):
 def test_piece_tol(H):
     import hl_records as R
     check('(S) piece_tol is a switch outside the lock: not in FLAGS / FLAGS_LOCKED, default off, value 3e-10',
-          'piece_tol' not in H.FLAGS and 'piece_tol' not in H.FLAGS_LOCKED and H.SWITCHES_DEFAULT == {'piece_tol': False}
+          'piece_tol' not in H.FLAGS and 'piece_tol' not in H.FLAGS_LOCKED and H.SWITCHES_DEFAULT['piece_tol'] is False and H.SWITCHES_DEFAULT['budget'] == 19
           and H.PIECE_TOL_SWITCH == 3e-10 and H.make_hermlocked(T0._eq('F1')).hl_flags['piece_tol'] is False)
     for case, Nt, inj in (('F3', 5, ()), ('F3', 8, ()), ('F1', 16, (3, 7))):
         a = T0.run(T0.prod, case, Nt, inject=inj); b = T0.run(T0.hl(H, dict(H.FLAGS_TODAY, piece_tol=False)), case, Nt, inject=inj)
@@ -191,6 +191,72 @@ def test_piece_tol(H):
         bad or 'all', s.hl_tags['piece_tol']), not bad and s.hl_tags['piece_tol'] == 3e-10 and s.hl_tags['flags'] == H.FLAGS_LOCKED)
 
 
+
+# ------------------------------------------------------------------------------------------------ late-evening rulings (18 Nov)
+def _core_counter(box):
+    def hook(s):
+        f0 = s._step_core
+        def sc(t, h):
+            box['n'] = box.get('n', 0) + 1; return f0(t, h)
+        s._step_core = sc
+    return hook
+
+
+def test_budget(H):
+    """(B) budget switch: default 19 = the present build bit for bit; 13: an exit test rejects exactly when k + j > 13"""
+    for case, Nt in (('F3', 24), ('F3', 10), ('F3b', 10), ('F1', 16)):
+        a = T0.run(T0.hl(H, H.FLAGS_LOCKED), case, Nt); b = T0.run(T0.hl(H, dict(H.FLAGS_LOCKED, budget=19)), case, Nt)
+        d = T0.diff(a, b) or ('hermLOCKED counters' if hl_counters(a[0]) != hl_counters(b[0]) else '')
+        check('(B) budget 19 explicit == the default build, %s Nt %d: %s' % (case, Nt, d or 'bit-identical'), not d)
+    import hl_records as R
+    nrej = 0
+    for case, Nt in (('F3', 24), ('F3', 10), ('F3', 12), ('F3b', 10), ('F3', 5)):
+        (s, u, f), rec = run_rec(H, dict(H.FLAGS_LOCKED, budget=13), case, Nt)
+        tests = rec.exit_tests; nrej += sum(e['reject'] for e in tests)
+        bad = [e for e in tests if (e['kpj'] > 13) != e['reject'] or (e['reject'] and e['k'] < 2)]
+        row = R.run_row(s, rec, dict(status='ok' if u is not None else 'failed', M_or_grid=64, N=Nt))
+        ch = R.check_run(s, rec, row, float(T0._eq(case).T), Nt, dict(s.hl_flags))
+        fails = [n for n, ok, _ in ch if not ok]
+        check('(B) budget 13, %s Nt %d: %d exit tests, %d rejects, each reject iff k + j > 13 (%s); max attempt passes %d <= 14; checks %s' % (
+            case, Nt, len(tests), sum(e['reject'] for e in tests), 'yes' if not bad else bad[:1], row['largest_pass_count_full_step_attempt'],
+            fails or 'pass'), not bad and not fails and s.hl_tags['budget'] == 13)
+    check('(B) budget 13 made at least one exit reject on the toys (%d)' % nrej, nrej > 0)
+    bad = []
+    for v in (15, 0, True, 19.5):
+        try: H.make_hermlocked(T0._eq('F1'), flags=dict(H.FLAGS_LOCKED, budget=v)); bad.append(v)
+        except ValueError: pass
+    check('(B) budget other than 13 / 19 refused (%s)' % (bad or 'all refused'), not bad)
+
+
+def test_no_quintic(H):
+    """(Q) no_quintic: states bit-identical on / off; ledger differs by exactly 5 axpy + 1 scale per full-step attempt; off = today"""
+    off = dict(H.FLAGS_LOCKED, no_quintic=False)
+    for case, Nt, inj in (('F1', 16, ()), ('F3', 8, ()), ('F3', 24, ()), ('F3b', 10, ()), ('F1', 16, (3, 7)), ('F3', 24, (5,))):
+        ba, bb = {}, {}
+        a = T0.run(T0.hl(H, off), case, Nt, inject=inj, hooks=_core_counter(ba))
+        b = T0.run(T0.hl(H, H.FLAGS_LOCKED), case, Nt, inject=inj, hooks=_core_counter(bb))
+        (sa, ua, fa), (sb, ub, fb) = a, b
+        same_state = fa == fb and ((ua is None and ub is None) or (ua is not None and ub is not None and np.array_equal(ua, ub)))
+        ca = {k: v for k, v in sa.c.as_dict().items() if not T0.TIMING(k)}; cb = {k: v for k, v in sb.c.as_dict().items() if not T0.TIMING(k)}
+        la, lb = dict(sa.c.led.counts), dict(sb.c.led.counts)
+        dl = {k: la.get(k, 0) - lb.get(k, 0) for k in set(la) | set(lb) if la.get(k, 0) != lb.get(k, 0)}
+        n = ba.get('n', 0)
+        want = {('pred', 'axpy[n=64]'): 5 * n, ('pred', 'scale[n=64]'): n} if n else {}
+        from HighOrderIntegration.benchmark import run_metrics as RM
+        rm_same = RM.fields(sa) == RM.fields(sb) or {k for k in RM.fields(sa) if RM.fields(sa)[k] != RM.fields(sb)[k]} <= {'m_L_builds', 'arm_opts_json'}
+        check('(Q) no_quintic on vs off (lock), %s Nt %d%s: states %s, counters %s, e_log %s, bookkeeping %s; ledger off - on = %s for %d full-step attempts' % (
+            case, Nt, ' injected %s' % (inj,) if inj else '', 'identical' if same_state else 'DIFFER', 'identical' if ca == cb else 'DIFFER',
+            'identical' if sa.e_log == sb.e_log else 'DIFFER', 'identical' if dict(sa.c.led.bk_kinds) == dict(sb.c.led.bk_kinds) else 'DIFFER',
+            {f'{k[0]}|{k[1]}': v for k, v in dl.items()}, n),
+              same_state and ca == cb and sa.e_log == sb.e_log and dict(sa.c.led.bk_kinds) == dict(sb.c.led.bk_kinds) and dl == want
+              and n == bb.get('n', 0) and rm_same)
+    for case, Nt in (('F3', 8), ('F1', 16)):
+        a = T0.run(T0.prod, case, Nt); b = T0.run(T0.hl(H, H.FLAGS_TODAY), case, Nt)
+        check('(Q) all flags off (no_quintic off) == today, %s Nt %d: %s' % (case, Nt, T0.diff(a, b) or 'bit-identical'), not T0.diff(a, b))
+    try: H.make_hermlocked(T0._eq('F1'), flags=dict(H.FLAGS_TODAY, no_quintic=True)); ok = False
+    except ValueError: ok = True
+    check('(Q) no_quintic without no_retry refused (u_Q is read only by the retry)', ok and 'no_quintic' in H.FLAGS and H.FLAGS_LOCKED['no_quintic'])
+
 def main():
     H = T0.load_hl(T0.MAIN)
     import hermes_cases  # noqa: F401  (the production one, before hl_driver touches sys.path)
@@ -201,6 +267,8 @@ def main():
     test_write(H)
     test_driver(H)
     test_piece_tol(H)
+    test_budget(H)
+    test_no_quintic(H)
     nf = sum(1 for _n, ok in OK if not ok)
     print('test_hl_records_driver: %d/%d %s' % (len(OK) - nf, len(OK), 'OK' if nf == 0 else 'FAILED'))
     return 0 if nf == 0 else 1

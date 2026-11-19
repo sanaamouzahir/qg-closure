@@ -168,7 +168,7 @@ class HLRecorder:
                 raise
 
         def hl_exit(it, nd, rate, ntol, theta, rs_):
-            rej, T, j = H.exit_rejects(it, nd, rate, ntol, theta, s.e_prev)     # pure (no charge): the values the original decides on
+            rej, T, j = H.exit_rejects(it, nd, rate, ntol, theta, s.e_prev, budget=getattr(s, 'hl_budget', H.BUDGET))     # pure (no charge): the values the original decides on
             if T is not None:
                 kpj = (math.inf if j == math.inf else int(it) + int(j))
                 self.exit_tests.append(dict(step=self._step_index(), k=int(it), nd=float(nd), q=float(rate), T=float(T),
@@ -758,9 +758,12 @@ def check_run(s, rec, row, T, N, flags, prices=None, lock_tol=None):
         ck('end time = T', abs(tend - T) <= 1e-9 * max(1.0, abs(T)), f'{tend} vs {T}')
     if all(flags[k] for k in s.hl_tags['flags']):
         att_max = max([a['passes'] for a in rec.attempts], default=0)
-        ck('lock: no full-step attempt with more than 20 passes', att_max <= 20, att_max)
-        bad = [e for e in rec.exit_tests if e['reject'] and not (e['k'] >= 2 and e['kpj'] > 19)]
-        ck('lock: every exit reject has k >= 2 and k + j > 19', not bad, bad[:2])
+        Bd = int(getattr(s, 'hl_budget', 19))
+        ck(f'lock: no full-step attempt above B + 1 = {Bd + 1} passes', att_max <= Bd + 1, att_max)
+        bad = [e for e in rec.exit_tests if e['reject'] and not (e['k'] >= 2 and e['kpj'] > Bd)]
+        ck(f'lock: every exit reject has k >= 2 and k + j > B = {Bd}', not bad, bad[:2])
+        bad2 = [e for e in rec.exit_tests if (e['kpj'] > Bd) != e['reject']]
+        ck(f'lock: an exit test rejects exactly when k + j > B = {Bd}', not bad2, bad2[:2])
         ck('lock: no exit test on a piece or a start sub-step', all(r['kind'] == 'full' or not math.isfinite(r['exit_T']) for r in rec.passes))
         rs = s._rs
         ck('lock: no retry, no slow-pass reject, no estimate at the predictor',

@@ -15,10 +15,12 @@ STAGE 1  gates (each task in a fresh process; any failure -> STOP.txt, exit 2, s
             bookkeeping kinds, errors at T (l2, max) and the pass / piece counts equal the stored run bit for bit;
          d) memory: the peak resident memory of every stage-1 task (ru_maxrss of its own process) -> the stage-2 worker count
             = min(slots, floor(0.7 x MemAvailable / (1.5 x the largest peak at the largest M))).
-STAGE 2  the tasks (campaign: plan.csv, arm on; piece_tol_check: expected/piece_tol_cases.csv x {today, lock} x {piece_tol off, on}),
+STAGE 2  the tasks (campaign: plan.csv x the four series of the late-evening ruling -- all six lock flags on, piece tolerance
+         {1e-7, 3e-10} x B {19, 13}, one output folder per series (<out>/ptol1e-7_B19, ...); piece_tol_check: expected/piece_tol_cases.csv x {today, lock} x {piece_tol off, on}),
          longest first, each in a fresh process, each writing its own folder + DONE marker (a resubmit skips DONE tasks). A failed
          Section 10 check is a STOP: no new task starts, the running ones finish, exit 1.
-STAGE 3  assemble: runs.csv from every run_row.json (+ piece_tol_summary.csv in piece_tol_check mode); README_columns.md.
+STAGE 3  assemble: runs.csv per series from every run_row.json (+ piece_tol_summary.csv in piece_tol_check mode); README_columns.md;
+         campaign: hl_post.py (exact P* per series, B rule floor(median P*) - 1, before / after table of the 42 runs).
 Exit: 0 all done; 1 a stage-2 check failed (STOP; listed); 2 a gate refused (STOP before stage 2); 3 deadline (resubmit resumes)."""
 import os, sys, json, csv, time, math, shutil, hashlib, argparse, traceback, socket
 try: import resource
@@ -76,7 +78,7 @@ def task(t):
         else:
             case = t['case']
             row, checks, s, rec = D.run_one(case, t['N'], t['arm'], t['out'], price_dir=t['price_dir'], write=False,
-                                            piece_tol=t.get('piece_tol', False), stamp=t.get('stamp'))
+                                            piece_tol=t.get('piece_tol', False), budget=t.get('budget', 19), stamp=t.get('stamp'))
         d = t['dir']; os.makedirs(d, exist_ok=True)
         R.write_run(d, rec, row)
         with open(os.path.join(d, 'checks.json'), 'w') as fh: json.dump([dict(check=n, ok=o, detail=x) for n, o, x in checks], fh, indent=1)
@@ -203,11 +205,14 @@ def build_tasks(a, cases, plan, pd):
                           arm='off', M=byid[e['case_id']]['M'], price_dir=pd, out=g, dir=os.path.join(g, 'identity'), work=a.work, expected=e, stamp=st))
     runs = []
     for r in plan:
-        for arm, pt in r['_configs']:
-            tag = D.ARMS[arm] + ('__piece_tol_on' if pt else '')
-            runs.append(dict(kind='run', name=f"{r['case_code']} N {r['N_t']} {tag}", case=byid[r['case_code']], N=int(r['N_t']), arm=arm,
-                             piece_tol=pt, M=int(r['M']), price_dir=pd, out=a.out, work=a.work, stamp=st,
-                             dir=os.path.join(a.out, 'runs', r['case_code'], f"Nt{int(r['N_t']):05d}__{tag}")))
+        for arm, pt, bud in r['_configs']:
+            ser = D.series_name(pt, bud)
+            if a.mode == 'campaign':      # one output folder per series (ruling 3)
+                d = D.run_dir(os.path.join(a.out, ser), r['case_code'], r['N_t'], arm)
+            else:
+                d = os.path.join(a.out, 'runs', r['case_code'], f"Nt{int(r['N_t']):05d}__{D.ARMS[arm]}__{ser}")
+            runs.append(dict(kind='run', name=f"{r['case_code']} N {r['N_t']} {D.ARMS[arm]} {ser}", case=byid[r['case_code']], N=int(r['N_t']),
+                             arm=arm, piece_tol=pt, budget=bud, series=ser, M=int(r['M']), price_dir=pd, out=a.out, work=a.work, stamp=st, dir=d))
     runs.sort(key=lambda t: -(t['M'] * t['N'] * (4 if t['case']['family'] in ('F5',) else 1)))    # longest first (F5: dense Jacobian)
     return toys, keys, ident, runs
 
@@ -215,14 +220,14 @@ def build_tasks(a, cases, plan, pd):
 def plan_for(a, cases):
     if a.mode == 'campaign':
         rows = D.plan_rows(a.out, 'on', cases)
-        for r in rows: r['_configs'] = [('on', False)]
+        for r in rows: r['_configs'] = [('on', pt, b) for pt, b in D.SERIES]       # four series, all six lock flags on
         return rows
     sel = rcsv(os.path.join(a.expected, 'piece_tol_cases.csv'))
     byid = {c['case_id']: c for c in cases}; rows = []
     for s in sel:
         c = byid[s['case_id']]
         rows.append(dict(case_code=c['case_id'], family=c['family'], M=c['M'], N_t=int(s['Nt']), why=s['why'],
-                         _configs=[('off', False), ('off', True), ('on', False), ('on', True)]))
+                         _configs=[('off', False, 19), ('off', True, 19), ('on', False, 19), ('on', True, 19)]))
     return rows
 
 
@@ -244,12 +249,24 @@ def mem_workers(a, results, slots):
 
 def assemble(a, tasks):
     import hl_records as R
-    rows = []
+    groups = {}
     for t in tasks:
-        p = os.path.join(t['dir'], 'run_row.json')
-        if os.path.isfile(p): rows.append(json.load(open(p)))
-    R.write_csv(os.path.join(a.out, 'runs.csv'), R.RUNS_CSV, rows)
-    with open(os.path.join(a.out, 'README_columns.md'), 'w') as fh: fh.write(R.readme_columns_md())
+        root = os.path.join(a.out, t['series']) if a.mode == 'campaign' else a.out
+        groups.setdefault(root, []).append(t)
+    rows = []
+    for root, ts in groups.items():
+        rr = []
+        for t in ts:
+            p = os.path.join(t['dir'], 'run_row.json')
+            if os.path.isfile(p): rr.append(json.load(open(p)))
+        os.makedirs(root, exist_ok=True)
+        R.write_csv(os.path.join(root, 'runs.csv'), R.RUNS_CSV, rr)
+        with open(os.path.join(root, 'README_columns.md'), 'w') as fh: fh.write(R.readme_columns_md())
+        rows += rr
+    if a.mode == 'campaign':
+        import hl_post
+        rc = hl_post.main(['--out', a.out, '--before', os.path.join(a.expected, 'before_42.csv')])
+        if rc: echo('post: the pieces.csv cost sum differs from C_pieces in some series (see POST_SUMMARY.md)')
     if a.mode == 'piece_tol_check':
         out = []
         for t in tasks:
@@ -263,7 +280,7 @@ def assemble(a, tasks):
                     k = _piece_reason(p['reason']); reasons[k] = reasons.get(k, 0) + 1
             n = len(pcs)
             out.append(dict(run=rr['run'], case_code=rr['case_code'], N=rr['N'], scheme_arm=('today' if '_control' in rr['run'] else 'lock'),
-                            piece_tol=('on' if rr['run'].endswith('_piece_tol_on') else 'off'), status=rr['status'], status_reason=rr['status_reason'],
+                            piece_tol=('on' if 'ptol3e-10' in rr['run'] else 'off'), status=rr['status'], status_reason=rr['status_reason'],
                             time_reached=rr['time_reached'], fallbacks=rr['steps_fell_back'], pieces=n,
                             passes_per_piece=(int(rr['passes_pieces']) / n if n else ''), piece_rejects=sum(reasons.values()),
                             piece_rejects_by_reason=json.dumps(reasons, sort_keys=True), deepest_level=rr['deepest_level'],
@@ -292,7 +309,10 @@ def main(argv=None):
     plan = plan_for(a, cases)
     if not a.dry_run:
         os.makedirs(a.out, exist_ok=True)
-        if a.mode == 'campaign': D.write_plan(a.out, plan)
+        if a.mode == 'campaign':
+            for pt, b in D.SERIES:
+                so = os.path.join(a.out, D.series_name(pt, b)); os.makedirs(so, exist_ok=True)
+                D.write_plan(so, D.plan_rows(so, 'on', [c for c in cases if c['case_id'] in {r['case_code'] for r in plan}]))
         else:
             import hl_records as R
             R.write_csv(os.path.join(a.out, 'plan.csv'), ('case_code', 'family', 'M', 'N_t', 'why'), plan)
