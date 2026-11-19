@@ -6,10 +6,11 @@ WHAT IS LOCKED
   it (blobs of cs-20261116 / benign-v1-20261118), PLUS exactly the three changes of Sanaa's "What each cluster changes" row for
   3-D, each behind its own flag (FLAGS):
     'exit_rule'         the exit rule on FULL steps, from k = 2, B = 19, after rhem3's own tests (non-finite, threshold, rate
-                        reject, theta) found no decision and before the 60-pass cap, AS RUN IN THE 4-ARM JOB: the code of
-                        experiments/S5_3d/nn2_inloop1/cs16/r4_rules.py at 631b422c (passes_needed, exit_target, exit_decide,
-                        install_exit_rule), copied verbatim below (the test checks the copy against that file).  Pieces are
-                        not covered (table: "Exit rule ... full step").
+                        reject, theta) found no decision and before the 60-pass cap: the code of the 4-arm job,
+                        experiments/S5_3d/nn2_inloop1/cs16/r4_rules.py at 631b422c (passes_needed, exit_decide, _log,
+                        install_exit_rule), copied verbatim below (the test checks the copy against that file), with the
+                        CLIPPED target of R1 (exit_target, 18 Nov; see below).  Pieces are not covered (table: "Exit rule
+                        ... full step").
     'start_tol'         the start-ramp sub-step accept min(1, q_k) |d_k| <= tol nu: tol 1e-7 -> 3e-10 (rhem3's own option
                         start_tol; in 3-D the fallback pieces do not read it under stop_v3 -- they stop on the piece floor in
                         _piece_v3, rhem3.py:1725 -- so nothing needs splitting)
@@ -22,10 +23,10 @@ PIECE DEPTH (checked, no change): today a failed piece is halved with depth <= 4
 depth 4 = dt/32; a failure at depth 4 raises StepFail and march3 ends the run as failed (march3.py:73-76).  That IS the
 table's "down to dt/32, past that the run stops as failed".
 
-OPEN POINT (reported, not changed): the table writes T = max(tau nu, theta e_ref / F(q_k)) with F clipped at q~ = min(0.98, q);
-the 4-arm job (and therefore this file, per "as run in the 4-arm job") computes theta e_ref (1 - q) / q with the UNCLIPPED q.
-They differ only for 0.98 < q < 1, where the 4-arm T is smaller (more passes predicted, an earlier reject).  See
-exit_target_table() and CHANGES_VS_TODAY.md.
+R1 (Sanaa 18 Nov, HERM_LOCKED_campaigns_spec_v2_20261118.md 3.1): the exit target is the CLIPPED one,
+T = max(tau nu, theta e_ref / F(q_k)), F = fac_g7 (q~ = min(0.98, q)), the same formula as 1-D hermlocked.exit_target.
+It was the 4-arm text theta e_ref (1 - q) / q (unclipped q) until eda35cef; that text is kept as exit_target_4arm.
+Under the flag 'exit_rule' as before; passes_needed and exit_decide unchanged (verbatim).
 """
 import math
 
@@ -46,7 +47,9 @@ FLAGS_LOCKED = {k: True for k in FLAGS}
 R4_RULES_COMMIT = "631b422c"     # the 4-arm job's commit (cs-20261116) the exit-rule code below is copied from
 
 # =====================================================================================================================
-# copied verbatim from experiments/S5_3d/nn2_inloop1/cs16/r4_rules.py at 631b422c (lines 21-53 and 120-161)
+# copied verbatim from experiments/S5_3d/nn2_inloop1/cs16/r4_rules.py at 631b422c (lines 21-53 and 120-161), EXCEPT
+# exit_target: R1 (18 Nov) replaced its body by the clipped target (exit_target_table); the 4-arm text is kept, renamed,
+# as exit_target_4arm (record / comparison only).  passes_needed, exit_decide, _log, install_exit_rule stay verbatim.
 # =====================================================================================================================
 EV_COLS = ("ev", "member", "k", "nd", "nu", "q", "q_d", "floor_nu", "e_ref", "target", "passes_needed", "budget",
            "orig", "new", "acted")
@@ -67,11 +70,10 @@ def passes_needed(nd, q, target):
 
 
 def exit_target(floor_nu, e_ref, q, theta):
-    """pure: max(floor nu, theta e_ref (1 - q) / q) when e_ref exists (and 0 < q < 1), else floor nu"""
-    t = float(floor_nu)
-    if e_ref is not None and q is not None and 0.0 < float(q) < 1.0:
-        t = max(t, float(theta) * float(e_ref) * (1.0 - float(q)) / float(q))
-    return t
+    """R1 (Sanaa 18 Nov, campaigns spec v2 3.1): the CLIPPED target T = max(tau nu, theta e_ref / F(q)), F = rhem3.fac_g7
+    (q~ = min(0.98, q)) = exit_target_table.  NOT the 4-arm job's text any more (that one is exit_target_4arm below);
+    exit_decide (verbatim) reads this module-level name, so the rule now uses the clipped F"""
+    return exit_target_table(floor_nu, e_ref, q, theta)
 
 
 def exit_decide(res, it, nd, nu, q, floor, e_ref, theta, budget):
@@ -139,11 +141,22 @@ def install_exit_rule(sch, budget, act=True):
 
 
 def exit_target_table(floor_nu, e_ref, q, theta):
-    """the table's literal T = max(tau nu, theta e_ref / F(q)), F = rhem3.fac_g7 (q~ = min(0.98, q)).  RECORD / COMPARISON ONLY
-    (not used by the scheme): equals exit_target for q <= 0.98; for 0.98 < q < 1 it is larger (fac_g7 caps F at 49)"""
+    """the table's literal T = max(tau nu, theta e_ref / F(q)), F = rhem3.fac_g7 (q~ = min(0.98, q)).  Since R1 (18 Nov) this
+    IS the target of the exit rule (exit_target returns it).  Against the 4-arm text (exit_target_4arm): the same value in
+    exact arithmetic for q <= 0.98 (in floating point up to 2 ulp apart, see test_hermlocked_g1.py); for 0.98 < q < 1 it is
+    larger (fac_g7 caps F at 49).  q <= 0 (unreachable: |d_k| = 0 stops on the threshold first) -> floor nu"""
     t = float(floor_nu)
     if e_ref is not None and q is not None and float(q) > 0.0:
         t = max(t, float(theta) * float(e_ref) / R3.fac_g7(q))
+    return t
+
+
+def exit_target_4arm(floor_nu, e_ref, q, theta):
+    """the 4-arm job's target: the body of r4_rules.exit_target at 631b422c, verbatim (record / comparison only: the flip
+    count of campaigns spec v2 4.1)"""
+    t = float(floor_nu)
+    if e_ref is not None and q is not None and 0.0 < float(q) < 1.0:
+        t = max(t, float(theta) * float(e_ref) * (1.0 - float(q)) / float(q))
     return t
 
 
@@ -251,6 +264,7 @@ def install(sch, flags=None):
     sch.hl_flags = fl
     sch.hl_tags = dict(name=NAME, spec=SPEC, preset=PRESET, flags=dict(fl), budget=(BUDGET if fl["exit_rule"] else None),
                        start_tol=float(sch.floor_knobs["start_tol"]), exit_rule_source="r4_rules.py@" + R4_RULES_COMMIT,
+                       exit_target=("clipped: max(tau nu, theta e_ref / fac_g7(q)) (R1, 18 Nov)" if fl["exit_rule"] else None),
                        exit_members="full steps only", max_depth=MAX_DEPTH)
     sch.hl_installed = True
     return sch

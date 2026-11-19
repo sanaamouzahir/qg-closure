@@ -2,8 +2,8 @@
 toy of experiments/S5_3d/beat_ark3_night/code/test_bn.py marched by the production integrators.scheme.march3 (harness of
 integrators/tests/test_rhem3_phi_pretest.py, as test_r4.py).  CPU, numpy only, no jax, seconds.
     python -B integrators/tests/test_hermlocked.py
-(0) the exit-rule code is r4_rules.py (the 4-arm job, 631b422c) verbatim.
-(1) pure formulas: F(q) with the 0.98 clip; T; j and its q = 1 edge; k + j > 19; the table-vs-4-arm T difference (open point).
+(0) the exit-rule code is r4_rules.py (the 4-arm job, 631b422c) verbatim, except the target (R1, 18 Nov: clipped).
+(1) pure formulas: F(q) with the 0.98 clip; T; j and its q = 1 edge; k + j > 19; the clipped T against the 4-arm T.
 (2) flags OFF == rhem3.RHEM3 g10p bit for bit (states, counters, ledger, e_log, v3 counters, pass sequences, pieces,
     accepted states, floor knobs), with and without injected rejections (fallbacks).
 (3) one flag at a time: only the differences that flag must cause.
@@ -50,9 +50,16 @@ def copy_check():
     import inspect
     sys.path.insert(0, R4_DIR)
     import r4_rules as RR
-    same = [n for n in ("passes_needed", "exit_target", "exit_decide", "_log", "install_exit_rule")
+    # R1 (campaigns spec v2 3.1): the verbatim check is dropped for the target function only; it stays for passes_needed
+    # and exit_decide (and _log, install_exit_rule, also unchanged).  The 4-arm target's BODY is kept as exit_target_4arm.
+    same = [n for n in ("passes_needed", "exit_decide", "_log", "install_exit_rule")
             if inspect.getsource(getattr(RR, n)) == inspect.getsource(getattr(HL, n))]
-    check("(0) exit-rule code == r4_rules.py verbatim: %s" % same, len(same) == 5 and RR.EV_COLS == HL.EV_COLS)
+    check("(0) exit-rule code == r4_rules.py verbatim (target excluded, R1): %s" % same,
+          len(same) == 4 and RR.EV_COLS == HL.EV_COLS)
+    body = lambda f: inspect.getsource(f).split(chr(34) * 3)[-1]          # noqa: E731  (the code after the docstring)
+    check("(0) R1: exit_target is no longer the 4-arm text; exit_target_4arm keeps its body verbatim",
+          inspect.getsource(RR.exit_target) != inspect.getsource(HL.exit_target) and
+          body(RR.exit_target) == body(HL.exit_target_4arm))
     rel = "Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/nn2_inloop1/cs16/r4_rules.py"
     try:
         blob = subprocess.run(["git", "-C", SI, "show", "%s:%s" % (HL.R4_RULES_COMMIT, rel)], capture_output=True,
@@ -86,13 +93,16 @@ def pure():
           HL.exit_decide(("stop", "floor"), 5, 1.0, 1.0, 0.9, 3e-10, None, 0.1, 19)[0] == ("stop", "floor") and
           HL.exit_decide((None, None), 3, 1.0, 1.0, None, 3e-10, None, 0.1, 19)[0] == (None, None))
     check("(1) no e_ref -> T = tau nu", HL.exit_target(3e-10, None, 0.5, 0.1) == 3e-10)
-    # the open point: the 4-arm T (unclipped (1-q)/q) against the table's T (theta e_ref / F(q), F clipped)
-    agree = all(abs(HL.exit_target(1e-12, 1.0, q, 0.1) - HL.exit_target_table(1e-12, 1.0, q, 0.1)) <= 1e-15
+    # R1: the rule's T is the clipped one; the 4-arm T (unclipped (1-q)/q) kept as exit_target_4arm
+    agree = all(abs(HL.exit_target_4arm(1e-12, 1.0, q, 0.1) - HL.exit_target(1e-12, 1.0, q, 0.1)) <= 1e-15
                 for q in (0.1, 0.5, 0.9, 0.97, 0.98))
     q = 0.99
-    t4, tt = HL.exit_target(1e-12, 1.0, q, 0.1), HL.exit_target_table(1e-12, 1.0, q, 0.1)
-    check("(1) OPEN POINT: 4-arm T == table T for q <= 0.98 (%s); at q = 0.99: 4-arm %.4g < table %.4g (= 0.1/49)" % (
-        agree, t4, tt), agree and t4 < tt and abs(tt - 0.1 / 49) < 1e-15)
+    t4, tt = HL.exit_target_4arm(1e-12, 1.0, q, 0.1), HL.exit_target(1e-12, 1.0, q, 0.1)
+    check("(1) R1: exit_target == exit_target_table (clipped); 4-arm T ~ clipped T for q <= 0.98 (%s); at q = 0.99: "
+          "4-arm %.4g < clipped %.4g (= 0.1/49)" % (agree, t4, tt),
+          agree and t4 < tt and abs(tt - 0.1 / 49) < 1e-15 and
+          all(HL.exit_target(3e-10, e, q, 0.1) == HL.exit_target_table(3e-10, e, q, 0.1)
+              for e in (None, 1e-6) for q in (0.3, 0.99, 1.0)))
     check("(1) constants: tau 3e-10 (= g10p newton_tol and piece_floor), B 19, start 3e-10, depth 4",
           HL.TAU == R3.PRESETS["g10p"]["newton_tol"] == R3.PRESETS["g10p"]["piece_floor"] == 3e-10 and HL.BUDGET == 19 and
           HL.START_TOL_LOCKED == 3e-10 and HL.MAX_DEPTH == 4 and R3.START_TOL_1D == 1e-7)

@@ -23,7 +23,7 @@ reproduces rhem3 g10p bit for bit (test (2)).
 | Rate reject: q_k > 1 from k = 2 | rhem3.py:3007-3009 | same code | no | yes |
 | θ accept: F(q_k)‖d_k‖ ≤ θ e_ref from k = 2 (F = fac_g7, clip 0.98) | rhem3.py:3010-3011, fac_g7 rhem3.py:703-709 | same code | no | yes |
 | Carried rate c: not used | not read by _passes_v3 | same | no | yes |
-| Exit rule: from k = 2, when no test decided; T = max(τν, θe_ref·(1−q)/q); j = ⌈ln(‖d_k‖/T)/ln(1/q_k)⌉; reject if k + j > 19; full steps only | none (in the 4-arm job only: experiments/S5_3d/nn2_inloop1/cs16/r4_rules.py at 631b422c) | hermlocked.py:55-130: verbatim copy of r4_rules.py passes_needed / exit_target / exit_decide / _log / install_exit_rule (the test checks the copy against that file and that file against git 631b422c); installed at hermlocked.py:248 with B = 19 (line 39) | **yes** (flag `exit_rule`) | yes, except the open point below |
+| Exit rule: from k = 2, when no test decided; T = max(τν, θ·e_ref/F(q_k)), F clipped at q̃ = min(0.98, q) (R1, 18 Nov); j = ⌈ln(‖d_k‖/T)/ln(1/q_k)⌉; reject if k + j > 19; full steps only | none (in the 4-arm job only: experiments/S5_3d/nn2_inloop1/cs16/r4_rules.py at 631b422c, with the unclipped target θe_ref·(1−q)/q) | hermlocked.py: passes_needed / exit_decide / _log / install_exit_rule verbatim from r4_rules.py (test checks); exit_target = the clipped target (exit_target_table, R1); the 4-arm body kept as exit_target_4arm (record only); installed with B = 19 | **yes** (flag `exit_rule`) | yes |
 | Slow-pass rule: none | none under v3 | none | no | yes |
 | Cap: no decision at k = 59 → reject | rhem3.py:95 (PASS_CAP 60), 3119-3121 | same code | no | yes |
 | No e_ref yet: only the threshold accepts; the exit uses T = τν | rhem3.py:3010 (θ only when e_ref exists), 3019 | same; exit_target returns floor·ν with no e_ref (hermlocked.py:69-74) | no (the exit part is new with the exit rule) | yes |
@@ -64,22 +64,29 @@ reproduces rhem3 g10p bit for bit (test (2)).
 
 No other rule differs. No STOP.
 
-## Open point for Sanaa: the exit-rule target T
+## Exit-rule target: R1 (Sanaa, 18 Nov) applied
 
-The table writes T = max(τν, θ·e_ref/F(q_k)) with F(q) = q̃/(1 − q̃), q̃ = min(0.98, q). It also says "same, as run in the
-4-arm job". The 4-arm job (r4_rules.exit_target) computes θ·e_ref·(1 − q)/q with the **unclipped** q.
+Until eda35cef the 3-D exit rule used the 4-arm job's target θ·e_ref·(1 − q)/q with the unclipped q. Ruling R1 (campaigns spec v2, 3.1): both codes use the clipped F. hermlocked.py `exit_target` now returns `exit_target_table` = max(τν, θ·e_ref/fac_g7(q)), the same formula as 1-D `hermlocked.exit_target` (test: bit-equal T, equal j and verdict on 2,700 points against the 1-D code at 60e071a3).
 
-- For q ≤ 0.98 the two are identical.
-- For 0.98 < q < 1, the 4-arm T is smaller. Example at q = 0.99: 0.00101·θe_ref against the table's θe_ref/49 = 0.00204·θe_ref.
-  So the 4-arm rule predicts more passes and can reject earlier.
+- For 0.98 < q < 1 the clipped T is larger (fewer passes predicted): at q = 0.99 it is θe_ref/49 against 0.0101·θe_ref.
+- For q ≤ 0.98 the two are the same number in exact arithmetic but **not always to the last bit**: θe_ref/(q/(1−q)) and θe_ref·(1−q)/q round differently, at most 2 ulp apart (1,463 of 4,116 grid targets differ). j and the verdict were identical at every grid point. Spec 3.1 asks for equality "to the last bit"; that check fails as written. **This is a STOP for Sanaa** (the spec's formula and its last-bit test cannot both hold; choosing either form is her ruling).
+- Measured effect on stored records (4.1): 0 flipped verdicts over 2,535 exit tests with 0.98 < q < 1.
 
-hermLOCKED 3-D uses the 4-arm code, as the brief ordered. The table's literal version is in hermlocked.py
-`exit_target_table`, for comparison only. hermLOCKED 1-D follows the table literally (clipped F), because 1-D has no
-4-arm code. If Sanaa wants the two codes identical here, it is a one-line choice in either code.
+## Record-only additions (R2, spec 3.2)
+
+`integrators/scheme/hermlocked_rec.py` (new): instance wrappers that only read. Recorded: exit values (T, j, k + j, acted) on every exit test of a full step (would-be values on the control arm); the bound and the exact estimate of every accepted full step; GMRES per pass (real and complex iterations, tolerance, warm tried/used, solves at the cap) from the problem's solve log; start-pass rows; ledger deltas per step / attempt / piece / start sub-step. Test: records on == records off bit for bit (states, counters, ledger, e_log, v3 counters, pass sequences, pieces, accepted states, floor knobs, exact-estimate log, start and piece logs, pass_hook stream), flags on / off / exit acting, with and without forced rejections.
+
+## Run driver (spec 3.3)
+
+`experiments/S5_3d/hermlocked/hl_driver.py` (+ `hl_tables.py`, `section9.py`): the production path (wp_solver → nof → hfa / march3) with the Part I case wired as ltj job 'hl', `patch_nof_core` with the arm's flags, the recorder, and the Section 9 files written after the run. Refuses a preset other than g10p, any flag set other than all on (arm locked) or all off (arm control), another case, and a run folder that already has records. Writes the plan row before any import. The plan table (`plan_TGC_64.csv`): 26 rungs × 2 arms = 52 rows, + 12 PT5_64 rows marked conditional = 64. Not executed beyond unit tests (the dry run is Section 5).
+
+## The differences from today are exactly the listed changes
+
+Listed: the exit rule with the clipped target (flag `exit_rule`), the start tolerance 3e-10 (flag `start_tol`), the exact estimate recorded (flag `exact_est_record`, not used, not charged); plus the record-only additions above. All flags off reproduces rhem3 g10p bit for bit (test_hermlocked (2), rerun in test_hermlocked_g1); the records change no state, counter or ledger entry (test_hermlocked_g1 3.2).
 
 ## Tests
 
-`integrators/tests/test_hermlocked.py`: 48/48 pass on the laptop. It uses the 24-point numpy toy marched by the
+`integrators/tests/test_hermlocked.py`: 49/49 pass on the laptop (48 at eda35cef; the copy check now excludes the target, and one check of the clipped target was added). `integrators/tests/test_hermlocked_g1.py`: 56/57; the one failure is the strict last-bit check of spec 3.1(d) (STOP above). It uses the 24-point numpy toy marched by the
 production march3. It covers:
 - the copy of the exit-rule code;
 - the pure formulas;
