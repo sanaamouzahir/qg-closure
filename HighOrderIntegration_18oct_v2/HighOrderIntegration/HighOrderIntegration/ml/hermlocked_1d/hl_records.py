@@ -751,8 +751,8 @@ def check_run(s, rec, row, T, N, flags, prices=None, lock_tol=None):
         parts = pf['C_predictor'] + pf['C_passes'] + pf['C_L_formation'] + pf['C_estimate'] + pf['C_rejected_attempts'] + pf['C_pieces'] + pf['C_other']
         ck('C components sum to C; C_other = 0 up to rounding', abs(parts - pf['C']) <= 1e-9 * max(1.0, abs(pf['C']))
            and abs(pf['C_other']) <= 1e-9 * max(1.0, abs(pf['C'])), f'{parts} vs {pf["C"]}, other {pf["C_other"]}')
-    hs = {round(x['h'], 15) for x in rec.steps if x['outcome'] != 'failed'}
-    ck('one dt per run', len(hs) <= 1, sorted(hs))
+    ok1, dev1 = one_dt([x['h'] for x in rec.steps if x['outcome'] != 'failed'], T / N)
+    ck('one dt per run', ok1, f'every step but the last = T/N exactly; last step |h - T/N| / (T/N) = {dev1:.2e} (tolerance {ONE_DT_LAST_RTOL:g})')
     if completed:
         tend = s.hist[-1][0]
         ck('end time = T', abs(tend - T) <= 1e-9 * max(1.0, abs(T)), f'{tend} vs {T}')
@@ -778,6 +778,20 @@ def check_run(s, rec, row, T, N, flags, prices=None, lock_tol=None):
         bt = _tol_violations(rec.start, rec.passes, 3e-10, 'start') + _tol_violations(rec.pieces, rec.passes, ptol, 'piece')
         ck(f'lock: every start sub-step used 3e-10, every piece {ptol:g} (accept value at the stop, not before)', not bt, bt[:3])
     return out
+
+
+ONE_DT_LAST_RTOL = 1e-9
+
+
+def one_dt(hs, dt, rtol_last=ONE_DT_LAST_RTOL):
+    """(ok, relative deviation of the last step): every counted step but the last is EXACTLY dt = T / N, and the last one,
+    h = T - t (integrators/base.py:260, t accumulated in floating point), is within rtol_last of dt. Rounding of the accumulated
+    time grows with N: at the campaign's T and N <= 512 the last step deviates by at most 6.5e-12 relative (job 1906827, T 2,
+    N 48: 0.04166666666666541 vs 0.041666666666666664, 3e-14); a real second step size differs by far more. Replaces the
+    15-decimal rounding comparison that called that rounding a second dt (incident 19 Nov, job 1906827)."""
+    if not hs: return True, 0.0
+    dev = abs(hs[-1] - dt) / dt
+    return bool(all(h == dt for h in hs[:-1]) and dev <= rtol_last), dev
 
 
 def _tol_violations(units, passes, tol, kind):

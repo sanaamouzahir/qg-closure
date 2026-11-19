@@ -257,6 +257,29 @@ def test_no_quintic(H):
     except ValueError: ok = True
     check('(Q) no_quintic without no_retry refused (u_Q is read only by the retry)', ok and 'no_quintic' in H.FLAGS and H.FLAGS_LOCKED['no_quintic'])
 
+
+def test_one_dt():
+    """(T) 'one dt per run' (job 1906827 STOP): the last step min(dt, T - t) with t accumulated in floats is the same dt"""
+    import hl_records as R
+    def steps(T, N):          # integrators/base.py:258-262; the start's last level at (t0 + 2 dt) + dt, then h = min(dt, T - t), t = t + h
+        dt = T / N; t = (0.0 + 2 * dt) + dt; hs = []          # rhem2._ramp_history: the last level at (t0 + 2 dt) + dt
+        for _ in range(N - 3):
+            h = min(dt, T - t); hs.append(h); t = t + h
+        return hs, dt
+    hs, dt = steps(2.0, 48)
+    old = {round(h, 15) for h in hs}
+    ok, dev = R.one_dt(hs, dt)
+    check('(T) T 2, N 48 (the bistable Burgers rung of job 1906827): last step %r vs dt %r; the old 15-decimal check sees %d step '
+          'sizes (fails), the new one passes (max relative deviation %.1e)' % (hs[-1], dt, len(old), dev), len(old) == 2 and ok)
+    bad, _ = R.one_dt(hs[:-1] + [dt / 2], dt)
+    check('(T) a real second step size (dt/2) still fails the new check', not bad)
+    Ts = (0.1, 0.25, 0.3, 0.35, 0.5, 1.0, 2.0)          # every T of the 60 settings (and the toys)
+    n_old = sum(1 for T in Ts for N in range(4, 513) if len({round(h, 15) for h in steps(T, N)[0]}) > 1)
+    n_new = sum(1 for T in Ts for N in range(4, 513) if not R.one_dt(*steps(T, N))[0])
+    check('(T) over every T of the settings and N = 4..512: the old check fails %d rungs, the new %d' % (n_old, n_new), n_old > 0 and n_new == 0)
+    bad2, _ = R.one_dt([dt] * 10 + [dt * (1 + 1e-6)] + [dt], dt)
+    check('(T) a step off dt before the last still fails', not bad2)
+
 def main():
     H = T0.load_hl(T0.MAIN)
     import hermes_cases  # noqa: F401  (the production one, before hl_driver touches sys.path)
@@ -269,6 +292,7 @@ def main():
     test_piece_tol(H)
     test_budget(H)
     test_no_quintic(H)
+    test_one_dt()
     nf = sum(1 for _n, ok in OK if not ok)
     print('test_hl_records_driver: %d/%d %s' % (len(OK) - nf, len(OK), 'OK' if nf == 0 else 'FAILED'))
     return 0 if nf == 0 else 1
