@@ -68,33 +68,62 @@ class Refused(Exception):
 LOCK_OVERRIDES = ("pred", "start_tol")    # the lock's option changes vs plain g10p (predictor_rational, start_tol)
 
 
+def lock_overrides(flags):
+    """the scheme OPTIONS a flag set changes against plain g10p: start_tol (flag start_tol), pred (flag
+    predictor_rational); the other flags change no option"""
+    out = set()
+    if flags.get("start_tol"):
+        out.add("start_tol")
+    if flags.get("predictor_rational"):
+        out.add("pred")
+    return out
+
+
 def declare_lock_overrides(K, flags):
-    """Sanaa's GO (18 Nov evening): nof's scheme check (preset_switches / options_equal_plain_path) skips exactly the
-    lock's declared option changes {pred, start_tol} on the LOCKED arm; the control arm's list is untouched"""
-    from integrators.scheme import hermlocked as HL
-    if dict(flags) != HL.FLAGS_LOCKED:
+    """Sanaa's GO (18 Nov evening), generalised for the flag sets of ruling 7: nof's scheme check (preset_switches /
+    options_equal_plain_path) skips exactly the options the arm's flag set changes (lock_overrides); an arm whose flags
+    change no option (all off) leaves the list untouched"""
+    ov = lock_overrides(dict(flags))
+    if not ov:
         return K
     d0 = K.declared_overrides
-    if getattr(d0, "_hl_lock", False):
+    if getattr(d0, "_hl_lock", None) is not None:
         return K
 
     def declared_overrides(arm, net):
-        return set(d0(arm, net)) | set(LOCK_OVERRIDES)
-    declared_overrides._hl_lock = True
+        return set(d0(arm, net)) | ov
+    declared_overrides._hl_lock = sorted(ov)
     K.declared_overrides = declared_overrides
     return K
 
 
+# the arms (ruling 7, 19 Nov): (who, named flag set of hermlocked.FLAGSETS); 'locked' / 'control' = job 29607797's
+ARMS7 = {"locked": ("HERM", "rational"), "control": ("HERM", "off"), "herm_lock6": ("HERM", "lock6"),
+         "hermes_lock6": ("HERMES", "lock6"), "hermes_rational": ("HERMES", "rational"),
+         "herm_rational": ("HERM", "rational")}
+CASES7 = {"TGC_64": dict(words=None, new=True),
+          "TGVL_64": dict(words="trained conduction Taylor-Green vortex, kappa(T) = 0.05 T^3 (TGVL), 64^3, window 2000 "
+                                "h_RK3 (the work-precision job's case)", new=False)}
+TGVL_RUNGS = (20, 33, 65, 130, 147, 184, 220, 260, 284, 310, 520, 1040)   # sweep / WP ladder + the gap fill (ruling 7)
+NET_DIR_ENV = "WP_NET_ZM"
+
+
+def who_of(arm):
+    if arm not in ARMS7:
+        raise Refused("arm must be one of %s (got %r)" % (sorted(ARMS7), arm))
+    return ARMS7[arm][0]
+
+
 def flags_of(arm, flags_json=None):
-    """the arm's flag set; an explicit set must be all on (locked) or all off (control) and match the arm"""
+    """the arm's flag set (hermlocked.FLAGSETS); an explicit set must equal it (only the named sets are allowed)"""
     from integrators.scheme import hermlocked as HL
-    if arm not in ARMS:
-        raise Refused("arm must be one of %s (got %r)" % (ARMS, arm))
-    want = HL.FLAGS_LOCKED if arm == "locked" else HL.FLAGS_TODAY
+    if arm not in ARMS7:
+        raise Refused("arm must be one of %s (got %r)" % (sorted(ARMS7), arm))
+    want = HL.FLAGSETS[ARMS7[arm][1]]
     if flags_json is not None:
         fl = json.loads(flags_json) if isinstance(flags_json, str) else dict(flags_json)
-        if fl not in (HL.FLAGS_LOCKED, HL.FLAGS_TODAY):
-            raise Refused("flags must be all on or all off (got %s)" % fl)
+        if fl not in list(HL.FLAGSETS.values()):
+            raise Refused("flags must be one of the named sets %s (got %s)" % (sorted(HL.FLAGSETS), fl))
         if fl != want:
             raise Refused("flags %s do not match arm %s" % (fl, arm))
     return dict(want)
@@ -107,8 +136,25 @@ def check_preset(preset):
 
 
 def run_folder(out_root, arm, case, N):
-    """<out_root>/<arm>/<case>/N%04d/plain  (wp_solver / nof's own layout under the arm's root)"""
-    return os.path.join(out_root, arm, case, "N%04d" % int(N), "plain")
+    """<out_root>/<arm>/<case>/N%04d/<plain | IL2>  (wp_solver / nof's own layout under the arm's root)"""
+    sub_ = "IL2" if ARMS7.get(arm, ("HERM",))[0] == "HERMES" else "plain"
+    return os.path.join(out_root, arm, case, "N%04d" % int(N), sub_)
+
+
+def plan_rows7(out_root):
+    """ruling 7: the Part I case at its 28 rungs x (herm_lock6, hermes_lock6, hermes_rational); the trained conduction
+    TGVL_64 at its 12 rungs x the same three + herm_rational (the full 2 x 2: HERM-rational is cheap on this case)"""
+    rows = []
+    tgc = sorted(set(STORED_TGC_RUNGS) | set(SPEC_RUNGS) | set(ADDED_RUNGS))
+    for case, rungs, arms in (("TGC_64", tgc, ("herm_lock6", "hermes_lock6", "hermes_rational")),
+                              ("TGVL_64", TGVL_RUNGS, ("herm_lock6", "hermes_lock6", "hermes_rational", "herm_rational"))):
+        for arm in arms:
+            for n in rungs:
+                rows.append(dict(case=case, rung=n, arm=arm, output_folder=run_folder("<out_root>", arm, case, n).replace(
+                    os.sep, "/"), condition="always (ruling 7, 19 Nov)",
+                    source="Part I rung" if case == "TGC_64" else ("WP / sweep ladder" if n in (20, 33, 65, 130, 260, 520,
+                                                                                              1040) else "gap fill")))
+    return rows
 
 
 def plan_rows(out_root, case=CASE, with_pt5=False):
@@ -209,7 +255,7 @@ def wire_case(case):
     return int(rec["window"]), rec
 
 
-def nof_main_twin(nof, cases):
+def nof_main_twin(nof, cases, arms=("plain",)):
     import traceback
 
     def main(argv=None):
@@ -218,7 +264,7 @@ def nof_main_twin(nof, cases):
         r = sp.add_parser("run")
         r.add_argument("--case", required=True, choices=tuple(cases))
         r.add_argument("--N", type=int, required=True)
-        r.add_argument("--arm", required=True, choices=("plain",))
+        r.add_argument("--arm", required=True, choices=tuple(arms))
         r.add_argument("--out", default=None)
         r.add_argument("--max-steps", type=int, default=None)
         r.add_argument("--toy16", action="store_true")
@@ -241,24 +287,32 @@ def nof_main_twin(nof, cases):
 def run(a):
     check_preset(a.preset)
     flags = flags_of(a.arm, a.flags)
-    if a.case != CASE:
-        raise Refused("the hermLOCKED 3-D campaign case is %s (got %r)" % (CASE, a.case))
+    who = who_of(a.arm)
+    if a.case not in CASES7:
+        raise Refused("the hermLOCKED 3-D cases are %s (got %r)" % (sorted(CASES7), a.case))
     d = run_folder(a.out_root, a.arm, a.case, a.N) + ("_smoke" if a.max_steps else "")   # nof's own folder name
     hd = os.path.join(d, "hl_records")
     if os.path.exists(os.path.join(hd, "runs.csv")):
         raise Refused("%s already holds records: nothing is overwritten" % hd)
     os.makedirs(d, exist_ok=True)
-    write_plan(os.path.join(d, "plan_run.csv"), [r for r in plan_rows(a.out_root, a.case)
-                                                 if r["rung"] == int(a.N) and r["arm"] == a.arm] or
+    write_plan(os.path.join(d, "plan_run.csv"), [r for r in plan_rows(a.out_root, a.case) + plan_rows7(a.out_root)
+                                                 if r["rung"] == int(a.N) and r["arm"] == a.arm and r["case"] == a.case] or
                [dict(case=a.case, rung=int(a.N), arm=a.arm, output_folder=d, condition="not in the plan table",
                      source="command line")])
     # ---- below: jax / production modules (ORCD only)
     from integrators.scheme import hermlocked as HL
     from integrators.scheme import hermlocked_rec as HR
-    W, srec = wire_case(a.case)
+    if who == "HERMES":
+        for d_ in (os.path.join(S5, "nn2_inloop1", "code"), os.path.join(S5, "nn2_lock2", "code")):
+            if d_ not in sys.path:
+                sys.path.insert(1, d_)
+        import il_gen_nocap  # noqa: F401  (il_gen's arm table, caps removed, BEFORE nof is imported: as cs_solver)
+    W, srec = wire_case(a.case) if CASES7[a.case]["new"] else (None, {})
     import nof_core as K
+    if who == "HERMES" and a.case not in tuple(K.DIAG_ARMS["IL2"]["cases"]):
+        K.DIAG_ARMS["IL2"]["cases"] = tuple(K.DIAG_ARMS["IL2"]["cases"]) + (a.case,)
     built = []
-    HL.patch_nof_core(K, flags)
+    HL.patch_nof_core(K, flags, allow_net=(who == "HERMES"))
     declare_lock_overrides(K, flags)
     b1 = K.build_scheme_class
 
@@ -269,11 +323,13 @@ def run(a):
         return sch
     K.build_scheme_class = build_scheme_class
     import nof
-    nof.WINDOW = W
-    nof.main = nof_main_twin(nof, (a.case,))
+    if W is not None:
+        nof.WINDOW = W
+    nof.main = nof_main_twin(nof, (a.case,), arms=("plain", "IL2"))
     import wp_solver
-    argv = ["HERM", "run", "--case", a.case, "--N", str(int(a.N)), "--arm", "plain", "--out", os.path.join(a.out_root, a.arm),
-            "--no-save", "--no-eps"] + (["--max-steps", str(int(a.max_steps))] if a.max_steps else [])
+    argv = [who, "run", "--case", a.case, "--N", str(int(a.N)), "--arm", "IL2" if who == "HERMES" else "plain",
+            "--out", os.path.join(a.out_root, a.arm), "--no-save", "--no-eps"] + (
+        ["--max-steps", str(int(a.max_steps))] if a.max_steps else [])
     rc = wp_solver.main(argv)
     if built:
         write_records(built[-1], d, hd, flags, a, W, srec, rc)
@@ -308,9 +364,13 @@ def write_records(sch, d, hd, flags, a, W, srec, rc):
         row = {}
     h_rk3 = float(srec.get("h_rk3") or 0.0)
     t0 = float(srec.get("t0")) if srec.get("t0") is not None else None
-    dt = (W * h_rk3 / int(a.N)) if h_rk3 else None
-    run_fields = dict(provenance(flags, a.arm), dimension="3d", case_code=a.case, case_words=CASE_WORDS, grid="64^3",
-                      N=int(a.N), dt=dt, t_start=t0, t_end=(t0 + W * h_rk3) if (t0 is not None and h_rk3) else None,
+    dt = (W * h_rk3 / int(a.N)) if (h_rk3 and W) else row.get("dt")
+    if W is None:                                           # a stored case (TGVL_64): the run's own plan fields
+        W = row.get("window_h_rk3") or row.get("window")
+        t0 = row.get("t0") if t0 is None else t0
+    run_fields = dict(provenance(flags, a.arm), dimension="3d", case_code=a.case,
+                      case_words=(CASES7[a.case]["words"] or CASE_WORDS), grid="64^3",
+                      N=int(a.N), dt=dt, t_start=t0, t_end=(t0 + W * h_rk3) if (t0 is not None and h_rk3 and W) else row.get("T"),
                       status=("completed" if (rc == 0 and row.get("completed", True)) else "failed"),
                       status_reason=(None if rc == 0 else "rc %s %s" % (rc, row.get("status"))),
                       time_reached=row.get("t_last_observed"), err_rel_l2=row.get("err_T_rel_l2"),
@@ -329,6 +389,10 @@ IDENT_CASE, IDENT_N = "TGVk0p1_64", 73                  # spec 5: the sweep's TG
 
 
 def identity(a):
+    return identity_who(a, getattr(a, "who", "HERM") or "HERM")
+
+
+def identity_who(a, who):
     """all flags OFF (+ the record-only additions) on the sweep cell, through cs_solver.py (the sweep's own wiring),
     into a.out (the stored run is RUN1/solver/HERM/<case>/N0073/plain; the comparison is hl_job.py identity's)"""
     from integrators.scheme import hermlocked as HL
@@ -336,10 +400,15 @@ def identity(a):
     cs16 = os.path.join(S5, "nn2_inloop1", "cs16")
     if cs16 not in sys.path:
         sys.path.insert(1, cs16)
+    if who == "HERMES":
+        for d_ in (os.path.join(S5, "nn2_inloop1", "code"), os.path.join(S5, "nn2_lock2", "code")):
+            if d_ not in sys.path:
+                sys.path.insert(1, d_)
+        import il_gen_nocap  # noqa: F401
     import cs_solver
     import nof_core as K
     built = []
-    HL.patch_nof_core(K, HL.FLAGS_TODAY)
+    HL.patch_nof_core(K, HL.FLAGS_TODAY, allow_net=(who == "HERMES"))
     b1 = K.build_scheme_class
 
     def build_scheme_class(orig, cls, R3m, *aa, **kw):
@@ -348,9 +417,10 @@ def identity(a):
         built.append(sch)
         return sch
     K.build_scheme_class = build_scheme_class
-    rc = cs_solver.main(["HERM", "run", "--case", IDENT_CASE, "--N", str(IDENT_N), "--arm", "plain", "--out", a.out,
+    sub_ = "IL2" if who == "HERMES" else "plain"
+    rc = cs_solver.main([who, "run", "--case", IDENT_CASE, "--N", str(IDENT_N), "--arm", sub_, "--out", a.out,
                          "--no-save", "--no-eps"])
-    d = os.path.join(a.out, IDENT_CASE, "N%04d" % IDENT_N, "plain")
+    d = os.path.join(a.out, IDENT_CASE, "N%04d" % IDENT_N, sub_)
     if built and os.path.isdir(d):
         import hl_tables as T
         sch = built[-1]
@@ -374,6 +444,7 @@ def main(argv=None):
     p = sp.add_parser("plan")
     p.add_argument("--out-root", required=True)
     p.add_argument("--with-pt5", action="store_true", help="also the 6 PT5_64 rungs (dropped by ruling 2)")
+    p.add_argument("--ruling7", action="store_true", help="the plan of ruling 7 (HERMES on the lock, two cases)")
     p.add_argument("--file", default=None)
     r = sp.add_parser("run")
     r.add_argument("--case", required=True)
@@ -385,12 +456,13 @@ def main(argv=None):
     r.add_argument("--max-steps", type=int, default=None)
     i = sp.add_parser("identity")
     i.add_argument("--out", required=True)
+    i.add_argument("--who", default="HERM", choices=("HERM", "HERMES"))
     a = ap.parse_args(argv)
     try:
         if a.cmd == "identity":
             return identity(a)
         if a.cmd == "plan":
-            rows = plan_rows(a.out_root, with_pt5=a.with_pt5)
+            rows = plan_rows7(a.out_root) if a.ruling7 else plan_rows(a.out_root, with_pt5=a.with_pt5)
             print(write_plan(a.file or os.path.join(a.out_root, "plan.csv"), rows), len(rows))
             return 0
         return run(a)

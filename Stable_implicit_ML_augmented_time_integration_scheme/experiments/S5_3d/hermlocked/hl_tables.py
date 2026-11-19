@@ -267,7 +267,14 @@ def build(rec, meta, price):
                 exit_rejects=sum(1 for x in rec.exit_tests if x["acted"]), guard_events=guard, steps_no_eref=no_eref,
                 C=c_total, C_start=price(start_led), C_predictor=Cs["pred"], C_passes=Cs["passes"],
                 C_L_formation=Cs["L"], C_estimate=Cs["est"], C_rejected_attempts=Cs["rej"], C_pieces=Cs["pieces"],
-                C_other=Cs["other"], C_estimate_Einv_1d=None, ledger_counts=_js(total_led))
+                C_other=Cs["other"], C_estimate_Einv_1d=None, ledger_counts=_js(total_led),
+                steps_stopped_pass0=sum(1 for st in rec.steps if st["outcome"] == "full" and st["atts"] and
+                                        st["atts"][-1]["passes"] and st["atts"][-1]["passes"][-1]["k"] == 0))
+    nn_run = sum(v for k, v in total_led.items() if str(k[1]).startswith("nn["))
+    nn_start = sum(v for k, v in start_led.items() if str(k[1]).startswith("nn["))
+    p_after = p_acc + p_rej + p_pieces
+    runs.update(net_calls=nn_run - nn_start, net_fire_share=((nn_run - nn_start) / float(p_after)) if p_after else None,
+                C_net=(price.net_cost({("run", "nn[]"): nn_run - nn_start}) if hasattr(price, "net_cost") else None))
     for k, v in rej.items():
         runs["full_rejected_" + k] = v
     for k, v in hist.items():

@@ -44,5 +44,11 @@ if [ $rc = 0 ] && [ $RESTAGE = 1 ]; then
   rc=$?
   echo "== refcheck rc $rc"
 fi
+if [ $rc = 0 ] && [ "${HL_STAGE7:-0}" = 1 ]; then
+  # ruling 7 (19 Nov): the net price from the price-only table, the trained case's inputs, the WP pricer reproduced
+  $PY -B $C/hl_job7.py stage7 --hl $HL >> $HL/log/stage7.log 2>&1
+  rc=$?
+  echo "== stage7 rc $rc"
+fi
 echo "== hl3d stage END rc $rc $(date)"
 exit $rc

@@ -233,7 +233,7 @@ class Recorder(object):
                 att["L_passes"] = _delta(sch.led, Lp)
                 al = st.get("attempts") or []
                 a3 = al[n0] if len(al) > n0 else (al[-1] if al else {})
-                att["passes"] = [dict((x, e.get(x)) for x in ("k", "d", "D", "D_over_nu", "raw_rate", "test"))
+                att["passes"] = [dict((x, e.get(x)) for x in ("k", "d", "D", "D_over_nu", "raw_rate", "test", "net_on"))
                                  for e in a3.get("passes", [])]
                 att["e_ref"], att["thr"], att["v3_reason"] = a3.get("e_ref"), a3.get("thr"), a3.get("reason")
         sch._passes_v3 = _passes_v3

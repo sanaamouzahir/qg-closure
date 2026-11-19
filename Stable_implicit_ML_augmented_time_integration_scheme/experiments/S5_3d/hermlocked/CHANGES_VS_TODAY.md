@@ -148,3 +148,29 @@ The recorded exact estimate equals, to the last bit, the e of the same first ste
   - The reason: the case's V2 per-key table has negative linear solve intercepts, and the production in-run pricer refuses negative prices.
   - Dry-run check (c) is now the V2 key coverage plus the V2 reproduction.
 - **Done marker:** a run counts as done only when its `hl_records/runs.csv` exists and nof's rc is 0 or 6. A step-limited dry or smoke run is also accepted at rc 5, but only when "cost priced" is the one failed smoke check. Anything else, rc 2 included, is a failed run and is listed in `done/price.json`.
+
+## Rulings 6 and 7 (Sanaa, 19 Nov): the final 3-D lock and HERMES on it
+
+- **Ruling 6: the final 3-D HERM lock** is the named flag set `lock6` (hermlocked.FLAGSETS):
+  - ON: exit rule (clipped F, B = 19, full steps), start tolerance 3e-10, exact estimate recorded;
+  - OFF: rational predictor and no_quintic, so the predictor is today's quintic, and rational only on the first step after the start.
+  - New run column `steps_stopped_pass0`: accepted full steps that stopped at pass 0.
+- **Ruling 7: HERMES on the lock.**
+  - `hermlocked.install(..., allow_net=True)` puts the same lock changes on the production HERMES scheme: rhem5 via il_gen_nocap's IL2 arm, gate k ≥ 2 and min(1, q_Φ) > 0.2, uncapped, net in pieces, piece floor reads d, zero-mean projection.
+  - The net path is not touched. Without `allow_net`, a pass net is still refused.
+  - Arms (hl_driver.ARMS7):
+    - herm_lock6 and hermes_lock6;
+    - hermes_rational (the flag set of job 29607797);
+    - herm_rational (trained case only, to complete the 2 × 2).
+  - Cases:
+    - the Part I case (28 rungs);
+    - the trained conduction Taylor–Green vortex, κ(T) = 0.05 T³ (TGVL_64), at 12 rungs: 20, 33, 65, 130, 260, 520 and 1040, plus the gap fill 147, 184, 220, 284 and 310.
+    - 132 runs in total.
+  - nof's scheme check skips exactly the options the flag set changes: lock6 → {start_tol}; rational → {start_tol, pred}; all off → nothing.
+  - **Gate (i)** (laptop toy, real rhem5): HERMES with the gate never opening equals HERM for all three flag sets. States, accepted states, ledger, e_log, counters, and pass and piece sequences are equal. rhem5's own gate counter and the `net_on` record field are set aside.
+  - **Gate (ii)** (job): HERM and HERMES with all flags off reproduce the stored cs16 runs at κ₀ 0.1, N 73, bit for bit.
+- **Prices (ruling 7), the case's own:**
+  - **Part I case:** the rcs2 V2 cost, plus net calls × (net price − the table's axpy price). Net price = feq_measured + norm + axpy from the price-only table timed alone (`hl_table.py` = wp_table.py unchanged).
+  - **Trained case:** the work-precision report's own code (wp_report.price_run + wp_report2's projection rule, C_measured_nn) on its own tables. Stage7 reproduces the published WP costs from the stored runs, or STOPs.
+  - In-run pricing is off.
+  - New run columns: `net_calls`, `net_fire_share`, `C_net`.

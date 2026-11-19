@@ -65,6 +65,10 @@ RUNS = (
     ("C_other", "ADDED: C part not inside an attempt or a piece (accept guard norms, the f and J.f after a fallback); "
                 "makes the parts sum to C"),
     ("C_estimate_Einv_1d", "1-D only: the cost of the estimate's E^-1 action (booked as bookkeeping); empty in 3-D"),
+    ("steps_stopped_pass0", "ADDED (ruling 6): accepted full steps that stopped at pass 0 (the threshold from pass 0)"),
+    ("net_calls", "ADDED (ruling 7): net forward calls of the run after the start (ledger nn[...] keys); 0 for HERM"),
+    ("net_fire_share", "ADDED (ruling 7): net_calls / passes after the start (full steps and pieces)"),
+    ("C_net", "ADDED (ruling 7): net_calls x the case's own net price (net + projection norm + axpy); inside C"),
     ("ledger_counts", "JSON {component|key: count} of the whole run (start included)"),
     ("err_rel_l2", "relative l2 error at T against the reference"),
     ("err_rel_linf", "1-D: relative l-infinity error at T; empty in 3-D"),

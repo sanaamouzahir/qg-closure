@@ -57,6 +57,10 @@ MAX_DEPTH = 4                    # rhem3._onestep_1d: depth >= 4 -> StepFail (de
 FLAGS = ("exit_rule", "start_tol", "exact_est_record", "predictor_rational", "no_quintic")
 FLAGS_TODAY = {k: False for k in FLAGS}
 FLAGS_LOCKED = {k: True for k in FLAGS}
+# ruling 6 (Sanaa, 19 Nov): the FINAL 3-D HERM lock = quintic predictor as today; exit rule + start_tol + exact estimate on
+FLAGS_LOCK6 = dict(FLAGS_TODAY, exit_rule=True, start_tol=True, exact_est_record=True)
+# the named flag sets a driver may use (ruling 7): 'lock6' (final lock), 'rational' (= job 29607797's set), 'off' (today)
+FLAGSETS = {"lock6": FLAGS_LOCK6, "rational": FLAGS_LOCKED, "off": FLAGS_TODAY}
 R4_RULES_COMMIT = "631b422c"     # the 4-arm job's commit (cs-20261116) the exit-rule code below is copied from
 
 # =====================================================================================================================
@@ -306,13 +310,15 @@ def scheme_options(flags=None, **opts):
     return o
 
 
-def install(sch, flags=None):
-    """the hermLOCKED changes on one RHEM3 (g10p, no pass net) instance.  start_tol: set on the instance when it was built
-    without it (a driver-built scheme); every flag recorded in sch.hl_tags"""
+def install(sch, flags=None, allow_net=False):
+    """the hermLOCKED changes on one RHEM3 (g10p) instance.  start_tol: set on the instance when it was built without it
+    (a driver-built scheme); every flag recorded in sch.hl_tags.  allow_net (ruling 7, 19 Nov: HERMES on the lock): the
+    same changes on a scheme WITH a pass net (rhem4 / rhem5, the production HERMES path); the net path is not touched.
+    Without allow_net a pass net is refused (HERM)"""
     fl = check_flags(flags)
     if getattr(sch, "hl_installed", False):
         return sch
-    if not isinstance(sch, R3.RHEM3) or getattr(sch, "pass_net", None) is not None:
+    if not isinstance(sch, R3.RHEM3) or (getattr(sch, "pass_net", None) is not None and not allow_net):
         raise TypeError("hermLOCKED is HERM: a plain rhem3.RHEM3 without a pass net (got %s)" % type(sch).__name__)
     if sch.o.get("preset") != PRESET:
         raise ValueError("hermLOCKED needs preset %s (got %r)" % (PRESET, sch.o.get("preset")))
@@ -333,6 +339,7 @@ def install(sch, flags=None):
             sch.preset_record = dict(sch.preset_record, hermlocked_override={"pred": "rational"})
     sch.hl_flags = fl
     sch.hl_tags = dict(name=NAME, spec=SPEC, preset=PRESET, flags=dict(fl), budget=(BUDGET if fl["exit_rule"] else None),
+                       pass_net=(None if getattr(sch, "pass_net", None) is None else type(sch).__name__),
                        start_tol=float(sch.floor_knobs["start_tol"]), exit_rule_source="r4_rules.py@" + R4_RULES_COMMIT,
                        exit_target=("clipped: max(tau nu, theta e_ref / fac_g7(q)) (R1, 18 Nov)" if fl["exit_rule"] else None),
                        exit_members="full steps only", max_depth=MAX_DEPTH,
@@ -349,12 +356,13 @@ def make(prob, flags=None, **opts):
     return install(R3.RHEM3(prob, **scheme_options(fl, **opts)), fl)
 
 
-def patch_nof_core(K, flags=None):
-    """driver hook (as r4_solver.main): wrap nof_core.build_scheme_class K so every HERM scheme it builds is hermLOCKED"""
+def patch_nof_core(K, flags=None, allow_net=False):
+    """driver hook (as r4_solver.main): wrap nof_core.build_scheme_class K so every scheme it builds is hermLOCKED
+    (allow_net: also the HERMES schemes of the IL2 arm)"""
     fl = check_flags(flags)
     b0 = K.build_scheme_class
 
     def build_scheme_class(orig, cls, R3m, *a, **kw):
-        return install(b0(orig, cls, R3m, *a, **kw), fl)
+        return install(b0(orig, cls, R3m, *a, **kw), fl, allow_net=allow_net)
     K.build_scheme_class = build_scheme_class
     return K

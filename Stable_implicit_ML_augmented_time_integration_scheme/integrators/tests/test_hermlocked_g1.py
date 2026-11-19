@@ -636,6 +636,161 @@ def nettable_job():
           "wp16/wp_table.py" in lst)
 
 
+# ------------------------------------------------------------------------------------------------ ruling 7
+H5 = dict(il_gate="on", il_gate_full_max=1e300, il_gate_piece_max=1e300, piece_floor_reads="d", v3_net_stop_reads="D",
+          v3_phi_pretest="on", v3_phi_pretest_piece="floor", substep_net="on", preset="g10p")
+HERMES_ONLY_COUNTERS = ("n_gate_off",)                   # rhem5's own record of gate decisions
+
+
+def fac7(base, flags, net, rec=False):
+    class F(object):
+        def __new__(cls, prob, **o):
+            s = base(prob, **o)
+            HL.install(s, flags, allow_net=net)
+            s.start_log = []
+            if rec:
+                HR.install(s)
+            return s
+    return types.SimpleNamespace(RHEM3=F, RULES_G7=R3.RULES_G7, StepFail=R3.StepFail)
+
+
+def gate_i():
+    """gate (i): HERMES (the production rhem5 class, stub net, gate caps removed, floor reads d, stop reads D, pre-tests on)
+    with the gate never opening (pass_gate 1.0) == HERM with the same lock flags: states, accepted states, ledger, e_log,
+    counters (rhem5's own gate counter n_gate_off aside), pass sequences (k, |d|, |D|, test) and piece passes -- for the
+    three flag sets"""
+    import test_rhem5_gate as T5
+    from integrators.scheme import rhem5 as R5
+    for name in ("lock6", "rational", "off"):
+        for rej, dt in TP.RUNS:
+            a = TP.march(fac7(R3.RHEM3, HL.FLAGSETS[name], False), dict(preset="g10p"), dt, reject=rej)
+            x = TP.march(fac7(R5.RHEM5, HL.FLAGSETS[name], True), dict(H5, pass_gate=1.0), dt, reject=rej,
+                         net=TP.StubNet(), corr=T5.NETS[1][1])
+            sa, sx = a[0], x[0]
+            ca = {k: v for k, v in dict(sa.cnt.d).items() if k not in HERMES_ONLY_COUNTERS}
+            cx = {k: v for k, v in dict(sx.cnt.d).items() if k not in HERMES_ONLY_COUNTERS}
+            seq = lambda tr: [[[tuple(e[:4]) for e in at] for at in st] for st in tr.att]   # noqa: E731  (net_on aside)
+            pcs = lambda s: [[(e["k"], e["D"], e["test"]) for e in p.get("v3_passes", [])] for p in s.piece_log]  # noqa: E731
+            ok = (TP.np.array_equal(TP.np.asarray(a[1]["u"]), TP.np.asarray(x[1]["u"])) and
+                  len(a[2].acc) == len(x[2].acc) and all(p[1] == q[1] and TP.np.array_equal(p[2], q[2])
+                                                         for p, q in zip(a[2].acc, x[2].acc)) and
+                  sa.led.totals_by_key() == sx.led.totals_by_key() and sa.e_log == sx.e_log and ca == cx and
+                  seq(a[2]) == seq(x[2]) and len(x[3]) == 0)
+            check("ruling 7 gate (i), flags %s (reject %s, dt %s): HERMES with the gate never open == HERM (state, accepted "
+                  "states, ledger, e_log, counters but %s, pass and piece sequences); net calls %d" % (
+                      name, list(rej), dt, HERMES_ONLY_COUNTERS, len(x[3])), ok)
+
+
+def hermes_on_lock():
+    """HERMES with the net firing, flags lock6 / rational: records on == records off bit for bit; the exit tests recorded
+    = the scheme's counter; the new run columns (pass-0 stops, net calls, net cost)"""
+    import test_rhem5_gate as T5
+    from integrators.scheme import rhem5 as R5
+    for name in ("lock6", "rational"):
+        for opts, rej, dt in T5.NET_CASES[:3]:
+            o = dict(H5, **opts)
+            a = TP.march(fac7(R5.RHEM5, HL.FLAGSETS[name], True), o, dt, reject=rej, net=TP.StubNet(), corr=T5.NETS[1][1])
+            x = TP.march(fac7(R5.RHEM5, HL.FLAGSETS[name], True, rec=True), o, dt, reject=rej, net=TP.StubNet(),
+                         corr=T5.NETS[1][1])
+            ok, why = TP.same(a, x)
+            s = x[0]
+            on = [e for e in s.hl_rec.exit_tests if e["exit_rule_on"]]
+            meta = dict(run="t7", counted_steps=len(s.hl_rec.steps), run_fields={})
+
+            class Pr(object):
+                linear = True
+
+                def __call__(self, c):
+                    return float(sum(c.values()))
+
+                def net_cost(self, c):
+                    return 0.25 * sum(v for k, v in c.items() if str(k[1]).startswith("nn["))
+            tabs = T.build(s.hl_rec, meta, Pr())
+            run = tabs["runs"][0]
+            p0 = sum(1 for st in tabs["steps"] if st["outcome"] == "full" and st["stop_pass"] == 0)
+            check("ruling 7 HERMES on the lock (flags %s, %s, reject %s, dt %s): records on == off %s; exit tests %d = "
+                  "scheme %d; net calls in the ledger %d (stub calls %d); pass-0 stops %d = step rows %d; C_net %s" % (
+                      name, opts, list(rej), dt, why or "(identical)", len(on), s.v3cnt.get("r4_exit_tests", 0),
+                      run["net_calls"], len(x[3]), run["steps_stopped_pass0"], p0, run["C_net"]),
+                  ok and len(on) == s.v3cnt.get("r4_exit_tests", 0) and run["steps_stopped_pass0"] == p0 and
+                  run["net_calls"] >= 0 and run["C_net"] == 0.25 * run["net_calls"])
+
+
+def ruling7_units():
+    import hl_job7 as J7
+    import hl_v2price as V
+    from integrators.scheme import hermlocked as HLm
+    fl6 = HLm.FLAGSETS["lock6"]
+    check("ruling 6 flag set lock6: exit, start_tol, exact estimate ON; rational predictor and no_quintic OFF (%s)" % fl6,
+          fl6 == dict(exit_rule=True, start_tol=True, exact_est_record=True, predictor_rational=False, no_quintic=False)
+          and HLm.check_flags(fl6) == fl6)
+    ov = (D.lock_overrides(HLm.FLAGSETS["lock6"]), D.lock_overrides(HLm.FLAGSETS["rational"]),
+          D.lock_overrides(HLm.FLAGSETS["off"]))
+    check("ruling 7 declared overrides: lock6 %s, rational %s, off %s" % ov,
+          ov == ({"start_tol"}, {"start_tol", "pred"}, set()))
+    arms = {a: (D.who_of(a), D.flags_of(a)) for a in ("herm_lock6", "hermes_lock6", "hermes_rational", "herm_rational")}
+    refused = []
+    for a, fj in (("hermes_lock6", '{"exit_rule": true, "start_tol": true, "exact_est_record": true, '
+                                   '"predictor_rational": true, "no_quintic": true}'),
+                  ("herm_lock6", '{"exit_rule": true, "start_tol": false, "exact_est_record": true, '
+                                 '"predictor_rational": false, "no_quintic": false}'), ("hermes", None)):
+        try:
+            D.flags_of(a, fj)
+            refused.append(False)
+        except D.Refused:
+            refused.append(True)
+    check("ruling 7 arms: %s; a set that does not match its arm, an unnamed set, an unknown arm refused %s" % (
+        {a: (w, [k for k, v in f.items() if v]) for a, (w, f) in arms.items()}, refused),
+          arms["hermes_lock6"] == ("HERMES", fl6) and arms["herm_lock6"] == ("HERM", fl6) and
+          arms["hermes_rational"] == ("HERMES", HLm.FLAGS_LOCKED) and all(refused))
+    rows = D.plan_rows7("R")
+    import collections
+    cnt = collections.Counter((r["case"], r["arm"]) for r in rows)
+    check("ruling 7 plan: %d runs %s; IL2 folders for HERMES arms" % (len(rows), dict(cnt)),
+          len(rows) == 132 and cnt[("TGC_64", "hermes_lock6")] == 28 and cnt[("TGVL_64", "herm_rational")] == 12 and
+          all(r["output_folder"].endswith("/IL2") == r["arm"].startswith("hermes") for r in rows) and
+          sorted(set(r["rung"] for r in rows if r["case"] == "TGVL_64")) == list(D.TGVL_RUNGS))
+    tmp = tempfile.mkdtemp(prefix="hl_r7_")
+    try:
+        t = dict(summary=dict(nn=dict(feq_measured=dict(mean=0.23)), keys={"norm[n=1310720]": dict(feq=dict(mean=0.034)),
+                                                                          "axpy[n=1310720]": dict(feq=dict(mean=0.03))}),
+                 per_state=[dict(keys=dict(f=dict(mean=0.004))), dict(keys=dict(f=dict(mean=0.0042)))])
+        p = os.path.join(tmp, "t.json")
+        open(p, "w").write(__import__("json").dumps(t))
+        pr, parts = V.net_price_of(p)
+        check("ruling 7 net price = feq_measured + norm + axpy of the own table (%s = %.3f); f of a table = mean over states "
+              "(%.4g)" % (parts, pr, J7.f_seconds(t)), abs(pr - 0.294) < 1e-12 and abs(J7.f_seconds(t) - 0.0041) < 1e-15)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    f = os.environ.get("HL_V2_FETCH")
+    if f:
+        P0 = V.V2Price(os.path.join(f, "TGC_64.json"))
+        P1 = V.V2Price(os.path.join(f, "TGC_64.json"), net_price=0.29)
+        base = {("pass", "f"): 10}
+        with_net = dict(base)
+        with_net.update({("pass", "nn[b8x64]"): 4, ("pass", "axpy[n=1310720]"): 4})
+        d_ = P1(with_net) - P0(base)
+        miss = P0.missing(with_net)
+        check("ruling 7 V2 + net: 4 net calls (with their projection axpy) add exactly 4 x the net price (%.12g); without "
+              "a net price the net calls are a missing price (%s)" % (d_, miss),
+              abs(d_ - 4 * 0.29) < 1e-12 and miss == ["net price"])
+    g = open(os.path.join(HLDIR, "hl_gpu.slurm"), encoding="utf-8").read()
+    c = open(os.path.join(HLDIR, "hl_cpu.slurm"), encoding="utf-8").read()
+    lst = [x for x in open(os.path.join(HLDIR, "hl_code_files.txt")).read().split("\n") if x and not x.startswith("#")]
+    miss = [x for x in lst if not os.path.exists(os.path.join(SI, x))]
+    check("ruling 7 job scripts: GPU modes dry7 / smoke7 / campaign7 with the champion sha check; CPU stage7 hook; every "
+          "listed code file exists (missing %s)" % miss,
+          "dry7|smoke7|campaign7)" in g and "hl_job7.py campaign7" in g and "HL_STAGE7" in c and "hl_job7.py stage7" in c
+          and not miss and "hl_job7.py" in "".join(lst))
+    s, _r, _t, _c = TP.march(fac7(R3.RHEM3, fl6, False, rec=True), G10P, 0.25, reject=(2, 5))
+    meta = dict(run="s10", counted_steps=len(s.hl_rec.steps), run_fields=dict(flags=__import__("json").dumps(fl6)))
+    tabs = T.build(s.hl_rec, meta, lambda c: float(sum(c.values())))
+    s10 = J7.section10_7(tabs["checks"], tabs["runs"][0], tabs["steps"], fl6)
+    failed = sorted(k for k, v in s10.items() if not v)
+    check("ruling 7 Section 10 checks on a lock6 toy run (quintic predictor, no rational check): failed %s" % failed,
+          not failed and "predictor_rational_every_full_step" not in s10)
+
+
 def main():
     TH.copy_check()                                      # 3.1 (b)
     TH.flags_off()                                       # 3.1 (a)
@@ -657,6 +812,9 @@ def main():
     job_scripts()
     go_items()                                           # Sanaa GO 18 Nov evening
     nettable_job()                                       # ruling 7 price job
+    gate_i()                                             # ruling 7 gate (i)
+    hermes_on_lock()
+    ruling7_units()
     nf = [n for n, ok in TP.OK if not ok]
     print("test_hermlocked_g1: %d/%d %s" % (len(TP.OK) - len(nf), len(TP.OK), "OK" if not nf else "FAILED: %s" % nf))
     return 0 if not nf else 1
