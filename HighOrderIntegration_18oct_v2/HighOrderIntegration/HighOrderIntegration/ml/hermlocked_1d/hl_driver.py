@@ -34,8 +34,9 @@ FAMILY_WORDS = {'F1': 'heated rod (nonlinear conduction with a heater)', 'F2': '
                 'F4': 'bistable Burgers (reaction-advection-diffusion)', 'F5': 'low-Mach gas heating',
                 'F6': 'advection-diffusion with varying velocity', 'F7': 'Fisher-KPP front', 'F8': 'Buckley-Leverett',
                 'F9': 'Zeldovich combustion front', 'F11': 'cubic flux transport'}
-PLAN_COLUMNS = ('case_code', 'case_in_words', 'family', 'M', 'T', 'N_t', 'dt', 'rung_source', 'short', 'arm', 'output_folder',
-                'stored_job', 'stored_rungs_verification')
+import hl_records as _R
+PLAN_COLUMNS = _R.PLAN_CSV          # the shared plan columns (section9.PLAN: case, rung, arm, output_folder, condition, source) + 1-D ADDED
+ARM_SHORT = {'on': 'locked', 'off': 'control'}
 
 
 # ------------------------------------------------------------------------------------------------ cases
@@ -105,9 +106,17 @@ def run_dir(out_root, case_id, N, arm):
     return os.path.join(out_root, 'runs', case_id, f'Nt{int(N):05d}__{ARMS[arm]}')
 
 
+def to_plan(r, out_root):
+    rel = os.path.relpath(r['output_folder'], out_root).replace(os.sep, '/')
+    return dict(case=r['case_code'], rung=r['N_t'], arm=('locked' if r['arm'].endswith('_on') else 'control'), output_folder=rel,
+                condition='always', source=('stored HERM rung' if r['rung_source'] == 'stored' else 'fill-in rung (spec 6.1 list)'),
+                case_words=r['case_in_words'], family=r['family'], M=r['M'], T=r['T'], dt=r['dt'], short=r['short'], stored_job=r['stored_job'],
+                stored_rungs_verification=r['stored_rungs_verification'])
+
+
 def write_plan(out_root, rows):
     from hl_records import write_csv
-    p = os.path.join(out_root, 'plan.csv'); write_csv(p, PLAN_COLUMNS, rows)
+    p = os.path.join(out_root, 'plan.csv'); write_csv(p, PLAN_COLUMNS, [to_plan(r, out_root) for r in rows])
     return p
 
 
@@ -149,7 +158,7 @@ def run_one(case, N, arm, out_root, price_dir=None, eq=None, refp=None, stamp=No
     refp = refp or {}
     s, flags = build_scheme(eq, arm, piece_tol=piece_tol)
     tag = ARMS[arm] + ('__piece_tol_on' if piece_tol else '')
-    rid = f"{case['case_id']}__N{int(N)}__{tag}"
+    rid = f"{case['case_id']}_N{int(N)}_{ARM_SHORT[arm]}" + ('_piece_tol_on' if piece_tol else '')     # the shared run id <case_code>_N<N>_<arm>
     rec = R.HLRecorder(rid).attach(s)
     T = float(eq.T); fail = ''
     try:
@@ -167,17 +176,17 @@ def run_one(case, N, arm, out_root, price_dir=None, eq=None, refp=None, stamp=No
         from HighOrderIntegration.benchmark import group as BG
         prices, ppath, psha = BG.load_price_table(price_dir, case['family'], case['M'])
     meta = provenance(s, flags, ppath, psha, refp, stamp)
-    meta.update(arm=tag, case_code=case['case_id'], case_in_words=case_words(case), M_or_grid=int(case['M']), N=int(N), dt=T / N,
+    meta.update(T=T, arm=tag, case_code=case['case_id'], case_in_words=case_words(case), M_or_grid=int(case['M']), N=int(N), dt=T / N,
                 time_window=f'0..{T!r}', status=status, reason=fail, time_reached=float(s.hist[-1][0]) if getattr(s, 'hist', None) else 0.0,
                 short=int(int(N) - START_LEVELS < 10), err_T_rel_l2=e2, err_T_rel_linf=ei, reference_floor=refp.get('ref_floor', math.nan))
     row = R.run_row(s, rec, meta, prices)
     checks = R.check_run(s, rec, row, T, int(N), flags, prices)
     if write:
         d = run_dir(out_root, case['case_id'], N, arm) + ('__piece_tol_on' if piece_tol else '')
-        R.write_run(d, rec, row)
+        sr = R.write_run(d, rec, row)
         with open(os.path.join(d, 'checks.json'), 'w') as fh:
             json.dump([dict(check=n, ok=o, detail=dt) for n, o, dt in checks], fh, indent=1)
-        R.write_csv(os.path.join(out_root, 'runs.csv'), R.RUNS_CSV, [row], append=True)
+        R.write_csv(os.path.join(out_root, 'runs.csv'), R.RUNS_CSV, [sr], append=True)
     return row, checks, s, rec
 
 

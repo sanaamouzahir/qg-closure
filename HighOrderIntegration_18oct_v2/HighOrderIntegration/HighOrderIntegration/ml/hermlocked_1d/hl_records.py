@@ -14,8 +14,9 @@ test_hermlocked_1d.py, flags off and on, with and without forced rejections (tes
 The exit values (T, j, k + j) are recorded on EVERY exit test: the wrapper of s._hl_exit evaluates the pure hermlocked.exit_rejects
 with the same arguments before calling the original (which repeats the same pure arithmetic and decides).
 
-Column names: SEC9 (one list per file; the names are the Section 9 phrases in snake case, the same list for both codes -- the
-3-D lane is asked to use this list).  COLUMN_DEFS defines every column (the README is written from it)."""
+Column names: the SAME names as the 3-D code -- section9.py (the 3-D lane's file, copied verbatim) plus three 1-D columns marked ADDED
+(spec 3.2 lock counters); the recorder's internal keys are translated by to_run / to_step / to_passes / to_piece / to_start;
+readme_columns_md() writes every column with its shared meaning and its 1-D note."""
 import os, sys, json, math, hashlib, socket, datetime, subprocess
 import numpy as np
 
@@ -23,137 +24,46 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PKG_ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))          # .../HighOrderIntegration (the package dir)
 
 # ------------------------------------------------------------------------------------------------ Section 9 column lists
-PROVENANCE_COLUMNS = ('branch', 'commit', 'sha256_hermlocked', 'sha256_scheme_files', 'flag_states', 'preset', 'backend',
-                      'price_table_id', 'price_table_sha256', 'reference_id', 'reference_sha256', 'node', 'date')
-RUN_COLUMNS = ('scheme', 'arm', 'dimension', 'case_code', 'case_in_words', 'M_or_grid', 'N', 'dt', 'time_window', 'status', 'reason',
-               'time_reached', 'counted_steps', 'short', 'full_steps_accepted',
-               'full_steps_rejected_rate', 'full_steps_rejected_exit_rule', 'full_steps_rejected_non_finite',
-               'full_steps_rejected_solver_failure', 'full_steps_rejected_inadmissible_state', 'full_steps_rejected_other',
-               'steps_fell_back',
-               *[f'pieces_attempted_depth{d}' for d in range(5)], *[f'pieces_accepted_depth{d}' for d in range(5)],
-               *[f'pieces_rejected_depth{d}' for d in range(5)], 'deepest_level',
-               'passes_total', 'passes_accepted_full_steps', 'passes_rejected_attempts', 'passes_pieces', 'passes_start',
-               'steps_ended_theta', 'steps_ended_threshold',
-               'hist_passes_1', 'hist_passes_2', 'hist_passes_3', 'hist_passes_4', 'hist_passes_5_9', 'hist_passes_10_20',
-               'largest_pass_count_full_step_attempt', 'Nbar_k', 'q_k', 'exit_tests', 'exit_rejects', 'predictor_guard_events',
-               'steps_no_eref', 'retries_removed', 'slow_passes_ignored',
-               'C', 'C_start', 'C_predictor', 'C_passes', 'C_L_formation', 'C_estimate', 'C_rejected_attempts', 'C_pieces', 'C_other',
-               'C_estimate_Einv_action', 'ledger_counts', 'err_T_rel_l2', 'err_T_rel_linf', 'reference_floor')
-RUNS_CSV = PROVENANCE_COLUMNS + RUN_COLUMNS
-STEPS_CSV = ('run', 'step_index', 'time', 'outcome', 'passes', 'stop_kind', 'stop_pass', 'reject_reason', 'reject_pass', 'norm_d0',
-             'norm_d_at_stop', 'q_at_stop', 'tau_nu', 'theta_eref', 'eref_existed', 'eref_before', 'eref_after', 'estimate_new',
-             'estimate_new_bound', 'estimate_new_exact', 'carried_rate_start', 'predictor_kind', 'guard_fired', 'pieces',
-             'deepest_level', 'passes_in_pieces')
-PASSES_CSV = ('run', 'step', 'kind', 'piece_id', 'depth', 'h', 'k', 'norm_d', 'q', 'F_q_norm_d', 'decision', 'exit_T', 'exit_j',
-              'exit_k_plus_j', 'L_reformed', 'reformation_count', 'gmres_iters_real', 'gmres_iters_complex', 'gmres_tol', 'warm_start')
-PIECES_CSV = ('run', 'step', 'piece_id', 'parent_id', 'time', 'size', 'depth', 'passes', 'outcome', 'reason', 'cost')
-START_CSV = ('run', 'substep', 'parent_id', 'time', 'size', 'depth', 'passes', 'outcome', 'reason', 'cost')
-STEPS_LEDGER_CSV = ('run', 'step_index', 'component', 'key', 'count')
+# THE SAME NAMES IN BOTH CODES: section9.py is the 3-D lane's file (Downloads/herm_locked_gate1_20261118/3d/code/section9.py,
+# sha256 54778bd6...323e), copied verbatim. The recorder keeps its own internal keys; to_* below translate every written row.
+import section9 as S9
+_N = lambda cols: tuple(c for c, _d in cols)
+ADDED_1D_RUNS = (('scheme', "ADDED (1-D, spec 3.2): 'hermLOCKED': the lock's counters below are written under this scheme name"),
+                 ('retries_removed', 'ADDED (1-D, spec 3.2): rejected full steps that today would have retried (hermlocked.n_retry_removed)'),
+                 ('slow_passes_ignored', 'ADDED (1-D, spec 3.2): passes with a rate in (0.98, 1] that today would count as slow (n_slow_ignored)'))
+ADDED_1D_PLAN = (('case_words', 'ADDED (1-D): the setting in words'), ('family', 'ADDED (1-D): family code'), ('M', 'ADDED (1-D): grid points'),
+                 ('T', 'ADDED (1-D): final time'), ('dt', 'ADDED (1-D): T / rung'), ('short', 'ADDED (1-D): 1 when rung - 3 < 10'),
+                 ('stored_job', 'ADDED (1-D): the stored job of the setting (1904765 | 1906611)'),
+                 ('stored_rungs_verification', 'ADDED (1-D): how the stored rungs were verified (local JSON | mseas only)'))
+STEPS_LEDGER = (('run', 'run id'), ('step', 'counted step index, from 0'), ('component', 'ledger component'), ('key', 'ledger key'),
+                ('count', 'charges of that (component, key) in the step'))
+RUNS_CSV = _N(S9.RUNS) + _N(ADDED_1D_RUNS)
+STEPS_CSV = _N(S9.STEPS); PASSES_CSV = _N(S9.PASSES); PIECES_CSV = _N(S9.PIECES); START_CSV = _N(S9.START)
+PLAN_CSV = _N(S9.PLAN) + _N(ADDED_1D_PLAN); STEPS_LEDGER_CSV = _N(STEPS_LEDGER)
 SEC9 = dict(runs=RUNS_CSV, steps=STEPS_CSV, passes=PASSES_CSV, pieces=PIECES_CSV, start=START_CSV, steps_ledger=STEPS_LEDGER_CSV)
+NOTES_1D = {   # what a shared column means in the 1-D code where the 3-D text does not say it
+    'full_rejected_rate': '1-D: q_k > 1 from k = 1 (ruling R4); all flags off also the slow-pass cap',
+    'est_bound': '1-D: empty (the 1-D estimate is the exact one, in est_exact)',
+    'est_exact': '1-D: the estimate USED (e = |h E(X)^-1 (3/10) alpha|); its E^-1 action is in C_estimate_Einv_1d',
+    'q': '1-D: empty at k = 0 as in 3-D; the 1-D theta test at k = 0 used q_0 = min(1, c), c = steps.carried_rate',
+    'Fq_d': '1-D: empty at k = 0 (see q); pieces / start: F(q_k) |d_k| as defined (their own accept value is min(1, q_k) |d_k|)',
+    'L_reformed': '1-D full steps: 1 on every pass (L at u_P before pass 0, re-formed after each pass); pieces / start: 1 at k = 0, then 1 '
+                  'when the solve re-formed L after the previous pass',
+    'predictor': '1-D: rational on every full step (the only branch); linear | u_n when the guard replaced it',
+    'C_predictor': "1-D: accepted full steps' charges of ledger component 'pred' (L formations excluded)",
+    'C_passes': '1-D: the rest of the accepted full steps (passes, E^-1 set-ups, vector work, history f / J f)',
+    'C_estimate': "1-D: accepted full steps' estimate charges: bookkeeping kind 'est' without norms (counted, stored convention) + component 'est'",
+    'C_other': '1-D: C minus the parts (0 up to rounding: every charge after the start lies inside a counted step)',
+    'flags': '1-D: the six lock flags and the tested switch piece_tol (not in the lock)',
+    'preset': '1-D: empty',
+    'gmres_its_real': '1-D: empty (banded direct solves)', 'gmres_its_complex': '1-D: empty', 'gmres_tol': '1-D: empty',
+    'gmres_warm_used': '1-D: empty', 'gmres_at_cap': '1-D: empty',
+    'tol': '1-D: 3e-10 with the start_tol flag on, 1e-7 off',
+}
 
-REJECT_REASONS = ('rate', 'exit_rule', 'non_finite', 'solver_failure', 'inadmissible_state', 'other')
+REJECT_REASONS = ('rate', 'exit_rule', 'non_finite', 'solver_failure', 'inadmissible_state', 'pass_cap', 'other')
 NAN = float('nan')
 
-COLUMN_DEFS = {
-    # provenance
-    'branch': 'git branch of the code tree the run used (or the stamp given to the driver when the tree has no git)',
-    'commit': 'git commit of that tree (or the stamp)',
-    'sha256_hermlocked': 'sha256 (LF-normalised bytes) of integrators/sanaa/hermlocked.py',
-    'sha256_scheme_files': 'json {path: sha256 LF} of the scheme files under hermlocked.py and of the records / driver files (SCHEME_FILES)',
-    'flag_states': 'json {flag: bool} of the six hermLOCKED flags (threshold, no_retry, no_slow, exit_rule, eref, start_tol) and of the tested switch piece_tol (not in the lock)',
-    'preset': "3-D preset; 1-D: 'n/a (1-D)'",
-    'backend': "the linear back-end name (s.lin.name): 'banded' = benchmark/protocols.py BACKEND default",
-    'price_table_id': 'path of the (family, M) price table the run was priced on ("" when not priced)',
-    'price_table_sha256': 'sha256 of that table ("" when not priced)',
-    'reference_id': 'path of the Radau IIA reference (refcache) ("" when none)',
-    'reference_sha256': 'hash of u_ref(T) recorded by refcache ("" when none)',
-    'node': 'host name', 'date': 'UTC date and time of the run (ISO 8601)',
-    # per run
-    'scheme': "'hermLOCKED' (the lock's counters below are written under this name)",
-    'arm': "'all_flags_on' (campaign) or 'all_flags_off' (control / identity: today's HERM)",
-    'dimension': "'1-D'", 'case_code': 'case id (setting key __M<M>)', 'case_in_words': 'the setting in words',
-    'M_or_grid': 'grid points M', 'N': 'N_t = T / dt (planned steps; the first 3 levels are the start)', 'dt': 'Delta t = T / N',
-    'time_window': "'t0..T'", 'status': "'ok' | 'failed' (a fallback past dt/32 or another exception) | 'unstable' (non-finite / error > 10)",
-    'reason': 'the failure message ("" when ok)', 'time_reached': 'the last time with an accepted state (= T when ok)',
-    'counted_steps': 'N - 3 (the step records of a completed run)', 'short': '1 when N - 3 < 10 (fewer than 10 counted steps), else 0',
-    'full_steps_accepted': 'steps accepted as full steps (step records, outcome full)',
-    'full_steps_rejected_rate': 'steps whose full-step attempt was rejected by the rate test (q_k > 1; flags off also the slow-pass cap)',
-    'full_steps_rejected_exit_rule': 'steps rejected by the exit rule (k + j > 19)',
-    'full_steps_rejected_non_finite': 'steps rejected on a non-finite |d_k|, q_k or iterate (NaN guard / corrections diverged)',
-    'full_steps_rejected_solver_failure': 'steps rejected by a linear-solver failure (LinAlgError)',
-    'full_steps_rejected_inadmissible_state': 'steps whose accepted state failed the accept guard (non-finite, too large, inadmissible)',
-    'full_steps_rejected_other': 'steps rejected for any other reason (60-pass cap, unclassified exception); 0 is expected under the lock',
-    'steps_fell_back': 'steps redone by the fallback pieces (= Counters.nsubfb)',
-    **{f'pieces_attempted_depth{d}': f'fallback pieces attempted at depth {d} (size dt/2^{d + 1})' for d in range(5)},
-    **{f'pieces_accepted_depth{d}': f'fallback pieces at depth {d} whose own solve was accepted' for d in range(5)},
-    **{f'pieces_rejected_depth{d}': f'fallback pieces at depth {d} whose own solve failed (halved; at depth 4 the run fails)' for d in range(5)},
-    'deepest_level': 'deepest fallback-piece depth reached (-1: no fallback)',
-    'passes_total': 'every correction pass of the run (= Counters.nnewton = rows of passes.csv)',
-    'passes_accepted_full_steps': 'passes of the accepted full-step attempts',
-    'passes_rejected_attempts': 'passes of the rejected full-step attempts',
-    'passes_pieces': 'passes of the fallback pieces (every depth)', 'passes_start': 'passes of the start sub-steps',
-    'steps_ended_theta': 'accepted full steps ended by the theta test', 'steps_ended_threshold': 'accepted full steps ended by the threshold',
-    'hist_passes_1': 'accepted full steps with 1 pass', 'hist_passes_2': '... with 2 passes', 'hist_passes_3': '... with 3 passes',
-    'hist_passes_4': '... with 4 passes', 'hist_passes_5_9': '... with 5 to 9 passes', 'hist_passes_10_20': '... with 10 to 20 passes '
-    '(a count of more than 20 passes is not a bin: it cannot occur under the lock and is caught by the check)',
-    'largest_pass_count_full_step_attempt': 'largest pass count of one full-step attempt (accepted or rejected)',
-    'Nbar_k': 'all passes after the start (rejected attempts and pieces included) / counted steps',
-    'q_k': 'median of the measured rates |d_k| / |d_(k-1)|, k >= 1, over the full-step passes (all attempts)',
-    'exit_tests': 'exit-rule tests (pass k >= 2 with no other decision)', 'exit_rejects': 'exit-rule rejects',
-    'predictor_guard_events': 'predictor guard replacements (Counters.npredguard)',
-    'steps_no_eref': 'full-step attempts entered with no e_ref (threshold-only loop; hermlocked.n_threshold_only_steps)',
-    'retries_removed': 'rejected full steps that today would have retried (hermlocked.n_retry_removed)',
-    'slow_passes_ignored': 'passes with a rate in (0.98, 1] that today would count as slow (hermlocked.n_slow_ignored)',
-    'C': 'headline cost, f-equivalents: the stored campaign convention hermes_1d_v1 (hermes_core.price_record, the same code): ledger '
-         'counts x the (family, M) prices / price of f, start excluded, features and bookkeeping excluded, the estimates counted (their '
-         'norms excluded). NaN when not priced',
-    'C_start': 'cost of the start (start-component charges, same prices)',
-    'C_predictor': "kept charges of ledger component 'pred' after the start",
-    'C_passes': 'kept charges inside the full-step correction attempts (from the attempt begin to its accept / reject; all attempts)',
-    'C_L_formation': 'kept L_form[...] charges after the start, every context (a key subset, not a part of the partition)',
-    'C_estimate': "the counted estimates: bookkeeping kind 'est' without its norms, plus ledger component 'est', after the start",
-    'C_rejected_attempts': 'the part of C_passes inside rejected attempts',
-    'C_pieces': 'kept charges inside the fallback pieces, every depth',
-    'C_other': 'C - C_predictor - C_passes - C_estimate - C_pieces: the step overhead outside those (L(u_n), the L and E^-1 set-up at u_P '
-               'before pass 0, history f evaluations, accept-guard vector work)',
-    'C_estimate_Einv_action': "cost of the estimate's E^-1 actions (bookkeeping kind 'est': one action = the gbtrs / wood_apply / "
-                              "dense_solve of the real and complex shifts + caxpy + 1 axpy); part of C under the stored convention (open point O2)",
-    'ledger_counts': 'json [[component, key, count], ...] of the whole run (start included)',
-    'err_T_rel_l2': 'relative l2 error at T against the Radau IIA reference (NaN when no reference)',
-    'err_T_rel_linf': 'relative max-norm error at T', 'reference_floor': 'the reference floor recorded by refcache',
-    # per step
-    'run': 'run id (case_code__N<N>__<arm>)', 'step_index': 'counted step 1 .. N - 3', 'time': 'time at the start of the step',
-    'outcome': "'full' (accepted as a full step) | 'fell_back' (redone by pieces) | 'failed' (the run stopped in this step)",
-    'passes': 'full-step passes of the step (all attempts; pieces excluded)',
-    'stop_kind': "'theta' | 'threshold' ('' when the step fell back)", 'stop_pass': 'pass index k of the accepting pass',
-    'reject_reason': 'reason of the rejected full-step attempt (REJECT_REASONS; "" when none)', 'reject_pass': 'its pass index k',
-    'norm_d0': '|d_0| of the first attempt', 'norm_d_at_stop': '|d_k| at the accepting pass', 'q_at_stop': 'the q the tests used at the accepting pass',
-    'tau_nu': 'tau nu = tau (1 + |u_P|) of the step', 'theta_eref': 'theta e_ref the theta test used (NaN when no e_ref)',
-    'eref_existed': '1 when the step had an e_ref', 'eref_before': 'e_ref before the step (NaN: none)', 'eref_after': 'e_ref after the step',
-    'estimate_new': 'the estimate of the step (e appended to e_log; NaN when the step fell back)',
-    'estimate_new_bound': '3-D: the bound estimate (3/10) h |alpha|; 1-D: NaN (not formed)',
-    'estimate_new_exact': 'the exact estimate |h E^-1 (3/10) alpha| (1-D: = estimate_new)',
-    'carried_rate_start': 'the carried rate c at the start of the step', 'predictor_kind': "'rational' ('rational+fallback' if the rational fallback ran)",
-    'guard_fired': '1 when the predictor guard replaced u_P', 'pieces': 'fallback pieces attempted in the step (every depth)',
-    'deepest_level': 'deepest piece depth of the step (-1: none)', 'passes_in_pieces': 'passes of the pieces of the step',
-    # per pass
-    'step': 'step_index (0 for the start)', 'kind': "'full' | 'piece' | 'start'", 'piece_id': 'piece / start sub-step id ("" for full)',
-    'depth': 'piece depth (0 = dt/2; start: halving depth of the sub-step)', 'h': 'the step of the solve', 'k': 'pass index from 0',
-    'norm_d': '|d_k|', 'q': 'the rate the tests used: full step k >= 1 |d_k| / |d_(k-1)|, k = 0 min(1, c); piece / start: min(1, rate), k = 0: 1',
-    'F_q_norm_d': 'full step: F(q_k) |d_k| (the theta test value); piece / start: min(1, q_k) |d_k| (their accept value)',
-    'decision': "'continue' | 'accept_theta' | 'accept_threshold' | 'accept' (piece / start) | 'reject_<reason>'",
-    'exit_T': 'exit target T on an exit test (NaN when no test)', 'exit_j': 'j of the exit test (inf: q >= 1)', 'exit_k_plus_j': 'k + j',
-    'L_reformed': '1 when L was re-formed after this pass (before the next one)', 'reformation_count': 'pieces / start: L re-formations of the solve so far',
-    'gmres_iters_real': '3-D only (NaN in 1-D: banded direct solves)', 'gmres_iters_complex': '3-D only (NaN)', 'gmres_tol': '3-D only (NaN)',
-    'warm_start': '3-D only (NaN)',
-    # per piece / start
-    'parent_id': 'id of the piece (sub-step) whose failure created this one ("" at the top level)', 'size': 'h of the piece / sub-step',
-    'substep': 'start sub-step id', 'cost': 'priced own cost of the piece / sub-step (its own solve; halves excluded), NaN when not priced',
-    'reason': 'failure message ("" when accepted)',
-    'component': 'ledger component', 'key': 'ledger key', 'count': 'charges of that (component, key) in the step',
-}
-# 'outcome' of a piece: 'accepted' | 'halved' (own solve failed, two halves follow) | 'failed' (own solve failed at depth 4: run stops)
-COLUMN_DEFS_PIECE_OUTCOME = "pieces / start: 'accepted' | 'halved' (own solve failed; two halves follow) | 'failed' (failed at depth 4)"
 
 # the files whose hashes are recorded (scheme files under hermlocked.py, the production path, records and driver)
 SCHEME_FILES = ('integrators/sanaa/hermlocked.py', 'integrators/sanaa/rhem3.py', 'integrators/sanaa/rhem2.py',
@@ -318,6 +228,7 @@ class HLRecorder:
         self._s0 = dict(nnewton=c.nnewton, nsubfb=c.nsubfb, npredguard=c.npredguard, npredfb=c.npredfb, nelog=len(s.e_log),
                         led=self._snap(), npass_rows=len(self.passes))
         self._step_atts = []
+        self._hist_nm = (s.hist[-1][1], s.hist[-2][1]) if len(getattr(s, 'hist', [])) >= 2 else None     # record only (guard branch)
 
     def _step_end(self, u, exc):
         s = self.s; c = s.c; st = self._step; s0 = self._s0
@@ -327,6 +238,9 @@ class HLRecorder:
         st['passes'] = (c.nnewton - s0['nnewton']) - piece_passes
         st['passes_in_pieces'] = piece_passes
         st['guard_fired'] = int(c.npredguard > s0['npredguard'])
+        if st['guard_fired'] and self._hist_nm is not None and getattr(s, '_att_uP', None) is not None:
+            un, um = self._hist_nm; uP = s._att_uP
+            st['predictor_kind'] = 'linear' if np.array_equal(uP, 2 * un - um) else ('u_n' if np.array_equal(uP, un) else 'guard')
         if c.npredfb > s0['npredfb']: st['predictor_kind'] = 'rational+fallback'
         st['eref_after'] = NAN if s.e_prev is None else float(s.e_prev)
         if len(s.e_log) > s0['nelog'] and not fell and exc is None:
@@ -343,6 +257,7 @@ class HLRecorder:
                 a = acc[-1]; st['stop_kind'] = a['stop_kind']; st['stop_pass'] = a['k_stop']; st['norm_d_at_stop'] = a['nd_stop']; st['q_at_stop'] = a['q_stop']
             if rej:
                 a = rej[-1]; st['reject_reason'] = a['reason']; st['reject_pass'] = a['k_reject']
+                st['d_reject'] = a.get('nd_reject', NAN); st['q_reject'] = a.get('q_reject', NAN)
             if fell and not rej:          # accepted attempt but the accept guard failed: inadmissible state
                 st['reject_reason'] = 'inadmissible_state' if c.ninadm else _reason_of(getattr(s, '_rej_reason', ''))
         elif fell:
@@ -394,7 +309,7 @@ class HLRecorder:
         k = int(al.get('it', -1))
         fbr = getattr(s, '_fb_reason', None)
         if why == 'rate_gt1' or why == 'slow_cap': reason = 'rate'
-        elif why == 'pass_cap': reason = 'other'
+        elif why == 'pass_cap': reason = 'pass_cap'
         elif fbr and fbr[0] == 'exit_rule' and fbr[1] == k: reason = 'exit_rule'
         elif fbr and fbr[0] == 'rate_nonfinite' and fbr[1] == k: reason = 'non_finite'
         elif fbr and fbr[0] == 'rate' and fbr[1] == k: reason = 'rate'
@@ -406,6 +321,7 @@ class HLRecorder:
                                 reformation_count='', gmres_iters_real=NAN, gmres_iters_complex=NAN, gmres_tol=NAN, warm_start=NAN)
             if k == 0 and not math.isfinite(a['nd0']): a['nd0'] = nd
         a['outcome'] = 'rejected'; a['reason'] = reason; a['k_reject'] = k
+        if k in a['rows']: a['nd_reject'] = a['rows'][k]['norm_d']; a['q_reject'] = a['rows'][k]['q']
         if k in a['rows']: a['rows'][k]['decision'] = 'reject_' + reason
         self._att_close()
 
@@ -539,11 +455,33 @@ def price_fields(s, rec, prices, M):
     pf = float(prices['f'])
     post = {k: n - st0.get(k, 0) for k, n in tot.items() if n - st0.get(k, 0)}
     bk0 = dict(s.bk_kinds_start or {}); bkp = {k: n - bk0.get(k, 0) for k, n in led.bk_kinds.items() if n - bk0.get(k, 0)}
-    C_pred = sum(n * float(prices[k]) for (c, k), n in post.items() if c == 'pred') / pf
-    C_est = sum(n * float(prices[k]) for (kind, k), n in bkp.items() if kind == 'est' and not str(k).startswith('norm[')) / pf
-    C_est += sum(n * float(prices[k]) for (c, k), n in post.items() if c == 'est') / pf
-    C_Lf = sum(n * float(prices[k]) for (c, k), n in post.items() if c != 'bk' and str(k).startswith('L_form[')) / pf
-    C_att = _price_kept(rec.led_attempts, prices); C_rej = _price_kept(rec.led_rejected, prices); C_pc = _price_kept(rec.led_pieces, prices)
+    # the partition of the shared schema (3-D definitions): accepted full steps -> predictor / L formation / estimate / passes;
+    # rejected full-step attempts (the whole non-piece work of a step that fell back, and the rejected attempts of a full step);
+    # pieces; other = C - the parts. Built from the per-step ledgers (they sum to the run ledger after the start: Section 10 check).
+    from HighOrderIntegration.benchmark import ledger as LG
+    P = lambda d: sum(n * float(prices[k]) for (_c, k), n in d.items()) / pf
+    estk = lambda b: sum(n * float(prices[k]) for (kind, k), n in b.items() if kind == 'est' and not str(k).startswith('norm[')) / pf
+    C_pred = C_Lf = C_est = C_pass = C_rej = C_pc = 0.0
+    for st in rec.steps:
+        kept, _fx, _bk = LG.split_cost(st['_led'])
+        pcs = {}
+        for p in rec.pieces:
+            if p['step'] == st['step_index']: HLRecorder._add(pcs, LG.split_cost(p['_led'])[0])
+        rest = {k: n - pcs.get(k, 0) for k, n in kept.items() if n - pcs.get(k, 0)}
+        C_pc += P(pcs)
+        if st['outcome'] == 'full':
+            rj = {}
+            for a in rec.attempts:
+                if a['step'] == st['step_index'] and a['outcome'] == 'rejected': HLRecorder._add(rj, LG.split_cost(a['led'])[0])
+            acc = {k: n - rj.get(k, 0) for k, n in rest.items() if n - rj.get(k, 0)}
+            C_rej += P(rj)
+            C_Lf += P({k: n for k, n in acc.items() if str(k[1]).startswith('L_form[')})
+            C_pred += P({k: n for k, n in acc.items() if k[0] == 'pred' and not str(k[1]).startswith('L_form[')})
+            C_est += P({k: n for k, n in acc.items() if k[0] == 'est' and not str(k[1]).startswith('L_form[')}) + estk(st['_bkk'])
+            C_pass += P({k: n for k, n in acc.items() if k[0] not in ('pred', 'est') and not str(k[1]).startswith('L_form[')})
+        else:
+            C_rej += P(rest) + estk(st['_bkk'])
+    C_att = C_pass
     # the estimate's E^-1 actions (bookkeeping kind 'est'): solve keys + caxpy, plus one axpy per action (counted per complex solve)
     nact = sum(n for (kind, k), n in bkp.items() if kind == 'est' and str(k).startswith(('gbtrs[', 'dense_solve[')) and str(k).endswith(',c]'))
     C_act = sum(n * float(prices[k]) for (kind, k), n in bkp.items() if kind == 'est' and k in einv_action_keys([k])) / pf
@@ -552,8 +490,8 @@ def price_fields(s, rec, prices, M):
     for p in rec.pieces: p['cost'] = _price_kept(p['_led'], prices)
     for p in rec.start: p['cost'] = _price_kept(p['_led'], prices)
     return dict(C=C, C_start=float(pr['C_start_feq']) + float(pr['C_est_start_feq']), C_predictor=C_pred, C_passes=C_att,
-                C_L_formation=C_Lf, C_estimate=C_est, C_rejected_attempts=C_rej, C_pieces=C_pc, C_other=C - C_pred - C_att - C_est - C_pc,
-                C_estimate_Einv_action=C_act, _price_record=pr)
+                C_L_formation=C_Lf, C_estimate=C_est, C_rejected_attempts=C_rej, C_pieces=C_pc,
+                C_other=C - C_pred - C_att - C_Lf - C_est - C_rej - C_pc, C_estimate_Einv_action=C_act, _price_record=pr)
 
 
 # ------------------------------------------------------------------------------------------------ run row
@@ -570,12 +508,13 @@ def run_row(s, rec, meta, prices=None):
     full_idx = {x['step_index'] for x in full_ok}
     acc_pass = sum(a['passes'] for a in rec.attempts if a['outcome'] == 'accepted' and a['step'] in full_idx)
     all_full_pass = sum(a['passes'] for a in rec.attempts)
-    hist = {'1': 0, '2': 0, '3': 0, '4': 0, '5_9': 0, '10_20': 0}
+    hist = {'1': 0, '2': 0, '3': 0, '4': 0, '5_9': 0, '10_20': 0, 'gt20': 0}
     for x in full_ok:
         p = int(x['passes'])
         if p <= 4 and p >= 1: hist[str(p)] += 1
         elif 5 <= p <= 9: hist['5_9'] += 1
         elif 10 <= p <= 20: hist['10_20'] += 1
+        elif p > 20: hist['gt20'] += 1
     q = [r['norm_d'] / prev['norm_d'] for prev, r in _consecutive_full(rec.passes) if prev['norm_d'] > 0]
     q = [v for v in q if math.isfinite(v)]
     n_counted = len(steps)
@@ -599,7 +538,7 @@ def run_row(s, rec, meta, prices=None):
                largest_pass_count_full_step_attempt=max([a['passes'] for a in rec.attempts], default=0),
                Nbar_k=(passes_after / n_counted if n_counted else NAN), q_k=(float(np.median(q)) if q else NAN),
                exit_tests=len(rec.exit_tests), exit_rejects=sum(1 for e in rec.exit_tests if e['reject']),
-               predictor_guard_events=int(c.npredguard), steps_no_eref=int(getattr(s, 'n_threshold_only_steps', 0)),
+               predictor_guard_events=sum(1 for x in steps if x['guard_fired']), run=rec.run_id, steps_no_eref=int(getattr(s, 'n_threshold_only_steps', 0)),
                retries_removed=int(getattr(s, 'n_retry_removed', 0)), slow_passes_ignored=int(getattr(s, 'n_slow_ignored', 0)),
                ledger_counts=json.dumps([[cc, k, int(n)] for (cc, k), n in sorted(c.led.counts.items())]))
     for k in ('C', 'C_start', 'C_predictor', 'C_passes', 'C_L_formation', 'C_estimate', 'C_rejected_attempts', 'C_pieces', 'C_other',
@@ -641,25 +580,134 @@ def write_csv(path, cols, rows, append=False):
         for r in rows: w.writerow([_fmt(r.get(c, '')) for c in cols])
 
 
+_REASON = {'non_finite': 'nonfinite', 'inadmissible_state': 'inadmissible'}
+
+
+def _E(v):
+    return '' if (v is None or v == '' or (isinstance(v, float) and math.isnan(v))) else v
+
+
+def _reason(r):
+    return _REASON.get(r, r)
+
+
+def to_run(row):
+    """the internal run row -> the shared runs.csv row"""
+    st = {'ok': 'completed', 'failed': 'failed', 'unstable': 'failed'}.get(row.get('status', ''), row.get('status', ''))
+    led = json.loads(row['ledger_counts']) if isinstance(row.get('ledger_counts'), str) else (row.get('ledger_counts') or [])
+    pd = lambda kind: json.dumps({str(d): row[f'pieces_{kind}_depth{d}'] for d in range(5) if row[f'pieces_{kind}_depth{d}']})
+    out = dict(run=row.get('run', ''), dimension='1d', case_code=row.get('case_code', ''), case_words=row.get('case_in_words', ''),
+               grid=row.get('M_or_grid', ''), N=row.get('N', ''), dt=row.get('dt', ''), t_start=0.0, t_end=row.get('T', ''), status=st,
+               status_reason=row.get('reason', '') or ('non-finite or error > 10 at T' if row.get('status') == 'unstable' else ''),
+               time_reached=row.get('time_reached', ''), counted_steps=row.get('counted_steps', ''), short=row.get('short', ''),
+               full_steps_accepted=row['full_steps_accepted'], full_rejected_rate=row['full_steps_rejected_rate'],
+               full_rejected_exit_rule=row['full_steps_rejected_exit_rule'], full_rejected_nonfinite=row['full_steps_rejected_non_finite'],
+               full_rejected_solver_failure=row['full_steps_rejected_solver_failure'],
+               full_rejected_inadmissible=row['full_steps_rejected_inadmissible_state'], full_rejected_pass_cap=row['full_steps_rejected_pass_cap'],
+               full_rejected_other=row['full_steps_rejected_other'], steps_fell_back=row['steps_fell_back'],
+               pieces_attempted_by_depth=pd('attempted'), pieces_accepted_by_depth=pd('accepted'), pieces_rejected_by_depth=pd('rejected'),
+               deepest_level=('' if row['deepest_level'] < 0 else row['deepest_level']), passes_total=row['passes_total'],
+               passes_accepted_full=row['passes_accepted_full_steps'], passes_rejected_attempts=row['passes_rejected_attempts'],
+               passes_pieces=row['passes_pieces'], passes_start=row['passes_start'], steps_ended_theta=row['steps_ended_theta'],
+               steps_ended_threshold=row['steps_ended_threshold'],
+               max_passes_full_attempt=row['largest_pass_count_full_step_attempt'], Nbar_k=row['Nbar_k'], q_k=_E(row['q_k']),
+               exit_tests=row['exit_tests'], exit_rejects=row['exit_rejects'], guard_events=row['predictor_guard_events'],
+               steps_no_eref=row['steps_no_eref'], C_estimate_Einv_1d=_E(row['C_estimate_Einv_action']),
+               ledger_counts=json.dumps({f'{c}|{k}': int(n) for c, k, n in led}, sort_keys=True),
+               err_rel_l2=_E(row.get('err_T_rel_l2', NAN)), err_rel_linf=_E(row.get('err_T_rel_linf', NAN)), err_scheme_norm='',
+               reference_floor=_E(row.get('reference_floor', NAN)), branch=row.get('branch', ''), commit=row.get('commit', ''),
+               sha256_hermlocked=row.get('sha256_hermlocked', ''), sha256_scheme_files=row.get('sha256_scheme_files', ''),
+               flags=row.get('flag_states', ''), preset='', backend=row.get('backend', ''), price_table_id=row.get('price_table_id', ''),
+               price_table_sha256=row.get('price_table_sha256', ''), reference_id=row.get('reference_id', ''),
+               reference_sha256=row.get('reference_sha256', ''), node=row.get('node', ''), date=row.get('date', ''),
+               scheme='hermLOCKED', retries_removed=row['retries_removed'], slow_passes_ignored=row['slow_passes_ignored'])
+    for b in ('1', '2', '3', '4', '5_9', '10_20', 'gt20'): out[f'hist_passes_{b}'] = row[f'hist_passes_{b}']
+    for k in ('C', 'C_start', 'C_predictor', 'C_passes', 'C_L_formation', 'C_estimate', 'C_rejected_attempts', 'C_pieces', 'C_other'):
+        out[k] = _E(row[k])
+    return out
+
+
+def to_step(x):
+    full = x['outcome'] == 'full'
+    rr = _reason(x['reject_reason']) if x['reject_reason'] else ''
+    if full: q = x['q_at_stop'] if x['stop_pass'] not in (0, '') else NAN
+    else: q = x.get('q_reject', NAN) if x['reject_pass'] not in (0, '') else NAN
+    return dict(run=x['run'], step=x['step_index'] - 1, t=('' if x['outcome'] == 'failed' else x['time'] + x['h']),
+                outcome={'full': 'full', 'fell_back': 'fallback', 'failed': 'failed'}[x['outcome']], passes=x['passes'],
+                stop_kind=({'theta': 'theta', 'threshold': 'floor'}.get(x['stop_kind'], x['stop_kind']) if full else ''),
+                stop_pass=(x['stop_pass'] if full else ''), reject_reason=rr,
+                reject_pass=(x['reject_pass'] if rr and rr not in ('solver_failure', 'inadmissible') else ''),
+                d0_norm=_E(x['norm_d0']), d_stop=_E(x['norm_d_at_stop'] if full else x.get('d_reject', NAN)), q_stop=_E(q),
+                tau_nu=_E(x['tau_nu']), theta_eref=_E(x['theta_eref']), eref_exists=x['eref_existed'], eref_before=_E(x['eref_before']),
+                eref_after=_E(x['eref_after']), est_bound='', est_exact=_E(x['estimate_new_exact']), carried_rate=x['carried_rate_start'],
+                predictor={'rational+fallback': 'rational (fallback)'}.get(x['predictor_kind'], x['predictor_kind']),
+                guard_fired=x['guard_fired'], pieces=x['pieces'], deepest_level=('' if x['deepest_level'] < 0 else x['deepest_level']),
+                passes_pieces=x['passes_in_pieces'])
+
+
+def _F(q):
+    qq = min(0.98, q) if (math.isfinite(q) and q >= 0) else 0.98
+    return qq / (1.0 - qq)
+
+
+def to_passes(rows):
+    """internal pass rows -> shared rows. q, F(q)|d| empty at k = 0; pieces / start: q = |d_k| / |d_(k-1)| of the same solve"""
+    out = []; prev = None
+    for r in rows:
+        k = r['k']; full = r['kind'] == 'full'
+        same = (not full) and prev is not None and prev['piece_id'] == r['piece_id'] and prev['k'] == k - 1
+        if full: q = float(r['q']) if k > 0 else NAN
+        else: q = (r['norm_d'] / prev['norm_d']) if (same and prev['norm_d'] > 0) else NAN
+        d = r['decision']
+        if d.startswith('accept_'): dec = 'stop:' + {'theta': 'theta', 'threshold': 'floor'}[d[7:]]
+        elif d == 'accept': dec = 'stop'
+        elif d.startswith('reject_'): dec = 'reject:' + _reason(d[7:])
+        else: dec = d
+        Lf = 1 if (full or k == 0) else int(same and prev.get('L_reformed') == 1)
+        out.append(dict(run=r['run'], step=('' if r['kind'] == 'start' else r['step'] - 1), kind=r['kind'], piece_id=r['piece_id'],
+                        depth=('' if full else r['depth']), h=r['h'], k=k, d_norm=_E(r['norm_d']), q=_E(q),
+                        Fq_d=_E(_F(q) * r['norm_d'] if (k > 0 and math.isfinite(q)) else NAN), decision=dec,
+                        exit_T=_E(r['exit_T']), exit_j=('inf' if r['exit_j'] == math.inf else _E(r['exit_j'])),
+                        exit_k_plus_j=('inf' if r['exit_k_plus_j'] == math.inf else _E(r['exit_k_plus_j'])), L_reformed=Lf,
+                        piece_reformations=('' if full else r['reformation_count']), gmres_its_real='', gmres_its_complex='', gmres_tol='',
+                        gmres_warm_used='', gmres_at_cap=''))
+        prev = r
+    return out
+
+
+def to_piece(p):
+    return dict(run=p['run'], step=p['step'] - 1, piece_id=p['piece_id'], t0=p['time'], size=p['size'], depth=p['depth'], passes=p['passes'],
+                outcome=('accepted' if p['outcome'] == 'accepted' else 'rejected'), reason=p['reason'], cost=_E(p['cost']))
+
+
+def to_start(p, tol):
+    return dict(run=p['run'], sub_id=p['substep'], t0=p['time'], size=p['size'], depth=p['depth'], passes=p['passes'],
+                outcome=('accepted' if p['outcome'] == 'accepted' else 'rejected'), reason=p['reason'], cost=_E(p['cost']), tol=tol)
+
+
 def write_run(outdir, rec, row):
-    """the per-run files: steps.csv, passes.csv, pieces.csv, start.csv, steps_ledger.csv, run_row.json"""
+    """the per-run files with the shared names: steps.csv, passes.csv, pieces.csv, start.csv, steps_ledger.csv, run_row.json"""
     os.makedirs(outdir, exist_ok=True)
-    write_csv(os.path.join(outdir, 'steps.csv'), STEPS_CSV, rec.steps)
-    write_csv(os.path.join(outdir, 'passes.csv'), PASSES_CSV, rec.passes)
-    write_csv(os.path.join(outdir, 'pieces.csv'), PIECES_CSV, rec.pieces)
-    write_csv(os.path.join(outdir, 'start.csv'), START_CSV, rec.start)
-    write_csv(os.path.join(outdir, 'steps_ledger.csv'), STEPS_LEDGER_CSV, rec.steps_ledger)
+    tol = 3e-10 if (rec.s is not None and rec.s.hl_flags.get('start_tol')) else 1e-7
+    write_csv(os.path.join(outdir, 'steps.csv'), STEPS_CSV, [to_step(x) for x in rec.steps])
+    write_csv(os.path.join(outdir, 'passes.csv'), PASSES_CSV, to_passes(rec.passes))
+    write_csv(os.path.join(outdir, 'pieces.csv'), PIECES_CSV, [to_piece(p) for p in rec.pieces])
+    write_csv(os.path.join(outdir, 'start.csv'), START_CSV, [to_start(p, tol) for p in rec.start])
+    write_csv(os.path.join(outdir, 'steps_ledger.csv'), STEPS_LEDGER_CSV, [dict(r, step=r['step_index'] - 1) for r in rec.steps_ledger])
+    sr = to_run(row)
     with open(os.path.join(outdir, 'run_row.json'), 'w') as fh:
-        json.dump({k: (None if isinstance(v, float) and not math.isfinite(v) else v) for k, v in row.items()}, fh, indent=1, sort_keys=True)
+        json.dump({k: (None if isinstance(v, float) and not math.isfinite(v) else v) for k, v in sr.items()}, fh, indent=1, sort_keys=True)
+    return sr
 
 
 def readme_columns_md():
-    out = ['# hermLOCKED 1-D records: the columns (spec v2 Section 9)', '']
-    for name, cols in SEC9.items():
-        out.append(f'## {name}.csv'); out.append(''); out.append('| column | definition |'); out.append('|---|---|')
-        for c in cols: out.append(f'| {c} | {COLUMN_DEFS.get(c, "(see above)")} |')
+    out = ['# hermLOCKED 1-D records: the columns (spec v2 Section 9; the SAME names as the 3-D code: section9.py)', '']
+    files = dict(runs=tuple(S9.RUNS) + ADDED_1D_RUNS, steps=S9.STEPS, passes=S9.PASSES, pieces=S9.PIECES, start=S9.START,
+                 steps_ledger=STEPS_LEDGER, plan=tuple(S9.PLAN) + ADDED_1D_PLAN)
+    for name, cols in files.items():
+        out += [f'## {name}.csv', '', '| column | meaning (shared) | 1-D note |', '|---|---|---|']
+        out += [f'| {c} | {d.replace("|", "/")} | {NOTES_1D.get(c, "")} |' for c, d in cols]
         out.append('')
-    out.append(f'Piece and start-sub-step outcome: {COLUMN_DEFS_PIECE_OUTCOME}.')
     return '\n'.join(out) + '\n'
 
 
@@ -700,8 +748,9 @@ def check_run(s, rec, row, T, N, flags, prices=None, lock_tol=None):
         pf = price_fields(s, rec, prices, row['M_or_grid'])
         ck('C recomputed from the ledger and the price table equals the stored C (1e-9)',
            abs(pf['C'] - float(row['C'])) <= 1e-9 * max(1.0, abs(pf['C'])), f"{pf['C']} vs {row['C']}")
-        parts = pf['C_predictor'] + pf['C_passes'] + pf['C_estimate'] + pf['C_pieces'] + pf['C_other']
-        ck('C components sum to C', abs(parts - pf['C']) <= 1e-9 * max(1.0, abs(pf['C'])), f'{parts} vs {pf["C"]}')
+        parts = pf['C_predictor'] + pf['C_passes'] + pf['C_L_formation'] + pf['C_estimate'] + pf['C_rejected_attempts'] + pf['C_pieces'] + pf['C_other']
+        ck('C components sum to C; C_other = 0 up to rounding', abs(parts - pf['C']) <= 1e-9 * max(1.0, abs(pf['C']))
+           and abs(pf['C_other']) <= 1e-9 * max(1.0, abs(pf['C'])), f'{parts} vs {pf["C"]}, other {pf["C_other"]}')
     hs = {round(x['h'], 15) for x in rec.steps if x['outcome'] != 'failed'}
     ck('one dt per run', len(hs) <= 1, sorted(hs))
     if completed:

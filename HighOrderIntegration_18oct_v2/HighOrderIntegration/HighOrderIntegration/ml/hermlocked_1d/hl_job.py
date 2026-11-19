@@ -258,16 +258,16 @@ def assemble(a, tasks):
             rr = json.load(open(pr)); pcs = rcsv(os.path.join(t['dir'], 'pieces.csv'))
             reasons = {}
             for p in pcs:
-                if p['outcome'] != 'accepted':
+                if p['outcome'] == 'rejected':
                     from hl_records import _piece_reason
                     k = _piece_reason(p['reason']); reasons[k] = reasons.get(k, 0) + 1
             n = len(pcs)
-            out.append(dict(case_code=rr['case_code'], N=rr['N'], scheme_arm=('today' if 'off' in rr['arm'] else 'lock'),
-                            piece_tol=('on' if 'piece_tol_on' in rr['arm'] else 'off'), status=rr['status'], reason=rr['reason'],
+            out.append(dict(run=rr['run'], case_code=rr['case_code'], N=rr['N'], scheme_arm=('today' if '_control' in rr['run'] else 'lock'),
+                            piece_tol=('on' if rr['run'].endswith('_piece_tol_on') else 'off'), status=rr['status'], status_reason=rr['status_reason'],
                             time_reached=rr['time_reached'], fallbacks=rr['steps_fell_back'], pieces=n,
-                            passes_per_piece=(rr['passes_pieces'] / n if n else ''), piece_rejects=sum(reasons.values()),
+                            passes_per_piece=(int(rr['passes_pieces']) / n if n else ''), piece_rejects=sum(reasons.values()),
                             piece_rejects_by_reason=json.dumps(reasons, sort_keys=True), deepest_level=rr['deepest_level'],
-                            C=rr['C'], C_pieces=rr['C_pieces'], err_T_rel_l2=rr['err_T_rel_l2'], err_T_rel_linf=rr['err_T_rel_linf']))
+                            C=rr['C'], C_pieces=rr['C_pieces'], err_rel_l2=rr['err_rel_l2'], err_rel_linf=rr['err_rel_linf']))
         if out:
             with open(os.path.join(a.out, 'piece_tol_summary.csv'), 'w', newline='') as fh:
                 w = csv.DictWriter(fh, list(out[0])); w.writeheader(); w.writerows(out)

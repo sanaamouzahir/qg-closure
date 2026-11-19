@@ -143,3 +143,21 @@ not part of the lock. R1 needs no 1-D arithmetic change: the 1-D exit target alr
 with the 0.98 cap, hermlocked.py `exit_target`), so the 1-D code is unchanged by R1 (confirmed by test (1): F clip at 0.98, T at q = 0.99).
 
 Tests: test_hermlocked_1d.py 57/57, test_hl_records_driver.py 76/76 (laptop toys, M = 64; HL_MAIN = the production working copy).
+
+### Section 9 names shared with the 3-D code (18 Nov, late)
+
+- `section9.py` is the 3-D lane's file, copied verbatim (sha256 54778bd6…323e). Every 1-D file now uses exactly its names; the
+  recorder translates its internal keys (`to_run`, `to_step`, `to_passes`, `to_piece`, `to_start`). The 1-D runs.csv adds three
+  columns, marked ADDED: `scheme` (= hermLOCKED), `retries_removed`, `slow_passes_ignored` (spec 3.2 lock counters). The plan table
+  uses the shared six columns plus 1-D ADDED columns.
+- The cost parts follow the shared definitions: accepted full steps split into C_predictor / C_L_formation / C_estimate / C_passes;
+  C_rejected_attempts; C_pieces; C_other = C minus the parts (0 up to rounding in 1-D, checked).
+- Record only; tests 76/76 and 57/57 again.
+
+### Predictor (evening ruling 5): rational on every full step, no change in 1-D
+
+hermlocked.py:111 `FIXED_OPTS pred='rational'` (any other value refused, :176; `pred_given` refused, REFUSED_OPTS); :341 pmode =
+'rational'; :343 forced rational again when there is no e_ref (the first step after the start and the step after a fallback);
+:365 the guess is `rational_pred()`. The quintic branch (:353) and the ML branches are unreachable copies. Note: the quintic
+extrapolation u_Q is still formed and charged (5 axpy + 1 scale, component 'pred', :347-348) as in today's code and in every stored
+run; under the lock it is used by nothing (its only reader is the removed retry, :684). Left as built (no arithmetic change).

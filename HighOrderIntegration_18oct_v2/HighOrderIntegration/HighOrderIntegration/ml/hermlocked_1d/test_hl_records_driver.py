@@ -79,11 +79,13 @@ def test_pricing(H):
         row = R.run_row(s, rec, dict(status='ok' if u is not None else 'failed', M_or_grid=64, N=Nt), prices)
         ch = R.check_run(s, rec, row, float(T0._eq(case).T), Nt, dict(s.hl_flags), prices)
         bad = [(n, d) for n, ok, d in ch if not ok]
-        parts = row['C_predictor'] + row['C_passes'] + row['C_estimate'] + row['C_pieces'] + row['C_other']
+        parts = (row['C_predictor'] + row['C_passes'] + row['C_L_formation'] + row['C_estimate'] + row['C_rejected_attempts']
+                 + row['C_pieces'] + row['C_other'])
         check('(P) pricing (synthetic table), %s Nt %d: C %.0f = sum of components %.0f, pieces %.0f, rejected attempts %.0f, '
               'estimate E^-1 actions %.0f; checks %s' % (case, Nt, row['C'], parts, row['C_pieces'], row['C_rejected_attempts'],
                                                          row['C_estimate_Einv_action'], bad[:2] or 'pass'),
-              not bad and abs(parts - row['C']) < 1e-9 * row['C'] and row['C_other'] >= -1e-9 and (s.c.nsubfb == 0) == (row['C_pieces'] == 0))
+              not bad and abs(parts - row['C']) < 1e-9 * row['C'] and abs(row['C_other']) <= 1e-9 * row['C'] and (s.c.nsubfb == 0) == (row['C_pieces'] == 0)
+              and (s.c.nsubfb == 0 or row['C_rejected_attempts'] > 0))
 
 
 def test_write(H):
@@ -95,13 +97,19 @@ def test_write(H):
         heads = {}
         for name in ('runs', 'steps', 'passes', 'pieces', 'start', 'steps_ledger'):
             with open(os.path.join(td, f'{name}.csv')) as fh: heads[name] = tuple(next(csv.reader(fh)))
-        check('(W) CSV headers are exactly the Section 9 lists (%s)' % ', '.join(f'{k} {len(v)}' for k, v in heads.items()),
-              all(heads[k] == R.SEC9[k] for k in heads))
+        import section9 as S9
+        same3d = all(heads[k][:len(cols)] == tuple(c for c, _ in cols) for k, cols in
+                     (('runs', S9.RUNS), ('steps', S9.STEPS), ('passes', S9.PASSES), ('pieces', S9.PIECES), ('start', S9.START)))
+        with open(os.path.join(td, 'run_row.json')) as fh: rj = json.load(fh)
+        check('(W) CSV headers are exactly the shared Section 9 lists of the 3-D code (section9.py) + 3 ADDED 1-D runs columns (%s); '
+              'run_row.json keys = runs.csv columns' % ', '.join(f'{k} {len(v)}' for k, v in heads.items()),
+              all(heads[k] == R.SEC9[k] for k in heads) and same3d and heads['runs'][len(S9.RUNS):] == ('scheme', 'retries_removed', 'slow_passes_ignored')
+              and set(rj) == set(R.RUNS_CSV))
         with open(os.path.join(td, 'passes.csv')) as fh: npr = sum(1 for _ in fh) - 1
         check('(W) passes.csv has one row per pass (%d = nnewton %d)' % (npr, s.c.nnewton), npr == s.c.nnewton)
     md = R.readme_columns_md()
-    miss = [c for cols in R.SEC9.values() for c in cols if c not in R.COLUMN_DEFS]
-    check('(W) every column has a README definition (missing %s)' % miss, not miss and all(f'| {c} |' in md for cols in R.SEC9.values() for c in cols))
+    miss = [c for cols in list(R.SEC9.values()) + [R.PLAN_CSV] for c in cols if f'| {c} |' not in md]
+    check('(W) every column has a README entry (missing %s)' % miss, not miss)
     hs = json.loads(meta['sha256_scheme_files'])
     check('(W) provenance: sha256 of hermlocked.py recorded (%s...) and = the loaded file; the scheme files include it; flags + switch recorded' % meta['sha256_hermlocked'][:12],
           meta['sha256_hermlocked'] == R.sha_lf(T0.HL_FILE) == hs['integrators/sanaa/hermlocked.py'] and 'piece_tol' in json.loads(meta['flag_states'])
@@ -126,10 +134,11 @@ def test_driver(H):
         with open(os.path.join(td, 'plan.csv')) as fh: rows = list(csv.DictReader(fh))
         heads = list(rows[0].keys())
         short = [r for r in rows if r['short'] == '1']
-        check('(D) plan only: rc %d, %d rows, columns %s, short rows all N_t < 13 (%d), mseas-only cells flagged (%d rows)' % (
-            rc, len(rows), heads[:4], len(short), sum('mseas' in r['stored_rungs_verification'] for r in rows)),
-              rc == 0 and tuple(heads) == D.PLAN_COLUMNS and all(int(r['N_t']) < 13 for r in short)
-              and all(int(r['N_t']) - 3 >= 10 for r in rows if r['short'] == '0') and not os.path.exists(os.path.join(td, 'runs')))
+        check('(D) plan only: rc %d, %d rows, columns %s, short rows all N_t < 13 (%d), mseas-only cells flagged (%d rows), arm locked' % (
+            rc, len(rows), heads[:6], len(short), sum('mseas' in r['stored_rungs_verification'] for r in rows)),
+              rc == 0 and tuple(heads) == D.PLAN_COLUMNS and tuple(heads[:6]) == ('case', 'rung', 'arm', 'output_folder', 'condition', 'source')
+              and all(int(r['rung']) < 13 for r in short) and all(r['arm'] == 'locked' for r in rows)
+              and all(int(r['rung']) - 3 >= 10 for r in rows if r['short'] == '0') and not os.path.exists(os.path.join(td, 'runs')))
     eq = T0._eq('F1')
     bad = []
     for k in H.REFUSED_OPTS:
