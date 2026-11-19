@@ -17,6 +17,12 @@ WHAT IS LOCKED
     'exact_est_record'  after every accepted full step, record e_exact = |h E(X)^-1 (3/10) alpha| (the 1-D estimate) next to
                         the bound e = (3/10) h |alpha| that the scheme uses.  NOT used (e_ref stays the bound) and NOT charged
                         (no ledger, counter, audit, warm-start or solve-log trace; the toy test checks bit-identity)
+    'predictor_rational' (ruling 5, Sanaa 18 Nov evening; supersedes R6 / O3) the RATIONAL predictor on every full step:
+                        rhem3's option pred = 'rational' (g10p sets 'quintic'), i.e. the production rational_pred path
+                        that today serves only the first step after the start (rhem3.py:2216-2234), with today's guard
+                        (rhem3.py:2265-2296: replace u_P if inadmissible or |u_P - u_n| > 3 |u_n - u_(n-1)| + 0.5 |u_n|;
+                        replacement 2 u_n - u_(n-1) if admissible, else u_n; no quintic fallback is reachable because
+                        free_pred is False).  Set on the instance (o['pred'] is read per step at rhem3.py:2232 only)
   FLAGS_TODAY (all False) = today's g10p bit for bit; FLAGS_LOCKED (all True) = hermLOCKED.
 
 PIECE DEPTH (checked, no change): today a failed piece is halved with depth <= 4 (rhem3.py:1695-1705): depth 0 = dt/2, ...,
@@ -41,7 +47,7 @@ BUDGET = 19                      # B of the exit rule
 START_TOL_LOCKED = 3.0e-10       # start-ramp sub-step accept (today START_TOL_1D = 1e-7)
 EST_W = 0.3                      # 3/10 = EWom[0] (rhem3 HEM3["EWom"])
 MAX_DEPTH = 4                    # rhem3._onestep_1d: depth >= 4 -> StepFail (depth 4 = dt/32): unchanged
-FLAGS = ("exit_rule", "start_tol", "exact_est_record")
+FLAGS = ("exit_rule", "start_tol", "exact_est_record", "predictor_rational")
 FLAGS_TODAY = {k: False for k in FLAGS}
 FLAGS_LOCKED = {k: True for k in FLAGS}
 R4_RULES_COMMIT = "631b422c"     # the 4-arm job's commit (cs-20261116) the exit-rule code below is copied from
@@ -234,6 +240,8 @@ def scheme_options(flags=None, **opts):
     """the RHEM3 options of hermLOCKED: preset g10p (+ start_tol 3e-10 with that flag); refuses a preset other than g10p and
     any start_tol other than the flag's"""
     fl = check_flags(flags)
+    if fl["predictor_rational"] and opts.get("pred") not in (None, "rational"):
+        raise ValueError("hermLOCKED predictor_rational: pred is locked to 'rational' (got %r)" % opts.get("pred"))
     if opts.get("preset", PRESET) != PRESET:
         raise ValueError("hermLOCKED is preset %s (got %r)" % (PRESET, opts.get("preset")))
     o = dict(opts, preset=PRESET)
@@ -261,11 +269,19 @@ def install(sch, flags=None):
         install_exit_rule(sch, BUDGET, act=True)
     if fl["exact_est_record"]:
         install_exact_est_record(sch)
+    if fl["predictor_rational"]:
+        if sch.o.get("pred") not in ("quintic", "rational"):
+            raise ValueError("hermLOCKED predictor_rational: unexpected pred %r" % sch.o.get("pred"))
+        sch.o["pred"] = "rational"
+        if isinstance(getattr(sch, "preset_record", None), dict):          # record only
+            sch.preset_record = dict(sch.preset_record, hermlocked_override={"pred": "rational"})
     sch.hl_flags = fl
     sch.hl_tags = dict(name=NAME, spec=SPEC, preset=PRESET, flags=dict(fl), budget=(BUDGET if fl["exit_rule"] else None),
                        start_tol=float(sch.floor_knobs["start_tol"]), exit_rule_source="r4_rules.py@" + R4_RULES_COMMIT,
                        exit_target=("clipped: max(tau nu, theta e_ref / fac_g7(q)) (R1, 18 Nov)" if fl["exit_rule"] else None),
-                       exit_members="full steps only", max_depth=MAX_DEPTH)
+                       exit_members="full steps only", max_depth=MAX_DEPTH,
+                       predictor=("rational on every full step (ruling 5)" if fl["predictor_rational"] else
+                                  "quintic; rational on the first step after the start (today)"))
     sch.hl_installed = True
     return sch
 

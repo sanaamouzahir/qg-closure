@@ -254,9 +254,9 @@ def driver_refusals():
     try:
         cases = [(["run", "--case", "TGC_64", "--N", "73", "--arm", "locked", "--out-root", tmp, "--preset", "g10"], "preset g10"),
                  (["run", "--case", "TGC_64", "--N", "73", "--arm", "locked", "--out-root", tmp, "--flags",
-                   '{"exit_rule": true, "start_tol": false, "exact_est_record": true}'], "mixed flags"),
+                   '{"exit_rule": true, "start_tol": false, "exact_est_record": true, "predictor_rational": true}'], "mixed flags"),
                  (["run", "--case", "TGC_64", "--N", "73", "--arm", "control", "--out-root", tmp, "--flags",
-                   '{"exit_rule": true, "start_tol": true, "exact_est_record": true}'], "all-on flags on the control arm"),
+                   '{"exit_rule": true, "start_tol": true, "exact_est_record": true, "predictor_rational": true}'], "all-on flags on the control arm"),
                  (["run", "--case", "TGC_64", "--N", "73", "--arm", "hermes", "--out-root", tmp], "unknown arm"),
                  (["run", "--case", "KHr_64", "--N", "73", "--arm", "locked", "--out-root", tmp], "another case")]
         res = [(why, D.main(argv)) for argv, why in cases]
@@ -269,7 +269,7 @@ def driver_refusals():
         check("3.3 driver refuses a run folder that already holds records (nothing overwritten): rc %s" % rc, rc == 2)
         check("3.3 flags_of: locked = all on, control = all off; explicit all-on accepted on locked",
               D.flags_of("locked") == HL.FLAGS_LOCKED and D.flags_of("control") == HL.FLAGS_TODAY and
-              D.flags_of("locked", '{"exit_rule": true, "start_tol": true, "exact_est_record": true}') == HL.FLAGS_LOCKED)
+              D.flags_of("locked", '{"exit_rule": true, "start_tol": true, "exact_est_record": true, "predictor_rational": true}') == HL.FLAGS_LOCKED)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -277,23 +277,19 @@ def driver_refusals():
 def driver_plan():
     tmp = tempfile.mkdtemp(prefix="hl_plan_")
     try:
-        rows = D.plan_rows("R", with_pt5=False)
-        rows5 = D.plan_rows("R")
-        p = D.write_plan(os.path.join(tmp, "plan.csv"), rows5)
+        rows = D.plan_rows("R")
+        rows5 = D.plan_rows("R", with_pt5=True)
+        p = D.write_plan(os.path.join(tmp, "plan.csv"), rows)
         hdr = next(csv.reader(open(p, encoding="utf-8")))
         Ns = sorted(set(r["rung"] for r in rows))
         want = sorted(set(D.STORED_TGC_RUNGS) | set(D.SPEC_RUNGS))
-        want5 = sorted(set(want) | set(D.STORED_PT5_RUNGS))
-        ctl = [r for r in rows5 if r["arm"] == "control"]
-        pt5 = [r for r in rows5 if r["rung"] in D.STORED_PT5_RUNGS]
-        check("3.3 plan (rulings 18 Nov evening): %d rows = 32 rungs x 2 arms (PT5_64 included; %d without); rungs = "
-              "stored TGC + PT5 + spec list; every control row names 7.2 triggered; every PT5 row names its ruling; "
-              "columns %s" % (len(rows5), len(rows), hdr),
+        ctl = [r for r in rows if r["arm"] == "control"]
+        check("3.3 plan (ruling 2, 18 Nov evening): %d rows = 26 rungs x 2 arms, PT5_64 dropped (%d only with --with-pt5); "
+              "rungs = stored TGC + spec list; every control row names 7.2 triggered; locked rows always; columns %s" % (
+                  len(rows), len(rows5), hdr),
               len(rows) == 52 and len(rows5) == 64 and Ns == want and len(want) == 26 and
-              sorted(set(r["rung"] for r in rows5)) == want5 and len(want5) == 32 and
-              all(r["condition"].startswith("7.2 triggered") for r in ctl) and
-              all("PT5_64 rung included" in r["condition"] for r in pt5) and tuple(hdr) == S9.names(S9.PLAN) and
-              all(r["condition"] == "always" for r in rows5 if r["arm"] == "locked" and r["rung"] not in D.STORED_PT5_RUNGS))
+              not set(D.STORED_PT5_RUNGS) & set(Ns) and all(r["condition"].startswith("7.2 triggered") for r in ctl) and
+              tuple(hdr) == S9.names(S9.PLAN) and all(r["condition"] == "always" for r in rows if r["arm"] == "locked"))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -328,6 +324,205 @@ def driver_tables():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# ------------------------------------------------------------------------------------------------ ruling 5: predictor
+def predictor_flag():
+    one_ = dict(HL.FLAGS_TODAY, predictor_rational=True)
+    for rej, dt in TP.RUNS:
+        a = TP.march(factory(HL.FLAGS_TODAY, True), G10P, dt, reject=rej)
+        x = TP.march(factory(one_, True), G10P, dt, reject=rej)
+        sa, sx = a[0], x[0]
+        pa = [st["predictor"] for st in sa.hl_rec.steps if st["outcome"] == "full"]
+        px = [st["predictor"] for st in sx.hl_rec.steps if st["outcome"] == "full"]
+        rat = all(str(p).startswith(("rational", "linear", "u_n")) for p in px)
+        today_q = any(p == "quintic" for p in pa) or not pa
+        # the first counted step: rational in both (today's first step after the start) -> identical, bit for bit
+        f_a = sa.hl_rec.steps[0] if sa.hl_rec.steps else None
+        f_x = sx.hl_rec.steps[0] if sx.hl_rec.steps else None
+        first_same = (f_a is None and f_x is None) or (
+            f_a["outcome"] == f_x["outcome"] and f_a.get("predictor") == f_x.get("predictor") and
+            f_a["ledger"] == f_x["ledger"] and f_a.get("est_bound") == f_x.get("est_bound"))
+        acc_first = (len(a[2].acc) and len(x[2].acc) and a[2].acc[0][1] == x[2].acc[0][1] and
+                     TP.np.array_equal(a[2].acc[0][2], x[2].acc[0][2])) if (0 not in rej) else True
+        odiff = sorted(k for k in set(sa.o) | set(sx.o) if sa.o.get(k) != sx.o.get(k))
+        same_rest = (sa.floor_knobs == sx.floor_knobs and sa.v3cnt.get("r4_exit_tests") == sx.v3cnt.get("r4_exit_tests")
+                     and getattr(sx, "hl_est_log", None) is None)
+        pred_keys = sorted(set(k for at in sx.hl_rec.attempts if at.get("L_pred") for (c_, k) in at["L_pred"]))
+        check("ruling 5 predictor_rational alone (reject %s, dt %s): every full step rational (%s: %s), today quintic after "
+              "the first (%s); first step identical (%s, state %s); options differ only in %s; nothing else of the lock "
+              "switched (%s); predictor ledger keys %s" % (list(rej), dt, rat, sorted(set(px)), today_q, first_same,
+                                                          acc_first, odiff, same_rest, pred_keys),
+              rat and today_q and first_same and acc_first and odiff == ["pred"] and same_rest and
+              sx.hl_tags["predictor"].startswith("rational"))
+    # all flags on includes it; the refusal of another pred
+    s = HL.make(__import__("test_bn").ToyProb(), HL.FLAGS_LOCKED, **dict(R3.RULES_G7))
+    try:
+        HL.make(__import__("test_bn").ToyProb(), HL.FLAGS_LOCKED, **dict(R3.RULES_G7, pred="quintic"))
+        refused = False
+    except ValueError:
+        refused = True
+    check("ruling 5: FLAGS_LOCKED includes predictor_rational (pred %r); pred='quintic' refused with the flag on (%s); "
+          "flags off keep g10p's quintic (%r)" % (s.o["pred"], refused,
+                                                 HL.make(__import__("test_bn").ToyProb(), HL.FLAGS_TODAY,
+                                                         **dict(R3.RULES_G7)).o["pred"]),
+          HL.FLAGS_LOCKED["predictor_rational"] and s.o["pred"] == "rational" and refused and
+          HL.make(__import__("test_bn").ToyProb(), HL.FLAGS_TODAY, **dict(R3.RULES_G7)).o["pred"] == "quintic")
+
+
+# ------------------------------------------------------------------------------------------------ the job steps
+def export_roundtrip():
+    import json as _j
+    for rej, dt in TP.RUNS:
+        s, _r, _t, _c = TP.march(factory(HL.FLAGS_LOCKED, True), G10P, dt, reject=rej)
+        meta = dict(run="rt", counted_steps=len(s.hl_rec.steps), run_fields={})
+        pr = lambda c: float(sum(c.values()))                     # noqa: E731
+        a = T.build(s.hl_rec, meta, pr)
+        rd = T.RecData(_j.loads(_j.dumps(T.export(s.hl_rec), default=str)))
+        b = T.build(rd, meta, pr)
+        same = all(a[k] == b[k] for k in ("runs", "steps", "passes", "pieces", "start"))
+        check("job: records exported to JSON and rebuilt give the same Section 9 tables (reject %s, dt %s): %s" % (
+            list(rej), dt, same), same)
+
+
+def job_units():
+    import hl_job as J
+    old = "/orcd/pool/005/x/cases/run_ltj1t"
+    txt = '{"start": {"path": "%s/TGC_64/stock/h4.npy"}, "words": "TGC"}' % old
+    new, n = J.rewrite_setup(txt, old, "/scr/HL/cases")
+    import json as _j
+    back = _j.loads(new)
+    check("job stage: the setup record's pool paths rewritten to the copies, nothing else (%d replaced)" % n,
+          n == 1 and "/orcd/pool" not in new and back["words"] == "TGC" and
+          back["start"]["path"] == "/scr/HL/cases/TGC_64/stock/h4.npy")
+    lst = {str(c): dict(path="p%d" % c, sha256="h%d" % c) for c in range(100, 29201, 100)}
+    lst = dict(list(lst.items())[:292])
+    tmp = tempfile.mkdtemp(prefix="hl_ref_")
+    try:
+        files = {}
+        for k in lst:
+            p = os.path.join(tmp, "h4_%s.npy" % k)
+            open(p, "wb").write(k.encode())
+            files[k] = dict(path=p, sha256=J.sha(p))
+        base = dict(window=29130, grid=sorted(int(k) for k in lst), h_rk3=2.8e-5, t0=1.2, T=2.0, own_error_at_T={"x": 1},
+                    files_read_sha256={"0": dict(path="s", sha256="S")})
+        a8 = dict(base, files_written_sha256={k: dict(path="/pool/" + k, sha256=v["sha256"]) for k, v in files.items()})
+        good = J.ref_compare(dict(base, files_written_sha256=files), a8)
+        bad_files = dict(files)
+        k0 = sorted(bad_files, key=int)[5]
+        bad_files[k0] = dict(bad_files[k0], sha256="0" * 64)
+        bad = J.ref_compare(dict(base, files_written_sha256=bad_files), a8)
+        bad_start = J.ref_compare(dict(base, files_written_sha256=files, files_read_sha256={"0": dict(path="s", sha256="Z")}), a8)
+        check("job ref: 292 / 292 equal -> ok (%s); one state differs -> STOP (%s, %s); another start -> STOP (%s)" % (
+            good["ok"], bad["ok"], bad["mismatched"], bad_start["ok"]),
+              good["ok"] and good["n_listed"] == 292 and not bad["ok"] and bad["mismatched"] == [k0] and not bad_start["ok"])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    mf, n = J.caps(1.6e9, 46068.0)
+    try:
+        J.caps(None, 46068.0)
+        refused = False
+    except SystemExit:
+        refused = True
+    import cs9
+    ok_pack = cs9.packing_ok(n, mf, 46068.0)[0]
+    check("job campaign: caps from the smoke peak 1.6 GB on 46068 MiB -> mf %.3f x %d processes (cs9 packing check %s, "
+          "sum %.0f MiB <= 0.9 card %.0f); no peak -> refused (%s)" % (mf, n, ok_pack, n * (mf * 46068 + 512),
+                                                                       0.9 * 46068, refused),
+          ok_pack and refused and mf >= 1.8 * 1.6e9 / 2 ** 20 / 46068 and n * (mf * 46068 + 512) <= 0.9 * 46068 and n <= 10)
+
+
+def job_stage():
+    """stage() on a synthetic source tree (the pool case folder, a8b44bab, the rcs2 files): copies byte-identical, the
+    setup record rewritten, the price csv in cost3d's layout and found by cost3d.find_table"""
+    import hl_job as J
+    from integrators.tools import cost3d as CO
+    tmp = tempfile.mkdtemp(prefix="hl_stage_")
+    keep = (J.V2_FILES, J.A8_SHA, J.CASE_JSON_SHA, J.START_SHA)
+    try:
+        src = os.path.join(tmp, "pool", "run_ltj1t")
+        cd = os.path.join(src, "TGC_64")
+        for rel, body in (("setup/case.json", b"{}"), ("setup/numerical_setup.json", b"{}"), ("stock/h4_000000.npy", b"u0"),
+                          ("spinup/k1.242/final.json", b'{"x": 1}')):
+            p = os.path.join(cd, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, "wb").write(body)
+        rec = {"complete": True, "start": {"path": os.path.join(cd, "stock/h4_000000.npy"), "sha256": J.sha(os.path.join(cd, "stock/h4_000000.npy"))},
+               "setup": {"files": {n_: {"path": os.path.join(cd, "setup", n_), "sha256": J.sha(os.path.join(cd, "setup", n_))}
+                                   for n_ in ("case.json", "numerical_setup.json")}}}
+        open(os.path.join(cd, "setup.json"), "w").write(__import__("json").dumps(rec))
+        a8 = os.path.join(tmp, "a8.json")
+        open(a8, "w").write("{}")
+        rcs2 = os.path.join(tmp, "rcs2")
+        v2 = {}
+        for k, (rel, _w) in J.V2_FILES.items():
+            p = os.path.join(rcs2, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            body = (b"key,median_s,gpu\nf,1.0,gpu:NVIDIA L40S\nnorm[n=1310720],0.03,gpu:NVIDIA L40S\n" if k == "feq" else k.encode())
+            open(p, "wb").write(body)
+            v2[k] = (rel, J.sha(p))
+        J.V2_FILES = v2
+        J.A8_SHA = J.sha(a8)
+        J.CASE_JSON_SHA = J.sha(os.path.join(cd, "setup", "case.json"))
+        J.START_SHA = J.sha(os.path.join(cd, "stock/h4_000000.npy"))
+        hl = os.path.join(tmp, "HL")
+        rc = J.stage(types.SimpleNamespace(hl=hl), src_case=src, a8=a8, rcs2=rcs2)
+        d = J.rjson(os.path.join(hl, "done", "stage.json"), {})
+        st = J.rjson(os.path.join(hl, "cases", "TGC_64", "setup.json"), {})
+        found = CO.find_table(os.path.join(hl, "prices"), "TGC_64", 64, "NVIDIA L40S")
+        check("job stage (synthetic tree): rc %s, ok %s, %d files byte-identical, setup paths -> copies (%s), price csv "
+              "found by cost3d.find_table in hfa_report's layout (%s), STAGED_SHA256.txt written" % (
+                  rc, d.get("ok"), len(d.get("files") or []), d.get("setup_record", {}).get("ok"), os.path.basename(found)),
+              rc == 0 and d.get("ok") and all(x["ok"] for x in d["files"]) and
+              st["start"]["path"].startswith(os.path.join(hl, "cases")) and
+              os.path.exists(os.path.join(hl, "STAGED_SHA256.txt")) and found.endswith(J.PRICE_CSV))
+    finally:
+        J.V2_FILES, J.A8_SHA, J.CASE_JSON_SHA, J.START_SHA = keep
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def job_section10():
+    import hl_job as J
+    s, _r, _t, _c = TP.march(factory(HL.FLAGS_LOCKED, True), G10P, 0.25, reject=(2, 5))
+    meta = dict(run="s10", counted_steps=len(s.hl_rec.steps), run_fields=dict(flags=__import__("json").dumps(HL.FLAGS_LOCKED)))
+    tabs = T.build(s.hl_rec, meta, lambda c: float(sum(c.values())))
+    s10 = J.section10(tabs["checks"], tabs["runs"][0], tabs["steps"], HL.FLAGS_LOCKED)
+    failed = sorted(k for k, v in s10.items() if not v)
+    check("job smoke: the Section 10 record checks on a locked toy run all pass (%d checks; failed %s)" % (len(s10), failed),
+          not failed and s10["predictor_rational_every_full_step"] and s10["start_tol_3e-10"])
+
+
+def job_v2_fetch():
+    """the V2 protocol reproduced (rcs.eq_table_q vs the published md) -- on laptop copies when HL_V2_FETCH names their
+    folder (TGC_64.json, ledgers_TGC_64.json, COMPONENT_TABLE_V2_TGC_64.md); the dry run repeats it on ORCD"""
+    import hl_v2price as V
+    f = os.environ.get("HL_V2_FETCH")
+    if not f:
+        print("SKIP job V2 reproduction: HL_V2_FETCH unset (the dry run does it on ORCD)")
+        return
+    r = V.reproduce(os.path.join(f, "TGC_64.json"), os.path.join(f, "ledgers_TGC_64.json"),
+                    os.path.join(f, "COMPONENT_TABLE_V2_TGC_64.md"))
+    check("job V2: the published V2 HERM equal-error costs reproduced by rcs's own calls: %d cells, all equal %s" % (
+        r["n_cells"], r["ok"]), r["ok"] and r["n_cells"] == 6)
+
+
+def job_scripts():
+    """static: the job scripts carry the job rules"""
+    ex = ("--exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,"
+          "node3205,node3505,node3512")
+    g = open(os.path.join(HLDIR, "hl_gpu.slurm"), encoding="utf-8").read()
+    c = open(os.path.join(HLDIR, "hl_cpu.slurm"), encoding="utf-8").read()
+    lst = [x for x in open(os.path.join(HLDIR, "hl_code_files.txt")).read().split("\n") if x and not x.startswith("#")]
+    miss = [x for x in lst if not os.path.exists(os.path.join(SI, x))]
+    rules = dict(exclude=ex in g and ex in c, gres="--gres=gpu:l40s:1" in g, requeue="--requeue" in g and "USR1@600" in g,
+                 watchdog_off="unset IL_FAULT_LOG IL_FAULT_EVERY" in g and "PYTHONFAULTHANDLER=1" in g,
+                 pool_trace="trace_pool.py --fail" in g, code_sha="sha256sum -c --quiet $HL/CODE_SHA256_hl.txt" in g,
+                 inputs_sha="STAGED_SHA256.txt" in g, no_hvmem="h_vmem" not in g + c, no_afterok="afterok" not in g + c,
+                 bounded_stop="kill -0 $p" in g and "wait $CH" in g, code_list_exists=not miss,
+                 crlf=b"\r" not in open(os.path.join(HLDIR, "hl_gpu.slurm"), "rb").read() + open(
+                     os.path.join(HLDIR, "hl_cpu.slurm"), "rb").read())
+    check("job scripts: the job rules are in hl_gpu.slurm / hl_cpu.slurm %s (missing code files %s)" % (
+        [k for k, v in rules.items() if not v] or "all", miss), all(rules.values()))
+
+
 def main():
     TH.copy_check()                                      # 3.1 (b)
     TH.flags_off()                                       # 3.1 (a)
@@ -339,6 +534,13 @@ def main():
     driver_refusals()                                    # 3.3
     driver_plan()
     driver_tables()
+    predictor_flag()                                     # ruling 5
+    export_roundtrip()                                   # the job steps
+    job_units()
+    job_stage()
+    job_section10()
+    job_v2_fetch()
+    job_scripts()
     nf = [n for n, ok in TP.OK if not ok]
     print("test_hermlocked_g1: %d/%d %s" % (len(TP.OK) - len(nf), len(TP.OK), "OK" if not nf else "FAILED: %s" % nf))
     return 0 if not nf else 1

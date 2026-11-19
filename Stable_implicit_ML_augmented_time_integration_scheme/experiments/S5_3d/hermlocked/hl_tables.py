@@ -76,10 +76,73 @@ def _last_k(a):
     return a["passes"][-1]["k"] if a["passes"] else None
 
 
+# ---------------------------------------------------------------------------------------------------- serialisation
+def _ck(d):
+    return {"%s|%s" % k: int(v) for k, v in (d or {}).items()}
+
+
+def _unck(d):
+    return {tuple(k.split("|", 1)): int(v) for k, v in (d or {}).items()}
+
+
+def export(rec):
+    """the recorder of one run as JSON-able data (ledger keys 'component|key'); load() reverses it"""
+    def lg(x, keys):
+        x = dict(x)
+        for k in keys:
+            if k in x and isinstance(x[k], dict):
+                x[k] = _ck(x[k])
+        return x
+    atts = [lg(a, ("ledger", "L_pred", "L_passes")) for a in rec.attempts]
+    aid = {id(a): i for i, a in enumerate(rec.attempts)}
+    one = [lg(o, ("ledger",)) for o in rec.onestep]
+    oid = {id(o): i for i, o in enumerate(rec.onestep)}
+    steps = []
+    for st in rec.steps:
+        x = {k: v for k, v in st.items() if k not in ("atts", "pieces", "ledger")}
+        x.update(ledger=_ck(st["ledger"]), atts=[aid[id(a)] for a in st["atts"]], pieces=[oid[id(p)] for p in st["pieces"]])
+        steps.append(x)
+    for a in atts:
+        a["exits"] = {str(k): v for k, v in a.get("exits", {}).items()}
+    return dict(version=1, steps=steps, attempts=atts, onestep=one, exit_tests=list(rec.exit_tests),
+                start=(lg(rec.start, ("ledger",)) if rec.start else None),
+                newton_tol=float(rec.sch.o["newton_tol"]), total_ledger=_ck(rec.sch.led.counts))
+
+
+class RecData(object):
+    """a recorder-like object from export() data: what build() reads"""
+
+    def __init__(self, d):
+        def lg(x, keys):
+            x = dict(x)
+            for k in keys:
+                if k in x and x[k] is not None:
+                    x[k] = _unck(x[k])
+            return x
+        self.attempts = [lg(a, ("ledger", "L_pred", "L_passes")) for a in d["attempts"]]
+        for a in self.attempts:
+            a["exits"] = {int(k): v for k, v in (a.get("exits") or {}).items()}
+        self.onestep = [lg(o, ("ledger",)) for o in d["onestep"]]
+        self.steps = []
+        for st in d["steps"]:
+            x = dict(st)
+            x.update(ledger=_unck(st["ledger"]), atts=[self.attempts[i] for i in st["atts"]],
+                     pieces=[self.onestep[i] for i in st["pieces"]])
+            self.steps.append(x)
+        self.exit_tests = list(d["exit_tests"])
+        self.start = lg(d["start"], ("ledger",)) if d.get("start") else None
+        self.newton_tol = float(d["newton_tol"])
+        self.total_ledger = _unck(d["total_ledger"])
+
+
 def build(rec, meta, price):
     """-> {file: [row dict]} for runs / steps / passes / pieces / start, plus 'ledger' (the per-step ledgers) and
     'checks' (record-internal consistency of Section 10 that need no run table)"""
     run = meta["run"]
+    if price is None:                                    # unpriced pass (the V2 pricing is a separate no-jax step)
+        def price(_c):
+            return None
+        price.linear = None
     steps, passes, pieces, start = [], [], [], []
     hist = dict.fromkeys(("1", "2", "3", "4", "5_9", "10_20", "gt20"), 0)
     rej = dict.fromkeys(("rate", "exit_rule", "nonfinite", "solver_failure", "inadmissible", "pass_cap", "other"), 0)
@@ -113,7 +176,7 @@ def build(rec, meta, price):
             p0, pl = att["passes"][0], att["passes"][-1]
             nu = (pl["D"] / pl["D_over_nu"]) if pl.get("D_over_nu") else None
             row.update(d0_norm=p0.get("D"), d_stop=pl.get("D"), q_stop=pl.get("raw_rate"),
-                       tau_nu=(float(rec.sch.o["newton_tol"]) * nu if nu else None), theta_eref=att.get("thr"),
+                       tau_nu=(_newton_tol(rec) * nu if nu else None), theta_eref=att.get("thr"),
                        eref_exists=att.get("e_ref") is not None)
         if st["outcome"] == "full":
             n_acc += 1
@@ -175,13 +238,16 @@ def build(rec, meta, price):
                           outcome=s["outcome"], reason=(s["reason"] if s["outcome"] != "accepted" else None),
                           cost=price(s["ledger"]), tol=s["tol"]))
         passes += _one_rows(run, None, "start", s)
-    total_led = dict(rec.sch.led.counts)
+    total_led = dict(rec.total_ledger) if hasattr(rec, "total_ledger") else dict(rec.sch.led.counts)
     steps_sum = {}
     for v in step_ledgers.values():
         steps_sum = _add(steps_sum, v)
     start_led = (rec.start or {}).get("ledger") or {}
     Cs = {k: price(v) for k, v in C.items()}
-    c_total = price(steps_sum)
+    if hasattr(price, "run_cost"):                       # V2: the report's own convention, run ledger minus start
+        c_total = price.run_cost(total_led, start_led)
+    else:
+        c_total = price(steps_sum)
     ok_sum = _add(steps_sum, start_led) == {k: v for k, v in total_led.items() if v}
     cnt = len(rec.steps)
     nbar = (p_acc + p_rej + p_pieces) / float(meta["counted_steps"]) if meta.get("counted_steps") else None
@@ -210,7 +276,11 @@ def build(rec, meta, price):
         steps_records=cnt, counted_steps=meta.get("counted_steps"),
         steps_equal_counted=(meta.get("counted_steps") is None or cnt == meta["counted_steps"] or runs.get("status") != "completed"),
         ledger_steps_plus_start_equal_run=ok_sum,
-        cost_parts_sum=abs(sum(Cs.values()) - c_total) <= 1e-9 * max(1.0, abs(c_total)),
+        # the parts sum to C only under a LINEAR price (counts x prices); the V2 quadratic solve model prices a ledger
+        # through its mean iterations per solve, so it is not additive over parts (recorded, not checked)
+        cost_parts_sum=("unpriced" if c_total is None else
+                        (abs(sum(Cs.values()) - c_total) <= 1e-9 * max(1.0, abs(c_total))
+                         if getattr(price, "linear", True) else "not additive (V2 quadratic solve model)")),
         accepted_plus_fellback_equal_steps=(n_acc + n_fb + sum(1 for s in rec.steps if s["outcome"] == "failed") == cnt),
         rejects_sum_to_fellback=(sum(rej.values()) == n_fb),
         piece_rows_equal_pieces=(len(pieces) == sum(pa.values())),
@@ -227,6 +297,10 @@ def build(rec, meta, price):
     return dict(runs=[runs], steps=steps, passes=passes, pieces=pieces, start=start,
                 ledger=dict(steps={str(k): _js(v) for k, v in step_ledgers.items()}, start=_js(start_led),
                             run=_js(total_led)), checks=checks)
+
+
+def _newton_tol(rec):
+    return float(rec.newton_tol) if hasattr(rec, "newton_tol") else float(rec.sch.o["newton_tol"])
 
 
 def _decision(test):

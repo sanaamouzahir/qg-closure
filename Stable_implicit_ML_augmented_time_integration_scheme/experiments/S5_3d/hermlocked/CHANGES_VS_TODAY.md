@@ -15,8 +15,8 @@ reproduces rhem3 g10p bit for bit (test (2)).
 | Rule | Today (file:line) | hermLOCKED (file:line) | Changed? | Matches table? |
 |---|---|---|---|---|
 | L: L(u_k), re-formed before every pass; r rebuilt | rhem3.py:2531-2538 (L at u_P), 3113 (re-formed at every iterate) | same code (hermlocked.py does not touch it) | no | yes |
-| Predictor: quintic; rational on the first step after the start (until the pilot) | rhem3.py:2231-2302 (2233-2234 rational when e_prev is None and not after a fallback) | same code | no | yes |
-| Predictor guard: replace u_P if inadmissible or ‖u_P − u_n‖ > 3‖u_n − u_(n−1)‖ + 0.5‖u_n‖; a failed quintic tries the rational first | rhem3.py:2267-2296 | same code | no | yes |
+| Predictor: **rational on every full step** (ruling 5, 18 Nov evening; supersedes R6 / O3; was: quintic, rational on the first step after the start) | rhem3.py:2231-2302 (pmode = o['pred'], 2232; g10p sets 'quintic'; 2233-2234 rational when e_prev is None and not after a fallback) | rhem3's option pred = 'rational' on the instance (hermlocked.py install, flag `predictor_rational`): the production rational_pred path (rhem3.py:2216-2229) on every full step, no re-implementation | **yes** (flag `predictor_rational`) | yes |
+| Predictor guard: replace u_P if inadmissible or ‖u_P − u_n‖ > 3‖u_n − u_(n−1)‖ + 0.5‖u_n‖; replacement 2u_n − u_(n−1), else u_n (as 1-D) | rhem3.py:2265-2296 (guard 2267-2273; with the rational predictor free_pred is False, so the quintic-to-rational branch 2281-2285 is unreachable and a fired guard goes to 2u_n − u_(n−1) if admissible, else u_n, 2287-2294) | same code | no | yes (identical to the 1-D rule: no STOP) |
 | Order of tests: non-finite, threshold accept, rate reject, θ accept, exit, cap | rhem3.py:3076-3079 / 3088-3091 (non-finite), 2999-3012 (_v3_decide: threshold, rate, θ), 3119-3121 (cap). No exit. | the same, plus the exit test inside the wrapped _v3_decide, after rhem3's three tests and before the cap: hermlocked.py:115-130 (exit_decide, hermlocked.py:77-88) | yes (exit added) | yes |
 | Non-finite: ‖d_k‖, q_k or u_(k+1) not finite → reject | rhem3.py:3076-3079 (rate_nonfinite), 3088-3091 (diverged) | same code | no | yes |
 | Threshold accept: ‖d_k‖ ≤ τν from k = 0, τ = 3e-10 | rhem3.py:3005, 3033 (floor = newton_tol = 3e-10, g10p rhem3.py:371-377) | same code (hermlocked.py:37 TAU = the g10p value, asserted by the test) | no | yes |
@@ -61,6 +61,7 @@ reproduces rhem3 g10p bit for bit (test (2)).
 | Exit rule added | `exit_rule` | yes (the 4-arm job's code, B = 19, full steps) |
 | Start tolerance 1e-7 → 3e-10 | `start_tol` | yes |
 | Exact estimate recorded | `exact_est_record` | yes (not used, not charged) |
+| Rational predictor on every full step (ruling 5, 18 Nov evening) | `predictor_rational` | yes |
 
 No other rule differs. No STOP.
 
@@ -82,7 +83,7 @@ Until eda35cef the 3-D exit rule used the 4-arm job's target θ·e_ref·(1 − q
 
 ## The differences from today are exactly the listed changes
 
-Listed: the exit rule with the clipped target (flag `exit_rule`), the start tolerance 3e-10 (flag `start_tol`), the exact estimate recorded (flag `exact_est_record`, not used, not charged); plus the record-only additions above. All flags off reproduces rhem3 g10p bit for bit (test_hermlocked (2), rerun in test_hermlocked_g1); the records change no state, counter or ledger entry (test_hermlocked_g1 3.2).
+Listed: the exit rule with the clipped target (flag `exit_rule`), the start tolerance 3e-10 (flag `start_tol`), the exact estimate recorded (flag `exact_est_record`, not used, not charged), the rational predictor on every full step (flag `predictor_rational`, ruling 5); plus the record-only additions above. All flags off reproduces rhem3 g10p bit for bit (test_hermlocked (2), rerun in test_hermlocked_g1); the records change no state, counter or ledger entry (test_hermlocked_g1 3.2).
 
 ## Tests
 
@@ -96,3 +97,21 @@ production march3. It covers:
   ramp solve).
 
 The recorded exact estimate equals, to the last bit, the e of the same first step under est_mode 'sharp'.
+
+## Ruling 5 (18 Nov evening): the rational predictor — cost and records
+
+- With the flag on, every full step's predictor is rhem3's own rational path, the one that today serves only the first step after the start. Its cost is charged exactly as today's rational path. The ledger keys charged before pass 0 of an accepted step, on the toy, are: L_form[3d] (L at u_n, and the pass-0 L at u_P); solve_r and solve_c with gmres_it_r/c, solve_setup_r/c and the info keys vcycle_r/c and warm_resid_r/c (the one E⁻¹ action); L_apply, axpy, scale and vop (the N combinations and the Horner sums); norm and admissible (the guard).
+- The quintic kernel is still evaluated and charged inside component `pred` (5 axpy + 1 scale), exactly as on today's first step. Its result is not used.
+- Records: steps.csv `predictor` shows the branch (rational | linear | u_n), and `guard_fired` shows whether the guard replaced it.
+- Test (test_hermlocked_g1, ruling 5): with this flag alone, every full step is rational, while today's run is quintic after the first step. The first counted step is identical bit for bit (rational in both). The options differ only in `pred`, and nothing else of the lock is switched. All flags off is still g10p bit for bit.
+- The Section 7.5 pilot is dropped.
+
+## Job steps (campaigns spec v2 Sections 5 and 7; rulings 2, 3 and 5)
+
+`hl_job.py`, `hl_v2price.py`, `hl_cpu.slurm`, `hl_gpu.slurm`, `hl_code_files.txt`; `hl_driver.py identity`.
+
+1. **Stage (CPU):** the only job that reads /orcd/pool. Every copy is checked by sha256 (source = copy). The setup record's pool paths are moved to the copies (only those strings). The V2 inputs and the price-root layout of hfa_report are staged.
+2. **Reference rebuild (GPU):** ltj.py ref, lean job 1's own command. Every one of a8b44bab's 292 state sha256s, and the start's, must match. Otherwise STOP, with no fallback.
+3. **Dry run (GPU):** 3 steps after the start. The price-key check uses the V2 report's rule and cost3d's rule; hfa_report.flat_run is run on the staged root; and the V2 protocol must be reproduced. The run is on the GPU because the price tables are per GPU model, so a CPU run cannot be priced by the production path.
+4. **Smoke (GPU):** the Section 10 record checks, the V2 price, and the measured peak memory.
+5. **Campaign (GPU):** the identity run first, alone. Then 52 runs, longest first. Caps are 1.8 × the smoke peak, Σ ≤ 0.9 × card, at most 10 processes. Then the V2 pricing (rcs.py's own quad_tables / cost_feq_q; it reproduces the published V2 HERM table, 12 of 12 numbers).

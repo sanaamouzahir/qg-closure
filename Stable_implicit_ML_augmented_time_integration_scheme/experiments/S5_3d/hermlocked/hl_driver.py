@@ -1,6 +1,8 @@
 """hl_driver.py -- the hermLOCKED 3-D run driver (campaigns spec v2 3.3).  New file; no existing file is edited.
 
-    python -B hl_driver.py plan --out-root R [--without-pt5]           the plan table (no jax, no run): plan.csv
+    python -B hl_driver.py plan --out-root R [--with-pt5]              the plan table (no jax, no run): plan.csv
+    <jax py> -B hl_driver.py identity --run RUN1 --out O              the identity run (spec 5): the sweep's TGV kappa0
+                                 0.1 N 73, all flags OFF + records, through the cs16 wiring (cs_solver), into O
     <jax py> -B hl_driver.py run --case TGC_64 --N n --arm locked|control --out-root R [--max-steps k]
                                  [--preset g10p] [--flags JSON]
 
@@ -85,7 +87,7 @@ def run_folder(out_root, arm, case, N):
     return os.path.join(out_root, arm, case, "N%04d" % int(N), "plain")
 
 
-def plan_rows(out_root, case=CASE, with_pt5=True):
+def plan_rows(out_root, case=CASE, with_pt5=False):
     """the plan table of spec 7.1 (arm locked) and 7.2 (arm control, conditional).  with_pt5: the PT5_64 g10p rungs are
     listed as rows whose condition names the pending ruling (they are never silently included)"""
     src = {}
@@ -104,7 +106,7 @@ def plan_rows(out_root, case=CASE, with_pt5=True):
             if arm == "control":
                 cond.append("7.2 triggered: inventory item 11 marks the stored HERM runs invalid (Sanaa, 18 Nov evening)")
             if n in pt5 and n not in src:
-                cond.append("PT5_64 rung included (Sanaa's ruling, 18 Nov evening)")
+                cond.append("PT5_64 rung (DROPPED by Sanaa's ruling 2, 18 Nov evening: listed only with --with-pt5)")
             rows.append(dict(case=case, rung=n, arm=arm, output_folder=run_folder("<out_root>", arm, case, n).replace(
                 os.sep, "/"), condition="; ".join(cond) or "always",
                 source="; ".join(src.get(n, []) + ([pt5[n]] if n in pt5 else []))))
@@ -212,12 +214,12 @@ def run(a):
     flags = flags_of(a.arm, a.flags)
     if a.case != CASE:
         raise Refused("the hermLOCKED 3-D campaign case is %s (got %r)" % (CASE, a.case))
-    d = run_folder(a.out_root, a.arm, a.case, a.N)
+    d = run_folder(a.out_root, a.arm, a.case, a.N) + ("_smoke" if a.max_steps else "")   # nof's own folder name
     hd = os.path.join(d, "hl_records")
     if os.path.exists(os.path.join(hd, "runs.csv")):
         raise Refused("%s already holds records: nothing is overwritten" % hd)
     os.makedirs(d, exist_ok=True)
-    write_plan(os.path.join(d, "plan_run.csv"), [r for r in plan_rows(a.out_root, a.case, with_pt5=True)
+    write_plan(os.path.join(d, "plan_run.csv"), [r for r in plan_rows(a.out_root, a.case)
                                                  if r["rung"] == int(a.N) and r["arm"] == a.arm] or
                [dict(case=a.case, rung=int(a.N), arm=a.arm, output_folder=d, condition="not in the plan table",
                      source="command line")])
@@ -286,10 +288,54 @@ def write_records(sch, d, hd, flags, a, W, srec, rc):
                       reference_floor=(row.get("reference") or {}).get("own_error_at_T"),
                       reference_sha256=(row.get("reference") or {}).get("record_sha256"))
     meta = dict(run="%s_N%d_%s" % (a.case, int(a.N), a.arm), counted_steps=int(a.N) - 3, run_fields=run_fields)
-    pr = os.environ.get("G10P_PRICE_ROOT")
-    price = hfa_price_fn(row, pr) if pr else (lambda c: None)
-    tabs = T.build(sch.hl_rec, meta, price)
-    T.write(hd, tabs, extra_json=dict(rc=rc, row_json_status=row.get("status")))
+    os.makedirs(hd, exist_ok=True)
+    with open(os.path.join(hd, "hl_rec.json"), "w", encoding="utf-8") as fh:     # the records, for the V2 pricing step
+        json.dump(dict(meta=meta, rec=T.export(sch.hl_rec)), fh, default=str)
+    tabs = T.build(sch.hl_rec, meta, None)              # unpriced here; hl_job.py price writes hl_records_v2/ (V2)
+    T.write(hd, tabs, extra_json=dict(rc=rc, row_json_status=row.get("status"), priced="no (see hl_records_v2)"))
+
+
+IDENT_CASE, IDENT_N = "TGVk0p1_64", 73                  # spec 5: the sweep's TGV kappa0 0.1, N 73 (as the rules4 gate)
+
+
+def identity(a):
+    """all flags OFF (+ the record-only additions) on the sweep cell, through cs_solver.py (the sweep's own wiring),
+    into a.out (the stored run is RUN1/solver/HERM/<case>/N0073/plain; the comparison is hl_job.py identity's)"""
+    from integrators.scheme import hermlocked as HL
+    from integrators.scheme import hermlocked_rec as HR
+    cs16 = os.path.join(S5, "nn2_inloop1", "cs16")
+    if cs16 not in sys.path:
+        sys.path.insert(1, cs16)
+    import cs_solver
+    import nof_core as K
+    built = []
+    HL.patch_nof_core(K, HL.FLAGS_TODAY)
+    b1 = K.build_scheme_class
+
+    def build_scheme_class(orig, cls, R3m, *aa, **kw):
+        sch = b1(orig, cls, R3m, *aa, **kw)
+        HR.install(sch, maxit=_maxit())
+        built.append(sch)
+        return sch
+    K.build_scheme_class = build_scheme_class
+    rc = cs_solver.main(["HERM", "run", "--case", IDENT_CASE, "--N", str(IDENT_N), "--arm", "plain", "--out", a.out,
+                         "--no-save", "--no-eps"])
+    d = os.path.join(a.out, IDENT_CASE, "N%04d" % IDENT_N, "plain")
+    if built and os.path.isdir(d):
+        import hl_tables as T
+        sch = built[-1]
+        meta = dict(run="identity_%s_N%d_flags_off" % (IDENT_CASE, IDENT_N), counted_steps=IDENT_N - 3,
+                    run_fields=dict(provenance(HL.FLAGS_TODAY, "identity"), dimension="3d", case_code=IDENT_CASE, N=IDENT_N))
+        hd = os.path.join(d, "hl_records")
+        os.makedirs(hd, exist_ok=True)
+        with open(os.path.join(hd, "hl_rec.json"), "w", encoding="utf-8") as fh:
+            json.dump(dict(meta=meta, rec=T.export(sch.hl_rec)), fh, default=str)
+        T.write(hd, T.build(sch.hl_rec, meta, None), extra_json=dict(rc=rc, identity=True))
+        with open(os.path.join(d, "hl_identity_live.json"), "w", encoding="utf-8") as fh:
+            json.dump(dict(hl_tags=getattr(sch, "hl_tags", None), flags=getattr(sch, "hl_flags", None),
+                           preset=sch.o.get("preset"), pred=sch.o.get("pred"),
+                           exit_installed=bool(getattr(sch, "r4_exit_installed", False))), fh, indent=1, default=str)
+    return rc
 
 
 def main(argv=None):
@@ -297,7 +343,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan")
     p.add_argument("--out-root", required=True)
-    p.add_argument("--without-pt5", action="store_true", help="the 52-row table (before the 18 Nov evening ruling)")
+    p.add_argument("--with-pt5", action="store_true", help="also the 6 PT5_64 rungs (dropped by ruling 2)")
     p.add_argument("--file", default=None)
     r = sp.add_parser("run")
     r.add_argument("--case", required=True)
@@ -307,10 +353,14 @@ def main(argv=None):
     r.add_argument("--preset", default=PRESET)
     r.add_argument("--flags", default=None)
     r.add_argument("--max-steps", type=int, default=None)
+    i = sp.add_parser("identity")
+    i.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     try:
+        if a.cmd == "identity":
+            return identity(a)
         if a.cmd == "plan":
-            rows = plan_rows(a.out_root, with_pt5=not a.without_pt5)
+            rows = plan_rows(a.out_root, with_pt5=a.with_pt5)
             print(write_plan(a.file or os.path.join(a.out_root, "plan.csv"), rows), len(rows))
             return 0
         return run(a)
