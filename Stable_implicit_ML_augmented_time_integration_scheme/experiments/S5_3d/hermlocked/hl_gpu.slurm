@@ -66,10 +66,18 @@ case $HL_MODE in
   ref|dry|smoke)
     export XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.9
     step $HL_MODE $PY -B $C/hl_job.py $HL_MODE --hl $HL; rc=$? ;;
+  nettable)
+    # ruling 7 (19 Nov): the Part I case's own V2 table WITH the net timing, ALONE on the card (wp_table.py unchanged,
+    # via hl_table.py's wiring); the champion net sha-checked here
+    export WP_NET_ZM=$IL2_ROOT/stage/champ_r5_b8x64/model_zm
+    export WP_NET_ZM_SHA256=6ae0b75c767a6add4cad07e85a5fa96330e4f64929b6dd5bc6b8f6f766cb4364
+    [ "$(sha256sum $WP_NET_ZM/weights.pkl | cut -c1-64)" = "$WP_NET_ZM_SHA256" ] || { echo "== STOP: net sha"; kill $MONP; exit 2; }
+    export XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.95
+    step nettable $PY -B $C/hl_table.py table --case TGC_64 --out $HL/nettable --work $HL/nettable/work         --dts hermes:57,260,1821 --tag net; rc=$? ;;
   campaign)
     : "${RUN1:?}"
     step campaign $PY -B $C/hl_job.py campaign --hl $HL --run1 $RUN1; rc=$? ;;
-  *) echo "== STOP: HL_MODE ref | dry | smoke | campaign"; rc=2 ;;
+  *) echo "== STOP: HL_MODE ref | dry | smoke | nettable | campaign"; rc=2 ;;
 esac
 kill $MONP 2>/dev/null
 echo "== hl3d $HL_MODE END rc $rc $(date)"

@@ -622,6 +622,20 @@ def go_items():
             kc["ok"], kb["ok"], kb["v2_missing"]), kc["ok"] and not kb["ok"] and kb["v2_missing"] == ["nonexistent_key"])
 
 
+def nettable_job():
+    """ruling 7: the Part I case's own V2 table with the net timing -- hl_table.py (wp_table.py unchanged, the case wired
+    first) refuses any other case; hl_gpu.slurm mode 'nettable' runs it alone with the champion net sha-checked"""
+    import hl_table
+    rc = hl_table.main(["table", "--case", "TGVk0p1_64", "--out", "x", "--work", "y"])
+    g = open(os.path.join(HLDIR, "hl_gpu.slurm"), encoding="utf-8").read()
+    lst = open(os.path.join(HLDIR, "hl_code_files.txt")).read()
+    check("ruling 7 price job: hl_table refuses another case (rc %s); hl_gpu.slurm mode nettable: champion sha 6ae0b75c "
+          "checked, alone (0.95), wp_table via hl_table at hermes:57,260,1821; both files in the code list" % rc,
+          rc == 2 and "nettable)" in g and "6ae0b75c767a6add4cad07e85a5fa96330e4f64929b6dd5bc6b8f6f766cb4364" in g and
+          "MEM_FRACTION=0.95" in g and "hl_table.py table --case TGC_64" in g and "hl_table.py" in lst and
+          "wp16/wp_table.py" in lst)
+
+
 def main():
     TH.copy_check()                                      # 3.1 (b)
     TH.flags_off()                                       # 3.1 (a)
@@ -642,6 +656,7 @@ def main():
     job_v2_fetch()
     job_scripts()
     go_items()                                           # Sanaa GO 18 Nov evening
+    nettable_job()                                       # ruling 7 price job
     nf = [n for n, ok in TP.OK if not ok]
     print("test_hermlocked_g1: %d/%d %s" % (len(TP.OK) - len(nf), len(TP.OK), "OK" if not nf else "FAILED: %s" % nf))
     return 0 if not nf else 1
