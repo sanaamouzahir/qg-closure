@@ -168,8 +168,6 @@ def build(mode, commit, repo, wc_root, inv, stored_json, before42=None):
         files['expected/identity.json'] = json.dumps(identity_expected(stored_json), indent=1, sort_keys=True).encode()
         if not before42: raise SystemExit('campaign: --before-42 (build_before42.py output) is required')
         files['expected/before_42.csv'] = open(before42, 'rb').read().replace(bytes([13, 10]), bytes([10]))
-', b'
-')
     else:
         files['expected/piece_tol_cases.csv'] = _csv(['case_id', 'Nt', 'why'], [dict(case_id=c, Nt=n, why=w) for c, n, w in PIECE_TOL_CASES])
     zipname = f'HOI_{folder}_20261118.zip'
