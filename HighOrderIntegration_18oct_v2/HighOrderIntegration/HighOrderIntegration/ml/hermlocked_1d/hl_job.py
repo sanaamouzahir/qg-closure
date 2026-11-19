@@ -173,6 +173,8 @@ def stage0(a, cases):
             if a.dry_run: echo(f"  ref source {'present' if os.path.isfile(e['ref_path']) else 'MISSING'}: {e['ref_path']}"); continue
             if not os.path.isfile(e['ref_path']): bad.append(f"{c['case_id']}: stored reference missing {e['ref_path']}"); continue
             shutil.copyfile(e['ref_path'], p + '.tmp'); os.replace(p + '.tmp', p)
+        if a.dry_run:      # the login node: install() rebuilds u0 and its sha256 is host-dependent (job 1906828 incident); the job checks it
+            echo(f"  ref present in the work folder (checked by the job on the compute node): {os.path.basename(p)}"); continue
         m = RC.install(eq)
         if m is None or m.get('hash') != e['ref_id_hash']: bad.append(f"{c['case_id']}: reference hash {None if m is None else m.get('hash')} != stored {e['ref_id_hash']}")
     for fam, M in sorted({(c['family'], c['M']) for c in cases}):

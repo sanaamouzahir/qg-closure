@@ -280,6 +280,40 @@ def test_one_dt():
     bad2, _ = R.one_dt([dt] * 10 + [dt * (1 + 1e-6)] + [dt], dt)
     check('(T) a step off dt before the last still fails', not bad2)
 
+
+def test_dry_run_no_install():
+    """(Y) the dry run never calls refcache.install (it computes u0 on the login node; job 1906828 incident); the job does"""
+    import types, hl_job as J
+    from HighOrderIntegration.benchmark import refcache as RC
+    import hermes_cases as HC
+    c = [x for x in J.D.all_cases() if x['case_id'] == 'F9_zeldovich__M1024'][0]
+    calls = []
+    with tempfile.TemporaryDirectory() as td:
+        exp = os.path.join(td, 'expected'); os.makedirs(exp)
+        with open(os.path.join(exp, 'refs.csv'), 'w', newline='') as fh:
+            w = csv.writer(fh); w.writerow(['case_id', 'job_id', 'ref_id_hash', 'ref_floor', 'ref_path']); w.writerow([c['case_id'], 'x', 'h', '0', 'nowhere'])
+        with open(os.path.join(exp, 'prices.csv'), 'w', newline='') as fh:
+            w = csv.writer(fh); w.writerow(['family', 'M', 'price_table', 'price_table_sha256'])
+        work = os.path.join(td, 'work'); old = os.environ.get('HOI_REF_DIR'); os.environ['HOI_REF_DIR'] = os.path.join(work, 'references')
+        os.makedirs(os.environ['HOI_REF_DIR']); open(RC.cache_path(HC.make_eq(c)), 'wb').close()      # a cache already in the work folder
+        inst = RC.install
+        RC.install = lambda eq: calls.append(1) or (_ for _ in ()).throw(RuntimeError('install called'))
+        try:
+            a = types.SimpleNamespace(expected=exp, work=work, dry_run=True)
+            try: bad, _ = J.stage0(a, [c]); ok_dry = not any('reference' in b for b in bad); err = ''
+            except RuntimeError as e: ok_dry = False; err = str(e)
+            n_dry = len(calls)
+            a.dry_run = False
+            try: J.stage0(a, [c])
+            except RuntimeError: pass
+            n_job = len(calls) - n_dry
+        finally:
+            RC.install = inst
+            if old is None: os.environ.pop('HOI_REF_DIR', None)
+            else: os.environ['HOI_REF_DIR'] = old
+    check('(Y) dry run with a cache in the work folder: install() called %d times (%s); the job itself calls it %d time(s)' % (
+        n_dry, err or 'no error', n_job), ok_dry and n_dry == 0 and n_job == 1)
+
 def main():
     H = T0.load_hl(T0.MAIN)
     import hermes_cases  # noqa: F401  (the production one, before hl_driver touches sys.path)
@@ -293,6 +327,7 @@ def main():
     test_budget(H)
     test_no_quintic(H)
     test_one_dt()
+    test_dry_run_no_install()
     nf = sum(1 for _n, ok in OK if not ok)
     print('test_hl_records_driver: %d/%d %s' % (len(OK) - nf, len(OK), 'OK' if nf == 0 else 'FAILED'))
     return 0 if nf == 0 else 1
