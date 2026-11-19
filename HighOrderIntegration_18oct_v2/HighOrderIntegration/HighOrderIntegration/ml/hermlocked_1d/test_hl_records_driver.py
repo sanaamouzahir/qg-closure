@@ -1,0 +1,201 @@
+"""test_hl_records_driver.py -- the records (hl_records.py), the driver (hl_driver.py) and the piece_tol switch of hermLOCKED 1-D,
+on the toys of test_hermlocked_1d.py (M = 64, seconds each; no campaign run, no reference, no stored price table).
+    HL_MAIN=<root holding the production package> python -B test_hl_records_driver.py
+(R) records on / off: states, counters, ledger, bookkeeping kinds, e_log, run metrics, rules tag and the hermLOCKED counters are
+    identical bit for bit, on every toy, flags off and flags on, with and without forced rejections.
+(C) the Section 10 record checks pass on every recorded toy (lock checks on the flags-on runs); exit values on every exit test.
+(P) pricing algebra with a synthetic price table (every key 1 f): C = hermes_core.price_record, the components sum to C.
+(W) the CSV headers are exactly the Section 9 lists; the README defines every column; the provenance hashes hermlocked.py.
+(D) driver: the 60 cells (52 + 8), the plan rungs (stored + fill-in, short flag), the plan is written before a run, REFUSED_OPTS.
+(S) the piece_tol switch: off = today bit for bit (default); alone it changes only the piece tolerance (the ramp and the full
+    steps are untouched; every accepted piece stops at 3e-10 and not before); it is not in FLAGS_LOCKED."""
+import os, sys, math, json, csv, tempfile
+import numpy as np
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_hermlocked_1d as T0
+
+OK = []
+
+
+def check(name, cond):
+    OK.append((name, bool(cond)))
+    print('%s %s' % ('OK  ' if cond else 'FAIL', name), flush=True)
+
+
+def hl_counters(s):
+    return (s.n_exit_tests, s.n_reject_exit, s.n_threshold_only_steps, s.n_retry_removed, s.n_slow_ignored,
+            json.dumps(s.exit_log, sort_keys=True, default=str))
+
+
+def run_rec(H, flags, case, Nt, inject=(), record=True):
+    import hl_records as R
+    box = {}
+    def hook(s):
+        if record: box['rec'] = R.HLRecorder(f'{case}_{Nt}').attach(s)
+    out = T0.run(T0.hl(H, flags), case, Nt, inject=inject, hooks=hook)
+    if record: box['rec'].finish()
+    return out, box.get('rec')
+
+
+def test_identity(H):
+    sets = [(case, Nt, ()) for case, Nt in T0.TOYS] + [('F1', 16, (3, 7)), ('F3', 24, (5,))]
+    for fname, flags in (('off', H.FLAGS_TODAY), ('on', H.FLAGS_LOCKED)):
+        for case, Nt, inj in sets:
+            a, _ = run_rec(H, flags, case, Nt, inj, record=False)
+            b, rec = run_rec(H, flags, case, Nt, inj, record=True)
+            d = T0.diff(a, b) or ('hermLOCKED counters' if hl_counters(a[0]) != hl_counters(b[0]) else '')
+            check('(R) records on == off, flags %s, %s Nt %d%s: %s (pass rows %d, exit tests %d)' % (
+                fname, case, Nt, ' injected %s' % (inj,) if inj else '', d or 'bit-identical', len(rec.passes), len(rec.exit_tests)), not d)
+
+
+def test_checks(H):
+    import hl_records as R
+    for fname, flags in (('off', H.FLAGS_TODAY), ('on', H.FLAGS_LOCKED)):
+        for case, Nt in T0.TOYS:
+            (s, u, f), rec = run_rec(H, flags, case, Nt)
+            eq = T0._eq(case)
+            meta = dict(status=('ok' if u is not None else 'failed'), M_or_grid=64, N=Nt)
+            row = R.run_row(s, rec, meta)
+            ch = R.check_run(s, rec, row, float(eq.T), Nt, dict(s.hl_flags))
+            bad = [(n, d) for n, ok, d in ch if not ok]
+            check('(C) Section 10 record checks, flags %s, %s Nt %d (%s, %d checks, fallbacks %d, exit rejects %d): %s' % (
+                fname, case, Nt, meta['status'], len(ch), s.c.nsubfb, row['exit_rejects'], bad[:2] or 'all pass'), not bad)
+            if fname == 'on':
+                ok = (len(rec.exit_tests) == s.n_exit_tests and sum(e['reject'] for e in rec.exit_tests) == s.n_reject_exit
+                      and [(e['k'], e['T']) for e in rec.exit_tests if e['reject']] == [(x['k'], x['T']) for x in s.exit_log]
+                      and all(e['kpj'] == (math.inf if e['j'] == math.inf else e['k'] + e['j']) for e in rec.exit_tests))
+                nrow = sum(1 for r in rec.passes if r['kind'] == 'full' and isinstance(r['exit_T'], float) and math.isfinite(r['exit_T']))
+                check('(C) exit values on every exit test, %s Nt %d: tests %d (pass rows with T %d), rejects %d = the scheme\'s' % (
+                    case, Nt, len(rec.exit_tests), nrow, s.n_reject_exit), ok and nrow == len(rec.exit_tests))
+
+
+def test_pricing(H):
+    import hl_records as R
+    for case, Nt, flags in (('F3', 8, H.FLAGS_LOCKED), ('F3', 24, H.FLAGS_TODAY), ('F3b', 6, H.FLAGS_LOCKED)):
+        (s, u, f), rec = run_rec(H, flags, case, Nt)
+        keys = {k for (_c, k) in s.c.led.counts} | {k for (_c, k) in s.c.led.bk_kinds}
+        prices = {k: 1.0 for k in keys}; prices.setdefault('f', 1.0); prices.setdefault('axpy[n=64]', 1.0)
+        row = R.run_row(s, rec, dict(status='ok' if u is not None else 'failed', M_or_grid=64, N=Nt), prices)
+        ch = R.check_run(s, rec, row, float(T0._eq(case).T), Nt, dict(s.hl_flags), prices)
+        bad = [(n, d) for n, ok, d in ch if not ok]
+        parts = row['C_predictor'] + row['C_passes'] + row['C_estimate'] + row['C_pieces'] + row['C_other']
+        check('(P) pricing (synthetic table), %s Nt %d: C %.0f = sum of components %.0f, pieces %.0f, rejected attempts %.0f, '
+              'estimate E^-1 actions %.0f; checks %s' % (case, Nt, row['C'], parts, row['C_pieces'], row['C_rejected_attempts'],
+                                                         row['C_estimate_Einv_action'], bad[:2] or 'pass'),
+              not bad and abs(parts - row['C']) < 1e-9 * row['C'] and row['C_other'] >= -1e-9 and (s.c.nsubfb == 0) == (row['C_pieces'] == 0))
+
+
+def test_write(H):
+    import hl_records as R, hl_driver as D
+    (s, u, f), rec = run_rec(H, H.FLAGS_LOCKED, 'F3', 8)
+    with tempfile.TemporaryDirectory() as td:
+        meta = D.provenance(s, dict(s.hl_flags)); meta.update(status='ok', M_or_grid=64, N=8)
+        row = R.run_row(s, rec, meta); R.write_run(td, rec, row); R.write_csv(os.path.join(td, 'runs.csv'), R.RUNS_CSV, [row])
+        heads = {}
+        for name in ('runs', 'steps', 'passes', 'pieces', 'start', 'steps_ledger'):
+            with open(os.path.join(td, f'{name}.csv')) as fh: heads[name] = tuple(next(csv.reader(fh)))
+        check('(W) CSV headers are exactly the Section 9 lists (%s)' % ', '.join(f'{k} {len(v)}' for k, v in heads.items()),
+              all(heads[k] == R.SEC9[k] for k in heads))
+        with open(os.path.join(td, 'passes.csv')) as fh: npr = sum(1 for _ in fh) - 1
+        check('(W) passes.csv has one row per pass (%d = nnewton %d)' % (npr, s.c.nnewton), npr == s.c.nnewton)
+    md = R.readme_columns_md()
+    miss = [c for cols in R.SEC9.values() for c in cols if c not in R.COLUMN_DEFS]
+    check('(W) every column has a README definition (missing %s)' % miss, not miss and all(f'| {c} |' in md for cols in R.SEC9.values() for c in cols))
+    hs = json.loads(meta['sha256_scheme_files'])
+    check('(W) provenance: sha256 of hermlocked.py recorded (%s...) and = the loaded file; the scheme files include it; flags + switch recorded' % meta['sha256_hermlocked'][:12],
+          meta['sha256_hermlocked'] == R.sha_lf(T0.HL_FILE) == hs['integrators/sanaa/hermlocked.py'] and 'piece_tol' in json.loads(meta['flag_states'])
+          and meta['backend'] == s.lin.name)
+    st = [x for x in rec.steps]
+    check('(W) lock counters written for scheme hermLOCKED: exit tests %d, exit rejects %d, no-e_ref steps %d, retries removed %d, slow ignored %d' % (
+        row['exit_tests'], row['exit_rejects'], row['steps_no_eref'], row['retries_removed'], row['slow_passes_ignored']),
+          row['scheme'] == 'hermLOCKED' and row['exit_tests'] == s.n_exit_tests and row['steps_no_eref'] == s.n_threshold_only_steps and len(st) > 0)
+
+
+def test_driver(H):
+    import hl_driver as D
+    cs = D.all_cases()
+    n65, n66 = sum(c['job'] == D.JOB_RERUN for c in cs), sum(c['job'] == D.JOB_MISSING for c in cs)
+    check('(D) the 60 cells: job 1904765 %d + job 1906611 %d' % (n65, n66), len(cs) == 60 and n65 == 52 and n66 == 8)
+    st, fill = D.rungs_for((4, 6, 8, 12, 16, 32, 128))
+    check('(D) fill-in rungs strictly between min and max stored: (4..128 general ladder) -> %s' % fill, fill == [24, 48, 64, 96])
+    st, fill = D.rungs_for((24, 32, 48, 64))
+    check('(D) fill-in on (24, 32, 48, 64) -> %s (none)' % fill, fill == [])
+    with tempfile.TemporaryDirectory() as td:
+        rc = D.main(['plan', '--out', td])
+        with open(os.path.join(td, 'plan.csv')) as fh: rows = list(csv.DictReader(fh))
+        heads = list(rows[0].keys())
+        short = [r for r in rows if r['short'] == '1']
+        check('(D) plan only: rc %d, %d rows, columns %s, short rows all N_t < 13 (%d), mseas-only cells flagged (%d rows)' % (
+            rc, len(rows), heads[:4], len(short), sum('mseas' in r['stored_rungs_verification'] for r in rows)),
+              rc == 0 and tuple(heads) == D.PLAN_COLUMNS and all(int(r['N_t']) < 13 for r in short)
+              and all(int(r['N_t']) - 3 >= 10 for r in rows if r['short'] == '0') and not os.path.exists(os.path.join(td, 'runs')))
+    eq = T0._eq('F1')
+    bad = []
+    for k in H.REFUSED_OPTS:
+        try: D.build_scheme(eq, 'on', **{k: 1}); bad.append(k)
+        except ValueError: pass
+    try: D.build_scheme(eq, 'on', foo=1); bad.append('foo')
+    except ValueError: pass
+    check('(D) the driver refuses every REFUSED_OPTS option (%d) and any other option %s' % (len(H.REFUSED_OPTS), bad), not bad)
+    # one toy through run_one (no reference, no prices): records written, checks pass
+    case = dict(case_id='toy_F3__M64', key='toy_F3', family='F3', M=64, kw=dict(T0.CASES['F3'][1], M=64), ladder=(8,), job='toy')
+    with tempfile.TemporaryDirectory() as td:
+        row, ch, s, rec = D.run_one(case, 8, 'on', td, eq=T0._eq('F3'), refp={})
+        files = sorted(os.listdir(D.run_dir(td, case['case_id'], 8, 'on')))
+        bad = [n for n, ok, _ in ch if not ok]
+        check('(D) run_one on a toy writes %s and runs.csv; checks %s' % (files, bad or 'all pass'),
+              not bad and {'steps.csv', 'passes.csv', 'pieces.csv', 'start.csv', 'checks.json'} <= set(files)
+              and os.path.isfile(os.path.join(td, 'runs.csv')))
+
+
+def test_piece_tol(H):
+    import hl_records as R
+    check('(S) piece_tol is a switch outside the lock: not in FLAGS / FLAGS_LOCKED, default off, value 3e-10',
+          'piece_tol' not in H.FLAGS and 'piece_tol' not in H.FLAGS_LOCKED and H.SWITCHES_DEFAULT == {'piece_tol': False}
+          and H.PIECE_TOL_SWITCH == 3e-10 and H.make_hermlocked(T0._eq('F1')).hl_flags['piece_tol'] is False)
+    for case, Nt, inj in (('F3', 5, ()), ('F3', 8, ()), ('F1', 16, (3, 7))):
+        a = T0.run(T0.prod, case, Nt, inject=inj); b = T0.run(T0.hl(H, dict(H.FLAGS_TODAY, piece_tol=False)), case, Nt, inject=inj)
+        check('(S) all flags off, piece_tol off explicit == today, %s Nt %d: %s' % (case, Nt, T0.diff(a, b) or 'bit-identical'), not T0.diff(a, b))
+    for case, Nt in (('F3', 5), ('F3', 8), ('F1', 16)):
+        sa, sb = T0._tol_spy(), T0._tol_spy()
+        a = T0.run(T0.hl(H, H.FLAGS_TODAY), case, Nt, hooks=sa.install)
+        b = T0.run(T0.hl(H, dict(H.FLAGS_TODAY, piece_tol=True)), case, Nt, hooks=sb.install)
+        ramp_same = [c['nd'] for c in sa.ramp] == [c['nd'] for c in sb.ramp]
+        nfb = a[0].c.nsubfb
+        first_fb = next((i for i, c in enumerate(sa.fb)), None)
+        if nfb == 0:
+            check('(S) piece_tol alone, %s Nt %d: no fallback -> identical (%s)' % (case, Nt, T0.diff(a, b) or 'bit-identical'), not T0.diff(a, b))
+        else:
+            # up to the first piece the runs agree; the first piece solve stops later (3e-10, not before), every piece accepted at 3e-10
+            pre = sa.fb[0]['nd'] == sb.fb[0]['nd'][:len(sa.fb[0]['nd'])]
+            check('(S) piece_tol alone, %s Nt %d: start ramp identical (%s), first piece agrees up to its 1e-7 stop (%s) and goes on '
+                  '(passes %d -> %d), every accepted piece stops at 3e-10 nu (%s); pieces today stop at 1e-7 (%s)' % (
+                      case, Nt, ramp_same, pre, len(sa.fb[0]['nd']), len(sb.fb[0]['nd']), sb.ok(sb.fb, 3e-10), sa.ok(sa.fb, 1e-7, first=True)),
+                  ramp_same and pre and len(sb.fb[0]['nd']) > len(sa.fb[0]['nd']) and sb.ok(sb.fb, 3e-10) and sa.ok(sa.fb, 1e-7, first=True))
+    # with the lock on: the record check reads the piece tolerance from the switch
+    (s, u, f), rec = run_rec(H, dict(H.FLAGS_LOCKED, piece_tol=True), 'F3', 8)
+    row = R.run_row(s, rec, dict(status='ok' if u is not None else 'failed', M_or_grid=64, N=8))
+    ch = R.check_run(s, rec, row, float(T0._eq('F3').T), 8, dict(s.hl_flags))
+    bad = [n for n, ok, _ in ch if not ok]
+    check('(S) lock + piece_tol, F3 Nt 8: record checks pass with the 3e-10 piece tolerance (%s); hl_tags piece_tol %g, lock flags unchanged' % (
+        bad or 'all', s.hl_tags['piece_tol']), not bad and s.hl_tags['piece_tol'] == 3e-10 and s.hl_tags['flags'] == H.FLAGS_LOCKED)
+
+
+def main():
+    H = T0.load_hl(T0.MAIN)
+    import hermes_cases  # noqa: F401  (the production one, before hl_driver touches sys.path)
+    print('hermlocked: %s\nproduction package: %s' % (T0.HL_FILE, T0.MAIN), flush=True)
+    test_identity(H)
+    test_checks(H)
+    test_pricing(H)
+    test_write(H)
+    test_driver(H)
+    test_piece_tol(H)
+    nf = sum(1 for _n, ok in OK if not ok)
+    print('test_hl_records_driver: %d/%d %s' % (len(OK) - nf, len(OK), 'OK' if nf == 0 else 'FAILED'))
+    return 0 if nf == 0 else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

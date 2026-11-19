@@ -97,3 +97,49 @@ No other rule differs. No STOP.
 The record hook `pass_trace` wrote θ·e_ref. On a threshold-only step there is no e_ref, so that line would crash.
 It now writes NaN there (hermlocked.py, the line marked `hermLOCKED[eref]: record only`). `evaluate._attach_trace` sets this
 hook after construction.
+
+## Gate G1 additions (campaign spec v2, 18 Nov evening)
+
+### Tested switch, pending Sanaa: `piece_tol` (HERM_LOCKED_1D_piece_tol_switch_20261118.md)
+
+| Rule | Today (file:line) | hermLOCKED (file:line) | Changed? | In the lock? |
+|---|---|---|---|---|
+| Piece accept min(1, q_k)·‖d_k‖ ≤ tol·ν: tol 1e-7 → 3e-10 (the number only; the test is unchanged) | rhem2.py:245 (start_tol 1e-7, shared) | hermlocked.py `SWITCHES`, `PIECE_TOL_SWITCH` (module top); the tolerance line of `_one_step_solve` marked `hermLOCKED[start_tol] ... [piece_tol]` | only when the switch is on | **no: tested switch, pending Sanaa.** Default off; `FLAGS_TODAY` and `FLAGS_LOCKED` leave it off; `hl_tags['flags']` lists the six lock flags only, `hl_tags['switches']` the switch |
+
+Tests (test_hl_records_driver.py, group S): all flags off with the switch off = today bit for bit (3 toys, one with injected
+rejections); the switch alone leaves the start ramp and the full steps unchanged, agrees up to the first piece's 1e-7 stop and then
+goes on, and every accepted piece stops at 3e-10·ν and not before; with the lock on, the record checks read the 3e-10 piece tolerance.
+
+### Records (R2, Section 3.2): record only, no arithmetic change
+
+- `ml/hermlocked_1d/hl_records.py`: the per-run records of Section 9 (runs.csv, steps.csv, passes.csv, pieces.csv, start.csv; plus
+  steps_ledger.csv for the ledger-sum check) with one column list per file (`SEC9`) and a definition per column (`COLUMN_DEFS`).
+- No edit of hermlocked.py for the records: the recorder wraps, on one scheme instance, `_step_body`, `_one_step`, `_one_step_solve`,
+  `_hl_exit` and the RunStats `begin / stop / reject`, wraps the stop rule `_stop_rule.fn`, and uses the existing record-only hook
+  `opts['ramp_recorder']` (removed again at `finish()`, so the run metrics' `arm_opts_json` is unchanged).
+- The lock's counters are written under scheme `hermLOCKED` (exit tests, exit rejects, steps with no e_ref, retries removed, slow passes
+  ignored); the exit values T, j, k + j are recorded on every exit test (the wrapper evaluates the pure `exit_rejects` with the
+  scheme's own arguments); the provenance hashes hermlocked.py and the scheme files under it (`SCHEME_FILES`).
+- The fullT tracer's frame match (rhem3.py only) is not needed: the records do not use the tracer. Left as is.
+- Tests (group R): records on and off give identical states, counters, ledger, bookkeeping kinds, e_log, run metrics, rules tag and
+  hermLOCKED counters, on the 10 toys and the 2 injected-rejection toys, flags off and flags on (24 pairs). Group C: every Section 10
+  record check passes on the 20 recorded toy runs; the exit values are on every exit test. Groups P and W: pricing algebra, CSV
+  headers exactly the Section 9 lists, README coverage, provenance.
+
+### Driver (Section 3.3): `ml/hermlocked_1d/hl_driver.py`
+
+- Production protocol: `benchmark/protocols.py` (ramp start, constant Δt, `PR.BACKEND` = Banded), references and errors through
+  `hermes_core.case_eq / errors`, headline cost through `hermes_core.price_record` (the stored campaign's own code).
+- Arms: `on` (six flags on), `off` (today: identity / control); `piece_tol` only as an explicit switch. Every option of
+  `REFUSED_OPTS` is refused, and so is any other option. The plan table (case, rung, arm, output folder) is written first.
+- Tests (group D): 60 cells (52 + 8), fill-in rungs, short flag, plan written with no run, refusals, one toy through `run_one`.
+
+### Statement (Section 3.4)
+
+**The differences from today are exactly the listed changes**: the six of Sanaa's 1-D row (threshold 3e-10; retry removed; slow-pass
+rule removed; exit rule with the clipped F, as built; e_ref rule; start tolerance 3e-10 with the start / piece option split), plus
+record-only additions (no arithmetic change, tested bit for bit), plus the tested switch `piece_tol`, which is off by default and is
+not part of the lock. R1 needs no 1-D arithmetic change: the 1-D exit target already uses the clipped F (`exit_F` = `stop_factor`
+with the 0.98 cap, hermlocked.py `exit_target`), so the 1-D code is unchanged by R1 (confirmed by test (1): F clip at 0.98, T at q = 0.99).
+
+Tests: test_hermlocked_1d.py 57/57, test_hl_records_driver.py 76/76 (laptop toys, M = 64; HL_MAIN = the production working copy).

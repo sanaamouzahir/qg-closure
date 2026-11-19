@@ -96,6 +96,11 @@ TODAY_TAU = 1.0e-9                # today's full-step threshold (rhem3.py: kw to
 FLAGS = ('threshold', 'no_retry', 'no_slow', 'exit_rule', 'eref', 'start_tol')
 FLAGS_TODAY = {k: False for k in FLAGS}
 FLAGS_LOCKED = {k: True for k in FLAGS}
+# tested switches NOT in the lock (pending Sanaa): default off; FLAGS_TODAY / FLAGS_LOCKED leave them off
+# 'piece_tol' (HERM_LOCKED_1D_piece_tol_switch_20261118.md): the fallback-piece accept min(1, q_k)|d_k| <= tol nu, tol 1e-7 -> 3e-10
+SWITCHES = ('piece_tol',)
+SWITCHES_DEFAULT = {k: False for k in SWITCHES}
+PIECE_TOL_SWITCH = 3.0e-10        # piece tolerance with the piece_tol switch on (the number only; the test is unchanged)
 
 HERM_DEFAULTS = dict(solver='hybrid', picard_rate=G6_RATE, stop_bound='exact', rules_v=RULES_G7)   # = hermes_scheme.HERMES_DEFAULTS
 # options that would leave the HERM path (nets, ML, ablations, data lanes) or override a locked constant: refused
@@ -163,15 +168,16 @@ class RHEM3HermLocked(RHEM3):
     The class name starts with 'RHEM' on purpose (as hermes_scheme.RHEM3Halves): evaluate._attach_trace traces RHEM* only."""
     def __init__(self, problem, flags=None, **kw):
         fl = dict(FLAGS_LOCKED if flags is None else flags)
-        if set(fl) != set(FLAGS) or not all(isinstance(v, bool) for v in fl.values()):
-            raise ValueError(f'hermLOCKED flags must be exactly {FLAGS} (bool): got {fl}')
+        sw = {**SWITCHES_DEFAULT, **{k: fl.pop(k) for k in SWITCHES if k in fl}}     # tested switches (not in the lock): default off
+        if set(fl) != set(FLAGS) or not all(isinstance(v, bool) for v in fl.values()) or not all(isinstance(v, bool) for v in sw.values()):
+            raise ValueError(f'hermLOCKED flags must be exactly {FLAGS} (bool), plus optionally {SWITCHES}: got {fl}, {sw}')
         bad = sorted(k for k in kw if k in REFUSED_OPTS)
         if bad: raise ValueError(f'hermLOCKED: options {bad} are refused (locked scheme: no net / ML / ablation / override)')
         for k, v in FIXED_OPTS.items():
             if k in kw and kw[k] != v: raise ValueError(f'hermLOCKED: option {k}={kw[k]!r} is locked to {v!r}')
         kw = {**HERM_DEFAULTS, **kw}
         RHEM3.__init__(self, problem, **kw)
-        self.hl_flags = fl
+        self.hl_flags = {**fl, **sw}
         # the working copy's constructor attributes the copied methods read (identical values; set here so HEAD works too)
         self.e_raw = None; self.e_floor_val = float('nan'); self.e_floor_active = 0.0; self.n_e_floor = 0; self.n_e_zero = 0
         self._att_last = None; self._att_uP = None; self._rej_reason = None; self._fb_reason = None
@@ -185,7 +191,8 @@ class RHEM3HermLocked(RHEM3):
         self.n_retry_removed = 0; self.n_slow_ignored = 0
         self.hl_tags = dict(name=NAME, spec=SPEC, flags=dict(fl), tau=(TAU if fl['threshold'] else TODAY_TAU), theta=THETA,
                             budget=(BUDGET if fl['exit_rule'] else None),
-                            start_tol=(START_TOL_LOCKED if fl['start_tol'] else 1e-7), piece_tol=PIECE_TOL)
+                            start_tol=(START_TOL_LOCKED if fl['start_tol'] else 1e-7),
+                            piece_tol=(PIECE_TOL_SWITCH if sw['piece_tol'] else PIECE_TOL), switches=dict(sw))
 
     def _hl_exit(self, it, nd, rate, ntol, theta, rs):
         """the exit rule after the accept tests found nothing (k >= 2): reject -> RuntimeError (the fallback)"""
@@ -894,7 +901,7 @@ class RHEM3HermLocked(RHEM3):
         with LG.atomic('admissible'): uP = self._guess(uP, u0)
         if self.opts.get('start_solver', 'production') == 'newton':      # the old damped dense Newton (n tangents per iteration)
             return newton(G, Jg, uP, self.lin, tol=self.opts.get('newton_tol', 1e-9), counters=self.c, precond=None, jmv=jmv, chord_at=None)[0]
-        tol = START_TOL_LOCKED if (self.hl_flags['start_tol'] and not self._in_fb) else self.opts.get('start_tol', 1e-7)   # hermLOCKED[start_tol]: ramp 3e-10, pieces 1e-7 (start_tol is refused: = PIECE_TOL)
+        tol = (START_TOL_LOCKED if self.hl_flags['start_tol'] else self.opts.get('start_tol', 1e-7)) if not self._in_fb else (PIECE_TOL_SWITCH if self.hl_flags['piece_tol'] else self.opts.get('start_tol', 1e-7))   # hermLOCKED[start_tol] ramp 3e-10; [piece_tol] switch (not in the lock): pieces 1e-7 -> 3e-10 (start_tol is refused: = PIECE_TOL)
         picard_rate = self.opts.get('picard_rate', 0.5); max_refresh = self.opts.get('start_max_refresh', 3)   # hermLOCKED[start_tol]: the rest of the original line, unchanged
         refresh_rate = self.opts.get('start_refresh_rate', 0.2); refresh_first = self.opts.get('start_refresh_first', True)
         if not hasattr(self, '_kry'):
