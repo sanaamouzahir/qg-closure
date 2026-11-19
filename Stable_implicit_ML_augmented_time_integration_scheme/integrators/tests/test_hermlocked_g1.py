@@ -830,6 +830,26 @@ def dry7_regressions():
           have and 0 <= i_cp < i_who and ("wp16",) == tuple(p[1] for p in D.CODE_DIRS if p[1] == "wp16"))
 
 
+def dry7_regression_feat():
+    """dry7 job 29691850: a HERMES ledger carries the net's feature builds (feat[pass_channels_g7]) and kappa; the
+    production convention excludes them (wp_report.price_other); the rcs-based V2 price reported them missing"""
+    import hl_v2price as V
+    sys.path.insert(0, os.path.join(SI, "experiments", "S5_3d", "nn2_inloop1", "wp16"))
+    import wp_report as WR
+    led = {"f": 10, "axpy[n=1310720]": 4, "nn[b8x64_ep20]": 3, "feat[pass_channels_g7]": 3, "kappa": 3, "vcycle_r": 2}
+    _tot, _miss, _nn, excl = WR.price_other(led, {"f": 1.0, "axpy[n=1310720]": 0.03})
+    ours = {k for k in led if V.excluded_key(k)}
+    check("dry7 regression (3): the keys excluded as feature builds = wp_report.price_other's (%s = %s)" % (
+        sorted(ours), sorted(excl)), ours == set(excl))
+    f = os.environ.get("HL_V2_FETCH")
+    if f:
+        P = V.V2Price(os.path.join(f, "TGC_64.json"), net_price=0.2964)
+        a = {("pass", k): v for k, v in led.items()}
+        b = {("pass", k): v for k, v in led.items() if not V.excluded_key(k)}
+        check("dry7 regression (3): V2 + net price of a HERMES ledger with feature builds: no missing key (%s), the same "
+              "cost as without them (%.12g = %.12g)" % (P.missing(a), P(a), P(b)), P.missing(a) == [] and P(a) == P(b))
+
+
 def main():
     TH.copy_check()                                      # 3.1 (b)
     TH.flags_off()                                       # 3.1 (a)
@@ -855,6 +875,7 @@ def main():
     hermes_on_lock()
     ruling7_units()
     dry7_regressions()
+    dry7_regression_feat()
     nf = [n for n, ok in TP.OK if not ok]
     print("test_hermlocked_g1: %d/%d %s" % (len(TP.OK) - len(nf), len(TP.OK), "OK" if not nf else "FAILED: %s" % nf))
     return 0 if not nf else 1

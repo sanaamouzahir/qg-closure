@@ -52,11 +52,19 @@ AXPY_N = "axpy[n=1310720]"
 NORM_N = "norm[n=1310720]"
 
 
+def excluded_key(k):
+    """the keys the production cost convention EXCLUDES on a HERMES ledger: the net's feature builds (feat[...]) and the
+    kappa evaluation of the features -- exactly wp16/wp_report.py price_other ('feat[' or 'kappa' -> excluded); standing
+    rule: NN feature builds are never costed.  (dry7 job 29691850: the rcs-based V2 price knew no such key, because the
+    V2 report priced HERM rows only, and reported them as missing.)"""
+    return k.startswith("feat[") or k == "kappa"
+
+
 def split_nn(counts):
-    """(flat counts without the net keys, number of net calls = the nn[...] ledger keys)"""
+    """(flat counts without the net keys and the excluded feature-build keys, number of net calls = the nn[...] keys)"""
     f = flat(counts)
     n = sum(v for k, v in f.items() if k.startswith("nn["))
-    return {k: v for k, v in f.items() if not k.startswith("nn[")}, int(n)
+    return {k: v for k, v in f.items() if not k.startswith("nn[") and not excluded_key(k)}, int(n)
 
 
 def net_price_of(table_json):
