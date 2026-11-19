@@ -573,6 +573,55 @@ def job_scripts():
         [k for k, v in rules.items() if not v] or "all", miss), all(rules.values()))
 
 
+def go_items():
+    """Sanaa's GO (18 Nov evening): (b) nof's declared overrides + {pred, start_tol} on the locked arm only; (a) in-run
+    pricing off (G10P_PRICE_ROOT out of the run env), check (c) = V2 key coverage; done = nof rc in {0, 6}"""
+    import hl_job as J
+    sys.path.insert(1, os.path.join(SI, "experiments", "S5_3d", "nn2_netonoff", "code"))
+    import nof_core as K
+    d0 = K.declared_overrides
+    try:
+        base = set(d0("plain", False))
+        D.declare_lock_overrides(K, HL.FLAGS_TODAY)
+        ctl_same = K.declared_overrides is d0
+        D.declare_lock_overrides(K, HL.FLAGS_LOCKED)
+        D.declare_lock_overrides(K, HL.FLAGS_LOCKED)               # idempotent
+        lck = set(K.declared_overrides("plain", False))
+        check("GO (b): nof's declared overrides: control arm untouched (%s, %s); locked arm adds exactly %s (%s)" % (
+            ctl_same, sorted(base), sorted(lck - base), sorted(lck)),
+              ctl_same and lck - base == {"pred", "start_tol"} and base <= lck)
+    finally:
+        K.declared_overrides = d0
+    tmp = tempfile.mkdtemp(prefix="hl_nof_")
+    try:
+        def sm(name, **kw):
+            d = os.path.join(tmp, name)
+            os.makedirs(d)
+            open(os.path.join(d, "summary.json"), "w").write(__import__("json").dumps(kw))
+            return d
+        cases = [(sm("r0", rc=0), True), (sm("r6", rc=6), True), (sm("r2", rc=2), False), (sm("r1", rc=1), False),
+                 (sm("r5c", rc=5, smoke_checks=[dict(check="cost priced: x", ok=False), dict(check="row.json written", ok=True)]), True),
+                 (sm("r5s", rc=5, smoke_checks=[dict(check="cost priced: x", ok=False), dict(check="scheme check {}", ok=False)]), False)]
+        got = [(os.path.basename(d), J.nof_accept(d, None)[0]) for d, _w in cases]
+        check("GO done marker: nof rc 0 / 6 accepted, rc 2 / 1 failed; step-limited rc 5 accepted only when 'cost priced' "
+              "is the only failure: %s" % got, all(J.nof_accept(d, None)[0] == w for d, w in cases))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    e = J.child_env("/HL", base=dict(G10P_PRICE_ROOT="/x", PATH="p"))
+    g = open(os.path.join(HLDIR, "hl_gpu.slurm"), encoding="utf-8").read()
+    check("GO (a): the run env has no G10P_PRICE_ROOT (%s), carries the V2 table (%s); hl_gpu.slurm unsets it (%s)" % (
+        "G10P_PRICE_ROOT" not in e, e.get("HL_PRICE_TABLE"), "unset G10P_PRICE_ROOT" in g),
+          "G10P_PRICE_ROOT" not in e and e["HL_PRICE_TABLE"].endswith("TGC_64.json") and "unset G10P_PRICE_ROOT" in g
+          and "G10P_PRICE_ROOT=$HL/prices" not in g)
+    f = os.environ.get("HL_V2_FETCH")
+    if f:
+        kc = J.key_check(dict(ledger={"f": 3, "fdnorm[n=1310720]": 2, "vcycle_r": 5, "gmres_it_r": 9, "solve_r": 1}),
+                         None, os.path.join(f, "TGC_64.json"))
+        kb = J.key_check(dict(ledger={"f": 3, "nonexistent_key": 1}), None, os.path.join(f, "TGC_64.json"))
+        check("GO (c): V2 key coverage: priced keys ok (%s), an unpriced key -> not ok (%s: %s)" % (
+            kc["ok"], kb["ok"], kb["v2_missing"]), kc["ok"] and not kb["ok"] and kb["v2_missing"] == ["nonexistent_key"])
+
+
 def main():
     TH.copy_check()                                      # 3.1 (b)
     TH.flags_off()                                       # 3.1 (a)
@@ -592,6 +641,7 @@ def main():
     job_section10()
     job_v2_fetch()
     job_scripts()
+    go_items()                                           # Sanaa GO 18 Nov evening
     nf = [n for n, ok in TP.OK if not ok]
     print("test_hermlocked_g1: %d/%d %s" % (len(TP.OK) - len(nf), len(TP.OK), "OK" if not nf else "FAILED: %s" % nf))
     return 0 if not nf else 1

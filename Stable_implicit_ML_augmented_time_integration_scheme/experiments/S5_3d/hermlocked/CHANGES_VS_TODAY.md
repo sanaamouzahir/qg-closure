@@ -140,3 +140,11 @@ The recorded exact estimate equals, to the last bit, the e of the same first ste
   - states, counters, e_log, pass sequences, pieces and exact estimates are bit-identical;
   - the ledger differs by exactly 5 axpy + 1 scale in `pred` per full-step attempt.
 - The predictor ledger keys listed for ruling 5 above therefore lose those 6 vector operations per step.
+
+## Sanaa's GO after the dry-run STOP (18 Nov evening)
+
+- **(b)** For the locked arm only, nof's scheme check now skips exactly the lock's two option changes, `pred` and `start_tol` (`hl_driver.declare_lock_overrides`). The control arm's list is untouched (tested).
+- **(a)** In-run pricing is off for this case: G10P_PRICE_ROOT is unset in hl_gpu.slurm and in every run's environment. nof then records rc 6 ("not priced"), which is accepted. All costs come from hl_v2price, which uses the V2 report's own code.
+  - The reason: the case's V2 per-key table has negative linear solve intercepts, and the production in-run pricer refuses negative prices.
+  - Dry-run check (c) is now the V2 key coverage plus the V2 reproduction.
+- **Done marker:** a run counts as done only when its `hl_records/runs.csv` exists and nof's rc is 0 or 6. A step-limited dry or smoke run is also accepted at rc 5, but only when "cost priced" is the one failed smoke check. Anything else, rc 2 included, is a failed run and is listed in `done/price.json`.

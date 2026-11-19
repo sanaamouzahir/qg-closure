@@ -114,9 +114,34 @@ def paths(hl):
 
 
 def run_env(hl):
+    """the Part I runs' inputs.  In-run pricing OFF (Sanaa's GO, 18 Nov evening: the V2 per-key table has negative linear
+    solve intercepts, which the production in-run pricer refuses): G10P_PRICE_ROOT is removed from the child env
+    (child_env) and nof records the run as rc 6 'not priced'; every cost comes from hl_v2price (HL_PRICE_TABLE)"""
     P = paths(hl)
-    return dict(LTJ_CASE_ROOT=P["cases"], G10P_SRC_OUT=P["ref_out"], G10P_SRC_WORK=P["ref_work"],
-                G10P_PRICE_ROOT=P["prices"], IL_REC_OFF="1")
+    return dict(LTJ_CASE_ROOT=P["cases"], G10P_SRC_OUT=P["ref_out"], G10P_SRC_WORK=P["ref_work"], IL_REC_OFF="1",
+                HL_PRICE_TABLE=os.path.join(P["inputs"], "v2", "TGC_64.json"))
+
+
+def child_env(hl, base=None):
+    e = dict(os.environ if base is None else base, **run_env(hl))
+    e.pop("G10P_PRICE_ROOT", None)
+    return e
+
+
+NOF_OK_RC = (0, 6)                    # 6 = as 0, cost not priced in-run (accepted: GO 18 Nov evening)
+
+
+def nof_accept(d, rc):
+    """(ok, why) of one nof run folder: a production run is ok iff nof's rc (summary.json) is 0 or 6; a step-limited
+    (dry / smoke) run is ok iff rc 0, or rc 5 with 'cost priced' as the ONLY failed smoke check (in-run pricing is off)"""
+    sm = rjson(os.path.join(d, "summary.json"), {}) or {}
+    r = sm.get("rc", rc)
+    if r in NOF_OK_RC:
+        return True, "rc %s" % r
+    fails = [c["check"] for c in (sm.get("smoke_checks") or []) if not c.get("ok")]
+    if r == 5 and fails and all(f.startswith("cost priced") for f in fails):
+        return True, "rc 5: only the cost-priced smoke check failed (in-run pricing off by ruling)"
+    return False, "rc %s; failed checks %s" % (r, fails)
 
 
 # ------------------------------------------------------------------------------------------------ stage
@@ -273,7 +298,7 @@ def short_run(hl, sub, arm="locked", N=DRY_N, steps=SMOKE_STEPS):
     out_root = os.path.join(hl, sub)
     cmd = [PY, "-B", os.path.join(CODE, "hl_driver.py"), "run", "--case", CASE, "--N", str(N), "--arm", arm,
            "--out-root", out_root, "--max-steps", str(steps)]
-    env = dict(os.environ, **run_env(hl))
+    env = child_env(hl)
     env.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
     say("%s: %s" % (sub, " ".join(cmd)))
     rc = subprocess.call(cmd, env=env, cwd=SI)
@@ -290,27 +315,15 @@ def find_run_dir(d):
 
 
 def key_check(row, price_root, v2_table):
-    """every charged key of the run has a price: (1) the V2 report's rule (rcs.priced_q: INFO never priced, aliases
-    f_fd -> f, fdnorm -> norm); (2) the production in-run rule (cost3d.missing_prices on the staged table with
-    hfa_report's fdnorm alias, FD f keys as f); (3) hfa_report.flat_run on the staged price root (the layout check)"""
+    """check (c) as ruled (GO 18 Nov evening): every charged key of the run has a V2 price under the V2 report's rule
+    (rcs.priced_q: INFO keys never priced, aliases f_fd -> f, fdnorm -> norm).  The production in-run pricer is NOT used
+    for this case (the V2 per-key table has negative linear solve intercepts); price_root kept for the record only"""
     import hl_v2price as V
-    out = {}
     led = row.get("ledger") or {}
     P = V.V2Price(v2_table)
-    out["v2_missing"] = P.missing(led)
-    try:
-        sys.path.insert(0, os.path.join(S5, "halves_fullT_vs_ark3", "code"))
-        import hfa_report as HRp
-        from integrators.tools import cost3d as CO
-        path = CO.find_table(price_root, CASE, 64, "NVIDIA L40S")
-        prices = CO.load_prices(path)
-        out["cost3d_missing"] = CO.missing_prices(HRp.fd_as_f(led), prices)
-        fr = HRp.flat_run(row, price_root, None)
-        out["flat_run"] = dict(cost_status=fr.get("cost_status"), feq=fr.get("feq"), table=path)
-    except Exception as ex:                                     # noqa: BLE001  recorded: the check failed
-        out["error"] = "%s: %s" % (type(ex).__name__, str(ex)[:300])
-    out["ok"] = (not out["v2_missing"] and not out.get("cost3d_missing") and "error" not in out and
-                 str((out.get("flat_run") or {}).get("cost_status", "")).startswith("ok"))
+    out = dict(v2_missing=P.missing(led), price_root_unused=price_root,
+               rule="V2 key coverage (rcs.priced_q); in-run pricing off by ruling")
+    out["ok"] = not out["v2_missing"]
     return out
 
 
@@ -325,7 +338,8 @@ def dry(a):
     rep = V.reproduce(os.path.join(v2, "TGC_64.json"), os.path.join(v2, "ledgers_TGC_64.json"),
                       os.path.join(v2, "COMPONENT_TABLE_V2_TGC_64.md"))
     kc = key_check(row, P["prices"], os.path.join(v2, "TGC_64.json")) if row else dict(ok=False, error="no row.json")
-    res = dict(ok=bool(rc == 0 and row and kc["ok"] and rep["ok"]), tree_commit=tree(), rc=rc, run=d, keys=kc,
+    na, why = nof_accept(d, rc)
+    res = dict(ok=bool(na and row and kc["ok"] and rep["ok"]), tree_commit=tree(), rc=rc, nof=why, run=d, keys=kc,
                v2_reproduced=rep, ledger_keys=sorted((row.get("ledger") or {}).keys()))
     wjson(os.path.join(a.hl, "done", "dry.json"), res)
     say("dry %s (rc %s, keys %s, V2 reproduced %s)" % ("OK" if res["ok"] else "STOP", rc, kc.get("ok"), rep["ok"]))
@@ -372,7 +386,9 @@ def smoke(a):
         s10["C_recomputed_equal"] = priced["C"] is not None and abs(priced["C"] - priced["C_recomputed"]) <= 1e-9 * max(
             1.0, abs(priced["C"]))
         s10["steps_equal_max_steps"] = len(rd.steps) == SMOKE_STEPS
-    res = dict(ok=bool(rc == 0 and recj and pm and all(s10.values())), tree_commit=tree(), rc=rc, run=d,
+    na, why = nof_accept(d, rc)
+    s10["nof_rc_accepted"] = bool(na)
+    res = dict(ok=bool(na and recj and pm and all(s10.values())), tree_commit=tree(), rc=rc, nof=why, run=d,
                peak_bytes=pm, peak_memory=row.get("peak_memory"), section10=s10, priced=priced,
                failed=[k for k, v in s10.items() if not v])
     wjson(os.path.join(a.hl, "done", "smoke.json"), res)
@@ -442,7 +458,8 @@ def campaign(a):
         cmd = [PY, "-B", os.path.join(CODE, "hl_driver.py"), "run", "--case", r["case"], "--N", str(r["rung"]), "--arm",
                r["arm"], "--out-root", os.path.join(a.hl, "campaign")]
         T.append(cs.Task("run_%s_N%04d" % (r["arm"], r["rung"]), cmd, run_env(a.hl), "solver", ["identity_gate"],
-                         float(r["rung"]), done=lambda d=d: os.path.exists(os.path.join(d, "hl_records", "runs.csv"))))
+                         float(r["rung"]), done=lambda d=d: os.path.exists(os.path.join(d, "hl_records", "runs.csv"))
+                         and nof_accept(d, None)[0]))
     gate = cs.Task("identity_gate", ["true"], {}, "solver", (), 0.0, done=lambda: bool((rjson(idj, {}) or {}).get("ok")))
     rc = cs.run_dag(a.hl, [gate] + T, nproc, "hermLOCKED 3-D campaign, %d runs" % len(T))
     p = price(a)
@@ -472,7 +489,14 @@ def price(a):
         w.writerow(S9.names(S9.RUNS))
         for r in rows:
             w.writerow([T._f(r.get(c)) for c in S9.names(S9.RUNS)])
-    wjson(os.path.join(a.hl, "done", "price.json"), dict(ok=not bad, tree_commit=tree(), n=len(rows), errors=bad))
+    failed_runs = []                                     # nof rc outside {0, 6} (incl. rc 2): failed runs, reported
+    for dp, _dn, fn in os.walk(root):
+        if "summary.json" in fn:
+            ok_, why_ = nof_accept(dp, None)
+            if not ok_:
+                failed_runs.append((dp, why_))
+    wjson(os.path.join(a.hl, "done", "price.json"), dict(ok=not bad, tree_commit=tree(), n=len(rows), errors=bad,
+                                                        failed_runs=failed_runs))
     say("price: %d runs, %d errors" % (len(rows), len(bad)))
     return 0 if not bad else 1
 

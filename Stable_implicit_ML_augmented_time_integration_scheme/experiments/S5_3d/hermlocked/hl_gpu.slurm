@@ -40,7 +40,8 @@ export RUN_TREE_COMMIT=$(head -1 $S5_CODE_ROOT/COMMIT.txt | awk '{print $2}')
 ( cd $S5_CODE_ROOT && sha256sum -c --quiet $HL/CODE_SHA256_hl.txt ) || { echo "== STOP: deployed code sha (hl)"; exit 2; }
 ( cd $HL && sha256sum -c --quiet $HL/STAGED_SHA256.txt ) || { echo "== STOP: staged inputs sha"; exit 2; }
 . $R2/il2_env.sh
-export LTJ_CASE_ROOT=$HL/cases G10P_SRC_OUT=$HL/ref_out G10P_SRC_WORK=$HL/ref_work G10P_PRICE_ROOT=$HL/prices
+export LTJ_CASE_ROOT=$HL/cases G10P_SRC_OUT=$HL/ref_out G10P_SRC_WORK=$HL/ref_work
+unset G10P_PRICE_ROOT                                    # in-run pricing OFF for this case (GO 18 Nov): V2 by hl_v2price
 unset NOF_G10_ROWS FOC_LASTFIELD LTJ_DUMP LTJ_MON
 export JAX_COMPILATION_CACHE_DIR=$HL/jax_cache RCS_NO_POOL=1
 unset IL_FAULT_LOG IL_FAULT_EVERY

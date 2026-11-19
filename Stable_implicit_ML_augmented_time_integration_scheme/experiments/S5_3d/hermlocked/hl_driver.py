@@ -65,6 +65,26 @@ class Refused(Exception):
     pass
 
 
+LOCK_OVERRIDES = ("pred", "start_tol")    # the lock's option changes vs plain g10p (predictor_rational, start_tol)
+
+
+def declare_lock_overrides(K, flags):
+    """Sanaa's GO (18 Nov evening): nof's scheme check (preset_switches / options_equal_plain_path) skips exactly the
+    lock's declared option changes {pred, start_tol} on the LOCKED arm; the control arm's list is untouched"""
+    from integrators.scheme import hermlocked as HL
+    if dict(flags) != HL.FLAGS_LOCKED:
+        return K
+    d0 = K.declared_overrides
+    if getattr(d0, "_hl_lock", False):
+        return K
+
+    def declared_overrides(arm, net):
+        return set(d0(arm, net)) | set(LOCK_OVERRIDES)
+    declared_overrides._hl_lock = True
+    K.declared_overrides = declared_overrides
+    return K
+
+
 def flags_of(arm, flags_json=None):
     """the arm's flag set; an explicit set must be all on (locked) or all off (control) and match the arm"""
     from integrators.scheme import hermlocked as HL
@@ -147,7 +167,10 @@ def provenance(flags, arm, env=None):
     env = os.environ if env is None else env
     pr = env.get("G10P_PRICE_ROOT")
     tab = None
-    if pr and os.path.isdir(pr):
+    pt = env.get("HL_PRICE_TABLE")                       # the V2 table (in-run pricing off for this case: GO 18 Nov)
+    if pt and os.path.isfile(pt):
+        pr, tab = pt, sha_file(pt)
+    elif pr and os.path.isdir(pr):
         h = hashlib.sha256()
         for f in sorted(os.listdir(pr)):
             fp = os.path.join(pr, f)
@@ -236,6 +259,7 @@ def run(a):
     import nof_core as K
     built = []
     HL.patch_nof_core(K, flags)
+    declare_lock_overrides(K, flags)
     b1 = K.build_scheme_class
 
     def build_scheme_class(orig, cls, R3m, *aa, **kw):
