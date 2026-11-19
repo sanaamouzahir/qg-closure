@@ -136,8 +136,8 @@ def git(repo, *a, binary=False):
     return r.stdout if binary else r.stdout.decode()
 
 
-def build(mode, commit, repo, wc_root, inv, stored_json, before42=None):
-    folder = FOLDERS[mode]
+def build(mode, commit, repo, wc_root, inv, stored_json, before42=None, folder=None):
+    folder = folder or FOLDERS[mode]     # a new name per rebuild: unzip -n never overwrites an unpacked older build
     full = git(repo, 'rev-parse', commit).strip(); pin = f'pinned/{full[:8]}_wt20261030'
     files = {}; notes = []
     for line in git(repo, 'ls-tree', '-r', full, '--', PKG_IN_REPO).splitlines():
@@ -213,9 +213,10 @@ def main(argv=None):
     ap.add_argument('--inventory', required=True, help='herm_locked_inventory_20261118/evidence/1d')
     ap.add_argument('--stored-json', required=True, help='local job-1904765 case JSON folder')
     ap.add_argument('--before-42', default=None, help='campaign: before_42.csv made by build_before42.py')
+    ap.add_argument('--folder', default=None, help='the zip folder name (default FOLDERS[mode]); new for every rebuild')
     a = ap.parse_args(argv)
     repo = git(a.repo, 'rev-parse', '--show-toplevel').strip()
-    folder, zipname, files, full = build(a.mode, a.commit, repo, a.wc_root, a.inventory, a.stored_json, a.before_42)
+    folder, zipname, files, full = build(a.mode, a.commit, repo, a.wc_root, a.inventory, a.stored_json, a.before_42, a.folder)
     os.makedirs(a.out, exist_ok=True); zp = os.path.join(a.out, zipname)
     if os.path.exists(zp): raise SystemExit(f'{zp} exists: move it aside')
     with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
