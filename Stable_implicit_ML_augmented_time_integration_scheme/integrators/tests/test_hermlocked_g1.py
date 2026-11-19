@@ -282,12 +282,14 @@ def driver_plan():
         p = D.write_plan(os.path.join(tmp, "plan.csv"), rows)
         hdr = next(csv.reader(open(p, encoding="utf-8")))
         Ns = sorted(set(r["rung"] for r in rows))
-        want = sorted(set(D.STORED_TGC_RUNGS) | set(D.SPEC_RUNGS))
+        want = sorted(set(D.STORED_TGC_RUNGS) | set(D.SPEC_RUNGS) | set(D.ADDED_RUNGS))
         ctl = [r for r in rows if r["arm"] == "control"]
-        check("3.3 plan (ruling 2, 18 Nov evening): %d rows = 26 rungs x 2 arms, PT5_64 dropped (%d only with --with-pt5); "
+        check("3.3 plan (ruling 2 + the 2 added rungs 284 / 310, 18 Nov evening): %d rows = 28 rungs x 2 arms, PT5_64 "
+              "dropped (%d only with --with-pt5); "
               "rungs = stored TGC + spec list; every control row names 7.2 triggered; locked rows always; columns %s" % (
                   len(rows), len(rows5), hdr),
-              len(rows) == 52 and len(rows5) == 64 and Ns == want and len(want) == 26 and
+              len(rows) == 56 and len(rows5) == 68 and Ns == want and len(want) == 28 and
+              D.ADDED_RUNGS == tuple(int(260 * (339 / 260) ** (i / 3.0) + 0.5) for i in (1, 2)) == (284, 310) and
               not set(D.STORED_PT5_RUNGS) & set(Ns) and all(r["condition"].startswith("7.2 triggered") for r in ctl) and
               tuple(hdr) == S9.names(S9.PLAN) and all(r["condition"] == "always" for r in rows if r["arm"] == "locked"))
     finally:
@@ -468,6 +470,21 @@ def job_stage():
         d = J.rjson(os.path.join(hl, "done", "stage.json"), {})
         st = J.rjson(os.path.join(hl, "cases", "TGC_64", "setup.json"), {})
         found = CO.find_table(os.path.join(hl, "prices"), "TGC_64", 64, "NVIDIA L40S")
+        # re-stage under a newer tree: every file verified in place, nothing copied; a changed staged file -> not ok
+        rc2 = J.stage(types.SimpleNamespace(hl=hl), src_case=src, a8=a8, rcs2=rcs2)
+        d2 = J.rjson(os.path.join(hl, "done", "stage.json"), {})
+        restage_ok = rc2 == 0 and d2.get("ok") and all(x.get("existed") for x in d2["files"])
+        open(os.path.join(hl, "cases", "TGC_64", "stock", "h4_000000.npy"), "wb").write(b"changed")
+        rc3 = J.stage(types.SimpleNamespace(hl=hl), src_case=src, a8=a8, rcs2=rcs2)
+        try:
+            J.refcheck(types.SimpleNamespace(hl=hl))
+            rcheck_refused = False
+        except SystemExit:
+            rcheck_refused = True
+        check("job re-stage: identical staged files verified in place, none copied (%s); a changed staged file -> not ok "
+              "(rc %s); refcheck without a rebuilt reference refuses (never rebuilds) (%s)" % (restage_ok, rc3,
+                                                                                            rcheck_refused),
+              restage_ok and rc3 != 0 and rcheck_refused)
         check("job stage (synthetic tree): rc %s, ok %s, %d files byte-identical, setup paths -> copies (%s), price csv "
               "found by cost3d.find_table in hfa_report's layout (%s), STAGED_SHA256.txt written" % (
                   rc, d.get("ok"), len(d.get("files") or []), d.get("setup_record", {}).get("ok"), os.path.basename(found)),

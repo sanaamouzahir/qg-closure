@@ -19,12 +19,30 @@ C=$S5_CODE_ROOT/experiments/S5_3d/hermlocked
 TC=$(head -1 $S5_CODE_ROOT/COMMIT.txt | awk '{print $2}')
 [ "$TC" = "$HL_EXPECT_COMMIT" ] || { echo "== STOP: deployed tree $TC != expected $HL_EXPECT_COMMIT"; exit 2; }
 mkdir -p $HL/done $HL/log
-if [ -f $HL/TREE_hl.txt ] && [ "$(cat $HL/TREE_hl.txt)" != "$TC" ]; then echo "== STOP: $HL is staged for another tree"; exit 2; fi
+RESTAGE=0
+if [ -f $HL/TREE_hl.txt ] && [ "$(cat $HL/TREE_hl.txt)" != "$TC" ]; then
+  # HL_RESTAGE=1 (a newer code tree over the same staged data): the old stamps are MOVED (kept, never overwritten) to
+  # done/prev_tree_<old>/, then stage re-verifies every staged file in place (identical bytes: nothing copied; a
+  # difference: STOP) and refcheck re-compares the EXISTING rebuilt reference with a8b44bab (never rebuilds)
+  [ "${HL_RESTAGE:-0}" = 1 ] || { echo "== STOP: $HL is staged for another tree (HL_RESTAGE=1 to re-stamp)"; exit 2; }
+  OLD=$(cat $HL/TREE_hl.txt); P=$HL/done/prev_tree_$OLD
+  [ -e $P ] && { echo "== STOP: $P exists already"; exit 2; }
+  mkdir -p $P
+  for f in TREE_hl.txt CODE_SHA256_hl.txt STAGED_SHA256.txt done/stage.json done/ref_check.json; do
+    [ -e $HL/$f ] && mv $HL/$f $P/$(basename $f)
+  done
+  echo "== re-stamp: tree $OLD -> $TC, old stamps in $P"; RESTAGE=1
+fi
 echo "$TC" > $HL/TREE_hl.txt
 ( cd $S5_CODE_ROOT && sha256sum $(grep -v "^#" $C/hl_code_files.txt) ) > $HL/CODE_SHA256_hl.txt || { echo "== STOP: code list"; exit 2; }
 export RUN_TREE_COMMIT=$TC JAX_PLATFORMS=cpu PYTHONFAULTHANDLER=1
 cd $S5_CODE_ROOT
 $PY -B $C/hl_job.py stage --hl $HL --run1 $RUN1 >> $HL/log/stage.log 2>&1
 rc=$?
+if [ $rc = 0 ] && [ $RESTAGE = 1 ]; then
+  $PY -B $C/hl_job.py refcheck --hl $HL >> $HL/log/refcheck.log 2>&1
+  rc=$?
+  echo "== refcheck rc $rc"
+fi
 echo "== hl3d stage END rc $rc $(date)"
 exit $rc

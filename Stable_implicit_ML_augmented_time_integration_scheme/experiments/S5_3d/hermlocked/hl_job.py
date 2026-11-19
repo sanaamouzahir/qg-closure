@@ -14,8 +14,8 @@ passed; no afterok chains):
                    the staged price root (cost_status), the V2 protocol reproduced (hl_v2price.reproduce)
   smoke     (GPU)  the same run again, in its own folder: Section 10 checks (records + lock) and the peak GPU memory
   campaign  (GPU)  the identity run FIRST (sweep TGV kappa0 0.1 N 73, all flags off == the stored run_1 record bit for
-                   bit: passes / pieces / steps CSVs without timing columns, row ledger, errors at T) -> the 52 runs
-                   (26 rungs x locked / control), longest first, caps from the smoke peak (sum <= 0.9 x card), done
+                   bit: passes / pieces / steps CSVs without timing columns, row ledger, errors at T) -> the 56 runs
+                   (28 rungs x locked / control), longest first, caps from the smoke peak (sum <= 0.9 x card), done
                    markers, resumable -> price (V2, no jax)
     python -B hl_job.py stage|ref|dry|smoke|campaign|price --hl HL [--run1 RUN1]"""
 import argparse
@@ -121,11 +121,15 @@ def run_env(hl):
 
 # ------------------------------------------------------------------------------------------------ stage
 def copy_checked(src, dst, log):
+    """copy src -> dst, sha256 source == copy.  A dst that already exists is NOT overwritten: identical bytes -> verified
+    (re-stage under a newer tree), different bytes -> not ok (STOP)"""
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     h0 = sha(src)
-    shutil.copy2(src, dst)
+    pre = os.path.exists(dst)
+    if not pre:
+        shutil.copy2(src, dst)
     h1 = sha(dst)
-    log.append(dict(src=src, dst=dst, sha256=h0, ok=(h0 == h1)))
+    log.append(dict(src=src, dst=dst, sha256=h0, ok=(h0 == h1), existed=pre))
     return h0 == h1
 
 
@@ -172,8 +176,13 @@ def stage(a, src_case=POOL_CASE, a8=A8_RECORD, rcs2=RCS2, run1=None):
     new, n = rewrite_setup(raw, src_case, P["cases"])
     if json.loads(new) != _swap(json.loads(raw), src_case, P["cases"]):           # belt and braces: only paths moved
         raise SystemExit("hl_job stage: the setup record rewrite changed more than the paths")
-    with open(os.path.join(dst_case, "setup.json"), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(new)
+    sp_ = os.path.join(dst_case, "setup.json")
+    if os.path.exists(sp_):                                    # re-stage: never overwritten; must be the same rewrite
+        if open(sp_, encoding="utf-8").read() != new:
+            raise SystemExit("hl_job stage: the staged setup record differs from this tree's rewrite (STOP)")
+    else:
+        with open(sp_, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(new)
     rec = json.loads(new)
     chk = dict(n_replaced=n, pool_left=("/orcd/pool" in new), case_json_sha=sha(rec["setup"]["files"]["case.json"]["path"]),
                start_sha=sha(rec["start"]["path"]), source_sha256=hashlib.sha256(raw.encode()).hexdigest(),
@@ -222,6 +231,14 @@ def ref_compare(new_rec, a8_rec):
     ok = (len(wa) == 292 and set(wa) == set(wn) and not bad and not disk and ra == rn and all(same.values()))
     return dict(ok=ok, n_listed=len(wa), n_rebuilt=len(wn), mismatched=bad[:20], n_mismatched=len(bad), disk_bad=disk[:20],
                 start_sha_a8=ra, start_sha_new=rn, fields_equal=same)
+
+
+def refcheck(a):
+    """re-stamp under a newer tree: the a8b44bab comparison of the EXISTING rebuilt reference only; never rebuilds"""
+    final = os.path.join(paths(a.hl)["ref_out"], "json", CAMP, "reference", "%s.json" % CASE)
+    if not os.path.exists(final):
+        raise SystemExit("hl_job refcheck: no rebuilt reference record %s (refcheck never rebuilds: STOP)" % final)
+    return ref(a)
 
 
 def ref(a):
@@ -462,7 +479,7 @@ def price(a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("stage", "ref", "dry", "smoke", "campaign", "price"))
+    ap.add_argument("cmd", choices=("stage", "ref", "refcheck", "dry", "smoke", "campaign", "price"))
     ap.add_argument("--hl", required=True)
     ap.add_argument("--run1", default=None)
     a = ap.parse_args(argv)
@@ -470,7 +487,7 @@ def main(argv=None):
         return stage(a, run1=a.run1)
     if a.cmd == "campaign" and not a.run1:
         raise SystemExit("campaign needs --run1 (the sweep's run_1: the identity inputs)")
-    return {"ref": ref, "dry": dry, "smoke": smoke, "campaign": campaign, "price": price}[a.cmd](a)
+    return {"ref": ref, "refcheck": refcheck, "dry": dry, "smoke": smoke, "campaign": campaign, "price": price}[a.cmd](a)
 
 
 if __name__ == "__main__":

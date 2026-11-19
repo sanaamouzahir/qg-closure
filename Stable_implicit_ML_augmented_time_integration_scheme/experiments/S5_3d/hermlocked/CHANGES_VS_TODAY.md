@@ -115,3 +115,13 @@ The recorded exact estimate equals, to the last bit, the e of the same first ste
 3. **Dry run (GPU):** 3 steps after the start. The price-key check uses the V2 report's rule and cost3d's rule; hfa_report.flat_run is run on the staged root; and the V2 protocol must be reproduced. The run is on the GPU because the price tables are per GPU model, so a CPU run cannot be priced by the production path.
 4. **Smoke (GPU):** the Section 10 record checks, the V2 price, and the measured peak memory.
 5. **Campaign (GPU):** the identity run first, alone. Then 52 runs, longest first. Caps are 1.8 × the smoke peak, Σ ≤ 0.9 × card, at most 10 processes. Then the V2 pricing (rcs.py's own quad_tables / cost_feq_q; it reproduces the published V2 HERM table, 12 of 12 numbers).
+
+## Two added rungs and the re-stamp (Sanaa, 18 Nov evening)
+
+- **Rungs N 284 and 310** are added (Sanaa: "about 290 and 315"; the sweep's cheapest HERM run sat in the 260 → 339 gap). There are now **56 runs**: 28 rungs × the locked and control arms.
+  - Both ladders the plan merges are geometric in Δt: the stored TGC ladder steps by a factor of 1.4, the spec list by √2.
+  - So the gap is split into three equal Δt ratios: N = round_half_up(260·(339/260)^(i/3)), i = 1 and 2, giving 284 and 310 (ratio 1.0925 per step).
+- **Re-stamp under a newer code tree** (`hl_cpu.slurm` with HL_RESTAGE=1):
+  - The old stamps (TREE_hl.txt, CODE_SHA256_hl.txt, STAGED_SHA256.txt, done/stage.json, done/ref_check.json) are moved to done/prev_tree_<old>/. They are kept, never overwritten.
+  - Stage re-verifies every staged file in place: identical bytes copy nothing, and a difference is a STOP.
+  - `hl_job.py refcheck` re-compares the existing rebuilt reference with a8b44bab, with all 292 sha256 required. It never rebuilds.

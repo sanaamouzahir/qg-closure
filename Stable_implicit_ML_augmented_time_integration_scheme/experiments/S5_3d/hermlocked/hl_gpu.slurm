@@ -7,7 +7,7 @@
 #SBATCH --signal=B:USR1@600
 #SBATCH --open-mode=append
 # hl_gpu.slurm -- hermLOCKED 3-D GPU steps, one per job (HL_MODE): ref (reference rebuild + sha check) | dry (price-key
-# dry run) | smoke | campaign (identity first, then the 52 runs, then the V2 pricing).  Header / stop path / environment /
+# dry run) | smoke | campaign (identity first, then the 56 runs, then the V2 pricing).  Header / stop path / environment /
 # watchdog OFF = r4.slurm (rules4, 18 Nov): USR1 + TERM -> the recorded child TERMed, bounded wait on that PID only,
 # requeue; resumable through HL/done markers.  Startup: tree == TREE_hl.txt and code sha == CODE_SHA256_hl.txt (both
 # written by the stage job), staged inputs sha, il2_env.sh (the rules4 HERM environment) with every input overridden to

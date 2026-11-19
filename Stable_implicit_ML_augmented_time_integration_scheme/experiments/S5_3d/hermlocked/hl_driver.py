@@ -51,6 +51,10 @@ CASE_WORDS = ("conduction-dominated Taylor-Green vortex, lambda(T) = 1.242 T^3, 
 SPEC_RUNGS = (73, 92, 116, 130, 147, 184, 220, 260, 368, 520, 736, 1040, 1470)
 # the stored HERM runs of TGC_64 (g10 job 28252585 and g10s job 28363683, the same 13 N; inventory addendum item 11)
 STORED_TGC_RUNGS = (57, 80, 112, 123, 157, 173, 242, 339, 474, 663, 929, 1300, 1821)
+# added by Sanaa (18 Nov evening): two rungs in the gap 260 -> 339 (the sweep's cheapest HERM run sat in it), "about 290
+# and 315".  Both ladders this plan merges are geometric in dt (TGC: x1.4; spec list: x sqrt 2), so the gap is split into
+# three equal dt ratios: N = round_half_up(260 (339/260)^(i/3)), i = 1, 2 -> 284, 310 (ratio 1.0925 per step)
+ADDED_RUNGS = (284, 310)
 # the Peclet-sweep rerun of the same case as PT5_64 (g10p, job 28922344): whether these count is Sanaa's ruling
 STORED_PT5_RUNGS = (61, 91, 183, 365, 730, 1460)
 SCHEME_FILES = ("integrators/scheme/rhem3.py", "integrators/scheme/rhem2.py", "integrators/scheme/hermlocked_rec.py",
@@ -95,6 +99,8 @@ def plan_rows(out_root, case=CASE, with_pt5=False):
         src.setdefault(n, []).append("stored HERM rung (TGC_64 g10 / g10s)")
     for n in SPEC_RUNGS:
         src.setdefault(n, []).append("spec 7.1 list")
+    for n in ADDED_RUNGS:
+        src.setdefault(n, []).append("added by Sanaa 18 Nov evening (gap 260 -> 339, geometric thirds)")
     pt5 = {}
     if with_pt5:
         for n in STORED_PT5_RUNGS:
