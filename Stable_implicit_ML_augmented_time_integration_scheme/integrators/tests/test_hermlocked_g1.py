@@ -850,6 +850,43 @@ def dry7_regression_feat():
               "cost as without them (%.12g = %.12g)" % (P.missing(a), P(a), P(b)), P.missing(a) == [] and P(a) == P(b))
 
 
+def real_ledger_keys():
+    """the REAL ledgers of dry7 job 29691850 (fixture fixtures/dry7_29691850_ledgers.json, fetched read-only from ORCD,
+    sha256 4e82aa1c...): every key the real HERM / HERMES paths charged is either priced or excluded by the WP rule, by
+    BOTH pricers (V2 + net for the Part I case, the WP pricer for the trained case; each needs its table: HL_V2_FETCH /
+    HL_WP_FETCH folders, else that half is skipped and said so)"""
+    import json as _j
+    import hl_v2price as V
+    fx = os.path.join(HERE, "fixtures", "dry7_29691850_ledgers.json")
+    d = _j.load(open(fx))
+    check("real ledgers fixture: 4 runs, both HERMES ledgers carry nn / feat / kappa (%s)" % sorted(d),
+          len(d) == 4 and all({"nn[b8x64_ep20]", "feat[pass_channels_g7]", "kappa"} <= set(v["ledger"])
+                              for k, v in d.items() if k.startswith("hermes")))
+    sys.path.insert(0, os.path.join(SI, "experiments", "S5_3d", "nn2_inloop1", "wp16"))
+    import wp_report as WR
+    pricers = []
+    if os.environ.get("HL_V2_FETCH"):
+        pricers.append(("V2 + net (Part I)", V.V2Price(os.path.join(os.environ["HL_V2_FETCH"], "TGC_64.json"),
+                                                       net_price=0.2964)))
+    if os.environ.get("HL_WP_FETCH"):
+        pricers.append(("WP (trained)", V.WPPrice(os.environ["HL_WP_FETCH"], "TGVL_64").bind(130)))
+    if not pricers:
+        print("SKIP real-ledger pricing: neither HL_V2_FETCH nor HL_WP_FETCH set")
+    for name, P in pricers:
+        for k, v in sorted(d.items()):
+            led = v["ledger"]
+            miss = P.missing(led)
+            cost = P(led) if not miss else None
+            st = (v["ledger_by_comp"] or {}).get("start") or {}
+            rc = P.run_cost(led, st) if not miss else None
+            # every key is priced, a net call, an info key, or excluded by the WP rule -- none silently dropped
+            _t, wmiss, _nn, wexcl = WR.price_other(V.flat(led), dict(WR.price_keys(P.T)[0]) if hasattr(P, "T") and
+                                                    "main" in getattr(P, "T", {}) else {"f": 1.0})
+            check("real ledger %s priced by %s: missing %s, price %s, headline (start excluded) %s" % (
+                k, name, miss, None if cost is None else round(cost, 3), None if rc is None else round(rc, 3)),
+                not miss and cost is not None and rc is not None and math.isfinite(rc) and rc > 0)
+
+
 def main():
     TH.copy_check()                                      # 3.1 (b)
     TH.flags_off()                                       # 3.1 (a)
@@ -876,6 +913,7 @@ def main():
     ruling7_units()
     dry7_regressions()
     dry7_regression_feat()
+    real_ledger_keys()
     nf = [n for n, ok in TP.OK if not ok]
     print("test_hermlocked_g1: %d/%d %s" % (len(TP.OK) - len(nf), len(TP.OK), "OK" if not nf else "FAILED: %s" % nf))
     return 0 if not nf else 1
