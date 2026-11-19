@@ -23,6 +23,13 @@ WHAT IS LOCKED
                         (rhem3.py:2265-2296: replace u_P if inadmissible or |u_P - u_n| > 3 |u_n - u_(n-1)| + 0.5 |u_n|;
                         replacement 2 u_n - u_(n-1) if admissible, else u_n; no quintic fallback is reachable because
                         free_pred is False).  Set on the instance (o['pred'] is read per step at rhem3.py:2232 only)
+    'no_quintic'        (Sanaa 18 Nov evening, as 1-D ruling 5) u_Q is NOT formed and NOT charged: rhem3 forms it on every
+                        full step (rhem3.py:2237-2240: 5 axpy + 1 scale in component 'pred', then the quintic kernel) even
+                        when the predictor is rational, and under stop_v3 + the rational predictor nothing reads it (the
+                        retry that would, rhem3.py:2570-2578, is unreachable: v3 returns at 2531-2539).  Instance wrappers
+                        (install_no_quintic): armed at each full-step attempt, the first two charges of component 'pred'
+                        must be exactly (axpy x5, scale x1) -- swallowed -- and the next quintic kernel call returns None
+                        without computing.  Requires predictor_rational (a quintic predictor needs u_Q).
   FLAGS_TODAY (all False) = today's g10p bit for bit; FLAGS_LOCKED (all True) = hermLOCKED.
 
 PIECE DEPTH (checked, no change): today a failed piece is halved with depth <= 4 (rhem3.py:1695-1705): depth 0 = dt/2, ...,
@@ -47,7 +54,7 @@ BUDGET = 19                      # B of the exit rule
 START_TOL_LOCKED = 3.0e-10       # start-ramp sub-step accept (today START_TOL_1D = 1e-7)
 EST_W = 0.3                      # 3/10 = EWom[0] (rhem3 HEM3["EWom"])
 MAX_DEPTH = 4                    # rhem3._onestep_1d: depth >= 4 -> StepFail (depth 4 = dt/32): unchanged
-FLAGS = ("exit_rule", "start_tol", "exact_est_record", "predictor_rational")
+FLAGS = ("exit_rule", "start_tol", "exact_est_record", "predictor_rational", "no_quintic")
 FLAGS_TODAY = {k: False for k in FLAGS}
 FLAGS_LOCKED = {k: True for k in FLAGS}
 R4_RULES_COMMIT = "631b422c"     # the 4-arm job's commit (cs-20261116) the exit-rule code below is copied from
@@ -233,7 +240,54 @@ def check_flags(flags):
     fl = dict(FLAGS_LOCKED if flags is None else flags)
     if set(fl) != set(FLAGS) or not all(isinstance(v, bool) for v in fl.values()):
         raise ValueError("hermLOCKED flags must be exactly %s (bool): got %s" % (FLAGS, fl))
+    if fl["no_quintic"] and not fl["predictor_rational"]:
+        raise ValueError("hermLOCKED: no_quintic needs predictor_rational (a quintic predictor reads u_Q)")
     return fl
+
+
+# ---------------------------------------------------------------------------------------------------- no_quintic
+QUINTIC_CHARGES = (("axpy", 5), ("scale", 1))           # rhem3.py:2238-2239, component 'pred', before the kernel (2240)
+
+
+def install_no_quintic(sch):
+    """u_Q not formed, not charged (see FLAGS).  Every full-step attempt (rhem3._step_body) arms the skip; inside it the
+    first two ledger charges of component 'pred' must be QUINTIC_CHARGES in order (else AssertionError: the code is not
+    the one this wrapper was written for) and are swallowed; the next quintic kernel call returns None.  Records:
+    sch.hl_noq = {'attempts', 'skipped'}"""
+    if getattr(sch, "hl_noq", None) is not None:
+        return sch
+    st = sch.hl_noq = dict(attempts=0, skipped=0, _armed=0, _kern=False)
+    v0, b0, k0 = sch._V, sch._step_body, sch._kern["quintic"]
+
+    def _V(kind, n, k=1):
+        if st["_armed"] and sch.led._comp[-1] == "pred" and not sch.led._sticky:
+            want = QUINTIC_CHARGES[len(QUINTIC_CHARGES) - st["_armed"]]
+            if (kind, int(k)) != want:
+                raise AssertionError("no_quintic: expected the quintic charge %s, got %s" % (want, (kind, k)))
+            st["_armed"] -= 1
+            if st["_armed"] == 0:
+                st["_kern"] = True
+            return None
+        return v0(kind, n, k)
+
+    def quintic(*a, **kw):
+        if st["_kern"]:
+            st["_kern"] = False
+            st["skipped"] += 1
+            return None
+        return k0(*a, **kw)
+
+    def _step_body(S, h, tight):
+        st["attempts"] += 1
+        st["_armed"], st["_kern"] = len(QUINTIC_CHARGES), False
+        try:
+            return b0(S, h, tight)
+        finally:
+            st["_armed"], st["_kern"] = 0, False
+    sch._V = _V
+    sch._kern["quintic"] = quintic
+    sch._step_body = _step_body
+    return sch
 
 
 def scheme_options(flags=None, **opts):
@@ -269,6 +323,8 @@ def install(sch, flags=None):
         install_exit_rule(sch, BUDGET, act=True)
     if fl["exact_est_record"]:
         install_exact_est_record(sch)
+    if fl["no_quintic"]:
+        install_no_quintic(sch)
     if fl["predictor_rational"]:
         if sch.o.get("pred") not in ("quintic", "rational"):
             raise ValueError("hermLOCKED predictor_rational: unexpected pred %r" % sch.o.get("pred"))
@@ -280,6 +336,7 @@ def install(sch, flags=None):
                        start_tol=float(sch.floor_knobs["start_tol"]), exit_rule_source="r4_rules.py@" + R4_RULES_COMMIT,
                        exit_target=("clipped: max(tau nu, theta e_ref / fac_g7(q)) (R1, 18 Nov)" if fl["exit_rule"] else None),
                        exit_members="full steps only", max_depth=MAX_DEPTH,
+                       no_quintic=bool(fl["no_quintic"]),
                        predictor=("rational on every full step (ruling 5)" if fl["predictor_rational"] else
                                   "quintic; rational on the first step after the start (today)"))
     sch.hl_installed = True

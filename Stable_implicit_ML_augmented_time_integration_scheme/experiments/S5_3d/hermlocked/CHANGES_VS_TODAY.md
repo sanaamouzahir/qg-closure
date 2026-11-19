@@ -62,6 +62,7 @@ reproduces rhem3 g10p bit for bit (test (2)).
 | Start tolerance 1e-7 → 3e-10 | `start_tol` | yes |
 | Exact estimate recorded | `exact_est_record` | yes (not used, not charged) |
 | Rational predictor on every full step (ruling 5, 18 Nov evening) | `predictor_rational` | yes |
+| u_Q not formed and not charged (Sanaa, 18 Nov evening, as 1-D ruling 5) | `no_quintic` | yes |
 
 No other rule differs. No STOP.
 
@@ -83,7 +84,7 @@ Until eda35cef the 3-D exit rule used the 4-arm job's target θ·e_ref·(1 − q
 
 ## The differences from today are exactly the listed changes
 
-Listed: the exit rule with the clipped target (flag `exit_rule`), the start tolerance 3e-10 (flag `start_tol`), the exact estimate recorded (flag `exact_est_record`, not used, not charged), the rational predictor on every full step (flag `predictor_rational`, ruling 5); plus the record-only additions above. All flags off reproduces rhem3 g10p bit for bit (test_hermlocked (2), rerun in test_hermlocked_g1); the records change no state, counter or ledger entry (test_hermlocked_g1 3.2).
+Listed: the exit rule with the clipped target (flag `exit_rule`), the start tolerance 3e-10 (flag `start_tol`), the exact estimate recorded (flag `exact_est_record`, not used, not charged), the rational predictor on every full step (flag `predictor_rational`, ruling 5), u_Q not formed and not charged (flag `no_quintic`); plus the record-only additions above. All flags off reproduces rhem3 g10p bit for bit (test_hermlocked (2), rerun in test_hermlocked_g1); the records change no state, counter or ledger entry (test_hermlocked_g1 3.2).
 
 ## Tests
 
@@ -125,3 +126,17 @@ The recorded exact estimate equals, to the last bit, the e of the same first ste
   - The old stamps (TREE_hl.txt, CODE_SHA256_hl.txt, STAGED_SHA256.txt, done/stage.json, done/ref_check.json) are moved to done/prev_tree_<old>/. They are kept, never overwritten.
   - Stage re-verifies every staged file in place: identical bytes copy nothing, and a difference is a STOP.
   - `hl_job.py refcheck` re-compares the existing rebuilt reference with a8b44bab, with all 292 sha256 required. It never rebuilds.
+
+## no_quintic (Sanaa, 18 Nov evening, as 1-D ruling 5)
+
+- Today, rhem3 forms u_Q on every full step, even when the predictor is rational (rhem3.py:2237-2240): it charges 5 axpy + 1 scale in component `pred`, then calls the quintic kernel.
+- Under stop rule v3 with the rational predictor, nothing reads u_Q. The retry that would read it (rhem3.py:2570-2578) is unreachable, because v3 returns at 2531-2539.
+- Flag `no_quintic` (hermlocked.py `install_no_quintic`, instance wrappers, rhem3 untouched):
+  - each full-step attempt arms the skip;
+  - the first two charges of component `pred` must be exactly (axpy × 5, scale × 1), in that order, or an AssertionError is raised; they are swallowed;
+  - the next quintic kernel call returns None and computes nothing.
+- The flag requires `predictor_rational`, and the all-on set includes it.
+- Test (test_hermlocked_g1), with predictor_rational on, flag on against flag off, with and without records and forced rejections:
+  - states, counters, e_log, pass sequences, pieces and exact estimates are bit-identical;
+  - the ledger differs by exactly 5 axpy + 1 scale in `pred` per full-step attempt.
+- The predictor ledger keys listed for ruling 5 above therefore lose those 6 vector operations per step.

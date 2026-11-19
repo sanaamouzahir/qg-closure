@@ -254,9 +254,9 @@ def driver_refusals():
     try:
         cases = [(["run", "--case", "TGC_64", "--N", "73", "--arm", "locked", "--out-root", tmp, "--preset", "g10"], "preset g10"),
                  (["run", "--case", "TGC_64", "--N", "73", "--arm", "locked", "--out-root", tmp, "--flags",
-                   '{"exit_rule": true, "start_tol": false, "exact_est_record": true, "predictor_rational": true}'], "mixed flags"),
+                   '{"exit_rule": true, "start_tol": false, "exact_est_record": true, "predictor_rational": true, "no_quintic": true}'], "mixed flags"),
                  (["run", "--case", "TGC_64", "--N", "73", "--arm", "control", "--out-root", tmp, "--flags",
-                   '{"exit_rule": true, "start_tol": true, "exact_est_record": true, "predictor_rational": true}'], "all-on flags on the control arm"),
+                   '{"exit_rule": true, "start_tol": true, "exact_est_record": true, "predictor_rational": true, "no_quintic": true}'], "all-on flags on the control arm"),
                  (["run", "--case", "TGC_64", "--N", "73", "--arm", "hermes", "--out-root", tmp], "unknown arm"),
                  (["run", "--case", "KHr_64", "--N", "73", "--arm", "locked", "--out-root", tmp], "another case")]
         res = [(why, D.main(argv)) for argv, why in cases]
@@ -269,7 +269,7 @@ def driver_refusals():
         check("3.3 driver refuses a run folder that already holds records (nothing overwritten): rc %s" % rc, rc == 2)
         check("3.3 flags_of: locked = all on, control = all off; explicit all-on accepted on locked",
               D.flags_of("locked") == HL.FLAGS_LOCKED and D.flags_of("control") == HL.FLAGS_TODAY and
-              D.flags_of("locked", '{"exit_rule": true, "start_tol": true, "exact_est_record": true, "predictor_rational": true}') == HL.FLAGS_LOCKED)
+              D.flags_of("locked", '{"exit_rule": true, "start_tol": true, "exact_est_record": true, "predictor_rational": true, "no_quintic": true}') == HL.FLAGS_LOCKED)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -368,6 +368,39 @@ def predictor_flag():
                                                          **dict(R3.RULES_G7)).o["pred"]),
           HL.FLAGS_LOCKED["predictor_rational"] and s.o["pred"] == "rational" and refused and
           HL.make(__import__("test_bn").ToyProb(), HL.FLAGS_TODAY, **dict(R3.RULES_G7)).o["pred"] == "quintic")
+
+
+def no_quintic_flag():
+    """no_quintic (Sanaa 18 Nov evening): with predictor_rational on, the flag changes nothing but the ledger, by exactly
+    5 axpy + 1 scale (component 'pred') per full-step attempt"""
+    off = dict(HL.FLAGS_LOCKED, no_quintic=False)
+    for rej, dt in TP.RUNS:
+        for rec in (False, True):
+            a = TP.march(factory(off, rec), G10P, dt, reject=rej)
+            x = TP.march(factory(HL.FLAGS_LOCKED, rec), G10P, dt, reject=rej)
+            sa, sx = a[0], x[0]
+            st_ok = TP.np.array_equal(TP.np.asarray(a[1]["u"]), TP.np.asarray(x[1]["u"])) and \
+                len(a[2].acc) == len(x[2].acc) and all(p[1] == q[1] and TP.np.array_equal(p[2], q[2])
+                                                       for p, q in zip(a[2].acc, x[2].acc))
+            rest = (dict(sa.cnt.d) == dict(sx.cnt.d) and sa.e_log == sx.e_log and sa.v3cnt == sx.v3cnt and
+                    a[2].att == x[2].att and TP.pieces(sa) == TP.pieces(sx) and sa.hl_est_log == sx.hl_est_log)
+            la, lx = sa.led.counts, sx.led.counts
+            diff = {k: la.get(k, 0) - lx.get(k, 0) for k in set(la) | set(lx) if la.get(k, 0) != lx.get(k, 0)}
+            A = sx.hl_noq["attempts"]
+            n = 24
+            want = {("pred", "axpy[n=%d]" % n): 5 * A, ("pred", "scale[n=%d]" % n): A}
+            check("no_quintic (records %s, reject %s, dt %s): states bit-identical (%s); counters / e_log / passes / pieces "
+                  "/ exact estimates identical (%s); ledger difference = 5 axpy + 1 scale x %d attempts (%s): %s" % (
+                      rec, list(rej), dt, st_ok, rest, A, diff == want, sorted(diff.items())),
+                  st_ok and rest and diff == want and A == sx.hl_noq["skipped"] and A > 0)
+    try:
+        HL.check_flags(dict(HL.FLAGS_TODAY, no_quintic=True))
+        refused = False
+    except ValueError:
+        refused = True
+    check("no_quintic: in FLAGS_LOCKED (%s); refused without predictor_rational (%s)" % (HL.FLAGS_LOCKED["no_quintic"],
+                                                                                         refused),
+          HL.FLAGS_LOCKED["no_quintic"] and refused)
 
 
 # ------------------------------------------------------------------------------------------------ the job steps
@@ -552,6 +585,7 @@ def main():
     driver_plan()
     driver_tables()
     predictor_flag()                                     # ruling 5
+    no_quintic_flag()                                    # no_quintic (18 Nov evening)
     export_roundtrip()                                   # the job steps
     job_units()
     job_stage()
