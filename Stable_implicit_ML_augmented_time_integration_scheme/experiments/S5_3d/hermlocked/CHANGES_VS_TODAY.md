@@ -69,7 +69,7 @@ No other rule differs. No STOP.
 Until eda35cef the 3-D exit rule used the 4-arm job's target θ·e_ref·(1 − q)/q with the unclipped q. Ruling R1 (campaigns spec v2, 3.1): both codes use the clipped F. hermlocked.py `exit_target` now returns `exit_target_table` = max(τν, θ·e_ref/fac_g7(q)), the same formula as 1-D `hermlocked.exit_target` (test: bit-equal T, equal j and verdict on 2,700 points against the 1-D code at 60e071a3).
 
 - For 0.98 < q < 1 the clipped T is larger (fewer passes predicted): at q = 0.99 it is θe_ref/49 against 0.0101·θe_ref.
-- For q ≤ 0.98 the two are the same number in exact arithmetic but **not always to the last bit**: θe_ref/(q/(1−q)) and θe_ref·(1−q)/q round differently, at most 2 ulp apart (1,463 of 4,116 grid targets differ). j and the verdict were identical at every grid point. Spec 3.1 asks for equality "to the last bit"; that check fails as written. **This is a STOP for Sanaa** (the spec's formula and its last-bit test cannot both hold; choosing either form is her ruling).
+- For q ≤ 0.98 the two are the same number in exact arithmetic but **not always to the last bit**: θe_ref/(q/(1−q)) and θe_ref·(1−q)/q round differently, at most 2 ulp apart (1,463 of 4,116 grid targets differ). j and the verdict were identical at every grid point. Spec 3.1 asked for equality "to the last bit"; that cannot hold (the G1 STOP). **Ruling (Sanaa, 18 Nov evening): keep θ·e_ref/fac_g7(q) (the 1-D form, as implemented); test 3.1(d) is "within 2 ulp of the 4-arm target, with identical j and verdict at every grid point"** — it passes (≤ 2 ulp; 0 j differences over 16,464; 0 verdict differences over 296,352).
 - Measured effect on stored records (4.1): 0 flipped verdicts over 2,535 exit tests with 0.98 < q < 1.
 
 ## Record-only additions (R2, spec 3.2)
@@ -78,7 +78,7 @@ Until eda35cef the 3-D exit rule used the 4-arm job's target θ·e_ref·(1 − q
 
 ## Run driver (spec 3.3)
 
-`experiments/S5_3d/hermlocked/hl_driver.py` (+ `hl_tables.py`, `section9.py`): the production path (wp_solver → nof → hfa / march3) with the Part I case wired as ltj job 'hl', `patch_nof_core` with the arm's flags, the recorder, and the Section 9 files written after the run. Refuses a preset other than g10p, any flag set other than all on (arm locked) or all off (arm control), another case, and a run folder that already has records. Writes the plan row before any import. The plan table (`plan_TGC_64.csv`): 26 rungs × 2 arms = 52 rows, + 12 PT5_64 rows marked conditional = 64. Not executed beyond unit tests (the dry run is Section 5).
+`experiments/S5_3d/hermlocked/hl_driver.py` (+ `hl_tables.py`, `section9.py`): the production path (wp_solver → nof → hfa / march3) with the Part I case wired as ltj job 'hl', `patch_nof_core` with the arm's flags, the recorder, and the Section 9 files written after the run. Refuses a preset other than g10p, any flag set other than all on (arm locked) or all off (arm control), another case, and a run folder that already has records. Writes the plan row before any import. The plan table (`plan_TGC_64.csv`): 32 rungs × 2 arms = 64 rows (rulings 18 Nov evening: the 6 PT5_64 rungs are included; the 7.2 control arm is triggered, item 11 marks the stored runs invalid). B stays 19 (R7). Not executed beyond unit tests (the dry run is Section 5).
 
 ## The differences from today are exactly the listed changes
 
@@ -86,7 +86,7 @@ Listed: the exit rule with the clipped target (flag `exit_rule`), the start tole
 
 ## Tests
 
-`integrators/tests/test_hermlocked.py`: 49/49 pass on the laptop (48 at eda35cef; the copy check now excludes the target, and one check of the clipped target was added). `integrators/tests/test_hermlocked_g1.py`: 56/57; the one failure is the strict last-bit check of spec 3.1(d) (STOP above). It uses the 24-point numpy toy marched by the
+`integrators/tests/test_hermlocked.py`: 49/49 pass on the laptop (48 at eda35cef; the copy check now excludes the target, and one check of the clipped target was added). `integrators/tests/test_hermlocked_g1.py`: 57/57 (3.1(d) as amended by the 18 Nov evening ruling; 56/57 at fd7febf4 under the strict form). It uses the 24-point numpy toy marched by the
 production march3. It covers:
 - the copy of the exit-rule code;
 - the pure formulas;

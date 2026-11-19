@@ -1,6 +1,6 @@
 """hl_driver.py -- the hermLOCKED 3-D run driver (campaigns spec v2 3.3).  New file; no existing file is edited.
 
-    python -B hl_driver.py plan --out-root R [--with-pt5]              the plan table (no jax, no run): plan.csv
+    python -B hl_driver.py plan --out-root R [--without-pt5]           the plan table (no jax, no run): plan.csv
     <jax py> -B hl_driver.py run --case TGC_64 --N n --arm locked|control --out-root R [--max-steps k]
                                  [--preset g10p] [--flags JSON]
 
@@ -85,7 +85,7 @@ def run_folder(out_root, arm, case, N):
     return os.path.join(out_root, arm, case, "N%04d" % int(N), "plain")
 
 
-def plan_rows(out_root, case=CASE, with_pt5=False):
+def plan_rows(out_root, case=CASE, with_pt5=True):
     """the plan table of spec 7.1 (arm locked) and 7.2 (arm control, conditional).  with_pt5: the PT5_64 g10p rungs are
     listed as rows whose condition names the pending ruling (they are never silently included)"""
     src = {}
@@ -102,11 +102,9 @@ def plan_rows(out_root, case=CASE, with_pt5=False):
         for n in sorted(set(src) | set(pt5)):
             cond = []
             if arm == "control":
-                cond.append("conditional: 7.2 (run only if the inventory marks the stored HERM runs invalid or absent; "
-                            "item 11 marks them invalid -> triggered, pending Sanaa's G1 confirmation)")
+                cond.append("7.2 triggered: inventory item 11 marks the stored HERM runs invalid (Sanaa, 18 Nov evening)")
             if n in pt5 and n not in src:
-                cond.append("conditional: PT5_64 rung (counts only if Sanaa rules that the Peclet-sweep rerun is a "
-                            "stored Part I HERM run of this case)")
+                cond.append("PT5_64 rung included (Sanaa's ruling, 18 Nov evening)")
             rows.append(dict(case=case, rung=n, arm=arm, output_folder=run_folder("<out_root>", arm, case, n).replace(
                 os.sep, "/"), condition="; ".join(cond) or "always",
                 source="; ".join(src.get(n, []) + ([pt5[n]] if n in pt5 else []))))
@@ -299,7 +297,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan")
     p.add_argument("--out-root", required=True)
-    p.add_argument("--with-pt5", action="store_true")
+    p.add_argument("--without-pt5", action="store_true", help="the 52-row table (before the 18 Nov evening ruling)")
     p.add_argument("--file", default=None)
     r = sp.add_parser("run")
     r.add_argument("--case", required=True)
@@ -312,7 +310,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         if a.cmd == "plan":
-            rows = plan_rows(a.out_root, with_pt5=a.with_pt5)
+            rows = plan_rows(a.out_root, with_pt5=not a.without_pt5)
             print(write_plan(a.file or os.path.join(a.out_root, "plan.csv"), rows), len(rows))
             return 0
         return run(a)

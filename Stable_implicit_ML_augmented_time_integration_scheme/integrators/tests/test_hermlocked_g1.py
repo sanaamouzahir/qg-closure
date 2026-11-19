@@ -5,8 +5,8 @@
   (b) verbatim copy of r4_rules.py kept except the target           (test_hermlocked.copy_check, rerun here)
   (c) 3-D and 1-D target and j agree on a grid of rates in (0, 1], with and without e_ref, three |d_k| sizes; the 1-D
       functions are those of branch hermlocked-1d-20261118 at 60e071a3 (git show, exec of the pure functions only)
-  (d) for rates <= 0.98 the new target equals the 4-arm target TO THE LAST BIT (strict, as the spec writes it), plus the
-      size of any difference (ulp) and whether j / the verdict ever differ
+  (d) as amended by Sanaa (18 Nov evening): for rates <= 0.98 the new target is within 2 ulp of the 4-arm target, with
+      identical j and verdict at every grid point
 3.2 R2: records on == records off bit for bit (states, counters, ledger, e_log, v3 counters, pass sequences, pieces,
     accepted states, floor knobs, exact-estimate log, start log, pass_hook stream), flags all on / all off / exit acting,
     with and without forced rejections; the records agree with the scheme's own counters; GMRES statistics.
@@ -103,7 +103,7 @@ def cross_code():
 
 def last_bit():
     qs = [q for q in grid_rates() if q <= 0.98] + [k / 997.0 for k in range(1, 978)]
-    diff, ulp_max, jd, n = 0, 0.0, 0, 0
+    diff, ulp_max, jd, n, vd, nv = 0, 0.0, 0, 0, 0, 0
     for e_ref in (1.0, 2.3e-7, 7.7e-11):
         for q in qs:
             a = HL.exit_target(1e-300, e_ref, q, HL.THETA)
@@ -113,14 +113,21 @@ def last_bit():
                 diff += 1
                 ulp_max = max(ulp_max, abs(a - b) / math.ulp(b))
             for nd in (1e-12, 3.1e-8, 4.7e-3, 1.0):
-                if HL.passes_needed(nd, q, max(3e-10, a)) != HL.passes_needed(nd, q, max(3e-10, b)):
+                ja = HL.passes_needed(nd, q, max(3e-10, a))
+                jb = HL.passes_needed(nd, q, max(3e-10, b))
+                if ja != jb:
                     jd += 1
-    # spec 3.1 (d), as written: equal to the last bit.  theta e_ref / (q / (1 - q)) and theta e_ref (1 - q) / q round
-    # differently in floating point; this check is reported as written (a FAIL here is a STOP for Sanaa, not a bug fix)
-    check("3.1(d) STRICT (spec as written): new target == 4-arm target to the last bit for q <= 0.98: %d of %d targets "
-          "differ (at most %.0f ulp)" % (diff, n, ulp_max), diff == 0)
-    check("3.1(d) size of the difference: at most 2 ulp (%.0f), and j identical at every point (%d j differences over "
-          "%d)" % (ulp_max, jd, 4 * n), ulp_max <= 2 and jd == 0)
+                for k in range(2, 20):                   # the verdict k + j > 19 at every k the rule tests
+                    nv += 1
+                    if (k + ja > HL.BUDGET) != (k + jb > HL.BUDGET):
+                        vd += 1
+    # spec 3.1 (d) AS AMENDED by Sanaa's ruling (18 Nov evening): theta e_ref / fac_g7(q) (the 1-D form) is kept; the
+    # test is "within 2 ulp of the 4-arm target, with identical j and verdict at every grid point" (the strict last-bit
+    # form cannot hold: theta e_ref / (q / (1 - q)) and theta e_ref (1 - q) / q round differently)
+    check("3.1(d) (ruling 18 Nov) new target within 2 ulp of the 4-arm target for q <= 0.98: %d of %d targets differ in "
+          "the last bits, at most %.0f ulp" % (diff, n, ulp_max), ulp_max <= 2)
+    check("3.1(d) (ruling 18 Nov) identical j (%d differences over %d) and identical verdict k + j > 19 at k = 2..19 (%d "
+          "differences over %d) at every grid point" % (jd, 4 * n, vd, nv), jd == 0 and vd == 0 and nv > 0)
 
 
 # ------------------------------------------------------------------------------------------------ 3.2
@@ -270,20 +277,23 @@ def driver_refusals():
 def driver_plan():
     tmp = tempfile.mkdtemp(prefix="hl_plan_")
     try:
-        rows = D.plan_rows("R")
-        rows5 = D.plan_rows("R", with_pt5=True)
+        rows = D.plan_rows("R", with_pt5=False)
+        rows5 = D.plan_rows("R")
         p = D.write_plan(os.path.join(tmp, "plan.csv"), rows5)
         hdr = next(csv.reader(open(p, encoding="utf-8")))
         Ns = sorted(set(r["rung"] for r in rows))
         want = sorted(set(D.STORED_TGC_RUNGS) | set(D.SPEC_RUNGS))
-        ctl = [r for r in rows if r["arm"] == "control"]
+        want5 = sorted(set(want) | set(D.STORED_PT5_RUNGS))
+        ctl = [r for r in rows5 if r["arm"] == "control"]
         pt5 = [r for r in rows5 if r["rung"] in D.STORED_PT5_RUNGS]
-        check("3.3 plan: %d rows without PT5 (26 rungs x 2 arms), %d with PT5 (32 x 2); rungs = stored TGC + spec list; "
-              "every control row conditional (7.2); every PT5 row conditional; columns %s" % (len(rows), len(rows5), hdr),
+        check("3.3 plan (rulings 18 Nov evening): %d rows = 32 rungs x 2 arms (PT5_64 included; %d without); rungs = "
+              "stored TGC + PT5 + spec list; every control row names 7.2 triggered; every PT5 row names its ruling; "
+              "columns %s" % (len(rows5), len(rows), hdr),
               len(rows) == 52 and len(rows5) == 64 and Ns == want and len(want) == 26 and
-              all(r["condition"].startswith("conditional: 7.2") for r in ctl) and
-              all("PT5_64 rung" in r["condition"] for r in pt5) and tuple(hdr) == S9.names(S9.PLAN) and
-              all(r["condition"] == "always" for r in rows if r["arm"] == "locked"))
+              sorted(set(r["rung"] for r in rows5)) == want5 and len(want5) == 32 and
+              all(r["condition"].startswith("7.2 triggered") for r in ctl) and
+              all("PT5_64 rung included" in r["condition"] for r in pt5) and tuple(hdr) == S9.names(S9.PLAN) and
+              all(r["condition"] == "always" for r in rows5 if r["arm"] == "locked" and r["rung"] not in D.STORED_PT5_RUNGS))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

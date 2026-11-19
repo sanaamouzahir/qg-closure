@@ -169,7 +169,7 @@ PLAN = (
     ("rung", "N"),
     ("arm", "locked (all flags on) | control (all flags off, today's g10p)"),
     ("output_folder", "the run folder (relative to the campaign output root)"),
-    ("condition", "always | conditional: 7.2, run only if the inventory marks the stored HERM runs invalid or absent"),
+    ("condition", "always, or the ruling that puts the row in the job (control arm: 7.2 triggered; PT5_64 rungs: included)"),
     ("source", "why this rung: stored HERM rung | spec 7.1 list | both"),
 )
 
