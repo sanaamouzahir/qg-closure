@@ -791,6 +791,45 @@ def ruling7_units():
           not failed and "predictor_rational_every_full_step" not in s10)
 
 
+def dry7_regressions():
+    """dry7 job 29681441: (1) nzm rebinds rhem3.RHEM3 to its installing subclass (nzm.py:239) while rhem5.RHEM5 keeps the
+    ORIGINAL RHEM3 in its MRO -> isinstance(sch, R3.RHEM3) was False and hermlocked.install refused every HERMES scheme;
+    (2) the trained case skipped wire_case, so the production module folders were never on sys.path"""
+    import inspect
+    import test_rhem5_gate as T5
+    from integrators.scheme import rhem5 as R5
+    orig = R3.RHEM3
+    NZ = type("RHEM3", (orig,), {"__module__": "nzm_simulated"})     # what nzm installs (nzm.py:231-239)
+    try:
+        R3.RHEM3 = NZ
+        old_refuses = not isinstance(R5.RHEM5.__new__(R5.RHEM5), R3.RHEM3)
+        s, _r, _t, calls = TP.march(fac7(R5.RHEM5, HL.FLAGSETS["lock6"], True, rec=True), dict(H5), 0.25,
+                                    net=TP.StubNet(), corr=T5.NETS[1][1])
+        ok = bool(s.hl_installed and s.hl_rec.steps and s.hl_tags["pass_net"] == "RHEM5")
+        n_exit = len([e for e in s.hl_rec.exit_tests if e["exit_rule_on"]])
+    finally:
+        R3.RHEM3 = orig
+    check("dry7 regression (1): with rhem3.RHEM3 rebound as nzm does, the old isinstance check refuses a RHEM5 (%s); "
+          "hermlocked + records now install and run on HERMES (%s; %d steps, %d exit tests = scheme %d)" % (
+              old_refuses, ok, len(s.hl_rec.steps), n_exit, s.v3cnt.get("r4_exit_tests", 0)),
+          old_refuses and ok and n_exit == s.v3cnt.get("r4_exit_tests", 0))
+    keep = list(sys.path)
+    try:
+        for parts in D.CODE_DIRS:
+            d_ = os.path.join(D.S5, *parts)
+            while d_ in sys.path:
+                sys.path.remove(d_)
+        D.code_paths()
+        have = all(os.path.join(D.S5, *parts) in sys.path for parts in D.CODE_DIRS)
+    finally:
+        sys.path[:] = keep
+    src = inspect.getsource(D.run)
+    i_cp, i_who = src.find("code_paths()"), src.find('if who == "HERMES":')
+    check("dry7 regression (2): code_paths() puts nof / il_gen / wp16 / cs16 / ltj on sys.path (%s) and run() calls it for "
+          "every case before the HERMES / wiring branches (%s)" % (have, 0 <= i_cp < i_who),
+          have and 0 <= i_cp < i_who and ("wp16",) == tuple(p[1] for p in D.CODE_DIRS if p[1] == "wp16"))
+
+
 def main():
     TH.copy_check()                                      # 3.1 (b)
     TH.flags_off()                                       # 3.1 (a)
@@ -815,6 +854,7 @@ def main():
     gate_i()                                             # ruling 7 gate (i)
     hermes_on_lock()
     ruling7_units()
+    dry7_regressions()
     nf = [n for n, ok in TP.OK if not ok]
     print("test_hermlocked_g1: %d/%d %s" % (len(TP.OK) - len(nf), len(TP.OK), "OK" if not nf else "FAILED: %s" % nf))
     return 0 if not nf else 1

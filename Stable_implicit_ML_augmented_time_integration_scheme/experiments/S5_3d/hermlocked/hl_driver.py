@@ -234,13 +234,22 @@ def provenance(flags, arm, env=None):
 
 
 # ---------------------------------------------------------------------------------------------------- the run (ORCD)
-def wire_case(case):
-    """ltj job 'hl' = the Part I case through ljc's setup records (as cs_wire.wire does for the sweep cases)"""
-    for d in (os.path.join(S5, "nn2_netonoff", "code"), os.path.join(S5, "nn2_inloop1", "code"),
-              os.path.join(S5, "nn2_inloop1", "wp16"), os.path.join(S5, "nn2_inloop1", "cs16"),
-              os.path.join(S5, "lean_two_jobs", "code")):
+CODE_DIRS = (("nn2_netonoff", "code"), ("nn2_inloop1", "code"), ("nn2_inloop1", "wp16"), ("nn2_inloop1", "cs16"),
+             ("lean_two_jobs", "code"))
+
+
+def code_paths():
+    """the production modules' folders on sys.path (nof / nof_core, il_gen, wp_solver, cs16, ltj / ljc): for EVERY case
+    (dry7 job 29681441: the trained case skipped wire_case and so never had them -> ModuleNotFoundError nof_core)"""
+    for parts in CODE_DIRS:
+        d = os.path.join(S5, *parts)
         if d not in sys.path:
             sys.path.insert(1, d)
+
+
+def wire_case(case):
+    """ltj job 'hl' = the Part I case through ljc's setup records (as cs_wire.wire does for the sweep cases)"""
+    code_paths()
     import ltj as L
     import ljc
     L.JOBS["hl"] = dict(cases=(case,), arms=(), new=True, ident={}, words="hermLOCKED 3-D Part I case (18 Nov)")
@@ -302,6 +311,7 @@ def run(a):
     # ---- below: jax / production modules (ORCD only)
     from integrators.scheme import hermlocked as HL
     from integrators.scheme import hermlocked_rec as HR
+    code_paths()
     if who == "HERMES":
         for d_ in (os.path.join(S5, "nn2_inloop1", "code"), os.path.join(S5, "nn2_lock2", "code")):
             if d_ not in sys.path:

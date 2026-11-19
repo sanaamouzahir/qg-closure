@@ -240,6 +240,13 @@ def _exact_norm(sch, parts, h):
 
 
 # ---------------------------------------------------------------------------------------------------- build / install
+def is_rhem3(sch):
+    """sch is a rhem3 scheme: rhem3's OWN RHEM3 class is in its MRO.  Not isinstance(sch, R3.RHEM3): nzm (lock 2) rebinds
+    the module attribute rhem3.RHEM3 to its installing subclass at the first stamped-net load (nzm.py:239), while the
+    HERMES class rhem5.RHEM5 keeps the ORIGINAL RHEM3 in its MRO (il_gen.py:83-85) -- dry7 job 29681441"""
+    return any(c.__name__ == "RHEM3" and c.__module__ == R3.__name__ for c in type(sch).__mro__)
+
+
 def check_flags(flags):
     fl = dict(FLAGS_LOCKED if flags is None else flags)
     if set(fl) != set(FLAGS) or not all(isinstance(v, bool) for v in fl.values()):
@@ -318,7 +325,7 @@ def install(sch, flags=None, allow_net=False):
     fl = check_flags(flags)
     if getattr(sch, "hl_installed", False):
         return sch
-    if not isinstance(sch, R3.RHEM3) or (getattr(sch, "pass_net", None) is not None and not allow_net):
+    if not is_rhem3(sch) or (getattr(sch, "pass_net", None) is not None and not allow_net):
         raise TypeError("hermLOCKED is HERM: a plain rhem3.RHEM3 without a pass net (got %s)" % type(sch).__name__)
     if sch.o.get("preset") != PRESET:
         raise ValueError("hermLOCKED needs preset %s (got %r)" % (PRESET, sch.o.get("preset")))

@@ -30,6 +30,7 @@ from integrators.scheme import rhem3 as R3
 from integrators.scheme import hermlocked as HL
 
 SOLVE_MAXIT_DEFAULT = 80          # = rhs/jaxfluids_heat.py SOLVE_MAXIT (the test reads it from that file)
+V3_DECIDE = R3.RHEM3._v3_decide   # rhem3's own (bound at import, before any nzm rebinding of rhem3.RHEM3)
 TEST_REJECT = {"rate_gt1": "rate", "pass_budget": "exit_rule", "rate_nonfinite": "nonfinite", "diverged": "nonfinite",
                "pass_cap": "pass_cap"}
 
@@ -245,7 +246,7 @@ class Recorder(object):
             res = dv0(it, nd, nu, q, floor, e_ref)
             att = rec_.cur_att
             if rec_._full and att is not None:
-                pre = R3.RHEM3._v3_decide(sch, it, nd, nu, q, floor, e_ref)      # pure: rhem3's own three tests
+                pre = V3_DECIDE(sch, it, nd, nu, q, floor, e_ref)              # pure: rhem3's own three tests
                 inst = bool(getattr(sch, "r4_exit_installed", False))
                 bud = int(sch.r4_exit_budget) if inst else HL.BUDGET            # control arm: would-be tests at B 19
                 _new, info = HL.exit_decide(pre, it, nd, nu, q, floor, e_ref, theta, bud)
@@ -337,7 +338,7 @@ def install(sch, maxit=SOLVE_MAXIT_DEFAULT):
     read around the exit rule's own wrapper) and before the run starts."""
     if getattr(sch, "hl_rec", None) is not None:
         return sch.hl_rec
-    if not isinstance(sch, R3.RHEM3):
+    if not HL.is_rhem3(sch):                              # not isinstance: nzm rebinds rhem3.RHEM3 (see hermlocked)
         raise TypeError("hermlocked_rec: a rhem3.RHEM3 scheme (got %s)" % type(sch).__name__)
     rec = Recorder(sch, maxit)
     rec.install()
