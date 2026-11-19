@@ -167,7 +167,7 @@ def build(mode, commit, repo, wc_root, inv, stored_json, before42=None):
     if mode == 'campaign':
         files['expected/identity.json'] = json.dumps(identity_expected(stored_json), indent=1, sort_keys=True).encode()
         if not before42: raise SystemExit('campaign: --before-42 (build_before42.py output) is required')
-        files['expected/before_42.csv'] = open(before42, 'rb').read().replace(b'
+        files['expected/before_42.csv'] = open(before42, 'rb').read().replace(bytes([13, 10]), bytes([10]))
 ', b'
 ')
     else:
