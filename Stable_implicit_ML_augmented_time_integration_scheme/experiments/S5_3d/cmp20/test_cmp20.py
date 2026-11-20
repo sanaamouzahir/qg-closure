@@ -11,6 +11,7 @@ sys.path.insert(0, HERE)
 import cmp20_plan as PL  # noqa: E402
 import cmp20_cmp as CC  # noqa: E402
 import cmp20_price as CP  # noqa: E402
+sys.path.insert(1, os.path.join(os.path.dirname(HERE), "nn2_inloop1", "cs16"))
 
 FX = os.environ.get("CMP20_FX")
 
@@ -185,3 +186,30 @@ def test_abs_guard_install_imports_no_jax():
             else:
                 sys.modules[k] = v
         CC.GUARD.clear()
+
+
+def test_table_cap_passes_cs9_packing():
+    """campaign 29752695: tables20 set CS_MF_TABLE 0.95, cs9.run_dag refused it ('overpacked pool refused ... kind
+    table', a task alone needs cap <= 0.9).  cmp20_job2's wrapper starts the pool with 0.90; the real cs9 check accepts
+    it, and the wrapped run_dag sees that cap (the refused value is reproduced first)."""
+    import cmp20_job2 as J2
+    import cs
+    import cs9
+    card = 46068.0                                   # the L40S of the failing job (log: 'card 46068 MiB')
+    assert cs9.packing_ok(1, 0.95, card)[0] is False
+    seen = {}
+    real = cs9.run_dag
+
+    def probe(out, tasks, nproc, label):
+        seen["mf"] = cs.mf("table")
+        seen["ok"] = cs9.packing_ok(nproc, cs.mf("table"), card)[0]
+        return 0
+    cs.run_dag = probe
+    try:
+        J2.install_table_cap()
+        os.environ["CS_MF_TABLE"] = "0.95"            # what cmp20_job.tables20 sets before the pool
+        cs.run_dag("x", [], 1, "t")
+        assert seen == {"mf": "0.90", "ok": True}
+    finally:
+        cs.run_dag = real
+        os.environ.pop("CS_MF_TABLE", None)
