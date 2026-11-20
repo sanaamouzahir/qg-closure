@@ -117,7 +117,8 @@ FLAG_REMOVED = ("if self.e_prev is None and thE1 is not None and self.opts.get('
                 "tol = self.opts.get('start_tol', 1e-7); picard_rate",
                 "if self.opts.get('pass_trace') is not None: self.opts['pass_trace'].append(",
                 "_pd_ = _push('pred'); _V('axpy', self.n, 5); _V('scale', self.n)",                 # no_quintic (late 18 Nov)
-                "uQ = QUIN[0] * uq + QUIN[1] * h * fq + QUIN[2] * um")
+                "uQ = QUIN[0] * uq + QUIN[1] * h * fq + QUIN[2] * um",
+                "and not getattr(self, '_no_prestop', False) and stop_factor(")                       # eref guard of the pre-test (19 Nov)
 
 
 def method_src(text, name):
@@ -160,7 +161,7 @@ def test_copy(H):
                     bad.append((name, d))
                 else: nrem.add(x)
     check('(0) copied methods == working copy except %d added lines marked hermLOCKED[...] replacing the %d listed originals, and '
-          'the listed record-only edits %s' % (nflag, len(nrem), bad[:3]), not bad and nflag == 16 and len(nrem) == len(FLAG_REMOVED) + len(RECORD_REMOVED))
+          'the listed record-only edits %s' % (nflag, len(nrem), bad[:3]), not bad and nflag == 18 and len(nrem) == len(FLAG_REMOVED) + len(RECORD_REMOVED))
     import hashlib
     sh = {f: hashlib.sha256(open(os.path.join(SAN_MAIN, f), 'rb').read()).hexdigest() for f in H.SOURCE_SHA256}
     check('(0) the production files are the ones copied (sha256 = hermlocked.SOURCE_SHA256) %s' % (

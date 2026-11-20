@@ -129,7 +129,7 @@ def series_name(piece_tol=False, budget=19):
 SERIES = tuple((pt, b) for b in (19, 13) for pt in (False, True))
 
 
-def build_scheme(eq, arm, piece_tol=False, budget=19, **opts):
+def build_scheme(eq, arm, piece_tol=False, budget=19, net=False, **opts):
     """hermLOCKED on the production back-end; arm 'on' | 'off'; every option of REFUSED_OPTS is refused (and any other option:
     the locked scheme takes none from the driver)"""
     from HighOrderIntegration.integrators.sanaa import hermlocked as H
@@ -139,7 +139,7 @@ def build_scheme(eq, arm, piece_tol=False, budget=19, **opts):
     if opts: raise ValueError(f'hl_driver: the locked scheme takes no option from the driver (got {sorted(opts)})')
     if arm not in ARMS: raise ValueError(f'hl_driver: arm {arm!r} not in {sorted(ARMS)}')
     flags = dict(H.FLAGS_LOCKED if arm == 'on' else H.FLAGS_TODAY, piece_tol=bool(piece_tol), budget=int(budget))   # tested switches
-    s = H.make_hermlocked(eq, flags=dict(flags), backend=PR.BACKEND)
+    s = H.make_hermlocked(eq, flags=dict(flags), net=bool(net), backend=PR.BACKEND)      # net: HERMES on the lock (ruling 8)
     return s, dict(s.hl_flags)
 
 
@@ -155,7 +155,8 @@ def provenance(s, flags, price_path='', price_sha='', ref=None, stamp=None):
                 node=socket.gethostname(), date=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'))
 
 
-def run_one(case, N, arm, out_root, price_dir=None, eq=None, refp=None, stamp=None, write=True, piece_tol=False, budget=19):
+def run_one(case, N, arm, out_root, price_dir=None, eq=None, refp=None, stamp=None, write=True, piece_tol=False, budget=19, net=False,
+            net_price_stored=None, prices=None):
     """one hermLOCKED run with its records -> (row, checks, scheme, recorder). eq / refp: given for toys (no reference cache);
     else hermes_core.case_eq (the job's reference cache, HOI_REF_DIR)."""
     import numpy as np
@@ -164,10 +165,10 @@ def run_one(case, N, arm, out_root, price_dir=None, eq=None, refp=None, stamp=No
     import hl_records as R
     if eq is None: eq, refp = CO.case_eq(case)
     refp = refp or {}
-    s, flags = build_scheme(eq, arm, piece_tol=piece_tol, budget=budget)
+    s, flags = build_scheme(eq, arm, piece_tol=piece_tol, budget=budget, net=net)
     ser = '' if (not piece_tol and int(budget) == 19) else '__' + series_name(piece_tol, budget)
-    tag = ARMS[arm] + ser
-    rid = f"{case['case_id']}_N{int(N)}_{ARM_SHORT[arm]}" + ser.replace('__', '_')     # the shared run id <case_code>_N<N>_<arm>[_series]
+    tag = (ARMS[arm].replace('hermLOCKED', 'hermesLOCKED') if net else ARMS[arm]) + ser
+    rid = f"{case['case_id']}_N{int(N)}_{ARM_SHORT[arm]}" + ('_hermes' if net else '') + ser.replace('__', '_')     # <case_code>_N<N>_<arm>[_hermes][_series]
     rec = R.HLRecorder(rid).attach(s)
     T = float(eq.T); fail = ''
     try:
@@ -180,18 +181,19 @@ def run_one(case, N, arm, out_root, price_dir=None, eq=None, refp=None, stamp=No
     except Exception: e2, ei = math.nan, math.nan
     status = 'failed' if fail else ('ok' if (u is not None and np.all(np.isfinite(u))) else 'unstable')
     if status == 'ok' and refp.get('ref_hash') and not math.isfinite(e2): status = 'unstable'
-    prices = None; ppath = psha = ''
-    if price_dir:
+    ppath = psha = ''
+    if prices is not None: prices = dict(prices); ppath, psha = prices.pop('__path__', ''), prices.pop('__sha__', '')
+    elif price_dir:
         from HighOrderIntegration.benchmark import group as BG
         prices, ppath, psha = BG.load_price_table(price_dir, case['family'], case['M'])
     meta = provenance(s, flags, ppath, psha, refp, stamp)
-    meta.update(T=T, arm=tag, case_code=case['case_id'], case_in_words=case_words(case), M_or_grid=int(case['M']), N=int(N), dt=T / N,
+    meta.update(net_price_stored=net_price_stored, T=T, arm=tag, case_code=case['case_id'], case_in_words=case_words(case), M_or_grid=int(case['M']), N=int(N), dt=T / N,
                 time_window=f'0..{T!r}', status=status, reason=fail, time_reached=float(s.hist[-1][0]) if getattr(s, 'hist', None) else 0.0,
                 short=int(int(N) - START_LEVELS < 10), err_T_rel_l2=e2, err_T_rel_linf=ei, reference_floor=refp.get('ref_floor', math.nan))
     row = R.run_row(s, rec, meta, prices)
     checks = R.check_run(s, rec, row, T, int(N), flags, prices)
     if write:
-        d = run_dir(out_root, case['case_id'], N, arm) + ser
+        d = run_dir(out_root, case['case_id'], N, arm) + ('__hermes' if net else '') + ser
         sr = R.write_run(d, rec, row)
         with open(os.path.join(d, 'checks.json'), 'w') as fh:
             json.dump([dict(check=n, ok=o, detail=dt) for n, o, dt in checks], fh, indent=1)

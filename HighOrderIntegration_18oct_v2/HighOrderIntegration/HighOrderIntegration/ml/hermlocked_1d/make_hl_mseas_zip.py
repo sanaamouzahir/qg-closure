@@ -36,8 +36,9 @@ PIECE_TOL_CASES = (   # (case_id, Nt, why): families, q bands (stored q_k), grid
     ('F8_buckley_leverett_sharp__M1024', 24, 'Buckley-Leverett low diffusion; completed; 10 fallbacks; q 0.75-1; M 1024'),
     ('F9_zeldovich__M1024', 6, 'Zeldovich combustion front; 3 fallbacks; q 0.75-1; M 1024'),
 )
-CAMP = {'campaign': 'HERM_LOCKED_1d/hermLOCKED_four_series', 'piece_tol_check': 'HERM_LOCKED_1d/piece_tol_check'}
-FOLDERS = {'campaign': 'hermlocked_1d_campaign_v2', 'piece_tol_check': 'hermlocked_1d_piece_tol_check'}   # v2: four series (late 18 Nov)
+CAMP = {'campaign': 'HERM_LOCKED_1d/hermLOCKED_four_series', 'piece_tol_check': 'HERM_LOCKED_1d/piece_tol_check',
+        'hermes': 'HERM_LOCKED_1d/hermes_on_lock'}
+FOLDERS = {'campaign': 'hermlocked_1d_campaign_v2', 'piece_tol_check': 'hermlocked_1d_piece_tol_check', 'hermes': 'hermes_on_lock_1d'}
 
 SUBMIT = r'''#!/bin/bash
 #$ -S /bin/bash
@@ -131,12 +132,18 @@ exit $RC
 '''
 
 
+HERMES_ENV = '''RECOST="$(dirname "$F")/lform_speed_recost"
+[ -d "$RECOST/pinned/package/HighOrderIntegration" ] || die "missing the recost package of job 1906652: $RECOST (its deployed folder)"
+export HOI_MODELS="$D/models"      # the production nets; the job checks n2_v3_loop1 against job 1904010's pin before anything runs
+'''
+
+
 def git(repo, *a, binary=False):
     r = subprocess.run(['git', '-C', repo, '-c', 'core.autocrlf=false'] + list(a), capture_output=True, check=True)
     return r.stdout if binary else r.stdout.decode()
 
 
-def build(mode, commit, repo, wc_root, inv, stored_json, before42=None, folder=None):
+def build(mode, commit, repo, wc_root, inv, stored_json, before42=None, folder=None, expected_dir=None):
     folder = folder or FOLDERS[mode]     # a new name per rebuild: unzip -n never overwrites an unpacked older build
     full = git(repo, 'rev-parse', commit).strip(); pin = f'pinned/{full[:8]}_wt20261030'
     files = {}; notes = []
@@ -164,7 +171,13 @@ def build(mode, commit, repo, wc_root, inv, stored_json, before42=None, folder=N
         for p, s in zip(r['price_table'].split(';'), r['price_table_sha256'].split(';')):
             rows.append(dict(family=r['family'], M=r['M'], price_table=p.strip(), price_table_sha256=s.strip())); break
     files['expected/prices.csv'] = _csv(['family', 'M', 'price_table', 'price_table_sha256'], rows)
-    if mode == 'campaign':
+    if mode == 'hermes':       # the expected inputs made by build_hermes_expected.py (refs, recost tables, net prices, identity, HERM v3)
+        if not expected_dir: raise SystemExit('hermes: --expected-dir (build_hermes_expected.py output) is required')
+        for k in list(files):
+            if k.startswith('expected/'): del files[k]
+        for fn in sorted(os.listdir(expected_dir)):
+            files[f'expected/{fn}'] = open(os.path.join(expected_dir, fn), 'rb').read().replace(bytes([13, 10]), bytes([10]))
+    elif mode == 'campaign':
         files['expected/identity.json'] = json.dumps(identity_expected(stored_json), indent=1, sort_keys=True).encode()
         if not before42: raise SystemExit('campaign: --before-42 (build_before42.py output) is required')
         files['expected/before_42.csv'] = open(before42, 'rb').read().replace(bytes([13, 10]), bytes([10]))
@@ -175,9 +188,19 @@ def build(mode, commit, repo, wc_root, inv, stored_json, before42=None, folder=N
             'spec v2 Section 6.1: 60 settings, every stored rung + fill-in rungs, Banded), after the gates of Section 5 (toy smoke, '
             'price-key dry run per (family, M), identity run once); then exact P* per series and the 42-run before / after table' if mode == 'campaign' else
             'the piece_tol check (12 stored fallback runs x {today, lock} x {piece_tol off, on}), after the toy smoke and the price-key dry runs')
-    sub = SUBMIT.format(jobname=('hl1d_campaign' if mode == 'campaign' else 'hl1d_piecetol'), folder=folder, what=what, pin=pin.split('/')[1],
+    if mode == 'hermes':
+        what = ('HERMES on the lock, 1-D (ruling 8 + item 9): prices first (2 missing recost tables + the 1-D net timed on job 1906652\'s '
+                'recost package), gates (toys, price keys, identity (ii) against job 1904010), then HERMES on 26 high-q cells x every rung '
+                'x 4 series and the HERM lock on the 8 new cells x every rung x 4 series; HERMES vs HERM tables at the end')
+    sub = SUBMIT.format(jobname={'campaign': 'hl1d_campaign', 'piece_tol_check': 'hl1d_piecetol', 'hermes': 'hl1d_hermes'}[mode], folder=folder, what=what, pin=pin.split('/')[1],
                         commit=full[:8], zipname=zipname, camp=CAMP[mode], mode=mode,
-                        runtag=('hermLOCKED_4series' if mode == 'campaign' else 'piece_tol_check'))
+                        runtag={'campaign': 'hermLOCKED_4series', 'piece_tol_check': 'piece_tol_check', 'hermes': 'hermes_on_lock'}[mode])
+    if mode == 'hermes':
+        sub = (sub.replace('ARGS=(--mode "$MODE" --work', 'ARGS=(--recost-pkg "$RECOST" --work')
+                  .replace('-s hl_job.py', '-s hl_job_hermes.py').replace('hl_job.log', 'hl_job_hermes.log')
+                  .replace('export HOI_BACKEND=banded', HERMES_ENV + 'export HOI_BACKEND=banded')
+                  .replace("unset HOI_START HOI_FLOOR", "unset HOI_LFORM HOI_START HOI_FLOOR")
+                  .replace('# the job runs ml/hermlocked_1d/hl_job.py', '# the job runs ml/hermlocked_1d/hl_job_hermes.py'))
     files[f'submit_{folder}.sh'] = sub.encode()
     bad = [k for k, v in files.items() if k.endswith(('.py', '.sh', '.txt', '.json', '.md', '.csv')) and b'\r' in v]
     if bad: raise SystemExit(f'CRLF in {bad[:10]}')
@@ -207,7 +230,8 @@ def _csv(cols, rows):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=('campaign', 'piece_tol_check')); ap.add_argument('out')
+    ap.add_argument('mode', choices=('campaign', 'piece_tol_check', 'hermes')); ap.add_argument('out')
+    ap.add_argument('--expected-dir', default=None, help='hermes: the folder made by build_hermes_expected.py')
     ap.add_argument('--commit', required=True); ap.add_argument('--repo', default=os.path.dirname(os.path.abspath(__file__)))
     ap.add_argument('--wc-root', required=True, help='the laptop working-tree package dir holding the stored runs\' rhem2.py / rhem3.py')
     ap.add_argument('--inventory', required=True, help='herm_locked_inventory_20261118/evidence/1d')
@@ -216,7 +240,7 @@ def main(argv=None):
     ap.add_argument('--folder', default=None, help='the zip folder name (default FOLDERS[mode]); new for every rebuild')
     a = ap.parse_args(argv)
     repo = git(a.repo, 'rev-parse', '--show-toplevel').strip()
-    folder, zipname, files, full = build(a.mode, a.commit, repo, a.wc_root, a.inventory, a.stored_json, a.before_42, a.folder)
+    folder, zipname, files, full = build(a.mode, a.commit, repo, a.wc_root, a.inventory, a.stored_json, a.before_42, a.folder, a.expected_dir)
     os.makedirs(a.out, exist_ok=True); zp = os.path.join(a.out, zipname)
     if os.path.exists(zp): raise SystemExit(f'{zp} exists: move it aside')
     with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:

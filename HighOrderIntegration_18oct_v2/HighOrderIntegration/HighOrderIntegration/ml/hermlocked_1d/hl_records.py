@@ -37,8 +37,25 @@ ADDED_1D_PLAN = (('case_words', 'ADDED (1-D): the setting in words'), ('family',
                  ('stored_rungs_verification', 'ADDED (1-D): how the stored rungs were verified (local JSON | mseas only)'))
 STEPS_LEDGER = (('run', 'run id'), ('step', 'counted step index, from 0'), ('component', 'ledger component'), ('key', 'ledger key'),
                 ('count', 'charges of that (component, key) in the step'))
-RUNS_CSV = _N(S9.RUNS) + _N(ADDED_1D_RUNS)
-STEPS_CSV = _N(S9.STEPS); PASSES_CSV = _N(S9.PASSES); PIECES_CSV = _N(S9.PIECES); START_CSV = _N(S9.START)
+ADDED_NET_RUNS = (('net', "ADDED (19 Nov, HERMES on the lock): the pass net ('n2_v3_loop1') or empty (HERM)"),
+                  ('net_calls', 'ADDED: network forwards of the run after the start (ledger nn[...] charges)'),
+                  ('net_fire_share', 'ADDED: full-step passes on which the net ran / full-step passes'),
+                  ('C_net', 'ADDED: cost of the network forwards after the start, f-eq, at the run table price (recost basis: the 1-D net timed on '
+                            'the recost package and protocol); part of C'),
+                  ('C_net_stored_timed', 'ADDED: the same calls at the stored CPU-timed price (job 1904010 tables), for comparison; not in C'))
+ADDED_NET_STEPS = (('C_step', 'ADDED (PLOT_RECORDS item 2): the step cost C_j, f-eq, priced per step (not rescaled): kept charges + counted estimate'),
+                   ('C_step_accepted_attempt', 'ADDED: the part of C_j in the accepted full-step attempt and its step overhead (net included)'),
+                   ('C_step_rejected_attempt', 'ADDED: the part of C_j in rejected full-step attempts (a step that fell back: all its non-piece work)'),
+                   ('C_step_pieces', 'ADDED: the part of C_j in the fallback pieces'),
+                   ('C_step_network', 'ADDED: the network forwards of the step (also inside the parts above)'),
+                   ('net_calls_step', 'ADDED: network forwards of the step'))
+ADDED_NET_PASSES = (('net_fired', 'ADDED (PLOT_RECORDS item 3): 1 when the net ran on this pass (full steps; empty for pieces / start)'),
+                    ('applied_update_norm', 'ADDED: |D_k|, the applied update (= |d_k| when the net did not run)'),
+                    ('q_stop_rule', 'ADDED: the rate of the stop rule (HERM: q_k; HERMES: q_D = |D_k| / |D_(k-1)|; pass 0: min(1, c)); the exit test reads it'),
+                    ('theta_eref', 'ADDED: theta e_ref of the pass (empty without an e_ref)'),
+                    ('eps_abs', 'ADDED: the stop rule bound F(q) |.| the theta test compares with theta e_ref (HERMES: on |D_k|)'))
+RUNS_CSV = _N(S9.RUNS) + _N(ADDED_1D_RUNS) + _N(ADDED_NET_RUNS)
+STEPS_CSV = _N(S9.STEPS) + _N(ADDED_NET_STEPS); PASSES_CSV = _N(S9.PASSES) + _N(ADDED_NET_PASSES); PIECES_CSV = _N(S9.PIECES); START_CSV = _N(S9.START)
 PLAN_CSV = _N(S9.PLAN) + _N(ADDED_1D_PLAN); STEPS_LEDGER_CSV = _N(STEPS_LEDGER)
 SEC9 = dict(runs=RUNS_CSV, steps=STEPS_CSV, passes=PASSES_CSV, pieces=PIECES_CSV, start=START_CSV, steps_ledger=STEPS_LEDGER_CSV)
 NOTES_1D = {   # what a shared column means in the 1-D code where the 3-D text does not say it
@@ -143,7 +160,7 @@ class HLRecorder:
         self.s = s; rs = s._rs
         sb0, os0, ex0, oss0 = s._step_body, s._one_step, s._hl_exit, s._one_step_solve
         H = sys.modules[type(s).__module__]
-        b0, st0, rj0 = rs.begin, rs.stop, rs.reject
+        b0, st0, rj0, op0 = rs.begin, rs.stop, rs.reject, rs.on_pass
         rule0 = s._stop_rule
 
         def step_body(t, h):
@@ -190,7 +207,12 @@ class HLRecorder:
             e = rule0.fn(x); self._full_pass(x, e); return e
 
         s._step_body = step_body; s._one_step = one_step; s._hl_exit = hl_exit; s._one_step_solve = one_step_solve
-        rs.begin = begin; rs.stop = stop; rs.reject = reject
+        def on_pass(net_ran, skip, q_phi, q_D, k):
+            r = self._prow(int(k))
+            if r is not None: r['net_fired'] = int(bool(net_ran))
+            return op0(net_ran, skip, q_phi, q_D, k)
+
+        rs.begin = begin; rs.stop = stop; rs.reject = reject; rs.on_pass = on_pass
         s._stop_rule = rule0._replace(fn=rule_fn)
         s.opts['ramp_recorder'] = self
         return self
@@ -285,7 +307,9 @@ class HLRecorder:
         if a is None: return
         k = int(x.k)
         r = dict(run=self.run_id, step=a['step'], kind='full', piece_id='', depth='', h=(self._step['h'] if self._step else NAN), k=k,
-                 norm_d=float(x.nd_D), q=float(x.q_phi), F_q_norm_d=float(e.bound), decision='', exit_T=NAN, exit_j=NAN, exit_k_plus_j=NAN,
+                 norm_d=float(x.nd_d), q=float(x.q_phi), F_q_norm_d=float(e.bound), decision='', exit_T=NAN, exit_j=NAN, exit_k_plus_j=NAN,
+                 net_fired=0, applied_update_norm=float(x.nd_D), q_stop_rule=float(e.srate),
+                 theta_eref=(float(x.theta) * float(x.e_prev) if x.e_prev is not None else NAN), eps_abs=float(e.bound),
                  L_reformed='', reformation_count='', gmres_iters_real=NAN, gmres_iters_complex=NAN, gmres_tol=NAN, warm_start=NAN)
         a['rows'][k] = r
         if k == 0:
@@ -469,6 +493,17 @@ def price_fields(s, rec, prices, M):
             if p['step'] == st['step_index']: HLRecorder._add(pcs, LG.split_cost(p['_led'])[0])
         rest = {k: n - pcs.get(k, 0) for k, n in kept.items() if n - pcs.get(k, 0)}
         C_pc += P(pcs)
+        bkx = estk(st['_bkk'])
+        st['C_step'] = P(kept) + bkx; st['C_step_pieces'] = P(pcs)
+        st['C_step_network'] = P({k: n for k, n in kept.items() if str(k[1]).startswith('nn[')})
+        st['net_calls_step'] = sum(n for k, n in kept.items() if str(k[1]).startswith('nn['))
+        if st['outcome'] == 'full':
+            rj0 = {}
+            for a in rec.attempts:
+                if a['step'] == st['step_index'] and a['outcome'] == 'rejected': HLRecorder._add(rj0, LG.split_cost(a['led'])[0])
+            st['C_step_rejected_attempt'] = P(rj0); st['C_step_accepted_attempt'] = st['C_step'] - st['C_step_pieces'] - st['C_step_rejected_attempt']
+        else:
+            st['C_step_accepted_attempt'] = 0.0; st['C_step_rejected_attempt'] = st['C_step'] - st['C_step_pieces']
         if st['outcome'] == 'full':
             rj = {}
             for a in rec.attempts:
@@ -491,7 +526,8 @@ def price_fields(s, rec, prices, M):
     for p in rec.start: p['cost'] = _price_kept(p['_led'], prices)
     return dict(C=C, C_start=float(pr['C_start_feq']) + float(pr['C_est_start_feq']), C_predictor=C_pred, C_passes=C_att,
                 C_L_formation=C_Lf, C_estimate=C_est, C_rejected_attempts=C_rej, C_pieces=C_pc,
-                C_other=C - C_pred - C_att - C_Lf - C_est - C_rej - C_pc, C_estimate_Einv_action=C_act, _price_record=pr)
+                C_other=C - C_pred - C_att - C_Lf - C_est - C_rej - C_pc, C_estimate_Einv_action=C_act, _price_record=pr,
+                C_net=P({k: n for k, n in post.items() if k[0] != 'bk' and str(k[1]).startswith('nn[')}))
 
 
 # ------------------------------------------------------------------------------------------------ run row
@@ -542,8 +578,14 @@ def run_row(s, rec, meta, prices=None):
                retries_removed=int(getattr(s, 'n_retry_removed', 0)), slow_passes_ignored=int(getattr(s, 'n_slow_ignored', 0)),
                ledger_counts=json.dumps([[cc, k, int(n)] for (cc, k), n in sorted(c.led.counts.items())]))
     for k in ('C', 'C_start', 'C_predictor', 'C_passes', 'C_L_formation', 'C_estimate', 'C_rejected_attempts', 'C_pieces', 'C_other',
-              'C_estimate_Einv_action'):
+              'C_estimate_Einv_action', 'C_net', 'C_net_stored_timed'):
         row[k] = NAN
+    st0 = dict(c.led_start or {})
+    ncalls = sum(n - st0.get(k, 0) for k, n in c.led.counts.items() if k[0] != 'bk' and str(k[1]).startswith('nn['))
+    nfull = sum(1 for r in rec.passes if r['kind'] == 'full')
+    row.update(net=(getattr(s, 'hl_net', None) or ''), net_calls=int(ncalls),
+               net_fire_share=(sum(int(r.get('net_fired') or 0) for r in rec.passes if r['kind'] == 'full') / nfull if nfull else NAN))
+    if meta.get('net_price_stored') is not None: row['C_net_stored_timed'] = ncalls * float(meta['net_price_stored'])
     if prices is not None:
         pf = price_fields(s, rec, prices, meta['M_or_grid'])
         row.update({k: v for k, v in pf.items() if not k.startswith('_')})
@@ -620,7 +662,9 @@ def to_run(row):
                flags=row.get('flag_states', ''), preset='', backend=row.get('backend', ''), price_table_id=row.get('price_table_id', ''),
                price_table_sha256=row.get('price_table_sha256', ''), reference_id=row.get('reference_id', ''),
                reference_sha256=row.get('reference_sha256', ''), node=row.get('node', ''), date=row.get('date', ''),
-               scheme='hermLOCKED', retries_removed=row['retries_removed'], slow_passes_ignored=row['slow_passes_ignored'])
+               scheme='hermLOCKED', retries_removed=row['retries_removed'], slow_passes_ignored=row['slow_passes_ignored'],
+               net=row.get('net', ''), net_calls=row.get('net_calls', ''), net_fire_share=_E(row.get('net_fire_share', NAN)),
+               C_net=_E(row.get('C_net', NAN)), C_net_stored_timed=_E(row.get('C_net_stored_timed', NAN)))
     for b in ('1', '2', '3', '4', '5_9', '10_20', 'gt20'): out[f'hist_passes_{b}'] = row[f'hist_passes_{b}']
     for k in ('C', 'C_start', 'C_predictor', 'C_passes', 'C_L_formation', 'C_estimate', 'C_rejected_attempts', 'C_pieces', 'C_other'):
         out[k] = _E(row[k])
@@ -642,7 +686,7 @@ def to_step(x):
                 eref_after=_E(x['eref_after']), est_bound='', est_exact=_E(x['estimate_new_exact']), carried_rate=x['carried_rate_start'],
                 predictor={'rational+fallback': 'rational (fallback)'}.get(x['predictor_kind'], x['predictor_kind']),
                 guard_fired=x['guard_fired'], pieces=x['pieces'], deepest_level=('' if x['deepest_level'] < 0 else x['deepest_level']),
-                passes_pieces=x['passes_in_pieces'])
+                passes_pieces=x['passes_in_pieces'], **{k: _E(x.get(k, NAN)) for k in _N(ADDED_NET_STEPS)})
 
 
 def _F(q):
@@ -670,7 +714,10 @@ def to_passes(rows):
                         exit_T=_E(r['exit_T']), exit_j=('inf' if r['exit_j'] == math.inf else _E(r['exit_j'])),
                         exit_k_plus_j=('inf' if r['exit_k_plus_j'] == math.inf else _E(r['exit_k_plus_j'])), L_reformed=Lf,
                         piece_reformations=('' if full else r['reformation_count']), gmres_its_real='', gmres_its_complex='', gmres_tol='',
-                        gmres_warm_used='', gmres_at_cap=''))
+                        gmres_warm_used='', gmres_at_cap='',
+                        net_fired=(r.get('net_fired', '') if full else ''), applied_update_norm=(_E(r.get('applied_update_norm', NAN)) if full else ''),
+                        q_stop_rule=(_E(r.get('q_stop_rule', NAN)) if full else ''), theta_eref=(_E(r.get('theta_eref', NAN)) if full else ''),
+                        eps_abs=(_E(r.get('eps_abs', NAN)) if full else '')))
         prev = r
     return out
 
@@ -702,7 +749,8 @@ def write_run(outdir, rec, row):
 
 def readme_columns_md():
     out = ['# hermLOCKED 1-D records: the columns (spec v2 Section 9; the SAME names as the 3-D code: section9.py)', '']
-    files = dict(runs=tuple(S9.RUNS) + ADDED_1D_RUNS, steps=S9.STEPS, passes=S9.PASSES, pieces=S9.PIECES, start=S9.START,
+    files = dict(runs=tuple(S9.RUNS) + ADDED_1D_RUNS + ADDED_NET_RUNS, steps=tuple(S9.STEPS) + ADDED_NET_STEPS,
+                 passes=tuple(S9.PASSES) + ADDED_NET_PASSES, pieces=S9.PIECES, start=S9.START,
                  steps_ledger=STEPS_LEDGER, plan=tuple(S9.PLAN) + ADDED_1D_PLAN)
     for name, cols in files.items():
         out += [f'## {name}.csv', '', '| column | meaning (shared) | 1-D note |', '|---|---|---|']

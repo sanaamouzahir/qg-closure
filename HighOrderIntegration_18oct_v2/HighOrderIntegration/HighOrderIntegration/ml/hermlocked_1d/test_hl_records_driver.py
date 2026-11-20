@@ -101,9 +101,9 @@ def test_write(H):
         same3d = all(heads[k][:len(cols)] == tuple(c for c, _ in cols) for k, cols in
                      (('runs', S9.RUNS), ('steps', S9.STEPS), ('passes', S9.PASSES), ('pieces', S9.PIECES), ('start', S9.START)))
         with open(os.path.join(td, 'run_row.json')) as fh: rj = json.load(fh)
-        check('(W) CSV headers are exactly the shared Section 9 lists of the 3-D code (section9.py) + 3 ADDED 1-D runs columns (%s); '
+        check('(W) CSV headers begin with exactly the shared Section 9 lists of the 3-D code (section9.py), then the 1-D ADDED columns (%s); '
               'run_row.json keys = runs.csv columns' % ', '.join(f'{k} {len(v)}' for k, v in heads.items()),
-              all(heads[k] == R.SEC9[k] for k in heads) and same3d and heads['runs'][len(S9.RUNS):] == ('scheme', 'retries_removed', 'slow_passes_ignored')
+              all(heads[k] == R.SEC9[k] for k in heads) and same3d and heads['runs'][len(S9.RUNS):] == ('scheme', 'retries_removed', 'slow_passes_ignored', 'net', 'net_calls', 'net_fire_share', 'C_net', 'C_net_stored_timed')
               and set(rj) == set(R.RUNS_CSV))
         with open(os.path.join(td, 'passes.csv')) as fh: npr = sum(1 for _ in fh) - 1
         check('(W) passes.csv has one row per pass (%d = nnewton %d)' % (npr, s.c.nnewton), npr == s.c.nnewton)
@@ -314,6 +314,100 @@ def test_dry_run_no_install():
     check('(Y) dry run with a cache in the work folder: install() called %d times (%s); the job itself calls it %d time(s)' % (
         n_dry, err or 'no error', n_job), ok_dry and n_dry == 0 and n_job == 1)
 
+
+# ------------------------------------------------------------------------------------------------ HERMES on the lock (ruling 8, item 9)
+def _hl_net(H, flags):
+    return lambda eq, backend: H.make_hermlocked(eq, flags=dict(flags), net=True, backend=backend)
+
+
+def _closed_gate(s):
+    s._gate = math.inf          # the gate never opens: the net never fires (test hook only)
+
+
+def _full_ledger_same(a, b):
+    return dict(a[0].c.led.counts) == dict(b[0].c.led.counts) and dict(a[0].c.led.bk_kinds) == dict(b[0].c.led.bk_kinds)
+
+
+def test_hermes_lock(H):
+    import hl_records as R
+    # gate (i): the net never firing = the HERM lock bit for bit, each of the 4 series
+    for case, Nt in (('F3', 10), ('F3', 24), ('F3b', 10)):
+        for pt, B in ((False, 19), (True, 19), (False, 13), (True, 13)):
+            fl = dict(H.FLAGS_LOCKED, piece_tol=pt, budget=B)
+            a = T0.run(T0.hl(H, fl), case, Nt); b = T0.run(_hl_net(H, fl), case, Nt, hooks=_closed_gate)
+            d = T0.diff(a, b)
+            from HighOrderIntegration.benchmark import run_metrics as RM
+            fa, fb = RM.fields(a[0]), RM.fields(b[0])
+            dm = sorted(k for k in fa if fa[k] != fb[k] and not (isinstance(fa[k], float) and math.isnan(fa[k]) and math.isnan(fb[k])))
+            if d == 'run metrics': d = ''      # the run metrics are compared below: only the arm's own record fields may differ
+            check('(N) gate (i) HERMES, net never firing == HERM lock, %s Nt %d, piece tol %s, B %d: %s; run-metric fields that differ: %s '
+                  '(the arm options and its gated-off pass count, records only); net calls %d' % (
+                case, Nt, '3e-10' if pt else '1e-7', B, d or 'states, counters, ledger + bookkeeping, e_log bit-identical', dm, b[0].c.nNN),
+                  not d and set(dm) <= {'arm_opts_json', 'm_net_skip_gate'} and b[0].c.nNN == 0)
+    # item 9.3: under HERM the exit test's (norm, rate) = the stop rule's (nd_t, srate) are |d_k|, q_k bit for bit
+    seen = []
+    def spy(s):
+        f0 = s._stop_rule.fn
+        def fn(x):
+            e = f0(x); seen.append((x.nd_D, e.nd_t, x.q_phi, e.srate)); return e
+        s._stop_rule = s._stop_rule._replace(fn=fn)
+    for case, Nt in (('F3', 24), ('F3b', 10), ('F3', 10)):
+        T0.run(T0.hl(H, H.FLAGS_LOCKED), case, Nt, hooks=spy)
+    same = all(a == b and c == d for a, b, c, d in seen)
+    check('(N) item 9.3: HERM: the stop rule\'s norm and rate equal |d_k| and q_k bit for bit on every pass (%d passes), so the exit '
+          'test is unchanged for HERM' % len(seen), same and len(seen) > 50)
+    box = {}
+    def rh(s_):
+        box['rec'] = R.HLRecorder('n').attach(s_)
+    sb, ub, fb = T0.run(_hl_net(H, H.FLAGS_LOCKED), 'F3b', 10, hooks=rh); rec = box['rec'].finish()
+    rows = {(r['step'], r['k']): r for r in rec.passes if r['kind'] == 'full'}
+    ok = all(abs(e['q'] - rows[(e['step'], e['k'])]['q_stop_rule']) == 0 and e['nd'] == rows[(e['step'], e['k'])]['applied_update_norm']
+             for e in rec.exit_tests)
+    check('(N) item 9.3: HERMES: every exit test reads q_D and |D_k| (the stop rule\'s), %d tests' % len(rec.exit_tests), ok and rec.exit_tests)
+    # no_slow_net: HERM lock with the flag off == on (the post-net branch is reached only with a net)
+    for case, Nt in (('F3', 10), ('F3b', 10)):
+        a = T0.run(T0.hl(H, H.FLAGS_LOCKED), case, Nt); b = T0.run(T0.hl(H, dict(H.FLAGS_LOCKED, no_slow_net=False)), case, Nt)
+        check('(N) no_slow_net off == on under HERM, %s Nt %d: %s' % (case, Nt, T0.diff(a, b) or 'bit-identical'), not T0.diff(a, b))
+    # all flags off + net == today's production 1-D HERMES (rhem3 with the arm's options) on toys without a fallback
+    from HighOrderIntegration.integrators.sanaa import rhem3 as R3
+    prod_hermes = lambda eq, backend: R3.RHEM3(eq, backend=backend, **{**H.HERM_DEFAULTS, **H.HERMES_OPTS})
+    for case, Nt in (('F3', 24), ('F3b', 10), ('F1', 16)):
+        a = T0.run(prod_hermes, case, Nt); b = T0.run(_hl_net(H, H.FLAGS_TODAY), case, Nt)
+        d = T0.diff(a, b)
+        check('(N) all flags off + net == today\'s 1-D HERMES (rHEM3-base, pass_net n2_v3_loop1, corrected_rate, gate 0.2), %s Nt %d, '
+              'fallbacks %d, net calls %d: %s' % (case, Nt, a[0].c.nsubfb, a[0].c.nNN, d or 'bit-identical'), a[0].c.nsubfb == 0 and not d)
+    # e_ref guard: lock + net completes; steps with no e_ref stop on the threshold only; the pre-test never ran without an e_ref
+    for case, Nt in (('F3', 10), ('F3b', 10), ('F1', 16)):
+        box = {}
+        def rh2(s_):
+            box['rec'] = R.HLRecorder('g').attach(s_)
+        s2, u2, f2 = T0.run(_hl_net(H, H.FLAGS_LOCKED), case, Nt, hooks=rh2); rec2 = box['rec'].finish()
+        row = R.run_row(s2, rec2, dict(status='ok' if u2 is not None else 'failed', M_or_grid=64, N=Nt))
+        ch = R.check_run(s2, rec2, row, float(T0._eq(case).T), Nt, dict(s2.hl_flags))
+        bad = [n for n, okk, _ in ch if not okk]
+        noe = [x for x in rec2.steps if x['outcome'] == 'full' and x['eref_existed'] == 0]
+        check('(N) e_ref guard: HERMES lock %s Nt %d ran (%s), %d steps with no e_ref, all ended on the threshold; net calls %d; '
+              'Section 10 checks %s' % (case, Nt, f2 or 'completed', s2.n_threshold_only_steps, row['net_calls'], bad or 'all pass'),
+              not f2 and all(x['stop_kind'] == 'threshold' for x in noe) and not bad)
+    # records on == off with the net (lock and today)
+    for fl in (H.FLAGS_LOCKED, H.FLAGS_TODAY):
+        for case, Nt in (('F3', 10), ('F3b', 10)):
+            a = T0.run(_hl_net(H, fl), case, Nt)
+            box = {}
+            def rh3(s_):
+                box['rec'] = R.HLRecorder('r').attach(s_)
+            b = T0.run(_hl_net(H, fl), case, Nt, hooks=rh3); box['rec'].finish()
+            d = T0.diff(a, b) or ('hermLOCKED counters' if hl_counters(a[0]) != hl_counters(b[0]) else '')
+            check('(N) HERMES records on == off, flags %s, %s Nt %d: %s' % ('on' if fl is H.FLAGS_LOCKED else 'off', case, Nt, d or 'bit-identical'), not d)
+    # refusals
+    bad = []
+    for kw in (dict(pass_net='n2_v3'), dict(pass_gate=0.4), dict(pass_stop='drop_corr')):
+        try: H.make_hermlocked(T0._eq('F1'), net=True, **kw); bad.append(kw)
+        except ValueError: pass
+    try: H.make_hermlocked(T0._eq('F1'), pass_net='n2_v3_loop1'); bad.append('pass_net without net=True')
+    except ValueError: pass
+    check('(N) HERMES options other than today\'s refused, and a net without net=True refused (%s)' % (bad or 'all refused'), not bad)
+
 def main():
     H = T0.load_hl(T0.MAIN)
     import hermes_cases  # noqa: F401  (the production one, before hl_driver touches sys.path)
@@ -328,6 +422,7 @@ def main():
     test_no_quintic(H)
     test_one_dt()
     test_dry_run_no_install()
+    test_hermes_lock(H)
     nf = sum(1 for _n, ok in OK if not ok)
     print('test_hl_records_driver: %d/%d %s' % (len(OK) - nf, len(OK), 'OK' if nf == 0 else 'FAILED'))
     return 0 if nf == 0 else 1

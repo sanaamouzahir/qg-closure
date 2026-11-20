@@ -74,17 +74,21 @@ def task(t):
             import hermes_cases as HC
             fam, kw = TOY_CASES[t['toy']]
             case = dict(case_id=f"toy_{t['toy']}__M64", key='toy', family=fam, M=64, kw=dict(kw, M=64), ladder=(t['N'],), job='toy')
-            row, checks, s, rec = D.run_one(case, t['N'], 'on', t['out'], eq=HC.make_eq(case), refp={}, write=False)
+            row, checks, s, rec = D.run_one(case, t['N'], 'on', t['out'], eq=HC.make_eq(case), refp={}, write=False, net=t.get('net', False))
         else:
             case = t['case']
             row, checks, s, rec = D.run_one(case, t['N'], t['arm'], t['out'], price_dir=t['price_dir'], write=False,
-                                            piece_tol=t.get('piece_tol', False), budget=t.get('budget', 19), stamp=t.get('stamp'))
+                                            piece_tol=t.get('piece_tol', False), budget=t.get('budget', 19), stamp=t.get('stamp'),
+                                            net=t.get('net', False), net_price_stored=t.get('net_price_stored'))
         d = t['dir']; os.makedirs(d, exist_ok=True)
         R.write_run(d, rec, row)
         with open(os.path.join(d, 'checks.json'), 'w') as fh: json.dump([dict(check=n, ok=o, detail=x) for n, o, x in checks], fh, indent=1)
         fails = [n for n, ok, _ in checks if not ok]
         extra = {}
         if t['kind'] == 'identity': extra = identity_compare(s, row, t['expected'])
+        if t['kind'] == 'identity_hermes':
+            import hl_job_hermes as JH
+            extra = JH.identity_hermes_compare(s, row, t['expected'])
         if t['kind'] == 'keys':
             from HighOrderIntegration.benchmark import group as BG
             prices, _p, _s = BG.load_price_table(t['price_dir'], case['family'], case['M'])
@@ -95,7 +99,7 @@ def task(t):
         res = dict(ok=not fails and not extra.get('mismatch'), kind=t['kind'], name=t['name'], fails=fails, status=row['status'],
                    C=row['C'], err=row['err_T_rel_l2'], rss_kb=rss, M=t.get('M', 64), wall_s=time.time() - t0, **extra)
         with open(os.path.join(d, 'result.json'), 'w') as fh: json.dump(res, fh, indent=1, default=str)
-        if res['ok'] and t['kind'] == 'run':
+        if res['ok'] and t['kind'] == 'run':      # (identity / keys / toys never get a DONE marker: a resubmit redoes them)
             with open(os.path.join(d, 'DONE'), 'w') as fh: fh.write(time.strftime('%Y-%m-%d %H:%M:%S') + '\n')
         return res
     except Exception as e:

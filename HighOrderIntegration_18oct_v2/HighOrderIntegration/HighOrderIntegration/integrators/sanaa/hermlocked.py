@@ -93,7 +93,14 @@ START_TOL_LOCKED = 3.0e-10        # start ramp sub-step accept (today 1e-7)
 PIECE_TOL = 1.0e-7                # fallback pieces: unchanged ("as is"; today's shared start_tol default)
 TODAY_TAU = 1.0e-9                # today's full-step threshold (rhem3.py: kw tol = opts newton_tol, default 1e-9)
 
-FLAGS = ('threshold', 'no_retry', 'no_slow', 'exit_rule', 'eref', 'start_tol', 'no_quintic')
+FLAGS = ('threshold', 'no_retry', 'no_slow', 'exit_rule', 'eref', 'start_tol', 'no_quintic', 'no_slow_net')
+# HERMES on the lock (ruling 8 + item 9, 19 Nov): the net exactly as today's 1-D HERMES (benchmark/arm_tree.py:70, :124-125, arm
+# inloop_net_Dk_stop_gate_q0p2 = 'rHEM3-base:pass_net=n2_v3_loop1,pass_stop=corrected_rate,pass_gate=0.2'); make_hermlocked(..., net=True).
+HERMES_OPTS = dict(pass_net='n2_v3_loop1', pass_stop='corrected_rate', pass_gate=0.2)
+# the production net that job 1904010 pinned and loaded (scripts/submit_nn2_g7_and_g8_rerun_and_failure_investigation.sh:61-65,
+# :137-138; mseas D/models/n2_v3_loop1, read 19 Nov): a campaign job refuses to run when HOI_MODELS holds other bytes
+NET_PIN = {'n2_v3_loop1/weights.pt': '4d4b8858b6900bb1a4ec62b1ba86a9c22c1b7faeffce93aadd30c04c589ecff2',
+           'n2_v3_loop1/manifest.json': 'a01b5008914246cdef379ec253d8fefcfa51850487ac5bc03d3b277ce0a4e05c'}
 FLAGS_TODAY = {k: False for k in FLAGS}
 FLAGS_LOCKED = {k: True for k in FLAGS}
 # tested switches NOT in the lock (pending Sanaa): default off; FLAGS_TODAY / FLAGS_LOCKED leave them off
@@ -168,7 +175,7 @@ def admissibility_flags(p, v):
 class RHEM3HermLocked(RHEM3):
     """hermLOCKED (1-D).  flags: {flag: bool} over FLAGS (default FLAGS_LOCKED); FLAGS_TODAY = today's locked HERM bit for bit.
     The class name starts with 'RHEM' on purpose (as hermes_scheme.RHEM3Halves): evaluate._attach_trace traces RHEM* only."""
-    def __init__(self, problem, flags=None, **kw):
+    def __init__(self, problem, flags=None, net=False, **kw):
         fl = dict(FLAGS_LOCKED if flags is None else flags)
         sw = {**SWITCHES_DEFAULT, **{k: fl.pop(k) for k in SWITCHES if k in fl}}     # tested switches (not in the lock): default off
         if set(fl) != set(FLAGS) or not all(isinstance(v, bool) for v in fl.values()) or not isinstance(sw['piece_tol'], bool) \
@@ -177,13 +184,18 @@ class RHEM3HermLocked(RHEM3):
                              f'(one of {BUDGETS_ALLOWED}): got {fl}, {sw}')
         if fl['no_quintic'] and not fl['no_retry']:
             raise ValueError('hermLOCKED: no_quintic needs no_retry (u_Q is read only by the rule-5 retry, which no_retry removes)')
-        bad = sorted(k for k in kw if k in REFUSED_OPTS)
+        if net:          # HERMES on the lock: exactly today's 1-D HERMES options, nothing else
+            for k, v in HERMES_OPTS.items():
+                if k in kw and kw[k] != v: raise ValueError(f'hermLOCKED HERMES: option {k}={kw[k]!r} is fixed to {v!r}')
+            kw = {**kw, **HERMES_OPTS}
+        bad = sorted(k for k in kw if k in REFUSED_OPTS and not (net and k in HERMES_OPTS))
         if bad: raise ValueError(f'hermLOCKED: options {bad} are refused (locked scheme: no net / ML / ablation / override)')
         for k, v in FIXED_OPTS.items():
             if k in kw and kw[k] != v: raise ValueError(f'hermLOCKED: option {k}={kw[k]!r} is locked to {v!r}')
         kw = {**HERM_DEFAULTS, **kw}
         RHEM3.__init__(self, problem, **kw)
         self.hl_flags = {**fl, **sw}
+        self.hl_net = HERMES_OPTS['pass_net'] if net else None
         self.hl_budget = int(sw['budget'])
         # the working copy's constructor attributes the copied methods read (identical values; set here so HEAD works too)
         self.e_raw = None; self.e_floor_val = float('nan'); self.e_floor_active = 0.0; self.n_e_floor = 0; self.n_e_zero = 0
@@ -199,7 +211,8 @@ class RHEM3HermLocked(RHEM3):
         self.hl_tags = dict(name=NAME, spec=SPEC, flags=dict(fl), tau=(TAU if fl['threshold'] else TODAY_TAU), theta=THETA,
                             budget=(self.hl_budget if fl['exit_rule'] else None),
                             start_tol=(START_TOL_LOCKED if fl['start_tol'] else 1e-7),
-                            piece_tol=(PIECE_TOL_SWITCH if sw['piece_tol'] else PIECE_TOL), switches=dict(sw))
+                            piece_tol=(PIECE_TOL_SWITCH if sw['piece_tol'] else PIECE_TOL), switches=dict(sw),
+                            net=(dict(HERMES_OPTS) if net else None))
 
     def _hl_exit(self, it, nd, rate, ntol, theta, rs):
         """the exit rule after the accept tests found nothing (k >= 2): reject -> RuntimeError (the fallback)"""
@@ -524,7 +537,7 @@ class RHEM3HermLocked(RHEM3):
                         # charge. For drop_corr the result is bit-identical to calling the net and dropping c_k (only cheaper)
                         # (rule 3, g6: in every net arm; legacy: drop_corr / pass_prestop only -- self._pre_on)
                         if (_run == 0 and gate_open and self._pre_on and self.opts.get('pass_tight') is None
-                                and not getattr(self, '_no_prestop', False) and stop_factor(rate if preq is None else preq(rate, it, rstate, self.opts), sbound, qcap) * ndp <= theta * self.e_prev):   # _no_prestop: test hook only
+                                and not getattr(self, '_no_prestop', False) and self.e_prev is not None and stop_factor(rate if preq is None else preq(rate, it, rstate, self.opts), sbound, qcap) * ndp <= theta * self.e_prev):   # _no_prestop: test hook only   # hermLOCKED[eref]: no e_ref -> no pre-test (threshold only)
                             pre_stop = True; gate_open = False; self._net_corr = 0.0
                         # pass_floor='net': |d_k| <= tol nu (after any refresh at the top) -> no net on this pass; Phi(u_k) is applied and the
                         # floor accepts it below. Only before the first evaluation of the pass (a post-net refresh re-runs the net as before)
@@ -571,6 +584,7 @@ class RHEM3HermLocked(RHEM3):
                         rs.on_rate(rhoD, picard_rate)
                         if fb_on_switch and rhoD > max(picard_rate, 2.0 * self.crate_p): self._fb_reason = ('rate', it, rhoD); raise _PredFallback()
                         if self._g6 and rhoD > 1.0: rs.reject('rate_gt1'); raise RuntimeError('pass rate > 1 (rule 6)')     # rule 6 on the post-net rate
+                        if self.hl_flags['no_slow_net']: self.n_slow_ignored += 1; break   # hermLOCKED[no_slow_net]: a post-net rate in (0.98, 1] is no longer counted / rejected
                         if self._slow_noop:          # rule 2 (post-net rate): count the slow pass; the old refresh found d_k unchanged -> c_k reused
                             if slow >= self.opts.get('max_refresh', 3): rs.reject('slow_cap'); raise RuntimeError('corrections do not contract')
                             slow += 1; break
@@ -678,7 +692,7 @@ class RHEM3HermLocked(RHEM3):
                     rs.stop('bound' if bound <= theta * self.e_prev else 'floor', it); stop['npass'] = it + 1; stop['e_prev_used'] = float(self.e_prev); stop['rate_stop'] = float(srate); stop['stop_fac'] = float(fac); return u
                 # L refreshed at the iterate before the next correction: always ('iterate') or only when this correction did not
                 # contract fast ('adaptive': rate > refresh_rate; a refresh costs ~7 L-applications of set-up)
-                if self.hl_flags['exit_rule'] and mode == 'picard': self._hl_exit(it, nd, rate, ntol, theta, rs)   # hermLOCKED[exit_rule]: from k = 2, k + j > 19 -> reject
+                if self.hl_flags['exit_rule'] and mode == 'picard': self._hl_exit(it, nd_t, srate, ntol, theta, rs)   # hermLOCKED[exit_rule]: from k = 2, k + j > B -> reject; the stop rule's own norm and rate (item 9.3: = |d_k|, q_k under HERM; |D_k|, q_D under HERMES)
                 La = self.opts.get('L_at', 'iterate')
                 if mode == 'picard' and (La == 'iterate' or (La == 'adaptive' and rate > self.opts.get('refresh_rate', 0.2))): S[0] = setup(self._L(u)); L = S[0]['L']
                 nd_prev = nd_t; g = G(u)           # nd_t = |d_k| under the ML-N rules (|D_k| under corrected_rate), else |applied update|: the next rho's denominator
@@ -1044,8 +1058,8 @@ MAX_DEPTH = 4                     # _one_step: depth >= 4 raises; depth 0 = dt/2
 HermLocked = RHEM3HermLocked
 
 
-def make_hermlocked(p, flags=None, **kw):
-    return RHEM3HermLocked(p, flags=flags, **kw)
+def make_hermlocked(p, flags=None, net=False, **kw):
+    return RHEM3HermLocked(p, flags=flags, net=net, **kw)
 
 
 def make_hermlocked_today(p, **kw):

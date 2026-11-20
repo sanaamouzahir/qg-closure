@@ -184,3 +184,17 @@ table (before side: build_before42.py -> expected/before_42.csv). NOTE_over20_co
 
 **Statement:** the differences from today are exactly the listed changes: the six of the lock plus `no_quintic` (cost only: states
 bit-identical), record-only code, and the tested switches `piece_tol` (off by default) and `budget` (19 by default).
+
+## HERMES on the lock, 1-D (ruling 8 + item 9 of HERM_LOCKED_rulings_20261118_evening.md, 19 Nov)
+
+| Item | hermLOCKED (hermlocked.py) | Changed? | Test (test_hl_records_driver.py, group N) |
+|---|---|---|---|
+| The net, exactly as today's 1-D HERMES | `make_hermlocked(..., net=True)` adds `HERMES_OPTS` = pass_net n2_v3_loop1, pass_stop corrected_rate, pass_gate 0.2 (arm_tree.py:70, :124-125); any other value refused; a net without net=True refused. The net path is the copied production `_step_core` (verbatim, test (0)) | arm added | all flags off + net == rhem3 with the arm's options bit for bit (3 toys without a fallback); refusals |
+| Net pin | `NET_PIN`: n2_v3_loop1 weights.pt 4d4b8858…, manifest.json a01b5008… = job 1904010's pin (scripts/submit_nn2_g7_and_g8_rerun_and_failure_investigation.sh:61-65) = mseas D/models (read 19 Nov). The job refuses other bytes. The laptop copy (d306d8f0…) is NOT that net: toy tests only | record / guard | test_hl_hermes_job (H): wrong bytes and the laptop copy refused |
+| 9.2 slow-pass rule after the net removed | lock flag `no_slow_net` (in FLAGS_LOCKED): one inserted line before the post-net slow-pass branch, marked hermLOCKED[no_slow_net] | yes (HERMES only) | HERM lock with the flag on == off bit for bit |
+| 9.3 exit test reads the stop rule's own rate and norm | the exit call passes (nd_t, srate) instead of (nd, rate) | no change under HERM (proved) | HERM: nd_t == |d_k| and srate == q_k bit for bit on every pass (281); HERMES: every exit test reads q_D, |D_k| |
+| e_ref missing: threshold-only stop | the plain pre-test before the net runs only with an e_ref (hermLOCKED[eref] on that line) | defect fix (no e_ref before only arises under the lock) | HERMES lock toys run; every no-e_ref step ends on the threshold; Section 10 checks pass |
+| Gate (i) | HERMES with the net never firing (gate closed) == the HERM lock, each of the 4 series | — | states, counters, ledger + bookkeeping, e_log identical; the run-metric fields that differ are only the arm options string and its gated-off pass count (records naming the arm) |
+| Records | passes.csv ADDED net_fired, applied_update_norm, q_stop_rule, theta_eref, eps_abs; steps.csv ADDED C_step and its split (accepted attempt, rejected attempt, pieces, network), net_calls_step; runs.csv ADDED net, net_calls, net_fire_share, C_net, C_net_stored_timed | record only | records on == off with the net (flags on and off) |
+
+Test (0) of test_hermlocked_1d.py: 18 flagged lines replacing 10 listed originals.
