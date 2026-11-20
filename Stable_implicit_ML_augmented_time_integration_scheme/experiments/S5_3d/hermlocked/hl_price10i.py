@@ -9,7 +9,7 @@ solve is counted as a charged solve with 0 recorded iterations (priced a + 0 by 
 Columns n_unrecorded_rejected_solves and cost_is_lower_bound (true where > 0; "GMRES iterations inside the raised call
 are not in the ledger") are written per run; such runs are never labelled exact.
 Per-step costs: the solves are matched to steps in execution order as hl_job8.step_costs; an unrecorded solve can only
-be the LAST solve of a REJECTED attempt (the raise ends the attempt): the matcher inserts one zero-iteration solve there
+be the LAST solve of a REJECTED attempt or of a REJECTED piece (the raise ends it; job 29790401: 11 runs had it in pieces): the matcher inserts one zero-iteration solve there
 when, and only when, the attempt's own ledger then matches (count, sum k == gmres_it - warm_resid, sum nA_r0 ==
 warm_resid); the number inserted must equal the run's shortfall.  Steps sum to the run's per-solve total (checked).
 Headline = wp C_v2 per solve (ruling 11a), second column = wp C_v2_kbar.
@@ -108,7 +108,9 @@ def step_costs_gap(rd, P, run, short):
             comps.append(("acc" if acc else "rej", a_["ledger"],
                           take(a_["ledger"], (st["step"], "attempt %d" % x), not acc)))
         for p in st["pieces"]:
-            comps.append(("pcs", p["ledger"], take(p["ledger"], (st["step"], "piece %s" % p.get("id")), False)))
+            # a piece whose own attempt raised is a REJECTED piece (it is halved again): the raised solve ends it
+            comps.append(("pcs", p["ledger"], take(p["ledger"], (st["step"], "piece %s" % p.get("id")),
+                                                   p.get("outcome") != "accepted")))
         rest = dict(st["ledger"])
         for _k, led, _s in comps:
             rest = T._sub(rest, led)
