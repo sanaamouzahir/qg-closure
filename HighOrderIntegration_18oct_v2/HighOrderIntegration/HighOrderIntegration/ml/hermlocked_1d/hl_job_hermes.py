@@ -123,11 +123,10 @@ def prices_stage(a, cases):
     cj = os.path.join(a.work, 'net_timing_cases.json')
     reps = {}
     for c in cases: reps.setdefault((c['family'], c['M']), dict(case_id=c['case_id'], family=c['family'], M=c['M'], kw=c['kw']))
-    if not a.dry_run:
-        with open(cj, 'w') as fh: json.dump(list(reps.values()), fh, indent=1)
-    else:
-        cj = os.path.join(os.environ.get('TMPDIR', '/tmp'), f'hl_net_cases_dry_{os.getpid()}.json')
-        with open(cj, 'w') as fh: json.dump(list(reps.values()), fh)
+    if a.dry_run:          # the dry run writes nothing: the net-timing child is only listed
+        for (f, M), r in sorted(reps.items()): echo(f"  net timing would run on {f} M {M} ({r['case_id']})")
+        return [], pd
+    with open(cj, 'w') as fh: json.dump(list(reps.values()), fh, indent=1)
     if child(a, ['net', '--out', pd, '--cases', cj]) != 0: return ['stage A3: timing the net failed'], pd
     if not a.dry_run:
         with open(done, 'w') as fh:
