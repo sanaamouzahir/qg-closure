@@ -42,6 +42,13 @@ def main():
                                                r["C_other_convention"], r["sum_C_step"], r["solves_attributed"],
                                                r["step_sum_equals_run_C"]))
         ok = ok and this
+    rc = I.main(["--hl", f, "--dry"])                         # the DRY machine check over every fetched accepted run
+    import json
+    m = json.load(open(os.path.join(f, "MATCH_OK.json" if rc == 0 else "MATCH_FAIL.json")))
+    this = rc == 0 and m["n_fail"] == 0 and m["n_ok"] == 6 and sum(m["split"].values()) == 6
+    print("%s DRY over the fetched accepted runs: %d match, %d fail, split %s" % ("OK  " if this else "FAIL", m["n_ok"],
+                                                                                m["n_fail"], m["split"]))
+    ok = ok and this
     print("test_hl_price10i: %s" % ("OK" if ok else "FAILED"))
     return 0 if ok else 1
 

@@ -13,7 +13,8 @@ be the LAST solve of a REJECTED attempt or of a REJECTED piece (the raise ends i
 when, and only when, the attempt's own ledger then matches (count, sum k == gmres_it - warm_resid, sum nA_r0 ==
 warm_resid); the number inserted must equal the run's shortfall.  Steps sum to the run's per-solve total (checked).
 Headline = wp C_v2 per solve (ruling 11a), second column = wp C_v2_kbar.
-    python -B hl_price10i.py --hl HL10"""
+    python -B hl_price10i.py --hl HL10 --dry             (the matcher over every accepted run; MATCH_OK / MATCH_FAIL.json)
+    python -B hl_price10i.py --hl HL10 [--out NAME]      (pricing)"""
 import argparse
 import csv
 import json
@@ -190,10 +191,68 @@ COLS = ("arm", "case", "N", "dt", "nof_accepted", "record", "n_unrecorded_reject
         "net_calls", "net_fire_share", "steps_stopped_pass0", "C_net", "nof")
 
 
+def dry_one(hl, case, arm, N, d):
+    """matching only, nothing written: (ok, shape) for one accepted run"""
+    import hl_tables as T
+    j = J.rjson(os.path.join(d, "hl_records", "hl_rec.json"))
+    rd = T.RecData(j["rec"])
+    P = J8.price8(hl, case, N, None)
+    recs, short, how = gap_of(d)
+    if recs is None:
+        return False, dict(shape="record", why=how)
+    P.solves = recs + [dict(g=g, phase="run", k=0, nA_r0=0, i=-1, _zero=True)
+                       for g, n in short.items() for _ in range(n)]
+    sc, att = step_costs_gap(rd, P, j["meta"]["run"], short)
+    if not att["ok"]:
+        first = att["bad"][0] if att["bad"] else None
+        return False, dict(shape="attribution", first=first, bad=att["bad"][:5], inserted=att.get("inserted"),
+                           shortfall=short, start_shortfall=dict(_ST_SHORT))
+    total, start = dict(rd.total_ledger), (rd.start or {}).get("ledger") or {}
+    C_ind = P._price(total, start, [r for r in P.solves if r["phase"] != "start"])
+    ssum = sum(r["C_step"] for r in sc)
+    if abs(ssum - C_ind) > 1e-9 * max(1.0, abs(C_ind)):
+        return False, dict(shape="sum", sum_C_step=ssum, C_per_solve=C_ind)
+    return True, dict(record=how, run_short=sum(short.values()), start_short=sum(_ST_SHORT.values()))
+
+
+def dry(a):
+    """DRY mode (second-occurrence machine check, 20 Nov): the matcher over EVERY accepted run, no table written;
+    HL/MATCH_FAIL.json (each failing run + its failure shape) and rc 3 on any failure, else HL/MATCH_OK.json"""
+    import hl_driver as D
+    root = os.path.join(a.hl, "runs10")
+    fails, oks = [], []
+    for r in J10.plan_rows10(root):
+        d = D.run_folder(root, r["arm"], r["case"], r["rung"])
+        if not os.path.exists(os.path.join(d, "hl_records", "hl_rec.json")) or not J.nof_accept(d, None)[0]:
+            continue
+        try:
+            ok, info = dry_one(a.hl, r["case"], r["arm"], r["rung"], d)
+        except Exception as ex:                                     # noqa: BLE001
+            ok, info = False, dict(shape="exception", why="%s: %s" % (type(ex).__name__, str(ex)[:300]))
+        (oks if ok else fails).append(dict(arm=r["arm"], case=r["case"], N=r["rung"], **info))
+    split = dict(complete=sum(1 for x in oks if not x["run_short"] and not x["start_short"]),
+                 run_only=sum(1 for x in oks if x["run_short"] and not x["start_short"]),
+                 start_only=sum(1 for x in oks if x["start_short"] and not x["run_short"]),
+                 both=sum(1 for x in oks if x["run_short"] and x["start_short"]))
+    res = dict(tree_commit=J.tree(), n_accepted_checked=len(oks) + len(fails), n_ok=len(oks), n_fail=len(fails),
+               split=split, fails=fails)
+    J.wjson(os.path.join(a.hl, "MATCH_FAIL.json" if fails else "MATCH_OK.json"), res)
+    J.say("price10 ld13 DRY %s: %d accepted runs, %d match, %d fail; split %s" % (
+        "OK" if not fails else "MATCH_FAIL", len(oks) + len(fails), len(oks), len(fails), split))
+    return 0 if not fails else 3
+
+
 def main(argv=None):
+    global OUT
     ap = argparse.ArgumentParser()
     ap.add_argument("--hl", required=True)
+    ap.add_argument("--dry", action="store_true", help="matching + checks only over every accepted run, no tables")
+    ap.add_argument("--out", default=None, help="output folder name under HL (default %s)" % OUT)
     a = ap.parse_args(argv)
+    if a.out:
+        OUT = a.out
+    if a.dry:
+        return dry(a)
     import hl_driver as D
     import hl_tables as T
     root = os.path.join(a.hl, "runs10")
