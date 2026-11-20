@@ -4,7 +4,9 @@ inputs/cs16/tables/):
   * TGV kappa0 0.2 HERM N 14 (4 unrecorded rejected solves, the diag10 run) and TGV kappa0 0.252 HERMES N 20 (1): the
     record is accepted short by exactly those solves, each inserted as a zero-iteration solve at the end of a rejected
     attempt, the steps sum to the run's per-solve cost, cost_is_lower_bound true, n_unrecorded_rejected_solves = 4 / 1;
-  * TGV kappa0 0.2 HERM N 130 (record exact): n_unrecorded 0, cost_is_lower_bound false, the same checks.
+  * TGV kappa0 0.2 HERM N 130 (record exact): n_unrecorded 0, cost_is_lower_bound false, the same checks;
+  * TGV kappa0 0.2 HERM N 6 (job 29789484's failure: 7 short, 4 of them in the start ramp): 3 run-phase zero-iteration
+    solves inserted, the start's 4 recorded as n_unrecorded_start_solves.
     python integrators/tests/test_hl_price10i.py"""
 import os
 import sys
@@ -24,7 +26,7 @@ def main():
     import hl_driver as D
     ok = True
     for case, arm, N, want in (("TGVk0p2_64", "herm_lock6", 14, 4), ("TGVk0p252_64", "hermes_lock6", 20, 1),
-                               ("TGVk0p2_64", "herm_lock6", 130, 0)):
+                               ("TGVk0p2_64", "herm_lock6", 130, 0), ("TGVk0p2_64", "herm_lock6", 6, 3)):
         d = D.run_folder(os.path.join(f, "runs10"), arm, case, N)
         out = os.path.join(f, "test_out", arm, case, "N%04d" % N)
         r = I.one(f, case, arm, N, d, out)

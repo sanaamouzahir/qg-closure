@@ -28,6 +28,7 @@ import hl_job8 as J8  # noqa: E402
 import hl_job10 as J10  # noqa: E402
 
 OUT = "price10_ld13"
+_ST_SHORT = {}                    # the start ramp's shortfall per family of the run gap_of read last (recorded only)
 NOTE = "GMRES iterations inside the raised call are not in the ledger"
 
 
@@ -43,15 +44,23 @@ def gap_of(run_dir):
         return None, {}, "no solves_k_check.json"
     if not os.path.exists(os.path.join(run_dir, "solves_k.csv")):
         return None, {}, "no solves_k.csv"
-    short = {}
+    short, short_start = {}, {}
     for g, it in (chk.get("items") or {}).items():
         if it.get("ok"):
-            short[g] = 0
+            short[g], short_start[g] = 0, 0
             continue
-        if not it.get("start_ok", True) or it["its_records"] != it["its_ledger"] or it["n_records"] >= it["n_ledger"]:
+        # the start ramp has rejected attempts too (job 29789484: 27 runs): its records may fall short the same way;
+        # the start is excluded from the cost, so only the run-phase shortfall gets zero-iteration solves
+        s_all = int(it["n_ledger"] - it["n_records"])
+        s_st = int(it.get("n_start_ledger", 0) - it.get("n_start_records", 0))
+        if (it["its_records"] != it["its_ledger"] or it.get("its_start_records") != it.get("its_start_ledger")
+                or s_all <= 0 or s_st < 0 or s_all < s_st):
             return None, {}, "record mismatch of another kind (%s: %s)" % (g, it)
-        short[g] = int(it["n_ledger"] - it["n_records"])
-    return SK.read(run_dir), short, ("exact" if not any(short.values()) else "short by unrecorded solves")
+        short[g], short_start[g] = s_all - s_st, s_st
+    _ST_SHORT.clear()
+    _ST_SHORT.update(short_start)
+    return SK.read(run_dir), short, ("exact" if not any(short.values()) and not any(short_start.values()) else
+                                     "short by unrecorded solves")
 
 
 def step_costs_gap(rd, P, run, short):
@@ -134,6 +143,7 @@ def one(hl, case, arm, N, d, out):
     P = J8.price8(hl, case, N, None)                         # unbound; records attached below under rule 13
     recs, short, how = gap_of(d)
     n_un = sum(short.values()) if recs is not None else None
+    n_un_start = sum(_ST_SHORT.values()) if recs is not None else None
     if recs is not None:
         P.solves = recs + [dict(g=g, phase="run", k=0, nA_r0=0, i=-1, _zero=True)
                            for g, n in short.items() for _ in range(n)]
@@ -153,11 +163,14 @@ def one(hl, case, arm, N, d, out):
     J8.write_step_costs(out, sc)
     J.wjson(os.path.join(out, "step_costs_check.json"), dict(
         record=how, shortfall=short, attribution=att, sum_C_step=ssum, C_per_solve_independent=C_ind, C_headline=C,
-        identity=ident, n_unrecorded_rejected_solves=n_un, cost_is_lower_bound=bool(n_un), note=(NOTE if n_un else None)))
+        identity=ident, n_unrecorded_rejected_solves=n_un, n_unrecorded_start_solves=n_un_start,
+        cost_is_lower_bound=bool(n_un), note=(NOTE if n_un else None)))
     J.wjson(os.path.join(out, "section10.json"), dict(nof_accepted=na, nof=why, checks=s10))
     r0 = tabs["runs"][0]
     return dict(arm=arm, case=case, N=N, dt=r0.get("dt"), nof_accepted=na, nof=why, record=how,
-                n_unrecorded_rejected_solves=n_un, cost_is_lower_bound=bool(n_un), note=(NOTE if n_un else ""),
+                n_unrecorded_rejected_solves=n_un, n_unrecorded_start_solves=n_un_start, cost_is_lower_bound=bool(n_un),
+                note=(NOTE if n_un else ("unrecorded solves in the start only (start excluded from the cost)"
+                                         if n_un_start else "")),
                 C=C, C_other_convention=C_kbar, solves_attributed=att.get("ok"), step_sum_equals_run_C=ident,
                 sum_C_step=ssum, section10_ok=all(s10.values()),
                 section10_failed=";".join(k for k, v in s10.items() if not v),
@@ -168,7 +181,8 @@ def one(hl, case, arm, N, d, out):
                 C_net=r0.get("C_net"))
 
 
-COLS = ("arm", "case", "N", "dt", "nof_accepted", "record", "n_unrecorded_rejected_solves", "cost_is_lower_bound",
+COLS = ("arm", "case", "N", "dt", "nof_accepted", "record", "n_unrecorded_rejected_solves", "n_unrecorded_start_solves",
+        "cost_is_lower_bound",
         "note", "C", "C_other_convention", "solves_attributed", "step_sum_equals_run_C", "sum_C_step", "section10_ok",
         "section10_failed", "err_rel_l2", "err_scheme_norm", "passes_total", "counted_steps", "steps_fell_back",
         "net_calls", "net_fire_share", "steps_stopped_pass0", "C_net", "nof")
