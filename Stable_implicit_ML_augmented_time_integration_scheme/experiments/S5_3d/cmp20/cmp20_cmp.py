@@ -159,13 +159,20 @@ GUARD = {}
 def install_abs_guard():
     """ltj.Monitor.observe wrapped (in memory): the absolute instability guard (module doc)"""
     import ltj
-    import jax
-    import jax.numpy as jnp
     import numpy as np
     if getattr(ltj.Monitor, "_cmp20_abs", False):
         return
     o = ltj.Monitor.observe
-    mx = jax.jit(lambda u: jnp.max(jnp.abs(u.reshape(u.shape[0], -1)), axis=1))
+    MX = {}
+
+    def mx(u):
+        # jax imported lazily at the first observed state (gate 29743941: an import here, before wp_cmp.wire, broke
+        # nnj's 'no jax before me' assert on the wp16 cases, whose pre-wire imports nothing)
+        if "f" not in MX:
+            import jax
+            import jax.numpy as jnp
+            MX["f"] = jax.jit(lambda v: jnp.max(jnp.abs(v.reshape(v.shape[0], -1)), axis=1))
+        return MX["f"](u)
 
     def observe(self, t, u, extra=None):
         o(self, t, u, extra)

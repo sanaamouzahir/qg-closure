@@ -158,3 +158,30 @@ def test_cs16_table_prices_comparator_keys():
             if f.startswith("N") and f.endswith(".json") and f[1:-5].isdigit():
                 r = json.load(open(os.path.join(d, f)))
                 assert WR.price_other(r.get("ledger") or {}, pr)[1] == []
+
+
+def test_abs_guard_install_imports_no_jax():
+    """gate 29743941 (dry20, TGVL_64 / KHr_64): install_abs_guard imported jax before wp_cmp.wire -> nnj.py:33
+    'assert "jax" not in sys.modules'.  The install must not import jax (the wp16 pre-wire imports nothing)."""
+    import types
+    saved = {k: sys.modules.get(k) for k in ("ltj", "jax")}
+    jax_before = "jax" in sys.modules
+    try:
+        stub = types.ModuleType("ltj")
+
+        class Monitor(object):
+            def observe(self, t, u, extra=None):
+                return None
+        stub.Monitor = Monitor
+        stub.GuardAbort = FloatingPointError
+        sys.modules["ltj"] = stub
+        CC.install_abs_guard()
+        assert getattr(stub.Monitor, "_cmp20_abs", False)
+        assert ("jax" in sys.modules) == jax_before
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+        CC.GUARD.clear()
