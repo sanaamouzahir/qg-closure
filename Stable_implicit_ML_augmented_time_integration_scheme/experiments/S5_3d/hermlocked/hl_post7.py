@@ -113,18 +113,27 @@ def post_one(hl, camp, arm, case, N, d, out):
     ssum = sum(r["C_step"] for r in sc)
     ident = C_ps is not None and abs(ssum - C_ps) <= 1e-9 * max(1.0, abs(C_ps))
     head_same = (case != "TGC_64" and C_ps is not None and abs(C_ps - C_head) <= 1e-9 * max(1.0, abs(C_head)))
+    # ruling 11a (20 Nov): the headline is the case's published V2 rule (Part I: rcs mean count; TGVL: wp C_v2 per
+    # solve); the OTHER convention is a second column: Part I -> per solve (C_ps); TGVL -> wp's mean-count C_v2_kbar
+    if case == "TGC_64":
+        C_alt, alt_rule = C_ps, "per solve (each solve at its own GMRES count), same V2 table"
+    else:
+        C_alt, alt_rule = head._price(total, start, None), "wp_report C_v2_kbar (mean GMRES count per solve)"
     os.makedirs(out, exist_ok=True)
     J8.write_step_costs(out, sc)
     J.wjson(os.path.join(out, "step_costs_check.json"), dict(
         attribution=att, sum_C_step=ssum, C_per_solve_independent=C_ps, identity=ident, C_headline=C_head,
         headline_rule=("V2 kbar (Part I ruling): not additive over steps" if case == "TGC_64" else
-                       "WP per-solve = the per-solve total"), headline_equals_per_solve=head_same))
+                       "WP per-solve = the per-solve total"), headline_equals_per_solve=head_same,
+        C_other_convention=C_alt, other_convention=alt_rule))
     J.wjson(os.path.join(out, "section10.json"), dict(nof_accepted=na, nof=why, checks=s10))
     r0 = tabs["runs"][0]
     return dict(campaign=camp, arm=arm, case=case, N=N, nof_accepted=na, nof=why,
                 section10_ok=all(s10.values()), section10_failed=";".join(k for k, v in s10.items() if not v),
                 solves_attributed=att["ok"], step_sum_equals_per_solve_total=ident,
-                C_headline=C_head, C_per_solve=C_ps, sum_C_step=ssum,
+                C_headline=C_head, headline_rule=("rcs V2, mean GMRES count" if case == "TGC_64" else
+                                                  "wp_report C_v2, per solve"),
+                C_other_convention=C_alt, other_convention=alt_rule, C_per_solve=C_ps, sum_C_step=ssum,
                 per_solve_over_headline=(C_ps / C_head if (C_ps and C_head) else None),
                 status=r0.get("status"), err_rel_l2=r0.get("err_rel_l2"), err_scheme_norm=r0.get("err_scheme_norm"),
                 passes_total=r0.get("passes_total"), counted_steps=r0.get("counted_steps"),
@@ -134,7 +143,8 @@ def post_one(hl, camp, arm, case, N, d, out):
 
 
 COLS = ("campaign", "arm", "case", "N", "dt", "status", "nof_accepted", "section10_ok", "section10_failed",
-        "solves_attributed", "step_sum_equals_per_solve_total", "C_headline", "C_per_solve", "sum_C_step",
+        "solves_attributed", "step_sum_equals_per_solve_total", "C_headline", "headline_rule", "C_other_convention",
+        "other_convention", "C_per_solve", "sum_C_step",
         "per_solve_over_headline", "err_rel_l2", "err_scheme_norm", "passes_total", "counted_steps", "steps_fell_back",
         "net_calls", "net_fire_share", "steps_stopped_pass0", "C_net", "nof", "dir")
 
