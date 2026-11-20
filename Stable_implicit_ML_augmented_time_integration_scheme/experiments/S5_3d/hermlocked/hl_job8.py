@@ -300,6 +300,48 @@ def child(hl, run1, case, arm, N, root, max_steps=None):
     return cmd, case_env8(hl, run1, case, D.who_of(arm), tag)
 
 
+# ------------------------------------------------------------------------------------------------ per-step costs
+STEP_COST_COLS = ("run", "step", "t", "outcome", "C_step", "C_accepted_attempt", "C_rejected_attempts",
+                  "C_fallback_pieces", "C_other", "net_calls", "C_net")
+
+
+def step_costs(rd, P, run):
+    """item 6 (PLOT_RECORDS_NEEDED_20261119 A.2): every counted step priced from ITS OWN ledger by the case's price (not
+    a run cost rescaled per step): C_step = P(step ledger), split into the accepted full attempt / the rejected
+    attempts / the fallback pieces / the rest (C_other = C_step minus the three, the price being nonlinear in kbar it is
+    the remainder, recorded, not a part priced on its own), net_calls and C_net = net calls x the measured net price.
+    (dry8 job 29721644: the Section 9 steps.csv has no cost column, so the per-step cost check had nothing to read.)"""
+    import hl_v2price as V
+    import hl_tables as T
+    rows = []
+    for st in rd.steps:
+        atts = st["atts"] or []
+        acc = atts[-1]["ledger"] if (atts and st["outcome"] == "full") else {}
+        rej = {}
+        for a_ in (atts[:-1] if st["outcome"] == "full" else atts):
+            rej = T._add(rej, a_["ledger"])
+        pcs = {}
+        for p in st["pieces"]:
+            pcs = T._add(pcs, p["ledger"])
+        c = P(st["ledger"])
+        ca, cr, cp = (P(x) if x else 0.0 for x in (acc, rej, pcs))
+        n = V.split_nn(st["ledger"])[1]
+        rows.append(dict(run=run, step=st["step"], t=st.get("t"), outcome=st["outcome"], C_step=c, C_accepted_attempt=ca,
+                         C_rejected_attempts=cr, C_fallback_pieces=cp, C_other=c - ca - cr - cp, net_calls=n,
+                         C_net=n * P.net_price))
+    return rows
+
+
+def write_step_costs(folder, rows):
+    import hl_tables as T
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "step_costs.csv"), "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(STEP_COST_COLS)
+        for r in rows:
+            w.writerow([T._f(r.get(k)) for k in STEP_COST_COLS])
+
+
 # ------------------------------------------------------------------------------------------------ checks
 def checks_of(hl, case, arm, N, d, rc, short):
     """nof rc accepted, every key priced, the Section 10 record checks (hl_job7.section10_7), the run's price"""
@@ -327,7 +369,10 @@ def checks_of(hl, case, arm, N, d, rc, short):
             s10["steps_equal_max_steps"] = len(rd.steps) == J.SMOKE_STEPS
         C = tabs["runs"][0]["C"]
         s10["C_priced"] = C is not None and math.isfinite(C)
-        s10["per_step_costs_priced"] = all(r.get("cost") is not None for r in tabs["steps"])
+        sc = step_costs(rd, P, meta["run"])
+        write_step_costs(os.path.join(d, "hl_records_v2"), sc)
+        s10["per_step_costs_priced"] = len(sc) == len(rd.steps) and all(
+            r["C_step"] is not None and math.isfinite(r["C_step"]) and r["C_step"] > 0 for r in sc)
         runs_row = tabs["runs"][0]
     pm = (row.get("peak_memory") or {}).get("peak_bytes_in_use")
     r = dict(case=case, arm=arm, N=N, rc=rc, nof=why, missing=miss, C=C, peak_bytes=pm, section10=s10, run=d,

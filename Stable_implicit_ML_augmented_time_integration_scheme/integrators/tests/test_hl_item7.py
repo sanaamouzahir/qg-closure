@@ -113,6 +113,34 @@ def prices(fetch):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def dry8_step_costs(fetch):
+    """the REAL records of dry8 job 29721644 (fixtures dry8_29721644_<case>_<arm>_hl_rec.json, fetched read-only; shas
+    a7e08234 / b753ad45 / fd88f3f7 / d6c24f98): the Section 9 steps.csv carries no cost (the job's per-step check read
+    an absent column and failed all 4 runs); step_costs prices every step from its own ledger"""
+    import json
+    import hl_tables as T
+    base = os.path.join(fetch, "orcd", "scratch", "orcd", "010", "sanaamz", "inloop1")
+    wp_out = {"KHr_64": os.path.join(base, "wp16", "run_1"), "TGVk0p1_64": os.path.join(base, "cs16", "run_1")}
+    for case in J8.CASES8:
+        for arm in J8.ARMS8:
+            d = json.load(open(os.path.join(HERE, "fixtures", "dry8_29721644_%s_%s_hl_rec.json" % (case, arm))))
+            rd = T.RecData(d["rec"])
+            P = J8.price8(None, case, 130, wp_out=wp_out[case])
+            tabs = T.build(rd, dict(d["meta"], counted_steps=len(rd.steps)), P)
+            sc = J8.step_costs(rd, P, d["meta"]["run"])
+            herm = D.who_of(arm) == "HERM"
+            check("dry8 real records %s %s: steps.csv has no cost column (%s); step_costs: %d steps, C_step %s, net calls "
+                  "%s, C_net %s" % (case, arm, "cost" in tabs["steps"][0], len(sc), [round(r["C_step"], 2) for r in sc],
+                                    [r["net_calls"] for r in sc], [round(r["C_net"], 3) for r in sc]),
+                  "cost" not in tabs["steps"][0] and len(sc) == len(rd.steps) == 3 and
+                  all(r["C_step"] > 0 and abs(r["C_net"] - r["net_calls"] * P.net_price) < 1e-12 for r in sc) and
+                  (all(r["net_calls"] == 0 for r in sc) if herm else sum(r["net_calls"] for r in sc) > 0))
+            parts = [abs(r["C_step"] - r["C_accepted_attempt"] - r["C_rejected_attempts"] - r["C_fallback_pieces"] -
+                         r["C_other"]) for r in sc]
+            check("dry8 real records %s %s: parts + remainder = C_step on every step" % (case, arm),
+                  all(x <= 1e-9 * max(1.0, r["C_step"]) for x, r in zip(parts, sc)))
+
+
 def main():
     plan()
     fetch = os.environ.get("HL_ITEM7_FETCH")
@@ -121,6 +149,7 @@ def main():
     else:
         lock(fetch)
         prices(fetch)
+        dry8_step_costs(fetch)
     nf = [n for n, ok in OK if not ok]
     print("test_hl_item7: %d/%d %s" % (len(OK) - len(nf), len(OK), "OK" if not nf else "FAILED: %s" % nf))
     return 0 if not nf else 1
