@@ -29,6 +29,7 @@ dt's fit (wp_report.choose_fit's own rule, flagged 'nearest' in the fit record).
     python -B hl_job8.py run  --case C --N n --arm A --out-root O [--max-steps k]   (one run; child process)"""
 import argparse
 import csv
+import json
 import math
 import os
 import subprocess
@@ -306,30 +307,68 @@ STEP_COST_COLS = ("run", "step", "t", "outcome", "C_step", "C_accepted_attempt",
 
 
 def step_costs(rd, P, run):
-    """item 6 (PLOT_RECORDS_NEEDED_20261119 A.2): every counted step priced from ITS OWN ledger by the case's price (not
-    a run cost rescaled per step): C_step = P(step ledger), split into the accepted full attempt / the rejected
-    attempts / the fallback pieces / the rest (C_other = C_step minus the three, the price being nonlinear in kbar it is
-    the remainder, recorded, not a part priced on its own), net_calls and C_net = net calls x the measured net price.
-    (dry8 job 29721644: the Section 9 steps.csv has no cost column, so the per-step cost check had nothing to read.)"""
+    """item 6 (PLOT_RECORDS_NEEDED_20261119 A.2) -> (rows, attribution): every counted step priced from ITS OWN records
+    by the case's price with EVERY solve priced by its own GMRES count (the run's headline rule: per-solve k from
+    solves_k.csv, a + b k + c2 k^2 + w nA_r0), so the price is linear and the steps sum to the run's cost exactly
+    (start excluded, as the headline).  The run-phase solves of solves_k.csv (in call order) are attributed to the
+    step's components in execution order -- the full attempts, then the fallback pieces -- by each component's own
+    ledger solve count per family, and every attribution is VERIFIED: per component and family, sum k == gmres_it -
+    warm_resid and sum nA_r0 == warm_resid of its ledger, and every run-phase solve is used exactly once (any
+    difference: attribution not ok = failed run).  Columns: C_step = accepted full attempt + rejected attempts +
+    fallback pieces + C_other (the step's remaining non-solve work), net_calls, C_net = net calls x the measured net
+    price (inside C_step).  (dry8 job 29721644: the Section 9 steps.csv has no cost column.)"""
     import hl_v2price as V
     import hl_tables as T
+    if P.solves is None:
+        return [], dict(ok=False, why="no checked solves_k.csv bound: per-solve pricing impossible", n_solves=None)
+    q = {g: sorted((r for r in P.solves if r["phase"] != "start" and r["g"] == g), key=lambda r: int(r["i"]))
+         for g in ("r", "c")}
+    pos = {"r": 0, "c": 0}
+    bad = []
+
+    def take(led, where):
+        f = V.flat(led)
+        seg = []
+        for g in ("r", "c"):
+            n = int(f.get("solve_" + g, 0) or 0)
+            part = q[g][pos[g]:pos[g] + n]
+            pos[g] += n
+            want_k = int(f.get("gmres_it_" + g, 0) or 0) - int(f.get("warm_resid_" + g, 0) or 0)
+            if len(part) != n or sum(r["k"] for r in part) != want_k or                     sum(r["nA_r0"] for r in part) != int(f.get("warm_resid_" + g, 0) or 0):
+                bad.append((where, g, n, len(part), sum(r["k"] for r in part), want_k))
+            seg += part
+        return seg
+
+    def price(led, seg):
+        return P._price(led, None, seg) if led else 0.0
     rows = []
     for st in rd.steps:
         atts = st["atts"] or []
-        acc = atts[-1]["ledger"] if (atts and st["outcome"] == "full") else {}
-        rej = {}
-        for a_ in (atts[:-1] if st["outcome"] == "full" else atts):
-            rej = T._add(rej, a_["ledger"])
-        pcs = {}
+        comps = []
+        for x, a_ in enumerate(atts):
+            kind = "acc" if (st["outcome"] == "full" and x == len(atts) - 1) else "rej"
+            comps.append((kind, a_["ledger"], take(a_["ledger"], (st["step"], "attempt %d" % x))))
         for p in st["pieces"]:
-            pcs = T._add(pcs, p["ledger"])
-        c = P(st["ledger"])
-        ca, cr, cp = (P(x) if x else 0.0 for x in (acc, rej, pcs))
+            comps.append(("pcs", p["ledger"], take(p["ledger"], (st["step"], "piece %s" % p.get("id")))))
+        rest = dict(st["ledger"])
+        for _k, led, _seg in comps:
+            rest = T._sub(rest, led)
+        fr = V.flat(rest)
+        if any(int(fr.get(k, 0) or 0) for k in ("solve_r", "solve_c", "gmres_it_r", "gmres_it_c")):
+            bad.append((st["step"], "remainder holds solves", {k: fr.get(k) for k in ("solve_r", "solve_c")}))
+        seg_all = [r for _k, _l, sg in comps for r in sg]
+        c = price(st["ledger"], seg_all)
+        ca = sum(price(led, sg) for k, led, sg in comps if k == "acc")
+        cr = sum(price(led, sg) for k, led, sg in comps if k == "rej")
+        cp = sum(price(led, sg) for k, led, sg in comps if k == "pcs")
         n = V.split_nn(st["ledger"])[1]
         rows.append(dict(run=run, step=st["step"], t=st.get("t"), outcome=st["outcome"], C_step=c, C_accepted_attempt=ca,
                          C_rejected_attempts=cr, C_fallback_pieces=cp, C_other=c - ca - cr - cp, net_calls=n,
                          C_net=n * P.net_price))
-    return rows
+    left = {g: len(q[g]) - pos[g] for g in q}
+    if any(left.values()):
+        bad.append(("run", "run-phase solves not attributed to any step", left))
+    return rows, dict(ok=not bad, bad=bad[:10], n_solves={g: len(q[g]) for g in q})
 
 
 def write_step_costs(folder, rows):
@@ -369,10 +408,16 @@ def checks_of(hl, case, arm, N, d, rc, short):
             s10["steps_equal_max_steps"] = len(rd.steps) == J.SMOKE_STEPS
         C = tabs["runs"][0]["C"]
         s10["C_priced"] = C is not None and math.isfinite(C)
-        sc = step_costs(rd, P, meta["run"])
+        sc, att = step_costs(rd, P, meta["run"])
         write_step_costs(os.path.join(d, "hl_records_v2"), sc)
         s10["per_step_costs_priced"] = len(sc) == len(rd.steps) and all(
             r["C_step"] is not None and math.isfinite(r["C_step"]) and r["C_step"] > 0 for r in sc)
+        s10["step_solves_attributed"] = bool(att["ok"])
+        ssum = sum(r["C_step"] for r in sc)
+        s10["step_costs_sum_to_run_C"] = (C is not None and abs(ssum - C) <= 1e-9 * max(1.0, abs(C)))
+        with open(os.path.join(d, "hl_records_v2", "step_costs_check.json"), "w", encoding="utf-8") as fh:
+            json.dump(dict(attribution=att, sum_C_step=ssum, run_C=C, rule="|sum C_step - C| <= 1e-9 C"), fh, indent=1,
+                      default=str)
         runs_row = tabs["runs"][0]
     pm = (row.get("peak_memory") or {}).get("peak_bytes_in_use")
     r = dict(case=case, arm=arm, N=N, rc=rc, nof=why, missing=miss, C=C, peak_bytes=pm, section10=s10, run=d,

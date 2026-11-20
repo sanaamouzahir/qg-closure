@@ -114,31 +114,47 @@ def prices(fetch):
 
 
 def dry8_step_costs(fetch):
-    """the REAL records of dry8 job 29721644 (fixtures dry8_29721644_<case>_<arm>_hl_rec.json, fetched read-only; shas
-    a7e08234 / b753ad45 / fd88f3f7 / d6c24f98): the Section 9 steps.csv carries no cost (the job's per-step check read
-    an absent column and failed all 4 runs); step_costs prices every step from its own ledger"""
+    """the REAL records of dry8 job 29721644 (fixtures dry8_29721644_<case>_<arm>_hl_rec.json + d8_<flow>_<who>/solves_k.csv,
+    fetched read-only; hl_rec shas a7e08234 / b753ad45 / fd88f3f7 / d6c24f98): the Section 9 steps.csv carries no cost
+    (the job's per-step check read an absent column and failed all 4 runs); step_costs prices every step with every
+    solve at its own k, the attribution of solves to steps is verified, and the steps sum to the run's cost exactly"""
+    import copy
     import json
     import hl_tables as T
     base = os.path.join(fetch, "orcd", "scratch", "orcd", "010", "sanaamz", "inloop1")
     wp_out = {"KHr_64": os.path.join(base, "wp16", "run_1"), "TGVk0p1_64": os.path.join(base, "cs16", "run_1")}
     for case in J8.CASES8:
         for arm in J8.ARMS8:
-            d = json.load(open(os.path.join(HERE, "fixtures", "dry8_29721644_%s_%s_hl_rec.json" % (case, arm))))
+            stem = os.path.join(HERE, "fixtures", "dry8_29721644_%s_%s" % (case, arm))
+            d = json.load(open(stem + "_hl_rec.json"))
             rd = T.RecData(d["rec"])
-            P = J8.price8(None, case, 130, wp_out=wp_out[case])
+            run_dir = os.path.join(HERE, "fixtures", "d8_%s_%s" % (case.split("_")[0], arm.split("_")[0]))   # short:
+            P = J8.price8(None, case, 130, run_dir, wp_out=wp_out[case])          # Windows path length
             tabs = T.build(rd, dict(d["meta"], counted_steps=len(rd.steps)), P)
-            sc = J8.step_costs(rd, P, d["meta"]["run"])
+            C = tabs["runs"][0]["C"]
+            sc, att = J8.step_costs(rd, P, d["meta"]["run"])
+            ssum = sum(r["C_step"] for r in sc)
             herm = D.who_of(arm) == "HERM"
-            check("dry8 real records %s %s: steps.csv has no cost column (%s); step_costs: %d steps, C_step %s, net calls "
-                  "%s, C_net %s" % (case, arm, "cost" in tabs["steps"][0], len(sc), [round(r["C_step"], 2) for r in sc],
-                                    [r["net_calls"] for r in sc], [round(r["C_net"], 3) for r in sc]),
-                  "cost" not in tabs["steps"][0] and len(sc) == len(rd.steps) == 3 and
-                  all(r["C_step"] > 0 and abs(r["C_net"] - r["net_calls"] * P.net_price) < 1e-12 for r in sc) and
+            check("dry8 real records %s %s: steps.csv has no cost column (%s); %d steps C_step %s sum %.6f == run C %.6f; "
+                  "solves attributed %s %s; net calls %s" % (
+                      case, arm, "cost" in tabs["steps"][0], len(sc), [round(r["C_step"], 2) for r in sc], ssum, C,
+                      att["ok"], att["n_solves"], [r["net_calls"] for r in sc]),
+                  "cost" not in tabs["steps"][0] and P.solves is not None and len(sc) == len(rd.steps) == 3 and att["ok"]
+                  and abs(ssum - C) <= 1e-9 * C and all(r["C_step"] > 0 for r in sc) and
+                  all(abs(r["C_net"] - r["net_calls"] * P.net_price) < 1e-12 for r in sc) and
                   (all(r["net_calls"] == 0 for r in sc) if herm else sum(r["net_calls"] for r in sc) > 0))
             parts = [abs(r["C_step"] - r["C_accepted_attempt"] - r["C_rejected_attempts"] - r["C_fallback_pieces"] -
                          r["C_other"]) for r in sc]
-            check("dry8 real records %s %s: parts + remainder = C_step on every step" % (case, arm),
-                  all(x <= 1e-9 * max(1.0, r["C_step"]) for x, r in zip(parts, sc)))
+            check("dry8 real records %s %s: parts + remainder = C_step; remainder (non-solve work) %s" % (
+                case, arm, [round(r["C_other"], 3) for r in sc]),
+                all(x <= 1e-9 * max(1.0, r["C_step"]) for x, r in zip(parts, sc)))
+            P2 = copy.copy(P)
+            P2.solves = [dict(r) for r in P.solves]
+            run_rows = [r for r in P2.solves if r["phase"] != "start"]
+            run_rows[0]["k"] += 1
+            _sc2, att2 = J8.step_costs(rd, P2, d["meta"]["run"])
+            check("dry8 real records %s %s: one solve's k changed -> the attribution check fails (%s)" % (
+                case, arm, att2["bad"][:1]), not att2["ok"])
 
 
 def main():
