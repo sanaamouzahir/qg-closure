@@ -65,6 +65,54 @@ def identity_hermes_compare(s, row, exp):
     return dict(mismatch=diffs, identity_case=exp['case_id'], identity_Nt=exp['Nt'])
 
 
+# ---- reference label drift (job 1907256, 20 Nov): commit 62fea34c (26 Oct) added the F4 constructor arguments ic='perturbation',
+# fw=0.25; with these defaults u0 and f are unchanged (the commit's own note: "label, u0 and every existing run unchanged"), but
+# protocols.equation_spec now prints them, so a reference built before (the shared cache job 1904010 read, 22 Oct) fails refcache's
+# 'spec' comparison. The ONLY drift accepted: the current spec equals the stored one with exactly ',ic=perturbation,fw=0.25'
+# inserted after 'conv=...', every OTHER meta field (u0_sha256, n, T, rtol, atol, scipy, numpy) equal, kind 'radau'. Anything else
+# is refused as before. refcache.py is not changed.
+LABEL_DRIFT = (('F4', ',ic=perturbation,fw=0.25'),)
+_EQ_T = {}
+
+
+def install_tolerant(eq):
+    """(meta, note): refcache.install, or the same with the one documented label drift accepted; (None, why) when refused"""
+    import pickle
+    from HighOrderIntegration.benchmark import refcache as RC
+    try:
+        m = RC.install(eq)
+        return m, ('' if m is not None else 'no reference file')
+    except RuntimeError as ex:
+        p = RC.cache_path(eq)
+        with open(p, 'rb') as fh: d = pickle.load(fh)
+        want = RC._meta(eq); got = d['meta']
+        bad = [k for k in want if got.get(k) != want[k]]
+        fam = getattr(eq, 'family', '')
+        ok = (bad == ['spec'] and got.get('kind') == 'radau' and getattr(eq, 'ic', 'perturbation') == 'perturbation'
+              and any(fam == f and want['spec'] == got['spec'].replace(',conv=upw5,', ',conv=upw5' + ins + ',', 1) and ins not in got['spec']
+                      for f, ins in LABEL_DRIFT))
+        if not ok: return None, str(ex)
+        if not hasattr(eq, '_cache'): eq._cache = {}
+        eq._cache[RC.KEY(eq)] = d['sol']; eq._ref_source = p; d['meta']['path'] = p
+        return d['meta'], f'label drift accepted: stored spec lacks {LABEL_DRIFT[0][1]!r} (62fea34c defaults; u0_sha256 and all other meta equal)'
+
+
+def case_eq_tolerant(case):
+    """hermes_core.case_eq with install_tolerant (same _no_build guard: runs never build a reference)"""
+    cid = case['case_id']
+    if cid not in _EQ_T:
+        import hermes_cases as HC
+        eq = HC.make_eq(case); m, note = install_tolerant(eq)
+        if m is None: raise RuntimeError(f'{cid}: reference refused: {note}')
+        def _no_build(T=None, rtol=1e-12, atol=1e-13, _eq=eq):
+            key = ('ref', _eq.T if T is None else T, rtol)
+            if key in _eq._cache: return _eq._cache[key]
+            raise RuntimeError(f'{cid}: reference at T={T} rtol={rtol} not cached (runs never build)')
+        eq.reference = _no_build
+        _EQ_T[cid] = (eq, dict(ref_path=m.get('path'), ref_floor=m.get('floor'), ref_hash=m.get('hash'), ref_solver=m.get('solver_ref'), ref_note=note))
+    return _EQ_T[cid]
+
+
 def refs_stage(a, cases):
     from HighOrderIntegration.benchmark import refcache as RC
     import hermes_cases as HC
@@ -81,10 +129,12 @@ def refs_stage(a, cases):
             if not os.path.isfile(e['ref_path']): bad.append(f"{c['case_id']}: stored reference missing {e['ref_path']}"); continue
             shutil.copyfile(e['ref_path'], p + '.tmp'); os.replace(p + '.tmp', p)
         if a.dry_run: echo(f'  ref present in the work folder (checked by the job on the compute node): {os.path.basename(p)}'); continue
-        m = RC.install(eq)
-        if m is None: bad.append(f"{c['case_id']}: reference does not install"); continue
+        try: m, note = install_tolerant(eq)          # a refused reference is a STOP (it used to escape as an exception: job 1907256)
+        except Exception as ex: m, note = None, f'{type(ex).__name__}: {ex}'
+        if m is None: bad.append(f"{c['case_id']}: reference refused: {note}"); continue
         if e['ref_id_hash'] and m.get('hash') != e['ref_id_hash']: bad.append(f"{c['case_id']}: reference hash {m.get('hash')} != stored {e['ref_id_hash']}")
-        rec.append(dict(case_id=c['case_id'], ref_path=p, ref_hash=m.get('hash'), expected=e['ref_id_hash'] or '(none stored: equation check only)'))
+        rec.append(dict(case_id=c['case_id'], ref_path=p, ref_hash=m.get('hash'), expected=e['ref_id_hash'] or '(none stored: equation check only)',
+                        note=note))
     if not a.dry_run:
         with open(os.path.join(a.work, 'references_checked.json'), 'w') as fh: json.dump(rec, fh, indent=1)
     return bad
@@ -152,11 +202,11 @@ def build(a, pd):
         c = r['case']; kk = (c['family'], c['M'], r['arm_kind'])
         if kk in seen: continue
         seen.add(kk)
-        keys.append(dict(kind='keys', name=f"keys {r['arm_kind']} {c['family']} M {c['M']} ({c['case_id']} N {r['N']})", case=c, N=r['N'], arm='on',
+        keys.append(dict(kind='keys', tolerant_ref=True, name=f"keys {r['arm_kind']} {c['family']} M {c['M']} ({c['case_id']} N {r['N']})", case=c, N=r['N'], arm='on',
                          net=(r['arm_kind'] == 'hermes'), M=c['M'], price_dir=pd, out=g, work=a.work, stamp=st,
                          dir=os.path.join(g, 'keys', f"{r['arm_kind']}_{c['family']}_M{c['M']}")))
     e = json.load(open(os.path.join(a.expected, 'identity_hermes.json')))
-    ident = [dict(kind='identity_hermes', name=f"identity HERMES {e['case_id']} N {e['Nt']} (all flags off, stored job 1904010)", case=byid[e['case_id']],
+    ident = [dict(kind='identity_hermes', tolerant_ref=True, name=f"identity HERMES {e['case_id']} N {e['Nt']} (all flags off, stored job 1904010)", case=byid[e['case_id']],
                   N=int(e['Nt']), arm='off', net=True, M=byid[e['case_id']]['M'], price_dir=pd, out=g, dir=os.path.join(g, 'identity_hermes'),
                   work=a.work, expected=e, stamp=st)]
     runs = []
@@ -165,7 +215,7 @@ def build(a, pd):
         for pt, B in D.SERIES:
             ser = D.series_name(pt, B); net = r['arm_kind'] == 'hermes'
             d = D.run_dir(os.path.join(a.out, ser, r['arm_kind']), c['case_id'], r['N'], 'on') + ('__hermes' if net else '')
-            runs.append(dict(kind='run', name=f"{c['case_id']} N {r['N']} {r['arm_kind']} {ser}", case=c, N=r['N'], arm='on', net=net, piece_tol=pt,
+            runs.append(dict(kind='run', tolerant_ref=True, name=f"{c['case_id']} N {r['N']} {r['arm_kind']} {ser}", case=c, N=r['N'], arm='on', net=net, piece_tol=pt,
                              budget=B, series=ser, arm_kind=r['arm_kind'], source=r['source'], M=c['M'], price_dir=pd, out=a.out, work=a.work,
                              stamp=st, dir=d, net_price_stored=(nps.get((c['family'], c['M'])) if net else None)))
     runs.sort(key=lambda t: -(t['M'] * t['N'] * (5.0 if t['case']['family'] == 'F4' else 1.0)))     # longest first

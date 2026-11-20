@@ -76,8 +76,11 @@ def task(t):
             case = dict(case_id=f"toy_{t['toy']}__M64", key='toy', family=fam, M=64, kw=dict(kw, M=64), ladder=(t['N'],), job='toy')
             row, checks, s, rec = D.run_one(case, t['N'], 'on', t['out'], eq=HC.make_eq(case), refp={}, write=False, net=t.get('net', False))
         else:
-            case = t['case']
-            row, checks, s, rec = D.run_one(case, t['N'], t['arm'], t['out'], price_dir=t['price_dir'], write=False,
+            case = t['case']; eq0 = refp0 = None
+            if t.get('tolerant_ref'):      # HERMES-on-lock job: the reference via hl_job_hermes.case_eq_tolerant (job 1907256)
+                import hl_job_hermes as JH
+                eq0, refp0 = JH.case_eq_tolerant(case)
+            row, checks, s, rec = D.run_one(case, t['N'], t['arm'], t['out'], price_dir=t['price_dir'], write=False, eq=eq0, refp=refp0,
                                             piece_tol=t.get('piece_tol', False), budget=t.get('budget', 19), stamp=t.get('stamp'),
                                             net=t.get('net', False), net_price_stored=t.get('net_price_stored'))
         d = t['dir']; os.makedirs(d, exist_ok=True)

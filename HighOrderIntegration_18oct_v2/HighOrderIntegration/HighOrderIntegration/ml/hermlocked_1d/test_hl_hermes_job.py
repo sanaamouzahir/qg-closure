@@ -102,6 +102,46 @@ def main():
                                                                        eq[4]['kind'], eq[4]['ratio_bound']),
               abs(float(r8['ratio_C']) - 0.5) < 1e-12 and abs(float(eq[8]['herm_C_at_equal_error']) - 200 * 0.5 ** 0.5) < 1e-9
               and eq[4]['kind'] == 'no overlap' and eq[4]['ratio_bound'].startswith('>= 0.3'))
+    # job 1907256: the 22-Oct F4 reference whose spec lacks ',ic=perturbation,fw=0.25' (62fea34c defaults)
+    import pickle
+    from HighOrderIntegration.benchmark import refcache as RC
+    case = dict(case_id='F4_bistable_r5__M64', family='F4', M=64, kw=dict(r=5.0, a=1.35, eps=0.04, kappa0=0.04, n_exp=1.0, M=64))
+    with tempfile.TemporaryDirectory() as td:
+        old = os.environ.get('HOI_REF_DIR'); os.environ['HOI_REF_DIR'] = td
+        try:
+            def write(meta_edit, kind='radau'):
+                eq = HC.make_eq(case); meta = dict(RC._meta(eq)); meta['spec'] = meta['spec'].replace(',ic=perturbation,fw=0.25', '')
+                meta.update(kind=kind, hash='h', floor=1e-13); meta_edit(meta)
+                with open(RC.cache_path(eq), 'wb') as fh: pickle.dump(dict(meta=meta, sol='SOL'), fh)
+                return HC.make_eq(case)
+            eq = write(lambda m: None)
+            try: RC.install(eq); old_raises = False
+            except RuntimeError as ex: old_raises = "['spec']" in str(ex)
+            m, note = JH.install_tolerant(eq)
+            acc = m is not None and 'label drift accepted' in note and eq._cache[RC.KEY(eq)] == 'SOL'
+            refused = []
+            for name, edit, kind in (('kappa0 changed', lambda mm: mm.update(spec=mm['spec'].replace('kappa0=0.04', 'kappa0=0.05')), 'radau'),
+                                     ('u0 changed', lambda mm: mm.update(u0_sha256='0' * 64), 'radau'),
+                                     ('not radau', lambda mm: None, 'old'),
+                                     ('another drift', lambda mm: mm.update(spec=mm['spec'].replace(',conv=upw5', ',conv=upw5,x=1')), 'radau')):
+                e2 = write(edit, kind); m2, n2 = JH.install_tolerant(e2)
+                if m2 is None: refused.append(name)
+            # stage 0 no longer escapes: a refused reference becomes a listed problem (the STOP path)
+            write(lambda mm: mm.update(u0_sha256='0' * 64))
+            exp = os.path.join(td, 'exp'); os.makedirs(exp)
+            with open(os.path.join(exp, 'refs.csv'), 'w', newline='') as fh:
+                w = csv.writer(fh); w.writerow(['case_id', 'job_id', 'ref_id_hash', 'ref_floor', 'ref_path']); w.writerow([case['case_id'], '1904010', '', '', 'x'])
+            a = types.SimpleNamespace(expected=exp, work=os.path.join(td, 'w'), dry_run=False)
+            os.makedirs(os.path.join(a.work, 'references'))
+            import shutil; shutil.copyfile(RC.cache_path(HC.make_eq(case)), os.path.join(a.work, 'references', os.path.basename(RC.cache_path(HC.make_eq(case)))))
+            try: bad = JH.refs_stage(a, [case]); listed = bool(bad) and 'refused' in bad[0]
+            except Exception as ex: listed = False; bad = [repr(ex)]
+        finally:
+            if old is None: os.environ.pop('HOI_REF_DIR', None)
+            else: os.environ['HOI_REF_DIR'] = old
+    check('(H) job 1907256: refcache.install refuses the 22-Oct F4 reference on spec (%s); the documented label drift is accepted (%s); '
+          'refused still: %s; stage 0 lists a refused reference instead of crashing (%s)' % (old_raises, acc, refused, bad[:1]),
+          old_raises and acc and refused == ['kappa0 changed', 'u0 changed', 'not radau', 'another drift'] and listed)
     print('test_hl_hermes_job: %d/%d %s' % (sum(o for _, o in OK), len(OK), 'OK' if all(o for _, o in OK) else 'FAILED'))
     return 0 if all(o for _, o in OK) else 1
 
