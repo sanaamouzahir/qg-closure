@@ -143,6 +143,13 @@ def _reason_of(msg, fb_reason=None):
     return 'other'
 
 
+# the scheme's stop names -> the shared Section 9 kinds (theta | threshold). 'phi_first' (job 1907257, 20 Nov): HERMES's plain pre-test
+# before the net, fac(q_Phi) |d_k| <= theta e_ref (hermlocked.py, the pre_stop line; it runs only with an e_ref), i.e. a theta stop
+# taken before the net is called; 'accept_phi' (pass_stop='drop_corr' only, not a locked arm) is the same base theta test. Any other
+# name still passes through unmapped, so the Section 10 checks see it.
+STOP_KIND = {'bound': 'theta', 'floor': 'threshold', 'phi_first': 'theta', 'accept_phi': 'theta'}
+
+
 class HLRecorder:
     """the per-run records of ONE hermLOCKED run (attach before advance; one recorder per scheme instance)"""
     def __init__(self, run_id=''):
@@ -320,7 +327,7 @@ class HLRecorder:
         a = self._att
         if a is None: return
         a['outcome'] = 'accepted'; a['k_stop'] = '' if k is None else int(k)
-        a['stop_kind'] = {'bound': 'theta', 'floor': 'threshold'}.get(why, str(why))
+        a['stop_kind'] = STOP_KIND.get(why, str(why))
         r = a['rows'].get(int(k)) if k is not None else None
         if r is not None:
             r['decision'] = 'accept_' + a['stop_kind']; a['nd_stop'] = r['norm_d']; a['q_stop'] = r['q']

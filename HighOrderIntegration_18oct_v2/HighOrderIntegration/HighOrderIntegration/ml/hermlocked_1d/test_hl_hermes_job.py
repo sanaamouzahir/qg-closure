@@ -142,6 +142,33 @@ def main():
     check('(H) job 1907256: refcache.install refuses the 22-Oct F4 reference on spec (%s); the documented label drift is accepted (%s); '
           'refused still: %s; stage 0 lists a refused reference instead of crashing (%s)' % (old_raises, acc, refused, bad[:1]),
           old_raises and acc and refused == ['kappa0 changed', 'u0 changed', 'not radau', 'another drift'] and listed)
+    # job 1907257: a HERMES step stopped by the plain pre-test before the net (rs.stop('phi_first')) crashed write_run (KeyError).
+    # The real failing record: toy HERMES F3 N 24 with the production net (HL_PRODNET = a folder holding n2_v3_loop1 with the pinned
+    # bytes, read from mseas); without it, the mapping alone is checked.
+    import hl_records as R
+    mapped = R.STOP_KIND.get('phi_first') == 'theta' and R.STOP_KIND.get('accept_phi') == 'theta' and R.STOP_KIND['bound'] == 'theta'
+    real = 'not run (HL_PRODNET unset)'
+    if os.environ.get('HL_PRODNET'):
+        oldm = os.environ.get('HOI_MODELS'); os.environ['HOI_MODELS'] = os.environ['HL_PRODNET']
+        try:
+            pin = all(hashlib.sha256(open(os.path.join(os.environ['HL_PRODNET'], f), 'rb').read()).hexdigest() == h
+                      for f, h in H.NET_PIN.items())
+            with tempfile.TemporaryDirectory() as td:
+                # a fresh process, as the job runs every task (this process has already loaded other nets)
+                t = dict(kind='toy', name='toy HERMES F3 N 24', toy='F3', N=24, net=True, out=td, dir=os.path.join(td, 'x'), work=td)
+                code = ('import sys, json; sys.path.insert(0, %r); import test_hermlocked_1d as T0; T0.load_hl(T0.MAIN); import hermes_cases; '
+                        'import hl_job as J; print("RESULT " + json.dumps(J.task(json.loads(sys.argv[1]))))' % HERE)
+                pr = subprocess.run([sys.executable, '-B', '-c', code, json.dumps(t)], capture_output=True, text=True, cwd=HERE, env=dict(os.environ))
+                rl = [x for x in pr.stdout.splitlines() if x.startswith('RESULT ')]
+                r = json.loads(rl[-1][7:]) if rl else dict(ok=False, fails=[pr.stderr[-300:]])
+                with open(os.path.join(td, 'x', 'passes.csv'), newline='') as fh: dec = [x['kind'] + ' ' + x['decision'] for x in csv.DictReader(fh)] if r.get('ok') else []
+            real = dict(pin=pin, ok=r.get('ok'), fails=r.get('fails'), stops=sorted({d for d in dec if ' stop' in d}))
+            mapped = mapped and pin and r.get('ok') and 'full stop:theta' in real['stops'] and set(real['stops']) <= {'full stop:theta', 'full stop:floor', 'start stop', 'piece stop'}
+        finally:
+            if oldm is None: os.environ.pop('HOI_MODELS', None)
+            else: os.environ['HOI_MODELS'] = oldm
+    check('(H) job 1907257: the pre-test stop phi_first is recorded as a theta stop; the real failing toy (HERMES F3 N 24, production net): %s' % (real,),
+          mapped)
     print('test_hl_hermes_job: %d/%d %s' % (sum(o for _, o in OK), len(OK), 'OK' if all(o for _, o in OK) else 'FAILED'))
     return 0 if all(o for _, o in OK) else 1
 
