@@ -887,6 +887,34 @@ def real_ledger_keys():
                 not miss and cost is not None and rc is not None and math.isfinite(rc) and rc > 0)
 
 
+def smoke7_phi_pre_floor():
+    """the REAL records of smoke7 job 29704565, HERMES lock6 trained case N 130 (fixture
+    fixtures/smoke7_29704565_hermes_TGVL_64_N130_hl_rec.json, fetched read-only, sha256 9a25a894...): its first counted
+    step has no e_ref and ended on rhem3's plain-d pre-test floor ('phi_pre_floor', |d_5| 4.18e-10 <= tau nu 4.93e-10),
+    which the no-e_ref check must count as the floor; a theta-type stop there must still fail it"""
+    import copy
+    import json as _j
+    d = _j.load(open(os.path.join(HERE, "fixtures", "smoke7_29704565_hermes_TGVL_64_N130_hl_rec.json")))
+    rd = T.RecData(d["rec"])
+    tabs = T.build(rd, dict(d["meta"], counted_steps=len(rd.steps)), None)
+    kinds = [r["stop_kind"] for r in tabs["steps"]]
+    r0 = tabs["runs"][0]
+    check("smoke7 real records: stop kinds %s; no-e_ref steps stop on the floor (%s); threshold/theta counts %s/%s" % (
+        kinds, tabs["checks"]["no_eref_stops_on_threshold"], r0["steps_ended_threshold"], r0["steps_ended_theta"]),
+        kinds == ["phi_pre_floor", "phi_pre_floor", "theta"] and tabs["checks"]["no_eref_stops_on_threshold"] is True
+        and r0["steps_ended_threshold"] == 2 and r0["steps_ended_theta"] == 1)
+    dec = [p["decision"] for p in tabs["passes"] if p["kind"] == "full" and p["step"] == 0]
+    check("smoke7 real records: step 0's last pass reads 'stop:phi_pre_floor' in passes.csv (%s)" % dec[-1],
+          dec[-1] == "stop:phi_pre_floor" and all(x == "continue" for x in dec[:-1]))
+    bad = copy.deepcopy(d)
+    a0 = bad["rec"]["steps"][0]["atts"][-1]
+    bad["rec"]["attempts"][a0]["passes"][-1]["test"] = "phi_pre_theta"
+    rb = T.RecData(bad["rec"])
+    tb = T.build(rb, dict(bad["meta"], counted_steps=len(rb.steps)), None)
+    check("smoke7 real records, step 0 relabelled phi_pre_theta: the no-e_ref check fails (%s)" %
+          tb["checks"]["no_eref_stops_on_threshold"], tb["checks"]["no_eref_stops_on_threshold"] is False)
+
+
 def main():
     TH.copy_check()                                      # 3.1 (b)
     TH.flags_off()                                       # 3.1 (a)
@@ -914,6 +942,7 @@ def main():
     dry7_regressions()
     dry7_regression_feat()
     real_ledger_keys()
+    smoke7_phi_pre_floor()
     nf = [n for n, ok in TP.OK if not ok]
     print("test_hermlocked_g1: %d/%d %s" % (len(TP.OK) - len(nf), len(TP.OK), "OK" if not nf else "FAILED: %s" % nf))
     return 0 if not nf else 1

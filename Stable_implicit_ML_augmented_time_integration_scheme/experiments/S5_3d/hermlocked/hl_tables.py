@@ -13,6 +13,12 @@ import section9 as S9
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+# stop labels: 'floor' / 'theta' (rhem3's _v3_decide), and HERMES's rhem3 pre-test on the plain d_k before the net
+# (rhem3.py ~3054: 'phi_pre_floor' = |d_k| <= floor nu; 'phi_pre_theta' = full steps with e_ref only, floor not met)
+FLOOR_KINDS = ("floor", "phi_pre_floor")
+THETA_KINDS = ("theta", "phi_pre_theta")
+
+
 def _sub(a, b):
     out = dict(a)
     for k, v in b.items():
@@ -183,8 +189,8 @@ def build(rec, meta, price):
             k = len(att["passes"])
             p_acc += k
             kind = att["passes"][-1]["test"]
-            n_theta += int(kind == "theta")
-            n_floor += int(kind == "floor")
+            n_theta += int(kind in THETA_KINDS)               # rhem3's plain-d pre-test stops (HERMES) are the same tests
+            n_floor += int(kind in FLOOR_KINDS)
             row.update(stop_kind=kind, stop_pass=att["passes"][-1]["k"])
             hist["1" if k == 1 else "2" if k == 2 else "3" if k == 3 else "4" if k == 4 else "5_9" if k <= 9 else
                  "10_20" if k <= 20 else "gt20"] += 1
@@ -298,7 +304,7 @@ def build(rec, meta, price):
         exit_budget=sorted(set(x["budget"] for x in rec.exit_tests)),
         exit_tests_full_steps_only=True,                 # by construction: recorded only inside _passes_v3 (full)
         eref_unchanged_by_fallback=all(s["eref_before"] == s["eref_after"] for s in rec.steps if s["outcome"] == "fallback"),
-        no_eref_stops_on_threshold=all(s["atts"][-1]["passes"][-1]["test"] == "floor" for s in rec.steps
+        no_eref_stops_on_threshold=all(s["atts"][-1]["passes"][-1]["test"] in FLOOR_KINDS for s in rec.steps
                                        if s["outcome"] == "full" and s["atts"][-1].get("e_ref") is None),
         start_tol=sorted(set(s["tol"] for s in rec.onestep if s["kind"] == "start")))
     return dict(runs=[runs], steps=steps, passes=passes, pieces=pieces, start=start,

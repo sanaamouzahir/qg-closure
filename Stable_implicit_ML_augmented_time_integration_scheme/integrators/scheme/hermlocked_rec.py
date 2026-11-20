@@ -348,7 +348,7 @@ def install(sch, maxit=SOLVE_MAXIT_DEFAULT):
 
 def decision_of(test):
     """a full-step pass's test field -> the decision word of passes.csv"""
-    if test in ("floor", "theta"):
+    if test in ("floor", "theta", "phi_pre_floor", "phi_pre_theta"):   # phi_pre_*: HERMES's plain-d pre-test stops
         return "stop:" + test
     if test in TEST_REJECT:
         return "reject:" + TEST_REJECT[test]
