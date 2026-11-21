@@ -1,0 +1,15 @@
+{
+ "rule": "rules4 job (Sanaa 18 Nov): 4 arms x these cells; HERM / HERMES baselines NOT rerun (the sweep's floor-only and E11 Eref runs of the same cell are the comparison)",
+ "cases": {
+  "TGVk0p1_64":   {"N": [73, 92, 116, 130, 147, 184, 260]},
+  "TGVk0p2_64":   {"N": [73, 92, 116, 130, 147, 184, 260]},
+  "TGVk0p252_64": {"N": [73, 92, 116, 130, 147, 184, 260]},
+  "TGVk0p317_64": {"N": [73, 92, 116, 130, 147, 184, 260]},
+  "TGVk0p4_64":   {"N": [73, 92, 116, 130, 147, 184, 260]},
+  "TGVk0p8_64":   {"N": [73, 92, 116, 130, 147, 184, 260]},
+  "KHk0p0336_64": {"N": [70, 80, 90, 113, 160, 320]}
+ },
+ "gate_cell": {"case": "TGVk0p1_64", "N": 73,
+               "why": "the cheapest of the 48 cells (sweep walls ~440 s each arm, shared GPU) where BOTH baselines fall back (140 pieces each) and HERMES calls the net in full steps AND pieces (580 calls)"},
+ "watch": [{"case": "TGVk0p8_64", "N": 73}, {"case": "TGVk0p8_64", "N": 92}]
+}

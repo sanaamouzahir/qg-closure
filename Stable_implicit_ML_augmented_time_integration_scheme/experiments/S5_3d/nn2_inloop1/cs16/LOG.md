@@ -190,3 +190,53 @@ E11 118 / 302. r6 rerun NOT submitted (Sanaa paused the in-loop / net work). Rou
 18 Nov -- Sanaa: floor-only continuation cs16_S10 29498737 CANCELLED (scancel by another agent; note a RUNNING cs10 job
 needs scancel twice, its TERM trap requeues). Floor-only arms stop at ~256 / 302 finished runs (kept as they are); no
 resubmit / swap. Ticks monitor only E11 29480557 (Eref arms). r6 rerun on hold.
+
+## 18 Nov -- rules4: ONE job, 4 arms, round-5 champion (Sanaa: SUBMIT WHEN READY)
+New files only (r4*.py, r4.slurm, r4_cells.json, r4_budget.json / .md, test_r4.py); no existing file edited.
+Arms (r4_solver.py = cs_solver.py + in-process installs; RUN/rules4/<arm>/solver/...):
+- A1 HERMES, rules fixed, floor pieces: (i) gate caps ON (il_gen GATE 2.5 / 1.1, not il_gen_nocap), (ii) piece_floor_reads
+  'D', (iii) r4_rules.install_rate_fix: a plain pass right after a net pass rejects on q_d = |d_k|/|d_(k-1)| (floor and
+  full-step theta unchanged, theta still reads the scheme's q). Full steps and pieces. Net, preset, tolerances, ramp, estimate unchanged.
+- A2 = A1 + cs_eref.install (the cs11 / E11 Eref piece stop, ruled e_ref source).
+- A3 HERM + exit rule (r4_rules.install_exit_rule): at a FULL-step pass k >= 2 (0-based) after floor / rate > 1 / theta gave
+  no decision: target = max(floor nu, 0.1 e_ref (1-q)/q if e_ref), passes_needed = ceil(ln(|d_k|/target)/ln(1/q)),
+  k + passes_needed > BUDGET -> reject 'pass_budget' -> dt/2 + dt/2. ASSUMPTION: full steps only (pieces not covered by the text).
+- A4 = A3 + cs_eref.install.
+BUDGET (r4_budget.py on the laptop copy of the sweep's HERM runs, V2 tables; r4_budget.md has the 48-row table):
+  per cell P* = (C_split - o_F) / b_F, C_split = 2 (o_P + b_P nbar_dt/2), b_F / b_P = V2 cost per full / dt/2-piece pass
+  (per-solve ledgers, wp_report.price_run), nbar = measured mean passes per dt/2 piece of the same run (h = dt/2),
+  o_F / o_P = non-pass work per attempt / piece (least squares per case). 29 cells with pieces: P* 9.7 .. 58.7, MEDIAN 20.84
+  (locked in-run prices: 20.47, cross-check). Finishing is dearer than splitting beyond floor(20.84) = 20 total passes ->
+  BUDGET = 19 (the rule's k is 0-based: predicted total = k + passes_needed + 1). 19 cells have no dt/2 pieces (N >= 147
+  TGV, KH 320): no measured split cost, not in the median. Per-solve kbar pricing closes the run total to 1-6 % (c2 kbar^2
+  is not additive over solves): stated, P* unaffected at the pass level.
+Gate (r4.py pre, in a short job before the main one): TGVk0p1_64 N73 full window, A1 with (i)-(iii) off (rate hook INERT)
+vs the sweep's HERMES run, A3 with the exit rule INERT vs the sweep's HERM: passes / pieces / steps CSVs (timing dropped,
+cs_erefcmp rule) + row ledger bit for bit -> rules4/done/r4_gate.json; smoke: each arm TGVk0p8_64 N130 --max-steps 3 with
+live-settings checks -> r4_smoke.json. r4.py runs refuses unless both ok at the same tree, budget sha and net sha.
+Report (r4_report.py; cs_report5c V2 pricing per tree; baselines B_floor -> RUN/solver, B_eref -> RUN/eref/solver, not
+rerun): per arm x cell tables, cap closures, first update / floor, exit-rule rejects, Pareto envelope ratios, price guard,
+TGV 0.8 N73 / N92 watch. cs_runtable (wp_runtable has no main) and wp_report6 (needs a comparator grid) dropped from the chain.
+Tests: test_r4.py 180/180 (real rhem3 / rhem5 on the numpy toy: inert hooks bit-identical, exit / rate decisions recomputed,
+Eref composition, arm table); report chain run on laptop copies of 3 cells.
+
+18 Nov -- E11 COMPLETE (05:37, 302 / 302: 254 rc 0, 34 rc 6, 14 broken coarse HERMES+Eref N 6-14). Its report crashed
+(wp_report5 pricing effect, None arithmetic price; INCIDENT_LOG). Fix: cs_report5d.py (None-safe, skipped rows listed, broken
+runs listed as failures) + CPU-only report job cs_rep.slurm for both trees, then cs_cmp4 / cs_passcmp / cs_progress.
+
+18 Nov 07:21 -- report job 29530959 (cs_rep): both trees reported, but (a) 34 Eref + floor rc 6 runs were not counted completed
+(their cost_problems also hold "step pricing error ... axpy_slope" / "feq_step not finite", missed by cs_report5c's test) and
+(b) cs_runtable called a non-existent wp_runtable.main. Fix: cs_report5e.py (pricing-only test widened), cs_runtable2.py
+(wp_runtable.build), cs_rep2.slurm; rerun as a CPU job.
+
+18 Nov 09:20 -- rep2 29531184 COMPLETED 07:43 (all steps rc 0). Not completed: Eref 14 = 13 HERMES+Eref + 1 HERM+Eref (KH N 6, start
+ramp), all broken; floor-only 25 = 23 never run (S9 ended + S10 cancelled) + 2 failed, i.e. 279 summaries = 277 completed + 2 failed
+(my 256 was the 23:23 count; S10 ran a while before it was cancelled). KNOWN_DEFECT_fullstep_counts.md added to both report folders
+(summary.json undercounts full-step rejections when a full step dies with LinAlgError, 139 runs at N <= 34; no rerun).
+
+18 Nov 09:20 -- rules4 main 29517505 COMPLETED 08:02 (one segment, node4102): 192/192 runs ok (164 rc 0, 28 rc 6 = in-run
+arithmetic net price refused). Report stage rc 1: cs_report5c (i) did not count 14 HERMES rc-6 runs per tree (TGV 0.317 /
+0.4, every N; problem text 'step pricing error: PricingError' outside its keyword list) as completed -> left out of the
+envelopes in the new arms AND the sweep baselines; (ii) wp_report5.effect crashed on their None arithmetic price after
+runs_all.csv was written (A1, A2, B_floor, B_eref). Additive fix: r4_report5d.py (pricing_only also accepts
+PricingError; effect None-safe), r4_rerep.py + r4_rerep.slurm (report stage again on a CPU node; nothing rerun).
