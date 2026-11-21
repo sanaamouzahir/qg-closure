@@ -1,0 +1,121 @@
+{
+ "_doc": "Patch on benign_census_20261118/inputs/bn_config.json (spec v1, 18 Nov). Keys not listed here keep their v1 value. Rulings: HERMES_benign_training_rulings_v2_20261120.md. Numbers keep the mantissa dot.",
+ "status": {
+  "G3_q_lower": "RULED 18 Nov: 0.4 (kept 20 Nov)",
+  "G4_q_upper": "RULED 20 Nov: 2.5 (spec proposal)",
+  "G5_level": "RULED 20 Nov: full steps only (spec proposal)",
+  "classes": "RULED 20 Nov: alt17 reading (reject_pass_is count, wild_includes_reject_pass false)",
+  "split": "RULED 20 Nov: v1 split kept; KH 0.0101 built (TEST)",
+  "ladders": "RULED 20 Nov: census ladders + eval rungs",
+  "quotas": "RULED 20 Nov: v1 quotas",
+  "tight_tol": "RULED 20 Nov: 1.0e-12 (spec proposal)",
+  "exit_rule_generation": "RULED 20 Nov: ON (locked twin)"
+ },
+ "twin": {
+  "rules": "deployed lock of the current sweep rerun (Part I section 7: exit rule, B = 19, floor 3.0e-10 nu, theta 0.1, fallback h/2 + h/2 to dt/32)",
+  "predictor": "the predictor of the current sweep rerun; record it in provenance.json and STOP if it differs between FIT, SELECT and TEST cases",
+  "pass_cap": 60
+ },
+ "gate": {
+  "G1_k_min": 2,
+  "G3_q_lower": 0.4,
+  "G4_q_upper": 2.5,
+  "G5_level": "full",
+  "exit_rule_generation": "on",
+  "exit_rule_evaluation": "deployed",
+  "saving_head": true,
+  "saving_head_fire_if_predicted_passes_saved_ge": "c_net / c_pass (per-case price table)"
+ },
+ "classes": {
+  "use": "classes_alt17"
+ },
+ "build_optional": {
+  "KH_0p0101": true
+ },
+ "case_labels": {
+  "KH": {
+   "0.0101": "KHk0p0101_64"
+  }
+ },
+ "losses": {
+  "_doc": "added to the v1 losses; all on the unrolled locked loop in the stop norm S of Part I (7.6)",
+  "unroll_K": 8,
+  "L_pass": "sum_k softplus(log(||D_k||_S / tau)), tau = theta * e_ref + eps_abs",
+  "L_noharm": "sum_k relu(||D_k||_S - ||d_k||_S), on every gated pass of every class incl. F steps of the fine rungs",
+  "L_reject": "relu(rho_hat - 1) on L steps",
+  "noharm_negatives": {
+   "TGV": [
+    200,
+    220,
+    260
+   ],
+   "KH": [
+    246,
+    271,
+    320
+   ],
+   "classes": [
+    "F",
+    "M"
+   ]
+  },
+  "weights": "set on SELECT so that each term is about 1 at initialisation; report the values"
+ },
+ "selection": {
+  "_doc": "checkpoint chosen by equal-error cost, not by loss",
+  "case": "TGVk0p2_64",
+  "ladder": [
+   123,
+   130,
+   138,
+   147,
+   156,
+   165,
+   175,
+   184,
+   200,
+   220,
+   260,
+   520
+  ],
+  "targets": [
+   1e-09,
+   3e-09,
+   1e-08,
+   3e-08,
+   1e-07
+  ],
+  "rule": "lower envelope of each method; log-log interpolation; cheapest run above the largest envelope error; empty below the smallest",
+  "score": "geometric mean over targets of C_HERMES / C_HERM",
+  "noharm_constraint": "passes per step of HERMES <= 1.02 x HERM on every rung >= 260",
+  "pricer": "V2, per-case price table, net at the per-case measured price (same as the HERM lock runs)"
+ },
+ "pass_criteria_test": {
+  "cases": [
+   "TGVk0p317_64",
+   "TGVk0p4_64",
+   "KHk0p0101_64"
+  ],
+  "geomean_ratio_max": 0.9,
+  "worst_ratio_max": 1.02,
+  "rejects_where_HERM_accepts": 0
+ },
+ "job": {
+  "partition": "mit_normal_gpu",
+  "card": "L40S",
+  "max_procs": 9,
+  "per_proc_peak_gb": 4.3,
+  "card_frac": 0.9,
+  "_doc": "KH 0.0101 pack peaked at 42.1 GB with 4.3 GB per process: at most 9 processes per card"
+ },
+ "eval_extra_rungs": {
+  "TGV": [
+   260,
+   520
+  ],
+  "KH": [
+   320,
+   640
+  ]
+ }
+}
