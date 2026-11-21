@@ -164,6 +164,36 @@ def test_packing_dry():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_smoke_rc5():
+    """regression (21 Nov): a smoke run that nof ends with rc 5 because ONLY the cost-priced check failed (in-run
+    pricing off) is accepted by the pool, exactly as hl_job.nof_accept does; any other failed check is not"""
+    import cs
+    cfg = BN.load_cfg(CFG)
+    d = tempfile.mkdtemp(prefix="bnap_s_")
+    try:
+        T = AP.smoke_tasks(cfg, d)
+        cost = dict(check="cost priced: cost_status ok, cost_head / total finite", ok=False)
+        other = dict(check="finite state", ok=False)
+        for t in T:
+            rd = t.done_fn.__defaults__[0]
+            os.makedirs(rd, exist_ok=True)
+            json.dump(dict(rc=5, smoke_checks=[cost, dict(check="x", ok=True)]), open(os.path.join(rd, "summary.json"), "w"))
+            if os.path.basename(t.cmd[2]) == "bn_lock_run.py":
+                json.dump(dict(ok=True), open(os.path.join(rd, "bn_lock.json"), "w"))
+        check("(h) rc 5 with only 'cost priced' failed: every smoke task done for the pool (cs.ok)",
+              all(cs.ok(d, t) for t in T))
+        rd = T[0].done_fn.__defaults__[0]
+        json.dump(dict(rc=5, smoke_checks=[cost, other]), open(os.path.join(rd, "summary.json"), "w"))
+        check("(h) rc 5 with another failed check: not done", not cs.ok(d, T[0]))
+        json.dump(dict(rc=1), open(os.path.join(rd, "summary.json"), "w"))
+        check("(h) rc 1: not done", not cs.ok(d, T[0]))
+        json.dump(dict(rc=6), open(os.path.join(rd, "summary.json"), "w"))
+        os.remove(os.path.join(rd, "bn_lock.json"))
+        check("(h) no bn_lock.json: not done (lock live check missing)", not cs.ok(d, T[0]))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_tables():
     tree = os.environ.get("BN_TEST_CENSUS3_TREE")
     if not tree or not os.path.isdir(tree):
@@ -209,6 +239,7 @@ if __name__ == "__main__":
     test_lock_code()
     test_budget()
     test_packing_dry()
+    test_smoke_rc5()
     test_tables()
     print("== %d failed" % NFAIL[0])
     sys.exit(1 if NFAIL[0] else 0)

@@ -204,6 +204,15 @@ def stage(a, cfg):
 
 
 # ------------------------------------------------------------------------------------------------ smoke
+def nof_done(d):
+    """a short (--max-steps) run counts as done for the pool when nof's own acceptance says so -- hl_job.nof_accept,
+    reused: rc 0 / 6, or rc 5 with 'cost priced' as the ONLY failed smoke check (in-run pricing is off by ruling, so a
+    smoke run returns 5: sweep10's smoke10 did, on all 4 runs).  Fix of 21 Nov: the pool's own rule (an rc line '0')
+    would have failed every smoke run and stopped the job"""
+    import hl_job as J
+    return os.path.isfile(os.path.join(d, "summary.json")) and J.nof_accept(d, None)[0]
+
+
 def smoke_tasks(cfg, out):
     import cs
     sm = A(cfg)["smoke"]
@@ -211,13 +220,16 @@ def smoke_tasks(cfg, out):
     T = []
     for case, n in sm["runs"]:
         tid = "smoke_%s_N%04d" % (case, n)
+        d = run_dir(root, case, n, True)
         T.append(cs.Task(tid, lock_cmd(cfg, case, n, root, sm["max_steps"]),
-                         dict(case_env(cfg, case), BN_FINAL_MARK=os.path.join(out, "done", tid + ".final")), "solver"))
+                         dict(case_env(cfg, case), BN_FINAL_MARK=os.path.join(out, "done", tid + ".final")), "solver",
+                         done=lambda d=d: nof_done(d) and os.path.isfile(os.path.join(d, "bn_lock.json"))))
     c, n = sm["identity"]
+    dh = run_dir(os.path.join(out, "smoke_hl10"), c, n, True)
     T.append(cs.Task("smoke_identity_hl10_%s_N%04d" % (c, n),
                      [PY, "-B", os.path.join(HLD, "hl_job10.py"), "run", "--case", c, "--N", str(n), "--arm", ARM,
                       "--out-root", os.path.join(out, "smoke_hl10"), "--max-steps", str(sm["max_steps"])],
-                     case_env(cfg, c), "solver"))
+                     case_env(cfg, c), "solver", done=lambda d=dh: nof_done(d)))
     return T
 
 
@@ -237,7 +249,8 @@ def run_checks(d, cfg, smoke):
         r["n_scalar_rows"], r["finite"], r["scalars_err"] = 0, False, str(ex)
     pk = (rjson(os.path.join(d, "row.json"), {}) or {}).get("peak_memory") or {}
     r["peak_bytes"] = pk.get("peak_bytes_in_use")
-    r["ok"] = bool(na and r["lock_ok"] and not r["guard"] and r["records"] and r["finite"] and
+    r["hook_errors"] = (rjson(os.path.join(d, "bn_herm.json"), {}) or {}).get("hook_errors") or []
+    r["ok"] = bool(na and r["lock_ok"] and not r["guard"] and r["records"] and r["finite"] and not r["hook_errors"] and
                    (r["n_scalar_rows"] > 0 or not smoke))
     return r["ok"], r
 
