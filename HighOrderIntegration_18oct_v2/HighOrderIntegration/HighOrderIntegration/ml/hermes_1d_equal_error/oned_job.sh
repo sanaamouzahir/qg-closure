@@ -20,7 +20,8 @@ echo "START $(date -u +%FT%TZ) host $(hostname) job ${SLURM_JOB_ID:-?} mode $MOD
 cd $R || exit 2
 sha256sum -c --quiet STAGE_MANIFEST.sha256 || { echo "STAGE MANIFEST MISMATCH"; exit 2; }
 echo "stage manifest OK ($(wc -l < STAGE_MANIFEST.sha256) files)"
-source $HOME/envs/stageA/bin/activate
+source $HOME/envs/oned_mseasmatch/bin/activate   # numpy 2.2.6, scipy 1.13.1, torch 2.4.1 (cpu) = the mseas qg-env versions the references were built with (refcache meta check)
+python -c "import numpy, scipy, torch; print(\"env numpy\", numpy.__version__, \"scipy\", scipy.__version__, \"torch\", torch.__version__)"
 export PYTHONPATH=$R/pkg PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MPLBACKEND=Agg PYTHONUNBUFFERED=1
 export HOI_MODELS=$R/models HOI_BACKEND=banded HOI_EXPECT_BACKEND=banded HOI_RESULTS=$R/unused_results ONED_COMMIT=$(cat $R/COMMIT_ONED)
 unset HOI_LFORM HOI_START HOI_FLOOR HOI_REF_INLINE HOI_DATA HOI_NET_MAP HOI_ROOT HOI_PRICE_FAMILY_KEY HOI_PRICE_DIR HOI_TIMING_REPEATS HOI_TIMING_WARMUP
