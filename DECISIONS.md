@@ -56,3 +56,14 @@ T1-T3 job-script retrofit (branch logs/, -m ea -M, digest events), sge-checker G
 refusal rule, tmp/ scp landing zone. Gate: test_monitor_reflex.py (sandboxed NaN'd toy
 run + X2/X3/X5 guards + I22b path isolation) to run on cluster all.q before the ladder
 guards anything real. T4 retrofit + branch CLAUDE.md propagation follow on exp/ branches.
+
+## 2026-11-22 | lane decision (autonomy order; Sanaa away) | J1 census fix of job 29901775
+- Positivity block added to the J1 numerical setup = the TGVL lock-case block verbatim (the lock stack's spos requires the
+  interpolation limiter). Same principle as the 21 Nov flux decision ("the block every lock case uses"). Recorded as a
+  changed key in provenance.json. The limiters act only near non-positive faces / cells; spos is bit-identical to
+  production where the high-order face is >= 0.5 x the first-order one.
+- Window start: h_RK3(u(0)) = 0.0195 at Pr 0.72, so the stack's 48 h_RK3 smooth-flux warm-up spans ~0.93 time units
+  (production-flux RK3 spin-up to t_s ~ 0.07, smooth-flux RK3 from there to the window start 0.9996). The window starts at
+  t0 = 1.0 within 4.4e-4 as specified; most of the spin-up therefore runs under the smooth flux. Kept (it is the stack's
+  convention for every case); reported in the README.
+- Fresh run folder run_2 (no resume of run_1's spin-up / setup records: their keys do not cover the numerical setup).

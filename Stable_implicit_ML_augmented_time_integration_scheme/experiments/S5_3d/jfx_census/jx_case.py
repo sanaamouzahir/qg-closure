@@ -117,6 +117,12 @@ def hit_setup(cfg, pr, label, save_path, inputs):
     changed.append(dict(key="conservatives.convective_fluxes", stock=num["conservatives"]["convective_fluxes"],
                         new=new_cf["new"]))
     num["conservatives"]["convective_fluxes"] = copy.deepcopy(new_cf["new"])
+    pos = [x for x in cfg["changes"] if x["key"] == "conservatives.positivity"]
+    if pos:                                  # fix of job 29901775: the lock stack's spos needs the interpolation limiter
+        if "positivity" in num["conservatives"]:
+            raise ljc.Refused("stock numerical setup already has a positivity block (config expects none)")
+        changed.append(dict(key="conservatives.positivity", stock=None, new=pos[0]["new"]))
+        num["conservatives"]["positivity"] = copy.deepcopy(pos[0]["new"])
     changed.append(dict(key="general.save_path", stock=case["general"]["save_path"], new=save_path))
     case["general"]["save_path"] = save_path
     changed.append(dict(key="general.case_name", stock=case["general"]["case_name"], new=label))

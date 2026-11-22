@@ -56,7 +56,7 @@ $PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --ma
 nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee $RUN/log/gpu_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt | grep -q L40S \
     || { echo "== STOP: no L40S"; exit 3; }
 XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.05 $PY -B $W/wp_smoke.py || { echo "== STOP: GPU smoke"; exit 3; }
-( cd $S5_CODE_ROOT && sha256sum experiments/S5_3d/jfx_census/* experiments/S5_3d/cmp20/*.py \
+( cd $S5_CODE_ROOT && sha256sum $(find experiments/S5_3d/jfx_census -type f | sort) experiments/S5_3d/cmp20/*.py \
     experiments/S5_3d/nn2_inloop1/benign_v1/bn_lock_run.py experiments/S5_3d/nn2_inloop1/benign_v1/bn_herm*.py \
     integrators/scheme/hermlocked.py integrators/scheme/hermlocked_rec.py integrators/scheme/rhem3.py \
     experiments/S5_3d/hermlocked/*.py > $RUN/log/CODE_SHA256_${SLURM_RESTART_COUNT:-0}.txt )

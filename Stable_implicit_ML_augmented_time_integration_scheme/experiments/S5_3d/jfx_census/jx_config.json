@@ -78,6 +78,17 @@
    "why": "decision of 21 Nov (via main): the block every lock case uses (the TGVL setup block verbatim).  In memory the lock stack swaps the reconstruction to linear UPWIND5 (ctx16.make_ctx, as for every E31 / sweep case) and, for every run and reference, the Riemann solve to sfc's smooth Rusanov flux (d = 0.1 x mean sound speed at the stored start)"
   },
   {
+   "key": "conservatives.positivity",
+   "stock": null,
+   "new": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false
+   },
+   "why": "fix of job 29901775 (21 Nov): the lock stack installs the smooth positivity treatment (spos, sigma 0.5) on the JAX-Fluids interpolation limiter in every process and refuses a setup with that limiter OFF; the stock HIT example has no positivity block.  Added: the block every lock case uses (the TGVL setup block verbatim).  The limiters act only where a face density / pressure would fall below 1e-12 / 1e-10 (interpolation) or a flux would make a cell non-positive (NASA flux limiter); spos is bit-identical to production where the high-order face is >= 0.5 x the first-order face"
+  },
+  {
    "key": "general.save_path",
    "stock": "./results",
    "new": "<case setup folder>/results",
@@ -245,5 +256,8 @@
    "experiments/S5_3d/nn2_netonoff/code/nof_core.py": "034e03eeeb31b328225be7ae352ebc8abedcd7aa7ac3270b38508e3d0dc9a8cc"
   },
   "_doc": "the lock6 twin's identity keys (bn_lock_run.check_config reads use_nn1, twin.predictor, a_prime.flagset / arm)"
- }
+ },
+ "_fixes": [
+  "21 Nov, job 29901775 (build: every reference REFUSED by spos.check_target, 'the interpolation limiter is OFF in this setup'): changes += conservatives.positivity (the TGVL block); fresh run folder run_2"
+ ]
 }

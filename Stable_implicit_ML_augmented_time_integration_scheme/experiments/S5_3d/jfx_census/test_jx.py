@@ -97,8 +97,8 @@ def test_setup_dicts():
         "domain.x.cells", "domain.y.cells", "domain.z.cells",
         "material_properties.transport.thermal_conductivity.prandtl_number", "general.save_path", "general.case_name"})
     dn = set(JC.diff_keys(stock_n, num))
-    check("(c) numerical diff = the convective block only: %s" % sorted(dn),
-          all(k.startswith("conservatives.convective_fluxes") for k in dn) and dn)
+    check("(c) numerical diff = the convective block + the positivity block only: %s" % sorted(dn),
+          all(k.startswith(("conservatives.convective_fluxes", "conservatives.positivity")) for k in dn) and dn)
     check("(c) Pr set", case["material_properties"]["transport"]["thermal_conductivity"]["prandtl_number"] == 0.025)
     check("(c) viscosity unchanged", case["material_properties"]["transport"]["dynamic_viscosity"] ==
           stock_c["material_properties"]["transport"]["dynamic_viscosity"])
@@ -241,7 +241,45 @@ def test_census_cfg_dry():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_spos_regression():
+    """(j) job 29901775: every reference was REFUSED by spos.check_target ('the interpolation limiter is OFF in this
+    setup').  The J1 numerical setup must carry the lock cases' positivity block, so the lock stack's own check passes;
+    the stock setup (no block) must still fail it (the check is real, not bypassed)."""
+    import types
+    sys.path.insert(1, os.path.join(JJ.S5, "smooth_positivity", "code"))
+    import spos
+    c = cfg()
+    _case, num, ch = JC.hit_setup(c, 0.72, "HITpr0p72_64", "/x", FIX)
+    stock = json.load(open(os.path.join(FIX, "numerical_setup.json")))
+
+    def fake(n):
+        pos = n["conservatives"].get("positivity") or {}
+        cfs = types.SimpleNamespace(is_interpolation_limiter=bool(pos.get("is_interpolation_limiter", False)))
+        lim = types.SimpleNamespace(equation_type="SINGLE-PHASE",
+                                    equation_information=types.SimpleNamespace(is_solid_levelset=False))
+        return cfs, lim
+
+    def passes(n):
+        try:
+            spos.check_target(*fake(n))
+            return True
+        except spos.Refused:
+            return False
+    check("(j) the stock HIT setup fails spos.check_target (the job 29901775 failure)", not passes(stock))
+    check("(j) the J1 setup passes spos.check_target", passes(num))
+    check("(j) changed keys record the positivity block", any(x["key"] == "conservatives.positivity" for x in ch))
+    check("(j) ctx16's lane-limiter rule reads 'on' (positivity block present)", "positivity" in num["conservatives"])
+    tgvl = os.path.join(JJ.SI, "experiments", "P3_physics_variety", "cases", "TGV_M0.35_dT0.5_g1.667_kappa0.05T3_mu1e-6",
+                        "runs", "N64_t4.5", "setup", "numerical_setup.json")
+    if os.name == "nt":
+        tgvl = "\\\\?\\" + os.path.abspath(tgvl)
+    if os.path.isfile(tgvl):
+        check("(j) the positivity block == the TGVL lock case's verbatim",
+              json.load(open(tgvl))["conservatives"]["positivity"] == num["conservatives"]["positivity"])
+
+
 if __name__ == "__main__":
+    test_spos_regression()
     test_config()
     test_register()
     test_setup_dicts()
