@@ -105,8 +105,10 @@ def main():
           all(abs(W["weights"][t] * W["mean_at_init"][t] - 1) < 1e-9 for t in W["weights"] if W["mean_at_init"][t] > 0))
     log = list(csv.DictReader(open(os.path.join(out, "log.csv"))))
     ts = [int(r["t"]) for r in log]
-    check("log: updates 0..%d once each after the requeue (killed after %d)" % (max(ts), len(log1)),
-          sorted(set(ts)) == list(range(6)) and len(log1) >= 3)
+    plan = json.load(open(os.path.join(out, "plan.json")))
+    nt = max(len(w["fit"]) for w in plan["workers"]) * int(plan["epochs"])
+    check("log: updates 0..%d each logged once across the requeue (killed after %d rows; expected %d)"
+          % (max(ts), len(log1), nt), sorted(ts) == list(range(nt)) and 0 < len(log1) < nt)
     import v2_net as VN
     n2 = VN.load(os.path.join(out, "ckpt", "ep002"))
     p0 = np.load(os.path.join(out, "sync", "p_6.npz"))["v"] if os.path.exists(os.path.join(out, "sync", "p_6.npz")) else None
