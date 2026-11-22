@@ -4,7 +4,7 @@ wrapper (the step's history S and dt).  Nothing numerical changes: device refere
 copies are made at the attempt's end, only for the wanted steps and only the passes `pick` asks for.
 
     BOX = install(K, want, pick=None, keep_all=False)   K = nof_core (wraps K.install, as bn_herm.install)
-      want(step) -> bool       which steps to capture (step = nof's PassRecorder row 'step', as the census reads it)
+      want(step) -> bool       which steps to capture (step = nof's PassRecorder current row 'step' = rec.step_i, as the census reads it)
       pick(att) -> [k, ...]    which passes keep (u_k, d_(k-1), D_(k-1)); None = none; keep_all: every pass (smoke)
     BOX['caps'][step] = dict(S (host), dt, h, u0, nu, e_ref, w, attempt, passes=[{k, nd, nD, q, q_d, act, test, net_on,
                              q_gate}], keep={k: dict(u, d, D, d_prev, D_prev, c)}, u_last, outcome, reason)
@@ -18,6 +18,17 @@ HIST = ("u", "um", "uq", "f", "fm", "fq", "Jf")
 
 def _host(a):
     return None if a is None else np.asarray(a, dtype=np.complex128 if np.iscomplexobj(a) else np.float64)
+
+
+def step_of(rec):
+    """the step index the census uses: nof_core.PassRecorder's current solve row 'step' (= rec.step_i, set by nof's step
+    wrapper before the step runs).  NOT rec._last_row: that row exists only between a solve's end and the next event
+    (smoke 30104879 captured nothing through it)"""
+    cur = getattr(rec, "cur", None)
+    if isinstance(cur, dict) and cur.get("step") is not None:
+        return int(cur["step"])
+    si = getattr(rec, "step_i", None)
+    return None if si is None else int(si)
 
 
 def install(K, want, pick=None, keep_all=False, keep_device=False):
@@ -69,9 +80,8 @@ def install(K, want, pick=None, keep_all=False, keep_device=False):
         if att is None:
             return
         if e == "pass":
-            row = getattr(rec, "_last_row", None) or {}
             if att["step"] is None:
-                att["step"] = row.get("step")
+                att["step"] = step_of(rec)
             D = ev.get("D")
             D = ev["d"] if D is None else D
             att["dev"].append(dict(u=ev["u"], d=ev["d"], D=D, c=ev.get("c")))

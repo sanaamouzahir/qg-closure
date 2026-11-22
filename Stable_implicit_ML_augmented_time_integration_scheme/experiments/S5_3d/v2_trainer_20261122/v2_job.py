@@ -31,7 +31,7 @@ for _d in (os.path.join(S5, "nn2_inloop1", "cs16"), os.path.join(S5, "hermlocked
     if _d not in sys.path:
         sys.path.insert(1, _d)
 PY = sys.executable
-PHASES = ("B_select", "B_smoke", "B_gen", "B_index", "C0", "L1", "C1", "L2", "C2", "D")
+PHASES = ("B_extra", "B_select", "B_smoke", "B_gen", "B_index", "C0", "L1", "C1", "L2", "C2", "D")
 
 
 def say(m):
@@ -50,7 +50,8 @@ def mark(run, p, rec):
 
 def gen_cmd(a, case, rung, data, rnd=0, net=None, cn=None):
     c = [PY, "-B", os.path.join(CODE, "v2_stageb.py"), "gen", "--config", a.config, "--sel", os.path.join(a.run, "sel"),
-         "--case", case, "--rung", str(rung), "--data", data, "--out", os.path.join(data, "twin"), "--census", a.census]
+         "--case", case, "--rung", str(rung), "--data", data, "--out", os.path.join(data, "twin"), "--census",
+         os.path.join(a.run, "census_v2_steps.csv")]
     if net:
         c += ["--net", net, "--round", str(rnd), "--cn", repr(cn)]
     return c
@@ -94,8 +95,20 @@ def last_ckpt(run, r):
 def phase(a, cfg, p):
     import v2_stageb as B
     data0 = os.path.join(a.run, "data_r0")
+    if p == "B_extra":                                  # v1 7.5 add rungs (cells under 100 distinct steps)
+        root = os.path.join(a.run, "extra", "runs")
+        procs = [(c, N, subprocess.Popen(cmd, cwd=SI, env=env_of(cfg, c),
+                                         stdout=open(os.path.join(a.run, "log", "extra_%s_N%04d.log" % (c, N)), "a"),
+                                         stderr=subprocess.STDOUT)) for c, N, cmd in B.extra_cmds(dict(cfg, _path=a.config), root)]
+        rcs = {"%s_N%d" % (c, N): pr.wait() for c, N, pr in procs}
+        if any(rc not in (0, 5) for rc in rcs.values()):
+            return 5, dict(rcs=rcs)
+        ex = B.extra_tables(cfg, root, os.path.join(a.run, "extra"))
+        na, ne = B.merge_census(a.census, ex, os.path.join(a.run, "census_v2_steps.csv"))
+        return 0, dict(rcs=rcs, a_prime_rows=na, extra_rows=ne, extra=B.EXTRA_RUNGS)
+    a.census_v2 = os.path.join(a.run, "census_v2_steps.csv")
     if p == "B_select":
-        sel, ps, flags = B.select(dict(cfg, _path=a.config), a.census, os.path.join(a.run, "sel"))
+        sel, ps, flags = B.select(dict(cfg, _path=a.config), a.census_v2, os.path.join(a.run, "sel"))
         return 0, dict(steps=len(sel), passes=len(ps), flags=flags)
     if p == "B_smoke":
         T = B.tasks(os.path.join(a.run, "sel"))

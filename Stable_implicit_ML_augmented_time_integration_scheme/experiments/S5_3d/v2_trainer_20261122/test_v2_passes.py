@@ -48,12 +48,13 @@ def march(T, net=None, cn=-1e30, rec=False):
     sch = R3.RHEM3(T["Prob"](), fields=types.SimpleNamespace(kappa=T["kappa"], g=1.4, dx=T["dx"]),
                    **HL.scheme_options(HL.FLAGS_LOCK6, **o))
     if net is not None:
-        VP.install(sch, net, "A", cn, True)
+        VP.install_v2(sch, net, "A", cn, True)
     HL.install(sch, HL.FLAGS_LOCK6)
     BOX = None
     if rec:
         class Rr(object):
-            _last_row = {}
+            step_i = 0
+        cur = None
         rr = Rr()
         K = types.SimpleNamespace(install=lambda s, r: s)
         BOX = R.install(K, lambda st: True, keep_all=True, keep_device=True)
@@ -62,7 +63,7 @@ def march(T, net=None, cn=-1e30, rec=False):
         def ph(ev):
             if ev.get("ev") == "begin" and ev.get("kind") == "full":
                 n[0] += 1
-            rr._last_row = {"step": n[0]}
+            rr.step_i = n[0]
         sch.pass_hook = ph
         K.install(sch, rr)
     M3.march(sch, T["state"](0.0), 0.0, DT, T_END, start="ramp1d")

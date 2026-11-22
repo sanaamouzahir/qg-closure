@@ -181,14 +181,17 @@ def shadow_solve(sch, u0, Sd, setup, G):
 
 
 # ------------------------------------------------------------------------------------------------------- the pass loop
-def make_passes(sch, kind, val):
+def make_passes(sch, kind, val, corr=None):
     """the replacement of sch._passes_v3 for an oracle / aa variant (bound closure); the plain path is rhem3._passes_v3's
-    net-None path, line for line, plus the variant's update"""
+    net-None path, line for line, plus the variant's update.  kind 'corr' (ADDITIVE, v2 trainer lane): the oracle loop
+    with an external correction object in place of the oracle (no shadow solve): corr.gate_open(it, qg) -> bool,
+    corr.correct(sch, it, u, d, nd, nv, qg, un, h, floor_nu) -> (c or None, info dict), corr.charge(sch, n) (the
+    ledger of one applied call).  Every other kind is unchanged."""
     p, xp, o = sch.p, sch.p.xp, sch.o
     gate = GATE_OPEN if kind == "oracle_c_open" else GATE_V2
     rho0 = float(val) if kind in ("oracle_c", "oracle_c_open", "shadow_id") else None
     fval = float(val) if kind == "oracle_u0" else None
-    orc = kind in ("oracle_c", "oracle_c_open")          # shadow_id: the shadow solve only, the loop is HERM's
+    orc = kind in ("oracle_c", "oracle_c_open", "corr")  # shadow_id: the shadow solve only, the loop is HERM's
     if kind == "aa":
         o["aa_depth"], o["aa_mix"] = int(val), 1.0
     sch.eq_log = getattr(sch, "eq_log", [])
@@ -262,14 +265,27 @@ def make_passes(sch, kind, val):
                         else:
                             qg = float(nd) / nv["nD_prev"] if nv["nD_prev"] > 0 else 1.0
                     ninfo = dict(net_on=False, q_gate=qg, c=0.0, q_d=q_d)
-                    open_ = (it >= gate["k_min"] and qg is not None and math.isfinite(qg) and
-                             gate["q_lower"] < qg <= gate["q_upper"] and math.isfinite(nd))
+                    if kind == "corr":
+                        open_ = (qg is not None and math.isfinite(qg) and math.isfinite(nd) and
+                                 bool(corr.gate_open(it, qg)))
+                    else:
+                        open_ = (it >= gate["k_min"] and qg is not None and math.isfinite(qg) and
+                                 gate["q_lower"] < qg <= gate["q_upper"] and math.isfinite(nd))
                     if not open_:
                         sch.eq_cnt["gate_closed"] += int(it >= 1)
                     elif nd <= floor * nu:
                         pre = "phi_pre_floor"
                     elif it >= 2 and e_ref is not None and R3.fac_g7(qg) * nd <= theta * float(e_ref):
                         pre = "phi_pre_theta"
+                    elif kind == "corr":
+                        c, cinfo = corr.correct(sch, it, u, d, nd, nv, qg, un, h, floor * nu)
+                        ninfo.update(cinfo or {})
+                        if c is not None:
+                            D = d + c
+                            corr.charge(sch, n)
+                            nd = float(p.norm(D))
+                            sch.eq_cnt["corr_calls"] = sch.eq_cnt.get("corr_calls", 0) + 1
+                            ninfo.update(net_on=True, c=float(p.norm(c)))
                     elif ustar is not None:
                         c = (1.0 - rho0) * (ustar - u - d)
                         D = d + c
@@ -384,6 +400,17 @@ def make_passes(sch, kind, val):
 
     nv_prev_net = [False]
     return _passes_v3
+
+
+def install_corr(sch, corr):
+    """ADDITIVE (v2 trainer lane): kind 'corr' on ONE scheme instance (before hermlocked.install, as install)"""
+    if getattr(sch, "pass_net", None) is not None:
+        raise TypeError("eq corr runs on HERM (no pass net)")
+    if not sch._v3:
+        raise ValueError("eq corr needs stop_v3 (preset g10p)")
+    sch.eq_variant = dict(variant="corr", kind="corr", value=None, corr=getattr(corr, "name", type(corr).__name__))
+    sch._passes_v3 = make_passes(sch, "corr", None, corr=corr)
+    return sch
 
 
 def install(sch, variant):

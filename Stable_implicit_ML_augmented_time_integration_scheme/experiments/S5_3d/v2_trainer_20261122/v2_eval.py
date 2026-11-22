@@ -102,7 +102,10 @@ def run_one(a):
                n_schemes=len(built))
     if built:
         s = built[-1]
-        rec.update(v2_cnt=getattr(s, "v2_cnt", None), v2_variant=getattr(s, "v2_variant", None),
+        ec = getattr(s, "eq_cnt", None) or {}
+        rec.update(v2_cnt=dict(getattr(s, "v2_cnt", None) or {}, gate_closed=ec.get("gate_closed"),
+                               phi_pre=ec.get("phi_pre"), attempts=ec.get("attempts")),
+                   v2_variant=getattr(s, "v2_variant", None),
                    exit_wraps_v2=bool(getattr(s, "r4_exit_installed", 0)))
     os.makedirs(d, exist_ok=True)
     J.wjson(os.path.join(d, "v2_variant.json"), rec)

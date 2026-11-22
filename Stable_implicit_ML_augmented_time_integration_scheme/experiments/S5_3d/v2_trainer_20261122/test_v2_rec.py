@@ -28,7 +28,8 @@ def run(T, with_rec):
     M3 = importlib.import_module("integrators.scheme.march3")
 
     class Rec(object):
-        _last_row = {}
+        step_i = 0
+        cur = None
     rec = Rec()
     K = types.SimpleNamespace(install=lambda sch, rec: sch)
     BOX = R.install(K, lambda st: True, keep_all=True) if with_rec else None
@@ -40,7 +41,7 @@ def run(T, with_rec):
     def ph(ev):
         if ev.get("ev") == "begin" and ev.get("kind") == "full":
             n[0] += 1
-        rec._last_row = {"step": n[0]}
+        rec.step_i = n[0]
     sch.pass_hook = ph
     K.install(sch, rec)
     r = M3.march(sch, T["state"](0.0), 0.0, 0.1, 0.6, start="ramp1d")

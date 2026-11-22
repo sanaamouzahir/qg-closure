@@ -48,6 +48,7 @@ import bn_classes as BC  # noqa: E402
 E_QUOTA = 150
 R_HIST = ("u", "um", "uq", "f", "fm", "fq", "Jf")
 INDEX_COLS = ("rid", "case", "kappa0", "flow", "rung", "dt", "n", "level", "k", "source", "round", "split", "twin_class",
+              "class_index_k", "class_count_k1",
               "twin_passes", "twin_reject_pass", "q_phi", "q_D", "q_d", "d_over_floor", "D_over_floor",
               "Dprev_over_floor", "net_prev", "ch19", "ch20", "ch21", "ch22", "ch23", "ch24", "ch25", "solve_tol",
               "ustar_residual_over_nu", "ustar_method", "fallback_last3", "seed", "sha256", "c7_rel", "census_d_over_floor",
@@ -68,8 +69,14 @@ def write_csv(p, rows, cols):
 
 
 # ------------------------------------------------------------------------------------------------ classes / config
-def class_v2(r, cfg):
-    """ruling 17 on one census steps.csv row (alt17 otherwise)"""
+READINGS = ("index", "count")
+PRIMARY = "index"        # main D18 (22 Nov; Sanaa's L/E boundary ruling pending): the solver's pass INDEX k, as the exit
+                         # rule and the A' primary columns read it; the count reading (k + 1) is carried beside it
+
+
+def class_v2(r, cfg, reading=PRIMARY):
+    """ruling 17 on one census steps.csv row (alt17 otherwise); reading 'index': L iff the exit pass index k >= L_min,
+    'count': iff k + 1 >= L_min (bn_aprime.budget_rows' rule)"""
     if r["reason"] != "pass_budget":
         return r["class_alt17"]
     cc = cfg["classes_alt17"]
@@ -79,7 +86,8 @@ def class_v2(r, cfg):
     t2 = [x for x in rates[k0:rp] if x is not None]
     if any(not math.isfinite(float(x)) for x in t2) or (t2 and max(t2) > float(cc["wild_rate"])):
         return "W"
-    return "L" if rp + 1 >= int(cc["L_min_reject_pass"]) else "E"
+    kk = rp if reading == "index" else rp + 1
+    return "L" if kk >= int(cc["L_min_reject_pass"]) else "E"
 
 
 def derived_config(cfg):
@@ -96,7 +104,8 @@ def derived_config(cfg):
 def select(cfg, census_csv, out):
     rows = read_csv(census_csv)
     for r in rows:
-        r["class_v2"] = class_v2(r, cfg)
+        r["class_v2"] = class_v2(r, cfg, "index")
+        r["class_count_k1"] = class_v2(r, cfg, "count")
     dc = derived_config(cfg)
     os.makedirs(out, exist_ok=True)
     p = os.path.join(out, "cfg_v2_stageb.json")
@@ -110,12 +119,75 @@ def select(cfg, census_csv, out):
     for r in rows:
         if r["split"] != "TEST":
             cnt[(r["case"], r["class_v2"])] = cnt.get((r["case"], r["class_v2"]), 0) + 1
+    # D18: would the count reading change which steps are drawn?  the selection redone under the count reading; per
+    # (case, class under index, class under count): the steps whose draw / class differs
+    rows_c = [dict(r, class_v2=r["class_count_k1"]) for r in rows]
+    sel_c, _ = BS.select_steps(dc, rows_c, "class_v2")
+    key = lambda x: (x["case"], x["rung"], x["n"])                      # noqa: E731
+    A, Bc = {key(x): x["class"] for x in sel}, {key(x): x["class"] for x in sel_c}
+    diff = {}
+    for k_ in set(A) | set(Bc):
+        if A.get(k_) != Bc.get(k_):
+            cell = (k_[0], A.get(k_) or "-", Bc.get(k_) or "-")
+            diff[cell] = diff.get(cell, 0) + 1
+    write_csv(os.path.join(out, "reading_index_vs_count.csv"),
+              [dict(case=c, class_index_k=a, class_count_k1=b, steps=n) for (c, a, b), n in sorted(diff.items())],
+              ("case", "class_index_k", "class_count_k1", "steps"))
     with open(os.path.join(out, "select_summary.json"), "w") as fh:
         json.dump(dict(n_steps=len(sel), n_passes=len(ps), flags=flags, census_rows=len(rows),
                        class_v2_counts={"%s|%s" % k: v for k, v in sorted(cnt.items())},
                        config_sha256=hashlib.sha256(open(p, "rb").read()).hexdigest()), fh, indent=1)
     say("selected %d steps, %d net-off passes, %d cells flagged" % (len(sel), len(ps), len(flags)))
     return sel, ps, flags
+
+
+# ------------------------------------------------------------------------------------------------ extra rungs (v1 7.5)
+# Cells under 100 distinct steps on the A' census (index reading, D18): L of KHr_64 (78), TGVL_64 (76), TGVk0p1_64 (65).
+# v1 7.5: add rungs, never more records per step.  L steps sit at the S / E transition (A' per-rung L counts: TGVk0p1
+# 138: 23, 147: 29; TGVL 123-147: 15-27; KHr 181-203: 36-40), so the new rungs go BETWEEN those census rungs:
+EXTRA_RUNGS = {"TGVk0p1_64": (142, 151), "TGVL_64": (126, 134, 142), "KHr_64": (186, 197)}
+
+
+def extra_cmds(cfg, root):
+    """[(case, N, cmd)] the plain lock6 twin runs of the extra rungs (bn_lock_run, as stage A' ran its census)"""
+    import bn_aprime as BA
+    return [(c, N, BA.lock_cmd(cfg, c, N, root)) for c, rs in sorted(EXTRA_RUNGS.items()) for N in rs]
+
+
+def extra_tables(cfg, root, out):
+    """join (bn_census_join.join_one, as A') + bn_census.tables restricted to the extra rungs -> <out>/census/steps.csv"""
+    import argparse as AP
+    import bn_aprime as BA
+    import bn_census as BN
+    import bn_census_join as BJ
+    import bn_lock_run as BL
+    J = os.path.join(out, "joined", BA.ARM)
+    for c, N, _ in extra_cmds(cfg, root):
+        d = BL.run_dir(root, c, N, False)
+        BJ.join_one(d, os.path.join(J, c, "N%04d" % N, "plain"))
+    flows = {}
+    for c, rs in EXTRA_RUNGS.items():
+        flows.setdefault("KH" if c.startswith("KH") else "TGV", set()).update(rs)
+    r0 = BN.rungs_of
+    BN.rungs_of = lambda c_, flow: sorted(flows.get(flow, ()))
+    try:
+        BN.tables(AP.Namespace(out=out, solver_root=J), BA.table_cfg(cfg))
+    finally:
+        BN.rungs_of = r0
+    return os.path.join(out, "census", "steps.csv")
+
+
+def merge_census(a_prime_csv, extra_csv, out_csv):
+    """A' census rows + the extra rungs' rows (only the EXTRA_RUNGS cases; the other cases of a flow at those rungs were
+    not run and have no rows); refuses a (case, rung) present in both"""
+    A = read_csv(a_prime_csv)
+    E_ = [r for r in read_csv(extra_csv) if int(r["rung"]) in EXTRA_RUNGS.get(r["case"], ())]
+    have = {(r["case"], r["rung"]) for r in A}
+    dup = sorted({(r["case"], r["rung"]) for r in E_} & have)
+    if dup:
+        raise SystemExit("merge_census: rungs already in the A' census: %s" % dup)
+    write_csv(out_csv, A + E_, list(A[0].keys()))
+    return len(A), len(E_)
 
 
 def tasks(sel_dir):
@@ -277,6 +349,7 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
             ch = scalars(ops, kp, cap, Sj, k)
             rows.append(dict(rid="%s|%d|%d|%d|%s|%d" % (case, int(rung), n, k, "inloop" if net_dir else "netoff", rnd), case=case,
                              kappa0=sel[n]["kappa0"], flow=sel[n]["flow"], rung=int(rung), dt=cap["dt"], n=n,
+                             class_index_k=cls, class_count_k1=(class_v2(cr, cfg, "count") if cr else ""),
                              level="full", k=k, source=("in-loop" if net_dir else "net-off"), round=rnd, split=sel[n]["split"], twin_class=cls,
                              twin_passes=cr.get("passes", ""), twin_reject_pass=cr.get("reject_pass", ""),
                              q_phi=(p.get("q_gate") if net_dir else p["q"]), q_D=p["q"],
