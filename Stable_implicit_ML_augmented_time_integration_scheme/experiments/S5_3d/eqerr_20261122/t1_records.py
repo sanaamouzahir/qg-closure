@@ -43,7 +43,7 @@ sys.path.insert(0, BENIGN)
 import bn_classes as BC  # noqa: E402  (the census class rule, unchanged)
 
 ARMS = ("herm_lock6", "hermes_lock6")
-QBINS = ((0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 0.95), (0.95, 10.0))
+QBINS = ((0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 0.95), (0.95, 1.0), (1.0, 1e300))   # spec bins; > 0.95 split at 1
 COMP = ("acc", "rej", "fb", "net", "other")
 
 
@@ -52,7 +52,7 @@ def qbin(q):
         return "none"
     for lo, hi in QBINS:
         if lo <= q < hi:
-            return "%.2f-%.2f" % (lo, hi) if hi < 10 else ">%.2f" % lo
+            return "%.2f-%.2f" % (lo, hi) if hi < 10 else ">=1 (Picard not contracting)"
     return "<0.20"
 
 
