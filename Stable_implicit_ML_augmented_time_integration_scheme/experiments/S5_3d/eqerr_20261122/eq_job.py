@@ -28,8 +28,9 @@ CODE = os.path.dirname(os.path.abspath(__file__))
 S5 = os.path.dirname(CODE)
 HLD = os.path.join(S5, "hermlocked")
 SI = os.path.dirname(os.path.dirname(S5))
-if SI not in sys.path:                                       # integrators.* (as bn_lock_run)
-    sys.path.append(SI)
+while SI in sys.path:                                        # integrators.* from THIS (stamped) tree, first on the path, as
+    sys.path.remove(SI)                                      # hl_driver.py:40-42 does.  Job 30085633: appended, it lost to
+sys.path.insert(0, SI)                                       # the home tree (no hermlocked) found earlier on the path
 for _d in (HLD, CODE):
     if _d not in sys.path:
         sys.path.insert(0, _d)
