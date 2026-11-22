@@ -13,7 +13,7 @@
 # 0.005): S0 stock check, S1 spin-up, S2 reference + RK3 bisection, S3 the lock6 HERM ladder, S4 RK3 / RK4 / ARK3 / ARK4,
 # S5 tables.  ONE job, ONE L40S, <= 9 processes (cs9 packing check, caps from the smoke peaks); V2 price tables alone.
 # Phases (jx_job.py, resumable: $RUN/done/phase_<p>.json; USR1 at the limit / TERM -> children stopped, requeue):
-#   stage (CPU) -> s0 (STOP J1 if the stock example does not reproduce) -> build -> bisect -> plan (CPU) -> smoke (a
+#   stage (CPU) -> gate (the positivity counter's f == the production f, bit for bit, <= 1.5x) -> s0 (STOP J1 if the stock example does not reproduce) -> build -> bisect -> plan (CPU) -> smoke (a
 #   failed case is dropped, the others go on) -> runs -> vtable (alone) -> tables (CPU)
 # Env (sbatch --export): RUN (= -D, scratch), S5_CODE_ROOT (the deployed tree), JX_TREE (its full commit),
 # JX_CONFIG_SHA256.  Startup reads no /orcd/pool (il2_env.sh overrides + trace_pool --fail).  No afterok chains.
@@ -75,6 +75,7 @@ stop() { echo "== STOP: $1"; kill $MONP 2>/dev/null; exit $2; }
 A="--config $JX_CONFIG --out $RUN"
 J=$X/jx_job.py
 if ! ok stage;  then JAX_PLATFORMS=cpu step stage $PY -B $J stage $A || stop "stage refused ($RUN/checks/stage.json): section 1 STOP" 2; fi
+if ! ok gate;   then step gate $PY -B $J gate $A || stop "RHS identity gate failed ($RUN/checks/rhs_identity.json): no S0, no build" 7; fi
 if ! ok s0;     then step s0 $PY -B $J s0 $A || stop "S0 ($RUN/s0/s0.json): the stock example does not reproduce or failed" 3; fi
 if ! ok build;  then step build $PY -B $J build $A || stop "build: no case left ($RUN/checks/status.json)" 4; fi
 if ! ok bisect; then step bisect $PY -B $J bisect $A || stop "bisect: no case left ($RUN/checks/bisect.json)" 4; fi

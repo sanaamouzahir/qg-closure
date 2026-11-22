@@ -444,6 +444,10 @@ def readme(cfg, crows, runs, cen, out, prov):
          "- J3, J4, K2, K4: dropped by the amendment. HERMES: not run in this job.", "",
          "## Positivity limiters (measured, positivity_counts.csv)", ""]
     pr = prov.get("positivity") or {}
+    gm = (rjson(os.path.join(out, "checks", "rhs_identity.json"), {}) or {})
+    L += ["- counter mode %s (GPU gate checks/rhs_identity.json, ok %s: %s)" % (
+        gm.get("mode"), gm.get("ok"), "every evaluation counted, incl. jvp / Hessian products" if gm.get("mode") == "all"
+        else "plain f evaluations only; the tangent paths run the original f")]
     if pr.get("n_tags"):
         fired = pr.get("fired") or []
         L += ["- %d task tags, %d processes, %d right-hand sides recorded (jx_poscount: JAX-Fluids' own PositivityCounter "
@@ -538,7 +542,8 @@ def main(argv=None):
                             divergence=rjson(os.path.join(out, "checks", "divergence.json")),
                             smoke=rjson(os.path.join(out, "done", "smoke.json")),
                             vtable=rjson(os.path.join(out, "done", "vtable.json")),
-                            s0=rjson(os.path.join(JJ.P(out)["s0"], "s0.json"))),
+                            s0=rjson(os.path.join(JJ.P(out)["s0"], "s0.json")),
+                            rhs_identity_gate=rjson(os.path.join(out, "checks", "rhs_identity.json"))),
                 herm_price_records=hrecs, positivity=checks["positivity"])
     JJ.wjson(os.path.join(D, "provenance.json"), prov)
     with open(os.path.join(D, "README.md"), "w", encoding="utf-8") as fh:

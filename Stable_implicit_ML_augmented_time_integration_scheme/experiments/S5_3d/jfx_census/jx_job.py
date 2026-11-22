@@ -6,6 +6,8 @@ Phases (spec section 6 order: staging, S0, then per case S1-S4, then tables):
   stage    config (lock6 twin, no NN1, <= 9 processes, the lock code files == the A' / sweep10 shas); the JAX-Fluids
            checkout at the pinned commit with the example unmodified; the example files staged into RUN/inputs/jaxfluids
            (sha == pins)                                                                                   (CPU)
+  gate     (GPU, first) jx_rhsgate: the positivity counter's f == the production f bit for bit (f, jvp, nested jvp,
+           vmap) and <= 1.5x its wall on u(0) of every case; mode 'all' or the fallback 'plain'; else STOP (no build)
   s0       S0: the UNCHANGED stock example vs the shipped Spyropoulos data (jx_s0.py); no reproduction = STOP J1
   build    S1 + S2a per Pr: jx_case setup (spin-up, h_RK3, window) -> reference (cs_ltj ref, h_RK3/8 + h/16, h/4 legs);
            divergence rule (h/8 vs h/16 at the window end > 1e-6 -> window halved, reference rebuilt; <= 2 times);
@@ -20,7 +22,7 @@ Phases (spec section 6 order: staging, S0, then per case S1-S4, then tables):
            cmp20_table (ARK families at every completed ARK rung)
   tables   (CPU) jx_tables.py -> RUN/deliver/jaxfluids_cases_<date>/ (spec section 5)
   dry      (laptop / login) the plan from the config + assumed N_s, every command and packing check printed
-    python -B jx_job.py stage|s0|build|bisect|plan|smoke|runs|vtable|tables|dry --config CFG --out RUN
+    python -B jx_job.py stage|gate|s0|build|bisect|plan|smoke|runs|vtable|tables|dry --config CFG --out RUN
 Exit: 0 ok; 2 refused; 3 STOP (S0); 4 a pool failed; 5 smoke failed for every case; 6 a table check failed."""
 import argparse
 import json
@@ -95,9 +97,15 @@ def case_env(out, cfg, extra=None):
     """the child's case roots (this run's own); in-run pricing off (no G10P_PRICE_ROOT); IL_REC_OFF"""
     p = P(out)
     e = dict(LTJ_CASE_ROOT=p["cases"], G10P_SRC_OUT=p["ref_out"], G10P_SRC_WORK=p["ref_work"], IL_REC_OFF="1",
-             JX_CONFIG=cfg["_path"], JX_POSCOUNT_DIR=os.path.join(out, "poscount"))
+             JX_CONFIG=cfg["_path"], JX_POSCOUNT_DIR=os.path.join(out, "poscount"),
+             JX_POSCOUNT_MODE=gate_mode(out))
     e.update(extra or {})
     return e
+
+
+def gate_mode(out):
+    """the counter mode the GPU gate chose (jx_rhsgate: 'all' or 'plain'); None before the gate"""
+    return str((rjson(os.path.join(out, "checks", "rhs_identity.json"), {}) or {}).get("mode") or "")
 
 
 def clean_parent_env():
@@ -223,6 +231,25 @@ def stage(a, cfg):
     if ok:
         done_phase(a.out, "stage", dict(ok=True))
     return 0 if ok else 2
+
+
+# ------------------------------------------------------------------------------------------------ gate
+def gate(a, cfg):
+    """the RHS identity gate (jx_rhsgate.py), alone on the card, BEFORE S0 / any build: the counter's re-stated f ==
+    the production f bit for bit (f, jvp, nested jvp, vmap) and <= 1.5x its wall, on u(0) of every Pr case"""
+    p = P(a.out)
+    env = {k: v for k, v in os.environ.items() if k not in ("JX_POSCOUNT_DIR", "JX_POSCOUNT_TAG", "JX_POSCOUNT_MODE")}
+    env.update(XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION="0.5")
+    os.makedirs(os.path.join(a.out, "log"), exist_ok=True)
+    with open(os.path.join(a.out, "log", "gate_child.log"), "a") as lf:
+        rc = subprocess.call(entry(os.path.join(CODE, "jx_rhsgate.py"), "--config", cfg["_path"], "--inputs",
+                                   p["inputs"], "--out", a.out), env=env, stdout=lf, stderr=subprocess.STDOUT, cwd=SI)
+    r = rjson(os.path.join(a.out, "checks", "rhs_identity.json"), {}) or {}
+    say("gate: rc %d, ok %s, mode %s" % (rc, r.get("ok"), r.get("mode")))
+    if rc == 0 and r.get("ok") and r.get("mode") in ("all", "plain"):
+        done_phase(a.out, "gate", dict(ok=True, mode=r["mode"]))
+        return 0
+    return 7
 
 
 # ------------------------------------------------------------------------------------------------ s0
@@ -699,7 +726,7 @@ def dry(a, cfg):
     return 0 if (okc and pk) else 2
 
 
-PHASES = dict(stage=stage, s0=s0, build=build, bisect=bisect, plan=plan_phase, smoke=smoke, runs=runs, vtable=vtable,
+PHASES = dict(stage=stage, gate=gate, s0=s0, build=build, bisect=bisect, plan=plan_phase, smoke=smoke, runs=runs, vtable=vtable,
               tables=tables, dry=dry)
 
 

@@ -74,3 +74,11 @@ guards anything real. T4 retrofit + branch CLAUDE.md propagation follow on exp/ 
   RUN/poscount, summed into positivity_counts.csv; any activation is listed in the README and must be copied here.
   Comparator search tasks (RK3 / RK4 explicit, ARK extensions) hold several runs: their counts are per task.
   Submission held until this is deployed (resubmit 1 of 2 not yet used).
+- (same day, main's order) GPU gate BEFORE S0 and any build (jx_rhsgate.py, phase 'gate'): on u(0) of every Pr case
+  the counter's re-stated f is compared with the residual's own E2Residual.f (no wrapper in that process): f, jvp,
+  nested jvp (Hessian product) and vmap bit for bit, f and jvp walls <= 1.5x; result in checks/rhs_identity.json.
+  Mode 'all' (callback in every evaluation) if every case passes; else the FALLBACK mode 'plain' (a custom_jvp whose
+  tangent rule is jax.jvp of the original f: the counter sees only plain f calls, the jvp paths never carry the
+  callback) if every case passes that; else the job stops before S0 / any build. The chosen mode reaches every task
+  (JX_POSCOUNT_MODE) and the README / positivity_counts.csv report which one counted. A check the ORIGINAL f itself
+  cannot do (hvp or vmap raising) is n/a, not a failure (Prob3D already falls back to FD for hvp in that case).

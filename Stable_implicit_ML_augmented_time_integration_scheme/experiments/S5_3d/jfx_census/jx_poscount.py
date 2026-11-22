@@ -42,14 +42,24 @@ def record(vals):
 def summary(tag):
     return dict(tag=tag, pid=os.getpid(), argv=sys.argv, job=os.environ.get("SLURM_JOB_ID"),
                 utc=time.strftime("%FT%TZ", time.gmtime()), f_calls=BOX["calls"], residuals_wrapped=BOX["residuals"],
-                by_kind=BOX["by_kind"], any_activation=any(b["total"] > 0 for b in BOX["by_kind"].values()),
+                by_kind=BOX["by_kind"], mode=BOX.get("mode"), any_activation=any(b["total"] > 0 for b in BOX["by_kind"].values()),
                 error=BOX["err"], rule=__doc__.split("\n\n")[0][:300])
 
 
-def counted_f(R):
-    """E2Residual.f of R (e2_wrapper, 819edcd stage sequence) + the counter callback"""
+MODES = ("all", "plain")
+
+
+def counted_f(R, mode="all"):
+    """E2Residual.f of R (e2_wrapper, 819edcd stage sequence) + the counter callback.
+    mode 'all': the callback in every evaluation, incl. those traced inside jvp / nested jvp / vmap;
+    mode 'plain' (the fallback when the callback does not survive the transforms, chosen by the GPU gate
+    jx_rhsgate.py): a custom_jvp whose primal is the counted f and whose jvp rule is jax.jvp of the ORIGINAL production f
+    (R.f as built), so the tangent paths never see the callback; only plain f evaluations are counted."""
     import jax
     import jax.numpy as jnp
+    if mode not in MODES:
+        raise ValueError("jx_poscount mode %r" % mode)
+    orig = getattr(R, "f", None)
 
     def emit(**kw):
         record(kw)
@@ -75,11 +85,22 @@ def counted_f(R):
         if out.shape == R.padded_shape:
             out = R.interior(out)
         return out
-    return f
+    if mode == "all":
+        return f
+    if not callable(orig):
+        raise ValueError("mode plain needs the production f (R.f)")
+    g = jax.custom_jvp(f)
+
+    @g.defjvp
+    def _jvp(primals, tangents):
+        return jax.jvp(orig, primals, tangents)
+    return g
 
 
-def install(tag=None, outdir=None):
+def install(tag=None, outdir=None, mode=None):
     outdir = outdir or os.environ.get("JX_POSCOUNT_DIR")
+    mode = mode or os.environ.get("JX_POSCOUNT_MODE") or "all"
+    BOX["mode"] = mode
     tag = tag or os.environ.get("JX_POSCOUNT_TAG") or os.path.basename(sys.argv[0] if sys.argv else "x")
     if not outdir:
         return False
@@ -96,7 +117,7 @@ def install(tag=None, outdir=None):
         if term_set not in CONVECTIVE_SETS:                  # heat / viscous-only residuals call no limiter
             return R
         try:
-            R.f = counted_f(R)
+            R.f = counted_f(R, mode)
             BOX["residuals"] += 1
         except Exception as ex:                                 # noqa: BLE001  record only: the production f stays
             BOX["err"] = "%s: %s" % (type(ex).__name__, ex)

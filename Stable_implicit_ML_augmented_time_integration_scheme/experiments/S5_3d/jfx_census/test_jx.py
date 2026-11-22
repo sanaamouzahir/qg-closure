@@ -363,7 +363,52 @@ def test_poscount():
     check("(k) categories", sorted(r["category"] for r in rows) == ["herm", "ref"])
 
 
+def test_gate_logic():
+    """(l) the GPU gate's verdict (jx_rhsgate.verdict / mode_ok, pure) and its hand-off to every task (JX_POSCOUNT_MODE)"""
+    import jx_rhsgate as G
+
+    def rec(**kw):
+        r = dict(f_equal=True, jvp_equal=True, hvp_equal=True, vmap_equal=True, ratio_f=1.02, ratio_jvp=1.05,
+                 count_ok=True, hvp_orig_supported=True, vmap_orig_supported=True)
+        r.update(kw)
+        return r
+    labs = JC.labels(cfg())
+    ok_all = {c: dict(all=rec(), plain=rec()) for c in labs}
+    v = G.verdict(ok_all)
+    check("(l) every case passes 'all' -> mode all", v["ok"] and v["mode"] == "all")
+    jv = {c: dict(all=rec(jvp_equal=False, jvp_max_abs_diff=1e-16), plain=rec()) for c in labs}
+    v = G.verdict(jv)
+    check("(l) a 1-ulp jvp mismatch in 'all' -> fallback 'plain'", v["ok"] and v["mode"] == "plain")
+    bad = {c: dict(all=rec(f_equal=False), plain=rec(f_equal=False)) for c in labs}
+    check("(l) f mismatch in both modes -> FAIL", not G.verdict(bad)["ok"])
+    one = dict(ok_all)
+    one[labs[-1]] = dict(all=rec(error="NotImplementedError: transpose"), plain=rec(error="x"))
+    check("(l) one case erroring in both modes -> FAIL (no partial pass)", not G.verdict(one)["ok"])
+    slow = {c: dict(all=rec(ratio_f=1.6), plain=rec(ratio_jvp=1.51)) for c in labs}
+    check("(l) wrapped > 1.5x slower -> FAIL", not G.verdict(slow)["ok"])
+    na = {c: dict(all=rec(vmap_equal=None, vmap_orig_supported=False, hvp_equal=None, hvp_orig_supported=False),
+                  plain=rec()) for c in labs}
+    check("(l) vmap / hvp n/a where the ORIGINAL f does not support them -> still 'all'", G.verdict(na)["mode"] == "all")
+    miss = {c: dict(all=rec(vmap_equal=None), plain=rec(vmap_equal=None)) for c in labs}
+    check("(l) a missing comparison where the original DOES support it -> FAIL", not G.verdict(miss)["ok"])
+    cnt = {c: dict(all=rec(count_ok=False), plain=rec()) for c in labs}
+    check("(l) the counter not recording in 'all' -> 'plain'", G.verdict(cnt)["mode"] == "plain")
+    check("(l) no case at all -> FAIL", not G.verdict({})["ok"])
+    d = tempfile.mkdtemp()
+    try:
+        JJ.wjson(os.path.join(d, "checks", "rhs_identity.json"), dict(ok=True, mode="plain"))
+        e = JJ.case_env(d, cfg())
+        check("(l) every task inherits the gate's mode", e.get("JX_POSCOUNT_MODE") == "plain")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    check("(l) the job runs the gate before S0 (phase order)", list(JJ.PHASES)[:3] == ["stage", "gate", "s0"])
+    sl = open(os.path.join(HERE, "jx_census.slurm")).read()
+    check("(l) the slurm runs the gate before s0 and stops on its failure",
+          sl.index("ok gate;") < sl.index("ok s0;") < sl.index("ok build;") and "no S0, no build\" 7" in sl)
+
+
 if __name__ == "__main__":
+    test_gate_logic()
     test_poscount()
     test_spos_regression()
     test_config()
