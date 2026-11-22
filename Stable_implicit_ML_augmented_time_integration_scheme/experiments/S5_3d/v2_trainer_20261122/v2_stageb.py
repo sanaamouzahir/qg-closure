@@ -1,0 +1,383 @@
+"""v2_stageb.py -- STAGE B of the HERMES 3-D training v2 (spec v1 7-9 + 12, rulings v2 R1/R7/R8/R9, item 17):
+which steps, which passes, the arrays, the exact targets, the record index.  Additive: bn_select (v1 7-8, unchanged)
+does the drawing; this file adds the v2 class column, the generation on the locked twin and the targets.
+
+  classes   class_v2 = the alt17 class, except the exit rule's pass-budget rejects (ruling 17, PROVISIONAL): not wild
+            (no rate > 1.5 from pass 2 before the rejecting pass, the budget_rows rule of bn_aprime) and rejecting pass
+            (counted from 1) >= L_min -> L; earlier -> E (own quota, up to 150 per FIT case); wild -> W.
+  config    derived in memory: classes.eligible += E, quotas.fit_per_case_per_round.E = 150 (ruling 17); written next to
+            the selection with its sha (cfg_v2_stageb.json)
+  select    census steps.csv (stage A') -> selected_steps.csv (bn_select.select_steps on class_v2) and
+            selected_passes_netoff.csv (bn_select.netoff_passes: first gate-open pass + one seeded random, >= 2 floors)
+            BEFORE any array; flags (cells under 100 distinct steps -> 'add rungs', reported, never more per step)
+  tasks     one generation task per (case, rung) holding selected steps: max-steps = last selected step + 1
+  gen       (one task, GPU) the twin = bn_lock_run (lock6 through hl_job10 / hl_driver, unchanged) with v2_rec
+            capturing the selected steps' first full attempt and the picked passes; IDENTITY: every picked pass's
+            |d_k| / floor must equal the census d_over_floor to 1e-5 (the census keeps 6 digits; else the task fails);
+            then, on the same live scheme (the march finished), with TIGHT solves (v2_ops3d, 1e-12):
+              u*     M / S / E: Picard continued from the attempt's last iterate to |d| <= 1e-12 nu (cap 400), Newton
+                     (rhem3.fixed_point_full_nk, tol 1e-12) if that fails; L: Newton first (16 Nov ruling), Picard
+                     polish; the method, residual, passes per step recorded; C6 = residual <= 1e-12 nu
+              d_tight at every picked iterate; C7 = |d_tight - d_deployed| / |d| (reported; < 2 %)
+            arrays (float64, npz): <data>/steps/<case>_N<rung>_s<n>.npz  (S_*, S_t, h, dt, u0, nu, e_ref, w, ustar)
+                                   <data>/recs/<case>_N<rung>_s<n>_k<k>.npz (u, d_dep, d_tight, d_prev, D_prev)
+            index rows (spec 12 columns) -> <data>/index_parts/<case>_N<rung>.csv
+  index     merge the parts -> record_index.csv; quotas per case x class (C8), exclusions (C9), splits (C10)
+  audit     eq_arms.precision_audit on the first 200 records (by index order) -> precision_audit.csv
+"""
+import argparse
+import csv
+import glob
+import hashlib
+import json
+import math
+import os
+import sys
+import time
+
+CODE = os.path.dirname(os.path.abspath(__file__))
+S5 = os.path.dirname(CODE)
+BN = os.path.join(S5, "nn2_inloop1", "benign_v1")
+for _d in (os.path.join(S5, "nn2_inloop1", "code"), os.path.join(S5, "nn2_netonoff", "code"), BN, CODE):
+    if _d not in sys.path:
+        sys.path.insert(1, _d)
+import v2_unroll as U  # noqa: E402  (sys.path: this tree first)
+import bn_select as BS  # noqa: E402
+import bn_classes as BC  # noqa: E402
+
+E_QUOTA = 150
+INDEX_COLS = ("rid", "case", "kappa0", "flow", "rung", "dt", "n", "level", "k", "source", "round", "split", "twin_class",
+              "twin_passes", "twin_reject_pass", "q_phi", "q_D", "q_d", "d_over_floor", "D_over_floor",
+              "Dprev_over_floor", "net_prev", "ch19", "ch20", "ch21", "ch22", "ch23", "ch24", "ch25", "solve_tol",
+              "ustar_residual_over_nu", "ustar_method", "fallback_last3", "seed", "sha256", "c7_rel", "census_d_over_floor",
+              "step_file", "rec_file", "net_sha256", "nonconverged")
+
+
+def say(m):
+    print("[v2_stageb %s] %s" % (time.strftime("%H:%M:%S"), m), flush=True)
+
+
+def read_csv(p):
+    with open(p, newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def write_csv(p, rows, cols):
+    BS.write_csv(p, rows, cols)
+
+
+# ------------------------------------------------------------------------------------------------ classes / config
+def class_v2(r, cfg):
+    """ruling 17 on one census steps.csv row (alt17 otherwise)"""
+    if r["reason"] != "pass_budget":
+        return r["class_alt17"]
+    cc = cfg["classes_alt17"]
+    rates = BC.parse_list(r["rates"])
+    rp = int(r["passes"]) - 1
+    k0 = int(cc["rate_from_pass"])
+    t2 = [x for x in rates[k0:rp] if x is not None]
+    if any(not math.isfinite(float(x)) for x in t2) or (t2 and max(t2) > float(cc["wild_rate"])):
+        return "W"
+    return "L" if rp + 1 >= int(cc["L_min_reject_pass"]) else "E"
+
+
+def derived_config(cfg):
+    import copy
+    c = copy.deepcopy(cfg)
+    cls = dict(c["classes_alt17"])
+    cls["eligible"] = list(cls["eligible"]) + (["E"] if "E" not in cls["eligible"] else [])
+    c["classes"] = cls
+    c["quotas"]["fit_per_case_per_round"]["E"] = E_QUOTA
+    c["v2_stageb"] = dict(classes="class_v2 (alt17 + ruling 17 pass-budget L / E, provisional)", E_quota=E_QUOTA)
+    return c
+
+
+def select(cfg, census_csv, out):
+    rows = read_csv(census_csv)
+    for r in rows:
+        r["class_v2"] = class_v2(r, cfg)
+    dc = derived_config(cfg)
+    os.makedirs(out, exist_ok=True)
+    p = os.path.join(out, "cfg_v2_stageb.json")
+    with open(p, "w") as fh:
+        json.dump(dc, fh, indent=1)
+    sel, flags = BS.select_steps(dc, rows, "class_v2")
+    write_csv(os.path.join(out, "selected_steps.csv"), sel, BS.SEL_COLS)
+    ps = BS.netoff_passes(dc, sel, rows)
+    write_csv(os.path.join(out, "selected_passes_netoff.csv"), ps, BS.PASS_COLS)
+    cnt = {}
+    for r in rows:
+        if r["split"] != "TEST":
+            cnt[(r["case"], r["class_v2"])] = cnt.get((r["case"], r["class_v2"]), 0) + 1
+    with open(os.path.join(out, "select_summary.json"), "w") as fh:
+        json.dump(dict(n_steps=len(sel), n_passes=len(ps), flags=flags, census_rows=len(rows),
+                       class_v2_counts={"%s|%s" % k: v for k, v in sorted(cnt.items())},
+                       config_sha256=hashlib.sha256(open(p, "rb").read()).hexdigest()), fh, indent=1)
+    say("selected %d steps, %d net-off passes, %d cells flagged" % (len(sel), len(ps), len(flags)))
+    return sel, ps, flags
+
+
+def tasks(sel_dir):
+    """[(case, rung, max_steps, n_steps, n_passes)] longest first (by max_steps)"""
+    ps = read_csv(os.path.join(sel_dir, "selected_passes_netoff.csv"))
+    by = {}
+    for p in ps:
+        by.setdefault((p["case"], int(p["rung"])), []).append(p)
+    out = [(c, r, max(int(p["n"]) for p in v) + 1, len({p["n"] for p in v}), len(v)) for (c, r), v in by.items()]
+    return sorted(out, key=lambda t: -t[2])
+
+
+# ------------------------------------------------------------------------------------------------ the targets
+def ustar(ops, C, sch, S, h, u_start, cls, nu, tol=1e-12, cap=400):
+    """(u*, info).  L: Newton first; M / S / E: Picard first; the other as the fallback; Picard polish after Newton"""
+    def picard(u, npass):
+        for i in range(npass):
+            _, d, _ = U.phi_forward(ops, C, S, h, u)
+            nd = float(U.wnorm(d, ops.w))
+            if not math.isfinite(nd):
+                return None, dict(passes=i, res=None, why="non-finite")
+            if nd <= tol * nu:
+                return u, dict(passes=i, res=nd / nu, why="tol")
+            u = u + d
+        return None, dict(passes=npass, res=nd / nu, why="cap")
+
+    def newton(u):
+        import v2_ops3d as O
+        for k, v in (("solve_tol", O.TIGHT), ("warm_start", "off")):
+            sch.o[k] = v
+        sch._itol = None
+        u2, info = sch.fixed_point_full_nk(S, h, u, tol=tol, maxit=20, rtol=1e-8)
+        return (u2 if info.get("converged") else None), dict(its=info.get("its"), res=info.get("res"),
+                                                            why=info.get("reason", "converged"))
+    t0 = time.time()
+    order = ("newton", "picard") if cls == "L" else ("picard", "newton")
+    log = {}
+    for m in order:
+        u, i = picard(u_start, cap) if m == "picard" else newton(u_start)
+        log[m] = i
+        if u is not None:
+            if m == "newton":
+                up, ip = picard(u, 40)
+                log["polish"] = ip
+                if up is not None:
+                    u = up
+            _, d, _ = U.phi_forward(ops, C, S, h, u)
+            res = float(U.wnorm(d, ops.w)) / nu
+            return u, dict(method=m, res_over_nu=res, log=log, wall_s=time.time() - t0)
+    return None, dict(method=None, res_over_nu=None, log=log, wall_s=time.time() - t0)
+
+
+def _sha_arrays(**a):
+    h = hashlib.sha256()
+    for k in sorted(a):
+        if a[k] is not None:
+            import numpy as np
+            h.update(k.encode())
+            h.update(np.ascontiguousarray(a[k]).tobytes())
+    return h.hexdigest()
+
+
+def gen(cfg, sel_dir, case, rung, data, out_root, census_csv):
+    """one (case, rung) task (module docstring).  Returns rc (0 ok; 5 identity / target failure; 9 non-finite)"""
+    import numpy as np
+    import bn_aprime as BA
+    BA.clean_parent_env()
+    os.environ.update(BA.case_env(cfg, case))
+    ps = [p for p in read_csv(os.path.join(sel_dir, "selected_passes_netoff.csv"))
+          if p["case"] == case and int(p["rung"]) == int(rung)]
+    sel = {(int(s["n"])): s for s in read_csv(os.path.join(sel_dir, "selected_steps.csv"))
+           if s["case"] == case and int(s["rung"]) == int(rung)}
+    cen = {int(r["n"]): r for r in read_csv(census_csv) if r["case"] == case and int(r["rung"]) == int(rung)}
+    want_k = {}
+    for p in ps:
+        want_k.setdefault(int(p["n"]), []).append(int(p["k"]))
+    import nof_core as K
+    import v2_rec as R
+    BOX = R.install(K, lambda st: st is not None and int(st) in want_k,
+                    pick=lambda att: sorted(want_k.get(int(att["step"]), [])))
+    import bn_lock_run as BL
+    import argparse as AP
+    ns = AP.Namespace(case=case, N=int(rung), out_root=out_root, max_steps=max(want_k) + 1)
+    t0 = time.time()
+    rc = BL.run(ns, cfg)
+    part = os.path.join(data, "index_parts", "%s_N%04d.csv" % (case, int(rung)))
+    stat = dict(case=case, rung=int(rung), rc_twin=rc, wall_twin_s=time.time() - t0, rec_err=BOX["err"],
+                want_steps=len(want_k), got_steps=len(BOX["caps"]), identity_bad=[], target_fail=[])
+    if BOX["sch"] is None or not BOX["caps"]:
+        stat["why"] = "nothing captured"
+        return 5, stat
+    sch = BOX["sch"]
+    import v2_ops3d as O
+    ops = O.Ops3D(sch)
+    C = U.scheme_constants()
+    rows = []
+    os.makedirs(os.path.join(data, "steps"), exist_ok=True)
+    os.makedirs(os.path.join(data, "recs"), exist_ok=True)
+    for n in sorted(want_k):
+        cap = BOX["caps"].get(n)
+        if cap is None:
+            stat["target_fail"].append(dict(n=n, why="not captured"))
+            continue
+        fl_nu = 3.0e-10 * cap["nu"]
+        cr = cen.get(n, {})
+        cdof = json.loads(cr["d_over_floor"]) if cr.get("d_over_floor") else []
+        for k in want_k[n]:
+            got = cap["passes"][k]["nd"] / fl_nu if k < len(cap["passes"]) else None
+            ref = cdof[k] if k < len(cdof) else None
+            if got is None or ref is None or abs(got - float(ref)) > 1e-5 * max(abs(float(ref)), 1e-300):
+                stat["identity_bad"].append(dict(n=n, k=k, got=got, census=ref))
+        S = {k: np.asarray(v) for k, v in cap["S"].items() if k != "t"}
+        Sj = {k: ops_dev(v) for k, v in S.items()}
+        Sj["t"] = cap["S"]["t"]
+        cls = sel[n]["class"]
+        u_start = ops_dev(cap["u_last"]) if cap["u_last"] is not None else ops_dev(cap["keep"][max(want_k[n])]["u"])
+        us, ui = ustar(ops, C, sch, Sj, cap["h"], u_start, cls, cap["nu"])
+        if us is None or ui["res_over_nu"] is None or ui["res_over_nu"] > 1e-12 * 1.0001:
+            stat["target_fail"].append(dict(n=n, why="C6", info=ui))
+            continue
+        usn = np.asarray(us)
+        sf = os.path.join(data, "steps", "%s_N%04d_s%05d.npz" % (case, int(rung), n))
+        np.savez(sf, **{"S_" + k: v for k, v in S.items()}, S_t=np.float64(cap["S"]["t"]), h=np.float64(cap["h"]),
+                 dt=np.float64(cap["dt"]), u0=np.asarray(cap["u0"]), nu=np.float64(cap["nu"]),
+                 e_ref=np.float64(cap["e_ref"] if cap["e_ref"] is not None else np.nan),
+                 w=np.asarray(cap["w"]) if cap["w"] is not None else np.ones(1), ustar=usn)
+        for k in want_k[n]:
+            kp = cap["keep"][k]
+            uk = ops_dev(kp["u"])
+            _, dt_, _ = U.phi_forward(ops, C, Sj, cap["h"], uk)
+            dtn = np.asarray(dt_)
+            c7 = float(np.linalg.norm(dtn - kp["d"]) / max(np.linalg.norm(kp["d"]), 1e-300))
+            rf = os.path.join(data, "recs", "%s_N%04d_s%05d_k%02d.npz" % (case, int(rung), n, k))
+            arr = dict(u=kp["u"], d_dep=kp["d"], d_tight=dtn, d_prev=kp["d_prev"], D_prev=kp["D_prev"])
+            np.savez(rf, **{a: b for a, b in arr.items() if b is not None})
+            p = cap["passes"][k]
+            ch = scalars(ops, kp, cap, Sj, k)
+            rows.append(dict(rid="%s|%d|%d|%d|netoff|0" % (case, int(rung), n, k), case=case,
+                             kappa0=sel[n]["kappa0"], flow=sel[n]["flow"], rung=int(rung), dt=cap["dt"], n=n,
+                             level="full", k=k, source="net-off", round=0, split=sel[n]["split"], twin_class=cls,
+                             twin_passes=len(cap["passes"]), twin_reject_pass=(len(cap["passes"]) - 1 if
+                                                                               cap["outcome"] == "rejected" else ""),
+                             q_phi=p["q"], q_D=p["q"], q_d=p["q"], d_over_floor=p["nd"] / fl_nu,
+                             D_over_floor=p["nD"] / fl_nu,
+                             Dprev_over_floor=(cap["passes"][k - 1]["nD"] / fl_nu if k >= 1 else ""), net_prev=0,
+                             solve_tol=O.TIGHT, ustar_residual_over_nu=ui["res_over_nu"], ustar_method=ui["method"],
+                             fallback_last3="", seed=next((q["seed"] for q in ps if int(q["n"]) == n), ""),
+                             sha256=_sha_arrays(**arr), c7_rel=c7, census_d_over_floor=(cdof[k] if k < len(cdof) else ""),
+                             step_file=os.path.relpath(sf, data), rec_file=os.path.relpath(rf, data), net_sha256="",
+                             nonconverged=0, **ch))
+    write_csv(part, rows, INDEX_COLS)
+    stat.update(n_records=len(rows), part=part)
+    bad = bool(stat["identity_bad"]) or bool(stat["target_fail"])
+    return (5 if bad else 0), stat
+
+
+def ops_dev(a):
+    import jax.numpy as jnp
+    return None if a is None else jnp.asarray(a)
+
+
+def scalars(ops, kp, cap, Sj, k):
+    """raw inputs 19..25 of the record (bn_herm's definitions: features.raw_consts on u_k with q = the plain rate)"""
+    import jax.numpy as jnp
+    u = ops_dev(kp["u"])
+    q = cap["passes"][k]["q"]
+    q = 1.0 if q is None else float(q)
+    kap = ops.kappa(u)
+    vel = U.axis_speeds_j(u, ops.gamma)
+    c = U.raw_consts_j(cap["h"], jnp.max(jnp.asarray(kap)), vel, ops.dx, max(q, 1e-3))
+    return dict(ch19=float(c[0]), ch20=float(c[1]), ch21=float(c[2]), ch22=float(c[3]), ch23=float(k), ch24=0.0,
+                ch25=float(round(math.log2(float(cap["dt"]) / float(cap["h"])))))
+
+
+# ------------------------------------------------------------------------------------------------ index + checks
+def index(cfg, sel_dir, data):
+    rows = []
+    for p in sorted(glob.glob(os.path.join(data, "index_parts", "*.csv"))):
+        rows += read_csv(p)
+    write_csv(os.path.join(data, "record_index.csv"), rows, INDEX_COLS)
+    dc = json.load(open(os.path.join(sel_dir, "cfg_v2_stageb.json")))
+    q = {}
+    for r in rows:
+        key = (r["case"], r["split"], r["twin_class"], r["source"], r["round"])
+        q[key] = q.get(key, 0) + 1
+    qrows = []
+    for (case, sp, cls, src, rnd), n in sorted(q.items()):
+        want = BS.cell_quota(dc, sp, sp == "SELECT" and case == dc["selection"]["case"], cls,
+                             "netoff" if src == "net-off" else "inloop")
+        qrows.append(dict(case=case, split=sp, cls=cls, source=src, round=rnd, records=n, quota=want,
+                          off_frac=(abs(n - want) / want if want else None),
+                          c8_ok=(want == 0 or abs(n - want) <= float(cfg["checks"]["C8_tol"]) * want)))
+    write_csv(os.path.join(data, "quotas_case_class.csv"), qrows,
+              ("case", "split", "cls", "source", "round", "records", "quota", "off_frac", "c8_ok"))
+    lo = float(cfg["stage_c"]["min_d_over_floor"])
+    drop = int(cfg["stage_b"]["drop_first_steps"])
+    c9 = [r["rid"] for r in rows if float(r["d_over_floor"]) < lo or r["twin_class"] == "W" or int(r["n"]) < drop
+          or r["level"] != "full"]
+    steps_split = {}
+    for r in rows:
+        steps_split.setdefault((r["case"], r["rung"], r["n"]), set()).add(r["split"])
+    test_cases = set(cfg["pass_criteria_test"]["cases"])
+    hs = [r["sha256"] for r in rows]
+    c10 = dict(step_in_two_splits=[k for k, v in steps_split.items() if len(v) > 1],
+               test_case_records=[r["rid"] for r in rows if r["case"] in test_cases],
+               duplicate_hash=len(hs) - len(set(hs)))
+    chk = dict(n_records=len(rows), C8_cells_off=[r for r in qrows if not r["c8_ok"]], C9_excluded_present=c9,
+               C10=c10, C7_over_2pct=[r["rid"] for r in rows if float(r["c7_rel"]) >= 0.02],
+               C6_max_residual_over_nu=max([float(r["ustar_residual_over_nu"]) for r in rows] or [None]))
+    chk["ok"] = not c9 and not any(c10[k] for k in c10) and not chk["C8_cells_off"]
+    with open(os.path.join(data, "checks_stageB.json"), "w") as fh:
+        json.dump(chk, fh, indent=1, default=str)
+    say("index: %d records; C8 cells off %d; C9 %d; C10 %s" % (len(rows), len(chk["C8_cells_off"]), len(c9), c10))
+    return chk
+
+
+def audit(data, out_csv, n=200):
+    import numpy as np
+    from eq_arms import precision_audit
+    rows = read_csv(os.path.join(data, "record_index.csv"))[:n]
+    recs = []
+    for r in rows:
+        z = np.load(os.path.join(data, r["rec_file"]))
+        s = np.load(os.path.join(data, r["step_file"]))
+        recs.append((int(r["k"]), s["ustar"], z["u"], z["d_tight"]))
+    a = precision_audit(recs)
+    write_csv(out_csv, [dict(k=k, **v) for k, v in a.items()], ("k", "n", "median", "max"))
+    return a
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=("select", "tasks", "gen", "index", "audit"))
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--census")
+    ap.add_argument("--sel")
+    ap.add_argument("--data")
+    ap.add_argument("--case")
+    ap.add_argument("--rung", type=int)
+    ap.add_argument("--out")
+    a = ap.parse_args(argv)
+    raw = open(a.config, "rb").read()
+    cfg = json.loads(raw.decode())
+    cfg["_sha256"] = hashlib.sha256(raw).hexdigest()
+    cfg["_path"] = a.config
+    if a.cmd == "select":
+        select(cfg, a.census, a.sel)
+        return 0
+    if a.cmd == "tasks":
+        for t in tasks(a.sel):
+            print("%s %d %d %d %d" % t)
+        return 0
+    if a.cmd == "gen":
+        rc, stat = gen(cfg, a.sel, a.case, a.rung, a.data, a.out, a.census)
+        os.makedirs(os.path.join(a.data, "gen_stat"), exist_ok=True)
+        with open(os.path.join(a.data, "gen_stat", "%s_N%04d.json" % (a.case, a.rung)), "w") as fh:
+            json.dump(stat, fh, indent=1, default=str)
+        return rc
+    if a.cmd == "index":
+        return 0 if index(cfg, a.sel, a.data)["ok"] else 6
+    audit(a.data, a.out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

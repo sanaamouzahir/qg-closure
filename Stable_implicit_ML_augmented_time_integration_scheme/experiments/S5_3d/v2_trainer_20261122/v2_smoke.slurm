@@ -29,7 +29,8 @@ export IL_DATA_ROOT=$RUN/il_data
 mkdir -p $RUN/log $RUN/smokeC
 [ -f $RUN/smokeC/smoke_C.json ] && { echo "== smoke_C.json exists (requeue): nothing to do"; exit 0; }
 trap 'echo "== USR1/TERM $(date): requeue"; scontrol requeue $SLURM_JOB_ID; exit 0' USR1 TERM
-[ "$(head -1 $S5_CODE_ROOT/COMMIT.txt)" = "commit $V2_TREE" ] || { echo "== STOP: tree != V2_TREE"; exit 2; }
+CT=$S5_CODE_ROOT/COMMIT.txt; [ -f $CT ] || CT=$S5_CODE_ROOT/DEPLOY_COMMIT.txt      # cs/deploy.sh overlay or S5 deploy.sh
+[ "$(head -1 $CT)" = "commit $V2_TREE" ] || { echo "== STOP: tree != V2_TREE ($CT)"; exit 2; }
 ( cd $IL2_ROOT && sha256sum -c --quiet $CS16_RUN/INPUTS_SHA256.txt ) || { echo "== STOP: staged inputs sha"; exit 2; }
 . $R2/il2_env.sh
 unset NOF_G10_ROWS FOC_LASTFIELD LTJ_DUMP LTJ_MON CS_SPIN_OVERRIDE CS_PROBE LTJ_CASE_ROOT G10P_PRICE_ROOT HL_PRICE_TABLE
