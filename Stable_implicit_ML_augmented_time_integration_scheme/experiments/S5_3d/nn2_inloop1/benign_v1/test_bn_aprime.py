@@ -220,6 +220,45 @@ def test_shadow_integrators():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_identity_vs_stored():
+    """regression (job 30083312): the identity comparison against the stored lock runs must run (its json folder
+    exists first) and tell identical (rc 0) from differing (rc 4); rc 1 (a raised exception) was the defect"""
+    tree = os.environ.get("BN_TEST_CENSUS3_TREE")
+    if not tree or not os.path.isdir(tree):
+        print("SKIP (j): BN_TEST_CENSUS3_TREE not set")
+        return
+    cfg = BN.load_cfg(CFG)
+    d = tempfile.mkdtemp(prefix="bnap_j_")
+    try:
+        def stand_in(dst, src):
+            shutil.copytree(src, dst)
+            for f, txt in (("passes.csv", "step,k\n1,1\n"), ("pieces.csv", "step,x\n1,0\n")):
+                open(os.path.join(dst, f), "w").write(txt)
+            json.dump(dict(ledger={"a": 1}, nsteps=3, t_end=1.0), open(os.path.join(dst, "row.json"), "w"))
+            json.dump(dict(rc=6), open(os.path.join(dst, "summary.json"), "w"))
+            json.dump(dict(ok=True), open(os.path.join(dst, "bn_lock.json"), "w"))
+            os.makedirs(os.path.join(dst, "hl_records"), exist_ok=True)
+            open(os.path.join(dst, "hl_records", "runs.csv"), "w").write("x\n")
+        for n in (130, 147):
+            src = os.path.join(tree, "TGVk0p2_64", "N%04d" % n, "plain")
+            stand_in(AP.run_dir(os.path.join(d, "runs"), "TGVk0p2_64", n), src)
+            stand_in(os.path.join(d, "stored", "sweep10", "TGVk0p2_64", "N%04d" % n, "plain"), src)
+        sp = os.path.join(d, "stored", "sweep10", "TGVk0p2_64", "N0147", "plain", "row.json")
+        json.dump(dict(ledger={"a": 2}, nsteps=3, t_end=1.0), open(sp, "w"))           # one stored run differs
+        cfg2 = dict(cfg, a_prime=dict(cfg["a_prime"], stored_lock_runs=dict(
+            sweep10=os.path.join(d, "stored", "sweep10"), item7=os.path.join(d, "none"), campaign7=os.path.join(d, "none"))))
+
+        class A:
+            out = d
+        AP.tables(A, cfg2)
+        rows = {int(r["N"]): r for r in csv.DictReader(open(os.path.join(d, "census", "identity_vs_stored_lock_runs.csv")))}
+        check("(j) identity vs stored: N130 identical (rc 0), N147 differs (rc 4), json written for both",
+              rows[130]["rc"] == "0" and rows[130]["identical"] == "True" and rows[147]["rc"] == "4"
+              and all(os.path.isfile(os.path.join(d, "checks", "identity", "TGVk0p2_64_N%04d.json" % n)) for n in (130, 147)))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_tables():
     tree = os.environ.get("BN_TEST_CENSUS3_TREE")
     if not tree or not os.path.isdir(tree):
@@ -267,6 +306,7 @@ if __name__ == "__main__":
     test_packing_dry()
     test_smoke_rc5()
     test_shadow_integrators()
+    test_identity_vs_stored()
     test_tables()
     print("== %d failed" % NFAIL[0])
     sys.exit(1 if NFAIL[0] else 0)
