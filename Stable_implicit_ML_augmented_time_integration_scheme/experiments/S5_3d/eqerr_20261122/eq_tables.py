@@ -163,6 +163,22 @@ def main(argv=None):
         x = t[t.norm == en].ratio_best_floors.dropna().tolist()
         t.loc[len(t)] = dict(norm=en, target="S_eq (both arms at their best floor)", ratio_best_floors=E.geomean(x))
     t.to_csv(os.path.join(a.out, "tolerance_ladder.csv"), index=False)
+    # C2: ladder density -- each arm's cost at each target on the sweep10 ladder vs with the job's added 3e-10 rungs
+    rows = []
+    for nm, base, add in (("HERM", hst, ref), ("HERMES", st[st.arm == "hermes_lock6"],
+                                               pd.concat([st[st.arm == "hermes_lock6"],
+                                                          c1[(c1.arm == "hermes_lock6") & (c1.variant == "herm")]],
+                                                         ignore_index=True))):
+        for ek, en in NORMS:
+            for eps in E.TARGETS:
+                c0 = E.envelope(E.front(pts(base, ek)), eps)
+                c1_ = E.envelope(E.front(pts(add, ek)), eps)
+                ch = (c1_[0] / c0[0] - 1.0) if c0[0] and c1_[0] else None
+                rows.append(dict(arm=nm, norm=en, target=eps, C_sweep10_ladder=c0[0], set_by_sweep10=c0[1],
+                                 C_dense_ladder=c1_[0], set_by_dense=c1_[1], rel_change=ch,
+                                 needs_more_rungs=(ch is not None and abs(ch) >= 0.02),
+                                 dense_rungs=" ".join(str(n) for n in sorted(set(add.N)))))
+    pd.DataFrame(rows).to_csv(os.path.join(a.out, "ladder_density.csv"), index=False)
     print("written", a.out)
     return 0
 
