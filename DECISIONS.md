@@ -82,3 +82,19 @@ guards anything real. T4 retrofit + branch CLAUDE.md propagation follow on exp/ 
   callback) if every case passes that; else the job stops before S0 / any build. The chosen mode reaches every task
   (JX_POSCOUNT_MODE) and the README / positivity_counts.csv report which one counted. A check the ORIGINAL f itself
   cannot do (hvp or vmap raising) is n/a, not a failure (Prob3D already falls back to FD for hvp in that case).
+
+## 2026-11-22 | lane finding (autonomy order) | J1 census run_2 (job 30083974): positivity limiters DO fire; reference floor
+- NASA FLUX LIMITER: in EVERY process exactly ~80 right-hand sides (setup: 280-360) have it active on ~all faces
+  (~0.8 M per call of 3 x 64^3). The count is the same for every task whatever its N or step count, so it is not the
+  time stepping: it matches the h_RK3 power iterations (40 each) on operators traced at dt = 1.0 (ctx16.make_ctx /
+  ljc._ctx_at), where the dt-dependent limiter sees non-positive predicted cells. Consequence: h_RK3 (the stack's unit,
+  and so W, the reference step and every dt / h_RK3) is measured on a LIMITED f. This is the lock stack's convention for
+  every case with the NASA block (TGVL etc.), not a J1 change; flagged, not changed. (Inference from the counts; the
+  counter does not split calls by dt.)
+- During integration the limiters fired only in unstable probes: RK3 / RK4 stability-search tasks (interpolation 15-775
+  faces in 1-10 f calls), the coarsest ARK rungs (N 9 / 14, inadmissible or broken) and HERM Pr 0.72 N 9 (all-fallback,
+  27 faces in 2 calls). Every accepted run above the stability limits: zero activations.
+- REFERENCE FLOOR: the h_RK3/8 reference has rel l2 error ~6e-7 at T (its own |h/8 - h/16| = 5.9e-7, Pr 0.72; the
+  divergence rule's 1e-6 passed). Every method converges to ~6.8e-7 rel l2 / 4.6e-7 scheme norm, so the 1e-7 .. 1e-9
+  targets are below the reference floor for this case. Kept as specified (reference at h/4 of the bisected h, accepted
+  21 Nov); a finer reference is a ruling for Sanaa.
