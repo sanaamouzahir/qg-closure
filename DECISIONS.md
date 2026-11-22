@@ -67,3 +67,10 @@ guards anything real. T4 retrofit + branch CLAUDE.md propagation follow on exp/ 
   t0 = 1.0 within 4.4e-4 as specified; most of the spin-up therefore runs under the smooth flux. Kept (it is the stack's
   convention for every case); reported in the README.
 - Fresh run folder run_2 (no resume of run_1's spin-up / setup records: their keys do not cover the numerical setup).
+- (same day, main's order "measure, do not assume") Positivity-limiter activation counts recorded in EVERY lock-stack
+  process of the J1 job (spin-up, reference, samples, HERM, comparators, smoke, price tables): jx_poscount wraps the
+  residual builder so each convective residual's f also sends JAX-Fluids' own PositivityCounter to the host
+  (jax.debug.callback; f's values unchanged; laptop test: statement-for-statement equal to E2Residual.f). Per task tag in
+  RUN/poscount, summed into positivity_counts.csv; any activation is listed in the README and must be copied here.
+  Comparator search tasks (RK3 / RK4 explicit, ARK extensions) hold several runs: their counts are per task.
+  Submission held until this is deployed (resubmit 1 of 2 not yet used).

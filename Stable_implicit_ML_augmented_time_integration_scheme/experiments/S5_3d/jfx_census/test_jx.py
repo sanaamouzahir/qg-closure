@@ -278,7 +278,93 @@ def test_spos_regression():
               json.load(open(tgvl))["conservatives"]["positivity"] == num["conservatives"]["positivity"])
 
 
+def test_poscount():
+    """(k) jx_poscount (record only, order 22 Nov): the counted f is E2Residual.f statement for statement plus the
+    counter callback; heat-only residuals are not wrapped; counts recorded for scalars and vmapped arrays; the job tags
+    every task; jx_tables sums per tag and lists every activation"""
+    import types
+    import inspect
+    import numpy as np
+    import jx_poscount as PC
+    e2 = os.path.join(JJ.SI, "experiments", "cost_step_count_run_stats", "code", "e2_wrapper.py")
+    src = open(e2).read()
+    body = src[src.index("    def f(self, u):"):src.index("# jvp rules of every residual")]
+    want = [ln.strip().replace("self.", "R.") for ln in body.splitlines()[1:]
+            if ln.strip() and not ln.strip().startswith("#")]
+    got = [ln.strip() for ln in inspect.getsource(PC.counted_f).splitlines()]
+    miss = [w for w in want if w not in got and not w.startswith("rhs, _, _ =")]
+    check("(k) counted f carries every statement of E2Residual.f (missing %s)" % miss, not miss)
+    check("(k) the only changed statement keeps the counter: compute_rhs -> (rhs, pc, _dc)",
+          any(g.startswith("rhs, pc, _dc = R.ss.compute_rhs(cons, prim, T, R.t, R.dt") for g in got))
+    fj = types.ModuleType("jax")
+    fj.debug = types.SimpleNamespace(callback=lambda fn, **kw: fn(**kw))
+    fjnp = types.ModuleType("jax.numpy")
+    fjnp.pad, fjnp.asarray, fjnp.int64 = np.pad, np.asarray, np.int64
+    fj.numpy = fjnp
+    saved = {k: sys.modules.get(k) for k in ("jax", "jax.numpy")}
+    sys.modules["jax"], sys.modules["jax.numpy"] = fj, fjnp
+    try:
+        n, nh = 4, 1
+        rhs_val = np.arange(5 * n ** 3, dtype=float).reshape(5, n, n, n)
+        pc = types.SimpleNamespace(interpolation_limiter=np.int64(3), flux_limiter=np.int64(0), thinc_limiter=None,
+                                   acdi_limiter=None, volume_fraction_limiter=None)
+        R = types.SimpleNamespace(
+            nh=nh, padded_shape=(5, n + 2, n + 2, n + 2), t=0.0, dt=1.0, ml_setup=None, forcing_buffers=None,
+            is_T=False, em=types.SimpleNamespace(get_primitives_from_conservatives=lambda c: c),
+            hm=types.SimpleNamespace(fill_edge_halos_material=1, fill_vertex_halos_material=1,
+                                     perform_halo_update_material=lambda p, t, a, b, c, ml_setup: (p, c)),
+            ss=types.SimpleNamespace(compute_rhs=lambda *a, **k: (types.SimpleNamespace(
+                euler_buffers=types.SimpleNamespace(conservatives=rhs_val)), pc, None)),
+            interior=lambda o: o)
+        before = PC.BOX["calls"]
+        out = PC.counted_f(R)(np.zeros((5, n, n, n)))
+        b = PC.BOX["by_kind"]
+        check("(k) f value unchanged by the counter", np.array_equal(out, rhs_val))
+        check("(k) counts recorded (interp 3, flux 0)", PC.BOX["calls"] == before + 1 and
+              b["interpolation_limiter"]["total"] >= 3 and b["flux_limiter"]["total"] == 0)
+        PC.record(dict(flux_limiter=np.array([0, 2, 5])))
+        check("(k) a vmapped (array) count is summed, max per member", b["flux_limiter"]["total"] == 7 and
+              b["flux_limiter"]["max"] == 5)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+    if os.path.join(JJ.S5, "code") not in sys.path:
+        sys.path.insert(1, os.path.join(JJ.S5, "code"))
+    import ctx16
+    orig = ctx16.State16.residual
+    d = tempfile.mkdtemp()
+    try:
+        ctx16.State16.residual = lambda self, ts, st: types.SimpleNamespace(f="production", ts=ts)
+        PC.install(tag="t", outdir=d)
+        r_g = ctx16.State16.residual(None, "G", False)
+        check("(k) heat-only residual not wrapped", r_g.f == "production")
+        r_c = ctx16.State16.residual(None, "C", False)
+        check("(k) the full residual is wrapped (or the failure recorded, f kept)",
+              callable(r_c.f) or (r_c.f == "production" and PC.BOX["err"]))
+    finally:
+        ctx16.State16.residual = orig
+    t = JJ.Task("herm_HITpr0p72_64_N00040", ["x"], JJ.case_env("/R", cfg()), "solver")
+    check("(k) every job task carries its positivity tag", t.env.get("JX_POSCOUNT_TAG") == t.id and
+          t.env.get("JX_POSCOUNT_DIR") == os.path.join("/R", "poscount"))
+    import jx_tables as JT
+    os.makedirs(os.path.join(d, "poscount"))
+    for i, (tag, it, fl) in enumerate((("ref:HITpr0p72_64:a0", 0, 0), ("herm_HITpr0p005_64_N00195", 0, 4),
+                                       ("herm_HITpr0p005_64_N00195", 0, 1))):
+        JJ.wjson(os.path.join(d, "poscount", "%d.json" % i), dict(tag=tag, f_calls=10, by_kind=dict(
+            interpolation_limiter=dict(calls_active=0, total=it, max=it),
+            flux_limiter=dict(calls_active=int(fl > 0), total=fl, max=fl))))
+    rows = JT.pos_rows(d, cfg())
+    h = [r for r in rows if r["category"] == "herm"][0]
+    check("(k) per-tag sums over processes (flux 5 over 2 processes)", h["flux_total"] == 5 and h["processes"] == 2
+          and h["case"] == "HITpr0p005_64")
+    check("(k) categories", sorted(r["category"] for r in rows) == ["herm", "ref"])
+
+
 if __name__ == "__main__":
+    test_poscount()
     test_spos_regression()
     test_config()
     test_register()

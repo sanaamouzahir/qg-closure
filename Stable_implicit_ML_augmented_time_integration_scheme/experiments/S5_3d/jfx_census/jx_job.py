@@ -95,7 +95,7 @@ def case_env(out, cfg, extra=None):
     """the child's case roots (this run's own); in-run pricing off (no G10P_PRICE_ROOT); IL_REC_OFF"""
     p = P(out)
     e = dict(LTJ_CASE_ROOT=p["cases"], G10P_SRC_OUT=p["ref_out"], G10P_SRC_WORK=p["ref_work"], IL_REC_OFF="1",
-             JX_CONFIG=cfg["_path"])
+             JX_CONFIG=cfg["_path"], JX_POSCOUNT_DIR=os.path.join(out, "poscount"))
     e.update(extra or {})
     return e
 
@@ -127,8 +127,12 @@ def pool(out, tasks, label, nproc):
 
 
 def Task(*a, **k):
+    """cs.Task with the task id as the positivity-count tag (jx_poscount, record only)"""
     import cs
-    return cs.Task(*a, **k)
+    t = cs.Task(*a, **k)
+    if "JX_POSCOUNT_DIR" in t.env:
+        t.env.setdefault("JX_POSCOUNT_TAG", t.id)
+    return t
 
 
 def cases_ok(out, cfg, after):

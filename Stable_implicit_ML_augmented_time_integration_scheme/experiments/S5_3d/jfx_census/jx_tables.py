@@ -384,6 +384,44 @@ def regime_rows(herm, nums, cfg, out):
     return rows
 
 
+# ------------------------------------------------------------------------------------------------ positivity counts
+POS_COLS = ("tag", "category", "case", "processes", "f_calls", "interp_calls_active", "interp_total", "interp_max",
+            "flux_calls_active", "flux_total", "flux_max", "errors")
+
+
+def pos_category(tag):
+    t = tag.split(":")[0].split("__")[0]
+    for k in ("setup", "ref", "samples", "smoke_herm", "smoke_ark3", "herm", "table_main", "table_cmp20", "ext_ark3",
+              "ext_ark4", "ark3", "ark4", "rk3", "rk4"):
+        if t.startswith(k):
+            return k
+    return t
+
+
+def pos_rows(out, cfg):
+    """jx_poscount's per-process records summed per task tag (retries / requeues add processes)"""
+    d = os.path.join(out, "poscount")
+    agg = {}
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        r = rjson(os.path.join(d, f), {}) or {}
+        tag = r.get("tag") or f
+        g = agg.setdefault(tag, dict(tag=tag, category=pos_category(tag),
+                                     case=next((c for c in JC.labels(cfg) if c in tag), ""), processes=0, f_calls=0,
+                                     interp_calls_active=0, interp_total=0, interp_max=0, flux_calls_active=0,
+                                     flux_total=0, flux_max=0, errors=""))
+        g["processes"] += 1
+        g["f_calls"] += int(r.get("f_calls") or 0)
+        bk = r.get("by_kind") or {}
+        for k, pre in (("interpolation_limiter", "interp"), ("flux_limiter", "flux")):
+            b = bk.get(k) or {}
+            g[pre + "_calls_active"] += int(b.get("calls_active") or 0)
+            g[pre + "_total"] += int(b.get("total") or 0)
+            g[pre + "_max"] = max(g[pre + "_max"], int(b.get("max") or 0))
+        if r.get("error"):
+            g["errors"] = (g["errors"] + "; " if g["errors"] else "") + str(r["error"])[:200]
+    return [agg[k] for k in sorted(agg)]
+
+
 # ------------------------------------------------------------------------------------------------ README / provenance
 def readme(cfg, crows, runs, cen, out, prov):
     st = rjson(os.path.join(out, "checks", "status.json"), {}) or {}
@@ -404,7 +442,17 @@ def readme(cfg, crows, runs, cen, out, prov):
          "parked (preflight 20 Nov: the HERM L-split preconditioner / scalar heat operator is periodic-only and cubic; "
          "the 3-D residual path has no 2-D padding; K1's gravity would enter L). No boundary was approximated.",
          "- J3, J4, K2, K4: dropped by the amendment. HERMES: not run in this job.", "",
-         "## STOPs", ""]
+         "## Positivity limiters (measured, positivity_counts.csv)", ""]
+    pr = prov.get("positivity") or {}
+    if pr.get("n_tags"):
+        fired = pr.get("fired") or []
+        L += ["- %d task tags, %d processes, %d right-hand sides recorded (jx_poscount: JAX-Fluids' own PositivityCounter "
+              "of every f; interpolation = faces with the smooth blend active, theta < 1; flux = NASA flux-limiter "
+              "cells)." % (pr["n_tags"], pr["processes"], pr["f_calls"]),
+              ("- FIRED in: %s" % "; ".join(fired)) if fired else "- No activation in any recorded process."]
+    else:
+        L += ["- no positivity record found (the counter did not run): NOT VERIFIED"]
+    L += ["", "## STOPs", ""]
     L += ["- %s at %s: %s" % (c, v.get("where"), v.get("why")) for c, v in sorted(st.items()) if v.get("stopped")] or \
         ["- none"]
     L += ["", "## Deviations and readings (recorded)", "",
@@ -415,7 +463,7 @@ def readme(cfg, crows, runs, cen, out, prov):
           "a state (wp_cmp refuses state writes by design); HERM runs keep the last clean state (bn_herm_guard).",
           "- Flow numbers for HIT: U = u_rms of the state, L = 1, rho0 = T0 = 1 (the initializer's references).", "",
           "## Files", "", "cases.csv, flow_numbers.csv, cfl.csv, runs_all_methods.csv, census.csv, steps.csv, "
-          "lock_budget.csv, regime.csv, provenance.json, s0_series.csv, SHA256SUMS.txt. Every number in the report comes "
+          "positivity_counts.csv, lock_budget.csv, regime.csv, provenance.json, s0_series.csv, SHA256SUMS.txt. Every number in the report comes "
           "from these files."]
     return "\n".join(L) + "\n"
 
@@ -457,6 +505,15 @@ def main(argv=None):
     s0p = os.path.join(JJ.P(out)["s0"], "s0_series.csv")
     if os.path.isfile(s0p):
         shutil.copyfile(s0p, os.path.join(D, "s0_series.csv"))
+    prow = pos_rows(out, cfg)
+    wcsv(os.path.join(D, "positivity_counts.csv"), prow, POS_COLS)
+    fired = ["%s (interp %d faces in %d f, flux %d cells in %d f)" % (r["tag"], r["interp_total"],
+                                                                      r["interp_calls_active"], r["flux_total"],
+                                                                      r["flux_calls_active"])
+             for r in prow if r["interp_total"] or r["flux_total"]]
+    checks["positivity"] = dict(n_tags=len(prow), processes=sum(r["processes"] for r in prow),
+                                f_calls=sum(r["f_calls"] for r in prow), fired=fired,
+                                errors=[r["tag"] for r in prow if r["errors"]])
     tabs = {}
     for f in sorted(os.listdir(os.path.join(out, "tables"))) if os.path.isdir(os.path.join(out, "tables")) else []:
         if f.endswith(".json"):
@@ -482,7 +539,7 @@ def main(argv=None):
                             smoke=rjson(os.path.join(out, "done", "smoke.json")),
                             vtable=rjson(os.path.join(out, "done", "vtable.json")),
                             s0=rjson(os.path.join(JJ.P(out)["s0"], "s0.json"))),
-                herm_price_records=hrecs)
+                herm_price_records=hrecs, positivity=checks["positivity"])
     JJ.wjson(os.path.join(D, "provenance.json"), prov)
     with open(os.path.join(D, "README.md"), "w", encoding="utf-8") as fh:
         fh.write(readme(cfg, crows, runs, cen, out, prov))
