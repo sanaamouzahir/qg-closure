@@ -194,6 +194,32 @@ def test_smoke_rc5():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_shadow_integrators():
+    """regression (job 29901776): on ORCD the venv's editable install puts the HOME repo's integrators (no
+    hermlocked.py) on sys.path; stage's provenance() then failed with ImportError.  A shadow 'integrators' package on
+    PYTHONPATH must lose to this tree, for bn_aprime (provenance) and bn_lock_run (hermlocked + live check)"""
+    import subprocess
+    d = tempfile.mkdtemp(prefix="bnap_sh_")
+    try:
+        os.makedirs(os.path.join(d, "integrators", "scheme"))
+        open(os.path.join(d, "integrators", "__init__.py"), "w").write("")
+        open(os.path.join(d, "integrators", "scheme", "__init__.py"), "w").write("")
+        code = ("import sys, json; sys.path.insert(0, %r); import bn_aprime as AP, bn_census as BN; "
+                "cfg = BN.load_cfg(%r); p = AP.provenance(cfg); import bn_lock_run as LR; "
+                "from integrators.scheme import hermlocked as HL; import os; "
+                "print(json.dumps(dict(pred=p['twin']['predictor'], nn1=p['use_nn1'], flags=p['twin']['flags'], "
+                "hl=os.path.abspath(HL.__file__))))" % (HERE, CFG))
+        env = dict(os.environ, PYTHONPATH=d)
+        r = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, env=env, cwd=d)
+        out = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and r.stdout.strip() else {}
+        si = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
+        check("(i) shadow integrators on PYTHONPATH: provenance() and hermlocked come from THIS tree (rc %d %s)" % (
+            r.returncode, r.stderr[-300:]), r.returncode == 0 and out.get("hl", "").startswith(si)
+              and out.get("pred") == "quintic_lock6" and out.get("nn1") is False and out.get("flags", {}).get("exit_rule"))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_tables():
     tree = os.environ.get("BN_TEST_CENSUS3_TREE")
     if not tree or not os.path.isdir(tree):
@@ -240,6 +266,7 @@ if __name__ == "__main__":
     test_budget()
     test_packing_dry()
     test_smoke_rc5()
+    test_shadow_integrators()
     test_tables()
     print("== %d failed" % NFAIL[0])
     sys.exit(1 if NFAIL[0] else 0)

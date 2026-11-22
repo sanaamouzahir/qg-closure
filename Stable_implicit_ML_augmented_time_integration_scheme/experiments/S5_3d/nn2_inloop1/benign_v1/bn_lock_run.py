@@ -21,8 +21,9 @@ INL = os.path.dirname(CODE)
 S5 = os.path.dirname(INL)
 SI = os.path.dirname(os.path.dirname(S5))
 HLD = os.path.join(S5, "hermlocked")
-if SI not in sys.path:                                       # integrators.* (hermlocked)
-    sys.path.append(SI)
+while SI in sys.path:                                        # integrators.* from THIS tree, first (as hl_driver):
+    sys.path.remove(SI)                                      # the venv's editable install points at the home
+sys.path.insert(0, SI)                                       # repo, which has no hermlocked.py (job 29901776)
 for _d in (HLD, CODE):
     if _d not in sys.path:
         sys.path.insert(1, _d)

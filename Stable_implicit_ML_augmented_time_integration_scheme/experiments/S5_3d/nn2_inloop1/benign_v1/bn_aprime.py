@@ -36,8 +36,9 @@ INL = os.path.dirname(CODE)
 S5 = os.path.dirname(INL)
 SI = os.path.dirname(os.path.dirname(S5))
 HLD = os.path.join(S5, "hermlocked")
-if SI not in sys.path:                                       # integrators.* (hermlocked)
-    sys.path.append(SI)
+while SI in sys.path:                                        # integrators.* from THIS tree, first (as hl_driver):
+    sys.path.remove(SI)                                      # the venv's editable install points at the home
+sys.path.insert(0, SI)                                       # repo, which has no hermlocked.py (job 29901776)
 for _d in (os.path.join(INL, "cs16"), HLD, CODE):
     if _d not in sys.path:
         sys.path.insert(1, _d)
@@ -173,7 +174,7 @@ def case_inputs(cfg):
 
 
 def provenance(cfg, extra=None):
-    from integrators.scheme import hermlocked as HL         # pure python (rhem3 imported lazily by the module? see test)
+    from integrators.scheme import hermlocked as HL         # this tree's (SI first on sys.path, module top)
     return dict(stage="A'", config=cfg["_path"], config_sha256=cfg["_sha256"], tree=os.environ.get("S5_CODE_ROOT"),
                 job=os.environ.get("SLURM_JOB_ID"), written=time.strftime("%F %T"),
                 twin=dict(rules=cfg["twin"]["rules"], predictor=cfg["twin"]["predictor"],
