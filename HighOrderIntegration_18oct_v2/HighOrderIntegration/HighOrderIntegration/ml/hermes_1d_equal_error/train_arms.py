@@ -86,8 +86,10 @@ def main(argv=None):
     torch.set_num_threads(a.threads)
     from HighOrderIntegration.ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import train as T, models as Mo, features as F
     from HighOrderIntegration import paths
-    if os.path.exists(paths.model_path(a.name)) or os.path.isdir(os.path.dirname(paths.model_path(a.name))) and os.listdir(os.path.dirname(paths.model_path(a.name))):
-        raise SystemExit(f'{a.name}: model folder exists (never overwritten)')
+    md = os.path.dirname(paths.model_path(a.name))
+    if os.path.isfile(os.path.join(md, 'manifest.json')) and os.path.isfile(os.path.join(md, 'weights.pt')):
+        print(f'{a.name}: trained earlier (manifest + weights present): never overwritten, skipped'); return
+    if os.path.isdir(md) and os.listdir(md): raise SystemExit(f'{a.name}: partial model folder {md}: inspect (never overwritten)')
     t0 = time.time(); log = sys.stdout
     tr, eqs = G.load(a.data, 'train', a.kmax); va, eqv = G.load(a.data, 'val', a.kmax); eqs.update(eqv)
     print(f'{a.name} ({a.arm}, seed {a.seed}): {len(tr)} train / {len(va)} val lock records (k <= {a.kmax})', flush=True)

@@ -202,7 +202,7 @@ def cmd_pacc(o):
     for t in runs: by.setdefault(t['case']['case_id'], []).append(t['N'])
     tasks = []
     for cc, Ns in sorted(by.items()):
-        Ns = sorted(Ns); pick = Ns if o.rungs_per_cell <= 0 else [Ns[int(round(i * (len(Ns) - 1) / max(o.rungs_per_cell - 1, 1)))] for i in range(o.rungs_per_cell)]
+        Ns = sorted(n for n in Ns if n <= o.max_n) or sorted(Ns)[:1]; pick = Ns if o.rungs_per_cell <= 0 else [Ns[int(round(i * (len(Ns) - 1) / max(o.rungs_per_cell - 1, 1)))] for i in range(o.rungs_per_cell)]
         case = next(t['case'] for t in runs if t['case']['case_id'] == cc)
         for N in sorted(set(pick)):
             tasks.append(dict(kind='pacc', name=f'pacc {o.arm} {cc} N {N}', case=case, N=N, cfg=cfg, price_dir=os.path.join(o.work, 'prices_recost'),
@@ -224,6 +224,6 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser(); ap.add_argument('cmd', choices=('runs', 'pacc'))
     for k in ('--arm', '--net', '--gate', '--work', '--expected', '--out'): ap.add_argument(k, required=True)
     ap.add_argument('--workers', type=int, default=4); ap.add_argument('--cells', default=''); ap.add_argument('--rungs-per-cell', type=int, default=3)
-    ap.add_argument('--net-price', default='')
+    ap.add_argument('--net-price', default=''); ap.add_argument('--max-n', type=int, default=512)
     o = ap.parse_args()
     sys.exit(cmd_runs(o) if o.cmd == 'runs' else cmd_pacc(o))
