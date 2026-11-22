@@ -28,6 +28,34 @@ import arms as A                 # noqa: E402
 
 SERIES = ('ptol3e-10_B19', True, 19)
 ORIG_BUILD = D.build_scheme
+U0_TOL_EPS = 16.0          # |u0_here - y0_stored| <= 16 eps max|u0| (CPU-dependent SIMD exp / tanh): DECISIONS.md
+_ORIG_INSTALL = JH.install_tolerant
+
+
+def install_tolerant_u0(eq):
+    """hl_job_hermes.install_tolerant, plus: a reference refused ONLY on u0_sha256 (this machine's eq.u0() differs from the bits the
+    reference was built from, by round-off) is accepted when |u0 - y0| <= U0_TOL_EPS eps max|u0|, y0 = the stored solution's initial
+    state whose sha256 IS the stored u0_sha256; the run then starts from y0 exactly (eq.u0 returns y0), i.e. from mseas's bits."""
+    m, note = _ORIG_INSTALL(eq)
+    if m is not None or "['u0_sha256']" not in str(note): return m, note
+    import pickle, hashlib
+    from HighOrderIntegration.benchmark import refcache as RC
+    p = RC.cache_path(eq)
+    with open(p, 'rb') as fh: d = pickle.load(fh)
+    want = RC._meta(eq); got = d['meta']
+    bad = [k for k in want if got.get(k) != want[k]]
+    if bad != ['u0_sha256'] or got.get('kind') != 'radau': return None, note
+    y0 = np.ascontiguousarray(np.asarray(d['sol'].y[:, 0], dtype=float))
+    if hashlib.sha256(y0.tobytes()).hexdigest() != got['u0_sha256']: return None, note + ' (stored y0 does not carry the stored u0 sha)'
+    u0 = np.ascontiguousarray(eq.u0(), dtype=float); dif = float(np.max(np.abs(u0 - y0))); lim = U0_TOL_EPS * np.finfo(float).eps * float(np.max(np.abs(u0)))
+    if not dif <= lim: return None, note + f' (|u0 - y0| {dif:.3e} > {lim:.3e})'
+    if not hasattr(eq, '_cache'): eq._cache = {}
+    eq._cache[RC.KEY(eq)] = d['sol']; eq._ref_source = p; got['path'] = p
+    eq.u0 = (lambda _y=y0: _y.copy())
+    return got, f'u0 bits differ from the stored ones by {dif:.3e} (<= {U0_TOL_EPS:g} eps max|u0|): runs start from the stored y0 (mseas bits)'
+
+
+JH.install_tolerant = install_tolerant_u0      # refs_stage and case_eq_tolerant look it up at call time
 
 
 class NS: pass

@@ -45,6 +45,7 @@ paccarm() {  # paccarm <arm> <net> <gate> <out root> <workers> <cells or ''>
 if [ "$MODE" = smoke ]; then
   O=$R/smoke; mkdir -p $O
   echo "== S1 toy tests (real modules)"; $PY test_oned_arms.py || echo "TOY TESTS FAILED"
+  echo "== S1b u0 bits vs the stored references (record only)"; $PY check_u0.py --work $WORK | grep -E "DIFF|SUMMARY"
   echo "== S2 twin check: arm 'prod' (n2_v3_loop1, gate as job 1907271) on F3_sindecay_n1__M256 vs job 1907271"
   $PY evaluate.py runs --arm prod --net n2_v3_loop1 --gate prod --work $WORK --expected $EXP --out $O --workers $NC --cells F3_sindecay_n1__M256
   $PY - <<EOF
