@@ -19,6 +19,7 @@ CODE = os.path.dirname(os.path.abspath(__file__))
 if CODE not in sys.path:
     sys.path.insert(0, CODE)
 import v2_unroll as U  # noqa: E402
+from v2_guard import guarded  # noqa: E402
 
 TIGHT = 1.0e-12
 TOL_T = 1.0e-10
@@ -40,15 +41,20 @@ class Ops3D(U.Ops):
                        kappa=(lambda u: fl.kappa(u)), gamma=float(fl.g), dx=tuple(float(x) for x in fl.dx))
 
     def _Lof(self, uP):
+        """ONLY inside guarded(self.pr): builds / re-arms this iterate's L (L3D writes ops.un, force_exact_5field and
+        the cached kernels' er: re-asserted for THIS L before every use, restored by the guard afterwards)"""
         if self._L[0] is not uP:
             self._L = (uP, self.pr.Lmake(uP))
         L = self._L[1]
         self.pr.ops.un = uP                              # EnergyRow('exact').coupling reads J_G at ops.un
+        self.pr.ops.force_exact_5field = True
+        L.kern.er = L.er
         return L
 
     def _solve(self, g, uP, y, h):
-        L = self._Lof(uP)
-        w, _ = L.solve_tx(g, y, float(h), self.tol)
+        with guarded(self.pr):
+            L = self._Lof(uP)
+            w, _ = L.solve_tx(g, y, float(h), self.tol)
         self.stats["n_solve"] += 1
         return w
 
@@ -61,6 +67,11 @@ class Ops3D(U.Ops):
     def _solve_T(self, gT, uP, b, h):
         import jax.numpy as jnp
         from integrators.rhs import jaxfluids_heat as JH
+        with guarded(self.pr):
+            return self._solve_T_in(JH, gT, uP, b, h)
+
+    def _solve_T_in(self, JH, gT, uP, b, h):
+        import jax.numpy as jnp
         L = self._Lof(uP)
         h = float(h)
         cz = isinstance(gT, complex) or bool(jnp.iscomplexobj(b))

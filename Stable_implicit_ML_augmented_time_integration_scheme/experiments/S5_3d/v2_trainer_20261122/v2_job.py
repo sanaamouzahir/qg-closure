@@ -1,0 +1,179 @@
+"""v2_job.py -- the v2 pipeline as ONE job of many parallel tasks (arm A first), every phase resumable (done markers in
+RUN/done; a phase whose marker exists is skipped on requeue), each stage opening with a smoke that STOPS the job on failure.
+    B_select   CPU: v2_stageb select on the stage A' census (steps.csv) -> RUN/sel
+    B_smoke    the shortest generation task alone (identity to the census, u* C6, arrays, index rows): FAIL -> exit 5;
+               its device peak -> the packing caps (hl_job.caps, <= 9 processes, cs9 card check)
+    B_gen      every (case, rung) task, packed (cs.run_dag), longest first
+    B_index    record_index.csv, quotas (C8), C9, C10 -> RUN/data_r0; precision audit on the first 200 records
+    C<r>       round r (r = 0, 1, 2; v1 10, config rounds.n_base): v2_train prep on data_r0..data_r<r>, then one worker
+               process per case IN PARALLEL on the card (synchronous data parallel); the workers' first update is the
+               round's smoke (a worker that dies stops the job)
+    L<r+1>     in-loop records with the LAST checkpoint of round r: the same selected steps, HERMES v2 marches (v2_stageb
+               gen --net), packed -> RUN/data_r<r+1>
+    D          v2_eval all --phase D on the checkpoints of the last round (stage10, smoke incl. the head-closed == HERM
+               identity, the SELECT ladder, priced) -> HL/report/v2_runs_D.csv  (scores: v2_scores.py select, CPU)
+Stage E is a separate job after the net is frozen (v2_eval --phase E refuses without FROZEN.json).
+    python -B v2_job.py <phase> --config CFG --run RUN --census STEPS_CSV --a-prime A'_RUN [--arm A] [--epochs n]"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+
+CODE = os.path.dirname(os.path.abspath(__file__))
+S5 = os.path.dirname(CODE)
+SI = os.path.dirname(os.path.dirname(S5))
+while SI in sys.path:
+    sys.path.remove(SI)
+sys.path.insert(0, SI)
+for _d in (os.path.join(S5, "nn2_inloop1", "cs16"), os.path.join(S5, "hermlocked"), CODE):
+    if _d not in sys.path:
+        sys.path.insert(1, _d)
+PY = sys.executable
+PHASES = ("B_select", "B_smoke", "B_gen", "B_index", "C0", "L1", "C1", "L2", "C2", "D")
+
+
+def say(m):
+    print("[v2_job %s] %s" % (time.strftime("%H:%M:%S"), m), flush=True)
+
+
+def done(run, p):
+    return os.path.exists(os.path.join(run, "done", p + ".json"))
+
+
+def mark(run, p, rec):
+    os.makedirs(os.path.join(run, "done"), exist_ok=True)
+    with open(os.path.join(run, "done", p + ".json"), "w") as fh:
+        json.dump(dict(rec, t=time.strftime("%Y-%m-%d %H:%M:%S")), fh, indent=1, default=str)
+
+
+def gen_cmd(a, case, rung, data, rnd=0, net=None, cn=None):
+    c = [PY, "-B", os.path.join(CODE, "v2_stageb.py"), "gen", "--config", a.config, "--sel", os.path.join(a.run, "sel"),
+         "--case", case, "--rung", str(rung), "--data", data, "--out", os.path.join(data, "twin"), "--census", a.census]
+    if net:
+        c += ["--net", net, "--round", str(rnd), "--cn", repr(cn)]
+    return c
+
+
+def env_of(cfg, case):
+    import bn_aprime as BA
+    e = dict(os.environ)
+    for k in ("G10P_PRICE_ROOT", "LTJ_CASE_ROOT", "HL_PRICE_TABLE"):
+        e.pop(k, None)
+    e.update(BA.case_env(cfg, case))
+    e.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+    return e
+
+
+def pack(a, cfg, data, rnd=0, net=None, cn=None, label="gen"):
+    import cs
+    import cs9  # noqa: F401
+    import hl_job as J
+    import v2_stageb as B
+    T = B.tasks(os.path.join(a.run, "sel"))
+    sm = json.load(open(os.path.join(a.run, "done", "B_smoke.json")))
+    mf, nproc = J.caps(sm.get("peak_bytes"), cs9.card_mib())
+    os.environ["CS_MF_SOLVER"] = "%.3f" % mf
+    tasks = []
+    for case, rung, mx, ns, npass in T:
+        st = os.path.join(data, "gen_stat", "%s_N%04d.json" % (case, rung))
+        tasks.append(cs.Task("v2%s_%s_N%04d" % (label, case, rung), gen_cmd(a, case, rung, data, rnd, net,
+                                                                          None if cn is None else cn.get(case)),
+                             {k: v for k, v in env_of(cfg, case).items() if os.environ.get(k) != v}, "solver", (),
+                             float(mx), done=lambda st=st: os.path.exists(st)))
+    return cs.run_dag(a.run, tasks, min(nproc, 9), "v2 %s, %d tasks" % (label, len(tasks)))
+
+
+def last_ckpt(run, r):
+    d = os.path.join(run, "train_r%d" % r, "ckpt")
+    eps = sorted(x for x in os.listdir(d) if x.startswith("ep"))
+    return os.path.join(d, eps[-1])
+
+
+def phase(a, cfg, p):
+    import v2_stageb as B
+    data0 = os.path.join(a.run, "data_r0")
+    if p == "B_select":
+        sel, ps, flags = B.select(dict(cfg, _path=a.config), a.census, os.path.join(a.run, "sel"))
+        return 0, dict(steps=len(sel), passes=len(ps), flags=flags)
+    if p == "B_smoke":
+        T = B.tasks(os.path.join(a.run, "sel"))
+        case, rung = min(T, key=lambda t: t[2])[:2]
+        rc = subprocess.call(gen_cmd(a, case, rung, data0), env=env_of(cfg, case), cwd=SI)
+        st = json.load(open(os.path.join(data0, "gen_stat", "%s_N%04d.json" % (case, rung))))
+        return (0 if rc == 0 else 5), dict(case=case, rung=rung, rc=rc, stat=st, peak_bytes=st.get("peak_bytes"))
+    if p == "B_gen":
+        return pack(a, cfg, data0), {}
+    if p == "B_index":
+        chk = B.index(cfg, os.path.join(a.run, "sel"), data0)
+        os.makedirs(a.out_dl, exist_ok=True)
+        B.audit(data0, os.path.join(a.out_dl, "precision_audit.csv"))
+        return (0 if chk["ok"] else 6), chk
+    if p.startswith("C"):
+        r = int(p[1:])
+        out = os.path.join(a.run, "train_r%d" % r)
+        datas = [os.path.join(a.run, "data_r%d" % i) for i in range(r + 1)]
+        base = [PY, "-B", os.path.join(CODE, "v2_train.py")]
+        if not os.path.exists(os.path.join(out, "plan.json")):
+            rc = subprocess.call(base + ["prep", "--config", a.config, "--out", out, "--data"] + datas +
+                                 ["--round", str(r), "--arm", a.arm, "--epochs", str(a.epochs), "--K", str(a.K)], cwd=SI)
+            if rc:
+                return rc, dict(why="prep")
+        plan = json.load(open(os.path.join(out, "plan.json")))
+        ps = [subprocess.Popen(base + ["worker", "--config", a.config, "--out", out, "--wid", str(w)], cwd=SI,
+                               env=env_of(cfg, plan["workers"][w]["case"]),
+                               stdout=open(os.path.join(out, "worker_%d.log" % w), "a"), stderr=subprocess.STDOUT)
+              for w in range(plan["nw"])]
+        rcs = [p_.wait() for p_ in ps]
+        return (0 if not any(rcs) else 5), dict(rcs=rcs, ckpt=last_ckpt(a.run, r))
+    if p.startswith("L"):
+        r = int(p[1:])
+        cn = json.load(open(a.cn_json))
+        cn = {k: v["cn_over_cp"] for k, v in cn.items()}
+        data = os.path.join(a.run, "data_r%d" % r)
+        rc = pack(a, cfg, data, r, last_ckpt(a.run, r - 1), cn, "L%d" % r)
+        chk = B.index(cfg, os.path.join(a.run, "sel"), data)
+        return rc, dict(index=chk)
+    if p == "D":
+        nets = os.path.join(a.run, "nets_D.txt")
+        d = os.path.join(a.run, "train_r2", "ckpt")
+        with open(nets, "w") as fh:
+            fh.write("\n".join(os.path.join(d, x) for x in sorted(os.listdir(d))) + "\n")
+        rc = subprocess.call([PY, "-B", os.path.join(CODE, "v2_eval.py"), "all", "--config", a.config, "--hl",
+                              os.path.join(a.run, "HL"), "--phase", "D", "--nets", nets, "--cn-json", a.cn_json], cwd=SI)
+        return rc, {}
+    raise KeyError(p)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("phase", choices=PHASES + ("all",))
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--run", required=True)
+    ap.add_argument("--census", required=True)
+    ap.add_argument("--cn-json", required=True)
+    ap.add_argument("--out-dl", default=None)
+    ap.add_argument("--arm", default="A")
+    ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--K", type=int, default=8)
+    ap.add_argument("--until", default="D")
+    a = ap.parse_args(argv)
+    a.out_dl = a.out_dl or os.path.join(a.run, "deliver")
+    cfg = json.load(open(a.config))
+    todo = PHASES[:PHASES.index(a.until) + 1] if a.phase == "all" else (a.phase,)
+    for p in todo:
+        if done(a.run, p):
+            say("%s: done (resumed)" % p)
+            continue
+        say("%s: start" % p)
+        rc, rec = phase(a, cfg, p)
+        if rc:
+            say("%s rc %s: STOP (no later phase started) %s" % (p, rc, json.dumps(rec, default=str)[:500]))
+            return rc
+        mark(a.run, p, rec)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

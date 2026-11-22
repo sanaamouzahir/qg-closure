@@ -46,6 +46,7 @@ import bn_select as BS  # noqa: E402
 import bn_classes as BC  # noqa: E402
 
 E_QUOTA = 150
+R_HIST = ("u", "um", "uq", "f", "fm", "fq", "Jf")
 INDEX_COLS = ("rid", "case", "kappa0", "flow", "rung", "dt", "n", "level", "k", "source", "round", "split", "twin_class",
               "twin_passes", "twin_reject_pass", "q_phi", "q_D", "q_d", "d_over_floor", "D_over_floor",
               "Dprev_over_floor", "net_prev", "ch19", "ch20", "ch21", "ch22", "ch23", "ch24", "ch25", "solve_tol",
@@ -143,10 +144,9 @@ def ustar(ops, C, sch, S, h, u_start, cls, nu, tol=1e-12, cap=400):
 
     def newton(u):
         import v2_ops3d as O
-        for k, v in (("solve_tol", O.TIGHT), ("warm_start", "off")):
-            sch.o[k] = v
-        sch._itol = None
-        u2, info = sch.fixed_point_full_nk(S, h, u, tol=tol, maxit=20, rtol=1e-8)
+        from v2_guard import scheme_guarded
+        with scheme_guarded(sch, dict(solve_tol=O.TIGHT, warm_start="off")):
+            u2, info = sch.fixed_point_full_nk(S, h, u, tol=tol, maxit=20, rtol=1e-8)
         return (u2 if info.get("converged") else None), dict(its=info.get("its"), res=info.get("res"),
                                                             why=info.get("reason", "converged"))
     t0 = time.time()
@@ -177,8 +177,11 @@ def _sha_arrays(**a):
     return h.hexdigest()
 
 
-def gen(cfg, sel_dir, case, rung, data, out_root, census_csv):
-    """one (case, rung) task (module docstring).  Returns rc (0 ok; 5 identity / target failure; 9 non-finite)"""
+def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=0, cn=None):
+    """one (case, rung) task (module docstring).  net_dir given = an IN-LOOP round (v1 8 / 10): HERMES v2 with the net of
+    round rnd - 1 (v2_passes under the lock, head gate at the case's c_n / c_p), the SAME selected steps (twin class
+    from the census), passes = v2_rec.pick_inloop (first / last / one random net pass, >= 2 floors); no census identity
+    (the trajectory is the net's).  Returns rc (0 ok; 5 identity / target failure)"""
     import numpy as np
     import bn_aprime as BA
     BA.clean_parent_env()
@@ -193,8 +196,26 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv):
         want_k.setdefault(int(p["n"]), []).append(int(p["k"]))
     import nof_core as K
     import v2_rec as R
-    BOX = R.install(K, lambda st: st is not None and int(st) in want_k,
-                    pick=lambda att: sorted(want_k.get(int(att["step"]), [])))
+    net_sha = ""
+    if net_dir:
+        import random as _r
+        import v2_net as VN
+        import v2_passes as VP
+        netv = VN.load(net_dir)
+        net_sha = netv.meta.get("weights_sha256", "")
+        VP.wrap_lock_patch(dict(net=netv, cn_over_cp=cn, head_gate=True), [])
+        lo = float(cfg["stage_c"]["min_d_over_floor"])
+        mx = int(cfg["stage_c"]["inloop_max_per_step"])
+
+        def pick(att):
+            rng = _r.Random(BS.sub_seed(int(cfg["stage_b"]["seed"]), "inloop", rnd, case, rung, att["step"]))
+            ks = R.pick_inloop(att, 3.0e-10 * att["nu"], lo, _NpRng(rng), mx)
+            want_k[int(att["step"])] = ks
+            return ks
+        BOX = R.install(K, lambda st: st is not None and int(st) in want_k, pick=pick)
+    else:
+        BOX = R.install(K, lambda st: st is not None and int(st) in want_k,
+                        pick=lambda att: sorted(want_k.get(int(att["step"]), [])))
     import bn_lock_run as BL
     import argparse as AP
     ns = AP.Namespace(case=case, N=int(rung), out_root=out_root, max_steps=max(want_k) + 1)
@@ -221,7 +242,7 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv):
         fl_nu = 3.0e-10 * cap["nu"]
         cr = cen.get(n, {})
         cdof = json.loads(cr["d_over_floor"]) if cr.get("d_over_floor") else []
-        for k in want_k[n]:
+        for k in ([] if net_dir else want_k[n]):
             got = cap["passes"][k]["nd"] / fl_nu if k < len(cap["passes"]) else None
             ref = cdof[k] if k < len(cdof) else None
             if got is None or ref is None or abs(got - float(ref)) > 1e-5 * max(abs(float(ref)), 1e-300):
@@ -241,6 +262,8 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv):
                  dt=np.float64(cap["dt"]), u0=np.asarray(cap["u0"]), nu=np.float64(cap["nu"]),
                  e_ref=np.float64(cap["e_ref"] if cap["e_ref"] is not None else np.nan),
                  w=np.asarray(cap["w"]) if cap["w"] is not None else np.ones(1), ustar=usn)
+        if not want_k[n]:
+            continue
         for k in want_k[n]:
             kp = cap["keep"][k]
             uk = ops_dev(kp["u"])
@@ -252,23 +275,34 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv):
             np.savez(rf, **{a: b for a, b in arr.items() if b is not None})
             p = cap["passes"][k]
             ch = scalars(ops, kp, cap, Sj, k)
-            rows.append(dict(rid="%s|%d|%d|%d|netoff|0" % (case, int(rung), n, k), case=case,
+            rows.append(dict(rid="%s|%d|%d|%d|%s|%d" % (case, int(rung), n, k, "inloop" if net_dir else "netoff", rnd), case=case,
                              kappa0=sel[n]["kappa0"], flow=sel[n]["flow"], rung=int(rung), dt=cap["dt"], n=n,
-                             level="full", k=k, source="net-off", round=0, split=sel[n]["split"], twin_class=cls,
-                             twin_passes=len(cap["passes"]), twin_reject_pass=(len(cap["passes"]) - 1 if
-                                                                               cap["outcome"] == "rejected" else ""),
-                             q_phi=p["q"], q_D=p["q"], q_d=p["q"], d_over_floor=p["nd"] / fl_nu,
+                             level="full", k=k, source=("in-loop" if net_dir else "net-off"), round=rnd, split=sel[n]["split"], twin_class=cls,
+                             twin_passes=cr.get("passes", ""), twin_reject_pass=cr.get("reject_pass", ""),
+                             q_phi=(p.get("q_gate") if net_dir else p["q"]), q_D=p["q"],
+                             q_d=(p.get("q_d") if net_dir else p["q"]), d_over_floor=p["nd"] / fl_nu,
                              D_over_floor=p["nD"] / fl_nu,
-                             Dprev_over_floor=(cap["passes"][k - 1]["nD"] / fl_nu if k >= 1 else ""), net_prev=0,
+                             Dprev_over_floor=(cap["passes"][k - 1]["nD"] / fl_nu if k >= 1 else ""),
+                             net_prev=int(bool(k >= 1 and cap["passes"][k - 1].get("net_on"))),
                              solve_tol=O.TIGHT, ustar_residual_over_nu=ui["res_over_nu"], ustar_method=ui["method"],
                              fallback_last3="", seed=next((q["seed"] for q in ps if int(q["n"]) == n), ""),
                              sha256=_sha_arrays(**arr), c7_rel=c7, census_d_over_floor=(cdof[k] if k < len(cdof) else ""),
-                             step_file=os.path.relpath(sf, data), rec_file=os.path.relpath(rf, data), net_sha256="",
+                             step_file=os.path.relpath(sf, data), rec_file=os.path.relpath(rf, data), net_sha256=net_sha,
                              nonconverged=0, **ch))
     write_csv(part, rows, INDEX_COLS)
-    stat.update(n_records=len(rows), part=part)
+    stat.update(n_records=len(rows), part=part, peak_bytes=U.device_peak_bytes())
     bad = bool(stat["identity_bad"]) or bool(stat["target_fail"])
     return (5 if bad else 0), stat
+
+
+class _NpRng(object):
+    """v2_rec.pick_inloop's rng.integers(n) on a seeded random.Random (bn_select's seeding rule)"""
+
+    def __init__(self, r):
+        self.r = r
+
+    def integers(self, n):
+        return self.r.randrange(int(n))
 
 
 def ops_dev(a):
@@ -355,6 +389,9 @@ def main(argv=None):
     ap.add_argument("--case")
     ap.add_argument("--rung", type=int)
     ap.add_argument("--out")
+    ap.add_argument("--net")
+    ap.add_argument("--round", type=int, default=0)
+    ap.add_argument("--cn", type=float, default=None)
     a = ap.parse_args(argv)
     raw = open(a.config, "rb").read()
     cfg = json.loads(raw.decode())
@@ -368,7 +405,7 @@ def main(argv=None):
             print("%s %d %d %d %d" % t)
         return 0
     if a.cmd == "gen":
-        rc, stat = gen(cfg, a.sel, a.case, a.rung, a.data, a.out, a.census)
+        rc, stat = gen(cfg, a.sel, a.case, a.rung, a.data, a.out, a.census, a.net, a.round, a.cn)
         os.makedirs(os.path.join(a.data, "gen_stat"), exist_ok=True)
         with open(os.path.join(a.data, "gen_stat", "%s_N%04d.json" % (a.case, a.rung)), "w") as fh:
             json.dump(stat, fh, indent=1, default=str)

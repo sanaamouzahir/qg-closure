@@ -42,7 +42,13 @@ def make(n=6, kappa=0.05, seed=0, adv=0.3):
 
     class ToyL(object):
         def __init__(self, p, uP):
-            self.p, self.uP, self.M, self.dS = p, uP, Lmat(uP), {}
+            self.p, self.uP, self.dS = p, uP, {}
+            p.ops.un = uP                                # SHARED STATE, as L3D.__init__ (prob.ops.un = uP)
+            p.n_heat_jvp_in_solves += 1
+
+        @property
+        def M(self):
+            return Lmat(self.p.ops.un)                   # read at solve time, as EnergyRow.coupling reads ops.un
 
         def apply(self, v):
             if jnp.iscomplexobj(v):
@@ -79,7 +85,10 @@ def make(n=6, kappa=0.05, seed=0, adv=0.3):
         xp = jnp
 
         def __init__(self):
+            import types
             self.solves = []
+            self.ops = types.SimpleNamespace(un=None, force_exact_5field=False)
+            self.n_heat_jvp_in_solves = 0
             self._jG = jG
             self.n, self.dxs = n, (dx, dx, dx)
 
@@ -147,6 +156,19 @@ def make(n=6, kappa=0.05, seed=0, adv=0.3):
                 history=history, dx=(dx, dx, dx), Lmat=Lmat)
 
 
-def ops_of(T, gamma=1.4):
+def ops_of(T, gamma=1.4, prob=None):
+    """the toy's Ops; prob given = solves through THAT problem's shared state, under v2_guard.guarded (as Ops3D)"""
     import v2_unroll as U
-    return U.Ops(T["f"], T["jG"], T["solve"], T["solve_T"], w=None, kappa=T["kappa"], gamma=gamma, dx=T["dx"])
+    if prob is None:
+        return U.Ops(T["f"], T["jG"], T["solve"], T["solve_T"], w=None, kappa=T["kappa"], gamma=gamma, dx=T["dx"])
+    from v2_guard import guarded
+
+    def solve(g, uP, y, h):
+        with guarded(prob):
+            return prob.Lmake(uP)._solve(g, y, h)
+
+    def solve_T(gT, uP, b, h):
+        with guarded(prob):
+            prob.Lmake(uP)
+            return T["solve_T"](gT, uP, b, h)
+    return U.Ops(T["f"], T["jG"], solve, solve_T, w=None, kappa=T["kappa"], gamma=gamma, dx=T["dx"])

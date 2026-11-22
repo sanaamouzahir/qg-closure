@@ -420,6 +420,8 @@ def _pass_terms(net, smp, ops, cfg, ent, params, u, d, d_prev, D_prev):
         if bd:
             T["L_band"] = float(bd["lam"]) * wq * wnorm(band_project(e - c, bd["k0"]), w) ** 2 / nd ** 2
         T["L_noharm"] = jnp.maximum(nD - nd, 0.0)
+        if cfg.get("loss_rho"):                          # arm B (eq_arms.loss_rho): log |e - c|_S / |e|_S
+            T["L_rho"] = jnp.log(jnp.maximum(wnorm(e - c, w), 1e-300) / jnp.maximum(wnorm(e, w), 1e-300))
     if smp.cls in PASS_CLASSES:
         tau = smp.theta * (float(smp.e_ref) if smp.e_ref is not None else 0.0) + smp.floor * smp.nu
         T["L_pass"] = jnp.logaddexp(0.0, jnp.log(nD / tau))
@@ -451,7 +453,7 @@ def mark_reject_star(smp, tape):
 
 def terms_value(net, smp, ops, cfg, tape):
     """the loss terms of a forward tape (no gradient): {term: value}, counts"""
-    out = {t: 0.0 for t in LOSS_TERMS}
+    out = {t: 0.0 for t in LOSS_TERMS + (("L_rho",) if cfg.get("loss_rho") else ())}
     params = None if net is None else net.params
     for e in tape:
         if net is None and smp.cls not in PASS_CLASSES and not e.get("rej_star"):
@@ -470,7 +472,7 @@ def backward(net, smp, ops, cfg, tape, weights, C=None, with_head=True):
     C = C or scheme_constants()
     params = net.params
     gP = jax.tree_util.tree_map(lambda a: jnp.zeros_like(jnp.asarray(a)), params)
-    terms = {t: 0.0 for t in LOSS_TERMS}
+    terms = {t: 0.0 for t in LOSS_TERMS + (("L_rho",) if cfg.get("loss_rho") else ())}
     ub, Db, db_next = None, None, None                  # cotangents of u_(j+1), D_j (as D_prev of j+1), d_j (d_prev)
     for j in range(len(tape) - 1, -1, -1):
         e = tape[j]

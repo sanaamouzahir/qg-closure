@@ -61,7 +61,10 @@ def ustar_of(ops, C, cap, sch, tol=1e-12, cap_passes=400):
         if nd <= tol * nu:
             return u, dict(method="picard", passes=i, res_over_nu=nd / nu, wall_s=time.time() - t0)
         u = u + d
-    u2, info = sch.fixed_point_full_nk(S, h, cap["u_last"], tol=tol, maxit=20, rtol=1e-8)
+    import v2_ops3d as O
+    from v2_guard import scheme_guarded
+    with scheme_guarded(sch, dict(solve_tol=O.TIGHT, warm_start="off")):
+        u2, info = sch.fixed_point_full_nk(S, h, cap["u_last"], tol=tol, maxit=20, rtol=1e-8)
     return (u2 if info.get("converged") else None), dict(method="newton", res_over_nu=info.get("res"),
                                                           its=info.get("its"), wall_s=time.time() - t0)
 
@@ -122,10 +125,17 @@ def main(argv=None):
     S, h = cap["S"], cap["h"]
     k_ref = min(3, len(cap["passes"]) - 1)
     uk = cap["keep"][k_ref]["u"]
+    # C4
+    ust, ui = ustar_of(ops, C, cap, sch)
+    out["checks"]["C4_ustar"] = dict(ui, ok=ust is not None and ui["res_over_nu"] is not None and
+                                     float(ui["res_over_nu"]) <= 1e-12 * 1.0001)
+    if ust is None:
+        return done(5)
     # C1
     _, d, tp = U.phi_forward(ops, C, S, h, uk)
-    tight_scheme(sch, O.TIGHT)
-    d_s = sch.phi_increment(S, h, uk)[0]
+    from v2_guard import scheme_guarded
+    with scheme_guarded(sch, dict(solve_tol=O.TIGHT, warm_start="off")):   # AFTER the u* solve (shared-state check)
+        d_s = sch.phi_increment(S, h, uk)[0]
     r1 = rel(d, d_s)
     out["checks"]["C1_phi_vs_scheme"] = dict(rel=r1, ok=r1 <= 1e-9)
     # C2
@@ -146,12 +156,6 @@ def main(argv=None):
         mu = ops.solve_T(gT, uk, bb, h)
         r3.append(ops.residual_T(gT, uk, bb, h, mu))
     out["checks"]["C3_transposed_solve"] = dict(res=r3, stats=dict(ops.stats), ok=max(r3) <= 1e-8)
-    # C4
-    ust, ui = ustar_of(ops, C, cap, sch)
-    out["checks"]["C4_ustar"] = dict(ui, ok=ust is not None and ui["res_over_nu"] is not None and
-                                     float(ui["res_over_nu"]) <= 1e-12 * 1.0001)
-    if ust is None:
-        return done(5)
     # the smoke normalisation (THIS step only; labelled, never a trained net's)
     raw4, ex3, ss, n = [], [], np.zeros(5), 0
     for k, kp in sorted(cap["keep"].items()):
