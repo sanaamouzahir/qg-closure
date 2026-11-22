@@ -407,7 +407,37 @@ def test_gate_logic():
           sl.index("ok gate;") < sl.index("ok s0;") < sl.index("ok build;") and "no S0, no build\" 7" in sl)
 
 
+def test_smoke_regression():
+    """(m) job 30083974: the HERM smoke of Pr 0.025 / 0.01 / 0.005 was rejected only because a 3-step run at the middle
+    rung (one pass per step) has no scalar row; the folder of the real failed run is mirrored here.  The fix accepts it
+    (hl_job.nof_accept, lock ok, records, finite) and uses the coarsest rung; a guard abort / a bad rc still fail."""
+    import bn_aprime as BA
+    import bn_herm as BH
+    c = cfg()
+    d = tempfile.mkdtemp()
+    try:
+        os.makedirs(os.path.join(d, "hl_records"))
+        JJ.wjson(os.path.join(d, "summary.json"), dict(rc=5, smoke_checks=[dict(check="cost priced: cost_status ok",
+                                                                                ok=False)]))
+        JJ.wjson(os.path.join(d, "bn_lock.json"), dict(ok=True))
+        JJ.wjson(os.path.join(d, "row.json"), dict(peak_memory=dict(peak_bytes_in_use=1514505984)))
+        open(os.path.join(d, "hl_records", "runs.csv"), "w").write("run\n1\n")
+        open(os.path.join(d, "bn_scalars.csv"), "w").write(",".join(BH.COLS) + "\n")
+        check("(m) the old smoke check rejects the job 30083974 folder (0 scalar rows)", not BA.run_checks(d, c, True)[0])
+        ok, r = JJ.smoke_herm_ok(BA, d, c)
+        check("(m) the fixed check accepts it (rows %s, nof %s)" % (r.get("n_scalar_rows"), r.get("nof")), ok)
+        open(os.path.join(d, "bn_guard.json"), "w").write("{}")
+        check("(m) a guard abort still fails", not JJ.smoke_herm_ok(BA, d, c)[0])
+        os.remove(os.path.join(d, "bn_guard.json"))
+        JJ.wjson(os.path.join(d, "summary.json"), dict(rc=5, smoke_checks=[dict(check="finite", ok=False)]))
+        check("(m) an rc 5 with a non-pricing failure still fails", not JJ.smoke_herm_ok(BA, d, c)[0])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    check("(m) smoke rung = the coarsest ladder rung", JJ.smoke_rung([98, 134, 507, 3120]) == 98)
+
+
 if __name__ == "__main__":
+    test_smoke_regression()
     test_gate_logic()
     test_poscount()
     test_spos_regression()

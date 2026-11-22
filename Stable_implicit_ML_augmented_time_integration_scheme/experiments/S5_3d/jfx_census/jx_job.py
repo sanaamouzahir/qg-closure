@@ -528,11 +528,26 @@ def mid(xs):
     return xs[len(xs) // 2]
 
 
+def smoke_rung(herm):
+    """the HERM smoke rung = the COARSEST ladder rung (largest dt: the most passes per step, so the scalar recorder and
+    the exit rule are exercised).  Fix of job 30083974: the middle rung of the diffusive cases (dt / h_RK3 0.33 at Pr
+    0.01) converged in one pass per step, so no scalar row exists there by construction"""
+    return min(herm)
+
+
+def smoke_herm_ok(BA, d, cfg):
+    """bn_aprime.run_checks WITHOUT its smoke-only 'at least one scalar row' requirement (the rows exist only for passes
+    k >= 1 of full steps; a 3-step smoke whose steps stop at pass 0 / 1 legitimately has none): nof accepted by
+    hl_job.nof_accept, the lock live settings ok, no guard abort, the Section 9 records written, every recorded
+    scalar finite.  The rows count is kept in the record."""
+    return BA.run_checks(d, cfg, False)
+
+
 def smoke_tasks(out, cfg, jp, plan):
     T = []
     ms = int(cfg["smoke"]["max_steps"])
     for c, v in jp["cases"].items():
-        n = mid(v["herm"])
+        n = smoke_rung(v["herm"])
         tid = "smoke_herm_%s" % c
         T.append(Task(tid, lock_cmd(out, cfg, c, n, P(out)["smoke"], ms),
                       case_env(out, cfg, dict(BN_FINAL_MARK=os.path.join(out, "done", tid + ".final"))), "solver"))
@@ -556,9 +571,9 @@ def smoke(a, cfg):
     rc = pool(a.out, T, "smoke (1 HERM rung + 1 ARK3 dry per case)", min(len(T), int(cfg["job"]["max_procs"])))
     res, peaks = dict(pool_rc=rc, cases={}), []
     for c, v in jp["cases"].items():
-        n = mid(v["herm"])
+        n = smoke_rung(v["herm"])
         d = herm_dir(P(a.out)["smoke"], c, n, True)
-        ok_h, rh = BA.run_checks(d, cfg, True) if os.path.isdir(d) else (False, dict(dir=d, why="no folder"))
+        ok_h, rh = smoke_herm_ok(BA, d, cfg) if os.path.isdir(d) else (False, dict(dir=d, why="no folder"))
         dj = rjson(os.path.join(a.out, "smoke_cmp", "dry", "cmp_ark3_%s_%s.json" % (cfg["comparators"]["variant_ark"],
                                                                                    c)), {}) or {}
         ok_a = bool(dj.get("ok"))
