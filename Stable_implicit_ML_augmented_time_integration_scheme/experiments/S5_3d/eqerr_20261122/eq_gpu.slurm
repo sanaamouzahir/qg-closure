@@ -17,7 +17,7 @@
 # ruling-7 run folder, read only).  No afterok chains.
 set -u
 echo "== eq START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
-: "${HL:?}" "${S5_CODE_ROOT:?}" "${RUN1:?}" "${RUN7:?}"
+: "${HL:?}" "${S5_CODE_ROOT:?}" "${RUN1:?}" "${RUN7:?}" "${EQ_TRACKS:?}"   # EQ_TRACKS: C1,C5 (job X) | T1d (job Y)
 E=$S5_CODE_ROOT/experiments/S5_3d/eqerr_20261122
 W=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/wp16
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
@@ -64,7 +64,7 @@ cd $S5_CODE_ROOT
     sleep 30; done ) &
 MONP=$!
 export XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.45
-$PY -B $E/eq_job.py all --hl $HL --run1 $RUN1 --run7 $RUN7 >> $HL/log/eq.log 2>&1 &
+$PY -B $E/eq_job.py all --hl $HL --run1 $RUN1 --run7 $RUN7 --tracks $EQ_TRACKS >> $HL/log/eq.log 2>&1 &
 CH=$!; wait $CH; rc=$?; CH=""
 kill $MONP 2>/dev/null
 echo "== eq END rc $rc $(date)"

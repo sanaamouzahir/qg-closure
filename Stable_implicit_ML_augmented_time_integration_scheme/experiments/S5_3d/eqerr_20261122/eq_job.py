@@ -47,8 +47,11 @@ FLOORS_NEW = ("3e-09", "3e-08", "3e-07", "3e-06")     # C1; 3e-10 = the lock
 STORED_SWEEP10 = (6, 8, 10, 14, 20, 23, 26, 29, 33, 46, 58, 65, 73, 92, 116, 130, 147, 184, 260, 520, 1040, 1470)
 
 
-def plan():
-    """(track, arm, variant, N) of every run.  HERM at 3e-10 runs again where sweep10 holds it (identity, C4)"""
+ALL_TRACKS = ("T1d", "C1", "C5")
+
+
+def plan(tracks=ALL_TRACKS):
+    """(track, arm, variant, N) of every run of the given tracks.  HERM at 3e-10 runs again where sweep10 holds it (identity, C4)"""
     P = []
     for N in T1D_RUNGS + T1D_EXTRA:
         P.append(("T1d", "herm_lock6", "herm", N))
@@ -63,13 +66,12 @@ def plan():
                 P.append(("C1", arm, "floor:" + f, N))
         if N not in STORED_SWEEP10:
             P.append(("C1", "hermes_lock6", "herm", N))      # HERMES at 3e-10 on the rungs sweep10 did not run
-            if N not in T1D_RUNGS + T1D_EXTRA:
-                P.append(("C1", "herm_lock6", "herm", N))
+            P.append(("C1", "herm_lock6", "herm", N))        # (deduplicated against T1d's when both tracks run)
         for m in ("1", "2"):
             P.append(("C5", "herm_lock6", "aa:" + m, N))
     seen, out = set(), []
     for p in P:
-        if p[1:] not in seen:
+        if p[0] in tracks and p[1:] not in seen:
             seen.add(p[1:])
             out.append(p)
     return out
@@ -78,6 +80,12 @@ def plan():
 SMOKE = (("herm_lock6", "herm"), ("herm_lock6", "shadow_id"), ("herm_lock6", "oracle_c:0"),
          ("herm_lock6", "oracle_u0:4"), ("herm_lock6", "aa:2"), ("herm_lock6", "floor:3e-08"),
          ("hermes_lock6", "floor:3e-08"))
+SMOKE_TRACK = {"herm": None, "shadow_id": "T1d", "oracle_c:0": "T1d", "oracle_u0:4": "T1d", "aa:2": "C5",
+               "floor:3e-08": "C1"}          # split of 22 Nov (main D17): job X = C1 + C5, job Y = T1d
+
+
+def smoke_list(tracks):
+    return tuple((a, v) for a, v in SMOKE if SMOKE_TRACK[v] is None or SMOKE_TRACK[v] in tracks)
 SMOKE_N = 184
 
 
@@ -152,7 +160,7 @@ def stage(a):
 def smoke(a):
     J.need(a.hl, "stage10")
     res, ok, peaks = dict(tree_commit=J.tree(), runs=[]), True, []
-    for arm, v in SMOKE:
+    for arm, v in smoke_list(a.tracks):
         cmd, e = child(a.hl, a.run1, arm, v, SMOKE_N, "smoke", J.SMOKE_STEPS)
         e.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
         J.say("smoke: %s" % " ".join(cmd))
@@ -174,10 +182,13 @@ def smoke(a):
         ok = ok and gate
         peaks.append(r.get("peak_bytes") or 0)
     # the shadow solve must leave no trace: shadow_id == HERM bit for bit (passes / pieces / steps CSVs, ledger, errors)
-    try:
+    if "T1d" not in a.tracks:
+        idr = dict(ok=True, why="no shadow track in this job (%s)" % ",".join(a.tracks))
+    else:
+      try:
         idr = J.identity_compare(run_dir(a.hl, "smoke", "herm_lock6", "herm", SMOKE_N, True),
                                  run_dir(a.hl, "smoke", "herm_lock6", "shadow_id", SMOKE_N, True))
-    except Exception as ex:                                         # noqa: BLE001
+      except Exception as ex:                                         # noqa: BLE001
         idr = dict(ok=False, why="%s: %s" % (type(ex).__name__, ex))
     res["shadow_identity"] = idr
     ok = ok and bool(idr.get("ok"))
@@ -199,7 +210,7 @@ def runs(a):
     os.environ["CS_MF_SOLVER"] = "%.3f" % mf
     cs.say("caps from the smoke peak: mf %.3f x card %.0f MiB, %d processes" % (mf, card, nproc))
     tasks = []
-    for track, arm, v, N in plan():
+    for track, arm, v, N in plan(a.tracks):
         d = run_dir(a.hl, "runs", arm, v, N)
         cmd, env = child(a.hl, a.run1, arm, v, N, "runs")
         env = {k: x for k, x in env.items() if os.environ.get(k) != x}
@@ -223,7 +234,7 @@ COLS = ("track", "arm", "variant", "kind", "value", "N", "ok", "nof", "C", "err_
 def price(a):
     import hl_driver as D
     rows = []
-    for track, arm, v, N in plan():
+    for track, arm, v, N in plan(a.tracks):
         d = run_dir(a.hl, "runs", arm, v, N)
         sm = J.rjson(os.path.join(d, "summary.json"), {}) or {}
         ev = J.rjson(os.path.join(d, "eq_variant.json"), {}) or {}
@@ -285,6 +296,7 @@ def main(argv=None):
         p.add_argument("--hl", required=(n != "plan"))
         p.add_argument("--run1", default=J8.CS16)
         p.add_argument("--run7", default=J8.SCR + "/hermlocked3d/run_1")
+        p.add_argument("--tracks", default=",".join(ALL_TRACKS))
     r = sp.add_parser("run")
     r.add_argument("--case", required=True, choices=(CASE,))
     r.add_argument("--N", type=int, required=True)
@@ -301,8 +313,12 @@ def main(argv=None):
         except D.Refused as ex:
             print("[eq_job] REFUSED: %s" % ex, flush=True)
             return 2
+    if a.cmd != "run":
+        a.tracks = tuple(x for x in a.tracks.split(",") if x)
+        if not a.tracks or any(x not in ALL_TRACKS for x in a.tracks):
+            raise SystemExit("eq_job: --tracks must be a subset of %s" % (ALL_TRACKS,))
     if a.cmd == "plan":
-        P = plan()
+        P = plan(a.tracks)
         for p in P:
             print(*p)
         print(len(P), "runs")

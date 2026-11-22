@@ -59,6 +59,55 @@ def lock6():
     return types.SimpleNamespace(RHEM3=F, RULES_G7=R3.RULES_G7, StepFail=R3.StepFail)
 
 
+class _Ops(object):
+    un = None
+
+
+class _Kern(object):
+    er = None
+
+
+_KERN = _Kern()
+
+
+class SharedL(object):
+    """an L like jaxfluids_heat.L3D: building it sets prob.ops.un and the SHARED kernel's er; its solves read the
+    shared kernel (so a later-built L changes what an earlier one computes)"""
+
+    def __init__(self, p, u):
+        self.p, self.uP, self.dS = p, u, {}
+        p.ops.un = u
+        self.er = TP.TB.ToyL(p, p.kappa * p.D2 @ np.diag(1 + 0.3 * u * u))
+        self.kern = _KERN
+        self.kern.er = self.er
+
+    def apply(self, v):
+        return self.kern.er.apply(v)
+
+    def __getattr__(self, name):                         # solve / solve_x0 / solve_tx / solve_pair: the SHARED er
+        if name in ("solve", "solve_x0", "solve_tx", "solve_pair", "_A", "_rec"):
+            er = self.__dict__["kern"].er
+            return getattr(er, name)
+        raise AttributeError(name)
+
+
+def _shared_prob():
+    base = TP.TB.ToyProb
+
+    class SharedProb_(base):
+        def __init__(self, *a, **k):
+            base.__init__(self, *a, **k)
+            self.ops = _Ops()
+            self.n_heat_jvp_in_solves = 0
+
+        def Lmake(self, u):
+            return SharedL(self, u)
+    return SharedProb_
+
+
+SharedProb = _shared_prob()
+
+
 def full_passes(tr):
     return sum(len(a) for att in tr.att for a in att)
 
@@ -151,6 +200,43 @@ def main():
               sch.eq_cnt["aa_pass"] > 0)
     finally:
         HL.patch_nof_core = hl0
+    # (9) job 30103980: an L whose construction overwrites SHARED operator state (as jaxfluids_heat.L3D: prob.ops.un,
+    #     kern.er) -- the shadow solve must leave it as it was, else pass 0 of the real attempt changes
+    tb = TP.TB
+    keep = tb.ToyProb
+    tb.ToyProb = SharedProb
+    try:
+        for rej, dt in RUNS_EQ[:2]:
+            base = TP.march(lock6(), G10P, dt, reject=rej)
+            x = TP.march(factory("shadow_id"), G10P, dt, reject=rej)
+            ok, why = TP.same(base, x)
+            check("(9) shared-state L: shadow_id == HERM lock6 (reject %s, dt %s) %s" % (list(rej), dt, why), ok)
+            u4 = TP.march(factory("oracle_u0:1"), G10P, dt, reject=rej)
+            check("(9) shared-state L: oracle_u0:1 final state == HERM (dt %s)" % dt,
+                  np.array_equal(np.asarray(u4[1]["u"]), np.asarray(base[1]["u"])))
+    finally:
+        tb.ToyProb = keep
+    # (10) aa: the pass event's |D| (what nof's recorder stores) == the logged attempt |D| on every pass (30103980)
+    sp = TP.Spy()
+    x = TP.march(factory("aa:2"), G10P, 0.1, hook=sp)
+    ev = [e for e in sp.ev if e.get("ev") == "pass" and e.get("kind") == "full"]
+    logged = [p["D"] for att in x[2].attfull for a in att for p in a["passes"]]
+    rec = [float(e["nD"]) if "D" in e else float(e["nd"]) for e in ev]
+    check("(10) aa: recorded |D| == logged |D| on %d passes (%d Anderson)" % (len(rec), x[0].eq_cnt["aa_pass"]),
+          len(rec) == len(logged) and rec == [float(v) for v in logged] and x[0].eq_cnt["aa_pass"] > 0)
+    # (11) floor declaration: overrides add exactly newton_tol / piece_floor; arm_expect wants the variant's floor
+    K = types.SimpleNamespace(declared_overrides=lambda arm, net: {"start_tol"},
+                              arm_expect_check=lambda arm, sch: {"o.newton_tol": dict(live=sch.o["newton_tol"],
+                                                                                      want=3e-10, ok=False),
+                                                                 "f3.x": dict(live=1, want=1, ok=True)},
+                              build_scheme_class=None)
+    EP.patch_nof_core(K, "floor:3e-08")
+    s1 = types.SimpleNamespace(o={"newton_tol": 3e-08})
+    s2 = types.SimpleNamespace(o={"newton_tol": 3e-09})
+    check("(11) floor declared: overrides %s; newton_tol 3e-8 ok, 3e-9 not ok" % sorted(K.declared_overrides("a", 0)),
+          K.declared_overrides("a", 0) == {"start_tol", "newton_tol", "piece_floor"} and
+          K.arm_expect_check("a", s1)["o.newton_tol"]["ok"] and not K.arm_expect_check("a", s2)["o.newton_tol"]["ok"]
+          and K.arm_expect_check("a", s1)["f3.x"]["ok"])
     print("test_eq_passes: %d failed" % NF[0])
     return 1 if NF[0] else 0
 

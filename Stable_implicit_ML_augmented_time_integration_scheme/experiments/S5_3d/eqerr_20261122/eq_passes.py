@@ -69,7 +69,36 @@ def _snapshot(sch):
                 tt=dict(sch.timer.t), tn=dict(sch.timer.n), led=dict(sch.led.counts),
                 fcache=(None if sch._fcache is None else list(sch._fcache)), itol=getattr(sch, "_itol", None),
                 L=sch.L, Lpoint=getattr(sch, "Lpoint", None), v3cnt=dict(sch.v3cnt),
-                last_iter=getattr(sch, "_last_iter", None), g7si=getattr(sch, "_g7_si", None))
+                last_iter=getattr(sch, "_last_iter", None), g7si=getattr(sch, "_g7_si", None),
+                shared=_shared_get(sch.L))
+
+
+def _shared_get(L):
+    """state SHARED between L objects that building one L overwrites (job 30103980): rhs/jaxfluids_heat.L3D.__init__
+    sets prob.ops.un = uP (jaxfluids_heat.py:154) and the shared kernel's er (kern.er = self.er, :162), and solves
+    count prob.n_heat_jvp_in_solves.  Saved per attribute that exists (the numpy toy has none of them)"""
+    out = []
+    ops = getattr(getattr(L, "p", None), "ops", None)
+    if ops is not None and hasattr(ops, "un"):
+        out.append((ops, "un", ops.un))
+    if ops is not None and isinstance(getattr(ops, "n", None), dict):      # e6_core EnergyRow.coupling counts here
+        out.append((ops, "n", dict(ops.n)))                                 # (ops.n['temp_jvp'], ['energy_row_ops'])
+    kern = getattr(L, "kern", None)
+    if kern is not None and hasattr(kern, "er"):
+        out.append((kern, "er", kern.er))
+    prob = getattr(L, "p", None)
+    if prob is not None and hasattr(prob, "n_heat_jvp_in_solves"):
+        out.append((prob, "n_heat_jvp_in_solves", prob.n_heat_jvp_in_solves))
+    return out
+
+
+def _bind(L):
+    """point the shared state at L (as building L did): ops.un = L.uP, kern.er = L.er"""
+    ops = getattr(getattr(L, "p", None), "ops", None)
+    if ops is not None and hasattr(L, "uP"):
+        ops.un = L.uP
+    if getattr(L, "kern", None) is not None and hasattr(L, "er"):
+        L.kern.er = L.er
 
 
 def _restore(sch, s):
@@ -93,6 +122,12 @@ def _restore(sch, s):
     sch._last_iter = s["last_iter"]
     if s["g7si"] is not None:
         sch._g7_si = s["g7si"]
+    for obj, attr, val in s["shared"]:
+        if attr == "n" and isinstance(val, dict):
+            obj.n.clear()
+            obj.n.update(val)
+        else:
+            setattr(obj, attr, val)
 
 
 def shadow_solve(sch, u0, Sd, setup, G):
@@ -192,6 +227,7 @@ def make_passes(sch, kind, val):
                 Lnew = (sch.L, getattr(sch, "Lpoint", None))
                 _restore(sch, s)
                 sch.L, sch.Lpoint = Lnew
+                _bind(sch.L)                             # the shared operator state follows the new L (as setup did)
             sch.led.charge("nn[oracle_u0]", 1)
             sch._V("axpy", n, 2)
             sch.eq_cnt["u0_calls"] += 1
@@ -305,6 +341,9 @@ def make_passes(sch, kind, val):
                                   cross_l=False, stop_reads="D")
                         if pre:
                             ev["phi_pre"] = pre
+                    elif kind == "aa":                   # the recorder reads |D| (applied) as the log does (smoke
+                        ev.update(D=D, c=None, nd_d=float(nd_d), nD=float(nd), q_D=q, q_d=q_d,   # 30103980)
+                                  net_on=False, q_gate=q_d, q_in=None, cross_l=None, stop_reads="d (Anderson)")
                     sch.pass_hook(ev)
                 if act == "stop":
                     ent["test"] = ent["stop"] = kind_
@@ -359,6 +398,7 @@ def install(sch, variant):
         raise ValueError("eq variants need stop_v3 (preset g10p)")
     if kind == "floor":
         sch.o["newton_tol"] = float(val)
+        sch.o["piece_floor"] = float(val)
         sch.floor_knobs["newton_tol"] = float(val)
         sch.floor_knobs["piece_floor"] = float(val)
         return sch
@@ -376,4 +416,34 @@ def patch_nof_core(K, variant):
     def build_scheme_class(orig, cls, R3m, *a, **kw):
         return install(b0(orig, cls, R3m, *a, **kw), variant)
     K.build_scheme_class = build_scheme_class
+    kind, val = parse(variant)
+    if kind == "floor":
+        declare_floor(K, float(val))
+    return K
+
+
+FLOOR_OPTIONS = ("newton_tol", "piece_floor")
+
+
+def declare_floor(K, val):
+    """the floor variant's declared overrides (nof's FIX_2 mechanism, as hl_driver.declare_lock_overrides does for the
+    lock's start_tol): preset_switches / options_equal_plain_path skip exactly FLOOR_OPTIONS; arm_settings_live expects
+    o.newton_tol == THIS variant's floor (nothing else changed).  Smoke 30103980: the floor runs failed these checks"""
+    if getattr(K, "eq_floor_declared", None) is not None:
+        return K
+    d0, a0 = K.declared_overrides, K.arm_expect_check
+
+    def declared_overrides(arm, net):
+        return set(d0(arm, net)) | set(FLOOR_OPTIONS)
+
+    def arm_expect_check(arm, sch):
+        out = a0(arm, sch)
+        if "o.newton_tol" in out:
+            live = out["o.newton_tol"]["live"]
+            out["o.newton_tol"] = dict(live=live, want=val, ok=bool(live is not None and float(live) == val),
+                                       note="eq floor variant: want = the variant's floor")
+        return out
+    K.declared_overrides = declared_overrides
+    K.arm_expect_check = arm_expect_check
+    K.eq_floor_declared = val
     return K
