@@ -325,8 +325,9 @@ class Net(object):
         self.params, self.spec, self.meta, self.head = params, spec, meta, head
 
 
-def forward(net, smp, ops, cfg, arm="A", K=8, C=None, head_gate=False, cn_over_cp=None):
-    """phase 1: the loop, concrete.  Returns (tape, summary).  net None = plain HERM passes (the twin)"""
+def forward(net, smp, ops, cfg, arm="A", K=8, C=None, head_gate=False, cn_over_cp=None, force=False):
+    """phase 1: the loop, concrete.  Returns (tape, summary).  net None = plain HERM passes (the twin).  force: the
+    memory probe only -- stop / reject decisions are recorded but do not end the window (non-finite still does)"""
     import jax.numpy as jnp
     from eq_arms import gate_open
     C = C or scheme_constants()
@@ -384,7 +385,7 @@ def forward(net, smp, ops, cfg, arm="A", K=8, C=None, head_gate=False, cn_over_c
         act, why = ("stop", pre) if pre else _decide(k, nds, smp.nu, qs, smp.floor, smp.e_ref, smp.theta, smp.budget)
         ent.update(act=act, why=why)
         tape.append(ent)
-        if act in ("stop", "reject"):
+        if act in ("stop", "reject") and not force:
             end = act
             break
         u = u + D
