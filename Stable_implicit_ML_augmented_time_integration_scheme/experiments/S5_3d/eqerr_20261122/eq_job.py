@@ -47,7 +47,8 @@ FLOORS_NEW = ("3e-09", "3e-08", "3e-07", "3e-06")     # C1; 3e-10 = the lock
 STORED_SWEEP10 = (6, 8, 10, 14, 20, 23, 26, 29, 33, 46, 58, 65, 73, 92, 116, 130, 147, 184, 260, 520, 1040, 1470)
 
 
-ALL_TRACKS = ("T1d", "C1", "C5")
+ALL_TRACKS = ("T1d", "C1", "C5", "C2")
+C2_RUNGS = (290, 340, 420, 460)                      # C2 round 2: job X moved HERM at 1e-9 by 4.9-5.9 % (>= 2 %)
 
 
 def plan(tracks=ALL_TRACKS):
@@ -69,6 +70,9 @@ def plan(tracks=ALL_TRACKS):
             P.append(("C1", "herm_lock6", "herm", N))        # (deduplicated against T1d's when both tracks run)
         for m in ("1", "2"):
             P.append(("C5", "herm_lock6", "aa:" + m, N))
+    for N in C2_RUNGS:
+        for arm in ("herm_lock6", "hermes_lock6"):
+            P.append(("C2", arm, "herm", N))
     seen, out = set(), []
     for p in P:
         if p[0] in tracks and p[1:] not in seen:
