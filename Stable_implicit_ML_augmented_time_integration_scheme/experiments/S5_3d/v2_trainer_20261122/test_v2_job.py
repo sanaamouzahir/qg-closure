@@ -80,6 +80,22 @@ def main():
         rc, len(joined), os.path.exists(os.path.join(run, "done", "B_extra.json"))),
         rc == 0 and len(joined) == sum(len(v) for v in B.EXTRA_RUNGS.values())
         and os.path.exists(os.path.join(run, "done", "B_extra.json")))
+    # (e) main D26 packed arms: refused before arm A's B_index; then E, C, D, B in turn, each C0 then D0, resumable
+    armA = tempfile.mkdtemp()
+    try:
+        VJ.main(["arms", "--config", cfgp, "--run", run, "--census", "C", "--cn-json", "X", "--data-from", armA])
+        refused = False
+    except SystemExit:
+        refused = True
+    os.makedirs(os.path.join(armA, "done"))
+    open(os.path.join(armA, "done", "B_index.json"), "w").write("{}")
+    calls = []
+    VJ.phase = lambda a_, c_, p_: (calls.append((a_.arm, p_)) or (0, {}))
+    VJ.main(["arms", "--config", cfgp, "--run", run, "--census", "C", "--cn-json", "X", "--data-from", armA])
+    first = list(calls)
+    VJ.main(["arms", "--config", cfgp, "--run", run, "--census", "C", "--cn-json", "X", "--data-from", armA])
+    check("(e) arms: refused before B_index %s; order %s; resumed run repeats nothing %s" % (refused, first, calls == first),
+          refused and first == [(x, p_) for x in "ECDB" for p_ in ("C0", "D0")] and calls == first)
     print("%d failed" % NF[0])
     return NF[0]
 
