@@ -4,8 +4,8 @@ decide acceptance with a LITERAL return-code comparison -- `rc == 0`, `rc != 0`,
 `returncode == 0`, ... -- on a name that holds a return code (rc, rcs, ..._rc, rc_..., returncode).  A nof run's acceptance
 is hl_job.nof_accept(run_dir, rc) (rc 0 / 6 + the smoke rule).  Comparisons of return codes of processes that are NOT nof
 runs are allowed only through ALLOW below, one entry per (file, source line text) with its reason.
-NOT allowed (reported to main, 22 Nov): benign_v1/bn_herm.py 'if BOX["err"] and rc == 0' (a nof rc: misses rc 6) and
-benign_v1/bn_lock_run.py 'rc in (0, 6)' (nof's OK set as a literal).
+benign_v1's two nof-rc hits of 22 Nov were fixed by the A' lane (7a5f0e59: hook_error_rc via nof_accept); bn_herm.py's
+census-pinned line is allow-listed with that reason.
     python -B test_rc_accept.py [--only <dir>] [--list]       exit 1 on any violation (printed: file:line: text)"""
 import ast
 import os
@@ -69,6 +69,12 @@ ALLOW = {
         "test of the stage command's exit code",
     ('nn2_inloop1/benign_v1/test_bn_kh0101.py', 'check("(d) the case\'s 10 census rows \'ok\', steps > 0, rc 0", rc == 0 and len(r["case_rows"]) == 10 and all('):
         "test of the tables command's exit code",
+    ('nn2_inloop1/benign_v1/bn_herm.py', 'if BOX["err"] and rc == 0:'):
+        "census-pinned file (bytes frozen for the delivered censuses), superseded by bn_herm_guard.hook_error_rc (nof_accept; A' lane 7a5f0e59); audit: 0 hook errors in aprime_1 / khk6_1 / kh0101_1",
+    ('nn2_inloop1/benign_v1/bn_aprime.py', 'idn.append(dict(case=r["case"], N=r["N"], stored=src, identical=x.returncode == 0, rc=x.returncode,'):
+        "bn_c3cmp.py's identical-exit code, not a nof run",
+    ('nn2_inloop1/benign_v1/test_bn_aprime.py', 'check("(k) guarded entry: rc-6 run with a hook error -> 8", rc == 8)'):
+        "a test assertion on the guarded entry's own exit code",
 }
 
 
