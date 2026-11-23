@@ -158,12 +158,65 @@ def _dLT(ops, u, w, z):
     return jax.vjp(lambda uu: ops.jG(uu, w), u)[1](z)[0]
 
 
+def _horner_stages(h, cs, Lap):
+    """the values fed into each L application of _horner (in application order) and the result"""
+    out, st = cs[-1], []
+    for c in reversed(cs[:-1]):
+        st.append(out)
+        out = h * Lap(out) + c
+    return out, st
+
+
+def y_vjp(ops, C, S, h, u, eps, ybar):
+    """PIECEWISE (dy/du)^T ybar: the same derivative as jax.vjp of y_of, one f / L application at a time, so the peak is
+    ONE application's VJP residuals (smoke 30118759: the whole-y_of VJP held them all).  Horner reverse: for
+    out' = h L(u) o + c:  cbar += lam;  ubar += h (d/du [L(u) o])^T lam;  obar = h L(u)^T lam.  Then cH's linear
+    combination, J.f = (f(u + eps f) - f) / eps (eps a constant) and f's own VJP."""
+    import jax
+    import jax.numpy as jnp
+    Lap = lambda v: ops.jG(u, v)                                         # noqa: E731
+    un, um, uq, fn, fm, fq = S["u"], S["um"], S["uq"], S["f"], S["fm"], S["fq"]
+    fu = ops.f(u)
+    w = u + eps * fu if eps is not None else None
+    fw = ops.f(w) if eps is not None else None
+    Jfu = (fw - fu) * (1.0 / eps) if eps is not None else 0.0 * fu
+    cr = _comb([(C["P"], un, 1.0), (C["EW0"], fn, h), ([0.0] + C["EW0"], un, -1.0), (C["EWm1"], fm, h),
+                ([0.0] + C["EWm1"], um, -1.0), (C["EWm2"], fq, h), ([0.0] + C["EWm2"], uq, -1.0)])
+
+    def cH_of(fu_, u_, J_):
+        return _comb([(C["EW1"], fu_, h), ([0.0] + C["EW1"], u_, -1.0), (C["EWd"], J_, h * h), ([0.0] + C["EWd"], fu_, -h)])
+    cH = cH_of(fu, u, Jfu)
+    ubar = jnp.zeros_like(u)
+
+    def horner_back(cs, lam):
+        nonlocal ubar
+        _, st = _horner_stages(h, cs, Lap)
+        cbar = [None] * len(cs)
+        for j in range(len(st) - 1, -1, -1):             # application j produced out_(j+1) from st[j] and cs[-2 - j]
+            cbar[len(cs) - 2 - j] = lam
+            ubar = ubar + h * _dLT(ops, u, st[j], lam)
+            lam = h * jax.vjp(lambda v: ops.jG(u, v), st[j])[1](lam)[0]
+        cbar[-1] = lam
+        return cbar
+    horner_back(cr, ybar)                                # cr is u-free: only its L(u) dependence counts
+    cbar = horner_back(cH, ybar)
+    _, vjp_c = jax.vjp(cH_of, fu, u, Jfu)
+    fub, ub, Jb = vjp_c([jnp.zeros_like(u) if c is None else c for c in cbar])
+    ubar = ubar + ub
+    if eps is not None:
+        gw = jax.vjp(ops.f, w)[1](Jb * (1.0 / eps))[0]   # f(u + eps f(u)) / eps
+        ubar = ubar + gw
+        fub = fub + eps * gw - Jb * (1.0 / eps)
+    ubar = ubar + jax.vjp(ops.f, u)[1](fub)[0]
+    return ubar
+
+
 def phi_vjp(ops, C, S, h, u, tape, lam):
-    """(dPhi/du)^T lam at u (real lam); the solves' transposes on the host (module docstring)"""
+    """(dPhi/du)^T lam at u (real lam); the solves' transposes on the host (module docstring); y's part piecewise"""
     import jax
     import jax.numpy as jnp
     eps, w1, w2 = tape["eps"], tape["w1"], tape["w2"]
-    _, vjp_y = jax.vjp(lambda uu: y_of(ops, C, S, h, uu, eps), u)
+    vjp_y = lambda yb: (y_vjp(ops, C, S, h, u, eps, yb),)                # noqa: E731
     g1, g2, c1, c2 = C["G1"], C["G2"], C["C1"], C["C2"]
     mu1 = ops.solve_T(g1, u, c1 * lam, h)
     mu2 = ops.solve_T(g2.conjugate(), u, (2.0 * c2.conjugate()) * lam.astype(jnp.complex128), h)

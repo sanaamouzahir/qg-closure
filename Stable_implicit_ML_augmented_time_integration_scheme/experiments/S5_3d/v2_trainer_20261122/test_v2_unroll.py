@@ -2,6 +2,8 @@
 the 5-field toy of v2_toy).  python -B test_v2_unroll.py
  (a) phi_forward == rhem3.phi_increment (the scheme's own pass map, FD J.f, L at the iterate) to round-off
  (b) phi_vjp == jax.vjp of the fully traced pass map (dense jnp solves; complex pole included)
+ (b2) the piecewise y VJP (one f / L application at a time) == jax.vjp of the whole y_of: rel <= 1e-12 without the FD
+      J.f term; with it, within the FD cancellation round-off eps_mach / eps_FD
  (c) dot test: <lam, dPhi v> with dPhi v = v - A(v) of rhem3.pass_map_full (forward mode, an independent code path)
  (d) pass_inputs == ml3d.g7.features.pass_channels (target_norm) + il_net extra fields, and s
  (e) backward == jax.grad of a fully traced replay of the same tape (every loss term on), net and the head path
@@ -81,6 +83,19 @@ def main():
     g_ref = vj(lam)[0]
     g = U.phi_vjp(ops, C, S, H, u, tp, lam)
     check("(b) phi_vjp == jax.vjp of the traced map (rel %.2e)" % rel(g, g_ref), rel(g, g_ref) < 1e-10)
+    # (b2) the piecewise y VJP == jax.vjp of the whole y_of (the memory fix of smoke 30118759)
+    yb = jnp.asarray(np.random.default_rng(5).standard_normal(u.shape))
+    g_whole0 = jax.vjp(lambda uu: U.y_of(ops, C, S, H, uu, None), u)[1](yb)[0]
+    g_piece0 = U.y_vjp(ops, C, S, H, u, None, yb)
+    check("(b2) piecewise y VJP == whole-y_of jax.vjp WITHOUT the FD J.f term (rel %.2e <= 1e-12)"
+          % rel(g_piece0, g_whole0), rel(g_piece0, g_whole0) <= 1e-12)
+    g_whole = jax.vjp(lambda uu: U.y_of(ops, C, S, H, uu, tp["eps"]), u)[1](yb)[0]
+    g_piece = U.y_vjp(ops, C, S, H, u, tp["eps"], yb)
+    # with J.f = (f(u + eps f) - f) / eps both reverse sweeps cancel O(1/eps) terms: their round-off gap is bounded by
+    # eps_mach / eps_FD (~1.5e-8); two whole-y sweeps with the order of the two f VJPs swapped show the same scale
+    bound = 2.220446049250313e-16 / 1.4901161193847656e-08
+    check("(b2) with the FD J.f term: rel %.2e <= eps_mach / eps_FD = %.1e (FD cancellation round-off; no math change)"
+          % (rel(g_piece, g_whole), bound), rel(g_piece, g_whole) <= bound)
     # (c)
     v = jnp.asarray(np.random.default_rng(2).standard_normal(u.shape))
     _, _, A = sch.pass_map_full(S, H, u)

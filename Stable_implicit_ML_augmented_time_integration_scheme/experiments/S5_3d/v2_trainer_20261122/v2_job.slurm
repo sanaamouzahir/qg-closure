@@ -13,6 +13,8 @@
 # ONE job, ONE L40S, <= 9 processes (caps from each stage's smoke peak, cs9 check); every phase resumable (RUN/done);
 # requeue on USR1 (600 s before the limit) / TERM.  Env (sbatch --export): RUN (= -D), S5_CODE_ROOT, V2_TREE, CENSUS
 # (stage A' census/steps.csv, a scratch copy), CN_JSON (v2_scores cn output), EPOCHS (default 3), UNTIL (default D).
+# Two cards in this ONE job (main, 22 Nov; if 7 C-workers x peak > 0.9 card): sbatch --gres=gpu:l40s:2 and V2_NGPU=2
+# -> the C workers go round-robin over the two cards (CUDA_VISIBLE_DEVICES); stages B / D stay on card 0 (cs pool).
 set -u
 echo "== v2_job START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
 : "${RUN:?}" "${S5_CODE_ROOT:?}" "${V2_TREE:?}" "${CENSUS:?}" "${CN_JSON:?}"

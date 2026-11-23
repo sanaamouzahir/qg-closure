@@ -33,6 +33,7 @@ import v2_unroll as U  # noqa: E402  (sys.path: this tree first)
 HIST = ("u", "um", "uq", "f", "fm", "fq", "Jf")
 R_HIST = HIST
 WAIT_S = 3600.0
+WEIGHT_CAP = 1.0e12          # main 22 Nov: L_noharm's init mean ~4e-11 (absolute units, smoke 30118759) -> 1/mean ~2e10
 
 
 def say(m):
@@ -167,9 +168,14 @@ def unflat(v, like):
     return jax.tree_util.tree_unflatten(td, out)
 
 
+STOP = [None]
+
+
 def wait_for(p, timeout=WAIT_S):
     t0 = time.time()
     while not os.path.exists(p):
+        if STOP[0] and os.path.exists(STOP[0]):
+            raise SystemExit("v2_train: STOP file %s (the leader stopped the round)" % STOP[0])
         if time.time() - t0 > timeout:
             raise TimeoutError(p)
         time.sleep(0.2)
@@ -187,6 +193,7 @@ def worker(a, cfg):
     W = plan["workers"][a.wid]
     sync = os.path.join(a.out, "sync")
     os.makedirs(sync, exist_ok=True)
+    STOP[0] = os.path.join(a.out, "STOP.json")
     os.makedirs(os.path.join(a.out, "ckpt"), exist_ok=True)
     nw = int(plan["nw"])
     leader = a.wid == 0
@@ -236,13 +243,17 @@ def worker(a, cfg):
                     T[t] += c["tot"][t]
                     N[t] += c["cnt"][t]
             mean = {t: (T[t] / N[t] if N[t] else 0.0) for t in TERMS}
-            wts = {t: (1.0 / mean[t] if mean[t] > 0 else 1.0) for t in U.LOSS_TERMS}
+            wts = {t: (min(1.0 / mean[t], WEIGHT_CAP) if mean[t] > 0 else 1.0) for t in U.LOSS_TERMS}
             if "L_rho" in TERMS:                         # arm B: w L_rho ~ L_E at init, in the weighted units (eq_arms)
                 wts["L_rho"] = wts["L_E"] * EA.calibrate(mean["L_E"], mean["L_rho"])
             wjson(wpath, dict(weights=wts, mean_at_init=mean, samples=N,
                               rule="each term's SELECT mean at the initial net -> weight 1/mean (rulings v2 3); a term "
                                    "that is 0 on SELECT at init keeps weight 1 (flagged)",
-                              zero_terms=[t for t in U.LOSS_TERMS if not mean[t] > 0], arm=plan["arm"]))
+                              zero_terms=[t for t in U.LOSS_TERMS if not mean[t] > 0], arm=plan["arm"],
+                              capped_terms=[t for t in U.LOSS_TERMS if mean[t] > 0 and 1.0 / mean[t] > WEIGHT_CAP],
+                              weight_cap=WEIGHT_CAP,
+                              cap_rule="a term whose SELECT mean at init is > 0 gets 1/mean, capped at WEIGHT_CAP (main, "
+                                       "22 Nov: a ~0 term must not be blown up); a term that is exactly 0 keeps 1"))
         wait_for(wpath)
     weights = json.load(open(wpath))["weights"]
     if EA.ARMS[plan["arm"]].get("noharm_mu_factor", 1.0) != 1.0:
@@ -284,7 +295,8 @@ def worker(a, cfg):
                     gH = jax.tree_util.tree_map(lambda x: x * 0.0, net.head)
                 g = flat((gP, gH))
                 info.update(n=1, terms=dict(terms, L_head=hl), rid=r["rid"], passes=summ["n"],
-                            net_passes=summ["net_passes"])
+                            net_passes=summ["net_passes"], peak_bytes=U.device_peak_bytes(),
+                            card=os.environ.get("CUDA_VISIBLE_DEVICES", "0"))
             except Exception as ex:                      # noqa: BLE001  recorded; the update skips this worker
                 info.update(error="%s: %s" % (type(ex).__name__, str(ex)[:300]), rid=r["rid"])
                 g = np.zeros_like(pv)
@@ -304,6 +316,18 @@ def worker(a, cfg):
                 if inf.get("n"):
                     G += z["g"]
                     n_ok += 1
+            if t == t0 and t == 0:                       # the round's memory smoke: every worker on ONE card
+                pk = [i.get("peak_bytes") or 0 for i in infos]
+                lim = float(cfg["job"]["card_frac"]) * float(cfg["job"]["card_gb"]) * 1024.0 ** 3
+                per = {}
+                for i, x in zip(infos, pk):
+                    per[str(i.get("card", "0"))] = per.get(str(i.get("card", "0")), 0) + x
+                mem = dict(peaks_gb=[x / 1024.0 ** 3 for x in pk], per_card_gb={k: v / 1024.0 ** 3 for k, v in per.items()},
+                           limit_gb=lim / 1024.0 ** 3, K=plan["K"], workers=nw, ok=all(v <= lim for v in per.values()))
+                wjson(os.path.join(a.out, "memory_first_update.json"), mem)
+                if not mem["ok"]:
+                    wjson(STOP[0], dict(why="memory: sum of worker peaks over card_frac x card", **mem))
+                    raise SystemExit(6)
             skipped = n_ok == 0 or not np.all(np.isfinite(G))
             if not skipped:
                 G /= n_ok

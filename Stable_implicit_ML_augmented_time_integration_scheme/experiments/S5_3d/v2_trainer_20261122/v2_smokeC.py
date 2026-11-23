@@ -140,6 +140,7 @@ def main(argv=None):
     import v2_stageb as SB
     out["checks"]["C4_ustar"] = dict(ui, ok=ust is not None and SB.label_ok(ui),
                                      rule="v2_stageb.label_ok (n2d3: Picard 1e-12, Newton 1e-11)")
+    from v2_guard import scheme_guarded                  # (smoke 30118759: C4b ran before this name was bound)
     # C4b (NON-gating, main D21): the same Newton with the EXACT jax J.f (n2d3's newton_exact switch: sch._fcache None,
     # jf 'exact'); its own residual on the exact-J.f map -> could stage B meet R8's 1e-12 literally?
     try:

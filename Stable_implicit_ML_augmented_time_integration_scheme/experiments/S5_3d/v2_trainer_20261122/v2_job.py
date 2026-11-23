@@ -12,6 +12,7 @@ RUN/done; a phase whose marker exists is skipped on requeue), each stage opening
                gen --net), packed -> RUN/data_r<r+1>
     D          v2_eval all --phase D on the checkpoints of the last round (stage10, smoke incl. the head-closed == HERM
                identity, the SELECT ladder, priced) -> HL/report/v2_runs_D.csv  (scores: v2_scores.py select, CPU)
+    S0         the stage-C smoke (v2_smokeC) on this tree first: C1-C6 + C4b; rc != 0 stops the job
 Stage E is a separate job after the net is frozen (v2_eval --phase E refuses without FROZEN.json).
     python -B v2_job.py <phase> --config CFG --run RUN --census STEPS_CSV --a-prime A'_RUN [--arm A] [--epochs n]"""
 import argparse
@@ -31,7 +32,7 @@ for _d in (os.path.join(S5, "nn2_inloop1", "cs16"), os.path.join(S5, "hermlocked
     if _d not in sys.path:
         sys.path.insert(1, _d)
 PY = sys.executable
-PHASES = ("B_extra", "B_select", "B_smoke", "B_gen", "B_index", "C0", "L1", "C1", "L2", "C2", "D")
+PHASES = ("S0", "B_extra", "B_select", "B_smoke", "B_gen", "B_index", "C0", "L1", "C1", "L2", "C2", "D")
 
 
 def say(m):
@@ -95,6 +96,16 @@ def last_ckpt(run, r):
 def phase(a, cfg, p):
     import v2_stageb as B
     data0 = os.path.join(a.run, "data_r0")
+    if p == "S0":                                       # the stage-C smoke again on THIS tree (piecewise VJP, C4b)
+        out = os.path.join(a.run, "smokeC")
+        rc = subprocess.call([PY, "-B", os.path.join(CODE, "v2_smokeC.py"), "--config", a.config, "--case",
+                              "TGVk0p2_64", "--N", "147", "--step", "6", "--max-steps", "10", "--out", out], cwd=SI,
+                             env=env_of(cfg, "TGVk0p2_64"), stdout=open(os.path.join(a.run, "log", "S0.log"), "a"),
+                             stderr=subprocess.STDOUT)
+        res = json.load(open(os.path.join(out, "smoke_C.json")))
+        return rc, dict(rc=rc, K_largest_feasible=res.get("K_largest_feasible"), failed=res.get("failed"),
+                        C4b=(res.get("checks") or {}).get("C4b_exact_jf_newton"),
+                        peaks=[(r["K"], r["peak_gb"]) for r in ((res.get("checks") or {}).get("C5_unroll") or {}).get("runs", [])])
     if p == "B_extra":                                  # v1 7.5 add rungs (cells under 100 distinct steps)
         root = os.path.join(a.run, "extra", "runs")
         procs = [(c, N, subprocess.Popen(cmd, cwd=SI, env=env_of(cfg, c),
@@ -134,8 +145,10 @@ def phase(a, cfg, p):
             if rc:
                 return rc, dict(why="prep")
         plan = json.load(open(os.path.join(out, "plan.json")))
+        ngpu = int(os.environ.get("V2_NGPU", "1"))          # workers round-robin over the job's cards (one job)
         ps = [subprocess.Popen(base + ["worker", "--config", a.config, "--out", out, "--wid", str(w)], cwd=SI,
-                               env=env_of(cfg, plan["workers"][w]["case"]),
+                               env=dict(env_of(cfg, plan["workers"][w]["case"]),
+                                        **({"CUDA_VISIBLE_DEVICES": str(w % ngpu)} if ngpu > 1 else {})),
                                stdout=open(os.path.join(out, "worker_%d.log" % w), "a"), stderr=subprocess.STDOUT)
               for w in range(plan["nw"])]
         rcs = [p_.wait() for p_ in ps]
