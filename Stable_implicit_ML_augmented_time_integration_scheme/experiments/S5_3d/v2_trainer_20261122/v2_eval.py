@@ -35,13 +35,15 @@ import hl_job as J  # noqa: E402
 import hl_job8 as J8  # noqa: E402
 import hl_job10 as J10  # noqa: E402
 
-ARM = "herm_lock6"                                          # the scheme build: plain lock6; v2_passes adds the net
+ARM = "herm_lock6"
+HERM_ROOT = os.environ.get("V2_HERM_ROOT", "/orcd/scratch/orcd/010/sanaamz/hermlocked3d")   # the stored sweep10 lock runs                                          # the scheme build: plain lock6; v2_passes adds the net
 SMOKE_STEPS = 3
 COLS = ("phase", "tag", "net", "net_sha256", "case", "N", "ok", "nof", "C", "err_rel_l2", "err_scheme_norm", "dt",
         "counted_steps", "passes_total", "passes_accepted_full", "passes_rejected_attempts", "passes_pieces",
         "full_steps_accepted", "full_rejected_rate", "full_rejected_exit_rule", "steps_fell_back", "net_calls", "C_net",
         "C_rejected_attempts", "C_pieces", "max_passes_full_attempt", "v2_net_calls", "v2_gate_closed", "v2_phi_pre",
-        "v2_g6_closed", "v2_head_declined", "cn_over_cp", "section10_failed", "missing", "run")
+        "v2_g6_closed", "v2_head_declined", "cn_over_cp", "P_acc", "n_steps_both_accept", "net_calls_known", "herm_dir",
+        "P_acc_error", "section10_failed", "missing", "run")
 
 
 def cfg_of(path):
@@ -201,6 +203,13 @@ def price(a, cfg):
                 row[c] = rr[c]
         for k, v in ((ev.get("v2_cnt") or {}).items()):
             row["v2_" + k] = v
+        hd = os.path.join(HERM_ROOT, "sweep10", "runs10", ARM, case, "N%04d" % int(N), "plain")
+        if os.path.isdir(hd) and ev.get("cn_over_cp") is not None:
+            try:
+                import v2_pacc as PA
+                row.update(PA.pacc(hd, d, float(ev["cn_over_cp"]), cfg["classes_alt17"]), herm_dir=hd)
+            except Exception as ex:                             # noqa: BLE001  recorded
+                row["P_acc_error"] = "%s: %s" % (type(ex).__name__, str(ex)[:200])
         rows.append(row)
     os.makedirs(os.path.join(a.hl, "report"), exist_ok=True)
     p = os.path.join(a.hl, "report", "v2_runs_%s.csv" % a.phase)
