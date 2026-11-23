@@ -323,7 +323,9 @@ def patch_nof_core(K, variant):
     def build_scheme_class(orig, cls, R3m, *aa, **kw):
         return install(b0(orig, cls, R3m, *aa, **kw), variant)
     K.build_scheme_class = build_scheme_class
-    return K
+    if parse(variant)[1].get("aa"):                      # job 30222448 smoke: the Anderson-based kinds set aa_depth /
+        EP.declare_aa(K)                                 # aa_mix, which nof's options_equal_plain_path check must be
+    return K                                             # told (eq_passes.declare_aa, the equal-error lane's fix I5)
 
 
 __all__ = ["parse", "tag", "install", "patch_nof_core", "make", "summary", "Recorder", "NN1Guess", "KINDS", "math"]

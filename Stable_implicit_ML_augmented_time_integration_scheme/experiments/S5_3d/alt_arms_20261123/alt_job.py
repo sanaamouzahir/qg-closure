@@ -16,7 +16,7 @@ Track F (arm F, the starting-guess net; approved by Sanaa 23 Nov):
   train   alt_train: kinds F (no memory) and Fm (with the measured previous-step error as input), seeds 0 and 1, from
           scratch, in parallel; per kind the kept seed = the lowest SELECT loss; kill rule SELECT median f < 1.5
   eval    every kind alive: nn1:K on the dense ladder; the best kind also on top of Anderson (aa_nn1:1:K, aa_nn1:2:K)
-Steps (done markers in HL/done; resumable on requeue):  stage10 -> smoke (every variant kind 6 steps; rec == HERM bit
+Steps (done markers in HL/done; resumable on requeue):  stage10 -> smoke (every variant kind 3 steps; rec == HERM bit
 for bit; records -> a 2-epoch training -> the trained smoke nets run; STOP on any failure) -> runs1 (H + gen, packed
 from the measured smoke peak, <= 9 processes) -> train -> runs2 -> price (report/alt_runs.csv).
     python -B alt_job.py all --hl HL [--run1 RUN1 --run7 RUN7 --tracks H,F]
@@ -59,7 +59,7 @@ H_ORACLE = tuple("aa_u0:%d:%g" % (m, f) for m in (1, 2) for f in (2, 4, 10))
 ALL_TRACKS = ("H", "F")
 KINDS = ("F", "Fm")
 SEEDS = (0, 1)
-SMOKE_STEPS = 6
+SMOKE_STEPS = J.SMOKE_STEPS                           # 3: the step count nof's step-limited record check expects
 SMOKE_N = 184
 SMOKE_KH = ("KHk0p0336_64", 320)
 EPOCHS = int(os.environ.get("ALT_EPOCHS", "30"))
@@ -241,8 +241,10 @@ def smoke_f(a, res, peaks):
     xk = _smoke_run(a, SMOKE_KH[0], vs, SMOKE_KH[1], rec_env(a.hl, sd, "fit", *SMOKE_KH, budget=False), res, peaks)
     nrec = [(x.get("alt") or {}).get("records", 0) for x in (xs, xk)]
     try:                                                 # the recorder leaves no trace: rec == HERM bit for bit
-        idr = J.identity_compare(run_dir(a.hl, "smoke", SELECT, "herm", SMOKE_N, True),
-                                 run_dir(a.hl, "smoke", SELECT, vs, SMOKE_N, True))
+        da = run_dir(a.hl, "smoke", SELECT, "herm", SMOKE_N, True)
+        db = run_dir(a.hl, "smoke", SELECT, vs, SMOKE_N, True)   # step-limited rows hold no error at T: the equal-error
+        idr = EJ.smoke_errT_absent(J.identity_compare(da, db), J.rjson(os.path.join(da, "row.json"), {}) or {},
+                                   J.rjson(os.path.join(db, "row.json"), {}) or {})   # lane's fix I4 (job 30106806)
     except Exception as ex:                                         # noqa: BLE001
         idr = dict(ok=False, why="%s: %s" % (type(ex).__name__, ex))
     res.update(rec_identity=idr, smoke_records=nrec)

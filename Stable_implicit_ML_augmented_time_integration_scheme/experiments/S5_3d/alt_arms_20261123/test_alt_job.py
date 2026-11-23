@@ -112,6 +112,21 @@ def main():
                   and sch.v3cnt.get("r4_exit_tests", 0) > 0 and sm["cnt"]["used"] > 0 and bool(json.dumps(sm)))
         finally:
             HL.patch_nof_core = hl0
+        # (c2) job 30222448: the Anderson-based kinds declare aa_depth / aa_mix to nof's option check; the others nothing
+        got = {}
+        for v in ("aa_u0mem:2", "aa_u0:2:4", "aa_nn1:1:Fm", "aa:3", "u0mem:1", "rec:1:3", "nn1:F"):
+            K = types.SimpleNamespace(declared_overrides=lambda arm, net: {"start_tol"}, build_scheme_class=None,
+                                      arm_expect_check=lambda arm, sch: {})
+            AP.patch_nof_core(K, v)
+            got[v] = sorted(K.declared_overrides("a", 0))
+        check("(c2) declared option overrides: %s" % got,
+              all(got[v] == ["aa_depth", "aa_mix", "start_tol"] for v in ("aa_u0mem:2", "aa_u0:2:4", "aa_nn1:1:Fm", "aa:3"))
+              and all(got[v] == ["start_tol"] for v in ("u0mem:1", "rec:1:3", "nn1:F")))
+        ra = dict(a=1)
+        idr = AJ.EJ.smoke_errT_absent(dict(ok=False, passes=dict(identical=True), err_T_rel_l2=dict(identical=False),
+                                           err_T_scheme_norm=dict(identical=False)), ra, ra)
+        check("(c2) step-limited identity: error at T absent in both rows counts as identical (%s); AJ smoke steps %d" % (
+            idr["ok"], AJ.SMOKE_STEPS), idr["ok"] and AJ.SMOKE_STEPS == AJ.J.SMOKE_STEPS)
         # (d)
         mod = os.path.join(tmp, "models")
         res = {("F", 0): dict(ok=True, select_loss=-0.2, killed=True, f=dict(median=1.2)),

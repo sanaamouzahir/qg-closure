@@ -96,7 +96,8 @@ def run(tracks, **kw):
     os.environ["RUN_TREE_COMMIT"] = "testtree"
     J10.stage10, AJ.subprocess.call, AJ.subprocess.Popen = w.stage10, w.call, w.popen
     J8.checks_of, AJ._pool = w.checks_of, w.pool
-    J.identity_compare = lambda a, b: dict(ok=w.identity_ok, why="" if w.identity_ok else "passes.csv differs")
+    J.identity_compare = lambda a, b: dict(ok=w.identity_ok, why="" if w.identity_ok else "passes.csv differs",
+                                           passes=dict(identical=w.identity_ok))
     J.nof_accept = lambda d, rc: (True, "rc 6")
     try:
         a = types.SimpleNamespace(hl=hl, run1="RUN1", run7="RUN7", tracks=tuple(tracks))
