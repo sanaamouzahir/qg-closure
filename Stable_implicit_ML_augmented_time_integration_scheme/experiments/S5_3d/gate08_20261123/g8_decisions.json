@@ -1,0 +1,56 @@
+{
+ "_doc": "gate replay lane (23 Nov) judgment calls: conservative reading, alternative named. Branch gate08-replay-20261123, base ec86837e (alt-arms-20261123).",
+ "direction": [
+  "Sanaa 23 Nov (reviewer's analysis forwarded by main): replay the CURRENT net, no training, with (i) gate at q >= 0.8, (ii) the same + net off for the rest of the step after one harmful pass, (iii) the current gate as a control that must reproduce the delivered HERMES rows."
+ ],
+ "decisions": [
+  {
+   "id": "G1",
+   "what": "the gate limit acts in full-step attempts AND fallback pieces (one production option, pass_gate, read by the one net decision rhem3 _v3_net)",
+   "why": "the delivered arm uses one limit for both; the reviewer's table has harmful low-rate calls in both",
+   "alternative": "0.8 on full steps only, pieces at the delivered 0.2"
+  },
+  {
+   "id": "G2",
+   "what": "'q >= 0.8' is run as the production test min(1, q_gate) > 0.8: strict, and passes with q_gate >= 1 stay open (the delivered arm has no upper limit: il_gen_nocap)",
+   "why": "no new test is written; equality at exactly 0.8 has measure zero",
+   "alternative": "add an upper limit (rhem5 il_gate_full_max / il_gate_piece_max)"
+  },
+  {
+   "id": "G3",
+   "what": "harmful pass = rho_hat > 1 with rho_hat = |d_(k+1)| / (q_gate,k |d_k|) (t1_records.t1b, same formula); it is known at pass k+1; the latch holds to the end of that macro step, fallback pieces included, and is re-armed at the entry of every step",
+   "why": "the instruction: define it from the existing rho_hat measurement; two scalars the loop already holds, no vector work, nothing charged",
+   "alternative": "threshold at the break-even rho q^(1 + c_n/c_p) instead of 1; latch for the full-step attempt only"
+  },
+  {
+   "id": "G4",
+   "what": "the option pass_gate is set around each net decision and restored (live value stays the delivered 0.2)",
+   "why": "every production check of the HERMES arm (il_gen arm checks, nof preset / option checks) runs unchanged; the recorder's gate_open column keeps meaning 'the delivered gate is open', so suppressed calls are countable",
+   "alternative": "set the option once and declare it (the floor variant's mechanism)"
+  },
+  {
+   "id": "G5",
+   "what": "rungs 116 130 147 184 220 260 290 310 340 368 420 460 520 (13 of the dense ladder's 29); locked HERM is run again at each",
+   "why": "below 116 plain HERM accepts no full step and every run costs 1.5-2.7 x the N 260 run (never on an envelope); above 520 even the delivered gate never opens; the HERM reruns give the matched steps of P_acc inside one folder",
+   "alternative": "the full 29-rung ladder (about 2.3 x the runs)"
+  },
+  {
+   "id": "G6",
+   "what": "P_acc: c_n = the run's priced net cost per call, c_p = this job's HERM cost per pass at the same rung; steps = both arms accept on the first full attempt (v2_pacc, unchanged)",
+   "why": "t1_records.p_acc's rule; same caveat (same step index, not identical u_n)",
+   "alternative": "-"
+  },
+  {
+   "id": "G7",
+   "what": "control tolerance against the delivered HERMES rows: net calls, fallback steps, accepted full steps, counted steps equal; cost within 1e-12 relative; errors within 1e-9 relative",
+   "why": "the 22 Nov HERM reruns reproduced the stored costs exactly and the errors to 5e-16",
+   "alternative": "-"
+  },
+  {
+   "id": "G8",
+   "what": "envelope of a gate variant = its own 13 runs + HERM's runs above N 520; envelope of the control = its own runs + the delivered HERMES runs elsewhere",
+   "why": "nothing is assumed about a 0.8 gate on the coarse rungs; above 520 delivered HERMES is HERM bit for bit",
+   "alternative": "own runs only"
+  }
+ ]
+}
