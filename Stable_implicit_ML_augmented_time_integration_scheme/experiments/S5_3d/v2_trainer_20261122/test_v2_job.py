@@ -1,0 +1,64 @@
+"""test_v2_job.py -- v2_job phase logic on the REAL v2_job / hl_job / bn_lock_run modules (subprocess and the census
+builders stubbed; no solver): (a) B_extra accepts nof's production rc 6 (job 30122459 stopped on it) and does not rerun a
+complete run; (b) a run folder whose rc is 3 stops the phase (rc 5); (c) per-round epochs '2,1,1'.
+    python -B test_v2_job.py"""
+import argparse
+import json
+import os
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import v2_job as VJ  # noqa: E402
+import v2_stageb as B  # noqa: E402
+import bn_lock_run as BL  # noqa: E402
+NF = [0]
+
+
+def check(name, cond):
+    print("%s %s" % ("PASS" if cond else "FAIL", name), flush=True)
+    if not cond:
+        NF[0] += 1
+
+
+def main():
+    run = tempfile.mkdtemp()
+    os.makedirs(os.path.join(run, "log"))
+    root = os.path.join(run, "extra", "runs")
+    cfg = json.load(open(os.path.join(os.path.dirname(HERE), "nn2_inloop1", "benign_v1", "bn_config_v2.json")))
+    cmds = [("TGVL_64", 126, ["x"]), ("KHr_64", 186, ["y"])]
+    B.extra_cmds = lambda c, r: cmds
+    B.extra_tables = lambda c, r, o: os.path.join(o, "steps.csv")
+    B.merge_census = lambda a_, e_, o_: (10, 2)
+    VJ.env_of = lambda c, case: {}
+    launched = []
+
+    class P(object):
+        def __init__(self, cmd, **kw):
+            launched.append(cmd)
+
+        def wait(self):
+            return 6
+    VJ.subprocess.Popen = P
+
+    def summary(rc):
+        for c, N, _ in cmds:
+            d = BL.run_dir(root, c, N, False)
+            os.makedirs(d, exist_ok=True)
+            json.dump(dict(rc=rc), open(os.path.join(d, "summary.json"), "w"))
+    a = argparse.Namespace(run=run, config="CFG", census="C", arm="A", epochs="2,1,1")
+    summary(6)
+    rc, rec = VJ.phase(a, cfg, "B_extra")
+    check("(a) rc 6 runs accepted, none relaunched: rc %s, launched %d" % (rc, len(launched)), rc == 0 and not launched)
+    summary(3)
+    rc, rec = VJ.phase(a, cfg, "B_extra")
+    check("(b) an rc-3 run stops the phase: rc %s (relaunched %d)" % (rc, len(launched)), rc == 5 and len(launched) == 2)
+    check("(c) epochs per round 2,1,1", [VJ.epochs_of(a, r) for r in range(3)] == [2, 1, 1])
+    print("%d failed" % NF[0])
+    return NF[0]
+
+
+if __name__ == "__main__":
+    sys.exit(1 if main() else 0)

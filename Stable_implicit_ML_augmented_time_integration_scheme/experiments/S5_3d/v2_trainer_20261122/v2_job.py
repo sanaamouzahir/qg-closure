@@ -114,16 +114,22 @@ def phase(a, cfg, p):
                         C4b=(res.get("checks") or {}).get("C4b_exact_jf_newton"),
                         peaks=[(r["K"], r["peak_gb"]) for r in ((res.get("checks") or {}).get("C5_unroll") or {}).get("runs", [])])
     if p == "B_extra":                                  # v1 7.5 add rungs (cells under 100 distinct steps)
+        import hl_job as J
+        import bn_lock_run as BL
         root = os.path.join(a.run, "extra", "runs")
+        cmds = B.extra_cmds(dict(cfg, _path=a.config), root)
+        # a run already complete (nof's own acceptance: rc 0 / 6, hl_job.nof_accept) is not rerun (requeue / resubmit)
+        todo = [(c, N, cmd) for c, N, cmd in cmds if not J.nof_accept(BL.run_dir(root, c, N, False), None)[0]]
         procs = [(c, N, subprocess.Popen(cmd, cwd=SI, env=env_of(cfg, c),
                                          stdout=open(os.path.join(a.run, "log", "extra_%s_N%04d.log" % (c, N)), "a"),
-                                         stderr=subprocess.STDOUT)) for c, N, cmd in B.extra_cmds(dict(cfg, _path=a.config), root)]
+                                         stderr=subprocess.STDOUT)) for c, N, cmd in todo]
         rcs = {"%s_N%d" % (c, N): pr.wait() for c, N, pr in procs}
-        if any(rc not in (0, 5) for rc in rcs.values()):
-            return 5, dict(rcs=rcs)
+        acc = {"%s_N%d" % (c, N): J.nof_accept(BL.run_dir(root, c, N, False), None) for c, N, _ in cmds}
+        if not all(ok for ok, _ in acc.values()):      # job 30122459: rc 6 is nof's production OK (my gate took 0 / 5)
+            return 5, dict(rcs=rcs, accept=acc)
         ex = B.extra_tables(cfg, root, os.path.join(a.run, "extra"))
         na, ne = B.merge_census(a.census, ex, os.path.join(a.run, "census_v2_steps.csv"))
-        return 0, dict(rcs=rcs, a_prime_rows=na, extra_rows=ne, extra=B.EXTRA_RUNGS)
+        return 0, dict(rcs=rcs, accept=acc, a_prime_rows=na, extra_rows=ne, extra=B.EXTRA_RUNGS)
     a.census_v2 = os.path.join(a.run, "census_v2_steps.csv")
     if p == "B_select":
         sel, ps, flags = B.select(dict(cfg, _path=a.config), a.census_v2, os.path.join(a.run, "sel"))
