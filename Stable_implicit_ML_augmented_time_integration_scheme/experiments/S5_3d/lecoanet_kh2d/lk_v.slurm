@@ -1,0 +1,84 @@
+#!/bin/bash
+#SBATCH -p mit_normal_gpu
+#SBATCH --gres=gpu:l40s:1
+#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512
+#SBATCH -c 16
+#SBATCH --mem=160G
+#SBATCH --time=06:00:00
+#SBATCH --requeue
+#SBATCH --signal=B:USR1@600
+#SBATCH -J lk_V
+#SBATCH --open-mode=append
+# lk_v.slurm -- PHASE V of the Lecoanet 2-D KH lane (lk_valid.py): the hard validation gate.  ONE job, ONE L40S, the
+# independent runs as parallel processes (fractions from the smoke peaks, sum <= 0.9 card, <= 9 processes).  Resumable:
+# phases by RUN/done/phase_<p>.json, RK3 tasks by checkpoints (15 min + outputs + TERM), HERM tasks rerun from t 0.
+# USR1 (600 s before the limit) / TERM -> children checkpoint and stop, the job requeues itself.  No afterok chains.
+#   stage (CPU) -> smoke (each task alone, 5 steps) -> runs (pool) -> compare (CPU) -> RUN/V_VERDICT.json + deliverable
+# compare exits 0 = V PASSED, 5 = V FAILED (the sweep job then refuses to start).
+# Header / stop path / pool trace / L40S + GPU smoke = kc_job.slurm's.  Env (sbatch --export): RUN (a NEW scratch
+# folder), S5_CODE_ROOT (the deployed tree), LK_TREE (its full commit), LK_REF (lk_dl.slurm's folder, prep.json ok).
+set -u
+echo "== lk_V START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
+: "${RUN:?}" "${S5_CODE_ROOT:?}" "${LK_TREE:?}" "${LK_REF:?}"
+K=$S5_CODE_ROOT/experiments/S5_3d/lecoanet_kh2d
+W=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/wp16
+R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
+PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
+export LK_TREE LK_REF
+export IL2_ROOT=/orcd/scratch/orcd/010/sanaamz/inloop1/round2
+export IL_DATA_ROOT=$RUN/il_data
+mkdir -p $RUN/done $RUN/log $RUN/checks
+CH=""
+stop_requeue() {
+  echo "== $1 $(date): stop + requeue"; trap '' USR1 TERM
+  for p in $CH; do kill -TERM $p 2>/dev/null; done
+  for i in $(seq 240); do alive=0; for p in $CH; do kill -0 $p 2>/dev/null && alive=1; done; [ $alive = 0 ] && break; sleep 1; done
+  echo "== stopped after ${i}s $(date)"
+  scontrol requeue $SLURM_JOB_ID 2>/dev/null || echo "== requeue refused (already requeued by the scheduler?)"; exit 0
+}
+trap 'stop_requeue USR1' USR1
+trap 'stop_requeue TERM' TERM
+[ "$(head -1 $S5_CODE_ROOT/COMMIT.txt)" = "commit $LK_TREE" ] || { echo "== STOP: tree != LK_TREE"; exit 2; }
+if [ ! -f $RUN/TREE_lk.txt ]; then
+  echo "$LK_TREE" > $RUN/TREE_lk.txt
+  ( cd $S5_CODE_ROOT && sha256sum $(grep -v "^#" $K/lk_code_files.txt) ) > $RUN/CODE_SHA256_lk.txt || { echo "== STOP: code list"; exit 2; }
+fi
+[ "$LK_TREE" = "$(cat $RUN/TREE_lk.txt)" ] || { echo "== STOP: tree $LK_TREE != TREE_lk.txt"; exit 2; }
+( cd $S5_CODE_ROOT && sha256sum -c --quiet $RUN/CODE_SHA256_lk.txt ) || { echo "== STOP: deployed code sha"; exit 2; }
+. $R2/il2_env.sh
+unset G10P_PRICE_ROOT LTJ_CASE_ROOT LTJ_JOB G10P_SRC_OUT G10P_SRC_WORK HL_PRICE_TABLE NOF_G10_ROWS FOC_LASTFIELD
+unset LTJ_DUMP LTJ_MON CS_SPIN_OVERRIDE CS_PROBE BN_FINAL_MARK BN_KHK_FRESH_DIR LK_TEST_SCALE LK_TEST_TOUT LK_TEST_NO_OPTS
+export JAX_COMPILATION_CACHE_DIR=$RUN/jax_cache RCS_NO_POOL=1
+unset IL_FAULT_LOG IL_FAULT_EVERY                       # watchdog OFF (17 Nov incident)
+export PYTHONFAULTHANDLER=1
+echo "lk_V tree $LK_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} $(date)" >> $RUN/log/provenance.txt
+$PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --maxdepth 3 || { echo "== STOP: pool"; exit 2; }
+case "$LK_REF" in /orcd/pool*) echo "== STOP: LK_REF on the pool"; exit 2 ;; esac
+nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee $RUN/log/gpu_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt | grep -q L40S \
+    || { echo "== STOP: no L40S"; exit 3; }
+XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.05 $PY -B $W/wp_smoke.py || { echo "== STOP: GPU smoke"; exit 3; }
+cd $S5_CODE_ROOT
+( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader >> $RUN/log/gpu_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null
+    nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader >> $RUN/log/gpu_apps_${SLURM_JOB_ID:-x}.txt 2>/dev/null
+    sleep 30; done ) &
+MONP=$!
+ok() { [ -f $RUN/done/phase_$1.json ] && grep -q '"ok": true' $RUN/done/phase_$1.json; }
+step() {
+  local n=$1; shift
+  "$@" >> $RUN/log/$n.log 2>&1 &
+  CH=$!; wait $CH; local rc=$?; CH=""
+  echo "== $n rc $rc $(date)"; return $rc
+}
+stop() { echo "== STOP: $1"; kill $MONP 2>/dev/null; exit $2; }
+J=$K/lk_valid.py
+if ! ok stage; then JAX_PLATFORMS=cpu step stage $PY -B $J stage --out $RUN || stop "stage refused ($RUN/checks/stage.json)" 2; fi
+if ! ok smoke; then step smoke $PY -B $J smoke --out $RUN || stop "smoke failed ($RUN/done/smoke.json): no runs" 3; fi
+if ! ok runs; then
+  step runs $PY -B $J runs --out $RUN; rc=$?
+  [ $rc = 75 ] && stop_requeue "a child stopped on TERM"
+fi
+if ok runs && ! ok compare; then
+  JAX_PLATFORMS=cpu step compare $PY -B $J compare --out $RUN; echo "== compare rc $? (0 = V PASSED, 5 = V FAILED)"
+fi
+kill $MONP 2>/dev/null
+echo "== lk_V END $(date): verdict $RUN/V_VERDICT.json, deliverable $RUN/deliver/"
