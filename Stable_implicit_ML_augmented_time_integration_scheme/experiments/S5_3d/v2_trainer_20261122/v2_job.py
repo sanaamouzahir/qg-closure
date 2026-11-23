@@ -87,6 +87,12 @@ def pack(a, cfg, data, rnd=0, net=None, cn=None, label="gen"):
     return cs.run_dag(a.run, tasks, min(nproc, 9), "v2 %s, %d tasks" % (label, len(tasks)))
 
 
+def epochs_of(a, r):
+    """per-round epochs: rounds 1-2 train on 2x / 3x the records (smoke 30118759: ~6.3 s per K 8 sample alone)"""
+    e = [int(x) for x in str(a.epochs).split(",")]
+    return e[min(r, len(e) - 1)]
+
+
 def last_ckpt(run, r):
     d = os.path.join(run, "train_r%d" % r, "ckpt")
     eps = sorted(x for x in os.listdir(d) if x.startswith("ep"))
@@ -141,7 +147,8 @@ def phase(a, cfg, p):
         base = [PY, "-B", os.path.join(CODE, "v2_train.py")]
         if not os.path.exists(os.path.join(out, "plan.json")):
             rc = subprocess.call(base + ["prep", "--config", a.config, "--out", out, "--data"] + datas +
-                                 ["--round", str(r), "--arm", a.arm, "--epochs", str(a.epochs), "--K", str(a.K)], cwd=SI)
+                                 ["--round", str(r), "--arm", a.arm, "--epochs", str(epochs_of(a, r)), "--K", str(a.K)],
+                                 cwd=SI)
             if rc:
                 return rc, dict(why="prep")
         plan = json.load(open(os.path.join(out, "plan.json")))
@@ -181,7 +188,7 @@ def main(argv=None):
     ap.add_argument("--cn-json", required=True)
     ap.add_argument("--out-dl", default=None)
     ap.add_argument("--arm", default="A")
-    ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--epochs", default="2,1,1", help="epochs per round r0,r1,r2 (one number = every round)")
     ap.add_argument("--K", type=int, default=8)
     ap.add_argument("--until", default="D")
     a = ap.parse_args(argv)
