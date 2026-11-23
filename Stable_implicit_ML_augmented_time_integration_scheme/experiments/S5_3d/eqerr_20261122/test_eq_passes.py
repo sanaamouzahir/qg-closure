@@ -237,6 +237,14 @@ def main():
           K.declared_overrides("a", 0) == {"start_tol", "newton_tol", "piece_floor"} and
           K.arm_expect_check("a", s1)["o.newton_tol"]["ok"] and not K.arm_expect_check("a", s2)["o.newton_tol"]["ok"]
           and K.arm_expect_check("a", s1)["f3.x"]["ok"])
+    # (12) aa declaration (job 30119441 smoke: options diff {'aa_depth': [2, 4]}): overrides add exactly aa_depth / aa_mix
+    K2 = types.SimpleNamespace(declared_overrides=lambda arm, net: {"start_tol"}, build_scheme_class=None)
+    EP.patch_nof_core(K2, "aa:2")
+    check("(12) aa declared: overrides %s" % sorted(K2.declared_overrides("a", 0)),
+          K2.declared_overrides("a", 0) == {"start_tol", "aa_depth", "aa_mix"})
+    K3 = types.SimpleNamespace(declared_overrides=lambda arm, net: {"start_tol"}, build_scheme_class=None)
+    EP.patch_nof_core(K3, "oracle_c:0")
+    check("(12) oracle variants declare nothing", K3.declared_overrides("a", 0) == {"start_tol"})
     print("test_eq_passes: %d failed" % NF[0])
     return 1 if NF[0] else 0
 

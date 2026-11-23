@@ -446,6 +446,25 @@ def patch_nof_core(K, variant):
     kind, val = parse(variant)
     if kind == "floor":
         declare_floor(K, float(val))
+    if kind == "aa":
+        declare_aa(K)
+    return K
+
+
+AA_OPTIONS = ("aa_depth", "aa_mix")
+
+
+def declare_aa(K):
+    """the Anderson variant's declared overrides (nof FIX_2 mechanism): options_equal_plain_path skips exactly
+    AA_OPTIONS, the two options the variant sets (job 30119441 smoke: diff {'aa_depth': [2, 4]}, nothing else)"""
+    if getattr(K, "eq_aa_declared", False) or not hasattr(K, "declared_overrides"):
+        return K                                         # (a stand-in K without nof's check machinery: nothing to declare)
+    d0 = K.declared_overrides
+
+    def declared_overrides(arm, net):
+        return set(d0(arm, net)) | set(AA_OPTIONS)
+    K.declared_overrides = declared_overrides
+    K.eq_aa_declared = True
     return K
 
 
