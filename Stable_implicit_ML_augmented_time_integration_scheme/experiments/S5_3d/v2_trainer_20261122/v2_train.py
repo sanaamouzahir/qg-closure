@@ -130,7 +130,8 @@ def case_scheme(cfg, case, root):
     import nof_core as K
     import bn_herm as BH
     import bn_lock_run as BL
-    ns = argparse.Namespace(case=case, N=int(cfg["selection"]["ladder"][0]), out_root=root, max_steps=1)
+    import v2_stageb as SB                               # a fresh folder per build (requeue: hl_driver never overwrites)
+    ns = argparse.Namespace(case=case, N=int(cfg["selection"]["ladder"][0]), out_root=SB.twin_root(root), max_steps=1)
     BL.run(ns, cfg)
     if BH.BOX["sch"] is None:
         raise SystemExit("v2_train: no scheme built for %s" % case)

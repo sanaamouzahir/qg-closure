@@ -75,13 +75,29 @@ def plan(a, cfg):
 
 
 def run_dir(hl, sub, tag, case, N, smoke=False):
+    """the run folder of (tag, case, N): attempts live in fresh folders <hl>/<sub>/<tag>/a<job>_<seg>_<ms> (v2_stageb.
+    twin_root: a requeued task never meets an interrupted attempt's records, which hl_driver refuses to overwrite); the
+    first attempt nof accepts, else the latest; the plain layout (no attempt folders) as before"""
+    import glob
     import hl_driver as D
-    return D.run_folder(os.path.join(hl, sub, tag), ARM, case, N) + ("_smoke" if smoke else "")
+    base = os.path.join(hl, sub, tag)
+    sfx = "_smoke" if smoke else ""
+    tries = sorted(glob.glob(os.path.join(base, "a*")))
+    if not tries:
+        return D.run_folder(base, ARM, case, N) + sfx
+    dirs = [D.run_folder(t, ARM, case, N) + sfx for t in tries]
+    ok = [d for d in dirs if os.path.isdir(d) and J.nof_accept(d, None)[0]]
+    return ok[0] if ok else dirs[-1]
+
+
+def twin_root(base):
+    import v2_stageb as SB
+    return SB.twin_root(base)
 
 
 def child(a, tag, net, case, N, sub, cn, max_steps=None):
     cmd = [J.PY, "-B", os.path.join(CODE, "v2_eval.py"), "run", "--config", a.config, "--case", case, "--N", str(N),
-           "--net", net, "--tag", tag, "--out-root", os.path.join(a.hl, sub, tag), "--cn", repr(cn)] + (
+           "--net", net, "--tag", tag, "--out-root", twin_root(os.path.join(a.hl, sub, tag)), "--cn", repr(cn)] + (
         ["--max-steps", str(max_steps)] if max_steps else [])
     import hl_driver as D
     return cmd, J8.case_env8(a.hl, a.run1, case, D.who_of(ARM), "v2_%s_%s_N%04d" % (tag, case, N))

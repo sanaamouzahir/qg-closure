@@ -125,6 +125,12 @@ def main():
     idx = B.read_csv(os.path.join(dj, "record_index.csv"))
     check("(j) old rows: fd value from ustar_residual_over_nu, source named %s" % chk["fd_map"]["sources"],
           chk["fd_map"]["sources"] == {B.FD_SRC_OLD: 5} and all(r["fd_map_residual"] == "5e-13" for r in idx))
+    # (k) job 30153455: every generation attempt gets a fresh twin folder (a retry never meets earlier records)
+    import time as _t
+    r1 = B.twin_root("/x/twin")
+    _t.sleep(0.01)
+    r2 = B.twin_root("/x/twin")
+    check("(k) fresh twin folder per attempt: %s != %s" % (r1, r2), r1 != r2 and os.path.dirname(r1) == "/x/twin")
     lk = [B.label_ok(dict(method=m, res_over_nu=r)) for m, r in
           (("picard", 9e-13), ("picard", 2.1e-12), ("newton", 2.1e-12), ("newton", 2e-11), ("newton", None))]
     check("(e) label rule (n2d3): Picard <= 1e-12, Newton <= 1e-11: %s" % lk, lk == [True, False, True, False, False])

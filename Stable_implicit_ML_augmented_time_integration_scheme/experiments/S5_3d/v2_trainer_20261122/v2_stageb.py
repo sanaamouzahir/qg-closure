@@ -417,6 +417,14 @@ def _sha_arrays(**a):
     return h.hexdigest()
 
 
+def twin_root(out_root):
+    """a FRESH twin folder per generation attempt (job 30153455: a task interrupted by a cancel left its twin records, and
+    hl_driver refuses to overwrite records -> every retry 'captured nothing'); earlier attempts are kept, never deleted"""
+    tag = "a%s_%s_%d" % (os.environ.get("SLURM_JOB_ID", "local"), os.environ.get("SLURM_RESTART_COUNT", "0"),
+                         int(time.time() * 1000))
+    return os.path.join(out_root, tag)
+
+
 def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=0, cn=None, arm="A"):
     """one (case, rung) task (module docstring).  net_dir given = an IN-LOOP round (v1 8 / 10): HERMES v2 with the net of
     round rnd - 1 (v2_passes under the lock, head gate at the case's c_n / c_p), the SAME selected steps (twin class
@@ -458,7 +466,7 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
                         pick=lambda att: sorted(want_k.get(int(att["step"]), [])))
     import bn_lock_run as BL
     import argparse as AP
-    ns = AP.Namespace(case=case, N=int(rung), out_root=out_root, max_steps=max(want_k) + 1)
+    ns = AP.Namespace(case=case, N=int(rung), out_root=twin_root(out_root), max_steps=max(want_k) + 1)
     t0 = time.time()
     rc = BL.run(ns, cfg)
     part = os.path.join(data, "index_parts", "%s_N%04d.csv" % (case, int(rung)))
