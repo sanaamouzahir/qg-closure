@@ -75,6 +75,8 @@ ALLOW = {
         "bn_c3cmp.py's identical-exit code, not a nof run",
     ('nn2_inloop1/benign_v1/test_bn_aprime.py', 'check("(k) guarded entry: rc-6 run with a hook error -> 8", rc == 8)'):
         "a test assertion on the guarded entry's own exit code",
+    ('eqerr_20261122/test_eq_job_paths.py', 'ok = r.returncode == 0 and len(out) == 3 and all(os.path.normcase(os.path.abspath(x)).startswith('):
+        'a test helper subprocess (prints sys.path) exit code, not a nof run',
 }
 
 
