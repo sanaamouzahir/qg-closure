@@ -245,6 +245,12 @@ def main():
     K3 = types.SimpleNamespace(declared_overrides=lambda arm, net: {"start_tol"}, build_scheme_class=None)
     EP.patch_nof_core(K3, "oracle_c:0")
     check("(12) oracle variants declare nothing", K3.declared_overrides("a", 0) == {"start_tol"})
+    # (13) the Anderson depth USED equals the label for every aa:m (main, 22 Nov: aa:2 must not run at depth 4)
+    for m in (1, 2):
+        sm = TP.march(factory("aa:%d" % m), G10P, 0.15)[0]
+        check("(13) aa:%d: live o['aa_depth'] %s, largest depth used %s" % (m, sm.o["aa_depth"],
+                                                                           sm.eq_cnt.get("aa_m_max")),
+              sm.o["aa_depth"] == m and sm.eq_cnt.get("aa_m_max") == m)
     print("test_eq_passes: %d failed" % NF[0])
     return 1 if NF[0] else 0
 

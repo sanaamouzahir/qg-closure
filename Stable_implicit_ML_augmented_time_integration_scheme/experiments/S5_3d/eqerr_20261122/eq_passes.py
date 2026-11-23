@@ -329,6 +329,7 @@ def make_passes(sch, kind, val, corr=None):
                         sch._V("axpy", n)
                         m = len(aa_hist) - 1
                         sch._V("norm", n, m * (m + 1) // 2 + m)
+                        sch.eq_cnt["aa_m_max"] = max(sch.eq_cnt.get("aa_m_max", 0), min(m, int(o["aa_depth"])))
                         sch.eq_cnt["aa_pass"] += 1
                         ent["aa"] = True
                         nd = float(p.norm(D))

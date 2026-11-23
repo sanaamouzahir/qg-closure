@@ -137,7 +137,8 @@ def run_one(a):
         s = built[-1]
         rec.update(eq_variant=getattr(s, "eq_variant", None), eq_cnt=getattr(s, "eq_cnt", None),
                    aacnt=getattr(s, "aacnt", None), newton_tol=s.o.get("newton_tol"),
-                   piece_floor=s.floor_knobs.get("piece_floor"), exit_installed=bool(getattr(s, "r4_exit_installed", 0)),
+                   piece_floor=s.floor_knobs.get("piece_floor"), aa_depth_live=s.o.get("aa_depth"),
+                   aa_mix_live=s.o.get("aa_mix"), exit_installed=bool(getattr(s, "r4_exit_installed", 0)),
                    exit_wraps_variant=bool(getattr(s, "r4_exit_installed", 0)) and (
                        getattr(s, "eq_variant", {}) or {}).get("kind") is not None,
                    shadow=[dict(passes=e["passes"], ok=e["ok"], why=e["why"], nd_last=e["nd_last"])
