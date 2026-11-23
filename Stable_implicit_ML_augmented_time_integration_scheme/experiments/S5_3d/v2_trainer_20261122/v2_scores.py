@@ -102,10 +102,26 @@ def score_tab(var, herm, case, label):
     return sc, rows, hp, vp
 
 
+def dense_herm(a, case):
+    """the DENSE-ladder HERM reference (eq lane, 22 Nov: C2 moved HERM ~5 % and HERMES ~16 % at 1e-9): eq_tables.herm_ref
+    = the stored sweep10 lock runs replaced / extended by the eq job's own HERM lock6 reruns (eq_runs.csv, the C2 dense
+    rungs), the scorer's own merge; refused without --eq-runs (the sparse sweep10 ladder alone is not a reference)"""
+    if not a.eq_runs or not os.path.isfile(a.eq_runs):
+        raise SystemExit("REFUSED: the HERM reference must be the dense ladder: give --eq-runs (eq job report/eq_runs.csv)")
+    if case != ET.CASE:
+        raise SystemExit("REFUSED: the dense HERM ladder exists for %s only (got %s)" % (ET.CASE, case))
+    ref, _, hnew = ET.herm_ref(ET.stored(a.j5), ET.new(a.eq_runs))
+    num = lambda c: pd.to_numeric(ref[c], errors="coerce")      # noqa: E731
+    out = pd.DataFrame(dict(N=ref.N.astype(int), C=num("C"), e_rl2=num("e_rl2"), e_sn=num("e_sn"),
+                            ok=ref.ok.astype(bool), clean=ref.clean.astype(bool), passes=num("passes"),
+                            steps=num("steps"), rej=0.0))
+    return out, sorted(int(x) for x in hnew.N)
+
+
 def select(a):
     runs = v2_runs(a.runs)
     case = runs.case.iloc[0]
-    herm = herm_runs(a.j5, case)
+    herm, dense_rungs = dense_herm(a, case)
     flow = "KH" if case.startswith("KH") else "TGV"
     allrows, cand = [], []
     for tag, g in runs.groupby("tag"):
@@ -119,7 +135,8 @@ def select(a):
     os.makedirs(a.out, exist_ok=True)
     pd.DataFrame(allrows).to_csv(os.path.join(a.out, "selection_scores.csv"), index=False)
     ok = sorted([c for c in cand if c["admissible"]], key=lambda c: (c["S_eq"], c["S_acc"] if c["S_acc"] else math.inf))
-    res = dict(candidates=cand, chosen=ok[0] if ok else None,
+    res = dict(candidates=cand, chosen=ok[0] if ok else None, herm_reference="dense: stored sweep10 + eq job reruns at N "
+               + " ".join(str(x) for x in dense_rungs),
                rule="min S_eq (relative l2, rulings v2 4), tie-break S_acc; passes per step <= 1.02 HERM on rungs >= %d"
                     % NOHARM_FROM[flow])
     with open(os.path.join(a.out, "selection.json"), "w") as fh:
@@ -178,6 +195,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--extra")
     ap.add_argument("--herm-extra")
+    ap.add_argument("--eq-runs", help="the eq job's report/eq_runs.csv (dense HERM ladder; required by select)")
     ap.add_argument("--freeze", action="store_true")
     ap.add_argument("--freeze-check", action="store_true")
     ap.add_argument("--freeze-root")

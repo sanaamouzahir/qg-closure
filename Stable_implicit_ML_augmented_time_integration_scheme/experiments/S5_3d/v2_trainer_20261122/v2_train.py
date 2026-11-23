@@ -109,6 +109,11 @@ def prep(a):
                               fit=[(d, r["rid"]) for d, r in recs if r["case"] == c and r["split"] == "FIT"],
                               select=[(d, r["rid"]) for d, r in recs if r["case"] == c and r["split"] == "SELECT"])
                          for i, c in enumerate(cases)])
+    import eq_arms as EA
+    if EA.ARMS[a.arm].get("k_reweight"):                # arm C: passes k >= 3 carry half the FIT weight (eq_arms)
+        fr = [(d, r) for d, r in recs if r["split"] == "FIT"]
+        w = EA.pass_weights([int(r["k"]) for _, r in fr])
+        plan["record_weight"] = {"%s|%s" % (d, r["rid"]): float(x) for (d, r), x in zip(fr, w)}
     os.makedirs(a.out, exist_ok=True)
     wjson(os.path.join(a.out, "plan.json"), plan)
     say("plan: %d workers %s, %d FIT records, wm %.4g" % (len(cases), cases, nfit, wm))
@@ -273,7 +278,8 @@ def worker(a, cfg):
                 smp = load_sample(d, r, plan["wm"])
                 tape, summ = U.forward(net, smp, ops, cfgL, arm=plan["arm"], K=plan["K"], C=C)
                 U.mark_reject_star(smp, tape)
-                gP, gH, terms, hl = U.backward(net, smp, ops, cfgL, tape, weights, C=C)
+                rw = float((plan.get("record_weight") or {}).get("%s|%s" % (d, r["rid"]), 1.0))
+                gP, gH, terms, hl = U.backward(net, smp, ops, cfgL, tape, {x: y * rw for x, y in weights.items()}, C=C)
                 if gH is None:
                     gH = jax.tree_util.tree_map(lambda x: x * 0.0, net.head)
                 g = flat((gP, gH))

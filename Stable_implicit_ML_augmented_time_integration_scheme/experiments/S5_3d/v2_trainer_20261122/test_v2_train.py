@@ -115,6 +115,14 @@ def main():
     check("checkpoint ep002 loads (head %s) and moved from init" % (n2.head is not None),
           n2.head is not None and any(float(np.max(np.abs(np.asarray(W_)))) > 0 for W_, _ in n2.params))
     check("validation files", os.path.exists(os.path.join(out, "val_ep002_0.json")))
+    outC = os.path.join(d, "trainC")
+    subprocess.call([sys.executable, "-B", os.path.join(HERE, "v2_train.py"), "prep", "--config", CFG, "--out", outC,
+                     "--data", data, "--arm", "C", "--nw", "3"], env=env)
+    pc = json.load(open(os.path.join(outC, "plan.json")))
+    rw = pc.get("record_weight") or {}
+    late = sum(v for k, v in rw.items() if k.endswith("|3"))
+    check("arm C: passes k >= 3 carry half the FIT weight (%.4f of %.4f)" % (late, sum(rw.values())),
+          rw and abs(late / sum(rw.values()) - 0.5) < 1e-12)
     print("%d failed" % NF[0])
     return NF[0]
 

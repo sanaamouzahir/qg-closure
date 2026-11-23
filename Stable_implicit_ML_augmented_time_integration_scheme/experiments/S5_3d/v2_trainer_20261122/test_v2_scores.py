@@ -34,7 +34,19 @@ def main():
                           v2_net_calls=h.net_calls))
     p = os.path.join(d, "v2_runs_D.csv")
     v.to_csv(p, index=False)
-    res = V.select(V.argparse.Namespace(runs=p, j5=J5, out=d, freeze=False, freeze_check=False, freeze_root=None))
+    eq = os.path.join(d, "eq_runs.csv")                 # no eq rerun rows: the dense merge reduces to the stored ladder
+    pd.DataFrame(columns=["track", "arm", "variant", "N", "C", "err_rel_l2", "err_scheme_norm", "ok",
+                          "full_rejected_rate", "full_rejected_exit_rule", "steps_fell_back", "passes_total",
+                          "counted_steps", "oracle_calls", "u0_calls", "aa_pass", "shadow_fail"]).to_csv(eq, index=False)
+    try:
+        V.select(V.argparse.Namespace(runs=p, j5=J5, out=d, freeze=False, freeze_check=False, freeze_root=None,
+                                      eq_runs=None))
+        refused = False
+    except SystemExit:
+        refused = True
+    check("select refuses without the dense HERM ladder (--eq-runs)", refused)
+    res = V.select(V.argparse.Namespace(runs=p, j5=J5, out=d, freeze=False, freeze_check=False, freeze_root=None,
+                                        eq_runs=eq))
     c = res["candidates"][0]
     got = sorted([round(c["S_eq"], 6), round(c["S_eq_scheme"], 6)])
     check("select reproduces the stored S_eq on SELECT %s == [1.269802, 1.276915]" % got, got == [1.269802, 1.276915])
