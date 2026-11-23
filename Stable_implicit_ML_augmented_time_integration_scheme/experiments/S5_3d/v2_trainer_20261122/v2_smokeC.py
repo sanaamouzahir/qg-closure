@@ -140,6 +140,22 @@ def main(argv=None):
     import v2_stageb as SB
     out["checks"]["C4_ustar"] = dict(ui, ok=ust is not None and SB.label_ok(ui),
                                      rule="v2_stageb.label_ok (n2d3: Picard 1e-12, Newton 1e-11)")
+    # C4b (NON-gating, main D21): the same Newton with the EXACT jax J.f (n2d3's newton_exact switch: sch._fcache None,
+    # jf 'exact'); its own residual on the exact-J.f map -> could stage B meet R8's 1e-12 literally?
+    try:
+        keep = (sch._fcache, sch.o.get("jf"))
+        t4 = time.time()
+        with scheme_guarded(sch, dict(solve_tol=O.TIGHT, warm_start="off")):
+            sch._fcache, sch.o["jf"] = None, "exact"
+            try:
+                u4, i4 = sch.fixed_point_full_nk(S, h, cap["u_last"], tol=1e-12, maxit=20, rtol=1e-10)
+            finally:
+                sch._fcache, sch.o["jf"] = keep
+        out["checks"]["C4b_exact_jf_newton"] = dict(res_over_nu=i4.get("res"), converged=i4.get("converged"),
+                                                    its=i4.get("its"), wall_s=time.time() - t4, gating=False,
+                                                    note="residual on the exact-J.f map (not the deployed FD map)")
+    except Exception as ex:                              # noqa: BLE001  diagnostic only
+        out["checks"]["C4b_exact_jf_newton"] = dict(error="%s: %s" % (type(ex).__name__, str(ex)[:300]), gating=False)
     if ust is None:
         return done(5)
     if not out["checks"]["C4_ustar"]["ok"]:              # memory / wall do not depend on u*: C5 / C6 still measured
@@ -232,7 +248,7 @@ def main(argv=None):
     feas = [r["K"] for r in runs if r["under_card"]]
     out["K_largest_feasible"] = max(feas) if feas else 0
     out["K8_over_card"] = not any(r["K"] == 8 and r["under_card"] for r in runs)
-    bad = [k for k, v in out["checks"].items() if not v.get("ok")]
+    bad = [k for k, v in out["checks"].items() if v.get("gating", True) and not v.get("ok")]
     out["failed"] = bad
     if bad:
         return done(5)

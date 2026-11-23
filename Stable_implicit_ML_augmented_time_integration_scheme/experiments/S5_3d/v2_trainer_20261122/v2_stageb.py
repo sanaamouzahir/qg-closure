@@ -52,7 +52,7 @@ INDEX_COLS = ("rid", "case", "kappa0", "flow", "rung", "dt", "n", "level", "k", 
               "class_index_k", "class_count_k1",
               "twin_passes", "twin_reject_pass", "q_phi", "q_D", "q_d", "d_over_floor", "D_over_floor",
               "Dprev_over_floor", "net_prev", "ch19", "ch20", "ch21", "ch22", "ch23", "ch24", "ch25", "solve_tol",
-              "ustar_residual_over_nu", "ustar_method", "fallback_last3", "seed", "sha256", "c7_rel", "census_d_over_floor",
+              "ustar_residual_over_nu", "ustar_method", "label_rule", "fallback_last3", "seed", "sha256", "c7_rel", "census_d_over_floor",
               "step_file", "rec_file", "net_sha256", "nonconverged")
 
 
@@ -373,6 +373,9 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
                              Dprev_over_floor=(cap["passes"][k - 1]["nD"] / fl_nu if k >= 1 else ""),
                              net_prev=int(bool(k >= 1 and cap["passes"][k - 1].get("net_on"))),
                              solve_tol=O.TIGHT, ustar_residual_over_nu=ui["res_over_nu"], ustar_method=ui["method"],
+                             label_rule=("picard_1e-12" if ui["method"] == "picard" else
+                                         ("newton_1e-11+polish_1e-12" if ui["res_over_nu"] <= 1e-12 else
+                                          "newton_1e-11_unpolished")),
                              fallback_last3="", seed=next((q["seed"] for q in ps if int(q["n"]) == n), ""),
                              sha256=_sha_arrays(**arr), c7_rel=c7, census_d_over_floor=(cdof[k] if k < len(cdof) else ""),
                              step_file=os.path.relpath(sf, data), rec_file=os.path.relpath(rf, data), net_sha256=net_sha,
@@ -446,12 +449,24 @@ def index(cfg, sel_dir, data):
     chk = dict(n_records=len(rows), C8_cells_off=[r for r in qrows if not r["c8_ok"]], C9_excluded_present=c9,
                C10=c10, C7_over_2pct=[r["rid"] for r in rows if float(r["c7_rel"]) >= 0.02],
                C6_max_residual_over_nu=max([float(r["ustar_residual_over_nu"]) for r in rows] or [None]),
-               C6_records_over_1e12=[r["rid"] for r in rows if float(r["ustar_residual_over_nu"]) > 1e-12])
+               C6_records_over_1e12_by_class={c: [r["rid"] for r in rows if r["twin_class"] == c and
+                                                  float(r["ustar_residual_over_nu"]) > 1e-12]
+                                              for c in sorted({r["twin_class"] for r in rows})},
+               C6_residual_quantiles=_quant([float(r["ustar_residual_over_nu"]) for r in rows]),
+               C6_note="R8 tight tolerance 1e-12: records above it carry label_rule newton_1e-11_unpolished (main D21: "
+                       "the 10 Nov stored-target rule; a departure from R8 for Sanaa's NEXT list)")
     chk["ok"] = not c9 and not any(c10[k] for k in c10) and not chk["C8_cells_off"]
     with open(os.path.join(data, "checks_stageB.json"), "w") as fh:
         json.dump(chk, fh, indent=1, default=str)
     say("index: %d records; C8 cells off %d; C9 %d; C10 %s" % (len(rows), len(chk["C8_cells_off"]), len(c9), c10))
     return chk
+
+
+def _quant(v):
+    import numpy as np
+    if not v:
+        return None
+    return {q: float(np.quantile(v, q)) for q in (0.0, 0.1, 0.5, 0.9, 0.99, 1.0)}
 
 
 def audit(data, out_csv, n=200):
