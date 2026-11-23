@@ -85,6 +85,16 @@ def stat_ok(path):
             and float(st.get("target_fail_frac", 1.0)) <= B.MAX_TARGET_FAIL_FRAC)
 
 
+def retry_suffix():
+    """job 30206483: cs gives a task up after MAX_TRIES (2) failed rc lines in RUN/done/<id>.rc, and those lines are never
+    deleted -- the 9 tasks blocked by leftover twin records (job 30153455, fixed by twin_root in 29d67b24) were therefore
+    never retried.  V2_GEN_RETRY=<k> (set at submit by the lane, explicitly) runs the generation tasks under fresh ids
+    '<id>_r<k>': tasks already good are still skipped by their done predicate (stat_ok), the rest get MAX_TRIES new
+    tries; the old rc files are kept"""
+    k = os.environ.get("V2_GEN_RETRY", "").strip()
+    return ("_r%s" % k) if k else ""
+
+
 def pack(a, cfg, data, rnd=0, net=None, cn=None, label="gen"):
     import v2_budget as VB                     # job 30153455: no generation without main's confirmed free-space figure
     if not os.environ.get("V2_GEN_FREE_GB"):
@@ -104,7 +114,7 @@ def pack(a, cfg, data, rnd=0, net=None, cn=None, label="gen"):
     tasks = []
     for case, rung, mx, ns, npass in T:
         st = os.path.join(data, "gen_stat", "%s_N%04d.json" % (case, rung))
-        tasks.append(cs.Task("v2%s_%s_N%04d" % (label, case, rung), gen_cmd(a, case, rung, data, rnd, net,
+        tasks.append(cs.Task("v2%s_%s_N%04d%s" % (label, case, rung, retry_suffix()), gen_cmd(a, case, rung, data, rnd, net,
                                                                           None if cn is None else cn.get(case)),
                              {k: v for k, v in env_of(cfg, case).items() if os.environ.get(k) != v}, "solver", (),
                              float(mx), done=lambda st=st: stat_ok(st)))
