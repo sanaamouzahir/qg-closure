@@ -1,8 +1,10 @@
 """test_v2_job.py -- v2_job phase logic on the REAL v2_job / hl_job / bn_lock_run modules (subprocess and the census
 builders stubbed; no solver): (a) B_extra accepts nof's production rc 6 (job 30122459 stopped on it) and does not rerun a
-complete run; (b) a run folder whose rc is 3 stops the phase (rc 5); (c) per-round epochs '2,1,1'.
+complete run; (b) a run folder whose rc is 3 stops the phase (rc 5); (c) per-round epochs '2,1,1'; (d) the REAL main and
+extra_cmds / extra_tables (job 30127393: KeyError '_path' when the config came through main) with complete runs.
     python -B test_v2_job.py"""
 import argparse
+import importlib
 import json
 import os
 import sys
@@ -56,6 +58,28 @@ def main():
     rc, rec = VJ.phase(a, cfg, "B_extra")
     check("(b) an rc-3 run stops the phase: rc %s (relaunched %d)" % (rc, len(launched)), rc == 5 and len(launched) == 2)
     check("(c) epochs per round 2,1,1", [VJ.epochs_of(a, r) for r in range(3)] == [2, 1, 1])
+    # (d) job 30127393: the REAL main (config loading) + the REAL extra_cmds / extra_tables (only the census join and the
+    # census tables stubbed) on complete runs -> phase done, merged census written
+    import bn_census_join as BJ
+    import bn_census as BN
+    importlib.reload(B)
+    VJ.B = B
+    B.merge_census = lambda a_, e_, o_: (10, 2)
+    joined = []
+    BJ.join_one = lambda src, dst: joined.append(dst) or 0
+    BN.tables = lambda ns, c: os.makedirs(os.path.join(ns.out, "census"), exist_ok=True)
+    root2 = os.path.join(run, "extra", "runs")
+    for c, rs in B.EXTRA_RUNGS.items():
+        for N in rs:
+            d = BL.run_dir(root2, c, N, False)
+            os.makedirs(d, exist_ok=True)
+            json.dump(dict(rc=6), open(os.path.join(d, "summary.json"), "w"))
+    cfgp = os.path.join(os.path.dirname(HERE), "nn2_inloop1", "benign_v1", "bn_config_v2.json")
+    rc = VJ.main(["B_extra", "--config", cfgp, "--run", run, "--census", "C", "--cn-json", "X"])
+    check("(d) real main + extra_cmds / extra_tables: rc %s, joined %d runs, done marker %s" % (
+        rc, len(joined), os.path.exists(os.path.join(run, "done", "B_extra.json"))),
+        rc == 0 and len(joined) == sum(len(v) for v in B.EXTRA_RUNGS.values())
+        and os.path.exists(os.path.join(run, "done", "B_extra.json")))
     print("%d failed" % NF[0])
     return NF[0]
 

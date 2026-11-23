@@ -455,7 +455,10 @@ def index(cfg, sel_dir, data):
                C6_residual_quantiles=_quant([float(r["ustar_residual_over_nu"]) for r in rows]),
                C6_note="R8 tight tolerance 1e-12: records above it carry label_rule newton_1e-11_unpolished (main D21: "
                        "the 10 Nov stored-target rule; a departure from R8 for Sanaa's NEXT list)")
-    chk["ok"] = not c9 and not any(c10[k] for k in c10) and not chk["C8_cells_off"]
+    # gating: C9 (exclusions) and C10 (splits / duplicates) stop the job; C8 cells off by > 20 % are REPORTED (v1: such a
+    # cell is regenerated -- a decision for Sanaa's list, not an automatic loop), and never stop the training rounds
+    chk["ok"] = not c9 and not any(c10[k] for k in c10)
+    chk["C8_ok"] = not chk["C8_cells_off"]
     with open(os.path.join(data, "checks_stageB.json"), "w") as fh:
         json.dump(chk, fh, indent=1, default=str)
     say("index: %d records; C8 cells off %d; C9 %d; C10 %s" % (len(rows), len(chk["C8_cells_off"]), len(c9), c10))

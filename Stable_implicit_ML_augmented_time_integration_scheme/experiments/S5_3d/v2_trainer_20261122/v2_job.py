@@ -203,7 +203,10 @@ def main(argv=None):
     ap.add_argument("--until", default="D")
     a = ap.parse_args(argv)
     a.out_dl = a.out_dl or os.path.join(a.run, "deliver")
-    cfg = json.load(open(a.config))
+    import hashlib
+    raw = open(a.config, "rb").read()
+    cfg = json.loads(raw.decode())
+    cfg["_path"], cfg["_sha256"] = a.config, hashlib.sha256(raw).hexdigest()   # job 30127393: extra_tables needs _path
     if a.phase == "arm":
         if a.arm == "A" or not a.data_from:
             raise SystemExit("REFUSED: 'arm' runs arms B-E on arm A's records: --arm B..E --data-from <arm A RUN>")
