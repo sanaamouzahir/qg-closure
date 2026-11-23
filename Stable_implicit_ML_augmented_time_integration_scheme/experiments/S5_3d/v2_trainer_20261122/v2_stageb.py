@@ -264,7 +264,7 @@ def _sha_arrays(**a):
     return h.hexdigest()
 
 
-def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=0, cn=None):
+def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=0, cn=None, arm="A"):
     """one (case, rung) task (module docstring).  net_dir given = an IN-LOOP round (v1 8 / 10): HERMES v2 with the net of
     round rnd - 1 (v2_passes under the lock, head gate at the case's c_n / c_p), the SAME selected steps (twin class
     from the census), passes = v2_rec.pick_inloop (first / last / one random net pass, >= 2 floors); no census identity
@@ -290,7 +290,7 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
         import v2_passes as VP
         netv = VN.load(net_dir)
         net_sha = netv.meta.get("weights_sha256", "")
-        VP.wrap_lock_patch(dict(net=netv, cn_over_cp=cn, head_gate=True), [])
+        VP.wrap_lock_patch(dict(net=netv, cn_over_cp=cn, head_gate=True, arm=arm), [])
         lo = float(cfg["stage_c"]["min_d_over_floor"])
         mx = int(cfg["stage_c"]["inloop_max_per_step"])
 
@@ -496,6 +496,7 @@ def main(argv=None):
     ap.add_argument("--net")
     ap.add_argument("--round", type=int, default=0)
     ap.add_argument("--cn", type=float, default=None)
+    ap.add_argument("--arm", default="A")
     a = ap.parse_args(argv)
     raw = open(a.config, "rb").read()
     cfg = json.loads(raw.decode())
@@ -509,7 +510,7 @@ def main(argv=None):
             print("%s %d %d %d %d" % t)
         return 0
     if a.cmd == "gen":
-        rc, stat = gen(cfg, a.sel, a.case, a.rung, a.data, a.out, a.census, a.net, a.round, a.cn)
+        rc, stat = gen(cfg, a.sel, a.case, a.rung, a.data, a.out, a.census, a.net, a.round, a.cn, a.arm)
         os.makedirs(os.path.join(a.data, "gen_stat"), exist_ok=True)
         with open(os.path.join(a.data, "gen_stat", "%s_N%04d.json" % (a.case, a.rung)), "w") as fh:
             json.dump(stat, fh, indent=1, default=str)

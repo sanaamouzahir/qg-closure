@@ -54,7 +54,7 @@ def gen_cmd(a, case, rung, data, rnd=0, net=None, cn=None):
          "--case", case, "--rung", str(rung), "--data", data, "--out", os.path.join(data, "twin"), "--census",
          os.path.join(a.run, "census_v2_steps.csv")]
     if net:
-        c += ["--net", net, "--round", str(rnd), "--cn", repr(cn)]
+        c += ["--net", net, "--round", str(rnd), "--cn", repr(cn), "--arm", a.arm]
     return c
 
 
