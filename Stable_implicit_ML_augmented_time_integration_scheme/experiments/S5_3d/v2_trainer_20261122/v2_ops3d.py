@@ -22,12 +22,13 @@ import v2_unroll as U  # noqa: E402
 from v2_guard import guarded  # noqa: E402
 
 TIGHT = 1.0e-12
-TOL_T = 1.0e-10
+TOL_T = 1.0e-9
 MAXIT = 80
+MAXIT_T = 200
 
 
 class Ops3D(U.Ops):
-    def __init__(self, sch, tol=TIGHT, tol_T=TOL_T, maxit=MAXIT):
+    def __init__(self, sch, tol=TIGHT, tol_T=TOL_T, maxit=MAXIT_T):
         import jax
         import jax.numpy as jnp
         pr = sch.prob_raw
