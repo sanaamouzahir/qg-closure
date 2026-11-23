@@ -161,6 +161,21 @@ def stage(a):
     return J10.stage10(a)
 
 
+ERR_T_KEYS = ("err_T_rel_l2", "err_T_scheme_norm")
+
+
+def smoke_errT_absent(rec, ra, rb):
+    """identity record of two STEP-LIMITED runs: a step-limited run reaches no T, so nof writes no err_T_* key and
+    hl_job.identity_compare (written for full runs) marks the key 'not identical' (job 30106806: everything else bit
+    identical).  Narrow rule: a key ABSENT IN BOTH rows counts as identical (noted); present in either -> unchanged"""
+    rec = dict(rec)
+    for k in ERR_T_KEYS:
+        if k not in ra and k not in rb:
+            rec[k] = dict(identical=True, note="absent in both (step-limited run: no error at T)")
+    rec["ok"] = all(v["identical"] for v in rec.values() if isinstance(v, dict))
+    return rec
+
+
 def smoke(a):
     J.need(a.hl, "stage10")
     res, ok, peaks = dict(tree_commit=J.tree(), runs=[]), True, []
@@ -190,8 +205,10 @@ def smoke(a):
         idr = dict(ok=True, why="no shadow track in this job (%s)" % ",".join(a.tracks))
     else:
       try:
-        idr = J.identity_compare(run_dir(a.hl, "smoke", "herm_lock6", "herm", SMOKE_N, True),
-                                 run_dir(a.hl, "smoke", "herm_lock6", "shadow_id", SMOKE_N, True))
+        da = run_dir(a.hl, "smoke", "herm_lock6", "herm", SMOKE_N, True)
+        db = run_dir(a.hl, "smoke", "herm_lock6", "shadow_id", SMOKE_N, True)
+        idr = smoke_errT_absent(J.identity_compare(da, db), J.rjson(os.path.join(da, "row.json"), {}) or {},
+                                J.rjson(os.path.join(db, "row.json"), {}) or {})
       except Exception as ex:                                         # noqa: BLE001
         idr = dict(ok=False, why="%s: %s" % (type(ex).__name__, ex))
     res["shadow_identity"] = idr
