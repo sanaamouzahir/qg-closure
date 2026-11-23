@@ -43,7 +43,7 @@ COLS = ("phase", "tag", "net", "net_sha256", "case", "N", "ok", "nof", "C", "err
         "full_steps_accepted", "full_rejected_rate", "full_rejected_exit_rule", "steps_fell_back", "net_calls", "C_net",
         "C_rejected_attempts", "C_pieces", "max_passes_full_attempt", "v2_net_calls", "v2_gate_closed", "v2_phi_pre",
         "v2_g6_closed", "v2_head_declined", "cn_over_cp", "P_acc", "n_steps_both_accept", "net_calls_known", "herm_dir",
-        "P_acc_error", "section10_failed", "missing", "run")
+        "P_acc_error", "n_attempts", "attempt", "attempt_rule", "section10_failed", "missing", "run")
 
 
 def cfg_of(path):
@@ -202,8 +202,13 @@ def price(a, cfg):
         d = run_dir(a.hl, "runs_" + a.phase, tag, case, N)
         sm = J.rjson(os.path.join(d, "summary.json"), {}) or {}
         ev = J.rjson(os.path.join(d, "v2_variant.json"), {}) or {}
+        import glob
+        tries = sorted(glob.glob(os.path.join(a.hl, "runs_" + a.phase, tag, "a*")))
         row = dict(phase=a.phase, tag=tag, net=net, net_sha256=ev.get("net_weights_sha256"), case=case, N=N, run=d,
-                   cn_over_cp=ev.get("cn_over_cp"))
+                   cn_over_cp=ev.get("cn_over_cp"), n_attempts=len(tries),
+                   attempt=next((os.path.basename(t) for t in tries if d.startswith(t + os.sep)), "plain layout"),
+                   attempt_rule="first attempt nof accepts (name order = submission order), else the latest; "
+                                "never chosen by result (main 23 Nov)")
         if not os.path.exists(os.path.join(d, "hl_records", "hl_rec.json")):
             row.update(ok=False, nof="no records (not started or not reached)")
             rows.append(row)
