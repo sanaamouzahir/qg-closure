@@ -118,20 +118,41 @@ def dense_herm(a, case):
     return out, sorted(int(x) for x in hnew.N)
 
 
+def anderson_refs(a):
+    """main D26: the net-free bar -- Anderson depth 1 / 2 (eq job C5 rows, eq_runs.csv), each filled with the dense HERM
+    reference at the rungs it did not run (eq_tables.fill: the anderson_baseline.csv rule); {depth: DataFrame}"""
+    ref, _, _ = ET.herm_ref(ET.stored(a.j5), ET.new(a.eq_runs))
+    nw = ET.new(a.eq_runs)
+    out = {}
+    for v in ("aa:1", "aa:2"):
+        g = nw[(nw.track == "C5") & (nw.variant == v)]
+        if len(g):
+            out[v] = ET.fill(g, ref).assign(rej=0.0)
+    return out, ref
+
+
 def select(a):
     runs = v2_runs(a.runs)
     case = runs.case.iloc[0]
     herm, dense_rungs = dense_herm(a, case)
+    AA, _ = anderson_refs(a)
     flow = "KH" if case.startswith("KH") else "TGV"
     allrows, cand = [], []
     for tag, g in runs.groupby("tag"):
         sc, rows, hp, vp = score_tab(g, herm, case, tag)
-        allrows += rows
+        allrows += [dict(r, reference="HERM lock6 (dense)") for r in rows]
         viol = [N for N in vp if N >= NOHARM_FROM[flow] and hp.get(N) and vp[N] is not None and vp[N] > 1.02 * hp[N]]
         s = sc["relative l2"]
+        vs_aa = {}
+        for v, adf in AA.items():                        # main D26: HERMES against Anderson depth 1 / 2 as well
+            sa, rows_a, _, _ = score_tab(g, adf, case, tag + " vs " + v)
+            allrows += [dict(r, reference=v) for r in rows_a if r["norm"] != "passes per step"]
+            vs_aa[v] = sa["relative l2"]["S_eq"]
         cand.append(dict(tag=tag, net=g.net.iloc[0], sha=g.sha.iloc[0], S_eq=s["S_eq"], S_acc=s["S_acc"],
                          worst=s["worst"], S_eq_scheme=sc["scheme norm"]["S_eq"], noharm_violations=viol,
-                         admissible=(not viol and s["S_eq"] is not None)))
+                         admissible=(not viol and s["S_eq"] is not None),
+                         S_eq_vs_aa1=vs_aa.get("aa:1"), S_eq_vs_aa2=vs_aa.get("aa:2"),
+                         beats_anderson=all(x is not None and x < 1.0 for x in vs_aa.values()) if vs_aa else None))
     os.makedirs(a.out, exist_ok=True)
     pd.DataFrame(allrows).to_csv(os.path.join(a.out, "selection_scores.csv"), index=False)
     ok = sorted([c for c in cand if c["admissible"]], key=lambda c: (c["S_eq"], c["S_acc"] if c["S_acc"] else math.inf))

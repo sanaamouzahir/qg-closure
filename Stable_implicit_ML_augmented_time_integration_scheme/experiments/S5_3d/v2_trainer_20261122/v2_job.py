@@ -202,7 +202,8 @@ def phase(a, cfg, p):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("phase", choices=PHASES + ("D0", "all", "arm"))
+    ap.add_argument("phase", choices=PHASES + ("D0", "all", "arm", "arms"))
+    ap.add_argument("--arms", default="E,C,D,B", help="main D26 priority after arm A")
     ap.add_argument("--data-from", default=None, help="arms B-E: arm A's RUN (its data_r0, read only)")
     ap.add_argument("--config", required=True)
     ap.add_argument("--run", required=True)
@@ -219,6 +220,25 @@ def main(argv=None):
     raw = open(a.config, "rb").read()
     cfg = json.loads(raw.decode())
     cfg["_path"], cfg["_sha256"] = a.config, hashlib.sha256(raw).hexdigest()   # job 30127393: extra_tables needs _path
+    if a.phase == "arms":                                # main D26: arms in priority order, ONE packed job, sequential
+        if not a.data_from:
+            raise SystemExit("REFUSED: 'arms' needs --data-from <arm A RUN>")
+        if not os.path.exists(os.path.join(a.data_from, "done", "B_index.json")):
+            raise SystemExit("REFUSED: arm A's stage B is not indexed yet (%s)" % a.data_from)
+        base = a.run
+        for arm in [x.strip() for x in a.arms.split(",") if x.strip()]:
+            a.arm, a.run = arm, os.path.join(base, "arm_" + arm)
+            os.makedirs(os.path.join(a.run, "log"), exist_ok=True)
+            for p in ARM_PHASES:
+                if done(a.run, p):
+                    continue
+                say("arm %s %s: start" % (arm, p))
+                rc, rec = phase(a, cfg, p)
+                if rc:
+                    say("arm %s %s rc %s: arm stopped, next arm (%s)" % (arm, p, rc, json.dumps(rec, default=str)[:300]))
+                    break
+                mark(a.run, p, rec)
+        return 0
     if a.phase == "arm":
         if a.arm == "A" or not a.data_from:
             raise SystemExit("REFUSED: 'arm' runs arms B-E on arm A's records: --arm B..E --data-from <arm A RUN>")

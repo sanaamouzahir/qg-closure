@@ -50,6 +50,22 @@ def main():
     c = res["candidates"][0]
     got = sorted([round(c["S_eq"], 6), round(c["S_eq_scheme"], 6)])
     check("select reproduces the stored S_eq on SELECT %s == [1.269802, 1.276915]" % got, got == [1.269802, 1.276915])
+    # D26: the Anderson bar with the REAL eq_runs_merged.csv: aa:1 / aa:2 against the dense HERM reference through
+    # v2_scores' own functions must reproduce the delivered anderson_baseline.csv (0.908890 / 0.900527)
+    EQ = os.path.join(os.path.dirname(J5), "hermes_equal_error_investigation_20261122", "t1d", "eq_runs_merged.csv")
+    if os.path.isfile(EQ):
+        ns = V.argparse.Namespace(j5=J5, eq_runs=EQ)
+        AA, ref = V.anderson_refs(ns)
+        clean = set(ref[ref.clean & ref.ok].N)
+        got = [round(V.ET.score(AA[v], ref, clean)["relative l2"]["S_eq"], 6) for v in ("aa:1", "aa:2")]
+        check("D26 Anderson bar reproduces anderson_baseline.csv %s == [0.90889, 0.900527]" % got,
+              got == [0.90889, 0.900527])
+        res2 = V.select(V.argparse.Namespace(runs=p, j5=J5, out=d, freeze=False, freeze_check=False, freeze_root=None,
+                                             eq_runs=EQ))
+        c2 = res2["candidates"][0]
+        check("D26 stored HERMES vs dense HERM %.4f, vs aa:1 %.4f, vs aa:2 %.4f (beats Anderson %s)" % (
+            c2["S_eq"], c2["S_eq_vs_aa1"], c2["S_eq_vs_aa2"], c2["beats_anderson"]),
+            c2["S_eq_vs_aa1"] is not None and c2["S_eq_vs_aa2"] is not None)
     cn = V.cn(V.argparse.Namespace(j5=J5, out=d, extra=None))
     ok = all(0 < x["cn_over_cp"] < 1 and abs(x["cn_over_cp"] - x["c_net"] / x["c_pass"]) < 1e-15 for x in cn.values())
     check("cn_over_cp for %d cases, all in (0, 1): TGVk0p2 %.5f" % (len(cn), cn["TGVk0p2_64"]["cn_over_cp"]), ok)

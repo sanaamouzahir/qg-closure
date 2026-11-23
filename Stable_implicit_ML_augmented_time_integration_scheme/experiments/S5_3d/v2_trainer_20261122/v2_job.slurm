@@ -13,6 +13,7 @@
 # ONE job, ONE L40S, <= 9 processes (caps from each stage's smoke peak, cs9 check); every phase resumable (RUN/done);
 # requeue on USR1 (600 s before the limit) / TERM.  Env (sbatch --export): RUN (= -D), S5_CODE_ROOT, V2_TREE, CENSUS
 # (stage A' census/steps.csv, a scratch copy), CN_JSON (v2_scores cn output), EPOCHS (per round, default 2,1,1), UNTIL (default D).
+# Arms B-E (main D26): V2_PHASE=arms V2_ARGS="--arms E,C,D,B --data-from <arm A RUN>" (one packed job, arms in turn).
 # Two cards in this ONE job (main, 22 Nov; if 7 C-workers x peak > 0.9 card): sbatch --gres=gpu:l40s:2 and V2_NGPU=2
 # -> the C workers go round-robin over the two cards (CUDA_VISIBLE_DEVICES); stages B / D stay on card 0 (cs pool).
 set -u
@@ -51,7 +52,7 @@ nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee
 cd $S5_CODE_ROOT
 ( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader >> $RUN/log/gpu_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null; sleep 15; done ) &
 MONP=$!
-$PY -B $V/v2_job.py all --config $B/bn_config_v2.json --run $RUN --census $CENSUS --cn-json $CN_JSON     --epochs ${EPOCHS:-2,1,1} --until ${UNTIL:-D} >> $RUN/log/v2_job.log 2>&1 &
+$PY -B $V/v2_job.py ${V2_PHASE:-all} ${V2_ARGS:-} --config $B/bn_config_v2.json --run $RUN --census $CENSUS --cn-json $CN_JSON     --epochs ${EPOCHS:-2,1,1} --until ${UNTIL:-D} >> $RUN/log/v2_job.log 2>&1 &
 CH=$!; wait $CH
 rc=$?
 kill $MONP 2>/dev/null
