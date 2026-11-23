@@ -74,6 +74,22 @@ def main():
         key = (p["case"], int(p["rung"]))
         mx[key] = max(mx.get(key, 0), int(p["n"]) + 1)
     check("(d) tasks %s" % [(t[0], t[1], t[2]) for t in T], all(mx[(t[0], t[1])] == t[2] for t in T) and len(T) == len(mx))
+    # (f) main D24: C8 off-cells do not halt; listed with target / achieved / deficit; their records tagged c8_off = 1
+    dd = tempfile.mkdtemp()
+    sel = os.path.join(dd, "sel")
+    os.makedirs(sel)
+    json.dump(B.derived_config(cfg), open(os.path.join(sel, "cfg_v2_stageb.json"), "w"))
+    base = dict(split="FIT", source="net-off", round=0, d_over_floor=10.0, level="full", c7_rel=0.001,
+                ustar_residual_over_nu=5e-13)
+    rows = [dict(base, rid="a%d" % i, case="TGVk0p1_64", twin_class="S", n=10 + i, sha256="s%d" % i) for i in range(200)]
+    rows += [dict(base, rid="b%d" % i, case="TGVk0p1_64", twin_class="L", n=300 + i, sha256="t%d" % i) for i in range(60)]
+    B.write_csv(os.path.join(dd, "index_parts", "x.csv"), rows, B.INDEX_COLS)
+    chk = B.index(cfg, sel, dd)
+    idx = B.read_csv(os.path.join(dd, "record_index.csv"))
+    tagged = {r["twin_class"] for r in idx if r["c8_off"] == "1"}
+    offc = [(c["cls"], c["quota"], c["records"], c["deficit"]) for c in chk["C8_cells_off"]]
+    check("(f) D24: halts on nothing (ok %s), L cell off listed %s, only its records tagged %s" % (chk["ok"], offc, tagged),
+          chk["ok"] and offc == [("L", 150, 60, 90)] and tagged == {"L"} and chk["C8_records_tagged"] == 60)
     lk = [B.label_ok(dict(method=m, res_over_nu=r)) for m, r in
           (("picard", 9e-13), ("picard", 2.1e-12), ("newton", 2.1e-12), ("newton", 2e-11), ("newton", None))]
     check("(e) label rule (n2d3): Picard <= 1e-12, Newton <= 1e-11: %s" % lk, lk == [True, False, True, False, False])

@@ -53,7 +53,7 @@ INDEX_COLS = ("rid", "case", "kappa0", "flow", "rung", "dt", "n", "level", "k", 
               "twin_passes", "twin_reject_pass", "q_phi", "q_D", "q_d", "d_over_floor", "D_over_floor",
               "Dprev_over_floor", "net_prev", "ch19", "ch20", "ch21", "ch22", "ch23", "ch24", "ch25", "solve_tol",
               "ustar_residual_over_nu", "ustar_method", "label_rule", "fallback_last3", "seed", "sha256", "c7_rel", "census_d_over_floor",
-              "step_file", "rec_file", "net_sha256", "nonconverged")
+              "step_file", "rec_file", "net_sha256", "nonconverged", "c8_off")
 
 
 def say(m):
@@ -430,10 +430,14 @@ def index(cfg, sel_dir, data):
         want = BS.cell_quota(dc, sp, sp == "SELECT" and case == dc["selection"]["case"], cls,
                              "netoff" if src == "net-off" else "inloop")
         qrows.append(dict(case=case, split=sp, cls=cls, source=src, round=rnd, records=n, quota=want,
-                          off_frac=(abs(n - want) / want if want else None),
+                          deficit=(want - n), off_frac=(abs(n - want) / want if want else None),
                           c8_ok=(want == 0 or abs(n - want) <= float(cfg["checks"]["C8_tol"]) * want)))
+    off = {(r["case"], r["split"], r["cls"], r["source"], str(r["round"])) for r in qrows if not r["c8_ok"]}
+    for r in rows:                                       # main D24 (b): every record of an off cell is tagged
+        r["c8_off"] = int((r["case"], r["split"], r["twin_class"], r["source"], str(r["round"])) in off)
+    write_csv(os.path.join(data, "record_index.csv"), rows, INDEX_COLS)
     write_csv(os.path.join(data, "quotas_case_class.csv"), qrows,
-              ("case", "split", "cls", "source", "round", "records", "quota", "off_frac", "c8_ok"))
+              ("case", "split", "cls", "source", "round", "records", "quota", "deficit", "off_frac", "c8_ok"))
     lo = float(cfg["stage_c"]["min_d_over_floor"])
     drop = int(cfg["stage_b"]["drop_first_steps"])
     c9 = [r["rid"] for r in rows if float(r["d_over_floor"]) < lo or r["twin_class"] == "W" or int(r["n"]) < drop
@@ -459,6 +463,10 @@ def index(cfg, sel_dir, data):
     # cell is regenerated -- a decision for Sanaa's list, not an automatic loop), and never stop the training rounds
     chk["ok"] = not c9 and not any(c10[k] for k in c10)
     chk["C8_ok"] = not chk["C8_cells_off"]
+    chk["C8_note"] = ("main D24: cells off by > C8_tol do NOT halt the rounds; each is listed with its target (quota), "
+                      "achieved count (records) and deficit, its records carry c8_off = 1 in record_index.csv; a "
+                      "departure from v1 14 ('regenerate') for Sanaa's NEXT list")
+    chk["C8_records_tagged"] = sum(int(r["c8_off"]) for r in rows)
     with open(os.path.join(data, "checks_stageB.json"), "w") as fh:
         json.dump(chk, fh, indent=1, default=str)
     say("index: %d records; C8 cells off %d; C9 %d; C10 %s" % (len(rows), len(chk["C8_cells_off"]), len(c9), c10))
