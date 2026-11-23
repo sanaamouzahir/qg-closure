@@ -55,7 +55,8 @@ INDEX_COLS = ("rid", "case", "kappa0", "flow", "rung", "dt", "n", "level", "k", 
               "twin_passes", "twin_reject_pass", "q_phi", "q_D", "q_d", "d_over_floor", "D_over_floor",
               "Dprev_over_floor", "net_prev", "ch19", "ch20", "ch21", "ch22", "ch23", "ch24", "ch25", "solve_tol",
               "ustar_residual_over_nu", "ustar_method", "label_rule", "fallback_last3", "seed", "sha256", "c7_rel", "census_d_over_floor",
-              "step_file", "rec_file", "net_sha256", "nonconverged", "c8_off", "fd_map_residual", "fd_off")
+              "step_file", "rec_file", "net_sha256", "nonconverged", "c8_off", "fd_map_residual", "fd_map_residual_source",
+              "fd_off")
 
 
 def say(m):
@@ -315,6 +316,8 @@ def ustar(ops, C, sch, S, h, u_start, cls, nu, tol=1e-12, cap=None):
     return None, dict(method=None, rule=None, label_ok=False, res_over_nu=None, log=log, wall_s=time.time() - t0)
 
 
+FD_SRC_NEW = "fd_check_23dadc16"
+FD_SRC_OLD = "phi_forward_post_label (pre-23dadc16)"   # main 23 Nov (L010): the source is always named
 FD_OFF = 1.0e-11                       # main 23 Nov (L004 / L008): a label whose DEPLOYED-map residual is above this is tagged
 
 
@@ -333,8 +336,13 @@ def fd_check(data):
     by = {}
     for r in rows:
         v = r.get("fd_map_residual")
+        if v in (None, "") and r.get("ustar_residual_over_nu") not in (None, ""):
+            v = r["fd_map_residual"] = r["ustar_residual_over_nu"]       # the pre-23dadc16 rows: same deployed-map pass
+            r["fd_map_residual_source"] = FD_SRC_OLD                        # after the label, named as such
         if v in (None, ""):
             continue
+        if not r.get("fd_map_residual_source"):           # L010: never a bare value under the neutral key
+            r["fd_map_residual_source"] = "unrecorded"
         x = float(v)
         r["fd_off"] = int(x > FD_OFF)
         by.setdefault(r["twin_class"], []).append(x)
@@ -344,8 +352,44 @@ def fd_check(data):
         a = np.asarray(v)
         out[c] = dict(n=len(v), q=_quant(v), tagged=int((a > FD_OFF).sum()), frac=float((a > FD_OFF).mean()))
     flag = [c for c, d in out.items() if d["frac"] > MAX_TARGET_FAIL_FRAC]
-    return dict(fd_map_residual_by_class=out, fd_tag=FD_OFF, classes_over_5pct=flag,
+    src = {}
+    for r in rows:
+        if r.get("fd_map_residual_source"):
+            src[r["fd_map_residual_source"]] = src.get(r["fd_map_residual_source"], 0) + 1
+    return dict(fd_map_residual_by_class=out, fd_tag=FD_OFF, classes_over_5pct=flag, sources=src,
                 note="main 23 Nov: fd_map_residual = |Psi_FD(u*) - u*| / nu on the DEPLOYED map, independent of the route")
+
+
+def fd_spot(cfg, data, case, n_spot=5, out=None):
+    """main 23 Nov: on ONE case, recompute fd_map_residual of up to n_spot records whose value came from the pre-23dadc16
+    pass (source FD_SRC_OLD) with THIS code's check on their stored u* (the case's live scheme from a 1-step lock6 march),
+    against the stored value: bad if any differs by > 10x or crosses FD_OFF.  -> dict (and json at out)"""
+    import numpy as np
+    import jax.numpy as jnp
+    import v2_ops3d as O
+    import v2_train as T
+    rows = [r for r in read_csv(os.path.join(data, "record_index.csv")) if r["case"] == case
+            and r.get("fd_map_residual_source") == FD_SRC_OLD][:int(n_spot)]
+    res = dict(case=case, n=len(rows), rows=[], bad=[])
+    if rows:
+        sch = T.case_scheme(cfg, case, os.path.join(data, "fdspot", case))
+        ops, C = O.Ops3D(sch), U.scheme_constants()
+        for r in rows:
+            z = np.load(os.path.join(data, r["step_file"]))
+            S = {k: jnp.asarray(z["S_" + k]) for k in R_HIST}
+            S["t"] = float(z["S_t"])
+            new = fd_map_residual(ops, C, S, float(z["h"]), jnp.asarray(z["ustar"]), float(z["nu"]))
+            old = float(r["fd_map_residual"])
+            ratio = new / old if old > 0 else float("inf")
+            bad = not (0.1 <= ratio <= 10.0) or ((new > FD_OFF) != (old > FD_OFF))
+            res["rows"].append(dict(rid=r["rid"], stored=old, recomputed=new, ratio=ratio, bad=bad))
+            if bad:
+                res["bad"].append(r["rid"])
+    if out:
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "w") as fh:
+            json.dump(res, fh, indent=1)
+    return res
 
 
 def label_ok(ui):
@@ -485,6 +529,7 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
                                  net_prev=int(bool(k >= 1 and cap["passes"][k - 1].get("net_on"))),
                                  solve_tol=O.TIGHT, ustar_residual_over_nu=ui["res_over_nu"], ustar_method=ui["method"],
                              fd_map_residual=fd_map_residual(ops, C, Sj, cap["h"], us, cap["nu"]),
+                             fd_map_residual_source=FD_SRC_NEW,
                                  label_rule=ui.get("rule"),
                                  fallback_last3="", seed=next((q["seed"] for q in ps if int(q["n"]) == n), ""),
                                  sha256=_sha_arrays(**arr), c7_rel=c7, census_d_over_floor=(cdof[k] if k < len(cdof) else ""),
@@ -634,7 +679,7 @@ def audit(data, out_csv, n=200):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("select", "tasks", "gen", "index", "audit"))
+    ap.add_argument("cmd", choices=("select", "tasks", "gen", "index", "audit", "fdspot"))
     ap.add_argument("--config", required=True)
     ap.add_argument("--census")
     ap.add_argument("--sel")
@@ -669,6 +714,9 @@ def main(argv=None):
         with open(os.path.join(a.data, "gen_stat", "%s_N%04d.json" % (a.case, a.rung)), "w") as fh:
             json.dump(stat, fh, indent=1, default=str)
         return rc
+    if a.cmd == "fdspot":
+        r = fd_spot(cfg, a.data, a.case, out=os.path.join(a.data, "fdspot", "%s.json" % a.case))
+        return 6 if r["bad"] else 0
     if a.cmd == "index":
         return 0 if index(cfg, a.sel, a.data)["ok"] else 6
     audit(a.data, a.out)

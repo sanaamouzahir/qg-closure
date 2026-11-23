@@ -32,7 +32,7 @@ for _d in (os.path.join(S5, "nn2_inloop1", "cs16"), os.path.join(S5, "hermlocked
     if _d not in sys.path:
         sys.path.insert(1, _d)
 PY = sys.executable
-PHASES = ("S0", "B_extra", "B_select", "B_smoke", "B_gen", "B_index", "C0", "L1", "C1", "L2", "C2", "D")
+PHASES = ("S0", "B_extra", "B_select", "B_smoke", "B_gen", "B_index", "B_fdspot", "C0", "L1", "C1", "L2", "C2", "D")
 ARM_PHASES = ("C0", "D0")      # spec 5: arms B-E train round 1 only (FIT net-off records of arm A), scored on SELECT
 
 
@@ -80,7 +80,7 @@ def stat_ok(path):
         st = json.load(open(path))
     except (OSError, ValueError):
         return False
-    return (not st.get("raised") and not st.get("identity_bad")
+    return (not st.get("raised") and not st.get("identity_bad") and not st.get("regen_fd_spot")
             and float(st.get("target_fail_frac", 1.0)) <= B.MAX_TARGET_FAIL_FRAC)
 
 
@@ -173,6 +173,30 @@ def phase(a, cfg, p):
         os.makedirs(a.out_dl, exist_ok=True)
         B.audit(data0, os.path.join(a.out_dl, "precision_audit.csv"))
         return (0 if chk["ok"] else 6), chk
+    if p == "B_fdspot":                                  # main 23 Nov: spot-check the pre-23dadc16 FD residuals
+        import csv as _csv
+        rows = list(_csv.DictReader(open(os.path.join(data0, "record_index.csv"), newline="")))
+        old = sorted({(r["case"], int(r["rung"])) for r in rows if r.get("fd_map_residual_source") == B.FD_SRC_OLD})
+        res, bad = dict(old_tasks=old, spot={}), []
+        for case in sorted({c for c, _ in old}):
+            cmd = [PY, "-B", os.path.join(CODE, "v2_stageb.py"), "fdspot", "--config", a.config, "--data", data0,
+                   "--case", case]
+            subprocess.call(cmd, cwd=SI, env=env_of(cfg, case))
+            sp = os.path.join(data0, "fdspot", "%s.json" % case)
+            r = json.load(open(sp)) if os.path.isfile(sp) else dict(bad=["no result"])
+            res["spot"][case] = r
+            bad += r.get("bad") or []
+        if bad:                                          # regenerate the pre-23dadc16 tasks, then re-index
+            for c, rg in old:
+                sp = os.path.join(data0, "gen_stat", "%s_N%04d.json" % (c, rg))
+                st = json.load(open(sp))
+                st["regen_fd_spot"] = True
+                json.dump(st, open(sp, "w"), indent=1)
+            rc = pack(a, cfg, data0)
+            chk = B.index(cfg, os.path.join(a.run, "sel"), data0)
+            res.update(regenerated=old, rc_regen=rc, index_ok=chk["ok"])
+            return (0 if rc == 0 and chk["ok"] else 5), res
+        return 0, res
     if p.startswith("C"):
         r = int(p[1:])
         out = os.path.join(a.run, "train_r%d" % r)

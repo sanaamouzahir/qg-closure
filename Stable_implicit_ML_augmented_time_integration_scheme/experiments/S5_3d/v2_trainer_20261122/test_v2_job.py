@@ -14,6 +14,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import v2_job as VJ  # noqa: E402
+PH0 = VJ.phase
 import v2_stageb as B  # noqa: E402
 import bn_lock_run as BL  # noqa: E402
 NF = [0]
@@ -103,6 +104,34 @@ def main():
     json.dump(dict(target_fail_frac=0.0, identity_bad=[]), open(good, "w"))
     check("(f) stat_ok: 41 %% unlabelled -> rerun, clean -> done, missing -> rerun",
           not VJ.stat_ok(bad) and VJ.stat_ok(good) and not VJ.stat_ok(os.path.join(sd, "none.json")))
+    # (g) B_fdspot: a clean spot-check keeps the old tasks; a bad one marks them for regeneration and regenerates
+    import v2_stageb as B2
+    VJ.B = B2
+    rf = tempfile.mkdtemp()
+    d0 = os.path.join(rf, "data_r0")
+    os.makedirs(os.path.join(d0, "gen_stat"))
+    B2.write_csv(os.path.join(d0, "record_index.csv"),
+                 [dict(case="TGVL_64", rung=220, rid="x", fd_map_residual_source=B2.FD_SRC_OLD)], B2.INDEX_COLS)
+    json.dump(dict(target_fail_frac=0.0), open(os.path.join(d0, "gen_stat", "TGVL_64_N0220.json"), "w"))
+    verdict = {"bad": []}
+
+    def call(cmd, **kw):
+        os.makedirs(os.path.join(d0, "fdspot"), exist_ok=True)
+        json.dump(verdict, open(os.path.join(d0, "fdspot", "TGVL_64.json"), "w"))
+        return 0
+    VJ.subprocess.call = call
+    packs = []
+    VJ.pack = lambda a_, c_, d_, *x, **k: packs.append(d_) or 0
+    B2.index = lambda c_, s_, d_: dict(ok=True)
+    VJ.phase = PH0
+    af = argparse.Namespace(run=rf, config="CFG", census="C", arm="A", epochs="2,1,1")
+    rc1, r1 = VJ.phase(af, cfg, "B_fdspot")
+    verdict["bad"] = ["x"]
+    rc2, r2 = VJ.phase(af, cfg, "B_fdspot")
+    st = json.load(open(os.path.join(d0, "gen_stat", "TGVL_64_N0220.json")))
+    check("(g) B_fdspot: clean -> kept (rc %s, no regen %s); bad -> marked regen_fd_spot %s, regenerated %s, rc %s" % (
+        rc1, not packs[:0], st.get("regen_fd_spot"), len(packs), rc2),
+        rc1 == 0 and "regenerated" not in r1 and st.get("regen_fd_spot") and len(packs) == 1 and rc2 == 0)
     print("%d failed" % NF[0])
     return NF[0]
 
