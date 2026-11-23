@@ -105,6 +105,18 @@ def main():
     sp = B.read_csv(os.path.join(dd, "sel_smoke", "selected_passes_netoff.csv"))
     check("(h) D25 smoke picks %s, passes k %s" % (picks, sorted({p["k"] for p in sp})),
           picks["F"] is None and all(picks[c] is not None for c in ("M", "S", "L", "E")) and {p["k"] for p in sp} == {"2"})
+    # (i) main 23 Nov: fd_map_residual per class; > 1e-11 tagged fd_off; a class with > 5 % tagged is flagged
+    rows_i = [dict(base, rid="c%d" % i, case="TGVk0p1_64", twin_class="M", n=600 + i, sha256="u%d" % i,
+                   fd_map_residual=(3e-11 if i < 10 else 2e-12)) for i in range(100)]
+    rows_i += [dict(base, rid="d%d" % i, case="TGVk0p1_64", twin_class="S", n=800 + i, sha256="v%d" % i,
+                    fd_map_residual=(3e-11 if i < 2 else 2e-12)) for i in range(100)]
+    di = tempfile.mkdtemp()
+    B.write_csv(os.path.join(di, "index_parts", "x.csv"), rows_i, B.INDEX_COLS)
+    chk = B.index(cfg, sel, di)
+    fm = chk["fd_map"]
+    tags = sum(1 for r in B.read_csv(os.path.join(di, "record_index.csv")) if r["fd_off"] == "1")
+    check("(i) fd_map: M 10 %% tagged flagged, S 2 %% not; %d records tagged; %s" % (tags, fm["classes_over_5pct"]),
+          fm["classes_over_5pct"] == ["M"] and tags == 12 and fm["fd_map_residual_by_class"]["S"]["tagged"] == 2)
     lk = [B.label_ok(dict(method=m, res_over_nu=r)) for m, r in
           (("picard", 9e-13), ("picard", 2.1e-12), ("newton", 2.1e-12), ("newton", 2e-11), ("newton", None))]
     check("(e) label rule (n2d3): Picard <= 1e-12, Newton <= 1e-11: %s" % lk, lk == [True, False, True, False, False])

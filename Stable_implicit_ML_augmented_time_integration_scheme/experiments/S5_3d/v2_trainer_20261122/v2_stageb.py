@@ -55,7 +55,7 @@ INDEX_COLS = ("rid", "case", "kappa0", "flow", "rung", "dt", "n", "level", "k", 
               "twin_passes", "twin_reject_pass", "q_phi", "q_D", "q_d", "d_over_floor", "D_over_floor",
               "Dprev_over_floor", "net_prev", "ch19", "ch20", "ch21", "ch22", "ch23", "ch24", "ch25", "solve_tol",
               "ustar_residual_over_nu", "ustar_method", "label_rule", "fallback_last3", "seed", "sha256", "c7_rel", "census_d_over_floor",
-              "step_file", "rec_file", "net_sha256", "nonconverged", "c8_off")
+              "step_file", "rec_file", "net_sha256", "nonconverged", "c8_off", "fd_map_residual", "fd_off")
 
 
 def say(m):
@@ -315,6 +315,39 @@ def ustar(ops, C, sch, S, h, u_start, cls, nu, tol=1e-12, cap=None):
     return None, dict(method=None, rule=None, label_ok=False, res_over_nu=None, log=log, wall_s=time.time() - t0)
 
 
+FD_OFF = 1.0e-11                       # main 23 Nov (L004 / L008): a label whose DEPLOYED-map residual is above this is tagged
+
+
+def fd_map_residual(ops, C, S, h, u, nu):
+    """|Psi_FD(u*) - u*| / nu by the DEPLOYED map (the FD-J.f pass the solver iterates, tight solves): an INDEPENDENT
+    evaluation of the stored label (not the route's stopping number; the Newton stage runs on the exact-J.f map)"""
+    _, d, _ = U.phi_forward(ops, C, S, h, u)
+    return float(U.wnorm(d, ops.w)) / float(nu)
+
+
+def fd_check(data):
+    """per class: the distribution of fd_map_residual, records tagged fd_off (> FD_OFF), classes with > 5 % tagged
+    (flag: their target would be the root of a different map than the one HERM iterates)"""
+    import numpy as np
+    rows = read_csv(os.path.join(data, "record_index.csv"))
+    by = {}
+    for r in rows:
+        v = r.get("fd_map_residual")
+        if v in (None, ""):
+            continue
+        x = float(v)
+        r["fd_off"] = int(x > FD_OFF)
+        by.setdefault(r["twin_class"], []).append(x)
+    write_csv(os.path.join(data, "record_index.csv"), rows, INDEX_COLS)
+    out = {}
+    for c, v in sorted(by.items()):
+        a = np.asarray(v)
+        out[c] = dict(n=len(v), q=_quant(v), tagged=int((a > FD_OFF).sum()), frac=float((a > FD_OFF).mean()))
+    flag = [c for c, d in out.items() if d["frac"] > MAX_TARGET_FAIL_FRAC]
+    return dict(fd_map_residual_by_class=out, fd_tag=FD_OFF, classes_over_5pct=flag,
+                note="main 23 Nov: fd_map_residual = |Psi_FD(u*) - u*| / nu on the DEPLOYED map, independent of the route")
+
+
 def label_ok(ui):
     """the u* label rule of the stored targets (n2d3_names, Sanaa 10 Nov, NEWTON_POLISH_REQUIRED False): a Picard root
     converged to |d| / nu <= PICARD_TOL (1e-12); a Newton root converged to NEWTON_TOL (1e-11), polished when the polish
@@ -451,6 +484,7 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
                                  Dprev_over_floor=(cap["passes"][k - 1]["nD"] / fl_nu if k >= 1 else ""),
                                  net_prev=int(bool(k >= 1 and cap["passes"][k - 1].get("net_on"))),
                                  solve_tol=O.TIGHT, ustar_residual_over_nu=ui["res_over_nu"], ustar_method=ui["method"],
+                             fd_map_residual=fd_map_residual(ops, C, Sj, cap["h"], us, cap["nu"]),
                                  label_rule=ui.get("rule"),
                                  fallback_last3="", seed=next((q["seed"] for q in ps if int(q["n"]) == n), ""),
                                  sha256=_sha_arrays(**arr), c7_rel=c7, census_d_over_floor=(cdof[k] if k < len(cdof) else ""),
@@ -558,6 +592,7 @@ def index(cfg, sel_dir, data):
                       "achieved count (records) and deficit, its records carry c8_off = 1 in record_index.csv; a "
                       "departure from v1 14 ('regenerate') for Sanaa's NEXT list")
     chk["C8_records_tagged"] = sum(int(r["c8_off"]) for r in rows)
+    chk["fd_map"] = fd_check(data)
     # main D25 (b): (case, class) cells with > MAX_TARGET_FAIL_FRAC unlabelled steps (from every task's gen_stat)
     cells = {}
     for f in glob.glob(os.path.join(data, "gen_stat", "*.json")):
