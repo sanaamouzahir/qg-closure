@@ -70,6 +70,20 @@ def env_of(cfg, case):
     return e
 
 
+def stat_ok(path):
+    """a generation task is DONE only when its gen_stat exists and is good (job 30135386: a task with 41 % unlabelled steps
+    must be regenerated on resume, not skipped): no raise, no census-identity break, unlabelled <= MAX_TARGET_FAIL_FRAC"""
+    import v2_stageb as B
+    if not os.path.exists(path):
+        return False
+    try:
+        st = json.load(open(path))
+    except (OSError, ValueError):
+        return False
+    return (not st.get("raised") and not st.get("identity_bad")
+            and float(st.get("target_fail_frac", 1.0)) <= B.MAX_TARGET_FAIL_FRAC)
+
+
 def pack(a, cfg, data, rnd=0, net=None, cn=None, label="gen"):
     import cs
     import cs9  # noqa: F401
@@ -85,7 +99,7 @@ def pack(a, cfg, data, rnd=0, net=None, cn=None, label="gen"):
         tasks.append(cs.Task("v2%s_%s_N%04d" % (label, case, rung), gen_cmd(a, case, rung, data, rnd, net,
                                                                           None if cn is None else cn.get(case)),
                              {k: v for k, v in env_of(cfg, case).items() if os.environ.get(k) != v}, "solver", (),
-                             float(mx), done=lambda st=st: os.path.exists(st)))
+                             float(mx), done=lambda st=st: stat_ok(st)))
     return cs.run_dag(a.run, tasks, min(nproc, 9), "v2 %s, %d tasks" % (label, len(tasks)))
 
 

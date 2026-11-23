@@ -245,59 +245,74 @@ def tasks(sel_dir):
 
 
 # ------------------------------------------------------------------------------------------------ the targets
-def ustar(ops, C, sch, S, h, u_start, cls, nu, tol=1e-12, cap=400):
-    """(u*, info).  REJECT classes (L, E: the twin's attempt was rejected -- v1 9 'L steps ... Newton'; bn_stages.route:
-    a solve that did not converge -> Newton): Newton first; M / S: Picard first; the other as the fallback; Picard polish
-    after Newton.  A method that RAISES (job 30129661: a diverging Picard on an E step drove GMRES's least squares to
-    'SVD did not converge') is a failed method, recorded, never a crashed task."""
-    def picard(u, npass):
-        nd = None
-        for i in range(npass):
-            _, d, _ = U.phi_forward(ops, C, S, h, u)
-            nd = float(U.wnorm(d, ops.w))
-            if not math.isfinite(nd):
-                return None, dict(passes=i, res=None, why="non-finite")
-            if nd <= tol * nu:
-                return u, dict(passes=i, res=nd / nu, why="tol")
-            u = u + d
-        return None, dict(passes=npass, res=(nd / nu if nd is not None else None), why="cap")
+def ustar(ops, C, sch, S, h, u_start, cls, nu, tol=1e-12, cap=None):
+    """(u*, info) by the STORED targets' route and label rule, reused (n2d3_core / n2d3_names, Sanaa 10 Nov):
+      continuation  n2d3_core.psi_continue on the deployed map (tight solves): converged to PICARD_TOL (1e-12), or a
+                    stall / cap accepted at best <= STALL_ACCEPT (1e-11); cap PICARD_CAP (120), stall STALL_PASSES (4)
+      Newton        n2d3_core.newton_exact's switch (job 30135386: KHr M steps stalled on the FD-J.f map's floor and an
+                    FD-map Newton never reached 1e-11): J.f EXACT for this solve (sch._fcache None, jf 'exact'), Newton on
+                    u = Psi(u) (rhem3 fixed_point_full_nk) to NEWTON_TOL (1e-11); then the continuation as the polish:
+                    its root when it converges, else the Newton root itself
+      order         reject classes (L, E) Newton first; others continuation first; a method that RAISES is a failed method
+    info: method, rule, label_ok, res_over_nu (|Psi(u) - u| / nu of the label on the DEPLOYED map), newton_res, log"""
+    import n2d3_core as NK
+    import n2d3_names as NM
+    import v2_ops3d as O
+    from v2_guard import scheme_guarded
+
+    def step_fn(u):
+        return U.phi_forward(ops, C, S, h, u)[1]
+
+    def norm(a):
+        return float(U.wnorm(a, ops.w))
+
+    def cont(u):
+        return NK.psi_continue(step_fn, u, nu, norm, tol=float(NM.PICARD_TOL), cap=int(cap or NM.PICARD_CAP))
 
     def newton(u):
-        import v2_ops3d as O
-        from v2_guard import scheme_guarded
+        keep = (sch._fcache, sch.o.get("jf"))
         with scheme_guarded(sch, dict(solve_tol=O.TIGHT, warm_start="off")):
-            import n2d3_names as NM                      # the label rule's Newton tolerance (1e-11), then the polish
-            u2, info = sch.fixed_point_full_nk(S, h, u, tol=float(NM.NEWTON_TOL), maxit=20, rtol=1e-8)
-        return (u2 if info.get("converged") else None), dict(its=info.get("its"), res=info.get("res"),
-                                                            why=info.get("reason", "converged"))
+            sch._fcache, sch.o["jf"] = None, NM.NEWTON_JF
+            try:
+                u2, info = sch.fixed_point_full_nk(S, h, u, tol=float(NM.NEWTON_TOL), maxit=20, rtol=1e-10)
+            finally:
+                sch._fcache, sch.o["jf"] = keep
+        return (u2 if info.get("converged") else None), dict(status="converged" if info.get("converged") else
+                                                            info.get("reason", "maxit"), res=info.get("res"),
+                                                            its=info.get("its"))
+
+    def safe(fn, u):
+        try:
+            return fn(u)
+        except Exception as ex:                          # noqa: BLE001  a failed method (recorded), not a crash
+            return None, dict(status="raised %s: %s" % (type(ex).__name__, str(ex)[:200]))
     t0 = time.time()
     order = ("newton", "picard") if cls in REJECT_CLASSES else ("picard", "newton")
     log = {}
-
-    def safe(fn, *x):
-        try:
-            return fn(*x)
-        except Exception as ex:                          # noqa: BLE001  a failed method (recorded), not a crash
-            return None, dict(why="raised %s: %s" % (type(ex).__name__, str(ex)[:200]))
     for m in order:
-        u, i = safe(picard, u_start, cap) if m == "picard" else safe(newton, u_start)
-        log[m] = i
-        if u is not None:
-            if m == "newton":
-                up, ip = safe(picard, u, 40)
-                log["polish"] = ip
-                if up is not None:
-                    u = up
-            try:
-                _, d, _ = U.phi_forward(ops, C, S, h, u)
-                res = float(U.wnorm(d, ops.w)) / nu
-            except Exception as ex:                      # noqa: BLE001
-                log["final"] = "raised %s" % type(ex).__name__
-                continue
-            if not math.isfinite(res):
-                continue
-            return u, dict(method=m, res_over_nu=res, log=log, wall_s=time.time() - t0)
-    return None, dict(method=None, res_over_nu=None, log=log, wall_s=time.time() - t0)
+        u, i = safe(cont if m == "picard" else newton, u_start)
+        log[m] = {k: v for k, v in (i or {}).items() if k not in ("series", "_best_u")}
+        if u is None:
+            continue
+        rule, nres = "picard_" + str(i.get("status")), None
+        if m == "newton":
+            nres = i.get("res")
+            up, ip = safe(cont, u)
+            log["polish"] = {k: v for k, v in (ip or {}).items() if k not in ("series", "_best_u")}
+            if up is not None and str(ip.get("status")) == "converged":
+                u, rule = up, "newton_1e-11+polish_1e-12"
+            else:
+                rule = "newton_1e-11_root"
+        try:
+            res = norm(step_fn(u)) / nu
+        except Exception as ex:                          # noqa: BLE001
+            log["final"] = "raised %s" % type(ex).__name__
+            continue
+        if not math.isfinite(res):
+            continue
+        return u, dict(method=m, rule=rule, label_ok=True, res_over_nu=res, newton_res=nres, log=log,
+                       wall_s=time.time() - t0)
+    return None, dict(method=None, rule=None, label_ok=False, res_over_nu=None, log=log, wall_s=time.time() - t0)
 
 
 def label_ok(ui):
@@ -305,6 +320,8 @@ def label_ok(ui):
     converged to |d| / nu <= PICARD_TOL (1e-12); a Newton root converged to NEWTON_TOL (1e-11), polished when the polish
     converges (else the Newton root itself, flagged).  (smoke 30110902: Newton on an L step stalls at 2.1e-12, the FD
     map's floor, so the v1 C6 bound 1e-12 is reported per record, not used to drop.)"""
+    if "label_ok" in ui:                                 # ustar's own verdict by the n2d3 route (continuation status /
+        return bool(ui["label_ok"])                      # Newton convergence on its own map)
     import n2d3_names as NM
     r = ui.get("res_over_nu")
     if r is None or not math.isfinite(float(r)):
@@ -434,9 +451,7 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
                                  Dprev_over_floor=(cap["passes"][k - 1]["nD"] / fl_nu if k >= 1 else ""),
                                  net_prev=int(bool(k >= 1 and cap["passes"][k - 1].get("net_on"))),
                                  solve_tol=O.TIGHT, ustar_residual_over_nu=ui["res_over_nu"], ustar_method=ui["method"],
-                                 label_rule=("picard_1e-12" if ui["method"] == "picard" else
-                                             ("newton_1e-11+polish_1e-12" if ui["res_over_nu"] <= 1e-12 else
-                                              "newton_1e-11_unpolished")),
+                                 label_rule=ui.get("rule"),
                                  fallback_last3="", seed=next((q["seed"] for q in ps if int(q["n"]) == n), ""),
                                  sha256=_sha_arrays(**arr), c7_rel=c7, census_d_over_floor=(cdof[k] if k < len(cdof) else ""),
                                  step_file=os.path.relpath(sf, data), rec_file=os.path.relpath(rf, data), net_sha256=net_sha,

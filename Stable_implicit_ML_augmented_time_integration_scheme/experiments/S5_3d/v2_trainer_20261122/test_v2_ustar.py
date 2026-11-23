@@ -40,6 +40,21 @@ def main():
           u is not None and list(i["log"])[0] == "picard" and B.label_ok(i))
     u, i = B.ustar(ops, C, sch, S, H, u0, "E", nu)
     check("(b) E: Newton first (%s), label ok %s" % (i["method"], B.label_ok(i)), i["method"] == "newton" and B.label_ok(i))
+    # (e) job 30135386: Newton runs with the EXACT J.f (n2d3 newton_exact's switch) and restores the scheme after
+    seen = {}
+    f0 = sch.fixed_point_full_nk
+    keep = (sch._fcache, sch.o.get("jf"))
+
+    def spy(S_, h_, u_, tol=None, **kw):
+        seen.update(fcache=sch._fcache, jf=sch.o.get("jf"), tol=tol)
+        return f0(S_, h_, u_, tol=tol, **kw)
+    sch.fixed_point_full_nk = spy
+    u, i = B.ustar(ops, C, sch, S, H, u0, "L", nu)
+    sch.fixed_point_full_nk = f0
+    check("(e) Newton with exact J.f (fcache %s, jf %s, tol %s), restored (%s), rule %s" % (
+        seen.get("fcache"), seen.get("jf"), seen.get("tol"), (sch._fcache is keep[0], sch.o.get("jf") == keep[1]),
+        i.get("rule")), seen.get("fcache") is None and seen.get("jf") == "exact" and seen.get("tol") == 1e-11
+        and sch._fcache is keep[0] and sch.o.get("jf") == keep[1] and i.get("label_ok"))
     s0 = ops.solve
 
     def boom(*a):

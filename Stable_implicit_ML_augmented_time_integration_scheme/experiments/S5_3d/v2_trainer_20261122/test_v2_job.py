@@ -96,6 +96,13 @@ def main():
     VJ.main(["arms", "--config", cfgp, "--run", run, "--census", "C", "--cn-json", "X", "--data-from", armA])
     check("(e) arms: refused before B_index %s; order %s; resumed run repeats nothing %s" % (refused, first, calls == first),
           refused and first == [(x, p_) for x in "ECDB" for p_ in ("C0", "D0")] and calls == first)
+    # (f) job 30135386: a task stat with 41 % unlabelled steps is NOT done (regenerated on resume); a clean one is
+    sd = tempfile.mkdtemp()
+    bad, good = os.path.join(sd, "b.json"), os.path.join(sd, "g.json")
+    json.dump(dict(target_fail_frac=0.41, identity_bad=[]), open(bad, "w"))
+    json.dump(dict(target_fail_frac=0.0, identity_bad=[]), open(good, "w"))
+    check("(f) stat_ok: 41 %% unlabelled -> rerun, clean -> done, missing -> rerun",
+          not VJ.stat_ok(bad) and VJ.stat_ok(good) and not VJ.stat_ok(os.path.join(sd, "none.json")))
     print("%d failed" % NF[0])
     return NF[0]
 
