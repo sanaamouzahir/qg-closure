@@ -7,7 +7,10 @@ herm_lock6; same predictor, same pricer).  Every number written comes from the j
             --extra: rows case,net_price,c_pass for cases outside J5 (KH kappa0 0.0101: from stage A' tables)
     select  --runs v2_runs_D.csv --j5 DIR --out DIR -> selection_scores.csv (checkpoint, target, C_HERMES, C_HERM, ratio,
             passes per step per rung), the chosen checkpoint (min S_eq in the scheme norm... both norms reported; rule:
-            S_eq relative l2 decides, S_acc tie-break) subject to passes per step <= 1.02 x HERM on every rung >= 260;
+            S_eq relative l2 decides, S_acc tie-break) subject to passes per step <= 1.02 x HERM on every rung >= 260
+            AND P_acc > 0 (v2_pacc, matched accepted steps) on N 184 / 260 + the HERMES envelope rungs (Sanaa 23 Nov;
+            an equal-error win with P_acc <= 0 is flagged "error accident", never chosen); every candidate also scored
+            against Anderson depth 1 / 2 (dense ladder), both norms;
             FROZEN.json (net dir + weights sha) -- the only key that unseals stage E
     test    --runs v2_runs_E.csv --j5 DIR [--herm-extra CSV] --out DIR -> test_equal_error.csv, passes_per_rung.csv,
             test_criteria.json (geomean <= 0.90, worst <= 1.02, HERMES full-step rejects at rungs where HERM rejects none)"""
@@ -27,6 +30,7 @@ import eq_common as E  # noqa: E402
 import eq_tables as ET  # noqa: E402
 
 NOHARM_FROM = {"TGV": 260, "KH": 320}
+PACC_RUNGS = (184, 260)    # Sanaa 23 Nov: P_acc > 0 required at least here, plus every rung on the HERMES envelope
 NORMS = (("e_rl2", "relative l2"), ("e_sn", "scheme norm"))
 
 
@@ -54,7 +58,35 @@ def v2_runs(p, phase_tag=None):
                              clean=(num("full_rejected_rate").fillna(0) + num("full_rejected_exit_rule").fillna(0) == 0)
                              & (num("steps_fell_back").fillna(0) == 0),
                              passes=num("passes_total"), steps=num("counted_steps"), calls=num("v2_net_calls"),
-                             rej=num("full_rejected_rate").fillna(0) + num("full_rejected_exit_rule").fillna(0)))
+                             rej=num("full_rejected_rate").fillna(0) + num("full_rejected_exit_rule").fillna(0),
+                             P_acc=num("P_acc") if "P_acc" in r else float("nan"),
+                             n_both=num("n_steps_both_accept") if "n_steps_both_accept" in r else float("nan")))
+
+
+def envelope_rungs(var, ek="e_rl2"):
+    """the rungs whose runs SET the HERMES lower envelope at the scored targets (eq_common.envelope's (p, q, w): p always,
+    q when its log-log weight is > 0)"""
+    fr = E.front(ET.pts(var, ek))
+    out = set()
+    for eps in E.TARGETS:
+        _, _, pqw = E.envelope(fr, eps)
+        if pqw:
+            p, q, w = pqw
+            out.add(int(p["N"]))
+            if q is not None and w > 0:
+                out.add(int(q["N"]))
+    return out
+
+
+def pacc_gate(g, rungs=PACC_RUNGS):
+    """Sanaa 23 Nov (selection rule): passes saved net of the net price on matched accepted steps (v2_pacc P_acc) must be
+    > 0 on rungs {184, 260} + the HERMES envelope rungs.  A missing P_acc on a required rung fails (never assumed)."""
+    req = sorted(set(int(x) for x in rungs) | envelope_rungs(g))
+    by = {int(r.N): (None if pd.isna(r.P_acc) else float(r.P_acc)) for _, r in g.iterrows()}
+    missing = [N for N in req if by.get(N) is None]
+    nonpos = [N for N in req if by.get(N) is not None and by[N] <= 0.0]
+    return dict(pacc_rungs=req, P_acc_by_rung={N: by.get(N) for N in req}, pacc_missing=missing, pacc_nonpos=nonpos,
+                pacc_ok=(not missing and not nonpos))
 
 
 def cn(a):
@@ -143,23 +175,38 @@ def select(a):
         allrows += [dict(r, reference="HERM lock6 (dense)") for r in rows]
         viol = [N for N in vp if N >= NOHARM_FROM[flow] and hp.get(N) and vp[N] is not None and vp[N] > 1.02 * hp[N]]
         s = sc["relative l2"]
-        vs_aa = {}
+        vs_aa, vs_aa_full = {}, {}
         for v, adf in AA.items():                        # main D26: HERMES against Anderson depth 1 / 2 as well
             sa, rows_a, _, _ = score_tab(g, adf, case, tag + " vs " + v)
             allrows += [dict(r, reference=v) for r in rows_a if r["norm"] != "passes per step"]
             vs_aa[v] = sa["relative l2"]["S_eq"]
+            vs_aa_full[v] = {en: dict(S_eq=x["S_eq"], S_acc=x["S_acc"], worst=x["worst"]) for en, x in sa.items()}
+        pg = pacc_gate(g, getattr(a, "pacc_rungs", None) or PACC_RUNGS)   # Sanaa 23 Nov: P_acc > 0 as well
+        for N, v in pg["P_acc_by_rung"].items():
+            allrows.append(dict(checkpoint=tag, case=case, norm="P_acc (passes saved net of net price, matched accepted "
+                                "steps)", target=N, ratio=v, reference="HERM lock6 (same rung)"))
+        flags = []
+        if s["S_eq"] is not None and s["S_eq"] < 1.0 and pg["pacc_nonpos"]:
+            flags.append("error accident")               # wins equal error while saving no passes net of the net price
+        if pg["pacc_missing"]:
+            flags.append("P_acc missing")
         cand.append(dict(tag=tag, net=g.net.iloc[0], sha=g.sha.iloc[0], S_eq=s["S_eq"], S_acc=s["S_acc"],
                          worst=s["worst"], S_eq_scheme=sc["scheme norm"]["S_eq"], noharm_violations=viol,
-                         admissible=(not viol and s["S_eq"] is not None),
+                         admissible=(not viol and s["S_eq"] is not None and pg["pacc_ok"]),
                          S_eq_vs_aa1=vs_aa.get("aa:1"), S_eq_vs_aa2=vs_aa.get("aa:2"),
-                         beats_anderson=all(x is not None and x < 1.0 for x in vs_aa.values()) if vs_aa else None))
+                         vs_anderson=vs_aa_full, anderson_available=sorted(AA),
+                         beats_anderson=all(x is not None and x < 1.0 for x in vs_aa.values()) if vs_aa else None,
+                         flags=flags, **pg))
     os.makedirs(a.out, exist_ok=True)
     pd.DataFrame(allrows).to_csv(os.path.join(a.out, "selection_scores.csv"), index=False)
     ok = sorted([c for c in cand if c["admissible"]], key=lambda c: (c["S_eq"], c["S_acc"] if c["S_acc"] else math.inf))
     res = dict(candidates=cand, chosen=ok[0] if ok else None, herm_reference="dense: stored sweep10 + eq job reruns at N "
                + " ".join(str(x) for x in dense_rungs),
-               rule="min S_eq (relative l2, rulings v2 4), tie-break S_acc; passes per step <= 1.02 HERM on rungs >= %d"
-                    % NOHARM_FROM[flow])
+               rule="min S_eq (relative l2, rulings v2 4), tie-break S_acc; passes per step <= 1.02 HERM on rungs >= %d; "
+                    "P_acc > 0 on N %s + the HERMES envelope rungs (Sanaa 23 Nov; equal-error win with P_acc <= 0 = "
+                    "'error accident', not selected)" % (NOHARM_FROM[flow], "/".join(str(x) for x in
+                                                         (getattr(a, "pacc_rungs", None) or PACC_RUNGS))),
+               error_accidents=[c["tag"] for c in cand if "error accident" in c["flags"]])
     with open(os.path.join(a.out, "selection.json"), "w") as fh:
         json.dump(res, fh, indent=1, default=str)
     if ok and a.freeze:
@@ -188,11 +235,23 @@ def test(a):
             prow.append(dict(case=case, N=x.N, HERM_passes_per_step=hp.get(int(x.N)),
                              HERMES_passes_per_step=vp.get(int(x.N)),
                              net_calls_per_step=(x.calls / x.steps) if x.steps else None,
-                             rejects_HERMES=x.rej, rejects_HERM=(h.rej.iloc[0] if len(h) else None)))
+                             rejects_HERMES=x.rej, rejects_HERM=(h.rej.iloc[0] if len(h) else None),
+                             P_acc=(None if pd.isna(x.P_acc) else float(x.P_acc)),
+                             n_steps_both_accept=(None if pd.isna(x.n_both) else int(x.n_both))))
         s = sc["relative l2"]
         bad = [int(x.N) for _, x in g.iterrows() if x.rej and len(herm[herm.N == x.N]) and
                float(herm[herm.N == x.N].rej.iloc[0]) == 0]
         crit[case] = dict(S_eq=s["S_eq"], worst=s["worst"], S_acc=s["S_acc"], rungs_HERMES_rejects_HERM_none=bad)
+        crit[case]["P_acc_by_rung"] = {int(x.N): (None if pd.isna(x.P_acc) else float(x.P_acc)) for _, x in g.iterrows()}
+        crit[case]["vs_anderson"] = "no dense Anderson ladder for this case (eq job C5 rows exist for %s only)" % ET.CASE
+        if getattr(a, "eq_runs", None) and os.path.isfile(a.eq_runs) and case == ET.CASE:
+            AA, _ = anderson_refs(a)                    # Sanaa 23 Nov: every result against Anderson 1 / 2 as well
+            crit[case]["vs_anderson"] = {}
+            for v, adf in AA.items():
+                sa, ra, _, _ = score_tab(g, adf, case, "frozen vs " + v)
+                rows += [dict(x, reference=v) for x in ra if x["norm"] != "passes per step"]
+                crit[case]["vs_anderson"][v] = {en: dict(S_eq=x["S_eq"], S_acc=x["S_acc"], worst=x["worst"])
+                                                for en, x in sa.items()}
     gm = E.geomean([c.get("S_eq") for c in crit.values()])
     worst = max([c["worst"] for c in crit.values() if c.get("worst") is not None] or [None]) if crit else None
     out = dict(per_case=crit, geomean_over_cases=gm, worst=worst,
@@ -220,6 +279,8 @@ def main(argv=None):
     ap.add_argument("--freeze", action="store_true")
     ap.add_argument("--freeze-check", action="store_true")
     ap.add_argument("--freeze-root")
+    ap.add_argument("--pacc-rungs", type=lambda t: [int(x) for x in t.split(",")], default=list(PACC_RUNGS),
+                    help="rungs where P_acc > 0 is required (plus the HERMES envelope rungs); default 184,260")
     a = ap.parse_args(argv)
     r = {"cn": cn, "select": select, "test": test}[a.cmd](a)
     print(json.dumps(r, indent=1, default=str)[:3000])
