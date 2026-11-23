@@ -33,6 +33,7 @@ for _d in (os.path.join(S5, "nn2_inloop1", "cs16"), os.path.join(S5, "hermlocked
         sys.path.insert(1, _d)
 PY = sys.executable
 PHASES = ("S0", "B_extra", "B_select", "B_smoke", "B_gen", "B_index", "C0", "L1", "C1", "L2", "C2", "D")
+ARM_PHASES = ("C0", "D0")      # spec 5: arms B-E train round 1 only (FIT net-off records of arm A), scored on SELECT
 
 
 def say(m):
@@ -143,7 +144,8 @@ def phase(a, cfg, p):
     if p.startswith("C"):
         r = int(p[1:])
         out = os.path.join(a.run, "train_r%d" % r)
-        datas = [os.path.join(a.run, "data_r%d" % i) for i in range(r + 1)]
+        droot = a.data_from or a.run                     # arms B-E: arm A's stage-B records (read only)
+        datas = [os.path.join(droot, "data_r%d" % i) for i in range(r + 1)]
         base = [PY, "-B", os.path.join(CODE, "v2_train.py")]
         if not os.path.exists(os.path.join(out, "plan.json")):
             rc = subprocess.call(base + ["prep", "--config", a.config, "--out", out, "--data"] + datas +
@@ -168,20 +170,22 @@ def phase(a, cfg, p):
         rc = pack(a, cfg, data, r, last_ckpt(a.run, r - 1), cn, "L%d" % r)
         chk = B.index(cfg, os.path.join(a.run, "sel"), data)
         return rc, dict(index=chk)
-    if p == "D":
-        nets = os.path.join(a.run, "nets_D.txt")
-        d = os.path.join(a.run, "train_r2", "ckpt")
+    if p in ("D", "D0"):
+        nets = os.path.join(a.run, "nets_%s.txt" % p)
+        d = os.path.join(a.run, "train_r%d" % (2 if p == "D" else 0), "ckpt")
         with open(nets, "w") as fh:
             fh.write("\n".join(os.path.join(d, x) for x in sorted(os.listdir(d))) + "\n")
         rc = subprocess.call([PY, "-B", os.path.join(CODE, "v2_eval.py"), "all", "--config", a.config, "--hl",
-                              os.path.join(a.run, "HL"), "--phase", "D", "--nets", nets, "--cn-json", a.cn_json], cwd=SI)
+                              os.path.join(a.run, "HL"), "--phase", "D", "--nets", nets, "--cn-json", a.cn_json,
+                              "--arm", a.arm], cwd=SI)
         return rc, {}
     raise KeyError(p)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("phase", choices=PHASES + ("all",))
+    ap.add_argument("phase", choices=PHASES + ("D0", "all", "arm"))
+    ap.add_argument("--data-from", default=None, help="arms B-E: arm A's RUN (its data_r0, read only)")
     ap.add_argument("--config", required=True)
     ap.add_argument("--run", required=True)
     ap.add_argument("--census", required=True)
@@ -194,7 +198,12 @@ def main(argv=None):
     a = ap.parse_args(argv)
     a.out_dl = a.out_dl or os.path.join(a.run, "deliver")
     cfg = json.load(open(a.config))
-    todo = PHASES[:PHASES.index(a.until) + 1] if a.phase == "all" else (a.phase,)
+    if a.phase == "arm":
+        if a.arm == "A" or not a.data_from:
+            raise SystemExit("REFUSED: 'arm' runs arms B-E on arm A's records: --arm B..E --data-from <arm A RUN>")
+        todo = ARM_PHASES
+    else:
+        todo = PHASES[:PHASES.index(a.until) + 1] if a.phase == "all" else (a.phase,)
     for p in todo:
         if done(a.run, p):
             say("%s: done (resumed)" % p)
