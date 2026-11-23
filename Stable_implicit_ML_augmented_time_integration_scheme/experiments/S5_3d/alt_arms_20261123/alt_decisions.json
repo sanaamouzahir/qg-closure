@@ -1,0 +1,38 @@
+{
+ "_doc": "alternatives lane (23 Nov) judgment calls: conservative reading, alternative named. Branch alt-arms-20261123, base 751e9e11 (the tree arm A's job runs).",
+ "rulings": [
+  "Sanaa 23 Nov (relayed by main): the starting-guess net is approved; arm F does not wait on ruling 16."
+ ],
+ "decisions": [
+  {"id": "L1", "what": "arm F FIT cases = Taylor-Green kappa0 0.252 and 0.8, Kelvin-Helmholtz kappa0 0.0336; SELECT = Taylor-Green kappa0 0.2",
+   "why": "these are the FIT cases the locked sweep entry (hl_job10.run_cs) runs with staged tables; SELECT 0.2 sits just below the FIT range 0.252-0.8",
+   "alternative": "add Taylor-Green 0.05 / 0.1 and Kelvin-Helmholtz 0.003 through the item-7 entry (hl_job8) in a second round"},
+  {"id": "L2", "what": "net = the pass net's shape (dil2t_w8, separable), one call per full step, priced as ONE net call at the case's measured price",
+   "why": "the only measured net price is the pass net's; MAC per point 3744 (F) / 4176 (Fm) against 2808, so the true price is about 1.3-1.5 x 0.29 f per call: under-priced by at most 0.15 f per step, about 0.2 % of a step",
+   "alternative": "time the two nets in a price table before the TEST runs"},
+  {"id": "L3", "what": "the spec's use rule (use the guess only if its predicted factor f >= 1/q) is NOT applied in round 1; the guess is used on every quintic-start attempt that passes the guard",
+   "why": "no predictor of f exists yet; the guard (finite, admissible, correction <= the step's own increment) is the only filter; the realised f per attempt is recorded",
+   "alternative": "a scalar head for f, trained on the same records"},
+  {"id": "L4", "what": "real variants never re-form L at the changed start (pass 0 under the caller's L at the quintic predictor, already charged); the oracle hybrid keeps eq_passes' convention (L re-formed uncharged)",
+   "why": "no uncharged work in a real method; ceilings stay comparable with the 22 Nov oracle numbers",
+   "alternative": "re-form and charge L at the new start"},
+  {"id": "L5", "what": "starting-guess memory (previous step's measured predictor error added to the quintic start) runs as a NET-FREE comparator on the variant side only; locked HERM is untouched",
+   "why": "same category as the Anderson baseline (spec C5): it shows how much of the starting-guess lever needs no net, and it is the Fm net's main input",
+   "alternative": "not run it (then a net that only copies the memory could not be told from a net that learned something)"},
+  {"id": "L6", "what": "two kinds trained: F (the spec's arm F) and Fm (F + the measured previous-step error as input), seeds 0 and 1 each",
+   "why": "one change between them; the seed spread comes free",
+   "alternative": "F only"},
+  {"id": "L7", "what": "labels u* = eq_passes.shadow_solve (tight Picard to 1e-12, accepted below 1e-11), not the v2 trainer's Newton route",
+   "why": "the target is the predictor error, 4-60 times the stop threshold; a 1e-11 label is 1e-3 of it or better; the shadow is tested traceless",
+   "alternative": "the n2d3 route of the v2 trainer"},
+  {"id": "L8", "what": "seed, checkpoint and kind are selected on SELECT (lowest SELECT mean log rho); kill rule of the spec (SELECT median f < 1.5): a killed net is not run",
+   "why": "spec section 5; TEST never enters",
+   "alternative": "-"},
+  {"id": "L9", "what": "P_acc is not computed in the job",
+   "why": "it needs the paired steps tables (v2_pacc on the two run folders); S_eq, S_acc against HERM and against Anderson come from alt_tables.py",
+   "alternative": "run v2_pacc after the fetch"},
+  {"id": "L10", "what": "if the arm F chain fails in the smoke while the hybrids pass, the job drops arm F only, runs the hybrids and ends with exit code 7",
+   "why": "one job slot; the hybrid results do not depend on the trainer",
+   "alternative": "STOP the whole job"}
+ ]
+}

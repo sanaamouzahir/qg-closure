@@ -83,6 +83,10 @@ ALLOW = {
         "v2_stageb.py gen's OWN exit code (0 ok / 5 identity or > 5 % unlabelled / 7 raised), not nof's",
     ('v2_trainer_20261122/v2_job.py', 'return (0 if rc == 0 and chk["ok"] else 5), res'):
         "v2_job's own phase / pack return codes (not nof)",
+    ('alt_arms_20261123/test_alt_flow.py', 'rc == 7 and sm["tracks_run"] == ["H"] and "bit for bit" in sm["armF_failed"] and len(w.pools) == 1'):
+        "the test of alt_job.all_steps' own exit code (7 = arm F dropped by the smoke), not a nof run",
+    ('alt_arms_20261123/test_alt_flow.py', 'rc == 5 and not w.pools and not rows and not sm["ok"])'):
+        "the test of alt_job.all_steps' own exit code (5 = smoke STOP), not a nof run",
 }
 
 
