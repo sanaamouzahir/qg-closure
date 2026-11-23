@@ -329,6 +329,7 @@ def make_passes(sch, kind, val, corr=None):
                         sch._V("axpy", n)
                         m = len(aa_hist) - 1
                         sch._V("norm", n, m * (m + 1) // 2 + m)
+                        sch.eq_cnt["aa_m_max"] = max(sch.eq_cnt.get("aa_m_max", 0), min(m, int(o["aa_depth"])))
                         sch.eq_cnt["aa_pass"] += 1
                         ent["aa"] = True
                         nd = float(p.norm(D))
@@ -446,6 +447,25 @@ def patch_nof_core(K, variant):
     kind, val = parse(variant)
     if kind == "floor":
         declare_floor(K, float(val))
+    if kind == "aa":
+        declare_aa(K)
+    return K
+
+
+AA_OPTIONS = ("aa_depth", "aa_mix")
+
+
+def declare_aa(K):
+    """the Anderson variant's declared overrides (nof FIX_2 mechanism): options_equal_plain_path skips exactly
+    AA_OPTIONS, the two options the variant sets (job 30119441 smoke: diff {'aa_depth': [2, 4]}, nothing else)"""
+    if getattr(K, "eq_aa_declared", False) or not hasattr(K, "declared_overrides"):
+        return K                                         # (a stand-in K without nof's check machinery: nothing to declare)
+    d0 = K.declared_overrides
+
+    def declared_overrides(arm, net):
+        return set(d0(arm, net)) | set(AA_OPTIONS)
+    K.declared_overrides = declared_overrides
+    K.eq_aa_declared = True
     return K
 
 

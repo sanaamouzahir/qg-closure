@@ -237,6 +237,20 @@ def main():
           K.declared_overrides("a", 0) == {"start_tol", "newton_tol", "piece_floor"} and
           K.arm_expect_check("a", s1)["o.newton_tol"]["ok"] and not K.arm_expect_check("a", s2)["o.newton_tol"]["ok"]
           and K.arm_expect_check("a", s1)["f3.x"]["ok"])
+    # (12) aa declaration (job 30119441 smoke: options diff {'aa_depth': [2, 4]}): overrides add exactly aa_depth / aa_mix
+    K2 = types.SimpleNamespace(declared_overrides=lambda arm, net: {"start_tol"}, build_scheme_class=None)
+    EP.patch_nof_core(K2, "aa:2")
+    check("(12) aa declared: overrides %s" % sorted(K2.declared_overrides("a", 0)),
+          K2.declared_overrides("a", 0) == {"start_tol", "aa_depth", "aa_mix"})
+    K3 = types.SimpleNamespace(declared_overrides=lambda arm, net: {"start_tol"}, build_scheme_class=None)
+    EP.patch_nof_core(K3, "oracle_c:0")
+    check("(12) oracle variants declare nothing", K3.declared_overrides("a", 0) == {"start_tol"})
+    # (13) the Anderson depth USED equals the label for every aa:m (main, 22 Nov: aa:2 must not run at depth 4)
+    for m in (1, 2):
+        sm = TP.march(factory("aa:%d" % m), G10P, 0.15)[0]
+        check("(13) aa:%d: live o['aa_depth'] %s, largest depth used %s" % (m, sm.o["aa_depth"],
+                                                                           sm.eq_cnt.get("aa_m_max")),
+              sm.o["aa_depth"] == m and sm.eq_cnt.get("aa_m_max") == m)
     print("test_eq_passes: %d failed" % NF[0])
     return 1 if NF[0] else 0
 
