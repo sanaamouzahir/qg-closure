@@ -74,6 +74,9 @@ def main():
         key = (p["case"], int(p["rung"]))
         mx[key] = max(mx.get(key, 0), int(p["n"]) + 1)
     check("(d) tasks %s" % [(t[0], t[1], t[2]) for t in T], all(mx[(t[0], t[1])] == t[2] for t in T) and len(T) == len(mx))
+    lk = [B.label_ok(dict(method=m, res_over_nu=r)) for m, r in
+          (("picard", 9e-13), ("picard", 2.1e-12), ("newton", 2.1e-12), ("newton", 2e-11), ("newton", None))]
+    check("(e) label rule (n2d3): Picard <= 1e-12, Newton <= 1e-11: %s" % lk, lk == [True, False, True, False, False])
     print("%d failed" % NF[0])
     return NF[0]
 

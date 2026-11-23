@@ -38,7 +38,8 @@ import time
 CODE = os.path.dirname(os.path.abspath(__file__))
 S5 = os.path.dirname(CODE)
 BN = os.path.join(S5, "nn2_inloop1", "benign_v1")
-for _d in (os.path.join(S5, "nn2_inloop1", "code"), os.path.join(S5, "nn2_netonoff", "code"), BN, CODE):
+for _d in (os.path.join(S5, "nn2_inloop1", "code"), os.path.join(S5, "nn2_netonoff", "code"),
+           os.path.join(S5, "nn2_data_v3", "code"), BN, CODE):
     if _d not in sys.path:
         sys.path.insert(1, _d)
 import v2_unroll as U  # noqa: E402  (sys.path: this tree first)
@@ -218,7 +219,8 @@ def ustar(ops, C, sch, S, h, u_start, cls, nu, tol=1e-12, cap=400):
         import v2_ops3d as O
         from v2_guard import scheme_guarded
         with scheme_guarded(sch, dict(solve_tol=O.TIGHT, warm_start="off")):
-            u2, info = sch.fixed_point_full_nk(S, h, u, tol=tol, maxit=20, rtol=1e-8)
+            import n2d3_names as NM                      # the label rule's Newton tolerance (1e-11), then the polish
+            u2, info = sch.fixed_point_full_nk(S, h, u, tol=float(NM.NEWTON_TOL), maxit=20, rtol=1e-8)
         return (u2 if info.get("converged") else None), dict(its=info.get("its"), res=info.get("res"),
                                                             why=info.get("reason", "converged"))
     t0 = time.time()
@@ -237,6 +239,19 @@ def ustar(ops, C, sch, S, h, u_start, cls, nu, tol=1e-12, cap=400):
             res = float(U.wnorm(d, ops.w)) / nu
             return u, dict(method=m, res_over_nu=res, log=log, wall_s=time.time() - t0)
     return None, dict(method=None, res_over_nu=None, log=log, wall_s=time.time() - t0)
+
+
+def label_ok(ui):
+    """the u* label rule of the stored targets (n2d3_names, Sanaa 10 Nov, NEWTON_POLISH_REQUIRED False): a Picard root
+    converged to |d| / nu <= PICARD_TOL (1e-12); a Newton root converged to NEWTON_TOL (1e-11), polished when the polish
+    converges (else the Newton root itself, flagged).  (smoke 30110902: Newton on an L step stalls at 2.1e-12, the FD
+    map's floor, so the v1 C6 bound 1e-12 is reported per record, not used to drop.)"""
+    import n2d3_names as NM
+    r = ui.get("res_over_nu")
+    if r is None or not math.isfinite(float(r)):
+        return False
+    tol = float(NM.PICARD_TOL) if ui.get("method") == "picard" else float(NM.NEWTON_TOL)
+    return float(r) <= tol * 1.0001
 
 
 def _sha_arrays(**a):
@@ -325,7 +340,7 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
         cls = sel[n]["class"]
         u_start = ops_dev(cap["u_last"]) if cap["u_last"] is not None else ops_dev(cap["keep"][max(want_k[n])]["u"])
         us, ui = ustar(ops, C, sch, Sj, cap["h"], u_start, cls, cap["nu"])
-        if us is None or ui["res_over_nu"] is None or ui["res_over_nu"] > 1e-12 * 1.0001:
+        if us is None or not label_ok(ui):
             stat["target_fail"].append(dict(n=n, why="C6", info=ui))
             continue
         usn = np.asarray(us)
@@ -430,7 +445,8 @@ def index(cfg, sel_dir, data):
                duplicate_hash=len(hs) - len(set(hs)))
     chk = dict(n_records=len(rows), C8_cells_off=[r for r in qrows if not r["c8_ok"]], C9_excluded_present=c9,
                C10=c10, C7_over_2pct=[r["rid"] for r in rows if float(r["c7_rel"]) >= 0.02],
-               C6_max_residual_over_nu=max([float(r["ustar_residual_over_nu"]) for r in rows] or [None]))
+               C6_max_residual_over_nu=max([float(r["ustar_residual_over_nu"]) for r in rows] or [None]),
+               C6_records_over_1e12=[r["rid"] for r in rows if float(r["ustar_residual_over_nu"]) > 1e-12])
     chk["ok"] = not c9 and not any(c10[k] for k in c10) and not chk["C8_cells_off"]
     with open(os.path.join(data, "checks_stageB.json"), "w") as fh:
         json.dump(chk, fh, indent=1, default=str)

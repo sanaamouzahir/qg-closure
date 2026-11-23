@@ -64,9 +64,19 @@ def ustar_of(ops, C, cap, sch, tol=1e-12, cap_passes=400):
     import v2_ops3d as O
     from v2_guard import scheme_guarded
     with scheme_guarded(sch, dict(solve_tol=O.TIGHT, warm_start="off")):
-        u2, info = sch.fixed_point_full_nk(S, h, cap["u_last"], tol=tol, maxit=20, rtol=1e-8)
-    return (u2 if info.get("converged") else None), dict(method="newton", res_over_nu=info.get("res"),
-                                                          its=info.get("its"), wall_s=time.time() - t0)
+            u2, info = sch.fixed_point_full_nk(S, h, cap["u_last"], tol=1e-11, maxit=20, rtol=1e-8)
+    if u2 is not None and info.get("converged"):                 # the label rule: polish with the tight Picard
+        up = u2
+        for i in range(40):
+            _, d, _ = U.phi_forward(ops, C, S, h, up)
+            nd = float(U.wnorm(d, ops.w))
+            if nd <= tol * nu:
+                u2 = up
+                break
+            up = up + d
+    _, d, _ = U.phi_forward(ops, C, S, h, u2)
+    return u2, dict(method="newton", res_over_nu=float(U.wnorm(d, ops.w)) / nu, its=info.get("its"),
+                    converged=info.get("converged"), wall_s=time.time() - t0)
 
 
 def main(argv=None):
@@ -127,10 +137,13 @@ def main(argv=None):
     uk = cap["keep"][k_ref]["u"]
     # C4
     ust, ui = ustar_of(ops, C, cap, sch)
-    out["checks"]["C4_ustar"] = dict(ui, ok=ust is not None and ui["res_over_nu"] is not None and
-                                     float(ui["res_over_nu"]) <= 1e-12 * 1.0001)
+    import v2_stageb as SB
+    out["checks"]["C4_ustar"] = dict(ui, ok=ust is not None and SB.label_ok(ui),
+                                     rule="v2_stageb.label_ok (n2d3: Picard 1e-12, Newton 1e-11)")
     if ust is None:
         return done(5)
+    if not out["checks"]["C4_ustar"]["ok"]:              # memory / wall do not depend on u*: C5 / C6 still measured
+        out["c4_note"] = "C4 failed: L_E / L_band values below are NOT meaningful (u* = the unconverged Newton iterate)"
     # C1
     _, d, tp = U.phi_forward(ops, C, S, h, uk)
     from v2_guard import scheme_guarded
