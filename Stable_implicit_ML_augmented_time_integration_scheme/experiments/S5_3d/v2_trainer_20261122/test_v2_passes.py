@@ -5,8 +5,8 @@
      that pass and of the next passes (same correction, same decisions) to round-off
  (d) head gate: cn_over_cp = +inf -> no net call (every gate-open pass declined by the head)
  (e) SHARED SOLVER STATE (equal-error lane, 22 Nov): the toy L writes prob.ops.un at construction and reads it at solve
-     time (as L3D / EnergyRow.coupling).  The trainer's Ops called in the MIDDLE of a live HERM march (pass hook, every
-     pass 2: phi_forward + phi_vjp at another state) leaves the march bit-identical under v2_guard; with the guard
+     time (as L3D / EnergyRow.coupling).  The trainer's Ops called in the MIDDLE of a live HERM march (right after the
+     scheme forms L, before its solves: phi_forward + phi_vjp at another state, 3 times) leaves the march bit-identical under v2_guard; with the guard
      disabled the march moves (the test can see the failure)          python -B test_v2_passes.py"""
 import os
 import sys
@@ -70,6 +70,43 @@ def march(T, net=None, cn=-1e30, rec=False):
     return sch, BOX
 
 
+def part_e(T, C):
+    import v2_guard as GD
+
+    def intrusive(on):
+        GD.ENABLED[0] = on
+        M3 = importlib.import_module("integrators.scheme.march3")
+        o = dict(R3.RULES_G7)
+        o.update(preset="g10p")
+        sch = HL.make(T["Prob"](), HL.FLAGS_LOCK6, **o)
+        opsx = VT.ops_of(T, prob=sch.prob_raw)
+        hits = [0]
+        setL0 = sch.setL
+
+        def setL(u):                                 # the hazard: an L built BETWEEN the scheme's setup and its solves
+            setL0(u)
+            if hits[0] < 3:
+                ux = u * 1.01
+                _, dx_, tp = U.phi_forward(opsx, C, T["history"](0.2), 0.2, ux)
+                U.phi_vjp(opsx, C, T["history"](0.2), 0.2, ux, tp, dx_)
+                hits[0] += 1
+        sch.setL = setL
+        M3.march(sch, T["state"](0.0), 0.0, DT, T_E, start="ramp1d")
+        GD.ENABLED[0] = True
+        return np.asarray(sch._last_iter), hits[0], sch.cnt.d.get("n_pass")
+    T_E = 0.8
+    base = intrusive_base(T, T_E)
+    ub = np.asarray(base._last_iter)
+    ug, hg, npg = intrusive(True)
+    un_, hn, npn = intrusive(False)
+    check("(e) guarded: march bit-identical with %d intrusive calls (passes %s vs %s)" % (hg, npg, base.cnt.d.get("n_pass")),
+          hg > 0 and np.array_equal(ug, ub) and npg == base.cnt.d.get("n_pass"))
+    check("(e) negative control: unguarded calls move the march (max diff %.2e)" % float(np.max(np.abs(un_ - ub))),
+          hn > 0 and not np.array_equal(un_, ub))
+    print("%d failed" % NF[0])
+    return NF[0]
+
+
 def intrusive_base(T, t_end):
     M3 = importlib.import_module("integrators.scheme.march3")
     o = dict(R3.RULES_G7)
@@ -81,6 +118,9 @@ def intrusive_base(T, t_end):
 
 def main():
     T = VT.make(adv=20.0)
+    C = U.scheme_constants()
+    if os.environ.get("V2_TEST_ONLY") == "e":          # (e) alone (a quick rerun); the full test runs (a)-(e)
+        return part_e(T, C)
     s0, B0 = march(T, rec=True)
     s1, B1 = march(T, net_of(0.0), rec=True)
     same = all(len(B0["caps"][k]["passes"]) == len(B1["caps"][k]["passes"]) for k in B0["caps"]) and \
@@ -113,37 +153,7 @@ def main():
     check("(d) head gate closed at c_n/c_p = inf: calls %d, declined %d" % (s3.v2_cnt["net_calls"],
                                                                          s3.v2_cnt["head_declined"]),
           s3.v2_cnt["net_calls"] == 0 and s3.v2_cnt["head_declined"] > 0)
-    import v2_guard as GD
-
-    def intrusive(on):
-        GD.ENABLED[0] = on
-        M3 = importlib.import_module("integrators.scheme.march3")
-        o = dict(R3.RULES_G7)
-        o.update(preset="g10p")
-        sch = HL.make(T["Prob"](), HL.FLAGS_LOCK6, **o)
-        opsx = VT.ops_of(T, prob=sch.prob_raw)
-        hits = [0]
-
-        def ph(ev):
-            if ev.get("ev") == "pass" and ev.get("kind") == "full" and int(ev["k"]) == 2 and hits[0] < 2:
-                ux = ev["u"] * 1.01
-                _, dx_, tp = U.phi_forward(opsx, C, T["history"](0.2), 0.2, ux)
-                U.phi_vjp(opsx, C, T["history"](0.2), 0.2, ux, tp, dx_)
-                hits[0] += 1
-        sch.pass_hook = ph
-        M3.march(sch, T["state"](0.0), 0.0, DT, T_E, start="ramp1d")
-        GD.ENABLED[0] = True
-        return np.asarray(sch._last_iter), hits[0], sch.cnt.d.get("n_pass")
-    T_E = 0.8
-    base = intrusive_base(T, T_E)
-    ub = np.asarray(base._last_iter)
-    ug, hg, npg = intrusive(True)
-    un_, hn, npn = intrusive(False)
-    check("(e) guarded: march bit-identical with %d intrusive calls (passes %s vs %s)" % (hg, npg, base.cnt.d.get("n_pass")),
-          hg > 0 and np.array_equal(ug, ub) and npg == base.cnt.d.get("n_pass"))
-    check("(e) negative control: unguarded calls move the march (max diff %.2e)" % float(np.max(np.abs(un_ - ub))),
-          hn > 0 and not np.array_equal(un_, ub))
-    print("%d failed" % NF[0])
+    part_e(T, C)
     return NF[0]
 
 
