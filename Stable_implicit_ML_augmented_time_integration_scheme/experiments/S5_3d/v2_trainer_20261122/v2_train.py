@@ -367,12 +367,24 @@ def worker(a, cfg):
             wait_for(os.path.join(sync, "p_%d.npz" % (t + 1)))
             net.params, net.head = unflat(np.load(os.path.join(sync, "p_%d.npz" % (t + 1)))["v"], like)
             tot = {x: 0.0 for x in TERMS}
+            rho_rows = []
             for d, r in sel[:int(plan["val_per_worker"])]:
                 smp = load_sample(d, r, plan["wm"])
                 tape, _ = U.forward(net, smp, ops, cfgL, arm=plan["arm"], K=plan["K"], C=C)
                 U.mark_reject_star(smp, tape)
                 for x, y in U.terms_value(net, smp, ops, cfgL, tape).items():
                     tot[x] += y
+                for e in tape:                           # per net pass: rho = |e - c|_S / |e|_S (arms' kill rules)
+                    if e.get("net_on") and e.get("c") is not None:
+                        ee = smp.ustar - e["u"] - e["d"]
+                        ne = float(U.wnorm(ee, ops.w))
+                        if ne > 0:
+                            rho_rows.append(dict(rid=r["rid"], k=e["k"], q_gate=e["qg"],
+                                                 rho=float(U.wnorm(ee - e["c"], ops.w)) / ne, head=e.get("head")))
+            with open(os.path.join(a.out, "val_rho_ep%03d_%d.csv" % (ep + 1, a.wid)), "w", newline="") as fh:
+                wr = csv.DictWriter(fh, fieldnames=["rid", "k", "q_gate", "rho", "head"])
+                wr.writeheader()
+                wr.writerows(rho_rows)
             wjson(os.path.join(a.out, "val_ep%03d_%d.json" % (ep + 1, a.wid)), dict(
                 n=min(len(sel), int(plan["val_per_worker"])), sums=tot,
                 weighted=sum(weights[x] * tot[x] for x in tot)))
