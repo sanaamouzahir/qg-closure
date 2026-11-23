@@ -138,7 +138,8 @@ def phase(a, cfg, p):
         T = B.tasks(os.path.join(a.run, "sel"))
         case, rung = min(T, key=lambda t: t[2])[:2]
         rc = subprocess.call(gen_cmd(a, case, rung, data0), env=env_of(cfg, case), cwd=SI)
-        st = json.load(open(os.path.join(data0, "gen_stat", "%s_N%04d.json" % (case, rung))))
+        sp = os.path.join(data0, "gen_stat", "%s_N%04d.json" % (case, rung))
+        st = json.load(open(sp)) if os.path.isfile(sp) else dict(why="no gen_stat (the task died before writing it)")
         return (0 if rc == 0 else 5), dict(case=case, rung=rung, rc=rc, stat=st, peak_bytes=st.get("peak_bytes"))
     if p == "B_gen":
         return pack(a, cfg, data0), {}

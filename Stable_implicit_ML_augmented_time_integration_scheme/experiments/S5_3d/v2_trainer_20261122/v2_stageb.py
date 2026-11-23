@@ -47,6 +47,8 @@ import bn_select as BS  # noqa: E402
 import bn_classes as BC  # noqa: E402
 
 E_QUOTA = 150
+REJECT_CLASSES = ("L", "E")
+MAX_TARGET_FAIL_FRAC = 0.05            # = il_roots IL_ROOTS_MAX_ERROR_FRAC (dropped solves allowed per task)
 R_HIST = ("u", "um", "uq", "f", "fm", "fq", "Jf")
 INDEX_COLS = ("rid", "case", "kappa0", "flow", "rung", "dt", "n", "level", "k", "source", "round", "split", "twin_class",
               "class_index_k", "class_count_k1",
@@ -203,8 +205,12 @@ def tasks(sel_dir):
 
 # ------------------------------------------------------------------------------------------------ the targets
 def ustar(ops, C, sch, S, h, u_start, cls, nu, tol=1e-12, cap=400):
-    """(u*, info).  L: Newton first; M / S / E: Picard first; the other as the fallback; Picard polish after Newton"""
+    """(u*, info).  REJECT classes (L, E: the twin's attempt was rejected -- v1 9 'L steps ... Newton'; bn_stages.route:
+    a solve that did not converge -> Newton): Newton first; M / S: Picard first; the other as the fallback; Picard polish
+    after Newton.  A method that RAISES (job 30129661: a diverging Picard on an E step drove GMRES's least squares to
+    'SVD did not converge') is a failed method, recorded, never a crashed task."""
     def picard(u, npass):
+        nd = None
         for i in range(npass):
             _, d, _ = U.phi_forward(ops, C, S, h, u)
             nd = float(U.wnorm(d, ops.w))
@@ -213,7 +219,7 @@ def ustar(ops, C, sch, S, h, u_start, cls, nu, tol=1e-12, cap=400):
             if nd <= tol * nu:
                 return u, dict(passes=i, res=nd / nu, why="tol")
             u = u + d
-        return None, dict(passes=npass, res=nd / nu, why="cap")
+        return None, dict(passes=npass, res=(nd / nu if nd is not None else None), why="cap")
 
     def newton(u):
         import v2_ops3d as O
@@ -224,19 +230,31 @@ def ustar(ops, C, sch, S, h, u_start, cls, nu, tol=1e-12, cap=400):
         return (u2 if info.get("converged") else None), dict(its=info.get("its"), res=info.get("res"),
                                                             why=info.get("reason", "converged"))
     t0 = time.time()
-    order = ("newton", "picard") if cls == "L" else ("picard", "newton")
+    order = ("newton", "picard") if cls in REJECT_CLASSES else ("picard", "newton")
     log = {}
+
+    def safe(fn, *x):
+        try:
+            return fn(*x)
+        except Exception as ex:                          # noqa: BLE001  a failed method (recorded), not a crash
+            return None, dict(why="raised %s: %s" % (type(ex).__name__, str(ex)[:200]))
     for m in order:
-        u, i = picard(u_start, cap) if m == "picard" else newton(u_start)
+        u, i = safe(picard, u_start, cap) if m == "picard" else safe(newton, u_start)
         log[m] = i
         if u is not None:
             if m == "newton":
-                up, ip = picard(u, 40)
+                up, ip = safe(picard, u, 40)
                 log["polish"] = ip
                 if up is not None:
                     u = up
-            _, d, _ = U.phi_forward(ops, C, S, h, u)
-            res = float(U.wnorm(d, ops.w)) / nu
+            try:
+                _, d, _ = U.phi_forward(ops, C, S, h, u)
+                res = float(U.wnorm(d, ops.w)) / nu
+            except Exception as ex:                      # noqa: BLE001
+                log["final"] = "raised %s" % type(ex).__name__
+                continue
+            if not math.isfinite(res):
+                continue
             return u, dict(method=m, res_over_nu=res, log=log, wall_s=time.time() - t0)
     return None, dict(method=None, res_over_nu=None, log=log, wall_s=time.time() - t0)
 
@@ -321,68 +339,76 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
     rows = []
     os.makedirs(os.path.join(data, "steps"), exist_ok=True)
     os.makedirs(os.path.join(data, "recs"), exist_ok=True)
+    def one(n):
+            cap = BOX["caps"].get(n)
+            if cap is None:
+                stat["target_fail"].append(dict(n=n, why="not captured"))
+                return
+            fl_nu = 3.0e-10 * cap["nu"]
+            cr = cen.get(n, {})
+            cdof = json.loads(cr["d_over_floor"]) if cr.get("d_over_floor") else []
+            for k in ([] if net_dir else want_k[n]):
+                got = cap["passes"][k]["nd"] / fl_nu if k < len(cap["passes"]) else None
+                ref = cdof[k] if k < len(cdof) else None
+                if got is None or ref is None or abs(got - float(ref)) > 1e-5 * max(abs(float(ref)), 1e-300):
+                    stat["identity_bad"].append(dict(n=n, k=k, got=got, census=ref))
+            S = {k: np.asarray(v) for k, v in cap["S"].items() if k != "t"}
+            Sj = {k: ops_dev(v) for k, v in S.items()}
+            Sj["t"] = cap["S"]["t"]
+            cls = sel[n]["class"]
+            u_start = ops_dev(cap["u_last"]) if cap["u_last"] is not None else ops_dev(cap["keep"][max(want_k[n])]["u"])
+            us, ui = ustar(ops, C, sch, Sj, cap["h"], u_start, cls, cap["nu"])
+            if us is None or not label_ok(ui):
+                stat["target_fail"].append(dict(n=n, why="C6", info=ui))
+                return
+            usn = np.asarray(us)
+            sf = os.path.join(data, "steps", "%s_N%04d_s%05d.npz" % (case, int(rung), n))
+            np.savez(sf, **{"S_" + k: v for k, v in S.items()}, S_t=np.float64(cap["S"]["t"]), h=np.float64(cap["h"]),
+                     dt=np.float64(cap["dt"]), u0=np.asarray(cap["u0"]), nu=np.float64(cap["nu"]),
+                     e_ref=np.float64(cap["e_ref"] if cap["e_ref"] is not None else np.nan),
+                     w=np.asarray(cap["w"]) if cap["w"] is not None else np.ones(1), ustar=usn)
+            if not want_k[n]:
+                return
+            for k in want_k[n]:
+                kp = cap["keep"][k]
+                uk = ops_dev(kp["u"])
+                _, dt_, _ = U.phi_forward(ops, C, Sj, cap["h"], uk)
+                dtn = np.asarray(dt_)
+                c7 = float(np.linalg.norm(dtn - kp["d"]) / max(np.linalg.norm(kp["d"]), 1e-300))
+                rf = os.path.join(data, "recs", "%s_N%04d_s%05d_k%02d.npz" % (case, int(rung), n, k))
+                arr = dict(u=kp["u"], d_dep=kp["d"], d_tight=dtn, d_prev=kp["d_prev"], D_prev=kp["D_prev"])
+                np.savez(rf, **{a: b for a, b in arr.items() if b is not None})
+                p = cap["passes"][k]
+                ch = scalars(ops, kp, cap, Sj, k)
+                rows.append(dict(rid="%s|%d|%d|%d|%s|%d" % (case, int(rung), n, k, "inloop" if net_dir else "netoff", rnd), case=case,
+                                 kappa0=sel[n]["kappa0"], flow=sel[n]["flow"], rung=int(rung), dt=cap["dt"], n=n,
+                                 class_index_k=cls, class_count_k1=(class_v2(cr, cfg, "count") if cr else ""),
+                                 level="full", k=k, source=("in-loop" if net_dir else "net-off"), round=rnd, split=sel[n]["split"], twin_class=cls,
+                                 twin_passes=cr.get("passes", ""), twin_reject_pass=cr.get("reject_pass", ""),
+                                 q_phi=(p.get("q_gate") if net_dir else p["q"]), q_D=p["q"],
+                                 q_d=(p.get("q_d") if net_dir else p["q"]), d_over_floor=p["nd"] / fl_nu,
+                                 D_over_floor=p["nD"] / fl_nu,
+                                 Dprev_over_floor=(cap["passes"][k - 1]["nD"] / fl_nu if k >= 1 else ""),
+                                 net_prev=int(bool(k >= 1 and cap["passes"][k - 1].get("net_on"))),
+                                 solve_tol=O.TIGHT, ustar_residual_over_nu=ui["res_over_nu"], ustar_method=ui["method"],
+                                 label_rule=("picard_1e-12" if ui["method"] == "picard" else
+                                             ("newton_1e-11+polish_1e-12" if ui["res_over_nu"] <= 1e-12 else
+                                              "newton_1e-11_unpolished")),
+                                 fallback_last3="", seed=next((q["seed"] for q in ps if int(q["n"]) == n), ""),
+                                 sha256=_sha_arrays(**arr), c7_rel=c7, census_d_over_floor=(cdof[k] if k < len(cdof) else ""),
+                                 step_file=os.path.relpath(sf, data), rec_file=os.path.relpath(rf, data), net_sha256=net_sha,
+                                 nonconverged=0, **ch))
     for n in sorted(want_k):
-        cap = BOX["caps"].get(n)
-        if cap is None:
-            stat["target_fail"].append(dict(n=n, why="not captured"))
-            continue
-        fl_nu = 3.0e-10 * cap["nu"]
-        cr = cen.get(n, {})
-        cdof = json.loads(cr["d_over_floor"]) if cr.get("d_over_floor") else []
-        for k in ([] if net_dir else want_k[n]):
-            got = cap["passes"][k]["nd"] / fl_nu if k < len(cap["passes"]) else None
-            ref = cdof[k] if k < len(cdof) else None
-            if got is None or ref is None or abs(got - float(ref)) > 1e-5 * max(abs(float(ref)), 1e-300):
-                stat["identity_bad"].append(dict(n=n, k=k, got=got, census=ref))
-        S = {k: np.asarray(v) for k, v in cap["S"].items() if k != "t"}
-        Sj = {k: ops_dev(v) for k, v in S.items()}
-        Sj["t"] = cap["S"]["t"]
-        cls = sel[n]["class"]
-        u_start = ops_dev(cap["u_last"]) if cap["u_last"] is not None else ops_dev(cap["keep"][max(want_k[n])]["u"])
-        us, ui = ustar(ops, C, sch, Sj, cap["h"], u_start, cls, cap["nu"])
-        if us is None or not label_ok(ui):
-            stat["target_fail"].append(dict(n=n, why="C6", info=ui))
-            continue
-        usn = np.asarray(us)
-        sf = os.path.join(data, "steps", "%s_N%04d_s%05d.npz" % (case, int(rung), n))
-        np.savez(sf, **{"S_" + k: v for k, v in S.items()}, S_t=np.float64(cap["S"]["t"]), h=np.float64(cap["h"]),
-                 dt=np.float64(cap["dt"]), u0=np.asarray(cap["u0"]), nu=np.float64(cap["nu"]),
-                 e_ref=np.float64(cap["e_ref"] if cap["e_ref"] is not None else np.nan),
-                 w=np.asarray(cap["w"]) if cap["w"] is not None else np.ones(1), ustar=usn)
-        if not want_k[n]:
-            continue
-        for k in want_k[n]:
-            kp = cap["keep"][k]
-            uk = ops_dev(kp["u"])
-            _, dt_, _ = U.phi_forward(ops, C, Sj, cap["h"], uk)
-            dtn = np.asarray(dt_)
-            c7 = float(np.linalg.norm(dtn - kp["d"]) / max(np.linalg.norm(kp["d"]), 1e-300))
-            rf = os.path.join(data, "recs", "%s_N%04d_s%05d_k%02d.npz" % (case, int(rung), n, k))
-            arr = dict(u=kp["u"], d_dep=kp["d"], d_tight=dtn, d_prev=kp["d_prev"], D_prev=kp["D_prev"])
-            np.savez(rf, **{a: b for a, b in arr.items() if b is not None})
-            p = cap["passes"][k]
-            ch = scalars(ops, kp, cap, Sj, k)
-            rows.append(dict(rid="%s|%d|%d|%d|%s|%d" % (case, int(rung), n, k, "inloop" if net_dir else "netoff", rnd), case=case,
-                             kappa0=sel[n]["kappa0"], flow=sel[n]["flow"], rung=int(rung), dt=cap["dt"], n=n,
-                             class_index_k=cls, class_count_k1=(class_v2(cr, cfg, "count") if cr else ""),
-                             level="full", k=k, source=("in-loop" if net_dir else "net-off"), round=rnd, split=sel[n]["split"], twin_class=cls,
-                             twin_passes=cr.get("passes", ""), twin_reject_pass=cr.get("reject_pass", ""),
-                             q_phi=(p.get("q_gate") if net_dir else p["q"]), q_D=p["q"],
-                             q_d=(p.get("q_d") if net_dir else p["q"]), d_over_floor=p["nd"] / fl_nu,
-                             D_over_floor=p["nD"] / fl_nu,
-                             Dprev_over_floor=(cap["passes"][k - 1]["nD"] / fl_nu if k >= 1 else ""),
-                             net_prev=int(bool(k >= 1 and cap["passes"][k - 1].get("net_on"))),
-                             solve_tol=O.TIGHT, ustar_residual_over_nu=ui["res_over_nu"], ustar_method=ui["method"],
-                             label_rule=("picard_1e-12" if ui["method"] == "picard" else
-                                         ("newton_1e-11+polish_1e-12" if ui["res_over_nu"] <= 1e-12 else
-                                          "newton_1e-11_unpolished")),
-                             fallback_last3="", seed=next((q["seed"] for q in ps if int(q["n"]) == n), ""),
-                             sha256=_sha_arrays(**arr), c7_rel=c7, census_d_over_floor=(cdof[k] if k < len(cdof) else ""),
-                             step_file=os.path.relpath(sf, data), rec_file=os.path.relpath(rf, data), net_sha256=net_sha,
-                             nonconverged=0, **ch))
+        try:
+            one(n)
+        except Exception as ex:                      # noqa: BLE001  job 30129661: one step never kills the task
+            stat["target_fail"].append(dict(n=n, why="raised %s: %s" % (type(ex).__name__, str(ex)[:200])))
     write_csv(part, rows, INDEX_COLS)
     stat.update(n_records=len(rows), part=part, peak_bytes=U.device_peak_bytes())
-    bad = bool(stat["identity_bad"]) or bool(stat["target_fail"])
+    # a step without a label drops its records (counted, n2d3 / il_roots rule); the task fails on a census identity break,
+    # or when more than MAX_TARGET_FAIL_FRAC of its steps lost their label (il_roots' IL_ROOTS_MAX_ERROR_FRAC 0.05)
+    stat["target_fail_frac"] = len(stat["target_fail"]) / float(max(1, len(want_k)))
+    bad = bool(stat["identity_bad"]) or stat["target_fail_frac"] > MAX_TARGET_FAIL_FRAC
     return (5 if bad else 0), stat
 
 
@@ -521,7 +547,12 @@ def main(argv=None):
             print("%s %d %d %d %d" % t)
         return 0
     if a.cmd == "gen":
-        rc, stat = gen(cfg, a.sel, a.case, a.rung, a.data, a.out, a.census, a.net, a.round, a.cn, a.arm)
+        try:
+            rc, stat = gen(cfg, a.sel, a.case, a.rung, a.data, a.out, a.census, a.net, a.round, a.cn, a.arm)
+        except Exception as ex:                          # noqa: BLE001  the stat file is ALWAYS written (job 30129661)
+            import traceback
+            rc, stat = 7, dict(case=a.case, rung=a.rung, raised="%s: %s" % (type(ex).__name__, str(ex)[:500]),
+                               traceback=traceback.format_exc()[-3000:], peak_bytes=U.device_peak_bytes())
         os.makedirs(os.path.join(a.data, "gen_stat"), exist_ok=True)
         with open(os.path.join(a.data, "gen_stat", "%s_N%04d.json" % (a.case, a.rung)), "w") as fh:
             json.dump(stat, fh, indent=1, default=str)
