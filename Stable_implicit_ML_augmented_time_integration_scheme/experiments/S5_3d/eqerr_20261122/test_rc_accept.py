@@ -81,6 +81,8 @@ ALLOW = {
         "the test of v2_job.main's own return code",
     ('v2_trainer_20261122/v2_job.py', 'ok = ok and rc == 0  # rc of v2_stageb gen (its own codes), allow-listed in test_rc_accept'):
         "v2_stageb.py gen's OWN exit code (0 ok / 5 identity or > 5 % unlabelled / 7 raised), not nof's",
+    ('v2_trainer_20261122/v2_job.py', 'return (0 if rc == 0 and chk["ok"] else 5), res'):
+        "v2_job's own phase / pack return codes (not nof)",
 }
 
 
