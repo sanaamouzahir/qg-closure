@@ -58,6 +58,7 @@ def main():
                 rows.append(row(case, split, 200, n, "W", "pass_budget", [None] + [0.95] * 7, 8))
             else:
                 rows.append(row(case, split, 200, n, "W", "pass_budget", [None, 0.5, 0.97, 0.98], 4))
+    rows_census = rows
     d = tempfile.mkdtemp()
     cen = os.path.join(d, "steps.csv")
     B.write_csv(cen, rows, B.BS.read_csv.__defaults__ and list(rows[0]) or list(rows[0]))
@@ -90,6 +91,20 @@ def main():
     offc = [(c["cls"], c["quota"], c["records"], c["deficit"]) for c in chk["C8_cells_off"]]
     check("(f) D24: halts on nothing (ok %s), L cell off listed %s, only its records tagged %s" % (chk["ok"], offc, tagged),
           chk["ok"] and offc == [("L", 150, 60, 90)] and tagged == {"L"} and chk["C8_records_tagged"] == 60)
+    # (g) main D25 (b): unlabelled steps per (case, class) from gen_stat; > 5 % flagged
+    os.makedirs(os.path.join(dd, "gen_stat"), exist_ok=True)
+    json.dump(dict(case="TGVk0p1_64", steps_by_class=dict(S=dict(wanted=100, failed=2), L=dict(wanted=50, failed=5))),
+              open(os.path.join(dd, "gen_stat", "TGVk0p1_64_N0130.json"), "w"))
+    chk = B.index(cfg, sel, dd)
+    flagged = [(c["cls"], c["failed"], c["wanted"]) for c in chk["unlabelled_cells_over_5pct"]]
+    check("(g) D25: cells over 5 %% unlabelled flagged %s (S 2 %% not)" % flagged, flagged == [("L", 5, 50)])
+    # (h) main D25 (c): smoke selection = one step of every class present (here F absent: None), k = 2
+    cen2 = os.path.join(dd, "cen.csv")
+    B.write_csv(cen2, rows_census, list(rows_census[0]))
+    picks = B.smoke_selection(cfg, cen2, os.path.join(dd, "sel_smoke"))
+    sp = B.read_csv(os.path.join(dd, "sel_smoke", "selected_passes_netoff.csv"))
+    check("(h) D25 smoke picks %s, passes k %s" % (picks, sorted({p["k"] for p in sp})),
+          picks["F"] is None and all(picks[c] is not None for c in ("M", "S", "L", "E")) and {p["k"] for p in sp} == {"2"})
     lk = [B.label_ok(dict(method=m, res_over_nu=r)) for m, r in
           (("picard", 9e-13), ("picard", 2.1e-12), ("newton", 2.1e-12), ("newton", 2e-11), ("newton", None))]
     check("(e) label rule (n2d3): Picard <= 1e-12, Newton <= 1e-11: %s" % lk, lk == [True, False, True, False, False])

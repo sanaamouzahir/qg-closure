@@ -50,8 +50,9 @@ def mark(run, p, rec):
         json.dump(dict(rec, t=time.strftime("%Y-%m-%d %H:%M:%S")), fh, indent=1, default=str)
 
 
-def gen_cmd(a, case, rung, data, rnd=0, net=None, cn=None):
-    c = [PY, "-B", os.path.join(CODE, "v2_stageb.py"), "gen", "--config", a.config, "--sel", os.path.join(a.run, "sel"),
+def gen_cmd(a, case, rung, data, rnd=0, net=None, cn=None, sel=None):
+    c = [PY, "-B", os.path.join(CODE, "v2_stageb.py"), "gen", "--config", a.config, "--sel",
+         sel or os.path.join(a.run, "sel"),
          "--case", case, "--rung", str(rung), "--data", data, "--out", os.path.join(data, "twin"), "--census",
          os.path.join(a.run, "census_v2_steps.csv")]
     if net:
@@ -134,13 +135,23 @@ def phase(a, cfg, p):
     if p == "B_select":
         sel, ps, flags = B.select(dict(cfg, _path=a.config), a.census_v2, os.path.join(a.run, "sel"))
         return 0, dict(steps=len(sel), passes=len(ps), flags=flags)
-    if p == "B_smoke":
-        T = B.tasks(os.path.join(a.run, "sel"))
-        case, rung = min(T, key=lambda t: t[2])[:2]
-        rc = subprocess.call(gen_cmd(a, case, rung, data0), env=env_of(cfg, case), cwd=SI)
-        sp = os.path.join(data0, "gen_stat", "%s_N%04d.json" % (case, rung))
-        st = json.load(open(sp)) if os.path.isfile(sp) else dict(why="no gen_stat (the task died before writing it)")
-        return (0 if rc == 0 else 5), dict(case=case, rung=rung, rc=rc, stat=st, peak_bytes=st.get("peak_bytes"))
+    if p == "B_smoke":                                  # main D25 (c): one step of EVERY class F / M / S / L / E
+        sel_s, data_s = os.path.join(a.run, "sel_smoke"), os.path.join(a.run, "data_smoke")
+        picks = B.smoke_selection(cfg, os.path.join(a.run, "census_v2_steps.csv"), sel_s)
+        res, peak, ok = dict(picks=picks, tasks=[]), 0, all(v is not None for v in picks.values())
+        labelled = {}
+        for case, rung, mx, ns, npass in B.tasks(sel_s):
+            rc = subprocess.call(gen_cmd(a, case, rung, data_s, sel=sel_s), env=env_of(cfg, case), cwd=SI)
+            sp = os.path.join(data_s, "gen_stat", "%s_N%04d.json" % (case, rung))
+            st = json.load(open(sp)) if os.path.isfile(sp) else dict(why="no gen_stat (the task died before writing it)")
+            res["tasks"].append(dict(case=case, rung=rung, rc=rc, stat=st))
+            peak = max(peak, st.get("peak_bytes") or 0)
+            for c, v in (st.get("steps_by_class") or {}).items():
+                labelled[c] = labelled.get(c, 0) + int(v.get("wanted", 0)) - int(v.get("failed", 0))
+            ok = ok and rc == 0  # rc of v2_stageb gen (its own codes), allow-listed in test_rc_accept
+        res["labelled_by_class"] = labelled
+        ok = ok and all(labelled.get(c, 0) >= 1 for c in B.SMOKE_CLASSES)
+        return (0 if ok else 5), dict(res, peak_bytes=peak)
     if p == "B_gen":
         return pack(a, cfg, data0), {}
     if p == "B_index":

@@ -193,6 +193,47 @@ def merge_census(a_prime_csv, extra_csv, out_csv):
     return len(A), len(E_)
 
 
+SMOKE_CLASSES = ("F", "M", "S", "L", "E")
+
+
+def smoke_selection(cfg, census_csv, out):
+    """main D25 (c): ONE step of every class F / M / S / L / E (FIT cases, n >= drop, >= 3 passes; per class the step with
+    the smallest n, i.e. the shortest march), pass k = 2 regardless of the gate (F has no gate-open pass) -> a selection
+    folder with the stage-B files; returns {class: (case, rung, n)} (a class with no candidate -> None)"""
+    rows = read_csv(census_csv)
+    drop = int(cfg["stage_b"]["drop_first_steps"])
+    pick = {}
+    for r in rows:
+        if r["split"] != "FIT" or int(r["n"]) < drop or int(r["passes"]) < 3:
+            continue
+        c = class_v2(r, cfg, "index")
+        if c not in SMOKE_CLASSES:
+            continue
+        key = (int(r["n"]), int(r["rung"]), r["case"])
+        if c not in pick or key < pick[c][0]:
+            pick[c] = (key, r)
+    os.makedirs(out, exist_ok=True)
+    dc = derived_config(cfg)
+    dc["classes"]["eligible"] = list(SMOKE_CLASSES)
+    with open(os.path.join(out, "cfg_v2_stageb.json"), "w") as fh:
+        json.dump(dc, fh, indent=1)
+    steps, passes = [], []
+    for c in SMOKE_CLASSES:
+        if c not in pick:
+            continue
+        r = pick[c][1]
+        steps.append(dict(case=r["case"], flow=r["flow"], kappa0=r["kappa0"], rung=r["rung"], n=r["n"], **{"class": c},
+                          third=r["third"], t_mid=r["t_mid"], split="FIT", seed=0, draw_order=len(steps), quota=0,
+                          select_case=0))
+        dof = json.loads(r["d_over_floor"])
+        passes.append(dict(case=r["case"], rung=r["rung"], n=r["n"], **{"class": c}, split="FIT", k=2, source="net-off",
+                           round=0, pick="smoke", d_over_floor=dof[2] if len(dof) > 2 else "", q_phi="", seed=0))
+    write_csv(os.path.join(out, "selected_steps.csv"), steps, BS.SEL_COLS)
+    write_csv(os.path.join(out, "selected_passes_netoff.csv"), passes, BS.PASS_COLS)
+    return {c: ((pick[c][1]["case"], int(pick[c][1]["rung"]), int(pick[c][1]["n"])) if c in pick else None)
+            for c in SMOKE_CLASSES}
+
+
 def tasks(sel_dir):
     """[(case, rung, max_steps, n_steps, n_passes)] longest first (by max_steps)"""
     ps = read_csv(os.path.join(sel_dir, "selected_passes_netoff.csv"))
@@ -342,7 +383,7 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
     def one(n):
             cap = BOX["caps"].get(n)
             if cap is None:
-                stat["target_fail"].append(dict(n=n, why="not captured"))
+                stat["target_fail"].append(dict(n=n, cls=sel[n]["class"], why="not captured", methods=None))
                 return
             fl_nu = 3.0e-10 * cap["nu"]
             cr = cen.get(n, {})
@@ -359,7 +400,9 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
             u_start = ops_dev(cap["u_last"]) if cap["u_last"] is not None else ops_dev(cap["keep"][max(want_k[n])]["u"])
             us, ui = ustar(ops, C, sch, Sj, cap["h"], u_start, cls, cap["nu"])
             if us is None or not label_ok(ui):
-                stat["target_fail"].append(dict(n=n, why="C6", info=ui))
+                stat["target_fail"].append(dict(n=n, cls=cls, why="no label (C6)", info=ui,
+                                                methods={m: (v.get("why") if isinstance(v, dict) else v)
+                                                         for m, v in (ui.get("log") or {}).items()}))
                 return
             usn = np.asarray(us)
             sf = os.path.join(data, "steps", "%s_N%04d_s%05d.npz" % (case, int(rung), n))
@@ -402,12 +445,19 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
         try:
             one(n)
         except Exception as ex:                      # noqa: BLE001  job 30129661: one step never kills the task
-            stat["target_fail"].append(dict(n=n, why="raised %s: %s" % (type(ex).__name__, str(ex)[:200])))
+            stat["target_fail"].append(dict(n=n, cls=sel[n]["class"], why="raised %s: %s" % (type(ex).__name__,
+                                                                                         str(ex)[:200]), methods=None))
     write_csv(part, rows, INDEX_COLS)
     stat.update(n_records=len(rows), part=part, peak_bytes=U.device_peak_bytes())
     # a step without a label drops its records (counted, n2d3 / il_roots rule); the task fails on a census identity break,
     # or when more than MAX_TARGET_FAIL_FRAC of its steps lost their label (il_roots' IL_ROOTS_MAX_ERROR_FRAC 0.05)
     stat["target_fail_frac"] = len(stat["target_fail"]) / float(max(1, len(want_k)))
+    stat["steps_by_class"] = {}                          # main D25 (a): per class wanted / failed steps and the methods
+    for n in want_k:
+        c = sel[n]["class"]
+        stat["steps_by_class"].setdefault(c, dict(wanted=0, failed=0))["wanted"] += 1
+    for f in stat["target_fail"]:
+        stat["steps_by_class"].setdefault(f.get("cls"), dict(wanted=0, failed=0))["failed"] += 1
     bad = bool(stat["identity_bad"]) or stat["target_fail_frac"] > MAX_TARGET_FAIL_FRAC
     return (5 if bad else 0), stat
 
@@ -493,6 +543,18 @@ def index(cfg, sel_dir, data):
                       "achieved count (records) and deficit, its records carry c8_off = 1 in record_index.csv; a "
                       "departure from v1 14 ('regenerate') for Sanaa's NEXT list")
     chk["C8_records_tagged"] = sum(int(r["c8_off"]) for r in rows)
+    # main D25 (b): (case, class) cells with > MAX_TARGET_FAIL_FRAC unlabelled steps (from every task's gen_stat)
+    cells = {}
+    for f in glob.glob(os.path.join(data, "gen_stat", "*.json")):
+        st = json.load(open(f))
+        for c, v in (st.get("steps_by_class") or {}).items():
+            x = cells.setdefault((st.get("case"), c), dict(wanted=0, failed=0))
+            x["wanted"] += int(v.get("wanted", 0))
+            x["failed"] += int(v.get("failed", 0))
+    chk["unlabelled_by_cell"] = [dict(case=k[0], cls=k[1], **v, frac=(v["failed"] / v["wanted"] if v["wanted"] else None))
+                                 for k, v in sorted(cells.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1])))]
+    chk["unlabelled_cells_over_5pct"] = [c for c in chk["unlabelled_by_cell"]
+                                         if c["frac"] is not None and c["frac"] > MAX_TARGET_FAIL_FRAC]
     with open(os.path.join(data, "checks_stageB.json"), "w") as fh:
         json.dump(chk, fh, indent=1, default=str)
     say("index: %d records; C8 cells off %d; C9 %d; C10 %s" % (len(rows), len(chk["C8_cells_off"]), len(c9), c10))
