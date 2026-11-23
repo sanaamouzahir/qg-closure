@@ -77,6 +77,8 @@ ALLOW = {
         "a test assertion on the guarded entry's own exit code",
     ('eqerr_20261122/test_eq_job_paths.py', 'ok = r.returncode == 0 and len(out) == 3 and all(os.path.normcase(os.path.abspath(x)).startswith('):
         'a test helper subprocess (prints sys.path) exit code, not a nof run',
+    ('v2_trainer_20261122/test_v2_job.py', 'rc == 0 and len(joined) == sum(len(v) for v in B.EXTRA_RUNGS.values())'):
+        "the test of v2_job.main's own return code",
 }
 
 
