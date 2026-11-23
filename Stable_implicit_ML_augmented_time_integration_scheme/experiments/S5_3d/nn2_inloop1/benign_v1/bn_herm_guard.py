@@ -82,6 +82,22 @@ def guarded(make_hook0):
     return make_hook
 
 
+def accepted(d, rc):
+    """nof's own acceptance of a run folder (hl_job.nof_accept, reused): rc 0 / 6, or rc 5 with 'cost priced' as the only
+    failed smoke check.  rc-acceptance machine check (test_rc_accept.py, 93a2d0c3): never a literal copy of nof's set"""
+    hl = os.path.join(os.path.dirname(os.path.dirname(CODE)), "hermlocked")
+    if hl not in sys.path:
+        sys.path.insert(1, hl)
+    import hl_job as J
+    return J.nof_accept(d, rc)[0]
+
+
+def hook_error_rc(rc, err, d):
+    """8 when the scalar recorder raised (err non-empty) on a run nof ACCEPTS (bn_herm's own check reads rc == 0 only,
+    so an rc-6 production run with hook errors passed); else rc unchanged"""
+    return 8 if (err and accepted(d, rc)) else rc
+
+
 def run_dir(argv):
     case, N, out = BH._opt(argv, "--case"), int(BH._opt(argv, "--N")), BH._opt(argv, "--out")
     return os.path.join(out, case, "N%04d" % N, "plain" + ("_smoke" if BH._opt(argv, "--max-steps") else ""))
@@ -128,6 +144,7 @@ def main(argv=None):
     except BnNonFinite as ex:
         write_abort(argv, ex, t0)
         return 9
+    rc = hook_error_rc(rc, BH.BOX["err"], run_dir(argv))
     print("[bn_herm_guard] clean: %d guarded pass events, rc %s" % (GUARD["n_checked"], rc), flush=True)
     return rc
 

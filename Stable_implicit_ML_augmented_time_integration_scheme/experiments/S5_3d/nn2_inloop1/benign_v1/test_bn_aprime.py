@@ -259,6 +259,43 @@ def test_identity_vs_stored():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_hook_error_rc():
+    """rc-acceptance machine check (93a2d0c3): a scalar-recorder hook error fails ANY run nof accepts (rc 0 / 6 / 5 with
+    only the cost check failed) -- bn_herm's own check read rc == 0 only -- and the guarded entry applies it"""
+    import bn_herm_guard as G
+    import bn_herm as BH
+    d = tempfile.mkdtemp(prefix="bnap_k_")
+    try:
+        def summ(obj):
+            json.dump(obj, open(os.path.join(d, "summary.json"), "w"))
+        summ(dict(rc=6))
+        a1 = G.hook_error_rc(6, ["E: x"], d) == 8 and G.hook_error_rc(6, [], d) == 6
+        summ(dict(rc=5, smoke_checks=[dict(check="cost priced: x", ok=False)]))
+        a2 = G.hook_error_rc(5, ["E: x"], d) == 8
+        summ(dict(rc=1))
+        a3 = G.hook_error_rc(1, ["E: x"], d) == 1
+        check("(k) hook error -> 8 on rc 6 and on rc 5 cost-only; rc 6 clean stays 6; rc 1 stays 1", a1 and a2 and a3)
+        argv = ["run", "--case", "KHk0p0101_64", "--N", "151", "--arm", "plain", "--out", d, "--no-save", "--no-eps"]
+        rd = os.path.join(d, "KHk0p0101_64", "N0151", "plain")
+        os.makedirs(rd)
+        json.dump(dict(rc=6), open(os.path.join(rd, "summary.json"), "w"))
+        m0 = BH.main
+
+        def fake_main(av):
+            BH.BOX["err"].append("ValueError: recorder")
+            return 6                                     # bn_herm's own check (rc == 0) lets this through
+        BH.main = fake_main
+        BH.BOX.update(rows=[], err=[], n_events=0)
+        try:
+            rc = G.main(list(argv))
+        finally:
+            BH.main = m0
+            BH.BOX.update(rows=[], err=[], n_events=0)
+        check("(k) guarded entry: rc-6 run with a hook error -> 8", rc == 8)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_tables():
     tree = os.environ.get("BN_TEST_CENSUS3_TREE")
     if not tree or not os.path.isdir(tree):
@@ -307,6 +344,7 @@ if __name__ == "__main__":
     test_smoke_rc5()
     test_shadow_integrators()
     test_identity_vs_stored()
+    test_hook_error_rc()
     test_tables()
     print("== %d failed" % NFAIL[0])
     sys.exit(1 if NFAIL[0] else 0)
