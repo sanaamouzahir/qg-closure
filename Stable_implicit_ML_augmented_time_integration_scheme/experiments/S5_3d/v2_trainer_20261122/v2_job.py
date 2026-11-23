@@ -81,10 +81,18 @@ def stat_ok(path):
     except (OSError, ValueError):
         return False
     return (not st.get("raised") and not st.get("identity_bad") and not st.get("regen_fd_spot")
+            and not st.get("budget_stop")
             and float(st.get("target_fail_frac", 1.0)) <= B.MAX_TARGET_FAIL_FRAC)
 
 
 def pack(a, cfg, data, rnd=0, net=None, cn=None, label="gen"):
+    import v2_budget as VB                     # job 30153455: no generation without main's confirmed free-space figure
+    if not os.environ.get("V2_GEN_FREE_GB"):
+        print("== STOP %s: V2_GEN_FREE_GB unset (main's confirmed scratch free space, GB) -- no budget, no gen" % label,
+              flush=True)
+        return 6
+    bud = VB.set_budget(a.run, os.environ["V2_GEN_FREE_GB"], os.environ.get("V2_GEN_MARGIN_GB", VB.DEFAULT_MARGIN_GB))
+    print("== %s byte budget: %s" % (label, json.dumps(bud)), flush=True)
     import cs
     import cs9  # noqa: F401
     import hl_job as J

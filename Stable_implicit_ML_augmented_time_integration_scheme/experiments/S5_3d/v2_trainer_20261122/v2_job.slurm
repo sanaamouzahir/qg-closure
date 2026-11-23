@@ -13,10 +13,13 @@
 # ONE job, ONE L40S, <= 9 processes (caps from each stage's smoke peak, cs9 check); every phase resumable (RUN/done);
 # requeue on USR1 (600 s before the limit) / TERM.  Env (sbatch --export): RUN (= -D), S5_CODE_ROOT, V2_TREE, CENSUS
 # (stage A' census/steps.csv, a scratch copy), CN_JSON (v2_scores cn output), EPOCHS (per round, default 2,1,1), UNTIL (default D).
+# V2_GEN_FREE_GB (REQUIRED for any generation phase; main's confirmed scratch free space, GB) and V2_GEN_MARGIN_GB
+# (default 50): the v2_budget byte cap; a task that would cross it stops cleanly (exit 8) and is redone on resume.
 # Arms B-E (main D26): V2_PHASE=arms V2_ARGS="--arms E,C,D,B --data-from <arm A RUN>" (one packed job, arms in turn).
 # Two cards in this ONE job (main, 22 Nov; if 7 C-workers x peak > 0.9 card): sbatch --gres=gpu:l40s:2 and V2_NGPU=2
 # -> the C workers go round-robin over the two cards (CUDA_VISIBLE_DEVICES); stages B / D stay on card 0 (cs pool).
 set -u
+echo "== byte budget: V2_GEN_FREE_GB=${V2_GEN_FREE_GB:-unset} V2_GEN_MARGIN_GB=${V2_GEN_MARGIN_GB:-50}"
 echo "== v2_job START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
 : "${RUN:?}" "${S5_CODE_ROOT:?}" "${V2_TREE:?}" "${CENSUS:?}" "${CN_JSON:?}"
 B=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/benign_v1

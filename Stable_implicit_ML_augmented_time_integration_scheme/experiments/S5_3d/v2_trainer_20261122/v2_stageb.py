@@ -48,6 +48,8 @@ import bn_classes as BC  # noqa: E402
 
 E_QUOTA = 150
 REJECT_CLASSES = ("L", "E")
+START_NEED_BYTES = int(1e9)            # v2_budget: a task starts only with >= 1 GB under the cap (one step + records)
+REC_ARRAYS = 5                         # arrays per record file (u, d_dep, d_tight, d_prev, D_prev), each u-sized
 MAX_TARGET_FAIL_FRAC = 0.05            # = il_roots IL_ROOTS_MAX_ERROR_FRAC (dropped solves allowed per task)
 R_HIST = ("u", "um", "uq", "f", "fm", "fq", "Jf")
 INDEX_COLS = ("rid", "case", "kappa0", "flow", "rung", "dt", "n", "level", "k", "source", "round", "split", "twin_class",
@@ -466,6 +468,11 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
                         pick=lambda att: sorted(want_k.get(int(att["step"]), [])))
     import bn_lock_run as BL
     import argparse as AP
+    import v2_budget as VB                            # job 30153455: the scratch byte-budget guard (v2_budget docstring)
+    run_dir = VB.run_of(data)
+    ok_b, info_b = VB.check(run_dir, START_NEED_BYTES)
+    if not ok_b:
+        return VB.RC_BUDGET, dict(case=case, rung=int(rung), budget_stop=info_b, why="byte budget (nothing written)")
     ns = AP.Namespace(case=case, N=int(rung), out_root=twin_root(out_root), max_steps=max(want_k) + 1)
     t0 = time.time()
     rc = BL.run(ns, cfg)
@@ -507,6 +514,9 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
                                                          for m, v in (ui.get("log") or {}).items()}))
                 return
             usn = np.asarray(us)
+            u_b = int(np.asarray(cap["keep"][want_k[n][0]]["u"]).nbytes) if want_k[n] else 0
+            VB.require(run_dir, sum(int(v.nbytes) for v in S.values()) + 2 * int(usn.nbytes)
+                       + REC_ARRAYS * u_b * len(want_k[n]))      # the step file + its records, before any write
             sf = os.path.join(data, "steps", "%s_N%04d_s%05d.npz" % (case, int(rung), n))
             np.savez(sf, **{"S_" + k: v for k, v in S.items()}, S_t=np.float64(cap["S"]["t"]), h=np.float64(cap["h"]),
                      dt=np.float64(cap["dt"]), u0=np.asarray(cap["u0"]), nu=np.float64(cap["nu"]),
@@ -546,9 +556,22 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
     for n in sorted(want_k):
         try:
             one(n)
+        except VB.BudgetStop as ex:                  # stop cleanly: nothing more written; stat_ok -> rerun regenerates
+            stat["budget_stop"] = dict(ex.info, at_step=n)
+            break
+        except OSError as ex:
+            if not VB.is_quota_error(ex):
+                stat["target_fail"].append(dict(n=n, cls=sel[n]["class"], why="raised %s: %s" % (
+                    type(ex).__name__, str(ex)[:200]), methods=None))
+                continue
+            stat["budget_stop"] = dict(why="quota OSError: %s" % str(ex)[:200], at_step=n)
+            break
         except Exception as ex:                      # noqa: BLE001  job 30129661: one step never kills the task
             stat["target_fail"].append(dict(n=n, cls=sel[n]["class"], why="raised %s: %s" % (type(ex).__name__,
                                                                                          str(ex)[:200]), methods=None))
+    if stat.get("budget_stop"):
+        stat.update(n_records=len(rows), peak_bytes=U.device_peak_bytes())
+        return VB.RC_BUDGET, stat
     write_csv(part, rows, INDEX_COLS)
     stat.update(n_records=len(rows), part=part, peak_bytes=U.device_peak_bytes())
     # a step without a label drops its records (counted, n2d3 / il_roots rule); the task fails on a census identity break,
@@ -716,11 +739,17 @@ def main(argv=None):
             rc, stat = gen(cfg, a.sel, a.case, a.rung, a.data, a.out, a.census, a.net, a.round, a.cn, a.arm)
         except Exception as ex:                          # noqa: BLE001  the stat file is ALWAYS written (job 30129661)
             import traceback
+            import v2_budget as VB
             rc, stat = 7, dict(case=a.case, rung=a.rung, raised="%s: %s" % (type(ex).__name__, str(ex)[:500]),
                                traceback=traceback.format_exc()[-3000:], peak_bytes=U.device_peak_bytes())
-        os.makedirs(os.path.join(a.data, "gen_stat"), exist_ok=True)
-        with open(os.path.join(a.data, "gen_stat", "%s_N%04d.json" % (a.case, a.rung)), "w") as fh:
-            json.dump(stat, fh, indent=1, default=str)
+            if VB.is_quota_error(ex):                    # job 30153455: a quota stop is a budget stop, not a code raise
+                rc, stat = VB.RC_BUDGET, dict(stat, budget_stop=dict(why="quota OSError: %s" % str(ex)[:200]))
+        try:
+            os.makedirs(os.path.join(a.data, "gen_stat"), exist_ok=True)
+            with open(os.path.join(a.data, "gen_stat", "%s_N%04d.json" % (a.case, a.rung)), "w") as fh:
+                json.dump(stat, fh, indent=1, default=str)
+        except OSError as ex:                            # no stat file = not done (stat_ok) -> the rerun regenerates
+            print("gen_stat not written: %s" % ex, file=sys.stderr)
         return rc
     if a.cmd == "fdspot":
         r = fd_spot(cfg, a.data, a.case, out=os.path.join(a.data, "fdspot", "%s.json" % a.case))
