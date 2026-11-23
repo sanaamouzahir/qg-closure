@@ -220,6 +220,82 @@ def test_shadow_integrators():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_identity_vs_stored():
+    """regression (job 30083312): the identity comparison against the stored lock runs must run (its json folder
+    exists first) and tell identical (rc 0) from differing (rc 4); rc 1 (a raised exception) was the defect"""
+    tree = os.environ.get("BN_TEST_CENSUS3_TREE")
+    if not tree or not os.path.isdir(tree):
+        print("SKIP (j): BN_TEST_CENSUS3_TREE not set")
+        return
+    cfg = BN.load_cfg(CFG)
+    d = tempfile.mkdtemp(prefix="bnap_j_")
+    try:
+        def stand_in(dst, src):
+            shutil.copytree(src, dst)
+            for f, txt in (("passes.csv", "step,k\n1,1\n"), ("pieces.csv", "step,x\n1,0\n")):
+                open(os.path.join(dst, f), "w").write(txt)
+            json.dump(dict(ledger={"a": 1}, nsteps=3, t_end=1.0), open(os.path.join(dst, "row.json"), "w"))
+            json.dump(dict(rc=6), open(os.path.join(dst, "summary.json"), "w"))
+            json.dump(dict(ok=True), open(os.path.join(dst, "bn_lock.json"), "w"))
+            os.makedirs(os.path.join(dst, "hl_records"), exist_ok=True)
+            open(os.path.join(dst, "hl_records", "runs.csv"), "w").write("x\n")
+        for n in (130, 147):
+            src = os.path.join(tree, "TGVk0p2_64", "N%04d" % n, "plain")
+            stand_in(AP.run_dir(os.path.join(d, "runs"), "TGVk0p2_64", n), src)
+            stand_in(os.path.join(d, "stored", "sweep10", "TGVk0p2_64", "N%04d" % n, "plain"), src)
+        sp = os.path.join(d, "stored", "sweep10", "TGVk0p2_64", "N0147", "plain", "row.json")
+        json.dump(dict(ledger={"a": 2}, nsteps=3, t_end=1.0), open(sp, "w"))           # one stored run differs
+        cfg2 = dict(cfg, a_prime=dict(cfg["a_prime"], stored_lock_runs=dict(
+            sweep10=os.path.join(d, "stored", "sweep10"), item7=os.path.join(d, "none"), campaign7=os.path.join(d, "none"))))
+
+        class A:
+            out = d
+        AP.tables(A, cfg2)
+        rows = {int(r["N"]): r for r in csv.DictReader(open(os.path.join(d, "census", "identity_vs_stored_lock_runs.csv")))}
+        check("(j) identity vs stored: N130 identical (rc 0), N147 differs (rc 4), json written for both",
+              rows[130]["rc"] == "0" and rows[130]["identical"] == "True" and rows[147]["rc"] == "4"
+              and all(os.path.isfile(os.path.join(d, "checks", "identity", "TGVk0p2_64_N%04d.json" % n)) for n in (130, 147)))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_hook_error_rc():
+    """rc-acceptance machine check (93a2d0c3): a scalar-recorder hook error fails ANY run nof accepts (rc 0 / 6 / 5 with
+    only the cost check failed) -- bn_herm's own check read rc == 0 only -- and the guarded entry applies it"""
+    import bn_herm_guard as G
+    import bn_herm as BH
+    d = tempfile.mkdtemp(prefix="bnap_k_")
+    try:
+        def summ(obj):
+            json.dump(obj, open(os.path.join(d, "summary.json"), "w"))
+        summ(dict(rc=6))
+        a1 = G.hook_error_rc(6, ["E: x"], d) == 8 and G.hook_error_rc(6, [], d) == 6
+        summ(dict(rc=5, smoke_checks=[dict(check="cost priced: x", ok=False)]))
+        a2 = G.hook_error_rc(5, ["E: x"], d) == 8
+        summ(dict(rc=1))
+        a3 = G.hook_error_rc(1, ["E: x"], d) == 1
+        check("(k) hook error -> 8 on rc 6 and on rc 5 cost-only; rc 6 clean stays 6; rc 1 stays 1", a1 and a2 and a3)
+        argv = ["run", "--case", "KHk0p0101_64", "--N", "151", "--arm", "plain", "--out", d, "--no-save", "--no-eps"]
+        rd = os.path.join(d, "KHk0p0101_64", "N0151", "plain")
+        os.makedirs(rd)
+        json.dump(dict(rc=6), open(os.path.join(rd, "summary.json"), "w"))
+        m0 = BH.main
+
+        def fake_main(av):
+            BH.BOX["err"].append("ValueError: recorder")
+            return 6                                     # bn_herm's own check (rc == 0) lets this through
+        BH.main = fake_main
+        BH.BOX.update(rows=[], err=[], n_events=0)
+        try:
+            rc = G.main(list(argv))
+        finally:
+            BH.main = m0
+            BH.BOX.update(rows=[], err=[], n_events=0)
+        check("(k) guarded entry: rc-6 run with a hook error -> 8", rc == 8)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_tables():
     tree = os.environ.get("BN_TEST_CENSUS3_TREE")
     if not tree or not os.path.isdir(tree):
@@ -267,6 +343,8 @@ if __name__ == "__main__":
     test_packing_dry()
     test_smoke_rc5()
     test_shadow_integrators()
+    test_identity_vs_stored()
+    test_hook_error_rc()
     test_tables()
     print("== %d failed" % NFAIL[0])
     sys.exit(1 if NFAIL[0] else 0)

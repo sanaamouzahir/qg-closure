@@ -445,7 +445,8 @@ def tables(a, cfg):
         w.writerows(br)
     # identity vs the stored lock runs (same lock code by sha, same case and N)
     idn = []
-    for r in all_runs(cfg):
+    os.makedirs(os.path.join(a.out, "checks", "identity"), exist_ok=True)   # BEFORE the comparisons (job 30083312:
+    for r in all_runs(cfg):                                                # created after them, every bn_c3cmp raised)
         src, sd = stored_dir(cfg, r["case"], r["N"])
         d = run_dir(os.path.join(a.out, "runs"), r["case"], r["N"])
         if sd is None or not os.path.isfile(os.path.join(d, "solves.csv")):
@@ -453,10 +454,10 @@ def tables(a, cfg):
         x = subprocess.run([PY, "-B", os.path.join(CODE, "bn_c3cmp.py"), "--herm", sd, "--bn", d, "--json",
                             os.path.join(a.out, "checks", "identity", "%s_N%04d.json" % (r["case"], r["N"]))],
                            capture_output=True, text=True)
-        idn.append(dict(case=r["case"], N=r["N"], stored=src, identical=x.returncode == 0, rc=x.returncode))
-    os.makedirs(os.path.join(a.out, "checks", "identity"), exist_ok=True)
+        idn.append(dict(case=r["case"], N=r["N"], stored=src, identical=x.returncode == 0, rc=x.returncode,
+                        verdict=(x.stdout.strip().splitlines() or [x.stderr.strip()[-200:]])[0][:200]))
     with open(os.path.join(C, "identity_vs_stored_lock_runs.csv"), "w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=("case", "N", "stored", "identical", "rc"))
+        w = csv.DictWriter(fh, fieldnames=("case", "N", "stored", "identical", "rc", "verdict"))
         w.writeheader()
         w.writerows(idn)
     cen = list(csv.DictReader(open(os.path.join(C, "census.csv"), newline="")))

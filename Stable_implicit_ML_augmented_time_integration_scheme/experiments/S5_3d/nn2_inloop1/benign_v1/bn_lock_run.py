@@ -119,9 +119,7 @@ def run(a, cfg):
                                                                            live.get("ok")), flush=True)
     if not live.get("ok"):
         return 7
-    if BH.BOX["err"] and rc in (0, 6):
-        return 8
-    return rc
+    return G.hook_error_rc(rc, BH.BOX["err"], d)          # nof's own acceptance (hl_job.nof_accept), not a literal set
 
 
 def main(argv=None):
