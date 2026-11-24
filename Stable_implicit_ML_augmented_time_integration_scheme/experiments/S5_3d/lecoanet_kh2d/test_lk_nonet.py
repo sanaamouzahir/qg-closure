@@ -5,7 +5,8 @@
   slurm      lk_v.slurm calls no curl / wget / http(s) URL and sets no LK_REF
   guard      lk_valid.install_no_network(): a connect to zenodo.org:443, urllib.request.urlopen and getaddrinfo of a
              remote host all raise and are counted; a local AF_UNIX socketpair and 127.0.0.1 lookups still work
-  refdata    lk_refdata pins a file that exists with the pinned sha256, and S_D2048 holds t = 2, 4, 6 (P3)
+  refdata    lk_refdata pins the md5 of the four Zenodo files (32-hex each); the reduction (lk_refreduce, lk_fsample) is
+             in lk_valid's closure, i.e. checked above to be network-free
     python -B test_lk_nonet.py"""
 import ast
 import os
@@ -93,8 +94,8 @@ def main():
     check("guard", all(x for _w, x in blocked) and V.NET["blocked"] - n0 >= 3 and local_ok, blocked=blocked,
           counted=V.NET["blocked"] - n0, local_ok=local_ok)
     import lk_refdata as RD
-    c = RD.check()
-    check("refdata", c["ok"] and all(t in RD.S_D2048 for t in (2, 4, 6)), sha=c.get("sha256"), S=RD.S_D2048)
+    pins_ok = sorted(RD.REF_MD5) == ["5_2048_1_%d.h5" % t for t in (2, 4, 6, 8)] and         all(re.fullmatch(r"[0-9a-f]{32}", v) for v in RD.REF_MD5.values())
+    check("refdata", pins_ok and {"lk_refreduce", "lk_fsample", "lk_refdata"} <= mods, md5=RD.REF_MD5)
     badn = [k for k, v in RES.items() if not v["ok"]]
     print("test_lk_nonet: %d checks, failed %s" % (len(RES), badn))
     return 0 if not badn else 1

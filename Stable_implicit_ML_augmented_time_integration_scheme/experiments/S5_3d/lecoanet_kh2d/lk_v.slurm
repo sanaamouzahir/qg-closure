@@ -17,12 +17,14 @@
 # RK3 tasks by checkpoints (15 min + every output time + on TERM).  USR1 (600 s before the limit) / TERM (preemption)
 # -> children checkpoint and stop, the job requeues itself.  No afterok chains.
 #   stage (CPU) -> smoke (each task alone, 5 steps) -> runs (pool) -> compare (CPU) -> RUN/V_VERDICT.json
-# NO NETWORK (Sanaa 24 Nov): the paper's reference values are HARDCODED in the tree (lk_refdata.py + refdata/*.npz,
-# sha256 pinned); lk_valid refuses every non-local socket at run time (job 30261555 died in 70 s at the old Zenodo
-# probe: compute node1704 cannot reach zenodo.org).
+# NO NETWORK (Sanaa 24 Nov): the reference is GIVEN to the job: main's local copies of the four Zenodo 5803759 files
+# (LK_ZENODO_DIR, put on scratch once from the login node); the stage phase md5-checks them against lk_refdata.REF_MD5,
+# reduces them offline on this node (lk_refreduce: exact sampling + the independent direct-grid check <= 1e-6) and logs
+# the npz sha256 + entropy values in RUN/checks/refdata.json; later segments re-check the pin.  lk_valid refuses every
+# non-local socket (job 30261555 died in 70 s at the old Zenodo probe: compute node1704 cannot reach zenodo.org).
 # compare exits 0 = V PASSED, 5 = V FAILED (the sweep job then refuses to start).
 # Header / stop path / pool trace / L40S + GPU smoke = kc_job.slurm's.  Env (sbatch --export): RUN (a NEW scratch
-# folder), S5_CODE_ROOT (the deployed tree), LK_TREE (its full commit).
+# folder), S5_CODE_ROOT (the deployed tree), LK_TREE (its full commit), LK_ZENODO_DIR (the local Zenodo copies).
 set -u
 echo "== lk_V START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
 : "${RUN:?}" "${S5_CODE_ROOT:?}" "${LK_TREE:?}"
@@ -30,8 +32,8 @@ K=$S5_CODE_ROOT/experiments/S5_3d/lecoanet_kh2d
 W=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/wp16
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
-export LK_TREE
-unset LK_REF
+export LK_TREE LK_ZENODO_DIR=${LK_ZENODO_DIR:-}
+unset LK_REF LK_TEST_REFDATA
 export IL2_ROOT=/orcd/scratch/orcd/010/sanaamz/inloop1/round2
 export IL_DATA_ROOT=$RUN/il_data
 mkdir -p $RUN/done $RUN/log $RUN/checks

@@ -171,14 +171,42 @@ def herm_opts_record(src=HERM_OPTS_SRC):
     return None
 
 
+def reference(out):
+    """the paper's reference for this RUN: RUN/ref/D2048_dye_N256_N512.npz.  Absent -> reduced HERE (compute node,
+    offline) from main's local copies of the Zenodo files (env LK_ZENODO_DIR), each md5-checked against
+    lk_refdata.REF_MD5, with the independent direct-grid check (lk_refreduce); the npz sha256, the entropy values and
+    the checks are logged ONCE in RUN/checks/refdata.json and every later segment re-checks the npz against that pin"""
+    import lk_refdata as RD
+    log = os.path.join(out, "checks", "refdata.json")
+    pin = (rjson(log, {}) or {}).get("sha256")
+    if os.environ.get("LK_TEST_REFDATA"):
+        return RD.check()
+    c = RD.check(pin)
+    if c["ok"]:
+        return dict(c, reduced_now=False)
+    if pin:                                         # a logged pin and a changed / missing file: refuse, never redo
+        return dict(c, ok=False, why="the reference npz changed or vanished after its sha was logged (%s)" % log)
+    zdir = os.environ.get("LK_ZENODO_DIR")
+    if not zdir or not os.path.isdir(zdir):
+        return dict(ok=False, why="LK_ZENODO_DIR not set / not a folder (%r): main's local copies of the Zenodo "
+                                  "files are needed once" % zdir)
+    import lk_refreduce as RR
+    rec = RR.reduce_local(zdir, os.environ["LK_REFDATA_DIR"], RD.REF_MD5)
+    c = RD.check()
+    out_rec = dict(c, reduced_now=True, zenodo_dir=zdir, md5=rec.get("md5"),
+                   direct_checks={t: v["grids"] for t, v in rec.get("times", {}).items()}, direct_tol=RR.DIRECT_TOL,
+                   S=rec.get("S"), source="Zenodo 5803759 5_2048_1_<t>.h5 (Lecoanet et al. 2016), local copies")
+    if c["ok"]:
+        wjson(log, dict(out_rec, utc=time.strftime("%FT%TZ", time.gmtime()), job=os.environ.get("SLURM_JOB_ID")))
+    return out_rec
+
+
 def stage(a):
     out = a.out
     res = dict(ok=True, why=[])
-    import lk_refdata as RD                    # the reference is HARDCODED in the tree (Sanaa 24 Nov): no download
-    rc = RD.check()
-    res["reference"] = rc
-    if not rc["ok"]:
-        res["why"].append("hardcoded reference file missing / sha mismatch: %s" % rc)
+    res["reference"] = reference(out)          # GIVEN to the job (main's local Zenodo copies), never downloaded
+    if not res["reference"]["ok"]:
+        res["why"].append("reference not available: %s" % {k: v for k, v in res["reference"].items() if k != "S"})
     man = os.environ.get("LK_SWEEP10_MANIFEST", SWEEP10_MANIFEST)
     rows = {}
     if os.path.isfile(man):
@@ -873,6 +901,10 @@ def install_no_network():
 
 def main(argv=None):
     install_no_network()
+    if not os.environ.get("LK_TEST_REFDATA"):
+        _ap = [x for x in (argv if argv is not None else sys.argv[1:])]
+        if "--out" in _ap:
+            os.environ["LK_REFDATA_DIR"] = os.path.join(os.path.abspath(_ap[_ap.index("--out") + 1]), "ref")
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=tuple(PHASES) + ("child",))
     ap.add_argument("--out", required=True)
