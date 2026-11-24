@@ -182,9 +182,14 @@ def t_subset_ext():
     out = tempfile.mkdtemp()
     c = LKC.label(128, 2e-5)
     res = {}
-    for name, W, err in (("floor", 1000, 1e-10), ("cap", 400, 1e-6)):
+    for name, W, err in (("floor", 1000, 1e-10), ("cap", 400, 1e-6), ("ref", 1000, 1e-6)):
         o = os.path.join(out, name)
         os.makedirs(os.path.join(o, "cases", c))
+        if name == "ref":                                    # the reference's own error 4e-7: 1e-6 <= 5 x it -> stop
+            rp = os.path.join(o, "ref_out", "json", J.CAMP, "reference", c + ".json")
+            os.makedirs(os.path.dirname(rp))
+            json.dump(dict(self_convergence=dict(richardson_err_h4_at_T=dict(rel_l2=4e-7, scheme_norm=4e-7))),
+                      open(rp, "w"))
         json.dump(dict(window=W), open(os.path.join(o, "cases", c, "setup.json"), "w"))
         d = J.herm_dir(o, c, 1810)
         os.makedirs(d)
@@ -194,7 +199,8 @@ def t_subset_ext():
         J.hermext(argparse.Namespace(case=c, out=o, grid=128), dict(_path="x"))
         res[name] = (json.load(open(os.path.join(o, "runs", J.ARM, c, "herm_extension.json"))).get("stop") or "")[:40]
     check("subset_ext", sub == [LKC.label(128, 2e-5), LKC.label(128, 4e-2)] and refused and allc == 6 and
-          res["floor"].startswith("both norms") and res["cap"].startswith("next N"), subset=sub, refused=refused,
+          res["floor"].startswith("both norms") and res["cap"].startswith("next N") and
+          res["ref"].startswith("at the reference floor"), subset=sub, refused=refused,
           ext=res)
 
 

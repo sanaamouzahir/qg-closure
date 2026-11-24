@@ -81,7 +81,9 @@ DECLARED = dict(
     ark_ladder=("ARK3 / ARK4 rungs (Q4): cmp20_plan's KH kappa0 0.006 ladder span (dt 10.2 .. 0.6 / 15.7 .. 2.0 h_RK3) "
                 "taken in acoustic steps h_ac = 0.9 x 2.51 / lambda_ac, 6 geometric rungs, + cmp20's extension task"),
     herm_ladder=("locked HERM (Q5): hl_job10.LADDER_KH, then finer rungs x 1.4 beyond its finest while either norm of the "
-                 "finest completed rung is above 5e-10, capped at N = 4 W (extension recorded per case: "
+                 "finest completed rung is above 5e-10, capped at N = 4 W; also stopped once that rung is within 5 x the "
+                 "reference's own Richardson error in both norms (kc_tables' usable-target floor: finer rungs cannot be "
+                 "measured; laptop slab: the extension ran to the cap on a 4e-7 floor) (extension recorded per case: "
                  "runs/herm_lock6/<case>/herm_extension.json)"),
     comparator_search="RK3 / RK4 stability searches unchanged (cmp20_cmp, KH window rule) (Q7)")
 
@@ -609,7 +611,7 @@ def smoke(a, cfg):
         except SystemExit as ex:              # 1.8 x peak > 0.9 card: one process at a time, cap 0.90 (the tables' rule)
             mf, nproc = 0.90, 1
             res["alone_fallback"] = "hl_job.caps refused (%s): runs ONE at a time at cap 0.90 (cs9's alone rule)" % ex
-        nproc = min(nproc, int(cfg["lkh"]["nproc_max"]))
+        nproc = min(nproc, int(cfg["lkh"]["nproc_max"]), *[int(x) for x in _test_switch("LK_TEST_NPROC")])
         pk, need_, lim = cs9.packing_ok(nproc, mf, card)
         res.update(card_mib=card, mf=mf, nproc=nproc, packing=dict(ok=pk, need_mib=need_, limit_mib=lim),
                    rule="hl_job.caps on the largest smoke peak (HERM rung + comparator dry): cap = 1.8 x peak / card; "
@@ -731,6 +733,13 @@ def hermext(a, cfg):
             break
         nmax = max(x[0] for x in done_)
         last = max(fin, key=lambda x: x[0])
+        fl = case_summary(out, c)
+        fr, fs = fl.get("floor_rel_l2"), fl.get("floor_scheme")
+        if fr is not None and fs is not None and last[1] <= 5.0 * fr and last[2] <= 5.0 * fs:
+            rec.update(done=True, stop="at the reference floor: N %d errors (%.3g, %.3g) <= 5 x the reference's own "
+                                       "error (%.3g, %.3g) -- a finer rung cannot be measured" % (
+                                           last[0], last[1], last[2], fr, fs))
+            break
         if max(last[1], last[2]) <= HERM_EXT_STOP:
             rec.update(done=True, stop="both norms <= %g at N %d (%.3g, %.3g)" % (HERM_EXT_STOP, last[0], last[1],
                                                                                  last[2]))
