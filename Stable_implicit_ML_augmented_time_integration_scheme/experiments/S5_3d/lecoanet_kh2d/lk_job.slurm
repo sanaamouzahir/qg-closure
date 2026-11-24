@@ -18,6 +18,7 @@
 # Header / stop path / watchdog OFF / pool trace / L40S + GPU smoke / code sha = kc_job.slurm's.
 # Env (sbatch --export): RUN (a NEW scratch folder per grid), S5_CODE_ROOT (the deployed tree), LK_TREE (its full commit),
 # LK_GRID, LK_V_RUN (phase V's RUN folder: V_VERDICT.json), LK_CONFIG_SHA256 (sha256 of lk_config.json).
+# Optional: LK_CHI_SUBSET=chi,.. (only those conductions; default all six; recorded in provenance).
 set -u
 echo "== lk_job START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0} grid ${LK_GRID:-?}"
 : "${RUN:?}" "${S5_CODE_ROOT:?}" "${LK_TREE:?}" "${LK_GRID:?}" "${LK_V_RUN:?}" "${LK_CONFIG_SHA256:?}"
@@ -57,7 +58,7 @@ unset LK_TEST_SCALE LK_TEST_TOUT LK_TEST_NO_OPTS LK_CHAIN_TEST_GRIDS CS_DRY_T0_H
 export JAX_COMPILATION_CACHE_DIR=$RUN/jax_cache RCS_NO_POOL=1
 unset IL_FAULT_LOG IL_FAULT_EVERY                       # watchdog OFF (17 Nov incident)
 export PYTHONFAULTHANDLER=1
-echo "lk_job grid $LK_GRID tree $LK_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} $(date)" >> $RUN/log/provenance.txt
+echo "lk_job grid $LK_GRID chi subset ${LK_CHI_SUBSET:-all} tree $LK_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} $(date)" >> $RUN/log/provenance.txt
 $PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --maxdepth 3 || { echo "== STOP: pool"; exit 2; }
 case "$LK_V_RUN" in /orcd/pool*) echo "== STOP: LK_V_RUN on the pool"; exit 2 ;; esac
 nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee $RUN/log/gpu_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt | grep -q L40S \

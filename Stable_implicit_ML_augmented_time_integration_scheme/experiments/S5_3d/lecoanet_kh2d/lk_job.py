@@ -63,6 +63,28 @@ CONFIG = os.path.join(HERE, "lk_config.json")
 SWEEP10 = "/orcd/scratch/orcd/010/sanaamz/hermlocked3d/sweep10"
 LADDER = (6, 8, 10, 14, 20, 24, 28, 34, 40, 57, 70, 80, 90, 113, 160, 320, 640, 1280, 1810)   # hl_job10.LADDER_KH
 SMOKE_N, SMOKE_STEPS, CMP_SMOKE_STEPS = 160, 3, 6
+# HERM ladder extension (main's ruling 23 Nov, Q5): beyond the finest LADDER_KH rung, finer rungs N x 1.4 (ceil) while a
+# norm of the finest completed rung is above HERM_EXT_STOP (the RK ladders' cmp20_plan.FLOOR_STOP), capped at N = 4 W
+HERM_EXT_FAC, HERM_EXT_STOP, HERM_EXT_CAP_W = 1.4, 5e-10, 4
+DECLARED = dict(
+    scheme_norm=("slab rule (main's ruling 23 Nov, Q1): the scheme norm treats the z momentum as a ZERO field (scale 1, "
+                 "e6_scheme.Norm's own rule for s = 0) -- it is zero by symmetry on the z-uniform slab but carries "
+                 "round-off (5.1e-16 / 5.6e-16 max |rho w| at the laptop slab's spun-up / warmed start, which weighted it "
+                 "~1e15 x and made the reference self-convergence FLAG); identical for every method, the solves' weights "
+                 "and every error (lk_chain.S6Slab); per-case magnitude in cases.csv (rho_w_max_start)"),
+    abs_guard=("slab rule (Q2): cmp20's absolute instability guard takes the z-momentum start value by the same rule "
+               "(scale 1; it fired a false BREAK on ARK3 when the 5e-16 round-off grew 10x); every other field and the "
+               "density / pressure checks unchanged (lk_chain.reg_cmp20)"),
+    spinup_flux=("production procedure (Q3): RK3 spin-up t 0 -> 2 on the production HLLC flux, then sfc's ref stage sets "
+                 "d = 0.1 x mean sound speed at t0 and warms up 48 h_RK3 on the smooth flux (as the KH six); d per case "
+                 "in cases.csv (smooth_flux_d)"),
+    ark_ladder=("ARK3 / ARK4 rungs (Q4): cmp20_plan's KH kappa0 0.006 ladder span (dt 10.2 .. 0.6 / 15.7 .. 2.0 h_RK3) "
+                "taken in acoustic steps h_ac = 0.9 x 2.51 / lambda_ac, 6 geometric rungs, + cmp20's extension task"),
+    herm_ladder=("locked HERM (Q5): hl_job10.LADDER_KH, then finer rungs x 1.4 beyond its finest while either norm of the "
+                 "finest completed rung is above 5e-10, capped at N = 4 W (extension recorded per case: "
+                 "runs/herm_lock6/<case>/herm_extension.json)"),
+    comparator_search="RK3 / RK4 stability searches unchanged (cmp20_cmp, KH window rule) (Q7)")
+
 # ARK ladders (cmp20_plan's KH rule transferred, see ark_ladder): the KH six's least heat-dominated case (kappa0 0.006)
 # spans dt = 10.2 .. 0.6 h_RK3 (ARK3) and 15.7 .. 2.0 h_RK3 (ARK4) in 6 geometric rungs; on the slab the same span is
 # taken in ACOUSTIC steps h_ac = 0.9 x 2.51 / lambda_ac (lambda_ac = the power iteration on J - J_G at the start, the setup
@@ -185,7 +207,21 @@ def cases_of(a):
     if N not in PH.GRIDS_SWEEP and N not in test_grid():
         raise SystemExit("lk_job: grid %d is not one of %s" % (N, PH.GRIDS_SWEEP))
     sub = _test_switch("LK_TEST_CASES")
-    return [x for x in grid_cases(N) if not sub or x[0] in sub]
+    chis = chi_subset()
+    return [x for x in grid_cases(N) if (not sub or x[0] in sub) and (chis is None or x[1] in chis)]
+
+
+def chi_subset():
+    """LK_CHI_SUBSET = 'chi,..' (a PRODUCTION switch, allowed in Slurm, recorded in provenance): only those conductions of
+    the grid run; default (unset): all six.  Every value must be one of lk_phys.CHIS"""
+    v = os.environ.get("LK_CHI_SUBSET", "").strip()
+    if not v:
+        return None
+    out = [float(x) for x in v.split(",") if x.strip()]
+    bad = [x for x in out if x not in PH.CHIS]
+    if bad:
+        raise SystemExit("lk_job: LK_CHI_SUBSET %s not in lk_phys.CHIS %s" % (bad, PH.CHIS))
+    return out
 
 
 def herm_ladder():
@@ -309,7 +345,8 @@ def provenance(a, cfg, extra=None):
                 written=time.strftime("%F %T"), cases=[dict(case=c, chi=k) for c, k in cases_of(a)],
                 herm_ladder=list(LADDER), twin=dict(rules=cfg["twin"]["rules"], predictor=cfg["twin"]["predictor"],
                                                     arm=ARM, pass_cap=cfg["twin"]["pass_cap"]),
-                use_nn1=cfg["use_nn1"], **(extra or {}))
+                use_nn1=cfg["use_nn1"], declared_rules=DECLARED, chi_subset=chi_subset(),
+                **(extra or {}))
 
 
 # ------------------------------------------------------------------------------------------------ build
@@ -366,6 +403,16 @@ def case_summary(out, lab):
              floor_rule=("Richardson (8/7)|h4 - h8| extrapolated to T" if sc.get("richardson_err_h4_extrapolated_to_T")
                          else "Richardson (8/7)|h4 - h8| at T"),
              ref_walls=dict(h4=rf.get("wall_h4_s"), h8=rf.get("wall_h8_s"), h2=rf.get("wall_h2_s")))
+    for key, path in (("rho_w_max_start", (su.get("start") or {}).get("path")),
+                      ("rho_w_max_warmed", (rf.get("start") or {}).get("path"))):
+        try:
+            import numpy as np
+            s[key] = float(np.max(np.abs(np.load(path)[3])))
+        except Exception:                                    # noqa: BLE001  record only
+            s[key] = None
+    ext = rjson(os.path.join(p["runs"], ARM, lab, "herm_extension.json"), {}) or {}
+    s["herm_extension"] = "; ".join("N %d rc %s" % (x["N"], x["rc"]) for x in ext.get("steps", [])) or "none"
+    s["herm_extension_stop"] = ext.get("stop")
     wjson(os.path.join(out, "report", "%s_case.json" % lab), s)
     return s
 
@@ -621,6 +668,13 @@ def run_tasks(a, cfg, out):
                             BN_KHK_FRESH_DIR=d), "solver", (), float(h["est_wall_s"]),
                        done=lambda d=d: os.path.isfile(os.path.join(d, "bn_lock.json")) and
                        os.path.isfile(os.path.join(d, "summary.json"))))
+    for c in plan["herm"]["cases"]:
+        ids = [h["id"] for h in plan["herm"]["tasks"] if h["case"] == c]
+        ej = os.path.join(P(out)["runs"], ARM, c, "herm_extension.json")
+        T.append(_task("hermext__%s" % c, [PY, "-B", os.path.abspath(__file__), "hermext", "--grid", str(a.grid),
+                                           "--out", out, "--config", cfg["_path"], "--case", c],
+                       dict(case_env(out, "hermext__%s" % c)), "solver", ids, 1.0,
+                       done=lambda ej=ej: bool((rjson(ej, {}) or {}).get("done"))))
     _p0 = KJ.P
     KJ.P = P                                                  # kc_job.task_dir reads P(out)['cmp'] (same layout)
     try:
@@ -643,6 +697,63 @@ def runs(a, cfg):
     T = run_tasks(a, cfg, a.out)
     rc = pool(a.out, T, "slab N %d: locked HERM + comparators, %d tasks" % (a.grid, len(T)), int(sm["nproc"]))
     done_phase(a.out, "runs", dict(ok=True, rc=rc, n=len(T)))
+    return 0
+
+
+def herm_rungs(out, c):
+    """every HERM rung of case c that has a run folder (the ladder + its extension)"""
+    d = os.path.join(P(out)["runs"], ARM, c)
+    return sorted(int(n[1:]) for n in (os.listdir(d) if os.path.isdir(d) else [])
+                  if n.startswith("N") and n[1:].isdigit() and os.path.isdir(os.path.join(d, n, "plain")))
+
+
+def herm_err(out, c, n):
+    rw = rjson(os.path.join(herm_dir(out, c, n), "row.json"), {}) or {}
+    sm = rjson(os.path.join(herm_dir(out, c, n), "summary.json"), {}) or {}
+    return rw.get("err_T_rel_l2"), rw.get("err_T_scheme_norm"), bool(sm) and os.path.isfile(
+        os.path.join(herm_dir(out, c, n), "bn_lock.json"))
+
+
+def hermext(a, cfg):
+    """the HERM ladder extension of one case (DECLARED['herm_ladder']): sequential bn_lock_run children, resumable
+    (a finished rung is never rerun; an interrupted one is moved aside by bn_khk.fresh_dir in its child)"""
+    import subprocess
+    c, out = a.case, a.out
+    W = int((rjson(os.path.join(P(out)["cases"], c, "setup.json"), {}) or {})["window"])
+    cap = HERM_EXT_CAP_W * W
+    ej = os.path.join(P(out)["runs"], ARM, c, "herm_extension.json")
+    rec = rjson(ej, {}) or dict(case=c, W=W, cap=cap, steps=[], rule=DECLARED["herm_ladder"])
+    for _ in range(64):
+        done_ = [(n,) + herm_err(out, c, n) for n in herm_rungs(out, c)]
+        fin = [x for x in done_ if x[3] and x[1] is not None and x[2] is not None]
+        if not fin:
+            rec.update(done=True, stop="no completed HERM rung: no extension")
+            break
+        nmax = max(x[0] for x in done_)
+        last = max(fin, key=lambda x: x[0])
+        if max(last[1], last[2]) <= HERM_EXT_STOP:
+            rec.update(done=True, stop="both norms <= %g at N %d (%.3g, %.3g)" % (HERM_EXT_STOP, last[0], last[1],
+                                                                                 last[2]))
+            break
+        N = int(math.ceil(HERM_EXT_FAC * nmax))
+        if N > cap:
+            rec.update(done=True, stop="next N %d > cap 4 W = %d (finest completed N %d: %.3g, %.3g)" % (
+                N, cap, last[0], last[1], last[2]))
+            break
+        tid = "herm__%s__N%04d" % (c, N)
+        e = dict(os.environ, **case_env(out, tid))
+        e.update(BN_FINAL_MARK=os.path.join(out, "done", tid + ".final"), BN_KHK_FRESH_DIR=herm_dir(out, c, N))
+        with open(os.path.join(out, "log", tid + ".log"), "a") as lf:
+            rc = subprocess.call(herm_cmd(cfg, out, c, N, P(out)["runs"]), env=e, cwd=SI, stdout=lf,
+                                 stderr=subprocess.STDOUT)
+        rec["steps"].append(dict(N=N, rc=rc, err=list(herm_err(out, c, N)[:2]),
+                                 utc=time.strftime("%FT%TZ", time.gmtime())))
+        wjson(ej, rec)
+        if not herm_err(out, c, N)[2]:
+            rec.update(done=True, stop="rung N %d did not complete (rc %s): extension stopped, recorded" % (N, rc))
+            break
+    wjson(ej, rec)
+    say("hermext %s: %s" % (c, rec.get("stop")))
     return 0
 
 
@@ -696,7 +807,8 @@ def price(a, cfg):
     cases = [c for c in rjson(P(a.out)["plan"])["cases"]]
     chis = dict(cases_of(a))
     BP.KK = _Shim([(c, chis[c]) for c in cases])
-    BP.LADDER = tuple(herm_ladder())
+    rungs = {c: tuple(herm_rungs(a.out, c)) for c in cases}
+    BP.LADDER = tuple(sorted(set(n for v in rungs.values() for n in v)))
     BP.JOB = "lkh%d" % int(a.grid)
 
     def wire(cs_):
@@ -706,7 +818,7 @@ def price(a, cfg):
             J10.CASES10.pop(c)
         for c in cs_:
             J10.CASES10[c] = dict(words="Lecoanet KH slab %d x %d x %d, chi %r" % (a.grid, 2 * a.grid, PH.NZ, chis[c]),
-                                  job=BP.JOB, tables=("%s__main.json" % c,), rungs=tuple(herm_ladder()))
+                                  job=BP.JOB, tables=("%s__main.json" % c,), rungs=rungs[c])
             J8.CASES8[c] = J10.CASES10[c]
         J10.ARMS10 = (ARM,)
         return J8, J10
@@ -721,20 +833,22 @@ def price(a, cfg):
 CASE_COLS = ("case", "lk_phys_label", "N", "Ny", "Nz", "cells", "dx", "dz_over_dx", "chi", "Pr", "Pe", "nu", "t0_spinup",
              "h_rk3", "W", "T_window", "lambda_max", "lambda_ac", "lambda_diff", "ratio_diff_over_ac", "spinup_steps",
              "smooth_flux_d", "ref_t0", "ref_T", "ref_self_convergence", "floor_rel_l2", "floor_scheme", "floor_rule",
-             "setup_complete", "ref_complete")
+             "setup_complete", "ref_complete", "rho_w_max_start", "rho_w_max_warmed", "herm_extension",
+             "herm_extension_stop")
 
 
 def lock_audit(out, cases):
     import kc_job as KJ
     c0, n0 = KJ.CASES, KJ.HERM_N_RUNS
     KJ.CASES = tuple(cases)
-    KJ.HERM_N_RUNS = sum(1 for c in cases for n in herm_ladder() if os.path.isfile(os.path.join(herm_dir(out, c, n),
+    KJ.HERM_N_RUNS = sum(1 for c in cases for n in herm_rungs(out, c) if os.path.isfile(os.path.join(herm_dir(out, c, n),
                                                                                           "bn_lock.json")))
     try:
         la = KJ.lock_audit(root=out)
     finally:
         KJ.CASES, KJ.HERM_N_RUNS = c0, n0
-    la["n_planned"] = len(cases) * len(herm_ladder())
+    la["n_planned_ladder"] = len(cases) * len(herm_ladder())
+    la["n_extension"] = {c: len([n for n in herm_rungs(out, c) if n not in herm_ladder()]) for c in cases}
     return la
 
 
@@ -843,6 +957,7 @@ def readme(a, plan, crow, rows, tgts, ck):
         L.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (r["case"], _f(r["chi"]), _f(r["Pr"]), _f(r["Pe"]),
                                                                _f(r["h_rk3"]), r["W"], _f(r["floor_rel_l2"]),
                                                                r["ref_self_convergence"]))
+    L += ["", "## Declared rules", ""] + ["- %s: %s" % (k, v) for k, v in DECLARED.items()]
     L += ["", "## Runs", ""]
     for m in ("HERM (locked)", "RK3", "RK4", "ARK3", "ARK4"):
         rs = [r for r in rows if r["method"] == m]
@@ -906,7 +1021,7 @@ def dry(a, cfg):
     return 0 if pk else 2
 
 
-PHASES = dict(gate=gate, stage=stage, build=build, plan=plan_phase, smoke=smoke, vtable=vtable, runs=runs,
+PHASES = dict(hermext=hermext, gate=gate, stage=stage, build=build, plan=plan_phase, smoke=smoke, vtable=vtable, runs=runs,
               cmptable=cmptable, price=price, deliver=deliver, dry=dry)
 
 
@@ -918,6 +1033,7 @@ def main(argv=None):
     ap.add_argument("--config", default=CONFIG)
     ap.add_argument("--v-run", default=None)
     ap.add_argument("--date", default=None)
+    ap.add_argument("--case", default=None)
     a = ap.parse_args(argv)
     if a.cmd == "config":
         with open(a.config, "w", newline="") as fh:

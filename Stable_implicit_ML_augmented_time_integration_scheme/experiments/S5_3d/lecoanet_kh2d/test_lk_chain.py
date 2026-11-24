@@ -137,8 +137,69 @@ def t_config():
     check("config", ok and all(v[0] == 114 and v[1] == 96 for v in est.values()), why=why, dry=est)
 
 
+def t_norm():
+    """main's ruling Q1: the slab norm weights are identical whether the z momentum is exactly 0 or ~1e-15 round-off
+    (and the plain e6_scheme.Norm is NOT: the defect the rule removes)"""
+    import numpy as np
+    try:
+        import jax
+        jax.config.update("jax_enable_x64", True)
+        import jax.numpy as jnp
+    except ImportError:
+        check("norm", True, skipped="no jax here")
+        return
+    sys.path.insert(0, os.path.join(LKC.SI, "experiments", "E6_scheme_ml_free", "code"))
+    import e6_scheme as S6
+    rng = np.random.default_rng(3)
+    u = rng.standard_normal((5, 16, 32, 5)) + 2.0
+    u0, u1 = u.copy(), u.copy()
+    u0[3] = 0.0
+    u1[3] = 1e-15 * rng.standard_normal(u[3].shape)
+    sl = LKC.S6Slab(S6)
+    w0, w1 = np.asarray(sl.Norm(jnp.asarray(u0)).w), np.asarray(sl.Norm(jnp.asarray(u1)).w)
+    p0, p1 = np.asarray(S6.Norm(jnp.asarray(u0)).w), np.asarray(S6.Norm(jnp.asarray(u1)).w)
+    check("norm", np.array_equal(w0, w1) and np.array_equal(w0, p0) and not np.array_equal(p0, p1),
+          slab_equal=bool(np.array_equal(w0, w1)), plain_ratio_field3=float(p1.ravel()[3] / p0.ravel()[3]))
+
+
+def t_subset_ext():
+    """LK_CHI_SUBSET selects conductions (default all six, unknown value refused); the HERM extension's stop rule on
+    synthetic run folders (no child is launched when the finest completed rung is <= 5e-10 in both norms, or the next
+    N exceeds 4 W)"""
+    import argparse
+    import lk_job as J
+    a = argparse.Namespace(grid=128)
+    os.environ["LK_CHI_SUBSET"] = "2e-05,0.04"
+    sub = [c for c, _k in J.cases_of(a)]
+    os.environ["LK_CHI_SUBSET"] = "3e-3"
+    try:
+        J.cases_of(a)
+        refused = False
+    except SystemExit:
+        refused = True
+    os.environ.pop("LK_CHI_SUBSET")
+    allc = len(J.cases_of(a))
+    out = tempfile.mkdtemp()
+    c = LKC.label(128, 2e-5)
+    res = {}
+    for name, W, err in (("floor", 1000, 1e-10), ("cap", 400, 1e-6)):
+        o = os.path.join(out, name)
+        os.makedirs(os.path.join(o, "cases", c))
+        json.dump(dict(window=W), open(os.path.join(o, "cases", c, "setup.json"), "w"))
+        d = J.herm_dir(o, c, 1810)
+        os.makedirs(d)
+        json.dump(dict(err_T_rel_l2=err, err_T_scheme_norm=err), open(os.path.join(d, "row.json"), "w"))
+        json.dump(dict(rc=0), open(os.path.join(d, "summary.json"), "w"))
+        json.dump(dict(ok=True), open(os.path.join(d, "bn_lock.json"), "w"))
+        J.hermext(argparse.Namespace(case=c, out=o, grid=128), dict(_path="x"))
+        res[name] = (json.load(open(os.path.join(o, "runs", J.ARM, c, "herm_extension.json"))).get("stop") or "")[:40]
+    check("subset_ext", sub == [LKC.label(128, 2e-5), LKC.label(128, 4e-2)] and refused and allc == 6 and
+          res["floor"].startswith("both norms") and res["cap"].startswith("next N"), subset=sub, refused=refused,
+          ext=res)
+
+
 def main():
-    for t in (t_labels, t_registry, t_gate, t_identity, t_ark, t_config):
+    for t in (t_labels, t_registry, t_gate, t_identity, t_ark, t_config, t_norm, t_subset_ext):
         try:
             t()
         except Exception as ex:                                      # noqa: BLE001
