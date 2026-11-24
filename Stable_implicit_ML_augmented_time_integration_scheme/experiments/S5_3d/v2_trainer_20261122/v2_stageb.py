@@ -447,6 +447,7 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
     import nof_core as K
     import v2_rec as R
     net_sha = ""
+    BUILT = []                                           # job 30320187: the v2 schemes built, for their counters
     if net_dir:
         import random as _r
         import v2_train as TR                            # job 30227300 class: loading the net imports jax, so the
@@ -455,7 +456,7 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
         import v2_passes as VP
         netv = VN.load(net_dir)
         net_sha = netv.meta.get("weights_sha256", "")
-        VP.wrap_lock_patch(dict(net=netv, cn_over_cp=cn, head_gate=True, arm=arm), [])
+        VP.wrap_lock_patch(dict(net=netv, cn_over_cp=cn, head_gate=True, arm=arm), BUILT)
         lo = float(cfg["stage_c"]["min_d_over_floor"])
         mx = int(cfg["stage_c"]["inloop_max_per_step"])
 
@@ -481,6 +482,12 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
     part = os.path.join(data, "index_parts", "%s_N%04d.csv" % (case, int(rung)))
     stat = dict(case=case, rung=int(rung), rc_twin=rc, wall_twin_s=time.time() - t0, rec_err=BOX["err"],
                 want_steps=len(want_k), got_steps=len(BOX["caps"]), identity_bad=[], target_fail=[])
+    if net_dir:                                          # job 30320187: how often the net fired / was declined
+        cnt = {}
+        for s_ in BUILT:
+            for k_, v_ in (getattr(s_, "v2_cnt", None) or {}).items():
+                cnt[k_] = cnt.get(k_, 0) + int(v_)
+        stat.update(v2_cnt=cnt, v2_schemes=len(BUILT), steps_no_net_pass=0)
     if BOX["sch"] is None or not BOX["caps"]:
         stat["why"] = "nothing captured"
         return 5, stat
@@ -496,6 +503,9 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
             if cap is None:
                 stat["target_fail"].append(dict(n=n, cls=sel[n]["class"], why="not captured", methods=None))
                 return
+            if net_dir and not want_k.get(n):            # job 30320187: an in-loop step with no picked net pass has no
+                stat["steps_no_net_pass"] += 1           # record -> no u*, no step file (L1 wrote 2,757 step files,
+                return                                   # 244 GB, for 2 records)
             fl_nu = 3.0e-10 * cap["nu"]
             cr = cen.get(n, {})
             cdof = json.loads(cr["d_over_floor"]) if cr.get("d_over_floor") else []
