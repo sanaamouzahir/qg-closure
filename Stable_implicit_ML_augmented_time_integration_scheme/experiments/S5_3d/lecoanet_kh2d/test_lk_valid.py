@@ -92,7 +92,7 @@ def main():
     vd = json.load(open(os.path.join(run, "V_VERDICT.json")))
     dd = [d for d in os.listdir(os.path.join(run, "deliver"))]
     check("compare", rcs["compare"] in (0, 5) and "V_PASS" in vd and dd, V_PASS=vd["V_PASS"], deliver=dd,
-          P1=[(r["t"], r["e"]) for r in vd["P1"]["rows"]], H=[(r["N"], r["t"], r["ok"]) for r in vd["H"]["rows"]])
+          P1=[(r["t"], r["e"]) for r in vd["P1"]["rows"]], no_H=("H" not in vd))
     s0 = json.loads(open(os.path.join(run, "runs", "rk3_s_32", "series.jsonl")).readline())
     import lk_dye as D
     Nf = 4096

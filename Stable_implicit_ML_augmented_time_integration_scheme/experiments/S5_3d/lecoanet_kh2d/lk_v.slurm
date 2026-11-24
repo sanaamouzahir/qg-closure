@@ -1,25 +1,30 @@
 #!/bin/bash
-#SBATCH -p mit_normal_gpu
+#SBATCH -p mit_preemptable
 #SBATCH --gres=gpu:l40s:1
 #SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512
 #SBATCH -c 16
 #SBATCH --mem=160G
-#SBATCH --time=06:00:00
+#SBATCH --time=03:00:00
 #SBATCH --requeue
 #SBATCH --signal=B:USR1@600
 #SBATCH -J lk_V
 #SBATCH --open-mode=append
-# lk_v.slurm -- PHASE V of the Lecoanet 2-D KH lane (lk_valid.py): the hard validation gate.  ONE job, ONE L40S, the
-# independent runs as parallel processes (fractions from the smoke peaks, sum <= 0.9 card, <= 9 processes).  Resumable:
-# phases by RUN/done/phase_<p>.json, RK3 tasks by checkpoints (15 min + outputs + TERM), HERM tasks rerun from t 0.
-# USR1 (600 s before the limit) / TERM -> children checkpoint and stop, the job requeues itself.  No afterok chains.
-#   stage (CPU) -> smoke (each task alone, 5 steps) -> runs (pool) -> compare (CPU) -> RUN/V_VERDICT.json + deliverable
+# lk_v.slurm -- PHASE V of the Lecoanet 2-D KH lane (lk_valid.py): the hard validation gate, ONE job (Sanaa 23 Nov late):
+# mit_preemptable, ONE L40S, 3 h segments, requeue on.  No HERM in V (RK3 + dye at 256 / 512 to t 8, HLLC diagnostics).
+# The independent runs are parallel processes, each with XLA_PYTHON_CLIENT_PREALLOCATE=false and its own
+# XLA_PYTHON_CLIENT_MEM_FRACTION from the smoke peak (1.3 x peak + 512 MiB), sum <= 0.9 of the card, <= 9 processes.
+# Every phase resumes after preemption: phases by RUN/done/phase_<p>.json, the download by md5 (skip if present),
+# RK3 tasks by checkpoints (15 min + every output time + on TERM).  USR1 (600 s before the limit) / TERM (preemption)
+# -> children checkpoint and stop, the job requeues itself.  No afterok chains.
+#   download (CPU: Zenodo 5803759 -> $LK_REF, md5; rc 4 + message if Zenodo is unreachable) -> layout -> prep
+#   -> stage (CPU) -> smoke (each task alone, 5 steps) -> runs (pool) -> compare (CPU) -> RUN/V_VERDICT.json
 # compare exits 0 = V PASSED, 5 = V FAILED (the sweep job then refuses to start).
 # Header / stop path / pool trace / L40S + GPU smoke = kc_job.slurm's.  Env (sbatch --export): RUN (a NEW scratch
-# folder), S5_CODE_ROOT (the deployed tree), LK_TREE (its full commit), LK_REF (lk_dl.slurm's folder, prep.json ok).
+# folder), S5_CODE_ROOT (the deployed tree), LK_TREE (its full commit); LK_REF optional (default $RUN/ref, scratch).
 set -u
 echo "== lk_V START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
-: "${RUN:?}" "${S5_CODE_ROOT:?}" "${LK_TREE:?}" "${LK_REF:?}"
+: "${RUN:?}" "${S5_CODE_ROOT:?}" "${LK_TREE:?}"
+LK_REF=${LK_REF:-$RUN/ref}
 K=$S5_CODE_ROOT/experiments/S5_3d/lecoanet_kh2d
 W=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/wp16
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
@@ -71,6 +76,16 @@ step() {
 }
 stop() { echo "== STOP: $1"; kill $MONP 2>/dev/null; exit $2; }
 J=$K/lk_valid.py
+okj() { [ -f $LK_REF/$1.json ] && grep -q '"ok": true' $LK_REF/$1.json; }
+mkdir -p $LK_REF
+if ! okj fetch; then
+  if ! curl -sSI -L -A research-client --connect-timeout 30 --max-time 60 https://zenodo.org/api/records/5803759 >/dev/null 2>&1; then
+    stop "download: this compute node ($(hostname)) cannot reach zenodo.org (curl failed); fetch the 4 files into $LK_REF by another route, then resubmit" 4
+  fi
+  JAX_PLATFORMS=cpu step download $PY -B $K/lk_ref.py fetch --ref $LK_REF || stop "download: md5 / fetch failed ($LK_REF/fetch.json)" 4
+fi
+okj layout || { JAX_PLATFORMS=cpu step layout $PY -B $K/lk_ref.py layout --ref $LK_REF || stop "reference layout ($LK_REF/layout.json)" 2; }
+okj prep   || { JAX_PLATFORMS=cpu step prep $PY -B $K/lk_ref.py prep --ref $LK_REF --grids 256 512 || stop "reference prep ($LK_REF/prep.json)" 2; }
 if ! ok stage; then JAX_PLATFORMS=cpu step stage $PY -B $J stage --out $RUN || stop "stage refused ($RUN/checks/stage.json)" 2; fi
 if ! ok smoke; then step smoke $PY -B $J smoke --out $RUN || stop "smoke failed ($RUN/done/smoke.json): no runs" 3; fi
 if ! ok runs; then
