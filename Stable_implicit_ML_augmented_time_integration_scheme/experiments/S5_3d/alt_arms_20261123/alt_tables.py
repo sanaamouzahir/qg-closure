@@ -68,7 +68,9 @@ def tables(alt_runs, eq_runs, j5):
             h = h.iloc[0]
             gen.append(dict(N=r.N, C_gen=r.C, C_HERM=h.C, e_rl2_gen=r.e_rl2, e_rl2_HERM=h.e_rl2, passes_gen=r.passes,
                             passes_HERM=h.passes, records=r.alt_records,
-                            identical=bool(r.C == h.C and r.e_rl2 == h.e_rl2 and r.passes == h.passes)))
+                            rel_dC=(r.C - h.C) / h.C, rel_de=(r.e_rl2 - h.e_rl2) / h.e_rl2,
+                            identical=bool(r.C == h.C and r.passes == h.passes and abs(r.e_rl2 - h.e_rl2) <=
+                                           1e-12 * abs(h.e_rl2))))   # the error column is a printed float (job 30241461: 4e-16)
     return pd.DataFrame(rows), pd.DataFrame(gen)
 
 
