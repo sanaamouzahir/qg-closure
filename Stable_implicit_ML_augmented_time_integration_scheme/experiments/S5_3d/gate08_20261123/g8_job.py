@@ -41,13 +41,14 @@ SI = os.path.dirname(os.path.dirname(S5))
 while SI in sys.path:                                        # integrators.* from THIS (stamped) tree, first on the path
     sys.path.remove(SI)                                      # (job 30085633; machine check test_tree_root_first.py)
 sys.path.insert(0, SI)
-for _d in (os.path.join(S5, "v2_trainer_20261122"), HLD, CODE):
+for _d in (os.path.join(S5, "v2_trainer_20261122"), os.path.join(S5, "eqerr_20261122"), HLD, CODE):
     if _d not in sys.path:
         sys.path.insert(0, _d)
 import hl_job as J  # noqa: E402
 import hl_job8 as J8  # noqa: E402
 import hl_job10 as J10  # noqa: E402
 import g8_gate as G  # noqa: E402
+import eq_job as EJ  # noqa: E402  (smoke_errT_absent: the step-limited identity rule, gate fix I4)
 
 CASE = "TGVk0p2_64"                                   # SELECT (v2 rulings R5)
 # the dense HERM ladder of the 22 Nov job from the first rung where plain HERM accepts full steps (116) to 520; above
@@ -137,6 +138,15 @@ def smoke_gate(variant, na, r, ev):
     return ok
 
 
+def control_identity(da, db):
+    """hl_job.identity_compare of two STEP-LIMITED run folders under the equal-error lane's rule (eq_job.
+    smoke_errT_absent, gate fix I4): a step-limited run reaches no T, so nof writes no err_T_* key; a key absent in
+    BOTH rows counts as identical, anything else is unchanged.  Job 30226871 stopped here without it (passes /
+    pieces / steps / ledger / errors all identical, err_T_* absent in both)"""
+    return EJ.smoke_errT_absent(J.identity_compare(da, db), J.rjson(os.path.join(da, "row.json"), {}) or {},
+                                J.rjson(os.path.join(db, "row.json"), {}) or {})
+
+
 def smoke(a):
     J.need(a.hl, "stage10")
     res, ok, peaks = dict(tree_commit=J.tree(), runs=[]), True, []
@@ -161,8 +171,8 @@ def smoke(a):
         peaks.append(r.get("peak_bytes") or 0)
     # the wrapper at the delivered gate must leave no trace: control == the HERMES arm without the wrapper, bit for bit
     try:
-        idr = J.identity_compare(run_dir(a.hl, "smoke", "hermes_lock6", "herm", 184, True),
-                                 run_dir(a.hl, "smoke", "hermes_lock6", "gate:0.2", 184, True))
+        idr = control_identity(run_dir(a.hl, "smoke", "hermes_lock6", "herm", 184, True),
+                               run_dir(a.hl, "smoke", "hermes_lock6", "gate:0.2", 184, True))
     except Exception as ex:                                         # noqa: BLE001
         idr = dict(ok=False, why="%s: %s" % (type(ex).__name__, ex))
     res["control_identity"] = idr

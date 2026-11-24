@@ -12,6 +12,8 @@ hl_driver / eq_tables / v2_pacc / bn_classes imported as the job imports them; n
      file of the code list exists; every local module the job imports is in the list
  (f) price() on a synthetic run tree with hl_job8.checks_of stubbed (test input only): report/g8_runs.csv has one row
      per planned run, HERM first for P_acc, P_acc = v2_pacc on the two run folders with c_n / c_p from the priced rows
+ (h) regression, job 30226871: the smoke's control identity uses the step-limited rule (err_T_* absent in both rows
+     counts as identical; any other difference still stops)
  (g) g8_tables on the DELIVERED 22 Nov files (skipped if they are not on this machine): the delivered HERMES rows
      relabelled as the control reproduce every delivered row and the delivered dense score (1.0787 / 1.0764); HERM
      rows relabelled as a gate variant give exactly 1 against HERM and 1 / 0.90889 against Anderson depth 1"""
@@ -155,6 +157,55 @@ def t_pure(tmp):
         and os.path.relpath(d, hl).replace(os.sep, "/") == "runs/gateoff_0p8/hermes_lock6/TGVk0p2_64/N0260/IL2"
         and GJ.run_dir(hl, "smoke", "herm_lock6", "herm", 184, True).replace(os.sep, "/").endswith(
             "smoke/herm/herm_lock6/TGVk0p2_64/N0184/plain_smoke"))
+
+
+REC_30226871 = {"err_T_rel_l2": {"identical": False}, "err_T_scheme_norm": {"identical": False},
+                "errors": {"identical": True}, "ledger": {"identical": True}, "ledger_by_comp": {"identical": True},
+                "ok": False, "passes.csv": {"identical": True}, "pieces.csv": {"identical": True},
+                "steps.csv": {"identical": True}}      # done/smoke_g8.json control_identity of job 30226871
+
+
+def t_identity(tmp):
+    """regression for job 30226871 (smoke STOP: control identity False only on err_T_*, absent in step-limited rows)"""
+    da, db = os.path.join(tmp, "ida"), os.path.join(tmp, "idb")
+    for d in (da, db):
+        os.makedirs(d)
+    row = dict(errors=[1.0], ledger_by_comp=dict(f=3))   # a step-limited row: no err_T_* key
+    seen = []
+    ic0 = GJ.J.identity_compare
+
+    def run(ra, rb, rec):
+        json.dump(ra, open(os.path.join(da, "row.json"), "w"))
+        json.dump(rb, open(os.path.join(db, "row.json"), "w"))
+        GJ.J.identity_compare = lambda a, b: (seen.append((a, b)), dict(rec))[1]
+        try:
+            return GJ.control_identity(da, db)
+        finally:
+            GJ.J.identity_compare = ic0
+    r = run(row, row, REC_30226871)
+    check("(h) job 30226871's control record: identical once err_T_* is absent in both step-limited rows (%s)" % (
+        r["err_T_rel_l2"].get("note")), r["ok"] and seen[-1] == (da, db))
+    check("(h) err_T present in one row: still not identical",
+          not run(dict(row, err_T_rel_l2=1e-9), row, REC_30226871)["ok"])
+    check("(h) a ledger / pass difference still stops the smoke",
+          not run(row, row, dict(REC_30226871, ledger={"identical": False}))["ok"]
+          and not run(row, row, dict(REC_30226871, **{"passes.csv": {"identical": False}}))["ok"])
+    src = open(os.path.join(HERE, "g8_job.py"), encoding="utf-8").read()
+    body = src[src.index("def smoke(a):"):src.index("def runs(a):")]
+    check("(h) the smoke's identity gate goes through control_identity (no bare identity_compare)",
+          "control_identity(" in body and "J.identity_compare(" not in body)
+    # the real hl_job.identity_compare on two real step-limited folders (same files): absent err_T must not fail
+    for d in (da, db):
+        for f in ("passes.csv", "pieces.csv", "steps.csv"):
+            open(os.path.join(d, f), "w").write("k,d" + chr(10) + "0,1.0" + chr(10))
+        json.dump(dict(row, ledger=dict(f=3)), open(os.path.join(d, "row.json"), "w"))
+    try:
+        raw = GJ.J.identity_compare(da, db)
+        fix = GJ.control_identity(da, db)
+        check("(h) real hl_job.identity_compare on two step-limited folders: raw ok %s (the 30226871 stop), with the "
+              "rule ok %s" % (raw["ok"], fix["ok"]), (not raw["ok"]) and fix["ok"])
+    except Exception as ex:                              # noqa: BLE001  r4.cmp_dirs needs columns this toy lacks
+        print("SKIP (h) real identity_compare on a toy folder: %s: %s" % (type(ex).__name__, str(ex)[:120]), flush=True)
 
 
 def t_script():
@@ -302,6 +353,7 @@ def main():
         t_wrap()
         t_pure(tmp)
         t_script()
+        t_identity(tmp)
         t_price(tmp)
         t_tables(tmp)
     finally:
