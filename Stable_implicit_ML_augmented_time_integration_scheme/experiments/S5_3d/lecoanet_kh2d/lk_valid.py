@@ -43,7 +43,20 @@ LAM_EVERY = 2000
 CKPT_S = 900.0
 NPROC_MAX = 9
 CARD_FRAC = 0.9
-MEM_MARGIN = 1.3
+MEM_MARGIN = 1.3                     # (kept: the smoke's own 'fits' record of a task alone)
+HEADROOM = 2.0                       # job 30371171 (V_3): at 1.3 x peak + 512 MiB every run died in jit_norm (BFC growth
+EXTRA_MIB = 1024.0                   # requests of 1.2-4.7 GiB on top of a 2.0 / 7.6 GB peak); now 2 x peak + 1 GiB
+
+
+def frac_of(peak_bytes, card_mib):
+    """the per-process XLA memory fraction from the smoke's measured peak: (HEADROOM x peak + EXTRA_MIB) / card, at most
+    CARD_FRAC; the pool then packs sum(frac) <= CARD_FRAC (a task that does not fit waits for the card to free)"""
+    need_mib = HEADROOM * float(peak_bytes or 0) / 2 ** 20 + EXTRA_MIB
+    return min(CARD_FRAC, need_mib / float(card_mib))
+
+
+def fits_alone(peak_bytes, card_mib):
+    return peak_bytes is None or HEADROOM * float(peak_bytes) / 2 ** 20 + EXTRA_MIB <= CARD_FRAC * float(card_mib)
 SMOKE_STEPS = 5
 HERM_OPTS_SRC = "/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/runs/herm_lock6/KHk0p048_64/N0160/plain"
 SWEEP10_MANIFEST = "/orcd/scratch/orcd/010/sanaamz/hermlocked3d/sweep10/CODE_SHA256_hl.txt"
@@ -423,7 +436,7 @@ def child_rk3(a, T, d):
         rec["s_per_step"] = (time.time() - t1) / SMOKE_STEPS
         rec["peak_bytes"] = peak_bytes()
         card = card_mib() * 2 ** 20
-        rec["fits"] = bool(rec["peak_bytes"] is None or MEM_MARGIN * rec["peak_bytes"] + 512 * 2 ** 20 <= CARD_FRAC * card)
+        rec["fits"] = bool(fits_alone(rec["peak_bytes"], card / 2 ** 20))
         rec["ok"] = bool(rec["finite"] and rec["fits"])
         wjson(os.path.join(d, "smoke.json"), rec)
         return 0 if rec["ok"] else 3
@@ -522,7 +535,7 @@ def child_herm(a, T, d):
     wall = time.time() - w0
     if a.smoke:
         pk = peak_bytes()
-        fits = bool(pk is None or MEM_MARGIN * pk + 512 * 2 ** 20 <= CARD_FRAC * card_mib() * 2 ** 20)
+        fits = bool(fits_alone(pk, card_mib()))
         rec = dict(task=T["id"], status=res["status"], steps=len(res["records"]), wall_s=wall,
                    s_per_step=wall / max(1, len(res["records"])), peak_bytes=pk, fits=fits,
                    ok=res["status"] in ("ok",) and fits, n_steps_planned=int(round(T["t_end"] / dt)), options_diff=diff,
@@ -579,12 +592,12 @@ def smoke(a):
     card = card_mib()
     plan = {}
     for tid, r in res.items():
-        frac = min(0.85, MEM_MARGIN * float(r.get("peak_bytes") or 0) / (card * 2 ** 20) + 512.0 / card)
+        frac = frac_of(r.get("peak_bytes"), card)
         T = task_of(tid)
         plan[tid] = dict(frac=frac, est_wall_h_alone=(r.get("s_per_step") or 0) * (r.get("n_steps_planned") or 0) / 3600.0)
     wjson(os.path.join(a.out, "done", "smoke.json"), dict(runs=res, card_mib=card, plan=plan, ok=ok,
-                                                          rule="frac = 1.3 x smoke peak / card + 512 MiB; the pool "
-                                                               "keeps sum(frac) <= 0.9 and <= 9 processes"))
+                                                          rule="frac = (2 x smoke peak + 1 GiB) / card (job 30371171); "
+                                                               "the pool keeps sum(frac) <= 0.9 and <= 9 processes"))
     if ok:
         done(a.out, "smoke", dict(ok=True, plan=plan))
     return 0 if ok else 3
@@ -625,7 +638,14 @@ def runs(a):
             used += plan[T["id"]]["frac"]
             pending.remove(T)
             say("start %s (frac %.3f, card use %.3f)" % (T["id"], plan[T["id"]]["frac"], used))
-        time.sleep(20)
+        if pending and not running:                    # nothing runs and nothing could start: never wait forever
+            for T in list(pending):
+                wjson(os.path.join(tdir(a.out, T["id"]), "fail.json"),
+                      dict(why="could not start: fraction %.3f > the free card %.3f" % (plan[T["id"]]["frac"],
+                                                                                      CARD_FRAC), rc=None))
+                pending.remove(T)
+            continue
+        time.sleep(POLL_S)
         for tid, (p, fh, t0) in list(running.items()):
             rc = p.poll()
             if rc is None:
@@ -635,10 +655,27 @@ def runs(a):
             say("end %s rc %s after %.1f h" % (tid, rc, (time.time() - t0) / 3600.0))
             if rc == 75:
                 return 75
-    allok = all(task_done(a.out, T["id"]) for T in tasks())
-    done(a.out, "runs", dict(ok=allok, tasks={T["id"]: dict(done=task_done(a.out, T["id"]),
-                                                            failed=task_failed(a.out, T["id"])) for T in tasks()}))
-    return 0
+            if not task_done(a.out, tid) and not task_failed(a.out, tid):     # died without its own record
+                log = os.path.join(a.out, "log", "%s.log" % tid)
+                tail = open(log, errors="replace").read()[-2000:] if os.path.isfile(log) else ""
+                wjson(os.path.join(tdir(a.out, tid), "fail.json"),
+                      dict(why="child exited rc %s without end.json (crash)" % rc, rc=rc, log_tail=tail,
+                           oom="RESOURCE_EXHAUSTED" in tail))
+    return finish_runs(a.out)
+
+
+POLL_S = 20
+
+
+def finish_runs(out):
+    """phase 'runs': ok only when EVERY task has its end.json (rc 0); a task without it is failed:true; exit 4 when
+    any task failed (job 30371171 reported ok-looking 'runs rc 0' with every task dead)"""
+    st = {T["id"]: dict(done=task_done(out, T["id"]), failed=(not task_done(out, T["id"])),
+                        fail=rjson(os.path.join(tdir(out, T["id"]), "fail.json"))) for T in tasks()}
+    allok = all(v["done"] for v in st.values())
+    done(out, "runs", dict(ok=allok, tasks=st))
+    say("runs %s: %s" % ("OK" if allok else "FAILED", {k: ("done" if v["done"] else "FAILED") for k, v in st.items()}))
+    return 0 if allok else 4
 
 
 # ------------------------------------------------------------------------------------------------ compare (CPU)

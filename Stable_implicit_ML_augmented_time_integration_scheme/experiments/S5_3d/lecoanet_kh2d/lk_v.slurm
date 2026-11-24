@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH -p mit_preemptable
+#SBATCH -p mit_normal_gpu
 #SBATCH --gres=gpu:l40s:1
 #SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512
 #SBATCH -c 16
@@ -10,7 +10,7 @@
 #SBATCH -J lk_V
 #SBATCH --open-mode=append
 # lk_v.slurm -- PHASE V of the Lecoanet 2-D KH lane (lk_valid.py): the hard validation gate, ONE job (Sanaa 23 Nov late):
-# mit_preemptable, ONE L40S, 3 h segments, requeue on.  No HERM in V (RK3 + dye at 256 / 512 to t 8, HLLC diagnostics).
+# mit_normal_gpu (main, 24 Nov), ONE L40S, 5 h segments, requeue on.  No HERM in V (RK3 + dye at 256 / 512 to t 8, HLLC diagnostics).
 # The independent runs are parallel processes, each with XLA_PYTHON_CLIENT_PREALLOCATE=false and its own
 # XLA_PYTHON_CLIENT_MEM_FRACTION from the smoke peak (1.3 x peak + 512 MiB), sum <= 0.9 of the card, <= 9 processes.
 # Every phase resumes after preemption: phases by RUN/done/phase_<p>.json, the download by md5 (skip if present),
@@ -84,9 +84,15 @@ if ! ok smoke; then step smoke $PY -B $J smoke --out $RUN || stop "smoke failed 
 if ! ok runs; then
   step runs $PY -B $J runs --out $RUN; rc=$?
   [ $rc = 75 ] && stop_requeue "a child stopped on TERM"
+  [ $rc != 0 ] && echo "== runs FAILED (rc $rc): failed tasks in $RUN/done/phase_runs.json"
 fi
 if ok runs && ! ok compare; then
   JAX_PLATFORMS=cpu step compare $PY -B $J compare --out $RUN; echo "== compare rc $? (0 = V PASSED, 5 = V FAILED)"
 fi
 kill $MONP 2>/dev/null
-echo "== lk_V END $(date): verdict $RUN/V_VERDICT.json, deliverable $RUN/deliver/"
+if [ -f $RUN/V_VERDICT.json ]; then
+  echo "== lk_V END $(date): verdict $RUN/V_VERDICT.json, deliverable $RUN/deliver/"
+else
+  echo "== lk_V END $(date): NO VERDICT -- runs did not all complete (see $RUN/done/phase_runs.json and each runs/<task>/fail.json)"
+  exit 4
+fi
