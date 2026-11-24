@@ -134,7 +134,7 @@ def main(argv=None):
         pd.DataFrame(rows).to_csv(os.path.join(a.out, fname), index=False)
     # C1: min over (N, floor) per arm
     rows = []
-    c1 = nw[nw.track == "C1"]
+    c1 = nw[nw.track.isin(["C1", "C2"])]
     allH = pd.concat([ref.assign(floor="3e-10"), c1[c1.arm == "herm_lock6"].assign(
         floor=c1.variant.str.replace("floor:", "", regex=False).str.replace("herm", "3e-10", regex=False))],
         ignore_index=True)
