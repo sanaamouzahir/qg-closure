@@ -1,0 +1,916 @@
+"""lk_job.py -- ONE grid of the Lecoanet slab sweep (N x 2N x 5, N = 128 | 256 | 512; chi = lk_phys.CHIS, 6 cases) through
+the SAME production chain as the 3-D TGV sweep and the six KH conductions.  ONE ORCD GPU job per grid (lk_job.slurm,
+mit_normal_gpu, one L40S, requeue + resume).  No jax in this process: every GPU step is a child launched through
+`lk_chain.py entry` (the slab labels registered in memory, lk_chain's header) and packed by cs.py's pool under cs9's card
+check.  Every phase is resumable (RUN/done/phase_<p>.json; inside a phase the pool's task markers, the spin-up / reference
+checkpoints, the run folders).  ADDITIVE: every step is an existing entry, unchanged:
+  gate     (CPU) phase V's verdict: RUN_V/V_VERDICT.json must say V_PASS true (lk_sweep.gate; only V_PASS is read --
+           Sanaa 23 Nov: V carries no HERM tasks, no H field is consulted).  Not passed -> exit 5, nothing else runs
+  stage    (CPU) config == build_config() (bn_khk.build_config() = bn_config_v2.json + khk, + the 'lkh' block); the lock
+           code == the config's lock_code_sha256 AND every file of sweep10's CODE_SHA256_hl.txt has the same sha in this
+           tree; x3_heatpc.py sha (the x-y MG's base); the ladder == hl_job10.LADDER_KH; the labels
+  build    (GPU pool) per case: setup (lk_chain setup: u(0) -> RK3 spin-up to t0 2 -> h_RK3, W) -> ref (cs_ltj ref = sfc's
+           smooth flux d, 48 h_RK3 warm-up, RK3 at h/4 over W, h/8 + h/2 legs, Richardson) -> samples (cs_samples);
+           prices (cs_prices).  Longest first (the reference of the stiffest case spans segments, checkpointed)
+  plan     (CPU) the comparator plan in cmp20's format (group cs16): RK3 / RK4 stability search + band + ladder
+           (cmp20_plan.DT_LIM_GUESS, FLOOR_STOP); ARK3 / ARK4 6 warm rungs + the extension task (see ark_ladder)
+  smoke    (GPU) one locked-HERM rung (N 160, 3 steps, bn_lock_run, live lock settings asserted) per case; cmp20_cmp dry
+           (6 steps) RK3 / RK4 / ARK3 / ARK4 on the stiffest case + ARK3 / ARK4 on the mildest; a dry ARK table on the
+           stiffest.  Peaks -> caps (hl_job.caps, <= nproc_max, cs9 packing)
+  vtable   (GPU) each case's V2 price table ALONE on the card (cs_table, cs.table_tasks' 3 HERMES dts)
+  runs     (GPU pool) locked HERM at hl_job10.LADDER_KH (19 rungs x 6 cases, bn_lock_run, NaN guard) + every comparator
+           task of the plan (cmp20_cmp run), longest first, packed
+  cmptable (GPU) per case ALONE: the ARK3 / ARK4 families at every completed ARK rung (cmp20_table)
+  price    (CPU) the HERM runs priced per solve by sweep10's pricers (hl_price10i + the hl_price10kb cross-check) through
+           bn_khk_price's steps, pointed at this grid's cases in memory
+  deliver  (CPU) RUN/deliver/lecoanet_slab_<N>_<date>/: cases.csv, runs_all_methods.csv, targets.csv,
+           cost_at_targets.csv (kc_tables' rows / targets / envelope reading, unchanged), checks.json (kc_tables' checks
+           + the HERM lock audit of this job's runs + the slab identity check across ALL methods), provenance.json,
+           README.md
+  dry      (laptop / login) the plan from the lk_sweep estimates, counts, wall / memory estimate; nothing launched
+    python -B lk_job.py gate|stage|build|plan|smoke|vtable|runs|cmptable|price|deliver|dry|config --grid N --out RUN
+Exit: 0 ok; 2 refused; 3 smoke failed; 4 a pool / table failed; 5 V not passed; 6 a delivery check failed."""
+import argparse
+import csv
+import json
+import math
+import os
+import shutil
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+S5 = os.path.dirname(HERE)
+SI = os.path.dirname(os.path.dirname(S5))
+CS16 = os.path.join(S5, "nn2_inloop1", "cs16")
+WP16 = os.path.join(S5, "nn2_inloop1", "wp16")
+BNV = os.path.join(S5, "nn2_inloop1", "benign_v1")
+CMP20 = os.path.join(S5, "cmp20")
+HLD = os.path.join(S5, "hermlocked")
+KC = os.path.join(S5, "khk6_cmp")
+LTJ = os.path.join(S5, "lean_two_jobs", "code")
+for _d in (LTJ, HLD, CS16, WP16, CMP20, BNV, KC, HERE):
+    if _d not in sys.path:
+        sys.path.insert(1, _d)
+import lk_phys as PH  # noqa: E402
+import lk_chain as LKC  # noqa: E402
+
+PY = sys.executable
+CHAIN = os.path.join(HERE, "lk_chain.py")
+ARM = "herm_lock6"
+CAMP = "halves_fullT_vs_ark3_3d"
+CONFIG = os.path.join(HERE, "lk_config.json")
+SWEEP10 = "/orcd/scratch/orcd/010/sanaamz/hermlocked3d/sweep10"
+LADDER = (6, 8, 10, 14, 20, 24, 28, 34, 40, 57, 70, 80, 90, 113, 160, 320, 640, 1280, 1810)   # hl_job10.LADDER_KH
+SMOKE_N, SMOKE_STEPS, CMP_SMOKE_STEPS = 160, 3, 6
+# ARK ladders (cmp20_plan's KH rule transferred, see ark_ladder): the KH six's least heat-dominated case (kappa0 0.006)
+# spans dt = 10.2 .. 0.6 h_RK3 (ARK3) and 15.7 .. 2.0 h_RK3 (ARK4) in 6 geometric rungs; on the slab the same span is
+# taken in ACOUSTIC steps h_ac = 0.9 x 2.51 / lambda_ac (lambda_ac = the power iteration on J - J_G at the start, the setup
+# record's stiffness_start), so a conduction-stiff case gets the coarse ARK rungs its implicit heat allows
+ARK_SPAN = {"ark3": (10.2, 0.6), "ark4": (15.7, 2.0)}
+# per-grid scheduling: build processes and caps (cs9 rule nproc (cap card + 512 MiB) <= 0.9 card, 46068 MiB L40S),
+# memory scales with cells = 10 N^2 (64^3 = 262144: KH build peaks <= 4.3 GB per process)
+GRID = {128: dict(build_nproc=6, mf=0.12, table=0.85, nproc_max=9),
+        256: dict(build_nproc=5, mf=0.15, table=0.85, nproc_max=9),
+        512: dict(build_nproc=3, mf=0.25, table=0.90, nproc_max=9)}
+# wall model (s per step alone on the L40S, RK3): 1.05e-7 x cells (lk_sweep: cmp20 RK3 64^3 alone); HERM step ~ 6 RK3
+# steps, ARK ~ 10 (lk_sweep's model; the smoke measures the real ones)
+RK3_S_PER_CELL = (0.11 / 4.0) / 64 ** 3
+STEP_X = {"rk3": 1.0, "rk4": 4.0 / 3.0, "ark3": 10.0, "ark4": 12.0, "herm": 6.0}
+
+
+def say(m):
+    print("[lk_job %s] %s" % (time.strftime("%H:%M:%S"), m), flush=True)
+
+
+def wjson(p, o):
+    os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+    t = p + ".tmp.%d" % os.getpid()
+    with open(t, "w") as fh:
+        json.dump(o, fh, indent=1, default=str)
+    os.replace(t, p)
+
+
+def rjson(p, d=None):
+    try:
+        with open(p) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return d
+
+
+def sha(p):
+    import hashlib
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def wcsv(p, rows, cols=None):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    cols = cols or (list(rows[0].keys()) if rows else ["empty"])
+    with open(p, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+
+# ------------------------------------------------------------------------------------------------ cases / config
+def grid_cases(N):
+    return [(LKC.label(N, c), float(c)) for c in PH.CHIS]
+
+
+def test_grid():
+    """laptop tests: LK_CHAIN_TEST_GRIDS makes the small grids legal here too (refused inside Slurm by lk_chain)"""
+    return [int(x) for x in os.environ.get("LK_CHAIN_TEST_GRIDS", "").split(",") if x]
+
+
+def build_config():
+    import bn_khk as BK
+    c = BK.build_config()
+    c["lkh"] = dict(
+        _doc=("Lecoanet 2016 KH slab sweep (lk_phys / lk_patch / lk_chain): grids N x 2N x 5 (dz = 4 dx), chi = "
+              "lk_phys.CHIS, nu = 2e-5, mu = nu rho, K = chi rho, x-y multigrid, the KH numerical setup (upwind-5, "
+              "positivity limiters), the sfc smooth flux after the 48 h_RK3 warm-up; locked HERM (herm_lock6 = quintic "
+              "lock6, exit rule B 19, start tol 3e-10, no NN1) through bn_lock_run UNCHANGED; comparators through cmp20 "
+              "UNCHANGED.  ONE job per grid; run only after phase V passed (V_VERDICT.json V_PASS true)."),
+        grids=list(PH.GRIDS_SWEEP), chis=list(PH.CHIS), t0=LKC.T0, T_phys=LKC.T_PHYS,
+        labels={str(N): [lab for lab, _c in grid_cases(N)] for N in PH.GRIDS_SWEEP},
+        herm_ladder=list(LADDER), herm_ladder_doc="= hl_job10.LADDER_KH (checked at stage)",
+        rung_smoke=dict(N=SMOKE_N, max_steps=SMOKE_STEPS), cmp_smoke_steps=CMP_SMOKE_STEPS,
+        ark_span=ARK_SPAN, grid=GRID, nproc_max=9, sweep10_code_manifest=SWEEP10 + "/CODE_SHA256_hl.txt",
+        gate="RUN_V/V_VERDICT.json V_PASS true (only that key; V has no HERM tasks)",
+        pricing="hl_price10i per solve (decisions 13-15) + hl_price10kb cross-check, each case's own V2 table")
+    return c
+
+
+def config_text(c):
+    return json.dumps(c, indent=1)
+
+
+def load_cfg(p=CONFIG):
+    import hashlib
+    c = json.load(open(p))
+    c["_path"] = p
+    c["_sha256"] = hashlib.sha256(open(p, "rb").read()).hexdigest()
+    return c
+
+
+def config_ok(cfg):
+    why = []
+    if open(cfg["_path"], newline="").read() != config_text(build_config()):
+        why.append("lk_config.json != lk_job.build_config()")
+    if cfg.get("use_nn1") is not False:
+        why.append("use_nn1 not false")
+    if cfg["twin"].get("predictor") != "quintic_lock6" or cfg["a_prime"].get("flagset") != "lock6":
+        why.append("twin not quintic lock6")
+    if int(cfg["lkh"]["nproc_max"]) > 9:
+        why.append("more than 9 processes per card")
+    return (not why), why
+
+
+def cases_of(a):
+    N = int(a.grid)
+    if N not in PH.GRIDS_SWEEP and N not in test_grid():
+        raise SystemExit("lk_job: grid %d is not one of %s" % (N, PH.GRIDS_SWEEP))
+    return grid_cases(N)
+
+
+def gcfg(a):
+    return GRID.get(int(a.grid)) or GRID[128]
+
+
+# ------------------------------------------------------------------------------------------------ child commands
+def entry(script, *args):
+    return [PY, "-B", CHAIN, "entry", script] + [str(x) for x in args]
+
+
+def P(out):
+    return dict(cases=os.path.join(out, "cases"), ref_out=os.path.join(out, "ref_out"),
+                ref_work=os.path.join(out, "ref_work"), prices=os.path.join(out, "prices"), work=os.path.join(out, "work"),
+                runs=os.path.join(out, "runs"), cmp=os.path.join(out, "cmp"), tables=os.path.join(out, "tables"),
+                smoke=os.path.join(out, "smoke"), plan=os.path.join(out, "plan.json"), checks=os.path.join(out, "checks"),
+                identity=os.path.join(out, "identity"))
+
+
+def case_env(out, tid):
+    p = P(out)
+    return dict(LTJ_CASE_ROOT=p["cases"], G10P_SRC_OUT=p["ref_out"], G10P_SRC_WORK=p["ref_work"], IL_REC_OFF="1",
+                LK_IDENTITY_DIR=p["identity"], LK_TASK=tid)
+
+
+def clean_parent_env():
+    for k in ("G10P_PRICE_ROOT", "LTJ_CASE_ROOT", "HL_PRICE_TABLE", "LTJ_DUMP", "LTJ_MON", "FOC_LASTFIELD", "LTJ_JOB",
+              "G10P_SRC_OUT", "G10P_SRC_WORK", "BN_FINAL_MARK", "BN_KHK_FRESH_DIR", "LK_TASK"):
+        os.environ.pop(k, None)
+
+
+def done_phase(out, name, rec):
+    wjson(os.path.join(out, "done", "phase_%s.json" % name), dict(rec, utc=time.strftime("%FT%TZ", time.gmtime()),
+                                                                 job=os.environ.get("SLURM_JOB_ID"),
+                                                                 tree=os.environ.get("LK_TREE")))
+
+
+def phase_ok(out, name):
+    return bool((rjson(os.path.join(out, "done", "phase_%s.json" % name), {}) or {}).get("ok"))
+
+
+def need(out, *names):
+    miss = [n for n in names if not phase_ok(out, n)]
+    if miss:
+        raise SystemExit("lk_job: REFUSED: phase(s) %s not ok" % miss)
+
+
+def pool(out, tasks, label, nproc):
+    LKC.install_hooks()
+    import cs
+    import cs9  # noqa: F401  (packing check vs the card + OOM-aware retries, patches cs)
+    nproc = max(1, min(int(nproc), len(tasks) or 1))
+    return cs.run_dag(out, tasks, nproc, label)
+
+
+def herm_dir(out, case, N, smoke=False):
+    return os.path.join(P(out)["runs"] if not smoke else P(out)["smoke"], ARM, case, "N%04d" % int(N),
+                        "plain" + ("_smoke" if smoke else ""))
+
+
+def herm_cmd(cfg, out, case, N, root, max_steps=None):
+    return entry(os.path.join(BNV, "bn_lock_run.py"), "run", "--config", cfg["_path"], "--case", case, "--N", int(N),
+                 "--out-root", root, *(["--max-steps", int(max_steps)] if max_steps else []))
+
+
+# ------------------------------------------------------------------------------------------------ gate / stage
+def gate(a, cfg):
+    import lk_sweep as SW
+    g = SW.gate(a.v_run or os.environ.get("LK_V_RUN"))
+    g = dict(ok=g["ok"], why=g.get("why"), file=g.get("file"), sha256=g.get("sha256"),
+             rule="V_VERDICT.json V_PASS is True; no other key read (V carries no HERM tasks, Sanaa 23 Nov)")
+    wjson(os.path.join(P(a.out)["checks"], "gate.json"), g)
+    say("gate: %s" % g)
+    if g["ok"]:
+        done_phase(a.out, "gate", dict(ok=True, v_verdict=g["file"], v_verdict_sha256=g["sha256"]))
+    return 0 if g["ok"] else 5
+
+
+def manifest_rows(path):
+    import bn_khk as BK
+    return BK.manifest_rows(path, SI) if os.path.isfile(path) else []
+
+
+def stage(a, cfg):
+    import bn_aprime as AP
+    import hl_job10 as H10
+    import lk_mg
+    okc, why = config_ok(cfg)
+    okl, rows = AP.lock_code_ok(cfg)
+    man = os.environ.get("LK_SWEEP10_MANIFEST", cfg["lkh"]["sweep10_code_manifest"])
+    mrows = manifest_rows(man)
+    okm = bool(mrows) and all(r["ok"] for r in mrows)
+    lad_ok = tuple(cfg["lkh"]["herm_ladder"]) == tuple(H10.LADDER_KH) == LADDER
+    x3 = sha(os.path.join(lk_mg.X3D, "x3_heatpc.py"))
+    labs = [dict(case=c, chi=k, N=int(a.grid), lk_phys_label=PH.label(a.grid, k)) for c, k in cases_of(a)]
+    ok = okc and okl and okm and lad_ok and x3 == lk_mg.X3_SHA
+    rec = dict(config_ok=okc, config_why=why, lock_code_ok=okl, lock_code=rows, sweep10_manifest=man,
+               sweep10_manifest_ok=okm, sweep10_files=len(mrows), sweep10_bad=[r for r in mrows if not r["ok"]],
+               ladder_eq_hl_job10=lad_ok, x3_heatpc_sha256=x3, x3_ok=x3 == lk_mg.X3_SHA, labels=labs,
+               grid=int(a.grid), utc=time.strftime("%FT%TZ", time.gmtime()), tree=os.environ.get("S5_CODE_ROOT"),
+               job=os.environ.get("SLURM_JOB_ID"), ok=bool(ok))
+    wjson(os.path.join(P(a.out)["checks"], "stage.json"), rec)
+    wjson(os.path.join(a.out, "provenance.json"), provenance(a, cfg))
+    say("stage: config %s %s; lock code %s; sweep10 manifest %s (%d files); ladder %s; x3 %s -> %s" % (
+        okc, why, okl, okm, len(mrows), lad_ok, x3 == lk_mg.X3_SHA, "OK" if ok else "REFUSED"))
+    if ok:
+        done_phase(a.out, "stage", dict(ok=True))
+    return 0 if ok else 2
+
+
+def provenance(a, cfg, extra=None):
+    return dict(job_kind="Lecoanet slab sweep, grid %d x %d x %d (one grid per job)" % (int(a.grid), 2 * int(a.grid),
+                                                                                       PH.NZ),
+                config=cfg["_path"], config_sha256=cfg["_sha256"], tree=os.environ.get("S5_CODE_ROOT"),
+                tree_commit=os.environ.get("LK_TREE"), job=os.environ.get("SLURM_JOB_ID"),
+                written=time.strftime("%F %T"), cases=[dict(case=c, chi=k) for c, k in cases_of(a)],
+                herm_ladder=list(LADDER), twin=dict(rules=cfg["twin"]["rules"], predictor=cfg["twin"]["predictor"],
+                                                    arm=ARM, pass_cap=cfg["twin"]["pass_cap"]),
+                use_nn1=cfg["use_nn1"], **(extra or {}))
+
+
+# ------------------------------------------------------------------------------------------------ build
+def set_caps(a):
+    g = gcfg(a)
+    os.environ.update(CS_MF_SETUP=repr(g["mf"]), CS_MF_REF=repr(g["mf"]), CS_MF_PRICES=repr(g["mf"]),
+                      CS_MF_TABLE=repr(g["table"]))
+
+
+def est_build(a, c):
+    """longest-first weight of a case's build tasks: W x cells (W from lk_sweep's estimate)"""
+    import lk_sweep as SW
+    k = LKC.case_of_label(c)
+    lam, _h = SW.lam_est(k["N"], k["chi"])
+    return (SW.H_FAC / lam) ** -1 * LKC.cells_of(c)
+
+
+def build_tasks(a, out):
+    LKC.install_hooks()
+    import cs
+    cs_ = [c for c, _k in cases_of(a)]
+    T = [t for t in cs.build_tasks(out, cs_, 0) if t.id.split(":")[0] in ("setup", "ref", "prices", "samples")]
+    for t in T:
+        kind, c = t.id.split(":", 1)
+        w = est_build(a, c)
+        t.est = {"setup": 0.3 * w, "ref": 14.0 * w, "samples": 3.0 * w, "prices": 1.0}[kind]
+        if kind == "setup":
+            t.cmd = [PY, "-B", CHAIN, "setup", "--case", c, "--root", P(out)["cases"]]
+            t.env.update(BN_FINAL_MARK=os.path.join(out, "done", t.id + ".final"), BN_FINAL_ON_RC="2")
+        else:
+            t.cmd = [PY, "-B", CHAIN, "entry"] + list(t.cmd[2:])
+        t.env.update(LK_IDENTITY_DIR=P(out)["identity"], LK_TASK=t.id)
+    return T
+
+
+def case_summary(out, lab):
+    p = P(out)
+    su = rjson(os.path.join(p["cases"], lab, "setup.json"), {}) or {}
+    rf = rjson(os.path.join(p["ref_out"], "json", CAMP, "reference", lab + ".json"), {}) or {}
+    sc = rf.get("self_convergence") or {}
+    st = su.get("stiffness_start") or {}
+    k = LKC.case_of_label(lab)
+    fl = sc.get("richardson_err_h4_extrapolated_to_T") or sc.get("richardson_err_h4_at_T") or {}
+    s = dict(case=lab, lk_phys_label=k["lk_phys_label"], N=k["N"], Ny=2 * k["N"], Nz=PH.NZ, cells=LKC.cells_of(lab),
+             dx=1.0 / k["N"], dz_over_dx=PH.DZ_FAC, chi=k["chi"], Pr=PH.prandtl(k["chi"]), Pe=PH.peclet(k["N"], k["chi"]),
+             nu=PH.NU, setup_complete=bool(su.get("complete")), t0_spinup=su.get("t0"), h_rk3=su.get("h_rk3"),
+             W=su.get("window"), T_window=(su.get("window_rule") or {}).get("T_window"),
+             lambda_max=su.get("lambda_max"), lambda_ac=st.get("lambda_ac"), lambda_diff=st.get("lambda_diff"),
+             ratio_diff_over_ac=st.get("ratio_diff_over_ac"),
+             spinup_steps=(su.get("spinup") or {}).get("n"), spinup_wall_s=(su.get("spinup") or {}).get("wall_s"),
+             ref_complete=bool(rf.get("complete")), ref_t0=rf.get("t0"), ref_T=rf.get("T"),
+             smooth_flux_d=(rf.get("smooth_flux") or {}).get("d_repr"), ref_self_convergence=sc.get("verdict"),
+             ref_order_at_T=sc.get("order_at_T"), floor_rel_l2=fl.get("rel_l2"), floor_scheme=fl.get("scheme_norm"),
+             floor_rule=("Richardson (8/7)|h4 - h8| extrapolated to T" if sc.get("richardson_err_h4_extrapolated_to_T")
+                         else "Richardson (8/7)|h4 - h8| at T"),
+             ref_walls=dict(h4=rf.get("wall_h4_s"), h8=rf.get("wall_h8_s"), h2=rf.get("wall_h2_s")))
+    wjson(os.path.join(out, "report", "%s_case.json" % lab), s)
+    return s
+
+
+def build(a, cfg):
+    set_caps(a)
+    T = build_tasks(a, a.out)
+    rc = pool(a.out, T, "build of %d slab cases at N %d (setup -> ref -> samples ; prices)" % (len(cases_of(a)), a.grid),
+              gcfg(a)["build_nproc"])
+    res = dict(pool_rc=rc, cases={})
+    for c, _k in cases_of(a):
+        s = case_summary(a.out, c)
+        res["cases"][c] = dict(built=bool(s["setup_complete"] and s["ref_complete"]), W=s["W"], h_rk3=s["h_rk3"],
+                               self_convergence=s["ref_self_convergence"])
+    ok = any(v["built"] for v in res["cases"].values())
+    wjson(os.path.join(a.out, "done", "build.json"), res)
+    say("build: pool rc %d; %s" % (rc, {c: (v["built"], v["W"]) for c, v in res["cases"].items()}))
+    done_phase(a.out, "build", dict(ok=ok, all_built=all(v["built"] for v in res["cases"].values())))
+    return 0 if ok else 4
+
+
+def built_cases(out, a):
+    r = (rjson(os.path.join(out, "done", "build.json"), {}) or {}).get("cases", {})
+    return [c for c, _k in cases_of(a) if (r.get(c) or {}).get("built")]
+
+
+# ------------------------------------------------------------------------------------------------ plan
+def ark_ladder(W, h, lam_ac, scheme, ncap, n=6):
+    """6 geometric rungs from dt = ARK_SPAN[0] h_ac to ARK_SPAN[1] h_ac, h_ac = 0.9 x 2.51 / lambda_ac; N = ceil(T / dt),
+    T = W h; capped at ncap"""
+    import ljc
+    h_ac = ljc.H_FAC / float(lam_ac)
+    T = W * h
+    c0, c1 = ARK_SPAN[scheme]
+    r = (c1 / c0) ** (1.0 / (n - 1))
+    Ns = sorted(set(min(int(ncap), max(3, int(math.ceil(T / (c0 * r ** k * h_ac))))) for k in range(n)))
+    return Ns, dict(h_ac=h_ac, h_ac_over_h=h_ac / h, span_h_ac=ARK_SPAN[scheme], T=T,
+                    rule="cmp20_plan's KH ladder of kappa0 0.006 (dt / h_RK3 %s) taken in acoustic steps h_ac" %
+                         (ARK_SPAN[scheme],))
+
+
+def make_plan(info):
+    """info: {case: dict(W, h, lam_ac, floor_rel_l2, floor_scheme, chi, N)} -> cmp20-format plan (group cs16)"""
+    import cmp20_plan as CPL
+    cases, tasks = {}, []
+    for c, v in info.items():
+        fr, fs = v.get("floor_rel_l2"), v.get("floor_scheme")
+        flo = max(x for x in (fr, fs) if x is not None) if (fr is not None or fs is not None) else None
+        cases[c] = dict(group="cs16", flow=LKC.FLOW, kappa0=v["chi"], chi=v["chi"], N=v["N"], W=int(v["W"]),
+                        h=float(v["h"]), lam_ac=v["lam_ac"], floor=flo, floor_rel_l2=fr, floor_scheme=fs)
+        step = RK3_S_PER_CELL * LKC.cells_of(c)
+        for sch in ("rk3", "rk4"):
+            st = CPL.explicit_steps(v["W"], sch)
+            tasks.append(dict(id="%s__%s" % (sch, c), kind="explicit", case=c, scheme=sch, variant="cold",
+                              N_first=int(math.ceil(v["W"] / CPL.DT_LIM_GUESS[sch])), est_steps=st,
+                              est_wall_s=st * step * STEP_X[sch],
+                              rule="stability search from N = W / %.2f, band x1.01 x1.03, ladder x1.5^k until both norms "
+                                   "<= %g" % (CPL.DT_LIM_GUESS[sch], CPL.FLOOR_STOP)))
+        for sch in ("ark3", "ark4"):
+            Ns, mi = ark_ladder(v["W"], v["h"], v["lam_ac"], sch, CPL.NCAP[sch])
+            for n in Ns:
+                tasks.append(dict(id="%s_%s__%s__N%05d" % (sch, CPL.VARIANT_NEW, c, n), kind="rung", case=c, scheme=sch,
+                                  variant=CPL.VARIANT_NEW, N=n, est_steps=n, est_wall_s=n * step * STEP_X[sch], model=mi))
+            tasks.append(dict(id="ext_%s_%s__%s" % (sch, CPL.VARIANT_NEW, c), kind="extend", case=c, scheme=sch,
+                              variant=CPL.VARIANT_NEW, deps=["%s_%s__%s__N%05d" % (sch, CPL.VARIANT_NEW, c, n) for n in Ns],
+                              est_steps=0, est_wall_s=0.0, ncap=CPL.NCAP[sch],
+                              rule="finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) "
+                                   "while the coarsest completed rung is below 1e-6 and no coarser rung broke"))
+    return dict(targets=list(CPL.TARGETS), floor_stop=CPL.FLOOR_STOP, variant_new=CPL.VARIANT_NEW, ncap=CPL.NCAP,
+                cases=cases, tasks=tasks, ark_span=ARK_SPAN, dt_lim_guess=CPL.DT_LIM_GUESS,
+                note="Lecoanet slab comparator plan (cmp20 format, group cs16; explicit rule = cmp20_plan's; ARK ladders "
+                     "in acoustic steps, see lk_job.ark_ladder)")
+
+
+def plan_phase(a, cfg):
+    need(a.out, "stage", "build")
+    info = {}
+    for c in built_cases(a.out, a):
+        s = case_summary(a.out, c)
+        info[c] = dict(W=s["W"], h=s["h_rk3"], lam_ac=s["lambda_ac"], floor_rel_l2=s["floor_rel_l2"],
+                       floor_scheme=s["floor_scheme"], chi=s["chi"], N=s["N"])
+    plan = make_plan(info)
+    plan["herm"] = dict(ladder=list(LADDER), cases=sorted(info),
+                        tasks=[dict(id="herm__%s__N%04d" % (c, n), case=c, N=n,
+                                    est_wall_s=min(n, 10 ** 9) * RK3_S_PER_CELL * LKC.cells_of(c) * STEP_X["herm"])
+                               for c in sorted(info) for n in LADDER])
+    wjson(P(a.out)["plan"], plan)
+    say("plan: %d comparator tasks + %d HERM runs over %d cases" % (len(plan["tasks"]), len(plan["herm"]["tasks"]),
+                                                                    len(info)))
+    done_phase(a.out, "plan", dict(ok=bool(info), n_tasks=len(plan["tasks"]), n_herm=len(plan["herm"]["tasks"])))
+    return 0 if info else 4
+
+
+# ------------------------------------------------------------------------------------------------ smoke
+def stiff_mild(plan):
+    cs_ = sorted(plan["cases"], key=lambda c: plan["cases"][c]["chi"])
+    return cs_[-1], cs_[0]
+
+
+def smoke(a, cfg):
+    need(a.out, "stage", "build", "plan")
+    import subprocess
+    import bn_aprime as AP
+    import bn_census_join as BJ
+    import cs9
+    import hl_job as J
+    import kc_job as KJ
+    clean_parent_env()
+    p = P(a.out)
+    plan = rjson(p["plan"])
+    res, peaks = dict(herm={}, cmp=[]), []
+    # (1) one locked-HERM rung per case
+    T = []
+    for c in plan["cases"]:
+        tid = "smoke_herm_%s" % c
+        d = herm_dir(a.out, c, SMOKE_N, smoke=True)
+        T.append(_task(tid, herm_cmd(cfg, a.out, c, SMOKE_N, p["smoke"], SMOKE_STEPS),
+                       dict(case_env(a.out, tid), BN_FINAL_MARK=os.path.join(a.out, "done", tid + ".final"),
+                            BN_KHK_FRESH_DIR=d), "solver",
+                       done=lambda d=d: os.path.isfile(os.path.join(d, "bn_lock.json")) and
+                       os.path.isfile(os.path.join(d, "summary.json"))))
+    os.environ["CS_MF_SOLVER"] = repr(float(os.environ.get("LK_SMOKE_MF", "0.3")))
+    rc = pool(a.out, T, "HERM rung smoke (N %d, %d steps), %d cases" % (SMOKE_N, SMOKE_STEPS, len(T)),
+              int(os.environ.get("LK_SMOKE_NPROC", "2")))
+    for c in plan["cases"]:
+        o, r = AP.run_checks(herm_dir(a.out, c, SMOKE_N, smoke=True), cfg, True)
+        try:
+            r["joined_rows"] = BJ.join_one(herm_dir(a.out, c, SMOKE_N, smoke=True),
+                                           os.path.join(a.out, "smoke_joined", c, "N%04d" % SMOKE_N, "plain"))
+            r["join_ok"] = r["joined_rows"] == r["n_scalar_rows"]
+        except (ValueError, OSError, KeyError) as ex:
+            r["join_ok"], r["join_err"] = False, str(ex)
+        r["ok"] = bool(o and r["join_ok"])
+        res["herm"][c] = r
+        if r.get("peak_bytes"):
+            peaks.append(int(r["peak_bytes"]))
+    res["herm_pool_rc"] = rc
+    # (2) comparator dry runs + (3) a dry ARK table
+    stiff, mild = stiff_mild(plan)
+    for case, scheme, variant in ((stiff, "rk3", "cold"), (stiff, "rk4", "cold"), (stiff, "ark3", "warm"),
+                                  (stiff, "ark4", "warm"), (mild, "ark3", "warm"), (mild, "ark4", "warm")):
+        Ns = [t["N"] for t in plan["tasks"] if t["case"] == case and t["scheme"] == scheme and t["kind"] == "rung"]
+        N = sorted(Ns)[len(Ns) // 2] if Ns else [t["N_first"] for t in plan["tasks"] if t["case"] == case and
+                                                 t["scheme"] == scheme and t["kind"] == "explicit"][0]
+        tid = "smoke_cmp_%s_%s_%s" % (scheme, variant, case)
+        cmd = entry(os.path.join(CMP20, "cmp20_cmp.py"), "dry", "--plan", p["plan"], "--case", case, "--scheme", scheme,
+                    "--variant", variant, "--N", N, "--steps", CMP_SMOKE_STEPS, "--out", p["smoke"])
+        e = dict(os.environ, **case_env(a.out, tid))
+        e.update(XLA_PYTHON_CLIENT_PREALLOCATE="false",
+                 XLA_PYTHON_CLIENT_MEM_FRACTION=os.environ.get("LK_SMOKE_MF", "0.3"))
+        with open(os.path.join(a.out, "log", tid + ".log"), "a") as lf:
+            rc = subprocess.call(cmd, env=e, cwd=SI, stdout=lf, stderr=subprocess.STDOUT)
+        d = rjson(os.path.join(p["smoke"], "dry", "cmp_%s_%s_%s.json" % (scheme, variant, case)), {}) or {}
+        g = rjson(os.path.join(p["smoke"], "dry", "guard_%s_%s_%s.json" % (scheme, variant, case)), {}) or {}
+        led = ((d.get("reps") or [{}])[-1] or {}).get("ledger") or {}
+        pk = (d.get("peak_memory_process") or {}).get("peak_bytes_in_use")
+        gl = bool(g.get("installed")) and int(g.get("n_obs") or 0) >= 2 * CMP_SMOKE_STEPS
+        r = dict(case=case, scheme=scheme, variant=variant, N=N, rc=rc, dry_ok=d.get("ok"), ledger=bool(led),
+                 guard_live=gl, peak_bytes=pk, wall_per_step_s=d.get("wall_per_step_s"),
+                 ok=bool(rc == 0 and d.get("ok") and led and gl))
+        res["cmp"].append(r)
+        if pk:
+            peaks.append(int(pk))
+    n3 = sorted(t["N"] for t in plan["tasks"] if t["case"] == stiff and t["scheme"] == "ark3" and t["kind"] == "rung")
+    n4 = sorted(t["N"] for t in plan["tasks"] if t["case"] == stiff and t["scheme"] == "ark4" and t["kind"] == "rung")
+    d3, d4 = "ark3:%d" % n3[len(n3) // 2], "ark4:%d" % n4[len(n4) // 2]
+    tid = "smoke_table_%s" % stiff
+    cmd = entry(os.path.join(CMP20, "cmp20_table.py"), "--plan", p["plan"], "--case", stiff, "--", "dry", "--case", stiff,
+                "--out", p["smoke"], "--work", p["work"], "--dts", d3, d4, "--tag", "dry")
+    e = dict(os.environ, **case_env(a.out, tid))
+    e.update(XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION=os.environ.get("LK_TABLE_MF", "0.45"))
+    with open(os.path.join(a.out, "log", tid + ".log"), "a") as lf:
+        rc = subprocess.call(cmd, env=e, cwd=SI, stdout=lf, stderr=subprocess.STDOUT)
+    Tt = rjson(os.path.join(p["smoke"], "tables", "%s__dry.json" % stiff), {}) or {}
+    fams = sorted(((Tt.get("summary") or {}).get("fams") or {}).keys())
+    want = ["ark3_r@N%s" % d3.split(":")[1], "ark4_r@N%s" % d4.split(":")[1]]
+    res["table"] = dict(rc=rc, fams=fams, want=want, ok=(rc == 0 and all(w in fams for w in want)))
+    ok = (any(r["ok"] for r in res["herm"].values()) and all(r["ok"] for r in res["cmp"]) and res["table"]["ok"])
+    res["peak_bytes"] = max(peaks) if peaks else None
+    if ok and res["peak_bytes"]:
+        os.environ["HL_NPROC_MAX"] = str(int(cfg["lkh"]["nproc_max"]))
+        card = cs9.card_mib()
+        try:
+            mf, nproc = J.caps(res["peak_bytes"], card)
+            res["alone_fallback"] = None
+        except SystemExit as ex:              # 1.8 x peak > 0.9 card: one process at a time, cap 0.90 (the tables' rule)
+            mf, nproc = 0.90, 1
+            res["alone_fallback"] = "hl_job.caps refused (%s): runs ONE at a time at cap 0.90 (cs9's alone rule)" % ex
+        nproc = min(nproc, int(cfg["lkh"]["nproc_max"]))
+        pk, need_, lim = cs9.packing_ok(nproc, mf, card)
+        res.update(card_mib=card, mf=mf, nproc=nproc, packing=dict(ok=pk, need_mib=need_, limit_mib=lim),
+                   rule="hl_job.caps on the largest smoke peak (HERM rung + comparator dry): cap = 1.8 x peak / card; "
+                        "nproc = the most with nproc (cap card + 512 MiB) <= 0.9 card, at most %d" % cfg["lkh"]["nproc_max"])
+        ok = ok and pk
+    else:
+        ok = False
+    res["ok"] = bool(ok)
+    wjson(os.path.join(a.out, "done", "smoke.json"), res)
+    say("smoke %s: HERM %s; cmp %s; table %s; peak %s -> %s x %s" % (
+        "OK" if ok else "STOP", {c: r["ok"] for c, r in res["herm"].items()},
+        [(r["case"], r["scheme"], r["ok"]) for r in res["cmp"]], res["table"]["ok"], res["peak_bytes"], res.get("nproc"),
+        res.get("mf")))
+    if ok:
+        done_phase(a.out, "smoke", dict(ok=True, mf=res["mf"], nproc=res["nproc"]))
+    _ = KJ
+    return 0 if ok else 3
+
+
+def _task(tid, cmd, env, kind, deps=(), est=1.0, done=None):
+    LKC.install_hooks()
+    import cs
+    return cs.Task(tid, cmd, env, kind, deps, est, done=done)
+
+
+# ------------------------------------------------------------------------------------------------ vtable
+def vtable(a, cfg):
+    need(a.out, "stage", "build")
+    LKC.install_hooks()
+    import cs
+    set_caps(a)
+    cases = built_cases(a.out, a)
+    T = cs.table_tasks(a.out, cases)
+    for t in T:
+        t.cmd = [PY, "-B", CHAIN, "entry"] + list(t.cmd[2:])
+        t.env.update(LK_IDENTITY_DIR=P(a.out)["identity"], LK_TASK=t.id)
+    rc = pool(a.out, T, "V2 price tables, ALONE on the card (%d cases)" % len(T), 1)
+    res = {c: dict(table=os.path.join(a.out, "tables", "%s__main.json" % c),
+                   complete=bool((rjson(os.path.join(a.out, "tables", "%s__main.json" % c), {}) or {}).get("complete")))
+           for c in cases}
+    ok = all(v["complete"] for v in res.values())
+    wjson(os.path.join(a.out, "done", "vtable.json"), dict(pool_rc=rc, cases=res))
+    done_phase(a.out, "vtable", dict(ok=ok))
+    return 0 if ok else 4
+
+
+# ------------------------------------------------------------------------------------------------ runs
+def run_tasks(a, cfg, out):
+    import kc_job as KJ
+    plan = rjson(P(out)["plan"])
+    T = []
+    for h in plan["herm"]["tasks"]:
+        d = herm_dir(out, h["case"], h["N"])
+        T.append(_task(h["id"], herm_cmd(cfg, out, h["case"], h["N"], P(out)["runs"]),
+                       dict(case_env(out, h["id"]), BN_FINAL_MARK=os.path.join(out, "done", h["id"] + ".final"),
+                            BN_KHK_FRESH_DIR=d), "solver", (), float(h["est_wall_s"]),
+                       done=lambda d=d: os.path.isfile(os.path.join(d, "bn_lock.json")) and
+                       os.path.isfile(os.path.join(d, "summary.json"))))
+    _p0 = KJ.P
+    KJ.P = P                                                  # kc_job.task_dir reads P(out)['cmp'] (same layout)
+    try:
+        for t in plan["tasks"]:
+            d = KJ.task_dir(out, t)
+            T.append(_task(t["id"], entry(os.path.join(CMP20, "cmp20_cmp.py"), "run", "--plan", P(out)["plan"], "--task",
+                                          t["id"], "--out", out), case_env(out, t["id"]), "solver", t.get("deps", ()),
+                           float(t["est_wall_s"]),
+                           done=lambda d=d, i=t["id"]: (rjson(os.path.join(d, "%s.end.json" % i), {}) or {}).get("rc") == 0))
+    finally:
+        KJ.P = _p0
+    return T
+
+
+def runs(a, cfg):
+    need(a.out, "stage", "build", "plan", "smoke")
+    sm = rjson(os.path.join(a.out, "done", "smoke.json"), {}) or {}
+    clean_parent_env()
+    os.environ["CS_MF_SOLVER"] = "%.3f" % float(sm["mf"])
+    T = run_tasks(a, cfg, a.out)
+    rc = pool(a.out, T, "slab N %d: locked HERM + comparators, %d tasks" % (a.grid, len(T)), int(sm["nproc"]))
+    done_phase(a.out, "runs", dict(ok=True, rc=rc, n=len(T)))
+    return 0
+
+
+# ------------------------------------------------------------------------------------------------ cmptable
+def completed_ark(out, c, scheme, variant="warm"):
+    d = os.path.join(P(out)["cmp"], "%s__%s" % (scheme, variant), c)
+    return sorted(int(f[1:-5]) for f in (sorted(os.listdir(d)) if os.path.isdir(d) else [])
+                  if f.startswith("N") and f.endswith(".json") and f[1:-5].isdigit() and
+                  (rjson(os.path.join(d, f), {}) or {}).get("completed"))
+
+
+def cmptable(a, cfg):
+    need(a.out, "stage", "plan", "smoke", "runs")
+    clean_parent_env()
+    os.environ["CS_MF_TABLE"] = repr(gcfg(a)["table"])
+    p = P(a.out)
+    res = {}
+    for c in rjson(p["plan"])["cases"]:
+        dts = ["%s:%s" % (s, ",".join(str(n) for n in completed_ark(a.out, c, s))) for s in ("ark3", "ark4")
+               if completed_ark(a.out, c, s)]
+        if not dts:
+            res[c] = dict(dts=[], ok=True, note="no completed ARK rung: no table needed")
+            continue
+        tj = os.path.join(p["tables"], "%s__cmp20.json" % c)
+        tid = "table_cmp20_%s" % c
+        T = [_task(tid, entry(os.path.join(CMP20, "cmp20_table.py"), "--plan", p["plan"], "--case", c, "--", "table",
+                              "--case", c, "--out", a.out, "--work", p["work"], "--dts", *(dts + ["--tag", "cmp20"])),
+                   case_env(a.out, tid), "table", (), 1.0, done=lambda tj=tj: bool((rjson(tj, {}) or {}).get("complete")))]
+        rc = pool(a.out, T, "ARK price table of %s (alone on the card)" % c, 1)
+        res[c] = dict(dts=dts, rc=rc, ok=bool((rjson(tj, {}) or {}).get("complete")))
+    ok = all(v["ok"] for v in res.values())
+    wjson(os.path.join(a.out, "done", "cmptable.json"), res)
+    done_phase(a.out, "cmptable", dict(ok=ok, cases=res))
+    return 0 if ok else 4
+
+
+# ------------------------------------------------------------------------------------------------ price (HERM)
+class _Shim(object):
+    """bn_khk_price reads KK.new_cases() / KK.build_config(): pointed at this grid's cases (in memory)"""
+
+    def __init__(self, cases):
+        self._c = list(cases)
+
+    def new_cases(self):
+        return list(self._c)
+
+
+def price(a, cfg):
+    need(a.out, "stage", "runs", "vtable")
+    import bn_khk_price as BP
+    cases = [c for c in rjson(P(a.out)["plan"])["cases"]]
+    chis = dict(cases_of(a))
+    BP.KK = _Shim([(c, chis[c]) for c in cases])
+    BP.LADDER = tuple(LADDER)
+    BP.JOB = "lkh%d" % int(a.grid)
+
+    def wire(cs_):
+        import hl_job8 as J8
+        import hl_job10 as J10
+        for c in list(J10.CASES10):
+            J10.CASES10.pop(c)
+        for c in cs_:
+            J10.CASES10[c] = dict(words="Lecoanet KH slab %d x %d x %d, chi %r" % (a.grid, 2 * a.grid, PH.NZ, chis[c]),
+                                  job=BP.JOB, tables=("%s__main.json" % c,), rungs=tuple(LADDER))
+            J8.CASES8[c] = J10.CASES10[c]
+        J10.ARMS10 = (ARM,)
+        return J8, J10
+    BP.wire = wire
+    hl = os.path.join(a.out, "price_hl")
+    rc = BP.main(["all", "--run", a.out, "--hl", hl])
+    done_phase(a.out, "price", dict(ok=(rc == 0), rc=rc))
+    return rc
+
+
+# ------------------------------------------------------------------------------------------------ deliver
+CASE_COLS = ("case", "lk_phys_label", "N", "Ny", "Nz", "cells", "dx", "dz_over_dx", "chi", "Pr", "Pe", "nu", "t0_spinup",
+             "h_rk3", "W", "T_window", "lambda_max", "lambda_ac", "lambda_diff", "ratio_diff_over_ac", "spinup_steps",
+             "smooth_flux_d", "ref_t0", "ref_T", "ref_self_convergence", "floor_rel_l2", "floor_scheme", "floor_rule",
+             "setup_complete", "ref_complete")
+
+
+def lock_audit(out, cases):
+    import kc_job as KJ
+    c0, n0 = KJ.CASES, KJ.HERM_N_RUNS
+    KJ.CASES = tuple(cases)
+    KJ.HERM_N_RUNS = sum(1 for c in cases for n in LADDER if os.path.isfile(os.path.join(herm_dir(out, c, n),
+                                                                                          "bn_lock.json")))
+    try:
+        la = KJ.lock_audit(root=out)
+    finally:
+        KJ.CASES, KJ.HERM_N_RUNS = c0, n0
+    la["n_planned"] = len(cases) * len(LADDER)
+    return la
+
+
+def deliver(a, cfg):
+    need(a.out, "stage", "plan", "runs")
+    import kc_job as KJ
+    import kc_tables as KT
+    out = a.out
+    p = P(out)
+    plan = rjson(p["plan"])
+    cases = list(plan["cases"])
+    date = a.date or time.strftime("%Y%m%d", time.gmtime())
+    dst = os.path.join(out, "deliver", "lecoanet_slab_%d_%s" % (int(a.grid), date))
+    # kc_tables' inputs in its layout (copies, sha-checked)
+    for c in cases:
+        s = os.path.join(p["tables"], "%s__main.json" % c)
+        if os.path.isfile(s):
+            KJ.copy_checked(s, os.path.join(out, "inputs", "tables", "%s__main.json" % c))
+    priced = os.path.join(out, "price_hl", "khk_priced", "runs_by_rung.csv")
+    if os.path.isfile(priced):
+        KJ.copy_checked(priced, os.path.join(out, "inputs", "herm", "runs_by_rung.csv"))
+    wjson(os.path.join(p["checks"], "herm_lock_audit.json"), lock_audit(out, cases))
+    chis = {c: v["chi"] for c, v in plan["cases"].items()}
+    w0 = KT.words
+    KT.words = lambda c, plan_=None: "slab %d, chi %r" % (int(a.grid), chis.get(c))
+    KT.HERM_SOURCE = "this job's locked HERM runs (bn_lock_run), priced by hl_price10i (price_hl/khk_priced)"
+    p0 = KJ.P
+    KJ.P = P
+    try:
+        rows = KT.herm_rows(out, plan) + KT.cmp_rows(out, plan)
+        order = {m: i for i, m in enumerate(KT.METHODS)}
+        rows.sort(key=lambda r: (r["case_code"], order[r["method"]], int(r["N"])))
+        tgts = KT.target_rows(rows, plan)
+        cats = KT.cat_rows(rows, plan)
+        ck = KT.checks(out, rows, cats, plan)
+    finally:
+        KT.words, KJ.P = w0, p0
+    ck.pop("khk6_untouched", None)                     # the six-KH job's read-only input audit: not this job's
+    ck["slab_identity"] = LKC.identity_check(p["identity"])
+    ck["slab_identity"].pop("common", None)
+    meth = {}
+    for t in os.listdir(p["identity"]) if os.path.isdir(p["identity"]) else []:
+        tid = t[:-5]
+        k = ("HERM" if tid.startswith("herm__") or tid.startswith("smoke_herm") else
+             "RK3/RK4/ARK3/ARK4" if (tid.split("_")[0] in ("rk3", "rk4", "ark3", "ark4", "ext") or "cmp" in tid) else
+             "build / tables")
+        meth.setdefault(k, 0)
+        meth[k] += 1
+    ck["slab_identity"]["records_by_kind"] = meth
+    ck["slab_identity"]["all_methods_present"] = all(meth.get(k) for k in ("HERM", "RK3/RK4/ARK3/ARK4"))
+    if not ck["slab_identity"]["all_methods_present"]:
+        ck["slab_identity"]["ok"] = False
+    pr = rjson(os.path.join(out, "price_hl", "khk_priced", "done.json"), {}) or {}
+    ck["herm_priced"] = dict(ok=bool(pr.get("ok")), cross_ok=pr.get("cross_ok"),
+                             rule="hl_price10i (decisions 13-15) done, hl_price10kb cross-checks 1 and 2 exact")
+    ck["ok"] = all(v.get("ok") is not False for v in ck.values() if isinstance(v, dict))
+    crow = [case_summary(out, c) for c in cases]
+    wcsv(os.path.join(dst, "cases.csv"), crow, list(CASE_COLS))
+    wcsv(os.path.join(dst, "W_per_case.csv"), [dict(case=r["case"], chi=r["chi"], N=r["N"], h_rk3=r["h_rk3"], W=r["W"],
+                                                     T_window=r["T_window"], t0=r["ref_t0"], T=r["ref_T"]) for r in crow])
+    wcsv(os.path.join(dst, "runs_all_methods.csv"), rows, list(KT.RUN_COLS))
+    wcsv(os.path.join(dst, "targets.csv"), tgts, [x if x != "kappa0" else "kappa0" for x in KT.TGT_COLS])
+    wcsv(os.path.join(dst, "cost_at_targets.csv"), cats, list(KT.CAT_COLS))
+    wjson(os.path.join(dst, "checks.json"), ck)
+    import glob
+    failed = sorted(os.path.basename(x)[:-6] for x in glob.glob(os.path.join(out, "done", "*.final")))
+    prov = provenance(a, cfg, dict(date=date, run=out, failed_tasks=failed,
+                                   smoke=rjson(os.path.join(out, "done", "smoke.json"), {}),
+                                   v_gate=rjson(os.path.join(p["checks"], "gate.json"), {}),
+                                   main_tables={c: (sha(os.path.join(p["tables"], "%s__main.json" % c))
+                                                    if os.path.isfile(os.path.join(p["tables"], "%s__main.json" % c))
+                                                    else None) for c in cases},
+                                   ark_tables={c: (sha(os.path.join(p["tables"], "%s__cmp20.json" % c))
+                                                   if os.path.isfile(os.path.join(p["tables"], "%s__cmp20.json" % c))
+                                                   else None) for c in cases}))
+    wjson(os.path.join(dst, "provenance.json"), prov)
+    with open(os.path.join(dst, "README.md"), "w", encoding="utf-8") as fh:
+        fh.write(readme(a, plan, crow, rows, tgts, ck))
+    say("deliver: %d rows, %d target rows, %d envelope cells -> %s; checks %s" % (
+        len(rows), len(tgts), len(cats), dst, "OK" if ck["ok"] else "FAILED %s" % [
+            k for k, v in ck.items() if isinstance(v, dict) and v.get("ok") is False]))
+    done_phase(out, "deliver", dict(ok=ck["ok"], dst=dst))
+    return 0 if ck["ok"] else 6
+
+
+def _f(x):
+    try:
+        return "%.3g" % float(x)
+    except (TypeError, ValueError):
+        return "-"
+
+
+def readme(a, plan, crow, rows, tgts, ck):
+    N = int(a.grid)
+    L = ["# Lecoanet KH slab, grid %d x %d x %d: locked HERM vs RK3, RK4, ARK3, ARK4" % (N, 2 * N, PH.NZ), "",
+         "What ran: the Lecoanet et al. 2016 Kelvin-Helmholtz case (Re 1e5, uniform density) on a thin periodic slab "
+         "with %d x %d x %d cells (dz = 4 dx).  Viscosity mu = nu rho with nu = 2e-5; conduction K = chi rho with six "
+         "values of chi.  Every method uses the same right-hand side, the same smooth flux, the same x-y multigrid and "
+         "the same slab (checked: see checks.json, slab_identity)." % (N, 2 * N, PH.NZ), "",
+         "Each case starts from the paper's initial state, is run by RK3 to t0 = 2, then 48 RK3 steps of warm-up on "
+         "the smooth flux; the window is one time unit (W steps of h_RK3).  The reference is RK3 at h_RK3 / 4; its own "
+         "error (Richardson) is the floor.", "", "## Cases", "",
+         "| case | chi | Pr | cell Peclet | h_RK3 | W | reference floor (rel l2) | self-convergence |",
+         "|---|---|---|---|---|---|---|---|"]
+    for r in crow:
+        L.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (r["case"], _f(r["chi"]), _f(r["Pr"]), _f(r["Pe"]),
+                                                               _f(r["h_rk3"]), r["W"], _f(r["floor_rel_l2"]),
+                                                               r["ref_self_convergence"]))
+    L += ["", "## Runs", ""]
+    for m in ("HERM (locked)", "RK3", "RK4", "ARK3", "ARK4"):
+        rs = [r for r in rows if r["method"] == m]
+        L.append("- %s: %d runs, %d completed." % (m, len(rs), sum(1 for r in rs if r.get("completed"))))
+    L += ["", "Files: runs_all_methods.csv (every run, error at T in both norms, cost in f-evaluation equivalents), "
+          "targets.csv (cheapest run per method at each target 1e-6 .. 1e-9), cost_at_targets.csv (envelope reading), "
+          "cases.csv and W_per_case.csv (case numbers), checks.json, provenance.json.", "",
+          "## Checks", ""]
+    for k, v in ck.items():
+        if isinstance(v, dict):
+            L.append("- %s: %s" % (k, {True: "ok", False: "FAILED", None: "not checkable here"}.get(v.get("ok"))))
+    return "\n".join(L) + "\n"
+
+
+# ------------------------------------------------------------------------------------------------ dry
+def dry(a, cfg):
+    """the plan from lk_sweep's h / W estimates (no run read), counts, walls (lk_sweep's model) and memory guesses"""
+    import lk_sweep as SW
+    import cs9
+    info = {}
+    for c, chi in cases_of(a):
+        N = int(a.grid)
+        lam, heat = SW.lam_est(N, chi)
+        h = 0.9 * 2.51 / lam
+        info[c] = dict(W=int(round(LKC.T_PHYS / h)), h=h, lam_ac=lam - heat, floor_rel_l2=1e-10, floor_scheme=1e-10,
+                       chi=chi, N=N)
+    plan = make_plan(info)
+    cells = 10 * int(a.grid) ** 2
+    s = RK3_S_PER_CELL * cells
+    rep = []
+    for c, v in info.items():
+        spin = 2.0 / (v["h"] * math.sqrt(3.0) / 2.51)
+        ref = (4 * v["W"] + 10 * min(2000, v["W"]) + 4 * 48) * 4.0 / 3.0   # cs_ref legs; + ltj's per-step probe f
+        herm = sum(LADDER) * STEP_X["herm"] + 2 * 4 * 48                   # + the warm-up each run repeats
+        cmpw = sum(t["est_wall_s"] for t in plan["tasks"] if t["case"] == c) / s
+        rep.append(dict(case=c, chi=v["chi"], W=v["W"], h=v["h"], spin_steps=int(spin),
+                        build_h=(spin + ref) * s / 3600.0, herm_h=herm * s / 3600.0, cmp_h=cmpw * s / 3600.0,
+                        ark3=[t["N"] for t in plan["tasks"] if t["case"] == c and t["scheme"] == "ark3" and
+                              t["kind"] == "rung"],
+                        ark4=[t["N"] for t in plan["tasks"] if t["case"] == c and t["scheme"] == "ark4" and
+                              t["kind"] == "rung"]))
+        say("%-15s chi %-7g W %6d h %.3g spin %6d steps; build ~%.1f h, HERM ~%.1f h, cmp ~%.1f h (process, alone); "
+            "ARK3 %s ARK4 %s" % (c, v["chi"], v["W"], v["h"], spin, rep[-1]["build_h"], rep[-1]["herm_h"],
+                                 rep[-1]["cmp_h"], rep[-1]["ark3"], rep[-1]["ark4"]))
+    g = gcfg(a)
+    card = float(os.environ.get("CS_CARD_MIB", "46068"))
+    pk, need_, lim = cs9.packing_ok(g["build_nproc"], g["mf"], card)
+    n_herm = len(info) * len(LADDER)
+    n_cmp = len(plan["tasks"])
+    tot = sum(r["build_h"] + r["herm_h"] + r["cmp_h"] for r in rep)
+    longest = max(r["build_h"] for r in rep)
+    est = dict(grid=int(a.grid), cells=cells, n_cases=len(info), n_herm_runs=n_herm, n_cmp_tasks=n_cmp,
+               n_ark_rungs=sum(1 for t in plan["tasks"] if t["kind"] == "rung"),
+               process_hours_alone=tot, longest_build_chain_h=longest,
+               build_packing=dict(nproc=g["build_nproc"], mf=g["mf"], ok=pk, need_mib=need_, limit_mib=lim),
+               mem_guess_gb_per_process=round(4.3 * cells / 262144.0, 1),
+               rule="RK3 s/step alone = 1.05e-7 x cells; HERM ~6, ARK ~10-12 RK3 steps; the shared-card slowdown and "
+                    "the real packing come from the smoke")
+    say("dry: %s" % json.dumps({k: (round(v, 2) if isinstance(v, float) else v) for k, v in est.items()}))
+    wjson(os.path.join(a.out, "dry_plan_%d.json" % int(a.grid)), dict(plan=plan, cases=rep, estimate=est))
+    return 0 if pk else 2
+
+
+PHASES = dict(gate=gate, stage=stage, build=build, plan=plan_phase, smoke=smoke, vtable=vtable, runs=runs,
+              cmptable=cmptable, price=price, deliver=deliver, dry=dry)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=tuple(PHASES) + ("config",))
+    ap.add_argument("--grid", type=int, required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--config", default=CONFIG)
+    ap.add_argument("--v-run", default=None)
+    ap.add_argument("--date", default=None)
+    a = ap.parse_args(argv)
+    if a.cmd == "config":
+        with open(a.config, "w", newline="") as fh:
+            fh.write(config_text(build_config()))
+        print("wrote %s" % a.config)
+        return 0
+    os.makedirs(os.path.join(a.out, "done"), exist_ok=True)
+    os.makedirs(os.path.join(a.out, "log"), exist_ok=True)
+    cfg = load_cfg(a.config)
+    if a.cmd not in ("dry",):
+        okc, why = config_ok(cfg)
+        if not okc:
+            say("REFUSED: config %s" % why)
+            return 2
+    return PHASES[a.cmd](a, cfg)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
