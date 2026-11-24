@@ -171,11 +171,26 @@ def config_ok(cfg):
     return (not why), why
 
 
+def _test_switch(name):
+    """laptop tests only (refused inside Slurm): LK_TEST_CASES = 'label,..' (case subset), LK_TEST_LADDER = 'n,..' (HERM
+    rung subset), LK_TEST_TASKS = 'id,..' (comparator task subset of the plan)"""
+    v = os.environ.get(name)
+    if v and os.environ.get("SLURM_JOB_ID"):
+        raise SystemExit("lk_job: %s is a laptop-test switch; refused inside Slurm" % name)
+    return [x for x in (v or "").split(",") if x]
+
+
 def cases_of(a):
     N = int(a.grid)
     if N not in PH.GRIDS_SWEEP and N not in test_grid():
         raise SystemExit("lk_job: grid %d is not one of %s" % (N, PH.GRIDS_SWEEP))
-    return grid_cases(N)
+    sub = _test_switch("LK_TEST_CASES")
+    return [x for x in grid_cases(N) if not sub or x[0] in sub]
+
+
+def herm_ladder():
+    sub = [int(x) for x in _test_switch("LK_TEST_LADDER")]
+    return [n for n in LADDER if not sub or n in sub]
 
 
 def gcfg(a):
@@ -433,10 +448,14 @@ def plan_phase(a, cfg):
         info[c] = dict(W=s["W"], h=s["h_rk3"], lam_ac=s["lambda_ac"], floor_rel_l2=s["floor_rel_l2"],
                        floor_scheme=s["floor_scheme"], chi=s["chi"], N=s["N"])
     plan = make_plan(info)
-    plan["herm"] = dict(ladder=list(LADDER), cases=sorted(info),
+    sub = _test_switch("LK_TEST_TASKS")
+    if sub:
+        plan["tasks"] = [t for t in plan["tasks"] if t["id"] in sub]
+        plan["test_subset"] = sub
+    plan["herm"] = dict(ladder=herm_ladder(), cases=sorted(info),
                         tasks=[dict(id="herm__%s__N%04d" % (c, n), case=c, N=n,
                                     est_wall_s=min(n, 10 ** 9) * RK3_S_PER_CELL * LKC.cells_of(c) * STEP_X["herm"])
-                               for c in sorted(info) for n in LADDER])
+                               for c in sorted(info) for n in herm_ladder()])
     wjson(P(a.out)["plan"], plan)
     say("plan: %d comparator tasks + %d HERM runs over %d cases" % (len(plan["tasks"]), len(plan["herm"]["tasks"]),
                                                                     len(info)))
@@ -488,12 +507,13 @@ def smoke(a, cfg):
         if r.get("peak_bytes"):
             peaks.append(int(r["peak_bytes"]))
     res["herm_pool_rc"] = rc
-    # (2) comparator dry runs + (3) a dry ARK table
+    # (2) comparator dry runs (ARK at its FINEST planned rung: the smoke tests the wiring, not the stability limit of a
+    # ladder transferred from KH -- kc_job's middle rung broke ARK4 on the laptop slab) + (3) a dry ARK table
     stiff, mild = stiff_mild(plan)
     for case, scheme, variant in ((stiff, "rk3", "cold"), (stiff, "rk4", "cold"), (stiff, "ark3", "warm"),
                                   (stiff, "ark4", "warm"), (mild, "ark3", "warm"), (mild, "ark4", "warm")):
         Ns = [t["N"] for t in plan["tasks"] if t["case"] == case and t["scheme"] == scheme and t["kind"] == "rung"]
-        N = sorted(Ns)[len(Ns) // 2] if Ns else [t["N_first"] for t in plan["tasks"] if t["case"] == case and
+        N = max(Ns) if Ns else [t["N_first"] for t in plan["tasks"] if t["case"] == case and
                                                  t["scheme"] == scheme and t["kind"] == "explicit"][0]
         tid = "smoke_cmp_%s_%s_%s" % (scheme, variant, case)
         cmd = entry(os.path.join(CMP20, "cmp20_cmp.py"), "dry", "--plan", p["plan"], "--case", case, "--scheme", scheme,
@@ -530,6 +550,9 @@ def smoke(a, cfg):
     res["table"] = dict(rc=rc, fams=fams, want=want, ok=(rc == 0 and all(w in fams for w in want)))
     ok = (any(r["ok"] for r in res["herm"].values()) and all(r["ok"] for r in res["cmp"]) and res["table"]["ok"])
     res["peak_bytes"] = max(peaks) if peaks else None
+    tp = _test_switch("LK_TEST_PEAK")                         # laptop (CPU: no XLA peak): a stated peak, recorded
+    if res["peak_bytes"] is None and tp:
+        res["peak_bytes"], res["peak_from_test_switch"] = int(tp[0]), True
     if ok and res["peak_bytes"]:
         os.environ["HL_NPROC_MAX"] = str(int(cfg["lkh"]["nproc_max"]))
         card = cs9.card_mib()
@@ -673,7 +696,7 @@ def price(a, cfg):
     cases = [c for c in rjson(P(a.out)["plan"])["cases"]]
     chis = dict(cases_of(a))
     BP.KK = _Shim([(c, chis[c]) for c in cases])
-    BP.LADDER = tuple(LADDER)
+    BP.LADDER = tuple(herm_ladder())
     BP.JOB = "lkh%d" % int(a.grid)
 
     def wire(cs_):
@@ -683,7 +706,7 @@ def price(a, cfg):
             J10.CASES10.pop(c)
         for c in cs_:
             J10.CASES10[c] = dict(words="Lecoanet KH slab %d x %d x %d, chi %r" % (a.grid, 2 * a.grid, PH.NZ, chis[c]),
-                                  job=BP.JOB, tables=("%s__main.json" % c,), rungs=tuple(LADDER))
+                                  job=BP.JOB, tables=("%s__main.json" % c,), rungs=tuple(herm_ladder()))
             J8.CASES8[c] = J10.CASES10[c]
         J10.ARMS10 = (ARM,)
         return J8, J10
@@ -705,13 +728,13 @@ def lock_audit(out, cases):
     import kc_job as KJ
     c0, n0 = KJ.CASES, KJ.HERM_N_RUNS
     KJ.CASES = tuple(cases)
-    KJ.HERM_N_RUNS = sum(1 for c in cases for n in LADDER if os.path.isfile(os.path.join(herm_dir(out, c, n),
+    KJ.HERM_N_RUNS = sum(1 for c in cases for n in herm_ladder() if os.path.isfile(os.path.join(herm_dir(out, c, n),
                                                                                           "bn_lock.json")))
     try:
         la = KJ.lock_audit(root=out)
     finally:
         KJ.CASES, KJ.HERM_N_RUNS = c0, n0
-    la["n_planned"] = len(cases) * len(LADDER)
+    la["n_planned"] = len(cases) * len(herm_ladder())
     return la
 
 

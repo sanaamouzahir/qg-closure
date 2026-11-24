@@ -266,11 +266,55 @@ def reg_ljc(L):
             out.update(T_min=float(T.min()), T_max=float(T.max()),
                        T_note="slab: T = p / (rho R), R = %r (ljc's RGAS %r not used)" % (PH.PAPER["R"], L.RGAS))
         return out
+    pr0 = L.prices
+
+    def prices(label_, price_root):
+        """ljc.prices names / records its table by the module's N_GRID (64): for a slab label, N for this call"""
+        if not is_lk(label_):
+            return pr0(label_, price_root)
+        g0 = L.N_GRID
+        L.N_GRID = case_of_label(label_)["N"]
+        try:
+            return pr0(label_, price_root)
+        finally:
+            L.N_GRID = g0
     L._make_ctx, L.ic_rel_diff, L._case, L.check_start, L._ctx_at = _make_ctx, ic_rel_diff, _case, check_start, _ctx_at
+    L.prices = prices
     STATE["installed"].add("ljc")
 
 
-POST = {"cs_case": reg_cs_case, "ljc": reg_ljc, "cs": reg_cs}
+def reg_cmp20(CM):
+    """cmp20's absolute instability guard (field max|u| > 10 x its start value) on the slab: the z momentum is zero by
+    symmetry and starts at round-off (~5e-16), so ANY round-off growth (e.g. from the ARK GMRES iterates) trips it -- a
+    false BREAK.  Its start value is taken by the scheme norm's rule for that field (S6Slab: a zero field has scale 1);
+    every other field and the density / pressure checks unchanged.  Applies to every comparator alike (one guard)"""
+    if "cmp20_cmp" in STATE["installed"]:
+        return
+    g0 = CM.install_abs_guard
+
+    def install_abs_guard():
+        g0()
+        import ltj
+        if getattr(ltj.Monitor, "_lk_slab_ref", False):
+            return
+        o = ltj.Monitor.observe
+
+        def observe(self, t, u, extra=None):
+            if not hasattr(self, "_cmp20_ref") and getattr(u, "ndim", 0) == 4 and u.shape[1] != u.shape[3]:
+                import numpy as np
+                m = np.asarray(np.max(np.abs(np.asarray(u).reshape(u.shape[0], -1)), axis=1))
+                for i in S6Slab.SYMMETRY_ZERO:
+                    m[i] = max(float(m[i]), 1.0)
+                self._cmp20_ref = m
+                CM.GUARD["lk_slab_ref"] = dict(ref=[float(x) for x in m], rule=reg_cmp20.__doc__.split(";")[0])
+            return o(self, t, u, extra)
+        ltj.Monitor.observe = observe
+        ltj.Monitor._lk_slab_ref = True
+    CM.install_abs_guard = install_abs_guard
+    STATE["installed"].add("cmp20_cmp")
+
+
+POST = {"cs_case": reg_cs_case, "ljc": reg_ljc, "cs": reg_cs, "cmp20_cmp": reg_cmp20}
 
 
 class _PostHook(object):
@@ -409,6 +453,11 @@ def entry(argv):
     BK.fresh_dir()
     rc = 0
     try:
+        mod = os.path.basename(script)[:-3]
+        if mod in POST:                              # a hooked module run as a script: imported under its own name
+            import importlib                         # (so the registration applies to it), then its main(), as
+            rc = importlib.import_module(mod).main()  # its `if __name__ == "__main__": sys.exit(main())` does
+            raise SystemExit(rc)
         runpy.run_path(script, run_name="__main__")
     except SystemExit as ex:
         rc = ex.code if isinstance(ex.code, int) else (0 if ex.code is None else 1)

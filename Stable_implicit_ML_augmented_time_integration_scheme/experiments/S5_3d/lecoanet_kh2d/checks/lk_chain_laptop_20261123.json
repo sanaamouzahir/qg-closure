@@ -1,0 +1,19 @@
+{
+ "slab": "16 x 32 x 5, case LKHc4em2_16 (chi 4e-2), CS_DRY_T0_H 20 / CS_DRY_W 40, WSL CPU, real modules (ORCD jaxfluids + e19_gpu fetched read-only)",
+ "layers": {
+  "setup (lk_chain setup)": "rc 0; IC vs numpy <= 1e-12; spin-up 20 steps; W 40",
+  "reference (cs_ltj ref via entry)": "rc 0; self-convergence PASS, order 3.01 rel l2 / 2.92 scheme norm (FLAG 0.11 before the slab norm fix)",
+  "prices (cs_prices)": "rc 0 (table named N64 before the ljc.prices N fix; fix not re-run)",
+  "samples (cs_samples)": "rc 0; smooth-flux fingerprint diff 0 across processes",
+  "V2 table (cs_table)": "rc 0 on a quiet CPU; first try rc 1 = cost3d axpy_slope negative (CPU timing noise at 12800 entries, load 7.7)",
+  "lk_job gate / stage": "rc 0 (synthetic V_PASS true; 56/56 sweep10 lock files equal; x3 sha ok)",
+  "lk_job build / plan": "rc 0",
+  "HERM rung smoke (bn_lock_run N 160, 3 steps)": "ok (lock live settings, records, scalars joined)",
+  "cmp20 dry RK3 / RK4": "ok",
+  "cmp20 dry ARK3": "ok after the slab guard fix (before: false BREAK, z momentum round-off > 10 x its 5e-16 start)",
+  "cmp20 dry ARK4 at the middle rung N 9": "inadmissible after 4 steps (a real instability at dt 4.4 h_RK3 on this toy); smoke moved to the finest rung",
+  "ARK table dry": "ok",
+  "runs / cmptable / price / deliver": "NOT YET VERIFIED: the rerun was stopped by the host (laptop memory pressure), not restarted"
+ },
+ "pure tests": "test_lk_chain.py 6/6 ok"
+}
