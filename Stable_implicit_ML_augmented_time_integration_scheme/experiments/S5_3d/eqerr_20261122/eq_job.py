@@ -47,7 +47,8 @@ FLOORS_NEW = ("3e-09", "3e-08", "3e-07", "3e-06")     # C1; 3e-10 = the lock
 STORED_SWEEP10 = (6, 8, 10, 14, 20, 23, 26, 29, 33, 46, 58, 65, 73, 92, 116, 130, 147, 184, 260, 520, 1040, 1470)
 
 
-ALL_TRACKS = ("T1d", "C1", "C5")
+ALL_TRACKS = ("T1d", "C1", "C5", "C2")
+C2_RUNGS = (290, 340, 420, 460)                      # C2 round 2: job X moved HERM at 1e-9 by 4.9-5.9 % (>= 2 %)
 
 
 def plan(tracks=ALL_TRACKS):
@@ -69,6 +70,9 @@ def plan(tracks=ALL_TRACKS):
             P.append(("C1", "herm_lock6", "herm", N))        # (deduplicated against T1d's when both tracks run)
         for m in ("1", "2"):
             P.append(("C5", "herm_lock6", "aa:" + m, N))
+    for N in C2_RUNGS:
+        for arm in ("herm_lock6", "hermes_lock6"):
+            P.append(("C2", arm, "herm", N))
     seen, out = set(), []
     for p in P:
         if p[0] in tracks and p[1:] not in seen:
@@ -133,7 +137,8 @@ def run_one(a):
         s = built[-1]
         rec.update(eq_variant=getattr(s, "eq_variant", None), eq_cnt=getattr(s, "eq_cnt", None),
                    aacnt=getattr(s, "aacnt", None), newton_tol=s.o.get("newton_tol"),
-                   piece_floor=s.floor_knobs.get("piece_floor"), exit_installed=bool(getattr(s, "r4_exit_installed", 0)),
+                   piece_floor=s.floor_knobs.get("piece_floor"), aa_depth_live=s.o.get("aa_depth"),
+                   aa_mix_live=s.o.get("aa_mix"), exit_installed=bool(getattr(s, "r4_exit_installed", 0)),
                    exit_wraps_variant=bool(getattr(s, "r4_exit_installed", 0)) and (
                        getattr(s, "eq_variant", {}) or {}).get("kind") is not None,
                    shadow=[dict(passes=e["passes"], ok=e["ok"], why=e["why"], nd_last=e["nd_last"])
@@ -155,6 +160,21 @@ def child(hl, run1, arm, variant, N, sub, max_steps=None):
 # ------------------------------------------------------------------------------------------------ steps
 def stage(a):
     return J10.stage10(a)
+
+
+ERR_T_KEYS = ("err_T_rel_l2", "err_T_scheme_norm")
+
+
+def smoke_errT_absent(rec, ra, rb):
+    """identity record of two STEP-LIMITED runs: a step-limited run reaches no T, so nof writes no err_T_* key and
+    hl_job.identity_compare (written for full runs) marks the key 'not identical' (job 30106806: everything else bit
+    identical).  Narrow rule: a key ABSENT IN BOTH rows counts as identical (noted); present in either -> unchanged"""
+    rec = dict(rec)
+    for k in ERR_T_KEYS:
+        if k not in ra and k not in rb:
+            rec[k] = dict(identical=True, note="absent in both (step-limited run: no error at T)")
+    rec["ok"] = all(v["identical"] for v in rec.values() if isinstance(v, dict))
+    return rec
 
 
 def smoke(a):
@@ -186,8 +206,10 @@ def smoke(a):
         idr = dict(ok=True, why="no shadow track in this job (%s)" % ",".join(a.tracks))
     else:
       try:
-        idr = J.identity_compare(run_dir(a.hl, "smoke", "herm_lock6", "herm", SMOKE_N, True),
-                                 run_dir(a.hl, "smoke", "herm_lock6", "shadow_id", SMOKE_N, True))
+        da = run_dir(a.hl, "smoke", "herm_lock6", "herm", SMOKE_N, True)
+        db = run_dir(a.hl, "smoke", "herm_lock6", "shadow_id", SMOKE_N, True)
+        idr = smoke_errT_absent(J.identity_compare(da, db), J.rjson(os.path.join(da, "row.json"), {}) or {},
+                                J.rjson(os.path.join(db, "row.json"), {}) or {})
       except Exception as ex:                                         # noqa: BLE001
         idr = dict(ok=False, why="%s: %s" % (type(ex).__name__, ex))
     res["shadow_identity"] = idr
