@@ -60,7 +60,7 @@ def main():
     import hashlib
     import numpy as np
     os.makedirs(a.out, exist_ok=True)
-    env = dict(os.environ, LK_TEST_SCALE="16", LK_TEST_TOUT="0.2,0.4", LK_TEST_NO_OPTS="1",
+    env = dict(os.environ, LK_TEST_SCALE="16", LK_TEST_TOUT="0.1,0.2", LK_TEST_NO_OPTS="1",
                LK_REF=os.path.join(a.out, "ref"), LK_TEST_P1_LIM="1.0")
     env.pop("SLURM_JOB_ID", None)
     man = os.path.join(a.out, "manifest.txt")
@@ -73,7 +73,7 @@ def main():
     os.makedirs(hdir, exist_ok=True)
     json.dump(dict(scheme_options={"__laptop_test__": True}), open(os.path.join(hdir, "row.json"), "w"))
     env["LK_HERM_OPTS_SRC"] = hdir
-    fake_ref(env["LK_REF"], (16, 32, 64), (0.2, 0.4))
+    fake_ref(env["LK_REF"], (16, 32), (0.1, 0.2))
     run = os.path.join(a.out, "RUN")
     me = os.path.join(HERE, "lk_valid.py")
     rcs = {}
@@ -83,17 +83,17 @@ def main():
     check("stage", rcs["stage"] == 0)
     sm = json.load(open(os.path.join(run, "done", "smoke.json")))
     check("smoke", sm["ok"], runs={k: (v.get("ok"), v.get("s_per_step")) for k, v in sm["runs"].items()})
-    os.environ.update(LK_TEST_SCALE="16", LK_TEST_TOUT="0.2,0.4")
+    os.environ.update(LK_TEST_SCALE="16", LK_TEST_TOUT="0.1,0.2")
     ends = {T["id"]: os.path.isfile(os.path.join(run, "runs", T["id"], "end.json")) for T in V.tasks()}
     check("runs", all(ends.values()), ends=ends)
     snaps = {T["id"]: sorted(f for f in os.listdir(os.path.join(run, "runs", T["id"])) if f.startswith("snap_"))
              for T in V.tasks()}
-    check("snaps", all("snap_t0p200.npz" in v and "snap_t0p400.npz" in v for v in snaps.values()), snaps=snaps)
+    check("snaps", all("snap_t0p100.npz" in v and "snap_t0p200.npz" in v for v in snaps.values()), snaps=snaps)
     vd = json.load(open(os.path.join(run, "V_VERDICT.json")))
     dd = [d for d in os.listdir(os.path.join(run, "deliver"))]
     check("compare", rcs["compare"] in (0, 5) and "V_PASS" in vd and dd, V_PASS=vd["V_PASS"], deliver=dd,
           P1=[(r["t"], r["e"]) for r in vd["P1"]["rows"]], H=[(r["N"], r["t"], r["ok"]) for r in vd["H"]["rows"]])
-    s0 = json.loads(open(os.path.join(run, "runs", "rk3_s_64", "series.jsonl")).readline())
+    s0 = json.loads(open(os.path.join(run, "runs", "rk3_s_32", "series.jsonl")).readline())
     import lk_dye as D
     Nf = 4096
     y = (np.arange(2 * Nf) + 0.5) / Nf

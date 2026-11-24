@@ -96,6 +96,20 @@ def dry(a):
         say("%-18s Pe %7.1f Pr %8.2e W ~%6d (heat %4.0f%% of lambda) ref ~%5.1f h HERM ~%5.1f h cmp ~%5.1f h" % (
             c["case"], c["Pe"], c["Pr"], c["W_est"], 100 * c["heat_share"], c["est_ref_h"], c["est_herm_h"],
             c["est_cmp_h"]))
+    jobs = {}
+    for N in PH.GRIDS_SWEEP:                         # ruling (23 Nov evening): ONE JOB PER GRID
+        cs = [c for c in P["cases"] if c["N"] == N]
+        ph = sum(c["est_ref_h"] + c["est_herm_h"] + c["est_cmp_h"] for c in cs)
+        longest = max(c["est_ref_h"] for c in cs)
+        jobs["lk_sweep_%d" % N] = dict(cases=[c["case"] for c in cs], process_hours=ph,
+                                       longest_reference_h=longest, segments_6h_at_9=math.ceil(max(ph / 9.0, longest) / 5.5),
+                                       note=("the (512, chi 4e-2) reference runs in its own requeued segments (the "
+                                             "resumable sfc/cs_ltj reference, checkpointed) while the rest of the "
+                                             "grid's tasks pack around it" if N == 512 else None))
+    P["jobs"] = jobs
+    for k, v in jobs.items():
+        say("%s: %d cases, ~%.0f process-h, longest reference ~%.1f h -> ~%d six-hour segments" % (
+            k, len(v["cases"]), v["process_hours"], v["longest_reference_h"], v["segments_6h_at_9"]))
     P["estimate"] = dict(process_hours=tot, runs=n_runs, pool_wall_h_at_9=sum(tot.values()) / 9.0,
                          rule="RK3 s/step ~ 1.05e-7 x cells (cmp20 64^3 alone); HERM step ~6 RK3 steps; comparator "
                               "searches ~3 W / 0.9 RK steps, ARK ~6 rungs x ~400 steps x 10 RK3-step equivalents")

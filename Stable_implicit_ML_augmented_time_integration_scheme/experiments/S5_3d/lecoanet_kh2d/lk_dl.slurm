@@ -28,5 +28,5 @@ $PY -c "import h5py" || { echo "== STOP: h5py missing in the env (needed by lk_r
 okj() { [ -f $LK_REF/$1.json ] && grep -q '"ok": true' $LK_REF/$1.json; }
 okj fetch  || $PY -B $K/lk_ref.py fetch  --ref $LK_REF || { echo "== STOP: fetch (see $LK_REF/fetch.json)"; exit 2; }
 okj layout || $PY -B $K/lk_ref.py layout --ref $LK_REF || { echo "== STOP: layout ($LK_REF/layout.json)"; exit 2; }
-okj prep   || $PY -B $K/lk_ref.py prep   --ref $LK_REF --grids 256 512 1024 || { echo "== STOP: prep"; exit 2; }
+okj prep   || $PY -B $K/lk_ref.py prep   --ref $LK_REF --grids 256 512 || { echo "== STOP: prep"; exit 2; }
 echo "== lk_dl END $(date): $LK_REF/prep.json ok"

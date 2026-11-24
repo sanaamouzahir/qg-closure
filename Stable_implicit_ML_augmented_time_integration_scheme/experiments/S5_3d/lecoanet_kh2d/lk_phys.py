@@ -38,8 +38,9 @@ SPEED = PAPER["u_flow"] + SOUND                            # |u| + c for the cel
 # conduction sweep (part B, run only after V passes): one chi set for every grid
 CHIS = (2.0e-5, 1.0e-4, 4.0e-4, 2.0e-3, 1.0e-2, 4.0e-2)
 GRIDS_SWEEP = (128, 256, 512)
-GRIDS_V = (256, 512, 1024)
-T_END_V = {256: 8.0, 512: 8.0, 1024: 6.0}                 # ruling 4
+GRIDS_V = (256, 512)                                       # ruling 23 Nov evening: validate at 512 only
+T_END_V = {256: 8.0, 512: 8.0}
+T_END_HERM_V = 4.0
 T_OUT = (2.0, 4.0, 6.0, 8.0)                              # the Zenodo reference times
 
 # Zenodo 5803759 (Re 1e5, drho 0, Dedalus 2048 x 4096): file -> md5 (from the record's metadata, 23 Nov)
@@ -56,24 +57,35 @@ FIG3 = {"A1024": {2: 1.86e-4, 4: 2.07e-3, 6: 2.99e-3, 8: 2.51e-3},
         "D1024": {2: 8.51e-8, 4: 4.47e-7, 6: 2.19e-7, 8: 7.65e-8}}
 
 # pass criteria of phase V, FIXED before any run (Sanaa's binding order of 23 Nov; the rulings file)
+# P1 bar at 512 (Sanaa's ruling 2, 23 Nov evening): no Athena 512 is published, so the bar is Athena 1024's error ONE
+# DOUBLING COARSER at Athena's own observed rate at the same t: bar(t) = A1024(t) x [A1024(t) / A2048(t)] = A1024^2 / A2048
+P1_BAR = {t: FIG3["A1024"][t] ** 2 / FIG3["A2048"][t] for t in (2, 4, 6)}
+P1_DERIVATION = {t: "%.3e x (%.3e / %.3e) = %.3e" % (FIG3["A1024"][t], FIG3["A1024"][t], FIG3["A2048"][t], P1_BAR[t])
+                 for t in (2, 4, 6)}
+
 PASS = dict(
-    P1=dict(what="dye L2 error e(ours 1024x2048, D2048) = [int (c - c_D2048)^2 dV]^(1/2) over the whole domain (the "
-                 "paper's Eq. A1 / Fig. 3 norm)", times=(2.0, 4.0, 6.0), grid=1024,
-            rule="<= the paper's Athena A1024 error at the same t (Fig. 3, digitised: FIG3['A1024'])",
-            why="our scheme (linear upwind-5 + HLLC) is higher order than Athena's (3rd-order reconstruction, 2nd-order "
-                "CTU) at the same grid; the paper's own spread A1024 -> A2048 is x5-x8"),
-    P2=dict(what="the same dye error at 256, 512, 1024", times=(2.0, 4.0), rule="falls by >= 4x per doubling "
-            "(256 -> 512 and 512 -> 1024)", why="better than second-order convergence, the paper's Appendix B "
-            "assumption (ii); the paper's own ratios are 5-8 (Athena) and >= 8 (Dedalus)"),
-    P3=dict(what="volume-integrated dye entropy S = int rho (-c ln c) dV (Eq. 5)", times=(2.0, 4.0, 6.0), grid=1024,
+    P1=dict(what="dye L2 error e(ours 512x1024, D2048) = [int (c - c_D2048)^2 dV]^(1/2) over the whole domain (the "
+                 "paper's Fig. 3 norm)", times=(2.0, 4.0, 6.0), grid=512,
+            rule="<= bar(t) = A1024(t) x A1024(t) / A2048(t) (Fig. 3 digitised): " +
+                 "; ".join("t %d: %s" % (t, P1_DERIVATION[t]) for t in (2, 4, 6)),
+            bar=P1_BAR, derivation=P1_DERIVATION,
+            why="no published Athena 512: Athena 1024's error moved one doubling coarser at the paper's own observed "
+                "1024 -> 2048 rate; context reported next to it: Dedalus 512 (spectral) and Athena 1024 at the same t"),
+    P2=dict(what="the same dye error at 256 and 512", times=(2.0, 4.0), rule="e(256) / e(512) >= 4",
+            why="better than second-order convergence (the paper's Appendix B assumption (ii); its own ratios are 5-8 "
+                "for Athena and >= 8 for Dedalus)"),
+    P3=dict(what="volume-integrated dye entropy S = int rho (-c ln c) dV (Eq. 5)", times=(2.0, 4.0, 6.0), grid=512,
             rule="|S_ours - S_D2048| <= 0.01 S_D2048 (S_D2048 from the Zenodo fields on their own grid)",
             why="the paper's Fig. 4: A1024, A2048, D1024, D2048 indistinguishable (< the 0.003 line width on a 0.35 "
                 "axis, ~1 %)"),
     P4=dict(what="reflect-and-shift symmetry error |q(x, y) - S q(x + 1/2, 2 - y)| / |q| (u_y odd, rest even)",
-            rule="REPORT ONLY", why="the paper's fidelity check (sec 2.2); our scheme is not built to preserve it"),
-    H=dict(what="locked HERM at the RK3 step on the same grid, no dye: velocity (u, v) and density L2 difference from "
-                "our RK3 run and from D2048", grids=(256, 512), times={256: (2.0, 4.0, 6.0, 8.0), 512: (2.0, 4.0)},
-           rule="|e(HERM, D2048) - e(RK3, D2048)| <= 0.01 e(RK3, D2048) and e(HERM, RK3) <= 0.1 e(RK3, D2048) for u, v",
+            rule="REPORT ONLY", why="the paper's fidelity check (sec 2.2)"),
+    H=dict(what="locked HERM, no dye, 256 and 512 to t = 4: (a) at the RK3 step -- DATA ONLY (fallback counts, passes, "
+                "cost; the acoustic-limit behaviour); (b) at h_RK3 / 4 (the reference step) -- GATED",
+           grids=(256, 512), times=(2.0, 4.0),
+           rule="(b): for u and v, e(HERM_b, RK3) <= 0.1 e(RK3, D2048) and |e(HERM_b, D2048) - e(RK3, D2048)| <= "
+                "0.01 e(RK3, D2048), RK3 = our RK3 run at the RK3 step on the same grid; a (b) run that falls back on "
+                "most steps is REPORTED as a finding and does not by itself fail V",
            why="the time-integration error must be negligible against the spatial error the paper comparison "
                "measures (the time-integration comparison itself is always against our own temporal reference)"))
 

@@ -5,17 +5,17 @@ The case: Lecoanet et al. 2016, Re 1e5, drho 0, nu = chi = nu_dye = 2e-5, mu = n
 on the slab N x 2N x 5 with the x-y multigrid; the f is the sweep's own (sfc smooth Rusanov flux, d = 0.1 x mean sound
 speed at u(0); upwind-5; the KH numerical setup) -- the code the sweep will run is the code validated here.
 Tasks (each a child process; packed on the card by the measured smoke peaks, <= 0.9 of the card, <= 9 processes):
-  rk3_s_<N>   N = 256, 512 (t 0 -> 8) and 1024 (t 0 -> 6): SSP-RK3 (integrators/baseline/rk3) on [u, rho c, rho c1] (the
-              dye and a consistency scalar c1 = 1, lk_dye), dt = Dt_out / ceil(Dt_out / h), h = 0.9 sqrt(3) / |lambda_max|
-              at u(0) (Dt_out = 0.1, so 2, 4, 6, 8 are hit exactly); every 2000 steps |lambda_max| is re-measured and
-              dt lambda / sqrt(3) recorded (> 1: the task STOPS, recorded; dt is never changed silently);
-              checkpoints every 15 min + at each output time + on TERM (requeue); diagnostics every 0.1
+  rk3_s_<N>   N = 256, 512 (t 0 -> 8; rulings 23 Nov evening: validation at 512, no 1024): SSP-RK3
+              (integrators/baseline/rk3, stage by stage) on [u, rho c, rho c1] (the dye and a consistency scalar c1 = 1,
+              lk_dye), dt = Dt_out / ceil(Dt_out / h), h = 0.9 sqrt(3) / |lambda_max| at u(0) (Dt_out = 0.1, so 2, 4, 6,
+              8 are hit exactly); every 2000 steps |lambda_max| is re-measured and dt lambda / sqrt(3) recorded (> 1: the
+              task STOPS, recorded; dt is never changed silently); checkpoints every 15 min + at each output + on TERM
   rk3_h_<N>   N = 256, 512: the same with the STOCK HLLC flux (diagnostic only: attributes a P1 miss to the smooth flux)
-  herm_s_<N>  N = 256 (t 0 -> 8), 512 (t 0 -> 4): locked HERM (hermlocked FLAGS_LOCK6 on rhem3 preset g10p, the
-              production options: RULES_G7 + the hfa wiring warm_start off / fallback halves / substep_net off; sch.o
-              checked against a production locked-HERM run record, lk_valid.HERM_OPTS_SRC) via march3 start 'ramp1d', at
-              the task's RK3 step, no dye; snapshots at the output times.  No mid-run resume (a restart would add a start
-              ramp): an interrupted HERM task reruns from t = 0 (recorded)
+  herma_<N>   locked HERM at the RK3 task's step, t 0 -> 4, no dye: DATA ONLY (fallbacks, passes, cost: the acoustic
+              limit).  hermb_<N>: the same at h_RK3 / 4 (the reference step): GATED (lk_phys.PASS['H']).  Locked HERM =
+              hermlocked FLAGS_LOCK6 on rhem3 preset g10p with the production options (RULES_G7 + the hfa wiring
+              warm_start off / fallback halves / substep_net off), sch.o checked against a production locked-HERM run
+              record (HERM_OPTS_SRC), march3 start 'ramp1d'.  An interrupted HERM task reruns from t = 0 (recorded)
 Phases (RUN/done/phase_<p>.json):  stage (CPU) -> smoke (GPU, each task kind alone, 5 steps: peak, s/step, finite) ->
   runs (GPU pool) -> compare (CPU: P1-P4 + H, the verdict RUN/V_VERDICT.json, the deliverable) ; dry (laptop: plan, counts)
     python -B lk_valid.py stage|smoke|runs|compare|dry --out RUN       <jax py> -B lk_valid.py child --task T --out RUN
@@ -95,10 +95,13 @@ def _tasks():
     T = []
     for N in PH.GRIDS_V:
         T.append(dict(id="rk3_s_%d" % N, kind="rk3", flux="smooth", N=N, t_end=PH.T_END_V[N], dye=True))
-    for N in (256, 512):
+    for N in PH.GRIDS_V:
         T.append(dict(id="rk3_h_%d" % N, kind="rk3", flux="hllc", N=N, t_end=8.0, dye=True, diagnostic=True))
-    T.append(dict(id="herm_s_256", kind="herm", flux="smooth", N=256, t_end=8.0, dye=False))
-    T.append(dict(id="herm_s_512", kind="herm", flux="smooth", N=512, t_end=4.0, dye=False))
+    for N in PH.GRIDS_V:                     # (a) at the RK3 step: DATA ONLY; (b) at h_RK3 / 4: GATED (rulings)
+        T.append(dict(id="herma_%d" % N, kind="herm", flux="smooth", N=N, t_end=PH.T_END_HERM_V, dye=False, sub=1,
+                      gated=False))
+        T.append(dict(id="hermb_%d" % N, kind="herm", flux="smooth", N=N, t_end=PH.T_END_HERM_V, dye=False, sub=4,
+                      gated=True))
     return T
 
 
@@ -447,7 +450,7 @@ def child_herm(a, T, d):
     else:
         cx = LC.make_ctx(N, chi, flux="smooth")
     h = float(cx.S.h_rk3)
-    n_out = int(math.ceil(DT_OUT / h))
+    n_out = int(math.ceil(DT_OUT / h)) * int(T.get("sub", 1))      # (b): the RK3 task's step / 4
     dt = DT_OUT / n_out
     sch, prob = herm_scheme(cx)
     want = (rjson(os.path.join(a.out, "inputs", "herm_scheme_options.json"), {}) or {}).get("scheme_options")
@@ -688,14 +691,17 @@ def compare(a):
     p1 = []
     for t in crit_times(P["P1"]["times"]):
         r = row("rk3_s_%d" % G[-1], t)
-        lim = PH.FIG3["A1024"].get(int(t)) if abs(t - round(t)) < 1e-9 else None
+        it = int(round(t)) if abs(t - round(t)) < 1e-9 else None
+        lim = PH.P1_BAR.get(it) if it is not None else None
         lim = lim if lim is not None else float(os.environ.get("LK_TEST_P1_LIM", "nan"))
-        p1.append(dict(t=t, e=r and r.get("e_c"), A1024=lim, A2048=PH.FIG3["A2048"].get(int(t)),
+        p1.append(dict(t=t, e=r and r.get("e_c"), bar=lim, derivation=PH.P1_DERIVATION.get(it),
+                       context=dict(A1024=PH.FIG3["A1024"].get(it), A2048=PH.FIG3["A2048"].get(it),
+                                    D512=PH.FIG3["D512"].get(it), D1024=PH.FIG3["D1024"].get(it)),
                        ok=bool(r and r.get("e_c") is not None and r["e_c"] <= lim)))
     p2 = []
     for t in crit_times(P["P2"]["times"]):
         e = [(row("rk3_s_%d" % n, t) or {}).get("e_c") for n in G]
-        rat = [e[i] / e[i + 1] if (e[i] and e[i + 1]) else None for i in range(2)]
+        rat = [e[i] / e[i + 1] if (e[i] and e[i + 1]) else None for i in range(len(e) - 1)]
         p2.append(dict(t=t, e=e, ratios=rat, ok=all(x is not None and x >= 4.0 for x in rat)))
     p3 = []
     for t in crit_times(P["P3"]["times"]):
@@ -704,11 +710,18 @@ def compare(a):
         p3.append(dict(t=t, S=s, S_D2048=Sref.get(t), rel=(abs(s - Sref[t]) / Sref[t]) if (s and Sref.get(t)) else None,
                        ok=bool(s and Sref.get(t) and abs(s - Sref[t]) <= 0.01 * Sref[t])))
     p4 = [dict(task=r["task"], t=r["t"], sym=r.get("sym")) for r in rows if r["have"]]
-    hh = []
-    for N0, ts in P["H"]["times"].items():
-        N = int(N0) // k_
-        for t in crit_times(ts):
-            rh, r3 = row("herm_s_%d" % N, t), row("rk3_s_%d" % N, t)
+    hh, ha = [], []
+    for N in G:
+        ea = rjson(os.path.join(tdir(out, "herma_%d" % N), "end.json"), {}) or {}
+        eb = rjson(os.path.join(tdir(out, "hermb_%d" % N), "end.json"), {}) or {}
+        for nm, e_ in (("a (RK3 step, data only)", ea), ("b (h_RK3 / 4, gated)", eb)):
+            ha.append(dict(N=N, run=nm, status=e_.get("status"), steps=e_.get("n_records"),
+                           substep_fallbacks=e_.get("n_substep_fallback"), passes_total=e_.get("passes_total"),
+                           wall_s=e_.get("wall_s"),
+                           fallback_fraction=(e_["n_substep_fallback"] / max(1, e_["n_records"]))
+                           if e_.get("n_records") else None))
+        for t in crit_times(P["H"]["times"]):
+            rh, r3 = row("hermb_%d" % N, t), row("rk3_s_%d" % N, t)
             ok = False
             if rh and r3:
                 ok = all(abs(rh["e_%s" % k] - r3["e_%s" % k]) <= 0.01 * r3["e_%s" % k] and
@@ -717,7 +730,9 @@ def compare(a):
                            rk3={k: r3 and r3.get(k) for k in ("e_u", "e_w")}, ok=ok))
     verdict = dict(P1=dict(rows=p1, ok=all(x["ok"] for x in p1)), P2=dict(rows=p2, ok=all(x["ok"] for x in p2)),
                    P3=dict(rows=p3, ok=all(x["ok"] for x in p3)), P4=dict(rows=p4, ok=None, note="report only"),
-                   H=dict(rows=hh, ok=all(x["ok"] for x in hh)), criteria=P, fig3=PH.FIG3)
+                   H=dict(rows=hh, ok=all(x["ok"] for x in hh), herm_runs=ha,
+                          finding=[x for x in ha if x["run"].startswith("b") and (x["fallback_fraction"] or 0) > 0.5]),
+                   criteria=P, fig3=PH.FIG3)
     verdict["V_PASS"] = bool(verdict["P1"]["ok"] and verdict["P2"]["ok"] and verdict["P3"]["ok"] and verdict["H"]["ok"])
     wjson(os.path.join(out, "V_VERDICT.json"), verdict)
     deliver(a, rows, verdict)
@@ -725,6 +740,38 @@ def compare(a):
     say("V %s: P1 %s P2 %s P3 %s H %s" % ("PASSED" if verdict["V_PASS"] else "FAILED", verdict["P1"]["ok"],
                                            verdict["P2"]["ok"], verdict["P3"]["ok"], verdict["H"]["ok"]))
     return 0 if verdict["V_PASS"] else 5
+
+
+def readme_lines(verdict):
+    """the README: verdict, the criteria as fixed before the runs (lk_phys.PASS), the P1 bar derivation, the 512 error
+    next to the paper's Dedalus 512 / Athena 1024 / Athena 2048, the HERM runs"""
+    P = PH.PASS
+    L = ["# Lecoanet 2-D Kelvin-Helmholtz: phase V (validation gate)", "",
+         "Verdict: **%s**." % ("PASSED" if verdict.get("V_PASS") else "FAILED"), "",
+         "The case: Lecoanet et al. 2016 (MNRAS 455:4274), Re 1e5, uniform initial density, nu = chi = nu_dye = 2e-5, "
+         "mu = nu rho, K = chi rho, our grids 256 x 512 and 512 x 1024 (5 uniform cells in z). The reference: the "
+         "paper's Dedalus 2048 fields (Zenodo 5803759), sampled exactly at our cell centres.", "",
+         "## Pass criteria (fixed before any run)", ""]
+    for k in ("P1", "P2", "P3", "P4", "H"):
+        L.append("- **%s** %s: %s. Why: %s." % (k, P[k]["what"], P[k]["rule"], P[k]["why"]))
+    L += ["", "P1 bar = Athena 1024's error x (Athena 1024 / Athena 2048) at the same t (one doubling coarser at "
+              "Athena's own rate), from the digitised Fig. 3:", ""]
+    for t, d in sorted(PH.P1_DERIVATION.items()):
+        L.append("- t = %d: %s" % (t, d))
+    L += ["", "## Results", "", "| t | ours 512 | bar | Dedalus 512 | Athena 1024 | Athena 2048 | P1 |",
+          "|---|---|---|---|---|---|---|"]
+    f = lambda x: "-" if x is None else "%.2e" % x                             # noqa: E731
+    for r in (verdict.get("P1") or {}).get("rows", []):
+        c = r.get("context") or {}
+        L.append("| %g | %s | %s | %s | %s | %s | %s |" % (r["t"], f(r.get("e")), f(r.get("bar")), f(c.get("D512")),
+                                                          f(c.get("A1024")), f(c.get("A2048")), r["ok"]))
+    for k, w in (("P2", "error ratio 256 / 512 >= 4"), ("P3", "entropy within 1 %"), ("H", "locked HERM at h/4")):
+        L += ["", "%s (%s): %s" % (k, w, (verdict.get(k) or {}).get("ok"))]
+    L += ["", "HERM runs (a = at the RK3 step, data only; b = at h_RK3 / 4, gated): V_VERDICT.json H.herm_runs "
+              "(fallbacks, passes, wall); H.finding lists any (b) run that fell back on most steps.", "",
+          "Files: validation_rows.csv (every task x time: errors against the paper's reference in the paper's norm, "
+          "entropy, symmetry), V_VERDICT.json (every number), provenance.json, dye_N*_t*.png."]
+    return L
 
 
 def deliver(a, rows, verdict):
@@ -766,16 +813,7 @@ def deliver(a, rows, verdict):
                 plt.close(fig)
     except Exception as ex:  # noqa: BLE001
         wjson(os.path.join(dd, "plots_error.json"), dict(error=str(ex)))
-    lines = ["# Lecoanet 2-D Kelvin-Helmholtz: phase V (validation gate)", "",
-             "Verdict: **%s**." % ("PASSED" if verdict["V_PASS"] else "FAILED"), "",
-             "P1 (dye error at 1024 <= the paper's Athena 1024): %s" % verdict["P1"]["ok"],
-             "P2 (error falls >= 4x per doubling, t 2 and 4): %s" % verdict["P2"]["ok"],
-             "P3 (dye entropy within 1 %% of the paper's reference, t 2, 4, 6): %s" % verdict["P3"]["ok"],
-             "H (locked HERM's time error negligible against the spatial error): %s" % verdict["H"]["ok"],
-             "P4 (symmetry): report only, see V_VERDICT.json.", "",
-             "Files: validation_rows.csv (every task x time: errors against the paper's reference in the paper's norm, "
-             "entropy, symmetry), V_VERDICT.json (the four criteria and every number), provenance.json, dye_N*_t*.png.",
-             "The criteria were fixed before the runs (lk_phys.PASS)."]
+    lines = readme_lines(verdict)
     open(os.path.join(dd, "README.md"), "w").write("\n".join(lines) + "\n")
 
 
