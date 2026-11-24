@@ -367,14 +367,14 @@ def fd_spot(cfg, data, case, n_spot=5, out=None):
     pass (source FD_SRC_OLD) with THIS code's check on their stored u* (the case's live scheme from a 1-step lock6 march),
     against the stored value: bad if any differs by > 10x or crosses FD_OFF.  -> dict (and json at out)"""
     import numpy as np
-    import jax.numpy as jnp
-    import v2_ops3d as O
     import v2_train as T
     rows = [r for r in read_csv(os.path.join(data, "record_index.csv")) if r["case"] == case
             and r.get("fd_map_residual_source") == FD_SRC_OLD][:int(n_spot)]
     res = dict(case=case, n=len(rows), rows=[], bad=[])
     if rows:
-        sch = T.case_scheme(cfg, case, os.path.join(data, "fdspot", case))
+        sch = T.case_scheme(cfg, case, os.path.join(data, "fdspot", case))   # job 30227300: BEFORE any jax import
+        import jax.numpy as jnp
+        import v2_ops3d as O
         ops, C = O.Ops3D(sch), U.scheme_constants()
         for r in rows:
             z = np.load(os.path.join(data, r["step_file"]))
@@ -449,6 +449,8 @@ def gen(cfg, sel_dir, case, rung, data, out_root, census_csv, net_dir=None, rnd=
     net_sha = ""
     if net_dir:
         import random as _r
+        import v2_train as TR                            # job 30227300 class: loading the net imports jax, so the
+        TR.pre_jax_solver()                              # solver's s5_run chain is imported FIRST (its own order)
         import v2_net as VN
         import v2_passes as VP
         netv = VN.load(net_dir)

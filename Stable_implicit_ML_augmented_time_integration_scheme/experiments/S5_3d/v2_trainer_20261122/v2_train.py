@@ -122,8 +122,26 @@ def prep(a):
 
 
 # ------------------------------------------------------------------------------------------------ one worker
+def pre_jax_solver():
+    """import the solver's s5_run chain the way the lock6 run itself does (hl_driver.wire_case: code_paths, then ltj ->
+    sfc -> foc -> lowq -> hfa -> a3c -> c3d -> s5_run, which asserts jax is not yet imported and sets the XLA flags), so
+    jax may be imported afterwards (in-loop generation loads the net before the twin run).  No-op if already done;
+    refuses if jax came first (job 30227300)"""
+    if "s5_run" in sys.modules:
+        return
+    if "jax" in sys.modules:
+        raise RuntimeError("pre_jax_solver: jax already imported; the s5_run chain must come first (job 30227300)")
+    import hl_driver as D
+    D.code_paths()
+    import ltj  # noqa: F401
+
+
 def case_scheme(cfg, case, root):
-    """a live lock6 scheme of the case (1-step march through bn_lock_run, unchanged) -> sch"""
+    """a live lock6 scheme of the case (1-step march through bn_lock_run, unchanged) -> sch.  Call it BEFORE any jax
+    import in the process (s5_run asserts jax is not yet imported; job 30227300 C0 workers and B_fdspot died on it)"""
+    if "jax" in sys.modules:
+        raise RuntimeError("v2_train.case_scheme: jax already imported in this process; build the scheme before jax "
+                           "(s5_run's import-order assert, job 30227300)")
     import bn_aprime as BA
     BA.clean_parent_env()
     os.environ.update(BA.case_env(cfg, case))
@@ -187,11 +205,14 @@ def sample_order(n, seed, wid, ep):
 
 
 def worker(a, cfg):
-    import jax
-    import v2_net as VN
-    import v2_ops3d as O
     plan = json.load(open(os.path.join(a.out, "plan.json")))
     W = plan["workers"][a.wid]
+    sch = None
+    if os.environ.get("V2_TOY") != "1":                  # job 30227300: the lock6 case build imports s5_run, which
+        sch = case_scheme(cfg, W["case"], os.path.join(a.out, "casebuild", "w%d" % a.wid))   # asserts NO jax yet:
+    import jax                                           # build the scheme FIRST, then import jax (gen's order)
+    import v2_net as VN
+    import v2_ops3d as O
     sync = os.path.join(a.out, "sync")
     os.makedirs(sync, exist_ok=True)
     STOP[0] = os.path.join(a.out, "STOP.json")
@@ -202,7 +223,6 @@ def worker(a, cfg):
         import v2_toy as VT
         ops = VT.ops_of(VT.make(adv=20.0))
     else:
-        sch = case_scheme(cfg, W["case"], os.path.join(a.out, "casebuild", "w%d" % a.wid))
         ops = O.Ops3D(sch)
     C = U.scheme_constants()
     idx = {}
