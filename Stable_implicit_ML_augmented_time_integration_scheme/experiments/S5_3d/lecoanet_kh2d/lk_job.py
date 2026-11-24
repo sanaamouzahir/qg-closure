@@ -83,7 +83,8 @@ DECLARED = dict(
     herm_ladder=("locked HERM (Q5): hl_job10.LADDER_KH, then finer rungs x 1.4 beyond its finest while either norm of the "
                  "finest completed rung is above 5e-10, capped at N = 4 W; also stopped once that rung is within 5 x the "
                  "reference's own Richardson error in both norms (kc_tables' usable-target floor: finer rungs cannot be "
-                 "measured; laptop slab: the extension ran to the cap on a 4e-7 floor) (extension recorded per case: "
+                 "measured; laptop slab: the extension ran to the cap on a 4e-7 floor; ACCEPTED by main 23 Nov), the 4 W cap the "
+                 "outer bound; the stop that fired per case = stop_rule in the record (extension recorded per case: "
                  "runs/herm_lock6/<case>/herm_extension.json)"),
     comparator_search="RK3 / RK4 stability searches unchanged (cmp20_cmp, KH window rule) (Q7)")
 
@@ -415,6 +416,7 @@ def case_summary(out, lab):
     ext = rjson(os.path.join(p["runs"], ARM, lab, "herm_extension.json"), {}) or {}
     s["herm_extension"] = "; ".join("N %d rc %s" % (x["N"], x["rc"]) for x in ext.get("steps", [])) or "none"
     s["herm_extension_stop"] = ext.get("stop")
+    s["herm_extension_stop_rule"] = ext.get("stop_rule")
     wjson(os.path.join(out, "report", "%s_case.json" % lab), s)
     return s
 
@@ -729,24 +731,24 @@ def hermext(a, cfg):
         done_ = [(n,) + herm_err(out, c, n) for n in herm_rungs(out, c)]
         fin = [x for x in done_ if x[3] and x[1] is not None and x[2] is not None]
         if not fin:
-            rec.update(done=True, stop="no completed HERM rung: no extension")
+            rec.update(done=True, stop_rule="no_rung", stop="no completed HERM rung: no extension")
             break
         nmax = max(x[0] for x in done_)
         last = max(fin, key=lambda x: x[0])
         fl = case_summary(out, c)
         fr, fs = fl.get("floor_rel_l2"), fl.get("floor_scheme")
         if fr is not None and fs is not None and last[1] <= 5.0 * fr and last[2] <= 5.0 * fs:
-            rec.update(done=True, stop="at the reference floor: N %d errors (%.3g, %.3g) <= 5 x the reference's own "
+            rec.update(done=True, stop_rule="reference_floor_5x", stop="at the reference floor: N %d errors (%.3g, %.3g) <= 5 x the reference's own "
                                        "error (%.3g, %.3g) -- a finer rung cannot be measured" % (
                                            last[0], last[1], last[2], fr, fs))
             break
         if max(last[1], last[2]) <= HERM_EXT_STOP:
-            rec.update(done=True, stop="both norms <= %g at N %d (%.3g, %.3g)" % (HERM_EXT_STOP, last[0], last[1],
+            rec.update(done=True, stop_rule="target_5e-10", stop="both norms <= %g at N %d (%.3g, %.3g)" % (HERM_EXT_STOP, last[0], last[1],
                                                                                  last[2]))
             break
         N = int(math.ceil(HERM_EXT_FAC * nmax))
         if N > cap:
-            rec.update(done=True, stop="next N %d > cap 4 W = %d (finest completed N %d: %.3g, %.3g)" % (
+            rec.update(done=True, stop_rule="cap_4W", stop="next N %d > cap 4 W = %d (finest completed N %d: %.3g, %.3g)" % (
                 N, cap, last[0], last[1], last[2]))
             break
         tid = "herm__%s__N%04d" % (c, N)
@@ -759,7 +761,7 @@ def hermext(a, cfg):
                                  utc=time.strftime("%FT%TZ", time.gmtime())))
         wjson(ej, rec)
         if not herm_err(out, c, N)[2]:
-            rec.update(done=True, stop="rung N %d did not complete (rc %s): extension stopped, recorded" % (N, rc))
+            rec.update(done=True, stop_rule="rung_failed", stop="rung N %d did not complete (rc %s): extension stopped, recorded" % (N, rc))
             break
     wjson(ej, rec)
     say("hermext %s: %s" % (c, rec.get("stop")))
@@ -843,7 +845,7 @@ CASE_COLS = ("case", "lk_phys_label", "N", "Ny", "Nz", "cells", "dx", "dz_over_d
              "h_rk3", "W", "T_window", "lambda_max", "lambda_ac", "lambda_diff", "ratio_diff_over_ac", "spinup_steps",
              "smooth_flux_d", "ref_t0", "ref_T", "ref_self_convergence", "floor_rel_l2", "floor_scheme", "floor_rule",
              "setup_complete", "ref_complete", "rho_w_max_start", "rho_w_max_warmed", "herm_extension",
-             "herm_extension_stop")
+             "herm_extension_stop_rule", "herm_extension_stop")
 
 
 def lock_audit(out, cases):
