@@ -66,11 +66,11 @@ SMOKE_N, SMOKE_STEPS, CMP_SMOKE_STEPS = 160, 3, 6
 # RK3 / RK4 (Sanaa 24 Nov: no stability search, no ladder): the estimated stability step h_est = 0.9 x C / |lambda_max|
 # at t0 (the setup record's measurement, ljc's power iteration), C = the real-axis stability bound of the method: RK3
 # 2.51 (ljc.H_FAC's), RK4 2.785 (= 2.51 x cmp20_plan.DT_LIM_GUESS['rk4'] 1.11, the measured RK4 / RK3 limit ratio);
-# so h_est(RK3) = h_RK3 and h_est(RK4) = (2.785 / 2.51) h_RK3.  Runs at dt = 0.9 h_est, h_est / 2, h_est / 4 (N = ceil(T /
+# so h_est(RK3) = h_RK3 and h_est(RK4) = (2.785 / 2.51) h_RK3.  Runs at dt = 0.9 h_est and h_est / 2 (N = ceil(T /
 # dt)); if the 0.9 h_est run is not stable (cmp20_cmp.is_stable: completed, rel l2 <= 0.1; the NaN / growth guards
 # count as not stable) ONE fallback at 0.7 h_est, recorded; nothing else
 RK_C = {"rk3": 2.51, "rk4": 2.785}
-RK_FACS = (0.9, 0.5, 0.25)
+RK_FACS = (0.9, 0.5)                  # Sanaa 24 Nov: h_est / 4 dropped
 RK_FALLBACK = 0.7
 # HERM ladder extension (main's ruling 23 Nov, Q5): beyond the finest LADDER_KH rung, finer rungs N x 1.4 (ceil) while a
 # norm of the finest completed rung is above HERM_EXT_STOP (the RK ladders' cmp20_plan.FLOOR_STOP), capped at N = 4 W
@@ -107,7 +107,7 @@ DECLARED = dict(
                  "outer bound; the stop that fired per case = stop_rule in the record (extension recorded per case: "
                  "runs/herm_lock6/<case>/herm_extension.json)"),
     comparator_search=("RK3 / RK4 (Sanaa 24 Nov, supersedes Q7): NO stability search and no ladder -- each method at "
-                       "dt = 0.9 h_est, h_est / 2, h_est / 4 with h_est = 0.9 x C / |lambda_max| at t0 (C = 2.51 RK3, "
+                       "dt = 0.9 h_est and h_est / 2 (h_est / 4 dropped, Sanaa 24 Nov) with h_est = 0.9 x C / |lambda_max| at t0 (C = 2.51 RK3, "
                        "2.785 RK4); ONE fallback at 0.7 h_est only if the 0.9 h_est run is not stable; estimate, dts and "
                        "outcomes in rk_runs.csv"),
     herm_arms=("Sanaa 24 Nov: two locked-HERM arms on the same cases and rungs (the ladder + each case's extension "
