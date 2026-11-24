@@ -138,6 +138,16 @@ def lambda_max(ops, u, npower=NPOWER, seed=SEED):
     return lam
 
 
+def enable_x64():
+    """float64 everywhere (the e2_common rule): set BEFORE any array is made.  Job 30355373 (V_2): the smoke children
+    died on make_ctx's float64 assert -- the laptop wrapper exported JAX_ENABLE_X64=1, the ORCD job does not, and the
+    slab path imports jax before e2_common could switch it on.  Returns the jax module."""
+    import jax
+    jax.config.update("jax_enable_x64", True)
+    assert jax.config.read("jax_enable_x64"), "float64 required"
+    return jax
+
+
 def make_ctx(N, chi, u=None, t=0.0, h=None, mg=True, end_time=8.0, flux="smooth", flux_d=None):
     """the slab context at grid N (N x 2N x 5) and conduction chi; u None = the paper's initial condition at t = 0;
     h None = measured by the h_RK3 rule at u, else pinned (bit for bit).  flux 'smooth' (the sweep's f: sfc's smooth
@@ -146,9 +156,8 @@ def make_ctx(N, chi, u=None, t=0.0, h=None, mg=True, end_time=8.0, flux="smooth"
     assert flux in ("smooth", "hllc"), flux
     import ctx16
     ctx16._paths()
-    import jax
+    jax = enable_x64()
     import jax.numpy as jnp
-    assert jax.config.read("jax_enable_x64"), "float64 required"
     import lk_patch
     lk_patch.install_all(PH.NU, chi, mg=mg)
     import e6_scheme as S6

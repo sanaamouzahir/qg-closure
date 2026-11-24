@@ -302,6 +302,8 @@ def save_ckpt(np, d, U, t, k, meta):
 
 
 def child(a):
+    import lk_ctx
+    lk_ctx.enable_x64()                          # float64 before anything else (job 30355373)
     T = task_of(a.task)
     signal.signal(signal.SIGTERM, _term)
     d = tdir(a.out, T["id"]) if not a.smoke else os.path.join(a.out, "smoke", T["id"])
