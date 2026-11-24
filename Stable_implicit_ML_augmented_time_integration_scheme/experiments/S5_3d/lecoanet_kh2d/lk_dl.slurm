@@ -7,7 +7,8 @@
 #SBATCH --requeue
 #SBATCH -J lk_dl
 #SBATCH --open-mode=append
-# lk_dl.slurm -- CPU only, small: the paper's reference data (Zenodo 5803759, Re 1e5, drho 0, Dedalus 2048: 4 files of
+# lk_dl.slurm -- SUPERSEDED (Sanaa 23 Nov late: the download is lk_v.slurm's first phase; kept, not used).
+# Was: CPU only, small: the paper's reference data (Zenodo 5803759, Re 1e5, drho 0, Dedalus 2048: 4 files of
 # 1.51 GB) fetched into SCRATCH (never /orcd/pool, never the login node), md5-checked against the Zenodo record, their
 # HDF5 layout recorded, then reduced to our grids (lk_ref.py prep: exact Fourier sampling at our cell centres, S on the
 # native grid).  Resumable (curl -C -; each step skipped when its json says ok).  No afterok chain: phase V (lk_v.slurm)

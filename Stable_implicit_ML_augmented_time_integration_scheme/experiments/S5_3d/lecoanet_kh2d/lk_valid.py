@@ -11,8 +11,8 @@ Tasks (each a child process; packed on the card by the measured smoke peaks, <= 
               8 are hit exactly); every 2000 steps |lambda_max| is re-measured and dt lambda / sqrt(3) recorded (> 1: the
               task STOPS, recorded; dt is never changed silently); checkpoints every 15 min + at each output + on TERM
   rk3_h_<N>   N = 256, 512: the same with the STOCK HLLC flux (diagnostic only: attributes a P1 miss to the smooth flux)
-  herma_<N>   locked HERM at the RK3 task's step, t 0 -> 4, no dye: DATA ONLY (fallbacks, passes, cost: the acoustic
-              limit).  hermb_<N>: the same at h_RK3 / 4 (the reference step): GATED (lk_phys.PASS['H']).  Locked HERM =
+  (no HERM in V: Sanaa 23 Nov late.  The HERM child is kept for later use, never scheduled by V: herma_<N> / hermb_<N>
+              (LK_HERM_TASKS=1 only) = locked HERM at the RK3 step / at h_RK3 / 4.  Locked HERM =
               hermlocked FLAGS_LOCK6 on rhem3 preset g10p with the production options (RULES_G7 + the hfa wiring
               warm_start off / fallback halves / substep_net off), sch.o checked against a production locked-HERM run
               record (HERM_OPTS_SRC), march3 start 'ramp1d'.  An interrupted HERM task reruns from t = 0 (recorded)
@@ -97,16 +97,22 @@ def _tasks():
         T.append(dict(id="rk3_s_%d" % N, kind="rk3", flux="smooth", N=N, t_end=PH.T_END_V[N], dye=True))
     for N in PH.GRIDS_V:
         T.append(dict(id="rk3_h_%d" % N, kind="rk3", flux="hllc", N=N, t_end=8.0, dye=True, diagnostic=True))
-    for N in PH.GRIDS_V:                     # (a) at the RK3 step: DATA ONLY; (b) at h_RK3 / 4: GATED (rulings)
-        T.append(dict(id="herma_%d" % N, kind="herm", flux="smooth", N=N, t_end=PH.T_END_HERM_V, dye=False, sub=1,
-                      gated=False))
-        T.append(dict(id="hermb_%d" % N, kind="herm", flux="smooth", N=N, t_end=PH.T_END_HERM_V, dye=False, sub=4,
-                      gated=True))
+    return T                                 # Sanaa 23 Nov (late): no HERM task in V (herm_tasks: later use only)
+
+
+def herm_tasks():
+    """NOT scheduled by V (ruling): locked HERM at the RK3 step (sub 1) and at h_RK3 / 4 (sub 4), kept for later use;
+    child --task accepts them only with LK_HERM_TASKS=1"""
+    T = []
+    for N in PH.GRIDS_V:
+        T.append(dict(id="herma_%d" % N, kind="herm", flux="smooth", N=N, t_end=PH.T_END_HERM_V, dye=False, sub=1))
+        T.append(dict(id="hermb_%d" % N, kind="herm", flux="smooth", N=N, t_end=PH.T_END_HERM_V, dye=False, sub=4))
     return T
 
 
 def task_of(tid):
-    t = [x for x in tasks() if x["id"] == tid]
+    extra = herm_tasks() if os.environ.get("LK_HERM_TASKS") == "1" else []
+    t = [x for x in tasks() + extra if x["id"] == tid]
     if not t:
         raise SystemExit("lk_valid: unknown task %s" % tid)
     return t[0]
@@ -165,24 +171,42 @@ def herm_opts_record(src=HERM_OPTS_SRC):
     return None
 
 
+def reference(out):
+    """the paper's reference for this RUN: RUN/ref/D2048_dye_N256_N512.npz.  Absent -> reduced HERE (compute node,
+    offline) from main's local copies of the Zenodo files (env LK_ZENODO_DIR), each md5-checked against
+    lk_refdata.REF_MD5, with the independent direct-grid check (lk_refreduce); the npz sha256, the entropy values and
+    the checks are logged ONCE in RUN/checks/refdata.json and every later segment re-checks the npz against that pin"""
+    import lk_refdata as RD
+    log = os.path.join(out, "checks", "refdata.json")
+    pin = (rjson(log, {}) or {}).get("sha256")
+    if os.environ.get("LK_TEST_REFDATA"):
+        return RD.check()
+    c = RD.check(pin)
+    if c["ok"]:
+        return dict(c, reduced_now=False)
+    if pin:                                         # a logged pin and a changed / missing file: refuse, never redo
+        return dict(c, ok=False, why="the reference npz changed or vanished after its sha was logged (%s)" % log)
+    zdir = os.environ.get("LK_ZENODO_DIR")
+    if not zdir or not os.path.isdir(zdir):
+        return dict(ok=False, why="LK_ZENODO_DIR not set / not a folder (%r): main's local copies of the Zenodo "
+                                  "files are needed once" % zdir)
+    import lk_refreduce as RR
+    rec = RR.reduce_local(zdir, os.environ["LK_REFDATA_DIR"], RD.REF_MD5)
+    c = RD.check()
+    out_rec = dict(c, reduced_now=True, zenodo_dir=zdir, md5=rec.get("md5"),
+                   direct_checks={t: v["grids"] for t, v in rec.get("times", {}).items()}, direct_tol=RR.DIRECT_TOL,
+                   S=rec.get("S"), source="Zenodo 5803759 5_2048_1_<t>.h5 (Lecoanet et al. 2016), local copies")
+    if c["ok"]:
+        wjson(log, dict(out_rec, utc=time.strftime("%FT%TZ", time.gmtime()), job=os.environ.get("SLURM_JOB_ID")))
+    return out_rec
+
+
 def stage(a):
     out = a.out
-    ref = os.environ.get("LK_REF")
     res = dict(ok=True, why=[])
-    pj = rjson(os.path.join(ref or "", "prep.json"), {}) or {}
-    fj = rjson(os.path.join(ref or "", "fetch.json"), {}) or {}
-    if not (ref and fj.get("ok") and pj.get("ok")):
-        res["why"].append("reference data not fetched / prepared (LK_REF %s: fetch ok %s, prep ok %s): run lk_dl.slurm "
-                          "first" % (ref, fj.get("ok"), pj.get("ok")))
-    else:
-        bad = []
-        for t, rec in pj["times"].items():
-            for N, g in rec["grids"].items():
-                if int(N) in PH.GRIDS_V and (not os.path.isfile(g["path"]) or sha(g["path"]) != g["sha256"]):
-                    bad.append(g["path"])
-        if bad:
-            res["why"].append("prepared reference files changed / missing: %s" % bad)
-        res["reference"] = dict(prep_sha256=sha(os.path.join(ref, "prep.json")), fetch=fj.get("files"))
+    res["reference"] = reference(out)          # GIVEN to the job (main's local Zenodo copies), never downloaded
+    if not res["reference"]["ok"]:
+        res["why"].append("reference not available: %s" % {k: v for k, v in res["reference"].items() if k != "S"})
     man = os.environ.get("LK_SWEEP10_MANIFEST", SWEEP10_MANIFEST)
     rows = {}
     if os.path.isfile(man):
@@ -278,6 +302,8 @@ def save_ckpt(np, d, U, t, k, meta):
 
 
 def child(a):
+    import lk_ctx
+    lk_ctx.enable_x64()                          # float64 before anything else (job 30355373)
     T = task_of(a.task)
     signal.signal(signal.SIGTERM, _term)
     d = tdir(a.out, T["id"]) if not a.smoke else os.path.join(a.out, "smoke", T["id"])
@@ -617,10 +643,9 @@ def runs(a):
 
 # ------------------------------------------------------------------------------------------------ compare (CPU)
 def load_ref(N, t):
-    import numpy as np
-    p = os.path.join(os.environ["LK_REF"], "prep", "D2048_t%s_N%d.npz" % (snap_name(t)[6:-4], N))
-    z = np.load(p)
-    return {k: z[k] for k in z.files}
+    """the paper's D2048 dye at our cell centres, from the hardcoded tree file (lk_refdata; no network)"""
+    import lk_refdata as RD
+    return RD.load(N, t)
 
 
 def ours(out, tid, t):
@@ -667,7 +692,8 @@ def compare(a):
             if q is not None:
                 R = load_ref(N, t)
                 for k in ("u", "w", "rho"):
-                    r["e_%s" % k] = D.l2(np, q[k], R[k], dA)
+                    if k in R:
+                        r["e_%s" % k] = D.l2(np, q[k], R[k], dA)
                 if "c" in q:
                     r["e_c"] = D.l2(np, q["c"], R["c"], dA)
                     r["S"], r["c_min"], r["c_max"] = D.entropy(np, q["rho"], q["c"], dA)
@@ -679,8 +705,8 @@ def compare(a):
                         for k in ("u", "w", "rho"):
                             r["e_%s_vs_rk3" % k] = D.l2(np, q[k], q3[k], dA)
             rows.append(r)
-    pj = rjson(os.path.join(os.environ["LK_REF"], "prep.json"), {}) or {}
-    Sref = {float(t): v["S"] for t, v in pj.get("times", {}).items()}
+    import lk_refdata as RD
+    Sref = {float(t): RD.S_ref(t) for t in t_out() if RD.S_ref(t) is not None}
 
     def row(tid, t):
         x = [r for r in rows if r["task"] == tid and abs(r["t"] - t) < 1e-9]
@@ -710,35 +736,15 @@ def compare(a):
         p3.append(dict(t=t, S=s, S_D2048=Sref.get(t), rel=(abs(s - Sref[t]) / Sref[t]) if (s and Sref.get(t)) else None,
                        ok=bool(s and Sref.get(t) and abs(s - Sref[t]) <= 0.01 * Sref[t])))
     p4 = [dict(task=r["task"], t=r["t"], sym=r.get("sym")) for r in rows if r["have"]]
-    hh, ha = [], []
-    for N in G:
-        ea = rjson(os.path.join(tdir(out, "herma_%d" % N), "end.json"), {}) or {}
-        eb = rjson(os.path.join(tdir(out, "hermb_%d" % N), "end.json"), {}) or {}
-        for nm, e_ in (("a (RK3 step, data only)", ea), ("b (h_RK3 / 4, gated)", eb)):
-            ha.append(dict(N=N, run=nm, status=e_.get("status"), steps=e_.get("n_records"),
-                           substep_fallbacks=e_.get("n_substep_fallback"), passes_total=e_.get("passes_total"),
-                           wall_s=e_.get("wall_s"),
-                           fallback_fraction=(e_["n_substep_fallback"] / max(1, e_["n_records"]))
-                           if e_.get("n_records") else None))
-        for t in crit_times(P["H"]["times"]):
-            rh, r3 = row("hermb_%d" % N, t), row("rk3_s_%d" % N, t)
-            ok = False
-            if rh and r3:
-                ok = all(abs(rh["e_%s" % k] - r3["e_%s" % k]) <= 0.01 * r3["e_%s" % k] and
-                         rh["e_%s_vs_rk3" % k] <= 0.1 * r3["e_%s" % k] for k in ("u", "w"))
-            hh.append(dict(N=N, t=t, herm={k: rh and rh.get(k) for k in ("e_u", "e_w", "e_u_vs_rk3", "e_w_vs_rk3")},
-                           rk3={k: r3 and r3.get(k) for k in ("e_u", "e_w")}, ok=ok))
     verdict = dict(P1=dict(rows=p1, ok=all(x["ok"] for x in p1)), P2=dict(rows=p2, ok=all(x["ok"] for x in p2)),
                    P3=dict(rows=p3, ok=all(x["ok"] for x in p3)), P4=dict(rows=p4, ok=None, note="report only"),
-                   H=dict(rows=hh, ok=all(x["ok"] for x in hh), herm_runs=ha,
-                          finding=[x for x in ha if x["run"].startswith("b") and (x["fallback_fraction"] or 0) > 0.5]),
                    criteria=P, fig3=PH.FIG3)
-    verdict["V_PASS"] = bool(verdict["P1"]["ok"] and verdict["P2"]["ok"] and verdict["P3"]["ok"] and verdict["H"]["ok"])
+    verdict["V_PASS"] = bool(verdict["P1"]["ok"] and verdict["P2"]["ok"] and verdict["P3"]["ok"])
     wjson(os.path.join(out, "V_VERDICT.json"), verdict)
     deliver(a, rows, verdict)
     done(out, "compare", dict(ok=True, V_PASS=verdict["V_PASS"]))
-    say("V %s: P1 %s P2 %s P3 %s H %s" % ("PASSED" if verdict["V_PASS"] else "FAILED", verdict["P1"]["ok"],
-                                           verdict["P2"]["ok"], verdict["P3"]["ok"], verdict["H"]["ok"]))
+    say("V %s: P1 %s P2 %s P3 %s" % ("PASSED" if verdict["V_PASS"] else "FAILED", verdict["P1"]["ok"],
+                                      verdict["P2"]["ok"], verdict["P3"]["ok"]))
     return 0 if verdict["V_PASS"] else 5
 
 
@@ -752,7 +758,7 @@ def readme_lines(verdict):
          "mu = nu rho, K = chi rho, our grids 256 x 512 and 512 x 1024 (5 uniform cells in z). The reference: the "
          "paper's Dedalus 2048 fields (Zenodo 5803759), sampled exactly at our cell centres.", "",
          "## Pass criteria (fixed before any run)", ""]
-    for k in ("P1", "P2", "P3", "P4", "H"):
+    for k in ("P1", "P2", "P3", "P4"):
         L.append("- **%s** %s: %s. Why: %s." % (k, P[k]["what"], P[k]["rule"], P[k]["why"]))
     L += ["", "P1 bar = Athena 1024's error x (Athena 1024 / Athena 2048) at the same t (one doubling coarser at "
               "Athena's own rate), from the digitised Fig. 3:", ""]
@@ -765,10 +771,10 @@ def readme_lines(verdict):
         c = r.get("context") or {}
         L.append("| %g | %s | %s | %s | %s | %s | %s |" % (r["t"], f(r.get("e")), f(r.get("bar")), f(c.get("D512")),
                                                           f(c.get("A1024")), f(c.get("A2048")), r["ok"]))
-    for k, w in (("P2", "error ratio 256 / 512 >= 4"), ("P3", "entropy within 1 %"), ("H", "locked HERM at h/4")):
+    for k, w in (("P2", "error ratio 256 / 512 >= 4"), ("P3", "entropy within 1 %")):
         L += ["", "%s (%s): %s" % (k, w, (verdict.get(k) or {}).get("ok"))]
-    L += ["", "HERM runs (a = at the RK3 step, data only; b = at h_RK3 / 4, gated): V_VERDICT.json H.herm_runs "
-              "(fallbacks, passes, wall); H.finding lists any (b) run that fell back on most steps.", "",
+    L += ["", "No HERM in phase V (Sanaa, 23 Nov): V tests only that the code is correct; HERM runs only in the "
+              "conduction-dominated sweep cases.", "",
           "Files: validation_rows.csv (every task x time: errors against the paper's reference in the paper's norm, "
           "entropy, symmetry), V_VERDICT.json (every number), provenance.json, dye_N*_t*.png."]
     return L
@@ -844,7 +850,63 @@ def dry(a):
 PHASES = dict(stage=stage, smoke=smoke, runs=runs, compare=compare, dry=dry)
 
 
+NET = {"blocked": 0}
+
+
+def install_no_network():
+    """runtime guard (Sanaa 24 Nov: phase V makes no network call): every connect to a non-local address and every
+    name lookup of a non-local host in this process raises (counted in NET).  Local traffic stays allowed (AF_UNIX,
+    127.0.0.1 / ::1 / localhost / this host's own name), so the GPU runtime is not affected.  Installed for every
+    phase and every child before anything else runs."""
+    import socket
+    if NET.get("installed"):
+        return NET
+    local = {None, "", "localhost", "127.0.0.1", "::1", socket.gethostname()}
+    o_connect, o_connect_ex = socket.socket.connect, socket.socket.connect_ex
+    o_gai, o_cc = socket.getaddrinfo, socket.create_connection
+
+    def is_local(addr):
+        if isinstance(addr, (str, bytes)):                      # AF_UNIX path
+            return True
+        host = addr[0] if isinstance(addr, tuple) and addr else None
+        return host in local or (isinstance(host, str) and host.startswith("127."))
+
+    def refuse(what):
+        NET["blocked"] = NET.get("blocked", 0) + 1
+        raise RuntimeError("lk_valid: network access refused (%s); phase V is offline, the reference is hardcoded"
+                           % (what,))
+
+    def connect(self, addr):
+        if self.family == getattr(socket, "AF_UNIX", -1) or is_local(addr):
+            return o_connect(self, addr)
+        refuse(addr)
+
+    def connect_ex(self, addr):
+        if self.family == getattr(socket, "AF_UNIX", -1) or is_local(addr):
+            return o_connect_ex(self, addr)
+        refuse(addr)
+
+    def getaddrinfo(host, *a, **k):
+        if host in local or (isinstance(host, str) and host.startswith("127.")):
+            return o_gai(host, *a, **k)
+        refuse(host)
+
+    def create_connection(address, *a, **k):
+        if is_local(address):
+            return o_cc(address, *a, **k)
+        refuse(address)
+    socket.socket.connect, socket.socket.connect_ex = connect, connect_ex
+    socket.getaddrinfo, socket.create_connection = getaddrinfo, create_connection
+    NET.update(installed=True, blocked=0)
+    return NET
+
+
 def main(argv=None):
+    install_no_network()
+    if not os.environ.get("LK_TEST_REFDATA"):
+        _ap = [x for x in (argv if argv is not None else sys.argv[1:])]
+        if "--out" in _ap:
+            os.environ["LK_REFDATA_DIR"] = os.path.join(os.path.abspath(_ap[_ap.index("--out") + 1]), "ref")
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=tuple(PHASES) + ("child",))
     ap.add_argument("--out", required=True)

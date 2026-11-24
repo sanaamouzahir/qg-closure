@@ -1,30 +1,39 @@
 #!/bin/bash
-#SBATCH -p mit_normal_gpu
+#SBATCH -p mit_preemptable
 #SBATCH --gres=gpu:l40s:1
 #SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512
 #SBATCH -c 16
 #SBATCH --mem=160G
-#SBATCH --time=06:00:00
+#SBATCH --time=05:00:00
 #SBATCH --requeue
 #SBATCH --signal=B:USR1@600
 #SBATCH -J lk_V
 #SBATCH --open-mode=append
-# lk_v.slurm -- PHASE V of the Lecoanet 2-D KH lane (lk_valid.py): the hard validation gate.  ONE job, ONE L40S, the
-# independent runs as parallel processes (fractions from the smoke peaks, sum <= 0.9 card, <= 9 processes).  Resumable:
-# phases by RUN/done/phase_<p>.json, RK3 tasks by checkpoints (15 min + outputs + TERM), HERM tasks rerun from t 0.
-# USR1 (600 s before the limit) / TERM -> children checkpoint and stop, the job requeues itself.  No afterok chains.
-#   stage (CPU) -> smoke (each task alone, 5 steps) -> runs (pool) -> compare (CPU) -> RUN/V_VERDICT.json + deliverable
+# lk_v.slurm -- PHASE V of the Lecoanet 2-D KH lane (lk_valid.py): the hard validation gate, ONE job (Sanaa 23 Nov late):
+# mit_preemptable, ONE L40S, 3 h segments, requeue on.  No HERM in V (RK3 + dye at 256 / 512 to t 8, HLLC diagnostics).
+# The independent runs are parallel processes, each with XLA_PYTHON_CLIENT_PREALLOCATE=false and its own
+# XLA_PYTHON_CLIENT_MEM_FRACTION from the smoke peak (1.3 x peak + 512 MiB), sum <= 0.9 of the card, <= 9 processes.
+# Every phase resumes after preemption: phases by RUN/done/phase_<p>.json, the download by md5 (skip if present),
+# RK3 tasks by checkpoints (15 min + every output time + on TERM).  USR1 (600 s before the limit) / TERM (preemption)
+# -> children checkpoint and stop, the job requeues itself.  No afterok chains.
+#   stage (CPU) -> smoke (each task alone, 5 steps) -> runs (pool) -> compare (CPU) -> RUN/V_VERDICT.json
+# NO NETWORK (Sanaa 24 Nov): the reference is GIVEN to the job: main's local copies of the four Zenodo 5803759 files
+# (LK_ZENODO_DIR, put on scratch once from the login node); the stage phase md5-checks them against lk_refdata.REF_MD5,
+# reduces them offline on this node (lk_refreduce: exact sampling + the independent direct-grid check <= 1e-6) and logs
+# the npz sha256 + entropy values in RUN/checks/refdata.json; later segments re-check the pin.  lk_valid refuses every
+# non-local socket (job 30261555 died in 70 s at the old Zenodo probe: compute node1704 cannot reach zenodo.org).
 # compare exits 0 = V PASSED, 5 = V FAILED (the sweep job then refuses to start).
 # Header / stop path / pool trace / L40S + GPU smoke = kc_job.slurm's.  Env (sbatch --export): RUN (a NEW scratch
-# folder), S5_CODE_ROOT (the deployed tree), LK_TREE (its full commit), LK_REF (lk_dl.slurm's folder, prep.json ok).
+# folder), S5_CODE_ROOT (the deployed tree), LK_TREE (its full commit), LK_ZENODO_DIR (the local Zenodo copies).
 set -u
 echo "== lk_V START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
-: "${RUN:?}" "${S5_CODE_ROOT:?}" "${LK_TREE:?}" "${LK_REF:?}"
+: "${RUN:?}" "${S5_CODE_ROOT:?}" "${LK_TREE:?}"
 K=$S5_CODE_ROOT/experiments/S5_3d/lecoanet_kh2d
 W=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/wp16
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
-export LK_TREE LK_REF
+export LK_TREE LK_ZENODO_DIR=${LK_ZENODO_DIR:-}
+unset LK_REF LK_TEST_REFDATA
 export IL2_ROOT=/orcd/scratch/orcd/010/sanaamz/inloop1/round2
 export IL_DATA_ROOT=$RUN/il_data
 mkdir -p $RUN/done $RUN/log $RUN/checks
@@ -53,7 +62,6 @@ unset IL_FAULT_LOG IL_FAULT_EVERY                       # watchdog OFF (17 Nov i
 export PYTHONFAULTHANDLER=1
 echo "lk_V tree $LK_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} $(date)" >> $RUN/log/provenance.txt
 $PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --maxdepth 3 || { echo "== STOP: pool"; exit 2; }
-case "$LK_REF" in /orcd/pool*) echo "== STOP: LK_REF on the pool"; exit 2 ;; esac
 nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee $RUN/log/gpu_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt | grep -q L40S \
     || { echo "== STOP: no L40S"; exit 3; }
 XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.05 $PY -B $W/wp_smoke.py || { echo "== STOP: GPU smoke"; exit 3; }

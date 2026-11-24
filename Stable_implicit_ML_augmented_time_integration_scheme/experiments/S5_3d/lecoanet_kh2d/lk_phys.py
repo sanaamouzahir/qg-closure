@@ -79,15 +79,10 @@ PASS = dict(
             why="the paper's Fig. 4: A1024, A2048, D1024, D2048 indistinguishable (< the 0.003 line width on a 0.35 "
                 "axis, ~1 %)"),
     P4=dict(what="reflect-and-shift symmetry error |q(x, y) - S q(x + 1/2, 2 - y)| / |q| (u_y odd, rest even)",
-            rule="REPORT ONLY", why="the paper's fidelity check (sec 2.2)"),
-    H=dict(what="locked HERM, no dye, 256 and 512 to t = 4: (a) at the RK3 step -- DATA ONLY (fallback counts, passes, "
-                "cost; the acoustic-limit behaviour); (b) at h_RK3 / 4 (the reference step) -- GATED",
-           grids=(256, 512), times=(2.0, 4.0),
-           rule="(b): for u and v, e(HERM_b, RK3) <= 0.1 e(RK3, D2048) and |e(HERM_b, D2048) - e(RK3, D2048)| <= "
-                "0.01 e(RK3, D2048), RK3 = our RK3 run at the RK3 step on the same grid; a (b) run that falls back on "
-                "most steps is REPORTED as a finding and does not by itself fail V",
-           why="the time-integration error must be negligible against the spatial error the paper comparison "
-               "measures (the time-integration comparison itself is always against our own temporal reference)"))
+            rule="REPORT ONLY", why="the paper's fidelity check (sec 2.2)"))
+
+# Sanaa 23 Nov (late): NO HERM in phase V (V tests only that the code is correct); HERM runs only in the conduction-
+# dominated sweep cases.  lk_valid keeps its HERM child (kind "herm") for later use; V never schedules it.
 
 
 def dx_of(N):
