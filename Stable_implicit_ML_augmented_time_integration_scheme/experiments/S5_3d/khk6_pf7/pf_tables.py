@@ -43,14 +43,14 @@ def plan_cases():
     return {c: dict(W=KJ.W_PIN[c], kappa0=KJ.KAPPA[c]) for c in KJ.CASES}
 
 
-def rows_of(csv_path, method, source):
+def rows_of(csv_path, method, source, cases=None):
     """kc_tables.herm_rows on one priced runs_by_rung.csv (staged into a temp RUN layout), + the fallback count"""
     tmp = tempfile.mkdtemp(prefix="pf_rows_")
     try:
         d = os.path.join(tmp, "inputs", "herm")
         os.makedirs(d)
         shutil.copyfile(csv_path, os.path.join(d, "runs_by_rung.csv"))
-        rows = KT.herm_rows(tmp, dict(cases=plan_cases()))
+        rows = KT.herm_rows(tmp, dict(cases=cases or plan_cases()))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     raw = {(r["case_code"], int(float(r["N"]))): r for r in KT.rcsv(csv_path)}
@@ -99,7 +99,8 @@ def read_cmp(path):
     """{(case, method, norm, target): cost} of the comparator delivery's cost_at_targets.csv"""
     out = {}
     for r in KT.rcsv(path):
-        out[(r["case_code"], r["method"], r["norm"], float(r["target"]))] = (fnum(r["cost"]), r.get("set_by"))
+        c = r.get("case_code") or r["case"]                 # khk6 delivery: case_code; cmp20 report: case
+        out[(c, r["method"], r["norm"], float(r["target"]))] = (fnum(r["cost"]), r.get("set_by"))
     return out
 
 
@@ -107,20 +108,26 @@ def ratio(a, b):
     return (a / b) if (a is not None and b) else None
 
 
-def build(locked_csv, variant_csv, cmp_csv, plan=None):
-    L = rows_of(locked_csv, LOCKED, "locked")
-    V = rows_of(variant_csv, PF.LABEL, "variant")
+def build(locked_csv, variant_csv, cmp_csv, plan=None, cases=None, label=None):
+    """cases: {case: dict(W, kappa0)} (default: the six KH conductions); label: the variant's method label.  The
+    locked-envelope reproduction check runs where the comparator table carries HERM (locked) cells (the khk6 delivery);
+    where it has none (cmp20's report) the cell is recorded as not checked here (None)"""
+    cases = cases or plan_cases()
+    L = rows_of(locked_csv, LOCKED, "locked", cases)
+    V = rows_of(variant_csv, label or PF.LABEL, "variant", cases)
     C = read_cmp(cmp_csv)
+    has_locked = any(k[1] == LOCKED for k in C)
     ctl = {(r["case"], int(r["N"])): bool(r["control"]) for r in (plan or {}).get("runs", [])}
     runs, env, rat, bad_repro, mono = [], [], [], [], []
-    for c in KJ.CASES:
+    for c in cases:
+        kap, Wc = cases[c]["kappa0"], cases[c]["W"]
         lc = [r for r in L if r["case_code"] == c]
         vc = [r for r in V if r["case_code"] == c]
         lmap = {int(r["N"]): r for r in lc}
         for v in sorted(vc, key=lambda r: int(r["N"])):
             n = int(v["N"])
             lo = lmap.get(n, {})
-            runs.append(dict(case_code=c, kappa0=KJ.KAPPA[c], N=n, dt=v.get("dt"), control=ctl.get((c, n)),
+            runs.append(dict(case_code=c, kappa0=kap, N=n, dt=v.get("dt"), control=ctl.get((c, n)),
                              locked_completed=lo.get("completed"), locked_steps_fell_back=lo.get("steps_fell_back"),
                              locked_passes=lo.get("passes_total"), locked_cost=lo.get("cost"),
                              locked_err_rel_l2=lo.get("eps_rel_l2"), locked_err_scheme=lo.get("eps_scheme"),
@@ -139,16 +146,18 @@ def build(locked_csv, variant_csv, cmp_csv, plan=None):
                 want = C.get((c, LOCKED, enm, t), (None, None))[0]
                 rep = (cl is None and want is None) or (cl is not None and want is not None and
                                                         abs(cl - want) <= 1e-9 * max(1.0, abs(want)))
-                if not rep:
+                if not has_locked:
+                    rep = None
+                elif not rep:
                     bad_repro.append(dict(case=c, norm=enm, target=t, recomputed=cl, delivered=want))
                 if cn is not None and prev is not None and cn < prev - 1e-9 * prev:
                     mono.append(dict(case=c, norm=enm, target=t, cost=cn, looser=prev))
                 prev = cn if cn is not None else prev
-                env.append(dict(case_code=c, kappa0=KJ.KAPPA[c], norm=enm, target=t, cost_locked=cl,
+                env.append(dict(case_code=c, kappa0=kap, norm=enm, target=t, cost_locked=cl,
                                 set_by_locked="locked " + str(bl) if bl else "", how_locked=hl, cost_new=cn,
                                 set_by_new=source_of(bn, ns), how_new=hn,
                                 new_over_locked=ratio(cn, cl), locked_reproduces_delivery=rep))
-                r = dict(case_code=c, kappa0=KJ.KAPPA[c], W=KJ.W_PIN[c], norm=enm, target=t, HERM_locked=cl, HERM_new=cn,
+                r = dict(case_code=c, kappa0=kap, W=Wc, norm=enm, target=t, HERM_locked=cl, HERM_new=cn,
                          HERM_new_set_by=source_of(bn, ns))
                 for m in COMPS:
                     cc = C.get((c, m, enm, t), (None, None))[0]
@@ -157,7 +166,7 @@ def build(locked_csv, variant_csv, cmp_csv, plan=None):
                     r["%s_over_HERM_new" % m] = ratio(cc, cn)
                 rat.append(r)
     checks = dict(
-        locked_envelope_reproduces_delivery=dict(ok=not bad_repro, bad=bad_repro, rule=(
+        locked_envelope_reproduces_delivery=dict(ok=(not bad_repro) if has_locked else None, bad=bad_repro, rule=(
             "cost_at over ALL locked rows == the comparator delivery's HERM (locked) cell (rel 1e-9), every case x norm "
             "x target")),
         new_envelope_monotone=dict(ok=not mono, bad=mono, rule="the new envelope cost never decreases as the target "
@@ -187,13 +196,15 @@ def f2(x):
 
 
 def readme(runs, env, rat, checks, prov):
-    L = ["# Six KH conductions: HERM with the piece floor at 1e-7 instead of 3e-10 (%s)" % prov["date"], "",
+    L = [prov.get("title") or "# Six KH conductions: HERM with the piece floor at 1e-7 instead of 3e-10 (%s)" % prov["date"],
+         "",
          "This is NOT the locked HERM. It is the lock with ONE change: a fallback piece now stops when its update is "
          "below 1e-7 (1 + |u|) instead of 3e-10 (1 + |u|). Everything else is the lock: quintic predictor, exit rule with "
          "B = 19 on full steps, start tolerance 3e-10, full-step floor 3e-10, theta 0.1, pass cap 60, halving down to dt/32.",
          "", "## What ran",
          "- One ORCD GPU job (%s), run folder %s, code %s." % (prov.get("job"), prov.get("run"), prov.get("tree")),
-         "- Same six cases, same references, same windows, same norms and the same per-case cost tables as the locked runs.",
+         prov.get("cases_line") or "- Same six cases, same references, same windows, same norms and the same per-case "
+                                    "cost tables as the locked runs.",
          "- Rungs: every rung where the locked run fell back at least once or did not complete, plus the next two finer "
          "rungs. The finer rungs take no fallback piece, so they must equal the locked runs exactly (identity controls).",
          "- %d runs; %d completed." % (len(runs), sum(1 for r in runs if r["variant_completed"])), "",

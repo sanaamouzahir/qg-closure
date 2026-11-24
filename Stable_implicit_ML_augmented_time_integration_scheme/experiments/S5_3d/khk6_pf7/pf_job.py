@@ -97,12 +97,13 @@ def read_locked(path):
         return {(r["case_code"], int(float(r["N"]))): r for r in csv.DictReader(fh)}
 
 
-def plan_from_locked(locked):
+def plan_from_locked(locked, cases=None, kappa=None):
     """per case: every ladder rung up to the finest rung whose locked run fell back on any step or did not complete, plus
     the next N_CONTROLS_FINER finer rungs.  control = the locked run completed with 0 fallback steps (no piece taken, so
     the variant must reproduce it exactly); every other planned run is a 'variant' run."""
-    runs, cases = [], {}
-    for c in CASES:
+    runs, cases_out = [], {}
+    kappa = kappa or KJ.KAPPA
+    for c in (cases or CASES):
         lad = sorted(n for (cc, n) in locked if cc == c)
         def fb(n):                                                              # noqa: E306
             r = locked[(c, n)]
@@ -118,11 +119,11 @@ def plan_from_locked(locked):
                              locked_steps_fell_back=int(float(r.get("steps_fell_back") or 0)),
                              locked_passes=int(float(r.get("passes_total") or 0)),
                              locked_cost=KJ_f(r.get("cost_feq"))))
-        cases[c] = dict(kappa0=KJ.KAPPA[c], ladder=lad, n_max_fallback=nmax, finer_controls=finer, n_runs=len(sel))
+        cases_out[c] = dict(kappa0=kappa[c], ladder=lad, n_max_fallback=nmax, finer_controls=finer, n_runs=len(sel))
     return dict(label=PF.LABEL, piece_floor=PF.PIECE_FLOOR_PF, rule=(
         "per case: every ladder rung up to the finest rung whose LOCKED run fell back on any step or did not complete, + "
         "the next %d finer rungs; control = locked run completed with 0 fallback steps (no piece: must reproduce the "
-        "locked row exactly)" % N_CONTROLS_FINER), cases=cases, runs=runs,
+        "locked row exactly)" % N_CONTROLS_FINER), cases=cases_out, runs=runs,
         n_runs=len(runs), n_controls=sum(1 for r in runs if r["control"]))
 
 

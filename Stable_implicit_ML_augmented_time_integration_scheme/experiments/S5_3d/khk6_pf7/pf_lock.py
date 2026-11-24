@@ -112,6 +112,7 @@ def patch_lock_install(floor=PIECE_FLOOR_PF):
             raise
         STATE["n_built"] += 1
         STATE["records"].append(rec)
+        STATE["last"] = s                    # the live scheme (post-run live-settings record, record only)
         return s
     install._pf_wrapped = True
     install._pf_floor = float(floor)
