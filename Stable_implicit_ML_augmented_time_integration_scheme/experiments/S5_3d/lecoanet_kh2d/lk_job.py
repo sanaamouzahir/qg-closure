@@ -834,6 +834,8 @@ def price(a, cfg):
         J10.ARMS10 = (ARM,)
         return J8, J10
     BP.wire = wire
+    pk = LKC.slab_price_keys(a.grid)                 # hl_v2price / wp_report state-length keys for the slab
+    wjson(os.path.join(P(a.out)["checks"], "price_keys.json"), pk)
     hl = os.path.join(a.out, "price_hl")
     rc = BP.main(["all", "--run", a.out, "--hl", hl])
     done_phase(a.out, "price", dict(ok=(rc == 0), rc=rc))
@@ -883,6 +885,7 @@ def deliver(a, cfg):
         KJ.copy_checked(priced, os.path.join(out, "inputs", "herm", "runs_by_rung.csv"))
     wjson(os.path.join(p["checks"], "herm_lock_audit.json"), lock_audit(out, cases))
     chis = {c: v["chi"] for c, v in plan["cases"].items()}
+    LKC.slab_price_keys(a.grid)                      # the comparator pricing (cmp20_price -> wp_report) too
     w0 = KT.words
     KT.words = lambda c, plan_=None: "slab %d, chi %r" % (int(a.grid), chis.get(c))
     KT.HERM_SOURCE = "this job's locked HERM runs (bn_lock_run), priced by hl_price10i (price_hl/khk_priced)"

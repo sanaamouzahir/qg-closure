@@ -351,6 +351,23 @@ def install_hooks():
         sys.meta_path.insert(0, _PostHook())
 
 
+def slab_price_keys(N):
+    """the V2 pricers' state-size keys on the slab: hl_v2price.AXPY_N / NORM_N and wp_report's ALIAS / BOOKKEEPING name
+    the 64^3 state length (5 x 64^3 = 1310720) as constants; the slab's state has 5 x N x 2N x 5 entries.  The slab key is
+    set (hl_v2price) / ADDED beside the cube's (wp_report), in this process only; returns the record"""
+    n = 5 * int(N) * 2 * int(N) * PH.NZ
+    out = dict(n=n, rule="state-length keys axpy[n=%d] / norm[n=%d] (5 x N x 2N x 5) in place of the 64^3 ones" % (n, n))
+    import hl_v2price as V
+    out["hl_v2price_before"] = (V.AXPY_N, V.NORM_N)
+    V.AXPY_N, V.NORM_N = "axpy[n=%d]" % n, "norm[n=%d]" % n
+    import wp_report as WR
+    WR.ALIAS = dict(WR.ALIAS, **{"fdnorm[n=%d]" % n: "norm[n=%d]" % n})
+    if "norm[n=%d]" % n not in WR.BOOKKEEPING:
+        WR.BOOKKEEPING = tuple(WR.BOOKKEEPING) + ("norm[n=%d]" % n,)
+    STATE["price_keys"] = out
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ identity records
 def record_identity(cx):
     import lk_patch as LP

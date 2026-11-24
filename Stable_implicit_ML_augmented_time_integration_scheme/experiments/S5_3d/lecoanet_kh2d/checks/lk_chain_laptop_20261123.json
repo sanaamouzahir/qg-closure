@@ -16,8 +16,9 @@
   "smoke (rerun after the fixes)": "ok: HERM rung, RK3, RK4, ARK3, ARK4 short runs, dry ARK table; laptop nproc 1",
   "HERM ladder (N 6, 8) + extension": "N 6 failed (dt 6.7 h_RK3, recorded); N 8 ok; extension 12, 17, 24, 34, 48, 68, 96, 135 all ok, errors flat at 4e-7 rel l2 = the toy reference's own floor -> ran to the cap 4 W; the reference-floor stop was then added (unit-tested)",
   "comparators": "RK3 search N_s 36 + band + ladder (to N 81, 3.1e-6); RK4 N_s 33 .. 75 (5.2e-7); ARK3 N 63 ok 5.5e-7; ARK4 N 19 ok 5.6e-6",
-  "ARK price table (cmptable)": "NOT VERIFIED: stopped by the host for laptop memory pressure (2nd time); not restarted",
-  "pricing (hl_price10i / kb) and delivery": "NOT VERIFIED (follow the ARK table)"
+  "ARK price table (cmptable)": "ok (families ark3@N63, ark4@N19), run alone under the host-memory guard",
+  "pricing (hl_price10i + hl_price10kb)": "first try: dry matcher FAILED on all 9 runs, KeyError norm[n=1310720] = hl_v2price's 64^3 state-length constants; fixed by lk_chain.slab_price_keys (n = 5 x N x 2N x 5); then 9/9 matched, ld13 OK, kbar OK, cross-checks 1 and 2 exact, per-solve / mean-count ratio 0.972 .. 1.015",
+  "delivery": "ok: 28 run rows, 8 target rows, 40 envelope cells; checks all ok (RK cost per step, ARK solves check, comparators priced, envelope monotone, HERM lock audit 10/10, slab identity 26 records across HERM / RK3 / RK4 / ARK3 / ARK4 / build identical, HERM priced)"
  },
  "pure tests": "test_lk_chain.py 8/8 ok (incl. norm weights equal for rho_w 0 vs 1e-15; chi subset; HERM extension stops)"
 }
