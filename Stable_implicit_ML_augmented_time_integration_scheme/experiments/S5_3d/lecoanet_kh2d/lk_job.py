@@ -66,6 +66,17 @@ SMOKE_N, SMOKE_STEPS, CMP_SMOKE_STEPS = 160, 3, 6
 # HERM ladder extension (main's ruling 23 Nov, Q5): beyond the finest LADDER_KH rung, finer rungs N x 1.4 (ceil) while a
 # norm of the finest completed rung is above HERM_EXT_STOP (the RK ladders' cmp20_plan.FLOOR_STOP), capped at N = 4 W
 HERM_EXT_FAC, HERM_EXT_STOP, HERM_EXT_CAP_W = 1.4, 5e-10, 4
+# Sanaa 24 Nov (final): a second HERM arm, the exit rule OFF (lk_herm_arm.py), on the SAME cases / rungs; no HERMES
+EXTRA_ARMS = ("herm_lock6_noexit",)
+ARM_LABEL = {"herm_lock6": "HERM locked (exit rule on)", "herm_lock6_noexit": "HERM locked (exit rule off)"}
+ALL_ARMS = ("herm_lock6",) + EXTRA_ARMS
+EXTRA_RUN = os.path.join(HERE, "lk_herm_arm.py")
+# every completed run of every arm stores these (sweep10 / khk6_1's files), non-empty (deliver check run_storage)
+STORE_ALL = ("passes.csv", "pieces.csv", "steps.csv", "solves.csv", "solves_k.csv", "solves_k_check.json", "row.json",
+             "summary.json", "errors.csv", "hl_records/hl_rec.json", "hl_records/passes.csv", "hl_records/pieces.csv",
+             "hl_records/steps.csv", "hl_records/runs.csv", "hl_records/start.csv", "hl_records/ledger_by_step.json")
+STORE_ARM = {"herm_lock6": ("bn_lock.json", "bn_herm.json", "bn_scalars.csv"),
+             "herm_lock6_noexit": ("bn_lock.json", "bn_herm.json", "bn_scalars.csv")}
 DECLARED = dict(
     scheme_norm=("slab rule (main's ruling 23 Nov, Q1): the scheme norm treats the z momentum as a ZERO field (scale 1, "
                  "e6_scheme.Norm's own rule for s = 0) -- it is zero by symmetry on the z-uniform slab but carries "
@@ -86,7 +97,12 @@ DECLARED = dict(
                  "measured; laptop slab: the extension ran to the cap on a 4e-7 floor; ACCEPTED by main 23 Nov), the 4 W cap the "
                  "outer bound; the stop that fired per case = stop_rule in the record (extension recorded per case: "
                  "runs/herm_lock6/<case>/herm_extension.json)"),
-    comparator_search="RK3 / RK4 stability searches unchanged (cmp20_cmp, KH window rule) (Q7)")
+    comparator_search="RK3 / RK4 stability searches unchanged (cmp20_cmp, KH window rule) (Q7)",
+    herm_arms=("Sanaa 24 Nov: two locked-HERM arms on the same cases and rungs (the ladder + each case's extension "
+               "rungs, decided by the exit-rule-on arm): 'HERM locked (exit rule on)' = herm_lock6 through bn_lock_run; "
+               "'HERM locked (exit rule off)' = the lock6 flags with ONLY exit_rule false, through the same path "
+               "(lk_herm_arm.py: hl_job10.run_cs, the same recorder / guard / records).  No HERMES arm (a new HERMES "
+               "will be retrained separately).  Comparators RK3 / RK4 / ARK3 / ARK4 unchanged (ARK solve tol 1e-12)"))
 
 # ARK ladders (cmp20_plan's KH rule transferred, see ark_ladder): the KH six's least heat-dominated case (kappa0 0.006)
 # spans dt = 10.2 .. 0.6 h_RK3 (ARK3) and 15.7 .. 2.0 h_RK3 (ARK4) in 6 geometric rungs; on the slab the same span is
@@ -336,6 +352,27 @@ def failed_tasks(out, skip_prefix=("smoke_",), tasks=()):
 def herm_dir(out, case, N, smoke=False):
     return os.path.join(P(out)["runs"] if not smoke else P(out)["smoke"], ARM, case, "N%04d" % int(N),
                         "plain" + ("_smoke" if smoke else ""))
+
+
+def arm_dir(out, arm, case, N, smoke=False):
+    if arm == "herm_lock6":
+        return herm_dir(out, case, N, smoke)
+    root = P(out)["runs"] if not smoke else P(out)["smoke"]
+    return os.path.join(root, arm, case, "N%04d" % int(N), "plain" + ("_smoke" if smoke else ""))
+
+
+def extra_env(out, tid):
+    return case_env(out, tid)
+
+
+def extra_cmd(out, arm, case, N, root, max_steps=None, cfgp=CONFIG):
+    assert arm == "herm_lock6_noexit", arm
+    return entry(EXTRA_RUN, "run", "--config", cfgp, "--case", case, "--N", int(N), "--out-root", root,
+                 *(["--max-steps", int(max_steps)] if max_steps else []))
+
+
+def arm_done(d):
+    return os.path.isfile(os.path.join(d, "summary.json")) and os.path.isfile(os.path.join(d, "bn_lock.json"))
 
 
 def herm_cmd(cfg, out, case, N, root, max_steps=None):
@@ -624,9 +661,13 @@ def plan_phase(a, cfg):
                         tasks=[dict(id="herm__%s__N%04d" % (c, n), case=c, N=n,
                                     est_wall_s=min(n, 10 ** 9) * RK3_S_PER_CELL * LKC.cells_of(c) * STEP_X["herm"])
                                for c in sorted(info) for n in herm_ladder()])
+    plan["herm_extra"] = dict(arms=list(EXTRA_ARMS), labels=ARM_LABEL,
+                              tasks=[dict(id="%s__%s__N%04d" % (arm, c, n), arm=arm, case=c, N=n,
+                                          est_wall_s=n * RK3_S_PER_CELL * LKC.cells_of(c) * STEP_X["herm"])
+                                     for arm in EXTRA_ARMS for c in sorted(info) for n in herm_ladder()])
     wjson(P(a.out)["plan"], plan)
-    say("plan: %d comparator tasks + %d HERM runs over %d cases" % (len(plan["tasks"]), len(plan["herm"]["tasks"]),
-                                                                    len(info)))
+    say("plan: %d comparator tasks + %d HERM (exit on) + %d HERM (exit off) runs over %d cases" % (
+        len(plan["tasks"]), len(plan["herm"]["tasks"]), len(plan["herm_extra"]["tasks"]), len(info)))
     done_phase(a.out, "plan", dict(ok=bool(info), n_tasks=len(plan["tasks"]), n_herm=len(plan["herm"]["tasks"])))
     return 0 if info else 4
 
@@ -675,6 +716,25 @@ def smoke(a, cfg):
         if r.get("peak_bytes"):
             peaks.append(int(r["peak_bytes"]))
     res["herm_pool_rc"] = rc
+    res["herm_extra"] = {}
+    stiff_c = max(plan["cases"], key=lambda c: plan["cases"][c]["chi"])
+    for arm in EXTRA_ARMS:
+        tid = "smoke_%s_%s" % (arm, stiff_c)
+        d = arm_dir(a.out, arm, stiff_c, SMOKE_N, smoke=True)
+        e = dict(os.environ, **extra_env(a.out, tid))
+        e.update(XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION=repr(ALONE_CAP),
+                 BN_KHK_FRESH_DIR=d)
+        if not arm_done(d):
+            with open(os.path.join(a.out, "log", tid + ".log"), "a") as lf:
+                subprocess.call(extra_cmd(a.out, arm, stiff_c, SMOKE_N, p["smoke"], SMOKE_STEPS, cfgp=cfg["_path"]),
+                                env=e, cwd=SI, stdout=lf, stderr=subprocess.STDOUT)
+        la = rjson(os.path.join(d, "bn_lock.json"), {}) or {}
+        pk = ((rjson(os.path.join(d, "row.json"), {}) or {}).get("peak_memory") or {}).get("peak_bytes_in_use")
+        res["herm_extra"][arm] = dict(case=stiff_c, live_ok=bool(la.get("ok")), exit_installed=la.get("exit_installed"),
+                                      flags_are_lock6_noexit=la.get("flags_are_lock6_noexit"), peak_bytes=pk,
+                                      ok=bool(la.get("ok")) and arm_done(d))
+        if pk:
+            peaks.append(int(pk))
     # (2) comparator dry runs (ARK at its FINEST planned rung: the smoke tests the wiring, not the stability limit of a
     # ladder transferred from KH -- kc_job's middle rung broke ARK4 on the laptop slab) + (3) a dry ARK table
     stiff, mild = stiff_mild(plan)
@@ -716,7 +776,8 @@ def smoke(a, cfg):
     fams = sorted(((Tt.get("summary") or {}).get("fams") or {}).keys())
     want = ["ark3_r@N%s" % d3.split(":")[1], "ark4_r@N%s" % d4.split(":")[1]]
     res["table"] = dict(rc=rc, fams=fams, want=want, ok=(rc == 0 and all(w in fams for w in want)))
-    ok = (any(r["ok"] for r in res["herm"].values()) and all(r["ok"] for r in res["cmp"]) and res["table"]["ok"])
+    ok = (any(r["ok"] for r in res["herm"].values()) and all(r["ok"] for r in res["cmp"]) and res["table"]["ok"] and
+          all(r["ok"] for r in res["herm_extra"].values()))
     res["peak_bytes"] = max(peaks) if peaks else None
     tp = _test_switch("LK_TEST_PEAK")                         # laptop (CPU: no XLA peak): a stated peak, recorded
     if res["peak_bytes"] is None and tp:
@@ -789,6 +850,19 @@ def run_tasks(a, cfg, out):
                             BN_KHK_FRESH_DIR=d), "solver", (), float(h["est_wall_s"]),
                        done=lambda d=d: os.path.isfile(os.path.join(d, "bn_lock.json")) and
                        os.path.isfile(os.path.join(d, "summary.json"))))
+    for h in (plan.get("herm_extra") or {}).get("tasks", []):
+        d = arm_dir(out, h["arm"], h["case"], h["N"])
+        T.append(_task(h["id"], extra_cmd(out, h["arm"], h["case"], h["N"], P(out)["runs"], cfgp=cfg["_path"]),
+                       dict(extra_env(out, h["id"]), BN_FINAL_MARK=os.path.join(out, "done", h["id"] + ".final"),
+                            BN_KHK_FRESH_DIR=d), "solver", (), float(h["est_wall_s"]), done=lambda d=d: arm_done(d)))
+    for arm in (plan.get("herm_extra") or {}).get("arms", []):
+        for c in plan["herm"]["cases"]:
+            ej = os.path.join(P(out)["runs"], arm, c, "arm_extension.json")
+            T.append(_task("armext__%s__%s" % (arm, c),
+                           [PY, "-B", os.path.abspath(__file__), "armext", "--grid", str(a.grid), "--out", out,
+                            "--config", cfg["_path"], "--case", c, "--arm", arm],
+                           dict(extra_env(out, "armext__%s__%s" % (arm, c))), "solver", ["hermext__%s" % c], 1.0,
+                           done=lambda ej=ej: bool((rjson(ej, {}) or {}).get("done"))))
     for c in plan["herm"]["cases"]:
         ids = [h["id"] for h in plan["herm"]["tasks"] if h["case"] == c]
         ej = os.path.join(P(out)["runs"], ARM, c, "herm_extension.json")
@@ -888,6 +962,31 @@ def hermext(a, cfg):
     return 0
 
 
+def armext(a, cfg):
+    """the exit-rule-off arm at the extension rungs of case c (the same rungs as the exit-rule-on arm: every rung beyond
+    the ladder that the exit-on extension ran), sequential children, resumable (a finished rung is never rerun)"""
+    import subprocess
+    c, out, arm = a.case, a.out, a.arm
+    ej = os.path.join(P(out)["runs"], arm, c, "arm_extension.json")
+    rec = rjson(ej, {}) or dict(case=c, arm=arm, steps=[])
+    for N in [n for n in herm_rungs(out, c) if n not in herm_ladder()]:
+        d = arm_dir(out, arm, c, N)
+        if arm_done(d):
+            continue
+        tid = "%s__%s__N%04d" % (arm, c, N)
+        e = dict(os.environ, **extra_env(out, tid))
+        e.update(BN_FINAL_MARK=os.path.join(out, "done", tid + ".final"), BN_KHK_FRESH_DIR=d)
+        with open(os.path.join(out, "log", tid + ".log"), "a") as lf:
+            rc = subprocess.call(extra_cmd(out, arm, c, N, P(out)["runs"], cfgp=cfg["_path"]), env=e, cwd=SI, stdout=lf,
+                                 stderr=subprocess.STDOUT)
+        rec["steps"].append(dict(N=N, rc=rc, done=arm_done(d), utc=time.strftime("%FT%TZ", time.gmtime())))
+        wjson(ej, rec)
+    rec.update(done=True, rungs=[n for n in herm_rungs(out, c) if n not in herm_ladder()])
+    wjson(ej, rec)
+    say("armext %s %s: %d extension rung(s)" % (arm, c, len(rec["rungs"])))
+    return 0
+
+
 # ------------------------------------------------------------------------------------------------ cmptable
 def completed_ark(out, c, scheme, variant="warm"):
     d = os.path.join(P(out)["cmp"], "%s__%s" % (scheme, variant), c)
@@ -939,6 +1038,8 @@ def price(a, cfg):
     chis = dict(cases_of(a))
     BP.KK = _Shim([(c, chis[c]) for c in cases])
     rungs = {c: tuple(herm_rungs(a.out, c)) for c in cases}
+    import hl_driver as D                            # the exit-rule-off arm known to hl_driver (run_folder), no jax
+    D.ARMS7.setdefault("herm_lock6_noexit", ("HERM", "lock6_noexit"))
     BP.LADDER = tuple(sorted(set(n for v in rungs.values() for n in v)))
     BP.JOB = "lkh%d" % int(a.grid)
 
@@ -951,15 +1052,110 @@ def price(a, cfg):
             J10.CASES10[c] = dict(words="Lecoanet KH slab %d x %d x %d, chi %r" % (a.grid, 2 * a.grid, PH.NZ, chis[c]),
                                   job=BP.JOB, tables=("%s__main.json" % c,), rungs=rungs[c])
             J8.CASES8[c] = J10.CASES10[c]
-        J10.ARMS10 = (ARM,)
+        J10.ARMS10 = ALL_ARMS
         return J8, J10
     BP.wire = wire
+    BP.post = lambda hl, cs_: post_arms(hl, cs_, chis)
     pk = LKC.slab_price_keys(a.grid)                 # hl_v2price / wp_report state-length keys for the slab
     wjson(os.path.join(P(a.out)["checks"], "price_keys.json"), pk)
     hl = os.path.join(a.out, "price_hl")
     rc = BP.main(["all", "--run", a.out, "--hl", hl])
     done_phase(a.out, "price", dict(ok=(rc == 0), rc=rc))
     return rc
+
+
+def post_arms(hl, cases, chis):
+    """bn_khk_price.post for SEVERAL arms (its rows are keyed by (case, N) only): the same columns + the arm and its
+    label; cross-checks 1 / 2 exactly as bn_khk_price (headline per-solve vs the kbar pricer's per-solve; the second
+    column vs its mean count); envelope per arm"""
+    import bn_khk_price as BP
+    f = BP.f
+    rd = lambda p: list(csv.DictReader(open(p)))                                 # noqa: E731
+    ld = {(r["arm"], r["case"], int(r["N"])): r for r in rd(os.path.join(hl, "price10_ld13", "runs10_ld13.csv"))}
+    kb = {(r["arm"], r["case"], int(r["N"])): r for r in rd(os.path.join(hl, "price10_fallback_kbar",
+                                                                          "runs10_fallback_kbar.csv"))}
+    acc = {k: r for k, r in ld.items() if r["nof_accepted"] == "1"}
+    clean = {k: r for k, r in acc.items() if r["n_unrecorded_rejected_solves"] == "0"}
+    short = {k: r for k, r in acc.items() if r["n_unrecorded_rejected_solves"] not in ("0", "")}
+    c1 = [(k, f(r["C"]), f(kb[k]["C"])) for k, r in clean.items() if k not in kb or f(r["C"]) != f(kb[k]["C"])]
+    c2 = [(k, f(r["C_other_convention"]), f(kb[k]["C"])) for k, r in short.items()
+          if k not in kb or f(r["C_other_convention"]) != f(kb[k]["C"])]
+    cross = dict(n_accepted=len(acc), n_clean=len(clean), n_short=len(short),
+                 check1_exact_headline_vs_kbar_per_solve=dict(ok=not c1, fails=[str(x) for x in c1[:20]]),
+                 check2_exact_second_column_vs_kbar_mean_count=dict(ok=not c2, fails=[str(x) for x in c2[:20]]))
+    wjson(os.path.join(hl, "khk_priced", "cross_checks.json"), cross)
+    runs_ = []
+    for (arm, c, n), r in sorted(ld.items()):
+        k = kb.get((arm, c, n), {})
+        done = r.get("nof_accepted") == "1"
+        runs_.append(dict(arm=arm, method=ARM_LABEL.get(arm, arm), case_code=c, kappa0=chis.get(c), N=n, dt=r.get("dt"),
+                          completed="yes" if done else "no", cost_feq=r.get("C") if done else None,
+                          cost_other_convention_feq=r.get("C_other_convention") if done else None,
+                          cost_fallback_kbar_crosscheck_feq=k.get("C") if done else None,
+                          n_unrecorded_rejected_solves=r.get("n_unrecorded_rejected_solves"),
+                          cost_is_lower_bound=r.get("cost_is_lower_bound"), note=r.get("note"),
+                          err_rel_l2=r.get("err_rel_l2") or k.get("err_rel_l2"),
+                          err_scheme_norm=r.get("err_scheme_norm") or k.get("err_scheme_norm"),
+                          passes_total=r.get("passes_total") or k.get("passes_total"),
+                          net_calls=k.get("net_calls"), net_fire_share=k.get("net_fire_share"),
+                          counted_steps=r.get("counted_steps"), steps_fell_back=r.get("steps_fell_back"),
+                          solves_matched_to_steps=r.get("solves_attributed")))
+    wcsv(os.path.join(hl, "khk_priced", "runs_by_rung.csv"), runs_)
+    ok = cross["check1_exact_headline_vs_kbar_per_solve"]["ok"] and \
+        cross["check2_exact_second_column_vs_kbar_mean_count"]["ok"]
+    say("post (arms %s): %d accepted; check1 %s check2 %s" % (sorted(set(k[0] for k in ld)), len(acc), not c1, not c2))
+    return ok, cross
+
+
+def arm_rows(out, plan):
+    """the HERM rows of both arms (the priced table, per arm) in kc_tables' run columns + the net counters"""
+    import kc_tables as KT
+    rows = []
+    for r in KT.rcsv(os.path.join(out, "inputs", "herm", "runs_by_rung.csv")):
+        c = r["case_code"]
+        if c not in plan["cases"]:
+            continue
+        W, N = plan["cases"][c]["W"], int(float(r["N"]))
+        comp = r.get("completed", "").startswith("yes")
+        d = arm_dir(out, r["arm"], c, N)
+        flags = []
+        if r.get("cost_is_lower_bound") in ("1", "True", "true"):
+            flags.append("lower bound")
+        cs_, fb = KT.fnum(r.get("counted_steps")), KT.fnum(r.get("steps_fell_back"))
+        if comp and cs_ and fb is not None and fb >= cs_:
+            flags.append("all-fallback")
+        rows.append(dict(case="slab %s, chi %r" % (plan["cases"][c].get("N"), plan["cases"][c]["chi"]), case_code=c,
+                         method=ARM_LABEL.get(r["arm"], r["arm"]), variant=r["arm"], N=N, dt=KT.fnum(r.get("dt")),
+                         dt_over_h_rk3=W / float(N), steps=r.get("counted_steps"), completed=comp,
+                         status="ok" if comp else r.get("completed"), run_flag="; ".join(flags),
+                         eps_scheme=KT.fnum(r.get("err_scheme_norm")), eps_rel_l2=KT.fnum(r.get("err_rel_l2")),
+                         cost=KT.fnum(r.get("cost_feq")) if comp else None,
+                         pricer="case V2 table, hl_price10i (per solve, decisions 13-15; net at its measured price)",
+                         cost_other=KT.fnum(r.get("cost_other_convention_feq")) if comp else None,
+                         other_convention="mean GMRES count (C_v2_kbar)",
+                         solves_check=(r.get("solves_matched_to_steps") == "1") if comp else None,
+                         source="this job (%s)" % r["arm"]))
+    return rows
+
+
+def run_storage(out, plan):
+    """every completed run of every arm holds the stored files (STORE_ALL + STORE_ARM), each non-empty"""
+    bad, n = [], 0
+    for arm in ALL_ARMS:
+        for c in plan["cases"]:
+            for N in herm_rungs(out, c):
+                d = arm_dir(out, arm, c, N)
+                if not arm_done(d):
+                    continue
+                n += 1
+                miss = [f for f in STORE_ALL + STORE_ARM[arm] if not (os.path.isfile(os.path.join(d, f)) and
+                                                                     os.path.getsize(os.path.join(d, f)) > 0)]
+                if miss:
+                    bad.append(dict(arm=arm, case=c, N=N, missing=miss))
+    return dict(ok=n > 0 and not bad, n_runs=n, bad=bad, files=list(STORE_ALL), per_arm=STORE_ARM,
+                rule="every completed run of every arm: passes / pieces / steps / solves (+ GMRES iterations per solve, "
+                     "pieces included: solves_k) / row / summary / errors + hl_records (per-pass, per-piece, per-step, "
+                     "start, ledger by step, hl_rec) + bn_lock / bn_herm / bn_scalars non-empty")
 
 
 # ------------------------------------------------------------------------------------------------ deliver
@@ -981,6 +1177,17 @@ def lock_audit(out, cases):
     finally:
         KJ.CASES, KJ.HERM_N_RUNS = c0, n0
     la["n_planned_ladder"] = len(cases) * len(herm_ladder())
+    hm = []
+    for arm in EXTRA_ARMS:
+        for c in cases:
+            for N in herm_rungs(out, c):
+                r = rjson(os.path.join(arm_dir(out, arm, c, N), "bn_lock.json"))
+                if r is not None:
+                    hm.append(dict(arm=arm, case=c, N=N, ok=bool(r.get("ok")), exit_installed=r.get("exit_installed"),
+                                   flags_are_lock6_noexit=r.get("flags_are_lock6_noexit")))
+    la["exit_off_live"] = dict(n=len(hm), n_ok=sum(1 for x in hm if x["ok"]), bad=[x for x in hm if not x["ok"]],
+                               rule="lock6 flags with exit_rule false, exit rule NOT installed, quintic, no net")
+    la["ok"] = bool(la.get("ok") and not la["exit_off_live"]["bad"])
     la["n_extension"] = {c: len([n for n in herm_rungs(out, c) if n not in herm_ladder()]) for c in cases}
     return la
 
@@ -1012,27 +1219,32 @@ def deliver(a, cfg):
     p0 = KJ.P
     KJ.P = P
     try:
-        rows = KT.herm_rows(out, plan) + KT.cmp_rows(out, plan)
+        m0 = KT.METHODS
+        KT.METHODS = tuple(ARM_LABEL[x] for x in ALL_ARMS) + ("RK3", "RK4", "ARK3", "ARK4")
+        rows = arm_rows(out, plan) + KT.cmp_rows(out, plan)
         order = {m: i for i, m in enumerate(KT.METHODS)}
         rows.sort(key=lambda r: (r["case_code"], order[r["method"]], int(r["N"])))
-        tgts = KT.target_rows(rows, plan)
+        tgts = target_rows(rows, plan, KT)
         cats = KT.cat_rows(rows, plan)
         ck = KT.checks(out, rows, cats, plan)
     finally:
-        KT.words, KJ.P = w0, p0
+        KT.words, KJ.P, KT.METHODS = w0, p0, m0
     ck.pop("khk6_untouched", None)                     # the six-KH job's read-only input audit: not this job's
+    ck["run_storage"] = run_storage(out, plan)
     ck["slab_identity"] = LKC.identity_check(p["identity"])
     ck["slab_identity"].pop("common", None)
     meth = {}
     for t in os.listdir(p["identity"]) if os.path.isdir(p["identity"]) else []:
         tid = t[:-5]
-        k = ("HERM" if tid.startswith("herm__") or tid.startswith("smoke_herm") else
+        k = ("HERM exit off" if "herm_lock6_noexit" in tid else
+             "HERM" if tid.startswith("herm__") or tid.startswith("smoke_herm") else
              "RK3/RK4/ARK3/ARK4" if (tid.split("_")[0] in ("rk3", "rk4", "ark3", "ark4", "ext") or "cmp" in tid) else
              "build / tables")
         meth.setdefault(k, 0)
         meth[k] += 1
     ck["slab_identity"]["records_by_kind"] = meth
-    ck["slab_identity"]["all_methods_present"] = all(meth.get(k) for k in ("HERM", "RK3/RK4/ARK3/ARK4"))
+    ck["slab_identity"]["all_methods_present"] = all(meth.get(k) for k in ("HERM", "HERM exit off",
+                                                                          "RK3/RK4/ARK3/ARK4"))
     if not ck["slab_identity"]["all_methods_present"]:
         ck["slab_identity"]["ok"] = False
     ft = failed_tasks(out, tasks=run_tasks(a, cfg, out) + build_tasks(a, out))
@@ -1048,7 +1260,8 @@ def deliver(a, cfg):
     wcsv(os.path.join(dst, "W_per_case.csv"), [dict(case=r["case"], chi=r["chi"], N=r["N"], h_rk3=r["h_rk3"], W=r["W"],
                                                      T_window=r["T_window"], t0=r["ref_t0"], T=r["ref_T"]) for r in crow])
     wcsv(os.path.join(dst, "runs_all_methods.csv"), rows, list(KT.RUN_COLS))
-    wcsv(os.path.join(dst, "targets.csv"), tgts, [x if x != "kappa0" else "kappa0" for x in KT.TGT_COLS])
+
+    wcsv(os.path.join(dst, "targets.csv"), tgts)
     wcsv(os.path.join(dst, "cost_at_targets.csv"), cats, list(KT.CAT_COLS))
     wjson(os.path.join(dst, "checks.json"), ck)
     import glob
@@ -1070,6 +1283,32 @@ def deliver(a, cfg):
             k for k, v in ck.items() if isinstance(v, dict) and v.get("ok") is False]))
     done_phase(out, "deliver", dict(ok=ck["ok"], dst=dst))
     return 0 if ck["ok"] else 6
+
+
+def target_rows(rows, plan, KT):
+    """kc_tables.target_rows' rule (cheapest completed priced run per method at or below the target; a target below 5 x
+    the reference's own error marked) with one column per method of KT.METHODS"""
+    out = []
+    for c, v in plan["cases"].items():
+        for ek, enm in KT.NORMS:
+            ref = v.get("floor_rel_l2") if ek == "eps_rel_l2" else v.get("floor_scheme")
+            for t in plan["targets"]:
+                r = dict(case_code=c, chi=v["chi"], norm=enm, target=t, reference_error=ref,
+                         floor_5x=(5.0 * ref if ref is not None else None))
+                if ref is not None and t < 5.0 * ref:
+                    r["status"] = "below reference floor"
+                    out.append(r)
+                    continue
+                r["status"] = "usable" if ref is not None else "no reference error recorded"
+                best = {}
+                for m in KT.METHODS:
+                    b = KT.cheapest([x for x in rows if x["case_code"] == c and x["method"] == m], ek, t)
+                    r["cheapest " + m] = KT.cell(b)
+                    if b is not None:
+                        best[m] = KT.fnum(b["cost"])
+                r["cheapest_method"] = min(best, key=best.get) if best else ""
+                out.append(r)
+    return out
 
 
 def _f(x):
@@ -1097,7 +1336,7 @@ def readme(a, plan, crow, rows, tgts, ck):
                                                                r["ref_self_convergence"]))
     L += ["", "## Declared rules", ""] + ["- %s: %s" % (k, v) for k, v in DECLARED.items()]
     L += ["", "## Runs", ""]
-    for m in ("HERM (locked)", "RK3", "RK4", "ARK3", "ARK4"):
+    for m in tuple(ARM_LABEL[x] for x in ALL_ARMS) + ("RK3", "RK4", "ARK3", "ARK4"):
         rs = [r for r in rows if r["method"] == m]
         L.append("- %s: %d runs, %d completed." % (m, len(rs), sum(1 for r in rs if r.get("completed"))))
     L += ["", "Files: runs_all_methods.csv (every run, error at T in both norms, cost in f-evaluation equivalents), "
@@ -1130,6 +1369,7 @@ def dry(a, cfg):
         spin = 2.0 / (v["h"] * math.sqrt(3.0) / 2.51)
         ref = (4 * v["W"] + 10 * min(2000, v["W"]) + 4 * 48) * 4.0 / 3.0   # cs_ref legs; + ltj's per-step probe f
         herm = sum(LADDER) * STEP_X["herm"] + 2 * 4 * 48                   # + the warm-up each run repeats
+        herm += len(EXTRA_ARMS) * (sum(LADDER) * STEP_X["herm"] + 2 * 4 * 48)   # the exit-rule-off HERM arm
         cmpw = sum(t["est_wall_s"] for t in plan["tasks"] if t["case"] == c) / s
         rep.append(dict(case=c, chi=v["chi"], W=v["W"], h=v["h"], spin_steps=int(spin),
                         build_h=(spin + ref) * s / 3600.0, herm_h=herm * s / 3600.0, cmp_h=cmpw * s / 3600.0,
@@ -1159,7 +1399,7 @@ def dry(a, cfg):
     return 0 if pk else 2
 
 
-PHASES = dict(hermext=hermext, gate=gate, stage=stage, build=build, plan=plan_phase, smoke=smoke, vtable=vtable, runs=runs,
+PHASES = dict(hermext=hermext, armext=armext, gate=gate, stage=stage, build=build, plan=plan_phase, smoke=smoke, vtable=vtable, runs=runs,
               cmptable=cmptable, price=price, deliver=deliver, dry=dry)
 
 
@@ -1172,6 +1412,7 @@ def main(argv=None):
     ap.add_argument("--v-run", default=None)
     ap.add_argument("--date", default=None)
     ap.add_argument("--case", default=None)
+    ap.add_argument("--arm", default=None)
     a = ap.parse_args(argv)
     if a.cmd == "config":
         with open(a.config, "w", newline="") as fh:
