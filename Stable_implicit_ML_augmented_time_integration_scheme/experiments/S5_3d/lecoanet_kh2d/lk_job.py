@@ -278,11 +278,59 @@ def need(out, *names):
 
 
 def pool(out, tasks, label, nproc):
+    """cs.run_dag under cs9 (packing check, OOM-aware retries); afterwards every task that did not finish is recorded
+    (done/pool_failures.jsonl: id, state, attempts, OOM seen) and printed; the return code is non-zero then (V_3
+    lesson, 24 Nov: OOM-killed tasks must never leave a phase at rc 0)"""
     LKC.install_hooks()
     import cs
     import cs9  # noqa: F401  (packing check vs the card + OOM-aware retries, patches cs)
     nproc = max(1, min(int(nproc), len(tasks) or 1))
-    return cs.run_dag(out, tasks, nproc, label)
+    rc = cs.run_dag(out, tasks, nproc, label)
+    bad = []
+    for t in tasks:
+        if cs.ok(out, t):
+            continue
+        at = cs9.attempts(out, t.id)
+        bad.append(dict(id=t.id, state="given up" if cs.given_up(out, t) else "not run / skipped",
+                        attempts=[list(x) for x in at], oom=any(o for _rc, o in at), label=label,
+                        utc=time.strftime("%FT%TZ", time.gmtime())))
+    if bad:
+        with open(os.path.join(out, "done", "pool_failures.jsonl"), "a") as fh:
+            for b in bad:
+                fh.write(json.dumps(b) + "\n")
+        say("POOL FAILURES (%s): %d task(s) did not finish: %s" % (label, len(bad), [
+            (b["id"], b["state"], "OOM" if b["oom"] else "") for b in bad]))
+    return 1 if (rc or bad) else 0
+
+
+def failed_tasks(out, skip_prefix=("smoke_",), tasks=()):
+    """every task of the job's pools that has not finished for good: rc lines without a 0 and given up under cs9's rule
+    (hard tries / OOM attempts exhausted) or a .final mark (skipped / reported); OOM from the attempts' log segments"""
+    LKC.install_hooks()
+    import cs
+    import cs9  # noqa: F401
+    d = os.path.join(out, "done")
+    ids = set()
+    for f in os.listdir(d) if os.path.isdir(d) else []:
+        if f.endswith(".rc"):
+            ids.add(f[:-3])
+        elif f.endswith(".final"):
+            ids.add(f[:-6])
+    res = []
+    known = {t.id: t for t in tasks}
+    for tid in sorted(ids):
+        if tid.startswith(skip_prefix):
+            continue
+        if tid in known and cs.ok(out, known[tid]):      # its own done rule (a HERM rung whose solver did not
+            continue                                    # complete is a RESULT, recorded in its folder, not a failure)
+        t = cs.Task(tid, [], {}, "x")
+        if any(x[0] == "0" for x in cs.rc_lines(out, tid)):
+            continue
+        if cs.given_up(out, t):
+            at = cs9.attempts(out, tid)
+            res.append(dict(id=tid, attempts=[list(x) for x in at], oom=any(o for _rc, o in at),
+                            final=os.path.exists(os.path.join(d, tid + ".final"))))
+    return res
 
 
 def herm_dir(out, case, N, smoke=False):
@@ -421,20 +469,89 @@ def case_summary(out, lab):
     return s
 
 
+PRICES_MARGIN = 1.5                  # the price-table build holds more operators than the spin-up step (cap x 1.5)
+ALONE_CAP = 0.90                     # cs9's alone rule
+
+
+def build_caps(a, cfg):
+    """the build's per-process caps MEASURED (V_3 lesson: fixed fractions OOMed at 256 / 512): the stiffest case's
+    spin-up smoke (lk_chain spinsmoke: the case built from u(0), 20 RK3 spin-up steps with the h re-measurement and the
+    high-k guard), ALONE at cap 0.90; its XLA peak -> hl_job.caps (1.8 x peak); prices at x PRICES_MARGIN; nproc = the
+    most processes with every kind packed under cs9's rule, <= the grid's build_nproc.  One process does not fit ->
+    every build task ALONE at cap 0.90 (recorded).  done/buildcaps.json (reused on resume)"""
+    import subprocess
+    import cs9
+    import hl_job as J
+    p = os.path.join(a.out, "done", "buildcaps.json")
+    rec = rjson(p)
+    if rec and rec.get("ok"):
+        return rec
+    stiff = max(cases_of(a), key=lambda x: x[1])[0]
+    tid = "buildsmoke_%s" % stiff
+    lg = os.path.join(a.out, "log", tid + ".log")
+    e = dict(os.environ, **case_env(a.out, tid))
+    e.update(XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION=repr(ALONE_CAP))
+    with open(lg, "a") as lf:
+        rc = subprocess.call([PY, "-B", CHAIN, "spinsmoke", "--case", stiff, "--root", os.path.join(a.out, "smoke_spin"),
+                              "--steps", "20"], env=e, cwd=SI, stdout=lf, stderr=subprocess.STDOUT)
+    peak = None
+    for ln in open(lg, errors="replace"):
+        if ln.startswith("[cs_peak]") and "peak_bytes_in_use" in ln:
+            try:
+                peak = int(ln.split("peak_bytes_in_use")[1].split()[0])
+            except ValueError:
+                pass
+    tp = _test_switch("LK_TEST_PEAK")
+    rec = dict(case=stiff, rc=rc, peak_bytes=peak, test_peak=None)
+    if peak is None and tp:
+        rec["peak_bytes"], rec["test_peak"] = int(tp[0]), True
+    if rc != 0 or not rec["peak_bytes"]:
+        rec.update(ok=False, why="spin-up smoke rc %s, peak %s (log %s)" % (rc, peak, lg))
+        wjson(p, rec)
+        return rec
+    card = cs9.card_mib()
+    os.environ["HL_NPROC_MAX"] = str(int(gcfg(a)["build_nproc"]))
+    try:
+        mf, n = J.caps(rec["peak_bytes"], card)
+        mfp = min(ALONE_CAP, round(PRICES_MARGIN * mf, 3))
+        n = min(n, int(gcfg(a)["build_nproc"]), *[int(x) for x in _test_switch("LK_TEST_NPROC")])
+        while n > 1 and not cs9.packing_ok(n, max(mf, mfp), card)[0]:
+            n -= 1
+        alone = None
+    except SystemExit as ex:
+        mf, mfp, n, alone = ALONE_CAP, ALONE_CAP, 1, "hl_job.caps refused (%s): every build task ALONE at 0.90" % ex
+    rec.update(ok=True, card_mib=card, mf=mf, mf_prices=mfp, nproc=n, alone=alone,
+               rule="cap = 1.8 x the spin-up smoke peak / card (hl_job.caps); prices x %g; nproc packed under cs9" %
+                    PRICES_MARGIN)
+    wjson(p, rec)
+    say("build caps: peak %s -> setup / ref / samples cap %s, prices %s, %d process(es)%s" % (
+        rec["peak_bytes"], mf, mfp, n, " (%s)" % alone if alone else ""))
+    return rec
+
+
 def build(a, cfg):
     set_caps(a)
+    bc = build_caps(a, cfg)
+    if not bc.get("ok"):
+        say("build: REFUSED -- no measured build cap (%s)" % bc.get("why"))
+        return 4
+    os.environ.update(CS_MF_SETUP=repr(bc["mf"]), CS_MF_REF=repr(bc["mf_prices"]),   # ref: sfc's flux check holds
+                      CS_MF_PRICES=repr(bc["mf_prices"]))                         # J v / H v too -> the prices margin
     T = build_tasks(a, a.out)
     rc = pool(a.out, T, "build of %d slab cases at N %d (setup -> ref -> samples ; prices)" % (len(cases_of(a)), a.grid),
-              gcfg(a)["build_nproc"])
+              bc["nproc"])
     res = dict(pool_rc=rc, cases={})
     for c, _k in cases_of(a):
         s = case_summary(a.out, c)
         res["cases"][c] = dict(built=bool(s["setup_complete"] and s["ref_complete"]), W=s["W"], h_rk3=s["h_rk3"],
                                self_convergence=s["ref_self_convergence"])
-    ok = any(v["built"] for v in res["cases"].values())
+    ok = all(v["built"] for v in res["cases"].values()) and rc == 0
+    res["failed_tasks"] = [x for x in failed_tasks(a.out) if x["id"].split(":")[0] in ("setup", "ref", "samples", "prices")]
     wjson(os.path.join(a.out, "done", "build.json"), res)
-    say("build: pool rc %d; %s" % (rc, {c: (v["built"], v["W"]) for c, v in res["cases"].items()}))
-    done_phase(a.out, "build", dict(ok=ok, all_built=all(v["built"] for v in res["cases"].values())))
+    say("build: pool rc %d; %s%s" % (rc, {c: (v["built"], v["W"]) for c, v in res["cases"].items()},
+                                     "" if ok else "; FAILED tasks %s" % [(x["id"], "OOM" if x["oom"] else "")
+                                                                         for x in res["failed_tasks"]]))
+    done_phase(a.out, "build", dict(ok=ok, all_built=ok, failed=res["failed_tasks"]))
     return 0 if ok else 4
 
 
@@ -542,9 +659,9 @@ def smoke(a, cfg):
                             BN_KHK_FRESH_DIR=d), "solver",
                        done=lambda d=d: os.path.isfile(os.path.join(d, "bn_lock.json")) and
                        os.path.isfile(os.path.join(d, "summary.json"))))
-    os.environ["CS_MF_SOLVER"] = repr(float(os.environ.get("LK_SMOKE_MF", "0.3")))
+    os.environ["CS_MF_SOLVER"] = repr(float(os.environ.get("LK_SMOKE_MF", repr(ALONE_CAP))))     # alone, real peaks
     rc = pool(a.out, T, "HERM rung smoke (N %d, %d steps), %d cases" % (SMOKE_N, SMOKE_STEPS, len(T)),
-              int(os.environ.get("LK_SMOKE_NPROC", "2")))
+              int(os.environ.get("LK_SMOKE_NPROC", "1")))
     for c in plan["cases"]:
         o, r = AP.run_checks(herm_dir(a.out, c, SMOKE_N, smoke=True), cfg, True)
         try:
@@ -571,7 +688,7 @@ def smoke(a, cfg):
                     "--variant", variant, "--N", N, "--steps", CMP_SMOKE_STEPS, "--out", p["smoke"])
         e = dict(os.environ, **case_env(a.out, tid))
         e.update(XLA_PYTHON_CLIENT_PREALLOCATE="false",
-                 XLA_PYTHON_CLIENT_MEM_FRACTION=os.environ.get("LK_SMOKE_MF", "0.3"))
+                 XLA_PYTHON_CLIENT_MEM_FRACTION=os.environ.get("LK_SMOKE_MF", repr(ALONE_CAP)))
         with open(os.path.join(a.out, "log", tid + ".log"), "a") as lf:
             rc = subprocess.call(cmd, env=e, cwd=SI, stdout=lf, stderr=subprocess.STDOUT)
         d = rjson(os.path.join(p["smoke"], "dry", "cmp_%s_%s_%s.json" % (scheme, variant, case)), {}) or {}
@@ -700,8 +817,11 @@ def runs(a, cfg):
     os.environ["CS_MF_SOLVER"] = "%.3f" % float(sm["mf"])
     T = run_tasks(a, cfg, a.out)
     rc = pool(a.out, T, "slab N %d: locked HERM + comparators, %d tasks" % (a.grid, len(T)), int(sm["nproc"]))
-    done_phase(a.out, "runs", dict(ok=True, rc=rc, n=len(T)))
-    return 0
+    fl = [x for x in failed_tasks(a.out, tasks=T) if x["id"] in {t.id for t in T}]
+    # the phase is FINISHED (resume does not rerun finished runs) but not clean: rc 4 + the failed list (deliver's
+    # check no_failed_tasks fails on it)
+    done_phase(a.out, "runs", dict(ok=True, clean=not fl and rc == 0, rc=rc, n=len(T), failed=fl))
+    return 0 if (rc == 0 and not fl) else 4
 
 
 def herm_rungs(out, c):
@@ -915,6 +1035,10 @@ def deliver(a, cfg):
     ck["slab_identity"]["all_methods_present"] = all(meth.get(k) for k in ("HERM", "RK3/RK4/ARK3/ARK4"))
     if not ck["slab_identity"]["all_methods_present"]:
         ck["slab_identity"]["ok"] = False
+    ft = failed_tasks(out, tasks=run_tasks(a, cfg, out) + build_tasks(a, out))
+    ck["no_failed_tasks"] = dict(ok=not ft, failed=ft, n_oom=sum(1 for x in ft if x["oom"]),
+                                 rule="every pool task of build / vtable / runs / cmptable finished (rc 0); a task given "
+                                      "up (OOM or hard failures) or skipped is listed here")
     pr = rjson(os.path.join(out, "price_hl", "khk_priced", "done.json"), {}) or {}
     ck["herm_priced"] = dict(ok=bool(pr.get("ok")), cross_ok=pr.get("cross_ok"),
                              rule="hl_price10i (decisions 13-15) done, hl_price10kb cross-checks 1 and 2 exact")

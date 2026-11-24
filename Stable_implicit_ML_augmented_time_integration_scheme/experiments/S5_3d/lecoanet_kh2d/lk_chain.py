@@ -612,10 +612,63 @@ def setup(lab, root):
     return 0
 
 
+def spinsmoke(lab, root, steps):
+    """the build's memory probe (lk_job.build_caps): the case built from u(0) exactly as setup builds it, then `steps`
+    steps of cs_case.spinup_adaptive under cs_spinguard2's guard in its own root (no record written); the XLA peak is
+    printed at exit by cs_case._peak_at_exit"""
+    for d in (CS16, os.path.join(S5, "lean_two_jobs", "code")):
+        if d not in sys.path:
+            sys.path.insert(1, d)
+    install_hooks()
+    import cs_case as CC
+    import cs_spinguard as G1
+    import cs_spinguard2 as G2
+    ljc = CC.ljc
+    CC.extend([lab])
+    CC._stack()
+    ljc._jax()
+    c = case_of_label(lab)
+    d = os.path.join(ljc.case_dir(root, lab), "setup")
+    import lk_ctx as LC
+    ljc.write_setup_files(d, PH.strip_lk(PH.case_json(c["N"], c["chi"])), json.load(open(LC.KH_NUM)))
+    cx = ljc._make_ctx(lab, d, CC.FAMILY, "spin-up smoke", heater=False)
+    s0 = CC.spinup_adaptive
+    G2.install()
+    G2.STATE.update(on=True, label=lab, dir=G1.spin_dir(root, lab), series=[])
+    try:
+        s0(root, lab, cx, c["chi"], T0, max_steps=int(steps))
+    except CC.StepCheckDone as ex:
+        say("spinsmoke %s: OK %s" % (lab, ex))
+        return 0
+    finally:
+        G2.STATE["on"] = False
+    return 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "entry":
         return entry(argv[1:])
+    if argv and argv[0] == "spinsmoke":
+        import argparse
+        ap = argparse.ArgumentParser()
+        ap.add_argument("--case", required=True)
+        ap.add_argument("--root", required=True)
+        ap.add_argument("--steps", type=int, default=20)
+        q = ap.parse_args(argv[1:])
+        force_x64()
+        if CS16 not in sys.path:
+            sys.path.insert(1, CS16)
+        install_hooks()
+        import atexit
+        import cs_case as CC
+        atexit.register(_write_identity)
+        CC._peak_at_exit("buildsmoke:%s" % q.case, every=1.0)
+        try:
+            return spinsmoke(q.case, q.root, q.steps)
+        except CC.ljc.Refused as ex:
+            say("REFUSED: %s" % ex)
+            return 2
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=("setup", "labels", "identity"))

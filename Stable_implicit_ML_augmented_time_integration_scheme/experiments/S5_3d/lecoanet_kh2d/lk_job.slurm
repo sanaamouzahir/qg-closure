@@ -84,7 +84,7 @@ A="--grid $LK_GRID --out $RUN"
 J=$K/lk_job.py
 if ! ok gate;     then JAX_PLATFORMS=cpu step gate $PY -B $J gate $A --v-run $LK_V_RUN || stop "phase V not passed ($RUN/checks/gate.json): the sweep may not run" 5; fi
 if ! ok stage;    then JAX_PLATFORMS=cpu step stage $PY -B $J stage $A || stop "stage refused ($RUN/checks/stage.json)" 2; fi
-if ! ok build;    then step build $PY -B $J build $A || stop "no case built ($RUN/done/build.json)" 4; fi
+if ! ok build;    then step build $PY -B $J build $A || stop "a case build FAILED or no measured build cap ($RUN/done/build.json, done/pool_failures.jsonl, done/buildcaps.json)" 4; fi
 if ! ok plan;     then JAX_PLATFORMS=cpu step plan $PY -B $J plan $A || stop "plan" 2; fi
 if ! ok smoke;    then step smoke $PY -B $J smoke $A || stop "smoke failed ($RUN/done/smoke.json): no runs" 3; fi
 if ! ok vtable;   then step vtable $PY -B $J vtable $A || echo "== vtable: a table FAILED ($RUN/done/vtable.json)"; fi
