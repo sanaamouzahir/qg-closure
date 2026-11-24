@@ -56,6 +56,7 @@ unset G10P_PRICE_ROOT LTJ_CASE_ROOT LTJ_JOB G10P_SRC_OUT G10P_SRC_WORK HL_PRICE_
 unset NOF_G10_ROWS FOC_LASTFIELD LTJ_DUMP LTJ_MON CS_SPIN_OVERRIDE CS_PROBE BN_FINAL_MARK BN_KHK_FRESH_DIR
 unset LK_TEST_SCALE LK_TEST_TOUT LK_TEST_NO_OPTS LK_CHAIN_TEST_GRIDS CS_DRY_T0_H CS_DRY_W LK_TASK LK_IDENTITY_DIR
 export JAX_COMPILATION_CACHE_DIR=$RUN/jax_cache RCS_NO_POOL=1
+export JAX_ENABLE_X64=1                                 # float64 in every child (job 30355373; lk_chain.force_x64 too)
 unset IL_FAULT_LOG IL_FAULT_EVERY                       # watchdog OFF (17 Nov incident)
 export PYTHONFAULTHANDLER=1
 echo "lk_job grid $LK_GRID chi subset ${LK_CHI_SUBSET:-all} tree $LK_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} $(date)" >> $RUN/log/provenance.txt

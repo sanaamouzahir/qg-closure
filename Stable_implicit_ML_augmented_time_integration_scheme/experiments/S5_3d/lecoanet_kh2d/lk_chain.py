@@ -454,9 +454,22 @@ def identity_check(idir):
 
 
 # ------------------------------------------------------------------------------------------------ child entry
+def force_x64():
+    """float64 in EVERY chain child (job 30355373, V_2: the ORCD job has no JAX_ENABLE_X64; the laptop wrappers had it):
+    before jax is imported, JAX_ENABLE_X64=1 (jax reads it at import -- no jax import here: nnj asserts that jax is not
+    imported before it); if jax is already imported, switched on explicitly (lk_ctx.enable_x64's rule).  Recorded."""
+    was = os.environ.get("JAX_ENABLE_X64")
+    os.environ["JAX_ENABLE_X64"] = "1"
+    if "jax" in sys.modules:
+        sys.modules["jax"].config.update("jax_enable_x64", True)
+    STATE["x64"] = dict(env_before=was, jax_imported_before="jax" in sys.modules)
+    return STATE["x64"]
+
+
 def entry(argv):
     import atexit
     import runpy
+    force_x64()
     if BNV not in sys.path:
         sys.path.insert(1, BNV)
     import bn_khk as BK                                      # fresh_dir / final_mark (pure python, env driven)
@@ -618,6 +631,7 @@ def main(argv=None):
         r = identity_check(os.path.join(a.out, "identity"))
         print(json.dumps({k: v for k, v in r.items() if k != "common"}, indent=1, default=str))
         return 0 if r["ok"] else 6
+    force_x64()
     if CS16 not in sys.path:
         sys.path.insert(1, CS16)
     install_hooks()
