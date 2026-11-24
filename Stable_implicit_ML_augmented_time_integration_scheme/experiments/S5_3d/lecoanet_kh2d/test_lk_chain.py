@@ -119,6 +119,15 @@ def t_ark():
     dt0 = info["T"] / Ns[0] / info["h_ac"]
     dt1 = info["T"] / Ns[-1] / info["h_ac"]
     Nc, _ = J.ark_ladder(10 ** 6, 1e-3, 2000.0, "ark3", 6000)
+    c = LKC.label(128, 4e-2)
+    pl = J.make_plan({c: dict(W=1000, h=1e-3, lam_ac=2000.0, floor_rel_l2=1e-10, floor_scheme=1e-10, chi=4e-2, N=128)})
+    rk = {(t["scheme"], t["dt_over_h_est"]): t for t in pl["tasks"] if t["scheme"] in ("rk3", "rk4")}
+    rk_ok = (len(rk) == 8 and rk[("rk3", 0.9)]["N"] == 1112 and rk[("rk3", 0.5)]["N"] == 2000 and
+             rk[("rk3", 0.25)]["N"] == 4000 and rk[("rk3", 0.7)]["fallback"] and
+             rk[("rk3", 0.7)]["deps"] == [rk[("rk3", 0.9)]["id"]] and abs(rk[("rk4", 0.9)]["h_est_over_h_rk3"] -
+                                                                          2.785 / 2.51) < 1e-12 and
+             not any(t["kind"] == "explicit" for t in pl["tasks"]))
+    check("rk_fixed", rk_ok, N={"%s@%g" % k: v["N"] for k, v in sorted(rk.items())})
     check("ark", len(Ns) == 6 and abs(dt0 - 10.2) < 0.2 and abs(dt1 - 0.6) < 0.01 and max(Nc) == 6000,
           Ns=Ns, dt_over_hac=(round(dt0, 3), round(dt1, 3)), capped=Nc)
 
@@ -134,7 +143,7 @@ def t_config():
         J.dry(argparse.Namespace(grid=g, out=d), cfg)
         e = json.load(open(os.path.join(d, "dry_plan_%d.json" % g)))["estimate"]
         est[g] = (e["n_herm_runs"], e["n_cmp_tasks"], round(e["process_hours_alone"], 1))
-    check("config", ok and all(v[0] == 114 and v[1] == 96 for v in est.values()), why=why, dry=est)
+    check("config", ok and all(v[0] == 114 and v[1] == 132 for v in est.values()), why=why, dry=est)
 
 
 def t_norm():

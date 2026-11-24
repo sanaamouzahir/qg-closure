@@ -63,6 +63,15 @@ CONFIG = os.path.join(HERE, "lk_config.json")
 SWEEP10 = "/orcd/scratch/orcd/010/sanaamz/hermlocked3d/sweep10"
 LADDER = (6, 8, 10, 14, 20, 24, 28, 34, 40, 57, 70, 80, 90, 113, 160, 320, 640, 1280, 1810)   # hl_job10.LADDER_KH
 SMOKE_N, SMOKE_STEPS, CMP_SMOKE_STEPS = 160, 3, 6
+# RK3 / RK4 (Sanaa 24 Nov: no stability search, no ladder): the estimated stability step h_est = 0.9 x C / |lambda_max|
+# at t0 (the setup record's measurement, ljc's power iteration), C = the real-axis stability bound of the method: RK3
+# 2.51 (ljc.H_FAC's), RK4 2.785 (= 2.51 x cmp20_plan.DT_LIM_GUESS['rk4'] 1.11, the measured RK4 / RK3 limit ratio);
+# so h_est(RK3) = h_RK3 and h_est(RK4) = (2.785 / 2.51) h_RK3.  Runs at dt = 0.9 h_est, h_est / 2, h_est / 4 (N = ceil(T /
+# dt)); if the 0.9 h_est run is not stable (cmp20_cmp.is_stable: completed, rel l2 <= 0.1; the NaN / growth guards
+# count as not stable) ONE fallback at 0.7 h_est, recorded; nothing else
+RK_C = {"rk3": 2.51, "rk4": 2.785}
+RK_FACS = (0.9, 0.5, 0.25)
+RK_FALLBACK = 0.7
 # HERM ladder extension (main's ruling 23 Nov, Q5): beyond the finest LADDER_KH rung, finer rungs N x 1.4 (ceil) while a
 # norm of the finest completed rung is above HERM_EXT_STOP (the RK ladders' cmp20_plan.FLOOR_STOP), capped at N = 4 W
 HERM_EXT_FAC, HERM_EXT_STOP, HERM_EXT_CAP_W = 1.4, 5e-10, 4
@@ -97,7 +106,10 @@ DECLARED = dict(
                  "measured; laptop slab: the extension ran to the cap on a 4e-7 floor; ACCEPTED by main 23 Nov), the 4 W cap the "
                  "outer bound; the stop that fired per case = stop_rule in the record (extension recorded per case: "
                  "runs/herm_lock6/<case>/herm_extension.json)"),
-    comparator_search="RK3 / RK4 stability searches unchanged (cmp20_cmp, KH window rule) (Q7)",
+    comparator_search=("RK3 / RK4 (Sanaa 24 Nov, supersedes Q7): NO stability search and no ladder -- each method at "
+                       "dt = 0.9 h_est, h_est / 2, h_est / 4 with h_est = 0.9 x C / |lambda_max| at t0 (C = 2.51 RK3, "
+                       "2.785 RK4); ONE fallback at 0.7 h_est only if the 0.9 h_est run is not stable; estimate, dts and "
+                       "outcomes in rk_runs.csv"),
     herm_arms=("Sanaa 24 Nov: two locked-HERM arms on the same cases and rungs (the ladder + each case's extension "
                "rungs, decided by the exit-rule-on arm): 'HERM locked (exit rule on)' = herm_lock6 through bn_lock_run; "
                "'HERM locked (exit rule off)' = the lock6 flags with ONLY exit_rule false, through the same path "
@@ -623,12 +635,22 @@ def make_plan(info):
                         h=float(v["h"]), lam_ac=v["lam_ac"], floor=flo, floor_rel_l2=fr, floor_scheme=fs)
         step = RK3_S_PER_CELL * LKC.cells_of(c)
         for sch in ("rk3", "rk4"):
-            st = CPL.explicit_steps(v["W"], sch)
-            tasks.append(dict(id="%s__%s" % (sch, c), kind="explicit", case=c, scheme=sch, variant="cold",
-                              N_first=int(math.ceil(v["W"] / CPL.DT_LIM_GUESS[sch])), est_steps=st,
-                              est_wall_s=st * step * STEP_X[sch],
-                              rule="stability search from N = W / %.2f, band x1.01 x1.03, ladder x1.5^k until both norms "
-                                   "<= %g" % (CPL.DT_LIM_GUESS[sch], CPL.FLOOR_STOP)))
+            ratio = RK_C[sch] / RK_C["rk3"]                   # h_est / h_RK3
+            Ns = []
+            for f in RK_FACS + (RK_FALLBACK,):
+                n = int(math.ceil(v["W"] / (f * ratio)))
+                tid = "%s_cold__%s__N%05d" % (sch, c, n)
+                fb = f == RK_FALLBACK
+                if n in Ns:
+                    continue
+                Ns.append(n)
+                tasks.append(dict(id=tid, kind="rung", case=c, scheme=sch, variant="cold", N=n, est_steps=n,
+                                  est_wall_s=n * step * STEP_X[sch], dt_over_h_est=f, h_est_over_h_rk3=ratio,
+                                  fallback=fb, deps=(["%s_cold__%s__N%05d" % (sch, c, int(math.ceil(v["W"] / (0.9 * ratio))))]
+                                                     if fb else []),
+                                  rule=("ONE fallback at 0.7 h_est, run only if the 0.9 h_est run is not stable" if fb else
+                                        "fixed dt = %g h_est, h_est = 0.9 x %g / |lambda_max| at t0 (no search, no ladder; "
+                                        "Sanaa 24 Nov)" % (f, RK_C[sch]))))
         for sch in ("ark3", "ark4"):
             Ns, mi = ark_ladder(v["W"], v["h"], v["lam_ac"], sch, CPL.NCAP[sch])
             for n in Ns:
@@ -875,9 +897,11 @@ def run_tasks(a, cfg, out):
     try:
         for t in plan["tasks"]:
             d = KJ.task_dir(out, t)
-            T.append(_task(t["id"], entry(os.path.join(CMP20, "cmp20_cmp.py"), "run", "--plan", P(out)["plan"], "--task",
-                                          t["id"], "--out", out), case_env(out, t["id"]), "solver", t.get("deps", ()),
-                           float(t["est_wall_s"]),
+            cmd = entry(os.path.join(CMP20, "cmp20_cmp.py"), "run", "--plan", P(out)["plan"], "--task", t["id"], "--out", out)
+            if t.get("fallback"):                                        # conditional: lk_job decides, then runs it
+                cmd = [PY, "-B", os.path.abspath(__file__), "rkfallback", "--grid", str(a.grid), "--out", out,
+                       "--config", cfg["_path"], "--case", t["id"]]
+            T.append(_task(t["id"], cmd, case_env(out, t["id"]), "solver", t.get("deps", ()), float(t["est_wall_s"]),
                            done=lambda d=d, i=t["id"]: (rjson(os.path.join(d, "%s.end.json" % i), {}) or {}).get("rc") == 0))
     finally:
         KJ.P = _p0
@@ -985,6 +1009,67 @@ def armext(a, cfg):
     wjson(ej, rec)
     say("armext %s %s: %d extension rung(s)" % (arm, c, len(rec["rungs"])))
     return 0
+
+
+def rkfallback(a, cfg):
+    """the ONE RK fallback (0.7 h_est) of an RK3 / RK4 case: run only when the 0.9 h_est run is not stable
+    (cmp20_cmp.is_stable); else a skip record (<task>.end.json rc 0, skipped True).  --case carries the task id"""
+    import subprocess
+    import cmp20_cmp as CM
+    import kc_job as KJ
+    plan = rjson(P(a.out)["plan"])
+    t = [x for x in plan["tasks"] if x["id"] == a.case][0]
+    p0 = KJ.P
+    KJ.P = P
+    try:
+        d = KJ.task_dir(a.out, t)
+    finally:
+        KJ.P = p0
+    n09 = int(t["deps"][0].rsplit("__N", 1)[1])
+    r09 = rjson(os.path.join(d, "N%05d.json" % n09), {}) or {}
+    st = CM.is_stable(r09)
+    rec = dict(task=t["id"], primary_N=n09, primary_stable=st, primary_completed=r09.get("completed"),
+               primary_err_rel_l2=r09.get("err_T_rel_l2"), primary_status=r09.get("status"))
+    if st:
+        rec.update(rc=0, skipped=True, why="the 0.9 h_est run is stable: no fallback")
+        wjson(os.path.join(d, "%s.end.json" % t["id"]), rec)
+        say("rkfallback %s: skipped (0.9 h_est stable)" % t["id"])
+        return 0
+    e = dict(os.environ, **case_env(a.out, t["id"]))
+    with open(os.path.join(a.out, "log", t["id"] + ".run.log"), "a") as lf:
+        rc = subprocess.call(entry(os.path.join(CMP20, "cmp20_cmp.py"), "run", "--plan", P(a.out)["plan"], "--task",
+                                   t["id"], "--out", a.out), env=e, cwd=SI, stdout=lf, stderr=subprocess.STDOUT)
+    end = rjson(os.path.join(d, "%s.end.json" % t["id"]), {}) or {}
+    end.update(fallback_run=True, **{k: v for k, v in rec.items() if k != "task"})
+    wjson(os.path.join(d, "%s.end.json" % t["id"]), end)
+    say("rkfallback %s: 0.9 h_est not stable (%s) -> fallback N %d rc %s" % (t["id"], r09.get("status"), t["N"], rc))
+    return rc
+
+
+def rk_rows(out, plan):
+    """per case and method: h_RK3, h_est, every planned dt, whether it ran, completed, stable, the fallback outcome"""
+    import cmp20_cmp as CM
+    import kc_job as KJ
+    rows = []
+    p0 = KJ.P
+    KJ.P = P
+    try:
+        for t in plan["tasks"]:
+            if t["scheme"] not in ("rk3", "rk4"):
+                continue
+            v = plan["cases"][t["case"]]
+            d = KJ.task_dir(out, t)
+            r = rjson(os.path.join(d, "N%05d.json" % t["N"]))
+            end = rjson(os.path.join(d, "%s.end.json" % t["id"]), {}) or {}
+            rows.append(dict(case=t["case"], chi=v["chi"], method=t["scheme"].upper(), h_rk3=v["h"],
+                             h_est=v["h"] * t["h_est_over_h_rk3"], dt_over_h_est=t["dt_over_h_est"], N=t["N"],
+                             dt=v["W"] * v["h"] / t["N"], fallback=t.get("fallback", False),
+                             ran=r is not None, skipped=bool(end.get("skipped")), completed=(r or {}).get("completed"),
+                             stable=CM.is_stable(r) if r is not None else None, status=(r or {}).get("status"),
+                             err_rel_l2=(r or {}).get("err_T_rel_l2"), err_scheme=(r or {}).get("err_T_scheme_norm")))
+    finally:
+        KJ.P = p0
+    return rows
 
 
 # ------------------------------------------------------------------------------------------------ cmptable
@@ -1260,6 +1345,7 @@ def deliver(a, cfg):
     wcsv(os.path.join(dst, "W_per_case.csv"), [dict(case=r["case"], chi=r["chi"], N=r["N"], h_rk3=r["h_rk3"], W=r["W"],
                                                      T_window=r["T_window"], t0=r["ref_t0"], T=r["ref_T"]) for r in crow])
     wcsv(os.path.join(dst, "runs_all_methods.csv"), rows, list(KT.RUN_COLS))
+    wcsv(os.path.join(dst, "rk_runs.csv"), rk_rows(out, plan))
 
     wcsv(os.path.join(dst, "targets.csv"), tgts)
     wcsv(os.path.join(dst, "cost_at_targets.csv"), cats, list(KT.CAT_COLS))
@@ -1388,7 +1474,8 @@ def dry(a, cfg):
     tot = sum(r["build_h"] + r["herm_h"] + r["cmp_h"] for r in rep)
     longest = max(r["build_h"] for r in rep)
     est = dict(grid=int(a.grid), cells=cells, n_cases=len(info), n_herm_runs=n_herm, n_cmp_tasks=n_cmp,
-               n_ark_rungs=sum(1 for t in plan["tasks"] if t["kind"] == "rung"),
+               n_ark_rungs=sum(1 for t in plan["tasks"] if t["kind"] == "rung" and t["scheme"].startswith("ark")),
+               n_rk_runs_planned=sum(1 for t in plan["tasks"] if t["scheme"] in ("rk3", "rk4") and not t.get("fallback")),
                process_hours_alone=tot, longest_build_chain_h=longest,
                build_packing=dict(nproc=g["build_nproc"], mf=g["mf"], ok=pk, need_mib=need_, limit_mib=lim),
                mem_guess_gb_per_process=round(4.3 * cells / 262144.0, 1),
@@ -1399,7 +1486,7 @@ def dry(a, cfg):
     return 0 if pk else 2
 
 
-PHASES = dict(hermext=hermext, armext=armext, gate=gate, stage=stage, build=build, plan=plan_phase, smoke=smoke, vtable=vtable, runs=runs,
+PHASES = dict(hermext=hermext, armext=armext, rkfallback=rkfallback, gate=gate, stage=stage, build=build, plan=plan_phase, smoke=smoke, vtable=vtable, runs=runs,
               cmptable=cmptable, price=price, deliver=deliver, dry=dry)
 
 
