@@ -122,18 +122,33 @@ def prep(a):
 
 
 # ------------------------------------------------------------------------------------------------ one worker
+# every module the lock6 run can import that asserts `"jax" not in sys.modules` (the static import closure of the lock run,
+# test_v2_jax_order (d) keeps this list complete).  Job 30271409: nnj (imported LAZILY by ljc.wire / sfc.patch inside the
+# run) was missing, so every in-loop L1 task died on its assert after the net had loaded jax.
+PRE_JAX = ("s5_run", "e31ctx", "nnj")
+
+
 def pre_jax_solver():
-    """import the solver's s5_run chain the way the lock6 run itself does (hl_driver.wire_case: code_paths, then ltj ->
-    sfc -> foc -> lowq -> hfa -> a3c -> c3d -> s5_run, which asserts jax is not yet imported and sets the XLA flags), so
-    jax may be imported afterwards (in-loop generation loads the net before the twin run).  No-op if already done;
-    refuses if jax came first (job 30227300)"""
-    if "s5_run" in sys.modules:
+    """import, BEFORE jax, every module of the lock6 run that asserts jax is not yet imported (PRE_JAX), the way the run
+    itself does: hl_driver.code_paths, then ltj (-> sfc -> ... -> c3d -> s5_run -> e31ctx, XLA flags), then nnj (ljc.wire
+    imports it 'FIRST (no jax before it)').  Then jax may be imported (in-loop generation loads the net before the twin
+    run).  No-op when all are loaded; refuses if jax came first (jobs 30227300 / 30271409)"""
+    if all(m in sys.modules for m in PRE_JAX):
         return
     if "jax" in sys.modules:
-        raise RuntimeError("pre_jax_solver: jax already imported; the s5_run chain must come first (job 30227300)")
+        raise RuntimeError("pre_jax_solver: jax already imported before %s (jobs 30227300 / 30271409)"
+                           % [m for m in PRE_JAX if m not in sys.modules])
+    import bn_lock_run  # noqa: F401                    # the run's own sys.path setup (this tree's integrators, hermlocked)
     import hl_driver as D
     D.code_paths()
     import ltj  # noqa: F401
+    d = os.path.join(S5, "nn12_job", "code")
+    if d not in sys.path:
+        sys.path.insert(1, d)
+    import nnj  # noqa: F401
+    miss = [m for m in PRE_JAX if m not in sys.modules]
+    if miss:
+        raise RuntimeError("pre_jax_solver: %s still not imported" % miss)
 
 
 def case_scheme(cfg, case, root):
