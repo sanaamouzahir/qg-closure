@@ -4,7 +4,7 @@
 #SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512
 #SBATCH -c 16
 #SBATCH --mem=160G
-#SBATCH --time=03:00:00
+#SBATCH --time=05:00:00
 #SBATCH --requeue
 #SBATCH --signal=B:USR1@600
 #SBATCH -J lk_V
@@ -16,20 +16,22 @@
 # Every phase resumes after preemption: phases by RUN/done/phase_<p>.json, the download by md5 (skip if present),
 # RK3 tasks by checkpoints (15 min + every output time + on TERM).  USR1 (600 s before the limit) / TERM (preemption)
 # -> children checkpoint and stop, the job requeues itself.  No afterok chains.
-#   download (CPU: Zenodo 5803759 -> $LK_REF, md5; rc 4 + message if Zenodo is unreachable) -> layout -> prep
-#   -> stage (CPU) -> smoke (each task alone, 5 steps) -> runs (pool) -> compare (CPU) -> RUN/V_VERDICT.json
+#   stage (CPU) -> smoke (each task alone, 5 steps) -> runs (pool) -> compare (CPU) -> RUN/V_VERDICT.json
+# NO NETWORK (Sanaa 24 Nov): the paper's reference values are HARDCODED in the tree (lk_refdata.py + refdata/*.npz,
+# sha256 pinned); lk_valid refuses every non-local socket at run time (job 30261555 died in 70 s at the old Zenodo
+# probe: compute node1704 cannot reach zenodo.org).
 # compare exits 0 = V PASSED, 5 = V FAILED (the sweep job then refuses to start).
 # Header / stop path / pool trace / L40S + GPU smoke = kc_job.slurm's.  Env (sbatch --export): RUN (a NEW scratch
-# folder), S5_CODE_ROOT (the deployed tree), LK_TREE (its full commit); LK_REF optional (default $RUN/ref, scratch).
+# folder), S5_CODE_ROOT (the deployed tree), LK_TREE (its full commit).
 set -u
 echo "== lk_V START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
 : "${RUN:?}" "${S5_CODE_ROOT:?}" "${LK_TREE:?}"
-LK_REF=${LK_REF:-$RUN/ref}
 K=$S5_CODE_ROOT/experiments/S5_3d/lecoanet_kh2d
 W=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/wp16
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
-export LK_TREE LK_REF
+export LK_TREE
+unset LK_REF
 export IL2_ROOT=/orcd/scratch/orcd/010/sanaamz/inloop1/round2
 export IL_DATA_ROOT=$RUN/il_data
 mkdir -p $RUN/done $RUN/log $RUN/checks
@@ -58,7 +60,6 @@ unset IL_FAULT_LOG IL_FAULT_EVERY                       # watchdog OFF (17 Nov i
 export PYTHONFAULTHANDLER=1
 echo "lk_V tree $LK_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} $(date)" >> $RUN/log/provenance.txt
 $PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --maxdepth 3 || { echo "== STOP: pool"; exit 2; }
-case "$LK_REF" in /orcd/pool*) echo "== STOP: LK_REF on the pool"; exit 2 ;; esac
 nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee $RUN/log/gpu_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt | grep -q L40S \
     || { echo "== STOP: no L40S"; exit 3; }
 XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.05 $PY -B $W/wp_smoke.py || { echo "== STOP: GPU smoke"; exit 3; }
@@ -76,16 +77,6 @@ step() {
 }
 stop() { echo "== STOP: $1"; kill $MONP 2>/dev/null; exit $2; }
 J=$K/lk_valid.py
-okj() { [ -f $LK_REF/$1.json ] && grep -q '"ok": true' $LK_REF/$1.json; }
-mkdir -p $LK_REF
-if ! okj fetch; then
-  if ! curl -sSI -L -A research-client --connect-timeout 30 --max-time 60 https://zenodo.org/api/records/5803759 >/dev/null 2>&1; then
-    stop "download: this compute node ($(hostname)) cannot reach zenodo.org (curl failed); fetch the 4 files into $LK_REF by another route, then resubmit" 4
-  fi
-  JAX_PLATFORMS=cpu step download $PY -B $K/lk_ref.py fetch --ref $LK_REF || stop "download: md5 / fetch failed ($LK_REF/fetch.json)" 4
-fi
-okj layout || { JAX_PLATFORMS=cpu step layout $PY -B $K/lk_ref.py layout --ref $LK_REF || stop "reference layout ($LK_REF/layout.json)" 2; }
-okj prep   || { JAX_PLATFORMS=cpu step prep $PY -B $K/lk_ref.py prep --ref $LK_REF --grids 256 512 || stop "reference prep ($LK_REF/prep.json)" 2; }
 if ! ok stage; then JAX_PLATFORMS=cpu step stage $PY -B $J stage --out $RUN || stop "stage refused ($RUN/checks/stage.json)" 2; fi
 if ! ok smoke; then step smoke $PY -B $J smoke --out $RUN || stop "smoke failed ($RUN/done/smoke.json): no runs" 3; fi
 if ! ok runs; then

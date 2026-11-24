@@ -173,22 +173,12 @@ def herm_opts_record(src=HERM_OPTS_SRC):
 
 def stage(a):
     out = a.out
-    ref = os.environ.get("LK_REF")
     res = dict(ok=True, why=[])
-    pj = rjson(os.path.join(ref or "", "prep.json"), {}) or {}
-    fj = rjson(os.path.join(ref or "", "fetch.json"), {}) or {}
-    if not (ref and fj.get("ok") and pj.get("ok")):
-        res["why"].append("reference data not fetched / prepared (LK_REF %s: fetch ok %s, prep ok %s): run lk_dl.slurm "
-                          "first" % (ref, fj.get("ok"), pj.get("ok")))
-    else:
-        bad = []
-        for t, rec in pj["times"].items():
-            for N, g in rec["grids"].items():
-                if int(N) in PH.GRIDS_V and (not os.path.isfile(g["path"]) or sha(g["path"]) != g["sha256"]):
-                    bad.append(g["path"])
-        if bad:
-            res["why"].append("prepared reference files changed / missing: %s" % bad)
-        res["reference"] = dict(prep_sha256=sha(os.path.join(ref, "prep.json")), fetch=fj.get("files"))
+    import lk_refdata as RD                    # the reference is HARDCODED in the tree (Sanaa 24 Nov): no download
+    rc = RD.check()
+    res["reference"] = rc
+    if not rc["ok"]:
+        res["why"].append("hardcoded reference file missing / sha mismatch: %s" % rc)
     man = os.environ.get("LK_SWEEP10_MANIFEST", SWEEP10_MANIFEST)
     rows = {}
     if os.path.isfile(man):
@@ -623,10 +613,9 @@ def runs(a):
 
 # ------------------------------------------------------------------------------------------------ compare (CPU)
 def load_ref(N, t):
-    import numpy as np
-    p = os.path.join(os.environ["LK_REF"], "prep", "D2048_t%s_N%d.npz" % (snap_name(t)[6:-4], N))
-    z = np.load(p)
-    return {k: z[k] for k in z.files}
+    """the paper's D2048 dye at our cell centres, from the hardcoded tree file (lk_refdata; no network)"""
+    import lk_refdata as RD
+    return RD.load(N, t)
 
 
 def ours(out, tid, t):
@@ -673,7 +662,8 @@ def compare(a):
             if q is not None:
                 R = load_ref(N, t)
                 for k in ("u", "w", "rho"):
-                    r["e_%s" % k] = D.l2(np, q[k], R[k], dA)
+                    if k in R:
+                        r["e_%s" % k] = D.l2(np, q[k], R[k], dA)
                 if "c" in q:
                     r["e_c"] = D.l2(np, q["c"], R["c"], dA)
                     r["S"], r["c_min"], r["c_max"] = D.entropy(np, q["rho"], q["c"], dA)
@@ -685,8 +675,8 @@ def compare(a):
                         for k in ("u", "w", "rho"):
                             r["e_%s_vs_rk3" % k] = D.l2(np, q[k], q3[k], dA)
             rows.append(r)
-    pj = rjson(os.path.join(os.environ["LK_REF"], "prep.json"), {}) or {}
-    Sref = {float(t): v["S"] for t, v in pj.get("times", {}).items()}
+    import lk_refdata as RD
+    Sref = {float(t): RD.S_ref(t) for t in t_out() if RD.S_ref(t) is not None}
 
     def row(tid, t):
         x = [r for r in rows if r["task"] == tid and abs(r["t"] - t) < 1e-9]
@@ -830,7 +820,59 @@ def dry(a):
 PHASES = dict(stage=stage, smoke=smoke, runs=runs, compare=compare, dry=dry)
 
 
+NET = {"blocked": 0}
+
+
+def install_no_network():
+    """runtime guard (Sanaa 24 Nov: phase V makes no network call): every connect to a non-local address and every
+    name lookup of a non-local host in this process raises (counted in NET).  Local traffic stays allowed (AF_UNIX,
+    127.0.0.1 / ::1 / localhost / this host's own name), so the GPU runtime is not affected.  Installed for every
+    phase and every child before anything else runs."""
+    import socket
+    if NET.get("installed"):
+        return NET
+    local = {None, "", "localhost", "127.0.0.1", "::1", socket.gethostname()}
+    o_connect, o_connect_ex = socket.socket.connect, socket.socket.connect_ex
+    o_gai, o_cc = socket.getaddrinfo, socket.create_connection
+
+    def is_local(addr):
+        if isinstance(addr, (str, bytes)):                      # AF_UNIX path
+            return True
+        host = addr[0] if isinstance(addr, tuple) and addr else None
+        return host in local or (isinstance(host, str) and host.startswith("127."))
+
+    def refuse(what):
+        NET["blocked"] = NET.get("blocked", 0) + 1
+        raise RuntimeError("lk_valid: network access refused (%s); phase V is offline, the reference is hardcoded"
+                           % (what,))
+
+    def connect(self, addr):
+        if self.family == getattr(socket, "AF_UNIX", -1) or is_local(addr):
+            return o_connect(self, addr)
+        refuse(addr)
+
+    def connect_ex(self, addr):
+        if self.family == getattr(socket, "AF_UNIX", -1) or is_local(addr):
+            return o_connect_ex(self, addr)
+        refuse(addr)
+
+    def getaddrinfo(host, *a, **k):
+        if host in local or (isinstance(host, str) and host.startswith("127.")):
+            return o_gai(host, *a, **k)
+        refuse(host)
+
+    def create_connection(address, *a, **k):
+        if is_local(address):
+            return o_cc(address, *a, **k)
+        refuse(address)
+    socket.socket.connect, socket.socket.connect_ex = connect, connect_ex
+    socket.getaddrinfo, socket.create_connection = getaddrinfo, create_connection
+    NET.update(installed=True, blocked=0)
+    return NET
+
+
 def main(argv=None):
+    install_no_network()
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=tuple(PHASES) + ("child",))
     ap.add_argument("--out", required=True)

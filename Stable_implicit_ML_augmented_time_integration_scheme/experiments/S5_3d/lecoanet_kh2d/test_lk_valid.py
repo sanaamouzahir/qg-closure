@@ -1,10 +1,11 @@
 """test_lk_valid.py -- phase V end to end on the laptop CPU with the REAL modules (JAX-Fluids of the ORCD env, e2 / e6 /
-x3 / integrators / hermlocked / march3), shrunk: LK_TEST_SCALE 16 (grids 16, 32, 64 -> N x 2N x 5), output / criteria
-times LK_TEST_TOUT '0.2,0.4' (tasks end at 0.4).  A synthetic reference (the paper's u(0) on each grid, lk_phys IC) stands
-in for the Zenodo data; the sweep10 manifest is generated from this tree's locked files (the job reads ORCD's).  Checks:
-stage ok; every smoke ok; every task completes; snapshots at 0.2 / 0.4; series written; compare writes V_VERDICT.json and
-the deliverable; the HERM options record path; the reflect-and-shift symmetry of u(0) is exact; the dye entropy of u(0)
-matches S(0) of Eq. 5 on a fine grid (0.0822; the paper's Fig. 4 reads ~0.083).  The verdict itself is NOT asserted (synthetic reference).
+x3 / integrators), shrunk: LK_TEST_SCALE 16 (grids 16, 32 -> N x 2N x 5), output / criteria times LK_TEST_TOUT
+'0.1,0.2'.  A synthetic stand-in in lk_refdata's layout (LK_TEST_REFDATA: the paper's u(0) dye on each grid) replaces the
+hardcoded reference; the sweep10 manifest is generated from this tree's locked files (the job reads ORCD's).  Every
+phase runs under lk_valid's no-network guard.  Checks: stage ok; every smoke ok; every task completes; snapshots at
+0.1 / 0.2; compare writes V_VERDICT.json and the deliverable; no H gate; the reflect-and-shift symmetry; the dye entropy
+of u(0) matches S(0) of Eq. 5 on a fine grid (0.0822; the paper's Fig. 4 reads ~0.083).  The verdict itself is NOT
+asserted (synthetic reference).
     <jax py> -B test_lk_valid.py --out DIR"""
 import argparse
 import json
@@ -25,32 +26,21 @@ def check(name, ok, **info):
     print("  %-10s %s  %s" % (name, "ok  " if ok else "FAIL", info), flush=True)
 
 
-def fake_ref(ref, grids, times):
-    import hashlib
+def fake_ref(path, grids, times):
+    """a synthetic stand-in for the hardcoded reference (lk_refdata's layout: c_t<t>_N<N> in one npz + S per t in
+    <path>.json): the paper's u(0) dye on each grid; used through LK_TEST_REFDATA (laptop only)"""
     import numpy as np
     import lk_dye as D
-    os.makedirs(os.path.join(ref, "prep"), exist_ok=True)
-    P = PH.PAPER
-    times_rec = {}
+    arrs, S = {}, {}
     for t in times:
-        rec = dict(grids={}, ok=True)
         for N in grids:
-            x = (np.arange(N) + 0.5) / N
             y = (np.arange(2 * N) + 0.5) / N
-            X, Y = np.meshgrid(x, y, indexing="ij")
-            c = PH.dye_ic(np, Y)
-            u = P["u_flow"] * (np.tanh((Y - P["z1"]) / P["a"]) - np.tanh((Y - P["z2"]) / P["a"]) - 1.0)
-            w = P["A"] * np.sin(2 * np.pi * X) * (np.exp(-(Y - P["z1"]) ** 2 / P["sigma"] ** 2) +
-                                                  np.exp(-(Y - P["z2"]) ** 2 / P["sigma"] ** 2))
-            rho = np.ones_like(X)
-            name = "D2048_t%s_N%d.npz" % (("%.3f" % t).replace(".", "p"), N)
-            p = os.path.join(ref, "prep", name)
-            np.savez(p, c=c, u=u, w=w, rho=rho, T=10.0 * rho)
-            rec["grids"][str(N)] = dict(path=p, sha256=hashlib.sha256(open(p, "rb").read()).hexdigest())
-            rec["S"] = D.entropy(np, rho, c, (1.0 / N) ** 2)[0]
-        times_rec[str(t)] = rec
-    json.dump(dict(ok=True, times=times_rec), open(os.path.join(ref, "prep.json"), "w"))
-    json.dump(dict(ok=True, files={}), open(os.path.join(ref, "fetch.json"), "w"))
+            c = np.broadcast_to(PH.dye_ic(np, y)[None, :], (N, 2 * N)).astype(np.float32)
+            arrs["c_t%s_N%d" % (("%.3f" % t).replace(".", "p"), N)] = c
+            S[str(float(t))] = D.entropy(np, np.ones((N, 2 * N)), c.astype(np.float64), (1.0 / N) ** 2)[0]
+    np.savez_compressed(path, **arrs)
+    os.replace(path + ".npz", path) if os.path.isfile(path + ".npz") else None
+    json.dump(dict(S=S), open(path + ".json", "w"))
 
 
 def main():
@@ -61,7 +51,7 @@ def main():
     import numpy as np
     os.makedirs(a.out, exist_ok=True)
     env = dict(os.environ, LK_TEST_SCALE="16", LK_TEST_TOUT="0.1,0.2", LK_TEST_NO_OPTS="1",
-               LK_REF=os.path.join(a.out, "ref"), LK_TEST_P1_LIM="1.0")
+               LK_TEST_REFDATA=os.path.join(a.out, "refdata_test.npz"), LK_TEST_P1_LIM="1.0")
     env.pop("SLURM_JOB_ID", None)
     man = os.path.join(a.out, "manifest.txt")
     import lk_valid as V
@@ -73,7 +63,7 @@ def main():
     os.makedirs(hdir, exist_ok=True)
     json.dump(dict(scheme_options={"__laptop_test__": True}), open(os.path.join(hdir, "row.json"), "w"))
     env["LK_HERM_OPTS_SRC"] = hdir
-    fake_ref(env["LK_REF"], (16, 32), (0.1, 0.2))
+    fake_ref(env["LK_TEST_REFDATA"], (16, 32), (0.1, 0.2))
     run = os.path.join(a.out, "RUN")
     me = os.path.join(HERE, "lk_valid.py")
     rcs = {}
