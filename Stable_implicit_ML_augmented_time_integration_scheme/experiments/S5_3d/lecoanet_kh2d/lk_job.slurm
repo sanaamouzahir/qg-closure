@@ -20,6 +20,7 @@
 # LK_GRID, LK_V_RUN (phase V's RUN folder: V_VERDICT.json), LK_CONFIG_SHA256 (sha256 of lk_config.json).
 # Optional: LK_CHI_SUBSET=chi,.. (only those conductions; default all six; recorded in provenance).
 # Optional: LK_V_ACCEPT=<acceptance json> (a V run with V_PASS false accepted by ruling; lk_job.gate_v checks it).
+# Optional: LK_RESUME_FROM=<the RUN's TREE_lk.txt commit> (continue a RUN on a new tree: lk_job.resumeaudit).
 set -u
 echo "== lk_job START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0} grid ${LK_GRID:-?}"
 : "${RUN:?}" "${S5_CODE_ROOT:?}" "${LK_TREE:?}" "${LK_GRID:?}" "${LK_V_RUN:?}" "${LK_CONFIG_SHA256:?}"
@@ -50,7 +51,12 @@ if [ ! -f $RUN/TREE_lk.txt ]; then
   echo "$LK_TREE" > $RUN/TREE_lk.txt
   ( cd $S5_CODE_ROOT && sha256sum $(grep -v "^#" $K/lk_chain_code_files.txt) ) > $RUN/CODE_SHA256_lk.txt || { echo "== STOP: code list"; exit 2; }
 fi
-[ "$LK_TREE" = "$(cat $RUN/TREE_lk.txt)" ] || { echo "== STOP: tree $LK_TREE != TREE_lk.txt"; exit 2; }
+if [ "$LK_TREE" != "$(cat $RUN/TREE_lk.txt)" ]; then   # another tree: only by the declared, audited resume rule
+  if [ -n "${LK_RESUME_FROM:-}" ]; then
+    JAX_PLATFORMS=cpu $PY -B $K/lk_job.py resumeaudit --grid $LK_GRID --out $RUN >> $RUN/log/resumeaudit.log 2>&1       || { echo "== STOP: resume audit refused ($RUN/checks/resume_*.json)"; exit 2; }
+    echo "== resumed on tree $LK_TREE from $LK_RESUME_FROM (audit $RUN/checks/resume_*.json)"
+  else echo "== STOP: tree $LK_TREE != TREE_lk.txt (set LK_RESUME_FROM for the audited resume rule)"; exit 2; fi
+fi
 ( cd $S5_CODE_ROOT && sha256sum -c --quiet $RUN/CODE_SHA256_lk.txt ) || { echo "== STOP: deployed code sha"; exit 2; }
 . $R2/il2_env.sh
 unset G10P_PRICE_ROOT LTJ_CASE_ROOT LTJ_JOB G10P_SRC_OUT G10P_SRC_WORK HL_PRICE_TABLE   # per task in the child env

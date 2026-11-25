@@ -864,9 +864,20 @@ def smoke(a, cfg):
     ok = (any(r["ok"] for r in res["herm"].values()) and all(r["ok"] for r in res["cmp"]) and res["table"]["ok"] and
           all(r["ok"] for r in res["herm_extra"].values()))
     res["peak_bytes"] = max(peaks) if peaks else None
+    nopeak = ([c for c, r in res["herm"].items() if not r.get("peak_bytes")] +
+              ["%s/%s" % (r["case"], r["scheme"]) for r in res["cmp"] if not r.get("peak_bytes")] +
+              [arm for arm, r in res["herm_extra"].items() if not r.get("peak_bytes")])
+    res["missing_peaks"] = nopeak
+    res["failed_parts"] = ([c for c, r in res["herm"].items() if not r["ok"]] +
+                           ["%s/%s" % (r["case"], r["scheme"]) for r in res["cmp"] if not r["ok"]] +
+                           [arm for arm, r in res["herm_extra"].items() if not r["ok"]] +
+                           ([] if res["table"]["ok"] else ["ARK dry table"]))
     tp = _test_switch("LK_TEST_PEAK")                         # laptop (CPU: no XLA peak): a stated peak, recorded
     if res["peak_bytes"] is None and tp:
         res["peak_bytes"], res["peak_from_test_switch"] = int(tp[0]), True
+    if ok and nopeak and not tp:
+        ok = False
+        res["why"] = "no measured peak for %s: the packing cannot be set (refused, not packed blind)" % nopeak
     if ok and res["peak_bytes"]:
         os.environ["HL_NPROC_MAX"] = str(int(cfg["lkh"]["nproc_max"]))
         card = cs9.card_mib()
@@ -885,7 +896,11 @@ def smoke(a, cfg):
     else:
         ok = False
     res["ok"] = bool(ok)
+    if not ok and not res.get("why"):
+        res["why"] = "failed: %s; missing peaks: %s" % (res["failed_parts"], nopeak)
     wjson(os.path.join(a.out, "done", "smoke.json"), res)
+    if not ok:
+        say("smoke REFUSED: %s" % res["why"])
     say("smoke %s: HERM %s; cmp %s; table %s; peak %s -> %s x %s" % (
         "OK" if ok else "STOP", {c: r["ok"] for c, r in res["herm"].items()},
         [(r["case"], r["scheme"], r["ok"]) for r in res["cmp"]], res["table"]["ok"], res["peak_bytes"], res.get("nproc"),
@@ -1556,7 +1571,74 @@ def dry(a, cfg):
     return 0 if pk else 2
 
 
-PHASES = dict(hermext=hermext, armext=armext, rkfallback=rkfallback, gate=gate, stage=stage, build=build, plan=plan_phase, smoke=smoke, vtable=vtable, runs=runs,
+# the declared resume rule (job 30414884): a RUN started on tree OLD may continue on tree NEW only when every file of
+# the job's code list is byte-identical except these, each with its reason; recorded in RUN/checks/resume_<old>_<new>.json
+RESUME_ALLOWED = {
+    "experiments/S5_3d/lecoanet_kh2d/lk_herm_arm.py": "exit-rule-off arm: stamped tree first on sys.path + hard tree "
+                                                      "assert (it never ran before the failure: smoke died on import)",
+    "experiments/S5_3d/lecoanet_kh2d/lk_chain.py": "entry: stamped tree first + tree guard (refuses only; registrations, "
+                                                   "case build and numerics unchanged)",
+    "experiments/S5_3d/lecoanet_kh2d/lk_job.py": "smoke packing refuses on a missing peak; the resume audit itself",
+    "experiments/S5_3d/lecoanet_kh2d/lk_job.slurm": "the resume rule (LK_RESUME_FROM)",
+}
+RESUME_PHASES_OK = ("gate", "stage", "build", "plan")          # only these may have run on the old tree
+
+
+def resumeaudit(a, cfg):
+    """LK_RESUME_FROM = the RUN's TREE_lk.txt commit: byte-compare every file of the NEW code list (sha256 under
+    S5_CODE_ROOT) with the RUN's CODE_SHA256_lk.txt; refuse unless the changed files are a subset of RESUME_ALLOWED
+    and no phase beyond RESUME_PHASES_OK finished; on success the old manifest / tree pin are kept beside (renamed,
+    never deleted) and the new ones written"""
+    old = open(os.path.join(a.out, "TREE_lk.txt")).read().strip()
+    new = os.environ.get("LK_TREE")
+    root = os.environ.get("S5_CODE_ROOT")
+    want = os.environ.get("LK_RESUME_FROM")
+    rec = dict(old_tree=old, new_tree=new, resume_from=want, root=root, allowed=RESUME_ALLOWED,
+               utc=time.strftime("%FT%TZ", time.gmtime()))
+    why = []
+    if not (want and old == want and new and root):
+        why.append("LK_RESUME_FROM %r != TREE_lk.txt %r (or LK_TREE / S5_CODE_ROOT unset)" % (want, old))
+    oldman = {}
+    for ln in open(os.path.join(a.out, "CODE_SHA256_lk.txt")):
+        if ln.strip():
+            h, f = ln.split(None, 1)
+            oldman[f.strip().lstrip("*")] = h
+    lst = [x.strip() for x in open(os.path.join(root or SI, "experiments", "S5_3d", "lecoanet_kh2d",
+                                                "lk_chain_code_files.txt")) if x.strip() and not x.startswith("#")]
+    rows = []
+    for f in sorted(set(lst) | set(oldman)):
+        pth = os.path.join(root or SI, *f.split("/"))
+        h = sha(pth) if os.path.isfile(pth) else None
+        rows.append(dict(file=f, old=oldman.get(f), new=h, same=(h == oldman.get(f)),
+                         in_new_list=f in lst))
+    changed = [r["file"] for r in rows if not r["same"]]
+    bad = [f for f in changed if f not in RESUME_ALLOWED]
+    if bad:
+        why.append("changed outside the allowed set: %s" % bad)
+    done_ph = sorted(f[6:-5] for f in os.listdir(os.path.join(a.out, "done")) if f.startswith("phase_") and
+                     f.endswith(".json") and (rjson(os.path.join(a.out, "done", f), {}) or {}).get("ok"))
+    late = [x for x in done_ph if x not in RESUME_PHASES_OK]
+    if late:
+        why.append("phases beyond %s finished on the old tree: %s" % (RESUME_PHASES_OK, late))
+    rec.update(files=rows, changed=changed, changed_reasons={f: RESUME_ALLOWED.get(f) for f in changed},
+               phases_done=done_ph, ok=not why, why=why)
+    wjson(os.path.join(a.out, "checks", "resume_%s_%s.json" % ((old or "x")[:8], (new or "x")[:8])), rec)
+    if why:
+        say("resumeaudit: REFUSED %s" % why)
+        return 2
+    for nm in ("CODE_SHA256_lk.txt", "TREE_lk.txt"):
+        os.replace(os.path.join(a.out, nm), os.path.join(a.out, "%s.%s" % (nm, old[:8])))
+    with open(os.path.join(a.out, "CODE_SHA256_lk.txt"), "w") as fh:
+        for f in lst:
+            fh.write("%s  %s\n" % (sha(os.path.join(root, *f.split("/"))), f))
+    with open(os.path.join(a.out, "TREE_lk.txt"), "w") as fh:
+        fh.write(new + "\n")
+    say("resumeaudit: OK -- %d files byte-identical, changed %s (declared); old pin kept as *.%s" % (
+        sum(1 for r in rows if r["same"]), changed, old[:8]))
+    return 0
+
+
+PHASES = dict(resumeaudit=resumeaudit, hermext=hermext, armext=armext, rkfallback=rkfallback, gate=gate, stage=stage, build=build, plan=plan_phase, smoke=smoke, vtable=vtable, runs=runs,
               cmptable=cmptable, price=price, deliver=deliver, dry=dry)
 
 

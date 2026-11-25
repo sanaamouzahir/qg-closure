@@ -388,6 +388,8 @@ def record_identity(cx):
 def _write_identity():
     out = os.environ.get("LK_IDENTITY_DIR")
     rec = STATE["identity"]
+    if rec is not None:
+        rec["tree_guard"] = STATE.get("tree")
     if not (out and rec):
         return
     try:
@@ -453,6 +455,50 @@ def identity_check(idir):
                      "identical across all methods; the smooth-flux d one number per case" % PH.DZ_FAC)
 
 
+# ------------------------------------------------------------------------------------------------ the stamped tree
+TREE_MODS = ("integrators", "integrators.scheme", "integrators.scheme.hermlocked", "integrators.scheme.rhem3")
+
+
+def tree_root():
+    """the stamped tree every child must import from: S5_CODE_ROOT (the job's deployed tree) else this file's tree"""
+    return os.path.realpath(os.environ.get("S5_CODE_ROOT") or SI)
+
+
+def tree_first():
+    """this tree FIRST on sys.path, duplicates removed (cs_case's / ljc's rule): job 30414884 -- the ORCD venv's
+    jax_fvm_parent.pth puts the HOME checkout on sys.path, and lk_herm_arm resolved `integrators` from it"""
+    while SI in sys.path:
+        sys.path.remove(SI)
+    sys.path.insert(0, SI)
+
+
+def tree_check(names=TREE_MODS, require=()):
+    """[(module, file)] of every loaded module of `names` whose file is NOT under tree_root() (+ required ones not
+    loaded); [] = clean"""
+    root = tree_root()
+    bad = []
+    for n in names:
+        m = sys.modules.get(n)
+        if m is None:
+            if n in require:
+                bad.append((n, "not loaded"))
+            continue
+        f = os.path.realpath(getattr(m, "__file__", "") or "")
+        if not f.startswith(root + os.sep):
+            bad.append((n, f))
+    return bad
+
+
+def tree_guard(stage, require=()):
+    """refuse (rc 7) when a tree module comes from outside the stamped tree; recorded in the identity record"""
+    bad = tree_check(require=require)
+    STATE.setdefault("tree", []).append(dict(stage=stage, root=tree_root(), bad=bad))
+    if bad:
+        print("[lk_chain] TREE GUARD (%s): modules outside the stamped tree %s: %s -- refused (rc 7)" % (
+            stage, tree_root(), bad), flush=True)
+    return not bad
+
+
 # ------------------------------------------------------------------------------------------------ child entry
 def force_x64():
     """float64 in EVERY chain child (job 30355373, V_2: the ORCD job has no JAX_ENABLE_X64; the laptop wrappers had it):
@@ -480,6 +526,11 @@ def entry(argv):
         sys.path.append(HERE)
     install_hooks()
     atexit.register(_write_identity)
+    tree_first()
+    import integrators  # noqa: F401  (light: reads VERSION) -- resolved from the stamped tree, checked
+    import integrators.scheme  # noqa: F401
+    if not tree_guard("entry", require=("integrators", "integrators.scheme")):
+        return 7
     BK.fresh_dir()
     rc = 0
     try:
@@ -491,6 +542,8 @@ def entry(argv):
         runpy.run_path(script, run_name="__main__")
     except SystemExit as ex:
         rc = ex.code if isinstance(ex.code, int) else (0 if ex.code is None else 1)
+    if not tree_guard("exit"):                      # hermlocked / rhem3 as loaded by the script
+        rc = 7
     BK.final_mark(rc, os.path.basename(script))
     return rc
 

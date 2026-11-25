@@ -24,8 +24,9 @@ HLD = os.path.join(S5, "hermlocked")
 for _d in (HLD, BNV, HERE):
     if _d not in sys.path:
         sys.path.insert(1, _d)
-if SI not in sys.path:
-    sys.path.append(SI)
+while SI in sys.path:                     # the stamped tree FIRST (job 30414884: the venv's .pth put the HOME checkout
+    sys.path.remove(SI)                   # ahead and `integrators` resolved from it)
+sys.path.insert(0, SI)
 
 ARM = "herm_lock6_noexit"
 FLAGSET = "lock6_noexit"
@@ -61,6 +62,10 @@ def run(a, cfg):
         print("[lk_herm_arm] REFUSED: %s" % why, flush=True)
         return 2
     register()
+    import lk_chain as LKC
+    from integrators.scheme import rhem3  # noqa: F401
+    if not LKC.tree_guard("lk_herm_arm", require=LKC.TREE_MODS):
+        return 7
     import hl_driver as D
     D.code_paths()
     import nof_core as K
