@@ -204,13 +204,13 @@ def by_band(recs, cases):
 
 def step_rates(recs, census):
     by = {(r["case"], str(int(r["rung"])), str(int(r["n"]))): r for r in census}
-    out, miss = [], 0
+    out, miss = [], []
     for r in recs:
         if not r["first_gate_open"]:
             continue
         c = by.get((r["case"], str(r["N"]), str(r["step"])))
         if c is None:
-            miss += 1
+            miss.append(dict(case=r["case"], N=r["N"], step=r["step"]))
             continue
         rates = [x for x in json.loads(c["rates"]) if x is not None]
         out.append(dict(case=r["case"], N=r["N"], step=r["step"], k_first=r["k"], q_first=r["q_k"],
@@ -218,6 +218,19 @@ def step_rates(recs, census):
                         plain_passes=int(c["passes"]), reason=c["reason"], reject_pass=c["reject_pass"],
                         census_class=c["class"], **{"class": r["class"]}))
     return out, miss
+
+
+def write_step_rates(out, recs, census_csv):
+    """test1_step_rates.csv whenever any step joins the census (job 30398998 wrote nothing because 244 of 2,757 steps
+    were missing from the census given: the aprime_1 census lacks arm A's added rungs); the steps that do not join are
+    listed in test1_step_rates_missing.csv"""
+    sr, miss = step_rates(recs, read_csv(census_csv))
+    if sr:
+        write(os.path.join(out, "test1_step_rates.csv"), sr)
+    if miss:
+        write(os.path.join(out, "test1_step_rates_missing.csv"), miss)
+    say("step rates: %d steps joined, %d missing (census %s)" % (len(sr), len(miss), census_csv))
+    return sr, miss
 
 
 def write(p, rows, cols=None):
@@ -308,10 +321,8 @@ def main(a):
     cases = sorted({r["case"] for r in recs})
     bb = by_band([{k: r[k] for k in cols} for r in recs], cases)
     write(os.path.join(a.out, "test1_by_band.csv"), bb)
-    sr, miss = step_rates(recs, read_csv(a.census))
-    if sr and miss == 0:
-        write(os.path.join(a.out, "test1_step_rates.csv"), sr)
-    say("step rates: %d steps joined, %d missing" % (len(sr), miss))
+    sr, miss = write_step_rates(a.out, recs, a.census)
+    miss = len(miss)
     wall = time.time() - t0
     rm = dict(seed=a.seed, n_points=N_PTS, workers=a.workers, wall_s=wall, pass1_s=t1 - t0, pass2_s=t2 - t1,
               q8_fits=fitinfo, sigma=sigma, records=len(recs), first=nfirst, steps=len(groups), first_not_min_k=bad,

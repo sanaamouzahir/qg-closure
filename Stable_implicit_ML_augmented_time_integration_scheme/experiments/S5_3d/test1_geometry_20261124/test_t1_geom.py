@@ -4,7 +4,8 @@
 (2) gains: e = alpha d -> r_1 = r_5 = 0, a = |alpha|, cos = sign; e = per-field (alpha_f d + beta_f dprev) -> r_10 = 0
 (3) Q8: feats_at (sampled gather) == apply_full (roll) at the sampled points; an exact stencil target is recovered
 (4) derived columns; band edges
-(5) end to end: t1_run.main serially on synthetic records (record_index / selection / census / plan files)"""
+(5) end to end: t1_run.main serially on synthetic records (record_index / selection / census / plan files)
+(6) step rates: written whenever the census joins (partly too); t1_step_rates.py == t1_run.main's rows"""
 import csv
 import json
 import math
@@ -167,6 +168,22 @@ try:
     check("e2e: step rates 24 steps, q_max = 0.99", len(sr) == 24 and all(float(r["q_max_step"]) == 0.99 for r in sr))
     rep = open(os.path.join(out, "TEST1_REPORT.md")).read()
     check("e2e: report names r_AA <= 0.3 as holding", "| r_AA <= 0.3 | yes |" in rep)
+    # (6) the step-rates file is written whenever the census joins, even partly (job 30398998 wrote none: 244 missing)
+    import t1_step_rates as TS
+    wcsv(os.path.join(tmp, "census_part.csv"), cen[1:])           # one step missing from the census
+    out2 = os.path.join(tmp, "out2")
+    rc2 = TS.main(["--records", os.path.join(out, "test1_records.csv"), "--census", os.path.join(tmp, "census_part.csv"),
+                   "--out", out2])
+    sr2 = list(csv.DictReader(open(os.path.join(out2, "test1_step_rates.csv"))))
+    ms2 = list(csv.DictReader(open(os.path.join(out2, "test1_step_rates_missing.csv"))))
+    check("partial census join: file written (23 rows), the missing step listed",
+          rc2 == 0 and len(sr2) == 23 and len(ms2) == 1 and (ms2[0]["case"], ms2[0]["step"]) == (cen[0]["case"], str(cen[0]["n"])))
+    full = {(r["case"], r["step"]): r for r in sr}
+    check("standalone rows == t1_run.main rows", all(full[(r["case"], r["step"])] == r for r in sr2))
+    out3 = os.path.join(tmp, "out3")
+    TS.main(["--records", os.path.join(out, "test1_records.csv"), "--census", os.path.join(tmp, "census.csv"), "--out", out3])
+    check("full census join: no missing file", os.path.exists(os.path.join(out3, "test1_step_rates.csv"))
+          and not os.path.exists(os.path.join(out3, "test1_step_rates_missing.csv")))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

@@ -20,7 +20,7 @@ A=/orcd/scratch/orcd/010/sanaamz/v2_trainer/armA
 DATA=$A/data_r0
 PLAN=$A/train_r0/plan.json
 SEL=$A/sel/selected_passes_netoff.csv
-CENSUS=/orcd/scratch/orcd/010/sanaamz/inloop1/benign_v1/aprime_1/census/steps.csv
+CENSUS=$A/census_v2_steps.csv          # arm A's own census (26,548 rows: aprime_1 + the added rungs; sel/select_summary.json)
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
 T=$S5_CODE_ROOT/experiments/S5_3d/test1_geometry_20261124
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 JAX_PLATFORMS=cpu PYTHONFAULTHANDLER=1
