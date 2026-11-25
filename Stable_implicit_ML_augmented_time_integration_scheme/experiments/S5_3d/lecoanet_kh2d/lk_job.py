@@ -393,16 +393,78 @@ def herm_cmd(cfg, out, case, N, root, max_steps=None):
 
 
 # ------------------------------------------------------------------------------------------------ gate / stage
-def gate(a, cfg):
+ACCEPT_KEYS = ("accepted_by", "date", "ruling", "v_verdict_sha256", "failed_criteria_accepted")
+
+
+def failed_criteria(v):
+    """the failed criteria of a V verdict: 'P<i>@t=<t>' per failed row of P1 / P2 / P3, 'P<i>' when the criterion
+    failed without a failed row (P4 is report-only)"""
+    out = []
+    for k in ("P1", "P2", "P3"):
+        x = v.get(k) or {}
+        rows = [r for r in x.get("rows") or [] if r.get("ok") is False]
+        out += ["%s@t=%g" % (k, float(r["t"])) for r in rows]
+        if x.get("ok") is False and not rows:
+            out.append(k)
+    return sorted(out)
+
+
+def gate_v(v_run, accept=None):
+    """the sweep gate: V_PASS true; OR V_PASS false with an ACCEPTANCE file (Sanaa's ruling, auditable): a JSON with
+    exactly ACCEPT_KEYS, its v_verdict_sha256 == the sha256 of V_VERDICT.json on disk, and the verdict's failed criteria
+    == failed_criteria_accepted exactly (anything else failing -> refused).  V_VERDICT.json is only read"""
     import lk_sweep as SW
-    g = SW.gate(a.v_run or os.environ.get("LK_V_RUN"))
-    g = dict(ok=g["ok"], why=g.get("why"), file=g.get("file"), sha256=g.get("sha256"),
-             rule="V_VERDICT.json V_PASS is True; no other key read (V carries no HERM tasks, Sanaa 23 Nov)")
+    g = SW.gate(v_run)
+    rec = dict(ok=bool(g["ok"]), why=g.get("why"), file=g.get("file"), sha256=g.get("sha256"), accepted=None,
+               rule="V_VERDICT.json V_PASS true, or V_PASS false + an acceptance file (LK_V_ACCEPT) matching the "
+                    "verdict's sha256 and exactly its failed criteria")
+    if g["ok"] or not g.get("file") or not os.path.isfile(g["file"]):
+        return rec
+    v = rjson(g["file"], {}) or {}
+    rec["failed_criteria"] = failed_criteria(v)
+    if not accept:
+        rec["why"] = "V did not pass (failed %s) and no acceptance file (LK_V_ACCEPT)" % rec["failed_criteria"]
+        return rec
+    if not os.path.isfile(accept):
+        rec["why"] = "acceptance file %s missing" % accept
+        return rec
+    acc = rjson(accept)
+    why = []
+    if not isinstance(acc, dict) or sorted(acc) != sorted(ACCEPT_KEYS):
+        why.append("acceptance file keys %s != %s" % (sorted(acc or {}) if isinstance(acc, dict) else acc,
+                                                       sorted(ACCEPT_KEYS)))
+    else:
+        if acc["v_verdict_sha256"] != g["sha256"]:
+            why.append("acceptance sha256 %s != V_VERDICT.json %s" % (acc["v_verdict_sha256"], g["sha256"]))
+        if sorted(acc["failed_criteria_accepted"]) != rec["failed_criteria"]:
+            why.append("failed criteria %s != accepted %s" % (rec["failed_criteria"], acc["failed_criteria_accepted"]))
+    if why:
+        rec["why"] = "; ".join(why)
+        return rec
+    rec.update(ok=True, why=None, accepted=dict(acc, file=accept, sha256=sha(accept),
+                                                label="validation accepted by ruling with %s failed" %
+                                                      ", ".join(rec["failed_criteria"])))
+    return rec
+
+
+def gate(a, cfg):
+    g = gate_v(a.v_run or os.environ.get("LK_V_RUN"), os.environ.get("LK_V_ACCEPT"))
     wjson(os.path.join(P(a.out)["checks"], "gate.json"), g)
     say("gate: %s" % g)
     if g["ok"]:
-        done_phase(a.out, "gate", dict(ok=True, v_verdict=g["file"], v_verdict_sha256=g["sha256"]))
+        done_phase(a.out, "gate", dict(ok=True, v_verdict=g["file"], v_verdict_sha256=g["sha256"],
+                                       accepted=g.get("accepted"), failed_criteria=g.get("failed_criteria")))
     return 0 if g["ok"] else 5
+
+
+def v_label(out):
+    """the validation status for provenance / README / every delivery"""
+    g = rjson(os.path.join(out, "checks", "gate.json"), {}) or {}
+    acc = g.get("accepted")
+    return dict(label=(acc or {}).get("label") or ("validation passed (V_PASS true)" if g.get("ok") else "not gated"),
+                v_verdict=g.get("file"), v_verdict_sha256=g.get("sha256"), failed_criteria=g.get("failed_criteria"),
+                acceptance_file=(acc or {}).get("file"), acceptance_sha256=(acc or {}).get("sha256"),
+                ruling=(acc or {}).get("ruling"), accepted_by=(acc or {}).get("accepted_by"), date=(acc or {}).get("date"))
 
 
 def manifest_rows(path):
@@ -446,6 +508,7 @@ def provenance(a, cfg, extra=None):
                 herm_ladder=list(LADDER), twin=dict(rules=cfg["twin"]["rules"], predictor=cfg["twin"]["predictor"],
                                                     arm=ARM, pass_cap=cfg["twin"]["pass_cap"]),
                 use_nn1=cfg["use_nn1"], declared_rules=DECLARED, chi_subset=chi_subset(),
+                validation=v_label(a.out),
                 **(extra or {}))
 
 
@@ -1316,6 +1379,7 @@ def deliver(a, cfg):
         KT.words, KJ.P, KT.METHODS = w0, p0, m0
     ck.pop("khk6_untouched", None)                     # the six-KH job's read-only input audit: not this job's
     ck["run_storage"] = run_storage(out, plan)
+    ck["validation"] = dict(v_label(out), ok=bool((rjson(os.path.join(p["checks"], "gate.json"), {}) or {}).get("ok")))
     ck["slab_identity"] = LKC.identity_check(p["identity"])
     ck["slab_identity"].pop("common", None)
     meth = {}
@@ -1420,6 +1484,12 @@ def readme(a, plan, crow, rows, tgts, ck):
         L.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (r["case"], _f(r["chi"]), _f(r["Pr"]), _f(r["Pe"]),
                                                                _f(r["h_rk3"]), r["W"], _f(r["floor_rel_l2"]),
                                                                r["ref_self_convergence"]))
+    vl = v_label(a.out)
+    L += ["", "**Validation:** %s (V verdict %s, sha256 %s%s)." % (
+        vl["label"], vl["v_verdict"], vl["v_verdict_sha256"],
+        "; acceptance file %s, sha256 %s, ruling by %s on %s: \"%s\"" % (vl["acceptance_file"], vl["acceptance_sha256"],
+                                                                         vl["accepted_by"], vl["date"], vl["ruling"])
+        if vl["acceptance_file"] else "")]
     L += ["", "## Declared rules", ""] + ["- %s: %s" % (k, v) for k, v in DECLARED.items()]
     L += ["", "## Runs", ""]
     for m in tuple(ARM_LABEL[x] for x in ALL_ARMS) + ("RK3", "RK4", "ARK3", "ARK4"):
