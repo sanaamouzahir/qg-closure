@@ -1,18 +1,23 @@
 #!/bin/bash
 #SBATCH -p mit_normal_gpu
-#SBATCH --gres=gpu:l40s:3
+#SBATCH --gres=gpu:l40s:1
 #SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512
-#SBATCH -c 16
-#SBATCH --mem=200G
+#SBATCH -c 8
+#SBATCH --mem=144G
 #SBATCH --time=06:00:00
 #SBATCH --requeue
 #SBATCH --signal=B:USR1@600
 #SBATCH -J t2_net_first_gate
 #SBATCH --open-mode=append
 # t2_job.slurm -- Test 2 (DRAFT spec SPEC_test2_net_first_gate_20261125): the present network trained on arm A's records at
-# the first gate-open iteration only, scored on held-out steps beside Test 1's r_AA / r_lin.  ONE job, three L40S (one
-# training seed per card), every stage resumable (RUN/done); USR1 600 s before the limit -> the driver's process group is
-# stopped and the job requeued (the fits resume from their per-epoch states).  No afterok chain.
+# the first gate-open iteration only, scored on held-out steps beside Test 1's r_AA / r_lin.  ONE job, ONE L40S (Sanaa
+# 25 Nov: "test 2 should ask for just one gpu"; the per-user cap of mit_normal_gpu is 2 cards / 32 CPUs, so the former
+# 3-card request could never start): the three seeds train one after another on the card (t2_run --train-per-card 1),
+# prep runs at most 3 cases at once on it.  Every stage resumable (RUN/done); per seed: train/<arm>_s<seed>/DONE.json =
+# skipped, a cut seed resumes from its per-epoch fit state.  USR1 600 s before the limit -> the driver's process group is
+# stopped and the job requeued; the 6 h segments + requeues cover the longer total.  No afterok chain.
+# Resources: 8 CPUs; memory 144G = the ~84 GB of memmaps kept in the page cache during training + one training process
+# + margin (host peak of the 3-card layout was estimated ~70 GB with 7 prep processes at once; now at most 3).
 # Env (sbatch --export): RUN (new output folder), S5_CODE_ROOT (deployed tree), T2_TREE (full sha the tree must carry),
 #   optional T2_ARMS (default W), T2_SEEDS (default 0,1,2).
 # Order: tree / staged-inputs / pool / GPU checks -> unit tests (CPU) -> Test 1's identity check on 10 records (STOP on
@@ -66,7 +71,8 @@ fi
 MONP=$!
 setsid $PY -B $T/t2_run.py all --run $RUN --config $B/bn_config_v2.json --data $A/data_r0 --plan-json $A/train_r0/plan.json \
     --sel $A/sel/selected_passes_netoff.csv --test1 $T1CSV --parent $PARENT --parent-sha $PARENT_SHA \
-    --parent-zm-sha $PARENT_ZM_SHA --arms ${T2_ARMS:-W} --seeds ${T2_SEEDS:-0,1,2} --commit $T2_TREE >> $RUN/log/t2_run.log 2>&1 &
+    --parent-zm-sha $PARENT_ZM_SHA --arms ${T2_ARMS:-W} --seeds ${T2_SEEDS:-0,1,2} --train-per-card 1 --prep-per-card 3 \
+    --commit $T2_TREE >> $RUN/log/t2_run.log 2>&1 &
 DRV=$!
 wait $DRV
 rc=$?

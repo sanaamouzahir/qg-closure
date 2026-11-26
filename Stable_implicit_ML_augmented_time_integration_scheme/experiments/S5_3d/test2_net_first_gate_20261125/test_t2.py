@@ -6,7 +6,12 @@ Run: python test_t2.py   (the training / scoring steps run as child processes, o
 (4) end to end on synthetic arm-A-like records: plan -> write_case (the prep body, with a synthetic kappa field) ->
     t2_train arm W (warm from a stamped synthetic parent, pinned shas) and arm F (fresh), 2 epochs each -> the kept net
     is the LAST epoch's state -> t2_eval (Test 1 consistency join) -> t2_report; r_P of one record == the run time's
-    v2_unroll.correction code path; a broken Test 1 table makes t2_eval STOP (rc 7); a missing Test 1 row stops plan"""
+    v2_unroll.correction code path; a broken Test 1 table makes t2_eval STOP (rc 7); a missing Test 1 row stops plan
+(5) one card (25 Nov): the driver's train stage (t2_run) on the prepared synthetic run, arm W, seeds 0 and 1, 2 epochs:
+    the 3-card plan and the 1-card plan give each seed the same command (env differs only by the card); the per-card
+    path's commands run one at a time == the 1-card sequential stage, bit for bit per seed (weights and history); a
+    second call skips the finished seeds (DONE.json untouched, no process); a seed cut after epoch 0 (--stop-after, as a
+    requeue would) resumes from its fit state and ends bit-identical to the uncut seed"""
 import csv
 import json
 import math
@@ -194,6 +199,8 @@ try:
     rc, _ = P.write_case(bad_run, data, "CA_16", [r for r in rows if r["case"] == "CA_16"], wv,
                          lambda uu: 2.0 * FL.kappa(uu), 1.4, FL.dx)
     check("write_case STOPs (rc 6) on a wrong kappa field (ch20 check)", rc == 6)
+    prepped = os.path.join(tmp, "prepped")                    # the prepared run before any training, for (5)
+    shutil.copytree(run, prepped)
     lg = os.path.join(tmp, "children.log")
     rcW = child([os.path.join(CODE, "t2_train.py"), "--run", run, "--arm", "W", "--seed", "0", "--epochs", "2",
                  "--parent", pdir, "--parent-sha", psha, "--parent-zm-sha", pzsha], lg)
@@ -263,6 +270,77 @@ try:
     g = C.reading(rows_, "x")
     check("reading: pass when median r_net <= r_AA; gap = held / fit; flag above 1.25",
           g["passes_bar"] and not g["at_linear_ceiling"] and abs(g["gap_held_over_fit"] - 2.0) < 1e-12 and g["gap_flag"])
+
+    # ------------------------------------------------------------------------------------------------ (5) one card
+    import t2_run as R
+    cvd0 = os.environ.get("CUDA_VISIBLE_DEVICES")
+    os.environ.update(JAX_PLATFORMS="cpu", JAX_ENABLE_X64="1")
+
+    def drv_args(run_, seeds):
+        return R.parser().parse_args(["train", "--run", run_, "--config", "unused", "--data", data, "--plan-json", "unused",
+                                      "--sel", "unused", "--test1", "unused", "--parent", pdir, "--parent-sha", psha,
+                                      "--parent-zm-sha", pzsha, "--arms", "W", "--seeds", seeds, "--train-epochs", "2"])
+
+    def same_net(r1, r2, nm):
+        A_ = [x for Wb in Mo.load_params(os.path.join(r1, "nets", nm)) for x in Wb]
+        B_ = [x for Wb in Mo.load_params(os.path.join(r2, "nets", nm)) for x in Wb]
+        h1 = C.read_csv(os.path.join(r1, "train", nm, "history.csv"))
+        h2 = C.read_csv(os.path.join(r2, "train", nm, "history.csv"))
+        return (len(A_) == len(B_) and all(np.array_equal(np.asarray(x), np.asarray(y)) for x, y in zip(A_, B_))
+                and h1 == h2 and len(h1) == 2)
+
+    run_card, run_seq, run_cut = (os.path.join(tmp, x) for x in ("run_card", "run_seq", "run_cut"))
+    for r_ in (run_card, run_seq, run_cut):
+        shutil.copytree(prepped, r_)
+        os.makedirs(os.path.join(r_, "log"), exist_ok=True)
+    a3, a1 = drv_args(run_card, "0,1,2"), drv_args(run_card, "0,1,2")
+    p3 = R.train_plan(a3, "W", [0, 1, 2], ["0", "1", "2"])
+    p1 = R.train_plan(a1, "W", [0, 1, 2], ["0"])
+    f3 = {sd: (c, e) for wv in p3 for sd, c, e, _l in wv}
+    f1 = {sd: (c, e) for wv in p1 for sd, c, e, _l in wv}
+    strip = lambda e: {k: v for k, v in e.items() if k != "CUDA_VISIBLE_DEVICES"}   # noqa: E731
+    check("plans: 3 cards = 1 wave of 3 on cards 0,1,2; 1 card = 3 waves of 1 on card 0; mem fraction 0.90 both; same "
+          "command per seed; env equal but for the card",
+          [len(w_) for w_ in p3] == [3] and [len(w_) for w_ in p1] == [1, 1, 1]
+          and [e["CUDA_VISIBLE_DEVICES"] for _s, _c, e, _l in p3[0]] == ["0", "1", "2"]
+          and all(f1[sd][1]["CUDA_VISIBLE_DEVICES"] == "0" for sd in f1)
+          and all(f3[sd][1]["XLA_PYTHON_CLIENT_MEM_FRACTION"] == "0.90" == f1[sd][1]["XLA_PYTHON_CLIENT_MEM_FRACTION"]
+                  for sd in f1)
+          and all(f3[sd][0] == f1[sd][0] and strip(f3[sd][1]) == strip(f1[sd][1]) for sd in (0, 1, 2)))
+    check("prep waves: 7 cases on 1 card -> 3, 3, 1; on 3 cards -> one wave",
+          [len(w_) for w_ in R.waves(7, ["0"], 3)] == [3, 3, 1] and [len(w_) for w_ in R.waves(7, ["0", "1", "2"], 3)] == [7])
+    # the per-card path (cards 0 and 1), its commands run one at a time (laptop memory)
+    rcs_card = []
+    for sd, c_, e_, _l in R.train_plan(drv_args(run_card, "0,1"), "W", [0, 1], ["0", "1"])[0]:
+        with open(lg, "a") as fh:
+            rcs_card.append(subprocess.call(c_, cwd=R.SI, env=dict(e_, JAX_PLATFORMS="cpu"), stdout=fh,
+                                            stderr=subprocess.STDOUT))
+    os.environ["CUDA_VISIBLE_DEVICES"] = "0"
+    rc_seq, res_seq = R.stage(drv_args(run_seq, "0,1"), "train", {})
+    check("per-card path rc %s; one-card sequential stage rc %s %s" % (rcs_card, rc_seq, res_seq),
+          rcs_card == [0, 0] and rc_seq == 0 and res_seq == {"W": {0: 0, 1: 0}})
+    if rc_seq == 0 and rcs_card == [0, 0]:
+        check("same seed -> same network: per-card path == one-card sequential, bit for bit (W_s0, W_s1)",
+              same_net(run_card, run_seq, "W_s0") and same_net(run_card, run_seq, "W_s1"))
+        dj = [os.path.join(run_seq, "train", "W_s%d" % sd, "DONE.json") for sd in (0, 1)]
+        before = [(os.path.getmtime(x), open(x).read()) for x in dj]
+        rc2, res2 = R.stage(drv_args(run_seq, "0,1"), "train", {})
+        check("resume: finished seeds skipped (rc %s %s), DONE.json untouched" % (rc2, res2),
+              rc2 == 0 and res2 == {"W": {0: "skipped (done)", 1: "skipped (done)"}}
+              and [(os.path.getmtime(x), open(x).read()) for x in dj] == before)
+        rcc = child([os.path.join(CODE, "t2_train.py"), "--run", run_cut, "--arm", "W", "--seed", "0", "--epochs", "2",
+                     "--stop-after", "0", "--parent", pdir, "--parent-sha", psha, "--parent-zm-sha", pzsha], lg)
+        Sc = pickle.load(open(os.path.join(run_cut, "train", "W_s0", "fit_state.pkl"), "rb"))
+        check("cut seed: rc 9 after epoch 0, fit state next_ep 1, no DONE.json",
+              rcc == 9 and int(Sc["next_ep"]) == 1 and not R.seed_done(run_cut, "W", 0))
+        rc3, res3 = R.stage(drv_args(run_cut, "0"), "train", {})
+        flog = open(os.path.join(run_cut, "train", "W_s0", "fit.log")).read()
+        check("cut seed resumes from epoch 1 (rc %s) and ends bit-identical to the uncut seed" % rc3,
+              rc3 == 0 and "resumed" in flog and same_net(run_cut, run_seq, "W_s0"))
+    if cvd0 is None:
+        os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+    else:
+        os.environ["CUDA_VISIBLE_DEVICES"] = cvd0
     if FAIL:
         print(open(lg).read()[-4000:] if os.path.exists(lg) else "")
 finally:

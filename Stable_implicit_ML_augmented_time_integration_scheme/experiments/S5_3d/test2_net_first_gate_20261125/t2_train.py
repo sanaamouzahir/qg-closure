@@ -97,6 +97,8 @@ def main(argv=None):
     p.add_argument("--parent-sha")
     p.add_argument("--parent-zm-sha")
     p.add_argument("--vchunk", type=int, default=32)
+    p.add_argument("--stop-after", type=int, default=None,
+                   help="tests only: leave after this epoch's state is saved, as a requeue cut would (rc 9)")
     a = p.parse_args(argv)
     dfl = DEFAULTS[a.arm]
     epochs = int(a.epochs or dfl["epochs"])
@@ -149,9 +151,12 @@ def main(argv=None):
     sp = os.path.join(out, "fit_state.pkl")
     t0 = time.time()
     with open(os.path.join(out, "fit.log"), "a") as log:
-        TR.fit_overlap(net, G, Gv, epochs, lr=lr, wd=WD, batch=BATCH, patience=patience, seed=a.seed, log=log,
-                       vchunk=a.vchunk, state_path=sp, parent_sha=psha, init_kind="t2_%s" % a.arm, loss_e=True,
-                       digest=info["digest"])
+        res = TR.fit_overlap(net, G, Gv, epochs, lr=lr, wd=WD, batch=BATCH, patience=patience, seed=a.seed, log=log,
+                             vchunk=a.vchunk, state_path=sp, parent_sha=psha, init_kind="t2_%s" % a.arm, loss_e=True,
+                             digest=info["digest"], stop_after=a.stop_after)
+    if res is None:                                      # only with --stop-after (tests): the state is on disk, no net
+        say("%s: left after epoch %s (--stop-after); the fit state resumes on the next call" % (name, a.stop_after))
+        return 9
     with open(sp, "rb") as fh:
         raw = fh.read()
     St = pickle.loads(raw)
