@@ -286,10 +286,15 @@ def together(sm, n_train):
                                   "%d trainings do not fit the card" % n_train)
 
 
-def run_queue(J, tag, queue, nproc, mk_cmd, done_fn, on_tier=None, tiers=None, tick=None, ready=None):
+def run_queue(J, tag, queue, nproc, mk_cmd, done_fn, on_tier=None, tiers=None, tick=None, ready=None, idle_limit_s=None):
     """trainings in queue order (tier order), at most nproc at a time; returns {name: rc} of the ended ones.  on_tier(t)
-    is called once when every training of tier t has ended (scoring of that tier starts while the next tiers train)."""
+    is called once when every training of tier t has ended (scoring of that tier starts while the next tiers train).
+    ready(n): the training's inputs exist (J4b waits for J4a's files).  idle_limit_s: when nothing runs and nothing is
+    ready for that long IN TOTAL (the clock is the file done/waiting_since.txt: it survives a requeue), the queue ends
+    and the trainings left are returned to the caller as not started."""
     running, rcs, told = {}, {}, set()
+    wmark = os.path.join(J, "done", "waiting_since.txt")
+    poll = 10 if (idle_limit_s is None or idle_limit_s >= 60) else 1
     queue = [n for n in queue if not done_fn(n)]
     pending = list(queue)
     while (pending or running) and not STOP["flag"]:
@@ -304,6 +309,8 @@ def run_queue(J, tag, queue, nproc, mk_cmd, done_fn, on_tier=None, tiers=None, t
             ok = [n for n in pending if ready is None or ready(n)]      # queue order among those whose inputs exist
             if not ok:
                 break
+            if os.path.exists(wmark):
+                os.remove(wmark)
             n = ok[0]
             pending.remove(n)
             running[n] = spawn(mk_cmd(n), os.path.join(J, "log", "train_%s.log" % n))
@@ -315,7 +322,15 @@ def run_queue(J, tag, queue, nproc, mk_cmd, done_fn, on_tier=None, tiers=None, t
                     on_tier(t)
         if tick:
             tick()
-        time.sleep(10)
+        if pending and not running and idle_limit_s is not None:
+            if not os.path.exists(wmark):
+                with open(wmark, "w") as fh:
+                    fh.write("%f\n" % time.time())
+            waited = time.time() - float(open(wmark).read().split()[0])
+            if waited > idle_limit_s:
+                say(tag, "nothing to start for %.0f s (inputs missing for %s): the queue ends" % (waited, pending))
+                break
+        time.sleep(poll)
     if STOP["flag"]:
         rcs.update(wait_all(running))
     return rcs

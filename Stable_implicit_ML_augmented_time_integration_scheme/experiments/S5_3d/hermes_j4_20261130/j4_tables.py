@@ -112,11 +112,12 @@ def rows_log(name, log_csv, step, block="L", flag="", label=None):
     """one row from an old training log at `step`: validation median r and mean ln r only"""
     meta = dict(block=block, task=label or name, kind="training (old log, no new process)", tier="", step=step,
                 set="V (validation steps of the four FIT cases)", case="pooled", iteration="first", band="0.4-1")
+    fl = ("; " + flag) if flag else ""
     if not os.path.exists(log_csv):
-        return [dict(meta, note="log missing: %s" % log_csv)]
+        return [dict(meta, note="log missing: %s%s" % (log_csv, fl))]
     g = [r for r in JC.read_csv(log_csv) if int(float(r["step"])) == int(step)]
     if not g:
-        return [dict(meta, note="no row at step %d in %s" % (step, log_csv))]
+        return [dict(meta, note="no row at step %d in %s%s" % (step, log_csv, fl))]
     r = g[-1]
     return [dict(meta, n=int(float(r["val_n"])), r_median=JC.fnum(r["val_median_r"]), val_mean_ln_r=JC.fnum(r["val_mean_ln_r"]),
                  wall_s=JC.fnum(r.get("wall_s")), note="; ".join(x for x in (
