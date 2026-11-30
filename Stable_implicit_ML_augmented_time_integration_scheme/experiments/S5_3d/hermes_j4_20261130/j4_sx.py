@@ -264,8 +264,18 @@ def run_ok(base, case, N, smoke=False, sx3=False):
         not sx3 or os.path.exists(os.path.join(d, "sx3_stat.json"))))
 
 
+NO_LADDER = "no ladder run to compare"
+
+
+def _okl(x):
+    return NO_LADDER if x.get("ok") is None and x.get("why") == NO_LADDER else bool(x.get("ok"))
+
+
 def identity(base_dir, new_dir, i1=False, short=False):
-    """bit for bit: new_dir (this job) against base_dir (read only)"""
+    """bit for bit: new_dir (this job) against base_dir (read only).  ok None = the ladder has not run that rung (yet):
+    'no ladder run to compare', not a failure (TO_LANE_017 2a)"""
+    if not base_dir or not os.path.isdir(base_dir):
+        return dict(ok=None, why=NO_LADDER)
     try:
         idr = J.identity_compare(base_dir, new_dir)
         if short:
@@ -549,20 +559,20 @@ def tables(a, H):
     for c, N in rungs():
         d = HI.run_dir(base_of(H, REC_TAG[LIN5]), c, N)
         x = identity(j2_run(a, LIN5, c, N), d) if d else dict(ok=False, why="no run")
-        idr.append(dict(run="LIN ONE 0.5 recorded", case=c, N=N, ok=bool(x.get("ok")), detail=json.dumps(x, default=str)[:1500]))
+        idr.append(dict(run="LIN ONE 0.5 recorded", case=c, N=N, ok=_okl(x), detail=json.dumps(x, default=str)[:1500]))
         if (c, N) in SX2_RUNGS:
             d = HI.run_dir(base_of(H, REC_TAG["I1"]), c, N)
             x = identity(j2_run(a, "HERM", c, N), d, i1=True) if d else dict(ok=False, why="no run")
-            idr.append(dict(run="HERM recorded (I1 path, I1 label rule)", case=c, N=N, ok=bool(x.get("ok")),
+            idr.append(dict(run="HERM recorded (I1 path, I1 label rule)", case=c, N=N, ok=_okl(x),
                             detail=json.dumps(x, default=str)[:1500]))
     for arm in H_ARMS:
         d = HI.run_dir(base_of(H, rec_tag(arm, True)), *H_RUNG)
         x = identity(j2_run(a, "HERM" if arm == "I1" else arm, *H_RUNG), d, i1=(arm == "I1")) if d else dict(ok=False,
                                                                                                      why="no run")
         idr.append(dict(run="H: %s recorded" % ("HERM (I1 path, I1 label rule)" if arm == "I1" else arm), case=H_RUNG[0],
-                        N=H_RUNG[1], ok=bool(x.get("ok")), detail=json.dumps(x, default=str)[:1500]))
+                        N=H_RUNG[1], ok=_okl(x), detail=json.dumps(x, default=str)[:1500]))
     HI._wcsv(os.path.join(rep, "sx_identity_vs_j2fast.csv"), idr)
-    bad += ["identity %s %s N %s" % (r["run"], r["case"], r["N"]) for r in idr if not r["ok"]]
+    bad += ["identity %s %s N %s" % (r["run"], r["case"], r["N"]) for r in idr if r["ok"] is False]
     # ---- table A of this job's (recorded) reruns, next to the ladder's HERM
     for c, N, arm, held in [(c, N, LIN5, False) for c, N in rungs()] + [(H_RUNG[0], H_RUNG[1], x, True) for x in (LIN5, LIN4)]:
         row = price_row(H, arm, c, N, HI.run_dir(base_of(H, rec_tag(arm, held)), c, N), "this job's recorded rerun")
