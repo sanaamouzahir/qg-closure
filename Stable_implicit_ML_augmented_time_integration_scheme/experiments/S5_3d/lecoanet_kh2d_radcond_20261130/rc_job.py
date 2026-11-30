@@ -137,6 +137,7 @@ def ensure_config():
 
 # ------------------------------------------------------------------------------------------------ gate
 def child(out, tid, cmd, mf="0.5", extra=None):
+    cmd = [str(x) for x in cmd]
     e = dict(os.environ, **LJ.case_env(out, tid))
     e.update(XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION=mf, **(extra or {}))
     with open(os.path.join(out, "log", tid + ".log"), "a") as lf:
@@ -183,7 +184,17 @@ def case_info(out, c):
                 acfl_per_dt=float(su["acfl_per_dt"]), kappa_sigma=kcv * RP.sigma_inv_dx2(k["N"]),
                 herm=[dict(N=n, dt=dt, acoustic_cfl=cf, heat_r_cv=dt * kcv * RP.sigma_inv_dx2(k["N"]),
                            q_pred=RP.q_pred(cf), q_pred_stiff=RP.q_pred(cf, RP.RATE_FIT["stiff_offset_dex"]))
-                      for (n, dt, cf) in RP.herm_rungs(Tw, float(su["acfl_per_dt"]))])
+                      for (n, dt, cf) in _unique_n(RP.herm_rungs(Tw, float(su["acfl_per_dt"])))])
+
+
+def _unique_n(rungs):
+    """distinct N, largest dt first (a short laptop window can map two CFL targets onto one N)"""
+    out, seen = [], set()
+    for r in rungs:
+        if r[0] not in seen:
+            seen.add(r[0])
+            out.append(r)
+    return out
 
 
 def herm_wall(n):
@@ -206,11 +217,12 @@ def plan_phase(a, cfg):
             continue                                               # ruling 3: RK3 / RK4 on 64^2, lambda 0.01 only
         keep.append(t)
     for c, v in info.items():                                       # ruling 7: ARK3 / ARK4 at HERM's four N
-        have = {(t["scheme"], t["N"]) for t in keep if t["case"] == c}
+        have = {(t["scheme"], t["N"]) for t in keep if t["case"] == c and "N" in t}
         for sch in ("ark3", "ark4"):
             for r in v["herm"]:
                 if (sch, r["N"]) in have:
                     continue
+                have.add((sch, r["N"]))
                 keep.append(dict(id="%s_%s__%s__N%05d" % (sch, CPL.VARIANT_NEW, c, r["N"]), kind="rung", case=c,
                                  scheme=sch, variant=CPL.VARIANT_NEW, N=r["N"], est_steps=r["N"],
                                  est_wall_s=r["N"] * WALL[sch], at_herm_N=True,
@@ -280,7 +292,7 @@ def herm_cmd(cfg, out, case, N, root, max_steps=None, samples=None, arm="on", re
         import rc_rec as RR
         cap = 1.5 * RR.size_estimate(LKC.case_of_label(case)["N"], na + nr, 8)
         cmd += ["--samples", "--acc-max", na, "--rej-max", nr, "--max-bytes", "%.4g" % cap]
-    return cmd
+    return [str(x) for x in cmd]
 
 
 def extra_cmd(out, arm, case, N, root, max_steps=None, cfgp=None):
@@ -468,7 +480,7 @@ def restart_identity(a, cfg, case, N):
         e = dict(os.environ, **LJ.case_env(a.out, "restart_B"))
         e.update(XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION=repr(LJ.ALONE_CAP),
                  BN_KHK_FRESH_DIR=dB)
-        cmd = herm_cmd(cfg, a.out, case, N, os.path.join(db, "runs"), steps, rec=False)
+        cmd = [str(x) for x in herm_cmd(cfg, a.out, case, N, os.path.join(db, "runs"), steps, rec=False)]
         with open(os.path.join(a.out, "log", "restart_B.log"), "a") as lf:
             pr = subprocess.Popen(cmd, env=e, cwd=LJ.SI, stdout=lf, stderr=subprocess.STDOUT)
             try:

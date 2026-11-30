@@ -159,6 +159,9 @@ def _record_identity(cx):
 
 
 def apply():
+    for _d in (LKD, HERE):                    # NOT at index 0: lk_chain.entry overwrites sys.path[0] with the script's dir
+        if _d not in sys.path[1:]:
+            sys.path.insert(1, _d)
     if STATE["applied"]:
         return STATE
     PH.CHIS = tuple(VP.LAMS)
