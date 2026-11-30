@@ -46,6 +46,22 @@ def wjson(p, o):
     os.replace(t, p)
 
 
+def write_prov(out, prov, step):
+    """Write-once provenance (resume of a cancelled job must overwrite nothing): provenance.json is written only when
+    absent; on a resume whose provenance differs, the new one goes beside it as provenance_resume_step<step>.json.
+    Returns the path written, or None when the existing file already holds the same provenance."""
+    p = os.path.join(out, "provenance.json")
+    if not os.path.exists(p):
+        wjson(p, prov)
+        return p
+    if json.load(open(p)) == json.loads(json.dumps(prov, default=str)):
+        return None
+    q = os.path.join(out, "provenance_resume_step%d.json" % step)
+    if not os.path.exists(q):
+        wjson(q, prov)
+    return q
+
+
 def lr_at(step, total):
     return LR1 + 0.5 * (LR0 - LR1) * (1.0 + math.cos(math.pi * min(step, total) / float(total)))
 
@@ -188,7 +204,7 @@ def main(argv=None):
                 val="FIT val steps (n % 5 == 0), same record set, band 0.4-1; kept = smallest mean ln r",
                 correction="c unprojected; r_proj = zero-mean projection per field reported beside",
                 delta=H.DELTA, qhat_clip=list(H.QCLIP), steps=a.steps, hours=a.hours)
-    wjson(os.path.join(out, "provenance.json"), prov)
+    write_prov(out, prov, step)
     say("%s: %s %s records=%s train %d val %d wm %.4g sigma_N %s lin %s" % (
         name, net, loss_kind, rset, len(tr), len(va), wm, np.round(sigN, 5).tolist(), lin and lin["key"]))
     if a.smoke or (step == 0 and best is None):

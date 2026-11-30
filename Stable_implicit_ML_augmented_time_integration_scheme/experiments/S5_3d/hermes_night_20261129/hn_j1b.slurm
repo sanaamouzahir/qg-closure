@@ -49,7 +49,7 @@ nvidia-smi --query-gpu=index,name,memory.total,memory.used --format=csv,noheader
 ( cd $S5_CODE_ROOT && sha256sum experiments/S5_3d/hermes_night_20261129/*.py experiments/S5_3d/test2_net_first_gate_20261125/t2_prep.py \
     experiments/S5_3d/test2_net_first_gate_20261125/t2_core.py experiments/S5_3d/test1_geometry_20261124/t1_geom.py \
     experiments/S5_3d/v2_trainer_20261122/v2_unroll.py experiments/S5_3d/v2_trainer_20261122/v2_net.py ml3d/g7/models.py ) \
-    > $J/log/CODE_SHA256_${SLURM_RESTART_COUNT:-0}.txt
+    > $J/log/CODE_SHA256_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt
 cd $S5_CODE_ROOT
 if [ ! -e $J/done/unit_tests.ok ]; then
   ( cd /tmp && env JAX_PLATFORMS=cpu $PY -B $T/test_hn.py ) > $J/log/unit_tests.log 2>&1 \
