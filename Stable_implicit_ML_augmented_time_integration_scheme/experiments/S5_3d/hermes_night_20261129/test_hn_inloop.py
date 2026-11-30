@@ -15,7 +15,24 @@ import t1_geom as TG  # noqa: E402
 NG = 10
 
 
+def pre_jax():
+    """job 31036439: LinCorr imported jax before the solver chain (s5_run asserts it is not).  LazyLinCorr must not; the
+    smoke identity of step-limited runs must accept err_T keys absent in both rows (and only that)"""
+    had = "jax" in sys.modules
+    for m in ("zero", "ONE"):
+        HI.LazyLinCorr(np.zeros((5, 190)), np.ones(5), m, 0.5, None)
+    assert ("jax" in sys.modules) == had, "LazyLinCorr imported jax at construction"
+    print("ok LazyLinCorr builds without importing jax (jax before: %s)" % had)
+    rec = dict(passes=dict(identical=True), err_T_rel_l2=dict(identical=False), err_T_scheme_norm=dict(identical=False),
+               ok=False)
+    assert HI.smoke_errT_absent(rec, {}, {})["ok"]
+    assert not HI.smoke_errT_absent(rec, {"err_T_rel_l2": 1.0}, {})["ok"]
+    assert not HI.smoke_errT_absent(dict(rec, passes=dict(identical=False)), {}, {})["ok"]
+    print("ok smoke err_T absent-in-both rule (narrow)")
+
+
 def main():
+    pre_jax()
     import jax
     jax.config.update("jax_enable_x64", True)
     import jax.numpy as jnp
@@ -44,6 +61,21 @@ def main():
     Z = HI.LinCorr(W, sig, "zero", 0.5, None)
     assert Z.correct(None, 2, None, d, 1.0, dict(d_prev=dp), 0.9, None, 1.0, 1.0)[0] is None
     print("ok gate rules ONE / ALT / zero")
+
+    class _P(object):
+        @staticmethod
+        def norm(x):
+            return float(jnp.sqrt(jnp.sum(x * x)))
+
+    class _S(object):
+        p = _P()
+    LZ, L1 = HI.LazyLinCorr(W, sig, "ONE", 0.5, None), HI.LinCorr(W, sig, "ONE", 0.5, None)
+    cz = LZ.correct(_S(), 2, None, jnp.asarray(d), 1.0, dict(d_prev=jnp.asarray(dp)), 0.9, None, 1.0, 1.0)[0]
+    c1 = L1.correct(_S(), 2, None, jnp.asarray(d), 1.0, dict(d_prev=jnp.asarray(dp)), 0.9, None, 1.0, 1.0)[0]
+    assert np.array_equal(np.asarray(cz), np.asarray(c1)) and LZ.cnt == L1.cnt and LZ.fired and LZ.last_fire == 2
+    assert HI.LazyLinCorr(W, sig, "zero", 0.5, None).correct(None, 2, None, d, 1.0, dict(d_prev=dp), 0.9, None, 1.0,
+                                                            1.0)[0] is None
+    print("ok LazyLinCorr == LinCorr bit for bit (ONE fire), zero mode returns None")
     # J3 Gram terms: r(W) from (G, Xe, e2f) == the direct r on the full field
     e = rng.normal(size=(5, NG, NG, NG))
     w = rng.uniform(0.5, 2, size=(5, 1, 1, 1))

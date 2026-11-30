@@ -156,6 +156,55 @@ class LinCorr(object):
         sch._V("axpy", n, 1)
 
 
+class LazyLinCorr(LinCorr):
+    """ADDITIVE fix (job 31036439 smoke): LinCorr.__init__ imports jax (jnp.asarray, lin_c_fn) BEFORE the solver's import
+    chain (cs_wire -> ltj -> sfc -> foc -> lowq -> hfa -> a3c -> c3d -> s5_run), and s5_run asserts jax is not yet imported
+    (it sets the XLA deterministic flag first): the I1 and LIN arms died at import (AssertionError, rc 1) and wrote no
+    row.json.  Here W, sigma stay numpy until the first correct() call, which runs inside the solver loop (jax imported
+    by the solver, its flags and x64 set).  Gate rules, fire rule, charge: unchanged (inherited)."""
+
+    def __init__(self, W, sigma, mode, g, rec):           # noqa: super().__init__ not called on purpose (it imports jax)
+        self.W, self.sigma = np.asarray(W, np.float64), np.asarray(sigma, np.float64)
+        self.mode, self.g, self.rec = mode, float(g), rec
+        self.fn, self._ready = None, False
+        self.fired, self.last_fire = False, None
+        self.cnt = dict(fires=0, gate_open=0, no_dprev=0)
+
+    def _ensure(self):
+        if not self._ready:
+            import jax.numpy as jnp
+            self.W, self.sigma = jnp.asarray(self.W, jnp.float64), jnp.asarray(self.sigma, jnp.float64)
+            self.fn = lin_c_fn() if self.mode != "zero" else None
+            self._ready = True
+
+    def correct(self, sch, it, u, d, nd, nv, qg, un, h, floor_nu):
+        if self.mode == "zero":
+            return None, dict(identity_zero=True)
+        self._ensure()
+        return LinCorr.correct(self, sch, it, u, d, nd, nv, qg, un, h, floor_nu)
+
+
+ERR_T_KEYS = ("err_T_rel_l2", "err_T_scheme_norm")
+
+
+def smoke_errT_absent(rec, ra, rb):
+    """the eq_job rule (eqerr_20261122/eq_job.smoke_errT_absent, job 30106806), copied: two STEP-LIMITED runs reach no T,
+    nof writes no err_T_* key, and hl_job.identity_compare (written for full runs) marks an absent key 'not identical'.
+    Narrow rule: a key ABSENT IN BOTH rows counts as identical (noted); present in either -> unchanged"""
+    rec = dict(rec)
+    for k in ERR_T_KEYS:
+        if k not in ra and k not in rb:
+            rec[k] = dict(identical=True, note="absent in both (step-limited run: no error at T)")
+    rec["ok"] = all(v["identical"] for v in rec.values() if isinstance(v, dict))
+    return rec
+
+
+def night_sub(only):
+    """output folder name under NIGHT: HN_SUB (a fresh folder for a resubmit; nothing of an earlier folder rewritten),
+    else j3 / j2 as before"""
+    return os.environ.get("HN_SUB") or ("j3" if only == "j3" else "j2")
+
+
 # ================================================================================================ record-only hook
 class Rec(object):
     """rate trajectories (every run) + J3 geometry at k in K_GEOM (K1 runs).  Never raises into the solver."""
@@ -308,7 +357,7 @@ def run_one(a):
         else:
             _, mode, gs = arm.split("_")
             g = float(gs[1:])
-        lin = LinCorr(W, sigL, mode, g, rec)
+        lin = LazyLinCorr(W, sigL, mode, g, rec)        # lazy: no jax before the solver's import chain (job 31036439)
     if arm == "AA1":
         EP.declare_aa(K)
     if arm == "K1":
@@ -364,6 +413,9 @@ def run_one(a):
         s.pass_hook = hook
         return out
     K.install = install_
+    if "jax" in sys.modules:                           # machine check (jax-before-s5_run, 2nd+ occurrence): fail loud, early
+        raise RuntimeError("hn_inloop run_one: jax imported before the solver chain (s5_run asserts it is not); arm %s"
+                           % arm)
     ns = argparse.Namespace(case=a.case, N=int(a.N), arm=ARM, out_root=a.out_root, max_steps=a.max_steps, preset=D.PRESET,
                             flags=None)
     if a.case in WP_CASES:
@@ -415,7 +467,7 @@ def time_lin(a):
     tl, tn = med(lambda: fl(W, sig, d, dp)), med(lambda: fn(P, x))
     out = dict(t_lin_s=tl, t_n2_s=tn, ratio_lin_over_n2=tl / tn, device=str(jax.devices()[0]),
                rule="median of 30 blocked calls after 5 warm-ups, alone on the card")
-    J.wjson(os.path.join(a.night, "j3" if a.only == "j3" else "j2", "done", "lin_timing.json"), out)
+    J.wjson(os.path.join(a.night, night_sub(a.only), "done", "lin_timing.json"), out)
     say("LIN timing: %s" % out)
     return 0
 
@@ -483,7 +535,9 @@ def smoke(a, H):
     base = dirs[("HERM", "on", "TGVk0p2_64")]
     for arm in ("I1", "K1"):
         try:
-            idr = J.identity_compare(base, dirs[(arm, "on", "TGVk0p2_64")])
+            db = dirs[(arm, "on", "TGVk0p2_64")]
+            idr = smoke_errT_absent(J.identity_compare(base, db), J.rjson(os.path.join(base, "row.json"), {}) or {},
+                                    J.rjson(os.path.join(db, "row.json"), {}) or {})
         except Exception as ex_:                       # noqa: BLE001
             idr = dict(ok=False, why="%s: %s" % (type(ex_).__name__, ex_))
         res["identity_%s_vs_HERM" % arm] = idr
@@ -689,7 +743,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "run":
         return run_one(a)
-    H = os.path.join(a.night, "j3" if a.only == "j3" else "j2")
+    H = os.path.join(a.night, night_sub(a.only))
     for s in ("log", "done", "report"):
         os.makedirs(os.path.join(H, s), exist_ok=True)
     if a.cmd == "price":

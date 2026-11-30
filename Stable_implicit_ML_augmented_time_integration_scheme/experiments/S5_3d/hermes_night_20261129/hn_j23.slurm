@@ -18,6 +18,7 @@ set -u
 echo "== hn_j23 START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
 : "${NIGHT:?}" "${S5_CODE_ROOT:?}" "${HN_TREE:?}"
 H=$NIGHT/${HN_ONLY:-j2}; [ "${HN_ONLY:-j2}" = j3 ] || H=$NIGHT/j2
+if [ -n "${HN_SUB:-}" ]; then H=$NIGHT/$HN_SUB; export HN_SUB; fi   # resubmit into a fresh folder (hn_inloop reads HN_SUB)
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
 T=$S5_CODE_ROOT/experiments/S5_3d/hermes_night_20261129
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
