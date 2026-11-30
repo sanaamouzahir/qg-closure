@@ -26,6 +26,11 @@ def _sha(p):
     return h.hexdigest()
 
 
+def _sha_arr(np, a):
+    b = np.ascontiguousarray(np.asarray(a, dtype=np.float64))
+    return hashlib.sha256(b.tobytes() + repr(b.shape).encode()).hexdigest()
+
+
 def save(d, key, k, t, u, ws, np, extra=None):
     os.makedirs(d, exist_ok=True)
     arr = {"u": np.asarray(u)}

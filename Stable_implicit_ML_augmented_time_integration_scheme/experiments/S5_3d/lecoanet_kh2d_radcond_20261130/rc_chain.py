@@ -5,11 +5,9 @@ memory and in THIS process only, the few names that carry the conductivity law o
   lk_chain  label / all_cases / cases / is_lk -> the LKHr<lambda>_<N> labels; identity_check + the radiative keys
             (law, RScalar); POST hooks: cs_case (words), ljc (the setup record's kappa_max = max K / (rho c_v)
             instead of lk_chain.setup's chi / c_v), sfc (reference storage rule, below)
-  reference storage (declared, record-only for the numerics): the reference saves its state every 100 h_RK3 (sfc.GRID_EVERY);
-            with K = lambda T^3 / rho the window W = 1 / h_RK3 grows to 1e5 .. 4e7 steps.  The grid is
-            kept at 100 h_RK3 inside the self-convergence sub-window (c <= 2000, cs_ref's legs) and thinned beyond it to at
-            most SPARSE_MAX points + T; every run's error is still measured at T on the same reference (hfa: 'the common
-            grid only (+ T, which is on it)').  W <= 4000: the stock grid exactly.
+  rulings (TO_LANE_2D_001..004): cs_case.spinup_adaptive -> rc_legs' ARK3 spin-up (ruling 1); ljc.window_rule never
+            shortens (ruling 6); sfc.grid_of -> [W] and the reference legs -> rc_legs' ARK4 legs A / B / C (Sanaa's
+            ARK4 ruling, TO_LANE_2D_002), price-table states along leg B (ruling 5).
 Every child of the job is launched as `rc_chain.py entry SCRIPT ARGS` (lk_chain.entry after apply());
 `rc_chain.py setup|spinsmoke|identity` likewise."""
 import json
@@ -26,18 +24,7 @@ import rc_phys as VP  # noqa: E402
 import lk_phys as PH  # noqa: E402
 import lk_chain as LKC  # noqa: E402
 
-SPARSE_MAX = 40
-SUB = 2000                          # cs_ref.SUB_WINDOW (checked in test_vp)
 STATE = {"applied": False}
-
-
-def ref_grid(window, every=100):
-    """the thinned reference grid (see the header); window <= 4000 -> sfc.grid_of's stock grid"""
-    W = int(window)
-    ev = int(every) * max(1, int(math.ceil(W / float(int(every) * SPARSE_MAX))))
-    sub = set(range(int(every), min(SUB, W) + 1, int(every)))
-    sparse = set(range(ev, W + 1, ev))
-    return sorted(sub | sparse | {W})
 
 
 def all_cases(grids=None, chis=None):
@@ -76,6 +63,9 @@ def kappa_max_cv(u, lam):
 
 def _post_cs_case(CC, reg0):
     reg0(CC)
+    import rc_legs as RL
+    if not getattr(CC.spinup_adaptive, "_rc", False):
+        CC.spinup_adaptive = RL.make_spinup(CC)            # ruling 1: ARK3 spin-up for the LKHr labels only
     CC.FLOWS[LKC.FLOW] = dict(CC.FLOWS[LKC.FLOW], kappas=tuple(VP.LAMS),
                               words="Lecoanet 2016 KH slab (Re 1e5, radiative conduction K = lambda T^3 / rho), lambda %r")
 
@@ -98,21 +88,46 @@ def _post_ljc(L, reg0):
             L._kappa_max_cv = k0
     _numbers._rc = True
     L._numbers = _numbers
+    w0 = L.window_rule
+
+    def window_rule(T_phys, h, cap=None):                   # ruling 6: the window stays t0 -> t0 + 1 (never shortened)
+        out = w0(T_phys, h, None)
+        out["rc_rule"] = "TO_LANE_2D_001 ruling 6: never shortened (cap %r ignored)" % (cap,)
+        return out
+    L.window_rule = window_rule
 
 
 def _post_sfc(S):
+    """the reference grid is [W] (T only: leg B's steps do not land on the h_RK3 grid; every error is read at T, hfa's
+    'common grid only (+ T)'); sfc.fingerprint keeps the smooth-flux problem for the ARK4 legs (rc_legs)"""
     if getattr(S.grid_of, "_rc", False):
         return
     g0 = S.grid_of
 
     def grid_of(window, every=S.GRID_EVERY):
-        if int(window) <= 4000:
-            return g0(window, every)
-        return ref_grid(window, every)
+        return [int(window)]
     grid_of._rc = True
     grid_of._stock = g0
     S.grid_of = grid_of
+    import rc_legs as RL
+    RL.install_fingerprint(S)
     LKC.STATE["installed"].add("sfc")
+
+
+def _post_cs_ref(CR):
+    """cs_ref.install(L) (called by cs_ltj in the ref process) -> then rc_legs.install_ref(L): ARK4 legs for LKHr"""
+    if getattr(CR.install, "_rc", False):
+        return
+    i0 = CR.install
+
+    def install(L):
+        out = i0(L)
+        import rc_legs as RL
+        RL.install_ref(L)
+        return out
+    install._rc = True
+    CR.install = install
+    LKC.STATE["installed"].add("cs_ref")
 
 
 def identity_check(idir):
@@ -164,6 +179,7 @@ def apply():
     LKC.POST["cs_case"] = lambda CC: _post_cs_case(CC, r_cs)
     LKC.POST["ljc"] = lambda L: _post_ljc(L, r_ljc)
     LKC.POST["sfc"] = _post_sfc
+    LKC.POST["cs_ref"] = _post_cs_ref
     STATE.update(applied=True, law=VP.LAW, lams=list(VP.LAMS), grids=list(VP.GRIDS))
     return STATE
 

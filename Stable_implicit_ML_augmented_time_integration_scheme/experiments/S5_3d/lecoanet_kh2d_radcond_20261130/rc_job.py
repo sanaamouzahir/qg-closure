@@ -1,0 +1,632 @@
+"""rc_job.py -- ONE grid stage (64 | 128 | 256 | 512) of the radiative-conduction slab sweep (K = lambda T^3 / rho,
+lambda 0.01 .. 0.05), built on lecoanet_kh2d/lk_job.py UNCHANGED on disk: lk_job is imported after rc_chain.apply()
+and the names below are re-pointed in memory.  Rulings: TO_LANE_2D_001 .. 004 (lecoanet_2d_vapor_sweep_plan_20261130).
+Phases (RUN/done/phase_<p>.json, resumable):
+  gate      rc_valid (9 checks of the law's discretisation, N = min(grid, 64)); replaces phase V's verdict (the paper
+            validated K = chi rho at chi 2e-5; this law is not the paper's)
+  stage     lk_job.stage unchanged (config == build_config(), lock code shas, sweep10 manifest, x3 sha, ladder)
+  build     lk_job.build: setup (u(0) -> ARK3 spin-up to t0 2, ruling 1; h_RK3, W never shortened, ruling 6) -> ref (sfc's
+            smooth flux + 48 h_RK3 warm-up, then rc_legs' ARK4 legs A / B / C, TO_LANE_2D_002; the price-table states
+            along leg B, ruling 5) -> samples (already there) ; prices
+  expected  rc_expected: the T^3 numbers against ref_2d_T3_expected_values.csv (TO_LANE_2D_001 section 3); a 'stop' check
+            ends the stage before any run
+  plan      HERM at the acoustic-CFL rungs (rc_phys.CFL_TARGETS, from each case's own start state; refused above 0.70);
+            ARK3 / ARK4 at their existing ladders (lk_job.ark_ladder) + at HERM's four N (ruling 7); RK3 / RK4 only on
+            64^2, lambda 0.01 (ruling 3)
+  smoke     HERM at the CFL 0.65 rung, 10 steps, every case (+ the exit-off arm on the stiffest); comparator dry runs;
+            dry ARK table; per-kind peaks -> per-kind caps (1.8 x peak); RATE GUARD (ruling 8): median deciding-pass
+            rate of full steps at the 0.65 rung for lambda 0.01 and 0.05 > 0.9 -> that rung dropped on this grid, a
+            CFL 0.18 rung added; RESTART identity (TO_LANE_2D_004): one HERM run killed after a few steps and rerun ==
+            the uninterrupted run (ms_ident); RECORDER identity: recorder ON == OFF (ms_ident); LEG identity: an ARK3
+            and an ARK4 leg stopped and resumed == uninterrupted, bit for bit (rc_selftest); the field-sample storage
+            projection (cap 60 GB in total, TO_LANE_2D_001 section 4)
+  vtable / runs / cmptable / price / deliver   lk_job's, with: the memory-aware pool (rc_pool, per-kind caps, <= 9);
+            runs shortest first (TO_LANE_2D_004 guard 1); a run restarted 3 times without finishing is not restarted
+            again (guard 3, recorded); HERM through rc_rec (every pass recorded; field samples on the exit-ON arm at the
+            rungs whose smoke rate is >= 0.4)
+  ratelog   rc_ratelog over every HERM run (per level: rate, passes, accepted / rejected, exit rule)
+RC_SMOKE_ONLY=1 (the job): phases up to smoke, then stop (TO_LANE_2D_001 section 5: allowed before the CLEARED file).
+    python -B rc_job.py <phase>|config|dry --grid N --out RUN"""
+import argparse
+import csv
+import glob
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+S5 = os.path.dirname(HERE)
+LKD = os.path.join(S5, "lecoanet_kh2d")
+for _d in (LKD, HERE):
+    if _d not in sys.path:
+        sys.path.insert(1, _d)
+import rc_chain as RCH  # noqa: E402
+RCH.apply()
+import rc_phys as RP  # noqa: E402
+import lk_phys as PH  # noqa: E402
+import lk_chain as LKC  # noqa: E402
+import lk_job as LJ  # noqa: E402
+
+CHAIN = os.path.join(HERE, "rc_chain.py")
+CONFIG = os.path.join(HERE, "rc_config.json")
+REC = os.path.join(HERE, "rc_rec.py")
+LK_CONFIG = os.path.join(LKD, "lk_config.json")
+SMOKE_STEPS = 10
+RATE_GUARD = 0.9
+RATE_GUARD_CFL = 0.18
+SAMPLE_RATE_MIN = 0.4
+SAMPLE_CAP_BYTES = 60e9
+SAMPLES_PER_GRID = {64: (20, 20), 128: (20, 20), 256: (20, 20), 512: (10, 10)}
+RESTART_MAX = 3
+WALL = dict(herm_s_per_pass=0.6, herm_passes_per_step=4.0, ark3=1.36, ark4=1.17, rk3=0.21, rk4=0.26)
+GRID_EXTRA = {64: dict(build_nproc=8, mf=0.08, table=0.85, nproc_max=9)}
+ALL_GRIDS = (64, 128, 256, 512)
+LAUNCH_GRIDS = (64, 128, 256)          # TO_LANE_2D_003: 512 built, never in a launch line without Sanaa's go
+
+_orig_build_config = LJ.build_config
+
+
+def say(m):
+    print("[rc_job %s] %s" % (time.strftime("%H:%M:%S"), m), flush=True)
+
+
+# ------------------------------------------------------------------------------------------------ config / cases
+def build_config():
+    c = _orig_build_config()
+    c["lkr"] = dict(
+        _doc=("Radiative-conduction slab sweep (constant opacity): K = lambda T^3 / rho (Gastine & Dintrans 2008 eq. 23), "
+              "lambda in LAMS, everything else as 'lkh'.  Rulings TO_LANE_2D_001..004.  ARK3 spin-up, ARK4 reference "
+              "legs A/B/C, HERM at acoustic-CFL rungs, ARK3/ARK4 ladders + at HERM's N, RK3/RK4 on 64^2 lambda 0.01."),
+        law=RP.LAW, lams=list(RP.LAMS), grids=list(ALL_GRIDS), launch_grids=list(LAUNCH_GRIDS),
+        cfl_targets=list(RP.CFL_TARGETS), cfl_cap=RP.CFL_CAP, rate_fit=RP.RATE_FIT, rate_guard=RATE_GUARD,
+        rate_guard_cfl=RATE_GUARD_CFL, spin=dict(scheme="ARK3 warm", cfl=0.6, smax_plan=5.485),
+        reference=dict(scheme="ARK4 warm (ARK3 fallback, ruling 2b)", legs="A dt_min, B dt_min/2 (reference), C dt_min/4 "
+                       "(64, 128; on demand elsewhere)", p_window=[3.5, 4.5], p_reduced=1.8),
+        samples=dict(arm="herm_lock6 (exit on)", rate_min=SAMPLE_RATE_MIN, per_grid={str(k): v for k, v in
+                                                                                    SAMPLES_PER_GRID.items()},
+                     cap_bytes=SAMPLE_CAP_BYTES),
+        restart_max=RESTART_MAX, expected_csv="ref_2d_T3_expected_values.csv")
+    return c
+
+
+def grid_cases(N):
+    return [(LKC.label(N, lam), float(lam)) for lam in RP.LAMS]
+
+
+def lam_subset():
+    v = os.environ.get("RC_LAM_SUBSET", "").strip()
+    if not v:
+        return None
+    out = [float(x) for x in v.split(",") if x.strip()]
+    bad = [x for x in out if x not in RP.LAMS]
+    if bad:
+        raise SystemExit("rc_job: RC_LAM_SUBSET %s not in %s" % (bad, RP.LAMS))
+    return out
+
+
+def w_est(N, lam):
+    """the planning model of W = 1 / h_RK3 (PLAN.md section 3): lambda_max = sqrt(lam_ac^2 + (4.97 kappa_cv Sigma)^2)"""
+    k = RP.kappa_cv(RP.T0, RP.RHO0, lam)
+    lmax = math.sqrt((16.59 * N) ** 2 + (4.97 * k * RP.sigma_inv_dx2(N)) ** 2)
+    return lmax / (0.9 * 2.51)
+
+
+def est_build(a, c):
+    k = LKC.case_of_label(c)
+    return w_est(k["N"], k["lam"]) * LKC.cells_of(c) * 1e-6
+
+
+LJ.CHAIN = CHAIN
+LJ.CONFIG = CONFIG
+LJ.GRID.update(GRID_EXTRA)
+LJ.build_config = build_config
+LJ.grid_cases = grid_cases
+LJ.chi_subset = lam_subset
+LJ.est_build = est_build
+
+
+def ensure_config():
+    txt = LJ.config_text(build_config())
+    if not os.path.isfile(CONFIG) or open(CONFIG, newline="").read() != txt:
+        raise SystemExit("rc_job: %s != build_config() (python -B rc_job.py config --grid 64 --out X)" % CONFIG)
+
+
+# ------------------------------------------------------------------------------------------------ gate
+def child(out, tid, cmd, mf="0.5", extra=None):
+    e = dict(os.environ, **LJ.case_env(out, tid))
+    e.update(XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION=mf, **(extra or {}))
+    with open(os.path.join(out, "log", tid + ".log"), "a") as lf:
+        return subprocess.call(cmd, env=e, cwd=LJ.SI, stdout=lf, stderr=subprocess.STDOUT)
+
+
+def gate(a, cfg):
+    n = min(int(a.grid), 64)
+    p = os.path.join(a.out, "checks", "rc_valid_%d.json" % n)
+    rc = child(a.out, "rc_valid", LJ.entry(os.path.join(HERE, "rc_valid.py"), "--N", n, "--out", p))
+    v = LJ.rjson(p, {}) or {}
+    g = dict(ok=bool(rc == 0 and v.get("ok")), file=p, sha256=(LJ.sha(p) if os.path.isfile(p) else None),
+             why=None if rc == 0 else "rc_valid rc %s failed %s" % (rc, v.get("failed")), accepted=None,
+             rule="radiative law: rc_valid (9 checks) replaces phase V (the paper validated K = chi rho)")
+    LJ.wjson(os.path.join(a.out, "checks", "gate.json"), g)
+    say("gate (rc_valid N %d): %s" % (n, "OK" if g["ok"] else g["why"]))
+    if g["ok"]:
+        LJ.done_phase(a.out, "gate", dict(ok=True, v_verdict=p, v_verdict_sha256=g["sha256"]))
+    return 0 if g["ok"] else 5
+
+
+def expected(a, cfg):
+    LJ.need(a.out, "stage", "build")
+    cases = LJ.built_cases(a.out, a)
+    rc = child(a.out, "rc_expected", LJ.entry(os.path.join(HERE, "rc_expected.py"), "--run", a.out, "--cases",
+                                              ",".join(cases)), mf="0.3")
+    r = LJ.rjson(os.path.join(a.out, "checks", "expected_check.json"), {}) or {}
+    ok = rc == 0 and not r.get("stop")
+    say("expected: rc %s, all ok %s, stops %s" % (rc, r.get("ok"), r.get("stops")))
+    if ok:
+        LJ.done_phase(a.out, "expected", dict(ok=True, all_checks_ok=r.get("ok")))
+    return 0 if ok else 2
+
+
+# ------------------------------------------------------------------------------------------------ plan
+def case_info(out, c):
+    s = LJ.case_summary(out, c)
+    su = LJ.rjson(os.path.join(LJ.P(out)["cases"], c, "setup.json"), {}) or {}
+    k = LKC.case_of_label(c)
+    Tw = float(su["window_rule"]["T_window"])
+    kcv = float(su.get("kappa_max_cv_start") or RP.kappa_cv(RP.T0, RP.RHO0, k["lam"]))
+    return dict(W=s["W"], h=s["h_rk3"], lam_ac=s["lambda_ac"], floor_rel_l2=s["floor_rel_l2"],
+                floor_scheme=s["floor_scheme"], chi=k["lam"], lam=k["lam"], N=k["N"], T_window=Tw,
+                acfl_per_dt=float(su["acfl_per_dt"]), kappa_sigma=kcv * RP.sigma_inv_dx2(k["N"]),
+                herm=[dict(N=n, dt=dt, acoustic_cfl=cf, heat_r_cv=dt * kcv * RP.sigma_inv_dx2(k["N"]),
+                           q_pred=RP.q_pred(cf), q_pred_stiff=RP.q_pred(cf, RP.RATE_FIT["stiff_offset_dex"]))
+                      for (n, dt, cf) in RP.herm_rungs(Tw, float(su["acfl_per_dt"]))])
+
+
+def herm_wall(n):
+    return n * WALL["herm_passes_per_step"] * WALL["herm_s_per_pass"]
+
+
+def plan_phase(a, cfg):
+    LJ.need(a.out, "stage", "build", "expected")
+    import cmp20_plan as CPL
+    info = {c: case_info(a.out, c) for c in LJ.built_cases(a.out, a)}
+    bad = [(c, r["N"], r["acoustic_cfl"]) for c, v in info.items() for r in v["herm"] if r["acoustic_cfl"] > RP.CFL_CAP]
+    if bad:
+        say("plan: REFUSED, HERM rungs above acoustic CFL %g: %s" % (RP.CFL_CAP, bad))
+        return 2
+    plan = LJ.make_plan(info)
+    keep = []
+    for t in plan["tasks"]:
+        v = plan["cases"][t["case"]]
+        if t["scheme"] in ("rk3", "rk4") and not (int(v["N"]) == 64 and abs(v["chi"] - 0.01) < 1e-12):
+            continue                                               # ruling 3: RK3 / RK4 on 64^2, lambda 0.01 only
+        keep.append(t)
+    for c, v in info.items():                                       # ruling 7: ARK3 / ARK4 at HERM's four N
+        have = {(t["scheme"], t["N"]) for t in keep if t["case"] == c}
+        for sch in ("ark3", "ark4"):
+            for r in v["herm"]:
+                if (sch, r["N"]) in have:
+                    continue
+                keep.append(dict(id="%s_%s__%s__N%05d" % (sch, CPL.VARIANT_NEW, c, r["N"]), kind="rung", case=c,
+                                 scheme=sch, variant=CPL.VARIANT_NEW, N=r["N"], est_steps=r["N"],
+                                 est_wall_s=r["N"] * WALL[sch], at_herm_N=True,
+                                 rule="TO_LANE_2D_001 ruling 7: ARK at HERM's N (acoustic CFL %.3f)" % r["acoustic_cfl"]))
+        for t in keep:
+            if t["case"] == c and t.get("kind") == "rung":
+                t["est_wall_s"] = t["N"] * WALL.get(t["scheme"], 1.0)
+    for t in keep:                                                  # ext tasks: deps only on kept rungs of the case
+        if t.get("kind") == "extend":
+            t["deps"] = [d for d in t["deps"] if any(k["id"] == d for k in keep)]
+    plan["tasks"] = keep
+    for c, v in info.items():
+        plan["cases"][c].update(T_window=v["T_window"], acfl_per_dt=v["acfl_per_dt"], kappa_sigma=v["kappa_sigma"],
+                                lam=v["lam"], herm=v["herm"])
+    plan["herm"] = dict(ladder={c: [r["N"] for r in v["herm"]] for c, v in info.items()}, cases=sorted(info),
+                        tasks=[dict(id="herm__%s__N%04d" % (c, r["N"]), case=c, N=r["N"], est_wall_s=herm_wall(r["N"]),
+                                    acoustic_cfl=r["acoustic_cfl"]) for c, v in info.items() for r in v["herm"]])
+    plan["herm_extra"] = dict(arms=list(LJ.EXTRA_ARMS), labels=LJ.ARM_LABEL,
+                              tasks=[dict(id="%s__%s__N%04d" % (arm, c, r["N"]), arm=arm, case=c, N=r["N"],
+                                          est_wall_s=herm_wall(r["N"])) for arm in LJ.EXTRA_ARMS
+                                     for c, v in info.items() for r in v["herm"]])
+    plan["rc"] = dict(cfl_rule=RP.CFL_RULE, rate_guard=None, samples=None,
+                      rulings="TO_LANE_2D_001 (3, 7, 8), 002, 003, 004")
+    LJ.wjson(LJ.P(a.out)["plan"], plan)
+    rows = []
+    for c, v in info.items():
+        for r in v["herm"]:
+            rows.append(dict(case=c, grid=v["N"], lam=v["lam"], W=v["W"], h_rk3=v["h"], T_window=v["T_window"], **r))
+    LJ.wcsv(os.path.join(a.out, "report", "planned_herm_rungs_measured.csv"), rows)
+    say("plan: %d comparator tasks, %d HERM (exit on), %d HERM (exit off), %d cases" % (
+        len(plan["tasks"]), len(plan["herm"]["tasks"]), len(plan["herm_extra"]["tasks"]), len(info)))
+    LJ.done_phase(a.out, "plan", dict(ok=bool(info), n_tasks=len(plan["tasks"]), n_herm=len(plan["herm"]["tasks"])))
+    return 0 if info else 4
+
+
+def herm_ladder_union(out=None):
+    p = LJ.rjson(os.path.join(out or os.environ.get("RC_RUN", ""), "plan.json"), {}) or {}
+    lad = (p.get("herm") or {}).get("ladder") or {}
+    return sorted(set(n for v in lad.values() for n in v)) if isinstance(lad, dict) else list(lad)
+
+
+# ------------------------------------------------------------------------------------------------ HERM commands
+def rec_dir(out, arm, case, N, smoke=False):
+    return os.path.join(out, "rec" + ("_smoke" if smoke else ""), arm, case, "N%04d" % int(N))
+
+
+def sampled(out, case, N):
+    p = LJ.rjson(LJ.P(out)["plan"], {}) or {}
+    s = ((p.get("rc") or {}).get("samples") or {})
+    return [case, int(N)] in [list(x) for x in s.get("runs", [])]
+
+
+def herm_cmd(cfg, out, case, N, root, max_steps=None, samples=None, arm="on", rec=True, rec_root=None):
+    smoke = root == LJ.P(out)["smoke"]
+    armn = "herm_lock6" if arm == "on" else "herm_lock6_noexit"
+    rd = rec_dir(out, armn, case, N, smoke) if rec_root is None else os.path.join(rec_root, armn, case, "N%04d" % int(N))
+    cmd = LJ.entry(REC, "run", "--arm", arm, "--config", cfg["_path"] if isinstance(cfg, dict) else cfg, "--case", case,
+                   "--N", int(N), "--out-root", root, "--rec", rd,
+                   *(["--max-steps", int(max_steps)] if max_steps else []))
+    if not rec:
+        cmd += ["--no-rec"]
+    smp = sampled(out, case, N) if samples is None else samples
+    if smp and arm == "on" and not smoke:
+        acc, rej = SAMPLES_PER_GRID.get(LKC.case_of_label(case)["N"], (10, 10))
+        f = (LJ.rjson(LJ.P(out)["plan"], {}) or {}).get("rc", {}).get("samples", {}).get("factor", 1.0)
+        na, nr = int(max(1, acc * f)), int(max(1, rej * f))
+        import rc_rec as RR
+        cap = 1.5 * RR.size_estimate(LKC.case_of_label(case)["N"], na + nr, 8)
+        cmd += ["--samples", "--acc-max", na, "--rej-max", nr, "--max-bytes", "%.4g" % cap]
+    return cmd
+
+
+def extra_cmd(out, arm, case, N, root, max_steps=None, cfgp=None):
+    return herm_cmd(cfgp or CONFIG, out, case, N, root, max_steps, arm="off")
+
+
+LJ.herm_cmd = herm_cmd
+LJ.extra_cmd = extra_cmd
+
+
+def restarts(d):
+    return len(glob.glob(d + ".partial_*"))
+
+
+# ------------------------------------------------------------------------------------------------ smoke
+def smoke(a, cfg):
+    LJ.need(a.out, "stage", "build", "expected", "plan")
+    import bn_aprime as AP
+    import cs9
+    import hl_job as J
+    LJ.clean_parent_env()
+    p = LJ.P(a.out)
+    plan = LJ.rjson(p["plan"])
+    res = dict(herm={}, cmp=[], peaks={})
+    cases = sorted(plan["cases"])
+    top = {c: plan["herm"]["ladder"][c][0] for c in cases}
+    # (1) HERM at the CFL 0.65 rung, SMOKE_STEPS steps, every case (alone: real peaks)
+    T = []
+    for c in cases:
+        tid = "smoke_herm_%s" % c
+        d = LJ.herm_dir(a.out, c, top[c], smoke=True)
+        T.append(LJ._task(tid, herm_cmd(cfg, a.out, c, top[c], p["smoke"], SMOKE_STEPS),
+                          dict(LJ.case_env(a.out, tid), BN_FINAL_MARK=os.path.join(a.out, "done", tid + ".final"),
+                               BN_KHK_FRESH_DIR=d, XLA_PYTHON_CLIENT_MEM_FRACTION=repr(LJ.ALONE_CAP)), "solver",
+                          done=lambda d=d: os.path.isfile(os.path.join(d, "bn_lock.json"))))
+    import rc_pool as RPL
+    os.environ["RC_NPROC_MAX"] = "1"
+    RPL.run_dag(a.out, T, "HERM smoke (CFL 0.65 rung, %d steps), %d cases" % (SMOKE_STEPS, len(T)))
+    os.environ.pop("RC_NPROC_MAX", None)
+    import rc_ratelog as RL
+    for c in cases:
+        d = LJ.herm_dir(a.out, c, top[c], smoke=True)
+        o, r = AP.run_checks(d, cfg, True) if os.path.isfile(os.path.join(d, "bn_lock.json")) else (False, {})
+        lv = []
+        if os.path.isfile(os.path.join(d, "passes.csv")):
+            lv, _pk = RL.log_run(d, "herm_lock6", c, top[c])
+        full = [x for x in lv if x["level"] == "full"]
+        res["herm"][c] = dict(ok=bool(o), N=top[c], peak_bytes=r.get("peak_bytes"),
+                              rate_full_median=(full[0]["q_med"] if full else None),
+                              full_attempts=(full[0]["attempts"] if full else 0),
+                              full_accepted=(full[0]["accepted"] if full else 0))
+    pk_h = [v["peak_bytes"] for v in res["herm"].values() if v.get("peak_bytes")]
+    # (2) the exit-off arm on the stiffest case
+    stiff = max(cases, key=lambda c: plan["cases"][c]["chi"])
+    mild = min(cases, key=lambda c: plan["cases"][c]["chi"])
+    d = LJ.arm_dir(a.out, "herm_lock6_noexit", stiff, top[stiff], smoke=True)
+    if not LJ.arm_done(d):
+        child(a.out, "smoke_herm_off_%s" % stiff, extra_cmd(a.out, "off", stiff, top[stiff], p["smoke"], SMOKE_STEPS),
+              mf=repr(LJ.ALONE_CAP), extra=dict(BN_KHK_FRESH_DIR=d))
+    la = LJ.rjson(os.path.join(d, "bn_lock.json"), {}) or {}
+    pk = ((LJ.rjson(os.path.join(d, "row.json"), {}) or {}).get("peak_memory") or {}).get("peak_bytes_in_use")
+    res["herm_off"] = dict(case=stiff, ok=bool(la.get("ok")) and LJ.arm_done(d), peak_bytes=pk)
+    if pk:
+        pk_h.append(int(pk))
+    # (3) comparator dry runs at their finest planned rung (+ RK on 64^2 lambda 0.01)
+    pk_c = []
+    for case in (stiff, mild):
+        for scheme in ("ark3", "ark4", "rk3", "rk4"):
+            Ns = [t["N"] for t in plan["tasks"] if t["case"] == case and t["scheme"] == scheme and t["kind"] == "rung"]
+            if not Ns:
+                continue
+            tid = "smoke_cmp_%s_%s" % (scheme, case)
+            variant = "cold" if scheme.startswith("rk") else "warm"
+            rc = child(a.out, tid, LJ.entry(os.path.join(LJ.CMP20, "cmp20_cmp.py"), "dry", "--plan", p["plan"], "--case",
+                                            case, "--scheme", scheme, "--variant", variant, "--N", max(Ns), "--steps",
+                                            LJ.CMP_SMOKE_STEPS, "--out", p["smoke"]), mf=repr(LJ.ALONE_CAP))
+            dj = LJ.rjson(os.path.join(p["smoke"], "dry", "cmp_%s_%s_%s.json" % (scheme, variant, case)), {}) or {}
+            pkc = (dj.get("peak_memory_process") or {}).get("peak_bytes_in_use")
+            res["cmp"].append(dict(case=case, scheme=scheme, N=max(Ns), rc=rc, ok=bool(rc == 0 and dj.get("ok")),
+                                   peak_bytes=pkc, wall_per_step_s=dj.get("wall_per_step_s")))
+            if pkc:
+                pk_c.append(int(pkc))
+    # (4) rate guard (ruling 8)
+    guard = {}
+    for c in cases:
+        lam = plan["cases"][c]["chi"]
+        if abs(lam - 0.01) < 1e-12 or abs(lam - 0.05) < 1e-12:
+            guard[c] = res["herm"][c]["rate_full_median"]
+    fire = any(q is not None and q > RATE_GUARD for q in guard.values())
+    res["rate_guard"] = dict(rates=guard, threshold=RATE_GUARD, fired=fire, measured_on=[c for c in guard],
+                             rule="TO_LANE_2D_001 ruling 8")
+    if fire:
+        for c in cases:
+            v = plan["cases"][c]
+            lad = [r for r in v["herm"] if abs(r["acoustic_cfl"] - max(x["acoustic_cfl"] for x in v["herm"])) > 1e-12]
+            n = int(math.ceil(v["T_window"] * v["acfl_per_dt"] / RATE_GUARD_CFL))
+            lad.append(dict(N=n, dt=v["T_window"] / n, acoustic_cfl=v["acfl_per_dt"] * v["T_window"] / n,
+                            heat_r_cv=v["T_window"] / n * v["kappa_sigma"], q_pred=RP.q_pred(RATE_GUARD_CFL),
+                            added_by_rate_guard=True))
+            v["herm"] = lad
+            plan["herm"]["ladder"][c] = [r["N"] for r in lad]
+        plan["herm"]["tasks"] = [dict(id="herm__%s__N%04d" % (c, n), case=c, N=n, est_wall_s=herm_wall(n))
+                                 for c in cases for n in plan["herm"]["ladder"][c]]
+        plan["herm_extra"]["tasks"] = [dict(id="herm_lock6_noexit__%s__N%04d" % (c, n), arm="herm_lock6_noexit", case=c,
+                                            N=n, est_wall_s=herm_wall(n)) for c in cases
+                                       for n in plan["herm"]["ladder"][c]]
+    # (5) field samples: rungs whose predicted rate (anchored on the smoke's measured 0.65-rung rate) is >= 0.4
+    runs_s = []
+    for c in cases:
+        q65 = res["herm"][c]["rate_full_median"]
+        for r in plan["cases"][c]["herm"]:
+            qr = (q65 * (r["acoustic_cfl"] / plan["cases"][c]["herm"][0]["acoustic_cfl"]) ** RP.RATE_FIT["b"]
+                  if q65 is not None else r["q_pred"])
+            if qr >= SAMPLE_RATE_MIN:
+                runs_s.append([c, r["N"]])
+    import rc_rec as RR
+    acc, rej = SAMPLES_PER_GRID.get(int(a.grid), (10, 10))
+    est = sum(RR.size_estimate(int(a.grid), acc + rej, 5) for _ in runs_s)
+    factor = 1.0
+    while est * factor > SAMPLE_CAP_BYTES / 3.0 and factor > 0.05:   # a third of the 60 GB cap per launched stage
+        factor *= 0.5
+    plan["rc"]["samples"] = dict(runs=runs_s, per_run=[acc, rej], factor=factor, projected_bytes=est * factor,
+                                 rule="exit-ON arm; rungs with rate >= %g; per run %d acc + %d rej (x factor); a third "
+                                      "of the 60 GB cap per stage" % (SAMPLE_RATE_MIN, acc, rej))
+    plan["rc"]["rate_guard"] = res["rate_guard"]
+    LJ.wjson(p["plan"], plan)
+    res["samples"] = plan["rc"]["samples"]
+    # (6) restart identity (TO_LANE_2D_004): uninterrupted vs killed-and-rerun, same case / rung / steps
+    res["restart_identity"] = restart_identity(a, cfg, mild, top[mild])
+    # (7) recorder identity: rc_rec ON vs OFF
+    res["recorder_identity"] = recorder_identity(a, cfg, mild, top[mild])
+    # (8) the own legs' checkpoint identity (ARK3, ARK4: stopped + resumed == uninterrupted)
+    pj = os.path.join(a.out, "checks", "leg_identity.json")
+    rc = child(a.out, "rc_selftest", LJ.entry(os.path.join(HERE, "rc_selftest.py"), "--run", a.out, "--case", mild,
+                                              "--out", pj), mf="0.4")
+    res["leg_identity"] = dict(rc=rc, **(LJ.rjson(pj, {}) or {}))
+    # (9) caps per kind: 1.8 x the measured peak (hl_job.caps), packed by rc_pool
+    card = cs9.card_mib()
+    caps = {}
+    for kind, pks in (("herm", pk_h), ("cmp", pk_c)):
+        if not pks:
+            caps[kind] = dict(mf=LJ.ALONE_CAP, why="no measured peak: alone at 0.90")
+            continue
+        try:
+            mf, n = J.caps(max(pks), card)
+        except SystemExit as ex:
+            mf, n = LJ.ALONE_CAP, 1
+        caps[kind] = dict(mf=mf, per_card=n, peak_bytes=max(pks))
+    res["caps"] = caps
+    ok = (all(v["ok"] for v in res["herm"].values()) and res["herm_off"]["ok"] and all(r["ok"] for r in res["cmp"]) and
+          res["restart_identity"].get("ok") and res["recorder_identity"].get("ok") and res["leg_identity"].get("ok"))
+    res["ok"] = bool(ok)
+    LJ.wjson(os.path.join(a.out, "done", "smoke.json"), res)
+    say("smoke %s: HERM %s; rate guard %s; restart %s; recorder %s; legs %s; caps %s" % (
+        "OK" if ok else "STOP", {c: (v["ok"], v["rate_full_median"]) for c, v in res["herm"].items()},
+        res["rate_guard"], res["restart_identity"].get("ok"), res["recorder_identity"].get("ok"),
+        res["leg_identity"].get("ok"), caps))
+    if ok:
+        LJ.done_phase(a.out, "smoke", dict(ok=True, caps=caps))
+    return 0 if ok else 3
+
+
+def _ident(new, stored, out):
+    sys.path.insert(1, os.path.join(S5, "lk_mode_sign_20261130"))
+    import ms_ident as MI
+    res, rc = MI.check(new, stored)
+    LJ.wjson(out, res)
+    return dict(ok=rc == 0, rc=rc, file=out)
+
+
+def restart_identity(a, cfg, case, N):
+    root = os.path.join(a.out, "smoke_restart")
+    da = os.path.join(root, "uninterrupted")
+    db = os.path.join(root, "restarted")
+    steps = 6
+    for d in (da, db):
+        os.makedirs(d, exist_ok=True)
+    dA = os.path.join(da, "runs", "herm_lock6", case, "N%04d" % int(N), "plain_smoke")
+    if not os.path.isfile(os.path.join(dA, "summary.json")):
+        child(a.out, "restart_A", herm_cmd(cfg, a.out, case, N, os.path.join(da, "runs"), steps, rec=False),
+              mf=repr(LJ.ALONE_CAP), extra=dict(BN_KHK_FRESH_DIR=dA))
+    dB = os.path.join(db, "runs", "herm_lock6", case, "N%04d" % int(N), "plain_smoke")
+    wall = float((LJ.rjson(os.path.join(dA, "summary.json"), {}) or {}).get("wall_s") or 120.0)
+    if not os.path.isfile(os.path.join(dB, "summary.json")):
+        e = dict(os.environ, **LJ.case_env(a.out, "restart_B"))
+        e.update(XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION=repr(LJ.ALONE_CAP),
+                 BN_KHK_FRESH_DIR=dB)
+        cmd = herm_cmd(cfg, a.out, case, N, os.path.join(db, "runs"), steps, rec=False)
+        with open(os.path.join(a.out, "log", "restart_B.log"), "a") as lf:
+            pr = subprocess.Popen(cmd, env=e, cwd=LJ.SI, stdout=lf, stderr=subprocess.STDOUT)
+            try:
+                pr.wait(timeout=max(30.0, 0.5 * wall))
+            except subprocess.TimeoutExpired:
+                pr.terminate()
+                pr.wait(timeout=120)
+            killed = pr.returncode
+        child(a.out, "restart_B", cmd, mf=repr(LJ.ALONE_CAP), extra=dict(BN_KHK_FRESH_DIR=dB))
+    else:
+        killed = None
+    r = _ident(dB, dA, os.path.join(a.out, "checks", "restart_identity.json"))
+    r.update(killed_rc=killed, partials=restarts(dB), steps=steps, case=case, N=N)
+    return r
+
+
+def recorder_identity(a, cfg, case, N):
+    root = os.path.join(a.out, "smoke_recorder")
+    d_on = os.path.join(root, "on", "runs", "herm_lock6", case, "N%04d" % int(N), "plain_smoke")
+    d_off = os.path.join(root, "off", "runs", "herm_lock6", case, "N%04d" % int(N), "plain_smoke")
+    for tag, d, rec in (("rec_on", d_on, True), ("rec_off", d_off, False)):
+        if not os.path.isfile(os.path.join(d, "summary.json")):
+            cmd = herm_cmd(cfg, a.out, case, N, os.path.join(root, tag.split("_")[1], "runs"), SMOKE_STEPS, rec=rec,
+                           samples=False, rec_root=os.path.join(root, "rec"))
+            if rec:
+                cmd += ["--samples", "--acc-max", 2, "--rej-max", 2]
+            child(a.out, "recident_" + tag, cmd, mf=repr(LJ.ALONE_CAP), extra=dict(BN_KHK_FRESH_DIR=d))
+    return _ident(d_on, d_off, os.path.join(a.out, "checks", "recorder_identity.json"))
+
+
+# ------------------------------------------------------------------------------------------------ runs
+def run_tasks(a, cfg, out):
+    sm = LJ.rjson(os.path.join(out, "done", "smoke.json"), {}) or {}
+    caps = sm.get("caps") or {}
+    T = LJ.run_tasks(a, cfg, out)
+    plan = LJ.rjson(LJ.P(out)["plan"])
+    herm_ids = {h["id"]: h for h in plan["herm"]["tasks"]}
+    herm_ids.update({h["id"]: h for h in (plan.get("herm_extra") or {}).get("tasks", [])})
+    for t in T:
+        kind = "herm" if (t.id.startswith("herm") or t.id.startswith("armext") or t.id.startswith("hermext")) else "cmp"
+        t.env["XLA_PYTHON_CLIENT_MEM_FRACTION"] = "%.3f" % float((caps.get(kind) or {}).get("mf", LJ.ALONE_CAP))
+        t.est = -float(t.est)                                       # guard 1: shortest first
+        if t.id in herm_ids:
+            h = herm_ids[t.id]
+            d = (LJ.herm_dir(out, h["case"], h["N"]) if t.id.startswith("herm__")
+                 else LJ.arm_dir(out, h.get("arm", "herm_lock6_noexit"), h["case"], h["N"]))
+            n = restarts(d)
+            fm = os.path.join(out, "done", t.id + ".final")
+            if n >= RESTART_MAX and not os.path.exists(fm):        # guard 3
+                with open(fm, "w") as fh:
+                    fh.write("%s: restarted %d times without finishing -- not restarted again (TO_LANE_2D_004 guard 3)\n"
+                             % (time.strftime("%F %T"), n))
+    return T
+
+
+def runs(a, cfg):
+    LJ.need(a.out, "stage", "build", "plan", "smoke")
+    LJ.clean_parent_env()
+    import rc_pool as RPL
+    T = run_tasks(a, cfg, a.out)
+    rc = RPL.run_dag(a.out, T, "radiative slab N %d: HERM (rc_rec) + comparators, %d tasks" % (a.grid, len(T)))
+    fl = [x for x in LJ.failed_tasks(a.out, tasks=T) if x["id"] in {t.id for t in T}]
+    rs = {}
+    for d in glob.glob(os.path.join(a.out, "runs", "herm_lock6*", "*", "N*", "plain")):
+        rs[d] = restarts(d)
+    LJ.wjson(os.path.join(a.out, "report", "restart_counts.json"), dict(counts=rs, rule="TO_LANE_2D_004 guard 2"))
+    LJ.done_phase(a.out, "runs", dict(ok=True, clean=not fl and rc == 0, rc=rc, n=len(T), failed=fl))
+    return 0 if (rc == 0 and not fl) else 4
+
+
+def pool(out, tasks, label, nproc):
+    """lk_job.pool -> rc_pool (memory-aware); nproc caps the count (alone tables: 1)"""
+    import rc_pool as RPL
+    old = os.environ.get("RC_NPROC_MAX")
+    os.environ["RC_NPROC_MAX"] = str(int(nproc))
+    try:
+        rc = RPL.run_dag(out, tasks, label)
+    finally:
+        if old is None:
+            os.environ.pop("RC_NPROC_MAX", None)
+        else:
+            os.environ["RC_NPROC_MAX"] = old
+    import cs
+    bad = [t.id for t in tasks if not cs.ok(out, t)]
+    if bad:
+        with open(os.path.join(out, "done", "pool_failures.jsonl"), "a") as fh:
+            for b in bad:
+                fh.write(json.dumps(dict(id=b, label=label, utc=time.strftime("%FT%TZ", time.gmtime()))) + "\n")
+    return 1 if (rc or bad) else 0
+
+
+LJ.pool = pool
+
+
+def ratelog(a, cfg):
+    LJ.need(a.out, "runs")
+    import rc_ratelog as RL
+    r = RL.sweep(a.out)
+    LJ.done_phase(a.out, "ratelog", dict(ok=r["ok"], n_rows=r["n_rows"]))
+    return 0 if r["ok"] else 6
+
+
+def deliver(a, cfg):
+    rc = LJ.deliver(a, cfg)
+    dst = (LJ.rjson(os.path.join(a.out, "done", "phase_deliver.json"), {}) or {}).get("dst")
+    if dst:
+        for f in ("checks/expected_check.json", "checks/restart_identity.json", "checks/recorder_identity.json",
+                  "checks/leg_identity.json", "report/restart_counts.json", "report/planned_herm_rungs_measured.csv",
+                  "ratelog/summary_levels.csv", "done/smoke.json"):
+            s = os.path.join(a.out, f)
+            if os.path.isfile(s):
+                shutil.copyfile(s, os.path.join(dst, os.path.basename(f)))
+        refs = []
+        for c in (LJ.rjson(LJ.P(a.out)["plan"], {}) or {}).get("cases", {}):
+            r = LJ.rjson(os.path.join(LJ.P(a.out)["ref_out"], "json", LJ.CAMP, "reference", c + ".json"), {}) or {}
+            sc = r.get("self_convergence") or {}
+            refs.append(dict(case=c, scheme=sc.get("scheme"), verdict=sc.get("verdict"), p=sc.get("order_at_T"),
+                             p_used=sc.get("p_used"), E=sc.get("richardson_err_h4_at_T"), legs=json.dumps(
+                                 {k: (v or {}).get("n") for k, v in (r.get("rc_legs") or {}).items()})))
+        LJ.wcsv(os.path.join(dst, "reference_legs.csv"), refs)
+    return rc
+
+
+PHASES = dict(LJ.PHASES, gate=gate, expected=expected, plan=plan_phase, smoke=smoke, runs=runs, ratelog=ratelog,
+              deliver=deliver)
+PHASES.pop("resumeaudit", None)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=tuple(PHASES) + ("config",))
+    ap.add_argument("--grid", type=int, required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--config", default=CONFIG)
+    ap.add_argument("--v-run", default=None)
+    ap.add_argument("--date", default=None)
+    ap.add_argument("--case", default=None)
+    ap.add_argument("--arm", default=None)
+    a = ap.parse_args(argv)
+    if a.cmd == "config":
+        with open(a.config, "w", newline="") as fh:
+            fh.write(LJ.config_text(build_config()))
+        print("wrote %s" % a.config)
+        return 0
+    if int(a.grid) not in ALL_GRIDS and int(a.grid) not in LJ.test_grid():
+        raise SystemExit("rc_job: grid %d not in %s" % (a.grid, ALL_GRIDS))
+    os.environ["RC_RUN"] = a.out
+    LJ.herm_ladder = lambda: herm_ladder_union(a.out)
+    os.makedirs(os.path.join(a.out, "done"), exist_ok=True)
+    os.makedirs(os.path.join(a.out, "log"), exist_ok=True)
+    cfg = LJ.load_cfg(a.config)
+    if a.cmd not in ("dry",):
+        okc, why = LJ.config_ok(cfg)
+        if not okc:
+            say("REFUSED: config %s" % why)
+            return 2
+    return PHASES[a.cmd](a, cfg)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
