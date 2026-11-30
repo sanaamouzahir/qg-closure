@@ -208,6 +208,8 @@ def hyb_factory(mode, variant, g=0.0, budget=None, gain=None):
                 s._passes_v3 = HY.make_passes(s, corr, aa_from_start=True)
             elif variant == "PLAIN":
                 s._passes_v3 = HY.make_passes(s, corr)
+            elif variant == "PLAIN_install":
+                HY.install(s, corr, "PLAIN")
             else:
                 HY.install(s, corr, variant)
             HL.install(s, HL.FLAGS_LOCK6)
@@ -270,7 +272,13 @@ def test_hyb():
             assert gr[0].hyb_cnt["grace_rate_gt1"] + gr[0].hyb_cnt["grace_pass_budget"] == sum(
                 1 for att in gr[2].attfull for at in att for e in at["passes"] if e.get("grace"))
     assert nfire > 0 and na > 0 and ng > 0, (nfire, na, ng)
-    assert HY.ARMS == dict(HYB=dict(aa_after=2, grace=0), GRACE=dict(aa_after=None, grace=2))
+    assert HY.ARMS == dict(HYB=dict(aa_after=2, grace=0), GRACE=dict(aa_after=None, grace=2),
+                           PLAIN=dict(aa_after=None, grace=0))
+    import j4_sq as SQ
+    assert set(SQ.TAG) == set(HY.ARMS)                    # every arm the S-quick child can be asked for is installable
+    a_ = TP.march(hyb_factory("ONE", "corr"), G10P, 0.1, reject=(1,))
+    b_ = TP.march(hyb_factory("ONE", "PLAIN_install"), G10P, 0.1, reject=(1,))
+    assert TP.same(a_, b_)[0]
     print("ok (6) S-X4 loop: additions off == eq_passes 'corr' loop (zero / ONE / ALT) and Anderson from the start == "
           "eq_passes 'aa:1', bit for bit; HYB: one fire, a plain pass, then Anderson (%d fires, %d Anderson passes); GRACE: "
           "%d rejections not applied, only on the two passes after the fire" % (nfire, na, ng))

@@ -216,11 +216,12 @@ def make_passes(sch, corr, aa_after=None, grace=0, aa_from_start=False):
     return _passes_v3
 
 
-ARMS = dict(HYB=dict(aa_after=2, grace=0), GRACE=dict(aa_after=None, grace=2))
+ARMS = dict(HYB=dict(aa_after=2, grace=0), GRACE=dict(aa_after=None, grace=2),
+            PLAIN=dict(aa_after=None, grace=0))       # PLAIN: both additions off (the smoke identity against LIN ONE)
 
 
 def install(sch, corr, arm):
-    """arm 'HYB' or 'GRACE' on ONE scheme instance (before hermlocked.install), as eq_passes.install_corr"""
+    """arm 'HYB', 'GRACE' (or 'PLAIN', the identity) on ONE scheme instance (before hermlocked.install), as eq_passes.install_corr"""
     if getattr(sch, "pass_net", None) is not None:
         raise TypeError("j4_hyb runs on HERM (no pass net)")
     if not sch._v3:
