@@ -236,6 +236,38 @@ def f4(J, tag, src, cf, shm):
     return res
 
 
+HOST_FIXED = 8e9              # TO_LANE_016 change 1: RAM copy + n x largest host rss x 1.2 + 8 GB <= the job's memory
+
+
+def job_mem_bytes():
+    m = os.environ.get("SLURM_MEM_PER_NODE")
+    return int(m) * 1024 * 1024 if m else None
+
+
+def dir_bytes(d):
+    if not d or not os.path.isdir(d):
+        return 0
+    return sum(os.path.getsize(os.path.join(d, f)) for f in os.listdir(d) if os.path.isfile(os.path.join(d, f)))
+
+
+def smoke_rss(J):
+    """the largest host memory (max_rss_bytes) of the smoke trainings"""
+    sm, out = os.path.join(J, "smoke", "train"), 0
+    for n in (os.listdir(sm) if os.path.isdir(sm) else []):
+        out = max(out, int((JC.rjson(os.path.join(sm, n, "smoke.json"), {}) or {}).get("max_rss_bytes") or 0))
+    return out
+
+
+def host_cap(n, ram_copy, rss, mem=None):
+    """the largest n' <= n with ram_copy + n' x rss x 1.2 + 8 GB <= the job's memory (n when the job has no limit)"""
+    mem = job_mem_bytes() if mem is None else mem
+    if not mem or not rss:
+        return int(n)
+    while n > 1 and ram_copy + n * rss * MEM_HEADROOM + HOST_FIXED > mem:
+        n -= 1
+    return int(n)
+
+
 def m2(J, tag, src, cf, shm, extra, peaks, name="B_s0", bench_s=BENCH_S):
     """M2 / M3: total steps per second with 1, 2, 4, 8, 12, 16 processes (60 s each, after 3 warm-up steps), the peak
     memory of one training of each kind, and the process count: the largest total steps per second that fits
@@ -243,10 +275,13 @@ def m2(J, tag, src, cf, shm, extra, peaks, name="B_s0", bench_s=BENCH_S):
     tot, _, _ = card()
     pk = max(list(peaks.values()) + [1])
     rows, cpu = [], ncpu()
+    ram, rss, mem = dir_bytes(shm), smoke_rss(J), job_mem_bytes()
     ns = tuple(int(x) for x in os.environ["J4_BENCH_N"].split(",")) if os.environ.get("J4_BENCH_N") else BENCH_N
     for n in ns:
-        if n > cpu or n * pk * MEM_HEADROOM > CARD_USE * tot or STOP["flag"]:
-            rows.append(dict(processes=n, skipped="more than the %d CPUs" % cpu if n > cpu else "does not fit the card"))
+        if n > cpu or n * pk * MEM_HEADROOM > CARD_USE * tot or host_cap(n, ram, rss, mem) < n or STOP["flag"]:
+            rows.append(dict(processes=n, skipped="more than the %d CPUs" % cpu if n > cpu else "does not fit the card"
+                             if n * pk * MEM_HEADROOM > CARD_USE * tot else "does not fit the job's memory (RAM copy + n x "
+                             "host rss x 1.2 + 8 GB)"))
             continue
         procs = {i: spawn(train_cmd(name, os.path.join(J, "smoke", "bench_%d" % n, str(i)), src, cf, shm,
                                     extra=["--bench", str(bench_s)] + list(extra)),
@@ -265,25 +300,41 @@ def m2(J, tag, src, cf, shm, extra, peaks, name="B_s0", bench_s=BENCH_S):
     nproc = max(good, key=lambda r: r["total_steps_per_s"])["processes"] if good else 1
     res = dict(rows=rows, card_bytes=tot, peak_bytes_by_training=peaks, peak_bytes_max=pk, processes=nproc,
                rule="largest total steps per second among 1, 2, 4, 8, 12, 16 that fits: n x peak x 1.2 <= 0.92 x card; "
-                    "no cap of 9", cpus=cpu)
+                    "no cap of 9; host memory: RAM copy + n x rss x 1.2 + 8 GB <= the job's memory", cpus=cpu,
+               host=dict(ram_copy_bytes=ram, rss_max_bytes=rss, job_mem_bytes=mem))
     return res
 
 
-def together(sm, n_train):
-    """TO_LANE_013 4d: if the total steps per second still rise at the largest process count M2 measured and the card's
-    memory allows every training of the job at once, all tiers start together; else M3's count and tier order.
-    -> (processes, reason)"""
+def together(sm, n_train, ram_copy=None, cpus=None):
+    """the processes at a time -> (n, reason, numbers).
+    TO_LANE_013 4d: if the total steps per second still rise at the largest process count M2 measured and the card's
+    memory allows every training of the job at once, all tiers would start together; else M3's count and tier order.
+    TO_LANE_016: then n <= the job's CPUs - 2, and n is lowered until RAM copy + n x (largest host rss of the smoke
+    trainings) x 1.2 + 8 GB <= the job's memory.  ram_copy: the bytes of this segment's copy (default: the smoke's)."""
     ok = sorted([r for r in sm["m2"]["rows"] if r.get("ok")], key=lambda r: r["processes"])
     n = sm["nproc"]
     if not ok or n_train <= n:
-        return n, "M3 count %d covers the %d trainings" % (n, n_train) if n_train <= n else "M3 count"
-    rising = ok[-1]["processes"] == n and (len(ok) == 1 or ok[-1]["total_steps_per_s"] > ok[-2]["total_steps_per_s"])
-    fits = n_train * sm["m2"]["peak_bytes_max"] * MEM_HEADROOM <= CARD_USE * sm["m2"]["card_bytes"]
-    if rising and fits:
-        return n_train, "4d: steps per second still rising at %d processes and %d trainings fit the card: all tiers together" % (
-            n, n_train)
-    return n, "tier order: %s" % ("total steps per second do not rise at the largest count" if not rising else
-                                  "%d trainings do not fit the card" % n_train)
+        why = ("M3 count %d covers the %d trainings" % (n, n_train)) if n_train <= n else "M3 count"
+    else:
+        rising = ok[-1]["processes"] == n and (len(ok) == 1 or ok[-1]["total_steps_per_s"] > ok[-2]["total_steps_per_s"])
+        fits = n_train * sm["m2"]["peak_bytes_max"] * MEM_HEADROOM <= CARD_USE * sm["m2"]["card_bytes"]
+        if rising and fits:
+            n, why = n_train, "4d: steps per second still rising at %d processes and %d trainings fit the card" % (n, n_train)
+        else:
+            why = "tier order: %s" % ("total steps per second do not rise at the largest count" if not rising else
+                                      "%d trainings do not fit the card" % n_train)
+    host = dict(sm["m2"].get("host") or {})
+    if ram_copy is not None:
+        host["ram_copy_bytes"] = ram_copy
+    cpus = ncpu() if cpus is None else cpus
+    cap_cpu = max(1, cpus - 2)
+    if n > cap_cpu:
+        n, why = cap_cpu, why + "; lowered to the job's CPUs - 2 = %d (tier order decides who waits)" % cap_cpu
+    nh = host_cap(n, host.get("ram_copy_bytes") or 0, host.get("rss_max_bytes") or 0, host.get("job_mem_bytes"))
+    if nh < n:
+        n, why = nh, why + "; lowered to %d by the host-memory guard" % nh
+    return n, why, dict(host, cpus=cpus, cpu_cap=cap_cpu, rule="RAM copy + n x rss_max x 1.2 + 8 GB <= job memory; "
+                        "n <= CPUs - 2")
 
 
 def run_queue(J, tag, queue, nproc, mk_cmd, done_fn, on_tier=None, tiers=None, tick=None, ready=None, idle_limit_s=None):

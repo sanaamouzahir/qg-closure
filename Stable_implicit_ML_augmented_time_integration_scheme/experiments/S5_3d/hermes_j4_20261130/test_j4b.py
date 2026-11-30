@@ -1,7 +1,7 @@
 """test_j4b.py -- tiny CPU test of the J4b driver end to end with its real child processes (j4_train, j4_score, j4_shm),
 on synthetic 10^3 records and REAL hn_train.py checkpoints (T1 / T2, seeds 0 and 1, made here by hn_train itself): the
 copies of the J1 states (j1/ untouched), L-T4 resumed, the pair T1 seed 0 at step 1,000 / at its end, the seed-1 pair,
-the rows that need J4a's LIN5 file, the report with the 'PENDING SANAA RULING' rows.
+the rows that need J4a's LIN5 file, the report with the 'log numbers only (TO_LANE_013 ruling 1)' rows.
     python test_j4b.py      (JAX_PLATFORMS=cpu)"""
 import hashlib
 import json
@@ -78,7 +78,7 @@ def main():
         tasks = {r["task"] for r in rows}
         assert {"T1_s0@1000", "T2_s0@1000", "T1_s0@end", "L-T4", "L-T1", "L-T4s1E", "L-T4s1log", "L-T4@5000", "L-T4@20000",
                 "L-T2", "L-T5"} <= tasks, tasks
-        pend = [r for r in rows if "PENDING SANAA RULING" in r["note"]]
+        pend = [r for r in rows if "log numbers only (TO_LANE_013 ruling 1)" in r["note"]]
         assert len(pend) == 3 and all(r["task"].startswith("T1 seed 0 at step") for r in pend)
 
         def cell(task, kb="all"):

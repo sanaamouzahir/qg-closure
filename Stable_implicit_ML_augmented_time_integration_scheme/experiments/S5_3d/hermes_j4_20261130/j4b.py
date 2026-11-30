@@ -11,7 +11,7 @@ Scoring (j4_score.py, on V of the four old FIT cases and on H for L-T4 and its p
   L-T4 at 5,000 / 10,000 / 15,000 / 20,000 as soon as each checkpoint exists;
   T1 seed 0 (its pair): at step 1,000 (j1/train/T1_s0/state.pkl) and at its end (j1b/train/nets/T1_s0).  Its
   parameters at 5,000 / 10,000 / 15,000 were never stored: those rows carry the training-log numbers only and are
-  flagged 'PENDING SANAA RULING' (FROM_LANE_011 item 1).
+  flagged 'log numbers only (TO_LANE_013 ruling 1)'.
   If the median of rho between L_E and L_log lies in [1/1.3, 1.3] with one seed the row says 'no conclusion from one
   seed' (A6).
 Smoke stage first (F1 first, 20 steps + one validation of every training, F2 / F3 / F4, M2 / M3): any failure exit 4.
@@ -33,7 +33,7 @@ import j4_tables as TB  # noqa: E402
 import j4a as A  # noqa: E402
 
 PY = sys.executable
-PENDING = "PENDING SANAA RULING: T1 seed 0's parameters at this step were never stored; training-log numbers only"
+PENDING = "log numbers only (TO_LANE_013 ruling 1): T1 seed 0's parameters at this step were never stored; training-log numbers only"
 OLD4 = list(JC.FIT4) + list(JC.HSET)
 
 
@@ -297,9 +297,10 @@ def run(a, J, test):
         if ch:
             report(a, J, st["status"])
         score_new()
-    nproc, why = DR.together(sm, len(names))
+    nproc, why, host = DR.together(sm, len(names), ram_copy=DR.dir_bytes(A.shm_dir(a)))
     say("processes at a time: %d (%s)" % (nproc, why))
-    JC.wjson(os.path.join(J, "report", "processes.json"), dict(processes=nproc, why=why, m3=sm["nproc"], trainings=len(names)))
+    JC.wjson(os.path.join(J, "report", "processes.json"), dict(processes=nproc, why=why, m3=sm["nproc"], trainings=len(names),
+                                                               **host))
     rcs = DR.run_queue(J, "j4b", names, nproc, mk, done_fn, None, tiers, tick, ready, idle_limit_s=a.wait_h * 3600.0)
     st["status"] = {n: "training failed (rc %s): see log/train_%s.log" % (rc, n) for n, rc in rcs.items()
                     if rc != 0 and not done_fn(n)}

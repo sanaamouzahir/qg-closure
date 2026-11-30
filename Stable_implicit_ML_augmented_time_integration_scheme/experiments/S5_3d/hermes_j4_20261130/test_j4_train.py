@@ -59,11 +59,18 @@ def test_table():
     import j4_drv as DR
     sm = dict(nproc=16, m2=dict(peak_bytes_max=1.2e9, card_bytes=46e9, rows=[dict(processes=8, ok=True, total_steps_per_s=5.0),
                                                                              dict(processes=16, ok=True, total_steps_per_s=7.0)]))
-    assert DR.together(sm, 18)[0] == 18 and DR.together(sm, 12)[0] == 16
+    assert DR.together(sm, 18, cpus=32)[0] == 18 and DR.together(sm, 12, cpus=32)[0] == 16
+    assert DR.together(sm, 20, cpus=16)[0] == 14 and "CPUs - 2" in DR.together(sm, 20, cpus=16)[1]     # TO_LANE_016
     sm["m2"]["rows"][1]["total_steps_per_s"] = 4.0
-    assert DR.together(dict(sm, nproc=8), 18)[0] == 8
+    assert DR.together(dict(sm, nproc=8), 18, cpus=32)[0] == 8
     sm["m2"]["rows"][1]["total_steps_per_s"] = 7.0
-    assert DR.together(dict(sm, m2=dict(sm["m2"], peak_bytes_max=3e9)), 18)[0] == 16
+    assert DR.together(dict(sm, m2=dict(sm["m2"], peak_bytes_max=3e9)), 18, cpus=32)[0] == 16
+    hm = dict(sm, m2=dict(sm["m2"], host=dict(ram_copy_bytes=100e9, rss_max_bytes=6e9, job_mem_bytes=193e9)))
+    n, why, host = DR.together(hm, 20, cpus=16)          # 100 + n x 6 x 1.2 + 8 <= 193 -> n = 11
+    assert n == 11 and "host-memory guard" in why and host["rss_max_bytes"] == 6e9 and host["job_mem_bytes"] == 193e9
+    assert 100e9 + 11 * 6e9 * 1.2 + 8e9 <= 193e9 < 100e9 + 12 * 6e9 * 1.2 + 8e9
+    assert DR.together(hm, 20, ram_copy=0.0, cpus=16)[0] == 14 and DR.host_cap(16, 0, 0, 1e9) == 16
+    assert DR.host_cap(16, 190e9, 6e9, 193e9) == 1
     print("ok table of trainings (tiers, inputs, specs, L-T4), init == hn_nets.init_n2, lin_apply == hn_nets.lin_apply")
 
 

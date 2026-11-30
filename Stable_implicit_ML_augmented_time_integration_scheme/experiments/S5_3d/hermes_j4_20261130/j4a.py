@@ -374,9 +374,10 @@ def run(a, J, test):
             state["cf_seen"] = ch = True
         if ch:
             report(a, J, state["status"])
-    nproc, why = DR.together(sm, len(names))
+    nproc, why, host = DR.together(sm, len(names), ram_copy=DR.dir_bytes(shm))
     say("processes at a time: %d (%s)" % (nproc, why))
-    JC.wjson(os.path.join(J, "report", "processes.json"), dict(processes=nproc, why=why, m3=sm["nproc"], trainings=len(names)))
+    JC.wjson(os.path.join(J, "report", "processes.json"), dict(processes=nproc, why=why, m3=sm["nproc"], trainings=len(names),
+                                                               **host))
     rcs = DR.run_queue(J, "j4a", names, nproc, lambda n: DR.train_cmd(n, tr, src, cf, shm, extra), done_fn, on_tier,
                        tiers, tick)
     state["status"] = {n: "training failed (rc %s): see log/train_%s.log" % (rc, n) for n, rc in rcs.items()
