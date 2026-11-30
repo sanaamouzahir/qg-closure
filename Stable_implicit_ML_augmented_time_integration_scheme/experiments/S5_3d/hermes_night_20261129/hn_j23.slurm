@@ -12,12 +12,12 @@
 # hn_j23.slurm -- HERMES night J2 + J3 packed (spec v4.1 sections 4-5): hn_inloop.py all: smoke (7 three-step runs incl.
 # the identities I1 == HERM and K1 (shadow u* + recorder) == HERM bit for bit; any failure stops, exit 5) -> the runs
 # packed by cs.run_dag (<= 9 processes, caps from the smoke peak) -> priced (V2, case tables read in place) -> tables.
-# Resumable; USR1 600 s before the limit -> requeue.  Needs $NIGHT/lin/DONE.  Writes only $NIGHT/j23.
+# Resumable; USR1 600 s before the limit -> requeue.  Needs $NIGHT/lin/DONE.  Writes only $NIGHT/j2 (or $NIGHT/j3 with HN_ONLY=j3).
 # Env: NIGHT, S5_CODE_ROOT, HN_TREE, optional HN_ONLY (j2 | j3).
 set -u
 echo "== hn_j23 START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
 : "${NIGHT:?}" "${S5_CODE_ROOT:?}" "${HN_TREE:?}"
-H=$NIGHT/j23
+H=$NIGHT/${HN_ONLY:-j2}; [ "${HN_ONLY:-j2}" = j3 ] || H=$NIGHT/j2
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
 T=$S5_CODE_ROOT/experiments/S5_3d/hermes_night_20261129
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python

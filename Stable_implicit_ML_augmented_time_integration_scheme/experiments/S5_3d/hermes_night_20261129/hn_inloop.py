@@ -63,6 +63,9 @@ J2_ARMS = [("HERM", "on"), ("LIN_ONE_g0.5", "on"), ("AA1", "on"), ("LIN_ONE_g0.4
            ("LIN_ALT_g0.5", "on"), ("HERM", "off"), ("AA1", "off"), ("LIN_ONE_g0.5", "off")]
 J3_RUNS = [("TGVk0p2_64", 156), ("TGVk0p2_64", 175), ("TGVk0p2_64", 200), ("KHr_64", 215), ("KHr_64", 246),
            ("KHr_64", 271)]
+J2_FAST = [(arm, "on", c, N) for arm in ("HERM", "AA1", "LIN_ONE_g0.5")
+           for c, Ns in (("TGVk0p2_64", (156, 165, 175)), ("KHr_64", (215, 226, 246))) for N in Ns]   # TO_LANE_003
+NVEC = 5 * 64 ** 3
 SMOKE_N = {"TGVk0p2_64": 156, "KHr_64": 215}
 G_UPPER = 2.5
 N_PTS = 20000
@@ -380,6 +383,43 @@ def run_one(a):
     return rc
 
 
+# ================================================================================================ LIN price
+def time_lin(a):
+    """LIN timed ALONE on the card like a network call (TO_LANE_003): the jitted LIN map and the deployed network's
+    forward (ml3d.g7.models.forward, dil2t_w8 cin 26, float32, the run time's call) on one 64^3 state, 5 warm-ups then
+    the median of 30 blocked calls each.  LIN's price in RHS-evaluation equivalents = (t_LIN / t_N2) x the case's measured
+    net price (the price the V2 pricer gives one net call)."""
+    import jax
+    jax.config.update("jax_enable_x64", True)
+    import jax.numpy as jnp
+    from ml3d.g7 import models as Mo
+    rng = np.random.default_rng(0)
+    W = jnp.asarray(rng.normal(size=(5, 190)))
+    sig = jnp.asarray(rng.uniform(size=5))
+    d, dp = (jnp.asarray(rng.normal(size=(5, 64, 64, 64))) for _ in range(2))
+    fl = lin_c_fn()
+    spec = Mo.layer_spec("dil2t_w8", 26, 5)
+    P = [(jnp.asarray(W_, jnp.float32), jnp.asarray(b_, jnp.float32)) for W_, b_ in Mo.init_params(spec, 3, 0, "sep")]
+    x = jnp.asarray(rng.normal(size=(1, 26, 64, 64, 64)), jnp.float32)
+    fn = jax.jit(lambda P_, x_: Mo.forward(P_, x_, spec, 3, "sep"))
+
+    def med(f):
+        for _ in range(5):
+            f().block_until_ready()
+        ts = []
+        for _ in range(30):
+            t0 = time.perf_counter()
+            f().block_until_ready()
+            ts.append(time.perf_counter() - t0)
+        return float(np.median(ts))
+    tl, tn = med(lambda: fl(W, sig, d, dp)), med(lambda: fn(P, x))
+    out = dict(t_lin_s=tl, t_n2_s=tn, ratio_lin_over_n2=tl / tn, device=str(jax.devices()[0]),
+               rule="median of 30 blocked calls after 5 warm-ups, alone on the card")
+    J.wjson(os.path.join(a.night, "j3" if a.only == "j3" else "j2", "done", "lin_timing.json"), out)
+    say("LIN timing: %s" % out)
+    return 0
+
+
 # ================================================================================================ driver
 def child_cmd(a, case, N, arm, ex, root, max_steps=None):
     cmd = [J.PY, "-B", os.path.join(CODE, "hn_inloop.py"), "run", "--case", case, "--N", str(N), "--arm", arm, "--exit", ex,
@@ -455,14 +495,18 @@ def smoke(a, H):
 
 
 def plan(a, only):
+    """TO_LANE_003 order: J2-fast (18 runs), the rest of the J2 ladder, J3 last"""
     P = []
-    if only in (None, "j3"):
-        P += [("K1", "on", c, N) for c, N in J3_RUNS]
-    if only in (None, "j2"):
+    if only in (None, "j2", "j2fast"):
+        P += list(J2_FAST)
+    if only in (None, "j2", "j2rest"):
         for arm, ex in J2_ARMS:                        # arm order = priority (exit on, demonstration arms first)
             for c, Ns in J2_CASES.items():
                 for N in Ns:
-                    P.append((arm, ex, c, N))
+                    if (arm, ex, c, N) not in P and (only != "j2rest" or (arm, ex, c, N) not in J2_FAST):
+                        P.append((arm, ex, c, N))
+    if only in (None, "j3"):
+        P += [("K1", "on", c, N) for c, N in J3_RUNS]
     return P
 
 
@@ -490,6 +534,7 @@ OUT_COLS = ("stem", "M", "N", "dt", "T", "arm", "rule", "status", "C", "eps", "p
             "passes_total", "passes_accepted_full", "full_steps_accepted", "passes_per_accepted_full_step",
             "passes_rejected_attempts", "passes_pieces", "full_rejected_exit_rule", "max_passes_full_attempt",
             "err_rel_l2", "err_scheme_norm", "C_rejected_attempts", "C_pieces", "lin_fires_counter", "lin_gate_open",
+            "C_lin_ops_per_fire", "net_price", "C_lin_timed_per_fire", "C_LIN_timed", "net_share", "net_share_timed",
             "run")
 
 
@@ -525,9 +570,26 @@ def price(a, H, only):
                                                   if rr.get("full_steps_accepted") else None),
                    lin_fires_counter=(v.get("lin_cnt") or {}).get("fires"),
                    lin_gate_open=(v.get("lin_cnt") or {}).get("gate_open"))
+        if fires and row.get("C") is not None:
+            try:
+                P_ = J8.price8(None, c, N, d)
+                from integrators.tools import ledger3d as LG
+                ops = float(P_({("run", LG.vkey("axpy", NVEC)): 951, ("run", LG.vkey("scale", NVEC)): 10,
+                                ("run", LG.vkey("norm", NVEC)): 1}))
+                npr = float(getattr(P_, "net_price", float("nan")))
+                tm = J.rjson(os.path.join(H, "done", "lin_timing.json"), {}) or {}
+                rt = tm.get("ratio_lin_over_n2")
+                ax = float(P_({("run", LG.vkey("axpy", NVEC)): 1}))
+                row.update(C_lin_ops_per_fire=ops, net_price=npr, net_share=fires * ops / float(row["C"]))
+                if rt is not None:
+                    pt = rt * npr + ax
+                    row.update(C_lin_timed_per_fire=pt, C_LIN_timed=float(row["C"]) - fires * ops + fires * pt,
+                               net_share_timed=fires * pt / (float(row["C"]) - fires * ops + fires * pt))
+            except Exception as ex_:                   # noqa: BLE001  recorded
+                row["nof"] = "%s; LIN price raised %s: %s" % (row.get("nof"), type(ex_).__name__, str(ex_)[:120])
         rows.append(row)
     os.makedirs(os.path.join(H, "report"), exist_ok=True)
-    out = os.path.join(H, "report", "inloop_runs.csv")
+    out = os.path.join(H, "report", "inloop_runs%s.csv" % ("" if only in (None, "j2") else "_" + only))
     with open(out, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=OUT_COLS, extrasaction="ignore")
         w.writeheader()
@@ -541,7 +603,7 @@ def price(a, H, only):
         if p and os.path.exists(p):
             tr += _rcsv(p)
     if tr:
-        _wcsv(os.path.join(H, "report", "rate_trajectories.csv"), tr)
+        _wcsv(os.path.join(H, "report", "rate_trajectories%s.csv" % ("" if only in (None, "j2") else "_" + only)), tr)
     say("price: %d runs, %d ok -> %s" % (len(rows), sum(1 for r in rows if r.get("ok")), out))
     return 0
 
@@ -613,9 +675,9 @@ def k1_tables(a, H):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("run", "all", "price", "k1"))
+    ap.add_argument("cmd", choices=("run", "all", "price", "k1", "time"))
     ap.add_argument("--night")
-    ap.add_argument("--only", choices=("j2", "j3"))
+    ap.add_argument("--only", choices=("j2", "j2fast", "j2rest", "j3"))
     ap.add_argument("--case")
     ap.add_argument("--N", type=int)
     ap.add_argument("--arm")
@@ -627,11 +689,13 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "run":
         return run_one(a)
-    H = os.path.join(a.night, "j23")
+    H = os.path.join(a.night, "j3" if a.only == "j3" else "j2")
     for s in ("log", "done", "report"):
         os.makedirs(os.path.join(H, s), exist_ok=True)
     if a.cmd == "price":
         return price(a, H, a.only)
+    if a.cmd == "time":
+        return time_lin(a)
     if a.cmd == "k1":
         return k1_tables(a, H)
     if not os.path.exists(os.path.join(a.night, "lin", "DONE")):
@@ -641,9 +705,21 @@ def main(argv=None):
     if not sm.get("ok"):
         say("SMOKE FAILED: STOP (%s)" % os.path.join(H, "done", "smoke.json"))
         return 5
-    rc = runs(a, H, sm, a.only)
-    price(a, H, a.only)
+    if a.only in (None, "j2", "j2fast") and not os.path.exists(os.path.join(H, "done", "lin_timing.json")):
+        with open(os.path.join(H, "log", "lin_timing.log"), "a") as lg:
+            subprocess.call([J.PY, "-B", os.path.join(CODE, "hn_inloop.py"), "time", "--night", a.night], cwd=J.SI,
+                            stdout=lg, stderr=subprocess.STDOUT)
+    rc = 0
+    if a.only in (None, "j2", "j2fast"):               # J2-fast first, its table written before the rest starts
+        rc = max(rc, runs(a, H, sm, "j2fast"))
+        price(a, H, "j2fast")
+    if a.only in (None, "j2", "j2rest"):
+        rc = max(rc, runs(a, H, sm, "j2rest"))
+        price(a, H, "j2rest")
+        price(a, H, "j2")
     if a.only in (None, "j3"):
+        rc = max(rc, runs(a, H, sm, "j3"))
+        price(a, H, "j3")
         k1_tables(a, H)
     return rc
 
