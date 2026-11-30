@@ -76,6 +76,7 @@ if [ ! -e $H/done/unit_tests.ok ]; then
       > $H/log/unit_tests.log 2>&1 || { echo "== STOP: unit tests"; tail -8 $H/log/unit_tests.log; exit 3; }
   tail -1 $H/log/unit_tests.log; date > $H/done/unit_tests.ok
 fi
+timeout -k 15 600 $PY -B $T/j4_prof.py --out $H/done/prof_card.json >> $H/log/j4_prof.log 2>&1 || echo "== NOTE: card profile (j4_prof.py, TO_LANE_024 section 3) failed or timed out: ignored"
 ( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader >> $H/log/gpu_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null; sleep 30; done ) &
 MONP=$!
 $PY -B $T/j4_sc.py all --night $NIGHT --sub $SUB --j2 ${J2_SUB:-j2r2} --sq ${SQ_REF:-sq} --cf $CF \
