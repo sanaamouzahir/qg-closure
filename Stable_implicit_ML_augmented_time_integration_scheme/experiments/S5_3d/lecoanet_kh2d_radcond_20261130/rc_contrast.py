@@ -10,7 +10,7 @@ rho_max / rho_min, T = p / rho min / max, p min / max, max |u|, max Mach, max (c
 mass (conservation, relative to t 0), the z-uniformity max |u - u[..., :1]|; the step h in use.
     <jax py> -B rc_chain.py entry rc_contrast.py --law radiative --lam 0.01 --N 64 --out DIR [--t-end 3]
     <jax py> -B lk_chain.py entry ../lecoanet_kh2d_radcond_20261130/rc_contrast.py --law present --lam 0.01 ...
-Writes DIR/contrast_<law>.csv + .json.  Exit 0 ok, 3 non-finite."""
+Writes DIR/contrast_<law>.csv + .json and the states at t = 2 and t_end (state_<law>_t<t>.npy).  Exit 0 ok, 3 non-finite."""
 import argparse
 import csv
 import json
@@ -107,6 +107,10 @@ def main(argv=None):
             meta.update(status="nonfinite", t=t)
             break
         rows.append(dict({k: v for k, v in s.items() if not k.startswith("_")}, t=t, h=h, steps=n))
+        if abs(t - 2.0) < 1e-9 or abs(t - a.t_end) < 1e-9:      # ruling 1b (TO_LANE_2D_001): the RK3 state at t0 / T
+            fn = os.path.join(a.out, "state_%s_t%.3f.npy" % (a.law, t))
+            np.save(fn + ".tmp.npy", np.asarray(u))
+            os.replace(fn + ".tmp.npy", fn)
         print("[rc_contrast %s] t %.3f steps %d h %.3e contrast %.3e T %.4f..%.4f" % (
             a.law, t, n, h, s["contrast"], s["T_min"], s["T_max"]), flush=True)
         nxt += 1
