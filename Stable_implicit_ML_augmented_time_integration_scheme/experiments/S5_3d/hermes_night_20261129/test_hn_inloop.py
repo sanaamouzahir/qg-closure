@@ -29,6 +29,53 @@ def pre_jax():
     assert not HI.smoke_errT_absent(rec, {"err_T_rel_l2": 1.0}, {})["ok"]
     assert not HI.smoke_errT_absent(dict(rec, passes=dict(identical=False)), {}, {})["ok"]
     print("ok smoke err_T absent-in-both rule (narrow)")
+    i1_gate_labels()
+
+
+def _wcsv(path, rows):
+    import csv
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+
+
+def i1_gate_labels():
+    """job 31049713: I1 == HERM except the record-only gate columns and 'phi_pre_floor' vs 'floor' (rows as observed in
+    j2r1/smoke).  The rule must pass exactly that and fail any other difference"""
+    import tempfile
+    P = dict(step="2", k="7", d="4.452604394605898e-10", q_phi="0.7357159509362688", gate_open="1", cross_l="",
+             test="floor", stop="floor", phi_pre="", wall_pass_s="0.05", rec_s="0.01")
+    P1 = dict(P, k="1", test="", stop="", gate_open="0")
+    S = dict(step="2", passes_total="8", gate_opens="6", stop="floor", stop_kinds_full='{"floor": 1}', wall_step_s="0.5")
+    hp, hs = [P1, P], [S]
+    ip = [dict(P1, gate_open="1", cross_l="0", wall_pass_s="0.07"),
+          dict(P, cross_l="0", test="phi_pre_floor", stop="phi_pre_floor", phi_pre="phi_pre_floor")]
+    i_s = [dict(S, gate_opens="7", stop="phi_pre_floor", stop_kinds_full='{"phi_pre_floor": 1}', wall_step_s="1.2")]
+    base = dict(ledger=dict(identical=True), errors=dict(identical=True), ok=False,
+                **{"passes.csv": dict(identical=False), "steps.csv": dict(identical=False)})
+
+    def run(ipr, isr, fires=0, rec=base):
+        with tempfile.TemporaryDirectory() as t:
+            da, db = os.path.join(t, "H"), os.path.join(t, "I")
+            os.makedirs(da)
+            os.makedirs(db)
+            _wcsv(os.path.join(da, "passes.csv"), hp)
+            _wcsv(os.path.join(da, "steps.csv"), hs)
+            _wcsv(os.path.join(db, "passes.csv"), ipr)
+            _wcsv(os.path.join(db, "steps.csv"), isr)
+            return HI.smoke_i1_gate_labels(rec, da, db, fires)
+    r = run(ip, i_s)
+    assert r["ok"] and r["passes.csv"]["raw_diff_cols"] == ["cross_l", "gate_open", "phi_pre", "stop", "test"], r
+    assert r["steps.csv"]["raw_diff_cols"] == ["gate_opens", "stop", "stop_kinds_full"], r
+    assert not run([ip[0], dict(ip[1], d="4.4526e-10")], i_s)["ok"]                  # a number differs
+    assert not run(ip, [dict(i_s[0], passes_total="9")])["ok"]
+    assert not run([ip[0], dict(ip[1], test="phi_pre_theta", stop="phi_pre_theta")], i_s)["ok"]   # theta not mapped
+    assert not run([ip[0], dict(ip[1], q_phi="0.7", phi_pre="x")], i_s)["ok"]
+    assert not run(ip[:1], i_s)["ok"]                                                  # row count
+    assert not run(ip, i_s, fires=1)["ok"] and not run(ip, i_s, fires=None)["ok"]   # only when I1 fired 0 times
+    assert not run(ip, i_s, rec=dict(base, ledger=dict(identical=False)))["ok"]      # ledger still strict
+    print("ok I1 gate-label rule (narrow: record-only gate columns + phi_pre_floor label only)")
 
 
 def main():

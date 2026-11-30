@@ -199,6 +199,78 @@ def smoke_errT_absent(rec, ra, rb):
     return rec
 
 
+# job 31049713 smoke (j2r1/smoke, I1 vs HERM, TGVk0p2_64 N156, 3 steps, exit on): every column of passes.csv (19 rows) and
+# steps.csv (3 rows) is equal except, besides timing, EXACTLY these record-only columns:
+#   gate_open / gate_opens (steps; also solves.n_gate_open): the RECORDER's gate (nof_core: crossed = cross_l if given else
+#     k < 2); eq_passes' corr loop sends cross_l=False, HERM sends none, so I1's k = 1 pass counts as gate-open (rows 1, 7,
+#     12 = k 1 of each step; gate_opens 4/3/6 -> 5/4/7).  Never read by the iteration.
+#   cross_l: '' (HERM, no event key) vs 0 (I1, eq_passes hook cross_l=False).  Never read by the iteration.
+#   phi_pre + the stop label (passes test/stop, steps stop/stop_kinds_full): row 18 (step 2, k 7, q_gate 0.736 > g 0.5 so
+#     the I1 gate was open) stopped as 'phi_pre_floor' in I1 and 'floor' in HERM.  eq_passes tests nd <= floor nu BEFORE
+#     the correction; rhem3._v3_decide's first test is the same nd <= floor nu -> ('stop', 'floor'); the exit rule
+#     (hermlocked.exit_decide) acts only on (None, None); the update is u + d in both.  Same test, same pass, same iterate.
+# 'phi_pre_theta' is NOT mapped: never observed, and for q_gate in (1, 2.5] it can stop where HERM rejects rate_gt1.
+I1_GATE_COLS = ("gate_open", "gate_opens", "cross_l", "phi_pre")
+I1_LABEL_COLS = ("test", "stop", "stop_kinds_full")
+I1_PRE_LABELS = (("phi_pre_floor", "floor"),)
+
+
+def _i1_norm_rows(rows):
+    """rows of passes / steps (timing columns already dropped by cs_erefcmp.rows): drop I1_GATE_COLS; in I1_LABEL_COLS
+    only, map 'phi_pre_floor' -> 'floor' (plain strings and json count dicts such as stop_kinds_full)"""
+    lab = dict(I1_PRE_LABELS)
+    out = []
+    for r in rows:
+        o = {}
+        for k, v in r.items():
+            if k in I1_GATE_COLS:
+                continue
+            if k in I1_LABEL_COLS and isinstance(v, str):
+                if v.startswith("{"):
+                    try:
+                        dct, m = json.loads(v), {}
+                        for kk, n in dct.items():
+                            kk = lab.get(kk, kk)
+                            m[kk] = m.get(kk, 0) + n
+                        v = json.dumps(m, sort_keys=True)
+                    except ValueError:
+                        pass
+                else:
+                    v = lab.get(v, v)
+            o[k] = v
+        out.append(o)
+    return out
+
+
+def smoke_i1_gate_labels(rec, da, db, fires):
+    """job 31049713 smoke: I1 (correction forced to zero, gate evaluated) had every number of HERM (d_norm, q, Fq_d,
+    decision, GMRES, L, ledger, C, errors) but its passes / steps CSVs differ in the gate's record-only columns: gate_open /
+    gate_opens (the gate opened; HERM has none), cross_l ('' vs 0) and the stop label of a pass where the open gate's
+    pre-test stopped first ('phi_pre_floor' = |d_k| <= floor nu, the same test HERM labels 'floor').
+    Narrow rule, ONLY for I1 and ONLY when it fired 0 times: passes.csv / steps.csv count as identical when they are equal
+    after dropping I1_GATE_COLS and mapping phi_pre_floor -> floor in I1_LABEL_COLS.  Every other column (all numbers, row counts) must still be
+    equal; the raw differences are kept in the record.  Anything else -> unchanged."""
+    import cs_erefcmp as EC
+    rec = dict(rec)
+    if rec.get("ok") or fires != 0:
+        if fires != 0:
+            rec["i1_gate_labels"] = "not applied: I1 fired %s times" % fires
+        return rec
+    for f in ("passes.csv", "steps.csv"):
+        v = rec.get(f)
+        if not isinstance(v, dict) or v.get("identical"):
+            continue
+        x, y = EC.rows(os.path.join(da, f)), EC.rows(os.path.join(db, f))
+        if x is None or y is None or len(x) != len(y):
+            continue
+        raw = sorted({k for r1, r2 in zip(x, y) for k in set(r1) | set(r2) if r1.get(k) != r2.get(k)})
+        if _i1_norm_rows(x) == _i1_norm_rows(y):
+            rec[f] = dict(v, identical=True, note="equal after the I1 gate-label rule (record-only columns %s differ "
+                          "raw; fires 0)" % raw, raw_diff_cols=raw)
+    rec["ok"] = all(v["identical"] for v in rec.values() if isinstance(v, dict))
+    return rec
+
+
 def night_sub(only):
     """output folder name under NIGHT: HN_SUB (a fresh folder for a resubmit; nothing of an earlier folder rewritten),
     else j3 / j2 as before"""
@@ -538,6 +610,9 @@ def smoke(a, H):
             db = dirs[(arm, "on", "TGVk0p2_64")]
             idr = smoke_errT_absent(J.identity_compare(base, db), J.rjson(os.path.join(base, "row.json"), {}) or {},
                                     J.rjson(os.path.join(db, "row.json"), {}) or {})
+            if arm == "I1":                            # job 31049713: gate record-only labels (narrow, fires 0 only)
+                lc = (J.rjson(os.path.join(db, "hn_variant.json"), {}) or {}).get("lin_cnt") or {}
+                idr = smoke_i1_gate_labels(idr, base, db, lc.get("fires"))
         except Exception as ex_:                       # noqa: BLE001
             idr = dict(ok=False, why="%s: %s" % (type(ex_).__name__, ex_))
         res["identity_%s_vs_HERM" % arm] = idr
