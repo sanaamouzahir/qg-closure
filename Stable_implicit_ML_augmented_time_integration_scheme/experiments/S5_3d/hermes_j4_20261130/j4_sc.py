@@ -1,0 +1,593 @@
+"""j4_sc.py -- S-cheap (TO_LANE_023 section 3): the cheap stencil A-L1 (offsets 0, +-1: 70 features) in the solver.
+Plain priced runs of the locked twin, no recorder.  No solver file is edited and no existing file of this folder is
+edited (rhem3 / hermlocked / eq_passes / hn_inloop / j4_sx / j4_sq / j4_taskp / j4_model are imported as they are).
+
+  C1  A-L1  ALT  gate 0.5                         28 rungs of the ladder (hn_inloop.J2_CASES: four cases x seven N)
+  C2  A-L1  ALT  gate 0.4                         28
+  C3  A-L1  ONE  gate 0.4                         28
+  C4  A-L1  ALT  gate 0.5, exit rule OFF (cap 60) 28
+  C5  LIN5  ALT  gate 0.5 (control)               the nine rungs of S-X4 (j4_sq.SX4_RUNGS)         -> 121 runs
+Exit rule ON on every run except C4.  The stencils are J4a's closed-form fits on the five FIT cases, READ from
+NIGHT/j4a/cf/W/A-L1.npz and LIN5.npz (j4_model.load_w, the trainer's own loader; never refitted; sha256 recorded).
+C5 separates the change of stencil from the change of fit (the ladder used fit a of lin_W.npz).
+
+The stencil path.  Every run goes through hn_inloop.run_one with the arm LIN_<mode>_g<gate> (its gate, fire rule,
+recorder of the rate trajectories, exit rule on / off, pricing).  The ONLY difference: in the child process
+eq_passes.install_corr is wrapped so that the correction object hn_inloop built (LazyLinCorr with fit a) is replaced
+by StencilCorr = the same class (gate_open, correct, mode, gate, recorder, counters inherited and shared) with
+  - W, sigma, offsets of the stencil file,
+  - the map c = (sigma max|d_k|) (W x) built by j4_taskp.roll_fn(offsets): one periodic roll per feature, float64.
+    This is hn_inloop.lin_c_fn's body with the offset list as an argument, and it is EXACTLY the function task P
+    timed under the name 'A-L1' (0.55 ms): the solver-side form IS task P's roll form, not the convolution form,
+  - the charge of its own arithmetic: 5 x 10 x n_off axpy + 10 scale + 1 norm + 1 axpy per fire (19 offsets: 950 axpy,
+    hn_inloop's own charge; A-L1: 350).
+Price of a fire (the pricer's rule, hn_inloop.price): (t_map / t_N2) x the case's measured N2 price + 1 axpy, with
+t_map = the SAME jitted function the solver calls (j4_taskp.roll_fn on the file's offsets, float64, one 64^3 state) and
+t_N2 = the network forward of hn_inloop.time_lin, both timed alone on the card by hn_inloop.time_lin's rule (5
+warm-ups, median of 30 blocked calls; j4_taskp.med).  done/sc_timing.json.
+Smoke (three steps; exit 5 on failure): every run class runs and is priced; the new stencil path loaded with the
+LADDER's own W (fit a of lin_W.npz, 19 offsets) == hn_inloop's LIN ONE gate 0.5 bit for bit, and the same at gate 0.4
+(the gate at which S-quick's smoke fired within three steps).
+Report: table A of S-quick for C1..C5 next to the reference rows, all READ (nothing recomputed or written there): the
+ladder's HERM, Anderson depth 1, LIN ONE 0.4, LIN ALT 0.5 (exit on) and HERM / Anderson / LIN ONE 0.5 with the exit
+rule off (for C4); S-quick's LIN ALT 0.4 (its own report/sq_table_A.csv).
+Storage: scalars and the priced records only.  No field is stored.
+    python j4_sc.py run --stencil A-L1|LIN5|LADDER --cf CFDIR --case C --N n --arm LIN_ALT_g0.5 --exit on|off
+                        --out-root O --lin lin_W.npz [--max-steps k]                                    (child)
+    python j4_sc.py time --night NIGHT [--sub sc] [--cf CFDIR]                                          (GPU, alone)
+    python j4_sc.py all --night NIGHT [--sub sc] [--j2 j2r2] [--sq sq] [--cf CFDIR] [--smoke-only]      (driver)"""
+import argparse
+import hashlib
+import math
+import os
+import subprocess
+import sys
+import time
+
+import numpy as np
+
+CODE = os.path.dirname(os.path.abspath(__file__))
+if CODE not in sys.path:
+    sys.path.insert(0, CODE)
+import j4_sx as SX  # noqa: E402  (numpy + hn_inloop; no jax)
+import j4_sq as SQ  # noqa: E402  (no jax; SX4_RUNGS)
+import j4_model as M  # noqa: E402  (no jax at import; load_w)
+import j4_taskp as TP  # noqa: E402  (no jax at import; roll_fn, med)
+
+HI, J, J8 = SX.HI, SX.J, SX.J8
+RUNGS28 = [(c, N) for c, Ns in HI.J2_CASES.items() for N in Ns]
+RUNGS9 = list(SQ.SX4_RUNGS)
+# id, stencil, mode, gate, exit rule, rungs
+ARMS = (("C1", "A-L1", "ALT", "0.5", "on", RUNGS28), ("C5", "LIN5", "ALT", "0.5", "on", RUNGS9),
+        ("C2", "A-L1", "ALT", "0.4", "on", RUNGS28), ("C3", "A-L1", "ONE", "0.4", "on", RUNGS28),
+        ("C4", "A-L1", "ALT", "0.5", "off", RUNGS28))          # the order = the order of the runs on the card
+ARM = {x[0]: x for x in ARMS}
+STENCILS = ("A-L1", "LIN5")                              # files of J4a's closed forms; 'LADDER' = fit a of lin_W.npz
+LADDER = "LADDER"
+REF_ON = ("HERM", "AA1", "LIN_ONE_g0.4", "LIN_ALT_g0.5")  # the ladder, exit rule on
+REF_OFF = ("HERM", "AA1", "LIN_ONE_g0.5")                 # the ladder, exit rule off (next to C4)
+SQ_ARM = "LIN_ALT_g0.4"                                   # S-quick's arm read as a reference
+FORM = "j4_taskp.roll_fn(offsets): one periodic roll per feature, float64 (hn_inloop.lin_c_fn's body; task P's 'A-L1' form)"
+
+
+def say(m):
+    print("[j4_sc %s] %s" % (time.strftime("%H:%M:%S"), m), flush=True)
+
+
+def hn_arm(mode, gate):
+    return "LIN_%s_g%s" % (mode, gate)
+
+
+def tag_of(aid):
+    _, st, mode, gate, ex, _ = ARM[aid]
+    return "%s_%s_%s_g%s_exit%s" % (aid, st.replace("-", ""), mode, gate.replace(".", "p"), ex)
+
+
+def label_of(aid):
+    _, st, mode, gate, ex, _ = ARM[aid]
+    return "%s %s %s gate %s%s" % (aid, st, mode, gate, "" if ex == "on" else ", exit rule off")
+
+
+def sha256(p):
+    return hashlib.sha256(open(p, "rb").read()).hexdigest()
+
+
+# ================================================================================================ the stencil
+def cf_dir(a):
+    return a.cf or os.path.join(a.night, "j4a", "cf")
+
+
+def load_stencil(name, cf, lin=None, lin_key="a"):
+    """numpy only.  A-L1 / LIN5: J4a's file through j4_model.load_w (W (5, 10 n_off), sigma (5,), offsets, sha256);
+    LADDER: fit <lin_key> of the ladder's lin_W.npz with t1_geom's 19 offsets (the smoke identity)"""
+    if name == LADDER:
+        z = np.load(lin)
+        W, sig = np.asarray(z["W_" + lin_key], np.float64), np.asarray(z["sigma"], np.float64)
+        offs = [(ax, int(o)) for ax, o in SX.JC.TG.offsets()]      # t1_geom's 19 offsets, hn_inloop.lin_c_fn's list
+        path, sha = lin, sha256(lin)
+    else:
+        if name not in STENCILS:
+            raise SystemExit("j4_sc: stencil %r is not one of %s" % (name, STENCILS + (LADDER,)))
+        path = os.path.join(cf, "W", "%s.npz" % name)
+        z = np.load(path)
+        if str(z["a_in"]) != "max" or str(z["s_out"]) != "max" or z["W"].shape[0] != 1:
+            raise SystemExit("j4_sc: %s is not a one-bin stencil in the 'max' scaling (a_in %s, s_out %s, bins %d)" % (
+                path, z["a_in"], z["s_out"], z["W"].shape[0]))
+        W, sig, offs, sha = M.load_w(cf, name)
+        offs = [(None if ax < 0 else int(ax), int(o)) for ax, o in offs]
+    if W.shape != (5, 10 * len(offs)) or sig.shape != (5,) or not (np.all(np.isfinite(W)) and np.all(np.isfinite(sig))):
+        raise SystemExit("j4_sc: %s: W %s, sigma %s for %d offsets" % (path, W.shape, sig.shape, len(offs)))
+    return dict(name=name, W=W, sigma=sig, offs=offs, path=os.path.abspath(path), sha256=sha)
+
+
+def charge_of(n_off):
+    """the arithmetic of one fire, as hn_inloop.LinCorr.charge counts it for 19 offsets (950 axpy + 10 scale + 1 norm +
+    1 axpy): one axpy per tap and field, the 10 scalings of the inputs, max|d_k|, D = d + c"""
+    return dict(axpy_taps=5 * 10 * int(n_off), scale=10, norm=1, axpy_update=1)
+
+
+class StencilCorr(HI.LazyLinCorr):
+    """hn_inloop's correction object (gate_open, correct, fire rule: inherited, unchanged) with the stencil of a file:
+    its W, sigma, offsets, the map built for those offsets and the charge of its own arithmetic.  No jax before the
+    first correct() call (LazyLinCorr's rule: the solver's import chain comes first)."""
+
+    def __init__(self, st, mode, g, rec, cnt=None):
+        HI.LazyLinCorr.__init__(self, st["W"], st["sigma"], mode, g, rec)
+        self.offs = [(None if ax is None else int(ax), int(o)) for ax, o in st["offs"]]
+        self.name = "stencil:%s" % st["name"]
+        self.charge_n = charge_of(len(self.offs))
+        if cnt is not None:
+            self.cnt = cnt                               # hn_inloop reports its own object's counters: the same dict
+
+    @classmethod
+    def from_lin(cls, lin, st):
+        """the object that replaces hn_inloop's `lin`: same mode, gate, recorder, counters"""
+        return cls(st, lin.mode, lin.g, lin.rec, cnt=lin.cnt)
+
+    def _ensure(self):
+        if not self._ready:
+            import jax.numpy as jnp
+            self.W, self.sigma = jnp.asarray(self.W, jnp.float64), jnp.asarray(self.sigma, jnp.float64)
+            self.fn = TP.roll_fn(self.offs)
+            self._ready = True
+
+    def charge(self, sch, n):
+        c = self.charge_n
+        sch._V("axpy", n, c["axpy_taps"])
+        sch._V("scale", n, c["scale"])
+        sch._V("norm", n, c["norm"])
+        sch._V("axpy", n, c["axpy_update"])
+
+
+def make_install(install_corr0, build, box):
+    """the wrapper put in place of eq_passes.install_corr IN THE CHILD PROCESS: hn_inloop.run_one calls it with its own
+    correction object; that object is replaced (once) by build(it) and installed by eq_passes' own function"""
+    def install_corr(s, corr):
+        if "corr" not in box:
+            box["corr"] = build(corr)
+        box["schemes"] = box.get("schemes", 0) + 1
+        return install_corr0(s, box["corr"])
+    return install_corr
+
+
+# ================================================================================================ one run (child)
+def run_child(a):
+    import hl_driver as D
+    D.code_paths()
+    import eq_passes as EP
+    if not a.arm.startswith("LIN_"):
+        raise SystemExit("j4_sc run: the arm is LIN_<ONE|ALT>_g<gate> (got %s)" % a.arm)
+    st = load_stencil(a.stencil, a.cf, a.lin, a.lin_key)
+    box = {}
+    EP.install_corr = make_install(EP.install_corr, lambda lin: StencilCorr.from_lin(lin, st), box)
+    rc = HI.run_one(a)
+    d = D.run_folder(a.out_root, HI.ARM, a.case, a.N) + ("_smoke" if a.max_steps else "")
+    c = box.get("corr")
+    J.wjson(os.path.join(d, "sc_variant.json"), dict(
+        stencil=st["name"], stencil_file=st["path"], stencil_sha256=st["sha256"], n_off=len(st["offs"]),
+        offs=[[-1 if ax is None else ax, o] for ax, o in st["offs"]], features=int(st["W"].shape[1]),
+        sigma=st["sigma"].tolist(), form=FORM, charge_per_fire=charge_of(len(st["offs"])), base_arm=a.arm, exit=a.exit,
+        mode=(c.mode if c else None), gate=(c.g if c else None), schemes=box.get("schemes", 0),
+        map_built=bool(c is not None and c._ready), cnt=(dict(c.cnt) if c else None), rc=rc))
+    return rc
+
+
+# ================================================================================================ the price of a fire
+def timing(a):
+    """the stencil maps AS THE SOLVER CALLS THEM (j4_taskp.roll_fn on each file's offsets, float64 W / sigma / d / d_prev,
+    one 64^3 state) and N2 (hn_inloop.time_lin's network call), alone on the card, hn_inloop.time_lin's rule
+    (j4_taskp.med: 5 warm-ups, median of 30 blocked calls).  hn_inloop's own LIN map is timed beside them."""
+    H = os.path.join(a.night, a.sub)
+    sts = {nm: load_stencil(nm, cf_dir(a)) for nm in STENCILS}
+    import jax
+    jax.config.update("jax_enable_x64", True)
+    import jax.numpy as jnp
+    from ml3d.g7 import models as Mo
+    rng = np.random.default_rng(0)                       # hn_inloop.time_lin's inputs
+    sig = jnp.asarray(rng.uniform(size=5))
+    d, dp = (jnp.asarray(rng.normal(size=(5, 64, 64, 64))) for _ in range(2))
+    T, info = {}, {}
+    for nm, st in sts.items():
+        Wj = jnp.asarray(st["W"], jnp.float64)
+        fl = TP.roll_fn(st["offs"])
+        T[nm] = TP.med(lambda fl=fl, Wj=Wj: fl(Wj, sig, d, dp))
+        info[nm] = dict(n_off=len(st["offs"]), features=int(st["W"].shape[1]), sha256=st["sha256"], dtype=str(Wj.dtype),
+                        charge_per_fire=charge_of(len(st["offs"])))
+    W19 = jnp.asarray(rng.normal(size=(5, 190)))
+    f19 = HI.lin_c_fn()
+    T["LIN_hn_inloop"] = TP.med(lambda: f19(W19, sig, d, dp))
+    spec = Mo.layer_spec("dil2t_w8", 26, 5)
+    P = [(jnp.asarray(W_, jnp.float32), jnp.asarray(b_, jnp.float32)) for W_, b_ in Mo.init_params(spec, 3, 0, "sep")]
+    x = jnp.asarray(rng.normal(size=(1, 26, 64, 64, 64)), jnp.float32)
+    fn = jax.jit(lambda P_, x_: Mo.forward(P_, x_, spec, 3, "sep"))
+    T["N2"] = TP.med(lambda: fn(P, x))
+    out = dict(seconds=T, ratio_to_N2={k: v / T["N2"] for k, v in T.items()}, stencils=info, form=FORM,
+               device=str(jax.devices()[0]), rule="median of 30 blocked calls after 5 warm-ups, alone on the card "
+               "(hn_inloop.time_lin's rule, j4_taskp.med); N2 = hn_inloop.time_lin's network call",
+               taskp_reference="task P (j4_taskp, J4a): A-L1 0.548 ms in this same roll form, 1.389 ms as one "
+                               "convolution per axis; N2 0.712 ms")
+    J.wjson(os.path.join(H, "done", "sc_timing.json"), out)
+    say("timing: %s" % {k: "%.3f ms" % (1e3 * v) for k, v in T.items()})
+    return 0
+
+
+def apply_fire_price(row, fires, ops, n2_price, axpy, ratio):
+    """C_ops = the ledger's arithmetic price (what the run charged); C_without_fire = C_ops - fires x ops;
+    C = C_without_fire + fires x (ratio x N2 price + 1 axpy)  [hn_inloop.price's rule, j4_sx.fire_price]"""
+    for k in ("price_fire_ops", "n2_price", "price_fire_measured", "lin_share_of_C"):
+        row.pop(k, None)
+    row["C"] = row["C_without_fire"] = row.get("C_ops")
+    if not fires or row.get("C_ops") is None or not math.isfinite(row["C_ops"]):
+        return row
+    row.update(price_fire_ops=ops, n2_price=n2_price, C_without_fire=float(row["C_ops"]) - fires * ops)
+    if ratio is None:
+        row["C"] = None
+        row["price_status"] = "no timing of this stencil (done/sc_timing.json): no cost at the measured price"
+        return row
+    pt = ratio * n2_price + axpy
+    row.update(price_fire_measured=pt, C=row["C_without_fire"] + fires * pt)
+    row["lin_share_of_C"] = fires * pt / row["C"]
+    return row
+
+
+def fire_price(row, H, case, N, d, stencil):
+    """the fire of THIS job's stencil: its own arithmetic (the run's sc_variant.json) and its own timed ratio"""
+    fires = row.get("fires")
+    if not fires or row.get("C_ops") is None:
+        return apply_fire_price(row, fires, None, None, None, None)
+    try:
+        ch = (J.rjson(os.path.join(d, "sc_variant.json"), {}) or {}).get("charge_per_fire") or {}
+        tm = J.rjson(os.path.join(H, "done", "sc_timing.json"), {}) or {}
+        P_ = J8.price8(None, case, N, None)
+        from integrators.tools import ledger3d as LG
+        ops = float(P_({("run", LG.vkey("axpy", HI.NVEC)): ch["axpy_taps"] + ch["axpy_update"],
+                        ("run", LG.vkey("scale", HI.NVEC)): ch["scale"], ("run", LG.vkey("norm", HI.NVEC)): ch["norm"]}))
+        ax = float(P_({("run", LG.vkey("axpy", HI.NVEC)): 1}))
+        apply_fire_price(row, fires, ops, float(getattr(P_, "net_price", float("nan"))), ax,
+                         (tm.get("ratio_to_N2") or {}).get(stencil))
+        row.update(t_map_ms=1e3 * (tm.get("seconds") or {}).get(stencil, float("nan")),
+                   ratio_map_over_N2=(tm.get("ratio_to_N2") or {}).get(stencil))
+    except Exception as ex:                              # noqa: BLE001  named in the row
+        row["C"] = None
+        row["nof"] = "%s; stencil price raised %s: %s" % (row.get("nof"), type(ex).__name__, str(ex)[:160])
+    return row
+
+
+# ================================================================================================ driver
+def cmd_of(a, H, case, N, aid=None, max_steps=None, plain=None, ladder=None):
+    """(cmd, env, base folder).  aid: an arm of this job (this file's child); plain = (hn_inloop arm): hn_inloop's own
+    child; ladder = (mode, gate): this file's child with the LADDER's W (smoke identity)"""
+    if plain:
+        base = SX.base_of(H, HI.tag_of(plain, "on") + "_hn_inloop", bool(max_steps))
+        cmd, env = HI.child_cmd(a, case, N, plain, "on", HI.attempt_root(base), max_steps)
+        return cmd, env, base
+    if ladder:
+        st, mode, gate, ex = LADDER, ladder[0], ladder[1], "on"
+        tag = "LADDERW_%s_g%s_newpath" % (mode, gate.replace(".", "p"))
+    else:
+        _, st, mode, gate, ex, _ = ARM[aid]
+        tag = tag_of(aid)
+    base = SX.base_of(H, tag, bool(max_steps))
+    cmd, env = HI.child_cmd(a, case, N, hn_arm(mode, gate), ex, HI.attempt_root(base), max_steps)
+    cmd[2] = os.path.join(CODE, "j4_sc.py")
+    cmd += ["--stencil", st, "--cf", cf_dir(a)]
+    return cmd, env, base
+
+
+def plan(a, H):
+    out = []
+    for aid, st, mode, gate, ex, rungs in ARMS:
+        for c, N in rungs:
+            cmd, env, base = cmd_of(a, H, c, N, aid)
+            out.append(("%s_%s_N%04d" % (tag_of(aid), c, N), aid, c, N, cmd, env, base))
+    return out
+
+
+def stencils(a, H):
+    """the files this job reads, with their sha256 (done/sc_stencils.json); a file that changed between two segments
+    of the job is a STOP"""
+    lin = os.path.join(a.night, "lin", "lin_W.npz")
+    rec = {}
+    for nm in STENCILS:
+        st = load_stencil(nm, cf_dir(a))
+        rec[nm] = dict(file=st["path"], sha256=st["sha256"], n_off=len(st["offs"]), features=int(st["W"].shape[1]),
+                       offs=[[-1 if ax is None else ax, o] for ax, o in st["offs"]], sigma=st["sigma"].tolist(),
+                       charge_per_fire=charge_of(len(st["offs"])), fit="J4a closed form on the five FIT cases (read, never refitted)")
+    rec["ladder_lin_W"] = dict(file=os.path.abspath(lin), sha256=sha256(lin), fit="fit a (the ladder's; smoke identity "
+                               "and the base object hn_inloop builds, replaced before use)")
+    p = os.path.join(H, "done", "sc_stencils.json")
+    old = J.rjson(p)
+    if old and {k: v["sha256"] for k, v in old.items()} != {k: v["sha256"] for k, v in rec.items()}:
+        raise SystemExit("j4_sc: a stencil file changed since this job's first segment (%s): STOP" % p)
+    J.wjson(p, rec)
+    say("stencils: %s" % {k: (v.get("n_off"), v["sha256"][:12]) for k, v in rec.items()})
+    return rec
+
+
+SMOKE_C0, SMOKE_C1 = ("TGVk0p2_64", 156), ("KHr_64", 215)
+# key, kwargs of cmd_of, rung; two waves on the card
+SMOKE_RUNS = [[("hn_ONE_g0.5", dict(plain="LIN_ONE_g0.5"), SMOKE_C0), ("new_ONE_g0.5", dict(ladder=("ONE", "0.5")), SMOKE_C0),
+               ("hn_ONE_g0.4", dict(plain="LIN_ONE_g0.4"), SMOKE_C0), ("new_ONE_g0.4", dict(ladder=("ONE", "0.4")), SMOKE_C0),
+               ("C1", dict(aid="C1"), SMOKE_C0)],
+              [("C3", dict(aid="C3"), SMOKE_C0), ("C4", dict(aid="C4"), SMOKE_C0), ("C5", dict(aid="C5"), SMOKE_C0),
+               ("C1_KHr", dict(aid="C1"), SMOKE_C1)]]
+IDENTITIES = (("new_path_ladder_W_vs_hn_inloop_LIN_ONE_g0p5", "hn_ONE_g0.5", "new_ONE_g0.5"),
+              ("new_path_ladder_W_vs_hn_inloop_LIN_ONE_g0p4", "hn_ONE_g0.4", "new_ONE_g0.4"))
+
+
+def smoke(a, H):
+    mark = os.path.join(H, "done", "smoke.json")
+    if (J.rjson(mark, {}) or {}).get("ok"):
+        return J.rjson(mark)
+    import hl_driver as D
+    ms = J.SMOKE_STEPS
+    res, ok, peaks, dirs, rows = dict(tree_commit=J.tree(), runs=[]), True, [], {}, {}
+    for wave in SMOKE_RUNS:
+        procs = []
+        for key, kw, (case, N) in wave:
+            cmd, env, _ = cmd_of(a, H, case, N, max_steps=ms, **kw)
+            lg = open(os.path.join(H, "log", "smoke_%s.log" % key.replace(".", "p")), "a")
+            procs.append((key, kw, case, N, cmd, subprocess.Popen(cmd, env=env, cwd=J.SI, stdout=lg, stderr=subprocess.STDOUT),
+                          lg))
+        for key, kw, case, N, cmd, pr, lg in procs:
+            rc = pr.wait()
+            lg.close()
+            d = D.run_folder(cmd[cmd.index("--out-root") + 1], HI.ARM, case, N) + "_smoke"
+            dirs[key] = d
+            try:
+                r, _ = J8.checks_of(None, case, HI.ARM, N, d, rc, True)
+            except Exception as ex:                      # noqa: BLE001
+                r = dict(ok=False, failed=["checks raised %s: %s" % (type(ex).__name__, ex)], C=None, peak_bytes=None)
+            v = J.rjson(os.path.join(d, "hn_variant.json"), {}) or {}
+            g = bool(J.nof_accept(d, rc)[0] and r.get("C") is not None and not r.get("missing") and v.get("exit_installed")
+                     and not v.get("rec_errors"))
+            sv = J.rjson(os.path.join(d, "sc_variant.json"))
+            if not kw.get("plain"):                      # this file's child: the stencil object was installed
+                g = g and bool(sv) and sv.get("schemes", 0) >= 1
+                fires = (v.get("lin_cnt") or {}).get("fires")
+                g = g and (not fires or bool(sv.get("map_built")))
+            rows[key] = dict(run=key, case=case, N=N, rc=rc, C=r.get("C"), ok=g, failed=r.get("failed"),
+                             missing=r.get("missing"), peak_bytes=r.get("peak_bytes"), lin_cnt=v.get("lin_cnt"),
+                             exit=v.get("exit"), eq_cnt=v.get("eq_cnt"), sc=sv, dir=d)
+            res["runs"].append(rows[key])
+            ok = ok and g
+            peaks.append(r.get("peak_bytes") or 0)
+    idn = {}
+    for name, ka, kb in IDENTITIES:
+        x = SX.identity(dirs[ka], dirs[kb], short=True)
+        x["fires_hn_inloop"] = (rows[ka].get("lin_cnt") or {}).get("fires")
+        x["fires_new_path"] = (rows[kb].get("lin_cnt") or {}).get("fires")
+        idn[name] = x
+        ok = ok and bool(x.get("ok")) and x["fires_hn_inloop"] == x["fires_new_path"]
+    res.update(identity=idn, ok=ok, peak_bytes=max(peaks) if peaks else None,
+               identity_fires=sum(int(x.get("fires_new_path") or 0) for x in idn.values()))
+    J.wjson(mark if ok else os.path.join(H, "done", "smoke_FAILED.json"), res)
+    J.wjson(os.path.join(H, "smoke", "results", "SMOKE_SUMMARY.json"), res)
+    say("smoke: %s (new stencil path with the ladder's W == hn_inloop LIN ONE: %s; fires in the identity runs %s)" % (
+        "OK" if ok else "STOP", {k: v.get("ok") for k, v in idn.items()}, res["identity_fires"]))
+    return res
+
+
+def sc_timing(a, H):
+    """hn_inloop's own LIN / N2 timing (for the ladder's reference rows, as S-quick) and this job's stencil timing,
+    one after the other, nothing else of this job on the card"""
+    SX.lin_timing(a, H)
+    if not os.path.exists(os.path.join(H, "done", "sc_timing.json")):
+        with open(os.path.join(H, "log", "sc_timing.log"), "a") as lg:
+            subprocess.call([J.PY, "-B", os.path.join(CODE, "j4_sc.py"), "time", "--night", a.night, "--sub", a.sub,
+                             "--cf", cf_dir(a)], cwd=J.SI, stdout=lg, stderr=subprocess.STDOUT)
+    tm = J.rjson(os.path.join(H, "done", "sc_timing.json"), {}) or {}
+    return all((tm.get("ratio_to_N2") or {}).get(nm) is not None for nm in STENCILS)
+
+
+def runs(a, H, sm):
+    import cs
+    import cs9
+    mf, nproc = J.caps(sm.get("peak_bytes"), cs9.card_mib())
+    nproc = min(nproc, 9, int(a.cpus))
+    os.environ["CS_MF_SOLVER"] = "%.3f" % mf
+    say("caps: mf %.3f, %d processes" % (mf, nproc))
+    tasks = []
+    for i, (tid, aid, c, N, cmd, env, base) in enumerate(plan(a, H)):
+        env = {k: x for k, x in env.items() if os.environ.get(k) != x}
+        tasks.append(cs.Task(tid, cmd, env, "solver", (), 1e6 - i, done=lambda base=base, c=c, N=N: SX.run_ok(base, c, N)))
+    return cs.run_dag(H, tasks, nproc, "S-cheap, %d runs" % len(tasks))
+
+
+# ================================================================================================ table
+def ladder_row(a, H, arm, ex, case, N):
+    """one run of the ladder as a table-A row (j4_sx.ref_row: its own priced record, read only).  ex 'off': the
+    ladder's exit-rule-off run of that arm, through the same function"""
+    if ex == "on":
+        return SX.ref_row(a, H, arm, case, N)
+    j0 = SX.j2_run
+    SX.j2_run = lambda a_, arm_, c_, N_: HI.run_dir(os.path.join(a_.night, a_.j2, "runs", HI.tag_of(arm_, "off")), c_, N_)
+    try:
+        row = SX.ref_row(a, H, arm, case, N)
+    finally:
+        SX.j2_run = j0
+    row.update(exit="off", rule="exit rule OFF (cap 60)", label="ladder, exit rule off")
+    return row
+
+
+def _num(x):
+    if x in (None, ""):
+        return None
+    if x in ("True", "False"):
+        return x == "True"
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return x
+
+
+def sq_rows(a):
+    """S-quick's own table (report/sq_table_A.csv, read only): {(case, N): the row of LIN ALT gate 0.4}"""
+    p = os.path.join(a.night, a.sq, "report", "sq_table_A.csv")
+    if not os.path.exists(p):
+        return {}, p
+    out = {}
+    for r in HI._rcsv(p):
+        if r.get("arm") == SQ_ARM:
+            out[(r["case"], int(float(r["N"])))] = {k: _num(v) for k, v in r.items()}
+    return out, p
+
+
+def sq_row(sq, src, case, N):
+    r = sq.get((case, N))
+    if r is None:
+        return dict(label="S-quick", arm=SQ_ARM, exit="on", rule="exit rule ON", case=case, N=N, gate="0.4", ok=False,
+                    status="not run in S-quick (its nine rungs only)" if (case, N) not in RUNGS9 else
+                    "no row in %s" % src)
+    r = dict(r, label="S-quick", N=N)
+    r["note"] = "read from S-quick's table: priced there with S-quick's own LIN / N2 timing, ratios against the ladder's HERM"
+    return r
+
+
+def own_row(a, H, aid, case, N, herm_on, herm_off):
+    _, st, mode, gate, ex, _ = ARM[aid]
+    d = HI.run_dir(SX.base_of(H, tag_of(aid)), case, N)
+    row = SX.price_row(H, hn_arm(mode, gate), case, N, d, "S-cheap")
+    row.update(arm=label_of(aid), arm_id=aid, stencil=st, mode=mode, gate=gate, exit=ex,
+               rule="exit rule ON" if ex == "on" else "exit rule OFF (cap 60)")
+    if row.get("status") != "no records":
+        sv = J.rjson(os.path.join(d, "sc_variant.json"), {}) or {}
+        row.update(stencil_sha256=sv.get("stencil_sha256"), n_off=sv.get("n_off"), features=sv.get("features"))
+        fire_price(row, H, case, N, d, st)
+        row["ok"] = bool(row.get("ok") and row.get("C") is not None and sv.get("stencil") == st and sv.get("exit") == ex)
+    SX.ratios(row, herm_on)
+    if ex == "off":                                      # C4: also against the ladder's HERM with the exit rule off
+        x = SX.ratios(dict(row), herm_off)
+        if x.get("C_HERM") is not None and herm_off and herm_off.get("ok"):
+            row.update(C_HERM_exit_off=x["C_HERM"], r_C_vs_HERM_exit_off=x["r_C"],
+                       r_C_without_fire_vs_HERM_exit_off=x["r_C_without_fire"], r_ppafs_vs_HERM_exit_off=x["r_ppafs"],
+                       r_eps_vs_HERM_exit_off=x["r_eps"])
+        else:
+            row["ref_status_exit_off"] = "no HERM exit-rule-off row of the ladder"
+    return row
+
+
+FIRST_COLS = ("label", "case", "N", "arm", "arm_id", "stencil", "mode", "gate", "exit", "ok", "status", "C", "C_without_fire",
+              "C_ops", "C_HERM", "r_C", "r_C_without_fire", "r_C_ops", "ppafs", "r_ppafs", "fires_per_step",
+              "fire_k_median", "rejected_after_fire", "steps_fell_back", "steps_fell_back_HERM", "eps", "r_eps",
+              "price_fire_measured", "price_fire_ops", "n2_price", "t_map_ms", "ratio_map_over_N2")
+COLUMNS = dict(
+    C="cost with the fire at its measured price: C_without_fire + fires x (t_map / t_N2 x the case's N2 price + 1 axpy)",
+    C_without_fire="cost without any price for the fire", C_ops="cost with the fire at its arithmetic price (the run's ledger)",
+    r_C="C / C of the ladder's HERM (exit rule on) on the same rung; r_C_without_fire, r_C_ops likewise",
+    ppafs="passes per accepted full step", fires_per_step="fires / counted steps",
+    fire_k_median="iteration of the (first) fire, median over the attempts that fired; fire_k_counts = the counts",
+    rejected_after_fire="attempts rejected after a fire", steps_fell_back="steps the arm redoes in pieces",
+    r_eps="error ratio: err_rel_l2 / the ladder's HERM", pps_with_start="all passes / steps (start passes included)",
+    price_fire_measured="the fire's price in right-hand-side evaluations (measured)", t_map_ms="the stencil map, ms, as timed",
+    r_C_vs_HERM_exit_off="C4 only: against the ladder's HERM with the exit rule off")
+
+
+def tables(a, H):
+    rep = os.path.join(H, "report")
+    os.makedirs(rep, exist_ok=True)
+    sq, sq_src = sq_rows(a)
+    rows, bad = [], []
+    for c, N in RUNGS28:
+        ref = {arm: ladder_row(a, H, arm, "on", c, N) for arm in REF_ON}
+        off = {arm: ladder_row(a, H, arm, "off", c, N) for arm in REF_OFF}
+        for arm in REF_ON[1:]:
+            SX.ratios(ref[arm], ref["HERM"])
+        for arm in REF_OFF[1:]:
+            SX.ratios(off[arm], off["HERM"])
+        rows += [ref[arm] for arm in REF_ON] + [sq_row(sq, sq_src, c, N)]
+        for aid in ("C1", "C2", "C3", "C5"):
+            if (c, N) in ARM[aid][5]:
+                rows.append(own_row(a, H, aid, c, N, ref["HERM"], off["HERM"]))
+        rows += [off[arm] for arm in REF_OFF] + [own_row(a, H, "C4", c, N, ref["HERM"], off["HERM"])]
+    for r in rows:
+        if r.get("label") == "S-cheap" and not r.get("ok"):
+            bad.append("%s %s N %s" % (r.get("arm_id"), r["case"], r["N"]))
+    rows = [dict([(k, r.get(k)) for k in FIRST_COLS] + [(k, v) for k, v in r.items() if k not in FIRST_COLS]) for r in rows]
+    HI._wcsv(os.path.join(rep, "sc_table_A.csv"), rows)
+    J.wjson(os.path.join(rep, "sc_status.json"), dict(
+        failed=bad, runs=len([r for r in rows if r.get("label") == "S-cheap"]), columns=COLUMNS,
+        arms={x[0]: label_of(x[0]) for x in ARMS}, stencils=J.rjson(os.path.join(H, "done", "sc_stencils.json")),
+        timing=J.rjson(os.path.join(H, "done", "sc_timing.json")), form=FORM,
+        reference="label 'ladder' / 'ladder, exit rule off': the ladder's own priced records (%s, read only), the fire of "
+                  "its LIN rows at this job's hn_inloop LIN / N2 timing (done/lin_timing.json), as in S-quick; label "
+                  "'S-quick': the row of %s in %s (read only)" % (os.path.join(a.night, a.j2), SQ_ARM, sq_src),
+        s_quick_rows_found=len(sq)))
+    say("table: %d rows (%d of this job); failed %s" % (len(rows), len([r for r in rows if r.get("label") == "S-cheap"]), bad))
+    return bad
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=("run", "all", "tables", "time"))
+    ap.add_argument("--night")
+    ap.add_argument("--sub", default="sc")
+    ap.add_argument("--j2", default="j2r2")
+    ap.add_argument("--sq", default="sq")
+    ap.add_argument("--cf")
+    ap.add_argument("--smoke-only", action="store_true")
+    ap.add_argument("--cpus", type=int, default=16)
+    ap.add_argument("--stencil", choices=STENCILS + (LADDER,))
+    ap.add_argument("--case")
+    ap.add_argument("--N", type=int)
+    ap.add_argument("--arm")
+    ap.add_argument("--exit", default="on", choices=("on", "off"))
+    ap.add_argument("--out-root")
+    ap.add_argument("--lin")
+    ap.add_argument("--lin-key", default="a")
+    ap.add_argument("--max-steps", type=int)
+    a = ap.parse_args(argv)
+    if a.cmd == "run":
+        return run_child(a)
+    os.environ["HN_SUB"] = a.sub
+    a.only = None
+    H = os.path.join(a.night, a.sub)
+    for s in ("log", "done", "report", "smoke", "smoke/results"):
+        os.makedirs(os.path.join(H, s), exist_ok=True)
+    if a.cmd == "time":
+        return timing(a)
+    if a.cmd == "tables":
+        return 5 if tables(a, H) else 0
+    if not os.path.exists(os.path.join(a.night, "lin", "DONE")):
+        say("REFUSED: LIN (lin/DONE) missing")
+        return 2
+    stencils(a, H)
+    sm = smoke(a, H)
+    if not sm.get("ok"):
+        say("SMOKE FAILED: STOP (%s)" % os.path.join(H, "done", "smoke_FAILED.json"))
+        return 5
+    if not sc_timing(a, H):
+        say("STOP: the stencil timing (done/sc_timing.json) is missing: no price of the fire (log/sc_timing.log)")
+        return 5
+    if a.smoke_only:
+        say("SMOKE ONLY: done; results in %s" % os.path.join(H, "smoke", "results"))
+        return 0
+    rc = runs(a, H, sm)
+    bad = tables(a, H)
+    if rc == 0 and not bad:
+        open(os.path.join(H, "done", "DONE"), "w").write(time.strftime("%c") + "\n")
+    return rc if rc else (5 if bad else 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
