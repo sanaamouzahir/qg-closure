@@ -106,13 +106,19 @@ def main(argv=None):
     import jax
     jax.config.update("jax_enable_x64", True)
     import jax.numpy as jnp
-    mask = jnp.asarray(JC.hw_mask(np.load(os.path.join(sources[0].run, "x19_fit.npy"), mmap_mode="r").shape[2:]))
+    shp = np.load(os.path.join(sources[0].run, "x19_fit.npy"), mmap_mode="r").shape[2:]
+    masks = [jnp.asarray(JC.hw_mask(shp, c)) for c in JC.HW_CUTS]
 
     def shares(a_, w):
+        """per cut (|m| > N/4, |m| > N/8): per field (B, 5), total (B,)"""
         p_ = jnp.abs(jnp.fft.fftn(a_.astype(jnp.float64), axes=(2, 3, 4))) ** 2
-        tot, hi = jnp.sum(p_, axis=(2, 3, 4)), jnp.sum(p_ * mask[None, None], axis=(2, 3, 4))
+        tot = jnp.sum(p_, axis=(2, 3, 4))
         w2 = w.astype(jnp.float64) ** 2
-        return hi / tot, jnp.sum(w2 * hi, axis=1) / jnp.sum(w2 * tot, axis=1)
+        out = []
+        for mask in masks:
+            hi = jnp.sum(p_ * mask[None, None], axis=(2, 3, 4))
+            out += [hi / tot, jnp.sum(w2 * hi, axis=1) / jnp.sum(w2 * tot, axis=1)]
+        return out
 
     fn, bat, rows = {}, {}, {n: [] for n in nets}
     for n, N in nets.items():
@@ -123,9 +129,10 @@ def main(argv=None):
         def f(P, Wl, bt, cfg=N["cfg"], offs=N["offs"]):
             c = M.correction(cfg, P, Wl, offs, bt)
             res2, ne2 = M.r2_of(bt["e"], c, bt["w"])
-            hf, ht = shares(bt["e"] - c, bt["w"])
-            ef, et = shares(bt["e"], bt["w"])
-            return jnp.sqrt(res2 / ne2), jnp.sqrt(ne2), hf, ht, ef, et
+            hf, ht, hf8, ht8 = shares(bt["e"] - c, bt["w"])
+            ef, et, ef8, et8 = shares(bt["e"], bt["w"])
+            nc2, _ = M.r2_of(c, jnp.zeros_like(c), bt["w"])
+            return jnp.sqrt(res2 / ne2), jnp.sqrt(ne2), hf, ht, ef, et, hf8, ht8, ef8, et8, jnp.sqrt(nc2 / ne2)
         fn[n] = jax.jit(f)
     say("records %d, nets %s" % (len(recs), sorted(nets)))
     bad = []
@@ -138,9 +145,11 @@ def main(argv=None):
                 if not abs(out[1][j] / r["ne"] - 1.0) <= TOL_NE:
                     bad.append((r["rid"], "ne %.10g vs prep %.10g" % (out[1][j], r["ne"])))
                 row = dict(rid=r["rid"], case=r["case"], set=r["set"], iteration=r["iteration"], step=r["step"], k=r["k"],
-                           q_k=r["q_k"], qhat=r["qhat"], r=float(out[0][j]), hwl=float(out[3][j]), hwe=float(out[5][j]))
+                           q_k=r["q_k"], qhat=r["qhat"], r=float(out[0][j]), hwl=float(out[3][j]), hwe=float(out[5][j]),
+                           hwl8=float(out[7][j]), hwe8=float(out[9][j]), c_over_e=float(out[10][j]))
                 for i in range(5):
                     row["hwl_f%d" % i], row["hwe_f%d" % i] = float(out[2][j][i]), float(out[4][j][i])
+                    row["hwl8_f%d" % i], row["hwe8_f%d" % i] = float(out[6][j][i]), float(out[8][j][i])
                 rows[n].append(row)
         if (i0 // BATCH) % 50 == 0:
             say("%d / %d records (%.0f s)" % (i0 + len(g), len(recs), time.time() - t0))

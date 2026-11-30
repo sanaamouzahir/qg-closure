@@ -113,7 +113,17 @@ def main():
         args = ["--night", night, "--first", src["first"], "--data", data, "--sel", os.path.join(root, "sel.csv"), "--config",
                 "none", "--shm-root", os.path.join(root, "shm"), "--reserve-gb", "0", "--smoke-records", "30", "--bench-s",
                 "1", "--test-steps", "4", "--test-no-prep", "--test-no-identity", "--test-no-wait", "--test-names",
-                "B_s0,A-T0,S-T2,I-T5,A-T5"]
+                "B_s0,A-T0,S-T2,I-T5,A-T5,I-T6"]
+        # smoke-only mode (TO_LANE_013): its own folder, the smoke results in one place, no training
+        assert j4a.main(args + ["--smoke-only", "--sub", "j4a_smoke"]) == 0
+        JS = os.path.join(night, "j4a_smoke")
+        res = os.path.join(JS, "smoke", "results")
+        for f in ("f1_shares.csv", "m2_table.csv", "peak_memory.csv", "SMOKE_SUMMARY.json"):
+            assert os.path.exists(os.path.join(res, f)), f
+        ss = json.load(open(os.path.join(res, "SMOKE_SUMMARY.json")))
+        assert ss["smoke_ok"] and "f2" in ss["f4"] and ss["processes_chosen"] in (1, 2)
+        assert os.listdir(os.path.join(JS, "train")) == [] and not os.path.exists(os.path.join(JS, "done", "DONE"))
+        assert not os.path.exists(os.path.join(JS, "cf")) and not os.path.exists(os.path.join(JS, "later8"))
         assert j4a.main(args) == 0
         J = os.path.join(night, "j4a")
         assert os.path.exists(os.path.join(J, "done", "DONE")) and "TEST RUN" in open(os.path.join(J, "done", "DONE")).read()
@@ -127,15 +137,17 @@ def main():
         assert hdr[:len(JC.A10_COLS)] == JC.A10_COLS
         rows = JC.read_csv(os.path.join(J, "report", "j4a_results.csv"))
         tasks = {r["task"] for r in rows}
-        assert {"B_s0", "A-T0", "S-T2", "I-T5", "A-T5", "I-L1", "I-L5", "A-L6", "S-L4", "L-L3", "D-L4later", "A-F", "A-AA",
+        assert {"B_s0", "A-T0", "S-T2", "I-T5", "A-T5", "I-T6", "A-T0n", "I-L1", "I-L5", "A-L6", "S-L4", "L-L3", "D-L4later", "A-F", "A-AA",
                 "LIN5", "LIN4b", "B_s1"} <= tasks
         bl = [r["block"] for r in rows]
         order = [TB.BLOCK_ORDER[b] for b in bl]
         assert order == sorted(order)
-        b0 = [r for r in rows if r["task"] == "B_s0" and r["set"] == "H" and r["case"] == "pooled" and r["iteration"] == "first"]
+        b0 = [r for r in rows if r["task"] == "B_s0" and r["set"] == "H" and r["case"] == "pooled" and r["iteration"] == "first"
+              and r["k_bin"] == "all"]
+        assert {r["k_bin"] for r in rows if r["task"] == "B_s0"} == set(JC.K_BINS) and b0[0]["c_over_e_median"] != ""
         assert len(b0) == 4 and all(r["kind"] == "training" and r["tier"] == "1" for r in b0)
         it5 = [r for r in rows if r["task"] == "I-T5" and r["set"] == "H" and r["case"] == "pooled" and r["iteration"] ==
-               "first" and r["band"] == "0.6-1"][0]
+               "first" and r["band"] == "0.6-1" and r["k_bin"] == "all"][0]
         assert it5["rho_median"] and it5["verdict"] in ("better", "worse", "same") and it5["reference"] == "B_s0"
         assert it5["features_or_parameters"] == str(11 * 8 * 9 + 8 + 8 * 8 * 9 + 8 + 8 * 5 * 9 + 5)
         assert [r for r in rows if r["task"] == "B_s1"][0]["note"].endswith("not scored (not finished or failed)")
@@ -149,6 +161,9 @@ def main():
         assert not os.path.exists(os.path.join(J, "train", "B_s1"))
         pv = json.load(open(os.path.join(J, "train", "B_s0", "provenance.json")))
         assert pv["store"] == "shm" and pv["wx"] and len(pv["sources"]) == 3
+        assert os.path.exists(os.path.join(J, "train", "B_s0", "params_step2.pkl")) and os.path.exists(
+            os.path.join(J, "train", "B_s0", "params_step4.pkl"))
+        assert b0[0]["hw_quarter_share_left"] not in ("", None) and "hw_quarter_share_e" in hdr
         assert j4a.main(args) == 0                                  # done already
         print("ok J4a driver end to end (tiny): smoke (F1 first, closed forms, start identities, F2 / F3 / F4, M2 / M3), "
               "fits, task P timing, trainings in tier order from the RAM copy, scoring, A10 csv, DONE; resume = no-op")

@@ -32,7 +32,7 @@ SEALED_EXACT = ("TGVk0p317_64",)
 TGV_FIT = ("TGVL_64", "TGVk0p1_64", "TGVk0p2_64", "TGVk0p8_64")
 KH_FIT = ("KHr_64",)
 BANDS8 = (("0.2-0.4", 0.2, 0.4), ("0.4-0.6", 0.4, 0.6), ("0.6-1", 0.6, 1.0), (">=1", 1.0, math.inf))
-VERDICT_BANDS = ("0.6-1", "0.4-0.6")
+VERDICT_BANDS = ("0.4-0.6", "0.6-1")     # TO_LANE_015: the verdict is given in 0.4-0.6 FIRST (primary), 0.6-1 second
 QCLIP = (0.3, 0.95)
 BOOT_N, BOOT_SEED = 1000, 20261130
 say, read_csv, write_csv, fnum = H.say, H.read_csv, H.write_csv, H.fnum
@@ -127,6 +127,15 @@ def boot_median(v, n=BOOT_N, seed=BOOT_SEED):
     return float(np.median(v)), float(lo), float(hi)
 
 
+def task_verdict(v_primary, v_second):
+    """TO_LANE_015 change 2: a task is 'better' only if it is better in 0.4-0.6 AND not worse in 0.6-1"""
+    if not v_primary:
+        return ""
+    if v_primary == "better":
+        return "better" if v_second != "worse" else "same (better in 0.4-0.6 but worse in 0.6-1)"
+    return v_primary
+
+
 def verdict(lo, hi):
     if not (math.isfinite(lo) and math.isfinite(hi)):
         return ""
@@ -140,11 +149,21 @@ def verdict(lo, hi):
 A10_COLS = ["block", "task", "kind", "tier", "features_or_parameters", "price_per_fire", "set", "case", "iteration", "band",
             "n", "r_median", "r_q25", "r_q75", "r_p90", "share_r_ge1", "sav_mean", "hw_share_left", "hw_share_e",
             "rho_median", "rho_lo", "rho_hi", "verdict", "step", "wall_s"]
-EXTRA_COLS = ["reference", "n_rho", "verdict_note", "note", "val_mean_ln_r"] + \
-             ["hw_share_left_f%d" % i for i in range(5)] + ["hw_share_e_f%d" % i for i in range(5)]
+K_BINS = ("all", "k=2", "k=3", "k>=4")       # TO_LANE_014 change 1: every row also split by the pass index of the record
+EXTRA_COLS = ["k_bin", "verdict_task", "c_over_e_median", "hw_quarter_share_left", "hw_quarter_share_e", "reference", "n_rho", "verdict_note", "note",
+              "val_mean_ln_r"] + \
+             ["hw_share_left_f%d" % i for i in range(5)] + ["hw_share_e_f%d" % i for i in range(5)] + \
+             ["hw_quarter_share_left_f%d" % i for i in range(5)] + ["hw_quarter_share_e_f%d" % i for i in range(5)]
+HW_CUTS = (0.5, 0.25)          # TO_LANE_013 ruling 6: both cuts everywhere: |m| > N/4 (hw_share_*), |m| > N/8 (hw_quarter_*)
 RESULT_COLS = A10_COLS + EXTRA_COLS
 REC_COLS = ["rid", "case", "set", "iteration", "step", "k", "q_k", "qhat", "r", "hwl"] + ["hwl_f%d" % i for i in range(5)] + \
-           ["hwe"] + ["hwe_f%d" % i for i in range(5)]
+           ["hwe"] + ["hwe_f%d" % i for i in range(5)] + ["hwl8"] + ["hwl8_f%d" % i for i in range(5)] + \
+           ["hwe8"] + ["hwe8_f%d" % i for i in range(5)] + ["c_over_e"]
+
+
+def k_bin_of(k):
+    k = int(k)
+    return "k=2" if k == 2 else "k=3" if k == 3 else "k>=4" if k >= 4 else "k<2"
 
 
 def _fin(v):
@@ -159,7 +178,8 @@ def _med(v):
 def cell_rows(meta, recs, ref=None, cases=None, sets=("V", "H")):
     """the A10 rows of one task.  recs: per-record dicts (REC_COLS, floats); ref: {rid: r of the reference} or None;
     meta: block, task, kind, tier, features_or_parameters, price_per_fire, reference, step, wall_s.
-    Per set (V, H) x case (each case, then 'pooled') x iteration (first, later) x band: n, median / quartiles / p90 of r,
+    Per set (V, H) x case (each case, then 'pooled') x iteration (first, later) x k_bin (all, k=2, k=3, k>=4) x band:
+    n, median / quartiles / p90 of r,
     share r >= 1, mean sav (not band >= 1), median hw shares (records' shares), rho = r / r_ref per record: median and
     95 % bootstrap interval; verdict only on H pooled first, bands 0.6-1 and 0.4-0.6 (A8)."""
     out = []
@@ -172,18 +192,25 @@ def cell_rows(meta, recs, ref=None, cases=None, sets=("V", "H")):
                 g_c = [r for r in g_s if r["case"] in cases]
             for it in ("first", "later"):
                 g_i = [r for r in g_c if r["iteration"] == it]
-                for b, _, _ in BANDS8:
-                    g = [r for r in g_i if band8(r["q_k"]) == b]
-                    row = dict(meta, set=st, case=c, iteration=it, band=b, n=len(g))
+                for kb, b in [(kb_, b_) for kb_ in K_BINS for b_, _, _ in BANDS8]:
+                    g = [r for r in g_i if band8(r["q_k"]) == b and (kb == "all" or k_bin_of(r["k"]) == kb)]
+                    row = dict(meta, set=st, case=c, iteration=it, band=b, n=len(g), k_bin=kb)
                     if g:
                         rr = np.array([r["r"] for r in g])
                         q25, md, q75, p90 = np.percentile(rr, [25, 50, 75, 90])
                         row.update(r_median=float(md), r_q25=float(q25), r_q75=float(q75), r_p90=float(p90),
                                    share_r_ge1=float(np.mean(rr >= 1.0)), hw_share_left=_med([r.get("hwl") for r in g]),
                                    hw_share_e=_med([r.get("hwe") for r in g]))
+                        ce = _fin([r.get("c_over_e") for r in g])
+                        if ce:
+                            row["c_over_e_median"] = float(np.median(ce))
+                        row.update(hw_quarter_share_left=_med([r.get("hwl8") for r in g]),
+                                   hw_quarter_share_e=_med([r.get("hwe8") for r in g]))
                         for i in range(5):
                             row["hw_share_left_f%d" % i] = _med([r.get("hwl_f%d" % i) for r in g])
                             row["hw_share_e_f%d" % i] = _med([r.get("hwe_f%d" % i) for r in g])
+                            row["hw_quarter_share_left_f%d" % i] = _med([r.get("hwl8_f%d" % i) for r in g])
+                            row["hw_quarter_share_e_f%d" % i] = _med([r.get("hwe8_f%d" % i) for r in g])
                         if b != ">=1":
                             sv = _fin([sav_of(r["r"], r["qhat"]) for r in g])
                             row["sav_mean"] = float(np.mean(sv)) if sv else math.nan
@@ -193,8 +220,14 @@ def cell_rows(meta, recs, ref=None, cases=None, sets=("V", "H")):
                             row.update(rho_median=md_, rho_lo=lo, rho_hi=hi, n_rho=len(rho))
                             if st == "H" and c == "pooled" and it == "first" and b in VERDICT_BANDS:
                                 row["verdict"] = verdict(lo, hi)
-                                row["verdict_note"] = "primary band" if b == "0.6-1" else "beside the primary band"
+                                row["verdict_note"] = ("primary band (0.4-0.6)" if b == "0.4-0.6" else "second band (0.6-1)"
+                                                       ) + ("" if kb == "all" else "; records of %s only" % kb)
                     out.append(row)
+    for kb in K_BINS:                                    # the task's verdict, written on its primary-band row
+        v = {r["band"]: r for r in out if r["set"] == "H" and r["case"] == "pooled" and r["iteration"] == "first"
+             and r["k_bin"] == kb and r.get("verdict")}
+        if "0.4-0.6" in v:
+            v["0.4-0.6"]["verdict_task"] = task_verdict(v["0.4-0.6"]["verdict"], (v.get("0.6-1") or {}).get("verdict"))
     return out
 
 

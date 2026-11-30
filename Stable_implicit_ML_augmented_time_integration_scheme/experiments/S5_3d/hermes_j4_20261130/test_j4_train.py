@@ -24,11 +24,15 @@ import j4_shm as SH  # noqa: E402
 
 def test_table():
     a = {k for k in M.TRAININGS if M.TRAININGS[k]["job"] == "j4a"}
-    assert a == {"B_s0", "B_s1", "B_s2", "I-T1", "I-T2", "I-T3", "I-T4", "I-T5", "A-T0", "A-T1", "A-T2", "A-T3", "A-T4",
-                 "A-T5", "S-T1", "S-T2", "S-T3", "D-T1"}, a
-    assert set(M.of_job("j4a", 1)) == {"B_s0", "B_s1", "I-T1", "I-T2", "I-T3", "A-T0", "A-T5", "S-T1"}
+    assert a == {"B_s0", "B_s1", "B_s2", "I-T1", "I-T2", "I-T3", "I-T4", "I-T5", "I-T6", "A-T0", "A-T0n", "A-T1", "A-T2",
+                 "A-T3", "A-T4", "A-T5", "S-T1", "S-T2", "S-T3", "D-T1"}, a
+    assert set(M.of_job("j4a", 1)) == {"B_s0", "B_s1", "I-T1", "I-T2", "I-T3", "I-T6", "A-T0", "A-T5", "S-T1"}
+    assert "A-T0n" in M.of_job("j4a", 2) and M.TRAININGS["I-T6"]["nin"] == [i for i in range(26) if i != 23]
+    assert M.TRAININGS["A-T0n"]["nin"] == M.TRAININGS["I-T6"]["nin"] and M.TRAININGS["A-T0n"]["net"] == "N2"
+    l7, a0 = M.TRAININGS["L-T7"], M.TRAININGS["A-T0"]
+    assert all(l7[k] == a0[k] for k in ("net", "nin", "fit", "records", "steps", "cos", "seed", "scale")) and l7["loss"] == "E"
     assert set(M.of_job("j4a", 3)) == {"S-T2", "S-T3"}
-    assert set(M.of_job("j4b", 1)) == {"L-T4", "L-T1", "L-T2", "L-T3"}
+    assert set(M.of_job("j4b", 1)) == {"L-T4", "L-T1", "L-T2", "L-T3", "L-T7"}
     assert set(M.of_job("j4b", 2)) == {"L-T5", "L-T6", "L-T4s1E", "L-T4s1log"}
     T = M.TRAININGS
     assert [len(T[k]["nin"]) for k in ("I-T1", "I-T2", "I-T3", "I-T4", "I-T5")] == [10, 17, 19, 16, 11]
@@ -52,6 +56,14 @@ def test_table():
     x = jnp.asarray(rng.normal(size=(2, 10, 6, 6, 6)), jnp.float32)
     W = jnp.asarray(rng.normal(size=(5, 190)), jnp.float32)
     assert np.allclose(M.lin_apply(W, x, SC.OFF19), NN.lin_apply(W, x), atol=1e-6)
+    import j4_drv as DR
+    sm = dict(nproc=16, m2=dict(peak_bytes_max=1.2e9, card_bytes=46e9, rows=[dict(processes=8, ok=True, total_steps_per_s=5.0),
+                                                                             dict(processes=16, ok=True, total_steps_per_s=7.0)]))
+    assert DR.together(sm, 18)[0] == 18 and DR.together(sm, 12)[0] == 16
+    sm["m2"]["rows"][1]["total_steps_per_s"] = 4.0
+    assert DR.together(dict(sm, nproc=8), 18)[0] == 8
+    sm["m2"]["rows"][1]["total_steps_per_s"] = 7.0
+    assert DR.together(dict(sm, m2=dict(sm["m2"], peak_bytes_max=3e9)), 18)[0] == 16
     print("ok table of trainings (tiers, inputs, specs, L-T4), init == hn_nets.init_n2, lin_apply == hn_nets.lin_apply")
 
 
@@ -97,6 +109,11 @@ def main():
         shutil.rmtree(os.path.join(o2, "nets"))
         assert TR.main(["--out", o2, "--training", "A-T4", "--cf", cf, "--steps", "6", "--val-every", "3"] + sa) == 0
         s1, s2 = (pickle.load(open(os.path.join(o, "A-T4", "state.pkl"), "rb")) for o in (o1, o2))
+        for k in (3, 6):                                     # parameters kept at every validation step, never rewritten
+            pk = pickle.load(open(os.path.join(o1, "A-T4", "params_step%d.pkl" % k), "rb"))
+            assert pk["step"] == k and "Wl" in pk["params"]
+        assert np.array_equal(pickle.load(open(os.path.join(o1, "A-T4", "params_step6.pkl"), "rb"))["params"]["Wl"],
+                              s1["P"]["Wl"])
         assert s1["step"] == s2["step"] == 6
         for a_, b_ in zip(s1["P"]["P"], s2["P"]["P"]):
             assert np.array_equal(a_[0], b_[0])
@@ -185,6 +202,8 @@ def main():
             pf, tot = JC.hw_shares(e - c[j], r["w"])
             assert abs(tot - rr["A-T4"][r["rid"]]["hwl"]) < 1e-5 and abs(JC.hw_shares(e, r["w"])[1] -
                                                                          rr["A-T4"][r["rid"]]["hwe"]) < 1e-5
+            assert abs(JC.hw_shares(e - c[j], r["w"], 0.25)[1] - rr["A-T4"][r["rid"]]["hwl8"]) < 1e-5 and abs(
+                JC.hw_shares(e, r["w"], 0.25)[1] - rr["A-T4"][r["rid"]]["hwe8"]) < 1e-5
         print("ok scorer: j4 nets, hn net, hn state on V and H; r and hw shares == numpy (1e-5)")
         # ---- F2 / F3 store: the same losses (5 digits) with and without
         shm = os.path.join(root, "shm")

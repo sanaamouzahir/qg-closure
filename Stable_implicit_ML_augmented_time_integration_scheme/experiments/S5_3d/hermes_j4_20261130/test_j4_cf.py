@@ -36,6 +36,9 @@ def test_common():
     assert np.allclose(pf, np.sum(ah.reshape(5, -1) ** 2, axis=1) / np.sum(a.reshape(5, -1) ** 2, axis=1))
     assert abs(tot - TG.nrm(ah, w) ** 2 / TG.nrm(a, w) ** 2) < 1e-12
     assert JC.verdict(0.5, 0.89) == "better" and JC.verdict(1.11, 2) == "worse" and JC.verdict(0.8, 1.0) == "same"
+    assert JC.task_verdict("better", "same") == "better" and JC.task_verdict("better", "worse").startswith("same")
+    assert JC.task_verdict("worse", "better") == "worse" and JC.task_verdict("same", "better") == "same"
+    assert JC.VERDICT_BANDS[0] == "0.4-0.6" and JC.task_verdict("", "better") == ""
     md, lo, hi = JC.boot_median([0.5] * 50)
     assert md == lo == hi == 0.5
     v = rng.uniform(size=200)
@@ -55,11 +58,14 @@ def test_feats(rng):
     assert CF.NCOL == 500 and CF.N_BASE == 405
     e = rng.normal(size=(5, 6, 7, 8))
     for ncol, nch in ((CF.NCOL, 20), (CF.N_BASE, 15)):
-        S, Xe, Sh, Xeh = CF.gram_full(F[:nch], e, ncol)
+        S, Xe, H = CF.gram_full(F[:nch], e, ncol)
         Xn = CF.feats(F[:nch], np.arange(6 * 7 * 8), ncol)
-        Xh = CF.feats(JC.hw_filter(F[:nch]), np.arange(6 * 7 * 8), ncol)
-        eh = JC.hw_filter(e).reshape(5, -1)
-        for a_, b_ in ((S, Xn.T @ Xn), (Xe, e.reshape(5, -1) @ Xn), (Sh, Xh.T @ Xh), (Xeh, eh @ Xh)):
+        pairs = [(S, Xn.T @ Xn), (Xe, e.reshape(5, -1) @ Xn)]
+        for (Sh, Xeh), cut in zip(H, JC.HW_CUTS):
+            Xh = CF.feats(JC.hw_filter(F[:nch], cut), np.arange(6 * 7 * 8), ncol)
+            pairs += [(Sh, Xh.T @ Xh), (Xeh, JC.hw_filter(e, cut).reshape(5, -1) @ Xh)]
+        assert len(H) == 2 and JC.HW_CUTS == (0.5, 0.25)
+        for a_, b_ in pairs:
             assert np.max(np.abs(a_ - b_)) < 1e-10 * np.max(np.abs(b_)), np.max(np.abs(a_ - b_))
     print("ok feats == t1_geom.feats_at on LIN's 190 columns; shifts periodic; full-field Gram by FFT == X^T X (plain and "
           "high-pass filtered, odd grid sizes)")
@@ -146,6 +152,9 @@ def main():
                 assert abs(TG.nrm(e - c, w) / ne - row["r"]) < 1e-9, (nm, TG.nrm(e - c, w) / ne, row["r"])
                 pf, tot = JC.hw_shares(e - c, w)
                 assert abs(tot - row["hwl"]) < 1e-8 and np.allclose(pf, [row["hwl_f%d" % i] for i in range(5)], atol=1e-8)
+                pf8, tot8 = JC.hw_shares(e - c, w, 0.25)
+                assert abs(tot8 - row["hwl8"]) < 1e-8 and np.allclose(pf8, [row["hwl8_f%d" % i] for i in range(5)], atol=1e-8)
+                assert tot8 >= tot - 1e-12 and abs(JC.hw_shares(e, w, 0.25)[1] - row["hwe8"]) < 1e-8
             pf, tot = JC.hw_shares(e, w)
             assert abs(tot - rows["LIN5"][r["rid"]]["hwe"]) < 1e-10
             d, dp = F[:5] * r["sd"][:, None, None, None], F[5:10] * r["sd"][:, None, None, None]
@@ -168,11 +177,19 @@ def main():
         cr = JC.cell_rows(dict(block="I", task="I-L1", kind="closed form", tier="", reference="I-L2"),
                           list(rows["I-L1"].values()), ref)
         v = [x for x in cr if x["set"] == "H" and x["case"] == "pooled" and x["iteration"] == "first"]
-        assert len(v) == 4 and all(("verdict" in x) == (x["band"] in JC.VERDICT_BANDS and x["n"] > 0) for x in v)
-        assert sum(x["n"] for x in cr if x["case"] == "pooled") == sum(
+        assert len(v) == 16 and all(("verdict" in x) == (x["band"] in JC.VERDICT_BANDS and x["n"] > 0) for x in v)
+        assert sum(x["n"] for x in cr if x["case"] == "pooled" and x["k_bin"] == "all") == sum(
             1 for x in rows["I-L1"].values() if JC.band8(x["q_k"]))
+        for kb in ("k=2", "k=3"):                         # the k bins partition the records (the synthetic k are 2 and 3)
+            assert sum(x["n"] for x in cr if x["case"] == "pooled" and x["k_bin"] == kb) == sum(
+                1 for x in rows["I-L1"].values() if JC.band8(x["q_k"]) and int(x["k"]) == int(kb[-1]))
+        assert sum(x["n"] for x in cr if x["k_bin"] == "k>=4") == 0 and JC.k_bin_of(7) == "k>=4"
+        pr = [x for x in v if x["band"] == "0.4-0.6" and x["k_bin"] == "all"][0]
+        se = [x for x in v if x["band"] == "0.6-1" and x["k_bin"] == "all"][0]
+        assert pr["verdict_task"] == JC.task_verdict(pr["verdict"], se["verdict"]) and "verdict_task" not in se
+        assert pr["verdict_note"].startswith("primary band (0.4-0.6)")
         one = [x for x in cr if x["set"] == "H" and x["case"] == "pooled" and x["iteration"] == "first" and
-               x["band"] == "0.6-1"][0]
+               x["band"] == "0.6-1" and x["k_bin"] == "all"][0]
         g = [x for x in rows["I-L1"].values() if x["set"] == "H" and x["iteration"] == "first" and
              JC.band8(x["q_k"]) == "0.6-1"]
         assert abs(one["r_median"] - np.median([x["r"] for x in g])) < 1e-15

@@ -108,13 +108,13 @@ def _groups(ncol):
 def gram_full(F, e, ncol):
     """the FULL-field Gram of the superset columns, exactly, by the correlation theorem (no 262,144 x ncol matrix):
     sum_i F_g(i + o1) F_h(i + o2) = C_gh(o2 - o1), C_gh = irfftn(conj(F^_g) F^_h); the same with every field high-pass
-    filtered (|m| > N/4: the mask multiplies the product).  -> S, Xe (5, ncol), S_hw, Xe_hw"""
+    filtered (|m| > N/4 and |m| > N/8: the mask multiplies the product).  -> S, Xe (5, ncol), [(S_hw, Xe_hw) per cut]"""
     n = F.shape[1:]
     grp = _groups(ncol)
     Fh, Eh = np.fft.rfftn(F, axes=(1, 2, 3)), np.fft.rfftn(e, axes=(1, 2, 3))
-    mk = JC.hw_mask(n)[..., :n[2] // 2 + 1]
-    S, Sh = np.zeros((ncol, ncol)), np.zeros((ncol, ncol))
-    Xe, Xeh = np.zeros((e.shape[0], ncol)), np.zeros((e.shape[0], ncol))
+    mks = [JC.hw_mask(n, c)[..., :n[2] // 2 + 1] for c in JC.HW_CUTS]
+    S, Xe = np.zeros((ncol, ncol)), np.zeros((e.shape[0], ncol))
+    H = [(np.zeros((ncol, ncol)), np.zeros((e.shape[0], ncol))) for _ in mks]
     gs = sorted(grp)
     for i, g in enumerate(gs):
         ia, oa = grp[g]
@@ -123,7 +123,7 @@ def gram_full(F, e, ncol):
             pr = np.conj(Fh[g]) * Fh[h]
             lag = ob[None, :, :] - oa[:, None, :]
             ix = tuple(lag[..., d] % n[d] for d in range(3))
-            for dst, q in ((S, pr), (Sh, pr * mk)):
+            for dst, q in [(S, pr)] + [(H[j][0], pr * mk) for j, mk in enumerate(mks)]:
                 blk = np.fft.irfftn(q, s=n, axes=(0, 1, 2))[ix]
                 dst[np.ix_(ia, ib)] = blk
                 dst[np.ix_(ib, ia)] = blk.T
@@ -131,8 +131,9 @@ def gram_full(F, e, ncol):
         for f in range(e.shape[0]):
             pr = np.conj(Eh[f]) * Fh[g]
             Xe[f, ia] = np.fft.irfftn(pr, s=n, axes=(0, 1, 2))[ix]
-            Xeh[f, ia] = np.fft.irfftn(pr * mk, s=n, axes=(0, 1, 2))[ix]
-    return S, Xe, Sh, Xeh
+            for j, mk in enumerate(mks):
+                H[j][1][f, ia] = np.fft.irfftn(pr * mk, s=n, axes=(0, 1, 2))[ix]
+    return S, Xe, H
 
 
 def shifted(F, g, off):
@@ -352,10 +353,13 @@ def apply_direct(t, W, sc, F, x=None):
     return s[:, None, None, None] * c
 
 
-def _out(res, resh, e2f, w2):
+def _out(res, reshs, e2f, w2):
+    """[r, share above N/4 (total, 5 fields), share above N/8 (total, 5 fields)]"""
     with np.errstate(invalid="ignore", divide="ignore"):
-        r = math.sqrt(float(np.sum(w2 * res)) / float(np.sum(w2 * e2f)))
-        return [r, float(np.sum(w2 * resh) / np.sum(w2 * res))] + (resh / res).tolist()
+        out = [math.sqrt(float(np.sum(w2 * res)) / float(np.sum(w2 * e2f)))]
+        for resh in reshs:
+            out += [float(np.sum(w2 * resh) / np.sum(w2 * res))] + (resh / res).tolist()
+        return out
 
 
 def score_chunk(chunk):
@@ -368,11 +372,14 @@ def score_chunk(chunk):
         ef = e.reshape(5, -1)
         e2f = np.einsum("fi,fi->f", ef, ef)
         _ne_check(r, float(np.sum(w2 * e2f)))
-        S, Xe, Sh, Xeh = gram_full(F[:nch], e, ncol)
-        ehf = JC.hw_filter(e).reshape(5, -1)
-        e2h = np.einsum("fi,fi->f", ehf, ehf)
+        S, Xe, H = gram_full(F[:nch], e, ncol)
+        e2hs = []
+        for cut in JC.HW_CUTS:
+            ehf = JC.hw_filter(e, cut).reshape(5, -1)
+            e2hs.append(np.einsum("fi,fi->f", ehf, ehf))
         sc = scales(r, rms)
-        o = dict(rid=r["rid"], hwe=[float(np.sum(w2 * e2h) / np.sum(w2 * e2f))] + (e2h / e2f).tolist(), tasks={})
+        o = dict(rid=r["rid"], hwe=sum(([float(np.sum(w2 * e2h) / np.sum(w2 * e2f))] + (e2h / e2f).tolist() for e2h in e2hs),
+                                       []), tasks={})
         d, dp = F[0:5] * r["sd"][:, None, None, None], F[5:10] * r["sd"][:, None, None, None]
         for t in G["T"]:
             if t.get("alias_of"):
@@ -394,13 +401,14 @@ def score_chunk(chunk):
                 W = None if b is None else G["W"][nm][b]
                 if W is None:
                     continue
-                o["tasks"][nm] = _out(quad_res(t, W, sc, S, Xe, e2f), quad_res(t, W, sc, Sh, Xeh, e2h), e2f, w2)
+                o["tasks"][nm] = _out(quad_res(t, W, sc, S, Xe, e2f),
+                                      [quad_res(t, W, sc, H[j][0], H[j][1], e2hs[j]) for j in range(len(H))], e2f, w2)
                 continue
             if c is None:
                 continue
             res = (e - c).reshape(5, -1)
-            resh = JC.hw_filter(e - c).reshape(5, -1)
-            o["tasks"][nm] = _out(np.einsum("fi,fi->f", res, res), np.einsum("fi,fi->f", resh, resh), e2f, w2)
+            rh = [JC.hw_filter(e - c, cut).reshape(5, -1) for cut in JC.HW_CUTS]
+            o["tasks"][nm] = _out(np.einsum("fi,fi->f", res, res), [np.einsum("fi,fi->f", x_, x_) for x_ in rh], e2f, w2)
         out.append(o)
     return out
 
@@ -642,9 +650,10 @@ def rec_rows(sr, res, name):
         if v is None:
             continue
         row = dict(rid=r["rid"], case=r["case"], set=r["set"], iteration=r["iteration"], step=r["step"], k=r["k"],
-                   q_k=r["q_k"], qhat=r["qhat"], r=v[0], hwl=v[1], hwe=o["hwe"][0])
+                   q_k=r["q_k"], qhat=r["qhat"], r=v[0], hwl=v[1], hwe=o["hwe"][0], hwl8=v[7], hwe8=o["hwe"][6])
         for i in range(5):
             row["hwl_f%d" % i], row["hwe_f%d" % i] = v[2 + i], o["hwe"][1 + i]
+            row["hwl8_f%d" % i], row["hwe8_f%d" % i] = v[8 + i], o["hwe"][7 + i]
         rows.append(row)
     return rows
 

@@ -144,6 +144,26 @@ def smoke(a, J):
     return sm
 
 
+def smoke_results(J, sm, ident, rc_ident):
+    """smoke-only mode: F1 shares, M2 table, peak memory, F4 verdict, identity verdict in ONE folder"""
+    out = os.path.join(J, "smoke", "results")
+    os.makedirs(out, exist_ok=True)
+    for f in ("f1_shares.csv", "f1_shares.json", "m2_m3.json"):
+        if os.path.exists(os.path.join(J, "report", f)):
+            shutil.copy2(os.path.join(J, "report", f), os.path.join(out, f))
+    JC.write_csv(os.path.join(out, "m2_table.csv"), sm["m2"]["rows"],
+                 ["processes", "ok", "total_steps_per_s", "per_process_steps_per_s", "peak_bytes_per_process",
+                  "card_used_bytes", "card_util_pct", "skipped"])
+    JC.write_csv(os.path.join(out, "peak_memory.csv"), [dict(training=k, peak_device_bytes=v, peak_gb=v / 1e9)
+                                                        for k, v in sorted(sm["peaks"].items())])
+    JC.wjson(os.path.join(out, "SMOKE_SUMMARY.json"), dict(
+        smoke_ok=sm["ok"], smoke_wall_s=sm["wall_s"], processes_chosen=sm["nproc"], card_bytes=sm["m2"]["card_bytes"],
+        peak_bytes_max=sm["m2"]["peak_bytes_max"], f2_needed_by_rule=sm["f2_needed_by_rule"], f2_used=sm["f2"],
+        f3_used=sm["f3"], f4=sm["f4"], identity_rc=rc_ident, identity=ident,
+        m4=[JC.rjson(os.path.join(J, "done", f)) for f in sorted(os.listdir(os.path.join(J, "done"))) if f.startswith("m4_")],
+        n_trainings_smoked=sm.get("n_trainings"), note="smoke-only run: no training was started"))
+
+
 def prep8(a, J):
     """step 2: the TGVk0p8_64 records missing from the prepared folders, in NEW folders of this job"""
     import j4_data as JD
@@ -241,9 +261,17 @@ def run(a, J, test):
         say("SMOKE FAILED: STOP (%s)" % {k: sm.get(k) for k in ("why", "problems")})
         return 4
     say("smoke OK in %.0f s: %d processes; F2 %s, F3 %s" % (sm["wall_s"], sm["nproc"], sm["f2"], sm["f3"]))
-    if a.smoke_only:
-        return 0
     nw = max(1, DR.ncpu() - 1)
+    if a.smoke_only:                                     # TO_LANE_013 section 2: the smoke stage + the identity of step 1,
+        rc = 0                                           # results in <sub>/smoke/results, no training, exit
+        idj = os.path.join(J, "cf_identity")
+        if not a.test_no_identity:
+            rc = DR.run_log([PY, "-B", os.path.join(CODE, "j4_cf.py"), "identity", "--out", idj, "--data", a.data, "--lin",
+                             a.lin, "--workers", str(nw), "--src", a.first + "=first", "--src", a.later + "=later"],
+                            os.path.join(J, "log", "identity.log"))
+        smoke_results(J, sm, JC.rjson(os.path.join(idj, "identity.json")), rc)
+        say("SMOKE ONLY: done (identity rc %s); results in %s" % (rc, os.path.join(J, "smoke", "results")))
+        return 6 if rc else 0
     # ---- step 1: identity
     idj = os.path.join(J, "cf_identity")
     if not (JC.rjson(os.path.join(idj, "identity.json"), {}) or {}).get("ok") and not a.test_no_identity:
@@ -346,7 +374,10 @@ def run(a, J, test):
             state["cf_seen"] = ch = True
         if ch:
             report(a, J, state["status"])
-    rcs = DR.run_queue(J, "j4a", names, sm["nproc"], lambda n: DR.train_cmd(n, tr, src, cf, shm, extra), done_fn, on_tier,
+    nproc, why = DR.together(sm, len(names))
+    say("processes at a time: %d (%s)" % (nproc, why))
+    JC.wjson(os.path.join(J, "report", "processes.json"), dict(processes=nproc, why=why, m3=sm["nproc"], trainings=len(names)))
+    rcs = DR.run_queue(J, "j4a", names, nproc, lambda n: DR.train_cmd(n, tr, src, cf, shm, extra), done_fn, on_tier,
                        tiers, tick)
     state["status"] = {n: "training failed (rc %s): see log/train_%s.log" % (rc, n) for n, rc in rcs.items()
                        if rc != 0 and not done_fn(n)}

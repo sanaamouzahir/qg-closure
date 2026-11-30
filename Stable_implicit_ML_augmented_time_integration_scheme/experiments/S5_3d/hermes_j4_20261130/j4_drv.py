@@ -269,6 +269,23 @@ def m2(J, tag, src, cf, shm, extra, peaks, name="B_s0", bench_s=BENCH_S):
     return res
 
 
+def together(sm, n_train):
+    """TO_LANE_013 4d: if the total steps per second still rise at the largest process count M2 measured and the card's
+    memory allows every training of the job at once, all tiers start together; else M3's count and tier order.
+    -> (processes, reason)"""
+    ok = sorted([r for r in sm["m2"]["rows"] if r.get("ok")], key=lambda r: r["processes"])
+    n = sm["nproc"]
+    if not ok or n_train <= n:
+        return n, "M3 count %d covers the %d trainings" % (n, n_train) if n_train <= n else "M3 count"
+    rising = ok[-1]["processes"] == n and (len(ok) == 1 or ok[-1]["total_steps_per_s"] > ok[-2]["total_steps_per_s"])
+    fits = n_train * sm["m2"]["peak_bytes_max"] * MEM_HEADROOM <= CARD_USE * sm["m2"]["card_bytes"]
+    if rising and fits:
+        return n_train, "4d: steps per second still rising at %d processes and %d trainings fit the card: all tiers together" % (
+            n, n_train)
+    return n, "tier order: %s" % ("total steps per second do not rise at the largest count" if not rising else
+                                  "%d trainings do not fit the card" % n_train)
+
+
 def run_queue(J, tag, queue, nproc, mk_cmd, done_fn, on_tier=None, tiers=None, tick=None, ready=None):
     """trainings in queue order (tier order), at most nproc at a time; returns {name: rc} of the ended ones.  on_tier(t)
     is called once when every training of tier t has ended (scoring of that tier starts while the next tiers train)."""

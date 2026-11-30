@@ -4,8 +4,9 @@ default_rng(seed); validation on the FIT 'V' steps of the same record set in ban
 validation mean ln r), with the changes of TO_LANE_012:
   - NO wall-time cap: only the step count ends a training
   - a SIGTERM / SIGUSR1 writes the checkpoint at the current step and exits 0 (the job requeues; the next segment resumes)
-  - rows with `ckpts` (L-T4 and its pairs) keep the parameters at those steps as nets/<name>@<step> (new files, never
-    overwritten)
+  - EVERY training keeps its parameters at EVERY validation step (TO_LANE_013 ruling 1): <name>/params_step<N>.pkl,
+    new files, never overwritten (N2 parameters, and W when it is trained)
+  - rows with `ckpts` (L-T4 and its pairs) also keep those steps as scorable net folders nets/<name>@<step>
   - rows with `init` resume a COPY of hn_train's state.pkl (the driver copies it; j1/ is never written)
   - F2 / F3: records and the frozen stencil's W x from the /dev/shm copy when --shm holds one (j4_data.ShmStore)
 Modes: default (train to cfg steps); --smoke (no DONE; smoke.json: per-step losses, peak memory, init validation);
@@ -344,6 +345,12 @@ def main(argv=None):
             if not a.smoke:
                 save_state(rng_next)
                 H.write_csv(os.path.join(out, "train_log.csv"), log)
+                pp = os.path.join(out, "params_step%d.pkl" % step)       # TO_LANE_013 ruling 1: kept at EVERY validation
+                if not os.path.exists(pp):                              # step, a new file, never overwritten
+                    with open(pp + ".tmp", "wb") as fh:
+                        pickle.dump(dict(step=step, params=np_tree(params), val_mean_ln_r=ml,
+                                         val_median_r=row["val_median_r"], training=name), fh)
+                    os.replace(pp + ".tmp", pp)
     ex.shutdown(wait=False)
     try:
         import resource

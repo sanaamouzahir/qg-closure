@@ -24,6 +24,8 @@ if CODE not in sys.path:
 import j4_common as JC  # noqa: E402
 
 UPD, STATE, GLOB = list(range(10)), list(range(10, 19)), list(range(19, 26))
+PASS_K = 23                                       # the pass-index global (e3[0] = k): channel 19 + 4
+NO_K = [i for i in range(26) if i != PASS_K]
 LR0, LR1 = 2.0e-3, 2.0e-5
 B1, B2, EPS = 0.9, 0.999, 1e-8
 CKPT4 = (5000, 10000, 15000, 20000)
@@ -48,6 +50,9 @@ TRAININGS = {
     "I-T2": _t(block="I", ref="B_s0", nin=UPD + GLOB, change="N2 branch sees updates and the 7 globals"),
     "I-T3": _t(block="I", ref="B_s0", nin=UPD + STATE, change="N2 branch sees updates and the 9 state channels"),
     "A-T0": _t(block="A", ref="B_s0", net="N2", wkey=None, change="N2 alone, no linear branch"),
+    "I-T6": _t(block="I", ref="B_s0", nin=NO_K, change="B without the pass-index channel (25 inputs) [TO_LANE_014]"),
+    "A-T0n": _t(block="A", ref="A-T0", tier=2, net="N2", wkey=None, nin=NO_K,
+                change="N2 alone (as A-T0) without the pass-index channel [TO_LANE_014]"),
     "A-T5": _t(block="A", ref="B_s0", wkey="A-L1", change="small stencil (A-L1, frozen) plus network"),
     "S-T1": _t(block="S", ref="B_s0", scale="max_g", wkey="S-L4", change="output scale times g_k, W = S-L4"),
     "I-T4": _t(block="I", ref="B_s0", tier=2, nin=STATE + GLOB, change="N2 branch sees states and globals only"),
@@ -62,6 +67,9 @@ TRAININGS = {
     # ---------------- J4b
     "L-T4": _t(ref="T1_s0", loss="E", init="T2_s0", seed=0, tier=1, change="N2 alone, L_E, four old FIT cases, first "
                "gate-open, cosine over 20,000: T2 seed 0 of J1 resumed from its checkpoint", **N2OLD),
+    "L-T7": _t(block="L", ref="A-T0", job="j4b", net="N2", wkey=None, loss="E",
+               change="N2 alone, L_E of Part II (5.5), records / cases / schedule of A-T0; its pair is A-T0 of J4a "
+                      "[TO_LANE_014]"),
     "L-T1": _t(block="L", ref="B_s0", job="j4b", loss="E", change="B with L_E of Part II (5.5)"),
     "L-T2": _t(block="L", ref="B_s0", job="j4b", loss="r2", change="B with mean r^2"),
     "L-T3": _t(block="L", ref="B_s0", job="j4b", loss="sav", change="B with L_sav"),

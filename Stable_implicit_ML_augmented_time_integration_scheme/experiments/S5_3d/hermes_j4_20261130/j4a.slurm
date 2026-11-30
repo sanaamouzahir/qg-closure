@@ -16,11 +16,13 @@
 # The smoke stage is the driver's first stage: any failure exits the job (rc 4).  No dependency on any other job.
 # Reads in place: Test 2's run_2, arm A data_r0 / sel, $NIGHT/lin, $NIGHT/j1/later, $NIGHT/j1b logs.
 # Writes only $NIGHT/${J4_SUB:-j4a} and /dev/shm/${J4_SUB:-j4a}_$SLURM_JOB_ID (removed when the job stops or ends).
-# Env: NIGHT, S5_CODE_ROOT, HN_TREE; optional J4_SUB (a fresh output folder for a resubmit), J4_NO_MPS=1, J4_SMOKE_ONLY=1.
+# Env: NIGHT, S5_CODE_ROOT, HN_TREE; optional SMOKE_ONLY=1 (the smoke stage and the identity of step 1 only, results in $NIGHT/j4a_smoke/smoke/results, no
+# training, exit), J4_SUB (a fresh output folder for a resubmit), J4_NO_MPS=1, J4_SMOKE_ONLY=1.
 set -u
 echo "== j4a START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
 : "${NIGHT:?}" "${S5_CODE_ROOT:?}" "${HN_TREE:?}"
-SUB=${J4_SUB:-j4a}
+SMOKE=${SMOKE_ONLY:-${J4_SMOKE_ONLY:-}}; [ "$SMOKE" = 0 ] && SMOKE=""
+SUB=${J4_SUB:-j4a${SMOKE:+_smoke}}        # SMOKE_ONLY=1: its own folder (j4a_smoke); the full job smokes again
 J=$NIGHT/$SUB
 B=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/benign_v1
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
@@ -71,7 +73,7 @@ fi
 ( while true; do nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv,noheader >> $J/log/gpu_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null; free -g | sed -n 2p >> $J/log/host_mem_${SLURM_JOB_ID:-x}.txt; sleep 60; done ) &
 MONP=$!
 setsid $PY -B $T/j4a.py --night $NIGHT --first $FIRST --data $A/data_r0 --sel $A/sel/selected_passes_netoff.csv \
-    --config $B/bn_config_v2.json --sub $SUB ${J4_SMOKE_ONLY:+--smoke-only} >> $J/log/j4a.log 2>&1 &
+    --config $B/bn_config_v2.json --sub $SUB ${SMOKE:+--smoke-only} >> $J/log/j4a.log 2>&1 &
 DRV=$!
 wait $DRV
 rc=$?
