@@ -16,13 +16,14 @@
 # children stopped, the job requeues itself.  No afterok chains.
 #   gate (rc_valid) -> stage -> build -> expected -> plan -> smoke [RC_SMOKE_ONLY=1 stops here] -> vtable -> runs ->
 #   cmptable -> price -> ratelog -> deliver
+# RCD, not D: il2_env.sh -> il_env.sh sets D=$S5_CODE_ROOT (job 31093418 died on it, 30 Nov).
 # Env (sbatch --export): RUN (a NEW scratch folder per grid; a smoke-only RUN is continued by the full job), S5_CODE_ROOT
 # (the deployed tree), RC_TREE (its full commit), RC_GRID, RC_CONFIG_SHA256 (sha256 of rc_config.json).
 # Optional: RC_SMOKE_ONLY=1; RC_LAM_SUBSET=lam,..; RC_P_SOURCE=<the 128 RUN ref_out> (256 / 512: p without leg C).
 set -u
 echo "== rc_job START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0} grid ${RC_GRID:-?}"
 : "${RUN:?}" "${S5_CODE_ROOT:?}" "${RC_TREE:?}" "${RC_GRID:?}" "${RC_CONFIG_SHA256:?}"
-D=$S5_CODE_ROOT/experiments/S5_3d/lecoanet_kh2d_radcond_20261130
+RCD=$S5_CODE_ROOT/experiments/S5_3d/lecoanet_kh2d_radcond_20261130
 W=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/wp16
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
@@ -48,10 +49,10 @@ stop_requeue() {
 trap 'stop_requeue USR1' USR1
 trap 'stop_requeue TERM' TERM
 [ "$(head -1 $S5_CODE_ROOT/COMMIT.txt)" = "commit $RC_TREE" ] || { echo "== STOP: tree != RC_TREE"; exit 2; }
-[ "$(sha256sum $D/rc_config.json | cut -c1-64)" = "$RC_CONFIG_SHA256" ] || { echo "== STOP: config sha"; exit 2; }
+[ "$(sha256sum $RCD/rc_config.json | cut -c1-64)" = "$RC_CONFIG_SHA256" ] || { echo "== STOP: config sha"; exit 2; }
 if [ ! -f $RUN/TREE_rc.txt ]; then
   echo "$RC_TREE" > $RUN/TREE_rc.txt
-  ( cd $S5_CODE_ROOT && sha256sum $(grep -v "^#" $D/rc_code_files.txt) ) > $RUN/CODE_SHA256_rc.txt || { echo "== STOP: code list"; exit 2; }
+  ( cd $S5_CODE_ROOT && sha256sum $(grep -v "^#" $RCD/rc_code_files.txt) ) > $RUN/CODE_SHA256_rc.txt || { echo "== STOP: code list"; exit 2; }
 fi
 [ "$RC_TREE" = "$(cat $RUN/TREE_rc.txt)" ] || { echo "== STOP: tree $RC_TREE != TREE_rc.txt (a RUN is never continued on another tree)"; exit 2; }
 ( cd $S5_CODE_ROOT && sha256sum -c --quiet $RUN/CODE_SHA256_rc.txt ) || { echo "== STOP: deployed code sha"; exit 2; }
@@ -83,7 +84,7 @@ step() {
 }
 stop() { echo "== STOP: $1"; kill $MONP 2>/dev/null; exit $2; }
 A="--grid $RC_GRID --out $RUN"
-J=$D/rc_job.py
+J=$RCD/rc_job.py
 if ! ok gate;     then step gate $PY -B $J gate $A || stop "rc_valid failed ($RUN/checks/gate.json)" 5; fi
 if ! ok stage;    then JAX_PLATFORMS=cpu step stage $PY -B $J stage $A || stop "stage refused ($RUN/checks/stage.json)" 2; fi
 if ! ok build;    then step build $PY -B $J build $A || stop "a case build FAILED ($RUN/done/build.json)" 4; fi
