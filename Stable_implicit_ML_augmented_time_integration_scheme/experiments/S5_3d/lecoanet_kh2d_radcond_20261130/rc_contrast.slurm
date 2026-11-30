@@ -32,7 +32,10 @@ W=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/wp16
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
 [ "$(head -1 $S5_CODE_ROOT/COMMIT.txt)" = "commit $RC_TREE" ] || { echo "== STOP: tree != RC_TREE"; exit 2; }
 ( cd $S5_CODE_ROOT && sha256sum $(grep -v "^#" $D/rc_code_files.txt) ) > $RUN/CODE_SHA256_rc_$SEG.txt || { echo "== STOP: code list"; exit 2; }
+export IL2_ROOT=/orcd/scratch/orcd/010/sanaamz/inloop1/round2   # il2_env.sh requires it (as lk_job.slurm)
+export IL_DATA_ROOT=$RUN/il_data
 . $R2/il2_env.sh
+unset IL_FAULT_LOG IL_FAULT_EVERY
 unset G10P_PRICE_ROOT LTJ_CASE_ROOT LTJ_JOB G10P_SRC_OUT G10P_SRC_WORK HL_PRICE_TABLE LK_TASK LK_IDENTITY_DIR LK_CHAIN_TEST_GRIDS
 unset IL_FAULT_LOG IL_FAULT_EVERY
 export JAX_COMPILATION_CACHE_DIR=$RUN/jax_cache RCS_NO_POOL=1 JAX_ENABLE_X64=1 PYTHONFAULTHANDLER=1 XLA_PYTHON_CLIENT_PREALLOCATE=false
