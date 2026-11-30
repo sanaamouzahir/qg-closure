@@ -38,7 +38,10 @@ CS16_RUN=/orcd/scratch/orcd/010/sanaamz/inloop1/cs16/run_1
 export IL2_ROOT=/orcd/scratch/orcd/010/sanaamz/inloop1/round2
 export IL_DATA_ROOT=$RUN/il_data
 mkdir -p $RUN/log
-if [ "${SLURM_RESTART_COUNT:-0}" = 0 ] && [ -e $RUN/done ]; then echo "== STOP: $RUN already has a run (never overwritten)"; exit 2; fi
+# T2_RESUME=1 (explicit opt-in): continue an existing RUN on a fresh submit; the driver's done markers skip finished
+# stages and t2_prep skips every case whose prep/<case>.csv exists, so nothing finished is overwritten.
+if [ "${SLURM_RESTART_COUNT:-0}" = 0 ] && [ -e $RUN/done ] && [ "${T2_RESUME:-0}" != 1 ]; then echo "== STOP: $RUN already has a run (never overwritten; T2_RESUME=1 to continue it)"; exit 2; fi
+[ "${T2_RESUME:-0}" = 1 ] && echo "== RESUME of $RUN (done: $(ls $RUN/done 2>/dev/null | tr '\n' ' '))"
 DRV=""
 stop_requeue() { echo "== $1 $(date): stop + requeue"; trap '' USR1 TERM
   [ -n "$DRV" ] && kill -TERM -- -$DRV 2>/dev/null; sleep 60; scontrol requeue $SLURM_JOB_ID 2>/dev/null; exit 0; }
