@@ -290,9 +290,32 @@ def test_price_and_refs(root):
     row = SC.own_row(a, H, "C4", "KHr_64", 215, dict(ok=False), x)
     assert row["ok"] is False and row["status"] == "no records" and row["arm_id"] == "C4" and row["exit"] == "off"
     assert row["arm"] == "C4 A-L1 ALT gate 0.5, exit rule off" and row["label"] == "S-cheap" and row["stencil"] == "A-L1"
+    # the price check of the smoke stage: one fire of each stencil priced by the table's own function, else STOP
+    os.makedirs(os.path.join(H, "done"), exist_ok=True)
+    sm = dict(runs=[dict(run="hn_ONE_g0.5", case="TGVk0p2_64", N=156, C=50.0, sc=None, dir="x"),
+                    dict(run="new_ONE_g0.5", case="TGVk0p2_64", N=156, C=50.0, sc=dict(stencil="LADDER"), dir="x"),
+                    dict(run="C1", case="TGVk0p2_64", N=156, C=50.0, sc=dict(stencil="A-L1"), dir="x"),
+                    dict(run="C5", case="TGVk0p2_64", N=156, C=51.0, sc=dict(stencil="LIN5"), dir="x")])
+    fp0, seen = SC.fire_price, []
+
+    def fake(row, H_, case, N, d, st):
+        seen.append((st, row["fires"], row["C_ops"]))
+        return SC.apply_fire_price(row, row["fires"], 4.0, 0.3, 0.01, {"A-L1": 0.77}.get(st) if fake.miss else 0.77)
+    try:
+        SC.fire_price, fake.miss = fake, False
+        assert SC.price_check(a, H, sm) is True and seen == [("A-L1", 1, 50.0), ("LIN5", 1, 51.0)]
+        pc = SC.J.rjson(os.path.join(H, "done", "sc_price_check.json"))
+        assert pc["ok"] and [x["stencil"] for x in pc["rows"]] == ["A-L1", "LIN5"] and abs(pc["rows"][0]["price_fire_measured"] - pt) < 1e-15
+        fake.miss = True                                 # no timing of LIN5: the job stops before the runs
+        assert SC.price_check(a, H, sm) is False
+        fake.miss = False
+        assert SC.price_check(a, H, dict(runs=sm["runs"][:3])) is False                   # a stencil with no smoke run
+    finally:
+        SC.fire_price = fp0
     print("ok (4) price of a fire: C_without_fire = C_ops - fires x ops, C = C_without_fire + fires x (ratio x N2 price + "
           "1 axpy); no fire / no timing handled; reference rows: S-quick's LIN ALT 0.4 read from its table, the ladder "
-          "with the exit rule on / off, a missing run named")
+          "with the exit rule on / off, a missing run named; the smoke-stage price check stops the job when a price "
+          "cannot be formed")
 
 
 class FakeSch(object):

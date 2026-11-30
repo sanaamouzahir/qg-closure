@@ -24,7 +24,9 @@ by StencilCorr = the same class (gate_open, correct, mode, gate, recorder, count
 Price of a fire (the pricer's rule, hn_inloop.price): (t_map / t_N2) x the case's measured N2 price + 1 axpy, with
 t_map = the SAME jitted function the solver calls (j4_taskp.roll_fn on the file's offsets, float64, one 64^3 state) and
 t_N2 = the network forward of hn_inloop.time_lin, both timed alone on the card by hn_inloop.time_lin's rule (5
-warm-ups, median of 30 blocked calls; j4_taskp.med).  done/sc_timing.json.
+warm-ups, median of 30 blocked calls; j4_taskp.med).  done/sc_timing.json.  The price of one fire of each stencil is
+formed on the smoke runs by the table's own function before the 121 runs start (done/sc_price_check.json; a fault
+stops the job there).
 Smoke (three steps; exit 5 on failure): every run class runs and is priced; the new stencil path loaded with the
 LADDER's own W (fit a of lin_W.npz, 19 offsets) == hn_inloop's LIN ONE gate 0.5 bit for bit, and the same at gate 0.4
 (the gate at which S-quick's smoke fired within three steps).
@@ -400,6 +402,30 @@ def sc_timing(a, H):
     return all((tm.get("ratio_to_N2") or {}).get(nm) is not None for nm in STENCILS)
 
 
+def price_check(a, H, sm):
+    """the price of ONE fire of each stencil on the smoke's rungs, by the table's own function (fire_price: the run's
+    sc_variant.json, the timing, the pricer), so that a fault of the pricing shows BEFORE the 121 runs and the price
+    per fire is known at the smoke stage.  done/sc_price_check.json"""
+    out, ok = [], True
+    for r in sm.get("runs", []):
+        sv = r.get("sc") or {}
+        if sv.get("stencil") not in STENCILS or r.get("C") is None:
+            continue
+        row = fire_price(dict(C_ops=float(r["C"]), fires=1, nof=None), H, r["case"], r["N"], r["dir"], sv["stencil"])
+        g = row.get("C") is not None and row.get("price_fire_measured") is not None
+        out.append(dict(run=r["run"], case=r["case"], N=r["N"], stencil=sv["stencil"], ok=g,
+                        price_fire_measured=row.get("price_fire_measured"), price_fire_ops=row.get("price_fire_ops"),
+                        n2_price=row.get("n2_price"), t_map_ms=row.get("t_map_ms"),
+                        ratio_map_over_N2=row.get("ratio_map_over_N2"), nof=row.get("nof")))
+        ok = ok and g
+    ok = ok and {x["stencil"] for x in out} == set(STENCILS)
+    J.wjson(os.path.join(H, "done", "sc_price_check.json"), dict(
+        ok=ok, rows=out, note="price of one fire in right-hand-side evaluations: measured = ratio x the case's N2 price + "
+        "1 axpy; ops = the arithmetic the run charges"))
+    say("price of a fire: %s" % [(x["stencil"], x["case"], x["price_fire_measured"]) for x in out])
+    return ok
+
+
 def runs(a, H, sm):
     import cs
     import cs9
@@ -578,6 +604,9 @@ def main(argv=None):
         return 5
     if not sc_timing(a, H):
         say("STOP: the stencil timing (done/sc_timing.json) is missing: no price of the fire (log/sc_timing.log)")
+        return 5
+    if not price_check(a, H, sm):
+        say("STOP: the price of a fire could not be formed on the smoke runs (done/sc_price_check.json)")
         return 5
     if a.smoke_only:
         say("SMOKE ONLY: done; results in %s" % os.path.join(H, "smoke", "results"))
