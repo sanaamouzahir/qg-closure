@@ -267,12 +267,25 @@ def test_fit(root):
     rec = json.load(open(os.path.join(H, E.R1_FIT_RECORD)))
     assert not rec["ok"] and "record counts" in rec["why"] and not os.path.exists(os.path.join(H, "W", "R-1.npz"))
     os.remove(os.path.join(H, E.R1_FIT_RECORD))
+    # a filter that silently drops a whole case (e.g. TGVk0p4_64, labelled 'test_case_records' by D1's index gate)
+    # stops before any fit: the per-(case, iteration) count gate names it
+    keep_f = SF.fit_of_r1
+    try:
+        SF.fit_of_r1 = lambda r: keep_f(r) and r["case"] != "TGVk0p4_64"
+        assert SF.fit_step(a, expected=synth_expected()) == 5
+    finally:
+        SF.fit_of_r1 = keep_f
+    rec = json.load(open(os.path.join(H, E.R1_FIT_RECORD)))
+    assert not rec["ok"] and "TGVk0p4_64|first" in rec["why"] and "TGVk0p4_64|later" in rec["why"]
+    assert not os.path.exists(os.path.join(H, "W", "R-1.npz"))
+    os.remove(os.path.join(H, E.R1_FIT_RECORD))
     # the real run of the step
     assert SF.fit_step(a, expected=synth_expected()) == 0
     rec = json.load(open(os.path.join(H, E.R1_FIT_RECORD)))
     assert rec["ok"] and rec["reproduction"]["max_rel_dev"] <= 1e-12, rec["reproduction"]
     assert rec["reproduction"]["n_records"] == rec["reproduction"]["n_records_j4a"] == 80
     assert rec["r1_n_records"] == 112 == rec["counts"]["r1_total"] and rec["counts"]["al1_total"] == 80
+    assert all(rec["counts"]["r1"]["%s|%s" % (c, it)] == 8 for c in SF.FIT7 for it in SF.ITS)   # every case kept
     assert all(v["n_problems"] == 0 for v in rec["held_out_guard"].values()) and rec["universe"]["held_out_records"] > 0
     assert rec["r1_sha256"] == SC.sha256(os.path.join(H, "W", "R-1.npz")) and E.r1_sha(H) == rec["r1_sha256"]
     z = np.load(os.path.join(H, "W", "R-1.npz"))
@@ -311,7 +324,8 @@ def test_fit(root):
     print("ok (3) fit step on a synthetic night: held-out guard clean (%d + %d records; it catches H and V records); "
           "reproduction of J4a's A-L1 %.1e (<= 1e-12, 80 records = J4a's) BEFORE R-1; R-1 on 112 records of the seven "
           "cases (first and later) == the normal equations of j4_cf.fit_chunk solved by hand; W/R-1.npz in save_fits' "
-          "format, sha256 in done/r1_fit.json; a count != EXPECTED -> exit 5 before any fit; A-L1 changed by 1e-9 -> "
+          "format, sha256 in done/r1_fit.json; a count != EXPECTED -> exit 5 before any fit; a filter dropping all of "
+          "TGVk0p4_64 -> exit 5 naming it, no R-1 file; A-L1 changed by 1e-9 -> "
           "exit 5, no R-1 file" % (rec["held_out_guard"]["A-L1-rep"]["n"], rec["held_out_guard"]["R-1"]["n"],
                                    rec["reproduction"]["max_rel_dev"]))
     return night, specs
