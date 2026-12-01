@@ -1,0 +1,428 @@
+# test_afg.py after lead review (check a default gate = |dd|/|d|, the order as written), 1 Dec 2026
+== WSL ~/venvs/u1wsl (jax on CPU): JAX_PLATFORMS=cpu python -B test_afg.py
+[j4_cf 00:52:27] fit pass: 56 records, 48 tasks, 0 workers
+[j4_cf 00:52:29] fit pass: chunk 0 (2 s)
+[j4_cf 00:52:38] L-L3: L per iteration ['-1.64519', '-1.79347', '-1.82362', '-1.82808', '-1.83033', '-1.83199', '-1.83332', '-1.83447', '-1.83554', '-1.83664', '-1.83786', '-1.83932', '-1.84119', '-1.84365', '-1.84681', '-1.85051']; halvings [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+[j4_cf 00:52:39] L-L4: L per iteration ['-2.93093', '-3.10190', '-3.14179', '-3.14886', '-3.15049', '-3.15119', '-3.15155', '-3.15174', '-3.15185', '-3.15192']; halvings [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+[j4_cf 00:52:39] fit pass done: 12 s wall, 6 s CPU, 56 records kept for L-L3 / L-L4
+[j4_cf 00:52:39] score pass: 33 records (5 chunks, 5 to do), 0 workers
+[j4_cf 00:52:40] score pass: 1 / 5 chunks (1 s)
+ok 1 selection: 89 records, after1 19, after2 49; ranks 0, 8, 16 / 0, 2, 4; rows 0..n-1 per split; sealed case not read; smoke rungs [('TGVk0p2_64', 165), ('KHr_64', 215)]
+[afg 00:52:44] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 0 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 00:52:44]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:44]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:44]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:44]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:44]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:44]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:44]   corrector /tmp/afg_test_w29jm0__/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 00:52:44]   SIZE CHECK: REFUSED 0.01 GB of arrays > 0 GB
+[afg 00:52:44] plan: REFUSED by the size rule; nothing written
+[afg 00:52:44] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 0 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 00:52:44]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:44]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:44]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:44]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:44]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:44]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:44]   corrector /tmp/afg_test_w29jm0__/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 00:52:44]   SIZE CHECK: REFUSED 0.01 GB of arrays > 0 GB
+[afg 00:52:44] plan: REFUSED by the size rule; nothing written
+[afg 00:52:44] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 104.0 GB; already on disk 0.00 GB
+[afg 00:52:44]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:44]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:44]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:44]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:44]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:44]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:44]   corrector /tmp/afg_test_w29jm0__/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 00:52:44]   SIZE CHECK: REFUSED free 104.0 GB - 55.0 GB still to write < 50 GB
+[afg 00:52:44] plan: REFUSED by the size rule; nothing written
+[afg 00:52:44] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 104.0 GB; already on disk 0.00 GB
+[afg 00:52:44]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:44]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:44]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:44]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:44]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:44]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:44]   corrector /tmp/afg_test_w29jm0__/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 00:52:44]   SIZE CHECK: REFUSED free 104.0 GB - 55.0 GB still to write < 50 GB
+[afg 00:52:44] plan: REFUSED by the size rule; nothing written
+ok 2 size rule: > 55 GB refused, (free - 55 GB) < 50 GB refused, nothing written, no child started
+[afg 00:52:44] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 00:52:44]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:44]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:44]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:44]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:44]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:44]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:44]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:44]   corrector /tmp/afg_test_w29jm0__/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 00:52:44]   SIZE CHECK: ok 
+[afg 00:52:44] dry: nothing written
+ok 3 dry: rc 0, no file
+ok 4 sealed: case / path refused; an unknown case stops (j4_common.role_of)
+ok 5 algebra: c = 0 with the twin's update reproduces the stored pass k + 1 record exactly (u and d); the tight update does not (u dev / |d| 2.0e-03); states, targets, d_prev, rates, secant as specified for both updates; r at the fire equals an independent route
+[afg 00:52:45] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 00:52:45]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:45]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:45]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:45]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:45]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:45]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:45]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:45]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:45]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:45]   corrector /tmp/afg_test_w29jm0__/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 00:52:45]   SIZE CHECK: ok 
+[afg 00:52:45] start TGVk0p2_64 (smoke rung 165 first)
+[afg 00:52:45] start KHr_64 (smoke rung 215 first)
+[afg 00:52:45] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 00:52:45] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 00:52:46] KHr_64_N0215: 9 records in 0 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 4.5931647374430895e-11; c True n 7 max 3.243495472204927e-10; flagged 0 -> OK
+[afg 00:52:46] TGVk0p2_64_N0165: 17 records in 1 s (load 0, work 0, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 3 max 3.031630502192684e-11; c True n 12 max 4.30173452414806e-10; flagged 0 -> OK
+[afg 00:52:46] smoke passed: {'TGVk0p2_64': (165, 0.0, 3.031630502192684e-11, 4.30173452414806e-10), 'KHr_64': (215, 0.0, 4.5931647374430895e-11, 3.243495472204927e-10)}
+[afg 00:52:46] processes on the card: 7 ({'by_cpu': 7, 'by_card': 7, 'by_host': 7})
+[afg 00:52:46] start KHk0p0336_64
+[afg 00:52:46] start TGVL_64
+[afg 00:52:46] start TGVk0p1_64
+[afg 00:52:46] KHk0p0336_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 00:52:46] start TGVk0p252_64
+[afg 00:52:46] start TGVk0p8_64
+[afg 00:52:46] TGVL_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 00:52:46] TGVk0p8_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 00:52:46] TGVk0p1_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 00:52:46] TGVk0p252_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 00:52:49] TGVL_64_N0150: 9 records in 3 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.8219427622721014e-11; c True n 7 max 2.591196146539687e-10; flagged 0 -> OK
+[afg 00:52:49] end TGVL_64 rc 0
+[afg 00:52:49] TGVk0p1_64_N0150: 9 records in 3 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.33475469460609e-11; c True n 7 max 4.781084417260217e-10; flagged 0 -> OK
+[afg 00:52:49] end TGVk0p1_64 rc 0
+[afg 00:52:49] KHr_64_N0226: 9 records in 3 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 2.4446888957641022e-11; c True n 7 max 2.3979529473194816e-10; flagged 0 -> OK
+[afg 00:52:49] TGVk0p2_64_N0156: 9 records in 3 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.137567983202416e-11; c True n 7 max 2.0057888683311376e-10; flagged 0 -> OK
+[afg 00:52:49] end TGVk0p2_64 rc 0
+[afg 00:52:49] end KHr_64 rc 0
+[afg 00:52:49] TGVk0p8_64_N0150: 9 records in 3 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.294353678739981e-11; c True n 7 max 3.1301383707216246e-10; flagged 0 -> OK
+[afg 00:52:49] KHk0p0336_64_N0151: 9 records in 3 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.2327363836136556e-11; c True n 7 max 2.5566482264594015e-10; flagged 0 -> OK
+[afg 00:52:49] TGVk0p252_64_N0150: 9 records in 3 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.671671383071896e-11; c True n 7 max 2.8779956195990053e-10; flagged 0 -> OK
+[afg 00:52:49] end KHk0p0336_64 rc 0
+[afg 00:52:49] end TGVk0p252_64 rc 0
+[afg 00:52:49] end TGVk0p8_64 rc 0
+[afg 00:52:49] report: 9 / 9 rungs, 89 records; a True b True c True
+[afg 00:52:49] DONE
+ok 6 job: smoke rungs [('KHr_64', 215), ('TGVk0p2_64', 165)] first, then all 9 rungs; a pairs 49 dev 0; b 33 rows of j4_cf's A-L1.csv, largest |r - r_ref| 4.7e-11; c 68 arrays, largest |e|_S deviation 4.8e-10
+ok 7 layout: x19 float32 (n, 19, ...), t float64 (n, 5, ...), prep columns = t2_prep.PREP_COLS; j4_data.load and the store read every record; |e|_S from the memmap passes j4_cf._ne_check; r at j = 1, 2 reproduced from the stored channels
+ok 8 tables: medians per case and for the six S-X3 rungs beside 0.165 / 4.37 / 0.34; band shares of the j = 2 rate recounted
+[afg 00:52:49] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.01 GB
+[afg 00:52:49]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:49]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:49]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:49]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:49]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:49]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:49]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:49]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:49]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:49]   corrector /tmp/afg_test_w29jm0__/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 00:52:49]   SIZE CHECK: ok 
+[afg 00:52:49] plan: exists already and is the same (resumed)
+[afg 00:52:49] processes on the card: 7 ({'by_cpu': 7, 'by_card': 7, 'by_host': 7})
+[afg 00:52:49] start TGVL_64
+[afg 00:52:49] TGVL_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 00:52:49] TGVL_64_N0150: 9 records in 0 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.8219427622721014e-11; c True n 7 max 2.591196146539687e-10; flagged 0 -> OK
+[afg 00:52:49] end TGVL_64 rc 0
+[afg 00:52:49] report: 9 / 9 rungs, 89 records; a True b True c True
+[afg 00:52:49] DONE
+[afg 00:52:49] DONE already
+[afg 00:52:49] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.01 GB
+[afg 00:52:49]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:49]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:49]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:49]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:49]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:49]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:49]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:49]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:49]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:49]   corrector /tmp/afg_test_w29jm0__/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update tight
+[afg 00:52:49]   SIZE CHECK: ok 
+[afg 00:52:49] plan: /tmp/afg_test_w29jm0__/night/afg/plan/plan.json exists and differs from this start (records, corrector, update or sources): STOP
+ok 9 resume: one rung redone, markers of the others untouched, no memmap created, rows identical; another update in the same folder refused
+[afg 00:52:49] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 00:52:49]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:49]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:49]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:49]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:49]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:49]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:49]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:49]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:49]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:49]   corrector /tmp/afg_test_w29jm0__/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update tight
+[afg 00:52:49]   SIZE CHECK: ok 
+[afg 00:52:49] start TGVk0p2_64 (smoke rung 165 first)
+[afg 00:52:49] start KHr_64 (smoke rung 215 first)
+[afg 00:52:49] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 00:52:49] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 00:52:50] KHr_64_N0215: 9 records in 0 s (load 0, work 0, write 0); a False pairs 5 max dev u 5.430939090279665e-07 d/|d| 0.003826702968965713 d/|u| 3.452521974722314e-07; b True n 2 max 4.5931647374430895e-11; c True n 7 max 1.5313550427720202e-10; flagged 0 -> FAILED
+[afg 00:52:50] KHr_64: SMOKE FAILED on rung 215: STOP
+[afg 00:52:50] end KHr_64 rc 5
+[afg 00:52:50] TGVk0p2_64_N0165: 17 records in 1 s (load 0, work 0, write 0); a False pairs 9 max dev u 5.63547647722406e-07 d/|d| 0.003597503026354813 d/|u| 3.517086101253935e-07; b True n 3 max 3.031630502192684e-11; c True n 12 max 4.723259561245641e-10; flagged 0 -> FAILED
+[afg 00:52:50] TGVk0p2_64: SMOKE FAILED on rung 165: STOP
+[afg 00:52:50] end TGVk0p2_64 rc 5
+[afg 00:52:50] SMOKE FAILED (['KHr_64']): STOP, exit 5
+[afg 00:52:50] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 00:52:50]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:50]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:50]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:50]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:50]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:50]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:50]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:50]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:50]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:50]   corrector /tmp/afg_test_w29jm0__/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 00:52:50]   SIZE CHECK: ok 
+[afg 00:52:50] start TGVk0p2_64 (smoke rung 165 first)
+[afg 00:52:50] start KHr_64 (smoke rung 215 first)
+[afg 00:52:50] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 00:52:50] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 00:52:51] KHr_64_N0215: 9 records in 1 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b False n 2 max 0.1614300955869784; c True n 7 max 3.243495472204927e-10; flagged 0 -> FAILED
+[afg 00:52:51] KHr_64: SMOKE FAILED on rung 215: STOP
+[afg 00:52:51] end KHr_64 rc 5
+[afg 00:52:51] TGVk0p2_64_N0165: 17 records in 1 s (load 0, work 1, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b False n 3 max 0.20987731042495844; c True n 12 max 4.30173452414806e-10; flagged 0 -> FAILED
+[afg 00:52:51] TGVk0p2_64: SMOKE FAILED on rung 165: STOP
+[afg 00:52:51] end TGVk0p2_64 rc 5
+[afg 00:52:51] SMOKE FAILED (['KHr_64']): STOP, exit 5
+ok 10 gates: smoke fails on check a (tight update) -> exit 5, only smoke rungs ran, no go, no DONE; a wrong per-record file fails check b
+ok 11 processes: CPUs - 2, card x 0.92 / (peak x 1.2), host memory rule
+ok 12 channels (jax 0.11.2): afg.t2_channels == t2_prep.one_record's x19 bit for bit; target, |e|_S, qhat, ss equal
+ALL OK
+== exit code 0
+
+== laptop Windows python (no jax): python -B test_afg.py
+[j4_cf 00:51:14] fit pass: 56 records, 48 tasks, 0 workers
+[j4_cf 00:51:21] fit pass: chunk 0 (7 s)
+[j4_cf 00:51:53] L-L3: L per iteration ['-1.64519', '-1.79347', '-1.82362', '-1.82808', '-1.83033', '-1.83199', '-1.83332', '-1.83447', '-1.83554', '-1.83664', '-1.83786', '-1.83932', '-1.84119', '-1.84365', '-1.84681', '-1.85051']; halvings [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+[j4_cf 00:51:57] L-L4: L per iteration ['-2.93093', '-3.10190', '-3.14179', '-3.14886', '-3.15049', '-3.15119', '-3.15155', '-3.15174', '-3.15185', '-3.15192']; halvings [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+[j4_cf 00:51:57] fit pass done: 42 s wall, 14 s CPU, 56 records kept for L-L3 / L-L4
+[j4_cf 00:51:57] score pass: 33 records (5 chunks, 5 to do), 0 workers
+[j4_cf 00:52:00] score pass: 1 / 5 chunks (3 s)
+ok 1 selection: 89 records, after1 19, after2 49; ranks 0, 8, 16 / 0, 2, 4; rows 0..n-1 per split; sealed case not read; smoke rungs [('TGVk0p2_64', 165), ('KHr_64', 215)]
+[afg 00:52:09] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 0 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 00:52:09]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:09]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:09]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:09]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:09]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:09]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:09]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_de03bs6w\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 00:52:09]   SIZE CHECK: REFUSED 0.01 GB of arrays > 0 GB
+[afg 00:52:09] plan: REFUSED by the size rule; nothing written
+[afg 00:52:09] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 0 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 00:52:09]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:09]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:09]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:09]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:09]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:09]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:09]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_de03bs6w\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 00:52:09]   SIZE CHECK: REFUSED 0.01 GB of arrays > 0 GB
+[afg 00:52:09] plan: REFUSED by the size rule; nothing written
+[afg 00:52:09] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 104.0 GB; already on disk 0.00 GB
+[afg 00:52:09]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:09]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:09]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:09]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:09]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:09]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:09]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_de03bs6w\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 00:52:09]   SIZE CHECK: REFUSED free 104.0 GB - 55.0 GB still to write < 50 GB
+[afg 00:52:09] plan: REFUSED by the size rule; nothing written
+[afg 00:52:09] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 104.0 GB; already on disk 0.00 GB
+[afg 00:52:09]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:09]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:09]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:09]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:09]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:09]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:09]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_de03bs6w\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 00:52:09]   SIZE CHECK: REFUSED free 104.0 GB - 55.0 GB still to write < 50 GB
+[afg 00:52:09] plan: REFUSED by the size rule; nothing written
+ok 2 size rule: > 55 GB refused, (free - 55 GB) < 50 GB refused, nothing written, no child started
+[afg 00:52:09] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 00:52:09]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:09]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:09]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:09]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:09]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:09]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:09]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:09]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_de03bs6w\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 00:52:09]   SIZE CHECK: ok 
+[afg 00:52:09] dry: nothing written
+ok 3 dry: rc 0, no file
+ok 4 sealed: case / path refused; an unknown case stops (j4_common.role_of)
+ok 5 algebra: c = 0 with the twin's update reproduces the stored pass k + 1 record exactly (u and d); the tight update does not (u dev / |d| 2.0e-03); states, targets, d_prev, rates, secant as specified for both updates; r at the fire equals an independent route
+[afg 00:52:10] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 00:52:10]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:10]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:10]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:10]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:10]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:10]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:10]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:10]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:10]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:10]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_de03bs6w\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 00:52:10]   SIZE CHECK: ok 
+[afg 00:52:10] start TGVk0p2_64 (smoke rung 165 first)
+[afg 00:52:10] start KHr_64 (smoke rung 215 first)
+[afg 00:52:10] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 00:52:10] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 00:52:10] KHr_64_N0215: 9 records in 0 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 4.593009306219642e-11; c True n 7 max 3.243399993024809e-10; flagged 0 -> OK
+[afg 00:52:10] TGVk0p2_64_N0165: 17 records in 1 s (load 0, work 1, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 3 max 3.0316193999624375e-11; c True n 12 max 4.3017323037020105e-10; flagged 0 -> OK
+[afg 00:52:11] smoke passed: {'TGVk0p2_64': (165, 0.0, 3.0316193999624375e-11, 4.3017323037020105e-10), 'KHr_64': (215, 0.0, 4.593009306219642e-11, 3.243399993024809e-10)}
+[afg 00:52:11] processes on the card: 7 ({'by_cpu': 7, 'by_card': 7, 'by_host': 7})
+[afg 00:52:11] start KHk0p0336_64
+[afg 00:52:11] start TGVL_64
+[afg 00:52:11] start TGVk0p1_64
+[afg 00:52:11] start TGVk0p252_64
+[afg 00:52:11] start TGVk0p8_64
+[afg 00:52:11] KHk0p0336_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 00:52:11] TGVL_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 00:52:11] TGVk0p1_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 00:52:11] TGVk0p252_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 00:52:11] TGVk0p8_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 00:52:13] TGVk0p1_64_N0150: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.334788001296829e-11; c True n 7 max 4.781014473209666e-10; flagged 0 -> OK
+[afg 00:52:13] TGVk0p2_64_N0156: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.1375346765116774e-11; c True n 7 max 2.0057655536476204e-10; flagged 0 -> OK
+[afg 00:52:13] end TGVk0p2_64 rc 0
+[afg 00:52:13] end TGVk0p1_64 rc 0
+[afg 00:52:13] KHk0p0336_64_N0151: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.232697525807794e-11; c True n 7 max 2.556663769581746e-10; flagged 0 -> OK
+[afg 00:52:13] KHr_64_N0226: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 2.444633384612871e-11; c True n 7 max 2.397972931333925e-10; flagged 0 -> OK
+[afg 00:52:13] end KHr_64 rc 0
+[afg 00:52:13] end KHk0p0336_64 rc 0
+[afg 00:52:13] TGVL_64_N0150: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.8218594955452545e-11; c True n 7 max 2.591211689662032e-10; flagged 0 -> OK
+[afg 00:52:13] end TGVL_64 rc 0
+[afg 00:52:13] TGVk0p252_64_N0150: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.671613096363103e-11; c True n 7 max 2.8780156036134485e-10; flagged 0 -> OK
+[afg 00:52:13] TGVk0p8_64_N0150: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.2945257633087977e-11; c True n 7 max 3.1301650160742156e-10; flagged 0 -> OK
+[afg 00:52:13] end TGVk0p252_64 rc 0
+[afg 00:52:13] end TGVk0p8_64 rc 0
+[afg 00:52:13] report: 9 / 9 rungs, 89 records; a True b True c True
+[afg 00:52:13] DONE
+ok 6 job: smoke rungs [('KHr_64', 215), ('TGVk0p2_64', 165)] first, then all 9 rungs; a pairs 49 dev 0; b 33 rows of j4_cf's A-L1.csv, largest |r - r_ref| 4.7e-11; c 68 arrays, largest |e|_S deviation 4.8e-10
+ok 7 layout: x19 float32 (n, 19, ...), t float64 (n, 5, ...), prep columns = t2_prep.PREP_COLS; j4_data.load and the store read every record; |e|_S from the memmap passes j4_cf._ne_check; r at j = 1, 2 reproduced from the stored channels
+ok 8 tables: medians per case and for the six S-X3 rungs beside 0.165 / 4.37 / 0.34; band shares of the j = 2 rate recounted
+[afg 00:52:13] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.01 GB
+[afg 00:52:13]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:13]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:13]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:13]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:13]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:13]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:13]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:13]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:13]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:13]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_de03bs6w\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 00:52:13]   SIZE CHECK: ok 
+[afg 00:52:13] plan: exists already and is the same (resumed)
+[afg 00:52:13] processes on the card: 7 ({'by_cpu': 7, 'by_card': 7, 'by_host': 7})
+[afg 00:52:13] start TGVL_64
+[afg 00:52:13] TGVL_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 00:52:14] TGVL_64_N0150: 9 records in 0 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.8218594955452545e-11; c True n 7 max 2.591211689662032e-10; flagged 0 -> OK
+[afg 00:52:14] end TGVL_64 rc 0
+[afg 00:52:14] report: 9 / 9 rungs, 89 records; a True b True c True
+[afg 00:52:14] DONE
+[afg 00:52:14] DONE already
+[afg 00:52:14] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.01 GB
+[afg 00:52:14]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:14]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:14]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:14]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:14]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:14]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:14]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:14]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:14]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:14]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_de03bs6w\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update tight
+[afg 00:52:14]   SIZE CHECK: ok 
+[afg 00:52:14] plan: C:\Users\mouza\AppData\Local\Temp\afg_test_de03bs6w\night\afg\plan\plan.json exists and differs from this start (records, corrector, update or sources): STOP
+ok 9 resume: one rung redone, markers of the others untouched, no memmap created, rows identical; another update in the same folder refused
+[afg 00:52:14] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 00:52:14]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:14]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:14]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:14]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:14]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:14]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:14]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:14]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:14]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:14]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_de03bs6w\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update tight
+[afg 00:52:14]   SIZE CHECK: ok 
+[afg 00:52:14] start TGVk0p2_64 (smoke rung 165 first)
+[afg 00:52:14] start KHr_64 (smoke rung 215 first)
+[afg 00:52:14] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 00:52:14] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 00:52:14] KHr_64_N0215: 9 records in 0 s (load 0, work 0, write 0); a False pairs 5 max dev u 5.430939090279665e-07 d/|d| 0.003826702968965713 d/|u| 3.452521974722314e-07; b True n 2 max 4.593009306219642e-11; c True n 7 max 1.531343940541774e-10; flagged 0 -> FAILED
+[afg 00:52:14] KHr_64: SMOKE FAILED on rung 215: STOP
+[afg 00:52:15] end KHr_64 rc 5
+[afg 00:52:15] TGVk0p2_64_N0165: 17 records in 1 s (load 0, work 1, write 0); a False pairs 9 max dev u 5.63547647722406e-07 d/|d| 0.003597503026354813 d/|u| 3.517086101253935e-07; b True n 3 max 3.0316193999624375e-11; c True n 12 max 4.723283986152182e-10; flagged 0 -> FAILED
+[afg 00:52:15] TGVk0p2_64: SMOKE FAILED on rung 165: STOP
+[afg 00:52:15] end TGVk0p2_64 rc 5
+[afg 00:52:15] SMOKE FAILED (['KHr_64']): STOP, exit 5
+[afg 00:52:15] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 00:52:15]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:15]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 00:52:15]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:15]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:15]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 00:52:15]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 00:52:15]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 00:52:15]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 00:52:15]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 00:52:15]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_de03bs6w\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 00:52:15]   SIZE CHECK: ok 
+[afg 00:52:15] start TGVk0p2_64 (smoke rung 165 first)
+[afg 00:52:15] start KHr_64 (smoke rung 215 first)
+[afg 00:52:15] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 00:52:15] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 00:52:15] KHr_64_N0215: 9 records in 0 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b False n 2 max 0.1614300955869784; c True n 7 max 3.243399993024809e-10; flagged 0 -> FAILED
+[afg 00:52:15] KHr_64: SMOKE FAILED on rung 215: STOP
+[afg 00:52:15] end KHr_64 rc 5
+[afg 00:52:15] TGVk0p2_64_N0165: 17 records in 1 s (load 0, work 0, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b False n 3 max 0.20987731042495866; c True n 12 max 4.3017323037020105e-10; flagged 0 -> FAILED
+[afg 00:52:15] TGVk0p2_64: SMOKE FAILED on rung 165: STOP
+[afg 00:52:15] end TGVk0p2_64 rc 5
+[afg 00:52:15] SMOKE FAILED (['KHr_64']): STOP, exit 5
+ok 10 gates: smoke fails on check a (tight update) -> exit 5, only smoke rungs ran, no go, no DONE; a wrong per-record file fails check b
+ok 11 processes: CPUs - 2, card x 0.92 / (peak x 1.2), host memory rule
+skipped 12 (no jax here): afg.t2_channels against t2_prep.one_record
+ALL OK
+== exit code 0
