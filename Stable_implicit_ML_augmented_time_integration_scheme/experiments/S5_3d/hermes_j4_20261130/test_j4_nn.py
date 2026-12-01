@@ -1,0 +1,295 @@
+"""test_j4_nn.py -- laptop tests of NN-OOL (j4_nn.py) on the REAL modules (j4_sf, j4_cf, j4_data, j4_common) and the
+synthetic night of test_j4_sf.make_night (five FIT cases, the two held-out cases, D1's two cases in D1's layout, the
+merged index, J4a's A-L1 made by j4_cf's own fit).  Tiny, CPU only; jax (x64, CPU) only from test (3) on.
+ (1) data and gate (b): j4_sf's held-out guard and counts; the cache holds only fit steps of the seven fit cases, every
+     feature float32-exact; the linear layer in closed form from the cache on A-L1's records == J4a's A-L1 (<= 1e-12)
+     and on all R-1 records == S-fit's own R-1 (j4_sf.fit_step on the same night, <= 1e-12); the cache's loss weights
+     reproduce j4_cf.fit_chunk's normal equations
+ (2) gate failures stop before any training: a count != EXPECTED -> exit 5; J4a's A-L1 changed by 1e-9 -> exit 5
+     (nn_gate_FAILED.json, no train/ entry); the disk cap -> exit 2; the output-folder guard
+ (3) the whole job (smoke lengths) end to end: gate (c) path check (device path == j4_cf.apply_direct, 1e-12); six
+     trainings; NS at step 0 == R-1 on every eval record (1e-12); the network's r and r per field == an independent
+     numpy forward; A-L1 here == J4a's rec csv; A10 rows against A-L1 and R-1 for every model on the held-out cases and
+     the V steps of D1's cases; per-field tables; DONE
+ (4) checkpoint / resume: a training stopped by the signal flag and resumed == the same training uninterrupted (bitwise)
+ (5) the slurm: one L40S on mit_normal_gpu, <= 4 h, requeue, USR1, the 14-node exclude list, none of the forbidden
+     names, output only NIGHT/nn_ool, the unit-test line holds this file
+    python -B test_j4_nn.py"""
+import json
+import os
+import pickle
+import re
+import shutil
+import sys
+import tempfile
+import types
+
+sys.dont_write_bytecode = True
+CODE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, CODE)
+import j4_nn as NN  # noqa: E402
+import test_j4_sf as TSF  # noqa: E402
+import numpy as np  # noqa: E402
+
+SF, CF, JD, JC = NN.SF, NN.CF, NN.JD, NN.JC
+assert "jax" not in sys.modules, "j4_nn imported jax at import"
+
+
+def ns(night, **kw):
+    d = dict(night=night, cf=None, cf2=None, workers=0, steps=0, max_eval=0, smoke=True, max_records=0, specs=None)
+    d.update(kw)
+    return types.SimpleNamespace(**d)
+
+
+def tree_of(d):
+    return sorted(os.path.join(r, f) for r, _, fs in os.walk(d) for f in fs) if os.path.isdir(d) else []
+
+
+# ------------------------------------------------------------------------------------------------ (1)
+def test_gate(root):
+    night, data, specs, cfj = TSF.make_night(root)
+    exp = TSF.synth_expected()
+    a = ns(night)
+    recs, sp, fitr, seeds, info = NN.universe_and_fit(a, exp)
+    a.specs = sp
+    assert len(fitr) == 112 and info["counts"]["al1_total"] == 80 and info["held_out_guard"]["n_problems"] == 0
+    assert all(r["set"] == "fit" and r["step"] % 5 and r["case"] in SF.FIT7 and r["sp"] == "fit" for r in fitr)
+    assert not {r["case"] for r in fitr} & set(JC.HSET)
+    cache = NN.build_cache(a, fitr, sp, seeds)
+    assert cache["X"].dtype == np.float32 and cache["X"].shape == (112, 1000, 70) and cache["T"].dtype == np.float64
+    H = NN.job_dir(a)
+    os.makedirs(os.path.join(H, "W"))
+    os.makedirs(os.path.join(H, "done"))
+    # S-fit's own R-1 on the same night (the reference for R-1 here)
+    for s in ("done", "W", "log"):
+        os.makedirs(os.path.join(night, "sfit", s), exist_ok=True)
+    assert SF.fit_step(TSF.ns(night), expected=exp) == 0
+    rc, Wj, Wr = NN.gate_step(a, H, cache, recs)
+    g = json.load(open(os.path.join(H, "done", "nn_gate.json")))
+    assert rc == 0 and g["ok"] and g["max_rel_dev"] <= 1e-12 and g["n_records"] == g["n_records_j4a"] == 80, g
+    assert g["r1_vs_sfit"]["max_rel_dev"] <= 1e-12, g["r1_vs_sfit"]
+    # the weights om reproduce j4_cf.fit_chunk's accumulators (the A-L1 task) record by record
+    CF._init(sp, None, {}, seeds, [SF.task_of("x", CF._fit(), "")], None)
+    acc = CF.fit_chunk([r for r in fitr if CF._fit()(r)])[0]["x"]
+    sel = [i for i, r in enumerate(cache["recs"]) if CF._fit()(r)]
+    Af = sum(cache["om"][i, f] * cache["A"][i] for i in sel for f in [0])
+    assert np.max(np.abs(Af - acc[0][0])) <= 1e-12 * np.max(np.abs(acc[0][0]))
+    bf = sum(cache["om"][i, 2] * cache["XT"][i, 2] for i in sel)
+    assert np.max(np.abs(bf - acc[1][2])) <= 1e-12 * np.max(np.abs(acc[1][2]))
+    rc2, _, Wr2 = NN.gate_step(a, H, cache, recs)                       # a second segment: R-1 identical
+    assert rc2 == 0 and np.array_equal(Wr, Wr2)
+    print("ok (1) data + gate (b): 112 fit records (80 of A-L1), no V / H / held-out record in the cache, features "
+          "float32-exact; closed form from the cache: A-L1 %.1e, R-1 vs S-fit's fit_step %.1e (<= 1e-12); the loss "
+          "weights == j4_cf.fit_chunk's normal equations; R-1 identical in a second segment"
+          % (g["max_rel_dev"], g["r1_vs_sfit"]["max_rel_dev"]))
+    shutil.rmtree(H)
+    return night
+
+
+# ------------------------------------------------------------------------------------------------ (2)
+def test_gate_failures(root, night):
+    exp = TSF.synth_expected()
+    bad = dict(exp)
+    bad[("TGVk0p4_64", "first")] = 9
+    a = ns(night)
+    assert NN.run_all(a, expected=bad) == 5
+    H = NN.job_dir(a)
+    f = json.load(open(os.path.join(H, "done", "nn_gate_FAILED.json")))
+    assert "record counts" in f["why"] and not tree_of(os.path.join(H, "train"))
+    shutil.rmtree(H)
+    n2 = os.path.join(root, "night_bad")
+    shutil.copytree(night, n2, ignore=shutil.ignore_patterns("sfit", "nn_ool"))
+    p = os.path.join(n2, "j4a", "cf", "W", "A-L1.npz")
+    z = dict(np.load(p))
+    z["W"] = z["W"] * (1.0 + 1e-9)
+    np.savez(p, **z)
+    a2 = ns(n2)
+    assert NN.run_all(a2, expected=exp) == 5
+    g = json.load(open(os.path.join(NN.job_dir(a2), "done", "nn_gate_FAILED.json")))
+    assert not g["ok"] and g["max_rel_dev"] > 1e-12 and not tree_of(os.path.join(NN.job_dir(a2), "train"))
+    shutil.rmtree(n2)
+    cap = NN.DISK_CAP
+    try:
+        NN.DISK_CAP = 1.0
+        assert NN.run_all(ns(night), expected=exp) == 2
+        b = json.load(open(os.path.join(NN.job_dir(a), "done", "nn_bytes.json")))
+        assert not b["ok"] and b["planned_bytes"] > 1.0
+    finally:
+        NN.DISK_CAP = cap
+    shutil.rmtree(NN.job_dir(a))
+    for bad_out in (os.path.join(night, "sfit"), os.path.join(night, "other")):
+        try:
+            NN.out_guard(a, bad_out)
+            raise AssertionError("out_guard accepted %s" % bad_out)
+        except SystemExit as ex:
+            assert ex.code == 2
+    NN.out_guard(a, os.path.join(night, "nn_ool"))
+    nb = NN.planned_bytes(2500, 8, 6, NN.STEPS)
+    assert nb < NN.DISK_CAP
+    print("ok (2) gate failures: a count != EXPECTED -> exit 5; A-L1 changed by 1e-9 -> exit 5 (%.1e), no training; "
+          "disk cap -> exit 2; output folder must be NIGHT/nn_ool; planned bytes at full size %.2f GB (cap 10 GB)"
+          % (g["max_rel_dev"], nb / 1e9))
+
+
+# ------------------------------------------------------------------------------------------------ (3)
+def np_forward(P, x):
+    h = x.astype(np.float32)
+    for W, b in P[:-1]:
+        z = h @ W + b
+        h = z / (1.0 + np.exp(-z))
+    W, b = P[-1]
+    return (h @ W + b).astype(np.float64)
+
+
+def test_job(root, night):
+    exp = TSF.synth_expected()
+    a = ns(night)
+    assert NN.run_all(a, expected=exp) == 0
+    H = NN.job_dir(a)
+    assert os.path.exists(os.path.join(H, "done", "DONE"))
+    pc = json.load(open(os.path.join(H, "done", "nn_path_check.json")))
+    assert pc["ok"] and len(pc["records"]) == 6 and max(r["max_dev"] for r in pc["records"]) <= 1e-12
+    nms = NN.names(NN.SMOKE["seeds"])
+    assert nms == ["NP_s0", "NS_s0"]
+    for nm in nms:
+        d = json.load(open(os.path.join(H, "train", nm, "DONE.json")))
+        assert d["steps"] == NN.SMOKE["steps"] and d["params"] == NN.n_params() == 3493
+        cv = JC.read_csv(os.path.join(H, "train", nm, "curve_train.csv"))
+        assert len(cv) >= 2
+    cv = JC.read_csv(os.path.join(H, "train", "NP_s0", "curve_train.csv"))
+    assert float(cv[-1]["loss"]) < float(cv[0]["loss"])                 # the network alone learns from c = 0
+    O = os.path.join(H, "offline")
+    rows = {nm: {r["rid"]: r for r in JC.read_csv(os.path.join(O, "rec", "%s.csv" % nm))} for nm in ["A-L1", "R-1"] + nms}
+    n = len(rows["A-L1"])
+    assert n > 0 and all(len(v) == n for v in rows.values())
+    recs, sp, _, _, _ = NN.universe_and_fit(a, exp)
+    a.specs = sp
+    NN.open_store(a)
+    assert {rid for rid in rows["A-L1"]} == {r["rid"] for r in recs if r["set"] in ("V", "H")}
+    # NS at step 0 == R-1, and the trained networks == an independent numpy forward, per field
+    W_R1 = np.load(os.path.join(H, "W", "R-1_nn.npz"))["W1"]
+    P0 = NN.init_params(0)
+    zf = {nm: pickle.load(open(os.path.join(H, "train", nm, "params_final.pkl"), "rb")) for nm in nms}
+    byrid = {r["rid"]: r for r in recs}
+    mx0, mxn = 0.0, 0.0
+    for rid in sorted(rows["A-L1"])[::3]:
+        r = byrid[rid]
+        F, e, _x, rms, _ = CF._fields(r)
+        sc = CF.scales(r, rms)
+        n3 = F.shape[1:]
+        Xf = np.stack([CF.shifted(F, g, off).reshape(-1) for g in range(10) for off in NN.OFF7], axis=1)
+        c_r1 = CF.apply_direct(SF.offline_task("R-1"), W_R1, sc, F)
+        y0 = np_forward(P0, Xf) + Xf @ W_R1.T
+        c0 = (sc["s"]["max"][:, None] * y0.T).reshape((5,) + n3)
+        mx0 = max(mx0, float(np.max(np.abs(c0 - c_r1)) / np.max(np.abs(c_r1))))
+        for nm in nms:
+            y = np_forward(zf[nm]["P"], Xf) + (Xf @ W_R1.T if zf[nm]["skip"] else 0.0)
+            c = (sc["s"]["max"][:, None] * y.T).reshape((5,) + n3)
+            w2 = r["w"] ** 2
+            res = np.array([np.sum((e[i] - c[i]) ** 2) for i in range(5)])
+            e2 = np.array([np.sum(e[i] ** 2) for i in range(5)])
+            rr = np.sqrt(np.sum(w2 * res) / np.sum(w2 * e2))
+            mxn = max(mxn, abs(rr - float(rows[nm][rid]["r"])) / rr)
+            for i in range(5):
+                mxn = max(mxn, abs(np.sqrt(res[i] / e2[i]) - float(rows[nm][rid]["r_f%d" % i])) / np.sqrt(res[i] / e2[i]))
+        assert abs(float(rows["R-1"][rid]["r"]) - TSF.TG.nrm(e - c_r1, r["w"]) / TSF.TG.nrm(e, r["w"])) < 1e-10
+    assert mx0 <= 1e-12 and mxn <= 1e-5, (mx0, mxn)
+    st = json.load(open(os.path.join(H, "done", "nn_status.json")))
+    xc = st["cross_checks"]["A_L1_vs_j4a_rec"]
+    assert st["ok"] and xc["ok"] and xc["n"] == xc["n_there"] > 0 and xc["max_abs_dev"] <= 1e-8, xc
+    for ref in ("AL1", "R1"):
+        a10 = JC.read_csv(os.path.join(O, "nn_offline_a10_vs%s.csv" % ref))
+        want = {"A-L1", "R-1", "NP_s0", "NS_s0"} - {"A-L1" if ref == "AL1" else "R-1"}
+        assert {r["task"] for r in a10} == want
+        assert any(r["case"] == "KHk0p0336_64" and r["set"] == "H" and r["iteration"] == "first" and int(r["n"]) > 0
+                   and r["rho_lo"] != "" for r in a10)
+        assert any(r["case"] == "TGVk0p4_64" and r["set"] == "V" and int(r["n"]) > 0 for r in a10)
+        assert {r["k_bin"] for r in a10} == set(JC.K_BINS)
+        fl = JC.read_csv(os.path.join(O, "nn_offline_fields_vs%s.csv" % ref))
+        self_ = [r for r in fl if r["stencil"] == ("A-L1" if ref == "AL1" else "R-1")]
+        assert self_ and all(abs(float(r["rho_vs_%s_median" % ref]) - 1.0) < 1e-12 for r in self_ if r["rho_vs_%s_median" % ref])
+        assert "rho_f4_vs_%s_median" % ref in fl[0]
+    written = tree_of(H)
+    assert all(p.startswith(os.path.abspath(H)) or p.startswith(H) for p in written)
+    print("ok (3) job end to end (smoke lengths): gate (c) path %.1e; NP / NS trained (%d params); NS at step 0 == R-1 "
+          "(%.1e); r and r per field == a numpy forward (%.1e); A-L1 == J4a's rec csv (%.1e); A10 + per-field tables "
+          "against A-L1 and R-1 (held-out cases, D1's V steps, every k-bin); %d V + H records" % (
+              max(r["max_dev"] for r in pc["records"]), NN.n_params(), mx0, mxn, xc["max_abs_dev"], n))
+    return a
+
+
+# ------------------------------------------------------------------------------------------------ (4)
+def test_resume(root, night):
+    import jax.numpy as jnp
+    exp = TSF.synth_expected()
+    a = ns(night)
+    recs, sp, fitr, seeds, _ = NN.universe_and_fit(a, exp)
+    a.specs = sp
+    cache = NN.build_cache(a, fitr, sp, seeds)
+    W_R1 = NN.closed_form(cache, range(len(fitr)))[0]
+    dev = dict(X=jnp.asarray(cache["X"]), T=jnp.asarray(cache["T"]), om=jnp.asarray(cache["om"]))
+    cfg = dict(steps=30, val_every=10, ckpt_every=5, keep_every=10, log_every=5, val_n=0, seeds=(0,))
+    H1, H2 = os.path.join(root, "r1"), os.path.join(root, "r2")
+    assert NN.train_one(H1, "NS_s1", dev, W_R1, [], cfg) == "done"
+    orig = NN.lr_at
+    calls = {"n": 0}
+
+    def lr_stop(step, total):
+        calls["n"] += 1
+        if calls["n"] == 13:
+            NN.STOP["flag"] = True
+        return orig(step, total)
+    try:
+        NN.lr_at = lr_stop
+        assert NN.train_one(H2, "NS_s1", dev, W_R1, [], cfg) == "stopped"
+    finally:
+        NN.lr_at = orig
+        NN.STOP["flag"] = False
+    st = pickle.load(open(os.path.join(H2, "train", "NS_s1", "state.pkl"), "rb"))
+    assert st["step"] == 13
+    assert NN.train_one(H2, "NS_s1", dev, W_R1, [], cfg) == "done"
+    p1 = pickle.load(open(os.path.join(H1, "train", "NS_s1", "params_final.pkl"), "rb"))["P"]
+    p2 = pickle.load(open(os.path.join(H2, "train", "NS_s1", "params_final.pkl"), "rb"))["P"]
+    assert all(np.array_equal(x, y) for (W1, b1), (W2, b2) in zip(p1, p2) for x, y in ((W1, W2), (b1, b2)))
+    assert sorted(os.listdir(os.path.join(H2, "train", "NS_s1"))) == sorted(os.listdir(os.path.join(H1, "train", "NS_s1")))
+    print("ok (4) checkpoint / resume: stopped by the signal flag at step 13, resumed to 30 == uninterrupted (bitwise); "
+          "kept parameters params_step10/20/30, state.pkl, curves, DONE.json")
+
+
+# ------------------------------------------------------------------------------------------------ (5)
+def test_slurm():
+    s = open(os.path.join(CODE, "j4_nn.slurm")).read()
+    hdr = [x for x in s.splitlines() if x.startswith("#SBATCH")]
+    assert "#SBATCH -p mit_normal_gpu" in hdr and "#SBATCH --gres=gpu:l40s:1" in hdr and "#SBATCH --requeue" in hdr
+    t = [x for x in hdr if x.startswith("#SBATCH --time=")][0]
+    h, m, _ = t.split("=")[1].split(":")
+    assert int(h) * 60 + int(m) <= 240 and "#SBATCH --signal=B:USR1@600" in hdr
+    ex = [x for x in hdr if x.startswith("#SBATCH --exclude=")][0].split("=")[1].split(",")
+    assert len(ex) == 14 and len(set(ex)) == 14 and "node3006" in ex
+    ref = open(os.path.join(CODE, "j4_sf.slurm")).read()
+    assert [x for x in ref.splitlines() if x.startswith("#SBATCH --exclude=")][0] == "#SBATCH --exclude=" + ",".join(ex)
+    for bad in ("MAIN", "D", "POOLR", "SCR", "LAD", "IL2_GUARD"):
+        assert not re.search(r"(?<![A-Za-z0-9_])\$\{?%s\b" % bad, s), bad
+        assert not re.search(r"(?m)^\s*(export\s+)?%s=" % bad, s), bad
+    assert "H=$NIGHT/nn_ool" in s and "test_j4_nn.py" in s and "j4_nn.py all" in s
+    assert "sha256sum $CF/W/A-L1.npz | grep -q ^084780b8" in s
+    print("ok (5) slurm: mit_normal_gpu, one L40S, %s, requeue, USR1 600 s before the limit, the 14-node exclude list "
+          "(= j4_sf.slurm's), none of MAIN / D / POOLR / SCR / LAD / IL2_GUARD, output NIGHT/nn_ool, A-L1 sha guard, "
+          "the unit-test line holds test_j4_nn.py" % t.split("=")[1])
+
+
+def main():
+    root = tempfile.mkdtemp(prefix="j4nn_test_")
+    try:
+        test_slurm()
+        night = test_gate(root)
+        test_gate_failures(root, night)
+        test_job(root, night)
+        test_resume(root, night)
+        print("ALL OK")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
