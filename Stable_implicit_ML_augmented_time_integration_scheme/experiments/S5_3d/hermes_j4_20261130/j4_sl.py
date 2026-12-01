@@ -201,11 +201,12 @@ def _sha(p):
 
 def stencils_sl(a, H):
     """the files this job reads, with their sha256 (done/sl_stencils.json).  STOP, exit 2: an A-L1 that is not J4a's
-    (084780b8...), a C-5 that is not CF2's (70fe1fe3...) or other tercile edges, a missing LIN5 / lin_W.npz, a file
-    changed between two segments.  A-L1 and LIN5 are also recorded by S-cheap's own stencils() (done/sc_stencils.json)"""
+    (084780b8...), a C-5 that is not CF2's (70fe1fe3...) or other tercile edges, a C-3 that is not CF2's (b3d4e58a...:
+    S-c5's timing loads it), a missing LIN5 / lin_W.npz, a file changed between two segments.  A-L1 and LIN5 are also recorded by S-cheap's own stencils() (done/sc_stencils.json)"""
     al1 = SC.al1_guard(a)                                # exit 2
     cf2, cf = SC5.cf2_dir(a), SC.cf_dir(a)
     st5 = SC5.load_stencil5("C-5", cf2)                  # sha256 and edges: exit 2
+    st3 = SC5.load_stencil5("C-3", cf2)                  # not run here: `j4_sc5.py time` loads it under its sha guard
     lin5, lin = os.path.join(cf, "W", "LIN5.npz"), os.path.join(a.night, "lin", "lin_W.npz")
     fi, ci = os.path.join(cf2, "fit_info.json"), os.path.join(cf2, "report", "cf2_info.json")
     for p, why in ((lin5, "S-cheap's timing times it"), (lin, "the smoke's identity pairs and hn_inloop's base object")):
@@ -215,6 +216,7 @@ def stencils_sl(a, H):
     rec = {"A-L1": dict(file=os.path.join(cf, "W", "A-L1.npz"), sha256=al1, arm="C2", fit="J4a's A-L1 (S-cheap's C2)"),
            "C-5": dict(file=st5["path"], sha256=st5["sha256"], arm="K1", nb=st5["nb"], edges=st5["edges"],
                        charge_per_fire=SC5.charge5(len(st5["offs"]), True), fit="CF2's C-5 (S-c5's K1)"),
+           "C-3": dict(file=st3["path"], sha256=st3["sha256"], fit="CF2's C-3: loaded by S-c5's timing only, not run"),
            "fit_info": dict(file=os.path.abspath(fi), sha256=_sha(fi)),
            "cf2_info": dict(file=os.path.abspath(ci), sha256=_sha(ci)),
            "LIN5": dict(file=os.path.abspath(lin5), sha256=_sha(lin5), fit="timed by S-cheap's timing, not run"),

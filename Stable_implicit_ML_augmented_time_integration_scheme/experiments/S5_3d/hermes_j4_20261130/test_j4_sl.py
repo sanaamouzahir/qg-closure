@@ -14,11 +14,11 @@ modules.  Tiny: no solver run, no field, no jax (asserted at the end: nothing of
      by-arm file's footnote note, the status file
  (7) consistency: sweep10 (synthetic csv with a mismatch), the census constants (== the laptop csv when it exists),
      the row identities
- (8) guards: the output folder on every read folder -> exit 2; a wrong A-L1 / C-5 sha256 -> exit 2; a file changed
-     between two segments -> exit 2
+ (8) guards: the output folder on every read folder -> exit 2; a wrong A-L1 / C-5 / C-3 sha256 -> exit 2; a file
+     changed between two segments -> exit 2
  (9) the K1 child's class is j4_sc5.Sc5Corr
 (10) the K1 smoke rungs' records on the laptop prep copies (n, c42 range, tercile 2), when present
-Real files: $SC5_CF2 (CF2's folder: W/C-5.npz, fit_info.json) or the laptop copy HERMES_Sc5_facts_20261201.  The launch
+Real files: $SC5_CF2 (CF2's folder: W/C-5.npz, W/C-3.npz, fit_info.json) or the laptop copy HERMES_Sc5_facts_20261201.  The launch
 variables of the job (NIGHT, S5_CODE_ROOT, HN_TREE, SL_SUB) are never read.
     python -B test_j4_sl.py"""
 import csv
@@ -52,18 +52,20 @@ def ns(night, **kw):
 
 
 def real_cf2(root):
-    """CF2's real C-5 file copied into root/cf2 in ORCD's layout (W/C-5.npz, fit_info.json)"""
+    """CF2's real C-5 and C-3 files copied into root/cf2 in ORCD's layout (W/<name>.npz, fit_info.json)"""
     for p in [os.environ.get("SC5_CF2")] + [os.path.join(f, "cf2_W") for f in FACTS]:
         if not p:
             continue
         for wd in (os.path.join(p, "W"), p):
-            if os.path.exists(os.path.join(wd, "C-5.npz")) and os.path.exists(os.path.join(p, "fit_info.json")):
+            if all(os.path.exists(os.path.join(wd, "%s.npz" % nm)) for nm in SC5.STENCILS5) and os.path.exists(
+                    os.path.join(p, "fit_info.json")):
                 dst = os.path.join(root, "cf2")
                 os.makedirs(os.path.join(dst, "W"))
-                shutil.copy(os.path.join(wd, "C-5.npz"), os.path.join(dst, "W", "C-5.npz"))
+                for nm in SC5.STENCILS5:
+                    shutil.copy(os.path.join(wd, "%s.npz" % nm), os.path.join(dst, "W", "%s.npz" % nm))
                 shutil.copy(os.path.join(p, "fit_info.json"), os.path.join(dst, "fit_info.json"))
                 return dst, p
-    raise AssertionError("CF2's real C-5 file was not found (set SC5_CF2 to CF2's folder)")
+    raise AssertionError("CF2's real C-5 / C-3 files were not found (set SC5_CF2 to CF2's folder)")
 
 
 def _nort(cmd):
@@ -752,9 +754,17 @@ def test_guards(root, cf2):
         SC.AL1_SHA_PREFIX = SC.sha256(os.path.join(cf, "W", "A-L1.npz"))[:8]
         expect_exit(lambda: SL.stencils_sl(ns(night, cf=cf, cf2=bad), H), 2, "a C-5 that is not CF2's")
         expect_exit(lambda: SL.stencils_sl(ns(night, cf=cf, cf2=os.path.join(root, "cf2_absent")), H), 2, "a missing C-5")
+        bad3 = os.path.join(root, "cf2_wrong3")              # the right C-5, a C-3 that is not the order's file
+        shutil.copytree(cf2, bad3)
+        np.savez(os.path.join(bad3, "W", "C-3.npz"), W=rng.normal(size=(1, 5, 70)), sigma=np.ones((1, 5)),
+                 offs=np.array([[-1 if ax is None else ax, o] for ax, o in SC5.OFF7], np.int64), a_in="S", s_out="S")
+        expect_exit(lambda: SL.stencils_sl(ns(night, cf=cf, cf2=bad3), H), 2, "a C-3 that is not CF2's")
+        os.remove(os.path.join(bad3, "W", "C-3.npz"))
+        expect_exit(lambda: SL.stencils_sl(ns(night, cf=cf, cf2=bad3), H), 2, "a missing C-3")
         assert not os.path.exists(os.path.join(H, "done", "sl_stencils.json"))
         rec = SL.stencils_sl(a, H)
-        assert sorted(rec) == ["A-L1", "C-5", "LIN5", "cf2_info", "fit_info", "ladder_lin_W"]
+        assert sorted(rec) == ["A-L1", "C-3", "C-5", "LIN5", "cf2_info", "fit_info", "ladder_lin_W"]
+        assert rec["C-3"]["sha256"] == SC5.SHA["C-3"] and SC5.SHA["C-3"].startswith("b3d4e58a")
         assert rec["C-5"]["sha256"] == SC5.SHA["C-5"] and rec["C-5"]["charge_per_fire"]["cfl_axpy"] == 7 and rec["C-5"]["nb"] == 3
         assert rec["A-L1"]["sha256"] == SC.sha256(os.path.join(cf, "W", "A-L1.npz")) and rec["LIN5"]["sha256"] == SC.sha256(p19)
         assert sorted(SC.J.rjson(os.path.join(H, "done", "sc_stencils.json"))) == ["A-L1", "LIN5", "ladder_lin_W"]
@@ -768,7 +778,8 @@ def test_guards(root, cf2):
     print("ok (8) guards: the output folder equal to a folder the job reads (NIGHT, af, af/cf2, j4a, j4a/cf, lin, sc, sc5, "
           "sg, j2r2, also when named by --sc5 / --cf2) -> exit 2 for all / tables / plan, nothing written; lin/DONE missing "
           "-> rc 2; an A-L1 that is not J4a's (084780b8...) -> exit 2; a C-5 that is not CF2's (70fe1fe3...) or missing -> "
-          "exit 2; the files' sha256 recorded in done/sl_stencils.json (A-L1, C-5, LIN5, fit_info, cf2_info, lin_W) and "
+          "exit 2; a C-3 that is not CF2's (b3d4e58a...; S-c5's timing loads it) or missing -> exit 2; the files' sha256 "
+          "recorded in done/sl_stencils.json (A-L1, C-5, C-3, LIN5, fit_info, cf2_info, lin_W) and "
           "S-cheap's own record in done/sc_stencils.json; a file changed between two segments or a missing LIN5 -> exit 2")
 
 
@@ -835,7 +846,7 @@ def main():
     root = tempfile.mkdtemp(prefix="j4sl_test_")
     try:
         cf2, src = real_cf2(root)
-        print("== real CF2 file (C-5) from %s" % src)
+        print("== real CF2 files (C-5, C-3) from %s" % src)
         test_plan(root)
         test_smoke_list(root)
         test_unchanged(root)
