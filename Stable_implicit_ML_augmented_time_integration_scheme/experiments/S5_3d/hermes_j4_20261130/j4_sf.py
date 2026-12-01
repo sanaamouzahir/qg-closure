@@ -32,13 +32,17 @@ ORDER INSIDE THE JOB (FROM_LANE_074 "Where R-1 is fitted"; TO_LANE_058 section 3
    (3 fit, 3 V, 3 H; sorted by rid) for R-1 and C-2 (j4_taskp.roll_fn, S-cheap's form) and C-1 (j4_sc5.map_fn), 1e-12.
  4 smoke (S-c5's identity: S-cheap's two identity pairs; then R-1, C-1, C-2 three steps each on KHr_64 N 203; C-1's
    fires: nd and w checks of S-c5's check 2), timing on this card (R-1, C-2 roll form; C-1 S-scaled map; N2), the
-   price of one fire of each (exit 5 on any failure), then the 60 runs, then the tables.
+   price of one fire of each (exit 5 on any failure), then the 88 runs, then the tables.  TO_LANE_061: the smoke also
+   runs F1T3 three steps on KHk0p0336_64 N 192 with --check (S-stop's child asserts; sstop_variant.json: variant T3,
+   violations 0, theta_added 0, no gate after a fire, >= 1 pass after a fire logged, cross-check ok; else exit 5).
 SOLVER ARMS (ALT, gate 0.4, exit rule ON, the present stop test):
-  F1  R-1  S-cheap's child (j4_sc.run_child)      the 28 rungs of the ladder
-  F2  C-1  S-c5's child (j4_sc5.run_child)        16 rungs: the 14 Kelvin-Helmholtz rungs + TGVk0p252_64 N 156, 165
-  F3  C-2  S-cheap's child                        the same 16 rungs                                     -> 60 runs
+  F1    R-1  S-cheap's child (j4_sc.run_child)      the 28 rungs of the ladder
+  F1T3  R-1  S-stop's child, variant T3 (j4_ss.run_child: its wrappers unchanged, around S-cheap's child; through
+             j4_sf_entry.py ss)                    the 28 rungs (TO_LANE_061 section 1)
+  F2    C-1  S-c5's child (j4_sc5.run_child)        16 rungs: the 14 Kelvin-Helmholtz rungs + TGVk0p252_64 N 156, 165
+  F3    C-2  S-cheap's child                        the same 16 rungs                                -> 28+28+16+16 = 88
 References, READ, never rerun: HERM and AA1 of j2r2; C2 of sc (table row + run folder); K2 and K1 of sc5 (table rows +
-run folders).  Tables (report/): sf_table.csv per rung (C / HERM, C / AA1, C / C2 with the final-time error ratio
+run folders); A3 of sstop (S-stop's A-L1 under T3: table row + run folder), the reference of F1T3.  Tables (report/): sf_table.csv per rung (C / HERM, C / AA1, C / C2 with the final-time error ratio
 beside each; steps redone in pieces; rejected after a fire by number of fires; fires per step; the median of the
 largest rate after a fire; the stop columns of j4_ss.stop_stats), sf_fire_counts.csv, sf_status.json.
 Writes only NIGHT/sfit: scalars, json and csv, plus the one weight file W/R-1.npz.
@@ -94,7 +98,10 @@ D1_LAYOUT_CONFIRMED_ON_ORCD = True
 REF_PATHS = dict(j2="j2r2", sc="sc", sc_table=os.path.join("sc", "report", "sc_table_A.csv"), sc5="sc5",
                  sc5_table=os.path.join("sc5", "report", "sc5_table_A.csv"),
                  cf2_info=os.path.join("af", "cf2", "report", "cf2_info.json"),
-                 af_records=os.path.join("af", "report", "af_records.csv"), sx3=os.path.join("sx", "sx3"))
+                 af_records=os.path.join("af", "report", "af_records.csv"), sx3=os.path.join("sx", "sx3"),
+                 sstop="sstop", ss_table=os.path.join("sstop", "report", "ss_table.csv"))
+# sstop (TO_LANE_061; S-stop 31186380 COMPLETED 10:51): report/ss_table.csv (sha256 bd1006fe... on ORCD and on the
+# laptop copy solver_job_results_20261130/Sstop_31186380/report), runs/A3_AL1_ALT_g0p4_exiton_T3, done/DONE.
 REF_PATHS_CONFIRMED_ON_ORCD = True
 
 
@@ -142,13 +149,18 @@ KH = ("KHr_64", "KHk0p0336_64")
 RUNGS28 = list(SC.RUNGS28)
 RUNGS16 = [(c, N) for c, N in RUNGS28 if c in KH] + [("TGVk0p252_64", 156), ("TGVk0p252_64", 165)]
 # id, stencil, mode, gate, exit rule, rungs (j4_sc's arm format); the order = the order of the runs on the card
-ARMS_SF = (("F1", R1, "ALT", "0.4", "on", RUNGS28), ("F2", C1, "ALT", "0.4", "on", RUNGS16),
-           ("F3", C2N, "ALT", "0.4", "on", RUNGS16))
+ARMS_SF = (("F1", R1, "ALT", "0.4", "on", RUNGS28), ("F1T3", R1, "ALT", "0.4", "on", RUNGS28),
+           ("F2", C1, "ALT", "0.4", "on", RUNGS16), ("F3", C2N, "ALT", "0.4", "on", RUNGS16))
 ARM_F = {x[0]: x for x in ARMS_SF}
+VARIANT = {"F1T3": "T3"}                                 # S-stop's stop variant of an arm (none: the present test)
+ARM_KIND = {"F1T3": "ss"}                                # the child of an arm when not E.CHILD[stencil]
 SMOKE_RUNG = ("KHr_64", 203)
+SMOKE_RUNG_T3 = JSS.SMOKE_RUNG                           # KHk0p0336_64 N 192 (S-stop's smoke rung)
 SMOKE_RUNS_SF = [list(SC.SMOKE_RUNS_SG[0]),              # S-cheap's two identity pairs, the very entries (as S-c5)
-                 [("F1", dict(aid="F1"), SMOKE_RUNG), ("F2", dict(aid="F2"), SMOKE_RUNG), ("F3", dict(aid="F3"), SMOKE_RUNG)]]
-REFS_READ = ("HERM", "AA1", "C2", "K1", "K2")
+                 [("F1", dict(aid="F1"), SMOKE_RUNG), ("F2", dict(aid="F2"), SMOKE_RUNG), ("F3", dict(aid="F3"), SMOKE_RUNG),
+                  ("F1T3", dict(aid="F1T3"), SMOKE_RUNG_T3)]]
+REFS_READ = ("HERM", "AA1", "C2", "K1", "K2", "A3")
+A3_TAG = "A3_AL1_ALT_g0p4_exiton_T3"                                         # j4_ss's run folder of A3 (tag_ss)
 K_TAG = {"K1": "K1_C5_ALT_g0p4_exiton", "K2": "K2_C3_ALT_g0p4_exiton"}      # j4_sc5's run folders (tag_of)
 C2_TAG = "C2_AL1_ALT_g0p4_exiton"                                           # j4_sc's run folder of C2
 
@@ -165,7 +177,7 @@ def tag_sf(aid):
 
 def label_sf(aid):
     _, st, mode, gate, ex, _ = ARM_F[aid]
-    return "%s %s %s gate %s" % (aid, st, mode, gate)
+    return "%s %s %s gate %s" % (aid, st, mode, gate) + (" %s" % VARIANT[aid] if aid in VARIANT else "")
 
 
 # ================================================================================================ paths
@@ -745,10 +757,13 @@ def cmd_of_sf(a, H, case, N, aid=None, max_steps=None, plain=None, ladder=None):
     _, st, mode, gate, ex, _ = ARM_F[aid]
     base = SX.base_of(H, tag_sf(aid), bool(max_steps))
     cmd, env = HI.child_cmd(a, case, N, SC.hn_arm(mode, gate), ex, HI.attempt_root(base), max_steps)
-    kind = E.CHILD[st]
+    kind = ARM_KIND.get(aid, E.CHILD[st])
     cmd = cmd[:2] + [ENTRY, kind] + cmd[3:]
     if kind == "sc":
         cmd += ["--stencil", st, "--cf", stencil_dir(a, st)]
+    elif kind == "ss":                                   # S-stop's child: its own arguments (j4_ss.cmd_ss)
+        cmd += ["--stencil", st, "--cf", stencil_dir(a, st), "--child", "sc", "--variant", VARIANT[aid]]
+        cmd += ["--check"] if max_steps else []
     else:
         cmd += ["--stencil", st, "--cf2", cf2_dir(a)] + (["--check-fires"] if max_steps else [])
     return cmd, env, base
@@ -802,13 +817,30 @@ def smoke(a, H):
         c1.append(dict(run=r["run"], **x))
         ok = ok and x["ok"]
     ok = ok and len(c1) == 1
-    out = dict(sm, sf_ok=bool(ok), c1_checks=c1, smoke_rung_records=rec.get("n_records"),
+    t3 = [dict(run=r["run"], **t3_check(r["dir"])) for r in sm.get("runs", []) if r.get("run") in VARIANT]
+    ok = ok and len(t3) == len(VARIANT) and all(x["ok"] for x in t3)
+    out = dict(sm, sf_ok=bool(ok), c1_checks=c1, t3_checks=t3, smoke_rung_records=rec.get("n_records"),
                fires={r["run"]: (r.get("lin_cnt") or {}).get("fires") for r in sm.get("runs", [])})
     J.wjson(os.path.join(H, "smoke", "results", "SMOKE_SUMMARY.json"), out)
     if not ok:
         J.wjson(os.path.join(H, "done", "smoke_FAILED.json"), out)
-    say("smoke: %s; C-1 checks %s" % ("OK" if ok else "STOP", [(x["run"], x["fires"], x["verdict"]) for x in c1]))
+    say("smoke: %s; C-1 checks %s; F1T3 %s" % ("OK" if ok else "STOP", [(x["run"], x["fires"], x["verdict"]) for x in c1],
+                                             [(x["run"], x["ok"], x["after_fire_logged"]) for x in t3]))
     return out
+
+
+def t3_check(d):
+    """F1T3's smoke run (S-stop's child with --check): sstop_variant.json says T3, 0 violations, theta_added 0, no gate
+    open after a fire, >= 1 pass after a fire logged, the cross-check against passes.csv held (S-stop's smoke 2)"""
+    ss = (J.rjson(os.path.join(d, "sstop_variant.json"), {}) if d else {}) or {}
+    cnt, xc = ss.get("counts") or {}, ss.get("cross_check") or {}
+    ok = bool(ss) and ss.get("variant") == "T3" and ss.get("check") is True and ss.get("violations") == 0 \
+        and cnt.get("theta_added") == 0 and ss.get("gate_open_after_fire") == 0 \
+        and int(ss.get("after_fire_logged") or 0) >= 1 and xc.get("ok") is True and ss.get("schemes", 0) >= 1
+    return dict(ok=bool(ok), variant=ss.get("variant"), violations=ss.get("violations"),
+                theta_added=cnt.get("theta_added"), theta_removed=cnt.get("theta_removed"), changed=cnt.get("changed"),
+                gate_open_after_fire=ss.get("gate_open_after_fire"), after_fire_logged=ss.get("after_fire_logged"),
+                cross_check=xc.get("ok"), problems=(xc.get("problems") or [])[:5])
 
 
 def price_check(a, H, sm):
@@ -850,11 +882,37 @@ def k_row(tab, src, aid, case, N):
     return r
 
 
+def a3_rows(a):
+    """S-stop's table (read only): {(case, N): A3's row}; None when absent"""
+    p = ref(a, "ss_table")
+    if not os.path.exists(p):
+        return None, p
+    out = {}
+    for r in HI._rcsv(p):
+        if r.get("arm_id") == "A3" and r.get("label") == JSS.LABEL:
+            out[(r["case"], int(float(r["N"])))] = {k: SC._num(v) for k, v in r.items()}
+    return out, p
+
+
+def a3_row(tab, src, case, N):
+    base = dict(label=JSS.LABEL, case=case, N=N, arm="A3 A-L1 ALT gate 0.4 T3", arm_id="A3", stencil="A-L1", mode="ALT",
+                gate="0.4", exit="on", rule=RULE, variant="T3")
+    if tab is None:
+        return dict(base, ok=False, status="S-stop's table is missing: %s" % src)
+    r = tab.get((case, N))
+    if r is None:
+        return dict(base, ok=False, status="no row of A3 in %s" % src)
+    r = dict(r, label=JSS.LABEL, N=N, gate="0.4")
+    r["note"] = "READ from S-stop's table (%s), not rerun: priced there at S-stop's card timing" % src
+    return r
+
+
 def ref_dirs(a, c, N):
     return dict(HERM=SX.j2_run(a, "HERM", c, N), AA1=SX.j2_run(a, "AA1", c, N),
                 C2=HI.run_dir(SX.base_of(ref(a, "sc"), C2_TAG), c, N),
                 K1=HI.run_dir(SX.base_of(ref(a, "sc5"), K_TAG["K1"]), c, N),
-                K2=HI.run_dir(SX.base_of(ref(a, "sc5"), K_TAG["K2"]), c, N))
+                K2=HI.run_dir(SX.base_of(ref(a, "sc5"), K_TAG["K2"]), c, N),
+                A3=HI.run_dir(SX.base_of(ref(a, "sstop"), A3_TAG), c, N))
 
 
 FIRST = ("label", "case", "N", "arm", "arm_id", "stencil", "exit", "rule", "ok", "status", "C", "C_without_fire", "C_ops",
@@ -871,6 +929,9 @@ LEGEND = dict(
     r_C="C / C of the ladder's HERM (exit rule on), same rung; r_eps = eps / HERM's eps",
     r_C_vs_AA1="C / C of the ladder's Anderson depth 1; r_eps_vs_AA1 the error ratio beside it",
     r_C_vs_C2="C / C of S-cheap's C2 (A-L1 ALT 0.4); r_eps_vs_C2 the error ratio beside it",
+    r_C_vs_A3="F1T3 only: C / C of S-stop's A3 (A-L1 ALT 0.4, T3); r_eps_vs_A3 the error ratio beside it",
+    sstop_theta_removed="F1T3 only: S-stop's counters from the run's sstop_variant.json (theta_added must be 0, "
+                        "the cross-check true, for the row to be ok)",
     steps_fell_back="steps redone in pieces (the pricer's count); redone_in_pieces_steps: the same from passes.csv",
     rejected_after_fire="attempts rejected after a fire (rate trajectories); rejected_f0 .. f5plus: attempts rejected by "
                         "number of fires (j4_sc.fire_counts on passes.csv)",
@@ -885,6 +946,17 @@ def own_row(a, H, aid, c, N, herm):
         r = SC.own_row(a, H, aid, c, N, herm, None)
     r.update(label=LABEL, stencil=ARM_F[aid][1], arm=label_sf(aid), exit="on", rule=RULE,
              note="this job's run; the fire priced at this job's card timing (done/sc_timing.json, done/sc5_timing.json)")
+    if aid in VARIANT:                                   # F1T3: S-stop's counters and its row rule (j4_ss.own_row)
+        r["variant"] = VARIANT[aid]
+        if r.get("status") != "no records":
+            d = HI.run_dir(SX.base_of(H, tag_sf(aid)), c, N)
+            ss = J.rjson(os.path.join(d, "sstop_variant.json"), {}) or {}
+            cnt = ss.get("counts") or {}
+            r.update(sstop_after_fire=ss.get("after_fire_logged"), sstop_changed=cnt.get("changed"),
+                     sstop_theta_removed=cnt.get("theta_removed"), sstop_theta_added=cnt.get("theta_added"),
+                     sstop_violations=ss.get("violations"), sstop_cross_check=(ss.get("cross_check") or {}).get("ok"))
+            r["ok"] = bool(r.get("ok") and ss.get("variant") == VARIANT[aid] and ss.get("violations") == 0
+                           and cnt.get("theta_added") == 0 and (ss.get("cross_check") or {}).get("ok") is True)
     return r
 
 
@@ -893,6 +965,7 @@ def tables(a, H):
     os.makedirs(rep, exist_ok=True)
     sc, sc_src = SC.sc_rows(a)
     kt, k_src = k_rows(a)
+    at, a_src = a3_rows(a)
     rows, bad, miss = [], [], []
     for c, N in RUNGS28:
         rd = ref_dirs(a, c, N)
@@ -900,13 +973,14 @@ def tables(a, H):
         SX.ratios(aa1, herm)
         c2 = SC.sc_row(sc, sc_src, "C2", c, N)
         k1, k2 = k_row(kt, k_src, "K1", c, N), k_row(kt, k_src, "K2", c, N)
-        for name, r in (("HERM", herm), ("AA1", aa1), ("C2", c2), ("K1", k1), ("K2", k2)):
+        a3 = a3_row(at, a_src, c, N)
+        for name, r in (("HERM", herm), ("AA1", aa1), ("C2", c2), ("K1", k1), ("K2", k2), ("A3", a3)):
             r.update(exit="on", rule=RULE, arm_id=r.get("arm_id") or name)
-            if name in ("C2", "K1", "K2"):
+            if name in ("C2", "K1", "K2", "A3"):
                 JSS.vs(r, aa1, "AA1")
                 if r.get("status") and not r.get("ok"):
                     miss.append("%s %s N %s: %s" % (name, c, N, r["status"]))
-            if name in ("K1", "K2"):
+            if name in ("K1", "K2", "A3"):
                 JSS.vs(r, c2, "C2")
             JSS.add_stops(r, rd.get(name))
             rows.append(r)
@@ -916,6 +990,8 @@ def tables(a, H):
             r = own_row(a, H, aid, c, N, herm)
             JSS.vs(r, aa1, "AA1")
             JSS.vs(r, c2, "C2")
+            if aid in VARIANT:
+                JSS.vs(r, a3, "A3")
             JSS.add_stops(r, HI.run_dir(SX.base_of(H, tag_sf(aid)), c, N))
             if not r.get("ok"):
                 bad.append("%s %s N %s" % (aid, c, N))
@@ -930,10 +1006,12 @@ def tables(a, H):
         label=LABEL, rule="exit rule ON on every row", failed=bad, runs=sum(len(x[5]) for x in ARMS_SF),
         arms={x[0]: label_sf(x[0]) for x in ARMS_SF}, references_read=list(REFS_READ), read_rows_missing=miss,
         columns=LEGEND, tree_commit=J.tree(), s_cheap_table=shas(sc_src), s_c5_table=shas(k_src),
+        s_stop_table=shas(a_src),
         ladder=ref(a, "j2"), r1_fit=J.rjson(os.path.join(H, E.R1_FIT_RECORD)),
         timing=J.rjson(os.path.join(H, "done", "sc_timing.json")),
         note="HERM / AA1: the ladder's priced records; C2: S-cheap's table row; K1 / K2: S-c5's table rows (each priced at "
-             "its own job's card timing); the stop columns of every row from that run's own passes.csv"))
+             "its own job's card timing); A3: S-stop's table row (priced there); the stop columns of every row from that run's "
+             "own passes.csv"))
     say("tables: %d rows; failed %s; read rows missing %d" % (len(rows), bad, len(miss)))
     return bad
 
@@ -954,7 +1032,8 @@ def guards(a, H):
         if nm != "A-L1" and (not want or sha != want):
             miss.append("%s has sha256 %s; pinned %s" % (p, sha, want))
     for p in (os.path.join(a.night, "lin", "DONE"), os.path.join(a.night, "lin", "lin_W.npz"), ref(a, "sc_table"),
-              os.path.join(ref(a, "sc"), "done", "DONE"), ref(a, "sc5_table"), ref(a, "cf2_info"),
+              os.path.join(ref(a, "sc"), "done", "DONE"), ref(a, "sc5_table"), ref(a, "cf2_info"), ref(a, "ss_table"),
+              os.path.join(ref(a, "sstop"), "done", "DONE"),
               os.path.join(cf_dir(a), "fit_info.json"), os.path.join(merged_index(a), "record_index.csv")):
         if not os.path.exists(p):
             miss.append("%s missing" % p)
@@ -967,7 +1046,7 @@ def guards(a, H):
         for m in miss:
             say("STOP: %s" % m)
         raise SystemExit(2)
-    for k in ("sc_table", "sc5_table", "cf2_info"):
+    for k in ("sc_table", "sc5_table", "cf2_info", "ss_table"):
         out[k] = dict(file=ref(a, k), sha256=SC.sha256(ref(a, k)))
     out["merged_index"] = dict(file=os.path.join(merged_index(a), "record_index.csv"),
                                sha256=SC.sha256(os.path.join(merged_index(a), "record_index.csv")))

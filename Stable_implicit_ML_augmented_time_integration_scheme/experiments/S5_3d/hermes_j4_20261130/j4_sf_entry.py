@@ -10,7 +10,11 @@ stencil-name lists are extended IN MEMORY, in this process, before their own mai
   C-1  j4_sc5.load_stencil5's own guard against SHA['C-1'] = C1_SHA (confirmed on ORCD 1 Dec 2026)
 Exit 2 on a refused file (the children's own code for that case).
     python j4_sf_entry.py sc  run --stencil R-1|C-2 --cf DIR  <hn_inloop's run arguments>      (S-cheap's child)
-    python j4_sf_entry.py sc5 run --stencil C-1 --cf2 DIR    <hn_inloop's run arguments>      (S-c5's child)"""
+    python j4_sf_entry.py sc5 run --stencil C-1 --cf2 DIR    <hn_inloop's run arguments>      (S-c5's child)
+F1T3 (TO_LANE_061 section 1): R-1 under S-stop's variant T3, through S-stop's child (j4_ss.run_child: its wrappers of
+eq_passes.install_corr, unchanged, around S-cheap's child, unchanged).  j4_ss.parser's --stencil choices are extended
+by R-1 IN MEMORY (j4_ss.py is not edited); R-1 is guarded as above; only variant T3 is accepted here:
+    python j4_sf_entry.py ss  run --stencil R-1 --cf DIR --child sc --variant T3 [--check] <hn_inloop's run arguments>"""
 import argparse
 import json
 import os
@@ -26,6 +30,8 @@ R1, C1, C2 = "R-1", "C-1", "C-2"
 SC_NEW = (R1, C2)                                        # S-cheap's child: one weight set, 'max' scaling
 SC5_NEW = (C1,)                                          # S-c5's child: S-norm scaling, one weight set
 CHILD = {R1: "sc", C2: "sc", C1: "sc5"}
+SS_NEW = (R1,)                                           # S-stop's child (j4_ss): R-1 only
+SS_VARIANTS = ("T3",)                                    # F1T3: S-stop's T3 only
 
 # ---- the sha256 of CF2's files on ORCD (TO_LANE_058 section 2, fact 4).  The job refuses any other file.
 C1_SHA = "c5e4cd96db19082d6d1c4b6bac76ea10a3b2cd44dd7adae5651a3a7802ee5abd"
@@ -87,12 +93,50 @@ def guard_sc(stencil, cf):
     return sha
 
 
+def ss_parser(SS):
+    """j4_ss.parser with R-1 added to its --stencil choices (in memory; the original is returned for restoring)"""
+    orig = SS.parser
+
+    def parser():
+        ap = orig()
+        for act in ap._actions:
+            if act.dest == "stencil" and act.choices is not None:
+                act.choices = tuple(act.choices) + tuple(x for x in SS_NEW if x not in act.choices)
+        return ap
+    return orig, parser
+
+
+def ss_main(rest):
+    """S-stop's child with R-1: guards, then j4_ss.main (its run_child -> S-cheap's run_child) unchanged"""
+    import j4_ss as SS
+    p = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    p.add_argument("--stencil")
+    p.add_argument("--cf")
+    p.add_argument("--variant")
+    p.add_argument("--child")
+    k, _ = p.parse_known_args(rest)
+    if k.stencil not in SS_NEW:
+        raise SystemExit("j4_sf_entry: S-stop's child runs %s only here, not %r" % (list(SS_NEW), k.stencil))
+    if k.variant not in SS_VARIANTS:
+        raise SystemExit("j4_sf_entry: S-stop's child runs variant %s only here, not %r" % (list(SS_VARIANTS), k.variant))
+    if k.child != "sc":
+        raise SystemExit("j4_sf_entry: S-stop's child needs --child sc")
+    guard_sc(k.stencil, k.cf or "")
+    orig, SS.parser = ss_parser(SS)
+    try:
+        return SS.main(rest)
+    finally:
+        SS.parser = orig
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or argv[0] not in ("sc", "sc5"):
-        raise SystemExit("j4_sf_entry: the first argument is the child: sc | sc5")
+    if not argv or argv[0] not in ("sc", "sc5", "ss"):
+        raise SystemExit("j4_sf_entry: the first argument is the child: sc | sc5 | ss")
     kind, rest = argv[0], argv[1:]
     extend()
+    if kind == "ss":
+        return ss_main(rest)
     if kind == "sc":
         p = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
         p.add_argument("--stencil")

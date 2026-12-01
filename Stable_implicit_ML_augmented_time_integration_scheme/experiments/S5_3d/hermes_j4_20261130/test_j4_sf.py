@@ -20,6 +20,8 @@ jax on CPU only in the LAST test, after every solver-side module is imported (as
      error ratios; the stop columns of j4_ss.stop_stats; nothing written in a read folder
  (6) the slurm: 14-node exclude list, one L40S, 4 h, requeue; none of MAIN, D, POOLR, SCR, LAD, IL2_GUARD; the D1 paths
      equal D1_PREP_RUN / D1_MERGED_INDEX; the unit-test line holds this file
+ (8) F1T3: the entry's S-stop child (R-1 + T3 only, R-1 guarded, j4_ss.parser extended in memory and restored) and
+     the smoke check of an F1T3 run's sstop_variant.json (TO_LANE_061)
  (7) jax CPU: check 1 (the children's maps == j4_cf.apply_direct on 9 stored records, 1e-12) with R-1 (fitted in
      (3)), a synthetic C-2 and C-1 (the REAL laptop copy when found: its sha256 == C1_SHA); the entry's in-memory
      extension of the two children's lists
@@ -81,12 +83,13 @@ def test_plan(root):
     before = sc_state()
     P = SF.plan(a, H)
     assert sc_state() == before
-    assert len(P) == 60 and len({p[0] for p in P}) == 60
-    assert [p[1] for p in P] == ["F1"] * 28 + ["F2"] * 16 + ["F3"] * 16
-    assert [(p[2], p[3]) for p in P[:28]] == SC.RUNGS28
+    assert len(P) == 88 and len({p[0] for p in P}) == 88
+    assert [p[1] for p in P] == ["F1"] * 28 + ["F1T3"] * 28 + ["F2"] * 16 + ["F3"] * 16
+    assert [(p[2], p[3]) for p in P[:28]] == SC.RUNGS28 == [(p[2], p[3]) for p in P[28:56]]
     r16 = [(c, N) for c, N in SC.RUNGS28 if c.startswith("KH")] + [("TGVk0p252_64", 156), ("TGVk0p252_64", 165)]
-    assert len(r16) == 16 and [(p[2], p[3]) for p in P[28:44]] == r16 == [(p[2], p[3]) for p in P[44:]]
+    assert len(r16) == 16 and [(p[2], p[3]) for p in P[56:72]] == r16 == [(p[2], p[3]) for p in P[72:]]
     want = dict(F1=("sc", "R-1", "--cf", H, "F1_R1_ALT_g0p4_exiton"),
+                F1T3=("ss", "R-1", "--cf", H, "F1T3_R1_ALT_g0p4_exiton"),
                 F2=("sc5", "C-1", "--cf2", os.path.join(a.night, "af", "cf2"), "F2_C1_ALT_g0p4_exiton"),
                 F3=("sc", "C-2", "--cf", os.path.join(a.night, "af", "cf2"), "F3_C2_ALT_g0p4_exiton"))
     for tid, aid, c, N, cmd, env, base in P:
@@ -97,20 +100,27 @@ def test_plan(root):
         assert (g("--case"), int(g("--N"))) == (c, N) and g("--lin") == os.path.join(a.night, "lin", "lin_W.npz")
         assert tid == "%s_%s_N%04d" % (tag, c, N) and SF.tag_sf(aid) == tag
         assert os.path.abspath(g("--out-root")).startswith(os.path.abspath(os.path.join(H, "runs", tag)))
-        assert "--max-steps" not in cmd and "--check-fires" not in cmd
-        assert ("--cf2" in cmd) == (kind == "sc5") and ("--cf" in cmd) == (kind == "sc")
+        assert "--max-steps" not in cmd and "--check-fires" not in cmd and "--check" not in cmd
+        assert ("--cf2" in cmd) == (kind == "sc5") and ("--cf" in cmd) == (kind in ("sc", "ss"))
+        if kind == "ss":                                 # S-stop's child: j4_ss.cmd_ss's own arguments
+            assert (g("--child"), g("--variant")) == ("sc", "T3")
+        else:
+            assert "--variant" not in cmd and "--child" not in cmd
     with SF.sf():
         for aid in SF.ARM_F:
-            assert SC.tag_of(aid) == SF.tag_sf(aid) and SC.label_of(aid) == SF.label_sf(aid)
+            assert SC.tag_of(aid) == SF.tag_sf(aid)
+            assert SF.label_sf(aid) == SC.label_of(aid) + (" T3" if aid == "F1T3" else "")
         assert SC.label_of("C2") == "C2 A-L1 ALT gate 0.4"
     keys = [[k for k, _, _ in w] for w in SF.SMOKE_RUNS_SF]
-    assert keys == [["hn_ONE_g0.5", "new_ONE_g0.5", "hn_ONE_g0.4", "new_ONE_g0.4"], ["F1", "F2", "F3"]]
+    assert keys == [["hn_ONE_g0.5", "new_ONE_g0.5", "hn_ONE_g0.4", "new_ONE_g0.4"], ["F1", "F2", "F3", "F1T3"]]
     assert all(x is y for x, y in zip(SF.SMOKE_RUNS_SF[0], SC.SMOKE_RUNS[0][:4]))
-    assert all(r == ("KHr_64", 203) for _, _, r in SF.SMOKE_RUNS_SF[1]) and ("KHr_64", 203) in SC.RUNGS28
+    assert all(r == (("KHk0p0336_64", 192) if k == "F1T3" else ("KHr_64", 203)) for k, _, r in SF.SMOKE_RUNS_SF[1])
+    assert ("KHr_64", 203) in SC.RUNGS28 and ("KHk0p0336_64", 192) in SC.RUNGS28
     with SF.sf():
         for key, kw, (c, N) in SF.SMOKE_RUNS_SF[1]:
             cmd, env, base = SC.cmd_of(a, H, c, N, max_steps=3, **kw)
             assert cmd[cmd.index("--max-steps") + 1] == "3" and (("--check-fires" in cmd) == (kw["aid"] == "F2"))
+            assert ("--check" in cmd) == (kw["aid"] == "F1T3")
             assert os.path.abspath(base) == os.path.abspath(os.path.join(H, "smoke", want[kw["aid"]][4]))
     for key, kw, (c, N) in SF.SMOKE_RUNS_SF[0]:          # the same commands as S-cheap's own cmd_of
         with SF.sf():
@@ -122,11 +132,12 @@ def test_plan(root):
     except KeyError:
         pass
     assert sc_state() == before and SC.STENCILS == ("A-L1", "LIN5") and "F1" not in SC.ARM
-    print("ok (1) plan: 60 runs (F1 R-1 x 28, F2 C-1 x 16, F3 C-2 x 16: the 14 Kelvin-Helmholtz rungs + TGVk0p252_64 N "
-          "156, 165), LIN_ALT_g0.4, exit on, j4_sf_entry.py + child sc / sc5, --cf NIGHT/sfit (R-1) / --cf NIGHT/af/cf2 "
-          "(C-2) / --cf2 (C-1), outputs under sfit/runs/<tag> (= j4_sc.tag_of); smoke = S-cheap's two identity pairs "
-          "(same entries, same commands) + F1..F3 three steps on KHr_64 N 203 (C-1 with --check-fires); S-cheap's and "
-          "S-c5's names restored (also after an exception)")
+    print("ok (1) plan: 88 runs (F1 R-1 x 28, F1T3 R-1 under T3 x 28, F2 C-1 x 16, F3 C-2 x 16: the 14 "
+          "Kelvin-Helmholtz rungs + TGVk0p252_64 N 156, 165), LIN_ALT_g0.4, exit on, j4_sf_entry.py + child sc / ss / "
+          "sc5, --cf NIGHT/sfit (R-1) / --cf NIGHT/af/cf2 (C-2) / --cf2 (C-1), F1T3 with --child sc --variant T3, outputs "
+          "under sfit/runs/<tag> (= j4_sc.tag_of); smoke = S-cheap's two identity pairs (same entries, same commands) + "
+          "F1..F3 three steps on KHr_64 N 203 (C-1 with --check-fires) + F1T3 three steps on KHk0p0336_64 N 192 with "
+          "--check; S-cheap's and S-c5's names restored (also after an exception)")
 
 
 # ------------------------------------------------------------------------------------------------ (2)
@@ -443,24 +454,35 @@ def test_tables(root):
                          dict(label="S-c5", case=R[0], N=R[1], arm_id="K2", C=120.0, C_without_fire=110.0, ok=True, r_C=0.6,
                               eps=4e-8),
                          dict(label="ladder", case=R[0], N=R[1], arm_id="", arm="HERM", C=1.0)])
-    for sub, tag in (("sc", SF.C2_TAG), ("sc5", SF.K_TAG["K1"])):
+    a3_src = os.path.join(night, "sstop", "report", "ss_table.csv")
+    os.makedirs(os.path.dirname(a3_src))
+    JC.write_csv(a3_src, [dict(label="S-stop", case=R[0], N=R[1], arm_id="A3", C=64.0, C_without_fire=60.0, ok=True,
+                               r_C=0.32, eps=4e-8, variant="T3"),
+                          dict(label="S-stop", case=R[0], N=R[1], arm_id="A1", C=1.0, ok=True, eps=1.0)])
+    for sub, tag in (("sc", SF.C2_TAG), ("sc5", SF.K_TAG["K1"]), ("sstop", SF.A3_TAG)):
         d = fake_run(night, sub, tag, *R)
         os.makedirs(d)
         JC.write_csv(os.path.join(d, "passes.csv"), [dict(zip(PCOLS, x)) for x in PASSES], list(PCOLS))
     a = ns(night)
     H = SF.job_dir(a)
     os.makedirs(H)
-    before = {s: tree_of(os.path.join(night, s)) for s in ("sc", "sc5", "j2r2")}
+    before = {s: tree_of(os.path.join(night, s)) for s in ("sc", "sc5", "j2r2", "sstop")}
     bad = SF.tables(a, H)
     assert {s: tree_of(os.path.join(night, s)) for s in before} == before
-    assert len(bad) == 60 and SC.STENCILS == ("A-L1", "LIN5") and "F1" not in SC.ARM
+    assert len(bad) == 88 and SC.STENCILS == ("A-L1", "LIN5") and "F1" not in SC.ARM
     rows = HI._rcsv(os.path.join(H, "report", "sf_table.csv"))
-    assert len(rows) == 28 * 5 + 60 and list(rows[0])[:len(SF.FIRST)] == list(SF.FIRST)
+    assert len(rows) == 28 * 6 + 88 and list(rows[0])[:len(SF.FIRST)] == list(SF.FIRST)
     assert all(r["rule"] == "exit rule ON" and r["exit"] == "on" for r in rows)
-    i = sum(5 + sum(1 for x in SF.ARMS_SF if rg in x[5]) for rg in SC.RUNGS28[:SC.RUNGS28.index(R)])
-    blk = rows[i:i + 8]
-    assert [r["arm_id"] for r in blk] == ["HERM", "AA1", "C2", "K1", "K2", "F1", "F2", "F3"], [r["arm_id"] for r in blk]
-    herm, aa1, c2, k1, k2, f1, f2, f3 = blk
+    i = sum(6 + sum(1 for x in SF.ARMS_SF if rg in x[5]) for rg in SC.RUNGS28[:SC.RUNGS28.index(R)])
+    blk = rows[i:i + 10]
+    assert [r["arm_id"] for r in blk] == ["HERM", "AA1", "C2", "K1", "K2", "A3", "F1", "F1T3", "F2", "F3"], \
+        [r["arm_id"] for r in blk]
+    herm, aa1, c2, k1, k2, a3, f1, f1t3, f2, f3 = blk
+    assert a3["note"].startswith("READ from S-stop's table") and a3["variant"] == "T3"
+    assert float(a3["r_C_vs_AA1"]) == 0.64 and float(a3["r_C_vs_C2"]) == 0.8 and float(a3["r_eps_vs_C2"]) == 2.0
+    assert (a3["stop_theta"], a3["attempts_total"]) == ("1", "2")
+    assert (f1t3["label"], f1t3["stencil"], f1t3["variant"], f1t3["status"], f1t3["ok"]) == (
+        "S-fit", "R-1", "T3", "no records", "False") and f1t3["arm"] == "F1T3 R-1 ALT gate 0.4 T3"
     assert float(aa1["r_C"]) == 0.5 and float(c2["r_C_vs_AA1"]) == 0.8 and float(c2["r_eps_vs_AA1"]) == 2.0
     assert float(k1["r_C_vs_C2"]) == 96.0 / 80.0 and float(k1["r_eps_vs_C2"]) == 0.5 and float(k2["r_C_vs_AA1"]) == 1.2
     assert k1["note"].startswith("READ from S-c5's table") and float(k1["max_rate_after_fire_median"]) == 0.8
@@ -471,15 +493,21 @@ def test_tables(root):
     assert (f1["label"], f1["stencil"], f1["status"], f1["ok"]) == ("S-fit", "R-1", "no records", "False")
     assert (f2["stencil"], f3["stencil"]) == ("C-1", "C-2")
     tg = [r["arm_id"] for r in rows if (r["case"], r["N"]) == ("TGVk0p2_64", "156")]
-    assert tg == ["HERM", "AA1", "C2", "K1", "K2", "F1"]
+    assert tg == ["HERM", "AA1", "C2", "K1", "K2", "A3", "F1", "F1T3"]
     st = json.load(open(os.path.join(H, "report", "sf_status.json")))
-    assert st["runs"] == 60 and st["s_c5_table"]["sha256"] == SC.sha256(k_src) and len(st["read_rows_missing"]) == 27 * 3
+    assert st["runs"] == 88 and st["s_c5_table"]["sha256"] == SC.sha256(k_src) and len(st["read_rows_missing"]) == 27 * 4
+    assert st["s_stop_table"]["sha256"] == SC.sha256(a3_src) and "A3" in st["references_read"]
+    # the F1T3 row rule and its ratio to A3 (j4_ss.own_row's rule; JSS.vs), on a row dict
+    r = dict(ok=True, C=32.0, C_without_fire=30.0, eps=8e-8)
+    SF.JSS.vs(r, dict(ok=True, C=64.0, eps=4e-8), "A3")
+    assert r["r_C_vs_A3"] == 0.5 and r["r_eps_vs_A3"] == 2.0
     fc = HI._rcsv(os.path.join(H, "report", "sf_fire_counts.csv"))
     assert len(fc) == len(rows)
-    print("ok (5) tables on a synthetic night: 200 rows; per rung HERM, AA1, C2 (S-cheap's table), K1, K2 (S-c5's "
-          "table), then F1 (28 rungs), F2 / F3 (16 rungs); C / AA1 and C / C2 with the error ratio beside each (C2 0.8 / "
-          "2.0; K1 vs C2 1.2 / 0.5); the stop columns of j4_ss.stop_stats and the rejections by number of fires from "
-          "each run's passes.csv; 'exit rule ON' everywhere; nothing written under sc/, sc5/, j2r2/")
+    print("ok (5) tables on a synthetic night: 256 rows; per rung HERM, AA1, C2 (S-cheap's table), K1, K2 (S-c5's "
+          "table), A3 (S-stop's table), then F1, F1T3 (28 rungs), F2 / F3 (16 rungs); C / AA1 and C / C2 with the error "
+          "ratio beside each (C2 0.8 / 2.0; K1 vs C2 1.2 / 0.5; A3 vs C2 0.8 / 2.0); F1T3 vs A3 by j4_ss.vs; the stop "
+          "columns of j4_ss.stop_stats and the rejections by number of fires from each run's passes.csv; 'exit rule ON' "
+          "everywhere; nothing written under sc/, sc5/, j2r2/, sstop/")
 
 
 # ------------------------------------------------------------------------------------------------ (6)
@@ -541,6 +569,62 @@ def test_check1_and_extend(root, night):
           % (mx, "the REAL laptop copy, sha256 == C1_SHA (c5e4cd96...)" if real else "synthetic (no laptop copy found)"))
 
 
+# ------------------------------------------------------------------------------------------------ (8)
+def test_ss_child(root):
+    """F1T3: the entry's S-stop child (guards, j4_ss.parser's choices extended in memory and restored, j4_ss.main and
+    run_child reached with R-1 / T3, j4_ss.py unchanged on disk) and the smoke check of sstop_variant.json"""
+    import j4_ss as SS
+    d = os.path.join(root, "ss")
+    rng = np.random.default_rng(5)
+    p1 = write_w(d, "R-1", 0.01 * rng.normal(size=(1, 5, 70)), np.ones((1, 5)), "max")
+    base = ["run", "--stencil", "R-1", "--cf", d, "--child", "sc", "--variant", "T3", "--case", "KHk0p0336_64",
+            "--N", "192", "--arm", "LIN_ALT_g0.4", "--exit", "on", "--out-root", os.path.join(d, "out"), "--max-steps", "3",
+            "--check"]
+    sha_ss = SC.sha256(os.path.join(CODE, "j4_ss.py"))
+    expect_exit(lambda: E.main(["ss"] + base), 2, "R-1 without S-fit's fit record (ss child)")
+    os.makedirs(os.path.join(d, "done"))
+    json.dump(dict(ok=True, r1_sha256=SC.sha256(p1)), open(os.path.join(d, E.R1_FIT_RECORD), "w"))
+    for bad, what in ((["--variant", "T1"], "variant T1"), (["--variant", "off"], "variant off"),
+                      (["--stencil", "C-2"], "stencil C-2"), (["--stencil", "A-L1"], "stencil A-L1"),
+                      (["--child", "x"], "child x")):
+        argv = list(base)
+        argv[argv.index(bad[0]) + 1] = bad[1]
+        try:
+            E.main(["ss"] + argv)
+        except SystemExit as ex:
+            assert ex.code not in (0, None), what
+        else:
+            raise AssertionError("%s accepted" % what)
+    got, orig_rc, orig_p = {}, SS.run_child, SS.parser
+    SS.run_child = lambda a: got.update(vars(a)) or 0
+    try:
+        assert E.main(["ss"] + base) == 0
+        assert SS.parser is orig_p                                            # restored after the call
+    finally:
+        SS.run_child = orig_rc
+    assert (got["stencil"], got["variant"], got["child"], got["check"], got["cf"]) == ("R-1", "T3", "sc", True, d)
+    assert "R-1" in SC.STENCILS and SS.parser is orig_p
+    ap = SS.parser()
+    assert [x.choices for x in ap._actions if x.dest == "stencil"][0] == ("A-L1", SC.LADDER)   # j4_ss's own, unchanged
+    assert SC.sha256(os.path.join(CODE, "j4_ss.py")) == sha_ss
+    # the smoke check of an F1T3 run (S-stop's smoke 2 conditions)
+    rd = os.path.join(root, "t3run")
+    os.makedirs(rd)
+    good = dict(variant="T3", check=True, violations=0, gate_open_after_fire=0, after_fire_logged=4, schemes=1,
+                counts=dict(theta_added=0, theta_removed=0, changed=0), cross_check=dict(ok=True, problems=[]))
+    json.dump(good, open(os.path.join(rd, "sstop_variant.json"), "w"))
+    assert SF.t3_check(rd)["ok"]
+    for k, v in (("variant", "T1"), ("check", False), ("violations", 1), ("gate_open_after_fire", 1),
+                 ("after_fire_logged", 0), ("counts", dict(theta_added=1)), ("cross_check", dict(ok=False))):
+        json.dump(dict(good, **{k: v}), open(os.path.join(rd, "sstop_variant.json"), "w"))
+        assert not SF.t3_check(rd)["ok"], k
+    assert not SF.t3_check(os.path.join(root, "none"))["ok"]
+    print("ok (8) F1T3 child: j4_sf_entry.py ss refuses R-1 without the fit record (exit 2), variants T1 / off, stencils "
+          "C-2 / A-L1, a child other than sc; with R-1 + T3 it reaches j4_ss.main -> run_child with --check, j4_ss.parser's "
+          "--stencil choices extended only for the call (restored; j4_ss.py's bytes unchanged); the smoke check of "
+          "sstop_variant.json holds on S-stop's conditions and fails on each one broken")
+
+
 def main():
     root = tempfile.mkdtemp(prefix="j4sf_test_")
     try:
@@ -551,6 +635,7 @@ def main():
         test_tables(root)
         test_slurm()
         test_check1_and_extend(root, night)
+        test_ss_child(root)
         print("ALL OK")
     finally:
         shutil.rmtree(root, ignore_errors=True)

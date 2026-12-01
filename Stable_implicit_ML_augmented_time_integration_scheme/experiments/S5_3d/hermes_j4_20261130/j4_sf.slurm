@@ -16,16 +16,17 @@
 #     A-L1 (<= 1e-12, gating), R-1 fitted -> $NIGHT/sfit/W/R-1.npz (the one weight file)
 #   2 offline rho table (CPU, record only; r per field for A-L1, R-1, C-1, C-2, C-3, C-5)
 #   3 check 1 (CPU, jax): the children's maps == j4_cf.apply_direct on 9 stored records (gating)
-#   4 smoke (S-cheap's two identity pairs; R-1, C-1, C-2 three steps on KHr_64 N 203), timing, price of a fire
-#   5 the 60 runs: R-1 on 28 rungs, C-1 and C-2 on the 14 Kelvin-Helmholtz rungs + TGVk0p252_64 N 156, 165;
-#     ALT, gate 0.4, exit rule ON, the present stop test
-#   6 the tables (references read, never rerun: HERM, AA1 of j2r2; C2 of sc; K1, K2 of sc5)
+#   4 smoke (S-cheap's two identity pairs; R-1, C-1, C-2 three steps on KHr_64 N 203; F1T3 three steps on
+#     KHk0p0336_64 N 192 with --check), timing, price of a fire
+#   5 the 88 runs: R-1 on 28 rungs (present stop test) and on 28 rungs under S-stop's T3 (F1T3, TO_LANE_061);
+#     C-1 and C-2 on the 14 Kelvin-Helmholtz rungs + TGVk0p252_64 N 156, 165; ALT, gate 0.4, exit rule ON
+#   6 the tables (references read, never rerun: HERM, AA1 of j2r2; C2 of sc; K1, K2 of sc5; A3 of sstop)
 # j4_sf.py refuses to run (exit 2) while an ORCD constant is still open (j4_sf.orcd_open()).
 # No solver file is edited.  Resumable (done markers; cs.run_dag per run); USR1 600 s before the limit -> requeue.
 # No dependency on any other job.  Reads in place (never written): $NIGHT/j4a/cf, $NIGHT/af/cf2 (W/C-1.npz, W/C-2.npz,
 # W/C-3.npz, W/C-5.npz, fit_info.json, rec/, report/cf2_info.json and the record sources it names), $NIGHT/d1/prep,
 # $NIGHT/d1/index/merged, $NIGHT/sx/sx3, $NIGHT/af/report/af_records.csv, $NIGHT/lin, $NIGHT/j2r2, $NIGHT/sc,
-# $NIGHT/sc5, the staged inputs.  Writes only $NIGHT/sfit: scalars, json and csv, plus W/R-1.npz.
+# $NIGHT/sc5, $NIGHT/sstop (report/ss_table.csv, runs/A3_*, done/DONE), the staged inputs.  Writes only $NIGHT/sfit: scalars, json and csv, plus W/R-1.npz.
 # Env: NIGHT, S5_CODE_ROOT, HN_TREE; optional SMOKE_ONLY=1 (steps 1-4, exit).
 set -u
 echo "== j4_sf START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
@@ -65,7 +66,8 @@ C2SHA=$(sed -n 's/^C2_SHA = "\([0-9a-f]\{64\}\)".*/\1/p' $T/j4_sf_entry.py)
 echo "$C1SHA  $CF2/W/C-1.npz" | sha256sum -c --quiet || { echo "== STOP: $CF2/W/C-1.npz is not the pinned C-1"; exit 2; }
 echo "$C2SHA  $CF2/W/C-2.npz" | sha256sum -c --quiet || { echo "== STOP: $CF2/W/C-2.npz is not the pinned C-2"; exit 2; }
 for f in $CF2/W/C-3.npz $CF2/W/C-5.npz $CF2/report/cf2_info.json $CF/fit_info.json $NIGHT/d1/index/merged/record_index.csv \
-         $NIGHT/sc/done/DONE $NIGHT/sc/report/sc_table_A.csv $NIGHT/sc5/report/sc5_table_A.csv; do
+         $NIGHT/sc/done/DONE $NIGHT/sc/report/sc_table_A.csv $NIGHT/sc5/report/sc5_table_A.csv \
+         $NIGHT/sstop/done/DONE $NIGHT/sstop/report/ss_table.csv; do
   [ -f $f ] || { echo "== STOP: $f missing"; exit 2; }; done
 for c in KHk0p048_64 TGVk0p4_64; do for it in first later; do
   [ -f $NIGHT/d1/prep/$it/$c/prep/$c.csv ] || { echo "== STOP: D1's $it records of $c missing ($NIGHT/d1/prep/$it/$c)"; exit 2; }
@@ -73,7 +75,7 @@ done; done
 [ -d $NIGHT/j2r2/runs ] || { echo "== STOP: the ladder's runs missing ($NIGHT/j2r2/runs)"; exit 2; }
 sha256sum $CF/W/A-L1.npz $CF2/W/C-1.npz $CF2/W/C-2.npz $CF2/W/C-3.npz $CF2/W/C-5.npz $NIGHT/lin/lin_W.npz \
     $NIGHT/d1/index/merged/record_index.csv $NIGHT/sc/report/sc_table_A.csv $NIGHT/sc5/report/sc5_table_A.csv \
-    | tee $H/log/READ_SHA256_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt
+    $NIGHT/sstop/report/ss_table.csv | tee $H/log/READ_SHA256_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt
 ( cd $IL2_ROOT && sha256sum -c --quiet $CS16_RUN/INPUTS_SHA256.txt ) || { echo "== STOP: staged inputs sha"; exit 2; }
 . $R2/il2_env.sh
 unset NOF_G10_ROWS FOC_LASTFIELD LTJ_DUMP LTJ_MON CS_SPIN_OVERRIDE CS_PROBE LTJ_CASE_ROOT G10P_PRICE_ROOT HL_PRICE_TABLE
