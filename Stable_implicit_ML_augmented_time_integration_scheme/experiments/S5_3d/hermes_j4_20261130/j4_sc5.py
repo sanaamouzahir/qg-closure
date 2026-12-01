@@ -30,7 +30,9 @@ call timed alone on the card (j4_taskp.med); done/sc5_timing.json.
 Gating check 1 (before any run, CPU subprocess): the child's map == j4_cf.apply_direct with the same file on 18 stored
 records (3 per tercile, fit set and H set) to 1e-12, for C-5 and C-3; done/sc5_check1.json.
 Smoke: S-cheap's two identity pairs unchanged, then K1 and K2 (TGVk0p2_64 N 156) and K1 (KHr_64 N 271), three steps,
---check-fires.  Gating check 2: the tercile of every K1 smoke fire == the tercile of every stored record of that rung.
+--check-fires.  Gating check 2 (TO_LANE_045 section 2): at every K1 smoke fire the tercile used == j4_cf._tercile of
+the c42 written for that fire, and that c42 lies inside the range of the stored records of that rung widened by 0.03.
+c42 is formed once per FIRE (not cached per attempt: MANIFEST_Sc5.md says why).
 Tables: S-gate's two tables with K1, K2 beside C2 (read from S-cheap's table) and G1, G2 (read from S-gate's table when
 S-gate is done), the fires per tercile of every K1 run.  Writes only NIGHT/<sub> (sc5 / sc5_smoke).
     python j4_sc5.py run --stencil C-5|C-3 --cf2 CF2DIR --case C --N n --arm LIN_ALT_g0.4 --exit on --out-root O
@@ -74,6 +76,10 @@ SMOKE_RUNS5 = [list(SC.SMOKE_RUNS_SG[0]),                # S-cheap's two identit
                [("K1", dict(aid="K1"), SMOKE_K0), ("K2", dict(aid="K2"), SMOKE_K0), ("K1_KHr", dict(aid="K1"), SMOKE_K1)]]
 CHECK1_TOL, CHECK1_N = 1e-12, 3
 ND_TOL, W_TOL = 1e-12, 1e-9
+C42_WIDEN = 0.03                                         # check 2: the stored c42 range of a rung, widened on each side
+TERCILE2_NOTE = ("tercile 2 is the large steps (acoustic CFL above 10^0.0960 = 1.247: Taylor-Green N <= 147, KHr_64 N <= "
+                 "197); on the 28 rungs it holds one whole rung (KHr_64 N 192) and parts of two (TGVk0p2_64 N 147: 4 of 45 "
+                 "records; KHk0p0336_64 N 192: 18 of 61), so S-c5 measures the weight sets of terciles 0 and 1 almost alone")
 CFL_POINTWISE, CFL_REDUCTIONS = 31, 1                    # counted in cfl_ops() below
 CFL_RULE = ("the CFL of one fire = %d single-field pointwise operations (v2_unroll.axis_speeds_j: 3 div; 9 for p; 4 for "
             "c; 3 abs + 3 add; the sum over the axes: 3 x (mul, div, add)) + %d max reduction over one field (n / 5 "
@@ -540,23 +546,36 @@ def rung_records(dirs, case, N):
     return out
 
 
+def c42_range(rec):
+    """the stored c42 range of a rung widened by C42_WIDEN on each side (None: no stored record)"""
+    if rec.get("c42_min") is None:
+        return None
+    return [rec["c42_min"] - C42_WIDEN, rec["c42_max"] + C42_WIDEN]
+
+
 def smoke_plan_check(dirs):
-    """a K1 smoke rung whose stored records are not all one tercile is refused.  -> (ok, {run key: rung_records})"""
+    """the stored records of every smoke rung (n per tercile, c42 range, w).  A smoke rung with NO stored record is
+    refused (check 2 needs its c42 range and its w); records in two terciles are accepted (TO_LANE_045).
+    -> (ok, {run key: rung_records})"""
     recs, ok = {}, True
     for key, kw, (case, N) in SMOKE_RUNS5[1]:
         r = rung_records(dirs, case, N)
+        r["c42_range_widened"] = c42_range(r)
         recs[key] = r
-        if ARM_K[kw["aid"]][1] == "C-5" and r["tercile"] is None:
+        if not r["n_records"]:
             ok = False
-            say("REFUSED: the stored records of %s N %d are not all one tercile (n per tercile %s)" % (case, N, r["n_per_tercile"]))
+            say("REFUSED: %s N %d has no stored record (no c42 range, no w to check against)" % (case, N))
     return ok, recs
 
 
 # ================================================================================================ gating check 2
 def check2_run(tercile_arm, fires, rec):
     """one smoke run: its fire log (rows of sc5_fires.csv) against the stored records of its rung"""
+    rg = c42_range(rec)
     out = dict(fires=(len(fires) if fires is not None else None), fires_per_tercile=None, ok=True, problems=[],
-               records_tercile=rec.get("tercile"), records_n=rec.get("n_records"), records_per_tercile=rec.get("n_per_tercile"))
+               records_tercile=rec.get("tercile"), records_n=rec.get("n_records"), records_per_tercile=rec.get("n_per_tercile"),
+               records_c42_range=[rec.get("c42_min"), rec.get("c42_max")], c42_range_widened=rg, c42_widen=C42_WIDEN,
+               fires_c42_range=None)
     if fires is None:
         out.update(ok=False, verdict="no sc5_fires.csv", problems=["no sc5_fires.csv"])
         return out
@@ -576,16 +595,30 @@ def check2_run(tercile_arm, fires, rec):
             wd = math.nan
         if not wd <= W_TOL:
             out["problems"].append("fire %s: w used differs from the record's w by %s relative (limit %g)" % (i, wd, W_TOL))
-        if tercile_arm and (rec.get("tercile") is None or int(f["tercile"]) != rec["tercile"]):
-            out["problems"].append("fire %s: tercile %s picked, the stored records of the rung are in tercile %s (c42 %s)" % (
-                i, f["tercile"], rec.get("tercile"), f.get("c42")))
+        if tercile_arm:
+            try:
+                c42 = float(f["c42"])
+            except (KeyError, TypeError, ValueError):
+                c42 = math.nan
+            if not math.isfinite(c42):
+                out["problems"].append("fire %s: no c42 written" % i)
+                continue
+            if int(f["tercile"]) != tercile(c42):        # (a) j4_cf._tercile(EDGES, 2)'s rule on the logged c42
+                out["problems"].append("fire %s: tercile %s used, the tercile of its c42 %r is %d" % (
+                    i, f["tercile"], c42, tercile(c42)))
+            if rg is None or not rg[0] <= c42 <= rg[1]:  # (b) inside the stored range of the rung, widened
+                out["problems"].append("fire %s: c42 %r outside the stored range of the rung widened by %g (%s)" % (
+                    i, c42, C42_WIDEN, rg))
+    if tercile_arm and fires:
+        cs = [float(f["c42"]) for f in fires if f.get("c42") not in (None, "")]
+        out["fires_c42_range"] = [min(cs), max(cs)] if cs else None
     out["ok"] = not out["problems"]
     if not tercile_arm:
         out["verdict"] = "no tercile choice (C-3); nd and w checks %s" % ("held" if out["ok"] else "NOT held")
     elif not fires:
         out["verdict"] = "check 2 not exercised on this rung (0 fires)"
     else:
-        out["verdict"] = "match" if out["ok"] else "MISMATCH"
+        out["verdict"] = "pass" if out["ok"] else "FAIL"
     return out
 
 
@@ -609,7 +642,11 @@ def check2(sm, recs):
         ok = ok and x["ok"]
     if k1_fired == 0:
         ok = False
-    return dict(ok=bool(ok), k1_smoke_runs_that_fired=k1_fired, runs=rows, nd_tol=ND_TOL, w_tol=W_TOL,
+    return dict(ok=bool(ok), k1_smoke_runs_that_fired=k1_fired, runs=rows, nd_tol=ND_TOL, w_tol=W_TOL, c42_widen=C42_WIDEN,
+                rule="every K1 smoke fire: (a) the tercile used == j4_cf._tercile(EDGES, 2) of the c42 written for that fire; "
+                     "(b) that c42 inside [min, max] of the stored records' c42 of the rung, widened by %g on each side; "
+                     "every K1 / K2 smoke fire: |nd - nd_check| / nd <= %g, w used == the record's w to %g" % (
+                         C42_WIDEN, ND_TOL, W_TOL),
                 note=("no K1 smoke run fired: the tercile choice was not exercised: STOP" if k1_fired == 0 else None))
 
 
@@ -688,6 +725,10 @@ def timing(a):
     info[SC.AL1] = dict(n_off=len(al1["offs"]), sha256=al1["sha256"], charge_per_fire=SC.charge_of(len(al1["offs"])),
                         note="reference: S-cheap's roll form (j4_taskp.roll_fn), not run in this job")
     out = dict(seconds=T, ratio_to_N2={k: v / T["N2"] for k, v in T.items()}, stencils=info, form=FORM5,
+               t_K1_s=T["C-5"], t_K2_s=T["C-3"], t_K1_minus_K2_s=T["C-5"] - T["C-3"],
+               cfl_share=(T["C-5"] - T["C-3"]) / T["C-5"],
+               cfl_share_note="(t_K1 - t_K2) / t_K1: the part of K1's fire call that is the CFL scalar and the choice of "
+                              "the weight set (K2 = the same map without them); c42 is formed once per fire",
                device=str(jax.devices()[0]), state=dict(grid=64, gamma=gamma, dx=list(dx), h=h, c42=c42,
                                                         tercile=tercile(c42), valid="rho > 0, p > 0"),
                rule="median of 30 blocked calls after 5 warm-ups, alone on the card (j4_taskp.med); C-5 = ONE jitted call: "
@@ -904,6 +945,7 @@ def tables5(a, H):
     shas = lambda p, ok: dict(file=p, sha256=(SC.sha256(p) if ok and os.path.exists(p) else None))      # noqa: E731
     J.wjson(os.path.join(rep, "sc5_status.json"), dict(
         failed=bad, runs=n_own, rule="exit rule ON on every row", arms=labels, read_rows_missing=miss,
+        tercile2_note=TERCILE2_NOTE,
         s_gate_absent=sg_absent, fire_count_checks_failed=fc_bad,
         tercile_rows_without_fire_log=[("%s N %s" % (r["case"], r["N"])) for r in tc if r["fires_total"] is None],
         columns=dict(SC.COLUMNS, r_C_vs_AA1="C / C of the ladder's Anderson depth 1 (exit rule on) on the same rung; "
@@ -980,8 +1022,8 @@ def main(argv=None):
     ok, recs = smoke_plan_check(dirs)
     J.wjson(os.path.join(H, "done", "sc5_smoke_rungs.json"), dict(ok=ok, rungs=recs, prep_folders=dirs))
     if not ok:
-        J.wjson(os.path.join(H, "done", "smoke_FAILED.json"), dict(ok=False, why="a K1 smoke rung whose stored records are "
-                                                                   "not all one tercile", rungs=recs))
+        J.wjson(os.path.join(H, "done", "smoke_FAILED.json"), dict(ok=False, why="a smoke rung with no stored record",
+                                                                   rungs=recs))
         return 5
     if not check1_step(a, H):
         say("STOP: gating check 1 not held (done/sc5_check1.json, log/sc5_check1.log): no run")

@@ -8,9 +8,11 @@ module is imported, as in the solver).  The numbers are the spec's; the run orde
  (4) the plan: 56 runs, K1 then K2, LIN_ALT_g0.4, exit on, this file's child, under sc5/; the smoke list; KHr_64 N 271
  (5) S-cheap's and S-gate's plans unchanged after this job's plan (globals restored, also after an exception)
  (6) the sha256 guards and the edge guard of fit_info.json (exit 2); the file format refusals; the output-folder guard
- (7) gating check 2 on synthetic fire logs and synthetic prep csvs (match, mismatch, mixed rung refused, zero fires)
+ (7) gating check 2 (TO_LANE_045) on synthetic fire logs and prep csvs: c42 in the widened stored range and tercile ==
+     the tercile of that c42 pass; out of range stops; tercile / c42 inconsistent stops; mixed rung accepted; zero fires
  (8) 'tables' end to end on a synthetic night (C2 from a synthetic S-cheap table, G1 / G2 present and absent)
- (9) the real prep csvs: TGVk0p2_64 N 156 all tercile 1, KHr_64 N 271 all tercile 0 (skipped when absent)
+ (9) the real prep csvs: TGVk0p2_64 N 156 all tercile 1, KHr_64 N 271 all tercile 0, each smoke rung's c42 range
+     widened by 0.03 (skipped when absent)
 Real files: $SC5_CF2 (CF2's folder: W/C-5.npz, W/C-3.npz, fit_info.json) or the laptop copy HERMES_Sc5_facts_20261201.
     python -B test_j4_sc5.py"""
 import json
@@ -275,21 +277,35 @@ def test_check2(root):
         expect_exit(lambda sealed=sealed: S5.rung_records([p1, p2], sealed, 156), None, "a sealed case")
     ok, recs = S5.smoke_plan_check([p1, p2])
     assert ok and sorted(recs) == ["K1", "K1_KHr", "K2"] and recs["K1"]["tercile"] == 1 and recs["K1_KHr"]["tercile"] == 0
-    # a mixed rung is refused at plan time
+    assert S5.C42_WIDEN == 0.03 and np.allclose(recs["K1"]["c42_range_widened"], [0.024, 0.0997], atol=1e-12)
+    assert np.allclose(recs["K1_KHr"]["c42_range_widened"], [-0.0837, -0.0002], atol=1e-12)
+    # a mixed rung is ACCEPTED (TO_LANE_045): n per tercile reported, no one tercile, the range spans the edge
     pm = os.path.join(root, "src_mixed", "prep")
     write_prep(pm, "TGVk0p2_64", [(156, "fit", 0.054)])
     write_prep(pm, "KHr_64", [(271, "fit", -0.05), (271, "fit", 0.02)])
     S5._PREP.clear()
     okm, recm = S5.smoke_plan_check([pm])
-    assert not okm and recm["K1_KHr"]["tercile"] is None and recm["K1_KHr"]["n_per_tercile"] == [1, 1, 0]
+    assert okm and recm["K1_KHr"]["tercile"] is None and recm["K1_KHr"]["n_per_tercile"] == [1, 1, 0]
+    assert np.allclose(recm["K1_KHr"]["c42_range_widened"], [-0.08, 0.05], atol=1e-12)
     S5._PREP.clear()
     assert not S5.smoke_plan_check([os.path.join(root, "nowhere")])[0]                    # no record at all: refused
     S5._PREP.clear()
-    # one run
-    x = S5.check2_run(True, [fire(1, 1), fire(2, 1)], recs["K1"])
-    assert x["ok"] and x["verdict"] == "match" and x["fires_per_tercile"] == [0, 2, 0] and x["records_tercile"] == 1
-    x = S5.check2_run(True, [fire(1, 1), fire(2, 2, c42=0.097)], recs["K1"])
-    assert not x["ok"] and x["verdict"] == "MISMATCH" and len(x["problems"]) == 1 and "tercile 2 picked" in x["problems"][0]
+    # one run: (a) tercile == the tercile of the fire's own c42, (b) c42 inside the stored range widened by 0.03
+    x = S5.check2_run(True, [fire(1, 1), fire(2, 1, c42=0.03)], recs["K1"])
+    assert x["ok"] and x["verdict"] == "pass" and x["fires_per_tercile"] == [0, 2, 0] and x["records_tercile"] == 1
+    assert x["fires_c42_range"] == [0.03, 0.05] and x["records_c42_range"] == [0.054, 0.0697] and x["c42_widen"] == 0.03
+    assert S5.check2_run(True, [fire(1, 1, c42=0.0241), fire(2, 2, c42=0.0996)], recs["K1"])["ok"]   # both ends, two terciles
+    x = S5.check2_run(True, [fire(1, 1), fire(2, 2, c42=0.11)], recs["K1"])               # tercile right, c42 out of range
+    assert not x["ok"] and x["verdict"] == "FAIL" and len(x["problems"]) == 1 and "outside the stored range" in x["problems"][0]
+    assert not S5.check2_run(True, [fire(1, 1, c42=0.0239)], recs["K1"])["ok"]            # just below the widened range
+    x = S5.check2_run(True, [fire(1, 2, c42=0.05)], recs["K1"])                           # c42 in range, another tercile used
+    assert not x["ok"] and len(x["problems"]) == 1 and "the tercile of its c42" in x["problems"][0]
+    x = S5.check2_run(True, [fire(1, 0, c42=0.2)], recs["K1"])                            # both rules broken
+    assert not x["ok"] and len(x["problems"]) == 2
+    x = S5.check2_run(True, [dict(fire(1, 1), c42="")], recs["K1"])                       # no c42 written
+    assert not x["ok"] and "no c42 written" in x["problems"][0]
+    x = S5.check2_run(True, [fire(1, 0, c42=-0.04), fire(2, 1, c42=0.02)], recm["K1_KHr"])   # a mixed rung: both weight sets pass
+    assert x["ok"] and x["verdict"] == "pass" and x["fires_per_tercile"] == [1, 1, 0] and x["records_per_tercile"] == [1, 1, 0]
     x = S5.check2_run(True, [], recs["K1"])
     assert x["ok"] and x["verdict"] == "check 2 not exercised on this rung (0 fires)" and x["fires"] == 0
     x = S5.check2_run(True, None, recs["K1"])
@@ -304,7 +320,7 @@ def test_check2(root):
     x = S5.check2_run(False, [fire(1, 0)], recs["K2"])    # C-3: no tercile choice, nd and w still gate
     assert x["ok"] and x["verdict"].startswith("no tercile choice")
     assert not S5.check2_run(False, [fire(1, 0, dev=1e-9)], recs["K2"])["ok"]
-    assert not S5.check2_run(True, [fire(1, 1)], recm["K1_KHr"])["ok"]                     # records in two terciles
+    assert not S5.check2_run(True, [fire(1, 1, c42=0.06)], recm["K1_KHr"])["ok"]           # outside the mixed rung's range
 
     def sm_of(logs, cnt=None):
         runs = [dict(run="hn_ONE_g0.5", case="TGVk0p2_64", N=156, sc=None, dir="x", lin_cnt=dict(fires=3))]
@@ -320,25 +336,28 @@ def test_check2(root):
     sm_of.n = 0
     c = S5.check2(sm_of(dict(K1=[fire(1, 1), fire(2, 1)], K2=[fire(1, 0)], K1_KHr=[])), recs)
     assert c["ok"] and c["k1_smoke_runs_that_fired"] == 1 and [x["run"] for x in c["runs"]] == ["K1", "K2", "K1_KHr"]
-    assert [x["verdict"] for x in c["runs"]][0::2] == ["match", "check 2 not exercised on this rung (0 fires)"]
+    assert [x["verdict"] for x in c["runs"]][0::2] == ["pass", "check 2 not exercised on this rung (0 fires)"]
+    assert c["c42_widen"] == 0.03 and "widened by 0.03" in c["rule"]
     assert all(x["rule"] == "exit rule ON" and x["mode"] == "ALT" and x["gate"] == 0.4 for x in c["runs"])
     back = S5.read_fires(os.path.join(root, "c2_0", "K1", "sc5_fires.csv"))
     assert list(back[0]) == list(S5.FIRE_COLS) and float(back[0]["nd_rel_dev"]) == 1e-15 and back[1]["tercile"] == "1"
     c = S5.check2(sm_of(dict(K1=[], K2=[fire(1, 0)], K1_KHr=[])), recs)
     assert not c["ok"] and c["k1_smoke_runs_that_fired"] == 0 and c["note"].startswith("no K1 smoke run fired")
     c = S5.check2(sm_of(dict(K1=[], K2=[], K1_KHr=[fire(1, 0, c42=-0.04)])), recs)
-    assert c["ok"] and c["runs"][2]["verdict"] == "match"
-    c = S5.check2(sm_of(dict(K1=[fire(1, 1)], K2=[], K1_KHr=[fire(1, 1)])), recs)
-    assert not c["ok"] and c["runs"][2]["verdict"] == "MISMATCH" and c["runs"][0]["ok"]
+    assert c["ok"] and c["runs"][2]["verdict"] == "pass"
+    c = S5.check2(sm_of(dict(K1=[fire(1, 1)], K2=[], K1_KHr=[fire(1, 1)])), recs)        # c42 0.05 on KHr_64 N 271: out of range
+    assert not c["ok"] and c["runs"][2]["verdict"] == "FAIL" and c["runs"][0]["ok"]
     c = S5.check2(sm_of(dict(K1=[fire(1, 1)], K2=[], K1_KHr=None)), recs)
     assert not c["ok"] and c["runs"][2]["verdict"] == "no sc5_fires.csv"
     c = S5.check2(sm_of(dict(K1=[fire(1, 1)], K2=[], K1_KHr=[]), cnt=dict(K1=2)), recs)
     assert not c["ok"] and "hn_inloop's counter says 2" in c["runs"][0]["problems"][0]
-    print("ok (7) gating check 2: the stored records of a rung from the prep csvs of two sources (n per tercile, the one "
-          "tercile, w0..w4), a sealed case never read, a smoke rung with records in two terciles (or none) refused at plan "
-          "time; per smoke fire: tercile picked == the records' (match / MISMATCH), |nd - nd_check| / nd <= 1e-12, w used "
-          "== the record's w to 1e-9; 0 fires = 'not exercised', not a stop; no K1 smoke run fired = stop; a missing fire "
-          "log or a fire log that disagrees with hn_inloop's counter = stop")
+    print("ok (7) gating check 2 (TO_LANE_045): the stored records of a rung from the prep csvs of two sources (n per "
+          "tercile, c42 range, w0..w4), a sealed case never read, a smoke rung with no stored record refused, a rung with "
+          "records in two terciles ACCEPTED; per K1 smoke fire: tercile used == j4_cf._tercile of its own c42 AND c42 "
+          "inside the stored range widened by 0.03 -> pass (also at both ends of the widened range and across an edge); "
+          "c42 out of range -> stop; tercile inconsistent with c42 -> stop; no c42 written -> stop; |nd - nd_check| / nd "
+          "<= 1e-12 and w used == the record's w to 1e-9 as before; 0 fires = 'not exercised', not a stop; no K1 smoke "
+          "run fired = stop; a missing fire log or one that disagrees with hn_inloop's counter = stop")
 
 
 # ------------------------------------------------------------------------------------------------ (8)
@@ -427,6 +446,7 @@ def test_tables(root):
     assert st["s_cheap_table"]["sha256"] == SC.sha256(sc_src) and st["s_cheap_table"]["rows_found"] == 2
     assert st["s_gate_table"]["sha256"] == SC.sha256(sg_src) and st["s_gate_table"]["rows_found"] == 2
     assert st["cf2_info"]["sha256"] and st["rule"] == "exit rule ON on every row" and "ceil(31 / 5) = 7 axpy" in st["charge_rule"]
+    assert st["tercile2_note"] == S5.TERCILE2_NOTE and "KHr_64 N 192" in st["tercile2_note"] and "4 of 45" in st["tercile2_note"]
     fc = HI._rcsv(os.path.join(rep, "sc5_fire_counts.csv"))
     assert len(fc) == 28 * 5 and [r["arm_id"] for r in fc[:5]] == ["C2", "G1", "G2", "K1", "K2"]
     x = {r["arm_id"]: r for r in fc if (r["case"], r["N"]) == (R[0], str(R[1]))}
@@ -490,6 +510,11 @@ def test_real_prep():
     assert c["n_per_tercile"] == [0, 85, 0]              # N 215: the same tercile as TGVk0p2_64 N 156 (not a second one)
     ok, recs = S5.smoke_plan_check(dirs)
     assert ok and recs["K1"]["tercile"] == 1 and recs["K1_KHr"]["tercile"] == 0
+    ra, rb = recs["K1"]["c42_range_widened"], recs["K1_KHr"]["c42_range_widened"]
+    assert ra == [a["c42_min"] - 0.03, a["c42_max"] + 0.03] and rb == [b["c42_min"] - 0.03, b["c42_max"] + 0.03]
+    assert rb[1] < S5.EDGES[0] < ra[0] and ra[1] > S5.EDGES[1]     # KHr_64: inside tercile 0; TGVk0p2_64: crosses the upper edge
+    t2 = {k: S5.rung_records(dirs, *k)["n_per_tercile"] for k in (("KHr_64", 192), ("TGVk0p2_64", 147), ("KHk0p0336_64", 192))}
+    assert t2 == {("KHr_64", 192): [0, 0, 61], ("TGVk0p2_64", 147): [0, 41, 4], ("KHk0p0336_64", 192): [0, 43, 18]}, t2
     tab = {(r["case"], int(r["N"])): [int(r["n_t0"]), int(r["n_t1"]), int(r["n_t2"])]
            for r in HI._rcsv(os.path.join(f, "rung28.csv"))} if os.path.exists(os.path.join(f, "rung28.csv")) else {}
     n = 0
@@ -499,9 +524,11 @@ def test_real_prep():
             n += 1
     S5._PREP.clear()
     print("ok (9) real prep csvs (%s): TGVk0p2_64 N 156: 27 records, all tercile 1 (c42 %.4f to %.4f); KHr_64 N 271: 104 "
-          "records, all tercile 0 (c42 %.4f to %.4f); KHr_64 N 215: 85 records, all tercile 1; record w constant per rung; "
-          "n per tercile equal to rung28.csv on %d of the 28 rungs" % (f, a["c42_min"], a["c42_max"], b["c42_min"],
-                                                                         b["c42_max"], n))
+          "records, all tercile 0 (c42 %.4f to %.4f); check 2's ranges (stored range widened by 0.03): TGVk0p2_64 N 156 "
+          "[%.4f, %.4f], KHr_64 N 271 [%.4f, %.4f] (edges %.4f, %.4f); KHr_64 N 215: 85 records, all tercile 1; record w "
+          "constant per rung; tercile 2 on the 28 rungs: KHr_64 N 192 61 of 61, TGVk0p2_64 N 147 4 of 45, KHk0p0336_64 N "
+          "192 18 of 61; n per tercile equal to rung28.csv on %d of the 28 rungs" % (
+              f, a["c42_min"], a["c42_max"], b["c42_min"], b["c42_max"], ra[0], ra[1], rb[0], rb[1], S5.EDGES[0], S5.EDGES[1], n))
 
 
 # ------------------------------------------------------------------------------------------------ jax tests (LAST)
