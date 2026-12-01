@@ -379,6 +379,342 @@ def test_jax_maps(cf, f7, f19):
           % (dev7, l2, dev19))
 
 
+# ================================================================================================ S-gate (TO_LANE_042 section 3)
+# Additions; the tests above are unchanged.  No jax here (they run before the jax tests).
+#  (7) = a  S-cheap unchanged by the S-gate additions: ARMS, ARM, the 121 runs (ids computed here from the OLD arm list
+#           written out literally), the smoke list, the default --job
+#  (8) = b  the S-gate plan: 56 runs, G1 then G2, LIN_ALT_g0.3 / LIN_ALT_g0.2, exit on, A-L1, under sg/; its smoke
+#  (9) = c  the A-L1 sha guard (the expected prefix injected for a synthetic file)
+# (10) = d  fire counts on the REAL S-cheap runs copied to the laptop (skipped when the folder is absent) + a synthetic file
+# (11) = e  the S-gate table: C1 / C2 read from a synthetic S-cheap table, a missing row named, r_C_vs_AA1
+OLD_ARMS = (("C1", "A-L1", "ALT", "0.5", "on"), ("C5", "LIN5", "ALT", "0.5", "on"), ("C2", "A-L1", "ALT", "0.4", "on"),
+            ("C3", "A-L1", "ONE", "0.4", "on"), ("C4", "A-L1", "ALT", "0.5", "off"))
+OLD_SMOKE = [["hn_ONE_g0.5", "new_ONE_g0.5", "hn_ONE_g0.4", "new_ONE_g0.4", "C1"], ["C3", "C4", "C5", "C1_KHr"]]
+SG_C0 = ("TGVk0p2_64", 156)
+
+
+def old_tids():
+    out = []
+    for aid, st, mode, gate, ex in OLD_ARMS:
+        rungs = list(SC.SQ.SX4_RUNGS) if aid == "C5" else [(c, N) for c, Ns in HI.J2_CASES.items() for N in Ns]
+        out += ["%s_%s_%s_g%s_exit%s_%s_N%04d" % (aid, st.replace("-", ""), mode, gate.replace(".", "p"), ex, c, N)
+                for c, N in rungs]
+    return out
+
+
+def _nort(cmd):
+    """a child command without its attempt folder (it carries a time stamp)"""
+    return [x for i, x in enumerate(cmd) if cmd[i - 1] != "--out-root"]
+
+
+def scheap_state(a, H):
+    P = SC.plan(a, H)
+    return ([p[0] for p in P], [(p[1], p[2], p[3], _nort(p[4]), p[6]) for p in P],
+            [[k for k, _, _ in w] for w in SC.SMOKE_RUNS], [x[:5] for x in SC.ARMS], list(SC.ARM))
+
+
+def test_sg_scheap_unchanged(root):
+    a = types.SimpleNamespace(night=os.path.join(root, "night"), j2="j2r2", sq="sq", sc="sc", cf=None, cpus=16)
+    H = os.path.join(a.night, "sc")
+    s0 = scheap_state(a, H)
+    assert s0[0] == old_tids() and len(s0[0]) == 121 and s0[2] == OLD_SMOKE and s0[3] == list(OLD_ARMS)
+    assert s0[4] == ["C1", "C5", "C2", "C3", "C4"]
+    assert [SC.tag_of(x[0]) for x in OLD_ARMS] == ["C1_AL1_ALT_g0p5_exiton", "C5_LIN5_ALT_g0p5_exiton",
+                                                  "C2_AL1_ALT_g0p4_exiton", "C3_AL1_ONE_g0p4_exiton", "C4_AL1_ALT_g0p5_exitoff"]
+    try:
+        SC.set_job("sgate")                              # the S-gate lookup in place: S-cheap's plan is still S-cheap's
+        s1 = scheap_state(a, H)
+        assert s1[:4] == s0[:4] and s1[4] == s0[4] + ["G1", "G2"]
+        assert len(SC.plan_sg(a, os.path.join(a.night, "sg"))) == 56
+        assert scheap_state(a, H)[:4] == s0[:4] and SC.STENCILS == ("A-L1", "LIN5")      # nothing left swapped
+        try:
+            with SC._swapped(ARMS=()):
+                raise ValueError("x")
+        except ValueError:
+            pass
+        assert [x[:5] for x in SC.ARMS] == list(OLD_ARMS)
+    finally:
+        SC.set_job("scheap")
+    assert scheap_state(a, H) == s0
+    # the default job is S-cheap: 'tables' with no --job writes S-cheap's table under sc/ and nothing under sg/
+    n2 = os.path.join(root, "night_default")
+    assert SC.main(["tables", "--night", n2]) == 5       # no run there: all 121 rows failed, as before
+    assert os.path.exists(os.path.join(n2, "sc", "report", "sc_table_A.csv")) and not os.path.exists(os.path.join(n2, "sg"))
+    st = SC.J.rjson(os.path.join(n2, "sc", "report", "sc_status.json"))
+    assert st["runs"] == 121 and sorted(st["arms"]) == ["C1", "C2", "C3", "C4", "C5"] and list(SC.ARM) == s0[4]
+    print("ok (7) S-gate a: S-cheap unchanged: ARMS / ARM as before, plan = the 121 run ids of the old arm list (same "
+          "order, same commands) with and without the S-gate lookup, smoke list of 9 unchanged, default --job = scheap "
+          "(tables -> sc/report, 121 rows of this job, nothing under sg/)")
+
+
+def test_sg_plan(root):
+    a = types.SimpleNamespace(night=os.path.join(root, "night"), j2="j2r2", sq="sq", sc="sc", cf=None, cpus=16)
+    H = os.path.join(a.night, "sg")
+    try:
+        SC.set_job("sgate")
+        P = SC.plan_sg(a, H)
+        assert len(P) == 56 and len({p[0] for p in P}) == 56
+        assert [p[1] for p in P] == ["G1"] * 28 + ["G2"] * 28
+        assert [(p[2], p[3]) for p in P[:28]] == SC.RUNGS28 == [(p[2], p[3]) for p in P[28:]]
+        want = dict(G1=("A-L1", "LIN_ALT_g0.3", "on", "G1_AL1_ALT_g0p3_exiton"), G2=("A-L1", "LIN_ALT_g0.2", "on", "G2_AL1_ALT_g0p2_exiton"))
+        for tid, aid, c, N, cmd, env, base in P:
+            g = lambda k: cmd[cmd.index(k) + 1]          # noqa: E731
+            assert cmd[2].endswith("j4_sc.py") and cmd[3] == "run" and "--job" not in cmd and "--max-steps" not in cmd
+            assert (g("--stencil"), g("--arm"), g("--exit"), SC.tag_of(aid)) == want[aid] and (g("--case"), int(g("--N"))) == (c, N)
+            assert g("--cf") == os.path.join(a.night, "j4a", "cf") and tid == "%s_%s_N%04d" % (want[aid][3], c, N)
+            assert os.path.abspath(g("--out-root")).startswith(os.path.abspath(os.path.join(H, "runs", want[aid][3])))
+        assert SC.label_of("G1") == "G1 A-L1 ALT gate 0.3" and SC.label_of("G2") == "G2 A-L1 ALT gate 0.2"
+        # hn_inloop reads the gate from the arm name (run_one: arm.split('_'), float(gs[1:])); its gate at 0.3 / 0.2
+        for arm, gv in (("LIN_ALT_g0.3", 0.3), ("LIN_ALT_g0.2", 0.2)):
+            _, mode, gs = arm.split("_")
+            assert mode == "ALT" and float(gs[1:]) == gv
+            s = SC.StencilCorr(st_of(OFF7, "A-L1"), mode, float(gs[1:]), None)
+            assert not s.gate_open(1, 0.9) and s.gate_open(2, gv + 0.01) and not s.gate_open(2, gv - 0.01)
+            s.last_fire = 2
+            assert not s.gate_open(3, 0.9) and s.gate_open(4, 0.9)                         # ALT: not on two passes in a row
+        # smoke: S-cheap's two identity pairs (the same entries), then one run of G1 and of G2, all on TGVk0p2_64 N 156
+        keys = [[k for k, _, _ in w] for w in SC.SMOKE_RUNS_SG]
+        assert keys == [["hn_ONE_g0.5", "new_ONE_g0.5", "hn_ONE_g0.4", "new_ONE_g0.4"], ["G1", "G2"]]
+        assert all(x is y for x, y in zip(SC.SMOKE_RUNS_SG[0], SC.SMOKE_RUNS[0][:4]))
+        assert all(rung == SG_C0 for w in SC.SMOKE_RUNS_SG for _, _, rung in w)
+        assert all(ka in keys[0] and kb in keys[0] for _, ka, kb in SC.IDENTITIES)
+        for key, kw, (c, N) in SC.SMOKE_RUNS_SG[1]:
+            cmd, env, base = SC.cmd_of(a, H, c, N, max_steps=3, **kw)
+            assert cmd[cmd.index("--max-steps") + 1] == "3" and cmd[cmd.index("--arm") + 1] == want[key][1]
+            assert cmd[cmd.index("--stencil") + 1] == "A-L1" and os.path.abspath(base) == os.path.abspath(os.path.join(H, "smoke", want[key][3]))
+        # the price check: A-L1 only under sgate; S-cheap's still needs A-L1 and LIN5
+        os.makedirs(os.path.join(H, "done"), exist_ok=True)
+        sm = dict(runs=[dict(run="new_ONE_g0.5", case=SG_C0[0], N=156, C=50.0, sc=dict(stencil="LADDER"), dir="x"),
+                        dict(run="G1", case=SG_C0[0], N=156, C=50.0, sc=dict(stencil="A-L1"), dir="x"),
+                        dict(run="G2", case=SG_C0[0], N=156, C=51.0, sc=dict(stencil="A-L1"), dir="x")])
+        fp0 = SC.fire_price
+        try:
+            SC.fire_price = lambda row, H_, case, N, d, st: SC.apply_fire_price(row, row["fires"], 4.0, 0.3, 0.01, 0.77)
+            assert SC.price_check_sg(a, H, sm) is True and SC.STENCILS == ("A-L1", "LIN5")
+            pc = SC.J.rjson(os.path.join(H, "done", "sc_price_check.json"))
+            assert pc["ok"] and [x["run"] for x in pc["rows"]] == ["G1", "G2"]
+            assert SC.price_check(a, H, sm) is False                                       # S-cheap's rule: LIN5 missing
+            assert SC.price_check_sg(a, H, dict(runs=sm["runs"][:1])) is False              # no A-L1 run priced
+        finally:
+            SC.fire_price = fp0
+        assert not SC._opt_given(["all", "--night", "x", "--job", "sgate"], "--sub")
+        assert SC._opt_given(["all", "--sub", "sg_smoke", "--job", "sgate"], "--sub") and SC._opt_given(["all", "--sub=sg2"], "--sub")
+    finally:
+        SC.set_job("scheap")
+    print("ok (8) S-gate b: plan 56 runs, G1 (28 rungs) then G2, hn_inloop arms LIN_ALT_g0.3 / LIN_ALT_g0.2, exit rule on, "
+          "stencil A-L1, this file's child, outputs under sg/runs/G1_AL1_ALT_g0p3_exiton and G2_AL1_ALT_g0p2_exiton; the "
+          "gate value read from the arm name opens at 0.3 / 0.2 (ALT); smoke = S-cheap's two identity pairs + G1 + G2 on "
+          "TGVk0p2_64 N 156; price check requires A-L1 only (S-cheap's still A-L1 and LIN5)")
+
+
+def test_sg_sha(root, cf):
+    a = types.SimpleNamespace(night=os.path.join(root, "night"), cf=cf)
+    H = os.path.join(a.night, "sg")
+    os.makedirs(os.path.join(H, "done"), exist_ok=True)
+    real = SC.sha256(os.path.join(cf, "W", "A-L1.npz"))
+    assert SC.AL1_SHA_PREFIX == "084780b8" and not real.startswith(SC.AL1_SHA_PREFIX)
+    for fn in (SC.al1_guard, lambda a_: SC.stencils_sg(a_, H)):
+        try:
+            fn(a)
+            raise AssertionError("an A-L1 file with another sha256 was accepted under sgate")
+        except SystemExit as ex:
+            assert ex.code == 2
+    assert not os.path.exists(os.path.join(H, "done", "sc_stencils.json"))                # refused before anything is recorded
+    try:
+        fn(types.SimpleNamespace(night=a.night, cf=os.path.join(root, "cf_absent")))
+        raise AssertionError("a missing A-L1 file was accepted under sgate")
+    except SystemExit as ex:
+        assert ex.code == 2
+    p0 = SC.AL1_SHA_PREFIX
+    try:
+        SC.AL1_SHA_PREFIX = real[:8]                     # the test's file made the expected one
+        assert SC.al1_guard(a) == real
+        rec = SC.stencils_sg(a, H)
+        assert sorted(rec) == ["A-L1", "LIN5", "ladder_lin_W"] and rec["A-L1"]["sha256"] == real
+        assert SC.J.rjson(os.path.join(H, "done", "sc_stencils.json"))["LIN5"]["n_off"] == 19
+    finally:
+        SC.AL1_SHA_PREFIX = p0
+    Hc = os.path.join(a.night, "sc_c")
+    os.makedirs(os.path.join(Hc, "done"))
+    assert SC.stencils(a, Hc)["A-L1"]["sha256"] == real                                  # S-cheap: no guard
+    print("ok (9) S-gate c: an A-L1 file whose sha256 does not start 084780b8 (or a missing file) is refused under sgate, "
+          "exit 2, before anything is recorded; with the expected prefix injected the file is accepted and A-L1, LIN5, "
+          "lin_W are recorded as in S-cheap; S-cheap's own stencils() has no such guard (unchanged)")
+
+
+def write_passes(d, rows):
+    os.makedirs(d, exist_ok=True)
+    JC.write_csv(os.path.join(d, "passes.csv"), [dict(step=s, solve=v, kind=kind, k=k, net_on=on, act=act, reject=rj)
+                                                 for s, v, kind, k, on, act, rj in rows])
+
+
+def fake_run(night, sub, tag, case, N):
+    import hl_driver as D
+    return D.run_folder(os.path.join(night, sub, "runs", tag, "a1_0_1"), HI.ARM, case, N)
+
+
+SYN_PASSES = [
+    (0, 0, "full", 0, 0, "", ""), (0, 0, "full", 1, 0, "", ""), (0, 0, "full", 2, 0, "stop", ""),            # no fire, accepted
+    (1, 0, "full", 0, 0, "", ""), (1, 0, "full", 2, 1, "", ""), (1, 0, "full", 3, 0, "stop", ""),             # 1 fire, accepted
+    (2, 0, "full", 4, 1, "reject", "pass_budget"), (2, 0, "full", 2, 1, "", ""), (2, 0, "full", 3, 0, "", ""),  # 2, rejected (rows out of order)
+    (2, 0, "piece", 0, 0, "", ""), (2, 0, "piece", 1, 1, "stop", ""), (2, 1, "piece", 1, 0, "stop", ""),      # pieces: one fire
+    (3, 0, "full", 2, 1, "", ""), (3, 0, "full", 4, 1, "", ""), (3, 0, "full", 6, 1, "", ""), (3, 0, "full", 8, 1, "", ""),
+    (3, 0, "full", 10, 1, "", ""), (3, 0, "full", 12, 1, "reject", "rate_gt1"),                                # 6 fires, rejected
+    (4, 0, "full", 1, 0, "reject", "rate_gt1"),                                                              # no fire, rejected
+    (5, 0, "full", 2, 1, "", ""), (5, 0, "full", 4, 1, "", ""), (5, 0, "full", 6, 1, "stop", ""),              # 3 fires, accepted
+    (5, 1, "full", 0, 0, "", ""), (5, 1, "full", 1, 0, "", "")]                                               # a second attempt, cut short
+
+
+def test_sg_fire_counts(root):
+    # ---- synthetic file: every branch of the count
+    night = os.path.join(root, "night_fc")
+    a = types.SimpleNamespace(night=night, j2="j2r2", sq="sq", sc="sc", cf=None)
+    H = os.path.join(night, "sg")
+    try:
+        SC.set_job("sgate")
+        d = fake_run(night, "sg", SC.tag_of("G1"), "KHr_64", 215)
+        write_passes(d, SYN_PASSES)
+        c = SC.fire_counts(os.path.join(d, "passes.csv"))
+        assert [c["attempts_" + b] for b in SC.FC_BINS] == [3, 1, 1, 1, 0, 1] and c["attempts_total"] == 7
+        assert [c["rejected_" + b] for b in SC.FC_BINS] == [1, 0, 1, 0, 0, 1] and c["rejected_total"] == 3
+        assert (c["rejected_pass_budget"], c["rejected_rate_gt1"], c["rejected_other_reason"]) == (1, 2, 0)
+        assert (c["fires_full"], c["fires_pieces"], c["attempts_last_act_other"]) == (12, 1, 1)
+        t = dict(fires=13.0, rejected_after_fire=2.0, steps=7.0, full_steps_accepted=4.0, steps_fell_back=3.0)
+        r = SC.fire_count_row(a, H, "G1", "KHr_64", 215, t)
+        assert r["fc_ok"] is True and r["fc_status"] is None and r["rejected_f1plus"] == 2 and r["gate"] == "0.3"
+        assert r["source"] == os.path.join(d, "passes.csv") and list(r) == list(SC.FC_COLS)
+        r = SC.fire_count_row(a, H, "G1", "KHr_64", 215, dict(t, fires=12.0, steps=None))
+        assert r["fc_ok"] is False and r["fc_fires_ok"] is False and r["fc_steps_ok"] is None and r["fc_redone_ok"] is True
+        assert "fc_fires_ok FAILED" in r["fc_status"] and "fc_steps_ok not checked" in r["fc_status"]
+        r = SC.fire_count_row(a, H, "G1", "KHr_64", 215, None)
+        assert r["fc_ok"] is False and r["fc_status"] == "no table row to check against" and r["attempts_total"] == 7
+        r = SC.fire_count_row(a, H, "G2", "KHr_64", 215, t)                                # no run folder
+        assert r["fc_ok"] is False and r["fc_status"] == "no passes.csv" and r["attempts_total"] is None
+        d1 = fake_run(night, "sc", SC.tag_of("C1"), "KHr_64", 215)                         # C1: under S-cheap's folder
+        write_passes(d1, SYN_PASSES[:6])
+        r = SC.fire_count_row(a, H, "C1", "KHr_64", 215, dict(fires=1.0, rejected_after_fire=0.0, steps=2.0,
+                                                               full_steps_accepted=2.0, steps_fell_back=0.0))
+        assert r["fc_ok"] is True and r["source"] == os.path.join(d1, "passes.csv") and r["gate"] == "0.5" and r["attempts_f1"] == 1
+    finally:
+        SC.set_job("scheap")
+    msg = ("ok (10) S-gate d: fire counts, synthetic passes.csv: attempts and rejections by number of fires (0..4, 5+), "
+           "the last pass = largest k, reject reasons, fires in pieces, an attempt cut short, the five checks against "
+           "the table row (held / failed / not checked), C1 located under S-cheap's folder and G1 under this job's")
+    # ---- the real S-cheap runs copied to the laptop (FROM_LANE_043)
+    R = next((p for p in (os.environ.get("SG_FC_ROOT"), "/mnt/c/Users/mouza/Downloads/solver_job_results_20261130/Scheap_31126327",
+                          r"C:\Users\mouza\Downloads\solver_job_results_20261130\Scheap_31126327")
+              if p and os.path.isdir(os.path.join(p, "passes_KHk0p0336", "sc", "runs"))), None)
+    if R is None or not os.path.exists(os.path.join(R, "sc_table_A.csv")) or not os.path.exists(
+            os.path.join(R, "passes_KHk0p0336", "rej.csv")):
+        print(msg + "; REAL data: SKIPPED (the laptop copy passes_KHk0p0336 of S-cheap 31126327 is not on this machine)")
+        return
+    case = "KHk0p0336_64"
+    a = types.SimpleNamespace(night=os.path.join(R, "passes_KHk0p0336"), j2="j2r2", sq="sq", sc="sc", cf=None)
+    H = os.path.join(a.night, "sg")                       # never written
+    T = {(r["arm_id"], int(float(r["N"]))): {k: SC._num(v) for k, v in r.items()}
+         for r in HI._rcsv(os.path.join(R, "sc_table_A.csv")) if r.get("arm_id") in SC.SG_READ and r["case"] == case}
+    rej = HI._rcsv(os.path.join(a.night, "rej.csv"))
+    lab = dict(C1="C1 A-L1 ALT 0.5", C2="C2 A-L1 ALT 0.4")
+    want = {("C1", 192): (329, 66), ("C1", 203): (334, 68), ("C1", 215): (278, 19),                 # FROM_LANE_043's table
+            ("C2", 192): (344, 65), ("C2", 203): (397, 45), ("C2", 215): (393, 22)}
+    seen = []
+    for (aid, N), (fires, rjf) in sorted(want.items()):
+        r = SC.fire_count_row(a, H, aid, case, N, T[(aid, N)])
+        assert r["fc_ok"] is True and all(r[k] is True for k in SC.FC_CHECKS), (aid, N, r["fc_status"])
+        assert r["fires_full"] == fires and r["fires_pieces"] == 0 and r["rejected_f1plus"] == rjf == r["rejected_total"]
+        assert r["rejected_f0"] == 0 and r["rejected_f1"] == 0                              # no rejected attempt with < 2 fires
+        assert r["rejected_pass_budget"] + r["rejected_rate_gt1"] == r["rejected_total"] and r["rejected_other_reason"] == 0
+        assert sum(r["attempts_" + b] for b in SC.FC_BINS) == r["attempts_total"] == int(T[(aid, N)]["steps"])
+        assert r["attempts_total"] != int(T[(aid, N)]["steps"]) + r["rejected_total"]       # the other identity does NOT hold
+        mine = [x for x in rej if x["run"] == lab[aid] and int(float(x["N"])) == N]         # one row per attempt that fired
+        for i, b in enumerate(SC.FC_BINS[1:], 1):
+            n = [x for x in mine if min(int(float(x["n_fires"])), 5) == i]
+            assert r["attempts_" + b] == len(n) and r["rejected_" + b] == sum(1 for x in n if int(float(x["accepted"])) == 0), (aid, N, b)
+        assert r["attempts_f0"] == r["attempts_total"] - len(mine)
+        assert sum(int(float(x["n_fires"])) for x in mine) == fires
+        assert r["rejected_pass_budget"] == int(T[(aid, N)]["rejected_pass_budget"]) and r["rejected_rate_gt1"] == int(T[(aid, N)]["rejected_rate_gt1"])
+        seen.append("%s N %d: attempts %d = %s, rejected %d = %s" % (
+            aid, N, r["attempts_total"], "/".join(str(r["attempts_" + b]) for b in SC.FC_BINS), r["rejected_total"],
+            "/".join(str(r["rejected_" + b]) for b in SC.FC_BINS)))
+    print(msg + "; REAL data (%s, KHk0p0336_64, exit rule ON; attempts and rejected by 0/1/2/3/4/5+ fires): %s; equal per "
+          "bin to rej.csv, fires and rejected-after-fire equal to FROM_LANE_043 and to sc_table_A.csv (five checks held on "
+          "all six runs; attempts = steps, NOT steps + rejected)" % (os.path.join(R, "passes_KHk0p0336"), "; ".join(seen)))
+
+
+def test_sg_table(root):
+    night = os.path.join(root, "night_sg")
+    import hl_driver as D
+    for arm, C in (("HERM", 200.0), ("AA1", 100.0)):     # one rung of the ladder, exit rule on
+        d = D.run_folder(os.path.join(night, "j2r2", "runs", HI.tag_of(arm, "on"), "a1_0_1"), HI.ARM, "KHr_64", 215)
+        os.makedirs(os.path.join(d, "hl_records"))
+        os.makedirs(os.path.join(d, "hl_records_v2"))
+        open(os.path.join(d, "hl_records", "runs.csv"), "w").write("x\n")
+        JC.write_csv(os.path.join(d, "hl_records_v2", "runs.csv"), [dict(C=C, counted_steps=10, passes_total=80,
+                     passes_accepted_full=60, full_steps_accepted=10, steps_fell_back=0, err_rel_l2=1e-8, q_k=0.8)])
+    src = os.path.join(night, "sc", "report", "sc_table_A.csv")
+    os.makedirs(os.path.dirname(src))
+    JC.write_csv(src, [
+        dict(label="ladder", case="KHr_64", N=215, arm="HERM", arm_id="", C=200.0, C_without_fire=200.0, ok=True, r_C="", fires=0, gate=""),
+        dict(label="S-cheap", case="KHr_64", N=215, arm="C1 A-L1 ALT gate 0.5", arm_id="C1", C=80.0, C_without_fire=78.0, ok=True,
+             r_C=0.4, fires=8, gate=0.5),
+        dict(label="S-cheap", case="KHr_64", N=215, arm="C3 A-L1 ONE gate 0.4", arm_id="C3", C=90.0, C_without_fire=89.0, ok=True,
+             r_C=0.45, fires=5, gate=0.4)])
+    d = fake_run(night, "sc", "C1_AL1_ALT_g0p5_exiton", "KHr_64", 215)
+    write_passes(d, SYN_PASSES)                           # 12 full fires + 1 in a piece against the table's 8: recorded, no stop
+    try:
+        assert SC.main(["tables", "--job", "sgate", "--night", night]) == 5               # G1 / G2 not run: failed rows, no crash
+        assert list(SC.ARM)[-2:] == ["G1", "G2"]
+    finally:
+        SC.set_job("scheap")
+    rep = os.path.join(night, "sg", "report")                                             # default --sub of sgate
+    rows = HI._rcsv(os.path.join(rep, "sg_table_A.csv"))
+    assert len(rows) == 28 * 8 and list(rows[0])[:len(SC.FIRST_COLS)] == list(SC.FIRST_COLS)
+    i = 8 * SC.RUNGS28.index(("KHr_64", 215))
+    blk = rows[i:i + 8]
+    assert [(r["label"], r["arm"] if r["label"] == "ladder" else r["arm_id"]) for r in blk] == [
+        ("ladder", "HERM"), ("ladder", "AA1"), ("ladder", "LIN_ONE_g0.4"), ("ladder", "LIN_ALT_g0.5"),
+        ("S-cheap", "C1"), ("S-cheap", "C2"), ("S-gate", "G1"), ("S-gate", "G2")]
+    assert all((r["case"], r["N"]) == ("KHr_64", "215") for r in blk)
+    herm, aa1, c1, c2, g1, g2 = blk[0], blk[1], blk[4], blk[5], blk[6], blk[7]
+    assert herm["ok"] == "True" and float(aa1["C"]) == 100.0 and float(aa1["r_C"]) == 0.5
+    assert c1["ok"] == "True" and float(c1["C"]) == 80.0 and float(c1["r_C"]) == 0.4 and c1["note"].startswith("READ from S-cheap's table")
+    assert float(c1["r_C_vs_AA1"]) == 0.8 and float(c1["r_C_without_fire_vs_AA1"]) == 0.78 and float(c1["C_AA1"]) == 100.0
+    assert c1["gate"] == "0.5" and c1["stencil"] == "" and c1["arm"] == "C1 A-L1 ALT gate 0.5"
+    assert c2["ok"] == "False" and c2["status"] == "no row of C2 in %s" % src and c2["arm"] == "C2 A-L1 ALT gate 0.4" and c2["r_C_vs_AA1"] == ""
+    assert (g1["ok"], g1["status"], g1["arm"], g1["gate"], g1["exit"], g1["stencil"]) == (
+        "False", "no records", "G1 A-L1 ALT gate 0.3", "0.3", "on", "A-L1") and g2["arm"] == "G2 A-L1 ALT gate 0.2"
+    assert rows[4]["status"] == "no row of C1 in %s" % src and rows[4]["ref_status_AA1"].startswith("no AA1")
+    st = SC.J.rjson(os.path.join(rep, "sg_status.json"))
+    assert len(st["failed"]) == 56 and st["runs"] == 56 and len(st["s_cheap_rows_missing"]) == 55
+    assert st["s_cheap_table"]["rows_found"] == 1 and st["s_cheap_table"]["sha256"] == SC.sha256(src)
+    assert sorted(st["arms"]) == ["C1", "C2", "G1", "G2"] and "r_C_vs_AA1" in st["columns"] and "fc_ok" in st["fire_count_columns"]
+    fc = HI._rcsv(os.path.join(rep, "sg_fire_counts.csv"))
+    assert len(fc) == 112 and list(fc[0]) == list(SC.FC_COLS) and [r["arm_id"] for r in fc[:4]] == ["C1", "C2", "G1", "G2"]
+    x = [r for r in fc if (r["arm_id"], r["case"], r["N"]) == ("C1", "KHr_64", "215")][0]
+    assert (x["attempts_total"], x["attempts_f5plus"], x["rejected_total"], x["fires_full"], x["fires_pieces"]) == ("7", "1", "3", "12", "1")
+    assert x["fc_ok"] == "False" and x["fc_fires_ok"] == "False" and x["table_fires"] == "8" and x["source"].endswith("passes.csv")
+    assert len(st["fire_count_checks_failed"]) == 112 and sum(1 for r in fc if r["fc_status"] == "no passes.csv") == 111
+    ba = HI._rcsv(os.path.join(rep, "sg_fire_counts_by_arm.csv"))
+    assert [(r["arm_id"], r["rungs"], r["rungs_counted"], r["attempts_total"]) for r in ba] == [
+        ("C1", "28", "1", "7"), ("C2", "28", "0", "0"), ("G1", "28", "0", "0"), ("G2", "28", "0", "0")]
+    assert all(r["note"].startswith("footnote aggregate") for r in ba)
+    # another --sub; S-cheap's table absent: every C1 / C2 row says so, no crash
+    os.remove(src)
+    try:
+        assert SC.main(["tables", "--job", "sgate", "--night", night, "--sub", "sg_b", "--sc", "sc"]) == 5
+    finally:
+        SC.set_job("scheap")
+    rows = HI._rcsv(os.path.join(night, "sg_b", "report", "sg_table_A.csv"))
+    assert all(r["status"] == "S-cheap's table is missing: %s" % src for r in rows if r["arm_id"] in ("C1", "C2"))
+    assert SC.J.rjson(os.path.join(night, "sg_b", "report", "sg_status.json"))["s_cheap_table"]["sha256"] is None
+    assert not os.path.exists(os.path.join(night, "sc", "report", "sc_status.json"))      # nothing written in S-cheap's folder
+    print("ok (11) S-gate e: 'tables --job sgate' alone: 224 rows, per rung the ladder's HERM, AA1, LIN ONE 0.4, LIN ALT 0.5, "
+          "then C1 / C2 READ from S-cheap's table (label S-cheap, note), then G1 / G2 (label S-gate); r_C_vs_AA1 and "
+          "r_C_without_fire_vs_AA1 formed (0.8, 0.78); a missing S-cheap row / a missing S-cheap table named in the row, "
+          "no crash; sg_fire_counts.csv 112 rows, a count that disagrees with the table recorded (fc_ok False, listed in "
+          "sg_status.json); sg_fire_counts_by_arm.csv = footnote totals; default --sub sg, --sub honoured")
+
+
 def main():
     root = tempfile.mkdtemp(prefix="j4sc_test_")
     try:
@@ -386,6 +722,11 @@ def main():
         test_plan(root)
         cf, f7, f19 = test_files(root)
         test_price_and_refs(root)
+        test_sg_scheap_unchanged(root)
+        test_sg_plan(root)
+        test_sg_sha(root, cf)
+        test_sg_fire_counts(root)
+        test_sg_table(root)
         assert "jax" not in sys.modules, "jax was imported by S-cheap's own code before the solver-side tests ended"
         test_jax_maps(cf, f7, f19)
         print("ALL OK")
