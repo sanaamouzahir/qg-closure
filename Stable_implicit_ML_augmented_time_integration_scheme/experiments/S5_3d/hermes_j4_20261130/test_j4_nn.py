@@ -7,11 +7,14 @@ merged index, J4a's A-L1 made by j4_cf's own fit).  Tiny, CPU only; jax (x64, CP
      reproduce j4_cf.fit_chunk's normal equations
  (2) gate failures stop before any training: a count != EXPECTED -> exit 5; J4a's A-L1 changed by 1e-9 -> exit 5
      (nn_gate_FAILED.json, no train/ entry); the disk cap -> exit 2; the output-folder guard
- (3) the whole job (smoke lengths) end to end: gate (c) path check (device path == j4_cf.apply_direct, 1e-12); six
+ (3) the whole job (smoke lengths) end to end: gate (c) path check (device path == j4_cf.apply_direct, 1e-12); the
      trainings; NS at step 0 == R-1 on every eval record (1e-12); the network's r and r per field == an independent
      numpy forward; A-L1 here == J4a's rec csv; A10 rows against A-L1 and R-1 for every model on the held-out cases and
      the V steps of D1's cases; per-field tables; DONE
  (4) checkpoint / resume: a training stopped by the signal flag and resumed == the same training uninterrupted (bitwise)
+ (6) L_log: the loss of the LP / LS arms on a tiny synthetic batch (8 records, every cell sampled) == j4_model.loss_of
+     ('log', delta 0.02) on j4_model.r2_of, the J4b trainings' own code (1e-12), for both arms; the training records
+     loss 'log' in DONE.json
  (5) the slurm: one L40S on mit_normal_gpu, <= 4 h, requeue, USR1, the 14-node exclude list, none of the forbidden
      names, output only NIGHT/nn_ool, the unit-test line holds this file
     python -B test_j4_nn.py"""
@@ -150,7 +153,7 @@ def test_job(root, night):
     pc = json.load(open(os.path.join(H, "done", "nn_path_check.json")))
     assert pc["ok"] and len(pc["records"]) == 6 and max(r["max_dev"] for r in pc["records"]) <= 1e-12
     nms = NN.names(NN.SMOKE["seeds"])
-    assert nms == ["NP_s0", "NS_s0"]
+    assert nms == ["NP_s0", "NS_s0", "LP_s0", "LS_s0"]
     for nm in nms:
         d = json.load(open(os.path.join(H, "train", nm, "DONE.json")))
         assert d["steps"] == NN.SMOKE["steps"] and d["params"] == NN.n_params() == 3493
@@ -199,7 +202,7 @@ def test_job(root, night):
     assert st["ok"] and xc["ok"] and xc["n"] == xc["n_there"] > 0 and xc["max_abs_dev"] <= 1e-8, xc
     for ref in ("AL1", "R1"):
         a10 = JC.read_csv(os.path.join(O, "nn_offline_a10_vs%s.csv" % ref))
-        want = {"A-L1", "R-1", "NP_s0", "NS_s0"} - {"A-L1" if ref == "AL1" else "R-1"}
+        want = {"A-L1", "R-1", "NP_s0", "NS_s0", "LP_s0", "LS_s0"} - {"A-L1" if ref == "AL1" else "R-1"}
         assert {r["task"] for r in a10} == want
         assert any(r["case"] == "KHk0p0336_64" and r["set"] == "H" and r["iteration"] == "first" and int(r["n"]) > 0
                    and r["rho_lo"] != "" for r in a10)
@@ -227,10 +230,10 @@ def test_resume(root, night):
     a.specs = sp
     cache = NN.build_cache(a, fitr, sp, seeds)
     W_R1 = NN.closed_form(cache, range(len(fitr)))[0]
-    dev = dict(X=jnp.asarray(cache["X"]), T=jnp.asarray(cache["T"]), om=jnp.asarray(cache["om"]))
+    dev = dict(X=jnp.asarray(cache["X"]), T=jnp.asarray(cache["T"]), om=jnp.asarray(cache["om"]), kq=jnp.asarray(cache["kq"]))
     cfg = dict(steps=30, val_every=10, ckpt_every=5, keep_every=10, log_every=5, val_n=0, seeds=(0,))
     H1, H2 = os.path.join(root, "r1"), os.path.join(root, "r2")
-    assert NN.train_one(H1, "NS_s1", dev, W_R1, [], cfg) == "done"
+    assert NN.train_one(H1, "LS_s1", dev, W_R1, [], cfg) == "done"
     orig = NN.lr_at
     calls = {"n": 0}
 
@@ -241,19 +244,61 @@ def test_resume(root, night):
         return orig(step, total)
     try:
         NN.lr_at = lr_stop
-        assert NN.train_one(H2, "NS_s1", dev, W_R1, [], cfg) == "stopped"
+        assert NN.train_one(H2, "LS_s1", dev, W_R1, [], cfg) == "stopped"
     finally:
         NN.lr_at = orig
         NN.STOP["flag"] = False
-    st = pickle.load(open(os.path.join(H2, "train", "NS_s1", "state.pkl"), "rb"))
+    st = pickle.load(open(os.path.join(H2, "train", "LS_s1", "state.pkl"), "rb"))
     assert st["step"] == 13
-    assert NN.train_one(H2, "NS_s1", dev, W_R1, [], cfg) == "done"
-    p1 = pickle.load(open(os.path.join(H1, "train", "NS_s1", "params_final.pkl"), "rb"))["P"]
-    p2 = pickle.load(open(os.path.join(H2, "train", "NS_s1", "params_final.pkl"), "rb"))["P"]
+    assert NN.train_one(H2, "LS_s1", dev, W_R1, [], cfg) == "done"
+    p1 = pickle.load(open(os.path.join(H1, "train", "LS_s1", "params_final.pkl"), "rb"))["P"]
+    p2 = pickle.load(open(os.path.join(H2, "train", "LS_s1", "params_final.pkl"), "rb"))["P"]
     assert all(np.array_equal(x, y) for (W1, b1), (W2, b2) in zip(p1, p2) for x, y in ((W1, W2), (b1, b2)))
-    assert sorted(os.listdir(os.path.join(H2, "train", "NS_s1"))) == sorted(os.listdir(os.path.join(H1, "train", "NS_s1")))
-    print("ok (4) checkpoint / resume: stopped by the signal flag at step 13, resumed to 30 == uninterrupted (bitwise); "
+    assert sorted(os.listdir(os.path.join(H2, "train", "LS_s1"))) == sorted(os.listdir(os.path.join(H1, "train", "LS_s1")))
+    print("ok (4) checkpoint / resume (arm LS, L_log): stopped by the signal flag at step 13, resumed to 30 == uninterrupted (bitwise); "
           "kept parameters params_step10/20/30, state.pkl, curves, DONE.json")
+
+
+# ------------------------------------------------------------------------------------------------ (6)
+def test_llog(root, night):
+    import jax.numpy as jnp
+    import j4_model as M
+    exp = TSF.synth_expected()
+    a = ns(night)
+    recs, sp, fitr, seeds, _ = NN.universe_and_fit(a, exp)
+    a.specs = sp
+    batch = fitr[::14][:8]
+    cache = NN.build_cache(a, batch, sp, seeds)
+    assert cache["X"].shape[:2] == (8, 1000) and np.allclose(cache["kq"], 1.0, rtol=1e-12, atol=0)   # every cell
+    W_R1 = NN.closed_form(cache, range(8))[0]
+    rng = np.random.default_rng(5)
+    P = [(jnp.asarray(W + 0.1 * rng.normal(size=W.shape).astype(np.float32)), jnp.asarray(b)) for W, b in NN.init_params(3)]
+    X, T = jnp.asarray(cache["X"]), jnp.asarray(cache["T"])
+    om, kq = jnp.asarray(cache["om"]), jnp.asarray(cache["kq"])
+    sd = jnp.asarray(np.stack([r["sd"] for r in batch]))
+    w = jnp.asarray(np.stack([r["w"] for r in batch]))
+    dv = []
+    for skip in (False, True):
+        y_of, loss = NN.make_fns(skip, W_R1, "log")
+        L = float(loss(P, X, T, om, kq))
+        y = y_of(P, X)                                              # (8, n, 5)
+        e = jnp.transpose(T * sd[:, None, :], (0, 2, 1))[..., None, None]      # (8, 5, n, 1, 1)
+        c = jnp.transpose(y * sd[:, None, :], (0, 2, 1))[..., None, None]
+        res2, ne2 = M.r2_of(e, c, w)
+        Lj = float(M.loss_of(dict(M.BASE), res2, ne2, None))
+        assert M.BASE["loss"] == "log" and M.BASE["delta"] == NN.DELTA == 0.02
+        dv.append(abs(L - Lj) / abs(Lj))
+        _, lsq = NN.make_fns(skip, W_R1, "lsq")
+        assert abs(float(lsq(P, X, T, om, kq)) - float(jnp.mean(res2 / ne2))) <= 1e-12 * float(jnp.mean(res2 / ne2))
+    assert max(dv) <= 1e-12, dv
+    H = NN.job_dir(a)
+    for nm in ("LP_s0", "LS_s0"):
+        d = json.load(open(os.path.join(H, "train", nm, "DONE.json")))
+        assert d["loss"] == "log" and NN.loss_kind(nm) == "log" and d["skip"] == (nm == "LS_s0")
+    assert json.load(open(os.path.join(H, "train", "NP_s0", "DONE.json")))["loss"] == "lsq"
+    print("ok (6) L_log (LP / LS) == j4_model.loss_of('log', delta 0.02) on j4_model.r2_of (the J4b code) on 8 synthetic "
+          "records, both arms, %.1e (<= 1e-12); the least-squares loss == mean r^2 on the same batch; DONE.json says the "
+          "loss of each arm" % max(dv))
 
 
 # ------------------------------------------------------------------------------------------------ (5)
@@ -286,6 +331,7 @@ def main():
         test_gate_failures(root, night)
         test_job(root, night)
         test_resume(root, night)
+        test_llog(root, night)
         print("ALL OK")
     finally:
         shutil.rmtree(root, ignore_errors=True)

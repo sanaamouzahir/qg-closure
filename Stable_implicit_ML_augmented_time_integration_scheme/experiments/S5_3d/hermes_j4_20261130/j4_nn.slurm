@@ -15,7 +15,8 @@
 #   gate (a) j4_sf's held-out guard and the counts 3,132 = 2,505 + 181 + 126 + 193 + 127 (exit 5)
 #   gate (b) the linear layer in closed form from the network's own cache on A-L1's records == J4a's A-L1 <= 1e-12 (exit 5)
 #   gate (c) the full-field device path == j4_cf.apply_direct on 3 V + 3 H records <= 1e-12 (exit 5)
-#   six trainings (network alone NP, network + frozen R-1 NS; seeds 0, 1, 2; 20,000 steps each), checkpoint every
+#   twelve trainings (network alone NP / LP, network + frozen R-1 NS / LS; NP, NS A-L1's least squares, LP, LS L_log
+#   delta 0.02 as J4b; seeds 0, 1, 2; 20,000 steps each), checkpoint every
 #   1,000 steps and on USR1 / TERM; then the offline table (A10 rows and per-field rows against A-L1 and against R-1).
 # Disk: j4_nn.py computes the bytes it will write first and refuses above 10 GB (exit 2).  The feature cache (about
 # 20 GB) is held in RAM and on the card only, never written.

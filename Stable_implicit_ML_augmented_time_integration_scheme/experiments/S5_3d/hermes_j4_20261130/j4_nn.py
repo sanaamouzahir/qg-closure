@@ -19,10 +19,13 @@ WHAT IS THE SAME AS A-L1 / R-1 (read from j4_cf.fit_chunk, j4_cf.scales, j4_sf.f
            split, and every record of TGVk0p252_64 and KHk0p0336_64.
 WHAT CHANGES: the map.  One network with 5 outputs, pointwise (shared over points), on the same 70 scaled features:
   g(x) = W3 silu(W2 silu(W1 x + b1) + b2) + b3, widths 70 -> 32 -> 32 -> 5 (3,493 trained parameters), float32.
-  Two arms, three seeds each:
+  Four arms, three seeds each (NP, NS: A-L1's loss; LP, LS: the same arms with L_log, Sanaa's order 1 Dec ~15:40):
     NP  ("network alone")    y = g(x)                       -- the network REPLACES W x
     NS  ("network + R-1")    y = W_R1 x + g(x), W_R1 frozen  -- W_R1 = the closed form on the same 3,132 records (in
                                                               float64), last layer of g zero at the start: step 0 = R-1
+    LP / LS  = NP / NS with the loss L_log of the J4b trainings (j4_model.loss_of 'log', delta 0.02, reused as is):
+             mean over the batch's records of 1/2 ln(r^2 + delta^2), r^2 = |e - c|_S^2 / |e|_S^2 on the record's sampled
+             points (the r j4_cf.irls reads); everything else equal
   Adam (b1 0.9, b2 0.999, eps 1e-8; j4_model's), cosine 2e-3 -> 2e-5, 20,000 steps, batch 8 records x 20,000 points.
   The kept network = the last step (no selection on V: the V rows of the table stay out of sample).
 GATES (exit 5, nothing trained):
@@ -36,7 +39,7 @@ GATES (exit 5, nothing trained):
       j4_cf.apply_direct on 3 V + 3 H records, max and L2 relative difference <= 1e-12.
 TABLE (record only): every V and H record of the universe (j4_sf's: CF2's sources + D1's), full field: r = |e - c|_S /
 |e|_S, r per field (fields 0-4), the high-wavenumber shares (j4_cf's columns), for A-L1 (J4a's file), R-1 (the closed
-form here; S-fit's R-1.npz compared when present, record only) and the six networks; then j4_common.cell_rows (CF2's
+form here; S-fit's R-1.npz compared when present, record only) and the twelve networks; then j4_common.cell_rows (CF2's
 A10 rows: per set, case, iteration, k-bin, band; rho median with its 95 % bootstrap interval) against A-L1 AND against
 R-1, and j4_sf.field_rows per field against both.
 Disk: the bytes the job will write are computed first; above 10 GB it refuses (exit 2).  The feature cache lives in RAM
@@ -70,7 +73,12 @@ AL1_COLS, OFF7 = SF.AL1_COLS, SF.OFF7
 NFEAT = len(AL1_COLS)                                     # 70
 assert NFEAT == 70
 WIDTHS = (32, 32)
-ARMS = (("NP", False), ("NS", True))
+# id, R-1 frozen under the network, loss.  'lsq' = A-L1's least squares; 'log' = L_log of the J4b trainings (j4_model.loss_of
+# 'log', delta 0.02: mean over the batch's records of 1/2 ln(r^2 + delta^2), r^2 = |e - c|_S^2 / |e|_S^2 on the record's
+# sampled points, as j4_cf.irls reads r) -- Sanaa's order, 1 Dec ~15:40
+ARMS = (("NP", False, "lsq"), ("NS", True, "lsq"), ("LP", False, "log"), ("LS", True, "log"))
+DELTA = 0.02                                              # j4_model BASE delta (FINAL_TRAINING_DESIGN section 4)
+LOG_CFG = dict(loss="log", delta=DELTA)
 SEEDS = (0, 1, 2)
 STEPS, BATCH = 20000, 8
 LR0, LR1 = 2.0e-3, 2.0e-5                                 # j4_model.LR0, LR1
@@ -95,11 +103,15 @@ def n_params(widths=WIDTHS):
 
 
 def names(seeds=SEEDS):
-    return ["%s_s%d" % (arm, s) for arm, _ in ARMS for s in seeds]
+    return ["%s_s%d" % (arm, s) for arm, _, _ in ARMS for s in seeds]
 
 
 def skip_of(name):
-    return dict(ARMS)[name.split("_")[0]]
+    return {x[0]: x[1] for x in ARMS}[name.split("_")[0]]
+
+
+def loss_kind(name):
+    return {x[0]: x[2] for x in ARMS}[name.split("_")[0]]
 
 
 # ================================================================================================ paths and guards
@@ -180,7 +192,8 @@ class _Gate(Exception):
 
 def _build_one(r):
     """one fit record through A-L1's own sampling: -> (rid, X float32 (n, 70), T float64 (n, 5) = e / max|d_k| at the
-    points, om (5,) = w_f^2 max|d_k,f|^2 / |e|_S^2, A = X^T X (70, 70), XT (5, 70) = T^T X), all from the CACHED X"""
+    points, om (5,) = w_f^2 max|d_k,f|^2 / |e|_S^2, A = X^T X (70, 70), XT (5, 70) = T^T X, kq = |e|_S^2 on the points /
+    |e|_S^2 on the field (L_log's denominator: r on the points)), all from the CACHED X"""
     F, e, _x, _rms, _hp = CF._fields(r)
     w2 = r["w"] ** 2
     ef = e.reshape(5, -1)
@@ -197,7 +210,8 @@ def _build_one(r):
     T = (ef[:, P] / sd[:, None]).T.copy()
     om = (1.0 / E2) * w2 * sd * sd                        # j4_cf.fit_chunk: wt (1/E2) * w2 * s^2, s = max|d_k| ('max')
     Xd = X32.astype(np.float64)
-    return r["rid"], X32, T, om, Xd.T @ Xd, T.T @ Xd
+    kq = float(np.sum(w2 * np.einsum("fi,fi->f", ef[:, P], ef[:, P]))) / E2
+    return r["rid"], X32, T, om, Xd.T @ Xd, T.T @ Xd, kq
 
 
 def _build_chunk(chunk):
@@ -221,6 +235,7 @@ def build_cache(a, fitr, specs, seeds):
     pool = _pool(a, specs, seeds)
     X = T = None
     om = np.zeros((len(fitr), 5))
+    kq = np.zeros(len(fitr))
     A = np.zeros((len(fitr), NFEAT, NFEAT))
     XT = np.zeros((len(fitr), 5, NFEAT))
     seen = 0
@@ -228,14 +243,14 @@ def build_cache(a, fitr, specs, seeds):
         chunks = CF._chunks(fitr, 12)
         it = pool.imap_unordered(_build_chunk, chunks) if pool is not None else map(_build_chunk, chunks)
         for out in it:
-            for rid, x32, t, o, a_, xt in out:
+            for rid, x32, t, o, a_, xt, k_ in out:
                 i = pos[rid]
                 if X is None:
                     X = np.zeros((len(fitr),) + x32.shape, np.float32)
                     T = np.zeros((len(fitr),) + t.shape, np.float64)
                 if x32.shape != X.shape[1:]:
                     raise RuntimeError("j4_nn: %s has %d points, the others %d" % (rid, x32.shape[0], X.shape[1]))
-                X[i], T[i], om[i], A[i], XT[i] = x32, t, o, a_, xt
+                X[i], T[i], om[i], A[i], XT[i], kq[i] = x32, t, o, a_, xt, k_
                 seen += 1
             if STOP["flag"]:
                 raise SystemExit(0)
@@ -246,7 +261,7 @@ def build_cache(a, fitr, specs, seeds):
     assert seen == len(fitr)
     say("cache: %d records x %d points x %d features (%.2f GB float32 + %.2f GB float64) in %.0f s" % (
         X.shape[0], X.shape[1], NFEAT, X.nbytes / 1e9, T.nbytes / 1e9, time.time() - t0))
-    return dict(X=X, T=T, om=om, A=A, XT=XT, rids=[r["rid"] for r in fitr], recs=fitr)
+    return dict(X=X, T=T, om=om, kq=kq, A=A, XT=XT, rids=[r["rid"] for r in fitr], recs=fitr)
 
 
 def closed_form(cache, sel):
@@ -325,8 +340,8 @@ def init_params(seed, widths=WIDTHS):
     return P
 
 
-def make_fns(skip, Wl):
-    """-> (y_of(P, X32) float64 (..., 5), loss(P, X, T, om))"""
+def make_fns(skip, Wl, kind="lsq"):
+    """-> (y_of(P, X32) float64 (..., 5), loss(P, X, T, om, kq)); kind 'lsq' (A-L1's) or 'log' (j4_model.loss_of)"""
     jax, jnp = jx()
     Wl_j = jnp.asarray(Wl, jnp.float64) if skip else None
 
@@ -343,9 +358,13 @@ def make_fns(skip, Wl):
             y = y + jnp.einsum("...j,fj->...f", x.astype(jnp.float64), Wl_j)
         return y
 
-    def loss(P, X, T, om):
+    def loss(P, X, T, om, kq):
         d = T - y_of(P, X)
-        return jnp.sum(om[:, None, :] * d * d) / X.shape[0]
+        if kind == "lsq":
+            return jnp.sum(om[:, None, :] * d * d) / X.shape[0]
+        import j4_model as M
+        res2 = jnp.sum(om[:, None, :] * d * d, axis=(1, 2))   # |e - c|_S^2 (points) / |e|_S^2 (field), per record
+        return M.loss_of(LOG_CFG, res2, kq, None)              # r^2 = res2 / kq: |e - c|_S^2 / |e|_S^2 on the points
     return y_of, loss
 
 
@@ -392,13 +411,13 @@ def train_one(H, name, dev, W_R1, val, cfg):
         return "done"
     skip = skip_of(name)
     seed = int(name.rsplit("_s", 1)[1])
-    y_of, loss = make_fns(skip, W_R1)
+    y_of, loss = make_fns(skip, W_R1, loss_kind(name))
     tm = jax.tree_util.tree_map
 
     @jax.jit
-    def step_fn(P, m, v, t, lr, idx, DX, DT, DOM):
-        X, T, om = DX[idx], DT[idx], DOM[idx]
-        L, gr = jax.value_and_grad(loss)(P, X, T, om)
+    def step_fn(P, m, v, t, lr, idx, DX, DT, DOM, DKQ):
+        X, T, om, kq = DX[idx], DT[idx], DOM[idx], DKQ[idx]
+        L, gr = jax.value_and_grad(loss)(P, X, T, om, kq)
         m = tm(lambda a_, b_: B1 * a_ + (1 - B1) * b_, m, gr)
         v = tm(lambda a_, b_: B2 * a_ + (1 - B2) * b_ * b_, v, gr)
         P = tm(lambda p_, a_, b_: p_ - (lr * (a_ / (1 - B1 ** t)) / (jnp.sqrt(b_ / (1 - B2 ** t)) + EPS)).astype(p_.dtype),
@@ -442,7 +461,7 @@ def train_one(H, name, dev, W_R1, val, cfg):
             return "stopped"
         idx = jnp.asarray(rng.integers(0, R, size=BATCH))
         lr = lr_at(step, cfg["steps"])
-        P, m, v, L = step_fn(P, m, v, float(step + 1), lr, idx, dev["X"], dev["T"], dev["om"])
+        P, m, v, L = step_fn(P, m, v, float(step + 1), lr, idx, dev["X"], dev["T"], dev["om"], dev["kq"])
         step += 1
         if step % cfg["log_every"] == 0 or step == 1:
             log.append(dict(step=step, lr=lr, loss=float(L), wall_s=time.time() - t0))
@@ -459,7 +478,7 @@ def train_one(H, name, dev, W_R1, val, cfg):
     fp = os.path.join(d, "params_final.pkl")
     pickle.dump(dict(P=_np_tree(P), step=step, skip=skip, widths=list(WIDTHS),
                      W_R1=(np.asarray(W_R1) if skip else None)), open(fp, "wb"))
-    JC.wjson(os.path.join(d, "DONE.json"), dict(name=name, skip=skip, seed=seed, steps=step, params=n_params(),
+    JC.wjson(os.path.join(d, "DONE.json"), dict(name=name, skip=skip, loss=loss_kind(name), seed=seed, steps=step, params=n_params(),
                                                  params_sha256=_sha_params(P), file_sha256=SF.SC.sha256(fp),
                                                  last_val=vlog[-1] if vlog else None, kept="the last step"))
     say("%s: done (%d steps)" % (name, step))
@@ -622,8 +641,9 @@ def tables(a, H, by, seeds):
         for nm in ["A-L1", "R-1"] + names(seeds):
             if nm == ref or not by.get(nm):
                 continue
-            kind = "closed form" if nm in ("A-L1", "R-1") else "network (%s)" % ("R-1 frozen + MLP" if skip_of(nm)
-                                                                                  else "MLP alone")
+            kind = "closed form" if nm in ("A-L1", "R-1") else "network (%s, loss %s)" % (
+                "R-1 frozen + MLP" if skip_of(nm) else "MLP alone",
+                "least squares" if loss_kind(nm) == "lsq" else "L_log delta %g" % DELTA)
             npar = 70 * 5 if nm in ("A-L1", "R-1") else n_params()
             meta = dict(block="NN-OOL", task=nm, kind=kind, tier="", features_or_parameters=npar, price_per_fire="",
                         reference=ref, note="record only (NN-OOL offline table); rho = r / r of %s on the same record, "
@@ -709,7 +729,8 @@ def run_all(a, expected=None):
     if path_check(a, H, recs, W_AL1):
         return 5
     jax, jnp = jx()
-    dev = dict(X=jnp.asarray(cache["X"]), T=jnp.asarray(cache["T"], jnp.float64), om=jnp.asarray(cache["om"], jnp.float64))
+    dev = dict(X=jnp.asarray(cache["X"]), T=jnp.asarray(cache["T"], jnp.float64), om=jnp.asarray(cache["om"], jnp.float64),
+               kq=jnp.asarray(cache["kq"], jnp.float64))
     del cache
     val = load_val(a, recs, cfg["val_n"])
     for nm in names(cfg["seeds"]):
