@@ -77,7 +77,7 @@ nvidia-smi --query-gpu=index,name,memory.total,memory.used --format=csv,noheader
     > $J/log/CODE_SHA256_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt
 cd $S5_CODE_ROOT
 if [ ! -e $J/done/unit_tests.ok ]; then
-  ( cd /tmp && env JAX_PLATFORMS=cpu OMP_NUM_THREADS=4 $PY -B $T/test_d1.py ) > $J/log/unit_tests.log 2>&1 \
+  ( cd /tmp && env -u V2_GEN_FREE_GB -u D1_RESERVE_GB -u V2_GEN_MARGIN_GB JAX_PLATFORMS=cpu OMP_NUM_THREADS=4 $PY -B $T/test_d1.py ) > $J/log/unit_tests.log 2>&1 \
       || { echo "== STOP: unit tests"; tail -8 $J/log/unit_tests.log; exit 3; }
   tail -1 $J/log/unit_tests.log; date > $J/done/unit_tests.ok
 fi
