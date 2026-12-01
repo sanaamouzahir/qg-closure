@@ -132,3 +132,99 @@ Plan without launching (inside a job, never on the login node): `python -B afg.p
 3. 54.19 GB of 55 GB: 0.81 GB of room. Any added record class needs a new budget.
 4. The real engine has not run. The first run of `afg.Engine` is the job's own smoke.
 5. Seven processes share one card without the multi-process service. Per-process device cap = 0.92 / 7 of the card (about 6 GB) against a measured 2.6 GB. `AFG_NPROC` lowers the count.
+
+---
+
+# AFG2 addition (TO_LANE_040 section 3, 1 Dec 2026)
+
+On top of `cca1d173` (the cleared AFG). Changed files, all in this folder: `afg.py`, `afg.slurm`, `test_afg.py`, `TESTS.txt`, this file. No other file of the repository is touched. New outputs are scalars only (csv / json); no new array. What the base job writes into the memmaps, `index.csv`, the stage `plan.json` and the prep csvs is what `cca1d173` writes (test 16, byte for byte).
+
+## A1. Requirement → file : function
+
+| TO_LANE_040 §3 | Where | Notes |
+|---|---|---|
+| 1 `qD_fire`, `qD_j2`, `nc_j2` (applied corrector) | `afg.afg2_scalars` | qD_fire = ‖d_upd + c‖_S / ‖d_(k−1)‖_S (d_upd = the update the run applies, `dep` by default; d_(k−1) = the record's `d_prev`); qD_j2 = ‖d_(k+2) + c₂‖_S / ‖d_(k+1)‖_S, c₂ = the applied corrector at the j = 2 state (already made by `stage_of`); nc_j2 = ‖c₂‖_S |
+| 2 `qD_oracle_fire`, `qD_oracle_j2` | `afg.afg2_scalars` | ‖u* − u_k‖_S / ‖d_(k−1)‖_S and ‖u* − u_(k+2)‖_S / ‖d_(k+1)‖_S (d + e = u* − u) |
+| 3 scoring stencils: `r_<s>_fire`, `r_<s>_j2`, `qD_<s>_j2`, `nc_<s>_j2` | `afg.afg2_scalars`; stencils loaded by the existing `afg.Corrector` in `afg.case_cmd` | applied with exactly the arguments `stage_of` gives the applied corrector (that stage's stored channels x19[:15], sd, w, nd, q_k), on the states made by the APPLIED corrector. `--score`, default `LIN5 LIN4b D-L4first LINa` |
+| 3 LINa = the ladder's fit a | `afg.lina_arrays`, `afg.ensure_lina` (called by `afg.plan` after the size and smoke refusals; `afg.dry` only checks) | `$NIGHT/afg/W/LINa.npz` + `LINa.json` (source path, source sha256, file sha256, recipe). Recipe = `j4a.stand_in_w` (`j4a.py` 68–74) with `W_a`. Present already: converted again in memory, arrays and source sha must be equal and the file unchanged, else exit 2. Never overwritten. `--lin`, default `$NIGHT/lin/lin_W.npz` |
+| 3 sha256 of every scoring file | `afg.score_info` → `plan/plan.json` (`afg2.score`) and the plan signature (`signature.afg2`) | a resumed start with another scoring set or another ladder file is refused, as for the corrector |
+| 4 exit-rule verdict at the second-fire pass, budget 19 | `afg.ExitRule` (`verdict`), `afg.make_exit`; `afg.Engine` keeps the scheme (`self.sch`) | see A2 |
+| 4 norm identity `nu_dev` | `afg.afg2_scalars` | \|1 + `t2_core.nrm`(u0, w) − nu\| / nu with u0, nu of the step file; largest value in `report/checks.json` (`afg2.nu_dev_max`) and in the report |
+| 5 table f | `afg.table_f`, `afg.write_f_section` → `report/afg_table_f.csv` + a section of `AFG_REPORT.md` | per (case, rung) and per who (applied / oracle / each stencil): medians of the quantities that exist for it, share with qD_j2 > 0.7, share the exit rule rejects (among the records with a verdict, counts beside). Beside KHk0p0336_64 N 192 / 203 / 215: 21 / 9 / 3, 66 / 68 / 19, 65 / 45 / 22 as constants, labelled FROM_LANE_043 / `sc_table_A.csv` |
+| second run | `--no-arrays`, `--rungs`, `--rec-csv none`; `afg.slurm` | see A3 |
+
+## A2. The exit rule: which function, which inputs
+
+- The rule **is** an importable pure function: `integrators/scheme/hermlocked.py:96` `exit_decide(res, it, nd, nu, q, floor, e_ref, theta, budget)` (with `passes_needed` line 75 and `exit_target` line 89). `afg.ExitRule` imports and calls it; nothing is copied.
+- `res` = rhem3's own decision: `integrators/scheme/rhem3.py:2999` `RHEM3._v3_decide(self, it, nd, nu, q, floor, e_ref)`. It reads only `self.theta`. `afg.ExitRule` calls **this class function** on the scheme.
+- Inputs, as the solver's loop forms them at a fire pass whose previous pass was plain (`eqerr_20261122/eq_passes.py` 237, 310, 323): it = k + 2; nd = ‖D‖ = ‖d_(k+2) + c‖_S; q = nd / ‖d_(k+1)‖_S (= qD_j2); nu = the step file's `nu` (= 1 + ‖u0‖); e_ref = the step file's `e_ref` (NaN → None); floor = `sch.o["newton_tol"]`; theta = `sch.theta`; budget = 19 (`afg.EXIT_BUDGET`).
+- Columns: `exit_rej_j2` (applied), `exit_rej_oracle_j2`, `exit_rej_<s>_j2`: 1 if `exit_decide` returns ("reject", "pass_budget"), else 0. `v3_j2`, `v3_oracle_j2`, `v3_<s>_j2`: rhem3's decision as "action:kind" ("None:None", "reject:rate_gt1", "stop:theta", "stop:floor"). The exit rule acts only on "None:None". `exit_it_j2` = k + 2; `nu_step`, `e_ref_step` = the two step-file inputs.
+- **Not evaluated:** the pre-tests (`phi_pre_floor`, `phi_pre_theta`) and the gate at the j = 2 pass. `qg_j2` is in the table.
+- Recorded per rung (`done/gen/<case>_N<rung>.json`, key `afg2.exit`) and in `report/checks.json`: theta, newton_tol, the scheme's `r4_exit_budget` and `r4_exit_act`, the scheme's class, the class that defines `_v3_decide`. A scheme budget other than 19 sets `budget_flag` (recorded and printed, not a stop).
+- If `hermlocked` cannot be imported, the exit columns stay empty and the reason is recorded (`afg2.exit.available = false`); the base job goes on.
+
+## A3. The second run (same job)
+
+`afg.py all --sub afg_lina --corrector $NIGHT/afg/W/LINa.npz --rec-csv none --no-arrays --rungs KHk0p0336_64:192,203,215 TGVk0p2_64:156,165,175 KHr_64:215,226,246` with the same `--first`, `--data`, `--config`, `--update` and the same scoring set.
+
+| Point | What the code does |
+|---|---|
+| `--rungs` | `afg.build_plan` keeps those (case, rung) only. A rung asked for without a first gate-open record is named in the plan (`afg2.rungs_without_records`) and in the report; the run goes on with the others |
+| `--no-arrays` | no memmap, no `after1` / `after2` folder, no prep csv; no record is selected for an array; the stored pass k + 1 record is not loaded (no c = 0 path); no smoke stage; the size rule is not applied (nothing to write) |
+| Checks | a and c: NOT APPLICABLE (no array). b: NOT APPLICABLE (`--rec-csv none`: no per-record file exists for fit a). Written so in the rung markers, `report/checks.json` (`applicable: false`, `ok: null`) and `AFG_REPORT.md`; never as a pass (`afg.not_applicable`) |
+| DONE | every rung done and no hard flag (prob.w, raw constants, \|e\|_S of the fire against run_2's prep csv still gate each rung); in this run an AFG2 error on a record also blocks the rung |
+| `afg.slurm` | runs it only after the main run returned 0 with its `done/DONE`; `DONE already` needs both `done/DONE` files; exit code = the main run's if not 0, else the second run's; log `$NIGHT/afg_lina/log/afg.log`; `$NIGHT/lin/lin_W.npz` and the three scoring files added to the input-presence check and to the `INPUT_SHA256` file. Requeue: the main run answers "DONE already", the second run resumes from its own markers |
+
+## A4. New options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--score NAME ...` | `LIN5 LIN4b D-L4first LINa` | scoring stencils: a name of `$NIGHT/j4a/cf/W`, `LINa`, or a `<cf>/W/<task>.npz` path; `none` = no scoring stencil |
+| `--lin PATH` | `$NIGHT/lin/lin_W.npz` | the ladder's fits (fit a = `W_a`) |
+| `--rungs CASE:N,N ...` | all | keep those (case, rung) only |
+| `--no-arrays` | off | scalars only |
+| `--rec-csv none` | — | no per-record file: check b not applicable (the option existed; `none` is new) |
+| env `AFG_SCORE_THREADS` | 2 | threads for the scoring applications of one record (independent `apply_direct` calls; the numbers do not depend on it, test 14) |
+
+## A5. New columns of `report/afg_scalars.csv` (after the 58 base columns, in this order)
+
+`qD_fire, qD_j2, nc_j2, qD_oracle_fire, qD_oracle_j2, exit_rej_j2, v3_j2, exit_rej_oracle_j2, v3_oracle_j2, nu_step, e_ref_step, nu_dev, exit_it_j2`, then for each scoring stencil s: `r_<s>_fire, r_<s>_j2, qD_<s>_j2, nc_<s>_j2, exit_rej_<s>_j2, v3_<s>_j2`, then `afg2_why` (empty unless the AFG2 part of a record raised). With the default four stencils: 13 + 24 + 1 = 38 new columns.
+
+`report/afg_table_f.csv`: `case, N, who, file, n`, median and count of `r_fire, r_j2, qD_fire, qD_j2, nc_j2`, `share_qD_j2_gt_0p7, exit_n, exit_rej_n, share_exit_rej_j2, v3_none_n`, the three S-cheap constants and their source.
+
+## A6. Choices and deviations (for the FROM_LANE)
+
+| # | Point | What the code does | Why |
+|---|---|---|---|
+| 1 | rhem3's decision | `RHEM3._v3_decide` (the class function of `rhem3.py`), not `type(sch)._v3_decide` | a scheme class can override it: `nn2_inloop1/benign_v1/bn_gate.py:254` does, and that override consumes `self._bn_ctx` (state of the pass loop) before returning `RHEM3._v3_decide` on a fire pass. RHEM3's function gives the same result at a fire pass and touches no state. The class that defines the override is recorded |
+| 2 | AFG2 never stops the base job | the AFG2 part of a record runs after `after_fire` and inside a guard: an exception is written to `afg2_why`, counted (`afg2.errors`), printed in the report; the arrays and the base columns are written as before | the base run is the cleared deliverable. In the second run (scalars are its only output) such an error blocks the rung |
+| 3 | Extra columns beside the ordered ones | `nu_step`, `e_ref_step`, `exit_it_j2`, `afg2_why`; table f adds counts (`*_n`, `exit_n`, `exit_rej_n`, `v3_none_n`) | the verdict's inputs, so that each one can be recomputed from the csv |
+| 4 | Check b with `--rungs` | completeness of check b is asked for the plan's records only | a filtered plan cannot meet every row of the corrector's file |
+| 5 | Threads | the 8 scoring applications of a record run on 2 threads (`AFG_SCORE_THREADS`) | time (A7); same numbers |
+| 6 | Second folder name | `$NIGHT/${AFG_SUB:-afg}_lina` | = `$NIGHT/afg_lina` with the default |
+| 7 | Test 16 in the job | skipped there (a stamped tree is not a git repository and has no `AFG_BASE_PY`) | it needs `cca1d173`'s `afg.py`; run on the laptop and in WSL (`TESTS.txt`) |
+
+## A7. Added time (estimate)
+
+| Item | Number | Source |
+|---|---|---|
+| One scoring application | 190 columns (LIN5, LIN4b, D-L4first, LINa are all 10 channels × 19 offsets) against A-L1's 70 | `j4_cf.tasks` |
+| Measured, laptop, 64³, one thread | 1.2 s per application (4 in a row: 8.7 s; 4 on 2 threads: 5.0 s) | `j4_cf.apply_direct` through `afg.Corrector`, 1 Dec, this laptop (busy) |
+| Per record | 4 stencils × 2 stages = 8 applications: about 10 s on one thread, about 5 to 6 s on two; norms and verdicts below 0.2 s | the row above |
+| Against the base | base about 2.5 s per record (§5) → about 8 s per record with AFG2 | estimate |
+| Main run | 2,757 × about 5.5 s ≈ 4.2 process-hours added; the largest case (436 records) about 60 min + its build instead of about 20 min | estimate; the job stays requeue-safe, a rung done is never redone |
+| Second run | 9 rungs, LINa applied (3 applications of 190 columns) + 8 scoring applications: about 10 s per record, 3 processes, + 3 scheme builds | estimate |
+
+The job writes the measured AFG2 seconds per rung (`afg2.seconds_per_record` in the rung marker) and in total (`report/timing.json` `afg2_s`).
+
+## A8. Tests added (`test_afg.py` 13 to 17; 1 to 12 unchanged in what they assert)
+
+| # | Covers |
+|---|---|
+| 13 | LINa: arrays = fit a on `t1_geom`'s 19 offsets; `j4_cf.load_fits` gives W_a × sigma; json shas; dry and a refused plan write nothing; a second plan keeps the file; another source stops (exit 2) |
+| 14 | the new scalars of 6 records against a direct numpy route (`t1_geom.apply_full`); 1 and 3 threads identical; nu deviation 0; a scoring stencil that is the applied file reproduces `r_fire`, `r_j2`, `qD_j2`, `nc_j2` and the verdict exactly; `--rungs` with arrays |
+| 15 | the real `hermlocked.exit_decide` on the real `RHEM3._v3_decide`: over the budget → 1, inside → 0, a decision of rhem3 → 0 with its string; an instance wrapper and a class override of the scheme are not called; every verdict of the job recomputed |
+| 16 | base identity against `cca1d173`'s `afg.py` (sha256 checked): every file of `after1` / `after2` byte-equal, `plan/records.csv` and tables d, e byte-equal, the 58 base columns of the scalars csv equal |
+| 17 | the second run end to end: no npy, no stage folder, no prep csv, no smoke; checks a, b, c not applicable; table f recounted; the S-cheap constants; the plan holds the filtered rungs only; DONE; resume |
+
+Stand-ins, in the test only: as before, plus a synthetic `lin_W.npz` and a scheme object holding theta, newton_tol and the lock's two attributes. **Never run anywhere:** `afg.Engine` with the real scheme (so `ExitRule` on a real scheme object), `afg.slurm`.

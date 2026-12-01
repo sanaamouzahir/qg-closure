@@ -32,8 +32,20 @@ Commands (python afg.py <cmd> --night NIGHT [--sub afg]):
   all     plan -> smoke (one S-X3 rung of TGVk0p2_64 and one of KHr_64; a failed check stops the job, exit 5) -> every
           other (case, rung) -> report.  Requeue-safe: a rung with done/gen/<case>_N<rung>.json is skipped; the memmaps are
           never recreated (opened r+; the rows are fixed by the plan).
-Exit codes: 0 done; 2 an input is missing or differs; 4 a child failed; 5 a gating check failed; 7 size refusal."""
+Exit codes: 0 done; 2 an input is missing or differs; 4 a child failed; 5 a gating check failed; 7 size refusal.
+
+AFG2 addition (TO_LANE_040 section 3, 1 Dec 2026): SCALARS only, appended to the scalars csv after the base columns
+(AFG2_FIXED + per scoring stencil); nothing the base job writes into the memmaps, the index / plan / prep files changes.
+  qD_fire = |d_upd + c|_S / |d_(k-1)|_S;  qD_j2 = |d_(k+2) + c_2|_S / |d_(k+1)|_S (c_2 = the applied corrector at the
+  j = 2 state);  qD_oracle_* = the same with the exact correction e (|u* - u|_S on top);  for every scoring stencil s
+  (--score; default LIN5, LIN4b, D-L4first of NIGHT/j4a/cf/W and LINa = the ladder's fit a, converted by the plan into
+  NIGHT/afg/W/LINa.npz): r_<s>_fire, r_<s>_j2, qD_<s>_j2, nc_<s>_j2, on the states made by the APPLIED corrector;
+  exit_rej_*_j2 / v3_*_j2: integrators/scheme/hermlocked.exit_decide (pure) at the second-fire pass it = k + 2, budget
+  19, on rhem3's own decision (RHEM3._v3_decide);  nu_dev: 1 + |u0|_S (t2_core.nrm) against the step file's nu.
+  report/afg_table_f.csv.  --rungs CASE:N,N ... keeps those (case, rung) only;  --no-arrays: scalars only (no memmap,
+  no stage folder, no c = 0 path, no smoke; checks a and c NOT APPLICABLE);  --rec-csv none: check b NOT APPLICABLE."""
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import math
@@ -77,6 +89,17 @@ POLL_S = 5.0
 GO_WAIT_S = 3600.0
 HIST = ("u", "um", "uq", "f", "fm", "fq", "Jf")  # v2_rec.HIST (checked against v2_train.HIST in the real engine)
 REC_KEYS = ("u", "d_tight", "d_dep", "d_prev")
+# ---- AFG2 (TO_LANE_040 section 3)
+EXIT_BUDGET = 19                                 # the exit rule's pass budget of the solver runs (FROM_LANE_043)
+SCORE_DEFAULT = ("LIN5", "LIN4b", "D-L4first", "LINa")
+QD_SHARE = 0.7                                   # table f: share of the records with qD_j2 above this
+SCHEAP_COLS = ("scheap_rej_ladder_LIN_ALT0p5_fit_a", "scheap_rej_A-L1_ALT0p5", "scheap_rej_A-L1_ALT0p4")
+SCHEAP_REJ = {("KHk0p0336_64", 192): (21, 66, 65), ("KHk0p0336_64", 203): (9, 68, 45),
+              ("KHk0p0336_64", 215): (3, 19, 22)}  # constants, not computed here: rejected full-step attempts after a fire
+SCHEAP_SRC = ("constants from FROM_LANE_043_rejected_attempts.md / sc_table_A.csv (ladder job 31077589, S-cheap job "
+              "31126327; marched in the solver, exit rule ON, budget 19)")
+LINA_RECIPE = ("j4a.stand_in_w with W_a in place of W_b: np.savez(W=z['W_a'][None], sigma=z['sigma'][None], offs=[[-1 if "
+               "ax is None else ax, o] for ax, o in t1_geom.offsets()] (int64), a_in='max', s_out='max')")
 
 
 def say(m):
@@ -148,8 +171,14 @@ def rel2(a, b):
 
 # ================================================================================================ context
 class Ctx(object):
-    def __init__(self, night, sub="afg", first=None, data=None, corrector=None, config=None, rec_csv=None, update="dep"):
+    def __init__(self, night, sub="afg", first=None, data=None, corrector=None, config=None, rec_csv=None, update="dep",
+                 score=None, lin=None, rungs=None, no_arrays=False):
         self.night = night
+        self.score = list(SCORE_DEFAULT if score is None else score)           # AFG2: the scoring stencils
+        self.lin = lin or os.path.join(night, "lin", "lin_W.npz")              # the ladder's fits (fit a = W_a)
+        self.lina = os.path.join(night, "afg", "W", "LINa.npz")                # fixed place: the main run's folder
+        self.rungs = parse_rungs(rungs)                                        # None = every (case, rung)
+        self.no_arrays = bool(no_arrays)
         self.D = os.path.join(night, sub)
         self.first = first or (SCR + "/test2_net_first_gate/run_2")
         self.data = data or (SCR + "/v2_trainer/armA/data_r0")
@@ -161,6 +190,8 @@ class Ctx(object):
     @property
     def rec_csv(self):
         """the per-record file check (b) reads: <cf>/rec/<name>.csv beside the corrector's <cf>/W/<name>.npz"""
+        if self._rec_csv == "none":                      # AFG2: no per-record file for this corrector (check b n/a)
+            return None
         if self._rec_csv:
             return self._rec_csv
         if self.corrector == "none":
@@ -174,7 +205,222 @@ class Ctx(object):
     def args(self):
         return ["--night", self.night, "--sub", os.path.basename(self.D), "--first", self.first, "--data", self.data,
                 "--corrector", self.corrector, "--config", self.config, "--update", self.update] + \
-               (["--rec-csv", self._rec_csv] if self._rec_csv else [])
+               (["--rec-csv", self._rec_csv] if self._rec_csv else []) + \
+               ["--score"] + (self.score or ["none"]) + ["--lin", self.lin] + \
+               (["--rungs"] + ["%s:%d" % g for g in sorted(self.rungs)] if self.rungs is not None else []) + \
+               (["--no-arrays"] if self.no_arrays else [])
+
+    def score_list(self):
+        """[(name, path)] of the scoring stencils: a name of NIGHT/j4a/cf/W, 'LINa', or a <cf>/W/<task>.npz path"""
+        out = []
+        for s in self.score:
+            if s in ("none", ""):
+                continue
+            if s.endswith(".npz"):
+                out.append((os.path.basename(s)[:-4], s))
+            elif s == "LINa":
+                out.append((s, self.lina))
+            else:
+                out.append((s, os.path.join(self.night, "j4a", "cf", "W", s + ".npz")))
+        if len({n_ for n_, _ in out}) != len(out) or any("," in n_ for n_, _ in out):
+            raise SystemExit("afg: --score names must differ and hold no comma (%s)" % [n_ for n_, _ in out])
+        return out
+
+    def needs_lina(self):
+        ab = os.path.abspath
+        return any(ab(p_) == ab(self.lina) for _n, p_ in self.score_list()) or (
+            self.corrector != "none" and ab(self.corrector) == ab(self.lina))
+
+
+def parse_rungs(v):
+    """['CASE:N,N', ...] (or a ready set of (case, N)) -> {(case, N)}; None = no filter"""
+    if v is None:
+        return None
+    out = set()
+    for x in v:
+        if isinstance(x, tuple):
+            out.add((x[0], int(x[1])))
+            continue
+        c, _, ns = str(x).partition(":")
+        if not c or not ns:
+            raise SystemExit("afg: --rungs wants CASE:N,N,... (got %r)" % (x,))
+        out |= {(c, int(n_)) for n_ in ns.split(",") if n_}
+    if not out:
+        raise SystemExit("afg: --rungs is empty")
+    return out
+
+
+# ================================================================================================ AFG2: LINa
+class LinaStop(Exception):
+    pass
+
+
+def lina_arrays(lin):
+    """the ladder's fit a in j4_cf's file format, EXACTLY as j4a.stand_in_w does for fit b, with W_a (cross-reference:
+    j4_af.load_af0 applies fit a as W_a * sigma[:, None] on t1_geom's 19 offsets = what j4_cf.load_fits returns here)"""
+    offs = [[-1 if ax is None else ax, o] for ax, o in JC.TG.offsets()]
+    with np.load(lin) as z:
+        out = dict(W=z["W_a"][None], sigma=z["sigma"][None], offs=np.array(offs, np.int64), a_in="max", s_out="max")
+    if out["W"].shape != (1, 5, 10 * len(offs)) or out["sigma"].shape != (1, 5) or not (
+            np.all(np.isfinite(out["W"])) and np.all(np.isfinite(out["sigma"]))):
+        raise LinaStop("%s: W_a %s, sigma %s is not a finite (5, %d) stencil with 5 sigmas" % (
+            lin, out["W"].shape[1:], out["sigma"].shape[1:], 10 * len(offs)))
+    return out
+
+
+def ensure_lina(X, write):
+    """NIGHT/afg/W/LINa.npz + LINa.json.  Missing: written (write True: the plan step; a dry run writes nothing).
+    Present: converted again in memory and required equal array by array, with the same source sha256 and an unchanged
+    file; else LinaStop (the caller exits 2).  Never overwritten.  -> the record for plan.json"""
+    if not os.path.isfile(X.lin):
+        raise LinaStop("%s is missing (the ladder's fits; --lin)" % X.lin)
+    src_sha = sha_file(X.lin)
+    A = lina_arrays(X.lin)
+    jp = X.lina[:-4] + ".json"
+    rec = dict(path=X.lina, source=X.lin, source_sha256=src_sha, recipe=LINA_RECIPE)
+    if os.path.exists(X.lina):
+        old = rjson(jp)
+        if old is None:
+            raise LinaStop("%s exists without %s" % (X.lina, jp))
+        if old.get("source_sha256") != src_sha:
+            raise LinaStop("%s was made from a source with sha256 %s; %s now has %s" % (
+                X.lina, old.get("source_sha256"), X.lin, src_sha))
+        if old.get("sha256") != sha_file(X.lina):
+            raise LinaStop("%s differs from the sha256 written in %s" % (X.lina, jp))
+        with np.load(X.lina) as z_:
+            z = {k_: z_[k_] for k_ in z_.files}
+        for k_ in ("W", "sigma", "offs"):
+            if z[k_].shape != A[k_].shape or z[k_].dtype != A[k_].dtype or not np.array_equal(z[k_], A[k_]):
+                raise LinaStop("%s: array %s differs from the conversion of %s" % (X.lina, k_, X.lin))
+        if str(z["a_in"]) != "max" or str(z["s_out"]) != "max":
+            raise LinaStop("%s: a_in / s_out are not 'max'" % X.lina)
+        return dict(rec, sha256=old["sha256"], state="present, equal to the conversion")
+    if not write:
+        return dict(rec, sha256="", state="to be written by the plan step")
+    os.makedirs(os.path.dirname(X.lina), exist_ok=True)
+    tmp = X.lina[:-4] + ".tmp%d.npz" % os.getpid()
+    np.savez(tmp, **A)
+    if os.path.exists(X.lina):
+        os.remove(tmp)
+        raise LinaStop("%s appeared during the conversion: not overwritten" % X.lina)
+    os.replace(tmp, X.lina)
+    rec = dict(rec, sha256=sha_file(X.lina))
+    wjson(jp, dict(rec, t=time.strftime("%F %T")))
+    return dict(rec, state="written")
+
+
+def score_info(X, lina=None):
+    """[{name, path, sha256}] of the scoring stencils (plan.json and its signature); LINa before the plan wrote it: ''"""
+    out = []
+    for nm, p_ in X.score_list():
+        if os.path.abspath(p_) == os.path.abspath(X.lina) and not os.path.exists(p_):
+            out.append(dict(name=nm, path=p_, sha256=""))
+            continue
+        if not os.path.isfile(p_):
+            raise SystemExit("afg: scoring stencil %s is missing (--score)" % p_)
+        out.append(dict(name=nm, path=p_, sha256=sha_file(p_)))
+    return out
+
+
+# ================================================================================================ AFG2: the exit rule
+class ExitRule(object):
+    """the exit rule's verdict at one pass, by the solver's own functions: res = rhem3's own decision
+    integrators/scheme/rhem3.RHEM3._v3_decide (pure: it reads only self.theta), called as the class function on the
+    scheme, then integrators/scheme/hermlocked.exit_decide(res, it, nd, nu, q, floor, e_ref, theta, budget) (pure).
+    Why the class function of RHEM3 and neither sch._v3_decide nor type(sch)._v3_decide: the lock
+    (hermlocked.install_exit_rule) wraps the INSTANCE attribute (outside a full-step solve that wrapper passes rhem3's
+    result through); a scheme class may override it (bn_gate's class does: its override consumes self._bn_ctx, a
+    state of the pass loop, and on a FIRE pass returns RHEM3._v3_decide unchanged) -- so RHEM3's function is what
+    every one of them returns at a fire pass, and calling it touches no state of the scheme.
+    floor = sch.o['newton_tol'], theta = sch.theta (as eq_passes.make_passes and install_exit_rule read them); budget
+    = EXIT_BUDGET.  NOT evaluated: the pre-tests (phi_pre_floor / phi_pre_theta) and the gate of the solver's loop."""
+
+    def __init__(self, sch):
+        if SI not in sys.path:
+            sys.path.append(SI)
+        from integrators.scheme import hermlocked as HL
+        self.decide = HL.exit_decide
+        self.v3 = HL.R3.RHEM3._v3_decide
+        self.cls_override = next((c.__name__ for c in type(sch).__mro__ if "_v3_decide" in vars(c)), None)
+        self.sch = sch
+        self.theta, self.floor, self.budget = float(sch.theta), float(sch.o["newton_tol"]), EXIT_BUDGET
+        self.sch_budget, self.sch_act = getattr(sch, "r4_exit_budget", None), getattr(sch, "r4_exit_act", None)
+
+    def info(self):
+        return dict(available=True, function="integrators/scheme/hermlocked.exit_decide",
+                    v3="integrators/scheme/rhem3.RHEM3._v3_decide", scheme_class=type(self.sch).__name__,
+                    scheme_class_defining_v3_decide=self.cls_override, theta=self.theta,
+                    newton_tol=self.floor, budget=self.budget, scheme_r4_exit_budget=self.sch_budget,
+                    scheme_r4_exit_act=self.sch_act,
+                    budget_flag=bool(self.sch_budget is not None and int(self.sch_budget) != self.budget))
+
+    def verdict(self, it, nd, nu, q, e_ref):
+        """-> (1 if the exit rule rejects ('reject', 'pass_budget') else 0, rhem3's own decision 'action:kind')"""
+        res = self.v3(self.sch, int(it), float(nd), float(nu), float(q), self.floor, e_ref)
+        new, _info = self.decide(res, int(it), float(nd), float(nu), float(q), self.floor, e_ref, self.theta, self.budget)
+        return int(tuple(new) == ("reject", "pass_budget")), "%s:%s" % tuple(res)
+
+
+def make_exit(sch):
+    """(ExitRule, None) or (None, why): an exit rule that cannot be imported leaves its columns empty (TO_LANE_040
+    section 3 item 4) and never stops the base job"""
+    try:
+        return ExitRule(sch), None
+    except Exception as ex:                              # noqa: BLE001
+        return None, "%s: %s" % (type(ex).__name__, str(ex)[:300])
+
+
+def afg2_cols(names):
+    """the AFG2 scalar columns, appended after SCAL_COLS: fixed ones, then four + two per scoring stencil"""
+    out = list(AFG2_FIXED)
+    for s in names:
+        out += ["r_%s_fire" % s, "r_%s_j2" % s, "qD_%s_j2" % s, "nc_%s_j2" % s, "exit_rej_%s_j2" % s, "v3_%s_j2" % s]
+    return out + ["afg2_why"]
+
+
+AFG2_FIXED = ["qD_fire", "qD_j2", "nc_j2", "qD_oracle_fire", "qD_oracle_j2", "exit_rej_j2", "v3_j2",
+              "exit_rej_oracle_j2", "v3_oracle_j2", "nu_step", "e_ref_step", "nu_dev", "exit_it_j2"]
+
+
+def afg2_scalars(ex, scorers, p, s, keep, pool=None):
+    """the AFG2 scalars of one record (module docstring), from the states after_fire made (keep) and the step file s.
+    scorers: [(name, Corrector)], applied with EXACTLY the arguments stage_of gives the applied corrector (that stage's
+    stored channels x19[:15], sd, w, nd, q_k).  Norm: t2_core.nrm (the solver's problem norm; nu_dev checks it)"""
+    o = {}
+    f0 = keep.get("f0")
+    if f0 is None:
+        return o
+    w, us = keep["w"], keep["us"]
+    wv = w.reshape(-1)
+    nu, er = float(s["nu"]), float(s["e_ref"])
+    e_ref = er if math.isfinite(er) else None
+    o.update(nu_step=nu, e_ref_step=er, nu_dev=abs(1.0 + C.nrm(np.asarray(s["u0"], np.float64), w) - nu) / nu)
+    ndp = C.nrm(keep["dp"], w)
+    div = lambda a, b: (a / b) if (b > 0 and math.isfinite(b)) else math.nan       # noqa: E731
+    o.update(qD_fire=div(C.nrm(keep["D0"], w), ndp), qD_oracle_fire=div(C.nrm(us - keep["u"], w), ndp))
+    f2 = keep.get("f2")
+    jobs = [(nm, sc, st, f) for st, f in (("fire", f0), ("j2", f2)) if f is not None for nm, sc in scorers]
+    run = lambda j: j[1].apply(j[3]["x19"][:15], j[3]["sd"], wv, j[3]["nd"], j[3]["q_k"])       # noqa: E731
+    cs = list(pool.map(run, jobs)) if (pool is not None and len(jobs) > 1) else [run(j) for j in jobs]
+    it = int(p["k"]) + 2
+    n1 = keep.get("n1")
+    nD = {}
+    if f2 is not None:
+        d2 = keep["d2"]
+        nD[""] = C.nrm(d2 + f2["c"], w)
+        nD["oracle_"] = C.nrm(us - keep["u2"], w)        # d + e = u* - u
+        o.update(qD_j2=div(nD[""], n1), nc_j2=f2["nc"], qD_oracle_j2=div(nD["oracle_"], n1), exit_it_j2=it)
+    for (nm, _sc, st, f), c in zip(jobs, cs):
+        o["r_%s_%s" % (nm, st)] = C.nrm(f["e"] - c, w) / f["ne"]
+        if st == "j2":
+            nD[nm + "_"] = C.nrm(keep["d2"] + c, w)
+            o.update({"qD_%s_j2" % nm: div(nD[nm + "_"], n1), "nc_%s_j2" % nm: C.nrm(c, w)})
+    if ex is not None:
+        for lab, v in nD.items():
+            q = div(v, n1)
+            if math.isfinite(v) and math.isfinite(q):
+                o["exit_rej_%sj2" % lab], o["v3_%sj2" % lab] = ex.verdict(it, v, nu, q, e_ref)
+    return o
 
 
 # ================================================================================================ the corrector
@@ -363,14 +609,31 @@ def after_rid(r, j):
 
 def build_plan(X):
     recs, cases, sealed = read_inputs(X)
+    missing = []
+    if X.rungs is not None:                              # AFG2: --rungs keeps those (case, rung) only
+        for c_, _N in sorted(X.rungs):
+            guard_case(c_)
+        have = {(r["case"], r["N"]) for r in recs}
+        missing = sorted(g for g in X.rungs if g not in have)
+        recs = [r for r in recs if (r["case"], r["N"]) in X.rungs]
+        cases = [c_ for c_ in cases if any(r["case"] == c_ for r in recs)]
+        if not recs:
+            raise SystemExit("afg: --rungs %s: no first gate-open record of run_2 on any of them" % sorted(X.rungs))
     recs, cnt = select(recs)
+    if X.no_arrays:                                      # AFG2: scalars only, no record is selected for an array
+        for r in recs:
+            for st in STAGES:
+                r["sel_" + st], r["row_" + st] = 0, ""
+        cnt = {st: {sp: 0 for sp in SPLITS} for st in STAGES}
     grid = grid_of(X)
     cell = int(np.prod(grid))
     n_arr = {st: sum(cnt[st].values()) for st in STAGES}
     need = float(sum(n_arr.values()) * cell * REC_BYTES_PER_CELL)
     bref = b_rids(X)
     smoke = pick_smoke(recs, bref)
-    corr = dict(path=X.corrector, sha256=(sha_file(X.corrector) if X.corrector != "none" else ""), rec_csv=X.rec_csv)
+    late = X.corrector != "none" and os.path.abspath(X.corrector) == os.path.abspath(X.lina) and not os.path.exists(X.lina)
+    corr = dict(path=X.corrector, sha256=(sha_file(X.corrector) if (X.corrector != "none" and not late) else ""),
+                rec_csv=X.rec_csv)
     per = {}
     for r in recs:
         o = per.setdefault(r["case"], dict(records=0, rungs=set(), after1=0, after2=0, pairs_a=0, rows_b=0))
@@ -384,7 +647,10 @@ def build_plan(X):
         o["rungs"] = len(o["rungs"])
     return dict(recs=recs, cases=cases, sealed_not_read=sealed, cnt=cnt, grid=grid, cell=cell, n_arr=n_arr, need=need,
                 bref=bref, smoke=smoke, corrector=corr, per_case=per,
-                roles={c: JC.role_of(c) for c in cases}, update=X.update)
+                roles={c: JC.role_of(c) for c in cases}, update=X.update,
+                afg2=dict(score=score_info(X), exit_budget=EXIT_BUDGET, no_arrays=X.no_arrays, lin=X.lin,
+                          rungs=(None if X.rungs is None else [list(g) for g in sorted(X.rungs)]),
+                          rungs_without_records=[list(g) for g in missing]))
 
 
 def plan_summary(P, free, on_disk, ok, why):
@@ -396,7 +662,7 @@ def plan_summary(P, free, on_disk, ok, why):
                 smoke=[dict(case=c, rung=N, pairs_a=na, rows_b=nb) for c, N, na, nb in P["smoke"]],
                 b_rows_in_file=(None if P["bref"] is None else len(P["bref"])),
                 b_rows_matched=(None if P["bref"] is None else sum(1 for r in P["recs"] if r["rid"] in P["bref"])),
-                corrector=P["corrector"], update=P["update"],
+                corrector=P["corrector"], update=P["update"], afg2=P["afg2"],
                 selection="per (case, rung), rank in n: after2 rank % 2 == 0, after1 rank % 8 == 0",
                 split="held = step n % 5 == 0 (Test 2's files); set = j4_common.set_of (fit / V / H)")
 
@@ -419,6 +685,14 @@ def print_plan(S):
     say("  rows per file: %s; sealed, not read: %s" % (S["rows"], S["sealed_not_read"]))
     say("  smoke rungs: %s" % S["smoke"])
     say("  corrector %s sha256 %s; update %s" % (S["corrector"]["path"], S["corrector"]["sha256"], S["update"]))
+    a2 = S["afg2"]
+    say("  AFG2: scoring stencils %s; exit budget %d; no arrays %s; rungs %s%s" % (
+        ["%s %s" % (x["name"], x["sha256"][:12] or "(to be written)") for x in a2["score"]], a2["exit_budget"],
+        a2["no_arrays"], "all" if a2["rungs"] is None else a2["rungs"],
+        ("; WITHOUT RECORDS: %s" % a2["rungs_without_records"]) if a2["rungs_without_records"] else ""))
+    if "lina" in a2:
+        say("  AFG2: LINa %s (source %s sha256 %s)" % (a2["lina"]["state"], a2["lina"]["source"],
+                                                    a2["lina"]["source_sha256"]))
     say("  SIZE CHECK: %s %s" % ("ok" if S["size_ok"] else "REFUSED", "; ".join(S["size_why"])))
 
 
@@ -441,10 +715,16 @@ def dry(X):
     P = build_plan(X)
     on = disk_blocks(array_paths(X))
     free = free_bytes(X)
-    ok, why = size_check(P["need"], free, on)
+    ok, why = size_check(P["need"], free, on) if not X.no_arrays else (True, ["not applicable: no array is written"])
+    if X.needs_lina():
+        try:
+            P["afg2"]["lina"] = ensure_lina(X, False)
+        except LinaStop as ex:
+            say("dry: LINa: %s: STOP" % ex)
+            return RC_INPUT
     S = plan_summary(P, free, on, ok, why)
     print_plan(S)
-    sw = smoke_ok_plan(P)
+    sw = smoke_ok_plan(P) if not X.no_arrays else []
     if sw:
         say("  SMOKE NOT POSSIBLE: %s" % "; ".join(sw))
     say("dry: nothing written")
@@ -457,20 +737,32 @@ def plan(X):
     paths = array_paths(X)
     on = disk_blocks(paths)
     free = free_bytes(X)
-    ok, why = size_check(P["need"], free, on)
+    ok, why = size_check(P["need"], free, on) if not X.no_arrays else (True, ["not applicable: no array is written"])
+    sw = (smoke_ok_plan(P) if not X.no_arrays else []) if ok else []
+    if ok and not sw and X.needs_lina():                 # AFG2: after the refusals (a refusal writes nothing)
+        try:
+            P["afg2"]["lina"] = ensure_lina(X, True)
+        except LinaStop as ex:
+            say("plan: LINa: %s: STOP" % ex)
+            return RC_INPUT, None
+        P["afg2"]["score"] = score_info(X)
+        if P["corrector"]["path"] != "none" and not P["corrector"]["sha256"]:
+            P["corrector"]["sha256"] = sha_file(X.corrector)
     S = plan_summary(P, free, on, ok, why)
     print_plan(S)
     if not ok:
         say("plan: REFUSED by the size rule; nothing written")
         return RC_SIZE, None
-    sw = smoke_ok_plan(P)
     if sw:
         say("plan: STOP, the smoke cannot run its checks: %s; nothing written" % "; ".join(sw))
         return RC_INPUT, None
     rows = [{c: r.get(c, "") for c in PLAN_COLS} for r in P["recs"]]
     text = "\n".join(",".join(_cell(r[c]) for c in PLAN_COLS) for r in rows)
     sig = dict(records_sha256=hashlib.sha256(text.encode()).hexdigest(), corrector=P["corrector"], update=X.update,
-               grid=list(P["grid"]), rows=P["cnt"], first=X.first, data=X.data)
+               grid=list(P["grid"]), rows=P["cnt"], first=X.first, data=X.data,
+               afg2=dict(score={x["name"]: x["sha256"] for x in P["afg2"]["score"]}, exit_budget=EXIT_BUDGET,
+                         no_arrays=X.no_arrays, rungs=P["afg2"]["rungs"],
+                         lin_sha256=(P["afg2"].get("lina") or {}).get("source_sha256", "")))
     old = rjson(X.p("plan", "plan.json"))
     if old is not None:
         if old.get("signature") != sig:
@@ -479,7 +771,7 @@ def plan(X):
             return RC_INPUT, None
         say("plan: exists already and is the same (resumed)")
     shp = tuple(P["grid"])
-    for st in STAGES:
+    for st in (() if X.no_arrays else STAGES):           # AFG2 --no-arrays: no memmap, no stage folder
         os.makedirs(X.p(st), exist_ok=True)
         for sp in SPLITS:
             for nm, ch, dt in (("x19", 19, np.float32), ("t", 5, np.float64)):
@@ -584,9 +876,10 @@ def prep_row(p, j, st, row, w, ncell, wr):
     return o
 
 
-def after_fire(eng, corr, p, s, z, zn=None, update="dep", bref=None, w_tol=1e-14):
+def after_fire(eng, corr, p, s, z, zn=None, update="dep", bref=None, w_tol=1e-14, keep=None):
     """one stored first gate-open record -> (scalar row, {stage: state or None}, why).  p: its plan row; s, z: its step
-    and record files; zn: the stored record of the same step at pass k + 1 (check a) or None"""
+    and record files; zn: the stored record of the same step at pass k + 1 (check a) or None.  keep (AFG2): a dict that
+    receives the states this function made (read by afg2_scalars; nothing here depends on it)"""
     u, dt_, dd, dp = (np.asarray(z[x], np.float64) for x in REC_KEYS)
     us, un, w = np.asarray(s["ustar"], np.float64), np.asarray(s["S_u"], np.float64), np.asarray(s["w"], np.float64)
     k = int(p["k"])
@@ -621,6 +914,8 @@ def after_fire(eng, corr, p, s, z, zn=None, update="dep", bref=None, w_tol=1e-14
     d_upd = dd if update == "dep" else dt_
     D0 = d_upd + c0
     nD0 = C.nrm(D0, w)
+    if keep is not None:
+        keep.update(f0=f0, D0=D0, dp=dp, u=u, us=us, w=w)
     # ---- check (a): c = 0, against the stored record of pass k + 1
     u_plain = u + d_upd
     d_plain = None
@@ -661,6 +956,8 @@ def after_fire(eng, corr, p, s, z, zn=None, update="dep", bref=None, w_tol=1e-14
         return row, out, why
     row.update(ne_j2=f2["ne"], qhat_j2=f2["qhat"], r_j2=f2["r"], e_ratio_j2=f2["ne"] / f0["ne"])
     out["after2"] = f2
+    if keep is not None:
+        keep.update(f2=f2, u2=u2, d2=d2, n1=n1)
     row["why"] = "; ".join(why)
     return row, out, why
 
@@ -698,8 +995,14 @@ def c_check(mm_paths, sp, rw, pr):
     return abs(math.sqrt(E2) / ne - 1.0)
 
 
-def do_rung(X, eng, corr, rows, bref, tol_a_u=TOL_A, tol_a_d=TOL_A, a_d_scale="d", loader=None):
-    """every first gate-open record of one (case, rung): scalars for all, arrays for the selected.  -> (ok, stat)"""
+def do_rung(X, eng, corr, rows, bref, tol_a_u=TOL_A, tol_a_d=TOL_A, a_d_scale="d", loader=None, scorers=None):
+    """every first gate-open record of one (case, rung): scalars for all, arrays for the selected.  -> (ok, stat).
+    scorers (AFG2): [(name, Corrector)] of the scoring stencils"""
+    scorers = list(scorers or [])
+    ex = getattr(eng, "exit", None)
+    nt = int(os.environ.get("AFG_SCORE_THREADS") or 2)   # the scoring applications of one record, side by side
+    pool = concurrent.futures.ThreadPoolExecutor(nt) if (nt > 1 and scorers) else None
+    n2err = 0
     loader = loader or (lambda f: np.load(guard_path(os.path.join(X.data, f))))
     case, N = rows[0]["case"], rows[0]["N"]
     guard_case(case)
@@ -709,15 +1012,23 @@ def do_rung(X, eng, corr, rows, bref, tol_a_u=TOL_A, tol_a_d=TOL_A, a_d_scale="d
                if any(r["sel_" + st] and r["split"] == sp for r in rows)} for st in STAGES}
     ncell = None
     scal, prep, bad, wrote = [], {st: [] for st in STAGES}, [], []
-    T = dict(load=0.0, work=0.0, write=0.0)
+    T = dict(load=0.0, work=0.0, write=0.0, afg2=0.0)
     for p in sorted(rows, key=lambda r: r["step"]):
         t1 = time.time()
         s, z = loader(p["step_file"]), loader(p["rec_file"])
-        zn = loader(p["next_rec_file"]) if p["next_rec_file"] else None
+        zn = loader(p["next_rec_file"]) if (p["next_rec_file"] and not X.no_arrays) else None   # no arrays: no c = 0 path
         z = {x: np.asarray(z[x], np.float64) for x in REC_KEYS}
         t2 = time.time()
-        row, out, why = after_fire(eng, corr, p, s, z, zn, X.update, bref)
+        keep = {}
+        row, out, why = after_fire(eng, corr, p, s, z, zn, X.update, bref, keep=keep)
         t3 = time.time()
+        try:                                             # AFG2: scalars only; an error here never stops the base job
+            row.update(afg2_scalars(ex, scorers, p, s, keep, pool))
+        except Exception as e_:                          # noqa: BLE001
+            row["afg2_why"] = "%s: %s" % (type(e_).__name__, str(e_)[:200])
+            n2err += 1
+        del keep
+        t4 = time.time()
         ncell = float(np.prod(z["u"].shape[1:]))
         for j, st in enumerate(STAGES, 1):
             if not p["sel_" + st]:
@@ -741,7 +1052,10 @@ def do_rung(X, eng, corr, rows, bref, tol_a_u=TOL_A, tol_a_d=TOL_A, a_d_scale="d
         scal.append(row)
         T["load"] += t2 - t1
         T["work"] += t3 - t2
-        T["write"] += time.time() - t3
+        T["afg2"] += t4 - t3
+        T["write"] += time.time() - t4
+    if pool is not None:
+        pool.shutdown()
     for st in mm:
         for a, b in mm[st].values():
             a.flush()
@@ -772,9 +1086,18 @@ def do_rung(X, eng, corr, rows, bref, tol_a_u=TOL_A, tol_a_d=TOL_A, a_d_scale="d
                ok=bool(len(cd) == sum(r["sel_" + st] for st in STAGES for r in rows) and all(x <= CF.NE_TOL for x in cd))))
     hard = [b for b in bad if any(("selected for an array" in y or "prob.w" in y or "prep csv" in y
                                    or "raw constants" in y) for y in b["why"])]
-    ok = bool(chk["a"]["ok"] and chk["b"]["ok"] and chk["c"]["ok"] and not hard)
+    na = not_applicable(X)                               # AFG2: a check that does not apply is never a pass
+    for k_, y in na.items():
+        chk[k_] = dict(chk[k_], applicable=False, ok=None, why=y)
+    ok = bool(all(chk[k_]["ok"] for k_ in "abc" if k_ not in na) and not hard and not (X.no_arrays and n2err))
     tag = rung_tag(case, N)
-    write_csv(X.p("parts", "scalars", tag + ".csv"), scal, SCAL_COLS)
+    names = [nm for nm, _sc in scorers]
+    write_csv(X.p("parts", "scalars", tag + ".csv"), scal, SCAL_COLS + afg2_cols(names))
+    nud = fin([r.get("nu_dev") for r in scal])
+    a2 = dict(score={nm: sc.sha for nm, sc in scorers}, exit=(ex.info() if ex is not None else dict(
+        available=False, why=getattr(eng, "exit_why", None) or "the engine holds no exit rule")),
+        nu_dev_max=(max(nud) if nud else None), nu_dev_n=len(nud), errors=n2err, threads=nt,
+        seconds_per_record=(T["afg2"] / len(scal)) if scal else None)
     for st in STAGES:
         if prep[st]:
             os.makedirs(X.p(st, "prep_parts"), exist_ok=True)
@@ -783,7 +1106,7 @@ def do_rung(X, eng, corr, rows, bref, tol_a_u=TOL_A, tol_a_d=TOL_A, a_d_scale="d
                 wall_s=time.time() - t0, seconds=T, engine=eng.kind, phi_calls=getattr(eng, "n_phi", None),
                 arrays={st: len(prep[st]) for st in STAGES}, peak_bytes=eng.peak(), rss_bytes=rss_self(),
                 update=X.update, corrector=corr.path, corrector_sha256=corr.sha, t=time.strftime("%F %T"),
-                job=os.environ.get("SLURM_JOB_ID"), segment=os.environ.get("SLURM_RESTART_COUNT", "0"))
+                job=os.environ.get("SLURM_JOB_ID"), segment=os.environ.get("SLURM_RESTART_COUNT", "0"), afg2=a2)
     if ok:
         wjson(marker(X, case, N), stat)
     else:
@@ -793,7 +1116,21 @@ def do_rung(X, eng, corr, rows, bref, tol_a_u=TOL_A, tol_a_d=TOL_A, a_d_scale="d
             tag, len(scal), stat["wall_s"], T["load"], T["work"], T["write"], chk["a"]["ok"], npair,
             chk["a"]["max_dev_u"], chk["a"]["max_dev_d_rel_d"], chk["a"]["max_dev_d_rel_u"], chk["b"]["ok"], len(bd),
             chk["b"]["max_dev"], chk["c"]["ok"], len(cd), chk["c"]["max_ne_dev"], len(bad), "OK" if ok else "FAILED"))
+    say("%s: AFG2 %.0f s (%.2f s per record, %d threads); scoring %s; exit rule %s; largest nu deviation %s; errors %d%s" % (
+        tag, T["afg2"], a2["seconds_per_record"] or 0.0, nt, names, "on" if ex is not None else "NOT AVAILABLE",
+        a2["nu_dev_max"], n2err, "; not applicable: %s" % sorted(na) if na else ""))
     return ok, stat
+
+
+def not_applicable(X):
+    """{check: reason} of the checks this run cannot make (reported as NOT APPLICABLE, never as a pass)"""
+    na = {}
+    if X.no_arrays:
+        na.update(a="no array run: the c = 0 path (the stored pass k + 1 record) is not computed",
+                  c="no array is written")
+    if X._rec_csv == "none":
+        na["b"] = "no per-record file exists for this corrector (--rec-csv none)"
+    return na
 
 
 def rss_self():
@@ -819,6 +1156,7 @@ class Engine(object):
         t0 = time.time()
         sch = VT.case_scheme(cfg, case, root)
         self.build_s = time.time() - t0
+        self.sch = sch                                   # AFG2: the exit rule reads theta, newton_tol, _v3_decide
         import jax
         jax.config.update("jax_enable_x64", True)
         import jax.numpy as jnp
@@ -831,6 +1169,7 @@ class Engine(object):
         self.wp = np.asarray(self.ops.w, np.float64).reshape(-1)
         self.n_phi = 0
         self.S = self.h = self.dt = None
+        self.exit, self.exit_why = make_exit(sch)
 
     def set_step(self, s):
         self.S = {k: self.jnp.asarray(s["S_" + k]) for k in HIST}
@@ -893,6 +1232,13 @@ def case_cmd(X, case, smoke_rung=None, tol_a_d=None, a_d_scale=None):
     say("%s: engine %s built in %.0f s; %d rungs to do of %d; corrector %s (%s)" % (
         case, eng.kind, getattr(eng, "build_s", 0.0), len(todo), len(rungs), corr.name, corr.sha[:12]))
     kw = dict(tol_a_d=TOL_A if tol_a_d is None else float(tol_a_d), a_d_scale=a_d_scale or "d")
+    kw["scorers"] = [(nm, Corrector(p_)) for nm, p_ in X.score_list()]            # AFG2
+    ex = getattr(eng, "exit", None)
+    say("%s: AFG2 scoring %s; exit rule %s" % (case, ["%s %s" % (nm, sc.sha[:12]) for nm, sc in kw["scorers"]],
+                                              ex.info() if ex is not None else "NOT AVAILABLE (%s): its columns stay "
+                                              "empty" % getattr(eng, "exit_why", None)))
+    if ex is not None and ex.info()["budget_flag"]:
+        say("%s: FLAG: the scheme's exit budget is %s, the verdicts use %d" % (case, ex.sch_budget, EXIT_BUDGET))
     for N in todo:
         ok, stat = do_rung(X, eng, corr, [r for r in rows if r["N"] == N], bref, **kw)
         if N == smoke_rung and not (rjson(sm) or {}).get("ok"):
@@ -978,7 +1324,7 @@ def run_all(X, launch=None, env_of=None, extra=(), poll=POLL_S, limits=None):
     rows = plan_rows(X)
     cases = sorted({r["case"] for r in rows})
     left = lambda c: [N for N in sorted({r["N"] for r in rows if r["case"] == c}) if not rung_done(X, c, N)]   # noqa: E731
-    smoke = {c: N for c, N, _a, _b in P["smoke"]}
+    smoke = {} if X.no_arrays else {c: N for c, N, _a, _b in P["smoke"]}     # AFG2 --no-arrays: no smoke stage
     if os.path.exists(X.p("done", "smoke_stop.json")):
         os.replace(X.p("done", "smoke_stop.json"), X.p("done", "smoke_stop_%d.json" % int(time.time())))
     import j4_drv as DR
@@ -1009,7 +1355,7 @@ def run_all(X, launch=None, env_of=None, extra=(), poll=POLL_S, limits=None):
             reap()
     # ---- smoke
     sm_json = lambda c: rjson(X.p("done", "smoke_%s.json" % c))           # noqa: E731
-    if not (rjson(X.p("done", "smoke.json")) or {}).get("ok"):
+    if smoke and not (rjson(X.p("done", "smoke.json")) or {}).get("ok"):
         for c in smoke:                                  # a failed smoke of an earlier start is kept aside, not read
             old = sm_json(c)
             if old is not None and not old.get("ok"):
@@ -1079,8 +1425,9 @@ def report(X, final=True):
         stats.append(rjson(marker(X, c, N)))
     os.makedirs(X.p("report"), exist_ok=True)
     complete = len(done_g) == len(groups)
+    names = [nm for nm, _p in X.score_list()]
     if scal:
-        write_csv(X.p("report", "afg_scalars.csv"), scal, SCAL_COLS)
+        write_csv(X.p("report", "afg_scalars.csv"), scal, SCAL_COLS + afg2_cols(names))
     cases = sorted({r["case"] for r in rows})
     merged = {}
     for st in STAGES:                                    # the prep csv of a case once all its rungs are done
@@ -1107,10 +1454,11 @@ def report(X, final=True):
     bref = b_rids(X)
     got_b = {r["rid"] for r in scal if math.isfinite(_f(r, "b_dev"))}
     plan_rids = {r["rid"] for r in rows}
-    b_missing = sorted(set(bref or {}) - got_b) if complete else []
+    b_want = set(bref or {}) & plan_rids if X.rungs is not None else set(bref or {})   # AFG2 --rungs: the plan's rows
+    b_missing = sorted(b_want - got_b) if complete else []
     b_not_in_plan = sorted(set(bref or {}) - plan_rids)
     layout = {}
-    if complete:
+    if complete and not X.no_arrays:
         for st in STAGES:
             try:
                 ls = C.load_scalars(X.p(st))
@@ -1140,8 +1488,28 @@ def report(X, final=True):
         n_flagged=sum(1 for r in scal if r.get("why")),
         engines=sorted({(s or {}).get("engine") for s in stats}),
         update=X.update, corrector=X.corrector, corrector_sha256=(scal[0]["corrector_sha256"] if scal else ""))
-    chk["ok"] = bool(complete and chk["a"]["ok"] and chk["b"]["ok"] and chk["c"]["ok"])
+    na = not_applicable(X)                               # AFG2: reported as NOT APPLICABLE, never as a pass
+    for k_, y in na.items():
+        chk[k_] = dict(chk[k_], applicable=False, ok=None, why=y)
+    a2s = [(s_ or {}).get("afg2") or {} for s_ in stats]
+    nud = fin("nu_dev")
+    chk["afg2"] = dict(score=[dict(name=nm, path=p_) for nm, p_ in X.score_list()],
+                       score_sha256=sorted({json.dumps(a_.get("score"), sort_keys=True) for a_ in a2s}),
+                       exit=sorted({json.dumps(a_.get("exit"), sort_keys=True, default=JC._jd) for a_ in a2s}),
+                       exit_budget=EXIT_BUDGET, budget_flag=any((a_.get("exit") or {}).get("budget_flag") for a_ in a2s),
+                       nu_dev_max=(max(nud) if nud else None), nu_dev_n=len(nud),
+                       errors=sum(1 for r in scal if r.get("afg2_why")),
+                       error_examples=[dict(rid=r["rid"], why=r["afg2_why"]) for r in scal if r.get("afg2_why")][:20],
+                       seconds=sum((s_ or {}).get("seconds", {}).get("afg2", 0.0) for s_ in stats),
+                       no_arrays=X.no_arrays, rungs=(None if X.rungs is None else sorted(X.rungs)),
+                       rungs_without_records=((rjson(X.p("plan", "plan.json")) or {}).get("afg2") or {}).get(
+                           "rungs_without_records"),
+                       not_evaluated="the pre-tests (phi_pre_floor, phi_pre_theta) and the gate at the j = 2 pass")
+    chk["ok"] = bool(complete and all(chk[k_]["ok"] for k_ in "abc" if k_ not in na)
+                     and not (X.no_arrays and chk["afg2"]["errors"]))
     wjson(X.p("report", "checks.json"), chk)
+    tf = table_f(scal, names, os.path.basename(X.corrector))
+    write_csv(X.p("report", "afg_table_f.csv"), tf, TF_COLS)
     # ---- d: medians of r at the fire, j = 1, j = 2
     sx = {(c, N) for c, Ns in SX3 for N in Ns}
     grp = [("case", c, [r for r in scal if r["case"] == c]) for c in cases]
@@ -1178,6 +1546,7 @@ def report(X, final=True):
                load_s=sum((s or {}).get("seconds", {}).get("load", 0.0) for s in stats),
                work_s=sum((s or {}).get("seconds", {}).get("work", 0.0) for s in stats),
                write_s=sum((s or {}).get("seconds", {}).get("write", 0.0) for s in stats),
+               afg2_s=chk["afg2"]["seconds"],
                phi_calls=sum(int((s or {}).get("phi_calls") or 0) for s in stats),
                note="process seconds summed over the rungs; several processes share the card")
     wjson(X.p("report", "timing.json"), tim)
@@ -1186,13 +1555,20 @@ def report(X, final=True):
         fh.write("Corrector `%s` sha256 `%s`; update `%s`. Records %d of %d planned; rungs %d of %d.\n\n" % (
             X.corrector, chk["corrector_sha256"], X.update, len(scal), len(rows), len(done_g), len(groups)))
         fh.write("| Check | Result | Numbers |\n|---|---|---|\n")
-        fh.write("| a | %s | pairs %d, compared %d, largest deviation u %.3e, d / |d| %.3e, d / |u| %.3e |\n" % (
-            chk["a"]["ok"], chk["a"]["pairs"], chk["a"]["compared"], chk["a"]["max_dev_u"], chk["a"]["max_dev_d_rel_d"],
-            chk["a"]["max_dev_d_rel_u"]))
-        fh.write("| b | %s | compared %d of %s rows, largest deviation %.3e, missing %d |\n" % (
-            chk["b"]["ok"], chk["b"]["compared"], chk["b"]["rows_in_file_first"], chk["b"]["max_dev"], chk["b"]["n_missing"]))
-        fh.write("| c | %s | arrays %d, largest |e|_S deviation %.3e, rows %s |\n\n" % (
-            chk["c"]["ok"], chk["c"]["arrays"], chk["c"]["max_ne_dev"], layout))
+        for k_ in sorted(na):
+            fh.write("| %s | NOT APPLICABLE | %s |\n" % (k_, na[k_]))
+        if "a" not in na:
+            fh.write("| a | %s | pairs %d, compared %d, largest deviation u %.3e, d / |d| %.3e, d / |u| %.3e |\n" % (
+                chk["a"]["ok"], chk["a"]["pairs"], chk["a"]["compared"], chk["a"]["max_dev_u"], chk["a"]["max_dev_d_rel_d"],
+                chk["a"]["max_dev_d_rel_u"]))
+        if "b" not in na:
+            fh.write("| b | %s | compared %d of %s rows, largest deviation %.3e, missing %d |\n" % (
+                chk["b"]["ok"], chk["b"]["compared"], chk["b"]["rows_in_file_first"], chk["b"]["max_dev"],
+                chk["b"]["n_missing"]))
+        if "c" not in na:
+            fh.write("| c | %s | arrays %d, largest |e|_S deviation %.3e, rows %s |\n" % (
+                chk["c"]["ok"], chk["c"]["arrays"], chk["c"]["max_ne_dev"], layout))
+        fh.write("\n")
         fh.write("Medians of r (d), beside S-X3's %.3g / %.3g / %.3g (ladder stencil, marched):\n\n" % (
             SX3_REF["fire"], SX3_REF["j1"], SX3_REF["j2"]))
         fh.write("| Group | n | fire | j = 1 | j = 2 |\n|---|---|---|---|---|\n")
@@ -1207,6 +1583,7 @@ def report(X, final=True):
         fh.write("\nFlagged records: %d (report/checks.json). Files: report/afg_scalars.csv, report/afg_medians_d.csv, "
                  "report/afg_bands_e.csv, report/checks.json, report/timing.json, report/processes.json; arrays "
                  "after1/, after2/.\n" % chk["n_flagged"])
+        write_f_section(fh, X, chk, tf, names)
     os.replace(X.p("AFG_REPORT.md") + ".tmp", X.p("AFG_REPORT.md"))
     say("report: %d / %d rungs, %d records; a %s b %s c %s" % (len(done_g), len(groups), len(scal), chk["a"]["ok"],
                                                               chk["b"]["ok"], chk["c"]["ok"]))
@@ -1222,6 +1599,75 @@ def report(X, final=True):
         fh.write(time.strftime("%c") + "\n")
     say("DONE")
     return 0
+
+
+# ================================================================================================ AFG2: table f
+TF_Q = ("r_fire", "r_j2", "qD_fire", "qD_j2", "nc_j2")
+TF_COLS = ["case", "N", "who", "file", "n"] + [q_ + x for q_ in TF_Q for x in ("_median", "_n")] + \
+          ["share_qD_j2_gt_0p7", "exit_n", "exit_rej_n", "share_exit_rej_j2", "v3_none_n"] + list(SCHEAP_COLS) + \
+          ["scheap_source"]
+
+
+def table_f(scal, names, applied):
+    """per (case, rung) and per 'who' (the applied corrector, the oracle e, each scoring stencil): medians of the
+    quantities that exist for it, the share with qD_j2 > 0.7, the share the exit rule rejects at the j = 2 pass (among
+    the records with a verdict); beside KHk0p0336_64 N 192 / 203 / 215 the solver's rejected counts as constants"""
+    who = [("applied", applied, dict(r_fire="r_fire", r_j2="r_j2", qD_fire="qD_fire", qD_j2="qD_j2", nc_j2="nc_j2",
+                                     ex="exit_rej_j2", v3="v3_j2")),
+           ("oracle", "e (exact correction)", dict(qD_fire="qD_oracle_fire", qD_j2="qD_oracle_j2",
+                                                   ex="exit_rej_oracle_j2", v3="v3_oracle_j2"))]
+    who += [(s, s + ".npz", dict(r_fire="r_%s_fire" % s, r_j2="r_%s_j2" % s, qD_j2="qD_%s_j2" % s, nc_j2="nc_%s_j2" % s,
+                                 ex="exit_rej_%s_j2" % s, v3="v3_%s_j2" % s)) for s in names]
+    out = []
+    for g in sorted({(r["case"], int(r["N"])) for r in scal}):
+        rows = [r for r in scal if (r["case"], int(r["N"])) == g]
+        for nm, fl, m in who:
+            o = dict(case=g[0], N=g[1], who=nm, file=fl, n=len(rows))
+            for q_ in TF_Q:
+                if q_ in m:
+                    o[q_ + "_median"], o[q_ + "_n"] = _med([_f(r, m[q_]) for r in rows])
+            v = [x for x in (_f(r, m["qD_j2"]) for r in rows) if math.isfinite(x)]
+            o["share_qD_j2_gt_0p7"] = float(np.mean(np.array(v) > QD_SHARE)) if v else math.nan
+            e = [str(r.get(m["ex"])) for r in rows if str(r.get(m["ex"])) in ("0", "1")]
+            o.update(exit_n=len(e), exit_rej_n=sum(1 for x in e if x == "1"),
+                     share_exit_rej_j2=(sum(1 for x in e if x == "1") / float(len(e))) if e else math.nan,
+                     v3_none_n=sum(1 for r in rows if r.get(m["v3"]) == "None:None"))
+            if g in SCHEAP_REJ:
+                o.update(dict(zip(SCHEAP_COLS, SCHEAP_REJ[g])), scheap_source=SCHEAP_SRC)
+            out.append(o)
+    return out
+
+
+def write_f_section(fh, X, chk, tf, names):
+    a2 = chk["afg2"]
+    g_ = lambda o, c: ("%.4g" % o[c]) if isinstance(o.get(c), float) else ("" if o.get(c) is None else str(o[c]))  # noqa: E731
+    fh.write("\n## AFG2 (TO_LANE_040 section 3): the rate the exit rule reads at a second fire\n\n")
+    fh.write("Scalars only. Applied corrector `%s`; scoring stencils %s, scored on the states made by the applied "
+             "corrector. qD at the fire = |d_upd + c|_S / |d_(k-1)|_S; qD at j = 2 = |d_(k+2) + c_2|_S / |d_(k+1)|_S; "
+             "oracle = the exact correction e in place of c.\n\n" % (os.path.basename(X.corrector), names))
+    fh.write("Exit rule: `integrators/scheme/hermlocked.exit_decide` on rhem3's own decision at pass k + 2, budget %d. "
+             "NOT evaluated: %s. Scheme constants per case: %s.%s\n\n" % (
+                 EXIT_BUDGET, a2["not_evaluated"], a2["exit"],
+                 " FLAG: a scheme's own exit budget differs from %d." % EXIT_BUDGET if a2["budget_flag"] else ""))
+    fh.write("Norm identity: largest |1 + |u0|_S - nu| / nu over %d records = %s. AFG2 errors: %d. AFG2 time: %.0f "
+             "process seconds.%s\n\n" % (a2["nu_dev_n"], a2["nu_dev_max"], a2["errors"], a2["seconds"], (
+                 " Rungs asked for without a record: %s." % a2["rungs_without_records"])
+                 if a2["rungs_without_records"] else ""))
+    fh.write("Table f (report/afg_table_f.csv), per case and rung; medians; share = share of the records with qD at "
+             "j = 2 above %.1f; rejected = share the exit rule rejects among the records with a verdict.\n\n" % QD_SHARE)
+    fh.write("| Case | N | Who | n | r fire | r j = 2 | qD fire | qD j = 2 | |c|_S j = 2 | share qD > %.1f | rejected "
+             "(n) |\n|---|---|---|---|---|---|---|---|---|---|---|\n" % QD_SHARE)
+    for o in tf:
+        fh.write("| %s | %d | %s | %d | %s | %s | %s | %s | %s | %s | %s (%s of %s) |\n" % (
+            o["case"], o["N"], o["who"], o["n"], g_(o, "r_fire_median"), g_(o, "r_j2_median"), g_(o, "qD_fire_median"),
+            g_(o, "qD_j2_median"), g_(o, "nc_j2_median"), g_(o, "share_qD_j2_gt_0p7"), g_(o, "share_exit_rej_j2"),
+            o["exit_rej_n"], o["exit_n"]))
+    ks = [g for g in sorted(SCHEAP_REJ) if any((o["case"], o["N"]) == g for o in tf)]
+    if ks:
+        fh.write("\nRejected full-step attempts after a fire in the solver, %s:\n\n| Case | N | ladder LIN ALT 0.5 "
+                 "(fit a) | A-L1 ALT 0.5 | A-L1 ALT 0.4 |\n|---|---|---|---|---|\n" % SCHEAP_SRC)
+        for g in ks:
+            fh.write("| %s | %d | %d | %d | %d |\n" % ((g[0], g[1]) + SCHEAP_REJ[g]))
 
 
 # ================================================================================================ main
@@ -1241,12 +1687,20 @@ def parser():
     ap.add_argument("--tol-a-d", type=float, default=None, help="check (a) tolerance on d (default 1e-10)")
     ap.add_argument("--a-d-scale", default=None, choices=("u", "d"),
                     help="check (a) on d: deviation relative to |d| (default, the order as written) or to |u| (lead review: literal reading is the default)")
+    ap.add_argument("--score", nargs="*", default=None,
+                    help="AFG2 scoring stencils: names of NIGHT/j4a/cf/W, LINa, or <cf>/W/<task>.npz paths; 'none'; "
+                         "default LIN5 LIN4b D-L4first LINa")
+    ap.add_argument("--lin", default=None, help="AFG2: the ladder's lin_W.npz (fit a = W_a); default NIGHT/lin/lin_W.npz")
+    ap.add_argument("--rungs", nargs="*", default=None, help="AFG2: keep only these (case, rung): CASE:N,N ...")
+    ap.add_argument("--no-arrays", action="store_true",
+                    help="AFG2: scalars only (no memmap, no stage folder, no c = 0 path, no smoke)")
     return ap
 
 
 def main(argv=None):
     a = parser().parse_args(argv)
-    X = Ctx(a.night, a.sub, a.first, a.data, a.corrector, a.config, a.rec_csv, a.update)
+    X = Ctx(a.night, a.sub, a.first, a.data, a.corrector, a.config, a.rec_csv, a.update, a.score, a.lin, a.rungs,
+            a.no_arrays)
     if a.cmd == "dry":
         return dry(X)
     if a.cmd == "plan":

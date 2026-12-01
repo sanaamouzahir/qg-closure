@@ -18,15 +18,30 @@
 # Resumes from $NIGHT/afg/done/gen/<case>_N<rung>.json; the memmaps are never recreated.  No dependency on any other job.
 # Reads in place (never written): arm A data_r0 (record_index.csv, steps/, recs/), Test 2's run_2 (prep/<case>.csv,
 # plan.json), $NIGHT/j4a/cf (W/A-L1.npz, rec/A-L1.csv), the staged case roots of the config (the scheme builds).
-# Writes ONLY $NIGHT/${AFG_SUB:-afg}.
+# Writes ONLY $NIGHT/${AFG_SUB:-afg} and $NIGHT/${AFG_SUB:-afg}_lina (and, once, $NIGHT/afg/W/LINa.npz + LINa.json).
+# AFG2 addition (TO_LANE_040 section 3), SCALARS only, in the SAME job:
+#   main run: beside the base columns, qD at the fire and at j = 2 (applied corrector, oracle), four scoring stencils
+#     (LIN5, LIN4b, D-L4first of $NIGHT/j4a/cf/W; LINa = the ladder's fit a of $NIGHT/lin/lin_W.npz, converted by the
+#     plan step into $NIGHT/afg/W/LINa.npz), the exit rule's verdict at the second-fire pass (budget 19), table f.
+#     The memmaps, index / plan / prep files are those of cca1d173.
+#   second run, only after the main run returned 0 (its done/DONE): LINa as the APPLIED corrector, no array
+#     (--no-arrays --rec-csv none), on KHk0p0336_64 N 192, 203, 215 and the six S-X3 rungs, into $NIGHT/afg_lina
+#     (log $NIGHT/afg_lina/log/afg.log); no smoke; checks a, b, c are NOT APPLICABLE there.  Same requeue rule.
+#   "DONE already" needs both done/DONE files.  Exit code: the main run's if not 0, else the second run's.
 # Env: NIGHT, S5_CODE_ROOT, AFG_TREE (the stamped tree's full commit).  Optional: AFG_SUB (another output folder),
 # AFG_CORRECTOR (another <cf>/W/<task>.npz of j4_cf), AFG_UPDATE (dep | tight; default dep), AFG_NPROC (a lower cap on
-# the processes on the card), AFG_ARGS (extra afg.py arguments, e.g. "--a-d-scale u").
+# the processes on the card), AFG_ARGS (extra afg.py arguments, e.g. "--a-d-scale u"; given to both runs),
+# AFG_SCORE_THREADS (threads for the scoring applications of one record; default 2).
 set -u
 echo "== afg START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
 : "${NIGHT:?}" "${S5_CODE_ROOT:?}" "${AFG_TREE:?}"
 SUB=${AFG_SUB:-afg}
 J=$NIGHT/$SUB
+SUB2=${SUB}_lina
+J2=$NIGHT/$SUB2
+LIN=$NIGHT/lin/lin_W.npz
+LINA=$NIGHT/afg/W/LINa.npz
+SCW=$NIGHT/j4a/cf/W
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
 B=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/benign_v1
 T=$S5_CODE_ROOT/experiments/S5_3d/hermes_afg_20261201
@@ -38,7 +53,7 @@ CS16_RUN=/orcd/scratch/orcd/010/sanaamz/inloop1/cs16/run_1
 export IL2_ROOT=/orcd/scratch/orcd/010/sanaamz/inloop1/round2
 export IL_DATA_ROOT=$J/il_data
 mkdir -p $J/log $J/done
-[ -e $J/done/DONE ] && { echo "== DONE already"; exit 0; }
+[ -e $J/done/DONE ] && [ -e $J2/done/DONE ] && { echo "== DONE already (both runs)"; exit 0; }
 DRV=""
 stop_requeue() { echo "== $1 $(date): stop + requeue"; trap '' USR1 TERM
   if [ -n "$DRV" ]; then kill -TERM -- -$DRV 2>/dev/null
@@ -49,7 +64,8 @@ trap 'stop_requeue TERM' TERM
 CT=$S5_CODE_ROOT/COMMIT.txt; [ -f $CT ] || CT=$S5_CODE_ROOT/DEPLOY_COMMIT.txt
 [ "$(head -1 $CT)" = "commit $AFG_TREE" ] || { echo "== STOP: tree != AFG_TREE ($CT)"; exit 2; }
 for f in $CORR $(dirname $(dirname $CORR))/rec/$(basename $CORR .npz).csv $FIRST/plan.json $FIRST/prep/KHr_64.csv \
-         $FIRST/prep/TGVk0p2_64.csv $DATA/record_index.csv $B/bn_config_v2.json; do
+         $FIRST/prep/TGVk0p2_64.csv $DATA/record_index.csv $B/bn_config_v2.json \
+         $LIN $SCW/LIN5.npz $SCW/LIN4b.npz $SCW/D-L4first.npz; do
   [ -f $f ] || { echo "== STOP: $f missing"; exit 2; }; done
 ( cd $IL2_ROOT && sha256sum -c --quiet $CS16_RUN/INPUTS_SHA256.txt ) || { echo "== STOP: staged inputs sha"; exit 2; }
 . $R2/il2_env.sh
@@ -62,6 +78,7 @@ NG=$(nvidia-smi --query-gpu=name --format=csv,noheader | grep -c L40S)
 nvidia-smi --query-gpu=index,name,memory.total,memory.used --format=csv,noheader | tee $J/log/gpu_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt
 [ "$NG" -ge 1 ] || { echo "== STOP: no L40S"; exit 3; }
 sha256sum $CORR $(dirname $(dirname $CORR))/rec/$(basename $CORR .npz).csv $DATA/record_index.csv $FIRST/plan.json \
+    $LIN $SCW/LIN5.npz $SCW/LIN4b.npz $SCW/D-L4first.npz \
     | tee $J/log/INPUT_SHA256_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt
 df -B1 --output=avail,target $NIGHT | tee $J/log/df_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt
 ( cd $S5_CODE_ROOT && sha256sum experiments/S5_3d/hermes_afg_20261201/*.py experiments/S5_3d/hermes_afg_20261201/*.slurm \
@@ -89,8 +106,24 @@ setsid $PY -B $T/afg.py all --night $NIGHT --sub $SUB --first $FIRST --data $DAT
 DRV=$!
 wait $DRV
 rc=$?
-kill $MONP 2>/dev/null
 grep -v "^\[afg [0-9:]*\]   " $J/log/afg.log | tail -40
 [ -f $J/AFG_REPORT.md ] && head -12 $J/AFG_REPORT.md
 echo "== afg rc $rc $(date)"
-exit $rc
+if [ $rc -ne 0 ]; then kill $MONP 2>/dev/null; exit $rc; fi
+# ---- AFG2 second run: LINa applied, scalars only, nine rungs (only after the main run's DONE)
+[ -e $J/done/DONE ] || { echo "== STOP: main rc 0 without $J/done/DONE"; kill $MONP 2>/dev/null; exit 4; }
+[ -f $LINA ] || { echo "== STOP: $LINA missing after the main run"; kill $MONP 2>/dev/null; exit 2; }
+mkdir -p $J2/log
+export IL_DATA_ROOT=$J2/il_data
+sha256sum $LINA $LIN | tee $J2/log/INPUT_SHA256_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt
+setsid $PY -B $T/afg.py all --night $NIGHT --sub $SUB2 --first $FIRST --data $DATA --corrector $LINA --rec-csv none \
+    --no-arrays --rungs KHk0p0336_64:192,203,215 TGVk0p2_64:156,165,175 KHr_64:215,226,246 \
+    --config $B/bn_config_v2.json --update ${AFG_UPDATE:-dep} ${AFG_ARGS:-} >> $J2/log/afg.log 2>&1 &
+DRV=$!
+wait $DRV
+rc2=$?
+kill $MONP 2>/dev/null
+grep -v "^\[afg [0-9:]*\]   " $J2/log/afg.log | tail -30
+[ -f $J2/AFG_REPORT.md ] && head -12 $J2/AFG_REPORT.md
+echo "== afg_lina rc $rc2 $(date)"
+exit $rc2

@@ -426,3 +426,906 @@ ok 11 processes: CPUs - 2, card x 0.92 / (peak x 1.2), host memory rule
 skipped 12 (no jax here): afg.t2_channels against t2_prep.one_record
 ALL OK
 == exit code 0
+
+# AFG2 addition (TO_LANE_040 section 3), 1 Dec 2026: tests 1 to 12 as before, 13 to 17 new. Base afg.py of cca1d173 given by AFG_BASE_PY (git show cca1d173:.../afg.py, sha256 c9a96746...).
+== WSL ~/venvs/u1wsl (jax on CPU): AFG_BASE_PY=<cca1d173 afg.py> JAX_PLATFORMS=cpu python -B test_afg.py
+[j4_cf 01:51:32] fit pass: 56 records, 48 tasks, 0 workers
+[j4_cf 01:51:34] fit pass: chunk 0 (3 s)
+[j4_cf 01:52:39] L-L3: L per iteration ['-1.64519', '-1.79347', '-1.82362', '-1.82808', '-1.83033', '-1.83199', '-1.83332', '-1.83447', '-1.83554', '-1.83664', '-1.83786', '-1.83932', '-1.84119', '-1.84365', '-1.84681', '-1.85051']; halvings [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+[j4_cf 01:52:46] L-L4: L per iteration ['-2.93093', '-3.10190', '-3.14179', '-3.14886', '-3.15049', '-3.15119', '-3.15155', '-3.15174', '-3.15185', '-3.15192']; halvings [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+[j4_cf 01:52:46] fit pass done: 74 s wall, 7 s CPU, 56 records kept for L-L3 / L-L4
+[j4_cf 01:52:46] score pass: 33 records (5 chunks, 5 to do), 0 workers
+[j4_cf 01:52:47] score pass: 1 / 5 chunks (1 s)
+ok 1 selection: 89 records, after1 19, after2 49; ranks 0, 8, 16 / 0, 2, 4; rows 0..n-1 per split; sealed case not read; smoke rungs [('TGVk0p2_64', 165), ('KHr_64', 215)]
+[afg 01:52:50] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 0 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:52:50]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:52:50]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:52:50]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:52:50]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:52:50]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:52:50]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:52:50]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 01:52:50]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa (to be written)']; exit budget 19; no arrays False; rungs all
+[afg 01:52:50]   SIZE CHECK: REFUSED 0.01 GB of arrays > 0 GB
+[afg 01:52:50] plan: REFUSED by the size rule; nothing written
+[afg 01:52:50] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 0 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:52:50]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:52:50]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:52:50]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:52:50]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:52:50]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:52:50]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:52:50]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 01:52:50]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa (to be written)']; exit budget 19; no arrays False; rungs all
+[afg 01:52:50]   SIZE CHECK: REFUSED 0.01 GB of arrays > 0 GB
+[afg 01:52:50] plan: REFUSED by the size rule; nothing written
+[afg 01:52:50] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 104.0 GB; already on disk 0.00 GB
+[afg 01:52:50]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:52:50]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:52:50]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:52:50]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:52:50]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:52:50]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:52:50]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 01:52:50]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa (to be written)']; exit budget 19; no arrays False; rungs all
+[afg 01:52:50]   SIZE CHECK: REFUSED free 104.0 GB - 55.0 GB still to write < 50 GB
+[afg 01:52:50] plan: REFUSED by the size rule; nothing written
+[afg 01:52:50] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 104.0 GB; already on disk 0.00 GB
+[afg 01:52:50]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:52:50]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:52:50]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:52:50]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:52:50]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:52:50]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:52:50]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 01:52:50]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa (to be written)']; exit budget 19; no arrays False; rungs all
+[afg 01:52:50]   SIZE CHECK: REFUSED free 104.0 GB - 55.0 GB still to write < 50 GB
+[afg 01:52:50] plan: REFUSED by the size rule; nothing written
+ok 2 size rule: > 55 GB refused, (free - 55 GB) < 50 GB refused, nothing written, no child started
+[afg 01:52:50] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:52:50]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:52:50]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:52:50]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:52:50]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:52:50]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:52:50]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:52:50]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 01:52:50]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa (to be written)']; exit budget 19; no arrays False; rungs all
+[afg 01:52:50]   AFG2: LINa to be written by the plan step (source /tmp/afg_test_6bzi7q8a/night/lin/lin_W.npz sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b)
+[afg 01:52:50]   SIZE CHECK: ok 
+[afg 01:52:50] dry: nothing written
+ok 3 dry: rc 0, no file
+ok 4 sealed: case / path refused; an unknown case stops (j4_common.role_of)
+ok 5 algebra: c = 0 with the twin's update reproduces the stored pass k + 1 record exactly (u and d); the tight update does not (u dev / |d| 2.0e-03); states, targets, d_prev, rates, secant as specified for both updates; r at the fire equals an independent route
+[afg 01:52:50] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:52:50]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:52:50]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:52:50]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:52:50]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:52:50]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:52:50]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:52:50]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:52:50]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 01:52:50]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit budget 19; no arrays False; rungs all
+[afg 01:52:50]   AFG2: LINa written (source /tmp/afg_test_6bzi7q8a/night/lin/lin_W.npz sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b)
+[afg 01:52:50]   SIZE CHECK: ok 
+[afg 01:52:50] start TGVk0p2_64 (smoke rung 165 first)
+[afg 01:52:50] start KHr_64 (smoke rung 215 first)
+[afg 01:52:50] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 01:52:50] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 01:52:50] KHr_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:52:50] TGVk0p2_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:52:53] KHr_64_N0215: 9 records in 2 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 4.5931647374430895e-11; c True n 7 max 3.243495472204927e-10; flagged 0 -> OK
+[afg 01:52:53] KHr_64_N0215: AFG2 2 s (0.19 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:52:54] TGVk0p2_64_N0165: 17 records in 3 s (load 0, work 0, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 3 max 3.031630502192684e-11; c True n 12 max 4.30173452414806e-10; flagged 0 -> OK
+[afg 01:52:54] TGVk0p2_64_N0165: AFG2 2 s (0.14 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:52:54] smoke passed: {'TGVk0p2_64': (165, 0.0, 3.031630502192684e-11, 4.30173452414806e-10), 'KHr_64': (215, 0.0, 4.5931647374430895e-11, 3.243495472204927e-10)}
+[afg 01:52:54] processes on the card: 7 ({'by_cpu': 7, 'by_card': 7, 'by_host': 7})
+[afg 01:52:54] start KHk0p0336_64
+[afg 01:52:54] KHk0p0336_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:52:54] start TGVL_64
+[afg 01:52:54] start TGVk0p1_64
+[afg 01:52:54] TGVL_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:52:54] start TGVk0p252_64
+[afg 01:52:54] start TGVk0p8_64
+[afg 01:52:54] TGVk0p1_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:52:54] TGVk0p252_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:52:54] TGVk0p8_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:52:54] TGVL_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:52:54] KHk0p0336_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:52:54] TGVk0p1_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:52:54] TGVk0p8_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:52:54] TGVk0p252_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:05] KHr_64_N0226: 9 records in 11 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 2.4446888957641022e-11; c True n 7 max 2.3979529473194816e-10; flagged 0 -> OK
+[afg 01:53:05] KHr_64_N0226: AFG2 8 s (0.84 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:05] end KHr_64 rc 0
+[afg 01:53:05] TGVk0p2_64_N0156: 9 records in 12 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.137567983202416e-11; c True n 7 max 2.0057888683311376e-10; flagged 0 -> OK
+[afg 01:53:05] TGVk0p2_64_N0156: AFG2 8 s (0.90 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:05] end TGVk0p2_64 rc 0
+[afg 01:53:05] TGVL_64_N0150: 9 records in 12 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.8219427622721014e-11; c True n 7 max 2.591196146539687e-10; flagged 0 -> OK
+[afg 01:53:05] TGVL_64_N0150: AFG2 8 s (0.92 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:05] end TGVL_64 rc 0
+[afg 01:53:05] TGVk0p8_64_N0150: 9 records in 12 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.294353678739981e-11; c True n 7 max 3.1301383707216246e-10; flagged 0 -> OK
+[afg 01:53:05] TGVk0p8_64_N0150: AFG2 8 s (0.90 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:05] end TGVk0p8_64 rc 0
+[afg 01:53:05] KHk0p0336_64_N0151: 9 records in 12 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.2327363836136556e-11; c True n 7 max 2.5566482264594015e-10; flagged 0 -> OK
+[afg 01:53:05] KHk0p0336_64_N0151: AFG2 9 s (0.97 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:05] TGVk0p1_64_N0150: 9 records in 12 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.33475469460609e-11; c True n 7 max 4.781084417260217e-10; flagged 0 -> OK
+[afg 01:53:05] TGVk0p1_64_N0150: AFG2 8 s (0.93 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:05] TGVk0p252_64_N0150: 9 records in 12 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.671671383071896e-11; c True n 7 max 2.8779956195990053e-10; flagged 0 -> OK
+[afg 01:53:05] TGVk0p252_64_N0150: AFG2 8 s (0.90 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:06] end KHk0p0336_64 rc 0
+[afg 01:53:06] end TGVk0p1_64 rc 0
+[afg 01:53:06] end TGVk0p252_64 rc 0
+[afg 01:53:06] report: 9 / 9 rungs, 89 records; a True b True c True
+[afg 01:53:06] DONE
+ok 6 job: smoke rungs [('KHr_64', 215), ('TGVk0p2_64', 165)] first, then all 9 rungs; a pairs 49 dev 0; b 33 rows of j4_cf's A-L1.csv, largest |r - r_ref| 4.7e-11; c 68 arrays, largest |e|_S deviation 4.8e-10
+ok 7 layout: x19 float32 (n, 19, ...), t float64 (n, 5, ...), prep columns = t2_prep.PREP_COLS; j4_data.load and the store read every record; |e|_S from the memmap passes j4_cf._ne_check; r at j = 1, 2 reproduced from the stored channels
+ok 8 tables: medians per case and for the six S-X3 rungs beside 0.165 / 4.37 / 0.34; band shares of the j = 2 rate recounted
+[afg 01:53:06] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.01 GB
+[afg 01:53:06]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:06]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:53:06]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:06]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:06]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:06]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:53:06]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:06]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:53:06]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:53:06]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 01:53:06]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit budget 19; no arrays False; rungs all
+[afg 01:53:06]   AFG2: LINa present, equal to the conversion (source /tmp/afg_test_6bzi7q8a/night/lin/lin_W.npz sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b)
+[afg 01:53:06]   SIZE CHECK: ok 
+[afg 01:53:06] plan: exists already and is the same (resumed)
+[afg 01:53:06] processes on the card: 7 ({'by_cpu': 7, 'by_card': 7, 'by_host': 7})
+[afg 01:53:06] start TGVL_64
+[afg 01:53:06] TGVL_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:06] TGVL_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:06] TGVL_64_N0150: 9 records in 1 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.8219427622721014e-11; c True n 7 max 2.591196146539687e-10; flagged 0 -> OK
+[afg 01:53:06] TGVL_64_N0150: AFG2 1 s (0.07 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:06] end TGVL_64 rc 0
+[afg 01:53:06] report: 9 / 9 rungs, 89 records; a True b True c True
+[afg 01:53:06] DONE
+[afg 01:53:06] DONE already
+[afg 01:53:06] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.01 GB
+[afg 01:53:06]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:06]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:53:06]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:06]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:06]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:06]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:53:06]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:06]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:53:06]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:53:06]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update tight
+[afg 01:53:06]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit budget 19; no arrays False; rungs all
+[afg 01:53:06]   AFG2: LINa present, equal to the conversion (source /tmp/afg_test_6bzi7q8a/night/lin/lin_W.npz sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b)
+[afg 01:53:06]   SIZE CHECK: ok 
+[afg 01:53:06] plan: /tmp/afg_test_6bzi7q8a/night/afg/plan/plan.json exists and differs from this start (records, corrector, update or sources): STOP
+ok 9 resume: one rung redone, markers of the others untouched, no memmap created, rows identical; another update in the same folder refused
+[afg 01:53:06] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:53:06]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:06]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:53:06]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:06]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:06]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:06]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:53:06]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:06]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:53:06]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:53:06]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update tight
+[afg 01:53:06]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit budget 19; no arrays False; rungs all
+[afg 01:53:06]   AFG2: LINa present, equal to the conversion (source /tmp/afg_test_6bzi7q8a/night/lin/lin_W.npz sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b)
+[afg 01:53:06]   SIZE CHECK: ok 
+[afg 01:53:06] start TGVk0p2_64 (smoke rung 165 first)
+[afg 01:53:06] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 01:53:06] start KHr_64 (smoke rung 215 first)
+[afg 01:53:06] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 01:53:06] TGVk0p2_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:06] KHr_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:09] KHr_64_N0215: 9 records in 3 s (load 0, work 0, write 0); a False pairs 5 max dev u 5.430939090279665e-07 d/|d| 0.003826702968965713 d/|u| 3.452521974722314e-07; b True n 2 max 4.5931647374430895e-11; c True n 7 max 1.5313550427720202e-10; flagged 0 -> FAILED
+[afg 01:53:09] KHr_64_N0215: AFG2 2 s (0.25 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:09] KHr_64: SMOKE FAILED on rung 215: STOP
+[afg 01:53:09] end KHr_64 rc 5
+[afg 01:53:10] TGVk0p2_64_N0165: 17 records in 3 s (load 0, work 1, write 0); a False pairs 9 max dev u 5.63547647722406e-07 d/|d| 0.003597503026354813 d/|u| 3.517086101253935e-07; b True n 3 max 3.031630502192684e-11; c True n 12 max 4.723259561245641e-10; flagged 0 -> FAILED
+[afg 01:53:10] TGVk0p2_64_N0165: AFG2 3 s (0.16 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:10] TGVk0p2_64: SMOKE FAILED on rung 165: STOP
+[afg 01:53:10] end TGVk0p2_64 rc 5
+[afg 01:53:10] SMOKE FAILED (['KHr_64']): STOP, exit 5
+[afg 01:53:10] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:53:10]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:10]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:53:10]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:10]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:10]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:10]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:53:10]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:10]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:53:10]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:53:10]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 01:53:10]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit budget 19; no arrays False; rungs all
+[afg 01:53:10]   AFG2: LINa present, equal to the conversion (source /tmp/afg_test_6bzi7q8a/night/lin/lin_W.npz sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b)
+[afg 01:53:10]   SIZE CHECK: ok 
+[afg 01:53:10] start TGVk0p2_64 (smoke rung 165 first)
+[afg 01:53:10] start KHr_64 (smoke rung 215 first)
+[afg 01:53:10] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 01:53:10] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 01:53:10] TGVk0p2_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:10] KHr_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:12] KHr_64_N0215: 9 records in 3 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b False n 2 max 0.1614300955869784; c True n 7 max 3.243495472204927e-10; flagged 0 -> FAILED
+[afg 01:53:12] KHr_64_N0215: AFG2 2 s (0.23 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:12] KHr_64: SMOKE FAILED on rung 215: STOP
+[afg 01:53:12] end KHr_64 rc 5
+[afg 01:53:13] TGVk0p2_64_N0165: 17 records in 3 s (load 0, work 1, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b False n 3 max 0.20987731042495844; c True n 12 max 4.30173452414806e-10; flagged 0 -> FAILED
+[afg 01:53:13] TGVk0p2_64_N0165: AFG2 3 s (0.16 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:13] TGVk0p2_64: SMOKE FAILED on rung 165: STOP
+[afg 01:53:13] end TGVk0p2_64 rc 5
+[afg 01:53:13] SMOKE FAILED (['KHr_64']): STOP, exit 5
+ok 10 gates: smoke fails on check a (tight update) -> exit 5, only smoke rungs ran, no go, no DONE; a wrong per-record file fails check b
+ok 11 processes: CPUs - 2, card x 0.92 / (peak x 1.2), host memory rule
+ok 12 channels (jax 0.11.2): afg.t2_channels == t2_prep.one_record's x19 bit for bit; target, |e|_S, qhat, ss equal
+[afg 01:53:16] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.01 GB
+[afg 01:53:16]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:16]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:53:16]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:16]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:16]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:16]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:53:16]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:16]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:53:16]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:53:16]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 01:53:16]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit budget 19; no arrays False; rungs all
+[afg 01:53:16]   AFG2: LINa present, equal to the conversion (source /tmp/afg_test_6bzi7q8a/night/lin/lin_W.npz sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b)
+[afg 01:53:16]   SIZE CHECK: ok 
+[afg 01:53:16] dry: nothing written
+[afg 01:53:16] plan: LINa: /tmp/afg_test_6bzi7q8a/night/afg/W/LINa.npz was made from a source with sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b; /tmp/afg_test_6bzi7q8a/lin_other/lin_W.npz now has fa0eb384e619c62e8163229605c6841a2ee65f5acf01348ee46487f076f8dc69: STOP
+[afg 01:53:16] dry: LINa: /tmp/afg_test_6bzi7q8a/night/afg/W/LINa.npz was made from a source with sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b; /tmp/afg_test_6bzi7q8a/lin_other/lin_W.npz now has fa0eb384e619c62e8163229605c6841a2ee65f5acf01348ee46487f076f8dc69: STOP
+[afg 01:53:16] plan: LINa: /tmp/afg_test_6bzi7q8a/night/afg/W/LINa.npz was made from a source with sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b; /tmp/afg_test_6bzi7q8a/lin_other/lin_W.npz now has fa0eb384e619c62e8163229605c6841a2ee65f5acf01348ee46487f076f8dc69: STOP
+ok 13 LINa: W, sigma, offsets = the ladder's fit a on t1_geom's 19 offsets; j4_cf.load_fits gives W_a sigma; json holds the source and file sha256; dry / refused plan write nothing; a second plan keeps the file; another source stops (exit 2)
+[afg 01:53:17] PLAN: 26 records of 2 cases (2 rungs); arrays after1 5 + after2 14 = 0.00 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:53:17]   KHr_64         FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:17]   TGVk0p2_64     FIT records   17 rungs  1 after1   3 after2   9 pairs(a)   9 rows(b)   3
+[afg 01:53:17]   rows per file: {'after1': {'fit': 5, 'held': 0}, 'after2': {'fit': 11, 'held': 3}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:53:17]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:53:17]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 01:53:17]   AFG2: scoring stencils ['A-L1 62528e17d6d5', 'LINa 9f7d5c3680bf']; exit budget 19; no arrays False; rungs [['KHr_64', 215], ['TGVk0p2_64', 165]]
+[afg 01:53:17]   AFG2: LINa present, equal to the conversion (source /tmp/afg_test_6bzi7q8a/night/lin/lin_W.npz sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b)
+[afg 01:53:17]   SIZE CHECK: ok 
+[afg 01:53:17] start TGVk0p2_64 (smoke rung 165 first)
+[afg 01:53:17] start KHr_64 (smoke rung 215 first)
+[afg 01:53:17] TGVk0p2_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:17] KHr_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:17] TGVk0p2_64: AFG2 scoring ['A-L1 62528e17d6d5', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:17] KHr_64: AFG2 scoring ['A-L1 62528e17d6d5', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:18] KHr_64_N0215: 9 records in 1 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 4.5931647374430895e-11; c True n 7 max 3.243495472204927e-10; flagged 0 -> OK
+[afg 01:53:18] KHr_64_N0215: AFG2 0 s (0.05 s per record, 2 threads); scoring ['A-L1', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:18] TGVk0p2_64_N0165: 17 records in 1 s (load 0, work 0, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 3 max 3.031630502192684e-11; c True n 12 max 4.30173452414806e-10; flagged 0 -> OK
+[afg 01:53:18] TGVk0p2_64_N0165: AFG2 1 s (0.04 s per record, 2 threads); scoring ['A-L1', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:18] smoke passed: {'TGVk0p2_64': (165, 0.0, 3.031630502192684e-11, 4.30173452414806e-10), 'KHr_64': (215, 0.0, 4.5931647374430895e-11, 3.243495472204927e-10)}
+[afg 01:53:18] processes on the card: 2 ({'by_cpu': 2, 'by_card': 2, 'by_host': 2})
+[afg 01:53:18] end TGVk0p2_64 rc 0
+[afg 01:53:18] end KHr_64 rc 0
+[afg 01:53:18] report: 2 / 2 rungs, 26 records; a True b True c True
+[afg 01:53:18] DONE
+ok 14 scalars: qD_fire, qD_j2, nc_j2, qD_oracle_*, r_<s>_fire, r_<s>_j2, qD_<s>_j2, nc_<s>_j2 of 6 records equal a direct numpy route (t1_geom.apply_full), largest deviation 8.0e-11; 1 and 3 threads identical; nu deviation 0; the applied file as a scoring stencil reproduces r_fire, r_j2, qD_j2 exactly
+ok 15 exit rule: hermlocked.exit_decide on rhem3's RHEM3._v3_decide (an instance wrapper and a class override of the scheme are not called): it + passes_needed > 19 -> 1, <= 19 -> 0; a decision of rhem3 (reject:rate_gt1, stop:theta, stop:floor) -> 0 with its string; 534 verdicts of the job recomputed; seen [('0', 'None:None'), ('0', 'reject:rate_gt1'), ('0', 'stop:theta'), ('1', 'None:None')]
+[afg 01:53:18] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:53:18]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:18]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:53:18]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:18]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:18]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:18]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:53:18]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:18]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:53:18]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:53:18]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 01:53:18]   SIZE CHECK: ok 
+[afg 01:53:18] start TGVk0p2_64 (smoke rung 165 first)
+[afg 01:53:18] start KHr_64 (smoke rung 215 first)
+[afg 01:53:18] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 01:53:18] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 01:53:19] KHr_64_N0215: 9 records in 0 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 4.5931647374430895e-11; c True n 7 max 3.243495472204927e-10; flagged 0 -> OK
+[afg 01:53:19] TGVk0p2_64_N0165: 17 records in 0 s (load 0, work 0, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 3 max 3.031630502192684e-11; c True n 12 max 4.30173452414806e-10; flagged 0 -> OK
+[afg 01:53:19] smoke passed: {'TGVk0p2_64': (165, 0.0, 3.031630502192684e-11, 4.30173452414806e-10), 'KHr_64': (215, 0.0, 4.5931647374430895e-11, 3.243495472204927e-10)}
+[afg 01:53:19] processes on the card: 7 ({'by_cpu': 7, 'by_card': 7, 'by_host': 7})
+[afg 01:53:19] start KHk0p0336_64
+[afg 01:53:19] KHk0p0336_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:19] start TGVL_64
+[afg 01:53:19] TGVL_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:19] start TGVk0p1_64
+[afg 01:53:19] start TGVk0p252_64
+[afg 01:53:19] start TGVk0p8_64
+[afg 01:53:19] TGVk0p1_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:19] TGVk0p8_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:19] TGVk0p252_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:21] KHr_64_N0226: 9 records in 2 s (load 0, work 1, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 2.4446888957641022e-11; c True n 7 max 2.3979529473194816e-10; flagged 0 -> OK
+[afg 01:53:21] end KHr_64 rc 0
+[afg 01:53:21] KHk0p0336_64_N0151: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.2327363836136556e-11; c True n 7 max 2.5566482264594015e-10; flagged 0 -> OK
+[afg 01:53:21] end KHk0p0336_64 rc 0
+[afg 01:53:21] TGVk0p1_64_N0150: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.33475469460609e-11; c True n 7 max 4.781084417260217e-10; flagged 0 -> OK
+[afg 01:53:21] end TGVk0p1_64 rc 0
+[afg 01:53:21] TGVk0p2_64_N0156: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.137567983202416e-11; c True n 7 max 2.0057888683311376e-10; flagged 0 -> OK
+[afg 01:53:21] TGVk0p252_64_N0150: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.671671383071896e-11; c True n 7 max 2.8779956195990053e-10; flagged 0 -> OK
+[afg 01:53:21] TGVk0p8_64_N0150: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.294353678739981e-11; c True n 7 max 3.1301383707216246e-10; flagged 0 -> OK
+[afg 01:53:21] TGVL_64_N0150: 9 records in 2 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.8219427622721014e-11; c True n 7 max 2.591196146539687e-10; flagged 0 -> OK
+[afg 01:53:21] end TGVk0p2_64 rc 0
+[afg 01:53:21] end TGVL_64 rc 0
+[afg 01:53:21] end TGVk0p252_64 rc 0
+[afg 01:53:21] end TGVk0p8_64 rc 0
+[afg 01:53:21] report: 9 / 9 rungs, 89 records; a True b True c True
+[afg 01:53:21] DONE
+[afg 01:53:21] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:53:21]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:21]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:53:21]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:21]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:21]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:53:21]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:53:21]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:53:21]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:53:21]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:53:21]   corrector /tmp/afg_test_6bzi7q8a/night/j4a/cf/W/A-L1.npz sha256 62528e17d6d526d51a83bd509c6d9b6a711ea1605b587e3355c6fe666927cadf; update dep
+[afg 01:53:21]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit budget 19; no arrays False; rungs all
+[afg 01:53:21]   AFG2: LINa present, equal to the conversion (source /tmp/afg_test_6bzi7q8a/night/lin/lin_W.npz sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b)
+[afg 01:53:21]   SIZE CHECK: ok 
+[afg 01:53:21] start TGVk0p2_64 (smoke rung 165 first)
+[afg 01:53:21] start KHr_64 (smoke rung 215 first)
+[afg 01:53:21] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 01:53:21] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (62528e17d6d5)
+[afg 01:53:21] KHr_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:21] TGVk0p2_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:23] KHr_64_N0215: 9 records in 2 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 4.5931647374430895e-11; c True n 7 max 3.243495472204927e-10; flagged 0 -> OK
+[afg 01:53:23] KHr_64_N0215: AFG2 2 s (0.19 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:24] TGVk0p2_64_N0165: 17 records in 3 s (load 0, work 1, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 3 max 3.031630502192684e-11; c True n 12 max 4.30173452414806e-10; flagged 0 -> OK
+[afg 01:53:24] TGVk0p2_64_N0165: AFG2 2 s (0.14 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:24] smoke passed: {'TGVk0p2_64': (165, 0.0, 3.031630502192684e-11, 4.30173452414806e-10), 'KHr_64': (215, 0.0, 4.5931647374430895e-11, 3.243495472204927e-10)}
+[afg 01:53:24] processes on the card: 7 ({'by_cpu': 7, 'by_card': 7, 'by_host': 7})
+[afg 01:53:24] start KHk0p0336_64
+[afg 01:53:24] start TGVL_64
+[afg 01:53:24] KHk0p0336_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:24] start TGVk0p1_64
+[afg 01:53:24] TGVL_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:24] TGVk0p252_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:24] start TGVk0p252_64
+[afg 01:53:24] TGVk0p1_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:24] start TGVk0p8_64
+[afg 01:53:24] TGVk0p8_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (62528e17d6d5)
+[afg 01:53:24] TGVL_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:24] KHk0p0336_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:24] TGVk0p1_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:24] TGVk0p252_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:24] TGVk0p8_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:34] KHr_64_N0226: 9 records in 10 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 2.4446888957641022e-11; c True n 7 max 2.3979529473194816e-10; flagged 0 -> OK
+[afg 01:53:34] KHr_64_N0226: AFG2 7 s (0.75 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:34] end KHr_64 rc 0
+[afg 01:53:34] KHk0p0336_64_N0151: 9 records in 10 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.2327363836136556e-11; c True n 7 max 2.5566482264594015e-10; flagged 0 -> OK
+[afg 01:53:34] KHk0p0336_64_N0151: AFG2 7 s (0.75 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:34] end KHk0p0336_64 rc 0
+[afg 01:53:34] TGVk0p252_64_N0150: 9 records in 10 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.671671383071896e-11; c True n 7 max 2.8779956195990053e-10; flagged 0 -> OK
+[afg 01:53:34] TGVk0p252_64_N0150: AFG2 6 s (0.71 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:34] end TGVk0p252_64 rc 0
+[afg 01:53:34] TGVk0p2_64_N0156: 9 records in 10 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.137567983202416e-11; c True n 7 max 2.0057888683311376e-10; flagged 0 -> OK
+[afg 01:53:34] TGVk0p2_64_N0156: AFG2 7 s (0.78 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:34] end TGVk0p2_64 rc 0
+[afg 01:53:34] TGVL_64_N0150: 9 records in 10 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.8219427622721014e-11; c True n 7 max 2.591196146539687e-10; flagged 0 -> OK
+[afg 01:53:34] TGVL_64_N0150: AFG2 7 s (0.75 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:34] TGVk0p8_64_N0150: 9 records in 10 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.294353678739981e-11; c True n 7 max 3.1301383707216246e-10; flagged 0 -> OK
+[afg 01:53:34] TGVk0p8_64_N0150: AFG2 6 s (0.71 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:34] end TGVL_64 rc 0
+[afg 01:53:34] end TGVk0p8_64 rc 0
+[afg 01:53:34] TGVk0p1_64_N0150: 9 records in 10 s (load 0, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.33475469460609e-11; c True n 7 max 4.781084417260217e-10; flagged 0 -> OK
+[afg 01:53:34] TGVk0p1_64_N0150: AFG2 6 s (0.71 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:53:34] end TGVk0p1_64 rc 0
+[afg 01:53:34] report: 9 / 9 rungs, 89 records; a True b True c True
+[afg 01:53:34] DONE
+ok 16 base identity: against the afg.py of cca1d173 (sha256 c9a9674691df...): 26 files of after1 / after2 byte-equal (x19 / t npy, index.csv, plan.json, prep csvs), plan/records.csv and tables d, e byte-equal, the 58 base columns of the scalars csv equal for 89 records (wall_s aside)
+[afg 01:53:34] PLAN: 27 records of 2 cases (3 rungs); arrays after1 0 + after2 0 = 0.00 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:53:34]   KHk0p0336_64   H   records    9 rungs  1 after1   0 after2   0 pairs(a)   5 rows(b)   0
+[afg 01:53:34]   KHr_64         FIT records   18 rungs  2 after1   0 after2   0 pairs(a)  10 rows(b)   0
+[afg 01:53:34]   rows per file: {'after1': {'fit': 0, 'held': 0}, 'after2': {'fit': 0, 'held': 0}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:53:34]   smoke rungs: [{'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 0}]
+[afg 01:53:34]   corrector /tmp/afg_test_6bzi7q8a/night/afg/W/LINa.npz sha256 9f7d5c3680bf965d0422ae19a569a0649e4d73b4c9656437d5f4306523f6933a; update dep
+[afg 01:53:34]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit budget 19; no arrays True; rungs [['KHk0p0336_64', 151], ['KHk0p0336_64', 999], ['KHr_64', 215], ['KHr_64', 226]]; WITHOUT RECORDS: [['KHk0p0336_64', 999]]
+[afg 01:53:34]   AFG2: LINa present, equal to the conversion (source /tmp/afg_test_6bzi7q8a/night/lin/lin_W.npz sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b)
+[afg 01:53:34]   SIZE CHECK: ok not applicable: no array is written
+[afg 01:53:34] dry: nothing written
+[afg 01:53:34] PLAN: 27 records of 2 cases (3 rungs); arrays after1 0 + after2 0 = 0.00 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:53:34]   KHk0p0336_64   H   records    9 rungs  1 after1   0 after2   0 pairs(a)   5 rows(b)   0
+[afg 01:53:34]   KHr_64         FIT records   18 rungs  2 after1   0 after2   0 pairs(a)  10 rows(b)   0
+[afg 01:53:34]   rows per file: {'after1': {'fit': 0, 'held': 0}, 'after2': {'fit': 0, 'held': 0}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:53:34]   smoke rungs: [{'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 0}]
+[afg 01:53:34]   corrector /tmp/afg_test_6bzi7q8a/night/afg/W/LINa.npz sha256 9f7d5c3680bf965d0422ae19a569a0649e4d73b4c9656437d5f4306523f6933a; update dep
+[afg 01:53:34]   AFG2: scoring stencils ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit budget 19; no arrays True; rungs [['KHk0p0336_64', 151], ['KHk0p0336_64', 999], ['KHr_64', 215], ['KHr_64', 226]]; WITHOUT RECORDS: [['KHk0p0336_64', 999]]
+[afg 01:53:34]   AFG2: LINa present, equal to the conversion (source /tmp/afg_test_6bzi7q8a/night/lin/lin_W.npz sha256 3253e298eafa91761ad5960309bcc40b87961dd81b1cadd7b464ece6710d333b)
+[afg 01:53:34]   SIZE CHECK: ok not applicable: no array is written
+[afg 01:53:34] processes on the card: 2 ({'by_cpu': 2, 'by_card': 2, 'by_host': 2})
+[afg 01:53:34] start KHr_64
+[afg 01:53:34] start KHk0p0336_64
+[afg 01:53:34] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector LINa (9f7d5c3680bf)
+[afg 01:53:34] KHk0p0336_64: engine fake built in 0 s; 1 rungs to do of 1; corrector LINa (9f7d5c3680bf)
+[afg 01:53:34] KHr_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:34] KHk0p0336_64: AFG2 scoring ['LIN5 419efc22824e', 'LIN4b 72b340045f28', 'D-L4first 419efc22824e', 'LINa 9f7d5c3680bf']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:53:37] KHr_64_N0215: 9 records in 3 s (load 0, work 1, write 0); a None pairs 0 max dev u None d/|d| None d/|u| None; b None n 0 max None; c None n 0 max None; flagged 0 -> OK
+[afg 01:53:37] KHr_64_N0215: AFG2 2 s (0.24 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0; not applicable: ['a', 'b', 'c']
+[afg 01:53:37] KHk0p0336_64_N0151: 9 records in 3 s (load 0, work 1, write 0); a None pairs 0 max dev u None d/|d| None d/|u| None; b None n 0 max None; c None n 0 max None; flagged 0 -> OK
+[afg 01:53:37] KHk0p0336_64_N0151: AFG2 2 s (0.24 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0; not applicable: ['a', 'b', 'c']
+[afg 01:53:37] end KHk0p0336_64 rc 0
+[afg 01:53:38] KHr_64_N0226: 9 records in 1 s (load 0, work 0, write 0); a None pairs 0 max dev u None d/|d| None d/|u| None; b None n 0 max None; c None n 0 max None; flagged 0 -> OK
+[afg 01:53:38] KHr_64_N0226: AFG2 1 s (0.07 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0; not applicable: ['a', 'b', 'c']
+[afg 01:53:38] end KHr_64 rc 0
+[afg 01:53:38] report: 3 / 3 rungs, 27 records; a None b None c None
+[afg 01:53:38] DONE
+[afg 01:53:38] DONE already
+ok 17 second run (LINa applied, --no-arrays, --rungs, --rec-csv none): 27 records of 3 rungs (the rung without records named in the plan and the report), no npy / stage folder / prep csv, no smoke, checks a, b, c NOT APPLICABLE (not a pass), table f recounted, the solver's rejected counts beside KHk0p0336_64 N 192 / 203 / 215, DONE
+ALL OK
+== exit code 0
+
+== laptop Windows python (no jax): AFG_BASE_PY=<cca1d173 afg.py> python -B test_afg.py
+[j4_cf 01:49:50] fit pass: 56 records, 48 tasks, 0 workers
+[j4_cf 01:49:57] fit pass: chunk 0 (7 s)
+[j4_cf 01:50:27] L-L3: L per iteration ['-1.64519', '-1.79347', '-1.82362', '-1.82808', '-1.83033', '-1.83199', '-1.83332', '-1.83447', '-1.83554', '-1.83664', '-1.83786', '-1.83932', '-1.84119', '-1.84365', '-1.84681', '-1.85051']; halvings [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+[j4_cf 01:50:31] L-L4: L per iteration ['-2.93093', '-3.10190', '-3.14179', '-3.14886', '-3.15049', '-3.15119', '-3.15155', '-3.15174', '-3.15185', '-3.15192']; halvings [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+[j4_cf 01:50:31] fit pass done: 41 s wall, 15 s CPU, 56 records kept for L-L3 / L-L4
+[j4_cf 01:50:31] score pass: 33 records (5 chunks, 5 to do), 0 workers
+[j4_cf 01:50:35] score pass: 1 / 5 chunks (3 s)
+ok 1 selection: 89 records, after1 19, after2 49; ranks 0, 8, 16 / 0, 2, 4; rows 0..n-1 per split; sealed case not read; smoke rungs [('TGVk0p2_64', 165), ('KHr_64', 215)]
+[afg 01:50:45] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 0 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:50:45]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:45]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:50:45]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:45]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:50:45]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:50:45]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:50:45]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 01:50:45]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa (to be written)']; exit budget 19; no arrays False; rungs all
+[afg 01:50:45]   SIZE CHECK: REFUSED 0.01 GB of arrays > 0 GB
+[afg 01:50:45] plan: REFUSED by the size rule; nothing written
+[afg 01:50:45] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 0 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:50:45]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:45]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:50:45]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:45]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:50:45]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:50:45]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:50:45]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 01:50:45]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa (to be written)']; exit budget 19; no arrays False; rungs all
+[afg 01:50:45]   SIZE CHECK: REFUSED 0.01 GB of arrays > 0 GB
+[afg 01:50:45] plan: REFUSED by the size rule; nothing written
+[afg 01:50:45] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 104.0 GB; already on disk 0.00 GB
+[afg 01:50:45]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:45]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:50:45]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:45]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:50:45]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:50:45]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:50:45]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 01:50:45]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa (to be written)']; exit budget 19; no arrays False; rungs all
+[afg 01:50:45]   SIZE CHECK: REFUSED free 104.0 GB - 55.0 GB still to write < 50 GB
+[afg 01:50:45] plan: REFUSED by the size rule; nothing written
+[afg 01:50:45] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 104.0 GB; already on disk 0.00 GB
+[afg 01:50:45]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:45]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:50:45]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:45]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:50:45]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:50:45]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:50:45]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 01:50:45]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa (to be written)']; exit budget 19; no arrays False; rungs all
+[afg 01:50:45]   SIZE CHECK: REFUSED free 104.0 GB - 55.0 GB still to write < 50 GB
+[afg 01:50:45] plan: REFUSED by the size rule; nothing written
+ok 2 size rule: > 55 GB refused, (free - 55 GB) < 50 GB refused, nothing written, no child started
+[afg 01:50:45] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:50:45]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:45]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:50:45]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:45]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:50:45]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:50:45]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:50:45]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 01:50:45]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa (to be written)']; exit budget 19; no arrays False; rungs all
+[afg 01:50:45]   AFG2: LINa to be written by the plan step (source C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\lin\lin_W.npz sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7)
+[afg 01:50:45]   SIZE CHECK: ok 
+[afg 01:50:45] dry: nothing written
+ok 3 dry: rc 0, no file
+ok 4 sealed: case / path refused; an unknown case stops (j4_common.role_of)
+ok 5 algebra: c = 0 with the twin's update reproduces the stored pass k + 1 record exactly (u and d); the tight update does not (u dev / |d| 2.0e-03); states, targets, d_prev, rates, secant as specified for both updates; r at the fire equals an independent route
+[afg 01:50:45] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:50:45]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:45]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:50:45]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:45]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:50:45]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:45]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:50:45]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:50:45]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 01:50:45]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit budget 19; no arrays False; rungs all
+[afg 01:50:45]   AFG2: LINa written (source C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\lin\lin_W.npz sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7)
+[afg 01:50:45]   SIZE CHECK: ok 
+[afg 01:50:45] start TGVk0p2_64 (smoke rung 165 first)
+[afg 01:50:45] start KHr_64 (smoke rung 215 first)
+[afg 01:50:45] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 01:50:45] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 01:50:45] KHr_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:50:45] TGVk0p2_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:50:48] KHr_64_N0215: 9 records in 2 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 4.593009306219642e-11; c True n 7 max 3.243399993024809e-10; flagged 0 -> OK
+[afg 01:50:48] KHr_64_N0215: AFG2 1 s (0.15 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:50:49] TGVk0p2_64_N0165: 17 records in 3 s (load 0, work 1, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 3 max 3.0316193999624375e-11; c True n 12 max 4.3017323037020105e-10; flagged 0 -> OK
+[afg 01:50:49] TGVk0p2_64_N0165: AFG2 2 s (0.13 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:50:49] smoke passed: {'TGVk0p2_64': (165, 0.0, 3.0316193999624375e-11, 4.3017323037020105e-10), 'KHr_64': (215, 0.0, 4.593009306219642e-11, 3.243399993024809e-10)}
+[afg 01:50:49] processes on the card: 7 ({'by_cpu': 7, 'by_card': 7, 'by_host': 7})
+[afg 01:50:49] start KHk0p0336_64
+[afg 01:50:49] start TGVL_64
+[afg 01:50:49] start TGVk0p1_64
+[afg 01:50:49] start TGVk0p252_64
+[afg 01:50:49] start TGVk0p8_64
+[afg 01:50:49] TGVL_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:50:49] TGVk0p252_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:50:49] TGVk0p1_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:50:49] TGVk0p8_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:50:49] KHk0p0336_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:50:49] TGVL_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:50:49] TGVk0p252_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:50:49] TGVk0p1_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:50:49] KHk0p0336_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:50:49] TGVk0p8_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:50:57] TGVk0p252_64_N0150: 9 records in 8 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.671613096363103e-11; c True n 7 max 2.8780156036134485e-10; flagged 0 -> OK
+[afg 01:50:57] TGVk0p252_64_N0150: AFG2 6 s (0.63 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:50:57] end TGVk0p252_64 rc 0
+[afg 01:50:57] TGVk0p8_64_N0150: 9 records in 8 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.2945257633087977e-11; c True n 7 max 3.1301650160742156e-10; flagged 0 -> OK
+[afg 01:50:57] TGVk0p8_64_N0150: AFG2 5 s (0.61 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:50:57] end TGVk0p8_64 rc 0
+[afg 01:50:57] TGVL_64_N0150: 9 records in 8 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.8218594955452545e-11; c True n 7 max 2.591211689662032e-10; flagged 0 -> OK
+[afg 01:50:57] TGVL_64_N0150: AFG2 6 s (0.63 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:50:57] end TGVL_64 rc 0
+[afg 01:50:57] TGVk0p1_64_N0150: 9 records in 8 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.334788001296829e-11; c True n 7 max 4.781014473209666e-10; flagged 0 -> OK
+[afg 01:50:57] TGVk0p1_64_N0150: AFG2 6 s (0.65 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:50:57] end TGVk0p1_64 rc 0
+[afg 01:50:57] KHk0p0336_64_N0151: 9 records in 8 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.232697525807794e-11; c True n 7 max 2.556663769581746e-10; flagged 0 -> OK
+[afg 01:50:57] KHk0p0336_64_N0151: AFG2 6 s (0.65 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:50:57] end KHk0p0336_64 rc 0
+[afg 01:50:57] KHr_64_N0226: 9 records in 8 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 2.444633384612871e-11; c True n 7 max 2.397972931333925e-10; flagged 0 -> OK
+[afg 01:50:57] KHr_64_N0226: AFG2 6 s (0.63 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:50:57] TGVk0p2_64_N0156: 9 records in 8 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.1375346765116774e-11; c True n 7 max 2.0057655536476204e-10; flagged 0 -> OK
+[afg 01:50:57] TGVk0p2_64_N0156: AFG2 6 s (0.69 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:50:57] end TGVk0p2_64 rc 0
+[afg 01:50:57] end KHr_64 rc 0
+[afg 01:50:57] report: 9 / 9 rungs, 89 records; a True b True c True
+[afg 01:50:57] DONE
+ok 6 job: smoke rungs [('KHr_64', 215), ('TGVk0p2_64', 165)] first, then all 9 rungs; a pairs 49 dev 0; b 33 rows of j4_cf's A-L1.csv, largest |r - r_ref| 4.7e-11; c 68 arrays, largest |e|_S deviation 4.8e-10
+ok 7 layout: x19 float32 (n, 19, ...), t float64 (n, 5, ...), prep columns = t2_prep.PREP_COLS; j4_data.load and the store read every record; |e|_S from the memmap passes j4_cf._ne_check; r at j = 1, 2 reproduced from the stored channels
+ok 8 tables: medians per case and for the six S-X3 rungs beside 0.165 / 4.37 / 0.34; band shares of the j = 2 rate recounted
+[afg 01:50:58] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.01 GB
+[afg 01:50:58]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:58]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:50:58]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:58]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:58]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:58]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:50:58]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:58]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:50:58]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:50:58]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 01:50:58]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit budget 19; no arrays False; rungs all
+[afg 01:50:58]   AFG2: LINa present, equal to the conversion (source C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\lin\lin_W.npz sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7)
+[afg 01:50:58]   SIZE CHECK: ok 
+[afg 01:50:58] plan: exists already and is the same (resumed)
+[afg 01:50:58] processes on the card: 7 ({'by_cpu': 7, 'by_card': 7, 'by_host': 7})
+[afg 01:50:58] start TGVL_64
+[afg 01:50:58] TGVL_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:50:58] TGVL_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:50:59] TGVL_64_N0150: 9 records in 1 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.8218594955452545e-11; c True n 7 max 2.591211689662032e-10; flagged 0 -> OK
+[afg 01:50:59] TGVL_64_N0150: AFG2 1 s (0.10 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:50:59] end TGVL_64 rc 0
+[afg 01:50:59] report: 9 / 9 rungs, 89 records; a True b True c True
+[afg 01:50:59] DONE
+[afg 01:50:59] DONE already
+[afg 01:50:59] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.01 GB
+[afg 01:50:59]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:59]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:50:59]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:59]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:59]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:59]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:50:59]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:59]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:50:59]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:50:59]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update tight
+[afg 01:50:59]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit budget 19; no arrays False; rungs all
+[afg 01:50:59]   AFG2: LINa present, equal to the conversion (source C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\lin\lin_W.npz sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7)
+[afg 01:50:59]   SIZE CHECK: ok 
+[afg 01:50:59] plan: C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\afg\plan\plan.json exists and differs from this start (records, corrector, update or sources): STOP
+ok 9 resume: one rung redone, markers of the others untouched, no memmap created, rows identical; another update in the same folder refused
+[afg 01:50:59] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:50:59]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:59]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:50:59]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:59]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:59]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:50:59]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:50:59]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:50:59]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:50:59]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:50:59]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update tight
+[afg 01:50:59]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit budget 19; no arrays False; rungs all
+[afg 01:50:59]   AFG2: LINa present, equal to the conversion (source C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\lin\lin_W.npz sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7)
+[afg 01:50:59]   SIZE CHECK: ok 
+[afg 01:50:59] start TGVk0p2_64 (smoke rung 165 first)
+[afg 01:50:59] start KHr_64 (smoke rung 215 first)
+[afg 01:50:59] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 01:50:59] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 01:50:59] TGVk0p2_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:50:59] KHr_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:01] KHr_64_N0215: 9 records in 2 s (load 0, work 0, write 0); a False pairs 5 max dev u 5.430939090279665e-07 d/|d| 0.003826702968965713 d/|u| 3.452521974722314e-07; b True n 2 max 4.593009306219642e-11; c True n 7 max 1.531343940541774e-10; flagged 0 -> FAILED
+[afg 01:51:01] KHr_64_N0215: AFG2 1 s (0.16 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:01] KHr_64: SMOKE FAILED on rung 215: STOP
+[afg 01:51:01] end KHr_64 rc 5
+[afg 01:51:02] TGVk0p2_64_N0165: 17 records in 3 s (load 0, work 0, write 0); a False pairs 9 max dev u 5.63547647722406e-07 d/|d| 0.003597503026354813 d/|u| 3.517086101253935e-07; b True n 3 max 3.0316193999624375e-11; c True n 12 max 4.723283986152182e-10; flagged 0 -> FAILED
+[afg 01:51:02] TGVk0p2_64_N0165: AFG2 2 s (0.13 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:02] TGVk0p2_64: SMOKE FAILED on rung 165: STOP
+[afg 01:51:02] end TGVk0p2_64 rc 5
+[afg 01:51:02] SMOKE FAILED (['KHr_64']): STOP, exit 5
+[afg 01:51:02] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:51:02]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:51:02]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:51:02]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:02]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:02]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:51:02]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:51:02]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:02]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:51:02]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:51:02]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 01:51:02]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit budget 19; no arrays False; rungs all
+[afg 01:51:02]   AFG2: LINa present, equal to the conversion (source C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\lin\lin_W.npz sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7)
+[afg 01:51:02]   SIZE CHECK: ok 
+[afg 01:51:02] start TGVk0p2_64 (smoke rung 165 first)
+[afg 01:51:02] start KHr_64 (smoke rung 215 first)
+[afg 01:51:02] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 01:51:02] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 01:51:02] TGVk0p2_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:02] KHr_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:05] KHr_64_N0215: 9 records in 2 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b False n 2 max 0.1614300955869784; c True n 7 max 3.243399993024809e-10; flagged 0 -> FAILED
+[afg 01:51:05] KHr_64_N0215: AFG2 2 s (0.19 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:05] KHr_64: SMOKE FAILED on rung 215: STOP
+[afg 01:51:05] end KHr_64 rc 5
+[afg 01:51:05] TGVk0p2_64_N0165: 17 records in 3 s (load 0, work 1, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b False n 3 max 0.20987731042495866; c True n 12 max 4.3017323037020105e-10; flagged 0 -> FAILED
+[afg 01:51:05] TGVk0p2_64_N0165: AFG2 2 s (0.13 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:05] TGVk0p2_64: SMOKE FAILED on rung 165: STOP
+[afg 01:51:05] end TGVk0p2_64 rc 5
+[afg 01:51:05] SMOKE FAILED (['KHr_64']): STOP, exit 5
+ok 10 gates: smoke fails on check a (tight update) -> exit 5, only smoke rungs ran, no go, no DONE; a wrong per-record file fails check b
+ok 11 processes: CPUs - 2, card x 0.92 / (peak x 1.2), host memory rule
+skipped 12 (no jax here): afg.t2_channels against t2_prep.one_record
+[afg 01:51:06] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.01 GB
+[afg 01:51:06]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:51:06]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:51:06]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:06]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:06]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:51:06]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:51:06]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:06]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:51:06]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:51:06]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 01:51:06]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit budget 19; no arrays False; rungs all
+[afg 01:51:06]   AFG2: LINa present, equal to the conversion (source C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\lin\lin_W.npz sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7)
+[afg 01:51:06]   SIZE CHECK: ok 
+[afg 01:51:06] dry: nothing written
+[afg 01:51:06] plan: LINa: C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\afg\W\LINa.npz was made from a source with sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7; C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\lin_other\lin_W.npz now has 555e3770c3d4212f39f11a1fc09ddef20113976d71cad9348ca66b675d2bed3c: STOP
+[afg 01:51:06] dry: LINa: C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\afg\W\LINa.npz was made from a source with sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7; C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\lin_other\lin_W.npz now has 555e3770c3d4212f39f11a1fc09ddef20113976d71cad9348ca66b675d2bed3c: STOP
+[afg 01:51:06] plan: LINa: C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\afg\W\LINa.npz was made from a source with sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7; C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\lin_other\lin_W.npz now has 555e3770c3d4212f39f11a1fc09ddef20113976d71cad9348ca66b675d2bed3c: STOP
+ok 13 LINa: W, sigma, offsets = the ladder's fit a on t1_geom's 19 offsets; j4_cf.load_fits gives W_a sigma; json holds the source and file sha256; dry / refused plan write nothing; a second plan keeps the file; another source stops (exit 2)
+[afg 01:51:08] PLAN: 26 records of 2 cases (2 rungs); arrays after1 5 + after2 14 = 0.00 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:51:08]   KHr_64         FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:08]   TGVk0p2_64     FIT records   17 rungs  1 after1   3 after2   9 pairs(a)   9 rows(b)   3
+[afg 01:51:08]   rows per file: {'after1': {'fit': 5, 'held': 0}, 'after2': {'fit': 11, 'held': 3}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:51:08]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:51:08]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 01:51:08]   AFG2: scoring stencils ['A-L1 ac63b1090ead', 'LINa 6f19e5754259']; exit budget 19; no arrays False; rungs [['KHr_64', 215], ['TGVk0p2_64', 165]]
+[afg 01:51:08]   AFG2: LINa present, equal to the conversion (source C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\lin\lin_W.npz sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7)
+[afg 01:51:08]   SIZE CHECK: ok 
+[afg 01:51:08] start TGVk0p2_64 (smoke rung 165 first)
+[afg 01:51:08] start KHr_64 (smoke rung 215 first)
+[afg 01:51:08] TGVk0p2_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:51:08] KHr_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:51:08] TGVk0p2_64: AFG2 scoring ['A-L1 ac63b1090ead', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:08] KHr_64: AFG2 scoring ['A-L1 ac63b1090ead', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:09] KHr_64_N0215: 9 records in 1 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 4.593009306219642e-11; c True n 7 max 3.243399993024809e-10; flagged 0 -> OK
+[afg 01:51:09] KHr_64_N0215: AFG2 1 s (0.07 s per record, 2 threads); scoring ['A-L1', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:10] TGVk0p2_64_N0165: 17 records in 2 s (load 0, work 1, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 3 max 3.0316193999624375e-11; c True n 12 max 4.3017323037020105e-10; flagged 0 -> OK
+[afg 01:51:10] TGVk0p2_64_N0165: AFG2 1 s (0.05 s per record, 2 threads); scoring ['A-L1', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:10] smoke passed: {'TGVk0p2_64': (165, 0.0, 3.0316193999624375e-11, 4.3017323037020105e-10), 'KHr_64': (215, 0.0, 4.593009306219642e-11, 3.243399993024809e-10)}
+[afg 01:51:10] processes on the card: 2 ({'by_cpu': 2, 'by_card': 2, 'by_host': 2})
+[afg 01:51:10] end TGVk0p2_64 rc 0
+[afg 01:51:10] end KHr_64 rc 0
+[afg 01:51:10] report: 2 / 2 rungs, 26 records; a True b True c True
+[afg 01:51:10] DONE
+ok 14 scalars: qD_fire, qD_j2, nc_j2, qD_oracle_*, r_<s>_fire, r_<s>_j2, qD_<s>_j2, nc_<s>_j2 of 6 records equal a direct numpy route (t1_geom.apply_full), largest deviation 8.0e-11; 1 and 3 threads identical; nu deviation 0; the applied file as a scoring stencil reproduces r_fire, r_j2, qD_j2 exactly
+ok 15 exit rule: hermlocked.exit_decide on rhem3's RHEM3._v3_decide (an instance wrapper and a class override of the scheme are not called): it + passes_needed > 19 -> 1, <= 19 -> 0; a decision of rhem3 (reject:rate_gt1, stop:theta, stop:floor) -> 0 with its string; 534 verdicts of the job recomputed; seen [('0', 'None:None'), ('0', 'reject:rate_gt1'), ('0', 'stop:theta'), ('1', 'None:None')]
+[afg 01:51:10] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:51:10]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:51:10]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:51:10]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:10]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:10]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:51:10]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:51:10]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:10]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:51:10]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:51:10]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 01:51:10]   SIZE CHECK: ok 
+[afg 01:51:10] start TGVk0p2_64 (smoke rung 165 first)
+[afg 01:51:10] start KHr_64 (smoke rung 215 first)
+[afg 01:51:10] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 01:51:10] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 01:51:11] KHr_64_N0215: 9 records in 0 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 4.593009306219642e-11; c True n 7 max 3.243399993024809e-10; flagged 0 -> OK
+[afg 01:51:11] TGVk0p2_64_N0165: 17 records in 1 s (load 0, work 1, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 3 max 3.0316193999624375e-11; c True n 12 max 4.3017323037020105e-10; flagged 0 -> OK
+[afg 01:51:11] smoke passed: {'TGVk0p2_64': (165, 0.0, 3.0316193999624375e-11, 4.3017323037020105e-10), 'KHr_64': (215, 0.0, 4.593009306219642e-11, 3.243399993024809e-10)}
+[afg 01:51:11] processes on the card: 7 ({'by_cpu': 7, 'by_card': 7, 'by_host': 7})
+[afg 01:51:11] start KHk0p0336_64
+[afg 01:51:11] start TGVL_64
+[afg 01:51:11] start TGVk0p1_64
+[afg 01:51:11] start TGVk0p252_64
+[afg 01:51:11] start TGVk0p8_64
+[afg 01:51:11] KHk0p0336_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:51:11] TGVk0p252_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:51:11] TGVL_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:51:11] TGVk0p1_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:51:11] TGVk0p8_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:51:13] TGVk0p1_64_N0150: 9 records in 1 s (load 0, work 1, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.334788001296829e-11; c True n 7 max 4.781014473209666e-10; flagged 0 -> OK
+[afg 01:51:13] end TGVk0p1_64 rc 0
+[afg 01:51:13] KHk0p0336_64_N0151: 9 records in 1 s (load 0, work 1, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.232697525807794e-11; c True n 7 max 2.556663769581746e-10; flagged 0 -> OK
+[afg 01:51:13] end KHk0p0336_64 rc 0
+[afg 01:51:13] KHr_64_N0226: 9 records in 1 s (load 0, work 1, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 2.444633384612871e-11; c True n 7 max 2.397972931333925e-10; flagged 0 -> OK
+[afg 01:51:13] end KHr_64 rc 0
+[afg 01:51:13] TGVk0p252_64_N0150: 9 records in 1 s (load 0, work 1, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.671613096363103e-11; c True n 7 max 2.8780156036134485e-10; flagged 0 -> OK
+[afg 01:51:13] TGVL_64_N0150: 9 records in 1 s (load 0, work 1, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.8218594955452545e-11; c True n 7 max 2.591211689662032e-10; flagged 0 -> OK
+[afg 01:51:13] end TGVL_64 rc 0
+[afg 01:51:13] end TGVk0p252_64 rc 0
+[afg 01:51:13] TGVk0p8_64_N0150: 9 records in 1 s (load 0, work 1, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.2945257633087977e-11; c True n 7 max 3.1301650160742156e-10; flagged 0 -> OK
+[afg 01:51:13] end TGVk0p8_64 rc 0
+[afg 01:51:13] TGVk0p2_64_N0156: 9 records in 2 s (load 0, work 1, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.1375346765116774e-11; c True n 7 max 2.0057655536476204e-10; flagged 0 -> OK
+[afg 01:51:13] end TGVk0p2_64 rc 0
+[afg 01:51:13] report: 9 / 9 rungs, 89 records; a True b True c True
+[afg 01:51:13] DONE
+[afg 01:51:13] PLAN: 89 records of 7 cases (9 rungs); arrays after1 19 + after2 49 = 0.01 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:51:13]   KHk0p0336_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:51:13]   KHr_64         FIT records   18 rungs  2 after1   4 after2  10 pairs(a)  10 rows(b)   4
+[afg 01:51:13]   TGVL_64        FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:13]   TGVk0p1_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:13]   TGVk0p252_64   H   records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   9
+[afg 01:51:13]   TGVk0p2_64     FIT records   26 rungs  2 after1   5 after2  14 pairs(a)  14 rows(b)   5
+[afg 01:51:13]   TGVk0p8_64     FIT records    9 rungs  1 after1   2 after2   5 pairs(a)   5 rows(b)   2
+[afg 01:51:13]   rows per file: {'after1': {'fit': 19, 'held': 0}, 'after2': {'fit': 39, 'held': 10}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:51:13]   smoke rungs: [{'case': 'TGVk0p2_64', 'rung': 165, 'pairs_a': 9, 'rows_b': 3}, {'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 2}]
+[afg 01:51:13]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\j4a\cf\W\A-L1.npz sha256 ac63b1090ead2e0d3fa51ab9bb2063a9baa0c64606016bf003ddd0fa87abc48e; update dep
+[afg 01:51:13]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit budget 19; no arrays False; rungs all
+[afg 01:51:13]   AFG2: LINa present, equal to the conversion (source C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\lin\lin_W.npz sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7)
+[afg 01:51:13]   SIZE CHECK: ok 
+[afg 01:51:13] start TGVk0p2_64 (smoke rung 165 first)
+[afg 01:51:13] start KHr_64 (smoke rung 215 first)
+[afg 01:51:13] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 01:51:13] TGVk0p2_64: engine fake built in 0 s; 2 rungs to do of 2; corrector A-L1 (ac63b1090ead)
+[afg 01:51:13] KHr_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:13] TGVk0p2_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:15] KHr_64_N0215: 9 records in 2 s (load 0, work 0, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 4.593009306219642e-11; c True n 7 max 3.243399993024809e-10; flagged 0 -> OK
+[afg 01:51:15] KHr_64_N0215: AFG2 1 s (0.16 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:16] TGVk0p2_64_N0165: 17 records in 3 s (load 0, work 1, write 0); a True pairs 9 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 3 max 3.0316193999624375e-11; c True n 12 max 4.3017323037020105e-10; flagged 0 -> OK
+[afg 01:51:16] TGVk0p2_64_N0165: AFG2 3 s (0.15 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:17] smoke passed: {'TGVk0p2_64': (165, 0.0, 3.0316193999624375e-11, 4.3017323037020105e-10), 'KHr_64': (215, 0.0, 4.593009306219642e-11, 3.243399993024809e-10)}
+[afg 01:51:17] processes on the card: 7 ({'by_cpu': 7, 'by_card': 7, 'by_host': 7})
+[afg 01:51:17] start KHk0p0336_64
+[afg 01:51:17] start TGVL_64
+[afg 01:51:17] start TGVk0p1_64
+[afg 01:51:17] start TGVk0p252_64
+[afg 01:51:17] start TGVk0p8_64
+[afg 01:51:17] KHk0p0336_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:51:17] TGVL_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:51:17] TGVk0p252_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:51:17] TGVk0p1_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:51:17] TGVk0p8_64: engine fake built in 0 s; 1 rungs to do of 1; corrector A-L1 (ac63b1090ead)
+[afg 01:51:17] TGVk0p8_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:17] KHk0p0336_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:17] TGVk0p252_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:17] TGVk0p1_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:17] TGVL_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:25] TGVk0p2_64_N0156: 9 records in 8 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.1375346765116774e-11; c True n 7 max 2.0057655536476204e-10; flagged 0 -> OK
+[afg 01:51:25] TGVk0p2_64_N0156: AFG2 6 s (0.65 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:25] end TGVk0p2_64 rc 0
+[afg 01:51:25] TGVk0p8_64_N0150: 9 records in 8 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.2945257633087977e-11; c True n 7 max 3.1301650160742156e-10; flagged 0 -> OK
+[afg 01:51:25] TGVk0p8_64_N0150: AFG2 6 s (0.63 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:25] end TGVk0p8_64 rc 0
+[afg 01:51:25] TGVk0p252_64_N0150: 9 records in 9 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.671613096363103e-11; c True n 7 max 2.8780156036134485e-10; flagged 0 -> OK
+[afg 01:51:25] TGVk0p252_64_N0150: AFG2 6 s (0.63 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:25] end TGVk0p252_64 rc 0
+[afg 01:51:25] TGVk0p1_64_N0150: 9 records in 9 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.334788001296829e-11; c True n 7 max 4.781014473209666e-10; flagged 0 -> OK
+[afg 01:51:25] TGVk0p1_64_N0150: AFG2 6 s (0.65 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:25] end TGVk0p1_64 rc 0
+[afg 01:51:26] KHk0p0336_64_N0151: 9 records in 9 s (load 1, work 3, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 9 max 4.232697525807794e-11; c True n 7 max 2.556663769581746e-10; flagged 0 -> OK
+[afg 01:51:26] KHk0p0336_64_N0151: AFG2 5 s (0.60 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:26] KHr_64_N0226: 9 records in 9 s (load 0, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 2.444633384612871e-11; c True n 7 max 2.397972931333925e-10; flagged 0 -> OK
+[afg 01:51:26] KHr_64_N0226: AFG2 6 s (0.68 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:26] end KHr_64 rc 0
+[afg 01:51:26] end KHk0p0336_64 rc 0
+[afg 01:51:26] TGVL_64_N0150: 9 records in 9 s (load 1, work 2, write 0); a True pairs 5 max dev u 0.0 d/|d| 0.0 d/|u| 0.0; b True n 2 max 3.8218594955452545e-11; c True n 7 max 2.591211689662032e-10; flagged 0 -> OK
+[afg 01:51:26] TGVL_64_N0150: AFG2 6 s (0.68 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0
+[afg 01:51:26] end TGVL_64 rc 0
+[afg 01:51:26] report: 9 / 9 rungs, 89 records; a True b True c True
+[afg 01:51:26] DONE
+ok 16 base identity: against the afg.py of cca1d173 (sha256 c9a9674691df...): 26 files of after1 / after2 byte-equal (x19 / t npy, index.csv, plan.json, prep csvs), plan/records.csv and tables d, e byte-equal, the 58 base columns of the scalars csv equal for 89 records (wall_s aside)
+[afg 01:51:26] PLAN: 27 records of 2 cases (3 rungs); arrays after1 0 + after2 0 = 0.00 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:51:26]   KHk0p0336_64   H   records    9 rungs  1 after1   0 after2   0 pairs(a)   5 rows(b)   0
+[afg 01:51:26]   KHr_64         FIT records   18 rungs  2 after1   0 after2   0 pairs(a)  10 rows(b)   0
+[afg 01:51:26]   rows per file: {'after1': {'fit': 0, 'held': 0}, 'after2': {'fit': 0, 'held': 0}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:51:26]   smoke rungs: [{'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 0}]
+[afg 01:51:26]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\afg\W\LINa.npz sha256 6f19e5754259da93f5d786fef52fd108392ce07f4d7064137b623c27176fcee6; update dep
+[afg 01:51:26]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit budget 19; no arrays True; rungs [['KHk0p0336_64', 151], ['KHk0p0336_64', 999], ['KHr_64', 215], ['KHr_64', 226]]; WITHOUT RECORDS: [['KHk0p0336_64', 999]]
+[afg 01:51:26]   AFG2: LINa present, equal to the conversion (source C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\lin\lin_W.npz sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7)
+[afg 01:51:26]   SIZE CHECK: ok not applicable: no array is written
+[afg 01:51:26] dry: nothing written
+[afg 01:51:26] PLAN: 27 records of 2 cases (3 rungs); arrays after1 0 + after2 0 = 0.00 GB (limit 55 GB); free 232000.0 GB; already on disk 0.00 GB
+[afg 01:51:26]   KHk0p0336_64   H   records    9 rungs  1 after1   0 after2   0 pairs(a)   5 rows(b)   0
+[afg 01:51:26]   KHr_64         FIT records   18 rungs  2 after1   0 after2   0 pairs(a)  10 rows(b)   0
+[afg 01:51:26]   rows per file: {'after1': {'fit': 0, 'held': 0}, 'after2': {'fit': 0, 'held': 0}}; sealed, not read: ['TGVk0p317_64']
+[afg 01:51:26]   smoke rungs: [{'case': 'KHr_64', 'rung': 215, 'pairs_a': 5, 'rows_b': 0}]
+[afg 01:51:26]   corrector C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\afg\W\LINa.npz sha256 6f19e5754259da93f5d786fef52fd108392ce07f4d7064137b623c27176fcee6; update dep
+[afg 01:51:26]   AFG2: scoring stencils ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit budget 19; no arrays True; rungs [['KHk0p0336_64', 151], ['KHk0p0336_64', 999], ['KHr_64', 215], ['KHr_64', 226]]; WITHOUT RECORDS: [['KHk0p0336_64', 999]]
+[afg 01:51:26]   AFG2: LINa present, equal to the conversion (source C:\Users\mouza\AppData\Local\Temp\afg_test_y06olm82\night\lin\lin_W.npz sha256 21553ef519ad482ba553e019d8b3fe5f02c93f1c5d361613c2498c7de179b9c7)
+[afg 01:51:26]   SIZE CHECK: ok not applicable: no array is written
+[afg 01:51:26] processes on the card: 2 ({'by_cpu': 2, 'by_card': 2, 'by_host': 2})
+[afg 01:51:26] start KHr_64
+[afg 01:51:26] start KHk0p0336_64
+[afg 01:51:26] KHk0p0336_64: engine fake built in 0 s; 1 rungs to do of 1; corrector LINa (6f19e5754259)
+[afg 01:51:26] KHr_64: engine fake built in 0 s; 2 rungs to do of 2; corrector LINa (6f19e5754259)
+[afg 01:51:26] KHr_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:26] KHk0p0336_64: AFG2 scoring ['LIN5 670a5214b740', 'LIN4b 56681256f024', 'D-L4first 670a5214b740', 'LINa 6f19e5754259']; exit rule {'available': True, 'function': 'integrators/scheme/hermlocked.exit_decide', 'v3': 'integrators/scheme/rhem3.RHEM3._v3_decide', 'scheme_class': 'FakeScheme', 'scheme_class_defining_v3_decide': 'FakeScheme', 'theta': 0.1, 'newton_tol': 3e-10, 'budget': 19, 'scheme_r4_exit_budget': 19, 'scheme_r4_exit_act': True, 'budget_flag': False}
+[afg 01:51:29] KHr_64_N0215: 9 records in 2 s (load 0, work 1, write 0); a None pairs 0 max dev u None d/|d| None d/|u| None; b None n 0 max None; c None n 0 max None; flagged 0 -> OK
+[afg 01:51:29] KHr_64_N0215: AFG2 2 s (0.18 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0; not applicable: ['a', 'b', 'c']
+[afg 01:51:29] KHk0p0336_64_N0151: 9 records in 3 s (load 0, work 1, write 0); a None pairs 0 max dev u None d/|d| None d/|u| None; b None n 0 max None; c None n 0 max None; flagged 0 -> OK
+[afg 01:51:29] KHk0p0336_64_N0151: AFG2 1 s (0.16 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0; not applicable: ['a', 'b', 'c']
+[afg 01:51:29] end KHk0p0336_64 rc 0
+[afg 01:51:30] KHr_64_N0226: 9 records in 1 s (load 0, work 0, write 0); a None pairs 0 max dev u None d/|d| None d/|u| None; b None n 0 max None; c None n 0 max None; flagged 0 -> OK
+[afg 01:51:30] KHr_64_N0226: AFG2 1 s (0.09 s per record, 2 threads); scoring ['LIN5', 'LIN4b', 'D-L4first', 'LINa']; exit rule on; largest nu deviation 0.0; errors 0; not applicable: ['a', 'b', 'c']
+[afg 01:51:30] end KHr_64 rc 0
+[afg 01:51:30] report: 3 / 3 rungs, 27 records; a None b None c None
+[afg 01:51:30] DONE
+[afg 01:51:30] DONE already
+ok 17 second run (LINa applied, --no-arrays, --rungs, --rec-csv none): 27 records of 3 rungs (the rung without records named in the plan and the report), no npy / stage folder / prep csv, no smoke, checks a, b, c NOT APPLICABLE (not a pass), table f recounted, the solver's rejected counts beside KHk0p0336_64 N 192 / 203 / 215, DONE
+ALL OK
+== exit code 0

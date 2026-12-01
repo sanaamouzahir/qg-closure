@@ -5,11 +5,18 @@ first gate-open folder (prep csvs + memmaps), and j4_cf's own fit and score on i
 Stand-ins, in the test only: the engine (a LINEAR pass map Phi(u) = u* + A (u - u*) and numpy channels in place of the
 case scheme + Ops3D + pass_inputs), the child launcher (threads in place of processes), v2_job.env_of.  Never run here:
 afg.Engine (the real scheme build and phi_forward), afg.slurm.
+AFG2 (tests 13 to 17): the ladder's lin_W.npz is synthetic; the stand-in scheme of the exit rule holds theta and
+newton_tol only; rhem3's RHEM3._v3_decide and hermlocked.exit_decide are the real ones.  Test 16 runs the AFG of
+commit cca1d173 beside this one: its afg.py comes from AFG_BASE_PY (a file) or `git show cca1d173:./afg.py`, and its
+sha256 is checked; without either the test is skipped (a stamped tree is not a git repository).
     python test_afg.py"""
+import hashlib
+import importlib.util
 import json
 import math
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -30,6 +37,18 @@ import t2_prep as TP  # noqa: E402
 sys.path.insert(0, afg.V2)
 import v2_unroll as U  # noqa: E402  (numpy only at import)
 
+try:                                                     # AFG2: the solver's own exit rule and rhem3's own decision
+    if afg.SI not in sys.path:
+        sys.path.append(afg.SI)
+    from integrators.scheme import hermlocked as HL  # noqa: E402
+    V3 = HL.R3.RHEM3._v3_decide
+except Exception as _ex:                                 # noqa: BLE001
+    HL, V3 = None, None
+    print("NOTE: integrators.scheme.hermlocked not importable here (%s: %s): exit-rule tests skipped" % (
+        type(_ex).__name__, _ex))
+
+BASE_COMMIT = "cca1d173"
+BASE_SHA256 = "c9a9674691df010ef14de3fbd0db7b78b83a689e19982c13cc4d7154f70325d5"      # afg.py of cca1d173 (LF bytes)
 TG = JC.TG
 NG = 10
 RUNGS = {"TGVL_64": [150], "TGVk0p1_64": [150], "TGVk0p2_64": [156, 165], "KHr_64": [215, 226], "TGVk0p8_64": [150],
@@ -51,6 +70,18 @@ def A_of(q, v):
     return q * (0.6 * v + 0.4 * np.roll(v, 1, axis=2))
 
 
+class FakeScheme(object):
+    """what afg.ExitRule reads of a scheme: theta, o['newton_tol'] and the lock's two attributes.  Its own _v3_decide
+    (a class override, as bn_gate's scheme class has) must NOT be called: the rule reads RHEM3._v3_decide"""
+    theta = 0.1
+    o = {"newton_tol": 3.0e-10}
+    r4_exit_budget = 19
+    r4_exit_act = True
+
+    def _v3_decide(self, it, nd, nu, q, floor, e_ref=None):
+        raise AssertionError("the scheme class's override of _v3_decide was called")
+
+
 class FakeEngine(object):
     """a linear pass map and numpy channels with the layout of v2_unroll.pass_inputs (0..4 d / max|d|, 5..9 d_prev /
     max|d|, 10..14 (u - u_n) / max, 15 conductivity, 16..18 wave speeds)"""
@@ -61,6 +92,7 @@ class FakeEngine(object):
         self.wp = w_of(case).reshape(-1)
         self.n_phi = 0
         self.build_s = 0.0
+        self.exit, self.exit_why = afg.make_exit(FakeScheme())
         FakeEngine.built.append(case)
 
     def set_step(self, s):
@@ -106,7 +138,9 @@ def synth(root):
                 q = float(rng.uniform(0.45, 0.9))
                 sf = "steps/%s_N%04d_s%05d.npz" % (case, N, n)
                 S = {"S_" + k: us * 0.99 for k in afg.HIST}
-                np.savez(os.path.join(data, sf), ustar=us, w=w_of(case), h=H_, dt=DT_, S_t=0.1, q_true=q, **S)
+                u0 = 0.98 * us                           # AFG2: u0, nu = 1 + |u0|_S and e_ref, as v2_stageb stores them
+                np.savez(os.path.join(data, sf), ustar=us, w=w_of(case), h=H_, dt=DT_, S_t=0.1, q_true=q, u0=u0,
+                         nu=np.float64(1.0 + C.nrm(u0, w_of(case))), e_ref=np.float64((np.nan, 1e-12, 1e3)[n % 3]), **S)
                 eng.set_step(dict(ustar=us, q_true=q, h=H_, dt=DT_))
                 u = us + 1e-3 * rng.normal(size=us.shape)
                 dprev = None
@@ -176,6 +210,7 @@ def synth(root):
 class ThreadChild(object):
     """a child 'process' = afg.main(argv) in a thread (the engine is the stand-in)"""
     log = []
+    mod = afg
 
     def __init__(self, cmd, env, log):
         assert cmd[2].endswith("afg.py") and cmd[3] == "case", cmd
@@ -187,7 +222,7 @@ class ThreadChild(object):
 
     def run(self, argv):
         try:
-            self.rc = afg.main(argv)
+            self.rc = self.mod.main(argv)
         except SystemExit as ex:
             self.rc = ex.code if isinstance(ex.code, int) else 1
         except Exception:                                # noqa: BLE001
@@ -201,8 +236,34 @@ class ThreadChild(object):
         pass
 
 
-def ctx(root, sub, data, first, corr, update="dep"):
-    return afg.Ctx(os.path.join(root, "night"), sub, first, data, corr, os.path.join(root, "no_config.json"), None, update)
+def ctx(root, sub, data, first, corr, update="dep", **kw):
+    return afg.Ctx(os.path.join(root, "night"), sub, first, data, corr, os.path.join(root, "no_config.json"), None, update,
+                   **kw)
+
+
+def sha(p):
+    return hashlib.sha256(open(p, "rb").read()).hexdigest()
+
+
+def base_afg(root):
+    """the afg.py of commit cca1d173 as a module of its own (None: neither AFG_BASE_PY nor git gives it)"""
+    src = os.environ.get("AFG_BASE_PY")
+    if not src:
+        try:
+            raw = subprocess.run(["git", "show", "%s:./afg.py" % BASE_COMMIT], cwd=CODE, capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return None, "no git"
+        if raw.returncode != 0:
+            return None, "git show failed here"
+        os.makedirs(os.path.join(root, "base_" + BASE_COMMIT))
+        src = os.path.join(root, "base_" + BASE_COMMIT, "afg.py")
+        open(src, "wb").write(raw.stdout.replace(b"\r\n", b"\n"))
+    got = hashlib.sha256(open(src, "rb").read().replace(b"\r\n", b"\n")).hexdigest()
+    assert got == BASE_SHA256, "the base afg.py %s has sha256 %s, not cca1d173's" % (src, got)
+    spec = importlib.util.spec_from_file_location("afg_" + BASE_COMMIT, src)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod, src
 
 
 def run_all(X):
@@ -238,6 +299,13 @@ def body(root):
     afg.free_bytes = lambda X: 232e12                    # the test must not depend on this machine's free space
     try:
         data, first, nfirst = synth(root)
+        # ---- AFG2: a synthetic ladder file (lin_fit's lin_W.npz: W_a, W_b (5, 190), sigma (5,))
+        rl = np.random.default_rng(11)
+        lin_p = os.path.join(root, "night", "lin", "lin_W.npz")
+        os.makedirs(os.path.dirname(lin_p))
+        W_a, W_b, sig_l = 0.02 * rl.normal(size=(5, 190)), 0.02 * rl.normal(size=(5, 190)), rl.uniform(0.5, 2.0, size=5)
+        np.savez(lin_p, W_a=W_a, W_b=W_b, sigma=sig_l)
+        lina_p = os.path.join(root, "night", "afg", "W", "LINa.npz")
         # ---- j4_cf's own fit and score on the first gate-open records: the corrector file and the file of check (b)
         cf = os.path.join(root, "night", "j4a", "cf")
         src = ["--src", first + "=first"]
@@ -300,6 +368,7 @@ def body(root):
         # ---- 3. dry run: the plan printed, nothing written
         Xd = ctx(root, "dry", data, first, corr_p)
         assert afg.main(["dry"] + Xd.args()) == 0 and not os.path.exists(Xd.D)
+        assert not os.path.exists(os.path.dirname(lina_p)), "a dry run (or a refused plan) wrote LINa"
         print("ok 3 dry: rc 0, no file")
 
         # ---- 4. sealed cases
@@ -566,10 +635,284 @@ def body(root):
                 f0["ss"], np.array([o["ss%d" % i] for i in range(5)]))
             print("ok 12 channels (jax %s): afg.t2_channels == t2_prep.one_record's x19 bit for bit; target, |e|_S, qhat, "
                   "ss equal" % jax.__version__)
+        afg2_tests(root, data, first, nfirst, corr_p, cf, X, P, lin_p, lina_p, W_a, sig_l)
         print("ALL OK")
         return 0
     finally:
         afg.free_bytes = free0
+
+
+def afg2_tests(root, data, first, nfirst, corr_p, cf, X, P, lin_p, lina_p, W_a, sig_l):
+    ld = lambda f: np.load(os.path.join(data, f))                        # noqa: E731
+    sc = JC.read_csv(X.p("report", "afg_scalars.csv"))
+    by = {r["rid"]: r for r in sc}
+    names = list(afg.SCORE_DEFAULT)
+    hdr = open(X.p("report", "afg_scalars.csv")).readline().strip().split(",")
+    assert hdr == afg.SCAL_COLS + afg.afg2_cols(names) and hdr[:len(afg.SCAL_COLS)] == afg.SCAL_COLS
+
+    # ---- 13. LINa: the ladder's fit a in j4_cf's format, written once by the plan step
+    with np.load(lina_p) as z_:
+        z = {k_: z_[k_] for k_ in z_.files}
+    zj = json.load(open(lina_p[:-4] + ".json"))
+    assert z["W"].shape == (1, 5, 190) and np.array_equal(z["W"][0], W_a) and np.array_equal(z["sigma"][0], sig_l)
+    assert [(None if a < 0 else int(a), int(o)) for a, o in z["offs"]] == TG.offsets() and z["offs"].dtype == np.int64
+    assert str(z["a_in"]) == "max" and str(z["s_out"]) == "max"
+    W1 = CF.load_fits(os.path.dirname(os.path.dirname(lina_p)), [dict(name="LINa")])["LINa"]
+    assert len(W1) == 1 and np.array_equal(W1[0], W_a * sig_l[:, None])           # = j4_af.load_af0's W_a sigma
+    assert zj["source"] == lin_p and zj["source_sha256"] == sha(lin_p) and zj["sha256"] == sha(lina_p) and zj["recipe"]
+    pj = json.load(open(X.p("plan", "plan.json")))
+    assert {x["name"]: x["sha256"] for x in pj["afg2"]["score"]} == pj["signature"]["afg2"]["score"] == dict(
+        [(nm, sha(os.path.join(cf, "W", nm + ".npz"))) for nm in names[:3]] + [("LINa", sha(lina_p))])
+    assert pj["signature"]["afg2"]["lin_sha256"] == sha(lin_p) and pj["signature"]["afg2"]["exit_budget"] == 19
+    mt = os.path.getmtime(lina_p)
+    assert afg.ensure_lina(X, True)["state"].startswith("present") and afg.main(["dry"] + X.args()) == 0
+    assert os.path.getmtime(lina_p) == mt and sha(lina_p) == zj["sha256"]
+    lin2 = os.path.join(root, "lin_other", "lin_W.npz")                   # another source: STOP, nothing written
+    os.makedirs(os.path.dirname(lin2))
+    np.savez(lin2, W_a=W_a * 1.0001, W_b=W_a, sigma=sig_l)
+    Xo = ctx(root, "afg_otherlin", data, first, corr_p, lin=lin2)
+    assert afg.main(["plan"] + Xo.args()) == afg.RC_INPUT and afg.main(["dry"] + Xo.args()) == afg.RC_INPUT
+    assert run_all(Xo) == afg.RC_INPUT and ThreadChild.log == []
+    assert [f for f in listing(Xo.D) if not f.endswith(".log")] == [] and sha(lina_p) == zj["sha256"]
+    try:
+        afg.lina_arrays(corr_p)
+        raise AssertionError("a file without W_a accepted")
+    except KeyError:
+        pass
+    print("ok 13 LINa: W, sigma, offsets = the ladder's fit a on t1_geom's 19 offsets; j4_cf.load_fits gives W_a sigma; "
+          "json holds the source and file sha256; dry / refused plan write nothing; a second plan keeps the file; another "
+          "source stops (exit 2)")
+
+    # ---- 14. the new scalars against a direct numpy recomputation (t1_geom.apply_full for the stencils)
+    corr = afg.Corrector(corr_p)
+    scorers = [(nm, afg.Corrector(p_)) for nm, p_ in X.score_list()]
+    Wz = {}
+    for nm, p_ in X.score_list():
+        with np.load(p_) as z_:
+            Wz[nm] = dict(W=z_["W"], sigma=z_["sigma"])
+    full = lambda nm, x10, sd: TG.apply_full(x10, Wz[nm]["W"][0], Wz[nm]["sigma"][0] * sd)    # noqa: E731
+    f32 = lambda d, dp, sd: TG.feat_fields(d, dp, sd).astype(np.float32).astype(np.float64)   # noqa: E731
+    picks = [r for r in P["recs"] if (r["case"], r["N"]) in (("KHr_64", 215), ("KHk0p0336_64", 151))][::3]
+    assert len(picks) >= 5
+    worst = 0.0
+    import concurrent.futures as cfut
+    for p in picks:
+        s, zr = ld(p["step_file"]), ld(p["rec_file"])
+        eng = FakeEngine(p["case"])
+        eng.set_step(s)
+        us, w, u, dt_, dd, dp = s["ustar"], s["w"], zr["u"], zr["d_tight"], zr["d_dep"], zr["d_prev"]
+        sd = np.max(np.abs(dt_), axis=(1, 2, 3))
+        c = TG.apply_full(f32(dt_, dp, sd), _w190(np.load(corr_p)), np.load(corr_p)["sigma"][0] * sd)
+        e0 = us - u - dt_
+        u1 = u + dd + c
+        d1 = eng.phi(u1)
+        u2 = u1 + d1
+        d2 = eng.phi(u2)
+        sd2 = np.max(np.abs(d2), axis=(1, 2, 3))
+        e2 = us - u2 - d2
+        c2 = TG.apply_full(f32(d2, d1, sd2), _w190(np.load(corr_p)), np.load(corr_p)["sigma"][0] * sd2)
+        n1, ndp = C.nrm(d1, w), C.nrm(dp, w)
+        want = dict(qD_fire=C.nrm(dd + c, w) / ndp, qD_oracle_fire=C.nrm(us - u, w) / ndp, qD_j2=C.nrm(d2 + c2, w) / n1,
+                    nc_j2=C.nrm(c2, w), qD_oracle_j2=C.nrm(us - u2, w) / n1,
+                    nu_step=float(s["nu"]), nu_dev=0.0, exit_it_j2=p["k"] + 2)
+        assert abs(want["qD_oracle_j2"] - C.nrm(d2 + e2, w) / n1) < 1e-12           # d + e = u* - u
+        for nm in names:
+            cs, cs2 = full(nm, f32(dt_, dp, sd), sd), full(nm, f32(d2, d1, sd2), sd2)
+            want.update({"r_%s_fire" % nm: C.nrm(e0 - cs, w) / C.nrm(e0, w), "r_%s_j2" % nm: C.nrm(e2 - cs2, w) / C.nrm(e2, w),
+                         "qD_%s_j2" % nm: C.nrm(d2 + cs2, w) / n1, "nc_%s_j2" % nm: C.nrm(cs2, w)})
+        got = by[p["rid"]]
+        for k_, v in want.items():
+            dev = abs(float(got[k_]) - v) / max(abs(v), 1.0)
+            worst = max(worst, dev)
+            assert dev < 1e-9, (p["rid"], k_, got[k_], v)
+        assert math.isnan(float(got["e_ref_step"])) == (p["step"] % 3 == 0)
+        # the function itself, one thread and several: the same numbers, and the csv's
+        outs = []
+        for pool in (None, cfut.ThreadPoolExecutor(3)):
+            keep = {}
+            eng.set_step(s)
+            afg.after_fire(eng, corr, p, s, {x: np.asarray(zr[x], np.float64) for x in afg.REC_KEYS}, None, "dep", keep=keep)
+            outs.append(afg.afg2_scalars(eng.exit, scorers, p, s, keep, pool))
+            if pool is not None:
+                pool.shutdown()
+        same = lambda a, b_: a == b_ or (isinstance(a, float) and a != a and b_ != b_)       # noqa: E731
+        assert set(outs[0]) == set(outs[1]) <= set(afg.afg2_cols(names))
+        assert all(same(outs[0][k_], outs[1][k_]) for k_ in outs[0])
+        for k_, v in outs[0].items():
+            assert (got[k_] == v) if isinstance(v, str) else (float(got[k_]) == v or (v != v and got[k_] == "nan")), (k_, v)
+    assert max(float(r["nu_dev"]) for r in sc) <= 1e-14 and all(r["afg2_why"] == "" for r in sc)
+    chk = json.load(open(X.p("report", "checks.json")))
+    assert chk["afg2"]["errors"] == 0 and chk["afg2"]["nu_dev_n"] == nfirst and chk["afg2"]["nu_dev_max"] <= 1e-14
+    # a scoring stencil that IS the applied file: its columns equal the applied corrector's (and --rungs with arrays)
+    Xs = ctx(root, "afg_self", data, first, corr_p, score=[corr_p, "LINa"], rungs=["KHr_64:215", "TGVk0p2_64:165"])
+    assert run_all(Xs) == 0
+    ss = JC.read_csv(Xs.p("report", "afg_scalars.csv"))
+    assert {(r["case"], int(r["N"])) for r in ss} == {("KHr_64", 215), ("TGVk0p2_64", 165)} and len(ss) == 9 + 17
+    for r in ss:
+        assert r["r_A-L1_fire"] == r["r_fire"] and r["r_A-L1_j2"] == r["r_j2"] and r["qD_A-L1_j2"] == r["qD_j2"]
+        assert r["nc_A-L1_j2"] == r["nc_j2"] and r["exit_rej_A-L1_j2"] == r["exit_rej_j2"] and r["v3_A-L1_j2"] == r["v3_j2"]
+        for k_ in afg.SCAL_COLS[:-1] + afg.AFG2_FIXED + ["r_LINa_fire", "r_LINa_j2", "qD_LINa_j2", "nc_LINa_j2"]:
+            if not k_.startswith(("row_", "rank", "sel_", "c_ne_dev")):
+                assert r[k_] == by[r["rid"]][k_], (r["rid"], k_)          # the same records in the full run
+    for st in afg.STAGES:                                                 # rows 0..n-1 of the filtered plan
+        for sp in afg.SPLITS:
+            assert np.load(Xs.p(st, "x19_%s.npy" % sp), mmap_mode="r").shape[0] == sum(
+                1 for r in ss if r["sel_" + st] == "1" and r["split"] == sp)
+    print("ok 14 scalars: qD_fire, qD_j2, nc_j2, qD_oracle_*, r_<s>_fire, r_<s>_j2, qD_<s>_j2, nc_<s>_j2 of %d records "
+          "equal a direct numpy route (t1_geom.apply_full), largest deviation %.1e; 1 and 3 threads identical; nu "
+          "deviation 0; the applied file as a scoring stencil reproduces r_fire, r_j2, qD_j2 exactly" % (len(picks), worst))
+
+    # ---- 15. the exit rule's verdict: hermlocked.exit_decide on rhem3's own decision
+    if HL is None:
+        print("skipped 15 (integrators.scheme.hermlocked not importable here): the exit-rule verdict")
+    else:
+        ex = afg.ExitRule(FakeScheme())
+        assert ex.decide is HL.exit_decide and ex.v3 is HL.R3.RHEM3._v3_decide and ex.budget == 19
+        assert ex.theta == 0.1 and ex.floor == 3.0e-10 and ex.info()["budget_flag"] is False
+        fl = 3.0e-10 * 100.0
+        for q in (0.05, 0.1, 0.3, 0.45, 0.5, 0.6, 0.8, 0.97, 0.999):
+            for it in (2, 4, 9):
+                pn = HL.passes_needed(1e-2, q, HL.exit_target(fl, None, q, 0.1))
+                assert ex.verdict(it, 1e-2, 100.0, q, None) == (int(it + pn > 19), "None:None"), (q, it, pn)
+        pn = HL.passes_needed(1e-2, 0.8, fl)
+        assert 4 + pn > 19 and ex.verdict(4, 1e-2, 100.0, 0.8, None) == (1, "None:None")       # over the budget
+        pn = HL.passes_needed(1e-2, 0.1, fl)
+        assert 4 + pn <= 19 and ex.verdict(4, 1e-2, 100.0, 0.1, None) == (0, "None:None")      # inside it
+        assert ex.verdict(4, 1e-2, 100.0, 1.2, None) == (0, "reject:rate_gt1")                 # rhem3 decided: not the rule
+        assert ex.verdict(4, 1e-2, 100.0, 0.8, 1e3) == (0, "stop:theta")
+        assert ex.verdict(4, 1e-9, 100.0, 0.8, None) == (0, "stop:floor")
+        s2 = FakeScheme()
+        s2._v3_decide = lambda *a, **k: ("stop", "WRAPPED")              # the lock wraps the INSTANCE attribute
+        assert ex.info()["scheme_class_defining_v3_decide"] == "FakeScheme" and ex.info()["v3"].endswith("RHEM3._v3_decide")
+        s2.r4_exit_budget = 17
+        e2_ = afg.ExitRule(s2)
+        assert e2_.verdict(4, 1e-2, 100.0, 0.8, None) == (1, "None:None") and e2_.info()["budget_flag"] is True
+        seen, sch = set(), FakeScheme()
+        for r in sc:                                     # every record of the job, recomputed by the real functions
+            st = ld(by[r["rid"]] and next(p_["step_file"] for p_ in P["recs"] if p_["rid"] == r["rid"]))
+            er = float(st["e_ref"])
+            er = er if math.isfinite(er) else None
+            assert int(r["exit_it_j2"]) == int(r["k"]) + 2
+            for lab in ["", "oracle_"] + [nm + "_" for nm in names]:
+                q = float(r["qD_%sj2" % lab])
+                nd = q * float(r["nd_j1"])
+                res = V3(sch, int(r["k"]) + 2, nd, float(st["nu"]), q, 3.0e-10, er)
+                new, _i = HL.exit_decide(res, int(r["k"]) + 2, nd, float(st["nu"]), q, 3.0e-10, er, 0.1, 19)
+                assert r["v3_%sj2" % lab] == "%s:%s" % res, (r["rid"], lab)
+                assert int(r["exit_rej_%sj2" % lab]) == int(new == ("reject", "pass_budget")), (r["rid"], lab)
+                assert res == (None, None) or r["exit_rej_%sj2" % lab] == "0"
+                seen.add((r["exit_rej_%sj2" % lab], r["v3_%sj2" % lab]))
+        assert {("1", "None:None"), ("0", "None:None"), ("0", "stop:theta")} <= seen, seen
+        st_ = json.load(open(afg.marker(X, "KHr_64", 215)))["afg2"]
+        assert st_["exit"]["available"] and st_["exit"]["theta"] == 0.1 and st_["exit"]["newton_tol"] == 3.0e-10
+        assert st_["exit"]["scheme_r4_exit_budget"] == 19 and st_["exit"]["budget"] == 19 and st_["errors"] == 0
+        print("ok 15 exit rule: hermlocked.exit_decide on rhem3's RHEM3._v3_decide (an instance wrapper and a class "
+              "override of the scheme are not called): it + passes_needed > 19 -> 1, <= 19 -> 0; a decision of rhem3 (reject:rate_gt1, stop:theta, "
+              "stop:floor) -> 0 with its string; %d verdicts of the job recomputed; seen %s" % (
+                  len(sc) * (2 + len(names)), sorted(seen)))
+
+    # ---- 16. the base job writes what cca1d173 writes
+    old, src = base_afg(root)
+    if old is None:
+        print("skipped 16 (%s; set AFG_BASE_PY to cca1d173's afg.py): base-run identity" % src)
+    else:
+        old.POLL_S = 0.02
+        old.make_engine = lambda X_, case: FakeEngine(case)
+        old.free_bytes = lambda X_: 232e12
+        Xb0 = old.Ctx(os.path.join(root, "night"), "base_old", first, data, corr_p, os.path.join(root, "no_config.json"),
+                      None, "dep")
+        ThreadChild.mod, ThreadChild.log = old, []
+        try:
+            assert old.run_all(Xb0, launch=ThreadChild, env_of=lambda X_, c: {}, poll=0.02,
+                               limits=dict(card_bytes=46e9, cpus=16, mem=96e9)) == 0
+        finally:
+            ThreadChild.mod = afg
+        Xb1 = ctx(root, "base_new", data, first, corr_p)
+        assert run_all(Xb1) == 0
+        nfile = 0
+        for st in afg.STAGES:
+            fo = sorted(os.path.relpath(f, Xb0.p(st)) for f in listing(Xb0.p(st)) if "prep_parts" not in f)
+            fn = sorted(os.path.relpath(f, Xb1.p(st)) for f in listing(Xb1.p(st)) if "prep_parts" not in f)
+            assert fo == fn and len(fo) == 4 + 2 + len(RUNGS), (fo, fn)   # 4 npy, index.csv, plan.json, prep/<case>.csv
+            for f in fo:
+                assert open(Xb0.p(st, f), "rb").read() == open(Xb1.p(st, f), "rb").read(), (st, f)
+                nfile += 1
+        assert old.SCAL_COLS == afg.SCAL_COLS and old.PLAN_COLS == afg.PLAN_COLS
+        so, sn = JC.read_csv(Xb0.p("report", "afg_scalars.csv")), JC.read_csv(Xb1.p("report", "afg_scalars.csv"))
+        assert len(so) == len(sn) == nfirst and [r["rid"] for r in so] == [r["rid"] for r in sn]
+        for a_, b_ in zip(so, sn):
+            for k_ in old.SCAL_COLS:
+                assert k_ == "wall_s" or a_[k_] == b_[k_], (a_["rid"], k_, a_[k_], b_[k_])
+        assert open(Xb0.p("plan", "records.csv"), "rb").read() == open(Xb1.p("plan", "records.csv"), "rb").read()
+        for f in ("afg_medians_d.csv", "afg_bands_e.csv"):
+            assert open(Xb0.p("report", f), "rb").read() == open(Xb1.p("report", f), "rb").read(), f
+        print("ok 16 base identity: against the afg.py of %s (sha256 %s...): %d files of after1 / after2 byte-equal "
+              "(x19 / t npy, index.csv, plan.json, prep csvs), plan/records.csv and tables d, e byte-equal, the %d base "
+              "columns of the scalars csv equal for %d records (wall_s aside)" % (
+                  BASE_COMMIT, BASE_SHA256[:12], nfile, len(old.SCAL_COLS), nfirst))
+
+    # ---- 17. the second run: LINa applied, scalars only, a few rungs
+    X2 = afg.Ctx(os.path.join(root, "night"), "afg_lina", first, data, lina_p, os.path.join(root, "no_config.json"), "none",
+                 "dep", None, None, ["KHr_64:215,226", "KHk0p0336_64:151,999"], True)
+    assert afg.main(["dry"] + X2.args()) == 0 and not os.path.exists(X2.D)
+    assert run_all(X2) == 0 and os.path.exists(X2.p("done", "DONE"))
+    assert all("--smoke-rung" not in a and "--no-arrays" in a and a[a.index("--rec-csv") + 1] == "none"
+               for a in ThreadChild.log) and sorted(a[a.index("--case") + 1] for a in ThreadChild.log) == [
+                   "KHk0p0336_64", "KHr_64"]
+    files = listing(X2.D)
+    assert not [f for f in files if f.endswith(".npy")] and not os.path.exists(X2.p("after1")) and not os.path.exists(
+        X2.p("after2")) and not [f for f in files if os.sep + "prep" in f]
+    pr = JC.read_csv(X2.p("plan", "records.csv"))
+    assert {(r["case"], int(r["N"])) for r in pr} == {("KHr_64", 215), ("KHr_64", 226), ("KHk0p0336_64", 151)}
+    assert all(r["sel_after1"] == "0" and r["sel_after2"] == "0" for r in pr)
+    p2 = json.load(open(X2.p("plan", "plan.json")))
+    assert p2["afg2"]["rungs_without_records"] == [["KHk0p0336_64", 999]] and p2["afg2"]["no_arrays"] is True
+    assert p2["corrector"]["sha256"] == sha(lina_p) and p2["arrays"] == dict(after1=0, after2=0)
+    c2 = json.load(open(X2.p("report", "checks.json")))
+    assert c2["ok"] and c2["complete"] and c2["records"] == len(pr) == 27 and c2["afg2"]["errors"] == 0
+    for k_ in "abc":
+        assert c2[k_]["applicable"] is False and c2[k_]["ok"] is None and c2[k_]["why"], k_
+    for g in (("KHr_64", 215), ("KHk0p0336_64", 151)):
+        m = json.load(open(afg.marker(X2, *g)))
+        assert m["ok"] and all(m["checks"][k_]["applicable"] is False and m["checks"][k_]["ok"] is None for k_ in "abc")
+        assert m["arrays"] == dict(after1=0, after2=0)
+    md = open(X2.p("AFG_REPORT.md")).read()
+    assert md.count("NOT APPLICABLE") == 3 and "| a | True" not in md and "| b | True" not in md and "| c | True" not in md
+    assert "AFG2" in md and "afg_table_f.csv" in md and "KHk0p0336_64', 999" in md.replace('"', "'")
+    s2 = JC.read_csv(X2.p("report", "afg_scalars.csv"))
+    assert len(s2) == 27 and all(r["a_pair"] == "0" and r["a_dev_u"] == "" and r["b_dev"] == "" for r in s2)
+    assert all(r["corrector"] == lina_p and r["r_LINa_fire"] == r["r_fire"] and r["qD_LINa_j2"] == r["qD_j2"] for r in s2)
+    assert all(r["r_fire"] == by[r["rid"]]["r_LINa_fire"] for r in s2)   # fit a at the fire: the main run's score of it
+    tf = JC.read_csv(X2.p("report", "afg_table_f.csv"))
+    assert open(X2.p("report", "afg_table_f.csv")).readline().strip().split(",") == afg.TF_COLS
+    assert len(tf) == 3 * (2 + len(names)) and {r["who"] for r in tf} == {"applied", "oracle"} | set(names)
+    g = [r for r in s2 if (r["case"], r["N"]) == ("KHr_64", "226")]
+    for who, col in (("applied", "qD_j2"), ("oracle", "qD_oracle_j2"), ("LIN5", "qD_LIN5_j2")):
+        t = next(r for r in tf if (r["case"], r["N"], r["who"]) == ("KHr_64", "226", who))
+        v = np.array([float(r[col]) for r in g])
+        assert int(t["n"]) == len(g) == 9 and abs(float(t["qD_j2_median"]) - float(np.median(v))) < 1e-12
+        assert abs(float(t["share_qD_j2_gt_0p7"]) - float(np.mean(v > 0.7))) < 1e-12
+        ev = [r[col.replace("qD_", "exit_rej_")] for r in g]
+        if HL is not None:
+            assert int(t["exit_n"]) == 9 and int(t["exit_rej_n"]) == ev.count("1")
+            assert abs(float(t["share_exit_rej_j2"]) - ev.count("1") / 9.0) < 1e-12
+        else:
+            assert int(t["exit_n"]) == 0 and ev == [""] * 9
+    t = next(r for r in tf if (r["who"], r["case"], r["N"]) == ("oracle", "KHr_64", "226"))
+    assert t["r_fire_median"] == "" and t["nc_j2_median"] == "" and t["scheap_source"] == ""
+    assert next(r for r in tf if r["who"] == "LIN5")["qD_fire_median"] == ""
+    assert len(JC.read_csv(X.p("report", "afg_table_f.csv"))) == sum(len(v) for v in RUNGS.values()) * (2 + len(names))
+    fk = afg.table_f([dict(case="KHk0p0336_64", N=n_, qD_j2=0.8, exit_rej_j2=1, v3_j2="None:None") for n_ in
+                      (192, 203, 215, 226)], [], "A-L1.npz")
+    assert [[o.get(c) for c in afg.SCHEAP_COLS] for o in fk if o["who"] == "applied"] == [
+        [21, 66, 65], [9, 68, 45], [3, 19, 22], [None, None, None]]
+    assert all("FROM_LANE_043" in o["scheap_source"] for o in fk if o["N"] != 226) and fk[0]["exit_rej_n"] == 1
+    ThreadChild.log = []
+    assert run_all(X2) == 0 and ThreadChild.log == []                     # DONE already
+    print("ok 17 second run (LINa applied, --no-arrays, --rungs, --rec-csv none): 27 records of 3 rungs (the rung without "
+          "records named in the plan and the report), no npy / stage folder / prep csv, no smoke, checks a, b, c NOT "
+          "APPLICABLE (not a pass), table f recounted, the solver's rejected counts beside KHk0p0336_64 N 192 / 203 / "
+          "215, DONE")
 
 
 def _w190(Wz):
