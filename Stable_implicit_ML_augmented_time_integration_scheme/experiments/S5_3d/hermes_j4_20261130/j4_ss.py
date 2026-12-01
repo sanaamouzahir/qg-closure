@@ -7,13 +7,16 @@ Pre-code note: FROM_LANE_069.
   A2  A-L1  ALT  gate 0.4  T2   the same                                             the 28 rungs
   A3  A-L1  ALT  gate 0.4  T3   the same                                             the 28 rungs -> 84 runs
   (no C-5 arm: TO_LANE_054 section 3)
-The variants (on a pass whose previous pass, in the same full-step attempt, was a fire; everything else unchanged):
-  T1   the theta test uses the gate reading q_g of that fire as its rate: stop iff q_g < 1 and F(q_g) |d_k| <=
-       theta e_ref, F = rhem3.fac_g7 (q / (1 - q), the solver's own F with its 0.98 cap)
-  T2   no theta stop on that pass
-  T3   the theta test with F = 1: stop iff |d_k| <= theta e_ref
+The variants (on a pass whose previous pass, in the same full-step attempt, was a fire; everything else unchanged).
+A variant may only REMOVE a theta stop, never add one (TO_LANE_055 section 3): it acts only where rhem3's decision is
+("stop", "theta"); every other decision, (None, None) included, is returned unchanged:
+  T1   the theta stop is kept iff q_g < 1 and F(q_g) |d_k| <= theta e_ref, q_g = the gate reading of that fire,
+       F = rhem3.fac_g7 (q / (1 - q), the solver's own F with its 0.98 cap)
+  T2   the theta stop is removed
+  T3   the theta stop is kept iff |d_k| <= theta e_ref (F = 1)
   off  the same wrappers, the decision passed through (smoke 1: bit for bit against the run without them)
-  In every variant a floor stop and a rate reject of rhem3._v3_decide stay as they are.
+  In every variant a floor stop and a rate reject of rhem3._v3_decide stay as they are.  theta_added stays a counter
+  and must be 0 (asserted with --check; a table row with theta_added > 0 is not ok).
 How (FROM_LANE_069 fact 4): eq_passes' loop calls the theta / floor tests through the INSTANCE attribute
 sch._v3_decide (eq_passes.py:323), the seam hermlocked's exit rule already wraps.  In the child, a wrapper of
 eq_passes.install_corr installs, after eq_passes' own install_corr and BEFORE hermlocked.install (so the exit rule wraps
@@ -90,15 +93,16 @@ def _fac():
 # ================================================================================================ the rule (pure)
 def decide_after_fire(variant, res, it, nd, qg, e_ref, theta, fac):
     """the decision on a pass whose previous pass was a fire.  res = rhem3's (action, kind) for this pass.
-    -> (new res, value used by the theta test or None, threshold or None).  A floor stop and a rate reject stay; the
-    theta test exists only with e_ref and from pass 2 (rhem3._v3_decide)"""
+    -> (new res, value used by the theta test or None, threshold or None).  A variant only removes a theta stop: any
+    res other than ("stop", "theta") (a floor stop, a rate reject, (None, None)) is returned unchanged; the theta test
+    exists only with e_ref and from pass 2 (rhem3._v3_decide)"""
     thr = float(theta) * float(e_ref) if e_ref is not None else None
     if variant == "off" or thr is None or it < 2:
         return res, None, thr
-    if res[0] == "reject" or (res[0] == "stop" and res[1] != "theta"):
+    if res != ("stop", "theta"):
         return res, None, thr
     if variant == "T2":
-        return ((None, None) if res == ("stop", "theta") else res), None, thr
+        return (None, None), None, thr
     if variant == "T3":
         v = float(nd)
         return (("stop", "theta") if v <= thr else (None, None)), v, thr
@@ -114,10 +118,10 @@ def rule_holds(variant, res, new, it, nd, qg, e_ref, theta, fac, v):
     """the smoke's assertion, from the numbers alone (not from decide_after_fire's branches)"""
     if variant == "off":
         return new == res
-    if e_ref is None or it < 2 or res[0] == "reject" or (res[0] == "stop" and res[1] != "theta"):
+    if e_ref is None or it < 2 or res != ("stop", "theta"):
         return new == res
     if variant == "T2":
-        return new != ("stop", "theta")
+        return new == (None, None)
     thr = float(theta) * float(e_ref)
     if variant == "T3":
         return v == float(nd) and ((new == ("stop", "theta")) == (float(nd) <= thr)) and new in (("stop", "theta"),
@@ -213,6 +217,8 @@ def wrap_scheme(s, variant, box, check=False):
         if check:
             assert ok, ("j4_ss: the %s rule does not hold on a pass after a fire" % variant, box["log"][-1])
             assert c["gate_open_after_fire"] == 0, "j4_ss: gate_open_after_fire %d" % c["gate_open_after_fire"]
+            assert c["theta_added"] == 0, ("j4_ss: theta_added %d (a variant may only remove a theta stop)"
+                                            % c["theta_added"], box["log"][-1])
         return new
     _v3_decide._ss_inner = True
     s._passes_v3, s._v3_decide = _passes_v3, _v3_decide
@@ -338,8 +344,10 @@ def _close(x, y):
 def check_afterfire(passes_rows, log_rows, variant, fac):
     """the run's own log against its passes.csv (the recorder of nof_core, independent of this file's wrappers): the
     same passes after a fire in the same order, |d| == nd_stop, q_g == the fire row's q_phi, theta stop in passes.csv
-    <=> 'stop:theta' in the log; T2: no theta stop after a fire; T1: every theta stop after a fire has q_g < 1 and
-    F(q_g) |d| <= theta e_ref, every other after-fire pass without a stop or reject fails it"""
+    <=> 'stop:theta' in the log; no theta stop after a fire where rhem3's decision ('before') was not 'stop:theta' (a
+    variant only removes); T2: no theta stop after a fire; T1: every theta stop after a fire has q_g < 1 and
+    F(q_g) |d| <= theta e_ref, and where 'before' is 'stop:theta' a pass without a stop or reject fails it (T3 the
+    same with F = 1)"""
     A = after_fire_rows(passes_rows)
     sch = sorted({int(r["scheme"]) for r in log_rows})
     L = [r for r in log_rows if int(r["scheme"]) == (sch[0] if sch else 0)]
@@ -359,19 +367,21 @@ def check_afterfire(passes_rows, log_rows, variant, fac):
             continue
         if (st == "theta") != (l["after"] == "stop:theta"):
             bad.append("step %s k %s: stop %r in passes.csv, %r in the log" % (b["step"], b["k"], st, l["after"]))
+        if st == "theta" and l["before"] != "stop:theta":
+            bad.append("step %s k %s: theta stop added (rhem3's decision %r)" % (b["step"], b["k"], l["before"]))
         if variant == "T2" and st == "theta":
             bad.append("step %s k %s: theta stop after a fire under T2" % (b["step"], b["k"]))
         if variant == "T1" and e is not None and int(b["k"]) >= 2:
             passes_t1 = qg is not None and qg < 1.0 and float(fac(qg)) * nd <= th * e
             if st == "theta" and not passes_t1:
                 bad.append("step %s k %s: theta stop although F(q_g)|d| > theta e_ref (T1)" % (b["step"], b["k"]))
-            if not st and not b.get("reject") and passes_t1 and l["before"] in ("None:None", "stop:theta"):
+            if not st and not b.get("reject") and passes_t1 and l["before"] == "stop:theta":
                 bad.append("step %s k %s: no stop although the T1 test holds" % (b["step"], b["k"]))
         if variant == "T3" and e is not None and int(b["k"]) >= 2:
             passes_t3 = nd <= th * e
             if st == "theta" and not passes_t3:
                 bad.append("step %s k %s: theta stop although |d| > theta e_ref (T3)" % (b["step"], b["k"]))
-            if not st and not b.get("reject") and passes_t3 and l["before"] in ("None:None", "stop:theta"):
+            if not st and not b.get("reject") and passes_t3 and l["before"] == "stop:theta":
                 bad.append("step %s k %s: no stop although the T3 test holds" % (b["step"], b["k"]))
     return dict(ok=not bad, passes_after_fire=len(A), log_rows=len(L), schemes=sch, problems=bad[:10],
                 n_problems=len(bad))
@@ -432,8 +442,11 @@ def run_child(a):
         schemes=box.get("n_schemes", 0), counts=cnt, violations=cnt.get("violations", 0),
         gate_open_after_fire=cnt.get("gate_open_after_fire", 0), after_fire_logged=len(box.get("log", [])),
         cross_check=xc, rc=rc,
-        rule_text=dict(T1="after a fire: theta stop iff q_g < 1 and fac_g7(q_g) |d_k| <= theta e_ref",
-                       T2="after a fire: no theta stop", T3="after a fire: theta stop iff |d_k| <= theta e_ref (F = 1)",
+        rule_text=dict(T1="after a fire, where rhem3 stops on theta: the stop kept iff q_g < 1 and fac_g7(q_g) |d_k| <= "
+                          "theta e_ref; every other decision unchanged",
+                       T2="after a fire, where rhem3 stops on theta: the stop removed; every other decision unchanged",
+                       T3="after a fire, where rhem3 stops on theta: the stop kept iff |d_k| <= theta e_ref (F = 1); "
+                          "every other decision unchanged",
                        off="the decision passed through"),
         order="eq_passes.install_corr -> this wrapper (inner) -> hermlocked exit rule (outer, reads the loop's (|d|, q_d))"))
     say("%s %s N %s: rc %s, after-fire passes %d, changed %d, violations %d, cross-check %s" % (
@@ -708,7 +721,9 @@ def own_row(a, H, aid, c, N, herm):
                    sstop_theta_added=(ss.get("counts") or {}).get("theta_added"),
                    sstop_violations=ss.get("violations"), sstop_cross_check=(ss.get("cross_check") or {}).get("ok"))
         row["ok"] = bool(row.get("ok") and row.get("C") is not None and sv.get("stencil") == st
-                         and ss.get("variant") == var and ss.get("violations") == 0)
+                         and ss.get("variant") == var and ss.get("violations") == 0
+                         and (ss.get("counts") or {}).get("theta_added") == 0
+                         and (ss.get("cross_check") or {}).get("ok") is True)
     SX.ratios(row, herm)
     return add_stops(row, d)
 

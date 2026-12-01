@@ -1,17 +1,20 @@
 """test_j4_ss.py -- laptop tests of S-stop (j4_ss.py) on the REAL rhem3 / hermlocked / eq_passes / hn_inloop / j4_sc modules
 and the numpy toy problem of integrators/tests (no jax, CPU):
- (1) the rule, pure: decide_after_fire / rule_holds for T1, T2, T3, off (floor stop and rate reject kept; q_g >= 1;
-     no e_ref; F = rhem3.fac_g7 with its cap; T3 = F 1)
+ (1) the rule, pure: decide_after_fire / rule_holds for T1, T2, T3, off (a variant only REMOVES a theta stop: every
+     decision other than ("stop", "theta"), (None, None) included, unchanged; floor stop and rate reject kept;
+     q_g >= 1; no e_ref; F = rhem3.fac_g7 with its cap; T3 = F 1)
  (2) VARIANT OFF CHANGES NOTHING: the locked toy scheme with eq_passes' 'corr' loop (ALT, gate 0.4, a firing
      correction) and the exit rule, marched without and with this file's wrappers (variant off): final state,
      counters, ledger, errors, pass sequences, pieces identical (test_rhem3_phi_pretest.same), with and without injected
      rejections; passes after a fire logged; the wrapper sits INSIDE the exit rule (hermlocked wraps it)
  (3) T1, T2, T3 on the toy with --check (the child's asserts on): no assertion, 0 violations, no gate open after a
      fire; every logged pass after a fire obeys the variant's rule on its numbers; the scheme's own attempt log agrees
-     (a 'theta' stop on a pass after a fire <=> 'stop:theta' in the log); each variant changes at least one decision
-     over the marches; the gate-after-fire assert fires when a gate is forced open
+     (a 'theta' stop on a pass after a fire <=> 'stop:theta' in the log); theta_added 0 and every change a removal;
+     each variant changes at least one decision over the marches; the gate-after-fire assert fires when a gate is
+     forced open; the theta_added assert fires when a rule that adds a stop is put in place
  (4) the file side: check_afterfire on synthetic passes.csv rows (ok; a wrong |d|, a wrong q_g, a T2 theta stop, a T1 /
-     T3 stop that fails the test, a count mismatch -> problems), stop_stats (stops, after-fire, after-accel, passes after
+     T3 stop that fails the test, a T3 removal although the test holds, a theta stop added, a count mismatch -> problems;
+     no stop where rhem3 did not stop is no problem), stop_stats (stops, after-fire, after-accel, passes after
      the first fire, d_0, rate 1), afterfire_counts, the log csv round trip
  (5) stop_stats on the laptop copy of C2 KHk0p0336_64 N 192 == FROM_LANE_069 fact 5 (124 / 123 / 121, 0.551, 0.084),
      when present (record only otherwise)
@@ -47,6 +50,7 @@ LANE = [p for p in ("/mnt/c/Users/mouza/Downloads/solver_job_results_20261130/la
                     r"C:\Users\mouza\Downloads\solver_job_results_20261130\lane_facts_20261201_passes") if os.path.isdir(p)]
 FAC = R3.fac_g7
 GAIN_ACT = 0.2                                           # c = 0.2 d: after-fire theta stops exist on the toy
+MARCH_T1 = ((), 0.3, -0.2)                               # c = -0.2 d, dt 0.3: a theta stop that T1 removes on the toy
 MARCHES = (((), 0.1), ((2, 5), 0.1), ((), 0.15), ((1,), 0.1), ((), 0.9), ((1,), 0.9), ((), 0.5))
 
 
@@ -115,29 +119,37 @@ def test_rule():
     # T1: F(0.5) = 1: |d| 0.09 -> 0.09 <= 0.1 stop; 0.11 -> no; q_g 0.9: F 9 -> 0.081 * ... ; q_g >= 1: never
     assert D("T1", S, 3, 0.09, 0.5, e, th, FAC) == (S, FAC(0.5) * 0.09, 0.1)
     assert D("T1", S, 3, 0.11, 0.5, e, th, FAC)[0] == N
-    assert D("T1", N, 3, 0.011, 0.9, e, th, FAC)[0] == S            # F(0.9) = 9: 0.099 <= 0.1 (may ADD a stop)
-    assert D("T1", N, 3, 0.012, 0.9, e, th, FAC)[0] == N
+    assert D("T1", S, 3, 0.011, 0.9, e, th, FAC)[0] == S            # F(0.9) = 9: 0.099 <= 0.1: the stop kept
+    assert D("T1", N, 3, 0.011, 0.9, e, th, FAC) == (N, None, 0.1)  # the test holds, rhem3 did not stop: none added
+    assert D("T1", S, 3, 0.012, 0.9, e, th, FAC)[0] == N and D("T1", N, 3, 0.012, 0.9, e, th, FAC)[0] == N
     assert D("T1", S, 3, 1e-9, 1.0, e, th, FAC) == (N, None, 0.1) and D("T1", S, 3, 1e-9, 2.0, e, th, FAC)[0] == N
-    assert D("T1", N, 3, 0.002, 0.99, e, th, FAC)[0] == S           # the solver's cap: F(0.99) = F(0.98) = 49
+    assert D("T1", S, 3, 0.002, 0.99, e, th, FAC)[0] == S           # the solver's cap: F(0.99) = F(0.98) = 49
     # T3: F = 1
     assert D("T3", S, 3, 0.1, 0.01, e, th, FAC) == (S, 0.1, 0.1) and D("T3", S, 3, 0.1000001, 0.01, e, th, FAC)[0] == N
-    assert D("T3", N, 3, 0.05, 0.9, e, th, FAC)[0] == S
+    assert D("T3", S, 3, 0.05, 0.9, e, th, FAC)[0] == S and D("T3", N, 3, 0.05, 0.9, e, th, FAC) == (N, None, 0.1)
+    n_case = 0
     for v in ("T1", "T2", "T3", "off"):
         for res in (N, S, FL, RJ):
             for nd, qg in ((0.05, 0.5), (0.2, 0.3), (0.011, 0.9), (1e-9, 1.2), (0.09, 0.05)):
                 new, val, _ = D(v, res, 4, nd, qg, e, th, FAC)
                 assert SS.rule_holds(v, res, new, 4, nd, qg, e, th, FAC, val), (v, res, nd, qg)
+                assert new == res or (res == S and new == N), (v, res, new)     # only a removal
+                n_case += 1
+    assert n_case == 80
     assert not SS.rule_holds("T2", S, S, 4, 0.01, 0.5, e, th, FAC, None)
     assert not SS.rule_holds("T1", N, S, 4, 0.2, 0.5, e, th, FAC, FAC(0.5) * 0.2)
-    assert not SS.rule_holds("T3", N, N, 4, 0.05, 0.5, e, th, FAC, 0.05)
+    assert not SS.rule_holds("T1", N, S, 4, 0.011, 0.9, e, th, FAC, FAC(0.9) * 0.011)   # an added stop (test holds)
+    assert not SS.rule_holds("T3", N, S, 4, 0.05, 0.5, e, th, FAC, 0.05)                # an added stop (test holds)
+    assert not SS.rule_holds("T3", S, N, 4, 0.05, 0.5, e, th, FAC, 0.05)                # removed although it holds
     assert not SS.rule_holds("off", S, N, 4, 0.05, 0.5, e, th, FAC, None)
     try:
-        D("T9", N, 4, 0.1, 0.5, e, th, FAC)
+        D("T9", S, 4, 0.1, 0.5, e, th, FAC)          # (a variant acts on a theta stop only)
         raise RuntimeError("unknown variant accepted")
     except ValueError:
         pass
-    print("ok (1) the rule: T1 (F(q_g), solver cap, no stop at q_g >= 1, may add a stop), T2 (no theta stop), T3 (F 1), "
-          "off; floor stop and rate reject kept; rule_holds agrees on 4 x 4 x 5 cases and catches 4 wrong decisions")
+    print("ok (1) the rule: only a theta stop is acted on, never one added: T1 (F(q_g), solver cap, removed at "
+          "q_g >= 1), T2 (removed), T3 (F 1), off; (None, None), floor stop and rate reject unchanged; rule_holds agrees "
+          "on the 4 x 4 x 5 = 80 cases, each a removal or unchanged, and catches 6 wrong decisions")
 
 
 # ------------------------------------------------------------------------------------------------ (2) off == reference
@@ -178,11 +190,12 @@ def test_variants():
     summ = {}
     for v in ("T1", "T2", "T3"):
         ch, n, stops = 0, 0, 0
-        for rej, dt in MARCHES:
-            x, box = march(v, rej, dt, check=True, gain=GAIN_ACT)
+        for rej, dt, gain in [m + (GAIN_ACT,) for m in MARCHES] + [MARCH_T1]:
+            x, box = march(v, rej, dt, check=True, gain=gain)
             s, tr = x[0], x[2]
             cnt = s._ss["cnt"]
-            assert cnt["violations"] == 0 and cnt["gate_open_after_fire"] == 0, cnt
+            assert cnt["violations"] == 0 and cnt["gate_open_after_fire"] == 0 and cnt["theta_added"] == 0, cnt
+            assert cnt["changed"] == cnt["theta_removed"], cnt
             L = box["log"]
             for r in L:
                 res = tuple(None if y == "None" else y for y in r["before"].split(":"))
@@ -190,6 +203,7 @@ def test_variants():
                 assert SS.rule_holds(v, res, new, r["k"], r["nd"], r["q_g"], r["e_ref"], r["theta"], FAC,
                                      r["value_used"]), r
                 assert r["F1_nd"] == r["nd"]
+                assert r["after"] == r["before"] or (r["before"] == "stop:theta" and r["after"] == "None:None"), r
                 if v == "T2":
                     assert r["after"] != "stop:theta"
             tests = _attempt_after_fire(tr)
@@ -208,9 +222,23 @@ def test_variants():
         assert "gate opened" in str(ex), ex
     x, _ = march("T1", (), 0.1, check=False, force_gate=True)    # without --check: counted, not raised
     assert x[0]._ss["cnt"]["gate_open_after_fire"] > 0
-    print("ok (3) T1 / T2 / T3 with the child's asserts on: 0 violations, no gate open after a fire; every logged pass "
-          "obeys the rule; the scheme's attempt log agrees pass for pass; (passes after a fire, decisions changed, theta "
-          "stops there) = %s; a forced gate after a fire raises under --check" % summ)
+    D0, R0 = SS.decide_after_fire, SS.rule_holds                 # a rule that ADDS a stop: the theta_added assert
+    try:
+        SS.decide_after_fire = lambda v, res, it, *z: ((("stop", "theta") if res == (None, None) and it >= 2 else res),
+                                                       None, None)
+        SS.rule_holds = lambda *z: True
+        try:
+            for rej, dt in MARCHES:
+                march("T1", rej, dt, check=True, gain=GAIN_ACT)
+            raise RuntimeError("an added theta stop was not caught")
+        except AssertionError as ex:
+            assert "theta_added" in str(ex), ex
+    finally:
+        SS.decide_after_fire, SS.rule_holds = D0, R0
+    print("ok (3) T1 / T2 / T3 with the child's asserts on: 0 violations, no gate open after a fire, theta_added 0, "
+          "every change a removal; every logged pass obeys the rule; the scheme's attempt log agrees pass for pass; "
+          "(passes after a fire, decisions changed, theta stops there) = %s; a forced gate after a fire and an added "
+          "theta stop raise under --check" % summ)
 
 
 # ------------------------------------------------------------------------------------------------ (4) the file side
@@ -263,9 +291,18 @@ def test_files(root):
     l2 = [dict(log[0], nd=repr(0.09)), log[1]]
     assert not C(r2, l2, "T1", FAC)["ok"] and C(r2, l2, "T3", FAC)["ok"]
     r3 = [dict(r) for r in rows]
-    r3[9]["nd_stop"] = repr(0.03)                        # no stop although F(0.83) 0.03 = 0.146 > 0.1 -> fine for T1;
-    l3 = [log[0], dict(log[1], nd=repr(0.03))]          # T3: 0.03 <= 0.1 holds and no stop -> a problem
-    assert C(r3, l3, "T1", FAC)["ok"] and not C(r3, l3, "T3", FAC)["ok"]
+    r3[9]["nd_stop"] = repr(0.03)                        # rhem3 did not stop: no stop is right for T1 and T3 alike
+    l3 = [log[0], dict(log[1], nd=repr(0.03))]          # (T3's 0.03 <= 0.1 holds; a variant never adds a stop)
+    assert C(r3, l3, "T1", FAC)["ok"] and C(r3, l3, "T3", FAC)["ok"]
+    l3r = [log[0], dict(log[1], nd=repr(0.03), before="stop:theta", changed="1")]   # rhem3 stopped, the stop removed:
+    assert C(r3, l3r, "T1", FAC)["ok"] and not C(r3, l3r, "T3", FAC)["ok"]          # F(0.83) 0.03 = 0.146 > 0.1: T1 ok;
+                                                                                    # T3 0.03 <= 0.1 holds -> a problem
+    r4 = [dict(r) for r in rows]
+    r4[9].update(nd_stop=repr(0.01), stop="theta")       # a theta stop where rhem3 did not stop: added
+    l4 = [log[0], dict(log[1], nd=repr(0.01), after="stop:theta", changed="1")]
+    for v in ("off", "T1", "T3"):                        # (F(0.83) 0.01 = 0.049 <= 0.1: the T1 / T3 tests hold)
+        x = C(r4, l4, v, FAC)
+        assert not x["ok"] and any("theta stop added" in q for q in x["problems"]), (v, x)
     s = SS.stop_stats(p)
     assert (s["full_accepted_rows"], s["stop_theta"], s["stop_floor"], s["theta_after_fire"], s["theta_after_accel"]) == \
         (3, 2, 1, 1, 1), s
@@ -285,8 +322,9 @@ def test_files(root):
     SS.write_log(lp, [dict(k=3, nd=0.1, q_g=None, after="stop:theta")])
     back = SS.read_log(lp)
     assert back[0]["k"] == "3" and back[0]["q_g"] == "" and back[0]["after"] == "stop:theta" and list(back[0]) == list(SS.AF_COLS)
-    print("ok (4) check_afterfire (ok, wrong |d|, wrong q_g, count, T2 stop, T1 / T3 test failures), stop_stats, "
-          "afterfire_counts, the log csv")
+    print("ok (4) check_afterfire (ok, wrong |d|, wrong q_g, count, T2 stop, T1 / T3 test failures, T3 removal although "
+          "the test holds, an added theta stop; no stop where rhem3 did not stop is ok), stop_stats, afterfire_counts, "
+          "the log csv")
 
 
 # ------------------------------------------------------------------------------------------------ (5) the laptop copy
