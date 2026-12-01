@@ -5,9 +5,9 @@ stencil-name lists are extended IN MEMORY, in this process, before their own mai
   j4_sc5.STENCILS5  += C-1          S-norm scaling, one weight set: j4_sc5.load_stencil5 (sha256 guard SHA['C-1'])
   j4_sc5.NB['C-1'] = 1, j4_sc5.SHA['C-1'] = C1_SHA
 (the same move as d1_score.with_roles for j4_common.role_of).  Before S-cheap's child starts, the file is guarded here:
-  C-2  sha256 == C2_SHA (CF2's file on ORCD; a named constant still OPEN while it is None: every C-2 run is refused)
+  C-2  sha256 == C2_SHA (CF2's file on ORCD, read 1 Dec 2026; while it is None every C-2 run is refused)
   R-1  sha256 == the sha256 that S-fit's own fit step wrote into <cf>/done/r1_fit.json (ok true); else refused
-  C-1  j4_sc5.load_stencil5's own guard against SHA['C-1'] = C1_SHA (the laptop copy's sha256: TO CONFIRM ON ORCD)
+  C-1  j4_sc5.load_stencil5's own guard against SHA['C-1'] = C1_SHA (confirmed on ORCD 1 Dec 2026)
 Exit 2 on a refused file (the children's own code for that case).
     python j4_sf_entry.py sc  run --stencil R-1|C-2 --cf DIR  <hn_inloop's run arguments>      (S-cheap's child)
     python j4_sf_entry.py sc5 run --stencil C-1 --cf2 DIR    <hn_inloop's run arguments>      (S-c5's child)"""
@@ -29,12 +29,12 @@ CHILD = {R1: "sc", C2: "sc", C1: "sc5"}
 
 # ---- the sha256 of CF2's files on ORCD (TO_LANE_058 section 2, fact 4).  The job refuses any other file.
 C1_SHA = "c5e4cd96db19082d6d1c4b6bac76ea10a3b2cd44dd7adae5651a3a7802ee5abd"
-C1_SHA_SOURCE = ("laptop copy Downloads/HERMES_Sc5_facts_20261201/cf2_W/C-1.npz (FROM_LANE_074 fact 4); TO CONFIRM ON "
-                 "ORCD: sha256sum $NIGHT/af/cf2/W/C-1.npz")
-C1_SHA_CONFIRMED_ON_ORCD = False
-# ORCD FACT 1 (OPEN): sha256 of $NIGHT/af/cf2/W/C-2.npz.  None = not read yet (socket down): every C-2 run is refused.
-C2_SHA = None
-C2_SHA_SOURCE = "OPEN: not read (ORCD socket down 1 Dec 2026); fill in from sha256sum $NIGHT/af/cf2/W/C-2.npz"
+C1_SHA_SOURCE = ("sha256sum $NIGHT/af/cf2/W/C-1.npz on ORCD, 1 Dec 2026 ~12:10 EST (= the laptop copy "
+                 "Downloads/HERMES_Sc5_facts_20261201/cf2_W/C-1.npz, FROM_LANE_074 fact 4)")
+C1_SHA_CONFIRMED_ON_ORCD = True
+# ORCD FACT 1: sha256 of $NIGHT/af/cf2/W/C-2.npz (4,196 bytes, Dec 1 03:38), read on ORCD 1 Dec 2026.
+C2_SHA = "81dc0cff9d806223fdf3101f0552bf6bac9ecbb3ec6fc66d1d7859a0059712ff"
+C2_SHA_SOURCE = "sha256sum $NIGHT/af/cf2/W/C-2.npz on ORCD, 1 Dec 2026 ~12:10 EST"
 
 R1_FIT_RECORD = os.path.join("done", "r1_fit.json")     # under R-1's folder (= the --cf of R-1's runs = NIGHT/sfit)
 

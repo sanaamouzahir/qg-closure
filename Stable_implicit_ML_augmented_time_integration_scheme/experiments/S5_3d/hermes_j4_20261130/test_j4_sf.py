@@ -6,8 +6,8 @@ jax on CPU only in the LAST test, after every solver-side module is imported (as
      sfit/runs; the smoke list (S-cheap's two identity pairs, the same entries and commands; F1..F3 on KHr_64 N 203);
      S-cheap's / S-c5's module names unchanged after (also after an exception)
  (2) guards: C-2 refused while C2_SHA is open or another file is given (exit 2, also through the entry's command
-     line); R-1 refused without S-fit's fit record or with another file; the output-folder guard; 'all' refuses while
-     an ORCD constant is open (exit 2); the counts EXPECTED = 2,505 + 181 + 126 + 193 + 127 = 3,132
+     line); R-1 refused without S-fit's fit record or with another file; the output-folder guard; no ORCD constant open;
+     'all' refuses when one is reopened (exit 2); the counts EXPECTED = 2,505 + 181 + 126 + 193 + 127 = 3,132
  (3) the fit step end to end on a synthetic night (five FIT cases, two held-out cases, the two D1 cases in D1's layout
      NIGHT/d1/prep/<it>/<case>, the merged index NIGHT/d1/index/merged): held-out guard clean (and it catches an H / V
      record); the reproduction of J4a's A-L1 (made here by j4_cf's own fit) <= 1e-12 before R-1; R-1 on the seven cases
@@ -142,8 +142,14 @@ def test_guards(root):
     rng = np.random.default_rng(3)
     d = os.path.join(root, "g")
     p2 = write_w(d, "C-2", 0.01 * rng.normal(size=(1, 5, 70)), np.ones((1, 5)), "max")
-    assert E.C2_SHA is None
-    expect_exit(lambda: E.guard_sc("C-2", d), 2, "C-2 while C2_SHA is open")
+    assert E.C2_SHA == "81dc0cff9d806223fdf3101f0552bf6bac9ecbb3ec6fc66d1d7859a0059712ff" and E.C1_SHA_CONFIRMED_ON_ORCD
+    old = E.C2_SHA
+    try:
+        E.C2_SHA = None
+        expect_exit(lambda: E.guard_sc("C-2", d), 2, "C-2 while C2_SHA is open")
+    finally:
+        E.C2_SHA = old
+    expect_exit(lambda: E.guard_sc("C-2", d), 2, "a C-2 file that is not CF2's (C2_SHA pinned)")
     r = subprocess.run([sys.executable, "-B", SF.ENTRY, "sc", "run", "--stencil", "C-2", "--cf", d, "--case", "KHr_64",
                         "--N", "203"], capture_output=True, text=True)
     assert r.returncode == 2 and "STOP" in r.stdout, (r.returncode, r.stdout, r.stderr)
@@ -173,16 +179,24 @@ def test_guards(root):
     expect_exit(lambda: SF.out_guard(ns(night), os.path.join(night, "sc")), 2, "output = S-cheap's folder")
     expect_exit(lambda: SF.out_guard(ns(night), os.path.join(night, "other")), 2, "output not NIGHT/sfit")
     SF.out_guard(ns(night), os.path.join(night, "sfit"))
-    op = SF.orcd_open()
-    assert len(op) == 4 and any("C2_SHA" in x for x in op) and any("D1_PREP_RUN" in x for x in op)
-    assert SF.main(["all", "--night", night]) == 2 and not os.path.exists(os.path.join(night, "sfit", "done", "r1_fit.json"))
+    assert SF.orcd_open() == [], SF.orcd_open()                                 # filled in on ORCD, 1 Dec 2026
+    keep = (E.C2_SHA, E.C1_SHA_CONFIRMED_ON_ORCD, SF.D1_LAYOUT_CONFIRMED_ON_ORCD, SF.REF_PATHS_CONFIRMED_ON_ORCD)
+    try:
+        E.C2_SHA, E.C1_SHA_CONFIRMED_ON_ORCD = None, False
+        SF.D1_LAYOUT_CONFIRMED_ON_ORCD = SF.REF_PATHS_CONFIRMED_ON_ORCD = False
+        op = SF.orcd_open()
+        assert len(op) == 4 and any("C2_SHA" in x for x in op) and any("D1_PREP_RUN" in x for x in op)
+        assert SF.main(["all", "--night", night]) == 2 and not os.path.exists(
+            os.path.join(night, "sfit", "done", "r1_fit.json"))
+    finally:
+        E.C2_SHA, E.C1_SHA_CONFIRMED_ON_ORCD, SF.D1_LAYOUT_CONFIRMED_ON_ORCD, SF.REF_PATHS_CONFIRMED_ON_ORCD = keep
     assert sum(SF.EXPECTED.values()) == 3132 and sum(SF.EXPECTED_AL1.values()) == 2505
     assert [SF.EXPECTED_D1[(c, it)] for c in SF.D1_CASES for it in SF.ITS] == [181, 126, 193, 127]
     assert SF.FIT7 == tuple(JC.FIT5) + ("KHk0p048_64", "TGVk0p4_64") and not set(SF.FIT7) & set(JC.HSET)
     print("ok (2) guards: C-2 refused while C2_SHA is open, with another file, and from the entry's command line (exit "
           "2); C-1 refused by S-cheap's child; R-1 refused without / with a not-ok / with another fit record; output "
-          "folder must be NIGHT/sfit and not a read folder; 'all' refuses while %d ORCD constants are open (exit 2, "
-          "nothing written); EXPECTED = 2505 + 181 + 126 + 193 + 127 = 3132" % len(op))
+          "folder must be NIGHT/sfit and not a read folder; no ORCD constant open (C2_SHA 81dc0cff...); 'all' refuses "
+          "when the %d are reopened (exit 2, nothing written); EXPECTED = 2505 + 181 + 126 + 193 + 127 = 3132" % len(op))
 
 
 # ------------------------------------------------------------------------------------------------ (3)
@@ -484,6 +498,9 @@ def test_check1_and_extend(root, night):
     try:
         if real:
             assert sha1 == E.C1_SHA == SC.sha256(real), "the laptop copy of C-1 is not C1_SHA"
+            real2 = os.path.join(os.path.dirname(real), "C-2.npz")
+            if os.path.exists(real2):
+                assert SC.sha256(real2) == old[1], "the laptop copy of C-2 is not C2_SHA"
         else:
             E.C1_SHA = sha1
         E.C2_SHA = SC.sha256(os.path.join(cf2, "W", "C-2.npz"))

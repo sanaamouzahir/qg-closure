@@ -42,8 +42,8 @@ run folders).  Tables (report/): sf_table.csv per rung (C / HERM, C / AA1, C / C
 beside each; steps redone in pieces; rejected after a fire by number of fires; fires per step; the median of the
 largest rate after a fire; the stop columns of j4_ss.stop_stats), sf_fire_counts.csv, sf_status.json.
 Writes only NIGHT/sfit: scalars, json and csv, plus the one weight file W/R-1.npz.
-ORCD CONSTANTS STILL OPEN (TO_LANE_058 section 4): j4_sf_entry.C2_SHA; D1_PREP_RUN / D1_MERGED_INDEX; REF_PATHS (and
-the C-1 sha256 taken from the laptop copy).  'all' refuses to run (exit 2) while any of them is open (orcd_open()).
+ORCD CONSTANTS (TO_LANE_058 section 4), filled in / confirmed on ORCD 1 Dec 2026: j4_sf_entry.C2_SHA and C1_SHA;
+D1_PREP_RUN / D1_MERGED_INDEX; REF_PATHS.  'all' refuses to run (exit 2) while any of them is open (orcd_open()).
     python j4_sf.py fit|offline|check1|time --night NIGHT [--cf CF] [--cf2 CF2] [--workers n]      (steps, subprocesses)
     python j4_sf.py all    --night NIGHT [--smoke-only]                                              (driver)
     python j4_sf.py tables --night NIGHT
@@ -78,21 +78,24 @@ HN_ARM = "LIN_ALT_g0.4"
 R1, C1, C2N = E.R1, E.C1, E.C2
 
 # ================================================================================================ ORCD constants
-# ORCD FACT 2 (OPEN): the layout of D1's prepared records.  NIGHT-relative; each is a j4_data source RUN=<it> holding
+# ORCD FACT 2 (confirmed on ORCD 1 Dec 2026): the layout of D1's prepared records.  NIGHT-relative; each is a j4_data source RUN=<it> holding
 # prep/<case>.csv and x19_fit.npy, x19_held.npy, t_fit.npy, t_held.npy (j4_prep8 + t2_prep, Test 2's layout).
 D1_PREP_RUN = os.path.join("d1", "prep", "{it}", "{case}")
 D1_MERGED_INDEX = os.path.join("d1", "index", "merged")  # record_index.csv inside (d1_job.py merge: a copy of
 #                                                          index/record_index_merged.csv, sha256 3b55555b... in merge.json)
-D1_LAYOUT_SOURCE = ("D1's done/prep_{first,later}_<case>.json 'run' = NIGHT/d1/prep/<it>/<case> and d1_job.py's merge "
-                    "(index/merged/record_index.csv) -- laptop copies and code; the inner files NOT listed on ORCD")
-D1_LAYOUT_CONFIRMED_ON_ORCD = False
-# ORCD FACT 3 (OPEN): the reference tables and run folders (NIGHT-relative), from the defaults of j4_ss / j4_sc5 /
-# j4_afcf2.slurm; not listed on ORCD.
+D1_LAYOUT_SOURCE = ("listed on ORCD 1 Dec 2026: NIGHT/d1/prep/{first,later}/{KHk0p048_64,TGVk0p4_64}/ holds "
+                    "prep/<case>.csv + .json, x19_fit.npy, x19_held.npy, t_fit.npy, t_held.npy (written 08:47-08:49 by "
+                    "31170994; done/prep_<it>_<case>.json ok true, size_ok true, fit 181/126/193/127 = the csv's split "
+                    "counts); NIGHT/d1/index/merged/record_index.csv sha256 3b55555b... (= index/record_index_merged.csv)")
+D1_LAYOUT_CONFIRMED_ON_ORCD = True
+# ORCD FACT 3 (confirmed on ORCD 1 Dec 2026): the reference tables and run folders (NIGHT-relative).  Listed: j2r2/runs/
+# {HERM,AA1}_exiton; sc/runs/C2_AL1_ALT_g0p4_exiton, sc/done/DONE, sc/report/sc_table_A.csv; sc5/runs/{K1_C5,K2_C3}_ALT_
+# g0p4_exiton, sc5/report/sc5_table_A.csv; af/cf2/report/cf2_info.json; af/report/af_records.csv; sx/sx3/<case>_N<NNNN>.
 REF_PATHS = dict(j2="j2r2", sc="sc", sc_table=os.path.join("sc", "report", "sc_table_A.csv"), sc5="sc5",
                  sc5_table=os.path.join("sc5", "report", "sc5_table_A.csv"),
                  cf2_info=os.path.join("af", "cf2", "report", "cf2_info.json"),
                  af_records=os.path.join("af", "report", "af_records.csv"), sx3=os.path.join("sx", "sx3"))
-REF_PATHS_CONFIRMED_ON_ORCD = False
+REF_PATHS_CONFIRMED_ON_ORCD = True
 
 
 def orcd_open():
