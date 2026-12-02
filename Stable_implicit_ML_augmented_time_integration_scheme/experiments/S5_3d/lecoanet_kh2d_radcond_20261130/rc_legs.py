@@ -10,6 +10,9 @@
                                         arm at that N; run here too so the order is measured in one process)
               B  dt_min / 2           THE REFERENCE (saved at T: the record's grid is [W])
               C  dt_min / 4           64^2 and 128^2 always; elsewhere only when RC_REF_LEG_C=1 (on demand)
+              A_guard  T / N_g        N_g = the rate guard's CFL 0.18 rung (rc_phys.guard_rung): if the guard fires,
+                                      HERM's finest N is N_g and this is leg A for remark c (TO_LANE_2D_005); |A_guard - B|
+                                      is recorded (leg_A_guard); it enters neither p nor E
             observed order p = log2(|A - B| / |B - C|) (both norms); verdict PASS if p in [3.5, 4.5], 'PASS (reduced
             order)' if p in [1.8, 3.5), 'PASS (round-off floor)' if |A - B| and |B - C| < 1e-13 rel, else FLAG;
             error of B: E = |A - B| / (2^p - 1); without C: p from RC_P_SOURCE (the 128^2 record of the same lambda) else
@@ -136,6 +139,22 @@ def herm_n_min(setup, T):
     return RP.herm_rungs(T, float(setup["acfl_per_dt"]))[-1][0]
 
 
+def guard_n(setup, T):
+    """N of the rate guard's CFL 0.18 rung (rc_phys.guard_rung: the same formula rc_job's guard uses)"""
+    return RP.guard_rung(T, float(setup["acfl_per_dt"]))[0]
+
+
+def leg_list(N, Ng, Ngrid):
+    """[(leg, n)]: A (HERM's finest planned rung), B = 2 A (THE reference), C = 4 A (64 / 128 or on demand), and A_guard at
+    the rate guard's rung Ng (remark c of TO_LANE_2D_005: if the guard fires, HERM's finest N becomes Ng, and leg A for
+    that comparison must be an ARK4 leg at exactly that N; built here, before the guard is known, so it holds by
+    construction).  A_guard enters neither p nor E (those stay A / B / C)."""
+    legs = [("A", int(N)), ("B", 2 * int(N))] + ([("C", 4 * int(N))] if leg_c_wanted(Ngrid) else [])
+    if int(Ng) != int(N):
+        legs.append(("A_guard", int(Ng)))
+    return legs
+
+
 def run_root():
     r = os.environ.get("LTJ_CASE_ROOT")
     return os.path.dirname(os.path.abspath(r)) if r else None
@@ -209,7 +228,8 @@ def install_ref(L):
         T = W * float(h)
         N = herm_n_min(su, T)
         Ngrid = LKC.case_of_label(lab)["N"]
-        legs = [("A", N), ("B", 2 * N)] + ([("C", 4 * N)] if leg_c_wanted(Ngrid) else [])
+        Ng = guard_n(su, T)
+        legs = leg_list(N, Ng, Ngrid)
         t0 = 0.0
         sdir = os.path.join(run, "work", "samples", lab)
         marks = {int(round(f * 2 * N)): int(round(f * GEN_N)) for f in GEN_AT}
@@ -259,6 +279,7 @@ def install_ref(L):
         save(W, uB)
         dAB = norms(load(W), res["A"]["u"])
         dBC = norms(load(W), res["C"]["u"]) if "C" in res else None
+        dGB = norms(load(W), res["A_guard"]["u"]) if "A_guard" in res else None
         lo, hi = (P_LO, P_HI) if scheme == "ark4" else (2.5, 3.5)
         p, verdict = verdict_of(dAB, dBC, lo, hi)
         p_used, p_src = p, "observed on this case (legs A, B, C)"
@@ -305,6 +326,11 @@ def install_ref(L):
                    rc_legs={k: dict(n=v["n"], dt=v["dt"], wall_s=v["wall_s"], resumed_from=v["resumed_from"],
                                     counters=v["counters"]) for k, v in res.items()},
                    rk3_h4_cross_check=xc,
+                   leg_A_guard=(dict(n=res["A_guard"]["n"], dt=res["A_guard"]["dt"], cfl_target=RP.RATE_GUARD_CFL,
+                                     diff_vs_B_at_T=dGB, scheme=scheme,
+                                     rule="TO_LANE_2D_005 remark c: leg A at the rate guard's rung (HERM's finest N "
+                                          "if the guard fires); not used in p or E")
+                                if "A_guard" in res else None),
                    samples_from_leg_B=dict(dir=sdir, marks={str(k): v for k, v in marks.items()},
                                            rule="TO_LANE_2D_001 ruling 5: price-table states along leg B"))
         lw = [v for v in out["live_wave_over_alpha0"].values() if v is not None]

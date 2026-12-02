@@ -103,6 +103,16 @@ def herm_rungs(T_window, acfl_per_dt, targets=CFL_TARGETS):
     return out
 
 
+RATE_GUARD_CFL = 0.18      # ruling 8: the rung the rate guard adds (rc_job.smoke) = rc_legs' leg A_guard (remark c, 005)
+
+
+def guard_rung(T_window, acfl_per_dt):
+    """(N, dt, acoustic CFL) of the CFL RATE_GUARD_CFL rung.  ONE formula for both users: rc_job's rate guard adds this
+    rung to HERM's ladder; rc_legs builds the reference leg A_guard at this N.  So after a guard rewrite HERM's finest N
+    is a leg of the reference by construction (TO_LANE_2D_005 remark c: leg A = the ARK4 arm at HERM's finest N)."""
+    return herm_rungs(T_window, acfl_per_dt, (RATE_GUARD_CFL,))[0]
+
+
 def q_pred(cfl, offset_dex=0.0):
     return 10.0 ** (RATE_FIT["a"] + offset_dex) * float(cfl) ** RATE_FIT["b"]
 

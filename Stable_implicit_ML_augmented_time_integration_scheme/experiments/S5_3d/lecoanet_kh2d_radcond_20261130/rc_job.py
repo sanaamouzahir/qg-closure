@@ -15,9 +15,12 @@ Phases (RUN/done/phase_<p>.json, resumable):
             ARK3 / ARK4 at their existing ladders (lk_job.ark_ladder) + at HERM's four N (ruling 7); RK3 / RK4 only on
             64^2, lambda 0.01 (ruling 3)
   smoke     HERM at the CFL 0.65 rung, 10 steps, every case (+ the exit-off arm on the stiffest); comparator dry runs;
-            dry ARK table; per-kind peaks -> per-kind caps (1.8 x peak); RATE GUARD (ruling 8): median deciding-pass
-            rate of full steps at the 0.65 rung for lambda 0.01 and 0.05 > 0.9 -> that rung dropped on this grid, a
-            CFL 0.18 rung added; RESTART identity (TO_LANE_2D_004): one HERM run killed after a few steps and rerun ==
+            dry ARK table; per-kind peaks -> per-kind caps (1.8 x peak); RATE GUARD (ruling 8 + remark b of
+            TO_LANE_2D_005): median deciding-pass rate of full steps at the 0.65 rung for lambda 0.01 and 0.05 > 0.9,
+            OR full_accepted / full_attempts < 0.5 for any lambda (which condition fired is recorded per lambda) ->
+            that rung dropped on this grid, a CFL 0.18 rung added, ARK3 / ARK4 tasks added at its N; then the remark-c
+            check (leg_a_check, also at the end of plan): HERM's finest N == a reference leg's N (A or A_guard) and an
+            ARK4 task at that N, else STOP; RESTART identity (TO_LANE_2D_004): one HERM run killed after a few steps and rerun ==
             the uninterrupted run (ms_ident); RECORDER identity: recorder ON == OFF (ms_ident); LEG identity: an ARK3
             and an ARK4 leg stopped and resumed == uninterrupted, bit for bit (rc_selftest); the field-sample storage
             projection (cap 60 GB in total, TO_LANE_2D_001 section 4)
@@ -58,7 +61,8 @@ REC = os.path.join(HERE, "rc_rec.py")
 LK_CONFIG = os.path.join(LKD, "lk_config.json")
 SMOKE_STEPS = 10
 RATE_GUARD = 0.9
-RATE_GUARD_CFL = 0.18
+RATE_GUARD_CFL = RP.RATE_GUARD_CFL       # 0.18 (rc_phys: the same rung rc_legs builds leg A_guard at)
+ACCEPT_GUARD = 0.5                       # remark b (TO_LANE_2D_005): full_accepted / full_attempts < 0.5, any lambda
 SAMPLE_RATE_MIN = 0.4
 SAMPLE_CAP_BYTES = 60e9
 SAMPLES_PER_GRID = {64: (20, 20), 128: (20, 20), 256: (20, 20), 512: (10, 10)}
@@ -225,6 +229,117 @@ def herm_wall(n):
     return n * WALL["herm_passes_per_step"] * WALL["herm_s_per_pass"]
 
 
+def ark_at_herm(tasks, c, herm_rows, variant):
+    """ruling 7: ARK3 / ARK4 rung tasks at every HERM N of case c that has none yet (appended to tasks); the ids added"""
+    have = {(t["scheme"], t["N"]) for t in tasks if t["case"] == c and "N" in t}
+    added = []
+    for sch in ("ark3", "ark4"):
+        for r in herm_rows:
+            if (sch, r["N"]) in have:
+                continue
+            have.add((sch, r["N"]))
+            tasks.append(dict(id="%s_%s__%s__N%05d" % (sch, variant, c, r["N"]), kind="rung", case=c,
+                              scheme=sch, variant=variant, N=r["N"], est_steps=r["N"],
+                              est_wall_s=r["N"] * WALL[sch], at_herm_N=True,
+                              rule="TO_LANE_2D_001 ruling 7: ARK at HERM's N (acoustic CFL %.3f)" % r["acoustic_cfl"]))
+            added.append(tasks[-1]["id"])
+    return added
+
+
+class LegAError(Exception):
+    pass
+
+
+def ref_record(out, c):
+    """the reference record, from its one exact path (the path deliver and rc_selftest read)"""
+    p = os.path.join(LJ.P(out)["ref_out"], "json", LJ.CAMP, "reference", c + ".json")
+    return p, (LJ.rjson(p, {}) or {})
+
+
+def leg_a_check(out, plan, guard_ready=False):
+    """remark c (TO_LANE_2D_005): leg A = the ARK4 arm at HERM's finest N, BY CONSTRUCTION, after any guard rewrite.
+    Per case: HERM's finest N (max of plan.herm.ladder) must equal the n of a reference leg (A, or A_guard after the
+    rate guard) AND an ARK4 rung task at that N must be in plan.tasks.  guard_ready (plan phase): the record must also
+    hold the leg at the guard's rung (rc_phys.guard_rung of the plan's T_window, acfl_per_dt), so a later guard rewrite
+    cannot break the identity.  Any failure -> LegAError naming every case (fail loudly; no fallback)."""
+    res, bad = {}, []
+    for c in sorted(plan["herm"]["ladder"]):
+        fin = max(int(n) for n in plan["herm"]["ladder"][c])
+        rp, ref = ref_record(out, c)
+        legs = {k: int(v["n"]) for k, v in (ref.get("rc_legs") or {}).items() if isinstance(v, dict) and "n" in v}
+        match = [k for k in ("A", "A_guard") if legs.get(k) == fin]
+        ark4 = [t["id"] for t in plan["tasks"] if t.get("case") == c and t.get("scheme") == "ark4" and
+                t.get("kind") == "rung" and int(t.get("N", -1)) == fin]
+        r = dict(herm_finest_N=fin, leg=(match[0] if match else None), leg_N=(legs.get(match[0]) if match else None),
+                 ref_legs=legs, ark4_task=(ark4[0] if ark4 else None), record=rp)
+        why = []
+        if not match:
+            why.append("no reference leg at HERM's finest N %d (legs %s in %s)" % (fin, legs or "none", rp))
+        if not ark4:
+            why.append("no ARK4 rung task at HERM's finest N %d" % fin)
+        if guard_ready:
+            v = plan["cases"][c]
+            ng = RP.guard_rung(v["T_window"], v["acfl_per_dt"])[0]
+            r["guard_N"] = ng
+            if legs.get("A_guard") != ng and legs.get("A") != ng:
+                why.append("no reference leg at the rate guard's rung N %d (legs %s)" % (ng, legs or "none"))
+        r["ok"] = not why
+        if why:
+            bad.append("%s: %s" % (c, "; ".join(why)))
+        res[c] = r
+    if bad:
+        raise LegAError("leg A != the ARK4 arm at HERM's finest N (TO_LANE_2D_005 remark c): " + " | ".join(bad))
+    return res
+
+
+def rate_guard_decide(cases, herm):
+    """ruling 8 + remark b (TO_LANE_2D_005).  The guard fires when EITHER
+      rate    the median deciding-pass rate of full steps at the 0.65 rung > RATE_GUARD for lambda 0.01 or 0.05 (as ruled)
+      accept  full_accepted / full_attempts < ACCEPT_GUARD for ANY lambda (smoke 31262213: 1 / 10 at every lambda)
+    cases = plan['cases'] (chi = lambda), herm = smoke res['herm'].  Which condition fired is recorded per lambda."""
+    per, rates = {}, {}
+    for c in sorted(herm):
+        lam = float(cases[c]["chi"])
+        h = herm[c]
+        q, acc, att = h.get("rate_full_median"), int(h.get("full_accepted") or 0), int(h.get("full_attempts") or 0)
+        measured = abs(lam - 0.01) < 1e-12 or abs(lam - 0.05) < 1e-12
+        if measured:
+            rates[c] = q
+        frac = (float(acc) / att) if att else None
+        rf = bool(measured and q is not None and q > RATE_GUARD)
+        af = bool(frac is not None and frac < ACCEPT_GUARD)
+        per[c] = dict(lam=lam, rate_full_median=q, full_accepted=acc, full_attempts=att, accept_frac=frac,
+                      rate_measured=measured, rate_fired=rf, accept_fired=af,
+                      fired_by=[k for k, f in (("rate", rf), ("accept", af)) if f])
+    fired_by = sorted(set(k for v in per.values() for k in v["fired_by"]))
+    return dict(rates=rates, threshold=RATE_GUARD, accept_threshold=ACCEPT_GUARD, fired=bool(fired_by),
+                fired_by=fired_by, measured_on=sorted(rates), per_lambda=per,
+                rule="TO_LANE_2D_001 ruling 8 (median rate > %g, lambda 0.01 / 0.05) + TO_LANE_2D_005 remark b "
+                     "(full_accepted / full_attempts < %g, any lambda)" % (RATE_GUARD, ACCEPT_GUARD))
+
+
+def guard_rewrite(plan, variant):
+    """the guard's ladder rewrite (ruling 8): per case drop the largest-CFL rung, add the CFL RATE_GUARD_CFL rung
+    (rc_phys.guard_rung), and add ARK3 / ARK4 rung tasks at the new N (ruling 7, remark c: the ARK4 arm runs at HERM's
+    new finest N).  In place; returns {case: added task ids}."""
+    added = {}
+    for c in sorted(plan["cases"]):
+        v = plan["cases"][c]
+        lad = [r for r in v["herm"] if abs(r["acoustic_cfl"] - max(x["acoustic_cfl"] for x in v["herm"])) > 1e-12]
+        n, dt, cf = RP.guard_rung(v["T_window"], v["acfl_per_dt"])
+        lad.append(dict(N=n, dt=dt, acoustic_cfl=cf, heat_r_cv=dt * v["kappa_sigma"], q_pred=RP.q_pred(RATE_GUARD_CFL),
+                        added_by_rate_guard=True))
+        v["herm"] = lad
+        plan["herm"]["ladder"][c] = [r["N"] for r in lad]
+        added[c] = ark_at_herm(plan["tasks"], c, lad, variant)
+    cases = sorted(plan["cases"])
+    plan["herm"]["tasks"] = [dict(id="herm__%s__N%04d" % (c, n), case=c, N=n, est_wall_s=herm_wall(n))
+                             for c in cases for n in plan["herm"]["ladder"][c]]
+    plan["herm_extra"]["tasks"] = [dict(id="herm_lock6_noexit__%s__N%04d" % (c, n), arm="herm_lock6_noexit", case=c,
+                                        N=n, est_wall_s=herm_wall(n)) for c in cases for n in plan["herm"]["ladder"][c]]
+    return added
+
+
 def plan_phase(a, cfg):
     LJ.need(a.out, "stage", "build", "expected")
     import cmp20_plan as CPL
@@ -241,16 +356,7 @@ def plan_phase(a, cfg):
             continue                                               # ruling 3: RK3 / RK4 on 64^2, lambda 0.01 only
         keep.append(t)
     for c, v in info.items():                                       # ruling 7: ARK3 / ARK4 at HERM's four N
-        have = {(t["scheme"], t["N"]) for t in keep if t["case"] == c and "N" in t}
-        for sch in ("ark3", "ark4"):
-            for r in v["herm"]:
-                if (sch, r["N"]) in have:
-                    continue
-                have.add((sch, r["N"]))
-                keep.append(dict(id="%s_%s__%s__N%05d" % (sch, CPL.VARIANT_NEW, c, r["N"]), kind="rung", case=c,
-                                 scheme=sch, variant=CPL.VARIANT_NEW, N=r["N"], est_steps=r["N"],
-                                 est_wall_s=r["N"] * WALL[sch], at_herm_N=True,
-                                 rule="TO_LANE_2D_001 ruling 7: ARK at HERM's N (acoustic CFL %.3f)" % r["acoustic_cfl"]))
+        ark_at_herm(keep, c, v["herm"], CPL.VARIANT_NEW)
         for t in keep:
             if t["case"] == c and t.get("kind") == "rung":
                 t["est_wall_s"] = t["N"] * WALL.get(t["scheme"], 1.0)
@@ -270,6 +376,12 @@ def plan_phase(a, cfg):
                                      for c, v in info.items() for r in v["herm"]])
     plan["rc"] = dict(cfl_rule=RP.CFL_RULE, rate_guard=None, samples=None,
                       rulings="TO_LANE_2D_001 (3, 7, 8), 002, 003, 004")
+    try:                                         # remark c: leg A = the ARK4 arm at HERM's finest N (+ the guard's rung)
+        plan["rc"]["leg_A"] = leg_a_check(a.out, plan, guard_ready=True)
+    except LegAError as ex:
+        LJ.wjson(os.path.join(a.out, "checks", "leg_A.json"), dict(ok=False, phase="plan", error=str(ex)))
+        say("plan: STOP: %s" % ex)
+        return 2
     LJ.wjson(LJ.P(a.out)["plan"], plan)
     rows = []
     for c, v in info.items():
@@ -399,30 +511,26 @@ def smoke(a, cfg):
                                    peak_bytes=pkc, wall_per_step_s=dj.get("wall_per_step_s")))
             if pkc:
                 pk_c.append(int(pkc))
-    # (4) rate guard (ruling 8)
-    guard = {}
-    for c in cases:
-        lam = plan["cases"][c]["chi"]
-        if abs(lam - 0.01) < 1e-12 or abs(lam - 0.05) < 1e-12:
-            guard[c] = res["herm"][c]["rate_full_median"]
-    fire = any(q is not None and q > RATE_GUARD for q in guard.values())
-    res["rate_guard"] = dict(rates=guard, threshold=RATE_GUARD, fired=fire, measured_on=[c for c in guard],
-                             rule="TO_LANE_2D_001 ruling 8")
-    if fire:
-        for c in cases:
-            v = plan["cases"][c]
-            lad = [r for r in v["herm"] if abs(r["acoustic_cfl"] - max(x["acoustic_cfl"] for x in v["herm"])) > 1e-12]
-            n = int(math.ceil(v["T_window"] * v["acfl_per_dt"] / RATE_GUARD_CFL))
-            lad.append(dict(N=n, dt=v["T_window"] / n, acoustic_cfl=v["acfl_per_dt"] * v["T_window"] / n,
-                            heat_r_cv=v["T_window"] / n * v["kappa_sigma"], q_pred=RP.q_pred(RATE_GUARD_CFL),
-                            added_by_rate_guard=True))
-            v["herm"] = lad
-            plan["herm"]["ladder"][c] = [r["N"] for r in lad]
-        plan["herm"]["tasks"] = [dict(id="herm__%s__N%04d" % (c, n), case=c, N=n, est_wall_s=herm_wall(n))
-                                 for c in cases for n in plan["herm"]["ladder"][c]]
-        plan["herm_extra"]["tasks"] = [dict(id="herm_lock6_noexit__%s__N%04d" % (c, n), arm="herm_lock6_noexit", case=c,
-                                            N=n, est_wall_s=herm_wall(n)) for c in cases
-                                       for n in plan["herm"]["ladder"][c]]
+    # (4) rate guard (ruling 8 + remark b): median rate > 0.9 (lambda 0.01 / 0.05) OR accepted / attempts < 0.5 (any)
+    res["rate_guard"] = rate_guard_decide(plan["cases"], res["herm"])
+    if res["rate_guard"]["fired"]:
+        import cmp20_plan as CPL
+        res["rate_guard"]["ark_added"] = guard_rewrite(plan, CPL.VARIANT_NEW)
+    say("rate guard: fired %s by %s; per lambda %s" % (
+        res["rate_guard"]["fired"], res["rate_guard"]["fired_by"],
+        {c: (v["rate_full_median"], "%d/%d" % (v["full_accepted"], v["full_attempts"]), v["fired_by"])
+         for c, v in res["rate_guard"]["per_lambda"].items()}))
+    # remark c: leg A = the ARK4 arm at HERM's finest N after the rewrite; else STOP before the plan is written
+    try:
+        res["leg_A"] = dict(ok=True, cases=leg_a_check(a.out, plan))
+    except LegAError as ex:
+        res["leg_A"] = dict(ok=False, error=str(ex))
+        res["ok"] = False
+        LJ.wjson(os.path.join(a.out, "checks", "leg_A.json"), dict(res["leg_A"], phase="smoke"))
+        LJ.wjson(os.path.join(a.out, "done", "smoke.json"), res)
+        say("smoke STOP: %s (plan.json not rewritten)" % ex)
+        return 3
+    LJ.wjson(os.path.join(a.out, "checks", "leg_A.json"), dict(res["leg_A"], phase="smoke"))
     # (5) field samples: rungs whose predicted rate (anchored on the smoke's measured 0.65-rung rate) is >= 0.4
     runs_s = []
     for c in cases:
@@ -442,6 +550,7 @@ def smoke(a, cfg):
                                  rule="exit-ON arm; rungs with rate >= %g; per run %d acc + %d rej (x factor); a third "
                                       "of the 60 GB cap per stage" % (SAMPLE_RATE_MIN, acc, rej))
     plan["rc"]["rate_guard"] = res["rate_guard"]
+    plan["rc"]["leg_A"] = res["leg_A"]["cases"]
     LJ.wjson(p["plan"], plan)
     res["samples"] = plan["rc"]["samples"]
     # (6) restart identity (TO_LANE_2D_004): uninterrupted vs killed-and-rerun, same case / rung / steps
@@ -467,7 +576,8 @@ def smoke(a, cfg):
         caps[kind] = dict(mf=mf, per_card=n, peak_bytes=max(pks))
     res["caps"] = caps
     ok = (all(v["ok"] for v in res["herm"].values()) and res["herm_off"]["ok"] and all(r["ok"] for r in res["cmp"]) and
-          res["restart_identity"].get("ok") and res["recorder_identity"].get("ok") and res["leg_identity"].get("ok"))
+          res["restart_identity"].get("ok") and res["recorder_identity"].get("ok") and res["leg_identity"].get("ok")
+          and res["leg_A"].get("ok"))
     res["ok"] = bool(ok)
     LJ.wjson(os.path.join(a.out, "done", "smoke.json"), res)
     say("smoke %s: HERM %s; rate guard %s; restart %s; recorder %s; legs %s; caps %s" % (
