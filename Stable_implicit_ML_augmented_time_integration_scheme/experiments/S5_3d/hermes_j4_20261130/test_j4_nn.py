@@ -16,13 +16,19 @@ merged index, J4a's A-L1 made by j4_cf's own fit).  Tiny, CPU only; jax (x64, CP
      ('log', delta 0.02) on j4_model.r2_of, the J4b trainings' own code (1e-12), for both arms; the training records
      loss 'log' in DONE.json
  (5) the slurm: one L40S on mit_normal_gpu, <= 4 h, requeue, USR1, the 14-node exclude list, none of the forbidden
-     names, output only NIGHT/nn_ool, the unit-test line holds this file
+     names, output only NIGHT/$NN_SUB (default nn_ool), the unit-test line holds this file
+ (7) the output sub-folder (1 Dec ~21:30): env NN_SUB picks NIGHT/<NN_SUB> in j4_nn.py (job_dir, out_guard) and in the
+     slurm; a name that is not one plain folder is refused (exit 2) on both sides; the slurm's fresh-output guard, run
+     verbatim in bash, refuses an existing non-empty folder that is not this job's (exit 2, nothing written), accepts a
+     new or empty folder (writes done/JOB_ID) and the same job's requeue
+     (NN_SUB is cleared for tests (1)-(6), so the slurm's exported NN_SUB does not move their folders)
     python -B test_j4_nn.py"""
 import json
 import os
 import pickle
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import types
@@ -316,15 +322,91 @@ def test_slurm():
     for bad in ("MAIN", "D", "POOLR", "SCR", "LAD", "IL2_GUARD"):
         assert not re.search(r"(?<![A-Za-z0-9_])\$\{?%s\b" % bad, s), bad
         assert not re.search(r"(?m)^\s*(export\s+)?%s=" % bad, s), bad
-    assert "H=$NIGHT/nn_ool" in s and "test_j4_nn.py" in s and "j4_nn.py all" in s
+    assert "NN_SUB=${NN_SUB:-nn_ool}" in s and "H=$NIGHT/$NN_SUB" in s and "export NN_SUB" in s
+    code = "\n".join(x for x in s.splitlines() if not x.lstrip().startswith("#"))
+    assert "nn_ool" not in code.replace("NN_SUB=${NN_SUB:-nn_ool}", "")    # no other hard-coded output folder
+    assert "test_j4_nn.py" in s and "j4_nn.py all" in s
     assert "sha256sum $CF/W/A-L1.npz | grep -q ^084780b8" in s
     print("ok (5) slurm: mit_normal_gpu, one L40S, %s, requeue, USR1 600 s before the limit, the 14-node exclude list "
-          "(= j4_sf.slurm's), none of MAIN / D / POOLR / SCR / LAD / IL2_GUARD, output NIGHT/nn_ool, A-L1 sha guard, "
+          "(= j4_sf.slurm's), none of MAIN / D / POOLR / SCR / LAD / IL2_GUARD, output NIGHT/$NN_SUB (default nn_ool), A-L1 sha guard, "
           "the unit-test line holds test_j4_nn.py" % t.split("=")[1])
+
+
+# ------------------------------------------------------------------------------------------------ (7)
+def _bash(script, env):
+    e = dict(os.environ)
+    e.update(env)
+    r = subprocess.run(["bash", "-c", script], env=e, capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
+
+
+def test_out_sub(root):
+    night = os.path.join(root, "night_sub")
+    os.makedirs(night)
+    a = ns(night)
+    try:
+        assert NN.job_dir(a) == os.path.join(night, "nn_ool")
+        os.environ["NN_SUB"] = "nn_ool_2"
+        assert NN.job_dir(a) == os.path.join(night, "nn_ool_2")
+        NN.out_guard(a, os.path.join(night, "nn_ool_2"))
+        for bad_out in (os.path.join(night, "nn_ool"), os.path.join(night, "sfit")):
+            try:
+                NN.out_guard(a, bad_out)
+                raise AssertionError("out_guard accepted %s with NN_SUB=nn_ool_2" % bad_out)
+            except SystemExit as ex:
+                assert ex.code == 2
+        for bad in ("../nn_ool_2", "a/b", "..", ".x", "nn ool"):
+            os.environ["NN_SUB"] = bad
+            try:
+                NN.job_dir(a)
+                raise AssertionError("NN_SUB=%r accepted" % bad)
+            except SystemExit as ex:
+                assert ex.code == 2
+    finally:
+        os.environ.pop("NN_SUB", None)
+    s = open(os.path.join(CODE, "j4_nn.slurm")).read()
+    lines = s.splitlines()
+    i0 = [i for i, x in enumerate(lines) if x.startswith("NN_SUB=${NN_SUB:-nn_ool}")][0]
+    sub_block = "\n".join(lines[i0:i0 + 4])                     # default, name check, export, H=
+    assert "H=$NIGHT/$NN_SUB" in sub_block
+    for v, rc_want in (("nn_ool_2", 0), ("a/b", 2), ("../x", 2), ("", 0)):
+        rc, out = _bash("set -u\n" + sub_block + '\necho "H=$H"', dict(NIGHT=night, NN_SUB=v))
+        assert rc == rc_want, (v, rc, out)
+        if rc == 0:
+            assert ("H=%s/%s" % (night, v or "nn_ool")) in out, out
+    m = re.search(r"(?ms)^# >>> fresh-output guard.*?^# <<< fresh-output guard$", s)
+    assert m, "fresh-output guard block missing"
+    guard = "set -u\n" + m.group(0)
+
+    def run(H, job):
+        return _bash(guard, dict(H=H, SLURM_JOB_ID=job))
+    H = os.path.join(night, "nn_ool_2")                         # (i) new folder: accepted, JOB_ID written
+    rc, out = run(H, "111")
+    assert rc == 0 and open(os.path.join(H, "done", "JOB_ID")).read().strip() == "111", out
+    open(os.path.join(H, "done", "unit_tests.ok"), "w").write("x\n")
+    rc, out = run(H, "111")                                     # (ii) the same job's requeue: accepted
+    assert rc == 0, out
+    rc, out = run(H, "222")                                     # (iii) another job: refused
+    assert rc == 2 and "not reused" in out, out
+    old = os.path.join(night, "nn_ool")                         # (iv) the failed attempt's layout (no JOB_ID)
+    os.makedirs(os.path.join(old, "done"))
+    open(os.path.join(old, "done", "unit_tests.ok"), "w").write("x\n")
+    before = tree_of(old)
+    rc, out = run(old, "333")
+    assert rc == 2 and "not reused" in out and tree_of(old) == before, out
+    emp = os.path.join(night, "nn_empty")                       # (v) an existing empty folder: accepted
+    os.makedirs(emp)
+    rc, out = run(emp, "444")
+    assert rc == 0 and open(os.path.join(emp, "done", "JOB_ID")).read().strip() == "444", out
+    print("ok (7) output sub-folder: NN_SUB=nn_ool_2 -> NIGHT/nn_ool_2 in j4_nn.py and the slurm, default nn_ool, "
+          "non-plain names refused (exit 2) on both sides; fresh-output guard (bash, verbatim): new / empty folder "
+          "accepted (done/JOB_ID), same job's requeue accepted, another job's folder and the old no-JOB_ID folder "
+          "refused (exit 2, nothing written)")
 
 
 def main():
     root = tempfile.mkdtemp(prefix="j4nn_test_")
+    sub_env = os.environ.pop("NN_SUB", None)        # tests (1)-(6) use the default folder whatever the slurm exports
     try:
         test_slurm()
         night = test_gate(root)
@@ -332,8 +414,11 @@ def main():
         test_job(root, night)
         test_resume(root, night)
         test_llog(root, night)
+        test_out_sub(root)
         print("ALL OK")
     finally:
+        if sub_env is not None:
+            os.environ["NN_SUB"] = sub_env
         shutil.rmtree(root, ignore_errors=True)
 
 

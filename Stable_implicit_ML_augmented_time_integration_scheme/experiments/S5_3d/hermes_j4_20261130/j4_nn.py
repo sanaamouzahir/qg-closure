@@ -1,7 +1,8 @@
 """j4_nn.py -- NN-OOL: a pointwise network in place of A-L1's linear map, OUT OF LOOP (no solver), on R-1's records.
 Sanaa's direct order (1 Dec 2026): "use same inputs and outputs, everything same but with the network, on that same
 training data (out of loop)".  New file; no existing file is edited (j4_sf / j4_cf / j4_data / j4_common imported as
-they are).  Writes only NIGHT/nn_ool.
+they are).  Writes only NIGHT/$NN_SUB (default nn_ool; 1 Dec ~21:30: the sub-folder is the env variable NN_SUB, read
+the same way by j4_nn.slurm, which refuses an existing non-empty folder that is not this job's own).
 
 WHAT IS THE SAME AS A-L1 / R-1 (read from j4_cf.fit_chunk, j4_cf.scales, j4_sf.fit_step):
   inputs   per grid point, the 70 features of A-L1: d_k and d_(k-1) of the 5 fields at offsets 0, +-1 in x, y, z
@@ -33,7 +34,7 @@ GATES (exit 5, nothing trained):
       split only, by the prep csv's split column).
   (b) REPRODUCTION: the network's own data path (the cached float32 features at the sampled points, the float64 targets
       and the per-record weights) with the MLP replaced by the linear layer and solved in closed form on A-L1's records
-      must return J4a's A-L1: max|W1 - W1(J4a)| / max|W1(J4a)| <= 1e-12 (W1 = W sigma, j4_sf's measure), and the record
+      must return J4a's A-L1: max|W1 - W1(J4a)| / max|W1(J4a)| <= GATE_TOL = 1e-10 (W1 = W sigma, j4_sf's measure), and the record
       count equal to J4a's fit_info.json.  The cache is lossless (float32 x19 values: asserted exactly).
   (c) PATH: the full-field evaluation path (the 70 features by periodic rolls on the device) with A-L1's W equals
       j4_cf.apply_direct on 3 V + 3 H records, max and L2 relative difference <= 1e-12.
@@ -52,6 +53,7 @@ import hashlib
 import math
 import os
 import pickle
+import re
 import signal
 import sys
 import time
@@ -64,7 +66,20 @@ if CODE not in sys.path:
 import j4_sf as SF  # noqa: E402  (no jax at import)
 
 CF, JD, JC, J = SF.CF, SF.JD, SF.JC, SF.J
-SUB = "nn_ool"
+SUB = "nn_ool"                                            # the default output sub-folder (env NN_SUB overrides)
+SUB_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+
+
+def sub_of():
+    """the output sub-folder of NIGHT: env NN_SUB, default "nn_ool"; one plain path component (j4_nn.slurm checks the
+    same rule)"""
+    v = os.environ.get("NN_SUB", "") or SUB
+    if not SUB_RE.match(v) or v in (".", ".."):
+        say("STOP: NN_SUB=%r is not one plain folder name" % v)
+        raise SystemExit(2)
+    return v
+
+
 AL1_SHA_PREFIX = "084780b8"                               # J4a's A-L1.npz (j4_sf.slurm's guard)
 DISK_CAP = 10.0e9
 # Gate (b) tolerance, 1e-10 (was SF.REPRO_TOL = 1e-12; raised on Sanaa's direct go, 1 Dec 2026). Why: kappa(normal matrix)
@@ -119,7 +134,7 @@ def loss_kind(name):
 
 # ================================================================================================ paths and guards
 def job_dir(a):
-    return os.path.join(a.night, SUB)
+    return os.path.join(a.night, sub_of())
 
 
 def reads(a):
@@ -132,8 +147,9 @@ def out_guard(a, H):
         if h == os.path.realpath(r):
             say("STOP: the output folder %s is a folder this job reads (%s)" % (H, r))
             raise SystemExit(2)
-    if h != os.path.realpath(os.path.join(a.night, SUB)):
-        say("STOP: the output folder %s is not NIGHT/%s" % (H, SUB))
+    sub = sub_of()
+    if h != os.path.realpath(os.path.join(a.night, sub)):
+        say("STOP: the output folder %s is not NIGHT/%s" % (H, sub))
         raise SystemExit(2)
 
 
