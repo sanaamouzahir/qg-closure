@@ -1,34 +1,32 @@
-"""test_j4_capnet.py -- laptop / job tests of S-cap-net (j4_capnet.py, arm 2) and of the combined job j4_capboth.slurm,
-on the REAL modules (j4_capt3, j4_cap, j4_ss, j4_sc, j4_snet_entry, j4_nn) and REAL files; jax on CPU only in (3), (4):
- (1) plan and commands: 7 runs; each == S-cap-T3's capture command (j4_capt3.cmd_t3) with this file as the script,
-     --stencil NET-LS, --cf NIGHT/cap_net, run folders under NIGHT/cap_net/runs/NETT3_NETLS_ALT_g0p4_exiton (= S-net's
-     tag_sn('NETT3')); smoke items (the capture smoke with --tight-probe, steps 21, 24, 27, 30; the T3 check with --check);
-     check 1's reference = S-net's NETT3 run folder; out_guard refuses cap_t3 / snet_2 / NIGHT; the child's arguments
-     parse; another stencil / child / variant / exit refused
- (2) the child's binding (no jax): j4_capt3.run_child is reached with j4_sc.load_stencil = j4_snet_entry.load_st,
-     j4_sc.StencilCorr = NetCorr, --check -> j4_snet_entry.CHECK, inside run_with_box (snet_check.json written); the
-     weights refused (exit 2) when absent or not the pinned file
- (3) THE REAL RECORD (jax CPU): the weights file's sha256 == 2b0038c8... (the pinned file: CAPNET_W, else the laptop copy
-     of NIGHT/nn_ool_4/train/LS_s2/params_final.pkl); one real record (d_k, d_(k-1) of D1's KHk0p048_64 'first' held row 0:
-     CAPNET_REC = NIGHT/d1/prep/first/KHk0p048_64, else its laptop copy): the corrector as this job installs it
-     (install_net -> j4_sc.load_stencil / j4_sc.StencilCorr.from_lin -> NetCorr.correct) == S-net's apply path
-     (j4_snet_entry.fire_fn) <= 1e-12, and == the independent offline map of check 2 (cmap_net: numpy features, numpy R-1
-     (j4_cap.c_al1), j4_nn's network forward) <= 1e-12; the network term is not zero
- (4) check 2 THROUGH THE REAL WRITER: one captured step written by j4_cap.after_march (S-cap-T3's columns, j4_capt3's
-     label route) with the real record's d and the corrector's c; j4_cap.check_dir with cmap_net passes; the same step
-     with c = R-1 alone (the network dropped) or c x (1 + 1e-5) fails
- (5) the gate inputs as the production writers wrote them: S-net's sn_table.csv (CAPNET_SNET = NIGHT/snet_2 in the job,
-     else the laptop copy): snet_guard passes; a spoiled sha256 and a spoiled NETT3 row are refused (exit 2); in the job
-     (CAPNET_SNET with runs): ref_dir finds the seven NETT3 runs, the byte estimate on their real passes.csv <= 32 GB, the
-     T3 gate on each real sstop_variant.json
- (6) the combined slurm: arm 1 == what j4_capt3.slurm (job 31380595) would run: every line of j4_capt3.slurm's guards,
-     reads and unit-test line verbatim in j4_capboth.slurm; arm 1's driver arguments == j4_capt3.slurm's (only --cpus
-     and --smoke-only differ), the same per-arm env (HN_SUB, IL_DATA_ROOT, JAX cache); the plan from them == S-cap-T3's;
-     the code of arm 1's path unchanged since 2c70c877 (sha256 pinned); both partitions, requeue, USR1 600 s, the
-     14-node exclude list of j4_capt3.slurm, one L40S, 5:30 h; disk rule F - 64 >= 20; bash -n
- (7) the packing: S-net's real smoke peak (1.51 GB) for both arms -> 3 + 2 processes within 0.9 x 46068 MiB; one arm
-     done -> the other gets 5; a peak too large -> refused; a small card -> fewer processes
-    python -B test_j4_capnet.py     (CAPNET_W, CAPNET_REC, CAPNET_SNET optional on the laptop)"""
+"""test_j4_capnet.py -- laptop / job tests of CapBoth (j4_capnet.py: both arms, every fire on every step, 90 GB per arm)
+and of the combined job j4_capboth.slurm, on the REAL modules (j4_capt3, j4_cap, j4_ss, j4_sc, j4_snet_entry, j4_nn,
+v2_rec) and REAL files; jax on CPU only in (3), (4):
+ (1) plan, both arms: 7 captures each == S-cap-T3's capture command (j4_capt3.cmd_t3) with this file as the script, the
+     arm's stencil / cf / budget, --cap-gb 90 and --all-fires; al1 also S-cap-T3's two HERM commands with --cap-gb 90;
+     run folders (A3_... = j4_ss.tag_ss('A3'), NETT3_... = j4_snet.tag_sn('NETT3')); smoke items; out_guard (the other
+     arm's folder refused); another stencil / child / variant / exit refused
+ (2) the child's binding (no jax): NET-LS -> j4_capt3.run_child reached with j4_sc.load_stencil = load_st, StencilCorr =
+     NetCorr, --check -> CHECK, inside run_with_box (snet_check.json); A-L1 -> S-cheap's own names, no snet_check.json;
+     --all-fires -> j4_cap's capture names bound for the call, restored; weights absent / not pinned -> exit 2
+ (3) THE REAL RECORD (jax CPU): the weights file's sha256 == 2b0038c8...; one real record (D1's KHk0p048_64 'first' held
+     row 0): the corrector as this job installs it == S-net's apply path (fire_fn) <= 1e-12, == the independent offline
+     map of check 2 (cmap_net) <= 1e-12; the network term is not zero
+ (4) check 2 THROUGH THE REAL WRITER (j4_cap.after_march): the corrector's c passes; c = R-1 alone or c x (1 + 1e-5) fails
+ (5) S-net's sn_table.csv as written: snet_guard; spoiled sha256 / NETT3 row refused; in the job: the seven NETT3 runs,
+     the byte estimate on their real passes.csv <= 90 GB, the T3 gate on each real sstop_variant.json
+ (5b) the byte estimate of the new capture rule on S-stop A3's seven real passes.csv: fire records == every fire of the
+     first full attempts, plain-after records unchanged, <= 90 GB (87.0 GB)
+ (6) the combined slurm (the intended config): j4_capt3.slurm's guard / read / unit-test lines verbatim; both arms through
+     j4_capnet.py, al1 with S-cap-T3's driver arguments; the al1 plan == S-cap-T3's with --cap-gb 90 / --all-fires; the
+     arm code unchanged since 2c70c877 (sha256 pinned); partitions, requeue, USR1, exclude list, L40S, 240G, 6:00 h,
+     disk rule F - 180 >= 20; bash -n
+ (7) the packing on S-net's real smoke peak: 2 + 2; one arm done -> 4; a peak too large refused; a small card -> fewer
+ (9) resume: the byte ledger never counts a rerun twice (j4_cap.claim's real file; drop_stale_claims, reconcile_ledger)
+ (10) requeue: the slurm's own trap block under bash (USR1 -> both drivers stopped, scontrol requeue, exit 0)
+ (8) every fire on every step THROUGH THE REAL CAPTURE WRITERS (S-cap-T3's toy factory: v2_rec.install, install_acc;
+     j4_cap.after_march): the march unchanged; S-cap's pick on n % 3 steps, the fires only on the others; every fire a
+     record; steps off the grid without a fire dropped; j4_cap restored
+    python -B test_j4_capnet.py     (CAPNET_W, CAPNET_REC, CAPNET_SNET, CAPNET_NIGHT optional on the laptop)"""
 import argparse
 import csv
 import glob
@@ -96,48 +94,62 @@ def nort(cm):
 def test_plan(root):
     night = os.path.join(root, "night")
     a = ns(night)
-    H = CN.job_dir(a)
-    assert H == os.path.join(night, "cap_net")
+    H1, H2 = CN.arm_dir(a, "al1"), CN.arm_dir(a, "net")
+    assert H1 == os.path.join(night, "cap_t3") and H2 == os.path.join(night, "cap_net")
     import j4_snet as JSN
-    assert CN.TAG == JSN.tag_sn("NETT3"), (CN.TAG, JSN.tag_sn("NETT3"))
-    P = CN.plan(a, H)
-    assert len(P) == 7 and [(x[2], x[3]) for x in P] == CAP.CAP_RUNGS and all(x[1] == "cap" for x in P)
-    H1 = os.path.join(night, "cap_t3")
-    for tid, kind, c, N, cmd, env, base in P:
-        assert base == SX.base_of(H, "NETT3_NETLS_ALT_g0p4_exiton") and cmd[2] == CN.THIS and cmd[3] == "run"
-        ref, renv, rbase = CT.cmd_t3(a, H1, c, N)
-        assert renv == env and rbase == SX.base_of(H1, SS.tag_ss("A3"))
-        sw = list(ref)
-        sw[sw.index("--stencil") + 1] = "NET-LS"
-        sw[sw.index("--cf") + 1] = H
-        sw[sw.index("--budget") + 1] = os.path.join(H, "done")
-        assert nort(cmd[:2] + cmd[3:]) == nort(sw[:2] + sw[3:]), (cmd, sw)
-        assert cmd[cmd.index("--variant") + 1] == "T3" and cmd[cmd.index("--child") + 1] == "sc"
-        assert cmd[cmd.index("--arm") + 1] == "LIN_ALT_g0.4" and cmd[cmd.index("--exit") + 1] == "on"
-        assert ("--held-out" in cmd) == (c == "KHk0p0336_64") and "--check" not in cmd and "--tight-probe" not in cmd
+    assert CN.TAG_NET == JSN.tag_sn("NETT3") and CN.TAG_AL1 == SS.tag_ss("A3")
+    for which, H in (("al1", H1), ("net", H2)):
+        P = CN.plan(a, which)
+        nh = 2 if which == "al1" else 0
+        assert len(P) == 7 + nh and [(x[2], x[3]) for x in P] == CAP.CAP_RUNGS + (CT.HERM_RUNGS if nh else [])
+        for tid, kind, c, N, cmd, env, base in P:
+            if kind == "HERM":
+                ref, renv, rbase = CT.cmd_herm(a, H1, c, N)
+                assert rbase == base and renv == env
+                sw = list(ref)
+                sw[sw.index("--cap-gb") + 1] = str(CN.CAP_GB)
+                assert cmd == sw or nort(cmd) == nort(sw), (cmd, sw)
+                assert cmd[2] == os.path.join(CT.CODE, "j4_capt3.py") and "--all-fires" not in cmd
+                continue
+            assert base == SX.base_of(H, CN.ARMS[which]["tag"]) and cmd[2] == CN.THIS and cmd[3] == "run"
+            ref, renv, rbase = CT.cmd_t3(a, H1, c, N)
+            assert renv == env
+            sw = list(ref)
+            sw[sw.index("--stencil") + 1] = CN.ARMS[which]["stencil"]
+            sw[sw.index("--cf") + 1] = H2 if which == "net" else SC.cf_dir(a)
+            sw[sw.index("--budget") + 1] = os.path.join(H, "done")
+            sw[sw.index("--cap-gb") + 1] = str(CN.CAP_GB)
+            sw.insert(sw.index("--cap-gb") + 2, "--all-fires")
+            assert nort(cmd[:2] + cmd[3:]) == nort(sw[:2] + sw[3:]), (cmd, sw)
+            assert cmd[cmd.index("--variant") + 1] == "T3" and cmd[cmd.index("--child") + 1] == "sc"
+            assert cmd[cmd.index("--arm") + 1] == "LIN_ALT_g0.4" and cmd[cmd.index("--exit") + 1] == "on"
+            assert ("--held-out" in cmd) == (c == "KHk0p0336_64") and "--check" not in cmd and "--tight-probe" not in cmd
+            pa = CN.parser().parse_args(cmd[3:])
+            assert pa.all_fires and pa.cap_gb == CN.CAP_GB and pa.every == 3 and pa.child == "sc"
+            assert pa.stencil == CN.ARMS[which]["stencil"]
+        items = CN.smoke_items(a, which)
+        want = [("cap", "KHr_64", 215), ("t3check", "KHk0p0336_64", 192)] + ([("herm", "KHr_64", 192)] if nh else [])
+        assert [(k, c, N) for k, c, N, *_ in items] == want
+        cmd = items[0][4]
         pa = CN.parser().parse_args(cmd[3:])
-        assert pa.stencil == "NET-LS" and pa.cf == H and pa.every == 3 and pa.cap_gb == 32.0 and pa.child == "sc"
-    items = CN.smoke_items(a, H)
-    assert [(k, c, N) for k, c, N, *_ in items] == [("cap", "KHr_64", 215), ("t3check", "KHk0p0336_64", 192)]
-    cmd = items[0][4]
-    pa = CN.parser().parse_args(cmd[3:])
-    assert cmd[cmd.index("--max-steps") + 1] == "31" and pa.tight_probe and "--check" not in cmd
-    assert [s_ for s_ in range(31) if CAP.want_every(pa.every, pa.steps_from)(s_)] == [21, 24, 27, 30]
-    cmd = items[1][4]
-    assert "--check" in cmd and cmd[cmd.index("--max-steps") + 1] == "3" and "--held-out" in cmd
-    assert CN.snet_base(a) == os.path.join(night, "snet_2", "runs", "NETT3_NETLS_ALT_g0p4_exiton")
-    assert CN.ref_dir(a, "KHr_64", 192) is None
-    for bad in (os.path.join(night, "cap_t3"), os.path.join(night, "snet_2"), night, os.path.join(night, "d1"),
-                os.path.join(night, "elsewhere")):
-        expect_exit(lambda: CN.out_guard(a, bad), 2, bad)
-    CN.out_guard(a, H)
+        assert cmd[cmd.index("--max-steps") + 1] == "31" and pa.tight_probe and pa.all_fires and pa.steps_from == 21
+        cmd = items[1][4]
+        assert "--check" in cmd and cmd[cmd.index("--max-steps") + 1] == "3" and "--held-out" in cmd and "--all-fires" in cmd
+    assert CN.ref_dir(a, "net", "KHr_64", 192) is None and CN.ref_dir(a, "al1", "KHr_64", 192) is None
+    for which, H in (("al1", H1), ("net", H2)):
+        for bad in (CN.arm_dir(a, "net" if which == "al1" else "al1"), os.path.join(night, "snet_2"), night,
+                    os.path.join(night, "sstop"), os.path.join(night, "elsewhere")):
+            expect_exit(lambda: CN.out_guard(a, which, bad), 2, bad)
+        CN.out_guard(a, which, H)
     base = ["run", "--case", "KHr_64", "--N", "192", "--arm", "LIN_ALT_g0.4", "--out-root", "x", "--budget", "b",
             "--child", "sc", "--variant", "T3", "--stencil", "NET-LS", "--cf", "cf"]
-    for bad in (["--stencil", "A-L1"], ["--variant", "T1"], ["--child", "plain"]):
+    for bad in (["--stencil", "C-5"], ["--variant", "T1"], ["--child", "plain"]):
         expect_exit(lambda: CN.parser().parse_args(base + bad), 2, bad)
     expect_exit(lambda: CN.main(base + ["--exit", "off"]), None, "exit off")
-    print("ok (1) plan: 7 runs == S-cap-T3's capture command with this script, NET-LS, --cf NIGHT/cap_net, runs under "
-          "%s; smoke items; check 1 -> S-net's NETT3 folder; out_guard; wrong stencil / variant / child / exit refused" % CN.TAG)
+    print("ok (1) plan, both arms: 7 captures each == S-cap-T3's capture command with this script, the arm's stencil / cf "
+          "/ budget, --cap-gb 90, --all-fires (run folders %s, %s); al1 also S-cap-T3's 2 HERM commands with --cap-gb 90; "
+          "smoke items; out_guard (the other arm's folder refused); wrong stencil / variant / child / exit refused" % (
+              CN.TAG_AL1, CN.TAG_NET))
 
 
 # ------------------------------------------------------------------------------------------------ real files
@@ -193,26 +205,38 @@ def test_binding(root):
     out = os.path.join(root, "b_out")
     seen = {}
     old = CT.run_child
+    p0 = CAP.pick_cap
 
     def probe(a):
         seen.update(load=SC.load_stencil is E.load_st, cls=SC.StencilCorr is E.NetCorr, chk=E.CHECK["on"],
-                    names=E.NET in SC.STENCILS, stencil=a.stencil)
+                    names=E.NET in SC.STENCILS, stencil=a.stencil, allf=CAP.pick_cap is not p0)
         import hl_driver as D
         os.makedirs(D.run_folder(a.out_root, HI.ARM, a.case, a.N) + ("_smoke" if a.max_steps else ""), exist_ok=True)
         return 0
     argv = ["run", "--case", "KHk0p0336_64", "--N", "192", "--arm", "LIN_ALT_g0.4", "--out-root", out, "--budget",
             os.path.join(root, "bud"), "--child", "sc", "--variant", "T3", "--stencil", "NET-LS", "--cf", cf,
             "--max-steps", "3"]
+    import hl_driver as D
+    ck = os.path.join(D.run_folder(out, HI.ARM, "KHk0p0336_64", 192) + "_smoke", E.CHECK_FILE)
     CT.run_child = probe
     try:
         for chk in (False, True):
-            seen.clear()
-            restore()
-            assert CN.main(argv + (["--check"] if chk else [])) == 0
-            assert seen == dict(load=True, cls=True, chk=chk, names=True, stencil="NET-LS"), seen
-            import hl_driver as D
-            j = HI.J.rjson(os.path.join(D.run_folder(out, HI.ARM, "KHk0p0336_64", 192) + "_smoke", E.CHECK_FILE))
-            assert j and j["stencil"] == "NET-LS" and j["params_sha256"] == E.PARAMS_SHA and j["check"] == chk, j
+            for allf in (False, True):
+                seen.clear()
+                restore()
+                assert CN.main(argv + (["--check"] if chk else []) + (["--all-fires"] if allf else [])) == 0
+                assert seen == dict(load=True, cls=True, chk=chk, names=True, stencil="NET-LS", allf=allf), seen
+                assert CAP.pick_cap is p0
+                j = HI.J.rjson(ck)
+                assert j and j["stencil"] == "NET-LS" and j["params_sha256"] == E.PARAMS_SHA and j["check"] == chk, j
+        restore()
+        os.remove(ck)
+        al1 = [x if x != "NET-LS" else "A-L1" for x in argv]
+        al1[al1.index("--cf") + 1] = os.path.join(root, "no_net_here")
+        seen.clear()
+        assert CN.main(al1 + ["--all-fires"]) == 0
+        assert seen == dict(load=False, cls=False, chk=False, names=False, stencil="A-L1", allf=True), seen
+        assert not os.path.exists(ck), "an A-L1 run wrote snet_check.json"
         restore()
         bad = os.path.join(root, "cf_bad")
         os.makedirs(os.path.join(bad, "W"))
@@ -221,9 +245,11 @@ def test_binding(root):
         expect_exit(lambda: CN.main([x if x != cf else bad for x in argv]), 2, "weights not the pinned file")
     finally:
         CT.run_child = old
+        CAP.pick_cap = p0
         restore()
-    print("ok (2) the child: j4_capt3.run_child reached with load_stencil -> load_st, StencilCorr -> NetCorr, NET-LS "
-          "listed, --check -> CHECK (on / off), inside run_with_box (snet_check.json); weights absent / not pinned: exit 2")
+    print("ok (2) the child: NET-LS -> j4_capt3.run_child reached with load_stencil -> load_st, StencilCorr -> NetCorr, "
+          "--check -> CHECK, inside run_with_box (snet_check.json); A-L1 -> S-cheap's own names, no snet_check.json; "
+          "--all-fires -> j4_cap's capture names bound for the call and restored; weights absent / not pinned: exit 2")
 
 
 # ------------------------------------------------------------------------------------------------ (3) real record
@@ -388,10 +414,10 @@ def test_snet_files(root):
         H = os.path.join(root, "est")
         os.makedirs(os.path.join(H, "done"))
         os.makedirs(os.path.join(H, "report"))
-        est = CN.refs_and_estimate(a, H)
+        est = CN.refs_and_estimate(a, "net", H)
         assert est["ok"] and len(est["rows"]) == 7 and est["total_gb"] <= CN.CAP_GB, est
         for c, N in CAP.CAP_RUNGS:
-            dref = CN.ref_dir(a, c, N)
+            dref = CN.ref_dir(a, "net", c, N)
             ss = HI.J.rjson(os.path.join(dref, "sstop_variant.json"), {})
             ok, why = CT.t3_ok(ss)
             assert ok, (c, N, why)
@@ -407,9 +433,9 @@ def lines(p):
     return [ln.rstrip("\n") for ln in open(p)]
 
 
-def py_args(line):
-    """the driver arguments of a 'j4_capt3.py all ...' launch line, the shell variables kept as written"""
-    m = re.search(r"j4_capt3\.py (all .*?)(>>|$)", line)
+def py_args(line, script="j4_capnet.py"):
+    """the driver arguments of a '<script> all ...' launch line, the shell variables kept as written"""
+    m = re.search(re.escape(script) + r" (all .*?)(>>|$)", line)
     return m.group(1).split() if m else None
 
 
@@ -420,9 +446,10 @@ def test_slurm(root):
         got = sha256(os.path.join(CODE, f))
         assert got == want, "%s changed since 2c70c877 (%s)" % (f, got)
     A, B = lines(s1), lines(sb)
-    allowed = {                                       # arm 1 lines not copied verbatim, each with its replacement
+    allowed = {                                       # j4_capt3.slurm lines not copied verbatim, each with its replacement
         "#SBATCH -p mit_normal_gpu": "#SBATCH -p mit_normal_gpu,mit_preemptable",
-        "#SBATCH --time=03:00:00": "#SBATCH --time=05:30:00", "#SBATCH -J j4_capt3": "#SBATCH -J j4_capboth",
+        "#SBATCH --time=03:00:00": "#SBATCH --time=06:00:00", "#SBATCH -J j4_capt3": "#SBATCH -J j4_capboth",
+        "#SBATCH --mem=160G": "#SBATCH --mem=240G",
         "export HN_SUB=cap_t3": None, "export IL_DATA_ROOT=$H/il_data": None,
         "[ -e $H/done/DONE ] && { echo \"== DONE already\"; exit 0; }":
             "if [ -e $H/done/DONE ] && [ -e $H2/done/DONE ]; then echo \"== DONE already (both arms)\"; exit 0; fi",
@@ -439,52 +466,64 @@ def test_slurm(root):
                 assert allowed[ln] in Bs, (ln, allowed[ln])
             continue
         if ln.startswith("( cd $S5_CODE_ROOT && sha256sum") or ln.startswith("    experiments/") or \
-                ln.startswith("    integrators/") or ln.startswith("    experiments/S5_3d/hermlocked/hl_driver.py >"):
+                ln.startswith("    integrators/"):
             continue                                  # CODE_SHA256 block: tee'd to both arms' logs (checked below)
         if ln not in Bs:
             missing.append(ln)
     assert not missing, missing
     assert any("hl_driver.py | tee $H/log/CODE_SHA256_" in ln for ln in B)
-    # the launch: env and arguments of arm 1
+    # the launches: both arms through j4_capnet.py; al1 with S-cap-T3's driver arguments (--night --sstop --j2 --cf)
     jA = open(s1).read().replace("\\\n", " ").splitlines()
     jB = open(sb).read().replace("\\\n", " ").splitlines()
-    a1 = [ln for ln in jA if "j4_capt3.py all" in ln and not ln.startswith("#")][0]
-    b1 = [ln for ln in jB if "j4_capt3.py all" in ln and not ln.startswith("#")]
-    assert len(b1) == 2, b1                           # the smoke launch, then the runs launch
-    x, ys, yr = py_args(a1), py_args(b1[0]), py_args(b1[1])
-    assert x[:-3] == ["all", "--night", "$NIGHT", "--sstop", "sstop", "--j2", "${J2_SUB:-j2r2}", "--cf", "$CF"], x
-    assert x[-3:] == ["--cpus", "${SLURM_CPUS_PER_TASK:-16}", "${SMOKE:+--smoke-only}"], x
-    assert ys == x[:-1] + ["--smoke-only"], ys
-    assert yr == x[:-3] + ["--cpus", "$N1"], yr
-    for ln in b1:
-        assert ln.strip().startswith("env $ENV1 $PY -B $T/j4_capt3.py all") and ln.rstrip().endswith(
-            ">> $H/log/j4_capt3.log 2>&1 &"), ln
+    x = py_args([ln for ln in jA if "j4_capt3.py all" in ln and not ln.startswith("#")][0], "j4_capt3.py")
+    assert not [ln for ln in jB if "j4_capt3.py all" in ln and not ln.startswith("#")], "j4_capt3.py all still launched"
+    L = [ln for ln in jB if "j4_capnet.py all" in ln and not ln.startswith("#")]
+    al = [py_args(ln) for ln in L if "--which al1" in ln]
+    nt = [py_args(ln) for ln in L if "--which net" in ln]
+    assert len(al) == 2 and len(nt) == 2, L
+    core = x[1:-3]                                    # --night $NIGHT --sstop sstop --j2 ${J2_SUB:-j2r2} --cf $CF
+    assert core == ["--night", "$NIGHT", "--sstop", "sstop", "--j2", "${J2_SUB:-j2r2}", "--cf", "$CF"], core
+    assert al[0] == ["all", "--which", "al1"] + core + ["--smoke-only"], al[0]
+    assert al[1] == ["all", "--which", "al1"] + core + ["--cpus", "$N1"], al[1]
+    assert nt[0] == ["all", "--which", "net", "--night", "$NIGHT", "--j2", "${J2_SUB:-j2r2}", "--smoke-only"], nt[0]
+    assert nt[1] == ["all", "--which", "net", "--night", "$NIGHT", "--j2", "${J2_SUB:-j2r2}", "--cpus", "$N2"], nt[1]
+    for ln in L:
+        e, lg = ("$ENV1", ">> $H/log/j4_capnet_al1.log 2>&1 &") if "--which al1" in ln else (
+            "$ENV2", ">> $H2/log/j4_capnet.log 2>&1 &")
+        assert ln.strip().startswith("env %s $PY -B $T/j4_capnet.py all" % e) and ln.rstrip().endswith(lg), ln
     assert 'ENV1="HN_SUB=cap_t3 IL_DATA_ROOT=$H/il_data JAX_COMPILATION_CACHE_DIR=$H/jax_cache"' in B
+    assert 'ENV2="HN_SUB=cap_net IL_DATA_ROOT=$H2/il_data JAX_COMPILATION_CACHE_DIR=$H2/jax_cache"' in B
     assert "H=$NIGHT/cap_t3" in B and "H2=$NIGHT/cap_net" in B
-    for k in ("--exclude=", "-c 16", "--mem=160G", "--requeue", "--signal=B:USR1@600", "--gres=gpu:l40s:1"):
+    for k in ("--exclude=", "-c 16", "--requeue", "--signal=B:USR1@600", "--gres=gpu:l40s:1"):
         assert [ln for ln in A if k in ln] == [ln for ln in B if k in ln], k
-    assert "awk -v f=\"$CAPT3_DISK_F\" 'BEGIN { x = f - 64; printf \"%.1f\", x; exit !(x >= 20) }'" in " ".join(B)
+    assert "#SBATCH --mem=240G" in B and "#SBATCH --time=06:00:00" in B
+    assert "awk -v f=\"$CAPT3_DISK_F\" 'BEGIN { x = f - 180; printf \"%.1f\", x; exit !(x >= 20) }'" in " ".join(B)
     assert "2b0038c8e8af8f6f7983e0f50b987a1a3caa3571dab1328bff3e52f37a16fbdc" in " ".join(B)
     assert CN.SN_TABLE_SHA in " ".join(B) and "test_j4_capnet.py" in " ".join(B) and "test_j4_snet.py" in " ".join(B)
-    # the plan from arm 1's launch arguments == S-cap-T3's own (j4_capt3.parser on both argument lists)
+    # the al1 plan from the launch arguments (this parser) == S-cap-T3's plan with the intended changes (test 1's rule)
     night = os.path.join(root, "n6")
-    sub = {"$NIGHT": night, "${J2_SUB:-j2r2}": "j2r2", "$CF": os.path.join(night, "j4a", "cf"),
-           "${SLURM_CPUS_PER_TASK:-16}": "16", "${SMOKE:+--smoke-only}": ""}
-    pa = CT.parser().parse_args([sub.get(t, t) for t in x if sub.get(t, t)])
-    sub["$N1"] = "3"
-    pb = CT.parser().parse_args([sub.get(t, t) for t in yr])
-    assert pb.cpus == 3 and pa.cpus == 16 and not pa.smoke_only and not pb.smoke_only
-    assert {k: v for k, v in vars(pa).items() if k != "cpus"} == {k: v for k, v in vars(pb).items() if k != "cpus"}
-    H1 = os.path.join(night, "cap_t3")
-    norm = lambda P: [(t[0], t[1], t[2], t[3], nort(t[4]), t[5], t[6]) for t in P]   # noqa: E731
-    assert norm(CT.plan(pa, H1)) == norm(CT.plan(pb, H1))
+    sub = {"$NIGHT": night, "${J2_SUB:-j2r2}": "j2r2", "$CF": os.path.join(night, "j4a", "cf"), "$N1": "2"}
+    pa = CN.parser().parse_args([sub.get(t, t) for t in al[1]])
+    pt = CT.parser().parse_args([sub.get(t, t) for t in x[:-3]])
+    assert pa.which == "al1" and pa.cpus == 2 and (pa.night, pa.sstop, pa.j2, pa.cf) == (pt.night, pt.sstop, pt.j2, pt.cf)
+    pa.sub = "cap_t3"
+    P = CN.plan(pa, "al1")
+    R = CT.plan(pt, os.path.join(night, "cap_t3"))
+    assert [(t[0], t[2], t[3]) for t in P] == [(t[0], t[2], t[3]) for t in R]
+    for p, r in zip(P, R):
+        rc = list(r[4])
+        rc[rc.index("--cap-gb") + 1] = str(CN.CAP_GB)
+        if p[1] == "cap":
+            rc.insert(rc.index("--cap-gb") + 2, "--all-fires")
+            rc[2] = CN.THIS
+        assert nort(p[4]) == nort(rc) and p[5] == r[5] and p[6] == r[6], (p[4], rc)
     if shutil.which("bash"):
         r = subprocess.run(["bash", "-n", sb], capture_output=True)
         assert r.returncode == 0, r.stderr
-    print("ok (6) combined slurm: arm 1 == j4_capt3.slurm (every guard / read / unit-test line verbatim; driver arguments "
-          "identical but --cpus / --smoke-only; same per-arm env; the same 9-run plan); arm 1's code unchanged since "
-          "2c70c877 (%d files, sha256); partitions, requeue, USR1, exclude list, L40S, 5:30 h, disk rule F - 64; bash -n"
-          % len(PINNED_2C70))
+    print("ok (6) combined slurm: j4_capt3.slurm's guard / read / unit-test lines verbatim; both arms through j4_capnet.py "
+          "(al1 with S-cap-T3's driver arguments; net); the al1 plan == S-cap-T3's 9 runs with --cap-gb 90 and --all-fires "
+          "on the captures (the intended new config); arm code unchanged since 2c70c877 (%d files, sha256); partitions, "
+          "requeue, USR1, exclude list, L40S, 240G, 6:00 h, disk rule F - 180; bash -n" % len(PINNED_2C70))
 
 
 # ------------------------------------------------------------------------------------------------ (7) packing
@@ -493,20 +532,213 @@ def test_pack():
     peak = HI.J.rjson(os.path.join(S, "done", "smoke.json"))["peak_bytes"]
     assert 1.0e9 < peak < 2.0e9, peak
     card = 46068.0
-    r = CN.pack_of(card, [("cap_t3", peak, True), ("cap_net", peak, True)])
-    assert r["ok"] and r["arms"]["cap_t3"]["n"] == 3 and r["arms"]["cap_net"]["n"] == 2, r
+    r = CN.pack_of(card, [("al1", peak, True), ("net", peak, True)])
+    assert r["ok"] and r["arms"]["al1"]["n"] == 2 and r["arms"]["net"]["n"] == 2, r
     assert r["used_mib"] <= 0.9 * card
-    r = CN.pack_of(card, [("cap_t3", None, False), ("cap_net", peak, True)])
-    assert r["ok"] and r["arms"]["cap_t3"]["n"] == 0 and r["arms"]["cap_net"]["n"] == 5, r
-    r = CN.pack_of(card, [("cap_t3", 30e9, True), ("cap_net", peak, True)])
+    r = CN.pack_of(card, [("al1", None, False), ("net", peak, True)])
+    assert r["ok"] and r["arms"]["al1"]["n"] == 0 and r["arms"]["net"]["n"] == 4, r
+    r = CN.pack_of(card, [("al1", 30e9, True), ("net", peak, True)])
     assert not r["ok"], r
-    r = CN.pack_of(12000.0, [("cap_t3", peak, True), ("cap_net", peak, True)])
-    assert r["ok"] and r["arms"]["cap_t3"]["n"] + r["arms"]["cap_net"]["n"] < 5 and r["used_mib"] <= 0.9 * 12000, r
-    r = CN.pack_of(card, [("cap_t3", peak, True), ("cap_net", peak, True)], cpus=2)
-    assert r["arms"]["cap_t3"]["n"] == 1 and r["arms"]["cap_net"]["n"] == 1, r
-    print("ok (7) packing on S-net's real smoke peak %.2f GB: both arms 3 + 2 (%.0f of %.0f MiB); one arm done -> 5; a "
-          "30 GB peak refused; a 12 GB card -> fewer; 2 cpus -> 1 + 1" % (peak / 1e9, CN.pack_of(
-              card, [("cap_t3", peak, True), ("cap_net", peak, True)])["used_mib"], card))
+    r = CN.pack_of(8000.0, [("al1", peak, True), ("net", peak, True)])
+    assert r["ok"] and r["arms"]["al1"]["n"] + r["arms"]["net"]["n"] < 4 and r["used_mib"] <= 0.9 * 8000, r
+    r = CN.pack_of(card, [("al1", peak, True), ("net", peak, True)], cpus=2)
+    assert r["arms"]["al1"]["n"] == 1 and r["arms"]["net"]["n"] == 1, r
+    print("ok (7) packing on S-net's real smoke peak %.2f GB: both arms 2 + 2 (%.0f of %.0f MiB); one arm done -> 4; a "
+          "30 GB peak refused; an 8 GB card -> fewer; 2 cpus -> 1 + 1" % (peak / 1e9, CN.pack_of(
+              card, [("al1", peak, True), ("net", peak, True)])["used_mib"], card))
+
+
+# ------------------------------------------------------------------------------------------------ (5b) estimate on A3
+A3_RUNS = [p for d in DL for p in [os.path.join(d, "HERMES_ScapT3_submit_20261202")] if os.path.isdir(p)]
+
+
+def test_estimate_a3():
+    """the byte estimate of this capture rule on S-stop A3's seven real passes.csv (laptop copy of NIGHT/sstop, sha-equal):
+    fire records == every fire of each step's first full attempt == the table's fire count; <= 90 GB"""
+    night = os.environ.get("CAPNET_NIGHT") or (A3_RUNS[0] if A3_RUNS else None)
+    assert night, "S-stop's runs were not found (laptop copy HERMES_ScapT3_submit_20261202 or CAPNET_NIGHT)"
+    a = ns(night)
+    paths, fires_tab = [], 0
+    tab = {(r["case"], r["N"]): r for r in csv.DictReader(open(os.path.join(night, "sstop", "report", "ss_table.csv")))
+           if r.get("arm_id") == "A3"}
+    for c, N in CAP.CAP_RUNGS:
+        d = CN.ref_dir(a, "al1", c, N)
+        assert d and os.path.exists(os.path.join(d, "passes.csv")), (c, N, d)
+        paths.append((c, N, os.path.join(d, "passes.csv")))
+        fires_tab += int(float(tab[(c, str(N))]["fires"]))
+    est = CN.estimate_rows(paths)
+    old = [CAP.estimate_run(p) for _, _, p in paths]
+    n_first = 0
+    for _, _, p in paths:
+        att = CAP.first_attempts(list(csv.DictReader(open(p))))
+        n_first += sum(1 for P in att.values() for r in P if CAP._truth(r.get("net_on")))
+    assert est["fire_records"] == n_first, (est["fire_records"], n_first)
+    assert est["ok"] and est["total_gb"] + est["smoke_gb_max"] <= CN.CAP_GB, est
+    assert est["fire_records"] > 2.5 * sum(o["first_fires"] + o["later_fires"] for o in old)
+    assert sum(r["plain_after"] for r in est["rows"]) == sum(o["plain_after"] for o in old)
+    print("ok (5b) the estimate on S-stop A3's seven real passes.csv: %d records, %d fire records (== every fire of the "
+          "first full attempts, %d; the table's fires %d; S-cap-T3's rule gave %d), %.2f GB + smoke <= %.2f GB <= %.0f GB"
+          % (est["records"], est["fire_records"], n_first, fires_tab,
+             sum(o["first_fires"] + o["later_fires"] for o in old), est["total_gb"], est["smoke_gb_max"], CN.CAP_GB))
+
+
+# ------------------------------------------------------------------------------------------------ (8) every fire (toy)
+def test_all_fires(root):
+    """the capture rule through the REAL capture writers (v2_rec.install + j4_cap.install_acc in S-cap-T3's toy factory,
+    j4_cap.after_march with S-cap-T3's columns) under all_fires(): the march unchanged; every step captured; on n % 3
+    steps S-cap's pick, on others the fires only; steps off the grid without a fire dropped before labelling"""
+    import test_j4_capt3 as TC3
+    p0, w0, a0 = CAP.pick_cap, CAP.want_every, CAP.after_march
+    n_off, n_on, n_fire_rec, n_fires = 0, 0, 0, 0
+    ref_steps, old_steps = {}, {}
+    for rej, dt in TC3.TSS.MARCHES:                  # S-cap-T3's rule on the same marches: the steps it captures
+        old_steps[(rej, dt)] = sorted(TC3.toy_pair(rej, dt)[2]["BOX"]["caps"])
+    with CN.all_fires():
+        assert CAP.pick_cap is not p0 and CAP.want_every is not w0 and CAP.after_march is not a0
+        for rej, dt in TC3.TSS.MARCHES:
+            base, x, cap, b0, b1 = TC3.toy_pair(rej, dt)
+            ok, why = TC3.TP.same(base, x)
+            assert ok, (rej, dt, why)
+            BOX = cap["BOX"]
+            assert not BOX["err"], BOX["err"]
+            for st, c in BOX["caps"].items():
+                F = [int(p["k"]) for p in c["passes"] if p.get("net_on")]
+                n_fires += len(F)
+                if st % 3 == 0:
+                    assert sorted(c["keep"]) == p0(c), (st, sorted(c["keep"]))
+                    n_on += 1
+                else:
+                    assert sorted(c["keep"]) == sorted(F), (st, sorted(c["keep"]), F)
+                    n_off += 1
+            ref_steps[(rej, dt)] = sorted(BOX["caps"])
+        # after_march on the last march: off-grid steps without a fire dropped, every fire a record
+        d = os.path.join(root, "af_run")
+        os.makedirs(d)
+        nofire_off = [n for n, c in BOX["caps"].items() if n % 3 and not any(p.get("net_on") for p in c["passes"])]
+        want_steps = len(BOX["caps"]) - len(nofire_off)
+        fires = {n: [int(p["k"]) for p in c["passes"] if p.get("net_on")] for n, c in BOX["caps"].items()}
+
+        def present(c):
+            return np.asarray(c["u_last"], np.float64) + 1e-3, dict(method="newton", rule="newton_1e-11_root",
+                                                                    label_ok=True, res_over_nu=1e-11, cls="M",
+                                                                    log={"newton": {}})
+
+        def label(c):
+            return CT.label_routes_t3(c, present, lambda c_, u: (None, {}), lambda c_, u: 7e-12, None)
+        with CT.t3_columns():
+            st = CAP.after_march(argparse.Namespace(case="KHr_64", N=215, arm="LIN_ALT_g0.4", child="sc",
+                                                    stencil="A-L1", held_out=False, exit="on", every=3,
+                                                    budget=os.path.join(root, "af_bud"), cap_gb=CN.CAP_GB),
+                                 BOX, cap["ACC"], d, label_fn=label, tight_fn=lambda c_, u: 0.5 * np.asarray(u))
+        assert st["ok"] and st["steps"] == want_steps and BOX["all_fires_dropped"] == len(nofire_off), (st, nofire_off)
+        recs = HI._rcsv(os.path.join(d, "cap", "records.csv"))
+        fr = [r for r in recs if r["kind"] in ("first_fire", "later_fire")]
+        n_fire_rec = len(fr)
+        assert n_fire_rec == sum(len(f) for f in fires.values()) and n_fire_rec > 0
+        assert all(r["kind"] != "plain_after" or int(r["step"]) % 3 == 0 for r in recs)
+        files = sorted(f for f in os.listdir(os.path.join(d, "cap")) if f.endswith(".npz"))
+        assert len(files) == sum(1 for f in fires.values() if f), (len(files), fires)
+        assert any(int(f[4:9]) % 3 for f in files), files
+    assert CAP.pick_cap is p0 and CAP.want_every is w0 and CAP.after_march is a0, "not restored"
+    for key, new in ref_steps.items():               # every step the old rule captured is captured; plus the others
+        assert [n for n in new if n % 3 == 0] == old_steps[key], (key, new, old_steps[key])
+        assert len(new) > len(old_steps[key]) and all(n % 3 == 0 for n in old_steps[key]), (key, new)
+    assert n_off > 0 and n_on > 0
+    print("ok (8) every fire on every step through the real writers (S-cap-T3's toy, %d marches): the march unchanged "
+          "(bit for bit); %d grid steps with S-cap's pick, %d other steps with their fires only; after_march: %d fire "
+          "records == every fire of the last march, plain-after only on n %% 3 == 0, steps without a fire off the grid "
+          "dropped (%d); j4_cap restored" % (len(TC3.TSS.MARCHES), n_on, n_off, n_fire_rec, len(nofire_off)))
+
+
+# ------------------------------------------------------------------------------------------------ (9) ledger on resume
+def test_ledger_resume(root):
+    """a rerun of an interrupted run never counts its bytes twice: claims made by the REAL ledger writer (j4_cap.claim);
+    the child's drop_stale_claims removes only the dead earlier attempt of the same run; the segment-start
+    reconcile_ledger removes every unfinished claim and keeps the finished ones"""
+    import hl_driver as D
+    H = os.path.join(root, "led_arm")
+    os.makedirs(os.path.join(H, "done"))
+    led = os.path.join(H, "done", "bytes_ledger.json")
+    base = os.path.join(H, "runs", CN.TAG_NET)
+
+    def rd(att, c, N):
+        d = D.run_folder(os.path.join(base, att), HI.ARM, c, N)
+        os.makedirs(os.path.join(d, "cap"), exist_ok=True)
+        return d
+    dead = rd("a1_0_1", "KHr_64", 192)               # interrupted after its claim (no cap_stat.json)
+    sib = rd("a1_0_2", "KHr_64", 203)                # another run, in flight (no cap_stat.json yet)
+    fin = rd("a1_0_3", "TGVk0p2_64", 147)            # finished
+    HI.J.wjson(os.path.join(fin, "cap", "cap_stat.json"), dict(ok=True))
+    for d, b in ((dead, 40e9), (sib, 30e9), (fin, 10e9)):
+        assert CAP.claim(led, os.path.realpath(d), b, CN.CAP_GB)[0]
+    new = rd("a2_1_9", "KHr_64", 192)                # the rerun of the dead run
+    a = argparse.Namespace(out_root=os.path.join(base, "a2_1_9"), case="KHr_64", N=192, max_steps=None,
+                           budget=os.path.join(H, "done"))
+    gone = CN.stale_before_run(a)
+    assert [g[0] for g in gone] == [os.path.realpath(dead)], gone
+    keys = set(HI.J.rjson(led))
+    assert keys == {os.path.realpath(sib), os.path.realpath(fin)}, keys
+    ok, tot = CAP.claim(led, os.path.realpath(new), 40e9, CN.CAP_GB)
+    assert ok and abs(tot - 80e9) < 1, (ok, tot)      # without the removal: 120 GB > 90 GB, refused
+    rec = CN.reconcile_ledger(H)
+    assert {x["key"] for x in rec["removed"]} == {os.path.realpath(sib), os.path.realpath(new)}, rec
+    assert set(HI.J.rjson(led)) == {os.path.realpath(fin)} and rec["kept"] == 1
+    assert HI.J.rjson(os.path.join(H, "done", "ledger_reconcile.json"))[-1]["removed"]
+    assert all(os.path.isdir(os.path.join(d, "cap")) for d in (dead, sib, new)), "a folder was deleted"
+    print("ok (9) resume and the byte ledger (j4_cap.claim's real file): the rerun's child removes only the dead earlier "
+          "attempt of its own run (40 GB), keeps a sibling in flight and a finished run; its claim then fits (80 of %.0f "
+          "GB; 120 GB without the removal); the segment start removes every unfinished claim, keeps the finished one; "
+          "nothing deleted on disk" % CN.CAP_GB)
+
+
+# ------------------------------------------------------------------------------------------------ (10) requeue (bash)
+def test_requeue(root):
+    """the slurm's own trap block (stop_requeue + the two traps, read from j4_capboth.slurm) under bash: USR1 arriving
+    while the job waits on the two drivers stops both drivers (their PIDs) and calls scontrol requeue <job id>, exit 0;
+    the #SBATCH lines ask for the signal (B:USR1@600) and the requeue"""
+    import signal
+    import time as _t
+    sb = os.path.join(CODE, "j4_capboth.slurm")
+    L = lines(sb)
+    assert "#SBATCH --requeue" in L and "#SBATCH --signal=B:USR1@600" in L
+    i = next(k for k, ln in enumerate(L) if ln.startswith("CH1=\"\"; CH2=\"\""))
+    block = L[i:i + 6]
+    assert block[1].startswith("stop_requeue()") and "scontrol requeue $SLURM_JOB_ID" in block[3]
+    assert block[4] == "trap 'stop_requeue USR1' USR1" and block[5] == "trap 'stop_requeue TERM' TERM", block
+    assert any(ln.strip() == "CH1=$!" for ln in L) and any(ln.strip() == "CH2=$!" for ln in L)
+    if not shutil.which("bash"):
+        raise AssertionError("bash is required for test (10)")
+    out = os.path.join(root, "rq")
+    os.makedirs(out)
+    scr = os.path.join(out, "t.sh")
+    with open(scr, "w", newline="\n") as fh:
+        fh.write("SLURM_JOB_ID=4242\nsleep() { :; }\nscontrol() { echo \"scontrol $*\" > %s/scontrol.txt; }\n" % out)
+        fh.write("\n".join(block) + "\n")
+        fh.write("command sleep 300 & CH1=$!\ncommand sleep 300 & CH2=$!\necho \"$CH1 $CH2\" > %s/pids\n" % out)
+        fh.write("wait $CH1; wait $CH2\necho reached > %s/after\nexit 7\n" % out)
+    pr = subprocess.Popen(["bash", scr])
+    t0 = _t.time()
+    while not os.path.exists(os.path.join(out, "pids")) and _t.time() - t0 < 30:
+        _t.sleep(0.1)
+    pids = [int(x) for x in open(os.path.join(out, "pids")).read().split()]
+    _t.sleep(0.3)
+    os.kill(pr.pid, signal.SIGUSR1)
+    rc = pr.wait(timeout=60)
+    _t.sleep(0.3)
+    alive = []
+    for p in pids:
+        try:
+            os.kill(p, 0)
+            st = open("/proc/%d/stat" % p).read().split()[2] if os.path.exists("/proc/%d/stat" % p) else "?"
+            if st != "Z":
+                alive.append(p)
+        except OSError:
+            pass
+    sc = open(os.path.join(out, "scontrol.txt")).read().strip() if os.path.exists(os.path.join(out, "scontrol.txt")) else None
+    assert rc == 0 and sc == "scontrol requeue 4242" and not alive and not os.path.exists(os.path.join(out, "after")), (
+        rc, sc, alive)
+    print("ok (10) requeue: the slurm's trap block under bash: USR1 during the wait on both drivers -> both stopped, "
+          "'scontrol requeue <job>' called, exit 0; #SBATCH --requeue and --signal=B:USR1@600 present")
 
 
 def main():
@@ -517,6 +749,10 @@ def main():
         test_snet_files(root)
         test_slurm(root)
         test_pack()
+        test_estimate_a3()
+        test_all_fires(root)
+        test_ledger_resume(root)
+        test_requeue(root)
         assert "jax" not in sys.modules
         d, dp = test_real_record(root)
         test_writer(root, d, dp)

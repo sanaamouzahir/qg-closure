@@ -3,28 +3,35 @@
 #SBATCH --gres=gpu:l40s:1
 #SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512
 #SBATCH -c 16
-#SBATCH --mem=160G
-#SBATCH --time=05:30:00
+#SBATCH --mem=240G
+#SBATCH --time=06:00:00
 #SBATCH --requeue
 #SBATCH --signal=B:USR1@600
 #SBATCH -J j4_capboth
 #SBATCH --open-mode=append
 # j4_capboth.slurm -- in-loop data generation, BOTH arms in one job, side by side on one L40S (Sanaa's direct orders,
-# 2 Dec 2026 17:45 / 17:50 / 18:05: "add the network arm", "both arms as one job", "when we are running herm, we keep two
-# arms, one with the linear map update, and the other one with the network update").  New file; no existing file edited.
-#   arm 1  A-L1 under T3 = S-cap-T3 exactly: j4_capt3.py all (unchanged, the same arguments as j4_capt3.slurm), its
-#          guards and unit-test line copied verbatim from j4_capt3.slurm; writes only $NIGHT/cap_t3.
-#   arm 2  NET-LS (S-net's network: R-1 + MLP 70-32-32-5, L_log, seed 2, sha256 2b0038c8...) under T3 = j4_capnet.py all,
-#          the same capture / labels / checks; check 1 against S-net's NETT3 runs ($NIGHT/snet_2); writes only $NIGHT/cap_net.
-# Order: guards (both arms); disk rule F - 64 >= 20 (two 32 GB caps); unit tests (each arm's marker); the two smokes AT
-# ONCE (arm 1: j4_capt3 --smoke-only; arm 2: memory gate + smoke); the network fire timed ALONE on the card (S-net's
-# time step); the packing (j4_capnet.py pack: per-arm caps from each smoke's peak, 3 + 2 processes, <= 0.9 card, exit 6);
-# the runs of both arms AT ONCE (two drivers, each its own cs.run_dag, resumable on its own); walls (shared-GPU flag).
-# Each arm keeps its own DONE: one arm failing never stops or removes the other's runs or data; the job's rc is the
-# larger of the two.  USR1 600 s before the limit or TERM (preemption) -> both drivers stopped + requeue.
-# Time limit 5:30 h: parallel estimate about 3.4 h (smokes about 0.5 h; arm 2's 7 runs on 2 slots about 3 h, arm 1's 9
-# on 3 slots about 2.2 h: KHr 9.5 + 40 min labels, TGV 11 + 10, KHk 14 + 45, per S-stop's A3 walls 357-557 s x 1.5
-# for sharing) x 1.5.
+# 2 Dec 2026 17:45 / 17:50 / 18:05: "add the network arm", "both arms as one job", "two arms, one with the linear map
+# update, and the other one with the network update"; 18:45 GO: (a) every fire on every step, (b) a byte cap per arm (90 GB, ruling 19:15), (c) the
+# relaxed label rule kept).  New file; no existing file edited.  Both arms through j4_capnet.py, identically:
+#   arm al1  A-L1 under T3 (S-cap-T3's child j4_capt3.run_child; its guards and unit-test line copied verbatim from
+#            j4_capt3.slurm) + S-cap-T3's two HERM runs; check 1 vs S-stop's A3; writes only $NIGHT/cap_t3.
+#   arm net  NET-LS (S-net's network: R-1 + MLP 70-32-32-5, L_log, seed 2, sha256 2b0038c8...) under T3, installed as
+#            S-net installs it; check 1 vs S-net's NETT3 runs ($NIGHT/snet_2); writes only $NIGHT/cap_net.
+#   capture  every fire of every step's first full attempt + the plain pass after the first fire on n % 3 == 0 steps;
+#            labels with u* (S-cap-T3's route + rule a): Newton's last iterate within 1e-10); --cap-gb 90 per arm.
+# Order: guards (both arms); disk rule F - 180 >= 20 (two 90 GB caps); unit tests (each arm's marker); the two smokes AT
+# ONCE (net also S-net's memory gate); the network fire timed ALONE on the card (S-net's time step); the packing
+# (j4_capnet.py pack: per-arm caps from each smoke's peak, 2 + 2 processes, <= 0.9 card, exit 6); both arms' runs AT
+# ONCE (two drivers, each its own cs.run_dag, done markers and DONE); walls (shared-GPU flag).  One arm failing never
+# stops or removes the other's runs or data; the job's rc is the larger of the two.  USR1 600 s before the limit or TERM
+# (preemption) -> both drivers stopped + requeue; a finished run is never rerun, an interrupted one restarts.
+# Host memory 240G: v2_rec holds about 220 MB per captured step until the march ends (FROM_LANE_067 b) -> up to about
+# 47 GB per capture child when every step is captured (KHk0p0336_64 N 192: 189 steps, 360 fires); 4 children + HERM.
+# Time limit 6:00 h = mit_normal_gpu's maximum, BELOW the estimate x 1.5 (about 7.5 h): the requeue resumes the rest.
+# Estimate about 5.0 h: labels 1,249 steps per arm (the steps of the seven reference runs; all but one fire) x 21 s (the
+# median measured wall of a 20-iteration Newton label, S-record job 31100163, KHr_64 N 215: 15.5-36.5 s) = 7.3 h per
+# arm; marches 2,963 s per arm (S-stop A3's walls) x 1.5 for sharing = 1.2 h; HERM 126 labelled steps 0.7 h + 0.3 h;
+# 18.1 run-hours on 4 slots = 4.5 h; tests and smokes 0.5 h.  Worst case (36 s per label) about 7.8 h.
 # Reads in place (never written): $NIGHT/sstop, $NIGHT/${J2_SUB:-j2r2}, $NIGHT/j4a/cf/W/A-L1.npz, $NIGHT/af, $NIGHT/lin,
 # $NIGHT/snet_2, $NIGHT/nn_ool_4/train/LS_s2/params_final.pkl, $NIGHT/d1 (one record, unit test), the staged inputs.
 # Env: NIGHT, S5_CODE_ROOT, HN_TREE, CAPT3_DISK_F (free GB of the quota file, read right before submission); optional
@@ -32,9 +39,9 @@
 set -u
 echo "== j4_capboth START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0} partition ${SLURM_JOB_PARTITION:-none}"
 : "${NIGHT:?}" "${S5_CODE_ROOT:?}" "${HN_TREE:?}" "${CAPT3_DISK_F:?}"
-BOTHRULE=$(awk -v f="$CAPT3_DISK_F" 'BEGIN { x = f - 64; printf "%.1f", x; exit !(x >= 20) }') \
-  || { echo "== STOP: disk rule (both arms): F $CAPT3_DISK_F - 64 = $BOTHRULE < 20 GB"; exit 2; }
-echo "== disk rule at submission (both arms): F $CAPT3_DISK_F GB - 64 GB = $BOTHRULE GB >= 20"
+BOTHRULE=$(awk -v f="$CAPT3_DISK_F" 'BEGIN { x = f - 180; printf "%.1f", x; exit !(x >= 20) }') \
+  || { echo "== STOP: disk rule (both arms, 90 GB each): F $CAPT3_DISK_F - 180 = $BOTHRULE < 20 GB"; exit 2; }
+echo "== disk rule at submission (both arms, 90 GB each): F $CAPT3_DISK_F GB - 180 GB = $BOTHRULE GB >= 20"
 CAPRULE=$(awk -v f="$CAPT3_DISK_F" 'BEGIN { x = f - 32; printf "%.1f", x; exit !(x >= 20) }') \
   || { echo "== STOP: disk rule: F $CAPT3_DISK_F - 32 = $CAPRULE < 20 GB"; exit 2; }
 echo "== disk rule at submission: F $CAPT3_DISK_F GB - 32 GB = $CAPRULE GB >= 20 (quota file now: $(grep -i scratch /home/sanaamz/orcd/.quota 2>/dev/null | head -1))"
@@ -150,9 +157,9 @@ MONP=$!
 ENV1="HN_SUB=cap_t3 IL_DATA_ROOT=$H/il_data JAX_COMPILATION_CACHE_DIR=$H/jax_cache"
 ENV2="HN_SUB=cap_net IL_DATA_ROOT=$H2/il_data JAX_COMPILATION_CACHE_DIR=$H2/jax_cache"
 # 1) the two smokes at once (each arm: guards, estimate, smoke; arm 2 also the memory gate)
-env $ENV1 $PY -B $T/j4_capt3.py all --night $NIGHT --sstop sstop --j2 ${J2_SUB:-j2r2} --cf $CF --cpus ${SLURM_CPUS_PER_TASK:-16} --smoke-only >> $H/log/j4_capt3.log 2>&1 &
+env $ENV1 $PY -B $T/j4_capnet.py all --which al1 --night $NIGHT --sstop sstop --j2 ${J2_SUB:-j2r2} --cf $CF --smoke-only >> $H/log/j4_capnet_al1.log 2>&1 &
 CH1=$!
-env $ENV2 $PY -B $T/j4_capnet.py all --night $NIGHT --smoke-only >> $H2/log/j4_capnet.log 2>&1 &
+env $ENV2 $PY -B $T/j4_capnet.py all --which net --night $NIGHT --j2 ${J2_SUB:-j2r2} --smoke-only >> $H2/log/j4_capnet.log 2>&1 &
 CH2=$!
 wait $CH1; rs1=$?; wait $CH2; rs2=$?; CH1=""; CH2=""
 echo "== smokes: arm 1 (A-L1, cap_t3) rc $rs1; arm 2 (NET-LS, cap_net) rc $rs2 $(date)"
@@ -171,11 +178,11 @@ r1=$rs1; r2=$rs2
 if [ $prc != 0 ]; then echo "== STOP: the packing refused (rc $prc): no run started"; N1=0; N2=0
   [ -e $H/done/DONE ] || r1=6; [ -e $H2/done/DONE ] || r2=6; fi
 if [ $rs1 = 0 ] && [ "${N1:-0}" -gt 0 ]; then
-  env $ENV1 $PY -B $T/j4_capt3.py all --night $NIGHT --sstop sstop --j2 ${J2_SUB:-j2r2} --cf $CF --cpus $N1 >> $H/log/j4_capt3.log 2>&1 &
+  env $ENV1 $PY -B $T/j4_capnet.py all --which al1 --night $NIGHT --sstop sstop --j2 ${J2_SUB:-j2r2} --cf $CF --cpus $N1 >> $H/log/j4_capnet_al1.log 2>&1 &
   CH1=$!
 fi
 if [ $rs2 = 0 ] && [ "${N2:-0}" -gt 0 ]; then
-  env $ENV2 $PY -B $T/j4_capnet.py all --night $NIGHT --cpus $N2 >> $H2/log/j4_capnet.log 2>&1 &
+  env $ENV2 $PY -B $T/j4_capnet.py all --which net --night $NIGHT --j2 ${J2_SUB:-j2r2} --cpus $N2 >> $H2/log/j4_capnet.log 2>&1 &
   CH2=$!
 fi
 [ -n "$CH1" ] && { wait $CH1; r1=$?; }
@@ -185,6 +192,6 @@ CH1=""; CH2=""
 [ -e $H2/done/DONE ] && r2=0
 $PY -B $T/j4_capnet.py walls --night $NIGHT >> $H2/log/j4_capnet.log 2>&1
 kill $MONP 2>/dev/null
-tail -12 $H/log/j4_capt3.log; tail -12 $H2/log/j4_capnet.log
+tail -12 $H/log/j4_capnet_al1.log; tail -12 $H2/log/j4_capnet.log
 echo "== j4_capboth: arm 1 (A-L1 T3, cap_t3) rc $r1 DONE $([ -e $H/done/DONE ] && echo yes || echo no); arm 2 (NET-LS T3, cap_net) rc $r2 DONE $([ -e $H2/done/DONE ] && echo yes || echo no) $(date)"
 exit $(( r1 > r2 ? r1 : r2 ))
