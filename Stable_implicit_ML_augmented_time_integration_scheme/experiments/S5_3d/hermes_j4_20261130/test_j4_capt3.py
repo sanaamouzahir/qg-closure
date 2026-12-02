@@ -18,6 +18,10 @@ j4_sc / j4_ss / j4_cap modules and the numpy toy problem of integrators/tests (n
      missing references stop (exit 2); the child's arguments parse; wrong stencil / variant refused
  (5) the estimate on the laptop copy of S-stop A3's passes.csv of KHk0p0336_64 N 192, when present (record only
      otherwise)
+ (6) the gate inputs as the production writers wrote them: S-stop's own folder ($NIGHT/sstop in the job, required when
+     its DONE exists; else the laptop copy): sstop_guard on the real ss_table.csv, ref_dir on the seven A3 runs, the T3
+     gate on each real sstop_variant.json (j4_ss.run_child's file; spoiled copies fail), the estimate on the seven real
+     passes.csv (records per rung, 30.84 GB)
     python -B test_j4_capt3.py"""
 import argparse
 import glob
@@ -359,6 +363,49 @@ def test_estimate():
           "fired, records 185 (first fires 62, plain after 62, later fires 61), %.2f GB" % r["gb"])
 
 
+# ------------------------------------------------------------------------------------------------ (6) real files
+# the gate inputs as the production writers wrote them (no hand-made fixture): S-stop's own folder -- report/ss_table.csv
+# (j4_ss tables), each A3 run's sstop_variant.json (j4_ss.run_child), passes.csv and hl_records/runs.csv (the solver).
+# In the job: $NIGHT/sstop (ORCD, required when its DONE exists).  On the laptop: the sha-equal copy pulled 2 Dec 2026.
+SSTOP_COPY = ["/mnt/c/Users/mouza/Downloads/HERMES_ScapT3_submit_20261202/sstop",
+              r"C:\Users\mouza\Downloads\HERMES_ScapT3_submit_20261202\sstop"]
+A3_RECORDS = {("KHr_64", 192): 167, ("KHr_64", 203): 164, ("KHr_64", 215): 157, ("TGVk0p2_64", 147): 134,
+              ("TGVk0p2_64", 156): 125, ("TGVk0p2_64", 165): 116, ("KHk0p0336_64", 192): 185}
+
+
+def test_real_files():
+    night = os.environ.get("NIGHT") or ""
+    src = os.path.join(night, "sstop") if night and os.path.exists(os.path.join(night, "sstop", "done", "DONE")) else None
+    src = src or next((p for p in SSTOP_COPY if os.path.exists(os.path.join(p, "done", "DONE"))), None)
+    if src is None:
+        print("ok (6) SKIPPED (record only): neither NIGHT/sstop nor the laptop copy of S-stop's folder is at hand")
+        return
+    a = ns(night or "/nonexistent_night", sstop=os.path.abspath(src))
+    g = CT.sstop_guard(a)                                 # the real ss_table.csv: sha256 prefix, A3 rows ok, theta_added 0
+    assert g["sha256"].startswith(CT.SS_TABLE_SHA_PREFIX), g
+    paths = []
+    for c, N in CT.CAP_RUNGS:
+        r = CT.ref_dir(a, c, N)
+        assert r and os.path.exists(os.path.join(r, "passes.csv")), (c, N, r)
+        assert os.sep + "N%04d" % N in r and os.sep + c + os.sep in r, (c, N, r)
+        ss = CT.J.rjson(os.path.join(r, "sstop_variant.json"), {}) or {}
+        ok, why = CT.t3_ok(ss)                            # the T3 gate on the file j4_ss.run_child wrote
+        assert ok, (c, N, why)
+        for bad in (dict(variant="T1"), dict(violations=1), dict(gate_open_after_fire=1),
+                    dict(counts=dict(ss["counts"], theta_added=1)), dict(cross_check=dict(ss["cross_check"], ok=False))):
+            assert not CT.t3_ok(dict(ss, **bad))[0], (c, N, bad)
+        assert not CT.t3_ok(ss, need_check=True)[0]       # S-stop's full runs ran without --check
+        assert int(ss["after_fire_logged"]) >= 1 and CT.t3_ok(ss, need_after_fire=True)[0]
+        paths.append((c, N, os.path.join(r, "passes.csv")))
+    est = CT.estimate_rows(paths)
+    got = {(x["case"], x["N"]): x["records"] for x in est["rows"]}
+    assert got == A3_RECORDS, got
+    assert est["ok"] and abs(est["total_gb"] - 30.839) < 0.002, (est["total_gb"], est["smoke_gb_max"])
+    print("ok (6) real files (%s): ss_table.csv passes sstop_guard; the seven A3 runs resolve by ref_dir, their "
+          "sstop_variant.json pass the T3 gate (and fail it when one field is spoiled); estimate %d records, %.2f GB "
+          "(+ smoke <= %.2f), under %.0f GB" % (src, sum(got.values()), est["total_gb"], est["smoke_gb_max"], CT.CAP_GB))
+
+
 def main():
     root = tempfile.mkdtemp(prefix="j4capt3_test_")
     try:
@@ -367,6 +414,7 @@ def main():
         test_after_march(root)
         test_plan(root)
         test_estimate()
+        test_real_files()
         assert "jax" not in sys.modules, "jax imported"
         print("ALL OK")
     finally:

@@ -78,11 +78,13 @@ LAST_TOL, LAST_MAXIT = 1e-10, 20                         # TO_LANE_053 s5 a: one
 RULE_LAST = "newton_maxit20_last_1e-10"
 PROBE_TIGHTER, PROBE_RTOL = 10.0, 1e-11                  # TO_LANE_053 s5 d: inner solves 10x tighter (log only)
 # ORCD-only values (TO FILL; nothing in the job depends on them, the job computes its own estimate and refuses):
-ORCD_TO_FILL = dict(
-    a3_run_wall_s=None,        # S-stop A3's wall per rung (the last field of NIGHT/sstop/done/A3_..._<case>_N<N>.rc):
-                               # confirms the 3 h limit of j4_capt3.slurm (raise to 3.5 h if a KHr / TGV run > 15 min)
-    a3_bytes_gb=None,          # 'j4_capt3.py estimate' on S-stop A3's seven passes.csv (laptop copies): the exact bytes
-    disk_free_gb=None)         # CAPT3_DISK_F: free GB of /home/sanaamz/orcd/.quota right before sbatch (launch value)
+ORCD_TO_FILL = dict(           # filled 2 Dec 2026 from ORCD (nothing in the job depends on them; recorded only)
+    a3_run_wall_s={"KHr_64 N 192": 357, "KHr_64 N 203": 372, "KHr_64 N 215": 381, "TGVk0p2_64 N 147": 452,
+                   "TGVk0p2_64 N 156": 427, "TGVk0p2_64 N 165": 417, "KHk0p0336_64 N 192": 557},
+                               # the last field of NIGHT/sstop/done/A3_..._<case>_N<N>.rc; all < 15 min
+    a3_bytes_gb=30.839,        # 'estimate' on S-stop A3's seven passes.csv (all labelled; + smoke <= 0.439): 1,048
+                               # records, under the 32 GB cap (test 6 asserts it on the real files)
+    disk_free_gb="launch value CAPT3_DISK_F (free GB of the quota file right before sbatch; echoed in the slurm log)")
 
 
 def say(m):
