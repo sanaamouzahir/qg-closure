@@ -22,6 +22,11 @@ merged index, J4a's A-L1 made by j4_cf's own fit).  Tiny, CPU only; jax (x64, CP
      verbatim in bash, refuses an existing non-empty folder that is not this job's (exit 2, nothing written), accepts a
      new or empty folder (writes done/JOB_ID) and the same job's requeue
      (NN_SUB is cleared for tests (1)-(6), so the slurm's exported NN_SUB does not move their folders)
+ (8) the batch is gathered OUTSIDE the compiled step (2 Dec 2026; job 31272221 ran out of GPU memory on its first step,
+     XLA asking for one full float32 copy of the cache inside jit_step_fn, FROM_LANE_087): on a toy cache of 37 records
+     the lowered step's inputs (args_info) and its jaxpr's input variables have no array with leading size 37, and
+     train_one passes batch_of(dev, idx), not dev["X"]; 2 training steps on the toy cache, all four arms, give the same
+     losses and parameters as the old step (cache passed in, DX[idx] inside the jit), bitwise
     python -B test_j4_nn.py"""
 import json
 import os
@@ -404,6 +409,86 @@ def test_out_sub(root):
           "refused (exit 2, nothing written)")
 
 
+# ------------------------------------------------------------------------------------------------ (8)
+def _old_step(loss):
+    """the step of commit 5b3017b5, verbatim (the whole cache passed in, the batch gathered inside the jit)"""
+    import jax
+    import jax.numpy as jnp
+    tm = jax.tree_util.tree_map
+    B1, B2, EPS = NN.B1, NN.B2, NN.EPS
+
+    @jax.jit
+    def step_fn(P, m, v, t, lr, idx, DX, DT, DOM, DKQ):
+        X, T, om, kq = DX[idx], DT[idx], DOM[idx], DKQ[idx]
+        L, gr = jax.value_and_grad(loss)(P, X, T, om, kq)
+        m = tm(lambda a_, b_: B1 * a_ + (1 - B1) * b_, m, gr)
+        v = tm(lambda a_, b_: B2 * a_ + (1 - B2) * b_ * b_, v, gr)
+        P = tm(lambda p_, a_, b_: p_ - (lr * (a_ / (1 - B1 ** t)) / (jnp.sqrt(b_ / (1 - B2 ** t)) + EPS)).astype(p_.dtype),
+               P, m, v)
+        return P, m, v, L
+    return step_fn
+
+
+def test_batch_outside_jit():
+    import inspect
+    import jax
+    import jax.numpy as jnp
+    R, n = 37, 50                                   # 37: no parameter or batch dimension has this size
+    rng = np.random.default_rng(11)
+    dev = dict(X=jnp.asarray(rng.normal(size=(R, n, NN.NFEAT)).astype(np.float32)),
+               T=jnp.asarray(rng.normal(size=(R, n, 5))), om=jnp.asarray(rng.uniform(0.5, 2.0, size=(R, 5))),
+               kq=jnp.asarray(rng.uniform(0.5, 2.0, size=R)))
+    Wl = rng.normal(size=(5, NN.NFEAT)) * 0.1
+    tm = jax.tree_util.tree_map
+    # (a) the compiled step's inputs are batch-sized
+    _, loss = NN.make_fns(True, Wl, "lsq")
+    st = NN.make_step(loss)
+    P = [(jnp.asarray(W), jnp.asarray(b)) for W, b in NN.init_params(0)]
+    idx = jnp.asarray(np.arange(NN.BATCH) % R)
+    args = (P, tm(jnp.zeros_like, P), tm(jnp.zeros_like, P), 1.0, NN.LR0) + tuple(NN.batch_of(dev, idx))
+    shapes = [tuple(getattr(x, "shape", ())) for x in jax.tree_util.tree_leaves(st.lower(*args).args_info)]
+    shapes += [tuple(v.aval.shape) for v in jax.make_jaxpr(st)(*args).jaxpr.invars]
+    big = [s_ for s_ in shapes if s_ and s_[0] == R]
+    assert not big, "the compiled step takes cache-sized inputs: %s" % big
+    assert max(s_[0] for s_ in shapes if s_) <= max(NN.BATCH, NN.NFEAT, max(NN.WIDTHS)), shapes
+    src = inspect.getsource(NN.train_one)
+    assert "*batch_of(dev, idx)" in src and 'dev["X"], dev["T"]' not in src and "DX[idx]" not in src
+    # the old step does take the cache (the check above would have caught it)
+    old_args = args[:5] + (idx, dev["X"], dev["T"], dev["om"], dev["kq"])
+    old_shapes = [tuple(getattr(x, "shape", ())) for x in
+                  jax.tree_util.tree_leaves(_old_step(loss).lower(*old_args).args_info)]
+    assert any(s_ and s_[0] == R for s_ in old_shapes)
+    # (b) 2 steps, all four arms: new == old, bitwise (same rng draws, same rows, same arithmetic)
+    for skip in (False, True):
+        for kind in ("lsq", "log"):
+            _, loss = NN.make_fns(skip, Wl, kind)
+            new, old = NN.make_step(loss), _old_step(loss)
+            res = []
+            for which in ("new", "old"):
+                P = [(jnp.asarray(W), jnp.asarray(b)) for W, b in NN.init_params(1)]
+                if not skip:                         # a non-zero last layer so the step changes every layer
+                    P[-1] = (P[-1][0] + 0.01, P[-1][1])
+                m, v = tm(jnp.zeros_like, P), tm(jnp.zeros_like, P)
+                r_ = np.random.default_rng([1, 20261201, 7])
+                Ls = []
+                for step in range(2):
+                    ix = jnp.asarray(r_.integers(0, R, size=NN.BATCH))
+                    lr = NN.lr_at(step, 2)
+                    if which == "new":
+                        P, m, v, L = new(P, m, v, float(step + 1), lr, *NN.batch_of(dev, ix))
+                    else:
+                        P, m, v, L = old(P, m, v, float(step + 1), lr, ix, dev["X"], dev["T"], dev["om"], dev["kq"])
+                    Ls.append(float(L))
+                res.append((Ls, [np.asarray(x) for x in jax.tree_util.tree_leaves(P)]))
+            (Ln, Pn), (Lo, Po) = res
+            assert Ln == Lo, (skip, kind, Ln, Lo)
+            assert all(np.array_equal(a_, b_) for a_, b_ in zip(Pn, Po)), (skip, kind)
+            assert Ln[0] != Ln[1]
+    print("ok (8) batch gathered outside the compiled step: its inputs (args_info, jaxpr) have no leading size %d "
+          "(the toy cache; the old step's do), train_one passes batch_of(dev, idx); 2 steps on the toy cache, NP / NS / "
+          "LP / LS: losses and parameters == the old step, bitwise" % R)
+
+
 def main():
     root = tempfile.mkdtemp(prefix="j4nn_test_")
     sub_env = os.environ.pop("NN_SUB", None)        # tests (1)-(6) use the default folder whatever the slurm exports
@@ -415,6 +500,7 @@ def main():
         test_resume(root, night)
         test_llog(root, night)
         test_out_sub(root)
+        test_batch_outside_jit()
         print("ALL OK")
     finally:
         if sub_env is not None:

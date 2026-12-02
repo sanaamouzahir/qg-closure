@@ -420,6 +420,34 @@ def _sha_params(P):
     return h.hexdigest()
 
 
+def batch_of(dev, idx):
+    """the batch rows of the device cache, gathered OUTSIDE the compiled step -> (X, T, om, kq), leading size len(idx).
+    Why (2 Dec 2026): job 31272221 (FROM_LANE_087) ran out of GPU memory on its first training step.  The step then
+    took the whole cache as jitted arguments and gathered DX[idx] inside the jit; XLA asked for 17,539,200,000 bytes
+    (log/j4_nn.log: 'trying to allocate 16.33GiB (rounded to 17539200000)', executable jit_step_fn) = 3132 x 20000 x 70
+    x 4, one full float32 copy of the feature cache, on an L40S already holding the cache.  Here each index is a plain
+    eager gather (no matmul consumer inside the same executable), and the compiled step sees batch-sized arrays only.
+    Same rows, same order, same values as DX[idx] inside the jit (test (8): bitwise on a toy cache)."""
+    return dev["X"][idx], dev["T"][idx], dev["om"][idx], dev["kq"][idx]
+
+
+def make_step(loss):
+    """the compiled Adam step on ONE batch: step_fn(P, m, v, t, lr, X, T, om, kq) -> (P, m, v, L).  Its inputs are the
+    batch arrays of batch_of (8 records), never the cache (job 31272221, FROM_LANE_087; see batch_of)."""
+    jax, jnp = jx()
+    tm = jax.tree_util.tree_map
+
+    @jax.jit
+    def step_fn(P, m, v, t, lr, X, T, om, kq):
+        L, gr = jax.value_and_grad(loss)(P, X, T, om, kq)
+        m = tm(lambda a_, b_: B1 * a_ + (1 - B1) * b_, m, gr)
+        v = tm(lambda a_, b_: B2 * a_ + (1 - B2) * b_ * b_, v, gr)
+        P = tm(lambda p_, a_, b_: p_ - (lr * (a_ / (1 - B1 ** t)) / (jnp.sqrt(b_ / (1 - B2 ** t)) + EPS)).astype(p_.dtype),
+               P, m, v)
+        return P, m, v, L
+    return step_fn
+
+
 def train_one(H, name, dev, W_R1, val, cfg):
     """one training; resumable.  -> 'done' | 'stopped'"""
     jax, jnp = jx()
@@ -432,16 +460,7 @@ def train_one(H, name, dev, W_R1, val, cfg):
     seed = int(name.rsplit("_s", 1)[1])
     y_of, loss = make_fns(skip, W_R1, loss_kind(name))
     tm = jax.tree_util.tree_map
-
-    @jax.jit
-    def step_fn(P, m, v, t, lr, idx, DX, DT, DOM, DKQ):
-        X, T, om, kq = DX[idx], DT[idx], DOM[idx], DKQ[idx]
-        L, gr = jax.value_and_grad(loss)(P, X, T, om, kq)
-        m = tm(lambda a_, b_: B1 * a_ + (1 - B1) * b_, m, gr)
-        v = tm(lambda a_, b_: B2 * a_ + (1 - B2) * b_ * b_, v, gr)
-        P = tm(lambda p_, a_, b_: p_ - (lr * (a_ / (1 - B1 ** t)) / (jnp.sqrt(b_ / (1 - B2 ** t)) + EPS)).astype(p_.dtype),
-               P, m, v)
-        return P, m, v, L
+    step_fn = make_step(loss)
 
     sp = os.path.join(d, "state.pkl")
     if os.path.exists(sp):
@@ -480,7 +499,7 @@ def train_one(H, name, dev, W_R1, val, cfg):
             return "stopped"
         idx = jnp.asarray(rng.integers(0, R, size=BATCH))
         lr = lr_at(step, cfg["steps"])
-        P, m, v, L = step_fn(P, m, v, float(step + 1), lr, idx, dev["X"], dev["T"], dev["om"], dev["kq"])
+        P, m, v, L = step_fn(P, m, v, float(step + 1), lr, *batch_of(dev, idx))
         step += 1
         if step % cfg["log_every"] == 0 or step == 1:
             log.append(dict(step=step, lr=lr, loss=float(L), wall_s=time.time() - t0))
