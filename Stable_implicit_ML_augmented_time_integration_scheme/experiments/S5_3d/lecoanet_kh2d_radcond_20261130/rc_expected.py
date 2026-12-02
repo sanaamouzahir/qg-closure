@@ -11,8 +11,13 @@ per case of the stage (grid x lambda), compares:
   explicit step          setup h_rk3 (0.9 x 2.51 / |lambda_max|)  vs h_rk3_4th_order_stencil   stop if ratio outside [0.5, 1.5]
   heat number            r_cv = dt K / (rho c_v) sum 1/dx^2 of each HERM rung   vs heat_r_cv_scaled          5 %
   acoustic CFL           of each HERM rung at the start state                                  stop if > 0.70
-Writes RUN/checks/expected_check.json; exit 0 all ok, 2 a 'stop' check failed (no run may start).
-    <jax py> -B rc_chain.py entry rc_expected.py --run RUN --cases C1,C2,..."""
+Writes RUN/checks/expected_check.json (or --out); exit 0 all ok, 2 a 'stop' check failed (no run may start).
+ONE LAMBDA PER PROCESS (job 31120412, FROM_LANE_2D_014): make_ctx installs the law K = lambda T^3 / rho process-wide and
+rc_patch's guard refuses a second lambda in the same process (correctly).  So --cases may name one lambda only (a second
+one is refused here, exit 3, before any context is built); rc_job.expected starts one child per case with --out
+RUN/checks/expected/<case>.json and --token, and merge() joins the parts into RUN/checks/expected_check.json with
+verdict 'ok' | 'stop' | 'crash' (a child that did not exit 0 / 2 with its own fresh part is a CRASH, never a T^3 stop).
+    <jax py> -B rc_chain.py entry rc_expected.py --run RUN --cases C [--out PART --token TOK]"""
 import argparse
 import csv
 import hashlib
@@ -111,11 +116,72 @@ def check_case(lab, run, T, np, jnp, LC, LKC, PH, RP):
     return res
 
 
+EXIT_TWO_LAMBDAS = 3
+
+
+def lam_of_label(lab):
+    """the lambda of a case label, from rc_phys' own label table (no jax, no context)"""
+    import rc_phys as RP
+    for N in RP.GRIDS + tuple(int(x) for x in os.environ.get("LK_CHAIN_TEST_GRIDS", "").split(",") if x):
+        for lam in RP.LAMS:
+            if RP.label(N, lam) == lab:
+                return float(lam)
+    raise KeyError("rc_expected: %s is not a radiative case label" % lab)
+
+
+def merge(run, parts, token=None):
+    """parts = [(case, child rc, part json path)] -> RUN/checks/expected_check.json.  A case is a CRASH when its child rc
+    is not 0 / 2, or its part is missing, unreadable, from another attempt (token) or not about that case.  Returns
+    (record, verdict) with verdict 'crash' (any crash), else 'stop' (any stop rule failed), else 'ok'."""
+    sha = hashlib.sha256(open(CSV, "rb").read()).hexdigest()
+    out = dict(csv=CSV, csv_sha256=sha, cases={}, rule=__doc__.split("\n")[0], one_lambda_per_process=True,
+               children={}, crashed={})
+    for lab, rc, p in parts:
+        r = None
+        try:
+            with open(p) as fh:
+                r = json.load(fh)
+        except (OSError, ValueError) as ex:
+            why = "part %s unreadable (%s)" % (p, type(ex).__name__)
+        else:
+            why = None
+            if token is not None and r.get("token") != token:
+                why = "part %s is from another attempt (token %r != %r)" % (p, r.get("token"), token)
+            elif lab not in (r.get("cases") or {}):
+                why = "part %s does not hold case %s" % (p, lab)
+        if rc not in (0, 2):
+            why = "child rc %s%s" % (rc, "; " + why if why else "")
+        out["children"][lab] = dict(rc=rc, part=p, crashed=why is not None)
+        if why is not None:
+            out["crashed"][lab] = why
+            continue
+        out["cases"][lab] = r["cases"][lab]
+    stops = {k: v["stop"] for k, v in out["cases"].items() if v["stop"]}
+    verdict = "crash" if out["crashed"] else ("stop" if stops else "ok")
+    out.update(ok=(verdict == "ok" and all(v.get("ok") for v in out["cases"].values())), stops=stops, stop=bool(stops),
+               verdict=verdict)
+    os.makedirs(os.path.join(run, "checks"), exist_ok=True)
+    p = os.path.join(run, "checks", "expected_check.json")
+    t = p + ".tmp.%d" % os.getpid()
+    with open(t, "w") as fh:
+        json.dump(out, fh, indent=1, default=str)
+    os.replace(t, p)
+    return out, verdict
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", required=True)
     ap.add_argument("--cases", required=True)
+    ap.add_argument("--out", default=None, help="the json written (default RUN/checks/expected_check.json)")
+    ap.add_argument("--token", default=None, help="recorded in the json (rc_job.expected: this attempt's id)")
     a = ap.parse_args(argv)
+    labs = [x for x in a.cases.split(",") if x]
+    lams = sorted(set(lam_of_label(x) for x in labs))
+    if len(lams) > 1:
+        print("rc_expected: REFUSED: cases %s span lambdas %s; the law install is process-wide and rc_patch refuses a "
+              "second lambda (one child per lambda: rc_job.expected)" % (labs, lams), flush=True)
+        return EXIT_TWO_LAMBDAS
     import numpy as np
     import lk_ctx as LC
     import lk_chain as LKC
@@ -125,13 +191,15 @@ def main(argv=None):
     import jax.numpy as jnp
     T = table()
     sha = hashlib.sha256(open(CSV, "rb").read()).hexdigest()
-    out = dict(csv=CSV, csv_sha256=sha, cases={}, rule=__doc__.split("\n")[0])
-    for lab in [x for x in a.cases.split(",") if x]:
+    out = dict(csv=CSV, csv_sha256=sha, cases={}, rule=__doc__.split("\n")[0], token=a.token, pid=os.getpid(),
+               lam=(lams[0] if lams else None))
+    for lab in labs:
         out["cases"][lab] = check_case(lab, a.run, T, np, jnp, LC, LKC, PH, RP)
     stops = {k: v["stop"] for k, v in out["cases"].items() if v["stop"]}
     out.update(ok=all(v.get("ok") for v in out["cases"].values()), stops=stops, stop=bool(stops))
-    os.makedirs(os.path.join(a.run, "checks"), exist_ok=True)
-    with open(os.path.join(a.run, "checks", "expected_check.json"), "w") as fh:
+    dst = a.out or os.path.join(a.run, "checks", "expected_check.json")
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    with open(dst, "w") as fh:
         json.dump(out, fh, indent=1, default=str)
     print("rc_expected: %d cases, all ok %s, stops %s" % (len(out["cases"]), out["ok"], stops), flush=True)
     return 2 if stops else 0

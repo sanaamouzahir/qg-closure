@@ -9,7 +9,8 @@ Phases (RUN/done/phase_<p>.json, resumable):
             smooth flux + 48 h_RK3 warm-up, then rc_legs' ARK4 legs A / B / C, TO_LANE_2D_002; the price-table states
             along leg B, ruling 5) -> samples (already there) ; prices
   expected  rc_expected: the T^3 numbers against ref_2d_T3_expected_values.csv (TO_LANE_2D_001 section 3); a 'stop' check
-            ends the stage before any run
+            ends the stage before any run.  One child process per lambda (the law install is process-wide); exit 2 =
+            a T^3 stop verdict, exit 6 = a child crashed (no verdict) (FROM_LANE_2D_014)
   plan      HERM at the acoustic-CFL rungs (rc_phys.CFL_TARGETS, from each case's own start state; refused above 0.70);
             ARK3 / ARK4 at their existing ladders (lk_job.ark_ladder) + at HERM's four N (ruling 7); RK3 / RK4 only on
             64^2, lambda 0.01 (ruling 3)
@@ -159,17 +160,40 @@ def gate(a, cfg):
     return 0 if g["ok"] else 5
 
 
+EXPECTED_STOP = 2          # a T^3 'stop' rule failed (a verdict)
+EXPECTED_CRASH = 6         # a child crashed / left no fresh part: NO verdict (rc_job.slurm reports it as a crash)
+
+
 def expected(a, cfg):
+    """ONE child process per case (= per lambda; FROM_LANE_2D_014: make_ctx installs the law process-wide and rc_patch
+    refuses a second lambda in one process).  Each child writes RUN/checks/expected/<case>.json with this attempt's
+    token; rc_expected.merge joins them into checks/expected_check.json.  Returns 0 ok, EXPECTED_STOP (2) only for a
+    T^3 stop verdict, EXPECTED_CRASH (6) when any child crashed (rc not 0 / 2, or no fresh part)."""
     LJ.need(a.out, "stage", "build")
+    import rc_expected as RE
     cases = LJ.built_cases(a.out, a)
-    rc = child(a.out, "rc_expected", LJ.entry(os.path.join(HERE, "rc_expected.py"), "--run", a.out, "--cases",
-                                              ",".join(cases)), mf="0.3")
-    r = LJ.rjson(os.path.join(a.out, "checks", "expected_check.json"), {}) or {}
-    ok = rc == 0 and not r.get("stop")
-    say("expected: rc %s, all ok %s, stops %s" % (rc, r.get("ok"), r.get("stops")))
-    if ok:
-        LJ.done_phase(a.out, "expected", dict(ok=True, all_checks_ok=r.get("ok")))
-    return 0 if ok else 2
+    pdir = os.path.join(a.out, "checks", "expected")
+    os.makedirs(pdir, exist_ok=True)
+    token = "%s-%s-%d" % (os.environ.get("SLURM_JOB_ID", "x"), os.environ.get("SLURM_RESTART_COUNT", "0"),
+                          time.time_ns())
+    parts = []
+    for c in cases:
+        p = os.path.join(pdir, c + ".json")
+        rc = child(a.out, "rc_expected_" + c, LJ.entry(os.path.join(HERE, "rc_expected.py"), "--run", a.out, "--cases",
+                                                       c, "--out", p, "--token", token), mf="0.3")
+        say("expected %s: child rc %s" % (c, rc))
+        parts.append((c, rc, p))
+    r, verdict = RE.merge(a.out, parts, token)
+    say("expected: verdict %s, all ok %s, stops %s, crashed %s" % (verdict, r.get("ok"), r.get("stops"),
+                                                                   r.get("crashed")))
+    if verdict == "ok":
+        LJ.done_phase(a.out, "expected", dict(ok=True, all_checks_ok=r.get("ok"), one_lambda_per_process=True))
+        return 0
+    if verdict == "crash":
+        say("expected: CRASH (no T^3 verdict for %s; logs %s)" % (sorted(r["crashed"]),
+                                                                  os.path.join(a.out, "log", "rc_expected_<case>.log")))
+        return EXPECTED_CRASH
+    return EXPECTED_STOP
 
 
 # ------------------------------------------------------------------------------------------------ plan

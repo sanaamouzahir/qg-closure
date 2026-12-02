@@ -16,6 +16,7 @@
 # children stopped, the job requeues itself.  No afterok chains.
 #   gate (rc_valid) -> stage -> build -> expected -> plan -> smoke [RC_SMOKE_ONLY=1 stops here] -> vtable -> runs ->
 #   cmptable -> price -> ratelog -> deliver
+# Exit codes: 2 refused / T^3 stop, 3 GPU / smoke, 4 build, 5 rc_valid, 6 rc_expected crashed (no verdict).
 # RCD, not D: il2_env.sh -> il_env.sh sets D=$S5_CODE_ROOT (job 31093418 died on it, 30 Nov).
 # Env (sbatch --export): RUN (a NEW scratch folder per grid; a smoke-only RUN is continued by the full job), S5_CODE_ROOT
 # (the deployed tree), RC_TREE (its full commit), RC_GRID, RC_CONFIG_SHA256 (sha256 of rc_config.json).
@@ -88,7 +89,17 @@ J=$RCD/rc_job.py
 if ! ok gate;     then step gate $PY -B $J gate $A || stop "rc_valid failed ($RUN/checks/gate.json)" 5; fi
 if ! ok stage;    then JAX_PLATFORMS=cpu step stage $PY -B $J stage $A || stop "stage refused ($RUN/checks/stage.json)" 2; fi
 if ! ok build;    then step build $PY -B $J build $A || stop "a case build FAILED ($RUN/done/build.json)" 4; fi
-if ! ok expected; then step expected $PY -B $J expected $A || stop "a T^3 check stopped the stage ($RUN/checks/expected_check.json)" 2; fi
+# expected: rc_job exit 2 = a T^3 stop verdict (confirmed in the record), anything else non-zero = a CRASH, no verdict
+# (FROM_LANE_2D_014: job 31120412 printed "a T^3 check stopped the stage" for a crashed child)
+if ! ok expected; then step expected $PY -B $J expected $A; erc=$?
+  case $erc in
+    0) ;;
+    2) grep -q '"verdict": "stop"' $RUN/checks/expected_check.json 2>/dev/null &&
+         stop "a T^3 check stopped the stage ($RUN/checks/expected_check.json)" 2
+       stop "expected phase rc 2 but no T^3 stop verdict in $RUN/checks/expected_check.json (refused? see $RUN/log/expected.log)" 6 ;;
+    *) stop "rc_expected CRASHED (expected phase rc $erc): no T^3 verdict; $RUN/log/rc_expected_<case>.log, $RUN/checks/expected_check.json" 6 ;;
+  esac
+fi
 if ! ok plan;     then JAX_PLATFORMS=cpu step plan $PY -B $J plan $A || stop "plan" 2; fi
 if ! ok smoke;    then step smoke $PY -B $J smoke $A || stop "smoke failed ($RUN/done/smoke.json): no runs" 3; fi
 if [ "${RC_SMOKE_ONLY:-0}" = 1 ]; then kill $MONP 2>/dev/null; echo "== SMOKE-ONLY: stopped after the smoke $(date)"; exit 0; fi
