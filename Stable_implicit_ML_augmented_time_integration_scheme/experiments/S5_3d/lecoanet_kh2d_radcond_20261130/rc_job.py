@@ -20,7 +20,8 @@ Phases (RUN/done/phase_<p>.json, resumable):
             OR full_accepted / full_attempts < 0.5 for any lambda (which condition fired is recorded per lambda) ->
             that rung dropped on this grid, a CFL 0.18 rung added, ARK3 / ARK4 tasks added at its N; then the remark-c
             check (leg_a_check, also at the end of plan): HERM's finest N == a reference leg's N (A or A_guard) and an
-            ARK4 task at that N, else STOP; RESTART identity (TO_LANE_2D_004): one HERM run killed after a few steps and rerun ==
+            ARK4 task at that N, else STOP (each leg's N and identity read from its own checkpoint, ref_legs; the plan
+            phase also restores |A_guard - B| at T from the two checkpoints, guard_diff, FROM_LANE_2D_020); RESTART identity (TO_LANE_2D_004): one HERM run killed after a few steps and rerun ==
             the uninterrupted run (ms_ident); RECORDER identity: recorder ON == OFF (ms_ident); LEG identity: an ARK3
             and an ARK4 leg stopped and resumed == uninterrupted, bit for bit (rc_selftest); the field-sample storage
             projection (cap 60 GB in total, TO_LANE_2D_001 section 4)
@@ -256,25 +257,126 @@ def ref_record(out, c):
     return p, (LJ.rjson(p, {}) or {})
 
 
+def ckpt_dir(out, c, scheme, leg):
+    """rc_legs' checkpoint folder of one reference leg: RUN/rc_ref/<case>/<scheme>_<leg> (rc_legs.install_ref)"""
+    return os.path.join(out, "rc_ref", c, "%s_%s" % (scheme, leg))
+
+
+def ref_legs(out, c):
+    """the reference legs of case c FROM THEIR OWN CHECKPOINT FILES (rc_ckpt.save: ckpt.json + ckpt.npz), the artifact
+    rc_legs actually writes.  The reference record (sfc.py) keeps only named keys of rc_legs' output and never holds
+    rc_legs / leg_A_guard (FROM_LANE_2D_020: job 31349861 read rec['rc_legs'], found none, STOP).  From the record only
+    keys sfc writes: window, h_rk3, self_convergence.scheme.  Expected legs = rc_legs.leg_list of the same inputs
+    (setup.json acfl_per_dt, T = window x h_rk3).  Per leg the checkpoint must exist and be COMPLETE and be this leg:
+    key.label / leg / scheme / n / W / dt == expected, k == n, extra.final, sha256(ckpt.npz) == ckpt.json sha256; all legs
+    of a case share key.u0_sha.  Returns (legs {leg: n}, info); any failure -> LegAError (fail loudly; no fallback)."""
+    import rc_legs as RLG
+    rp, ref = ref_record(out, c)
+    why = []
+    sc = ref.get("self_convergence") or {}
+    scheme, W, h = sc.get("scheme"), ref.get("window"), ref.get("h_rk3")
+    su = LJ.rjson(os.path.join(LJ.P(out)["cases"], c, "setup.json"), {}) or {}
+    if not (ref.get("complete") and scheme in ("ark4", "ark3") and W and h):
+        raise LegAError("%s: no complete reference record with self_convergence.scheme / window / h_rk3 (%s)" % (c, rp))
+    if su.get("acfl_per_dt") is None:
+        raise LegAError("%s: no setup.json acfl_per_dt (%s)" % (c, os.path.join(LJ.P(out)["cases"], c, "setup.json")))
+    W = int(W)
+    T = W * float(h)
+    want = RLG.leg_list(RLG.herm_n_min(su, T), RLG.guard_n(su, T), LKC.case_of_label(c)["N"])
+    legs, files, u0s = {}, {}, set()
+    for leg, n in want:
+        d = ckpt_dir(out, c, scheme, leg)
+        pj, pz = os.path.join(d, "ckpt.json"), os.path.join(d, "ckpt.npz")
+        if not (os.path.isfile(pj) and os.path.isfile(pz)):
+            why.append("leg %s (n %d): checkpoint missing (%s)" % (leg, n, d))
+            continue
+        m = LJ.rjson(pj, {}) or {}
+        k = m.get("key") or {}
+        exp = dict(label=c, leg=leg, scheme=scheme, n=int(n), W=W, dt=repr(T / n))
+        diff = {x: (k.get(x), v) for x, v in exp.items() if k.get(x) != v}
+        if diff:
+            why.append("leg %s: checkpoint key != this leg %s (%s)" % (leg, diff, pj))
+            continue
+        if not (int(m.get("k", -1)) == int(n) and (m.get("extra") or {}).get("final")):
+            why.append("leg %s: checkpoint INCOMPLETE (k %s of n %d, final %s; %s)" % (
+                leg, m.get("k"), n, (m.get("extra") or {}).get("final"), pj))
+            continue
+        if LJ.sha(pz) != m.get("sha256"):
+            why.append("leg %s: ckpt.npz sha256 != ckpt.json sha256 (%s)" % (leg, pz))
+            continue
+        legs[leg] = int(k["n"])
+        u0s.add(k.get("u0_sha"))
+        files[leg] = dict(dir=d, k=int(m["k"]), dt=k["dt"], u0_sha=k.get("u0_sha"), npz_sha256=m.get("sha256"))
+    if len(u0s) > 1:
+        why.append("legs start from different states (u0_sha %s)" % sorted(u0s))
+    if why:
+        raise LegAError("%s: %s" % (c, "; ".join(why)))
+    return legs, dict(scheme=scheme, W=W, T=T, record=rp, expected={k: v for k, v in want}, ckpt=files,
+                      source="each leg's own checkpoint (RUN/rc_ref/<case>/<scheme>_<leg>/ckpt.json + .npz)")
+
+
+def guard_diff(out, c):
+    """|A_guard - B| at T (relative L2), restored from the two saved checkpoints (rc_legs computed it in memory, the
+    record dropped it: FROM_LANE_2D_020).  The production norm: ft3d.rel_l2(u_B, u_leg), the call sfc's norms() makes
+    (sfc.py: norms(u4, uo) = rel_l2(u4, uo) with u4 = load(W) = leg B).  Consistency (one independent number): |A - B|
+    from the checkpoints with the same call must equal the record's self_convergence.h2_vs_h4_at_T.rel_l2 (rel 1e-12),
+    else the checkpoints are not the record's arrays -> LegAError."""
+    import numpy as np
+    legs, info = ref_legs(out, c)
+    old = list(sys.path)
+    try:
+        sys.path.insert(0, os.path.join(S5, "fullT_group_meeting_plots_3d", "code"))
+        import ft3d as FT
+    finally:
+        sys.path[:] = old
+
+    def u_of(leg):
+        with np.load(os.path.join(info["ckpt"][leg]["dir"], "ckpt.npz")) as z:
+            return np.array(z["u"])
+    _r, ref = ref_record(out, c)
+    uB = u_of("B")
+    dAB = FT.rel_l2(uB, u_of("A"))
+    rAB = (((ref.get("self_convergence") or {}).get("h2_vs_h4_at_T")) or {}).get("rel_l2")
+    cons = bool(rAB is not None and math.isfinite(dAB) and abs(dAB - float(rAB)) <= 1e-12 * abs(float(rAB)))
+    r = dict(case=c, scheme=info["scheme"], A_vs_B_rel_l2_ckpt=dAB, A_vs_B_rel_l2_record=rAB, consistent=cons,
+             A_guard=None, rule="rel_l2(u_B, u_leg) = |u_B - u_leg|_2 / |u_leg|_2 at T (ft3d.rel_l2, sfc's call order); "
+                                "consistency: |A - B| from the checkpoints == the record's h2_vs_h4_at_T rel_l2")
+    if "A_guard" in legs:
+        r["A_guard"] = dict(n=legs["A_guard"], dt=info["ckpt"]["A_guard"]["dt"],
+                            diff_vs_B_at_T_rel_l2=FT.rel_l2(uB, u_of("A_guard")))
+    if not cons:
+        raise LegAError("%s: |A - B| from the checkpoints %r != the record's %r (%s): the checkpoints are not the "
+                        "record's arrays" % (c, dAB, rAB, info["record"]))
+    return r
+
+
 def leg_a_check(out, plan, guard_ready=False):
     """remark c (TO_LANE_2D_005): leg A = the ARK4 arm at HERM's finest N, BY CONSTRUCTION, after any guard rewrite.
     Per case: HERM's finest N (max of plan.herm.ladder) must equal the n of a reference leg (A, or A_guard after the
-    rate guard) AND an ARK4 rung task at that N must be in plan.tasks.  guard_ready (plan phase): the record must also
-    hold the leg at the guard's rung (rc_phys.guard_rung of the plan's T_window, acfl_per_dt), so a later guard rewrite
-    cannot break the identity.  Any failure -> LegAError naming every case (fail loudly; no fallback)."""
+    rate guard) AND an ARK4 rung task at that N must be in plan.tasks.  guard_ready (plan phase): a leg must also exist
+    at the guard's rung (rc_phys.guard_rung of the plan's T_window, acfl_per_dt), so a later guard rewrite cannot break
+    the identity.  The legs' n come from their own checkpoints (ref_legs), never from the record.  Any failure ->
+    LegAError naming every case (fail loudly; no fallback)."""
     res, bad = {}, []
     for c in sorted(plan["herm"]["ladder"]):
         fin = max(int(n) for n in plan["herm"]["ladder"][c])
-        rp, ref = ref_record(out, c)
-        legs = {k: int(v["n"]) for k, v in (ref.get("rc_legs") or {}).items() if isinstance(v, dict) and "n" in v}
+        try:
+            legs, linfo = ref_legs(out, c)
+            rp = linfo["record"]
+        except LegAError as ex:
+            bad.append(str(ex))
+            res[c] = dict(ok=False, error=str(ex))
+            continue
         match = [k for k in ("A", "A_guard") if legs.get(k) == fin]
         ark4 = [t["id"] for t in plan["tasks"] if t.get("case") == c and t.get("scheme") == "ark4" and
                 t.get("kind") == "rung" and int(t.get("N", -1)) == fin]
         r = dict(herm_finest_N=fin, leg=(match[0] if match else None), leg_N=(legs.get(match[0]) if match else None),
-                 ref_legs=legs, ark4_task=(ark4[0] if ark4 else None), record=rp)
+                 ref_legs=legs, ark4_task=(ark4[0] if ark4 else None), record=rp, legs_from=linfo["source"],
+                 scheme=linfo["scheme"])
         why = []
         if not match:
-            why.append("no reference leg at HERM's finest N %d (legs %s in %s)" % (fin, legs or "none", rp))
+            why.append("no reference leg at HERM's finest N %d (legs %s, from the checkpoints under %s)" % (
+                fin, legs or "none", os.path.join(out, "rc_ref", c)))
         if not ark4:
             why.append("no ARK4 rung task at HERM's finest N %d" % fin)
         if guard_ready:
@@ -382,6 +484,23 @@ def plan_phase(a, cfg):
         LJ.wjson(os.path.join(a.out, "checks", "leg_A.json"), dict(ok=False, phase="plan", error=str(ex)))
         say("plan: STOP: %s" % ex)
         return 2
+    LJ.wjson(os.path.join(a.out, "checks", "leg_A.json"), dict(ok=True, phase="plan", cases=plan["rc"]["leg_A"]))
+    # |A_guard - B| at T from the two checkpoints (FROM_LANE_2D_020: computed by rc_legs, dropped by the record)
+    gd, gbad = {}, []
+    for c in sorted(info):
+        try:
+            gd[c] = guard_diff(a.out, c)
+        except LegAError as ex:
+            gbad.append(str(ex))
+            gd[c] = dict(case=c, consistent=False, error=str(ex))
+    LJ.wjson(os.path.join(a.out, "checks", "leg_A_guard_diff.json"), dict(ok=not gbad, cases=gd))
+    say("plan: |A_guard - B| rel L2 at T (from the checkpoints): %s; |A - B| == record: %s" % (
+        {c: (v.get("A_guard") or {}).get("diff_vs_B_at_T_rel_l2") for c, v in gd.items()},
+        {c: v.get("consistent") for c, v in gd.items()}))
+    if gbad:
+        say("plan: STOP: %s" % " | ".join(gbad))
+        return 2
+    plan["rc"]["leg_A_guard_diff"] = gd
     LJ.wjson(LJ.P(a.out)["plan"], plan)
     rows = []
     for c, v in info.items():
@@ -728,14 +847,30 @@ def deliver(a, cfg):
             if os.path.isfile(s):
                 shutil.copyfile(s, os.path.join(dst, os.path.basename(f)))
         refs = []
-        for c in (LJ.rjson(LJ.P(a.out)["plan"], {}) or {}).get("cases", {}):
-            r = LJ.rjson(os.path.join(LJ.P(a.out)["ref_out"], "json", LJ.CAMP, "reference", c + ".json"), {}) or {}
-            sc = r.get("self_convergence") or {}
-            refs.append(dict(case=c, scheme=sc.get("scheme"), verdict=sc.get("verdict"), p=sc.get("order_at_T"),
-                             p_used=sc.get("p_used"), E=sc.get("richardson_err_h4_at_T"), legs=json.dumps(
-                                 {k: (v or {}).get("n") for k, v in (r.get("rc_legs") or {}).items()})))
+        pl = LJ.rjson(LJ.P(a.out)["plan"], {}) or {}
+        for c in pl.get("cases", {}):
+            refs.append(reference_legs_row(a.out, c, (pl.get("rc") or {}).get("leg_A_guard_diff", {}).get(c)))
         LJ.wcsv(os.path.join(dst, "reference_legs.csv"), refs)
+        bad = [r["case"] for r in refs if r.get("legs_error")]
+        if bad:
+            say("deliver: reference legs FAILED for %s (reference_legs.csv legs_error)" % bad)
+            rc = rc or 7
     return rc
+
+
+def reference_legs_row(out, c, gd=None):
+    """one reference_legs.csv row: the record's self_convergence + the legs' n from their own checkpoints (ref_legs);
+    a missing / incomplete checkpoint -> legs_error filled (deliver returns non-zero), never an empty legs column"""
+    _p, r = ref_record(out, c)
+    sc = r.get("self_convergence") or {}
+    row = dict(case=c, scheme=sc.get("scheme"), verdict=sc.get("verdict"), p=sc.get("order_at_T"),
+               p_used=sc.get("p_used"), E=sc.get("richardson_err_h4_at_T"), legs=None, legs_error=None,
+               A_guard_vs_B_rel_l2=((gd or {}).get("A_guard") or {}).get("diff_vs_B_at_T_rel_l2"))
+    try:
+        row["legs"] = json.dumps(ref_legs(out, c)[0], sort_keys=True)
+    except LegAError as ex:
+        row["legs_error"] = str(ex)
+    return row
 
 
 PHASES = dict(LJ.PHASES, gate=gate, expected=expected, plan=plan_phase, smoke=smoke, runs=runs, ratelog=ratelog,
