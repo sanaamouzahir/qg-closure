@@ -20,14 +20,19 @@
 # from cs.run_dag's done test (a run killed mid-way is rerun from its start in a new attempt folder); USR1 600 s before
 # the limit or TERM (preemption) -> stop the child + requeue.  No dependency on any other job.
 # Reads in place (never written): $NIGHT/nn_ool_4/train/LS_s2/params_final.pkl, $NIGHT/j2r2, $NIGHT/sc, $NIGHT/sstop,
-# $NIGHT/lin, $NIGHT/j4a/cf/W/A-L1.npz (timing reference only), the staged inputs.  Writes only $NIGHT/snet.
-# Env: NIGHT, S5_CODE_ROOT, HN_TREE; optional SMOKE_ONLY=1 (memory gate, smoke, timing, price check; exit).
+# $NIGHT/lin, $NIGHT/j4a/cf/W/A-L1.npz (timing reference only), the staged inputs.  Writes only $NIGHT/$SNET_SUB.
+# Env: NIGHT, S5_CODE_ROOT, HN_TREE; optional SMOKE_ONLY=1 (memory gate, smoke, timing, price check; exit); optional
+# SNET_SUB (2 Dec 2026, j4_nn.slurm's NN_SUB pattern): the output sub-folder, default snet, one plain folder name, so the
+# resubmission after job 31350896 (FROM_LANE_092) writes $NIGHT/snet_2 and leaves the failed $NIGHT/snet untouched.
 set -u
 echo "== j4_sn START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0} partition ${SLURM_JOB_PARTITION:-none}"
 : "${NIGHT:?}" "${S5_CODE_ROOT:?}" "${HN_TREE:?}"
 SMOKE=${SMOKE_ONLY:-}; [ "$SMOKE" = 0 ] && SMOKE=""
-H=$NIGHT/snet
-export HN_SUB=snet
+SNET_SUB=${SNET_SUB:-snet}
+echo "$SNET_SUB" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]*$' || { echo "== STOP: SNET_SUB=$SNET_SUB is not one plain folder name"; exit 2; }
+export SNET_SUB
+H=$NIGHT/$SNET_SUB
+export HN_SUB=$SNET_SUB
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
 T=$S5_CODE_ROOT/experiments/S5_3d/hermes_j4_20261130
 TN=$S5_CODE_ROOT/experiments/S5_3d/hermes_night_20261129

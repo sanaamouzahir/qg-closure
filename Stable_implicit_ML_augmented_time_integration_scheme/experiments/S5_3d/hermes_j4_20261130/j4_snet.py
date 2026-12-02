@@ -41,7 +41,7 @@ ORDER INSIDE THE JOB:
    (the planner's envelope rule: per method and case the lower (eps, C) envelope over the seven rungs, log-log
    interpolation, flat beyond the loosest envelope rung, nothing below the tightest; six targets log-spaced from the
    largest of the methods' smallest eps to the largest eps of any method), sn_status.json.
-Writes only NIGHT/snet: json and csv, plus the copy W/LS_s2_params_final.pkl (written by the slurm).
+Writes only NIGHT/$SNET_SUB (env, default snet; 2 Dec 2026): json and csv, plus the copy W/LS_s2_params_final.pkl (written by the slurm).
     python j4_snet.py all     --night NIGHT [--smoke-only]
     python j4_snet.py memgate|time --night NIGHT                                     (steps, subprocesses on the card)
     python j4_snet.py tables  --night NIGHT
@@ -52,6 +52,7 @@ import csv
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import time
@@ -70,7 +71,10 @@ SX, HI, J, J8, TP = SC.SX, SC.HI, SC.J, SC.J8, SC.TP
 THIS = os.path.abspath(__file__)
 ENTRY = os.path.join(CODE, "j4_snet_entry.py")
 
-SUB, LABEL, RULE = "snet", "S-net", "exit rule ON"
+SUB, LABEL, RULE = "snet", "S-net", "exit rule ON"        # SUB = the default output sub-folder (env SNET_SUB overrides)
+# 2 Dec 2026: the output sub-folder is the env variable SNET_SUB (j4_nn's NN_SUB pattern), default "snet" unchanged, so
+# the resubmission after job 31350896 (FROM_LANE_092) writes NIGHT/snet_2 and the failed NIGHT/snet stays untouched.
+SUB_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 HN_ARM = "LIN_ALT_g0.4"
 NET, NET_R1, R1P = E.NET, E.NET_R1, E.R1P
 RUNGS28 = list(SC.RUNGS28)
@@ -82,6 +86,13 @@ ARM_KIND = {"NET": "sc", "NETT3": "ss"}
 SMOKE_RUNG = ("KHr_64", 203)
 SMOKE_STEPS = 3
 IDENT_REL = 1e-6
+# Absolute floor for the elements of LIST cells only (2 Dec 2026, job 31350896, FROM_LANE_092): an element also passes
+# when |u - v| <= IDENT_LIST_FLOOR x the cell's scale (max |element| over both cells).  Why: c_mean / net_c_mean_raw
+# hold five field means of c; some are ~1e-18 against ~1e-15 for the largest (cancellation in a mean over 64^3 points),
+# so a different summation order inflates their RELATIVE difference (largest seen 3.3e-10, on a 5.5e-19 entry).  1e-14 x
+# scale is ~45 machine eps of the cell's largest entry: it forgives only cancellation residue, never a real difference
+# at the 1e-6 level of the cell.  Scalar cells keep the relative rule alone (unchanged).
+IDENT_LIST_FLOOR = 1e-14
 REFS_READ = ("HERM", "AA1", "C2", "A3")
 C2_TAG, A3_TAG = SF.C2_TAG, SF.A3_TAG
 METHODS = ("HERM", "AA1", "C2", "A3", "NET", "NETT3")
@@ -106,8 +117,18 @@ def label_sn(aid):
 
 
 # ================================================================================================ paths and guards
+def sub_of():
+    """the output sub-folder of NIGHT: env SNET_SUB, default "snet"; one plain path component (j4_snet.slurm checks the
+    same rule)"""
+    v = os.environ.get("SNET_SUB", "") or SUB
+    if not SUB_RE.match(v) or v in (".", ".."):
+        say("STOP: SNET_SUB=%r is not one plain folder name" % v)
+        raise SystemExit(2)
+    return v
+
+
 def job_dir(a):
-    return os.path.join(a.night, SUB)
+    return os.path.join(a.night, sub_of())
 
 
 def al1_cf(a):
@@ -126,8 +147,9 @@ def out_guard(a, H):
         if h == os.path.realpath(r):
             say("STOP: the output folder %s is a folder this job reads (%s)" % (H, r))
             raise SystemExit(2)
-    if h != os.path.realpath(os.path.join(a.night, SUB)):
-        say("STOP: the output folder %s is not NIGHT/%s" % (H, SUB))
+    sub = sub_of()
+    if h != os.path.realpath(os.path.join(a.night, sub)):
+        say("STOP: the output folder %s is not NIGHT/%s" % (H, sub))
         raise SystemExit(2)
 
 
@@ -292,13 +314,54 @@ def _num_cmp(x, y, path, bad, worst, rel):
     return worst
 
 
+def _list_of(v):
+    """a csv cell holding a JSON list of finite numbers -> that list of floats, else None"""
+    if not isinstance(v, str) or not v.lstrip().startswith("["):
+        return None
+    try:
+        x = json.loads(v)
+    except ValueError:
+        return None
+    if not isinstance(x, list):
+        return None
+    num = lambda u: isinstance(u, (int, float)) and not isinstance(u, bool) and math.isfinite(u)      # noqa: E731
+    return [float(u) for u in x] if all(num(u) for u in x) else None
+
+
+def list_cell_cmp(v1, v2, rel=IDENT_REL, floor=IDENT_LIST_FLOOR):
+    """two list cells (job 31350896, FROM_LANE_092): element by element, each within rel relative, or within floor x the
+    cell's scale (max |element| over both).  -> (problem or None, worst relative difference over the elements judged by
+    the relative rule, number of elements that passed by the floor only).  Not two numeric lists, or lengths differ:
+    a problem."""
+    x, y = _list_of(v1), _list_of(v2)
+    if x is None or y is None:
+        return "not two numeric lists", 0.0, 0
+    if len(x) != len(y):
+        return "lengths %d vs %d" % (len(x), len(y)), 0.0, 0
+    scale = max([abs(u) for u in x + y] or [0.0])
+    worst, nfl, bad = 0.0, 0, []
+    for i, (u, v) in enumerate(zip(x, y)):
+        if u == v:
+            continue
+        diff = abs(u - v)
+        r = diff / max(abs(u), abs(v))
+        if r <= rel:
+            worst = max(worst, r)
+        elif diff <= floor * scale:
+            nfl += 1
+        else:
+            worst = max(worst, r)
+            bad.append("[%d] rel %.3e, abs %.3e > %g x scale %.3e" % (i, r, diff, floor, scale))
+    return ("; ".join(bad) if bad else None), worst, nfl
+
+
 def near_identity(da, db, rel=IDENT_REL):
     """NETR1 (db) against R1P (da): j4_sx.identity (bit for bit, recorded); the gate is: every cell of passes / steps /
     pieces csv (timing columns dropped, cs_erefcmp.rows) equal or, both numbers, within rel; row.json's errors and
     ledger_by_comp the same way"""
     import cs_erefcmp as EC
     out = dict(bitwise=SX.identity(da, db, short=True), tol=rel)
-    bad, worst, n = [], 0.0, 0
+    bad, worst, n, nfloor = [], 0.0, 0, 0
     for f in ("passes.csv", "steps.csv", "pieces.csv"):
         pa, pb = os.path.join(da or "", f), os.path.join(db or "", f)
         if not os.path.exists(pa) and not os.path.exists(pb):
@@ -314,6 +377,15 @@ def near_identity(da, db, rel=IDENT_REL):
                 if v1 == v2:
                     continue
                 f1, f2 = _fl(v1), _fl(v2)
+                if (f1 is None or f2 is None) and _list_of(v1) is not None and _list_of(v2) is not None:
+                    # list cells (c_mean, net_c_mean_raw, D_share: 5 numbers each): element by element (job 31350896,
+                    # FROM_LANE_092: before, any non-bit-identical list cell failed; the largest real difference was
+                    # 3.3e-10 relative against the 1e-6 rule)
+                    pr, r, nfl = list_cell_cmp(v1, v2, rel)
+                    worst, nfloor = max(worst, r), nfloor + nfl
+                    if pr:
+                        bad.append("%s row %d %s: %r vs %r (%s)" % (f, i, k, v1, v2, pr))
+                    continue
                 if f1 is None or f2 is None:
                     bad.append("%s row %d %s: %r vs %r" % (f, i, k, v1, v2))
                     continue
@@ -329,7 +401,9 @@ def near_identity(da, db, rel=IDENT_REL):
             continue
         worst = _num_cmp(ra[k], rb[k], "row.json:" + k, bad, worst, rel)
     out.update(ok=bool(out["bitwise"].get("ok")) or (not bad and n > 0), cells=n, max_rel=worst, problems=bad[:10],
-               n_problems=len(bad), rule="bit for bit, else every cell equal or within %g relative (numbers)" % rel)
+               n_problems=len(bad), list_floor=IDENT_LIST_FLOOR, list_elements_by_floor=nfloor,
+               rule="bit for bit, else every cell equal or within %g relative (numbers); list cells element by element, "
+                    "%g relative or <= %g x the cell's max |element|" % (rel, rel, IDENT_LIST_FLOOR))
     return out
 
 
@@ -685,7 +759,7 @@ def parser():
 
 def main(argv=None):
     a = parser().parse_args(argv)
-    a.sub, a.j2, a.sc, a.sq, a.sg, a.only, a.cf = SUB, "j2r2", "sc", "sq", "sg", None, None
+    a.sub, a.j2, a.sc, a.sq, a.sg, a.only, a.cf = sub_of(), "j2r2", "sc", "sq", "sg", None, None
     H = job_dir(a)
     if a.cmd == "plan":
         for x in plan(a, H):
@@ -694,7 +768,7 @@ def main(argv=None):
     out_guard(a, H)
     for s in ("log", "done", "report", "smoke", "smoke/results", "W"):
         os.makedirs(os.path.join(H, s), exist_ok=True)
-    os.environ["HN_SUB"] = SUB
+    os.environ["HN_SUB"] = a.sub
     if a.cmd == "memgate":
         return memgate_step(a)
     if a.cmd == "time":
