@@ -27,6 +27,16 @@ merged index, J4a's A-L1 made by j4_cf's own fit).  Tiny, CPU only; jax (x64, CP
      the lowered step's inputs (args_info) and its jaxpr's input variables have no array with leading size 37, and
      train_one passes batch_of(dev, idx), not dev["X"]; 2 training steps on the toy cache, all four arms, give the same
      losses and parameters as the old step (cache passed in, DX[idx] inside the jit), bitwise
+     (2 Dec 2026, FROM_LANE_089) the cache now stays in HOST memory (host_cache) and batch_of sends each batch with
+     jax.device_put: 2 steps, all four arms, == 5b3017b5's in-jit gather AND 0b7c6542's device gather, bitwise; run_all
+     holds no jnp.asarray of the cache
+ (9) gate (d) memory (FROM_LANE_089; jobs 31272221 and 31311965 asked for 17,539,200,000 bytes = the float32 cache):
+     jnp.asarray of a numpy array with no dtype dispatches lax.stage; at the REAL shapes (3,132 x 20,000 x 70 float32,
+     batch 8) the compiled jit(stage) has argument == output == 17,539,200,000 bytes, alias 0 (two cache copies on the
+     card); mem_gate flags 0b7c6542's training phase (that placement + its steps + the device-resident T and the
+     validation set) and passes the new one (steps only + the validation set) under 0.5 x 46068 MiB; run_all with the
+     budget forced to ~0 stops with exit 6 before any training (nn_mem_gate_FAILED.json); the shape-only lowering
+     allocates nothing
     python -B test_j4_nn.py"""
 import json
 import os
@@ -223,6 +233,8 @@ def test_job(root, night):
         self_ = [r for r in fl if r["stencil"] == ("A-L1" if ref == "AL1" else "R-1")]
         assert self_ and all(abs(float(r["rho_vs_%s_median" % ref]) - 1.0) < 1e-12 for r in self_ if r["rho_vs_%s_median" % ref])
         assert "rho_f4_vs_%s_median" % ref in fl[0]
+    mg = json.load(open(os.path.join(H, "done", "nn_mem_gate.json")))
+    assert mg["ok"] and mg["cache_device_bytes"] == 0 and len(mg["programs"]) == 4 and mg["need_bytes"] <= mg["budget_bytes"]
     written = tree_of(H)
     assert all(p.startswith(os.path.abspath(H)) or p.startswith(H) for p in written)
     print("ok (3) job end to end (smoke lengths): gate (c) path %.1e; NP / NS trained (%d params); NS at step 0 == R-1 "
@@ -234,14 +246,13 @@ def test_job(root, night):
 
 # ------------------------------------------------------------------------------------------------ (4)
 def test_resume(root, night):
-    import jax.numpy as jnp
     exp = TSF.synth_expected()
     a = ns(night)
     recs, sp, fitr, seeds, _ = NN.universe_and_fit(a, exp)
     a.specs = sp
     cache = NN.build_cache(a, fitr, sp, seeds)
     W_R1 = NN.closed_form(cache, range(len(fitr)))[0]
-    dev = dict(X=jnp.asarray(cache["X"]), T=jnp.asarray(cache["T"]), om=jnp.asarray(cache["om"]), kq=jnp.asarray(cache["kq"]))
+    dev = NN.host_cache(cache)
     cfg = dict(steps=30, val_every=10, ckpt_every=5, keep_every=10, log_every=5, val_n=0, seeds=(0,))
     H1, H2 = os.path.join(root, "r1"), os.path.join(root, "r2")
     assert NN.train_one(H1, "LS_s1", dev, W_R1, [], cfg) == "done"
@@ -429,23 +440,34 @@ def _old_step(loss):
     return step_fn
 
 
+def _gather_0b7(dev_j, idx):
+    """0b7c6542's batch_of, verbatim: the eager gather of the DEVICE cache"""
+    return dev_j["X"][idx], dev_j["T"][idx], dev_j["om"][idx], dev_j["kq"][idx]
+
+
 def test_batch_outside_jit():
     import inspect
     import jax
     import jax.numpy as jnp
     R, n = 37, 50                                   # 37: no parameter or batch dimension has this size
     rng = np.random.default_rng(11)
-    dev = dict(X=jnp.asarray(rng.normal(size=(R, n, NN.NFEAT)).astype(np.float32)),
-               T=jnp.asarray(rng.normal(size=(R, n, 5))), om=jnp.asarray(rng.uniform(0.5, 2.0, size=(R, 5))),
-               kq=jnp.asarray(rng.uniform(0.5, 2.0, size=R)))
+    cache = dict(X=rng.normal(size=(R, n, NN.NFEAT)).astype(np.float32), T=rng.normal(size=(R, n, 5)),
+                 om=rng.uniform(0.5, 2.0, size=(R, 5)), kq=rng.uniform(0.5, 2.0, size=R))
+    dev = NN.host_cache(cache)                      # the job's cache: host numpy
+    assert all(isinstance(x, np.ndarray) for x in dev.values()) and NN.tree_bytes(dev) == 0
+    dev_j = dict(X=jnp.asarray(cache["X"]), T=jnp.asarray(cache["T"], jnp.float64), om=jnp.asarray(cache["om"], jnp.float64),
+                 kq=jnp.asarray(cache["kq"], jnp.float64))   # 0b7c6542's device cache, as its run_all built it
     Wl = rng.normal(size=(5, NN.NFEAT)) * 0.1
     tm = jax.tree_util.tree_map
     # (a) the compiled step's inputs are batch-sized
     _, loss = NN.make_fns(True, Wl, "lsq")
     st = NN.make_step(loss)
     P = [(jnp.asarray(W), jnp.asarray(b)) for W, b in NN.init_params(0)]
-    idx = jnp.asarray(np.arange(NN.BATCH) % R)
-    args = (P, tm(jnp.zeros_like, P), tm(jnp.zeros_like, P), 1.0, NN.LR0) + tuple(NN.batch_of(dev, idx))
+    idx = np.arange(NN.BATCH) % R
+    bt = NN.batch_of(dev, idx)
+    assert all(isinstance(x, jax.Array) for x in bt)
+    assert [x.dtype for x in bt] == [np.float32, np.float64, np.float64, np.float64]
+    args = (P, tm(jnp.zeros_like, P), tm(jnp.zeros_like, P), 1.0, NN.LR0) + tuple(bt)
     shapes = [tuple(getattr(x, "shape", ())) for x in jax.tree_util.tree_leaves(st.lower(*args).args_info)]
     shapes += [tuple(v.aval.shape) for v in jax.make_jaxpr(st)(*args).jaxpr.invars]
     big = [s_ for s_ in shapes if s_ and s_[0] == R]
@@ -453,18 +475,21 @@ def test_batch_outside_jit():
     assert max(s_[0] for s_ in shapes if s_) <= max(NN.BATCH, NN.NFEAT, max(NN.WIDTHS)), shapes
     src = inspect.getsource(NN.train_one)
     assert "*batch_of(dev, idx)" in src and 'dev["X"], dev["T"]' not in src and "DX[idx]" not in src
+    src = inspect.getsource(NN.run_all)
+    assert "host_cache(cache)" in src and "jnp.asarray(cache" not in src and "mem_gate(" in src
     # the old step does take the cache (the check above would have caught it)
-    old_args = args[:5] + (idx, dev["X"], dev["T"], dev["om"], dev["kq"])
+    jidx = jnp.asarray(idx)
+    old_args = args[:5] + (jidx, dev_j["X"], dev_j["T"], dev_j["om"], dev_j["kq"])
     old_shapes = [tuple(getattr(x, "shape", ())) for x in
                   jax.tree_util.tree_leaves(_old_step(loss).lower(*old_args).args_info)]
     assert any(s_ and s_[0] == R for s_ in old_shapes)
-    # (b) 2 steps, all four arms: new == old, bitwise (same rng draws, same rows, same arithmetic)
+    # (b) 2 steps, all four arms: host batch (now) == 0b7c6542's device gather == 5b3017b5's in-jit gather, bitwise
     for skip in (False, True):
         for kind in ("lsq", "log"):
             _, loss = NN.make_fns(skip, Wl, kind)
             new, old = NN.make_step(loss), _old_step(loss)
             res = []
-            for which in ("new", "old"):
+            for which in ("host", "0b7c6542", "5b3017b5"):
                 P = [(jnp.asarray(W), jnp.asarray(b)) for W, b in NN.init_params(1)]
                 if not skip:                         # a non-zero last layer so the step changes every layer
                     P[-1] = (P[-1][0] + 0.01, P[-1][1])
@@ -472,21 +497,86 @@ def test_batch_outside_jit():
                 r_ = np.random.default_rng([1, 20261201, 7])
                 Ls = []
                 for step in range(2):
-                    ix = jnp.asarray(r_.integers(0, R, size=NN.BATCH))
+                    ix = r_.integers(0, R, size=NN.BATCH)
                     lr = NN.lr_at(step, 2)
-                    if which == "new":
+                    if which == "host":
                         P, m, v, L = new(P, m, v, float(step + 1), lr, *NN.batch_of(dev, ix))
+                    elif which == "0b7c6542":
+                        P, m, v, L = new(P, m, v, float(step + 1), lr, *_gather_0b7(dev_j, jnp.asarray(ix)))
                     else:
-                        P, m, v, L = old(P, m, v, float(step + 1), lr, ix, dev["X"], dev["T"], dev["om"], dev["kq"])
+                        P, m, v, L = old(P, m, v, float(step + 1), lr, jnp.asarray(ix), dev_j["X"], dev_j["T"],
+                                         dev_j["om"], dev_j["kq"])
                     Ls.append(float(L))
                 res.append((Ls, [np.asarray(x) for x in jax.tree_util.tree_leaves(P)]))
-            (Ln, Pn), (Lo, Po) = res
-            assert Ln == Lo, (skip, kind, Ln, Lo)
-            assert all(np.array_equal(a_, b_) for a_, b_ in zip(Pn, Po)), (skip, kind)
+            (Ln, Pn) = res[0]
+            for Lo, Po in res[1:]:
+                assert Ln == Lo, (skip, kind, Ln, Lo)
+                assert all(np.array_equal(a_, b_) for a_, b_ in zip(Pn, Po)), (skip, kind)
             assert Ln[0] != Ln[1]
-    print("ok (8) batch gathered outside the compiled step: its inputs (args_info, jaxpr) have no leading size %d "
-          "(the toy cache; the old step's do), train_one passes batch_of(dev, idx); 2 steps on the toy cache, NP / NS / "
-          "LP / LS: losses and parameters == the old step, bitwise" % R)
+    print("ok (8) batch: the cache stays on the host (host_cache, no jax array), batch_of sends 8 records (float32 / "
+          "float64); the compiled step's inputs (args_info, jaxpr) have no leading size %d (the old step's do); train_one "
+          "passes batch_of(dev, idx), run_all has no jnp.asarray of the cache; 2 steps on the toy cache, NP / NS / LP / "
+          "LS: losses and parameters == 0b7c6542's device gather == 5b3017b5's in-jit gather, bitwise" % R)
+
+
+# ------------------------------------------------------------------------------------------------ (9)
+REAL_R, REAL_N = 3132, 20000                        # the job's cache (log/j4_nn.log of 31272221 / 31311965)
+VAL_REC_BYTES = 64 ** 3 * NN.NFEAT * 4 + 5 * 64 ** 3 * 8   # one validation record on the card (X, e)
+
+
+def test_mem_gate(root, night):
+    import jax
+    import jax.numpy as jnp
+    from jax._src.lax import lax as LX
+    S = jax.ShapeDtypeStruct
+    # (a) 0b7c6542's placement: jnp.asarray(numpy, no dtype) -> lax.stage
+    seen = []
+    orig = LX.stage
+    try:
+        LX.stage = lambda x: (seen.append(np.shape(x)), orig(x))[1]
+        jnp.asarray(np.zeros((3, 4), np.float32))
+    finally:
+        LX.stage = orig
+    assert seen == [(3, 4)], seen
+    W = np.random.default_rng(5).normal(size=(5, NN.NFEAT)) * 0.1
+    val_b = NN.VAL_N * VAL_REC_BYTES
+    cache_x = REAL_R * REAL_N * NN.NFEAT * 4
+    cache_t = REAL_R * REAL_N * 5 * 8
+    assert cache_x == 17539200000
+    # (b) the OLD training phase (0b7c6542) at the real shapes: flagged
+    old_prog = [("jit(stage): jnp.asarray(cache X) in 0b7c6542 run_all", jax.jit(LX.stage),
+                 (S((REAL_R, REAL_N, NN.NFEAT), np.float32),))] + NN.train_programs(W, REAL_N)
+    g_old = NN.mem_gate(old_prog, cache_t + val_b)
+    st = g_old["programs"][0]
+    assert st["argument_bytes"] == st["output_bytes"] == cache_x and st["alias_bytes"] == 0, st
+    assert not g_old["ok"] and g_old["largest_program_bytes"] == 2 * cache_x, g_old
+    # even with no stage copy, the cache resident on the card + the validation set exceeds the budget
+    g_res = NN.mem_gate(NN.train_programs(W, REAL_N), cache_x + cache_t + val_b)
+    assert not g_res["ok"]
+    # (c) the NEW training phase: the steps only (batch inputs) + the validation set: passes
+    g_new = NN.mem_gate(NN.train_programs(W, REAL_N), val_b)
+    assert g_new["ok"] and len(g_new["programs"]) == 4, g_new
+    assert all(r["argument_bytes"] < 0.1e9 and r["need_bytes"] < 0.5e9 for r in g_new["programs"]), g_new["programs"]
+    # (d) wired into run_all: budget ~0 -> exit 6 before any training
+    n2 = os.path.join(root, "night_mem")
+    shutil.copytree(night, n2, ignore=shutil.ignore_patterns("nn_ool"))
+    a = ns(n2)
+    fr = NN.MEM_FRAC
+    try:
+        NN.MEM_FRAC = 1e-12
+        assert NN.run_all(a, expected=TSF.synth_expected()) == 6
+    finally:
+        NN.MEM_FRAC = fr
+    H = NN.job_dir(a)
+    f = json.load(open(os.path.join(H, "done", "nn_mem_gate_FAILED.json")))
+    assert not f["ok"] and f["cache_device_bytes"] == 0 and not tree_of(os.path.join(H, "train"))
+    shutil.rmtree(n2)
+    print("ok (9) gate (d) memory at the real shapes (%d x %d x 70 float32, batch %d): jnp.asarray(numpy) -> lax.stage; "
+          "jit(stage) argument == output == %d bytes, alias 0; 0b7c6542's phase need %.2f GB > budget %.2f GB (flagged; "
+          "cache resident alone %.2f GB, flagged); new phase need %.3f GB (largest step %.3f GB) passes; run_all with "
+          "budget ~0 -> exit 6, nn_mem_gate_FAILED.json, no training" % (
+              REAL_R, REAL_N, NN.BATCH, cache_x, g_old["need_bytes"] / 1e9, g_old["budget_bytes"] / 1e9,
+              g_res["need_bytes"] / 1e9, g_new["need_bytes"] / 1e9, g_new["largest_program_bytes"] / 1e9))
 
 
 def main():
@@ -501,6 +591,7 @@ def main():
         test_llog(root, night)
         test_out_sub(root)
         test_batch_outside_jit()
+        test_mem_gate(root, night)
         print("ALL OK")
     finally:
         if sub_env is not None:

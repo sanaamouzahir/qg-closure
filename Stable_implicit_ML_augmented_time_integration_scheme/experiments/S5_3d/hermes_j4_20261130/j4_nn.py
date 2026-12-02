@@ -38,13 +38,18 @@ GATES (exit 5, nothing trained):
       count equal to J4a's fit_info.json.  The cache is lossless (float32 x19 values: asserted exactly).
   (c) PATH: the full-field evaluation path (the 70 features by periodic rolls on the device) with A-L1's W equals
       j4_cf.apply_direct on 3 V + 3 H records, max and L2 relative difference <= 1e-12.
+  (d) MEMORY (exit 6, 2 Dec 2026, FROM_LANE_089): every compiled program of the training phase (step_fn of the four
+      arms) lowered and compiled at the real shapes; resident device bytes (the validation set) + the largest program's
+      argument + output + temp - alias bytes (XLA memory_analysis) <= 0.5 x the card (46068 MiB), and no cache byte on
+      the card; the numbers go to done/nn_mem_gate.json.
 TABLE (record only): every V and H record of the universe (j4_sf's: CF2's sources + D1's), full field: r = |e - c|_S /
 |e|_S, r per field (fields 0-4), the high-wavenumber shares (j4_cf's columns), for A-L1 (J4a's file), R-1 (the closed
 form here; S-fit's R-1.npz compared when present, record only) and the twelve networks; then j4_common.cell_rows (CF2's
 A10 rows: per set, case, iteration, k-bin, band; rho median with its 95 % bootstrap interval) against A-L1 AND against
 R-1, and j4_sf.field_rows per field against both.
-Disk: the bytes the job will write are computed first; above 10 GB it refuses (exit 2).  The feature cache lives in RAM
-and on the card only (17.5 GB float32 + 2.5 GB float64 at 3,132 x 20,000 points), never on disk; rebuilt after a requeue.
+Disk: the bytes the job will write are computed first; above 10 GB it refuses (exit 2).  The feature cache lives in host RAM
+only (17.5 GB float32 + 2.5 GB float64 at 3,132 x 20,000 points; never on the card since FROM_LANE_089, never on disk);
+each step's 8 records are sent to the card (batch_of); rebuilt after a requeue.
 Resume: every training checkpoints every 1,000 steps and on SIGTERM / SIGUSR1 (state.pkl; the job requeues itself).
     python j4_nn.py all  --night NIGHT [--cf CF] [--cf2 CF2] [--workers n] [--smoke]
     python j4_nn.py plan --night NIGHT                                     (counts, bytes, arms; writes nothing)"""
@@ -420,15 +425,95 @@ def _sha_params(P):
     return h.hexdigest()
 
 
+def host_cache(cache):
+    """the training cache kept in HOST memory (numpy, never on the card): X float32, T / om / kq float64.
+    Why (2 Dec 2026, FROM_LANE_089): jobs 31272221 and 31311965 both ran out of GPU memory asking for 17,539,200,000
+    bytes = 3132 x 20000 x 70 x 4, the float32 cache.  The request came from the cache's UPLOAD, not from the step:
+    0b7c6542's run_all did jnp.asarray(cache["X"]) with no dtype, which in jax 0.11 is lax.stage(X) -> the executable
+    jit(stage) = 'ROOT copy(parameter)' (argument 17,539,200,000 + output 17,539,200,000 bytes, alias 0; XLA
+    memory_analysis at the real shape), i.e. TWO cache copies on the card (35.1e9 bytes) against the allocator's cap
+    0.75 x 46068 MiB = 36.2e9 bytes, part of it already reserved by gate (c).  It ran asynchronously, so the failure
+    surfaced at the first sync on a value that depends on the cache (float(L) after jit_step_fn).  Here the cache never
+    goes to the card; each step's 8 records are taken on the host and sent with jax.device_put (batch_of)."""
+    return dict(X=np.ascontiguousarray(cache["X"], np.float32), T=np.ascontiguousarray(cache["T"], np.float64),
+                om=np.ascontiguousarray(cache["om"], np.float64), kq=np.ascontiguousarray(cache["kq"], np.float64))
+
+
 def batch_of(dev, idx):
-    """the batch rows of the device cache, gathered OUTSIDE the compiled step -> (X, T, om, kq), leading size len(idx).
-    Why (2 Dec 2026): job 31272221 (FROM_LANE_087) ran out of GPU memory on its first training step.  The step then
-    took the whole cache as jitted arguments and gathered DX[idx] inside the jit; XLA asked for 17,539,200,000 bytes
-    (log/j4_nn.log: 'trying to allocate 16.33GiB (rounded to 17539200000)', executable jit_step_fn) = 3132 x 20000 x 70
-    x 4, one full float32 copy of the feature cache, on an L40S already holding the cache.  Here each index is a plain
-    eager gather (no matmul consumer inside the same executable), and the compiled step sees batch-sized arrays only.
-    Same rows, same order, same values as DX[idx] inside the jit (test (8): bitwise on a toy cache)."""
-    return dev["X"][idx], dev["T"][idx], dev["om"][idx], dev["kq"][idx]
+    """the batch rows of the HOST cache (host_cache), gathered on the host and sent to the card -> (X, T, om, kq) device
+    arrays, leading size len(idx).  Same rows, same order, same dtypes and values as the device gather of 0b7c6542 and the
+    in-jit DX[idx] of 5b3017b5 (test (8): 2 steps, all four arms, bitwise).  The compiled step sees batch-sized arrays
+    only; the card holds one batch (8 x 20000 x 75 values, ~0.05 GB), never the cache (FROM_LANE_089, see host_cache)."""
+    jax, _ = jx()
+    i = np.asarray(idx)
+    return tuple(jax.device_put(np.ascontiguousarray(np.asarray(dev[k])[i])) for k in ("X", "T", "om", "kq"))
+
+
+# ------------------------------------------------------------------------------------------------ memory gate (d)
+MEM_FRAC = 0.5                                            # budget = MEM_FRAC x the card's memory
+CARD_BYTES = 46068 * 2 ** 20                              # one L40S (the slurm refuses any other card)
+
+
+def batch_specs(n_points, batch=BATCH):
+    """ShapeDtypeStructs of one step's batch at the real shapes: X (B, n, 70) f32, T (B, n, 5) f64, om (B, 5), kq (B,)"""
+    jax, _ = jx()
+    S = jax.ShapeDtypeStruct
+    return (S((batch, n_points, NFEAT), np.float32), S((batch, n_points, 5), np.float64), S((batch, 5), np.float64),
+            S((batch,), np.float64))
+
+
+def step_specs(n_points, widths=WIDTHS):
+    """the full argument list of step_fn(P, m, v, t, lr, X, T, om, kq) as ShapeDtypeStructs (t, lr: python floats, as
+    train_one passes them)"""
+    jax, _ = jx()
+    P = [(jax.ShapeDtypeStruct(W.shape, W.dtype), jax.ShapeDtypeStruct(b.shape, b.dtype)) for W, b in init_params(0, widths)]
+    return (P, P, P, 1.0, LR0) + batch_specs(n_points)
+
+
+def train_programs(W_R1, n_points):
+    """the compiled programs of the training phase with their real-shape arguments: step_fn of each arm (its inputs are
+    batch_of's batch).  The cache needs no program: it stays on the host (host_cache)."""
+    out = []
+    for nm, skip, kind in ARMS:
+        _, loss = make_fns(skip, W_R1, kind)
+        out.append(("step_fn " + nm, make_step(loss), step_specs(n_points)))
+    return out
+
+
+def tree_bytes(t):
+    """bytes of the device arrays (jax.Array) in a nested dict / list / tuple; numpy (host) arrays count 0"""
+    jax, _ = jx()
+    return int(sum(x.nbytes for x in jax.tree_util.tree_leaves(t) if isinstance(x, jax.Array)))
+
+
+def mem_gate(programs, resident, card=None, frac=None):
+    """gate (d): every program is lowered with ShapeDtypeStructs and compiled for the current backend (nothing is
+    allocated); its device need = argument + output + temp - alias bytes (XLA memory_analysis).  need = resident (device
+    arrays held across the phase: the validation set) + the largest program need; ok iff need <= frac x card.
+    -> dict (json-ready)"""
+    jax, _ = jx()
+    card = int(card or CARD_BYTES)
+    frac = MEM_FRAC if frac is None else frac
+    rows = []
+    for name, fn, args in programs:
+        ma = fn.lower(*args).compile().memory_analysis()
+        a_, o_, t_, al = (int(ma.argument_size_in_bytes), int(ma.output_size_in_bytes), int(ma.temp_size_in_bytes),
+                          int(ma.alias_size_in_bytes))
+        rows.append(dict(program=name, argument_bytes=a_, output_bytes=o_, temp_bytes=t_, alias_bytes=al,
+                         need_bytes=a_ + o_ + t_ - al))
+    top = max((r["need_bytes"] for r in rows), default=0)
+    need = int(resident) + top
+    budget = int(frac * card)
+    lim = None
+    try:
+        lim = (jax.devices()[0].memory_stats() or {}).get("bytes_limit")
+    except Exception:                                     # noqa: BLE001  CPU backends have no memory_stats
+        lim = None
+    return dict(ok=bool(need <= budget), need_bytes=need, resident_bytes=int(resident), largest_program_bytes=top,
+                budget_bytes=budget, frac=frac, card_bytes=card, allocator_bytes_limit=lim,
+                backend=jax.default_backend(), programs=rows,
+                rule="need = resident device arrays + max over the phase's compiled programs of (argument + output + "
+                     "temp - alias) bytes (XLA memory_analysis at the real shapes) <= %g x the card (%d bytes)" % (frac, card))
 
 
 def make_step(loss):
@@ -497,7 +582,7 @@ def train_one(H, name, dev, W_R1, val, cfg):
             save()
             say("%s: stopped at step %d (checkpoint written)" % (name, step))
             return "stopped"
-        idx = jnp.asarray(rng.integers(0, R, size=BATCH))
+        idx = rng.integers(0, R, size=BATCH)
         lr = lr_at(step, cfg["steps"])
         P, m, v, L = step_fn(P, m, v, float(step + 1), lr, *batch_of(dev, idx))
         step += 1
@@ -723,7 +808,7 @@ def cfg_of(a):
 
 
 def run_all(a, expected=None):
-    """-> rc: 0 done / stopped for requeue; 2 inputs or disk; 4 a record-only part failed; 5 a gate failed"""
+    """-> rc: 0 done / stopped for requeue; 2 inputs or disk; 4 a record-only part failed; 5 a gate failed; 6 gate (d) memory"""
     H = job_dir(a)
     out_guard(a, H)
     cfg = cfg_of(a)
@@ -766,11 +851,20 @@ def run_all(a, expected=None):
     open_store(a)
     if path_check(a, H, recs, W_AL1):
         return 5
-    jax, jnp = jx()
-    dev = dict(X=jnp.asarray(cache["X"]), T=jnp.asarray(cache["T"], jnp.float64), om=jnp.asarray(cache["om"], jnp.float64),
-               kq=jnp.asarray(cache["kq"], jnp.float64))
+    dev = host_cache(cache)                               # host memory only (FROM_LANE_089); nothing of it on the card
+    n_points = int(dev["X"].shape[1])
     del cache
     val = load_val(a, recs, cfg["val_n"])
+    mg = mem_gate(train_programs(W_R1, n_points), tree_bytes(val))
+    mg.update(n_points=n_points, batch=BATCH, n_fit=int(dev["X"].shape[0]), cache_device_bytes=tree_bytes(dev),
+              cache_host_bytes=int(sum(x.nbytes for x in dev.values())))
+    JC.wjson(os.path.join(H, "done", "nn_mem_gate.json"), mg)
+    say("gate (d) memory: need %.3f GB (resident %.3f + largest program %.3f) budget %.3f GB: %s" % (
+        mg["need_bytes"] / 1e9, mg["resident_bytes"] / 1e9, mg["largest_program_bytes"] / 1e9, mg["budget_bytes"] / 1e9,
+        "OK" if mg["ok"] else "NOT HELD: STOP"))
+    if not mg["ok"] or mg["cache_device_bytes"]:
+        JC.wjson(os.path.join(H, "done", "nn_mem_gate_FAILED.json"), mg)
+        return 6
     for nm in names(cfg["seeds"]):
         if train_one(H, nm, dev, W_R1, val, cfg) == "stopped":
             return 0
