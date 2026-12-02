@@ -4,7 +4,11 @@ case's warmed start (the reference record's start file, its smooth flux d, h_RK3
   resumed         a march stopped after STEPS / 2 steps (checkpoint written), then a NEW scheme object resumed from the
                   checkpoint to STEPS
 must agree BIT FOR BIT (np.array_equal on the final state and on every warm-start stage solution).
-    <jax py> -B rc_chain.py entry rc_selftest.py --run RUN --case C --out JSON [--steps 12]"""
+    <jax py> -B rc_chain.py entry rc_selftest.py --run RUN --case C --out JSON [--steps 12]
+The reference record is read from its ONE exact path, RUN/ref_out/json/<lk_job.CAMP>/reference/<case>.json (the path
+rc_job.py reads it from).  No search, no fallback: ref_out also holds other files named <case>.json (ltj's positivity
+monitor ltj_ref_monitor/<case>.json, no 'start'; job 31262213 read that one and crashed with KeyError 'start').  A missing
+or incomplete record -> a clear STOP message, out JSON {ok: false, error}, exit EXIT_NO_REF."""
 import argparse
 import json
 import os
@@ -15,6 +19,40 @@ LKD = os.path.join(os.path.dirname(HERE), "lecoanet_kh2d")
 for _d in (LKD, HERE):
     if _d not in sys.path:
         sys.path.insert(1, _d)
+EXIT_NO_REF = 4
+REF_KEYS = (("start", "path"), ("start", "t0"), ("h_rk3",), ("smooth_flux", "d"))   # what main reads from the record
+
+
+class RefError(Exception):
+    pass
+
+
+def ref_path(run, case):
+    """the reference record's exact path (rc_job.py reads the same file)"""
+    import lk_job as LJ
+    return os.path.join(LJ.P(run)["ref_out"], "json", LJ.CAMP, "reference", case + ".json")
+
+
+def load_ref(run, case):
+    """the reference record from ref_path only; RefError if it is missing, unreadable or lacks a key of REF_KEYS"""
+    rp = ref_path(run, case)
+    if not os.path.isfile(rp):
+        raise RefError("reference record missing: %s (no other file is used)" % rp)
+    try:
+        with open(rp) as fh:
+            ref = json.load(fh)
+    except Exception as ex:
+        raise RefError("reference record unreadable: %s (%s: %s)" % (rp, type(ex).__name__, ex))
+    miss = []
+    for ks in REF_KEYS:
+        v = ref
+        for k in ks:
+            v = v.get(k) if isinstance(v, dict) else None
+        if v is None:
+            miss.append(".".join(ks))
+    if miss:
+        raise RefError("reference record %s lacks %s" % (rp, miss))
+    return ref
 
 
 def main(argv=None):
@@ -35,11 +73,14 @@ def main(argv=None):
     from integrators.rhs import jaxfluids_heat as JH
     c = LKC.case_of_label(a.case)
     su = json.load(open(os.path.join(a.run, "cases", a.case, "setup.json")))
-    rp = None
-    for root, _d, fs in os.walk(os.path.join(a.run, "ref_out")):
-        if a.case + ".json" in fs:
-            rp = os.path.join(root, a.case + ".json")
-    ref = json.load(open(rp))
+    try:
+        ref = load_ref(a.run, a.case)
+    except RefError as ex:
+        print("rc_selftest %s: STOP: %s" % (a.case, ex), file=sys.stderr, flush=True)
+        os.makedirs(os.path.dirname(a.out), exist_ok=True)
+        with open(a.out, "w") as fh:
+            json.dump(dict(case=a.case, ok=False, error=str(ex)), fh, indent=1)
+        return EXIT_NO_REF
     u0 = jnp.asarray(np.load(ref["start"]["path"]))
     h = float(ref["h_rk3"])
     cx = LC.make_ctx(c["N"], c["lam"], u=u0, t=float(ref["start"]["t0"]), h=h, flux="smooth",
