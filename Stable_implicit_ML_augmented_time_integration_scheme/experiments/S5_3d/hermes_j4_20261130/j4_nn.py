@@ -67,7 +67,10 @@ CF, JD, JC, J = SF.CF, SF.JD, SF.JC, SF.J
 SUB = "nn_ool"
 AL1_SHA_PREFIX = "084780b8"                               # J4a's A-L1.npz (j4_sf.slurm's guard)
 DISK_CAP = 10.0e9
-GATE_TOL = SF.REPRO_TOL                                   # 1e-12
+# Gate (b) tolerance, 1e-10 (was SF.REPRO_TOL = 1e-12; raised on Sanaa's direct go, 1 Dec 2026). Why: kappa(normal matrix)
+# ~= 8.2e4 (j4_cf fit_info), machine eps 2.2e-16 -> order-of-summation bound ~= 2e-11; observed 3.3e-12 on job 31253260
+# (FROM_LANE_084); a wrong record/scaling/point shows ~1e-4.  j4_sf's REPRO_TOL and gates (a), (c) are unchanged.
+GATE_TOL = 1e-10
 PATH_TOL, PATH_N = 1e-12, 3
 AL1_COLS, OFF7 = SF.AL1_COLS, SF.OFF7
 NFEAT = len(AL1_COLS)                                     # 70
@@ -291,7 +294,7 @@ def gate_step(a, H, cache, recs):
     rec = dict(ok=False, tol=GATE_TOL, max_rel_dev=dev, n_records=len(sel_a), n_records_j4a=nj, j4a_file=p,
                j4a_sha256=SF.SC.sha256(p), cond_al1=cda, svd_al1=svda, cond_r1=cdr, svd_r1=svdr,
                n_r1=len(cache["recs"]), rule="the linear layer in closed form from the network's own cache on A-L1's "
-               "records == J4a's A-L1 (max|W1 - W1(J4a)| / max|W1(J4a)| <= 1e-12, W1 = W sigma), n == fit_info.json")
+               "records == J4a's A-L1 (max|W1 - W1(J4a)| / max|W1(J4a)| <= %g, W1 = W sigma), n == fit_info.json" % GATE_TOL)
     sp = os.path.join(a.night, "sfit", "W", "R-1.npz")
     sj = JC.rjson(os.path.join(a.night, "sfit", "done", "r1_fit.json")) or {}
     if os.path.exists(sp) and sj.get("ok") and sj.get("r1_sha256") == SF.SC.sha256(sp):
