@@ -418,6 +418,30 @@ def val_subset(rows, per_d):
     return out
 
 
+def files_gate(run, man, roots, drop_cases=""):
+    """BEFORE any load: every manifest record's rec and step file exists under its source root.  Missing files are
+    counted per (d, case, role) into done/files_gate.json; any missing file in a case NOT named in --drop-cases stops the
+    job (rc 5).  Why (job 31519141, 3 Dec): arm A's index lists 718 TGVk0p252_64 and 693 KHk0p0336_64 records whose raw
+    files are absent from data_r0 (3,140 rec files for 4,551 index rows); the load failed on them after 2 minutes.
+    Dropping a case is a ruling (--drop-cases), never a default."""
+    drop = set(x for x in (drop_cases or "").split(",") if x)
+    miss, n = {}, {}
+    for m in man:
+        k = "d%s|%s|%s" % (m["d"], m["case"], m["role"])
+        n[k] = n.get(k, 0) + 1
+        r = roots.get(m["source"])
+        if r is None or not (os.path.exists(os.path.join(r, m["rec_file"])) and os.path.exists(os.path.join(r, m["step_file"]))):
+            miss[k] = miss.get(k, 0) + 1
+    bad = {k: v for k, v in miss.items() if k.split("|")[1] not in drop}
+    rec = dict(ok=not bad, records=n, missing=miss, missing_not_dropped=bad, drop_cases=sorted(drop))
+    wjson(os.path.join(run, "done", "files_gate.json"), rec)
+    if bad:
+        say("files gate: raw files missing %s (done/files_gate.json): STOP" % bad)
+        return 5
+    say("files gate: all raw files present%s" % (" (dropped by ruling: %s)" % sorted(drop) if drop else ""))
+    return 0
+
+
 CARD_BYTES = 46068 * 2 ** 20                              # one L40S
 MEM_FRAC = 0.5
 
@@ -478,6 +502,11 @@ def run_all(a):
     roots = roots_of(a)
     W_R1 = B.lin_W(a.r1)
     W_AL1 = B.lin_W(a.al1)
+    rc = files_gate(run, man, roots, a.drop_cases)
+    if rc:
+        return rc
+    drop = set(x for x in (a.drop_cases or "").split(",") if x)
+    man = [m for m in man if m["case"] not in drop]
     fit = [m for m in man if m["split"] == "fit"]
     sel = [m for m in man if m["role"] == "select"]
     if a.smoke:
@@ -617,6 +646,7 @@ def main(argv=None):
     p.add_argument("--sweep-steps", type=int, default=None)
     p.add_argument("--no-alone", action="store_true")
     p.add_argument("--eval-limit", type=int, default=0, help="records per (d, case) evaluated (0 = all)")
+    p.add_argument("--drop-cases", default="", help="comma list of cases left out BY RULING (files_gate)")
     a = p.parse_args(argv)
     signal.signal(signal.SIGTERM, _on_term)
     if hasattr(signal, "SIGUSR1"):

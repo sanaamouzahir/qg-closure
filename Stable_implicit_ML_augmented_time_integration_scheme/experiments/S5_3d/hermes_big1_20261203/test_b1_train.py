@@ -71,6 +71,7 @@ if __name__ == "__main__":
                  "--idx", "d=2:%s:%s" % (os.path.join(r2d, "record_index.csv"), os.environ.get("B1_ROLES2") or os.path.join(r2d, "roles.json"))])
     roots = {"armA": os.path.join(IN, "armA"), "d1": os.path.join(IN, "d1"), "own1": r1d, "own2": r2d}
     man = B.read_csv(os.path.join(run, "b1_manifest.csv"))
+    B.write_csv(os.path.join(run, "b1_manifest_full.csv"), man, B.MAN_COLS)
     keep = [m for m in man if os.path.exists(os.path.join(roots[m["source"]], m["rec_file"]))]
     for m in keep:                                       # smoke only: the fetched arm A record (a V step) acts as fit
         if m["case"] == "TGVk0p2_64":
@@ -97,6 +98,17 @@ if __name__ == "__main__":
             for nm in ref}
     dev = max(abs(float(rows[nm][0]["r"]) - v) / v for nm, v in ref.items()) if all(rows.values()) else 1.0
     check("S3", dev <= 1e-8, "eval csv r of R-1 / A-L1 on the real D1 record == NN-OOL's (max rel dev %.1e)" % dev)
+    # S4: the raw-file gate (job 31519141: arm A's index lists TGVk0p252_64 records whose files are not in data_r0)
+    full = B.read_csv(os.path.join(run, "b1_manifest_full.csv"))
+    extra = [m for m in full if m["case"] == "TGVk0p252_64"][:3]
+    os.makedirs(os.path.join(run, "g"), exist_ok=True)
+    os.makedirs(os.path.join(run, "g", "done"), exist_ok=True)
+    rc1 = T.files_gate(os.path.join(run, "g"), keep + extra, roots, "")
+    g1 = T.rjson(os.path.join(run, "g", "done", "files_gate.json"))
+    rc2 = T.files_gate(os.path.join(run, "g"), keep + extra, roots, "TGVk0p252_64")
+    check("S4", rc1 == 5 and g1["missing_not_dropped"] == {"d3|TGVk0p252_64|select": 3} and rc2 == 0,
+          "files gate: 3 TGVk0p252_64 rows without files -> rc %s %s; with --drop-cases TGVk0p252_64 -> rc %s" % (
+              rc1, g1["missing_not_dropped"], rc2))
     bad = [n for n, ok in RES if not ok]
     print("ALL OK" if not bad else "FAILED: %s" % bad)
     sys.exit(0 if not bad else 1)
