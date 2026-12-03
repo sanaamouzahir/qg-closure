@@ -1,6 +1,7 @@
 """b1_pin1d.py -- assemble the 1-D RUN PACKAGE of the big-training stage-1 record path (d = 1) from git, with sha256.
 
     python b1_pin1d.py --repo REPO --commit C --out DIR [--expect-manifest-sha SHA]
+    python b1_pin1d.py --repo REPO --commit C --dry-run      (prints the manifest sha256 the job must be given; writes nothing)
 
 The package = every file of the HighOrderIntegration package at commit C, taken from its GIT BLOB (never the working tree),
 except the two files every stored g7 / hermLOCKED 1-D run declares (the laptop working tree of 30 Oct; see
@@ -114,7 +115,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--repo', required=True)
     ap.add_argument('--commit', default='HEAD')
-    ap.add_argument('--out', required=True)
+    ap.add_argument('--out', default=None)
     ap.add_argument('--expect-manifest-sha', default=None)
     ap.add_argument('--dry-run', action='store_true', help='collect and print the manifest sha256 only; write nothing')
     a = ap.parse_args(argv)
@@ -122,6 +123,8 @@ def main(argv=None):
         files, full = collect(a.repo, a.commit)
         print('commit %s files %d manifest_sha256 %s' % (full, len(files), sha(manifest_bytes(files))))
         return 0
+    if not a.out:
+        ap.error('--out is required (unless --dry-run)')
     full, msha, n = build(a.repo, a.commit, a.out, a.expect_manifest_sha)
     print('commit %s files %d manifest_sha256 %s -> %s' % (full, n, msha, a.out))
     return 0
