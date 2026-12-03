@@ -79,7 +79,14 @@ TAG_AL1 = "A3_AL1_ALT_g0p4_exiton_T3"                    # == j4_ss.tag_ss("A3")
 ARMS = {"al1": dict(sub="cap_t3", stencil="A-L1", tag=TAG_AL1, herm=True, ref="S-stop A3"),
         "net": dict(sub="cap_net", stencil=E.NET, tag=TAG_NET, herm=False, ref="S-net NETT3")}
 SUB_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
-PROBE_STOP = 1e-5                                        # the ruling (2 Dec ~20:00): default-precision offline vs stored
+# The probe stop (2 Dec ~20:30, superseding 1e-5): max |c_stored - c_offline(default precision)| / max |c_stored| >= 1e-3
+# on any fire.  Why 1e-3: the network term is computed with float32 matmuls, on the L40S at TF32 by default (inputs
+# rounded to 10 mantissa bits, unit roundoff 2^-10 ~ 9.8e-4); two TF32 paths (the solver's jitted, fused fire and the
+# eager offline forward) legitimately differ by reduction order / fusion at that level; the network term is ~0.17 of
+# max |c|, so ~1e-4 relative on c is expected - measured 6.3e-5 to 2.7e-4 (S-norm) in job 31400399's smoke.  A real
+# wiring bug (wrong weights, wrong inputs or d slots, wrong scaling sd) changes c at O(1e-2) or more (the network term
+# alone is ~0.17; dropping it gives 0.13, test 4).  1e-3 sits between the two.
+PROBE_STOP = 1e-3
 
 
 def sub_of(which):
@@ -315,8 +322,9 @@ def probe_dir(capdir, cf, max_rows=400):
     """check 2 of the network arm, RECORD ONLY (ruling 2 Dec ~20:00), and the precision probe: for every stored fire,
     the independent offline map along four paths (jax default matmul precision on the default device = the GPU in the
     job; precision 'highest'; the CPU; numpy float64) against the stored c: S-norm relative (check 2's measure), max
-    |diff| and max |diff| / max |c|.  ok = the default path within PROBE_STOP of the stored c on every fire (else the
-    stored c is not what the solver's map gives: STOP); tf32_confirmed = default <= 1e-6 and highest >= 1e-5"""
+    |diff| and max |diff| / max |c|.  ok = the default path's max |diff| / max |c| below PROBE_STOP (1e-3) on every fire
+    (else the stored c is not what the solver's map gives: STOP); tf32_confirmed (record) = the 'highest' path farther
+    from the stored c than the default path and >= 1e-5 (S-norm)"""
     files = sorted(f for f in os.listdir(capdir) if f.startswith("step") and f.endswith(".npz")) if os.path.isdir(capdir) else []
     maps = {n: cmap_net(cf, **kw) for n, kw in PROBE_PATHS}
     rows, mx = [], {n: dict(rel_S=0.0, abs=0.0, rel_max=0.0) for n, _ in PROBE_PATHS}
@@ -338,12 +346,13 @@ def probe_dir(capdir, cf, max_rows=400):
                 for q in ("rel_S", "abs", "rel_max"):
                     mx[n][q] = max(mx[n][q], v[q])
             rows.append(r)
-    dflt, hi = mx["default"]["rel_S"], mx["highest"]["rel_S"]
+    dflt, hi = mx["default"]["rel_max"], mx["highest"]["rel_S"]
     return dict(dir=capdir, files=len(files), fires=len(rows), max=mx, rows=rows[:max_rows],
                 devices={n: maps[n].device() for n, _ in PROBE_PATHS}, stop_tol=PROBE_STOP,
-                ok=bool(rows) and dflt < PROBE_STOP, tf32_confirmed=bool(rows) and dflt <= 1e-6 and hi >= 1e-5,
-                rule="RECORD ONLY except: the default path (the solver's matmul precision) farther than %g (S-norm "
-                     "relative) from the stored c on any fire -> STOP (the stored c is not what we think)" % PROBE_STOP)
+                ok=bool(rows) and dflt < PROBE_STOP,
+                tf32_confirmed=bool(rows) and hi >= 1e-5 and hi > mx["default"]["rel_S"],
+                rule="RECORD ONLY except: the default path (the solver's matmul precision) with max |diff| / max |c| >= %g "
+                     "on any fire -> STOP (the stored c is not what we think; TF32 differences are ~1e-4)" % PROBE_STOP)
 
 
 def finite_dir(capdir):

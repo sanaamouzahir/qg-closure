@@ -50,8 +50,10 @@ KHr_64 N 215, 15.5-36.5 s) + marches (S-stop A3 walls x 1.5) + HERM = 18.1 run-h
 - The network arm's check 2 is RECORD ONLY. Per fire, `probe_dir` records the independent offline map against the stored
   c along four paths: jax default matmul precision on the default device (the GPU in the job), precision 'highest',
   the CPU, and numpy float64. Each path gets S-norm relative, max |diff| and max |diff| / max |c|.
-- The precision probe stops (exit 5) if the default path differs from the stored c by >= 1e-5 (`PROBE_STOP`): the
-  stored c would then not be what we think. `tf32_confirmed` = default <= 1e-6 and highest >= 1e-5 (recorded).
+- The precision probe stops (exit 5) if, on any fire, the default path's max |diff| / max |c| is >= 1e-3
+  (`PROBE_STOP`, ~20:30 ruling, superseding 1e-5). TF32 differences between two float32 paths are ~1e-4 (measured
+  6.3e-5 to 2.7e-4); a wiring bug is O(1e-2) or more. `tf32_confirmed` (recorded) = 'highest' farther from the stored
+  c than the default path, and >= 1e-5.
 - Check 3 (finite) stays gating (`finite_dir`).
 - The network arm alone: `j4_capnet2.slurm` with `CAPNET_SUB=cap_net_2` (its own folder; `$NIGHT/cap_net` of job 31400399
   is read-only). New file; test 13 covers it; its unit-test block passes the clean `env -i` run (`clean_env2.sh`).

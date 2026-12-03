@@ -24,7 +24,8 @@ v2_rec) and REAL files; jax on CPU only in (3), (4):
  (7) the packing on S-net's real smoke peak: 2 + 2; one arm done -> 4; a peak too large refused; a small card -> fewer
  (9) resume: the byte ledger never counts a rerun twice (j4_cap.claim's real file; drop_stale_claims, reconcile_ledger)
  (10) requeue: the slurm's own trap block under bash (USR1 -> both drivers stopped, scontrol requeue, exit 0)
- (12) check 2 record-only + the precision probe on a step written by the real writer; a stored c off by 1e-4 stops
+ (12) check 2 record-only + the precision probe on a step written by the real writer; stop at max|diff|/max|c| >= 1e-3:
+     a stored c off by 1e-4 (TF32-sized) does not stop, off by 1e-2 (bug-sized) stops
  (13) the network arm alone (CAPNET_SUB=cap_net_2) and j4_capnet2.slurm (its guard under bash)
  (11) reuse guard: the slurm's arm 2 guard block under bash (CAPBOTH_REUSE_JOB, done/REUSED.txt)
  (8) every fire on every step THROUGH THE REAL CAPTURE WRITERS (S-cap-T3's toy factory: v2_rec.install, install_acc;
@@ -840,15 +841,20 @@ def test_probe(root, d, dp):
         assert set(r[n]) >= {"rel_S", "abs", "rel_max"} and r[n]["rel_S"] <= 1e-6, (n, r[n])
     assert pr["devices"]["np64"] == "numpy" and "cpu" in pr["devices"]["cpu"].lower(), pr["devices"]
     assert CN.finite_dir(good)["finite"] and CN.finite_dir(good)["fires"] == 1
-    bad = write_step(root, "p_bad", one_cap(d, dp, c * (1 + 1e-4), np.random.default_rng(5)))
+    assert CN.PROBE_STOP == 1e-3
+    tf = write_step(root, "p_tf32", one_cap(d, dp, c * (1 + 1e-4), np.random.default_rng(5)))   # a TF32-sized gap
+    pt = CN.probe_dir(tf, cf)
+    assert pt["ok"] and 5e-5 < pt["max"]["default"]["rel_max"] < CN.PROBE_STOP, pt["max"]
+    bad = write_step(root, "p_bad", one_cap(d, dp, c * (1 + 1e-2), np.random.default_rng(5)))   # a wiring-bug-sized gap
     pb = CN.probe_dir(bad, cf)
-    assert not pb["ok"] and pb["max"]["default"]["rel_S"] >= CN.PROBE_STOP and CN.finite_dir(bad)["finite"], pb["max"]
+    assert not pb["ok"] and pb["max"]["default"]["rel_max"] >= CN.PROBE_STOP and CN.finite_dir(bad)["finite"], pb["max"]
     assert not CN.probe_dir(os.path.join(root, "p_none"), cf)["ok"]          # no fire, no pass
     print("ok (12) probe through the real writer (real record, the corrector's c): 4 paths per fire recorded (default "
-          "%.1e, highest %.1e, cpu %.1e, numpy float64 %.1e; S-norm relative), ok; a stored c x (1 + 1e-4) -> %.1e >= %g: "
-          "STOP; finite_dir = check 3" % (pr["max"]["default"]["rel_S"], pr["max"]["highest"]["rel_S"],
-                                          pr["max"]["cpu"]["rel_S"], pr["max"]["np64"]["rel_S"],
-                                          pb["max"]["default"]["rel_S"], CN.PROBE_STOP))
+          "%.1e, highest %.1e, cpu %.1e, numpy float64 %.1e; S-norm relative), ok; stored c x (1 + 1e-4) (TF32-sized): "
+          "max|diff|/max|c| %.1e < %g, NOT stopped; x (1 + 1e-2) (bug-sized): %.1e >= %g, STOP; finite_dir = check 3" % (
+              pr["max"]["default"]["rel_S"], pr["max"]["highest"]["rel_S"], pr["max"]["cpu"]["rel_S"],
+              pr["max"]["np64"]["rel_S"], pt["max"]["default"]["rel_max"], CN.PROBE_STOP,
+              pb["max"]["default"]["rel_max"], CN.PROBE_STOP))
 
 
 # ------------------------------------------------------------------------------------------------ (13) arm 2 alone

@@ -16,7 +16,8 @@
 #   after the first fire on n % 3 == 0); labels with u* (rule a kept); 90 GB cap; check 1 vs S-net's NETT3 runs.
 #   Check 2 is RECORD ONLY for this arm; the precision probe (default / highest matmul precision, CPU, numpy float64
 #   against the stored c) is recorded on every fire and STOPS (exit 5) if the default path differs from the stored c by
-#   >= 1e-5 (S-norm relative): then the stored c is not what we think.
+#   max |diff| / max |c| >= 1e-3 on a fire (j4_capnet.PROBE_STOP: TF32 differences are ~1e-4, a wiring bug O(1e-2)):
+#   then the stored c is not what we think.
 #   Writes only $NIGHT/cap_net_2 (fresh: must not exist, or be this job's own); $NIGHT/cap_net (job 31400399) is never
 #   touched.  The A-L1 arm keeps running in 31400399.
 # Order: guards (weights source + copy, S-net done, its table, the NETT3 runs, the unit test's record, output folder);
