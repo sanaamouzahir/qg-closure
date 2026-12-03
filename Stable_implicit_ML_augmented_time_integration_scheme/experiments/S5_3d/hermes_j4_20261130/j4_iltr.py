@@ -216,7 +216,12 @@ def il_fields(rec, target="tight", z=None):
     sd = np.maximum(np.max(np.abs(d), axis=(1, 2, 3)), 1e-300)
     b = sd[:, None, None, None]
     F10 = np.concatenate([d / b, dp / b], axis=0)
-    w = np.asarray(z["w"], np.float64)
+    # The capture stores the solver's S-norm weights as the solver holds them: shape (5, 1, 1, 1) (v2_rec.py:59 keeps
+    # s.prob_raw.w, the broadcast form; j4_cap.py:519 writes it as is).  One weight per field: flatten to (5,)
+    # (job 31427015 failed on the (5, 1, 1, 1) form: om came out (5, 1, 1, 5)).  R-1's records carry w0..w4, shape (5,).
+    w = np.asarray(z["w"], np.float64).reshape(-1)
+    if w.shape != (5,) or not np.all(np.isfinite(w)):
+        raise ValueError("%s: the stored S-norm weights are not 5 finite numbers (%s)" % (rec["rid"], z["w"].shape))
     return F10, (e_t if target == "tight" else e_d), (e_d if target == "tight" else e_t), sd, w
 
 

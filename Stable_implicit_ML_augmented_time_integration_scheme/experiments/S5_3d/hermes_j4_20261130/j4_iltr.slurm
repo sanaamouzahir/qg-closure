@@ -18,11 +18,15 @@
 # (14 models); here 3 trainings (~900 s), the R-1 cache (~115 s) + the in-loop caches (~2,000 npz, ~120 GB read, ~10 min,
 # not measured), evaluation of 11 models on HT + IL (~5 min), unit tests (~10 min): ~45 min x 1.5 -> 1:10, rounded 1:30.
 # Requeue: USR1 600 s before the limit -> j4_iltr checkpoints (j4_nn's training state) and the job requeues itself.
-# Env: NIGHT, S5_CODE_ROOT, HN_TREE; optional ILR1_TARGET (tight | dep; default tight).
+# Env: NIGHT, S5_CODE_ROOT, HN_TREE; optional ILR1_TARGET (tight | dep; default tight); optional ILR1_SUB (the output
+# folder under NIGHT, default il_r1; 3 Dec 2026: il_r1_b after job 31427015, whose il_r1 holds its gate files).
 set -u
 echo "== j4_iltr START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
 : "${NIGHT:?}" "${S5_CODE_ROOT:?}" "${HN_TREE:?}"
-H=$NIGHT/il_r1
+ILR1_SUB=${ILR1_SUB:-il_r1}
+echo "$ILR1_SUB" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]*$' || { echo "== STOP: ILR1_SUB=$ILR1_SUB is not one plain folder name"; exit 2; }
+export ILR1_SUB
+H=$NIGHT/$ILR1_SUB
 CF=$NIGHT/j4a/cf
 CF2=$NIGHT/af/cf2
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2

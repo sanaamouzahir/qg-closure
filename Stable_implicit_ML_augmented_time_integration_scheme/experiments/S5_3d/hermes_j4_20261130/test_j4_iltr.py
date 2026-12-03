@@ -10,6 +10,8 @@ record's fields (D1's KHk0p048_64 'first' held row 0: CAPNET_REC in the job, the
      periodic rolls (A-L1's column order) at those points; T == e / max|d_k|; om, kq, A, XT by their formulas
  (4) the closed forms (closed_form_multi) == j4_nn.closed_form's loop on the same rows (<= 1e-12); weight 0 drops a part;
      score(): r of a linear map on an in-loop record == an independent numpy r (<= 1e-10)
+ (6) STANDING STEP: the job's own cache-build path on ONE real input of EACH source (a cap_t3 and a cap_net_2 fire
+     record, a D1 / R-1 record): NIGHT in the job, the laptop copy IL_real_inputs_20261203 otherwise (sha256-checked)
  (5) the shift column; the slurm (fresh output under bash, reads, unit-test line, 1:30, requeue, bash -n)
     python -B test_j4_iltr.py"""
 import argparse
@@ -274,9 +276,72 @@ def test_shift_and_slurm(root):
           "output guard under bash (new taken, own requeue in, another job and cap_t3 refused); bash -n")
 
 
+# ------------------------------------------------------------------------------------------------ (6) real inputs
+REAL_DIR = "IL_real_inputs_20261203"                     # laptop copy: one real record per source (sha256-checked)
+
+
+def real_night():
+    """NIGHT in the job; otherwise the laptop copy holding ONE real input per source the job reads, in NIGHT's layout:
+    cap_t3 and cap_net_2 KHr_64 N 215 (records.csv, steps.csv, cap_stat.json, runs.csv, step00003.npz) and D1's
+    KHk0p048_64 'first' (prep csv + held row 0 of x19 / t, the real bytes)"""
+    if JOB_MODE:
+        return os.environ["NIGHT"]
+    q = [os.path.join(d, "solver_job_results_20261130", REAL_DIR) for d in DL]
+    q = [x for x in q if os.path.isdir(x)]
+    assert q, "the real inputs were not found (%s)" % REAL_DIR
+    return q[0]
+
+
+def test_real_inputs():
+    """STANDING STEP (4th time a laptop test passed and real data failed, job 31427015): the job's own cache-build path
+    on ONE real input of EACH source it reads -- a cap_t3 fire record, a cap_net_2 fire record, an R-1 (D1) record.
+    The in-loop rows go through j4_iltr.build_il_cache (the function that raised in the job), checked against an
+    independent read: |e|_S from j4_cap.nrmS (the writer's own S-norm, any weight layout) == the writer's norm_e_tight in
+    records.csv, and om_f == w_f^2 max|d_f|^2 / |e|_S^2 field by field; the R-1 row through j4_nn._build_one (its store,
+    j4_cf._fields, the prep csv's |e| check)"""
+    night = real_night()
+    rows = {}
+    for arm in IL.ARMS_IL:
+        rr, _ = IL.il_records(night, arm)
+        fit = [r for r in rr if IL.fit_of(r) and r["case"] == "KHr_64" and r["N"] == 215][:2]
+        assert fit, "%s: no fit record with its npz under %s" % (arm, night)
+        C = IL.build_il_cache(fit, IL.seed_ranks(fit, arm), keep_x=(arm == "cap_net_2"), target="tight")
+        assert C["om"].shape == (len(fit), 5) and C["A"].shape == (len(fit), 70, 70) and C["XT"].shape == (len(fit), 5, 70)
+        r = sorted(fit, key=lambda x: x["rid"])[0]
+        z = np.load(r["npz"], allow_pickle=False)
+        F10, e, _ea, sd, w = IL.il_fields(r, "tight", z)
+        nE = CAP.nrmS(e, z["w"])
+        rec = [x for x in HI._rcsv(os.path.join(os.path.dirname(r["npz"]), "records.csv"))
+               if x.get("step") not in (None, "") and int(x["step"]) == r["step"] and int(x["k"]) == r["k"]][0]
+        rel_n = abs(nE - float(rec["norm_e_tight"])) / float(rec["norm_e_tight"])
+        assert rel_n < 1e-5, (arm, nE, rec["norm_e_tight"])          # the writer's float64 vs the stored float32 e, dt
+        i = C["rids"].index(r["rid"])
+        wf = np.asarray(z["w"], np.float64).reshape(-1)
+        om = wf ** 2 * sd ** 2 / nE ** 2
+        assert np.allclose(C["om"][i], om, rtol=1e-12, atol=0), (C["om"][i], om)
+        assert np.all(np.isfinite(C["A"][i])) and np.all(np.isfinite(C["XT"][i])) and 0 < C["kq"][i] < 1
+        rows[arm] = dict(rid=r["rid"], w_stored_shape=tuple(z["w"].shape), norm_rel=rel_n)
+    SF = IL.SF
+    SF.with_roles()
+    run = os.path.join(night, "d1", "prep", "first", "KHk0p048_64")
+    specs = [run + "=first"]
+    recs = IL.JD.load(IL.JD.parse_sources(specs))
+    r1 = [x for x in recs if x["sp"] == "held" and x["row"] == 0][0]
+    IL.CF._init(specs, None, {}, {r1["rid"]: 0}, [], None)
+    rid, X, T, om1, A1, XT1, kq1 = NN._build_one(r1)
+    assert X.shape == (20000, 70) and om1.shape == (5,) and A1.shape == (70, 70) and XT1.shape == (5, 70)
+    W = IL.closed_form_multi([(dict(om=om1[None], A=A1[None], XT=XT1[None]), 1.0), (C, 1.0)])[0]
+    assert W.shape == (5, 70) and np.all(np.isfinite(W))
+    print("ok (6) REAL INPUTS, one per source (%s): cap_t3 and cap_net_2 fire records through build_il_cache (stored w "
+          "shape %s, om == w_f^2 sd_f^2 / |e|_S^2 with |e|_S from j4_cap.nrmS == records.csv's norm_e_tight to %.1e / "
+          "%.1e); the D1 (R-1) record through j4_nn._build_one (%s); a pooled closed form over the three sources" % (
+              night, rows["cap_t3"]["w_stored_shape"], rows["cap_t3"]["norm_rel"], rows["cap_net_2"]["norm_rel"], rid))
+
+
 def main():
     root = tempfile.mkdtemp(prefix="j4iltr_test_")
     try:
+        test_real_inputs()
         d, dp = real_record()
         night, caps, il = test_records(root, d, dp)
         test_target(caps, il)
