@@ -10,7 +10,7 @@ REPO=$1; C=$2; SI=Stable_implicit_ML_augmented_time_integration_scheme; KREL=exp
 W=$(mktemp -d); T=$W/tree/$SI; O=$W/exp; mkdir -p $T $O
 git -C $REPO -c core.autocrlf=false show $C:$SI/$KREL/tg2_code_files.txt > $W/cl.txt
 for f in $(grep -v "^#" $W/cl.txt | grep .); do
-  case $f in experiments/S5_3d/*|experiments/P[0-9]*) d=$T/$f;; *) d=$O/${f#experiments/};; esac
+  case $f in experiments/S5_3d/*|experiments/P[0-9]*) d=$T/$f;; experiments/*) d=$O/${f#experiments/};; *) d=$T/$f;; esac
   mkdir -p $(dirname $d); git -C $REPO -c core.autocrlf=false show $C:$SI/$f > $d
 done
 block() { git -C $REPO -c core.autocrlf=false show $1:$SI/$KREL/tg2_job.slurm | sed -n "/^# >>> $2/,/^# <<< $2/p"; }

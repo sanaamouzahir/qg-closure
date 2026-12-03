@@ -35,8 +35,9 @@ mkdir -p $RUN/log || { echo "== STOP: mkdir $RUN"; exit 2; }
 echo "$TG2_TREE" > $RUN/TREE_tg2.txt
 # >>> code list (fix of job 31519142: the deployed s5_trees hold experiments/{P*,S5_3d} only; E6 / X3 are read from the
 # overlay $INTEGRATORS_EXPERIMENTS that il2_env.sh sets -> those entries are checked there, below, against tg2_exp_pins.sha256)
-grep -v "^#" $K/tg2_code_files.txt | grep . | grep -E "^experiments/(S5_3d|P[0-9][A-Za-z0-9_]*)/" > $RUN/codelist_tree.txt
-grep -v "^#" $K/tg2_code_files.txt | grep . | grep -v -E "^experiments/(S5_3d|P[0-9][A-Za-z0-9_]*)/" > $RUN/codelist_exp.txt
+OVL='^experiments/' ; TRE='^experiments/(S5_3d|P[0-9][A-Za-z0-9_]*)/'     # overlay = experiments/* except S5_3d, P*
+grep -v "^#" $K/tg2_code_files.txt | grep . | awk -v o="$OVL" -v t="$TRE" '!($0 ~ o) || ($0 ~ t)' > $RUN/codelist_tree.txt
+grep -v "^#" $K/tg2_code_files.txt | grep . | awk -v o="$OVL" -v t="$TRE" '($0 ~ o) && !($0 ~ t)' > $RUN/codelist_exp.txt
 [ "$(cut -c67- $K/tg2_exp_pins.sha256 | sort)" = "$(sort $RUN/codelist_exp.txt)" ] || { echo "== STOP: code list entries outside the tree != tg2_exp_pins.sha256"; exit 2; }
 ( cd $S5_CODE_ROOT && sha256sum $(cat $RUN/codelist_tree.txt) ) > $RUN/CODE_SHA256_tg2.txt || { echo "== STOP: code list"; exit 2; }
 ( cd $S5_CODE_ROOT && sha256sum -c --quiet $RUN/CODE_SHA256_tg2.txt ) || { echo "== STOP: deployed code sha"; exit 2; }
