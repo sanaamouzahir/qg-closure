@@ -1,0 +1,169 @@
+{
+ "case": "LKHr1em2_64",
+ "words": "Lecoanet 2016 KH slab (Re 1e5, radiative conduction K = lambda T^3 / rho), lambda 0.01",
+ "base_dir": "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/radcond_sweep_64_5/ref_work/reference_start/LKHr1em2_64",
+ "c_base": 0,
+ "window": 145329,
+ "grid": [
+  145329
+ ],
+ "h_rk3": 6.8809450665771296e-06,
+ "t0": 2.0003302853631957,
+ "T": 3.0003311509437833,
+ "rule": "SMOOTH FLUX reference built in this job: RK3 (integrators/baseline/rk3.make_rk3) at h_RK3/4 from the warmed start (c 0 = the stored u0 + 48 h_RK3 of the same RK3 under the smooth flux) over the window; saved every 100 h_RK3 + T; self-convergence by RK3 at h/8 and h/2 from the same start",
+ "files_read_sha256": {
+  "0": {
+   "path": "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/radcond_sweep_64_5/ref_work/reference_start/LKHr1em2_64/h4_000000.npy",
+   "sha256": "e5d0b39f106b94b204062e8068aca660e30438e59bcf26a8e25e4757a2a931a3"
+  }
+ },
+ "files_written_sha256": {
+  "145329": {
+   "path": "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/radcond_sweep_64_5/ref_work/reference/LKHr1em2_64/h4_145329.npy",
+   "sha256": "6bb0ab63428b81c43782f06c58a011bbb2a7ba1a6ff70bce286c14b5850075df"
+  }
+ },
+ "own_error_h4_vs_h8": {
+  "145329": {
+   "rel_l2": 6.740399392792634e-11,
+   "scheme_norm": 8.765318858168431e-11,
+   "part": "extension"
+  }
+ },
+ "own_error_at_T": {
+  "rel_l2": 6.740399392792634e-11,
+  "scheme_norm": 8.765318858168431e-11,
+  "part": "extension"
+ },
+ "own_error_at_c_base": null,
+ "h8_rule": "RK3 at h_RK3/8 from the warmed start over the window",
+ "wall_h4_s": 0.22208262095227838,
+ "wall_h8_s": 0.08023897302336991,
+ "wall_h2_s": 0.9696686420356855,
+ "self_convergence": {
+  "verdict": "PASS (reduced order)",
+  "scheme": "ark4",
+  "ark4_smoke": "ok",
+  "at": "T (c = W = 145329)",
+  "c_sub": 145329,
+  "order_at_T": {
+   "rel_l2": 2.742956945475932,
+   "scheme_norm": 2.7833545235438457
+  },
+  "p_used": {
+   "rel_l2": 2.742956945475932,
+   "scheme_norm": 2.7833545235438457
+  },
+  "p_source": "observed on this case (legs A, B, C)",
+  "h4_vs_h8_at_T": {
+   "rel_l2": 6.740399392792634e-11,
+   "scheme_norm": 8.765318858168431e-11
+  },
+  "h2_vs_h4_at_T": {
+   "rel_l2": 4.51229981532174e-10,
+   "scheme_norm": 6.034494826656207e-10
+  },
+  "richardson_err_h4_at_T": {
+   "rel_l2": 7.924086413516307e-11,
+   "scheme_norm": 1.0254876180828455e-10
+  },
+  "rule": "TO_LANE_2D_002: ARK4 warm legs A (dt_min = T / 1421), B (dt_min / 2, THE reference), C (dt_min / 4, run); p = log2(|A - B| / |B - C|); E = |A - B| / (2^p - 1); keys keep sfc's names (h4 = leg B, h8 = leg C, h2 = leg A)"
+ },
+ "order_h2_h4_h8": {
+  "145329": {
+   "rel_l2": 2.742956945475932,
+   "scheme_norm": 2.7833545235438457
+  }
+ },
+ "diff_h2_vs_h4": {
+  "145329": {
+   "rel_l2": 4.51229981532174e-10,
+   "scheme_norm": 6.034494826656207e-10
+  }
+ },
+ "smooth_flux": {
+  "d": 0.40835060926636546,
+  "d_repr": "0.40835060926636546",
+  "d_rule": "d = 0.1 x mean over cells of the sound speed at the stored u0 (c 0); frozen: one number per case for every method and the reference",
+  "alpha0": 5.543714026903717,
+  "alpha0_repr": "5.543714026903717",
+  "alpha_rule": "alpha0 (record only, not used by the flux) = max over the stored production-flux reference states of the window (c 0 .. T, sampled) of max over cells of (max_d |v_d| + c_sound)",
+  "flux_rule": "F = (F_L + F_R)/2 - alpha (U_R - U_L)/2, alpha = 0.5 (sqrt(u_L^2+d^2) + c_L + sqrt(u_R^2+d^2) + c_R) (Rusanov with a smooth local wave speed, d frozen; ol3 arm lfsoft)",
+  "samples": [
+   {
+    "c": 0,
+    "path": "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/radcond_sweep_64_5/cases/LKHr1em2_64/stock/h4_000000.npy",
+    "sha256": "65f3f5abb415db8f98e490575aa2ac0bc53e6067993e3f28ba4f16c2555d40a2",
+    "a": 5.543714026903717
+   }
+  ],
+  "wave_at_stored_u0": 5.543714026903717,
+  "install": {
+   "riemann_solver_class": "HLLC",
+   "d": 0.40835060926636546,
+   "d_repr": "0.40835060926636546",
+   "gamma": 1.6666666666666667,
+   "rule": "F = (F_L + F_R)/2 - alpha (U_R - U_L)/2, alpha = 0.5 (sqrt(u_L^2+d^2) + c_L + sqrt(u_R^2+d^2) + c_R) (Rusanov with a smooth local wave speed, d frozen; ol3 arm lfsoft)",
+   "verified": "ltj.install_flux_verified: f, J f, hvp(f, f) changed by > 1e-10, f finite",
+   "label": "PASS",
+   "rel_change_of_f": 0.2494064837530168,
+   "rel_change_of_jv": 0.00017679047049183505,
+   "rel_change_of_hvp": 0.0005202939477555709,
+   "finite": true,
+   "hvp_direction": "v = w = f(u_at)",
+   "rel_change_of_hvp_along_u": 1.2027648059685141e-17,
+   "hvp_note": "sfc's direction v = 1e-3 u_at is blind to the patch (degree-1 homogeneity of the convective flux: f''(u)[u, .] = 0 for both fluxes); recorded as rel_change_of_hvp_along_u, not gated",
+   "smooth_positivity": {
+    "sigma": 0.5,
+    "sigma_repr": "0.5",
+    "floor_ratio": 0.4124772982895435,
+    "rule": "smooth positivity (spos.py): theta = S(s_rho/sigma) S(s_p/sigma), S(x) = phi(x)/(phi(x)+phi(1-x)), phi(x) = exp(-1/x) for x > 0 else 0, s = face value / first-order face value; w = theta w_hi + (1-theta) w_lo on (rho, p); replaces the 0/1 interpolation limiter (eps 1e-12 / 1e-10); flux limiter unchanged",
+    "limit_velocity": false,
+    "eps_production": [
+     1e-12,
+     1e-10
+    ],
+    "flux_limiter_on": true,
+    "census": null,
+    "limiter_class": "PositivityLimiterInterpolation",
+    "rel_change_of_f": 0.0,
+    "finite": true
+   }
+  },
+  "gamma": 1.6666666666666667,
+  "live_wave_over_alpha0": {
+   "145329": 0.9838260299421124
+  },
+  "live_wave_over_alpha0_max": 0.9838260299421124,
+  "wave_over_alpha0_at_start": 0.9999878529575554,
+  "f_wall_s": {
+   "stock": 0.002576657598062108,
+   "smooth": 0.0006692054991920789,
+   "ratio_smooth_over_stock": 0.25971844287552415,
+   "note": "30 jitted f calls at the stored u0, shared GPU: record only; the costs use the locked L40S unit prices (the production f)"
+  },
+  "fingerprint_at_start": {
+   "f_norm": 0.22288661469793006,
+   "jf_norm": 4.55148477280615
+  }
+ },
+ "start": {
+  "stock_t0": 2.0,
+  "stock_t0_repr": "2.0",
+  "warm_h_rk3": 48,
+  "warm_rule": "RK3 at h_RK3/4 under the smooth flux from the stored u0 (c 0 of the stored reference)",
+  "t0": 2.0003302853631957,
+  "path": "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/radcond_sweep_64_5/ref_work/reference_start/LKHr1em2_64/h4_000000.npy",
+  "sha256": "e5d0b39f106b94b204062e8068aca660e30438e59bcf26a8e25e4757a2a931a3"
+ },
+ "refs_json": {
+  "path": null,
+  "note": "new lean-job-1 case (ljc.py): no E31 runner; stock folder = the start state at c 0 only"
+ },
+ "utc": "2026-12-02T21:20:55Z",
+ "code_commit": "2f644ca6d71fd958ab007c2a2e0420f78312c219",
+ "job": "31366544",
+ "device": "gpu:NVIDIA L40S",
+ "complete": true,
+ "warnings_record_only": []
+}
