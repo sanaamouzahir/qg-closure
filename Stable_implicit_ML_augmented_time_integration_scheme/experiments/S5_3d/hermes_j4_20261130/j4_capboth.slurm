@@ -35,7 +35,8 @@
 # Reads in place (never written): $NIGHT/sstop, $NIGHT/${J2_SUB:-j2r2}, $NIGHT/j4a/cf/W/A-L1.npz, $NIGHT/af, $NIGHT/lin,
 # $NIGHT/snet_2, $NIGHT/nn_ool_4/train/LS_s2/params_final.pkl, $NIGHT/d1 (one record, unit test), the staged inputs.
 # Env: NIGHT, S5_CODE_ROOT, HN_TREE, CAPT3_DISK_F (free GB of the quota file, read right before submission); optional
-# SMOKE_ONLY=1 (guards, smokes, timing, exit), J2_SUB.
+# SMOKE_ONLY=1 (guards, smokes, timing, exit), J2_SUB; CAPBOTH_REUSE_JOB (the failed job whose $NIGHT/cap_net may be
+# reused: see the arm 2 guards).
 set -u
 echo "== j4_capboth START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0} partition ${SLURM_JOB_PARTITION:-none}"
 : "${NIGHT:?}" "${S5_CODE_ROOT:?}" "${HN_TREE:?}" "${CAPT3_DISK_F:?}"
@@ -66,9 +67,21 @@ mkdir -p $H/log $H/done
 for f in "$H" "$NIGHT" "$NIGHT/snet_2" "$NIGHT/snet" "$NIGHT/j2r2" "$NIGHT/sc" "$NIGHT/sstop" "$NIGHT/lin" "$NIGHT/j4a" "$NIGHT/nn_ool_4" "$NIGHT/af" "$NIGHT/d1" "$NIGHT/cap"; do
   [ "$(readlink -m "$H2")" != "$(readlink -m "$f")" ] || { echo "== STOP: the output folder $H2 is a folder this job reads ($f)"; exit 2; }
 done
+# Reuse of a failed job's folder (2 Dec 2026, job 31394952 stopped at the unit tests): only with CAPBOTH_REUSE_JOB = the
+# id in done/JOB_ID, and only while the folder holds nothing past the guards (no runs/, smoke/, done/smoke*.json,
+# done/unit_tests.ok); recorded by appending "<job> reuses ..." to done/REUSED.txt (nothing deleted or overwritten); that
+# line also lets the reusing job's own requeue in.
 if [ -e "$H2" ] && [ -n "$(ls -A "$H2" 2>/dev/null)" ]; then
-  [ -f "$H2/done/JOB_ID" ] && [ "$(cat "$H2/done/JOB_ID")" = "${SLURM_JOB_ID:-x}" ] \
-    || { echo "== STOP: the output folder $H2 exists, is not empty and is not this job's (done/JOB_ID); not reused"; exit 2; }
+  J0=$(cat "$H2/done/JOB_ID" 2>/dev/null)
+  if [ -n "$J0" ] && [ "$J0" = "${SLURM_JOB_ID:-x}" ]; then :
+  elif grep -qx "${SLURM_JOB_ID:-x} reuses .*" "$H2/done/REUSED.txt" 2>/dev/null; then :
+  elif [ -n "${CAPBOTH_REUSE_JOB:-}" ] && [ "$J0" = "$CAPBOTH_REUSE_JOB" ] && [ ! -e "$H2/runs" ] && [ ! -e "$H2/smoke" ] \
+      && [ ! -e "$H2/done/unit_tests.ok" ] && ! ls "$H2"/done/smoke*.json > /dev/null 2>&1; then
+    echo "${SLURM_JOB_ID:-x} reuses $H2 of job $J0 (stopped before any smoke or run: only done/JOB_ID, W/, log/)" >> "$H2/done/REUSED.txt"
+    echo "== reuse: $H2 of job $J0 (nothing past the guards); recorded in done/REUSED.txt"
+  else
+    echo "== STOP: the output folder $H2 exists, is not empty and is not this job's (done/JOB_ID, done/REUSED.txt); not reused"; exit 2
+  fi
 fi
 mkdir -p $H2/log $H2/done $H2/W
 [ -f "$H2/done/JOB_ID" ] || echo "${SLURM_JOB_ID:-x}" > "$H2/done/JOB_ID"
@@ -144,7 +157,7 @@ fi
 # >>> arm 2 unit tests
 if [ ! -e $H2/done/unit_tests.ok ]; then
   ( cd /tmp && env JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 OMP_NUM_THREADS=4 SNET_W=$PDST $PY -B $T/test_j4_snet.py \
-      && env JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 OMP_NUM_THREADS=4 CAPNET_W=$PDST CAPNET_REC=$REC CAPNET_SNET=$NIGHT/snet_2 $PY -B $T/test_j4_capnet.py ) \
+      && env JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 OMP_NUM_THREADS=4 CAPNET_W=$PDST CAPNET_REC=$REC CAPNET_SNET=$NIGHT/snet_2 CAPNET_NIGHT=$NIGHT $PY -B $T/test_j4_capnet.py ) \
       > $H2/log/unit_tests.log 2>&1 || { echo "== STOP: unit tests (arm 2)"; tail -8 $H2/log/unit_tests.log; exit 3; }
   tail -1 $H2/log/unit_tests.log; date > $H2/done/unit_tests.ok
 fi

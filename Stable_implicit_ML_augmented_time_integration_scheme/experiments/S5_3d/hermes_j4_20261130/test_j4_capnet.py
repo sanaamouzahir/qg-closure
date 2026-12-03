@@ -23,6 +23,7 @@ v2_rec) and REAL files; jax on CPU only in (3), (4):
  (7) the packing on S-net's real smoke peak: 2 + 2; one arm done -> 4; a peak too large refused; a small card -> fewer
  (9) resume: the byte ledger never counts a rerun twice (j4_cap.claim's real file; drop_stale_claims, reconcile_ledger)
  (10) requeue: the slurm's own trap block under bash (USR1 -> both drivers stopped, scontrol requeue, exit 0)
+ (11) reuse guard: the slurm's arm 2 guard block under bash (CAPBOTH_REUSE_JOB, done/REUSED.txt)
  (8) every fire on every step THROUGH THE REAL CAPTURE WRITERS (S-cap-T3's toy factory: v2_rec.install, install_acc;
      j4_cap.after_march): the march unchanged; S-cap's pick on n % 3 steps, the fires only on the others; every fire a
      record; steps off the grid without a fire dropped; j4_cap restored
@@ -47,7 +48,11 @@ import numpy as np  # noqa: E402
 
 CT, E, CAP, SS, SC, SX, HI, NN = CN.CT3, CN.E, CN.CAP, CN.SS, CN.SC, CN.SX, CN.HI, CN.NN
 assert "jax" not in sys.modules, "the S-cap-net modules imported jax"
-DL = [p for p in ("/mnt/c/Users/mouza/Downloads", r"C:\Users\mouza\Downloads") if os.path.isdir(p)]
+# JOB MODE (2 Dec 2026, job 31394952 failed at test (5b) on a laptop path no job has): when NIGHT is exported (the slurm
+# exports it) no laptop copy is ever used; every real file comes from NIGHT or the CAPNET_* variables of the slurm's
+# unit-test line.  The laptop copies are a fallback only when NIGHT is not set.
+JOB_MODE = bool(os.environ.get("NIGHT"))
+DL = [] if JOB_MODE else [p for p in ("/mnt/c/Users/mouza/Downloads", r"C:\Users\mouza\Downloads") if os.path.isdir(p)]
 SAVED = dict(STENCILS=SC.STENCILS, load_stencil=SC.load_stencil, StencilCorr=SC.StencilCorr)
 PINNED_2C70 = {                                     # git show 2c70c877:<file> | sha256sum (arm 1's code path, S-net's)
     "j4_capt3.py": "b0a030977eedc208a2ad2072a4e14690ee80c97d68242eb4e58d2a7b713ad414",
@@ -555,8 +560,9 @@ A3_RUNS = [p for d in DL for p in [os.path.join(d, "HERMES_ScapT3_submit_2026120
 def test_estimate_a3():
     """the byte estimate of this capture rule on S-stop A3's seven real passes.csv (laptop copy of NIGHT/sstop, sha-equal):
     fire records == every fire of each step's first full attempt == the table's fire count; <= 90 GB"""
-    night = os.environ.get("CAPNET_NIGHT") or (A3_RUNS[0] if A3_RUNS else None)
-    assert night, "S-stop's runs were not found (laptop copy HERMES_ScapT3_submit_20261202 or CAPNET_NIGHT)"
+    night = os.environ.get("CAPNET_NIGHT") or os.environ.get("NIGHT") or (A3_RUNS[0] if A3_RUNS else None)
+    assert night and os.path.isdir(os.path.join(night, "sstop", "runs")), (
+        "S-stop's runs were not found under %r (CAPNET_NIGHT / NIGHT in the job; the laptop copy otherwise)" % night)
     a = ns(night)
     paths, fires_tab = [], 0
     tab = {(r["case"], r["N"]): r for r in csv.DictReader(open(os.path.join(night, "sstop", "report", "ss_table.csv")))
@@ -741,6 +747,77 @@ def test_requeue(root):
           "'scontrol requeue <job>' called, exit 0; #SBATCH --requeue and --signal=B:USR1@600 present")
 
 
+# ------------------------------------------------------------------------------------------------ (11) reuse guard
+def test_reuse_guard(root):
+    """the slurm's own arm 2 guard block (read from j4_capboth.slurm) under bash: a new folder is taken (done/JOB_ID);
+    the same job's requeue is let in; the folder of failed job 31394952 as it stands on ORCD (done/JOB_ID, W/, log/
+    only) is reused ONLY with CAPBOTH_REUSE_JOB = its id (done/REUSED.txt appended; nothing deleted or overwritten), and
+    the reusing job's requeue is let in by that line even after runs/ exist; refused: no or a wrong CAPBOTH_REUSE_JOB,
+    a folder with runs/ / smoke/ / done/smoke.json / done/unit_tests.ok, another job's requeue"""
+    if not shutil.which("bash"):
+        raise AssertionError("bash is required for test (11)")
+    L = lines(os.path.join(CODE, "j4_capboth.slurm"))
+    i = next(k for k, ln in enumerate(L) if ln.startswith("# >>> arm 2 guards (j4_snet.slurm's"))
+    j = next(k for k, ln in enumerate(L) if ln.startswith("# <<< arm 2 guards"))
+    block = "\n".join(L[i:j + 1]) + "\necho GUARD_PASSED\n"
+    night = os.path.join(root, "rg_night")
+
+    def run(H2, job, reuse=None):
+        env = dict(os.environ, NIGHT=night, H=os.path.join(night, "cap_t3"), H2=H2, SLURM_JOB_ID=job)
+        env.pop("CAPBOTH_REUSE_JOB", None)
+        if reuse:
+            env["CAPBOTH_REUSE_JOB"] = reuse
+        r = subprocess.run(["bash", "-c", "set -u\n" + block], env=env, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def failed_folder(name, extra=()):
+        H2 = os.path.join(night, name)
+        for s_ in ("done", "W", "log"):
+            os.makedirs(os.path.join(H2, s_), exist_ok=True)
+        open(os.path.join(H2, "done", "JOB_ID"), "w").write("31394952\n")
+        open(os.path.join(H2, "W", "LS_s2_params_final.pkl"), "wb").write(b"w")
+        open(os.path.join(H2, "log", "unit_tests.log"), "w").write("failed\n")
+        for e in extra:
+            p = os.path.join(H2, e)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            if e.endswith("/"):
+                os.makedirs(p, exist_ok=True)
+            else:
+                open(p, "w").write("x\n")
+        return H2
+    os.makedirs(night)
+    rc, out = run(os.path.join(night, "cap_net"), "500")
+    assert rc == 0 and "GUARD_PASSED" in out and open(os.path.join(night, "cap_net", "done", "JOB_ID")).read().strip() == "500"
+    rc, out = run(os.path.join(night, "cap_net"), "500")
+    assert rc == 0 and "GUARD_PASSED" in out, out                          # the same job's requeue
+    rc, out = run(os.path.join(night, "cap_net"), "501")
+    assert rc == 2 and "not reused" in out, out                            # another job
+    H2 = failed_folder("f1")
+    before = {p: open(os.path.join(H2, p), "rb").read() for p in ("done/JOB_ID", "W/LS_s2_params_final.pkl",
+                                                                  "log/unit_tests.log")}
+    for reuse in (None, "31394951"):
+        rc, out = run(H2, "600", reuse)
+        assert rc == 2 and "not reused" in out and not os.path.exists(os.path.join(H2, "done", "REUSED.txt")), (reuse, out)
+    rc, out = run(H2, "600", "31394952")
+    assert rc == 0 and "GUARD_PASSED" in out and "reuse:" in out, out
+    assert open(os.path.join(H2, "done", "REUSED.txt")).read().startswith("600 reuses ")
+    assert {p: open(os.path.join(H2, p), "rb").read() for p in before} == before, "a file was changed"
+    os.makedirs(os.path.join(H2, "runs"))                                 # the reusing job ran; then it is requeued
+    rc, out = run(H2, "600", "31394952")
+    assert rc == 0 and "GUARD_PASSED" in out and "reuse:" not in out, out
+    rc, out = run(H2, "601", "31394952")
+    assert rc == 2 and "not reused" in out, out                            # another job, the folder now has runs/
+    for k, extra in enumerate((["runs/"], ["smoke/"], ["done/smoke.json"], ["done/smoke_FAILED.json"],
+                               ["done/unit_tests.ok"])):
+        Hx = failed_folder("f2_%d" % k, extra)
+        rc, out = run(Hx, "700", "31394952")
+        assert rc == 2 and "not reused" in out and not os.path.exists(os.path.join(Hx, "done", "REUSED.txt")), (extra, out)
+    print("ok (11) reuse guard (the slurm's arm 2 guard block under bash): new folder taken, own requeue in, another job "
+          "out; job 31394952's folder (JOB_ID, W/, log/ only) reused only with CAPBOTH_REUSE_JOB=31394952 (REUSED.txt "
+          "appended, no file changed), its requeue let in after runs/ exist; wrong / no id and folders past the guards "
+          "(runs/, smoke/, smoke*.json, unit_tests.ok) refused")
+
+
 def main():
     root = tempfile.mkdtemp(prefix="j4cn_test_")
     try:
@@ -753,6 +830,7 @@ def main():
         test_all_fires(root)
         test_ledger_resume(root)
         test_requeue(root)
+        test_reuse_guard(root)
         assert "jax" not in sys.modules
         d, dp = test_real_record(root)
         test_writer(root, d, dp)

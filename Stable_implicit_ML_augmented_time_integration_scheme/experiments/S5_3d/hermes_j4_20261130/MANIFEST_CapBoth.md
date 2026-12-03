@@ -27,6 +27,14 @@ Files of interrupted attempts stay on disk (nothing deleted) and are listed.
 **Requeue.** `--signal=B:USR1@600` -> `stop_requeue`: both drivers stopped (their PIDs), `scontrol requeue`, exit 0
 (test 10 runs the slurm's own trap block under bash).
 
+**Job 31394952 (failed in 34 s at the unit tests) and its fix.** Test (5b) looked for S-stop's runs only at a laptop path
+or CAPNET_NIGHT, which the job did not set.  Fix: the slurm's arm-2 test line exports CAPNET_NIGHT=$NIGHT; the test
+reads CAPNET_NIGHT or NIGHT; with NIGHT exported (JOB MODE) no laptop copy is ever used.  Standing step (TESTS.txt):
+both arms' unit-test block, read from the slurm, run under env -i with only the job's variables and a NIGHT mirror of
+job paths (it fails on the old code with the job's own error).  Reuse of the failed job's `$NIGHT/cap_net` (done/JOB_ID,
+W/, log/ only): only with CAPBOTH_REUSE_JOB=31394952, appended to done/REUSED.txt, nothing deleted or overwritten
+(test 11).  `$NIGHT/cap_t3/done/unit_tests.ok` from 31394952 is kept: arm al1's test files are unchanged.
+
 ## Order inside the job (`j4_capboth.slurm`)
 Guards (j4_capt3.slurm's verbatim + the network's); disk rule F - 180 >= 20; unit tests per arm; both smokes at once;
 NET-LS's fire timed alone (S-net's time step); packing 2 + 2 (each arm's smoke peak, <= 0.9 card); both drivers at once;
