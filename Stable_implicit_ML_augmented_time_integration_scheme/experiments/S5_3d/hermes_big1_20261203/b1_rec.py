@@ -136,15 +136,29 @@ class RecordError(Exception):
     pass
 
 
+SLAB_REL_TOL = float(os.environ.get("B1_SLAB_REL_TOL", "0"))   # 0 = bitwise (default); a ruling may set a tolerance
+
+
 def _slab_view(a, name):
-    """d = 2: (5, N, N, nz) -> (4, N, N) after the bitwise checks"""
+    """d = 2: (5, N, N, nz) -> (4, N, N) after the checks: z-uniform and rho w == 0, bitwise by default; with
+    B1_SLAB_REL_TOL = t > 0: max|a - a(z=0)| <= t max|a_f| per field and max|rho w| <= t max|rho u, rho v| (the 2-D lane
+    measured, on real 16^2 records: states 1e-10, updates d up to 4e-3 of themselves, rho w of d up to 3.2e-4)"""
     a = np.asarray(a)
     if a.ndim != 4 or a.shape[0] != 5:
         raise RecordError("%s: slab shape %s, expected (5, N, N, nz)" % (name, a.shape))
-    if not np.all(a == a[..., :1]):
-        raise RecordError("%s: not uniform in z (bitwise)" % name)
-    if not np.all(a[RHOW] == 0):
-        raise RecordError("%s: rho w is not zero (bitwise)" % name)
+    if SLAB_REL_TOL <= 0:
+        if not np.all(a == a[..., :1]):
+            raise RecordError("%s: not uniform in z (bitwise)" % name)
+        if not np.all(a[RHOW] == 0):
+            raise RecordError("%s: rho w is not zero (bitwise)" % name)
+    else:
+        sc = np.max(np.abs(a.reshape(5, -1)), axis=1)
+        dz = np.max(np.abs(a - a[..., :1]).reshape(5, -1), axis=1)
+        dz[RHOW] = 0.0                                   # rho w is tested against rho u, rho v below
+        if np.any(dz > SLAB_REL_TOL * np.maximum(sc, 1e-300)):
+            raise RecordError("%s: z variation %s above %g of max|a_f|" % (name, (dz / np.maximum(sc, 1e-300)).tolist(), SLAB_REL_TOL))
+        if sc[RHOW] > SLAB_REL_TOL * max(sc[1], sc[2], 1e-300):
+            raise RecordError("%s: rho w %.3e above %g of max|rho u, rho v|" % (name, sc[RHOW], SLAB_REL_TOL))
     return np.delete(a[..., 0], RHOW, axis=0)
 
 

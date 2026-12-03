@@ -67,8 +67,8 @@ if __name__ == "__main__":
     real12 = bool(os.environ.get("B1_REC1D")), bool(os.environ.get("B1_REC2D"))
     rc = T.main(["manifest", "--run", run, "--idx3", "armA=" + os.path.join(IN, "armA_record_index.csv"),
                  "--idx3", "d1=" + os.path.join(IN, "d1_record_index.csv"),
-                 "--idx", "d=1:%s:%s" % (os.path.join(r1d, "record_index.csv"), os.path.join(r1d, "roles.json")),
-                 "--idx", "d=2:%s:%s" % (os.path.join(r2d, "record_index.csv"), os.path.join(r2d, "roles.json"))])
+                 "--idx", "d=1:%s:%s" % (os.path.join(r1d, "record_index.csv"), os.environ.get("B1_ROLES1") or os.path.join(r1d, "roles.json")),
+                 "--idx", "d=2:%s:%s" % (os.path.join(r2d, "record_index.csv"), os.environ.get("B1_ROLES2") or os.path.join(r2d, "roles.json"))])
     roots = {"armA": os.path.join(IN, "armA"), "d1": os.path.join(IN, "d1"), "own1": r1d, "own2": r2d}
     man = B.read_csv(os.path.join(run, "b1_manifest.csv"))
     keep = [m for m in man if os.path.exists(os.path.join(roots[m["source"]], m["rec_file"]))]
