@@ -18,7 +18,7 @@
 # Reads in place, never written: the 3-D raw stores (arm A data_r0, D1 data_d1) and their indexes, A-L1 (J4a), R-1
 # (NN-OOL's R-1_nn.npz), NN-OOL's per-record offline r (unit test R2), the 1-D / 2-D data folders when given.
 # Writes only $RUN (a NEW folder; an existing non-empty one is refused unless it is this job's own requeue).
-# Env: RUN, S5_CODE_ROOT, B1_TREE, MODE (gpu_smoke | full); optional B1_D1="<data>|<roles.json>", B1_D2="<data>|<roles.json>".
+# Env: RUN, S5_CODE_ROOT, B1_TREE, MODE (gpu_smoke | full); optional B1_SLAB_REL_TOL (d = 2, default 0 = bitwise); B1_D1="<data>|<roles.json>", B1_D2="<data>|<roles.json>".
 set -u
 echo "== b1_train START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
 : "${RUN:?}" "${S5_CODE_ROOT:?}" "${B1_TREE:?}" "${MODE:?}"
@@ -65,6 +65,7 @@ nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee
   || { echo "== STOP: no L40S"; exit 3; }
 export JAX_COMPILATION_CACHE_DIR=$RUN/jax_cache PYTHONFAULTHANDLER=1 XLA_PYTHON_CLIENT_PREALLOCATE=false JAX_ENABLE_X64=1
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+export B1_SLAB_REL_TOL=${B1_SLAB_REL_TOL:-0}   # d = 2 slab rule: 0 = bitwise (refuses the real 2-D TGV records); set by ruling
 # the unit tests read ONE real record of each 3-D source in place, through a symlink view (test_b1_rec.py's layout)
 TI=$RUN/test_inputs; mkdir -p $TI
 [ -e $TI/armA ] || { ln -s $ARMA $TI/armA; ln -s $D1 $TI/d1; ln -s $ARMA/record_index.csv $TI/armA_record_index.csv
@@ -76,7 +77,7 @@ if [ -n "$B1_D2" ]; then X2="--idx d=2:$DD2/record_index.csv:${B1_D2##*|}"; R2D=
 if [ ! -e $RUN/done/unit_tests.ok ]; then
   ( cd /tmp && env -i HOME=/tmp PATH=/usr/bin:/bin JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 OMP_NUM_THREADS=4 $PY -B $T/test_b1_n2.py ) \
       > $RUN/log/unit_tests.log 2>&1 || { echo "== STOP: test_b1_n2"; tail -12 $RUN/log/unit_tests.log; exit 3; }
-  ( cd /tmp && env -i HOME=/tmp PATH=/usr/bin:/bin JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 OMP_NUM_THREADS=4 B1_INPUTS=$TI \
+  ( cd /tmp && env -i HOME=/tmp PATH=/usr/bin:/bin JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 OMP_NUM_THREADS=4 B1_INPUTS=$TI B1_SLAB_REL_TOL=$B1_SLAB_REL_TOL \
       B1_REC1D=$DD1 B1_REC2D=$DD2 $PY -B $T/test_b1_rec.py ) \
       >> $RUN/log/unit_tests.log 2>&1 || { echo "== STOP: test_b1_rec"; tail -12 $RUN/log/unit_tests.log; exit 3; }
   grep -E "^(ok|FAIL|skip)|ALL OK" $RUN/log/unit_tests.log; date > $RUN/done/unit_tests.ok
