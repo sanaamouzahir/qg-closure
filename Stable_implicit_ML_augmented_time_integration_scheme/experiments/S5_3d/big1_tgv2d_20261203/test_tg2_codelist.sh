@@ -23,7 +23,7 @@ r2=$(run 2 $C); echo "(2) changed overlay file: $r2"; echo "$r2" | grep -q "STOP
 git -C $REPO -c core.autocrlf=false show $C:$SI/experiments/E6_scheme_ml_free/code/e6_core.py > $O/E6_scheme_ml_free/code/e6_core.py
 r3=$( ( set -u; S5_CODE_ROOT=$T; K=$T/$KREL; RUN=$W/run_3; mkdir -p $RUN
         eval "$(git -C $REPO -c core.autocrlf=false show 2283e4f8:$SI/$KREL/tg2_job.slurm | sed -n '36,37p')"; echo PASSED ) 2>&1 | tail -2)
-echo "(3) old block on the same layout: $r3"; echo "$r3" | grep -q "e6_core.py: No such file" || ok=1
+echo "(3) old block on the same layout: $r3"; echo "$r3" | grep -q -E "(e6_core|x3_heatpc).py: No such file" || ok=1
 rm -rf $W
 [ $ok = 0 ] && echo "ALL OK" || echo FAILED
 exit $ok
