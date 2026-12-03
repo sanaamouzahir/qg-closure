@@ -54,15 +54,14 @@ ROUND1 = "il_r1_b"                                        # job 31433287's outpu
 NPO_NAME = "NPO_s0_params_final.pkl"                      # the copy under <cf>/W/ (j4_ilsv.slurm copies it there)
 NPO_SRC = "il_r1_b/train/LS_s0/params_final.pkl"          # under NIGHT (read only)
 NPO_SHA = "48ceba225734bd6d5cfe9b99bdf2f9480d75c4b5e30eb13e73eb2dde31d6c3d4"
-NPO_SHA_SOURCE = ("file_sha256 of DONE.json of LS_s0, job 31433287 (laptop copy solver_job_results_20261130/"
-                  "InloopR1_31433287/train/LS_s0/DONE.json, sha256-equal to ORCD's)")
-# ---- the linear map: F-PO of round 1.  Its file was not copied to the laptop (FROM_LANE_103: weights not copied), so its
-# sha256 is filled from ORCD before the deploy (sha256sum $NIGHT/il_r1_b/W/F-PO.npz).  While open (None) every guard
-# refuses (exit 2): the python loader, the slurm, the driver.
+NPO_SHA_SOURCE = ("sha256sum $NIGHT/il_r1_b/train/LS_s0/params_final.pkl on ORCD, 3 Dec 2026 (= file_sha256 of LS_s0's "
+                  "DONE.json, job 31433287)")
+# ---- the linear map: F-PO of round 1 (sha256 pinned from ORCD, 3 Dec 2026).  Were it open (None), every guard would
+# refuse (exit 2): the python loader, the slurm, the driver.
 FPO_NAME = "F-PO.npz"                                     # the copy under <cf>/W/
 FPO_SRC = "il_r1_b/W/F-PO.npz"                            # under NIGHT (read only)
-FPO_SHA = None                                            # ORCD_TO_FILL
-FPO_SHA_SOURCE = "ORCD_TO_FILL: sha256sum $NIGHT/il_r1_b/W/F-PO.npz"
+FPO_SHA = "43b69b808ed6b3610f12f19c0964c4935f658bfbf97de13468ea829b639302fa"
+FPO_SHA_SOURCE = "sha256sum $NIGHT/il_r1_b/W/F-PO.npz on ORCD, 3 Dec 2026 (= the sha256-checked laptop copy)"
 OFF7 = list(E.OFF7)
 CHECK_TOL_NPO = E.CHECK_TOL                               # 1e-4: NPO-LS vs j4_nn's LS y_of on float32 features
 CHECK_TOL_X = E.CHECK_TOL_R1                              # 1e-12: NPO-X vs j4_taskp.roll_fn

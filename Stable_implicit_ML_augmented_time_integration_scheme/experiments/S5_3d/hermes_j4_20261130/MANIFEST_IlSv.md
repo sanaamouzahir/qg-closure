@@ -16,7 +16,7 @@ existing file is edited. S-net's entry and driver are imported, not copied.
 | Name | What | File (under NIGHT, read only) | sha256 |
 |---|---|---|---|
 | NPO-LS | network trained on HERM + in-loop data: N-PO seed 0 = F-X frozen + MLP 70→32→32→5, L_log | `il_r1_b/train/LS_s0/params_final.pkl` | `48ceba22…` (LS_s0 DONE.json file_sha256) |
-| F-PO | linear map refit on HERM + in-loop data (R-1's 3,132 + cap_t3), A-L1's form, sigma 1 | `il_r1_b/W/F-PO.npz` | **ORCD_TO_FILL** (every guard refuses while open) |
+| F-PO | linear map refit on HERM + in-loop data (R-1's 3,132 + cap_t3), A-L1's form, sigma 1 | `il_r1_b/W/F-PO.npz` | `43b69b80…` (sha256sum on ORCD, 3 Dec) |
 
 Seed 0 = the median seed by pooled held-out ρ (S-net's rule; FROM_LANE_103).
 
@@ -46,6 +46,6 @@ fire: (t_fire / t_N2) × the case's N2 price + 1 axpy.
 ## Time
 S-net: 56 runs, 62.5 min elapsed. 112 runs ≈ 125 min + 2 smoke runs and the real-input test ≈ 130 min × 1.5 ≈ 3:15.
 
-## Open before submission (ORCD)
-- `FPO_SHA` in `j4_ilsv_entry.py` = `sha256sum $NIGHT/il_r1_b/W/F-PO.npz`; confirm `NPO_SHA` with `sha256sum`.
-- Fetch the two map files and `cap_t3` KHr_64 N 215 `step00000.npz` (+ its run's records.csv / steps.csv / cap_stat.json / hl_records/runs.csv) and run test (8) on them, then the slurm's unit-test block under `env -i`.
+## Pinned from ORCD (3 Dec 2026)
+- `FPO_SHA` = sha256sum of `$NIGHT/il_r1_b/W/F-PO.npz` (43b69b80…); `NPO_SHA` confirmed by sha256sum of `$NIGHT/il_r1_b/train/LS_s0/params_final.pkl` (48ceba22…).
+- Real inputs for test (8) fetched sha256-checked to `Downloads\solver_job_results_20261130\ILSV_real_inputs_20261203` (the two maps, F-X.npz, cap_t3 KHr_64 N 215 step00000.npz + its run's csv / json).

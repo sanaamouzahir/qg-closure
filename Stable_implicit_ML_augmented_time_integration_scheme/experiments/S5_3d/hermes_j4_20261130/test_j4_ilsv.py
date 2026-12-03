@@ -694,7 +694,7 @@ def test_real_inputs(root):
     print("ok (8) REAL INPUTS, one per source (N-PO s0 %s..., F-PO %s..., cap_t3 %s N %d step %d via j4_iltr.il_records / "
           "il_fields): the solver fire of each map (--check held) gives the round-1 table's r: %s; the other map's fire "
           "does not (> 1e-3)" % (IE.NPO_SHA[:8], IE.FPO_SHA[:8], REAL_RID[0], REAL_RID[1], REAL_RID[2],
-                                 "; ".join("%s k %s %s r %.6g vs %.6g (%.1e; other %.1e)" % (
+                                 "; ".join("k %s step %s %s r %.6g vs %.6g (%.1e; other %.1e)" % (
                                      x[0].split("|")[-1], x[0].split("|")[-2], x[1], x[2], x[3], x[4], x[5]) for x in out)))
     return "ok"
 
