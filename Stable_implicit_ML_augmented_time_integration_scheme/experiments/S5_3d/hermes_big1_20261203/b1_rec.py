@@ -182,8 +182,8 @@ def load(data_root, m, check_sha=True):
     s = np.load(os.path.join(data_root, m["step_file"]))
     arr = {k: (np.asarray(z[k]) if k in z.files else None) for k in REC_ARR}
     if check_sha and m.get("index_sha256"):
-        got = sha_arrays(**arr)
-        if got != m["index_sha256"]:
+        got = sha_arrays(**arr)                         # 3-D (v2_stageb): the arrays' sha; 1-D / 2-D writers: the file's
+        if got != m["index_sha256"] and sha256_file(os.path.join(data_root, m["rec_file"])) != m["index_sha256"]:
             raise RecordError("%s: arrays sha256 %s != index %s" % (m["rid"], got[:12], m["index_sha256"][:12]))
     uk, dk = view(arr["u"], d, "u"), view(arr["d_tight"], d, "d_tight")
     dp = np.zeros_like(dk) if arr["d_prev"] is None else view(arr["d_prev"], d, "d_prev")
