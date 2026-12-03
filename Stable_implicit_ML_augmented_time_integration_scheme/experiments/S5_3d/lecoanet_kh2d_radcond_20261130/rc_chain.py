@@ -4,7 +4,8 @@ memory and in THIS process only, the few names that carry the conductivity law o
   lk_patch  install_all -> rc_patch.install_all (mu = nu rho as before; K = lambda T^3 / rho; RScalar; x-y MG)
   lk_chain  label / all_cases / cases / is_lk -> the LKHr<lambda>_<N> labels; identity_check + the radiative keys
             (law, RScalar); POST hooks: cs_case (words), ljc (the setup record's kappa_max = max K / (rho c_v)
-            instead of lk_chain.setup's chi / c_v), sfc (reference storage rule, below)
+            instead of lk_chain.setup's chi / c_v), sfc (reference storage rule, below), wp_table (rc_arith: the
+            flagged arith net price 'unavailable' on a non-positive axpy slope, never a crash; rc fix5)
   rulings (TO_LANE_2D_001..004): cs_case.spinup_adaptive -> rc_legs' ARK3 spin-up (ruling 1); ljc.window_rule never
             shortens (ruling 6); sfc.grid_of -> [W] and the reference legs -> rc_legs' ARK4 legs A / B / C (Sanaa's
             ARK4 ruling, TO_LANE_2D_002), price-table states along leg B (ruling 5).
@@ -130,6 +131,15 @@ def _post_cs_ref(CR):
     LKC.STATE["installed"].add("cs_ref")
 
 
+def _post_wp_table(W):
+    """wp16/wp_table (the V2 price table, unchanged on disk): rc_arith.install -- a non-positive / non-finite axpy slope
+    makes the flagged ARITHMETIC net price of that state 'unavailable' (recorded with the reason), never a crash
+    (job 31385907: the lambda 0.05 table failed twice on it); the measured price is untouched (rc fix5, Sanaa 3 Dec)"""
+    import rc_arith as RA
+    RA.install(W)
+    LKC.STATE["installed"].add("wp_table")
+
+
 def identity_check(idir):
     """lk_chain.identity_check (slab shape, dz / dx, mu law, MG, production flux at build, nu, R, gamma, per-case lambda)
     + every record carries the radiative law and the RScalar"""
@@ -183,6 +193,7 @@ def apply():
     LKC.POST["ljc"] = lambda L: _post_ljc(L, r_ljc)
     LKC.POST["sfc"] = _post_sfc
     LKC.POST["cs_ref"] = _post_cs_ref
+    LKC.POST["wp_table"] = _post_wp_table          # rc fix5 (a): arith price 'unavailable' on a non-positive slope
     STATE.update(applied=True, law=VP.LAW, lams=list(VP.LAMS), grids=list(VP.GRIDS))
     return STATE
 

@@ -1,0 +1,412 @@
+{
+ "herm": {
+  "LKHr1em2_64": {
+   "ok": true,
+   "N": 547,
+   "peak_bytes": 310399232,
+   "rate_full_median": 0.8375893674791954,
+   "full_attempts": 10,
+   "full_accepted": 1
+  },
+  "LKHr2em2_64": {
+   "ok": true,
+   "N": 547,
+   "peak_bytes": 310399232,
+   "rate_full_median": 0.8811827768477346,
+   "full_attempts": 10,
+   "full_accepted": 1
+  },
+  "LKHr3em2_64": {
+   "ok": true,
+   "N": 547,
+   "peak_bytes": 310400256,
+   "rate_full_median": 0.8590667508833434,
+   "full_attempts": 10,
+   "full_accepted": 1
+  },
+  "LKHr4em2_64": {
+   "ok": true,
+   "N": 547,
+   "peak_bytes": 310400256,
+   "rate_full_median": 0.8692611098481582,
+   "full_attempts": 10,
+   "full_accepted": 1
+  },
+  "LKHr5em2_64": {
+   "ok": true,
+   "N": 547,
+   "peak_bytes": 310399488,
+   "rate_full_median": 0.9508385017087377,
+   "full_attempts": 10,
+   "full_accepted": 1
+  }
+ },
+ "cmp": [
+  {
+   "case": "LKHr5em2_64",
+   "scheme": "ark3",
+   "N": 1421,
+   "rc": 0,
+   "ok": true,
+   "peak_bytes": 310398720,
+   "wall_per_step_s": 0.14588855567853898
+  },
+  {
+   "case": "LKHr5em2_64",
+   "scheme": "ark4",
+   "N": 1421,
+   "rc": 0,
+   "ok": true,
+   "peak_bytes": 310399232,
+   "wall_per_step_s": 0.20752048616607985
+  },
+  {
+   "case": "LKHr1em2_64",
+   "scheme": "ark3",
+   "N": 1421,
+   "rc": 0,
+   "ok": true,
+   "peak_bytes": 310398720,
+   "wall_per_step_s": 0.11093271867139265
+  },
+  {
+   "case": "LKHr1em2_64",
+   "scheme": "ark4",
+   "N": 1421,
+   "rc": 0,
+   "ok": true,
+   "peak_bytes": 310398976,
+   "wall_per_step_s": 0.1808694063220173
+  },
+  {
+   "case": "LKHr1em2_64",
+   "scheme": "rk3",
+   "N": 290658,
+   "rc": 0,
+   "ok": true,
+   "peak_bytes": 310398976,
+   "wall_per_step_s": 0.00561065300522993
+  },
+  {
+   "case": "LKHr1em2_64",
+   "scheme": "rk4",
+   "N": 261958,
+   "rc": 0,
+   "ok": true,
+   "peak_bytes": 310399488,
+   "wall_per_step_s": 0.006570008156510691
+  }
+ ],
+ "peaks": {},
+ "herm_off": {
+  "case": "LKHr5em2_64",
+  "ok": true,
+  "peak_bytes": 310399232
+ },
+ "rate_guard": {
+  "rates": {
+   "LKHr1em2_64": 0.8375893674791954,
+   "LKHr5em2_64": 0.9508385017087377
+  },
+  "threshold": 0.9,
+  "accept_threshold": 0.5,
+  "fired": true,
+  "fired_by": [
+   "accept",
+   "rate"
+  ],
+  "measured_on": [
+   "LKHr1em2_64",
+   "LKHr5em2_64"
+  ],
+  "per_lambda": {
+   "LKHr1em2_64": {
+    "lam": 0.01,
+    "rate_full_median": 0.8375893674791954,
+    "full_accepted": 1,
+    "full_attempts": 10,
+    "accept_frac": 0.1,
+    "rate_measured": true,
+    "rate_fired": false,
+    "accept_fired": true,
+    "fired_by": [
+     "accept"
+    ]
+   },
+   "LKHr2em2_64": {
+    "lam": 0.02,
+    "rate_full_median": 0.8811827768477346,
+    "full_accepted": 1,
+    "full_attempts": 10,
+    "accept_frac": 0.1,
+    "rate_measured": false,
+    "rate_fired": false,
+    "accept_fired": true,
+    "fired_by": [
+     "accept"
+    ]
+   },
+   "LKHr3em2_64": {
+    "lam": 0.03,
+    "rate_full_median": 0.8590667508833434,
+    "full_accepted": 1,
+    "full_attempts": 10,
+    "accept_frac": 0.1,
+    "rate_measured": false,
+    "rate_fired": false,
+    "accept_fired": true,
+    "fired_by": [
+     "accept"
+    ]
+   },
+   "LKHr4em2_64": {
+    "lam": 0.04,
+    "rate_full_median": 0.8692611098481582,
+    "full_accepted": 1,
+    "full_attempts": 10,
+    "accept_frac": 0.1,
+    "rate_measured": false,
+    "rate_fired": false,
+    "accept_fired": true,
+    "fired_by": [
+     "accept"
+    ]
+   },
+   "LKHr5em2_64": {
+    "lam": 0.05,
+    "rate_full_median": 0.9508385017087377,
+    "full_accepted": 1,
+    "full_attempts": 10,
+    "accept_frac": 0.1,
+    "rate_measured": true,
+    "rate_fired": true,
+    "accept_fired": true,
+    "fired_by": [
+     "rate",
+     "accept"
+    ]
+   }
+  },
+  "rule": "TO_LANE_2D_001 ruling 8 (median rate > 0.9, lambda 0.01 / 0.05) + TO_LANE_2D_005 remark b (full_accepted / full_attempts < 0.5, any lambda)",
+  "ark_added": {
+   "LKHr1em2_64": [
+    "ark3_warm__LKHr1em2_64__N01973",
+    "ark4_warm__LKHr1em2_64__N01973"
+   ],
+   "LKHr2em2_64": [
+    "ark3_warm__LKHr2em2_64__N01973",
+    "ark4_warm__LKHr2em2_64__N01973"
+   ],
+   "LKHr3em2_64": [
+    "ark3_warm__LKHr3em2_64__N01973",
+    "ark4_warm__LKHr3em2_64__N01973"
+   ],
+   "LKHr4em2_64": [
+    "ark3_warm__LKHr4em2_64__N01973",
+    "ark4_warm__LKHr4em2_64__N01973"
+   ],
+   "LKHr5em2_64": [
+    "ark3_warm__LKHr5em2_64__N01973",
+    "ark4_warm__LKHr5em2_64__N01973"
+   ]
+  }
+ },
+ "leg_A": {
+  "ok": true,
+  "cases": {
+   "LKHr1em2_64": {
+    "herm_finest_N": 1973,
+    "leg": "A_guard",
+    "leg_N": 1973,
+    "ref_legs": {
+     "A": 1421,
+     "B": 2842,
+     "C": 5684,
+     "A_guard": 1973
+    },
+    "ark4_task": "ark4_warm__LKHr1em2_64__N01973",
+    "record": "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/radcond_sweep_64_5/ref_out/json/halves_fullT_vs_ark3_3d/reference/LKHr1em2_64.json",
+    "legs_from": "each leg's own checkpoint (RUN/rc_ref/<case>/<scheme>_<leg>/ckpt.json + .npz)",
+    "scheme": "ark4",
+    "ok": true
+   },
+   "LKHr2em2_64": {
+    "herm_finest_N": 1973,
+    "leg": "A_guard",
+    "leg_N": 1973,
+    "ref_legs": {
+     "A": 1421,
+     "B": 2842,
+     "C": 5684,
+     "A_guard": 1973
+    },
+    "ark4_task": "ark4_warm__LKHr2em2_64__N01973",
+    "record": "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/radcond_sweep_64_5/ref_out/json/halves_fullT_vs_ark3_3d/reference/LKHr2em2_64.json",
+    "legs_from": "each leg's own checkpoint (RUN/rc_ref/<case>/<scheme>_<leg>/ckpt.json + .npz)",
+    "scheme": "ark4",
+    "ok": true
+   },
+   "LKHr3em2_64": {
+    "herm_finest_N": 1973,
+    "leg": "A_guard",
+    "leg_N": 1973,
+    "ref_legs": {
+     "A": 1421,
+     "B": 2842,
+     "C": 5684,
+     "A_guard": 1973
+    },
+    "ark4_task": "ark4_warm__LKHr3em2_64__N01973",
+    "record": "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/radcond_sweep_64_5/ref_out/json/halves_fullT_vs_ark3_3d/reference/LKHr3em2_64.json",
+    "legs_from": "each leg's own checkpoint (RUN/rc_ref/<case>/<scheme>_<leg>/ckpt.json + .npz)",
+    "scheme": "ark4",
+    "ok": true
+   },
+   "LKHr4em2_64": {
+    "herm_finest_N": 1973,
+    "leg": "A_guard",
+    "leg_N": 1973,
+    "ref_legs": {
+     "A": 1421,
+     "B": 2842,
+     "C": 5684,
+     "A_guard": 1973
+    },
+    "ark4_task": "ark4_warm__LKHr4em2_64__N01973",
+    "record": "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/radcond_sweep_64_5/ref_out/json/halves_fullT_vs_ark3_3d/reference/LKHr4em2_64.json",
+    "legs_from": "each leg's own checkpoint (RUN/rc_ref/<case>/<scheme>_<leg>/ckpt.json + .npz)",
+    "scheme": "ark4",
+    "ok": true
+   },
+   "LKHr5em2_64": {
+    "herm_finest_N": 1973,
+    "leg": "A_guard",
+    "leg_N": 1973,
+    "ref_legs": {
+     "A": 1421,
+     "B": 2842,
+     "C": 5684,
+     "A_guard": 1973
+    },
+    "ark4_task": "ark4_warm__LKHr5em2_64__N01973",
+    "record": "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/radcond_sweep_64_5/ref_out/json/halves_fullT_vs_ark3_3d/reference/LKHr5em2_64.json",
+    "legs_from": "each leg's own checkpoint (RUN/rc_ref/<case>/<scheme>_<leg>/ckpt.json + .npz)",
+    "scheme": "ark4",
+    "ok": true
+   }
+  }
+ },
+ "samples": {
+  "runs": [
+   [
+    "LKHr1em2_64",
+    711
+   ],
+   [
+    "LKHr1em2_64",
+    1015
+   ],
+   [
+    "LKHr2em2_64",
+    711
+   ],
+   [
+    "LKHr2em2_64",
+    1015
+   ],
+   [
+    "LKHr3em2_64",
+    711
+   ],
+   [
+    "LKHr3em2_64",
+    1015
+   ],
+   [
+    "LKHr4em2_64",
+    711
+   ],
+   [
+    "LKHr4em2_64",
+    1015
+   ],
+   [
+    "LKHr5em2_64",
+    711
+   ],
+   [
+    "LKHr5em2_64",
+    1015
+   ]
+  ],
+  "per_run": [
+   20,
+   20
+  ],
+  "factor": 1.0,
+  "projected_bytes": 5636096000.0,
+  "rule": "exit-ON arm; rungs with rate >= 0.4; per run 20 acc + 20 rej (x factor); a third of the 60 GB cap per stage"
+ },
+ "restart_identity": {
+  "ok": true,
+  "rc": 0,
+  "file": "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/radcond_sweep_64_5/checks/restart_identity.json",
+  "killed_rc": 5,
+  "partials": 0,
+  "steps": 6,
+  "case": "LKHr1em2_64",
+  "N": 547
+ },
+ "recorder_identity": {
+  "ok": true,
+  "rc": 0,
+  "file": "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/radcond_sweep_64_5/checks/recorder_identity.json"
+ },
+ "leg_identity": {
+  "rc": 0,
+  "case": "LKHr1em2_64",
+  "N_min": 1421,
+  "dt": 0.00035186518845200127,
+  "steps": 12,
+  "schemes": {
+   "ark3": {
+    "status": [
+     "ok",
+     "stopped",
+     "ok"
+    ],
+    "resumed_from": 6,
+    "final_state_bit_equal": true,
+    "warm_solutions_bit_equal": true,
+    "max_abs_diff": 0.0,
+    "ok": true
+   },
+   "ark4": {
+    "status": [
+     "ok",
+     "stopped",
+     "ok"
+    ],
+    "resumed_from": 6,
+    "final_state_bit_equal": true,
+    "warm_solutions_bit_equal": true,
+    "max_abs_diff": 0.0,
+    "ok": true
+   }
+  },
+  "ok": true
+ },
+ "caps": {
+  "herm": {
+   "mf": 0.013000000000000001,
+   "per_card": 10,
+   "peak_bytes": 310400256
+  },
+  "cmp": {
+   "mf": 0.013000000000000001,
+   "per_card": 10,
+   "peak_bytes": 310399488
+  }
+ },
+ "ok": true
+}

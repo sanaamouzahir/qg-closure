@@ -13,7 +13,12 @@ Phases (RUN/done/phase_<p>.json, resumable):
             a T^3 stop verdict, exit 6 = a child crashed (no verdict) (FROM_LANE_2D_014)
   plan      HERM at the acoustic-CFL rungs (rc_phys.CFL_TARGETS, from each case's own start state; refused above 0.70);
             ARK3 / ARK4 at their existing ladders (lk_job.ark_ladder) + at HERM's four N (ruling 7); RK3 / RK4 only on
-            64^2, lambda 0.01 (ruling 3)
+            64^2, lambda 0.01 (ruling 3); their 0.7 h_est FALLBACK runs DROPPED 3 Dec (rc fix5 ruling 3): drop_rk_cold
+            moves them to plan.rc.rk_cold_dropped
+  rc fix5 (3 Dec): the lk_job self-call tasks (hermext / armext / rkfallback) run through rc_job.py
+            (reroute_self_calls); the table child's arith net price is 'unavailable' on a non-positive axpy slope
+            (rc_arith via rc_chain); a RUN may continue on a new tree only with RC_CONTINUE_FROM / RC_CONTINUE_TO
+            (rc_resume.py, rc_job.slurm)
   smoke     HERM at the CFL 0.65 rung, 10 steps, every case (+ the exit-off arm on the stiffest); comparator dry runs;
             dry ARK table; per-kind peaks -> per-kind caps (1.8 x peak); RATE GUARD (ruling 8 + remark b of
             TO_LANE_2D_005): median deciding-pass rate of full steps at the 0.65 rung for lambda 0.01 and 0.05 > 0.9,
@@ -478,7 +483,8 @@ def plan_phase(a, cfg):
                                      for c, v in info.items() for r in v["herm"]])
     plan["rc"] = dict(cfl_rule=RP.CFL_RULE, rate_guard=None, samples=None,
                       rulings="TO_LANE_2D_001 (3, 7, 8), 002, 003, 004")
-    try:                                         # remark c: leg A = the ARK4 arm at HERM's finest N (+ the guard's rung)
+    drop_rk_cold(plan)                           # rc fix5 ruling 3 (3 Dec): no RK3 / RK4 cold fallback in the plan
+    try:                                       # remark c: leg A = the ARK4 arm at HERM's finest N (+ the guard's rung)
         plan["rc"]["leg_A"] = leg_a_check(a.out, plan, guard_ready=True)
     except LegAError as ex:
         LJ.wjson(os.path.join(a.out, "checks", "leg_A.json"), dict(ok=False, phase="plan", error=str(ex)))
@@ -765,10 +771,59 @@ def recorder_identity(a, cfg, case, N):
 
 
 # ------------------------------------------------------------------------------------------------ runs
+SELF = os.path.abspath(__file__)
+RK_DROP_RULING = ("Sanaa 3 Dec 2026 ~11:50 (rc fix5, ruling 3): the RK3 / RK4 cold FALLBACK runs (the conditional 0.7 "
+                  "h_est rungs, lk_job rkfallback) are dropped from the radiative plan; the RK3 / RK4 primaries stay; the "
+                  "dropped tasks are kept here, never run")
+
+
+def drop_rk_cold(plan):
+    """ruling 3 of 3 Dec (rc fix5): every RK3 / RK4 FALLBACK task (t['fallback'] true: the conditional 0.7 h_est run of
+    lk_job.rkfallback) leaves plan['tasks'] and is recorded under plan['rc']['rk_cold_dropped'] (ruling, the task dicts,
+    when); deps on them are removed.  The primaries (0.9 h_est) and the other RK rungs stay.  In place; the dropped ids
+    (empty when there is none left, so it is idempotent)."""
+    drop = [t for t in plan.get("tasks", []) if t.get("scheme") in ("rk3", "rk4") and t.get("fallback")]
+    if not drop:
+        return []
+    ids = {t["id"] for t in drop}
+    plan["tasks"] = [t for t in plan["tasks"] if t["id"] not in ids]
+    for t in plan["tasks"]:
+        if t.get("deps"):
+            t["deps"] = [d for d in t["deps"] if d not in ids]
+    rec = plan.setdefault("rc", {}).setdefault("rk_cold_dropped", dict(ruling=RK_DROP_RULING, tasks=[], events=[]))
+    rec["tasks"].extend(drop)
+    rec["events"].append(dict(utc=time.strftime("%FT%TZ", time.gmtime()), job=os.environ.get("SLURM_JOB_ID"),
+                              tree=os.environ.get("RC_TREE"), ids=sorted(ids)))
+    return sorted(ids)
+
+
+def reroute_self_calls(T):
+    """rc fix5 (b): lk_job.run_tasks builds the hermext / armext / rkfallback tasks as `python -B lk_job.py <phase> ...
+    --config rc_config.json` (os.path.abspath(lk_job.__file__)): a plain lk_job child, without rc_job's in-memory
+    patches, refuses the radiative config (config_ok, rc 2: job 31385907, hermext__LKHr1em2_64).  Every such task is
+    pointed at rc_job.py instead (rc_job.PHASES holds lk_job's hermext / armext / rkfallback; rc_job.main applies every
+    patch: build_config + 'lkr', CHAIN, herm_cmd -> rc_rec, extra_cmd, herm_ladder, pool), the same arguments.  The
+    config refusal itself is unchanged in both mains.  In place; the ids rerouted."""
+    lk = os.path.realpath(os.path.splitext(LJ.__file__)[0] + ".py")
+    done = []
+    for t in T:
+        cmd = list(t.cmd)
+        hit = [i for i, x in enumerate(cmd) if str(x).endswith(".py") and os.path.realpath(str(x)) == lk]
+        if hit:
+            for i in hit:
+                cmd[i] = SELF
+            t.cmd = cmd
+            done.append(t.id)
+    return done
+
+
 def run_tasks(a, cfg, out):
     sm = LJ.rjson(os.path.join(out, "done", "smoke.json"), {}) or {}
     caps = sm.get("caps") or {}
     T = LJ.run_tasks(a, cfg, out)
+    rr = reroute_self_calls(T)
+    if rr:
+        say("runs: %d lk_job self-call task(s) routed through rc_job.py (rc fix5 b): %s" % (len(rr), rr))
     plan = LJ.rjson(LJ.P(out)["plan"])
     herm_ids = {h["id"]: h for h in plan["herm"]["tasks"]}
     herm_ids.update({h["id"]: h for h in (plan.get("herm_extra") or {}).get("tasks", [])})
@@ -793,6 +848,17 @@ def runs(a, cfg):
     LJ.need(a.out, "stage", "build", "plan", "smoke")
     LJ.clean_parent_env()
     import rc_pool as RPL
+    pp = LJ.P(a.out)["plan"]
+    plan = LJ.rjson(pp)
+    dropped = drop_rk_cold(plan)                                   # ruling 3 (3 Dec): RK3 / RK4 fallbacks out of the plan
+    if dropped:
+        keep = pp + ".pre_rk_drop"
+        if not os.path.exists(keep):
+            shutil.copyfile(pp, keep)                              # the plan as it was (kept, never deleted)
+        LJ.wjson(pp, plan)
+        LJ.wjson(os.path.join(a.out, "checks", "rk_cold_dropped.json"), plan["rc"]["rk_cold_dropped"])
+        say("runs: RK3 / RK4 cold fallbacks dropped from the plan (%s): %s; old plan kept as %s" % (RK_DROP_RULING,
+                                                                                                 dropped, keep))
     T = run_tasks(a, cfg, a.out)
     rc = RPL.run_dag(a.out, T, "radiative slab N %d: HERM (rc_rec) + comparators, %d tasks" % (a.grid, len(T)))
     fl = [x for x in LJ.failed_tasks(a.out, tasks=T) if x["id"] in {t.id for t in T}]

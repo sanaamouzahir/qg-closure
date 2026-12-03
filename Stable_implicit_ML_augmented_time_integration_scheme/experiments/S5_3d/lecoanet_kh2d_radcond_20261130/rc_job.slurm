@@ -55,7 +55,16 @@ if [ ! -f $RUN/TREE_rc.txt ]; then
   echo "$RC_TREE" > $RUN/TREE_rc.txt
   ( cd $S5_CODE_ROOT && sha256sum $(grep -v "^#" $RCD/rc_code_files.txt) ) > $RUN/CODE_SHA256_rc.txt || { echo "== STOP: code list"; exit 2; }
 fi
-[ "$RC_TREE" = "$(cat $RUN/TREE_rc.txt)" ] || { echo "== STOP: tree $RC_TREE != TREE_rc.txt (a RUN is never continued on another tree)"; exit 2; }
+# rc fix5 ruling 4 (Sanaa 3 Dec): a RUN continues on a NEW tree only when both trees are named (RC_CONTINUE_FROM = the
+# RUN's TREE_rc.txt, RC_CONTINUE_TO = RC_TREE); rc_resume.py audits the changed files against its declared set, records
+# both trees (checks/tree_continue_<old8>_<new8>.json, TREES_rc.txt), renames the old pins (*.<old8>) and writes new ones
+if [ "$RC_TREE" != "$(cat $RUN/TREE_rc.txt)" ] && [ -n "${RC_CONTINUE_FROM:-}${RC_CONTINUE_TO:-}" ]; then
+  [ "${RC_CONTINUE_TO:-}" = "$RC_TREE" ] || { echo "== STOP: RC_CONTINUE_TO '${RC_CONTINUE_TO:-}' != RC_TREE $RC_TREE"; exit 2; }
+  $PY -I -B $RCD/rc_resume.py --run $RUN --root $S5_CODE_ROOT --old "${RC_CONTINUE_FROM:-}" --new "$RC_TREE" \
+    || { echo "== STOP: tree continue refused ($RUN/checks/tree_continue_*.json)"; exit 2; }
+  echo "rc_job tree continue ${RC_CONTINUE_FROM:-} -> $RC_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} $(date)" >> $RUN/log/provenance.txt
+fi
+[ "$RC_TREE" = "$(cat $RUN/TREE_rc.txt)" ] || { echo "== STOP: tree $RC_TREE != TREE_rc.txt (a RUN is never continued on another tree without RC_CONTINUE_FROM / RC_CONTINUE_TO)"; exit 2; }
 ( cd $S5_CODE_ROOT && sha256sum -c --quiet $RUN/CODE_SHA256_rc.txt ) || { echo "== STOP: deployed code sha"; exit 2; }
 . $R2/il2_env.sh
 unset G10P_PRICE_ROOT LTJ_CASE_ROOT LTJ_JOB G10P_SRC_OUT G10P_SRC_WORK HL_PRICE_TABLE
