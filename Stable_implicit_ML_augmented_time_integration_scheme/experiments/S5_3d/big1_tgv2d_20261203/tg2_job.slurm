@@ -33,8 +33,14 @@ case "$RUN" in "$SCR"/?*) ;; *) echo "== STOP: RUN not under $SCR"; exit 2 ;; es
 [ "$(sha256sum $K/tg2_config.json | cut -c1-64)" = "$TG2_CONFIG_SHA256" ] || { echo "== STOP: config sha"; exit 2; }
 mkdir -p $RUN/log || { echo "== STOP: mkdir $RUN"; exit 2; }
 echo "$TG2_TREE" > $RUN/TREE_tg2.txt
-( cd $S5_CODE_ROOT && sha256sum $(grep -v "^#" $K/tg2_code_files.txt) ) > $RUN/CODE_SHA256_tg2.txt || { echo "== STOP: code list"; exit 2; }
+# >>> code list (fix of job 31519142: the deployed s5_trees hold experiments/{P*,S5_3d} only; E6 / X3 are read from the
+# overlay $INTEGRATORS_EXPERIMENTS that il2_env.sh sets -> those entries are checked there, below, against tg2_exp_pins.sha256)
+grep -v "^#" $K/tg2_code_files.txt | grep . | grep -E "^experiments/(S5_3d|P[0-9][A-Za-z0-9_]*)/" > $RUN/codelist_tree.txt
+grep -v "^#" $K/tg2_code_files.txt | grep . | grep -v -E "^experiments/(S5_3d|P[0-9][A-Za-z0-9_]*)/" > $RUN/codelist_exp.txt
+[ "$(cut -c67- $K/tg2_exp_pins.sha256 | sort)" = "$(sort $RUN/codelist_exp.txt)" ] || { echo "== STOP: code list entries outside the tree != tg2_exp_pins.sha256"; exit 2; }
+( cd $S5_CODE_ROOT && sha256sum $(cat $RUN/codelist_tree.txt) ) > $RUN/CODE_SHA256_tg2.txt || { echo "== STOP: code list"; exit 2; }
 ( cd $S5_CODE_ROOT && sha256sum -c --quiet $RUN/CODE_SHA256_tg2.txt ) || { echo "== STOP: deployed code sha"; exit 2; }
+# <<< code list
 # the unit tests FIRST, under env -i (only HOME / PATH / LANG; no laptop path, no job variable): the pure tests
 ( cd $S5_CODE_ROOT && env -i HOME=$HOME PATH=/usr/bin:/bin LANG=C.UTF-8 JAX_PLATFORMS=cpu $PY -B $K/test_tg2.py --pure ) \
     > $RUN/log/unit_tests.log 2>&1 || { echo "== STOP: unit tests ($RUN/log/unit_tests.log)"; tail -5 $RUN/log/unit_tests.log; exit 2; }
@@ -44,6 +50,14 @@ nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee
 export IL2_ROOT=/orcd/scratch/orcd/010/sanaamz/inloop1/round2
 export IL_DATA_ROOT=$RUN/il_data
 . $R2/il2_env.sh
+# >>> overlay pins
+[ -n "${INTEGRATORS_EXPERIMENTS:-}" ] || { echo "== STOP: INTEGRATORS_EXPERIMENTS unset after il2_env.sh"; exit 2; }
+while read -r sh p; do
+  got=$(sha256sum "$INTEGRATORS_EXPERIMENTS/${p#experiments/}" 2>/dev/null | cut -c1-64)
+  [ "$got" = "$sh" ] || { echo "== STOP: overlay $INTEGRATORS_EXPERIMENTS/${p#experiments/} sha ${got:-missing} != $sh"; exit 2; }
+  echo "$sh  $INTEGRATORS_EXPERIMENTS/${p#experiments/}" >> $RUN/CODE_SHA256_tg2.txt
+done < $K/tg2_exp_pins.sha256
+# <<< overlay pins
 unset G10P_PRICE_ROOT LTJ_CASE_ROOT LTJ_JOB G10P_SRC_OUT G10P_SRC_WORK HL_PRICE_TABLE   # per task in the child env
 unset NOF_G10_ROWS FOC_LASTFIELD LTJ_DUMP LTJ_MON CS_SPIN_OVERRIDE CS_PROBE BN_FINAL_MARK BN_KHK_FRESH_DIR
 unset LK_TEST_SCALE LK_TEST_TOUT LK_TEST_NO_OPTS LK_CHAIN_TEST_GRIDS CS_DRY_T0_H CS_DRY_W LK_TASK LK_IDENTITY_DIR
