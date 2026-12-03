@@ -1,0 +1,102 @@
+"""test_b1_train.py -- the training / evaluation path end to end, tiny (b1_train --smoke), on the REAL 3-D records of
+test_b1_rec.py (arm A + D1, one each) plus d = 1 and d = 2 records: the 1-D / 2-D writers' real records when B1_REC1D /
+B1_REC2D are given, else stand-ins written in the raw format here (mechanics only: flagged in the output).
+    B1_INPUTS=<folder> [B1_REC1D=<1-D data>] [B1_REC2D=<2-D data>] python -B test_b1_train.py <tmp run folder>
+Checks: manifest -> load -> sweep -> 3 arms x 1 seed + per-d alone -> eval csvs; losses finite, logged per d; LS / LE start
+exactly at R-1 (selection score at step 0 equal to R-1's); the eval csv rows of R-1 / A-L1 at d = 3 equal test_b1_rec's r."""
+import json
+import os
+import shutil
+import sys
+
+import numpy as np
+
+CODE = os.path.dirname(os.path.abspath(__file__))
+if CODE not in sys.path:
+    sys.path.insert(0, CODE)
+import b1_rec as B  # noqa: E402
+import b1_train as T  # noqa: E402
+
+IN = os.environ.get("B1_INPUTS", "")
+RES = []
+
+
+def check(name, ok, msg):
+    RES.append((name, bool(ok)))
+    print("%s %s %s" % ("ok  " if ok else "FAIL", name, msg))
+
+
+def standin(root, d, cases):
+    """raw-format stand-in records (mechanics only): d = 1 (1, 256), d = 2 slab (5, 32, 32, 5)"""
+    rng = np.random.default_rng(d)
+    os.makedirs(os.path.join(root, "steps"), exist_ok=True)
+    os.makedirs(os.path.join(root, "recs"), exist_ok=True)
+    rows = []
+    for ci, (case, role) in enumerate(cases):
+        for n, k in ((6, 2), (7, 3), (10, 2)):
+            shp = (1, 256) if d == 1 else (5, 32, 32, 1)
+            def fld():
+                a = rng.normal(size=shp)
+                if d == 2:
+                    a[3] = 0.0
+                    a = np.repeat(a, 5, axis=3)
+                return a
+            u, dk, dp, us = fld(), 1e-6 * fld(), 2e-6 * fld(), fld()
+            us = u + dk + 1e-7 * (us - u)
+            sf = "steps/%s_N0100_s%05d.npz" % (case, n)
+            rf = "recs/%s_N0100_s%05d_k%02d.npz" % (case, n, k)
+            np.savez(os.path.join(root, sf), S_u=u, ustar=us, w=np.ones(shp[0]), h=np.float64(0.1),
+                     dt=np.float64(0.1), nu=np.float64(1.0 + np.linalg.norm(u)), e_ref=np.float64(np.nan))
+            arr = dict(u=u, d_dep=dk, d_tight=dk, d_prev=dp, D_prev=dp)
+            np.savez(os.path.join(root, rf), **arr)
+            rows.append(dict(rid="%s|100|%d|%d|netoff|0" % (case, n, k), case=case, rung=100, n=n, k=k,
+                             twin_class="M", q_phi=0.5 + 0.1 * k, step_file=sf, rec_file=rf,
+                             sha256=B.sha_arrays(**arr), ustar_residual_over_nu=1e-12, level="full"))
+    B.write_csv(os.path.join(root, "record_index.csv"), rows)
+    json.dump({c: r for c, r in cases}, open(os.path.join(root, "roles.json"), "w"))
+    return root
+
+
+if __name__ == "__main__":
+    run = sys.argv[1]
+    if os.path.exists(run):
+        shutil.rmtree(run)
+    os.makedirs(run)
+    r1d = os.environ.get("B1_REC1D") or standin(os.path.join(run, "si1"), 1, [("F1si_512", "train"), ("F1siV_512", "select")])
+    r2d = os.environ.get("B1_REC2D") or standin(os.path.join(run, "si2"), 2, [("TGV2si_32", "train"), ("TGV2siV_32", "select")])
+    real12 = bool(os.environ.get("B1_REC1D")), bool(os.environ.get("B1_REC2D"))
+    rc = T.main(["manifest", "--run", run, "--idx3", "armA=" + os.path.join(IN, "armA_record_index.csv"),
+                 "--idx3", "d1=" + os.path.join(IN, "d1_record_index.csv"),
+                 "--idx", "d=1:%s:%s" % (os.path.join(r1d, "record_index.csv"), os.path.join(r1d, "roles.json")),
+                 "--idx", "d=2:%s:%s" % (os.path.join(r2d, "record_index.csv"), os.path.join(r2d, "roles.json"))])
+    roots = {"armA": os.path.join(IN, "armA"), "d1": os.path.join(IN, "d1"), "own1": r1d, "own2": r2d}
+    man = B.read_csv(os.path.join(run, "b1_manifest.csv"))
+    keep = [m for m in man if os.path.exists(os.path.join(roots[m["source"]], m["rec_file"]))]
+    for m in keep:                                       # smoke only: the fetched arm A record (a V step) acts as fit
+        if m["case"] == "TGVk0p2_64":
+            m["split"] = "fit"
+    B.write_csv(os.path.join(run, "b1_manifest.csv"), keep, B.MAN_COLS)
+    rc = T.main(["all", "--run", run, "--smoke", "--root", "armA=" + roots["armA"], "--root", "d1=" + roots["d1"],
+                 "--root", "own1=" + r1d, "--root", "own2=" + r2d, "--r1", os.path.join(IN, "R-1_nn.npz"),
+                 "--al1", os.path.join(IN, "A-L1.npz")])
+    ld = T.rjson(os.path.join(run, "done", "load.json"))
+    tr = T.rjson(os.path.join(run, "done", "train.json"))
+    ev = T.rjson(os.path.join(run, "done", "eval.json"))
+    check("S1", rc == 0 and ld and tr and ev, "phases rc %s; load %s; trainings %s; eval %s (d = 1 / 2 records: %s)" % (
+        rc, ld and ld["per_d"], tr and tr["names"], ev and (ev["n"], ev["models"]),
+        "REAL writers" if all(real12) else "STAND-INS (mechanics only)"))
+    curves = {nm: B.read_csv(os.path.join(run, "train", nm, "curve_train.csv")) for nm in tr["names"]}
+    fin = all(np.isfinite(float(r["loss"])) for c in curves.values() for r in c)
+    perd = all(all(r.get("loss_d%d" % d) not in (None, "") for d in (1, 2, 3)) for r in curves["LS_s0"])
+    v0 = {nm: B.read_csv(os.path.join(run, "train", nm, "curve_val.csv"))[0] for nm in ("LS_s0", "LE_s0", "LP_s0")}
+    check("S2", fin and perd and v0["LS_s0"]["score"] == v0["LE_s0"]["score"],
+          "losses finite in every curve; LS logged per d (1, 2, 3); step-0 selection score LS %s == LE %s (both = R-1 at "
+          "d = 3 + 0), LP %s" % (v0["LS_s0"]["score"], v0["LE_s0"]["score"], v0["LP_s0"]["score"]))
+    ref = {"A-L1": 0.2006487620, "R-1": 0.2029541417}
+    rows = {nm: [r for r in B.read_csv(os.path.join(run, "eval", "%s.csv" % nm)) if r["case"] == "TGVk0p4_64"]
+            for nm in ref}
+    dev = max(abs(float(rows[nm][0]["r"]) - v) / v for nm, v in ref.items()) if all(rows.values()) else 1.0
+    check("S3", dev <= 1e-8, "eval csv r of R-1 / A-L1 on the real D1 record == NN-OOL's (max rel dev %.1e)" % dev)
+    bad = [n for n, ok in RES if not ok]
+    print("ALL OK" if not bad else "FAILED: %s" % bad)
+    sys.exit(0 if not bad else 1)
