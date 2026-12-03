@@ -12,6 +12,7 @@ v2_rec) and REAL files; jax on CPU only in (3), (4):
      row 0): the corrector as this job installs it == S-net's apply path (fire_fn) <= 1e-12, == the independent offline
      map of check 2 (cmap_net) <= 1e-12; the network term is not zero
  (4) check 2 THROUGH THE REAL WRITER (j4_cap.after_march): the corrector's c passes; c = R-1 alone or c x (1 + 1e-5) fails
+     (the gating form used by the A-L1 arm; for the network arm check 2 is record-only since 2 Dec ~20:00, see (12))
  (5) S-net's sn_table.csv as written: snet_guard; spoiled sha256 / NETT3 row refused; in the job: the seven NETT3 runs,
      the byte estimate on their real passes.csv <= 90 GB, the T3 gate on each real sstop_variant.json
  (5b) the byte estimate of the new capture rule on S-stop A3's seven real passes.csv: fire records == every fire of the
@@ -23,6 +24,8 @@ v2_rec) and REAL files; jax on CPU only in (3), (4):
  (7) the packing on S-net's real smoke peak: 2 + 2; one arm done -> 4; a peak too large refused; a small card -> fewer
  (9) resume: the byte ledger never counts a rerun twice (j4_cap.claim's real file; drop_stale_claims, reconcile_ledger)
  (10) requeue: the slurm's own trap block under bash (USR1 -> both drivers stopped, scontrol requeue, exit 0)
+ (12) check 2 record-only + the precision probe on a step written by the real writer; a stored c off by 1e-4 stops
+ (13) the network arm alone (CAPNET_SUB=cap_net_2) and j4_capnet2.slurm (its guard under bash)
  (11) reuse guard: the slurm's arm 2 guard block under bash (CAPBOTH_REUSE_JOB, done/REUSED.txt)
  (8) every fire on every step THROUGH THE REAL CAPTURE WRITERS (S-cap-T3's toy factory: v2_rec.install, install_acc;
      j4_cap.after_march): the march unchanged; S-cap's pick on n % 3 steps, the fires only on the others; every fire a
@@ -818,7 +821,105 @@ def test_reuse_guard(root):
           "(runs/, smoke/, smoke*.json, unit_tests.ok) refused")
 
 
+# ------------------------------------------------------------------------------------------------ (12) probe (real writer)
+def test_probe(root, d, dp):
+    """check 2 record-only + the precision probe on a step written by the REAL writer (j4_cap.after_march) with the real
+    record and the corrector's c: every path recorded per fire (rel S-norm, max |diff|, / max |c|), ok on the stored c;
+    a stored c that is not the map's (x (1 + 1e-4)) -> probe not ok (the stop rule); finite_dir = check 3 alone"""
+    cf = cf_with_weights(root, "cf12")
+    try:
+        o, _ = installed_corrector(cf)
+        c = fire(o, d, dp)
+    finally:
+        restore()
+    good = write_step(root, "p_good", one_cap(d, dp, c, np.random.default_rng(5)))
+    pr = CN.probe_dir(good, cf)
+    assert pr["ok"] and pr["files"] == 1 and pr["fires"] == 1, pr
+    r = pr["rows"][0]
+    for n, _ in CN.PROBE_PATHS:
+        assert set(r[n]) >= {"rel_S", "abs", "rel_max"} and r[n]["rel_S"] <= 1e-6, (n, r[n])
+    assert pr["devices"]["np64"] == "numpy" and "cpu" in pr["devices"]["cpu"].lower(), pr["devices"]
+    assert CN.finite_dir(good)["finite"] and CN.finite_dir(good)["fires"] == 1
+    bad = write_step(root, "p_bad", one_cap(d, dp, c * (1 + 1e-4), np.random.default_rng(5)))
+    pb = CN.probe_dir(bad, cf)
+    assert not pb["ok"] and pb["max"]["default"]["rel_S"] >= CN.PROBE_STOP and CN.finite_dir(bad)["finite"], pb["max"]
+    assert not CN.probe_dir(os.path.join(root, "p_none"), cf)["ok"]          # no fire, no pass
+    print("ok (12) probe through the real writer (real record, the corrector's c): 4 paths per fire recorded (default "
+          "%.1e, highest %.1e, cpu %.1e, numpy float64 %.1e; S-norm relative), ok; a stored c x (1 + 1e-4) -> %.1e >= %g: "
+          "STOP; finite_dir = check 3" % (pr["max"]["default"]["rel_S"], pr["max"]["highest"]["rel_S"],
+                                          pr["max"]["cpu"]["rel_S"], pr["max"]["np64"]["rel_S"],
+                                          pb["max"]["default"]["rel_S"], CN.PROBE_STOP))
+
+
+# ------------------------------------------------------------------------------------------------ (13) arm 2 alone
+def test_capnet2(root):
+    """CAPNET_SUB=cap_net_2: the network arm's folder, commands, guards; the slurm j4_capnet2.slurm (fresh-output guard
+    under bash, CAPNET_SUB exported, the tests run without it, --which net only, partitions / requeue / USR1 / 4:30 h /
+    240G, disk rule F - 90 - ARM1_LEFT_GB >= 20, bash -n)"""
+    night = os.path.join(root, "n13")
+    a = ns(night)
+    old = os.environ.pop("CAPNET_SUB", None)
+    try:
+        assert CN.arm_dir(a, "net") == os.path.join(night, "cap_net")
+        os.environ["CAPNET_SUB"] = "cap_net_2"
+        H = CN.arm_dir(a, "net")
+        assert H == os.path.join(night, "cap_net_2") and CN.arm_dir(a, "al1") == os.path.join(night, "cap_t3")
+        for tid, kind, c, N, cmd, env, base in CN.plan(a, "net"):
+            assert base.startswith(os.path.join(H, "runs") + os.sep) and cmd[cmd.index("--cf") + 1] == H
+            assert cmd[cmd.index("--budget") + 1] == os.path.join(H, "done")
+        CN.out_guard(a, "net", H)
+        for bad in (os.path.join(night, "cap_net"), os.path.join(night, "cap_t3"), night):
+            expect_exit(lambda: CN.out_guard(a, "net", bad), 2, bad)
+        for bad in ("../x", "a/b", "cap_t3", "."):
+            os.environ["CAPNET_SUB"] = bad
+            expect_exit(lambda: CN.sub_of("net"), 2, bad)
+    finally:
+        os.environ.pop("CAPNET_SUB", None)
+        if old is not None:
+            os.environ["CAPNET_SUB"] = old
+    sp = os.path.join(CODE, "j4_capnet2.slurm")
+    L = lines(sp)
+    txt = "\n".join(L)
+    for k in ("#SBATCH -p mit_normal_gpu,mit_preemptable", "#SBATCH --requeue", "#SBATCH --signal=B:USR1@600",
+              "#SBATCH --time=04:30:00", "#SBATCH --mem=240G", "#SBATCH --gres=gpu:l40s:1", "export CAPNET_SUB=cap_net_2",
+              "H2=$NIGHT/$CAPNET_SUB"):
+        assert k in L, k
+    ex = [ln for ln in lines(os.path.join(CODE, "j4_capboth.slurm")) if ln.startswith("#SBATCH --exclude=")]
+    assert ex and ex[0] in L
+    assert "x = f - 90 - l;" in txt and "ARM1_LEFT_GB" in txt
+    drv = [ln for ln in L if "j4_capnet.py all" in ln and not ln.startswith("#")]
+    assert len(drv) == 2 and all("--which net" in ln and "--which al1" not in ln for ln in drv), drv
+    code = [ln for ln in L if not ln.startswith("#")]
+    assert not [ln for ln in code if "j4_capt3.py" in ln or "--which al1" in ln or "$NIGHT/cap_t3/" in ln]
+    tl = [ln for ln in L if "test_j4_capnet.py" in ln or "test_j4_snet.py" in ln]
+    assert len(tl) == 2 and all("env -u CAPNET_SUB" in ln for ln in tl) and "CAPNET_NIGHT=$NIGHT" in tl[1], tl
+    assert "scontrol requeue $SLURM_JOB_ID" in txt and "trap 'stop_requeue USR1' USR1" in L
+    if shutil.which("bash"):
+        r = subprocess.run(["bash", "-n", sp], capture_output=True)
+        assert r.returncode == 0, r.stderr
+        i = next(k for k, ln in enumerate(L) if ln.startswith("for f in \"$NIGHT\" \"$NIGHT/cap_net\""))
+        j = next(k for k, ln in enumerate(L) if ln.startswith("[ -f \"$H2/done/JOB_ID\" ] ||"))
+        block = "\n".join(L[i:j + 1]) + "\necho GUARD_PASSED\n"
+        os.makedirs(night, exist_ok=True)
+
+        def run(H2, job):
+            env = dict(os.environ, NIGHT=night, H2=H2, SLURM_JOB_ID=job)
+            r = subprocess.run(["bash", "-c", "set -u\n" + block], env=env, capture_output=True, text=True)
+            return r.returncode, r.stdout + r.stderr
+        H2 = os.path.join(night, "cap_net_2")
+        rc, out = run(H2, "800")
+        assert rc == 0 and "GUARD_PASSED" in out and open(os.path.join(H2, "done", "JOB_ID")).read().strip() == "800"
+        assert run(H2, "800")[0] == 0 and run(H2, "801")[0] == 2
+        rc, out = run(os.path.join(night, "cap_net"), "802")
+        assert rc == 2 and "reads" in out, out
+    print("ok (13) the network arm alone: CAPNET_SUB=cap_net_2 moves its folder, run folders, cf and ledger; cap_net / "
+          "cap_t3 / NIGHT refused as output; bad names exit 2; j4_capnet2.slurm: --which net only, CAPNET_SUB exported "
+          "and kept out of the tests, partitions, requeue, USR1, 4:30 h, 240G, disk rule F - 90 - ARM1_LEFT_GB; its "
+          "fresh-output guard under bash (new taken, own requeue in, another job and cap_net refused); bash -n")
+
+
 def main():
+    os.environ.pop("CAPNET_SUB", None)              # the tests check the default and set the override
     root = tempfile.mkdtemp(prefix="j4cn_test_")
     try:
         test_plan(root)
@@ -831,9 +932,11 @@ def main():
         test_ledger_resume(root)
         test_requeue(root)
         test_reuse_guard(root)
+        test_capnet2(root)
         assert "jax" not in sys.modules
         d, dp = test_real_record(root)
         test_writer(root, d, dp)
+        test_probe(root, d, dp)
         print("ALL OK")
     finally:
         restore()

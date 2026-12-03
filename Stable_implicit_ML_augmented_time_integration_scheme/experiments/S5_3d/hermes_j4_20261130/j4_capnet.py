@@ -47,6 +47,7 @@ import contextlib
 import csv
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -77,6 +78,22 @@ TAG_NET = "NETT3_NETLS_ALT_g0p4_exiton"                  # == j4_snet.tag_sn("NE
 TAG_AL1 = "A3_AL1_ALT_g0p4_exiton_T3"                    # == j4_ss.tag_ss("A3") (test 1)
 ARMS = {"al1": dict(sub="cap_t3", stencil="A-L1", tag=TAG_AL1, herm=True, ref="S-stop A3"),
         "net": dict(sub="cap_net", stencil=E.NET, tag=TAG_NET, herm=False, ref="S-net NETT3")}
+SUB_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+PROBE_STOP = 1e-5                                        # the ruling (2 Dec ~20:00): default-precision offline vs stored
+
+
+def sub_of(which):
+    """the arm's output folder under NIGHT; the network arm's from env CAPNET_SUB (default cap_net; 2 Dec 2026 ~20:00:
+    the network arm alone writes NIGHT/cap_net_2 so it never meets job 31400399's NIGHT/cap_net); one plain name"""
+    if which != "net":
+        return ARMS[which]["sub"]
+    v = os.environ.get("CAPNET_SUB", "") or ARMS["net"]["sub"]
+    if not SUB_RE.match(v) or v in (".", "..") or v == ARMS["al1"]["sub"]:
+        say("STOP: CAPNET_SUB=%r is not one plain folder name of its own" % v)
+        raise SystemExit(2)
+    return v
+
+
 SMOKE_CAP, SMOKE_CAP_STEPS, SMOKE_FROM = CT3.SMOKE_CAP, CT3.SMOKE_CAP_STEPS, CT3.SMOKE_FROM   # KHr_64 N 215, 31, 21
 SMOKE_LABEL_MIN = CT3.SMOKE_LABEL_MIN                    # of the four n % 3 == 0 steps 21, 24, 27, 30
 SMOKE_T3, SMOKE_T3_STEPS = CT3.SMOKE_T3, CT3.SMOKE_T3_STEPS
@@ -257,10 +274,11 @@ def net_np64(P, X32):
     return h @ np.asarray(W, np.float64) + np.asarray(b, np.float64)
 
 
-def cmap_net(cf, np64=False):
+def cmap_net(cf, np64=False, precision=None, device=None):
     """the offline map of NET-LS from the pinned file under cf/W: f(z, k) -> c at fire k of the npz z.
     c = c_al1(W_R1, sigma 1, A-L1's offsets) [numpy, float64] + sd x g(X as float32) [j4_nn's network forward
-    (make_fns(False)), or numpy float64 with np64]"""
+    (make_fns(False)), called eagerly; precision: jax.default_matmul_precision for the call (None = jax's default);
+    device: 'cpu' / 'gpu' (None = jax's default device); or numpy float64 with np64]"""
     P, W_R1, _, _ = E.load_params(cf)
     one = np.ones(5)
     st = {}
@@ -268,11 +286,14 @@ def cmap_net(cf, np64=False):
     def g_of(X32):
         if np64:
             return net_np64(P, X32)
-        _, jnp = NN.jx()
+        jax, jnp = NN.jx()
         if "g" not in st:
+            st["dev"] = jax.devices(device)[0] if device else jax.devices()[0]
             st["g"] = NN.make_fns(False, None, "log")[0]
-            st["P"] = E.device_params(P)
-        return np.asarray(st["g"](st["P"], jnp.asarray(X32)), np.float64)
+            st["P"] = jax.device_put(E.device_params(P), st["dev"])
+        ctx = jax.default_matmul_precision(precision) if precision else contextlib.nullcontext()
+        with ctx, jax.default_device(st["dev"]):
+            return np.asarray(st["g"](st["P"], jax.device_put(jnp.asarray(X32), st["dev"])), np.float64)
 
     def f(z, k):
         d, dp = z["d_%02d" % k], z["d_%02d" % (k - 1)]
@@ -282,7 +303,52 @@ def cmap_net(cf, np64=False):
         sd, X = feats_np(d, dp)
         y = g_of(X.astype(np.float32))
         return c1 + (sd[:, None] * y.T).reshape(c1.shape)
+    f.device = lambda: str(st.get("dev")) if st.get("dev") is not None else ("numpy" if np64 else None)
     return f
+
+
+PROBE_PATHS = (("default", dict()), ("highest", dict(precision="highest")), ("cpu", dict(device="cpu")),
+               ("np64", dict(np64=True)))
+
+
+def probe_dir(capdir, cf, max_rows=400):
+    """check 2 of the network arm, RECORD ONLY (ruling 2 Dec ~20:00), and the precision probe: for every stored fire,
+    the independent offline map along four paths (jax default matmul precision on the default device = the GPU in the
+    job; precision 'highest'; the CPU; numpy float64) against the stored c: S-norm relative (check 2's measure), max
+    |diff| and max |diff| / max |c|.  ok = the default path within PROBE_STOP of the stored c on every fire (else the
+    stored c is not what the solver's map gives: STOP); tf32_confirmed = default <= 1e-6 and highest >= 1e-5"""
+    files = sorted(f for f in os.listdir(capdir) if f.startswith("step") and f.endswith(".npz")) if os.path.isdir(capdir) else []
+    maps = {n: cmap_net(cf, **kw) for n, kw in PROBE_PATHS}
+    rows, mx = [], {n: dict(rel_S=0.0, abs=0.0, rel_max=0.0) for n, _ in PROBE_PATHS}
+    for fn in files:
+        z = np.load(os.path.join(capdir, fn), allow_pickle=False)
+        w = z["w"] if "w" in z.files and z["w"].size and np.all(np.isfinite(z["w"])) else None
+        for k in [int(x) for x in np.asarray(z["fires"]).reshape(-1)]:
+            cs = np.asarray(z["c_%02d" % k], np.float64)
+            r = dict(file=fn, k=k, max_abs_c=float(np.max(np.abs(cs))))
+            for n, _ in PROBE_PATHS:
+                try:
+                    dlt = maps[n](z, k) - cs
+                    v = dict(rel_S=CAP.nrmS(dlt, w) / max(CAP.nrmS(cs, w), 1e-300), abs=float(np.max(np.abs(dlt))))
+                    v["rel_max"] = v["abs"] / max(r["max_abs_c"], 1e-300)
+                except Exception as ex:                  # noqa: BLE001  recorded; the default path failing stops
+                    v = dict(rel_S=float("inf"), abs=float("inf"), rel_max=float("inf"),
+                             why="%s: %s" % (type(ex).__name__, str(ex)[:200]))
+                r[n] = v
+                for q in ("rel_S", "abs", "rel_max"):
+                    mx[n][q] = max(mx[n][q], v[q])
+            rows.append(r)
+    dflt, hi = mx["default"]["rel_S"], mx["highest"]["rel_S"]
+    return dict(dir=capdir, files=len(files), fires=len(rows), max=mx, rows=rows[:max_rows],
+                devices={n: maps[n].device() for n, _ in PROBE_PATHS}, stop_tol=PROBE_STOP,
+                ok=bool(rows) and dflt < PROBE_STOP, tf32_confirmed=bool(rows) and dflt <= 1e-6 and hi >= 1e-5,
+                rule="RECORD ONLY except: the default path (the solver's matmul precision) farther than %g (S-norm "
+                     "relative) from the stored c on any fire -> STOP (the stored c is not what we think)" % PROBE_STOP)
+
+
+def finite_dir(capdir):
+    """check 3 alone (every stored field array finite): j4_cap.check_dir with the stored c as its own map"""
+    return CAP.check_dir(capdir, lambda z, k: np.asarray(z["c_%02d" % k], np.float64))
 
 
 def cmap_of(which, a, H, np64=False):
@@ -293,7 +359,7 @@ def cmap_of(which, a, H, np64=False):
 
 # ================================================================================================ paths, commands
 def arm_dir(a, which):
-    return os.path.join(a.night, ARMS[which]["sub"])
+    return os.path.join(a.night, sub_of(which))
 
 
 def cf_of(a, which):
@@ -346,7 +412,8 @@ def reads(a):
     n = a.night
     return [n, os.path.join(n, a.snet), os.path.join(n, "sstop"), os.path.join(n, a.j2), os.path.join(n, "lin"),
             os.path.join(n, "j4a"), SC.cf_dir(a), os.path.join(n, "nn_ool_4"), os.path.join(n, "af"),
-            os.path.join(n, "d1"), os.path.join(n, "sc"), os.path.join(n, "cap"), os.path.join(n, "snet")]
+            os.path.join(n, "d1"), os.path.join(n, "sc"), os.path.join(n, "cap"), os.path.join(n, "snet")] + (
+        [os.path.join(n, ARMS["net"]["sub"])] if sub_of("net") != ARMS["net"]["sub"] else [])
 
 
 def out_guard(a, which, H):
@@ -357,7 +424,7 @@ def out_guard(a, which, H):
             say("STOP: the output folder %s is a folder this arm reads or the other arm's (%s)" % (H, r))
             raise SystemExit(2)
     if h != os.path.realpath(arm_dir(a, which)):
-        say("STOP: the output folder %s is not NIGHT/%s" % (H, ARMS[which]["sub"]))
+        say("STOP: the output folder %s is not NIGHT/%s" % (H, sub_of(which)))
         raise SystemExit(2)
 
 
@@ -444,7 +511,7 @@ def snet_check_of(d, want_check):
 
 def snet_step(a, H, name):
     """S-net's own step (j4_snet.py memgate | time), unchanged, pointed at NIGHT/cap_net (SNET_SUB)"""
-    env = dict(os.environ, SNET_SUB=ARMS["net"]["sub"])
+    env = dict(os.environ, SNET_SUB=sub_of("net"))
     with open(os.path.join(H, "log", "snet_%s.log" % name), "a") as lg:
         return subprocess.call([J.PY, "-B", SNET_PY, name, "--night", a.night], cwd=J.SI, env=env, stdout=lg,
                                stderr=subprocess.STDOUT)
@@ -524,12 +591,18 @@ def smoke(a, which, H):
         if kind in ("cap", "t3check"):
             ss = J.rjson(os.path.join(d, "sstop_variant.json"), {}) or {}
             tok, twhy = CT3.t3_ok(ss, need_check=(kind == "t3check"), need_after_fire=(kind == "t3check"))
-            if cmap is None:
-                cmap = cmap_of(which, a, H)
-            ch = CAP.check_dir(os.path.join(d, "cap"), cmap)
+            if which == "net":                           # check 2 record only + the precision probe (stop rule)
+                ch = finite_dir(os.path.join(d, "cap"))
+                pr = probe_dir(os.path.join(d, "cap"), H)
+                row.update(check2_record_only=pr, probe_ok=pr["ok"], tf32_confirmed=pr["tf32_confirmed"])
+                g = g and pr["ok"]
+            else:
+                if cmap is None:
+                    cmap = cmap_of(which, a, H)
+                ch = CAP.check_dir(os.path.join(d, "cap"), cmap)
             row.update(t3_ok=tok, t3_why=twhy, t3_counts=ss.get("counts"), t3_cross_check=ss.get("cross_check"),
                        after_fire_logged=ss.get("after_fire_logged"), check23=ch)
-            g = g and tok and ch["ok"]
+            g = g and tok and (ch["finite"] if which == "net" else ch["ok"])
             if which == "net":
                 nok, ck = snet_check_of(d, want_check=(kind == "t3check"))
                 row.update(snet_check_ok=nok, snet_check=ck)
@@ -643,8 +716,7 @@ def wall_of(H, tid):
 def tables(a, which, H):
     rep = os.path.join(H, "report")
     os.makedirs(rep, exist_ok=True)
-    cmap = cmap_of(which, a, H)
-    cmap64 = cmap_net(H, np64=True) if which == "net" else None
+    cmap = cmap_of(which, a, H) if which != "net" else None
     tm = (J.rjson(os.path.join(H, "done", "sc_timing.json"), {}) or {}) if which == "net" else {}
     runs_, steps, recs, bad = [], [], [], []
     for tid, kind, c, N, cmd, env, base in plan(a, which):
@@ -672,7 +744,7 @@ def tables(a, which, H):
                    wall_s_shared_gpu=wall_of(H, tid), wall_flag=SHARED_FLAG)
         g = bool(idn.get("ok")) and pc is True and bool(st.get("ok"))
         if not plain:
-            ch = CAP.check_dir(os.path.join(d, "cap"), cmap)
+            ch = CAP.check_dir(os.path.join(d, "cap"), cmap) if which != "net" else finite_dir(os.path.join(d, "cap"))
             ss = J.rjson(os.path.join(d, "sstop_variant.json"), {}) or {}
             tok, twhy = CT3.t3_ok(ss)
             cnt = ss.get("counts") or {}
@@ -681,17 +753,23 @@ def tables(a, which, H):
                        t3_after_fire=ss.get("after_fire_logged"), t3_changed=cnt.get("changed"),
                        t3_theta_removed=cnt.get("theta_removed"), t3_theta_added=cnt.get("theta_added"),
                        t3_cross_check=(ss.get("cross_check") or {}).get("ok"))
-            g = g and ch["ok"] and bool((st.get("size") or {}).get("granted")) and tok
+            g = g and (ch["finite"] if which == "net" else ch["ok"]) and bool((st.get("size") or {}).get("granted")) and tok
             extra = {}
             if which == "net":
-                ch64 = CAP.check_dir(os.path.join(d, "cap"), cmap64, tol=float("inf"))
+                pr = probe_dir(os.path.join(d, "cap"), H)
                 nok, ck = snet_check_of(d, want_check=False)
-                row.update(c_max_rel_np64_record_only=ch64["c_max_rel"], snet_check_ok=nok, fires_run=ck.get("fires"),
+                row.update(check2_record_only=True, check2_c_ok=None, check2_c_max_rel=pr["max"]["default"]["rel_S"],
+                           check2_max_abs=pr["max"]["default"]["abs"],
+                           check2_max_rel_to_max_c=pr["max"]["default"]["rel_max"],
+                           probe_highest_rel_S=pr["max"]["highest"]["rel_S"], probe_cpu_rel_S=pr["max"]["cpu"]["rel_S"],
+                           probe_np64_rel_S=pr["max"]["np64"]["rel_S"], probe_ok=pr["ok"],
+                           tf32_confirmed=pr["tf32_confirmed"], probe_devices=json.dumps(pr["devices"]),
+                           snet_check_ok=nok, fires_run=ck.get("fires"),
                            params_sha256=ck.get("params_sha256"),
                            t_fire_ms_solo=(1e3 * (tm.get("seconds") or {}).get(E.NET) if (tm.get("seconds") or {}).get(E.NET) else None),
                            ratio_fire_over_N2_solo=(tm.get("ratio_to_N2") or {}).get(E.NET))
-                g = g and nok
-                extra["np64_record_only"] = ch64
+                g = g and nok and pr["ok"]
+                extra["probe"] = pr
             J.wjson(os.path.join(d, "cap", "checks23.json"), dict(ch, **extra))
         row["ok"] = g
         if not g:
@@ -713,7 +791,9 @@ def tables(a, which, H):
         checks=("1: the run == the reference (%s; HERM: the ladder's): j4_sx.identity; 2: offline c == stored c to %g "
                 "(S-norm, relative); 3: every stored field array finite; T3: variant T3, 0 violations, theta_added 0, no "
                 "gate after a fire, cross-check ok%s" % (ARMS[which]["ref"], C_TOL, "; snet_check.json: NetCorr, the "
-                                                         "pinned sha256" if which == "net" else ""))))
+                                                         "pinned sha256; check 2 RECORD ONLY for this arm (ruling 2 Dec "
+                                                         "~20:00), the precision probe stops at %g" % PROBE_STOP
+                                                         if which == "net" else ""))))
     say("tables (%s): %d runs, failed %s" % (which, len(runs_), bad))
     return bad
 
@@ -796,7 +876,7 @@ def all_(a, which):
 def main(argv=None):
     a = parser().parse_args(argv)
     if a.cmd == "run":
-        a.sub = ARMS["net" if a.stencil == E.NET else "al1"]["sub"]
+        a.sub = sub_of("net" if a.stencil == E.NET else "al1")
         if a.child != "sc" or not a.budget:
             raise SystemExit("j4_capnet run: --child sc and --budget are required")
         if a.exit != "on":
@@ -817,7 +897,7 @@ def main(argv=None):
     if not a.night:
         raise SystemExit("j4_capnet: --night is required")
     which = a.which
-    a.sub = ARMS[which]["sub"]
+    a.sub = sub_of(which)
     if a.cmd == "plan":
         for w in (("al1", "net") if a.which is None else (which,)):
             for x in plan(a, w):
@@ -833,7 +913,7 @@ def main(argv=None):
     out_guard(a, which, H)
     for s in ("log", "done", "report", "smoke", "smoke/results"):
         os.makedirs(os.path.join(H, s), exist_ok=True)
-    os.environ["HN_SUB"] = ARMS[which]["sub"]
+    os.environ["HN_SUB"] = sub_of(which)
     if a.cmd == "time":
         rc = snet_step(a, H, "time")
         say("timing (solo, S-net's time step): rc %d, %s" % (rc, os.path.join(H, "done", "sc_timing.json")))

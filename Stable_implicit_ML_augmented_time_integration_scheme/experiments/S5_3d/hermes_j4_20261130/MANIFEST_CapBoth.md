@@ -45,3 +45,13 @@ walls (`cap_net/report/capboth_walls.csv`, SHARED GPU flag).
 mit_normal_gpu,mit_preemptable, 6:00 h (mit_normal_gpu's maximum; the estimate x 1.5 is about 7.5 h; the requeue resumes),
 requeue.  Estimate about 5.0 h: 1,249 labelled steps per arm x 21 s (median measured label wall, S-record job 31100163,
 KHr_64 N 215, 15.5-36.5 s) + marches (S-stop A3 walls x 1.5) + HERM = 18.1 run-hours on 4 slots + 0.5 h.
+
+## CapNet2 (2 Dec 2026 ~20:00 ruling, after job 31400399's network smoke stopped on check 2)
+- The network arm's check 2 is RECORD ONLY. Per fire, `probe_dir` records the independent offline map against the stored
+  c along four paths: jax default matmul precision on the default device (the GPU in the job), precision 'highest',
+  the CPU, and numpy float64. Each path gets S-norm relative, max |diff| and max |diff| / max |c|.
+- The precision probe stops (exit 5) if the default path differs from the stored c by >= 1e-5 (`PROBE_STOP`): the
+  stored c would then not be what we think. `tf32_confirmed` = default <= 1e-6 and highest >= 1e-5 (recorded).
+- Check 3 (finite) stays gating (`finite_dir`).
+- The network arm alone: `j4_capnet2.slurm` with `CAPNET_SUB=cap_net_2` (its own folder; `$NIGHT/cap_net` of job 31400399
+  is read-only). New file; test 13 covers it; its unit-test block passes the clean `env -i` run (`clean_env2.sh`).
