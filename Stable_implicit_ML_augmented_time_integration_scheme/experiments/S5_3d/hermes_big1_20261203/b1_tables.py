@@ -8,6 +8,7 @@ Kept model per arm = the seed with the lowest selection score = mean over d of t
 records (role select)."""
 import argparse
 import glob
+import re
 import json
 import math
 import os
@@ -64,16 +65,28 @@ def load_eval(run):
     return ev
 
 
-def score(rows):
+MAIN_ARMS = ("LS", "LE", "LP", "LPlog", "LPE")       # stage 1 (LS, LE, LP) and stage 1b (LPlog, LPE: N2 alone everywhere)
+
+
+def alone_name(arm, d):
+    """the d-alone control of a main arm: stage 1 'LSalone_d<d>', stage 1b '<arm>_alone_d<d>'"""
+    return "LSalone_d%s" % d if arm == "LS" else "%s_alone_d%s" % (arm, d)
+
+
+def score(rows, only_d=None):
+    """mean over d of the median selection r; only_d: that d alone (a d-alone arm is ranked on its own d -- fix of the
+    FROM_LANE_108 finding: the old rank averaged over the two d the alone model was never trained on)"""
     by = {}
     for r in rows:
-        if r["role"] == "select":
+        if r["role"] == "select" and (only_d is None or str(r["d"]) == str(only_d)):
             by.setdefault(r["d"], []).append(float(r["r"]))
     return float(np.mean([np.median(v) for v in by.values()])) if by else math.nan, {d: float(np.median(v)) for d, v in by.items()}
 
 
 def kept(ev, arm):
-    seeds = {nm: score(rows.values()) for nm, rows in ev.items() if nm.startswith(arm + "_s")}
+    m = re.search(r"alone_d(\d)$", arm)
+    pat = re.compile(r"^%s_s\d+$" % re.escape(arm))
+    seeds = {nm: score(rows.values(), m.group(1) if m else None) for nm, rows in ev.items() if pat.match(nm)}
     if not seeds:
         return None, {}
     best = min(seeds, key=lambda k: seeds[k][0])
@@ -108,7 +121,14 @@ def main(argv=None):
                           first=sum(m["pick"] == "first" for m in ms), random=sum(m["pick"] == "random" for m in ms),
                           label_n=labs.size, label_med=np.median(labs) if labs.size else "",
                           label_q90=np.quantile(labs, 0.9) if labs.size else "", label_max=labs.max() if labs.size else ""))
+    gate = json.load(open(os.path.join(run, "done", "files_gate.json"))) if os.path.exists(
+        os.path.join(run, "done", "files_gate.json")) else {}
+    dropped = set(gate.get("drop_cases") or [])
+    for r in rowsA:
+        if r["case"] in dropped:
+            r["flag"] = (r["flag"] + "; " if r["flag"] else "") + "DROPPED: files absent, not loaded"
     B.write_csv(os.path.join(out, "A_records.csv"), rowsA)
+    man = [m for m in man if m["case"] not in dropped]          # counts below = records actually used
     tot = dict(total=len(man), train=sum(m["split"] == "fit" for m in man),
                selection=sum(m["role"] == "select" for m in man), V=sum(m["split"] == "V" for m in man),
                eval=sum(m["role"] == "eval" for m in man))
@@ -118,15 +138,19 @@ def main(argv=None):
            "LS / LE = N2 alone at d = 1, 2 (base 0) and R-1 + N2 at d = 3 (ruling (b)); every table splits by d.", ""]
     # ---------------------------------------------------------------- kept models
     keptm = {}
-    for arm in ("LS", "LE", "LP"):
+    arms = [x for x in MAIN_ARMS if any(re.match(r"^%s_s\d+$" % x, n) for n in ev)]
+    for arm in arms:
         k, seeds = kept(ev, arm)
         keptm[arm] = k
         md.append("kept %s = %s; selection score per seed %s" % (arm, k, {s: round(v[0], 5) for s, v in seeds.items()}))
-    for d in ("1", "2", "3"):
-        k, seeds = kept(ev, "LSalone_d%s" % d)
-        keptm["LSalone_d%s" % d] = k
+        for d in ("1", "2", "3"):
+            k, seeds = kept(ev, alone_name(arm, d))
+            if k:
+                keptm[alone_name(arm, d)] = k
+                md.append("kept %s = %s (ranked on d = %s only); per seed %s" % (
+                    alone_name(arm, d), k, d, {s: round(v[0], 5) for s, v in seeds.items()}))
     md.append("")
-    models = [x for x in (keptm["LS"], keptm["LE"], keptm["LP"], "R-1", "A-L1", "zero") if x and x in ev]
+    models = [keptm[x] for x in arms if keptm.get(x)] + [x for x in ("R-1", "A-L1", "zero") if x in ev]
     # ---------------------------------------------------------------- B
     rowsB = []
     for nm in models:
@@ -140,11 +164,11 @@ def main(argv=None):
     md += ["## B. Median r on the selection set by q band (B_selection_by_band.csv)", ""]
     md += ["| model | d | case | band | median r [95 %] |", "|---|---|---|---|---|"]
     md += ["| %s | %s | %s | %s | %s |" % (r["model"], r["d"], r["case"], r["band"], fmt(r["median_r"], r["lo"], r["hi"], r["n"]))
-           for r in rowsB if r["band"] == "all"]
+           for r in rowsB]
     md.append("")
     # ---------------------------------------------------------------- C
     rowsC = []
-    allseeds = sorted(n for n in ev if n[:3] in ("LS_", "LE_", "LP_"))
+    allseeds = sorted(n for n in ev if any(re.match(r"^%s_s\d+$" % x, n) for x in arms))
     for nm in allseeds + ["R-1", "A-L1"]:
         if nm not in ev:
             continue
@@ -174,9 +198,8 @@ def main(argv=None):
     md.append("")
     # ---------------------------------------------------------------- D
     rowsD = []
-    sh = keptm["LS"]
-    for d in ("1", "2", "3"):
-        al = keptm.get("LSalone_d%s" % d)
+    pairs = [(keptm.get(arm), keptm.get(alone_name(arm, d)), d) for arm in arms for d in ("1", "2", "3")]
+    for sh, al, d in pairs:
         if not sh or not al or sh not in ev or al not in ev:
             continue
         for role in ("select", "eval"):
@@ -188,9 +211,10 @@ def main(argv=None):
             rowsD.append(dict(d=d, set=role, shared=sh, alone=al, median_r_shared=ms[0], median_r_alone=ma[0],
                               rho_shared_over_alone=rho[0], rho_lo=rho[1], rho_hi=rho[2], n=rho[3]))
     B.write_csv(os.path.join(out, "D_sharing.csv"), rowsD)
-    md += ["## D. What sharing costs: shared LS vs LS trained on one d alone (D_sharing.csv)", ""]
-    md += ["| d | set | median r shared | median r alone | rho shared / alone [95 %] |", "|---|---|---|---|---|"]
-    md += ["| %s | %s | %.4f | %.4f | %s |" % (r["d"], r["set"], r["median_r_shared"], r["median_r_alone"],
+    md += ["## D. What sharing costs: each shared arm vs the same arm trained on one d alone (D_sharing.csv)", ""]
+    md += ["| shared | alone | d | set | median r shared | median r alone | rho shared / alone [95 %] |",
+           "|---|---|---|---|---|---|---|"]
+    md += ["| %s | %s | %s | %s | %.4f | %.4f | %s |" % (r["shared"], r["alone"], r["d"], r["set"], r["median_r_shared"], r["median_r_alone"],
                                             fmt(r["rho_shared_over_alone"], r["rho_lo"], r["rho_hi"], r["n"])) for r in rowsD]
     md.append("")
     # ---------------------------------------------------------------- E
@@ -206,6 +230,11 @@ def main(argv=None):
                 rowsE.append(row)
     B.write_csv(os.path.join(out, "E_per_field.csv"), rowsE, ["model", "set", "d", "case", "n"] + ["r_f%d" % f for f in range(5)])
     md += ["## E. Median r per field (E_per_field.csv)", ""]
+    md += ["| model | set | d | case | n | per-field median r |", "|---|---|---|---|---|---|"]
+    md += ["| %s | %s | %s | %s | %s | %s |" % (r["model"], r["set"], r["d"], r["case"], r["n"],
+                                           " / ".join("%.4f" % r["r_f%d" % f] for f in range(B.NF[int(r["d"])])))
+           for r in rowsE]
+    md.append("")
     # ---------------------------------------------------------------- F
     tl = [ln.rstrip() for ln in open(a.tests)] if a.tests and os.path.exists(a.tests) else ["(test output not given)"]
     md += ["## F. Parameters and the unit tests of 3.3", "", "N2 parameters: 281 for d = 1, 2, 3 (T1).", "", "```"] + tl + ["```", ""]
@@ -215,7 +244,8 @@ def main(argv=None):
            "| Table 3 |D_train| | %s |" % tot["train"], "| Table 3 |D_val| (selection) | %s |" % tot["selection"],
            "| SM splits: total / training / selection / held steps V / evaluation | %s / %s / %s / %s / %s |" % (
                tot["total"], tot["train"], tot["selection"], tot["V"], tot["eval"]),
-           "| Table 3 loss row | read from C (kept LS / LE / LP); Sanaa decides |",
+           "| Table 3 loss row | read from C (kept %s); Sanaa decides |" % " / ".join(arms),
+           "| dropped by ruling (not counted above) | %s |" % (sorted(dropped) or "none"),
            "| training host memory | %s GB |" % (round(ld.get("bytes_host", 0) / 1e9, 2) if ld else "-"), ""]
     with open(os.path.join(out, "TABLES.md"), "w") as fh:
         fh.write("\n".join(md) + "\n")

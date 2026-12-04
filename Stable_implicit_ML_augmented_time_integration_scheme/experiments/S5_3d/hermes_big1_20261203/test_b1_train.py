@@ -18,6 +18,7 @@ import b1_rec as B  # noqa: E402
 import b1_train as T  # noqa: E402
 
 IN = os.environ.get("B1_INPUTS", "")
+PLAN = os.environ.get("B1_TEST_PLAN", "1")
 RES = []
 
 
@@ -79,7 +80,7 @@ if __name__ == "__main__":
     B.write_csv(os.path.join(run, "b1_manifest.csv"), keep, B.MAN_COLS)
     rc = T.main(["all", "--run", run, "--smoke", "--root", "armA=" + roots["armA"], "--root", "d1=" + roots["d1"],
                  "--root", "own1=" + r1d, "--root", "own2=" + r2d, "--r1", os.path.join(IN, "R-1_nn.npz"),
-                 "--al1", os.path.join(IN, "A-L1.npz")])
+                 "--al1", os.path.join(IN, "A-L1.npz"), "--plan", PLAN])
     ld = T.rjson(os.path.join(run, "done", "load.json"))
     tr = T.rjson(os.path.join(run, "done", "train.json"))
     ev = T.rjson(os.path.join(run, "done", "eval.json"))
@@ -88,11 +89,23 @@ if __name__ == "__main__":
         "REAL writers" if all(real12) else "STAND-INS (mechanics only)"))
     curves = {nm: B.read_csv(os.path.join(run, "train", nm, "curve_train.csv")) for nm in tr["names"]}
     fin = all(np.isfinite(float(r["loss"])) for c in curves.values() for r in c)
-    perd = all(all(r.get("loss_d%d" % d) not in (None, "") for d in (1, 2, 3)) for r in curves["LS_s0"])
-    v0 = {nm: B.read_csv(os.path.join(run, "train", nm, "curve_val.csv"))[0] for nm in ("LS_s0", "LE_s0", "LP_s0")}
-    check("S2", fin and perd and v0["LS_s0"]["score"] == v0["LE_s0"]["score"],
-          "losses finite in every curve; LS logged per d (1, 2, 3); step-0 selection score LS %s == LE %s (both = R-1 at "
-          "d = 3 + 0), LP %s" % (v0["LS_s0"]["score"], v0["LE_s0"]["score"], v0["LP_s0"]["score"]))
+    if PLAN == "1b":
+        sw = T.rjson(os.path.join(run, "done", "sweep_1b.json"))
+        want = ["LPlog_s0", "LPE_s0"] + ["%s_alone_d%d_s0" % (a_, d) for a_ in ("LPlog", "LPE") for d in (1, 2, 3)]
+        perd = all(all(r.get("loss_d%d" % d) not in (None, "") for d in (1, 2, 3)) for r in curves["LPlog_s0"])
+        v0 = {nm: B.read_csv(os.path.join(run, "train", nm, "curve_val.csv"))[0] for nm in ("LPlog_s0", "LPE_s0")}
+        evn = sorted(os.path.basename(p_)[:-4] for p_ in os.listdir(os.path.join(run, "eval")))
+        check("S2", fin and perd and tr["names"] == want and float(v0["LPlog_s0"]["score"]) == 1.0
+              and float(v0["LPE_s0"]["score"]) == 1.0 and set(sw["chosen_lr0"]) == {"LPlog", "LPE"}
+              and all(n in evn for n in want),
+              "plan 1b: trainings %s; sweep per loss %s chosen %s top-edge %s; step-0 score 1.0 for both (N2 = 0, no base)" % (
+                  tr["names"], sw["scores"], sw["chosen_lr0"], sw["at_top_edge"]))
+    else:
+        perd = all(all(r.get("loss_d%d" % d) not in (None, "") for d in (1, 2, 3)) for r in curves["LS_s0"])
+        v0 = {nm: B.read_csv(os.path.join(run, "train", nm, "curve_val.csv"))[0] for nm in ("LS_s0", "LE_s0", "LP_s0")}
+        check("S2", fin and perd and v0["LS_s0"]["score"] == v0["LE_s0"]["score"],
+              "losses finite in every curve; LS logged per d (1, 2, 3); step-0 selection score LS %s == LE %s (both = R-1 at "
+              "d = 3 + 0), LP %s" % (v0["LS_s0"]["score"], v0["LE_s0"]["score"], v0["LP_s0"]["score"]))
     ref = {"A-L1": 0.2006487620, "R-1": 0.2029541417}
     rows = {nm: [r for r in B.read_csv(os.path.join(run, "eval", "%s.csv" % nm)) if r["case"] == "TGVk0p4_64"]
             for nm in ref}

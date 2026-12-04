@@ -60,7 +60,13 @@ SWEEP_STEPS = 5000
 B1, B2, EPS = 0.9, 0.999, 1e-8
 CKPT_EVERY, LOG_EVERY, VAL_EVERY, VAL_PER_D = 1000, 100, 1000, 16
 ARMS = (("LS", True, "log"), ("LE", True, "E"), ("LP", False, "log"))
-SMOKE = dict(steps=12, sweep_steps=6, val_every=6, ckpt_every=6, log_every=2, val_per_d=2, seeds=(0,), sweep_lr=(2.0e-3,))
+SMOKE = dict(steps=12, sweep_steps=6, val_every=6, ckpt_every=6, log_every=2, val_per_d=2, seeds=(0,), sweep_lr=(2.0e-3,),
+             sweep_lr_1b=(6.0e-3, 1.0e-2))
+# ---- stage 1b (Sanaa 4 Dec ~12:20, FROM_LANE_108): the SAME target in every d -> N2 alone everywhere (no R-1 base).
+# --plan 1b: PRIMARY = the shared network on d = 1, 2, 3 together, two losses; CONTROLS = the same arm on each single d.
+# LR sweep per loss on the shared arm.  --plan 1 (default) is stage 1 unchanged.
+ARMS_1B = (("LPlog", False, "log"), ("LPE", False, "E"))
+SWEEP_LR_1B = (6.0e-3, 1.0e-2, 2.0e-2, 4.0e-2)
 BANDS = (("0.4-0.6", 0.4, 0.6), ("0.6-1", 0.6, 1.0), ("1-2.5", 1.0, 2.5))
 STOP = {"flag": False}
 EVAL_COLS = ("model", "d", "case", "role", "split", "rid", "rung", "n", "k", "pick", "level", "attempt", "twin_class",
@@ -380,7 +386,8 @@ def load_params(run, name):
 # ================================================================================================ phases
 def cfg_of(a):
     c = dict(steps=STEPS, sweep_steps=SWEEP_STEPS, val_every=VAL_EVERY, ckpt_every=CKPT_EVERY, log_every=LOG_EVERY,
-             val_per_d=VAL_PER_D, seeds=SEEDS, sweep_lr=SWEEP_LR, d_weight=a.d_weight, base_low_d=a.base_low_d)
+             val_per_d=VAL_PER_D, seeds=SEEDS, sweep_lr=SWEEP_LR, d_weight=a.d_weight, base_low_d=a.base_low_d,
+             sweep_lr_1b=SWEEP_LR_1B, plan=a.plan)
     if a.smoke:
         c.update(SMOKE)
     if a.steps:
@@ -536,6 +543,8 @@ def run_all(a):
     wqb = wq_bar_of(fit)
     val = [(int(m["d"]), vdata[m["rid"]]) for m in vrows]
     ts_all = TrainSet(fit, data, wqb)
+    if a.plan == "1b":
+        return run_1b(a, run, cfg, man, roots, W_R1, W_AL1, fit, data, val, wqb, ts_all)
     # ---- sweep
     mg = mem_gate(run, ts_all, W_R1)
     if mg:
@@ -573,6 +582,54 @@ def run_all(a):
             return 0
     wjson(os.path.join(run, "done", "train.json"), dict(names=[n[0] for n in names], lr0=lr0, cfg=cfg, wq_bar=wqb))
     # ---- evaluation
+    return eval_all(a, run, man, roots, W_R1, W_AL1, [n[0] for n in names], cfg)
+
+
+def run_1b(a, run, cfg, man, roots, W_R1, W_AL1, fit, data, val, wqb, ts_all):
+    """stage 1b: N2 alone (no base) at every d.  Sweep per loss on the shared arm (a diverging LR scores inf, recorded),
+    then LPlog / LPE x seeds on d = 1, 2, 3 together, then each arm on each single d (controls), then the same eval"""
+    mg = mem_gate(run, ts_all, W_R1)
+    if mg:
+        return mg
+    p = os.path.join(run, "done", "sweep_1b.json")
+    sw = rjson(p)
+    if sw is None:
+        res, why = {}, {}
+        for arm, base, kind in ARMS_1B:
+            res[arm] = {}
+            for lr0 in cfg["sweep_lr_1b"]:
+                nm = "sweep_%s_lr%g" % (arm, lr0)
+                try:
+                    st = train_one(run, nm, ts_all, W_R1, base, kind, 0, cfg["sweep_steps"], lr0, val, cfg)
+                except RuntimeError as ex:               # non-finite loss: this LR diverged (recorded, not fatal)
+                    res[arm][lr0], why["%s %g" % (arm, lr0)] = math.inf, str(ex)[:200]
+                    continue
+                if st == "stopped":
+                    return 0
+                res[arm][lr0] = rjson(os.path.join(run, "train", nm, "DONE.json"))["last_val"]["score"]
+        top = max(cfg["sweep_lr_1b"])
+        chosen = {arm: min(r, key=r.get) for arm, r in res.items()}
+        sw = dict(scores={arm: {str(k): v for k, v in r.items()} for arm, r in res.items()}, chosen_lr0=chosen,
+                  at_top_edge={arm: chosen[arm] == top for arm in chosen}, diverged=why, steps=cfg["sweep_steps"],
+                  rule="per loss: lowest selection score (mean over d of the per-d median r, 16-record subsets) at the "
+                       "sweep's last step on the shared arm; a diverged LR scores inf")
+        wjson(p, sw)
+    lrs = {arm: float(v) for arm, v in sw["chosen_lr0"].items()}
+    names = []
+    for arm, base, kind in ARMS_1B:
+        for s in cfg["seeds"]:
+            names.append(("%s_s%d" % (arm, s), base, kind, s, None, lrs[arm]))
+    for arm, base, kind in (ARMS_1B if cfg["alone"] else ()):
+        for d in ts_all.ds:
+            for s in cfg["seeds"]:
+                names.append(("%s_alone_d%d_s%d" % (arm, d, s), base, kind, s, d, lrs[arm]))
+    for nm, base, kind, s, d_only, lr0 in names:
+        ts = ts_all if d_only is None else TrainSet([m for m in fit if int(m["d"]) == d_only], data, wqb)
+        vv = val if d_only is None else [x for x in val if x[0] == d_only]
+        if train_one(run, nm, ts, W_R1, base, kind, s, cfg["steps"], lr0, vv, cfg, d_only) == "stopped":
+            return 0
+    wjson(os.path.join(run, "done", "train.json"), dict(plan="1b", names=[n[0] for n in names], lr0=lrs, cfg=cfg,
+                                                        wq_bar=wqb))
     return eval_all(a, run, man, roots, W_R1, W_AL1, [n[0] for n in names], cfg)
 
 
@@ -650,6 +707,7 @@ def main(argv=None):
     p.add_argument("--no-alone", action="store_true")
     p.add_argument("--eval-limit", type=int, default=0, help="records per (d, case) evaluated (0 = all)")
     p.add_argument("--drop-cases", default="", help="comma list of cases left out BY RULING (files_gate)")
+    p.add_argument("--plan", default="1", choices=("1", "1b"), help="1 = stage 1 (LS / LE / LP); 1b = N2 alone everywhere")
     a = p.parse_args(argv)
     signal.signal(signal.SIGTERM, _on_term)
     if hasattr(signal, "SIGUSR1"):

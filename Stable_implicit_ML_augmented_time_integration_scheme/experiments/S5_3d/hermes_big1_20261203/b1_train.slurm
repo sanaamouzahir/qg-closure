@@ -32,6 +32,8 @@ NNREC=$NIGHT/nn_ool_4/offline/rec
 T=$S5_CODE_ROOT/experiments/S5_3d/hermes_big1_20261203
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
 DROP=${B1_DROP_CASES:-}   # cases left out by ruling only (b1_train files_gate); empty = none
+PLAN=${B1_PLAN:-1}         # 1 = stage 1; 1b = N2 alone everywhere (stage 1b, Sanaa 4 Dec)
+case "$PLAN" in 1|1b) ;; *) echo "== STOP: B1_PLAN=$PLAN"; exit 2;; esac
 case "$MODE" in gpu_smoke) ARGS="--steps 300 --seeds 0 --sweep-steps 0 --no-alone --eval-limit 5";; full) ARGS="";;
   *) echo "== STOP: MODE=$MODE"; exit 2;; esac
 case "$(readlink -m "$RUN")" in /orcd/pool*) echo "== STOP: RUN on /orcd/pool"; exit 2;; $S/*) ;; *) echo "== STOP: RUN not under $S"; exit 2;; esac
@@ -96,7 +98,7 @@ fi
 ( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader >> $RUN/log/gpu_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null
   free -g | awk 'NR==2 {print "host_used_GB", $3}' >> $RUN/log/host_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null; sleep 30; done ) &
 MONP=$!
-$PY -B $T/b1_train.py all --run $RUN --root armA=$ARMA --root d1=$D1 $R1D $R2D --r1 $R1 --al1 $AL1 --workers 14 --drop-cases "$DROP" $ARGS \
+$PY -B $T/b1_train.py all --run $RUN --root armA=$ARMA --root d1=$D1 $R1D $R2D --r1 $R1 --al1 $AL1 --workers 14 --drop-cases "$DROP" --plan "$PLAN" $ARGS \
   >> $RUN/log/b1_train.log 2>&1 &
 CH=$!; wait $CH
 rc=$?
