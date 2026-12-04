@@ -51,13 +51,14 @@ S5ROOT="$(cd "$S5/../.." 2>/dev/null && pwd)" || die "no S5 tree $S5"
 [ -f "$S5ROOT/DEPLOY_COMMIT.txt" ] || die "no $S5ROOT/DEPLOY_COMMIT.txt"
 GOT="$(head -1 "$S5ROOT/DEPLOY_COMMIT.txt" | awk '{print $2}')"
 [ "$GOT" = "$S5C" ] || die "S5 tree commit $GOT != $S5C"
-if [ -f "$S5ROOT/DEPLOY_MANIFEST.sha256" ]; then
-  bad="$(cd "$S5ROOT" && LC_ALL=C sha256sum -c DEPLOY_MANIFEST.sha256 2>&1 | grep -v ': OK$' | head -5)"
-  [ -z "$bad" ] || die "S5 tree differs from its DEPLOY_MANIFEST.sha256: $bad"
-fi
-for f in nn2_inloop1/benign_v1/bn_census.py nn2_inloop1/benign_v1/bn_select.py nn2_inloop1/benign_v1/bn_classes.py \
-         nn2_inloop1/benign_v1/bn_config_v2.json v2_trainer_20261122/v2_stageb.py v2_trainer_20261122/v2_unroll.py \
-         nn2_data_v3/code/n2d3_core.py nn2_data_v3/code/n2d3_names.py; do [ -f "$S5/$f" ] || die "S5 tree lacks $f"; done
+# the S5 files this job imports: sha256 == s5_pins.sha256 at COMMIT (immutable: read from git, never from a stamp in the
+# tree).  Fix of job 31519210: the old check ran DEPLOY_MANIFEST.sha256, a 16 Nov file that every s5_trees deploy copies
+# from its base (cs/deploy.sh `cp -a $S $N`) while rewriting DEPLOY_COMMIT.txt, which that manifest hashes -> it fails
+# in every deployed tree.
+git -C "$REPO" -c core.autocrlf=false show "$FULL:$REL/s5_pins.sha256" > "/tmp/b1_s5pins_$$" || die "git show s5_pins.sha256"
+bad="$(cd "$S5" && LC_ALL=C sha256sum -c "/tmp/b1_s5pins_$$" 2>&1 | grep -v ': OK$' | head -5)"
+rm -f "/tmp/b1_s5pins_$$"
+[ -z "$bad" ] || die "S5 files differ from s5_pins.sha256: $bad"
 # the package (git blobs at COMMIT + pinned rhem2 / rhem3), manifest sha256 == MANIFEST_SHA
 mkdir -p "$RUN" "$RUN/tmp" "$RUN/log" || die "mkdir $RUN"
 export TMPDIR="$RUN/tmp"
