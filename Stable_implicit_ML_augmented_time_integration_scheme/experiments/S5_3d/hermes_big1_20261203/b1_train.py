@@ -100,11 +100,14 @@ def cmd_manifest(a):
         src, p = s.split("=", 1)
         idx3[src] = B.read_csv(p)
     rows, skipped = B.manifest3(idx3)
+    seen = {}
     for s in a.idx or []:
         dd, p, rj = s.split(":", 2) if s.count(":") >= 2 else (None, None, None)
         d = int(dd.split("=")[1])
-        roles = {c: (v, "own%d" % d, None) for c, v in json.load(open(rj)).items()}
-        m, sk = B.manifest_rows(d, B.read_csv(p), "own%d" % d, roles)
+        seen[d] = seen.get(d, 0) + 1                 # several folders per d (2-D: the train and validation jobs):
+        src = "own%d" % d if seen[d] == 1 else "own%d_%d" % (d, seen[d])     # own2, own2_2, ... (= --root names)
+        roles = {c: (v, src, None) for c, v in json.load(open(rj)).items()}
+        m, sk = B.manifest_rows(d, B.read_csv(p), src, roles)
         rows += m
         skipped.update({"d%d:%s" % (d, k): v for k, v in sk.items()})
     os.makedirs(a.run, exist_ok=True)

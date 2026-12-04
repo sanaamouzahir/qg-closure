@@ -21,6 +21,25 @@ if CODE not in sys.path:
 import b1_rec as B  # noqa: E402
 
 BANDS = ("0.4-0.6", "0.6-1", "1-2.5")
+# ruling (d), 3 Dec: the 1-D settings without a hermLOCKED campaign run use borrowed ladders; accepted as built, FLAGGED
+FLAGS1 = {"F3_sindecay_n1": "borrowed ladder (F3_sindecay_n0's); no campaign run",
+          "F4_pert_k0p04_n1": "borrowed ladder (F4_two_front's, T = 2) at T = 5: steps 2.5x longer; no campaign run",
+          "F4_two_front": "campaign run at M1024 only (M512 / M2048 borrowed)",
+          "F4_two_front_diffusive": "campaign run at M1024 only (M512 / M2048 borrowed)",
+          "F3_steep_shock": "validation viscous Burgers k0 0.1 uses the steep initial condition"}
+# ruling (2), 3 Dec ~19:50: the two 3-D cases whose raw records are lost are DROPPED (regenerable from the same seeds)
+DROPPED3 = {"TGVk0p252_64": "3-D selection case: raw records absent from data_r0; dropped (ruling 3 Dec)",
+            "KHk0p0336_64": "3-D evaluation case: raw records absent from data_r0; dropped (ruling 3 Dec)"}
+
+
+def flag_of(d, case):
+    if str(d) == "1":
+        st = case.split("__")[0]
+        f = FLAGS1.get(st, "")
+        if st in ("F4_two_front", "F4_two_front_diffusive") and case.endswith("__M1024"):
+            f = ""
+        return f
+    return DROPPED3.get(case, "") if str(d) == "3" else ""
 NBOOT = 1000
 
 
@@ -81,7 +100,7 @@ def main(argv=None):
         ms = [m for m in man if (m["d"], m["case"]) == key]
         labs = [B.fnum((lr.get(m["rid"]) or zero.get(m["rid"]) or {}).get("label_res_over_e")) for m in ms]
         labs = np.asarray([x for x in labs if math.isfinite(x)])
-        rowsA.append(dict(d=key[0], case=key[1], role=ms[0]["role"], records=len(ms),
+        rowsA.append(dict(d=key[0], case=key[1], role=ms[0]["role"], flag=flag_of(key[0], key[1]), records=len(ms),
                           fit=sum(m["split"] == "fit" for m in ms), V=sum(m["split"] == "V" for m in ms),
                           select=sum(m["split"] == "select" for m in ms), eval=sum(m["split"] == "eval" for m in ms),
                           share_rejected=np.mean([m["attempt"] == "rejected" for m in ms]),
@@ -94,6 +113,9 @@ def main(argv=None):
                selection=sum(m["role"] == "select" for m in man), V=sum(m["split"] == "V" for m in man),
                eval=sum(m["role"] == "eval" for m in man))
     md += ["## A. Records per d and case (A_records.csv)", "", "totals: %s" % tot, ""]
+    md += ["flagged: %s" % "; ".join("d%s %s: %s" % (r["d"], r["case"], r["flag"]) for r in rowsA if r["flag"]) or "none", "",
+           "dropped by ruling (3 Dec): %s" % DROPPED3, "",
+           "LS / LE = N2 alone at d = 1, 2 (base 0) and R-1 + N2 at d = 3 (ruling (b)); every table splits by d.", ""]
     # ---------------------------------------------------------------- kept models
     keptm = {}
     for arm in ("LS", "LE", "LP"):

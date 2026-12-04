@@ -18,7 +18,7 @@
 # Reads in place, never written: the 3-D raw stores (arm A data_r0, D1 data_d1) and their indexes, A-L1 (J4a), R-1
 # (NN-OOL's R-1_nn.npz), NN-OOL's per-record offline r (unit test R2), the 1-D / 2-D data folders when given.
 # Writes only $RUN (a NEW folder; an existing non-empty one is refused unless it is this job's own requeue).
-# Env: RUN, S5_CODE_ROOT, B1_TREE, MODE (gpu_smoke | full); optional B1_SLAB_REL_TOL (d = 2, default 0 = bitwise); B1_D1="<data>|<roles.json>", B1_D2="<data>|<roles.json>".
+# Env: RUN, S5_CODE_ROOT, B1_TREE, MODE (gpu_smoke | full); optional B1_SLAB_REL_TOL (d = 2, default 0 = bitwise); B1_D1 / B1_D2 = "<data>|<roles.json>[;<data>|<roles.json>]".
 set -u
 echo "== b1_train START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
 : "${RUN:?}" "${S5_CODE_ROOT:?}" "${B1_TREE:?}" "${MODE:?}"
@@ -72,9 +72,15 @@ TI=$RUN/test_inputs; mkdir -p $TI
 [ -e $TI/armA ] || { ln -s $ARMA $TI/armA; ln -s $D1 $TI/d1; ln -s $ARMA/record_index.csv $TI/armA_record_index.csv
   ln -s $D1/record_index.csv $TI/d1_record_index.csv; ln -s $S/v2_trainer/armA/sel/selected_passes_netoff.csv $TI/armA_selected_passes_netoff.csv
   ln -s $AL1 $TI/A-L1.npz; ln -s $R1 $TI/R-1_nn.npz; ln -s $NNREC $TI/nnool_rec; }
-X1=""; X2=""; R1D=""; R2D=""; B1_D1=${B1_D1:-}; B1_D2=${B1_D2:-}; DD1=${B1_D1%%|*}; DD2=${B1_D2%%|*}
-if [ -n "$B1_D1" ]; then X1="--idx d=1:$DD1/record_index.csv:${B1_D1##*|}"; R1D="--root own1=$DD1"; fi
-if [ -n "$B1_D2" ]; then X2="--idx d=2:$DD2/record_index.csv:${B1_D2##*|}"; R2D="--root own2=$DD2"; fi
+# B1_D1 / B1_D2 = "<data>|<roles.json>" items separated by ";" (several folders per d: own<d>, own<d>_2, ... in order)
+X1=""; X2=""; R1D=""; R2D=""; B1_D1=${B1_D1:-}; B1_D2=${B1_D2:-}; DD1=""; DD2=""
+for dd in 1 2; do eval "L=\$B1_D$dd"; i=0; IFS=";" read -ra ITEMS <<< "$L"
+  for it in "${ITEMS[@]}"; do [ -n "$it" ] || continue; i=$((i + 1)); dat=${it%%|*}; rol=${it##*|}
+    [ -f "$dat/record_index.csv" ] && [ -f "$rol" ] || { echo "== STOP: B1_D$dd item $it (index / roles missing)"; exit 2; }
+    src=own$dd; [ $i -gt 1 ] && src=own${dd}_$i
+    eval "X$dd=\"\$X$dd --idx d=$dd:$dat/record_index.csv:$rol\""; eval "R${dd}D=\"\$R${dd}D --root $src=$dat\""
+    [ $i -eq 1 ] && eval "DD$dd=$dat"
+  done; done
 if [ ! -e $RUN/done/unit_tests.ok ]; then
   ( cd /tmp && env -i HOME=/tmp PATH=/usr/bin:/bin JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 OMP_NUM_THREADS=4 $PY -B $T/test_b1_n2.py ) \
       > $RUN/log/unit_tests.log 2>&1 || { echo "== STOP: test_b1_n2"; tail -12 $RUN/log/unit_tests.log; exit 3; }
