@@ -68,9 +68,9 @@ export JAX_COMPILATION_CACHE_DIR=$RUN/jax_cache RCS_NO_POOL=1 JAX_ENABLE_X64=1 P
 export TG2_TREE LK_TREE=$TG2_TREE
 $PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --maxdepth 3 || { echo "== STOP: pool"; exit 2; }
 XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.05 $PY -B $W/wp_smoke.py || { echo "== STOP: GPU smoke"; exit 3; }
-echo "tg2 mode $TG2_MODE tree $TG2_TREE job ${SLURM_JOB_ID:-x} $(date)" >> $RUN/log/provenance.txt
+echo "tg2 mode $TG2_MODE kappas ${TG2_KAPPAS:-all} tree $TG2_TREE job ${SLURM_JOB_ID:-x} $(date)" >> $RUN/log/provenance.txt
 cd $S5_CODE_ROOT
-$PY -B $K/tg2_job.py all --run $RUN --mode $TG2_MODE --config $K/tg2_config.json >> $RUN/log/tg2_job.log 2>&1
+$PY -B $K/tg2_job.py all --run $RUN --mode $TG2_MODE --config $K/tg2_config.json --kappas "${TG2_KAPPAS:-}" >> $RUN/log/tg2_job.log 2>&1
 rc=$?
 echo "== tg2 END $(date): rc $rc ($RUN/done/rc.txt, $RUN/report/)"
 exit $rc

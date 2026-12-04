@@ -181,6 +181,24 @@ def test_switches():
     return v
 
 
+def select_kappas(M, spec):
+    """M with kappas restricted to `spec` (comma list; '' = unchanged).  Refused (SystemExit 2): smoke mode, a kappa0 not
+    in the mode's list, an empty or duplicated result"""
+    if not spec:
+        return M
+    if M["mode"] != "full":
+        raise SystemExit("tg2_job: --kappas is for the full mode only")
+    want = [float(x) for x in spec.split(",") if x.strip()]
+    have = [float(k) for k in M["kappas"]]
+    bad = [k for k in want if k not in have]
+    if bad or not want or len(set(want)) != len(want):
+        raise SystemExit("tg2_job: --kappas %s not a subset of %s" % (spec, have))
+    M = dict(M)
+    M["kappas"] = [k for k in have if k in want]
+    M["kappas_subset"] = spec
+    return M
+
+
 def mode_of(cfg, mode, grid):
     M = _mode_of(cfg, mode, grid)
     t = test_switches()
@@ -810,6 +828,8 @@ def parse(argv=None):
     ap.add_argument("--mode", choices=("smoke", "full"), required=True)
     ap.add_argument("--config", default=TC.CONFIG)
     ap.add_argument("--grid", type=int, default=TP.N_GRID)
+    ap.add_argument("--kappas", default="", help="full mode only: comma list, a subset of the mode's kappa0 (the order's "
+                    "split into a train job and a validation job, Sanaa 3 Dec ~19:50); empty = all")
     a = ap.parse_args(argv)
     a.run = os.path.abspath(a.run)
     a.out = a.run
@@ -819,7 +839,7 @@ def parse(argv=None):
 def main(argv=None):
     a = parse(argv)
     cfg = LJ.load_cfg(a.config)
-    a.M = mode_of(cfg, a.mode, a.grid)
+    a.M = select_kappas(mode_of(cfg, a.mode, a.grid), a.kappas)
     MODE["kappas"] = list(a.M["kappas"])
     if a.cmd == "all":
         return run_all(a, cfg)
