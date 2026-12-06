@@ -50,6 +50,10 @@ if CODE not in sys.path:
     sys.path.insert(0, CODE)
 import b1_n2 as N  # noqa: E402
 import b1_rec as B  # noqa: E402
+import b1_n2c as C  # noqa: E402  (stage 1c: the field-coupled N2 and the widened control)
+
+CUR = {"arch": "n2"}           # the architecture of the model being trained / evaluated ('n2' = b1_n2, stages 1 and 1b)
+ARCH_OF = {}                   # eval: model name -> arch (from its params_final.pkl)
 
 DELTA = 0.02
 SEEDS = (0, 1, 2)
@@ -67,6 +71,13 @@ SMOKE = dict(steps=12, sweep_steps=6, val_every=6, ckpt_every=6, log_every=2, va
 # LR sweep per loss on the shared arm.  --plan 1 (default) is stage 1 unchanged.
 ARMS_1B = (("LPlog", False, "log"), ("LPE", False, "E"))
 SWEEP_LR_1B = (6.0e-3, 1.0e-2, 2.0e-2, 4.0e-2)
+# ---- stage 1c (Sanaa 6 Dec): ONE change against stage 1b's shared LPlog = field coupling (b1_n2c 'n2c', 545 parameters);
+# the one bundled control = the uncoupled N2 widened to 2 -> 12 -> 12 -> 1 ('n2w12', 565 parameters).  Both: N2 alone (no
+# base), L_log delta 0.02, shared on d = 1, 2, 3, LR 2e-2 (stage 1b's chosen), 3 seeds.  LR check 1e-2 / 2e-2 / 4e-2 on the
+# coupled arm (seed 0, sweep length): recorded only, the order fixes 2e-2.
+ARMS_1C = (("LPC", "n2c"), ("LPW", "n2w12"))
+LR_1C = 2.0e-2
+LR_CHECK_1C = (1.0e-2, 2.0e-2, 4.0e-2)
 BANDS = (("0.4-0.6", 0.4, 0.6), ("0.6-1", 0.6, 1.0), ("1-2.5", 1.0, 2.5))
 STOP = {"flag": False}
 EVAL_COLS = ("model", "d", "case", "role", "split", "rid", "rung", "n", "k", "pick", "level", "attempt", "twin_class",
@@ -215,7 +226,10 @@ def y_of(P, X, W_R1, base):
     """X (B, n_f, 2, *g) -> y (B, n_f, *g) float64 = [R-1 (d = 3, base on)] + N2 per field (float32 compute)"""
     _, jnp = jx()
     Bn, nf = X.shape[0], X.shape[1]
-    y = N.forward_jax(P, X.reshape((Bn * nf,) + X.shape[2:])).reshape((Bn, nf) + X.shape[3:]).astype(jnp.float64)
+    if CUR["arch"] == "n2":
+        y = N.forward_jax(P, X.reshape((Bn * nf,) + X.shape[2:])).reshape((Bn, nf) + X.shape[3:]).astype(jnp.float64)
+    else:                                                 # field-coupled / widened: all fields of a record together
+        y = C.forward_jax(P, X).astype(jnp.float64)
     if base and W_R1 is not None:
         import b1_rec as BR
         y = y + BR.lin_apply_jax(W_R1, X)
@@ -276,9 +290,9 @@ def to_groups(batch):
 # ================================================================================================ training
 def sha_params(P):
     h = hashlib.sha256()
-    for W, b in P:
-        h.update(np.ascontiguousarray(np.asarray(W)).tobytes())
-        h.update(np.ascontiguousarray(np.asarray(b)).tobytes())
+    for layer in P:
+        for x in layer:
+            h.update(np.ascontiguousarray(np.asarray(x)).tobytes())
     return h.hexdigest()
 
 
@@ -287,7 +301,12 @@ def r_record(P, item, base, d):
     d = 3 (R-1 under LS / LE, or R-1 / A-L1 alone), None = none"""
     _, jnp = jx()
     X, T, om, ne, nd, q, lr, w, s = item
-    y = np.zeros(T.shape) if P is None else np.asarray(N.forward_jax(P, jnp.asarray(X)), np.float64)
+    if P is None:
+        y = np.zeros(T.shape)
+    elif CUR["arch"] == "n2":
+        y = np.asarray(N.forward_jax(P, jnp.asarray(X)), np.float64)
+    else:
+        y = np.asarray(C.forward_jax(P, jnp.asarray(X[None])), np.float64)[0]
     if base is not None and d == 3:
         y = y + np.asarray(B.lin_apply_jax(base, jnp.asarray(X[None])))[0]
     sb = s.reshape((-1,) + (1,) * (T.ndim - 1))
@@ -318,13 +337,14 @@ def train_one(run, name, ts, W_R1, base, kind, seed, steps, lr0, val, cfg, d_onl
     sp = os.path.join(d_, "state.pkl")
     if os.path.exists(sp):
         St = pickle.load(open(sp, "rb"))
-        P, m, v = ([(jnp.asarray(W), jnp.asarray(b)) for W, b in St[k]] for k in ("P", "m", "v"))
+        P, m, v = ([tuple(jnp.asarray(x) for x in L) for L in St[k]] for k in ("P", "m", "v"))
         rng = np.random.default_rng()
         rng.bit_generator.state = St["rng"]
         step, log, vlog = St["step"], St["log"], St["vlog"]
         say("%s: resumed at step %d" % (name, step))
     else:
-        P = [(jnp.asarray(W), jnp.asarray(b)) for W, b in N.init_params(seed)]
+        P0 = N.init_params(seed) if CUR["arch"] == "n2" else C.init_params(seed, CUR["arch"])
+        P = [tuple(jnp.asarray(x) for x in L) for L in P0]
         m, v = tm(jnp.zeros_like, P), tm(jnp.zeros_like, P)
         rng = np.random.default_rng([seed, 20261203, 11])
         step, log, vlog = 0, [], []
@@ -332,8 +352,8 @@ def train_one(run, name, ts, W_R1, base, kind, seed, steps, lr0, val, cfg, d_onl
         vlog.append(dict(step=0, score=sc, **{"med_d%d" % k: x for k, x in meds.items()}))
 
     def save():
-        St = dict(P=[(np.asarray(W), np.asarray(b)) for W, b in P], m=[(np.asarray(W), np.asarray(b)) for W, b in m],
-                  v=[(np.asarray(W), np.asarray(b)) for W, b in v], rng=rng.bit_generator.state, step=step, log=log,
+        St = dict(P=[tuple(np.asarray(x) for x in L) for L in P], m=[tuple(np.asarray(x) for x in L) for L in m],
+                  v=[tuple(np.asarray(x) for x in L) for L in v], rng=rng.bit_generator.state, step=step, log=log,
                   vlog=vlog)
         t_ = sp + ".tmp"
         with open(t_, "wb") as fh:
@@ -366,11 +386,14 @@ def train_one(run, name, ts, W_R1, base, kind, seed, steps, lr0, val, cfg, d_onl
             save()
     save()
     fp = os.path.join(d_, "params_final.pkl")
-    Pn = [(np.asarray(W), np.asarray(b)) for W, b in P]
-    pickle.dump(dict(state_dict=N.state_dict(Pn), step=step, base=base, kind=kind, seed=seed, lr0=lr0, d_only=d_only),
+    Pn = [tuple(np.asarray(x) for x in L) for L in P]
+    sdict = N.state_dict(Pn) if CUR["arch"] == "n2" else C.state_dict(Pn)
+    pickle.dump(dict(state_dict=sdict, step=step, base=base, kind=kind, seed=seed, lr0=lr0, d_only=d_only,
+                     arch=CUR["arch"]),
                 open(fp, "wb"))
     wjson(os.path.join(d_, "DONE.json"), dict(name=name, base=base, kind=kind, seed=seed, steps=step, lr0=lr0,
-                                              d_only=d_only, params=N.n_params(Pn), params_sha256=sha_params(Pn),
+                                              d_only=d_only, params=C.n_params(Pn), params_sha256=sha_params(Pn),
+                                              arch=CUR["arch"],
                                               file_sha256=B.sha256_file(fp), last_val=vlog[-1],
                                               wall_s=time.time() - t0, kept="the last step"))
     say("%s: done (%d steps, %.0f s)" % (name, step, time.time() - t0))
@@ -380,7 +403,9 @@ def train_one(run, name, ts, W_R1, base, kind, seed, steps, lr0, val, cfg, d_onl
 def load_params(run, name):
     z = pickle.load(open(os.path.join(run, "train", name, "params_final.pkl"), "rb"))
     _, jnp = jx()
-    return [(jnp.asarray(W), jnp.asarray(b)) for W, b in N.from_state_dict(z["state_dict"])], z
+    arch = z.get("arch", "n2")
+    L = N.from_state_dict(z["state_dict"]) if arch == "n2" else C.from_state_dict(z["state_dict"])
+    return [tuple(jnp.asarray(x) for x in layer) for layer in L], z
 
 
 # ================================================================================================ phases
@@ -466,7 +491,8 @@ def mem_gate(run, ts, W_R1):
     jax, jnp = jx()
     rng = np.random.default_rng(0)
     groups, ds = to_groups(ts.batch(rng))
-    P = [(jnp.asarray(W), jnp.asarray(b)) for W, b in N.init_params(0)]
+    P0 = N.init_params(0) if CUR["arch"] == "n2" else C.init_params(0, CUR["arch"])
+    P = [tuple(jnp.asarray(x) for x in L) for L in P0]
     tm = jax.tree_util.tree_map
     m0 = tm(jnp.zeros_like, P)
     rec = dict(card_bytes=CARD_BYTES, frac=MEM_FRAC, platform=jax.devices()[0].platform, arms={},
@@ -543,6 +569,8 @@ def run_all(a):
     wqb = wq_bar_of(fit)
     val = [(int(m["d"]), vdata[m["rid"]]) for m in vrows]
     ts_all = TrainSet(fit, data, wqb)
+    if a.plan == "1c":
+        return run_1c(a, run, cfg, man, roots, W_R1, W_AL1, fit, data, val, wqb, ts_all)
     if a.plan == "1b":
         return run_1b(a, run, cfg, man, roots, W_R1, W_AL1, fit, data, val, wqb, ts_all)
     # ---- sweep
@@ -582,6 +610,40 @@ def run_all(a):
             return 0
     wjson(os.path.join(run, "done", "train.json"), dict(names=[n[0] for n in names], lr0=lr0, cfg=cfg, wq_bar=wqb))
     # ---- evaluation
+    return eval_all(a, run, man, roots, W_R1, W_AL1, [n[0] for n in names], cfg)
+
+
+def run_1c(a, run, cfg, man, roots, W_R1, W_AL1, fit, data, val, wqb, ts_all):
+    """stage 1c: the coupled arm LPC and the widened uncoupled control LPW, both N2-alone L_log shared on d = 1, 2, 3 at
+    LR 2e-2, 3 seeds; the LR check on LPC first; then the same evaluation (zero, R-1, A-L1 at d = 3)"""
+    CUR["arch"] = "n2c"
+    mg = mem_gate(run, ts_all, W_R1)
+    if mg:
+        return mg
+    p = os.path.join(run, "done", "lrcheck_1c.json")
+    if rjson(p) is None:
+        res, why = {}, {}
+        for lr0 in LR_CHECK_1C:
+            nm = "lrcheck_LPC_lr%g" % lr0
+            CUR["arch"] = "n2c"
+            try:
+                st = train_one(run, nm, ts_all, W_R1, False, "log", 0, cfg["sweep_steps"], lr0, val, cfg)
+            except RuntimeError as ex:                   # non-finite loss: this LR diverged (recorded, not fatal)
+                res[lr0], why[str(lr0)] = math.inf, str(ex)[:200]
+                continue
+            if st == "stopped":
+                return 0
+            res[lr0] = rjson(os.path.join(run, "train", nm, "DONE.json"))["last_val"]["score"]
+        wjson(p, dict(scores={str(k): v for k, v in res.items()}, diverged=why, steps=cfg["sweep_steps"], used=LR_1C,
+                      best=str(min(res, key=res.get)), rule="recorded only: the order fixes LR 2e-2 (stage 1b's chosen)"))
+    names = [("%s_s%d" % (arm, s), arch, s) for arm, arch in ARMS_1C for s in cfg["seeds"]]
+    for nm, arch, s in names:
+        CUR["arch"] = arch
+        if train_one(run, nm, ts_all, W_R1, False, "log", s, cfg["steps"], LR_1C, val, cfg) == "stopped":
+            return 0
+    wjson(os.path.join(run, "done", "train.json"), dict(plan="1c", names=[n[0] for n in names], lr0=LR_1C, cfg=cfg,
+                                                        wq_bar=wqb, arch={n[0]: n[1] for n in names},
+                                                        params={a_: C.n_params_of(a_) for _, a_ in ARMS_1C}))
     return eval_all(a, run, man, roots, W_R1, W_AL1, [n[0] for n in names], cfg)
 
 
@@ -650,6 +712,7 @@ def eval_all(a, run, man, roots, W_R1, W_AL1, names, cfg):
     models = [("zero", None, None), ("R-1", None, W_R1), ("A-L1", None, W_AL1)]
     for nm in names:
         P, z = load_params(run, nm)
+        ARCH_OF[nm] = z.get("arch", "n2")
         models.append((nm, P, W_R1 if z["base"] else None))
     out = {nm: [] for nm, _, _ in models}
     t0 = time.time()
@@ -666,6 +729,7 @@ def eval_all(a, run, man, roots, W_R1, W_AL1, names, cfg):
         for nm, P, base in models:
             if base is not None and d != 3 and P is None:
                 continue                                   # R-1 / A-L1 exist at d = 3 only
+            CUR["arch"] = ARCH_OF.get(nm, "n2")
             r, r0, rf = r_record(P, item, base, d)
             row = dict(model=nm, d=d, case=m["case"], role=m["role"], split=m["split"], rid=m["rid"], rung=m["rung"],
                        n=m["n"], k=m["k"], pick=m["pick"], level=m["level"], attempt=m["attempt"],
@@ -707,7 +771,8 @@ def main(argv=None):
     p.add_argument("--no-alone", action="store_true")
     p.add_argument("--eval-limit", type=int, default=0, help="records per (d, case) evaluated (0 = all)")
     p.add_argument("--drop-cases", default="", help="comma list of cases left out BY RULING (files_gate)")
-    p.add_argument("--plan", default="1", choices=("1", "1b"), help="1 = stage 1 (LS / LE / LP); 1b = N2 alone everywhere")
+    p.add_argument("--plan", default="1", choices=("1", "1b", "1c"),
+                   help="1 = stage 1 (LS / LE / LP); 1b = N2 alone everywhere; 1c = field-coupled N2 + widened control")
     a = p.parse_args(argv)
     signal.signal(signal.SIGTERM, _on_term)
     if hasattr(signal, "SIGUSR1"):

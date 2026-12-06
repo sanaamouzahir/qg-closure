@@ -65,7 +65,7 @@ def load_eval(run):
     return ev
 
 
-MAIN_ARMS = ("LS", "LE", "LP", "LPlog", "LPE")       # stage 1 (LS, LE, LP) and stage 1b (LPlog, LPE: N2 alone everywhere)
+MAIN_ARMS = ("LS", "LE", "LP", "LPlog", "LPE", "LPC", "LPW")   # + stage 1c: LPC (field-coupled), LPW (widened control)       # stage 1 (LS, LE, LP) and stage 1b (LPlog, LPE: N2 alone everywhere)
 
 
 def alone_name(arm, d):

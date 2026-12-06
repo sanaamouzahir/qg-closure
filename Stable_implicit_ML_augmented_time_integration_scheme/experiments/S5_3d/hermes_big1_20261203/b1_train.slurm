@@ -33,7 +33,7 @@ T=$S5_CODE_ROOT/experiments/S5_3d/hermes_big1_20261203
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
 DROP=${B1_DROP_CASES:-}   # cases left out by ruling only (b1_train files_gate); empty = none
 PLAN=${B1_PLAN:-1}         # 1 = stage 1; 1b = N2 alone everywhere (stage 1b, Sanaa 4 Dec)
-case "$PLAN" in 1|1b) ;; *) echo "== STOP: B1_PLAN=$PLAN"; exit 2;; esac
+case "$PLAN" in 1|1b|1c) ;; *) echo "== STOP: B1_PLAN=$PLAN"; exit 2;; esac
 case "$MODE" in gpu_smoke) ARGS="--steps 300 --seeds 0 --sweep-steps 0 --no-alone --eval-limit 5";; full) ARGS="";;
   *) echo "== STOP: MODE=$MODE"; exit 2;; esac
 case "$(readlink -m "$RUN")" in /orcd/pool*) echo "== STOP: RUN on /orcd/pool"; exit 2;; $S/*) ;; *) echo "== STOP: RUN not under $S"; exit 2;; esac
@@ -86,6 +86,7 @@ for dd in 1 2; do eval "L=\$B1_D$dd"; i=0; IFS=";" read -ra ITEMS <<< "$L"
 if [ ! -e $RUN/done/unit_tests.ok ]; then
   ( cd /tmp && env -i HOME=/tmp PATH=/usr/bin:/bin JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 OMP_NUM_THREADS=4 $PY -B $T/test_b1_n2.py ) \
       > $RUN/log/unit_tests.log 2>&1 || { echo "== STOP: test_b1_n2"; tail -12 $RUN/log/unit_tests.log; exit 3; }
+  ( cd /tmp && env -i HOME=/tmp PATH=/usr/bin:/bin JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 OMP_NUM_THREADS=4 $PY -B $T/test_b1_n2c.py )       >> $RUN/log/unit_tests.log 2>&1 || { echo "== STOP: test_b1_n2c"; tail -12 $RUN/log/unit_tests.log; exit 3; }
   ( cd /tmp && env -i HOME=/tmp PATH=/usr/bin:/bin JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 OMP_NUM_THREADS=4 B1_INPUTS=$TI B1_SLAB_REL_TOL=$B1_SLAB_REL_TOL \
       B1_REC1D=$DD1 B1_REC2D=$DD2 $PY -B $T/test_b1_rec.py ) \
       >> $RUN/log/unit_tests.log 2>&1 || { echo "== STOP: test_b1_rec"; tail -12 $RUN/log/unit_tests.log; exit 3; }

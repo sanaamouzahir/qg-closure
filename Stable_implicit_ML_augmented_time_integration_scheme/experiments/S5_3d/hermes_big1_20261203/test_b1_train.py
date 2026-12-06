@@ -89,7 +89,21 @@ if __name__ == "__main__":
         "REAL writers" if all(real12) else "STAND-INS (mechanics only)"))
     curves = {nm: B.read_csv(os.path.join(run, "train", nm, "curve_train.csv")) for nm in tr["names"]}
     fin = all(np.isfinite(float(r["loss"])) for c in curves.values() for r in c)
-    if PLAN == "1b":
+    if PLAN == "1c":
+        lc = T.rjson(os.path.join(run, "done", "lrcheck_1c.json"))
+        want = ["LPC_s0", "LPW_s0"]
+        v0 = {nm: B.read_csv(os.path.join(run, "train", nm, "curve_val.csv"))[0] for nm in want}
+        dn = {nm: T.rjson(os.path.join(run, "train", nm, "DONE.json")) for nm in want}
+        evn = sorted(os.path.basename(p_)[:-4] for p_ in os.listdir(os.path.join(run, "eval")))
+        perd = all(all(r.get("loss_d%d" % d) not in (None, "") for d in (1, 2, 3)) for r in curves["LPC_s0"])
+        check("S2", fin and perd and tr["names"] == want and all(float(v0[n]["score"]) == 1.0 for n in want)
+              and dn["LPC_s0"]["params"] == 545 and dn["LPW_s0"]["params"] == 565 and dn["LPC_s0"]["arch"] == "n2c"
+              and dn["LPW_s0"]["arch"] == "n2w12" and set(lc["scores"]) == {"0.01", "0.02", "0.04"} and lc["used"] == 0.02
+              and all(n in evn for n in want),
+              "plan 1c: trainings %s (params %s / %s, arch %s / %s); LR check %s; step-0 score 1.0 for both" % (
+                  tr["names"], dn["LPC_s0"]["params"], dn["LPW_s0"]["params"], dn["LPC_s0"]["arch"],
+                  dn["LPW_s0"]["arch"], lc["scores"]))
+    elif PLAN == "1b":
         sw = T.rjson(os.path.join(run, "done", "sweep_1b.json"))
         want = ["LPlog_s0", "LPE_s0"] + ["%s_alone_d%d_s0" % (a_, d) for a_ in ("LPlog", "LPE") for d in (1, 2, 3)]
         perd = all(all(r.get("loss_d%d" % d) not in (None, "") for d in (1, 2, 3)) for r in curves["LPlog_s0"])
