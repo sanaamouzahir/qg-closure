@@ -58,6 +58,18 @@ def _pop(depth):
     L = LG.active()
     if L is not None and depth is not None: del L._comp[depth:]
 
+def admissibility_flags(p, v):
+    """record-only admissibility summary of a state (30 Oct): nonfinite count, min and max, min of the conductivity field when the
+    equation exposes one (diffusivity), and the equation's own admissible() verdict (False when non-finite). 3-D equations extend
+    this with their actual conditions (density, pressure / internal energy, temperature, conductivity)."""
+    v = np.asarray(v); fin = np.isfinite(v); nnf = int((~fin).sum())
+    out = dict(nonfinite=nnf, min=float(np.min(v[fin])) if fin.any() else float('nan'), max=float(np.max(v[fin])) if fin.any() else float('nan'))
+    try: k = p.diffusivity(np.where(fin, v, 1.0)); out['kappa_min'] = float(np.min(k)) if nnf == 0 else float('nan')
+    except Exception: out['kappa_min'] = float('nan')
+    try: out['admissible'] = bool(nnf == 0 and p.admissible(v))
+    except Exception: out['admissible'] = False
+    return out
+
 def _admissible(p, v):
     """p.admissible(v) charged atomic 'admissible' (the call itself is unchanged)"""
     with LG.atomic('admissible'): return p.admissible(v)
@@ -140,36 +152,63 @@ class RHEM2(Integrator, _Split):
         if self.n >= 1024: import gc; gc.collect()          # 1-D harness only (dense operators): see step()
         """Robust one-step-member step: on a solver failure or an inadmissible result the substep is halved (step
         rejection, depth <= 4); the halves are counted like any other substep (nrampsteps, nstarthalve)."""
+        srec = self.opts.get('record_substeps')      # sub-step records (30 Oct, record only): one lightweight dict per sub-step attempt, see _substep_record
         try:
             u = self._one_step_solve(u0, t0, h, prev=prev)
             _V('vop', self.n)                                   # isfinite (admissible: atomic, only when finite)
-            if np.all(np.isfinite(u)) and _admissible(self.p, u): return u
+            if np.all(np.isfinite(u)) and _admissible(self.p, u):
+                if srec is not None: srec.append(self._substep_record(u0, t0, h, depth, u, 'ok'))
+                return u
+            if srec is not None: srec.append(self._substep_record(u0, t0, h, depth, u, 'inadmissible result'))
             raise RuntimeError('start: inadmissible state')
         except (RuntimeError, ValueError, np.linalg.LinAlgError, FloatingPointError) as e:
+            if srec is not None and str(e) != 'start: inadmissible state': srec.append(self._substep_record(u0, t0, h, depth, None, f'{type(e).__name__}: {str(e)[:80]}'))
             if depth >= 4: raise
             self.c.nstarthalve += 1
             uh = self._one_step(u0, t0, 0.5 * h, prev=prev, depth=depth + 1)
             return self._one_step(uh, t0 + 0.5 * h, 0.5 * h, prev=(t0, u0), depth=depth + 1)
-    def _one_step_solve(self, u0, t0, h, prev=None):
-        """One step of the one-step member (Padé (2,2) Hermite-Obreschkoff form, same E) from (t0, u0): used by the
-        practical start (ramp) and by the substep fallback. Solver 'production' (default): functional corrections with
-        the observed-rate test, L refreshed at the iterate on non-contraction (quasi-Newton), then Newton-GMRES with the
-        exact tangent action (matrix-free, counted per Krylov vector) — never a dense Jacobian. Stop on the update:
-        rate * |du| <= start_tol * (1 + |u|). Solver 'newton': the old damped dense Newton (n tangents per iteration)."""
+    def _substep_record(self, u0, t0, h, depth, u1, outcome):
+        """lightweight record of one sub-step attempt of the fallback ramp (30 Oct): actual h, parent macro-step (self._parent_attempt:
+        (t, h, nsubfb) set by _step_body), halving depth, outcome, admissibility of the frozen state u0 (L is frozen at u0 in the
+        one-step member) and of the result; the frozen state itself is kept only when opts['record_substeps_full'] is set (then every
+        sub-step: the consumer selects first / failed / final). Nothing here enters the stepping."""
+        adm = lambda v: admissibility_flags(self.p, v)
+        r = dict(t0=float(t0), h=float(h), depth=int(depth), parent=tuple(getattr(self, '_parent_attempt', (float('nan'),) * 3)), outcome=str(outcome),
+                 nrampsteps=int(self.c.nrampsteps), nstarthalve=int(self.c.nstarthalve))
+        r.update({f'frozen_{k}': v for k, v in adm(u0).items()}); r.update({f'result_{k}': v for k, v in (adm(u1) if u1 is not None else adm(np.full(self.n, np.nan))).items()})
+        if self.opts.get('record_substeps_full'): r['u0'] = np.array(u0, copy=True); r['u1'] = None if u1 is None else np.array(u1, copy=True)
+        return r
+    def _one_step_map(self, u0, t0, h):
+        """the one-step member's step map from (t0, u0) over h, exactly as _one_step_solve builds it (the solve calls this; 27 Oct,
+        moved out unchanged so that a recorder can rebuild a ramp pass's map on a private scheme). Returns a dict: the weights
+        EW1_, EWd1 (and P1, EW0_, EWd0), t1, f0, Ndf0, setup(Lraw) -> the operator dict, G_(u) = u - Phi_{S[0]}(u) (uncomponented),
+        the list S (S[0] = None: the caller sets S[0] = setup(L)) and Fbox (the last f(u) G_ formed)."""
         num1 = one_step(self.Ecoef); P1, EW1_, EW0_, EWd0, EWd1 = (num1[k] for k in ('P', 'EW1', 'EW0', 'EWd0', 'EWd1'))
         t1 = t0 + h; f0 = self._fval(u0, t0); Ndf0 = self._Jf_ft(u0, t0)
         def setup(Lraw):   # (f, u) form: r = P u0 + h EW0 N0 + h^2 EWd0 Ndot0 with N0 = f0 - X u0 / h, Ndot0 = (Jf + f_t)0 - X f0 / h: one Horner
             L = self.L_scale * Lraw; _opscale(Lraw, self.n, None); Xv = lambda v: h * self._Lv(L, v); _opscale(L, self.n); Einv = self.lin.inv_op(self.Ecoef, h * L)
             r = self._horner(Xv, self._comb([(P1, u0, 1.0), (EW0_, f0, h), ([0.0] + list(EW0_), u0, -1.0), (EWd0, Ndf0, h * h), ([0.0] + list(EWd0), f0, -h)]))
             return dict(L=L, Xv=Xv, Einv=Einv, r=r)
-        S = [setup(self._L(u0))]; Fbox = [None]
-        def G(u):
-            with LG.component('pass'): return G_(u)
+        S = [None]; Fbox = [None]
         def G_(u):
             L, Xv, Einv, r = S[0]['L'], S[0]['Xv'], S[0]['Einv'], S[0]['r']
             fu = self._f(u, t1); Fbox[0] = fu; Jfu = self._jvp(u, fu, t1) + self._ft(u, t1)
             _V('axpy', u.size, 3)                               # J f + f_t; r + Horner; u - E^-1(.)
             return u - Einv.apply(r + self._horner(Xv, self._comb([(EW1_, fu, h), ([0.0] + list(EW1_), u, -1.0), (EWd1, Jfu, h * h), ([0.0] + list(EWd1), fu, -h)])))
+        return dict(P1=P1, EW1_=EW1_, EW0_=EW0_, EWd0=EWd0, EWd1=EWd1, t1=t1, f0=f0, Ndf0=Ndf0, setup=setup, G_=G_, S=S, Fbox=Fbox)
+    def _one_step_solve(self, u0, t0, h, prev=None):
+        """One step of the one-step member (Padé (2,2) Hermite-Obreschkoff form, same E) from (t0, u0): used by the
+        practical start (ramp) and by the substep fallback. Solver 'production' (default): functional corrections with
+        the observed-rate test, L refreshed at the iterate on non-contraction (quasi-Newton), then Newton-GMRES with the
+        exact tangent action (matrix-free, counted per Krylov vector) — never a dense Jacobian. Stop on the update:
+        rate * |du| <= start_tol * (1 + |u|). Solver 'newton': the old damped dense Newton (n tangents per iteration)."""
+        m = self._one_step_map(u0, t0, h); EW1_, EWd1, t1, f0, Ndf0 = (m[k] for k in ('EW1_', 'EWd1', 't1', 'f0', 'Ndf0'))
+        setup, G_, S, Fbox = m['setup'], m['G_'], m['S'], m['Fbox']
+        S[0] = setup(self._L(u0))
+        rr = self.opts.get('ramp_recorder')      # record only (27 Oct, campaign nn2_1d_g7rec; default None = no call, arithmetic unchanged)
+        if rr is not None: rr.ramp_begin(u0, t0, h)
+        def G(u):
+            with LG.component('pass'): return G_(u)
         def Jg(u):
             L, Einv = S[0]['L'], S[0]['Einv']
             X = h * L; I = self._eye(); J = self._jac(u, t1); JmL = J - L
@@ -214,6 +253,7 @@ class RHEM2(Integrator, _Split):
             if mode == 'picard':
                 du = -g; nd = np.linalg.norm(du); rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0     # no contraction evidence yet at it = 0
                 _V('scale', u.size); _V('norm', u.size)
+                if rr is not None: rr.ramp_pass(it, u, du, refreshed)      # record only: the pass as this solve saw it (copies; never counted)
                 if it > 0 and rate > picard_rate and refreshed >= max_refresh:
                     if not self.opts.get('start_newton', False): raise RuntimeError('start: functional corrections do not contract')   # -> the substep is halved
                     mode = 'newton'; self.c.nswitch += 1
@@ -228,7 +268,9 @@ class RHEM2(Integrator, _Split):
                 if stalls >= 3: raise RuntimeError('start: Newton stalled')
             u = u + du; _V('axpy', u.size); _V('vop', u.size)
             if not np.all(np.isfinite(u)): raise RuntimeError('start corrections diverged')
-            if min(1.0, rate) * nd <= tol * nu: return u
+            if min(1.0, rate) * nd <= tol * nu:
+                if rr is not None: rr.ramp_end(u)
+                return u
             if want_refresh: refreshed += 1; self.c.nLrefresh += 1; S[0] = setup(self._L(u)); want_refresh = False
             nd_prev = nd; g = G(u)
         raise RuntimeError('start corrections did not converge in 60 iterations')
@@ -337,10 +379,10 @@ class RHEM2(Integrator, _Split):
                 _V('vop', u.size); ok = bool(np.all(np.isfinite(u)))
                 if ok: _V('norm', u.size, 2); ok = bool(np.linalg.norm(u) <= 1e6 * (1 + np.linalg.norm(self.hist[-1][1])) and _admissible(self.p, u))
             if ok: return u
-            self.c.ninadm += 1                        # an inadmissible accepted state (e.g. u <= 0 with kappa = u^3) is a rejected step
-        except (RuntimeError, ValueError, np.linalg.LinAlgError, FloatingPointError): pass
+            self.c.ninadm += 1; self._rej_reason = 'inadmissible accepted state'     # an inadmissible accepted state (e.g. u <= 0 with kappa = u^3) is a rejected step
+        except (RuntimeError, ValueError, np.linalg.LinAlgError, FloatingPointError) as e: self._rej_reason = f'{type(e).__name__}: {str(e)[:80]}'     # record only (30 Oct)
         if rec is not None: del rec[nrec0:]            # training records: accepted steps only
-        self.c.nsubfb += 1; u = self.hist[-1][1]; tt = t
+        self.c.nsubfb += 1; u = self.hist[-1][1]; tt = t; self._parent_attempt = (float(t), float(h), int(self.c.nsubfb))     # parent id of the sub-step records
         rs = getattr(self, '_rs', None); k0 = self.c.nnewton; l0 = dict(self.c.led.counts) if rs is not None else None     # record only (rhem3 RunStats)
         try:
             with np.errstate(all='ignore'):
