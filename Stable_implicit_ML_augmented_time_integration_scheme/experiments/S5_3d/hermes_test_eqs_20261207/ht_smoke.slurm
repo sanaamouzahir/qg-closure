@@ -34,9 +34,17 @@ echo "c883e01a0a11d0e6b436a0ba351837ed62ccac7b27e9e16e9fa608e5e506b018  $RUN/ckp
 5817a175a4fa5601496048cd04baf0f8443a320251a9a4097d6abd4e57db459b  $RUN/ckpt/LPW_s2_params_final.pkl" | sha256sum -c || { echo "== STOP: checkpoint sha"; exit 2; }
 cp $S/v2_trainer/armA/data_r0/recs/TGVk0p2_64_N0123_s00010_k02.npz $RUN/b1_inputs/armA/recs/
 cp $S/hermes_night_20261129/d1/run/data_d1/recs/TGVk0p4_64_N0123_s00005_k03.npz $RUN/b1_inputs/d1/recs/
+# environment = pa_job.slurm's, line for line (job 32109816 died in 2 s: il2_env.sh needs IL2_ROOT set first)
+export IL2_ROOT=$S/inloop1/round2
+export IL_DATA_ROOT=$RUN/il_data
 . $R2/il2_env.sh
 unset PA_TEST_NSCALE PA_TEST_NO_OPTS PA_HERM_OPTS_SRC LK_TEST_SCALE LK_TEST_TOUT LK_TEST_NO_OPTS
-export JAX_COMPILATION_CACHE_DIR=$RUN/jax_cache JAX_ENABLE_X64=1 PYTHONFAULTHANDLER=1 XLA_PYTHON_CLIENT_PREALLOCATE=false
+unset G10P_PRICE_ROOT LTJ_CASE_ROOT LTJ_JOB G10P_SRC_OUT G10P_SRC_WORK HL_PRICE_TABLE NOF_G10_ROWS FOC_LASTFIELD
+unset LTJ_DUMP LTJ_MON CS_SPIN_OVERRIDE CS_PROBE BN_FINAL_MARK BN_KHK_FRESH_DIR
+unset D1_TEST_N D1_TEST_TEND D1_TEST_DTOUT D1_TEST_TSNAP D1_TEST_TSTATE D1_TEST_NO_OPTS D1_HERM_OPTS_SRC
+export JAX_COMPILATION_CACHE_DIR=$RUN/jax_cache RCS_NO_POOL=1 JAX_ENABLE_X64=1 PYTHONFAULTHANDLER=1 XLA_PYTHON_CLIENT_PREALLOCATE=false
+unset IL_FAULT_LOG IL_FAULT_EVERY
+$PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --maxdepth 3 || { echo "== STOP: pool"; exit 2; }
 nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee $RUN/log/gpu.txt
 grep -q "L40S" $RUN/log/gpu.txt || { echo "== STOP: not an L40S"; exit 3; }
 cd $S5_CODE_ROOT
