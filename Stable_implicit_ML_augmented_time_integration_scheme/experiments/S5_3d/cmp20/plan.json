@@ -1,0 +1,2170 @@
+{
+ "add": [
+  {
+   "Ns": [
+    900,
+    1100
+   ],
+   "case": "TGVL_64",
+   "scheme": "ark3",
+   "variant": "warm",
+   "why": "finest stored ARK3 warm N 746: scheme 1.05e-9 > 1e-9 (relative l2 7.5e-10 brackets); order 2.9 -> 1.0e-9 at N ~ 760, 5e-10 at N ~ 960"
+  },
+  {
+   "Ns": [
+    44,
+    47
+   ],
+   "case": "TGVL_64",
+   "scheme": "ark4",
+   "variant": "warm",
+   "why": "coarsest completed ARK4 warm N 50 is already 3.3e-7 / 3.9e-7 < 1e-6 and N 40 broke: the band 41..49 is untested (1e-6 stability-bound unless one of them completes above 1e-6)"
+  },
+  {
+   "Ns": [
+    1150,
+    1600
+   ],
+   "case": "KHr_64",
+   "scheme": "ark3",
+   "variant": "warm",
+   "why": "finest stored ARK3 warm N 731: 4.3e-9 / 3.2e-9 > 1e-9; order 3.0 -> 1e-9 at N ~ 1190, 5e-10 at N ~ 1500"
+  },
+  {
+   "Ns": [
+    55,
+    60
+   ],
+   "case": "KHr_64",
+   "scheme": "ark4",
+   "variant": "warm",
+   "why": "coarsest completed ARK4 warm N 65 is 6.2e-7 / 5.3e-7 < 1e-6 and N 50 was inadmissible: band 51..64 untested"
+  },
+  {
+   "Ns": [
+    300,
+    420
+   ],
+   "case": "TGC_64",
+   "scheme": "ark4",
+   "variant": "cold",
+   "why": "coarsest stored ARK4 cold N 663 is 2.3e-7 / 4.4e-7 < 1e-6 and nothing coarser was run (ARK3 is stable down to N 157); order 3.1 -> 1e-6 (scheme) at N ~ 410"
+  }
+ ],
+ "cases": {
+  "KHk0p0336_64": {
+   "W": 6732,
+   "floor": 1.51e-10,
+   "flow": "KH",
+   "group": "cs16",
+   "h": 0.00011391856016490714,
+   "kappa0": 0.0336
+  },
+  "KHr_64": {
+   "W": 2000,
+   "floor": null,
+   "flow": "KH",
+   "group": "wp16",
+   "h": 0.0003834593551573516,
+   "kappa0": 0.003
+  },
+  "TGC_64": {
+   "W": 29130,
+   "floor": 3.08e-12,
+   "flow": "TGV",
+   "group": "tgc",
+   "h": 2.8013491246138004e-05,
+   "kappa0": 1.242
+  },
+  "TGVL_64": {
+   "W": 2000,
+   "floor": null,
+   "flow": "TGV",
+   "group": "wp16",
+   "h": 0.00040801502738578,
+   "kappa0": 0.05
+  },
+  "TGVk0p1_64": {
+   "W": 2059,
+   "floor": 4.29e-12,
+   "flow": "TGV",
+   "group": "cs16",
+   "h": 0.00039636251566130997,
+   "kappa0": 0.1
+  },
+  "TGVk0p252_64": {
+   "W": 5479,
+   "floor": 1.97e-11,
+   "flow": "TGV",
+   "group": "cs16",
+   "h": 0.00014895003672444007,
+   "kappa0": 0.252
+  },
+  "TGVk0p2_64": {
+   "W": 4270,
+   "floor": 2.03e-11,
+   "flow": "TGV",
+   "group": "cs16",
+   "h": 0.00019112007561223164,
+   "kappa0": 0.2
+  },
+  "TGVk0p317_64": {
+   "W": 7010,
+   "floor": 1.84e-11,
+   "flow": "TGV",
+   "group": "cs16",
+   "h": 0.00011640355929482334,
+   "kappa0": 0.317
+  },
+  "TGVk0p4_64": {
+   "W": 8974,
+   "floor": 1.55e-11,
+   "flow": "TGV",
+   "group": "cs16",
+   "h": 9.093229155220568e-05,
+   "kappa0": 0.4
+  },
+  "TGVk0p8_64": {
+   "W": 18472,
+   "floor": 6.36e-12,
+   "flow": "TGV",
+   "group": "cs16",
+   "h": 4.417677549554212e-05,
+   "kappa0": 0.8
+  }
+ },
+ "dt_lim_guess": {
+  "rk3": 1.0,
+  "rk4": 1.11
+ },
+ "estimate": {
+  "longest_task_hours": 2.1800288288288283,
+  "n_explicit_tasks": 14,
+  "n_rungs_fixed": 94,
+  "n_tasks": 122,
+  "process_hours": 25.14072264384384,
+  "rule": "shared-GPU step walls (~10 processes) x steps; GPU wall of the runs phase ~ process hours / 10 or the longest task, whichever is larger"
+ },
+ "floor_stop": 5e-10,
+ "kappa_wall": 1.5,
+ "model": {
+  "KH/ark3": {
+   "E0": 1.78e-06,
+   "N0": 100,
+   "Nmin0": 100,
+   "kref": 0.003,
+   "p": 3.0,
+   "s": 1.93
+  },
+  "KH/ark4": {
+   "E0": 8.48e-10,
+   "N0": 347,
+   "Nmin0": 65,
+   "kref": 0.003,
+   "p": 3.9,
+   "s": 2.55
+  },
+  "TGV/ark3": {
+   "E0": 1.05e-09,
+   "N0": 746,
+   "Nmin0": 65,
+   "kref": 0.05,
+   "p": 3.0,
+   "s": 1.93
+  },
+  "TGV/ark4": {
+   "E0": 7.77e-10,
+   "N0": 318,
+   "Nmin0": 50,
+   "kref": 0.05,
+   "p": 3.2,
+   "s": 2.55
+  }
+ },
+ "ncap": {
+  "ark3": 6000,
+  "ark4": 4000
+ },
+ "step_s": {
+  "KH/ark3": 0.64,
+  "KH/ark4": 0.37,
+  "KH/rk3": 0.02,
+  "KH/rk4": 0.034,
+  "TGV/ark3": 0.53,
+  "TGV/ark4": 0.31,
+  "TGV/rk3": 0.018,
+  "TGV/rk4": 0.04
+ },
+ "stored_ok": {
+  "KHr_64": "ARK3 (1e-6 .. 1e-8), ARK4 (1e-7 .. 1e-9), RK3 (ltj2 census rows, explicit: V2 price exact), RK4 bracket",
+  "TGC_64": "ARK3 cold (N 157 .. 9906), RK3 (184 runs), RK4 (146 runs) bracket every target in both norms",
+  "TGVL_64": "ARK3 (1e-6 .. 1e-8; 1e-9 rel l2), ARK4 (1e-7 .. 1e-9), RK3, RK4 bracket every other target (wp16 job 29362856)"
+ },
+ "targets": [
+  1e-06,
+  1e-07,
+  1e-08,
+  1e-09
+ ],
+ "tasks": [
+  {
+   "N_first": 2059,
+   "case": "TGVk0p1_64",
+   "est_steps": 24275.609999999997,
+   "est_wall_s": 436.9609799999999,
+   "id": "rk3__TGVk0p1_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.00, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk3",
+   "variant": "cold"
+  },
+  {
+   "N_first": 1855,
+   "case": "TGVk0p1_64",
+   "est_steps": 21869.918918918913,
+   "est_wall_s": 874.7967567567565,
+   "id": "rk4__TGVk0p1_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.11, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk4",
+   "variant": "cold"
+  },
+  {
+   "N": 87,
+   "case": "TGVk0p1_64",
+   "est_steps": 87,
+   "est_wall_s": 46.11,
+   "id": "ark3_warm__TGVk0p1_64__N00087",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 118.43077130074603,
+    "N_1e9_est": 1184.3077130074603,
+    "N_min_est": 78.59511892916849,
+    "capped": false,
+    "ratio": 1.7787869306503348
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 154,
+   "case": "TGVk0p1_64",
+   "est_steps": 154,
+   "est_wall_s": 81.62,
+   "id": "ark3_warm__TGVk0p1_64__N00154",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 118.43077130074603,
+    "N_1e9_est": 1184.3077130074603,
+    "N_min_est": 78.59511892916849,
+    "capped": false,
+    "ratio": 1.7787869306503348
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 274,
+   "case": "TGVk0p1_64",
+   "est_steps": 274,
+   "est_wall_s": 145.22,
+   "id": "ark3_warm__TGVk0p1_64__N00274",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 118.43077130074603,
+    "N_1e9_est": 1184.3077130074603,
+    "N_min_est": 78.59511892916849,
+    "capped": false,
+    "ratio": 1.7787869306503348
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 487,
+   "case": "TGVk0p1_64",
+   "est_steps": 487,
+   "est_wall_s": 258.11,
+   "id": "ark3_warm__TGVk0p1_64__N00487",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 118.43077130074603,
+    "N_1e9_est": 1184.3077130074603,
+    "N_min_est": 78.59511892916849,
+    "capped": false,
+    "ratio": 1.7787869306503348
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 866,
+   "case": "TGVk0p1_64",
+   "est_steps": 866,
+   "est_wall_s": 458.98,
+   "id": "ark3_warm__TGVk0p1_64__N00866",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 118.43077130074603,
+    "N_1e9_est": 1184.3077130074603,
+    "N_min_est": 78.59511892916849,
+    "capped": false,
+    "ratio": 1.7787869306503348
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 1540,
+   "case": "TGVk0p1_64",
+   "est_steps": 1540,
+   "est_wall_s": 816.2,
+   "id": "ark3_warm__TGVk0p1_64__N01540",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 118.43077130074603,
+    "N_1e9_est": 1184.3077130074603,
+    "N_min_est": 78.59511892916849,
+    "capped": false,
+    "ratio": 1.7787869306503348
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "case": "TGVk0p1_64",
+   "deps": [
+    "ark3_warm__TGVk0p1_64__N00087",
+    "ark3_warm__TGVk0p1_64__N00154",
+    "ark3_warm__TGVk0p1_64__N00274",
+    "ark3_warm__TGVk0p1_64__N00487",
+    "ark3_warm__TGVk0p1_64__N00866",
+    "ark3_warm__TGVk0p1_64__N01540"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark3_warm__TGVk0p1_64",
+   "kind": "extend",
+   "ncap": 6000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 67,
+   "case": "TGVk0p1_64",
+   "est_steps": 67,
+   "est_wall_s": 20.77,
+   "id": "ark4_warm__TGVk0p1_64__N00067",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 58.96128855739652,
+    "N_1e9_est": 510.5837235004344,
+    "N_min_est": 60.45778379166807,
+    "capped": false,
+    "ratio": 1.5842841671755883
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 106,
+   "case": "TGVk0p1_64",
+   "est_steps": 106,
+   "est_wall_s": 32.86,
+   "id": "ark4_warm__TGVk0p1_64__N00106",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 58.96128855739652,
+    "N_1e9_est": 510.5837235004344,
+    "N_min_est": 60.45778379166807,
+    "capped": false,
+    "ratio": 1.5842841671755883
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 167,
+   "case": "TGVk0p1_64",
+   "est_steps": 167,
+   "est_wall_s": 51.77,
+   "id": "ark4_warm__TGVk0p1_64__N00167",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 58.96128855739652,
+    "N_1e9_est": 510.5837235004344,
+    "N_min_est": 60.45778379166807,
+    "capped": false,
+    "ratio": 1.5842841671755883
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 265,
+   "case": "TGVk0p1_64",
+   "est_steps": 265,
+   "est_wall_s": 82.15,
+   "id": "ark4_warm__TGVk0p1_64__N00265",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 58.96128855739652,
+    "N_1e9_est": 510.5837235004344,
+    "N_min_est": 60.45778379166807,
+    "capped": false,
+    "ratio": 1.5842841671755883
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 419,
+   "case": "TGVk0p1_64",
+   "est_steps": 419,
+   "est_wall_s": 129.89,
+   "id": "ark4_warm__TGVk0p1_64__N00419",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 58.96128855739652,
+    "N_1e9_est": 510.5837235004344,
+    "N_min_est": 60.45778379166807,
+    "capped": false,
+    "ratio": 1.5842841671755883
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 664,
+   "case": "TGVk0p1_64",
+   "est_steps": 664,
+   "est_wall_s": 205.84,
+   "id": "ark4_warm__TGVk0p1_64__N00664",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 58.96128855739652,
+    "N_1e9_est": 510.5837235004344,
+    "N_min_est": 60.45778379166807,
+    "capped": false,
+    "ratio": 1.5842841671755883
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "case": "TGVk0p1_64",
+   "deps": [
+    "ark4_warm__TGVk0p1_64__N00067",
+    "ark4_warm__TGVk0p1_64__N00106",
+    "ark4_warm__TGVk0p1_64__N00167",
+    "ark4_warm__TGVk0p1_64__N00265",
+    "ark4_warm__TGVk0p1_64__N00419",
+    "ark4_warm__TGVk0p1_64__N00664"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark4_warm__TGVk0p1_64",
+   "kind": "extend",
+   "ncap": 4000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N_first": 4270,
+   "case": "TGVk0p2_64",
+   "est_steps": 50343.299999999996,
+   "est_wall_s": 906.1793999999999,
+   "id": "rk3__TGVk0p2_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.00, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk3",
+   "variant": "cold"
+  },
+  {
+   "N_first": 3847,
+   "case": "TGVk0p2_64",
+   "est_steps": 45354.32432432431,
+   "est_wall_s": 1814.1729729729725,
+   "id": "rk4__TGVk0p2_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.11, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk4",
+   "variant": "cold"
+  },
+  {
+   "N": 116,
+   "case": "TGVk0p2_64",
+   "est_steps": 116,
+   "est_wall_s": 92.22,
+   "id": "ark3_warm__TGVk0p2_64__N00116",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 184.98102783692653,
+    "N_1e9_est": 1849.810278369265,
+    "N_min_est": 95.03373414600216,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 213,
+   "case": "TGVk0p2_64",
+   "est_steps": 213,
+   "est_wall_s": 169.335,
+   "id": "ark3_warm__TGVk0p2_64__N00213",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 184.98102783692653,
+    "N_1e9_est": 1849.810278369265,
+    "N_min_est": 95.03373414600216,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 390,
+   "case": "TGVk0p2_64",
+   "est_steps": 390,
+   "est_wall_s": 310.05,
+   "id": "ark3_warm__TGVk0p2_64__N00390",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 184.98102783692653,
+    "N_1e9_est": 1849.810278369265,
+    "N_min_est": 95.03373414600216,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 715,
+   "case": "TGVk0p2_64",
+   "est_steps": 715,
+   "est_wall_s": 568.4250000000001,
+   "id": "ark3_warm__TGVk0p2_64__N00715",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 184.98102783692653,
+    "N_1e9_est": 1849.810278369265,
+    "N_min_est": 95.03373414600216,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 1311,
+   "case": "TGVk0p2_64",
+   "est_steps": 1311,
+   "est_wall_s": 1042.2450000000001,
+   "id": "ark3_warm__TGVk0p2_64__N01311",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 184.98102783692653,
+    "N_1e9_est": 1849.810278369265,
+    "N_min_est": 95.03373414600216,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 2405,
+   "case": "TGVk0p2_64",
+   "est_steps": 2405,
+   "est_wall_s": 1911.9750000000001,
+   "id": "ark3_warm__TGVk0p2_64__N02405",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 184.98102783692653,
+    "N_1e9_est": 1849.810278369265,
+    "N_min_est": 95.03373414600216,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "case": "TGVk0p2_64",
+   "deps": [
+    "ark3_warm__TGVk0p2_64__N00116",
+    "ark3_warm__TGVk0p2_64__N00213",
+    "ark3_warm__TGVk0p2_64__N00390",
+    "ark3_warm__TGVk0p2_64__N00715",
+    "ark3_warm__TGVk0p2_64__N01311",
+    "ark3_warm__TGVk0p2_64__N02405"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark3_warm__TGVk0p2_64",
+   "kind": "extend",
+   "ncap": 6000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 81,
+   "case": "TGVk0p2_64",
+   "est_steps": 81,
+   "est_wall_s": 37.665,
+   "id": "ark4_warm__TGVk0p2_64__N00081",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 102.43544158210139,
+    "N_1e9_est": 887.0543785773393,
+    "N_min_est": 73.10287242000166,
+    "capped": false,
+    "ratio": 1.703386864203027
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 137,
+   "case": "TGVk0p2_64",
+   "est_steps": 137,
+   "est_wall_s": 63.705,
+   "id": "ark4_warm__TGVk0p2_64__N00137",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 102.43544158210139,
+    "N_1e9_est": 887.0543785773393,
+    "N_min_est": 73.10287242000166,
+    "capped": false,
+    "ratio": 1.703386864203027
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 234,
+   "case": "TGVk0p2_64",
+   "est_steps": 234,
+   "est_wall_s": 108.81,
+   "id": "ark4_warm__TGVk0p2_64__N00234",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 102.43544158210139,
+    "N_1e9_est": 887.0543785773393,
+    "N_min_est": 73.10287242000166,
+    "capped": false,
+    "ratio": 1.703386864203027
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 398,
+   "case": "TGVk0p2_64",
+   "est_steps": 398,
+   "est_wall_s": 185.07,
+   "id": "ark4_warm__TGVk0p2_64__N00398",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 102.43544158210139,
+    "N_1e9_est": 887.0543785773393,
+    "N_min_est": 73.10287242000166,
+    "capped": false,
+    "ratio": 1.703386864203027
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 677,
+   "case": "TGVk0p2_64",
+   "est_steps": 677,
+   "est_wall_s": 314.805,
+   "id": "ark4_warm__TGVk0p2_64__N00677",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 102.43544158210139,
+    "N_1e9_est": 887.0543785773393,
+    "N_min_est": 73.10287242000166,
+    "capped": false,
+    "ratio": 1.703386864203027
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 1154,
+   "case": "TGVk0p2_64",
+   "est_steps": 1154,
+   "est_wall_s": 536.61,
+   "id": "ark4_warm__TGVk0p2_64__N01154",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 102.43544158210139,
+    "N_1e9_est": 887.0543785773393,
+    "N_min_est": 73.10287242000166,
+    "capped": false,
+    "ratio": 1.703386864203027
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "case": "TGVk0p2_64",
+   "deps": [
+    "ark4_warm__TGVk0p2_64__N00081",
+    "ark4_warm__TGVk0p2_64__N00137",
+    "ark4_warm__TGVk0p2_64__N00234",
+    "ark4_warm__TGVk0p2_64__N00398",
+    "ark4_warm__TGVk0p2_64__N00677",
+    "ark4_warm__TGVk0p2_64__N01154"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark4_warm__TGVk0p2_64",
+   "kind": "extend",
+   "ncap": 4000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N_first": 5479,
+   "case": "TGVk0p252_64",
+   "est_steps": 64597.409999999996,
+   "est_wall_s": 1162.7533799999999,
+   "id": "rk3__TGVk0p252_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.00, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk3",
+   "variant": "cold"
+  },
+  {
+   "N_first": 4937,
+   "case": "TGVk0p252_64",
+   "est_steps": 58195.86486486485,
+   "est_wall_s": 2327.8345945945944,
+   "id": "rk4__TGVk0p252_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.11, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk4",
+   "variant": "cold"
+  },
+  {
+   "N": 135,
+   "case": "TGVk0p252_64",
+   "est_steps": 135,
+   "est_wall_s": 107.32499999999999,
+   "id": "ark3_warm__TGVk0p252_64__N00135",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 214.6341909090561,
+    "N_1e9_est": 2146.3419090905604,
+    "N_min_est": 101.24633789420926,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 247,
+   "case": "TGVk0p252_64",
+   "est_steps": 247,
+   "est_wall_s": 196.365,
+   "id": "ark3_warm__TGVk0p252_64__N00247",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 214.6341909090561,
+    "N_1e9_est": 2146.3419090905604,
+    "N_min_est": 101.24633789420926,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 452,
+   "case": "TGVk0p252_64",
+   "est_steps": 452,
+   "est_wall_s": 359.34000000000003,
+   "id": "ark3_warm__TGVk0p252_64__N00452",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 214.6341909090561,
+    "N_1e9_est": 2146.3419090905604,
+    "N_min_est": 101.24633789420926,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 829,
+   "case": "TGVk0p252_64",
+   "est_steps": 829,
+   "est_wall_s": 659.0550000000001,
+   "id": "ark3_warm__TGVk0p252_64__N00829",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 214.6341909090561,
+    "N_1e9_est": 2146.3419090905604,
+    "N_min_est": 101.24633789420926,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 1521,
+   "case": "TGVk0p252_64",
+   "est_steps": 1521,
+   "est_wall_s": 1209.195,
+   "id": "ark3_warm__TGVk0p252_64__N01521",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 214.6341909090561,
+    "N_1e9_est": 2146.3419090905604,
+    "N_min_est": 101.24633789420926,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 2791,
+   "case": "TGVk0p252_64",
+   "est_steps": 2791,
+   "est_wall_s": 2218.8450000000003,
+   "id": "ark3_warm__TGVk0p252_64__N02791",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 214.6341909090561,
+    "N_1e9_est": 2146.3419090905604,
+    "N_min_est": 101.24633789420926,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "case": "TGVk0p252_64",
+   "deps": [
+    "ark3_warm__TGVk0p252_64__N00135",
+    "ark3_warm__TGVk0p252_64__N00247",
+    "ark3_warm__TGVk0p252_64__N00452",
+    "ark3_warm__TGVk0p252_64__N00829",
+    "ark3_warm__TGVk0p252_64__N01521",
+    "ark3_warm__TGVk0p252_64__N02791"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark3_warm__TGVk0p252_64",
+   "kind": "extend",
+   "ncap": 6000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 86,
+   "case": "TGVk0p252_64",
+   "est_steps": 86,
+   "est_wall_s": 39.99,
+   "id": "ark4_warm__TGVk0p252_64__N00086",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 123.14960468910931,
+    "N_1e9_est": 1066.4316409666405,
+    "N_min_est": 77.88179838016097,
+    "capped": false,
+    "ratio": 1.745056704249748
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 150,
+   "case": "TGVk0p252_64",
+   "est_steps": 150,
+   "est_wall_s": 69.75,
+   "id": "ark4_warm__TGVk0p252_64__N00150",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 123.14960468910931,
+    "N_1e9_est": 1066.4316409666405,
+    "N_min_est": 77.88179838016097,
+    "capped": false,
+    "ratio": 1.745056704249748
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 261,
+   "case": "TGVk0p252_64",
+   "est_steps": 261,
+   "est_wall_s": 121.365,
+   "id": "ark4_warm__TGVk0p252_64__N00261",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 123.14960468910931,
+    "N_1e9_est": 1066.4316409666405,
+    "N_min_est": 77.88179838016097,
+    "capped": false,
+    "ratio": 1.745056704249748
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 456,
+   "case": "TGVk0p252_64",
+   "est_steps": 456,
+   "est_wall_s": 212.03999999999996,
+   "id": "ark4_warm__TGVk0p252_64__N00456",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 123.14960468910931,
+    "N_1e9_est": 1066.4316409666405,
+    "N_min_est": 77.88179838016097,
+    "capped": false,
+    "ratio": 1.745056704249748
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 795,
+   "case": "TGVk0p252_64",
+   "est_steps": 795,
+   "est_wall_s": 369.67499999999995,
+   "id": "ark4_warm__TGVk0p252_64__N00795",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 123.14960468910931,
+    "N_1e9_est": 1066.4316409666405,
+    "N_min_est": 77.88179838016097,
+    "capped": false,
+    "ratio": 1.745056704249748
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 1387,
+   "case": "TGVk0p252_64",
+   "est_steps": 1387,
+   "est_wall_s": 644.9549999999999,
+   "id": "ark4_warm__TGVk0p252_64__N01387",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 123.14960468910931,
+    "N_1e9_est": 1066.4316409666405,
+    "N_min_est": 77.88179838016097,
+    "capped": false,
+    "ratio": 1.745056704249748
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "case": "TGVk0p252_64",
+   "deps": [
+    "ark4_warm__TGVk0p252_64__N00086",
+    "ark4_warm__TGVk0p252_64__N00150",
+    "ark4_warm__TGVk0p252_64__N00261",
+    "ark4_warm__TGVk0p252_64__N00456",
+    "ark4_warm__TGVk0p252_64__N00795",
+    "ark4_warm__TGVk0p252_64__N01387"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark4_warm__TGVk0p252_64",
+   "kind": "extend",
+   "ncap": 4000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N_first": 7010,
+   "case": "TGVk0p317_64",
+   "est_steps": 82647.9,
+   "est_wall_s": 1487.6621999999998,
+   "id": "rk3__TGVk0p317_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.00, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk3",
+   "variant": "cold"
+  },
+  {
+   "N_first": 6316,
+   "case": "TGVk0p317_64",
+   "est_steps": 74457.56756756754,
+   "est_wall_s": 2978.302702702702,
+   "id": "rk4__TGVk0p317_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.11, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk4",
+   "variant": "cold"
+  },
+  {
+   "N": 156,
+   "case": "TGVk0p317_64",
+   "est_steps": 156,
+   "est_wall_s": 124.02000000000001,
+   "id": "ark3_warm__TGVk0p317_64__N00156",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 248.7784072790467,
+    "N_1e9_est": 2487.7840727904663,
+    "N_min_est": 107.81664495549894,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 286,
+   "case": "TGVk0p317_64",
+   "est_steps": 286,
+   "est_wall_s": 227.37,
+   "id": "ark3_warm__TGVk0p317_64__N00286",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 248.7784072790467,
+    "N_1e9_est": 2487.7840727904663,
+    "N_min_est": 107.81664495549894,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 524,
+   "case": "TGVk0p317_64",
+   "est_steps": 524,
+   "est_wall_s": 416.58000000000004,
+   "id": "ark3_warm__TGVk0p317_64__N00524",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 248.7784072790467,
+    "N_1e9_est": 2487.7840727904663,
+    "N_min_est": 107.81664495549894,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 961,
+   "case": "TGVk0p317_64",
+   "est_steps": 961,
+   "est_wall_s": 763.9950000000001,
+   "id": "ark3_warm__TGVk0p317_64__N00961",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 248.7784072790467,
+    "N_1e9_est": 2487.7840727904663,
+    "N_min_est": 107.81664495549894,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 1763,
+   "case": "TGVk0p317_64",
+   "est_steps": 1763,
+   "est_wall_s": 1401.585,
+   "id": "ark3_warm__TGVk0p317_64__N01763",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 248.7784072790467,
+    "N_1e9_est": 2487.7840727904663,
+    "N_min_est": 107.81664495549894,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 3235,
+   "case": "TGVk0p317_64",
+   "est_steps": 3235,
+   "est_wall_s": 2571.8250000000003,
+   "id": "ark3_warm__TGVk0p317_64__N03235",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 248.7784072790467,
+    "N_1e9_est": 2487.7840727904663,
+    "N_min_est": 107.81664495549894,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "case": "TGVk0p317_64",
+   "deps": [
+    "ark3_warm__TGVk0p317_64__N00156",
+    "ark3_warm__TGVk0p317_64__N00286",
+    "ark3_warm__TGVk0p317_64__N00524",
+    "ark3_warm__TGVk0p317_64__N00961",
+    "ark3_warm__TGVk0p317_64__N01763",
+    "ark3_warm__TGVk0p317_64__N03235"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark3_warm__TGVk0p317_64",
+   "kind": "extend",
+   "ncap": 6000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 93,
+   "case": "TGVk0p317_64",
+   "est_steps": 93,
+   "est_wall_s": 43.245,
+   "id": "ark4_warm__TGVk0p317_64__N00093",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 147.85927273540142,
+    "N_1e9_est": 1280.4085506682325,
+    "N_min_est": 82.93588073499919,
+    "capped": false,
+    "ratio": 1.7828412216450038
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 165,
+   "case": "TGVk0p317_64",
+   "est_steps": 165,
+   "est_wall_s": 76.725,
+   "id": "ark4_warm__TGVk0p317_64__N00165",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 147.85927273540142,
+    "N_1e9_est": 1280.4085506682325,
+    "N_min_est": 82.93588073499919,
+    "capped": false,
+    "ratio": 1.7828412216450038
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 294,
+   "case": "TGVk0p317_64",
+   "est_steps": 294,
+   "est_wall_s": 136.71,
+   "id": "ark4_warm__TGVk0p317_64__N00294",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 147.85927273540142,
+    "N_1e9_est": 1280.4085506682325,
+    "N_min_est": 82.93588073499919,
+    "capped": false,
+    "ratio": 1.7828412216450038
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 524,
+   "case": "TGVk0p317_64",
+   "est_steps": 524,
+   "est_wall_s": 243.66,
+   "id": "ark4_warm__TGVk0p317_64__N00524",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 147.85927273540142,
+    "N_1e9_est": 1280.4085506682325,
+    "N_min_est": 82.93588073499919,
+    "capped": false,
+    "ratio": 1.7828412216450038
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 934,
+   "case": "TGVk0p317_64",
+   "est_steps": 934,
+   "est_wall_s": 434.31000000000006,
+   "id": "ark4_warm__TGVk0p317_64__N00934",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 147.85927273540142,
+    "N_1e9_est": 1280.4085506682325,
+    "N_min_est": 82.93588073499919,
+    "capped": false,
+    "ratio": 1.7828412216450038
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 1665,
+   "case": "TGVk0p317_64",
+   "est_steps": 1665,
+   "est_wall_s": 774.2249999999999,
+   "id": "ark4_warm__TGVk0p317_64__N01665",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 147.85927273540142,
+    "N_1e9_est": 1280.4085506682325,
+    "N_min_est": 82.93588073499919,
+    "capped": false,
+    "ratio": 1.7828412216450038
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "case": "TGVk0p317_64",
+   "deps": [
+    "ark4_warm__TGVk0p317_64__N00093",
+    "ark4_warm__TGVk0p317_64__N00165",
+    "ark4_warm__TGVk0p317_64__N00294",
+    "ark4_warm__TGVk0p317_64__N00524",
+    "ark4_warm__TGVk0p317_64__N00934",
+    "ark4_warm__TGVk0p317_64__N01665"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark4_warm__TGVk0p317_64",
+   "kind": "extend",
+   "ncap": 4000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N_first": 8974,
+   "case": "TGVk0p4_64",
+   "est_steps": 105803.45999999999,
+   "est_wall_s": 1904.4622799999997,
+   "id": "rk3__TGVk0p4_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.00, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk3",
+   "variant": "cold"
+  },
+  {
+   "N_first": 8085,
+   "case": "TGVk0p4_64",
+   "est_steps": 95318.43243243241,
+   "est_wall_s": 3812.7372972972967,
+   "id": "rk4__TGVk0p4_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.11, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk4",
+   "variant": "cold"
+  },
+  {
+   "N": 181,
+   "case": "TGVk0p4_64",
+   "est_steps": 181,
+   "est_wall_s": 143.895,
+   "id": "ark3_warm__TGVk0p4_64__N00181",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 288.9281247076556,
+    "N_1e9_est": 2889.2812470765557,
+    "N_min_est": 114.91057903827725,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 332,
+   "case": "TGVk0p4_64",
+   "est_steps": 332,
+   "est_wall_s": 263.94,
+   "id": "ark3_warm__TGVk0p4_64__N00332",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 288.9281247076556,
+    "N_1e9_est": 2889.2812470765557,
+    "N_min_est": 114.91057903827725,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 608,
+   "case": "TGVk0p4_64",
+   "est_steps": 608,
+   "est_wall_s": 483.36,
+   "id": "ark3_warm__TGVk0p4_64__N00608",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 288.9281247076556,
+    "N_1e9_est": 2889.2812470765557,
+    "N_min_est": 114.91057903827725,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 1116,
+   "case": "TGVk0p4_64",
+   "est_steps": 1116,
+   "est_wall_s": 887.22,
+   "id": "ark3_warm__TGVk0p4_64__N01116",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 288.9281247076556,
+    "N_1e9_est": 2889.2812470765557,
+    "N_min_est": 114.91057903827725,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 2048,
+   "case": "TGVk0p4_64",
+   "est_steps": 2048,
+   "est_wall_s": 1628.16,
+   "id": "ark3_warm__TGVk0p4_64__N02048",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 288.9281247076556,
+    "N_1e9_est": 2889.2812470765557,
+    "N_min_est": 114.91057903827725,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 3757,
+   "case": "TGVk0p4_64",
+   "est_steps": 3757,
+   "est_wall_s": 2986.815,
+   "id": "ark3_warm__TGVk0p4_64__N03757",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 288.9281247076556,
+    "N_1e9_est": 2889.2812470765557,
+    "N_min_est": 114.91057903827725,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "case": "TGVk0p4_64",
+   "deps": [
+    "ark3_warm__TGVk0p4_64__N00181",
+    "ark3_warm__TGVk0p4_64__N00332",
+    "ark3_warm__TGVk0p4_64__N00608",
+    "ark3_warm__TGVk0p4_64__N01116",
+    "ark3_warm__TGVk0p4_64__N02048",
+    "ark3_warm__TGVk0p4_64__N03757"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark3_warm__TGVk0p4_64",
+   "kind": "extend",
+   "ncap": 6000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 112,
+   "case": "TGVk0p4_64",
+   "est_steps": 112,
+   "est_wall_s": 52.08,
+   "id": "ark4_warm__TGVk0p4_64__N00112",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 177.9645585917879,
+    "N_1e9_est": 1541.1095856301029,
+    "N_min_est": 88.39275310636711,
+    "capped": false,
+    "ratio": 1.7828412216450038
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 199,
+   "case": "TGVk0p4_64",
+   "est_steps": 199,
+   "est_wall_s": 92.535,
+   "id": "ark4_warm__TGVk0p4_64__N00199",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 177.9645585917879,
+    "N_1e9_est": 1541.1095856301029,
+    "N_min_est": 88.39275310636711,
+    "capped": false,
+    "ratio": 1.7828412216450038
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 354,
+   "case": "TGVk0p4_64",
+   "est_steps": 354,
+   "est_wall_s": 164.60999999999999,
+   "id": "ark4_warm__TGVk0p4_64__N00354",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 177.9645585917879,
+    "N_1e9_est": 1541.1095856301029,
+    "N_min_est": 88.39275310636711,
+    "capped": false,
+    "ratio": 1.7828412216450038
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 631,
+   "case": "TGVk0p4_64",
+   "est_steps": 631,
+   "est_wall_s": 293.41499999999996,
+   "id": "ark4_warm__TGVk0p4_64__N00631",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 177.9645585917879,
+    "N_1e9_est": 1541.1095856301029,
+    "N_min_est": 88.39275310636711,
+    "capped": false,
+    "ratio": 1.7828412216450038
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 1124,
+   "case": "TGVk0p4_64",
+   "est_steps": 1124,
+   "est_wall_s": 522.66,
+   "id": "ark4_warm__TGVk0p4_64__N01124",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 177.9645585917879,
+    "N_1e9_est": 1541.1095856301029,
+    "N_min_est": 88.39275310636711,
+    "capped": false,
+    "ratio": 1.7828412216450038
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 2004,
+   "case": "TGVk0p4_64",
+   "est_steps": 2004,
+   "est_wall_s": 931.86,
+   "id": "ark4_warm__TGVk0p4_64__N02004",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 177.9645585917879,
+    "N_1e9_est": 1541.1095856301029,
+    "N_min_est": 88.39275310636711,
+    "capped": false,
+    "ratio": 1.7828412216450038
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "case": "TGVk0p4_64",
+   "deps": [
+    "ark4_warm__TGVk0p4_64__N00112",
+    "ark4_warm__TGVk0p4_64__N00199",
+    "ark4_warm__TGVk0p4_64__N00354",
+    "ark4_warm__TGVk0p4_64__N00631",
+    "ark4_warm__TGVk0p4_64__N01124",
+    "ark4_warm__TGVk0p4_64__N02004"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark4_warm__TGVk0p4_64",
+   "kind": "extend",
+   "ncap": 4000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N_first": 18472,
+   "case": "TGVk0p8_64",
+   "est_steps": 217784.87999999998,
+   "est_wall_s": 3920.127839999999,
+   "id": "rk3__TGVk0p8_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.00, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk3",
+   "variant": "cold"
+  },
+  {
+   "N_first": 16642,
+   "case": "TGVk0p8_64",
+   "est_steps": 196202.59459459456,
+   "est_wall_s": 7848.103783783782,
+   "id": "rk4__TGVk0p8_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.11, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk4",
+   "variant": "cold"
+  },
+  {
+   "N": 283,
+   "case": "TGVk0p8_64",
+   "est_steps": 283,
+   "est_wall_s": 224.985,
+   "id": "ark3_warm__TGVk0p8_64__N00283",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 451.2866115149683,
+    "N_1e9_est": 4512.866115149683,
+    "N_min_est": 138.94477885743106,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 518,
+   "case": "TGVk0p8_64",
+   "est_steps": 518,
+   "est_wall_s": 411.81000000000006,
+   "id": "ark3_warm__TGVk0p8_64__N00518",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 451.2866115149683,
+    "N_1e9_est": 4512.866115149683,
+    "N_min_est": 138.94477885743106,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 950,
+   "case": "TGVk0p8_64",
+   "est_steps": 950,
+   "est_wall_s": 755.25,
+   "id": "ark3_warm__TGVk0p8_64__N00950",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 451.2866115149683,
+    "N_1e9_est": 4512.866115149683,
+    "N_min_est": 138.94477885743106,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 1743,
+   "case": "TGVk0p8_64",
+   "est_steps": 1743,
+   "est_wall_s": 1385.6850000000002,
+   "id": "ark3_warm__TGVk0p8_64__N01743",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 451.2866115149683,
+    "N_1e9_est": 4512.866115149683,
+    "N_min_est": 138.94477885743106,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 3198,
+   "case": "TGVk0p8_64",
+   "est_steps": 3198,
+   "est_wall_s": 2542.41,
+   "id": "ark3_warm__TGVk0p8_64__N03198",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 451.2866115149683,
+    "N_1e9_est": 4512.866115149683,
+    "N_min_est": 138.94477885743106,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 5867,
+   "case": "TGVk0p8_64",
+   "est_steps": 5867,
+   "est_wall_s": 4664.265,
+   "id": "ark3_warm__TGVk0p8_64__N05867",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 451.2866115149683,
+    "N_1e9_est": 4512.866115149683,
+    "N_min_est": 138.94477885743106,
+    "capped": false,
+    "ratio": 1.8349011252209961
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "case": "TGVk0p8_64",
+   "deps": [
+    "ark3_warm__TGVk0p8_64__N00283",
+    "ark3_warm__TGVk0p8_64__N00518",
+    "ark3_warm__TGVk0p8_64__N00950",
+    "ark3_warm__TGVk0p8_64__N01743",
+    "ark3_warm__TGVk0p8_64__N03198",
+    "ark3_warm__TGVk0p8_64__N05867"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark3_warm__TGVk0p8_64",
+   "kind": "extend",
+   "ncap": 6000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 194,
+   "case": "TGVk0p8_64",
+   "est_steps": 194,
+   "est_wall_s": 90.21000000000001,
+   "id": "ark4_warm__TGVk0p8_64__N00194",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 309.1838491210631,
+    "N_1e9_est": 2677.4218269798184,
+    "N_min_est": 106.88059912110081,
+    "capped": false,
+    "ratio": 1.7828412216450036
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 345,
+   "case": "TGVk0p8_64",
+   "est_steps": 345,
+   "est_wall_s": 160.425,
+   "id": "ark4_warm__TGVk0p8_64__N00345",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 309.1838491210631,
+    "N_1e9_est": 2677.4218269798184,
+    "N_min_est": 106.88059912110081,
+    "capped": false,
+    "ratio": 1.7828412216450036
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 615,
+   "case": "TGVk0p8_64",
+   "est_steps": 615,
+   "est_wall_s": 285.975,
+   "id": "ark4_warm__TGVk0p8_64__N00615",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 309.1838491210631,
+    "N_1e9_est": 2677.4218269798184,
+    "N_min_est": 106.88059912110081,
+    "capped": false,
+    "ratio": 1.7828412216450036
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 1096,
+   "case": "TGVk0p8_64",
+   "est_steps": 1096,
+   "est_wall_s": 509.64,
+   "id": "ark4_warm__TGVk0p8_64__N01096",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 309.1838491210631,
+    "N_1e9_est": 2677.4218269798184,
+    "N_min_est": 106.88059912110081,
+    "capped": false,
+    "ratio": 1.7828412216450036
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 1953,
+   "case": "TGVk0p8_64",
+   "est_steps": 1953,
+   "est_wall_s": 908.145,
+   "id": "ark4_warm__TGVk0p8_64__N01953",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 309.1838491210631,
+    "N_1e9_est": 2677.4218269798184,
+    "N_min_est": 106.88059912110081,
+    "capped": false,
+    "ratio": 1.7828412216450036
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 3481,
+   "case": "TGVk0p8_64",
+   "est_steps": 3481,
+   "est_wall_s": 1618.665,
+   "id": "ark4_warm__TGVk0p8_64__N03481",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 309.1838491210631,
+    "N_1e9_est": 2677.4218269798184,
+    "N_min_est": 106.88059912110081,
+    "capped": false,
+    "ratio": 1.7828412216450036
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "case": "TGVk0p8_64",
+   "deps": [
+    "ark4_warm__TGVk0p8_64__N00194",
+    "ark4_warm__TGVk0p8_64__N00345",
+    "ark4_warm__TGVk0p8_64__N00615",
+    "ark4_warm__TGVk0p8_64__N01096",
+    "ark4_warm__TGVk0p8_64__N01953",
+    "ark4_warm__TGVk0p8_64__N03481"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark4_warm__TGVk0p8_64",
+   "kind": "extend",
+   "ncap": 4000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N_first": 6732,
+   "case": "KHk0p0336_64",
+   "est_steps": 79370.28,
+   "est_wall_s": 1587.4056,
+   "id": "rk3__KHk0p0336_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.00, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk3",
+   "variant": "cold"
+  },
+  {
+   "N_first": 6065,
+   "case": "KHk0p0336_64",
+   "est_steps": 71504.75675675675,
+   "est_wall_s": 2431.1617297297294,
+   "id": "rk4__KHk0p0336_64",
+   "kind": "explicit",
+   "rule": "stability search from N = W / 1.11, band x1.01 x1.03, ladder x1.5^k until both norms <= 5e-10",
+   "scheme": "rk4",
+   "variant": "cold"
+  },
+  {
+   "N": 359,
+   "case": "KHk0p0336_64",
+   "est_steps": 359,
+   "est_wall_s": 229.76,
+   "id": "ark3_warm__KHk0p0336_64__N00359",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 573.4166009427709,
+    "N_1e9_est": 5734.166009427708,
+    "N_min_est": 193.85889736198556,
+    "capped": true,
+    "ratio": 1.7569532035026398
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 630,
+   "case": "KHk0p0336_64",
+   "est_steps": 630,
+   "est_wall_s": 403.2,
+   "id": "ark3_warm__KHk0p0336_64__N00630",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 573.4166009427709,
+    "N_1e9_est": 5734.166009427708,
+    "N_min_est": 193.85889736198556,
+    "capped": true,
+    "ratio": 1.7569532035026398
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 1107,
+   "case": "KHk0p0336_64",
+   "est_steps": 1107,
+   "est_wall_s": 708.48,
+   "id": "ark3_warm__KHk0p0336_64__N01107",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 573.4166009427709,
+    "N_1e9_est": 5734.166009427708,
+    "N_min_est": 193.85889736198556,
+    "capped": true,
+    "ratio": 1.7569532035026398
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 1944,
+   "case": "KHk0p0336_64",
+   "est_steps": 1944,
+   "est_wall_s": 1244.16,
+   "id": "ark3_warm__KHk0p0336_64__N01944",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 573.4166009427709,
+    "N_1e9_est": 5734.166009427708,
+    "N_min_est": 193.85889736198556,
+    "capped": true,
+    "ratio": 1.7569532035026398
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 3416,
+   "case": "KHk0p0336_64",
+   "est_steps": 3416,
+   "est_wall_s": 2186.2400000000002,
+   "id": "ark3_warm__KHk0p0336_64__N03416",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 573.4166009427709,
+    "N_1e9_est": 5734.166009427708,
+    "N_min_est": 193.85889736198556,
+    "capped": true,
+    "ratio": 1.7569532035026398
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 6001,
+   "case": "KHk0p0336_64",
+   "est_steps": 6001,
+   "est_wall_s": 3840.64,
+   "id": "ark3_warm__KHk0p0336_64__N06001",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 573.4166009427709,
+    "N_1e9_est": 5734.166009427708,
+    "N_min_est": 193.85889736198556,
+    "capped": true,
+    "ratio": 1.7569532035026398
+   },
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "case": "KHk0p0336_64",
+   "deps": [
+    "ark3_warm__KHk0p0336_64__N00359",
+    "ark3_warm__KHk0p0336_64__N00630",
+    "ark3_warm__KHk0p0336_64__N01107",
+    "ark3_warm__KHk0p0336_64__N01944",
+    "ark3_warm__KHk0p0336_64__N03416",
+    "ark3_warm__KHk0p0336_64__N06001"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark3_warm__KHk0p0336_64",
+   "kind": "extend",
+   "ncap": 6000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark3",
+   "variant": "warm"
+  },
+  {
+   "N": 172,
+   "case": "KHk0p0336_64",
+   "est_steps": 172,
+   "est_wall_s": 63.64,
+   "id": "ark4_warm__KHk0p0336_64__N00172",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 274.64129381133114,
+    "N_1e9_est": 1614.3459391333815,
+    "N_min_est": 126.00828328529062,
+    "capped": false,
+    "ratio": 1.649904552390572
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 284,
+   "case": "KHk0p0336_64",
+   "est_steps": 284,
+   "est_wall_s": 105.08,
+   "id": "ark4_warm__KHk0p0336_64__N00284",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 274.64129381133114,
+    "N_1e9_est": 1614.3459391333815,
+    "N_min_est": 126.00828328529062,
+    "capped": false,
+    "ratio": 1.649904552390572
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 468,
+   "case": "KHk0p0336_64",
+   "est_steps": 468,
+   "est_wall_s": 173.16,
+   "id": "ark4_warm__KHk0p0336_64__N00468",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 274.64129381133114,
+    "N_1e9_est": 1614.3459391333815,
+    "N_min_est": 126.00828328529062,
+    "capped": false,
+    "ratio": 1.649904552390572
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 771,
+   "case": "KHk0p0336_64",
+   "est_steps": 771,
+   "est_wall_s": 285.27,
+   "id": "ark4_warm__KHk0p0336_64__N00771",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 274.64129381133114,
+    "N_1e9_est": 1614.3459391333815,
+    "N_min_est": 126.00828328529062,
+    "capped": false,
+    "ratio": 1.649904552390572
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 1272,
+   "case": "KHk0p0336_64",
+   "est_steps": 1272,
+   "est_wall_s": 470.64,
+   "id": "ark4_warm__KHk0p0336_64__N01272",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 274.64129381133114,
+    "N_1e9_est": 1614.3459391333815,
+    "N_min_est": 126.00828328529062,
+    "capped": false,
+    "ratio": 1.649904552390572
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 2099,
+   "case": "KHk0p0336_64",
+   "est_steps": 2099,
+   "est_wall_s": 776.63,
+   "id": "ark4_warm__KHk0p0336_64__N02099",
+   "kind": "rung",
+   "model": {
+    "N_1e6_est": 274.64129381133114,
+    "N_1e9_est": 1614.3459391333815,
+    "N_min_est": 126.00828328529062,
+    "capped": false,
+    "ratio": 1.649904552390572
+   },
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "case": "KHk0p0336_64",
+   "deps": [
+    "ark4_warm__KHk0p0336_64__N00172",
+    "ark4_warm__KHk0p0336_64__N00284",
+    "ark4_warm__KHk0p0336_64__N00468",
+    "ark4_warm__KHk0p0336_64__N00771",
+    "ark4_warm__KHk0p0336_64__N01272",
+    "ark4_warm__KHk0p0336_64__N02099"
+   ],
+   "est_steps": 0,
+   "est_wall_s": 0.0,
+   "id": "ext_ark4_warm__KHk0p0336_64",
+   "kind": "extend",
+   "ncap": 4000,
+   "rule": "finer x1.4 (max 2) while a target is unreached at the fine end; coarser /1.3 (max 2) while the coarsest completed rung is below 1e-6 and no coarser rung broke",
+   "scheme": "ark4",
+   "variant": "warm"
+  },
+  {
+   "N": 900,
+   "case": "TGVL_64",
+   "est_steps": 900,
+   "est_wall_s": 477.0,
+   "id": "ark3_warm__TGVL_64__N00900",
+   "kind": "rung",
+   "scheme": "ark3",
+   "variant": "warm",
+   "why": "finest stored ARK3 warm N 746: scheme 1.05e-9 > 1e-9 (relative l2 7.5e-10 brackets); order 2.9 -> 1.0e-9 at N ~ 760, 5e-10 at N ~ 960"
+  },
+  {
+   "N": 1100,
+   "case": "TGVL_64",
+   "est_steps": 1100,
+   "est_wall_s": 583.0,
+   "id": "ark3_warm__TGVL_64__N01100",
+   "kind": "rung",
+   "scheme": "ark3",
+   "variant": "warm",
+   "why": "finest stored ARK3 warm N 746: scheme 1.05e-9 > 1e-9 (relative l2 7.5e-10 brackets); order 2.9 -> 1.0e-9 at N ~ 760, 5e-10 at N ~ 960"
+  },
+  {
+   "N": 44,
+   "case": "TGVL_64",
+   "est_steps": 44,
+   "est_wall_s": 13.64,
+   "id": "ark4_warm__TGVL_64__N00044",
+   "kind": "rung",
+   "scheme": "ark4",
+   "variant": "warm",
+   "why": "coarsest completed ARK4 warm N 50 is already 3.3e-7 / 3.9e-7 < 1e-6 and N 40 broke: the band 41..49 is untested (1e-6 stability-bound unless one of them completes above 1e-6)"
+  },
+  {
+   "N": 47,
+   "case": "TGVL_64",
+   "est_steps": 47,
+   "est_wall_s": 14.57,
+   "id": "ark4_warm__TGVL_64__N00047",
+   "kind": "rung",
+   "scheme": "ark4",
+   "variant": "warm",
+   "why": "coarsest completed ARK4 warm N 50 is already 3.3e-7 / 3.9e-7 < 1e-6 and N 40 broke: the band 41..49 is untested (1e-6 stability-bound unless one of them completes above 1e-6)"
+  },
+  {
+   "N": 1150,
+   "case": "KHr_64",
+   "est_steps": 1150,
+   "est_wall_s": 736.0,
+   "id": "ark3_warm__KHr_64__N01150",
+   "kind": "rung",
+   "scheme": "ark3",
+   "variant": "warm",
+   "why": "finest stored ARK3 warm N 731: 4.3e-9 / 3.2e-9 > 1e-9; order 3.0 -> 1e-9 at N ~ 1190, 5e-10 at N ~ 1500"
+  },
+  {
+   "N": 1600,
+   "case": "KHr_64",
+   "est_steps": 1600,
+   "est_wall_s": 1024.0,
+   "id": "ark3_warm__KHr_64__N01600",
+   "kind": "rung",
+   "scheme": "ark3",
+   "variant": "warm",
+   "why": "finest stored ARK3 warm N 731: 4.3e-9 / 3.2e-9 > 1e-9; order 3.0 -> 1e-9 at N ~ 1190, 5e-10 at N ~ 1500"
+  },
+  {
+   "N": 55,
+   "case": "KHr_64",
+   "est_steps": 55,
+   "est_wall_s": 20.35,
+   "id": "ark4_warm__KHr_64__N00055",
+   "kind": "rung",
+   "scheme": "ark4",
+   "variant": "warm",
+   "why": "coarsest completed ARK4 warm N 65 is 6.2e-7 / 5.3e-7 < 1e-6 and N 50 was inadmissible: band 51..64 untested"
+  },
+  {
+   "N": 60,
+   "case": "KHr_64",
+   "est_steps": 60,
+   "est_wall_s": 22.2,
+   "id": "ark4_warm__KHr_64__N00060",
+   "kind": "rung",
+   "scheme": "ark4",
+   "variant": "warm",
+   "why": "coarsest completed ARK4 warm N 65 is 6.2e-7 / 5.3e-7 < 1e-6 and N 50 was inadmissible: band 51..64 untested"
+  },
+  {
+   "N": 300,
+   "case": "TGC_64",
+   "est_steps": 300,
+   "est_wall_s": 223.20000000000002,
+   "id": "ark4_cold__TGC_64__N00300",
+   "kind": "rung",
+   "scheme": "ark4",
+   "variant": "cold",
+   "why": "coarsest stored ARK4 cold N 663 is 2.3e-7 / 4.4e-7 < 1e-6 and nothing coarser was run (ARK3 is stable down to N 157); order 3.1 -> 1e-6 (scheme) at N ~ 410"
+  },
+  {
+   "N": 420,
+   "case": "TGC_64",
+   "est_steps": 420,
+   "est_wall_s": 312.48,
+   "id": "ark4_cold__TGC_64__N00420",
+   "kind": "rung",
+   "scheme": "ark4",
+   "variant": "cold",
+   "why": "coarsest stored ARK4 cold N 663 is 2.3e-7 / 4.4e-7 < 1e-6 and nothing coarser was run (ARK3 is stable down to N 157); order 3.1 -> 1e-6 (scheme) at N ~ 410"
+  }
+ ],
+ "variant_new": "warm"
+}

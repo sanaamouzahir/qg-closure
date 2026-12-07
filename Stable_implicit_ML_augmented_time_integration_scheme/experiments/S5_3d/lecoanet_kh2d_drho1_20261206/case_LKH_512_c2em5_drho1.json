@@ -1,0 +1,126 @@
+{
+ "general": {
+  "case_name": "LKH_512_c2em5_drho1",
+  "end_time": 8.0,
+  "save_path": "./results_lk",
+  "save_dt": 1.0
+ },
+ "restart": {
+  "is_restart": false,
+  "file_path": ""
+ },
+ "domain": {
+  "x": {
+   "cells": 512,
+   "range": [
+    0.0,
+    1.0
+   ]
+  },
+  "y": {
+   "cells": 1024,
+   "range": [
+    0.0,
+    2.0
+   ]
+  },
+  "z": {
+   "cells": 5,
+   "range": [
+    0.0,
+    0.0390625
+   ]
+  },
+  "decomposition": {
+   "split_x": 1,
+   "split_y": 1,
+   "split_z": 1
+  }
+ },
+ "boundary_conditions": {
+  "east": {
+   "type": "PERIODIC"
+  },
+  "west": {
+   "type": "PERIODIC"
+  },
+  "north": {
+   "type": "PERIODIC"
+  },
+  "south": {
+   "type": "PERIODIC"
+  },
+  "top": {
+   "type": "PERIODIC"
+  },
+  "bottom": {
+   "type": "PERIODIC"
+  }
+ },
+ "initial_condition": {
+  "rho": "lambda x, y, z: 1.0 + 1.0*(0.5*(jnp.tanh((y - 0.5)/0.05) - jnp.tanh((y - 1.5)/0.05)))",
+  "u": "lambda x, y, z: 1.0*(jnp.tanh((y - 0.5)/0.05) - jnp.tanh((y - 1.5)/0.05) - 1.0)",
+  "v": "lambda x, y, z: 0.01*jnp.sin(2.0*jnp.pi*x)*(jnp.exp(-(y - 0.5)**2/0.2**2) + jnp.exp(-(y - 1.5)**2/0.2**2))",
+  "w": 0.0,
+  "p": 10.0
+ },
+ "material_properties": {
+  "equation_of_state": {
+   "model": "IdealGas",
+   "specific_heat_ratio": 1.6666666666666667,
+   "specific_gas_constant": 1.0
+  },
+  "transport": {
+   "dynamic_viscosity": {
+    "model": "CUSTOM",
+    "value": "lambda T: 2e-05 + 0.0*T"
+   },
+   "bulk_viscosity": 0.0,
+   "thermal_conductivity": {
+    "model": "CUSTOM",
+    "value": "lambda T: 2e-05 + 0.0*T"
+   }
+  }
+ },
+ "nondimensionalization_parameters": {
+  "density_reference": 1.0,
+  "length_reference": 1.0,
+  "velocity_reference": 1.0,
+  "temperature_reference": 1.0
+ },
+ "output": {
+  "primitives": [
+   "density",
+   "velocity",
+   "pressure",
+   "temperature"
+  ]
+ },
+ "lk": {
+  "N": 512,
+  "chi": 2e-05,
+  "nu": 2e-05,
+  "nu_dye": 2e-05,
+  "transport": "mu = nu rho, K = chi rho (lk_patch)",
+  "paper": {
+   "arxiv": "1509.03630",
+   "doi": "10.1093/mnras/stv2564",
+   "journal": "MNRAS 455, 4274 (2016)",
+   "a": 0.05,
+   "sigma": 0.2,
+   "u_flow": 1.0,
+   "P0": 10.0,
+   "A": 0.01,
+   "z1": 0.5,
+   "z2": 1.5,
+   "gamma": 1.6666666666666667,
+   "R": 1.0,
+   "Lx": 1.0,
+   "Ly": 2.0,
+   "drho": 1.0,
+   "Re": 100000.0
+  },
+  "drho": 1.0,
+  "case": "Lecoanet et al. 2016 Fig. 8: drho/rho0 = 1, Re 1e5"
+ }
+}
