@@ -46,7 +46,8 @@ CKPT_S = 900.0
 LAM_EVERY = 2000
 NPROC_MAX = 9
 CARD_FRAC = 0.90                 # 10 % headroom (order 6 Dec)
-MEM_MARGIN = 1.10
+MEM_MARGIN = 2.0                 # job 32017670: 1.1 x peak + 512 MiB OOM-thrashed (BFC: 2.21 GiB allocation refused at the cap)
+MEM_PAD_MIB = 1024.0
 STOP = {"flag": False}
 METRIC_FILES = ("integrators/scheme/hermlocked_rec.py", "experiments/S5_3d/hermlocked/hl_tables.py")
 STEP_KEYS = ("t", "h", "npass", "passes_step", "substep_fallback", "fallback_reason", "stop", "status", "kind", "q",
@@ -574,7 +575,7 @@ def child_herm(a, cid, x, d):
     os.makedirs(seg, exist_ok=True)
     wjson(os.path.join(seg, "start.json"), dict(t0=t0, k0=k0, resumed=resumed, job=os.environ.get("SLURM_JOB_ID"),
                                                 restart=os.environ.get("SLURM_RESTART_COUNT"), live=live))
-    steps_f = open(os.path.join(seg, "steps.jsonl"), "a")
+    steps_f = open(os.path.join(seg, "steps.jsonl"), "a", buffering=1)      # line-buffered: progress visible
     series = os.path.join(d, "series.jsonl")
     box = dict(q=U[5:] if dye else None, u=U[:5], f=None, t=t0, last_ck=t0, n=0, w0=time.time())
     if not resumed:
@@ -740,7 +741,7 @@ def est_s(sc, t):
 
 def pool(a):
     """the work queue: every task of the part not yet done; priority = the part's case order (C0 first), within a case
-    longest first; each task's memory fraction = MEM_MARGIN x its case's smoke peak / card + 512 MiB; launch while the
+    longest first; each task's memory fraction = MEM_MARGIN x its case's smoke peak / card + MEM_PAD_MIB; launch while the
     fractions sum <= CARD_FRAC and <= NPROC_MAX processes; the first case's tasks are always launched first (never
     starved: nothing else starts while one of them waits for memory).  TERM -> children TERM -> rc 75 (requeue)."""
     if not (rjson(os.path.join(a.out, "done", "phase_smoke_%s.json" % a.part), {}) or {}).get("ok"):
@@ -776,7 +777,7 @@ def pool(a):
         used = sum(fr for _, fr, _ in running.values())
         for t in list(todo):
             cid = tparse(t)[1]
-            fr = min(CARD_FRAC, MEM_MARGIN * float(sc[cid]["peak_bytes"] or 0) / (card * 2 ** 20) + 512.0 / card)
+            fr = min(CARD_FRAC, MEM_MARGIN * float(sc[cid]["peak_bytes"] or 0) / (card * 2 ** 20) + MEM_PAD_MIB / card)
             if len(running) >= NPROC_MAX:
                 break
             if used + fr > CARD_FRAC:

@@ -90,7 +90,7 @@ def resume_2d():
     a.out, a.part = o, "2d"
     os.environ["PA_TEST_NSCALE"] = "0.25"
     r = R.resume_test(a)
-    check("resume_2d", r.get("ok"), **r)
+    check("resume_2d", r.get("ok"), result=r)
 
 
 def pool_2d():
