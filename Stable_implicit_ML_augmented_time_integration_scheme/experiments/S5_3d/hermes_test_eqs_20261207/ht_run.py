@@ -18,7 +18,10 @@ IN MEMORY in this process before pa_run.main is called (the j4_snet_entry patter
              (float32 network on both sides), else AssertionError (the run fails loudly).
 RUN layout: one pa RUN per arm: <RUN>/arm_<ARM>/ (pa's runs/<case>/rung<i>/...), inputs shared (scaled.json, options).
     python ht_run.py child --arm HERM|N2C|N2W --ckpt-dir DIR [--check] --out RUN/arm_X --task herm:<case>:<rung>
-    python ht_run.py time  --ckpt-dir DIR --out DIR                       (fire timing alone on the card, both arms)"""
+    python ht_run.py time  --ckpt-dir DIR --out DIR                       (fire timing alone on the card, both arms)
+    python ht_run.py plain --out RUN --task herm:<case>:<rung>            (pa_run child, families bound only: identity ref)
+    python ht_run.py ref   --out RUN --task ref:<case>:h|h2                (references of the K / R / U cases)
+Families K / R / U (ht_spec / ht_fam) are bound in every subcommand before pa_run runs; pa cases are unchanged."""
 import argparse
 import csv
 import json
@@ -189,6 +192,8 @@ def child(argv):
     a = p.parse_args(argv)
     if a.arm != "HERM":
         H.load(os.path.join(a.ckpt_dir, "%s_params_final.pkl" % H.ARMS[a.arm]["name"]), a.arm)   # guard first (exit 2)
+    import ht_fam as F
+    F.bind(a.task, a.out)                     # the K / R / U families (pa cases delegated unchanged)
     R = bind(a.arm, a.ckpt_dir, a.check)
     d = R.tdir(a.out, a.task)
     rc = R.main(["child", "--out", a.out, "--task", a.task])
@@ -199,10 +204,44 @@ def child(argv):
     info = dict(arm=a.arm, rc=rc, task=a.task, exit_rule="ON", mode=(MODE if a.arm != "HERM" else None),
                 gate=(GATE if a.arm != "HERM" else None), layout=STATE.get("layout"),
                 ckpt=(H.ARMS[a.arm] if a.arm != "HERM" else None), fires=(corr.cnt if corr else None),
-                check=(corr.chk if corr else None), n_pass_rows=len(STATE["rec"].rows), utc=time.strftime("%FT%TZ", time.gmtime()))
+                check=(corr.chk if corr else None), n_pass_rows=len(STATE["rec"].rows), family=F.summary(),
+                utc=time.strftime("%FT%TZ", time.gmtime()))
     with open(os.path.join(sd, "ht_arm.json"), "w") as fh:
         json.dump(info, fh, indent=1, default=str)
     say("child %s %s rc %s fires %s" % (a.arm, a.task, rc, info["fires"]))
+    return rc
+
+
+def plain_cmd(argv):
+    """pa_run's child with ONLY the families bound (no recorder, no scheme binding): the HERM identity reference for a
+    K / R / U task and for C0 (its rung 4 exists only with ht_spec bound; rungs 0..3 are pa's)"""
+    p = argparse.ArgumentParser(allow_abbrev=False)
+    p.add_argument("--out", required=True)
+    p.add_argument("--task", required=True)
+    a = p.parse_args(argv)
+    import ht_fam as F
+    R = F.bind(a.task, a.out)
+    rc = R.main(["child", "--out", a.out, "--task", a.task])
+    say("plain %s rc %s family %s" % (a.task, rc, F.summary()))
+    return rc
+
+
+def ref_cmd(argv):
+    """the reference legs of a K / R / U case through pa_run.child_ref (SSP-RK3 h = min(dt_finest / 4,
+    0.8 sqrt(3) / lambda_max(J(u0))) on the 0.1 grid, + the h/2 leg) with the families bound; C0's reference is REUSED
+    from the campaign (refused here)"""
+    p = argparse.ArgumentParser(allow_abbrev=False)
+    p.add_argument("--out", required=True)
+    p.add_argument("--task", required=True)
+    a = p.parse_args(argv)
+    k, cid, leg = a.task.split(":")
+    import ht_spec as HS
+    if k != "ref" or not HS.is_new(cid):
+        raise SystemExit("ht_run ref: %s is not a reference task of a new family (C0's is reused)" % a.task)
+    import ht_fam as F
+    R = F.bind(a.task, a.out)
+    rc = R.main(["child", "--out", a.out, "--task", a.task])
+    say("ref %s rc %s" % (a.task, rc))
     return rc
 
 
@@ -240,6 +279,8 @@ def ftime_cmd(argv):
     p.add_argument("--out", required=True)
     a = p.parse_args(argv)
     import pa_run as R          # first: its import puts lecoanet_kh2d (lk_ctx) on sys.path (job 32110605: ModuleNotFoundError)
+    import ht_fam as F
+    F.bind(None, a.run, a.case)  # the K / R / U families (pa cases unchanged)
     import lk_ctx as LC
     LC.enable_x64()
     import jax
@@ -272,7 +313,9 @@ def ftime_cmd(argv):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    cmds = dict(child=child, time=time_cmd, ftime=ftime_cmd)
+    import ht_spec as HS
+    HS.trace_imports()
+    cmds = dict(child=child, time=time_cmd, ftime=ftime_cmd, plain=plain_cmd, ref=ref_cmd)
     if not argv or argv[0] not in cmds:
         raise SystemExit("ht_run: %s" % " | ".join(cmds))
     return cmds[argv[0]](argv[1:])
