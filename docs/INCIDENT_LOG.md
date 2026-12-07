@@ -2149,3 +2149,9 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Root cause: ht_smoke.slurm sourced `nn2_inloop1/round2/il2_env.sh` without the two exports pa_job.slurm sets before it (IL2_ROOT, IL_DATA_ROOT). The slurm environment block was written by hand, not copied; laptop tests cannot source il2_env.sh.
 - Action: the block is now pa_job.slurm's line for line (exports, unsets, RCS_NO_POOL, trace_pool --fail), checked by a diff of the two blocks; commit 782ab927, guarded deploy, resubmitted as 32110605 (fresh RUN smoke_2). smoke_1 kept.
 - Standing rule: a new slurm that reuses an existing job's environment copies that job's block verbatim and diffs it against the source before submit.
+
+## 2026-12-07 — HERMES test smoke 32110605: the f-timing (price per fire) step failed, ModuleNotFoundError lk_ctx
+- Symptom: `ht_run.py ftime` rc 1 for C0 and A1 (`import lk_ctx` → ModuleNotFoundError); the rest of the smoke continued (unit tests ALL OK, fire-alone timing written).
+- Root cause: ftime_cmd imported lk_ctx BEFORE pa_run; pa_run's import is what puts experiments/S5_3d/lecoanet_kh2d on sys.path. The child path imports pa_run first, so it was unaffected. The laptop test covered the child, not ftime.
+- Action: ftime_cmd imports pa_run first (laptop: ftime C0 now runs, 0.09 f per fire on the CPU, not a price); ht_ftime.slurm (ftime only, ht_smoke's environment byte for byte, diff-checked) re-runs ONLY that measurement after the smoke ends.
+- Standing rule: every subcommand of a job entry point is run once on the laptop through its real arguments before deploy, not only the main child.

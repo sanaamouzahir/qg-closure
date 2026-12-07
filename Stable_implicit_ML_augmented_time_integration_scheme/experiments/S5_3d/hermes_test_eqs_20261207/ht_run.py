@@ -239,10 +239,10 @@ def ftime_cmd(argv):
     p.add_argument("--case", required=True)
     p.add_argument("--out", required=True)
     a = p.parse_args(argv)
+    import pa_run as R          # first: its import puts lecoanet_kh2d (lk_ctx) on sys.path (job 32110605: ModuleNotFoundError)
     import lk_ctx as LC
     LC.enable_x64()
     import jax
-    import pa_run as R
     import pa_ctx as X
     coef, nu = R.scaled(a.run, a.case)
     cx = X.make_ctx(a.case, coef, n_scale=R.N_SCALE)
