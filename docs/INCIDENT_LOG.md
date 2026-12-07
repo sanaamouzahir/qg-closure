@@ -2155,3 +2155,9 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Root cause: ftime_cmd imported lk_ctx BEFORE pa_run; pa_run's import is what puts experiments/S5_3d/lecoanet_kh2d on sys.path. The child path imports pa_run first, so it was unaffected. The laptop test covered the child, not ftime.
 - Action: ftime_cmd imports pa_run first (laptop: ftime C0 now runs, 0.09 f per fire on the CPU, not a price); ht_ftime.slurm (ftime only, ht_smoke's environment byte for byte, diff-checked) re-runs ONLY that measurement after the smoke ends.
 - Standing rule: every subcommand of a job entry point is run once on the laptop through its real arguments before deploy, not only the main child.
+
+## 2026-12-07 — HERMES test job-2 smoke 32142180 stopped at the code-list check (32 files absent from the deployed tree)
+- Symptom: exit 2 after 4 s, `== STOP: code list`; sha256sum found no file for 32 entries (experiments/E6_scheme_ml_free, E12/E15/E16/E17/E26/E27/E31, cost_step_count_run_stats, krylov_builtin_vs_own, X3_numerics_lane ...).
+- Root cause: ht_code_files.txt was built from laptop import dumps, where those lanes' code sits in the worktree. In the deployed s5_trees they are absent; at run time they are imported from the ladder overlay ($S5_EXPERIMENTS = inloop1/run_1/ladder/exp, set by il2_env.sh). The laptop test checked that every listed file exists in the WORKTREE, not in a deployed tree.
+- Action: those 32 moved to ht_overlay_files.txt, sha256-recorded under $S5_EXPERIMENTS after the environment is sourced (STOP if any is missing); both lists dry-checked against the real deployed tree and overlay on ORCD (sha256sum only, login node) before the re-smoke. The job-1 smoke 32142179 (same list, PENDING, never started) was cancelled as a broken copy.
+- Standing rule: a job's code list is checked against the DEPLOYED tree (sha256sum dry check on ORCD) before submit, not against the laptop worktree.

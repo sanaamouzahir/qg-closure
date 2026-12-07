@@ -60,6 +60,7 @@ unset IL_FAULT_LOG IL_FAULT_EVERY
 unset HT_TRACE_IMPORTS HT_POOL_POLL_S
 echo "ht tree $HT_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} $TAG S5_SOLVE_TOL=${S5_SOLVE_TOL:-unset} $(date)" >> $RUN/log/provenance.txt
 $PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --maxdepth 3 || { echo "== STOP: pool"; exit 2; }
+( cd $S5_EXPERIMENTS && sha256sum $(grep -v "^#" $K/ht_overlay_files.txt) ) > $RUN/OVERLAY_SHA256_ht_${SLURM_JOB_ID:-x}.txt || { echo "== STOP: overlay code list ($S5_EXPERIMENTS)"; exit 2; }
 nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee $RUN/log/gpu_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt
 XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.05 $PY -B $PAK/pa_gpu_smoke.py || { echo "== STOP: GPU smoke"; exit 3; }
 cd $S5_CODE_ROOT
