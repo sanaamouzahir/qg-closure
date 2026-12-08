@@ -414,6 +414,78 @@ def u_xcheck(a, np, R, tt, d_h2=None):
                       "(passive, not fed back): same flow equations")
 
 
+def _ref_at(np, d_leg, tau, tau_end, nl_tag):
+    """the href leg's state at EXACTLY tau: its branch state (ht_branch), or its own end state when tau = tau_end"""
+    import ht_branch as HB
+    if abs(tau - tau_end) <= 1e-12 * max(1.0, tau_end):
+        X, t = _load(np, d_leg, tau_end, False)
+        return X, ("end state (t 8 exact)" if X is not None else None)
+    rec = HB.index(d_leg).get(repr(float(tau)))
+    if rec is None:
+        return None, None
+    return np.load(os.path.join(d_leg, "branch", rec["file"]))[:5], "branch h_b %.3e from tau %.6g (%s passes)" % (
+        rec["h_branch"], rec["t_from"], rec.get("passes"))
+
+
+def errors_kw(a, np, cid, rows, checks):
+    """K windowed (coordinator ruling 7 Dec): every test-rung save is compared with the reference (h/2 leg) AT THE RUNG'S
+    ACTUAL SAVED TIME (|dt| <= 1e-12): the href branch state at that tau (ht_branch), t = 8 = both end states; the
+    Richardson floor from the h and h/2 states at that same tau; no nominal-time rows"""
+    rg = HS.k_rungs(cid)
+    nl = HS.n_ladder("K")
+    t0 = HS.k_t0(cid)
+    tau_end = HS.T_END - t0
+    per, _ = HS.k_save_taus(cid)
+    dh2, dh = tdir(a.run, "HREF", "href:%s:h2" % cid), tdir(a.run, "HREF", "href:%s:h" % cid)
+    floors = {}
+
+    def floor_at(tau):
+        k = repr(float(tau))
+        if k not in floors:
+            R, src2 = _ref_at(np, dh2, tau, tau_end, None)
+            H, src1 = _ref_at(np, dh, tau, tau_end, None)
+            if R is None or H is None:
+                floors[k] = (None, None, None, (src2, src1))
+            else:
+                nr = float(np.linalg.norm(R))
+                e = float(np.linalg.norm(H - R)) / nr
+                floors[k] = (R, nr, e, (src2, src1))
+        return floors[k]
+    for j, x in enumerate((2.0, 4.0, 6.0, 8.0)):
+        for arm in HS.ARMS:
+            for i in range(nl):
+                tau = per[i][j] if j < 3 else tau_end
+                R, nr, e_ref, src = floor_at(tau)
+                d = tdir(a.run, arm, "herm:%s:%d" % (cid, i))
+                X, _ = _load(np, d, x - t0 if j < 3 else tau_end, False)
+                row = dict(case=cid, t=x, t_saved=t0 + tau, t_offset=t0 + tau - x, arm=arm, rung=i,
+                           rung_N_or_cfl=rg[i][0], dt=rg[i][1], exit_rule="ON", source="new",
+                           ref_at="h/2 leg at the rung's actual saved time: %s" % (src[0],), note=HREF_HEADERS[a.job])
+                if R is None:
+                    row["note"] = "reference at the actual saved time missing (%s); %s" % (src, HREF_HEADERS[a.job])
+                elif X is None:
+                    row["note"] = "state missing (%s); %s" % ("failed" if os.path.isfile(os.path.join(d, "fail.json"))
+                                                              else "not reached", HREF_HEADERS[a.job])
+                else:
+                    row.update(rel_l2=float(np.linalg.norm(X - R)) / nr, floor=HREF_FLOOR_FAC * e_ref)
+                rows.append(row)
+        # the check at this save time: floor (at N1810's actual time) x 10 <= the HERM N1810 error there
+        tau = per[nl - 1][j] if j < 3 else tau_end
+        R, nr, e_ref, src = floor_at(tau)
+        F, _ = _load(np, tdir(a.run, "HERM", "herm:%s:%d" % (cid, nl - 1)), x - t0 if j < 3 else tau_end, False)
+        e_fin = None if (F is None or R is None) else float(np.linalg.norm(F - R)) / nr
+        p = observed_order(e_fin, e_ref) if e_ref is not None else None
+        floor = None if e_ref is None else HREF_FLOOR_FAC * e_ref
+        rows.append(dict(case=cid, t=x, t_saved=t0 + tau, t_offset=t0 + tau - x, arm="HREF", rung="h_vs_h2",
+                         rung_N_or_cfl="href_h", dt=rg[nl][1], rel_l2=e_ref, floor=floor,
+                         observed_order=("n/a" if p is None else p), exit_rule="ON", source="HERM self-reference",
+                         ref_at="h and h/2 at the N1810 save time: %s | %s" % src, note=HREF_HEADERS[a.job]))
+        ok = None if (e_fin is None or floor is None) else bool(floor * HREF_MARGIN <= e_fin)
+        checks.append(dict(case=cid, coef=HS.coef_of(cid), t=x, t_saved=t0 + tau, floor=floor, err_N1810_HERM=e_fin,
+                           margin=HREF_MARGIN, ok=ok, flag=(ok is False), observed_order=("n/a" if p is None else p),
+                           note=None if ok is not None else "N1810 or reference state missing: n/a"))
+
+
 def errors_href(a, np, cid, rows, checks):
     """K / U: the h/2 HERM self-reference is the reference; per save time ||u_h - u_h2|| / ||u_h2||, the Richardson floor
     (32/31) of it, the observed order from (N1810, h, h2) where all three exist, every arm / rung vs h2, and the
@@ -427,6 +499,8 @@ def errors_href(a, np, cid, rows, checks):
     dh2, dh = tdir(a.run, "HREF", "href:%s:h2" % cid), tdir(a.run, "HREF", "href:%s:h" % cid)
     if a.smoke and SMOKE_HREF.get(a.job, (None,))[0] != cid:
         return                                                   # smoke: only the case carrying the href pair
+    if kw and not a.smoke:
+        return errors_kw(a, np, cid, rows, checks)
     times = [None] if a.smoke else [2.0, 4.0, 6.0, 8.0]
     for j, tt in enumerate(times):
         tn = None if tt is None else tt - t0
@@ -527,8 +601,8 @@ def errors(a):
                            "HERM N1810 error, else flagged" % HREF_MARGIN) if k else "(8/7) ||u_h - u_h2|| (RK3 order 3)",
                checks=checks, flagged=flagged, n_rows=len(rows))
     wjson(os.path.join(a.run, "report", "errors_%s.json" % tag), dict(hdr, rows=rows))
-    cols = ["case", "t", "arm", "rung", "rung_N_or_cfl", "dt", "rel_l2", "floor", "observed_order", "t_saved", "t_offset",
-            "t_offset_href_h2", "exit_rule", "source", "note"]
+    cols = ["case", "t", "t_saved", "t_offset", "arm", "rung", "rung_N_or_cfl", "dt", "rel_l2", "floor", "observed_order",
+            "ref_at", "exit_rule", "source", "note"]
     with open(os.path.join(a.run, "report", "errors_%s.csv" % tag), "w", newline="") as fh:
         fh.write("# %s\n" % hdr["header"])
         w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")

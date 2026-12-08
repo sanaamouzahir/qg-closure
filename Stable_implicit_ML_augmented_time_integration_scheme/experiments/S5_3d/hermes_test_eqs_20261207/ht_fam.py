@@ -285,8 +285,11 @@ def bind(task=None, out=None, cid=None):
 
     def make_ctx(c, coef, u=None, t=0.0, h=None, flux_d=None, n_scale=1.0):
         if HS.is_new(c):
-            return build(c, coef, u=u, t=t, h=h, flux_d=flux_d, n_scale=n_scale)
-        return mk0(c, coef, u=u, t=t, h=h, flux_d=flux_d, n_scale=n_scale)
+            cx_ = build(c, coef, u=u, t=t, h=h, flux_d=flux_d, n_scale=n_scale)
+        else:
+            cx_ = mk0(c, coef, u=u, t=t, h=h, flux_d=flux_d, n_scale=n_scale)
+        STATE["cx_obj"] = cx_                             # the branch scheme (ht_branch) is built on the same context
+        return cx_
     X.make_ctx = make_ctx
 
     def ic_check(np, cx):
@@ -322,6 +325,31 @@ def bind(task=None, out=None, cid=None):
         n = HS.ck_every(dt)
         STATE["ck_every"] = n
         tsv = list(HS.T_SAVE[HS.fam_of(cid)])
+        ss0 = R.save_state
+        t0a = float(STATE.get("t0_abs") or 0.0)
+
+        def save_state(np, d, t, U):                      # + the EXACT time of the saved state (its own sidecar json)
+            r = ss0(np, d, t, U)
+            kk = int(round(float(t) / dt))
+            p_ = os.path.join(d, "state_t%s.json" % (("%g" % t).replace(".", "p")))
+            R.wjson(p_, dict(t_tag=float(t), k=kk, dt=dt, tau_exact=kk * dt, t_exact=t0a + kk * dt, t0_abs=t0a,
+                             clock="tau = t - t0" if t0a else "t", rule="pa_run.on_grid: the step nearest to the tag"))
+            return r
+        R.save_state = save_state
+        # the HERM self-reference legs: BRANCH states at every distinct actual save time of the test rungs (K windowed)
+        btaus = None
+        if os.environ.get("HT_BRANCH_TIMES"):             # laptop tests only: any task, explicit taus
+            if os.environ.get("SLURM_JOB_ID"):
+                raise SystemExit("ht_fam: HT_BRANCH_TIMES is a laptop-test switch; refused inside Slurm")
+            btaus = [float(v) for v in os.environ["HT_BRANCH_TIMES"].split(",") if v]
+        elif HS.fam_of(cid) == "K" and STATE.get("k_start", "window") == "window" and int(x) >= HS.n_ladder("K"):
+            btaus = HS.k_save_taus(cid)[1]
+            if os.environ.get("PA_SMOKE_JOB") and float(R.T_END) < btaus[0]:
+                btaus = [0.37 * float(R.T_END), 0.71 * float(R.T_END)]   # smoke: two branch steps inside its short span
+        if btaus and out:
+            import ht_branch as HB
+            HB.install(R, lambda: STATE["cx_obj"], R.tdir(out, task), btaus, t0a)
+            STATE["branch_taus"] = len(btaus)
 
         def save_ckpt(np, d, U, t, kk, meta):
             on_save = any(abs(float(t) - s_) < 0.5 * dt for s_ in tsv)

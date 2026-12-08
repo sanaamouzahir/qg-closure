@@ -300,6 +300,65 @@ def kwin(a):
                        float(cx.S.h_rk3), st["h_rk3"], cx.flux_d, rec["base"])) else 1
 
 
+def kwerr(a):
+    """the K errors phase (ht_pool.errors, the REAL writer) on a synthetic RUN laid out exactly as the children write it:
+    every state = 1 + (its ACTUAL saved tau) (rungs saved at their nearest step; href h/2 branch states at every actual tau
+    via ht_branch's index; h = h/2 + 1e-9): exact-time pairing gives rel L2 = 0 on every row, a nominal-time pairing
+    would not; every row's t_saved = t0 + the rung's actual tau; no row at a nominal t without its actual time"""
+    import types
+    import numpy as np
+    import ht_spec as HS
+    import ht_pool as HP
+    cid = "K0p048"
+    run = a.out
+    t0 = HS.k_t0(cid)
+    tau_end = HS.T_END - t0
+    per, taus = HS.k_save_taus(cid)
+    nl = HS.n_ladder("K")
+    sh = (5, 2, 2, 2)
+    for arm in HS.ARMS + ("HREF",):
+        d0 = HP.arm_run(run, arm)
+        os.makedirs(d0, exist_ok=True)
+        json.dump({cid: dict(k_start="window")}, open(os.path.join(d0, "scaled.json"), "w"))
+    for arm in HS.ARMS:
+        for i in range(nl):
+            d = HP.tdir(run, arm, "herm:%s:%d" % (cid, i))
+            os.makedirs(d, exist_ok=True)
+            for j, x in enumerate((2.0, 4.0, 6.0)):
+                np.save(os.path.join(d, "state_t%s.npy" % (("%g" % (x - t0)).replace(".", "p"))),
+                        np.full(sh, 1.0 + per[i][j]))
+            np.save(os.path.join(d, "state_t%s.npy" % (("%g" % tau_end).replace(".", "p"))), np.full(sh, 1.0 + tau_end))
+    for leg, eps in (("h2", 0.0), ("h", 1e-9)):
+        d = HP.tdir(run, "HREF", "href:%s:%s" % (cid, leg))
+        os.makedirs(os.path.join(d, "branch"), exist_ok=True)
+        np.save(os.path.join(d, "state_t%s.npy" % (("%g" % tau_end).replace(".", "p"))), np.full(sh, 1.0 + tau_end + eps))
+        with open(os.path.join(d, "branch", "branch_index.jsonl"), "w") as fh:
+            for tau in taus:
+                fn = "state_tau%s.npy" % repr(float(tau)).replace(".", "p")
+                np.save(os.path.join(d, "branch", fn), np.full(sh, 1.0 + tau + eps))
+                fh.write(json.dumps(dict(tau=tau, tau_key=repr(float(tau)), ok=True, file=fn, h_branch=1e-5,
+                                         t_from=tau - 1e-5, passes=3)) + chr(10))
+    HP.errors(types.SimpleNamespace(run=run, job=2, smoke=False, c0_run=None, u_xcheck=None))
+    rep = json.load(open(os.path.join(run, "report", "errors_job2.json")))
+    rows = [r for r in rep["rows"] if r.get("case") == cid]
+    test = [r for r in rows if r.get("arm") in HS.ARMS]
+    allok = ok("K errors: one row per arm x rung x t", len(test) == 3 * nl * 4, "%d rows" % len(test))
+    bad_t = [r for r in test if r["t"] < 8 and abs(r["t_saved"] - (t0 + per[r["rung"]][[2.0, 4.0, 6.0].index(r["t"])]))
+             > 1e-12]
+    allok &= ok("K errors: every row at the rung's ACTUAL saved time", not bad_t, "%d off" % len(bad_t))
+    nz = [r for r in test if r.get("rel_l2") is None or r["rel_l2"] > 1e-15]
+    allok &= ok("K errors: exact-time pairing (synthetic states 1 + tau: rel L2 0 on every row)", not nz,
+                "%d rows nonzero / missing, e.g. %s" % (len(nz), nz[:1]))
+    nominal = [r for r in rows if r.get("t") not in (None, 8.0) and r.get("t_saved") is None]
+    allok &= ok("K errors: no nominal-time rows", not nominal, "%d" % len(nominal))
+    fl = [r for r in rows if r.get("rung") == "h_vs_h2"]
+    allok &= ok("K errors: floor from h and h/2 at the same tau (= 32/31 x 1e-9 / (1 + tau))",
+                len(fl) == 4 and all(abs(r["floor"] - 32 / 31 * 1e-9 / (1 + (r["t_saved"] - t0))) < 1e-15 for r in fl),
+                "%s" % [(round(r["t_saved"], 6), r["floor"]) for r in fl])
+    print("KWERR", "ALL OK" if allok else "FAILED", flush=True)
+    return 0 if allok else 1
+
+
 def resume(a):
     """self-requeue check through the REAL writer (pa_run's resume_test pattern): ht_run child of TASK in a fresh RUN
     (scaled.json + options copied from --src), SIGTERM once its rolling checkpoint reached --kill-at -> rc 75 -> rerun
@@ -344,6 +403,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("unit")
+    ke = sp.add_parser("kwerr")
+    ke.add_argument("--out", required=True)
     kw = sp.add_parser("kwin")
     kw.add_argument("--case", required=True)
     kw.add_argument("--no-spos", action="store_true")
@@ -371,6 +432,8 @@ def main(argv=None):
         return resume(a)
     if a.cmd == "kwin":
         return kwin(a)
+    if a.cmd == "kwerr":
+        return kwerr(a)
     return build(a) if a.cmd == "build" else cmp(a)
 
 

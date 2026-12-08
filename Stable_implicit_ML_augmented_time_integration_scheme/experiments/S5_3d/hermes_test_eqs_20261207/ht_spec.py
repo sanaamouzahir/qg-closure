@@ -391,3 +391,16 @@ def k_divisible(cid, i, slack=0.05, tol=1e-9):
 # the record's f / J f fingerprint by 5.6e-3 (> 1e-12): its f cannot be reproduced exactly here.  HT_K_INCLUDE_KHR=1
 # puts it back (the child would still STOP on the fingerprint unless its stock state is supplied).
 K_IDS_JOB2 = tuple(c for c in K_IDS if c != "K0p003" or os.environ.get("HT_K_INCLUDE_KHR") == "1")
+
+
+def k_save_taus(cid, n=None):
+    """the ACTUAL save times (run clock tau = t - t0) of the K test rungs at t 2, 4, 6: {rung: [tau_2, tau_4, tau_6]}
+    (tau = k dt, k = round((x - t0) / dt): pa_run.on_grid's nearest step) and the distinct taus (the href branch times)"""
+    t0 = k_t0(cid)
+    rg = k_rungs(cid)
+    per = {}
+    for i in range(len(KH_LADDER) if n is None else n):
+        dt = rg[i][1]
+        per[i] = [int(round((x - t0) / dt)) * dt for x in (2.0, 4.0, 6.0)]
+    taus = sorted({t for v in per.values() for t in v})
+    return per, taus

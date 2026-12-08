@@ -113,6 +113,10 @@ def main(argv=None):
                      status=e.get("status"), exit_rule=e.get("exit_rule"))
             r["ok"] = bool(r["rc"] == 0 and r["ic_max"] <= 1e-12 and not r["fail"] and
                            (arm == "REF" or (r["status"] in ("ok", "ok_halved") and r["exit_rule"] == "ON")))
+            if arm == "HREF" and HS.fam_of(cid) == "K":     # the branch steps of the self-reference legs (K windowed)
+                import ht_branch as HB
+                r["branches_ok"] = len(HB.index(d))
+                r["ok"] = bool(r["ok"] and r["branches_ok"] >= 2)
             ok_all &= r["ok"]
             refs.append(r)
             continue
