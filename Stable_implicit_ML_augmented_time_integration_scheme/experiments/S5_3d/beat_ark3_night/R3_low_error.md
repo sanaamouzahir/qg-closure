@@ -132,7 +132,6 @@ Rule (spec): N* = smallest ARK3 N with ε_ARK3(T) ≤ ε_ours, and N* − 1 meas
 
 | case | window | arm | our N | ε ours | ARK3 N*pred | runs |
 |---|---|---|---|---|---|---|
-<<<<<<< HEAD
 | KH | 400 | A1 | 16 | 3.958e-08 | 80 | 78–82 |
 | KH | 400 | A1 | 20 | 6.781e-08 | 67 | 65–69 |
 | KH | 400 | A1 | 32 | 4.299e-08 | 78 | 76–80 |
@@ -161,7 +160,6 @@ Rule (spec): N* = smallest ARK3 N with ε_ARK3(T) ≤ ε_ours, and N* − 1 meas
 | TGV | 400 | A2 | 40 | 1.844e-09 | 111 | 109–113 |
 | TGV | 400 | A2 | 80 | 4.226e-10 | 188 | 186–190 |
 | TGV | 400 | A2 | 160 | 1.306e-10 | 287 | 285–289 |
-=======
 | KH | 400 | A1 | 16 | 3.958e-08 | 80 | 78�82 |
 | KH | 400 | A1 | 20 | 6.781e-08 | 67 | 65�69 |
 | KH | 400 | A1 | 32 | 4.299e-08 | 78 | 76�80 |
@@ -190,7 +188,6 @@ Rule (spec): N* = smallest ARK3 N with ε_ARK3(T) ≤ ε_ours, and N* − 1 meas
 | TGV | 400 | A2 | 40 | 1.844e-09 | 111 | 109�113 |
 | TGV | 400 | A2 | 80 | 4.226e-10 | 188 | 186�190 |
 | TGV | 400 | A2 | 160 | 1.306e-10 | 287 | 285�289 |
->>>>>>> origin/hermes-test-1d-20261207
 | TGV | 2000 | A1 | 200/160/130/100/80 | pending (27843588 part C) | ⌈2000·h_RK3 / (ε/1.39)^(1/3.038)⌉ + 1 (e.g. ε 5e-8 → 230, 2e-8 → 311, 1e-8 → 391) | N*pred ± 2 |
 | KH, TGV | 2000 | A2 | — | not run by 27843588 | the campaign must run A2 at window 2000 first; same rule (KH: 2.23·Δt^2.970) | N*pred ± 2 |
 
