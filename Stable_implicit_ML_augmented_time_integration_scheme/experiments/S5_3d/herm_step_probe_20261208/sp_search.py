@@ -135,9 +135,22 @@ UP3C_MAX = 8
 DOWN3C_MAX = 8
 
 
+def _fb(r):
+    # share falling back after the 10-step skip; when no step is left after the skip (N <= 13 in 1-D),
+    # the all-steps share is used (declared)
+    v = r.get('share_fallback')
+    return r.get('all_share_fallback') if v is None else v
+
+
+def _mean(r):
+    v = r.get('fullpass_mean')
+    if v is None and not r.get('n_steps'):
+        return r.get('all_fullpass_mean')
+    return v
+
+
 def all_fall_back(r):
-    return r is None or r.get('status') not in ('ok', None) or (r.get('share_fallback') is not None
-                                                               and r['share_fallback'] >= 1.0)
+    return r is None or r.get('status') not in ('ok', None) or (_fb(r) is not None and _fb(r) >= 1.0)
 
 
 def drive_up_to_full_fallback(run, start_N, span, up_max=UP3B_MAX, log=print, start_results=None):
@@ -171,7 +184,7 @@ def drive_new_case(run, start_N, span, log=print):
     n = 0
     while n < DOWN3C_MAX:
         Nmax = max(res)
-        m = res[Nmax].get('fullpass_mean')
+        m = _mean(res[Nmax])
         if m is not None and m <= 6.0:
             break
         if res[Nmax].get('status') not in ('ok', None):
@@ -191,7 +204,7 @@ def ladder_3c(results, span, nmin=7, nmax=10):
     proposed evenly in dt between probed ones)."""
     Ns = sorted(results)
     ok = [N for N in Ns if results[N].get('status') in ('ok', None)]
-    fine = [N for N in ok if (results[N].get('fullpass_mean') or 99) <= 6.0]
+    fine = [N for N in ok if (_mean(results[N]) or 99) <= 6.0]
     N_hi = min(fine) if fine else max(ok)          # finest kept: first (coarsest) N reaching mean <= 6
     full = [N for N in Ns if all_fall_back(results[N])]
     N_lo = max(full) if full else min(Ns)          # coarsest kept: finest N where all steps fall back
@@ -231,6 +244,9 @@ def _selftest_3():
     assert (r2[max(r2)]['fullpass_mean'] <= 6.0) and all_fall_back(r2[min(r2)])
     lad = ladder_3c(r2, 0.816)
     assert 1 <= len(lad['N']) <= 10
+    # empty skipped statistics: the all-steps share decides
+    assert all_fall_back(dict(status='ok', share_fallback=None, all_share_fallback=1.0))
+    assert not all_fall_back(dict(status='ok', share_fallback=None, all_share_fallback=0.5))
     return 'ok3'
 
 
