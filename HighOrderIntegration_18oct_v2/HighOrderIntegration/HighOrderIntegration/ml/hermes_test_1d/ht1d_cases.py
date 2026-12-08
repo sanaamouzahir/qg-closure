@@ -1,4 +1,8 @@
-"""ht1d_cases.py -- the 1-D cells of the HERMES-vs-HERM test on unseen equations (Sanaa, 7 Dec 2026; PLAN.md, FINAL PLAN,
+"""ht1d_cases.py -- RULING 7 Dec (late): every case runs to T = 5 with its native dt ladder (N = 5 / dt, dt = T_native / N_native;
+N = 10 x N_native for T_native 0.5, 20 x for 0.25), T passed as the equation kwarg T = 5 (the physics is otherwise unchanged: T is
+only the final time in every family), saves at t = 0, 1, ..., 5, case ids '<key>_T5__M<M>'.  The table below gives the NATIVE T.
+
+ht1d_cases.py -- the 1-D cells of the HERMES-vs-HERM test on unseen equations (Sanaa, 7 Dec 2026; PLAN.md, FINAL PLAN,
 JOB 1, the 1-D rows are binding).  No physics is invented: every setting is a (family, kwargs) that already exists in the code.
 
   F5   low-Mach heated gas S 10, kappa0 0.02, n 1 and 0.7     M 256 / 512 / 1024 / 2048   T 0.5    13 rungs
@@ -15,6 +19,7 @@ never retyped), rungs = hl_driver.rungs_for(ladder) (stored + FILL_RUNGS strictl
 M (the campaign ran 256 / 1024 in job 1904765 and 512 / 2048 in the missing-M job 1906611).  F10: ml/training/splits.GEN_CASES
 row 'GTRAF' (class defaults, GEN_LADDER) -> the same 11 rungs as F7 / F9.  Per arm: 282 runs; 3 arms: 846.
 Layout of the network view (ht_n2): 'd1_p0slot' for F5 (state [T_0..T_(M-1), p0]: the p0 slot gets c = 0), 'd1' otherwise."""
+import math
 import os
 import sys
 
@@ -33,7 +38,9 @@ ROWS = (
 )
 EXPECTED_RUNGS = {'F5_S10_k0p02_n1': 13, 'F5_S10_k0p02_n0p7': 13, 'F9_zeldovich': 11, 'F9_zeldovich_stiff_r40': 5, 'F7_fisher_kpp': 11,
                   'F8_buckley_leverett': 15, 'F8_buckley_leverett_T0p5': 6, 'F8_buckley_leverett_sharp': 5, 'F10_traffic_lwr': 11}
-EXPECTED_T = {'F5': 0.5, 'F9': 0.5, 'F7': 0.5, 'F10': 0.25}
+EXPECTED_T = {'F5': 0.5, 'F9': 0.5, 'F7': 0.5, 'F10': 0.25}      # the NATIVE final times (the ladders' dt = T_native / N_native)
+T_RUN = 5.0          # ruling 7 Dec (late): EVERY case runs to T = 5 with its native dt ladder: N = T_RUN / dt, dt = T_native / N_native
+SAVE_TIMES = (0.0, 1.0, 2.0, 3.0, 4.0, 5.0)
 RUNS_PER_ARM = 282
 FAMILY_WORDS = {'F5': 'low-Mach heated gas', 'F7': 'Fisher-KPP front', 'F8': 'Buckley-Leverett', 'F9': 'Zeldovich combustion front',
                 'F10': 'traffic flow (LWR)'}
@@ -78,17 +85,28 @@ def all_cases():
         if len(rungs) != EXPECTED_RUNGS[key]:
             raise SystemExit('ht1d_cases: %s has %d rungs, the plan says %d' % (key, len(rungs), EXPECTED_RUNGS[key]))
         for M in Ms:
-            kw = dict(kw0, M=int(M))
-            cid = '%s__M%d' % (key, M)
-            cc = cells.get(cid)
-            if cc is not None and (cc['family'] != fam or dict(cc['kw']) != kw):
-                raise SystemExit('ht1d_cases: %s differs from the campaign cell %s %s' % (cid, cc['family'], cc['kw']))
+            kwn = dict(kw0, M=int(M))                      # the campaign setting (native T)
+            cc = cells.get('%s__M%d' % (key, M))
+            if cc is not None and (cc['family'] != fam or dict(cc['kw']) != kwn):
+                raise SystemExit('ht1d_cases: %s__M%d differs from the campaign cell %s %s' % (key, M, cc['family'], cc['kw']))
+            Tn = float(splits.make_equation(fam, dict(kwn)).T)
+            if fam in EXPECTED_T and Tn != EXPECTED_T[fam]:
+                raise SystemExit('ht1d_cases: %s T_native = %r, the plan says %r' % (key, Tn, EXPECTED_T[fam]))
+            kw = dict(kwn, T=T_RUN)                         # T is an equation kwarg: only the final time changes
             eq = splits.make_equation(fam, dict(kw))
             T = float(eq.T)
-            if fam in EXPECTED_T and T != EXPECTED_T[fam]:
-                raise SystemExit('ht1d_cases: %s T = %r, the plan says %r' % (cid, T, EXPECTED_T[fam]))
-            out.append(dict(case_id=cid, key=key, family=fam, kw=kw, M=int(M), T=T, ladder=tuple(rungs), stored_rungs=tuple(st),
-                            fill_rungs=tuple(fill), layout=layout_of(fam), source=src,
+            if T != T_RUN:
+                raise SystemExit('ht1d_cases: %s does not take T = %g' % (key, T_RUN))
+            lad5 = []
+            for n in rungs:                                 # the same dt: N = T_RUN / (Tn / n), an integer for every rung
+                x = T_RUN * n / Tn
+                if abs(x - round(x)) > 1e-9:
+                    raise SystemExit('ht1d_cases: %s rung %d: T_RUN / dt = %r is not an integer' % (key, n, x))
+                lad5.append(int(round(x)))
+            cid = '%s_T5__M%d' % (key, M)
+            out.append(dict(case_id=cid, key=key, family=fam, kw=kw, M=int(M), T=T, T_native=Tn, ladder=tuple(lad5),
+                            ladder_native=tuple(rungs), dts=tuple(Tn / n for n in rungs), stored_rungs=tuple(int(round(T_RUN * n / Tn)) for n in st),
+                            fill_rungs=tuple(int(round(T_RUN * n / Tn)) for n in fill), layout=layout_of(fam), source=src,
                             group_words=(gwords[ckey] if ckey else 'traffic_flow_lwr'),
                             campaign_cell=(cc['job'] if cc is not None else 'new')))
     n = sum(len(c['ladder']) for c in out)
@@ -103,6 +121,12 @@ def case_words(c):
         + ', M = %d, T = %g' % (c['M'], c['T'])
 
 
-def save_steps(N):
-    """the step indices of the field saves t = 0, T/4, T/2, 3T/4, T: nearest step (floor(x + 0.5): ties go up)"""
-    return [0] + [int((N * j) // 4) if (N * j) % 4 == 0 else int(N * j / 4.0 + 0.5) for j in (1, 2, 3)] + [int(N)]
+def n_at(c, N_native):
+    """the T = 5 rung of the native rung N_native (same dt)"""
+    return int(round(T_RUN * int(N_native) / c['T_native']))
+
+
+def save_steps(N, T):
+    """the step indices of the field saves t = 0, 1, 2, 3, 4, 5 (SAVE_TIMES within [0, T]): the nearest step, floor(x + 0.5)
+    (ties up); every T = 5 rung of this test has dt dividing 1 (N = 10 or 20 x N_native), so the saves land exactly"""
+    return [int(math.floor(t * int(N) / float(T) + 0.5)) for t in SAVE_TIMES if t <= float(T) + 1e-12]

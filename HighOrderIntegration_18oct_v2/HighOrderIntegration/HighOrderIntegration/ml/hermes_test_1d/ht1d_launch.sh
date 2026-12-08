@@ -8,7 +8,7 @@
 #              (sha256 of ht_n2.py, b1_n2c.py, b1_n2.py, b1_rec.py checked against the pins, here and in python)
 #     NWORKERS worker processes (one single-threaded run each)
 #     smoke    (optional) one rung per family x 3 arms (15 runs) instead of the 846
-#     PHASE    (optional) any of plan refs ftime run prices report (default: all of them, in that order)
+#     PHASE    (optional) any of plan refs degen ftime run prices report (default: all of them, in that order)
 # CODE: git only.  The repo = the git clone holding this script (HT1D_REPO overrides); this script must equal its blob at COMMIT.
 # The run package = every file of the HighOrderIntegration package from its GIT BLOB at COMMIT (+ the pinned 30 Oct rhem2 / rhem3
 # working copies, sha256 asserted) assembled by ml/big1_rec1d/b1_pin1d.py at COMMIT -- the same pinning as b1_rec1d.slurm --, its
@@ -20,7 +20,7 @@ die() { echo "ht1d_launch ERROR: $*" >&2; exit 2; }
 [ $# -ge 4 ] || die "usage: bash ht1d_launch.sh RUN COMMIT S5_ROOT NWORKERS [smoke] [PHASE ...]"
 RUN="$1"; COMMIT="$2"; S5="$3"; NW="$4"; shift 4
 SMOKE=""; if [ "${1:-}" = "smoke" ]; then SMOKE="--smoke"; shift; fi
-PHASES=("$@"); [ ${#PHASES[@]} -gt 0 ] || PHASES=(plan refs ftime run prices report)
+PHASES=("$@"); [ ${#PHASES[@]} -gt 0 ] || PHASES=(plan refs degen ftime run prices report)
 REL=HighOrderIntegration_18oct_v2/HighOrderIntegration/HighOrderIntegration/ml/hermes_test_1d
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="${HT1D_REPO:-$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null)}"
@@ -29,7 +29,7 @@ PY="${HT1D_PY:-$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bi
 [ -x "$PY" ] || die "no python $PY (set HT1D_PY)"
 [[ "$NW" =~ ^[0-9]+$ ]] && [ "$NW" -ge 1 ] || die "NWORKERS must be a positive integer: $NW"
 case "$RUN" in /orcd/pool*|*/../*|*/..) die "RUN refused: $RUN";; esac
-for p in "${PHASES[@]}"; do case "$p" in plan|refs|ftime|run|prices|report) ;; *) die "unknown phase $p";; esac; done
+for p in "${PHASES[@]}"; do case "$p" in plan|refs|degen|ftime|run|prices|report) ;; *) die "unknown phase $p";; esac; done
 git -C "$REPO" cat-file -e "$COMMIT^{commit}" 2>/dev/null || die "commit $COMMIT not in $REPO (fetch the pushed branch first)"
 FULL="$(git -C "$REPO" rev-parse "$COMMIT^{commit}")"
 git -C "$REPO" -c core.autocrlf=false show "$FULL:$REL/ht1d_launch.sh" | cmp -s - "$0" || die "this script differs from $REL/ht1d_launch.sh at $FULL"

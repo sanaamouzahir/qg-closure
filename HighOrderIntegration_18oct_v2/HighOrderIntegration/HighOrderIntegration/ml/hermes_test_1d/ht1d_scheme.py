@@ -470,12 +470,12 @@ class PassLog:
 
 
 class FieldSaver:
-    """the state at the save steps (ht1d_cases.save_steps: t = 0, T/4, T/2, 3T/4, T, nearest step), with the actual time: from
+    """the state at the save steps (ht1d_cases.save_steps: t = 0, 1, ..., 5, nearest step), with the actual time: from
     the start levels (practical_start returns the levels at dt, 2 dt, 3 dt) and from every main step (Integrator.step's return).
     Record only (copies)."""
     def __init__(self, N, dt):
         self.N, self.dt = int(N), float(dt)
-        self.want = HCASE.save_steps(N)
+        self.want = HCASE.save_steps(N, self.N * self.dt)
         self.got = {}
 
     def _take(self, t, u):

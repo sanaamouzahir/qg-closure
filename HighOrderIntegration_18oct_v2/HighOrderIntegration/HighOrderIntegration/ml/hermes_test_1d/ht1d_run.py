@@ -5,17 +5,18 @@ fire timings present are reused.
     python ht1d_run.py plan    --run RUN [--smoke]
     python ht1d_run.py refs    --run RUN --workers N [--ref-src DIR] [--smoke]     Radau IIA rtol 1e-12 (benchmark/refcache.build)
     python ht1d_run.py prices  --run RUN [--price-src DIR[,DIR]] [--smoke]         (family, M) tables, AFTER the runs (charged keys only)
+    python ht1d_run.py degen   --run RUN [--smoke]                                  t = 5 degeneracy from the references -> degeneracy.csv
     python ht1d_run.py ftime   --run RUN [--smoke]                                  fire vs f timing per (family, M) (5 warm-ups, median of 30)
     python ht1d_run.py run     --run RUN --workers N [--smoke] [--arms ...] [--families ...] [--capture K]
     python ht1d_run.py report  --run RUN [--smoke]
     python ht1d_run.py all     --run RUN --workers N [--smoke] [--ref-src DIR] [--price-src DIR]   (plan refs ftime run prices report)
---smoke: one rung per family (M 256, N 16; F7 N 4: a rung with a fallback and piece fires; F8 N 16: 13 fallbacks), 3 arms: 15 runs.
+--smoke: one rung per family (M 256, the native rung N 4 -> T = 5: N 40 / 80; F7 has a fallback and piece fires), 3 arms: 15 runs.
 
 ARMS (ht1d_scheme): HERM = ptol1e-7_B19, exit rule ON; N2C / N2W = the same locked scheme in its HERMES mode, ALT gate 0.4, fire =
 ht_n2.fire_np (stage-1c checkpoints LPC_s0 / LPW_s2, sha256 pinned), DECLARED stop / rate difference and P_0 flag in every meta.
 EACH RUN (fresh process from the pool, single-threaded): constant dt = T / N, ramp start (benchmark/protocols.START), back-end
 protocols.BACKEND; the 1-D campaign recorder (hl_records.HLRecorder: steps / passes / pieces / start / steps_ledger / run_row.json /
-checks.json), ht_passes.csv (q per pass, q_gate, fired, |c|), fields at t = 0, T/4, T/2, 3T/4, T (nearest step, actual time
+checks.json), ht_passes.csv (q per pass, q_gate, fired, |c|), fields at t = 0, 1, 2, 3, 4, 5 (T = 5; nearest step, actual time
 recorded) as .npy, ht_meta.json (arm, exit rule ON, series, checkpoint sha, gate rule, declared difference, P0 flag, fire / gate
 counters, wall, errors at T and at every save vs the Radau reference, the exact ledger for pricing), DONE.
 COST (report): hermes_core.price_record (the 1-D campaign's pricing path, convention hermes_1d_v1: counts x prices after the start,
@@ -36,8 +37,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import ht1d_cases as HCASE  # noqa: E402
 
-SMOKE_N = 16
-SMOKE_RUNGS = {'F7': (4,)}      # F7 M 256 N 4: a rung WITH a fallback and HERMES fires in its pieces (ruling 7 Dec evening)
+SMOKE_NATIVE = 4     # smoke: the native rung N 4 of each family (T = 5: N = 40 or 80); F7 M 256: a rung WITH a fallback and piece fires
 FTIME_WARM, FTIME_REPS = 5, 30
 
 
@@ -104,7 +104,7 @@ def cases(smoke=False):
             continue
         if c['M'] == 256 or (c['family'] == 'F8' and c['M'] == 1024):
             seen.add(c['family'])
-            out.append(dict(c, ladder=SMOKE_RUNGS.get(c['family'], (SMOKE_N,))))
+            out.append(dict(c, ladder=(HCASE.n_at(c, SMOKE_NATIVE),)))
     return out
 
 
@@ -209,6 +209,80 @@ def _s(v):
         return '%.1f' % float(v)
     except (TypeError, ValueError):
         return '-'
+
+
+# ------------------------------------------------------------------------------------------------ degeneracy at T = 5
+DEGEN_TOL = 1e-6
+DEGEN_DT = 0.01
+
+
+def degen_case(c):
+    """from the case's Radau reference (dense output, t = 0, 0.01, ..., T): the first time the state is degenerate
+    F7 / F9 (fronts): fully burnt, max |u - 1| < 1e-6;  F8 / F10 (conservation laws): relaxed to the mean, max |u - mean| < 1e-6;
+    F5 (heated gas, state [T, p0]): non-finite or inadmissible (the equation's admissible()), and the growth of max T and p0 reported.
+    Also for every case: the time from which the state no longer changes, max |du/dt| (from f) < 1e-6 max(1, |u|).
+    Reported times: the first sample (step 0.01) from which the criterion holds through T (empty: it does not hold at T)."""
+    import numpy as np
+    from HighOrderIntegration.benchmark import refcache as RC
+    _D, HC_, _R = HCASE.hl_modules()
+    eq = HC_.make_eq(c)
+    if RC.install(eq) is None:
+        return dict(case_id=c['case_id'], family=c['family'], criterion='no reference', t_degenerate='')
+    sol = eq._cache[RC.KEY(eq)]
+    ts = np.round(np.arange(0.0, float(eq.T) + 1e-12, DEGEN_DT), 10)
+    fam = c['family']
+    fl_deg, fl_stat = [], []
+    crit = {'F7': 'burnt: max|u - 1| < 1e-6', 'F9': 'burnt: max|u - 1| < 1e-6', 'F8': 'relaxed: max|u - mean| < 1e-6',
+            'F10': 'relaxed: max|u - mean| < 1e-6', 'F5': 'non-finite or inadmissible'}[fam]
+    for t in ts:
+        u = np.asarray(sol.sol(t), float)
+        if fam in ('F7', 'F9'):
+            bad = float(np.max(np.abs(u - 1.0))) < DEGEN_TOL
+        elif fam in ('F8', 'F10'):
+            bad = float(np.max(np.abs(u - np.mean(u)))) < DEGEN_TOL
+        else:
+            try:
+                adm = bool(eq.admissible(u))
+            except Exception:
+                adm = True
+            bad = (not np.all(np.isfinite(u))) or not adm
+        fl_deg.append(bool(bad))
+        rate = float(np.max(np.abs(eq.f(u, float(t)))))
+        fl_stat.append(rate < DEGEN_TOL * max(1.0, float(np.max(np.abs(u)))))
+    def _from(fl):        # the first sample time from which the flag holds through T (None: not at T)
+        if not fl[-1]:
+            return None
+        i = len(fl) - 1
+        while i > 0 and fl[i - 1]:
+            i -= 1
+        return float(ts[i])
+    t_deg, t_stat = _from(fl_deg), _from(fl_stat)
+    uT = np.asarray(sol.sol(float(eq.T)), float)
+    v = uT[:-1] if fam == 'F5' else uT
+    u0 = np.asarray(eq.u0(), float)
+    return dict(case_id=c['case_id'], family=fam, M=c['M'], criterion=crit, t_degenerate=('' if t_deg is None else t_deg),
+                t_stationary=('' if t_stat is None else t_stat), at_T_min=float(np.min(v)), at_T_max=float(np.max(v)),
+                at_T_mean=float(np.mean(v)), at_T_max_dev_from_1=float(np.max(np.abs(v - 1.0))),
+                at_T_max_dev_from_mean=float(np.max(np.abs(v - np.mean(v)))), p0_at_T=(float(uT[-1]) if fam == 'F5' else ''),
+                u0_min=float(np.min(u0[:-1] if fam == 'F5' else u0)), u0_max=float(np.max(u0[:-1] if fam == 'F5' else u0)),
+                at_T_rate_max=float(np.max(np.abs(eq.f(uT, float(eq.T))))))
+
+
+DEGEN_COLS = ('case_id', 'family', 'M', 'criterion', 't_degenerate', 't_stationary', 'at_T_min', 'at_T_max', 'at_T_mean',
+              'at_T_max_dev_from_1', 'at_T_max_dev_from_mean', 'p0_at_T', 'u0_min', 'u0_max', 'at_T_rate_max')
+
+
+def do_degen(a):
+    set_env(a.run)
+    rows = []
+    for c in cases(a.smoke):
+        r = degen_case(c)
+        rows.append(r)
+        echo('degen %-36s %-34s t_degenerate %-6s t_stationary %-6s at T: [%.4g, %.4g] mean %.4g %s' % (
+            r['case_id'], r['criterion'], r.get('t_degenerate'), r.get('t_stationary'), r.get('at_T_min', math.nan),
+            r.get('at_T_max', math.nan), r.get('at_T_mean', math.nan), ('p0 %.4g' % r['p0_at_T']) if r.get('p0_at_T') not in ('', None) else ''))
+    wcsv(os.path.join(a.run, 'degeneracy.csv'), DEGEN_COLS, rows)
+    return 0
 
 
 # ------------------------------------------------------------------------------------------------ price tables
@@ -398,7 +472,7 @@ def run_one(case, N, arm, out_dir, capture=0, write=True, stamp=None, zero=False
     # the saves and their errors against the reference's dense output
     sol = getattr(eq, '_cache', {}).get(RC.KEY(eq))
     saves = []
-    for n in HCASE.save_steps(N):
+    for n in HCASE.save_steps(N, T):
         g = fs.got.get(n)
         r = dict(n=n, t_target=n * dt, saved=int(g is not None))
         if g is not None:
@@ -544,8 +618,8 @@ def piece_fires(passes_csv):
 
 
 # ------------------------------------------------------------------------------------------------ report
-REPORT_COLS = ('arm', 'case_id', 'family', 'M', 'N', 'dt', 'T', 'status', 'err_T_rel_l2', 'err_T_rel_linf', 'err_T4_rel_l2', 'err_T2_rel_l2',
-               'err_3T4_rel_l2', 't_T4', 't_3T4', 'ref_floor', 'passes_total', 'steps_fell_back', 'net_calls', 'fires', 'fires_full', 'fires_piece', 'gate_open',
+REPORT_COLS = ('arm', 'case_id', 'family', 'M', 'N', 'dt', 'T', 'status', 'err_T_rel_l2', 'err_T_rel_linf', 'err_t1_rel_l2', 'err_t2_rel_l2',
+               'err_t3_rel_l2', 'err_t4_rel_l2', 'ref_floor', 'passes_total', 'steps_fell_back', 'net_calls', 'fires', 'fires_full', 'fires_piece', 'gate_open',
                'gate_evals', 'gate_violations', 'cost_feq', 'cost_feq_with_start', 'C_fire_feq', 'price_fire_f', 'n_f_after_start',
                'priced', 'unpriced', 'wall_s', 'checks_failed', 'exit_rule', 'series', 'ckpt_sha256', 'dir')
 
@@ -568,10 +642,9 @@ def do_report(a):
             continue
         m = json.load(open(mp))
         sv = {s_['n']: s_ for s_ in m['saves']}
-        ns = HCASE.save_steps(t['N'])
+        ns = HCASE.save_steps(t['N'], c['T'])
+        r.update({'err_t%d_rel_l2' % j: sv.get(ns[j], {}).get('err_rel_l2') for j in range(1, len(ns) - 1)})
         r.update(status=m['status'], err_T_rel_l2=m['err_T_rel_l2'], err_T_rel_linf=m['err_T_rel_linf'],
-                 err_T4_rel_l2=sv.get(ns[1], {}).get('err_rel_l2'), err_T2_rel_l2=sv.get(ns[2], {}).get('err_rel_l2'),
-                 err_3T4_rel_l2=sv.get(ns[3], {}).get('err_rel_l2'), t_T4=sv.get(ns[1], {}).get('t'), t_3T4=sv.get(ns[3], {}).get('t'),
                  ref_floor=(m.get('ref') or {}).get('ref_floor'), passes_total=m['passes_total'], steps_fell_back=m['steps_fell_back'],
                  net_calls=m['net_calls'], wall_s=m['wall_s'], checks_failed=';'.join(m['checks_failed']), exit_rule=m['exit_rule'],
                  series=m['series'])
@@ -630,7 +703,7 @@ def do_report(a):
 # ------------------------------------------------------------------------------------------------ CLI
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('phase', choices=('plan', 'refs', 'prices', 'ftime', 'run', 'report', 'all'))
+    ap.add_argument('phase', choices=('plan', 'refs', 'degen', 'prices', 'ftime', 'run', 'report', 'all'))
     ap.add_argument('--run', required=True)
     ap.add_argument('--workers', type=int, default=1)
     ap.add_argument('--smoke', action='store_true')
@@ -642,12 +715,12 @@ def main(argv=None):
     a = ap.parse_args(argv)
     a.run = os.path.abspath(a.run)
     os.makedirs(a.run, exist_ok=True)
-    phases = ('plan', 'refs', 'ftime', 'run', 'prices', 'report') if a.phase == 'all' else (a.phase,)
+    phases = ('plan', 'refs', 'degen', 'ftime', 'run', 'prices', 'report') if a.phase == 'all' else (a.phase,)
     rc = 0
     for ph in phases:
         t0 = time.time()
         echo('=== phase %s (%s)' % (ph, 'smoke' if a.smoke else 'full'))
-        r = dict(plan=do_plan, refs=do_refs, prices=do_prices, ftime=do_ftime, run=do_run, report=do_report)[ph](a)
+        r = dict(plan=do_plan, refs=do_refs, degen=do_degen, prices=do_prices, ftime=do_ftime, run=do_run, report=do_report)[ph](a)
         echo('=== phase %s: rc %d in %.1f s' % (ph, r, time.time() - t0))
         if r == 2:
             return 2
