@@ -231,12 +231,15 @@ def main(argv=None):
                 nof_err_note=("vs the census case's stored RK3 reference (law %s): meaningful only for law orig / t3"
                               % a.law), measures=meas, run_dir=d)
     end_ok = bool((meas.get("end_state") or {}).get("finite"))
-    meta["status"] = "ok" if (rc == 0 and (end_ok or a.max_steps)) else ("failed: rc %s" % rc if rc else "failed: no end state")
+    # nof's own acceptance (hl_job.NOF_OK_RC = (0, 6)): rc 6 = completed, cost not priced in-run (ruling 18 Nov).
+    # Fix 8 Dec (job 32291817): rc 6 was read as a failure, which stopped every search after its first run.
+    ok_rc = rc in (0, 6)
+    meta["status"] = "ok" if (ok_rc and (end_ok or a.max_steps)) else ("failed: rc %s" % rc if not ok_rc else "failed: no end state")
     wjson(os.path.join(d, "meta.json"), meta)
     print("[sp_tg_run] %s N %d law %s coef %r rc %s: rho %s D %s CFL %s end %s peak %s" % (
         a.case, a.N, a.law, a.coef, rc, meta["rho_Lcond"], meta["D"], meta["CFL"], end_ok, meta["peak_bytes"]),
         flush=True)
-    if rc == 0 and not a.max_steps and not end_ok:
+    if rc in (0, 6) and not a.max_steps and not end_ok:
         return 11
     return rc
 

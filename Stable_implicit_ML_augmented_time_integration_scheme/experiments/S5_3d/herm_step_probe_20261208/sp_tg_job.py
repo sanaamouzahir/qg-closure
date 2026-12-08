@@ -170,11 +170,18 @@ class Job(object):
                 r[k] = meta.get(k)
             es = (meta.get("measures") or {}).get("end_state") or {}
             r["end_state"], r["end_state_sha256"], r["t_end"] = es.get("path"), es.get("sha256"), es.get("t")
-            r["status"] = "ok" if (rc == 0 and meta.get("status") == "ok" and r["records_ok"]) else \
+            r["status"] = "ok" if (rc in (0, 6) and meta.get("status") == "ok" and r["records_ok"]) else \
                 "failed: rc %s %s" % (rc, meta.get("status") or r.get("records_error") or "")
             wjson(mk, r)
         else:
             r["leg"] = r.get("leg") or leg
+            # Fix 8 Dec: markers written by tree 3e692e76 read nof's rc 6 (= completed, cost unpriced; hl_job.NOF_OK_RC)
+            # as a failure. Re-derived from the stored facts; the original status is kept in status_marker_3e692e76.
+            if (str(r.get("status", "")).startswith("failed: rc 6") and r.get("rc") == 6 and r.get("records_ok")
+                    and r.get("end_state_sha256")):
+                r["status_marker_3e692e76"] = r["status"]
+                r["status"] = "ok"
+                wjson(mk, r)
         with self.lock:
             self.results.setdefault(c["id"], {})[int(N)] = r
         return dict(r)
