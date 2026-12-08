@@ -315,6 +315,9 @@ def make_class():
                                                        F_q_norm_d=min(1.0, float(rate_s)) * float(nd_s))   # check tests the rule actually applied
                     elif self._ht_piece_stop == 'V' and self._ht_pc['last'] == it:                   # variant V (NOT approved; measured only):
                         nd_s, rate_s = math.inf, 1.0                                                  # never stop on a fired pass (the next plain pass verifies)
+                        pst = getattr(rr, '_pstack', None) if rr is not None else None                # RECORD (fix 8 Dec, job 32272353): the campaign
+                        if pst and pst[-1].get('rows'):                                               # recorder's accept value of this pass is the
+                            pst[-1]['rows'][-1].update(F_q_norm_d=math.inf)                           # one V tested (none: inf); |d|, q kept as measured
                 u = u + du; _V('axpy', u.size); _V('vop', u.size)
                 if not np.all(np.isfinite(u)): raise RuntimeError('start corrections diverged')
                 if min(1.0, rate_s) * nd_s <= tol * nu:                                               # = the original test when no fire
