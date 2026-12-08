@@ -13,8 +13,9 @@ K=$S5_CODE_ROOT/experiments/S5_3d/paper_anchored_herm_20261206
 R2=$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/round2
 mkdir -p $RUN/log
 echo "== pa_diag START $(date) $(hostname) job ${SLURM_JOB_ID:-x} tree $(head -1 $S5_CODE_ROOT/COMMIT.txt)"
+export IL2_ROOT=/orcd/scratch/orcd/010/sanaamz/inloop1/round2 IL_DATA_ROOT=$RUN/il_data   # as pa_job.slurm (job 32190793: il2_env.sh needs IL2_ROOT)
 . $R2/il2_env.sh
-export JAX_ENABLE_X64=1 XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.45
+export JAX_ENABLE_X64=1 XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.45 JAX_COMPILATION_CACHE_DIR=$RUN/jax_cache
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 XLA_PYTHON_CLIENT_MEM_FRACTION=0.05 $PY -B $K/pa_gpu_smoke.py || { echo "== STOP: GPU smoke"; exit 3; }
 cd $S5_CODE_ROOT
