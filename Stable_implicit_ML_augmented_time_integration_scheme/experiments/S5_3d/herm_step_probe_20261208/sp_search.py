@@ -122,3 +122,117 @@ def _selftest():
 
 if __name__ == '__main__':
     print(_selftest())
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# TRAINING_DATA_SPEC (8 Dec, replaces PROBE_SPEC where they differ), section 3b / 3c rules.
+#   3b (present 2-D TG 0.2 / 0.317): from N = 123 go UP by x1.1 until EVERY step falls back, or HERM fails;
+#      at most 6 runs. Every probed step joins the ladder (present ladder unchanged).
+#   3c (new cases): start from the matched kappa0 T^3 case's ladder; go UP by x1.1 until every step falls back;
+#      go DOWN by x1.1 until the mean is about 6 passes (first run with mean <= 6); result 7..10 step sizes.
+UP3B_MAX = 6
+UP3C_MAX = 8
+DOWN3C_MAX = 8
+
+
+def all_fall_back(r):
+    return r is None or r.get('status') not in ('ok', None) or (r.get('share_fallback') is not None
+                                                               and r['share_fallback'] >= 1.0)
+
+
+def drive_up_to_full_fallback(run, start_N, span, up_max=UP3B_MAX, log=print, start_results=None):
+    """3b: run(N, leg) on the start N (unless given in start_results), then up until every step falls back."""
+    res = dict(start_results or {})
+    for N in sorted(start_N):
+        if N not in res:
+            r = run(N, 'start')
+            r['_leg'] = 'start'
+            res[N] = r
+    n = 0
+    while n < up_max:
+        Nmin = min(res)
+        if all_fall_back(res[Nmin]):
+            break
+        N = int(round(Nmin / 1.1))
+        N = min(N, Nmin - 1)
+        if N < 1:
+            break
+        r = run(N, 'up')
+        r['_leg'] = 'up'
+        res[N] = r
+        n += 1
+        log('up N=%d fb=%s mean=%s status=%s' % (N, r.get('share_fallback'), r.get('fullpass_mean'), r.get('status')))
+    return res
+
+
+def drive_new_case(run, start_N, span, log=print):
+    """3c: start ladder, then up until every step falls back, then down until mean <= 6."""
+    res = drive_up_to_full_fallback(run, start_N, span, up_max=UP3C_MAX, log=log)
+    n = 0
+    while n < DOWN3C_MAX:
+        Nmax = max(res)
+        m = res[Nmax].get('fullpass_mean')
+        if m is not None and m <= 6.0:
+            break
+        if res[Nmax].get('status') not in ('ok', None):
+            break
+        N = max(int(round(Nmax * 1.1)), Nmax + 1)
+        r = run(N, 'down')
+        r['_leg'] = 'down'
+        res[N] = r
+        n += 1
+        log('down N=%d mean=%s fb=%s' % (N, m, r.get('share_fallback')))
+    return res
+
+
+def ladder_3c(results, span, nmin=7, nmax=10):
+    """Proposed ladder: probed N from the first with mean <= ~6 (finest kept) up to the first N where every step
+    falls back (coarsest kept). Thinned evenly in dt to at most nmax; fewer than nmin -> flagged (fill-in N
+    proposed evenly in dt between probed ones)."""
+    Ns = sorted(results)
+    ok = [N for N in Ns if results[N].get('status') in ('ok', None)]
+    fine = [N for N in ok if (results[N].get('fullpass_mean') or 99) <= 6.0]
+    N_hi = min(fine) if fine else max(ok)          # finest kept: first (coarsest) N reaching mean <= 6
+    full = [N for N in Ns if all_fall_back(results[N])]
+    N_lo = max(full) if full else min(Ns)          # coarsest kept: finest N where all steps fall back
+    sel = [N for N in Ns if N_lo <= N <= N_hi]
+    flag = []
+    if not full:
+        flag.append('full fallback not reached')
+    if not fine:
+        flag.append('mean <= 6 not reached')
+    if len(sel) > nmax:
+        dts = sorted(span / N for N in sel)
+        tgt = [dts[0] + (dts[-1] - dts[0]) * i / (nmax - 1) for i in range(nmax)]
+        pick = []
+        for t in tgt:
+            N = min(sel, key=lambda n: abs(span / n - t))
+            if N not in pick:
+                pick.append(N)
+        sel = sorted(pick)
+    if len(sel) < nmin:
+        flag.append('only %d probed steps in range; fill-in steps proposed' % len(sel))
+        dts = [span / N for N in sel]
+        if len(dts) >= 2:
+            a, b = min(dts), max(dts)
+            fill = [int(round(span / (a + (b - a) * i / (nmin - 1)))) for i in range(nmin)]
+            sel_fill = sorted(set(fill) - set(sel))
+        else:
+            sel_fill = []
+        return dict(N=sorted(sel), fill_in_N=sel_fill, flag='; '.join(flag))
+    return dict(N=sorted(sel), fill_in_N=[], flag='; '.join(flag))
+
+
+def _selftest_3():
+    mk = lambda N, leg: dict(status='ok', share_fallback=max(0.0, min(1.0, (150 - N) / 30.0)), fullpass_mean=1200.0 / N)
+    r = drive_up_to_full_fallback(mk, [123], 0.816, log=lambda s: None)
+    assert all_fall_back(r[min(r)]) or sum(x['_leg'] == 'up' for x in r.values()) == UP3B_MAX
+    r2 = drive_new_case(mk, [130, 150, 170], 0.816, log=lambda s: None)
+    assert (r2[max(r2)]['fullpass_mean'] <= 6.0) and all_fall_back(r2[min(r2)])
+    lad = ladder_3c(r2, 0.816)
+    assert 1 <= len(lad['N']) <= 10
+    return 'ok3'
+
+
+if __name__ == '__main__':
+    print(_selftest_3())
