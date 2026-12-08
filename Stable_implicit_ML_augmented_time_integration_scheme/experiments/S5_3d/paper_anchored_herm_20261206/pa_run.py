@@ -367,6 +367,22 @@ def scheme_checked(a, cx):
         raise SystemExit("pa_run: no production options record in RUN/inputs (stage phase)")
     diff = LV.opts_diff(dict(sch.o), want) if want else None
     live = B.live_settings(sch)
+    tight = float(os.environ.get("PA_TIGHTEN", "0") or 0)
+    if tight:
+        # FLOOR TEST ONLY (Sanaa 8 Dec): the stop threshold (full-step newton_tol under stop_v3, and the pieces'
+        # piece_floor) AND the start tolerance, all divided by PA_TIGHTEN; checked against the production record BEFORE
+        # the change (diff above), the change itself recorded in live['tightened']; unset = the lock unchanged
+        before = dict(newton_tol=sch.o["newton_tol"], start_tol=sch.o["start_tol"],
+                      piece_floor=sch.floor_knobs["piece_floor"], start_tol_knob=sch.floor_knobs["start_tol"])
+        sch.o["newton_tol"] = float(sch.o["newton_tol"]) / tight
+        sch.o["start_tol"] = float(sch.o["start_tol"]) / tight
+        sch.floor_knobs["newton_tol"] = sch.o["newton_tol"]
+        sch.floor_knobs["piece_floor"] = float(sch.floor_knobs["piece_floor"]) / tight
+        sch.floor_knobs["start_tol"] = float(sch.floor_knobs["start_tol"]) / tight
+        live = dict(live, tightened=dict(factor=tight, before=before,
+                                         after=dict(newton_tol=sch.o["newton_tol"], start_tol=sch.o["start_tol"],
+                                                    piece_floor=sch.floor_knobs["piece_floor"],
+                                                    start_tol_knob=sch.floor_knobs["start_tol"])))
     HR.install(sch, maxit=int(JH.SOLVE_MAXIT))
     return sch, prob, diff, live
 
