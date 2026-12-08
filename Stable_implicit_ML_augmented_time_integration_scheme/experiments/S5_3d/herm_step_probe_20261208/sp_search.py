@@ -1,0 +1,124 @@
+"""The probe's search rule (spec section 4), ONE implementation for every case and dimension.
+
+A case is driven through the steps count N over a fixed span (dt = span / N). The rule's x1.1 / /1.1
+moves are taken as N_next = round(N / 1.1) (up) and round(N * 1.1) (down) so every run has an integer
+number of steps over the span; the actual dt ratio is recorded per row (declared deviation, <= 4 %).
+
+    run(N) -> dict with at least: status ('ok' / 'failed'), share_fallback, fullpass_mean
+              (sp_stats rows, statistics after the 10-step skip)
+
+Rule:
+ 1. run the starting ladder (callers may run these in parallel, then call decide()).
+ 2. up: while the run at the largest dt has share_fallback <= 1/2 and status ok, run N = round(N_min / 1.1);
+    at most 4 runs up. If the starting largest dt already has > 1/2 falling back (or failed): 0 runs up.
+ 3. down: only if the smallest dt has mean > 6: run N = round(N_max * 1.1) until mean < 5; at most 3.
+ 4. window: every dt with mean >= 5 and share_fallback <= 1/2 (and status ok).
+ 5. ladder: 7 dt evenly spaced (in dt) over [dt_min, dt_max] of the window; a window of one dt -> flagged.
+"""
+import math
+
+UP_MAX, DOWN_MAX = 4, 3
+
+
+def _bad(r):
+    return r is None or r.get('status') not in ('ok', None) or (r.get('share_fallback') is not None
+                                                               and r['share_fallback'] > 0.5)
+
+
+def next_up(results):
+    """results: {N: row}. Returns the next N to run up, or None. Counts runs made by this rule (tag 'up')."""
+    n_up = sum(1 for r in results.values() if r.get('_leg') == 'up')
+    if n_up >= UP_MAX:
+        return None
+    Nmin = min(results)
+    if _bad(results[Nmin]):
+        return None
+    N = int(round(Nmin / 1.1))
+    if N >= Nmin:
+        N = Nmin - 1
+    return N if N >= 1 else None
+
+
+def next_down(results):
+    n_dn = sum(1 for r in results.values() if r.get('_leg') == 'down')
+    Nmax = max(results)
+    r = results[Nmax]
+    m = r.get('fullpass_mean')
+    if n_dn == 0:
+        if m is None or m <= 6:
+            return None
+    else:
+        if m is None or m < 5 or n_dn >= DOWN_MAX:
+            return None
+    N = int(round(Nmax * 1.1))
+    return N if N > Nmax else Nmax + 1
+
+
+def window(results):
+    return sorted(N for N, r in results.items() if r.get('status') in ('ok', None)
+                  and r.get('fullpass_mean') is not None and r['fullpass_mean'] >= 5
+                  and r.get('share_fallback') is not None and r['share_fallback'] <= 0.5)
+
+
+def ladder7(win_N, span):
+    """7 dt evenly spaced over the window, reported as dt and as the nearest integer N over the span."""
+    if not win_N:
+        return dict(flag='no window', dt=[], N=[])
+    dts = [span / N for N in win_N]
+    a, b = min(dts), max(dts)
+    if len(win_N) == 1:
+        return dict(flag='window is a single dt', dt=[a], N=[win_N[0]])
+    dt = [a + (b - a) * i / 6.0 for i in range(7)]
+    return dict(flag='', dt=dt, N=[span / x for x in dt], N_int=[int(round(span / x)) for x in dt])
+
+
+def drive(run, start_N, span, log=print):
+    """Sequential driver: start ladder (run is called per N), then up, then down. Returns (results, window, ladder).
+    run(N, leg) must return the sp_stats row dict (+status)."""
+    res = {}
+    for N in sorted(start_N):
+        r = run(N, 'start')
+        r['_leg'] = 'start'
+        res[N] = r
+    while True:
+        N = next_up(res)
+        if N is None or N in res:
+            break
+        r = run(N, 'up')
+        r['_leg'] = 'up'
+        res[N] = r
+        log('up N=%d fb=%s mean=%s status=%s' % (N, r.get('share_fallback'), r.get('fullpass_mean'), r.get('status')))
+    while True:
+        N = next_down(res)
+        if N is None or N in res:
+            break
+        r = run(N, 'down')
+        r['_leg'] = 'down'
+        res[N] = r
+        log('down N=%d mean=%s' % (N, r.get('fullpass_mean')))
+    w = window(res)
+    return res, w, ladder7(w, span)
+
+
+def _selftest():
+    # synthetic monotone case: fallback grows as N shrinks; mean passes grows as N shrinks
+    def mk(N):
+        return dict(status='ok', share_fallback=max(0.0, min(1.0, (150 - N) / 30.0)), fullpass_mean=1200.0 / N)
+    res, w, lad = drive(lambda N, leg: mk(N), [160, 180, 200], 0.816, log=lambda s: None)
+    assert min(res) < 160 and all(r['_leg'] in ('start', 'up', 'down') for r in res.values())
+    assert sum(r['_leg'] == 'up' for r in res.values()) <= UP_MAX
+    assert all(1200.0 / N >= 5 for N in w)
+    # down leg: smallest dt mean > 6 at N=180 -> runs down until < 5 or 3 runs
+    res2, _, _ = drive(lambda N, leg: dict(status='ok', share_fallback=0.0, fullpass_mean=1500.0 / N), [100, 180],
+                       1.0, log=lambda s: None)
+    assert sum(r['_leg'] == 'down' for r in res2.values()) == 3
+    # start already > 1/2 fallback: no up
+    res3, _, _ = drive(lambda N, leg: dict(status='ok', share_fallback=1.0 if N < 130 else 0.0, fullpass_mean=5.5),
+                       [123, 150], 0.816, log=lambda s: None)
+    assert sum(r['_leg'] == 'up' for r in res3.values()) == 0
+    assert len(lad['dt']) == 7
+    return 'ok'
+
+
+if __name__ == '__main__':
+    print(_selftest())
