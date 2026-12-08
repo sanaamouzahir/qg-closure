@@ -1,0 +1,320 @@
+"""s2_records.py -- stage 2 of TRAINING_DATA_SPEC (8 Dec 2026), sections 5-7 and 10, ADDITIVE over the stage-1 record path.
+Numpy only.  It never writes into, renames or deletes a stage-1 file: it READS a finished stage-1-format data folder
+(<data>/record_index.csv + steps/ + recs/, written by the unchanged writers: v2_stageb gen (d = 2, 3) or b1_job (d = 1))
+and writes NEW files beside it:
+  <data>/s2_record_index.csv   every index row + the S2_COLS below (the stage-1 columns are copied, never changed)
+  <out>/RECORDS_MANIFEST.csv   one row per record: the non-array fields of spec section 6 (+ the file sha256s)
+  <out>/RECORD_COUNTS.md       the section-7 counts (step size x rate band x full / piece x accepted / rejected), cells < 20
+                               flagged, the label-filter share, the STOP flags
+  <out>/s2_checks.json         every section-7 check, per case, machine-readable
+  <out>/SHA256_MANIFEST.csv    path, bytes, sha256 of every file of <data> (section 7: sha256 of every file)
+
+What is ADDED to each record (S2_COLS), and why (spec item -> column):
+  6   case meta from the case json: dim, grid, law, coef (the conduction level), matched_to, role, ladder_status (lead's
+      rule 8 Dec: "proposed, not confirmed by Sanaa" until she confirms the ladder), lock, exit_rule, source = out-of-loop
+  6   level (full | piece) and piece_depth, attempt (accepted | rejected), rate_before (the plain rate q at the pass)
+  6   label method / rule (stage-1 columns ustar_method / label_rule, copied), label_res (|d(u*)| in the stop norm),
+      ne = |u* - u_k - d_k| in the stop norm (the target norm), label_res_over_ne = label_res / ne
+  5   label_filter_ok = label_res_over_ne < 0.01 (the 1 % filter; stage 1 has no such per-record filter: it is MISSING
+      there and added here; a failing record is KEPT in the index with label_filter_ok = 0, never deleted)
+  4   held = 1 on every 5th step (n % 5 == 0) of a training case (stage 1's rule, b1_rec.split_of / b1_job fitv)
+  7   rate_band (0.4-0.6 | 0.6-1 | 1-2.5), d_norm_rec / d_over_floor_rec (|d_k| of the stored solver's d_k, recomputed),
+      identity_rec_ok (recomputed |d_k| == the run's value to 1e-5), finite_ok, ne_index_ok (the stage-1 ne, where the
+      writer stored one, equals the recomputed one to 1e-8)
+Norms: the weighted norm of the stop test, |a|_S = sqrt(sum_f w_f^2 sum_i a_fi^2) with the step file's w (v2_unroll.wnorm
+on (n_f, ...) arrays, w per field; d = 1: w = (1,), the 1-D stop norm is the plain 2-norm).  floor = 3e-10 nu (full steps,
+the lock threshold); 1-D pieces: piece tolerance 1e-7 x nu_piece (b1_select.piece_picks), taken from the index's floor."""
+import csv
+import hashlib
+import json
+import math
+import os
+
+import numpy as np
+
+FLOOR_OVER_NU = 3.0e-10
+FILTER = 0.01                      # spec 5: keep only label residual < 1 % of the target norm
+STOP_FILTER_FRAC = 0.10            # spec 11: > 10 % of a case's records fail the filter -> STOP
+MIN_CELL = 20                      # spec 7: cells with fewer than 20 records are flagged
+ID_TOL = 1e-5                      # spec 7: |d_k| of every picked pass equals the run's value to 1e-5
+NE_TOL = 1e-8
+LADDER_UNCONFIRMED = "proposed, not confirmed by Sanaa"
+BANDS = (("0.4-0.6", 0.4, 0.6), ("0.6-1", 0.6, 1.0), ("1-2.5", 1.0, 2.5))
+S2_COLS = ("dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "s2_source",
+           "s2_level", "piece_depth", "s2_attempt", "rate_before", "rate_band", "held", "label_method", "label_rule_s2",
+           "label_res", "ne_rec", "label_res_over_ne", "label_filter_ok", "d_norm_rec", "d_over_floor_rec",
+           "identity_rec_ok", "census_identity_ok", "finite_ok", "ne_index_ok", "rec_sha256_file", "step_sha256_file")
+MAN_COLS = ("rid", "case", "dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "dt",
+            "N", "n", "k", "s2_level", "piece_depth", "s2_attempt", "s2_source", "rate_before", "rate_band", "held",
+            "twin_class", "pick", "label_method", "label_rule_s2", "label_res", "ne_rec", "label_res_over_ne",
+            "label_filter_ok", "d_over_floor_rec", "identity_rec_ok", "census_identity_ok", "finite_ok", "step_file",
+            "rec_file", "step_sha256_file", "rec_sha256_file")
+REC_ARR = ("u", "d_dep", "d_tight", "d_prev", "D_prev")
+FINITE_EXEMPT = ("e_ref",)          # the step file's e_ref is NaN by design on pieces / the first steps (tg2_job FINITE_EXEMPT)
+
+
+# ------------------------------------------------------------------------------------------------ io
+def read_csv(p):
+    with open(p, newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def write_csv(p, rows, cols):
+    os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True)
+    t = p + ".tmp%d" % os.getpid()
+    with open(t, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(cols), extrasaction="ignore", lineterminator="\n")
+        w.writeheader()
+        for r in rows:
+            w.writerow(r)
+    os.replace(t, p)
+
+
+def sha_file(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 22), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def sha_arrays(**a):
+    """= v2_stageb._sha_arrays (the 3-D index's sha256 column)"""
+    h = hashlib.sha256()
+    for k in sorted(a):
+        if a[k] is not None:
+            h.update(k.encode())
+            h.update(np.ascontiguousarray(a[k]).tobytes())
+    return h.hexdigest()
+
+
+def fnum(x, default=math.nan):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return default
+
+
+def _f(x):
+    """floats by repr (shortest round-trip, always with a decimal point or exponent); None -> ''"""
+    if x is None:
+        return ""
+    if isinstance(x, float):
+        return repr(x)
+    return x
+
+
+# ------------------------------------------------------------------------------------------------ norms
+def wnorm(a, w):
+    """|a|_S = sqrt(sum_f w_f^2 sum_i a_fi^2); a (n_f, ...), w (n_f,) or (1,)"""
+    a = np.asarray(a, np.float64)
+    w = np.asarray(w, np.float64).reshape(-1)
+    nf = a.shape[0]
+    if w.size == 1 and nf != 1:
+        w = np.full(nf, float(w[0]))
+    if w.size != nf:
+        raise ValueError("w of size %d for %d fields" % (w.size, nf))
+    s = np.einsum("fi,fi->f", a.reshape(nf, -1), a.reshape(nf, -1))
+    return math.sqrt(float(np.sum(w * w * s)))
+
+
+def band_of(q):
+    q = fnum(q)
+    if not math.isfinite(q):
+        return ""
+    for name, lo, hi in BANDS:
+        if lo < q <= hi:
+            return name
+    return "out"
+
+
+# ------------------------------------------------------------------------------------------------ one record
+def augment_row(data, r, meta, d):
+    """one stage-1 index row -> the S2_COLS dict (reads its step / rec files; the row itself is not modified)"""
+    s = np.load(os.path.join(data, r["step_file"]))
+    z = np.load(os.path.join(data, r["rec_file"]))
+    arr = {k: (np.asarray(z[k], np.float64) if k in z.files else None) for k in REC_ARR}
+    u, dt_, dd = arr["u"], arr["d_tight"], arr["d_dep"]
+    us = np.asarray(s["ustar"], np.float64)
+    w = np.asarray(s["w"], np.float64).reshape(-1)
+    nu = float(s["nu"])
+    fin = all(np.all(np.isfinite(np.asarray(z[k], np.float64))) for k in z.files) and all(
+        np.all(np.isfinite(np.asarray(s[k], np.float64))) for k in s.files if k not in FINITE_EXEMPT)
+    e = us - u - dt_
+    ne = wnorm(e, w)
+    level = r.get("level") or "full"
+    floor = fnum(r.get("floor"))
+    if not math.isfinite(floor):
+        floor = FLOOR_OVER_NU * nu
+    dn = wnorm(dd, w)
+    dof = dn / floor if floor > 0 else math.nan
+    ref = fnum(r.get("d_over_floor"))
+    id_ok = math.isfinite(ref) and abs(dof - ref) <= ID_TOL * max(abs(ref), 1e-300)
+    cref = fnum(r.get("census_d_over_floor"))
+    cen_ok = "" if not math.isfinite(cref) else int(abs(ref - cref) <= ID_TOL * max(abs(cref), 1e-300))
+    # the label residual |d(u*)| in the stop norm: the writer's own number (|Psi(u*) - u*|_S / nu x nu); d = 1 stores
+    # label_res directly (b1_job), d = 2, 3 store ustar_residual_over_nu (v2_stageb gen)
+    lres = fnum(r.get("label_res"))
+    if not math.isfinite(lres):
+        lres = fnum(r.get("ustar_residual_over_nu")) * nu
+    ratio = lres / ne if ne > 0 else math.inf
+    nei = fnum(r.get("ne"))
+    ne_ok = "" if not math.isfinite(nei) else int(abs(nei - ne) <= NE_TOL * max(ne, 1e-300))
+    att = r.get("attempt") or ("rejected" if r.get("twin_class") in ("L", "E") else "accepted")
+    q = fnum(r.get("q_phi"))
+    role = meta.get("role", "")
+    return dict(dim=d, grid=meta.get("grid", ""), law=meta.get("law", ""), coef=_f(meta.get("coef")),
+                matched_to=_f(meta.get("matched_to")), role=role,
+                ladder_status=meta.get("ladder_status") or LADDER_UNCONFIRMED, lock=meta.get("lock", ""),
+                exit_rule=meta.get("exit_rule", "ON"), s2_source="out-of-loop", s2_level=level,
+                piece_depth=r.get("piece_depth", "") if level == "piece" else "", s2_attempt=att,
+                rate_before=_f(q), rate_band=band_of(q),
+                held=int(role == "train" and int(r["n"]) % 5 == 0), label_method=r.get("ustar_method", ""),
+                label_rule_s2=r.get("label_rule", ""), label_res=_f(lres), ne_rec=_f(ne), label_res_over_ne=_f(ratio),
+                label_filter_ok=int(math.isfinite(ratio) and ratio < FILTER), d_norm_rec=_f(dn), d_over_floor_rec=_f(dof),
+                identity_rec_ok=int(id_ok), census_identity_ok=cen_ok, finite_ok=int(fin), ne_index_ok=ne_ok,
+                rec_sha256_file=sha_file(os.path.join(data, r["rec_file"])),
+                step_sha256_file=sha_file(os.path.join(data, r["step_file"])))
+
+
+def augment(data, metas, d, index_name="record_index.csv", out_name="s2_record_index.csv"):
+    """every row of <data>/<index_name> -> <data>/<out_name> (the row + S2_COLS); metas = {case: case-json entry};
+    a row of a case not in metas is refused (the driver ran only the json's cases)"""
+    rows = read_csv(os.path.join(data, index_name))
+    cols = list(rows[0].keys()) if rows else []
+    out = []
+    for r in rows:
+        if r["case"] not in metas:
+            raise KeyError("s2_records: case %s of %s is not in the case json" % (r["case"], index_name))
+        out.append(dict(r, **augment_row(data, r, metas[r["case"]], d)))
+    write_csv(os.path.join(data, out_name), out, cols + [c for c in S2_COLS if c not in cols])
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ section 7
+def counts(rows):
+    """{(case, dt, N, band, level, attempt): n}"""
+    c = {}
+    for r in rows:
+        key = (r["case"], r["dt"], str(r["rung"]), r["rate_band"], r["s2_level"], r["s2_attempt"])
+        c[key] = c.get(key, 0) + 1
+    return c
+
+
+def checks(rows, metas):
+    """section 7 per case -> dict; STOP flags: identity, finite, label filter > 10 %, ne mismatch"""
+    by = {}
+    for r in rows:
+        by.setdefault(r["case"], []).append(r)
+    out = {}
+    for case, rs in sorted(by.items()):
+        n = len(rs)
+        nf = sum(1 for r in rs if str(r["label_filter_ok"]) != "1")
+        cen_bad = [r["rid"] for r in rs if str(r["census_identity_ok"]) == "0"]
+        cells = {}
+        for k, v in counts(rs).items():
+            cells["|".join(k[1:])] = v
+        expected = []
+        for N in sorted({str(r["rung"]) for r in rs}, key=int):
+            dt = next(r["dt"] for r in rs if str(r["rung"]) == N)
+            for b, _, _ in BANDS:
+                for lv in sorted({r["s2_level"] for r in rs}):
+                    for at in ("accepted", "rejected"):
+                        expected.append("|".join((dt, N, b, lv, at)))
+        small = {k: cells.get(k, 0) for k in expected if cells.get(k, 0) < MIN_CELL}
+        o = dict(records=n, identity_rec_bad=[r["rid"] for r in rs if str(r["identity_rec_ok"]) != "1"],
+                 census_identity_bad=cen_bad, nonfinite=[r["rid"] for r in rs if str(r["finite_ok"]) != "1"],
+                 ne_index_bad=[r["rid"] for r in rs if str(r["ne_index_ok"]) == "0"],
+                 label_filter_fail=nf, label_filter_fail_frac=(nf / n if n else 0.0),
+                 band_out=[r["rid"] for r in rs if r["rate_band"] not in [b[0] for b in BANDS]],
+                 cells=cells, cells_under_20=small, ladder_status=metas.get(case, {}).get("ladder_status",
+                                                                                        LADDER_UNCONFIRMED))
+        stop = []
+        if o["identity_rec_bad"] or cen_bad:
+            stop.append("identity: |d_k| differs from the run's value by more than 1e-5")
+        if o["nonfinite"]:
+            stop.append("non-finite values")
+        if o["ne_index_bad"]:
+            stop.append("target norm recomputed != the writer's ne")
+        if o["label_filter_fail_frac"] > STOP_FILTER_FRAC:
+            stop.append("more than 10 %% of the records fail the 1 %% label filter (%d / %d)" % (nf, n))
+        if o["band_out"]:
+            stop.append("records outside 0.4 < rate <= 2.5")
+        o["stop"] = stop
+        out[case] = o
+    return out
+
+
+def counts_md(chk, rows):
+    L = ["# RECORD_COUNTS (stage 2, out-of-loop, plain locked HERM, no network)", "",
+         "Counts per case: step size (dt, N) x rate band x full step / piece x accepted / rejected attempt. Cells with "
+         "fewer than %d records are marked **<20**. Every record counted here is in s2_record_index.csv; "
+         "`filter fail` = label residual >= 1 %% of the target norm (kept in the index with label_filter_ok = 0)." % MIN_CELL,
+         ""]
+    for case, o in sorted(chk.items()):
+        L += ["## %s" % case, "",
+              "- ladder status: %s" % o["ladder_status"],
+              "- records: %d; label-filter failures: %d (%.1f %%)" % (o["records"], o["label_filter_fail"],
+                                                                     100.0 * o["label_filter_fail_frac"]),
+              "- STOP: %s" % ("; ".join(o["stop"]) if o["stop"] else "none"), "",
+              "| dt | N | rate band | full / piece | attempt | records | flag |", "|---|---|---|---|---|---|---|"]
+        keys = sorted(set(o["cells"]) | set(o["cells_under_20"]), key=lambda k: (int(k.split("|")[1]), k))
+        for k in keys:
+            dt, N, b, lv, at = k.split("|")
+            v = o["cells"].get(k, 0)
+            L.append("| %s | %s | %s | %s | %s | %d | %s |" % (dt, N, b, lv, at, v, "**<20**" if v < MIN_CELL else ""))
+        L.append("")
+    return "\n".join(L) + "\n"
+
+
+def sha_manifest(data, out_csv):
+    rows = []
+    for root, _d, files in os.walk(data):
+        for f in sorted(files):
+            p = os.path.join(root, f)
+            if ".tmp" in f:
+                continue
+            rows.append(dict(path=os.path.relpath(p, data).replace(os.sep, "/"), bytes=os.path.getsize(p), sha256=sha_file(p)))
+    rows.sort(key=lambda x: x["path"])
+    write_csv(out_csv, rows, ("path", "bytes", "sha256"))
+    return rows
+
+
+def finish(data, metas, d, out, index_name="record_index.csv"):
+    """augment + checks + RECORDS_MANIFEST.csv + RECORD_COUNTS.md + s2_checks.json + SHA256_MANIFEST.csv -> checks"""
+    rows = augment(data, metas, d, index_name)
+    man = [dict(r, N=r["rung"]) for r in rows]
+    write_csv(os.path.join(out, "RECORDS_MANIFEST.csv"), man, MAN_COLS)
+    chk = checks(rows, metas)
+    with open(os.path.join(out, "RECORD_COUNTS.md"), "w") as fh:
+        fh.write(counts_md(chk, rows))
+    sm = sha_manifest(data, os.path.join(out, "SHA256_MANIFEST.csv"))
+    res = dict(cases=chk, records=len(rows), files=len(sm), stop={c: o["stop"] for c, o in chk.items() if o["stop"]})
+    with open(os.path.join(out, "s2_checks.json"), "w") as fh:
+        json.dump(res, fh, indent=1, default=str)
+    return res
+
+
+# ------------------------------------------------------------------------------------------------ case json
+REQ = ("case", "dim", "grid", "law", "coef", "role", "ladder", "ladder_status")
+
+
+def load_cases(p):
+    """the lead's case json: {"cases": [ {case, dim, grid, law, coef, matched_to, role, ladder [N...], ladder_status,
+    + per dimension: d = 2 / 3 'config', 'probe_run' (2-D), 'census_from'; d = 1 'base', 'family', 'kw_change', 'grids'}]}
+    -> list (checked: required keys, ladder status present, N whole numbers, role train | select)"""
+    raw = open(p, "rb").read()
+    J = json.loads(raw.decode())
+    out = []
+    for c in J["cases"]:
+        miss = [k for k in REQ if k not in c]
+        if miss:
+            raise ValueError("case json %s: %s lacks %s" % (p, c.get("case"), miss))
+        if c["role"] not in ("train", "select"):
+            raise ValueError("case %s: role %r" % (c["case"], c["role"]))
+        if not c["ladder"] or any(int(N) != N or N <= 0 for N in c["ladder"]):
+            raise ValueError("case %s: ladder %r" % (c["case"], c["ladder"]))
+        if not str(c["ladder_status"]).strip():
+            raise ValueError("case %s: empty ladder_status" % c["case"])
+        out.append(dict(c, lock=c.get("lock") or ("1-D lock" if int(c["dim"]) == 1 else "lock6"), exit_rule="ON"))
+    return out, hashlib.sha256(raw).hexdigest()
