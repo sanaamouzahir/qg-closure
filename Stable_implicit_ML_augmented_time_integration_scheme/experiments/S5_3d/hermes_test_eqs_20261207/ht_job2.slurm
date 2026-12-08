@@ -56,6 +56,9 @@ if [ ! -f $RUN/TREE_ht.txt ]; then
   echo "$HT_TREE" > $RUN/TREE_ht.txt
   ( cd $S5_CODE_ROOT && sha256sum $(grep -v "^#" $K/ht_code_files.txt) ) > $RUN/CODE_SHA256_ht.txt || { echo "== STOP: code list"; exit 2; }
 fi
+if [ -n "${HT_RESUME_FROM:-}" ] && [ "$HT_TREE" != "$(cat $RUN/TREE_ht.txt)" ]; then   # declared, audited resume on a new tree
+  $PY -B $K/ht_resume.py audit --run $RUN || { echo "== STOP: resume audit refused (RUN/checks/resume_*.json)"; exit 2; }
+fi
 [ "$HT_TREE" = "$(cat $RUN/TREE_ht.txt)" ] || { echo "== STOP: tree $HT_TREE != TREE_ht.txt"; exit 2; }
 ( cd $S5_CODE_ROOT && sha256sum -c --quiet $RUN/CODE_SHA256_ht.txt ) || { echo "== STOP: deployed code sha"; exit 2; }
 . $R2/il2_env.sh
@@ -66,7 +69,7 @@ export JAX_COMPILATION_CACHE_DIR=$RUN/jax_cache RCS_NO_POOL=1 JAX_ENABLE_X64=1 P
 unset IL_FAULT_LOG IL_FAULT_EVERY
 # ---- end of pa_job's environment block
 unset HT_TRACE_IMPORTS HT_POOL_POLL_S
-echo "ht tree $HT_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} $TAG S5_SOLVE_TOL=${S5_SOLVE_TOL:-unset} $(date)" >> $RUN/log/provenance.txt
+echo "ht tree $HT_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} $TAG S5_SOLVE_TOL=${S5_SOLVE_TOL:-unset} HT_ORDER=${HT_ORDER:-unset} HT_RESUME_FROM=${HT_RESUME_FROM:-unset} $(date)" >> $RUN/log/provenance.txt
 $PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --maxdepth 3 || { echo "== STOP: pool"; exit 2; }
 ( cd $S5_EXPERIMENTS && sha256sum $(grep -v "^#" $K/ht_overlay_files.txt) ) > $RUN/OVERLAY_SHA256_ht_${SLURM_JOB_ID:-x}.txt || { echo "== STOP: overlay code list ($S5_EXPERIMENTS)"; exit 2; }
 nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee $RUN/log/gpu_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt

@@ -175,6 +175,62 @@ def unit():
                     r["z_uniform_ours"] == 0.0, "rel L2 %s per field %s" % (r.get("rel_l2"), r.get("rel_l2_per_field")))
     allok &= ok("T6 observed order: synthetic e ~ dt^5 at (8, 2) x h2 -> 5", abs(HP.observed_order(
         (8 ** 5 - 1) * 1e-9, (2 ** 5 - 1) * 1e-9) - 5.0) < 1e-9 and HP.observed_order(1.0, 1.0) is None, "")
+    # T7 the run order HT_ORDER (Sanaa 8 Dec): job 1 = C0, then every R task, then every U task incl. its href legs
+    import itertools
+    o0 = os.environ.get("HT_ORDER")
+    try:
+        os.environ["HT_ORDER"] = "c0:r:u"
+        q = HP.queue(HP.all_tasks(1, False))
+        blocks = [(k, len(list(g))) for k, g in itertools.groupby(HS.fam_of(t[2].split(":")[1]) for t in q)]
+        allok &= ok("T7 HT_ORDER c0:r:u: job 1 queue = C0 block, R block, U block (incl. href)",
+                    blocks == [("C", 11), ("R", 85), ("U", 17)] and q[0][0] == 0 and
+                    {t[2] for t in q if t[1] == "HREF"} <= {t[2] for t in q[-17:]}, "%s" % blocks)
+        os.environ.pop("HT_ORDER")
+        q2 = HP.queue(HP.all_tasks(1, False))
+        allok &= ok("T7 no HT_ORDER: the stage order unchanged (C0 + U group 0 first, then R)",
+                    {HS.fam_of(t[2].split(":")[1]) for t in q2[:28]} == {"C", "U"}, "")
+    finally:
+        if o0 is not None:
+            os.environ["HT_ORDER"] = o0
+    # T8 the resume audit on a synthetic RUN: refuses an undeclared change, accepts a declared one, keeps the old pin
+    import tempfile
+    import ht_resume as RS
+    run = tempfile.mkdtemp(prefix="ht_resume_t_")
+    lst = [x.strip() for x in open(os.path.join(HERE, "ht_code_files.txt")) if x.strip() and not x.startswith("#")]
+    man = {f: RS.sha(os.path.join(SI, *f.split("/"))) for f in lst}
+    env0 = {k: os.environ.get(k) for k in ("HT_RESUME_FROM", "HT_TREE", "S5_CODE_ROOT")}
+    try:
+        def write(man_):
+            with open(os.path.join(run, "CODE_SHA256_ht.txt"), "w") as fh:
+                for f, h in man_.items():
+                    fh.write("%s  %s" % (h, f) + chr(10))
+            with open(os.path.join(run, "TREE_ht.txt"), "w") as fh:
+                fh.write("aaaaaaaa" + chr(10))
+        os.environ.update(HT_RESUME_FROM="aaaaaaaa", HT_TREE="bbbbbbbb", S5_CODE_ROOT=SI)
+        und = "experiments/S5_3d/hermes_test_eqs_20261207/ht_fam.py"
+        write(dict(man, **{und: "0" * 64}))
+        r1 = RS.audit(run)
+        allok &= ok("T8 resume audit REFUSES an undeclared change (%s)" % und.split("/")[-1], r1 == 2 and
+                    os.path.isfile(os.path.join(run, "TREE_ht.txt")), "rc %s" % r1)
+        dec = "experiments/S5_3d/hermes_test_eqs_20261207/ht_pool.py"
+        write(dict(man, **{dec: "0" * 64}))
+        r2 = RS.audit(run)
+        rec = json.load(open(os.path.join(run, "checks", "resume_aaaaaaaa_bbbbbbbb.json")))
+        allok &= ok("T8 resume audit ACCEPTS a declared change, keeps the old pin, writes the record",
+                    r2 == 0 and os.path.isfile(os.path.join(run, "TREE_ht.txt.aaaaaaaa")) and
+                    os.path.isfile(os.path.join(run, "CODE_SHA256_ht.txt.aaaaaaaa")) and
+                    open(os.path.join(run, "TREE_ht.txt")).read().strip() == "bbbbbbbb" and rec["changed"] == [dec],
+                    "rc %s changed %s" % (r2, rec["changed"]))
+        os.environ["HT_RESUME_FROM"] = "cccccccc"
+        write(man)
+        r3 = RS.audit(run)
+        allok &= ok("T8 resume audit REFUSES a wrong HT_RESUME_FROM", r3 == 2, "rc %s" % r3)
+    finally:
+        for k, v in env0.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
     print("ALL OK" if allok else "SOME FAILED", flush=True)
     return 0 if allok else 1
 

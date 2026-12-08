@@ -12,7 +12,7 @@ Phases
           the family recorded), launch while the fractions sum <= CARD_FRAC and <= NPROC_MAX processes; queue = group 0
           (job 1: C0 HERMES x 5 rungs x 2 arms + C0 HERM CFL 0.65 + U x 3 arms + U's references) FIRST and NEVER
           overtaken (nothing else starts while one of them waits for memory), then group 1 (R / K), longest first
-          within a group; resumable (a task with end.json or fail.json is done; a task whose child crashed 3 times
+          within a group (HT_ORDER 'c0:r:u': family blocks in that order, the first block never overtaken); resumable (a task with end.json or fail.json is done; a task whose child crashed 3 times
           without a marker is skipped and recorded); every task's log appended (RUN/log/task_<arm>_<task>.log); TERM
           -> children TERM -> rc 75 (the job requeues itself).  Smoke: the short tasks of smoke_tasks(), each with its
           PA_TEST_TEND (PA_SMOKE_JOB=1).
@@ -241,6 +241,32 @@ def est_s(task):
     return HS.T_END / h * (2 if x == "h2" else 1) * S_RK3[fam]
 
 
+ORDER_FAMS = {"c0": ("C",), "r": ("R",), "u": ("U",), "k": ("K",)}
+
+
+def order_groups():
+    """HT_ORDER (Sanaa 8 Dec): family blocks in run order, ':'-separated, e.g. 'c0:r:u' (C0 first, then every radiative
+    task, then every uniform-Lecoanet task incl. its href legs).  Unset = the stage order (job 1: C0 + U group 0, R)"""
+    v = os.environ.get("HT_ORDER", "").strip()
+    if not v:
+        return None
+    blocks = [b.strip().lower() for b in v.replace(",", ":").split(":") if b.strip()]
+    bad = [b for b in blocks if b not in ORDER_FAMS]
+    if bad:
+        raise SystemExit("ht_pool: HT_ORDER %r: unknown blocks %s (allowed %s)" % (v, bad, sorted(ORDER_FAMS)))
+    return blocks
+
+
+def queue(allt):
+    """the pool's launch order: (group, -estimated seconds); with HT_ORDER the group = the family's block index (the
+    FIRST block keeps pa's never-overtaken rule: group 0), every family not named goes last"""
+    blocks = order_groups()
+    if blocks:
+        rank = {f: i for i, b in enumerate(blocks) for f in ORDER_FAMS[b]}
+        allt = [(rank.get(HS.fam_of(t.split(":")[1]), len(blocks)), arm, t, tend) for g, arm, t, tend in allt]
+    return sorted(allt, key=lambda x: (x[0], -est_s(x[2])))
+
+
 def child_cmd(run, arm, task, ckpt, check):
     if arm == "REF":
         return [PY, "-B", HT_RUN, "ref", "--out", arm_run(run, arm), "--task", task]
@@ -279,7 +305,7 @@ def pool(a):
         d = tdir(a.run, arm, t)
         return os.path.isfile(os.path.join(d, "end.json")) or os.path.isfile(os.path.join(d, "fail.json"))
     todo, skipped = [], []
-    for g, arm, t, tend in sorted(allt, key=lambda x: (x[0], -est_s(x[2]))):
+    for g, arm, t, tend in queue(allt):
         if done(arm, t):
             continue
         if crashes.get((arm, t), 0) >= MAX_CRASH:
