@@ -151,6 +151,59 @@ def t_extras(a):
               b["quotas"]["fit_per_case_per_round"], d["quotas"]["fit_per_case_per_round"], sorted(rest) or "none"))
 
 
+def t_cap(a):
+    """the record cap (lead's ruling 8 Dec, provisional), pure numpy, on arm A's REAL index rows of TGVk0p2_64 (393 records;
+    the q > 1 passes tagged as F3 extras): cap 300 -> exactly 300 kept, the other records thinned evenly over the (N, rate
+    band) cells (water-filling: every thinned cell keeps the same level L, +1 at most), the extras all kept; cap 4 (below
+    the 6 extras of this case) -> every other record thinned, the extras thinned evenly to 4; deterministic (twice equal); stage-1 rows
+    never thinned; RECORD_COUNTS carries the cap table"""
+    rows0 = [r for r in SR.read_csv(os.path.join(a.inputs, "armA_record_index.csv")) if r["case"] == "TGVk0p2_64"]
+
+    def mk(version):
+        out = []
+        for r in rows0:
+            q = float(r["q_phi"])
+            out.append(dict(r, record_path_version=version, case_id="TGVk0p2_64", keep=1, drop_reason="",
+                            rate_band=SR.band_of(q), pick=SR.EXTRA_PICK if q > 1.0 else "first", s2_level="full",
+                            s2_attempt="accepted", label_filter_ok=1, identity_rec_ok=1, census_identity_ok="",
+                            finite_ok=1, ne_index_ok="", f5="", ladder_status=SR.LADDER_UNCONFIRMED))
+        return out
+    res = {}
+    for cap in (300, 4):
+        R1, R2 = mk(SR.V_NEW), mk(SR.V_NEW)
+        rep1, rep2 = SR.thin(R1, cap), SR.thin(R2, cap)
+        k1 = sorted(r["rid"] for r in R1 if str(r["keep"]) == "1")
+        k2 = sorted(r["rid"] for r in R2 if str(r["keep"]) == "1")
+        x_all = sum(1 for r in R1 if r["pick"] == SR.EXTRA_PICK)
+        x_kept = sum(1 for r in R1 if r["pick"] == SR.EXTRA_PICK and str(r["keep"]) == "1")
+        o_kept = sum(1 for r in R1 if r["pick"] != SR.EXTRA_PICK and str(r["keep"]) == "1")
+        rp = list(rep1.values())[0]
+        lv = [v["kept_other"] for v in rp["cells"].values() if v["kept_other"] < v["before_other"]]
+        even = (max(lv) - min(lv) <= 1) if lv else True
+        full = all(v["kept_other"] == v["before_other"] for v in rp["cells"].values()
+                   if v["before_other"] <= (min(lv) if lv else 0))
+        lvx = [v["kept_extra"] for v in rp["cells"].values() if v["kept_extra"] < v["before_extra"]]
+        evenx = (max(lvx) - min(lvx) <= 1) if lvx else True
+        res[cap] = dict(kept=len(k1), det=k1 == k2, x_all=x_all, x_kept=x_kept, o_kept=o_kept, even=even and full,
+                        evenx=evenx, reason=sorted({r["drop_reason"] for r in R1 if str(r["keep"]) != "1"}))
+    S1 = mk(SR.V_STAGE1)
+    SR.thin(S1, 10)
+    s1_ok = all(str(r["keep"]) == "1" for r in S1)
+    R = mk(SR.V_NEW)
+    caps = SR.thin(R, 300)
+    chk = SR.checks(R, {})
+    md = SR.counts_md(chk, R, caps)
+    ok = (res[300]["kept"] == 300 and res[300]["x_kept"] == res[300]["x_all"] and res[300]["even"] and res[300]["det"]
+          and res[4]["kept"] == 4 and res[4]["o_kept"] == 0 and res[4]["evenx"] and res[4]["det"] and s1_ok
+          and "record cap 300" in md and "| cap cell (N, rate band)" in md and res[300]["reason"] == ["cap_300"])
+    check("K", ok, "393 real rows (%d with q > 1 as extras): cap 300 -> kept %d (extras %d / %d, others %d), even over "
+                   "cells %s, deterministic %s; cap 4 (below the extras) -> kept %d (others %d, extras %d evenly %s); stage-1 rows untouched %s; "
+                   "RECORD_COUNTS cap table %s" % (
+                       res[300]["x_all"], res[300]["kept"], res[300]["x_kept"], res[300]["x_all"], res[300]["o_kept"],
+                       res[300]["even"], res[300]["det"], res[4]["kept"], res[4]["o_kept"], res[4]["x_kept"],
+                       res[4]["evenx"], s1_ok, "record cap 300" in md))
+
+
 def t_census(a):
     cfgp = os.path.join(a.a0, "tg2_A_train", "tg2_config_run.json")
     cfg = SJ.load_cfg(cfgp)
@@ -205,9 +258,12 @@ def main(argv=None):
     ap.add_argument("--a0", required=True)
     ap.add_argument("--config", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--only", nargs="*", default=None, help="test names (t_record t_select t_extras t_cap t_census t_pool)")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    for t in (t_record, t_select, t_extras, t_census, t_pool):
+    for t in (t_record, t_select, t_extras, t_cap, t_census, t_pool):
+        if a.only and t.__name__ not in a.only:
+            continue
         try:
             t(a)
         except Exception as ex:                          # noqa: BLE001

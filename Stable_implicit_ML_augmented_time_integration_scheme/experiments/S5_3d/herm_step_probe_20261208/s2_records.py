@@ -42,6 +42,8 @@ LADDER_UNCONFIRMED = "proposed, not confirmed by Sanaa"
 V_STAGE1 = "stage1"                # record_path_version: a reproduced / present record of the stage-1 path
 V_NEW = "spec-v1, 8 Dec"           # the stage-2 path of the lead's rulings of 8 Dec evening (s2_gen / s2_1d_wrap)
 F5_TOL = 1e-12
+RECORD_CAP = 650                   # lead's ruling (8 Dec, provisional): kept records per case and version stay <= ~650
+EXTRA_PICK = "rate_1_2p5_all"      # F3 extras (s2_job / s2_gen / s2_1d_wrap): counted inside the cap, thinned last
 BANDS = (("0.4-0.6", 0.4, 0.6), ("0.6-1", 0.6, 1.0), ("1-2.5", 1.0, 2.5))
 S2_COLS = ("record_path_version", "case_id", "keep", "drop_reason", "f5", "label_order", "dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "s2_source",
            "s2_level", "piece_depth", "s2_attempt", "rate_before", "rate_band", "held", "label_method", "label_rule_s2",
@@ -241,6 +243,83 @@ def augment(data, metas, d, index_names=("record_index.csv", "piece_record_index
     return out
 
 
+# ------------------------------------------------------------------------------------------------ the record cap
+def group_key(r):
+    """the unit of the counts, checks and cap: one case of the json on one grid / census label, one record path version
+    ('case_id [index label] | version'; 1-D: one grid of the case, as stage 1 counted its 1-D cases)"""
+    cid, lab = r.get("case_id") or r["case"], r["case"]
+    return "%s | %s" % (cid if cid == lab else "%s [%s]" % (cid, lab), r.get("record_path_version", ""))
+
+
+def _water(sizes, budget):
+    """even allocation of `budget` over cells of `sizes` ({cell: n}): the largest level L with sum min(n, L) <= budget, the
+    remainder (budget - that sum) one each to the still-unsatisfied cells in sorted cell order -> {cell: kept}"""
+    cells = sorted(sizes)
+    if budget >= sum(sizes.values()):
+        return dict(sizes)
+    if budget <= 0:
+        return {c: 0 for c in cells}
+    lo, hi = 0, max(sizes.values())
+    while lo < hi:                                       # the largest L with sum min(n, L) <= budget
+        mid = (lo + hi + 1) // 2
+        if sum(min(n, mid) for n in sizes.values()) <= budget:
+            lo = mid
+        else:
+            hi = mid - 1
+    out = {c: min(sizes[c], lo) for c in cells}
+    rest = budget - sum(out.values())
+    for c in cells:
+        if rest <= 0:
+            break
+        if sizes[c] > out[c]:
+            out[c] += 1
+            rest -= 1
+    return out
+
+
+def _order(rows, tag):
+    """a seeded, deterministic order of rows (by sha256 of tag + rid): which records of a cell are kept first"""
+    return sorted(rows, key=lambda r: hashlib.sha256(("%s|%s" % (tag, r["rid"])).encode()).hexdigest())
+
+
+def thin(rows, cap=RECORD_CAP):
+    """the per-case cap on the KEPT new-path records (rows of one data folder; stage-1 records are never thinned):
+    cell = (step size N, rate band); non-extra records are thinned first, evenly over the cells (water-filling, the
+    budget = cap - extras when >= 0), then -- only if the extras alone exceed the cap -- the F3 extras the same way.  Inside
+    a cell the kept records are the first of a seeded order (sha256 of case | version | cell | rid).  Thinned records get
+    keep = 0, drop_reason 'cap_<cap>'.  -> {case | version: report} (cap, before, after, per-cell kept / thinned)"""
+    rep = {}
+    by = {}
+    for r in rows:
+        if r.get("record_path_version") == V_NEW and str(r.get("keep")) == "1":
+            by.setdefault(group_key(r), []).append(r)
+    for key, rs in sorted(by.items()):
+        n0 = len(rs)
+        cells = {}
+        for r in rs:
+            cells.setdefault((int(r["rung"]), r["rate_band"]), {"x": [], "o": []})[
+                "x" if r.get("pick") == EXTRA_PICK else "o"].append(r)
+        before = {c: (len(v["o"]), len(v["x"])) for c, v in cells.items()}
+        if n0 > cap:
+            nx = sum(len(v["x"]) for v in cells.values())
+            ko = _water({c: len(v["o"]) for c, v in cells.items()}, max(0, cap - nx))
+            kx = _water({c: len(v["x"]) for c, v in cells.items()}, cap - sum(ko.values()))
+            for c, v in cells.items():
+                for grp, k in (("o", ko[c]), ("x", kx[c])):
+                    for r in _order(v[grp], "%s|%s|%s" % (key, c, grp))[k:]:
+                        r["keep"] = 0
+                        r["drop_reason"] = "+".join(x for x in (r.get("drop_reason"), "cap_%d" % cap) if x)
+        after = {c: (sum(1 for r in v["o"] if str(r["keep"]) == "1"), sum(1 for r in v["x"] if str(r["keep"]) == "1"))
+                 for c, v in cells.items()}
+        rep[key] = dict(cap=cap, before=n0, after=sum(a + b for a, b in after.values()), thinned=n0 > cap,
+                        cells={"N%d|%s" % c: dict(before_other=before[c][0], before_extra=before[c][1],
+                                                 kept_other=after[c][0], kept_extra=after[c][1])
+                               for c in sorted(cells)},
+                        rule="cells = (N, rate band); other records thinned first, evenly (water-filling), then the F3 "
+                             "extras; seeded by sha256(case | version | cell | rid)")
+    return rep
+
+
 # ------------------------------------------------------------------------------------------------ section 7
 def counts(rows):
     """{(case, dt, N, band, level, attempt): n}"""
@@ -257,7 +336,7 @@ def checks(rows, metas):
     """section 7 per case -> dict; STOP flags: identity, finite, label filter > 10 %, ne mismatch"""
     by = {}
     for r in rows:
-        by.setdefault("%s | %s" % (r.get("case_id") or r["case"], r.get("record_path_version", "")), []).append(r)
+        by.setdefault(group_key(r), []).append(r)
     out = {}
     for case, rs in sorted(by.items()):
         n = len(rs)
@@ -303,7 +382,7 @@ def checks(rows, metas):
     return out
 
 
-def counts_md(chk, rows):
+def counts_md(chk, rows, caps=None):
     L = ["# RECORD_COUNTS (stage 2, out-of-loop, plain locked HERM, no network)", "",
          "Counts per case AND per record_path_version ('%s' = the stage-1 path, '%s' = the stage-2 path of the 8 Dec "
          "rulings; never mixed): step size (dt, N) x rate band x full step / piece x accepted / rejected attempt, KEPT "
@@ -317,8 +396,19 @@ def counts_md(chk, rows):
               "- records: %d; kept: %d; dropped by the 1 %% label filter: %d (%.1f %%); dropped by F5 (u* = the accepted "
               "state): %d" % (o["records"], o["kept"], o["label_filter_fail"], 100.0 * o["label_filter_fail_frac"],
                               o["dropped_f5"]),
-              "- STOP: %s" % ("; ".join(o["stop"]) if o["stop"] else "none"), "",
-              "| dt | N | rate band | full / piece | attempt | records | flag |", "|---|---|---|---|---|---|---|"]
+              "- STOP: %s" % ("; ".join(o["stop"]) if o["stop"] else "none"), ""]
+        cp = (caps or {}).get(case)
+        if cp:
+            L += ["- record cap %d: kept before the cap %d, after %d (%s)" % (
+                cp["cap"], cp["before"], cp["after"], "thinned: " + cp["rule"] if cp["thinned"] else "under the cap, "
+                "nothing thinned"), "",
+                  "| cap cell (N, rate band) | other before | F3 extras before | other kept | F3 extras kept |",
+                  "|---|---|---|---|---|"]
+            for cc, v in cp["cells"].items():
+                L.append("| %s | %d | %d | %d | %d |" % (cc, v["before_other"], v["before_extra"], v["kept_other"],
+                                                        v["kept_extra"]))
+            L.append("")
+        L += ["| dt | N | rate band | full / piece | attempt | records | flag |", "|---|---|---|---|---|---|---|"]
         keys = sorted(set(o["cells"]) | set(o["cells_under_20"]), key=lambda k: (int(k.split("|")[1]), k))
         for k in keys:
             dt, N, b, lv, at = k.split("|")
@@ -341,18 +431,26 @@ def sha_manifest(data, out_csv):
     return rows
 
 
-def finish(data, metas, d, out, index_name=("record_index.csv", "piece_record_index.csv")):
-    """augment + checks + RECORDS_MANIFEST.csv + RECORD_COUNTS.md + s2_checks.json + SHA256_MANIFEST.csv -> checks"""
+def finish(data, metas, d, out, index_name=("record_index.csv", "piece_record_index.csv"), cap=None):
+    """augment + the record cap (new path) + checks + RECORDS_MANIFEST.csv + RECORD_COUNTS.md + s2_checks.json +
+    SHA256_MANIFEST.csv -> checks.  cap: the per-case cap (default: the case json's record_cap, else RECORD_CAP)"""
     rows = augment(data, metas, d, index_name)
+    if cap is None:
+        cs = {int(m.get("record_cap")) for m in metas.values() if m.get("record_cap") is not None}
+        cap = cs.pop() if len(cs) == 1 else RECORD_CAP
+    caps = thin(rows, cap)
+    if any(v["thinned"] for v in caps.values()):
+        cols = list(rows[0].keys())
+        write_csv(os.path.join(data, "s2_record_index.csv"), rows, cols)
     man = [dict(r, N=r["rung"]) for r in rows if str(r["keep"]) == "1"]
     write_csv(os.path.join(out, "RECORDS_MANIFEST.csv"), man, MAN_COLS)
     write_csv(os.path.join(out, "DROPPED_RECORDS.csv"), [dict(r, N=r["rung"]) for r in rows if str(r["keep"]) != "1"],
               MAN_COLS + ("label_res_over_ne",))
     chk = checks(rows, metas)
     with open(os.path.join(out, "RECORD_COUNTS.md"), "w") as fh:
-        fh.write(counts_md(chk, rows))
+        fh.write(counts_md(chk, rows, caps))
     sm = sha_manifest(data, os.path.join(out, "SHA256_MANIFEST.csv"))
-    res = dict(cases=chk, records=len(rows), kept=len(man), files=len(sm),
+    res = dict(cases=chk, records=len(rows), kept=len(man), files=len(sm), caps=caps,
                stop={c: o["stop"] for c, o in chk.items() if o["stop"]})
     with open(os.path.join(out, "s2_checks.json"), "w") as fh:
         json.dump(res, fh, indent=1, default=str)
