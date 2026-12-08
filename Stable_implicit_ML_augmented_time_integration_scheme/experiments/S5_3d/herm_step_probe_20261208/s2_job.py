@@ -197,8 +197,8 @@ def run_queue(tasks, card, nproc_max=NPROC_MAX, measured=None):
             t = todo[0]
             mf = min(CARD_FRAC_MAX, (2.0 * peak_of(t["case"], measured) + GIB) / card) if card > 0 else 0.45
             used = sum(x[2] for x in live)
-            if t.get("_alone") and live:
-                break
+            if (t.get("_alone") and live) or (alone and not t.get("_alone")):
+                break                                      # an OOM'd task waits for an empty card; nothing new starts
             if live and (used + mf > CARD_FRAC_MAX or len(live) >= nproc_max or any(x[0].get("_alone") for x in live)):
                 break
             todo.pop(0)
@@ -266,6 +266,19 @@ def march_tasks(c, run, cfg):
     return T
 
 
+def census_tables(c, joined_root, out_root, cfg):
+    """bn_census.tables (unchanged) on <joined_root>/<case>/N<NNNN>/plain, restricted to the case's ladder (rungs_of swapped
+    for the call only: v2_stageb.extra_tables' rule) -> <out_root>/census/steps.csv rows"""
+    BA, BN, _, _ = _bn()
+    r0 = BN.rungs_of
+    BN.rungs_of = lambda cfg_, flow, L=tuple(sorted(int(N) for N in c["ladder"])): list(L)
+    try:
+        BN.tables(argparse.Namespace(out=out_root, solver_root=joined_root), BA.table_cfg(cfg))
+    finally:
+        BN.rungs_of = r0
+    return SR.read_csv(os.path.join(out_root, "census", "steps.csv"))
+
+
 def census(c, run, cfg):
     BA, BN, BJ, SB = _bn()
     p = P(run, c["case"])
@@ -279,13 +292,7 @@ def census(c, run, cfg):
         joined[int(N)] = BJ.join_one(src, os.path.join(p["joined"], c["case"], "N%04d" % int(N), "plain"))
     if missing:
         return False, dict(why="twin runs missing", missing=missing, src_root=src_root)
-    r0 = BN.rungs_of
-    BN.rungs_of = lambda case_, flow, L=tuple(sorted(int(N) for N in c["ladder"])): list(L)
-    try:
-        BN.tables(argparse.Namespace(out=p["root"], solver_root=p["joined"]), BA.table_cfg(cfg))
-    finally:
-        BN.rungs_of = r0
-    rows = SR.read_csv(p["census"])
+    rows = census_tables(c, p["joined"], p["root"], cfg)
     got = sorted({int(r["rung"]) for r in rows if r["case"] == c["case"]})
     other = sorted({r["case"] for r in rows} - {c["case"]})
     want_split = "FIT" if c["role"] == "train" else "SELECT"
