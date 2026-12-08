@@ -6,6 +6,8 @@ imported and called UNCHANGED, one configuration per task exactly as stage 1 ran
                            (quotas QUOTA_DEFAULT: FIT M 150 / S 200 / L 150 / E 150, SELECT tail 17 / class, SELECT case 100 /
                            class) -> capture (+ the fallback pieces of L / E steps) -> labels (b1_label) -> raw records (b1_write)
     b1_job.merge(...)    = record_index.csv, tables, MANIFEST.csv
+with the stage-2 wrappers of s2_1d_wrap (the lead's rulings of 8 Dec evening: F4 plain-first labels, F5 log, F3 extras;
+record_path_version "spec-v1, 8 Dec"; --stage1 runs the stage-1 path bare, record_path_version "stage1", tests only),
 then s2_records.finish (from the S5 tree's herm_step_probe_20261208) adds the section-6 fields and the section-7 checks:
 s2_record_index.csv, RECORDS_MANIFEST.csv, RECORD_COUNTS.md, s2_checks.json, SHA256_MANIFEST.csv.
 The only new thing is the configuration dict: built from the case json (base row of b1_cases.ROWS + the changed kwargs,
@@ -83,12 +85,14 @@ def configs(cases, allow_present=False):
     return out
 
 
-def metas_of(cases, cfgs):
+def metas_of(cases, cfgs, version=None):
     m = {}
     for c in cases:
         for g in cfgs:
             if g['key'] == c['case']:
                 m[g['case']] = dict(c, grid=str(g['M']), lock='1-D lock (hl_driver.build_scheme on, B 19, piece_tol off)')
+                if version:
+                    m[g['case']]['record_path_version'] = version
     return m
 
 
@@ -103,6 +107,7 @@ def main(argv=None):
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--rungs', nargs='*', type=int, default=None, help='tests only')
     ap.add_argument('--max-n', type=int, default=None, help='tests only')
+    ap.add_argument('--stage1', action='store_true', help='tests only: the stage-1 path bare (no stage-2 wrappers)')
     a = ap.parse_args(argv)
     SR = s2r(a.s5_tree)
     cases, jsha = SR.load_cases(a.cases)
@@ -122,8 +127,9 @@ def main(argv=None):
         return RC_REFUSED
     os.makedirs(a.run, exist_ok=True)
     idp = os.path.join(a.run, 's2_identity.json')
+    version = SR.V_STAGE1 if a.stage1 else SR.V_NEW
     ident = dict(cases_json_sha256=jsha, s5_tree=os.path.abspath(a.s5_tree), cases=[g['case'] for g in cfgs],
-                 rungs=a.rungs or 'all', max_n=a.max_n)
+                 rungs=a.rungs or 'all', max_n=a.max_n, record_path_version=version)
     if os.path.isfile(idp) and json.load(open(idp)) != ident:
         echo('REFUSED: --resume with a different identity')
         return RC_REFUSED
@@ -137,6 +143,9 @@ def main(argv=None):
                           rungs=a.rungs, max_n=a.max_n, cost=g['M'] * sum(g['rungs'])))
     tasks.sort(key=lambda t: -t['cost'])
     echo('s2_1d: %d configurations, %d to run, workers %d' % (len(cfgs), len(tasks), a.workers))
+    if not a.stage1:
+        import s2_1d_wrap as WP
+        WP.install(os.path.join(a.run, 'data', 's2_label_log'))
     res = J.pool_run(tasks, a.workers)
     fails = [r for r in res if not r['ok']]
     m = J.merge(a.run, a.s5_tree, cfgs)
@@ -144,7 +153,7 @@ def main(argv=None):
     data = os.path.join(a.run, 'data')
     out = os.path.join(a.run, 's2')
     os.makedirs(out, exist_ok=True)
-    chk = SR.finish(data, metas_of(cases, cfgs), 1, out)
+    chk = SR.finish(data, metas_of(cases, cfgs, version), 1, out)
     echo('s2 checks: %d records; STOP %s' % (chk['records'], chk['stop'] or 'none'))
     if fails:
         return 1

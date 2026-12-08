@@ -52,7 +52,8 @@ def t_record(a):
         shutil.copyfile(os.path.join(src, f), os.path.join(data, f))
     SR.write_csv(os.path.join(data, "record_index.csv"), [r], list(r.keys()))
     meta = {"TGVk0p2_64": dict(case="TGVk0p2_64", dim=3, grid="64^3", law="kappa0 T^3", coef=0.2, role="train",
-                               ladder=[123], ladder_status=SR.LADDER_UNCONFIRMED, lock="lock6")}
+                               ladder=[123], ladder_status=SR.LADDER_UNCONFIRMED, lock="lock6",
+                               record_path_version=SR.V_STAGE1)}
     out = os.path.join(a.out, "armA_one", "s2")
     os.makedirs(out, exist_ok=True)
     res = SR.finish(data, meta, 3, out)
@@ -68,7 +69,8 @@ def t_record(a):
     shm = {y["path"]: y["sha256"] for y in SR.read_csv(os.path.join(out, "SHA256_MANIFEST.csv"))}
     ok = (not bad and sha_ok and x["identity_rec_ok"] == "1" and x["census_identity_ok"] == "1" and not res["stop"]
           and abs(lr_s2 - lr_b1) <= 1e-12 * lr_b1 and abs(float(x["ne_rec"]) - q["ne"]) <= 1e-12 * q["ne"]
-          and man[0]["ladder_status"] == SR.LADDER_UNCONFIRMED and shm.get(r["rec_file"]) == SHA["armA/" + r["rec_file"]])
+          and man[0]["ladder_status"] == SR.LADDER_UNCONFIRMED and shm.get(r["rec_file"]) == SHA["armA/" + r["rec_file"]]
+          and man[0]["record_path_version"] == SR.V_STAGE1 and x["keep"] == "1")
     check("R", ok, "inputs sha %s; arrays sha == index %s; |d_k|/floor %s vs index %s vs census %s; label res / |e| %.6e "
                    "(b1_rec %.6e); |e|_S %.6e (b1_rec %.6e); band %s attempt %s held %s; STOP %s" % (
                        "ok" if not bad else bad, sha_ok, x["d_over_floor_rec"], r["d_over_floor"], r["census_d_over_floor"],
@@ -105,6 +107,48 @@ def t_select(a):
     check("Q", all(same[f] for f in same if f != "cfg_v2_stageb.json") and js and got_s == ref_s and got_p == ref_p,
           "all cases: bytes equal %s, derived config equal (json, _path aside) %s; one case %s: steps %d == %d, passes %d == %d" % (
               same, js, case, len(got_s), len(ref_s), len(got_p), len(ref_p)))
+
+
+def t_extras(a):
+    """F3 on arm A's real census: every extra pass is gate-open with q in (1, 2.5], >= 2 floors, eligible class, n >= drop,
+    not TEST, never a stage-1 pick; stage-1 picks untouched.  F6: the derived config of a 3b case (TG2k0p2_64, new rungs
+    112 and 102 over the 8 present) scales the quotas by 2 / 10, sets the label's split and roots, keeps the rest"""
+    cfg = SJ.load_cfg(a.config)
+    _, _, _, SB = SJ._bn()
+    cen = SR.read_csv(os.path.join(a.inputs, "armA_census_v2_steps.csv"))
+    sel = SR.read_csv(os.path.join(a.inputs, "armA_selected_steps.csv"))
+    ps = SR.read_csv(os.path.join(a.inputs, "armA_selected_passes_netoff.csv"))
+    xs, xp = SJ.extras(cfg, cen, sel, ps)
+    by = {(r["case"], r["rung"], r["n"]): r for r in cen}
+    bad = []
+    for p in xp:
+        r = by[(p["case"], str(p["rung"]), str(p["n"]))]
+        q = float(json.loads(r["rates"])[int(p["k"])])
+        dof = json.loads(r["d_over_floor"])[int(p["k"])]
+        if not (1.0 < q <= 2.5) or int(p["k"]) not in json.loads(r["gate_open_ks"]) or dof < 2.0 or                 SB.class_v2(r, cfg, "index") not in ("M", "S", "L", "E") or int(r["n"]) < 5 or r["split"] == "TEST":
+            bad.append(p)
+    dup = {(p["case"], p["rung"], p["n"], p["k"]) for p in ps} & {(p["case"], str(p["rung"]), str(p["n"]), str(p["k"]))
+                                                                for p in xp}
+    nq1 = sum(1 for p in ps if float(p["q_phi"]) > 1.0)
+    # F6 on the fetched 2-D stage-1 config
+    c = dict(case="TG2k0p2_64_3b", run_label="TG2k0p2_64", dim=2, grid="64x64 (x5 slab)", law="kappa0 T^3", coef=0.2,
+             role="train", ladder=[112, 102], ladder_status=SR.LADDER_UNCONFIRMED,
+             config=os.path.join(a.a0, "tg2_A_train", "tg2_config_run.json"),
+             roots=dict(LTJ_CASE_ROOT="/x/cases", G10P_SRC_OUT="/x/ref_out", G10P_SRC_WORK="/x/ref_work"))
+    run = os.path.join(a.out, "f6run")
+    pth = SJ.derived_cfg(c, run)
+    d = json.load(open(pth))
+    b = json.load(open(c["config"]))
+    f = d["s2_overlay"]["quota_factor"]
+    qok = all(d["quotas"]["fit_per_case_per_round"][k] == max(1, int(round(v * 0.2)))
+              for k, v in b["quotas"]["fit_per_case_per_round"].items())
+    rest = {k for k in b if b[k] != d.get(k)} - {"quotas", "split", "a_prime"}
+    check("X", not bad and not dup and xp and abs(f - 0.2) < 1e-15 and qok and not rest and
+          d["a_prime"]["case_roots"]["TG2k0p2_64"]["LTJ_CASE_ROOT"] == "/x/cases" and 0.2 in d["split"]["FIT"]["TG2"],
+          "F3 extras on arm A census: %d passes on %d new steps (stage-1 picks with q > 1: %d), %d off-rule, %d duplicate; "
+          "F6 factor %s (%s), FIT quotas %s -> %s, other keys changed %s" % (
+              len(xp), len(xs), nq1, len(bad), len(dup), f, d["s2_overlay"]["quota_factor_rule"],
+              b["quotas"]["fit_per_case_per_round"], d["quotas"]["fit_per_case_per_round"], sorted(rest) or "none"))
 
 
 def t_census(a):
@@ -163,7 +207,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    for t in (t_record, t_select, t_census, t_pool):
+    for t in (t_record, t_select, t_extras, t_census, t_pool):
         try:
             t(a)
         except Exception as ex:                          # noqa: BLE001

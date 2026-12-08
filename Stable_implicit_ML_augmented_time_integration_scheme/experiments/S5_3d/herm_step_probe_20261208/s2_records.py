@@ -39,16 +39,19 @@ MIN_CELL = 20                      # spec 7: cells with fewer than 20 records ar
 ID_TOL = 1e-5                      # spec 7: |d_k| of every picked pass equals the run's value to 1e-5
 NE_TOL = 1e-8
 LADDER_UNCONFIRMED = "proposed, not confirmed by Sanaa"
+V_STAGE1 = "stage1"                # record_path_version: a reproduced / present record of the stage-1 path
+V_NEW = "spec-v1, 8 Dec"           # the stage-2 path of the lead's rulings of 8 Dec evening (s2_gen / s2_1d_wrap)
+F5_TOL = 1e-12
 BANDS = (("0.4-0.6", 0.4, 0.6), ("0.6-1", 0.6, 1.0), ("1-2.5", 1.0, 2.5))
-S2_COLS = ("dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "s2_source",
+S2_COLS = ("record_path_version", "case_id", "keep", "drop_reason", "f5", "label_order", "dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "s2_source",
            "s2_level", "piece_depth", "s2_attempt", "rate_before", "rate_band", "held", "label_method", "label_rule_s2",
            "label_res", "ne_rec", "label_res_over_ne", "label_filter_ok", "d_norm_rec", "d_over_floor_rec",
            "identity_rec_ok", "census_identity_ok", "finite_ok", "ne_index_ok", "rec_sha256_file", "step_sha256_file")
-MAN_COLS = ("rid", "case", "dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "dt",
+MAN_COLS = ("record_path_version", "rid", "case", "case_id", "dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "dt",
             "N", "n", "k", "s2_level", "piece_depth", "s2_attempt", "s2_source", "rate_before", "rate_band", "held",
             "twin_class", "pick", "label_method", "label_rule_s2", "label_res", "ne_rec", "label_res_over_ne",
             "label_filter_ok", "d_over_floor_rec", "identity_rec_ok", "census_identity_ok", "finite_ok", "step_file",
-            "rec_file", "step_sha256_file", "rec_sha256_file")
+            "rec_file", "step_sha256_file", "rec_sha256_file", "keep", "drop_reason", "f5", "label_order")
 REC_ARR = ("u", "d_dep", "d_tight", "d_prev", "D_prev")
 FINITE_EXEMPT = ("e_ref",)          # the step file's e_ref is NaN by design on pieces / the first steps (tg2_job FINITE_EXEMPT)
 
@@ -129,8 +132,31 @@ def band_of(q):
 
 
 # ------------------------------------------------------------------------------------------------ one record
-def augment_row(data, r, meta, d):
-    """one stage-1 index row -> the S2_COLS dict (reads its step / rec files; the row itself is not modified)"""
+def label_logs(data):
+    """{ustar sha256: entry} of every label-log line under <data>/s2_label_log (s2_gen / s2_1d_wrap; the later line wins)"""
+    out = {}
+    d = os.path.join(data, "s2_label_log")
+    if not os.path.isdir(d):
+        return out
+    for f in sorted(os.listdir(d)):
+        if not f.endswith(".jsonl"):
+            continue
+        for line in open(os.path.join(d, f)):
+            line = line.strip()
+            if line:
+                e = json.loads(line)
+                if e.get("ustar_sha256"):
+                    out[e["ustar_sha256"]] = e
+    return out
+
+
+def sha_arr(a):
+    return hashlib.sha256(np.ascontiguousarray(np.asarray(a, dtype=np.float64)).tobytes()).hexdigest()
+
+
+def augment_row(data, r, meta, d, logs=None):
+    """one index row -> the S2_COLS dict (reads its step / rec files; the row itself is not modified).  logs = the label
+    logs ({ustar sha: entry}); the new path (V_NEW) needs its row's entry (the F5 flag, the label order)"""
     s = np.load(os.path.join(data, r["step_file"]))
     z = np.load(os.path.join(data, r["rec_file"]))
     arr = {k: (np.asarray(z[k], np.float64) if k in z.files else None) for k in REC_ARR}
@@ -163,7 +189,20 @@ def augment_row(data, r, meta, d):
     att = r.get("attempt") or ("rejected" if r.get("twin_class") in ("L", "E") else "accepted")
     q = fnum(r.get("q_phi"))
     role = meta.get("role", "")
-    return dict(dim=d, grid=meta.get("grid", ""), law=meta.get("law", ""), coef=_f(meta.get("coef")),
+    ver = r.get("record_path_version") or meta.get("record_path_version") or V_NEW
+    ent = (logs or {}).get(sha_arr(us)) if ver == V_NEW else None
+    f5 = "" if ent is None else int(bool(ent.get("f5")))
+    filt = int(math.isfinite(ratio) and ratio < FILTER)
+    why = []
+    if not filt:
+        why.append("label_filter_1pct")
+    if f5 == 1:
+        why.append("f5_ustar_is_accepted_state")
+    if ver == V_NEW and ent is None:
+        why.append("no_label_log")
+    return dict(record_path_version=ver, case_id=meta.get("case", r["case"]), keep=int(not why), drop_reason="+".join(why),
+                f5=f5, label_order=(ent or {}).get("order", "stage1 (L / E Newton first)" if ver == V_STAGE1 else ""),
+                dim=d, grid=meta.get("grid", ""), law=meta.get("law", ""), coef=_f(meta.get("coef")),
                 matched_to=_f(meta.get("matched_to")), role=role,
                 ladder_status=meta.get("ladder_status") or LADDER_UNCONFIRMED, lock=meta.get("lock", ""),
                 exit_rule=meta.get("exit_rule", "ON"), s2_source="out-of-loop", s2_level=level,
@@ -171,22 +210,33 @@ def augment_row(data, r, meta, d):
                 rate_before=_f(q), rate_band=band_of(q),
                 held=int(role == "train" and int(r["n"]) % 5 == 0), label_method=r.get("ustar_method", ""),
                 label_rule_s2=r.get("label_rule", ""), label_res=_f(lres), ne_rec=_f(ne), label_res_over_ne=_f(ratio),
-                label_filter_ok=int(math.isfinite(ratio) and ratio < FILTER), d_norm_rec=_f(dn), d_over_floor_rec=_f(dof),
+                label_filter_ok=filt, d_norm_rec=_f(dn), d_over_floor_rec=_f(dof),
                 identity_rec_ok=int(id_ok), census_identity_ok=cen_ok, finite_ok=int(fin), ne_index_ok=ne_ok,
                 rec_sha256_file=sha_file(os.path.join(data, r["rec_file"])),
                 step_sha256_file=sha_file(os.path.join(data, r["step_file"])))
 
 
-def augment(data, metas, d, index_name="record_index.csv", out_name="s2_record_index.csv"):
-    """every row of <data>/<index_name> -> <data>/<out_name> (the row + S2_COLS); metas = {case: case-json entry};
-    a row of a case not in metas is refused (the driver ran only the json's cases)"""
-    rows = read_csv(os.path.join(data, index_name))
-    cols = list(rows[0].keys()) if rows else []
+def augment(data, metas, d, index_names=("record_index.csv", "piece_record_index.csv"), out_name="s2_record_index.csv"):
+    """every row of <data>/<index_names> (those present) -> <data>/<out_name> (the row + S2_COLS); metas = {index case
+    label: case-json entry}; a row of a case not in metas is refused (the driver ran only the json's cases)"""
+    if isinstance(index_names, str):
+        index_names = (index_names,)
+    rows, cols = [], []
+    for nm in index_names:
+        p = os.path.join(data, nm)
+        if not os.path.isfile(p):
+            continue
+        rs = read_csv(p)
+        for c in (list(rs[0].keys()) if rs else []):
+            if c not in cols:
+                cols.append(c)
+        rows += rs
+    logs = label_logs(data)
     out = []
     for r in rows:
         if r["case"] not in metas:
-            raise KeyError("s2_records: case %s of %s is not in the case json" % (r["case"], index_name))
-        out.append(dict(r, **augment_row(data, r, metas[r["case"]], d)))
+            raise KeyError("s2_records: case %s of %s is not in the case json" % (r["case"], index_names))
+        out.append(dict(r, **augment_row(data, r, metas[r["case"]], d, logs)))
     write_csv(os.path.join(data, out_name), out, cols + [c for c in S2_COLS if c not in cols])
     return out
 
@@ -196,6 +246,8 @@ def counts(rows):
     """{(case, dt, N, band, level, attempt): n}"""
     c = {}
     for r in rows:
+        if str(r.get("keep", "1")) != "1":
+            continue
         key = (r["case"], r["dt"], str(r["rung"]), r["rate_band"], r["s2_level"], r["s2_attempt"])
         c[key] = c.get(key, 0) + 1
     return c
@@ -205,10 +257,13 @@ def checks(rows, metas):
     """section 7 per case -> dict; STOP flags: identity, finite, label filter > 10 %, ne mismatch"""
     by = {}
     for r in rows:
-        by.setdefault(r["case"], []).append(r)
+        by.setdefault("%s | %s" % (r.get("case_id") or r["case"], r.get("record_path_version", "")), []).append(r)
     out = {}
     for case, rs in sorted(by.items()):
         n = len(rs)
+        f5n = sum(1 for r in rs if str(r.get("f5")) == "1")
+        nolog = sum(1 for r in rs if "no_label_log" in (r.get("drop_reason") or ""))
+        kept = sum(1 for r in rs if str(r.get("keep", "1")) == "1")
         nf = sum(1 for r in rs if str(r["label_filter_ok"]) != "1")
         cen_bad = [r["rid"] for r in rs if str(r["census_identity_ok"]) == "0"]
         cells = {}
@@ -227,8 +282,9 @@ def checks(rows, metas):
                  ne_index_bad=[r["rid"] for r in rs if str(r["ne_index_ok"]) == "0"],
                  label_filter_fail=nf, label_filter_fail_frac=(nf / n if n else 0.0),
                  band_out=[r["rid"] for r in rs if r["rate_band"] not in [b[0] for b in BANDS]],
-                 cells=cells, cells_under_20=small, ladder_status=metas.get(case, {}).get("ladder_status",
-                                                                                        LADDER_UNCONFIRMED))
+                 cells=cells, cells_under_20=small, kept=kept, dropped_f5=f5n, dropped_no_label_log=nolog,
+                 record_path_version=rs[0].get("record_path_version", ""),
+                 ladder_status=rs[0].get("ladder_status") or LADDER_UNCONFIRMED)
         stop = []
         if o["identity_rec_bad"] or cen_bad:
             stop.append("identity: |d_k| differs from the run's value by more than 1e-5")
@@ -240,6 +296,8 @@ def checks(rows, metas):
             stop.append("more than 10 %% of the records fail the 1 %% label filter (%d / %d)" % (nf, n))
         if o["band_out"]:
             stop.append("records outside 0.4 < rate <= 2.5")
+        if nolog:
+            stop.append("%d new-path records without a label-log entry" % nolog)
         o["stop"] = stop
         out[case] = o
     return out
@@ -247,15 +305,18 @@ def checks(rows, metas):
 
 def counts_md(chk, rows):
     L = ["# RECORD_COUNTS (stage 2, out-of-loop, plain locked HERM, no network)", "",
-         "Counts per case: step size (dt, N) x rate band x full step / piece x accepted / rejected attempt. Cells with "
-         "fewer than %d records are marked **<20**. Every record counted here is in s2_record_index.csv; "
-         "`filter fail` = label residual >= 1 %% of the target norm (kept in the index with label_filter_ok = 0)." % MIN_CELL,
+         "Counts per case AND per record_path_version ('%s' = the stage-1 path, '%s' = the stage-2 path of the 8 Dec "
+         "rulings; never mixed): step size (dt, N) x rate band x full step / piece x accepted / rejected attempt, KEPT "
+         "records only. Cells with fewer than %d records are marked **<20**. Dropped records (the 1 %% label filter; F5: u* "
+         "= the accepted state) are counted below each case and listed in DROPPED_RECORDS.csv." % (V_STAGE1, V_NEW, MIN_CELL),
          ""]
     for case, o in sorted(chk.items()):
         L += ["## %s" % case, "",
+              "- record path version: %s" % o["record_path_version"],
               "- ladder status: %s" % o["ladder_status"],
-              "- records: %d; label-filter failures: %d (%.1f %%)" % (o["records"], o["label_filter_fail"],
-                                                                     100.0 * o["label_filter_fail_frac"]),
+              "- records: %d; kept: %d; dropped by the 1 %% label filter: %d (%.1f %%); dropped by F5 (u* = the accepted "
+              "state): %d" % (o["records"], o["kept"], o["label_filter_fail"], 100.0 * o["label_filter_fail_frac"],
+                              o["dropped_f5"]),
               "- STOP: %s" % ("; ".join(o["stop"]) if o["stop"] else "none"), "",
               "| dt | N | rate band | full / piece | attempt | records | flag |", "|---|---|---|---|---|---|---|"]
         keys = sorted(set(o["cells"]) | set(o["cells_under_20"]), key=lambda k: (int(k.split("|")[1]), k))
@@ -280,16 +341,19 @@ def sha_manifest(data, out_csv):
     return rows
 
 
-def finish(data, metas, d, out, index_name="record_index.csv"):
+def finish(data, metas, d, out, index_name=("record_index.csv", "piece_record_index.csv")):
     """augment + checks + RECORDS_MANIFEST.csv + RECORD_COUNTS.md + s2_checks.json + SHA256_MANIFEST.csv -> checks"""
     rows = augment(data, metas, d, index_name)
-    man = [dict(r, N=r["rung"]) for r in rows]
+    man = [dict(r, N=r["rung"]) for r in rows if str(r["keep"]) == "1"]
     write_csv(os.path.join(out, "RECORDS_MANIFEST.csv"), man, MAN_COLS)
+    write_csv(os.path.join(out, "DROPPED_RECORDS.csv"), [dict(r, N=r["rung"]) for r in rows if str(r["keep"]) != "1"],
+              MAN_COLS + ("label_res_over_ne",))
     chk = checks(rows, metas)
     with open(os.path.join(out, "RECORD_COUNTS.md"), "w") as fh:
         fh.write(counts_md(chk, rows))
     sm = sha_manifest(data, os.path.join(out, "SHA256_MANIFEST.csv"))
-    res = dict(cases=chk, records=len(rows), files=len(sm), stop={c: o["stop"] for c, o in chk.items() if o["stop"]})
+    res = dict(cases=chk, records=len(rows), kept=len(man), files=len(sm),
+               stop={c: o["stop"] for c, o in chk.items() if o["stop"]})
     with open(os.path.join(out, "s2_checks.json"), "w") as fh:
         json.dump(res, fh, indent=1, default=str)
     return res
@@ -316,5 +380,6 @@ def load_cases(p):
             raise ValueError("case %s: ladder %r" % (c["case"], c["ladder"]))
         if not str(c["ladder_status"]).strip():
             raise ValueError("case %s: empty ladder_status" % c["case"])
-        out.append(dict(c, lock=c.get("lock") or ("1-D lock" if int(c["dim"]) == 1 else "lock6"), exit_rule="ON"))
+        out.append(dict(c, lock=c.get("lock") or ("1-D lock" if int(c["dim"]) == 1 else "lock6"), exit_rule="ON",
+                        record_path_version=c.get("record_path_version") or V_NEW))
     return out, hashlib.sha256(raw).hexdigest()

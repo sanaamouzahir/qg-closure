@@ -11,7 +11,12 @@
     index columns (q_phi, d_over_floor, label_res_over_e, ustar_method, label_rule, sha256) equal as strings
 (S) s2_records.finish on the reproduced data: no STOP; every record identity_rec_ok (|d_k| recomputed from the stored solver's
     d_k == the run's value to 1e-5), finite, ne == the writer's ne (1e-8); ladder_status in every manifest row; counts table
-(J) the case json: load_cases refuses a missing ladder_status; s2_1d_job refuses a stage-1 key (present cases)"""
+(J) the case json: load_cases refuses a missing ladder_status; s2_1d_job refuses a stage-1 key (present cases)
+(N) the NEW path (s2_1d_wrap: F4 plain-first labels, F5, F3 extras; record_path_version "spec-v1, 8 Dec") on the same
+    configuration: every stage-1 record id is regenerated with the same u_k / d_k arrays (rec file sha256 equal); where the
+    stage-1 label was the plain route the new u* is BIT FOR BIT stage 1's (step file sha256 equal); where stage 1 used Newton
+    first and the plain route now converges, |u*_new - u*_stage1| / nu is reported (both are roots to 1e-12 / 1e-11);
+    F3 extras all have q in (1, 2.5]; pieces present; every new record has its label-log entry; versions never mixed"""
 import argparse
 import csv
 import json
@@ -28,6 +33,62 @@ RES = []
 def check(name, ok, msg=''):
     RES.append((name, bool(ok)))
     print('%s %s %s' % ('ok  ' if ok else 'FAIL', name, msg), flush=True)
+
+
+def t_new(a, S, SR, J, g, cases, fit_cases, run1):
+    import numpy as np
+    import s2_1d_wrap as WP
+    case = g['case']
+    run2 = os.path.join(a.out, 'run_new')
+    WP.install(os.path.join(run2, 'data', 's2_label_log'))
+    t0 = time.time()
+    r = J.case_task(dict(case=case, cfg=g, run=run2, s5_tree=a.s5_tree, fit_cases=fit_cases, quota=None, rungs=None, max_n=None))
+    J.merge(run2, a.s5_tree, [g])
+    wall = time.time() - t0
+    d1, d2 = os.path.join(run1, 'data'), os.path.join(run2, 'data')
+    out2 = os.path.join(run2, 's2')
+    os.makedirs(out2, exist_ok=True)
+    chk = SR.finish(d2, S.metas_of(cases, [g], SR.V_NEW), 1, out2)
+    R1 = {x['rid']: x for x in SR.read_csv(os.path.join(d1, 's2_record_index.csv'))}
+    R2 = {x['rid']: x for x in SR.read_csv(os.path.join(d2, 's2_record_index.csv'))}
+    missing = sorted(set(R1) - set(R2))
+    recdiff = [k for k in set(R1) & set(R2) if R1[k]['rec_sha256_file'] != R2[k]['rec_sha256_file']]
+    same_route, same_bad, changed, dev = 0, [], 0, []
+    seen = set()
+    for k in set(R1) & set(R2):
+        sf = R1[k]['step_file']
+        if sf in seen:
+            continue
+        seen.add(sf)
+        m1, m2 = R1[k]['ustar_method'], R2[k]['ustar_method']
+        if m1 == m2:
+            same_route += 1
+            if R1[k]['step_sha256_file'] != R2[k]['step_sha256_file']:
+                same_bad.append(sf)
+        else:
+            changed += 1
+            u1 = np.load(os.path.join(d1, sf))['ustar']
+            z2 = np.load(os.path.join(d2, sf))
+            dev.append(float(np.linalg.norm(z2['ustar'] - u1)) / float(z2['nu']))
+    ext = [x for x in R2.values() if x.get('pick') == WP.EXTRA_PICK]
+    ext_bad = [x['rid'] for x in ext if not (1.0 < float(x['q_phi']) <= 2.5)]
+    vers = ({x['record_path_version'] for x in R1.values()}, {x['record_path_version'] for x in R2.values()})
+    nolog = sum(1 for x in R2.values() if 'no_label_log' in x['drop_reason'])
+    f5 = sum(1 for x in R2.values() if x['f5'] == '1')
+    meth = {}
+    for x in R2.values():
+        meth[x['ustar_method']] = meth.get(x['ustar_method'], 0) + 1
+    md = open(os.path.join(out2, 'RECORD_COUNTS.md')).read()
+    ok = (r['ok'] and not missing and not recdiff and not same_bad and not ext_bad and not nolog
+          and vers == ({SR.V_STAGE1}, {SR.V_NEW}) and SR.V_NEW in md and not chk['stop']
+          and sum(1 for x in R2.values() if x['level'] == 'piece') > 0 and (not dev or max(dev) <= 1e-9))
+    check('N', ok, 'new path %.0f s: records %d (stage 1 %d, missing %d, rec arrays differing %d); steps with the same label '
+                   'route %d (u* not bit-equal: %d); steps whose route changed (Newton-first -> plain-first) %d, max |u*new - '
+                   'u*stage1| / nu %s; F3 extras %d (off-rule %d); pieces %d; F5 %d; methods %s; no label log %d; versions %s; '
+                   'STOP %s' % (wall, len(R2), len(R1), len(missing), len(recdiff), same_route, len(same_bad), changed,
+                                ('%.2e' % max(dev)) if dev else '-', len(ext), len(ext_bad),
+                                sum(1 for x in R2.values() if x['level'] == 'piece'), f5, meth, nolog, vers,
+                                chk['stop'] or 'none'))
 
 
 def main(argv=None):
@@ -78,11 +139,11 @@ def main(argv=None):
           'differing %d %s; pieces %d' % (r['ok'], wall, len(got), len(ref), len(man_got), len(man_ref), len(fdiff), fdiff[:3],
                                           len(cdiff), cdiff[:3], sum(x['level'] == 'piece' for x in got.values())))
     # (S) the stage-2 fields and checks
-    metas = S.metas_of(cases, [g])
+    metas = S.metas_of(cases, [g], SR.V_STAGE1)
     out = os.path.join(run, 's2')
     os.makedirs(out, exist_ok=True)
     chk = SR.finish(data, metas, 1, out)
-    o = chk['cases'][case]
+    o = list(chk['cases'].values())[0]
     man = SR.read_csv(os.path.join(out, 'RECORDS_MANIFEST.csv'))
     check('S', not chk['stop'] and not o['identity_rec_bad'] and not o['nonfinite'] and not o['ne_index_bad'] and
           all(x['ladder_status'] == SR.LADDER_UNCONFIRMED for x in man) and len(man) == len(got),
@@ -106,6 +167,7 @@ def main(argv=None):
     except SystemExit:
         r2 = True
     check('J', r1 and r2, 'missing ladder_status refused %s; stage-1 key refused %s' % (r1, r2))
+    t_new(a, S, SR, J, g, cases, fit_cases, run)
     print('ALL OK' if all(x[1] for x in RES) else 'FAILED %s' % [x[0] for x in RES if not x[1]])
     return 0 if all(x[1] for x in RES) else 1
 
