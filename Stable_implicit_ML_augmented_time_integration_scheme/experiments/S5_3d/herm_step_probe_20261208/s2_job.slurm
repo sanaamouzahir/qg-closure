@@ -9,6 +9,8 @@
 #SBATCH --signal=B:USR1@600
 #SBATCH -J s2_rec
 # s2_job.slurm -- STAGE 2 (TRAINING_DATA_SPEC 4-7), d = 2 / 3: out-of-loop records, plain HERM lock6 (exit rule ON, no net),
+# record_path_version "spec-v1, 8 Dec" (the lead's rulings of 8 Dec evening: F1 pieces, F3 extras, F4 plain-first labels, F5
+# drops, F6 quota factor, F7 law cases through sp_tg_law; s2_job / s2_gen docstrings),
 # on the cases of ONE case json (the lead adds ladders case by case).  ONE L40S; children packed by measured peak memory
 # (s2_job.run_queue: (2 peak + 1 GiB) / card each, sum <= 0.90, <= 9); resumable (RUN/<case>/done/<step>.json), self-requeue
 # on USR1 600 s before the limit (children TERMed, scontrol requeue), the env block = tg2_job.slurm's / cmp20_gpu.slurm's.
@@ -51,7 +53,7 @@ trap "stop_requeue USR1" USR1
 trap "stop_requeue TERM" TERM
 # unit tests FIRST under env -i (pure: no GPU, no ORCD data beyond the fetched-style inputs named below when present)
 ( cd $S5_CODE_ROOT && env -i HOME=$HOME PATH=/usr/bin:/bin LANG=C.UTF-8 JAX_PLATFORMS=cpu $PY -B -c \
-  "import sys; sys.path.insert(0, '$H'); import s2_records, s2_job; print('imports ok')" ) > $RUN/log/unit_${SLURM_JOB_ID:-x}.log 2>&1 \
+  "import sys; sys.path.insert(0, '$H'); import s2_records, s2_job, s2_gen, sp_tg_law, sp_tg_cases; print('imports ok')" ) > $RUN/log/unit_${SLURM_JOB_ID:-x}.log 2>&1 \
   || { echo "== STOP: imports ($RUN/log/unit_${SLURM_JOB_ID:-x}.log)"; exit 2; }
 nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee $RUN/log/gpu_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt | grep -q L40S \
     || { echo "== STOP: no L40S"; exit 3; }
@@ -68,7 +70,7 @@ $PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --ma
 XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.05 $PY -B $W/wp_smoke.py || { echo "== STOP: GPU smoke"; exit 3; }
 ( cd $S5_CODE_ROOT && sha256sum experiments/S5_3d/herm_step_probe_20261208/s2_*.py experiments/S5_3d/v2_trainer_20261122/v2_stageb.py \
   experiments/S5_3d/v2_trainer_20261122/v2_rec.py experiments/S5_3d/nn2_inloop1/benign_v1/bn_*.py \
-  experiments/S5_3d/big1_tgv2d_20261203/tg2_*.py ) > $RUN/log/CODE_SHA256_s2_${SLURM_RESTART_COUNT:-0}.txt
+  experiments/S5_3d/big1_tgv2d_20261203/tg2_*.py experiments/S5_3d/herm_step_probe_20261208/sp_tg_*.py   experiments/S5_3d/herm_step_probe_20261208/sp_tg256_chain.py experiments/S5_3d/paper_anchored_herm_20261206/pa_ctx.py )   > $RUN/log/CODE_SHA256_s2_${SLURM_RESTART_COUNT:-0}.txt
 echo "s2 tree $S2_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} cases $(sha256sum $RUN/cases_s2.json | cut -c1-16) $(date)" >> $RUN/log/provenance.txt
 cd $S5_CODE_ROOT
 if [ "${S2_SKIP_IDENTITY:-0}" != 1 ]; then

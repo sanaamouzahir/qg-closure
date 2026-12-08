@@ -5,7 +5,7 @@
 #SBATCH -n 1
 #SBATCH -c 16
 #SBATCH --mem=32G
-#SBATCH --time=01:30:00
+#SBATCH --time=01:45:00
 #SBATCH --requeue
 #SBATCH --signal=B:USR1@300
 #SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512
@@ -16,14 +16,17 @@
 # HighOrderIntegration file from its blob + the pinned 30 Oct rhem2 / rhem3, MANIFEST re-verified on every start); the S5 files =
 # git archive of experiments/S5_3d/{nn2_inloop1/benign_v1, v2_trainer_20261122, nn2_data_v3/code, herm_step_probe_20261208} at
 # COMMIT, the stage-1 ones checked against ml/big1_rec1d/s5_pins.sha256.
-# GATE (once per RUN): test_s2_1d.py = F3_sindecay_n0__M512 regenerated through the wrapper; its 191 records / 317 files must equal
-# stage 1 (job 31545391) bit for bit (sha256 of every file from its MANIFEST) -- laptop run: ALL OK, 308 s on one core.
+# GATE (once per RUN): test_s2_1d.py = F3_sindecay_n0__M512 regenerated (a) by the stage-1 path through the wrapper: its 191
+# records / 317 files must equal stage 1 (job 31545391) bit for bit (sha256 of every file from its MANIFEST), and (b) by the
+# new path (s2_1d_wrap: F3 / F4 / F5, record_path_version "spec-v1, 8 Dec"): every stage-1 record regenerated with equal
+# arrays, u* bit-equal where the label route is unchanged.  Laptop: ALL OK (see the hand-back), ~10 min on one core.
 # LAUNCH (login node; -o folder exists; RUN new, or the same RUN to resume):
 #   sbatch -o <log dir>/s2rec1d_%j.out s2_1d.slurm REPO COMMIT CASES_JSON RUN
 # TIME: stage-1 walls (b1_rec1d.slurm header): ~0.1 s / step census at M 2048, capture 1.5 x, labels ~0.1 s each; the
 # laptop gate: 191 records of one M 512 configuration in 308 s (one core, all 15 rungs).  3 new keys x 3 grids = 9
 # configurations on 16 workers: critical path = one M 2048 configuration ~ 4 x 308 s x (its ladder / 15 rungs) <= ~25 min
-# + the gate ~6 min; x 1.5 -> ~50 min; 1 h 30 asked (ladders of the new cases not fixed yet).  Resumable (DONE markers).
+# + the gate ~10 min; F3 extras add label solves (+30-60 % records); x 1.5 -> ~1 h 10; 1 h 45 asked (ladders of the new
+# cases not fixed yet).  Resumable (DONE markers).
 set -uo pipefail
 die() { echo "ERROR: $*" >&2; exit 2; }
 [ $# -ge 4 ] || die "usage: sbatch -o LOGDIR/s2rec1d_%j.out s2_1d.slurm REPO COMMIT CASES_JSON RUN"

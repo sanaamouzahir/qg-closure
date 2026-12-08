@@ -177,7 +177,7 @@ def derived_cfg(c, run):
     Everything else (classes, gate, stage_b / stage_c, twin, lock) is the config's own.  -> path"""
     import copy
     base = load_cfg(c["config"])
-    cfg = copy.deepcopy({k: v for k, v in base.items() if not k.startswith("_")})
+    cfg = copy.deepcopy({k: v for k, v in base.items() if k not in ("_sha256", "_path")})
     lab = run_label(c)
     hit = [(fl, kr) for fl, m in cfg["case_labels"].items() for kr, l_ in m.items() if l_ == lab]
     if len(hit) != 1:
