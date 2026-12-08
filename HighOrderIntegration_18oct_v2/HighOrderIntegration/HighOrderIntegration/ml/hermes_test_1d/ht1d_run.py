@@ -9,7 +9,7 @@ fire timings present are reused.
     python ht1d_run.py run     --run RUN --workers N [--smoke] [--arms ...] [--families ...] [--capture K]
     python ht1d_run.py report  --run RUN [--smoke]
     python ht1d_run.py all     --run RUN --workers N [--smoke] [--ref-src DIR] [--price-src DIR]   (plan refs ftime run prices report)
---smoke: one rung per family (M 256 (F8 sharp: 1024), N 16), the three arms: 15 runs, its own plan / refs / tables.
+--smoke: one rung per family (M 256, N 16; F7 N 4: a rung with a fallback and piece fires; F8 N 16: 13 fallbacks), 3 arms: 15 runs.
 
 ARMS (ht1d_scheme): HERM = ptol1e-7_B19, exit rule ON; N2C / N2W = the same locked scheme in its HERMES mode, ALT gate 0.4, fire =
 ht_n2.fire_np (stage-1c checkpoints LPC_s0 / LPW_s2, sha256 pinned), DECLARED stop / rate difference and P_0 flag in every meta.
@@ -37,6 +37,7 @@ if HERE not in sys.path:
 import ht1d_cases as HCASE  # noqa: E402
 
 SMOKE_N = 16
+SMOKE_RUNGS = {'F7': (4,)}      # F7 M 256 N 4: a rung WITH a fallback and HERMES fires in its pieces (ruling 7 Dec evening)
 FTIME_WARM, FTIME_REPS = 5, 30
 
 
@@ -103,7 +104,7 @@ def cases(smoke=False):
             continue
         if c['M'] == 256 or (c['family'] == 'F8' and c['M'] == 1024):
             seen.add(c['family'])
-            out.append(dict(c, ladder=(SMOKE_N,)))
+            out.append(dict(c, ladder=SMOKE_RUNGS.get(c['family'], (SMOKE_N,))))
     return out
 
 
@@ -351,7 +352,7 @@ def _led_list(d):
     return sorted([[str(c), str(k), int(n)] for (c, k), n in d.items()])
 
 
-def run_one(case, N, arm, out_dir, capture=0, write=True, stamp=None):
+def run_one(case, N, arm, out_dir, capture=0, write=True, stamp=None, zero=False):
     """one run of an arm with every record -> (meta, row, checks, s, rec, plog, fire). The reference comes from HOI_REF_DIR
     (hermes_core.case_eq: runs never build)."""
     import numpy as np
@@ -361,7 +362,7 @@ def run_one(case, N, arm, out_dir, capture=0, write=True, stamp=None):
     D, _HC, R = HCASE.hl_modules()
     import hermes_core as CO
     eq, refp = CO.case_eq(case)
-    s, flags, fire = S.build_scheme(eq, arm, layout=case['layout'], capture=capture)
+    s, flags, fire = S.build_scheme(eq, arm, layout=case['layout'], capture=capture, zero=zero)
     rid = ('%s_N%d_locked' % (case['case_id'], int(N))) if arm == 'HERM' else ('%s_N%d_%s' % (case['case_id'], int(N), arm))
     rec = R.HLRecorder(rid).attach(s)                  # hl_driver.run_one's recorder, attached first (as there)
     plog = S.PassLog(rid, arm).attach(s, rec)
@@ -420,10 +421,13 @@ def run_one(case, N, arm, out_dir, capture=0, write=True, stamp=None):
               net_calls=int(row.get('net_calls', 0)), node=socket.gethostname(), pid=os.getpid(),
               threads=os.environ.get('OMP_NUM_THREADS', '(unset)'), backend=s.lin.name,
               pkg_commit=os.environ.get('HT1D_PKG_COMMIT', ''), pkg_manifest_sha256=os.environ.get('HT1D_MANIFEST_SHA', ''))
-    if arm != 'HERM':
+    if arm != 'HERM' and not zero:
         hl.update(hermes=dict(arm=arm, net=fire.tag, ckpt=fire.ckpt, ckpt_sha256=fire.ckpt_sha, params=S.ht_n2().ARMS[arm]['params'],
                               mode=S.MODE, gate=S.GATE, g_upper=S.G_UPPER, gate_rule=S.GATE_RULE, declared_difference=S.DECLARED_DIFF,
-                              p0_flag=S.P0_FLAG, layout=fire.layout, ledger_key='nn[%s]' % S.NET_NAME, counters=dict(s.ht_cnt),
+                              p0_flag=S.P0_FLAG, layout=fire.layout, ledger_key='nn[%s]' % S.NET_NAME,
+                              counters=dict(s.ht_cnt, fires_full=s.ht_cnt['fires'], fires_total=s.ht_cnt['fires'] + s.ht_pcnt['fires_piece'], **s.ht_pcnt),
+                              pieces_fire=('yes: the ALT gate on every fallback piece pass (the piece own pass index and rate |d_k| / |d_(k-1)|), '
+                                           'd_(k-1) per piece solve; the piece stop / rate rules are the solver own rules (declared)'),
                               s5_pins=sc, s5_root=S.s5_root()))
     if write:
         os.makedirs(out_dir, exist_ok=True)
@@ -454,7 +458,7 @@ def run_task(t):
             fh.write('%s %s wall %.3f s status %s checks_failed %d\n' % (time.strftime('%Y-%m-%dT%H:%M:%S'), socket.gethostname(),
                                                                          hl['wall_s'], hl['status'], len(bad)))
         return dict(name=t['name'], ok=1, status=hl['status'], wall_s=hl['wall_s'], checks_failed=bad, task_s=time.time() - t0,
-                    passes=hl['passes_total'], fires=(hl.get('hermes', {}).get('counters', {}).get('fires')))
+                    passes=hl['passes_total'], fires=(hl.get('hermes', {}).get('counters', {}).get('fires_total')))
     except Exception as e:
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, 'FAILED.txt'), 'w') as fh:
@@ -507,8 +511,9 @@ def do_run(a):
 # ------------------------------------------------------------------------------------------------ gate check (on a REAL run's csv)
 def gate_check(rows, herm=False):
     """the S5 ht_gate_check rules on ht_passes.csv rows: every fire at k >= 2 with finite q_gate, 0.4 < min(1, q_gate), q_gate <= 2.5;
-    no fire on the pass right after a fire in the same attempt; a fire changed the update (nD != nd); a gate-open pass that did not
-    fire only where the plain-Phi pre-test stopped (skip phi_first); HERM: no fire, no gate. Pieces: no row (checked on passes.csv)."""
+    no fire on the pass right after a fire in the same attempt (a fallback piece solve is its own attempt, 'p<n>'); a fire changed
+    the update (nD != nd); a gate-open pass that did not fire only where the plain-Phi pre-test stopped (skip phi_first); HERM: no
+    fire, no gate. Full-step AND piece rows (ruling 7 Dec evening: HERMES fires in pieces too)."""
     from ht1d_scheme import GATE, G_UPPER
     bad, fires, prev = [], 0, {}
     num = lambda v: float(v) if v not in (None, '') else None      # noqa: E731
@@ -540,7 +545,7 @@ def piece_fires(passes_csv):
 
 # ------------------------------------------------------------------------------------------------ report
 REPORT_COLS = ('arm', 'case_id', 'family', 'M', 'N', 'dt', 'T', 'status', 'err_T_rel_l2', 'err_T_rel_linf', 'err_T4_rel_l2', 'err_T2_rel_l2',
-               'err_3T4_rel_l2', 't_T4', 't_3T4', 'ref_floor', 'passes_total', 'steps_fell_back', 'net_calls', 'fires', 'gate_open',
+               'err_3T4_rel_l2', 't_T4', 't_3T4', 'ref_floor', 'passes_total', 'steps_fell_back', 'net_calls', 'fires', 'fires_full', 'fires_piece', 'gate_open',
                'gate_evals', 'gate_violations', 'cost_feq', 'cost_feq_with_start', 'C_fire_feq', 'price_fire_f', 'n_f_after_start',
                'priced', 'unpriced', 'wall_s', 'checks_failed', 'exit_rule', 'series', 'ckpt_sha256', 'dir')
 
@@ -573,11 +578,13 @@ def do_report(a):
         hm = m.get('hermes')
         prow = rcsv(os.path.join(d, 'ht_passes.csv')) if os.path.isfile(os.path.join(d, 'ht_passes.csv')) else []
         gc = gate_check(prow, herm=(t['arm'] == 'HERM'))
-        pf = piece_fires(os.path.join(d, 'passes.csv')) if os.path.isfile(os.path.join(d, 'passes.csv')) else 0
-        r['gate_violations'] = len(gc['violations']) + pf
+        pr_f = sum(1 for x in prow if x.get('level') == 'piece' and str(x['fired']) == '1')
+        pc_ok = (not hm) or pr_f == hm['counters'].get('fires_piece', 0)
+        r['gate_violations'] = len(gc['violations']) + (0 if pc_ok else 1)
         ngv += r['gate_violations']
         if hm:
-            r.update(fires=hm['counters']['fires'], gate_open=hm['counters']['gate_open'], gate_evals=hm['counters']['gate_evals'],
+            r.update(fires=hm['counters']['fires_total'], fires_full=hm['counters']['fires_full'], fires_piece=hm['counters']['fires_piece'],
+                     gate_open=hm['counters']['gate_open'], gate_evals=hm['counters']['gate_evals'],
                      ckpt_sha256=hm['ckpt_sha256'])
         # cost: the campaign's pricing path, the fire at its measured price
         key = (c['family'], c['M'])

@@ -13,6 +13,8 @@ the two checkpoints); run under `env -i` with single-threaded BLAS.  Writes only
     the applied update D_k = d_k + c_k: |D_k| in the pass row == |d_k + c|
  4  d_k = 0 -> c = 0 (both arms, both layouts, through the scheme's net object)
  5  F10 builds, is Lexact (hermes_cases.check_cases), its reference (Radau IIA rtol 1e-12) builds at M 256
+ 7  HERMES fires IN PIECES (ruling 7 Dec evening) on a real fallback run (F8 M 256 N 16, 13 fallbacks), the gate rule on piece rows
+ 8  zero corrector (c = 0 through the same piece-fire path, the gate evaluated) == HERM bit for bit on runs with fallbacks
  6  one short real run per family per arm (M 256 (F8: 256), N 16) finishes with every record and every Section-10 check"""
 import argparse
 import filecmp
@@ -82,15 +84,16 @@ def t2(out):
         hl, *_ = RN.run_one(c, 4, arm, d)
         rows = RN.rcsv(os.path.join(d, 'ht_passes.csv'))
         g = RN.gate_check(rows, herm=(arm == 'HERM'))
-        pf = RN.piece_fires(os.path.join(d, 'passes.csv'))
         npc = sum(1 for r in RN.rcsv(os.path.join(d, 'passes.csv')) if r['kind'] != 'full')
         cnt = (hl.get('hermes') or {}).get('counters', {})
+        pf = sum(1 for r in rows if r.get('level') == 'piece' and r['fired'] == '1')
         alt = sum(1 for r in rows if r.get('gate_open') == '0' and r['q_gate'] not in ('', None) and int(r['k']) >= 2
                   and 0.4 < min(1.0, float(r['q_gate'])) and float(r['q_gate']) <= 2.5)
-        ok = not g['violations'] and pf == 0 and (arm == 'HERM' or (g['fires'] > 0 and g['fires'] == cnt.get('fires')))
+        ok = not g['violations'] and (arm == 'HERM' or (g['fires'] > 0 and g['fires'] == cnt.get('fires_total') and pf == cnt.get('fires_piece')))
         rep('2 gate rule on a real run (%s F10 M256 N4)' % arm, ok,
-            'pass rows %d, fires %d (counter %s), gate closed by ALT on q-eligible passes %d (counter %s), piece / start pass rows %d with '
-            'fires %d, violations %d %s' % (g['rows'], g['fires'], cnt.get('fires'), alt, cnt.get('gate_closed_alt'), npc, pf,
+            'pass rows %d (full + piece), fires %d (counter %s), gate closed by ALT on q-eligible passes %d (counters full %s + piece %s), '
+            'piece / start rows in passes.csv %d, piece fires %d, violations %d %s' % (g['rows'], g['fires'], cnt.get('fires_total'), alt,
+                                             cnt.get('gate_closed_alt'), cnt.get('piece_closed_alt'), npc, pf,
                                              len(g['violations']), g['violations'][:3]))
 
 
@@ -181,16 +184,62 @@ def t6(out):
         ensure_ref(c)
         for arm in S.ARMS:
             d = os.path.join(out, 't6', arm, c['case_id'])
-            hl, row, checks, *_ = RN.run_one(c, RN.SMOKE_N, arm, d)
+            hl, row, checks, *_ = RN.run_one(c, c['ladder'][0], arm, d)
             files = ('steps.csv', 'passes.csv', 'pieces.csv', 'start.csv', 'steps_ledger.csv', 'run_row.json', 'checks.json', 'ht_passes.csv',
                      'ht_meta.json')
             miss = [f for f in files if not os.path.isfile(os.path.join(d, f))]
             nf = len(os.listdir(os.path.join(d, 'fields')))
             ok = hl['status'] == 'ok' and not miss and not hl['checks_failed'] and nf == 5 and all(s_['saved'] for s_ in hl['saves'])
-            rep('6 real run %s %s N %d' % (arm, c['case_id'], RN.SMOKE_N), ok,
+            rep('6 real run %s %s N %d' % (arm, c['case_id'], c['ladder'][0]), ok,
                 'status %s, err_T %.3e, passes %d, fallbacks %d, fires %s, wall %.2f s, %d fields, missing %s, failed checks %s'
                 % (hl['status'], hl['err_T_rel_l2'], hl['passes_total'], hl['steps_fell_back'],
-                   (hl.get('hermes') or {}).get('counters', {}).get('fires', '-'), hl['wall_s'], nf, miss, hl['checks_failed']))
+                   (hl.get('hermes') or {}).get('counters', {}).get('fires_total', '-'), hl['wall_s'], nf, miss, hl['checks_failed']))
+
+
+def t7(out):
+    """fires IN PIECES on a real fallback run, gate rule on the piece rows"""
+    for cid, N, need in (('F7_fisher_kpp__M256', 4, True), ('F8_buckley_leverett__M256', 16, False)):
+      c = case(cid)
+      ensure_ref(c)
+      for arm in ('N2C', 'N2W'):
+        d = os.path.join(out, 't7', arm, cid)
+        hl, *_ = RN.run_one(c, N, arm, d)
+        rows = RN.rcsv(os.path.join(d, 'ht_passes.csv'))
+        prow = [r for r in rows if r['level'] == 'piece']
+        pf = [r for r in prow if r['fired'] == '1']
+        g = RN.gate_check(prow)
+        cnt = hl['hermes']['counters']
+        bad = [r for r in pf if not (int(r['k']) >= 2 and 0.4 < min(1.0, float(r['q_gate'])) and float(r['q_gate']) <= 2.5)]
+        ok = hl['status'] == 'ok' and hl['steps_fell_back'] > 0 and (len(pf) > 0 or not need) and len(pf) == cnt['fires_piece'] and not g['violations'] and not bad
+        rep('7 fires in pieces (%s %s N %d%s)' % (arm, cid, N, '' if need else ', fires not required: record of the gate on pieces'), ok,
+            'fallbacks %d, piece pass rows %d, piece fires %d (counter %d, by depth %s), full-step fires %d, piece gate closed: k<2 %d, '
+            'q %d, ALT %d; violations on piece rows %d; err_T %.3e' % (hl['steps_fell_back'], len(prow), len(pf), cnt['fires_piece'],
+                                                                     cnt['fires_piece_by_depth'], cnt['fires_full'], cnt['piece_closed_k_lt_2'],
+                                                                     cnt['piece_closed_q'], cnt['piece_closed_alt'], len(g['violations']), hl['err_T_rel_l2']))
+
+
+def t8(out):
+    """zero corrector (c = 0, the piece gate evaluated, the fire called and charged) == HERM bit for bit on runs WITH fallbacks"""
+    for cid, N, need in (('F7_fisher_kpp__M256', 4, True), ('F8_buckley_leverett__M256', 16, False)):
+        c = case(cid)
+        ensure_ref(c)
+        a = os.path.join(out, 't8', 'zero', cid)
+        b = os.path.join(out, 't8', 'herm', cid)
+        hz, _rz, _cz, sz, *_ = RN.run_one(c, N, 'HERM', a, zero=True)
+        hh, _rh, _ch, sh, *_ = RN.run_one(c, N, 'HERM', b)
+        same = [f for f in ('steps.csv', 'passes.csv', 'pieces.csv', 'start.csv') if filecmp.cmp(os.path.join(a, f), os.path.join(b, f), shallow=False)]
+        st = np.array_equal(sz.hist[-1][1], sh.hist[-1][1])
+        fz = all(np.array_equal(np.load(os.path.join(a, 'fields', f)), np.load(os.path.join(b, 'fields', f))) for f in os.listdir(os.path.join(b, 'fields')))
+        nfire = sz.ht_pcnt['fires_piece']
+        lz, lh = dict(sz.c.led.counts), dict(sh.c.led.counts)
+        diff = {k: lz.get(k, 0) - lh.get(k, 0) for k in set(lz) | set(lh) if lz.get(k, 0) != lh.get(k, 0)}
+        ok_led = all(n == nfire and (k[1] == 'nn[n2]' or str(k[1]).startswith('axpy[')) for k, n in diff.items())
+        cnt = all(getattr(sz.c, k) == getattr(sh.c, k) for k in ('nnewton', 'nsteps', 'nsubfb', 'nf', 'nJ', 'nstarthalve') if hasattr(sz.c, k))
+        ok = len(same) == 4 and st and fz and ok_led and cnt and hz['steps_fell_back'] > 0 and (nfire > 0 or not need)
+        rep('8 zero corrector == HERM %s N %d' % (cid, N), ok,
+            'identical csv %d/4 (steps, passes, pieces, start), final state %s, 5 saved fields %s, counters %s, fallbacks %d, zero fires in pieces %d '
+            '(gate evaluated %d times); ledger difference = exactly the fire charges %s: %s'
+            % (len(same), st, fz, cnt, hz['steps_fell_back'], nfire, sz.ht_pcnt['piece_gate_evals'], ok_led, sorted(diff.items())))
 
 
 def main(argv=None):
@@ -203,7 +252,7 @@ def main(argv=None):
     os.environ['HOI_REF_DIR'] = os.path.join(out, 'references')
     os.makedirs(os.environ['HOI_REF_DIR'], exist_ok=True)
     print('S5 pins:', S.check_s5(), flush=True)
-    for i, fn in ((1, t1), (2, t2), (3, t3), (4, t4), (5, t5), (6, t6)):
+    for i, fn in ((1, t1), (2, t2), (3, t3), (4, t4), (5, t5), (6, t6), (7, t7), (8, t8)):
         if a.only and i not in a.only:
             continue
         t0 = time.time()

@@ -144,6 +144,16 @@ class N2Fire:
         return c[None, None, :]
 
 
+class ZeroFire:
+    """TEST ONLY: a fire returning c = 0 (same call / charge path as N2Fire)"""
+    def __init__(self, layout):
+        self.name, self.layout, self.tag, self.ckpt, self.ckpt_sha = NET_NAME, layout, 'zero', '', ''
+        self.meta = dict(macs_per_point=0); self.captured = []
+
+    def forward(self, x):
+        return np.zeros((1, 1, np.asarray(x).shape[-1]))
+
+
 class AltGate(float):
     """pass_gate 0.4 as the scheme reads it: `q_gate > gate` (rhem3 _step_core's gate line) evaluates AltGate.__lt__ (the
     reflected comparison of a float subclass has priority) and returns the ALT decision of the owning scheme"""
@@ -171,7 +181,134 @@ def make_class():
     from HighOrderIntegration.integrators.base import Integrator
     R3 = sys.modules[H.RHEM3.__module__]
 
-    class HermesALT(H.RHEM3HermLocked):
+    class PieceFire(H.RHEM3HermLocked):
+        """the fallback-piece solve with the N2 fire (ruling 7 Dec, evening: HERMES fires in pieces too). _one_step_solve is
+        hermlocked.RHEM3HermLocked._one_step_solve (= rhem2.py:199-276 working copy) COPIED VERBATIM, module names prefixed H.,
+        with ONE insertion before `u = u + du`: in a fallback piece (self._in_fb; the start ramp stays plain) on a Picard pass,
+        du = self._ht_piece_fire(...) (d_k, or d_k + c_k when the ALT gate opens on the piece's own pass index and rate).
+        The piece's stop / rate rules are unchanged (the solver's own: rate = |d_k| / |d_(k-1)|, stop min(1, rate) |d_k| <= tol nu;
+        declared). d_(k-1) = the previous plain d of the SAME piece solve (one attempt = one call)."""
+        def _ht_piece_init(self, fire):
+            self._ht_fire = fire
+            self._ht_pc = None
+            self._ht_npiece = 0
+            self.ht_pcnt = dict(piece_gate_evals=0, piece_gate_open=0, fires_piece=0, piece_closed_k_lt_2=0, piece_closed_q=0,
+                                piece_closed_alt=0, fires_piece_by_depth={})
+
+        def _ht_piece_fire(self, it, d, rate, nd, h):
+            if it == 0:
+                self._ht_npiece += 1
+                self._ht_pc = dict(dprev=None, last=None, att='p%d' % self._ht_npiece)
+            pc, c = self._ht_pc, self.ht_pcnt
+            depth = int(round(math.log2(0.5 * float(self.dt) / float(h)))) if getattr(self, 'dt', None) else ''
+            c['piece_gate_evals'] += 1
+            q = float(rate)
+            if it < 2:
+                ok = False; c['piece_closed_k_lt_2'] += 1
+            elif not (math.isfinite(q) and min(1.0, q) > GATE and q <= G_UPPER):
+                ok = False; c['piece_closed_q'] += 1
+            elif pc['last'] == it - 1:
+                ok = False; c['piece_closed_alt'] += 1
+            elif pc['dprev'] is None:
+                ok = False; c['piece_closed_k_lt_2'] += 1
+            else:
+                ok = True; c['piece_gate_open'] += 1
+            D = d
+            if ok:
+                cc = Integrator._nn(self, self._ht_fire, np.stack([np.asarray(d, dtype=float), np.asarray(pc['dprev'], dtype=float)])[None])[0, 0]
+                H._V('axpy', d.size)
+                D = d + cc
+                pc['last'] = it
+                c['fires_piece'] += 1
+                c['fires_piece_by_depth'][str(depth)] = c['fires_piece_by_depth'].get(str(depth), 0) + 1
+            pl = getattr(self, '_ht_plog', None)
+            if pl is not None:
+                pl.piece_row(pc['att'], depth, h, it, float(nd), float(np.linalg.norm(D)), q, ok, (float(np.linalg.norm(D - d)) if ok else 0.0))
+            pc['dprev'] = d
+            return D
+
+        def _one_step_solve(self, u0, t0, h, prev=None):
+            _V, LG, newton, _polymat = H._V, H.LG, H.newton, H._polymat
+            m = self._one_step_map(u0, t0, h); EW1_, EWd1, t1, f0, Ndf0 = (m[k] for k in ('EW1_', 'EWd1', 't1', 'f0', 'Ndf0'))
+            setup, G_, S, Fbox = m['setup'], m['G_'], m['S'], m['Fbox']
+            S[0] = setup(self._L(u0))
+            rr = self.opts.get('ramp_recorder')
+            if rr is not None: rr.ramp_begin(u0, t0, h)
+            def G(u):
+                with LG.component('pass'): return G_(u)
+            def Jg(u):
+                L, Einv = S[0]['L'], S[0]['Einv']
+                X = h * L; I = self._eye(); J = self._jac(u, t1); JmL = J - L
+                return I - Einv.mat @ (h * (_polymat(EW1_, X) @ JmL) + h * h * (_polymat(EWd1, X) @ (JmL @ J)))
+            def jmv(u, v):
+                L, Xv, Einv = S[0]['L'], S[0]['Xv'], S[0]['Einv']
+                Jv = self._jvp(u, v, t1); Ndv = self._jvp(u, Jv, t1) - self._Lv(L, Jv)
+                if hasattr(self.p, 'hvp'):
+                    f0_ = Fbox[0] if Fbox[0] is not None else self._f(u, t1); self.c.nJ += 1; Ndv = Ndv + self.p.hvp(u, v, f0_, t1); _V('axpy', v.size)
+                _V('axpy', v.size, 3)
+                return v - Einv.apply(self._horner(Xv, self._comb([(EW1_, Jv - self._Lv(L, v), h), (EWd1, Ndv, h * h)])))
+            sg = self.opts.get('start_guess', 'auto')
+            if sg == 'auto':
+                sg = 'taylor2' if np.linalg.norm(0.5 * h * h * Ndf0) <= 0.2 * np.linalg.norm(h * f0) + 1e-12 * (1.0 + np.linalg.norm(u0)) else 'rational'
+                _V('scale', u0.size, 2); _V('norm', u0.size, 3)
+            if sg == 'rational':
+                d = S[0]; _V('axpy', u0.size)
+                uP = d['Einv'].apply(d['r'] + self._horner(d['Xv'], self._comb([(EW1_, f0, h), ([0.0] + list(EW1_), u0, -1.0), (EWd1, Ndf0, h * h), ([0.0] + list(EWd1), f0, -h)])))
+            elif sg == 'euler': uP = u0 + h * f0; _V('axpy', u0.size)
+            else: uP = u0 + h * f0 + 0.5 * h * h * Ndf0; _V('axpy', u0.size, 2)
+            if prev is not None and sg in ('hermite', 'quartic'):
+                tp, up = prev; fp = self._fval(up, tp); Hh = t0 - tp; se = 1.0 + h / Hh
+                A = np.array([[1, 0, 0, 0, 0], [0, 1, 0, 0, 0], [1, 1, 1, 1, 1], [0, 1, 2, 3, 4], [0, 0, 2, 6, 12]], dtype=float)
+                if sg == 'hermite': A = A[:4, :4]; rhs = [up, Hh * fp, u0, Hh * f0]; pw = se ** np.arange(4)
+                else: rhs = [up, Hh * fp, u0, Hh * f0, Hh * Hh * Ndf0]; pw = se ** np.arange(5)
+                w = np.linalg.solve(A.T, pw)
+                uP = sum(wi * ri for wi, ri in zip(w, rhs)); _V('axpy', u0.size, len(rhs))
+            with LG.atomic('admissible'): uP = self._guess(uP, u0)
+            if self.opts.get('start_solver', 'production') == 'newton':
+                return newton(G, Jg, uP, self.lin, tol=self.opts.get('newton_tol', 1e-9), counters=self.c, precond=None, jmv=jmv, chord_at=None)[0]
+            tol = (H.START_TOL_LOCKED if self.hl_flags['start_tol'] else self.opts.get('start_tol', 1e-7)) if not self._in_fb else (H.PIECE_TOL_SWITCH if self.hl_flags['piece_tol'] else self.opts.get('start_tol', 1e-7))
+            picard_rate = self.opts.get('picard_rate', 0.5); max_refresh = self.opts.get('start_max_refresh', 3)
+            refresh_rate = self.opts.get('start_refresh_rate', 0.2); refresh_first = self.opts.get('start_refresh_first', True)
+            if not hasattr(self, '_kry'):
+                from HighOrderIntegration.integrators.linear.solvers import KrylovRational
+                self._kry = self.lin if isinstance(self.lin, KrylovRational) else KrylovRational(self.c, rtol=1e-6, restart=40, maxiter=2)
+            u = uP.copy(); nu = 1.0 + np.linalg.norm(u); _V('vop', u.size); _V('norm', u.size); g = G(u); nd_prev = 0.0; mode = 'picard'; refreshed = 0; want_refresh = False; stalls = 0
+            for it in range(60):
+                self.c.nnewton += 1
+                if mode == 'picard':
+                    du = -g; nd = np.linalg.norm(du); rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0
+                    _V('scale', u.size); _V('norm', u.size)
+                    if rr is not None: rr.ramp_pass(it, u, du, refreshed)
+                    if it > 0 and rate > picard_rate and refreshed >= max_refresh:
+                        if not self.opts.get('start_newton', False): raise RuntimeError('start: functional corrections do not contract')
+                        mode = 'newton'; self.c.nswitch += 1
+                    elif refreshed < max_refresh and ((it > 0 and rate > refresh_rate) or (it == 0 and refresh_first)):
+                        want_refresh = True
+                    else: self.c.npicard += 1
+                if mode == 'newton':
+                    try: du = self._kry.newton_solve(G, None, u, g, None, jmv, None)
+                    except RuntimeError: raise RuntimeError('start: Newton-GMRES failed')
+                    nd = np.linalg.norm(du); rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0; _V('norm', u.size)
+                    stalls = stalls + 1 if (nd_prev > 0 and nd > 0.9 * nd_prev) else 0
+                    if stalls >= 3: raise RuntimeError('start: Newton stalled')
+                if mode == 'picard' and self._in_fb: du = self._ht_piece_fire(it, du, rate, nd, h)     # ht1d INSERTION (the only one)
+                u = u + du; _V('axpy', u.size); _V('vop', u.size)
+                if not np.all(np.isfinite(u)): raise RuntimeError('start corrections diverged')
+                if min(1.0, rate) * nd <= tol * nu:
+                    if rr is not None: rr.ramp_end(u)
+                    return u
+                if want_refresh: refreshed += 1; self.c.nLrefresh += 1; S[0] = setup(self._L(u)); want_refresh = False
+                nd_prev = nd; g = G(u)
+            raise RuntimeError('start corrections did not converge in 60 iterations')
+
+    class HermZeroPieces(PieceFire):
+        """TEST ONLY: plain HERM (net=False, the full steps untouched) with the piece fire path and a ZERO corrector (c = 0, the
+        gate evaluated, the fire called and charged): its states / records must equal HERM's bit for bit"""
+        def __init__(self, problem, flags, fire, **kw):
+            H.RHEM3HermLocked.__init__(self, problem, flags=flags, net=False, **kw)
+            self._ht_piece_init(fire)
+
+    class HermesALT(PieceFire):
         """hermLOCKED HERMES mode with the stage-1c N2 fire and the ALT gate (module docstring)"""
         def __init__(self, problem, flags, fire, **kw):
             name = H.HERMES_OPTS['pass_net']
@@ -184,7 +321,7 @@ def make_class():
                 R3._is_nn2_model, R3._nn2_load = o1, o2
             if not (self._nn2_pass and self._ml_pass[0] is fire and not self._v3_pass and self._crate_rule and self._pass_rules):
                 raise RuntimeError('ht1d HERMES: the scheme did not take the NN2 pass branch under corrected_rate')
-            self._ht_fire = fire
+            self._ht_piece_init(fire)
             self._gate = AltGate(GATE, self)
             self.opts['pass_gate'] = GATE
             self.opts['pass_net'] = fire.tag
@@ -242,35 +379,40 @@ def make_class():
             return out
     # hl_records.HLRecorder reads the scheme's MODULE (sys.modules[type(s).__module__]) for the pure exit rule exit_rejects / BUDGET:
     # that module is hermlocked's (the class is a thin subclass of its scheme); the class name keeps 'RHEM' first (evaluate traces RHEM*)
-    HermesALT.__module__ = H.__name__
-    HermesALT.__qualname__ = HermesALT.__name__ = 'RHEM3HermesALT'
-    return HermesALT
+    for cls, nm in ((PieceFire, 'RHEM3PieceFire'), (HermZeroPieces, 'RHEM3HermZeroPieces'), (HermesALT, 'RHEM3HermesALT')):
+        cls.__module__ = H.__name__
+        cls.__qualname__ = cls.__name__ = nm
+    return dict(hermes=HermesALT, zero=HermZeroPieces)
 
 
 _CLS = {}
 
 
-def build_scheme(eq, arm, layout=None, capture=0):
+def build_scheme(eq, arm, layout=None, capture=0, zero=False):
     """(scheme, flags, fire or None) of an arm; layout: the case's network view ('d1' | 'd1_p0slot')"""
     D, _HC, _R = HCASE.hl_modules()
-    if arm == 'HERM':
+    if arm == 'HERM' and not zero:
         s, flags = D.build_scheme(eq, 'on', piece_tol=False, budget=19, net=False)
         return s, flags, None
-    if arm not in ('N2C', 'N2W'):
+    if arm not in ('N2C', 'N2W') and not zero:
         raise ValueError('ht1d: arm %r' % arm)
     from HighOrderIntegration.integrators.sanaa import hermlocked as H
     from HighOrderIntegration.benchmark import protocols as PR
     if 'c' not in _CLS:
         _CLS['c'] = make_class()
+    flags = dict(H.FLAGS_LOCKED, piece_tol=False, budget=19)       # = hl_driver.build_scheme('on', piece_tol=False, budget=19)
+    if zero:            # TEST ONLY: HERM + the piece fire path with c = 0
+        fire = ZeroFire(layout or 'd1')
+        s = _CLS['c']['zero'](eq, flags=dict(flags), fire=fire, backend=PR.BACKEND)
+        return s, dict(s.hl_flags), fire
     P, path, sha = load_params(arm)
     fire = N2Fire(arm, P, layout or HCASE.layout_of(getattr(eq, 'family', '')), path, sha, capture=capture)
-    flags = dict(H.FLAGS_LOCKED, piece_tol=False, budget=19)       # = hl_driver.build_scheme('on', piece_tol=False, budget=19)
-    s = _CLS['c'](eq, flags=dict(flags), fire=fire, backend=PR.BACKEND)
+    s = _CLS['c']['hermes'](eq, flags=dict(flags), fire=fire, backend=PR.BACKEND)
     return s, dict(s.hl_flags), fire
 
 
 # ------------------------------------------------------------------------------------------------ record-only hooks
-PASS_COLS = ('run', 'arm', 'step', 'att', 'att_kind', 'h', 'k', 'nd', 'nD', 'q', 'q_d', 'q_D', 'q_gate', 'gate_open', 'fired', 'nc',
+PASS_COLS = ('run', 'arm', 'level', 'depth', 'step', 'att', 'att_kind', 'h', 'k', 'nd', 'nD', 'q', 'q_d', 'q_D', 'q_gate', 'gate_open', 'fired', 'nc',
              'skip', 'theta_eref', 'bound')
 
 
@@ -302,7 +444,14 @@ class PassLog:
 
         rs.begin, rs.on_pass = begin, on_pass
         s._stop_rule = rule0._replace(fn=rule_fn)
+        s._ht_plog = self                      # the piece solve writes its rows through piece_row
         return self
+
+    def piece_row(self, att, depth, h, k, nd, nD, q, gate_open, nc):
+        st = self.hl._step if self.hl is not None else None
+        self.rows.append(dict(run=self.run_id, arm=self.arm, level='piece', depth=depth, step=(st['step_index'] if st else ''), att=att,
+                              att_kind='piece', h=float(h), k=int(k), nd=nd, nD=nD, q=q, q_d=q, q_D=math.nan, q_gate=q,
+                              gate_open=int(bool(gate_open)), fired=int(bool(gate_open)), nc=nc, skip='', theta_eref=math.nan, bound=math.nan))
 
     def _row(self, net_ran, skip, q_phi, q_D, k):
         x, e = self._x if self._x is not None else (None, None)
@@ -310,7 +459,7 @@ class PassLog:
         g = g if (g is not None and g[0] == int(k)) else None
         st = self.hl._step if self.hl is not None else None
         f = lambda v: (float(v) if v is not None else math.nan)      # noqa: E731
-        self.rows.append(dict(run=self.run_id, arm=self.arm, step=(st['step_index'] if st else ''), att=self.att, att_kind=self.att_kind,
+        self.rows.append(dict(run=self.run_id, arm=self.arm, level='full', depth='', step=(st['step_index'] if st else ''), att=self.att, att_kind=self.att_kind,
                               h=(st['h'] if st else math.nan), k=int(k), nd=f(x.nd_d if x is not None else None),
                               nD=f(x.nd_D if x is not None else None), q=f(e.srate if e is not None else None), q_d=f(q_phi), q_D=f(q_D),
                               q_gate=(g[1] if g else ''), gate_open=(int(g[2]) if g else ''), fired=int(bool(net_ran)),
