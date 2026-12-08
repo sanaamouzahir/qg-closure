@@ -286,7 +286,10 @@ def _ops(S, flux_d, gamma):
     import e6_core as C
     import lk_ctx as LC
     ops = C.Ops(S)
-    ops.flux = LC.install_soft_flux(ops, flux_d, gamma)
+    if flux_d is not None:                    # None = the stock HLLC of the numerical setup (diagnostic only)
+        ops.flux = LC.install_soft_flux(ops, flux_d, gamma)
+    else:
+        ops.flux = dict(riemann="stock HLLC (numerical setup)", d=None)
     assert ops.sc is not None, ops.scalar_error
     assert getattr(ops.sc, "pa", False), "pa: e6_core.ScalarAny was not swapped"
     C.install_temperature_jvp(ops.sc)
@@ -295,7 +298,7 @@ def _ops(S, flux_d, gamma):
     return ops
 
 
-def make_ctx(cid, coef, u=None, t=0.0, h=None, flux_d=None, n_scale=1.0):
+def make_ctx(cid, coef, u=None, t=0.0, h=None, flux_d=None, n_scale=1.0, flux="smooth"):
     """the context of case cid at conduction coefficient coef; u None = the paper's u(0)"""
     import ctx16
     ctx16._paths()
@@ -318,7 +321,10 @@ def make_ctx(cid, coef, u=None, t=0.0, h=None, flux_d=None, n_scale=1.0):
         S.u, S.t = jnp.asarray(u), float(t)
     else:
         S.u = u0
-    if flux_d is None:
+    assert flux in ("smooth", "hllc"), flux
+    if flux == "hllc":
+        flux_d = None
+    elif flux_d is None:
         flux_d = LC.SOFT_D * LC.mean_sound_speed(u0, gamma=c["gamma"])
     lam = None
     if h is None:
@@ -336,7 +342,7 @@ def make_ctx(cid, coef, u=None, t=0.0, h=None, flux_d=None, n_scale=1.0):
     cx.S6 = S6
     cx.norm_weights = S6.Norm(S.u).w
     cx.lambda_max = lam
-    cx.flux_d = float(flux_d)
+    cx.flux_d = None if flux_d is None else float(flux_d)
     cx.case_json = case
     cx.info = {"name": "%s (%s)" % (cid, c["paper"]), "case": cid, "coef": float(coef), "nu": nu,
                "K": case["pa"]["K"], "grid": case["pa"]["grid"], "h_rk3": S.h_rk3, "lambda_max": lam,
