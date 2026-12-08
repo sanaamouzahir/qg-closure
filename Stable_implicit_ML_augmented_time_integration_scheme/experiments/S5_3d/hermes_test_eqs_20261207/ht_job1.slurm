@@ -8,12 +8,14 @@
 # ht_job1.slurm -- HERMES-vs-HERM test, JOB 1 (FINAL PLAN 7 Dec 2026): all 2-D.  Partition / GPU / --time on the sbatch
 # line (H100 wanted: ruling 5).  Queue (ht_pool.py, pa_run.pool's packing rule): group 0 FIRST and never overtaken =
 # Lecoanet drho 1 C0 (HERMES N2C / N2W x 5 rungs incl. the new CFL 0.65 rung 4 + HERM CFL 0.65; HERM rungs 0..3 and the
-# C0 reference REUSED from campaign_2d_2, job 32038445, read-only) + uniform-density U0 (3 arms x 5 rungs + RK3 h, h/2);
+# C0 reference REUSED from campaign_2d_2, job 32038445, read-only) + uniform-density U0 (3 arms x 5 rungs + its two HERM
+# SELF-REFERENCE legs at h_ref = dt_finest / 4 = 2 / 14480 and h_ref / 2, Sanaa 7 Dec: not independent, cross-checked in
+# the errors phase against the RK3 validation run lecoanet_kh2d/V_4/runs/rk3_s_256, read-only);
 # then group 1 = the radiative R cases (3 arms x 5 lambda x 5 rungs + 10 reference legs).  The 1-D runner (another
 # agent's) runs on the job's CPU cores in parallel when HT1D_CMD gives its command line (empty: skipped, recorded).
 # Env (sbatch --export): RUN (a NEW scratch folder), S5_CODE_ROOT (the deployed tree), HT_TREE (its commit),
-#   optional: HT_SMOKE=1 (smoke: one short rung per family, 3 arms + the HERM identity reference + short reference legs,
-#   then the verdict), HT1D_CMD (1-D runner command line), HT_CHECK (1 default: the first 20 fires of every HERMES child
+#   optional: HT_SMOKE=1 (smoke: one short rung per family, 3 arms + the HERM identity reference + short reference legs
+#   (U: a short href pair + the errors / floor phase on it), then the verdict), HT1D_CMD (1-D runner command line), HT_CHECK (1 default: the first 20 fires of every HERMES child
 #   checked against numpy), HT_C0_RUN (the reused campaign RUN; default campaign_2d_2).
 # Self-requeue: USR1 (600 s before the limit) or TERM (preemption) -> pool + children + the 1-D runner stop (rolling
 # checkpoints), the job requeues itself; every phase / task resumable from its markers.  No afterok chains.
@@ -119,6 +121,7 @@ fi
 if [ -n "$H1D" ]; then echo "== waiting for the 1-D runner $(date)"; wait $H1D; echo "== 1-D runner done $(date)"; fi
 # ---- errors (CPU) / smoke verdict
 if [ "$SM" = 1 ]; then
+  JAX_PLATFORMS=cpu step errors_$TAG $PY -B $J errors --run $RUN --job $HTJ --smoke
   JAX_PLATFORMS=cpu step report_$TAG $PY -B $K/ht_jobs_report.py --run $RUN --job $HTJ; rc=$?
   tail -40 $RUN/log/report_$TAG.log
 else

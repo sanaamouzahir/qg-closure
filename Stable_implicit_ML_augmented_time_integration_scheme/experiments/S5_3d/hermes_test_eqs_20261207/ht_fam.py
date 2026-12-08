@@ -44,8 +44,12 @@ for _d in (HERE, PA):
 import ht_spec as HS  # noqa: E402
 
 K_FLUX_MODES = ("stock", "smooth")
-STATE = dict(bound=False, task=None, cid=None, k_flux="stock", ck_every=None, ck_written=0, ck_skipped=0,
-             ck_last_t=None)
+STATE = dict(bound=False, task=None, cid=None, k_flux="stock", k_start="window", ck_every=None, ck_written=0,
+             ck_skipped=0, ck_last_t=None)
+
+
+def _rm_tmp(d):
+    shutil.rmtree(d, ignore_errors=True)                 # the builder's own temporary setup folder (tempfile.mkdtemp)
 
 
 def _paths(*ds):
@@ -81,7 +85,7 @@ def build_K(cid, kappa0, u=None, t=0.0, h=None, flux_d=None, n_scale=1.0, k_flux
         cx, files, words, case, parent, src = CC._ctx(tmp, lab, kappa0, "setup")
     finally:
         ljc.N_GRID = n0
-        shutil.rmtree(tmp, ignore_errors=True)
+        _rm_tmp(tmp)
     if h is not None and float(h) != float(cx.S.h_rk3):
         h_meas = float(cx.S.h_rk3)
         ljc._rebuild_ops(cx, float(h))
@@ -131,8 +135,112 @@ def build_RU(cid, fam, coef, u=None, t=0.0, h=None, flux_d=None, n_scale=1.0):
     return cx
 
 
+def _kstart_file(st, which):
+    """the stored state of the windowed start: ORCD path of the record, or (laptop tests) HT_KSTART_DIR/<label>_<which>.npy"""
+    loc = os.environ.get("HT_KSTART_DIR")
+    if loc:
+        if os.environ.get("SLURM_JOB_ID"):
+            raise SystemExit("ht_fam: HT_KSTART_DIR is a laptop-test switch; refused inside Slurm")
+        return os.path.join(loc, "%s_%s.npy" % (st["label"], which))
+    return st["%s_path" % which]
+
+
+def _sha(p):
+    import hashlib
+    hh = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""):
+            hh.update(b)
+    return hh.hexdigest()
+
+
+def build_Kw(cid, kappa0, u=None, t=0.0, h=None, flux_d=None, n_scale=1.0, spos=True, check_fp=True):
+    """K from the windowed runs' developed start (HS.K_START): ljc.build_case's ctx (cs_case._ctx at u(0) with kappa0
+    swapped -> ljc._ctx_at at the stored stock state, h_RK3 pinned to the record's; when the stock state is not available
+    (KHr): the warmed start, h pinned by ljc._rebuild_ops, declared), then the record's smooth flux d
+    (lk_ctx.install_soft_flux = sfc.install_smooth_flux(verify False)'s statements) and smooth positivity sigma 0.5
+    (spos.install, as ltj.install_x), then the f / J f fingerprint at the warmed start vs the record (sfc.fingerprint /
+    fp_diff, <= 1e-12, else STOP); the state = the warmed start (or the checkpoint's u when resuming), t = its t0"""
+    import types
+    import numpy as np
+    st = HS.K_START[cid]
+    if float(n_scale) != 1.0:
+        raise SystemExit("ht_fam: the K windowed start is a stored 64^3 state (no reduced grid)")
+    _paths(LK, os.path.join(S5, "code"))
+    import ctx16
+    ctx16._paths()
+    import lk_ctx as LC
+    jax = LC.enable_x64()
+    import jax.numpy as jnp
+    _paths(LTJ, CS16, os.path.join(S5, "smooth_positivity", "code"))
+    import ljc
+    import cs_case as CC
+    lab = CC.label_of("KH", kappa0)
+    CC.CASES[lab] = dict(flow="KH", kappa0=float(kappa0))
+    CC.extend([lab])
+    tmp = tempfile.mkdtemp(prefix="ht_kw_")
+    try:
+        cx0, files, words, case, parent, src = CC._ctx(tmp, lab, kappa0, "setup")
+    finally:
+        _rm_tmp(tmp)
+    hr = float(st["h_rk3"]) if h is None else float(h)
+    pw = _kstart_file(st, "warm")
+    if _sha(pw) != st["warm_sha256"]:
+        raise SystemExit("ht_fam: %s warmed start %s: sha256 differs from the record" % (cid, pw))
+    u_warm = np.load(pw)
+    ps = _kstart_file(st, "stock")
+    stock_ok = os.path.isfile(ps) and _sha(ps) == st["stock_sha256"]
+    if stock_ok:                                          # ljc.build_case's rule: measured h == the record's to 1e-12
+        cx = ljc._ctx_at(cx0, jnp.asarray(np.load(ps)), float(st["stock_t0"]), h_pin=hr)
+        base = "stock state %s (t %r), h pinned (ljc._ctx_at h_pin)" % (ps, st["stock_t0"])
+    else:
+        cx = ljc._ctx_at(cx0, jnp.asarray(u_warm), float(st["t0"]), h_pin=None)
+        if float(cx.S.h_rk3) != hr:
+            ljc._rebuild_ops(cx, hr)
+        base = "warmed start (the stock state %s is not available), h pinned by ljc._rebuild_ops" % ps
+    del cx0
+    g = float(cx.gas[0])
+    d = float(st["d"]) if flux_d in (None, 0.0) else float(flux_d)
+    cx.ops.flux = LC.install_soft_flux(cx.ops, d, g)
+    pinfo = None
+    if spos:
+        import spos as SP
+        pinfo = SP.install(types.SimpleNamespace(cx=cx, prob=None), jax, jnp, HS.K_START_SIGMA)
+    from integrators.rhs import jaxfluids_heat as JH
+    pr = JH.Prob3D(cx, cx.norm_weights)
+    uw = jnp.asarray(u_warm)
+    fu = pr._f(uw)
+    fp = dict(f_norm=float(pr.norm(fu)), jf_norm=float(pr.norm(pr.jvp(uw, fu))))
+    fpd = max(abs(fp[k] - st["fp"][k]) / abs(st["fp"][k]) for k in ("f_norm", "jf_norm"))
+    if check_fp and not fpd <= HS.K_FP_TOL:
+        raise SystemExit("ht_fam: %s f / J f fingerprint at the warmed start differs from the windowed record by %.3g "
+                         "(> %g): not the windowed runs' f (STOP)" % (cid, fpd, HS.K_FP_TOL))
+    cx.S.u, cx.S.t = (uw, float(st["t0"])) if u is None else (jnp.asarray(u), float(t))
+    cx.cid, cx.coef, cx.flux_d, cx.case_json, cx.N = cid, float(kappa0), d, case, 64
+    cx.k_label, cx.k_start, cx.u_warm = lab, st, uw
+    cx.fingerprint, cx.fingerprint_rel_diff = fp, fpd
+    cx.info = dict(cx.info, case=cid, label=lab, windowed_label=st["label"], coef=float(kappa0),
+                   K=HS.k_law_str(cid, kappa0), nu=HS.KH_MU, grid=[64, 64, 64], flux="smooth (record d) + spos 0.5",
+                   flux_d=d, spos=pinfo, h_rk3=float(cx.S.h_rk3), lambda_max=cx.lambda_max, t0_abs=float(st["t0"]),
+                   start=dict(st, base=base, stock_used=bool(stock_ok)), fingerprint=fp,
+                   fingerprint_record=st["fp"], fingerprint_rel_diff=fpd, words=words,
+                   origin="the windowed runs' start (sfc reference record) + ljc.build_case ctx + sfc smooth flux + spos")
+    return cx
+
+
+def k_start_mode(out=None, cid=None):
+    if out and cid:
+        try:
+            return (json.load(open(os.path.join(out, "scaled.json"))).get(cid) or {}).get("k_start", "window")
+        except (OSError, ValueError):
+            pass
+    return STATE.get("k_start", "window")
+
+
 def build(cid, coef, u=None, t=0.0, h=None, flux_d=None, n_scale=1.0):
     fam = HS.fam_of(cid)
+    if fam == "K" and STATE.get("k_start", "window") == "window":
+        return build_Kw(cid, coef, u, t, h, flux_d, n_scale)
     if fam == "K":
         return build_K(cid, coef, u, t, h, flux_d, n_scale)
     return build_RU(cid, fam, coef, u, t, h, flux_d, n_scale)
@@ -140,6 +248,10 @@ def build(cid, coef, u=None, t=0.0, h=None, flux_d=None, n_scale=1.0):
 
 def ic_check_new(np, cx):
     fam = HS.fam_of(cx.cid)
+    if fam == "K" and getattr(cx, "k_start", None) is not None:
+        # the windowed start: the stored state bit for bit (sha-checked at load) and its f fingerprint vs the record
+        same = bool(np.array_equal(np.asarray(cx.S.u), np.asarray(cx.u_warm)))
+        return dict(start_state_differs=0.0 if same else 1.0, fingerprint_rel_diff=float(cx.fingerprint_rel_diff))
     if fam == "K":
         import ljc
         return ljc.ic_rel_diff(cx.S.u, cx.case_json, N=cx.N)
@@ -184,14 +296,37 @@ def bind(task=None, out=None, cid=None):
     R.ic_check = ic_check
     if cid and HS.is_new(cid) and out:
         STATE["k_flux"] = _kflux_of(out, cid)
+        STATE["k_start"] = k_start_mode(out, cid)
+    if cid and HS.is_new(cid) and HS.fam_of(cid) == "K" and STATE.get("k_start", "window") == "window":
+        # the windowed start: the run clock is tau = t - t0 (pa_run.T_END, T_SAVE['K'], rungs('K') of this case)
+        t0 = HS.k_t0(cid)
+        HS.K_ACTIVE["cid"] = cid
+        HS.T_SAVE["K"] = HS.k_tsave(cid)
+        if float(R.T_END) == float(HS.T_END):
+            R.T_END = HS.T_END - t0
+        STATE.update(t0_abs=t0, tau_end=float(R.T_END), t_save_tau=list(HS.T_SAVE["K"]))
+        if k in ("herm", "ref") and out:
+            d0 = R.tdir(out, task)
+            os.makedirs(d0, exist_ok=True)
+            p0 = os.path.join(d0, "ht_kstart.json")
+            if not os.path.isfile(p0):
+                i = int(x) if k == "herm" else None
+                R.wjson(p0, dict(case=cid, t0_abs=t0, clock="tau = t - t0", tau_end=float(R.T_END),
+                                 t_save_tau=list(HS.T_SAVE["K"]), start=HS.K_START[cid],
+                                 dt=(HS.k_rungs(cid)[i][1] if i is not None else None),
+                                 save_offsets=(HS.k_save_offsets(cid, i) if i is not None else None),
+                                 rule="dt = (8 - t0) / ceil((8 - t0) / dt_native); saves at the step nearest to t 2, 4, 6"
+                                      " (|t - x| < dt / 2), t0 and 8 exact"))
     if k == "herm" and HS.is_new(cid):
         dt = HS.rungs(HS.fam_of(cid))[int(x)][1]
         n = HS.ck_every(dt)
         STATE["ck_every"] = n
+        tsv = list(HS.T_SAVE[HS.fam_of(cid)])
 
         def save_ckpt(np, d, U, t, kk, meta):
-            on_save = abs(float(t) - 2.0 * round(float(t) / 2.0)) < 0.5 * dt
-            if (meta or {}).get("at") == "grid" and int(kk) % n and not on_save:
+            on_save = any(abs(float(t) - s_) < 0.5 * dt for s_ in tsv)
+            at_end = float(t) >= float(R.T_END) - 0.5 * dt          # the end state always lands in ckpt.npy
+            if (meta or {}).get("at") == "grid" and int(kk) % n and not on_save and not at_end:
                 STATE["ck_skipped"] += 1
                 return None
             r = sv0(np, d, U, t, kk, dict(meta or {}, ck_every=n))

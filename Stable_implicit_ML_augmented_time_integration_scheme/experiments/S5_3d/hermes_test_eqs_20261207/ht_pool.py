@@ -79,18 +79,22 @@ def rjson(p, d=None):
 
 
 def arm_run(run, arm):
-    return os.path.join(run, "ref" if arm == "REF" else ("plain" if arm == "PLAIN" else "arm_%s" % arm))
+    return os.path.join(run, {"REF": "ref", "PLAIN": "plain", "HREF": "href"}.get(arm, "arm_%s" % arm))   # + arm_Z0
 
 
 def tdir(run, arm, task):
     k, cid, x = task.split(":")
+    if k == "href":                         # K / U self-reference legs = pa HERM tasks herm:<case>:<n_ladder> / +1
+        return os.path.join(arm_run(run, "HREF"), "runs", cid, "rung%d" % HS.href_idx(cid, x))
     return os.path.join(arm_run(run, arm), "runs", cid, ("rung%s" % x) if k == "herm" else ("ref_%s" % x))
 
 
 # ------------------------------------------------------------------------------------------------ smoke task list
 SMOKE = {1: [("C0", 4, 0.05), ("U0", 0, 0.1), ("R0p01", 0, 0.05)],
-         2: [("K0p003", 9, 0.3), ("K0p048", 14, 0.1)]}
+         2: [("K0p048", 14, 0.1), ("K0p003", 9, 0.3)]}       # first rung of each job: one WITH fallbacks
 SMOKE_REF_TEND = 0.02
+SMOKE_HREF = {1: ("U0", 20 * 2.0 / 14480), 2: ("K0p048", 20 * 2.0 / 18884)}   # one short href pair: 20 steps of h_ref = 40
+#                                                                   of h_ref / 2 (same end t)
 
 
 def smoke_tasks(job):
@@ -103,11 +107,19 @@ def smoke_tasks(job):
         if os.environ.get("SLURM_JOB_ID"):
             raise SystemExit("ht_pool: HT_SMOKE_LIST is a laptop-test switch; refused inside Slurm")
         lst = [(c, int(r), float(t)) for c, r, t in (x.split(":") for x in ov.split(","))]
-    for cid, r, tend in lst:
-        for arm in HS.ARMS + ("PLAIN",):
+    for j, (cid, r, tend) in enumerate(lst):
+        # the FIRST smoke rung of a job is a rung WITH fallbacks: + the zero-corrector arm Z0 (c = 0, gate evaluated)
+        for arm in HS.ARMS + ("PLAIN",) + (("Z0",) if j == 0 else ()):
             out.append((0, arm, "herm:%s:%d" % (cid, r), tend))
-        if HS.is_new(cid) and not any(t[2] == "ref:%s:h" % cid for t in out):
+        if HS.is_new(cid) and HS.fam_of(cid) not in HS.HREF_FAMS and not any(t[2] == "ref:%s:h" % cid for t in out):
             out.append((0, "REF", "ref:%s:h" % cid, SMOKE_REF_TEND))
+    if job in SMOKE_HREF and (not ov or os.environ.get("HT_SMOKE_HREF")):
+        cid, tend = SMOKE_HREF[job]              # + the finest test rung (N1810 = 4 h_ref) to the same t: the 3rd point
+        nl = HS.n_ladder(HS.fam_of(cid))
+        fin = "herm:%s:%d" % (cid, nl - 1)
+        if any(t[1] == "HERM" and t[2] == fin and t[3] != tend for t in out):
+            raise SystemExit("ht_pool: smoke list already runs %s to another end time" % fin)
+        out = [(0, "HREF", "href:%s:%s" % (cid, leg), tend) for leg in ("h", "h2")] +             ([] if any(t[1] == "HERM" and t[2] == fin for t in out) else [(0, "HERM", fin, tend)]) + out
     return out
 
 
@@ -122,7 +134,7 @@ def job_case_ids(job, smoke):
 
 
 # ------------------------------------------------------------------------------------------------ stage
-def scaled_entry(cid, k_flux):
+def scaled_entry(cid, k_flux, k_start="window"):
     fam = HS.fam_of(cid)
     if cid == "C0":
         coef = HS._P.coef_estimate("C0")
@@ -134,8 +146,13 @@ def scaled_entry(cid, k_flux):
         e = dict(coef_final=coef, nu_final=HS.nu_of(cid, coef), rungs=HS.rungs(fam), family=fam,
                  note=HS.NEW_FAM[fam]["paper"])
         if fam == "K":
-            e["k_flux"] = k_flux
+            e["k_start"] = k_start
             e["nu_note"] = "K: nu_final = the case's constant dynamic viscosity mu 1e-6 (case file)"
+            if k_start == "window":                  # Sanaa 7 Dec: from the windowed runs' developed start
+                e.update(rungs=HS.k_rungs(cid), k_flux="smooth (record d) + spos 0.5", start=HS.K_START[cid],
+                         t0_abs=HS.k_t0(cid), clock="tau = t - t0", t_save_tau=list(HS.k_tsave(cid)))
+            else:
+                e["k_flux"] = k_flux
     e.update(peak_bytes=PEAK[fam], herm_s_per_step=S_STEP[fam], rk3_s_per_step=S_RK3[fam], ck_every=[
         HS.ck_every(r[1]) for r in e["rungs"]] if fam != "C" else None)
     return e
@@ -161,7 +178,7 @@ def stage(a):
         d = arm_run(a.run, arm)
         sc = rjson(os.path.join(d, "scaled.json"), {}) or {}
         for cid in cids:
-            new = scaled_entry(cid, a.k_flux)
+            new = scaled_entry(cid, a.k_flux, a.k_start)
             if cid in sc and sc[cid].get("k_flux") != new.get("k_flux"):
                 res["ok"] = False
                 res["why"].append("%s: scaled.json k_flux %s != %s (a RUN keeps one flux)" % (cid, sc[cid].get("k_flux"),
@@ -196,7 +213,7 @@ def card_mib():
 def observed_peak(run, fam):
     """the largest peak_bytes a finished task of the family recorded (pa_run's end.json in seg_XX / the run dir)"""
     best = 0
-    for arm in HS.ARMS + ("REF",):
+    for arm in HS.ARMS + ("REF", "HREF"):
         for p in glob.glob(os.path.join(arm_run(run, arm), "runs", "*", "*", "end.json")) + glob.glob(
                 os.path.join(arm_run(run, arm), "runs", "*", "*", "seg_*", "end.json")):
             cid = p.split(os.sep)[-3] if os.path.basename(os.path.dirname(p)).startswith(("rung", "ref_")) else \
@@ -216,6 +233,8 @@ def est_s(task):
     rg = HS.rungs(fam)
     if k == "herm":
         return rg[int(x)][3] * S_STEP[fam]
+    if k == "href":
+        return rg[HS.href_idx(cid, x)][3] * S_STEP[fam]
     h = rg[-2 if cid == "C0" else -1][1] / 4.0
     return HS.T_END / h * (2 if x == "h2" else 1) * S_RK3[fam]
 
@@ -223,10 +242,12 @@ def est_s(task):
 def child_cmd(run, arm, task, ckpt, check):
     if arm == "REF":
         return [PY, "-B", HT_RUN, "ref", "--out", arm_run(run, arm), "--task", task]
+    if arm == "HREF":
+        return [PY, "-B", HT_RUN, "href", "--out", arm_run(run, arm), "--task", task]
     if arm == "PLAIN":                 # C0 too: its rung 4 exists only with ht_spec bound (rungs 0..3 = pa's)
         return [PY, "-B", HT_RUN, "plain", "--out", arm_run(run, arm), "--task", task]
     cmd = [PY, "-B", HT_RUN, "child", "--arm", arm, "--ckpt-dir", ckpt]
-    if check and arm != "HERM":
+    if check and arm in ("N2C", "N2W"):
         cmd.append("--check")
     return cmd + ["--out", arm_run(run, arm), "--task", task]
 
@@ -321,12 +342,154 @@ def pool(a):
 
 
 # ------------------------------------------------------------------------------------------------ errors
+HREF_HEADERS = {2: "3-D references are HERM self-references (not independent)",
+                1: "U references: HERM self-reference (not independent), cross-checked against the independent RK3 "
+                   "validation run V_4 rk3_s_256; R references: RK3 h, h/2; C0 reference: the campaign's RK3 (reused)"}
+HREF_HEADER = HREF_HEADERS[2]
+HREF_FLOOR_FAC = 32.0 / 31.0                     # Richardson, HERM order 5: (2^5 / (2^5 - 1)) |u_h - u_h2|
+HREF_MARGIN = 10.0                               # the floor must be >= 10 x below the finest test rung's error
+
+
+def observed_order(e_far, e_near, r_far=8.0, r_near=2.0):
+    """p with e_far / e_near = (r_far^p - 1) / (r_near^p - 1): errors of steps r_far h2 and r_near h2 against the h2 leg
+    (the 3-point estimate; N1810 = 8 h2, h_ref = 2 h2); None when the ratio is outside the monotone range"""
+    if not (e_far and e_near) or e_far <= 0 or e_near <= 0:
+        return None
+    q = e_far / e_near
+    f = lambda p: (r_far ** p - 1.0) / (r_near ** p - 1.0)      # noqa: E731  increasing from ln8/ln2 = 3 (p -> 0)
+    lo, hi = 1e-6, 20.0
+    if not (f(lo) < q < f(hi)):
+        return None
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if f(mid) < q else (lo, mid)
+    return 0.5 * (lo + hi)
+
+
+def _load(np, d, tt, smoke):
+    """the state of run dir d at save time tt; smoke: the end state (ckpt.npy) and its t"""
+    if smoke:
+        ck = rjson(os.path.join(d, "ckpt.json"), {}) or {}
+        p = os.path.join(d, "ckpt.npy")
+        return (np.load(p)[:5], float(ck["t"])) if os.path.isfile(p) and ck.get("t") is not None else (None, None)
+    p = os.path.join(d, "state_t%s.npy" % (("%g" % tt).replace(".", "p")))
+    return (np.load(p)[:5], tt) if os.path.isfile(p) else (None, None)
+
+
+U_XCHECK = "/orcd/scratch/orcd/010/sanaamz/lecoanet_kh2d/V_4/runs/rk3_s_256"
+XCHECK_CH = (0, 1, 2, 4)          # rho, rho u, rho v, E: lk_valid.save_snap's U[:, :, :, 0] of [rho, rho u, rho v, rho w, E,
+#                                   rho c, rho c1] (the JAX-Fluids conservative state + the two dye rows) = our layout 0..4
+
+
+def u_xcheck(a, np, R, tt, d_h2=None):
+    """the INDEPENDENT cross-check of U's reference (Sanaa 7 Dec): the h/2 HERM leg vs the validation RK3 run V_4
+    rk3_s_256 (lk_valid.child_rk3: lk_ctx.make_ctx(256, 2e-5, flux smooth), same d 0.4082482904638631, h 5.1673e-4 ->
+    dt 0.1 / 194 = 5.1546e-4, dye carried passively) at t: snap_t<t>.npz U (7, 256, 512) = the z = 0 plane.  Compared:
+    rho, rho u, rho v, E (channels 0, 1, 2, 4) rel L2 over the four together; rho w (channel 3) max |.| on both sides
+    (expected 0); our state's z-uniformity.  Read-only.  Expected size ~8e-8 (RK3 at 3.9x the h/2 step)"""
+    src = getattr(a, "u_xcheck", None) or U_XCHECK
+    if tt is None:
+        return dict(note="smoke: no save time", src=src)
+    p = os.path.join(src, "snap_t%d.npz" % int(round(tt))) if abs(tt - round(tt)) < 1e-9 else None
+    if not p or not os.path.isfile(p):
+        return dict(note="validation snapshot missing", path=p)
+    z = np.load(p)
+    V = np.asarray(z["U"])
+    if V.shape[0] != 7 or tuple(V.shape[1:]) != tuple(R.shape[1:3]):
+        return dict(note="layout differs: snapshot %s vs ours %s" % (V.shape, R.shape))
+    O = np.asarray(R)[:, :, :, 0]
+    ch = list(XCHECK_CH)
+    num = float(np.linalg.norm(O[ch] - V[ch]))
+    return dict(t=float(z["t"]), src=p, compared="rho, rho u, rho v, E (channels 0 1 2 4) at the z = 0 plane",
+                rel_l2=num / float(np.linalg.norm(V[ch])),
+                rel_l2_per_field={n: float(np.linalg.norm(O[i] - V[i]) / max(np.linalg.norm(V[i]), 1e-300))
+                                  for n, i in zip(("rho", "rho_u", "rho_v", "E"), ch)},
+                rho_w_max_ours=float(np.max(np.abs(O[3]))), rho_w_max_val=float(np.max(np.abs(V[3]))),
+                z_uniform_ours=float(np.max(np.abs(np.asarray(R) - np.asarray(R)[:, :, :, :1]))),
+                z_uniform_val=float(z["z_uniform"]), expected="~8e-8 (RK3 at 3.9x the h/2 step)",
+                setup="V_4: lk_ctx smooth flux d 0.4082482904638631, h_RK3 5.167324090599385e-4 (ours 5.167324090599386e-4 "
+                      "on the laptop CPU: last digit), dt 5.154639175257732e-4, chi = nu = nu_dye 2e-5, dye carried "
+                      "(passive, not fed back): same flow equations")
+
+
+def errors_href(a, np, cid, rows, checks):
+    """K / U: the h/2 HERM self-reference is the reference; per save time ||u_h - u_h2|| / ||u_h2||, the Richardson floor
+    (32/31) of it, the observed order from (N1810, h, h2) where all three exist, every arm / rung vs h2, and the
+    check floor x HREF_MARGIN <= the HERM N1810 error (flagged otherwise).  U: + the independent cross-check (u_xcheck)"""
+    fam = HS.fam_of(cid)
+    sc = (rjson(os.path.join(arm_run(a.run, "HREF"), "scaled.json"), {}) or {}).get(cid) or {}
+    kw = fam == "K" and sc.get("k_start", "window") == "window"
+    rg = HS.k_rungs(cid) if kw else HS.new_rungs(fam)
+    nl = HS.n_ladder(fam)
+    t0 = HS.k_t0(cid) if kw else 0.0          # K windowed: the run clock is tau = t - t0 (file names in tau)
+    dh2, dh = tdir(a.run, "HREF", "href:%s:h2" % cid), tdir(a.run, "HREF", "href:%s:h" % cid)
+    if a.smoke and SMOKE_HREF.get(a.job, (None,))[0] != cid:
+        return                                                   # smoke: only the case carrying the href pair
+    times = [None] if a.smoke else [2.0, 4.0, 6.0, 8.0]
+    for j, tt in enumerate(times):
+        tn = None if tt is None else tt - t0
+        R, t2 = _load(np, dh2, tn, a.smoke)
+        H, t1 = _load(np, dh, tn, a.smoke)
+        if R is None or H is None or (a.smoke and abs(t1 - t2) > 1e-12):
+            rows.append(dict(case=cid, t=tt, arm="HREF", note="href state missing / end times differ (%s, %s)" % (t1, t2)))
+            checks.append(dict(case=cid, t=tt, ok=None, note="no href pair"))
+            continue
+        tt = t2 + t0 if a.smoke else tt
+        tn = t2 if a.smoke else tn
+        off_h = (round(tn / rg[nl][1]) * rg[nl][1] - tn) if kw else 0.0       # K windowed: nearest-step saves
+        off_h2 = (round(tn / rg[nl + 1][1]) * rg[nl + 1][1] - tn) if kw else 0.0
+        nr = float(np.linalg.norm(R))
+        e_ref = float(np.linalg.norm(H - R)) / nr
+        floor = HREF_FLOOR_FAC * e_ref
+        F, tf = _load(np, tdir(a.run, "HERM", "herm:%s:%d" % (cid, nl - 1)), tn, a.smoke)
+        if F is not None and abs(tf - tn) > 1e-12:
+            F = None                                             # smoke: N1810 not at the pair's end time
+        e_fin = None if F is None else float(np.linalg.norm(F - R)) / nr
+        p = observed_order(e_fin, e_ref)
+        rows.append(dict(case=cid, t=tt, arm="HREF", rung="h_vs_h2", rung_N_or_cfl="href_h", dt=rg[nl][1], rel_l2=e_ref,
+                         floor=floor, observed_order=("n/a" if p is None else p), exit_rule="ON",
+                         source="HERM self-reference", note=HREF_HEADERS[a.job], t_offset=off_h,
+                         t_offset_href_h2=off_h2,
+                         time_note=(None if not kw or tt == 8.0 else "nearest-step saves: |u_h - u_h2| includes the "
+                                    "time offset (h %.2e, h2 %.2e); the exact comparison is at t = 8" % (off_h, off_h2))))
+        ok = None if e_fin is None else bool(floor * HREF_MARGIN <= e_fin)
+        chk = dict(case=cid, coef=HS.coef_of(cid), t=tt, floor=floor, err_N1810_HERM=e_fin, margin=HREF_MARGIN, ok=ok,
+                   flag=(ok is False), observed_order=("n/a" if p is None else p),
+                   note=None if ok is not None else "N1810 state missing: n/a")
+        if fam == "U":
+            chk["xcheck"] = u_xcheck(a, np, R, tt, d_h2=dh2)
+        checks.append(chk)
+        for arm in HS.ARMS:
+            for i in range(nl):
+                d = tdir(a.run, arm, "herm:%s:%d" % (cid, i))
+                X, _ = _load(np, d, tn, a.smoke) if not a.smoke else (None, None)
+                row = dict(case=cid, t=tt, arm=arm, rung=i, rung_N_or_cfl=rg[i][0], dt=rg[i][1], floor=floor,
+                           exit_rule="ON", source="new", note=HREF_HEADERS[a.job])
+                if kw and not a.smoke:               # the test rung saved at the step nearest to t (pa_run.on_grid)
+                    row["t_saved"] = HS.k_save_offsets(cid, i)[j][1]
+                    row["t_offset"] = HS.k_save_offsets(cid, i)[j][2]
+                    row["t_offset_href_h2"] = round(tn / rg[nl + 1][1]) * rg[nl + 1][1] - tn
+                if X is not None:
+                    row["rel_l2"] = float(np.linalg.norm(X - R)) / nr
+                elif not a.smoke:
+                    row["note"] = "state missing (%s); %s" % ("failed" if os.path.isfile(os.path.join(d, "fail.json"))
+                                                              else "not reached", HREF_HEADERS[a.job])
+                else:
+                    continue
+                rows.append(row)
+
+
 def errors(a):
     import numpy as np
-    rows = []
+    rows, checks = [], []
     c0run = a.c0_run or C0_CAMPAIGN
-    for cid in job_case_ids(a.job, False):
+    for cid in job_case_ids(a.job, a.smoke):
         fam = HS.fam_of(cid)
+        if fam in HS.HREF_FAMS:
+            errors_href(a, np, cid, rows, checks)
+            continue
+        if a.smoke:
+            continue
         refrun = os.path.join(c0run, "runs", cid) if cid == "C0" else os.path.join(arm_run(a.run, "REF"), "runs", cid)
         for tt in HS.T_SAVE[fam][1:]:
             nm = "state_t%s.npy" % (("%g" % tt).replace(".", "p"))
@@ -341,7 +504,7 @@ def errors(a):
                              else "reused campaign_2d_2"))
             rg = HS.rungs(fam)
             for arm in HS.ARMS:
-                for i in range(len(rg)):
+                for i in range(HS.n_ladder(fam)):
                     reused = cid == "C0" and arm == "HERM" and i not in HS.C0_HERM_NEW
                     d = os.path.join(c0run, "runs", "C0", "rung%d" % i) if reused else \
                         tdir(a.run, arm, "herm:%s:%d" % (cid, i))
@@ -354,14 +517,23 @@ def errors(a):
                         row["note"] = "state missing (%s)" % ("failed" if os.path.isfile(os.path.join(d, "fail.json"))
                                                               else "not reached")
                     rows.append(row)
-    wjson(os.path.join(a.run, "report", "errors_job%d.json" % a.job), rows)
-    cols = ["case", "t", "arm", "rung", "rung_N_or_cfl", "dt", "rel_l2", "floor", "exit_rule", "source", "note"]
-    with open(os.path.join(a.run, "report", "errors_job%d.csv" % a.job), "w", newline="") as fh:
+    tag = "job%d%s" % (a.job, "_smoke" if a.smoke else "")
+    k = any(HS.fam_of(c) in HS.HREF_FAMS for c in job_case_ids(a.job, a.smoke))
+    flagged = [c for c in checks if c.get("flag")]
+    hdr = dict(header=HREF_HEADERS[a.job] if k else "references: RK3 h, h/2 (C0: the campaign's, reused)",
+               floor_rule=("K / U: (32/31) ||u_h - u_h2|| / ||u_h2|| (Richardson, HERM order 5); check: floor x %g <= the "
+                           "HERM N1810 error, else flagged" % HREF_MARGIN) if k else "(8/7) ||u_h - u_h2|| (RK3 order 3)",
+               checks=checks, flagged=flagged, n_rows=len(rows))
+    wjson(os.path.join(a.run, "report", "errors_%s.json" % tag), dict(hdr, rows=rows))
+    cols = ["case", "t", "arm", "rung", "rung_N_or_cfl", "dt", "rel_l2", "floor", "observed_order", "t_saved", "t_offset",
+            "t_offset_href_h2", "exit_rule", "source", "note"]
+    with open(os.path.join(a.run, "report", "errors_%s.csv" % tag), "w", newline="") as fh:
+        fh.write("# %s\n" % hdr["header"])
         w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
         w.writeheader()
         for r in rows:
             w.writerow(r)
-    say("errors job %d: %d rows" % (a.job, len(rows)))
+    say("errors %s: %d rows; %s; flagged %s" % (tag, len(rows), hdr["header"], [(c["case"], c["t"]) for c in flagged]))
     return 0
 
 
@@ -373,8 +545,11 @@ def main(argv=None):
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--k-flux", default=os.environ.get("HT_K_FLUX", "stock"), choices=("stock", "smooth"))
     ap.add_argument("--opts-json", default=None)
+    ap.add_argument("--k-start", default=os.environ.get("HT_K_START", "window"), choices=("window", "u0"),
+                    help="K: the windowed runs' developed start (Sanaa 7 Dec, default) | u(0) (laptop tests / old rule)")
     ap.add_argument("--ckpt-dir", default=None)
     ap.add_argument("--c0-run", default=None)
+    ap.add_argument("--u-xcheck", default=None, help="U's independent validation run (default V_4 rk3_s_256)")
     a = ap.parse_args(argv)
     if a.phase == "tasks":
         for t in all_tasks(a.job, a.smoke):

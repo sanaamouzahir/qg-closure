@@ -1,12 +1,14 @@
 """test_ht_fam.py -- the K / R / U families (ht_spec / ht_fam), the C0 extractor and the job scripts, through the REAL
 modules (laptop, `env -i`):
-  unit             (no jax) T1 rungs: K = the PLAN FINAL table (19 snapped dt, 4 digits), R / U lists, C0 rung 4 = CFL 0.65 by
+  unit             (no jax; T6 numpy) T1 rungs: K = the PLAN FINAL table (19 snapped dt, 4 digits), R / U lists, C0 rung 4 = CFL 0.65 by
                    pa's formula (equal to pa_spec.rungs on its 4 CFLs; 4.975e-4 at the nominal s0); every save time on
                    the step grid; ck_every; T2 task counts (job 1: C0 HERMES 10 + HERM 1, U 15 + 2 refs, R 75 + 10 refs;
                    job 2: 456 + 16); T3 extractor == ht_passes.csv on the REAL records named by HT_EXTRACT_SEGS (seg dirs
                    holding hl_records/hl_rec.json + ht_passes.csv); T4 bash -n of the slurms + pa_job's environment block
                    verbatim in both job scripts; T5 code list: every tree file in the import dumps HT_IMPORT_DUMPS (json
-                   lists written by HT_TRACE_IMPORTS) is in ht_code_files.txt, and every listed file exists
+                   lists written by HT_TRACE_IMPORTS) is in ht_code_files.txt / ht_overlay_files.txt, every listed file
+                   exists; T6 U's independent cross-check mapping on the REAL V_4 snap_t0 (HT_XCHECK_DIR) vs our u(0)
+                   (HT_XCHECK_U0, an identity-build npz) + the observed-order solver
   build --side orig|ht --case CID [--k-flux stock|smooth] --out NPZ      (jax) the case built by its ORIGINAL path
                    (orig: K = cs_case.setup's own steps: ltj stack, ljc._jax, CASES registration, cs_case._ctx; R =
                    rc_chain.apply + lk_ctx.make_ctx; U = lk_ctx.make_ctx) or by pa_run's bound path (ht: pa_ctx.make_ctx
@@ -53,7 +55,7 @@ def unit():
     import pa_spec as P
     allok = True
     for fam, plan, nd in (("K", PLAN_K, 4), ("R", PLAN_R, 5), ("U", PLAN_U, 5)):
-        rg = HS.rungs(fam)
+        rg = HS.rungs(fam)[:HS.n_ladder(fam)]
         got = {r[0]: r[1] for r in rg}
         bad = [(n, got.get(n), v) for n, v in plan.items() if sig(got.get(n, -1), nd) != sig(v, nd)]
         allok &= ok("T1 %s rungs = PLAN" % fam, not bad and len(rg) == len(plan), "%d rungs, mismatches %s" % (len(rg), bad))
@@ -63,6 +65,28 @@ def unit():
         cks = [HS.ck_every(r[1]) for r in rg]
         allok &= ok("T1 %s ck_every" % fam, all(c >= 1 and abs(c * r[1] - 0.1) <= 0.5 * r[1] + 1e-12 or c == 1
                                                 for c, r in zip(cks, rg)), "%s" % cks)
+    hr = HS.rungs("K")[HS.n_ladder("K"):]
+    allok &= ok("T1 K href legs: h_ref = 2/18884, h_ref/2 = 2/37768, saves on grid",
+                [r[0] for r in hr] == ["href_h", "href_h2"] and hr[0][1] == 2.0 / 18884 and hr[1][1] == 2.0 / 37768 and
+                [r[3] for r in hr] == [75536, 151072] and HS.href_pa_task("href:K0p003:h2") == "herm:K0p003:20",
+                "%s" % (hr,))
+    kw_ok, worst, ndiv = True, 0.0, 0
+    for c in HS.K_IDS:
+        rg = HS.k_rungs(c)
+        tau = HS.T_END - HS.k_t0(c)
+        for i, r in enumerate(rg[:19]):
+            dtn = HS.KH_TW / HS.KH_LADDER[i]
+            kw_ok &= r[1] <= dtn * (1 + 1e-12) and abs(r[3] * r[1] - tau) < 1e-12 * tau
+            worst = max(worst, 1.0 - r[1] / dtn)
+            ndiv += HS.k_divisible(c, i) is not None
+        kw_ok &= rg[19][1] == rg[18][1] / 4 and rg[20][1] == rg[18][1] / 8
+        kw_ok &= HS.k_tsave(c)[0] == 0.0 and abs(HS.k_tsave(c)[-1] - tau) < 1e-15
+    allok &= ok("T1 K windowed: dt = (8 - t0) / ceil((8 - t0) / dt_native) <= native, ends at 8 exactly, href = /4, /8",
+                kw_ok, "max reduction %.2f %%; rungs with a dt <= native (within 5 %%) dividing both (2 - t0) and 2: %d "
+                       "(none: nearest-step saves)" % (100 * worst, ndiv))
+    hu = HS.rungs("U")[HS.n_ladder("U"):]
+    allok &= ok("T1 U href legs: h_ref = 2/14480, h_ref/2 = 2/28960", [r[1] for r in hu] == [2.0 / 14480, 2.0 / 28960] and
+                [r[3] for r in hu] == [57920, 115840] and HS.href_pa_task("href:U0:h2") == "herm:U0:6", "%s" % (hu,))
     s0, dxm = P.FAM["C"]["s0"], P.dx_min("C")
     pa4 = P.rungs("C", s0, dxm)
     ht5 = HS.rungs("C", s0, dxm)
@@ -76,14 +100,29 @@ def unit():
     from collections import Counter
     c1 = Counter((t[1], t[2].split(":")[1][0]) for t in HP.all_tasks(1, False))
     want1 = {("HERM", "C"): 1, ("N2C", "C"): 5, ("N2W", "C"): 5, ("HERM", "U"): 5, ("N2C", "U"): 5, ("N2W", "U"): 5,
-             ("REF", "U"): 2, ("HERM", "R"): 25, ("N2C", "R"): 25, ("N2W", "R"): 25, ("REF", "R"): 10}
+             ("HREF", "U"): 2, ("HERM", "R"): 25, ("N2C", "R"): 25, ("N2W", "R"): 25, ("REF", "R"): 10}
     allok &= ok("T2 job 1 tasks", dict(c1) == want1, "%s" % dict(c1))
     t1 = HP.all_tasks(1, False)
     g0 = [t for t in t1 if t[0] == 0]
     allok &= ok("T2 job 1 group 0 = C0 + U (first)", all(t[2].split(":")[1] in ("C0", "U0") for t in g0) and len(g0) == 28
                 and t1[:len(g0)] == g0, "%d" % len(g0))
-    c2 = Counter(t[1] for t in HP.all_tasks(2, False))
-    allok &= ok("T2 job 2 tasks", dict(c2) == {"HERM": 152, "N2C": 152, "N2W": 152, "REF": 16}, "%s" % dict(c2))
+    t2 = HP.all_tasks(2, False)
+    c2 = Counter(t[1] for t in t2)
+    allok &= ok("T2 job 2 tasks (K refs = HERM self-references, no RK3)",
+                dict(c2) == {"HERM": 152, "N2C": 152, "N2W": 152, "HREF": 16} and
+                sorted(t[2] for t in t2[:16]) == sorted("href:%s:%s" % (c, l) for c in HS.K_IDS for l in ("h", "h2")) and
+                all(t[0] == 0 for t in t2[:16]) and all(t[0] == 1 for t in t2[16:]), "%s; head %s" % (dict(c2), t2[0]))
+    t1b = HP.all_tasks(1, False)
+    allok &= ok("T2 job 1: U refs = HERM self-references at the head, R keeps RK3 (10 legs)",
+                [t[2] for t in t1b[:2]] == ["href:U0:h", "href:U0:h2"] and
+                sum(t[1] == "REF" for t in t1b) == 10 and all(t[2].split(":")[1].startswith("R") for t in t1b
+                                                              if t[1] == "REF"), "%s" % (t1b[:2],))
+    sm1 = HP.all_tasks(1, True)
+    allok &= ok("T2 job 1 smoke: one U href pair first, no U RK3 ref", [t[2] for t in sm1[:2]] == ["href:U0:h", "href:U0:h2"]
+                and not any(t[1] == "REF" and ":U0:" in t[2] for t in sm1), "%s" % (sm1[:2],))
+    sm2 = HP.all_tasks(2, True)
+    allok &= ok("T2 job 2 smoke: one href pair first, no RK3 ref", [t[1] for t in sm2[:2]] == ["HREF", "HREF"] and
+                not any(t[1] == "REF" for t in sm2), "%s" % (sm2[:2],))
     import ht_extract_c0 as XC
     segs = [s for s in os.environ.get("HT_EXTRACT_SEGS", "").split(os.pathsep) if s]
     allok &= ok("T3 extractor inputs given", bool(segs), "%d seg dirs" % len(segs))
@@ -111,7 +150,10 @@ def unit():
                     "node1600,node3205,node3505,node3512" in txt and "--signal=B:USR1@600" in txt and "--requeue" in txt
                     and "COMMIT.txt" in txt and "sha256sum -c" in txt and "trap 'stop_requeue TERM' TERM" in txt, "")
     listed = [l.strip() for l in open(os.path.join(HERE, "ht_code_files.txt")) if l.strip() and not l.startswith("#")]
+    ovl = [l.strip() for l in open(os.path.join(HERE, "ht_overlay_files.txt")) if l.strip() and not l.startswith("#")]
     missing_files = [f for f in listed if not os.path.isfile(os.path.join(SI, f))]
+    missing_files += ["(overlay) " + f for f in ovl if not os.path.isfile(os.path.join(SI, "experiments", f))]
+    listed = listed + ["experiments/" + f for f in ovl]      # the overlay list is relative to $S5_EXPERIMENTS
     allok &= ok("T5 every listed file exists", not missing_files, "%s" % missing_files)
     dumps = [p for p in os.environ.get("HT_IMPORT_DUMPS", "").split(os.pathsep) if p]
     seen = set()
@@ -121,6 +163,17 @@ def unit():
     unl = sorted(seen - set(listed))
     allok &= ok("T5 code list covers every imported tree file", bool(seen) and not unl, "%d imported, not listed %s" % (
         len(seen), unl))
+    xs, xu = os.environ.get("HT_XCHECK_DIR"), os.environ.get("HT_XCHECK_U0")
+    allok &= ok("T6 U cross-check inputs given", bool(xs and xu), "%s %s" % (xs, xu))
+    if xs and xu:
+        import types
+        import numpy as np
+        r = HP.u_xcheck(types.SimpleNamespace(u_xcheck=xs), np, np.load(xu)["u0"], 0.0)
+        allok &= ok("T6 U cross-check mapping on the REAL V_4 snap_t0 vs our U0 u(0) (256 x 512 x 5)",
+                    r.get("rel_l2") is not None and r["rel_l2"] < 1e-14 and r["rho_w_max_val"] == 0.0 and
+                    r["z_uniform_ours"] == 0.0, "rel L2 %s per field %s" % (r.get("rel_l2"), r.get("rel_l2_per_field")))
+    allok &= ok("T6 observed order: synthetic e ~ dt^5 at (8, 2) x h2 -> 5", abs(HP.observed_order(
+        (8 ** 5 - 1) * 1e-9, (2 ** 5 - 1) * 1e-9) - 5.0) < 1e-9 and HP.observed_order(1.0, 1.0) is None, "")
     print("ALL OK" if allok else "SOME FAILED", flush=True)
     return 0 if allok else 1
 
@@ -220,6 +273,32 @@ def cmp(a):
     return 0 if allok else 1
 
 
+def kwin(a):
+    """K from the windowed start (ht_fam.build_Kw, the REAL builder): the f / J f fingerprint at the warmed start vs the
+    windowed runs' sfc reference record (FP_TOL 1e-12), with and without smooth positivity (which f the windowed runs
+    used); the stored start state sha-checked; through pa_run's bound make_ctx when --via-pa"""
+    import ht_spec as HS
+    import pa_run as R  # noqa: F401  (paths)
+    import ht_fam as F
+    cid = a.case
+    if a.via_pa:
+        F.bind(None, None, cid)
+        F.STATE["k_start"] = "window"
+        import pa_ctx as X
+        cx = X.make_ctx(cid, HS.coef_of(cid))
+    else:
+        cx = F.build_Kw(cid, HS.coef_of(cid), spos=not a.no_spos, check_fp=False)
+    fpd = cx.fingerprint_rel_diff
+    st = HS.K_START[cid]
+    rec = dict(case=cid, label=st["label"], t0=cx.S.t, spos=not a.no_spos, fingerprint=cx.fingerprint, record=st["fp"],
+               rel_diff=fpd, h_rk3=float(cx.S.h_rk3), h_record=st["h_rk3"], d=cx.flux_d, base=cx.info["start"]["base"])
+    json.dump(rec, open(a.out, "w"), indent=1, default=str)
+    return 0 if ok("K window %s spos %s: fingerprint vs the windowed record" % (cid, not a.no_spos), fpd <= HS.K_FP_TOL,
+                   "rel diff %.3e (f %r / %r, Jf %r / %r), h %r (record %r), d %r; %s" % (
+                       fpd, cx.fingerprint["f_norm"], st["fp"]["f_norm"], cx.fingerprint["jf_norm"], st["fp"]["jf_norm"],
+                       float(cx.S.h_rk3), st["h_rk3"], cx.flux_d, rec["base"])) else 1
+
+
 def resume(a):
     """self-requeue check through the REAL writer (pa_run's resume_test pattern): ht_run child of TASK in a fresh RUN
     (scaled.json + options copied from --src), SIGTERM once its rolling checkpoint reached --kill-at -> rc 75 -> rerun
@@ -264,6 +343,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("unit")
+    kw = sp.add_parser("kwin")
+    kw.add_argument("--case", required=True)
+    kw.add_argument("--no-spos", action="store_true")
+    kw.add_argument("--via-pa", action="store_true")
+    kw.add_argument("--out", required=True)
     r = sp.add_parser("resume")
     r.add_argument("--out", required=True)
     r.add_argument("--src", required=True)
@@ -284,6 +368,8 @@ def main(argv=None):
         return unit()
     if a.cmd == "resume":
         return resume(a)
+    if a.cmd == "kwin":
+        return kwin(a)
     return build(a) if a.cmd == "build" else cmp(a)
 
 

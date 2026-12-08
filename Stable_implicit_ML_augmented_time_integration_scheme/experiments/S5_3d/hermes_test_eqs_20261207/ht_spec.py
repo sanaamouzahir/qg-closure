@@ -33,6 +33,7 @@ DT_OUT = _P.DT_OUT
 PR_STEAM = _P.PR_STEAM
 T_SAVE_NEW = (0.0, 2.0, 4.0, 6.0, 8.0)
 SNAP = 2.0                                   # dt = SNAP / ceil(SNAP / dt_native)
+HREF_FAMS = ("K", "U")                       # HERM self-references replace the RK3 legs (Sanaa 7 Dec)
 CK_EVERY_T = 0.1                             # rolling checkpoint every ~0.1 time unit (pa's rule)
 C_EXTRA_CFL = 0.65                           # C0's new rung (rung 4)
 
@@ -166,13 +167,39 @@ def ck_every(dt):
 
 
 def new_rungs(fam):
-    """[(N_native, dt, n_per_out = 1, n_steps)] coarse -> fine; dt = 2 / ceil(2 N / T_W)"""
+    """[(N_native, dt, n_per_out = 1, n_steps)] coarse -> fine; dt = 2 / ceil(2 N / T_W).  K and U (HREF_FAMS): + the two
+    HERM self-reference steps (Sanaa 7 Dec) right after the ladder: h_ref = dt_finest / 4 and h_ref / 2 (first entry
+    'href_h' / 'href_h2', not an N).  K: 2 / 18884, 2 / 37768 (indices 19, 20); U: 2 / 14480, 2 / 28960 (indices 5, 6)"""
     f = NEW_FAM[fam]
     out = []
     for n in f["ladder"]:
         dt, m = snap(f["T_W"] / n)
         out.append((int(n), dt, 1, int(round(T_END / dt))))
+    if fam in HREF_FAMS:
+        m = int(round(SNAP / out[-1][1]))                       # K 4721, U 3620
+        for tag, mult in (("href_h", 4), ("href_h2", 8)):
+            dt = SNAP / (m * mult)
+            out.append((tag, dt, 1, int(round(T_END / dt))))
     return out
+
+
+HREF_LEGS = ("h", "h2")
+
+
+def href_idx(cid, leg):
+    """the href leg's rung index = the pa HERM task herm:<case>:<i> it runs as (RUN/href/runs/<case>/rung<i>)"""
+    return n_ladder(fam_of(cid)) + HREF_LEGS.index(leg)
+
+
+def n_ladder(fam):
+    return len(NEW_FAM[fam]["ladder"]) if fam in NEW_FAM else len(rungs(fam))
+
+
+def href_pa_task(task):
+    """href:<case>:h|h2 -> the pa_run HERM task it runs as"""
+    k, cid, leg = task.split(":")
+    assert k == "href" and fam_of(cid) in HREF_FAMS and leg in HREF_LEGS, task
+    return "herm:%s:%d" % (cid, href_idx(cid, leg))
 
 
 def c_rung(s0, dxm, cfl):
@@ -183,6 +210,8 @@ def c_rung(s0, dxm, cfl):
 
 
 def rungs(fam, s0=None, dxm=None):
+    if fam == "K" and K_ACTIVE["cid"] is not None:
+        return k_rungs(K_ACTIVE["cid"])
     if fam in NEW_FAM:
         return new_rungs(fam)
     out = list(_P.rungs(fam, s0, dxm))
@@ -241,7 +270,7 @@ C0_HERM_NEW = (4,)                 # HERM rungs 0..3 + the C0 reference are REUS
 def herm_tasks(cid):
     if cid == "C0":
         return ["herm:C0:%d" % i for i in C0_RUNGS]
-    return ["herm:%s:%d" % (cid, i) for i in range(len(NEW_FAM[fam_of(cid)]["ladder"]))]
+    return ["herm:%s:%d" % (cid, i) for i in range(n_ladder(fam_of(cid)))]
 
 
 def arm_tasks(arm, cid):
@@ -252,7 +281,12 @@ def arm_tasks(arm, cid):
 
 
 def ref_tasks(cid):
-    return [] if cid == "C0" else ["ref:%s:h" % cid, "ref:%s:h2" % cid]
+    """C0: reused; K and U (Sanaa 7 Dec): HERM self-references href:<case>:h / :h2 replace the RK3 legs; R: RK3 h, h/2"""
+    if cid == "C0":
+        return []
+    if fam_of(cid) in HREF_FAMS:
+        return ["href:%s:h" % cid, "href:%s:h2" % cid]
+    return ["ref:%s:h" % cid, "ref:%s:h2" % cid]
 
 
 def job_cases(job):
@@ -265,10 +299,88 @@ def job_cases(job):
 
 
 def job_tasks(job):
-    """[(group, arm or 'REF', task)]: every arm's HERM / HERMES runs + the references, group order"""
-    out = []
+    """[(group, arm or 'REF' / 'HREF', task)]: every arm's HERM / HERMES runs + the references, group order; the HERM
+    self-references (HREF: K in job 2, U in job 1) are group 0 = the HEAD of the queue (never overtaken; job 1 with C0 /
+    U)"""
+    out, head = [], []
     for cid, g in job_cases(job):
         for arm in ARMS:
             out += [(g, arm, t) for t in arm_tasks(arm, cid)]
-        out += [(g, "REF", t) for t in ref_tasks(cid)]
+        for t in ref_tasks(cid):
+            if t.startswith("href:"):
+                head.append((0, "HREF", t))
+            else:
+                out.append((g, "REF", t))
+    return head + out
+
+# ------------------------------------------------------------------------------------------------ K from the developed state
+# Sanaa 7 Dec: K starts from the STORED DEVELOPED START of the windowed runs (the warmed start t0 ~ 1.60-1.63 = the stored
+# stock state at 1.6003562338377446 + 48 h_RK3 of RK3 under the smooth flux; sfc's reference stage), f = the windowed
+# runs' f: the ljc build at the stock state with h_RK3 pinned to the record's (ljc.build_case), + the smooth flux with the
+# record's d + smooth positivity sigma 0.5 (ltj.install_x); checked against the record's f / J f fingerprint at the
+# warmed start (sfc.FP_TOL 1e-12).  Records (ORCD, read-only): the sfc reference record of each label (path 'record').
+# dt rule: no constant dt <= dt_native divides both (2 - t0) and 2 (t0 irrational on the 0.1 / 2 grids; checked per rung
+# by k_divisible) -> ONE constant dt = (8 - t0) / ceil((8 - t0) / dt_native) (t = 8 exact); saves at t0 (exact), 8 (exact)
+# and at the step NEAREST to 2, 4, 6 (pa_run.on_grid's |t - x| < dt / 2), its time offset recorded (ht_kstart.json).
+# The run clock is tau = t - t0 (pa_run.T_END = 8 - t0, T_SAVE = 0, 2 - t0, 4 - t0, 6 - t0, 8 - t0 bound per process).
+K_START = {
+    "K0p003": dict(label="KHr_64", t0=1.6187622828852974, warm_path="/orcd/scratch/orcd/010/sanaamz/inloop1/run_1/ladder/stage_pool/mirror/005/sanaamz/S5_3d/lean_two_jobs/work/run_ltj2/reference_start/KHr_64/h4_000000.npy", warm_sha256="37d72d666f5c34a0279d85e09efa19fce2f5635123dcb2e272cec448aeb5b08d", stock_t0=1.6003562338377446, stock_path="/orcd/scratch/orcd/010/sanaamz/inloop1/run_1/ladder/stage_pool/mirror/005/sanaamz/E31/DS/ref/KHr_64/h4_000000.npy", stock_sha256="79ff9ffff9645cfa3a291f5137a940640b1ade87987aa6fccb3251bf38a0dbd0", h_rk3=0.0003834593551573516, d=0.13150288086955494, fp=dict(f_norm=1.6693649998552444, jf_norm=16.11253189798817), record="inloop1/run_1/ladder/stage_pool/run_ltj2_out/json/halves_fullT_vs_ark3_3d/reference/KHr_64.json"),
+    "K0p006": dict(label="KHk0p006_64", t0=1.6272251450419288, warm_path="/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/ref_work/reference_start/KHk0p006_64/h4_000000.npy", warm_sha256="e72e54fcdb74cf2ad793349d63ecef4e5b758c0fed45d4c33359991f3def3e35", stock_t0=1.6003562338377446, stock_path="/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/cases/KHk0p006_64/stock/h4_000000.npy", stock_sha256="9ad24b77c61a72e451ab32755ee4acde4e9986496e51f7f298376973239bcd79", h_rk3=0.0005597689834205025, d=0.1299110309517156, fp=dict(f_norm=1.5617030814248223, jf_norm=11.734563070415394), record="inloop1/khk6_1/ref_out/json/halves_fullT_vs_ark3_3d/reference/KHk0p006_64.json"),
+    "K0p012": dict(label="KHk0p012_64", t0=1.617056682415093, warm_path="/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/ref_work/reference_start/KHk0p012_64/h4_000000.npy", warm_sha256="4554a801e6e1e7d765bb5ed371b2cf9d11b7a6cfa5e506ddaa740d51ab18543c", stock_t0=1.6003562338377446, stock_path="/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/cases/KHk0p012_64/stock/h4_000000.npy", stock_sha256="f8e2f604ff36057129215a6d6d3b9a751eae0f9fa50caceb3b5eb8ac6d81ae74", h_rk3=0.0003479260120280882, d=0.12960545268770018, fp=dict(f_norm=1.1886236011470994, jf_norm=14.893987043335708), record="inloop1/khk6_1/ref_out/json/halves_fullT_vs_ark3_3d/reference/KHk0p012_64.json"),
+    "K0p015": dict(label="KHk0p015_64", t0=1.613502760796465, warm_path="/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/ref_work/reference_start/KHk0p015_64/h4_000000.npy", warm_sha256="73772f1b9db954c8991e2afdd201bb2137cec2c6f42c2c3b678fc1abfd00658b", stock_t0=1.6003562338377446, stock_path="/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/cases/KHk0p015_64/stock/h4_000000.npy", stock_sha256="11e4646e87aef7b275810ce624522cedcd6fc361419ad93ef1a177c7c5f81125", h_rk3=0.00027388597830667316, d=0.12962861828487918, fp=dict(f_norm=1.0532052006059196, jf_norm=17.883541818052908), record="inloop1/khk6_1/ref_out/json/halves_fullT_vs_ark3_3d/reference/KHk0p015_64.json"),
+    "K0p019": dict(label="KHk0p019_64", t0=1.610532057418651, warm_path="/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/ref_work/reference_start/KHk0p019_64/h4_000000.npy", warm_sha256="1823431a2364e280f8ca84dfb44ad8a3d98b72b52254dc4a36e0d21e09cf8929", stock_t0=1.6003562338377446, stock_path="/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/cases/KHk0p019_64/stock/h4_000000.npy", stock_sha256="9daf119d23fcd070979fa9513c57ade2a723fcd323cae8e7363d26d58ec0dac5", h_rk3=0.00021199632460221785, d=0.12966568764311992, fp=dict(f_norm=0.9182728091494503, jf_norm=28.50360517495464), record="inloop1/khk6_1/ref_out/json/halves_fullT_vs_ark3_3d/reference/KHk0p019_64.json"),
+    "K0p024": dict(label="KHk0p024_64", t0=1.6082425260564612, warm_path="/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/ref_work/reference_start/KHk0p024_64/h4_000000.npy", warm_sha256="ae91459716d69f3fe80787164514da1f1d0488beb7cb91c95b090acda6b5986c", stock_t0=1.6003562338377446, stock_path="/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/cases/KHk0p024_64/stock/h4_000000.npy", stock_sha256="136d6928bfe9e4c075321a467594b772c3d349d397d11e09ea790faaf9881100", h_rk3=0.0001642977545565972, d=0.12970006476984894, fp=dict(f_norm=1.024974757747102, jf_norm=45.55721067221425), record="inloop1/khk6_1/ref_out/json/halves_fullT_vs_ark3_3d/reference/KHk0p024_64.json"),
+    "K0p0336": dict(label="KHk0p0336_64", t0=1.60582432472566, warm_path="/orcd/scratch/orcd/010/sanaamz/inloop1/cs16/run_1/ref_work/reference_start/KHk0p0336_64/h4_000000.npy", warm_sha256="347491a10c3b92f24b0b14394fb74b0d10a5e69d5e7f8b6cad425189fc17cc23", stock_t0=1.6003562338377446, stock_path="/orcd/scratch/orcd/010/sanaamz/inloop1/cs16/run_1/cases/KHk0p0336_64/stock/h4_000000.npy", stock_sha256="5a18f951f52e9f9d428293919e891666c85062976361bbb375ca1bbc0352c448", h_rk3=0.00011391856016490714, d=0.12972558660075334, fp=dict(f_norm=1.6653879029711292, jf_norm=96.71838632611654), record="inloop1/cs16/run_1/ref_out/json/halves_fullT_vs_ark3_3d/reference/KHk0p0336_64.json"),
+    "K0p048": dict(label="KHk0p048_64", t0=1.6040356755088332, warm_path="/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/ref_work/reference_start/KHk0p048_64/h4_000000.npy", warm_sha256="1d453314586ab6a29cea5daf891bbd9841285af8cde915e39324cedb3f0c048e", stock_t0=1.6003562338377446, stock_path="/orcd/scratch/orcd/010/sanaamz/inloop1/khk6_1/cases/KHk0p048_64/stock/h4_000000.npy", stock_sha256="130be481ddd7c66c6eaa43daed3b9b8dcc9201939d49082d7c5e0a3cfe47134f", h_rk3=7.665503481434584e-05, d=0.12970721072066108, fp=dict(f_norm=2.780973449468038, jf_norm=182.17501213333426), record="inloop1/khk6_1/ref_out/json/halves_fullT_vs_ark3_3d/reference/KHk0p048_64.json"),
+}
+K_START_SIGMA = 0.5                       # ltj.SIGMA = spos.SIGMA (the windowed runs' smooth positivity)
+K_FP_TOL = 1e-12                          # sfc.FP_TOL
+K_ACTIVE = {"cid": None}                  # the K case of this process (ht_fam.bind): rungs("K") follow its t0
+
+
+def k_t0(cid):
+    return float(K_START[cid]["t0"])
+
+
+def k_rungs(cid, t0=None):
+    """K rungs from the windowed start: dt = (8 - t0) / ceil((8 - t0) / dt_native) (+ the two href legs)"""
+    t0 = k_t0(cid) if t0 is None else float(t0)
+    tau = T_END - t0
+    out = []
+    for n in KH_LADDER:
+        dtn = KH_TW / n
+        m = int(math.ceil(tau / dtn - 1e-9))
+        out.append((int(n), tau / m, 1, m))
+    m = out[-1][3]
+    for tag, mult in (("href_h", 4), ("href_h2", 8)):
+        out.append((tag, tau / (m * mult), 1, m * mult))
     return out
+
+
+def k_tsave(cid):
+    t0 = k_t0(cid)
+    return tuple([0.0] + [x - t0 for x in (2.0, 4.0, 6.0, 8.0)])
+
+
+def k_save_offsets(cid, i):
+    """(target t, actual t of the nearest step, offset) per save time of rung i"""
+    t0 = k_t0(cid)
+    dt = k_rungs(cid)[i][1]
+    out = []
+    for x in (2.0, 4.0, 6.0, 8.0):
+        k = int(round((x - t0) / dt))
+        out.append((x, t0 + k * dt, t0 + k * dt - x))
+    return out
+
+
+def k_divisible(cid, i, slack=0.05, tol=1e-9):
+    """the largest dt <= dt_native (within slack) dividing both (2 - t0) and 2, or None"""
+    t0 = k_t0(cid)
+    dtn = KH_TW / KH_LADDER[i]
+    m2 = int(math.ceil(2.0 / dtn - 1e-12))
+    while 2.0 / m2 >= (1.0 - slack) * dtn:
+        r = (2.0 - t0) / (2.0 / m2)
+        if abs(r - round(r)) < tol * max(1.0, r):
+            return 2.0 / m2
+        m2 += 1
+    return None

@@ -11,7 +11,8 @@ Mapping (hl_rec.attempts = the full-step attempts in order, one per ht 'begin' e
   HERM-only columns nD, q_d, q_D, q_gate, nc_l2raw, phi_pre stay empty (as ht's HERM rows).
     python ht_extract_c0.py seg --seg SEGDIR [--out CSV]            one segment -> CSV (default SEGDIR/ht_passes_extracted.csv)
     python ht_extract_c0.py run --run RUNGDIR [--out CSV]           every seg_XX of a rung (seg column added)
-    python ht_extract_c0.py compare --a CSV --b CSV                  equal on the HERM columns? exit 0 yes, 1 no"""
+    python ht_extract_c0.py compare --a CSV --b CSV                  equal on the HERM columns (full-step rows; ht_passes.csv
+                                                                     also holds piece rows since 7 Dec)? exit 0 yes, 1 no"""
 import argparse
 import csv
 import glob
@@ -74,8 +75,9 @@ def write(rows, path, extra=()):
 
 
 def compare(pa, pb, cols=HERM_COLS):
-    A = list(csv.DictReader(open(pa, newline="")))
-    B = list(csv.DictReader(open(pb, newline="")))
+    full = lambda r: (r.get("kind") or "full") == "full"           # noqa: E731  ht_passes.csv carries piece rows too
+    A = [r for r in csv.DictReader(open(pa, newline="")) if full(r)]
+    B = [r for r in csv.DictReader(open(pb, newline="")) if full(r)]
     diff = []
     if len(A) != len(B):
         diff.append("rows %d != %d" % (len(A), len(B)))

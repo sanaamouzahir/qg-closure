@@ -6,17 +6,25 @@
 #SBATCH --signal=B:USR1@600
 #SBATCH --open-mode=append
 # ht_job2.slurm -- HERMES-vs-HERM test, JOB 2 (FINAL PLAN 7 Dec 2026): all 3-D KH (family K: 8 kappa0 x 19 rungs x 3
-# arms = 456 runs + 16 reference legs, from the case's u(0) at t = 0 to 8).  Partition / GPU / --time on the sbatch line
-# (L40S: 64^3 is launch-bound).  Queue (ht_pool.py, pa_run.pool's packing rule): longest first, no blocking group.
+# arms = 456 runs, Sanaa 7 Dec: from the windowed runs' STORED DEVELOPED START t0 ~ 1.60-1.63 (ht_spec.K_START: path, sha,
+# t0, h_RK3, record d; f = their f: ljc build + smooth flux d + smooth positivity, fingerprint-checked) to t = 8, one
+# constant dt = (8 - t0) / ceil((8 - t0) / dt_native), saves at t0, the steps nearest to 2, 4, 6, and 8) + 16 reference
+# legs = HERM SELF-REFERENCES (locked HERM lock6, exit rule ON, same build / flux / start, at h_ref = dt_finest / 4 and
+# h_ref / 2; NOT independent; the RK3 legs are dropped for K).  HERMES fires on full steps AND in fallback pieces.
+# HT_K_START (stage): window (default) | u0 (the previous rule: u(0), HT_K_FLUX smooth | stock).
+# Partition / GPU / --time on the sbatch line (L40S: 64^3 is launch-bound).  Queue (ht_pool.py, pa_run.pool's packing
+# rule): the 16 href legs at the HEAD (group 0, never overtaken), then the 456 runs, longest first.
 # The body is ht_job1.slurm's (HTJ=2: no C0 / U / R, no 1-D runner).
 # Env (sbatch --export): RUN (a NEW scratch folder), S5_CODE_ROOT (the deployed tree), HT_TREE (its commit),
 #   optional: HT_SMOKE=1 (smoke: two short K rungs, 3 arms + the HERM identity reference + short reference legs, then
-#   the verdict), HT_K_FLUX (stage only: stock = the cs16/ljc build's f, default | smooth), HT_CHECK (1 default: the first 20 fires of every HERMES child
+#   the verdict; + one short href pair and the errors / floor phase on it), HT_K_FLUX (stage only: smooth default here |
+#   stock = the cs16/ljc build's f), HT_CHECK (1 default: the first 20 fires of every HERMES child
 #   checked against numpy), HT_C0_RUN (the reused campaign RUN; default campaign_2d_2).
 # Self-requeue: USR1 (600 s before the limit) or TERM (preemption) -> pool + children + the 1-D runner stop (rolling
 # checkpoints), the job requeues itself; every phase / task resumable from its markers.  No afterok chains.
 set -u
 HTJ=2
+export HT_K_FLUX=${HT_K_FLUX:-smooth} HT_K_START=${HT_K_START:-window}
 echo "== ht job $HTJ START $(date) $(hostname) job ${SLURM_JOB_ID:-none} seg ${SLURM_RESTART_COUNT:-0} smoke ${HT_SMOKE:-0}"
 : "${RUN:?}" "${S5_CODE_ROOT:?}" "${HT_TREE:?}"
 S=/orcd/scratch/orcd/010/sanaamz
@@ -117,6 +125,7 @@ fi
 if [ -n "$H1D" ]; then echo "== waiting for the 1-D runner $(date)"; wait $H1D; echo "== 1-D runner done $(date)"; fi
 # ---- errors (CPU) / smoke verdict
 if [ "$SM" = 1 ]; then
+  JAX_PLATFORMS=cpu step errors_$TAG $PY -B $J errors --run $RUN --job $HTJ --smoke
   JAX_PLATFORMS=cpu step report_$TAG $PY -B $K/ht_jobs_report.py --run $RUN --job $HTJ; rc=$?
   tail -40 $RUN/log/report_$TAG.log
 else

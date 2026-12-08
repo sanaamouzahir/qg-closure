@@ -20,7 +20,8 @@ RUN layout: one pa RUN per arm: <RUN>/arm_<ARM>/ (pa's runs/<case>/rung<i>/...),
     python ht_run.py child --arm HERM|N2C|N2W --ckpt-dir DIR [--check] --out RUN/arm_X --task herm:<case>:<rung>
     python ht_run.py time  --ckpt-dir DIR --out DIR                       (fire timing alone on the card, both arms)
     python ht_run.py plain --out RUN --task herm:<case>:<rung>            (pa_run child, families bound only: identity ref)
-    python ht_run.py ref   --out RUN --task ref:<case>:h|h2                (references of the K / R / U cases)
+    python ht_run.py ref   --out RUN --task ref:<case>:h|h2                (RK3 references of the R / U cases)
+    python ht_run.py href  --out RUN/href --task href:<case>:h|h2          (K: HERM self-references at dt_finest/4, /8)
 Families K / R / U (ht_spec / ht_fam) are bound in every subcommand before pa_run runs; pa cases are unchanged."""
 import argparse
 import csv
@@ -57,8 +58,13 @@ def layout_of(sch_u):
     raise SystemExit("ht_run: state shape %s is not a 2-D slab or a 3-D 5-field state" % (shp,))
 
 
+PASS_COLS = ["att", "t1", "h", "attempt", "k", "nd", "nD", "q", "q_d", "q_D", "q_gate", "fired", "nc_l2raw", "act", "test",
+             "phi_pre", "kind", "depth"]
+
+
 class PassRec(object):
-    """per full-step pass (record only; never raises into the solver)"""
+    """per pass of every full-step attempt AND every fallback piece solve (kind 'full' | 'piece', piece level 'depth';
+    record only; never raises into the solver)"""
 
     def __init__(self):
         self.rows, self.err, self.att, self.n_att = [], [], None, 0
@@ -67,13 +73,18 @@ class PassRec(object):
         pass
 
     def handle(self, ev):
-        if ev.get("kind") != "full":
+        kd = ev.get("kind")
+        if kd not in ("full", "piece"):
             return
         e = ev.get("ev")
-        if e == "begin":
-            self.n_att += 1
-            self.att = dict(t1=float(ev.get("t1", float("nan"))), h=float(ev.get("h", float("nan"))), attempt=ev.get("attempt"),
-                            n=self.n_att)
+        if e == "begin":                                  # full attempts numbered 1, 2, ...; piece solves p1, p2, ...
+            self.n_cnt = getattr(self, "n_cnt", dict(full=0, piece=0))
+            self.n_cnt[kd] += 1
+            self.n_att = self.n_cnt[kd] if kd == "full" else "p%d" % self.n_cnt[kd]
+            t1 = ev.get("t1") if kd == "full" else (float(ev.get("t0", float("nan"))) + float(ev.get("h", float("nan"))))
+            self.att = dict(t1=float(t1 if t1 is not None else float("nan")), h=float(ev.get("h", float("nan"))),
+                            attempt=ev.get("attempt") if kd == "full" else "piece", n=self.n_att, kind=kd,
+                            depth=(int(ev.get("depth") or 0) if kd == "piece" else ""))
             return
         if e == "pass" and self.att is not None:
             f = lambda k: (None if ev.get(k) is None else float(ev.get(k)))      # noqa: E731
@@ -81,16 +92,17 @@ class PassRec(object):
                                   k=int(ev["k"]), nd=f("nd_d") if "nd_d" in ev else f("nd"), nD=f("nD"), q=f("q"),
                                   q_d=f("q_d"), q_D=f("q_D"), q_gate=f("q_gate"), fired=int(bool(ev.get("net_on"))),
                                   nc_l2raw=(None if ev.get("c") is None else float(np.sqrt(np.sum(np.asarray(ev["c"]) ** 2)))),
-                                  act=ev.get("act"), test=ev.get("test"), phi_pre=ev.get("phi_pre")))
+                                  act=ev.get("act"), test=ev.get("test"), phi_pre=ev.get("phi_pre"), kind=self.att["kind"],
+                                  depth=self.att["depth"]))
         if e == "end" and self.att is not None:
             self.rows.append(dict(att=self.att["n"], t1=self.att["t1"], h=self.att["h"], attempt=self.att["attempt"],
-                                  k=-1, act="end", test=ev.get("reason"), fired=0, q=None))
+                                  k=-1, act="end", test=ev.get("reason"), fired=0, q=None, kind=self.att["kind"],
+                                  depth=self.att["depth"]))
             self.att = None
 
     def dump(self, d):
         os.makedirs(d, exist_ok=True)
-        cols = ["att", "t1", "h", "attempt", "k", "nd", "nD", "q", "q_d", "q_D", "q_gate", "fired", "nc_l2raw", "act", "test",
-                "phi_pre"]
+        cols = PASS_COLS
         with open(os.path.join(d, "ht_passes.csv"), "w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
             w.writeheader()
@@ -100,7 +112,7 @@ class PassRec(object):
             json.dump(self.err, fh)
 
 
-def make_corr(P, layout, rec, check):
+def make_corr(P, layout, rec, check, mode=None):
     import hn_inloop as HI
 
     class N2Corr(HI.LazyLinCorr):
@@ -108,9 +120,13 @@ def make_corr(P, layout, rec, check):
         name = "n2"
 
         def __init__(self):
-            HI.LazyLinCorr.__init__(self, np.zeros((5, 1)), np.ones(5), MODE, GATE, rec)
+            HI.LazyLinCorr.__init__(self, np.zeros((5, 1)), np.ones(5), mode or MODE, GATE, rec)
             self.P_np, self.layout = P, layout
             self.chk = dict(on=bool(check), checked=0, max_rel=0.0, failed=0, tol=CHECK_TOL)
+            self.ctx = None                               # ht_piece sets {'kind': 'piece', 'depth', 't0', 'h'} per call
+            self.by_kind = dict(full=0, piece=0)
+            self.by_depth = {}
+            self.fire_log = []
 
         def _ensure(self):
             if not self._ready:
@@ -120,6 +136,15 @@ def make_corr(P, layout, rec, check):
 
         def correct(self, sch, it, u, d, nd, nv, qg, un, h, floor_nu):
             c, info = HI.LazyLinCorr.correct(self, sch, it, u, d, nd, nv, qg, un, h, floor_nu)
+            if c is not None:
+                cx = self.ctx or dict(kind="full", depth=None)
+                self.by_kind[cx["kind"]] += 1
+                if cx["kind"] == "piece":
+                    self.by_depth[str(cx["depth"])] = self.by_depth.get(str(cx["depth"]), 0) + 1
+                if len(self.fire_log) < 100000:
+                    self.fire_log.append(dict(kind=cx["kind"], depth=cx.get("depth"), k=int(it), q_gate=float(qg),
+                                              h=float(h), t0=cx.get("t0")))
+                info = dict(info or {}, fire_kind=cx["kind"], fire_depth=cx.get("depth"))
             if c is not None and self.chk["on"] and self.chk["checked"] < CHECK_FIRES:
                 cr = H.fire_np(self.P_np, np.asarray(d), np.asarray(nv["d_prev"]), self.layout)
                 cn = np.asarray(c)
@@ -149,19 +174,25 @@ def bind(arm, ckpt_dir, check):
         il0 = HL.install
         if arm != "HERM":
             import eq_passes as EP
-            P = H.load(os.path.join(ckpt_dir, "%s_params_final.pkl" % H.ARMS[arm]["name"]), arm)
+            import ht_piece as HP
             lay = layout_of(cx.S.u)
-            corr = make_corr(P, lay, None, check)
+            if arm == "Z0":                              # test arm: c = 0 with the gate evaluated (hn_inloop's I1)
+                corr = make_corr(None, lay, None, False, mode="zero")
+            else:
+                P = H.load(os.path.join(ckpt_dir, "%s_params_final.pkl" % H.ARMS[arm]["name"]), arm)
+                corr = make_corr(P, lay, None, check)
             STATE.update(corr=corr, layout=lay)
 
             def install(sch, *aa, **kw):
-                EP.install_corr(sch, corr)
+                EP.install_corr(sch, corr)               # full steps (eq_passes 'corr')
+                HP.install_piece_corr(sch, corr)         # every fallback piece (ht_piece, Sanaa 7 Dec)
                 return il0(sch, *aa, **kw)
             HL.install = install
         try:
             sch, prob, diff, live = sc0(a, cx)
         finally:
             HL.install = il0
+        STATE["sch"] = sch
         h0 = sch.pass_hook
 
         def hook(ev):
@@ -184,13 +215,13 @@ def bind(arm, ckpt_dir, check):
 
 def child(argv):
     p = argparse.ArgumentParser(allow_abbrev=False)
-    p.add_argument("--arm", required=True, choices=("HERM", "N2C", "N2W"))
+    p.add_argument("--arm", required=True, choices=("HERM", "N2C", "N2W", "Z0"))
     p.add_argument("--ckpt-dir", default="")
     p.add_argument("--check", action="store_true")
     p.add_argument("--out", required=True)
     p.add_argument("--task", required=True)
     a = p.parse_args(argv)
-    if a.arm != "HERM":
+    if a.arm not in ("HERM", "Z0"):
         H.load(os.path.join(a.ckpt_dir, "%s_params_final.pkl" % H.ARMS[a.arm]["name"]), a.arm)   # guard first (exit 2)
     import ht_fam as F
     F.bind(a.task, a.out)                     # the K / R / U families (pa cases delegated unchanged)
@@ -203,11 +234,16 @@ def child(argv):
     corr = STATE.get("corr")
     info = dict(arm=a.arm, rc=rc, task=a.task, exit_rule="ON", mode=(MODE if a.arm != "HERM" else None),
                 gate=(GATE if a.arm != "HERM" else None), layout=STATE.get("layout"),
-                ckpt=(H.ARMS[a.arm] if a.arm != "HERM" else None), fires=(corr.cnt if corr else None),
+                ckpt=(H.ARMS[a.arm] if a.arm in H.ARMS else None), fires=(corr.cnt if corr else None),
+                fires_by_kind=(corr.by_kind if corr else None), fires_piece_by_depth=(corr.by_depth if corr else None),
+                piece_corr=(getattr(STATE.get("sch"), "ht_piece_cnt", None)),
                 check=(corr.chk if corr else None), n_pass_rows=len(STATE["rec"].rows), family=F.summary(),
                 utc=time.strftime("%FT%TZ", time.gmtime()))
     with open(os.path.join(sd, "ht_arm.json"), "w") as fh:
         json.dump(info, fh, indent=1, default=str)
+    if corr is not None:                                 # every fire: full step or piece, piece level, pass k, q_gate
+        with open(os.path.join(sd, "ht_fires.json"), "w") as fh:
+            json.dump(corr.fire_log, fh)
     say("child %s %s rc %s fires %s" % (a.arm, a.task, rc, info["fires"]))
     return rc
 
@@ -242,6 +278,23 @@ def ref_cmd(argv):
     R = F.bind(a.task, a.out)
     rc = R.main(["child", "--out", a.out, "--task", a.task])
     say("ref %s rc %s" % (a.task, rc))
+    return rc
+
+
+def href_cmd(argv):
+    """a K HERM self-reference leg (Sanaa 7 Dec, job 2): href:<case>:h|h2 = locked HERM (lock6, exit rule ON), the test
+    runs' family build and flux, from u(0), t 0 -> 8, at h_ref = dt_finest / 4 (h) or h_ref / 2 (h2); run as the plain
+    HERM child (pa_run child, families bound only) of the pa task herm:<case>:19 | :20 in RUN/href"""
+    p = argparse.ArgumentParser(allow_abbrev=False)
+    p.add_argument("--out", required=True)
+    p.add_argument("--task", required=True)
+    a = p.parse_args(argv)
+    import ht_spec as HS
+    t = HS.href_pa_task(a.task)
+    import ht_fam as F
+    R = F.bind(t, a.out)
+    rc = R.main(["child", "--out", a.out, "--task", t])
+    say("href %s (= %s) rc %s family %s" % (a.task, t, rc, F.summary()))
     return rc
 
 
@@ -315,7 +368,7 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     import ht_spec as HS
     HS.trace_imports()
-    cmds = dict(child=child, time=time_cmd, ftime=ftime_cmd, plain=plain_cmd, ref=ref_cmd)
+    cmds = dict(child=child, time=time_cmd, ftime=ftime_cmd, plain=plain_cmd, ref=ref_cmd, href=href_cmd)
     if not argv or argv[0] not in cmds:
         raise SystemExit("ht_run: %s" % " | ".join(cmds))
     return cmds[argv[0]](argv[1:])
