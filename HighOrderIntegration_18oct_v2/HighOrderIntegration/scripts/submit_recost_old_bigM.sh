@@ -63,7 +63,7 @@ import_gate() {   # $1 python, $2 job|dry
   [ -f "$BUNDLE/HighOrderIntegration/benchmark/import_gate.py" ] || die "stage(-1) import gate: HighOrderIntegration/benchmark/import_gate.py is missing from $BUNDLE"
   [ "$2" = dry ] && opt="--torch-optional"
   echo "---------------- stage(-1) import gate: $py -m HighOrderIntegration.benchmark.import_gate $opt"
-  ( cd "$BUNDLE" && OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MPLBACKEND=Agg "$py" -m HighOrderIntegration.benchmark.import_gate $opt ) \
+  ( cd "$BUNDLE" && HOI_PY_TARGET="${HOI_PY_TARGET:-3.11}" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MPLBACKEND=Agg "$py" -m HighOrderIntegration.benchmark.import_gate $opt ) \
     || die "stage(-1) import gate FAILED (the failing module is named above): no stage is started"
 }
 gate_python() {   # dry run: the venv python, else the first working python here (with a warning)

@@ -13,8 +13,12 @@ def write_records(path_dir, recs, meta):
     json.dump(meta, open(os.path.join(path_dir, 'meta.json'), 'w'), indent=1, default=str)
 
 def read_records(path_dir):
-    z = np.load(os.path.join(path_dir, 'records.npz')); n = z[list(z.keys())[0]].shape[0]
-    recs = [{k: z[k][i] for k in z.keys()} for i in range(n)]
+    """(records, meta). Each key of records.npz is decompressed ONCE and every record holds views (rows) of that one array.
+    Before 26 Oct (job 1904085) `z[k][i]` re-read the whole array for every record and each view kept its own full copy alive:
+    held memory n x data and time n^2 per setting (31 TB for the NN2 train set; SIGKILL). Values are unchanged (same bytes)."""
+    with np.load(os.path.join(path_dir, 'records.npz')) as z: A = {k: z[k] for k in z.files}
+    n = A[next(iter(A))].shape[0]
+    recs = [{k: A[k][i] for k in A} for i in range(n)]
     meta = json.load(open(os.path.join(path_dir, 'meta.json')))
     for r in recs: r.update({k: v for k, v in meta.get('record_fields', {}).items()})
     return recs, meta

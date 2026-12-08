@@ -154,3 +154,17 @@ Re-run: py_compile of every changed file; test_bn 8 / 8 pass; all four slurms re
   rat at N 160, 80; Anderson at N 25, 20; no warm-ARK3 scheme-norm search at window 400. Estimate ≈ 8.7 GPU-h (PLAN §5).
 - Its window-2000 A1 / B rows are all complete: imported at stage 1 (none of them is matched by a stored ARK3 run;
   this job runs the exact searches).
+
+## D8. Deploy, dry run, submit (01:21–01:25)
+- Commits 8d482fc4 and 2e3e65c6 on branch beat-ark3-night-20261104, pushed with no force. Every gate (161 lines, 4 slurms)
+  checked against `git show HEAD:<file>`: 0 mismatches.
+- deploy.sh --dest s5_trees/2e3e65c6 (BatchMode): the local process was reaped by Claude Code for low laptop memory
+  AFTER the remote side finished. On ORCD: DEPLOY_COMMIT.txt = 2e3e65c6, DEPLOY_MANIFEST.sha256 written (350 files, the
+  last step of the remote script), `sha256sum -c` in place OK. Not re-run.
+- Login-node dry run (DRYRUN=1 bash bn.slurm): 57 sha gates ok (56 files + net), main-tree chain 21 modules ok, net
+  manifest ok, stored ARK3 66 / 50, references ok, import walk PASS (0 unlisted, 0 changed), every stage's command
+  printed, rc 0.
+- Slot rule: only 27794414 running → submitted `sbatch --exclude=node3006 --export=ALL,S5_CODE_ROOT=$HOME/s5_trees/
+  2e3e65c6/Stable_implicit_ML_augmented_time_integration_scheme bn.slurm` → job 27859760 (mit_preemptable, L40S,
+  --time 11:55:00, requeue + resume). Output: ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/
+  beat_ark3_night/run_bn.

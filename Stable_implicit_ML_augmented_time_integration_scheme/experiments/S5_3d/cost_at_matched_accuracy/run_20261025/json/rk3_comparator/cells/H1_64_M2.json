@@ -1,0 +1,88 @@
+{
+ "case": "H1_64",
+ "scheme": "rk3",
+ "M": 2,
+ "M_requested": 2,
+ "M_effective": 2.0,
+ "Nt_planned": 452,
+ "dt_over_h": 2.0,
+ "dt": 2.229795465287867e-05,
+ "last_step": 2.229795465287867e-05,
+ "h_rk3": 1.1148977326439335e-05,
+ "T": 1.1100879827686758,
+ "acoustic_cfl_u0": 0.001235716781705494,
+ "cend": 904,
+ "beyond_acoustic_envelope": false,
+ "wall_cold_s": 8.537856614217162,
+ "errors": {
+  "904": 2.283923453717611e-07
+ },
+ "status": "ok",
+ "steps": 452,
+ "ledger": {
+  "f": 1356,
+  "axpy[n=1310720]": 2260,
+  "scale[n=1310720]": 904
+ },
+ "ledger_by_comp": {
+  "stage1": {
+   "f": 452,
+   "axpy[n=1310720]": 452
+  },
+  "stage2": {
+   "f": 452,
+   "axpy[n=1310720]": 904,
+   "scale[n=1310720]": 452
+  },
+  "stage3": {
+   "f": 452,
+   "axpy[n=1310720]": 904,
+   "scale[n=1310720]": 452
+  }
+ },
+ "halvings": 0,
+ "fused_step": "the step runs as ONE jitted kernel; its cost = the counted components x prices, the measured wall is the fused wall",
+ "status_cold": "ok",
+ "t_end": 1.1100879827686758,
+ "walls_s": [
+  8.537615548819304,
+  8.538407559506595
+ ],
+ "wall_s": 8.538407559506595,
+ "cold_minus_wall_s": -0.0005509452894330025,
+ "compile_s": 0.0,
+ "counts_identical_over_repeats": true,
+ "end_norm_identical_over_repeats": true,
+ "f_count": 1356,
+ "kernel_cache_entries_checked": 1,
+ "Nt": 452,
+ "end_time_minus_T": 0.0,
+ "lands_on_T": true,
+ "c_T": 904.0000000000094,
+ "err_T": 2.283923453717611e-07,
+ "finite_end": true,
+ "rejected_regime": false,
+ "nsteps": 452,
+ "stable": true,
+ "e_ref_T": {
+  "e_h4_vs_h8": 2.9409773695009013e-08,
+  "refchk": {
+   "c": 904,
+   "R": 1.6045957939602944,
+   "p": -0.7259571523983085,
+   "e_ref": null,
+   "e_h": 9.069987853643085e-08,
+   "e_h2": 5.652506312046036e-08,
+   "p_le_half": true,
+   "e_h4_vs8": 2.9409773695009013e-08
+  }
+ },
+ "wall_per_h_unit_s": 0.009445141105648888,
+ "errors_note": "error evaluated at T only",
+ "method": "rk3",
+ "method_words": "RK3",
+ "best_arm": "warm_n3",
+ "campaign": "cost_at_matched_accuracy_20261025",
+ "job": "26836116",
+ "node": "node3302"
+}

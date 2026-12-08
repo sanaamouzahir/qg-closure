@@ -3,6 +3,11 @@ ARK3, ...); a change needs a logged decision in specs/DECISIONS.md. Every entry 
 from .competitors import SSPRK3, BDF2, BDF4, SDIRK3, Enright2, SBDF2, CNAB2, ARK3, ARK3NI, ETDRK4, EAM4, EAB3, EXPRB43, HEM2, ROS3P
 from .sanaa import RHEM2, RHEM3
 
+def _pr3(kw):
+    """the Stage A arms' picard_rate default (global rule 1, 23 Oct): 0.98 under the g6 rules (default), 0.9 under legacy_1903709"""
+    from .sanaa.rhem3 import RULES_DEFAULT, RULES_LEGACY, G6_RATE
+    return 0.9 if kw.get('rules_v', RULES_DEFAULT) == RULES_LEGACY else G6_RATE
+
 REGISTRY = {
     'SSPRK3': SSPRK3, 'BDF2': BDF2, 'BDF4': BDF4, 'SDIRK3': SDIRK3, 'Enright2': Enright2,
     'SBDF2': SBDF2, 'CNAB2': CNAB2, 'ARK3': ARK3,
@@ -27,12 +32,14 @@ REGISTRY = {
     'SANAA-auto': lambda p, **kw: RHEM2(p, E='deg3', solver='hybrid', est='ml', est_model='estimator_all', pred='auto', pred_model='tiny2_all', L_at='iterate', rho_first=False, est_check=32, first_step='estimate', **kw),
     # three-step order-5 member (17 Oct, night)
     'rHEM3': lambda p, **kw: RHEM3(p, solver='hybrid', **kw),
-    # Stage A arms (20 Oct): rHEM3 is the base; one ML insertion each, everything else exact. Base settings: 0.9 rate rule, exact stop bound.
-    'rHEM3-base': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=0.9, stop_bound='exact'), **kw}),   # kw may override (fullT passes picard_rate)
-    'rHEM3-NP': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=0.9, stop_bound='exact', pred='ml-np', pred_model='np3'), **kw}),                 # step 1: ML-NP (kw may override the model)
-    'rHEM3-N': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=0.9, stop_bound='exact', pass_net='passnet3'), **kw}),                             # step 2a: ML-N
-    'rHEM3-est': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=0.9, stop_bound='exact', est='ml', est_model='estimator3_v2', est_check=32, E1=0.2), **kw}),   # step 3: ML-2 (v2 estimator, ML_V3_PROGRAMME 2) + theta 0.2
-    'rHEM3-NPN': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=0.9, stop_bound='exact', pred='ml-np', pred_model='np3', pass_net='passnet3', est='ml', est_model='estimator3_v2', est_check=32, E1=0.2), **kw}),   # Stage B: all three (v2 estimator)
+    # Stage A arms (20 Oct): rHEM3 is the base; one ML insertion each, everything else exact. Base settings: the rate rule, exact stop bound.
+    # The rate rule (23 Oct, global rule 1): picard_rate 0.98 under rules_v='g6_20261023' (the default); 0.9 under
+    # rules_v='legacy_1903709' (the job 1903709 rows). _pr3(kw) picks it; kw may override (fullT run passes picard_rate).
+    'rHEM3-base': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=_pr3(kw), stop_bound='exact'), **kw}),
+    'rHEM3-NP': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=_pr3(kw), stop_bound='exact', pred='ml-np', pred_model='np3'), **kw}),                 # step 1: ML-NP (kw may override the model)
+    'rHEM3-N': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=_pr3(kw), stop_bound='exact', pass_net='passnet3'), **kw}),                             # step 2a: ML-N
+    'rHEM3-est': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=_pr3(kw), stop_bound='exact', est='ml', est_model='estimator3_v2', est_check=32, E1=0.2), **kw}),   # step 3: ML-2 (v2 estimator, ML_V3_PROGRAMME 2) + theta 0.2
+    'rHEM3-NPN': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=_pr3(kw), stop_bound='exact', pred='ml-np', pred_model='np3', pass_net='passnet3', est='ml', est_model='estimator3_v2', est_check=32, E1=0.2), **kw}),   # Stage B: all three (v2 estimator)
     'rHEM3-quintic': lambda p, **kw: RHEM3(p, solver='hybrid', pred='quintic', **kw),
     'rHEM3-newton': lambda p, **kw: RHEM3(p, solver='newton', E1=None, **kw),
     'SANAA5-ML': lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3', pred='ml3', pred_model='small_h3', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw),

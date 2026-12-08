@@ -98,3 +98,12 @@ guards anything real. T4 retrofit + branch CLAUDE.md propagation follow on exp/ 
   divergence rule's 1e-6 passed). Every method converges to ~6.8e-7 rel l2 / 4.6e-7 scheme norm, so the 1e-7 .. 1e-9
   targets are below the reference floor for this case. Kept as specified (reference at h/4 of the bisected h, accepted
   21 Nov); a finer reference is a ruling for Sanaa.
+## 2026-10-26 | APPROVED (Sanaa, relayed by the coordinator) | HOI NN2 training resume (job 1903876 fix)
+Step map of ml/nn2/sample.py on the Banded back-end (the data lane's own; was KrylovRational = dense LU): measured 14x at M=512,
+93x at M=2048 on records_for_step; u* and (u, d, c*) agree to round-off (test: <= 1e-12 |u| on a tiny cell); solve_exact
+residual check unchanged. meta.json stepmap_backend, summary json counts by back-end, resume line records it; the 4,813 settings
+of job 1903876 (KrylovRational, no key) are kept, not regenerated. Stage 1 = deliberate family filter --families F3,F4,F5,F6
+(train) and --val-families F3,F4,F5,F6 (F1/F2 already have plenty of samples; evaluate needs no per-family val table, so val is
+high-q only too; F1/F2 val can be added with --val-families), recorded in the summary json + resume line, kept out of the
+options= resume identity; order F4, F3, F6, F5 by Picard passes per step (highest first), then val. Training still loads every
+written setting (incl. the F1/F2 ones already written).

@@ -1,0 +1,3 @@
+**Figure apriori_phi/nn2_offline_exact/apriori_phi_eps_nn2_offline_exact.png**
+
+Step 2: ML increment correction, net = learned pass correction, exact target, before the in-loop round. Median of $\epsilon = \|c_\theta - c^*\|_w / \|c^*\|_w$, $c_\theta$ = the net's correction of a pass, $c^* = u^* - \Phi(u)$ = the exact (Newton-type) correction target at the design iterate $u$ against the absolute step size $\Delta t$, one line per case, from one extra evaluation of the step map $\Phi$ per sample. Population: the validation / test samples of each case at that $\Delta t$ (for the pass correction: the first-pass design records only); median over samples.

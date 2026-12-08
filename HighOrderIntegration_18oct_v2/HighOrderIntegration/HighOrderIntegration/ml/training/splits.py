@@ -117,6 +117,44 @@ def test_settings():
     # M = 512, 1024, 2048, on the CAMPAIGN ladder -- the ladder the existing T1 / T5 comparator rows ran (group.py runs
     # campaign_ladder() whatever the setting carries; evaluate.py uses it for every test group), so arms and comparators share Nt
     T['T1hiM'] = _hiM(T['T1']); T['T5hiM'] = _hiM(T['T5'])
+    T.update(generalisation_groups())
+    T.update(high_q_groups())
+    return T
+
+# NN2 generalisation test (Sanaa, 23 Oct 2026; NO retraining): five NEVER-SEEN local families (equations/reaction_transport.py,
+# F7-F11; in no training / validation split), one setting each (the class defaults, chosen for high q at coarse N_t; estimate in
+# benchmark/generalisation.py), at M = 256 (group G<name>) and M = 1024 (G<name>hiM, the T1 / T1hiM naming). Coarse rungs sit at
+# q ~ 0.4 - 0.9; Nt = 4, 6 are expected above q = 1 (the rejected-step / fallback regime). F5 is parked (Sanaa, 23 Oct).
+GEN_LADDER = (4, 6, 8, 12, 16, 32, 128)
+GEN_CASES = (('GFKPP', 'F7', {}, GEN_LADDER), ('GZELD', 'F9', {}, GEN_LADDER), ('GBL', 'F8', {}, GEN_LADDER), ('GTRAF', 'F10', {}, GEN_LADDER),
+             ('GCUBIC', 'F11', {}, GEN_LADDER))
+GEN_M_LOW = 256; GEN_M_HIGH = (1024,)
+def generalisation_groups():
+    T = {}
+    for g, fam, kw, lad in GEN_CASES:
+        T[g] = [(fam, dict(kw, M=GEN_M_LOW), lad)]
+        T[g + 'hiM'] = [(fam, dict(kw, M=M), lad) for M in GEN_M_HIGH]
+    return T
+
+# HIGH-q-THROUGHOUT campaign (Sanaa approved 26 Oct; plan PLAN_1D_HIGH_Q_THROUGHOUT_20261025): settings whose Picard contraction rate q
+# stays >= ~0.4 on EVERY rung of the ladder and all through the run (transport damped by the implicit conduction, q ~ 0.6 sqrt(a^2 h /
+# kappa), with fronts that persist). Groups Q<name> (M = 256, the resolution-check path) and Q<name>hiM (M >= 512); words, predicted q and
+# drivers in benchmark/high_q_throughout.py. NO retraining; in no training / validation split.
+HQ_CASES = (
+    # (low group or None, high group or None, family, kwargs without M, M_low, M_high tuple, ladder)
+    ('QBLA', 'QBLAhiM', 'F8', dict(), 256, (1024,), (8, 10, 12, 14, 16, 20, 24, 32, 40)),
+    (None, 'QBLThiM', 'F8', dict(T=0.5), None, (1024,), (16, 20, 24, 32, 48, 64)),
+    (None, 'QBLShiM', 'F8', dict(kappa0=0.02, k=12.0), None, (1024,), (24, 32, 40, 48, 64)),
+    ('QBB', 'QBBhiM', 'F4', dict(r=8.0, a=1.5, eps=0.05, kappa0=0.05, n_exp=1.0, T=2.0, ic='fronts', fw=0.25), 256, (1024,), (48, 64, 80, 96, 128, 160, 192)),
+    (None, 'QBBDhiM', 'F4', dict(r=8.0, a=1.5, eps=0.05, kappa0=0.1, n_exp=0.0, T=2.0, ic='fronts', fw=0.35), None, (1024,), (32, 48, 64, 96, 128)),
+    (None, 'QBShiM', 'F3', dict(case='steep', mean=1.1, amp=0.9, steep=3.0, kappa0=0.1, n_exp=0.0), None, (512, 1024), (24, 32, 48, 64)),
+    ('QZR', None, 'F9', dict(r=40.0), 256, (), (16, 20, 24, 32, 48)),
+)
+def high_q_groups():
+    T = {}
+    for lo, hi, fam, kw, mlo, mhi, lad in HQ_CASES:
+        if lo: T[lo] = [(fam, dict(kw, M=mlo), lad)]
+        if hi: T[hi] = [(fam, dict(kw, M=M), lad) for M in mhi]
     return T
 
 HIM_M = (512, 1024, 2048)

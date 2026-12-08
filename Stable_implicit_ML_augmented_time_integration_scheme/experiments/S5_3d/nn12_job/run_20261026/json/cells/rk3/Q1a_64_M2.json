@@ -1,0 +1,94 @@
+{
+ "case": "Q1a_64",
+ "scheme": "rk3",
+ "M": 2.0,
+ "M_requested": 2.0,
+ "M_effective": 2.0,
+ "Nt_planned": 505,
+ "dt_over_h": 2.0,
+ "dt": 0.0001853545272060948,
+ "last_step": 0.0001853545272060948,
+ "h_rk3": 9.26772636030474e-05,
+ "T": 0.693627386263355,
+ "acoustic_cfl_u0": 0.007621862205784918,
+ "cend": 1010.0,
+ "beyond_acoustic_envelope": false,
+ "wall_cold_s": 9.539103562943637,
+ "errors": {
+  "1010": 3.4906397333534953e-06
+ },
+ "status": "ok",
+ "steps": 505,
+ "ledger": {
+  "f": 1515,
+  "axpy[n=1310720]": 2525,
+  "scale[n=1310720]": 1010
+ },
+ "ledger_by_comp": {
+  "stage1": {
+   "f": 505,
+   "axpy[n=1310720]": 505
+  },
+  "stage2": {
+   "f": 505,
+   "axpy[n=1310720]": 1010,
+   "scale[n=1310720]": 505
+  },
+  "stage3": {
+   "f": 505,
+   "axpy[n=1310720]": 1010,
+   "scale[n=1310720]": 505
+  }
+ },
+ "halvings": 0,
+ "fused_step": "the step runs as ONE jitted kernel; its cost = the counted components x prices, the measured wall is the fused wall",
+ "status_cold": "ok",
+ "t_end": 0.693627386263355,
+ "walls_s": [
+  9.545733721926808
+ ],
+ "wall_s": 9.545733721926808,
+ "cold_minus_wall_s": -0.006630158983170986,
+ "compile_s": 0.0,
+ "counts_identical_over_repeats": true,
+ "end_norm_identical_over_repeats": true,
+ "f_count": 1515,
+ "kernel_cache_entries_checked": 0,
+ "Nt": 505,
+ "end_time_minus_T": 0.0,
+ "lands_on_T": true,
+ "c_T": 1010.0,
+ "err_T": 3.4906397333534953e-06,
+ "finite_end": true,
+ "rejected_regime": false,
+ "nsteps": 505,
+ "stable": true,
+ "e_ref_T": {
+  "e_h4_vs_h8": 5.302393333682923e-07,
+  "refchk": {
+   "c": 1010,
+   "R": 1.877917759767258,
+   "p": -0.18784229536933433,
+   "e_ref": null,
+   "e_h": 1.860261445521226e-06,
+   "e_h2": 9.905979299923015e-07,
+   "p_le_half": true,
+   "e_h4_vs8": 5.302393333682923e-07
+  }
+ },
+ "Cmeas": 1567.146779762029,
+ "T_model_s": 11.534674898721278,
+ "C_features_excluded": 0.0,
+ "T_features_excluded_s": 0.0,
+ "cost_status": "ok",
+ "price_table": "/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/nn12_job/run_20261026/prices/Q1a_64/prices3d_Q1a_64_N64_gpu_NVIDIA_L40S.csv",
+ "C_arith": 1567.146779762029,
+ "C_nets_measured": 0.0,
+ "wall_per_h_unit_s": 0.009451221506858226,
+ "arm": "rk3",
+ "arm_words": "RK3",
+ "campaign": "nn1_nn2_job_20261026",
+ "job": "26973808",
+ "node": "node1633",
+ "solve_tol": "1e-12"
+}

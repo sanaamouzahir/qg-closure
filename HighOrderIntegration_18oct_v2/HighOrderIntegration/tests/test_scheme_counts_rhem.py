@@ -3,7 +3,8 @@ Tiny-M runs of base families (F1 Heater1D, F3 BurgersConduction1D; built directl
 data, no stored nets (the v3 ML arm uses tiny randomly initialised torch nets built here):
   * ledger active vs inactive -> bit-identical u(T) and identical old Counters FIELDS;
   * ledger totals reproduce the old integer counters (f == nf, jv == nJ, L_apply == nL, f_t == nft, nn[*] == nNN);
-  * every count is a non-negative int; the scheme's vector algebra is charged (axpy / norm / scale in 'newton')."""
+  * every count is a non-negative int; the scheme's vector algebra is charged (axpy in 'newton'; the stop / rate-test norms in the
+    bookkeeping component 'bk', Sanaa ruling 22 Oct)."""
 import contextlib, numpy as np, pytest
 from HighOrderIntegration.benchmark import ledger as LG
 from HighOrderIntegration.benchmark import protocols
@@ -50,7 +51,13 @@ def _check(name, fam, kw, monkeypatch, tweak=None, adaptive=False):
     assert sum(v for k, v in tot.items() if k.startswith('nn[')) == c1.nNN, (name, fam, kw)
     n = FAMILIES[fam]().n
     byc = led.totals_by_comp()
-    assert byc.get('newton', {}).get(f'axpy[n={n}]', 0) > 0 and byc.get('newton', {}).get(f'norm[n={n}]', 0) > 0, (name, fam, kw, sorted(byc))
+    assert byc.get('newton', {}).get(f'axpy[n={n}]', 0) > 0, (name, fam, kw, sorted(byc))
+    # the stop / rate-test norms are bookkeeping (Sanaa ruling 22 Oct): booked under 'bk' (ledger.bookkeeping), so the norm total is
+    # newton + bk, the bk component holds norms, and the per-key total over ALL components is what the scheme charged
+    nk = f'norm[n={n}]'
+    assert byc.get('bk', {}).get(nk, 0) > 0, (name, fam, kw, sorted(byc), byc.get('bk'))
+    assert byc.get('newton', {}).get(nk, 0) + byc.get('bk', {}).get(nk, 0) > 0
+    assert tot.get(nk, 0) == sum(d.get(nk, 0) for d in byc.values()), (name, fam, kw)
     if c1.nnewton: assert byc.get('pass', {}).get('f', 0) > 0 or name in ('abl-Eform', 'rHEM3-newton'), (name, fam, sorted(byc))
     return c1
 

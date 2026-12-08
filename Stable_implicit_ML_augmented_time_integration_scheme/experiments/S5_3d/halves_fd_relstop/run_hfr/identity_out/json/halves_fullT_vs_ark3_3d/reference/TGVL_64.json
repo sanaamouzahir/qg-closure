@@ -1,0 +1,278 @@
+{
+ "case": "TGVL_64",
+ "base_dir": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64",
+ "c_base": 600,
+ "window": 2000,
+ "grid": [
+  100,
+  200,
+  300,
+  400,
+  500,
+  600,
+  700,
+  800,
+  900,
+  1000,
+  1100,
+  1200,
+  1300,
+  1400,
+  1500,
+  1600,
+  1700,
+  1800,
+  1900,
+  2000
+ ],
+ "h_rk3": 0.00040801502738578,
+ "t0": 1.200002502511097,
+ "T": 2.016032557282657,
+ "rule": "RK3 (integrators/baseline/rk3.make_rk3) at h_RK3/4 from the stored state at c_base; h/8 check from u0 over the whole window",
+ "utc": "2026-11-03T02:48:19Z",
+ "code_commit": "commit",
+ "job": "27728303",
+ "device": "gpu:NVIDIA L40S",
+ "refs_json": {
+  "path": "/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/results/refs.json",
+  "exists": true,
+  "ref_key": "TGVL_64",
+  "sha256": "e68b0da6e33033b210c219b47ea23368ddcfea6f97b64e9547daa7d7aced9060",
+  "keys": [
+   "KHr_64@WENO5Z",
+   "KHm_64@WENO5Z"
+  ],
+  "main_tree_refs_json": {
+   "path": "/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/results/refs.json",
+   "exists": true,
+   "sha256": "e68b0da6e33033b210c219b47ea23368ddcfea6f97b64e9547daa7d7aced9060"
+  }
+ },
+ "files_read_sha256": {
+  "0": {
+   "path": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64/h4_000000.npy",
+   "sha256": "3755b532a152c6a44722b25a869c2f12444f5ef041ab04176bebfb92de0a2d5b"
+  },
+  "100": {
+   "path": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64/h4_000100.npy",
+   "sha256": "55867b80e04497158badaa5dfcf344a56deac3e2087764b1ca4089baed64e16b"
+  },
+  "200": {
+   "path": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64/h4_000200.npy",
+   "sha256": "239389f22cd3e89f9756ebea30616cfba4f0ff4394fbbd3ae928159f9f8bf8ac"
+  },
+  "300": {
+   "path": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64/h4_000300.npy",
+   "sha256": "211eb7a3266f7eab177710064b9dd0d917bf9447569f3a2e4b8bb7c1a1504d5b"
+  },
+  "400": {
+   "path": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64/h4_000400.npy",
+   "sha256": "719b898d726e262421fbd621ca5dedb804ff8258bc794d0042350e334382403c"
+  },
+  "500": {
+   "path": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64/h4_000500.npy",
+   "sha256": "d3c9c5e2965bbb3c89f42a3ddc6ee805d3e22514db28154028ba9c867562af6e"
+  },
+  "599": {
+   "path": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64/h4_000599.npy",
+   "sha256": "78ca8758ec7cb13d9474cec5bda12959e62dcc3dcd10c52e9ecd1633714ed239"
+  },
+  "600": {
+   "path": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64/h4_000600.npy",
+   "sha256": "2c5a104615cf4ffe149e8fd620ce89b496b9841558c95eef28c577260b6dc5ef"
+  }
+ },
+ "base_c0_equals_u0": true,
+ "bitexact_last_stored": true,
+ "last_stored_max_abs_diff": 0.0,
+ "wall_h4_s": 105.04226570017636,
+ "wall_h8_s": 300.0365193914622,
+ "h8_rule": "RK3 at h_RK3/8 from u0 (c 0) to the window end: the base and the extension",
+ "own_error_h4_vs_h8": {
+  "100": {
+   "rel_l2": 2.3553780160399635e-12,
+   "scheme_norm": 2.824492374216374e-12,
+   "part": "base"
+  },
+  "200": {
+   "rel_l2": 2.1979937049521943e-12,
+   "scheme_norm": 2.55573919481877e-12,
+   "part": "base"
+  },
+  "300": {
+   "rel_l2": 1.9461894185893566e-12,
+   "scheme_norm": 2.2735974901645863e-12,
+   "part": "base"
+  },
+  "400": {
+   "rel_l2": 1.821045358873805e-12,
+   "scheme_norm": 2.2378469894424136e-12,
+   "part": "base"
+  },
+  "500": {
+   "rel_l2": 1.8367011325315775e-12,
+   "scheme_norm": 2.400480235855494e-12,
+   "part": "base"
+  },
+  "600": {
+   "rel_l2": 2.0578770624380116e-12,
+   "scheme_norm": 2.4820335898935926e-12,
+   "part": "base"
+  },
+  "700": {
+   "rel_l2": 2.4094114078197135e-12,
+   "scheme_norm": 2.5020907682534248e-12,
+   "part": "extension"
+  },
+  "800": {
+   "rel_l2": 2.5694297673828954e-12,
+   "scheme_norm": 2.539917611053804e-12,
+   "part": "extension"
+  },
+  "900": {
+   "rel_l2": 2.523021250604105e-12,
+   "scheme_norm": 2.8749274844531597e-12,
+   "part": "extension"
+  },
+  "1000": {
+   "rel_l2": 2.4331325804064695e-12,
+   "scheme_norm": 3.2444714077181753e-12,
+   "part": "extension"
+  },
+  "1100": {
+   "rel_l2": 2.604121639920847e-12,
+   "scheme_norm": 3.5976530130066508e-12,
+   "part": "extension"
+  },
+  "1200": {
+   "rel_l2": 2.852353161744317e-12,
+   "scheme_norm": 3.573561682551033e-12,
+   "part": "extension"
+  },
+  "1300": {
+   "rel_l2": 3.2184033990005772e-12,
+   "scheme_norm": 3.654983733143119e-12,
+   "part": "extension"
+  },
+  "1400": {
+   "rel_l2": 3.383155195487885e-12,
+   "scheme_norm": 3.5697097920924123e-12,
+   "part": "extension"
+  },
+  "1500": {
+   "rel_l2": 3.419391153188202e-12,
+   "scheme_norm": 3.840601351821105e-12,
+   "part": "extension"
+  },
+  "1600": {
+   "rel_l2": 3.3557325938017016e-12,
+   "scheme_norm": 4.188002284482575e-12,
+   "part": "extension"
+  },
+  "1700": {
+   "rel_l2": 3.3574514878822564e-12,
+   "scheme_norm": 4.506729457928109e-12,
+   "part": "extension"
+  },
+  "1800": {
+   "rel_l2": 3.6600454070356555e-12,
+   "scheme_norm": 4.860052182762549e-12,
+   "part": "extension"
+  },
+  "1900": {
+   "rel_l2": 4.249240904674981e-12,
+   "scheme_norm": 5.283664920667006e-12,
+   "part": "extension"
+  },
+  "2000": {
+   "rel_l2": 4.950157289213394e-12,
+   "scheme_norm": 5.900832350374304e-12,
+   "part": "extension"
+  }
+ },
+ "own_error_at_T": {
+  "rel_l2": 4.950157289213394e-12,
+  "scheme_norm": 5.900832350374304e-12,
+  "part": "extension"
+ },
+ "own_error_at_c_base": {
+  "rel_l2": 2.0578770624380116e-12,
+  "scheme_norm": 2.4820335898935926e-12,
+  "part": "base"
+ },
+ "stored_files": [
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_000700.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_000800.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_000900.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001000.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001100.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001200.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001300.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001400.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001500.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001600.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001700.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001800.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001900.npy",
+  "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_002000.npy"
+ ],
+ "files_written_sha256": {
+  "700": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_000700.npy",
+   "sha256": "9fad388defe42b8683ba4639c5dd1560e268d45f5875fa1420cb9c3d4d285c99"
+  },
+  "800": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_000800.npy",
+   "sha256": "41d673a9a0cc9a068269cacf3a79be125f7df38fa55bfdcefab6df5221a8cdb3"
+  },
+  "900": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_000900.npy",
+   "sha256": "f9483b9fae3eaf66d55446c06ee7d7ebc8cbae032112b86d9695639d0912bac4"
+  },
+  "1000": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001000.npy",
+   "sha256": "b4e2166e175f974cc16118ef81c608d885d09a60c6864e39def0070b54c4a7b6"
+  },
+  "1100": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001100.npy",
+   "sha256": "7ba7d2c8daf084ef953d8e3b89fb1cdae847bcc56bf8484b883bf3fa323dfb40"
+  },
+  "1200": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001200.npy",
+   "sha256": "92520502278b3b093f907bb4a6133bf4755e49810a3538f5028458000634e217"
+  },
+  "1300": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001300.npy",
+   "sha256": "8818066fa4d10dd1350715fe716e58239ba33bf1c0e71644303c1a0d1b553d9b"
+  },
+  "1400": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001400.npy",
+   "sha256": "3ca0eaa7214810235fb18710719821302867e494eacc930271017e2b51f27194"
+  },
+  "1500": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001500.npy",
+   "sha256": "5c2b30aa5441affe50a056ac009c86dccd3bf0448f16cdddc82a2cac7dad8e2e"
+  },
+  "1600": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001600.npy",
+   "sha256": "ad56863f4438d83bf778f2c3648357e57710442c18ceccd6d2da3c9c94ba4437"
+  },
+  "1700": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001700.npy",
+   "sha256": "23b042f0cfbd896d2ed7c7f87e486ce23ff655bf33cac6da27fd979af54f4ed8"
+  },
+  "1800": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001800.npy",
+   "sha256": "0e0bfa98e61400602eb5b8dfc964a174e67f757daf3e9b67417c45e119367954"
+  },
+  "1900": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_001900.npy",
+   "sha256": "404247c7a4911afa061639295a020f5176affa2dea1f74cf9024cd66fd7a9844"
+  },
+  "2000": {
+   "path": "/orcd/pool/005/sanaamz/S5_3d/halves_fullT_vs_ark3/work/reference/TGVL_64/h4_002000.npy",
+   "sha256": "7aeb56c16eb407f914c9848dac4dbc25593aa56f00b1251bb011005435123d11"
+  }
+ },
+ "complete": true
+}

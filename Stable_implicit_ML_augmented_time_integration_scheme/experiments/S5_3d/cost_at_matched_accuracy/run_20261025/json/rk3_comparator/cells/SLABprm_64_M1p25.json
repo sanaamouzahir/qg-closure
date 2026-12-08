@@ -1,0 +1,78 @@
+{
+ "case": "SLABprm_64",
+ "scheme": "rk3",
+ "M": 1.25,
+ "M_requested": 1.25,
+ "M_effective": 1.25,
+ "Nt_planned": 160,
+ "dt_over_h": 1.25,
+ "dt": 0.0015369741476453363,
+ "last_step": 0.0015369741476453363,
+ "h_rk3": 0.001229579318116269,
+ "T": 0.9663444154180152,
+ "acoustic_cfl_u0": 0.05277272867083415,
+ "cend": 200,
+ "beyond_acoustic_envelope": false,
+ "wall_cold_s": 3.001674431376159,
+ "errors": {
+  "200": 5.6377032850250866e-05
+ },
+ "status": "ok",
+ "steps": 160,
+ "ledger": {
+  "f": 480,
+  "axpy[n=1310720]": 800,
+  "scale[n=1310720]": 320
+ },
+ "ledger_by_comp": {
+  "stage1": {
+   "f": 160,
+   "axpy[n=1310720]": 160
+  },
+  "stage2": {
+   "f": 160,
+   "axpy[n=1310720]": 320,
+   "scale[n=1310720]": 160
+  },
+  "stage3": {
+   "f": 160,
+   "axpy[n=1310720]": 320,
+   "scale[n=1310720]": 160
+  }
+ },
+ "halvings": 0,
+ "fused_step": "the step runs as ONE jitted kernel; its cost = the counted components x prices, the measured wall is the fused wall",
+ "status_cold": "ok",
+ "t_end": 0.9663444154180152,
+ "walls_s": [
+  2.9997499100863934,
+  2.99930174741894
+ ],
+ "wall_s": 2.9997499100863934,
+ "cold_minus_wall_s": 0.0019245212897658348,
+ "compile_s": 0.0019245212897658348,
+ "counts_identical_over_repeats": true,
+ "end_norm_identical_over_repeats": true,
+ "f_count": 480,
+ "kernel_cache_entries_checked": 1,
+ "Nt": 160,
+ "end_time_minus_T": 0.0,
+ "lands_on_T": true,
+ "c_T": 200.0,
+ "err_T": 5.6377032850250866e-05,
+ "finite_end": true,
+ "rejected_regime": false,
+ "nsteps": 160,
+ "stable": true,
+ "e_ref_T": {
+  "e_h4_vs_h8": 1.8472517630006633e-05
+ },
+ "wall_per_h_unit_s": 0.014998749550431966,
+ "errors_note": "error evaluated at T only",
+ "method": "rk3",
+ "method_words": "RK3",
+ "best_arm": "warm_n3",
+ "campaign": "cost_at_matched_accuracy_20261025",
+ "job": "26836116",
+ "node": "node3302"
+}

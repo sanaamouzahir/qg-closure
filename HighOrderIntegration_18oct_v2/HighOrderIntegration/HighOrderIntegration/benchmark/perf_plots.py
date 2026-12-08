@@ -92,12 +92,23 @@ def prov(rs):
     """(row_commit, profiler_sha): the '|'-joined sets over the table lines rs ('' members dropped)"""
     j = lambda k: '|'.join(sorted({str(r.get(k) or '') for r in rs} - {''}))
     return j('row_commit'), j('profiler_sha')
-def _save(fig, group, stem, rs=()):
-    rc, ps = prov(rs); code = ' '.join(f'{k}.py sha256:{v}' for k, v in CODE_SHA.items())
-    desc = f'{RUN_NAME}/{group}/{stem}; rows commit {rc or "?"}; step_profile lines profiler_sha {ps or "none"}; {code}'
-    fig.savefig(out(group, stem, 'png'), metadata={'Source': f'rows commit {rc or "?"}', 'Description': desc})
-    fig.savefig(out(group, stem, 'pdf'), metadata={'Subject': desc, 'Keywords': f'{rc} {ps}'})
-    plt.close(fig); return out(group, stem, 'png')
+# VIEW (v3 fullT, Sanaa 22 Oct): fig_order / fig_D take an optional `view` dict so the v3 fullT plots are drawn by THESE
+# functions (same figures, layout, stems) with the v3 arms added; every key is optional and view=None is the v2 output exactly:
+#   out(stem, ext) -> path    where the png / pdf / csv go (default out(group, stem, ext), the v2 results tree)
+#   run                       the provenance name in the figure metadata (default RUN_NAME)
+#   hue {name: colour}, lw {name: width}   drawn before HUE / LW
+#   label(physics, M, name)   the legend text of a series (default the name); M is None in F-D (one figure per family)
+#   ylabel                    fig_order's error-axis label (default $\|e(T)\|$)
+#   dt_max(group, rows, name) -> (dt_max, capped, note)   fig_D's largest stable step (default cost.dt_max, the bisection file)
+def _vout(view, group):
+    return (view or {}).get('out') or (lambda stem, ext: out(group, stem, ext))
+def _save(fig, group, stem, rs=(), view=None):
+    rc, ps = prov(rs); code = ' '.join(f'{k}.py sha256:{v}' for k, v in CODE_SHA.items()); o = _vout(view, group)
+    desc = f'{(view or {}).get("run", RUN_NAME)}/{group}/{stem}; rows commit {rc or "?"}; step_profile lines profiler_sha {ps or "none"}; {code}'
+    for ext in ('png', 'pdf'): os.makedirs(os.path.dirname(o(stem, ext)), exist_ok=True)
+    fig.savefig(o(stem, 'png'), metadata={'Source': f'rows commit {rc or "?"}', 'Description': desc})
+    fig.savefig(o(stem, 'pdf'), metadata={'Subject': desc, 'Keywords': f'{rc} {ps}'})
+    plt.close(fig); return o(stem, 'png')
 
 # ------------------------------------------------------------------ rows -------------------------------------------------
 STRING_COLS = ('label', 'family', 'equation', 'scheme', 'spec', 'params', 'backend', 'reason', 'fail', 'git_hash', 'node', 'cpu_model',
@@ -238,8 +249,11 @@ def _by_setting(T):
     for r in T: g[(r['physics'], r['M'])].append(r)
     return g
 def _present(names): return [s for s in SCHEMES if s in names] + sorted(n for n in names if n not in SCHEMES)
-def _legend(ax, names, **kw):
-    ns = _present(names); ax.legend([Line2D([0], [0], color=HUE.get(n, '0.3'), lw=LW[n]) for n in ns], ns, frameon=False, **kw)
+def _hue(name, view=None): return ((view or {}).get('hue') or {}).get(name) or HUE.get(name, '0.3')
+def _lw(name, view=None): return ((view or {}).get('lw') or {}).get(name) or LW[name]
+def _legend(ax, names, view=None, key=(None, None), **kw):
+    ns = _present(names); lab = (view or {}).get('label')
+    ax.legend([Line2D([0], [0], color=_hue(n, view), lw=_lw(n, view)) for n in ns], [lab(key[0], key[1], n) if lab else n for n in ns], frameon=False, **kw)
 def _params(r): return json.loads(r['params']) if isinstance(r.get('params'), str) else (r.get('params') or {})
 
 # ------------------------------------------------------------------ F-E ----------------------------------------------------
@@ -274,14 +288,14 @@ def how_at(rs, target, cur):
         if st and int(min(st, key=lambda r: int(r['Nt']))['Nt']) <= Nmin: how = 'cap'
     return v, how
 
-def _plot_series(ax, xs, ys, how, name):
+def _plot_series(ax, xs, ys, how, name, view=None):
     xs, ys = np.asarray(xs, float), np.asarray(ys, float)
     for k in range(len(xs)):
         if np.isnan(ys[k]): continue
         ls = '--' if how[k] == 'stability-limited' else '-'
         nxt = k + 1 < len(xs) and not np.isnan(ys[k + 1]); prv = k > 0 and not np.isnan(ys[k - 1])
-        if nxt: ax.plot(xs[k:k + 2], ys[k:k + 2], color=HUE.get(name, '0.3'), lw=LW[name], ls=ls, solid_capstyle='round')
-        elif not prv: ax.plot([xs[k] / 1.12, xs[k] * 1.12], [ys[k], ys[k]], color=HUE.get(name, '0.3'), lw=LW[name], ls=ls)
+        if nxt: ax.plot(xs[k:k + 2], ys[k:k + 2], color=_hue(name, view), lw=_lw(name, view), ls=ls, solid_capstyle='round')
+        elif not prv: ax.plot([xs[k] / 1.12, xs[k] * 1.12], [ys[k], ys[k]], color=_hue(name, view), lw=_lw(name, view), ls=ls)
 
 def fig_M(group, T, currencies=CUR, targets=TARGETS):
     plt.rcParams.update(STYLE); outs = []; caps = []
@@ -323,8 +337,8 @@ def observed_order(rs):
     p = float(np.polyfit(np.log([r['dt'] for r in w]), np.log([r['err'] for r in w]), 1)[0])
     return p, len(w), min(r['dt'] for r in w), max(r['dt'] for r in w), loc
 
-def fig_order(group, T):
-    plt.rcParams.update(STYLE); outs = []; caps = []; summary = []
+def fig_order(group, T, view=None):
+    plt.rcParams.update(STYLE); outs = []; caps = []; summary = []; o = _vout(view, group)
     for (phys, M), rs in sorted(_by_setting(T).items()):
         rs = [r for r in rs if not r.get('adaptive')]
         if not rs: continue
@@ -332,23 +346,24 @@ def fig_order(group, T):
         for nm in _present({r['scheme'] for r in rs}):
             mine = [r for r in rs if r['scheme'] == nm]; st = sorted(_stable(mine), key=lambda r: r['dt'], reverse=True)
             if not st: continue
-            names.add(nm); ax.plot([r['dt'] for r in st], [r['err'] for r in st], color=HUE.get(nm, '0.3'), lw=LW[nm])
+            names.add(nm); ax.plot([r['dt'] for r in st], [r['err'] for r in st], color=_hue(nm, view), lw=_lw(nm, view))
             p, nfit, lo, hi, loc = observed_order(mine)
             summary.append((phys, M, nm, p, nfit, lo, hi, len(st), json.dumps([round(x, 3) for x in loc]), prov(st)[0]))
             tab += [(phys, M, nm, r['Nt'], r['dt'], r['err'], r['source_row'], r['row_commit']) for r in st]; used += st
         if not names: plt.close(fig); continue
-        ax.set_xscale('log'); ax.set_yscale('log'); ax.set_xlabel(r'$\Delta t$'); ax.set_ylabel(r'$\|e(T)\|$')
-        ax.set_title(equation_title(r0['family'], _params(r0), M)); _legend(ax, names, loc='lower right')
-        stem = f'order_{phys}__N{M}'; outs.append(_save(fig, group, stem, used))
-        _write_csv(out(group, stem, 'csv'), ['physics', 'M', 'scheme', 'Nt', 'dt', 'err', 'source_row', 'row_commit'], tab)
+        ax.set_xscale('log'); ax.set_yscale('log'); ax.set_xlabel(r'$\Delta t$'); ax.set_ylabel((view or {}).get('ylabel') or r'$\|e(T)\|$')
+        ax.set_title(equation_title(r0['family'], _params(r0), M)); _legend(ax, names, view, (phys, M), loc='lower right')
+        stem = f'order_{phys}__N{M}'; outs.append(_save(fig, group, stem, used, view))
+        _write_csv(o(stem, 'csv'), ['physics', 'M', 'scheme', 'Nt', 'dt', 'err', 'source_row', 'row_commit'], tab)
         caps.append((stem, f'error at T vs dt, {phys}, M={M}; observed orders in order_{group}.csv'))
     if summary:
-        _write_csv(out(group, f'order_{group}', 'csv'), ['physics', 'M', 'scheme', 'p_fit', 'n_fit', 'dt_fit_min', 'dt_fit_max', 'n_stable', 'local_orders', 'row_commit'], summary)
+        _write_csv(o(f'order_{group}', 'csv'), ['physics', 'M', 'scheme', 'p_fit', 'n_fit', 'dt_fit_min', 'dt_fit_max', 'n_stable', 'local_orders', 'row_commit'], summary)
     return outs, caps, summary
 
 # ------------------------------------------------------------------ F-D ----------------------------------------------------
-def fig_D(group, T, targets=TARGETS):
-    plt.rcParams.update(STYLE); outs = []; caps = []; G = _by_setting([r for r in T if not r.get('adaptive')])
+def fig_D(group, T, targets=TARGETS, view=None):
+    plt.rcParams.update(STYLE); outs = []; caps = []; G = _by_setting([r for r in T if not r.get('adaptive')]); o = _vout(view, group)
+    dmx = (view or {}).get('dt_max') or (lambda g, rows, nm: COST.dt_max(g, rows, nm, missing='none') + ('',))
     for fam in ('F1', 'F2', 'F3', 'F4', 'F5', 'F6'):
         keys = sorted(k for k, rs in G.items() if rs[0]['family'] == fam)
         if not keys: continue
@@ -363,7 +378,7 @@ def fig_D(group, T, targets=TARGETS):
                 if fam in CAP_FAMILIES and sig is not None and cap is not None: capl[(phys, M)] = (sig, cap)
                 if not mine or sig is None: continue
                 note = ''
-                try: dtm, capped = COST.dt_max(group, mine, nm, missing='none')
+                try: dtm, capped, note = dmx(group, mine, nm)
                 except ValueError as e: dtm, capped, note = None, False, f'stale limit: {str(e)[:80]}'
                 dts = [_dt_at(mine, t) for t in targets]
                 tab.append((phys, M, sig, nm, dtm if dtm else '', capped, *[d if d else '' for d in dts], capl.get((phys, M), (None, ''))[1], note or ('' if dtm else 'no limit'), f'{phys}__N{M}__{nm}.json', prov(mine)[0]))
@@ -372,8 +387,8 @@ def fig_D(group, T, targets=TARGETS):
                 pts.append((sig, dtm, dts)); sig_all.append(sig)
             if not pts: continue
             names.add(nm); pts.sort(key=lambda p: p[0]); s = [p[0] for p in pts]
-            _plot_series(axes[0], s, [p[1] for p in pts], ['interp'] * len(pts), nm)
-            for k, ax in enumerate(axes[1:]): _plot_series(ax, s, [p[2][k] if p[2][k] else np.nan for p in pts], ['interp'] * len(pts), nm)
+            _plot_series(axes[0], s, [p[1] for p in pts], ['interp'] * len(pts), nm, view)
+            for k, ax in enumerate(axes[1:]): _plot_series(ax, s, [p[2][k] if p[2][k] else np.nan for p in pts], ['interp'] * len(pts), nm, view)
         if not names: plt.close(fig); continue
         for phys in sorted({p for p, _ in capl}):
             cp = sorted(v for (p, _), v in capl.items() if p == phys)
@@ -384,9 +399,9 @@ def fig_D(group, T, targets=TARGETS):
         for ax in axes:
             ax.set_xscale('log'); ax.set_yscale('log'); ax.set_xlabel(r'$\sigma=\max_t 4\kappa_{\max}/\Delta x^2$'); ax.set_xlim(lo, hi)
             ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
-        _legend(axes[0], names, loc='lower left', fontsize=7); fig.suptitle('$' + EQ[fam] + '$', fontsize=10)
-        stem = f'F-D_{fam}'; outs.append(_save(fig, group, stem, used))
-        _write_csv(out(group, stem, 'csv'), ['physics', 'M', 'sigma', 'scheme', 'dt_max', 'capped'] + [f'dt_at_{t:.0e}' for t in targets] + ['dt_cap', 'note', 'limit_file', 'row_commit'], tab)
+        _legend(axes[0], names, view, (None, None), loc='lower left', fontsize=7); fig.suptitle('$' + EQ[fam] + '$', fontsize=10)
+        stem = f'F-D_{fam}'; outs.append(_save(fig, group, stem, used, view))
+        _write_csv(o(stem, 'csv'), ['physics', 'M', 'sigma', 'scheme', 'dt_max', 'capped'] + [f'dt_at_{t:.0e}' for t in targets] + ['dt_cap', 'note', 'limit_file', 'row_commit'], tab)
         caps.append((stem, f'{fam}: bisected dt_max (left) and the dt reaching each target vs sigma; grey = C_RK3/sigma, black dashed = the convective cap dt_C'))
     return outs, caps
 
@@ -449,6 +464,7 @@ def _cost_v1_rows(rows_csv):
     from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
     srcs = rows_csv if isinstance(rows_csv, (list, tuple)) else [rows_csv]; out = []
     for src in srcs:
+        if isinstance(src, dict): out.append(dict(src)); continue     # an in-memory row (ml/.../fullT_plots: the v3 arms + comparators)
         if os.path.isdir(src):
             for fn in sorted(os.listdir(src)):
                 if fn.endswith('.csv'): out += E.read_rows(os.path.join(src, fn))
@@ -462,11 +478,20 @@ def _setting_of(r):
     lab = str(r.get('label', '')); i = lab.rfind('_Nt'); j = lab.rfind('_t')
     return lab[:i] + lab[j:] if i >= 0 and j > i else lab
 
-def plot_cost_v1(rows_csv, out_root):
-    """rows (CSV path / rows dir / list) -> <out_root>/csv/cost_v1_cells.csv (one line per (family, setting, M, Nt, method)),
-    cost_v1_order.csv, cost_v1_stability.csv, and per (family, setting, M) the figure err vs Cmeas | err vs wall in
-    <out_root>/png/ and <out_root>/pdf/ (stem cost_v1_<family>__<setting>__N<M>). Cmeas = the new (ledger_v1) definition only:
-    old-definition rows have Cmeas empty (Cmeas_olddef kept in the table, never plotted). Returns dict(tables=..., files=[...])."""
+def plot_cost_v1(rows_csv, out_root, hue=None, title=None, xlabel=None, skip_empty=False, legend_per_panel=False, ylabels=None):
+    """rows (CSV path / rows dir / row dict, or a list of these) -> <out_root>/csv/cost_v1_cells.csv (one line per (family,
+    setting, M, Nt, method)), cost_v1_order.csv, cost_v1_stability.csv, and per (family, setting, M) the figure err vs Cmeas | err
+    vs wall in <out_root>/png/ and <out_root>/pdf/ (stem cost_v1_<family>__<setting>__N<M>). Cmeas = the new (ledger_v1) definition
+    only: old-definition rows have Cmeas empty (Cmeas_olddef kept in the table, never plotted). Returns dict(tables=..., files=[...],
+    skipped=[...]).
+    Optional (the v3 fullT plots, ml/.../fullT_plots.py; every default leaves the output exactly as before):
+      hue               {method: colour} drawn before HUE (extra series in their own colours)
+      title             callable (family, setting, M) -> mathtext title or None: the figure suptitle
+      xlabel            the error-axis label (default the error vs the reference at T)
+      ylabels           {'Cmeas' | 'wall': label} overriding the cost-axis labels
+      skip_empty        a figure with no finite point in any panel is not written (logged, listed in 'skipped')
+      legend_per_panel  the right panel gets its own legend when its set of drawn methods differs from the left panel's
+                        (a method with no finite point in a panel is never in that panel's legend)"""
     from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
     R = _cost_v1_rows(rows_csv); cells = []
     for r in R:
@@ -495,24 +520,40 @@ def plot_cost_v1(rows_csv, out_root):
     groups = {}
     for c in cells: groups.setdefault(key3(c), []).append(c)
     labels = {'Cmeas': r'$C_{\mathrm{meas}}$', 'wall': r'$t_{\mathrm{wall}}\ [\mathrm{s}]$'}
+    hue = dict(hue or {}); skipped = []; labels.update(ylabels or {})
     for (fam, st, M), g in sorted(groups.items(), key=lambda kv: tuple(str(x) for x in kv[0])):
-        fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.6), squeeze=False)
+        fig, axes = plt.subplots(1, 2, figsize=(7.4, 6.8) if legend_per_panel else (7.4, 3.6), squeeze=False)
         methods = sorted({c['method'] for c in g}, key=str); cm = plt.cm.tab10 if len(methods) <= 10 else plt.cm.tab20
         for k, col in enumerate(('Cmeas', 'wall')):
             ax = axes[0, k]
             for i, m in enumerate(methods):
                 h = sorted([c for c in g if c['method'] == m and c['stable'] and not c['rejected_regime'] and _fin(c['err']) and c['err'] > 0
                             and _fin(c[col]) and c[col] > 0], key=lambda c: E._x(c, 'Nt', 0.0))
-                if h: ax.loglog([c['err'] for c in h], [c[col] for c in h], marker='o', ms=3.5, lw=1.0, color=HUE.get(m, cm(i)), label=str(m))
-            ax.set_xlabel(r'$\|u_{N}-u(T)\|_2/\|u(T)\|_2$'); ax.set_ylabel(labels[col]); ax.grid(True, which='both', lw=0.3, alpha=0.5); ax.invert_xaxis()
-        if any(ax.get_legend_handles_labels()[0] for ax in axes[0]): axes[0, 0].legend(fontsize=6.5, loc='best')
+                if h: ax.loglog([c['err'] for c in h], [c[col] for c in h], marker='o', ms=3.5, lw=1.0, color=hue.get(m) or HUE.get(m, cm(i)), label=str(m))
+            ax.set_xlabel(xlabel or r'$\|u_{N}-u(T)\|_2/\|u(T)\|_2$'); ax.set_ylabel(labels[col]); ax.grid(True, which='both', lw=0.3, alpha=0.5); ax.invert_xaxis()
+        if skip_empty and not any(ax.get_legend_handles_labels()[0] for ax in axes[0]):
+            print(f'plot_cost_v1: {fam} {st} M={M}: no finite (err, cost) point of any method in either panel: figure not written', flush=True)
+            skipped.append((fam, st, M)); plt.close(fig); continue
+        lab0, lab1 = (set(ax.get_legend_handles_labels()[1]) for ax in axes[0])
+        if not legend_per_panel:
+            if any(ax.get_legend_handles_labels()[0] for ax in axes[0]): axes[0, 0].legend(fontsize=6.5, loc='best')
+        else:                                  # long plain-words labels: each panel's own legend BELOW it (never over the data), wrapped
+            import textwrap
+            for ax, lab in ((axes[0, 0], lab0), (axes[0, 1], lab1 if lab1 != lab0 else set())):
+                if lab:
+                    hs, ls = ax.get_legend_handles_labels()
+                    ax.legend(hs, [textwrap.fill(x, 44) for x in ls], fontsize=6, loc='upper left', bbox_to_anchor=(0.0, -0.2), frameon=False)
+        t = title(fam, st, M) if title else None
+        if t: fig.suptitle(t, fontsize=7.5)
         fig.tight_layout()
+        if t or legend_per_panel:              # fixed margins: the same on every matplotlib (suptitle / outside legends)
+            fig.subplots_adjust(top=(0.94 if legend_per_panel else 0.9) if t else 0.97, bottom=0.47 if legend_per_panel else fig.subplotpars.bottom)
         safe = ''.join(ch if (ch.isalnum() or ch in '._-') else '_' for ch in f'{fam}__{st}__N{M}')[:180]
         for ext in ('png', 'pdf'):
             d = os.path.join(out_root, ext); os.makedirs(d, exist_ok=True); fp = os.path.join(d, f'cost_v1_{safe}.{ext}')
             fig.savefig(fp, dpi=150); files.append(fp)
         plt.close(fig)
-    return dict(tables=tables, files=files)
+    return dict(tables=tables, files=files, skipped=skipped)
 
 if __name__ == '__main__':
     a = [x for x in sys.argv[1:]]

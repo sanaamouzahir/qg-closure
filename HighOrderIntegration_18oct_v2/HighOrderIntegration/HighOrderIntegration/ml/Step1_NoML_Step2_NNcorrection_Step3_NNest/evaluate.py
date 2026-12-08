@@ -23,6 +23,10 @@ C_gmres_bookkeeping, C_phi_internal, Cmeas_def = ledger_v1, Cmeas_source, price_
 <out root>/json/ledger/ledger_<arm>__<label>.json: the per-(component, key) counts), ledger_same_as_instrumented. The
 step_profile value of before is kept as Cmeas_olddef (OLD definition, never in a ratio with Cmeas). wall = median of 3
 uninstrumented runs after 1 warm-up (the median run's ledger is priced; the ledger counts during it too: dict increments only). A missing table or an unpriced key raises.
+Stage 0 coverage (22 Oct, job 1903678): `evaluate prices` prices, per (table, M), every nn[...] / feat[...] key any arm can emit
+(group.arm_price_keys / arm_static_sites) that the table lacks, then exits 3 unless price_coverage is clean;
+  evaluate price-coverage --groups G[,G] --M 512,1024 --price-dir D --arms SPEC [--families F,..] [--allow-resolution-check-256] [--static-only]
+reads the tables only (no timing) and exits 0 when every key is priced, 3 listing every missing (table, M, arm, key).
 
 Summaries (summarize): per family and arm
   * cost at equal error / base: for every base rung (e_b, C_b) the arm's cost at e_b by log-log interpolation along its ladder,
@@ -80,6 +84,7 @@ from ...benchmark import protocols as PR
 from ...benchmark import step_profile as SP
 from ...equations.base import rel_err
 from ...integrators.registry import REGISTRY
+from ...benchmark import run_metrics as RM
 from ...integrators.base import Counters
 from ...io.naming import run_label
 from ..training import splits
@@ -87,6 +92,9 @@ from .data import settings_for
 from ...benchmark import group as BG      # cost lane: ledger_cost_fields, price tables, torch_threads1 (no torch import)
 
 DEFAULT_ARMS = 'base=rHEM3-base;est=rHEM3-est:est_model=n3_v3,E1=0.1;NE=rHEM3-est:pass_net=n2_v3,est_model=n3_v3,E1=0.1'   # the README v3 arms
+# NN2-only arms (22 Oct; scripts/submit_nn2only_trace.sh): the NN2 pass correction with the EXACT step 3 (no NN3) = NE without
+# its estimator: rHEM3-base + pass_net (same theta E1 = 0.1 default, same pass-net stop rules); tests/test_nn2only_arm.py
+NN2_ONLY_ARMS = 'N2=rHEM3-base:pass_net=n2_v3;N2loop=rHEM3-base:pass_net=n2_v3_loop1'
 M_MIN = 512                     # the reported resolutions (Sanaa, 21 Oct): the CLI refuses M < M_MIN
 COUNT_FIELDS = tuple(k for k in Counters.FIELDS if k not in ('cost_start', 'w_ft'))     # counts only (no price, no cost)
 
@@ -115,6 +123,41 @@ def group_settings(group, M, families=None, mode='ladder'):
     if group == 'val': return settings_for('val', [M], families)
     S = [(f, kw, l) for f, kw, l in splits.settings(group) if int(kw.get('M', 128)) == int(M) and (not families or f in families)]
     return [x for x in S if mode == 'adaptive' or not (x[2] and x[2][0] == 'tol')]
+
+# --cells (22 Oct, reduced full-T stage): a cell list json [dict(group, M, Nt, label, ...)] restricts a ladder campaign to exactly
+# those (setting, N_t) rungs. Rows are produced by the same unit / timed_run path as a group run (same rows, ledger, cost columns);
+# the floor stop is off (only the listed rung of each setting runs). Every label must resolve to a (setting, N_t) of its (group, M)
+CELLS = None                     # the --cells path of this process (None = the whole group)
+
+def load_cells(path):
+    import json as _json
+    with open(path) as fh: c = _json.load(fh)
+    c = c.get('cells', []) if isinstance(c, dict) else c
+    if not c: raise SystemExit(f'--cells {path}: no cell')
+    return c
+
+def cells_for(path, group, M, families=None, mode='ladder'):
+    """{(family, json(kwargs)): sorted N_t list} of the cells of (group, M) in the list; SystemExit naming every cell of (group, M)
+    whose label does not resolve to a setting of the group at M at that N_t"""
+    want = [c for c in load_cells(path) if str(c['group']) == str(group) and int(c['M']) == int(M)]
+    out, bad = {}, []
+    sts = [(f, kw, splits.make_equation(f, kw)) for f, kw, _ in group_settings(group, M, families, mode)]
+    for c in want:
+        hit = [(f, kw) for f, kw, eq in sts if run_label(eq, Nt=int(c['Nt'])) == c['label']]
+        if len(hit) != 1: bad.append(f"{c['group']} M={c['M']} Nt={c['Nt']} {c['label']} ({len(hit)} matches)"); continue
+        f, kw = hit[0]; out.setdefault((f, json.dumps(kw, sort_keys=True)), set()).add(int(c['Nt']))
+    if bad: raise SystemExit(f'--cells {path}: {len(bad)} label(s) do not resolve in group {group} at M={M}: ' + '; '.join(bad))
+    return {k: sorted(v) for k, v in out.items()}
+
+def check_cells(path, plan):
+    """every cell of the list resolves, and its (group, M) is in plan [(group, M)] (a cell outside the job's groups / M: refused)"""
+    cells = load_cells(path); keys = {(str(g), int(m)) for g, m in plan}
+    out = [f"{c['group']} M={c['M']} Nt={c['Nt']} {c['label']}" for c in cells if (str(c['group']), int(c['M'])) not in keys]
+    if out: raise SystemExit(f'--cells {path}: {len(out)} cell(s) outside the run plan {sorted(keys)}: ' + '; '.join(out))
+    n = 0
+    for g, m in sorted(keys): n += sum(len(v) for v in cells_for(path, g, m).values())
+    if n != len(cells): raise SystemExit(f'--cells {path}: {len(cells)} cells but {n} resolved (duplicates?)')
+    return n
 
 def campaign_items(group, lad):
     """(rungs, stop floor) of a ladder setting: a test group -> group.campaign_ladder() with group.py's floor stop; val -> its ladder"""
@@ -434,11 +477,16 @@ def _attach_trace(s):
     s.step = step
     return pr
 
+# L009 (23 Oct): the two passes-per-step definitions of this module, each written next to its number (they differ by up to 31
+# passes/step in job 1903709 and the start phase differs by arm, so they can rank arms differently)
+PPS_DEF = 'passes_per_step = (nnewton - nnewton_start) / nsteps: start phase EXCLUDED'
+PASSES_DEF = 'passes = npicard / nsteps: start phase INCLUDED'
+
 def attribution_fields(c, pr):
     """the row's attribution columns: passes_per_step = (nnewton after the start) / nsteps (rhem3 counts nnewton once per
     correction pass; npicard + nnewton would double count), q_map / q_iter (Q_DEF), the fallback counts"""
     nn0 = pr['nn0'] if pr['nn0'] is not None else 0
-    out = dict(passes_per_step=(c['nnewton'] - nn0) / c['nsteps'] if c.get('nsteps') else np.nan, nnewton_start=nn0)
+    out = dict(passes_per_step=(c['nnewton'] - nn0) / c['nsteps'] if c.get('nsteps') else np.nan, nnewton_start=nn0, passes_per_step_def=PPS_DEF)
     if pr['trace'] is not None:
         qm, qi, na = _q_stats(pr['trace'][pr['tr0']:]); out.update(q_map=qm, q_iter=qi, q_attempts=na)
     else: out.update(q_map=np.nan, q_iter=np.nan, q_attempts=0)
@@ -509,12 +557,17 @@ def timed_run(eq, scheme, opts, mode, it, arm=None, vs_base=None):
     row['wall_repeats_identical'] = bool(rep_same)
     row['threads'] = _threads_field(BG.torch_threads1() if tth is None else tth) + f"/{row['wall_rule']}"   # provenance: wall rule
     # NEW definition (cost lane): the wall run's exact ledger x the shared (family, M) price table; PricingError propagates
+    # the run metrics (benchmark/run_metrics.py, ONE definition each, L009) of the reported (median-wall) run; sidecar: values + DEFS
+    rmf = RM.fields(s2); row.update(rmf); row['nnewton_start_rs'] = (s2._rs.nnewton_start if getattr(s2, '_rs', None) is not None else np.nan)
+    subs = RM.subsets(s2)
     try:
         row.update(BG.ledger_cost_fields(s2.c.led, eq.family, row['M'], wall, f"{arm or scheme}__{row['label']}", _ledger_dir(),
-                                         extra=dict(arm=arm, scheme=scheme, mode=mode)))
+                                         extra=dict(arm=arm, scheme=scheme, mode=mode, run_metrics=rmf, run_metrics_defs=RM.DEFS,
+                                                    retry_log=(s2._rs.retry_log if getattr(s2, '_rs', None) is not None else None)), subsets=subs))
     except BG.PricingError:
         if PRICES_REQUIRED: raise
         row.update(Cmeas=np.nan, Cmeas_def='', Cmeas_source=NOT_COMPUTED)
+    for nm in ('fallback', 'retry'): row.setdefault(f'C_{nm}_work', np.nan)      # not separable / not priced: an explicit NaN
     row['ledger_same_as_instrumented'] = bool(s.c.led.counts == s2.c.led.counts)
     if not same: row['reason'] = (row['reason'] + '; ' if row['reason'] else '') + 'counts/state differ between the instrumented and the wall run: tau invalid'
     if not rep_same: row['reason'] = (row['reason'] + '; ' if row['reason'] else '') + 'counts/state differ between the timed wall repeats'
@@ -566,7 +619,8 @@ def _unit(mode, key, scheme, opts, f, kw, items, M, done, verbose, sink=None, fl
         try: row = timed_run(eq, scheme, opts, mode, it, arm=key, vs_base=_vs_base_ctx(vsb, key, eq, mode, it, lab) if vsb else None)
         except BG.PricingError: raise                                   # cost lane: never a silent failure row (a resume would skip it)
         except Exception as e: row = dict(label=lab, err=np.inf, stable=False, fail=f'{type(e).__name__}: {str(e)[:120]}', M=getattr(eq, 'M', eq.n))
-        row.update(arm=key, scheme_name=scheme, arm_opts=json.dumps(opts), family=f, setting=json.dumps(kw), wall_run=time.time() - t0)
+        row.update(arm=key, scheme_name=scheme, arm_opts=json.dumps(opts), family=f, setting=json.dumps(kw), wall_run=time.time() - t0,
+                   group=group or '', cell=f"{group or ''}__{row.get('label')}")      # cell = the trace's join key (fullT.cell_id)
         rows.append(row)
         if floor is not None and _below(row, floor): nbelow += 1
         if row.get('ref_status') == 'no_ref': noref = True
@@ -582,7 +636,10 @@ def _unit_star(a): return _unit(*a)
 
 def _campaign(mode, out, arms, M, per_setting, families, verbose, workers, group='val'):
     arms = parse_arms(arms) if isinstance(arms, str) else arms
-    cost_setup(out, BG.price_needs(group_settings(group, M, families, mode)))
+    cf = cells_for(CELLS, group, M, families, mode) if (CELLS and mode == 'ladder') else None
+    sts = group_settings(group, M, families, mode)
+    if cf is not None: sts = [x for x in sts if (x[0], json.dumps(x[1], sort_keys=True)) in cf]
+    cost_setup(out, BG.price_needs(sts))
     move_olddef_rows(out, verbose)
     if group == 'val': move_prez2c_val_rows(out, verbose)
     sink = RowSink(out)
@@ -602,16 +659,18 @@ def _campaign(mode, out, arms, M, per_setting, families, verbose, workers, group
                 raise SystemExit(f'evaluate {mode} {group} M={M_CHECK}: reference build FAILED for {f} {kw}: {type(e).__name__}: {e} '
                                  f'(refcache.build_ref_m256; HOI_REF_DIR={os.environ.get("HOI_REF_DIR", "(default)")} must be writable); nothing run')
     units = []
-    for f, kw, lad in group_settings(group, M, families, mode):
+    for f, kw, lad in sts:
         floor = None
         if mode == 'ladder': items, floor = campaign_items(group, lad)
         else: items = tuple(lad[1:]) if (group != 'val' and lad and lad[0] == 'tol') else tuple(per_setting)
+        if cf is not None: items, floor = tuple(cf[(f, json.dumps(kw, sort_keys=True))]), None      # --cells: the listed rungs only
         eq = splits.make_equation(f, kw)
         for key, (scheme, opts) in arms.items():
             labs = [(it, run_label(eq, Nt=it) if mode == 'ladder' else run_label(eq, tol=it)) for it in items]
             todo = [it for it, lab in labs if (key, lab) not in done]
             if floor is not None and sum(1 for _, lab in labs if (key, lab) in done and _below(done[(key, lab)], floor)) >= 2: todo = []
             if todo: units.append((mode, key, scheme, opts, f, kw, tuple(items if floor is not None else todo), M, done, verbose, None, floor, group, lad, vsb))
+    if verbose and cf is not None: print(f"{mode} group={group} M={M}: --cells {CELLS}: {sum(len(v) for v in cf.values())} cell(s) of {len(cf)} setting(s)", flush=True)
     if verbose: print(f"{mode} group={group} M={M}: {len(units)} (arm, setting) units to run, {len(done)} rows already in {out}; workers={workers}", flush=True)
     phases = [units] if vsb is None else [[u for u in units if u[1] == VAL_BASE_KEY], [u for u in units if u[1] != VAL_BASE_KEY]]
     for ph in phases:                                    # val: phase 1 = base (saves u_base(T)), phase 2 = the other arms
@@ -771,7 +830,8 @@ def summarize(rows, rows_tol=None, base='base', print_=True, csv_prefix=None):
             m = [(rb, ra) for rb, ra in m if rb['passes'] > 2.5]
             if m:
                 er = np.array([_x(ra, 'err') / _x(rb, 'err') for rb, ra in m]); ern = er[~np.isnan(er)]      # pandas: NaN skipped
-                passlim.append(dict(family=fam, arm=arm, rungs=len(m), passes=_nanmean([ra['passes'] / rb['passes'] for rb, ra in m]),
+                passlim.append(dict(family=fam, arm=arm, rungs=len(m), passes=_nanmean([ra['passes'] / rb['passes'] for rb, ra in m]), passes_def=PASSES_DEF,
+                                    passes_per_step=_nanmean([_x(ra, 'passes_per_step') / _x(rb, 'passes_per_step') for rb, ra in m]), passes_per_step_def=PPS_DEF,
                                     Cmeas=_nanmean([_x(ra, 'Cmeas') / _x(rb, 'Cmeas') for rb, ra in m]),
                                     wall=_nanmean([_x(ra, 'wall') / _x(rb, 'wall') for rb, ra in m]),
                                     err_med=float(np.median(ern)) if ern.size else np.nan, err_max=float(ern.max()) if ern.size else np.nan))
@@ -837,7 +897,30 @@ def _fmt(t, nd):
     return '\n'.join(['  '.join(c.rjust(w) for c, w in zip(cols, wd))] + ['  '.join(x.rjust(w) for x, w in zip(row, wd)) for row in cells])
 
 # -------------------------------------------------------------------------------------------------------------------------- figures
-LABELS = {'base': r'$\mathrm{rHEM3}$', 'est': r'$\mathrm{rHEM3}+\mathcal{N}_{3}$', 'N': r'$\mathrm{rHEM3}+\mathcal{N}_{2}$', 'NE': r'$\mathrm{rHEM3}+\mathcal{N}_{2}+\mathcal{N}_{3}$'}
+LABELS = {'base': r'$\mathrm{rHEM3}$', 'est': r'$\mathrm{rHEM3}+\mathcal{N}_{3}$', 'N': r'$\mathrm{rHEM3}+\mathcal{N}_{2}$', 'NE': r'$\mathrm{rHEM3}+\mathcal{N}_{2}+\mathcal{N}_{3}$',
+          'N2': 'SANAA + NN correction only', 'N2loop': 'SANAA + NN correction only (in-loop)',
+          # traced stop-rule arms (22 Oct, scripts/submit_nn2only_trace.sh): plain English, formulas in LaTeX
+          'NEloop': 'SANAA + NN correction + NN estimate (in-loop)',
+          'NEdrop': r'NN correction, drop $c_k$ at stop', 'NEloopdrop': r'NN correction (in-loop), drop $c_k$ at stop',
+          'NE-Drate': r'NN correction, stop on $\hat\Phi$ rate', 'NEloop-Drate': r'NN correction (in-loop), stop on $\hat\Phi$ rate',
+          'N2-Drate': r'NN correction only, stop on $\hat\Phi$ rate',
+          'N2drop': r'NN correction only, drop $c_k$ at stop',
+          'N2loopdrop': r'NN correction only (in-loop), drop $c_k$ at stop',
+          'N2loop-Drate': r'NN correction only (in-loop), stop on $\hat\Phi$ rate',
+          'N2-Drate-pre': r'NN correction only, stop on $\hat\Phi$ rate, base test first',
+          'N2loop-Drate-pre': r'NN correction only (in-loop), stop on $\hat\Phi$ rate, base test first',
+          'N2gate05': r'NN correction only, gated at $q_\Phi>0.05$',
+          'N2gate10': r'NN correction only, gated at $q_\Phi>0.1$',
+          'N2gate20': r'NN correction only, gated at $q_\Phi>0.2$',
+          'N2loopgate10': r'NN correction only (in-loop), gated at $q_\Phi>0.1$',
+          'N2-q0': r'NN correction only, first-pass rate as in training',
+          'N2loop-q0': r'NN correction only (in-loop), first-pass rate as in training',
+          'NE-Drate-pre': r'NN correction, stop on $\hat\Phi$ rate, base test first', 'NEloop-Drate-pre': r'NN correction (in-loop), stop on $\hat\Phi$ rate, base test first',
+          'NEgate05': r'NN correction gated at $q_\Phi>0.05$', 'NEgate10': r'NN correction gated at $q_\Phi>0.1$',
+          'NEgate20': r'NN correction gated at $q_\Phi>0.2$', 'NEloopgate10': r'NN correction (in-loop) gated at $q_\Phi>0.1$',
+          'NE-q0': 'NN correction, first-pass rate as in training', 'NEloop-q0': 'NN correction (in-loop), first-pass rate as in training'}
+# the stage-1 (fullT) spelling of the hyphenated arm keys ('-' -> '_', the fullT script refuses '-'): the same label
+LABELS.update({k.replace('-', '_'): v for k, v in list(LABELS.items()) if '-' in k})
 YLAB = {'Cmeas': r'$C_{\mathrm{meas}}$', 'wall': r'$t_{\mathrm{wall}}\ [\mathrm{s}]$'}
 
 def _targets(out, png_dir=None, pdf_dir=None):
@@ -851,7 +934,14 @@ def _targets(out, png_dir=None, pdf_dir=None):
     return [out]
 
 def figure(rows, out, arms=None, rows_tol=None, png_dir=None, pdf_dir=None):
-    """the cost-vs-error figure (Cmeas and wall); returns the list of files written"""
+    """the cost-vs-error figures (Cmeas and wall); returns the list of files written. Constant-step rows (Sanaa ruling, 22 Oct):
+    the comparator-plot style, one figure per (family, setting, M) via fullT_plots.figure_plots -> <dir of png_dir>/cost_v1/<stem>/
+    {png,pdf,csv}/ (val: error vs the base arm, err_vs_base). With rows_tol (adaptive, off by default): the grid figure below."""
+    if rows_tol is None:
+        from . import fullT_plots as FP
+        stem = os.path.splitext(os.path.basename(out))[0]
+        if not (png_dir or pdf_dir): png_dir = os.path.join(os.path.dirname(os.path.abspath(out)), 'png')
+        return FP.figure_plots(_rows(rows), stem, arms, png_dir, pdf_dir)
     import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
     df = [r for r in _rows(rows) if np.isfinite(_x(r, 'err'))]; arms = arms or sorted({r['arm'] for r in df})
     cm = plt.cm.tab10 if len(arms) <= 10 else plt.cm.tab20                 # compare: arms + 10 comparators (tab10 clips past 10)
@@ -975,7 +1065,8 @@ def compare(rows, group, M, comparators, csv_prefix=None, png_dir=None, pdf_dir=
                           label=r.get('label'), err=_x(r, 'err', np.inf), stable=bool(r.get('stable')), rejected_regime=bool(r.get('rejected_regime')),
                           Cmeas=_x(r, 'Cmeas') if new else np.nan, Cmeas_def=BG.LEDGER_DEF if new else BG.OLD_DEF,
                           Cmeas_source=r.get('Cmeas_source') if new else BG.OLD_DEF, Cmeas_olddef=cm, Cmeas_olddef_source=src,
-                          wall=_x(r, 'wall'), wall_def=WALL_DEF_CMP, node=r.get('node'),
+                          wall=_x(r, 'wall'), wall_def=WALL_DEF_CMP, node=r.get('node'), sigma=_x(r, 'sigma'), dt_cap=_x(r, 'dt_cap'),
+                          ref_floor=_x(r, 'ref_floor'), git_hash=r.get('git_hash'),
                           threads=f"{r.get('threads_omp')}/torch={r.get('threads_torch') or '-'}", **(_cost_cols(r) if new else {})))
     cells.sort(key=lambda c: (c['family'], c['setting'], c['kind'] != 'v3_arm', str(c['method']), _x(c, 'Nt', 0.0)))
     if print_: print(f'compare {group} M={M}: {len(arm_rows) - nskip} arm rows, {len(comp) - ncomp_skip} comparator rows joined '
@@ -1024,12 +1115,87 @@ def compare(rows, group, M, comparators, csv_prefix=None, png_dir=None, pdf_dir=
             if print_: print('wrote', p)
     if png_dir or pdf_dir:
         stem = os.path.basename(csv_prefix) if csv_prefix else f'compare_{group}_M{M}'
-        fig_rows = [dict(c, arm=c['method']) for c in cells]
-        methods = sorted({c['method'] for c in cells if c['kind'] == 'v3_arm'}) + sorted({c['method'] for c in cells if c['kind'] == 'comparator'})
-        if fig_rows:
-            w = figure(fig_rows, stem, methods, png_dir=png_dir, pdf_dir=pdf_dir)
-            if print_: print('wrote', w)
+        from . import fullT_plots as FP                               # Sanaa ruling 22 Oct: the comparator plots + the v3 arms
+        w = FP.compare_plots(cells, stem, png_dir=png_dir, pdf_dir=pdf_dir, group=group)
+        if print_: print(f'wrote {len(w)} figure files -> {FP.out_root(stem, png_dir, pdf_dir)}')
     return tables
+
+# ------------------------------------------------------------------------------------------------------------------------ price coverage
+# netprices fix lane (22 Oct, job 1903678): stage 0 succeeds only when EVERY nn[...] / feat[...] key the requested arms can emit
+# is in the (table, M) price table their runs are priced with. Keys come from benchmark.group (arm_price_keys / arm_static_sites:
+# ledger.net_key / feat_key of the loaded nets and of the builders the call sites pass; never re-derived here).
+# Setting dependence: an arm's keys are fixed by its options and its loaded nets (net_key = class + parameter-shape crc, M-free;
+# feat_key = builder name). The ONLY problem-dependent branch is rhem3's ndot_mode (ndot='ml' arms load their Ndot net only on
+# 'stencil' families / conv), chosen at build time -- so the static enumeration is done on EVERY distinct setting of the
+# (family, M) (build only, no step) and the capture advance on the first one (the representative stage 0 always used).
+def _price_cells(groups, Ms, families=None, allow256=False, what='evaluate prices'):
+    """{(table, M): [(family, kwargs), ...]} of every setting the groups need at Ms (+ CHECK256_GROUPS at M_CHECK with
+    allow256), distinct settings only, in a stable order; table = group.price_table_name(family) (HOI_PRICE_FAMILY_KEY)"""
+    sts = []
+    for g in groups:
+        for m in Ms: sts += group_settings(g, check_group_M(g, m, False, what), families, 'adaptive')
+    if allow256:
+        for g in CHECK256_GROUPS: sts += group_settings(g, check_group_M(g, M_CHECK, True, what), families, 'adaptive')
+    cells = {}; seen = set()
+    for f, kw, _ in sts:
+        m = int(kw.get('M', 128)); sig = (f, json.dumps(kw, sort_keys=True, default=str))
+        if sig in seen: continue
+        seen.add(sig); cells.setdefault((BG.price_table_name(f), m), []).append((f, dict(kw)))
+    return dict(sorted(cells.items()))
+
+def _table_keys(price_dir, table, M):
+    """the keys of <price_dir>/csv/prices_<table>_M<M>.csv, or None when the table does not exist (read only)"""
+    p = os.path.join(price_dir, 'csv', f'prices_{table}_M{int(M)}.csv')
+    if not os.path.isfile(p): return None
+    with open(p, newline='') as fh: return {r['key'] for r in csv.DictReader(fh)}
+
+def _arm_cell_keys(scheme, opts, settings, capture=True):
+    """({key: [producers]}, setting of each key) of one arm over the settings of one (table, M): static sites on every
+    setting, plus the capture keys (group.arm_price_keys) of the first setting when capture"""
+    sites, where = {}, {}
+    for i, (f, kw) in enumerate(settings):
+        for k, src in BG.arm_static_sites(scheme, splits.make_equation(f, kw), dict(opts)).items():
+            sites.setdefault(k, set()).update(src); where.setdefault(k, (f, kw))
+        if i == 0 and capture and sites:
+            for k in BG.arm_price_keys(scheme, splits.make_equation(f, kw), dict(opts)):
+                sites.setdefault(k, set()).add('captured'); where.setdefault(k, (f, kw))
+    return {k: sorted(v) for k, v in sorted(sites.items())}, where
+
+def price_coverage(groups, Ms, price_dir, arms_spec, families=None, allow256=False, capture=True):
+    """one dict(table, M, arm, scheme, key, status, builders) per (table, M, arm, key) the arms can emit on the groups'
+    settings at Ms (+ M = 256 on T1 / T5 with allow256); status 'priced' (key in the table), 'MISSING' (table present, key
+    absent) or 'no_table'. Reads the tables only (no timing); builds the arms (loads nets) and, with capture, runs the
+    short capture advance of group.arm_price_keys on the first setting of each (table, M)."""
+    arms = parse_arms(arms_spec) if isinstance(arms_spec, str) else dict(arms_spec)
+    if isinstance(groups, str): groups = groups.split(',')
+    rows = []
+    for (t, m), settings in _price_cells(list(groups), [int(x) for x in Ms], families, allow256, 'evaluate price-coverage').items():
+        have = _table_keys(price_dir, t, m)
+        for arm, (scheme, o) in arms.items():
+            sites, _ = _arm_cell_keys(scheme, o, settings, capture)
+            for k, src in sites.items():
+                st = 'no_table' if have is None else ('priced' if k in have else 'MISSING')
+                rows.append(dict(table=t, M=m, arm=arm, scheme=scheme, key=k, status=st, builders=src))
+    return rows
+
+def feat_key_collisions(rows):
+    """{feat key: [builders]} of feat keys produced by MORE THAN ONE builder object across the rows (one price row then serves
+    two different feature constructions: a mispricing hazard, reported, not fixed here)"""
+    by = {}
+    for r in rows:
+        if r['key'].startswith('feat['): by.setdefault(r['key'], set()).update(b for b in r.get('builders', ()) if b != 'captured')
+    return {k: sorted(v) for k, v in by.items() if len(v) > 1}
+
+def report_coverage(rows, echo=print):
+    """print one line per (table, M, arm, key) + the summary; returns the missing rows (status != 'priced')"""
+    for r in rows: echo(f"  coverage {r['table']} M={r['M']} arm {r['arm']} ({r['scheme']}): {r['key']}: {r['status']}", flush=True)
+    for k, b in feat_key_collisions(rows).items():
+        echo(f'  coverage WARNING: {k} is produced by {len(b)} different builders {b}: one price row serves all of them', flush=True)
+    bad = [r for r in rows if r['status'] != 'priced']
+    cells = sorted({(r['table'], r['M']) for r in rows})
+    echo(f'price coverage: {len(rows)} (table, M, arm, key) over {len(cells)} (table, M) cell(s): {len(rows) - len(bad)} priced, {len(bad)} missing', flush=True)
+    for r in bad: echo(f"  MISSING {r['table']} M={r['M']} arm {r['arm']} ({r['scheme']}): {r['key']} ({r['status']})", flush=True)
+    return bad
 
 def main(a):
     """the CLI (argv list without the program name); the M / group gate runs before any work"""
@@ -1048,21 +1214,45 @@ def main(a):
         if allow:
             for g in CHECK256_GROUPS: need += BG.price_needs(group_settings(g, check_group_M(g, M_CHECK, True, 'evaluate prices'), fam, 'adaptive'))
         need = sorted(set(need)); pd = os.environ['HOI_PRICE_DIR']; print(f'stage 0 (prices): {len(need)} (family, M) cells -> {pd}', flush=True)
+        if '--no-new-tables' in a:   # 26 Oct (job 1904010): the tables must be a COPY of the campaign's shared tables; only missing KEYS may be appended
+            fk = BG.parse_family_key(os.environ.get('HOI_PRICE_FAMILY_KEY', '')) if os.environ.get('HOI_PRICE_FAMILY_KEY') else None
+            miss = [(f, m) for f, m in need if not os.path.isfile(BG.price_table_path(pd, f, m, fk))]
+            if miss: raise SystemExit(f'evaluate prices --no-new-tables: {len(miss)} (family, M) table(s) missing from {pd} (would be MEASURED anew, '
+                                      f'so costs would not be comparable with the shared tables): {miss}')
         BG.measure_prices_stage0(need, pd, dry_run='--dry-run' in a)
-        # the arms' nn[...] / feat[...] keys (v3 nets): appended to the same tables by the shared helper (benchmark.group.price_arm_nets)
-        arms = parse_arms(opt('--arms', DEFAULT_ARMS)); sts = []
-        for g in groups:
-            for m in Ms: sts += group_settings(g, m, fam, 'adaptive')
-        if allow:
-            for g in CHECK256_GROUPS: sts += group_settings(g, M_CHECK, fam, 'adaptive')
-        first = {}
-        for f, kw, _ in sts: first.setdefault((f, int(kw.get('M', 128))), kw)
-        for (f, m), kw in sorted(first.items()):
+        # the arms' nn[...] / feat[...] keys (netprices fix, 22 Oct): per (table, M), the keys of EVERY arm on EVERY needed setting
+        # (group.arm_static_sites on each setting + the capture of the first) minus the table's keys; only those are priced
+        # (benchmark.group.price_arm_nets on the setting that emits them, append-only); then price_coverage must be clean (exit 3)
+        arms_spec = opt('--arms', DEFAULT_ARMS); arms = parse_arms(arms_spec); dry = '--dry-run' in a
+        cells = _price_cells(groups, Ms, fam, allow)
+        for (t, m), settings in cells.items():
             for key, (scheme, o) in arms.items():
-                tp = BG.price_table_path(pd, f, m)
-                if '--dry-run' in a: print(f'  prices {f} M={m}: + nets/features of arm {key} ({scheme}) via price_arm_nets', flush=True); continue
-                added = BG.price_arm_nets(scheme, splits.make_equation(f, kw), tp, opts=o)
-                print(f'  prices {f} M={m}: arm {key} nets/features appended: {added or "none new"}', flush=True)
+                have = _table_keys(pd, t, m)
+                sites, where = _arm_cell_keys(scheme, o, settings, capture=not dry)      # dry run: static enumeration only (no step)
+                if dry:
+                    tag = 'no table yet' if have is None else f'{len(have)} keys in table'
+                    print(f'  prices {t} M={m}: arm {key} ({scheme}): {len(sites)} ML key(s) [static enumeration; {tag}]', flush=True)
+                    for k in sites: print(f"    {k}: {'priced' if (have is not None and k in have) else 'to price'}", flush=True)
+                    continue
+                miss = [k for k in sites if have is None or k not in have]
+                if not miss: print(f'  prices {t} M={m}: arm {key} ({scheme}): all {len(sites)} ML key(s) priced', flush=True); continue
+                todo = list(miss)
+                for f, kw in settings:                       # the first setting that emits each missing key (where), in order
+                    if not any(where[k][1] is kw for k in todo): continue
+                    added = BG.price_arm_nets(scheme, splits.make_equation(f, kw), BG.price_table_path(pd, f, m), opts=dict(o))
+                    print(f'  prices {t} M={m}: arm {key} ({scheme}) on {f} {kw}: appended {added or "none new"}', flush=True)
+                    have = _table_keys(pd, t, m) or set(); todo = [k for k in todo if k not in have]
+                    if not todo: break
+        if dry: return 0
+        bad = report_coverage(price_coverage(groups, Ms, pd, arms_spec, fam, allow))
+        if bad: raise SystemExit(3)
+        return 0
+    if cmd == 'price-coverage':   # the machine check of stage 0: every key every arm can emit is priced (exit 0), else exit 3
+        if '--price-dir' not in a: raise SystemExit('evaluate price-coverage: --price-dir is required')
+        groups = opt('--groups', group).split(','); Ms = [int(x) for x in str(opt('--M', '512')).split(',')]
+        # --static-only (the submit --dry-run, login node): static key enumeration only, no capture advance (no time step at M >= 512)
+        bad = report_coverage(price_coverage(groups, Ms, os.environ['HOI_PRICE_DIR'], opt('--arms', DEFAULT_ARMS), fam, allow, capture='--static-only' not in a))
+        if bad: raise SystemExit(3)
         return 0
     # B8 (Sanaa rulings, 21 Oct): fixed-dt ladders only -- the adaptive stage needs --with-adaptive; references are read from the
     # refcache only (never built) unless --allow-ref-build
@@ -1076,6 +1266,11 @@ def main(a):
     if cmd in ('ladder', 'adaptive', 'compare'): M = check_group_M(group, opt('--M', 512, int), allow, f'evaluate {cmd}')
     # z2c ruling 1: the no-build guard is lifted ONLY at M = 256 with --allow-resolution-check-256 (T1 / T5); never at M >= 512
     os.environ[REF256_ENV] = '1' if (cmd in ('ladder', 'adaptive') and allow and group in CHECK256_GROUPS and M == M_CHECK) else '0'
+    global CELLS
+    if '--cells' in a: CELLS = os.path.abspath(opt('--cells', None))
+    if cmd == 'check-cells':      # every cell resolves and lies in the plan --groups x --M (+ T1 / T5 at 256 with --allow-resolution-check-256)
+        plan = [(g, int(m)) for g in opt('--groups', group).split(',') for m in str(opt('--M', '512')).split(',')] + ([(g, M_CHECK) for g in CHECK256_GROUPS] if allow else [])
+        print(f'check-cells: {check_cells(CELLS, plan)} cells resolve in plan {plan}', flush=True); return 0
     if cmd == 'ladder': return ladder(a[1], opt('--arms', DEFAULT_ARMS), M, fam, workers=W, group=group)
     elif cmd == 'adaptive': return adaptive(a[1], opt('--arms', DEFAULT_ARMS), M, [float(x) for x in opt('--tols', '1e-4,1e-5,1e-6,1e-7,1e-8').split(',')], fam, workers=W, group=group)
     elif cmd == 'compare':
@@ -1084,6 +1279,6 @@ def main(a):
     elif cmd == 'summarize': return summarize(a[1], a[2] if len(a) > 2 and not a[2].startswith('--') else None, base=opt('--base', 'base'), csv_prefix=opt('--csv-prefix', None))
     elif cmd == 'figure':
         arms = opt('--arms', None); print('wrote', figure(a[1], a[2], arms.split(',') if arms else None, opt('--tol', None), opt('--png-dir', None), opt('--pdf-dir', None)))
-    else: raise SystemExit(f'evaluate: command must be prices / ladder / adaptive / compare / summarize / figure, got {cmd!r}')
+    else: raise SystemExit(f'evaluate: command must be prices / price-coverage / ladder / adaptive / compare / summarize / figure, got {cmd!r}')
 
 if __name__ == '__main__': main(sys.argv[1:])

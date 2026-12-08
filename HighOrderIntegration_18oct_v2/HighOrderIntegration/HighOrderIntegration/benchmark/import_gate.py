@@ -16,12 +16,28 @@ seconds with its name instead of hours in:
 
 MODULES is the static import closure of ENTRIES (module-level AND function-level imports, relative and absolute, importlib /
 __import__ string literals, parent packages), computed by static_closure() with ast; --check-static (and tests/test_import_gate.py)
-fails when the code grows an import that MODULES does not list. stdlib only at module level."""
+fails when the code grows an import that MODULES does not list. stdlib only at module level.
+
+SYNTAX PASS (22 Oct; runs FIRST, before the closure and the imports): commit 8191f4fc fixed a 3.12-only nested same-quote f-string
+in benchmark/recost_old_bigM.py that the laptop (python 3.12) accepted and the mseas job python (3.11.5) rejects. Importing MODULES
+only compiles the import closure; this pass compiles EVERY .py of the bundle (HighOrderIntegration/**, scripts/**, tests/**, no
+__pycache__) with compile(source, path, 'exec', dont_inherit=True) -- no .pyc is written, nothing is imported -- under the gate's
+own interpreter (on mseas that grammar IS the target) and fails (exit 2) listing every file:line: message.
+  --target 3.11   (or env HOI_PY_TARGET=3.11) additionally rejects syntax newer than the target when the gate's interpreter is
+                  newer (the laptop dry run): ast.parse(feature_version=target) for PEP 695 (type statement, type parameter
+                  lists) -- feature_version does NOT catch PEP 701 f-strings (verified on the pre-fix recost_old_bigM.py) -- plus,
+                  for a target < 3.12, a tokenize scanner for PEP 701: inside a replacement field of an f-string, the enclosing
+                  f-string's own quote (nested same-quote string / f-string), a backslash, or a '#' (comment, or '#' inside a
+                  nested string). Default: no target = the interpreter running the gate (compile alone, exact).
+  --syntax-only   run the syntax pass only (no closure, no imports)."""
 import ast
 import importlib
+import io
 import os
 import sys
+import tokenize
 import traceback
+import warnings
 
 PKG = 'HighOrderIntegration'
 
@@ -58,6 +74,7 @@ MODULES = [
     'HighOrderIntegration.benchmark.protocols',
     'HighOrderIntegration.benchmark.recost_old_bigM',
     'HighOrderIntegration.benchmark.recost_old_bigM_summary',
+    'HighOrderIntegration.benchmark.run_metrics',
     'HighOrderIntegration.benchmark.recost_v2_fullT',
     'HighOrderIntegration.benchmark.refcache',
     'HighOrderIntegration.benchmark.stability_regions',
@@ -70,6 +87,7 @@ MODULES = [
     'HighOrderIntegration.equations.conduction',
     'HighOrderIntegration.equations.lowmach',
     'HighOrderIntegration.equations.operators',
+    'HighOrderIntegration.equations.reaction_transport',      # F7-F11, the NN2 generalisation families (23 Oct; equations/__init__ imports it)
     'HighOrderIntegration.equations.scalar',
     'HighOrderIntegration.integrators',
     'HighOrderIntegration.integrators.base',
@@ -100,6 +118,7 @@ MODULES = [
     'HighOrderIntegration.ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.data',
     'HighOrderIntegration.ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.evaluate',
     'HighOrderIntegration.ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.features',
+    'HighOrderIntegration.ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.fullT_plots',
     'HighOrderIntegration.ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.models',
     'HighOrderIntegration.ml.features',
     'HighOrderIntegration.ml.models',
@@ -143,7 +162,7 @@ def static_closure(root=None, entries=None):
     (module level or inside functions), relative or absolute, plus importlib.import_module / __import__ string literals and the
     parent packages of each; `missing` maps an unresolvable package module (or `from pkg import name` that is neither a
     submodule nor defined in pkg/__init__.py) to the module importing it. root = the directory holding HighOrderIntegration/."""
-    root = root or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    root = root or _root()
     closure, missing, queue = {}, {}, []
 
     def add(mod, frm):
@@ -202,6 +221,165 @@ def static_closure(root=None, entries=None):
     return sorted(closure), missing
 
 
+# ------------------------------------------------------------------ syntax pass (compile every file, no imports) --------------
+SYNTAX_DIRS = (PKG, 'scripts', 'tests')   # bundle-root directories whose .py files are compiled (scripts/tests when shipped)
+
+
+def _root():   # the bundle root: the directory holding HighOrderIntegration/
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def py_files(root=None):
+    """every .py under root/{HighOrderIntegration,scripts,tests} (recursive, __pycache__ excluded), sorted."""
+    root = root or _root()
+    out = []
+    for d in SYNTAX_DIRS:
+        top = os.path.join(root, d)
+        if not os.path.isdir(top):
+            continue
+        for r, ds, fs in os.walk(top):
+            ds[:] = sorted(x for x in ds if x != '__pycache__')
+            out += [os.path.join(r, f) for f in sorted(fs) if f.endswith('.py')]
+    return out
+
+
+def parse_target(s):
+    """'3.11' -> (3, 11); None / '' -> None."""
+    if not s:
+        return None
+    try:
+        a, b = s.strip().split('.')[:2]
+        return int(a), int(b)
+    except ValueError:
+        raise SystemExit(f'import gate: --target must look like 3.11 (got {s!r})')
+
+
+def _quote(tok):   # the quote delimiter of an FSTRING_START token
+    t = tok.lstrip('rRbBfFuU')
+    return t[:3] if t[:3] in ('"""', "'''") else t[:1]
+
+
+def pep701_findings(src):
+    """[(line, message)]: f-string syntax that python >= 3.12 accepts (PEP 701) and 3.11 rejects. Needs the 3.12+ tokenizer
+    (FSTRING_START tokens); returns [] on an older interpreter, whose compile() is the exact check. Per f-string, the raw source
+    of each top-level replacement field (its own format-spec literal text blanked) must not contain the f-string's own quote
+    delimiter, a backslash, or a '#' -- the three 3.11 rules ('f-string: expecting }' / unterminated string, 'f-string
+    expression part cannot include a backslash', 'f-string expression part cannot include '#'')."""
+    if not hasattr(tokenize, 'FSTRING_START'):
+        return []
+    off = [0]
+    for ln in src.splitlines(keepends=True):
+        off.append(off[-1] + len(ln))
+
+    def pos(rc):   # tokenize (row, col) -> offset into src (str input: columns are characters)
+        return off[rc[0] - 1] + rc[1] if rc[0] - 1 < len(off) else len(src)
+
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(src).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return []   # compile() reports it
+    bad, stack = [], []
+    for t in toks:
+        if t.type == tokenize.FSTRING_START:
+            stack.append({'q': _quote(t.string), 'depth': 0, 'start': 0, 'line': t.start[0], 'blank': []})
+            continue
+        if not stack:
+            continue
+        fr = stack[-1]
+        if t.type == tokenize.FSTRING_END:
+            stack.pop()
+        elif t.type == tokenize.FSTRING_MIDDLE and fr['depth'] > 0:
+            fr['blank'].append((pos(t.start), pos(t.end)))   # format-spec literal text of this f-string
+        elif t.type == tokenize.OP and t.string == '{':
+            if fr['depth'] == 0:
+                fr['start'], fr['line'], fr['blank'] = pos(t.start), t.start[0], []
+            fr['depth'] += 1
+        elif t.type == tokenize.OP and t.string == '}' and fr['depth'] > 0:
+            fr['depth'] -= 1
+            if fr['depth']:
+                continue
+            a, b = fr['start'], pos(t.end)
+            txt = list(src[a:b])
+            for x, y in fr['blank']:
+                txt[x - a:y - a] = [' '] * (y - x)
+            txt, q = ''.join(txt), fr['q']
+            if q in txt:
+                bad.append((fr['line'], f'f-string replacement field contains the enclosing quote {q} (nested same-quote '
+                                        f'string or f-string): PEP 701, python >= 3.12 only'))
+            if '\\' in txt:
+                bad.append((fr['line'], 'backslash inside an f-string replacement field: PEP 701, python >= 3.12 only'))
+            if '#' in txt:
+                bad.append((fr['line'], "'#' inside an f-string replacement field (comment, or '#' in a nested string): "
+                                        'PEP 701, python >= 3.12 only'))
+    return bad
+
+
+def syntax_errors(root=None, target=None, files=None):
+    """(errors, n_files); errors = [(path, line, message)] for every bundle .py that does not compile under THIS interpreter,
+    plus, when `target` is older than this interpreter, the syntax newer than target: ast.parse(feature_version=target)
+    (PEP 695 ...) and, for target < 3.12, pep701_findings. No .pyc is written, nothing is imported."""
+    files = py_files(root) if files is None else files
+    newer = target is not None and tuple(sys.version_info[:2]) > tuple(target)
+    errs = []
+    for p in files:
+        try:
+            with open(p, 'rb') as fh:
+                raw = fh.read()
+        except OSError as e:
+            errs.append((p, 0, f'unreadable: {e}'))
+            continue
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')   # SyntaxWarning (e.g. invalid escapes) is not a gate failure
+                compile(raw, p, 'exec', dont_inherit=True)
+        except (SyntaxError, ValueError) as e:
+            msg = getattr(e, 'msg', None) or str(e)
+            errs.append((p, getattr(e, 'lineno', 0) or 0, f'{type(e).__name__}: {msg}'))
+            continue
+        if not newer:
+            continue
+        try:
+            src = raw.decode('utf-8')
+        except UnicodeDecodeError:
+            continue   # compile() honoured a coding cookie; the target checks need utf-8 text
+        tv = f'{target[0]}.{target[1]}'
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                ast.parse(src, p, feature_version=tuple(target))
+        except SyntaxError as e:
+            errs.append((p, e.lineno or 0, f'not valid python {tv}: {e.msg}'))
+        if tuple(target) < (3, 12):
+            errs += [(p, ln, f'not valid python {tv}: {m}') for ln, m in pep701_findings(src)]
+    return errs, len(files)
+
+
+def syntax_gate(root=None, target=None, label='import gate'):
+    """the syntax pass of the gates: returns 0 (one-line count on stdout) or 2 (every file:line: message on stderr)."""
+    root = root or _root()
+    errs, n = syntax_errors(root, target)
+    v = sys.version_info
+    where = f'python {v[0]}.{v[1]}.{v[2]}' + (f', target python {target[0]}.{target[1]}' if target else '')
+    if errs:
+        for p, ln, m in errs:
+            print(f'{label.upper()} FAILED (syntax): {os.path.relpath(p, root)}:{ln}: {m}', file=sys.stderr)
+        nf = len({e[0] for e in errs})
+        print(f'{label.upper()} FAILED (syntax): {len(errs)} error(s) in {nf} of {n} files ({where})', file=sys.stderr)
+        return 2
+    print(f'{label} (syntax): {n} files compiled clean ({where})')
+    return 0
+
+
+def target_arg(argv):
+    """--target X.Y, else env HOI_PY_TARGET, else None (= the gate's own interpreter)."""
+    if '--target' in argv:
+        i = argv.index('--target')
+        if i + 1 >= len(argv):
+            raise SystemExit('import gate: --target needs a value (e.g. 3.11)')
+        return parse_target(argv[i + 1])
+    return parse_target(os.environ.get('HOI_PY_TARGET', ''))
+
+
 # ------------------------------------------------------------------ the gate ---------------------------------------------------
 def _is_torch(e):
     n = getattr(e, 'name', None) or ''
@@ -222,6 +400,10 @@ def main(argv=None):
         print(f'import gate (static): {len(closure)} modules, all in MODULES, none missing')
         return 0
     torch_optional = '--torch-optional' in argv
+    # 0. syntax pass (cheap, first): every .py of the bundle compiles under this interpreter (and the --target grammar)
+    rc = syntax_gate(target=target_arg(argv))
+    if rc or '--syntax-only' in argv:
+        return rc
     # 1. static closure of the DEPLOYED files (catches a lazy import of an absent module, which importing alone would not)
     closure, missing = static_closure()
     if missing:

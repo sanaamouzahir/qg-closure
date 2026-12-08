@@ -217,5 +217,7 @@ def test_compare_synthetic(monkeypatch):
         assert abs(ee['ARK3']['wall_ratio_arm_over_comp'] - 0.5 / 4 ** (1 / 3)) < 1e-9 and np.isnan(ee['ETDRK4']['Cmeas_ratio_arm_over_comp'])
         assert ee['ARK3']['wall_rungs_used'] == 3                                                       # e_c of the Nt=4 rung is outside the arm's range
         for n in ('cells', 'order', 'stability_limits', 'equal_error'): assert os.path.exists(f'{pre}_{n}.csv')
-        assert os.path.exists(os.path.join(png, 'cmp_T1hiM_M32.png')) and os.path.exists(os.path.join(pdf, 'cmp_T1hiM_M32.pdf'))
+        lab = run_label(eq, Nt=1); stem = 'cost_v1_F3__' + lab[:lab.rfind('_Nt')] + lab[lab.rfind('_t'):] + '__N32'   # fullT_plots: the comparator-plot naming
+        fig_root = os.path.join(td, 'cost_v1', 'cmp_T1hiM_M32')
+        assert os.listdir(os.path.join(fig_root, 'png')) == [stem + '.png'] and os.listdir(os.path.join(fig_root, 'pdf')) == [stem + '.pdf']
         assert all(c['wall_def'] for c in cells)

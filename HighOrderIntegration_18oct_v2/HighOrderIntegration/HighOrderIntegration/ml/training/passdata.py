@@ -15,6 +15,7 @@ Resumable: a setting whose folder has passes_meta.json is skipped. The step reco
 import os, sys, json, time, numpy as np
 from ... import paths
 from ...integrators.registry import REGISTRY
+from ...integrators.sanaa.rhem3 import DATA_GEN_RULES_V as _DATA_RULES     # data generation keeps the legacy rules (rhem3.py)
 from ...integrators.linear.banded import Banded
 from ...io.naming import run_label
 from . import splits
@@ -49,7 +50,7 @@ def generate_setting(family, kw, ladder, split, tight=1e-12, verbose=True, retry
             if prev and (prev.get('finished') or not retry_failed): out.append(d); continue
             if os.path.exists(os.path.join(d, 'passes.npz')): os.remove(os.path.join(d, 'passes.npz'))     # failed run, retry asked for
             if verbose: print(f"  retrying failed pass run {label} (last fail: {prev.get('fail', '?')})", flush=True)
-        prec = []; s = REGISTRY['rHEM3'](eq, backend=Banded); s.opts.update(BASE_OPTS, record_passes=prec, pass_tight=tight); dt = eq.T / Nt; t0 = time.time()
+        prec = []; s = REGISTRY['rHEM3'](eq, backend=Banded, rules_v=_DATA_RULES); s.opts.update(BASE_OPTS, record_passes=prec, pass_tight=tight); dt = eq.T / Nt; t0 = time.time()
         err = ''
         try: u = s.advance(eq.u0(), dt, eq.T, start='ramp')
         except Exception as e: u = None; err = f'{type(e).__name__}: {e}'[:200]

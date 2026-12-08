@@ -1,0 +1,110 @@
+{
+ "case": "TGVL_64",
+ "scheme": "ark3_hfa",
+ "M": 100.0,
+ "M_requested": 100.0,
+ "M_effective": 100.0,
+ "Nt_planned": 20,
+ "dt_over_h": 100.0,
+ "dt": 0.040801502738578,
+ "last_step": 0.040801502738578,
+ "h_rk3": 0.00040801502738578,
+ "T": 2.016032557282657,
+ "acoustic_cfl_u0": 3.5297904841250953,
+ "cend": 2000.0,
+ "beyond_acoustic_envelope": true,
+ "wall_cold_s": 0.8003008430823684,
+ "errors": {
+  "100": 0.0004921593849450327,
+  "200": 0.01557224163991505
+ },
+ "status": "nonfinite",
+ "steps": 2,
+ "counters": {
+  "n_f": 12,
+  "n_L": 24,
+  "n_Lform": 3,
+  "n_S_real": 9,
+  "n_steps": 3
+ },
+ "ledger": {
+  "L_form[3d]": 3,
+  "axpy[n=1310720]": 81,
+  "f": 12,
+  "L_apply": 24,
+  "vop[n=1310720]": 3,
+  "solve_r": 9,
+  "solve_setup_r": 3,
+  "gmres_it_r": 116,
+  "vcycle_r": 116
+ },
+ "halvings": 0,
+ "status_cold": "nonfinite",
+ "t_end": 1.281605507988253,
+ "walls_s": [],
+ "wall_s": null,
+ "cold_minus_wall_s": null,
+ "compile_s": null,
+ "counts_identical_over_repeats": null,
+ "end_norm_identical_over_repeats": null,
+ "f_count": 12,
+ "kernel_cache_entries_checked": 1,
+ "Nt": 2,
+ "end_time_minus_T": -0.734427049294404,
+ "lands_on_T": false,
+ "c_T": 199.99999999999983,
+ "err_T": 0.01557224163991505,
+ "finite_end": true,
+ "rejected_regime": false,
+ "nsteps": 2,
+ "stable": false,
+ "e_ref_T": {},
+ "errors_rel_l2": {
+  "100": 0.0004841817033756728,
+  "200": 0.0160203635059812
+ },
+ "err_T_rel_l2": 0.0160203635059812,
+ "err_T_scheme_norm": 0.01557224163991505,
+ "t_first_nonfinite": null,
+ "t_last_observed": 1.281605507988253,
+ "n_observed": 2,
+ "cfl_series": [
+  [
+   1.240804005249675,
+   3.5204839951464533
+  ],
+  [
+   1.281605507988253,
+   3.599734273414042
+  ]
+ ],
+ "acoustic_cfl_max": 3.599734273414042,
+ "N": 20,
+ "window": 2000.0,
+ "wall_single_s": 0.8003008430823684,
+ "wall_note": "the run was executed once (spec v1.4): this wall includes the JIT compile of the process's first run of this shape; a by-product, never a cost",
+ "x64": true,
+ "wall_measure_s": 0.802363395690918,
+ "broke_reason": "run status nonfinite (None), stopped at t = 1.281605507988253",
+ "completed": false,
+ "arm": "ark3",
+ "campaign": "halves_fullT_vs_ark3_3d",
+ "code_commit": "commit",
+ "job": "27728303",
+ "node": "node4404",
+ "device": "gpu:NVIDIA L40S",
+ "solve_tol": "1e-12",
+ "path": "s5_run.run_ark3 inside s5_run.cell, repeats 0",
+ "reference": {
+  "base_dir": "/orcd/pool/005/sanaamz/E31/DS/ref/TGV64",
+  "c_base": 600,
+  "own_error_at_T": {
+   "rel_l2": 4.950157289213394e-12,
+   "scheme_norm": 5.900832350374304e-12,
+   "part": "extension"
+  },
+  "record_sha256": "151804f5a4a8061504d98f9b200bc16d95ee1bc8e677a6bdc82eb9b156a7ce1a"
+ },
+ "dt_over_h_rk3": 100.0,
+ "break_step_index": 2
+}

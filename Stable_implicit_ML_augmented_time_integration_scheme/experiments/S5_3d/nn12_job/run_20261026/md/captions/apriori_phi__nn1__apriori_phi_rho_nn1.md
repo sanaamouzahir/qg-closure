@@ -1,0 +1,3 @@
+**Figure apriori_phi/nn1/apriori_phi_rho_nn1.png**
+
+Step 1: ML predictor correction, net = learned starting iterate. Median of $\rho = \|u^0 - u^*\|_w / \|u_R - u^*\|_w$, $u^0 = u_R + s\,y_\theta$ = the learned starting iterate, $u_R$ = the rational predictor, $u^*$ = the step's fixed point $u^* = \Phi(u^*)$, $\|\cdot\|_w$ = the scheme's weighted norm ($\rho < 1$: the net starts closer to $u^*$ than the predictor) against the absolute step size $\Delta t$, one line per case, from one extra evaluation of the step map $\Phi$ per sample. Population: the validation / test samples of each case at that $\Delta t$ (for the pass correction: the first-pass design records only); median over samples.

@@ -20,7 +20,9 @@ def audit(names=None, verbose=True):
     for i, a in enumerate(names):
         for b in names[i + 1:]:
             both = phys[a] & phys[b]
-            if both and not (a.startswith('T') and b.startswith('T')): bad.append((a, b, sorted(both)))     # test groups may share a setting with each other, never with train/val
+            # test groups may share a setting with each other, never with train / val (26 Oct: 'test group' = every name of
+            # splits.test_settings, not only T*: the high-q-throughout group QBLA re-runs the unseen-equation GBL physics on a denser ladder)
+            if both and (a in ('train', 'val') or b in ('train', 'val')): bad.append((a, b, sorted(both)))
     if verbose:
         for a, b, both in bad: print(f'LEAK: {a} & {b} = {len(both)} settings, e.g. {both[:3]}' if b != 'inexact L' else f'LEAK: {a} holds inexact-L settings {both}')
         if not bad: print('leak audit: train / val / test are disjoint (' + ', '.join(f'{s}:{len(phys[s])}' for s in names) + ')')

@@ -333,17 +333,23 @@ class RHEM2(Integrator, _Split):
         rec = self.opts.get('record'); nrec0 = len(rec) if rec is not None else 0
         try:
             k0 = self.c.nnewton; u = self._step_core(t, h); self._auto_record(self.c.decision_work(self.n) - c0, self.c.nnewton - k0)
-            _V('vop', u.size)
-            if np.all(np.isfinite(u)):
-                _V('norm', u.size, 2)
-                if np.linalg.norm(u) <= 1e6 * (1 + np.linalg.norm(self.hist[-1][1])) and _admissible(self.p, u): return u
+            with LG.bookkeeping('tests'):     # the accepted-state test (isfinite, 2 norms, admissible): bookkeeping (Sanaa ruling 22 Oct), counting only
+                _V('vop', u.size); ok = bool(np.all(np.isfinite(u)))
+                if ok: _V('norm', u.size, 2); ok = bool(np.linalg.norm(u) <= 1e6 * (1 + np.linalg.norm(self.hist[-1][1])) and _admissible(self.p, u))
+            if ok: return u
             self.c.ninadm += 1                        # an inadmissible accepted state (e.g. u <= 0 with kappa = u^3) is a rejected step
         except (RuntimeError, ValueError, np.linalg.LinAlgError, FloatingPointError): pass
         if rec is not None: del rec[nrec0:]            # training records: accepted steps only
         self.c.nsubfb += 1; u = self.hist[-1][1]; tt = t
-        with np.errstate(all='ignore'):
-            for hh in (h / 16, h / 16, h / 8, h / 4, h / 2):
-                u = self._one_step(u, tt, hh); tt += hh; self.c.nrampsteps += 1
+        rs = getattr(self, '_rs', None); k0 = self.c.nnewton; l0 = dict(self.c.led.counts) if rs is not None else None     # record only (rhem3 RunStats)
+        try:
+            with np.errstate(all='ignore'):
+                for hh in (h / 16, h / 16, h / 8, h / 4, h / 2):
+                    u = self._one_step(u, tt, hh); tt += hh; self.c.nrampsteps += 1
+        finally:
+            if rs is not None:
+                from ...benchmark.run_metrics import counts_delta, _add
+                rs.n_passes_subfb += self.c.nnewton - k0; _add(rs.led_fallback, counts_delta(self.c.led.counts, l0))
         self._fc = {k: v for k, v in self._fc.items() if k in tuple(float(x[0]) for x in self.hist)}
         self.e_prev = None                         # no estimate for the redone step: the next step starts as a first step (estimate at the predictor)
         return u
