@@ -88,7 +88,9 @@ def t_select(a):
     def norm(p):
         return open(p, "rb").read().replace(b"\r\n", b"\n")
     same = {f: norm(os.path.join(out, f)) == norm(os.path.join(a.inputs, g)) for f, g in pairs}
-    js = json.loads(norm(os.path.join(out, "cfg_v2_stageb.json"))) == json.loads(norm(os.path.join(a.inputs, pairs[0][1])))
+    ja = json.loads(norm(os.path.join(out, "cfg_v2_stageb.json")))
+    jb = json.loads(norm(os.path.join(a.inputs, pairs[0][1])))
+    js = {k: v for k, v in ja.items() if k != "_path"} == {k: v for k, v in jb.items() if k != "_path"}   # _path = where the file lies
     # one case at a time (s2_job's unit): TGVk0p2_64 rows only
     case = "TGVk0p2_64"
     rows = [r for r in SR.read_csv(cen) if r["case"] == case]
@@ -101,7 +103,7 @@ def t_select(a):
     got_s = SR.read_csv(os.path.join(out1, "selected_steps.csv"))
     got_p = SR.read_csv(os.path.join(out1, "selected_passes_netoff.csv"))
     check("Q", all(same[f] for f in same if f != "cfg_v2_stageb.json") and js and got_s == ref_s and got_p == ref_p,
-          "all cases: bytes equal %s, derived config equal (json) %s; one case %s: steps %d == %d, passes %d == %d" % (
+          "all cases: bytes equal %s, derived config equal (json, _path aside) %s; one case %s: steps %d == %d, passes %d == %d" % (
               same, js, case, len(got_s), len(ref_s), len(got_p), len(ref_p)))
 
 
