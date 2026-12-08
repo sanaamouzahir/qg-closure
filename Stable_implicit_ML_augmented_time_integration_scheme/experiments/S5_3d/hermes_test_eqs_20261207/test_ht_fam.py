@@ -109,9 +109,10 @@ def unit():
     t2 = HP.all_tasks(2, False)
     c2 = Counter(t[1] for t in t2)
     allok &= ok("T2 job 2 tasks (K refs = HERM self-references, no RK3)",
-                dict(c2) == {"HERM": 152, "N2C": 152, "N2W": 152, "HREF": 16} and
-                sorted(t[2] for t in t2[:16]) == sorted("href:%s:%s" % (c, l) for c in HS.K_IDS for l in ("h", "h2")) and
-                all(t[0] == 0 for t in t2[:16]) and all(t[0] == 1 for t in t2[16:]), "%s; head %s" % (dict(c2), t2[0]))
+                dict(c2) == {"HERM": 133, "N2C": 133, "N2W": 133, "HREF": 14} and
+                sorted(t[2] for t in t2[:14]) == sorted("href:%s:%s" % (c, l) for c in HS.K_IDS_JOB2 for l in ("h", "h2"))
+                and all(t[0] == 0 for t in t2[:14]) and all(t[0] == 1 for t in t2[14:]) and "K0p003" not in HS.K_IDS_JOB2,
+                "%s; head %s (K0p003 held out: KHr fingerprint)" % (dict(c2), t2[0]))
     t1b = HP.all_tasks(1, False)
     allok &= ok("T2 job 1: U refs = HERM self-references at the head, R keeps RK3 (10 legs)",
                 [t[2] for t in t1b[:2]] == ["href:U0:h", "href:U0:h2"] and

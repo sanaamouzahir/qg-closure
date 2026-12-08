@@ -294,7 +294,7 @@ def job_cases(job):
     if job == 1:
         return [("C0", 0), ("U0", 0)] + [(c, 1) for c in R_IDS]
     if job == 2:
-        return [(c, 1) for c in K_IDS]
+        return [(c, 1) for c in K_IDS_JOB2]
     raise KeyError(job)
 
 
@@ -384,3 +384,10 @@ def k_divisible(cid, i, slack=0.05, tol=1e-9):
             return 2.0 / m2
         m2 += 1
     return None
+
+
+# K0p003 (KHr_64) is HELD OUT of job 2 (laptop test 7 Dec): its windowed runs were built by the E31 lane (stock start
+# E31/DS/ref/KHr_64/h4_000000.npy, sha 79ff9fff..., NOT on ORCD scratch), and the ljc rebuild at the warmed start misses
+# the record's f / J f fingerprint by 5.6e-3 (> 1e-12): its f cannot be reproduced exactly here.  HT_K_INCLUDE_KHR=1
+# puts it back (the child would still STOP on the fingerprint unless its stock state is supplied).
+K_IDS_JOB2 = tuple(c for c in K_IDS if c != "K0p003" or os.environ.get("HT_K_INCLUDE_KHR") == "1")

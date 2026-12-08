@@ -91,7 +91,7 @@ def tdir(run, arm, task):
 
 # ------------------------------------------------------------------------------------------------ smoke task list
 SMOKE = {1: [("C0", 4, 0.05), ("U0", 0, 0.1), ("R0p01", 0, 0.05)],
-         2: [("K0p048", 14, 0.1), ("K0p003", 9, 0.3)]}       # first rung of each job: one WITH fallbacks
+         2: [("K0p048", 14, 0.1), ("K0p006", 9, 0.3)]}       # first rung of each job: one WITH fallbacks
 SMOKE_REF_TEND = 0.02
 SMOKE_HREF = {1: ("U0", 20 * 2.0 / 14480), 2: ("K0p048", 20 * 2.0 / 18884)}   # one short href pair: 20 steps of h_ref = 40
 #                                                                   of h_ref / 2 (same end t)
@@ -116,6 +116,8 @@ def smoke_tasks(job):
     if job in SMOKE_HREF and (not ov or os.environ.get("HT_SMOKE_HREF")):
         cid, tend = SMOKE_HREF[job]              # + the finest test rung (N1810 = 4 h_ref) to the same t: the 3rd point
         nl = HS.n_ladder(HS.fam_of(cid))
+        if HS.fam_of(cid) == "K" and os.environ.get("HT_K_START", "window") == "window":
+            tend = 20 * HS.k_rungs(cid)[nl][1]     # the windowed K clock: 20 h_ref = 40 h_ref / 2 = 5 dt_N1810
         fin = "herm:%s:%d" % (cid, nl - 1)
         if any(t[1] == "HERM" and t[2] == fin and t[3] != tend for t in out):
             raise SystemExit("ht_pool: smoke list already runs %s to another end time" % fin)
