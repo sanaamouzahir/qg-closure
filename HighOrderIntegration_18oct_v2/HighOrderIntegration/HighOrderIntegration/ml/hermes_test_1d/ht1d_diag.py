@@ -68,14 +68,14 @@ def tight_piece(eq, u0, t0, h, prev, dt):
         return None, 'FAILED %s: %s' % (type(e).__name__, str(e)[:60])
 
 
-def diag_run(case, N, arm, replace=False):
+def diag_run(case, N, arm, replace=False, piece_stop='D'):
     from HighOrderIntegration.benchmark import protocols as PR
     from HighOrderIntegration.benchmark import refcache as RC
     D, _H, R = HC.hl_modules()
     import hermes_core as CO
     eq, refp = CO.case_eq(case)
     sol = eq._cache[RC.KEY(eq)]
-    s, flags, fire = S.build_scheme(eq, arm, layout=case['layout'])
+    s, flags, fire = S.build_scheme(eq, arm, layout=case['layout'], piece_stop=piece_stop)
     rec = R.HLRecorder('diag').attach(s)
     plog = S.PassLog('diag', arm).attach(s, rec)
     T = float(eq.T); dt = T / int(N)

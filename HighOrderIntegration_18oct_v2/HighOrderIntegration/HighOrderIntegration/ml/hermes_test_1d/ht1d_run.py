@@ -112,12 +112,12 @@ def run_dir(run, arm, case_id, N):
     return os.path.join(run, 'runs', arm, case_id, 'Nt%05d' % int(N))
 
 
-def plan_rows(run, smoke=False):
+def plan_rows(run, smoke=False, arms=None):
     from ht1d_scheme import ARMS
     rows = []
     for c in cases(smoke):
         for N in c['ladder']:
-            for arm in ARMS:
+            for arm in (arms or ARMS):
                 rows.append(dict(arm=arm, case_id=c['case_id'], family=c['family'], M=c['M'], T=c['T'], N=int(N), dt=c['T'] / int(N),
                                  layout=c['layout'], rung_source=('stored' if int(N) in c['stored_rungs'] else 'fill_in'),
                                  campaign_cell=c['campaign_cell'], case_words=HCASE.case_words(c),
@@ -129,7 +129,7 @@ PLAN_COLS = ('arm', 'case_id', 'family', 'M', 'T', 'N', 'dt', 'layout', 'rung_so
 
 
 def do_plan(a):
-    rows = plan_rows(a.run, a.smoke)
+    rows = plan_rows(a.run, a.smoke, a.arms)
     wcsv(os.path.join(a.run, 'plan.csv'), PLAN_COLS, rows)
     wjson(os.path.join(a.run, 'cases.json'), cases(a.smoke))
     from ht1d_scheme import ARMS
@@ -159,9 +159,13 @@ def ref_task(t):
         if not os.path.isfile(p) and t.get('ref_src'):
             sp = os.path.join(t['ref_src'], os.path.basename(p))
             if os.path.isfile(sp):
+                s_src = _sha(sp)                 # the source is only read; the copy must be byte-identical
                 shutil.copyfile(sp, p + '.tmp%d' % os.getpid())
+                s_dst = _sha(p + '.tmp%d' % os.getpid())
+                if s_dst != s_src:
+                    raise RuntimeError('reference copy differs from its source: %s %s vs %s' % (sp, s_src, s_dst))
                 os.replace(p + '.tmp%d' % os.getpid(), p)
-                how = 'copied from %s' % sp
+                how = 'copied from %s (file sha256 %s, verified)' % (sp, s_src)
         if not os.path.isfile(p):
             _p, how = RC.build(eq)
         m = RC.install(eq)          # the meta check (spec, n, T, rtol, atol, u0 sha256)
@@ -294,7 +298,7 @@ def charged_keys(a):
     """{(family, M): set of ledger keys the DONE runs charged (kept + bookkeeping; feature builds and nn[...] excluded)}"""
     from HighOrderIntegration.benchmark import ledger as LG
     out = {}
-    for t in tasks_of(argparse.Namespace(arms=None, families=None, smoke=a.smoke, run=a.run, capture=0)):
+    for t in tasks_of(argparse.Namespace(arms=a.arms, families=None, smoke=a.smoke, run=a.run, capture=0)):
         mp = os.path.join(t['dir'], 'ht_meta.json')
         if not os.path.isfile(mp):
             continue
@@ -426,7 +430,7 @@ def _led_list(d):
     return sorted([[str(c), str(k), int(n)] for (c, k), n in d.items()])
 
 
-def run_one(case, N, arm, out_dir, capture=0, write=True, stamp=None, zero=False):
+def run_one(case, N, arm, out_dir, capture=0, write=True, stamp=None, zero=False, piece_stop='D'):
     """one run of an arm with every record -> (meta, row, checks, s, rec, plog, fire). The reference comes from HOI_REF_DIR
     (hermes_core.case_eq: runs never build)."""
     import numpy as np
@@ -436,7 +440,7 @@ def run_one(case, N, arm, out_dir, capture=0, write=True, stamp=None, zero=False
     D, _HC, R = HCASE.hl_modules()
     import hermes_core as CO
     eq, refp = CO.case_eq(case)
-    s, flags, fire = S.build_scheme(eq, arm, layout=case['layout'], capture=capture, zero=zero)
+    s, flags, fire = S.build_scheme(eq, arm, layout=case['layout'], capture=capture, zero=zero, piece_stop=piece_stop)
     rid = ('%s_N%d_locked' % (case['case_id'], int(N))) if arm == 'HERM' else ('%s_N%d_%s' % (case['case_id'], int(N), arm))
     rec = R.HLRecorder(rid).attach(s)                  # hl_driver.run_one's recorder, attached first (as there)
     plog = S.PassLog(rid, arm).attach(s, rec)
@@ -502,6 +506,7 @@ def run_one(case, N, arm, out_dir, capture=0, write=True, stamp=None, zero=False
                               counters=dict(s.ht_cnt, fires_full=s.ht_cnt['fires'], fires_total=s.ht_cnt['fires'] + s.ht_pcnt['fires_piece'], **s.ht_pcnt),
                               pieces_fire=('yes: the ALT gate on every fallback piece pass (the piece own pass index and rate |d_k| / |d_(k-1)|), '
                                            'd_(k-1) per piece solve; the piece stop / rate rules are the solver own rules (declared)'),
+                              piece_stop_reads=S.PIECE_STOPS[piece_stop], piece_stop_rule=piece_stop,
                               s5_pins=sc, s5_root=S.s5_root()))
     if write:
         os.makedirs(out_dir, exist_ok=True)
@@ -526,7 +531,7 @@ def run_task(t):
     try:
         set_env(t['run'])
         os.environ['HOI_REF_NOBUILD'] = '1'
-        hl, _row, checks, *_ = run_one(t['case'], t['N'], t['arm'], d, capture=t.get('capture', 0))
+        hl, _row, checks, *_ = run_one(t['case'], t['N'], t['arm'], d, capture=t.get('capture', 0), piece_stop=t.get('piece_stop', 'D'))
         bad = hl['checks_failed']
         with open(os.path.join(d, 'DONE'), 'w') as fh:
             fh.write('%s %s wall %.3f s status %s checks_failed %d\n' % (time.strftime('%Y-%m-%dT%H:%M:%S'), socket.gethostname(),
@@ -551,7 +556,7 @@ def tasks_of(a):
             for arm in arms:
                 d = run_dir(a.run, arm, c['case_id'], N)
                 out.append(dict(name='%s %s N %d' % (arm, c['case_id'], N), run=a.run, case=c, N=int(N), arm=arm, dir=d,
-                                capture=a.capture, w=c['M'] * int(N) * (4 if c['family'] == 'F5' else 1)))
+                                capture=a.capture, piece_stop=getattr(a, 'piece_stop', 'D'), w=c['M'] * int(N) * (4 if c['family'] == 'F5' else 1)))
     out.sort(key=lambda t: -t['w'])          # longest first
     return out
 
@@ -630,7 +635,7 @@ def do_report(a):
     import hermes_core as CO
     rows, ngv = [], 0
     tables = {}
-    for t in tasks_of(argparse.Namespace(arms=None, families=None, smoke=a.smoke, run=a.run, capture=0)):
+    for t in tasks_of(argparse.Namespace(arms=a.arms, families=None, smoke=a.smoke, run=a.run, capture=0)):
         d = t['dir']
         mp = os.path.join(d, 'ht_meta.json')
         c = t['case']
@@ -711,6 +716,8 @@ def main(argv=None):
     ap.add_argument('--price-src', default=None)
     ap.add_argument('--arms', nargs='*', default=None)
     ap.add_argument('--families', nargs='*', default=None)
+    ap.add_argument('--piece-stop', choices=('D', 'd', 'V'), default='D',
+                    help="HERMES fallback pieces: 'D' = a fired pass's stop test reads D = d + c (ruling 8 Dec, default); 'd' = the 7 Dec rule")
     ap.add_argument('--capture', type=int, default=0, help='HERMES runs: keep the first K fires (d_k, d_(k-1), c) in fires_captured.npz')
     a = ap.parse_args(argv)
     a.run = os.path.abspath(a.run)

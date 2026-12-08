@@ -8,6 +8,9 @@
 #              (sha256 of ht_n2.py, b1_n2c.py, b1_n2.py, b1_rec.py checked against the pins, here and in python)
 #     NWORKERS worker processes (one single-threaded run each)
 #     smoke    (optional) one rung per family x 3 arms (15 runs) instead of the 846
+#     hermes-only (optional, after smoke if both) ONLY the two HERMES arms (coupled, uncoupled) into this NEW RUN; the references are
+#              copied from HT1D_REF_SRC (required: the old RUN's references folder, read only; each copy sha256-verified against its
+#              source); nothing is written outside RUN.  The piece stop rule: HT1D_PIECE_STOP (default D = ruling 8 Dec; d = 7 Dec rule)
 #     PHASE    (optional) any of plan refs degen ftime run prices report (default: all of them, in that order)
 # CODE: git only.  The repo = the git clone holding this script (HT1D_REPO overrides); this script must equal its blob at COMMIT.
 # The run package = every file of the HighOrderIntegration package from its GIT BLOB at COMMIT (+ the pinned 30 Oct rhem2 / rhem3
@@ -20,6 +23,7 @@ die() { echo "ht1d_launch ERROR: $*" >&2; exit 2; }
 [ $# -ge 4 ] || die "usage: bash ht1d_launch.sh RUN COMMIT S5_ROOT NWORKERS [smoke] [PHASE ...]"
 RUN="$1"; COMMIT="$2"; S5="$3"; NW="$4"; shift 4
 SMOKE=""; if [ "${1:-}" = "smoke" ]; then SMOKE="--smoke"; shift; fi
+HONLY=""; if [ "${1:-}" = "hermes-only" ]; then HONLY=1; shift; fi
 PHASES=("$@"); [ ${#PHASES[@]} -gt 0 ] || PHASES=(plan refs degen ftime run prices report)
 REL=HighOrderIntegration_18oct_v2/HighOrderIntegration/HighOrderIntegration/ml/hermes_test_1d
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -70,8 +74,17 @@ ENVV=(HOME="$HOME" PATH=/usr/bin:/bin TMPDIR="$RUN/tmp" PYTHONPATH="$RUN/pkg/pkg
 EXTRA=()
 [ -n "${HT1D_REF_SRC:-}" ] && EXTRA+=(--ref-src "$HT1D_REF_SRC")
 [ -n "${HT1D_PRICE_SRC:-}" ] && EXTRA+=(--price-src "$HT1D_PRICE_SRC")
+PSTOP="${HT1D_PIECE_STOP:-D}"; case "$PSTOP" in D|d|V) ;; *) die "HT1D_PIECE_STOP must be D, d or V: $PSTOP";; esac
+EXTRA+=(--piece-stop "$PSTOP")
+if [ -n "$HONLY" ]; then
+  [ -n "${HT1D_REF_SRC:-}" ] || die "hermes-only needs HT1D_REF_SRC (the old RUN's references folder)"
+  [ -d "$HT1D_REF_SRC" ] || die "no folder $HT1D_REF_SRC"
+  OLDRUN="$(readlink -m "$(dirname "$HT1D_REF_SRC")")"
+  case "$(readlink -m "$RUN")/" in "$OLDRUN"/*) die "RUN must be a NEW folder outside the old RUN $OLDRUN: $RUN";; esac
+  EXTRA+=(--arms N2C N2W)
+fi
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-echo "ht1d_launch: RUN $RUN commit $FULL manifest $MSHA S5 $S5 workers $NW ${SMOKE:-full} phases ${PHASES[*]} on $(hostname)" | tee -a "$RUN/log/launch_$STAMP.txt"
+echo "ht1d_launch: RUN $RUN commit $FULL manifest $MSHA S5 $S5 workers $NW ${SMOKE:-full}${HONLY:+ hermes-only} piece_stop $PSTOP phases ${PHASES[*]} on $(hostname)" | tee -a "$RUN/log/launch_$STAMP.txt"
 cd "$CODE" || die "cd $CODE"
 RC=0
 for ph in "${PHASES[@]}"; do

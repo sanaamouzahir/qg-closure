@@ -16,6 +16,7 @@ the two checkpoints); run under `env -i` with single-threaded BLAS.  Writes only
  5  F10 builds, is Lexact (hermes_cases.check_cases), its reference (Radau IIA rtol 1e-12) builds at M 256
  7  HERMES fires IN PIECES (ruling 7 Dec evening) on a real fallback run (F8 M 256 N 16, 13 fallbacks), the gate rule on piece rows
  8  zero corrector (c = 0 through the same piece-fire path, the gate evaluated) == HERM bit for bit on runs with fallbacks
+ 9  piece stop rule of 8 Dec (fired passes tested on D): Fisher-KPP M 256 N 40 coupled, old vs new rule, vs the exact-exit 8.88e-8
  6  one short real run per family per arm (M 256 (F8: 256), N 16) finishes with every record and every Section-10 check"""
 import argparse
 import filecmp
@@ -246,6 +247,34 @@ def t8(out):
             % (len(same), st, fz, cnt, hz['steps_fell_back'], nfire, sz.ht_pcnt['piece_gate_evals'], ok_led, sorted(diff.items())))
 
 
+def t9(out):
+    """the piece stop rule of 8 Dec (a fired pass's test reads D = d + c) on Fisher-KPP M 256, native N 4 (T = 5: N 40), coupled:
+    the iteration error left at fired piece exits, and the error at t = 1 against the exact-exit value 8.88e-8 (PLAN section 16)"""
+    import ht1d_diag as DG
+    c = case('F7_fisher_kpp_T5__M256')
+    ensure_ref(c)
+    N = HC.n_at(c, 4)
+    res = {}
+    for ps in ('d', 'D', 'V'):
+        d = DG.diag_run(c, N, 'N2C', replace=False, piece_stop=ps)
+        sm = DG.summarise(d)
+        t1 = [r for r in d['traj'] if abs(r['t'] - 1.0) < 1e-9][0]
+        res[ps] = dict(err_t1=t1['err'] / t1['refn'], exit_fired=sm['exit_fired'], iter_fired=sm['iter_mean_exit_fired'],
+                       iter_plain=sm['iter_mean_exit_plain'], fires=sm['fires_piece'], passes=sm['passes'])
+    ex = 8.878e-08
+    o, n = res['d'], res['D']
+    v = res['V']
+    ok = n['iter_fired'] < o['iter_fired'] and abs(n['err_t1'] - ex) < abs(o['err_t1'] - ex)      # the approved rule moves toward the exact value
+
+    rep('9 piece stop reads D on fired passes (Fisher-KPP M256 N%d, coupled)' % N, ok,
+        "old rule 'd': err(t=1) %.3e, %d fired exits with iteration error %.2e (plain exits %.2e), %d piece fires, %d passes; "
+        "new rule 'D': err(t=1) %.3e, %d fired exits with iteration error %s (plain exits %.2e), %d piece fires, %d passes; exact-exit value %.3e"
+        "; variant 'V' (fired passes never stop, not approved): err(t=1) %.3e, %d fired exits, plain-exit iteration error %.2e, %d piece fires, %d passes"
+        % (o['err_t1'], o['exit_fired'], o['iter_fired'], o['iter_plain'], o['fires'], o['passes'], n['err_t1'], n['exit_fired'],
+           ('%.2e' % n['iter_fired']) if n['exit_fired'] else 'n/a', n['iter_plain'], n['fires'], n['passes'], ex,
+           v['err_t1'], v['exit_fired'], v['iter_plain'], v['fires'], v['passes']))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', required=True)
@@ -256,7 +285,7 @@ def main(argv=None):
     os.environ['HOI_REF_DIR'] = os.path.join(out, 'references')
     os.makedirs(os.environ['HOI_REF_DIR'], exist_ok=True)
     print('S5 pins:', S.check_s5(), flush=True)
-    for i, fn in ((1, t1), (2, t2), (3, t3), (4, t4), (5, t5), (6, t6), (7, t7), (8, t8)):
+    for i, fn in ((1, t1), (2, t2), (3, t3), (4, t4), (5, t5), (6, t6), (7, t7), (8, t8), (9, t9)):
         if a.only and i not in a.only:
             continue
         t0 = time.time()

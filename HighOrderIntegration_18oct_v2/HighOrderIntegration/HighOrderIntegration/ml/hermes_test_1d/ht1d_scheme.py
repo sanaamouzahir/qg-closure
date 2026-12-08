@@ -55,6 +55,10 @@ DECLARED_DIFF = ("DECLARED (accepted by Sanaa, 7 Dec): the 1-D stop / rate rules
                  "secant q_gate), not the 3-D test's 'stop reads D, rate q_d'")
 P0_FLAG = 'P0 (grid-mean removal of c) kept as trained: it removes the grid mean of c also for 1-D equations that are not conservative'
 NET_NAME = 'n2'           # ledger key nn[n2] (the 3-D test's key)
+PIECE_STOPS = {'D': 'D on fired passes (ruling 8 Dec): a fallback-piece pass on which the network fired is tested on D = d + c '
+                    '(min(1, |D_k| / |d_(k-1)|) |D_k| <= tol nu); passes with no fire unchanged',
+               'd': 'd on every pass (7 Dec rule, job 32207181): the piece test reads the plain d_k even when the pass applied d_k + c_k',
+               'V': 'VARIANT, not approved (measured for the 8 Dec reply): a fired piece pass never stops; the next (plain) pass verifies'}
 
 
 # ------------------------------------------------------------------------------------------------ S5 modules
@@ -187,8 +191,17 @@ def make_class():
         with ONE insertion before `u = u + du`: in a fallback piece (self._in_fb; the start ramp stays plain) on a Picard pass,
         du = self._ht_piece_fire(...) (d_k, or d_k + c_k when the ALT gate opens on the piece's own pass index and rate).
         The piece's stop / rate rules are unchanged (the solver's own: rate = |d_k| / |d_(k-1)|, stop min(1, rate) |d_k| <= tol nu;
-        declared). d_(k-1) = the previous plain d of the SAME piece solve (one attempt = one call)."""
-        def _ht_piece_init(self, fire):
+        declared). d_(k-1) = the previous plain d of the SAME piece solve (one attempt = one call).
+        RULE VERSION piece_stop (ruling 8 Dec, Sanaa): 'D' (default) = on a pass where the network FIRED, the piece stop test reads the
+        corrected update D = d + c: min(1, |D_k| / |d_(k-1)|) |D_k| <= tol nu (the previous pass never fired, by ALT, so its applied
+        update is d_(k-1)); a pass with no fire is exactly as before, and the carried norm stays |d_k|. 'd' = the 7 Dec rule (the
+        test reads the plain d_k on every pass), kept for reproducing the first full run (job 32207181). The extra norm is a
+        stop-test norm (bookkeeping): not charged."""
+        def _ht_piece_init(self, fire, piece_stop='D'):
+            if piece_stop not in PIECE_STOPS:
+                raise ValueError('ht1d: piece_stop %r not in %s' % (piece_stop, sorted(PIECE_STOPS)))
+            self._ht_piece_stop = piece_stop
+            self.hl_tags['piece_stop_reads'] = PIECE_STOPS[piece_stop]
             self._ht_fire = fire
             self._ht_pc = None
             self._ht_npiece = 0
@@ -291,10 +304,20 @@ def make_class():
                     nd = np.linalg.norm(du); rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0; _V('norm', u.size)
                     stalls = stalls + 1 if (nd_prev > 0 and nd > 0.9 * nd_prev) else 0
                     if stalls >= 3: raise RuntimeError('start: Newton stalled')
-                if mode == 'picard' and self._in_fb: du = self._ht_piece_fire(it, du, rate, nd, h)     # ht1d INSERTION (the only one)
+                nd_s, rate_s = nd, rate                                                               # ht1d: the stop test's norm / rate
+                if mode == 'picard' and self._in_fb:                                                  # ht1d INSERTION 1: the fire
+                    du = self._ht_piece_fire(it, du, rate, nd, h)
+                    if self._ht_piece_stop == 'D' and self._ht_pc['last'] == it:                     # ht1d INSERTION 2 (ruling 8 Dec):
+                        nd_s = np.linalg.norm(du); rate_s = nd_s / nd_prev if it > 0 and nd_prev > 0 else 1.0   # a fired pass's test reads D = d + c
+                        pst = getattr(rr, '_pstack', None) if rr is not None else None                # the campaign recorder's piece row of this pass
+                        if pst and pst[-1].get('rows'):                                               # records what the stop test read (|D|, its
+                            pst[-1]['rows'][-1].update(norm_d=float(nd_s), q=min(1.0, float(rate_s)),  # rate, the accept value), so the lock
+                                                       F_q_norm_d=min(1.0, float(rate_s)) * float(nd_s))   # check tests the rule actually applied
+                    elif self._ht_piece_stop == 'V' and self._ht_pc['last'] == it:                   # variant V (NOT approved; measured only):
+                        nd_s, rate_s = math.inf, 1.0                                                  # never stop on a fired pass (the next plain pass verifies)
                 u = u + du; _V('axpy', u.size); _V('vop', u.size)
                 if not np.all(np.isfinite(u)): raise RuntimeError('start corrections diverged')
-                if min(1.0, rate) * nd <= tol * nu:
+                if min(1.0, rate_s) * nd_s <= tol * nu:                                               # = the original test when no fire
                     if rr is not None: rr.ramp_end(u)
                     return u
                 if want_refresh: refreshed += 1; self.c.nLrefresh += 1; S[0] = setup(self._L(u)); want_refresh = False
@@ -304,13 +327,13 @@ def make_class():
     class HermZeroPieces(PieceFire):
         """TEST ONLY: plain HERM (net=False, the full steps untouched) with the piece fire path and a ZERO corrector (c = 0, the
         gate evaluated, the fire called and charged): its states / records must equal HERM's bit for bit"""
-        def __init__(self, problem, flags, fire, **kw):
+        def __init__(self, problem, flags, fire, piece_stop='D', **kw):
             H.RHEM3HermLocked.__init__(self, problem, flags=flags, net=False, **kw)
-            self._ht_piece_init(fire)
+            self._ht_piece_init(fire, piece_stop)
 
     class HermesALT(PieceFire):
         """hermLOCKED HERMES mode with the stage-1c N2 fire and the ALT gate (module docstring)"""
-        def __init__(self, problem, flags, fire, **kw):
+        def __init__(self, problem, flags, fire, piece_stop='D', **kw):
             name = H.HERMES_OPTS['pass_net']
             o1, o2 = R3._is_nn2_model, R3._nn2_load
             R3._is_nn2_model = lambda n: n == name
@@ -321,7 +344,7 @@ def make_class():
                 R3._is_nn2_model, R3._nn2_load = o1, o2
             if not (self._nn2_pass and self._ml_pass[0] is fire and not self._v3_pass and self._crate_rule and self._pass_rules):
                 raise RuntimeError('ht1d HERMES: the scheme did not take the NN2 pass branch under corrected_rate')
-            self._ht_piece_init(fire)
+            self._ht_piece_init(fire, piece_stop)
             self._gate = AltGate(GATE, self)
             self.opts['pass_gate'] = GATE
             self.opts['pass_net'] = fire.tag
@@ -388,7 +411,7 @@ def make_class():
 _CLS = {}
 
 
-def build_scheme(eq, arm, layout=None, capture=0, zero=False):
+def build_scheme(eq, arm, layout=None, capture=0, zero=False, piece_stop='D'):
     """(scheme, flags, fire or None) of an arm; layout: the case's network view ('d1' | 'd1_p0slot')"""
     D, _HC, _R = HCASE.hl_modules()
     if arm == 'HERM' and not zero:
@@ -403,11 +426,11 @@ def build_scheme(eq, arm, layout=None, capture=0, zero=False):
     flags = dict(H.FLAGS_LOCKED, piece_tol=False, budget=19)       # = hl_driver.build_scheme('on', piece_tol=False, budget=19)
     if zero:            # TEST ONLY: HERM + the piece fire path with c = 0
         fire = ZeroFire(layout or 'd1')
-        s = _CLS['c']['zero'](eq, flags=dict(flags), fire=fire, backend=PR.BACKEND)
+        s = _CLS['c']['zero'](eq, flags=dict(flags), fire=fire, piece_stop=piece_stop, backend=PR.BACKEND)
         return s, dict(s.hl_flags), fire
     P, path, sha = load_params(arm)
     fire = N2Fire(arm, P, layout or HCASE.layout_of(getattr(eq, 'family', '')), path, sha, capture=capture)
-    s = _CLS['c']['hermes'](eq, flags=dict(flags), fire=fire, backend=PR.BACKEND)
+    s = _CLS['c']['hermes'](eq, flags=dict(flags), fire=fire, piece_stop=piece_stop, backend=PR.BACKEND)
     return s, dict(s.hl_flags), fire
 
 
