@@ -1,0 +1,20 @@
+{
+ "_doc": "stage-2 case json (s2_records.load_cases). The lead adds one entry per case once its ladder is fixed. ladder = the NEW N only (present ladders are refused). ladder_status stays 'proposed, not confirmed by Sanaa' until she confirms. d = 2: config = the probe RUN's tg2-style config, probe_run = that RUN (built cases / references, read only); d = 3: config = the bn_config-style json holding the case's roots; census_from = the probe's twin-run root (<root>/herm_lock6/<case>/N<NNNN>/plain, bn_herm schema) or null to march here. d = 1: base = the b1_cases.ROWS key, kw_change, family (F4RD for the case without transport), grids. ALL VALUES BELOW ARE PLACEHOLDERS.",
+ "cases": [
+  {"case": "TG2k0p2_64", "dim": 2, "grid": "64x64 (x5 slab)", "law": "kappa0 T^3", "coef": 0.2, "matched_to": null,
+   "role": "train", "ladder": [112, 102], "ladder_status": "proposed, not confirmed by Sanaa",
+   "config": "/orcd/scratch/orcd/010/sanaamz/herm_step_probe/<part>_<n>/tg2_config_run.json",
+   "probe_run": "/orcd/scratch/orcd/010/sanaamz/herm_step_probe/<part>_<n>",
+   "census_from": "/orcd/scratch/orcd/010/sanaamz/herm_step_probe/<part>_<n>/runs"},
+  {"case": "TGVcst_m0p2_64", "dim": 3, "grid": "64^3", "law": "constant", "coef": 0.0, "matched_to": 0.2,
+   "role": "train", "ladder": [123, 130, 138], "ladder_status": "proposed, not confirmed by Sanaa",
+   "config": "/orcd/scratch/orcd/010/sanaamz/herm_step_probe/<part>_<n>/bn_config_newlaws.json",
+   "census_from": "/orcd/scratch/orcd/010/sanaamz/herm_step_probe/<part>_<n>/runs"},
+  {"case": "F3_sindecay_n0_k0p075", "dim": 1, "grid": "512, 1024, 2048", "law": "kappa0 u^n", "coef": 0.075,
+   "role": "train", "ladder": [12, 16, 24, 32, 48], "ladder_status": "proposed, not confirmed by Sanaa",
+   "base": "F3_sindecay_n0", "kw_change": {"kappa0": 0.075}, "grids": [512, 1024, 2048]},
+  {"case": "RD_two_front_n1", "dim": 1, "grid": "512, 1024, 2048", "law": "kappa0 u^n", "coef": 0.05,
+   "role": "train", "ladder": [48, 64, 80, 96], "ladder_status": "proposed, not confirmed by Sanaa",
+   "base": "F4_two_front", "family": "F4RD", "kw_change": {"transport": false}, "grids": [512, 1024, 2048]}
+ ]
+}
