@@ -217,7 +217,7 @@ def main(argv=None):
     pk = (row.get("peak_memory") or {})
     meta = dict(case=a.tag or a.case, run_label=a.case, dim=a.dim, law=a.law, law_words=LW.law_words(a.law, a.coef),
                 k_law=(LW.k_law_str(a.law, a.coef) if a.law != "orig" else "case JSON"), coefficient=a.coef,
-                law_state={k: v for k, v in LW.STATE.items()}, grid=("64x64 (x5 slab)" if a.dim == 2 else "64^3"),
+                law_state={k: v for k, v in LW.STATE.items()}, grid=(("%sx%s (x5 slab)" % ((a.case.rsplit("_", 1)[-1],) * 2)) if a.dim == 2 else "64^3"),
                 N=int(a.N), dt=rec_dt, span=a.span, T=row.get("T"), t0=meas.get("t0"), h_rk3=meas.get("h_rk3"),
                 CFL=meas.get("CFL"), CFL_definition=meas.get("CFL_definition"), D=meas.get("D"),
                 D_definition=meas.get("D_definition"), rho_Lcond=meas.get("rho_Lcond_value"), exit_rule="ON",

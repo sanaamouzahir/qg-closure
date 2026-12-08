@@ -20,6 +20,7 @@ def level_of(label):
 
 
 def src_dir(root, dim, label, N):
+    label = label.replace("_256", "_64")
     if dim == 3:
         base = os.path.join(root, "aprime3d", label)
     else:
