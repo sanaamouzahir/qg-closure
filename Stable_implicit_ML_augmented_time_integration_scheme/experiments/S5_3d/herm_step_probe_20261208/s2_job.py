@@ -539,8 +539,9 @@ def index(c, run, cfg):
     chk = rjson(os.path.join(p["data"], "checks_stageB.json"), {}) or {}
     pc = merge_pieces(c, p["data"])
     return rc == 0 and bool(chk.get("ok")), dict(rc=rc, n_records=chk.get("n_records"), C8_ok=chk.get("C8_ok"),
-                                                 C8_note="C8 compares the GENERATED records per (split, class) with the stage-1 quota: F3 extras push cells above, "
-                                                         "the pre-generation cap pulls capped cases below; a report, never a gate",
+                                                 C8_note="C8 = the generated records per (split, class) vs the stage-1 quota; it counts the "
+                                                         "generated set only (report only, never a gate; see C8_cells_off "
+                                                         "in checks_stageB.json for the direction of each cell)",
                                                  C9=chk.get("C9_excluded_present"), C10=chk.get("C10"),
                                                  unlabelled_cells_over_5pct=chk.get("unlabelled_cells_over_5pct"),
                                                  pieces=pc)
