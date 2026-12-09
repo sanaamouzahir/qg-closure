@@ -75,6 +75,9 @@ $PY -B $K/sp_v2_job.py all --run $RUN --code-root $S5_CODE_ROOT --jobs $SP_V2_JO
 J=$!; CH="$CH $J"
 wait $J; rc=$?
 echo "== sp_tg_job rc $rc $(date)"
+$PY -B $K/sp_end_check.py v2 --run $RUN --jobs $SP_V2_JOBS > $RUN/log/end_check_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.log 2>&1; ec=$?
+tail -1 $RUN/log/end_check_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.log
+[ $rc = 0 ] && [ $ec != 0 ] && rc=7
 for p in $CH; do [ "$p" = "$J" ] && continue; echo "== waiting for the extra command (pid $p)"; wait $p; echo "== extra rc $? $(date)"; done
 kill $MONP 2>/dev/null
 echo "== sp_v2 END $(date): rc $rc ($RUN/LEVELS.csv, $RUN/levels/, $RUN/LADDERS.csv, $RUN/search/, $RUN/probe_rows.csv)"

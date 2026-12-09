@@ -202,6 +202,9 @@ class JobV2(SJ.Job):
     def probe_run(self, c, N, leg, coef=None):
         mk = self.marker(c["id"], N)
         r = SJ.rjson(mk)
+        if r is not None and r.get("status") != "ok":
+            SJ.wjson("%s.failed_%d.json" % (mk[:-5], int(time.time())), r)
+            r = None
         if r is None:
             lab = self.accepted[c["id"]]["label"]
             out_root = self.p("runs", c["id"])

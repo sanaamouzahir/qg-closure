@@ -272,7 +272,7 @@ def march_tasks(c, run, cfg):
         T.append(dict(tid=tid, case=c, log=os.path.join(p["log"], tid + ".log"),
                       cmd=lambda mf, a=args: child_cmd(c, os.path.join(HERE, "sp_tg_run.py"), *a),
                       env=lambda mf, tid=tid, d=d: dict(child_env(c, run, tid, mf, cfg), BN_KHK_FRESH_DIR=d),
-                      done=lambda d=d: os.path.isfile(os.path.join(d, "meta.json"))))
+                      done=lambda d=d: (rjson(os.path.join(d, "meta.json"), {}) or {}).get("status") == "ok"))
     return T
 
 

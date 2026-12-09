@@ -86,5 +86,8 @@ else
 fi
 $PY -B $H/s2_job.py all --cases $RUN/cases_s2.json --run $RUN >> $RUN/log/s2_job.log 2>&1 &
 CH=$!; wait $CH; rc=$?
-echo "== s2 END $(date): rc $rc ($RUN/s2_status.json, $RUN/<case>/s2/)"
+$PY -B $H/sp_end_check.py s2 --run $RUN --cases $RUN/cases_s2.json > $RUN/log/end_check_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.log 2>&1; ec=$?
+tail -1 $RUN/log/end_check_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.log
+[ $rc = 0 ] && [ $ec != 0 ] && rc=7
+echo "== s2 END $(date): rc $rc, end check rc $ec ($RUN/s2_status.json, $RUN/<case>/s2/)"
 exit $rc
