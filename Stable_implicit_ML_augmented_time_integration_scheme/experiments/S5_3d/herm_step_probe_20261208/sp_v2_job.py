@@ -297,6 +297,17 @@ class JobV2(SJ.Job):
         SJ.wjson(self.p("search", c["id"] + ".json"), out)
         say("%s ladder %s keep %s D_max %s" % (c["id"], lad["N"], out["keep"]["ok"], out["D_at_largest_step"]))
 
+    def level_state(self):
+        lv = [SJ.rjson(self.p("levels", c["id"] + ".json"), {}) or {} for c in self.cases]
+        mech = [c["id"] for c, x in zip(self.cases, lv) if x.get("status") == "STOP"
+                and any(w in str(x.get("why", "")) for w in MECH_STOP)]
+        acc = [c["id"] for c, x in zip(self.cases, lv) if x.get("status") == "accepted"]
+        return mech, acc
+
+    def levels_unfinished(self):
+        mech, acc = self.level_state()
+        return bool(mech) or not acc
+
     def probe(self):
         name, cb = PL.card_bytes()
         if cb is None:
@@ -326,10 +337,7 @@ class JobV2(SJ.Job):
         [x.join() for x in th]
         SJ.wjson(self.p("done", "pool_log.json"), self.pool.log_rows)
         self.ladders_csv()
-        lv = [SJ.rjson(self.p("levels", c["id"] + ".json"), {}) or {} for c in self.cases]
-        mech = [c["id"] for c, x in zip(self.cases, lv) if x.get("status") == "STOP"
-                and any(w in str(x.get("why", "")) for w in MECH_STOP)]
-        acc = [c["id"] for c, x in zip(self.cases, lv) if x.get("status") == "accepted"]
+        mech, acc = self.level_state()
         if mech or not acc:
             say("probe: rc 5 (mechanical STOP %s; accepted %d of %d): a failure never ends as success"
                 % (mech, len(acc), len(self.cases)))
@@ -386,8 +394,14 @@ def main(argv=None):
         return 0
     for ph in (("stage", "probe", "rows") if a.cmd == "all" else (a.cmd,)):
         if (SJ.rjson(job.p("done", ph + ".json"), {}) or {}).get("ok") and ph != "rows":
-            say("%s: done (marker), skipped" % ph)
-            continue
+            if ph == "probe" and job.levels_unfinished():
+                say("probe: marker says done but levels are mechanical STOP / none accepted: phase rerun "
+                    "(old marker kept as done/probe_marker_superseded_<t>.json)")
+                SJ.wjson(job.p("done", "probe_marker_superseded_%d.json" % int(time.time())),
+                         SJ.rjson(job.p("done", ph + ".json"), {}))
+            else:
+                say("%s: done (marker), skipped" % ph)
+                continue
         t0 = time.time()
         r = getattr(job, ph)()
         SJ.wjson(job.p("done", ph + ".json"), dict(ok=r == 0, rc=r, wall_s=time.time() - t0, jobs=jobs,
