@@ -1,5 +1,5 @@
 {
- "_doc": "stage-2 case json (s2_records.load_cases; record_path_version 'spec-v1, 8 Dec' by default). The lead adds one entry per case once its ladder is fixed. ladder = the NEW N only (a present law's present ladder is refused). ladder_status stays 'proposed, not confirmed by Sanaa' until she confirms. d = 2 / 3: config = the census config (2-D tg2_config.json or the 256 run's tg2_config_run.json; 3-D bn_config_v2.json); run_label = the census label the case runs under (a new-law case: its matched kappa0 T^3 label, sp_tg_cases); solver_law orig | t3 | const | rho + solver_coef (sp_tg_law); chain tg2 | tg256 (2-D); roots (default sp_tg_cases.roots(dim, matched_to or coef)); census_from = the probe's twin-run out_root (<root>/herm_lock6/<label>/N<NNNN>/plain) or absent to march here; quota_scale (default: F6 rule); piece_quota (default none = every pick, 1-D's rule). d = 1: base = the b1_cases.ROWS key, kw_change, family (F4RD for the case without transport), grids. ALL VALUES BELOW ARE PLACEHOLDERS.",
+ "_doc": "stage-2 case json (s2_records.load_cases; record_path_version 'spec-v1, 8 Dec' by default). The lead adds one entry per case once its ladder is fixed. ladder = the NEW N only (a present law's present ladder is refused). ladder_status stays 'proposed, not confirmed by Sanaa' until she confirms. d = 2 / 3: config = the census config (2-D tg2_config.json or the 256 run's tg2_config_run.json; 3-D bn_config_v2.json); run_label = the census label the case runs under (a new-law case: its matched kappa0 T^3 label, sp_tg_cases); solver_law orig | t3 | const | rho + solver_coef (sp_tg_law); chain tg2 | tg256 (2-D); roots (default sp_tg_cases.roots(dim, matched_to or coef)); census_from = the probe's twin-run out_root (<root>/herm_lock6/<label>/N<NNNN>/plain) or absent to march here; quota_scale (default: F6 rule); record_cap (spec v2 5: default 650; 325 for the five new 3-D cases; no piece records in any dimension). d = 1: base = the b1_cases.ROWS key, kw_change, family (F4RD for the case without transport), grids. ALL VALUES BELOW ARE PLACEHOLDERS.",
  "cases": [
   {"case": "TG2_orig_k0p2_64", "run_label": "TG2k0p2_64", "dim": 2, "grid": "64x64 (x5 slab)", "law": "kappa0 T^3",
    "coef": 0.2, "matched_to": null, "role": "train", "ladder": [112, 102], "ladder_status": "proposed, not confirmed by Sanaa",
@@ -8,7 +8,7 @@
    "census_from": "/orcd/scratch/orcd/010/sanaamz/herm_step_probe/<part>_<n>/runs/TG2_orig_k0p2_64"},
   {"case": "TGV_const_m0p2_64", "run_label": "TGVk0p2_64", "dim": 3, "grid": "64^3", "law": "constant", "coef": 0.123,
    "matched_to": 0.2, "role": "train", "ladder": [123, 130, 138], "ladder_status": "proposed, not confirmed by Sanaa",
-   "solver_law": "const", "solver_coef": 0.123,
+   "solver_law": "const", "solver_coef": 0.123, "record_cap": 325,
    "config": "<S5_CODE_ROOT>/experiments/S5_3d/nn2_inloop1/benign_v1/bn_config_v2.json",
    "census_from": "/orcd/scratch/orcd/010/sanaamz/herm_step_probe/<part>_<n>/runs/TGV_const_m0p2_64"},
   {"case": "F3_sindecay_n0_k0p075", "dim": 1, "grid": "512, 1024, 2048", "law": "kappa0 u^n", "coef": 0.075,

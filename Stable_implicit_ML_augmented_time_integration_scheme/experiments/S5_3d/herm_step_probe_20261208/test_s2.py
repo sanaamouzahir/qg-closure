@@ -204,6 +204,54 @@ def t_cap(a):
                        res[4]["evenx"], s1_ok, "record cap 300" in md))
 
 
+def t_v2(a):
+    """spec v2 section 5, pure: (a) s2_tag_v2 on the REAL stage-1 1-D index rows of F3_sindecay_n0__M512 (fetched, job
+    31545391): every piece row in_training 0 'v2: pieces excluded', every full row 1, all columns kept, a second write to
+    the same output refused; (b) s2_records.finish on a real 1-D stage-1 data folder written by the real writers (the
+    laptop gate run, --data1d): piece records tagged out of training, counts / cap over full-step records only;
+    (c) s2_gen's piece recorder is off unless --pieces"""
+    import subprocess
+    src = os.path.join(a.fetched, "rec1d_F3n0M512_index.csv")
+    out = os.path.join(a.out, "v2tag", "tagged.csv")
+    tool = os.path.join(HERE, "s2_tag_v2.py")
+    r1 = subprocess.call([sys.executable, "-B", tool, "--in", src, "--out", out])
+    rows_in, rows = SR.read_csv(src), SR.read_csv(out)
+    pieces = [r for r in rows if r["level"] == "piece"]
+    full = [r for r in rows if r["level"] != "piece"]
+    same = all({k: v for k, v in r.items() if k not in ("in_training", "in_training_reason")} == q
+               for r, q in zip(rows, rows_in))
+    r2 = subprocess.call([sys.executable, "-B", tool, "--in", src, "--out", out])
+    ok_a = (r1 == 0 and r2 == 2 and len(rows) == len(rows_in) and same and pieces and
+            all(r["in_training"] == "0" and r["in_training_reason"] == SR.PIECES_OUT for r in pieces) and
+            all(r["in_training"] == "1" for r in full))
+    msg = "tag: %d rows, %d pieces out, %d full in, columns kept %s, rerun refused %s" % (
+        len(rows), len(pieces), len(full), same, r2 == 2)
+    ok_b = True
+    if a.data1d:
+        import shutil
+        d = os.path.join(a.out, "v2data")
+        shutil.copytree(a.data1d, d)
+        meta = {"F3_sindecay_n0__M512": dict(case="F3_sindecay_n0", dim=1, grid="512", law="kappa0 u^n", coef=0.15,
+                                             role="train", ladder=[12], ladder_status=SR.LADDER_UNCONFIRMED,
+                                             record_path_version=SR.V_STAGE1)}
+        o = os.path.join(a.out, "v2data_s2")
+        os.makedirs(o, exist_ok=True)
+        res = SR.finish(d, meta, 1, o)
+        x = SR.read_csv(os.path.join(d, "s2_record_index.csv"))
+        cc = list(res["cases"].values())[0]
+        pz = [r for r in x if r["level"] == "piece"]
+        ok_b = (pz and all(r["in_training"] == "0" and r["in_training_reason"] == SR.PIECES_OUT for r in pz)
+                and all(r["in_training"] == "1" for r in x if r["level"] != "piece")
+                and cc["kept"] == len(x) - len(pz) and cc["pieces_out_of_training"] == len(pz)
+                and sum(cc["cells"].values()) == len(x) - len(pz) and not res["stop"]
+                and SR.PIECES_OUT in open(os.path.join(o, "RECORD_COUNTS.md")).read())
+        msg += "; finish on the real 1-D folder: %d records, %d pieces tagged out, training %d, cells sum %d, STOP %s" % (
+            len(x), len(pz), cc["kept"], sum(cc["cells"].values()), res["stop"] or "none")
+    g = open(os.path.join(HERE, "s2_gen.py")).read()
+    ok_c = "if a.pieces and not a.no_pieces and want_p:" in g
+    check("V", ok_a and ok_b and ok_c, msg + "; s2_gen pieces only with --pieces %s" % ok_c)
+
+
 def t_census(a):
     cfgp = os.path.join(a.a0, "tg2_A_train", "tg2_config_run.json")
     cfg = SJ.load_cfg(cfgp)
@@ -258,10 +306,12 @@ def main(argv=None):
     ap.add_argument("--a0", required=True)
     ap.add_argument("--config", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--fetched", default="")
+    ap.add_argument("--data1d", default="")
     ap.add_argument("--only", nargs="*", default=None, help="test names (t_record t_select t_extras t_cap t_census t_pool)")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    for t in (t_record, t_select, t_extras, t_cap, t_census, t_pool):
+    for t in (t_record, t_select, t_extras, t_cap, t_v2, t_census, t_pool):
         if a.only and t.__name__ not in a.only:
             continue
         try:
