@@ -157,7 +157,7 @@ def assert_posix_paths(doc):
             for v in x:
                 walk(v, key)
         elif isinstance(x, str) and (key in PATH_KEYS or key.endswith(("_root", "_path", "_dir", "_from"))):
-            if not x.startswith("/") or "\\" in x or ":" in x[:3]:
+            if not x.startswith(("/", "$S5_CODE_ROOT/")) or "\\" in x or ":" in x[:3]:
                 bad.append("%s=%s" % (key, x))
     walk(doc)
     if bad:
