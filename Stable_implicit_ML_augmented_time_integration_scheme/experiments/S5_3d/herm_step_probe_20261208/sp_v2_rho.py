@@ -41,6 +41,7 @@ def main(argv=None):
     import sp_tg_run as RN
     ljc = CC.ljc
     CC.extend([a.case])
+    CC._stack()                                     # the lean-job import chain (ltj -> ... -> nnj), as cs_case.setup's
     ljc._jax()
     import numpy as np
     import jax.numpy as jnp

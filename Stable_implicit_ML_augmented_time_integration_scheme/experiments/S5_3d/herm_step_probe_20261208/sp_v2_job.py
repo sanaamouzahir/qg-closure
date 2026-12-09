@@ -59,6 +59,9 @@ def tc_ns(cases):
                                  IDENTITY=(), MATCH=(), NEWLAWS=())
 
 
+MECH_STOP = ("rho measurement rc", "setup rc")
+
+
 class JobV2(SJ.Job):
     def __init__(self, a, cases):
         SJ.Job.__init__(self, a)
@@ -104,6 +107,10 @@ class JobV2(SJ.Job):
     def develop(self, c):
         """the coefficient loop of spec section 2; returns the accepted development dict or None (flagged)"""
         lv = SJ.rjson(self.p("levels", c["id"] + ".json"))
+        if lv and lv.get("status") == "STOP" and any(w in str(lv.get("why", "")) for w in MECH_STOP):
+            os.makedirs(self.p("levels", "mechanical_stops"), exist_ok=True)
+            SJ.wjson(self.p("levels", "mechanical_stops", "%s_%d.json" % (c["id"], int(time.time()))), lv)
+            lv = None
         if lv and lv.get("status") in ("accepted", "STOP"):
             return lv if lv["status"] == "accepted" else None
         key = "b%d_%d" % (c["dim"], c["N_grid"])
