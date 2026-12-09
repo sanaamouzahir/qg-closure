@@ -539,7 +539,8 @@ def index(c, run, cfg):
     chk = rjson(os.path.join(p["data"], "checks_stageB.json"), {}) or {}
     pc = merge_pieces(c, p["data"])
     return rc == 0 and bool(chk.get("ok")), dict(rc=rc, n_records=chk.get("n_records"), C8_ok=chk.get("C8_ok"),
-                                                 C8_note="F3 extras sit outside the quotas: C8 cells read above quota",
+                                                 C8_note="C8 compares the GENERATED records per (split, class) with the stage-1 quota: F3 extras push cells above, "
+                                                         "the pre-generation cap pulls capped cases below; a report, never a gate",
                                                  C9=chk.get("C9_excluded_present"), C10=chk.get("C10"),
                                                  unlabelled_cells_over_5pct=chk.get("unlabelled_cells_over_5pct"),
                                                  pieces=pc)
@@ -714,6 +715,46 @@ def _arrays_equal(f1, f2):
     return bad
 
 
+# index columns NOT compared by the byte-identity test (job 32431885): each is either not a property of the record or
+# depends by construction on how many records were generated; none is read by the trainer (b1_rec.py / round-2 loader:
+# grep 9 Dec; b1_rec checks index_sha256 against the ARRAYS sha = the 'sha256' column, which IS compared)
+COL_EXCLUDED = {
+    "rec_sha256_file": "sha256 of the .npz FILE: zip member timestamps differ; the arrays are compared bit for bit",
+    "step_sha256_file": "as rec_sha256_file, for the step file",
+    "gen_node": "hardware of the generating job",
+    "gen_cpu_model": "hardware of the generating job",
+    "c8_off": "v2_stageb index C8 tag: generated records per (split, class) vs the stage-1 quota -- a COUNT of the "
+              "generated set (unfixed: every selected pass; fixed: the pre-capped set); a report, never a gate",
+}
+
+
+def index_like(rows):
+    """the ref's index_parts rows as v2_stageb index + fd_check would leave them (the unfixed run never reached its
+    index step): fd_off = int(fd_map_residual > FD_OFF) per record (v2_stageb.fd_check's rule, a property of the record)"""
+    _, _, _, SB = _bn()
+    out = []
+    for r in rows:
+        r = dict(r)
+        v = r.get("fd_map_residual")
+        if v not in (None, ""):
+            r["fd_off"] = str(int(float(v) > SB.FD_OFF))
+        out.append(r)
+    return out
+
+
+def compare_columns(kf, ku, excluded=COL_EXCLUDED):
+    """every column of every kept record (union of both rows' columns, minus `excluded`), as text -> list of diffs"""
+    bad = []
+    for rid in sorted(set(kf) & set(ku)):
+        x, y = kf[rid], ku[rid]
+        for col in sorted(set(x) | set(y)):
+            if col in excluded:
+                continue
+            if str(x.get(col, "<absent>")) != str(y.get(col, "<absent>")):
+                bad.append("%s %s: %s vs %s" % (rid, col, x.get(col, "<absent>"), y.get(col, "<absent>")))
+    return bad
+
+
 CFG_PROVENANCE_KEYS = ("s2_overlay/base_config",)   # the base config's PATH (the deployed tree's folder); its content is
                                                    # compared through s2_overlay/base_config_sha256, which is NOT excluded
 
@@ -791,24 +832,22 @@ def precap_test(a, cases):
     for N in sorted(R):
         ref_rows += SR.read_csv(os.path.join(rp["data"], "index_parts", "%s_N%04d.csv" % (lab, N)))
     logs = SR.label_logs(rp["data"])
-    unf = [dict(r, **SR.augment_row(rp["data"], r, c, d, logs)) for r in ref_rows]
+    unf = [dict(r, **SR.augment_row(rp["data"], r, c, d, logs)) for r in index_like(ref_rows)]
     SR.thin(unf, cap)
+    SR.set_in_training(unf)
     kf = {r["rid"]: r for r in fixed if str(r["keep"]) == "1"}
     ku = {r["rid"]: r for r in unf if str(r["keep"]) == "1"}
     out.update(kept_fixed=len(kf), kept_unfixed=len(ku), only_fixed=sorted(set(kf) - set(ku)),
                only_unfixed=sorted(set(ku) - set(kf)))
-    arr_bad, col_bad = [], []
-    skip = ("rec_sha256_file", "step_sha256_file", "gen_node", "gen_cpu_model", "in_training", "in_training_reason",
-            "c8_off")
+    arr_bad = []
     for rid in sorted(set(kf) & set(ku)):
         x, y = kf[rid], ku[rid]
         for kind in ("rec_file", "step_file"):
             b = _arrays_equal(os.path.join(tp["data"], x[kind]), os.path.join(rp["data"], y[kind]))
             if b:
                 arr_bad.append("%s %s: %s" % (rid, kind, b))
-        for col in sorted(set(x) & set(y)):
-            if col not in skip and str(x[col]) != str(y[col]):
-                col_bad.append("%s %s: %s vs %s" % (rid, col, x[col], y[col]))
+    col_bad = compare_columns(kf, ku)
+    out["columns_excluded"] = {k: v for k, v in COL_EXCLUDED.items()}
     nb = lambda root, rows: sum(os.path.getsize(os.path.join(root, f)) for f in      # noqa: E731
                                 {r[k] for r in rows for k in ("rec_file", "step_file")})
     ref_files = [r for r in ref_rows]

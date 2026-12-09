@@ -2518,3 +2518,8 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Symptom: exit 6 after all start-up checks and gates passed; precap_test.json ok = false, no per-record comparison.
 - Root cause: the precondition compared the whole cfg_s2.json; the only differing field is s2_overlay/base_config, the PATH of the base config inside the deployed tree (s5_trees/aa0f4d9c vs s5_trees/69f2c484). base_config_sha256 and every other field are equal.
 - Action: s2_job.cfg_diff — field-by-field; only CFG_PROVENANCE_KEYS = (s2_overlay/base_config) may differ, everything else (incl. the base config's sha256) is record-defining; the diff and the excluded keys are written into precap_test.json. Unit test test_s2_cfgdiff.py in the job's unit stage.
+
+## 2026-12-09 16:31 — Stage-2 32431885: byte-identity test "55 column diffs" (test artefact; kept ids 55/55 and arrays bitwise equal)
+- Symptom: exit 6; kept ids identical, array diffs 0, every kept record differs in one column.
+- Root cause: the column is fd_off ("0" new vs "" ref). The ref rows were the cancelled run's index_parts, i.e. BEFORE v2_stageb index/fd_check adds fd_off (= int(fd_map_residual > 1e-11), a per-record property); the fixed rows came after it. Also the index's C8 note string ("extras ... above quota") was a fixed text: in this test C8 reads BELOW quota (58 vs 150 FIT M; unfixed 115 vs 150 on the same rungs -- also off); C8 counts the generated set, never gates.
+- Action: the ref rows get fd_off by fd_check's rule (index_like) and are compared; every column of the union is compared except the explicit COL_EXCLUDED (file shas of the zip, gen_node, gen_cpu_model, c8_off); none is read by the trainer. C8 note made truthful. Unit test test_s2_colcmp.py in the job's unit stage.
