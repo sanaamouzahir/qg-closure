@@ -141,6 +141,29 @@ def gate_entry3(run_as, arma_root, rung):
     return e
 
 
+PATH_KEYS = ("census_from", "config", "roots", "probe_run", "registry", "stage1_root", "armA_root")
+
+
+def assert_posix_paths(doc):
+    """every path written for ORCD starts with '/' and has no backslash or drive letter (main session ruling 9 Dec:
+    a Windows-generated case json carried Windows drive-letter and backslash paths)"""
+    bad = []
+
+    def walk(x, key=""):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                walk(v, k)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, key)
+        elif isinstance(x, str) and (key in PATH_KEYS or key.endswith(("_root", "_path", "_dir", "_from"))):
+            if not x.startswith("/") or "\\" in x or ":" in x[:3]:
+                bad.append("%s=%s" % (key, x))
+    walk(doc)
+    if bad:
+        raise SystemExit("s2_cases_from_v2: non-POSIX paths refused: %s" % bad[:5])
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", action="append", required=True)
@@ -152,6 +175,7 @@ def main(argv=None):
     ap.add_argument("--gate-rung", type=int, default=138)
     ap.add_argument("--armA-root", default="/orcd/scratch/orcd/010/sanaamz/v2_trainer/armA")
     ap.add_argument("--gate-rung3", type=int, default=123)
+    ap.add_argument("--only", nargs="*", default=None, help="write only these case ids (the rest listed as held)")
     a = ap.parse_args(argv)
     jobs = [x.strip() for x in a.jobs.split(",") if x.strip()]
     run_as = a.run_as or a.run
@@ -164,8 +188,14 @@ def main(argv=None):
         skipped += [dict(x, run=ra) for x in s]
     if os.path.exists(a.out):
         raise SystemExit("s2_cases_from_v2: %s exists (never overwritten)" % a.out)
+    if a.only:
+        keep = set(a.only)
+        skipped += [dict(case=e["case"], run="", why="held by --only (main session: D reconciliation)") for e in allc
+                    if e["case"] not in keep]
+        allc = [e for e in allc if e["case"] in keep]
     doc = dict(_doc="stage-2 cases of the spec-v2 TG cases, from %s (jobs %s); written by s2_cases_from_v2.py" % (
         run_as, jobs), cases=allc, skipped=skipped)
+    assert_posix_paths(doc)
     with open(a.out, "w") as fh:
         json.dump(doc, fh, indent=1)
     for e in allc:
@@ -177,9 +207,11 @@ def main(argv=None):
     if a.gate_out:
         if os.path.exists(a.gate_out):
             raise SystemExit("s2_cases_from_v2: %s exists" % a.gate_out)
+        gdoc = dict(cases=[gate_entry(run_as[0], a.stage1_root, a.gate_rung),
+                           gate_entry3(run_as[0], a.armA_root, a.gate_rung3)])
+        assert_posix_paths(gdoc)
         with open(a.gate_out, "w") as fh:
-            json.dump(dict(cases=[gate_entry(run_as[0], a.stage1_root, a.gate_rung),
-                                  gate_entry3(run_as[0], a.armA_root, a.gate_rung3)]), fh, indent=1)
+            json.dump(gdoc, fh, indent=1)
         print("GATE entries -> %s (2-D TG2k0p2_64 N %d vs %s; 3-D TGVk0p2_64 N %d vs %s)" % (
             a.gate_out, a.gate_rung, a.stage1_root, a.gate_rung3, a.armA_root))
     return 0
