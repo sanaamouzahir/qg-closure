@@ -1,0 +1,378 @@
+"""test_r2.py -- the 8 Dec retrain path (r2_src, r2_train, r2_tables).  CPU, jax float64.
+    [R2_REAL=<folder of real present records>] [R2_B1_INPUTS=<big1_inputs folder>] [R2_1C_EVAL=<stage 1c eval/LPW_s2.csv>]
+    [R2_WARM=<LPW_s2 params_final.pkl>] python -B test_r2.py <tmp folder>
+  L1  loader rules on synthetic lab-format and repo-format sources: pieces, in_training 0, keep 0, label filter, stage-1 rows
+      in a new index, dropped cases never enter; a never-trained case with role train is refused; ids / passes unique
+  L2  sampler: every training step draws exactly ONE record per (d, case), from that case's fit records only (pieces never)
+  L3  REAL present records: the r2 loader's (X, T, om, s, w) == the stage-1c path (b1_rec manifest_rows + load + xy), bitwise
+  L4  loss identity on a fixed real record set: b1_train.make_loss('log') == the formula mean over d of the per-d mean of
+      1/2 ln(r^2 + 0.02^2) with r from b1_train.r_record (per record, independent of the batched code)
+  L5  the warm-start network's r on the real records == stage 1c's own eval (eval/LPW_s2.csv), per rid (1e-5 on the GPU;
+      5e-3 on a CPU: stage 1c ran its float32 convolutions in TF32 on the L40S)
+  L6  warm start: step-0 score == the warm network's; lr 0 for every step leaves the weights unchanged bit for bit; a real
+      step changes them; seed = data order only (same start, different draws)
+  S1  CPU smoke end to end: manifest -> all --smoke (load, 3-phase train, eval, select, tables) on synthetic + real records"""
+import json
+import math
+import os
+import pickle
+import shutil
+import sys
+
+import numpy as np
+
+CODE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, CODE)
+import r2_train as RT  # noqa: E402
+import r2_src as R  # noqa: E402
+import b1_rec as B  # noqa: E402
+import b1_train as T  # noqa: E402
+import b1_n2c as C  # noqa: E402
+
+RES = []
+REAL = os.environ.get("R2_REAL", "")
+B1IN = os.environ.get("R2_B1_INPUTS", "")
+EV1C = os.environ.get("R2_1C_EVAL", "")
+WARM = os.environ.get("R2_WARM", "")
+
+
+def check(name, ok, msg):
+    RES.append((name, bool(ok)))
+    print("%s %s %s" % ("ok  " if ok else "FAIL", name, msg), flush=True)
+
+
+def lab_folder(root, d, rows_spec, index_name="record_index.csv", extra_cols=None, seed=0):
+    rng = np.random.default_rng(seed)
+    os.makedirs(os.path.join(root, "steps"), exist_ok=True)
+    os.makedirs(os.path.join(root, "recs"), exist_ok=True)
+    rows = []
+    for i, sp in enumerate(rows_spec):
+        case, rung, n, k = sp["case"], sp.get("rung", 100), sp["n"], sp.get("k", 2)
+        shp = {1: (1, 64), 2: (5, 16, 16, 1), 3: (5, 8, 8, 8)}[d]
+
+        def fld():
+            a = rng.normal(size=shp)
+            if d == 2:
+                a[3] = 0.0
+                a = np.repeat(a, 5, axis=3)
+            return a
+        u, dk, dp = fld(), 1e-6 * fld(), 2e-6 * fld()
+        us = u + dk + 1e-7 * fld()
+        tag = "_p1" if sp.get("level") == "piece" else ""
+        sf = "steps/%s_N%04d_s%05d%s.npz" % (case, rung, n, tag)
+        rf = "recs/%s_N%04d_s%05d%s_k%02d.npz" % (case, rung, n, tag, k)
+        np.savez(os.path.join(root, sf), S_u=u, ustar=us, w=np.ones(shp[0]), h=np.float64(0.1), dt=np.float64(0.01),
+                 nu=np.float64(1.0), e_ref=np.float64(np.nan))
+        arr = dict(u=u, d_dep=dk, d_tight=dk, d_prev=dp, D_prev=dp)
+        np.savez(os.path.join(root, rf), **arr)
+        r = dict(rid="%s|%d|%d|%d|%s|%d" % (case, rung, n, k, sp.get("level", "full"), i), case=case, rung=rung, n=n, k=k,
+                 dt=0.816 / rung, twin_class="M", q_phi=0.5 + 0.1 * (k % 5), step_file=sf, rec_file=rf,
+                 sha256=B.sha_arrays(**arr), ustar_residual_over_nu=1e-12, level=sp.get("level", "full"))
+        r.update(sp.get("cols", {}))
+        rows.append(r)
+    cols = list(rows[0].keys())
+    for r in rows:
+        for c in r:
+            if c not in cols:
+                cols.append(c)
+    R.write_csv(os.path.join(root, index_name), rows, cols)
+    return root
+
+
+def repo_folder(root, metas, d=1, seed=0):
+    rng = np.random.default_rng(seed)
+    os.makedirs(root, exist_ok=True)
+    arrays = {}
+    for i, m in enumerate(metas):
+        dk = rng.normal(size=(1, 64)) * 1e-6
+        arrays.update({"r%d.dk" % i: dk, "r%d.dprev" % i: 0.5 * dk, "r%d.e" % i: 0.1 * dk + 1e-8 * rng.normal(size=dk.shape),
+                       "r%d.w" % i: np.ones(1)})
+    np.savez(os.path.join(root, "run_a.npz"), n=np.asarray(len(metas)), meta=np.asarray(json.dumps(dict(records=metas))),
+             **arrays)
+    return root
+
+
+def synthetic_sources(tmp):
+    pres1 = lab_folder(os.path.join(tmp, "pres1"), 1, [
+        dict(case="CaseA__M64", n=n, k=k) for n in range(1, 8) for k in (2, 3)] + [
+        dict(case="CaseA__M64", n=3, k=4, level="piece"), dict(case="CaseA__M64", n=6, k=5, level="piece"),
+        dict(case="SelA__M64", n=2, k=2), dict(case="SelA__M64", n=3, k=2), dict(case="Drop__M64", n=1, k=2)])
+    new_spec = [dict(case="CaseA__M64", rung=200, n=n, k=2, cols=dict(record_path_version="spec-v1, 8 Dec", role="train",
+                                                                     keep=1, label_filter_ok=1, in_training=1))
+                for n in range(1, 7)]
+    new_spec += [
+        dict(case="CaseA__M64", rung=200, n=7, k=2, level="piece", cols=dict(record_path_version="spec-v1, 8 Dec", role="train",
+                                                                            keep=1, label_filter_ok=1, in_training=0)),
+        dict(case="CaseA__M64", rung=200, n=8, k=2, cols=dict(record_path_version="spec-v1, 8 Dec", role="train", keep=1,
+                                                             label_filter_ok=1, in_training=0, in_training_reason="x")),
+        dict(case="CaseA__M64", rung=200, n=9, k=2, cols=dict(record_path_version="spec-v1, 8 Dec", role="train", keep=0,
+                                                             drop_reason="cap_650", label_filter_ok=1, in_training=1)),
+        dict(case="CaseA__M64", rung=200, n=11, k=2, cols=dict(record_path_version="spec-v1, 8 Dec", role="train", keep=1,
+                                                              label_filter_ok=0, in_training=1)),
+        dict(case="CaseA__M64", rung=100, n=1, k=3, cols=dict(record_path_version="stage1", role="train", keep=1,
+                                                             label_filter_ok=1, in_training=1)),
+        dict(case="NewB__M64", rung=50, n=1, k=2, cols=dict(record_path_version="spec-v1, 8 Dec", role="train", keep=1,
+                                                           label_filter_ok=1, in_training=1)),
+        dict(case="NewB__M64", rung=50, n=2, k=2, cols=dict(record_path_version="spec-v1, 8 Dec", role="train", keep=1,
+                                                           label_filter_ok=1, in_training=1)),
+        dict(case="NewSel__M64", rung=50, n=2, k=2, cols=dict(record_path_version="spec-v1, 8 Dec", role="select", keep=1,
+                                                             label_filter_ok=1, in_training=1))]
+    new1 = lab_folder(os.path.join(tmp, "new1"), 1, new_spec, "s2_record_index.csv", seed=1)
+    pres2 = lab_folder(os.path.join(tmp, "pres2"), 2, [dict(case="TGs_16", n=n, k=2) for n in range(1, 7)] +
+                       [dict(case="TGsSel_16", n=1, k=2)], seed=2)
+    pres3 = lab_folder(os.path.join(tmp, "pres3"), 3, [dict(case="TGV3_8", n=n, k=2) for n in range(1, 7)] +
+                       [dict(case="KHt_8", n=1, k=2)], seed=3)
+    rep = repo_folder(os.path.join(tmp, "repo1"), [
+        dict(case="RepC", n=1, k=2, dt=0.01, q_gate=0.5, piece=False, ustar_ok=True, label_res=1e-4),
+        dict(case="RepC", n=2, k=2, dt=0.01, q_gate=0.7, piece=False, ustar_ok=True, label_res=1e-4),
+        dict(case="RepC", n=3, k=2, dt=0.01, q_gate=0.7, piece=True, ustar_ok=True, label_res=1e-4),
+        dict(case="RepC", n=4, k=2, dt=0.01, q_gate=0.7, piece=False, ustar_ok=True, label_res=0.5)])
+    J = dict(drop_cases=["Drop__M64"], rho={"CaseA__M64": 1000.0}, sources=[
+        dict(name="pres1", kind="lab", root=pres1, d=1, version="stage1",
+             roles={"CaseA__M64": "train", "SelA__M64": "select", "Drop__M64": "train"}),
+        dict(name="new1", kind="lab", root=new1, d=1, version="new", index="s2_record_index.csv"),
+        dict(name="pres2", kind="lab", root=pres2, d=2, version="stage1", roles={"TGs_16": "train", "TGsSel_16": "select"}),
+        dict(name="pres3", kind="lab", root=pres3, d=3, version="stage1", roles={"TGV3_8": "train", "KHt_8": "eval"}),
+        dict(name="repo1", kind="repo", root=rep, d=1, version="new", roles={"RepC": "train"})])
+    p = os.path.join(tmp, "sources.json")
+    json.dump(J, open(p, "w"), indent=1)
+    return p, J
+
+
+def t_rules(tmp):
+    p, J = synthetic_sources(tmp)
+    srcs, extra = R.load_sources(p)
+    rows = R.manifest(srcs, extra)
+    inc = [r for r in rows if r["include"]]
+    why = {}
+    for r in rows:
+        if not r["include"]:
+            k = r["reason"].split(":")[0]
+            why[k] = why.get(k, 0) + 1
+    want = {"piece": 4, "in_training_0": 1, "keep_0": 1, "label_filter": 2, "stage1_row_in_new_source": 1, "dropped_case": 1}
+    nopiece = all(r["level"] != "piece" for r in inc)
+    ok_new = sorted((r["case"], r["n"]) for r in inc if r["source"] == "new1") == sorted(
+        [("CaseA__M64", n) for n in range(1, 7)] + [("NewB__M64", 1), ("NewB__M64", 2), ("NewSel__M64", 2)])
+    J2 = json.loads(json.dumps(J))
+    J2["sources"][3]["roles"]["KHt_8"] = "train"
+    p2 = os.path.join(tmp, "sources_bad.json")
+    json.dump(J2, open(p2, "w"))
+    try:
+        R.manifest(*R.load_sources(p2))
+        refused = False
+    except R.SourceError:
+        refused = True
+    Dok = all(abs(r["D"] - r["dt"] * 1000.0) < 1e-12 for r in inc if r["case"] == "CaseA__M64")
+    check("L1", why == want and nopiece and ok_new and refused and Dok and len(inc) == len(rows) - sum(want.values()),
+          "excluded by reason %s (want %s); included %d of %d; no piece included %s; new-source set exact %s; KH with role "
+          "train refused %s; D = dt x rho %s" % (why, want, len(inc), len(rows), nopiece, ok_new, refused, Dok))
+    return p, rows
+
+
+def t_sampler(rows, roots):
+    fit = [m for m in rows if m["include"] and m["split"] == "fit"]
+    T.CUR["arch"] = "n2w12"
+    B.SLAB_REL_TOL = 1e-2
+    data, bad = RT.load_set(fit, roots, 1)
+    ts = T.TrainSet(fit, data, 1.0)
+    rng = np.random.default_rng([0, 20261203, 11])
+    byc = {}
+    for m in fit:
+        byc.setdefault((m["d"], m["case"]), set()).add(m["rid"])
+    ok, seen = True, set()
+    orig = T.TrainSet.batch
+    for _ in range(200):
+        drawn = []
+        st = rng.bit_generator.state
+        for k in ts.keys:
+            drawn.append((k, ts.cases[k][int(rng.integers(len(ts.cases[k])))]))
+        rng.bit_generator.state = st
+        b = orig(ts, rng)
+        ok &= sum(v["X"].shape[0] for v in b.values()) == len(ts.keys)
+        ok &= all(rid in byc[k] for k, rid in drawn)
+        seen |= {rid for _, rid in drawn}
+    allfit = set().union(*byc.values())
+    check("L2", ok and not bad and seen <= allfit and len(ts.keys) == len(byc),
+          "200 steps: one record per (d, case) per step over %d groups %s; every drawn record is a fit record of its case; "
+          "%d of %d fit records drawn" % (len(ts.keys), sorted(ts.keys), len(seen), len(allfit)))
+
+
+def real_sources(tmp):
+    """real present records: 1-D / 2-D samples (R2_REAL) and the two 3-D records of big1_inputs (R2_B1_INPUTS); indexes
+    reduced to the rows whose files are here (the rest of each index is not fetched)"""
+    J = dict(drop_cases=["TGVk0p252_64", "KHk0p0336_64"], sources=[])
+    roles1 = json.load(open(os.path.join(os.path.dirname(CODE), "hermes_big1_20261203", "b1_roles_d1.json")))
+    roles2 = json.load(open(os.path.join(os.path.dirname(CODE), "hermes_big1_20261203", "b1_roles_d2.json")))
+    for nm, sub, d, roles in (("own1", "rec1d", 1, roles1), ("own2", "tg2A", 2, roles2), ("own2_2", "tg2B", 2, roles2)):
+        root = os.path.join(REAL, sub)
+        idx = [r for r in R.read_csv(os.path.join(root, "record_index.csv")) if os.path.exists(os.path.join(root, r["rec_file"]))]
+        p = os.path.join(tmp, "idx_%s.csv" % nm)
+        R.write_csv(p, idx, list(idx[0].keys()))
+        J["sources"].append(dict(name=nm, kind="lab", root=root, d=d, version="stage1", index=p, roles=roles))
+    if B1IN:
+        for nm in ("armA", "d1"):
+            idx = [r for r in R.read_csv(os.path.join(B1IN, "%s_record_index.csv" % nm))
+                   if os.path.exists(os.path.join(B1IN, nm, r["rec_file"]))]
+            p = os.path.join(tmp, "idx_%s.csv" % nm)
+            R.write_csv(p, idx, list(idx[0].keys()))
+            J["sources"].append(dict(name=nm, kind="lab", root=os.path.join(B1IN, nm), d=3, version="stage1", index=p,
+                                     roles={c: v[0] for c, v in B.ROLES3.items() if v[1] == nm}))
+    p = os.path.join(tmp, "sources_real.json")
+    json.dump(J, open(p, "w"), indent=1)
+    return p
+
+
+def t_real(tmp):
+    import jax.numpy as jnp
+    p = real_sources(tmp)
+    srcs, extra = R.load_sources(p)
+    rows = R.manifest(srcs, extra)
+    roots = {s["name"]: s["root"] for s in srcs}
+    inc = [m for m in rows if m["include"]]
+    npiece = sum(1 for m in rows if m["reason"] == "piece")
+    B.SLAB_REL_TOL = 1e-2
+    T.CUR["arch"] = "n2w12"
+    ours, bad = RT.load_set(inc, roots, 1)
+    dev = 0
+    for s in srcs:
+        roles = {c: (v, s["name"], None) for c, v in s["roles"].items()}
+        m1, _ = B.manifest_rows(s["d"], R.read_csv(s["index"]), s["name"], roles)
+        for m in m1:
+            if m["rid"] not in ours:
+                continue
+            q = B.xy(B.load(roots[s["name"]], m))
+            o = ours[m["rid"]]
+            same = (np.array_equal(o[0], q["X"]) and np.array_equal(o[1], q["T"]) and np.array_equal(o[2], q["om"])
+                    and np.array_equal(o[8], q["s"]) and np.array_equal(o[7], q["w"]))
+            dev += int(not same)
+    check("L3", not bad and dev == 0 and len(ours) == len(inc),
+          "%d real present records (d = %s) through the r2 loader == the stage-1c path bitwise (X, T, om, s, w): %d differ; "
+          "%d piece records excluded" % (len(ours), sorted({m["d"] for m in inc}), dev, npiece))
+    if not WARM:
+        check("L4", True, "skip (no R2_WARM)")
+        return rows, roots, ours, p
+    P = [tuple(jnp.asarray(x) for x in L) for L in RT.warm_params(WARM)]
+    fit_like = [m for m in inc]
+    ts = T.TrainSet(fit_like, ours, 1.0)
+    rng = np.random.default_rng(5)
+    batch = ts.batch(rng)
+    groups, ds = T.to_groups(batch)
+    L, Ld = T.make_loss("log", False, None, "equal")(P, groups, ds)
+    per_d = {}
+    for g, d in zip(batch.values(), ds):
+        for i in range(g["X"].shape[0]):
+            T_ = g["T"][i]
+            item = (g["X"][i], T_, g["om"][i], 1.0, 1.0, 0.5, 0.0, None, None)
+            y = np.asarray(C.forward_jax(P, jnp.asarray(g["X"][i][None])), np.float64)[0]
+            r2 = float(np.sum(g["om"][i] * np.sum((T_ - y).reshape(T_.shape[0], -1) ** 2, axis=1)))
+            per_d.setdefault(d, []).append(0.5 * math.log(r2 + 0.02 ** 2))
+    ref = float(np.mean([np.mean(v) for v in per_d.values()]))
+    rr = []
+    for k in ts.keys:
+        for rid in ts.cases[k][:1]:
+            it = ours[rid]
+            r, _, _ = T.r_record(P, it, None, k[0])
+            X, Tt, om = it[0], it[1], it[2]
+            y = np.asarray(C.forward_jax(P, jnp.asarray(X[None])), np.float64)[0]
+            rr.append(abs(math.sqrt(float(np.sum(om * np.sum((Tt - y).reshape(Tt.shape[0], -1) ** 2, axis=1)))) - r) / r)
+    check("L4", abs(float(L) - ref) <= 1e-12 * abs(ref) and max(rr) < 1e-10,
+          "b1_train.make_loss('log') on a fixed real batch (%d groups, d %s) = %.15f; per-record formula = %.15f (rel dev "
+          "%.1e); sqrt(sum om |T - y|^2) == r_record's |e - c|_S / |e|_S to %.1e" % (
+              len(groups), ds, float(L), ref, abs(float(L) - ref) / abs(ref), max(rr)))
+    return rows, roots, ours, p
+
+
+def t_eval_identity(rows, roots, ours):
+    if not (WARM and EV1C):
+        check("L5", True, "skip (no R2_WARM / R2_1C_EVAL)")
+        return
+    import jax.numpy as jnp
+    P = [tuple(jnp.asarray(x) for x in L) for L in RT.warm_params(WARM)]
+    ref = {r["rid"]: r for r in R.read_csv(EV1C)}
+    dev, n, nd = 0.0, 0, {}
+    for m in rows:
+        if m["include"] and m["rid"] in ref and m["rid"] in ours:
+            r, r0, _ = T.r_record(P, ours[m["rid"]], None, m["d"])
+            dev = max(dev, abs(r - float(ref[m["rid"]]["r"])) / float(ref[m["rid"]]["r"]),
+                      abs(r0 - float(ref[m["rid"]]["r_P0"])) / float(ref[m["rid"]]["r_P0"]))
+            n += 1
+            nd[m["d"]] = nd.get(m["d"], 0) + 1
+    import jax
+    plat = jax.devices()[0].platform
+    tol = 1e-5 if plat == "gpu" else 5e-3
+    check("L5", n > 0 and dev <= tol, "warm network r and r_P0 on %d real records (per d %s) vs stage 1c's eval/LPW_s2.csv: "
+          "max rel dev %.1e (tolerance %.0e on %s: stage 1c evaluated on the L40S, whose float32 convolutions run in TF32; "
+          "the CPU computes full float32 -- emulating TF32 operands reproduces the 3-D records to 4e-7)" % (n, nd, dev, tol, plat))
+
+
+def t_warm(tmp, rows, roots, ours):
+    if not WARM:
+        check("L6", True, "skip (no R2_WARM)")
+        return
+    import jax.numpy as jnp
+    Pw = RT.warm_params(WARM)
+    fit = [m for m in rows if m["include"]]
+    ts = T.TrainSet(fit, ours, 1.0)
+    val = [(m["d"], ours[m["rid"]]) for m in fit[:4]]
+    run = os.path.join(tmp, "warm_run")
+    cfg = dict(d_weight="equal", log_every=1, val_every=2, ckpt_every=2)
+    sc0, _ = T.sel_score([tuple(jnp.asarray(x) for x in L) for L in Pw], None, False, val)
+    RT.write_warm_state(run, "zero_lr", Pw, 0, val)
+    T.train_one(run, "zero_lr", ts, None, False, "log", 0, 3, 0.0, val, cfg)
+    Pz, _ = T.load_params(run, "zero_lr")
+    same = all(np.array_equal(np.asarray(a), b) for La, Lb in zip(Pz, Pw) for a, b in zip(La, Lb))
+    v0 = R.read_csv(os.path.join(run, "train", "zero_lr", "curve_val.csv"))[0]
+    out = {}
+    for s in (0, 1):
+        RT.write_warm_state(run, "s%d" % s, Pw, s, val)
+        T.train_one(run, "s%d" % s, ts, None, False, "log", s, 3, 2e-2, val, cfg)
+        out[s] = T.load_params(run, "s%d" % s)[0]
+    moved = any(not np.array_equal(np.asarray(a), b) for La, Lb in zip(out[0], Pw) for a, b in zip(La, Lb))
+    differ = any(not np.array_equal(np.asarray(a), np.asarray(b)) for La, Lb in zip(out[0], out[1]) for a, b in zip(La, Lb))
+    check("L6", same and float(v0["score"]) == sc0 and moved and (differ or len(ts.keys) * min(len(v) for v in ts.cases.values()) <= 1),
+          "lr 0 for 3 steps leaves the 565 warm weights bit-identical %s; step-0 score %.6f == warm %.6f; lr 2e-2 moves them "
+          "%s; seeds 0 / 1 (same start, other draws) end different %s" % (same, float(v0["score"]), sc0, moved, differ))
+
+
+def t_smoke(tmp, p_syn):
+    if not WARM:
+        check("S1", True, "skip (no R2_WARM)")
+        return
+    J = json.load(open(p_syn))
+    if REAL:
+        Jr = json.load(open(os.path.join(tmp, "sources_real.json")))
+        J["sources"] += Jr["sources"]
+        J["drop_cases"] += Jr["drop_cases"]
+    p = os.path.join(tmp, "sources_smoke.json")
+    json.dump(J, open(p, "w"), indent=1)
+    run = os.path.join(tmp, "smoke_run")
+    rc1 = RT.main(["manifest", "--run", run, "--sources", p])
+    rc2 = RT.main(["all", "--run", run, "--sources", p, "--init", WARM, "--smoke"] + (["--stage1c-eval", EV1C] if EV1C else []))
+    sel = json.load(open(os.path.join(run, "done", "select.json")))
+    tp = json.load(open(os.path.join(run, "TRAIN_PARAMS.json")))
+    ev = sorted(f[:-4] for f in os.listdir(os.path.join(run, "eval")))
+    z = R.read_csv(os.path.join(run, "eval", "zero.csv"))
+    ok = (rc1 == 0 and rc2 == 0 and os.path.exists(os.path.join(run, "tables", "TABLES.md")) and ev == ["W_s0", "baseline", "zero"]
+          and all(float(r["r"]) == 1.0 for r in z) and tp["network"]["params"] == 565 and tp["warm_start"]["sha256"]
+          and os.path.exists(os.path.join(run, "COVERAGE_D.md")))
+    check("S1", ok, "manifest rc %s, all rc %s; eval models %s; zero r == 1 on %d records; champion %s; selection scores %s; "
+          "stage-1c identity %s" % (rc1, rc2, ev, len(z), sel["champion"],
+                                    {k: round(v["score"], 5) for k, v in sel["scores"].items()}, sel.get("stage1c_identity")))
+
+
+if __name__ == "__main__":
+    tmp = sys.argv[1]
+    if os.path.exists(tmp):
+        shutil.rmtree(tmp)
+    os.makedirs(tmp)
+    p_syn, rows = t_rules(tmp)
+    srcs, _ = R.load_sources(p_syn)
+    t_sampler(rows, {s["name"]: s["root"] for s in srcs})
+    if REAL:
+        rows_r, roots_r, ours, _ = t_real(tmp)
+        t_eval_identity(rows_r, roots_r, ours)
+        t_warm(tmp, rows_r, roots_r, ours)
+    t_smoke(tmp, p_syn)
+    bad = [n for n, ok in RES if not ok]
+    print("ALL OK" if not bad else "FAILED: %s" % bad)
+    sys.exit(0 if not bad else 1)
