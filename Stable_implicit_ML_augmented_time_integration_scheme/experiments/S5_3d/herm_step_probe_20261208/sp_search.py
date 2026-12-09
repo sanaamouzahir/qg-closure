@@ -154,7 +154,9 @@ FINE_FB_MAX = 0.5
 
 def fine_end(r):
     """the fine end of a v1 3c / v2 4b ladder: mean passes per full step about 6 (<= 6) on a step where at most half of
-    the steps fall back.  Fix 8 Dec (job 32324652): a coarse step where most steps fall back has a low full-step mean
+    the steps fall back.  Population of the mean: the passes of the accepted full-step attempt, over the counted steps
+    ACCEPTED AS FULL STEPS after the 10-step skip (sp_stats fullpass_mean; the all-steps value when none is left); steps
+    that fall back are not in it, which is why the mean is not monotone in N where fallback is common.  Fix 8 Dec (job 32324652): a coarse step where most steps fall back has a low full-step mean
     from its few accepted steps (3-D N 123: 70-82 %% fall back, mean 3-5), which ended the downward search at once"""
     m = _mean(r)
     fb = _fb(r)
