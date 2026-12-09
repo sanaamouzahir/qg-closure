@@ -59,6 +59,9 @@ export WP_NET_ZM_SHA256=6ae0b75c767a6add4cad07e85a5fa96330e4f64929b6dd5bc6b8f6f7
 # <<< env block
 $PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --maxdepth 3 || { echo "== STOP: pool"; exit 2; }
 XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.05 $PY -B $W/wp_smoke.py || { echo "== STOP: GPU smoke"; exit 3; }
+K_IC=$S5_CODE_ROOT/experiments/S5_3d/herm_step_probe_20261208
+JAX_PLATFORMS=cpu $PY -B $K_IC/sp_import_check.py --tree $S5_CODE_ROOT --gate --out $RUN/log/import_check_${SLURM_RESTART_COUNT:-0}.json > $RUN/log/import_check_${SLURM_RESTART_COUNT:-0}.log 2>&1 || { echo "== STOP: import gate (every child entry through its real chain; see log/import_check_*.log)"; tail -25 $RUN/log/import_check_${SLURM_RESTART_COUNT:-0}.log; exit 2; }
+tail -1 $RUN/log/import_check_${SLURM_RESTART_COUNT:-0}.log
 ( cd $S5_CODE_ROOT && sha256sum experiments/S5_3d/herm_step_probe_20261208/*.py > $RUN/log/CODE_SHA256_${SLURM_RESTART_COUNT:-0}.txt )
 ( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader >> $RUN/log/gpu_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null
     sleep 30; done ) &
