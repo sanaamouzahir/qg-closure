@@ -401,8 +401,51 @@ def compare_census(mine, ref):
     ra, rb = json.load(open(os.path.join(mine, 'row.json'))), json.load(open(os.path.join(ref, 'row.json')))
     diff = sorted(k for k in set(ra) | set(rb) if k not in IDENT_EXCL and ra.get(k) != rb.get(k))
     d['row_json_diff_keys'] = diff
-    d['identical'] = d['steps.csv_equal'] and d['solves.csv_equal'] and not diff
+    d['bitwise'] = d['steps.csv_equal'] and d['solves.csv_equal'] and not diff
+    # Gate rule (approved 8 Dec, main session, after job 32305067): steps.csv and the row.json counters bit for bit;
+    # solves.csv: every non-float field equal and every float within SOLVES_RTOL relative (round-off of another
+    # node / BLAS near the stop floor, where D ~ 1e-10); the max relative difference is recorded.
+    sc = solves_close(os.path.join(mine, 'solves.csv'), os.path.join(ref, 'solves.csv'))
+    d.update(sc)
+    d['identical'] = d['steps.csv_equal'] and not diff and (d['solves.csv_equal'] or sc['solves_close'])
     return d
+
+
+SOLVES_RTOL = 1e-2
+
+
+def solves_close(a, b):
+    import csv as _csv
+    if not os.path.isfile(b):
+        return dict(solves_close=False, solves_max_rel=None, solves_mismatch='census file missing')
+    A, B = list(_csv.DictReader(open(a))), list(_csv.DictReader(open(b)))
+    if len(A) != len(B) or (A and list(A[0]) != list(B[0])):
+        return dict(solves_close=False, solves_max_rel=None, solves_mismatch='rows or columns differ')
+    mx, bad = 0.0, None
+
+    def vals(s):
+        try:
+            v = json.loads(s)
+        except Exception:
+            return None
+        return v if isinstance(v, list) else [v]
+    for i, (x, y) in enumerate(zip(A, B)):
+        for k in x:
+            if x[k] == y[k]:
+                continue
+            u, v = vals(x[k]), vals(y[k])
+            if u is None or v is None or len(u) != len(v):
+                bad = bad or (i, k, 'non-numeric or length')
+                continue
+            for p, q in zip(u, v):
+                if p is None or q is None or isinstance(p, (str, bool)) or isinstance(q, (str, bool)):
+                    if p != q:
+                        bad = bad or (i, k, 'non-numeric')
+                    continue
+                r = abs(float(p) - float(q)) / max(abs(float(p)), abs(float(q)), 1e-300)
+                mx = max(mx, r)
+    return dict(solves_close=(bad is None and mx <= SOLVES_RTOL), solves_max_rel=mx,
+                solves_mismatch=str(bad) if bad else '', solves_rtol=SOLVES_RTOL)
 
 
 def cmd_run(a):
