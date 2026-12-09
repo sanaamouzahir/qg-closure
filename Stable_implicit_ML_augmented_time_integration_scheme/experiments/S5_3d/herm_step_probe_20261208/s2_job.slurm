@@ -69,8 +69,8 @@ export LK_TREE=$S2_TREE
 $PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --maxdepth 3 || { echo "== STOP: pool"; exit 2; }
 XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.05 $PY -B $W/wp_smoke.py || { echo "== STOP: GPU smoke"; exit 3; }
 K_IC=$S5_CODE_ROOT/experiments/S5_3d/herm_step_probe_20261208
-JAX_PLATFORMS=cpu $PY -B $K_IC/sp_import_check.py --tree $S5_CODE_ROOT --gate --out $RUN/log/import_check_${SLURM_RESTART_COUNT:-0}.json > $RUN/log/import_check_${SLURM_RESTART_COUNT:-0}.log 2>&1 || { echo "== STOP: import gate (every child entry through its real chain; see log/import_check_*.log)"; tail -25 $RUN/log/import_check_${SLURM_RESTART_COUNT:-0}.log; exit 2; }
-tail -1 $RUN/log/import_check_${SLURM_RESTART_COUNT:-0}.log
+JAX_PLATFORMS=cpu $PY -B $K_IC/sp_import_check.py --tree $S5_CODE_ROOT --gate --out $RUN/log/import_check_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.json > $RUN/log/import_check_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.log 2>&1 || { echo "== STOP: import gate (every child entry through its real chain; see log/import_check_*.log)"; tail -25 $RUN/log/import_check_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.log; exit 2; }
+tail -1 $RUN/log/import_check_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.log
 ( cd $S5_CODE_ROOT && sha256sum experiments/S5_3d/herm_step_probe_20261208/s2_*.py experiments/S5_3d/v2_trainer_20261122/v2_stageb.py \
   experiments/S5_3d/v2_trainer_20261122/v2_rec.py experiments/S5_3d/nn2_inloop1/benign_v1/bn_*.py \
   experiments/S5_3d/big1_tgv2d_20261203/tg2_*.py experiments/S5_3d/herm_step_probe_20261208/sp_tg_*.py   experiments/S5_3d/herm_step_probe_20261208/sp_tg256_chain.py experiments/S5_3d/paper_anchored_herm_20261206/pa_ctx.py )   > $RUN/log/CODE_SHA256_s2_${SLURM_RESTART_COUNT:-0}.txt
