@@ -319,7 +319,13 @@ class JobV2(SJ.Job):
 
     def levels_unfinished(self):
         mech, acc = self.level_state()
-        return bool(mech) or not acc
+        if mech or not acc:
+            return True
+        for cid in acc:
+            se = SJ.rjson(self.p("search", cid + ".json"), {}) or {}
+            if se.get("rule_version") != SEARCH_RULE:
+                return True
+        return False
 
     def probe(self):
         name, cb = PL.card_bytes()
@@ -408,7 +414,8 @@ def main(argv=None):
     for ph in (("stage", "probe", "rows") if a.cmd == "all" else (a.cmd,)):
         if (SJ.rjson(job.p("done", ph + ".json"), {}) or {}).get("ok") and ph != "rows":
             if ph == "probe" and job.levels_unfinished():
-                say("probe: marker says done but levels are mechanical STOP / none accepted: phase rerun "
+                say("probe: marker says done but a level is mechanical STOP / none accepted / an accepted case has no "
+                    "search under the current rule: phase rerun "
                     "(old marker kept as done/probe_marker_superseded_<t>.json)")
                 SJ.wjson(job.p("done", "probe_marker_superseded_%d.json" % int(time.time())),
                          SJ.rjson(job.p("done", ph + ".json"), {}))
