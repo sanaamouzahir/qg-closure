@@ -2455,3 +2455,9 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Root cause: sp_v2_job.probe returned 0 after its case threads regardless of the levels; a STOP level is a written flag, not an error.
 - Action: probe returns 5 when any level is a mechanical STOP (rho measurement / setup rc) or no level is accepted; the slurm exits with it, the phase marker is not ok, the next start retries (commit a6b99fff). Job A 32318414 (tree 691bbc0a) runs the older rule; jobs B/C get the new tree.
 - Standing rule: a job's exit code reflects its deliverable (accepted levels / rows), never only "the driver returned".
+
+## 2026-12-08 — Step probe TG jobs 32318414 (A) / 32322972 (C) stopped at minute 1 by a wrong entry in the new import gate
+- Symptom: IMPORT GATE FAIL, 1 blocking: "sp_tg_run.py: lean-job chain ... No module named 'cs_case'"; both jobs FAILED before any compute.
+- Root cause: the gate's own entry table marked sp_tg_run as a lean-job (cs_case) child; it is not (it runs through bn_lock_run). Every real chain passed, including the ρ child's cs_case._stack + ljc._jax (the 22:08 fault is fixed).
+- Action: entry flag corrected (commit e73c8db5, guarded deploy + independent sha check of 3078 files); resubmitted A = 32323701, C = 32323702 on the same RUNs (cached spin-ups reused). Cost: two queue waits, no compute lost.
+- Standing rule: a new gate's entry table is reviewed against each entry's real launcher before deploy; a gate that blocks must first be run once record-only.
