@@ -146,7 +146,14 @@ def solver_law(c):
     return law, float(c.get("solver_coef", c["coef"] if law != "orig" else 0.0))
 
 
+V2CHAIN = os.path.join(HERE, "sp_v2_chain.py")
+
+
 def chain_script(c):
+    """the child's launcher: 'v2' = sp_v2_chain (2-D and 3-D; the probe's own launch: sp_v2_job.probe_run), 'tg256' =
+    sp_tg256_chain, 2-D default tg2_chain; 3-D default none (the script under this python)"""
+    if c.get("chain") == "v2":
+        return V2CHAIN
     if int(c["dim"]) != 2:
         return None
     return os.path.join(HERE, "sp_tg256_chain.py") if c.get("chain") == "tg256" else os.path.join(TG2, "tg2_chain.py")
@@ -180,7 +187,15 @@ def derived_cfg(c, run):
     base = load_cfg(c["config"])
     cfg = copy.deepcopy({k: v for k, v in base.items() if k not in ("_sha256", "_path")})
     lab = run_label(c)
-    hit = [(fl, kr) for fl, m in cfg["case_labels"].items() for kr, l_ in m.items() if l_ == lab]
+    hit = [(fl, kr) for fl, m in cfg["case_labels"].items() if isinstance(m, dict) for kr, l_ in m.items() if l_ == lab]
+    if not hit and c.get("chain") == "v2":            # a v2 case (sp_v2_chain registry): its label joins the config
+        fl = "TG2" if int(c["dim"]) == 2 else "TGV"
+        kr = repr(float(c["coef"]))
+        if cfg["case_labels"].setdefault(fl, {}).get(kr) not in (None, lab):
+            raise SystemExit("s2_job: %s kappa0 %s is already the label %s in %s" % (fl, kr, cfg["case_labels"][fl][kr],
+                                                                                  c["config"]))
+        cfg["case_labels"][fl][kr] = lab
+        hit = [(fl, kr)]
     if len(hit) != 1:
         raise SystemExit("s2_job: label %s found %d times in %s case_labels" % (lab, len(hit), c["config"]))
     flow, kr = hit[0]
@@ -233,6 +248,8 @@ def child_env(c, run, tid, mf, cfg=None):
         if r.get("HL_PRICE_TABLE") and not os.path.isfile(r["HL_PRICE_TABLE"]):
             r.pop("HL_PRICE_TABLE")
         e.update({kk: vv for kk, vv in r.items() if isinstance(vv, str)})
+    if c.get("chain") == "v2":                        # sp_v2_job.env_v2: the registry of the probe RUN (read only)
+        e["SP_V2_REG"] = c["v2_registry"]
     e.update(IL_REC_OFF="1", LK_IDENTITY_DIR=P(run, c["case"])["identity"], LK_TASK=tid,
              XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION="%.3f" % float(mf), JAX_ENABLE_X64="1")
     return e
@@ -372,19 +389,27 @@ def select(c, run, cfg):
                       quota_factor=cfg.get("s2_overlay", {}).get("quota_factor"))
 
 
-def gen_tasks(c, run, cfg):
+def gen_tasks(c, run, cfg, sel=None, census=None, data=None, rungs=None):
+    """the gen children of a case (sel / census / data default to the case's own folders; the v2 identity gate passes the
+    stage-1 ones and one rung): the SAME launch code for the gate and the records"""
     _, _, _, SB = _bn()
     import v2_job as VJ
-    p = P(run, c["case"])
-    sel = p["sel"] + "_s2"
+    p = dict(P(run, c["case"]))
+    if data:
+        p.update(data=data, twin=os.path.join(data, "twin"))
+    if census:
+        p["census"] = census
+    sel = sel or (p["sel"] + "_s2")
     law, coef = solver_law(c)
     T = []
     for case, rung, mx, ns, npass in SB.tasks(sel):
+        if (rungs and int(rung) not in rungs) or case != run_label(c):
+            continue
         tid = "gen_%s_N%04d" % (c["case"], rung)
         sp = os.path.join(p["data"], "gen_stat", "%s_N%04d.json" % (case, rung))
         spp = os.path.join(p["data"], "gen_stat_piece", "%s_N%04d.json" % (case, rung))
         args = ("--law", law, "--coef", repr(coef), "--dim", int(c["dim"]), "--log-dir",
-                os.path.join(p["data"], "s2_label_log"), "--",
+                os.path.join(p["data"], "s2_label_log")) + (("--stage1",) if c.get("label_route") == "stage1" else ()) + ("--",
                 "gen", "--config", cfg["_path"], "--sel", sel, "--case", case, "--rung", rung, "--data", p["data"],
                 "--out", p["twin"], "--census", p["census"])
 
@@ -565,13 +590,81 @@ def identity(a):
     return 0 if ok else RC_IDENT
 
 
+V2_GATE_TOL = 1e-2                     # lead's agreed floor (8 Dec): floats 1e-2 relative near the stop floor, recorded
+
+
+def identity_v2(a):
+    """the v2-path identity gate (lead's binding order, 8 Dec): BEFORE any v2 record, one PRESENT case (TG2 kappa0 T^3
+    0.2, 64^2) runs through the NEW v2 path -- its case entry from s2_cases_from_v2 (--gate-out), derived_cfg, child_cmd
+    (sp_v2_chain entry), child_env (SP_V2_REG), gen_tasks, run_queue, s2_gen (route --stage1, the label route stage 1
+    used) -> v2_stageb gen unchanged -- on ONE rung of stage 1's own selection and census (big1/tg2_A_train), and every
+    record is compared with stage 1's record of the same id: the arrays' sha256 (v2_stageb._sha_arrays) bit for bit; when
+    not bitwise, the arrays (u, d_dep, d_tight, d_prev, ustar) within V2_GATE_TOL relative (max recorded).  The same id set
+    is required.  rc 0 pass / 6 fail (the slurm then stops before any v2 record)."""
+    import numpy as np
+    cases, _ = SR.load_cases(a.cases)
+    if len(cases) != 1:
+        say("identity_v2: the gate json holds %d cases (1 expected)" % len(cases))
+        return RC_REFUSED
+    c = cases[0]
+    for k in ("config", "census_from"):
+        if c.get(k):
+            c[k] = os.path.expandvars(c[k])
+    rung = int(c["ladder"][0])
+    out = os.path.join(a.run, "identity_v2")
+    if rjson(os.path.join(out, "identity.json"), {}).get("ok"):
+        say("identity_v2 gate passed earlier")
+        return 0
+    st1 = a.stage1_root
+    data = os.path.join(out, "data")
+    cfg = load_cfg(derived_cfg(c, os.path.join(out, "run")))
+    T = gen_tasks(c, os.path.join(out, "run"), cfg, sel=os.path.join(st1, "sel"),
+                  census=os.path.join(st1, "census", "steps.csv"), data=data, rungs=[rung])
+    if len(T) != 1:
+        say("identity_v2: %d gen tasks for %s N %d (1 expected)" % (len(T), run_label(c), rung))
+        return RC_IDENT
+    res = run_queue(T, card_bytes(a.card_gib), 1, {})
+    lab = run_label(c)
+    ref = {r["rid"]: r for r in SR.read_csv(os.path.join(st1, "data_tg2", "record_index.csv"))
+           if r["case"] == lab and int(r["rung"]) == rung}
+    part = os.path.join(data, "index_parts", "%s_N%04d.csv" % (lab, rung))
+    got = {r["rid"]: r for r in SR.read_csv(part)} if os.path.isfile(part) else {}
+    same_ids = set(ref) == set(got)
+    bitwise = sorted(k for k in set(ref) & set(got) if ref[k]["sha256"] == got[k]["sha256"])
+    worst, bad = 0.0, []
+    for k in sorted(set(ref) & set(got)):
+        if ref[k]["sha256"] == got[k]["sha256"]:
+            continue
+        z1 = np.load(os.path.join(st1, "data_tg2", ref[k]["rec_file"]))
+        z2 = np.load(os.path.join(data, got[k]["rec_file"]))
+        s1 = np.load(os.path.join(st1, "data_tg2", ref[k]["step_file"]))
+        s2 = np.load(os.path.join(data, got[k]["step_file"]))
+        pairs = [(z1[x], z2[x]) for x in z1.files if x in z2.files] + [(s1["ustar"], s2["ustar"])]
+        dev = max(float(np.max(np.abs(np.asarray(y, float) - np.asarray(x, float)))) /
+                  max(float(np.max(np.abs(np.asarray(x, float)))), 1e-300) for x, y in pairs)
+        worst = max(worst, dev)
+        if dev > V2_GATE_TOL:
+            bad.append(dict(rid=k, rel=dev))
+    rc = (res.get(T[0]["tid"]) or {}).get("rc")
+    ok = rc == 0 and bool(ref) and same_ids and not bad
+    wjson(os.path.join(out, "identity.json"), dict(
+        ok=ok, rc=rc, case=c["case"], label=lab, rung=rung, n_stage1=len(ref), n_v2=len(got), same_ids=same_ids,
+        only_stage1=sorted(set(ref) - set(got))[:20], only_v2=sorted(set(got) - set(ref))[:20], bitwise=len(bitwise),
+        within_tol=len(set(ref) & set(got)) - len(bitwise) - len(bad), over_tol=bad[:20], max_rel_dev=worst,
+        tol=V2_GATE_TOL, path="s2_cases_from_v2 gate entry -> derived_cfg -> sp_v2_chain entry s2_gen --stage1 -> "
+                              "v2_stageb gen (unchanged)", stage1_root=st1, cmd=T[0]["cmd"](0.0)))
+    say("identity_v2 gate %s: %s N %d, %d stage-1 / %d v2 records, %d bitwise, max rel dev %.3g" % (
+        "OK" if ok else "FAILED", lab, rung, len(ref), len(got), len(bitwise), worst))
+    return 0 if ok else RC_IDENT
+
+
 # ------------------------------------------------------------------------------------------------ all
 STEPS = ("march", "census", "select", "gen", "index", "s2")
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("all", "plan", "identity"))
+    ap.add_argument("cmd", choices=("all", "plan", "identity", "identity_v2"))
     ap.add_argument("--cases")
     ap.add_argument("--run", required=True)
     ap.add_argument("--only", nargs="*", default=None)
@@ -581,12 +674,15 @@ def main(argv=None):
     ap.add_argument("--armA-sel", dest="armA_sel")
     ap.add_argument("--armA-census", dest="armA_census")
     ap.add_argument("--armA-index", dest="armA_index")
+    ap.add_argument("--stage1-root", dest="stage1_root", help="identity_v2: the stage-1 2-D run (big1/tg2_A_train)")
     a = ap.parse_args(argv)
     if os.environ.get("SLURM_JOB_ID") and not os.path.abspath(a.run).startswith(SCR):
         say("REFUSED: RUN %s outside %s" % (a.run, SCR))
         return RC_REFUSED
     if a.cmd == "identity":
         return identity(a)
+    if a.cmd == "identity_v2":
+        return identity_v2(a)
     cases, jsha = SR.load_cases(a.cases)
     cases = [c for c in cases if int(c["dim"]) in (2, 3) and (not a.only or c["case"] in a.only)]
     for c in cases:                                   # $S5_CODE_ROOT etc. in a path: the job's own deployed tree

@@ -2,7 +2,7 @@
 #SBATCH -p mit_normal_gpu
 #SBATCH --gres=gpu:l40s:1
 #SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512
-#SBATCH -c 16
+#SBATCH -c 8
 #SBATCH --mem=96G
 #SBATCH --time=06:00:00
 #SBATCH --requeue
@@ -73,7 +73,7 @@ JAX_PLATFORMS=cpu $PY -B $K_IC/sp_import_check.py --tree $S5_CODE_ROOT --gate --
 tail -1 $RUN/log/import_check_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.log
 ( cd $S5_CODE_ROOT && sha256sum experiments/S5_3d/herm_step_probe_20261208/s2_*.py experiments/S5_3d/v2_trainer_20261122/v2_stageb.py \
   experiments/S5_3d/v2_trainer_20261122/v2_rec.py experiments/S5_3d/nn2_inloop1/benign_v1/bn_*.py \
-  experiments/S5_3d/big1_tgv2d_20261203/tg2_*.py experiments/S5_3d/herm_step_probe_20261208/sp_tg_*.py   experiments/S5_3d/herm_step_probe_20261208/sp_tg256_chain.py experiments/S5_3d/paper_anchored_herm_20261206/pa_ctx.py )   > $RUN/log/CODE_SHA256_s2_${SLURM_RESTART_COUNT:-0}.txt
+  experiments/S5_3d/big1_tgv2d_20261203/tg2_*.py experiments/S5_3d/herm_step_probe_20261208/sp_tg_*.py   experiments/S5_3d/herm_step_probe_20261208/sp_tg256_chain.py experiments/S5_3d/paper_anchored_herm_20261206/pa_ctx.py   experiments/S5_3d/herm_step_probe_20261208/sp_v2_*.py )   > $RUN/log/CODE_SHA256_s2_${SLURM_RESTART_COUNT:-0}.txt
 echo "s2 tree $S2_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} cases $(sha256sum $RUN/cases_s2.json | cut -c1-16) $(date)" >> $RUN/log/provenance.txt
 cd $S5_CODE_ROOT
 if [ "${S2_SKIP_IDENTITY:-0}" != 1 ]; then
@@ -83,6 +83,17 @@ if [ "${S2_SKIP_IDENTITY:-0}" != 1 ]; then
   [ $rc = 0 ] || { echo "== STOP: identity gate rc $rc ($RUN/identity_armA/identity.json)"; exit $rc; }
 else
   echo "== identity gate skipped: passed in ${S2_IDENTITY_RUN:?}" | tee -a $RUN/log/provenance.txt
+fi
+# the v2-path identity gate (lead's binding order, 8 Dec): when the case json holds a chain-v2 case, ONE present rung (TG2
+# kappa0 T^3 0.2) regenerated through the v2 path must equal stage 1 (big1/tg2_A_train) before any v2 record is written.
+# S2_GATE = the gate json of s2_cases_from_v2 --gate-out (TG2k0p2_64, rung 138 by default)
+if grep -q '"chain": "v2"' $RUN/cases_s2.json; then
+  : "${S2_GATE:?a chain-v2 case json needs S2_GATE (s2_cases_from_v2 --gate-out)}"
+  [ -f $RUN/gate_v2.json ] || cp "$S2_GATE" $RUN/gate_v2.json
+  cmp -s "$S2_GATE" $RUN/gate_v2.json || { echo "== STOP: the gate json changed under this RUN"; exit 2; }
+  $PY -B $H/s2_job.py identity_v2 --cases $RUN/gate_v2.json --run $RUN       --stage1-root ${S2_STAGE1_ROOT:-/orcd/scratch/orcd/010/sanaamz/big1/tg2_A_train} >> $RUN/log/s2_identity_v2.log 2>&1 &
+  CH=$!; wait $CH; rc=$?
+  [ $rc = 0 ] || { echo "== STOP: v2 identity gate rc $rc ($RUN/identity_v2/identity.json): no v2 record written"; exit $rc; }
 fi
 $PY -B $H/s2_job.py all --cases $RUN/cases_s2.json --run $RUN >> $RUN/log/s2_job.log 2>&1 &
 CH=$!; wait $CH; rc=$?

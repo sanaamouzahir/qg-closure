@@ -45,7 +45,8 @@ F5_TOL = 1e-12
 RECORD_CAP = 650                   # lead's ruling (8 Dec, provisional): kept records per case and version stay <= ~650
 EXTRA_PICK = "rate_1_2p5_all"      # F3 extras (s2_job / s2_gen / s2_1d_wrap): counted inside the cap, thinned last
 BANDS = (("0.4-0.6", 0.4, 0.6), ("0.6-1", 0.6, 1.0), ("1-2.5", 1.0, 2.5))
-S2_COLS = ("record_path_version", "case_id", "in_training", "in_training_reason", "keep", "drop_reason", "f5", "label_order", "dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "s2_source",
+S2_COLS = ("chain", "case_keep", "case_level_coef", "case_level_D", "case_level_rho", "case_D_at_largest_step",
+           "case_start_sha256", "record_path_version", "case_id", "in_training", "in_training_reason", "keep", "drop_reason", "f5", "label_order", "dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "s2_source",
            "s2_level", "piece_depth", "s2_attempt", "rate_before", "rate_band", "held", "label_method", "label_rule_s2",
            "label_res", "ne_rec", "label_res_over_ne", "label_filter_ok", "d_norm_rec", "d_over_floor_rec",
            "identity_rec_ok", "census_identity_ok", "finite_ok", "ne_index_ok", "rec_sha256_file", "step_sha256_file")
@@ -54,7 +55,11 @@ MAN_COLS = ("record_path_version", "rid", "case", "case_id", "dim", "grid", "law
             "twin_class", "pick", "label_method", "label_rule_s2", "label_res", "ne_rec", "label_res_over_ne",
             "label_filter_ok", "d_over_floor_rec", "identity_rec_ok", "census_identity_ok", "finite_ok", "step_file",
             "rec_file", "step_sha256_file", "rec_sha256_file", "keep", "drop_reason", "f5", "label_order", "in_training",
-            "in_training_reason")
+            "in_training_reason", "level", "label_filter_ok") + ("chain",) + tuple("case_" + k for k in ("keep", "level_coef",
+                                                                                                    "level_D", "level_rho",
+                                                                                                    "D_at_largest_step",
+                                                                                                    "start_sha256"))
+CASE_META = ("keep", "level_coef", "level_D", "level_rho", "D_at_largest_step", "start_sha256")
 PIECES_OUT = "v2: pieces excluded"  # spec v2 section 5 (Sanaa 8 Dec 20:16): piece records stay in their files, out of training
 
 
@@ -214,7 +219,9 @@ def augment_row(data, r, meta, d, logs=None):
         why.append("f5_ustar_is_accepted_state")
     if ver == V_NEW and ent is None:
         why.append("no_label_log")
-    return dict(record_path_version=ver, case_id=meta.get("case", r["case"]), keep=int(not why), drop_reason="+".join(why),
+    return dict(chain=meta.get("chain", ""), **{"case_" + k: _f(meta.get(k)) if isinstance(meta.get(k), float) else
+                                                 meta.get(k, "") for k in CASE_META},
+                record_path_version=ver, case_id=meta.get("case", r["case"]), keep=int(not why), drop_reason="+".join(why),
                 f5=f5, label_order=(ent or {}).get("order", "stage1 (L / E Newton first)" if ver == V_STAGE1 else ""),
                 dim=d, grid=meta.get("grid", ""), law=meta.get("law", ""), coef=_f(meta.get("coef")),
                 matched_to=_f(meta.get("matched_to")), role=role,

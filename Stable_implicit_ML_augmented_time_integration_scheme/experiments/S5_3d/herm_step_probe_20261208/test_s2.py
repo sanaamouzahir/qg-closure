@@ -252,6 +252,72 @@ def t_v2(a):
     check("V", ok_a and ok_b and ok_c, msg + "; s2_gen pieces only with --pieces %s" % ok_c)
 
 
+def t_v2cases(a):
+    """s2_cases_from_v2 on REAL fetched probe RUN files (v2_C_1 and v2_A_1: levels/*.json, levels/dev/*.json,
+    v2_registry.json, search/ as fetched -- empty at fetch time) + the v2 path of s2_job on the real levels:
+    (a) the generator: every accepted case without a ladder and every STOP level is SKIPPED with its reason; no entry is
+        invented; the gate entry (TG2k0p2_64, chain v2, stage-1 roots, route stage1) is written;
+    (b) on each real accepted level (entry() with the level's label / coefficient / registry, ladder = the probe's start
+        step N_ref as a PLACEHOLDER since no search exists yet): derived_cfg puts the label into the config's case_labels
+        (flow TG2 / TGV, kappa0 = the coefficient), the split per role, the roots = <RUN>/build; child_cmd = sp_v2_chain
+        entry s2_gen --law orig ... -- gen --case <label>; child_env SP_V2_REG = the RUN's registry; record_cap 325 3-D
+        train / 650 else; the gate entry's config finds the present label TG2k0p2_64"""
+    import subprocess
+    import s2_cases_from_v2 as G
+    rows, okb = [], True
+    for job, run in (("C", "v2_C_1"), ("A", "v2_A_1")):
+        src = os.path.join(a.v2fetch, run)
+        ra = "/orcd/scratch/orcd/010/sanaamz/herm_step_probe/" + run
+        out = os.path.join(a.out, "v2cases_%s.json" % run)
+        gate = os.path.join(a.out, "gate_%s.json" % run)
+        rc = subprocess.call([sys.executable, "-B", os.path.join(HERE, "s2_cases_from_v2.py"), "--run", src, "--run-as",
+                              ra, "--jobs", job, "--out", out, "--gate-out", gate])
+        d = json.load(open(out))
+        lv = {f[:-5]: json.load(open(os.path.join(src, "levels", f))) for f in os.listdir(os.path.join(src, "levels"))
+              if f.endswith(".json")}
+        searched = set(f[:-5] for f in os.listdir(os.path.join(src, "search"))) if os.path.isdir(
+            os.path.join(src, "search")) else set()
+        exp_skip = {k for k, v in lv.items() if v["status"] != "accepted" or k not in searched}
+        got_skip = {x["case"] for x in d["skipped"]}
+        rows.append("%s: %d levels (%d accepted), %d search files, %d entries, %d skipped %s" % (
+            run, len(lv), sum(v["status"] == "accepted" for v in lv.values()), len(searched), len(d["cases"]),
+            len(got_skip), sorted(got_skip)))
+        okb = okb and rc == 0 and got_skip == exp_skip and len(d["cases"]) == len(lv) - len(exp_skip)
+        g = json.load(open(gate))["cases"][0]
+        okb = okb and g["run_label"] == "TG2k0p2_64" and g["chain"] == "v2" and g["label_route"] == "stage1"
+        # (b) the v2 path on every real accepted level (placeholder ladder)
+        reg = json.load(open(os.path.join(src, "v2_registry.json")))
+        os.environ["S5_CODE_ROOT"] = SJ.SI if hasattr(SJ, "SI") else os.path.dirname(os.path.dirname(SJ.S5))
+        for cid, v in sorted(lv.items()):
+            if v["status"] != "accepted":
+                continue
+            c0 = next(x for x in G.VC.cases() if x["id"] == cid)
+            e = G.entry(cid, c0["dim"], G.VC.grid_str(c0["dim"], c0["N_grid"]), c0["law"], v["coefficient"],
+                        "select" if c0["job"] == "C" else "train", [c0["N_ref"]], v["label"], ra, dict(keep=True))
+            e["config"] = os.path.expandvars(e["config"])
+            e.update(lock="lock6", exit_rule="ON")
+            run2 = os.path.join(a.out, "v2run_%s" % run)
+            cfg = SJ.load_cfg(SJ.derived_cfg(e, run2))
+            fl = "TG2" if c0["dim"] == 2 else "TGV"
+            k = repr(float(v["coefficient"]))
+            cmd = SJ.child_cmd(e, os.path.join(HERE, "s2_gen.py"), "--law", "orig", "--", "gen", "--case", v["label"])
+            env = SJ.child_env(e, run2, "t", 0.1, cfg)
+            sp = "FIT" if e["role"] == "train" else "SELECT"
+            ok1 = (cfg["case_labels"][fl][k] == v["label"] and float(v["coefficient"]) in cfg["split"][sp][fl]
+                   and cfg["a_prime"]["case_roots"][v["label"]]["LTJ_CASE_ROOT"] == ra + "/build/cases"
+                   and cmd[2].endswith("sp_v2_chain.py") and cmd[3] == "entry" and cmd[4].endswith("s2_gen.py")
+                   and env["SP_V2_REG"] == ra + "/v2_registry.json" and env["LTJ_CASE_ROOT"] == ra + "/build/cases"
+                   and v["label"] in reg and e["record_cap"] == (325 if (c0["dim"] == 3 and e["role"] == "train") else 650))
+            okb = okb and ok1
+            rows.append("  %s label %s c %r %s cap %d: cfg label / split / roots / chain cmd / env %s" % (
+                cid, v["label"], v["coefficient"], e["role"], e["record_cap"], ok1))
+        gc = dict(g, config=os.path.expandvars(g["config"]), lock="lock6", exit_rule="ON")
+        cfgg = SJ.load_cfg(SJ.derived_cfg(gc, os.path.join(a.out, "gaterun_%s" % run)))
+        okb = okb and cfgg["a_prime"]["case_roots"]["TG2k0p2_64"]["LTJ_CASE_ROOT"].endswith("tg2_A_train/cases")
+    check("G", okb, " | ".join(rows) + " | NOT COVERED: entries from a real search ladder (no search file existed at "
+                                        "fetch time; the ladder is a placeholder in (b))")
+
+
 def t_census(a):
     cfgp = os.path.join(a.a0, "tg2_A_train", "tg2_config_run.json")
     cfg = SJ.load_cfg(cfgp)
@@ -308,10 +374,11 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--fetched", default="")
     ap.add_argument("--data1d", default="")
+    ap.add_argument("--v2fetch", default="")
     ap.add_argument("--only", nargs="*", default=None, help="test names (t_record t_select t_extras t_cap t_census t_pool)")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    for t in (t_record, t_select, t_extras, t_cap, t_v2, t_census, t_pool):
+    for t in (t_record, t_select, t_extras, t_cap, t_v2, t_v2cases, t_census, t_pool):
         if a.only and t.__name__ not in a.only:
             continue
         try:

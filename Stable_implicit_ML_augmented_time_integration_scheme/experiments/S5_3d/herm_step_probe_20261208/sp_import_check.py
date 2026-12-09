@@ -90,6 +90,8 @@ ENTRIES = [
     ("s2_job.py", "s2_gen.py", False),
     ("s2_job.py", "s2_records.py", False),
     ("s2_job.py", "s2_job.py", False),
+    ("sp_v2_chain.py", "s2_gen.py", False),          # stage 2 on the v2 cases: gen children through sp_v2_chain entry
+    ("s2_job.py", "s2_cases_from_v2.py", False),
 ]
 
 
@@ -98,12 +100,15 @@ def main(argv=None):
     ap.add_argument("--tree", required=True)
     ap.add_argument("--out", default=None)
     ap.add_argument("--python", default=sys.executable)
+    ap.add_argument("--only", nargs="*", default=None, help="check only these child scripts (basenames)")
     ap.add_argument("--gate", action="store_true", help="rc 1 only on top-level / chain errors (the static name list is reported, not blocking: function-level imports "
                                                           "rely on run-time path setup)")
     a = ap.parse_args(argv)
     here = os.path.join(a.tree, "experiments", "S5_3d", "herm_step_probe_20261208")
     rows = []
     for launcher, script, stack in ENTRIES:
+        if a.only and os.path.basename(script) not in a.only:
+            continue
         lp, sp = os.path.normpath(os.path.join(here, launcher)), os.path.normpath(os.path.join(here, script))
         if not os.path.isfile(sp):
             rows.append(dict(script=script, ok=False, errors=["file absent"]))

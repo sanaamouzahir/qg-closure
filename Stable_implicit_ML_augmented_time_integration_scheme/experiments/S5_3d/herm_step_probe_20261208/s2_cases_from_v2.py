@@ -1,0 +1,151 @@
+"""s2_cases_from_v2.py -- the stage-2 case json of the spec-v2 Taylor-Green cases, written from a REAL sp_v2_job RUN (read
+only): one entry per case that is ACCEPTED (levels/<case>.json status 'accepted'), HAS a ladder (search/<case>.json
+ladder.N) and PASSES the keep rule of spec v2 4c (search keep.ok); every other case is listed as skipped, with why.
+Pure python.
+
+Entry (s2_job's case json; record_path_version "spec-v1, 8 Dec"):
+  case = the case id; run_label = the level's label (sp_v2_cases.label; registered by sp_v2_chain from the RUN's
+  v2_registry.json); dim, grid, law (words) + v2_law (t3 | rho | const), coef = the level's coefficient;
+  role train (jobs A, B) / select (job C); ladder = search ladder N; ladder_status "proposed, not confirmed by Sanaa";
+  chain "v2" (children through sp_v2_chain entry, as sp_v2_job.probe_run: --law orig, the chain wires the case's law
+  from the registry by its --case label); solver_law "orig"; v2_registry = <RUN>/v2_registry.json; roots = <RUN>/build/
+  {cases, ref_out, ref_work} (sp_v2_job.env_v2); census_from = <RUN>/runs/<case> (the probe's twin runs, bn schema);
+  config = $S5_CODE_ROOT/... (sp_tg_cases.config_path: 2-D tg2_config.json, 3-D bn_config_v2.json, the probe's);
+  record_cap 325 for a new 3-D TRAIN case, 650 otherwise (spec v2 5); quota_scale 1.0 (a new case: the full quota);
+  keep (the 4c verdict), level_coef, level_D (D at the reference step, D_reached), level_rho (rho(L_cond) at the start
+  state, levels/dev/<label>.json), D_at_largest_step, start_sha256, n_ge6 -- carried into every record row.
+--gate-out G --stage1-root S: also writes the v2-path identity gate's entry (s2_job identity_v2): the PRESENT case TG2
+kappa0 T^3 0.2 (64^2, label TG2k0p2_64) through the SAME entry builder, chain v2 with this RUN's registry, roots = the
+stage-1 run S's build (big1/tg2_A_train), ladder = [--gate-rung], label_route stage1, record_path_version stage1.
+    python -B s2_cases_from_v2.py --run RUN [--run RUN2 ...] --jobs A,C --out cases.json [--gate-out gate.json
+                                  --stage1-root /orcd/.../big1/tg2_A_train --gate-rung 138] [--run-as PATH]
+--run-as: the RUN's path as the job will see it (when reading a fetched copy); default the RUN itself."""
+import argparse
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import sp_v2_cases as VC  # noqa: E402
+
+VERSION = "spec-v1, 8 Dec"
+UNCONFIRMED = "proposed, not confirmed by Sanaa"
+LAW_WORDS = {"t3": "kappa0 T^3", "rho": "kappa0 rho", "const": "constant"}
+CONFIG = {2: "$S5_CODE_ROOT/experiments/S5_3d/big1_tgv2d_20261203/tg2_config.json",
+          3: "$S5_CODE_ROOT/experiments/S5_3d/nn2_inloop1/benign_v1/bn_config_v2.json"}
+GATE_LABEL, GATE_COEF = "TG2k0p2_64", 0.2
+
+
+def rj(p):
+    try:
+        with open(p) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def entry(case, dim, grid, law, coef, role, ladder, label, run_as, extra):
+    e = dict(case=case, run_label=label, dim=int(dim), grid=grid, law=LAW_WORDS[law], v2_law=law, coef=float(coef),
+             matched_to=None, role=role, ladder=sorted(int(N) for N in ladder), ladder_status=UNCONFIRMED,
+             record_path_version=VERSION, chain="v2", solver_law="orig", v2_registry=os.path.join(run_as, "v2_registry.json"),
+             roots=dict(LTJ_CASE_ROOT=os.path.join(run_as, "build", "cases"),
+                        G10P_SRC_OUT=os.path.join(run_as, "build", "ref_out"),
+                        G10P_SRC_WORK=os.path.join(run_as, "build", "ref_work")),
+             census_from=os.path.join(run_as, "runs", case), config=CONFIG[int(dim)], quota_scale=1.0,
+             record_cap=(325 if (int(dim) == 3 and role == "train") else 650))
+    e.update(extra)
+    return e
+
+
+def cases_of_run(run, jobs, run_as=None):
+    """-> (entries, skipped) from one sp_v2_job RUN"""
+    run_as = run_as or run
+    reg = rj(os.path.join(run, "v2_registry.json")) or {}
+    out, skipped = [], []
+    for c in VC.cases(jobs):
+        lv = rj(os.path.join(run, "levels", c["id"] + ".json"))
+        if lv is None:
+            continue                                     # not a case of this RUN
+        if lv.get("status") != "accepted":
+            skipped.append(dict(case=c["id"], why="level %s: %s" % (lv.get("status"), lv.get("why", ""))))
+            continue
+        sr = rj(os.path.join(run, "search", c["id"] + ".json"))
+        lad = ((sr or {}).get("ladder") or {}).get("N") or []
+        if not lad:
+            skipped.append(dict(case=c["id"], why="no ladder yet (search/%s.json %s)" % (
+                c["id"], "absent" if sr is None else "without ladder.N")))
+            continue
+        keep = (sr.get("keep") or {})
+        if not keep.get("ok"):
+            skipped.append(dict(case=c["id"], why="keep rule (spec v2 4c) failed: %s" % sr.get("flag", keep)))
+            continue
+        lab = lv["label"]
+        if lab not in reg:
+            skipped.append(dict(case=c["id"], why="label %s not in v2_registry.json" % lab))
+            continue
+        dev = rj(os.path.join(run, "levels", "dev", lab + ".json")) or {}
+        role = "select" if c["job"] == "C" else "train"
+        out.append(entry(c["id"], c["dim"], VC.grid_str(c["dim"], c["N_grid"]), c["law"], lv["coefficient"], role, lad,
+                         lab, run_as, dict(keep=bool(keep.get("ok")), n_ge6=keep.get("n_ge6"),
+                                           level_coef=float(lv["coefficient"]), level_D=lv.get("D_reached"),
+                                           level_rho=dev.get("rho"), D_target=lv.get("D_target"),
+                                           D_at_largest_step=sr.get("D_at_largest_step"),
+                                           start_sha256=lv.get("start_state_sha256"), job=c["job"],
+                                           ladder_flags=(sr.get("ladder") or {}).get("flags"))))
+    return out, skipped
+
+
+def gate_entry(run_as, stage1_root, rung):
+    e = entry("GATE_TG2_t3_k0p2_64", 2, VC.grid_str(2, 64), "t3", GATE_COEF, "train", [rung], GATE_LABEL, run_as,
+              dict(keep=True, level_coef=GATE_COEF, label_route="stage1", record_path_version="stage1",
+                   ladder_status="locked (present case, v1 3a)", gate=True))
+    e["roots"] = dict(LTJ_CASE_ROOT=os.path.join(stage1_root, "cases"), G10P_SRC_OUT=os.path.join(stage1_root, "ref_out"),
+                      G10P_SRC_WORK=os.path.join(stage1_root, "ref_work"))
+    e["census_from"] = None
+    return e
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run", action="append", required=True)
+    ap.add_argument("--run-as", action="append", default=None)
+    ap.add_argument("--jobs", default="A,B,C")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--gate-out", default=None)
+    ap.add_argument("--stage1-root", default="/orcd/scratch/orcd/010/sanaamz/big1/tg2_A_train")
+    ap.add_argument("--gate-rung", type=int, default=138)
+    a = ap.parse_args(argv)
+    jobs = [x.strip() for x in a.jobs.split(",") if x.strip()]
+    run_as = a.run_as or a.run
+    if len(run_as) != len(a.run):
+        raise SystemExit("s2_cases_from_v2: give one --run-as per --run")
+    allc, skipped = [], []
+    for r, ra in zip(a.run, run_as):
+        e, s = cases_of_run(r, jobs, ra)
+        allc += e
+        skipped += [dict(x, run=ra) for x in s]
+    if os.path.exists(a.out):
+        raise SystemExit("s2_cases_from_v2: %s exists (never overwritten)" % a.out)
+    doc = dict(_doc="stage-2 cases of the spec-v2 TG cases, from %s (jobs %s); written by s2_cases_from_v2.py" % (
+        run_as, jobs), cases=allc, skipped=skipped)
+    with open(a.out, "w") as fh:
+        json.dump(doc, fh, indent=1)
+    for e in allc:
+        print("CASE %s label %s %s %s c %r role %s ladder %s cap %d D %s keep %s" % (
+            e["case"], e["run_label"], e["grid"], e["v2_law"], e["coef"], e["role"], e["ladder"], e["record_cap"],
+            e.get("level_D"), e.get("keep")))
+    for x in skipped:
+        print("SKIP %s (%s): %s" % (x["case"], x["run"], x["why"]))
+    if a.gate_out:
+        if os.path.exists(a.gate_out):
+            raise SystemExit("s2_cases_from_v2: %s exists" % a.gate_out)
+        with open(a.gate_out, "w") as fh:
+            json.dump(dict(cases=[gate_entry(run_as[0], a.stage1_root, a.gate_rung)]), fh, indent=1)
+        print("GATE entry -> %s (TG2k0p2_64 N %d, stage-1 root %s)" % (a.gate_out, a.gate_rung, a.stage1_root))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
