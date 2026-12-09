@@ -16,11 +16,13 @@ import numpy as np
 
 def level_of(label):
     m = re.search(r"k(\d+)p(\d+)_", label)
-    return float("%s.%s" % m.groups())
+    return float("%s.%s" % m.groups()) if m else 1.0
 
 
 def src_dir(root, dim, label, N):
-    label = label.replace("_256", "_64")
+    label = label.replace("_256", "_64").replace("_128", "_64")
+    if not re.search(r"k(\d+)p(\d+)_64$", label):                     # v2 labels: a census case of the same dim
+        label = "TG2k0p8_64" if dim == 2 else "TGVk0p8_64"
     if dim == 3:
         base = os.path.join(root, "aprime3d", label)
     else:
