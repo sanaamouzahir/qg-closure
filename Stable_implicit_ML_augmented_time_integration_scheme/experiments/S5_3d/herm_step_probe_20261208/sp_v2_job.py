@@ -326,6 +326,14 @@ class JobV2(SJ.Job):
         [x.join() for x in th]
         SJ.wjson(self.p("done", "pool_log.json"), self.pool.log_rows)
         self.ladders_csv()
+        lv = [SJ.rjson(self.p("levels", c["id"] + ".json"), {}) or {} for c in self.cases]
+        mech = [c["id"] for c, x in zip(self.cases, lv) if x.get("status") == "STOP"
+                and any(w in str(x.get("why", "")) for w in MECH_STOP)]
+        acc = [c["id"] for c, x in zip(self.cases, lv) if x.get("status") == "accepted"]
+        if mech or not acc:
+            say("probe: rc 5 (mechanical STOP %s; accepted %d of %d): a failure never ends as success"
+                % (mech, len(acc), len(self.cases)))
+            return 5
         return 0
 
     def ladders_csv(self):
