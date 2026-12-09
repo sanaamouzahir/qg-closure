@@ -88,7 +88,7 @@ if [ ! -f "$RUN/log/gate_ok_$FULL" ]; then
   F="$RUN/gate_fetched"; mkdir -p "$F"
   { head -1 "$STAGE1/data/record_index.csv"; grep '^F3_sindecay_n0__M512|' "$STAGE1/data/record_index.csv"; } > "$F/rec1d_F3n0M512_index.csv"
   { head -1 "$STAGE1/data/MANIFEST.csv"; grep 'F3_sindecay_n0__M512_' "$STAGE1/data/MANIFEST.csv"; } > "$F/rec1d_F3n0M512_manifest.txt"
-  env -i "${ENVV[@]}" "$PY" -B -s test_s2_1d.py --s5-tree "$S5" --out "$RUN/gate_$JID" --fetched "$F" > "$RUN/log/gate_$JID.txt" 2>&1 &
+  env -i "${ENVV[@]}" "$PY" -B -s test_s2_1d.py --s5-tree "$S5" --out "$RUN/gate_$JID" --fetched "$F" --cross-hw-record-only > "$RUN/log/gate_$JID.txt" 2>&1 &
   CH=$!; wait $CH; r=$?; CH=""
   tail -6 "$RUN/log/gate_$JID.txt"
   [ "$r" = 0 ] || die "identity gate failed (rc $r, $RUN/log/gate_$JID.txt): nothing recorded"

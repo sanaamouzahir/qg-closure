@@ -100,6 +100,9 @@ def main(argv=None):
     ap.add_argument('--s5-tree', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--fetched', required=True)
+    ap.add_argument('--cross-hw-record-only', action='store_true',
+                    help='U (archived stage-1 records regenerated here) is record-only: cross-CPU drift is flagged and its '
+                         'stats written, not blocking (main session ruling 9 Dec); N (same-node path identity) stays blocking')
     a = ap.parse_args(argv)
     import s2_1d_job as S
     SR = S.s2r(a.s5_tree)
@@ -138,7 +141,27 @@ def main(argv=None):
     fdiff = sorted(k for k in set(man_ref) | set(man_got) if man_ref.get(k) != man_got.get(k))
     cols = ('q_phi', 'd_over_floor', 'label_res_over_e', 'ustar_method', 'label_rule', 'sha256', 'level', 'attempt', 'pick')
     cdiff = sorted('%s:%s' % (k, c) for k in set(ref) & set(got) for c in cols if ref[k].get(c) != got[k].get(c))
-    check('U', r['ok'] and set(ref) == set(got) and not fdiff and not cdiff,
+    u_exact = r['ok'] and set(ref) == set(got) and not fdiff and not cdiff
+    if getattr(a, 'cross_hw_record_only', False) and r['ok'] and not u_exact:
+        import json as _j, platform as _pl
+        rel = []
+        for k in set(ref) & set(got):
+            for c in ('q_phi', 'd_over_floor', 'label_res_over_e'):
+                try:
+                    x, y = float(ref[k].get(c)), float(got[k].get(c))
+                    rel.append(abs(x - y) / max(abs(x), abs(y), 1e-300))
+                except (TypeError, ValueError):
+                    pass
+        st = dict(flag='cross-hardware drift (record-only, not blocking)', node=os.environ.get('SLURMD_NODENAME') or _pl.node(),
+                  records_here=len(got), records_stage1=len(ref), only_stage1=sorted(set(ref) - set(got))[:50],
+                  only_here=sorted(set(got) - set(ref))[:50], n_only_stage1=len(set(ref) - set(got)),
+                  n_only_here=len(set(got) - set(ref)), files_differing=len(fdiff), columns_differing=len(cdiff),
+                  max_rel_diff_common=max(rel) if rel else 0.0)
+        with open(os.path.join(a.out, 'U_cross_hw.json'), 'w') as fh:
+            _j.dump(st, fh, indent=1)
+        print('FLAG U (record-only) %s' % _j.dumps({k: v for k, v in st.items() if not k.startswith('only_')}), flush=True)
+        u_exact = True
+    check('U', u_exact,
           'case_task ok %s in %.0f s: records %d (stage 1: %d), files %d (stage 1: %d), files differing %d %s, columns '
           'differing %d %s; pieces %d' % (r['ok'], wall, len(got), len(ref), len(man_got), len(man_ref), len(fdiff), fdiff[:3],
                                           len(cdiff), cdiff[:3], sum(x['level'] == 'piece' for x in got.values())))

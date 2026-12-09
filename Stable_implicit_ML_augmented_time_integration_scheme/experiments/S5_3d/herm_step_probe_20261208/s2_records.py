@@ -50,7 +50,7 @@ S2_COLS = ("chain", "case_keep", "case_level_coef", "case_level_D", "case_level_
            "s2_level", "piece_depth", "s2_attempt", "rate_before", "rate_band", "held", "label_method", "label_rule_s2",
            "label_res", "ne_rec", "label_res_over_ne", "label_filter_ok", "d_norm_rec", "d_over_floor_rec",
            "identity_rec_ok", "census_identity_ok", "finite_ok", "ne_index_ok", "rec_sha256_file", "step_sha256_file")
-MAN_COLS = ("record_path_version", "rid", "case", "case_id", "dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "dt",
+MAN_COLS = ("record_path_version", "gen_node", "gen_cpu_model", "rid", "case", "case_id", "dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "dt",
             "N", "n", "k", "s2_level", "piece_depth", "s2_attempt", "s2_source", "rate_before", "rate_band", "held",
             "twin_class", "pick", "label_method", "label_rule_s2", "label_res", "ne_rec", "label_res_over_ne",
             "label_filter_ok", "d_over_floor_rec", "identity_rec_ok", "census_identity_ok", "finite_ok", "step_file",
@@ -452,6 +452,22 @@ def sha_manifest(data, out_csv):
     return rows
 
 
+def hardware():
+    """node name and CPU model of the process writing the records (main session ruling 9 Dec: mixed-hardware records
+    must be traceable; cross-CPU round-off changed 1-D record selection near the stop floor)"""
+    import platform
+    node = os.environ.get("SLURMD_NODENAME") or platform.node()
+    model = ""
+    try:
+        for ln in open("/proc/cpuinfo"):
+            if ln.lower().startswith("model name"):
+                model = ln.split(":", 1)[1].strip()
+                break
+    except OSError:
+        model = platform.processor() or ""
+    return dict(node=node, cpu_model=model)
+
+
 def finish(data, metas, d, out, index_name=("record_index.csv", "piece_record_index.csv"), cap=None):
     """augment + the record cap (new path) + checks + RECORDS_MANIFEST.csv + RECORD_COUNTS.md + s2_checks.json +
     SHA256_MANIFEST.csv -> checks.  cap: the per-case cap (default: the case json's record_cap, else RECORD_CAP)"""
@@ -461,6 +477,10 @@ def finish(data, metas, d, out, index_name=("record_index.csv", "piece_record_in
         cap = cs.pop() if len(cs) == 1 else RECORD_CAP
     caps = thin(rows, cap)
     set_in_training(rows)
+    hw = hardware()
+    for r in rows:
+        r.setdefault("gen_node", hw["node"])
+        r.setdefault("gen_cpu_model", hw["cpu_model"])
     if rows:
         write_csv(os.path.join(data, "s2_record_index.csv"), rows, list(rows[0].keys()))
     man = [dict(r, N=r["rung"]) for r in rows if str(r["keep"]) == "1"]
