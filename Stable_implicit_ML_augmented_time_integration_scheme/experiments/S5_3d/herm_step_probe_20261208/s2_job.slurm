@@ -108,11 +108,11 @@ if [ -n "${S2_CASE_ROOT:-}" ]; then
   echo "case root $S2_CASE_ROOT (pool guard lifted after the gates) $(date)" >> $RUN/log/provenance.txt
 fi
 ONLY=""
-[ -n "${S2_ONLY:-}" ] && ONLY="--only $S2_ONLY"
+[ -n "${S2_ONLY:-}" ] && ONLY="--only ${S2_ONLY//:/ }"   # colon-separated (sbatch --export splits on commas)
 ptrc=0
 if [ -n "${S2_PT_CASE:-}" ]; then          # the pre-cap byte-identity test (coordinator's condition (a))
   : "${S2_PT_RUNGS:?}" "${S2_PT_CAP:?}" "${S2_PT_REF:?}" "${S2_CASE_ROOT:?the test writes under S2_CASE_ROOT/precap_test}"
-  $PY -B $H/s2_job.py precap_test --cases $RUN/cases_s2.json --run $RUN --case-root $S2_CASE_ROOT/precap_test       --case $S2_PT_CASE --rungs $S2_PT_RUNGS --test-cap $S2_PT_CAP --ref-run $S2_PT_REF >> $RUN/log/precap_test.log 2>&1 &
+  $PY -B $H/s2_job.py precap_test --cases $RUN/cases_s2.json --run $RUN --case-root $S2_CASE_ROOT/precap_test       --case $S2_PT_CASE --rungs ${S2_PT_RUNGS//:/ } --test-cap $S2_PT_CAP --ref-run $S2_PT_REF >> $RUN/log/precap_test.log 2>&1 &
   CH=$!; wait $CH; ptrc=$?
   echo "== precap test rc $ptrc ($RUN/precap_test.json): $(tail -1 $RUN/log/precap_test.log)"
   [ $ptrc = 0 ] || { echo "== STOP: the pre-cap byte-identity test failed: no case generated"; exit 6; }
