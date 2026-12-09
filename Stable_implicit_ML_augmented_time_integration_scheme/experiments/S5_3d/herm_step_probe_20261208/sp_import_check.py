@@ -82,7 +82,7 @@ GATE_DIRS = ("herm_step_probe_20261208/", "lean_two_jobs/code/", "nn2_inloop1/cs
 
 ENTRIES = [
     ("sp_v2_chain.py", "sp_v2_rho.py", True),
-    ("sp_v2_chain.py", "sp_tg_run.py", True),
+    ("sp_v2_chain.py", "sp_tg_run.py", False),
     ("sp_v2_chain.py", "sp_v2_job.py", False),
     ("sp_v2_chain.py", "sp_tg_job.py", False),
     ("sp_v2_chain.py", "../nn2_inloop1/cs16/cs_case.py", True),
