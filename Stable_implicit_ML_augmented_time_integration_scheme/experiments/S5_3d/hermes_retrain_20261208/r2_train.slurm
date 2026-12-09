@@ -2,7 +2,7 @@
 #SBATCH -p mit_normal_gpu
 #SBATCH --gres=gpu:l40s:1
 #SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512,node2433
-#SBATCH -c 16
+#SBATCH -c 8
 #SBATCH --mem=160G
 #SBATCH --time=04:30:00
 #SBATCH --requeue
@@ -66,7 +66,7 @@ fi
 ( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader >> $RUN/log/gpu_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null
   free -g | awk 'NR==2 {print "host_used_GB", $3}' >> $RUN/log/host_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null; sleep 30; done ) &
 MONP=$!
-$PY -B $T/r2_train.py all --run $RUN --sources $RUN/sources.json --init $WARM --stage1c-eval $EV1C --workers 14 --lr0 $R2_LR0 $ARGS \
+$PY -B $T/r2_train.py all --run $RUN --sources $RUN/sources.json --init $WARM --stage1c-eval $EV1C --workers 6 --lr0 $R2_LR0 $ARGS \
   >> $RUN/log/r2_train.log 2>&1 &
 CH=$!; wait $CH
 rc=$?

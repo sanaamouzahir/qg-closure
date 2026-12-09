@@ -55,8 +55,26 @@ def write_all(run, names, champ):
     order = lambda k: (SETS.index(k[0]) if k[0] in SETS else 9,) + tuple(k[1:])
     L = ["# Retrain 8 Dec: tables", "",
          "baseline = the stage-1c uncoupled network (warm start, LPW_s2); champion = %s (best seed on the selection set)." % champ,
-         "r = |e - c|_S / |e|_S per record, full field. Median r [95 %% bootstrap] (n).", "",
-         "## A. Every case, every set", "",
+         "r = |e - c|_S / |e|_S per record, full field. Median r [95 % bootstrap] (n).", ""]
+    L += ["## 0. FULL TABLE FIRST: every set x case x step size N, whole field and per field (median r)", "",
+          "| set | d | case | N | dt | D | records | baseline | champion | champion / baseline (share better) | "
+          "baseline per field | champion per field |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    base0 = {r["rid"]: r for r in E["baseline"]}
+    ch0 = {r["rid"]: r for r in E[champ]}
+    g0 = key_rows(E["baseline"], lambda r: (r["split"], int(r["d"]), r["case"], r["rung"]))
+    for k in sorted(g0, key=lambda k: order(k[:3]) + (R.fnum(k[3]),)):
+        rids = [r["rid"] for r in g0[k]]
+        b = [float(base0[i]["r"]) for i in rids]
+        c = [float(ch0[i]["r"]) for i in rids if i in ch0]
+        rat = [float(ch0[i]["r"]) / float(base0[i]["r"]) for i in rids if i in ch0 and float(base0[i]["r"]) > 0]
+        pf = lambda src: ", ".join("%s %.3f" % (f, np.median([R.fnum(src[i]["r_f%d" % j]) for i in rids if i in src]))
+                                   for j, f in enumerate(FIELDS[k[1]]))
+        r0 = g0[k][0]
+        L.append("| %s | %d | %s | %s | %s | %s | %d | %.3f | %.3f | %.3f (%.0f %%) | %s | %s |" % (
+            k[0], k[1], k[2], k[3], r0["dt"], r0["D"], len(rids), np.median(b), np.median(c) if c else np.nan,
+            np.median(rat) if rat else np.nan, 100 * float(np.mean(np.asarray(rat) < 1.0)) if rat else np.nan,
+            pf(base0), pf(ch0)))
+    L += ["", "## A. Every case, every set (all step sizes together)", "",
          "| set | d | case | zero | baseline | champion | " + " | ".join(names) + " |",
          "|---|---|---|---|---|---|" + "---|" * len(names)]
     A, Bt, Ct, Dt, Et = [], [], [], [], []
@@ -109,7 +127,7 @@ def write_all(run, names, champ):
         Et.append(dict(set=k[0], d=k[1], case=k[2], version=k[3], n=len(rids)))
         L.append("| %s | %d | %s (%s) | %d | %s | %s |" % (k[0], k[1], k[2], k[3], len(rids), fmt([float(base[i]["r"]) for i in rids]),
                                                           fmt([float(ch[i]["r"]) for i in rids if i in ch])))
-    L += ["", "## G. Every (set, d, stiffness band D = dt x rho): baseline and champion", "",
+    L += ["", "## G. AGGREGATE (pools cases and step sizes; read after table 0): every (set, d, stiffness band D = dt x rho)", "",
           "| set | d | D band | cases | records | baseline | champion | champion / baseline per record | share better |",
           "|---|---|---|---|---|---|---|---|---|"]
     Gt = []
