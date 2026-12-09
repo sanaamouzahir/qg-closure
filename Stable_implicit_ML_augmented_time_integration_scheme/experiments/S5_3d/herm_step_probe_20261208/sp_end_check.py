@@ -90,14 +90,16 @@ def check_v2(run, jobs):
     return ok, miss
 
 
-def check_s2(run, cases_json):
+def check_s2(run, cases_json, case_root=None, only=None):
     cj = rj(cases_json) or {}
     status = rj(os.path.join(run, "s2_status.json")) or {}
     fails = status.get("fails") or []
     miss, ok = [], []
     for c in cj.get("cases", []):
         cid = c["case"]
-        s2 = os.path.join(run, cid, "s2")
+        if only and cid not in only:
+            continue
+        s2 = os.path.join(case_root or run, cid, "s2")
         m = [f for f in ("RECORD_COUNTS.md", "RECORDS_MANIFEST.csv", "s2_checks.json")
              if not os.path.isfile(os.path.join(s2, f))]
         if m:
@@ -118,11 +120,13 @@ def main(argv=None):
     ap.add_argument("--run", required=True)
     ap.add_argument("--jobs", default=None)
     ap.add_argument("--cases", default=None)
+    ap.add_argument("--case-root", dest="case_root", default=None)
+    ap.add_argument("--only", nargs="*", default=None)
     a = ap.parse_args(argv)
     if a.mode == "v2":
         ok, miss = check_v2(a.run, [x.strip() for x in (a.jobs or "").split(",") if x.strip()])
     else:
-        ok, miss = check_s2(a.run, a.cases)
+        ok, miss = check_s2(a.run, a.cases, a.case_root, a.only)
     for x in ok:
         print("END CHECK ok   " + x)
     for x in miss:

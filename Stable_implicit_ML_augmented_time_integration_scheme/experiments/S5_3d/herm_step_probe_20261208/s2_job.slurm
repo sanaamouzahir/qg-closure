@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH -p mit_normal_gpu
 #SBATCH --gres=gpu:l40s:1
-#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512
+#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512,node2433
 #SBATCH -c 8
 #SBATCH --mem=96G
 #SBATCH --time=06:00:00
@@ -96,9 +96,30 @@ if grep -q '"chain": "v2"' $RUN/cases_s2.json; then
   CH=$!; wait $CH; rc=$?
   [ $rc = 0 ] || { echo "== STOP: v2 identity gate rc $rc ($RUN/identity_v2/identity.json): no v2 record written"; exit $rc; }
 fi
-$PY -B $H/s2_job.py all --cases $RUN/cases_s2.json --run $RUN >> $RUN/log/s2_job.log 2>&1 &
+# scratch incident 9 Dec: the case folders may live on the pool (S2_CASE_ROOT under POOL_OK). Everything ABOVE (imports,
+# GPU smoke, import gate, identity gates) ran under the pool guard and read only scratch; the guard is lifted only here,
+# for the writes of the case folders (the standing rule "a job reads no /orcd/pool" is relaxed for this output path by the
+# coordinator's order of 9 Dec, condition (b)).
+CRA=""
+if [ -n "${S2_CASE_ROOT:-}" ]; then
+  case "$S2_CASE_ROOT" in /orcd/pool/005/sanaamz/herm_step_probe/?*|"$SCR"/?*) ;; *) echo "== STOP: S2_CASE_ROOT not allowed"; exit 2 ;; esac
+  CRA="--case-root $S2_CASE_ROOT"
+  export IL_POOL_GUARD=0
+  echo "case root $S2_CASE_ROOT (pool guard lifted after the gates) $(date)" >> $RUN/log/provenance.txt
+fi
+ONLY=""
+[ -n "${S2_ONLY:-}" ] && ONLY="--only $S2_ONLY"
+ptrc=0
+if [ -n "${S2_PT_CASE:-}" ]; then          # the pre-cap byte-identity test (coordinator's condition (a))
+  : "${S2_PT_RUNGS:?}" "${S2_PT_CAP:?}" "${S2_PT_REF:?}" "${S2_CASE_ROOT:?the test writes under S2_CASE_ROOT/precap_test}"
+  $PY -B $H/s2_job.py precap_test --cases $RUN/cases_s2.json --run $RUN --case-root $S2_CASE_ROOT/precap_test       --case $S2_PT_CASE --rungs $S2_PT_RUNGS --test-cap $S2_PT_CAP --ref-run $S2_PT_REF >> $RUN/log/precap_test.log 2>&1 &
+  CH=$!; wait $CH; ptrc=$?
+  echo "== precap test rc $ptrc ($RUN/precap_test.json): $(tail -1 $RUN/log/precap_test.log)"
+  [ $ptrc = 0 ] || { echo "== STOP: the pre-cap byte-identity test failed: no case generated"; exit 6; }
+fi
+$PY -B $H/s2_job.py all --cases $RUN/cases_s2.json --run $RUN $CRA $ONLY >> $RUN/log/s2_job.log 2>&1 &
 CH=$!; wait $CH; rc=$?
-$PY -B $H/sp_end_check.py s2 --run $RUN --cases $RUN/cases_s2.json > $RUN/log/end_check_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.log 2>&1; ec=$?
+$PY -B $H/sp_end_check.py s2 --run $RUN --cases $RUN/cases_s2.json $CRA $ONLY > $RUN/log/end_check_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.log 2>&1; ec=$?
 tail -1 $RUN/log/end_check_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.log
 [ $rc = 0 ] && [ $ec != 0 ] && rc=7
 echo "== s2 END $(date): rc $rc, end check rc $ec ($RUN/s2_status.json, $RUN/<case>/s2/)"

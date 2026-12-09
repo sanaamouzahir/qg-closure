@@ -342,6 +342,91 @@ def thin(rows, cap=RECORD_CAP):
     return rep
 
 
+# ------------------------------------------------------------------------------------------------ the pre-generation cap
+PRECAP_MARGIN_FRAC = 0.15          # scratch incident 9 Dec (s2 A 32405604, ~170 GB/h): the cap is replayed on the SELECTED
+PRECAP_MARGIN_MIN = 3              # passes before generation; each truncated cell keeps its thin() allocation + this margin
+
+
+def precap_rows(passes, meta, label):
+    """selected net-off passes (sel_s2/selected_passes_netoff.csv rows of one case label) -> the pseudo index rows thin()
+    sees for them: rid = v2_stageb gen's '%s|%d|%d|%d|netoff|0', rate band of the pass's census rate (q_phi), and NO pick
+    column (v2_stageb INDEX_COLS carries none: every full-step record is an 'o' row in thin())"""
+    out = []
+    for p in passes:
+        if p["case"] != label:
+            continue
+        out.append(dict(rid="%s|%d|%d|%d|netoff|0" % (label, int(p["rung"]), int(p["n"]), int(p["k"])), case=label,
+                        case_id=meta.get("case", label), rung=int(p["rung"]), n=int(p["n"]), k=int(p["k"]),
+                        rate_band=band_of(p.get("q_phi")), record_path_version=V_NEW, keep=1, s2_level="full"))
+    return out
+
+
+def precap(passes, meta, label, cap, frac=PRECAP_MARGIN_FRAC, mn=PRECAP_MARGIN_MIN):
+    """-> (kept pass rows, report).  thin() on the pseudo rows gives each (N, band) cell its allocation k_c; a cell keeps
+    the first min(n_c, k_c + max(mn, ceil(frac k_c))) passes of thin()'s own seeded order.  The final thin() after
+    generation then keeps exactly the records an unfixed run keeps whenever every truncated cell still holds at least
+    one unkept survivor (precap_check verifies it on the finished index)."""
+    rows = precap_rows(passes, meta, label)
+    n0 = len(rows)
+    rep = dict(cap=int(cap), passes_before=n0, margin_frac=frac, margin_min=mn, truncated_cells={}, cells={})
+    if n0 <= int(cap):
+        rep.update(passes_after=n0, truncated=False)
+        return [p for p in passes if p["case"] == label], rep
+    tr = [dict(r) for r in rows]
+    caps = thin(tr, int(cap))
+    if len(caps) != 1:
+        raise ValueError("precap: %d thin groups for label %s (one expected)" % (len(caps), label))
+    key = list(caps)[0]
+    cells = {}
+    for r in tr:
+        cells.setdefault((int(r["rung"]), r["rate_band"]), []).append(r)
+    keep = set()
+    for c, v in sorted(cells.items()):
+        kc = sum(1 for r in v if str(r["keep"]) == "1")
+        m = min(len(v), kc + max(int(mn), int(math.ceil(frac * kc))))
+        order = _order(v, "%s|%s|%s" % (key, c, "o"))
+        keep.update(r["rid"] for r in order[:m])
+        rep["cells"]["N%d|%s" % c] = dict(n=len(v), alloc=kc, generated=m)
+        if m < len(v):
+            rep["truncated_cells"]["N%d|%s" % c] = dict(n=len(v), alloc=kc, generated=m,
+                                                         rids=sorted(r["rid"] for r in order[:m]))
+    rid_of = lambda p: "%s|%d|%d|%d|netoff|0" % (label, int(p["rung"]), int(p["n"]), int(p["k"]))   # noqa: E731
+    kept = [p for p in passes if p["case"] == label and rid_of(p) in keep]
+    rep.update(passes_after=len(kept), truncated=bool(rep["truncated_cells"]), group=key)
+    return kept, rep
+
+
+def precap_check(rows, rep):
+    """on the finished, thinned s2_record_index rows of the case: (a) every record's final rate band equals the pre-cap
+    band of its pass; (b) every truncated cell holds at least one survivor (keep-eligible before the cap) that the final
+    cap did NOT keep -- then the final thin() over the generated subset equals thin() over every selected pass (same
+    water level, same seeded-order prefix).  -> (ok, detail)"""
+    bad = []
+    tc = rep.get("truncated_cells") or {}
+    want = {}
+    for cell, v in tc.items():
+        for rid in v["rids"]:
+            want[rid] = cell
+    seen = {}
+    for r in rows:
+        if r.get("record_path_version") != V_NEW or r.get("s2_level", "full") == "piece":
+            continue
+        cell = "N%d|%s" % (int(r["rung"]), r["rate_band"])
+        if r["rid"] in want and want[r["rid"]] != cell:
+            bad.append("band moved: %s pre-cap %s final %s" % (r["rid"], want[r["rid"]], cell))
+        if cell in tc:
+            s = seen.setdefault(cell, dict(survivors=0, kept=0))
+            dr = str(r.get("drop_reason") or "")
+            surv = str(r["keep"]) == "1" or (dr and all(x.startswith("cap_") for x in dr.split("+")))
+            s["survivors"] += int(bool(surv))
+            s["kept"] += int(str(r["keep"]) == "1")
+    for cell in tc:
+        s = seen.get(cell, dict(survivors=0, kept=0))
+        if not s["survivors"] > s["kept"]:
+            bad.append("truncated cell %s exhausted: %d survivors, %d kept" % (cell, s["survivors"], s["kept"]))
+    return not bad, dict(bad=bad, cells=seen, truncated=len(tc))
+
+
 # ------------------------------------------------------------------------------------------------ section 7
 def counts(rows):
     """{(case, dt, N, band, level, attempt): n}"""

@@ -74,6 +74,12 @@ PRESENT = {
     (3, 0.8, "kappa0 T^3", "64^3"): (123, 130, 138, 147, 156, 165, 175, 184, 200, 220, 260),
 }
 ARMA_IDENTITY = ("TGVk0p2_64", 123)      # the identity gate's (case, rung): 13 steps, 25 records in arm A data_r0
+POOL_OK = "/orcd/pool/005/sanaamz/herm_step_probe/"    # scratch incident 9 Dec: case folders may live here (after the gates)
+# bytes per file, measured on the cancelled stage-2 A run (9 Dec, s2_v2_A_1): 64^3 record 52,430,032 / step file 94,375,516;
+# 64x64 (x5 slab): ~4.0e6 / ~7.1e6 (du of TG2_rho_D3_64: 1.4 G / 349 records, 1.4 G / 198 steps).  Other grids: x cells.
+FILE_BYTES = {"64^3": (52430032, 94375516), "64x64 (x5 slab)": (4.0e6, 7.1e6)}
+HEADROOM_FRAC = 0.15                    # the coordinator's rule (9 Dec): >= 15 % of the filesystem stays free after the cases
+PROBE_BYTES = 1 << 30
 
 
 def say(m):
@@ -110,7 +116,7 @@ def refuse_present(cases):
 
 def P(run, case):
     j = lambda *x: os.path.join(run, case, *x)                            # noqa: E731
-    return dict(root=j(), runs=j("runs"), joined=j("census_joined"), census=j("census", "steps.csv"), sel=j("sel"),
+    return dict(root=j(), runs=j("runs"), joined=j("census_joined"), census=j("census", "steps.csv"), sel=j("sel"), sel_cap=j("sel_cap"),
                 data=j("data"), twin=j("data", "twin"), log=j("log"), done=j("done"), s2=j("s2"), identity=j("identity"))
 
 
@@ -389,6 +395,100 @@ def select(c, run, cfg):
                       quota_factor=cfg.get("s2_overlay", {}).get("quota_factor"))
 
 
+def precap_step(c, run, cfg):
+    """the pre-generation cap (scratch incident 9 Dec): s2_records.precap on <case>/sel_s2 -> <case>/sel_cap (the files gen
+    reads; sel_s2 untouched): the passes the final cap can keep (+ margin), and only the steps that hold one of them"""
+    import shutil
+    p = P(run, c["case"])
+    s2 = p["sel"] + "_s2"
+    ps = SR.read_csv(os.path.join(s2, "selected_passes_netoff.csv"))
+    st = SR.read_csv(os.path.join(s2, "selected_steps.csv"))
+    cap = int(c.get("record_cap") or SR.RECORD_CAP)
+    kept, rep = SR.precap(ps, c, run_label(c), cap)
+    other = [x for x in ps if x["case"] != run_label(c)]
+    if other:
+        return False, dict(why="sel_s2 holds passes of another label", n=len(other))
+    have = {(x["case"], str(x["rung"]), str(x["n"])) for x in kept}
+    st2 = [x for x in st if (x["case"], str(x["rung"]), str(x["n"])) in have]
+    os.makedirs(p["sel_cap"], exist_ok=True)
+    shutil.copyfile(os.path.join(s2, "cfg_v2_stageb.json"), os.path.join(p["sel_cap"], "cfg_v2_stageb.json"))
+    SR.write_csv(os.path.join(p["sel_cap"], "selected_steps.csv"), st2, list(st[0].keys()) if st else ["case"])
+    SR.write_csv(os.path.join(p["sel_cap"], "selected_passes_netoff.csv"), kept, list(ps[0].keys()) if ps else ["case"])
+    rep.update(steps_before=len(st), steps_after=len(st2))
+    wjson(os.path.join(p["sel_cap"], "precap_report.json"), rep)
+    return True, {k: v for k, v in rep.items() if k not in ("truncated_cells", "cells")}
+
+
+def grid_cells(g):
+    m = re.match(r"\s*(\d+)\^3", g)
+    if m:
+        return int(m.group(1)) ** 3
+    m = re.match(r"\s*(\d+)x(\d+)", g)
+    if m:
+        return int(m.group(1)) * int(m.group(2)) * 5
+    raise ValueError("grid %r" % g)
+
+
+def est_bytes(c, run):
+    """projected bytes of a case's generation: generated passes x record bytes + generated steps x step-file bytes
+    (sel_cap counts; FILE_BYTES, the 2-D 64^2 / 3-D 64^3 measurement scaled by cells), x 1.10"""
+    p = P(run, c["case"])
+    rep = rjson(os.path.join(p["sel_cap"], "precap_report.json"), {}) or {}
+    g = c["grid"]
+    if g in FILE_BYTES:
+        rb, sb = FILE_BYTES[g]
+    else:
+        ref = "64^3" if "^3" in g else "64x64 (x5 slab)"
+        f = grid_cells(g) / float(grid_cells(ref))
+        rb, sb = FILE_BYTES[ref][0] * f, FILE_BYTES[ref][1] * f
+    return 1.10 * (float(rep.get("passes_after", 0)) * rb + float(rep.get("steps_after", 0)) * sb)
+
+
+def tree_bytes(d):
+    tot = 0
+    for root, _, files in os.walk(d):
+        for f in files:
+            try:
+                tot += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return tot
+
+
+def headroom(cr, cases, run):
+    """before the gen queue: the filesystem of the case root keeps >= HEADROOM_FRAC free after every pending case's
+    projected bytes (statvfs: the pool export reports its own 1 T; scratch reports the whole filesystem, so there the
+    check is recorded, not enforced: the per-user quota is not visible).  On the pool: one 1 GiB write probe
+    (fsync) times the write throughput (kept on disk as WRITE_PROBE_<job>.bin; deletions are Sanaa's)."""
+    st = os.statvfs(cr)
+    tot, free = st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
+    need = sum(est_bytes(c, cr) for c in cases)
+    after = free - need
+    on_pool = cr.startswith("/orcd/pool/")
+    ok = (after >= HEADROOM_FRAC * tot) if on_pool else True
+    rec = dict(case_root=cr, fs_total=tot, fs_free=free, need=need, free_after=after, frac_free_after=after / tot,
+               rule=">= %.0f %% free after" % (100 * HEADROOM_FRAC), enforced=on_pool, ok=ok,
+               per_case={c["case"]: est_bytes(c, cr) for c in cases}, job=os.environ.get("SLURM_JOB_ID"))
+    if not ok:
+        rec["why"] = "%.0f GB free, %.0f GB projected -> %.1f %% free after" % (free / 1e9, need / 1e9, 100 * after / tot)
+    if ok and on_pool:
+        import numpy as np
+        pf = os.path.join(cr, "WRITE_PROBE_%s.bin" % os.environ.get("SLURM_JOB_ID", "local"))
+        buf = np.random.default_rng(0).integers(0, 255, PROBE_BYTES, dtype=np.uint8).tobytes()
+        t0 = time.time()
+        with open(pf, "wb") as fh:
+            fh.write(buf)
+            fh.flush()
+            os.fsync(fh.fileno())
+        rec["write_probe"] = dict(path=pf, bytes=PROBE_BYTES, wall_s=time.time() - t0,
+                                  MB_per_s=PROBE_BYTES / 1e6 / max(time.time() - t0, 1e-9))
+    wjson(os.path.join(run, "headroom_%s.json" % os.environ.get("SLURM_JOB_ID", "local")), rec)
+    say("headroom %s: %s" % ("OK" if ok else "REFUSED", json.dumps({k: rec[k] for k in ("need", "fs_free", "frac_free_after")})))
+    if rec.get("write_probe"):
+        say("pool write probe: %.0f MB/s (1 GiB, fsync)" % rec["write_probe"]["MB_per_s"])
+    return rec
+
+
 def gen_tasks(c, run, cfg, sel=None, census=None, data=None, rungs=None):
     """the gen children of a case (sel / census / data default to the case's own folders; the v2 identity gate passes the
     stage-1 ones and one rung): the SAME launch code for the gate and the records"""
@@ -399,7 +499,8 @@ def gen_tasks(c, run, cfg, sel=None, census=None, data=None, rungs=None):
         p.update(data=data, twin=os.path.join(data, "twin"))
     if census:
         p["census"] = census
-    sel = sel or (p["sel"] + "_s2")
+    sel = sel or (p["sel_cap"] if os.path.isfile(os.path.join(p["sel_cap"], "selected_passes_netoff.csv"))
+                  else p["sel"] + "_s2")
     law, coef = solver_law(c)
     T = []
     for case, rung, mx, ns, npass in SB.tasks(sel):
@@ -471,7 +572,16 @@ def s2(c, run):
     p = P(run, c["case"])
     os.makedirs(p["s2"], exist_ok=True)
     res = SR.finish(p["data"], {run_label(c): c}, int(c["dim"]), p["s2"])
-    return not res["stop"], dict(records=res["records"], kept=res["kept"], files=res["files"], stop=res["stop"])
+    rep = rjson(os.path.join(p["sel_cap"], "precap_report.json"), None)
+    pc = None
+    if rep is not None:                                # the pre-cap's sufficiency (s2_records.precap_check), else STOP
+        ok_pc, pc = SR.precap_check(SR.read_csv(os.path.join(p["data"], "s2_record_index.csv")), rep)
+        pc["ok"] = ok_pc
+        wjson(os.path.join(p["s2"], "precap_check.json"), pc)
+        if not ok_pc:
+            res["stop"] = dict(res["stop"] or {}, precap=pc["bad"][:20])
+    return not res["stop"], dict(records=res["records"], kept=res["kept"], files=res["files"], stop=res["stop"],
+                                 precap_check=None if pc is None else dict(ok=pc["ok"], truncated=pc["truncated"]))
 
 
 def card_bytes(override_gib=None):
@@ -590,6 +700,103 @@ def identity(a):
     return 0 if ok else RC_IDENT
 
 
+def _arrays_equal(f1, f2):
+    """every array of two npz files bit for bit (names, dtypes, shapes, bytes) -> list of differences"""
+    import numpy as np
+    z1, z2 = np.load(f1), np.load(f2)
+    bad = []
+    if sorted(z1.files) != sorted(z2.files):
+        bad.append("names %s vs %s" % (sorted(z1.files), sorted(z2.files)))
+    for k in sorted(set(z1.files) & set(z2.files)):
+        x, y = np.asarray(z1[k]), np.asarray(z2[k])
+        if x.dtype != y.dtype or x.shape != y.shape or x.tobytes() != y.tobytes():
+            bad.append(k)
+    return bad
+
+
+def precap_test(a, cases):
+    """the pre-cap byte-identity test (coordinator's condition (a), 9 Dec): ONE case, the rungs given, cap = --test-cap.
+    Unfixed = the cancelled run's records of those rungs (--ref-run, read only) through augment_row + thin(cap); fixed =
+    sel_s2 of those rungs (copied from the ref) -> precap -> gen (unchanged) -> index -> finish(cap).  Pass: the same kept
+    rids, every kept record's and step file's arrays bit for bit, the same index columns.  -> 0 ok / RC_IDENT"""
+    import shutil
+    c0 = [c for c in cases if c["case"] == a.case]
+    if len(c0) != 1 or not a.rungs or not a.test_cap or not a.ref_run:
+        say("precap_test: needs --case (in the json), --rungs, --test-cap, --ref-run")
+        return RC_REFUSED
+    c = dict(c0[0], record_cap=int(a.test_cap))
+    lab, cap, d = run_label(c), int(a.test_cap), int(c["dim"])
+    run = os.path.abspath(a.case_root or os.path.join(a.run, "precap_test"))
+    rp, tp = P(a.ref_run, c["case"]), P(run, c["case"])
+    out = dict(case=c["case"], label=lab, rungs=a.rungs, cap=cap, ref_run=a.ref_run, test_root=run,
+               job=os.environ.get("SLURM_JOB_ID"))
+    res_p = os.path.join(a.run, "precap_test.json")
+    t0 = time.time()
+    cfgp = derived_cfg(c, run)
+    if rjson(cfgp) != rjson(os.path.join(rp["root"], "cfg_s2.json")):
+        out.update(ok=False, why="cfg_s2.json differs from the ref run's")
+        wjson(res_p, out)
+        return RC_IDENT
+    cfg = load_cfg(cfgp)
+    os.makedirs(os.path.dirname(tp["census"]), exist_ok=True)
+    shutil.copyfile(rp["census"], tp["census"])
+    s2r, s2t = rp["sel"] + "_s2", tp["sel"] + "_s2"
+    os.makedirs(s2t, exist_ok=True)
+    shutil.copyfile(os.path.join(s2r, "cfg_v2_stageb.json"), os.path.join(s2t, "cfg_v2_stageb.json"))
+    R = set(int(x) for x in a.rungs)
+    for f in ("selected_steps.csv", "selected_passes_netoff.csv"):
+        rows = SR.read_csv(os.path.join(s2r, f))
+        SR.write_csv(os.path.join(s2t, f), [r for r in rows if int(r["rung"]) in R], list(rows[0].keys()))
+    ok_pc, rep = precap_step(c, run, cfg)
+    out["precap"] = rep
+    GT = gen_tasks(c, run, cfg, rungs=R)
+    res = run_queue(GT, card_bytes(a.card_gib), a.nproc_max, {})
+    out["gen"] = res
+    out["gen_done"] = all(t["done"]() for t in GT)
+    ok_i, rec_i = index(c, run, cfg)
+    out["index"] = rec_i
+    fin = SR.finish(tp["data"], {lab: c}, d, tp["s2"], cap=cap)
+    fixed = SR.read_csv(os.path.join(tp["data"], "s2_record_index.csv"))
+    ok_chk, chk = SR.precap_check(fixed, rjson(os.path.join(tp["sel_cap"], "precap_report.json")))
+    out["precap_check"] = dict(chk, ok=ok_chk)
+    # unfixed: the ref's records of the rungs, augmented and capped in memory (nothing written into the ref)
+    ref_rows = []
+    for N in sorted(R):
+        ref_rows += SR.read_csv(os.path.join(rp["data"], "index_parts", "%s_N%04d.csv" % (lab, N)))
+    logs = SR.label_logs(rp["data"])
+    unf = [dict(r, **SR.augment_row(rp["data"], r, c, d, logs)) for r in ref_rows]
+    SR.thin(unf, cap)
+    kf = {r["rid"]: r for r in fixed if str(r["keep"]) == "1"}
+    ku = {r["rid"]: r for r in unf if str(r["keep"]) == "1"}
+    out.update(kept_fixed=len(kf), kept_unfixed=len(ku), only_fixed=sorted(set(kf) - set(ku)),
+               only_unfixed=sorted(set(ku) - set(kf)))
+    arr_bad, col_bad = [], []
+    skip = ("rec_sha256_file", "step_sha256_file", "gen_node", "gen_cpu_model", "in_training", "in_training_reason",
+            "c8_off")
+    for rid in sorted(set(kf) & set(ku)):
+        x, y = kf[rid], ku[rid]
+        for kind in ("rec_file", "step_file"):
+            b = _arrays_equal(os.path.join(tp["data"], x[kind]), os.path.join(rp["data"], y[kind]))
+            if b:
+                arr_bad.append("%s %s: %s" % (rid, kind, b))
+        for col in sorted(set(x) & set(y)):
+            if col not in skip and str(x[col]) != str(y[col]):
+                col_bad.append("%s %s: %s vs %s" % (rid, col, x[col], y[col]))
+    nb = lambda root, rows: sum(os.path.getsize(os.path.join(root, f)) for f in      # noqa: E731
+                                {r[k] for r in rows for k in ("rec_file", "step_file")})
+    ref_files = [r for r in ref_rows]
+    out.update(array_differ=arr_bad[:50], n_array_differ=len(arr_bad), column_differ=col_bad[:50],
+               n_column_differ=len(col_bad), bytes_unfixed=nb(rp["data"], ref_files), bytes_fixed=nb(tp["data"], fixed),
+               wall_s=time.time() - t0, finish_stop=fin["stop"])
+    out["ok"] = bool(out["gen_done"] and ok_chk and kf and not out["only_fixed"] and not out["only_unfixed"]
+                     and not arr_bad and not col_bad)
+    wjson(res_p, out)
+    say("precap_test %s: kept fixed %d / unfixed %d, array diffs %d, column diffs %d, bytes %.1f GB -> %.1f GB" % (
+        "OK" if out["ok"] else "FAILED", len(kf), len(ku), len(arr_bad), len(col_bad), out["bytes_unfixed"] / 1e9,
+        out["bytes_fixed"] / 1e9))
+    return 0 if out["ok"] else RC_IDENT
+
+
 V2_GATE_TOL = 1e-8                     # main session's ruling (8 Dec): bitwise required; a non-bitwise record is allowed
                                        # at most 1e-8 relative (max |d| / max |ref| per array), recorded and FLAGGED; above
                                        # -> the gate FAILS (the labels pass a 1 % filter: a looser drift could change which
@@ -690,12 +897,12 @@ def identity_v2(a):
 
 
 # ------------------------------------------------------------------------------------------------ all
-STEPS = ("march", "census", "select", "gen", "index", "s2")
+STEPS = ("march", "census", "select", "precap", "gen", "index", "s2")
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("all", "plan", "identity", "identity_v2"))
+    ap.add_argument("cmd", choices=("all", "plan", "identity", "identity_v2", "precap_test"))
     ap.add_argument("--cases")
     ap.add_argument("--run", required=True)
     ap.add_argument("--only", nargs="*", default=None)
@@ -706,9 +913,18 @@ def main(argv=None):
     ap.add_argument("--armA-census", dest="armA_census")
     ap.add_argument("--armA-index", dest="armA_index")
     ap.add_argument("--stage1-root", dest="stage1_root", help="identity_v2: the stage-1 2-D run (big1/tg2_A_train)")
+    ap.add_argument("--case-root", dest="case_root", default=None,
+                    help="the case folders (default RUN); under the scratch root or POOL_OK (scratch incident 9 Dec)")
+    ap.add_argument("--ref-run", dest="ref_run", help="precap_test: the unfixed run (read only)")
+    ap.add_argument("--case", dest="case", help="precap_test: the case id")
+    ap.add_argument("--rungs", nargs="*", type=int, default=None, help="precap_test: the rungs")
+    ap.add_argument("--test-cap", dest="test_cap", type=int, default=None, help="precap_test: the cap of the test")
     a = ap.parse_args(argv)
     if os.environ.get("SLURM_JOB_ID") and not os.path.abspath(a.run).startswith(SCR):
         say("REFUSED: RUN %s outside %s" % (a.run, SCR))
+        return RC_REFUSED
+    if a.case_root and not any(os.path.abspath(a.case_root).startswith(x) for x in (SCR, POOL_OK)):
+        say("REFUSED: case root %s outside %s / %s" % (a.case_root, SCR, POOL_OK))
         return RC_REFUSED
     if a.cmd == "identity":
         return identity(a)
@@ -735,6 +951,8 @@ def main(argv=None):
             say("REFUSED: case %s record_path_version %r (this driver writes %r)" % (c["case"], c.get("record_path_version"),
                                                                                     SR.V_NEW))
             return RC_REFUSED
+    if a.cmd == "precap_test":
+        return precap_test(a, cases)
     if a.cmd == "plan":
         for c in cases:
             say("%s d %s %s %s coef %s (label %s, solver law %s) ladder %s status '%s' quota x %s census_from %s" % (
@@ -745,50 +963,63 @@ def main(argv=None):
     wjson(os.path.join(a.run, "s2_identity_%s.json" % os.environ.get("SLURM_JOB_ID", "local")),
           dict(cases_json=os.path.abspath(a.cases), cases_json_sha256=jsha, cases=[c["case"] for c in cases],
                record_path_version=SR.V_NEW))
+    CR = os.path.abspath(a.case_root or a.run)        # the case folders (scratch incident 9 Dec: the pool); RUN = gates / logs
+    if a.case_root:
+        os.makedirs(CR, exist_ok=True)
+        wjson(os.path.join(a.run, "case_root.json"), dict(case_root=CR, job=os.environ.get("SLURM_JOB_ID")))
     card = card_bytes(a.card_gib)
     measured = {}
-    cfgs = {c["case"]: load_cfg(derived_cfg(c, a.run)) for c in cases}
-    MT = [t for c in cases if not done(a.run, c["case"], "march") for t in march_tasks(c, a.run, cfgs[c["case"]])]
+    cfgs = {c["case"]: load_cfg(derived_cfg(c, CR)) for c in cases}
+    MT = [t for c in cases if not done(CR, c["case"], "march") for t in march_tasks(c, CR, cfgs[c["case"]])]
     res = run_queue(MT, card, a.nproc_max, measured)
     for c in cases:
-        if not done(a.run, c["case"], "march"):
+        if not done(CR, c["case"], "march"):
             rs = {k: v for k, v in res.items() if k.startswith("march_%s_" % c["case"])}
-            mark(a.run, c["case"], "march", all(v.get("rc") == 0 for v in rs.values()),
+            mark(CR, c["case"], "march", all(v.get("rc") == 0 for v in rs.values()),
                  dict(tasks=rs, census_from=c.get("census_from")))
     fails = []
     for c in cases:
-        for st, fn in (("census", census), ("select", select)):
-            if done(a.run, c["case"], st) or not done(a.run, c["case"], "march"):
+        for st, fn in (("census", census), ("select", select), ("precap", precap_step)):
+            if done(CR, c["case"], st) or not done(CR, c["case"], "march"):
                 continue
-            ok, rec = fn(c, a.run, cfgs[c["case"]])
-            mark(a.run, c["case"], st, ok, rec)
+            ok, rec = fn(c, CR, cfgs[c["case"]])
+            mark(CR, c["case"], st, ok, rec)
             if not ok:
                 fails.append((c["case"], st, rec.get("why")))
                 break
-    GT = [t for c in cases if done(a.run, c["case"], "select") and not done(a.run, c["case"], "gen")
-          for t in gen_tasks(c, a.run, cfgs[c["case"]])]
+    pend = [c for c in cases if done(CR, c["case"], "precap") and not done(CR, c["case"], "gen")]
+    if pend:
+        hd = headroom(CR, pend, a.run)
+        if not hd["ok"]:
+            for c in pend:
+                fails.append((c["case"], "gen", "disk headroom: %s" % hd["why"]))
+            pend = []
+    GT = [t for c in pend for t in gen_tasks(c, CR, cfgs[c["case"]])]
     GT.sort(key=lambda t: -t["est"])
+    t_gen = time.time()
     res = run_queue(GT, card, a.nproc_max, measured)
     for c in cases:
-        if done(a.run, c["case"], "select") and not done(a.run, c["case"], "gen"):
+        if c in pend and done(CR, c["case"], "precap") and not done(CR, c["case"], "gen"):
             rs = {t["tid"]: res.get(t["tid"]) for t in GT if t["case"] is c}
             ok = all(t["done"]() for t in GT if t["case"] is c)
-            mark(a.run, c["case"], "gen", ok, dict(tasks=rs, peak_measured=measured.get(c["grid"])))
+            mark(CR, c["case"], "gen", ok, dict(tasks=rs, peak_measured=measured.get(c["grid"]),
+                                                data_bytes=tree_bytes(P(CR, c["case"])["data"]),
+                                                gen_wall_s=time.time() - t_gen))
             if not ok:
                 fails.append((c["case"], "gen", "a gen task is not done (gen_stat / gen_stat_piece)"))
     stops = {}
     for c in cases:
         for st in ("index", "s2"):
-            if done(a.run, c["case"], st) or not done(a.run, c["case"], "gen"):
+            if done(CR, c["case"], st) or not done(CR, c["case"], "gen"):
                 continue
-            ok, rec = index(c, a.run, cfgs[c["case"]]) if st == "index" else s2(c, a.run)
-            mark(a.run, c["case"], st, ok, rec)
+            ok, rec = index(c, CR, cfgs[c["case"]]) if st == "index" else s2(c, CR)
+            mark(CR, c["case"], st, ok, rec)
             if not ok:
                 if st == "s2":
                     stops[c["case"]] = rec.get("stop")
                 fails.append((c["case"], st, rec.get("stop") or rec))
                 break
-    wjson(os.path.join(a.run, "s2_status.json"), dict(cases={c["case"]: {s: done(a.run, c["case"], s) for s in STEPS}
+    wjson(os.path.join(a.run, "s2_status.json"), dict(cases={c["case"]: {s: done(CR, c["case"], s) for s in STEPS}
                                                              for c in cases}, fails=fails, stops=stops,
                                                       record_path_version=SR.V_NEW))
     for f in fails:
