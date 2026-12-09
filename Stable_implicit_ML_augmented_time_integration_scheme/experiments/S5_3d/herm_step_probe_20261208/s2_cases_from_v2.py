@@ -110,6 +110,8 @@ def cases_of_run(run, jobs, run_as=None):
                                            level_coef=float(lv["coefficient"]), level_D=lv.get("D_reached"),
                                            level_rho=dev.get("rho"), D_target=lv.get("D_target"),
                                            D_at_largest_step=sr.get("D_at_largest_step"),
+                                           D_window=(float(sr["D_at_largest_step"]) * min(lad) / float(c["N_ref"])
+                                                     if sr.get("D_at_largest_step") and lad else None),
                                            start_sha256=lv.get("start_state_sha256"), job=c["job"],
                                            ladder_flags=(sr.get("ladder") or {}).get("flags"))))
     return out, skipped
