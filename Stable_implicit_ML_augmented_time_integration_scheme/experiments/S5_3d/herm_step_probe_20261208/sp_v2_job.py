@@ -60,6 +60,7 @@ def tc_ns(cases):
 
 
 MECH_STOP = ("rho measurement rc", "setup rc")
+SEARCH_RULE = "fine_end v1 (mean <= 6 and fall back <= 1/2; commit 43ad7de4)"
 
 
 class JobV2(SJ.Job):
@@ -297,6 +298,15 @@ class JobV2(SJ.Job):
                    D_at_largest_step=((VC.SPAN / Nmin) * rho) if (Nmin and rho) else None,
                    D_at_largest_step_rule="dt(N_min of the ladder) x rho(L_cond) at the HERM start (that run's meta)",
                    flag="" if n6 >= KEEP_MIN else "KEEP RULE FAILED: %d ladder steps with mean >= 6" % n6, span=VC.SPAN)
+        out["rule_version"] = SEARCH_RULE
+        out["tree"] = os.environ.get("SP_TREE")
+        prev = SJ.rjson(self.p("search", c["id"] + ".json"))
+        if prev and (prev.get("ladder") or {}).get("N") != lad["N"] or (prev and prev.get("rule_version") != SEARCH_RULE):
+            os.makedirs(self.p("search", "superseded"), exist_ok=True)
+            prev["superseded_reason"] = ("ladder recomputed under %s (tree %s); the previous ladder came from %s"
+                                         % (SEARCH_RULE, out["tree"], prev.get("rule_version") or "the pre-fine-end rule"))
+            SJ.wjson(self.p("search", "superseded", "%s_%s.json" % (c["id"], (prev.get("tree") or "pre43ad7de4")[:8])),
+                     prev)
         SJ.wjson(self.p("search", c["id"] + ".json"), out)
         say("%s ladder %s keep %s D_max %s" % (c["id"], lad["N"], out["keep"]["ok"], out["D_at_largest_step"]))
 

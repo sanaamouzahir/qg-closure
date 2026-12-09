@@ -63,6 +63,14 @@ def check_v2(run, jobs):
         if not se:
             miss.append("%s: accepted level but no search/%s.json" % (cid, cid))
             continue
+        try:
+            import sp_v2_job as VJ
+            rule = VJ.SEARCH_RULE
+        except Exception:                                          # noqa: BLE001
+            rule = None
+        if rule and se.get("rule_version") != rule:
+            miss.append("%s: search/%s.json is from rule %r, not the current %r" % (cid, cid, se.get("rule_version"), rule))
+            continue
         keep = (se.get("keep") or {})
         lad = (se.get("ladder") or {}).get("N") or []
         if keep.get("ok") is False:
