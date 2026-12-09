@@ -2449,3 +2449,9 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Root cause: sp_v2_rho.py called ljc._jax(), which imports nnj FIRST, without loading the lean-job import chain (cs_case._stack: ltj -> ... -> nnj) that cs_case.setup loads. The laptop pure tests never imported the jax side.
 - Action: sp_v2_rho calls CC._stack() before ljc._jax() (commit 78bbb621, guarded deploy + independent sha check of 3077 files); a level stopped by a mechanical failure (rho measurement / setup rc) is retried on the next start, its old record kept under levels/mechanical_stops. Resubmitted as 32318109 on the same RUN (the 8 completed setups are reused).
 - Standing rule: a new child entry that reaches ljc/jax must import through the same chain as the production entry it mirrors, and the laptop test must import the child's module chain (not only its pure functions).
+
+## 2026-12-08 — Step probe TG 32315032 ended COMPLETED 0:0 although every level was STOP and 0 rows were written
+- Symptom: sacct showed COMPLETED, exit 0, for a run whose every ρ child failed (see the entry above); a failure looked like success to any watcher reading sacct.
+- Root cause: sp_v2_job.probe returned 0 after its case threads regardless of the levels; a STOP level is a written flag, not an error.
+- Action: probe returns 5 when any level is a mechanical STOP (rho measurement / setup rc) or no level is accepted; the slurm exits with it, the phase marker is not ok, the next start retries (commit a6b99fff). Job A 32318414 (tree 691bbc0a) runs the older rule; jobs B/C get the new tree.
+- Standing rule: a job's exit code reflects its deliverable (accepted levels / rows), never only "the driver returned".
