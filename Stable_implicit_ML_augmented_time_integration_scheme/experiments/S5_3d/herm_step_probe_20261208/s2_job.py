@@ -714,6 +714,30 @@ def _arrays_equal(f1, f2):
     return bad
 
 
+CFG_PROVENANCE_KEYS = ("s2_overlay/base_config",)   # the base config's PATH (the deployed tree's folder); its content is
+                                                   # compared through s2_overlay/base_config_sha256, which is NOT excluded
+
+
+def cfg_diff(ref, new, excluded=CFG_PROVENANCE_KEYS):
+    """field-by-field diff of two cfg_s2.json dicts -> dict(record_defining=[...], excluded=[...]); every key path not in
+    `excluded` counts as record-defining (a strict rule: only the listed provenance paths may differ)"""
+    out = dict(record_defining=[], excluded=[])
+
+    def walk(x, y, p):
+        if isinstance(x, dict) and isinstance(y, dict):
+            for k in sorted(set(x) | set(y), key=str):
+                q = (p + "/" + str(k)).lstrip("/")
+                if k not in x or k not in y:
+                    out["excluded" if q in excluded else "record_defining"].append(
+                        dict(key=q, ref=x.get(k, "<absent>"), new=y.get(k, "<absent>")))
+                else:
+                    walk(x[k], y[k], q)
+        elif x != y:
+            out["excluded" if p in excluded else "record_defining"].append(dict(key=p, ref=x, new=y))
+    walk(ref, new, "")
+    return out
+
+
 def precap_test(a, cases):
     """the pre-cap byte-identity test (coordinator's condition (a), 9 Dec): ONE case, the rungs given, cap = --test-cap.
     Unfixed = the cancelled run's records of those rungs (--ref-run, read only) through augment_row + thin(cap); fixed =
@@ -733,9 +757,12 @@ def precap_test(a, cases):
     res_p = os.path.join(a.run, "precap_test.json")
     t0 = time.time()
     cfgp = derived_cfg(c, run)
-    if rjson(cfgp) != rjson(os.path.join(rp["root"], "cfg_s2.json")):
-        out.update(ok=False, why="cfg_s2.json differs from the ref run's")
+    diff = cfg_diff(rjson(os.path.join(rp["root"], "cfg_s2.json")), rjson(cfgp))
+    out.update(cfg_excluded_keys=list(CFG_PROVENANCE_KEYS), cfg_diff=diff)
+    if diff["record_defining"]:
+        out.update(ok=False, why="cfg_s2.json differs from the ref run's in a record-defining field")
         wjson(res_p, out)
+        say("precap_test FAILED: cfg differs: %s" % diff["record_defining"][:5])
         return RC_IDENT
     cfg = load_cfg(cfgp)
     os.makedirs(os.path.dirname(tp["census"]), exist_ok=True)

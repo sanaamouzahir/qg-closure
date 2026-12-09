@@ -2513,3 +2513,8 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Root cause: the output root was passed as an absolute pool path in --export; trace_pool (correctly) refuses any env path into the pool before the gates. Not a read, but indistinguishable to the guard.
 - Action: the job is given only S2_CASE_ROOT_NAME (bare folder name, validated) and s2_job.slurm builds /orcd/pool/005/sanaamz/herm_step_probe/<name> after every gate, then lifts the pool guard. Guard unchanged.
 - Machine check: test_s2_pool_guard.py (in the job's pure unit stage): a pool path in the env still STOPs trace_pool; the job's env passes; in s2_job.slurm the pool path is built after trace_pool, the import gate and both identity gates, and before precap_test / all.
+
+## 2026-12-09 15:41 — Stage-2 32426575: byte-identity test refused on "cfg_s2.json differs" (provenance only)
+- Symptom: exit 6 after all start-up checks and gates passed; precap_test.json ok = false, no per-record comparison.
+- Root cause: the precondition compared the whole cfg_s2.json; the only differing field is s2_overlay/base_config, the PATH of the base config inside the deployed tree (s5_trees/aa0f4d9c vs s5_trees/69f2c484). base_config_sha256 and every other field are equal.
+- Action: s2_job.cfg_diff — field-by-field; only CFG_PROVENANCE_KEYS = (s2_overlay/base_config) may differ, everything else (incl. the base config's sha256) is record-defining; the diff and the excluded keys are written into precap_test.json. Unit test test_s2_cfgdiff.py in the job's unit stage.

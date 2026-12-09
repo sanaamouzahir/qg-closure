@@ -57,7 +57,7 @@ trap "stop_requeue TERM" TERM
   "import sys; sys.path.insert(0, '$H'); import s2_records, s2_job, s2_gen, sp_tg_law, sp_tg_cases; print('imports ok')" ) > $RUN/log/unit_${SLURM_JOB_ID:-x}.log 2>&1 \
   || { echo "== STOP: imports ($RUN/log/unit_${SLURM_JOB_ID:-x}.log)"; exit 2; }
 # pure tests of the 9 Dec fixes (stdlib / numpy only, no data): pre-cap equivalence, pool guard + case-root placement
-( cd $H && env -i HOME=$HOME PATH=/usr/bin:/bin LANG=C.UTF-8 $PY -B test_s2_precap.py && env -i HOME=$HOME PATH=/usr/bin:/bin LANG=C.UTF-8 $PY -B test_s2_pool_guard.py ) >> $RUN/log/unit_${SLURM_JOB_ID:-x}.log 2>&1   || { echo "== STOP: unit tests test_s2_precap / test_s2_pool_guard ($RUN/log/unit_${SLURM_JOB_ID:-x}.log)"; exit 2; }
+( cd $H && env -i HOME=$HOME PATH=/usr/bin:/bin LANG=C.UTF-8 $PY -B test_s2_precap.py && env -i HOME=$HOME PATH=/usr/bin:/bin LANG=C.UTF-8 $PY -B test_s2_pool_guard.py && env -i HOME=$HOME PATH=/usr/bin:/bin LANG=C.UTF-8 $PY -B test_s2_cfgdiff.py ) >> $RUN/log/unit_${SLURM_JOB_ID:-x}.log 2>&1   || { echo "== STOP: unit tests test_s2_precap / test_s2_pool_guard ($RUN/log/unit_${SLURM_JOB_ID:-x}.log)"; exit 2; }
 nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee $RUN/log/gpu_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt | grep -q L40S \
     || { echo "== STOP: no L40S"; exit 3; }
 export IL2_ROOT=/orcd/scratch/orcd/010/sanaamz/inloop1/round2
