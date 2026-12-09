@@ -265,6 +265,7 @@ def t_v2cases(a):
     import subprocess
     import s2_cases_from_v2 as G
     rows, okb = [], True
+    os.environ["S5_CODE_ROOT"] = os.path.dirname(os.path.dirname(SJ.S5))
     for job, run in (("C", "v2_C_1"), ("A", "v2_A_1")):
         src = os.path.join(a.v2fetch, run)
         ra = "/orcd/scratch/orcd/010/sanaamz/herm_step_probe/" + run
@@ -283,11 +284,19 @@ def t_v2cases(a):
             run, len(lv), sum(v["status"] == "accepted" for v in lv.values()), len(searched), len(d["cases"]),
             len(got_skip), sorted(got_skip)))
         okb = okb and rc == 0 and got_skip == exp_skip and len(d["cases"]) == len(lv) - len(exp_skip)
-        g = json.load(open(gate))["cases"][0]
-        okb = okb and g["run_label"] == "TG2k0p2_64" and g["chain"] == "v2" and g["label_route"] == "stage1"
+        gl = json.load(open(gate))["cases"]
+        g, g3 = gl[0], gl[1]
+        okb = okb and len(gl) == 2 and g["run_label"] == "TG2k0p2_64" and g["chain"] == "v2" and g["label_route"] == "stage1"
+        okb = okb and g3["run_label"] == "TGVk0p2_64" and g3["dim"] == 3 and g3["stage1"]["data"].endswith("armA/data_r0")
+        g3c = dict(g3, config=os.path.expandvars(g3["config"]), lock="lock6", exit_rule="ON")
+        cfg3 = SJ.load_cfg(SJ.derived_cfg(g3c, os.path.join(a.out, "gaterun3_%s" % run)))
+        cmd3 = SJ.child_cmd(g3c, os.path.join(HERE, "s2_gen.py"), "--stage1", "--", "gen", "--case", "TGVk0p2_64")
+        ok3 = (cfg3["a_prime"]["case_roots"]["TGVk0p2_64"]["LTJ_CASE_ROOT"].endswith("cs16/run_1/cases")
+               and cmd3[2].endswith("sp_v2_chain.py") and cmd3[3] == "entry")
+        okb = okb and ok3
+        rows.append("3-D gate entry: config label / cs16 roots / sp_v2_chain entry %s" % ok3)
         # (b) the v2 path on every real accepted level (placeholder ladder)
         reg = json.load(open(os.path.join(src, "v2_registry.json")))
-        os.environ["S5_CODE_ROOT"] = SJ.SI if hasattr(SJ, "SI") else os.path.dirname(os.path.dirname(SJ.S5))
         for cid, v in sorted(lv.items()):
             if v["status"] != "accepted":
                 continue
@@ -316,6 +325,35 @@ def t_v2cases(a):
         okb = okb and cfgg["a_prime"]["case_roots"]["TG2k0p2_64"]["LTJ_CASE_ROOT"].endswith("tg2_A_train/cases")
     check("G", okb, " | ".join(rows) + " | NOT COVERED: entries from a real search ladder (no search file existed at "
                                         "fetch time; the ladder is a placeholder in (b))")
+
+
+def t_gatecmp(a):
+    """the gate's comparison rule (s2_job.compare_records), pure, on arm A's REAL record (TGVk0p2_64 N 123 s 10 k 2):
+    an identical copy -> bitwise, pass; d_tight perturbed by 1e-10 relative (sha differs) -> within 1e-8, FLAGGED, pass;
+    perturbed by 1e-6 -> over, FAIL; a missing id -> FAIL"""
+    import numpy as np
+    rows = {r["rid"]: r for r in SR.read_csv(os.path.join(a.inputs, "armA_record_index.csv")) if r["rid"] == RID}
+    src = os.path.join(a.inputs, "armA")
+    res = {}
+    for tag, eps in (("same", 0.0), ("tiny", 1e-10), ("big", 1e-6)):
+        d = os.path.join(a.out, "gatecmp_" + tag)
+        for sub in ("steps", "recs"):
+            os.makedirs(os.path.join(d, sub), exist_ok=True)
+        r = rows[RID]
+        shutil.copyfile(os.path.join(src, r["step_file"]), os.path.join(d, r["step_file"]))
+        z = dict(np.load(os.path.join(src, r["rec_file"])))
+        if eps:
+            z["d_tight"] = z["d_tight"] * (1.0 + eps)
+        np.savez(os.path.join(d, r["rec_file"]), **z)
+        got = {RID: dict(r, sha256=SR.sha_arrays(**{k: z[k] for k in z}))}
+        res[tag] = SJ.compare_records(rows, got, src, d)
+    miss = SJ.compare_records(rows, {}, src, src)
+    ok = (res["same"]["ok"] and res["same"]["bitwise"] == 1 and res["tiny"]["ok"] and res["tiny"]["n_flagged"] == 1
+          and not res["big"]["ok"] and res["big"]["n_over"] == 1 and not miss["ok"])
+    check("T", ok, "identical: ok %s bitwise %d; 1e-10: ok %s flagged %d (max %.2e); 1e-6: ok %s over %d (max %.2e); "
+                   "missing id: ok %s" % (res["same"]["ok"], res["same"]["bitwise"], res["tiny"]["ok"],
+                                         res["tiny"]["n_flagged"], res["tiny"]["max_rel_dev"], res["big"]["ok"],
+                                         res["big"]["n_over"], res["big"]["max_rel_dev"], miss["ok"]))
 
 
 def t_census(a):
@@ -378,7 +416,7 @@ def main(argv=None):
     ap.add_argument("--only", nargs="*", default=None, help="test names (t_record t_select t_extras t_cap t_census t_pool)")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    for t in (t_record, t_select, t_extras, t_cap, t_v2, t_v2cases, t_census, t_pool):
+    for t in (t_record, t_select, t_extras, t_cap, t_v2, t_v2cases, t_gatecmp, t_census, t_pool):
         if a.only and t.__name__ not in a.only:
             continue
         try:

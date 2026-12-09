@@ -590,72 +590,103 @@ def identity(a):
     return 0 if ok else RC_IDENT
 
 
-V2_GATE_TOL = 1e-2                     # lead's agreed floor (8 Dec): floats 1e-2 relative near the stop floor, recorded
+V2_GATE_TOL = 1e-8                     # main session's ruling (8 Dec): bitwise required; a non-bitwise record is allowed
+                                       # at most 1e-8 relative (max |d| / max |ref| per array), recorded and FLAGGED; above
+                                       # -> the gate FAILS (the labels pass a 1 % filter: a looser drift could change which
+                                       # records are kept)
+GATE_ARRAYS = ("u", "d_dep", "d_tight", "d_prev", "D_prev")
+
+
+def compare_records(ref, got, ref_data, got_data, tol=V2_GATE_TOL):
+    """stage-1 index rows {rid: row} vs the regenerated ones: the same ids; per record the arrays' sha256 (the index
+    sha256 = v2_stageb._sha_arrays) bitwise, else every array of the rec file and the step file's ustar within tol relative
+    (max |a - b| / max |a| per array).  -> dict(same_ids, bitwise, within_tol (flagged), over_tol, max_rel_dev, ok)"""
+    import numpy as np
+    same_ids = set(ref) == set(got)
+    bitwise, flagged, over, worst = [], [], [], 0.0
+    for k in sorted(set(ref) & set(got)):
+        if ref[k]["sha256"] == got[k]["sha256"]:
+            bitwise.append(k)
+            continue
+        z1 = np.load(os.path.join(ref_data, ref[k]["rec_file"]))
+        z2 = np.load(os.path.join(got_data, got[k]["rec_file"]))
+        s1 = np.load(os.path.join(ref_data, ref[k]["step_file"]))
+        s2 = np.load(os.path.join(got_data, got[k]["step_file"]))
+        pairs = [(x, z1[x], z2[x] if x in z2.files else None) for x in z1.files] + [("ustar", s1["ustar"], s2["ustar"])]
+        dev, arrs = 0.0, {}
+        for nm, x, y in pairs:
+            if y is None or np.shape(x) != np.shape(y):
+                dv = float("inf")
+            else:
+                x, y = np.asarray(x, float), np.asarray(y, float)
+                dv = float(np.max(np.abs(y - x))) / max(float(np.max(np.abs(x))), 1e-300)
+            arrs[nm] = dv
+            dev = max(dev, dv)
+        worst = max(worst, dev)
+        (flagged if dev <= tol else over).append(dict(rid=k, max_rel=dev, arrays=arrs))
+    ok = bool(ref) and same_ids and not over
+    return dict(ok=ok, same_ids=same_ids, n_stage1=len(ref), n_v2=len(got), only_stage1=sorted(set(ref) - set(got))[:20],
+                only_v2=sorted(set(got) - set(ref))[:20], bitwise=len(bitwise), within_tol_flagged=flagged[:50],
+                n_flagged=len(flagged), over_tol=over[:50], n_over=len(over), max_rel_dev=worst, tol=tol,
+                rule="bitwise (arrays sha256) required; else every array <= %g relative, flagged; above -> FAIL" % tol)
 
 
 def identity_v2(a):
-    """the v2-path identity gate (lead's binding order, 8 Dec): BEFORE any v2 record, one PRESENT case (TG2 kappa0 T^3
-    0.2, 64^2) runs through the NEW v2 path -- its case entry from s2_cases_from_v2 (--gate-out), derived_cfg, child_cmd
-    (sp_v2_chain entry), child_env (SP_V2_REG), gen_tasks, run_queue, s2_gen (route --stage1, the label route stage 1
-    used) -> v2_stageb gen unchanged -- on ONE rung of stage 1's own selection and census (big1/tg2_A_train), and every
-    record is compared with stage 1's record of the same id: the arrays' sha256 (v2_stageb._sha_arrays) bit for bit; when
-    not bitwise, the arrays (u, d_dep, d_tight, d_prev, ustar) within V2_GATE_TOL relative (max recorded).  The same id set
-    is required.  rc 0 pass / 6 fail (the slurm then stops before any v2 record)."""
-    import numpy as np
+    """the v2-path identity gates (lead / main session, 8 Dec, binding): BEFORE any v2 record, each gate entry of the
+    gate json (s2_cases_from_v2 --gate-out: 2-D TG2 kappa0 T^3 0.2 = TG2k0p2_64 vs big1/tg2_A_train, and 3-D TGV
+    kappa0 T^3 0.2 = TGVk0p2_64 N 123 vs arm A data_r0) runs through the NEW v2 path -- derived_cfg, gen_tasks /
+    child_cmd (sp_v2_chain entry: 2-D lk_chain.entry, 3-D entry3) / child_env (SP_V2_REG), run_queue, s2_gen --stage1 (the
+    label route stage 1 used), v2_stageb gen unchanged -- on ONE rung of that stage-1 run's own selection and census; the
+    records are compared with the stage-1 records of the rung by compare_records (bitwise, else <= 1e-8 flagged, else
+    FAIL).  Every entry must pass; rc 0 pass / 6 fail (the slurm then writes no v2 record)."""
     cases, _ = SR.load_cases(a.cases)
-    if len(cases) != 1:
-        say("identity_v2: the gate json holds %d cases (1 expected)" % len(cases))
+    if not cases:
+        say("identity_v2: no gate entry")
         return RC_REFUSED
-    c = cases[0]
-    for k in ("config", "census_from"):
-        if c.get(k):
-            c[k] = os.path.expandvars(c[k])
-    rung = int(c["ladder"][0])
-    out = os.path.join(a.run, "identity_v2")
-    if rjson(os.path.join(out, "identity.json"), {}).get("ok"):
-        say("identity_v2 gate passed earlier")
-        return 0
-    st1 = a.stage1_root
-    data = os.path.join(out, "data")
-    cfg = load_cfg(derived_cfg(c, os.path.join(out, "run")))
-    T = gen_tasks(c, os.path.join(out, "run"), cfg, sel=os.path.join(st1, "sel"),
-                  census=os.path.join(st1, "census", "steps.csv"), data=data, rungs=[rung])
-    if len(T) != 1:
-        say("identity_v2: %d gen tasks for %s N %d (1 expected)" % (len(T), run_label(c), rung))
-        return RC_IDENT
-    res = run_queue(T, card_bytes(a.card_gib), 1, {})
-    lab = run_label(c)
-    ref = {r["rid"]: r for r in SR.read_csv(os.path.join(st1, "data_tg2", "record_index.csv"))
-           if r["case"] == lab and int(r["rung"]) == rung}
-    part = os.path.join(data, "index_parts", "%s_N%04d.csv" % (lab, rung))
-    got = {r["rid"]: r for r in SR.read_csv(part)} if os.path.isfile(part) else {}
-    same_ids = set(ref) == set(got)
-    bitwise = sorted(k for k in set(ref) & set(got) if ref[k]["sha256"] == got[k]["sha256"])
-    worst, bad = 0.0, []
-    for k in sorted(set(ref) & set(got)):
-        if ref[k]["sha256"] == got[k]["sha256"]:
+    allok, summ = True, []
+    for c in cases:
+        for k in ("config", "census_from"):
+            if c.get(k):
+                c[k] = os.path.expandvars(c[k])
+        st1 = c.get("stage1") or {}
+        if not all(st1.get(k) for k in ("sel", "census", "data")):
+            say("identity_v2: gate entry %s lacks stage1 sel / census / data" % c["case"])
+            return RC_REFUSED
+        rung = int(c["ladder"][0])
+        out = os.path.join(a.run, "identity_v2", c["case"])
+        if rjson(os.path.join(out, "identity.json"), {}).get("ok"):
+            say("identity_v2 %s passed earlier" % c["case"])
+            summ.append(dict(case=c["case"], ok=True, earlier=True))
             continue
-        z1 = np.load(os.path.join(st1, "data_tg2", ref[k]["rec_file"]))
-        z2 = np.load(os.path.join(data, got[k]["rec_file"]))
-        s1 = np.load(os.path.join(st1, "data_tg2", ref[k]["step_file"]))
-        s2 = np.load(os.path.join(data, got[k]["step_file"]))
-        pairs = [(z1[x], z2[x]) for x in z1.files if x in z2.files] + [(s1["ustar"], s2["ustar"])]
-        dev = max(float(np.max(np.abs(np.asarray(y, float) - np.asarray(x, float)))) /
-                  max(float(np.max(np.abs(np.asarray(x, float)))), 1e-300) for x, y in pairs)
-        worst = max(worst, dev)
-        if dev > V2_GATE_TOL:
-            bad.append(dict(rid=k, rel=dev))
-    rc = (res.get(T[0]["tid"]) or {}).get("rc")
-    ok = rc == 0 and bool(ref) and same_ids and not bad
-    wjson(os.path.join(out, "identity.json"), dict(
-        ok=ok, rc=rc, case=c["case"], label=lab, rung=rung, n_stage1=len(ref), n_v2=len(got), same_ids=same_ids,
-        only_stage1=sorted(set(ref) - set(got))[:20], only_v2=sorted(set(got) - set(ref))[:20], bitwise=len(bitwise),
-        within_tol=len(set(ref) & set(got)) - len(bitwise) - len(bad), over_tol=bad[:20], max_rel_dev=worst,
-        tol=V2_GATE_TOL, path="s2_cases_from_v2 gate entry -> derived_cfg -> sp_v2_chain entry s2_gen --stage1 -> "
-                              "v2_stageb gen (unchanged)", stage1_root=st1, cmd=T[0]["cmd"](0.0)))
-    say("identity_v2 gate %s: %s N %d, %d stage-1 / %d v2 records, %d bitwise, max rel dev %.3g" % (
-        "OK" if ok else "FAILED", lab, rung, len(ref), len(got), len(bitwise), worst))
-    return 0 if ok else RC_IDENT
+        data = os.path.join(out, "data")
+        cfg = load_cfg(derived_cfg(c, os.path.join(out, "run")))
+        T = gen_tasks(c, os.path.join(out, "run"), cfg, sel=st1["sel"], census=st1["census"], data=data, rungs=[rung])
+        if len(T) != 1:
+            say("identity_v2: %d gen tasks for %s N %d (1 expected)" % (len(T), run_label(c), rung))
+            return RC_IDENT
+        t0 = time.time()
+        res = run_queue(T, card_bytes(a.card_gib), 1, {})
+        wall = time.time() - t0
+        lab = run_label(c)
+        ref = {r["rid"]: r for r in SR.read_csv(os.path.join(st1["data"], "record_index.csv"))
+               if r["case"] == lab and int(r["rung"]) == rung}
+        part = os.path.join(data, "index_parts", "%s_N%04d.csv" % (lab, rung))
+        got = {r["rid"]: r for r in SR.read_csv(part)} if os.path.isfile(part) else {}
+        cmpr = compare_records(ref, got, st1["data"], data)
+        rc = (res.get(T[0]["tid"]) or {}).get("rc")
+        ok = rc == 0 and cmpr["ok"]
+        wjson(os.path.join(out, "identity.json"), dict(
+            cmpr, ok=ok, rc=rc, case=c["case"], label=lab, dim=c["dim"], rung=rung, wall_s=wall, stage1=st1,
+            path="s2_cases_from_v2 gate entry -> derived_cfg -> sp_v2_chain entry s2_gen --stage1 -> v2_stageb gen "
+                 "(unchanged)", cmd=T[0]["cmd"](0.0)))
+        say("identity_v2 %s %s: %s N %d, %d stage-1 / %d v2 records, %d bitwise, %d flagged (<= %g), %d over, max rel "
+            "dev %.3g, %.0f s" % (c["case"], "OK" if ok else "FAILED", lab, rung, cmpr["n_stage1"], cmpr["n_v2"],
+                                  cmpr["bitwise"], cmpr["n_flagged"], V2_GATE_TOL, cmpr["n_over"], cmpr["max_rel_dev"],
+                                  wall))
+        summ.append(dict(case=c["case"], ok=ok, flagged=cmpr["n_flagged"], wall_s=wall))
+        allok = allok and ok
+    wjson(os.path.join(a.run, "identity_v2", "gates.json"), dict(ok=allok, gates=summ))
+    return 0 if allok else RC_IDENT
 
 
 # ------------------------------------------------------------------------------------------------ all

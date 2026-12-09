@@ -14,9 +14,13 @@ Entry (s2_job's case json; record_path_version "spec-v1, 8 Dec"):
   record_cap 325 for a new 3-D TRAIN case, 650 otherwise (spec v2 5); quota_scale 1.0 (a new case: the full quota);
   keep (the 4c verdict), level_coef, level_D (D at the reference step, D_reached), level_rho (rho(L_cond) at the start
   state, levels/dev/<label>.json), D_at_largest_step, start_sha256, n_ge6 -- carried into every record row.
---gate-out G --stage1-root S: also writes the v2-path identity gate's entry (s2_job identity_v2): the PRESENT case TG2
-kappa0 T^3 0.2 (64^2, label TG2k0p2_64) through the SAME entry builder, chain v2 with this RUN's registry, roots = the
-stage-1 run S's build (big1/tg2_A_train), ladder = [--gate-rung], label_route stage1, record_path_version stage1.
+--gate-out G: also writes the v2-path identity gates' entries (s2_job identity_v2), through the SAME entry builder, chain v2
+with this RUN's registry, label_route stage1, record_path_version stage1, each with the stage-1 run it must reproduce:
+  2-D  TG2k0p2_64 (TG2 kappa0 T^3 0.2, 64^2), rung --gate-rung (138), roots + sel / census / data of --stage1-root
+       (big1/tg2_A_train: sel, census/steps.csv, data_tg2), config tg2_config.json
+  3-D  TGVk0p2_64 (TGV kappa0 T^3 0.2, 64^3), rung --gate-rung3 (123), roots = sp_tg_cases.roots(3, 0.2) (cs16 run_1, arm
+       A's case roots), sel / census / data of --armA-root (v2_trainer/armA: sel, census_v2_steps.csv, data_r0), config
+       bn_config_v2.json
     python -B s2_cases_from_v2.py --run RUN [--run RUN2 ...] --jobs A,C --out cases.json [--gate-out gate.json
                                   --stage1-root /orcd/.../big1/tg2_A_train --gate-rung 138] [--run-as PATH]
 --run-as: the RUN's path as the job will see it (when reading a fetched copy); default the RUN itself."""
@@ -98,12 +102,28 @@ def cases_of_run(run, jobs, run_as=None):
 
 
 def gate_entry(run_as, stage1_root, rung):
+    """the 2-D gate: TG2k0p2_64 vs big1/tg2_A_train"""
     e = entry("GATE_TG2_t3_k0p2_64", 2, VC.grid_str(2, 64), "t3", GATE_COEF, "train", [rung], GATE_LABEL, run_as,
               dict(keep=True, level_coef=GATE_COEF, label_route="stage1", record_path_version="stage1",
                    ladder_status="locked (present case, v1 3a)", gate=True))
     e["roots"] = dict(LTJ_CASE_ROOT=os.path.join(stage1_root, "cases"), G10P_SRC_OUT=os.path.join(stage1_root, "ref_out"),
                       G10P_SRC_WORK=os.path.join(stage1_root, "ref_work"))
     e["census_from"] = None
+    e["stage1"] = dict(sel=os.path.join(stage1_root, "sel"), census=os.path.join(stage1_root, "census", "steps.csv"),
+                       data=os.path.join(stage1_root, "data_tg2"))
+    return e
+
+
+def gate_entry3(run_as, arma_root, rung):
+    """the 3-D gate: TGVk0p2_64 vs arm A (v2_trainer/armA), through sp_v2_chain entry3"""
+    import sp_tg_cases as TC
+    e = entry("GATE_TGV_t3_k0p2_64", 3, VC.grid_str(3, 64), "t3", GATE_COEF, "train", [rung], "TGVk0p2_64", run_as,
+              dict(keep=True, level_coef=GATE_COEF, label_route="stage1", record_path_version="stage1",
+                   ladder_status="locked (present case, v1 3a)", gate=True))
+    e["roots"] = TC.roots(3, GATE_COEF)
+    e["census_from"] = None
+    e["stage1"] = dict(sel=os.path.join(arma_root, "sel"), census=os.path.join(arma_root, "census_v2_steps.csv"),
+                       data=os.path.join(arma_root, "data_r0"))
     return e
 
 
@@ -116,6 +136,8 @@ def main(argv=None):
     ap.add_argument("--gate-out", default=None)
     ap.add_argument("--stage1-root", default="/orcd/scratch/orcd/010/sanaamz/big1/tg2_A_train")
     ap.add_argument("--gate-rung", type=int, default=138)
+    ap.add_argument("--armA-root", default="/orcd/scratch/orcd/010/sanaamz/v2_trainer/armA")
+    ap.add_argument("--gate-rung3", type=int, default=123)
     a = ap.parse_args(argv)
     jobs = [x.strip() for x in a.jobs.split(",") if x.strip()]
     run_as = a.run_as or a.run
@@ -142,8 +164,10 @@ def main(argv=None):
         if os.path.exists(a.gate_out):
             raise SystemExit("s2_cases_from_v2: %s exists" % a.gate_out)
         with open(a.gate_out, "w") as fh:
-            json.dump(dict(cases=[gate_entry(run_as[0], a.stage1_root, a.gate_rung)]), fh, indent=1)
-        print("GATE entry -> %s (TG2k0p2_64 N %d, stage-1 root %s)" % (a.gate_out, a.gate_rung, a.stage1_root))
+            json.dump(dict(cases=[gate_entry(run_as[0], a.stage1_root, a.gate_rung),
+                                  gate_entry3(run_as[0], a.armA_root, a.gate_rung3)]), fh, indent=1)
+        print("GATE entries -> %s (2-D TG2k0p2_64 N %d vs %s; 3-D TGVk0p2_64 N %d vs %s)" % (
+            a.gate_out, a.gate_rung, a.stage1_root, a.gate_rung3, a.armA_root))
     return 0
 
 

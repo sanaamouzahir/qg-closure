@@ -85,13 +85,14 @@ else
   echo "== identity gate skipped: passed in ${S2_IDENTITY_RUN:?}" | tee -a $RUN/log/provenance.txt
 fi
 # the v2-path identity gate (lead's binding order, 8 Dec): when the case json holds a chain-v2 case, ONE present rung (TG2
-# kappa0 T^3 0.2) regenerated through the v2 path must equal stage 1 (big1/tg2_A_train) before any v2 record is written.
-# S2_GATE = the gate json of s2_cases_from_v2 --gate-out (TG2k0p2_64, rung 138 by default)
+# and TGV kappa0 T^3 0.2) regenerated through the v2 path (sp_v2_chain: 2-D lk_chain.entry, 3-D entry3) must equal stage 1
+# (2-D big1/tg2_A_train N 138, 3-D arm A N 123) bitwise, or <= 1e-8 relative flagged, before any v2 record is written.
+# S2_GATE = the gate json of s2_cases_from_v2 --gate-out (both entries)
 if grep -q '"chain": "v2"' $RUN/cases_s2.json; then
   : "${S2_GATE:?a chain-v2 case json needs S2_GATE (s2_cases_from_v2 --gate-out)}"
   [ -f $RUN/gate_v2.json ] || cp "$S2_GATE" $RUN/gate_v2.json
   cmp -s "$S2_GATE" $RUN/gate_v2.json || { echo "== STOP: the gate json changed under this RUN"; exit 2; }
-  $PY -B $H/s2_job.py identity_v2 --cases $RUN/gate_v2.json --run $RUN       --stage1-root ${S2_STAGE1_ROOT:-/orcd/scratch/orcd/010/sanaamz/big1/tg2_A_train} >> $RUN/log/s2_identity_v2.log 2>&1 &
+  $PY -B $H/s2_job.py identity_v2 --cases $RUN/gate_v2.json --run $RUN >> $RUN/log/s2_identity_v2.log 2>&1 &
   CH=$!; wait $CH; rc=$?
   [ $rc = 0 ] || { echo "== STOP: v2 identity gate rc $rc ($RUN/identity_v2/identity.json): no v2 record written"; exit $rc; }
 fi

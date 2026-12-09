@@ -92,6 +92,7 @@ ENTRIES = [
     ("s2_job.py", "s2_job.py", False),
     ("sp_v2_chain.py", "s2_gen.py", False),          # stage 2 on the v2 cases: gen children through sp_v2_chain entry
     ("s2_job.py", "s2_cases_from_v2.py", False),
+    ("sp_v2_chain.py", "../v2_trainer_20261122/v2_stageb.py", False),   # the gen module the v2 gates run (2-D / 3-D)
 ]
 
 
