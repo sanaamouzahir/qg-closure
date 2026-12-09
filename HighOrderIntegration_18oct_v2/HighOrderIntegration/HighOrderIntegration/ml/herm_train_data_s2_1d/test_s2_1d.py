@@ -16,7 +16,8 @@
     configuration: every stage-1 record id is regenerated with the same u_k / d_k arrays (rec file sha256 equal); where the
     stage-1 label was the plain route the new u* is BIT FOR BIT stage 1's (step file sha256 equal); where stage 1 used Newton
     first and the plain route now converges, |u*_new - u*_stage1| / nu is reported (both are roots to 1e-12 / 1e-11);
-    F3 extras all have q in (1, 2.5]; pieces present; every new record has its label-log entry; versions never mixed"""
+    F3 extras all have q in (1, 2.5]; NO piece record in the new path (spec v2 5) -- the only stage-1 ids missing are
+    pieces; stage-1 pieces tagged in_training 0; every new record has its label-log entry; versions never mixed"""
 import argparse
 import csv
 import json
@@ -51,7 +52,9 @@ def t_new(a, S, SR, J, g, cases, fit_cases, run1):
     chk = SR.finish(d2, S.metas_of(cases, [g], SR.V_NEW), 1, out2)
     R1 = {x['rid']: x for x in SR.read_csv(os.path.join(d1, 's2_record_index.csv'))}
     R2 = {x['rid']: x for x in SR.read_csv(os.path.join(d2, 's2_record_index.csv'))}
-    missing = sorted(set(R1) - set(R2))
+    missing = sorted(k for k in set(R1) - set(R2) if R1[k]['level'] != 'piece')
+    p1 = [x for x in R1.values() if x['level'] == 'piece']
+    p1_tag = all(x['in_training'] == '0' and x['in_training_reason'] == SR.PIECES_OUT for x in p1)
     recdiff = [k for k in set(R1) & set(R2) if R1[k]['rec_sha256_file'] != R2[k]['rec_sha256_file']]
     same_route, same_bad, changed, dev = 0, [], 0, []
     seen = set()
@@ -81,13 +84,14 @@ def t_new(a, S, SR, J, g, cases, fit_cases, run1):
     md = open(os.path.join(out2, 'RECORD_COUNTS.md')).read()
     ok = (r['ok'] and not missing and not recdiff and not same_bad and not ext_bad and not nolog
           and vers == ({SR.V_STAGE1}, {SR.V_NEW}) and SR.V_NEW in md and not chk['stop']
-          and sum(1 for x in R2.values() if x['level'] == 'piece') > 0 and (not dev or max(dev) <= 1e-9))
+          and sum(1 for x in R2.values() if x['level'] == 'piece') == 0 and p1_tag and (not dev or max(dev) <= 1e-9))
     check('N', ok, 'new path %.0f s: records %d (stage 1 %d, missing %d, rec arrays differing %d); steps with the same label '
                    'route %d (u* not bit-equal: %d); steps whose route changed (Newton-first -> plain-first) %d, max |u*new - '
-                   'u*stage1| / nu %s; F3 extras %d (off-rule %d); pieces %d; F5 %d; methods %s; no label log %d; versions %s; '
+                   'u*stage1| / nu %s; F3 extras %d (off-rule %d); new pieces %d (stage-1 pieces %d, tagged out %s); F5 %d; methods %s; no label log %d; versions %s; '
                    'STOP %s' % (wall, len(R2), len(R1), len(missing), len(recdiff), same_route, len(same_bad), changed,
                                 ('%.2e' % max(dev)) if dev else '-', len(ext), len(ext_bad),
-                                sum(1 for x in R2.values() if x['level'] == 'piece'), f5, meth, nolog, vers,
+                                sum(1 for x in R2.values() if x['level'] == 'piece'), len(p1), p1_tag, f5, meth, nolog,
+                                vers,
                                 chk['stop'] or 'none'))
 
 

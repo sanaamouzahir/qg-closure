@@ -45,7 +45,7 @@ F5_TOL = 1e-12
 RECORD_CAP = 650                   # lead's ruling (8 Dec, provisional): kept records per case and version stay <= ~650
 EXTRA_PICK = "rate_1_2p5_all"      # F3 extras (s2_job / s2_gen / s2_1d_wrap): counted inside the cap, thinned last
 BANDS = (("0.4-0.6", 0.4, 0.6), ("0.6-1", 0.6, 1.0), ("1-2.5", 1.0, 2.5))
-S2_COLS = ("record_path_version", "case_id", "keep", "drop_reason", "f5", "label_order", "dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "s2_source",
+S2_COLS = ("record_path_version", "case_id", "in_training", "in_training_reason", "keep", "drop_reason", "f5", "label_order", "dim", "grid", "law", "coef", "matched_to", "role", "ladder_status", "lock", "exit_rule", "s2_source",
            "s2_level", "piece_depth", "s2_attempt", "rate_before", "rate_band", "held", "label_method", "label_rule_s2",
            "label_res", "ne_rec", "label_res_over_ne", "label_filter_ok", "d_norm_rec", "d_over_floor_rec",
            "identity_rec_ok", "census_identity_ok", "finite_ok", "ne_index_ok", "rec_sha256_file", "step_sha256_file")
@@ -53,7 +53,19 @@ MAN_COLS = ("record_path_version", "rid", "case", "case_id", "dim", "grid", "law
             "N", "n", "k", "s2_level", "piece_depth", "s2_attempt", "s2_source", "rate_before", "rate_band", "held",
             "twin_class", "pick", "label_method", "label_rule_s2", "label_res", "ne_rec", "label_res_over_ne",
             "label_filter_ok", "d_over_floor_rec", "identity_rec_ok", "census_identity_ok", "finite_ok", "step_file",
-            "rec_file", "step_sha256_file", "rec_sha256_file", "keep", "drop_reason", "f5", "label_order")
+            "rec_file", "step_sha256_file", "rec_sha256_file", "keep", "drop_reason", "f5", "label_order", "in_training",
+            "in_training_reason")
+PIECES_OUT = "v2: pieces excluded"  # spec v2 section 5 (Sanaa 8 Dec 20:16): piece records stay in their files, out of training
+
+
+def set_in_training(rows):
+    """in_training = kept AND a full-step record (spec v2 5: no piece record trains, in any dimension); the reason when not"""
+    for r in rows:
+        piece = (r.get("s2_level") or r.get("level") or "full") == "piece"
+        keep = str(r.get("keep", "1")) == "1"
+        r["in_training"] = int(keep and not piece)
+        r["in_training_reason"] = PIECES_OUT if piece else ("" if keep else (r.get("drop_reason") or "dropped"))
+    return rows
 REC_ARR = ("u", "d_dep", "d_tight", "d_prev", "D_prev")
 FINITE_EXEMPT = ("e_ref",)          # the step file's e_ref is NaN by design on pieces / the first steps (tg2_job FINITE_EXEMPT)
 
@@ -291,7 +303,7 @@ def thin(rows, cap=RECORD_CAP):
     rep = {}
     by = {}
     for r in rows:
-        if r.get("record_path_version") == V_NEW and str(r.get("keep")) == "1":
+        if r.get("record_path_version") == V_NEW and str(r.get("keep")) == "1" and r.get("s2_level", "full") != "piece":
             by.setdefault(group_key(r), []).append(r)
     for key, rs in sorted(by.items()):
         n0 = len(rs)
@@ -325,7 +337,7 @@ def counts(rows):
     """{(case, dt, N, band, level, attempt): n}"""
     c = {}
     for r in rows:
-        if str(r.get("keep", "1")) != "1":
+        if str(r.get("keep", "1")) != "1" or r.get("s2_level", "full") == "piece":
             continue
         key = (r["case"], r["dt"], str(r["rung"]), r["rate_band"], r["s2_level"], r["s2_attempt"])
         c[key] = c.get(key, 0) + 1
@@ -342,7 +354,8 @@ def checks(rows, metas):
         n = len(rs)
         f5n = sum(1 for r in rs if str(r.get("f5")) == "1")
         nolog = sum(1 for r in rs if "no_label_log" in (r.get("drop_reason") or ""))
-        kept = sum(1 for r in rs if str(r.get("keep", "1")) == "1")
+        kept = sum(1 for r in rs if str(r.get("keep", "1")) == "1" and r.get("s2_level", "full") != "piece")
+        npiece = sum(1 for r in rs if r.get("s2_level") == "piece")
         nf = sum(1 for r in rs if str(r["label_filter_ok"]) != "1")
         cen_bad = [r["rid"] for r in rs if str(r["census_identity_ok"]) == "0"]
         cells = {}
@@ -352,7 +365,7 @@ def checks(rows, metas):
         for N in sorted({str(r["rung"]) for r in rs}, key=int):
             dt = next(r["dt"] for r in rs if str(r["rung"]) == N)
             for b, _, _ in BANDS:
-                for lv in sorted({r["s2_level"] for r in rs}):
+                for lv in sorted({r["s2_level"] for r in rs if r["s2_level"] != "piece"} or {"full"}):
                     for at in ("accepted", "rejected"):
                         expected.append("|".join((dt, N, b, lv, at)))
         small = {k: cells.get(k, 0) for k in expected if cells.get(k, 0) < MIN_CELL}
@@ -361,7 +374,7 @@ def checks(rows, metas):
                  ne_index_bad=[r["rid"] for r in rs if str(r["ne_index_ok"]) == "0"],
                  label_filter_fail=nf, label_filter_fail_frac=(nf / n if n else 0.0),
                  band_out=[r["rid"] for r in rs if r["rate_band"] not in [b[0] for b in BANDS]],
-                 cells=cells, cells_under_20=small, kept=kept, dropped_f5=f5n, dropped_no_label_log=nolog,
+                 cells=cells, cells_under_20=small, kept=kept, pieces_out_of_training=npiece, dropped_f5=f5n, dropped_no_label_log=nolog,
                  record_path_version=rs[0].get("record_path_version", ""),
                  ladder_status=rs[0].get("ladder_status") or LADDER_UNCONFIRMED)
         stop = []
@@ -394,8 +407,9 @@ def counts_md(chk, rows, caps=None):
               "- record path version: %s" % o["record_path_version"],
               "- ladder status: %s" % o["ladder_status"],
               "- records: %d; kept: %d; dropped by the 1 %% label filter: %d (%.1f %%); dropped by F5 (u* = the accepted "
-              "state): %d" % (o["records"], o["kept"], o["label_filter_fail"], 100.0 * o["label_filter_fail_frac"],
-                              o["dropped_f5"]),
+              "state): %d; piece records out of training (%s): %d" % (
+                  o["records"], o["kept"], o["label_filter_fail"], 100.0 * o["label_filter_fail_frac"], o["dropped_f5"],
+                  PIECES_OUT, o["pieces_out_of_training"]),
               "- STOP: %s" % ("; ".join(o["stop"]) if o["stop"] else "none"), ""]
         cp = (caps or {}).get(case)
         if cp:
@@ -439,9 +453,9 @@ def finish(data, metas, d, out, index_name=("record_index.csv", "piece_record_in
         cs = {int(m.get("record_cap")) for m in metas.values() if m.get("record_cap") is not None}
         cap = cs.pop() if len(cs) == 1 else RECORD_CAP
     caps = thin(rows, cap)
-    if any(v["thinned"] for v in caps.values()):
-        cols = list(rows[0].keys())
-        write_csv(os.path.join(data, "s2_record_index.csv"), rows, cols)
+    set_in_training(rows)
+    if rows:
+        write_csv(os.path.join(data, "s2_record_index.csv"), rows, list(rows[0].keys()))
     man = [dict(r, N=r["rung"]) for r in rows if str(r["keep"]) == "1"]
     write_csv(os.path.join(out, "RECORDS_MANIFEST.csv"), man, MAN_COLS)
     write_csv(os.path.join(out, "DROPPED_RECORDS.csv"), [dict(r, N=r["rung"]) for r in rows if str(r["keep"]) != "1"],

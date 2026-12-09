@@ -12,7 +12,10 @@ so a wrapped module attribute is what the unchanged job calls).  install(log_dir
       s2_records drops and counts those records.
   F3  b1_select.select -> + every gate-open pass (census gate_open_ks, |d_k| >= 2 floors) with q in (1, 2.5] on every
       eligible census step (class_v2 in M S L E, n >= drop, split not TEST), beyond the two picks, outside the quotas
-      (pick 'rate_1_2p5_all'); b1_select.piece_picks -> + every other gate-passing piece pass with q in (1, 2.5].
+      (pick 'rate_1_2p5_all').
+  v2  spec v2 section 5 (Sanaa 8 Dec 20:16): NO piece records in the new path, in any dimension -> b1_select.piece_picks
+      returns [] (no piece pass is picked, so no piece is labelled or written).  NO_PIECES = False restores the 8 Dec
+      wrapper (piece picks + their q in (1, 2.5] extras); kept, never used.
   F2  NOT changed: classes F and W stay out (stage 1's eligible classes; spec 4 "the stage-1 record path, unchanged", and
       its record definition names neither class).
 Label log: <log_dir>/labels_<pid>.jsonl, one line per label: ustar_sha256 (of the float64 array as written), kind, order,
@@ -23,6 +26,7 @@ import os
 
 VERSION = "spec-v1, 8 Dec"
 EXTRA_PICK = "rate_1_2p5_all"
+NO_PIECES = True                    # spec v2 section 5
 F5_TOL = 1e-12
 STATE = dict(installed=False, log_dir=None)
 
@@ -113,6 +117,8 @@ def wrap_piece_picks(SL):
 
     def piece_picks(tree, dc, case, rung, n, piece, piece_tol):
         import numpy as np
+        if NO_PIECES:
+            return []
         out = list(orig(tree, dc, case, rung, n, piece, piece_tol))
         g = dc["gate"]
         k1, lo, hi = int(g["G1_k_min"]), float(g["G3_q_lower"]), float(g["G4_q_upper"])

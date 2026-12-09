@@ -9,7 +9,9 @@ after four in-memory wrappers (the lead's rulings of 8 Dec evening, provisional;
          kept for the records.  Which method gave u* is in the index (ustar_method, label_rule) and in the label log.
   F5     for an ACCEPTED attempt (and an accepted piece): u* bitwise equal to the accepted state, or |d(accepted)| / nu
          <= 1e-12 (the label start already converged) -> logged (f5 = true); s2_records drops and counts those records
-  F1     fallback-piece records (new in 2-D / 3-D; 1-D had them): a pass recorder on the scheme's own pass_hook (kind
+  F1     CANCELLED by spec v2 section 5 (Sanaa 8 Dec 20:16: no piece records in 2-D / 3-D; new records from full-step
+         attempts only).  The code below is kept, OFF by default: it runs only with --pieces, which no driver passes.
+         (was:) fallback-piece records (new in 2-D / 3-D; 1-D had them): a pass recorder on the scheme's own pass_hook (kind
          'piece' events of rhem3._piece_v3: begin u0 / uP / t0 / h / nu / depth, every pass's iterate u_k and plain d_k)
          for the pieces of the task's selected L / E steps (the steps whose first full attempt was rejected), with the
          1-D gate (b1_select.piece_picks mirrored): k >= G1 (2), G3 (0.4) < q_k <= G4 (2.5) with q_k = |d_k| / |d_(k-1)|
@@ -392,7 +394,8 @@ def main(argv=None):
     ap.add_argument("--coef", type=float, default=0.0)
     ap.add_argument("--dim", type=int, required=True)
     ap.add_argument("--log-dir", required=True)
-    ap.add_argument("--no-pieces", action="store_true")
+    ap.add_argument("--no-pieces", action="store_true", help="kept for old command lines (pieces are off by default)")
+    ap.add_argument("--pieces", action="store_true", help="F1 piece recorder ON (cancelled by spec v2; never passed)")
     a = ap.parse_args(argv[:i])
     rest = argv[i + 1:]
     g = gen_args(rest)
@@ -413,14 +416,15 @@ def main(argv=None):
            if s["case"] == g.case and int(s["rung"]) == int(g.rung)}
     want_p = sorted(n for n, s in sel.items() if s["class"] in SB.REJECT_CLASSES)
     PR = None
-    if not a.no_pieces and want_p:
+    if a.pieces and not a.no_pieces and want_p:
         PR = PieceRec(want_p, cfg["gate"], float(cfg["stage_c"]["min_d_over_floor"]), int(cfg["stage_b"]["seed"]),
                       g.case, g.rung)
         PR.install(K)
     rc = SB.main(rest)
     if PR is None:
         st = dict(case=g.case, rung=int(g.rung), record_path_version=VERSION, want_steps=[], pieces=0, records=0,
-                  why="no selected L / E step" if not a.no_pieces else "--no-pieces")
+                  why=("spec v2 section 5: no piece records (recorder off)" if not a.pieces else
+                       ("--no-pieces" if a.no_pieces else "no selected L / E step")))
     else:
         cen = next((r for r in SB.read_csv(g.census) if r["case"] == g.case and int(r["rung"]) == int(g.rung)), {})
         try:
