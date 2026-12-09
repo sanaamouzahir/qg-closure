@@ -74,6 +74,8 @@ def cfg_of(a):
         c["steps"] = int(a.steps)
     if getattr(a, "seeds", ""):
         c["seeds"] = tuple(int(x) for x in a.seeds.split(","))
+    if getattr(a, "lr0", None):
+        c["lr0"] = float(a.lr0)
     B.SLAB_REL_TOL = float(c["slab_rel_tol"])
     T.CUR["arch"] = c["arch"]
     return c
@@ -375,6 +377,8 @@ def main(argv=None):
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--steps", type=int, default=0)
     p.add_argument("--seeds", default="")
+    p.add_argument("--lr0", type=float, default=None, help="peak of the cosine (default 2e-2, the lock spec's from-scratch "
+                   "value; the warm-start peak is Sanaa's ruling: lr_warm_check)")
     p.add_argument("--smoke", action="store_true")
     p.add_argument("--no-hash", action="store_true")
     a = p.parse_args(argv)

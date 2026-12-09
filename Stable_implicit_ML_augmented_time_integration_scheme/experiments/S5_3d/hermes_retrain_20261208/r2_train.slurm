@@ -13,10 +13,11 @@
 # new stage-2 records (r2_src rules).  Payload: r2_train.py manifest + all (b1_train's step / loss / sampler unchanged).
 # Reads in place, never writes: every data folder of $SOURCES, the warm checkpoint, stage 1c's eval/LPW_s2.csv.
 # Writes only $RUN (a NEW folder under scratch; a non-empty one is refused unless it is this job's own requeue).
-# Env: RUN, S5_CODE_ROOT, R2_TREE (the deployed commit), SOURCES (the sources json on ORCD), MODE (gpu_smoke | full).
+# Env: RUN, S5_CODE_ROOT, R2_TREE (the deployed commit), SOURCES (the sources json on ORCD), MODE (gpu_smoke | full),
+# R2_LR0 (the cosine peak: Sanaa's ruling for the warm start; no default).
 set -u
 echo "== r2_train START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
-: "${RUN:?}" "${S5_CODE_ROOT:?}" "${R2_TREE:?}" "${SOURCES:?}" "${MODE:?}"
+: "${RUN:?}" "${S5_CODE_ROOT:?}" "${R2_TREE:?}" "${SOURCES:?}" "${MODE:?}" "${R2_LR0:?}"
 S=/orcd/scratch/orcd/010/sanaamz
 WARM=$S/big1/train_1c_1/train/LPW_s2/params_final.pkl
 EV1C=$S/big1/train_1c_1/eval/LPW_s2.csv
@@ -65,7 +66,7 @@ fi
 ( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader >> $RUN/log/gpu_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null
   free -g | awk 'NR==2 {print "host_used_GB", $3}' >> $RUN/log/host_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null; sleep 30; done ) &
 MONP=$!
-$PY -B $T/r2_train.py all --run $RUN --sources $RUN/sources.json --init $WARM --stage1c-eval $EV1C --workers 14 $ARGS \
+$PY -B $T/r2_train.py all --run $RUN --sources $RUN/sources.json --init $WARM --stage1c-eval $EV1C --workers 14 --lr0 $R2_LR0 $ARGS \
   >> $RUN/log/r2_train.log 2>&1 &
 CH=$!; wait $CH
 rc=$?
