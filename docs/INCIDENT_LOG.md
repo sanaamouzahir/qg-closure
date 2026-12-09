@@ -2462,3 +2462,9 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Action: entry flag corrected (commit e73c8db5, guarded deploy + independent sha check of 3078 files); resubmitted A = 32323701, C = 32323702 on the same RUNs (cached spin-ups reused). Cost: two queue waits, no compute lost.
 - Standing rule: a new gate's entry table is reviewed against each entry's real launcher before deploy; a gate that blocks must first be run once record-only.
 - Addendum (same night): the watcher then read the OLD import_check_0.log of the stopped jobs and reported "IMPORT GATE FAIL" for the pending resubmissions, because the log name (segment only) was reused across job ids. Fix for future submissions (commit below; pending 32323701 / 32323702 untouched): the gate log is import_check_<SLURM_JOB_ID>_<segment>.log/.json, so an old result can never be read as the current one. Standing rule: every per-run log a watcher reads carries the job id.
+
+## 2026-12-08 — Step probe TG job A 32323701: import gate OK, then the probe phase was SKIPPED on a stale marker (21 s, COMPLETED 0:0, nothing done)
+- Symptom: gate OK; "probe: done (marker), skipped"; the 8 mechanical STOP levels of 32315032 were not retried; the job exited 0 in 21 s.
+- Root cause: 32315032 (before the exit-code fix) wrote done/probe.json ok=True; the phase-marker skip ran before the level-retry logic could act.
+- Action: a probe marker is not trusted while any level is a mechanical STOP or none is accepted (old marker kept as done/probe_marker_superseded_<t>.json); commit 47be2ebd, guarded deploy + independent sha check (3078 files); job A resubmitted as 32324347 on the same RUN.
+- Standing rule: a resume marker is checked against the deliverable it vouches for, not trusted on its own.
