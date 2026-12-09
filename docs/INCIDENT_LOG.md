@@ -2484,3 +2484,8 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 ## 2026-12-09 00:00 — Step probe A rerun 32329411 skipped its probe again on the phase marker; the rule-4 end check caught it (exit 7, 21 s)
 - The phase-marker guard (47be2ebd) checked levels only; after the ruling every level was accepted, so the old probe marker was trusted although the searches were from the superseded rule. END CHECK FAIL listed all 8 cases ("search from rule None" / "no search") and the job exited 7 instead of 0:0: the machine check worked as designed.
 - Fix: the probe marker is trusted only if every accepted case has a search file under the current SEARCH_RULE (and no mechanical STOP); commit below; resubmitted.
+
+## 2026-12-09 00:10 — STRUCTURAL FIX after three phase-marker misses (32323701, the stale-marker guard, 32329411)
+- sp_v2_job phase markers (done/<phase>.json) are now ADVISORY: every start re-enters stage, probe and rows; each phase decides from its own per-case outputs what is left (setup.json complete; levels; cached run markers re-run unless status ok; the reference run; the search file rewritten under SEARCH_RULE, old ladder kept under search/superseded/). The markers are still written, for the record only. Cost of a re-entry with everything done: seconds (cached markers, ladder recomputation).
+- The end-of-job check (sp_end_check, rule 4) stays as the independent backstop.
+- Stage-2 (s2_job) step markers are per case and written with an ok flag after the step's own outputs exist; a v2 stage-2 run uses a fresh RUN per case list, so a ladder change never meets an old marker. Noted, not changed tonight.

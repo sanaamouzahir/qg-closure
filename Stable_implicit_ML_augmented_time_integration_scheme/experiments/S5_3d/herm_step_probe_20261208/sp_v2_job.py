@@ -412,16 +412,11 @@ def main(argv=None):
                 VC.label(c["dim"], c["N_grid"], c["law"], c["guess"]), c["N_ref"], list(c["scan"]), c["second_leg"]))
         return 0
     for ph in (("stage", "probe", "rows") if a.cmd == "all" else (a.cmd,)):
-        if (SJ.rjson(job.p("done", ph + ".json"), {}) or {}).get("ok") and ph != "rows":
-            if ph == "probe" and job.levels_unfinished():
-                say("probe: marker says done but a level is mechanical STOP / none accepted / an accepted case has no "
-                    "search under the current rule: phase rerun "
-                    "(old marker kept as done/probe_marker_superseded_<t>.json)")
-                SJ.wjson(job.p("done", "probe_marker_superseded_%d.json" % int(time.time())),
-                         SJ.rjson(job.p("done", ph + ".json"), {}))
-            else:
-                say("%s: done (marker), skipped" % ph)
-                continue
+        # Phase markers are ADVISORY (structural fix, 9 Dec, after three marker misses): every start re-enters every
+        # phase; each phase decides from its own per-case outputs what work is left (setup.json complete, levels,
+        # cached run markers with status ok, the reference run, the search file under SEARCH_RULE).
+        if (SJ.rjson(job.p("done", ph + ".json"), {}) or {}).get("ok"):
+            say("%s: marker present (advisory only); phase re-entered" % ph)
         t0 = time.time()
         r = getattr(job, ph)()
         SJ.wjson(job.p("done", ph + ".json"), dict(ok=r == 0, rc=r, wall_s=time.time() - t0, jobs=jobs,
