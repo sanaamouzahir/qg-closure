@@ -109,6 +109,24 @@ def write_all(run, names, champ):
         Et.append(dict(set=k[0], d=k[1], case=k[2], version=k[3], n=len(rids)))
         L.append("| %s | %d | %s (%s) | %d | %s | %s |" % (k[0], k[1], k[2], k[3], len(rids), fmt([float(base[i]["r"]) for i in rids]),
                                                           fmt([float(ch[i]["r"]) for i in rids if i in ch])))
+    L += ["", "## G. Every (set, d, stiffness band D = dt x rho): baseline and champion", "",
+          "| set | d | D band | cases | records | baseline | champion | champion / baseline per record | share better |",
+          "|---|---|---|---|---|---|---|---|---|"]
+    Gt = []
+    gD = key_rows(E["baseline"], lambda r: (r["split"], int(r["d"]), R.d_band(r["D"])))
+    bands = [R.d_band(lo) for lo, _ in R.D_BANDS] + ["unknown"]
+    for k in sorted(gD, key=lambda k: order(k[:2]) + (bands.index(k[2]),)):
+        rids = [r["rid"] for r in gD[k]]
+        b = [float(base[i]["r"]) for i in rids]
+        c = [float(ch[i]["r"]) for i in rids if i in ch]
+        rat = [float(ch[i]["r"]) / float(base[i]["r"]) for i in rids if i in ch and float(base[i]["r"]) > 0]
+        m, lo, hi = boot(rat)
+        cases = sorted({r["case"] for r in gD[k]})
+        L.append("| %s | %d | %s | %s | %d | %s | %s | %.3f [%.3f, %.3f] | %.0f %% |" % (
+            k[0], k[1], k[2], ", ".join(cases), len(rids), fmt(b), fmt(c), m, lo, hi,
+            100 * float(np.mean(np.asarray(rat) < 1.0)) if rat else float("nan")))
+        Gt.append(dict(set=k[0], d=k[1], D_band=k[2], cases=";".join(cases), n=len(rids), med_baseline=boot(b)[0],
+                       med_champion=boot(c)[0], ratio_med=m, ratio_lo=lo, ratio_hi=hi))
     L += ["", "## F. Selection score per seed (mean over d of the per-d median r on the full selection set)", "",
           "| model | score | per d |", "|---|---|---|"]
     for nm in ["baseline"] + list(names):
@@ -129,7 +147,7 @@ def write_all(run, names, champ):
     os.makedirs(os.path.join(run, "tables"), exist_ok=True)
     with open(os.path.join(run, "tables", "TABLES.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(L) + "\n")
-    for nm, rows in (("A_cases", A), ("B_ratio", Bt), ("C_steps", Ct), ("D_fields", Dt), ("E_versions", Et)):
+    for nm, rows in (("A_cases", A), ("B_ratio", Bt), ("C_steps", Ct), ("D_fields", Dt), ("E_versions", Et), ("G_Dband", Gt)):
         if rows:
             R.write_csv(os.path.join(run, "tables", "%s.csv" % nm), rows, list(rows[0].keys()))
     return L
