@@ -327,6 +327,34 @@ def t_v2cases(a):
                                         "fetch time; the ladder is a placeholder in (b))")
 
 
+def t_rule(a):
+    """the search-rule check of s2_cases_from_v2, pure, on a copy of the REAL fetched v2_C_1 files: search/<case>.json
+    added for two accepted cases (ladder + keep ok), one with rule_version = sp_v2_job.SEARCH_RULE, one with an older
+    rule; plus a search/superseded/ file and a levels/rulings/ file holding a DIFFERENT ladder for the good case ->
+    exactly the current-rule case becomes an entry (its ladder from search/<case>.json), the other is skipped 'ladder from a
+    superseded search rule', the superseded / rulings files are never read (their ladder never appears)"""
+    import s2_cases_from_v2 as G
+    import sp_v2_job as VJ
+    src = os.path.join(a.v2fetch, "v2_C_1")
+    run = os.path.join(a.out, "rule_run")
+    shutil.copytree(src, run)
+    os.makedirs(os.path.join(run, "search", "superseded"), exist_ok=True)
+    os.makedirs(os.path.join(run, "levels", "rulings"), exist_ok=True)
+    good, old = "TG2_rho_D0p3_64", "TGV_rho_D0p3_64"
+    mk = lambda lad, rv: dict(ladder=dict(N=lad), keep=dict(ok=True, n_ge6=5), rule_version=rv, D_at_largest_step=1.0)  # noqa
+    json.dump(mk([90, 100, 110, 123, 135, 150, 165], VJ.SEARCH_RULE), open(os.path.join(run, "search", good + ".json"), "w"))
+    json.dump(mk([80, 90, 100], "an older rule"), open(os.path.join(run, "search", old + ".json"), "w"))
+    json.dump(mk([777, 778, 779], VJ.SEARCH_RULE), open(os.path.join(run, "search", "superseded", good + "_x.json"), "w"))
+    json.dump(dict(ladder=[888]), open(os.path.join(run, "levels", "rulings", good + ".json"), "w"))
+    ents, skipped = G.cases_of_run(run, ["C"], "/orcd/x/v2_C_1")
+    sk = {x["case"]: x["why"] for x in skipped}
+    ok = ([e["case"] for e in ents] == [good] and ents[0]["ladder"] == [90, 100, 110, 123, 135, 150, 165]
+          and sk.get(old, "").startswith("ladder from a superseded search rule")
+          and all(N not in ents[0]["ladder"] for N in (777, 888)))
+    check("U", ok, "entries %s (ladder %s); skipped %s" % ([e["case"] for e in ents], ents[0]["ladder"] if ents else None,
+                                                          {k: v[:60] for k, v in sk.items()}))
+
+
 def t_gatecmp(a):
     """the gate's comparison rule (s2_job.compare_records), pure, on arm A's REAL record (TGVk0p2_64 N 123 s 10 k 2):
     an identical copy -> bitwise, pass; d_tight perturbed by 1e-10 relative (sha differs) -> within 1e-8, FLAGGED, pass;
@@ -416,7 +444,7 @@ def main(argv=None):
     ap.add_argument("--only", nargs="*", default=None, help="test names (t_record t_select t_extras t_cap t_census t_pool)")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    for t in (t_record, t_select, t_extras, t_cap, t_v2, t_v2cases, t_gatecmp, t_census, t_pool):
+    for t in (t_record, t_select, t_extras, t_cap, t_v2, t_v2cases, t_rule, t_gatecmp, t_census, t_pool):
         if a.only and t.__name__ not in a.only:
             continue
         try:

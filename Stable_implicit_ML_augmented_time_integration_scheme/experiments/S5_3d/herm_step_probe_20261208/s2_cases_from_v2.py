@@ -1,6 +1,9 @@
 """s2_cases_from_v2.py -- the stage-2 case json of the spec-v2 Taylor-Green cases, written from a REAL sp_v2_job RUN (read
 only): one entry per case that is ACCEPTED (levels/<case>.json status 'accepted'), HAS a ladder (search/<case>.json
-ladder.N) and PASSES the keep rule of spec v2 4c (search keep.ok); every other case is listed as skipped, with why.
+ladder.N) from the CURRENT search rule (rule_version == sp_v2_job.SEARCH_RULE; else "ladder from a superseded search
+rule") and PASSES the keep rule of spec v2 4c (search keep.ok); every other case is listed as skipped, with why.  Only
+levels/<case>.json, levels/dev/<label>.json, search/<case>.json and v2_registry.json are read -- never search/superseded/
+or levels/rulings/.
 Pure python.
 
 Entry (s2_job's case json; record_path_version "spec-v1, 8 Dec"):
@@ -42,6 +45,13 @@ CONFIG = {2: "$S5_CODE_ROOT/experiments/S5_3d/big1_tgv2d_20261203/tg2_config.jso
 GATE_LABEL, GATE_COEF = "TG2k0p2_64", 0.2
 
 
+def search_rule():
+    """the current search rule (sp_v2_job.SEARCH_RULE); a search file must carry it as rule_version.  Only
+    search/<case>.json is ever read: never search/superseded/ nor levels/rulings/"""
+    import sp_v2_job as VJ
+    return VJ.SEARCH_RULE
+
+
 def rj(p):
     try:
         with open(p) as fh:
@@ -80,6 +90,10 @@ def cases_of_run(run, jobs, run_as=None):
         if not lad:
             skipped.append(dict(case=c["id"], why="no ladder yet (search/%s.json %s)" % (
                 c["id"], "absent" if sr is None else "without ladder.N")))
+            continue
+        if sr.get("rule_version") != search_rule():
+            skipped.append(dict(case=c["id"], why="ladder from a superseded search rule (rule_version %r, current %r)" % (
+                sr.get("rule_version"), search_rule())))
             continue
         keep = (sr.get("keep") or {})
         if not keep.get("ok"):
