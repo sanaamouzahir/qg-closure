@@ -280,11 +280,13 @@ def counts(rows):
 
 
 def coverage(rows, roles=("train",)):
+    """{(d, D band, present | new, fit | V): records}: INCLUDED records only (pieces and every other exclusion are out),
+    role train, split kept apart (fit = trained on; V = held steps n % 5 == 0, evaluated only)"""
     out = {}
     for r in rows:
         if not int(r["include"]) or r["role"] not in roles:
             continue
-        k = (int(r["d"]), d_band(r["D"]), "present" if r["version"] == STAGE1 else "new")
+        k = (int(r["d"]), d_band(r["D"]), "present" if r["version"] == STAGE1 else "new", r["split"])
         out[k] = out.get(k, 0) + 1
     return out
 
@@ -292,13 +294,19 @@ def coverage(rows, roles=("train",)):
 def coverage_md(rows):
     cov = coverage(rows)
     bands = [d_band(lo) for lo, _ in D_BANDS] + ["unknown"]
-    L = ["# Training records (role train, included: fit + held V) per stiffness band D = dt x rho(L_cond)", "",
-         "| d | D band | present | new | total |", "|---|---|---|---|---|"]
+    L = ["# Records of the training cases per stiffness band D = dt x rho(L_cond) at the record's step size", "",
+         "Population: INCLUDED records only (piece records, in_training 0, new-source keep 0 / label-filter failures, "
+         "stage-1 rows in a new index and the ruled-out cases are NOT counted), role train. 'fit' = the records the "
+         "network is trained on; 'held' = the held steps (n % 5 == 0) of the same cases, evaluated only, never trained on. "
+         "'unknown' = no rho for the case yet.", "",
+         "| d | D band | present fit | present held | new fit | new held | fit total |", "|---|---|---|---|---|---|---|"]
     for d in sorted({k[0] for k in cov}):
         for b in bands:
-            p, n = cov.get((d, b, "present"), 0), cov.get((d, b, "new"), 0)
-            if p or n:
-                L.append("| %d | %s | %d | %d | %d |" % (d, b, p, n, p + n))
+            v = [cov.get((d, b, g, sp), 0) for g, sp in (("present", "fit"), ("present", "V"), ("new", "fit"), ("new", "V"))]
+            if any(v):
+                L.append("| %d | %s | %d | %d | %d | %d | %d |" % (d, b, v[0], v[1], v[2], v[3], v[0] + v[2]))
+        tot = [sum(cov.get((d, b, g, sp), 0) for b in bands) for g, sp in (("present", "fit"), ("present", "V"), ("new", "fit"), ("new", "V"))]
+        L.append("| %d | all | %d | %d | %d | %d | %d |" % (d, tot[0], tot[1], tot[2], tot[3], tot[0] + tot[2]))
     return "\n".join(L) + "\n"
 
 
