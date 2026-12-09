@@ -396,6 +396,7 @@ def main(argv=None):
     ap.add_argument("--log-dir", required=True)
     ap.add_argument("--no-pieces", action="store_true", help="kept for old command lines (pieces are off by default)")
     ap.add_argument("--pieces", action="store_true", help="F1 piece recorder ON (cancelled by spec v2; never passed)")
+    ap.add_argument("--stage1", action="store_true", help="identity gates only: the stage-1 label route (no F4 wrapper)")
     a = ap.parse_args(argv[:i])
     rest = argv[i + 1:]
     g = gen_args(rest)
@@ -411,7 +412,8 @@ def main(argv=None):
     cfg = json.load(open(g.config))
     import v2_stageb as SB
     import v2_unroll as U
-    wrap_ustar(SB, U)
+    if not a.stage1:
+        wrap_ustar(SB, U)
     sel = {int(s["n"]): s for s in SB.read_csv(os.path.join(g.sel, "selected_steps.csv"))
            if s["case"] == g.case and int(s["rung"]) == int(g.rung)}
     want_p = sorted(n for n, s in sel.items() if s["class"] in SB.REJECT_CLASSES)
@@ -436,6 +438,7 @@ def main(argv=None):
                       traceback=traceback.format_exc()[-3000:])
             rc = rc or 9
     st["gen_rc"] = rc
+    st["label_route"] = "stage1 (L / E Newton first)" if a.stage1 else "plain first (F4)"
     os.makedirs(os.path.join(g.data, "gen_stat_piece"), exist_ok=True)
     with open(os.path.join(g.data, "gen_stat_piece", "%s_N%04d.json" % (g.case, int(g.rung))), "w") as fh:
         json.dump(st, fh, indent=1, default=str)
