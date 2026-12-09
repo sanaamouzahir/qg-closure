@@ -262,7 +262,7 @@ class JobV2(SJ.Job):
                 self.runs_parallel(c, list(c["scan"]), "scan")
                 res = SS.drive_new_case(run, list(c["scan"]), VC.SPAN, log=log)
                 ok = [N for N in res if res[N].get("status") in ("ok", None)]
-                fine = [N for N in ok if (res[N].get("fullpass_mean") or 99) <= 6.0]
+                fine = [N for N in ok if SS.fine_end(res[N])]
                 full = [N for N in res if SS.all_fall_back(res[N])]
                 n_hi, n_lo = (min(fine) if fine else max(res)), (max(full) if full else min(res))
                 fill, N = [], n_hi

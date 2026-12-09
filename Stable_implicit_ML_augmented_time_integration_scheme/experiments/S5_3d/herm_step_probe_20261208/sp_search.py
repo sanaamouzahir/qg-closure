@@ -149,6 +149,18 @@ def _mean(r):
     return v
 
 
+FINE_FB_MAX = 0.5
+
+
+def fine_end(r):
+    """the fine end of a v1 3c / v2 4b ladder: mean passes per full step about 6 (<= 6) on a step where at most half of
+    the steps fall back.  Fix 8 Dec (job 32324652): a coarse step where most steps fall back has a low full-step mean
+    from its few accepted steps (3-D N 123: 70-82 %% fall back, mean 3-5), which ended the downward search at once"""
+    m = _mean(r)
+    fb = _fb(r)
+    return r.get('status') in ('ok', None) and m is not None and m <= 6.0 and fb is not None and fb <= FINE_FB_MAX
+
+
 def all_fall_back(r):
     return r is None or r.get('status') not in ('ok', None) or (_fb(r) is not None and _fb(r) >= 1.0)
 
@@ -184,8 +196,7 @@ def drive_new_case(run, start_N, span, log=print):
     n = 0
     while n < DOWN3C_MAX:
         Nmax = max(res)
-        m = _mean(res[Nmax])
-        if m is not None and m <= 6.0:
+        if fine_end(res[Nmax]):
             break
         if res[Nmax].get('status') not in ('ok', None):
             break
@@ -194,7 +205,7 @@ def drive_new_case(run, start_N, span, log=print):
         r['_leg'] = 'down'
         res[N] = r
         n += 1
-        log('down N=%d mean=%s fb=%s' % (N, m, r.get('share_fallback')))
+        log('down N=%d mean=%s fb=%s' % (N, _mean(r), r.get('share_fallback')))
     return res
 
 
@@ -204,7 +215,7 @@ def ladder_3c(results, span, nmin=7, nmax=10):
     proposed evenly in dt between probed ones)."""
     Ns = sorted(results)
     ok = [N for N in Ns if results[N].get('status') in ('ok', None)]
-    fine = [N for N in ok if (_mean(results[N]) or 99) <= 6.0]
+    fine = [N for N in ok if fine_end(results[N])]
     N_hi = min(fine) if fine else max(ok)          # finest kept: first (coarsest) N reaching mean <= 6
     full = [N for N in Ns if all_fall_back(results[N])]
     N_lo = max(full) if full else min(Ns)          # coarsest kept: finest N where all steps fall back
@@ -244,6 +255,12 @@ def _selftest_3():
     assert (r2[max(r2)]['fullpass_mean'] <= 6.0) and all_fall_back(r2[min(r2)])
     lad = ladder_3c(r2, 0.816)
     assert 1 <= len(lad['N']) <= 10
+    # 3-D shape: high fallback and a low mean at the coarse start must not end the downward search
+    def mk3(N, leg):
+        fb = max(0.0, min(1.0, (160 - N) / 40.0))
+        return dict(status='ok', share_fallback=fb, fullpass_mean=(3.0 + 0.0 * N) if fb > 0.5 else 1300.0 / N)
+    r3 = drive_new_case(mk3, [123], 0.816, log=lambda s: None)
+    assert max(r3) > 160 and fine_end(r3[max(r3)]), sorted(r3)
     # empty skipped statistics: the all-steps share decides
     assert all_fall_back(dict(status='ok', share_fallback=None, all_share_fallback=1.0))
     assert not all_fall_back(dict(status='ok', share_fallback=None, all_share_fallback=0.5))
