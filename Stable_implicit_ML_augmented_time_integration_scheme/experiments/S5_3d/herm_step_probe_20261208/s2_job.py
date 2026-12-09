@@ -80,6 +80,7 @@ POOL_OK = "/orcd/pool/005/sanaamz/herm_step_probe/"    # scratch incident 9 Dec:
 FILE_BYTES = {"64^3": (52430032, 94375516), "64x64 (x5 slab)": (4.0e6, 7.1e6)}
 HEADROOM_FRAC = 0.15                    # the coordinator's rule (9 Dec): >= 15 % of the filesystem stays free after the cases
 PROBE_BYTES = 1 << 30
+SCR_QUOTA_BYTES = 1.0e12                # the per-user /orcd/scratch quota (1 TB; not queryable on ORCD)
 
 
 def say(m):
@@ -457,17 +458,23 @@ def tree_bytes(d):
 
 def headroom(cr, cases, run):
     """before the gen queue: the filesystem of the case root keeps >= HEADROOM_FRAC free after every pending case's
-    projected bytes (statvfs: the pool export reports its own 1 T; scratch reports the whole filesystem, so there the
-    check is recorded, not enforced: the per-user quota is not visible).  On the pool: one 1 GiB write probe
+    projected bytes (pool: statvfs of the export, its own 1 T; scratch: SCR_QUOTA_BYTES minus du of the user's scratch
+    root, since statvfs there is the whole filesystem).  On the pool: one 1 GiB write probe
     (fsync) times the write throughput (kept on disk as WRITE_PROBE_<job>.bin; deletions are Sanaa's)."""
-    st = os.statvfs(cr)
-    tot, free = st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
+    on_pool = cr.startswith("/orcd/pool/")
+    if on_pool:
+        st = os.statvfs(cr)
+        tot, free = st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
+        basis = "statvfs of the pool export"
+    else:                                              # scratch: statvfs is the whole filesystem and the per-user quota
+        tot = SCR_QUOTA_BYTES                          # is not queryable (v2_budget docstring) -> quota minus du of the
+        free = tot - tree_bytes(SCR.rstrip("/"))       # user's scratch root (job B, coordinator 9 Dec)
+        basis = "1 TB per-user scratch quota minus du of %s" % SCR
     need = sum(est_bytes(c, cr) for c in cases)
     after = free - need
-    on_pool = cr.startswith("/orcd/pool/")
-    ok = (after >= HEADROOM_FRAC * tot) if on_pool else True
+    ok = after >= HEADROOM_FRAC * tot
     rec = dict(case_root=cr, fs_total=tot, fs_free=free, need=need, free_after=after, frac_free_after=after / tot,
-               rule=">= %.0f %% free after" % (100 * HEADROOM_FRAC), enforced=on_pool, ok=ok,
+               rule=">= %.0f %% free after" % (100 * HEADROOM_FRAC), basis=basis, enforced=True, ok=ok,
                per_case={c["case"]: est_bytes(c, cr) for c in cases}, job=os.environ.get("SLURM_JOB_ID"))
     if not ok:
         rec["why"] = "%.0f GB free, %.0f GB projected -> %.1f %% free after" % (free / 1e9, need / 1e9, 100 * after / tot)
