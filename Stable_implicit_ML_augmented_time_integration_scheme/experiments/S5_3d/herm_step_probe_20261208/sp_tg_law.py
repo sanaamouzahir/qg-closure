@@ -112,12 +112,15 @@ def install_now(law, coef):
     ctx16._paths()
     install_heat_flux(law, coef)
     install_scalar_fields(law, coef)
-    relax_h_tol()
+    if STATE.get("relax_h", True):
+        relax_h_tol()
     STATE.update(law=law, coef=float(coef), k=k_law_str(law, coef))
 
 
-def wire(law, coef, dim):
-    """register the lazy install (no jax imported here)"""
+def wire(law, coef, dim, relax_h=True):
+    """register the lazy install (no jax imported here).  relax_h False: ljc.H_TOL is kept (a case DEVELOPED under
+    this law: its setup record's h_RK3 was measured under the same law, so the 1e-12 rebuild check holds)"""
+    STATE["relax_h"] = bool(relax_h)
     if law == "orig":
         return STATE
     if law not in LAWS:
