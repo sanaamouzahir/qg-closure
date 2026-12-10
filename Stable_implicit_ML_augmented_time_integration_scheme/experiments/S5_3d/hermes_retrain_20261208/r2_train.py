@@ -428,6 +428,39 @@ def cmd_probe(a, cfg):
     return 0
 
 
+IDENT_TOL = 1e-6
+
+
+def evalx_identity(run, models, per_d):
+    """re-score `per_d` present selection records per d of the main job's manifest with the SAME function (eval_all ->
+    b1_train.r_record) and the same models; every r and r_P0 must equal the main job's eval csv to IDENT_TOL (relative)"""
+    rows = read_manifest(run)
+    srcs = json.load(open(os.path.join(run, "sources.json")))["sources"]
+    roots = {s_["name"]: s_["root"] for s_ in srcs}
+    pick = []
+    for d in sorted({m["d"] for m in rows}):
+        sel = sorted((m for m in rows if m["include"] and m["split"] == "select" and m["d"] == d), key=lambda m: m["rid"])
+        pick += sel[:per_d]
+    tmp = os.path.join(run, "extra", "identity")
+    for sub in ("eval", "done"):
+        os.makedirs(os.path.join(tmp, sub), exist_ok=True)
+    bad = eval_all(tmp, pick, roots, models)
+    dev, n = 0.0, 0
+    for nm, _ in models:
+        ref = {(r["source"], r["rid"]): r for r in R.read_csv(os.path.join(run, "eval", "%s.csv" % nm))}
+        for r in R.read_csv(os.path.join(tmp, "eval", "%s.csv" % nm)):
+            q = ref.get((r["source"], r["rid"]))
+            if q is None:
+                dev = math.inf
+                continue
+            for col in ("r", "r_P0"):
+                a_, b_ = float(r[col]), float(q[col])
+                dev = max(dev, abs(a_ - b_) / max(abs(b_), 1e-300))
+            n += 1
+    return dict(ok=bool(not bad and n > 0 and dev <= IDENT_TOL), max_rel_dev=dev, n=n, tol=IDENT_TOL, failed=bad or [],
+                rids=[m["rid"] for m in pick], rule="same function (eval_all / b1_train.r_record), same models, same records")
+
+
 def cmd_evalx(a, cfg):
     """the FULL selection set (coordinator, 10 Dec): extra selection sources (e.g. the four new selection cases) evaluated
     AFTER training with the same models (zero, baseline, every seed) -> RUN/eval_extra; RUN/eval_full = eval + eval_extra;
@@ -463,6 +496,14 @@ def cmd_evalx(a, cfg):
     if bad:
         say("evalx: %d records failed: STOP" % len(bad))
         return 6
+    ident = evalx_identity(run, models, a.identity_per_d)
+    wjson(os.path.join(run, "done", "evalx_identity.json"), ident)
+    if not ident["ok"]:
+        say("evalx: STOP, identity check FAILED: max rel dev %.3e > %.0e on %d records (done/evalx_identity.json)" % (
+            ident["max_rel_dev"], ident["tol"], ident["n"]))
+        return 7
+    say("evalx: identity check OK, %d present selection records x %d models re-scored, max rel dev %.2e" % (
+        ident["n"], len(models), ident["max_rel_dev"]))
     full = os.path.join(run, "eval_full")
     os.makedirs(full, exist_ok=True)
     for nm, _ in models:
@@ -503,6 +544,7 @@ def main(argv=None):
     p.add_argument("--index", default=None)
     p.add_argument("--probe-timeout", type=float, default=PROBE_TIMEOUT)
     p.add_argument("--pool-prefix", action="append", default=None)
+    p.add_argument("--identity-per-d", type=int, default=4)
     p.add_argument("--run", required=True)
     p.add_argument("--sources", default=None)
     p.add_argument("--init", default=None)
