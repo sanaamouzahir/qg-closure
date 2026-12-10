@@ -56,6 +56,9 @@ def t_table():
     check("v2_jobB_cut", all(list(c["scan"]) == [344, 492, 689] and c["ref_factor"] == 0 for c in c256)
           and c128["ref_factor"] == 0 and all(c["ref_factor"] == 4 for c in cs if c["N_grid"] == 64)
           and all(c["prio"] > c128["prio"] for c in c256), scan=[c["scan"] for c in c256])
+    import inspect
+    import sp_end_check as EC
+    check("v2_endcheck_ref_by_factor", 'c.get("ref_factor", 4)' in inspect.getsource(EC.check_v2))
     lab = VC.label(2, 64, "rho", 3.5e-5)
     check("v2_label", lab == "TG2k3p5000em05r_64" and VC.label(3, 64, "t3", 2.5e-4) == "TGVk2p5000em04_64" and
           VC.label(2, 128, "const", 1.7e-3).endswith("c_128") and VC.coef_of(1.234567e-3) == 1.2346e-3)

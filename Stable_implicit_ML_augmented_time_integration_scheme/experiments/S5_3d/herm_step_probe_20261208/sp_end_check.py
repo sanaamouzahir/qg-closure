@@ -83,7 +83,9 @@ def check_v2(run, jobs):
         refs = [f for f in os.listdir(os.path.join(run, "done", "runs")) if f.startswith(cid + "_N") and
                 f.endswith(".json") and ".failed_" not in f] if os.path.isdir(os.path.join(run, "done", "runs")) else []
         st_ref = [(rj(os.path.join(run, "done", "runs", f)) or {}) for f in refs]
-        if not any(x.get("leg") == "ref" and x.get("status") == "ok" for x in st_ref):
+        # job B cut (9 Dec, sp_v2_cases.REF_FACTOR 0 on 128^2 / 256^2): no reference HERM is run there, by design, so the
+        # reference is required only where the case table asks for one (job 32474899 failed this check on 2 such cases)
+        if int(c.get("ref_factor", 4)) and not any(x.get("leg") == "ref" and x.get("status") == "ok" for x in st_ref):
             miss.append("%s: no finished reference run" % cid)
         if len(miss) == n0:
             ok.append("%s: accepted, ladder %s" % (cid, lad))
