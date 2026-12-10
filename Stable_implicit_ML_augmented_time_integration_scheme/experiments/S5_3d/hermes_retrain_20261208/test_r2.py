@@ -224,11 +224,17 @@ def t_gate():
     r0 = G.evaluate([dict(r) for r in rows], lv2)["fails"]
     thin = [dict(r) for r in rows if r["case"] != "c2_2"] + recs(2, "c2_2", 40)
     r2 = G.evaluate(thin, lv)["fails"]
-    good = (ok and any(f.startswith("R1 d 2: target D 1 ") for f in r1) and any(f.startswith("R2 d 2 band 0.3-3") for f in r2)
+    short = [dict(r) for r in rows if r["case"] != "one_b"] + recs(1, "one_b", 60)
+    lv3 = json.loads(json.dumps(lv))
+    lv3["exemptions"] = [dict(rule="R1", case_prefix="one_b", reason="physics limit", ruling="test ruling")]
+    rs_no = G.evaluate([dict(r) for r in short], lv)
+    rs_ex = G.evaluate([dict(r) for r in short], lv3)
+    exok = (not rs_no["passed"] and rs_ex["passed"] and any("EXEMPT by test ruling: physics limit" in x for x in rs_ex["exempt"]))
+    good = (exok and ok and any(f.startswith("R1 d 2: target D 1 ") for f in r1) and any(f.startswith("R2 d 2 band 0.3-3") for f in r2)
             and any(f.startswith("R3 c2_4") for f in r3) and any(f.startswith("R4 c3_0") for f in r4)
             and any(f.startswith("R0 one_a") for f in r0))
-    check("L8", good, "coverage gate: balanced set PASS %s; band of 40 -> %s; missing D 1 -> %s; 2 steps -> %s; > 25 %% -> %s; 1-D rho missing -> %s" % (
-        ok, [f for f in r2 if f.startswith("R2")][:1], [f for f in r1 if f.startswith("R1")][:1], [f for f in r3 if f.startswith("R3")][:1],
+    check("L8", good, "coverage gate: named exemption honoured and printed %s; balanced set PASS %s; band of 40 -> %s; missing D 1 -> %s; 2 steps -> %s; > 25 %% -> %s; 1-D rho missing -> %s" % (
+        exok, ok, [f for f in r2 if f.startswith("R2")][:1], [f for f in r1 if f.startswith("R1")][:1], [f for f in r3 if f.startswith("R3")][:1],
         [f for f in r4 if f.startswith("R4")][:1], [f for f in r0 if f.startswith("R0")][:1]))
 
 

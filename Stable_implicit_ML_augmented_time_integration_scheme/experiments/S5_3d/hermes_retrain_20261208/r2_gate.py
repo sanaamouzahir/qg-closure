@@ -14,7 +14,8 @@ RULES (pre-registered, 10 Dec):
   R1  every D level the spec v2 ensemble targets is present with >= 150 trained-on records:
         2-D: 0.01, 0.1, 1, 3, 10 (cases with D_window within a factor 2 of the target) and the band 30-300;
         3-D: 0.01, 0.1, 1, 3, 10 and the bands 3-30, 30-300, >=300;
-        1-D: every (case, grid) of the training set
+        1-D: every (case, grid) of the training set, except a case named in levels.json "exemptions" (Sanaa's
+             rulings only, each printed with its reason and date)
   R2  no populated (d, D band) has fewer than 50 trained-on records
   R3  every training case has >= 3 ladder steps represented and both accepted and rejected attempts (trained-on records)
   R4  no single case is more than 25 % of its dimension's trained-on records
@@ -64,6 +65,15 @@ def positions(rows):
         n = len(order)
         out[k] = {N: ("fine" if i < n / 3.0 else "mid" if i < 2 * n / 3.0 else "coarse") for i, N in enumerate(order)}
     return out
+
+
+def exemption(lv, rule, case):
+    """an explicit, named exemption of levels.json "exemptions": [{rule, case_prefix, reason, ruling}] -- only Sanaa's
+    rulings go there; each one is printed in the gate output"""
+    for e in lv.get("exemptions", []):
+        if e.get("rule") == rule and e.get("case_prefix") and case.startswith(e["case_prefix"]):
+            return e
+    return None
 
 
 def evaluate(rows, lv):
@@ -120,9 +130,15 @@ def evaluate(rows, lv):
             level[(d, "band " + b)] = n
             if n < N_LEVEL:
                 fails.append("R1 d %d: existing band %s has %d trained-on records (< %d)" % (d, b, n, N_LEVEL))
+    exempt = []
     for k, c in sorted(cases.items()):
         if k[0] == 1 and c["fit"] < N_LEVEL:
-            fails.append("R1 d 1: %s has %d trained-on records (< %d)" % (k[1], c["fit"], N_LEVEL))
+            ex = exemption(lv, "R1", k[1])
+            if ex:
+                exempt.append("R1 d 1: %s has %d trained-on records (< %d) -- EXEMPT by %s: %s" % (
+                    k[1], c["fit"], N_LEVEL, ex.get("ruling", "?"), ex.get("reason", "?")))
+            else:
+                fails.append("R1 d 1: %s has %d trained-on records (< %d)" % (k[1], c["fit"], N_LEVEL))
     for (d, b), t in sorted(tab.items()):
         if t["n"] < N_BAND:
             fails.append("R2 d %d band %s: %d trained-on records (< %d)" % (d, b, t["n"], N_BAND))
@@ -134,7 +150,7 @@ def evaluate(rows, lv):
         if per_d.get(k[0]) and c["fit"] > SHARE * per_d[k[0]]:
             fails.append("R4 %s (d %d): %d of %d trained-on records (%.0f %% > 25 %%)" % (
                 k[1], k[0], c["fit"], per_d[k[0]], 100.0 * c["fit"] / per_d[k[0]]))
-    return dict(passed=not fails, fails=fails, notes=notes, table=tab, held=held_tab, level=level, cases=cases, per_d=per_d)
+    return dict(passed=not fails, fails=fails, exempt=exempt, notes=notes, table=tab, held=held_tab, level=level, cases=cases, per_d=per_d)
 
 
 def markdown(res):
@@ -160,6 +176,7 @@ def markdown(res):
     for (d, x), n in sorted(res["level"].items()):
         L.append("| %d | %s | %d |" % (d, x, n))
     L += ["", "## Verdict", ""] + (["- FAIL " + f for f in res["fails"]] or ["- PASS: every rule R0-R4 holds"])
+    L += ["- " + x for x in res.get("exempt", [])]
     L += [""] + ["- note: " + x for x in res["notes"]]
     return "\n".join(L) + "\n"
 
@@ -174,7 +191,7 @@ def main(argv=None):
     res = evaluate(rows, lv)
     with open(os.path.join(a.run, "GATE.md"), "w", encoding="utf-8") as fh:
         fh.write(markdown(res))
-    js = dict(passed=res["passed"], fails=res["fails"], notes=res["notes"], per_d=res["per_d"],
+    js = dict(passed=res["passed"], fails=res["fails"], exempt=res["exempt"], notes=res["notes"], per_d=res["per_d"],
               level={"d%d %s" % k: v for k, v in res["level"].items()},
               table={"d%d %s" % k: dict(v, cases=sorted(v["cases"])) for k, v in res["table"].items()},
               levels_sha256=R.sha256_file(a.levels))
