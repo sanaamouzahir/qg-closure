@@ -45,7 +45,7 @@ unset LTJ_DUMP LTJ_MON CS_SPIN_OVERRIDE CS_PROBE BN_FINAL_MARK BN_KHK_FRESH_DIR 
 unset D1_TEST_N D1_TEST_TEND D1_TEST_DTOUT D1_TEST_TSNAP D1_TEST_TSTATE D1_TEST_NO_OPTS D1_HERM_OPTS_SRC
 export JAX_COMPILATION_CACHE_DIR=$RUN/jax_cache RCS_NO_POOL=1 JAX_ENABLE_X64=1 PYTHONFAULTHANDLER=1
 unset IL_FAULT_LOG IL_FAULT_EVERY
-echo "pa tree $PA_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} part $PA_PART cases ${PA_CASES:-all} phases $PA_PHASES S5_SOLVE_TOL=${S5_SOLVE_TOL:-unset} $(date)" >> $RUN/log/provenance.txt
+echo "pa tree $PA_TREE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} part $PA_PART cases ${PA_CASES:-all} t_end ${PA_T_END:-spec} phases $PA_PHASES S5_SOLVE_TOL=${S5_SOLVE_TOL:-unset} $(date)" >> $RUN/log/provenance.txt
 $PY -B $R2/trace_pool.py --fail --tree $S5_CODE_ROOT --tree $S5_EXPERIMENTS --maxdepth 3 || { echo "== STOP: pool"; exit 2; }
 nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee $RUN/log/gpu_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt
 XLA_PYTHON_CLIENT_PREALLOCATE=false XLA_PYTHON_CLIENT_MEM_FRACTION=0.05 $PY -B $K/pa_gpu_smoke.py || { echo "== STOP: GPU smoke"; exit 3; }   # any GPU model (wp_smoke is L40S-only: job 32022951)

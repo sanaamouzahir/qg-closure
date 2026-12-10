@@ -100,6 +100,15 @@ def _test(name, cast, default):
 
 N_SCALE = _test("PA_TEST_NSCALE", float, 1.0)            # laptop tests only: coarser grids
 T_END = _test("PA_TEST_TEND", float, P.T_END)
+_T_CUT = os.environ.get("PA_T_END")
+if _T_CUT:
+    # production cut (Sanaa 9 Dec ~23:00): every task of the job ends at PA_T_END instead of pa_spec.T_END (2-D cases other
+    # than C0 stop at t = 4, the spec's early error time); must be a saved time <= T_END; recorded in provenance + end.json
+    if os.environ.get("PA_TEST_TEND"):
+        raise SystemExit("pa_run: PA_T_END and PA_TEST_TEND both set")
+    if not (float(_T_CUT) <= P.T_END and all(float(_T_CUT) in P.T_SAVE[f] for f in ("B", "C"))):
+        raise SystemExit("pa_run: PA_T_END %s is not a saved time <= %g" % (_T_CUT, P.T_END))
+    T_END = float(_T_CUT)
 
 
 # ------------------------------------------------------------------------------------------------ tasks
@@ -663,7 +672,8 @@ def child_herm(a, cid, x, d):
     end = dict(status=status, err=err, t_reached=box["t"], t_last_ckpt=box["last_ck"], n_steps=box["n"],
                wall_s=time.time() - w0, records_written=rec_ok, peak_bytes=peak_bytes(),
                fail_reason=(res or {}).get("fail_reason"), halvings=(res or {}).get("halvings"),
-               utc=time.strftime("%FT%TZ", time.gmtime()), exit_rule="ON", metric_version=metric_version())
+               utc=time.strftime("%FT%TZ", time.gmtime()), exit_rule="ON", metric_version=metric_version(),
+               t_end=T_END)
     wjson(os.path.join(seg, "end.json"), end)
     if status == "term":
         return 75
@@ -750,7 +760,8 @@ def child_ref(a, cid, leg, d):
                 return 75
     jax.block_until_ready(U)
     save_ckpt(np, d, U, t, k, dict(at="end"))
-    wjson(os.path.join(d, "end.json"), dict(rc=0, t=t, k=k, wall_segment_s=time.time() - w0, peak_bytes=peak_bytes()))
+    wjson(os.path.join(d, "end.json"), dict(rc=0, t=t, k=k, wall_segment_s=time.time() - w0, peak_bytes=peak_bytes(),
+                                            t_end=T_END))
     return 0
 
 
@@ -834,7 +845,7 @@ def errors(a):
     rows = []
     for cid in part_cases(a.part):
         fam = P.case(cid)["fam"]
-        for tt in (P.T_EARLY[fam], T_END):
+        for tt in sorted({P.T_EARLY[fam], T_END}):
             nm = "state_t%s.npy" % (("%g" % tt).replace(".", "p"))
             pr = os.path.join(tdir(a.out, "ref:%s:h2" % cid), nm)
             ph = os.path.join(tdir(a.out, "ref:%s:h" % cid), nm)
