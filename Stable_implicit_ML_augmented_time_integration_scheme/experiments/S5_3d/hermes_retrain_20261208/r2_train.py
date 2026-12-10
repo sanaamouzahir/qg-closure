@@ -428,6 +428,69 @@ def cmd_probe(a, cfg):
     return 0
 
 
+def cmd_evalx(a, cfg):
+    """the FULL selection set (coordinator, 10 Dec): extra selection sources (e.g. the four new selection cases) evaluated
+    AFTER training with the same models (zero, baseline, every seed) -> RUN/eval_extra; RUN/eval_full = eval + eval_extra;
+    champion and per-case / per-d selection scores on the full set -> done/select_full.json, champion_full_params_final.pkl;
+    tables on the full set -> RUN/tables_full"""
+    import jax.numpy as jnp
+    run = a.run
+    tr = json.load(open(os.path.join(run, "done", "train.json")))
+    names = tr["names"]
+    xr = os.path.join(run, "extra")
+    os.makedirs(os.path.join(xr, "done"), exist_ok=True)
+    srcs, extra = R.load_sources(a.sources)
+    rows = R.manifest(srcs, extra, cfg["hold_every"], hash_files=not a.no_hash)
+    R.write_csv(os.path.join(xr, "manifest.csv"), rows, R.MAN_COLS)
+    for r in rows:
+        r["d"], r["include"], r["n"], r["k"] = int(r["d"]), int(r["include"]), int(r["n"]), int(r["k"])
+    bad_role = sorted({r["case"] for r in rows if r["include"] and r["role"] != "select"})
+    if bad_role:
+        say("evalx: STOP, extra sources must be selection cases; got %s" % bad_role)
+        return 2
+    roots = {s["name"]: s["root"] for s in srcs}
+    models = [("zero", None), ("baseline", [tuple(jnp.asarray(x) for x in L) for L in warm_params(a.init)])]
+    for nm in names:
+        models.append((nm, T.load_params(run, nm)[0]))
+    ev = os.path.join(run, "eval_extra")
+    os.makedirs(ev, exist_ok=True)
+    tmp = os.path.join(xr, "evalrun")
+    for sub in ("eval", "done"):
+        os.makedirs(os.path.join(tmp, sub), exist_ok=True)
+    bad = eval_all(tmp, rows, roots, models)
+    if bad is None:
+        return 0
+    if bad:
+        say("evalx: %d records failed: STOP" % len(bad))
+        return 6
+    full = os.path.join(run, "eval_full")
+    os.makedirs(full, exist_ok=True)
+    for nm, _ in models:
+        shutil.copyfile(os.path.join(tmp, "eval", "%s.csv" % nm), os.path.join(ev, "%s.csv" % nm))
+        rr = R.read_csv(os.path.join(run, "eval", "%s.csv" % nm)) + R.read_csv(os.path.join(ev, "%s.csv" % nm))
+        R.write_csv(os.path.join(full, "%s.csv" % nm), rr, EVAL_COLS)
+    out = {}
+    for nm in ["baseline"] + names:
+        rr = [r for r in R.read_csv(os.path.join(full, "%s.csv" % nm)) if r["split"] == "select"]
+        byd, byc = {}, {}
+        for r in rr:
+            byd.setdefault(int(r["d"]), []).append(float(r["r"]))
+            byc.setdefault("d%s|%s" % (r["d"], r["case"]), []).append(float(r["r"]))
+        meds = {d: float(np.median(v)) for d, v in sorted(byd.items())}
+        out[nm] = dict(score=float(np.mean(list(meds.values()))), per_d=meds,
+                       per_case={c: dict(median=float(np.median(v)), n=len(v)) for c, v in sorted(byc.items())})
+    best = min(names, key=lambda nm: out[nm]["score"])
+    wjson(os.path.join(run, "done", "select_full.json"), dict(scores=out, champion=best, extra_sources=a.sources,
+                                                             extra_sources_sha256=R.sha256_file(a.sources),
+                                                             rule="best seed on the FULL selection set (present + new "
+                                                                  "selection cases): mean over d of the per-d median r"))
+    shutil.copyfile(os.path.join(run, "train", best, "params_final.pkl"), os.path.join(run, "champion_full_params_final.pkl"))
+    import r2_tables
+    r2_tables.write_all(run, names, best, eval_dir="eval_full", out_dir="tables_full")
+    say("evalx: full-selection champion %s score %.5f (baseline %.5f)" % (best, out[best]["score"], out["baseline"]["score"]))
+    return 0
+
+
 def _stop(sig, frm):
     STOP["flag"] = True
     T.STOP["flag"] = True
@@ -435,7 +498,7 @@ def _stop(sig, frm):
 
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("cmd", choices=("manifest", "all", "tables", "probe", "probe-one"))
+    p.add_argument("cmd", choices=("manifest", "all", "tables", "probe", "probe-one", "evalx"))
     p.add_argument("--root", default=None)
     p.add_argument("--index", default=None)
     p.add_argument("--probe-timeout", type=float, default=PROBE_TIMEOUT)
@@ -464,6 +527,8 @@ def main(argv=None):
         return cmd_probe(a, cfg)
     if a.cmd == "manifest":
         return cmd_manifest(a, cfg)
+    if a.cmd == "evalx":
+        return cmd_evalx(a, cfg)
     if a.cmd == "tables":
         import r2_tables
         tr = json.load(open(os.path.join(a.run, "done", "train.json")))

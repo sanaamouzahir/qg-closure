@@ -32,10 +32,10 @@ def fmt(x):
     return "—" if not np.isfinite(m) else "%.3f [%.3f, %.3f] (%d)" % (m, lo, hi, len(x))
 
 
-def load(run, names):
+def load(run, names, eval_dir="eval"):
     out = {}
     for nm in ["zero", "baseline"] + list(names):
-        p = os.path.join(run, "eval", "%s.csv" % nm)
+        p = os.path.join(run, eval_dir, "%s.csv" % nm)
         if os.path.exists(p):
             out[nm] = R.read_csv(p)
     return out
@@ -48,8 +48,8 @@ def key_rows(rows, keyf):
     return g
 
 
-def write_all(run, names, champ):
-    E = load(run, names)
+def write_all(run, names, champ, eval_dir="eval", out_dir="tables"):
+    E = load(run, names, eval_dir)
     base = {r["rid"]: r for r in E["baseline"]}
     ch = {r["rid"]: r for r in E[champ]}
     order = lambda k: (SETS.index(k[0]) if k[0] in SETS else 9,) + tuple(k[1:])
@@ -57,8 +57,11 @@ def write_all(run, names, champ):
          "baseline = the stage-1c uncoupled network (warm start, LPW_s2); champion = %s (best seed on the selection set)." % champ,
          "r = |e - c|_S / |e|_S per record, full field. Median r [95 % bootstrap] (n).", ""]
     L += ["## 0. FULL TABLE FIRST: every set x case x step size N, whole field and per field (median r)", "",
-          "| set | d | case | N | dt | D | records | baseline | champion | champion / baseline (share better) | "
-          "baseline per field | champion per field |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+          "baseline = the warm start (stage-1c uncoupled network); every seed beside it; * = champion.", "",
+          "| set | d | case | N | dt | D | records | baseline | " + " | ".join(nm + ("*" if nm == champ else "") for nm in names)
+          + " | champion / baseline (share better) | baseline per field | champion per field |",
+          "|---|---|---|---|---|---|---|---|" + "---|" * len(names) + "---|---|---|"]
+    seedr = {nm: {r["rid"]: float(r["r"]) for r in E[nm]} for nm in names}
     base0 = {r["rid"]: r for r in E["baseline"]}
     ch0 = {r["rid"]: r for r in E[champ]}
     g0 = key_rows(E["baseline"], lambda r: (r["split"], int(r["d"]), r["case"], r["rung"]))
@@ -70,8 +73,9 @@ def write_all(run, names, champ):
         pf = lambda src: ", ".join("%s %.3f" % (f, np.median([R.fnum(src[i]["r_f%d" % j]) for i in rids if i in src]))
                                    for j, f in enumerate(FIELDS[k[1]]))
         r0 = g0[k][0]
-        L.append("| %s | %d | %s | %s | %s | %s | %d | %.3f | %.3f | %.3f (%.0f %%) | %s | %s |" % (
-            k[0], k[1], k[2], k[3], r0["dt"], r0["D"], len(rids), np.median(b), np.median(c) if c else np.nan,
+        sc = " | ".join("%.3f" % np.median([seedr[nm][i] for i in rids if i in seedr[nm]]) for nm in names)
+        L.append("| %s | %d | %s | %s | %s | %s | %d | %.3f | %s | %.3f (%.0f %%) | %s | %s |" % (
+            k[0], k[1], k[2], k[3], r0["dt"], r0["D"], len(rids), np.median(b), sc,
             np.median(rat) if rat else np.nan, 100 * float(np.mean(np.asarray(rat) < 1.0)) if rat else np.nan,
             pf(base0), pf(ch0)))
     L += ["", "## A. Every case, every set (all step sizes together)", "",
@@ -162,10 +166,10 @@ def write_all(run, names, champ):
         rids = [r["rid"] for r in gp[k]]
         L.append("| %s | %d | %s | %s |" % (k[0], k[1], fmt([float(base[i]["r"]) for i in rids]),
                                            fmt([float(ch[i]["r"]) for i in rids if i in ch])))
-    os.makedirs(os.path.join(run, "tables"), exist_ok=True)
-    with open(os.path.join(run, "tables", "TABLES.md"), "w", encoding="utf-8") as fh:
+    os.makedirs(os.path.join(run, out_dir), exist_ok=True)
+    with open(os.path.join(run, out_dir, "TABLES.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(L) + "\n")
     for nm, rows in (("A_cases", A), ("B_ratio", Bt), ("C_steps", Ct), ("D_fields", Dt), ("E_versions", Et), ("G_Dband", Gt)):
         if rows:
-            R.write_csv(os.path.join(run, "tables", "%s.csv" % nm), rows, list(rows[0].keys()))
+            R.write_csv(os.path.join(run, out_dir, "%s.csv" % nm), rows, list(rows[0].keys()))
     return L
