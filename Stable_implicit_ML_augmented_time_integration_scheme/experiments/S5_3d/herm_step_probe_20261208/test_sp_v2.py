@@ -36,9 +36,9 @@ def skip(name, why):
 
 def t_table():
     cs = VC.cases()
-    check("v2_count_18", len(cs) == 18 and len({c["id"] for c in cs}) == 18)   # 16 of spec v2 + job D (2-D D 1 gap, 10 Dec)
+    check("v2_count_19", len(cs) == 19 and len({c["id"] for c in cs}) == 19)   # 16 of spec v2 + job D (2-D D 1 gap, 10 Dec)
     D = {(c["dim"], c["N_grid"], c["law"], c["D_target"]) for c in VC.cases(["D"])}
-    check("v2_job_D", D == {(2, 64, "rho", 1.0), (2, 64, "const", 1.0)})
+    check("v2_job_D", D == {(2, 64, "rho", 1.0), (2, 64, "const", 1.0), (2, 64, "t3", 1.0)})
     A = {(c["dim"], c["N_grid"], c["law"], c["D_target"]) for c in VC.cases(["A"])}
     check("v2_job_A", A == {(2, 64, "rho", 0.01), (2, 64, "t3", 0.1), (2, 64, "rho", 3.0), (3, 64, "rho", 0.01),
                             (3, 64, "t3", 0.1), (3, 64, "const", 1.0), (3, 64, "rho", 3.0), (3, 64, "t3", 10.0)})

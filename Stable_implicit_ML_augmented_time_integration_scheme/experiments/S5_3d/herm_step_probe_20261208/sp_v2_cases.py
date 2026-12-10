@@ -45,6 +45,8 @@ _T = (
     # cheap), stage 2 for the first that passes the keep rule.  Guesses: rho D 3 row x 1/3; constant = GUESS_2D_CONST_64_D1.
     ("TG2_rho_D1_64", 2, 64, "rho", 1.0, 1.04e-2 / 3.0, "D", "train"),
     ("TG2_const_D1_64", 2, 64, "const", 1.0, None, "D", "train"),
+    # third D 1 candidate (coordinator, 10 Dec): kappa0 T^3; guess = the accepted TG2 T^3 D 0.1 level (c 1.0651e-4) x 10
+    ("TG2_t3_D1_64", 2, 64, "t3", 1.0, 1.0651e-4 * 10.0, "D", "train"),
 )
 # 2-D 64^2 constant has no 3d entry: first guess = the 128^2 constant D 1 guess scaled to 64^2 (D ~ c / dx^2 at fixed
 # dt / dx: dt_ref doubles and 1/dx^2 quarters -> c x 2) and to D 5 (x 5)
