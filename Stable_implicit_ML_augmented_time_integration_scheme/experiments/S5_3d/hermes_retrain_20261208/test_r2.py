@@ -12,6 +12,7 @@
   L7  fd_off (Sanaa 9 Dec ~22:45): records with fd_off = 1 are kept, new and present, and counted per source
   L8  coverage gate (Sanaa 10 Dec): balanced set passes; each rule R0-R4 fails when broken
   L9  pool read probe: a readable source passes with throughput logged; a stalled read times out with RC_POOL
+  L10 top-up case alias: a top-up label joins its present case; a repeated pass is still refused
   L6  warm start: step-0 score == the warm network's; lr 0 for every step leaves the weights unchanged bit for bit; a real
       step changes them; seed = data order only (same start, different draws)
   S1  CPU smoke end to end: manifest -> all --smoke (load, 3-phase train, eval, select, tables) on synthetic + real records"""
@@ -256,6 +257,34 @@ def t_probe(tmp):
               rc_ok, pj["sources"].get("poolA", {}).get("MB_per_s", float("nan")), rc_to, wall, pt["failed"]))
 
 
+def t_alias(tmp):
+    """L10: a top-up label (case_alias) joins its present case: one (d, case) group for the draw, rho of the case for D,
+    no duplicate-pass refusal for new step sizes; an aliased row repeating a present pass is still refused"""
+    nv = dict(record_path_version="spec-v1, 8 Dec", role="train", keep=1, label_filter_ok=1, in_training=1)
+    pres = lab_folder(os.path.join(tmp, "alP"), 1, [dict(case="AlC__M64", rung=100, n=n, k=2) for n in range(1, 7)], seed=12)
+    top = lab_folder(os.path.join(tmp, "alT"), 1, [dict(case="AlC_topup_g64__M64", rung=110, n=n, k=2, cols=nv)
+                                                   for n in range(1, 7)], "s2_record_index.csv", seed=13)
+    J = dict(case_alias={"AlC_topup_g64__M64": "AlC__M64"}, rho={"AlC__M64": 100.0}, sources=[
+        dict(name="alP", kind="lab", root=pres, d=1, version="stage1", roles={"AlC__M64": "train"}),
+        dict(name="alT", kind="lab", root=top, d=1, version="new", index="s2_record_index.csv")])
+    p = os.path.join(tmp, "al.json")
+    json.dump(J, open(p, "w"))
+    rows = R.manifest(*R.load_sources(p), hash_files=False)
+    one = {r["case"] for r in rows if r["include"]} == {"AlC__M64"} and {r["case_label"] for r in rows} == {
+        "AlC__M64", "AlC_topup_g64__M64"} and all(abs(r["D"] - r["dt"] * 100.0) < 1e-12 for r in rows)
+    T_ = R.read_csv(os.path.join(top, "s2_record_index.csv"))
+    T_[0]["rung"] = "100"
+    T_[0]["n"] = "1"
+    R.write_csv(os.path.join(top, "s2_record_index.csv"), T_, list(T_[0].keys()))
+    try:
+        R.manifest(*R.load_sources(p), hash_files=False)
+        dup = False
+    except R.SourceError:
+        dup = True
+    check("L10", one and dup, "top-up label joins its case (one group, D = dt x rho of the case) %s; a repeated present "
+          "pass under the alias refused %s" % (one, dup))
+
+
 def t_sampler(rows, roots):
     fit = [m for m in rows if m["include"] and m["split"] == "fit"]
     T.CUR["arch"] = "n2w12"
@@ -456,6 +485,7 @@ if __name__ == "__main__":
     t_fd_off(tmp)
     t_gate()
     t_probe(tmp)
+    t_alias(tmp)
     srcs, _ = R.load_sources(p_syn)
     t_sampler(rows, {s["name"]: s["root"] for s in srcs})
     if REAL:

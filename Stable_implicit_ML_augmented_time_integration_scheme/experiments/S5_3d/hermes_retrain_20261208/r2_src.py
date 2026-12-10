@@ -37,7 +37,7 @@ D_BANDS = ((0.0, 0.03), (0.03, 0.3), (0.3, 3.0), (3.0, 30.0), (30.0, 300.0), (30
 MAN_COLS = ("d", "case", "role", "split", "source", "rid", "rung", "n", "k", "pick", "level", "attempt", "twin_class",
             "q_phi", "kappa0", "step_file", "rec_file", "index_sha256", "ustar_method", "label_rule",
             "ustar_residual_over_nu", "kind", "version", "include", "reason", "dt", "D", "band", "label_res_over_e",
-            "rec_index", "rec_sha256", "step_sha256", "fd_off_flag")
+            "rec_index", "rec_sha256", "step_sha256", "fd_off_flag", "case_label")
 
 
 class SourceError(Exception):
@@ -132,7 +132,8 @@ def load_sources(path):
     names = [s["name"] for s in out]
     if len(set(names)) != len(names):
         raise SourceError("duplicate source names %s" % names)
-    return out, dict(drop_cases=list(J.get("drop_cases") or []), rho=dict(J.get("rho") or {}))
+    return out, dict(drop_cases=list(J.get("drop_cases") or []), rho=dict(J.get("rho") or {}),
+                     case_alias=dict(J.get("case_alias") or {}))
 
 
 def decide(src, row, drop_cases=()):
@@ -178,9 +179,14 @@ def _picks(rows):
     return ["first" if int(r["k"]) == lo[(r["case"], r.get("rung"), r["n"])] else "random" for r in rows]
 
 
-def lab_rows(src, drop_cases=(), hold_every=5, rho=None):
+def lab_rows(src, drop_cases=(), hold_every=5, rho=None, alias=None):
+    """alias {index case label: case}: records of a top-up label join their case (the one-record-per-case draw, the
+    gate and the tables see ONE case); the index label is kept in case_label"""
     p = src["index"] if os.path.isabs(src["index"]) else os.path.join(src["root"], src["index"])
     rows = read_csv(p)
+    for r in rows:
+        r["case_label"] = r["case"]
+        r["case"] = (alias or {}).get(r["case"], r["case"])
     pk = _picks(rows)
     out = []
     for r, pick in zip(rows, pk):
@@ -189,7 +195,7 @@ def lab_rows(src, drop_cases=(), hold_every=5, rho=None):
         q = r.get("q_phi") if r.get("q_phi") not in (None, "") else r.get("rate_before")
         lr = fnum(r.get("label_res_over_ne"))
         dt = fnum(r.get("dt"))
-        out.append(dict(d=int(src["d"]), case=r["case"], role=role or "", split=split_of(role, r["n"], hold_every) if role else "",
+        out.append(dict(d=int(src["d"]), case=r["case"], case_label=r["case_label"], role=role or "", split=split_of(role, r["n"], hold_every) if role else "",
                         source=src["name"], rid=r["rid"], rung=r.get("rung", ""), n=int(r["n"]), k=int(r["k"]),
                         pick=r.get("pick") or pick, level=(r.get("s2_level") or r.get("level") or "full"),
                         attempt=r.get("s2_attempt") or r.get("attempt") or
@@ -256,7 +262,10 @@ def fd_off_counts(rows):
 def manifest(sources, extra, hold_every=5, hash_files=True):
     rows = []
     for s in sources:
-        rows += (lab_rows if s["kind"] == "lab" else repo_rows)(s, extra.get("drop_cases", ()), hold_every, extra.get("rho"))
+        if s["kind"] == "lab":
+            rows += lab_rows(s, extra.get("drop_cases", ()), hold_every, extra.get("rho"), extra.get("case_alias"))
+        else:
+            rows += repo_rows(s, extra.get("drop_cases", ()), hold_every, extra.get("rho"))
     seen, passes = {}, {}
     for r in rows:
         if r["rid"] in seen:
