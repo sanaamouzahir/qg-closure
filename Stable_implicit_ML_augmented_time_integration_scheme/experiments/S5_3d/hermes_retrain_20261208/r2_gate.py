@@ -76,6 +76,45 @@ def exemption(lv, rule, case):
     return None
 
 
+CFL_BANDS = ((0.0, 0.25), (0.25, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, math.inf))
+CAMPAIGN_CFL = (0.18, 0.5)
+CFL_FLAG_MIN = 50
+
+
+def cfl_band(x):
+    if not math.isfinite(x):
+        return "unknown"
+    for lo, hi in CFL_BANDS:
+        if lo <= x < hi:
+            return ("<%g" % hi) if lo == 0 else ("%g-%g" % (lo, hi) if math.isfinite(hi) else ">=%g" % lo)
+    return "unknown"
+
+
+def cfl_table(fit, lv):
+    """INFORMATION (Sanaa 10 Dec ~13:00), not a gate rule: advective CFL of every trained-on record = (CFL x N of its case at
+    the start state, levels.json cfl_N) / N of the record (CFL is proportional to dt = span / N).  FLAG (not FAIL): in d = 2
+    or 3, fewer than 50 trained-on records inside the campaign CFL range 0.18-0.5, or inside either part of it (0.18-0.25,
+    0.25-0.5)"""
+    tab, flags, camp = {}, [], {}
+    for m in fit:
+        d = int(m["d"])
+        cN = R.fnum((lv.get("cases", {}).get(m["case"]) or {}).get("cfl_N"))
+        N = R.fnum(m["rung"])
+        x = cN / N if math.isfinite(cN) and N > 0 else math.nan
+        t = tab.setdefault((d, cfl_band(x)), dict(n=0, cases=set()))
+        t["n"] += 1
+        t["cases"].add(m["case"])
+        if CAMPAIGN_CFL[0] <= x <= CAMPAIGN_CFL[1]:
+            c = camp.setdefault(d, [0, 0])
+            c[0 if x < 0.25 else 1] += 1
+    for d in (2, 3):
+        lo, hi = camp.get(d, [0, 0])
+        if lo + hi < CFL_FLAG_MIN or lo < CFL_FLAG_MIN or hi < CFL_FLAG_MIN:
+            flags.append("CFL d %d: campaign range 0.18-0.5 has %d trained-on records (0.18-0.25: %d, 0.25-0.5: %d; flag "
+                         "below %d)" % (d, lo + hi, lo, hi, CFL_FLAG_MIN))
+    return tab, flags, camp
+
+
 def evaluate(rows, lv):
     train = [m for m in rows if int(m["include"]) and m["role"] == "train"]
     fit = [m for m in train if m["split"] == "fit"]
@@ -152,7 +191,8 @@ def evaluate(rows, lv):
         if per_d.get(k[0]) and c["fit"] > SHARE * per_d[k[0]]:
             fails.append("R4 %s (d %d): %d of %d trained-on records (%.0f %% > 25 %%)" % (
                 k[1], k[0], c["fit"], per_d[k[0]], 100.0 * c["fit"] / per_d[k[0]]))
-    return dict(passed=not fails, fails=fails, exempt=exempt, notes=notes, table=tab, held=held_tab, level=level, cases=cases, per_d=per_d)
+    ctab, cflags, camp = cfl_table(fit, lv)
+    return dict(passed=not fails, fails=fails, exempt=exempt, notes=notes, cfl=ctab, cfl_flags=cflags, cfl_campaign=camp, table=tab, held=held_tab, level=level, cases=cases, per_d=per_d)
 
 
 def markdown(res):
@@ -176,6 +216,14 @@ def markdown(res):
         L.append("| %d | %s | %s | %s | %d | %d | %d | %d | %d / %d | %.1f %% |" % (
             k[0], k[1], ("%g" % Ds[0]) if len(Ds) == 1 else ("per record" if k[0] == 1 else "?"), c["kind"], c["fit"],
             c["fitonly"], c["held"], len(c["N"]), c["acc"], c["rej"], 100.0 * c["fit"] / max(res["per_d"].get(k[0], 1), 1)))
+    L += ["", "## CFL coverage (information, not a gate rule; CFL = case CFL x N at the start state / record N)", "",
+          "| d | CFL band | trained-on | cases |", "|---|---|---|---|"]
+    cb = [cfl_band(lo) for lo, _ in CFL_BANDS] + ["unknown"]
+    for (d, b), t in sorted(res["cfl"].items(), key=lambda kv: (kv[0][0], cb.index(kv[0][1]))):
+        L.append("| %d | %s | %d | %s |" % (d, b, t["n"], ", ".join(sorted(t["cases"]))))
+    L += [""] + ["- campaign CFL 0.18-0.5, d %d: %d trained-on (0.18-0.25: %d, 0.25-0.5: %d)" % (
+        d, sum(v), v[0], v[1]) for d, v in sorted(res["cfl_campaign"].items())]
+    L += ["- FLAG " + f for f in res["cfl_flags"]]
     L += ["", "## R1 levels", "", "| d | level | trained-on |", "|---|---|---|"]
     for (d, x), n in sorted(res["level"].items()):
         L.append("| %d | %s | %d |" % (d, x, n))
@@ -195,7 +243,8 @@ def main(argv=None):
     res = evaluate(rows, lv)
     with open(os.path.join(a.run, "GATE.md"), "w", encoding="utf-8") as fh:
         fh.write(markdown(res))
-    js = dict(passed=res["passed"], fails=res["fails"], exempt=res["exempt"], notes=res["notes"], per_d=res["per_d"],
+    js = dict(passed=res["passed"], fails=res["fails"], exempt=res["exempt"], notes=res["notes"],
+              cfl_flags=res["cfl_flags"], cfl={"d%d %s" % k: dict(n=v["n"], cases=sorted(v["cases"])) for k, v in res["cfl"].items()}, per_d=res["per_d"],
               level={"d%d %s" % k: v for k, v in res["level"].items()},
               table={"d%d %s" % k: dict(v, cases=sorted(v["cases"])) for k, v in res["table"].items()},
               levels_sha256=R.sha256_file(a.levels))

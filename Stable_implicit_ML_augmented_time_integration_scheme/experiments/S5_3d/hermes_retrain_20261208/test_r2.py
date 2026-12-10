@@ -230,11 +230,18 @@ def t_gate():
     rs_no = G.evaluate([dict(r) for r in short], lv)
     rs_ex = G.evaluate([dict(r) for r in short], lv3)
     exok = (not rs_no["passed"] and rs_ex["passed"] and any("EXEMPT by test ruling: physics limit" in x for x in rs_ex["exempt"]))
-    good = (exok and ok and any(f.startswith("R1 d 2: target D 1 ") for f in r1) and any(f.startswith("R2 d 2 band 0.3-3") for f in r2)
+    lv4 = json.loads(json.dumps(lv))
+    for c in lv4["cases"]:
+        lv4["cases"][c]["cfl_N"] = 30.0
+    rc4 = G.evaluate([dict(r) for r in rows], lv4)
+    rc5 = G.evaluate([dict(r) for r in rows], lv)
+    cflok = (not rc4["cfl_flags"] and rc4["passed"] and any(f.startswith("CFL d 2") for f in rc5["cfl_flags"])
+             and rc5["passed"])
+    good = (cflok and exok and ok and any(f.startswith("R1 d 2: target D 1 ") for f in r1) and any(f.startswith("R2 d 2 band 0.3-3") for f in r2)
             and any(f.startswith("R3 c2_4") for f in r3) and any(f.startswith("R4 c3_0") for f in r4)
             and any(f.startswith("R0 one_a") for f in r0))
-    check("L8", good, "coverage gate: named exemption honoured and printed %s; balanced set PASS %s; band of 40 -> %s; missing D 1 -> %s; 2 steps -> %s; > 25 %% -> %s; 1-D rho missing -> %s" % (
-        exok, ok, [f for f in r2 if f.startswith("R2")][:1], [f for f in r1 if f.startswith("R1")][:1], [f for f in r3 if f.startswith("R3")][:1],
+    check("L8", good, "coverage gate: CFL table information only, flags without failing %s; named exemption honoured and printed %s; balanced set PASS %s; band of 40 -> %s; missing D 1 -> %s; 2 steps -> %s; > 25 %% -> %s; 1-D rho missing -> %s" % (
+        cflok, exok, ok, [f for f in r2 if f.startswith("R2")][:1], [f for f in r1 if f.startswith("R1")][:1], [f for f in r3 if f.startswith("R3")][:1],
         [f for f in r4 if f.startswith("R4")][:1], [f for f in r0 if f.startswith("R0")][:1]))
 
 
