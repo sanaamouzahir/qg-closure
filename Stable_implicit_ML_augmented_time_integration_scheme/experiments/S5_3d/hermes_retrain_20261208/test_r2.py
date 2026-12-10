@@ -10,6 +10,7 @@
   L5  the warm-start network's r on the real records == stage 1c's own eval (eval/LPW_s2.csv), per rid (1e-5 on the GPU;
       5e-3 on a CPU: stage 1c ran its float32 convolutions in TF32 on the L40S)
   L7  fd_off (Sanaa 9 Dec ~22:45): records with fd_off = 1 are kept, new and present, and counted per source
+  L8  coverage gate (Sanaa 10 Dec): balanced set passes; each rule R0-R4 fails when broken
   L6  warm start: step-0 score == the warm network's; lr 0 for every step leaves the weights unchanged bit for bit; a real
       step changes them; seed = data order only (same start, different draws)
   S1  CPU smoke end to end: manifest -> all --smoke (load, 3-phase train, eval, select, tables) on synthetic + real records"""
@@ -186,6 +187,46 @@ def t_fd_off(tmp):
     ok = all(r["include"] for r in rows) and cnt == {"fdA": (2, 2), "fdP": (1, 1)} and not any(r["reason"] for r in rows)
     check("L7", ok, "fd_off = 1 records kept (new and present): every row included %s; counted per source %s (want "
           "fdA 2 / 2 included, fdP 1 / 1)" % (all(r["include"] for r in rows), cnt))
+
+
+def t_gate():
+    """L8: the coverage gate -- a balanced synthetic ensemble PASSES; removing one target level, thinning a band below 50,
+    a case with 2 steps / one outcome, a case > 25 %, and a 1-D case without rho each FAIL with their rule"""
+    import r2_gate as G
+
+    def recs(d, case, n, Ns=(100, 120, 140), acc=0.5):
+        out = []
+        for i in range(n):
+            N = Ns[i % len(Ns)]
+            out.append(dict(d=d, case=case, role="train", split="fit", include=1, rung=N, dt=0.816 / N,
+                            attempt="accepted" if (i % 100) < 100 * acc else "rejected", band="0.6-1"))
+        return out
+    lv = {"cases": {}}
+    rows = []
+    for d in (2, 3):
+        for i, D in enumerate((0.01, 0.1, 1.0, 3.0, 10.0, 100.0, 20.0, 500.0)):
+            c = "c%d_%d" % (d, i)
+            lv["cases"][c] = dict(D_window=D, D_kind="window")
+            rows += recs(d, c, 200)
+    for g in ("a", "b", "c", "d", "e"):
+        lv["cases"]["one_" + g] = dict(rho=1000.0)
+        rows += recs(1, "one_" + g, 200)
+    ok = G.evaluate([dict(r) for r in rows], lv)["passed"]
+    r1 = G.evaluate([dict(r) for r in rows if r["case"] != "c2_2"], lv)["fails"]
+    r3 = G.evaluate([dict(r) for r in rows if r["case"] != "c2_4" or r["rung"] != 140], lv)["fails"]
+    big = [dict(r) for r in rows] + recs(3, "c3_0", 2000)
+    r4 = G.evaluate(big, lv)["fails"]
+    lv2 = json.loads(json.dumps(lv))
+    del lv2["cases"]["one_a"]["rho"]
+    r0 = G.evaluate([dict(r) for r in rows], lv2)["fails"]
+    thin = [dict(r) for r in rows if r["case"] != "c2_2"] + recs(2, "c2_2", 40)
+    r2 = G.evaluate(thin, lv)["fails"]
+    good = (ok and any(f.startswith("R1 d 2: target D 1 ") for f in r1) and any(f.startswith("R2 d 2 band 0.3-3") for f in r2)
+            and any(f.startswith("R3 c2_4") for f in r3) and any(f.startswith("R4 c3_0") for f in r4)
+            and any(f.startswith("R0 one_a") for f in r0))
+    check("L8", good, "coverage gate: balanced set PASS %s; band of 40 -> %s; missing D 1 -> %s; 2 steps -> %s; > 25 %% -> %s; 1-D rho missing -> %s" % (
+        ok, [f for f in r2 if f.startswith("R2")][:1], [f for f in r1 if f.startswith("R1")][:1], [f for f in r3 if f.startswith("R3")][:1],
+        [f for f in r4 if f.startswith("R4")][:1], [f for f in r0 if f.startswith("R0")][:1]))
 
 
 def t_sampler(rows, roots):
@@ -386,6 +427,7 @@ if __name__ == "__main__":
     os.makedirs(tmp)
     p_syn, rows = t_rules(tmp)
     t_fd_off(tmp)
+    t_gate()
     srcs, _ = R.load_sources(p_syn)
     t_sampler(rows, {s["name"]: s["root"] for s in srcs})
     if REAL:

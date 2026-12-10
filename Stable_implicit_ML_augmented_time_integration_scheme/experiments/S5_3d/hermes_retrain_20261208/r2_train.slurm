@@ -14,10 +14,10 @@
 # Reads in place, never writes: every data folder of $SOURCES, the warm checkpoint, stage 1c's eval/LPW_s2.csv.
 # Writes only $RUN (a NEW folder under scratch; a non-empty one is refused unless it is this job's own requeue).
 # Env: RUN, S5_CODE_ROOT, R2_TREE (the deployed commit), SOURCES (the sources json on ORCD), MODE (gpu_smoke | full),
-# R2_LR0 (the cosine peak: Sanaa's ruling for the warm start; no default).
+# R2_LR0 (the cosine peak: Sanaa's ruling for the warm start; no default), LEVELS (the D levels json of the coverage gate).
 set -u
 echo "== r2_train START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
-: "${RUN:?}" "${S5_CODE_ROOT:?}" "${R2_TREE:?}" "${SOURCES:?}" "${MODE:?}" "${R2_LR0:?}"
+: "${RUN:?}" "${S5_CODE_ROOT:?}" "${R2_TREE:?}" "${SOURCES:?}" "${MODE:?}" "${R2_LR0:?}" "${LEVELS:?}"
 S=/orcd/scratch/orcd/010/sanaamz
 WARM=$S/big1/train_1c_1/train/LPW_s2/params_final.pkl
 EV1C=$S/big1/train_1c_1/eval/LPW_s2.csv
@@ -63,6 +63,8 @@ if [ ! -e $RUN/done/manifest.json ]; then
   $PY -B $T/r2_train.py manifest --run $RUN --sources $RUN/sources.json >> $RUN/log/r2_train.log 2>&1 \
     || { echo "== STOP: manifest (missing files or a source error)"; tail -5 $RUN/log/r2_train.log; exit 5; }
 fi
+[ -f $RUN/levels.json ] || cp "$LEVELS" $RUN/levels.json
+$PY -B $T/r2_gate.py --run $RUN --levels $RUN/levels.json >> $RUN/log/r2_train.log 2>&1   || { echo "== STOP: coverage gate FAIL (RUN/GATE.md) -- the submit is held, nothing trained"; grep -E "^- (FAIL|note)" $RUN/GATE.md | head -20; exit 8; }
 ( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader >> $RUN/log/gpu_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null
   free -g | awk 'NR==2 {print "host_used_GB", $3}' >> $RUN/log/host_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null; sleep 30; done ) &
 MONP=$!
