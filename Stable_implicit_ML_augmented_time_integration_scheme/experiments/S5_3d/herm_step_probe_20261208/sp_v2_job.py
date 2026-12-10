@@ -395,11 +395,11 @@ def main(argv=None):
     ap.add_argument("cmd", choices=("stage", "probe", "rows", "all", "dry"))
     ap.add_argument("--run", required=True)
     ap.add_argument("--code-root", required=True)
-    ap.add_argument("--jobs", required=True, help="comma list of A, B, C (spec v2 section 6)")
+    ap.add_argument("--jobs", required=True, help="comma list of A, B, C (spec v2 section 6), D (the 2-D D 1 gap, 10 Dec)")
     a = ap.parse_args(argv)
     a.run = os.path.abspath(a.run)
     jobs = [x.strip() for x in a.jobs.split(",") if x.strip()]
-    if not jobs or any(j not in ("A", "B", "C") for j in jobs):
+    if not jobs or any(j not in ("A", "B", "C", "D") for j in jobs):
         raise SystemExit("sp_v2_job: --jobs %r" % a.jobs)
     cases = VC.cases(jobs)
     SJ.TC = tc_ns(cases)                                   # sp_tg_job.rows reads its case table here (this process)

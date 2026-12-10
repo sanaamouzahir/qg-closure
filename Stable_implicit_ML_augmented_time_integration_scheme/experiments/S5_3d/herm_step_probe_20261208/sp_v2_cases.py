@@ -40,6 +40,11 @@ _T = (
     ("TG2_const_D5_64", 2, 64, "const", 5.0, None, "C", "selection"),
     ("TGV_rho_D0p3_64", 3, 64, "rho", 0.3, 7.1e-3 * 0.3 / 3.0, "C", "selection"),
     ("TGV_const_D5_64", 3, 64, "const", 5.0, 2.3e-3 * 5.0, "C", "selection"),
+    # job D (coordinator's decision, 10 Dec): the 2-D D 1 gap (TG2 const D 1 @128^2 failed the keep rule): kappa0 rho D 1 @64^2
+    # first (the 64^2 rho cases behaved at D 0.01 / D 3), constant D 1 @64^2 the fallback; both probed in one job (64^2 is
+    # cheap), stage 2 for the first that passes the keep rule.  Guesses: rho D 3 row x 1/3; constant = GUESS_2D_CONST_64_D1.
+    ("TG2_rho_D1_64", 2, 64, "rho", 1.0, 1.04e-2 / 3.0, "D", "train"),
+    ("TG2_const_D1_64", 2, 64, "const", 1.0, None, "D", "train"),
 )
 # 2-D 64^2 constant has no 3d entry: first guess = the 128^2 constant D 1 guess scaled to 64^2 (D ~ c / dx^2 at fixed
 # dt / dx: dt_ref doubles and 1/dx^2 quarters -> c x 2) and to D 5 (x 5)
@@ -74,7 +79,7 @@ def cases(jobs=None):
                         split=split, N_ref=N_REF[N], dt_ref=dt_ref(N), second_leg=cid in SECOND_LEG,
                         scan=(tuple(int(round(f * N_REF[N])) for f in SCAN_FACTORS_BY_GRID[N]) if N > 64 else (N_REF[N],)),
                         ref_factor=REF_FACTOR[N],
-                        prio={"A": 2, "B": 2, "C": 3}[job] + (2 if N == 256 else 0)))   # 256^2 last (spec v2 order)
+                        prio={"A": 2, "B": 2, "C": 3, "D": 2}[job] + (2 if N == 256 else 0)))   # 256^2 last (spec v2 order)
     return out
 
 
