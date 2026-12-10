@@ -10,7 +10,7 @@ Per case (one thread each; everything resumable from its files):
            the level is fixed (or stopped).
   ref      cs_ltj ref of the accepted development (sfc smooth flux + 48 h_RK3 warm-up + RK3 reference), as every case
   search   plain HERM lock6 (sp_tg_run through sp_v2_chain entry): 64 -> sp_search.drive_new_case from N_ref;
-           128 / 256 -> scan 0.5 0.7 1 1.4 2 x N_ref (parallel), drive_new_case from the scan, then the x1.1 fill between
+           128 / 256 -> scan 0.5 0.7 1 1.4 2 x N_ref (256: 0.7 1 1.4, job B cut 9 Dec), drive_new_case from the scan, then the x1.1 fill between
            the finest all-fallback N and the first N with mean <= 6; ladder_3c (status 'proposed'); keep rule (4c): >= 3
            ladder steps with mean >= 6, else flagged; D at the ladder's largest step = dt_max x rho (rho measured at the
            HERM start in every run's meta); reference HERM at 4 x the largest N; second leg 8 x for the case named in
@@ -276,7 +276,8 @@ class JobV2(SJ.Job):
                 if fill:
                     res.update(self.runs_parallel(c, fill, "fill"))
             nmax = max(res)
-            self.probe_run(c, 4 * nmax, "ref")
+            if c.get("ref_factor", 4):                         # 0 on 128^2 / 256^2 (job B cut, sp_v2_cases.REF_FACTOR)
+                self.probe_run(c, int(c.get("ref_factor", 4)) * nmax, "ref")
             if c["second_leg"]:
                 self.probe_run(c, 8 * nmax, "ref8")
             self.write_search_v2(c, res)

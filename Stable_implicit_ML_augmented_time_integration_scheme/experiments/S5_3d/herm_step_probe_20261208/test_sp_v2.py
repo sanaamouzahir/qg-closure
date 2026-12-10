@@ -52,6 +52,10 @@ def t_table():
           abs(VC.dt_ref(256) - 1.6586e-3) < 1e-6)
     c128 = [c for c in cs if c["N_grid"] == 128][0]
     check("v2_scan_128", list(c128["scan"]) == [123, 172, 246, 344, 492], scan=c128["scan"])
+    c256 = [c for c in cs if c["N_grid"] == 256]
+    check("v2_jobB_cut", all(list(c["scan"]) == [344, 492, 689] and c["ref_factor"] == 0 for c in c256)
+          and c128["ref_factor"] == 0 and all(c["ref_factor"] == 4 for c in cs if c["N_grid"] == 64)
+          and all(c["prio"] > c128["prio"] for c in c256), scan=[c["scan"] for c in c256])
     lab = VC.label(2, 64, "rho", 3.5e-5)
     check("v2_label", lab == "TG2k3p5000em05r_64" and VC.label(3, 64, "t3", 2.5e-4) == "TGVk2p5000em04_64" and
           VC.label(2, 128, "const", 1.7e-3).endswith("c_128") and VC.coef_of(1.234567e-3) == 1.2346e-3)

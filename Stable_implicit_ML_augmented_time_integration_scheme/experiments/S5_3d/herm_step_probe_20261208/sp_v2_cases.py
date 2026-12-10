@@ -12,6 +12,11 @@ Second legs (/8): one per dimension -- 2-D kappa0 T^3 D 0.1 (64^2), 3-D constant
 SPAN = 2000 * 4.0801502738578e-04
 N_REF = {64: 123, 128: 246, 256: 492}
 SCAN_FACTORS = (0.5, 0.7, 1.0, 1.4, 2.0)
+# job B cut (Sanaa via the coordinator, 9 Dec evening: "the same for the 128 and 256"): the 256^2 scan keeps 3 points (the
+# ladder still comes from drive_new_case + the x1.1 fill, unchanged); the reference HERM at 4 x the largest N (probe rows'
+# error columns only, never a record) is skipped on 128^2 / 256^2.  64^2 / 64^3 unchanged.
+SCAN_FACTORS_BY_GRID = {128: SCAN_FACTORS, 256: (0.7, 1.0, 1.4)}
+REF_FACTOR = {64: 4, 128: 0, 256: 0}
 LAW_LETTER = {"t3": "", "rho": "r", "const": "c"}
 D_TOL = 0.10
 MAX_DEV = 2
@@ -67,8 +72,9 @@ def cases(jobs=None):
             continue
         out.append(dict(id=cid, kind="v2", dim=dim, N_grid=N, law=law, D_target=D, guess=coef_of(g), job=job,
                         split=split, N_ref=N_REF[N], dt_ref=dt_ref(N), second_leg=cid in SECOND_LEG,
-                        scan=(tuple(int(round(f * N_REF[N])) for f in SCAN_FACTORS) if N > 64 else (N_REF[N],)),
-                        prio={"A": 2, "B": 2, "C": 3}[job]))
+                        scan=(tuple(int(round(f * N_REF[N])) for f in SCAN_FACTORS_BY_GRID[N]) if N > 64 else (N_REF[N],)),
+                        ref_factor=REF_FACTOR[N],
+                        prio={"A": 2, "B": 2, "C": 3}[job] + (2 if N == 256 else 0)))   # 256^2 last (spec v2 order)
     return out
 
 
