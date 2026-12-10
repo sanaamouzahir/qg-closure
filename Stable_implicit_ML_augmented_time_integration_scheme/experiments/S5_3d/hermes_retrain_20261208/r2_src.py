@@ -9,6 +9,10 @@ A source (sources json, one entry per data folder):
 Inclusion rules, in this order (the first that applies is the record's `reason`; include = 1 only when none applies):
   piece                  level (or s2_level) == 'piece'                 spec v2 5: no piece record trains, in any d
   in_training_0          the row carries in_training = 0                (s2_tag_v2 / s2_records tags; never deleted)
+  fd_off                 new sources only: index column fd_off = 1 (u* residual on the deployed map above 1e-11; Sanaa's
+                         ruling of 9 Dec ~22:30: excluded; expected exactly 34 records, all in the 4a TG2 sets, 0 elsewhere:
+                         json "fd_off_expected" {"<source>[+<source>...]": count}, every other new source 0, else SourceError).
+                         A plain stall-accept label (residual <= 1e-11) is VALID (same ruling) and is not excluded.
   stage1_row_in_new_source  a new source's row with record_path_version 'stage1' (present records come from the present
                          sources only: no double count)
   keep_0, label_filter   new sources only: keep = 0 (cap, F5, no label log) or label_filter_ok = 0 (the 1 % filter).
@@ -35,7 +39,7 @@ D_BANDS = ((0.0, 0.03), (0.03, 0.3), (0.3, 3.0), (3.0, 30.0), (30.0, 300.0), (30
 MAN_COLS = ("d", "case", "role", "split", "source", "rid", "rung", "n", "k", "pick", "level", "attempt", "twin_class",
             "q_phi", "kappa0", "step_file", "rec_file", "index_sha256", "ustar_method", "label_rule",
             "ustar_residual_over_nu", "kind", "version", "include", "reason", "dt", "D", "band", "label_res_over_e",
-            "rec_index", "rec_sha256", "step_sha256")
+            "rec_index", "rec_sha256", "step_sha256", "fd_off_flag")
 
 
 class SourceError(Exception):
@@ -130,7 +134,8 @@ def load_sources(path):
     names = [s["name"] for s in out]
     if len(set(names)) != len(names):
         raise SourceError("duplicate source names %s" % names)
-    return out, dict(drop_cases=list(J.get("drop_cases") or []), rho=dict(J.get("rho") or {}))
+    return out, dict(drop_cases=list(J.get("drop_cases") or []), rho=dict(J.get("rho") or {}),
+                     fd_off_expected=dict(J.get("fd_off_expected") or {}))
 
 
 def decide(src, row, drop_cases=()):
@@ -144,6 +149,8 @@ def decide(src, row, drop_cases=()):
     if src["version"] != STAGE1:
         if (row.get("record_path_version") or "").strip() == STAGE1:
             return role, "stage1_row_in_new_source"
+        if str(row.get("fd_off", "")).strip() in ("1", "True", "true"):
+            return role, "fd_off"
         if row.get("keep") not in (None, "") and falsy(row["keep"]):
             return role, "keep_0:%s" % (row.get("drop_reason") or "")
         if row.get("label_filter_ok") not in (None, "") and falsy(row["label_filter_ok"]):
@@ -197,7 +204,8 @@ def lab_rows(src, drop_cases=(), hold_every=5, rho=None):
                         ustar_method=r.get("ustar_method", ""), label_rule=r.get("label_rule", ""),
                         ustar_residual_over_nu=r.get("ustar_residual_over_nu", ""), kind="lab", version=ver,
                         include=int(not why), reason=why, dt=dt, D=_D(r, dt, (rho or {}).get(r["case"])), band=band_of(q),
-                        label_res_over_e=lr if math.isfinite(lr) else "", rec_index=""))
+                        label_res_over_e=lr if math.isfinite(lr) else "", rec_index="",
+                        fd_off_flag=int(str(r.get("fd_off", "")).strip() in ("1", "True", "true"))))
     return out
 
 
@@ -240,10 +248,40 @@ def repo_rows(src, drop_cases=(), hold_every=5, rho=None, tol=0.01):
     return out
 
 
+def fd_off_check(sources, rows, expected):
+    """the 9 Dec ruling's count check: rows flagged fd_off = 1 in the NEW sources, per expectation group; every new source
+    not named in `expected` must have none; every flagged new-source row must be excluded with reason fd_off"""
+    new = {s["name"] for s in sources if s["version"] != STAGE1}
+    got = {}
+    for r in rows:
+        if r["source"] in new and r.get("fd_off_flag"):
+            got[r["source"]] = got.get(r["source"], 0) + 1
+            if r["include"]:
+                raise SourceError("record %s has fd_off = 1 but is included" % r["rid"])
+    named = set()
+    bad = []
+    for key, n in expected.items():
+        grp = [x for x in key.split("+") if x]
+        unknown = [x for x in grp if x not in new]
+        if unknown:
+            raise SourceError("fd_off_expected names %s, not new sources" % unknown)
+        named.update(grp)
+        c = sum(got.get(x, 0) for x in grp)
+        if c != int(n):
+            bad.append("%s: %d flagged, expected %d" % (key, c, int(n)))
+    for x in sorted(new - named):
+        if got.get(x, 0):
+            bad.append("%s: %d flagged, expected 0" % (x, got[x]))
+    if bad:
+        raise SourceError("fd_off count check failed: %s" % "; ".join(bad))
+    return got
+
+
 def manifest(sources, extra, hold_every=5, hash_files=True):
     rows = []
     for s in sources:
         rows += (lab_rows if s["kind"] == "lab" else repo_rows)(s, extra.get("drop_cases", ()), hold_every, extra.get("rho"))
+    fd_off_check(sources, rows, extra.get("fd_off_expected") or {})
     seen, passes = {}, {}
     for r in rows:
         if r["rid"] in seen:
