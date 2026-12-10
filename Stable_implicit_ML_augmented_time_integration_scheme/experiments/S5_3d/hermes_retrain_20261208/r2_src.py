@@ -133,7 +133,7 @@ def load_sources(path):
     if len(set(names)) != len(names):
         raise SourceError("duplicate source names %s" % names)
     return out, dict(drop_cases=list(J.get("drop_cases") or []), rho=dict(J.get("rho") or {}),
-                     case_alias=dict(J.get("case_alias") or {}))
+                     case_alias=dict(J.get("case_alias") or {}), D_case=dict(J.get("D_case") or {}))
 
 
 def decide(src, row, drop_cases=()):
@@ -267,6 +267,9 @@ def manifest(sources, extra, hold_every=5, hash_files=True):
             rows += lab_rows(s, extra.get("drop_cases", ()), hold_every, extra.get("rho"), extra.get("case_alias"))
         else:
             rows += repo_rows(s, extra.get("drop_cases", ()), hold_every, extra.get("rho"))
+    for r in rows:
+        if r["case"] in (extra.get("D_case") or {}):
+            r["D"] = float(extra["D_case"][r["case"]])
     seen, passes = {}, {}
     for r in rows:
         if r["rid"] in seen:
