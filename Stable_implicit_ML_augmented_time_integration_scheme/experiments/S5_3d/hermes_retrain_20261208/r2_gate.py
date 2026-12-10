@@ -87,9 +87,10 @@ def evaluate(rows, lv):
         k = (int(m["d"]), m["case"])
         D, kind = record_D(m, lv)
         m["_D"], m["_Dkind"] = D, kind
-        c = cases.setdefault(k, dict(fit=0, held=0, N=set(), acc=0, rej=0, D=set(), kind=kind))
+        c = cases.setdefault(k, dict(fit=0, fitonly=0, held=0, N=set(), acc=0, rej=0, D=set(), kind=kind))
         if m["split"] == "fit":
             c["fit"] += 1
+            c["fitonly"] += int(str(m.get("index_split", "")).upper() != "SELECT")
             c["N"].add(str(m["rung"]))
             c["acc" if m["attempt"] == "accepted" else "rej"] += 1
             if math.isfinite(D):
@@ -105,9 +106,10 @@ def evaluate(rows, lv):
     for m in fit:
         d = int(m["d"])
         b = R.d_band(m["_D"])
-        t = tab.setdefault((d, b), dict(n=0, cases=set(), rate={x: 0 for x in RATE_BANDS + ["other"]},
+        t = tab.setdefault((d, b), dict(n=0, n_fitonly=0, cases=set(), rate={x: 0 for x in RATE_BANDS + ["other"]},
                                         pos=dict(fine=0, mid=0, coarse=0), accepted=0, rejected=0))
         t["n"] += 1
+        t["n_fitonly"] += int(str(m.get("index_split", "")).upper() != "SELECT")
         t["cases"].add(m["case"])
         t["rate"][m["band"] if m["band"] in RATE_BANDS else "other"] += 1
         t["pos"][pos[(d, m["case"])][str(m["rung"])]] += 1
@@ -155,23 +157,25 @@ def evaluate(rows, lv):
 
 def markdown(res):
     L = ["# Coverage gate (pre-submit, BLOCKING): %s" % ("PASS" if res["passed"] else "FAIL"), "",
-         "Trained-on records only (role train, split fit, included); held steps (n % 5 == 0) in their own column. "
+         "Trained-on records only (role train, step n % 5 != 0, included; the index's own FIT / SELECT split is NOT used "
+         "for training, unchanged from stage 1c -- the gate rules use these counts); 'of them FIT-only' = those whose "
+         "index split is FIT (information only); held steps (n % 5 == 0) in their own column. "
          "D = D_window (2-D / 3-D, per case) or dt x rho (1-D, per record).", "",
-         "| d | D band | trained-on | held | cases | rate 0.4-0.6 / 0.6-1 / 1-2.5 | fine / mid / coarse | accepted / rejected |",
-         "|---|---|---|---|---|---|---|---|"]
+         "| d | D band | trained-on | of them FIT-only (info) | held | cases | rate 0.4-0.6 / 0.6-1 / 1-2.5 | fine / mid / coarse | accepted / rejected |",
+         "|---|---|---|---|---|---|---|---|---|"]
     bl = bands() + ["unknown"]
     for (d, b), t in sorted(res["table"].items(), key=lambda kv: (kv[0][0], bl.index(kv[0][1]))):
-        L.append("| %d | %s | %d | %d | %s | %d / %d / %d | %d / %d / %d | %d / %d |" % (
-            d, b, t["n"], res["held"].get((d, b), 0), ", ".join(sorted(t["cases"])), t["rate"]["0.4-0.6"],
+        L.append("| %d | %s | %d | %d | %d | %s | %d / %d / %d | %d / %d / %d | %d / %d |" % (
+            d, b, t["n"], t["n_fitonly"], res["held"].get((d, b), 0), ", ".join(sorted(t["cases"])), t["rate"]["0.4-0.6"],
             t["rate"]["0.6-1"], t["rate"]["1-2.5"], t["pos"]["fine"], t["pos"]["mid"], t["pos"]["coarse"],
             t["accepted"], t["rejected"]))
-    L += ["", "## Per case (trained-on)", "", "| d | case | D | D kind | trained-on | held | steps | accepted / rejected | share of d |",
-          "|---|---|---|---|---|---|---|---|---|"]
+    L += ["", "## Per case (trained-on)", "", "| d | case | D | D kind | trained-on | FIT-only (info) | held | steps | accepted / rejected | share of d |",
+          "|---|---|---|---|---|---|---|---|---|---|"]
     for k, c in sorted(res["cases"].items()):
         Ds = sorted(x for x in c["D"] if x is not None)
-        L.append("| %d | %s | %s | %s | %d | %d | %d | %d / %d | %.1f %% |" % (
+        L.append("| %d | %s | %s | %s | %d | %d | %d | %d | %d / %d | %.1f %% |" % (
             k[0], k[1], ("%g" % Ds[0]) if len(Ds) == 1 else ("per record" if k[0] == 1 else "?"), c["kind"], c["fit"],
-            c["held"], len(c["N"]), c["acc"], c["rej"], 100.0 * c["fit"] / max(res["per_d"].get(k[0], 1), 1)))
+            c["fitonly"], c["held"], len(c["N"]), c["acc"], c["rej"], 100.0 * c["fit"] / max(res["per_d"].get(k[0], 1), 1)))
     L += ["", "## R1 levels", "", "| d | level | trained-on |", "|---|---|---|"]
     for (d, x), n in sorted(res["level"].items()):
         L.append("| %d | %s | %d |" % (d, x, n))

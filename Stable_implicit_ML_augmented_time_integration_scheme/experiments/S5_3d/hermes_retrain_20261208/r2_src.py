@@ -37,7 +37,7 @@ D_BANDS = ((0.0, 0.03), (0.03, 0.3), (0.3, 3.0), (3.0, 30.0), (30.0, 300.0), (30
 MAN_COLS = ("d", "case", "role", "split", "source", "rid", "rung", "n", "k", "pick", "level", "attempt", "twin_class",
             "q_phi", "kappa0", "step_file", "rec_file", "index_sha256", "ustar_method", "label_rule",
             "ustar_residual_over_nu", "kind", "version", "include", "reason", "dt", "D", "band", "label_res_over_e",
-            "rec_index", "rec_sha256", "step_sha256", "fd_off_flag", "case_label")
+            "rec_index", "rec_sha256", "step_sha256", "fd_off_flag", "case_label", "index_split")
 
 
 class SourceError(Exception):
@@ -195,7 +195,8 @@ def lab_rows(src, drop_cases=(), hold_every=5, rho=None, alias=None):
         q = r.get("q_phi") if r.get("q_phi") not in (None, "") else r.get("rate_before")
         lr = fnum(r.get("label_res_over_ne"))
         dt = fnum(r.get("dt"))
-        out.append(dict(d=int(src["d"]), case=r["case"], case_label=r["case_label"], role=role or "", split=split_of(role, r["n"], hold_every) if role else "",
+        out.append(dict(d=int(src["d"]), case=r["case"], case_label=r["case_label"], index_split=r.get("split", ""),
+                        role=role or "", split=split_of(role, r["n"], hold_every) if role else "",
                         source=src["name"], rid=r["rid"], rung=r.get("rung", ""), n=int(r["n"]), k=int(r["k"]),
                         pick=r.get("pick") or pick, level=(r.get("s2_level") or r.get("level") or "full"),
                         attempt=r.get("s2_attempt") or r.get("attempt") or
