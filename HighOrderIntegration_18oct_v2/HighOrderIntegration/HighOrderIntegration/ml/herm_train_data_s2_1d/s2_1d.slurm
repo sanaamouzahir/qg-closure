@@ -94,6 +94,12 @@ if [ ! -f "$RUN/log/gate_ok_$FULL" ]; then
   [ "$r" = 0 ] || die "identity gate failed (rc $r, $RUN/log/gate_$JID.txt): nothing recorded"
   touch "$RUN/log/gate_ok_$FULL"
 fi
+# R0 of the retrain coverage gate (10 Dec): rho(L(u0)) of the 15 PRESENT 1-D (case, grid) (s2_1d_rho.py, the probe's task_rho),
+# once per RUN; cheap (dense eigvals, M <= 2048)
+if [ "${S2_1D_RHO:-0}" = 1 ] && [ ! -f "$RUN/rho_present/rho_present.json" ]; then
+  env -i "${ENVV[@]}" "$PY" -B -s s2_1d_rho.py --out "$RUN/rho_present" > "$RUN/log/rho_present_$JID.txt" 2>&1     || die "rho_present failed ($RUN/log/rho_present_$JID.txt)"
+  tail -1 "$RUN/log/rho_present_$JID.txt"
+fi
 ARGS=(all --cases "$RUN/cases_s2.json" --run "$RUN/job" --s5-tree "$S5" --workers "$NW")
 [ -d "$RUN/job" ] && ARGS+=(--resume)
 env -i "${ENVV[@]}" "$PY" -B -s s2_1d_job.py "${ARGS[@]}" >> "$RUN/log/s2_1d_job_$JID.txt" 2>&1 &
