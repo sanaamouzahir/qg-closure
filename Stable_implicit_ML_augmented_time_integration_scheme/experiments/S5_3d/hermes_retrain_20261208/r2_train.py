@@ -137,10 +137,9 @@ def cmd_manifest(a, cfg):
                 excluded_by_reason={k: sum(1 for r in rows if not r["include"] and r["reason"].split(":")[0] == k)
                                     for k in sorted({r["reason"].split(":")[0] for r in rows if not r["include"]})},
                 sources=idx, sources_json_sha256=R.sha256_file(a.sources), drop_cases=extra["drop_cases"],
-                fd_off_flagged={s["name"]: sum(1 for r in rows if r["source"] == s["name"] and r.get("fd_off_flag"))
-                                for s in srcs},
-                fd_off_rule="new sources: fd_off = 1 excluded (Sanaa 9 Dec ~22:30), count checked against "
-                            "fd_off_expected; present sources: flag reported only (stage 1c's handling)",
+                fd_off_flagged={k: dict(flagged=v[0], included=v[1]) for k, v in R.fd_off_counts(rows).items()},
+                fd_off_rule="reported only: records with fd_off = 1 are KEPT (Sanaa 9 Dec ~22:45, as stage 1c); the 1 % "
+                            "label filter is the quality gate",
                 manifest_sha256=R.sha256_file(os.path.join(a.run, "manifest.csv")), hashed=not a.no_hash)
     wjson(os.path.join(a.run, "done", "manifest.json"), info)
     say("manifest: %d rows, %d included %s; excluded %s; missing files %d" % (

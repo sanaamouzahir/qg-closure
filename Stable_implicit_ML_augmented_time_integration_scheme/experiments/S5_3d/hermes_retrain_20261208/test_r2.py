@@ -9,8 +9,7 @@
       1/2 ln(r^2 + 0.02^2) with r from b1_train.r_record (per record, independent of the batched code)
   L5  the warm-start network's r on the real records == stage 1c's own eval (eval/LPW_s2.csv), per rid (1e-5 on the GPU;
       5e-3 on a CPU: stage 1c ran its float32 convolutions in TF32 on the L40S)
-  L7  fd_off (Sanaa 9 Dec): new-source rows with fd_off = 1 excluded, exact count check per expectation group, 0
-      elsewhere; present rows with fd_off = 1 kept
+  L7  fd_off (Sanaa 9 Dec ~22:45): records with fd_off = 1 are kept, new and present, and counted per source
   L6  warm start: step-0 score == the warm network's; lr 0 for every step leaves the weights unchanged bit for bit; a real
       step changes them; seed = data order only (same start, different draws)
   S1  CPU smoke end to end: manifest -> all --smoke (load, 3-phase train, eval, select, tables) on synthetic + real records"""
@@ -172,40 +171,21 @@ def t_rules(tmp):
 
 
 def t_fd_off(tmp):
-    """L7: Sanaa's 9 Dec ruling -- new-source rows with fd_off = 1 are excluded, and their count must equal the expectation
-    (exactly; other new sources 0); a present row with fd_off = 1 stays included (stage 1c's handling)"""
+    """L7: Sanaa's 9 Dec ~22:45 ruling -- records with fd_off = 1 are KEPT (new and present) and counted per source"""
     nv = dict(record_path_version="spec-v1, 8 Dec", role="train", keep=1, label_filter_ok=1, in_training=1)
     newA = lab_folder(os.path.join(tmp, "fdA"), 1, [dict(case="FdA__M64", rung=90, n=n, k=2, cols=dict(nv, fd_off=int(n in (2, 3))))
                                                     for n in range(1, 7)], "s2_record_index.csv", seed=7)
-    newB = lab_folder(os.path.join(tmp, "fdB"), 1, [dict(case="FdB__M64", rung=90, n=n, k=2, cols=dict(nv, fd_off=0))
-                                                    for n in range(1, 4)], "s2_record_index.csv", seed=8)
     pres = lab_folder(os.path.join(tmp, "fdP"), 1, [dict(case="FdP__M64", n=n, k=2, cols=dict(fd_off=int(n == 1)))
                                                     for n in range(1, 4)], seed=9)
-
-    def run(expected, b_flag=False):
-        if b_flag:
-            rows = R.read_csv(os.path.join(newB, "s2_record_index.csv"))
-            rows[0]["fd_off"] = "1"
-            R.write_csv(os.path.join(newB, "s2_record_index.csv"), rows, list(rows[0].keys()))
-        J = dict(fd_off_expected=expected, sources=[
-            dict(name="fdA", kind="lab", root=newA, d=1, version="new", index="s2_record_index.csv"),
-            dict(name="fdB", kind="lab", root=newB, d=1, version="new", index="s2_record_index.csv"),
-            dict(name="fdP", kind="lab", root=pres, d=1, version="stage1", roles={"FdP__M64": "train"})])
-        p = os.path.join(tmp, "fd.json")
-        json.dump(J, open(p, "w"))
-        try:
-            return R.manifest(*R.load_sources(p), hash_files=False), None
-        except R.SourceError as ex:
-            return None, str(ex)
-    rows, err = run({"fdA": 2})
-    ok1 = err is None and sorted(r["n"] for r in rows if r["reason"] == "fd_off") == [2, 3] and all(
-        r["include"] for r in rows if r["source"] == "fdP")
-    _, e2 = run({"fdA": 3})
-    _, e3 = run({"fdA+fdB": 2}, b_flag=True)
-    _, e4 = run({"fdA": 2})
-    check("L7", ok1 and e2 and "expected 3" in e2 and e3 and "expected 2" in e3 and e4 and "fdB: 1 flagged, expected 0" in e4,
-          "fd_off: 2 flagged rows of a new source excluded with reason fd_off, present fd_off row kept %s; wrong expectation "
-          "refused (%s); flag in a group refused (%s); flag in an unnamed new source refused (%s)" % (ok1, e2, e3, e4))
+    J = dict(sources=[dict(name="fdA", kind="lab", root=newA, d=1, version="new", index="s2_record_index.csv"),
+                      dict(name="fdP", kind="lab", root=pres, d=1, version="stage1", roles={"FdP__M64": "train"})])
+    p = os.path.join(tmp, "fd.json")
+    json.dump(J, open(p, "w"))
+    rows = R.manifest(*R.load_sources(p), hash_files=False)
+    cnt = R.fd_off_counts(rows)
+    ok = all(r["include"] for r in rows) and cnt == {"fdA": (2, 2), "fdP": (1, 1)} and not any(r["reason"] for r in rows)
+    check("L7", ok, "fd_off = 1 records kept (new and present): every row included %s; counted per source %s (want "
+          "fdA 2 / 2 included, fdP 1 / 1)" % (all(r["include"] for r in rows), cnt))
 
 
 def t_sampler(rows, roots):
