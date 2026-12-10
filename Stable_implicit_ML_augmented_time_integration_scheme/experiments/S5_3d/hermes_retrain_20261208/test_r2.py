@@ -11,6 +11,7 @@
       5e-3 on a CPU: stage 1c ran its float32 convolutions in TF32 on the L40S)
   L7  fd_off (Sanaa 9 Dec ~22:45): records with fd_off = 1 are kept, new and present, and counted per source
   L8  coverage gate (Sanaa 10 Dec): balanced set passes; each rule R0-R4 fails when broken
+  L9  pool read probe: a readable source passes with throughput logged; a stalled read times out with RC_POOL
   L6  warm start: step-0 score == the warm network's; lr 0 for every step leaves the weights unchanged bit for bit; a real
       step changes them; seed = data order only (same start, different draws)
   S1  CPU smoke end to end: manifest -> all --smoke (load, 3-phase train, eval, select, tables) on synthetic + real records"""
@@ -20,6 +21,7 @@ import os
 import pickle
 import shutil
 import sys
+import time
 
 import numpy as np
 
@@ -229,6 +231,31 @@ def t_gate():
         [f for f in r4 if f.startswith("R4")][:1], [f for f in r0 if f.startswith("R0")][:1]))
 
 
+def t_probe(tmp):
+    """L9: the bounded pool read probe -- a readable 'pool' source passes and logs throughput; a stalled read (simulated
+    by R2_PROBE_SLEEP) hits the timeout and the probe returns RC_POOL with a TIMEOUT message, in bounded wall time"""
+    root = lab_folder(os.path.join(tmp, "pool_src"), 1, [dict(case="PoolC__M64", n=n, k=2) for n in range(1, 4)], seed=11)
+    J = dict(sources=[dict(name="poolA", kind="lab", root=root, d=1, version="new", index="record_index.csv",
+                           roles={"PoolC__M64": "train"})])
+    p = os.path.join(tmp, "pool.json")
+    json.dump(J, open(p, "w"))
+    run = os.path.join(tmp, "probe_run")
+    rc_ok = RT.main(["probe", "--run", run, "--sources", p, "--pool-prefix", root, "--probe-timeout", "60"])
+    pj = json.load(open(os.path.join(run, "done", "pool_probe.json")))
+    os.environ["R2_PROBE_SLEEP"] = "30"
+    t0 = time.time()
+    try:
+        rc_to = RT.main(["probe", "--run", run, "--sources", p, "--pool-prefix", root, "--probe-timeout", "3"])
+    finally:
+        del os.environ["R2_PROBE_SLEEP"]
+    wall = time.time() - t0
+    pt = json.load(open(os.path.join(run, "done", "pool_probe.json")))
+    check("L9", rc_ok == 0 and "poolA" in pj["sources"] and pj["sources"]["poolA"]["MB_per_s"] > 0 and rc_to == RT.RC_POOL
+          and any("TIMEOUT" in x for x in pt["failed"]) and wall < 20,
+          "pool probe: readable source rc %s (%.1f MB/s logged); stalled read rc %s after %.1f s (timeout 3 s): %s" % (
+              rc_ok, pj["sources"].get("poolA", {}).get("MB_per_s", float("nan")), rc_to, wall, pt["failed"]))
+
+
 def t_sampler(rows, roots):
     fit = [m for m in rows if m["include"] and m["split"] == "fit"]
     T.CUR["arch"] = "n2w12"
@@ -428,6 +455,7 @@ if __name__ == "__main__":
     p_syn, rows = t_rules(tmp)
     t_fd_off(tmp)
     t_gate()
+    t_probe(tmp)
     srcs, _ = R.load_sources(p_syn)
     t_sampler(rows, {s["name"]: s["root"] for s in srcs})
     if REAL:

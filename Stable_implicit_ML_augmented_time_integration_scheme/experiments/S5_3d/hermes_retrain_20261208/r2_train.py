@@ -365,6 +365,69 @@ def cmd_all(a, cfg):
     return 0
 
 
+POOL_PREFIXES = ("/orcd/pool",)
+PROBE_TIMEOUT = 120.0
+RC_POOL = 9
+
+
+def probe_one(root, index):
+    """read the source's index and its first record's rec + step file, sha256 each; -> json line (bytes, seconds)"""
+    if os.environ.get("R2_PROBE_SLEEP"):
+        time.sleep(float(os.environ["R2_PROBE_SLEEP"]))
+    t0 = time.time()
+    ip = index if os.path.isabs(index) else os.path.join(root, index)
+    nb = os.path.getsize(ip)
+    rows = R.read_csv(ip)
+    sh = {}
+    for f in (rows[0]["rec_file"], rows[0]["step_file"]) if rows else ():
+        p = os.path.join(root, f)
+        sh[f] = R.sha256_file(p)
+        nb += os.path.getsize(p)
+    print(json.dumps(dict(bytes=nb, seconds=time.time() - t0, files=sh, index_rows=len(rows))), flush=True)
+    return 0
+
+
+def cmd_probe(a, cfg):
+    """the bounded pool read probe (coordinator, 10 Dec): after the code / identity gates and BEFORE any other pool access,
+    one subprocess per pool source reads its index and one record (rec + step file) under a timeout; a timeout or an
+    error stops the job with RC_POOL and a clear message, so a stalled pool cannot burn the allocation.  Throughput is
+    logged per source (done/pool_probe.json)."""
+    import subprocess
+    srcs, _ = R.load_sources(a.sources)
+    pool = [s for s in srcs if any(str(s["root"]).startswith(p) for p in a.pool_prefix)]
+    out, bad = {}, []
+    for s in pool:
+        t0 = time.time()
+        pr = subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "probe-one", "--run", a.run,
+                               "--root", s["root"], "--index", s["index"]], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True)
+        try:
+            so, se = pr.communicate(timeout=a.probe_timeout)
+            if pr.returncode != 0:
+                bad.append("%s: read error rc %d: %s" % (s["name"], pr.returncode, se.strip()[-300:]))
+                continue
+            r = json.loads(so.strip().splitlines()[-1])
+            r["MB_per_s"] = r["bytes"] / 1e6 / max(r["seconds"], 1e-9)
+            r["wall_s"] = time.time() - t0
+            out[s["name"]] = r
+            say("pool probe %s: %.1f MB in %.2f s (%.1f MB/s), %d index rows" % (s["name"], r["bytes"] / 1e6, r["seconds"],
+                                                                              r["MB_per_s"], r["index_rows"]))
+        except subprocess.TimeoutExpired:
+            pr.kill()
+            try:
+                pr.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            bad.append("%s: TIMEOUT after %.0f s reading %s (pool stall)" % (s["name"], a.probe_timeout, s["root"]))
+    wjson(os.path.join(a.run, "done", "pool_probe.json"), dict(sources=out, failed=bad, timeout_s=a.probe_timeout,
+                                                              prefixes=list(a.pool_prefix), n_pool_sources=len(pool)))
+    if bad:
+        say("POOL PROBE FAILED (rc %d): %s" % (RC_POOL, "; ".join(bad)))
+        return RC_POOL
+    say("pool probe: %d pool sources read OK" % len(pool))
+    return 0
+
+
 def _stop(sig, frm):
     STOP["flag"] = True
     T.STOP["flag"] = True
@@ -372,7 +435,11 @@ def _stop(sig, frm):
 
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("cmd", choices=("manifest", "all", "tables"))
+    p.add_argument("cmd", choices=("manifest", "all", "tables", "probe", "probe-one"))
+    p.add_argument("--root", default=None)
+    p.add_argument("--index", default=None)
+    p.add_argument("--probe-timeout", type=float, default=PROBE_TIMEOUT)
+    p.add_argument("--pool-prefix", action="append", default=None)
     p.add_argument("--run", required=True)
     p.add_argument("--sources", default=None)
     p.add_argument("--init", default=None)
@@ -388,7 +455,13 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, _stop)
     if hasattr(signal, "SIGUSR1"):
         signal.signal(signal.SIGUSR1, _stop)
+    if a.cmd == "probe-one":
+        return probe_one(a.root, a.index)
+    a.pool_prefix = tuple(a.pool_prefix or POOL_PREFIXES)
     cfg = cfg_of(a)
+    if a.cmd == "probe":
+        os.makedirs(os.path.join(a.run, "done"), exist_ok=True)
+        return cmd_probe(a, cfg)
     if a.cmd == "manifest":
         return cmd_manifest(a, cfg)
     if a.cmd == "tables":

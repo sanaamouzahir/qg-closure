@@ -59,6 +59,11 @@ if [ ! -e $RUN/done/unit_tests.ok ]; then
       || { echo "== STOP: test_r2"; tail -12 $RUN/log/unit_tests.log; exit 3; }
   rm -rf /tmp/r2test_${SLURM_JOB_ID:-x}; grep -E "^(ok|FAIL)|ALL OK" $RUN/log/unit_tests.log; date > $RUN/done/unit_tests.ok
 fi
+# the FIRST pool access of the job, after every code / identity gate above: one bounded read per pool source (120 s
+# each); a stall stops the job (rc 9) instead of burning the allocation.  Throughput -> done/pool_probe.json + log.
+$PY -B $T/r2_train.py probe --run $RUN --sources $RUN/sources.json --probe-timeout 120 >> $RUN/log/r2_train.log 2>&1
+prc=$?; grep "pool probe\|POOL PROBE" $RUN/log/r2_train.log | tail -20
+[ $prc -eq 0 ] || { echo "== STOP: pool read probe rc $prc (done/pool_probe.json): pool stalled or unreadable"; exit 9; }
 if [ ! -e $RUN/done/manifest.json ]; then
   $PY -B $T/r2_train.py manifest --run $RUN --sources $RUN/sources.json >> $RUN/log/r2_train.log 2>&1 \
     || { echo "== STOP: manifest (missing files or a source error)"; tail -5 $RUN/log/r2_train.log; exit 5; }
