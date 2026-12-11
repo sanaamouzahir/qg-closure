@@ -59,9 +59,15 @@ if ! gok; then
   step gate $PY -B $J gate --out $RUN --arms $HM_ARMS --lab $LAB_ROOT $NETS
   gok || { echo "== STOP: gate failed ($RUN/gate/gate.json)"; kill $MONP; exit 3; }
 fi
+# PARKED (HM_EXACT_RESUME=1 only): the in-job exact-resume test (5 + 2 steps vs 7, bitwise) once, before any real step
+if [ "${HM_EXACT_RESUME:-0}" = 1 ] && ! grep -q '"ok": true' $RUN/gate/resumetest.json 2>/dev/null; then
+  step resumetest $PY -B $J resumetest --out $RUN --arms $HM_ARMS $NETS
+  grep -q '"ok": true' $RUN/gate/resumetest.json 2>/dev/null || { echo "== STOP: exact-resume test failed ($RUN/gate/resumetest.json)"; kill $MONP; exit 3; }
+fi
 if [ "$HM_PHASES" = gate ]; then kill $MONP; echo "== hm END (gate only) $(date)"; exit 0; fi
 step pool $PY -B $J pool --out $RUN --arms $HM_ARMS $NETS; rc=$?
 [ $rc = 75 ] && stop_requeue "the pool stopped on TERM"
+[ $rc = 6 ] && { echo "== STOP: exact resume not bitwise (resume_fail.json); no requeue"; kill $MONP; exit 3; }
 JAX_PLATFORMS=cpu step post $PY -B $J post --out $RUN --arms $HM_ARMS --herm ${HERM_RUN:-/orcd/scratch/orcd/010/sanaamz/paper_anchored_herm/campaign_2d_2}
 kill $MONP 2>/dev/null
 echo "== hm END rc_pool $rc $(date)"

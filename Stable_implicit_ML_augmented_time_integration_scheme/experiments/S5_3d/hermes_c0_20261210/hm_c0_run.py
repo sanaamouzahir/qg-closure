@@ -63,7 +63,17 @@ def tasks_of():
         out += [(c, int(r)) for r in rs.split(",") if r != ""]
     return out
 HERE = os.path.dirname(os.path.abspath(__file__))
+# PARKED (coordinator 11 Dec, not deployed): HM_EXACT_RESUME=1 -> the checkpoint also stores the integrator's full
+# cross-step state (hm_exact_resume.cap_state: multistep history u/f at n-2, n-1, first flag, plain scheme attributes,
+# ledger, lock counters) and a resume RESTORES it (no start ramp); the witness comparison after the first resume must
+# then be bitwise, else the task stops (resume_fail.json, rc 6 -> pool rc 6 -> job exit 3, no requeue).  Default off =
+# the campaign's convention (ramp resume, identical to pa_run HERM).
+EXACT = os.environ.get("HM_EXACT_RESUME") == "1"
 STOP = {"flag": False}
+
+
+class ResumeMismatch(Exception):
+    pass
 
 
 def _term(sig, frm):
@@ -194,10 +204,18 @@ def child(a):
         raise SystemExit("hm_c0: dt or network differ from this task's meta.json")
     D = DY.Dye(jax, jnp, case.meta["context"].ops.sc.dx)
     ck = rjson(os.path.join(d, "ckpt.json"))
+    CAP = None
     if ck:
         p = os.path.join(d, "ckpt.npy")
         if sha_file(p) != ck["sha256"]:
             raise SystemExit("hm_c0: checkpoint sha mismatch")
+        if EXACT:
+            import hm_exact_resume as XR
+            ps = os.path.join(d, "ckpt_state.pkl")
+            if not ck.get("state_sha256") or not os.path.isfile(ps) or sha_file(ps) != ck["state_sha256"]:
+                raise SystemExit("hm_c0: exact resume asked but the checkpoint has no valid integrator state")
+            with open(ps, "rb") as fh:
+                CAP = XR.loads(fh.read())
         U = np.load(p)
         u, q, t, k = jnp.asarray(U[:5]), jnp.asarray(U[5:]), float(ck["t"]), int(ck["k"])
     else:
@@ -231,8 +249,8 @@ def child(a):
         for ts in on_grid(float(t1), T_SAVE):
             np.save(os.path.join(d, sname(ts)), np.concatenate([to_np(u1), to_np(q)]))
         if on_grid(float(t1), [CKPT_DT * round(float(t1) / CKPT_DT)]):
-            save_ck(u1, float(t1), kk)
-            box.update(wk=kk + 2, wct=float(t1), wck=kk)
+            if save_ck(u1, float(t1), kk) is not False:
+                box.update(wk=kk + 2, wct=float(t1), wck=kk)
         if kk == box.get("wk"):
             V = np.concatenate([to_np(u1), to_np(q)])
             if ck and not box.get("cmp_done"):
@@ -246,6 +264,9 @@ def child(a):
                                rel_l2_flow=float(np.linalg.norm(V[:5] - Wv[:5]) / np.linalg.norm(Wv[:5])),
                                same_step=(int(wj.get("k", -1)) == kk))
                 wjson(os.path.join(seg, "resume_cmp.json"), cmp)
+                if EXACT and cmp.get("witness") and not cmp.get("bitwise"):
+                    wjson(os.path.join(d, "resume_fail.json"), cmp)
+                    raise ResumeMismatch("exact resume not bitwise at t %.6f" % float(t1))
             np.save(wit_p + ".tmp.npy", V)
             os.replace(wit_p + ".tmp.npy", wit_p)
             wjson(wit_j, dict(t=float(t1), k=kk, ckpt_t=box["wct"], ckpt_k=box["wck"], sha256=sha_file(wit_p),
@@ -261,24 +282,43 @@ def child(a):
             fp.write(json.dumps(pr, default=str) + "\n")
 
     def save_ck(uu, tt, kk):
+        extra = {}
+        if EXACT:
+            import hm_exact_resume as XR
+            S_ = integ._S
+            if S_ is None or abs(float(S_["t"]) - tt) >= 0.5 * dt:
+                return False                                # a start-ramp state: the integrator is already past it
+            ps = os.path.join(d, "ckpt_state.pkl")
+            cap = XR.cap_state(integ)
+            with open(ps + ".tmp", "wb") as fh:
+                fh.write(XR.dumps(cap))
+            os.replace(ps + ".tmp", ps)
+            extra = dict(state_sha256=sha_file(ps), state_skipped=sorted(cap["skipped"]), exact=True)
         U = np.concatenate([to_np(uu), to_np(q)])
         p = os.path.join(d, "ckpt.npy")
         np.save(p + ".tmp.npy", U)
         os.replace(p + ".tmp.npy", p)
-        wjson(os.path.join(d, "ckpt.json"), dict(t=tt, k=kk, sha256=sha_file(p), seg=os.path.basename(seg)))
+        wjson(os.path.join(d, "ckpt.json"), dict(t=tt, k=kk, sha256=sha_file(p), seg=os.path.basename(seg), **extra))
 
     def on_grid(tt, grid):
         return [g for g in grid if abs(tt - g) < 0.5 * dt]
 
     status, err, w0 = "running", None, time.time()
     try:
-        u, t, srecs = integ.start(u, t, dt)
-        S = integ._S
-        for j, (tt, key) in enumerate(((float(S["t"]) - 2.0 * dt, "q"), (float(S["t"]) - dt, "m"), (float(S["t"]), ""))):
-            advance(S["u" + key], S["f" + key], tt, k + j)
-        for r in srecs:
-            log(r, k, "start")
-        k += 2
+        if CAP is not None:
+            u, t = XR.put_state(integ, CAP, jnp)
+            S = integ._S
+            if abs(t - float(ck["t"])) >= 0.5 * dt or not same_bits(to_np(S["u"]), U[:5]):
+                raise SystemExit("hm_c0: restored integrator state does not match the checkpoint")
+            box.update(u=S["u"], f=S["f"], t=t, wk=k + 2, wct=t, wck=k)
+        else:
+            u, t, srecs = integ.start(u, t, dt)
+            S = integ._S
+            for j, (tt, key) in enumerate(((float(S["t"]) - 2.0 * dt, "q"), (float(S["t"]) - dt, "m"), (float(S["t"]), ""))):
+                advance(S["u" + key], S["f" + key], tt, k + j)
+            for r in srecs:
+                log(r, k, "start")
+            k += 2
         while t < T_END - 0.5 * dt and not STOP["flag"]:
             u, rec = integ.step(u, t, dt)
             t = rec.t + rec.dt
@@ -289,6 +329,8 @@ def child(a):
         status = "term" if STOP["flag"] and t < T_END - 0.5 * dt else "ok"
     except StepFailure as ex:
         status, err = "failed", str(ex)
+    except ResumeMismatch as ex:
+        status, err = "resume_mismatch", str(ex)
     fs.close()
     fp.close()
     end = dict(status=status, err=err, t_reached=float(t), k=k, wall_s=time.time() - w0,
@@ -298,6 +340,8 @@ def child(a):
     wjson(os.path.join(seg, "end.json"), end)
     if status == "term":
         return 75
+    if status == "resume_mismatch":
+        return 6
     if status != "ok":
         wjson(os.path.join(d, "fail.json"), end)
         return 4
@@ -432,6 +476,13 @@ def pool(a):
                 del running[key]
                 with open(os.path.join(a.out, "log", "pool.jsonl"), "a") as f2:
                     f2.write(json.dumps(dict(task=key, rc=rc, utc=time.strftime("%FT%TZ", time.gmtime()))) + "\n")
+                if rc == 6:
+                    for key2, (p2, fh2) in running.items():
+                        p2.send_signal(signal.SIGTERM)
+                    for key2, (p2, fh2) in running.items():
+                        p2.wait()
+                    wjson(os.path.join(a.out, "done_pool.json"), dict(ok=False, resume_mismatch=key))
+                    return 6
         if STOP["flag"]:
             for key, (p, fh) in running.items():
                 p.send_signal(signal.SIGTERM)
@@ -548,9 +599,32 @@ def post(a):
     return 0
 
 
+def resumetest(a):
+    """in-job exact-resume test (PARKED with HM_EXACT_RESUME): rung 0 of this process's case, 7 straight steps vs 5
+    steps -> cap_state -> bytes -> a NEW integrator -> 2 steps; bitwise or rc 3.  Writes RUN/gate/resumetest.json."""
+    hh_paths()
+    import jax.numpy as jnp
+    import hm_exact_resume as XR
+    case = build_case(0)
+    dt = float(case.dt)
+    net = a.net_b or a.net_a
+
+    def make():
+        return make_integ(case, net), case.u0, 0.0, dt
+    try:
+        res = XR.selftest(make, jnp, int(os.environ.get("HM_RT_A", "5")), int(os.environ.get("HM_RT_B", "2")), to_np)
+    except Exception as ex:
+        res = dict(ok=False, why="%s: %s" % (type(ex).__name__, ex))
+    res.update(case=CID, rung=0, net=net, utc=time.strftime("%FT%TZ", time.gmtime()))
+    os.makedirs(os.path.join(a.out, "gate"), exist_ok=True)
+    wjson(os.path.join(a.out, "gate", "resumetest.json"), res)
+    print(json.dumps(res, default=str)[:3000])
+    return 0 if res.get("ok") else 3
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("phase", choices=("gate", "child", "pool", "post"))
+    ap.add_argument("phase", choices=("gate", "child", "pool", "post", "resumetest"))
     ap.add_argument("--out", required=True)
     ap.add_argument("--arm", choices=ARMS)
     ap.add_argument("--rung", type=int)
@@ -564,7 +638,7 @@ def main(argv=None):
     ap.add_argument("--herm")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    return dict(gate=gate, child=child, pool=pool, post=post)[a.phase](a)
+    return dict(gate=gate, child=child, pool=pool, post=post, resumetest=resumetest)[a.phase](a)
 
 
 if __name__ == "__main__":
