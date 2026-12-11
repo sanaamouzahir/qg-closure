@@ -24,6 +24,18 @@ RUNPY = os.path.join(HERE, "sp_tg_run.py")
 CLEAN = ("G10P_PRICE_ROOT", "LTJ_CASE_ROOT", "HL_PRICE_TABLE", "LTJ_DUMP", "LTJ_MON", "FOC_LASTFIELD", "LTJ_JOB",
          "G10P_SRC_OUT", "G10P_SRC_WORK", "BN_FINAL_MARK", "BN_KHK_FRESH_DIR", "LK_TASK")
 N_REF = 123
+TOKEN = "@RUN@"                     # tg2_config.json writes the 2-D chain's RUN as @RUN@ (tg2_job substitutes it per run)
+
+
+def run_roots(roots, lab, isdir=os.path.isdir):
+    """job 32532583 fix: the 2-D config's case roots are templates ('@RUN@/cases'); @RUN@ -> the stored 2-D run that holds
+    cases/<lab> (tg2_A_train or tg2_B_val; exactly one, else STOP).  Concrete (3-D) roots are returned unchanged."""
+    if not any(TOKEN in v for v in roots.values()):
+        return roots
+    hits = [r for r in (TC.TG2_A, TC.TG2_B) if isdir(os.path.join(r, "cases", lab))]
+    if len(hits) != 1:
+        raise SystemExit("sp_rho_present: %s held by %d stored 2-D runs (%s); STOP" % (lab, len(hits), hits))
+    return {k: v.replace(TOKEN, hits[0]) for k, v in roots.items()}
 
 
 def main(argv=None):
@@ -40,6 +52,7 @@ def main(argv=None):
         cfgp = TC.config_path(a.code_root, dim)
         cfg = json.load(open(cfgp))
         roots = {k: v for k, v in cfg["a_prime"]["case_roots"][lab].items() if k != "path" and isinstance(v, str)}
+        roots = run_roots(roots, lab)
         if roots.get("HL_PRICE_TABLE") and not os.path.isfile(roots["HL_PRICE_TABLE"]):
             roots.pop("HL_PRICE_TABLE")
         root = os.path.join(a.out, "runs")
