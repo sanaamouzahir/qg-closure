@@ -52,9 +52,32 @@ PEAK_GB = float(os.environ.get("HM_PEAK_GB") or PEAK_GB)           # measured pe
 NPROC_MAX = int(os.environ.get("HM_NPROC_MAX") or NPROC_MAX)
 
 
+def herm_plan(cid):
+    """the rungs the HERM campaign plans for a case (incident 11 Dec: V1 was typed as rungs 1-2 though HERM plans
+    0-2): pa_run tasks() plans herm rungs 0-3 for every case; a rung is out of the plan only when the HERM RUN
+    (HM_HERM_RUN) marks it end.json status 'dropped'.  A rung whose HERM folder does not exist yet IS planned."""
+    hr = os.environ.get("HM_HERM_RUN")
+    if not hr:
+        raise SystemExit("hm_c0: herm plan asked but HM_HERM_RUN is not set")
+    out = []
+    for r in range(4):
+        e = rjson(os.path.join(hr, "runs", cid, "rung%d" % r, "end.json"), {}) or {}
+        if e.get("status") != "dropped":
+            out.append(r)
+    return out
+
+
 def tasks_of():
-    """HM_TASKS = "C1:0,1,2,3;C2:0,1,2;..." (case: rungs); default: this process's case, rungs 0-3"""
+    """HM_TASKS = "herm:C1,C2,..." (the rungs READ from the HERM plan, herm_plan -- the default way since 11 Dec) or the
+    explicit "C1:0,1,2,3;C2:0,1,2;..." (case: rungs); default: this process's case, rungs 0-3"""
     spec = os.environ.get("HM_TASKS") or ("%s:0,1,2,3" % CID)
+    if spec.startswith("herm:"):
+        out = []
+        for c in [x for x in spec[5:].split(",") if x]:
+            if c not in COEF_TAB:
+                raise SystemExit("hm_c0: case %s unknown" % c)
+            out += [(c, r) for r in herm_plan(c)]
+        return out
     out = []
     for part in [x for x in spec.split(";") if x]:
         c, rs = part.split(":")
@@ -169,7 +192,13 @@ def child(a):
     dt = float(case.dt)
     hr = os.environ.get("HM_HERM_RUN")
     if hr:
-        hm_ = rjson(os.path.join(hr, "runs", CID, "rung%d" % int(a.rung), "meta.json"))
+        mp_ = os.path.join(hr, "runs", CID, "rung%d" % int(a.rung), "meta.json")
+        w_end = time.time() + float(os.environ.get("HM_META_WAIT_S") or 0)
+        while not os.path.isfile(mp_) and time.time() < w_end and not STOP["flag"]:
+            time.sleep(60)                                    # the HERM task has not started yet (bounded wait)
+        if not os.path.isfile(mp_) and STOP["flag"]:
+            return 75
+        hm_ = rjson(mp_)
         if not hm_ or hm_.get("dt_repr") != repr(dt) or float(hm_.get("coef")) != COEF:
             wjson(os.path.join(d, "fail.json"), dict(why="dt or coef differ from the HERM task", herm=hr,
                                                      herm_dt=(hm_ or {}).get("dt_repr"), dt=repr(dt),
@@ -420,6 +449,18 @@ def pool(a):
     todo = [(c, arm, r) for (c, r) in sorted(tasks_of(), key=lambda x: -x[1]) for arm in arms_of(a)
             if not os.path.isfile(os.path.join(tdir(a.out, arm, r, c), "end.json"))
             and not os.path.isfile(os.path.join(tdir(a.out, arm, r, c), "fail.json"))]
+    if os.environ.get("HM_HERM_RUN"):
+        mine = tasks_of()
+        cases = sorted({c for c, _ in mine})
+        plan = {c: herm_plan(c) for c in cases}
+        not_run = {c: [r for r in plan[c] if (c, r) not in mine] for c in cases}
+        dropped = [(c, r) for c, r in mine if r not in plan[c]]
+        wjson(os.path.join(a.out, "log", "plan_check.json"),
+              dict(herm_run=os.environ["HM_HERM_RUN"], tasks=mine, herm_plan=plan, herm_planned_not_in_this_job=not_run,
+                   in_this_job_but_dropped_by_herm=dropped, explicit=os.environ.get("HM_TASKS", ""),
+                   note="rungs planned by HERM but not in this job must be covered by another HERMES job"))
+        if dropped:
+            raise SystemExit("hm_c0: tasks %s are dropped in the HERM plan" % dropped)
     card = card_gb()
     fr = min(CARD_FRAC, (2.0 * PEAK_GB + PAD_GB) / card)
     running, plan = {}, []
