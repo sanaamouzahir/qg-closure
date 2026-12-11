@@ -113,6 +113,21 @@ def net_info(path):
                 checksum_weights=n2.checksum(P))
 
 
+def same_bits(x, y):
+    """bit-for-bit array identity for any dtype (floats, ints, bools, strings): same dtype, shape and bytes.  Stricter
+    than array_equal (also tells -0.0 from 0.0 and NaN payloads apart); never raises on non-float arrays (incident
+    11 Dec: np.array_equal(..., equal_nan=True) raised TypeError on a non-float G1 key, job 32591465)"""
+    x, y = np.asarray(x), np.asarray(y)
+    return x.dtype == y.dtype and x.shape == y.shape and x.tobytes() == y.tobytes()
+
+
+def max_abs_diff(x, y):
+    x, y = np.asarray(x), np.asarray(y)
+    if x.shape != y.shape or not np.issubdtype(x.dtype, np.number) or not np.issubdtype(y.dtype, np.number):
+        return None
+    return float(np.max(np.abs(x.astype(np.float64) - y.astype(np.float64)))) if x.size else 0.0
+
+
 def to_np(x):
     return np.asarray(x)
 
@@ -161,6 +176,12 @@ def child(a):
         u = case.u0
         q = DY.initial_augmented(np, jnp, u)[5:]
         t, k = 0.0, 0
+    wit_p, wit_j = os.path.join(d, "witness.npy"), os.path.join(d, "witness.json")
+    W_prev = None
+    if ck and os.path.isfile(wit_j) and os.path.isfile(wit_p):
+        wj = rjson(wit_j)
+        if wj and abs(float(wj["ckpt_t"]) - t) < 0.5 * dt and int(wj["ckpt_k"]) == k and sha_file(wit_p) == wj["sha256"]:
+            W_prev = (np.load(wit_p), wj)
     seg = os.path.join(d, "seg_%02d" % len(glob.glob(os.path.join(d, "seg_*"))))
     os.makedirs(seg)
     wjson(os.path.join(seg, "start.json"), dict(t0=t, k0=k, resumed=bool(ck), job=os.environ.get("SLURM_JOB_ID"),
@@ -183,6 +204,24 @@ def child(a):
             np.save(os.path.join(d, sname(ts)), np.concatenate([to_np(u1), to_np(q)]))
         if on_grid(float(t1), [CKPT_DT * round(float(t1) / CKPT_DT)]):
             save_ck(u1, float(t1), kk)
+            box.update(wk=kk + 2, wct=float(t1), wck=kk)
+        if kk == box.get("wk"):
+            V = np.concatenate([to_np(u1), to_np(q)])
+            if ck and not box.get("cmp_done"):
+                box["cmp_done"] = True
+                cmp = dict(t=float(t1), k=kk, ckpt_t=box["wct"], ckpt_k=box["wck"], witness=W_prev is not None)
+                if W_prev is not None:
+                    Wv, wj = W_prev
+                    cmp.update(witness_seg=wj.get("seg"), witness_t=wj.get("t"), witness_k=wj.get("k"),
+                               bitwise=same_bits(V, Wv), max_abs=max_abs_diff(V, Wv),
+                               max_abs_ch=[max_abs_diff(V[c], Wv[c]) for c in range(V.shape[0])],
+                               rel_l2_flow=float(np.linalg.norm(V[:5] - Wv[:5]) / np.linalg.norm(Wv[:5])),
+                               same_step=(int(wj.get("k", -1)) == kk))
+                wjson(os.path.join(seg, "resume_cmp.json"), cmp)
+            np.save(wit_p + ".tmp.npy", V)
+            os.replace(wit_p + ".tmp.npy", wit_p)
+            wjson(wit_j, dict(t=float(t1), k=kk, ckpt_t=box["wct"], ckpt_k=box["wck"], sha256=sha_file(wit_p),
+                              seg=os.path.basename(seg)))
 
     def log(rec, kk, kind):
         row = rec.as_row()
@@ -264,8 +303,10 @@ def gate(a):
         L, R = np.load(outs["lab"]), np.load(outs["repo"])
         bad = [k for k in sorted(set(L.files) | set(R.files))
                if k not in L.files or k not in R.files or L[k].shape != R[k].shape
-               or not np.array_equal(L[k], R[k], equal_nan=True)]
-        res["G1"] = dict(ok=not bad, differ=bad, keys=sorted(L.files), herm_npass=L["herm_npass"].tolist())
+               or not same_bits(L[k], R[k])]
+        res["G1"] = dict(ok=not bad, differ=bad, keys=sorted(L.files), herm_npass=L["herm_npass"].tolist(),
+                         max_abs=dict((k, max_abs_diff(L[k], R[k])) for k in bad if k in L.files and k in R.files),
+                         dtypes=dict((k, str(L[k].dtype)) for k in L.files))
         ok &= not bad
     # G2 HERMES with the zero corrector = HERM, coarsest rung, G2_STEPS steps (fallbacks included where they occur)
     case = build_case(0)
@@ -447,6 +488,10 @@ def post(a):
             row = dict(arm="HERMES-" + arm, rung=r, cfl=m.get("cfl"), dt=m.get("dt"), done=os.path.isfile(os.path.join(d, "end.json")))
             if os.path.isdir(d):
                 row.update(hermes_totals(d, price))
+                rc_ = [dict(rjson(f_, {}) or {}, seg=os.path.basename(os.path.dirname(f_)))
+                       for f_ in sorted(glob.glob(os.path.join(d, "seg_*", "resume_cmp.json")))]
+                row["resume_cmp"] = rc_
+                row["resume_bitwise"] = (all(bool(c.get("bitwise")) for c in rc_ if c.get("witness")) if rc_ else None)
             for t in T_ERR:
                 ph, pr, pu = (os.path.join(refs, "ref_h", sname(t)), os.path.join(refs, "ref_h2", sname(t)),
                               os.path.join(d, sname(t)))
