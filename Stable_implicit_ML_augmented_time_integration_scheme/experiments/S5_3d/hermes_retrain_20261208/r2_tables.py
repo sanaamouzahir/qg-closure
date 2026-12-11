@@ -48,19 +48,37 @@ def key_rows(rows, keyf):
     return g
 
 
-def write_all(run, names, champ, eval_dir="eval", out_dir="tables"):
+def dcols(r0):
+    """D / CFL cells of one row. Rows carrying D_case_txt (written by r2_dfill.py) get three columns:
+    case D_window (1-D: rho), D at this N, acoustic CFL at this N; other rows keep the single stored D."""
+    if "D_case_txt" in r0:
+        return [r0["D_case_txt"], r0["D_at_N_txt"], r0["CFL_txt"]]
+    return [r0["D"]]
+
+
+def dhead(E):
+    r0 = E["baseline"][0]
+    if "D_case_txt" in r0:
+        return ["D_window (case; 1-D: rho)", "D at this N", "acoustic CFL at this N"]
+    return ["D"]
+
+
+def write_all(run, names, champ, eval_dir="eval", out_dir="tables", notes=None):
     E = load(run, names, eval_dir)
+    DH = dhead(E)
     base = {r["rid"]: r for r in E["baseline"]}
     ch = {r["rid"]: r for r in E[champ]}
     order = lambda k: (SETS.index(k[0]) if k[0] in SETS else 9,) + tuple(k[1:])
     L = ["# Retrain 8 Dec: tables", "",
          "baseline = the stage-1c uncoupled network (warm start, LPW_s2); champion = %s (best seed on the selection set)." % champ,
          "r = |e - c|_S / |e|_S per record, full field. Median r [95 % bootstrap] (n).", ""]
+    L += list(notes or [])
     L += ["## 0. FULL TABLE FIRST: every set x case x step size N, whole field and per field (median r)", "",
           "baseline = the warm start (stage-1c uncoupled network); every seed beside it; * = champion.", "",
-          "| set | d | case | N | dt | D | records | baseline | " + " | ".join(nm + ("*" if nm == champ else "") for nm in names)
+          "| set | d | case | N | dt | " + " | ".join(DH) + " | records | baseline | "
+          + " | ".join(nm + ("*" if nm == champ else "") for nm in names)
           + " | champion / baseline (share better) | baseline per field | champion per field |",
-          "|---|---|---|---|---|---|---|---|" + "---|" * len(names) + "---|---|---|"]
+          "|---|---|---|---|---|" + "---|" * len(DH) + "---|---|" + "---|" * len(names) + "---|---|---|"]
     seedr = {nm: {r["rid"]: float(r["r"]) for r in E[nm]} for nm in names}
     base0 = {r["rid"]: r for r in E["baseline"]}
     ch0 = {r["rid"]: r for r in E[champ]}
@@ -75,7 +93,7 @@ def write_all(run, names, champ, eval_dir="eval", out_dir="tables"):
         r0 = g0[k][0]
         sc = " | ".join("%.3f" % np.median([seedr[nm][i] for i in rids if i in seedr[nm]]) for nm in names)
         L.append("| %s | %d | %s | %s | %s | %s | %d | %.3f | %s | %.3f (%.0f %%) | %s | %s |" % (
-            k[0], k[1], k[2], k[3], r0["dt"], r0["D"], len(rids), np.median(b), sc,
+            k[0], k[1], k[2], k[3], r0["dt"], " | ".join(dcols(r0)), len(rids), np.median(b), sc,
             np.median(rat) if rat else np.nan, 100 * float(np.mean(np.asarray(rat) < 1.0)) if rat else np.nan,
             pf(base0), pf(ch0)))
     L += ["", "## A. Every case, every set (all step sizes together)", "",
@@ -101,18 +119,20 @@ def write_all(run, names, champ, eval_dir="eval", out_dir="tables"):
     for b in Bt:
         L.append("| %s | %d | %s | %.3f [%.3f, %.3f] (%d) | %.0f %% |" % (b["set"], b["d"], b["case"], b["ratio_med"], b["lo"],
                                                                          b["hi"], b["n"], 100 * b["share_better"]))
-    L += ["", "## C. Every case and step size N", "", "| set | d | case | N | dt | D | records | baseline | champion |",
-          "|---|---|---|---|---|---|---|---|---|"]
+    L += ["", "## C. Every case and step size N", "",
+          "| set | d | case | N | dt | " + " | ".join(DH) + " | records | baseline | champion |",
+          "|---|---|---|---|---|" + "---|" * len(DH) + "---|---|---|"]
     gN = key_rows(E["baseline"], lambda r: (r["split"], int(r["d"]), r["case"], r["rung"]))
     for k in sorted(gN, key=lambda k: order(k[:3]) + (R.fnum(k[3]),)):
         rids = [r["rid"] for r in gN[k]]
         b = [float(base[i]["r"]) for i in rids]
         c = [float(ch[i]["r"]) for i in rids if i in ch]
         r0 = gN[k][0]
-        L.append("| %s | %d | %s | %s | %s | %s | %d | %.3f | %.3f |" % (k[0], k[1], k[2], k[3], r0["dt"], r0["D"], len(rids),
-                                                                        np.median(b), np.median(c) if c else np.nan))
-        Ct.append(dict(set=k[0], d=k[1], case=k[2], N=k[3], dt=r0["dt"], D=r0["D"], n=len(rids), med_baseline=np.median(b),
-                       med_champion=np.median(c) if c else np.nan))
+        L.append("| %s | %d | %s | %s | %s | %s | %d | %.3f | %.3f |" % (k[0], k[1], k[2], k[3], r0["dt"], " | ".join(dcols(r0)),
+                                                                        len(rids), np.median(b), np.median(c) if c else np.nan))
+        extra = dict(D_case=r0["D_case_txt"], D_at_N=r0["D_at_N_txt"], CFL=r0["CFL_txt"]) if "D_case_txt" in r0 else {}
+        Ct.append(dict(set=k[0], d=k[1], case=k[2], N=k[3], dt=r0["dt"], D=r0["D"], **extra, n=len(rids),
+                       med_baseline=np.median(b), med_champion=np.median(c) if c else np.nan))
     L += ["", "## D. Per field: median r", "", "| set | d | case | model | per field |", "|---|---|---|---|---|"]
     for k in sorted(gb, key=order):
         for nm, src in (("baseline", base), ("champion", ch)):
