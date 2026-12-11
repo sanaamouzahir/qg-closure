@@ -12,6 +12,14 @@ ramp rows with t, superseded count and t range, post-window t) and steps.csv (ev
 post_index, npass, fallback, f), and one table: steps / passes per step / fallback % / f for
   as_logged (every row, as earlier summaries counted), dedup (superseded removed), dedup_no_ramp (also the resumed ramps),
   dedup_no_ramp_no_window (also the post-resume window).
+ONE DEFINITION for HERM and HERMES rows (incident 11 Dec, RECONCILE_HERM_C0.md):
+  passes of a step = EVERY pass the step made after the start: the accepted full attempt + rejected full attempts +
+                     fallback pieces (HERMES: StepRecord.n_passes = len(rec.passes), every pass event of the step; HERM:
+                     hl_records/steps.csv passes + passes_pieces of the same step -- NOT pa_run's steps.jsonl npass,
+                     which is the accepted attempt only)
+  f of a step      = f + f_fd ledger calls, every bucket (one pass = one f + one FD J.f = one f_fd; HERMES: the step
+                     ledger; HERM: hl_records/ledger_by_step.json -- NOT pa_run's steps.jsonl n_f, which is f only)
+  A HERM segment without hl_records/steps.csv + ledger_by_step.json is an error (never a silent second definition).
 Usage: python hm_resumes.py --task DIR --label NAME --out DIR [--window 5]   (several --task/--label pairs allowed)"""
 import argparse
 import csv
@@ -36,19 +44,35 @@ def rows_of(p):
     return out
 
 
+def f_all(led):
+    return sum(int(n) for op, n in (led or {}).items()
+               if op in ("f", "f_fd") or op.endswith("|f") or op.endswith("|f_fd"))
+
+
+def herm_side(seg):
+    """HERM (pa_run) segment: per-step all-pass counts and f + f_fd from the segment's hl_records tables"""
+    hd = os.path.join(seg, "hl_records")
+    sp, lp = os.path.join(hd, "steps.csv"), os.path.join(hd, "ledger_by_step.json")
+    if not (os.path.isfile(sp) and os.path.isfile(lp)):
+        raise RuntimeError("HERM segment %s has no hl_records steps.csv + ledger_by_step.json" % seg)
+    with open(sp) as fh:
+        st = list(csv.DictReader(fh))
+    L = rjson(lp)
+    steps = L["steps"]
+    led = [json.loads(steps[str(i)]) if isinstance(steps[str(i)], str) else steps[str(i)] for i in range(len(steps))]
+    start = json.loads(L["start"]) if isinstance(L["start"], str) else L["start"]
+    return [int(x["passes"] or 0) + int(x["passes_pieces"] or 0) for x in st], [f_all(x) for x in led], f_all(start)
+
+
 def norm(r):
-    """one row -> (fmt, ramp, full, t_end, npass, fallback, f)"""
+    """one row -> (fmt, ramp, full, t_end, npass, fallback, f); HERM npass / f are replaced in one() from hl_records"""
     if "row" in r:                                          # HERMES (hm_c0_run child; StepRecord.as_row + k, row)
         ramp = r.get("row") == "start"
         t0, dt = r.get("t"), r.get("dt")
         t_end = None if t0 is None else float(t0) + (0.0 if ramp or dt is None else float(dt))
         npass = r.get("n_passes")
         fb = r.get("decision") == "fallback"
-        f = 0
-        for op, n in (r.get("ledger") or {}).items():
-            if op == "f" or op.endswith("|f") or op.endswith("|f_fd") or op == "f_fd":
-                f += int(n)
-        return "hermes", ramp, (not ramp), t_end, npass, fb, f
+        return "hermes", ramp, (not ramp), t_end, npass, fb, f_all(r.get("ledger"))
     ramp = str(r.get("kind") or "").startswith("start") or r.get("start") is not None
     return ("herm", ramp, (not ramp), None if r.get("t") is None else float(r["t"]), r.get("npass"),
             bool(r.get("substep_fallback")), int(r.get("n_f") or 0))
@@ -76,8 +100,19 @@ def one(task, label, out, window):
         resumed = bool(st.get("resumed"))
         post_i, seen_ramp = 0, False
         rows = []
+        hs, i_full = None, 0
+        if raw and "row" not in raw[0]:
+            hs = herm_side(s)
+            if len(hs[0]) != sum(1 for r in raw if not norm(r)[1]) or len(hs[1]) != len(hs[0]):
+                raise RuntimeError("HERM segment %s: steps.jsonl and hl_records step counts differ" % s)
         for r in raw:
             fmt, ramp, full, t_end, npass, fb, f = norm(r)
+            if hs is not None:
+                if ramp:
+                    npass, f = None, hs[2]
+                else:
+                    npass, f = hs[0][i_full], hs[1][i_full]
+                    i_full += 1
             sup = bool(t_next is not None and t_end is not None and t_end > t_next + 1e-9)
             pi = None
             if ramp:
@@ -103,6 +138,8 @@ def one(task, label, out, window):
     d = os.path.join(out, label)
     os.makedirs(d, exist_ok=True)
     res = dict(task=os.path.abspath(task), label=label, window=window, n_segments=len(segs),
+               definition="passes = every pass after the start (accepted + rejected full attempts + pieces); "
+                          "f = f + f_fd ledger calls incl. the start (RECONCILE_HERM_C0.md)",
                n_resumes=sum(1 for x in info if x["resumed"]), segments=info, tables=tabs,
                note="ramp rows of the FIRST segment (t = 0 start) are kept in every table; only resumed ramps are dropped")
     with open(os.path.join(d, "resumes.json"), "w", newline="\n") as fh:
