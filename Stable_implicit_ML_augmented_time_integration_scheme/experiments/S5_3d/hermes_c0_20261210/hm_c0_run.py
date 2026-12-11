@@ -33,15 +33,35 @@ import time
 
 import numpy as np
 
-CID, COEF = "C0", 2e-05
+# the case of THIS process (env HM_CASE, default C0; Sanaa 11 Dec: HERMES on the C1/C2/C3/V1 rungs of HERM job 32465900).
+# The coefficients are the HERM campaign tasks' meta.json "coef" (= herm_hermes paper_anchored.COEF_MEASURED); a child
+# with HM_HERM_RUN set refuses to run unless its dt and coef equal the HERM task's meta.json (same dt, same start state)
+COEF_TAB = {"C0": 2e-05, "C1": 0.012588192330117326, "C2": 0.06294096165058664, "C3": 0.012595111175284595,
+            "V1": 0.012594762197215326}
+CID = os.environ.get("HM_CASE") or "C0"
+COEF = COEF_TAB[CID]
 N_SCALE = float(os.environ.get("HM_TEST_NSCALE") or 1.0)      # smoke tests only (the job script unsets both)
-T_END = float(os.environ.get("HM_TEST_TEND") or 8.0)
+T_END = float(os.environ.get("HM_TEST_TEND") or os.environ.get("HM_T_END") or 8.0)   # HM_T_END: production cut (4 for C1-V1)
 CKPT_DT = 0.1
-T_SAVE = (0.0, 2.0, 4.0, 6.0, 8.0)
-T_ERR = (2.0, 4.0, 6.0, 8.0)
+T_SAVE = tuple(x for x in (0.0, 2.0, 4.0, 6.0, 8.0) if x <= T_END + 1e-9)
+T_ERR = tuple(x for x in (2.0, 4.0, 6.0, 8.0) if x <= T_END + 1e-9)
 ARMS = ("A", "B")
 G2_STEPS = int(os.environ.get("HM_G2_STEPS", "40"))
 PEAK_GB, PAD_GB, CARD_FRAC, NPROC_MAX = 2.7, 1.0, 0.90, 9
+PEAK_GB = float(os.environ.get("HM_PEAK_GB") or PEAK_GB)           # measured per-process peak (packing: 2 x peak + 1 GiB)
+NPROC_MAX = int(os.environ.get("HM_NPROC_MAX") or NPROC_MAX)
+
+
+def tasks_of():
+    """HM_TASKS = "C1:0,1,2,3;C2:0,1,2;..." (case: rungs); default: this process's case, rungs 0-3"""
+    spec = os.environ.get("HM_TASKS") or ("%s:0,1,2,3" % CID)
+    out = []
+    for part in [x for x in spec.split(";") if x]:
+        c, rs = part.split(":")
+        if c not in COEF_TAB:
+            raise SystemExit("hm_c0: case %s unknown" % c)
+        out += [(c, int(r)) for r in rs.split(",") if r != ""]
+    return out
 HERE = os.path.dirname(os.path.abspath(__file__))
 STOP = {"flag": False}
 
@@ -85,8 +105,8 @@ def sname(t):
     return "state_t%s.npy" % (("%g" % t).replace(".", "p"))
 
 
-def tdir(out, arm, rung):
-    return os.path.join(out, "runs", CID, "hermes%s_rung%d" % (arm, rung))
+def tdir(out, arm, rung, cid=None):
+    return os.path.join(out, "runs", cid or CID, "hermes%s_rung%d" % (arm, rung))
 
 
 def build_case(rung):
@@ -147,6 +167,14 @@ def child(a):
         return 0
     case = build_case(a.rung)
     dt = float(case.dt)
+    hr = os.environ.get("HM_HERM_RUN")
+    if hr:
+        hm_ = rjson(os.path.join(hr, "runs", CID, "rung%d" % int(a.rung), "meta.json"))
+        if not hm_ or hm_.get("dt_repr") != repr(dt) or float(hm_.get("coef")) != COEF:
+            wjson(os.path.join(d, "fail.json"), dict(why="dt or coef differ from the HERM task", herm=hr,
+                                                     herm_dt=(hm_ or {}).get("dt_repr"), dt=repr(dt),
+                                                     herm_coef=(hm_ or {}).get("coef"), coef=COEF))
+            return 4
     integ = make_integ(case, a.net)
     desc = integ.describe()
     meta_p = os.path.join(d, "meta.json")
@@ -389,9 +417,9 @@ def pool(a):
     if not (rjson(os.path.join(a.out, "gate", "gate.json"), {}) or {}).get("ok"):
         raise SystemExit("hm_c0: gate not ok")
     nets = dict(A=a.net_a, B=a.net_b)
-    todo = [(arm, r) for r in (3, 2, 1, 0) for arm in arms_of(a)
-            if not os.path.isfile(os.path.join(tdir(a.out, arm, r), "end.json"))
-            and not os.path.isfile(os.path.join(tdir(a.out, arm, r), "fail.json"))]
+    todo = [(c, arm, r) for (c, r) in sorted(tasks_of(), key=lambda x: -x[1]) for arm in arms_of(a)
+            if not os.path.isfile(os.path.join(tdir(a.out, arm, r, c), "end.json"))
+            and not os.path.isfile(os.path.join(tdir(a.out, arm, r, c), "fail.json"))]
     card = card_gb()
     fr = min(CARD_FRAC, (2.0 * PEAK_GB + PAD_GB) / card)
     running, plan = {}, []
@@ -411,9 +439,10 @@ def pool(a):
                 p.wait()
             return 75
         while todo and len(running) < NPROC_MAX and (len(running) + 1) * fr <= CARD_FRAC:
-            arm, r = todo.pop(0)
-            key = "%s%d" % (arm, r)
-            env = dict(os.environ, XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION="%.3f" % fr)
+            c, arm, r = todo.pop(0)
+            key = "%s%d" % (arm, r) if c == "C0" else "%s_%s%d" % (c, arm, r)
+            env = dict(os.environ, XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION="%.3f" % fr,
+                       HM_CASE=c)
             fh = open(os.path.join(a.out, "log", "task_%s.log" % key), "a")
             p = subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "child", "--out", a.out, "--arm", arm,
                                   "--rung", str(r), "--net", nets[arm]], env=env, stdout=fh, stderr=subprocess.STDOUT)
@@ -421,8 +450,8 @@ def pool(a):
             plan.append(dict(task=key, frac=fr, utc=time.strftime("%FT%TZ", time.gmtime())))
             wjson(os.path.join(a.out, "log", "packing.json"), dict(card_gb=card, launched=plan))
         time.sleep(10)
-    bad = ["%s%d" % (arm, r) for r in range(4) for arm in arms_of(a)
-           if not os.path.isfile(os.path.join(tdir(a.out, arm, r), "end.json"))]
+    bad = ["%s_%s%d" % (c, arm, r) for (c, r) in tasks_of() for arm in arms_of(a)
+           if not os.path.isfile(os.path.join(tdir(a.out, arm, r, c), "end.json"))]
     wjson(os.path.join(a.out, "done_pool.json"), dict(ok=not bad, not_finished=bad))
     return 0 if not bad else 4
 
@@ -479,13 +508,24 @@ def hermes_totals(d, price):
 def post(a):
     out = a.out
     price = (rjson(os.path.join(out, "gate", "gate.json"), {}) or {}).get("G4", {}).get("fire_in_f")
-    refs = os.path.join(a.herm, "runs", CID)
     rows = []
-    for arm in arms_of(a):
-        for r in range(4):
-            d = tdir(out, arm, r)
+    import hm_resumes
+    for (cid, r) in tasks_of():
+        refs = os.path.join(a.herm, "runs", cid)
+        for arm in [x for x in arms_of(a)]:
+            d = tdir(out, arm, r, cid)
             m = rjson(os.path.join(d, "meta.json"), {})
-            row = dict(arm="HERMES-" + arm, rung=r, cfl=m.get("cfl"), dt=m.get("dt"), done=os.path.isfile(os.path.join(d, "end.json")))
+            row = dict(case=cid, arm="HERMES-" + arm, rung=r, cfl=m.get("cfl"), dt=m.get("dt"),
+                       done=os.path.isfile(os.path.join(d, "end.json")))
+            rs_out = os.path.join(out, "report", "resumes")
+            for lbl, td in (("HERMES%s_%s_rung%d" % (arm, cid, r), d), ("HERM_%s_rung%d" % (cid, r),
+                                                                        os.path.join(refs, "rung%d" % r))):
+                try:
+                    if os.path.isdir(td):
+                        rr = hm_resumes.one(td, lbl, rs_out, 5)
+                        row["resumes_" + lbl.split("_")[0]] = dict(n=rr["n_resumes"], tables=rr["tables"])
+                except Exception as ex:                       # record-only: never blocks the table
+                    row["resumes_err_" + lbl.split("_")[0]] = "%s: %s" % (type(ex).__name__, ex)
             if os.path.isdir(d):
                 row.update(hermes_totals(d, price))
                 rc_ = [dict(rjson(f_, {}) or {}, seg=os.path.basename(os.path.dirname(f_)))
