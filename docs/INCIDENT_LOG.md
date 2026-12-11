@@ -2523,3 +2523,12 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Symptom: exit 6; kept ids identical, array diffs 0, every kept record differs in one column.
 - Root cause: the column is fd_off ("0" new vs "" ref). The ref rows were the cancelled run's index_parts, i.e. BEFORE v2_stageb index/fd_check adds fd_off (= int(fd_map_residual > 1e-11), a per-record property); the fixed rows came after it. Also the index's C8 note string ("extras ... above quota") was a fixed text: in this test C8 reads BELOW quota (58 vs 150 FIT M; unfixed 115 vs 150 on the same rungs -- also off); C8 counts the generated set, never gates.
 - Action: the ref rows get fd_off by fd_check's rule (index_like) and are compared; every column of the union is compared except the explicit COL_EXCLUDED (file shas of the zip, gen_node, gen_cpu_model, c8_off); none is read by the trainer. C8 note made truthful. Unit test test_s2_colcmp.py in the job's unit stage.
+
+### 2026-12-11 -- Step probe rho_present 32532583 exit 1 (2 of 3 cases)
+- Symptom: TG2k0p252_64 rc 1 in 2 s, with an empty log and roots '@RUN@/cases'. TGVL_64 rc 7: AssertionError 'no GPU visible to JAX' in e31ctx.context.
+- Root cause:
+  (1) Code: the case roots were read from tg2_config.json's a_prime.case_roots, which are @RUN@ templates (tg2_job substitutes them per run). The stage-1 jobs used sp_tg_cases.roots instead.
+  (2) Environment: the job ran on CPU only. The TGVL_64 path builds the E31 production context, which requires a GPU.
+- Action: run_roots() substitutes @RUN@ with the one stored run holding cases/<label>, or STOPs. The job moves to 1 GPU. Rerun only the 2 failed labels (tree 74e2392e, job 32653011).
+- Also: the first independent sha manifest was built with Windows autocrlf, so 2 CRLF-sensitive files differed. Rebuilt with core.autocrlf=false; 80/80 OK. Manifests must be built with -c core.autocrlf=false.
+- Standing rule: a new measurement entry must take case roots through the same function the production job uses, never from raw config templates. A CPU-only job must first confirm that every label's entry path runs without a GPU.
