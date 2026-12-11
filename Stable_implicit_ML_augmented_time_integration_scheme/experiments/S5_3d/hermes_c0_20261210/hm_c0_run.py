@@ -290,7 +290,7 @@ def gate(a):
     ok &= same
     # G3 networks
     res["G3"] = {}
-    for arm, p, want in (("A", a.net_a, a.sha_a), ("B", a.net_b, a.sha_b)):
+    for arm, p, want in [x for x in (("A", a.net_a, a.sha_a), ("B", a.net_b, a.sha_b)) if x[0] in arms_of(a)]:
         if not p:
             res["G3"][arm] = dict(ok=False, why="no network given")
             ok = False
@@ -306,7 +306,7 @@ def gate(a):
     # G4 price of one fire in f, timed alone on this card (the fire of arm A on the C0 state)
     try:
         from herm_hermes.correctors import n2
-        P, _ = n2.load_params(a.net_a)
+        P, _ = n2.load_params(a.net_b if "B" in arms_of(a) else a.net_a)
         fire = n2.fire_fn(P, "slab")
         u0 = case.u0
         f = case.problem.f
@@ -348,7 +348,7 @@ def pool(a):
     if not (rjson(os.path.join(a.out, "gate", "gate.json"), {}) or {}).get("ok"):
         raise SystemExit("hm_c0: gate not ok")
     nets = dict(A=a.net_a, B=a.net_b)
-    todo = [(arm, r) for r in (3, 2, 1, 0) for arm in ARMS
+    todo = [(arm, r) for r in (3, 2, 1, 0) for arm in arms_of(a)
             if not os.path.isfile(os.path.join(tdir(a.out, arm, r), "end.json"))
             and not os.path.isfile(os.path.join(tdir(a.out, arm, r), "fail.json"))]
     card = card_gb()
@@ -380,13 +380,21 @@ def pool(a):
             plan.append(dict(task=key, frac=fr, utc=time.strftime("%FT%TZ", time.gmtime())))
             wjson(os.path.join(a.out, "log", "packing.json"), dict(card_gb=card, launched=plan))
         time.sleep(10)
-    bad = ["%s%d" % (arm, r) for r in range(4) for arm in ARMS
+    bad = ["%s%d" % (arm, r) for r in range(4) for arm in arms_of(a)
            if not os.path.isfile(os.path.join(tdir(a.out, arm, r), "end.json"))]
     wjson(os.path.join(a.out, "done_pool.json"), dict(ok=not bad, not_finished=bad))
     return 0 if not bad else 4
 
 
 # ------------------------------------------------------------------------------------------------ post (CPU)
+def arms_of(a):
+    """the arms of this job (--arms, comma list; Sanaa 10 Dec ~21:00: the GPU job runs arm B only)"""
+    arms = [x for x in (a.arms or ",".join(ARMS)).split(",") if x]
+    if any(x not in ARMS for x in arms):
+        raise SystemExit("hm_c0: arms %s not in %s" % (arms, ARMS))
+    return arms
+
+
 def read_jsonl(paths):
     rows = []
     for p in paths:
@@ -432,7 +440,7 @@ def post(a):
     price = (rjson(os.path.join(out, "gate", "gate.json"), {}) or {}).get("G4", {}).get("fire_in_f")
     refs = os.path.join(a.herm, "runs", CID)
     rows = []
-    for arm in ARMS:
+    for arm in arms_of(a):
         for r in range(4):
             d = tdir(out, arm, r)
             m = rjson(os.path.join(d, "meta.json"), {})
@@ -466,6 +474,7 @@ def main(argv=None):
     ap.add_argument("--net-b")
     ap.add_argument("--sha-a", default="")
     ap.add_argument("--sha-b", default="")
+    ap.add_argument("--arms", default=None)
     ap.add_argument("--lab")
     ap.add_argument("--herm")
     a = ap.parse_args(argv)
