@@ -15,5 +15,5 @@ mkdir -p $(dirname $RUN)
 TD=$HOME/hh_trees/${C:0:8}/il_train
 ILR=""; for r in $RUNS; do ILR="$ILR $D/$r"; done; ILR=${ILR# }
 sbatch -p ${IL_PART:-mit_preemptable} -c ${IL_CPUS:-8} --gres=gpu:l40s:1 --time=06:00:00 -J "Step probe" -o $(dirname $RUN)/$(basename $RUN)_slurm_%j.out \
-  --export=ALL,RUN=$RUN,S5_CODE_ROOT=$HOME/s5_trees/41f6947c/Stable_implicit_ML_augmented_time_integration_scheme,R2_TREE=41f6947c866a14afc4218a883f978ecae873b375,SOURCES=$RUN/../sources_run_1.json,MODE=full,R2_LR0=2.0e-3,LEVELS=$S/hermes_retrain/run_1/levels.json,IL_RUNS="$ILR",XLA_FLAGS="${XLA_FLAGS:-} --xla_cpu_multi_thread_eigen=false",IL_JOBDIR=$HOME/hh_trees/${C:0:8}/ildg_job,IL_HH=$HOME/hh_trees/${C:0:8}/herm_hermes,IL_TRAIN_DIR=$TD \
+  --export=ALL,RUN=$RUN,S5_CODE_ROOT=$HOME/s5_trees/41f6947c/Stable_implicit_ML_augmented_time_integration_scheme,R2_TREE=41f6947c866a14afc4218a883f978ecae873b375,SOURCES=$RUN/../sources_run_1.json,MODE=full,R2_LR0=2.0e-3,LEVELS=$S/hermes_retrain/run_1/levels.json,IL_RUNS="$ILR",XLA_FLAGS="${XLA_FLAGS:-} --xla_cpu_multi_thread_eigen=false",IL_JOBDIR=$HOME/hh_trees/${C:0:8}/ildg_job,IL_HH=$HOME/hh_trees/${C:0:8}/herm_hermes,HH_ROOT=$HOME/hh_trees/${C:0:8}/herm_hermes,IL_TRAIN_DIR=$TD \
   $TD/il_train.slurm
