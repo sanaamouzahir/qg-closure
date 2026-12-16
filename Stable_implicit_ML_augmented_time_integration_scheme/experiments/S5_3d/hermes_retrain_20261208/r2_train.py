@@ -76,6 +76,10 @@ def cfg_of(a):
         c["seeds"] = tuple(int(x) for x in a.seeds.split(","))
     if getattr(a, "lr0", None):
         c["lr0"] = float(a.lr0)
+    if getattr(a, "lr_final", None):
+        c["lr_div"] = c["lr0"] / float(a.lr_final)
+        T.LR_DIV = c["lr_div"]
+    c["baseline_candidate"] = bool(getattr(a, "baseline_candidate", False))
     B.SLAB_REL_TOL = float(c["slab_rel_tol"])
     T.CUR["arch"] = c["arch"]
     return c
@@ -114,7 +118,7 @@ def label_filter_md(rows, thr):
 
 def cmd_manifest(a, cfg):
     srcs, extra = R.load_sources(a.sources)
-    rows = R.manifest(srcs, extra, cfg["hold_every"], hash_files=not a.no_hash)
+    rows = R.manifest(srcs, extra, cfg["hold_every"], hash_files=not a.no_hash, hash_workers=max(1, int(a.hash_workers)))
     os.makedirs(os.path.join(a.run, "done"), exist_ok=True)
     R.write_csv(os.path.join(a.run, "manifest.csv"), rows, R.MAN_COLS)
     inc, exc = R.counts(rows)
@@ -284,9 +288,37 @@ def train_params(run, cfg, a, names, rows_info):
         seeds=dict(seeds=list(cfg["seeds"]), meaning="data order only (numpy default_rng([seed, 20261203, 11])); all seeds "
                    "start from the same warm checkpoint", names=names),
         selection="best seed on the full selection set: mean over d of the per-d median r; then the solver test",
+        champion_candidates=candidates_of(names, cfg), declared=getattr(a, "declare", "") or "",
         records=dict(rules="r2_src: pieces out, in_training 0 out, new-source keep 0 / label filter out, drop_cases out; "
                      "present records keep stage 1c's handling (no 1 % filter)", hold_every=cfg["hold_every"],
                      slab_rel_tol=cfg["slab_rel_tol"], **rows_info))
+
+
+def loss_weight_per_d(fit, d_weight):
+    """the per-d weight of one step's loss, from b1_train.make_loss's pooling: one record per (d, case) group per step;
+    'equal' = mean over d of the per-d mean (1 / n_d each), 'records' = groups of d / all groups"""
+    g = sorted({(int(m["d"]), m["case"]) for m in fit})
+    nd = {}
+    for d, _ in g:
+        nd[d] = nd.get(d, 0) + 1
+    if d_weight == "records":
+        return {d: n / float(len(g)) for d, n in sorted(nd.items())}, len(g), nd
+    return {d: 1.0 / len(nd) for d in sorted(nd)}, len(g), nd
+
+
+def candidates_of(names, cfg):
+    return list(names) + (["baseline"] if cfg.get("baseline_candidate") else [])
+
+
+def pick_champion(run, names, cfg, init):
+    """the champion over the candidates (the seeds; + the warm start 'baseline' when cfg baseline_candidate) by the
+    selection score; a 'baseline' champion's params = the warm-start file itself"""
+    cand = candidates_of(names, cfg)
+    scores = {nm: sel_score_csv(os.path.join(run, "eval", "%s.csv" % nm)) for nm in list(names) + ["baseline"]}
+    best = min(cand, key=lambda nm: scores[nm][0])
+    src = init if best == "baseline" else os.path.join(run, "train", best, "params_final.pkl")
+    shutil.copyfile(src, os.path.join(run, "champion_params_final.pkl"))
+    return best, scores, cand
 
 
 def cmd_all(a, cfg):
@@ -308,6 +340,11 @@ def cmd_all(a, cfg):
     pending = [(nm, s) for nm, s in zip(names, cfg["seeds"]) if not os.path.exists(os.path.join(run, "train", nm, "DONE.json"))]
     if pending:
         fit = [m for m in rows if m["include"] and m["split"] == "fit"]
+        w, ng, nd = loss_weight_per_d(fit, cfg["d_weight"])
+        say("startup: warm start %s sha256 %s; lr0 %.3e -> lr_final %.3e (cosine, %d steps); %d (d, case) groups %s; "
+            "per-d loss weight %s (d_weight %s, from the loss pooling); champion candidates %s" % (
+                a.init, R.sha256_file(a.init), cfg["lr0"], cfg["lr0"] / cfg["lr_div"], cfg["steps"], ng, nd,
+                {d: round(x, 4) for d, x in w.items()}, cfg["d_weight"], candidates_of(names, cfg)))
         sel = [m for m in rows if m["include"] and m["split"] == "select"]
         if a.smoke:
             keep = {}
@@ -351,14 +388,12 @@ def cmd_all(a, cfg):
         if bad:
             say("eval: %d records failed: STOP" % len(bad))
             return 6
-    scores = {nm: sel_score_csv(os.path.join(run, "eval", "%s.csv" % nm)) for nm in names + ["baseline"]}
-    best = min(names, key=lambda nm: scores[nm][0])
-    sel = dict(scores={nm: dict(score=v[0], per_d=v[1]) for nm, v in scores.items()}, champion=best,
-               rule="best seed on the full selection set: mean over d of the per-d median r (stage 1c)")
+    best, scores, cand = pick_champion(run, names, cfg, a.init)
+    sel = dict(scores={nm: dict(score=v[0], per_d=v[1]) for nm, v in scores.items()}, champion=best, candidates=cand,
+               rule="best candidate on the full selection set: mean over d of the per-d median r (stage 1c)")
     if a.stage1c_eval:
         sel["stage1c_identity"] = stage1c_identity(run, a.stage1c_eval)
     wjson(os.path.join(run, "done", "select.json"), sel)
-    shutil.copyfile(os.path.join(run, "train", best, "params_final.pkl"), os.path.join(run, "champion_params_final.pkl"))
     import r2_tables
     r2_tables.write_all(run, names, best)
     say("champion %s: selection score %.5f (baseline %.5f)" % (best, scores[best][0], scores["baseline"][0]))
@@ -450,6 +485,10 @@ def main(argv=None):
     p.add_argument("--lr0", type=float, default=None, help="peak of the cosine (default 2e-2, the lock spec's from-scratch "
                    "value; the warm-start peak is Sanaa's ruling: lr_warm_check)")
     p.add_argument("--smoke", action="store_true")
+    p.add_argument("--lr-final", type=float, default=None)
+    p.add_argument("--baseline-candidate", action="store_true")
+    p.add_argument("--hash-workers", type=int, default=1)
+    p.add_argument("--declare", default="")
     p.add_argument("--no-hash", action="store_true")
     a = p.parse_args(argv)
     signal.signal(signal.SIGTERM, _stop)

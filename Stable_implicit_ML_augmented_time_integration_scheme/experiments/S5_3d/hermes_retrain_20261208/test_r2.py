@@ -17,6 +17,7 @@
       step changes them; seed = data order only (same start, different draws)
   S1  CPU smoke end to end: manifest -> all --smoke (load, 3-phase train, eval, select, tables) on synthetic + real records"""
 import json
+import argparse
 import math
 import os
 import pickle
@@ -463,6 +464,54 @@ def t_warm(tmp, rows, roots, ours):
           "%s; seeds 0 / 1 (same start, other draws) end different %s" % (same, float(v0["score"]), sc0, moved, differ))
 
 
+def t_optin(tmp, p_syn):
+    """16 Dec opt-in flags: per-d loss weight from the pooling, parallel hashing == serial, warm start as a champion
+    candidate, --lr-final"""
+    fit = ([dict(d=1, case="C%d__M%d" % (i, g)) for i in range(7) for g in (512, 1024, 2048)]
+           + [dict(d=2, case="T%d" % i) for i in range(10)] + [dict(d=3, case="V%d" % i) for i in range(9)])
+    w, ng, nd = RT.loss_weight_per_d(fit, "equal")
+    wr, _, _ = RT.loss_weight_per_d(fit, "records")
+    check("N1", ng == 40 and nd == {1: 21, 2: 10, 3: 9} and all(abs(x - 1 / 3.0) < 1e-15 for x in w.values())
+          and abs(wr[1] - 21 / 40.0) < 1e-15, "40 groups %s; equal -> %s; records -> %s" % (nd, w, wr))
+    srcs, extra = R.load_sources(p_syn)
+    a = R.manifest(srcs, extra, hash_workers=1)
+    b = R.manifest(srcs, extra, hash_workers=4)
+    sa = [(r["rid"], r.get("rec_sha256"), r.get("step_sha256")) for r in a]
+    sb = [(r["rid"], r.get("rec_sha256"), r.get("step_sha256")) for r in b]
+    roots = {x["name"]: x["root"] for x in srcs}
+    one = next(os.path.join(roots[r["source"]], r["rec_file"]) for r in a if r["rec_file"])
+    hp = R.hash_paths([one, one + ".absent"], 3)
+    check("N2", sa == sb and len(sa) > 0 and hp[one] == R.sha256_file(one) and hp[one + ".absent"] == "MISSING",
+          "manifest hashes, 4 workers == serial on %d rows; a missing file -> MISSING" % len(sa))
+    run = os.path.join(tmp, "sel_run")
+    os.makedirs(os.path.join(run, "eval"))
+    for nm in ("W_s0", "W_s1", "W_s2"):
+        os.makedirs(os.path.join(run, "train", nm))
+        open(os.path.join(run, "train", nm, "params_final.pkl"), "wb").write(nm.encode())
+    init = os.path.join(tmp, "warm.pkl")
+    open(init, "wb").write(b"WARM")
+    for nm, r in (("W_s0", 0.3), ("W_s1", 0.2), ("W_s2", 0.25), ("baseline", 0.15)):
+        R.write_csv(os.path.join(run, "eval", "%s.csv" % nm), [dict(split="select", d=d, r=r) for d in (1, 2, 3)],
+                    ("split", "d", "r"))
+    names = ["W_s0", "W_s1", "W_s2"]
+    b0, _, c0 = RT.pick_champion(run, names, dict(), init)
+    p0 = open(os.path.join(run, "champion_params_final.pkl"), "rb").read()
+    b1, _, c1 = RT.pick_champion(run, names, dict(baseline_candidate=True), init)
+    p1 = open(os.path.join(run, "champion_params_final.pkl"), "rb").read()
+    check("N3", b0 == "W_s1" and p0 == b"W_s1" and "baseline" not in c0 and b1 == "baseline" and p1 == b"WARM"
+          and c1 == names + ["baseline"], "default: champion %s over %s; --baseline-candidate: champion %s over %s, "
+          "params = the warm-start file" % (b0, c0, b1, c1))
+    old = T.LR_DIV
+    ap = argparse.Namespace(smoke=False, steps=0, seeds="", lr0=2.0e-4, lr_final=2.0e-5, baseline_candidate=True)
+    c = RT.cfg_of(ap)
+    lr_a, lr_e = T.lr_at(0, 20000, c["lr0"]), T.lr_at(20000, 20000, c["lr0"])
+    T.LR_DIV = old
+    c2 = RT.cfg_of(argparse.Namespace(smoke=False, steps=0, seeds="", lr0=2.0e-3))
+    check("N4", abs(lr_a - 2.0e-4) < 1e-18 and abs(lr_e - 2.0e-5) < 1e-18 and c["baseline_candidate"] and T.LR_DIV == old
+          and c2["lr_div"] == old and not c2["baseline_candidate"],
+          "--lr0 2e-4 --lr-final 2e-5: lr(0) %.3e lr(end) %.3e; defaults unchanged (lr_div %s)" % (lr_a, lr_e, old))
+
+
 def t_smoke(tmp, p_syn):
     if not WARM:
         check("S1", True, "skip (no R2_WARM)")
@@ -489,6 +538,27 @@ def t_smoke(tmp, p_syn):
                                     {k: round(v["score"], 5) for k, v in sel["scores"].items()}, sel.get("stage1c_identity")))
 
 
+def t_smoke_optin(tmp, p_syn):
+    if not WARM:
+        check("S2", True, "skip (no R2_WARM)")
+        return
+    old = T.LR_DIV
+    run = os.path.join(tmp, "smoke_optin")
+    rc1 = RT.main(["manifest", "--run", run, "--sources", p_syn, "--hash-workers", "3"])
+    rc2 = RT.main(["all", "--run", run, "--sources", p_syn, "--init", WARM, "--smoke", "--lr0", "2.0e-4", "--lr-final",
+                   "2.0e-5", "--baseline-candidate", "--declare", "test"])
+    T.LR_DIV = old
+    sel = json.load(open(os.path.join(run, "done", "select.json")))
+    tp = json.load(open(os.path.join(run, "TRAIN_PARAMS.json")))
+    ch = open(os.path.join(run, "champion_params_final.pkl"), "rb").read()
+    src = WARM if sel["champion"] == "baseline" else os.path.join(run, "train", sel["champion"], "params_final.pkl")
+    ok = (rc1 == 0 and rc2 == 0 and sel["candidates"] == ["W_s0", "baseline"] and tp["champion_candidates"] == sel["candidates"]
+          and abs(tp["optimizer"]["lr0"] - 2.0e-4) < 1e-18 and abs(tp["optimizer"]["lr_final"] - 2.0e-5) < 1e-18
+          and tp["declared"] == "test" and ch == open(src, "rb").read())
+    check("S2", ok, "opt-in smoke: rc %s/%s; candidates %s; champion %s; lr0 %s lr_final %s" % (
+        rc1, rc2, sel["candidates"], sel["champion"], tp["optimizer"]["lr0"], tp["optimizer"]["lr_final"]))
+
+
 if __name__ == "__main__":
     tmp = sys.argv[1]
     if os.path.exists(tmp):
@@ -505,7 +575,9 @@ if __name__ == "__main__":
         rows_r, roots_r, ours, _ = t_real(tmp)
         t_eval_identity(rows_r, roots_r, ours)
         t_warm(tmp, rows_r, roots_r, ours)
+    t_optin(tmp, p_syn)
     t_smoke(tmp, p_syn)
+    t_smoke_optin(tmp, p_syn)
     bad = [n for n, ok in RES if not ok]
     print("ALL OK" if not bad else "FAILED: %s" % bad)
     sys.exit(0 if not bad else 1)

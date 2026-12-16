@@ -260,7 +260,22 @@ def fd_off_counts(rows):
     return out
 
 
-def manifest(sources, extra, hold_every=5, hash_files=True):
+def _hash_or_missing(p):
+    return p, (sha256_file(p) if os.path.exists(p) else "MISSING")
+
+
+def hash_paths(paths, workers=1):
+    """{path: sha256 | 'MISSING'}; workers > 1 = a thread pool over the paths (hashlib releases the GIL on the 4 MiB
+    updates; same values as the serial loop)"""
+    paths = list(dict.fromkeys(paths))
+    if workers <= 1 or len(paths) < 2:
+        return dict(_hash_or_missing(p) for p in paths)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        return dict(ex.map(_hash_or_missing, paths))
+
+
+def manifest(sources, extra, hold_every=5, hash_files=True, hash_workers=1):
     rows = []
     for s in sources:
         if s["kind"] == "lab":
@@ -283,6 +298,9 @@ def manifest(sources, extra, hold_every=5, hash_files=True):
     if hash_files:
         roots = {s["name"]: s["root"] for s in sources}
         cache = {}
+        if hash_workers > 1:
+            cache = hash_paths([os.path.join(roots[r["source"]], r[f]) for r in rows
+                                for f in ("rec_file", "step_file") if r[f]], hash_workers)
         for r in rows:
             for f, c in (("rec_file", "rec_sha256"), ("step_file", "step_sha256")):
                 if r[f]:
