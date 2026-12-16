@@ -15,6 +15,12 @@ echo "== ildg START $(date) $(hostname) job ${SLURM_JOB_ID:-none} seg ${SLURM_RE
 [ "$(cat $HH_ROOT/COMMIT.txt)" = "$HH_COMMIT" ] || { echo "== STOP: herm_hermes checkout != HH_COMMIT"; exit 2; }
 [ "$(sha256sum $NET | cut -c1-64)" = "$NET_SHA" ] || { echo "== STOP: network sha256"; exit 2; }
 . $JOBDIR/ildg_env.sh
+NCPU=${SLURM_CPUS_PER_TASK:-8}; NW=${ILDG_MAXPAR:-6}
+T=$(( NCPU / NW )); [ $T -ge 1 ] || T=1
+export OMP_NUM_THREADS=$T MKL_NUM_THREADS=$T OPENBLAS_NUM_THREADS=$T
+export XLA_FLAGS="$XLA_FLAGS --xla_cpu_multi_thread_eigen=false"
+echo "== threads per worker $T (CPUs $NCPU, workers $NW); XLA_FLAGS=$XLA_FLAGS"
+[ -n "$OMP_NUM_THREADS" ] && [ $(( OMP_NUM_THREADS * NW )) -le $NCPU ] || { echo "== STOP: thread cap $OMP_NUM_THREADS x $NW workers > $NCPU CPUs"; exit 2; }
 mkdir -p $RUN/log
 if [ ! -f $RUN/PINS.txt ]; then printf "HH_COMMIT %s\nNET %s %s\nCONFIG %s %s\n" $HH_COMMIT $NET $NET_SHA $CONFIG "$(sha256sum $CONFIG | cut -c1-64)" > $RUN/PINS.txt; fi
 grep -q "^HH_COMMIT $HH_COMMIT$" $RUN/PINS.txt || { echo "== STOP: RUN pinned to other code"; exit 2; }
