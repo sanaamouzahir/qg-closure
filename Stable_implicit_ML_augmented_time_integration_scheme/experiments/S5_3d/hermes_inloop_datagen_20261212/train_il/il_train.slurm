@@ -17,8 +17,8 @@ set -u
 echo "== r2_train START $(date) $(hostname) job ${SLURM_JOB_ID:-none} segment ${SLURM_RESTART_COUNT:-0}"
 : "${RUN:?}" "${S5_CODE_ROOT:?}" "${R2_TREE:?}" "${SOURCES:?}" "${MODE:?}" "${R2_LR0:?}" "${LEVELS:?}"
 S=/orcd/scratch/orcd/010/sanaamz
-WARM=$S/hermes_retrain/run_1/train/W_s2/params_final.pkl
-EV1C=$S/hermes_retrain/run_1/eval/W_s2.csv
+WARM=${IL_WARM:-$S/hermes_retrain/run_1/train/W_s2/params_final.pkl}
+EV1C=${IL_EV1C:-$S/hermes_retrain/run_1/eval/W_s2.csv}
 T=$S5_CODE_ROOT/experiments/S5_3d/hermes_retrain_20261208
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
 case "$MODE" in gpu_smoke) ARGS="--steps 300 --seeds 0";; full) ARGS="";; *) echo "== STOP: MODE=$MODE"; exit 2;; esac
@@ -43,7 +43,7 @@ CT=$S5_CODE_ROOT/COMMIT.txt; [ -f $CT ] || CT=$S5_CODE_ROOT/DEPLOY_COMMIT.txt
 [ "$(head -1 $CT)" = "commit $R2_TREE" ] || { echo "== STOP: tree != R2_TREE ($CT)"; exit 2; }
 ( cd $S5_CODE_ROOT && sha256sum -c $T/r2_code_files.sha256 ) > $RUN/log/CODE_SHA256_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt 2>&1 \
   || { echo "== STOP: code sha256 (r2_code_files.sha256)"; exit 2; }
-sha256sum $WARM | grep -q ^d2cff13d8f1d65caf0648c8b66f8fcf2e9fa0cf08a9c172f74d942479bd0b702 || { echo "== STOP: warm start is not W_s2"; exit 2; }
+sha256sum $WARM | grep -q ^${IL_WARM_SHA:-d2cff13d8f1d65caf0648c8b66f8fcf2e9fa0cf08a9c172f74d942479bd0b702} || { echo "== STOP: warm start sha != ${IL_WARM_SHA:-d2cff13d (W_s2)}"; exit 2; }
 if [ ! -f "$SOURCES" ]; then
   : "${IL_RUNS:?}" "${IL_JOBDIR:?}" "${IL_HH:?}" "${IL_TRAIN_DIR:?}"
   ( . $IL_JOBDIR/ildg_env.sh; cd $IL_HH && $PY -B $IL_TRAIN_DIR/mk_r2_sources.py $S/hermes_retrain/run_1/sources.json \
@@ -70,7 +70,7 @@ $PY -B $T/r2_train.py probe --run $RUN --sources $RUN/sources.json --probe-timeo
 prc=$?; grep "pool probe\|POOL PROBE" $RUN/log/r2_train.log | tail -20
 [ $prc -eq 0 ] || { echo "== STOP: pool read probe rc $prc (done/pool_probe.json): pool stalled or unreadable"; exit 9; }
 if [ ! -e $RUN/done/manifest.json ]; then
-  $PY -B $T/r2_train.py manifest --run $RUN --sources $RUN/sources.json >> $RUN/log/r2_train.log 2>&1 \
+  $PY -B $T/r2_train.py manifest --run $RUN --sources $RUN/sources.json ${R2_MAN_EXTRA:-} >> $RUN/log/r2_train.log 2>&1 \
     || { echo "== STOP: manifest (missing files or a source error)"; tail -5 $RUN/log/r2_train.log; exit 5; }
 fi
 [ -f $RUN/levels.json ] || cp "$LEVELS" $RUN/levels.json
@@ -78,7 +78,7 @@ $PY -B $T/r2_gate.py --run $RUN --levels $RUN/levels.json >> $RUN/log/r2_train.l
 ( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader >> $RUN/log/gpu_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null
   free -g | awk 'NR==2 {print "host_used_GB", $3}' >> $RUN/log/host_mem_${SLURM_JOB_ID:-x}.txt 2>/dev/null; sleep 30; done ) &
 MONP=$!
-$PY -B $T/r2_train.py all --run $RUN --sources $RUN/sources.json --init $WARM --stage1c-eval $EV1C --workers 6 --lr0 $R2_LR0 $ARGS \
+$PY -B $T/r2_train.py all --run $RUN --sources $RUN/sources.json --init $WARM --stage1c-eval $EV1C --workers 6 --lr0 $R2_LR0 ${R2_ALL_EXTRA:-} $ARGS \
   >> $RUN/log/r2_train.log 2>&1 &
 CH=$!; wait $CH
 rc=$?
