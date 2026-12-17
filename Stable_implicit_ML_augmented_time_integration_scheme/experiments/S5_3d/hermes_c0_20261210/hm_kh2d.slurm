@@ -1,0 +1,69 @@
+#!/bin/bash
+#SBATCH --exclude=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512,node2433
+#SBATCH --requeue
+#SBATCH --signal=B:USR1@600
+#SBATCH --open-mode=append
+# hm_kh2d.slurm -- the "HERMES 2-D test" job (hm_kh2d_run.py header).  Partition / GPU / -c / --mem / --time on the sbatch line.
+# Env (sbatch --export): RUN (new scratch folder), HM_TREE + S5_CODE_ROOT (this lab tree), HH_ROOT + HH_COMMIT (the pinned
+# herm_hermes checkout), LAB_ROOT (the C0 campaign's tree, G1 lab side + il2_env.sh), NET + NET_SHA (LPW_s2),
+# HM_HERM_REUSE (lab | run; no default), HM_PHASES (gate | all), [HM_SMOKE=1 + HM_TEST_TEND / HM_TASKS for the smoke],
+# [HM_G1_ROOTS extra herm_hermes roots for G1].  Self-requeue on USR1 (600 s before the limit) or TERM; the gate runs once
+# (gate.json is the marker); every task resumes from its 0.1 checkpoint.  The job exits non-zero when a task is unfinished.
+set -u
+echo "== hm START $(date) $(hostname) job ${SLURM_JOB_ID:-none} seg ${SLURM_RESTART_COUNT:-0} phases ${HM_PHASES:-?}"
+: "${RUN:?}" "${HM_TREE:?}" "${S5_CODE_ROOT:?}" "${HH_ROOT:?}" "${HH_COMMIT:?}" "${LAB_ROOT:?}" "${NET:?}" "${NET_SHA:?}" "${HM_HERM_REUSE:?}" "${HM_PHASES:?}"
+K=$S5_CODE_ROOT/experiments/S5_3d/hermes_c0_20261210
+[ -n "${HM_SMOKE:-}" ] || unset HM_TEST_NSCALE HM_TEST_TEND HM_G1_NSCALE HM_TASKS HM_G_STEPS
+PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
+mkdir -p $RUN/log $RUN/gate
+CH=""
+stop_requeue() {
+  echo "== $1 $(date): stop + requeue"; trap '' USR1 TERM
+  for p in $CH; do kill -TERM $p 2>/dev/null; done
+  for i in $(seq 400); do alive=0; for p in $CH; do kill -0 $p 2>/dev/null && alive=1; done; [ $alive = 0 ] && break; sleep 1; done
+  echo "== stopped after ${i}s $(date)"
+  [ -n "${HM_SMOKE:-}" ] && { echo "== smoke: no requeue"; exit 0; }
+  scontrol requeue $SLURM_JOB_ID 2>/dev/null || echo "== requeue refused"; exit 0
+}
+trap 'stop_requeue USR1' USR1
+trap 'stop_requeue TERM' TERM
+[ "$(head -1 $S5_CODE_ROOT/COMMIT.txt)" = "commit $HM_TREE" ] || { echo "== STOP: tree != HM_TREE"; exit 2; }
+[ "$(cat $HH_ROOT/COMMIT.txt)" = "$HH_COMMIT" ] || { echo "== STOP: herm_hermes checkout != HH_COMMIT"; exit 2; }
+[ "$(sha256sum $NET | cut -c1-64)" = "$NET_SHA" ] || { echo "== STOP: network sha"; exit 2; }
+if [ ! -f $RUN/PINS.txt ]; then
+  printf "HM_TREE %s\nHH_COMMIT %s\nLAB_ROOT %s\nNET %s %s\nHM_HERM_REUSE %s\n" $HM_TREE $HH_COMMIT $LAB_ROOT $NET $NET_SHA \
+    $HM_HERM_REUSE > $RUN/PINS.txt
+fi
+grep -q "^HM_TREE $HM_TREE$" $RUN/PINS.txt && grep -q "^HH_COMMIT $HH_COMMIT$" $RUN/PINS.txt \
+  && grep -q "^HM_HERM_REUSE $HM_HERM_REUSE$" $RUN/PINS.txt || { echo "== STOP: RUN pinned to other code / reuse mode"; exit 2; }
+R2=$LAB_ROOT/experiments/S5_3d/nn2_inloop1/round2
+export IL2_ROOT=/orcd/scratch/orcd/010/sanaamz/inloop1/round2 IL_DATA_ROOT=$RUN/il_data
+. $R2/il2_env.sh
+export JAX_COMPILATION_CACHE_DIR=$RUN/jax_cache JAX_ENABLE_X64=1 PYTHONFAULTHANDLER=1 XLA_PYTHON_CLIENT_PREALLOCATE=false
+export XLA_FLAGS="${XLA_FLAGS:-} --xla_cpu_multi_thread_eigen=false"
+export HH_ROOT HH_COMMIT HM_TREE HM_HERM_REUSE PYTHONPATH=$HH_ROOT/src${PYTHONPATH:+:$PYTHONPATH}
+echo "hm tree $HM_TREE hh $HH_COMMIT reuse $HM_HERM_REUSE job ${SLURM_JOB_ID:-x} seg ${SLURM_RESTART_COUNT:-0} phases $HM_PHASES $(date)" >> $RUN/log/provenance.txt
+nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | tee $RUN/log/gpu_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt
+( while true; do nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader >> $RUN/log/gpu_util_${SLURM_JOB_ID:-x}.txt 2>/dev/null
+    nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader >> $RUN/log/gpu_apps_${SLURM_JOB_ID:-x}.txt 2>/dev/null
+    sleep 60; done ) &
+MONP=$!
+J=$K/hm_kh2d_run.py
+step() {
+  local n=$1; shift
+  "$@" >> $RUN/log/$n.log 2>&1 &
+  CH=$!; wait $CH; local rc=$?; CH=""
+  echo "== $n rc $rc $(date)"; return $rc
+}
+gok() { [ -f $RUN/gate/gate.json ] && grep -q '"ok": true' <(tail -3 $RUN/gate/gate.json); }
+if ! gok; then
+  step gate $PY -B $J gate --out $RUN --lab $LAB_ROOT --net $NET --sha $NET_SHA
+  gok || { echo "== STOP: gate failed ($RUN/gate/gate.json)"; kill $MONP; exit 3; }
+fi
+if [ "$HM_PHASES" = gate ]; then kill $MONP; echo "== hm END (gate only) $(date)"; exit 0; fi
+step pool $PY -B $J pool --out $RUN --net $NET; rc=$?
+[ $rc = 75 ] && stop_requeue "the pool stopped on TERM"
+JAX_PLATFORMS=cpu step post $PY -B $J post --out $RUN; prc=$?
+kill $MONP 2>/dev/null
+echo "== hm END rc_pool $rc rc_post $prc $(date)"
+exit $rc
