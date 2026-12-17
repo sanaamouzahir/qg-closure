@@ -509,7 +509,7 @@ def _march(case, integ, n):
     sch = integ._sch
     dt = float(case.dt)
     u, t, _ = integ.start(case.u0, 0.0, dt)
-    out = dict(u=[to_np(u)], npass=[], dec=[], led=[], acted=[], jl=0, hl=0, xe=0, xe_would=0)
+    out = dict(u=[to_np(u)], npass=[], dec=[], led=[], acted=[], tests=[], jl=0, hl=0, xe=0, xe_would=0)
     for _ in range(n):
         u, rec = integ.step(u, t, dt)
         t = rec.t + rec.dt
@@ -518,6 +518,7 @@ def _march(case, integ, n):
         out["dec"].append(str(rec.decision))
         out["led"].append(dict(rec.ledger))
         out["acted"].append(int(sch.v3cnt.get("r4_pass_budget", 0)))
+        out["tests"].append(int(sch.v3cnt.get("r4_exit_tests", 0)))
         if hasattr(sch, "judge_log"):
             out["jl"] += len(sch.judge_log)
             del sch.judge_log[:]
@@ -650,7 +651,12 @@ def gate(a):
             first = next((i for i, x in enumerate(acted) if x > 0), None)
             upto = G_STEPS if first is None else first             # steps 1..first are before the first exit act
             bd = _same_runs(runs[on], runs[off], upto)
-            g6[on + "_vs_" + off] = dict(ok=(not bd) and upto >= min(10, G_STEPS), bad=bd, compared_steps=upto,
+            # the stretch must be non-empty AND the ON run's exit rule must have been EVALUATED (and not acted) inside
+            # it, else OFF == ON proves nothing; its length is whatever the physics gives (incident 17 Dec: a fixed
+            # minimum of 10 steps failed a bitwise-clean 7-step stretch of HERM-locked, first act at step 8)
+            tests_in = runs[on]["tests"][upto - 1] if upto > 0 else 0
+            g6[on + "_vs_" + off] = dict(ok=(not bd) and upto >= 1 and tests_in > 0, bad=bd, compared_steps=upto,
+                                         exit_tests_in_stretch=tests_in,
                                          exit_acted_in_on_run=acted[-1] if acted else 0,
                                          first_act_step=(None if first is None else first + 1),
                                          exit_after_fire_on=runs[on]["lock"].get("exit_after_fire"),
