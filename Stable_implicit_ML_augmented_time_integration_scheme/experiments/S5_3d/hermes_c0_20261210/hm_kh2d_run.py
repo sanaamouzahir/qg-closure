@@ -66,7 +66,13 @@ N_SCALE = B.N_SCALE
 T_END = B.T_END
 T_SAVE = B.T_SAVE
 T_ERR = B.T_ERR
-CKPT_DT = B.CKPT_DT
+CKPT_DT = float(os.environ.get("HM_TEST_CKPT_DT") or B.CKPT_DT)       # HM_TEST_*: G10 subprocesses only (job unsets)
+STOP_AT_K = int(os.environ.get("HM_TEST_STOP_AT_K") or 0)              # G10: stop (as on TERM) once step k is done
+G10_DUMP = bool(os.environ.get("HM_TEST_G10_DUMP"))                     # G10: per-step state hashes + grid states
+RESUME_OLD = bool(os.environ.get("HM_TEST_RESUME_OLD"))                 # G10 probe: ignore the saved scheme state
+BRANCH_T = 1.0                                                          # production: u+q kept at t 1 (probe branch)
+PROBE_T_END = 4.0                                                       # probe tasks: old-style restart at 1 -> t 4
+PROBE_TASKS = (("HL", 0), ("HL", 4), ("RL", 4))                         # probe tasks (production references exist)
 G_STEPS = int(os.environ.get("HM_G_STEPS") or 40)
 SHARE_GB = float(os.environ.get("HM_SHARE_GB") or 12.0)                 # GPU memory share per process (HERMES peak ~7 GB)
 NPROC_MAX = int(os.environ.get("HM_NPROC_MAX") or 10)
@@ -90,9 +96,10 @@ def arm_lbl(arm):
     return "%s (%s)" % (ARMS[arm]["label"], exit_lbl(arm))
 
 
-def tdir(out, arm, rung):
-    return os.path.join(out, "runs", CID, "%s_exit%s_rung%d" % (ARMS[arm]["label"].replace("-", "_"),
-                                                                "ON" if ARMS[arm]["exit"] else "OFF", int(rung)))
+def tdir(out, arm, rung, probe=False):
+    return os.path.join(out, "runs", CID + ("_probe" if probe else ""),
+                        "%s_exit%s_rung%d" % (ARMS[arm]["label"].replace("-", "_"), "ON" if ARMS[arm]["exit"] else "OFF",
+                                              int(rung)))
 
 
 def reuse_mode():
@@ -302,8 +309,11 @@ def child(a):
     import jax.numpy as jnp
     from herm_hermes.cases.twod import dye as DY
     from herm_hermes.core import StepFailure
+    import hashlib
+    import hm_kh2d_state as ST
     arm, rung = a.arm, int(a.rung)
-    d = tdir(a.out, arm, rung)
+    probe = bool(getattr(a, "probe", False))
+    d = tdir(a.out, arm, rung, probe)
     os.makedirs(d, exist_ok=True)
     if os.path.isfile(os.path.join(d, "end.json")):
         return 0
@@ -338,19 +348,44 @@ def child(a):
                     logging="ON (hermes_judge SW_DEFAULT pass rows)" if net else "pass records only (HERM: no PassLock)",
                     hh_root=os.environ["HH_ROOT"], hh_commit=os.environ.get("HH_COMMIT"), lab_tree=os.environ.get("HM_TREE"),
                     scheme=("HERMES locked (herm_hermes hermes_lock / PassLock) on HERMND" if net else "HERM (HERMND g10p)"),
-                    dye="herm_hermes.cases.twod.dye.Dye beside the flow", resume="checkpoint every 0.1 + start ramp",
+                    dye="herm_hermes.cases.twod.dye.Dye beside the flow", resume=("checkpoint every %g with the full scheme state (hm_kh2d_state %s): exact resume, no "
+                                "ramp; a checkpoint without it (older tree, probe branch): start ramp, flagged in "
+                                "resume_inexact.json" % (CKPT_DT, ST.FMT)),
+                    probe=(dict(restart_t=BRANCH_T, t_end=PROBE_T_END, reference=tdir(a.out, arm, rung)) if probe else None),
                     herm_reuse=os.environ.get("HM_HERM_REUSE"))
         wjson(meta_p, meta)
     elif float(meta["dt"]) != dt or (net and meta["net"]["sha256_file"] != sha_file(net)) or meta["arm"] != arm:
         raise SystemExit("hm_kh2d: dt, network or arm differ from this task's meta.json")
     D = DY.Dye(jax, jnp, case.meta["context"].ops.sc.dx)
     ck = rjson(os.path.join(d, "ckpt.json"))
+    full, rmode, inexact = None, "fresh", None
     if ck:
-        p = os.path.join(d, "ckpt.npy")
+        p = os.path.join(d, ck.get("npy") or "ckpt.npy")
         if sha_file(p) != ck["sha256"]:
             raise SystemExit("hm_kh2d: checkpoint sha mismatch")
         U = np.load(p)
         u, q, t, k = jnp.asarray(U[:5]), jnp.asarray(U[5:]), float(ck["t"]), int(ck["k"])
+        fz = ck.get("full")
+        if fz and not RESUME_OLD:
+            # exact resume: the saved scheme state into this fresh integrator; the start ramp is skipped
+            ST.restore(integ, ST.load(os.path.join(d, fz["file"]), fz["sha256"]))
+            S0 = integ._S
+            if S0 is None or not same_bits(to_np(S0["u"]), U[:5]) or float(S0["t"]) != t:
+                raise SystemExit("hm_kh2d: restored scheme state does not match the checkpoint's u / t")
+            vs2 = verify_scheme(integ, arm, log=True)
+            hk_ = getattr(sch, "hook_logger", None)
+            chain = [sch.pass_hook] + [c.cell_contents for c in (getattr(sch.pass_hook, "__closure__", None) or ())]
+            if not vs2["ok"] or (hk_ is not None and not any(x is hk_ for x in chain)):
+                wjson(os.path.join(d, "fail.json"), dict(why="scheme check failed after the state restore", verify=vs2))
+                return 4
+            u, t = S0["u"], float(ck.get("t_loop", t))
+            full, rmode = fz, "exact"
+        elif k == 0 and t == 0.0:
+            rmode = "ramp from t 0 (= the fresh start)"
+        else:
+            rmode = "ramp (inexact)"
+            inexact = dict(t=t, k=k, why=("forced (HM_TEST_RESUME_OLD)" if fz else
+                                         "checkpoint without the scheme state (older tree, start ramp, or probe branch)"))
     else:
         u = case.u0
         q = DY.initial_augmented(np, jnp, u)[5:]
@@ -363,7 +398,12 @@ def child(a):
             W_prev = (np.load(wit_p), wj)
     seg = os.path.join(d, "seg_%02d" % len(glob.glob(os.path.join(d, "seg_*"))))
     os.makedirs(seg)
-    wjson(os.path.join(seg, "start.json"), dict(t0=t, k0=k, resumed=bool(ck), job=os.environ.get("SLURM_JOB_ID"),
+    if inexact is not None:
+        ri = rjson(os.path.join(d, "resume_inexact.json"), []) or []
+        ri.append(dict(inexact, seg=os.path.basename(seg), utc=time.strftime("%FT%TZ", time.gmtime())))
+        wjson(os.path.join(d, "resume_inexact.json"), ri)
+    wjson(os.path.join(seg, "start.json"), dict(t0=t, k0=k, resumed=bool(ck), resume_mode=rmode,
+                                                resume_inexact=inexact is not None, job=os.environ.get("SLURM_JOB_ID"),
                                                 restart=os.environ.get("SLURM_RESTART_COUNT"), arm_label=arm_lbl(arm),
                                                 utc=time.strftime("%FT%TZ", time.gmtime())))
     fs = open(os.path.join(seg, "steps.jsonl"), "w", buffering=1)
@@ -376,7 +416,16 @@ def child(a):
     fev = open(os.path.join(seg, "exit_eval.jsonl"), "w", buffering=1) if (hk is not None and hk.ev) else None
     fx = open(os.path.join(seg, "exit_log.jsonl"), "w", buffering=1)
     f_of = case.problem.f
-    box = dict(u=u, f=f_of(u, t), t=t, nx=len(getattr(sch, "r4_log", [])))
+    if full is None:
+        box = dict(u=u, f=f_of(u, t), t=t, nx=len(getattr(sch, "r4_log", [])))
+    else:                                       # as the uninterrupted run left it after step k (+ witness at k + 2)
+        S0 = integ._S
+        box = dict(u=S0["u"], f=S0["f"], t=float(S0["t"]), nx=len(getattr(sch, "r4_log", [])), wk=k + 2,
+                   wct=float(ck["t"]), wck=k)
+    fg = open(os.path.join(seg, "g10_states.jsonl"), "w", buffering=1) if G10_DUMP else None
+
+    def hsh(x):
+        return hashlib.sha256(np.ascontiguousarray(to_np(x)).tobytes()).hexdigest()
 
     def advance(u1, f1, t1, kk):
         """hm_c0_run.child's advance, verbatim: dye, saves, rolling checkpoint, witness"""
@@ -387,6 +436,18 @@ def child(a):
         box.update(u=u1, f=f1, t=float(t1))
         for ts in on_grid(float(t1), T_SAVE):
             np.save(os.path.join(d, sname(ts)), np.concatenate([to_np(u1), to_np(q)]))
+        if fg is not None:
+            fg.write(json.dumps(dict(k=kk, t=float(t1), u_sha=hsh(u1), q_sha=hsh(q))) + "\n")
+            if (on_grid(float(t1), [CKPT_DT * round(float(t1) / CKPT_DT)])
+                    and CKPT_DT * round(float(t1) / CKPT_DT) > G10_TRES + 1e-9):
+                np.save(os.path.join(d, "g10_t%.4f.npy" % (CKPT_DT * round(float(t1) / CKPT_DT))),
+                        np.concatenate([to_np(u1), to_np(q)]))
+        bj = os.path.join(d, "branch_t%g.json" % BRANCH_T)
+        if not probe and on_grid(float(t1), [BRANCH_T]) and not os.path.isfile(bj):
+            pb = os.path.join(d, "branch_t%g.npy" % BRANCH_T)
+            np.save(pb, np.concatenate([to_np(u1), to_np(q)]))
+            wjson(bj, dict(t=float(t1), k=kk, sha256=sha_file(pb), seg=os.path.basename(seg),
+                           after_inexact_resume=os.path.isfile(os.path.join(d, "resume_inexact.json"))))
         if on_grid(float(t1), [CKPT_DT * round(float(t1) / CKPT_DT)]):
             save_ck(u1, float(t1), kk)
             box.update(wk=kk + 2, wct=float(t1), wck=kk)
@@ -443,11 +504,25 @@ def child(a):
             fp.write(json.dumps(pr, default=str) + "\n")
 
     def save_ck(uu, tt, kk):
+        """two slots A / B; ckpt.json (atomic) names the slot last written in full.  The scheme state goes in only when
+        uu is the integrator's current state (the start ramp's earlier states get u + q only)"""
         U = np.concatenate([to_np(uu), to_np(q)])
-        p = os.path.join(d, "ckpt.npy")
-        np.save(p + ".tmp.npy", U)
-        os.replace(p + ".tmp.npy", p)
-        wjson(os.path.join(d, "ckpt.json"), dict(t=tt, k=kk, sha256=sha_file(p), seg=os.path.basename(seg)))
+        slot = "B" if (rjson(os.path.join(d, "ckpt.json"), {}) or {}).get("slot") == "A" else "A"
+        p = os.path.join(d, "ckpt_%s.npy" % slot)
+        with open(p + ".tmp", "wb") as fh:
+            np.save(fh, U)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(p + ".tmp", p)
+        js = dict(t=tt, k=kk, t_loop=float(t), sha256=sha_file(p), npy=os.path.basename(p), slot=slot,
+                  seg=os.path.basename(seg), full=None)
+        S_ = integ._S
+        if S_ is not None and uu is S_["u"] and float(S_["t"]) == tt:
+            tree, rp = ST.capture(integ)
+            pf = os.path.join(d, "ckpt_%s_state.pkl" % slot)
+            js["full"] = dict(file=os.path.basename(pf), sha256=ST.dump(pf, tree), fmt=ST.FMT, skipped=rp["skipped"],
+                              L=rp["L"])
+        wjson(os.path.join(d, "ckpt.json"), js)
 
     def on_grid(tt, grid):
         return [g for g in grid if abs(tt - g) < 0.5 * dt]
@@ -460,14 +535,15 @@ def child(a):
 
     status, err, w0 = "running", None, time.time()
     try:
-        u, t, srecs = integ.start(u, t, dt)
-        S = integ._S
-        for j, (tt, key) in enumerate(((float(S["t"]) - 2.0 * dt, "q"), (float(S["t"]) - dt, "m"), (float(S["t"]), ""))):
-            advance(S["u" + key], S["f" + key], tt, k + j)
-        for r in srecs:
-            log(r, k, "start")
-        flush_logs(k, float(srecs[0].t) if srecs else t)
-        k += 2
+        if full is None:
+            u, t, srecs = integ.start(u, t, dt)
+            S = integ._S
+            for j, (tt, key) in enumerate(((float(S["t"]) - 2.0 * dt, "q"), (float(S["t"]) - dt, "m"), (float(S["t"]), ""))):
+                advance(S["u" + key], S["f" + key], tt, k + j)
+            for r in srecs:
+                log(r, k, "start")
+            flush_logs(k, float(srecs[0].t) if srecs else t)
+            k += 2
         while t < T_END - 0.5 * dt and not STOP["flag"]:
             u, rec = integ.step(u, t, dt)
             t = rec.t + rec.dt
@@ -476,6 +552,8 @@ def child(a):
             log(rec, k, "step")
             flush_logs(k, float(rec.t))
             advance(S["u"], S["f"], float(S["t"]), k)
+            if STOP_AT_K and k >= STOP_AT_K:
+                STOP["flag"] = True
         status = "term" if STOP["flag"] and t < T_END - 0.5 * dt else "ok"
     except StepFailure as ex:
         status, err = "failed", str(ex)
@@ -483,16 +561,16 @@ def child(a):
             flush_logs(k, t)
         except Exception:  # noqa: BLE001
             pass
-    for fh in (fs, fp, fj, fr, fx, fhl, fhr, fev):
+    for fh in (fs, fp, fj, fr, fx, fhl, fhr, fev, fg):
         if fh is not None:
             fh.close()
-    if os.environ.get("HM_SMOKE"):
+    if os.environ.get("HM_SMOKE") or G10_DUMP:
         np.save(os.path.join(seg, "last.npy"), np.concatenate([to_np(u), to_np(q)]))
     end = dict(status=status, err=err, t_reached=float(t), k=k, wall_s=time.time() - w0, arm=arm, arm_label=arm_lbl(arm),
                exit_rule=exit_lbl(arm), ledger_total=dict(integ.ledger.counts()),
                lock_counts=getattr(integ, "lock_counts", {}), v3cnt={kk_: int(v) for kk_, v in sch.v3cnt.items()
                                                                       if isinstance(v, (int, np.integer))},
-               gpu_peak_bytes=mem_peak(), utc=time.strftime("%FT%TZ", time.gmtime()), rule_version=desc.get("rule_version"))
+               resume_mode=rmode, gpu_peak_bytes=mem_peak(), utc=time.strftime("%FT%TZ", time.gmtime()), rule_version=desc.get("rule_version"))
     wjson(os.path.join(seg, "end.json"), end)
     if status == "term":
         return 75
@@ -715,6 +793,175 @@ def gate(a):
     return 0 if ok else 3
 
 
+# ------------------------------------------------------------------------------------------------ G10 exact resume
+G10_TEND, G10_CKDT, G10_TRES = 0.04, 0.01, 0.02          # run to 0.04, rolling checkpoint every 0.01, resume from 0.02
+G10_RUNGS = (0, 4)
+G10_PAST = {0: 0, 4: 5}                                   # stop AT the save (rung 0) / 5 steps past it (rung 4)
+G10_NPAR = int(os.environ.get("HM_G10_NPAR") or 8)
+G10_DROP = ("wall", "seg", "utc")
+
+
+def _g10_rows(task, seg, fname, kkey, kmin):
+    p = os.path.join(task, seg, fname)
+    out = []
+    for r in (B.read_jsonl([p]) if os.path.isfile(p) else []):
+        kk = r.get(kkey)
+        if kk is None or int(kk) <= kmin:
+            continue
+        out.append({x: v for x, v in r.items() if x not in G10_DROP})
+    return out
+
+
+def gate10(a):
+    """G10 exact resume (rc 3 on fail): per arm (4) x rung (0, 4), production grid, the production child code:
+      U  uninterrupted, t 0 -> 0.04 (rolling checkpoint every 0.01)
+      I  the same run stopped as on TERM after step k_stop (rung 0: AT the 0.02 checkpoint; rung 4: 5 steps past it)
+      R  I resumed from its rolling checkpoint (exact path), -> 0.04 (>= 40 steps after the resume)
+      O  (record-only effect-size probe) a copy of I resumed the old way: start ramp from u + q
+    R == U bitwise after the resume point: every state (u and dye, per step hash), step rows (passes, decision,
+    ledger incl. f / f_fd / nn, fires, exit), pass rows, the decision logs (judge rows / HERM pass rows / exit-eval rows /
+    exit log), end totals (ledger, lock counts, v3 counters), the last state; the witness at k + 2 (rung 4) bitwise.
+    O vs U: weighted-norm and rel L2 difference at t 0.03 and 0.04 (the next two checkpoint times), f + f_fd per step."""
+    import shutil
+    import hm_resumes as HR
+    g = os.path.join(a.out, "gate10")
+    os.makedirs(g, exist_ok=True)
+    cpus = int(os.environ.get("SLURM_CPUS_PER_TASK") or 8)
+    thr = str(max(1, cpus // G10_NPAR))
+    card = B.card_gb()
+    fr = min(CARD_FRAC, 0.95 / G10_NPAR)
+    base = dict(os.environ, HM_TEST_TEND=repr(G10_TEND), HM_TEST_CKPT_DT=repr(G10_CKDT), HM_TEST_G10_DUMP="1",
+                XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION="%.3f" % fr,
+                OMP_NUM_THREADS=thr, MKL_NUM_THREADS=thr, OPENBLAS_NUM_THREADS=thr)
+    for k_ in ("HM_TEST_STOP_AT_K", "HM_TEST_RESUME_OLD", "HM_T_END", "HM_TEST_NSCALE", "HM_SMOKE"):
+        base.pop(k_, None)
+    cells = [(arm, r) for arm in ARMS for r in G10_RUNGS]
+    kck = {r: int(round(G10_TRES / float(build_case(r).dt))) for r in G10_RUNGS}
+
+    def runall(jobs):
+        """jobs: (name, out, arm, rung, env extra); G10_NPAR at a time; returns {name: rc}"""
+        todo, run_, rcs = list(jobs), {}, {}
+        while todo or run_:
+            for nm, (pp, fh) in list(run_.items()):
+                if pp.poll() is not None:
+                    fh.close()
+                    rcs[nm] = pp.returncode
+                    del run_[nm]
+            while todo and len(run_) < G10_NPAR:
+                nm, out_, arm_, r_, ex = todo.pop(0)
+                fh = open(os.path.join(g, "child_%s.log" % nm), "a")
+                pp = subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "child", "--out", out_, "--arm", arm_,
+                                       "--rung", str(r_), "--net", a.net], env=dict(base, **ex), stdout=fh,
+                                      stderr=subprocess.STDOUT)
+                run_[nm] = (pp, fh)
+            time.sleep(5)
+        return rcs
+    t0 = time.time()
+    jobs = []
+    for arm, r in cells:
+        jobs.append(("U_%s%d" % (arm, r), os.path.join(g, "U"), arm, r, {}))
+        jobs.append(("I_%s%d" % (arm, r), os.path.join(g, "I"), arm, r,
+                     dict(HM_TEST_STOP_AT_K=str(kck[r] + G10_PAST[r]))))
+    rc1 = runall(jobs)
+    jobs = []
+    for arm, r in cells:
+        di, do = tdir(os.path.join(g, "I"), arm, r), tdir(os.path.join(g, "O"), arm, r)
+        if os.path.isdir(di) and not os.path.isdir(do):
+            shutil.copytree(di, do)
+        jobs.append(("R_%s%d" % (arm, r), os.path.join(g, "I"), arm, r, {}))
+        jobs.append(("O_%s%d" % (arm, r), os.path.join(g, "O"), arm, r, dict(HM_TEST_RESUME_OLD="1")))
+    rc2 = runall(jobs)
+    res = dict(utc=time.strftime("%FT%TZ", time.gmtime()), hh_commit=os.environ.get("HH_COMMIT"),
+               lab_tree=os.environ.get("HM_TREE"), t_end=G10_TEND, ckpt_dt=G10_CKDT, resume_t=G10_TRES, k_ckpt=kck,
+               stop_past_save=G10_PAST, wall_s=None, rc_phase1=rc1, rc_phase2=rc2, cells={}, probe={})
+    ok = True
+    for arm, r in cells:
+        nm = "%s%d" % (arm, r)
+        dU, dI, dO = (tdir(os.path.join(g, x), arm, r) for x in ("U", "I", "O"))
+        c = dict(arm_label=arm_lbl(arm), rung=r, bad=[])
+        bad = c["bad"]
+        if rc1.get("U_" + nm) != 0 or rc1.get("I_" + nm) != 75 or rc2.get("R_" + nm) != 0:
+            bad.append("rc U %s I %s (want 75) R %s" % (rc1.get("U_" + nm), rc1.get("I_" + nm), rc2.get("R_" + nm)))
+        ck = rjson(os.path.join(dI, "ckpt.json"), {}) or {}
+        st1 = rjson(os.path.join(dI, "seg_01", "start.json"), {}) or {}
+        k0 = int(st1.get("k0", -1))
+        c.update(resume_k=k0, resume_t=st1.get("t0"), resume_mode=st1.get("resume_mode"),
+                 state_skipped=((ck.get("full") or {}).get("skipped")), L=(ck.get("full") or {}).get("L"),
+                 state_mb=(os.path.getsize(os.path.join(dI, ck["full"]["file"])) / 1e6 if ck.get("full") else None))
+        if k0 != kck[r] or st1.get("resume_mode") != "exact":
+            bad.append("resume point k %s (want %d) mode %r" % (k0, kck[r], st1.get("resume_mode")))
+        n_after = 0
+        for fname, kkey in (("g10_states.jsonl", "k"), ("steps.jsonl", "k"), ("passes.jsonl", "k"),
+                            ("judge_log.jsonl", "step_k"), ("judge_rejects.jsonl", "step_k"),
+                            ("herm_pass_log.jsonl", "step_k"), ("herm_rejects.jsonl", "step_k"),
+                            ("exit_eval.jsonl", "step_k"), ("exit_log.jsonl", "step_k")):
+            A_ = _g10_rows(dU, "seg_00", fname, kkey, k0)
+            R_ = _g10_rows(dI, "seg_01", fname, kkey, k0)
+            I_ = _g10_rows(dI, "seg_00", fname, kkey, k0)
+            c["rows_" + fname] = [len(A_), len(R_)]
+            if A_ != R_:
+                i = next((j for j, (x, y) in enumerate(zip(A_, R_)) if x != y), min(len(A_), len(R_)))
+                diff = (sorted(kx for kx in set(A_[i]) | set(R_[i]) if A_[i].get(kx) != R_[i].get(kx))
+                        if i < min(len(A_), len(R_)) else "length %d vs %d" % (len(A_), len(R_)))
+                bad.append("%s differs from row %d (%s): %s" % (fname, i, (A_[i] if i < len(A_) else {}).get(kkey), diff))
+            if I_ != A_[:len(I_)]:
+                bad.append("%s: the interrupted run differs from U before its stop" % fname)
+            if fname == "g10_states.jsonl":
+                n_after = len(R_)
+        c["steps_after_resume"] = n_after
+        if n_after < 20:
+            bad.append("only %d steps after the resume" % n_after)
+        eU, eR = rjson(os.path.join(dU, "end.json"), {}) or {}, rjson(os.path.join(dI, "end.json"), {}) or {}
+        for kx in ("t_reached", "k", "ledger_total", "lock_counts", "v3cnt"):
+            if eU.get(kx) != eR.get(kx):
+                bad.append("end %s differs" % kx)
+        lU, lR = os.path.join(dU, "seg_00", "last.npy"), os.path.join(dI, "seg_01", "last.npy")
+        if not (os.path.isfile(lU) and os.path.isfile(lR) and same_bits(np.load(lU), np.load(lR))):
+            bad.append("last state not bitwise")
+        wc = rjson(os.path.join(dI, "seg_01", "resume_cmp.json"))
+        c["witness"] = wc
+        if G10_PAST[r] >= 2 and not (wc and wc.get("bitwise")):
+            bad.append("witness at k + 2 not bitwise")
+        c["ok"] = not bad
+        ok &= c["ok"]
+        res["cells"][nm] = c
+        # record-only probe: old-style (start ramp) resume vs uninterrupted
+        pz = dict(arm_label=arm_lbl(arm), rung=r, rc=rc2.get("O_" + nm), resume_t=st1.get("t0"))
+        wp = os.path.join(dU, "norm_w.npy")
+        for tt in (G10_TRES + G10_CKDT, G10_TRES + 2 * G10_CKDT):
+            fu, fo = os.path.join(dU, "g10_t%.4f.npy" % tt), os.path.join(dO, "g10_t%.4f.npy" % tt)
+            if os.path.isfile(fu) and os.path.isfile(fo) and os.path.isfile(wp):
+                cm = compare(np.load(fo), np.load(fu), np.load(wp))
+                pz["t%.2f" % tt] = dict(wnorm_rel=cm["wnorm_rel"], rel_l2_flow=cm["rel_l2_flow"], bitwise=cm["bitwise"],
+                                        rel_l2_rho_dye=cm.get("rel_l2_rho_dye"))
+        sU = [x for x in _g10_rows(dU, "seg_00", "steps.jsonl", "k", k0)]
+        sO = rjson(os.path.join(dO, "seg_01", "start.json"), {}) or {}
+        pO = os.path.join(dO, "seg_01", "steps.jsonl")
+        rO = B.read_jsonl([pO]) if os.path.isfile(pO) else []
+        if sU and rO:
+            fU = sum(HR.f_all(x.get("ledger")) for x in sU)
+            fO = sum(HR.f_all(x.get("ledger")) for x in rO)
+            nU = len(sU)
+            pz.update(steps=nU, f_per_step_uninterrupted=fU / nU, f_per_step_old_resume=fO / nU,
+                      d_f_per_step=(fO - fU) / nU, old_resume_mode=sO.get("resume_mode"),
+                      passes_uninterrupted=sum(int(x.get("n_passes") or 0) for x in sU),
+                      passes_old_resume=sum(int(x.get("n_passes") or 0) for x in rO))
+        res["probe"][nm] = pz
+    res["wall_s"] = time.time() - t0
+    res["ok"] = bool(ok)
+    wjson(os.path.join(a.out, "gate", "g10.json"), res)
+    # scratch cap (coordinator 17 Dec): the gate's checkpoint slots are test artefacts; dropped once the verdict is
+    # written (logs, per-step hashes, last states and the probe states stay)
+    freed = 0
+    for x in glob.glob(os.path.join(g, "*", "runs", CID, "*", "ckpt_*")):
+        freed += os.path.getsize(x)
+        os.remove(x)
+    res["gate_ckpt_slots_removed_gb"] = freed / 1e9
+    wjson(os.path.join(a.out, "gate", "g10.json"), res)
+    print(json.dumps(dict(ok=ok, cells={k_: v["ok"] for k_, v in res["cells"].items()}, wall_s=res["wall_s"])))
+    return 0 if ok else 3
+
+
 # ------------------------------------------------------------------------------------------------ pool
 def tasks_of():
     """HM_TASKS = "HL:0,1;RX:4" (smoke) or default: every arm x every rung, minus RL rungs 0-3 when HM_HERM_REUSE=lab;
@@ -741,12 +988,50 @@ def pool(a):
         raise SystemExit("hm_kh2d: gate not ok")
     os.makedirs(os.path.join(a.out, "log"), exist_ok=True)
     tasks = tasks_of()
-    todo = [x for x in tasks if not os.path.isfile(os.path.join(tdir(a.out, *x), "end.json"))
+    # checkpoint footprint (scratch cap, coordinator 17 Dec): per run 2 slots (latest + previous, overwritten in place)
+    # of u + q (7 x 256 x 512 x 5 float64) + the scheme state (size measured by G10), + the t = 1 branch; <= 40 GB
+    g10 = rjson(os.path.join(a.out, "gate", "g10.json"), {}) or {}
+    st_mb = max([float(c.get("state_mb") or 0.0) for c in (g10.get("cells") or {}).values()] or [0.0])
+    uq_mb = 7 * 256 * 512 * 5 * 8 / 1e6 * N_SCALE ** 2
+    n_runs = len(tasks) + (len(PROBE_TASKS) if not os.environ.get("HM_TASKS") else 0)
+    proj = n_runs * (2 * (st_mb + uq_mb) + uq_mb) / 1e3
+    now = sum(os.path.getsize(x) for x in glob.glob(os.path.join(a.out, "runs", "*", "*", "ckpt*"))
+              + glob.glob(os.path.join(a.out, "runs", "*", "*", "branch_*"))) / 1e9
+    fp = dict(state_mb=st_mb, uq_mb=uq_mb, runs=n_runs, projected_gb=proj, on_disk_now_gb=now, cap_gb=40.0,
+              ok=bool(st_mb > 0 and proj <= 40.0), utc=time.strftime("%FT%TZ", time.gmtime()))
+    wjson(os.path.join(a.out, "log", "ckpt_footprint.json"), fp)
+    if not fp["ok"]:
+        print("hm_kh2d: checkpoint footprint over the cap or unmeasured: %s" % json.dumps(fp))
+        return 3
+    probes = ([(arm, r, True) for arm, r in PROBE_TASKS if (arm, r) in tasks]
+              if not os.environ.get("HM_TASKS") and os.environ.get("HM_PROBE", "1") != "0" else [])
+    todo = [x for x in [(arm, r, False) for arm, r in tasks] + probes
+            if not os.path.isfile(os.path.join(tdir(a.out, *x), "end.json"))
             and not os.path.isfile(os.path.join(tdir(a.out, *x), "fail.json"))]
+
+    def ready(task):
+        """a probe task starts once its production task kept u + q at t = BRANCH_T (copied in as an old-style
+        checkpoint: the probe's first segment is the start-ramp restart; its own later resumes are exact)"""
+        arm_, r_, pr_ = task
+        if not pr_:
+            return True
+        pd = tdir(a.out, arm_, r_, True)
+        if os.path.isfile(os.path.join(pd, "ckpt.json")):
+            return True
+        bj = rjson(os.path.join(tdir(a.out, arm_, r_), "branch_t%g.json" % BRANCH_T))
+        bp = os.path.join(tdir(a.out, arm_, r_), "branch_t%g.npy" % BRANCH_T)
+        if not bj or not os.path.isfile(bp) or sha_file(bp) != bj["sha256"]:
+            return False
+        os.makedirs(pd, exist_ok=True)
+        U = np.load(bp)
+        np.save(os.path.join(pd, "ckpt.npy"), U)
+        wjson(os.path.join(pd, "ckpt.json"), dict(t=bj["t"], k=bj["k"], sha256=sha_file(os.path.join(pd, "ckpt.npy")),
+                                                  npy="ckpt.npy", seg="branch", full=None, branch=bj))
+        return True
     card = B.card_gb()
     fr = min(CARD_FRAC, SHARE_GB / card)
     nmax = max(1, min(NPROC_MAX, int(CARD_FRAC / fr + 1e-9)))
-    wjson(os.path.join(a.out, "log", "plan.json"), dict(tasks=tasks, todo=todo, card_gb=card, share_gb=SHARE_GB, frac=fr,
+    wjson(os.path.join(a.out, "log", "plan.json"), dict(tasks=tasks, probes=probes, todo=todo, card_gb=card, share_gb=SHARE_GB, frac=fr,
                                                        nproc=nmax, herm_reuse=os.environ.get("HM_HERM_REUSE"),
                                                        utc=time.strftime("%FT%TZ", time.gmtime())))
     running, relaunch, plan = {}, {}, []
@@ -764,6 +1049,7 @@ def pool(a):
             fh.close()
             del running[key]
             d = tdir(a.out, *task)
+
             done = os.path.isfile(os.path.join(d, "end.json"))
             failed = os.path.isfile(os.path.join(d, "fail.json"))
             plog(task=key, rc=rc, done=done, failed=failed)
@@ -779,18 +1065,28 @@ def pool(a):
             for key, (p, fh, task) in running.items():
                 p.wait()
             return 75
-        while todo and len(running) < nmax:
-            task = todo.pop(0)
-            arm, r = task
-            key = "%s%d" % (arm, r)
+        while len(running) < nmax:
+            task = next((x for x in todo if ready(x)), None)
+            if task is None:
+                break
+            todo.remove(task)
+            arm, r, pr = task
+            key = ("PB_" if pr else "") + "%s%d" % (arm, r)
             env = dict(os.environ, XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION="%.3f" % fr,
                        OMP_NUM_THREADS=thr, MKL_NUM_THREADS=thr, OPENBLAS_NUM_THREADS=thr)
+            if pr:
+                env["HM_T_END"] = repr(PROBE_T_END)
             fh = open(os.path.join(a.out, "log", "task_%s.log" % key), "a")
             p = subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "child", "--out", a.out, "--arm", arm,
-                                  "--rung", str(r), "--net", a.net], env=env, stdout=fh, stderr=subprocess.STDOUT)
+                                  "--rung", str(r), "--net", a.net] + (["--probe"] if pr else []), env=env, stdout=fh,
+                                 stderr=subprocess.STDOUT)
             running[key] = (p, fh, task)
             plan.append(dict(task=key, frac=fr, threads=thr, utc=time.strftime("%FT%TZ", time.gmtime())))
             wjson(os.path.join(a.out, "log", "packing.json"), dict(card_gb=card, nproc=nmax, launched=plan))
+        if not running and todo and not any(ready(x) for x in todo):
+            plog(dropped=["%s%d%s" % (x[0], x[1], "_probe" if x[2] else "") for x in todo],
+                 why="nothing running and no task ready (probe branch never written)")
+            todo = []
         time.sleep(10)
     bad = ["%s%d" % x for x in tasks if not os.path.isfile(os.path.join(tdir(a.out, *x), "end.json"))]
     wjson(os.path.join(a.out, "done_pool.json"), dict(ok=not bad, not_finished=bad))
@@ -854,6 +1150,22 @@ def judge_csv(task, out_csv, fname="judge_log.jsonl"):
     return rows
 
 
+def first_inexact(d, src):
+    """t of the first resume that did not continue bit for bit (None: none so far).  This job: resume_inexact.json
+    (old-style checkpoints, probe branch).  Lab HERM runs: every restart (seg_* with t0 > 0) used the start ramp."""
+    if src == "this job":
+        ri = rjson(os.path.join(d, "resume_inexact.json"), []) or []
+        return min([float(x["t"]) for x in ri] or [None]) if ri else None
+    ts = [float((rjson(os.path.join(s_, "start.json"), {}) or {}).get("t0") or 0.0)
+          for s_ in sorted(glob.glob(os.path.join(d, "seg_*")))]
+    ts = [x for x in ts if x > 0.0]
+    return min(ts) if ts else None
+
+
+def flagged(t, t_inexact):
+    return t_inexact is not None and t > t_inexact + 1e-9
+
+
 def post(a):
     out = a.out
     reuse = reuse_mode()
@@ -878,7 +1190,9 @@ def post(a):
         for arm, (d, src) in dirs.items():
             m = rjson(os.path.join(d, "meta.json"), {}) or {}
             row = dict(case=CID, rung=r, arm=arm, arm_label=arm_lbl(arm), exit_rule=exit_lbl(arm), source=src, dir=d,
-                       cfl=m.get("cfl"), dt=m.get("dt"), done=os.path.isfile(os.path.join(d, "end.json")))
+                       cfl=m.get("cfl"), dt=m.get("dt"), done=os.path.isfile(os.path.join(d, "end.json")),
+                       first_inexact_resume_t=first_inexact(d, src))
+            row["saves_flagged"] = [t for t in T_SAVE if flagged(t, row["first_inexact_resume_t"])]
             if w is None and os.path.isfile(os.path.join(d, "norm_w.npy")) and src == "this job":
                 w = np.load(os.path.join(d, "norm_w.npy"))
             try:
@@ -929,15 +1243,47 @@ def post(a):
             pr = dict(case=CID, rung=r, hermes=arm_lbl(x), herm=arm_lbl(y), kind=kind,
                       herm_source=dirs[y][1], population="full field: all 256 x 512 x 5 cells; norm = stop-test weighted "
                                                           "p.norm over the 5 flow fields; rel L2 per field")
+            fx_, fy_ = first_inexact(*dirs[x]), first_inexact(*dirs[y])
             for t in (0.0,) + tuple(T_ERR):
+                pr["t%g_flagged" % t] = flagged(t, fx_) or flagged(t, fy_)
                 pa_, pb_ = os.path.join(dirs[x][0], sname(t)), os.path.join(dirs[y][0], sname(t))
                 if w is not None and os.path.isfile(pa_) and os.path.isfile(pb_):
                     for kk, v in compare(np.load(pa_), np.load(pb_), w).items():
                         pr["t%g_%s" % (t, kk)] = v
             pairs.append(pr)
+    # effect-size probe (record-only): old-style restart at t = BRANCH_T vs the production run, at the next saves
+    probes = []
+    for arm, r in PROBE_TASKS:
+        dP, dR = tdir(out, arm, r, True), tdir(out, arm, r)
+        if not os.path.isdir(dP):
+            continue
+        pz = dict(arm_label=arm_lbl(arm), rung=r, restart_t=BRANCH_T, reference_first_inexact=first_inexact(dR, "this job"))
+        wp = os.path.join(dR, "norm_w.npy")
+        for t in T_ERR:
+            if t > PROBE_T_END + 1e-9:
+                continue
+            fa, fb = os.path.join(dP, sname(t)), os.path.join(dR, sname(t))
+            if os.path.isfile(fa) and os.path.isfile(fb) and os.path.isfile(wp):
+                cm = compare(np.load(fa), np.load(fb), np.load(wp))
+                pz["t%g" % t] = dict(wnorm_rel=cm["wnorm_rel"], rel_l2_flow=cm["rel_l2_flow"], bitwise=cm["bitwise"],
+                                     reference_flagged=flagged(t, pz["reference_first_inexact"]))
+        rows_p = [x for s_ in sorted(glob.glob(os.path.join(dP, "seg_*"))) for x in B.read_jsonl([os.path.join(s_, "steps.jsonl")])
+                  if os.path.isfile(os.path.join(s_, "steps.jsonl"))]
+        rows_r = [x for s_ in sorted(glob.glob(os.path.join(dR, "seg_*"))) for x in B.read_jsonl([os.path.join(s_, "steps.jsonl")])
+                  if os.path.isfile(os.path.join(s_, "steps.jsonl"))]
+        tmax = max([float(x.get("t") or 0) for x in rows_p] or [0.0])
+        sel_r = {int(x["k"]): x for x in rows_r if x.get("row") == "step" and BRANCH_T < float(x["t"]) <= tmax}
+        if sel_r and rows_p:
+            fP = sum(HR.f_all(x.get("ledger")) for x in rows_p)
+            fR = sum(HR.f_all(x.get("ledger")) for x in sel_r.values())
+            pz.update(steps=len(sel_r), f_per_step_reference=fR / len(sel_r), f_per_step_probe=fP / len(sel_r),
+                      d_f_per_step=(fP - fR) / len(sel_r), probe_t_reached=tmax)
+        probes.append(pz)
     os.makedirs(os.path.join(out, "report"), exist_ok=True)
     wjson(os.path.join(out, "report", "kh2d_c0.json"),
-          dict(price_fire_in_f=price, herm_reuse=reuse, norm_w=lab_w, runs=runs, pairs=pairs,
+          dict(price_fire_in_f=price, herm_reuse=reuse, norm_w=lab_w, runs=runs, pairs=pairs, probe=probes,
+               resume_flag_rule="a save is flagged when its time is after the run's first inexact (start-ramp) resume; "
+                                "a pair is flagged when either side is; report clean and flagged pairs apart",
                cost_definition="f + f_fd ledger calls over every seg_*/steps.jsonl, superseded (redone) rows dropped "
                                "(hm_resumes 6810e082), start ramps kept; network fires (nn*) separately",
                error_definition="||u_HERMES(t) - u_HERM(t)|| at the save times, stop-test weighted norm (abs and / "
@@ -957,16 +1303,17 @@ def post(a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("phase", choices=("gate", "child", "pool", "post"))
+    ap.add_argument("phase", choices=("gate", "gate10", "child", "pool", "post"))
     ap.add_argument("--out", required=True)
     ap.add_argument("--arm", choices=tuple(ARMS))
     ap.add_argument("--rung", type=int)
     ap.add_argument("--net")
     ap.add_argument("--sha", default="")
     ap.add_argument("--lab")
+    ap.add_argument("--probe", action="store_true")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    return dict(gate=gate, child=child, pool=pool, post=post)[a.phase](a)
+    return dict(gate=gate, gate10=gate10, child=child, pool=pool, post=post)[a.phase](a)
 
 
 if __name__ == "__main__":

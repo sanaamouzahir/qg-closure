@@ -14,6 +14,7 @@ echo "== hm START $(date) $(hostname) job ${SLURM_JOB_ID:-none} seg ${SLURM_REST
 : "${RUN:?}" "${HM_TREE:?}" "${S5_CODE_ROOT:?}" "${HH_ROOT:?}" "${HH_COMMIT:?}" "${LAB_ROOT:?}" "${NET:?}" "${NET_SHA:?}" "${HM_HERM_REUSE:?}" "${HM_PHASES:?}"
 K=$S5_CODE_ROOT/experiments/S5_3d/hermes_c0_20261210
 [ -n "${HM_SMOKE:-}" ] || unset HM_TEST_NSCALE HM_TEST_TEND HM_G1_NSCALE HM_TASKS HM_G_STEPS
+unset HM_TEST_CKPT_DT HM_TEST_STOP_AT_K HM_TEST_G10_DUMP HM_TEST_RESUME_OLD HM_T_END
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
 mkdir -p $RUN/log $RUN/gate
 CH=""
@@ -30,6 +31,14 @@ trap 'stop_requeue TERM' TERM
 [ "$(head -1 $S5_CODE_ROOT/COMMIT.txt)" = "commit $HM_TREE" ] || { echo "== STOP: tree != HM_TREE"; exit 2; }
 [ "$(cat $HH_ROOT/COMMIT.txt)" = "$HH_COMMIT" ] || { echo "== STOP: herm_hermes checkout != HH_COMMIT"; exit 2; }
 [ "$(sha256sum $NET | cut -c1-64)" = "$NET_SHA" ] || { echo "== STOP: network sha"; exit 2; }
+# re-pin (17 Dec exact-resume swap): HM_REPIN=<the commit RUN is pinned to> moves RUN to this tree; the old pin file
+# is kept as PINS_<old8>.txt and the move is logged in PINS_HISTORY.txt
+if [ -n "${HM_REPIN:-}" ] && [ -f $RUN/PINS.txt ] && grep -q "^HM_TREE $HM_REPIN$" $RUN/PINS.txt \
+   && ! grep -q "^HM_TREE $HM_TREE$" $RUN/PINS.txt; then
+  cp -p $RUN/PINS.txt $RUN/PINS_${HM_REPIN:0:8}.txt
+  echo "$(date) job ${SLURM_JOB_ID:-x} repin HM_TREE $HM_REPIN -> $HM_TREE" >> $RUN/PINS_HISTORY.txt
+  sed -i "s/^HM_TREE $HM_REPIN$/HM_TREE $HM_TREE/" $RUN/PINS.txt
+fi
 if [ ! -f $RUN/PINS.txt ]; then
   printf "HM_TREE %s\nHH_COMMIT %s\nLAB_ROOT %s\nNET %s %s\nHM_HERM_REUSE %s\n" $HM_TREE $HH_COMMIT $LAB_ROOT $NET $NET_SHA \
     $HM_HERM_REUSE > $RUN/PINS.txt
@@ -60,8 +69,15 @@ if ! gok; then
   step gate $PY -B $J gate --out $RUN --lab $LAB_ROOT --net $NET --sha $NET_SHA
   gok || { echo "== STOP: gate failed ($RUN/gate/gate.json)"; kill $MONP; exit 3; }
 fi
+# G10 exact resume (once per RUN on this tree; rc 3 = STOP, no fallback)
+g10ok() { [ -f $RUN/gate/g10.json ] && grep -q '"ok": true' <(tail -3 $RUN/gate/g10.json) && grep -q "\"lab_tree\": \"$HM_TREE\"" $RUN/gate/g10.json; }
+if ! g10ok; then
+  step gate10 $PY -B $J gate10 --out $RUN --net $NET
+  g10ok || { echo "== STOP: G10 exact resume failed ($RUN/gate/g10.json)"; kill $MONP; exit 3; }
+fi
 if [ "$HM_PHASES" = gate ]; then kill $MONP; echo "== hm END (gate only) $(date)"; exit 0; fi
 step pool $PY -B $J pool --out $RUN --net $NET; rc=$?
+[ $rc = 3 ] && { echo "== STOP: checkpoint footprint check ($RUN/log/ckpt_footprint.json)"; kill $MONP; exit 3; }
 [ $rc = 75 ] && stop_requeue "the pool stopped on TERM"
 JAX_PLATFORMS=cpu step post $PY -B $J post --out $RUN; prc=$?
 kill $MONP 2>/dev/null
