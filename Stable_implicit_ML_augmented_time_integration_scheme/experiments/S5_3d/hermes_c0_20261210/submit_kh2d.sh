@@ -2,7 +2,8 @@
 # submit_kh2d.sh smoke|main lab|run -- submit hm_kh2d.slurm (ORCD login node; sbatch only, no compute).
 #   smoke: "Step probe", H200 preemptable, 2:00, gate (G1 also on the 8f8838b7 tree) + 8 tasks (4 arms x rungs 0 and 4) to
 #          t 0.012, post.  main: "HERMES 2-D test", H200 preemptable, 12 h self-requeued segments, all C0 tasks.
-# 3rd argument: preemptable (default, H200) | l40s (mit_normal_gpu, smoke only: -c 16, 96G, 2:30, no requeue).
+# 3rd argument: preemptable (default, H200) | l40s (mit_normal_gpu, 1 L40S, -c 16, 96G; smoke 2:30 no requeue; main 5:50
+# self-requeued segments into RUN run_l40s_1).
 # Refuses when the preemptable cap (<= 2 jobs of sanaamz incl. pending) is reached.
 set -u
 MODE=${1:?smoke|main}; REUSE=${2:?lab|run}; PART=${3:-preemptable}
@@ -23,13 +24,14 @@ if [ "$PART" = preemptable ]; then
   [ "$n" -lt 2 ] || { echo "== REFUSED: $n preemptable jobs already (cap 2)"; squeue -u sanaamz -p mit_preemptable; exit 3; }
   SB="-p mit_preemptable --gres=gpu:h200:1 -c 32 --mem=160G"
 else
-  # mit_normal_gpu: <= 3 jobs, QOS 2 GPUs / 32 CPUs; smoke only (L40S FP64, no requeue)
-  [ "$MODE" = smoke ] || { echo "== REFUSED: the L40S partition is for the smoke only"; exit 2; }
+  # mit_normal_gpu: <= 3 jobs, QOS 2 GPUs / 32 CPUs; smoke (no requeue) or main (MaxTime 6:00 -> 5:50 self-requeued
+  # segments; 46 GB card at the 12 GB share = 3 processes, 5 threads each)
   n=$(squeue -u sanaamz -h -p mit_normal_gpu | wc -l)
   g=$(squeue -u sanaamz -h -p mit_normal_gpu -o "%b" | grep -c gpu)
   c=$(squeue -u sanaamz -h -p mit_normal_gpu -o "%C" | awk '{s+=$1} END {print s+0}')
   [ "$n" -lt 3 ] && [ "$g" -lt 2 ] && [ $((c + 16)) -le 32 ] || { echo "== REFUSED: mit_normal_gpu cap (jobs $n gpus $g cpus $c)"; exit 3; }
-  SB="-p mit_normal_gpu --gres=gpu:l40s:1 -c 16 --mem=96G --no-requeue"
+  SB="-p mit_normal_gpu --gres=gpu:l40s:1 -c 16 --mem=96G"
+  [ "$MODE" = smoke ] && SB="$SB --no-requeue"
 fi
 K=$S5_CODE_ROOT/experiments/S5_3d/hermes_c0_20261210
 EXC=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node4200,node4204,node1600,node3205,node3505,node3512,node2433
@@ -39,8 +41,9 @@ if [ "$MODE" = smoke ]; then
   NAME="Step probe"; TIME=02:00:00; [ "$PART" = l40s ] && TIME=02:30:00
 else
   export RUN=$SC/hermes_kh2d_test/run_1
+  [ "$PART" = l40s ] && export RUN=$SC/hermes_kh2d_test/run_l40s_1
   unset HM_SMOKE HM_TEST_TEND HM_G_STEPS HM_TASKS HM_G1_ROOTS
-  NAME="HERMES 2-D test"; TIME=12:00:00
+  NAME="HERMES 2-D test"; TIME=12:00:00; [ "$PART" = l40s ] && TIME=05:50:00
 fi
 [ -e $RUN ] && [ "$MODE" = smoke ] && { echo "== REFUSED: $RUN exists"; exit 2; }
 mkdir -p $RUN/log
