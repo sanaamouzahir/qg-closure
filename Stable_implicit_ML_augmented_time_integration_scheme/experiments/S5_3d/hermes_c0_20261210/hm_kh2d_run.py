@@ -10,6 +10,9 @@ ADDITIVE beside hm_c0_run.py (efa0e09b; not edited; its helpers are imported).  
           Logging ON: jax_nd/hermes_judge.bind(SW_DEFAULT) = the same loop line for line + record-only pass rows
           (cos, |c_k|, rho_k, rejection reason + k, would-be exit decision); default switches = the lock bit for bit.
   HERM    cli.make_scheme("herm_nd", ...) = HERMND g10p + lock6 (the HERM-locked of the campaign; G1 lab = repo).
+          Logging ON: HookLog on the pass_hook (|d_k|, <d_k, d_(k-1)>, |d_k - d_(k-1)| raw uncharged stop-test inner
+          product, cos; rejection reason + k).  Noexit arms (both schemes): the would-be exit decision, evaluated with
+          its action disabled by the pure lock.exit_decide (HookLog eval).
 Arms (every output labels the exit rule ON / OFF):
   HL  HERMES-locked   exit rule ON  (flags lock6)
   RL  HERM-locked     exit rule ON  (flags lock6)
@@ -24,7 +27,8 @@ Phases:
          (565 params, n2w12, file sha); G4 price of one fire in f (timed alone); G5 the exit flag reaches the scheme in
          every arm (flags, describe, r4_exit_installed, the judge loop installed on HERMES arms); G6 exit OFF == ON bitwise
          (HERMES and HERM) over the stretch where the ON run's exit rule never acted; G7 logging ON == logging OFF
-         (HERMES-locked) bitwise (states, passes, ledger, lock counts); G8 rung builder: the rung-0..3 copy = PA.build
+         bitwise, HERMES-locked (judge rows) and HERM-locked (HookLog pass rows): states, passes, ledger, lock counts,
+         v3 counters, exit log; G9 the noexit arms' would-be exit evaluator (HookLog eval) is inert, same checks; G8 rung builder: the rung-0..3 copy = PA.build
          (dt, cfl, n_out) and rung 4 dt = 4.975e-4.
   child  one (arm, rung) run t 0 -> T_END, resumable (hm_c0's checkpoint / witness / dye code)
   pool   every unfinished task packed on one GPU (fixed share per process), crashed tasks relaunched (<= 2 per segment)
@@ -147,23 +151,103 @@ def flags_of(arm):
     return fl
 
 
-def make_integ(case, arm, net, log=True):
-    """net: weights path, or 'zero' (HERMES with the zero corrector, G2 only).  log: HERMES pass logging ON (bind
-    SW_DEFAULT around the construction; hermes_hook looks install_lock up at construction time)"""
+class HookLog:
+    """record-only logger on the scheme's pass_hook (rhem3 / hermes_lock emit begin / pass / end events; the hook's
+    return value is not read by the loops).  Two parts, each switchable:
+      cos   (HERM arms; HERMES arms have the judge rows): per pass |d_k| (the event's stop-test norm value), <d_k, d_(k-1)>
+            and |d_k - d_(k-1)| in the RAW uncharged stop-test inner product (sch.p._p, as the judge rows), cos; d_(k-1)
+            = the previous pass's plain d of the same attempt (full or piece); one row per rejected attempt (reason, k =
+            the last pass that reached the hook).
+      eval  (noexit arms): the would-be budget-exit decision with its action disabled, from the PURE jax_nd/lock.exit_decide
+            on the same arguments the locked loops pass (full members only, as install_exit_rule): a plain (HERM kind)
+            pass with its own decision (act, test) and (nd, q); a corrected / after pass that continues with (nD, q_rule).
+            floor = o['newton_tol'], e_ref = sch._v3_eref at the attempt's h, theta = sch.theta, budget = lock.BUDGET.
+    Lists sch.hook_log / sch.hook_rejects / sch.exit_eval (cleared in place by the writer)."""
+
+    def __init__(self, sch, cos, ev):
+        from herm_hermes.schemes.herm.jax_nd import lock as JL
+        self.JL, self.sch, self.cos, self.ev = JL, sch, bool(cos), bool(ev)
+        self.raw = getattr(sch.p, "_p", sch.p)
+        self.inner = sch.pass_hook
+        self.st = dict(att=0, kind=None, d_prev=None, nd_prev=None, k_last=None, e_ref=None)
+        sch.hook_log, sch.hook_rejects, sch.exit_eval = [], [], []
+        sch.hook_logger = self
+        sch.pass_hook = self
+
+    def __call__(self, ev):
+        try:
+            self._note(ev)
+        except Exception as ex:  # noqa: BLE001  (record-only: never alters the run)
+            self.sch.hook_log.append(dict(log_error="%s: %s" % (type(ex).__name__, str(ex)[:200])))
+        return self.inner(ev) if self.inner is not None else None
+
+    def _note(self, ev):
+        e, kind, st, sch = ev.get("ev"), ev.get("kind"), self.st, self.sch
+        if e == "begin":
+            st.update(att=st["att"] + 1, kind=kind, d_prev=None, nd_prev=None, k_last=None,
+                      e_ref=(sch._v3_eref.get(float(ev["h"])) if kind == "full" and "h" in ev else None))
+            return
+        if e == "end":
+            if not ev.get("ok") and self.cos:
+                sch.hook_rejects.append(dict(att=st["att"], kind=kind, k=st["k_last"], reason=str(ev.get("reason"))))
+            return
+        if e != "pass":
+            return
+        k, d, nd = int(ev["k"]), ev.get("d"), ev.get("nd")
+        st["k_last"] = k
+        if self.cos:
+            r = dict(att=st["att"], piece=(kind == "piece"), k=k, nd=(None if nd is None else float(nd)),
+                     nd_prev=st["nd_prev"], dot=None, ndiff=None, cos=None, q=(None if ev.get("q") is None else float(ev["q"])),
+                     act=ev.get("act"), test=ev.get("test"), lock=ev.get("lock"))
+            if d is not None and st["d_prev"] is not None:
+                r["ndiff"] = float(self.raw.norm(d - st["d_prev"]))
+                r["dot"] = float(self.raw.dot(d, st["d_prev"]))
+                den = (r["nd"] or 0.0) * (st["nd_prev"] or 0.0)
+                r["cos"] = r["dot"] / den if den > 0.0 else None
+            sch.hook_log.append(r)
+            st.update(d_prev=d, nd_prev=r["nd"])
+        if self.ev and kind == "full":
+            lock = ev.get("lock")
+            act, test = ev.get("act"), ev.get("test")
+            if lock in (None, "HERM", "herm"):
+                res, ndx, q = ((act, test) if act is not None else (None, None)), ev.get("nd"), ev.get("q")
+            elif act is None:
+                res, ndx, q = (None, None), ev.get("nD"), ev.get("q")
+            else:
+                return
+            if ndx is None:
+                return
+            _, info = self.JL.exit_decide(res, k, float(ndx), float(ev["nu"]), q, float(sch.o["newton_tol"]), st["e_ref"],
+                                          float(sch.theta), self.JL.BUDGET)
+            if info is not None:
+                sch.exit_eval.append(dict(info, att=st["att"], lock=lock, would_reject=bool(info["acted"]), acted=False,
+                                          note="evaluated with the action disabled (noexit arm)"))
+
+
+def make_integ(case, arm, net, log=True, ev=None):
+    """net: weights path, or 'zero' (HERMES with the zero corrector, G2 only).  log: pass logging ON (HERMES: bind
+    SW_DEFAULT around the construction; HERM: HookLog cos part).  ev: the would-be exit evaluator (default: on for the
+    noexit arms when log is on)"""
     root = B.hh_paths()
     from herm_hermes import cli
     cfg = os.path.join(root, "configs")
     opts = dict(flags=flags_of(arm))
+    ev = (log and not ARMS[arm]["exit"]) if ev is None else bool(ev)
     if ARMS[arm]["scheme"] == "herm":
-        return cli.make_scheme("herm_nd", case, cfg, options=opts)[0]
-    from herm_hermes.core import judge_rules as JR
-    from herm_hermes.schemes.herm.jax_nd import hermes_judge as HJ
-    restore = HJ.bind(JR.SW_DEFAULT) if log else None
-    try:
-        return cli.make_scheme("hermes", case, cfg, corrector_params=(None if net == "zero" else net), options=opts)[0]
-    finally:
-        if restore is not None:
-            restore()
+        integ = cli.make_scheme("herm_nd", case, cfg, options=opts)[0]
+    else:
+        from herm_hermes.core import judge_rules as JR
+        from herm_hermes.schemes.herm.jax_nd import hermes_judge as HJ
+        restore = HJ.bind(JR.SW_DEFAULT) if log else None
+        try:
+            integ = cli.make_scheme("hermes", case, cfg, corrector_params=(None if net == "zero" else net), options=opts)[0]
+        finally:
+            if restore is not None:
+                restore()
+    cos = log and ARMS[arm]["scheme"] == "herm"
+    if cos or ev:
+        HookLog(integ._sch, cos, ev)
+    return integ
 
 
 def verify_scheme(integ, arm, log=True):
@@ -177,7 +261,9 @@ def verify_scheme(integ, arm, log=True):
                r4_exit_act=bool(getattr(sch, "r4_exit_act", False)), exit_budget=desc.get("exit_budget"),
                rule_version=desc.get("rule_version"), hermes_lock=type(getattr(sch, "hermes_lock", None)).__name__,
                judge_switches=getattr(sch, "judge_switches", None), has_judge_log=hasattr(sch, "judge_log"),
-               passes_v3=getattr(getattr(sch, "_passes_v3", None), "__qualname__", None))
+               passes_v3=getattr(getattr(sch, "_passes_v3", None), "__qualname__", None),
+               hook_cos=getattr(getattr(sch, "hook_logger", None), "cos", False),
+               hook_exit_eval=getattr(getattr(sch, "hook_logger", None), "ev", False))
     bad = []
     if got["flags"].get("exit_rule") is not want:
         bad.append("hl_flags exit_rule %r" % got["flags"].get("exit_rule"))
@@ -199,6 +285,10 @@ def verify_scheme(integ, arm, log=True):
     else:
         if got["hermes_lock"] != "NoneType":
             bad.append("HERM arm carries a hermes_lock")
+        if got["hook_cos"] is not bool(log):
+            bad.append("HERM pass logger %r with log %r" % (got["hook_cos"], log))
+    if got["hook_exit_eval"] is not bool(log and not want):
+        bad.append("exit evaluator %r (want %r)" % (got["hook_exit_eval"], bool(log and not want)))
     got.update(ok=not bad, bad=bad, arm=arm, label=arm_lbl(arm))
     return got
 
@@ -280,6 +370,10 @@ def child(a):
     fp = open(os.path.join(seg, "passes.jsonl"), "w", buffering=1)
     fj = open(os.path.join(seg, "judge_log.jsonl"), "w", buffering=1) if net else None
     fr = open(os.path.join(seg, "judge_rejects.jsonl"), "w", buffering=1) if net else None
+    hk = getattr(sch, "hook_logger", None)
+    fhl = open(os.path.join(seg, "herm_pass_log.jsonl"), "w", buffering=1) if (hk is not None and hk.cos) else None
+    fhr = open(os.path.join(seg, "herm_rejects.jsonl"), "w", buffering=1) if (hk is not None and hk.cos) else None
+    fev = open(os.path.join(seg, "exit_eval.jsonl"), "w", buffering=1) if (hk is not None and hk.ev) else None
     fx = open(os.path.join(seg, "exit_log.jsonl"), "w", buffering=1)
     f_of = case.problem.f
     box = dict(u=u, f=f_of(u, t), t=t, nx=len(getattr(sch, "r4_log", [])))
@@ -325,6 +419,13 @@ def child(a):
             for r in sch.judge_rejects:
                 fr.write(json.dumps(dict(r, step_k=kk, t_step=t_step, arm_label=arm_lbl(arm)), default=str) + "\n")
             del sch.judge_rejects[:]
+        for fh_, lst in ((fhl, getattr(sch, "hook_log", None)), (fhr, getattr(sch, "hook_rejects", None)),
+                         (fev, getattr(sch, "exit_eval", None))):
+            if fh_ is not None and lst is not None:
+                for r in lst:
+                    fh_.write(json.dumps(dict(r, step_k=kk, t_step=t_step, arm=arm, arm_label=arm_lbl(arm)), default=str)
+                              + "\n")
+                del lst[:]
         lg = getattr(sch, "r4_log", None)
         if lg is not None and len(lg) > box["nx"]:
             for r in lg[box["nx"]:]:
@@ -382,7 +483,7 @@ def child(a):
             flush_logs(k, t)
         except Exception:  # noqa: BLE001
             pass
-    for fh in (fs, fp, fj, fr, fx):
+    for fh in (fs, fp, fj, fr, fx, fhl, fhr, fev):
         if fh is not None:
             fh.close()
     if os.environ.get("HM_SMOKE"):
@@ -408,7 +509,7 @@ def _march(case, integ, n):
     sch = integ._sch
     dt = float(case.dt)
     u, t, _ = integ.start(case.u0, 0.0, dt)
-    out = dict(u=[to_np(u)], npass=[], dec=[], led=[], acted=[], jl=0)
+    out = dict(u=[to_np(u)], npass=[], dec=[], led=[], acted=[], jl=0, hl=0, xe=0, xe_would=0)
     for _ in range(n):
         u, rec = integ.step(u, t, dt)
         t = rec.t + rec.dt
@@ -421,6 +522,16 @@ def _march(case, integ, n):
             out["jl"] += len(sch.judge_log)
             del sch.judge_log[:]
             del sch.judge_rejects[:]
+        if hasattr(sch, "hook_log"):
+            out["hl"] += len(sch.hook_log)
+            out["xe"] += len(sch.exit_eval)
+            out["xe_would"] += sum(1 for x in sch.exit_eval if x.get("would_reject"))
+            out["hook_errors"] = out.get("hook_errors", 0) + sum(1 for x in sch.hook_log if "log_error" in x)
+            del sch.hook_log[:]
+            del sch.hook_rejects[:]
+            del sch.exit_eval[:]
+    out["v3cnt"] = {k_: int(v) for k_, v in sch.v3cnt.items() if isinstance(v, (int, np.integer))}
+    out["r4_log_len"] = len(getattr(sch, "r4_log", []) or [])
     out["lock"] = dict(getattr(integ, "lock_counts", {}) or {})
     out["ledger_total"] = dict(integ.ledger.counts())
     return out
@@ -510,9 +621,12 @@ def gate(a):
         del integ
     # G2 / G6 / G7: G_STEPS steps of rung 0, each run in its own scheme instance
     runs = {}
-    for name, arm, net, lg in (("RL", "RL", None, True), ("RX", "RX", None, True), ("HL", "HL", a.net, True),
-                               ("HL_nolog", "HL", a.net, False), ("HX", "HX", a.net, True), ("ZL", "HL", "zero", True)):
-        integ = make_integ(c0, arm, net, log=lg)
+    for name, arm, net, lg, ev in (("RL", "RL", None, True, None), ("RL_nolog", "RL", None, False, False),
+                                   ("RX", "RX", None, True, None), ("RX_nolog", "RX", None, False, False),
+                                   ("HL", "HL", a.net, True, None), ("HL_nolog", "HL", a.net, False, False),
+                                   ("HX", "HX", a.net, True, None), ("HX_noeval", "HX", a.net, True, False),
+                                   ("ZL", "HL", "zero", True, None)):
+        integ = make_integ(c0, arm, net, log=lg, ev=ev)
         w0 = time.time()
         try:
             runs[name] = _march(c0, integ, G_STEPS)
@@ -522,7 +636,7 @@ def gate(a):
         del integ
     fails = {k: v["fail"] for k, v in runs.items() if "fail" in v}
     if fails:
-        res["G2"] = res["G6"] = res["G7"] = dict(ok=False, why=fails)
+        res["G2"] = res["G6"] = res["G7"] = res["G9"] = dict(ok=False, why=fails)
         ok = False
     else:
         bad = _same_runs(runs["RL"], runs["ZL"], G_STEPS)
@@ -544,13 +658,26 @@ def gate(a):
                                          passes_compared=sum(runs[on]["npass"][:upto]))
         res["G6"] = dict(g6, ok=all(v["ok"] for v in g6.values()))
         ok &= res["G6"]["ok"]
-        bd = _same_runs(runs["HL"], runs["HL_nolog"], G_STEPS)
-        same_lock = runs["HL"]["lock"] == runs["HL_nolog"]["lock"]
-        same_led = runs["HL"]["ledger_total"] == runs["HL_nolog"]["ledger_total"]
-        res["G7"] = dict(ok=(not bd) and same_lock and same_led and runs["HL"]["jl"] > 0, bad=bd, lock_equal=same_lock,
-                         ledger_equal=same_led, judge_rows=runs["HL"]["jl"], fires=runs["HL"]["lock"].get("fires"),
-                         passes=sum(runs["HL"]["npass"]))
+        def inert(x, y, rows_key):
+            bd = _same_runs(runs[x], runs[y], G_STEPS)
+            eq = dict(lock_equal=runs[x]["lock"] == runs[y]["lock"],
+                      ledger_equal=runs[x]["ledger_total"] == runs[y]["ledger_total"],
+                      v3cnt_equal=runs[x]["v3cnt"] == runs[y]["v3cnt"],
+                      r4_log_equal=runs[x]["r4_log_len"] == runs[y]["r4_log_len"])
+            rows = runs[x][rows_key]
+            return dict(eq, ok=(not bd) and all(eq.values()) and rows > 0 and not runs[x].get("hook_errors"), bad=bd,
+                        rows=rows, hook_errors=runs[x].get("hook_errors", 0), fires=runs[x]["lock"].get("fires"),
+                        passes=sum(runs[x]["npass"]))
+        # G7 logging ON == OFF: HERMES (judge rows) and HERM (hook pass rows)
+        g7 = dict(HERMES_locked=inert("HL", "HL_nolog", "jl"), HERM_locked=inert("RL", "RL_nolog", "hl"))
+        res["G7"] = dict(g7, ok=all(v["ok"] for v in g7.values()))
         ok &= res["G7"]["ok"]
+        # G9 the would-be exit evaluator of the noexit arms is inert (counters incl. exit counters, r4 log)
+        g9 = dict(HERMES_noexit=inert("HX", "HX_noeval", "xe"), HERM_noexit=inert("RX", "RX_nolog", "xe"))
+        for kk, (x, on) in dict(HERMES_noexit=("HX", "HL"), HERM_noexit=("RX", "RL")).items():
+            g9[kk].update(would_reject_rows=runs[x]["xe_would"], on_arm_exit_acts=runs[on]["acted"][-1] if runs[on]["acted"] else 0)
+        res["G9"] = dict(g9, ok=all(v["ok"] for v in g9.values()))
+        ok &= res["G9"]["ok"]
         res["walls_s_per_step_alone"] = {k: v["wall_s"] / G_STEPS for k, v in runs.items()}
     # G4 price of one fire in f, timed alone (hm_c0's G4)
     try:
@@ -700,14 +827,14 @@ def dedup_nn(task):
     return nn
 
 
-def judge_csv(task, out_csv):
+def judge_csv(task, out_csv, fname="judge_log.jsonl"):
     from_cols = None
     rows = 0
     os.makedirs(os.path.dirname(out_csv), exist_ok=True)
     with open(out_csv, "w", newline="") as fo:
         w = None
         for s in sorted(glob.glob(os.path.join(task, "seg_*"))):
-            p = os.path.join(s, "judge_log.jsonl")
+            p = os.path.join(s, fname)
             if not os.path.isfile(p):
                 continue
             for r in B.read_jsonl([p]):
@@ -757,6 +884,13 @@ def post(a):
                                f_plus_f_fd_dedup=dd["f"], steps_check=(dd["steps"] + 3 * (rr["n_resumes"] + 1)))
             except Exception as ex:                             # record-only
                 row["cost_err"] = "%s: %s" % (type(ex).__name__, ex)
+            if src == "this job" and os.path.isdir(d):
+                if ARMS[arm]["scheme"] == "herm":
+                    row["herm_pass_rows"] = judge_csv(d, os.path.join(out, "report", "passlog", "%s_rung%d.csv" % (arm, r)),
+                                                      "herm_pass_log.jsonl")
+                if not ARMS[arm]["exit"]:
+                    row["exit_eval_rows"] = judge_csv(d, os.path.join(out, "report", "exit_eval", "%s_rung%d.csv" % (arm, r)),
+                                                      "exit_eval.jsonl")
             if ARMS[arm]["scheme"] == "hermes" and os.path.isdir(d):
                 row["nn_fires_dedup"] = dedup_nn(d)
                 row["nn_fire_price_in_f"] = price
