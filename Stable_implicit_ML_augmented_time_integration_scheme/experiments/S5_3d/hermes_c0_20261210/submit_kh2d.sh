@@ -1,6 +1,6 @@
 #!/bin/bash
 # submit_kh2d.sh smoke|main lab|run -- submit hm_kh2d.slurm (ORCD login node; sbatch only, no compute).
-#   smoke: "Step probe", H200 preemptable, 1:30, gate (G1 also on the 8f8838b7 tree) + 8 tasks (4 arms x rungs 0 and 4) to
+#   smoke: "Step probe", H200 preemptable, 2:00, gate (G1 also on the 8f8838b7 tree) + 8 tasks (4 arms x rungs 0 and 4) to
 #          t 0.012, post.  main: "HERMES 2-D test", H200 preemptable, 12 h self-requeued segments, all C0 tasks.
 # Refuses when the preemptable cap (<= 2 jobs of sanaamz incl. pending) is reached.
 set -u
@@ -23,7 +23,7 @@ EXC=node3006,node4207,node4203,node4106,node1319,node3509,node3402,node3511,node
 if [ "$MODE" = smoke ]; then
   export RUN=$SC/hermes_kh2d_test/smoke_$(date +%Y%m%d_%H%M) HM_SMOKE=1 HM_TEST_TEND=0.012 HM_G_STEPS=40
   export HM_TASKS="HL:0,4;RL:0,4;HX:0,4;RX:0,4" HM_G1_ROOTS=$HOME/hh_trees/8f8838b7/herm_hermes
-  NAME="Step probe"; TIME=01:30:00
+  NAME="Step probe"; TIME=02:00:00
 else
   export RUN=$SC/hermes_kh2d_test/run_1
   unset HM_SMOKE HM_TEST_TEND HM_G_STEPS HM_TASKS HM_G1_ROOTS
