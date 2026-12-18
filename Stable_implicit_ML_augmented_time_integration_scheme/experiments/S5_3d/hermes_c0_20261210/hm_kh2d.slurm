@@ -14,7 +14,7 @@ echo "== hm START $(date) $(hostname) job ${SLURM_JOB_ID:-none} seg ${SLURM_REST
 : "${RUN:?}" "${HM_TREE:?}" "${S5_CODE_ROOT:?}" "${HH_ROOT:?}" "${HH_COMMIT:?}" "${LAB_ROOT:?}" "${NET:?}" "${NET_SHA:?}" "${HM_HERM_REUSE:?}" "${HM_PHASES:?}"
 K=$S5_CODE_ROOT/experiments/S5_3d/hermes_c0_20261210
 [ -n "${HM_SMOKE:-}" ] || unset HM_TEST_NSCALE HM_TEST_TEND HM_G1_NSCALE HM_TASKS HM_G_STEPS
-unset HM_TEST_CKPT_DT HM_TEST_STOP_AT_K HM_TEST_G10_DUMP HM_TEST_RESUME_OLD HM_T_END
+unset HM_TEST_CKPT_DT HM_TEST_STOP_AT_K HM_TEST_STOP_CKPT_T HM_TEST_STOP_PAST HM_TEST_G10_DUMP HM_TEST_RESUME_OLD HM_T_END
 PY=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python
 mkdir -p $RUN/log $RUN/gate
 CH=""
@@ -69,11 +69,13 @@ if ! gok; then
   step gate $PY -B $J gate --out $RUN --lab $LAB_ROOT --net $NET --sha $NET_SHA
   gok || { echo "== STOP: gate failed ($RUN/gate/gate.json)"; kill $MONP; exit 3; }
 fi
-# G10 exact resume (once per RUN on this tree; rc 3 = STOP, no fallback)
-g10ok() { [ -f $RUN/gate/g10.json ] && grep -q '"ok": true' <(tail -3 $RUN/gate/g10.json) && grep -q "\"lab_tree\": \"$HM_TREE\"" $RUN/gate/g10.json; }
+# L032 machine check (gates mirror production packing, read expected indices from the run); rc 3 = STOP
+JAX_PLATFORMS=cpu step gatelint $PY -B $K/test_kh2d_gates.py || { echo "== STOP: test_kh2d_gates failed"; kill $MONP; exit 3; }
+# G10 exact resume (once per RUN on this tree; rc 3 = STOP, no fallback); v2 file (v1 g10.json kept)
+g10ok() { [ -f $RUN/gate/g10_v2.json ] && $PY -c "import json,sys; g=json.load(open(sys.argv[1])); sys.exit(0 if g.get('ok') is True and g.get('lab_tree') == sys.argv[2] else 1)" $RUN/gate/g10_v2.json $HM_TREE; }
 if ! g10ok; then
   step gate10 $PY -B $J gate10 --out $RUN --net $NET
-  g10ok || { echo "== STOP: G10 exact resume failed ($RUN/gate/g10.json)"; kill $MONP; exit 3; }
+  g10ok || { echo "== STOP: G10 exact resume failed ($RUN/gate/g10_v2.json)"; kill $MONP; exit 3; }
 fi
 if [ "$HM_PHASES" = gate ]; then kill $MONP; echo "== hm END (gate only) $(date)"; exit 0; fi
 step pool $PY -B $J pool --out $RUN --net $NET; rc=$?

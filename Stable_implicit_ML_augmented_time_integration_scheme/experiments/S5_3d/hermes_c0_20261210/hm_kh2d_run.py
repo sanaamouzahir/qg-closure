@@ -67,7 +67,8 @@ T_END = B.T_END
 T_SAVE = B.T_SAVE
 T_ERR = B.T_ERR
 CKPT_DT = float(os.environ.get("HM_TEST_CKPT_DT") or B.CKPT_DT)       # HM_TEST_*: G10 subprocesses only (job unsets)
-STOP_AT_K = int(os.environ.get("HM_TEST_STOP_AT_K") or 0)              # G10: stop (as on TERM) once step k is done
+STOP_CKPT_T = float(os.environ.get("HM_TEST_STOP_CKPT_T") or -1.0)     # G10: stop (as on TERM) STOP_PAST steps after
+STOP_PAST = int(os.environ.get("HM_TEST_STOP_PAST") or 0)               #   the first full checkpoint at t >= STOP_CKPT_T
 G10_DUMP = bool(os.environ.get("HM_TEST_G10_DUMP"))                     # G10: per-step state hashes + grid states
 RESUME_OLD = bool(os.environ.get("HM_TEST_RESUME_OLD"))                 # G10 probe: ignore the saved scheme state
 BRANCH_T = 1.0                                                          # production: u+q kept at t 1 (probe branch)
@@ -77,6 +78,12 @@ G_STEPS = int(os.environ.get("HM_G_STEPS") or 40)
 SHARE_GB = float(os.environ.get("HM_SHARE_GB") or 12.0)                 # GPU memory share per process (HERMES peak ~7 GB)
 NPROC_MAX = int(os.environ.get("HM_NPROC_MAX") or 10)
 CARD_FRAC = 0.90
+
+
+def pack(card_gb):
+    """the production packing: (memory fraction per process, processes per GPU) -- the pool AND every gate use this"""
+    fr = min(CARD_FRAC, SHARE_GB / card_gb)
+    return fr, max(1, min(NPROC_MAX, int(CARD_FRAC / fr + 1e-9)))
 RELAUNCH_MAX = 2
 FIELDS = ("rho", "rho_u", "rho_v", "rho_w", "E", "rho_c", "rho_dye")
 STOP = {"flag": False}
@@ -361,11 +368,21 @@ def child(a):
     full, rmode, inexact = None, "fresh", None
     if ck:
         p = os.path.join(d, ck.get("npy") or "ckpt.npy")
-        if sha_file(p) != ck["sha256"]:
-            raise SystemExit("hm_kh2d: checkpoint sha mismatch")
+        fz = ck.get("full")
+        why_bad = None
+        if not os.path.isfile(p) or sha_file(p) != ck["sha256"]:
+            why_bad = "latest u + q file fails its sha"
+        elif fz and (not os.path.isfile(os.path.join(d, fz["file"])) or ST.sha256(os.path.join(d, fz["file"])) != fz["sha256"]):
+            why_bad = "latest scheme-state file fails its sha"
+        if why_bad is not None:
+            pv = ck.get("prev")
+            pp = os.path.join(d, pv["npy"]) if pv else None
+            if not pv or not os.path.isfile(pp) or sha_file(pp) != pv["sha256"]:
+                raise SystemExit("hm_kh2d: %s and no valid previous slot" % why_bad)
+            ck = dict(pv, full=None, fallback_from=dict(t=ck["t"], k=ck["k"], why=why_bad))
+            p, fz = pp, None
         U = np.load(p)
         u, q, t, k = jnp.asarray(U[:5]), jnp.asarray(U[5:]), float(ck["t"]), int(ck["k"])
-        fz = ck.get("full")
         if fz and not RESUME_OLD:
             # exact resume: the saved scheme state into this fresh integrator; the start ramp is skipped
             ST.restore(integ, ST.load(os.path.join(d, fz["file"]), fz["sha256"]))
@@ -385,6 +402,9 @@ def child(a):
         else:
             rmode = "ramp (inexact)"
             inexact = dict(t=t, k=k, why=("forced (HM_TEST_RESUME_OLD)" if fz else
+                                         ("previous slot (u + q), start ramp: %s at t %s" % (
+                                             ck["fallback_from"]["why"], ck["fallback_from"]["t"]))
+                                         if ck.get("fallback_from") else
                                          "checkpoint without the scheme state (older tree, start ramp, or probe branch)"))
     else:
         u = case.u0
@@ -504,24 +524,32 @@ def child(a):
             fp.write(json.dumps(pr, default=str) + "\n")
 
     def save_ck(uu, tt, kk):
-        """two slots A / B; ckpt.json (atomic) names the slot last written in full.  The scheme state goes in only when
-        uu is the integrator's current state (the start ramp's earlier states get u + q only)"""
+        """u + q in two alternating slots (latest + previous); the scheme state ONLY for the latest, in one file
+        ckpt_state.pkl (tmp + fsync + rename, sha in ckpt.json, verified on load; a bad latest falls back to the
+        previous slot's u + q with the start ramp, flagged).  The state goes in only when uu is the integrator's current
+        state (the start ramp's earlier states get u + q only)"""
         U = np.concatenate([to_np(uu), to_np(q)])
-        slot = "B" if (rjson(os.path.join(d, "ckpt.json"), {}) or {}).get("slot") == "A" else "A"
+        old = rjson(os.path.join(d, "ckpt.json"), {}) or {}
+        slot = "B" if old.get("slot") == "A" else "A"
         p = os.path.join(d, "ckpt_%s.npy" % slot)
         with open(p + ".tmp", "wb") as fh:
             np.save(fh, U)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(p + ".tmp", p)
+        prev = (dict(t=old["t"], k=old["k"], t_loop=old.get("t_loop"), npy=old["npy"], sha256=old["sha256"])
+                if old.get("npy") and old.get("slot") in ("A", "B") else None)
         js = dict(t=tt, k=kk, t_loop=float(t), sha256=sha_file(p), npy=os.path.basename(p), slot=slot,
-                  seg=os.path.basename(seg), full=None)
+                  seg=os.path.basename(seg), full=None, prev=prev)
         S_ = integ._S
         if S_ is not None and uu is S_["u"] and float(S_["t"]) == tt:
             tree, rp = ST.capture(integ)
-            pf = os.path.join(d, "ckpt_%s_state.pkl" % slot)
+            pf = os.path.join(d, "ckpt_state.pkl")
             js["full"] = dict(file=os.path.basename(pf), sha256=ST.dump(pf, tree), fmt=ST.FMT, skipped=rp["skipped"],
-                              L=rp["L"])
+                              L=rp["L"], sizes_mb=rp["sizes_mb"])
+            if STOP_CKPT_T >= 0.0 and tt >= STOP_CKPT_T - 0.5 * dt and "stop_k" not in box:
+                box["stop_k"] = kk + STOP_PAST
+                wjson(os.path.join(seg, "stop.json"), dict(ckpt_k=kk, ckpt_t=tt, stop_k=kk + STOP_PAST))
         wjson(os.path.join(d, "ckpt.json"), js)
 
     def on_grid(tt, grid):
@@ -552,7 +580,7 @@ def child(a):
             log(rec, k, "step")
             flush_logs(k, float(rec.t))
             advance(S["u"], S["f"], float(S["t"]), k)
-            if STOP_AT_K and k >= STOP_AT_K:
+            if "stop_k" in box and k >= box["stop_k"]:
                 STOP["flag"] = True
         status = "term" if STOP["flag"] and t < T_END - 0.5 * dt else "ok"
     except StepFailure as ex:
@@ -796,8 +824,9 @@ def gate(a):
 # ------------------------------------------------------------------------------------------------ G10 exact resume
 G10_TEND, G10_CKDT, G10_TRES = 0.04, 0.01, 0.02          # run to 0.04, rolling checkpoint every 0.01, resume from 0.02
 G10_RUNGS = (0, 4)
-G10_PAST = {0: 0, 4: 5}                                   # stop AT the save (rung 0) / 5 steps past it (rung 4)
-G10_NPAR = int(os.environ.get("HM_G10_NPAR") or 8)
+G10_PAST = {0: 0, 4: 5}                                   # stop AT the 0.02 checkpoint (rung 0) / 5 steps past it (rung 4)
+G10_CORRUPT = ("RL", 4)                                   # the cell whose latest state file is corrupted (fallback case)
+G10_DIR, G10_JSON = "gate10_v2", "g10_v2.json"            # v1 (gate10 / g10.json, 18 Dec) kept untouched
 G10_DROP = ("wall", "seg", "utc")
 
 
@@ -813,33 +842,35 @@ def _g10_rows(task, seg, fname, kkey, kmin):
 
 
 def gate10(a):
-    """G10 exact resume (rc 3 on fail): per arm (4) x rung (0, 4), production grid, the production child code:
+    """G10 exact resume (rc 3 on fail): per arm (4) x rung (0, 4), production grid, the production child code, packed as
+    the pool packs (pack(card): processes per GPU and memory share are the pool's, imported, never a literal):
       U  uninterrupted, t 0 -> 0.04 (rolling checkpoint every 0.01)
-      I  the same run stopped as on TERM after step k_stop (rung 0: AT the 0.02 checkpoint; rung 4: 5 steps past it)
-      R  I resumed from its rolling checkpoint (exact path), -> 0.04 (>= 40 steps after the resume)
+      I  the same run, stopped as on TERM STOP_PAST steps after its first full checkpoint at t >= 0.02 (rung 0: AT it;
+         rung 4: 5 steps past it); the child writes seg_00/stop.json (the checkpoint's own k)
+      R  I resumed (exact path) -> 0.04
       O  (record-only effect-size probe) a copy of I resumed the old way: start ramp from u + q
-    R == U bitwise after the resume point: every state (u and dye, per step hash), step rows (passes, decision,
-    ledger incl. f / f_fd / nn, fires, exit), pass rows, the decision logs (judge rows / HERM pass rows / exit-eval rows /
-    exit log), end totals (ledger, lock counts, v3 counters), the last state; the witness at k + 2 (rung 4) bitwise.
-    O vs U: weighted-norm and rel L2 difference at t 0.03 and 0.04 (the next two checkpoint times), f + f_fd per step."""
+      C  (fallback case, one cell) a copy of I with its latest scheme-state file corrupted: must resume from the previous
+         slot (u + q, start ramp), flagged resume_inexact with the reason, and finish (rc 0)
+    Expected indices are READ from the run (ckpt.json / stop.json / start.json), never computed from dt.
+    R == U bitwise after the resume point: per-step u and dye hashes, step rows (ledger incl. f / f_fd / nn), pass rows,
+    decision logs, end totals, last state; the witness at k + 2 (rung 4) bitwise."""
     import shutil
     import hm_resumes as HR
-    g = os.path.join(a.out, "gate10")
+    g = os.path.join(a.out, G10_DIR)
     os.makedirs(g, exist_ok=True)
     cpus = int(os.environ.get("SLURM_CPUS_PER_TASK") or 8)
-    thr = str(max(1, cpus // G10_NPAR))
     card = B.card_gb()
-    fr = min(CARD_FRAC, 0.95 / G10_NPAR)
+    fr, npar = pack(card)                                  # the pool's production packing
+    thr = str(max(1, cpus // npar))
     base = dict(os.environ, HM_TEST_TEND=repr(G10_TEND), HM_TEST_CKPT_DT=repr(G10_CKDT), HM_TEST_G10_DUMP="1",
                 XLA_PYTHON_CLIENT_PREALLOCATE="false", XLA_PYTHON_CLIENT_MEM_FRACTION="%.3f" % fr,
                 OMP_NUM_THREADS=thr, MKL_NUM_THREADS=thr, OPENBLAS_NUM_THREADS=thr)
-    for k_ in ("HM_TEST_STOP_AT_K", "HM_TEST_RESUME_OLD", "HM_T_END", "HM_TEST_NSCALE", "HM_SMOKE"):
+    for k_ in ("HM_TEST_STOP_CKPT_T", "HM_TEST_STOP_PAST", "HM_TEST_RESUME_OLD", "HM_T_END", "HM_TEST_NSCALE", "HM_SMOKE"):
         base.pop(k_, None)
     cells = [(arm, r) for arm in ARMS for r in G10_RUNGS]
-    kck = {r: int(round(G10_TRES / float(build_case(r).dt))) for r in G10_RUNGS}
 
     def runall(jobs):
-        """jobs: (name, out, arm, rung, env extra); G10_NPAR at a time; returns {name: rc}"""
+        """jobs: (name, out, arm, rung, env extra); npar (= production packing) at a time; returns {name: rc}"""
         todo, run_, rcs = list(jobs), {}, {}
         while todo or run_:
             for nm, (pp, fh) in list(run_.items()):
@@ -847,13 +878,14 @@ def gate10(a):
                     fh.close()
                     rcs[nm] = pp.returncode
                     del run_[nm]
-            while todo and len(run_) < G10_NPAR:
+            while todo and len(run_) < npar:
                 nm, out_, arm_, r_, ex = todo.pop(0)
                 fh = open(os.path.join(g, "child_%s.log" % nm), "a")
                 pp = subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "child", "--out", out_, "--arm", arm_,
                                        "--rung", str(r_), "--net", a.net], env=dict(base, **ex), stdout=fh,
                                       stderr=subprocess.STDOUT)
                 run_[nm] = (pp, fh)
+                assert len(run_) <= pack(card)[1]          # machine check: never more processes than production
             time.sleep(5)
         return rcs
     t0 = time.time()
@@ -861,7 +893,7 @@ def gate10(a):
     for arm, r in cells:
         jobs.append(("U_%s%d" % (arm, r), os.path.join(g, "U"), arm, r, {}))
         jobs.append(("I_%s%d" % (arm, r), os.path.join(g, "I"), arm, r,
-                     dict(HM_TEST_STOP_AT_K=str(kck[r] + G10_PAST[r]))))
+                     dict(HM_TEST_STOP_CKPT_T=repr(G10_TRES), HM_TEST_STOP_PAST=str(G10_PAST[r]))))
     rc1 = runall(jobs)
     jobs = []
     for arm, r in cells:
@@ -870,10 +902,26 @@ def gate10(a):
             shutil.copytree(di, do)
         jobs.append(("R_%s%d" % (arm, r), os.path.join(g, "I"), arm, r, {}))
         jobs.append(("O_%s%d" % (arm, r), os.path.join(g, "O"), arm, r, dict(HM_TEST_RESUME_OLD="1")))
+    ca, cr = G10_CORRUPT
+    di, dc = tdir(os.path.join(g, "I"), ca, cr), tdir(os.path.join(g, "C"), ca, cr)
+    corrupt = dict(cell="%s%d" % (ca, cr))
+    if os.path.isdir(di) and not os.path.isdir(dc):
+        shutil.copytree(di, dc)
+        ckc = rjson(os.path.join(dc, "ckpt.json"), {}) or {}
+        sf = os.path.join(dc, (ckc.get("full") or {}).get("file") or "ckpt_state.pkl")
+        if os.path.isfile(sf):
+            with open(sf, "r+b") as fh:                    # flip one byte in the middle of the latest state file
+                fh.seek(os.path.getsize(sf) // 2)
+                b0 = fh.read(1)
+                fh.seek(-1, 1)
+                fh.write(bytes([b0[0] ^ 0xFF]))
+            corrupt.update(latest_t=ckc.get("t"), latest_k=ckc.get("k"), prev=ckc.get("prev"))
+        jobs.append(("C_%s%d" % (ca, cr), os.path.join(g, "C"), ca, cr, {}))
     rc2 = runall(jobs)
     res = dict(utc=time.strftime("%FT%TZ", time.gmtime()), hh_commit=os.environ.get("HH_COMMIT"),
-               lab_tree=os.environ.get("HM_TREE"), t_end=G10_TEND, ckpt_dt=G10_CKDT, resume_t=G10_TRES, k_ckpt=kck,
-               stop_past_save=G10_PAST, wall_s=None, rc_phase1=rc1, rc_phase2=rc2, cells={}, probe={})
+               lab_tree=os.environ.get("HM_TREE"), t_end=G10_TEND, ckpt_dt=G10_CKDT, resume_t=G10_TRES,
+               stop_past_save=G10_PAST, packing=dict(card_gb=card, frac=fr, processes=npar, threads=thr),
+               wall_s=None, rc_phase1=rc1, rc_phase2=rc2, cells={}, probe={}, corrupt=corrupt)
     ok = True
     for arm, r in cells:
         nm = "%s%d" % (arm, r)
@@ -882,14 +930,14 @@ def gate10(a):
         bad = c["bad"]
         if rc1.get("U_" + nm) != 0 or rc1.get("I_" + nm) != 75 or rc2.get("R_" + nm) != 0:
             bad.append("rc U %s I %s (want 75) R %s" % (rc1.get("U_" + nm), rc1.get("I_" + nm), rc2.get("R_" + nm)))
-        ck = rjson(os.path.join(dI, "ckpt.json"), {}) or {}
+        sj = rjson(os.path.join(dI, "seg_00", "stop.json"), {}) or {}
         st1 = rjson(os.path.join(dI, "seg_01", "start.json"), {}) or {}
         k0 = int(st1.get("k0", -1))
-        c.update(resume_k=k0, resume_t=st1.get("t0"), resume_mode=st1.get("resume_mode"),
-                 state_skipped=((ck.get("full") or {}).get("skipped")), L=(ck.get("full") or {}).get("L"),
-                 state_mb=(os.path.getsize(os.path.join(dI, ck["full"]["file"])) / 1e6 if ck.get("full") else None))
-        if k0 != kck[r] or st1.get("resume_mode") != "exact":
-            bad.append("resume point k %s (want %d) mode %r" % (k0, kck[r], st1.get("resume_mode")))
+        ck_k = sj.get("ckpt_k")
+        # machine check: the resume point is the checkpoint's own k (read from the run, not computed)
+        c.update(resume_k=k0, ckpt_k=ck_k, stop_k=sj.get("stop_k"), resume_t=st1.get("t0"), resume_mode=st1.get("resume_mode"))
+        if ck_k is None or k0 != int(ck_k) or st1.get("resume_mode") != "exact":
+            bad.append("resume point k %s != the checkpoint's k %s, or mode %r" % (k0, ck_k, st1.get("resume_mode")))
         n_after = 0
         for fname, kkey in (("g10_states.jsonl", "k"), ("steps.jsonl", "k"), ("passes.jsonl", "k"),
                             ("judge_log.jsonl", "step_k"), ("judge_rejects.jsonl", "step_k"),
@@ -922,11 +970,16 @@ def gate10(a):
         c["witness"] = wc
         if G10_PAST[r] >= 2 and not (wc and wc.get("bitwise")):
             bad.append("witness at k + 2 not bitwise")
+        cki = rjson(os.path.join(dI, "ckpt.json"), {}) or {}
+        fz = cki.get("full") or {}
+        c.update(state_mb=(os.path.getsize(os.path.join(dI, fz["file"])) / 1e6 if fz and os.path.isfile(os.path.join(dI, fz["file"]))
+                           else None), state_sizes_mb=fz.get("sizes_mb"), state_skipped=fz.get("skipped"), L=fz.get("L"))
         c["ok"] = not bad
         ok &= c["ok"]
         res["cells"][nm] = c
         # record-only probe: old-style (start ramp) resume vs uninterrupted
-        pz = dict(arm_label=arm_lbl(arm), rung=r, rc=rc2.get("O_" + nm), resume_t=st1.get("t0"))
+        pz = dict(arm_label=arm_lbl(arm), rung=r, rc=rc2.get("O_" + nm), resume_t=st1.get("t0"),
+                  valid=(rc1.get("U_" + nm) == 0 and rc2.get("O_" + nm) == 0 and k0 >= 0))
         wp = os.path.join(dU, "norm_w.npy")
         for tt in (G10_TRES + G10_CKDT, G10_TRES + 2 * G10_CKDT):
             fu, fo = os.path.join(dU, "g10_t%.4f.npy" % tt), os.path.join(dO, "g10_t%.4f.npy" % tt)
@@ -934,31 +987,42 @@ def gate10(a):
                 cm = compare(np.load(fo), np.load(fu), np.load(wp))
                 pz["t%.2f" % tt] = dict(wnorm_rel=cm["wnorm_rel"], rel_l2_flow=cm["rel_l2_flow"], bitwise=cm["bitwise"],
                                         rel_l2_rho_dye=cm.get("rel_l2_rho_dye"))
-        sU = [x for x in _g10_rows(dU, "seg_00", "steps.jsonl", "k", k0)]
-        sO = rjson(os.path.join(dO, "seg_01", "start.json"), {}) or {}
+        sU = _g10_rows(dU, "seg_00", "steps.jsonl", "k", k0) if k0 >= 0 else []
         pO = os.path.join(dO, "seg_01", "steps.jsonl")
         rO = B.read_jsonl([pO]) if os.path.isfile(pO) else []
-        if sU and rO:
+        if sU and rO and pz["valid"]:
             fU = sum(HR.f_all(x.get("ledger")) for x in sU)
             fO = sum(HR.f_all(x.get("ledger")) for x in rO)
             nU = len(sU)
             pz.update(steps=nU, f_per_step_uninterrupted=fU / nU, f_per_step_old_resume=fO / nU,
-                      d_f_per_step=(fO - fU) / nU, old_resume_mode=sO.get("resume_mode"),
+                      d_f_per_step=(fO - fU) / nU,
+                      old_resume_mode=(rjson(os.path.join(dO, "seg_01", "start.json"), {}) or {}).get("resume_mode"),
                       passes_uninterrupted=sum(int(x.get("n_passes") or 0) for x in sU),
                       passes_old_resume=sum(int(x.get("n_passes") or 0) for x in rO))
         res["probe"][nm] = pz
+    # the fallback case: corrupted latest state -> previous slot, start ramp, flagged, finished
+    dc = tdir(os.path.join(g, "C"), ca, cr)
+    stc = rjson(os.path.join(dc, "seg_01", "start.json"), {}) or {}
+    ric = rjson(os.path.join(dc, "resume_inexact.json"), []) or []
+    pv = corrupt.get("prev") or {}
+    corrupt.update(rc=rc2.get("C_%s%d" % (ca, cr)), resume_mode=stc.get("resume_mode"), resume_k=stc.get("k0"),
+                   resume_t=stc.get("t0"), flags=ric, end=os.path.isfile(os.path.join(dc, "end.json")))
+    corrupt["ok"] = bool(corrupt["rc"] == 0 and corrupt["end"] and stc.get("resume_mode") == "ramp (inexact)"
+                         and pv and stc.get("k0") == pv.get("k") and ric and "fails its sha" in str(ric[-1].get("why")))
+    ok &= corrupt["ok"]
     res["wall_s"] = time.time() - t0
     res["ok"] = bool(ok)
-    wjson(os.path.join(a.out, "gate", "g10.json"), res)
-    # scratch cap (coordinator 17 Dec): the gate's checkpoint slots are test artefacts; dropped once the verdict is
-    # written (logs, per-step hashes, last states and the probe states stay)
+    wjson(os.path.join(a.out, "gate", G10_JSON), res)
+    # scratch cap: the gate's checkpoint files are test artefacts, dropped once the verdict is written (logs, per-step
+    # hashes, last states and probe states stay)
     freed = 0
     for x in glob.glob(os.path.join(g, "*", "runs", CID, "*", "ckpt_*")):
         freed += os.path.getsize(x)
         os.remove(x)
-    res["gate_ckpt_slots_removed_gb"] = freed / 1e9
-    wjson(os.path.join(a.out, "gate", "g10.json"), res)
-    print(json.dumps(dict(ok=ok, cells={k_: v["ok"] for k_, v in res["cells"].items()}, wall_s=res["wall_s"])))
+    res["gate_ckpt_files_removed_gb"] = freed / 1e9
+    wjson(os.path.join(a.out, "gate", G10_JSON), res)
+    print(json.dumps(dict(ok=ok, cells={k_: v["ok"] for k_, v in res["cells"].items()}, corrupt=corrupt["ok"],
+                          wall_s=res["wall_s"])))
     return 0 if ok else 3
 
 
@@ -988,13 +1052,13 @@ def pool(a):
         raise SystemExit("hm_kh2d: gate not ok")
     os.makedirs(os.path.join(a.out, "log"), exist_ok=True)
     tasks = tasks_of()
-    # checkpoint footprint (scratch cap, coordinator 17 Dec): per run 2 slots (latest + previous, overwritten in place)
-    # of u + q (7 x 256 x 512 x 5 float64) + the scheme state (size measured by G10), + the t = 1 branch; <= 40 GB
-    g10 = rjson(os.path.join(a.out, "gate", "g10.json"), {}) or {}
+    # checkpoint footprint (scratch cap, coordinator 17-18 Dec): per run 2 u + q slots (7 x 256 x 512 x 5 float64) + ONE
+    # scheme state (latest only; size measured by G10) + the t = 1 branch, + one state in flight (tmp); <= 40 GB
+    g10 = rjson(os.path.join(a.out, "gate", G10_JSON), {}) or {}
     st_mb = max([float(c.get("state_mb") or 0.0) for c in (g10.get("cells") or {}).values()] or [0.0])
     uq_mb = 7 * 256 * 512 * 5 * 8 / 1e6 * N_SCALE ** 2
     n_runs = len(tasks) + (len(PROBE_TASKS) if not os.environ.get("HM_TASKS") else 0)
-    proj = n_runs * (2 * (st_mb + uq_mb) + uq_mb) / 1e3
+    proj = (n_runs * (st_mb + 3 * uq_mb) + st_mb) / 1e3
     now = sum(os.path.getsize(x) for x in glob.glob(os.path.join(a.out, "runs", "*", "*", "ckpt*"))
               + glob.glob(os.path.join(a.out, "runs", "*", "*", "branch_*"))) / 1e9
     fp = dict(state_mb=st_mb, uq_mb=uq_mb, runs=n_runs, projected_gb=proj, on_disk_now_gb=now, cap_gb=40.0,
@@ -1029,8 +1093,7 @@ def pool(a):
                                                   npy="ckpt.npy", seg="branch", full=None, branch=bj))
         return True
     card = B.card_gb()
-    fr = min(CARD_FRAC, SHARE_GB / card)
-    nmax = max(1, min(NPROC_MAX, int(CARD_FRAC / fr + 1e-9)))
+    fr, nmax = pack(card)
     wjson(os.path.join(a.out, "log", "plan.json"), dict(tasks=tasks, probes=probes, todo=todo, card_gb=card, share_gb=SHARE_GB, frac=fr,
                                                        nproc=nmax, herm_reuse=os.environ.get("HM_HERM_REUSE"),
                                                        utc=time.strftime("%FT%TZ", time.gmtime())))

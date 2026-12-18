@@ -168,6 +168,37 @@ def _walk(obj, path, seen, skipped, depth):
     return out
 
 
+def _arrays(v, seen, out):
+    """(id, nbytes) of every array reachable in a saved value (each array counted once over the whole tree)"""
+    if id(v) in seen:
+        return
+    seen.add(id(v))
+    if isinstance(v, np.ndarray) or _is_jax(v):
+        out.append(int(getattr(v, "nbytes", 0) or 0))
+    elif isinstance(v, dict):
+        for x in v.values():
+            _arrays(x, seen, out)
+    elif isinstance(v, (list, tuple, set, frozenset)):
+        for x in v:
+            _arrays(x, seen, out)
+    elif hasattr(v, "__dict__") and not isinstance(v, type):
+        for x in vars(v).values():
+            _arrays(x, seen, out)
+
+
+def sizes_mb(tree):
+    """per saved attribute: MB of arrays first reached through it, and their count (top 20)"""
+    seen, rows = set(), []
+    for side in ("integ", "sch"):
+        for k, (kd, tname, v) in tree[side].items():
+            out = []
+            _arrays(v, seen, out)
+            if out:
+                rows.append((side + "." + k, sum(out) / 1e6, len(out)))
+    rows.sort(key=lambda r: -r[1])
+    return [dict(attr=a, mb=round(m, 3), arrays=n) for a, m, n in rows[:20]]
+
+
 def capture(integ):
     """the state tree of an integrator between two steps + the report of what was not saved"""
     sch = integ._sch
@@ -175,7 +206,7 @@ def capture(integ):
     tree = dict(fmt=FMT, integ=_walk(integ, "integ", seen, skipped, 0), sch=_walk(sch, "sch", seen, skipped, 0))
     okL, whyL = _picklable(getattr(sch, "L", None))
     tree["L"] = ("val", getattr(sch, "L", None)) if okL else ("rebuild", None)
-    return tree, dict(skipped=skipped, L=("saved" if okL else "rebuilt from Lpoint (%s)" % whyL))
+    return tree, dict(skipped=skipped, L=("saved" if okL else "rebuilt from Lpoint (%s)" % whyL), sizes_mb=sizes_mb(tree))
 
 
 def _restore(obj, saved):
