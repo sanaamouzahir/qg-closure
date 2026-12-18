@@ -56,6 +56,7 @@ step() {
 # machine checks first (CPU, seconds): L032 gate lint on the new module + the all-cases contract, both negative fixtures
 JAX_PLATFORMS=cpu step gatelint $PY -B $K/test_kh2d_all_gates.py || { echo "== STOP: test_kh2d_all_gates failed"; kill $MONP; exit 3; }
 JAX_PLATFORMS=cpu step unittest $PY -B $K/test_kh2d_all_unit.py || { echo "== STOP: test_kh2d_all_unit failed"; kill $MONP; exit 3; }
+JAX_PLATFORMS=cpu step g10fresh $PY -B $K/test_kh2d_g10_fresh.py || { echo "== STOP: test_kh2d_g10_fresh failed"; kill $MONP; exit 3; }
 gok() { [ -f $RUN/gate/gate.json ] && grep -q '"ok": true' <(tail -3 $RUN/gate/gate.json); }
 if ! gok; then
   step gate $PY -B $J gate --out $RUN --lab $LAB_ROOT --net $NET --sha $NET_SHA
@@ -63,6 +64,11 @@ if ! gok; then
 fi
 g10ok() { [ -f $RUN/gate/g10_v2.json ] && $PY -c "import json,sys; g=json.load(open(sys.argv[1])); sys.exit(0 if g.get('ok') is True and g.get('lab_tree') == sys.argv[2] else 1)" $RUN/gate/g10_v2.json $HM_TREE; }
 if ! g10ok; then
+  # a G10 rerun (new tree) starts from an EMPTY working dir: finished cells of an earlier run (end.json) would return
+  # at once and fail (18 Dec, 33614009).  Move (never delete) the old dir and json aside.
+  TS=$(date +%Y%m%d_%H%M%S)
+  [ -e $RUN/gate10_v2 ] && mv $RUN/gate10_v2 $RUN/gate10_v2_prev_$TS && echo "== G10 dir moved to gate10_v2_prev_$TS"
+  [ -f $RUN/gate/g10_v2.json ] && cp -p $RUN/gate/g10_v2.json $RUN/gate/g10_v2_prev_$TS.json
   step gate10 $PY -B $J gate10 --out $RUN --net $NET
   g10ok || { echo "== STOP: G10 exact resume failed ($RUN/gate/g10_v2.json)"; kill $MONP; exit 3; }
 fi
