@@ -71,6 +71,8 @@ if ! gok; then
 fi
 # L032 machine check (gates mirror production packing, read expected indices from the run); rc 3 = STOP
 JAX_PLATFORMS=cpu step gatelint $PY -B $K/test_kh2d_gates.py || { echo "== STOP: test_kh2d_gates failed"; kill $MONP; exit 3; }
+JAX_PLATFORMS=cpu step priotest $PY -B $K/test_kh2d_prio.py || { echo "== STOP: test_kh2d_prio failed"; kill $MONP; exit 3; }
+echo "HM_PRIO ${HM_PRIO:-unset}" >> $RUN/log/provenance.txt
 # G10 exact resume (once per RUN on this tree; rc 3 = STOP, no fallback); v2 file (v1 g10.json kept)
 g10ok() { [ -f $RUN/gate/g10_v2.json ] && $PY -c "import json,sys; g=json.load(open(sys.argv[1])); sys.exit(0 if g.get('ok') is True and g.get('lab_tree') == sys.argv[2] else 1)" $RUN/gate/g10_v2.json $HM_TREE; }
 if ! g10ok; then

@@ -1042,7 +1042,27 @@ def tasks_of():
         reuse = reuse_mode()
         out = [(arm, r) for arm in ARMS for r in RUNGS if not (arm == "RL" and r < 4 and reuse == "lab")]
     steps = {0: 20880, 1: 29760, 2: 41680, 3: 57840, 4: 16080}
-    return sorted(out, key=lambda x: (ARMS[x[0]]["prio"], -steps[x[1]], list(ARMS).index(x[0])))
+    return prio_order(sorted(out, key=lambda x: (ARMS[x[0]]["prio"], -steps[x[1]], list(ARMS).index(x[0]))))
+
+
+def prio_order(tasks, spec=None):
+    """HM_PRIO = "RX:1;HX:1;RX:2" (18 Dec): the named (arm, rung) tasks move to the FRONT in that order; the rest keep
+    their order.  Reorder only: the task set is asserted unchanged; a named task outside the set is refused.
+    Unset = today's order."""
+    spec = os.environ.get("HM_PRIO") if spec is None else spec
+    if not spec:
+        return list(tasks)
+    front = []
+    for part in [x.strip() for x in spec.split(";") if x.strip()]:
+        arm, r = part.split(":")
+        key = (arm.strip(), int(r))
+        if key not in tasks:
+            raise SystemExit("hm_kh2d: HM_PRIO names %s:%d, not a task of this job" % key)
+        if key not in front:
+            front.append(key)
+    out = front + [x for x in tasks if x not in front]
+    assert sorted(out) == sorted(tasks) and len(set(out)) == len(out), "HM_PRIO changed the task set"
+    return out
 
 
 def pool(a):
@@ -1094,7 +1114,7 @@ def pool(a):
         return True
     card = B.card_gb()
     fr, nmax = pack(card)
-    wjson(os.path.join(a.out, "log", "plan.json"), dict(tasks=tasks, probes=probes, todo=todo, card_gb=card, share_gb=SHARE_GB, frac=fr,
+    wjson(os.path.join(a.out, "log", "plan.json"), dict(tasks=tasks, probes=probes, todo=todo, hm_prio=os.environ.get("HM_PRIO"), card_gb=card, share_gb=SHARE_GB, frac=fr,
                                                        nproc=nmax, herm_reuse=os.environ.get("HM_HERM_REUSE"),
                                                        utc=time.strftime("%FT%TZ", time.gmtime())))
     running, relaunch, plan = {}, {}, []
