@@ -161,6 +161,9 @@ def refs_case(case):
 
 
 def gate(a):
+    """parent: G1 per case (lab / repo subprocesses), G3; everything that BUILDS a case (G8, G5, G2 / G6 / G7 / G9, G4)
+    runs in a fresh process per case (phase gatecase): herm_hermes installs the case's transport law process-globally
+    and refuses a second case in one process (18 Dec, 33614779: 'transport already installed with C1')"""
     B.hh_paths()
     import jax
     g = os.path.join(a.out, "gate")
@@ -169,16 +172,6 @@ def gate(a):
                lab_tree=os.environ.get("HM_TREE"), g_steps=K.G_STEPS, t_end=K.T_END, cases={})
     ok = K.T_END == T_END_ALL
     res["t_end_ok"] = ok
-    for case in CASES:
-        bind(case)
-        cr = dict(coef_rung0=K.COEF, herm=herm_root(case))
-        cr["G1"] = g1_case(a, case, g)
-        cr["G8"] = g8_case(case)
-        cr["R"] = refs_case(case)
-        cr["ok"] = cr["G1"]["ok"] and cr["G8"]["ok"] and cr["R"]["ok"]
-        ok &= cr["ok"]
-        res["cases"][case] = cr
-        wjson(os.path.join(g, "gate.json"), dict(res, ok=False, partial=True))
     try:
         ni = B.net_info(a.net)
         good = ni["n_params"] == 565 and ni["arch"] == "n2w12" and ni["sha256_file"].startswith(a.sha or "")
@@ -186,18 +179,52 @@ def gate(a):
     except Exception as ex:  # noqa: BLE001
         res["G3"], good = dict(ok=False, why="%s: %s" % (type(ex).__name__, ex)), False
     ok &= good
-    from herm_hermes.cases import paper_anchored as PA
-    bind("C1")
-    c1 = PA.build("C1", rung=0, coef=K.COEF, n_scale=K.N_SCALE)
-    res["G5"] = {}
-    for arm in K.ARMS:
-        integ = K.make_integ(c1, arm, a.net if K.ARMS[arm]["scheme"] == "hermes" else None, log=True)
-        res["G5"][arm] = K.verify_scheme(integ, arm, log=True)
-        ok &= res["G5"][arm]["ok"]
-        del integ
-    for case in G_CASES:
+    for case in CASES:
         bind(case)
-        c0 = PA.build(case, rung=0, coef=K.COEF, n_scale=K.N_SCALE)
+        cr = dict(coef_rung0=K.COEF, herm=herm_root(case))
+        cr["G1"] = g1_case(a, case, g)
+        cj = os.path.join(g, "gate_case_%s.json" % case)
+        if os.path.isfile(cj):
+            os.replace(cj, cj + ".prev")
+        with open(os.path.join(g, "gatecase_%s.log" % case), "a") as fh:
+            rc = subprocess.call([sys.executable, "-B", os.path.abspath(__file__), "gatecase", "--out", a.out, "--case", case,
+                                  "--net", a.net], stdout=fh, stderr=subprocess.STDOUT)
+        sub = rjson(cj, {}) or {}
+        if rc or not sub or sub.get("case") != case:
+            sub = dict(ok=False, why="gatecase %s rc %d (log gate/gatecase_%s.log)" % (case, rc, case))
+        cr.update({k: v for k, v in sub.items() if k not in ("case", "ok")})
+        cr["gatecase_ok"] = bool(sub.get("ok"))
+        cr["ok"] = cr["G1"]["ok"] and cr["gatecase_ok"]
+        ok &= cr["ok"]
+        res["cases"][case] = cr
+        wjson(os.path.join(g, "gate.json"), dict(res, ok=False, partial=True))
+    res["G4"] = res["cases"].get("C1", {}).get("G4", dict(ok=False, why="no C1 gatecase"))
+    res["ok"] = bool(ok)
+    wjson(os.path.join(g, "gate.json"), res)
+    print(json.dumps(dict(ok=ok, cases={k: v["ok"] for k, v in res["cases"].items()})))
+    return 0 if ok else 3
+
+
+def gatecase(a):
+    """ONE case per process (its transport law): G8 + reference files; C1: G5 + G4; G_CASES: G2 / G6 / G7 / G9"""
+    B.hh_paths()
+    import jax
+    case = a.case
+    g = os.path.join(a.out, "gate")
+    bind(case)
+    from herm_hermes.cases import paper_anchored as PA
+    res = dict(case=case, coef=K.COEF, G8=g8_case(case), R=refs_case(case))
+    ok = res["G8"]["ok"] and res["R"]["ok"]
+    c1 = PA.build(case, rung=0, coef=K.COEF, n_scale=K.N_SCALE)
+    if case == "C1":
+        res["G5"] = {}
+        for arm in K.ARMS:
+            integ = K.make_integ(c1, arm, a.net if K.ARMS[arm]["scheme"] == "hermes" else None, log=True)
+            res["G5"][arm] = K.verify_scheme(integ, arm, log=True)
+            ok &= res["G5"][arm]["ok"]
+            del integ
+    if case in G_CASES:
+        c0 = c1
         runs = {}
         for name, arm, net, lg, ev in (("RL", "RL", None, True, None), ("RL_nolog", "RL", None, False, False),
                                        ("RX", "RX", None, True, None), ("RX_nolog", "RX", None, False, False),
@@ -248,33 +275,35 @@ def gate(a):
             cg["ok"] = cg["G2"]["ok"] and cg["G6"]["ok"] and cg["G7"]["ok"] and cg["G9"]["ok"]
         ok &= cg["ok"]
         res["G2679_" + case] = cg
-        wjson(os.path.join(g, "gate.json"), dict(res, ok=False, partial=True))
-    try:
-        from herm_hermes.correctors import n2
-        P, _ = n2.load_params(a.net)
-        fire = n2.fire_fn(P, "slab")
-        f = c1.problem.f
-        dk = f(c1.u0, 0.0) * float(c1.dt)
-        dp = 0.5 * dk
-        jax.block_until_ready(f(c1.u0, 0.0))
-        jax.block_until_ready(fire(dk, dp))
+        wjson(os.path.join(g, "gate_case_%s.json" % case), dict(res, ok=False, partial=True))
+    if case == "C1":
+        try:
+            from herm_hermes.correctors import n2
+            P, _ = n2.load_params(a.net)
+            fire = n2.fire_fn(P, "slab")
+            f = c1.problem.f
+            dk = f(c1.u0, 0.0) * float(c1.dt)
+            dp = 0.5 * dk
+            jax.block_until_ready(f(c1.u0, 0.0))
+            jax.block_until_ready(fire(dk, dp))
 
-        def tmed(fn, n=40):
-            ts = []
-            for _ in range(n):
-                t0 = time.perf_counter()
-                jax.block_until_ready(fn())
-                ts.append(time.perf_counter() - t0)
-            return float(np.median(ts))
-        tf, tn = tmed(lambda: f(c1.u0, 0.0)), tmed(lambda: fire(dk, dp))
-        res["G4"] = dict(ok=True, f_s=tf, fire_s=tn, fire_in_f=tn / tf)
-    except Exception as ex:  # noqa: BLE001
-        res["G4"] = dict(ok=False, why="%s: %s" % (type(ex).__name__, ex))
-        ok = False
+            def tmed(fn, n=40):
+                ts = []
+                for _ in range(n):
+                    t0 = time.perf_counter()
+                    jax.block_until_ready(fn())
+                    ts.append(time.perf_counter() - t0)
+                return float(np.median(ts))
+            tf, tn = tmed(lambda: f(c1.u0, 0.0)), tmed(lambda: fire(dk, dp))
+            res["G4"] = dict(ok=True, f_s=tf, fire_s=tn, fire_in_f=tn / tf)
+        except Exception as ex:  # noqa: BLE001
+            res["G4"] = dict(ok=False, why="%s: %s" % (type(ex).__name__, ex))
+            ok = False
     res["ok"] = bool(ok)
-    wjson(os.path.join(g, "gate.json"), res)
-    print(json.dumps(dict(ok=ok, cases={k: v["ok"] for k, v in res["cases"].items()})))
-    return 0 if ok else 3
+    wjson(os.path.join(g, "gate_case_%s.json" % case), res)
+    print(json.dumps(dict(case=case, ok=ok)))
+    return 0
+
 
 
 def gate10_case(a):
@@ -446,7 +475,7 @@ def post(a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("phase", choices=("gate", "gate10", "child", "pool", "post"))
+    ap.add_argument("phase", choices=("gate", "gatecase", "gate10", "child", "pool", "post"))
     ap.add_argument("--out", required=True)
     ap.add_argument("--case")
     ap.add_argument("--arm", choices=tuple(K.ARMS))
@@ -458,7 +487,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     os.makedirs(os.path.join(a.out, "log"), exist_ok=True)
-    return dict(gate=gate, gate10=gate10_case, child=child, pool=pool, post=post)[a.phase](a)
+    return dict(gate=gate, gatecase=gatecase, gate10=gate10_case, child=child, pool=pool, post=post)[a.phase](a)
 
 
 if __name__ == "__main__":

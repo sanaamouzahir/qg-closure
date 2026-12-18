@@ -16,7 +16,7 @@ export NET_SHA=5817a175a4fa5601496048cd04baf0f8443a320251a9a4097d6abd4e57db459b
 have=$(squeue -u sanaamz -h -p mit_normal_gpu -o "%i" | sort | tr '\n' ' ' | sed 's/ $//')
 want=$(echo $EXPECT | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$have" = "$want" ] || { echo "== REFUSED: mit_normal_gpu holds [$have], expected [$want]"; exit 3; }
-export RUN=$SC/hermes_kh2d_test/allcases_1
+export RUN=$SC/hermes_kh2d_test/${ALL_RUN:-allcases_1}          # fresh folder per attempt (ALL_RUN=allcases_2 ...)
 [ -e $RUN/PINS.txt ] && { echo "== REFUSED: $RUN already pinned"; exit 2; }
 mkdir -p $RUN/log
 K=$S5_CODE_ROOT/experiments/S5_3d/hermes_c0_20261210

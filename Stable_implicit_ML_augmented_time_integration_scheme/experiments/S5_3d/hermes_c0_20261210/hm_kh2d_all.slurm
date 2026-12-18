@@ -57,6 +57,7 @@ step() {
 JAX_PLATFORMS=cpu step gatelint $PY -B $K/test_kh2d_all_gates.py || { echo "== STOP: test_kh2d_all_gates failed"; kill $MONP; exit 3; }
 JAX_PLATFORMS=cpu step unittest $PY -B $K/test_kh2d_all_unit.py || { echo "== STOP: test_kh2d_all_unit failed"; kill $MONP; exit 3; }
 JAX_PLATFORMS=cpu step g10fresh $PY -B $K/test_kh2d_g10_fresh.py || { echo "== STOP: test_kh2d_g10_fresh failed"; kill $MONP; exit 3; }
+JAX_PLATFORMS=cpu step oneproc $PY -B $K/test_kh2d_all_oneproc.py || { echo "== STOP: test_kh2d_all_oneproc failed"; kill $MONP; exit 3; }
 gok() { [ -f $RUN/gate/gate.json ] && grep -q '"ok": true' <(tail -3 $RUN/gate/gate.json); }
 if ! gok; then
   step gate $PY -B $J gate --out $RUN --lab $LAB_ROOT --net $NET --sha $NET_SHA
