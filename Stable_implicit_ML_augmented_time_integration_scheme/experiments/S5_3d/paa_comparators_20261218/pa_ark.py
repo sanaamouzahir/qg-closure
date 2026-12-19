@@ -58,6 +58,16 @@ HFA = os.path.join(SROOT, "experiments", "S5_3d", "halves_fullT_vs_ark3", "code"
 for _d in (PA, HERE):
     if _d not in sys.path:
         sys.path.insert(0, _d)
+# 18 Dec fix (job 33650012, smoke rc 3): the tree root goes FIRST, before any `integrators` import.  measure() and
+# child_ark() imported integrators.rhs before build() imported pa_ctx (the module that puts the tree root first), so
+# `integrators` bound to the venv's jax_fvm_parent.pth copy (the stale home folder: no ark4.py) -> ImportError ark4;
+# ARK3 and jaxfluids_heat would have run from that copy too.  Guard: `integrators` must resolve inside SROOT.
+while SROOT in sys.path:
+    sys.path.remove(SROOT)
+sys.path.insert(0, SROOT)
+import integrators as _INTEG  # noqa: E402
+if os.path.realpath(os.path.dirname(_INTEG.__file__)) != os.path.realpath(os.path.join(SROOT, "integrators")):
+    raise SystemExit("pa_ark: STOP integrators from %s, not the tree %s" % (os.path.dirname(_INTEG.__file__), SROOT))
 import pa_spec as P  # noqa: E402
 import pab_spec as B  # noqa: E402
 if B.ACTIVE:
