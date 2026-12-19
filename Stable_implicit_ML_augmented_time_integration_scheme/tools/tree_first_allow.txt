@@ -1,0 +1,16 @@
+# tree_first_allow.txt -- audited findings of tools/check_tree_first.py (lesson L034), lab tree, branch
+# paper-herm-campaign-20261206 at c552ad12, triaged 18 Dec 2026.  Format: RELPATH_GLOB KIND|* REASON (reason mandatory).
+# Paths are relative to the lab tree root (run the checker from there).  Tags:
+#   REAL-LATENT  the pattern is the real hazard, but no live / audited job path reaches it.  Fix before running that entry.
+#   FP-DATA      false positive by data dependence: the function only runs on an object (scheme / ctx) that the caller
+#                built after its own tree-first; the checker cannot see that.
+#   TEST         laptop-only test (no venv .pth there); not a job entry.
+# A new finding is NEVER added here without a triage line in docs/AUDIT_stale_import_shadow_20261218.md section 5
+# (qg-closure repo).
+experiments/S5_3d/nn2_inloop1/benign_v1/bn_aprime.py * REAL-LATENT: the job 29901776 code (append :40; provenance() :176 imports hermlocked, loud). Its fix 5a052e0f is on aprime-lock-census-20261120 and other branches but NOT on this branch (the checker passes 5a052e0f's files); do not run bn_aprime from this branch until 5a052e0f is merged.
+experiments/S5_3d/nn2_inloop1/benign_v1/bn_lock_run.py * REAL-LATENT: same 29901776 code (append :25, live_settings() :54 hermlocked, loud); fix 5a052e0f not on this branch. The run path reaches the lab through hl_driver, whose tree-first is unconditional, so the binding is right there; any guarded insert reached after the append would be skipped.
+experiments/S5_3d/nn2_inloop1/benign_v1/test_bn_aprime.py lazy TEST: the 858b33b4 laptop test of the 29901776 code (5a052e0f replaces it).
+experiments/S5_3d/nn2_inloop1/benign_v1/bn_khk.py append REAL-LATENT: _paths() appends SI, then imports cs_case, whose tree-first is unconditional (cs_case.py:38-40: while-remove + insert 0), so the binding is right; a guarded insert reached before cs_case would be skipped.
+experiments/S5_3d/nn2_inloop1/benign_v1/bn_herm.py lazy FP-DATA: make_hook(sch, ...) runs on a built scheme (bn_herm.run after hl_driver's tree-first).
+experiments/S5_3d/nn2_inloop1/benign_v1/bn_run.py lazy FP-DATA: _rebind_scheme() is a callback installed into the driver and called by it after its tree-first.
+experiments/S5_3d/fourth_order_cmp/code/foc.py append REAL-LATENT: the job 28233542 cause, still in the file. Safe when foc is imported after an unconditional tree-first (ltj.py:51-57; lk_chain.entry -> tree_first before sfc). Running foc.py or sfc.py directly with the lab venv would skip a3c / s5_run's guarded inserts and bind the stale copy silently.
