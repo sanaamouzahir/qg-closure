@@ -11,7 +11,8 @@ Comparator settings = the six-KH comparator job (kh_six_comparators_20261124, jo
         file the six-KH job sourced); constant dt = the HERM rung's dt (read from the HERM run, bit for bit).
   break a run is a RESULT, not an error: non-finite, |u| > 1e6 (1 + |u0|) (ark3.march), not admissible (rho or p <= 0),
         or any field's max |.| above 10 x its value at t 0 (cmp20_cmp's absolute guard) -> end.json status 'broke:<why>',
-        rc 0, the time reached recorded.
+        rc 0, the time reached recorded.  19 Dec: the t 0 value is pa_guard.guard_ref (momentum rows share one scale,
+        floor 1e-3 x max; job 33655024's false 'broke' on the seeded KH rho v), recorded in meta.json.
 Problem: the HERM run's own context, pinned: pa_ctx.make_ctx(case, coef, h = its h_RK3, flux_d = its d) with the case's
 rescaled coefficient (the campaign's scaled.json), the norm weights of the campaign's ref_h leg (sha-checked), and the
 built u(0) compared BIT FOR BIT with the campaign's saved state_t0 (refused otherwise).  States saved at pa_spec.T_SAVE
@@ -70,6 +71,7 @@ if os.path.realpath(os.path.dirname(_INTEG.__file__)) != os.path.realpath(os.pat
     raise SystemExit("pa_ark: STOP integrators from %s, not the tree %s" % (os.path.dirname(_INTEG.__file__), SROOT))
 import pa_spec as P  # noqa: E402
 import pab_spec as B  # noqa: E402
+import pa_guard as PG  # noqa: E402
 if B.ACTIVE:
     B.apply(P)
 import pa_run as R  # noqa: E402
@@ -306,7 +308,12 @@ def child_ark(a, row, d):
             raise SystemExit("pa_ark: checkpoint sha mismatch in %s" % d)
         U, t0, k0, resumed = jnp.asarray(np.load(p)), float(ck["t"]), int(ck["k"]), True
     n0 = prob.norm(jnp.asarray(np.load(os.path.join(d, "state_t0.npy"))))
-    m0max = np.asarray(meta["rowmax_t0"])
+    # 19 Dec (job 33655024 false 'broke'): the growth guard divides by pa_guard.guard_ref (momentum rows share one
+    # scale, floor 1e-3 x max), not by each row's own t 0 max; checked here, recorded in meta.json (resumed runs too)
+    gref, changed = PG.apply_to_meta(meta)
+    if changed:
+        wjson(m0, meta)
+    m0max = np.asarray(gref)
     segs = sorted(glob.glob(os.path.join(d, "seg_*")))
     seg = os.path.join(d, "seg_%02d" % len(segs))
     os.makedirs(seg, exist_ok=True)
@@ -347,7 +354,8 @@ def child_ark(a, row, d):
                 with open(os.path.join(d, "series.jsonl"), "a") as fh:
                     fh.write(json.dumps(r) + "\n")
                 if r["growth_max"] > GROWTH:
-                    status, why = "broke", "field max grew %.3g x its t 0 value (> %g)" % (r["growth_max"], GROWTH)
+                    status, why = "broke", "field max grew %.3g x its guard reference (pa_guard; > %g)" % (
+                        r["growth_max"], GROWTH)
                     break
                 hit = R.on_grid(t, meta["t_save"], dt)
                 if hit:
