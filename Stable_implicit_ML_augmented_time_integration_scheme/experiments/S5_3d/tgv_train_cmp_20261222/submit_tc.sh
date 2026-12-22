@@ -1,6 +1,8 @@
 #!/bin/bash
 # submit_tc.sh -- submits tc_job.slurm ("HERM campaign 2-D", mit_normal_gpu, 1 L40S, 11:30, requeue) ONLY when fewer than
 # 3 of our jobs (pending included) are on mit_normal / mit_normal_gpu, the tree stamp matches, and OUT does not exist.
+# NOT from s5_trees/dd71a089: a partial deploy of an earlier commit (the 90 s wrapper timeout cut the upload; its
+# COMMIT.txt still names the base tree, so the stamp check below refuses it anyway).
 # Run on the ORCD login node:  bash <deployed tree>/.../tgv_train_cmp_20261222/submit_tc.sh <full commit sha>
 set -u
 TC_TREE=${1:?usage: submit_tc.sh <full commit sha>}
