@@ -7,7 +7,7 @@ kinds
   gate        evolution check from the T_f reference: |f(u(T_f), T_f)| / |f(u(T_stored), T_stored)|, burnt / relaxed state;
               decision run / stop (spec: a steady or trivial case is stopped and reported, nothing else runs for it)
   b2          spec B2 numbers at t = 0, T_stored, T_f (speed, diffusivity range, spectral radius of L and of J - L)
-  herm        one locked HERM run (hl_driver.run_one unchanged; series ptol3e-10_B19), priced on the recost AND the stored table
+  herm        one locked HERM run (hl_driver.run_one unchanged; series of the case: t['piece_tol']), priced on the recost AND the stored table
   cmp         one (case, comparator) unit (p1_cmp.unit = job 1904765's unit, three declared differences)
   ident_herm / ident_cmp   record-only identity: a stored rung at the stored T must reproduce the stored errors and costs
 No price is measured: every price table the job needs (recost basis 1906652 + 1907171, stored basis 1906830) is shipped in the
@@ -194,11 +194,14 @@ def _herm_once(t, case, N):
     D.build_scheme = bs
     t0 = time.time()
     try:
-        row, _checks0, s, rec = D.run_one(case, N, 'on', t['dir'], price_dir=None, write=False, piece_tol=P.PIECE_TOL,
+        row, _checks0, s, rec = D.run_one(case, N, 'on', t['dir'], price_dir=None, write=False, piece_tol=bool(t['piece_tol']),
                                           budget=P.BUDGET, stamp=P.STAMP)
     finally: D.build_scheme = orig
     wall = time.time() - t0
     M = int(case['M']); fam = case['family']; extra = dict(wall_s=wall, unpriced={})
+    fl = dict(s.hl_flags); extra['piece_tol_flag'] = fl.get('piece_tol'); extra['series'] = D.series_name(fl.get('piece_tol'), fl.get('budget'))
+    if bool(fl.get('piece_tol')) != bool(t['piece_tol']) or extra['series'] != t.get('series', extra['series']):
+        raise RuntimeError(f"scheme flags piece_tol={fl.get('piece_tol')} ({extra['series']}) differ from the task ({t.get('series')})")
     tabs = {}
     for name in ('stored', 'recost'):
         try: tabs[name] = BG.load_price_table(t['price_dirs'][name], fam, M)

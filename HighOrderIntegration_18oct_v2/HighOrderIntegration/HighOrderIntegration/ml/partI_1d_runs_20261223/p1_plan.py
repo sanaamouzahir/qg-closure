@@ -4,7 +4,8 @@ locked ladder rule (hl_driver.rungs_for).
 
 BLOCK A (always): five paper cases x M 256 / 512 / 1024 / 2048, to the new final time T_f of the spec table.
   A1 HERM  = locked code of job 1906830 (commit 7131a955), all lock flags on, exit rule ON, B 19, piece tolerance 3e-10
-             (series ptol3e-10_B19); rungs = every N of the stored locked ladder (stored + fill-in rungs, hl_driver.rungs_for)
+             (Sanaa 23 Dec: series per case, PIECE_TOL below: ptol1e-7_B19 = the lab's switch off, hl_driver.build_scheme
+             piece_tol=False, the series of the 7 Dec test-equation lane; ptol3e-10_B19 = switch on, viscous Burgers only); rungs = every N of the stored locked ladder (stored + fill-in rungs, hl_driver.rungs_for)
              mapped to the same dt: N_new = N_stored x T_f / T_stored; plus five extra rungs, equally spaced in log dt strictly
              between the stored brackets (last full step, first fallback) of the spec table; N = round(T_f / dt), dt = T_f / N.
   A2 comparators = job 1904765's hermes_core (ARK3, ARK3-NI, SDIRK3, SSPRK3, ROS3P, ETDRK4, EXPRB43, BDF4; EXPRB43 not on the
@@ -21,8 +22,13 @@ import os, sys, math, json
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FULL_M = (256, 512, 1024, 2048)
-SERIES = 'ptol3e-10_B19'                      # the headline locked series (piece tolerance 3e-10, B 19)
-PIECE_TOL, BUDGET = True, 19
+BUDGET = 19
+# Sanaa 23 Dec: the piece-tolerance switch per case (hl_driver.build_scheme piece_tol; False = 1e-7, True = 3e-10); else all locked
+PIECE_TOL = {'F1_n1': False, 'F6_n0p7': False, 'F3_sindecay_n0': True, 'F9_zeldovich': False, 'F5_S10_k0p02_n1': False}
+
+
+def series_of(key):
+    return f"ptol{'3e-10' if PIECE_TOL[key] else '1e-7'}_B{BUDGET}"
 STAMP = ('hermlocked-1d-20261118', '7131a955952589fe047eb7d6c9dd1c6721188c73')
 NMIN_STORED = 4                               # hermes_core.NMIN: the stored comparator ladders start at N = 4
 N_EXTRA = 5
@@ -32,7 +38,7 @@ CASES = {
     'F1_n1': ('heated rod, nonlinear conduction with a switched-on heater, n = 1', 'F1', 0.3, 1.5, None),
     'F6_n0p7': ('advection-diffusion of a passive scalar, n = 0.7', 'F6', 1.0, 5.0, {None: (16, 12)}),
     'F3_sindecay_n0': ('viscous Burgers, decaying sine', 'F3', 1.0, 5.0, {None: (48, 32)}),
-    'F9_zeldovich': ('Zeldovich combustion front (r = 20)', 'F9', 0.5, 5.0, {None: (12, 8)}),
+    'F9_zeldovich': ('Zeldovich combustion front (r = 20)', 'F9', 0.5, 3.0, {None: (12, 8)}),   # T_f 3 (Sanaa 23 Dec; burnt by t 4.2 at T 5)
     'F5_S10_k0p02_n1': ('low-Mach heated gas, n = 1', 'F5', 0.5, 5.0, {None: (24, 16), 256: (8, 6)}),
 }
 ORDER = ('F1_n1', 'F6_n0p7', 'F3_sindecay_n0', 'F9_zeldovich', 'F5_S10_k0p02_n1')

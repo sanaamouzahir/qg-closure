@@ -5,7 +5,7 @@
                           T_f, rung, C_start_recost, C_recost_with_start, table_sha_recost, and for the heated rod the error at
                           t = 0.3 / 0.6 / 0.9 / 1.2 / 1.5 with its maximum over those times (blank where no step ends at that time)
   tables/equal_error.csv  the 23 Dec columns; targets 1e-4 .. 1e-10, both norms; bases recost, recost_with_start, stored,
-                          stored_with_start; HERM = the locked series ptol3e-10_B19 (no other series is run)
+                          stored_with_start; HERM = the locked series of the case (ptol1e-7_B19 or ptol3e-10_B19, column series)
   tables/gate.csv         the evolution check per (case, grid); tables/b2.csv; tables/identity.csv; tables/b1_runs.csv (B1 on)
   tables/order_check.csv, tables/cost_scaling_check.csv, tables/summary.json (problems found while assembling)
 Column conventions (from the 23 Dec build.py): HERM f_after = f counts of the ledger outside 'start|'; passes_after = accepted
@@ -20,7 +20,6 @@ COMPS = ['ARK3', 'ARK3-NI', 'SDIRK3', 'SSPRK3', 'ROS3P', 'ETDRK4', 'EXPRB43', 'B
 DESIGN = {'HERM': 5, 'ARK3': 3, 'ARK3-NI': 3, 'SDIRK3': 3, 'SSPRK3': 3, 'ROS3P': 3, 'ETDRK4': 4, 'EXPRB43': 4, 'BDF4': 4}
 TARGETS = [1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9, 1e-10]
 FLOOR_FACTOR = 100.0
-SERIES = 'ptol3e-10_B19'
 COLS = ['cell', 'case_words', 'scheme', 'series', 'run_kind', 'N', 'dt', 'exit_rule', 'status', 'finished',
         'err_l2', 'err_linf', 'order_l2', 'order_linf', 'ref_floor', 'near_floor',
         'f_after', 'f_all', 'C_recost', 'C_stored', 'C_start', 'C_stored_with_start',
@@ -85,7 +84,7 @@ def herm_row(t, e, problems):
     if e.get('checks_failed'): notes.append('record checks failed: ' + '; '.join(e['checks_failed'])[:200])
     if r.get('status_reason'): notes.append(str(r['status_reason'])[:120])
     if t.get('rung', '').startswith('extra'): notes.append(f"extra rung, target dt {t.get('dt_target'):.6g}, run dt = T_f / N")
-    row = dict(scheme='HERM', series=SERIES, run_kind=('extra' if t.get('rung', '').startswith('extra') else 'ladder'),
+    row = dict(scheme='HERM', series=t['series'], run_kind=('extra' if t.get('rung', '').startswith('extra') else 'ladder'),
                N=int(t['N']), dt=fnum(r.get('dt')), exit_rule=('ON' if flags.get('exit_rule') else 'OFF'), status=r.get('status'),
                err_l2=fnum(r.get('err_rel_l2')), err_linf=fnum(r.get('err_rel_linf')), ref_floor=fnum(r.get('reference_floor')),
                f_after=f_after, f_all=f_all, C_recost=Cr, C_stored=Cs, C_start=Ss,

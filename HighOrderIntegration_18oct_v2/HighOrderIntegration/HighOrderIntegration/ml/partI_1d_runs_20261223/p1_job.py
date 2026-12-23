@@ -82,7 +82,7 @@ def build_plan(out, b1=False, only=None, expected=None, stored_ref_dir=None, run
         for r in P.herm_rungs(c):
             hid = P.task_id('herm', cid, f"N{r['N']:05d}"); hids.append(hid)
             add(id=hid, kind='herm', cell=cid, family=fam, M=M, case=case, N=r['N'], rung=r['rung'], dt_target=r.get('dt_target'),
-                N_stored=r.get('N_stored'), snap_times=snaps, gate_file=os.path.join(td(gid), 'end.json'), price_dirs=pd, deps=[rid, gid])
+                N_stored=r.get('N_stored'), piece_tol=P.PIECE_TOL[c['key']], series=P.series_of(c['key']), snap_times=snaps, gate_file=os.path.join(td(gid), 'end.json'), price_dirs=pd, deps=[rid, gid])
         for sch in P.comparators(c):
             add(id=P.task_id('cmp', cid, sch), kind='cmp', cell=cid, family=fam, M=M, case=case, scheme=sch, N0=c['cmp_N0'],
                 scale=c['cmp_scale'], snap_times=snaps, gate_file=os.path.join(td(gid), 'end.json'), cmp_root=os.path.join(out, 'cmp'),
@@ -95,7 +95,7 @@ def build_plan(out, b1=False, only=None, expected=None, stored_ref_dir=None, run
         sc = P.make_case(key, 256, P.CASES[key][2], case_id=f'{key}__M256')
         fam = P.CASES[key][1]
         add(id=P.task_id('ident_herm', sc['case_id'], f"N{e['herm']['N']:05d}"), kind='ident_herm', cell=sc['case_id'], family=fam, M=256,
-            case=sc, N=e['herm']['N'], expected=e['herm'], ref_dir=stored_ref_dir, price_dirs=pd, deps=[])
+            case=sc, N=e['herm']['N'], piece_tol=P.PIECE_TOL[key], series=P.series_of(key), expected=e['herm'], ref_dir=stored_ref_dir, price_dirs=pd, deps=[])
         add(id=P.task_id('ident_cmp', sc['case_id']), kind='ident_cmp', cell=sc['case_id'], family=fam, M=256, case=sc,
             expected=e['cmp'], ref_dir=stored_ref_dir, price_dirs=pd, deps=[])
     if b1:
@@ -104,10 +104,10 @@ def build_plan(out, b1=False, only=None, expected=None, stored_ref_dir=None, run
             add(id=rid, kind='ref', cell=cid, family='F6', M=c['M'], case=c['case'], deps=[], b1=True)
             for r in c['ladder']:
                 add(id=P.task_id('herm', cid, f"N{r['N']:05d}"), kind='herm', cell=cid, family='F6', M=c['M'], case=c['case'], N=r['N'],
-                    rung='b1', snap_times=[], gate_file=None, price_dirs=pd, deps=[rid], b1=True)
+                    rung='b1', piece_tol=P.PIECE_TOL[P.B1_KEY], series=P.series_of(P.B1_KEY), snap_times=[], gate_file=None, price_dirs=pd, deps=[rid], b1=True)
     for t in T:
         t['dir'] = td(t['id']); t['mem_mb'] = P.mem_guess_mb(t['kind'], t['family'], t['M'])
-    plan = dict(spec='docs/SPEC_1D_PARTI_RUNS_20261223.md (v2, binding)', series=P.SERIES, b1=bool(b1), only=sorted(only or []),
+    plan = dict(spec='docs/SPEC_1D_PARTI_RUNS_20261223.md (v2, binding)', series={k: P.series_of(k) for k in P.ORDER}, b1=bool(b1), only=sorted(only or []),
                 tf_overrides=P.tf_overrides(), cells=[{k: v for k, v in c.items() if k not in ('case', 'stored_case')} for c in cells],
                 run_wall_cap_s=run_wall_cap_s, unit_budget_h=unit_budget_h, stored_ref_dir=stored_ref_dir, n_tasks=len(T),
                 counts=counts(T), tasks=[t['id'] for t in T])

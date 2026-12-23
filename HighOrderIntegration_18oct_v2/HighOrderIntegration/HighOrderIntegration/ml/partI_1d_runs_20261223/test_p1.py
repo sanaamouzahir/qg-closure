@@ -37,6 +37,10 @@ def t_rungs():
         good &= ok(max(r) - min(r) < 1e-12 and abs(ex[0]['dt_target'] / dlo - r[0]) < 1e-12, f"{c['cell']}: targets equally spaced in log dt (ratio {r[0]:.5f})")
         good &= ok(all(abs(e['dt'] * e['N'] - c['T_f']) < 1e-12 for e in ex), f"{c['cell']}: extra N = round(T_f / dt) {[e['N'] for e in ex]}, run dt = T_f / N")
         good &= ok(max(abs(e['dt'] / e['dt_target'] - 1) for e in ex) < 0.01, f"{c['cell']}: rounding moves dt by < 1 % (max {max(abs(e['dt'] / e['dt_target'] - 1) for e in ex):.2%})")
+    z = [c for c in P.cells() if c['key'] == 'F9_zeldovich'][0]
+    good &= ok(z['T_f'] == 3.0 and all(r['integral'] for r in z['ladder']), f"Zeldovich T_f = {z['T_f']} (built in), ladder N {[r['N'] for r in z['ladder']]}, extra N {[r['N'] for r in z['extra']]}")
+    good &= ok({k: P.series_of(k) for k in P.ORDER} == {'F1_n1': 'ptol1e-7_B19', 'F6_n0p7': 'ptol1e-7_B19', 'F3_sindecay_n0': 'ptol3e-10_B19',
+               'F9_zeldovich': 'ptol1e-7_B19', 'F5_S10_k0p02_n1': 'ptol1e-7_B19'}, f"series per case {[(k, P.series_of(k)) for k in P.ORDER]}")
     n, integ = P.scale_N(3, 1.0, 1.5)
     good &= ok(not integ, f'a non-integer N_stored x T_f / T (3 x 1.5 / 1 = 4.5) is flagged non-integral (rounded {n}); none occurs in the plan')
     try: P.extra_rungs(1.0, 5.0, 101, 100, []); good &= ok(False, 'a bracket too narrow for 5 distinct N must raise')
@@ -86,8 +90,8 @@ def tiny_tasks(work):
     sc = P.make_case('F6_n0p7', 256, 1.0, case_id='F6_n0p7__M256')
     pd = J.price_dirs(os.path.join(HERE, 'prices')); refs = os.path.join(work, 'references')
     T = [dict(id='ref__F6_n0p7__M256', kind='ref', cell=sc['case_id'], family='F6', M=256, case=sc, deps=[]),
-         dict(id='ident_herm__F6_n0p7__M256__N00016', kind='ident_herm', cell=sc['case_id'], family='F6', M=256, case=sc, N=16,
-              expected=e['herm'], ref_dir=refs, price_dirs=pd, deps=['ref__F6_n0p7__M256']),
+         dict(id=f"ident_herm__F6_n0p7__M256__N{e['herm']['N']:05d}", kind='ident_herm', cell=sc['case_id'], family='F6', M=256, case=sc,
+              N=e['herm']['N'], piece_tol=P.PIECE_TOL['F6_n0p7'], series=P.series_of('F6_n0p7'), expected=e['herm'], ref_dir=refs, price_dirs=pd, deps=['ref__F6_n0p7__M256']),
          dict(id='ident_cmp__F6_n0p7__M256', kind='ident_cmp', cell=sc['case_id'], family='F6', M=256, case=sc, expected=e['cmp'],
               ref_dir=refs, price_dirs=pd, deps=['ref__F6_n0p7__M256'])]
     for t in T: t['dir'] = os.path.join(work, 'tasks', t['id']); t['mem_mb'] = P.mem_guess_mb(t['kind'], 'F6', 256)
@@ -104,7 +108,8 @@ def t_pool(work):
         e = json.load(open(os.path.join(t['dir'], 'end.json')))
         g &= ok(e.get('final') and e.get('thread_pins', {}).get('OMP_NUM_THREADS') == '1', f"{t['id']}: final, thread pins asserted ({e.get('status')})")
         if t['kind'] == 'ident_herm':
-            for k, v in e['compare'].items(): ok(v['ok'], f"  HERM N 16 {k}: got {v['got']} stored {v['stored']} rel {v['rel_diff']}")
+            g &= ok(e.get('series') == 'ptol1e-7_B19' and e.get('piece_tol_flag') is False, f"HERM identity run series {e.get('series')}")
+            for k, v in e['compare'].items(): ok(v['ok'], f"  HERM {e.get('series')} N {t['N']} {k}: got {v['got']} stored {v['stored']} rel {v['rel_diff']}")
         if t['kind'] == 'ident_cmp':
             for s, r in e['per_scheme'].items():
                 if r.get('error'): ok(False, f"  {s} N 16: {r['error']}")

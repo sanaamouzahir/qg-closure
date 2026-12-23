@@ -10,7 +10,8 @@
         that path; the only differences are files absent from Z1: integrators/sanaa/hermlocked.py and plotting modules)
   PS  = the recost bundle's inputs_from_mseas folder (price tables of jobs 1906652 / 1907171 = recost basis and of the v3 run =
         stored basis) with SHA256_on_mseas.txt + SHA256_on_mseas_missing6_job1907171.txt; every shipped table must equal its mseas sha256
-  ALL = the 23 Dec delivery all_runs.csv (the identity expectations: HERM ptol3e-10_B19 N 16 and ARK3 / BDF4 ladder N 16 at M 256)
+  ALL = the 23 Dec delivery all_runs.csv (the identity expectations at M 256: HERM of the case's series at IDENT_HERM_N, ARK3 / BDF4
+        ladder N 16)
 Writes PKGDIR/partI_1d_runs_20261223/ (the folder unzipped on mseas), PKGDIR/HOI_partI_1d_runs_20261223.zip and its .sha256."""
 import os, sys, csv, json, zipfile, hashlib, argparse, shutil
 
@@ -23,6 +24,11 @@ V3_ZIP_SHA = 'bc77fff7'                      # prefix recorded in the v3 bundle 
 Z1_MAN_SHA = 'b2dea10c998ef082'              # job 1904765's run identity (manifest sha256 prefix)
 JOB_FILES = ('p1_plan.py', 'p1_task.py', 'p1_cmp.py', 'p1_job.py', 'p1_assemble.py', 'submit_partI_1d.sh', 'test_p1.py')
 CASE_KEYS = ('F1_n1', 'F6_n0p7', 'F3_sindecay_n0', 'F9_zeldovich', 'F5_S10_k0p02_n1')
+# Sanaa 23 Dec: HERM series per case (= p1_plan.PIECE_TOL); the HERM identity rung = the stored first-fallback rung (pieces run, so
+# the piece tolerance matters), N 16 for the heated rod (no fallback in its stored ladder)
+SERIES_OF = {'F1_n1': 'ptol1e-7_B19', 'F6_n0p7': 'ptol1e-7_B19', 'F3_sindecay_n0': 'ptol3e-10_B19', 'F9_zeldovich': 'ptol1e-7_B19',
+             'F5_S10_k0p02_n1': 'ptol1e-7_B19'}
+IDENT_HERM_N = {'F1_n1': 16, 'F6_n0p7': 12, 'F3_sindecay_n0': 32, 'F9_zeldovich': 8, 'F5_S10_k0p02_n1': 6}
 FAMS = ('F1', 'F3', 'F5', 'F6', 'F9'); MS = (256, 512, 1024, 2048)
 RECOST = 'csv/HERMES_1d_rerun/lform_speed_recost_job1904765/run_2026-11-12_1916/prices_analytic'
 MISSING6 = 'csv/HERMES_1d_rerun/lform_speed_recost_missing6/run_2026-11-20_0028/prices_analytic'
@@ -130,12 +136,12 @@ def main(argv=None):
     exp = {}
     for r in csv.DictReader(open(a.delivery_csv, encoding='utf-8')):
         key, M = r['cell'].split('__M')
-        if key not in CASE_KEYS or M != '256' or r['N'] != '16': continue
-        if r['scheme'] == 'HERM' and r['series'] == 'ptol3e-10_B19':
-            exp.setdefault(key, dict(cmp={}))['herm'] = dict(N=16, err_l2=float(r['err_l2']), err_linf=float(r['err_linf']),
+        if key not in CASE_KEYS or M != '256' or r['N'] not in ('16', str(IDENT_HERM_N[key])): continue
+        if r['scheme'] == 'HERM' and r['series'] == SERIES_OF[key] and r['N'] == str(IDENT_HERM_N[key]):
+            exp.setdefault(key, dict(cmp={}))['herm'] = dict(N=IDENT_HERM_N[key], series=r['series'], err_l2=float(r['err_l2']), err_linf=float(r['err_linf']),
                                                              C_stored=float(r['C_stored']), C_recost=float(r['C_recost']),
                                                              C_start=float(r['C_start']), ref_sha=r['ref_sha'])
-        elif r['scheme'] in ('ARK3', 'BDF4') and r['run_kind'] == 'ladder':
+        elif r['scheme'] in ('ARK3', 'BDF4') and r['run_kind'] == 'ladder' and r['N'] == '16':
             exp.setdefault(key, dict(cmp={}))['cmp'][r['scheme']] = dict(N=16, err_l2=float(r['err_l2']), err_linf=float(r['err_linf']),
                                                                          C_stored=float(r['C_stored']), C_recost=float(r['C_recost']),
                                                                          C_stored_with_start=float(r['C_stored_with_start']), ref_sha=r['ref_sha'])
