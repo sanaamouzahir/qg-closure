@@ -54,20 +54,38 @@ LOCK6 = factory(False)
 
 
 def pure():
+    check("(1) default T_k form = plain floor (ruling 28 Dec evening)", NH.PIECE_TARGET == "floor")
     T = NH.piece_target(3e-10, 2.0, 0.5)
-    check("(1) T_k = tol_p nu / min(1, q): 3e-10 * 2 / 0.5 = 1.2e-9", abs(T - 1.2e-9) < 1e-24)
+    check("(1) T_k = tol_p nu (plain floor): 3e-10 * 2 = 6e-10", abs(T - 6e-10) < 1e-24)
     r, i = NH.piece_exit_decide((None, None), 2, 1e-3, 2.0, 0.5, 3e-10, 19)
+    jj = math.ceil(math.log(1e-3 / 6e-10) / math.log(2.0))
+    check("(1) floor: j_k = ceil(ln(|d|/T)/ln(1/q)) = %d; k 2 + j %d > 19 -> reject; alt (min1q) j %s = j - 1" % (
+        jj, i["j"], i["j_alt"]), i["j"] == jj and r == ("reject", "piece_pass_budget") and i["target"] == "floor"
+        and i["j_alt"] == jj - 1)
+    a = NH.piece_exit_decide((None, None), 2, 6e-10 * 2 ** 16.5, 2.0, 0.5, 3e-10, 19)
+    b = NH.piece_exit_decide((None, None), 2, 6e-10 * 2 ** 17.5, 2.0, 0.5, 3e-10, 19)
+    check("(1) floor boundary: k 2 + j 17 = 19 kept, k 2 + j 18 = 20 rejected", a[0] == (None, None) and
+          a[1]["j"] == 17 and b[0] == ("reject", "piece_pass_budget") and b[1]["j"] == 18)
+    try:
+        NH.piece_target(3e-10, 2.0, 0.5, "bogus")
+        check("(1) unknown T_k form refused", False)
+    except ValueError:
+        check("(1) unknown T_k form refused", True)
+    # -- the pilot's (job 35030090) pasted form 'min1q', kept for the record
+    T = NH.piece_target(3e-10, 2.0, 0.5, "min1q")
+    check("(1) min1q: T_k = tol_p nu / min(1, q): 3e-10 * 2 / 0.5 = 1.2e-9", abs(T - 1.2e-9) < 1e-24)
+    r, i = NH.piece_exit_decide((None, None), 2, 1e-3, 2.0, 0.5, 3e-10, 19, "min1q")
     jj = math.ceil(math.log(1e-3 / 1.2e-9) / math.log(2.0))
     check("(1) j_k = ceil(ln(|d|/T)/ln(1/q)) = %d; k 2 + j %d > 19 -> reject" % (jj, i["j"]),
           i["j"] == jj and r == ("reject", "piece_pass_budget"))
-    r, i = NH.piece_exit_decide((None, None), 2, 1e-6, 2.0, 0.1, 3e-10, 19)
+    r, i = NH.piece_exit_decide((None, None), 2, 1e-6, 2.0, 0.1, 3e-10, 19, "min1q")
     check("(1) fast rate: no decision (k + j = %d)" % (2 + i["j"]), r == (None, None) and not i["acted"])
-    r, i = NH.piece_exit_decide((None, None), 3, 1e-9, 2.0, 1.0, 3e-10, 19)
+    r, i = NH.piece_exit_decide((None, None), 3, 1e-9, 2.0, 1.0, 3e-10, 19, "min1q")
     check("(1) q >= 1 -> j = inf -> reject", r == ("reject", "piece_pass_budget") and i["j"] is None)
     # boundary k + j = 19 vs 20 at q = 1/2, T = tol nu / q = 1.2e-9
-    a = NH.piece_exit_decide((None, None), 2, 1.2e-9 * 2 ** 16.5, 2.0, 0.5, 3e-10, 19)
-    b = NH.piece_exit_decide((None, None), 2, 1.2e-9 * 2 ** 17.5, 2.0, 0.5, 3e-10, 19)
-    check("(1) boundary: k 2 + j 17 = 19 kept, k 2 + j 18 = 20 rejected", a[0] == (None, None) and a[1]["j"] == 17 and
+    a = NH.piece_exit_decide((None, None), 2, 1.2e-9 * 2 ** 16.5, 2.0, 0.5, 3e-10, 19, "min1q")
+    b = NH.piece_exit_decide((None, None), 2, 1.2e-9 * 2 ** 17.5, 2.0, 0.5, 3e-10, 19, "min1q")
+    check("(1) min1q boundary: k 2 + j 17 = 19 kept, k 2 + j 18 = 20 rejected", a[0] == (None, None) and a[1]["j"] == 17 and
           b[0] == ("reject", "piece_pass_budget") and b[1]["j"] == 18)
     check("(1) k < 2, a decision, no rate: untouched",
           NH.piece_exit_decide((None, None), 1, 1.0, 2.0, 0.9, 3e-10, 19)[0] == (None, None) and
@@ -135,6 +153,30 @@ def small_budget():
     check("(4) test-only B = 3: events identical to lock 6 up to the first rejected piece pass", prefix_ok(rej, dt, 3))
 
 
+def dt32_count():
+    """(6) the new count (ruling 28 Dec evening): a run that ends at dt/32 because of piece exit rejections alone.
+    Test-only B = 2 (every piece not stopped by pass 2 is exit-rejected) -> the halving reaches dt/32 and the run fails;
+    end_dt32 and end_dt32_exit_only must be set, with piece_failures == exit_failures == 5 (dt/2 .. dt/32)."""
+    rej, dt = (0, 1, 2, 3, 4, 5, 6, 7), 0.9
+    F = factory(True, 2)
+    err = None
+    try:
+        TP.march(F, G10P, dt, reject=rej)
+    except Exception as ex:                              # the toy march may raise on a failed run
+        err = type(ex).__name__
+    s = F.RHEM3.last
+    sp = s.s8_piece
+    check("(6) test-only B = 2: run ends at dt/32 by exit rejections alone: end_dt32 %s, exit_only %s, chain %s (%s)" % (
+        sp["end_dt32"], sp["end_dt32_exit_only"], sp["end_chain"], err),
+        sp["end_dt32"] and sp["end_dt32_exit_only"] and sp["end_chain"]["piece_failures"] ==
+        sp["end_chain"]["exit_failures"] == 5)
+    clean = True
+    for rej, dt in TP.RUNS:
+        y = TP.march(factory(True), G10P, dt, reject=rej)
+        clean = clean and not y[0].s8_piece["end_dt32"] and not y[0].s8_piece["end_dt32_exit_only"]
+    check("(6) B = 19 toy runs: no dt/32 end recorded", clean)
+
+
 def ramp():
     import test_bn as TB
     import s8_methods as SM
@@ -170,6 +212,7 @@ if __name__ == "__main__":
     pure()
     runs_off_on()
     small_budget()
+    dt32_count()
     ramp()
     print("FAILS: %s" % FAILS if FAILS else "all OK")
     sys.exit(1 if FAILS else 0)
