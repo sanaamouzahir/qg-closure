@@ -96,6 +96,7 @@ def herm_rows(out, T, prices, problems):
                          counted_steps=cs, passes_after=pa, passes_per_step=(pa / cs if cs else None),
                          fell_back=r.get('steps_fell_back'), exit_tests=r.get('exit_tests'), exit_rejects=r.get('exit_rejects'),
                          piece_exit_tests=e.get('piece_exit_tests'), piece_exit_rejects=e.get('piece_exit_rejects'),
+                         end_cause=e.get('end_cause'), ended_dt32_by_piece_exit=e.get('ended_dt32_by_piece_exit'),
                          deepest=r.get('deepest_level'), node=e.get('node'), ref_sha=r.get('reference_sha256'),
                          table_sha=e.get('table_sha_recost'), notes='; '.join(e.get('checks_failed') or [])[:200]))
     return rows
@@ -180,7 +181,7 @@ def post(out, here=HERE):
     cols_all = ['source', 'cell', 'case', 'fam', 'M', 'scheme', 'series', 'rung', 'run_kind', 'N', 'dt', 'status', 'err_l2', 'err_linf',
                 'ref_floor', 'C_recost', 'C_start_recost', 'C_recost_with_start', 'C_recomputed', 'n_k', 'n_k_start', 'wall', 'wall_kind',
                 'counted_steps', 'passes_after', 'passes_per_step', 'fell_back', 'exit_tests', 'exit_rejects', 'piece_exit_tests',
-                'piece_exit_rejects', 'deepest', 'ladder_stop', 'node', 'ref_sha', 'table_sha', 'notes']
+                'piece_exit_rejects', 'end_cause', 'ended_dt32_by_piece_exit', 'deepest', 'ladder_stop', 'node', 'ref_sha', 'table_sha', 'notes']
     td = os.path.join(out, 'tables')
     _write(os.path.join(td, 'all_runs_section8.csv'), cols_all, ALL)
     schemes_cmp = list(plan['comparators']) + ['ETDRK4']
@@ -211,7 +212,7 @@ def post(out, here=HERE):
             prev = r
     _write(os.path.join(td, 'herm_ladders.csv'), ['cell', 'fam', 'M', 'N', 'dt', 'rung', 'series', 'err_l2_n', 'err_linf_n', 'order_l2_n', 'C_recost',
                                                   'C_start_recost', 'C_recost_with_start', 'passes_per_step_n', 'fell_back_n', 'exit_rejects_n',
-                                                  'piece_exit_tests', 'piece_exit_rejects', 'exit_tests', 'deepest', 'near_floor', 'status', 'wall', 'notes'], HL)
+                                                  'piece_exit_tests', 'piece_exit_rejects', 'end_cause', 'exit_tests', 'deepest', 'near_floor', 'status', 'wall', 'notes'], HL)
     # equal error (recost), the final job's rule
     def cheapest(rows, norm, tgt):
         m = [r for r in rows if ok_row(r) and r.get('err_' + norm) is not None and r['err_' + norm] <= tgt and r.get('C_recost') is not None]
@@ -293,6 +294,15 @@ def consistency(out, plan, T, H, Cm, E, problems):
         if d > 1e-9: mism.append(f"{r['cell']} {r['scheme']} N {r['N']}: C {a} vs recomputed {b}")
     c['C_recomputed_max_rel_diff'] = mx; c['C_recomputed_mismatches'] = mism[:200]
     c['rows'] = dict(herm=len(H), new_comparators=len(Cm), etdrk4_reused=len(E))
+    # Sanaa 28 Dec: runs that end at dt/32 because of piece exit rejections alone (vs the other piece failure tests)
+    ec = {}
+    for r in H: ec[str(r.get('end_cause'))] = ec.get(str(r.get('end_cause')), 0) + 1
+    c['herm_end_cause_counts'] = ec
+    c['herm_runs_ended_dt32_by_piece_exit'] = sum(1 for r in H if r.get('end_cause') == 'dt32_piece_exit')
+    c['herm_runs_ended_dt32_by_piece_exit_per_cell'] = {cl: sum(1 for r in H if r['cell'] == cl and r.get('end_cause') == 'dt32_piece_exit')
+                                                        for cl in sorted({r['cell'] for r in H})}
+    c['herm_runs_ended_dt32_by_piece_exit_list'] = [f"{r['cell']} N {r['N']}" for r in H if r.get('end_cause') == 'dt32_piece_exit']
+    if any(r.get('end_cause') is None for r in H): problems.append('HERM run without end_cause')
     c['status_counts'] = {}
     for r in H + Cm: c['status_counts'][f"{r['scheme']}:{r['status']}"] = c['status_counts'].get(f"{r['scheme']}:{r['status']}", 0) + 1
     c['ok'] = not (problems or bad or mism or short_runs) and c['gate']['verdict'] == 'PASS'
@@ -301,7 +311,15 @@ def consistency(out, plan, T, H, Cm, E, problems):
 
 def answers(out, W, schemes, checks):
     L = ['# ANSWERS (Stage 1, one dimension): numbers only, from tables/equal_error_recost_wide.csv (recost basis, start-up excluded)', '',
-         f"Gate: {checks['gate']['verdict']}. Consistency checks ok: {checks['ok']} (tables/checks.json).", '']
+         f"Gate: {checks['gate']['verdict']}. Consistency checks ok: {checks['ok']} (tables/checks.json).", '',
+         'Tolerances (Sanaa 28 Dec): piece tolerance tol_p = 1e-7 in every HERM(3,1) run; full-step tolerance 3e-10. The final 1-D job ran '
+         'the Burgers sine-decay case with tol_p 3e-10 (the other three cases with 1e-7): its HERM rows for that case are not the same setting.', '',
+         '## New HERM(3,1): runs that end at dt/32 because of piece exit rejections alone', '',
+         f"- {checks['herm_runs_ended_dt32_by_piece_exit']} of {checks['rows']['herm']} HERM runs "
+         f"(end causes: {json.dumps(checks['herm_end_cause_counts'], sort_keys=True)}; "
+         "dt32_other_piece_test = the dt/32 piece failed one of the existing piece failure tests).",
+         '- per cell: ' + (', '.join(f'{k} {v}' for k, v in checks['herm_runs_ended_dt32_by_piece_exit_per_cell'].items() if v) or 'none'),
+         '']
     L += ['## Table 8: work of each comparator relative to HERM(3,1) at eps_T = 1e-8 (relative l2), M = 1024', '',
           '| case | HERM(3,1) C | ' + ' | '.join(schemes) + ' |', '|---|---|' + '---|' * len(schemes)]
     for k in ORDER_KEYS:

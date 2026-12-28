@@ -10,20 +10,22 @@
 # four cases x M 256..2048; the new HERM(3,1) (switch on) on the final job's ladder; ARK4, SBDF4, SBDF5, Adams-Pade (5 steps) on the
 # HERM N then doubling (ARK5 only with qsub -v S8_WITH_ARK5=1); ETDRK4 reused; then the tables and ANSWERS.md.
 # A gate task runs first (stored references, new-HERM identity, price coverage); if it fails, the job stops before any production run.
+# v2 (Sanaa 28 Dec): piece tolerance tol_p = 1e-7 in EVERY run (the final job ran the Burgers sine-decay case with tol_p 3e-10);
+# full-step tolerance 3e-10 unchanged; the identity gate runs at the locked tolerances. Per-run end cause recorded (dt/32 by piece exit).
 # Queue / PE lines = the final 1-D job's submit_partI_1d.sh and the theory sweep: ib.q on the four ibfdr-compute hosts, -pe smp 16.
 # Never ibamd.q, never h_vmem, CPU only, no h_rt: the job stops itself at --deadline-h (default 60 h, exit 3 = resubmit).
 # Code: pinned/7131a955_wt20261030/ = byte for byte the final job's pinned package; the job's own files sit in this folder.
 # References: the final job's stored Radau references, READ ONLY:
 #   data/comparators/testing/csv/HERM_partI_1d_20261223/run_2026-12-23_1932_partI/references
 # UNPACK (ONE new folder; -n never overwrites):
-#   cd /gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator/HighOrderIntegration/ml && unzip -n HOI_section8_1d_stage1_20261228.zip
+#   cd /gdata/projects/ml_scope/Closure_modeling/Stable_linearily_implicit_ML_time_integrator/HighOrderIntegration/ml && unzip -n HOI_section8_1d_stage1_20261228_v2.zip
 # DRY RUN (login node: manifest, package import, price tables, reference files, plan counts, wall estimate; runs and writes nothing):
-#   bash section8_1d_stage1_20261228/submit_section8_1d.sh --dry-run
-#   qsub section8_1d_stage1_20261228/submit_section8_1d.sh
+#   bash section8_1d_stage1_20261228_v2/submit_section8_1d.sh --dry-run
+#   qsub section8_1d_stage1_20261228_v2/submit_section8_1d.sh
 # RESUME (deadline exit 3, a kill, a node loss): the same qsub line; every task with a final end.json is skipped.
 ME=submit_section8_1d.sh
-FOLDER=section8_1d_stage1_20261228
-MAN=section8_1d_stage1_20261228_manifest.sha256
+FOLDER=section8_1d_stage1_20261228_v2
+MAN=section8_1d_stage1_20261228_v2_manifest.sha256
 PIN=pinned/7131a955_wt20261030
 CAMP=HERM_partI_section8_1d_20261228
 REFS_REL=csv/HERM_partI_1d_20261223/run_2026-12-23_1932_partI/references
@@ -71,7 +73,7 @@ REFS="$R/$REFS_REL"
 IDF="$R/log/$CAMP/run_identity_${MSHA:0:16}${S8_WITH_ARK5:+_ark5}.txt"
 if [ -f "$IDF" ]; then read -r RD RT < "$IDF"; echo "resume: run date $RD time $RT ($IDF)"
 else RD="$(date -u +%Y-%m-%d)"; RT="$(date -u +%H%M)"; [ "$DRY" = 1 ] || echo "$RD $RT" > "$IDF"; fi
-RUN="run_${RD}_${RT}_s8${S8_WITH_ARK5:+_ark5}"
+RUN="run_${RD}_${RT}_s8v2${S8_WITH_ARK5:+_ark5}"
 O="$R/csv/$CAMP/$RUN"; L="$R/log/$CAMP/job_$JID"
 PY=python3; [ -x "$VENV/bin/python3" ] && PY="$VENV/bin/python3"
 if [ "$DRY" != 1 ]; then

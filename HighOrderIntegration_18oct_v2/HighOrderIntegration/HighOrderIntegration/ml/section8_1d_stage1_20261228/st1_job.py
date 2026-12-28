@@ -88,7 +88,7 @@ def build_plan(out, ref_dir, only=None, smoke=None):
         for r in P.P1.herm_rungs(c):
             if smoke and r['N'] not in smoke: continue
             add(id=P.task_id('herm', cid, f"N{r['N']:05d}"), kind='herm', cell=cid, family=fam, M=M, case=case, N=r['N'], rung=r['rung'],
-                dt_target=r.get('dt_target'), piece_tol=P.P1.PIECE_TOL[c['key']], series=P.P1.series_of(c['key']), price_dir=pdir,
+                dt_target=r.get('dt_target'), piece_tol=P.PROD_PIECE_TOL, series=P.PROD_SERIES, price_dir=pdir,
                 gate_file=gfile, deps=[gid])
         for sch in cmps:
             add(id=P.task_id('cmp', cid, sch), kind='cmp', cell=cid, family=fam, M=M, case=case, scheme=sch, herm_N=Ns,

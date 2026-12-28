@@ -29,6 +29,7 @@ from HighOrderIntegration.integrators.sanaa.hermlocked import (RHEM3HermLocked, 
 exit_rejects = H.exit_rejects
 BUDGET = H.BUDGET
 NAME = 'HERM31new'
+PIECE_EXIT_MSG = 'piece exit rule'
 COPIED_FROM = ('integrators/sanaa/hermlocked.py', 866, 944)
 
 
@@ -39,6 +40,7 @@ class RHEM3HermLockedS8(RHEM3HermLocked):
         if not isinstance(piece_exit, bool): raise ValueError(f'piece_exit must be a bool, got {piece_exit!r}')
         self.s8_piece_exit = piece_exit
         self.n_piece_exit_tests = 0; self.n_piece_exit_rejects = 0; self.piece_exit_log = []
+        self.s8_fallback_failures = []      # record only: every fallback chain that failed at the deepest piece (dt/32), with its cause
         self.hl_tags = dict(self.hl_tags, s8_piece_exit=piece_exit)
 
     def _s8_piece_exit_test(self, it, nd, rate, tol, nu):
@@ -52,12 +54,21 @@ class RHEM3HermLockedS8(RHEM3HermLocked):
             self.n_piece_exit_rejects += 1
             self.piece_exit_log.append(dict(k=int(it), nd=float(nd), q=q, T=float(T), j=(None if j == math.inf else int(j)),
                                             budget=int(self.hl_budget), t0=getattr(self, '_s8_piece_t0', None), h=getattr(self, '_s8_piece_h', None)))
-            raise RuntimeError(f'piece exit rule: pass {it}, |d| {float(nd):.3e}, q {q:.4f}, T {float(T):.3e}, j {j} -> k + j > {self.hl_budget}')
+            raise RuntimeError(f'{PIECE_EXIT_MSG}: pass {it}, |d| {float(nd):.3e}, q {q:.4f}, T {float(T):.3e}, j {j} -> k + j > {self.hl_budget}')
 
     def _one_step(self, u0, t0, h, prev=None, depth=0):
-        """record only: the (t0, h) of the solve in progress, for piece_exit_log; then the locked _one_step unchanged"""
+        """record only: the (t0, h) of the solve in progress, for piece_exit_log; then the locked _one_step unchanged.
+        A fallback chain fails only when its deepest piece (depth 4 = dt/32) fails; the locked _one_step then re-raises THAT piece's
+        error up the chain. At depth 0 the cause is recorded (by_piece_exit: the dt/32 piece was rejected by the piece exit test
+        alone, i.e. none of the existing piece failure tests fired on it) and the error is re-raised unchanged."""
         self._s8_piece_t0 = float(t0); self._s8_piece_h = float(h)
-        return RHEM3HermLocked._one_step(self, u0, t0, h, prev=prev, depth=depth)
+        try:
+            return RHEM3HermLocked._one_step(self, u0, t0, h, prev=prev, depth=depth)
+        except (RuntimeError, ValueError, np.linalg.LinAlgError, FloatingPointError) as e:
+            if depth == 0 and self._in_fb:
+                self.s8_fallback_failures.append(dict(t0=float(t0), h=float(h), by_piece_exit=str(e).startswith(PIECE_EXIT_MSG),
+                                                      reason=f'{type(e).__name__}: {str(e)[:160]}'))
+            raise
 
     # ---- copied verbatim: hermlocked.py lines 866-944 RHEM3HermLocked._one_step_solve; edits marked '# s8[...]' ----
     def _one_step_solve(self, u0, t0, h, prev=None):

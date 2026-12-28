@@ -25,7 +25,7 @@ def test_plan_counts():
     assert plan['counts'] == dict(gate=1, herm=nh, cmp=16 * len(P.comparators())), plan['counts']
     assert all(t['deps'] == ['gate'] for t in T if t['kind'] != 'gate')
     g = T[0]; assert g['kind'] == 'gate' and len(g['cells']) == 16
-    assert all(t['piece_tol'] == P.P1.PIECE_TOL[t['case']['key']] for t in T if t['kind'] == 'herm')
+    assert all(t['piece_tol'] is False and t['series'] == 'ptol1e-7_B19' for t in T if t['kind'] == 'herm')   # tol_p 1e-7 everywhere (28 Dec)
     print(f"plan: {plan['counts']} (HERM rungs per cell = the final job's ladder) PASS")
 
 
@@ -48,5 +48,34 @@ def test_estimate():
     print(f"estimate: {e['runs']} runs, {e['cpu_h']:.1f} CPU-h, disk {e['disk_gb']:.2f} GB PASS")
 
 
+def test_end_cause_dt32():
+    """real modules, light: Burgers M 256 N 20 (fallback steps at tol_p 1e-7) with the piece exit test FORCED to reject every
+    piece -> the first fallback chain fails at dt/32 by the piece exit test alone -> the run fails -> end_cause 'dt32_piece_exit'.
+    Then a forced failure of another kind (an existing piece failure test) -> 'dt32_other_piece_test'. Needs HOI_REF_DIR with the
+    F3 M 256 reference (skipped otherwise)."""
+    import tempfile, glob
+    rd = os.environ.get('HOI_REF_DIR')
+    if not rd or not glob.glob(os.path.join(rd, 'F3_*__N256_*')): print('end_cause test: skipped (no F3 M256 reference in HOI_REF_DIR)'); return
+    import st1_task as T
+    _P, CO, D, R, M, S = T._mods()
+    c = P.P1.make_case('F3_sindecay_n0', 256, P.P1.CASES['F3_sindecay_n0'][3])
+    for kind, msg, want in (('exit', S.PIECE_EXIT_MSG + ': forced (test)', 'dt32_piece_exit'),
+                            ('other', 'start: functional corrections do not contract', 'dt32_other_piece_test')):
+        def bs(eq, arm, piece_tol=False, budget=19, **o):
+            s, f = S.build_scheme(eq, piece_tol=piece_tol, budget=budget, piece_exit=True)
+            def forced(it, nd, rate, tol, nu): raise RuntimeError(msg)
+            s._s8_piece_exit_test = forced
+            return s, f
+        orig = D.build_scheme; D.build_scheme = bs
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                row, _c, s, _r = D.run_one(c, 20, 'on', d, price_dir=None, write=False, piece_tol=False, budget=19)
+        finally: D.build_scheme = orig
+        ec = T.end_cause_of(row['status'], str(row.get('reason') or ''), s.s8_fallback_failures)
+        assert row['status'] not in ('ok', 'completed') and ec == want, (kind, row['status'], row.get('reason'), s.s8_fallback_failures[-1:])
+        print(f"end_cause ({kind} forced at every piece): status {row['status']}, end_cause {ec} PASS")
+    assert T.end_cause_of('ok', '', []) == 'completed' and T.end_cause_of('failed', 'x', []) == 'failed_other'
+
+
 if __name__ == '__main__':
-    test_cells_and_ladders(); test_plan_counts(); test_prices_and_reused(); test_estimate(); print('ALL PASS')
+    test_cells_and_ladders(); test_plan_counts(); test_prices_and_reused(); test_estimate(); test_end_cause_dt32(); print('ALL PASS')

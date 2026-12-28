@@ -40,6 +40,13 @@ ORDERS = {'HERM31new': 5, 'ARK4': 4, 'ARK5': 5, 'SBDF4': 4, 'SBDF5': 5, 'AdamsPa
 # identity gate (rule of Sanaa 28 Dec, built into the job): M 256; no fallback / fallbacks without and with rejected pieces
 GATE_RUNS = (('F1_n1', 80), ('F3_sindecay_n0', 160), ('F3_sindecay_n0', 60))
 GATE_M = 256
+# Sanaa 28 Dec (DECISIONS_20261228): tol_p = 1e-7 in EVERY production run (hermlocked.PIECE_TOL, the lock's piece tolerance =
+# piece_tol switch OFF); the full-step tolerance stays 3e-10. The final job ran F3 with the switch ON (tol_p 3e-10, p1_plan.PIECE_TOL),
+# so the Stage-1 F3 HERM rows differ from the final job's F3 HERM rows in tol_p. The identity gate runs at the LOCKED tolerances
+# (switch off, tol_p 1e-7): it tests the code change, not the setting.
+PROD_PIECE_TOL = False
+GATE_PIECE_TOL = False
+PROD_SERIES = 'ptol1e-7_B19'
 GATE_RUNS_RUN_ONE = (('F1_n1', 80), ('F3_sindecay_n0', 160))      # the same, through hl_driver.run_one (records on)
 
 

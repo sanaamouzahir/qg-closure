@@ -107,7 +107,7 @@ def k_gate(t):
             out['refs'].append(dict(cell=c['cell_short'], ok=False, error=f'{type(e).__name__}: {e}')); why.append(f"reference {c['cell_short']}: {e}")
     for key, N in P.GATE_RUNS:
         Tf = P.P1.CASES[key][3]
-        row = I.check(key, Tf, P.P1.PIECE_TOL[key], int(N))
+        row = I.check(key, Tf, P.GATE_PIECE_TOL, int(N))
         okk = row['verdict'].startswith('PASS') and row['verdict_switch_off'].startswith('PASS')
         row['ok'] = okk; out['identity'].append(row)
         if not okk: why.append(f"identity {key} N {N}: {row['verdict']} / switch off {row['verdict_switch_off']}")
@@ -116,7 +116,7 @@ def k_gate(t):
     out['identity_run_one'] = []
     for key, N in P.GATE_RUNS_RUN_ONE:
         c = P.P1.make_case(key, P.GATE_M, P.P1.CASES[key][3])
-        rl = _run_one(D, S, c, int(N), P.P1.PIECE_TOL[key], new=False); rn = _run_one(D, S, c, int(N), P.P1.PIECE_TOL[key], new=True)
+        rl = _run_one(D, S, c, int(N), P.GATE_PIECE_TOL, new=False); rn = _run_one(D, S, c, int(N), P.GATE_PIECE_TOL, new=True)
         keys = ('status', 'err_T_rel_l2', 'err_T_rel_linf', 'passes_total', 'passes_pieces', 'steps_fell_back', 'exit_tests', 'exit_rejects',
                 'counted_steps', 'ledger_counts')
         diff = [k for k in keys if rl.get(k) != rn.get(k)]
@@ -157,6 +157,17 @@ def _run_one(D, S, case, N, piece_tol, new):
     return row
 
 
+def end_cause_of(status, status_reason, fallback_failures):
+    """'completed' | 'dt32_piece_exit' (the run failed because a fallback chain failed at its dt/32 piece, and that piece was
+    rejected by the piece exit test alone) | 'dt32_other_piece_test' (that piece failed one of the existing piece failure tests)
+    | 'failed_other' (the run failed for another reason). The run's error must be the last failed chain's error."""
+    if status in ('completed', 'ok'): return 'completed'
+    ff = fallback_failures
+    if ff and ff[-1]['reason'].split(': ', 1)[-1][:40] in status_reason:
+        return 'dt32_piece_exit' if ff[-1]['by_piece_exit'] else 'dt32_other_piece_test'
+    return 'failed_other'
+
+
 # ------------------------------------------------------------------------------------------------ herm
 def k_herm(t):
     ok, res = _gate_ok(t)
@@ -188,7 +199,13 @@ def k_herm(t):
     fails = [n for n, o, _ in checks if not o]
     raw = dict(ledger=_led(s.c.led.counts), ledger_start=_led(s.c.led_start or {}), bk_kinds=_led(s.c.led.bk_kinds),
                bk_kinds_start=_led(s.bk_kinds_start or {}))
+    # how the run ended (Sanaa 28 Dec): a run that failed because a fallback chain failed at its dt/32 piece, split by the cause
+    # of THAT piece's failure: the piece exit test alone, or one of the existing piece failure tests (contraction, 60 passes,
+    # non-finite, Newton). end_cause: 'completed' | 'dt32_piece_exit' | 'dt32_other_piece_test' | 'failed_other'
+    ff = list(getattr(s, 's8_fallback_failures', []))
+    end_cause = end_cause_of(sr['status'], str(sr.get('status_reason') or row.get('reason') or ''), ff)
     return clean(dict(final=True, ok=True, status=sr['status'], run_row=sr, checks_failed=fails, N=N, dt=float(case['kw']['T']) / N,
+                      end_cause=end_cause, ended_dt32_by_piece_exit=(end_cause == 'dt32_piece_exit'), fallback_failures=ff[:20],
                       rung=t.get('rung'), wall_s=wall, C_recost=pf['C'], C_start_recost=pf['C_start'], table_sha_recost=psha,
                       piece_exit_tests=int(s.n_piece_exit_tests), piece_exit_rejects=int(s.n_piece_exit_rejects),
                       piece_exit_log=s.piece_exit_log[:50], flags=dict(s.hl_flags, piece_exit=True), raw_ledger=raw,

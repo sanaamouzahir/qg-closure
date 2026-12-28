@@ -10,13 +10,13 @@
          P1 manifest AND P1 prices/PRICES_SHA256.txt (the sha list taken on mseas).
   The job's own files (st1_*.py, submit_section8_1d.sh, test_st1.py, p1_plan.py, reused/*) and the Section-8 method files
   (../section8_1d_20261228/s8_*.py) are copied with LF line endings.
-Writes PKGDIR/section8_1d_stage1_20261228/, PKGDIR/HOI_section8_1d_stage1_20261228.zip, its .sha256 and PKGDIR/build.json."""
+Writes PKGDIR/<FOLDER>/, PKGDIR/HOI_<FOLDER>.zip, its .sha256 and PKGDIR/build.json."""
 import os, sys, json, zipfile, hashlib, argparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 S8 = os.path.join(os.path.dirname(HERE), 'section8_1d_20261228')
-FOLDER = 'section8_1d_stage1_20261228'
-ZIPNAME = 'HOI_section8_1d_stage1_20261228.zip'
+FOLDER = 'section8_1d_stage1_20261228_v2'      # v2 (28 Dec evening): tol_p 1e-7 everywhere + end-cause counts; v1 zip kept untouched
+ZIPNAME = f'HOI_{FOLDER}.zip'
 MAN = f'{FOLDER}_manifest.sha256'
 PIN = 'pinned/7131a955_wt20261030'
 P1_MAN = 'partI_1d_runs_20261223_manifest.sha256'
