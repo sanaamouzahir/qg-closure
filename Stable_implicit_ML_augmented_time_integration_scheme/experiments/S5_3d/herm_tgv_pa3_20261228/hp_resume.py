@@ -31,6 +31,55 @@ def table_cmd(out, plan, lab, lad):
 
 HP.table_cmd = table_cmd
 
+# ---- release of the KNOWN job-34995713 failure records (28 Dec, fix of job 35019478)
+# cs.run_dag gives a task up after MAX_TRIES (2) failed lines in OUT/done/<tid>.rc.  Job 34995713 left 2 failed lines
+# for each 3-D hermfam task (the stale-cost3d AttributeError), so the resume job 35019478 skipped all 5 tables in 0 s
+# ('failed/skipped').  Rule: a 3-D task's rc file is moved aside (never deleted) ONLY when its table is not complete,
+# EVERY line of the rc file is a failure, and the task's log holds the exact known error below.  Any other failure
+# stays given up.  Every move is recorded in OUT/done/released_rc.jsonl.
+KNOWN = "AttributeError: module 'integrators.tools.cost3d' has no attribute 'axpy_slope'"
+
+
+def release_known(out, plan=None, lad_of=None):
+    import json
+    import time
+    plan = plan if plan is not None else HP.plan_of(out)
+    L = None
+    rel = []
+    for lab in plan["order"]:
+        if int(plan["cases"][lab]["dim"]) != 3:
+            continue
+        if lad_of is None:
+            L = L or HP.ladders()
+            lad = L["cases"][lab]["ladder"]
+        else:
+            lad = lad_of(lab)
+        if HP.table_ok(HP.table_path(out, lab), lad)[0]:
+            continue
+        tid = "hermfam_%s" % lab
+        rc = os.path.join(out, "done", tid + ".rc")
+        lg = os.path.join(out, "log", tid + ".log")
+        if not os.path.exists(rc):
+            continue
+        lines = [ln.split() for ln in open(rc) if ln.strip()]
+        txt = open(lg, errors="replace").read() if os.path.exists(lg) else ""
+        if not lines or any(int(x[0]) == 0 for x in lines) or KNOWN not in txt:
+            continue
+        d = os.path.join(out, "done", "superseded_rc")
+        os.makedirs(d, exist_ok=True)
+        dst = os.path.join(d, "%s.rc.%s" % (tid, time.strftime("%Y%m%dT%H%M%S", time.gmtime())))
+        os.replace(rc, dst)
+        r = dict(task=tid, moved_to=dst, n_failed_lines=len(lines), known_error=KNOWN,
+                 job=os.environ.get("SLURM_JOB_ID"), utc=time.strftime("%FT%TZ", time.gmtime()))
+        with open(os.path.join(out, "done", "released_rc.jsonl"), "a") as fh:
+            fh.write(json.dumps(r) + "\n")
+        rel.append(tid)
+    HP.say("release_known: %d rc file(s) moved aside %s" % (len(rel), rel))
+    return rel
+
 
 if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a and a[0] in ("all", "tables") and "--out" in a:
+        release_known(a[a.index("--out") + 1])
     sys.exit(HP.main())

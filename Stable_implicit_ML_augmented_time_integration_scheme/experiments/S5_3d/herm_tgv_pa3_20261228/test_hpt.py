@@ -7,6 +7,9 @@ and is put on PYTHONPATH, as on ORCD.
            into cmp20_table.main (stopped there on purpose: the test plan has no such case -> KeyError; no jax, no GPU)
   guard    integrators pre-imported from the shadow -> hp_table3 STOPs (never prices with a stale package)
   fallback the real tcp_axpy fallback on the tree's cost3d: negative slope -> nan, positive slope -> unchanged
+  release  hp_resume.release_known on the job-34995713 rc pattern (real cs.given_up): the known-error task is given up
+           before and runnable after, the move is recorded; a task with another error, a success line, a complete
+           table or a 2-D case is NOT released
   commands hp_resume.table_cmd on the real comparator plan: 2-D commands byte-identical to hp_herm.table_cmd,
            3-D commands differ ONLY in the script (hp_table3.py)
     python3 -B test_hpt.py"""
@@ -53,6 +56,47 @@ def child(root, script, lab="TGVk2p5000em02_64"):
 
 
 shadow_path = [None]
+
+
+def release(root):
+    import hp_resume as HR
+    sys.path.insert(1, os.path.join(S5, "nn2_inloop1", "cs16"))
+    import cs
+    out = os.path.join(root, "rel_out")
+    os.makedirs(os.path.join(out, "done"))
+    os.makedirs(os.path.join(out, "log"))
+    os.makedirs(os.path.join(out, "tables"))
+    labs = ["TGVa_64", "TGVb_64", "TGVc_64", "TGVd_64", "TG2e_64"]
+    plan = dict(order=labs, cases={lab: dict(dim=(2 if lab.startswith("TG2") else 3)) for lab in labs})
+    err_known = "Traceback ...\n" + HR.KNOWN + "\n"
+    two_fail = "1 2026-12-28 14:23:40 5\n1 2026-12-28 14:23:45 5\n"
+    spec = {"TGVa_64": (two_fail, err_known), "TGVb_64": (two_fail, "Traceback\nKeyError: 'x'\n"),
+            "TGVc_64": ("0 2026-12-28 14:23:40 300\n1 2026-12-28 14:30:00 5\n", err_known),
+            "TGVd_64": (two_fail, err_known), "TG2e_64": (two_fail, err_known)}
+    for lab, (rc, lg) in spec.items():
+        open(os.path.join(out, "done", "hermfam_%s.rc" % lab), "w").write(rc)
+        open(os.path.join(out, "log", "hermfam_%s.log" % lab), "w").write(lg)
+    lad = [10, 20]
+    fams = {"%s@N%d" % (f, n): {} for n in lad for f in ("hermes_r", "hermes_c")}
+    json.dump(dict(complete=True, dts=dict(hermes={"10": 1, "20": 1}), summary=dict(fams=fams)),
+              open(HP_table_path(HR, out, "TGVd_64"), "w"))
+    T = {lab: cs.Task("hermfam_%s" % lab, ["true"]) for lab in labs}
+    ok(cs.given_up(out, T["TGVa_64"]), "before: known-error task given up (the job-35019478 skip)")
+    rel = HR.release_known(out, plan=plan, lad_of=lambda lab: lad)
+    ok(rel == ["hermfam_TGVa_64"], "released only the known-error 3-D task: %s" % rel)
+    ok(not cs.given_up(out, T["TGVa_64"]) and not cs.ok(out, T["TGVa_64"]), "after: runnable, not ok")
+    ok(cs.given_up(out, T["TGVb_64"]), "other error stays given up")
+    ok(os.path.exists(os.path.join(out, "done", "hermfam_TGVc_64.rc")), "success line: untouched")
+    ok(os.path.exists(os.path.join(out, "done", "hermfam_TGVd_64.rc")), "complete table: untouched")
+    ok(os.path.exists(os.path.join(out, "done", "hermfam_TG2e_64.rc")), "2-D: untouched")
+    recs = [json.loads(x) for x in open(os.path.join(out, "done", "released_rc.jsonl"))]
+    ok(len(recs) == 1 and recs[0]["n_failed_lines"] == 2 and os.path.exists(recs[0]["moved_to"])
+       and open(recs[0]["moved_to"]).read() == two_fail, "record + moved file bytes")
+    ok(HR.release_known(out, plan=plan, lad_of=lambda lab: lad) == [], "second call: nothing more")
+
+
+def HP_table_path(HR, out, lab):
+    return HR.HP.table_path(out, lab)
 
 
 def main():
@@ -107,6 +151,7 @@ def main():
         else:
             ok(a == b, "2-D %s changed" % lab)
     ok(n3 == 5 and len(plan["cases"]) == 15, "5 of 15 cases 3-D")
+    release(root)
     print("test_hpt: %d checks OK" % N_OK[0])
     return 0
 
