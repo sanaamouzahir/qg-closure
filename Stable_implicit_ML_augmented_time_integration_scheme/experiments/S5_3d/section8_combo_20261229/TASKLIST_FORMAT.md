@@ -7,11 +7,13 @@ else changes.
 ## 1. Files
 
 - Folder: `experiments/S5_3d/section8_combo_20261229/tasks/` (in the deployed tree). The driver also writes the lists it
-  generates for the built-in campaigns (L_ref Phase B, Phase C, cheaper, Stage 4) into `<COMBO ROOT>/tasks/` at plan time,
-  in this same format.
+  generates (SPEC_3_rev2 grid, Phase B leftovers, re-pricing) into `<COMBO ROOT>/tasks/` at each segment start, in this
+  same format (an existing list file is never rewritten).
 - Name: `tasks_<NN>_<campaign>.txt`
-  - `<NN>`: two digits, the priority group. Lower runs first. The built-in lists use 10 to 60. SPEC_2 uses **90**
-    (`tasks_90_spec2.txt`): the end of the list.
+  - `<NN>`: two digits, the priority group. Lower runs first. SPEC_3_rev2 section 4 order: 15 gridprep (prices, K4 case
+    + reference, test gates), 20 G1+G2 on K2 then K1, 30 G1+G2 on K4 then K3, 40 G3, 50 G4+G5 HERM(3,1) and G6, 60 G4+G5
+    new members, 70 Phase B leftovers, 80 re-pricing, 95 budget reruns (appended after the pool). (29 Dec revision: the
+    SPEC_2 runs are grid cells now; no separate 90 list.)
   - `<campaign>`: letters, digits, `-`; unique. The task id in all records is `<campaign>:<task_name>`.
 - Inside a file, the line order is the start order (after dependencies). Tasks of a lower NN always start before tasks
   of a higher NN when a slot frees.
@@ -38,7 +40,8 @@ else changes.
 | `{ROOT}` | the campaign root (`#@ ROOT`) |
 | `{OUT}` | the task's output folder (key `OUT`, made absolute) |
 | `{CODE}` | `S5_CODE_ROOT` |
-| `{PRICES}` | the campaign's price folder: `{ROOT}/prices` for the start set, `<COMBO ROOT>/prices_end/<campaign>` for the end-of-job set |
+| `{PROOT}` | price tasks: `{ROOT}` for the start set, `<COMBO ROOT>/prices_end/<campaign>` for the end-of-job set (other tasks: `{ROOT}`) |
+| `{PRICES}` | `{PROOT}/prices` |
 | `{REFDIR}` | the Stage 3 reference folder (`.../section8_stage3_20261228/run_2_L0mu/ref`, read only) |
 | `{SET}` | `start` or `end` (price tasks only) |
 
@@ -51,7 +54,10 @@ else changes.
 | `AFTER=<name>[;<name>...]` | start only after these tasks are done (`<name>` in the same file, or `<campaign>:<name>`) | none |
 | `EST=<s>` | wall seconds ALONE on the card (for the deadline fit and the estimate) | 600 |
 | `LANE=2d\|3d` | 2-D tasks share the many 2-D lanes; 3-D tasks get the few 3-D lanes and more GPU memory | `2d` |
-| `PHASE=price` | a price task: run in Phase 0, one at a time, alone on the card, at the job start AND again at the job end (`{PRICES}` / `{SET}` change) | a pool task |
+| `PHASE=price` | a price task: run in Phase 0, one at a time, alone on the card, at the job start AND again at the job end (`{PROOT}` / `{PRICES}` / `{SET}` change; `OUT` is relative to `{PROOT}`) | a pool task |
+| `PHASE=alone` | run in Phase 0 at the job start only, one at a time, alone on the card (case data, references, tests) | a pool task |
+| `GATE=1` | a test: its first DONE marker is a json that must hold `"ok": true`; done but not ok = FAILED, and every task that comes `AFTER` it is skipped and listed | off |
+| `PCOPY=<f>[;<f>...]` | price tasks: files copied (never moved) from `{ROOT}` into the end-set `{PROOT}` before the end run (e.g. a plan.json the entry needs) | none |
 
 ## 3. Done marker, resume, failure
 
@@ -102,9 +108,45 @@ else changes.
 ```
 #@ ROOT /orcd/scratch/orcd/010/sanaamz/herm_partI_cheaper_20261229/spec2_run_1
 #@ ENV S8_CHEAP=on S8_PRICE_FPAIR=on S8_CHEAP_PRICES={ROOT}/prices
-price_K2 OUT=prices DONE=prices.json PHASE=price EST=240 experiments/S5_3d/section8_20261228/s8_cheap.py price --case K2 --out {PRICES}/..
+price_K2 OUT=prices DONE=prices.json PHASE=price EST=240 experiments/S5_3d/section8_20261228/s8_cheap.py price --case K2 --out {PROOT}
 A4_B1 OUT=tests/A4_B1 DONE=T3.json EST=150 experiments/S5_3d/section8_20261228/s8_cheap.py t3 --arm B1 --out {OUT} --root {ROOT}
 K2_B1 OUT=ladders DONE=K2_B1.json AFTER=A4_B1 EST=3000 experiments/S5_3d/section8_20261228/s8_cheap.py ladder --case K2 --arm B1 --out {ROOT}
 ```
 
 (`#@ ENV` values may use `{ROOT}`.)
+
+## 8. Switches in the combo ROOT (29 Dec, SPEC_3_rev2)
+
+- `ROOT/TREE_NEXT.txt`: the full sha each NEW segment runs (`s5_trees/<sha8>`). Written by the submit script; rewritten by
+  main ONLY after a guarded deploy (DEPLOY OK) and a tree check of a newer merged tree. Finished tasks are skipped, and
+  the start prices stay valid across segments (the end set re-measures them).
+- `ROOT/GRID_ON`: the SPEC_3_rev2 grid groups switched on, e.g. `20 30` (15 gridprep comes with any group). Main adds a
+  group only after its code is merged on the combo branch, its gates pass, the bit-identity tests pass on the merged tree
+  and the tree is deployed. Each segment re-reads it; existing list files are never rewritten.
+- `ROOT/EXPECT_MORE`: present = code still pending. When no task is left, the segment writes interim tables and ends
+  WITHOUT requeue (no idle segments); main resubmits `--resume` after the next deploy. Main removes the file when the
+  grid is complete; the next segment with no task left then runs the end price set and the final post.
+
+## 9. Grid entry contract (s8_combo_grid.py; the member / rule-set / L_lock agents implement it)
+
+```
+<ENTRY> grid-ladder --name NAME --case K1|K2|K3|K4 --scheme HERM31|HERM33|HERM44|HERM71|SBDF4|SBDF5|AdamsPade5_i|ARK4|ARK5|ETDRK4
+                    --lin Lref|LD|Llock|Lfrozen --rules RL|R1|R2|none --tol TOL --budget B --rungs B12|C18|S3 --out ROOT
+<ENTRY> grid-run    (the same flags; --rungs C<courant>: ONE rung, for the budget reruns) -> {OUT}/end.json
+<ENTRY> grid-test --test spec|partA|rl_coef|a4_LD|frozen|pf --out DIR   -> DIR/test.json {"ok": ...}
+```
+
+- `ENTRY` default `experiments/S5_3d/section8_20261228/s8_cheap.py` (env `S8_GRID_ENTRY` at list time changes it).
+- Rungs: B12 = the 12 Phase B rungs 0.16 ... 9.6 (N >= 8); C18 = the 10 Stage 3 rungs + 0.9 ... 9.6 (N >= 8); S3 = the
+  10 Stage 3 rungs 0.028 ... 0.6 (N >= 20; K4 uses K2's). Stop rule of SPEC.md section 4.
+- Every rung -> `ROOT/runs/NAME_C<courant>/end.json` (terminal; never overwritten). A rung that would pass the 20-min
+  cap (`S8_CHEAP_MAX_RUN_S`) is skipped and recorded.
+- When the ladder stops -> `ROOT/ladders/NAME.json` with `rungs: [{courant, status, budget_rejections, ...}]`. The driver's
+  `budget` step reads `budget_rejections` and appends `tasks_95_budget.txt` (grid-run at B = 40 and 80).
+- Exit 0 = stopped (done), 4 = deadline (resume), other = failure (retried once, then given up).
+- Env given: `S8_CHEAP=on S8_PRICE_FPAIR=on S8_CHEAP_PRICES={ROOT}/prices S8_CHEAP_MAX_RUN_S=1200 S8_BLOCK_ALG=auto`
+  (`pre` iff `S8_COMBO_GATES/partA/test.json` is ok, else `off`) `S8_COMBO_GATES={ROOT}/tests`.
+- Gates: spec (SPEC.md tests on the card), partA (SPEC_2 A-T1..A-T4), rl_coef (SPEC_3 2.2 check of the HERM(3,1)
+  coefficients), a4_LD (SPEC_2 Part B A4 on L_D), frozen (SPEC_3 G4 bit-identity of the predictor), pf (SPEC_3 2.5:
+  partial fractions to 1e-13, A4 on L_lock for the new members).
+
