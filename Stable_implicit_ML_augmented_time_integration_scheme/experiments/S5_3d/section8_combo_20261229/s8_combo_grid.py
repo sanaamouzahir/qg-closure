@@ -30,7 +30,7 @@ GRID_CONTRACT = """
   (SPEC_3 G4: L_frozen predictor == locked predictor bit for bit), rl_coef (2.2: RL predictor coefficients of HERM(3,1)
   == the locked ones).
 Env the driver gives every grid task: S8_CHEAP=on S8_PRICE_FPAIR=on S8_CHEAP_PRICES={ROOT}/prices S8_CHEAP_MAX_RUN_S=1200
-S8_BLOCK_ALG=auto (pre iff S8_COMBO_GATES/partA/test.json ok, else off) S8_COMBO_GATES=<grid root>/tests
+S8_BLOCK_ALG=auto_min (s8_cheap block_choice; was auto: pre iff S8_COMBO_GATES/partA/test.json ok, else off) S8_COMBO_GATES=<grid root>/tests
 """
 MEMBERS = ("HERM31", "HERM33", "HERM44", "HERM71", "HERM62")                  # HERM(6,2): SPEC_4
 NEW = ("HERM33", "HERM44", "HERM71", "HERM62")
@@ -165,27 +165,31 @@ def grid_on(root):
         return set(int(x) for x in fh.read().replace(",", " ").split() if x.isdigit())
 
 
-def write_lists(root, groot, outb):
+def write_lists(root, groot, outb, provided=None):
     td = os.path.join(root, "tasks")
     os.makedirs(td, exist_ok=True)
     on = grid_on(root)
     G = grid()
     hdr = ["#@ ROOT %s" % groot,
-           "#@ ENV S8_CHEAP=on S8_PRICE_FPAIR=on S8_CHEAP_PRICES={ROOT}/prices S8_CHEAP_MAX_RUN_S=1200 S8_BLOCK_ALG=auto "
-           "S8_COMBO_GATES={ROOT}/tests"]
+           "#@ ENV S8_CHEAP=on S8_PRICE_FPAIR=on S8_CHEAP_PRICES={ROOT}/prices S8_CHEAP_MAX_RUN_S=1200 S8_BLOCK_ALG=auto_min "
+           "S8_BLOCK_CHOICE={ROOT}/block_choice.json S8_COMBO_GATES={ROOT}/tests"]
     files = {}
     prep = ["# SPEC_3_rev2 section 4 items 1-2: prices (start + end, alone), K4 case data + reference, the tests (gates)"] + hdr
-    prep += ["price_K2 OUT=prices DONE=prices.json PHASE=price EST=240 %s price --case K2 --out {PROOT}" % ENTRY,
-             "case_K4 OUT=cases DONE=K4.json PHASE=alone EST=300 %s case --case K4 --out {ROOT}" % ENTRY,
+    names = {15: "gridprep", 20: "gridK2K1", 30: "gridK4K3", 40: "gridG3", 50: "gridH31G6", 60: "gridnew"}
+    if provided is None:                                        # the code folder's lists (tests pass their own set)
+        provided = set(int(os.path.basename(f)[6:8]) for f in os.listdir(os.path.join(HERE, "tasks"))
+                       if f.startswith("tasks_") and f.endswith(".txt")) if os.path.isdir(os.path.join(HERE, "tasks")) else set()
+    gen = sorted((on & {20, 30, 40, 50, 60}) - provided)        # grid groups this file generates itself
+    if gen or 15 not in provided:                               # the lanes' group-15 list (herm-tests) has its own price + gates
+        prep += ["price_K2 OUT=prices DONE=prices.json PHASE=price EST=240 %s price --case K2 --out {PROOT}" % ENTRY]
+    prep += ["case_K4 OUT=cases DONE=K4.json PHASE=alone EST=300 %s case --case K4 --out {ROOT}" % ENTRY,
              "ref_K4_h OUT=ref/K4_h PHASE=alone AFTER=case_K4 EST=150 %s ref --case K4 --leg h --out {ROOT}" % ENTRY,
              "ref_K4_h2 OUT=ref/K4_h2 PHASE=alone AFTER=case_K4 EST=250 %s ref --case K4 --leg h2 --out {ROOT}" % ENTRY]
-    prep += gate_tasks(groot)
+    if gen or 15 not in provided:
+        prep += gate_tasks(groot)
     if on:
-        files["tasks_15_gridprep.txt"] = prep
-    names = {15: "gridprep", 20: "gridK2K1", 30: "gridK4K3", 40: "gridG3", 50: "gridH31G6", 60: "gridnew"}
-    provided = set(int(os.path.basename(f)[6:8]) for f in os.listdir(os.path.join(HERE, "tasks"))
-                   if f.startswith("tasks_") and f.endswith(".txt")) if os.path.isdir(os.path.join(HERE, "tasks")) else set()
-    for nn in sorted((on & {20, 30, 40, 50, 60}) - provided):  # a group with a code-provided list is not generated
+        files["tasks_15_gridprep.txt"] = prep                   # K4 case + references: always (the lanes' K4 ladders need them)
+    for nn in gen:                                              # a group with a code-provided list is not generated
         L = ["# SPEC_3_rev2 grid, section 4 group %d" % nn] + hdr
         for x in G:
             if x["nn"] != nn:

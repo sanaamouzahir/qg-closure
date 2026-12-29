@@ -193,8 +193,18 @@ def cmd_budget(a):
 
 # ================================================================================================ list parsing
 def list_files(root):
-    fs = glob.glob(os.path.join(root, "tasks", "tasks_[0-9][0-9]_*.txt")) + glob.glob(os.path.join(HERE, "tasks",
-                                                                                                    "tasks_[0-9][0-9]_*.txt"))
+    """ROOT/tasks lists + the code folder's lists.  A code-folder list of a grid group (NN 15 - 60) is read only when its
+    group is switched on in ROOT/GRID_ON (group 15 with any grid group), so GRID_ON is the one switch for the grid and a
+    segment that sees the new tree but no GRID_ON yet runs without the grid."""
+    import s8_combo_grid as GR
+    on = GR.grid_on(root)
+    here = []
+    for p in glob.glob(os.path.join(HERE, "tasks", "tasks_[0-9][0-9]_*.txt")):
+        nn = int(os.path.basename(p)[6:8])
+        if 15 <= nn <= 60 and not (nn in on or (nn == 15 and on)):
+            continue
+        here.append(p)
+    fs = glob.glob(os.path.join(root, "tasks", "tasks_[0-9][0-9]_*.txt")) + here
     seen, out = set(), []
     for p in sorted(fs, key=lambda p: (os.path.basename(p), p)):
         b = os.path.basename(p)

@@ -1,4 +1,4 @@
-#@ ROOT herm_grid_g123
+#@ ROOT grid
 #@ ENV S8_CHEAP=on S8_PRICE_FPAIR=on S8_CHEAP_PRICES={ROOT}/prices/prices S8_COMBO_GATES={ROOT}/tests S8_BLOCK_ALG=auto_min S8_BLOCK_CHOICE={ROOT}/block_choice.json S8_CHEAP_MAX_RUN_S=1200
 # G1 (members x RL/R1/R2, tol 3e-10, rungs B12) and G2 (comparators, rungs C18) on L_ref and L_D
 G1_K2_HERM31_Lref_RL_t3em10 OUT=ladders DONE=G1_K2_HERM31_Lref_RL_t3em10.json EST=601 LANE=2d AFTER=herm-tests:test_spec;herm-tests:test_rl_coef;herm-tests:test_block_choice experiments/S5_3d/section8_20261228/s8_cheap.py grid-ladder --name G1_K2_HERM31_Lref_RL_t3em10 --case K2 --scheme HERM31 --lin Lref --rules RL --tol 3e-10 --budget 19 --rungs B12 --out {ROOT} --gates spec,rl_coef

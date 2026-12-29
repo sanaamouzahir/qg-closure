@@ -1,6 +1,8 @@
 """s8_cheap_tasks3.py -- task lists of SPEC_3_rev2 blocks G1, G2, G3 (HERM_partI_cheaper_20261229/SPEC_3_rev2.md, section 3) in
 the combo TASKLIST_FORMAT (section8_combo_20261229/TASKLIST_FORMAT.md), entry s8_cheap.py grid-ladder / grid-test.
-    python -B s8_cheap_tasks3.py --root ROOT [--outdir DIR] [--width 12]
+    python -B s8_cheap_tasks3.py --root grid [--outdir DIR] [--width 12]
+(ROOT = the combo grid root 'grid' = $OUTG, shared with gridprep and the locked lane: K4 ladders come AFTER gridprep's
+case_K4 / ref_K4_h / ref_K4_h2, which write cases/K4.json and ref/K4_h* there)
 writes DIR/tasks_15_herm-tests.txt (prices + tests), tasks_20_herm-g12-k2k1.txt, tasks_30_herm-g12-k4k3.txt,
 tasks_40_herm-g3.txt and prints the size (ladders, rungs, EST).  One line = one ladder (rungs + stop rule inside the entry).
 EST (alone on the L40S, s) per rung = A + B N with the laptop fits of the cheaper runs (REPORT, SPEC 3 section; laptop CPU
@@ -50,6 +52,8 @@ def ladder(block, case, scheme, lin, rules, tol, rs, after, gates):
     name = "%s_%s_%s_%s_%s_t%s" % (block, case, scheme, lin, rules, ("%g" % tol).replace("-", "m"))
     e, nr = est(scheme, case, rs)
     keys = [("OUT", "ladders"), ("DONE", name + ".json"), ("EST", e), ("LANE", "2d")]
+    if case == "K4":                         # cases/K4.json and ref/K4_h, ref/K4_h2 come from the combo's gridprep list
+        after = list(after) + ["gridprep:case_K4", "gridprep:ref_K4_h", "gridprep:ref_K4_h2"]
     if after:
         keys.append(("AFTER", ";".join(after)))
     args = ["grid-ladder", "--name", name, "--case", case, "--scheme", scheme, "--lin", lin, "--rules", rules,

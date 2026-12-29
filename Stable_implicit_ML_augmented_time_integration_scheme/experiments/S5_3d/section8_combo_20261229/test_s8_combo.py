@@ -130,7 +130,7 @@ def test_grid_lists():
     import s8_combo_grid as GR
     with tempfile.TemporaryDirectory() as td:
         os.environ["S8_COMBO_DROP_D"] = "0.01"
-        GR.write_lists(td, os.path.join(td, "grid"), os.path.join(td, "phaseB"))
+        GR.write_lists(td, os.path.join(td, "grid"), os.path.join(td, "phaseB"), provided=set())
         fs = sorted(os.listdir(os.path.join(td, "tasks")))
         assert fs == ["tasks_70_phaseB.txt"], fs                     # no GRID_ON: grid lists not written
         pb = open(os.path.join(td, "tasks", "tasks_70_phaseB.txt")).read()
@@ -138,7 +138,7 @@ def test_grid_lists():
         assert "B1_R2_" not in pb and "B1_R3a_" not in pb and "B1_R3b_D2_C0.16" in pb and "B2_R3a_D2_M0.05" in pb
         with open(os.path.join(td, "GRID_ON"), "w") as fh:
             fh.write("20 30\n")
-        GR.write_lists(td, os.path.join(td, "grid"), os.path.join(td, "phaseB"))
+        GR.write_lists(td, os.path.join(td, "grid"), os.path.join(td, "phaseB"), provided=set())
         fs = sorted(os.listdir(os.path.join(td, "tasks")))
         assert fs == ["tasks_15_gridprep.txt", "tasks_20_gridK2K1.txt", "tasks_30_gridK4K3.txt", "tasks_70_phaseB.txt"], fs
         g = open(os.path.join(td, "tasks", "tasks_20_gridK2K1.txt")).read().splitlines()
@@ -146,6 +146,24 @@ def test_grid_lists():
         assert len(lad) == 2 * 2 * (5 * 3 + 6), len(lad)              # K2, K1 x Lref, LD x (5 members x rules + comparators)
         assert lad[0].split()[0].startswith("G1_K2_HERM31_Lref_RL")
         assert "AFTER=gridprep:test_spec;gridprep:test_partA;gridprep:test_rl_coef" in lad[0]
+    import s8_combo as SC                                           # merged tree: the lanes' lists in the code folder
+    with tempfile.TemporaryDirectory() as td:
+        GR.write_lists(td, os.path.join(td, "grid"), os.path.join(td, "phaseB"))
+        assert not any(t["nn"] <= 60 for t in SC.load_all(td))      # no GRID_ON: no grid task at all (code lists gated)
+    with tempfile.TemporaryDirectory() as td:
+        with open(os.path.join(td, "GRID_ON"), "w") as fh:
+            fh.write("15 20 30 40 50 60\n")
+        GR.write_lists(td, os.path.join(td, "grid"), os.path.join(td, "phaseB"))
+        fs = sorted(os.listdir(os.path.join(td, "tasks")))
+        assert fs == ["tasks_15_gridprep.txt", "tasks_70_phaseB.txt"], fs
+        gp = [x.split()[0] for x in open(os.path.join(td, "tasks", "tasks_15_gridprep.txt")) if x.strip() and x[0] != "#"]
+        assert gp == ["case_K4", "ref_K4_h", "ref_K4_h2"], gp       # price + gates come from the lanes' herm-tests list
+        ts = SC.load_all(td)                                         # every AFTER resolves, no duplicate id
+        k4 = [t for t in ts if t["nn"] in (30, 40, 50, 60) and "--case" in t["args"] and
+              t["args"][t["args"].index("--case") + 1] == "K4"]
+        assert k4 and all("gridprep:case_K4" in t["after"] for t in k4), len(k4)
+        roots = set(os.path.normpath(t["croot"]) for t in ts if 15 <= t["nn"] <= 60)
+        assert roots == {os.path.normpath(os.path.join(td, "grid"))}, roots   # one grid root: cases, refs, tests shared
     G = GR.grid()
     cnt = {}
     for x in G:

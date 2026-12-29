@@ -48,8 +48,9 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-K8 = os.path.join(os.path.dirname(HERE), "section8_20261228")
-for _d in (K8, HERE):
+S5 = os.path.dirname(HERE)
+K8 = os.path.join(S5, "section8_20261228")
+for _d in (os.path.join(S5, "code"), os.path.join(S5, "lecoanet_kh2d"), K8, HERE):   # pa_ctx_s8's path rule + ours
     if _d not in sys.path:
         sys.path.insert(0, _d)
 
