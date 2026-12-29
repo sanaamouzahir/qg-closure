@@ -1865,8 +1865,8 @@ def cmd_grid_test(a):
             t3[arm] = (rjson(os.path.join(d, "T3.json"), {}) or {}).get("max_fd")
         res.update(A4=t3, ok=all(v is not None and v <= TOL for v in t3.values()))
     elif a.test == "partA":
-        runs = [("H1", 0.64), ("H4", 0.64), ("H6", 0.64), ("H3", 1.28), ("H31G", 0.64), ("C2", 0.16), ("C3", 0.16), ("C4", 0.16),
-                ("C6", 0.16)]
+        runs = [(m, C) for m in ("H1", "H3", "H4", "H31G", "H6") for C in (0.64, 1.28)] + \
+               [(c, 0.16) for c in ("C1", "C2", "C3", "C4", "C5", "C6")]
         rows = []
         for arm, C in runs:
             dd = {}
@@ -1876,12 +1876,16 @@ def cmd_grid_test(a):
                     _sub(["run", "--arm", arm, "--case", "K2", "--courant", "%g" % C, "--out", dd[blk], "--root", out],
                          {"S8_BLOCKS": blk})
             rows.append(dict(arm=arm, courant=C, **_cmp_dirs(dd["off"], dd["pre"])))
-        dp = os.path.join(out, "runs", "H1_K2_C0.64_off_probe1e-15")
-        if not os.path.isfile(os.path.join(dp, "end.json")):
-            _sub(["run", "--arm", "H1", "--case", "K2", "--courant", "0.64", "--out", dp, "--root", out],
-                 {"S8_BLOCKS": "off", "S8_ROUNDOFF_PROBE": "1e-15"})
-        probe = _cmp_dirs(rows[0]["a"], dp).get("rel_diff")
-        bar = max(1e-11, 2.0 * (probe or 0.0))
+        for x in rows:                           # each row against its OWN round-off floor (member and Courant)
+            x["pass_1e-11"] = bool(x.get("rel_diff") is not None and x["rel_diff"] <= 1e-11)
+            x["floor"] = None
+            if x.get("rel_diff") is not None and x["rel_diff"] > 1e-11:
+                dp = os.path.join(out, "runs", "%s_K2_C%g_off_probe1e-15" % (x["arm"], x["courant"]))
+                if not os.path.isfile(os.path.join(dp, "end.json")):
+                    _sub(["run", "--arm", x["arm"], "--case", "K2", "--courant", "%g" % x["courant"], "--out", dp, "--root",
+                          out], {"S8_BLOCKS": "off", "S8_ROUNDOFF_PROBE": "1e-15"})
+                x["floor"] = _cmp_dirs(x["a"], dp).get("rel_diff")
+            x["bar"] = max(1e-11, 2.0 * (x["floor"] or 0.0))
         t3 = {}
         for arm in ("H1", "H3", "H4", "H6"):
             d = os.path.join(out, "T3_pre_" + arm)
@@ -1890,11 +1894,12 @@ def cmd_grid_test(a):
         for x in rows:
             ep = x["eps_T"]
             x["ok"] = bool(x["status"] == ["ok", "ok"] and x.get("same_passes", True) and x.get("rel_diff") is not None
-                           and x["rel_diff"] <= bar and ep[0] and ep[1] and abs(ep[0] - ep[1]) <= 0.05 * ep[0] + bar)
-        res.update(rows=rows, probe_rel_diff=probe, bar=bar, T3_pre=t3,
+                           and x["rel_diff"] <= x["bar"] and ep[0] and ep[1] and abs(ep[0] - ep[1]) <= 0.05 * ep[0] + x["bar"])
+        res.update(rows=rows, T3_pre=t3,
                    ok=bool(all(x["ok"] for x in rows) and all(v is not None and v <= TOL for v in t3.values())),
                    rule="pass: same passes at every step, final states within max(1e-11, 2 x the off path's own round-off "
-                        "sensitivity (start levels x (1 + 1e-15))), eps_T to 2 digits; T3 with pre <= 3e-10")
+                        "floor of the SAME member and Courant (start levels x (1 + 1e-15)), measured for every row above "
+                        "1e-11), eps_T to 2 digits; T3 with pre <= 3e-10.  pass_1e-11 = the literal bar (recorded)")
     else:
         print("s8_cheap grid-test: test %s is not this entry's" % a.test, flush=True)
         return 2

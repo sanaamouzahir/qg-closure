@@ -78,7 +78,7 @@ def build(root):
                "SPEC_3_rev2 2.2 RL coefficients)"]
     t.append(fmt_line("price_K2", [("OUT", "prices"), ("DONE", "prices/prices.json"), ("PHASE", "price"), ("EST", 300)],
                       ["price", "--case", "K2", "--out", "{PRICES}"]))
-    for tn, e in (("rl_coef", 5), ("partA", 1500), ("a4_LD", 300), ("spec", 400)):
+    for tn, e in (("rl_coef", 5), ("partA", 2400), ("a4_LD", 300), ("spec", 400)):
         t.append(fmt_line("test_" + tn, [("OUT", "tests/" + tn), ("DONE", "test.json"), ("EST", e), ("LANE", "2d")],
                           ["grid-test", "--test", tn, "--out", "{OUT}"]))
     files["tasks_15_herm-tests.txt"] = t
