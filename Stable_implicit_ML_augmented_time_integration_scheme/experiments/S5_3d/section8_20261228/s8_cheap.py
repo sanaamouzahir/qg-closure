@@ -1460,12 +1460,45 @@ def cmd_ref(a):
 
 
 # ================================================================================================ prices
+def _sync_leaves(y):
+    """(device leaves to wait on, host leaves, other leaves) of y through tuple / list / dict nesting.  Host leaves
+    (python bool / int / float / complex, numpy scalars and arrays) are synchronous by construction (float(), bool()
+    conversions wait); 'other' (None, opaque objects) cannot be checked."""
+    import numbers
+    dev, host, other = [], [], []
+
+    def walk(o):
+        if isinstance(o, (list, tuple)):
+            for v in o:
+                walk(v)
+        elif isinstance(o, dict):
+            for v in o.values():
+                walk(v)
+        elif hasattr(o, "block_until_ready"):
+            dev.append(o)
+        elif isinstance(o, numbers.Number) or type(o).__module__ == "numpy":
+            host.append(o)
+        else:
+            other.append(o)
+    walk(y)
+    return dev, host, other
+
+
 def _timeit(fn, n):
-    import jax
+    """n calls, then wait for EVERY device leaf of the last result.  Machine check (INCIDENT 29 Dec, lev_blk: the old timer
+    waited only when the result itself had block_until_ready, so a tuple was timed at dispatch): a result with a leaf that
+    is neither a device array nor a host number raises, and so does a result with no leaf at all."""
     t1 = time.perf_counter()
     for _ in range(n):
         y = fn()
-    jax.block_until_ready(y)                     # any pytree: a tuple result (lev_blk) was timed at dispatch before
+    dev, host, other = _sync_leaves(y)
+    if other or not (dev or host):
+        raise TypeError("s8_cheap _timeit: result %s has %s; it cannot be checked to have finished (it would be timed "
+                        "at dispatch).  Return device arrays or host numbers." % (
+                            type(y).__name__, ("leaves of type %s" % sorted({type(o).__name__ for o in other}))
+                            if other else "no leaf"))
+    for x in dev:
+        x.block_until_ready()
     return (time.perf_counter() - t1) / n
 
 
@@ -1476,6 +1509,15 @@ def cmd_price(a):
     mean(f before, f after); price c_k = c_f x median_rounds(r_k), c_f = the median of all bracket f timings (one shared
     c_f); f's IQR / median and the share of f calls within 3 % of the minimum are recorded (flag when IQR/median > 5 %)"""
     import numpy as np
+    import jax
+    keys, L, dt, R3 = _price_setup(a)
+    for k, fn in keys.items():                                           # compile / warm
+        _timeit(fn, 2)
+    return _price_measure(a, keys, L, dt, R3, np, jax)
+
+
+def _price_setup(a):
+    """the price keys of cmd_price (one transport per process): -> keys {name: callable}, L, dt, R3"""
     import jax
     import jax.numpy as jnp
     import s8_linear as SL
@@ -1505,8 +1547,64 @@ def cmd_price(a):
         "L_form[3d]": lambda: prob.Lmake(u0).S,
     }
     keys.update(BK.block_price_keys(jax, jnp, L.S, U, ft._fwd(f0)))     # SPEC_2 Part A fused kernels (pre / eig)
-    for k, fn in keys.items():                                           # compile / warm
-        _timeit(fn, 2)
+    return keys, L, dt, R3
+
+
+def cmd_price_audit(a):
+    """INCIDENT 29 Dec (lev_blk): for every price key, the type of its result, whether the OLD timer (waited only when
+    the result itself has block_until_ready) waited at all, and the per-call time under the old timer, the fixed timer
+    and with a wait after every call; ratios to f.  Record only; writes OUT/price_audit.json."""
+    import numpy as np
+    import jax
+    keys, L, dt, R3 = _price_setup(a)
+
+    def old(fn, n):
+        t1 = time.perf_counter()
+        for _ in range(n):
+            y = fn()
+        if hasattr(y, "block_until_ready"):
+            jax.block_until_ready(y)
+        return (time.perf_counter() - t1) / n
+
+    def each(fn, n):
+        ts = []
+        for _ in range(n):
+            t1 = time.perf_counter()
+            jax.block_until_ready(fn())
+            ts.append(time.perf_counter() - t1)
+        return float(np.median(ts))
+    rows = {}
+    for k, fn in keys.items():
+        y = fn()
+        jax.block_until_ready(y)
+        fn()
+        dv, hs, ot = _sync_leaves(y)
+        rows[k] = dict(result_type=type(y).__name__, n_device_leaves=len(dv), n_host_leaves=len(hs), n_other=len(ot),
+                       old_timer_waited=hasattr(y, "block_until_ready"))
+    for k, fn in keys.items():
+        r = rows[k]
+        r["old_s"] = float(np.median([old(fn, 11) for _ in range(3)]))
+        try:
+            r["new_s"] = float(np.median([_timeit(fn, 11) for _ in range(3)]))
+        except TypeError as ex:
+            r["new_s"], r["new_error"] = None, str(ex)[:160]
+        r["each_s"] = each(fn, 21)
+    cf = rows["f"]["each_s"]
+    for r in rows.values():
+        for t in ("old", "new", "each"):
+            r[t + "_over_f"] = (r[t + "_s"] / cf) if r.get(t + "_s") is not None else None
+    bad = sorted(k for k, r in rows.items() if not r["old_timer_waited"] and r["n_device_leaves"])
+    wjson(os.path.join(a.out, "price_audit.json"), dict(case=a.case, c_f_each_s=cf, rows=rows, old_timer_did_not_wait=bad))
+    for k in sorted(rows):
+        r = rows[k]
+        print("%-14s %-10s dev %d host %d other %d old_waited %-5s old %.4g new %s each %.4g (x f)" % (
+            k, r["result_type"], r["n_device_leaves"], r["n_host_leaves"], r["n_other"], r["old_timer_waited"], r["old_over_f"],
+            "%.4g" % r["new_over_f"] if r["new_over_f"] is not None else "RAISES", r["each_over_f"]), flush=True)
+    print("old timer did not wait on:", bad, flush=True)
+    return 0
+
+
+def _price_measure(a, keys, L, dt, R3, np, jax):
     t0 = time.time()
     raw = {}
     if PRICE_FPAIR:
@@ -1985,8 +2083,8 @@ def main(argv=None):
         print("T2", "PASS" if r["ok"] else "FAIL", flush=True)
         return 0 if r["ok"] else 1
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("run", "ladder", "case", "ref", "price", "collect", "t3", "t5", "grid-ladder",
-                                    "grid-test"))
+    ap.add_argument("cmd", choices=("run", "ladder", "case", "ref", "price", "price-audit", "collect", "t3", "t5",
+                                    "grid-ladder", "grid-test"))
     ap.add_argument("--arm", default="H0", choices=tuple(ARMS))
     ap.add_argument("--case", default="K2", choices=tuple(CASES))
     ap.add_argument("--courant", type=float, default=0.32)
@@ -2009,7 +2107,8 @@ def main(argv=None):
     ap.add_argument("--a4", action="store_true")
     a = ap.parse_args(argv)
     return dict(run=cmd_run, ladder=cmd_ladder, case=cmd_case, ref=cmd_ref, price=cmd_price, collect=cmd_collect,
-                t3=cmd_t3, t5=cmd_t5, **{"grid-ladder": cmd_grid_ladder, "grid-test": cmd_grid_test})[a.cmd](a)
+                t3=cmd_t3, t5=cmd_t5, **{"grid-ladder": cmd_grid_ladder, "grid-test": cmd_grid_test,
+                                    "price-audit": cmd_price_audit})[a.cmd](a)
 
 
 if __name__ == "__main__":
