@@ -741,7 +741,7 @@ def cmd_rung(a):
     except Deadline as ex:
         say("deadline: %s" % ex)
         return 4
-    if U is not None and end.get("status") == "ok":
+    if U is not None and end.get("status") == "ok" and not (a.maxsteps or a.a4_only):
         np.save(os.path.join(a.out, "state_tf.npy"), np.asarray(U))
         end.update(eps_T(U, a.case, a.root))
         if end.get("eps_T") is not None and end["eps_T"] > ERR_FAIL:
