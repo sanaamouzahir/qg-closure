@@ -50,14 +50,30 @@ LONG_S = float(os.environ.get("S8_LONG_S", str(4 * 3600)))
 
 
 def _est_table():
+    """keys "method|part" (one per-step wall) and, after the pace job, "method|part|D|rung" (per rung, wins when present)
+    and "ref" (RK3 seconds per step)"""
+    global REF_S_PER_STEP
     e = dict(EST3)
     p = os.environ.get("S8_EST_JSON")
     if p:
         with open(p) as fh:
             for k, v in json.load(fh).items():
-                m, part = k.split("|")
-                e[(m, part)] = float(v)
+                if k.startswith("_"):
+                    continue
+                if k == "ref":
+                    REF_S_PER_STEP = float(v)
+                    continue
+                x = k.split("|")
+                e[(x[0], x[1]) if len(x) == 2 else (x[0], x[1], float(x[2]), int(x[3]))] = float(v)
     return e
+
+
+def _est(est, m, part, D, i):
+    """per-step wall of method m (or "ms") in part at level D, rung i: the per-rung key when present, else method|part"""
+    if m == "ms":
+        v = [est[k] for k in ((x, part, float(D), int(i)) for x in S3.MS_METHODS) if k in est]
+        return sum(v) if v else est[("ms", part)]
+    return est.get((m, part, float(D), int(i)), est[(m, part)])
 
 
 _orig_build_plan = S3.build_plan
@@ -83,17 +99,22 @@ def build_plan(coef, calib, part, n_scale=1.0):
                 if r["status"] == "run":
                     p["tasks"].append(dict(task="enr:%g:%d" % (D, r["i"]), kind="enr", D=D, rung=r["i"],
                                            rows=[S3.row_id(D, part, "Enright3", r["i"])],
-                                           est_s=S3.EST_START_S + 30.0 + r["N"] * est[("Enright3", part)]))
+                                           est_s=S3.EST_START_S + 30.0 + r["N"] * _est(est, "Enright3", part, D, r["i"])))
     if not _pace_env():
         p["tasks"] = _ladder_tasks(p, part, est)
+    long_d = os.environ.get("S8_LONG_D")                   # 29 Dec: "0.01" = the D = 0.01 ladders are the long set
     for t in p["tasks"]:
-        t["long"] = bool(t["kind"] != "ref" and t.get("fit_s", t["est_s"]) > LONG_S)
+        if long_d:
+            t["long"] = bool(t["kind"] != "ref" and ("%g" % t["D"]) in long_d.split())
+        else:
+            t["long"] = bool(t["kind"] != "ref" and t.get("fit_s", t["est_s"]) > LONG_S)
     p["n_tasks"] = len(p["tasks"])
     p["counts"] = {m: sum(1 for r in p["rows"] if r["method"] == m and r["plan_status"] == "run") for m in METHODS_ALL}
     p["estimate"] = dict(price_alone_s=sum(t["est_s"] for t in p["price_tasks"]),
                          pool_card_s=sum(t["est_s"] for t in p["tasks"]),
                          long_card_s=sum(t["est_s"] for t in p["tasks"] if t["long"]),
-                         est_table={"%s|%s" % k: v for k, v in est.items()}, nproc=S3.NPROC)
+                         est_table={"|".join("%g" % x if isinstance(x, float) else str(x) for x in k): v for k, v in est.items()},
+                         ref_s_per_step=REF_S_PER_STEP, nproc=S3.NPROC)
     p["stage"] = 4
     return p
 
@@ -122,8 +143,9 @@ def _ladder_tasks(p, part, est):
         for kind, ms in LADDER_KINDS.items():
             if kind == "enr" and part != "lambda0+mu":
                 continue
-            ek = {"herm": ("HERM31", part), "ark4": ("ARK4", part), "ms": ("ms", part), "enr": ("Enright3", part)}[kind]
-            rs = [S3.EST_START_S + (30.0 if kind in ("ms", "enr") else 0.0) + r["N"] * est[ek] for r in kept]
+            ek = {"herm": "HERM31", "ark4": "ARK4", "ms": "ms", "enr": "Enright3"}[kind]
+            rs = [S3.EST_START_S + (30.0 if kind in ("ms", "enr") else 0.0) + r["N"] * _est(est, ek, part, D, r["i"])
+                  for r in kept]
             tasks.append(dict(task="lad:%s:%g" % (kind, D), kind="lad", lkind=kind, D=D, rungs=[r["i"] for r in kept],
                               rows=[S3.row_id(D, part, m, r["i"]) for m in ms for r in kept],
                               ladder_ids=[ladder_id(D, part, m) for m in ms], est_s=sum(rs), fit_s=max(rs),
@@ -162,10 +184,10 @@ def _taskset_only(out):
     if pr:
         keep = set(pr.split(";"))
         tasks = [t for t in tasks if t["kind"] != "ref" and "%g:%d" % (t["D"], t["rung"]) in keep]
-    if ts == "long":
-        tasks = [t for t in tasks if t.get("long")]
-    elif ts == "short":
-        tasks = [t for t in tasks if not t.get("long")]
+    if ts in ("long", "short"):                            # a reference leg runs where the ladders of its D run (29 Dec:
+        want = ts == "long"                                # the long job has its own OUT; its ladders wait on ITS refs)
+        Ds = set(t["D"] for t in tasks if t["kind"] != "ref" and bool(t.get("long")) == want)
+        tasks = [t for t in tasks if (t["D"] in Ds if t["kind"] == "ref" else bool(t.get("long")) == want)]
     elif ts == "price":
         tasks = []
     ids = [t["task"] for t in tasks] + [t["task"] for t in plan["price_tasks"]]
@@ -347,9 +369,13 @@ def _wait_ref(out, D):
 
 def _ladder_step(L, i, eps, status, last):
     """one rung's verdict (Sanaa 28 Dec): stop after the first rung with eps < target, after a rung that does not lower
-    eps by a factor 2 (a failed rung counts as not lowering it), or at the finest rung"""
+    eps by a factor 2 (a failed rung AFTER a measured eps counts as not lowering it), or at the finest rung.  Failed or
+    inadmissible rungs before the first measured eps do not stop the ladder (no eps to lower yet; 29 Dec reading,
+    flagged to Sanaa)"""
     L["done"].append(dict(rung=i, eps=eps, status=status))
     prev = [x["eps"] for x in L["done"][:-1] if x["eps"] is not None]
+    if eps is None and not prev and not last:               # 29 Dec: a failed / inadmissible rung BEFORE the first
+        return L                                            # measured eps lowers nothing: the ladder goes on
     if eps is None:
         L["stop"] = dict(reason="rung_failed", rung=i, status=status)
     elif eps < L["target"]:
