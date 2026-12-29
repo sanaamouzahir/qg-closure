@@ -52,3 +52,27 @@ def test_switch_off_import_side_effect_free():
     assert not SL.ENABLE
     after = {k: id(v) for k, v in vars(S3).items()}
     assert before == after
+
+
+def test_herm62_equals_cheaper_branch():
+    """SPEC_4 HERM(6,2) as typed in s8_locked_pf == s8_cheap_coef of the cheaper branch (herm-partI-cheaper-20261229 at
+    ef01e586), read from git; once merged, s8_locked_pf.member('HERM62') reads s8_cheap_coef itself"""
+    import importlib.util
+    import subprocess
+    import tempfile
+    import s8_locked_pf as PF
+    rel = "Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/section8_20261228/s8_cheap_coef.py"
+    src = subprocess.run(["git", "show", "ef01e586:" + rel], cwd=HERE, capture_output=True, text=True)
+    if src.returncode != 0:
+        import pytest
+        pytest.skip("ef01e586 not in this clone")
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "cf_ef01e586.py")
+        with open(f, "w") as fh:
+            fh.write(src.stdout.replace("HERE = os.path.dirname(os.path.abspath(__file__))", "HERE = %r" % HERE))
+        spec = importlib.util.spec_from_file_location("cf_ef01e586", f)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+    a, b = m.MEMBERS["HERM62"](), PF.herm62_spec4()
+    for k in ("P", "E", "EW", "EWd", "chi", "eta_N", "eta_D", "r", "p"):
+        assert a[k] == b[k], k

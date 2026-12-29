@@ -875,12 +875,51 @@ def test_a4(a, members):
     return ok, out
 
 
+def install_pass_probe(sch, rec):
+    """record only (outermost wrapper): per full step the L formations (rhem3 n_Lform over _step_body: predictor + attempt),
+    per attempt the iterate u^(k) entering each pass and the operator object G applied at that pass (sch.L after G)"""
+    o_sb, o_sg = sch._step_body, sch._solve_g7
+
+    def _step_body(S, h, tight):
+        n0 = sch.cnt.d["n_Lform"]
+        rec.append(dict(nL=None, att=[], ok=False))
+        try:
+            out = o_sb(S, h, tight)
+            rec[-1]["ok"] = True
+            return out
+        finally:
+            rec[-1]["nL"] = sch.cnt.d["n_Lform"] - n0
+
+    def _solve_g7(uP, uR, uQ, st, Sd, setup, use, G, un, *rest, **kw):
+        att = dict(un=un, uP=uP, passes=[])
+        if rec:
+            rec[-1]["att"].append(att)
+
+        def G2(u):
+            att["passes"].append(dict(u=u))
+            out = G(u)
+            att["passes"][-1]["L"] = sch.L
+            return out
+        G2.Fbox = G.Fbox
+        return o_sg(uP, uR, uQ, st, Sd, setup, use, G2, un, *rest, **kw)
+    sch._step_body, sch._solve_g7 = _step_body, _solve_g7
+    return sch
+
+
 def test_frozen(a):
-    """G4 check: on one step the predictor u^P of L_frozen == the locked predictor, bit for bit.  (1) HERM(3,1) RL on the
-    rhem3 path: two schemes (lock, frozen) from u(0), march3 ramp start, first full step; u^P bytes compared.  (2) the
-    member path: one start, two LockMember (lock, frozen), predict() bytes compared."""
+    """L_frozen checks (G4).  At a rung with multi-pass steps (default K2, Courant 0.6):
+    (1) bit check: the predictor u^P of the first full step is the same bytes on L_frozen and L_lock;
+    (2) counts: on L_frozen every full step forms L exactly once (rhem3 n_Lform over the step = 1) whatever its passes;
+        on L_lock it forms 1 (predictor, first step only) + passes;
+    (3) independent operator check: at a pass k >= 2 the operator the solver applied, times a random v, equals a FRESH
+        L(u_n) v (fresh problem, outside the wrapper) to <= 1e-14 and differs from a fresh L(u^(k)) v (the test can fail);
+        on L_lock the same check gives the opposite (applied = L(u^(k)));
+    (4) the states after the same full steps differ between L_frozen and L_lock beyond round-off;
+    (5) the member path (HERM(4,4) RL): predictor bytes equal; L formed once per step on L_frozen, 1 + passes on L_lock;
+        states differ."""
     import numpy as np
     import lk_ctx as LC
+    import s8_linear as SLn
     from integrators.scheme import march3
     LC.enable_x64()
     os.makedirs(a.out, exist_ok=True)
@@ -888,40 +927,140 @@ def test_frozen(a):
     cx, info = make_case(a.case, a.root)
     r = [x for x in stage3_rungs(a.case) if abs(x["courant"] - a.courant) < 1e-12][0]
     h = float(r["dt"])
-    res = {}
+    NST = int(os.environ.get("S8_LOCKED_FROZEN_STEPS", "4"))
+    res, why = {}, []
 
     class Stop(Exception):
         pass
-    preds = {}
+    runs = {}
     for lin in LINS:
         sch, prob, chk = build_scheme(NS(out=a.out), cx, B_LOCK, frozen=(lin == "Lfrozen"))
         install_pred_probe(sch)
+        rec = []
+        install_pass_probe(sch, rec)
+        box = dict(n=0, u=None)
 
-        def on_step(S, rec, u_prev):
-            raise Stop()
+        def on_step(S, rr, u_prev, box=box):
+            box["n"] += 1
+            if box["n"] >= NST:
+                box["u"] = S["u"]
+                raise Stop()
         try:
             march3.march(sch, cx.S.u, 0.0, h, r["t_f"], start="ramp1d", on_step=on_step)
         except Stop:
             pass
-        preds[lin] = (sch.s8_pred_probe[0] if sch.s8_pred_probe else None, getattr(sch, "s8_frozen", None))
-    p0, p1 = preds["Llock"][0], preds["Lfrozen"][0]
-    same = p0 is not None and p1 is not None and p0.tobytes() == p1.tobytes()
-    res["herm31_rhem3"] = dict(bitwise_equal=same, max_abs_diff=(float(np.max(np.abs(p0 - p1))) if p0 is not None and
-                                                                  p1 is not None else None), frozen_record=preds["Lfrozen"][1])
+        runs[lin] = dict(sch=sch, rec=rec, u=box["u"], pred=sch.s8_pred_probe)
+    fz, lk = runs["Lfrozen"], runs["Llock"]
+    p0, p1 = lk["pred"][0], fz["pred"][0]
+    res["pred_bitwise_equal_first_step"] = p0.tobytes() == p1.tobytes()
+    if not res["pred_bitwise_equal_first_step"]:
+        why.append("first-step predictor bytes differ")
+    steps = {}
+    for lin, R in runs.items():
+        rows = []
+        for st in R["rec"]:
+            np_ = sum(len(x["passes"]) for x in st["att"])
+            rows.append(dict(ok=st["ok"], attempts=len(st["att"]), passes=np_, L_formed=st["nL"],
+                             distinct_L=len(set(id(p["L"]) for x in st["att"] for p in x["passes"]))))
+        steps[lin] = rows
+    res["steps"] = steps
+    res["frozen_wrapper"] = fz["sch"].s8_frozen
+    full = [x for x in steps["Lfrozen"] if x["ok"]]
+    if not any(x["passes"] >= 3 for x in full):
+        why.append("no frozen step with >= 3 passes at this rung: the check would be vacuous")
+    for x in full:
+        if x["L_formed"] != 1 or x["distinct_L"] != 1:
+            why.append("L_frozen step formed L %s times (%s distinct operators) over %d passes" % (
+                x["L_formed"], x["distinct_L"], x["passes"]))
+    for k_, x in enumerate(steps["Llock"]):
+        if x["ok"] and x["L_formed"] - x["passes"] not in (0, 1):
+            why.append("L_lock step %d formed L %s times over %d passes (want passes, +1 if the predictor formed one)" % (
+                k_, x["L_formed"], x["passes"]))
+    # (3) independent operator check, at the first pass k >= 2 of each run
+    fresh = SLn.make_prob(cx, PART)
+    v = np.random.default_rng(4242).standard_normal(np.asarray(cx.S.u).shape)
+    import jax.numpy as jnp
+    v = jnp.asarray(v)
+
+    def rel(x, y):
+        return float(np.linalg.norm(np.asarray(x) - np.asarray(y)) / np.linalg.norm(np.asarray(y)))
+    opc = {}
+    for lin, R in runs.items():
+        hit = None
+        for st in R["rec"]:
+            for at in st["att"]:
+                if len(at["passes"]) >= 3:
+                    hit = (at, 2)
+                    break
+            if hit:
+                break
+        if hit is None:
+            opc[lin] = None
+            why.append("%s: no attempt with a pass k >= 2" % lin)
+            continue
+        at, k = hit
+        Av = at["passes"][k]["L"].apply(v)
+        Bn = fresh.Lmake(at["un"]).apply(v)
+        Ck = fresh.Lmake(at["passes"][k]["u"]).apply(v)
+        opc[lin] = dict(k=k, rel_applied_vs_L_un=rel(Av, Bn), rel_applied_vs_L_uk=rel(Av, Ck), rel_L_un_vs_L_uk=rel(Bn, Ck))
+    res["operator_check"] = opc
+    if opc.get("Lfrozen"):
+        o = opc["Lfrozen"]
+        if not (o["rel_applied_vs_L_un"] <= 1e-14 and o["rel_applied_vs_L_uk"] > 1e-10):
+            why.append("L_frozen operator check failed: %s" % o)
+    if opc.get("Llock"):
+        o = opc["Llock"]
+        if not (o["rel_applied_vs_L_uk"] <= 1e-14 and o["rel_applied_vs_L_un"] > 1e-10):
+            why.append("L_lock operator check (falsifier) failed: %s" % o)
+    du = rel(fz["u"], lk["u"]) if fz["u"] is not None and lk["u"] is not None else None
+    res["state_rel_diff_after_%d_steps" % NST] = du
+    if du is None or not du > 1e-13:
+        why.append("states of L_frozen and L_lock do not differ beyond round-off: %s" % du)
+    # (5) member path
     nm = a.members[0] if a.members else "HERM44"
+    mres = {}
     sch, prob, chk = build_scheme(NS(out=a.out), cx, B_LOCK)
-    ml = LockMember(sch, nm, "RL", False)
-    states, _ = start_levels(NS(out=a.out), cx, h, ml.nlev)
-    hist = [ml.level(u, j * h) for j, u in enumerate(states)]
-    t = (ml.nlev - 1) * h
-    sch2, _p2, _c2 = build_scheme(NS(out=a.out), cx, B_LOCK)
-    mf = LockMember(sch2, nm, "RL", True)
-    u0, _, _ = ml.predict(hist, h, t)
-    u1, _, _ = mf.predict(hist, h, t)
-    b0, b1 = np.asarray(u0), np.asarray(u1)
-    res["member_%s" % nm] = dict(bitwise_equal=b0.tobytes() == b1.tobytes(), max_abs_diff=float(np.max(np.abs(b0 - b1))))
-    ok = all(v["bitwise_equal"] for v in res.values())
-    return ok, res
+    m0 = LockMember(sch, nm, "RL", False)
+    states, srec = start_levels(NS(out=a.out), cx, h, m0.nlev)
+    out_u = {}
+    for lin in LINS:
+        s_, _p, _c = build_scheme(NS(out=a.out), cx, B_LOCK)
+        mm = LockMember(s_, nm, "RL", lin == "Lfrozen")
+        hist = [mm.level(u, j * h) for j, u in enumerate(states)]
+        t = (mm.nlev - 1) * h
+        u0, _, _ = mm.predict(hist, h, t)
+        mres.setdefault("pred_bytes", []).append(np.asarray(u0).tobytes())
+        mm.cnt["L_form"] = 0
+        rows = []
+        for k_ in range(NST):
+            l0, p0_ = mm.cnt["L_form"], mm.cnt["passes"]
+            new, rr = mm.step(hist, h, t)
+            if new is None:
+                new = mm.fallback(hist, h, t)
+            rows.append(dict(passes=mm.cnt["passes"] - p0_, L_formed=mm.cnt["L_form"] - l0, stop=rr.get("stop"),
+                             reject=rr.get("reject")))
+            hist.append(new)
+            del hist[:-(mm.nlev + 1)]
+            t += h
+        mres[lin] = rows
+        out_u[lin] = hist[-1]["u"]
+        for x in rows:
+            want = 1 if lin == "Lfrozen" else 1 + x["passes"]
+            if x["reject"] is None and x["L_formed"] != want:
+                why.append("member %s %s: L formed %d over %d passes (want %d)" % (nm, lin, x["L_formed"], x["passes"], want))
+    mres["pred_bitwise_equal"] = mres["pred_bytes"][0] == mres["pred_bytes"][1]
+    del mres["pred_bytes"]
+    mres["state_rel_diff"] = rel(out_u["Lfrozen"], out_u["Llock"])
+    if not mres["pred_bitwise_equal"]:
+        why.append("member predictor bytes differ")
+    if not any(x["passes"] >= 2 for x in mres["Lfrozen"]):
+        why.append("member: no step with >= 2 passes")
+    if not mres["state_rel_diff"] > 1e-13:
+        why.append("member states do not differ beyond round-off")
+    res["member_%s" % nm] = mres
+    res["rung"] = dict(case=a.case, courant=r["courant"], N=r["N"], dt=h)
+    res["why"] = why
+    return not why, res
 
 
 def cmd_test(a):
@@ -1005,7 +1144,7 @@ def cmd_lists(a):
     gates = ["test_lock_pf OUT=tests/lock_pf DONE=test.json PHASE=alone GATE=1 EST=2400 %s grid-test --test pf --case K2 "
              "--courant 0.3165 --root {ROOT} --out {OUT}" % entry,
              "test_lock_frozen OUT=tests/lock_frozen DONE=test.json PHASE=alone GATE=1 EST=600 %s grid-test --test frozen "
-             "--case K2 --courant 0.3165 --root {ROOT} --out {OUT}" % entry]
+             "--case K2 --courant 0.6 --root {ROOT} --out {OUT}" % entry]
     k4 = ["gridprep:case_K4", "gridprep:ref_K4_h", "gridprep:ref_K4_h2"]
     files = {}
     for nn, nm, title in ((50, "gridH31G6", "G4 + G5 HERM(3,1) and G6 (SPEC_3_rev2 4 item 6)"),

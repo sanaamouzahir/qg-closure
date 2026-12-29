@@ -3,7 +3,7 @@
 #@ ROOT grid
 #@ ENV S8_LOCKED=on S8_CHEAP=on S8_CHEAP_MAX_RUN_S=1200 S8_COMBO_GATES={ROOT}/tests
 test_lock_pf OUT=tests/lock_pf DONE=test.json PHASE=alone GATE=1 EST=2400 experiments/S5_3d/section8_20261228/s8_locked.py grid-test --test pf --case K2 --courant 0.3165 --root {ROOT} --out {OUT}
-test_lock_frozen OUT=tests/lock_frozen DONE=test.json PHASE=alone GATE=1 EST=600 experiments/S5_3d/section8_20261228/s8_locked.py grid-test --test frozen --case K2 --courant 0.3165 --root {ROOT} --out {OUT}
+test_lock_frozen OUT=tests/lock_frozen DONE=test.json PHASE=alone GATE=1 EST=600 experiments/S5_3d/section8_20261228/s8_locked.py grid-test --test frozen --case K2 --courant 0.6 --root {ROOT} --out {OUT}
 G4_K2_HERM31_Lfrozen_RL_t3em10 OUT=ladders DONE=G4_K2_HERM31_Lfrozen_RL_t3em10.json AFTER=gridH31G6:test_lock_frozen EST=2246 experiments/S5_3d/section8_20261228/s8_locked.py grid-ladder --name G4_K2_HERM31_Lfrozen_RL_t3em10 --case K2 --scheme HERM31 --lin Lfrozen --rules RL --tol 3e-10 --budget 19 --rungs S3 --out {ROOT}
 G4_K2_HERM31_Lfrozen_R1_t3em10 OUT=ladders DONE=G4_K2_HERM31_Lfrozen_R1_t3em10.json AFTER=gridH31G6:test_lock_frozen EST=4434 experiments/S5_3d/section8_20261228/s8_locked.py grid-ladder --name G4_K2_HERM31_Lfrozen_R1_t3em10 --case K2 --scheme HERM31 --lin Lfrozen --rules R1 --tol 3e-10 --budget 19 --rungs S3 --out {ROOT}
 G4_K2_HERM31_Lfrozen_R2_t3em10 OUT=ladders DONE=G4_K2_HERM31_Lfrozen_R2_t3em10.json AFTER=gridH31G6:test_lock_frozen EST=4434 experiments/S5_3d/section8_20261228/s8_locked.py grid-ladder --name G4_K2_HERM31_Lfrozen_R2_t3em10 --case K2 --scheme HERM31 --lin Lfrozen --rules R2 --tol 3e-10 --budget 19 --rungs S3 --out {ROOT}
