@@ -33,6 +33,9 @@ FLUX AT REST.  The convective flux of the Section 8 contexts is the code's SMOOT
   the two-step start members: rhem2.G1, G2).
   L_ref is formed ONCE per run (the first Lmake; the scheme's Lmake(u) at every iterate returns the same object, u is
   ignored), never re-formed.
+ARM R2 (variant 'r2', spec 2.4): u_ref of variant a; L = jvp(f_G)(u_ref) + jvp(f_V)(u_ref) (the code's heat-only and
+  viscous-only residuals, s8_linear.LinOps): the conduction and viscous terms only, constant in time, applied / solved by
+  the same FFT path (no acoustics in L).
 2.3 SPLIT.  The schemes form N = f(u) - L u and N_dot = J(u) f(u) - L f(u) through L.apply (rhem2.resid, rhem3 passes);
   with L = L_ref these are N = f - L_ref u and N_dot = (f' - L_ref) f by the existing product -- no scheme code changes
   (the locked g10p forms f'(u) f(u) by its own finite-difference J.f, switch jf = 'fd'; kept as locked, rule 0.5).  The
@@ -48,8 +51,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VARIANTS = ("a", "b")
-LREF = None                                      # the switch: None = OFF (default) | 'a' | 'b'
+VARIANTS = ("a", "b", "r2")                      # r2 = arm R2 (spec 2.4): conduction + viscous Jacobian at u_ref (variant a)
+LREF = None                                      # the switch: None = OFF (default) | 'a' | 'b' | 'r2'
 STATE = {"installed": None}
 
 
@@ -58,7 +61,7 @@ def from_env():
     if v in ("", "off", "0", "none"):
         return None
     if v not in VARIANTS:
-        raise SystemExit("s8_lref: S8_LREF must be '', 'off', 'a' or 'b' (got %r)" % v)
+        raise SystemExit("s8_lref: S8_LREF must be '', 'off', 'a', 'b' or 'r2' (got %r)" % v)
     return v
 
 
@@ -89,7 +92,7 @@ def ref_state(np, u0, g, R, variant):
     rho_r = float(rho.mean())
     p_a = float(p.mean())
     st = mach_stats(np, u0, g)
-    if variant == "a":
+    if variant in ("a", "r2"):
         p_r = p_a
     else:
         p_r = rho_r * st["smax"] ** 2 / g                 # c_ref = max(|u| + c)
@@ -113,8 +116,9 @@ class LRef:
     """L_ref of one run: symbol S (k..., n_f, n_f), apply by FFT, shifted solves by per-wavenumber dense inverses.
     Interface of rhs/jaxfluids_heat.L3D: apply, solve, solve_x0, solve_tx, _setup, dS."""
 
-    def __init__(self, prob, u_ref, kappa=1.0, rec=None):
+    def __init__(self, prob, u_ref, kappa=1.0, rec=None, mode="full"):
         jax, jnp = prob.jax, prob.jnp
+        self.mode = mode                                 # 'full' (R3: jvp of f) | 'GV' (R2: jvp of f_G + f_V only)
         self.p, self.jax, self.jnp = prob, jax, jnp
         self.uP = jnp.asarray(u_ref)
         self.kappa = float(kappa)
@@ -129,7 +133,7 @@ class LRef:
         t1 = time.perf_counter()
         self.S = self._symbol()
         jax.block_until_ready(self.S)
-        self.form = dict(wall_s=time.perf_counter() - t1, n_jvp=self.nf * (2 if self.kappa != 1.0 else 1),
+        self.form = dict(wall_s=time.perf_counter() - t1, n_jvp=self.nf * (2 if (self.kappa != 1.0 or mode == "GV") else 1),
                          symbol_bytes=int(self.S.size) * 16, kappa=self.kappa)
         ax = self.ax
         nf = self.nf
@@ -146,6 +150,11 @@ class LRef:
         jnp = self.jnp
         if jnp.iscomplexobj(v):
             return self.jvp_ref(jnp.real(v)) + 1j * self.jvp_ref(jnp.imag(v))
+        if self.mode == "GV":
+            if getattr(self, "_lin", None) is None:
+                import s8_linear as SL
+                self._lin = SL.LinOps(self.p)
+            return self.p._jG(self.uP, v) + self._lin.V(self.uP, v)
         y = self.p._jC(self.uP, v)
         if self.kappa != 1.0:
             y = y + (self.kappa - 1.0) * self.p._jG(self.uP, v)
@@ -252,7 +261,7 @@ def build_lref(prob, cx, variant, u0=None):
     kappa = 1.0 if variant == "a" else rec["K_a"] / rec["K_ref_own"]
     rec.update(kappa=kappa, mu=float(cx.mu), lambda0=float(cx.lambda0), flux=dict(cx.info.get("flux") or {}),
                t_state=float(getattr(cx.S, "t", 0.0)))
-    L = LRef(prob, prob.jnp.asarray(ur), kappa=kappa, rec=rec)
+    L = LRef(prob, prob.jnp.asarray(ur), kappa=kappa, rec=rec, mode=("GV" if variant == "r2" else "full"))
     fr = prob.f(L.uP, 0.0)
     L.rec["f_at_ref_maxabs"] = float(prob.jnp.max(prob.jnp.abs(fr)))
     return L

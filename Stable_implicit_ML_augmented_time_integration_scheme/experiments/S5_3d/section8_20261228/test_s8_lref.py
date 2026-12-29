@@ -90,7 +90,7 @@ def main(argv):
     OUT["dt_courant06"] = dt06
     rng = np.random.default_rng(20261228)
     K = LR.k_law(cx)
-    for var in LR.VARIANTS:
+    for var in ("a", "b"):
         R_ = OUT.setdefault(var, {})
         prob = LR.make_prob(cx, var)
         L = prob.Lmake(cx.S.u)
