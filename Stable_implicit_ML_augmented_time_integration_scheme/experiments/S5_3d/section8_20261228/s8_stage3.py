@@ -68,8 +68,9 @@ DROPPED = {"ARK5": "not_run_failed_verification"}         # spec rule 1.5 (b) fa
 MS_METHODS = ("SBDF4", "SBDF5", "AdamsPade5_i")
 N_LEVELS_RAMP = 5                                          # the most any multistep method needs (SBDF5, Adams-Pade 5)
 RHO_MAXIT_T0, RHO_MAXIT_TF, RHO_TOL = 4000, 300, 1e-6
-NPROC = int(os.environ.get("S8_NPROC", "5"))
-MEM_FRAC = float(os.environ.get("S8_MEM_FRAC", "0.15"))
+NPROC = int(os.environ.get("S8_NPROC", "12"))                # packed: 12 children share the L40S (Sanaa 28 Dec: as many
+MEM_FRAC = float(os.environ.get("S8_MEM_FRAC", "0.06"))      # as memory allows; Stage 2 peak 4.0 GB for 5 d = 2 children
+# + 3-D calibration, i.e. < 0.8 GB each; 0.06 x 46 GB = 2.8 GB cap each, 12 x 2.8 = 33 GB = 72 % of the card)
 STEP_KEYS = S2.STEP_KEYS
 ALLOWED_OPT_DIFF = ("preset_override", "piece_floor")      # tol_p = 1e-7 through the preset's own override (decision 4)
 # card seconds per step (estimate from the Stage 2 pilot, job 35030090: HERM ~0.41 s/step of card time at 4.6 passes,
@@ -194,7 +195,11 @@ def new_attempt(out, rid):
 
 
 def finish(out, rid, k, end):
-    wjson(os.path.join(out, "runs", rid, "end.json"), dict(end, attempt=k, attempt_dir="a%d" % k))
+    wjson(os.path.join(out, "runs", rid, "end.json"), dict(end, attempt=k, attempt_dir="a%d" % k,
+                                                           wall_measured_on="shared card (pool of %d children; C uses the alone-timed prices)"
+                                                           % (1 if os.environ.get("S8_SERIAL") == "1" else NPROC),
+                                                           pool_nproc=(1 if os.environ.get("S8_SERIAL") == "1" else NPROC),
+                                                           mem_frac=MEM_FRAC))
 
 
 TERMINAL = ("ok", "ok_halved", "failed_step", "failed_run", "nonfinite", "blowup", "inadmissible", "step_failed")
@@ -935,6 +940,7 @@ def pool(a):
     todo.sort(key=lambda t: (t["kind"] != "ref", -t["est_s"]))
     say("pool: %d of %d tasks to do, %d workers" % (len(todo), len(plan["tasks"]), nproc))
     run, rcs = {}, {}
+    seg0 = time.time()                               # in the first 10 min of a segment every task may start (longest first)
     while todo or run:
         while todo and len(run) < nproc:
             if DEADLINE and time.time() > DEADLINE - 120:
@@ -942,7 +948,8 @@ def pool(a):
                 todo = []
                 break
             if DEADLINE:                             # a task that would not end before the deadline waits for the next
-                fit = [x for x in todo if time.time() + 1.5 * x["est_s"] < DEADLINE - 120]   # segment (est_s = wall
+                fit = [x for x in todo if time.time() < seg0 + 600 or
+                       time.time() + 1.5 * x["est_s"] * max(1.0, nproc / 5.0) < DEADLINE - 120]   # young segment: any   # segment (est_s = wall
                 if not fit:
                     if not run:
                         say("deadline: %d tasks left for the next segment" % len(todo))
