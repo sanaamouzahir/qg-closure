@@ -106,7 +106,7 @@ ARMS = {
     "B3": dict(kind="ms", method="SBDF5", variant="r2", spec2=True, label="SBDF5 on L_D"),
     "B4": dict(kind="ms", method="AdamsPade5_i", variant="r2", spec2=True, label="Adams-Pade 5 (i) on L_D"),
     "B5": dict(kind="h31", lp_arm="R1", variant=None, frozen=True, spec2=True,
-               label="HERM(3,1) locked on L_frozen (L_refresh frozen, formed at u^P)"),
+               label="WITHDRAWN: L_refresh frozen is not read by the g10p loop; L_frozen = G4 (locked-L lane)"),
 }
 LP_ARM = {"a": "R3a", "b": "R3b", "r2": "R2", None: "R1"}
 CASES = {"K1": dict(D=2.0), "K2": dict(D=10.0), "K3": dict(D=50.0), "K4": dict(D=10.0, warm=True)}
@@ -1220,8 +1220,9 @@ def run_h31(a, cx, info, r, root, variant):
     LP._cheap_out, LP._cheap_case = os.path.join(a.out, "lref_phase"), a.case
     sub = os.path.join(a.out, "lref_phase")
     ad = ARMS[a.arm]
-    if ad.get("frozen"):
-        _frozen_hook()
+    if ad.get("frozen"):                         # WITHDRAWN (29 Dec): rhem3 _passes_v3 (g10p) does not read L_refresh, so
+        raise SystemExit("s8_cheap: arm B5 withdrawn: L_refresh 'frozen' is not read by the g10p pass loop (runs = the "
+                         "lock); L_frozen = SPEC_3_rev2 G4, owned by the locked-L lane (install_frozen)")
     argv = ["run", "--arm", ad.get("lp_arm") or LP_ARM[variant], "--D", "%g" % CASES[a.case]["D"], "--courant",
             "%g" % a.courant, "--out", sub, "--N", str(r["N"])]
     if a.maxsteps:
