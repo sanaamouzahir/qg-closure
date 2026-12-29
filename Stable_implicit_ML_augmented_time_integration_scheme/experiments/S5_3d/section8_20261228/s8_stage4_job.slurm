@@ -17,7 +17,9 @@
 #   run, at most S8_MAXSEG) | long (mit_preemptable: the D = 0.01 HERM / Enright tasks; a preempted run restarts from
 #   zero, every restart logged in OUTB/log/preempt_restarts.txt).  RESUME: finished runs (runs/<id>/end.json) skipped.
 # Env (sbatch --export=ALL, no commas): OUTB, S5_CODE_ROOT, S8_TREE, S8_MODE, S8_TASKSET, S8_COEF_SRC, S8_COEF_SHA256,
-#   S8_NPROC, S8_MEM_FRAC, [S8_PACE_STEPS, S8_PACE_RUNGS, S8_EST_JSON].
+#   S8_NPROC, S8_MEM_FRAC, [S8_PACE_STEPS, S8_PACE_RUNGS, S8_EST_JSON, S8_PARTS].
+# S8_PARTS (29 Dec, additive): the linear parts this job runs, "lambda0 lambda0+mu" (default) or one of them; a part's
+#   reference legs run in the job that runs that part's ladders of the same D (s8_stage4.py _taskset_only).
 set -u
 echo "== s8_stage4 START $(date) $(hostname) job ${SLURM_JOB_ID:-none} mode ${S8_MODE:-unset} set ${S8_TASKSET:-all} restart ${SLURM_RESTART_COUNT:-0}"
 : "${OUTB:?}" "${S5_CODE_ROOT:?}" "${S8_TREE:?}" "${S8_MODE:?}" "${S8_COEF_SRC:?}" "${S8_COEF_SHA256:?}"
@@ -69,9 +71,12 @@ if [ "$S8_MODE" = pace ]; then
 else
   unset S8_PACE_STEPS S8_PACE_RUNGS S8_SERIAL
 fi
+PARTS=${S8_PARTS:-lambda0 lambda0+mu}
+for P in $PARTS; do case "$P" in lambda0|lambda0+mu) ;; *) echo "== STOP: S8_PARTS $PARTS"; kill $MONP; exit 2 ;; esac; done
+echo "parts: $PARTS" | tee -a $OUTB/log/provenance.txt
 NEND0=$(find $OUTB/run_L0/runs $OUTB/run_L0mu/runs -maxdepth 2 -name end.json 2>/dev/null | wc -l)
-# 1. stage + prices, both parts, alone on the card
-for P in lambda0 lambda0+mu; do
+# 1. stage + prices, the job's parts, alone on the card
+for P in $PARTS; do
   O=$OUTB/run_$( [ $P = lambda0 ] && echo L0 || echo L0mu ); mkdir -p $O/log
   S8_PART=$P $PY -B $K/s8_stage4.py stage --out $O --coef $S8_COEF_SRC >> $O/log/s8_stage4.log 2>&1 || { echo "== STOP: stage $P"; tail -5 $O/log/s8_stage4.log; kill $MONP; exit 2; }
   S8_PART=$P S8_TASKSET=price $PY -B $K/s8_stage4.py pool --out $O >> $O/log/s8_stage4.log 2>&1
@@ -79,21 +84,23 @@ done
 # 2. the run pools of both parts side by side (pace: one after the other, one child at a time)
 rcs=""
 if [ "$S8_MODE" = pace ]; then
-  for P in lambda0 lambda0+mu; do
+  for P in $PARTS; do
     O=$OUTB/run_$( [ $P = lambda0 ] && echo L0 || echo L0mu )
     S8_PART=$P $PY -B $K/s8_stage4.py pool --out $O >> $O/log/s8_stage4.log 2>&1; rcs="$rcs $?"
   done
 else
-  S8_PART=lambda0 $PY -B $K/s8_stage4.py pool --out $OUTB/run_L0 >> $OUTB/run_L0/log/s8_stage4.log 2>&1 &
-  PA=$!
-  S8_PART=lambda0+mu $PY -B $K/s8_stage4.py pool --out $OUTB/run_L0mu >> $OUTB/run_L0mu/log/s8_stage4.log 2>&1 &
-  PB=$!
-  wait $PA; ra=$?; wait $PB; rb=$?; rcs="$ra $rb"
+  PIDS=""
+  for P in $PARTS; do
+    O=$OUTB/run_$( [ $P = lambda0 ] && echo L0 || echo L0mu )
+    S8_PART=$P $PY -B $K/s8_stage4.py pool --out $O >> $O/log/s8_stage4.log 2>&1 &
+    PIDS="$PIDS $!"
+  done
+  for q in $PIDS; do wait $q; rcs="$rcs $?"; done
 fi
 kill $MONP 2>/dev/null
 NEND1=$(find $OUTB/run_L0/runs $OUTB/run_L0mu/runs -maxdepth 2 -name end.json 2>/dev/null | wc -l)
 echo "segment ${SLURM_RESTART_COUNT:-0}: pool rc $rcs, end.json $NEND0 -> $NEND1" | tee -a $OUTB/log/provenance.txt
-for O in $OUTB/run_L0 $OUTB/run_L0mu; do tail -3 $O/log/s8_stage4.log; done
+for O in $OUTB/run_L0 $OUTB/run_L0mu; do [ -f $O/log/s8_stage4.log ] && tail -3 $O/log/s8_stage4.log; done
 du -sh --exclude=jax_cache $OUTB 2>/dev/null | tee $OUTB/log/disk_${SLURM_JOB_ID:-x}.txt
 ( cd $OUTB && find . -path ./jax_cache -prune -o -type f ! -name "*.npy" -print | sort | xargs sha256sum ) > $OUTB/OUT_SHA256_${SLURM_JOB_ID:-x}_${SLURM_RESTART_COUNT:-0}.txt 2>/dev/null
 left=0; for r in $rcs; do [ "$r" = 4 ] && left=1; done

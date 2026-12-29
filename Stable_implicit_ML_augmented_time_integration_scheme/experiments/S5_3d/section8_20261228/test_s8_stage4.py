@@ -80,7 +80,15 @@ def t_sets():
             pr = [x for x in ids if x.startswith("price:")]
             rest = [x for x in ids if not x.startswith("price:")]
             nl = sum(1 for t in p["tasks"] if t["long"])
-            want = dict(all=len(p["tasks"]), long=nl, short=len(p["tasks"]) - nl, price=0)[ts]
+            DL = set(t["D"] for t in p["tasks"] if t["kind"] != "ref" and t["long"])
+            DS = set(t["D"] for t in p["tasks"] if t["kind"] != "ref" and not t["long"])
+            rl = sum(1 for t in p["tasks"] if t["kind"] == "ref" and t["D"] in DL)
+            rs = sum(1 for t in p["tasks"] if t["kind"] == "ref" and t["D"] in DS)
+            ns = sum(1 for t in p["tasks"] if t["kind"] != "ref" and not t["long"])
+            want = dict(all=len(p["tasks"]), long=nl + rl, short=ns + rs, price=0)[ts]
+            if ts == "long":
+                check("(2) long: the refs of the long D's go with their ladders", all(
+                    ("ref:%g:h" % D) in ids and ("ref:%g:h2" % D) in ids for D in DL), sorted(DL))
             check("(2) taskset %s: %d tasks + 4 prices" % (ts, want), len(rest) == want and len(pr) == 4, (len(rest), len(pr)))
         os.environ["S8_TASKSET"] = "all"
         os.environ["S8_PACE_STEPS"] = "200"
@@ -160,8 +168,16 @@ def t_ladder():
     S4._ladder_step(L, 1, 1.5e-10, "ok", False)
     check("(4) target = reference floor when larger", L["stop"]["reason"] == "target_reached")
     L = dict(target=1e-11, done=[], stop=None)
+    S4._ladder_step(L, 0, None, "inadmissible", False)
+    S4._ladder_step(L, 1, None, "nonfinite", False)
+    check("(4) failed / inadmissible rungs before the first eps: no stop", L["stop"] is None)
+    S4._ladder_step(L, 2, 1e-6, "ok", False)
+    S4._ladder_step(L, 3, None, "nonfinite", False)
+    check("(4) failed rung after a measured eps stops the ladder", L["stop"]["reason"] == "rung_failed")
+    L = dict(target=1e-11, done=[], stop=None)
     S4._ladder_step(L, 0, None, "nonfinite", False)
-    check("(4) failed rung stops the ladder", L["stop"]["reason"] == "rung_failed")
+    S4._ladder_step(L, 1, None, "nonfinite", True)
+    check("(4) every rung failed: stop at the finest", L["stop"]["reason"] == "rung_failed" and L["stop"]["rung"] == 1)
     L = dict(target=1e-11, done=[], stop=None)
     S4._ladder_step(L, 0, 1e-6, "ok", False)
     S4._ladder_step(L, 1, 1e-7, "ok", True)
@@ -199,7 +215,51 @@ def t_pace_guard():
         os.environ.update(old)
 
 
+def t_est_json():
+    import json as _j
+    tmp = tempfile.mkdtemp(prefix="s8t4e_")
+    old = dict(os.environ)
+    try:
+        f = os.path.join(tmp, "est.json")
+        _j.dump({"HERM31|lambda0+mu": 0.2, "HERM31|lambda0+mu|0.01|0": 0.9, "SBDF4|lambda0+mu|0.01|0": 0.1,
+                 "ref": 0.04, "_note": "x"}, open(f, "w"))
+        os.environ["S8_EST_JSON"] = f
+        e = S4._est_table()
+        check("(6) per-rung key wins, method|part key elsewhere", S4._est(e, "HERM31", "lambda0+mu", 0.01, 0) == 0.9
+              and S4._est(e, "HERM31", "lambda0+mu", 0.01, 5) == 0.2 and S4._est(e, "HERM31", "lambda0+mu", 2, 0) == 0.2)
+        check("(6) ms = sum of its per-rung methods when present", abs(S4._est(e, "ms", "lambda0+mu", 0.01, 0) - 0.1) < 1e-15
+              and S4._est(e, "ms", "lambda0+mu", 2, 3) == S4.EST3[("ms", "lambda0+mu")])
+        check("(6) ref seconds per step from the file", S4.REF_S_PER_STEP == 0.04)
+        p = S3.build_plan(COEF, CAL, "lambda0+mu")
+        lh = [t for t in p["tasks"] if t["task"] == "lad:herm:0.01"][0]
+        check("(6) ladder rung 0 estimate uses the per-rung key", abs(lh["rung_est_s"][0] - (S3.EST_START_S + lh_N(p) * 0.9)) < 1e-6)
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+        S4.REF_S_PER_STEP = 0.03
+        S4._est_table()
+
+
+def t_long_d():
+    old = dict(os.environ)
+    try:
+        os.environ["S8_LONG_D"] = "0.01"
+        p = S3.build_plan(COEF, CAL, "lambda0+mu")
+        lg = [t for t in p["tasks"] if t["long"]]
+        check("(7) S8_LONG_D 0.01: exactly the D = 0.01 ladders are long", len(lg) == 4 and all(t["D"] == 0.01 and t["kind"] == "lad" for t in lg),
+              [t["task"] for t in lg])
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+
+
+def lh_N(p):
+    return [r for r in p["cases"]["0.01"]["rungs"] if r["status"] == "run"][0]["N"]
+
+
 def main():
+    t_long_d()
+    t_est_json()
     t_pace_guard()
     t_plan()
     t_ladder()
