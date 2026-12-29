@@ -239,10 +239,10 @@ def stage(a):
         if not all(x[-1] for x in chk):
             res["ok"] = False
             res["why"].append("calibrated mu != Sanaa's quoted values")
-        cal = (co.get("calib") or {}).get("2:R")
+        cal = (co.get("calib") or {}).get("%d:R" % DIM)
         if not cal:
             res["ok"] = False
-            res["why"].append("no d = 2 calibration in coefficients.json")
+            res["why"].append("no d = %d calibration in coefficients.json" % DIM)
         else:
             plan = build_plan(co["coefficients"], cal, part, n_scale=S2.N_SCALE)
             plan.update(coef_sha256=res["coef_sha256"], n_scale=S2.N_SCALE, t_test=S2.T_TEST, maxsteps=MAXSTEPS,
@@ -949,7 +949,7 @@ def pool(a):
                 break
             if DEADLINE:                             # a task that would not end before the deadline waits for the next
                 fit = [x for x in todo if time.time() < seg0 + 600 or
-                       time.time() + 1.5 * x["est_s"] * max(1.0, nproc / 5.0) < DEADLINE - 120]   # young segment: any   # segment (est_s = wall
+                       time.time() + 1.5 * x.get("fit_s", x["est_s"]) * max(1.0, nproc / 5.0) < DEADLINE - 120]   # young segment: any   # segment (est_s = wall
                 if not fit:
                     if not run:
                         say("deadline: %d tasks left for the next segment" % len(todo))
