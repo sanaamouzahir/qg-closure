@@ -41,6 +41,8 @@ def _resolve():
     if v:
         return v, "S8_BLOCKS"
     v = (os.environ.get("S8_BLOCK_ALG") or "off").strip().lower()
+    if v == "auto_min":                          # per scheme, chosen by grid-ladder from block_choice.json (choose())
+        return "off", "S8_BLOCK_ALG=auto_min (scheme not chosen yet)"
     if v != "auto":
         return v, "S8_BLOCK_ALG"
     import json
@@ -53,6 +55,37 @@ def _resolve():
 
 
 BLOCKS, BLOCKS_SRC = _resolve()
+AUTO_MIN = (not (os.environ.get("S8_BLOCKS") or "").strip()) and \
+    (os.environ.get("S8_BLOCK_ALG") or "").strip().lower() == "auto_min"
+CHOICE_REC = None                                # set by choose(); copied into every end.json of the process
+
+
+def choose(scheme):
+    """S8_BLOCK_ALG=auto_min: the path of `scheme` for the whole grid, read from $S8_BLOCK_CHOICE (written by grid-test
+    block_choice: pre is eligible only if the card's partA test is ok; then per scheme min(off, pre) of the counted work per
+    step of a short K2 calibration run priced with the card's own prices).  File missing / not ok / scheme absent -> off.
+    Returns (mode, record)."""
+    import json
+    global BLOCKS, BLOCKS_SRC, CHOICE_REC
+    fp = os.environ.get("S8_BLOCK_CHOICE", "")
+    try:
+        bc = json.load(open(fp))
+    except (OSError, ValueError):
+        bc = None
+    rec = dict(file=fp, scheme=scheme, rule="min(off, pre) per scheme, fixed for the whole grid; pre only if partA ok")
+    if not bc:
+        mode, rec["why"] = "off", "block_choice.json missing or unreadable"
+    elif not bc.get("partA_ok"):
+        mode, rec["why"] = "off", "partA not ok on this card: every scheme off"
+    elif scheme not in (bc.get("schemes") or {}):
+        mode, rec["why"] = "off", "scheme not calibrated"
+    else:
+        sc = bc["schemes"][scheme]
+        mode = sc.get("choice") or "off"
+        rec.update(C_off=sc.get("C_off"), C_pre=sc.get("C_pre"), why=sc.get("why"))
+    rec["choice"] = mode
+    BLOCKS, BLOCKS_SRC, CHOICE_REC = mode, "S8_BLOCK_ALG=auto_min (%s: %s)" % (fp, rec["why"]), rec
+    return mode, rec
 if BLOCKS not in ("off", "pre", "eig"):
     raise SystemExit("s8_cheap_blocks: S8_BLOCKS must be off | pre | eig (got %r)" % BLOCKS)
 EIG_COND_MAX = 1.0e8

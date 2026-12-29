@@ -72,7 +72,7 @@ def build(root):
     T = "herm-tests:"
     hdr = ["#@ ROOT %s" % root,
            "#@ ENV S8_CHEAP=on S8_PRICE_FPAIR=on S8_CHEAP_PRICES={ROOT}/prices/prices S8_COMBO_GATES={ROOT}/tests "
-           "S8_BLOCK_ALG=auto S8_CHEAP_MAX_RUN_S=1200"]
+           "S8_BLOCK_ALG=auto_min S8_BLOCK_CHOICE={ROOT}/block_choice.json S8_CHEAP_MAX_RUN_S=1200"]
     files = {}
     t = hdr + ["# prices (alone, job start and end) and the tests (SPEC.md, SPEC_2 Part A, SPEC_2 Part B A4 on L_D, "
                "SPEC_3_rev2 2.2 RL coefficients)"]
@@ -81,6 +81,9 @@ def build(root):
     for tn, e in (("rl_coef", 5), ("partA", 2400), ("a4_LD", 300), ("spec", 400)):
         t.append(fmt_line("test_" + tn, [("OUT", "tests/" + tn), ("DONE", "test.json"), ("EST", e), ("LANE", "2d")],
                           ["grid-test", "--test", tn, "--out", "{OUT}"]))
+    t.append(fmt_line("test_block_choice", [("OUT", "tests/block_choice"), ("DONE", "test.json"),
+                                            ("AFTER", "price_K2;test_partA"), ("EST", 1800), ("LANE", "2d")],
+                      ["grid-test", "--test", "block_choice", "--out", "{OUT}"]))
     files["tasks_15_herm-tests.txt"] = t
     size = dict(ladders=0, rungs=0, est_s=0)
 
@@ -98,9 +101,9 @@ def build(root):
                 for s in MEMBERS:
                     for r in RULES:
                         g = gates_for(lin, s)
-                        add(L, ("G1", case, s, lin, r, 3e-10, "B12", [T + "test_" + x for x in g + ["partA"]], g))
+                        add(L, ("G1", case, s, lin, r, 3e-10, "B12", [T + "test_" + x for x in g + ["block_choice"]], g))
                 for s in COMPS:
-                    add(L, ("G2", case, s, lin, "none", 0, "C18", [T + "test_partA"], []))
+                    add(L, ("G2", case, s, lin, "none", 0, "C18", [T + "test_block_choice"], []))
         files[fn] = L
     L = hdr + ["# G3: members, rule set R1, full-step tolerance 3e-9 / 3e-8 / 3e-7 (piece and start unchanged), B12"]
     for case in ("K2", "K1", "K4", "K3"):
@@ -108,7 +111,7 @@ def build(root):
             for s in MEMBERS:
                 for tol in (3e-9, 3e-8, 3e-7):
                     g = gates_for(lin, s)
-                    add(L, ("G3", case, s, lin, "R1", tol, "B12", [T + "test_" + x for x in g + ["partA"]], g))
+                    add(L, ("G3", case, s, lin, "R1", tol, "B12", [T + "test_" + x for x in g + ["block_choice"]], g))
     files["tasks_40_herm-g3.txt"] = L
     return files, size
 

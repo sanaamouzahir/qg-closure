@@ -1307,6 +1307,8 @@ def cmd_run(a):
     end.setdefault("predictor", "locked_quintic" if kind == "h31" else (("partI_poly" if ad_.get("pred") == "part1" else
                                                                          "three_level") if kind == "member" else None))
     end.setdefault("blocks", BLOCKS if kind != "h31" else "off (locked path)")
+    if BK.CHOICE_REC is not None:
+        end["block_choice"] = BK.CHOICE_REC
     U = end.pop("U", None)
     if U is None and end.get("lref_phase_end"):
         pass
@@ -1463,8 +1465,7 @@ def _timeit(fn, n):
     t1 = time.perf_counter()
     for _ in range(n):
         y = fn()
-    if hasattr(y, "block_until_ready"):
-        jax.block_until_ready(y)
+    jax.block_until_ready(y)                     # any pytree: a tuple result (lev_blk) was timed at dispatch before
     return (time.perf_counter() - t1) / n
 
 
@@ -1752,6 +1753,12 @@ def cmd_grid_ladder(a):
         return 2
     arm = grid_arm(a.scheme, a.rules)
     require_on(arm, a.case)
+    if BK.AUTO_MIN:                              # one path per scheme for the whole grid (block_choice.json)
+        global BLOCKS
+        if ARMS[arm]["kind"] == "h31":
+            BK.CHOICE_REC = dict(scheme=a.scheme, choice="off", why="HERM(3,1) RL = the locked path (no pre form)")
+        else:
+            BLOCKS, _ = BK.choose(a.scheme)
     RUN["tol"] = float(a.tol) if (a.tol and float(a.tol) > 0) else TOL
     RUN["budget"] = int(a.budget) if (a.budget and int(a.budget) != B) else None
     if ARMS[arm]["kind"] == "h31" and RUN["tol"] != TOL:
@@ -1809,7 +1816,8 @@ def cmd_grid_ladder(a):
         if rung_failed(e):
             break
     wjson(lf, dict(name=a.name, case=a.case, scheme=a.scheme, lin=a.lin, rules=a.rules, tol=RUN["tol"],
-                   budget=RUN["budget"] or B, blocks=BLOCKS, blocks_src=BK.BLOCKS_SRC, arm=arm, rungs=recs))
+                   budget=RUN["budget"] or B, blocks=BLOCKS, blocks_src=BK.BLOCKS_SRC, block_choice=BK.CHOICE_REC,
+                   arm=arm, rungs=recs))
     return 0
 
 
@@ -1837,6 +1845,13 @@ def _sub(cmd, env):
     return subprocess.run([sys.executable, "-B", os.path.abspath(__file__)] + cmd, env=e).returncode
 
 
+def _grid_subset():
+    """LAPTOP SMOKE ONLY: S8_GRID_SUBSET (comma list: partA rows 'H1@0.64', T3 rows 'T3@H1', block_choice schemes 'HERM44')
+    restricts grid-test; recorded as 'subset' in test.json, and such a test.json never says ok for partA"""
+    v = os.environ.get("S8_GRID_SUBSET", "").strip()
+    return set(x.strip() for x in v.split(",") if x.strip()) if v else None
+
+
 def cmd_grid_test(a):
     """grid-test: spec (T2 coefficients + T3 for HERM(3,3), (4,4), (7,1)), partA (SPEC_2 A-T2/A-T3/A-T4 on this device;
     A-T1 = the laptop evidence, bit-identical, REPORT SPEC 2), a4_LD (SPEC_2 Part B A4 on L_D: HERM(3,1) locked and
@@ -1857,6 +1872,44 @@ def cmd_grid_test(a):
             _sub(["t3", "--arm", arm, "--out", d, "--root", out], {})
             t3[arm] = (rjson(os.path.join(d, "T3.json"), {}) or {}).get("max_fd")
         res.update(T3=t3, ok=bool(r["ok"] and all(v is not None and v <= TOL for v in t3.values())))
+    elif a.test == "block_choice":
+        # S8_BLOCK_ALG=auto_min: per scheme, counted work per step under off and pre from a short calibration run (K2,
+        # L_ref, members R1 at Courant 0.64, comparators at 0.16, 12 steps), priced with THIS card's prices
+        # (S8_CHEAP_PRICES); choice = the cheaper path, fixed for the whole grid.  pre is eligible only if
+        # $S8_COMBO_GATES/partA/test.json is ok; otherwise every scheme is off (no calibration run).
+        gp = os.path.join(os.environ.get("S8_COMBO_GATES", ""), "partA", "test.json")
+        pj = rjson(gp, {}) or {}
+        pa_ok = bool(pj.get("ok") or (_grid_subset() and pj.get("ok_on_subset")))   # the subset branch: laptop smoke only
+        sch = {}
+        if pa_ok:
+            cal = [(m, "g%s_R1" % m, 0.64) for m in GRID_MEMBERS] + [(c, "g" + c, 0.16) for c in GRID_COMPS]
+            if _grid_subset():
+                cal = [x for x in cal if x[0] in _grid_subset()]
+            for scheme, arm, C in cal:
+                r = {}
+                for blk in ("off", "pre"):
+                    d = os.path.join(out, "runs", "%s_K2_C%g_%s" % (scheme, C, blk))
+                    if not os.path.isfile(os.path.join(d, "end.json")):
+                        _sub(["run", "--arm", arm, "--case", "K2", "--courant", "%g" % C, "--out", d, "--root", out,
+                              "--maxsteps", "12"], {"S8_BLOCKS": blk})
+                    e = rjson(os.path.join(d, "end.json"), {}) or {}
+                    w, n = e.get("work") or {}, e.get("counted_steps") or 0
+                    r[blk] = dict(status=e.get("status"), C_per_step=(w.get("C") / n if (w.get("C") and n) else None),
+                                  unpriced=w.get("unpriced"), passes_per_step=e.get("passes_per_step"), path=d)
+                co, cp = r["off"]["C_per_step"], r["pre"]["C_per_step"]
+                good = (r["pre"]["status"] == "ok" and r["off"]["status"] == "ok" and co and cp
+                        and not r["pre"]["unpriced"] and not r["off"]["unpriced"])
+                ch = "pre" if (good and cp < co) else "off"
+                sch[scheme] = dict(C_off=co, C_pre=cp, choice=ch, calib=r,
+                                   why=("cheaper on this card" if good else "calibration incomplete: off"))
+        bc = dict(partA_ok=pa_ok, partA_file=gp, subset=sorted(_grid_subset()) if _grid_subset() else None, prices=os.environ.get("S8_CHEAP_PRICES"), schemes=sch,
+                  utc=time.strftime("%FT%TZ", time.gmtime()),
+                  rule="per scheme min(off, pre) of counted work per step (K2 L_ref, 12 steps, this card's prices); "
+                       "fixed for the whole grid; pre only if partA ok")
+        fp = os.environ.get("S8_BLOCK_CHOICE") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(out))),
+                                                                "block_choice.json")
+        wjson(fp, bc)
+        res.update(block_choice=bc, file=fp, ok=True)
     elif a.test == "a4_LD":
         t3 = {}
         for arm in ("B1", "B2"):
@@ -1867,6 +1920,9 @@ def cmd_grid_test(a):
     elif a.test == "partA":
         runs = [(m, C) for m in ("H1", "H3", "H4", "H31G", "H6") for C in (0.64, 1.28)] + \
                [(c, 0.16) for c in ("C1", "C2", "C3", "C4", "C5", "C6")]
+        sub = _grid_subset()
+        if sub:
+            runs = [(x, C) for x, C in runs if "%s@%g" % (x, C) in sub]
         rows = []
         for arm, C in runs:
             dd = {}
@@ -1887,7 +1943,7 @@ def cmd_grid_test(a):
                 x["floor"] = _cmp_dirs(x["a"], dp).get("rel_diff")
             x["bar"] = max(1e-11, 2.0 * (x["floor"] or 0.0))
         t3 = {}
-        for arm in ("H1", "H3", "H4", "H6"):
+        for arm in [x for x in ("H1", "H3", "H4", "H6") if not sub or "T3@" + x in sub]:
             d = os.path.join(out, "T3_pre_" + arm)
             _sub(["t3", "--arm", arm, "--out", d, "--root", out], {"S8_BLOCKS": "pre"})
             t3[arm] = (rjson(os.path.join(d, "T3.json"), {}) or {}).get("max_fd")
@@ -1895,8 +1951,9 @@ def cmd_grid_test(a):
             ep = x["eps_T"]
             x["ok"] = bool(x["status"] == ["ok", "ok"] and x.get("same_passes", True) and x.get("rel_diff") is not None
                            and x["rel_diff"] <= x["bar"] and ep[0] and ep[1] and abs(ep[0] - ep[1]) <= 0.05 * ep[0] + x["bar"])
-        res.update(rows=rows, T3_pre=t3,
-                   ok=bool(all(x["ok"] for x in rows) and all(v is not None and v <= TOL for v in t3.values())),
+        res.update(rows=rows, T3_pre=t3, subset=sorted(sub) if sub else None,
+                   ok=bool(not sub and all(x["ok"] for x in rows) and all(v is not None and v <= TOL for v in t3.values())),
+                   ok_on_subset=bool(all(x["ok"] for x in rows) and all(v is not None and v <= TOL for v in t3.values())),
                    rule="pass: same passes at every step, final states within max(1e-11, 2 x the off path's own round-off "
                         "floor of the SAME member and Courant (start levels x (1 + 1e-15)), measured for every row above "
                         "1e-11), eps_T to 2 digits; T3 with pre <= 3e-10.  pass_1e-11 = the literal bar (recorded)")
