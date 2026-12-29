@@ -41,7 +41,7 @@ unset IL_FAULT_LOG IL_FAULT_EVERY
 # <<< env block
 [ "${S5_SOLVE_TOL:-unset}" = "1e-12" ] || { echo "== STOP: S5_SOLVE_TOL=${S5_SOLVE_TOL:-unset} (want 1e-12)"; exit 2; }
 export S8_COEF=$ST3/inputs/coefficients_stage2.json S8_HERM_OPTS_JSON=$ST3/inputs/herm_scheme_options.json
-export S8_REFDIR=$ST3/ref S8_PRICES_DIR=$OUT/prices
+export S8_REFDIR=$ST3/ref S8_PRICES_DIR=$OUT/prices S8_PRICE_FPAIR=1
 for f in $S8_COEF $S8_HERM_OPTS_JSON $S8_REFDIR/D2_h2/state_tf.npy $S8_REFDIR/D10_h2/state_tf.npy $S8_REFDIR/D50_h2/state_tf.npy; do
   [ -f $f ] || { echo "== STOP: missing $f"; exit 2; }; done
 sha256sum $S8_COEF $S8_HERM_OPTS_JSON $S8_REFDIR/D*_h*/state_tf.npy > $OUT/log/inputs_sha256.txt

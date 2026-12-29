@@ -432,9 +432,23 @@ def cmd_price(a):
             prices["solve_setup_" + kind] = sorted(su[1:])[1]
         prob.solves = []
         detail = dict(symbol_form=L.form, note="FFT apply = L_apply; FFT shifted solve per shift = solve_r / solve_c")
+    import s8_price_pair as PP
+    fpair = None
+    if PP.on():                                          # PRICE_SPREAD_DIAGNOSIS.md 5.2-5.4 (switch S8_PRICE_FPAIR)
+        keys, _ = PZ.price_keys(prob, u0, dt)
+        if ARMS[a.arm] is not None:
+            Lp = prob.Lmake(u0)
+            keys["solve_r"] = lambda: Lp.solve(R3.G1, f0, dt)[0]
+            keys["solve_c"] = lambda: Lp.solve(R3.G2, f0, dt)[0]
+        ratios, fst = PP.measure(keys)
+        prob.solves = []
+        fpair = dict(ratios=ratios, f_stats=fst)
+        prices_abs = dict(prices)
+        prices = PP.apply(prices, ratios)
     dev = dict(device=str(jax.devices()[0]), gpu_model=PZ.gpu_model(), platform=jax.devices()[0].platform,
                laptop=not bool(os.environ.get("SLURM_JOB_ID")))
-    out = dict(arm=a.arm, D=a.D, dt=dt, prices=prices, device=dev, wall_s=time.time() - t0, detail=detail,
+    out = dict(arm=a.arm, D=a.D, dt=dt, prices=prices, device=dev, wall_s=time.time() - t0, detail=detail, fpair=fpair,
+               prices_median_abs=(prices_abs if fpair else None),
                flag=("LAPTOP CPU prices (not L40S)" if dev["laptop"] else "alone on the card"))
     wjson(os.path.join(a.out, "prices_%s.json" % a.arm), out)
     print("price %s: f %.4g s, L_apply %.4g, solve_r %.4g, solve_c %.4g (%s)" % (
