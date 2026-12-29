@@ -4,19 +4,22 @@
 # never-submit list.  A NEW OUT is created; --resume submits into the EXISTING OUT of that part (finished runs skipped).
 # --time per part = the plan's estimate x 1.5 (STAGE3_REPORT.md), under the 6:00 partition max; the job requeues
 # itself while runs are left and each segment makes progress (s8_stage3_job.slurm).  No python (login node).  No afterok.
-#   bash <deployed tree>/.../section8_20261228/submit_s8_stage3.sh <full commit sha> <lambda0|lambda0+mu> [--test-only|--resume]
+#   bash <deployed tree>/.../section8_20261228/submit_s8_stage3.sh <full commit sha> <lambda0|lambda0+mu> [--test-only|--resume|--new] [run name, default run_1]
 set -u
 S8_TREE=${1:?usage: submit_s8_stage3.sh <full sha> <part> [--test-only|--resume]}
 S8_PART=${2:?part: lambda0 or lambda0+mu}
 MODE=${3:-}
+RUN=${4:-run_1}
+case "$RUN" in run_[0-9]*) ;; *) echo "REFUSED: run name $RUN"; exit 2 ;; esac
+[ "$MODE" = --new ] && MODE=
 K="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 S5_CODE_ROOT="$(cd "$K/../../.." && pwd)"
 ROOT=/orcd/scratch/orcd/010/sanaamz/section8_stage3_20261228
 S8_COEF_SRC=/orcd/scratch/orcd/010/sanaamz/section8_stage2_20261228/run_1/report/coefficients.json
 S8_COEF_SHA256=4a379751f543f4af856be5526cbb2e3cef89d904deca92c8f8da2254ef8c5781
 case "$S8_PART" in
-  lambda0) OUT=$ROOT/run_1_L0; TIME=04:30:00 ;;
-  lambda0+mu) OUT=$ROOT/run_1_L0mu; TIME=03:15:00 ;;
+  lambda0) OUT=$ROOT/${RUN}_L0; TIME=04:30:00 ;;
+  lambda0+mu) OUT=$ROOT/${RUN}_L0mu; TIME=03:15:00 ;;
   *) echo "REFUSED: part $S8_PART"; exit 2 ;;
 esac
 [ ${#S8_TREE} = 40 ] || { echo "REFUSED: not a full sha"; exit 2; }
