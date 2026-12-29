@@ -245,6 +245,7 @@ class LockMember:
         self.cnt = dict(steps=0, passes=0, rejected=0, fell_back=0, stop_floor=0, stop_theta=0, stop_theta_pass0=0,
                         reject_rate=0, reject_exit=0, reject_cap=0, reject_nonfinite=0, reject_inadmissible=0, L_form=0)
         self.last_pred = None
+        self.pass_probe = None                              # test only: [dict(k, u, L, un)] per pass (record only)
 
     # -- counted helpers
     def _V(self, kind, n, k=1):
@@ -359,6 +360,8 @@ class LockMember:
                     sch.L, sch.Lpoint = Ln, lev[0]["u"]
                 else:
                     self.setL(u)                            # the lock: L re-formed at the iterate before every pass
+                if self.pass_probe is not None:
+                    self.pass_probe.append(dict(t=float(tn1), k=k, u=u, L=sch.L, un=lev[0]["u"]))
                 if inexact and k >= 1:                      # rhem3._G_at (g10 switch 4)
                     tt = fk["inexact_eta"] * float(nd_prev) / float(nu)
                     sch._itol = max(fk["inexact_floor"], min(fk["inexact_cap"], tt)) if math.isfinite(tt) else \
@@ -610,10 +613,10 @@ def run_member(a, cx, info, r, root):
     except WallLimit as ex:
         status, reason = "skipped_wall", str(ex)
     stf.close()
-    counted = max(1, (k - k0) if status != "ok" else (nsteps - k0))
+    counted = max(1, mem.cnt["steps"] + mem.cnt["fell_back"])         # the full steps actually taken
     U = hist[-1]["u"]
     end = dict(status=status, reason=reason, t_reached=t, ledger=S3.led_counts(sch.led), counters=dict(mem.cnt),
-               counted_steps=nsteps - k0, start=srec, start_levels=nlev, v3cnt=dict(sch.v3cnt),
+               counted_steps=counted, start=srec, start_levels=nlev, v3cnt=dict(sch.v3cnt),
                setup_cache=(mem.cache.record() if mem.cache is not None else None),
                q_median=(sorted(mem.qs)[len(mem.qs) // 2] if mem.qs else None), q_max=(max(mem.qs) if mem.qs else None),
                passes_per_step=mem.cnt["passes"] / counted, fallback_share=mem.cnt["fell_back"] / counted,
@@ -1134,6 +1137,73 @@ def test_frozen(a):
     return not why, res
 
 
+def test_frozen_member(a):
+    """G4, members on L_frozen (no hand-switch twin): the independent operator check.  K2 (default), dt = the Courant-0.6
+    Stage 3 rung's dt x (a.courant / 0.6) so that member steps take >= 3 passes; for each member: start, then up to
+    S8_LOCKED_FROZEN_STEPS full steps on L_frozen and on L_lock with the pass probe; at the first pass k >= 2 of each:
+    applied operator x v (random v) vs a FRESH L(u_n) v and a FRESH L(u^(k)) v (fresh problem, outside the driver).
+    Pass: L_frozen applied == L(u_n) (rel <= 1e-14) and != L(u^(k)) (rel > 1e-10); L_lock the opposite (falsifier)."""
+    import numpy as np
+    import jax.numpy as jnp
+    import lk_ctx as LC
+    import s8_linear as SLn
+    LC.enable_x64()
+    os.makedirs(a.out, exist_ok=True)
+    stage_inputs(a.out)
+    cx, info = make_case(a.case, a.root)
+    r0 = [x for x in stage3_rungs(a.case) if abs(x["courant"] - 0.6) < 1e-12][0]
+    h = float(r0["dt"]) * float(a.courant) / 0.6
+    NST = int(os.environ.get("S8_LOCKED_FROZEN_STEPS", "4"))
+    fresh = SLn.make_prob(cx, PART)
+    v = jnp.asarray(np.random.default_rng(4243).standard_normal(np.asarray(cx.S.u).shape))
+
+    def rel(x, y):
+        return float(np.linalg.norm(np.asarray(x) - np.asarray(y)) / np.linalg.norm(np.asarray(y)))
+    res, why = dict(case=a.case, courant=float(a.courant), dt=h, dt_rung06=float(r0["dt"])), []
+    for nm in (a.members or ["HERM44"]):
+        s0, _p, _c = build_scheme(NS(out=a.out), cx, B_LOCK)
+        nlev = LockMember(s0, nm, "RL", False).nlev
+        states, srec = start_levels(NS(out=a.out), cx, h, nlev)
+        mrec = dict(start_status=srec["status"])
+        for lin in LINS:
+            sch, _p, _c = build_scheme(NS(out=a.out), cx, B_LOCK)
+            mm = LockMember(sch, nm, "RL", lin == "Lfrozen")
+            mm.pass_probe = []
+            hist = [mm.level(u, j * h) for j, u in enumerate(states)]
+            t = (nlev - 1) * h
+            rows = []
+            for _ in range(NST):
+                n0 = len(mm.pass_probe)
+                new, rr = mm.step(hist, h, t)
+                rows.append(dict(passes=len(mm.pass_probe) - n0, stop=rr.get("stop"), reject=rr.get("reject")))
+                if new is None:
+                    new = mm.fallback(hist, h, t)
+                hist.append(new)
+                del hist[:-(nlev + 1)]
+                t += h
+                if any(x["k"] >= 2 for x in mm.pass_probe):
+                    break
+            hit = next((x for x in mm.pass_probe if x["k"] >= 2), None)
+            o = dict(steps=rows)
+            if hit is None:
+                why.append("%s %s: no pass k >= 2 in %d steps at Courant %g" % (nm, lin, len(rows), a.courant))
+            else:
+                Av = hit["L"].apply(v)
+                Bn = fresh.Lmake(hit["un"]).apply(v)
+                Ck = fresh.Lmake(hit["u"]).apply(v)
+                o.update(k=hit["k"], t=hit["t"], rel_applied_vs_L_un=rel(Av, Bn), rel_applied_vs_L_uk=rel(Av, Ck),
+                         rel_L_un_vs_L_uk=rel(Bn, Ck),
+                         distinct_L_in_step=len(set(id(x["L"]) for x in mm.pass_probe if x["t"] == hit["t"])))
+                if lin == "Lfrozen" and not (o["rel_applied_vs_L_un"] <= 1e-14 and o["rel_applied_vs_L_uk"] > 1e-10):
+                    why.append("%s L_frozen operator check failed: %s" % (nm, o))
+                if lin == "Llock" and not (o["rel_applied_vs_L_uk"] <= 1e-14 and o["rel_applied_vs_L_un"] > 1e-10):
+                    why.append("%s L_lock falsifier failed: %s" % (nm, o))
+            mrec[lin] = o
+        res[nm] = mrec
+    res["why"] = why
+    return not why, res
+
+
 def cmd_test(a):
     need_on()
     os.makedirs(a.out, exist_ok=True)
@@ -1149,6 +1219,8 @@ def cmd_test(a):
         ok, rec = test_a4(a, a.members or list(NEW))
     elif a.test == "frozen":
         ok, rec = test_frozen(a)
+    elif a.test == "frozen_member":
+        ok, rec = test_frozen_member(a)
     else:
         raise SystemExit("s8_locked: unknown test %s" % a.test)
     wjson(os.path.join(a.out, "test.json"), dict(test=a.test, ok=ok, rec=rec, wall_s=time.time() - w0,
@@ -1215,7 +1287,10 @@ def cmd_lists(a):
     gates = ["test_lock_pf OUT=tests/lock_pf DONE=test.json PHASE=alone GATE=1 EST=2400 %s grid-test --test pf --case K2 "
              "--courant 0.3165 --root {ROOT} --out {OUT}" % entry,
              "test_lock_frozen OUT=tests/lock_frozen DONE=test.json PHASE=alone GATE=1 EST=600 %s grid-test --test frozen "
-             "--case K2 --courant 0.6 --root {ROOT} --out {OUT}" % entry]
+             "--case K2 --courant 0.6 --root {ROOT} --out {OUT}" % entry,
+             "test_lock_frozen_member OUT=tests/lock_frozen_member DONE=test.json PHASE=alone GATE=1 EST=1800 %s grid-test "
+             "--test frozen_member --case K2 --courant 1.2 --members HERM33;HERM44;HERM71;HERM62 --root {ROOT} --out {OUT}"
+             % entry]
     k4 = ["gridprep:case_K4", "gridprep:ref_K4_h", "gridprep:ref_K4_h2"]
     files = {}
     for nn, nm, title in ((50, "gridH31G6", "G4 + G5 HERM(3,1) and G6 (SPEC_3_rev2 4 item 6)"),
@@ -1230,6 +1305,8 @@ def cmd_lists(a):
             aft = []
             if x["lin"] == "Lfrozen":
                 aft.append("gridH31G6:test_lock_frozen")
+                if x["scheme"] in NEW:
+                    aft.append("gridH31G6:test_lock_frozen_member")
             if x["scheme"] in NEW:
                 aft.append("gridH31G6:test_lock_pf")
             if x["case"] == "K4":
