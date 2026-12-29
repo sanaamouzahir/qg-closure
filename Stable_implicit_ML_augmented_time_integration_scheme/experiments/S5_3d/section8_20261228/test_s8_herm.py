@@ -40,11 +40,12 @@ def check(name, cond, info=""):
         FAILS.append(name)
 
 
-def factory(on, budget=NH.BUDGET):
+def factory(on, budget=NH.BUDGET, rule="v3exit", target="floor"):
+    """rule 'v3exit' (default here: the earlier checks (3), (4), (6) of the v3 + exit mechanism) | 'sec74' (checks (7))"""
     class F(object):
         def __new__(cls, prob, **o):
             s = HL.make(prob, HL.FLAGS_LOCK6, **o)
-            NH.install_piece_exit(s, budget=budget, on=on)
+            NH.install_piece_exit(s, budget=budget, on=on, rule=rule, target=target)
             F.last = s
             return s
     return types.SimpleNamespace(RHEM3=F, RULES_G7=R3.RULES_G7, StepFail=R3.StepFail)
@@ -54,16 +55,17 @@ LOCK6 = factory(False)
 
 
 def pure():
-    check("(1) default T_k form = plain floor (ruling 28 Dec evening)", NH.PIECE_TARGET == "floor")
-    T = NH.piece_target(3e-10, 2.0, 0.5)
+    check("(1) defaults (latest ruling): rule sec74, T_k min(1, q) form", NH.PIECE_RULE == "sec74" and
+          NH.PIECE_TARGET == "min1q")
+    T = NH.piece_target(3e-10, 2.0, 0.5, "floor")
     check("(1) T_k = tol_p nu (plain floor): 3e-10 * 2 = 6e-10", abs(T - 6e-10) < 1e-24)
-    r, i = NH.piece_exit_decide((None, None), 2, 1e-3, 2.0, 0.5, 3e-10, 19)
+    r, i = NH.piece_exit_decide((None, None), 2, 1e-3, 2.0, 0.5, 3e-10, 19, "floor")
     jj = math.ceil(math.log(1e-3 / 6e-10) / math.log(2.0))
     check("(1) floor: j_k = ceil(ln(|d|/T)/ln(1/q)) = %d; k 2 + j %d > 19 -> reject; alt (min1q) j %s = j - 1" % (
         jj, i["j"], i["j_alt"]), i["j"] == jj and r == ("reject", "piece_pass_budget") and i["target"] == "floor"
         and i["j_alt"] == jj - 1)
-    a = NH.piece_exit_decide((None, None), 2, 6e-10 * 2 ** 16.5, 2.0, 0.5, 3e-10, 19)
-    b = NH.piece_exit_decide((None, None), 2, 6e-10 * 2 ** 17.5, 2.0, 0.5, 3e-10, 19)
+    a = NH.piece_exit_decide((None, None), 2, 6e-10 * 2 ** 16.5, 2.0, 0.5, 3e-10, 19, "floor")
+    b = NH.piece_exit_decide((None, None), 2, 6e-10 * 2 ** 17.5, 2.0, 0.5, 3e-10, 19, "floor")
     check("(1) floor boundary: k 2 + j 17 = 19 kept, k 2 + j 18 = 20 rejected", a[0] == (None, None) and
           a[1]["j"] == 17 and b[0] == ("reject", "piece_pass_budget") and b[1]["j"] == 18)
     try:
@@ -177,6 +179,72 @@ def dt32_count():
     check("(6) B = 19 toy runs: no dt/32 end recorded", clean)
 
 
+def sec74_pure():
+    D = NH.sec74_decide
+    r, i = D(0, 5e-10, 2.0, None, 3e-10, 19)
+    check("(7) pure: k 0 stop with q_0 = 1: |d| 5e-10 <= 6e-10", r == ("stop", "floor") and i["tag"] == "stop")
+    r, i = D(1, 1e-9, 2.0, 0.5, 3e-10, 19)
+    check("(7) pure: k 1 stop by min(1, q) |d| = 5e-10 <= 6e-10 (the plain floor would not stop)",
+          r == ("stop", "floor") and 1e-9 > 6e-10)
+    r, i = D(1, 1.0, 2.0, 1.5, 3e-10, 19)
+    check("(7) pure: k 1, q 1.5: no decision (the v3 q > 1 test is dropped; no exit test before k 2)",
+          r == (None, None) and i["tag"] is None)
+    r, i = D(2, 1.0, 2.0, 1.5, 3e-10, 19)
+    check("(7) pure: k 2, q 1.5: exit test, j = inf -> exit reject (not a q > 0.98 failure: 2 re-formations)",
+          r == ("reject", "piece_pass_budget") and i["tag"] == "exit_reject" and i["j"] is None)
+    r, i = D(2, 1e-9 * 0.99, 2.0, 0.99, 3e-10, 19)
+    check("(7) pure: k 2, q 0.99: no failure yet (needs k >= 3); exit test acts: tag %s" % i["tag"],
+          i["tag"] in ("exit_reject", "exit_pass") and r[1] != "q098_after_3_reforms")
+    r, i = D(3, 1e-3, 2.0, 0.99, 3e-10, 19)
+    check("(7) pure: k 3, q 0.99 > 0.98 after three re-formations -> failure",
+          r == ("reject", "q098_after_3_reforms") and i["tag"] == "fail_q098")
+    r, i = D(3, 1e-3, 2.0, 0.98, 3e-10, 19)
+    check("(7) pure: k 3, q = 0.98 (not > 0.98): exit test instead", i["tag"] in ("exit_reject", "exit_pass"))
+    T = 3e-10 * 2.0 / 0.5
+    a = D(2, T * 2 ** 16.5, 2.0, 0.5, 3e-10, 19)
+    b = D(2, T * 2 ** 17.5, 2.0, 0.5, 3e-10, 19)
+    check("(7) pure: exit boundary with T_k = tol_p nu / min(1, q): k 2 + j 17 kept, + j 18 rejected",
+          a[0] == (None, None) and a[1]["j"] == 17 and b[0] == ("reject", "piece_pass_budget") and b[1]["j"] == 18)
+
+
+def sec74_runs():
+    F = lambda b=NH.BUDGET: factory(True, b, rule="sec74", target="min1q")  # noqa: E731
+    nofb = [(rej, dt) for rej, dt in TP.RUNS if not rej and dt <= 0.25]
+    for rej, dt in nofb:
+        a = TP.march(LOCK6, G10P, dt, reject=rej)
+        y = TP.march(F(), G10P, dt, reject=rej)
+        ok, why = TP.same(a, y)
+        check("(7) sec74 ON, run with no fallback piece (%d pieces): bit-identical to lock 6 %s" % (
+            len(y[0].piece_log), why), ok and len(y[0].piece_log) == 0)
+    for rej, dt in TP.RUNS:
+        if (rej, dt) in nofb:
+            continue
+        sa, sb = TP.Spy(), TP.Spy()
+        TP.march(LOCK6, G10P, dt, reject=rej, hook=sa)
+        y = TP.march(F(), G10P, dt, reject=rej, hook=sb)
+        i0 = next((i for i, e in enumerate(sb.ev) if e.get("ev") == "begin" and e.get("kind") == "piece"), None)
+        same = i0 is not None and TP.same_events(sa.ev[:i0 + 1], sb.ev[:i0 + 1])[0]
+        sp = y[0].s8_piece
+        check("(7) sec74 ON (reject %s, dt %s): identical to lock 6 up to the first fallback piece (event %s); counts "
+              "stops %d exit tests %d rejects %d fail_q098 %d" % (list(rej), dt, i0, sp["stops"], sp["exit_tests"],
+                                                                  sp["exit_rejects"], sp["fail_q098"]),
+              same and sp["stops"] > 0 and len(y[0].s8_piece_log) == sp["exit_tests"])
+    class GG(object):                                    # test-only: B = 2 and tol_p 1e-30 (no stop before pass 2)
+        def __new__(cls, prob, **o):
+            s = HL.make(prob, HL.FLAGS_LOCK6, **dict(o, preset_override=dict(piece_floor=1e-30)))
+            NH.install_piece_exit(s, budget=2, on=True, rule="sec74", target="min1q")
+            GG.last = s
+            return s
+    G = types.SimpleNamespace(RHEM3=GG, RULES_G7=R3.RULES_G7, StepFail=R3.StepFail)
+    try:
+        TP.march(G, G10P, 0.9, reject=(0, 1, 2, 3, 4, 5, 6, 7))
+    except Exception:
+        pass
+    sp = G.RHEM3.last.s8_piece
+    check("(7) sec74, test-only B = 2: dt/32 end by exit rejections alone recorded: %s %s" % (
+        sp["end_dt32_exit_only"], sp["end_chain"]), sp["end_dt32"] and sp["end_dt32_exit_only"])
+
+
 def ramp():
     import test_bn as TB
     import s8_methods as SM
@@ -213,6 +281,8 @@ if __name__ == "__main__":
     runs_off_on()
     small_budget()
     dt32_count()
+    sec74_pure()
+    sec74_runs()
     ramp()
     print("FAILS: %s" % FAILS if FAILS else "all OK")
     sys.exit(1 if FAILS else 0)

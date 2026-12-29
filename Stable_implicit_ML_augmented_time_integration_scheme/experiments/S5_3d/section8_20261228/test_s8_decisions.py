@@ -2,7 +2,7 @@
     python -B test_s8_decisions.py
 (1) the lock's tol_p is 3e-10 (g10p piece_floor); herm_tol_opts() sets tol_p = 1e-7 and changes nothing else in the
     floor knobs (full step newton_tol 3e-10, start_tol 3e-10 = the ramp's 'tol in place of tol_p');
-(2) the new HERM (switch on) at tol_p = 1e-7: the piece exit test reads T_k = 1e-7 (1 + |u^(0)|) (log rows);
+(2) the new HERM (switch on, Section 7.4 rule) at tol_p = 1e-7: T_k = 1e-7 (1 + |u^(0)|) / min(1, q_k);
 (3) Adams-Pade default = variant (i) = Pade(3, 4), four poles = two complex pairs; lambda0 fixed 4.72 / 7.08."""
 import os
 import sys
@@ -48,9 +48,12 @@ def new_herm_at_tolp():
     TH.TP.march(m, TH.G10P, 0.9, reject=(1,))
     s = F.last
     rows = s.s8_piece_log
-    ok = bool(rows) and all(abs(r["T"] - 1e-7 * r["nu"]) <= 1e-22 and r["tol_p"] == 1e-7 for r in rows)
-    check("(2) new HERM at tol_p 1e-7: %d exit tests, %d rejects, T_k = 1e-7 nu on every row" % (
-        s.s8_piece["exit_tests"], s.s8_piece["exit_rejects"]), ok)
+    ok = bool(rows) and all(abs(r["T"] - 1e-7 * r["nu"] / min(1.0, r["q"])) <= 1e-22 and r["tol_p"] == 1e-7
+                            for r in rows)
+    sp = s.s8_piece
+    check("(2) new HERM (Section 7.4 rule) at tol_p 1e-7: %d stops, %d exit tests, %d rejects, %d q > 0.98 failures; "
+          "T_k = 1e-7 nu / min(1, q) on every row" % (sp["stops"], sp["exit_tests"], sp["exit_rejects"],
+                                                       sp["fail_q098"]), ok and sp["rule"] == "sec74")
 
 
 def methods():

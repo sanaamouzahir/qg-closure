@@ -40,14 +40,40 @@ sub-step solved by rhem3._onestep_1d (the ramp's start_tol, = 3e-10 on the lock,
 EXACTLY that sequence of _onestep_1d calls (component 'start' of the HERM scheme's ledger) and continues the
 two-half-step rule to as many levels as the method needs (SBDF5 / Adams-Pade 5: t0 .. t0 + 4 dt).  The first three
 levels are bit-identical to start_ramp1d's (test_s8_herm.py).  One call per (case, dt): every multistep method of that
-case and dt gets the same levels.  Start-up work stays outside C (the scheme's 'start' component; returned counts)."""
+case and dt gets the same levels.  Start-up work stays outside C (the scheme's 'start' component; returned counts).
+
+SECTION 7.4 PIECE RULE (Sanaa 28 Dec, LATEST; supersedes the plain-floor T_k and the q > 1 rulings above for d = 2, 3).
+Switch PIECE_EXIT (same switch, default OFF); PIECE_RULE 'sec74' (default) | 'v3exit' (the rule above, ONLY as the record
+of the Stage 2 d = 2 pilot, job 35030090, with target 'min1q').  With the switch ON, in fallback pieces only, the decision
+of pass k replaces the locked v3 decision (rhem3._v3_decide):
+    stop     min(1, q_k) |d_k| <= tol_p (1 + |u^(0)|), q_0 = 1 (tol_p = the piece floor knob: lock 3e-10, production 1e-7
+             via s8_decisions_20261228.herm_tol_opts());
+    failure  q_k > 0.98 after the three re-formations (k >= 3, see below), or a non-finite iterate (the v3 loop's own
+             test, unchanged);
+    exit     from k >= 2: T_k = tol_p (1 + |u^(0)|) / min(1, q_k), j_k = hermlocked.passes_needed, reject when k + j_k > B
+             = 19;
+    the v3 pieces' own q > 1 reject and their plain-floor stop are DROPPED; the 60-pass cap stays (it cannot trigger:
+    k + j_k > 19 rejects first).
+RE-FORMATIONS (checked against the locked code, rhem3.py): the locked 3-D piece (_piece_v3, stop rule v3) re-forms L (and
+r) ONCE after EVERY pass that does not stop ('setup(u)  # L (and r) re-formed ONCE, at the new iterate', then 'nform += 1',
+v3cnt['n_refresh']); pass 0 runs under L formed at the piece's initial iterate.  At the decision of pass k, nform = k
+re-formations have been made, so 'after the three re-formations' is k >= 3 -- the same earliest pass as the 1-D rule
+(rhem3._onestep_1d_solve non-v3 branch: refresh on pass 0 and when the rate > 0.2, at most START_MAX_REFRESH_1D = 3; fail
+when the rate > picard_rate after 3 refreshes).  No re-formation is added or removed: the v3 every-pass L is kept.
+Counts (sch.s8_piece): exit_tests, exit_rejects, fail_q098 (failures by q > 0.98 after three re-formations), stops,
+piece_fail_exit, end_dt32 / end_dt32_exit_only / end_chain.  The v3 loop words every reject 'rate_gt1' (v3cnt
+['n_reject_gt1']) and books every stop under 'floor' (its counter keys); s8_piece separates them."""
 import math
 import time
 
 from integrators.scheme import hermlocked as HL
 
 PIECE_EXIT = False                       # the switch (Sanaa: off by default)
-PIECE_TARGET = "floor"                   # T_k form: 'floor' = tol_p nu (ruling 28 Dec evening) | 'min1q' = / min(1, q)
+PIECE_TARGET = "min1q"                   # T_k form: 'min1q' = tol_p nu / min(1, q) (Section 7.4, latest ruling) | 'floor'
+PIECE_RULE = "sec74"                     # 'sec74' (Section 7.4 piece rule, latest ruling) | 'v3exit' (Stage 2 pilot record)
+RULES = ("sec74", "v3exit")
+Q_FAIL = 0.98                            # Section 7.4: q_k > 0.98 after the three re-formations
+N_REFORM = 3
 BUDGET = HL.BUDGET                       # B = 19, the full step's
 COLS = ("k", "nd", "nu", "q", "tol_p", "target", "T", "j", "T_alt", "j_alt", "budget", "acted")
 TARGETS = ("floor", "min1q")
@@ -83,15 +109,39 @@ def piece_exit_decide(res, it, nd, nu, q, floor, budget, mode=None):
     return (("reject", "piece_pass_budget") if hit else res), info
 
 
-def install_piece_exit(sch, budget=BUDGET, on=None, target=None):
+def sec74_decide(it, nd, nu, q, tol_p, budget, target=None):
+    """pure: the Section 7.4 decision of fallback-piece pass k = it -> ((action, kind), info).  info['tag'] in 'stop' |
+    'fail_q098' | 'exit_reject' | 'exit_pass' (exit test ran, no reject) | None (no test applied, k < 2)"""
+    qk = 1.0 if (it == 0 or q is None) else float(q)              # q_0 = 1
+    info = dict(k=int(it), nd=float(nd), nu=float(nu), q=(None if q is None else float(q)), tol_p=float(tol_p),
+                budget=int(budget), tag=None, acted=False)
+    if min(1.0, qk) * float(nd) <= float(tol_p) * float(nu):
+        info.update(tag="stop")
+        return ("stop", "floor"), info
+    if it >= N_REFORM and q is not None and float(q) > Q_FAIL:       # nform = it re-formations at pass it
+        info.update(tag="fail_q098")
+        return ("reject", "q098_after_3_reforms"), info
+    if it >= 2 and q is not None:
+        res, ex = piece_exit_decide((None, None), it, nd, nu, q, tol_p, budget, target)
+        info.update({k: v for k, v in ex.items() if k not in info or k in ("acted",)})
+        info["tag"] = "exit_reject" if ex["acted"] else "exit_pass"
+        return res, info
+    return (None, None), info
+
+
+def install_piece_exit(sch, budget=BUDGET, on=None, target=None, rule=None):
     """the NEW HERM(3,1) piece rule on one lock-6 scheme instance.  on None -> the module switch PIECE_EXIT; target None
     -> the module switch PIECE_TARGET"""
     on = PIECE_EXIT if on is None else bool(on)
     target = PIECE_TARGET if target is None else target
+    rule = PIECE_RULE if rule is None else rule
     if target not in TARGETS:
         raise ValueError("install_piece_exit: target %r not in %s" % (target, TARGETS))
-    sch.s8_piece = dict(on=on, target=target, exit_tests=0, exit_rejects=0, budget=int(budget),
-                        piece_fail_exit=0, end_dt32=False, end_dt32_exit_only=False, end_chain=None)
+    if rule not in RULES:
+        raise ValueError("install_piece_exit: rule %r not in %s" % (rule, RULES))
+    sch.s8_piece = dict(on=on, rule=rule, target=target, exit_tests=0, exit_rejects=0, budget=int(budget),
+                        fail_q098=0, stops=0, piece_fail_exit=0, end_dt32=False, end_dt32_exit_only=False,
+                        end_chain=None)
     sch.s8_piece_log = []
     if not on or getattr(sch, "s8_piece_installed", False):
         return sch
@@ -132,6 +182,19 @@ def install_piece_exit(sch, budget=BUDGET, on=None, target=None):
         res = dv(it, nd, nu, q, floor, e_ref)
         if not (ctx["piece"] and sch._subnet_live):          # fallback pieces only (never the start ramp, never a full step)
             return res
+        if rule == "sec74":                                  # Section 7.4: the whole decision of the pass
+            new, info = sec74_decide(it, nd, nu, q, floor, budget, target)
+            tag = info["tag"]
+            if tag == "stop":
+                sch.s8_piece["stops"] += 1
+            elif tag == "fail_q098":
+                sch.s8_piece["fail_q098"] += 1
+            elif tag in ("exit_reject", "exit_pass"):
+                sch.s8_piece["exit_tests"] += 1
+                sch.s8_piece["exit_rejects"] += int(tag == "exit_reject")
+                ctx["hit"] = ctx["hit"] or tag == "exit_reject"
+                sch.s8_piece_log.append(info)
+            return new
         new, info = piece_exit_decide(res, it, nd, nu, q, floor, budget, target)
         if info is None:
             return res
@@ -148,10 +211,10 @@ def install_piece_exit(sch, budget=BUDGET, on=None, target=None):
     return sch
 
 
-def make_herm31(prob, piece_exit=None, target=None, **opts):
+def make_herm31(prob, piece_exit=None, target=None, rule=None, **opts):
     """HERM(3,1) as Section 8 runs it: hermlocked lock 6 (+ the new piece rule when the switch is on)"""
     sch = HL.make(prob, HL.FLAGS_LOCK6, **opts)
-    return install_piece_exit(sch, on=piece_exit, target=target)
+    return install_piece_exit(sch, on=piece_exit, target=target, rule=rule)
 
 
 # ------------------------------------------------------------------------------------------------ start-up levels
