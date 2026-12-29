@@ -453,6 +453,28 @@ def post(a):
 
 S3.post = post
 
+_orig_march_fixed = S3._march_fixed
+
+
+def _march_fixed(m, prob, step_fn, u, t0, h, k0, nsteps, d, jnp, g, gs, guard=1e6):
+    """Stage 3's constant-step march; a numpy LinAlgError raised inside a stage solve (GMRES least squares on a
+    non-finite Hessenberg matrix: the Stage 3 ARK4 / L_lambda0 blow-ups of job 35052321) becomes a terminal
+    step_failed with the finiteness of the step's input recorded, instead of a crash redone forever"""
+    import numpy as np
+    import s8_methods as SM
+
+    def step(u_, t_, h_):
+        try:
+            return step_fn(u_, t_, h_)
+        except np.linalg.LinAlgError as ex:
+            fin_in = bool(np.all(np.isfinite(np.asarray(u_))))
+            raise SM.StepFailed("LinAlgError in a stage solve (%s); step input finite: %s" % (ex, fin_in))
+
+    return _orig_march_fixed(m, prob, step, u, t0, h, k0, nsteps, d, jnp, g, gs, guard)
+
+
+S3._march_fixed = _march_fixed
+
 _orig_child = S3.child
 
 
