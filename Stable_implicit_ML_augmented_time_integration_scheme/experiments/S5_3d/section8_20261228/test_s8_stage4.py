@@ -178,7 +178,29 @@ def t_ladder():
         shutil.rmtree(tmp)
 
 
+def t_pace_guard():
+    old = dict(os.environ)
+    try:
+        os.environ["S8_PACE_STEPS"] = "200"
+        root = "/orcd/scratch/orcd/010/sanaamz/section8_stage4_20261228"
+        ok = [root + "/pace_1_pace/run_L0", root + "/pace_1_pace/run_L0mu"]   # the job's exact layout (OUTB/run_*)
+        check("(5) pace guard accepts the job layout OUTB/run_L0[mu]", all(S4._pace(x) == 200 for x in ok))
+        bad = 0
+        for x in (root + "/run_1_short/run_L0", root + "/run_1_long/run_L0mu"):
+            try:
+                S4._pace(x)
+            except SystemExit:
+                bad += 1
+        check("(5) pace guard refuses production OUTs", bad == 2)
+        del os.environ["S8_PACE_STEPS"]
+        check("(5) no pace steps: 0 anywhere", S4._pace(root + "/run_1_short/run_L0") == 0)
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+
+
 def main():
+    t_pace_guard()
     t_plan()
     t_ladder()
     t_sets()

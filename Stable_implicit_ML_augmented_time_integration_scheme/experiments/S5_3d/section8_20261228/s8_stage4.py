@@ -132,10 +132,17 @@ def _ladder_tasks(p, part, est):
 
 
 # ------------------------------------------------------------------------------------------------ pace / task sets
-def _pace():
+def _is_pace_out(out):
+    """a pace OUT lies under a folder pace_<n>_pace (the job's OUTB) or is named pace*: s8_stage4_job.slurm passes
+    OUTB/run_L0 and OUTB/run_L0mu (incident 28 Dec: the guard read only the basename run_L0 and refused job 35060085)"""
+    parts = os.path.normpath(os.path.abspath(out)).replace("\\", "/").split("/")
+    return any(x.startswith("pace") for x in parts[-2:])
+
+
+def _pace(out=None):
     n = int(os.environ.get("S8_PACE_STEPS", "0") or 0)
-    if n and not os.path.basename(os.path.normpath(os.environ.get("OUT", "") or _out_arg())).startswith("pace"):
-        raise SystemExit("s8_stage4: S8_PACE_STEPS only into an OUT named pace*")
+    if n and not _is_pace_out(out if out is not None else _out_arg()):
+        raise SystemExit("s8_stage4: S8_PACE_STEPS only into an OUT under a pace_* folder")
     return n
 
 
@@ -515,7 +522,8 @@ _orig_pool = S3.pool
 
 
 def main(argv=None):
-    n = _pace()
+    _a = sys.argv if argv is None else argv
+    n = _pace(_a[_a.index("--out") + 1] if "--out" in _a else "")
     if n:
         S3.MAXSTEPS = n
     import argparse
