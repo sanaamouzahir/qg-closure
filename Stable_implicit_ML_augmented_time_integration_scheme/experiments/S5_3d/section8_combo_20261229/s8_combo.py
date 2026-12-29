@@ -677,7 +677,21 @@ def _med(v):
 
 
 def _norm_set(p):
-    """one price file of any block -> dict(dim, ratios {key: (ratio, iqr_over_med, flag)}, f_median_s, f_flag, gpu)"""
+    """one price file of any block -> dict(dim, ratios {key: (ratio, iqr_over_med, flag)}, f_median_s, f_flag, gpu); keys
+    of the file's own price table that the f-pair does not cover (e.g. Phase B's gmres_it_x, solve_setup_x) enter as
+    price / c_f of the same file, listed in 'not_fpaired'"""
+    out = _norm_set0(p)
+    d = rjson(p) or {}
+    pt = d.get("prices") if isinstance(d.get("prices"), dict) else None
+    if out is not None and pt and pt.get("f"):
+        miss = sorted(k for k in pt if k != "f" and k not in out["ratios"] and pt[k] is not None)
+        for k in miss:
+            out["ratios"][k] = (float(pt[k]) / float(pt["f"]), None, False)
+        out["not_fpaired"] = miss
+    return out
+
+
+def _norm_set0(p):
     d = rjson(p)
     if d is None:
         return None
@@ -736,7 +750,8 @@ def cmd_prices(a):
             rows[k] = dict(r_start=rs[0], r_end=re_[0], r=(sum(vals) / len(vals) if vals else None), iqr_start=rs[1],
                            iqr_end=re_[1], flag_spread=bool(rs[2] or re_[2]),
                            flag_start_end=bool(diff is not None and abs(diff) > 0.05), start_end_rel=diff, n_sets=len(vals))
-        sets[t["id"]] = dict(dim=dim, camp=t["camp"], keys=rows, f_flag_start=(s or {}).get("f_flag"),
+        sets[t["id"]] = dict(dim=dim, camp=t["camp"], keys=rows,
+                             not_fpaired=sorted(set((s or {}).get("not_fpaired") or []) | set((e or {}).get("not_fpaired") or [])), f_flag_start=(s or {}).get("f_flag"),
                              f_flag_end=(e or {}).get("f_flag"), f_median_start_s=(s or {}).get("f_median_s"),
                              f_median_end_s=(e or {}).get("f_median_s"), gpu=(s or e).get("gpu"), files=fs)
     cf = {dim: _med(v) for dim, v in fdim.items()}
