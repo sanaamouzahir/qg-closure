@@ -88,6 +88,7 @@ ARMS = {
     "H2": dict(kind="member", member="HERM44", relaxed=True, theta=2.0, label="HERM(4,4) relaxed theta 2"),
     "H3": dict(kind="member", member="HERM33", relaxed=True, theta=1.0, label="HERM(3,3) relaxed theta 1"),
     "H4": dict(kind="member", member="HERM71", relaxed=True, theta=1.0, label="HERM(7,1) relaxed theta 1"),
+    "H6": dict(kind="member", member="HERM62", relaxed=True, theta=1.0, label="HERM(6,2) relaxed theta 1 (SPEC_4)"),
     "H5": dict(kind="member", member="HERM44", relaxed=False, theta=THETA_LOCK, label="HERM(4,4) locked rules, pred 2.3"),
     "C1": dict(kind="ms", method="SBDF4", label="SBDF4"),
     "C2": dict(kind="ms", method="SBDF5", label="SBDF5"),
@@ -1301,6 +1302,10 @@ def cmd_run(a):
     kind = ARMS[a.arm]["kind"]
     fn = dict(h31=run_h31, member=run_member, ms=run_onestep_or_ms, os=run_onestep_or_ms)[kind]
     end = fn(a, cx, info, r, root, variant)
+    ad_ = ARMS[a.arm]
+    end.setdefault("predictor", "locked_quintic" if kind == "h31" else (("partI_poly" if ad_.get("pred") == "part1" else
+                                                                         "three_level") if kind == "member" else None))
+    end.setdefault("blocks", BLOCKS if kind != "h31" else "off (locked path)")
     U = end.pop("U", None)
     if U is None and end.get("lref_phase_end"):
         pass
@@ -1562,7 +1567,7 @@ COLS = ("arm", "arm_label", "case", "variant", "courant", "courant_actual", "N",
         "wall_s", "n_f", "n_f_fd", "n_fft", "n_ifft", "n_bmul", "n_Smul", "n_L_apply", "n_solve_r", "n_solve_c",
         "mismatch_t0_speed_max", "mismatch_t0_speed_median", "mismatch_tf_speed_max", "mismatch_tf_speed_median",
         "mismatch_t0_lam_min", "mismatch_t0_lam_max", "mismatch_tf_lam_min", "mismatch_tf_lam_max", "price_table",
-        "unpriced", "path")
+        "unpriced", "path", "predictor", "blocks", "tol_full", "budget", "budget_rejections")
 
 
 def _winpath(p):
@@ -1608,7 +1613,10 @@ def row_of(e, path):
                 mismatch_tf_speed_max=m1.get("speed_max"), mismatch_tf_speed_median=m1.get("speed_median"),
                 mismatch_t0_lam_min=m0.get("lam_min"), mismatch_t0_lam_max=m0.get("lam_max"),
                 mismatch_tf_lam_min=m1.get("lam_min"), mismatch_tf_lam_max=m1.get("lam_max"),
-                price_table=w.get("table"), unpriced=";".join(w.get("unpriced") or []), path=path)
+                price_table=w.get("table"), unpriced=";".join(w.get("unpriced") or []), path=path,
+                predictor=e.get("predictor"), blocks=(e.get("blocks") if not isinstance(e.get("blocks"), dict) else
+                                                      e["blocks"].get("mode")),
+                tol_full=e.get("tol_full"), budget=e.get("budget"), budget_rejections=e.get("budget_rejections"))
 
 
 def cmd_collect(a):
@@ -1707,7 +1715,7 @@ def cmd_t3(a):
 # contract of the combo driver (section8_combo_20261229/s8_combo_grid.py GRID_CONTRACT):
 #   grid-ladder --name NAME --case K --scheme S --lin Lref|LD --rules RL|R1|R2|none --tol TOL --budget B --rungs B12|C18 --out ROOT
 #   grid-test --test spec|partA|a4_LD|rl_coef --out DIR
-GRID_MEMBERS = ("HERM31", "HERM33", "HERM44", "HERM71")
+GRID_MEMBERS = ("HERM31", "HERM33", "HERM44", "HERM71", "HERM62")
 GRID_COMPS = {"SBDF4": "C1", "SBDF5": "C2", "AdamsPade5_i": "C3", "ARK4": "C4", "ARK5": "C5", "ETDRK4": "C6"}
 GRID_RULES = {"RL": dict(relaxed=False, theta=THETA_LOCK, pred="part1"), "R1": dict(relaxed=True, theta=1.0, pred="2.3"),
               "R2": dict(relaxed=True, theta=2.0, pred="2.3")}
@@ -1843,7 +1851,7 @@ def cmd_grid_test(a):
         r = CF.t2_all()
         res["T2"] = r["ok"]
         t3 = {}
-        for arm in ("H3", "H1", "H4"):
+        for arm in ("H3", "H1", "H4", "H6"):
             d = os.path.join(out, "T3_" + arm)
             _sub(["t3", "--arm", arm, "--out", d, "--root", out], {})
             t3[arm] = (rjson(os.path.join(d, "T3.json"), {}) or {}).get("max_fd")
@@ -1856,7 +1864,7 @@ def cmd_grid_test(a):
             t3[arm] = (rjson(os.path.join(d, "T3.json"), {}) or {}).get("max_fd")
         res.update(A4=t3, ok=all(v is not None and v <= TOL for v in t3.values()))
     elif a.test == "partA":
-        runs = [("H1", 0.64), ("H4", 0.64), ("H3", 1.28), ("H31G", 0.64), ("C2", 0.16), ("C3", 0.16), ("C4", 0.16),
+        runs = [("H1", 0.64), ("H4", 0.64), ("H6", 0.64), ("H3", 1.28), ("H31G", 0.64), ("C2", 0.16), ("C3", 0.16), ("C4", 0.16),
                 ("C6", 0.16)]
         rows = []
         for arm, C in runs:
@@ -1874,7 +1882,7 @@ def cmd_grid_test(a):
         probe = _cmp_dirs(rows[0]["a"], dp).get("rel_diff")
         bar = max(1e-11, 2.0 * (probe or 0.0))
         t3 = {}
-        for arm in ("H1", "H3", "H4"):
+        for arm in ("H1", "H3", "H4", "H6"):
             d = os.path.join(out, "T3_pre_" + arm)
             _sub(["t3", "--arm", arm, "--out", d, "--root", out], {"S8_BLOCKS": "pre"})
             t3[arm] = (rjson(os.path.join(d, "T3.json"), {}) or {}).get("max_fd")

@@ -11,7 +11,7 @@ import math
 import os
 
 ENTRY = "experiments/S5_3d/section8_20261228/s8_cheap.py"
-MEMBERS = ("HERM31", "HERM33", "HERM44", "HERM71")
+MEMBERS = ("HERM31", "HERM33", "HERM44", "HERM71", "HERM62")          # HERM62: SPEC_4
 COMPS = ("SBDF4", "SBDF5", "AdamsPade5_i", "ARK4", "ARK5", "ETDRK4")
 RULES = ("RL", "R1", "R2")
 LINS = ("Lref", "LD")
@@ -21,7 +21,7 @@ C18 = tuple(sorted({0.6, 0.45, 0.3165, 0.22, 0.158, 0.11, 0.079, 0.056, 0.04, 0.
                     0.9}))
 # laptop walls (one run inside a ladder process: compile shared; s): HERM(3,1) locked 66 + 0.25 N, members 45 + 0.45 N
 # (HERM(7,1) 50 + 0.55 N), comparators 35 + 0.25 N (ARK5 x 1.3)
-COST = {"HERM31": (66.0, 0.25), "HERM33": (45.0, 0.45), "HERM44": (45.0, 0.45), "HERM71": (50.0, 0.55),
+COST = {"HERM31": (66.0, 0.25), "HERM33": (45.0, 0.45), "HERM44": (45.0, 0.45), "HERM71": (50.0, 0.55), "HERM62": (50.0, 0.5),
         "SBDF4": (35.0, 0.25), "SBDF5": (35.0, 0.25), "AdamsPade5_i": (35.0, 0.3), "ARK4": (35.0, 0.25),
         "ARK5": (35.0, 0.33), "ETDRK4": (35.0, 0.22)}
 CAP = 1200.0
