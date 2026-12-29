@@ -208,12 +208,41 @@ def test_work_tables():
     print("ok test_work_tables (cheapest-below C, finite-only, ratios same-L / overall, log-log, HERM limits)")
 
 
+def test_qfix_measure():
+    """s8_qfix.measure on an affine map Phi(u) = A u + b with a known spectral radius: q_pow -> rho (0.6 and 1.3, a
+    rotation pair so the dominant mode is oscillatory); q_spec -> rho while above the floor; base = fixed point for
+    rho < 1, the fallback for rho > 1"""
+    import numpy as np
+    sys.path.insert(0, HERE)
+    import s8_qfix as Q
+    rng = np.random.default_rng(3)
+    n = 40
+    for rho in (0.6, 1.3):
+        Qm, _ = np.linalg.qr(rng.standard_normal((n, n)))
+        D = np.diag(np.r_[np.zeros(2), 0.3 * rng.random(n - 2)])
+        D[0, 0], D[0, 1], D[1, 0], D[1, 1] = 0.0, rho, -rho, 0.0     # eigenvalues +- i rho
+        A = Qm @ D @ Qm.T
+        b = rng.standard_normal(n)
+        ufix = np.linalg.solve(np.eye(n) - A, b)
+        Phi = lambda u, A=A, b=b: A @ u + b                           # noqa: E731
+        res = Q.measure(Phi, ufix + 1e-3, lambda v: float(np.linalg.norm(v)), lambda: ufix.copy())
+        assert abs(res["q_pow"] - rho) < 1e-6 * rho, (rho, res["q_pow"])
+        if rho < 1:
+            assert res["base"] == "fixed_point" and abs(res["step_q_median"] - rho) < 0.2, res["step_q_median"]
+            assert res["n_floor_last30"] > 0                         # 1e-6 x 0.6^60: the literal ratios reach round-off
+        else:
+            assert res["base"] == "fallback"
+            assert abs(res["q_spec"] - rho) < 1e-6 * rho, res["q_spec"]
+    print("ok test_qfix_measure (q_pow = rho to 1e-6 for rho 0.6 and 1.3; floor flagged; fallback base above 1)")
+
+
 def math_log(x):
     import math
     return math.log(x)
 
 
 if __name__ == "__main__":
+    test_qfix_measure()
     test_work_tables()
     test_driver_full()
     test_budget_grid()
