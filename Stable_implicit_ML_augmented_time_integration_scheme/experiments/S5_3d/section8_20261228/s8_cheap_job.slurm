@@ -5,7 +5,7 @@
 #SBATCH -J "Step probe"
 #SBATCH -c 16
 #SBATCH --mem=96G
-#SBATCH --time=04:00:00
+#SBATCH --time=04:30:00
 #SBATCH --open-mode=append
 # s8_cheap_job.slurm -- SPEC HERM_partI_cheaper_20261229 (HERM(4,4) / HERM(3,3) / HERM(7,1) on L_ref + comparators on L_ref)
 # on ORCD.  ONE L40S: (1) T2 (exact) and the prices ALONE on the card (S8_PRICE_FPAIR=on: f-paired ratios,

@@ -230,9 +230,13 @@ def cmd_case(a):
     import s8_lref as LR
     assert a.case == "K4"
     w0 = time.time()
-    cx2, i2 = make_case("K2")
-    s0_2, dx_2 = X8.smax0(cx2), X8.dx_min(cx2)
-    dt_max = S2.C_MAX * dx_2 / s0_2
+    # K2's dt_max in a CHILD process: pa_ctx_s8 installs ONE transport coefficient per process (lambda0, mu), so the K2
+    # context (lambda0 = 7.08, mu of D = 10) and the K4 context (lambda0 = 1 per unit, mu of D = 2) cannot share one
+    import subprocess
+    k2 = json.loads(subprocess.run([sys.executable, "-B", os.path.abspath(__file__), "k2dt"], check=True,
+                                   capture_output=True, text=True).stdout.strip().splitlines()[-1])
+    s0_2, dx_2, dt_max = k2["s0"], k2["dx"], k2["dt_max"]
+    i2 = dict(mu=k2["mu"])
     mu1 = coef_mu(CASES["K1"]["D"])
     tf = t_final(i2["mu"])
     install_warm_ic()
@@ -1548,6 +1552,13 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["tasks"]:
         print("\n".join(tasks()))
+        return 0
+    if argv[:1] == ["k2dt"]:                       # helper of cmd_case (child process): K2's s0, dx, dt_max, mu
+        import pa_ctx_s8 as X8
+        import s8_stage2 as S2
+        cx2, i2 = make_case("K2")
+        s0, dx = float(X8.smax0(cx2)), float(X8.dx_min(cx2))
+        print(json.dumps(dict(s0=s0, dx=dx, dt_max=S2.C_MAX * dx / s0, mu=float(i2["mu"]))), flush=True)
         return 0
     if argv[:1] == ["t2"]:
         r = CF.t2_all()
