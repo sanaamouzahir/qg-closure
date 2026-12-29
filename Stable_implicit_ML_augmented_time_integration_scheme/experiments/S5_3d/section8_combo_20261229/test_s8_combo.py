@@ -158,7 +158,63 @@ def test_grid_lists():
     print("ok test_grid_lists (GRID_ON gating, Phase B leftovers, D = 0.01 dropped, block counts, exclusions, rungs)")
 
 
+def test_work_tables():
+    """SPEC_5 1: C(eps) = cheapest ok run with err <= eps among FINITE C (L016), ratios to the best on the same linear
+    part and overall, every run kept, HERM no-fallback Courant; C_combo from recost.csv only"""
+    import csv
+    sys.path.insert(0, HERE)
+    import s8_combo_work as W
+    with tempfile.TemporaryDirectory() as td:
+        sc = os.path.join(td, "S3", "report", "runs.csv")
+        os.makedirs(os.path.dirname(sc))
+        cols = ("id", "D", "part", "method", "courant", "courant_actual", "N", "dt", "status", "err_l2", "C", "C_start",
+                "mean_iter_per_step", "q_full_median", "q_full_max", "steps_halved", "full_steps_kept")
+        R = [("h0", 2, "lambda0+mu", "HERM31", 0.6, 0.6, 10, 0.1, "ok", 5e-8, 100, 1, 8, 0.7, 1.2, 9, 0),
+             ("h1", 2, "lambda0+mu", "HERM31", 0.3, 0.3, 20, 0.05, "ok", 5e-9, 150, 1, 4, 0.4, 0.5, 0, 20),
+             ("h2", 2, "lambda0+mu", "HERM31", 0.15, 0.15, 40, 0.025, "ok", 5e-11, 260, 1, 2, 0.2, 0.3, 0, 40),
+             ("s0", 2, "lambda0+mu", "SBDF4", 0.3, 0.3, 20, 0.05, "ok", 2e-9, 50, 1, "", "", "", "", ""),
+             ("s1", 2, "lambda0+mu", "SBDF4", 0.15, 0.15, 40, 0.025, "ok", 1e-11, "nan", 1, "", "", "", "", ""),
+             ("a0", 2, "lambda0", "ARK4", 0.3, 0.3, 20, 0.05, "ok", 3e-9, 25, 1, "", "", "", "", ""),
+             ("x0", 2, "lambda0", "ARK5", 0.3, 0.3, 20, 0.05, "not_run_failed_verification", "", "", "", "", "", "", "",
+              "")]
+        with open(sc, "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(cols)
+            w.writerows(R)
+        rp = os.path.join(td, "recost.csv")
+        with open(rp, "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(("block", "path", "C_runner", "C_combo", "unpriced"))
+            for r in R:
+                w.writerow(("S3", "%s#%s" % (sc, r[0]), r[10], r[10], ""))
+        W.build(td, stages=[("3", sc)], recost=rp, dest=os.path.join(td, "work"))
+        M = {(m["lin"], m["scheme"], float(m["eps"])): m for m in csv.DictReader(open(os.path.join(td, "work",
+                                                                                                    "work_matched.csv")))}
+        h8 = M[("Llock", "HERM31", 1e-8)]
+        assert float(h8["C"]) == 150 and h8["how"] == "cheapest_below", h8
+        assert abs(float(h8["ratio_same_lin"]) - 3.0) < 1e-12 and h8["best_same_lin"].startswith("SBDF4"), h8
+        assert abs(float(h8["ratio_all"]) - 6.0) < 1e-12 and "ARK4" in h8["best_all"], h8
+        lo = 150 * (0.5 * 100 / 150 * 2) ** 0      # C_loglog between (5e-9, 150) and (5e-8, 100) at 1e-8
+        assert abs(float(h8["C_loglog"]) - 150 * (100 / 150) ** (math_log(2) / math_log(10))) < 1e-9 * lo, h8
+        s10 = M[("Llock", "SBDF4", 1e-10)]
+        assert s10["C"] == "" and "not f-paired" in s10["why"], s10           # the only run below 1e-10 has C = nan
+        assert M[("Llock_l0", "ARK5", 1e-6)]["C"] == "" and "not_run_failed_verification" in \
+            M[("Llock_l0", "ARK5", 1e-6)]["why"]
+        H = list(csv.DictReader(open(os.path.join(td, "work", "work_herm.csv"))))
+        assert len(H) == 1 and float(H[0]["courant_max_no_fallback"]) == 0.3 and \
+            float(H[0]["courant_min_with_fallback"]) == 0.6, H
+        runs = list(csv.DictReader(open(os.path.join(td, "work", "work_runs.csv"))))
+        assert len(runs) == len(R)                                            # every run kept, losers included
+    print("ok test_work_tables (cheapest-below C, finite-only, ratios same-L / overall, log-log, HERM limits)")
+
+
+def math_log(x):
+    import math
+    return math.log(x)
+
+
 if __name__ == "__main__":
+    test_work_tables()
     test_driver_full()
     test_budget_grid()
     test_grid_lists()

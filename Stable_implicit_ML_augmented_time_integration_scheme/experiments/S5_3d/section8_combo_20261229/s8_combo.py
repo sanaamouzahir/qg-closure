@@ -59,6 +59,8 @@ STAGE3_D = (2.0, 10.0, 50.0)
 STAGE4_D = (0.01, 2.0, 10.0, 50.0)
 PARTS = ("lambda0", "lambda0+mu")
 PK = {"lambda0": "L0", "lambda0+mu": "L0mu"}
+LOCKED_LIN = ("Llock", "Lfrozen")                 # grid linear parts run by the locked-L lane (Stage-3-style ledgers)
+GRID_D = {"K1": 2.0, "K2": 10.0, "K3": 50.0, "K4": 10.0}
 KEYS = ("OUT", "DONE", "AFTER", "EST", "LANE", "PHASE", "PCOPY", "GATE")
 KV = re.compile(r"^[A-Z][A-Z0-9_]*=")
 UNSET = ("S8_LREF", "S8_PART", "S8_CHEAP", "S8_CHEAP_PRICES", "S8_CHEAP_MAX_RUN_S", "S8_PRICES_DIR", "S8_NPROC",
@@ -813,6 +815,10 @@ def cmd_recost(a):
         add("phaseB", os.path.dirname(e_p), (e.get("work") or {}).get("C"), e.get("ledger"), pr("phaseB:price_%s" % e.get("arm")))
     for e_p in sorted(glob.glob(os.path.join(og, "runs", "*", "end.json"))):
         e = rjson(e_p, {})
+        if e.get("lin") in LOCKED_LIN:          # the locked-L lane's runs: Stage-3-style ledger -> Stage 3 L_lock prices
+            add("grid", os.path.dirname(e_p), (e.get("work") or {}).get("C"), e.get("ledger"),
+                pr("reprice:S3_L0mu_D%g" % GRID_D.get(e.get("case"), 10.0)))
+            continue
         add("grid", os.path.dirname(e_p), (e.get("work") or {}).get("C"), e.get("ledger"), pr("gridprep:price_K2"), cheap=True)
     for spec in [x for x in os.environ.get("S8_COMBO_STAGE_CSV", "").split(";") if x]:
         st, path = spec.split("=", 1)
@@ -866,8 +872,26 @@ def cmd_post(a):
         rcs["recost"] = cmd_recost(a)
     except SystemExit as ex:
         rcs["prices/recost"] = str(ex)
+    if os.environ.get("S8_COMBO_WORK", "on") != "off":
+        try:
+            rcs["work"] = cmd_work(a)
+        except Exception as ex:                  # noqa: BLE001  (a report table; recorded, never fatal to the job)
+            rcs["work"] = "%s: %s" % (type(ex).__name__, ex)
     wjson(os.path.join(a.root, "done", "post_%s_%d.json" % (jobid(), segment())), dict(rc=rcs, utc=utc()))
     say("post: %s" % rcs)
+    return 0
+
+
+def cmd_work(a):
+    """SPEC_5 section 1 work tables (s8_combo_work.py) -> ROOT/work/: every run keyed by (d, case, D, linear part,
+    scheme, rule set), C at 1e-6 / 1e-8 / 1e-10 with the ratios to the best on the same linear part and to the best
+    overall, HERM passes / q / no-fallback Courant.  Read only; on by default in post (S8_COMBO_WORK=off skips it)"""
+    import s8_combo_work as W
+    ob, og = os.environ.get("OUTB", ""), os.environ.get("OUTG", "")
+    st = [tuple(x.split("=", 1)) for x in os.environ.get("S8_COMBO_STAGE_CSV", "").split(";") if x]
+    s4 = [x for x in os.environ.get("S8_COMBO_S4_OUTS", "").split(";") if x]
+    W.build(a.root, phaseb=(os.path.join(ob, "runs.csv") if ob else None), grid=(og or None), stages=st, s4outs=s4,
+            recost=os.path.join(a.root, "recost", "recost.csv"))
     return 0
 
 
@@ -935,13 +959,14 @@ def cmd_count(a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("lists", "price0", "pool", "budget", "post", "prices", "recost", "dry", "count"))
+    ap.add_argument("cmd", choices=("lists", "price0", "pool", "budget", "post", "prices", "recost", "work", "dry",
+                                           "count"))
     ap.add_argument("--root", required=True)
     ap.add_argument("--set", default="start", choices=("start", "end"))
     ap.add_argument("--width", type=int, default=0)
     a = ap.parse_args(argv)
     return dict(lists=cmd_lists, price0=cmd_price0, pool=cmd_pool, budget=cmd_budget, post=cmd_post, prices=cmd_prices, recost=cmd_recost,
-                dry=cmd_dry, count=cmd_count)[a.cmd](a)
+                work=cmd_work, dry=cmd_dry, count=cmd_count)[a.cmd](a)
 
 
 if __name__ == "__main__":
