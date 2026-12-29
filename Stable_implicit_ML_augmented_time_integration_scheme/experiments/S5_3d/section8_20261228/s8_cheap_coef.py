@@ -110,6 +110,61 @@ PRED_N = {"N": {0: F(-18), -1: F(9), -2: F(10)}, "D": {0: F(9), -1: F(18), -2: F
 PRED_D = {"N": {0: F(-57), -1: F(24), -2: F(33)}, "D": {0: F(24), -1: F(57), -2: F(10)}}
 
 
+def pred_part1(r):
+    """SPEC_3_rev2 2.2 rule set RL: Part I, Section 7.1 predictor of HERM(r, p): the polynomial P of degree <= r through the
+    values N at s = 1-r, ..., 0 and the derivative dt N' at s = 0 (r + 1 conditions, exact rationals); N^P = P(1),
+    dt N'^P = P'(1).  Returns {"N": {"N": {j: c}, "D": {0: c}}, "D": {...}} in the PRED_N / PRED_D layout."""
+    nodes = list(range(1 - r, 1))
+    n = r + 1
+    A = [[F(s) ** k for k in range(n)] for s in nodes] + [[F(k) * F(0) ** (k - 1) if k >= 1 else F(0) for k in range(n)]]
+    A[-1] = [F(1) if k == 1 else F(0) for k in range(n)]                # d/ds s^k at 0
+    inv = _inv_exact(A)                                                 # coefficients a = inv @ data
+    ev = [F(1)] * n                                                     # s^k at 1
+    dv = [F(k) for k in range(n)]                                       # k s^(k-1) at 1
+    cN = [sum(ev[k] * inv[k][i] for k in range(n)) for i in range(n)]
+    cD = [sum(dv[k] * inv[k][i] for k in range(n)) for i in range(n)]
+    return {"N": {"N": {j: cN[i] for i, j in enumerate(nodes)}, "D": {0: cN[-1]}},
+            "D": {"N": {j: cD[i] for i, j in enumerate(nodes)}, "D": {0: cD[-1]}}}
+
+
+def _inv_exact(A):
+    n = len(A)
+    M = [list(row) + [F(int(i == j)) for j in range(n)] for i, row in enumerate(A)]
+    for c in range(n):
+        piv = next(i for i in range(c, n) if M[i][c] != 0)
+        M[c], M[piv] = M[piv], M[c]
+        pv = M[c][c]
+        M[c] = [x / pv for x in M[c]]
+        for i in range(n):
+            if i != c and M[i][c] != 0:
+                f = M[i][c]
+                M[i] = [x - f * y for x, y in zip(M[i], M[c])]
+    return [row[n:] for row in M]
+
+
+def check_pred_part1():
+    """HERM(3,1): (-1/2, 3, -3/2, 3) on (N_(n-2), N_(n-1), N_n, dt N'_n) and (-5/4, 7, -23/4, 11/2); plus exactness on
+    polynomials of degree <= r for every member's r"""
+    p = pred_part1(3)
+    got = ([p["N"]["N"][j] for j in (-2, -1, 0)] + [p["N"]["D"][0]], [p["D"]["N"][j] for j in (-2, -1, 0)] + [p["D"]["D"][0]])
+    want = ([F(-1, 2), F(3), F(-3, 2), F(3)], [F(-5, 4), F(7), F(-23, 4), F(11, 2)])
+    ok = got == want
+    ex = {}
+    for r in (3, 4, 7):
+        q = pred_part1(r)
+        e_ok = True
+        for k in range(r + 1):
+            g = lambda s: F(s) ** k                                     # noqa: E731
+            dg = (lambda s: F(k) * F(s) ** (k - 1)) if k else (lambda s: F(0))
+            vN = sum(c * g(j) for j, c in q["N"]["N"].items()) + q["N"]["D"][0] * dg(0)
+            vD = sum(c * g(j) for j, c in q["D"]["N"].items()) + q["D"]["D"][0] * dg(0)
+            e_ok = e_ok and vN == g(1) and vD == dg(1)
+        ex[r] = e_ok
+    return dict(ok=ok and all(ex.values()), herm31=dict(got=[[str(x) for x in v] for v in got]), exact=ex,
+                coeffs={r: {k: {kk: {str(j): str(c) for j, c in vv.items()} for kk, vv in v.items()}
+                            for k, v in pred_part1(r).items()} for r in (3, 4, 7)})
+
+
 def levels_needed(m):
     """history levels (n, n-1, ...) the member + its indicator + the predictor 2.3 read: the most negative j over all
     data, as a count of levels n .. n+jmin"""

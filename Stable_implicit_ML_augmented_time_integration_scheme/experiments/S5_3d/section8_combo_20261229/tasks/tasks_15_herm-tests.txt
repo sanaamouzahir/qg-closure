@@ -1,0 +1,8 @@
+#@ ROOT herm_grid_g123
+#@ ENV S8_CHEAP=on S8_PRICE_FPAIR=on S8_CHEAP_PRICES={ROOT}/prices/prices S8_COMBO_GATES={ROOT}/tests S8_BLOCK_ALG=auto S8_CHEAP_MAX_RUN_S=1200
+# prices (alone, job start and end) and the tests (SPEC.md, SPEC_2 Part A, SPEC_2 Part B A4 on L_D, SPEC_3_rev2 2.2 RL coefficients)
+price_K2 OUT=prices DONE=prices/prices.json PHASE=price EST=300 experiments/S5_3d/section8_20261228/s8_cheap.py price --case K2 --out {PRICES}
+test_rl_coef OUT=tests/rl_coef DONE=test.json EST=5 LANE=2d experiments/S5_3d/section8_20261228/s8_cheap.py grid-test --test rl_coef --out {OUT}
+test_partA OUT=tests/partA DONE=test.json EST=1500 LANE=2d experiments/S5_3d/section8_20261228/s8_cheap.py grid-test --test partA --out {OUT}
+test_a4_LD OUT=tests/a4_LD DONE=test.json EST=300 LANE=2d experiments/S5_3d/section8_20261228/s8_cheap.py grid-test --test a4_LD --out {OUT}
+test_spec OUT=tests/spec DONE=test.json EST=400 LANE=2d experiments/S5_3d/section8_20261228/s8_cheap.py grid-test --test spec --out {OUT}
