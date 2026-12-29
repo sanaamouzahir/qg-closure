@@ -906,6 +906,57 @@ def install_pass_probe(sch, rec):
     return sch
 
 
+def hand_noreform_funcs():
+    """TEST ONLY, the independent side of the SPEC_5 4 bit check (L008): the locked code itself with re-forming switched
+    off by hand, at the L-forming sites: rhem3's own _passes_v3 and _solve_g7 source, recompiled with exactly two line
+    edits -- (1) _solve_g7 (v3 branch): pass 0's L at u_n instead of u^P; (2) _passes_v3: the re-forming line
+    'Sd[0] = setup(u)' skipped.  Nothing of install_frozen is used; rhem3.py is not edited (the copies live on this
+    scheme built with them only: build_hand_scheme puts them on the class for the build -- so hermlocked's exit-rule
+    wrapper and the other lock wrappers wrap THEM -- and restores the class at once)."""
+    import inspect
+    import textwrap
+    from integrators.scheme import rhem3 as R3
+    edits = {"_passes_v3": ("                Sd[0] = setup(u)                         # L (and r) re-formed ONCE, at the new iterate",
+                            "                pass                                     # S8 TEST: re-forming switched off by hand"),
+             "_solve_g7": ("                Sd[0] = setup(uP)\n                return self._passes_g7(uP, st, Sd, setup, G, un, h, tn1, theta, \"main\", False)",
+                           "                Sd[0] = setup(un)                        # S8 TEST: pass 0 at u_n\n                return self._passes_g7(uP, st, Sd, setup, G, un, h, tn1, theta, \"main\", False)")}
+    out = {}
+    for name, (old, new) in edits.items():
+        src = textwrap.dedent(inspect.getsource(getattr(R3.RHEM3, name)))
+        old_d, new_d = textwrap.dedent(old) if False else old[4:], new[4:]
+        old_d = old_d.replace("\n    ", "\n")
+        new_d = new_d.replace("\n    ", "\n")
+        if src.count(old_d) != 1:
+            raise RuntimeError("hand switch: the edit site of %s is not unique / not found" % name)
+        ns = {}
+        exec(compile(src.replace(old_d, new_d), "<s8 hand %s>" % name, "exec"), vars(R3), ns)
+        out[name] = ns[name]
+    return out
+
+
+def build_hand_scheme(a, cx, budget=B_LOCK):
+    from integrators.scheme import rhem3 as R3
+    fn = hand_noreform_funcs()
+    keep = {k: R3.RHEM3.__dict__[k] for k in fn}
+    try:
+        for k, f in fn.items():
+            setattr(R3.RHEM3, k, f)
+        sch, prob, chk = build_scheme(a, cx, budget)
+    finally:
+        for k, f in keep.items():
+            setattr(R3.RHEM3, k, f)
+    import types
+    how = {}
+    for k, f in fn.items():                    # a site no wrapper captured during the build: bound on the object
+        if k not in sch.__dict__:
+            setattr(sch, k, types.MethodType(f, sch))
+            how[k] = "bound on the scheme object"
+        else:
+            how[k] = "wrapped by the lock's own wrappers (built while the class held the hand copy)"
+    sch.s8_hand = how
+    return sch, prob, chk
+
+
 def test_frozen(a):
     """L_frozen checks (G4).  At a rung with multi-pass steps (default K2, Courant 0.6):
     (1) bit check: the predictor u^P of the first full step is the same bytes on L_frozen and L_lock;
@@ -933,15 +984,19 @@ def test_frozen(a):
     class Stop(Exception):
         pass
     runs = {}
-    for lin in LINS:
-        sch, prob, chk = build_scheme(NS(out=a.out), cx, B_LOCK, frozen=(lin == "Lfrozen"))
+    for lin in LINS + ("Lhand",):
+        if lin == "Lhand":
+            sch, prob, chk = build_hand_scheme(NS(out=a.out), cx, B_LOCK)
+        else:
+            sch, prob, chk = build_scheme(NS(out=a.out), cx, B_LOCK, frozen=(lin == "Lfrozen"))
         install_pred_probe(sch)
         rec = []
         install_pass_probe(sch, rec)
-        box = dict(n=0, u=None)
+        box = dict(n=0, u=None, us=[])
 
         def on_step(S, rr, u_prev, box=box):
             box["n"] += 1
+            box["us"].append(np.asarray(S["u"]).copy())
             if box["n"] >= NST:
                 box["u"] = S["u"]
                 raise Stop()
@@ -949,8 +1004,24 @@ def test_frozen(a):
             march3.march(sch, cx.S.u, 0.0, h, r["t_f"], start="ramp1d", on_step=on_step)
         except Stop:
             pass
-        runs[lin] = dict(sch=sch, rec=rec, u=box["u"], pred=sch.s8_pred_probe)
-    fz, lk = runs["Lfrozen"], runs["Llock"]
+        runs[lin] = dict(sch=sch, rec=rec, u=box["u"], pred=sch.s8_pred_probe, us=box["us"])
+    fz, lk, hd = runs["Lfrozen"], runs["Llock"], runs["Lhand"]
+    # SPEC_5 4: wrapper (install_frozen) == hand switch in the locked code, bit for bit, at every full step; lock differs
+    ex = []
+    passes_fz = [sum(len(x["passes"]) for x in st["att"]) for st in fz["rec"] if st["ok"]]
+    for k_ in range(min(len(fz["us"]), len(hd["us"]), len(lk["us"]))):
+        A, Bh, C = fz["us"][k_], hd["us"][k_], lk["us"][k_]
+        ex.append(dict(step=k_ + 1, passes=(passes_fz[k_] if k_ < len(passes_fz) else None),
+                       bitwise_frozen_eq_hand=A.tobytes() == Bh.tobytes(), max_abs_frozen_minus_hand=float(np.max(np.abs(A - Bh))),
+                       max_abs_frozen_minus_lock=float(np.max(np.abs(A - C))), max_abs_hand_minus_lock=float(np.max(np.abs(Bh - C))),
+                       rel_frozen_vs_lock=float(np.linalg.norm(A - C) / np.linalg.norm(C))))
+    res["exact_vs_hand"] = ex
+    res["hand_sites"] = hd["sch"].s8_hand
+    if not ex or not all(x["bitwise_frozen_eq_hand"] for x in ex):
+        why.append("L_frozen (wrapper) != hand switch bit for bit: %s" % [x["max_abs_frozen_minus_hand"] for x in ex])
+    if not any((x["passes"] or 0) >= 3 and x["max_abs_frozen_minus_lock"] > 0.0 and x["max_abs_hand_minus_lock"] > 0.0
+               for x in ex):
+        why.append("no step with >= 3 passes where the lock differs from the frozen runs (the bit check could not fail)")
     p0, p1 = lk["pred"][0], fz["pred"][0]
     res["pred_bitwise_equal_first_step"] = p0.tobytes() == p1.tobytes()
     if not res["pred_bitwise_equal_first_step"]:
