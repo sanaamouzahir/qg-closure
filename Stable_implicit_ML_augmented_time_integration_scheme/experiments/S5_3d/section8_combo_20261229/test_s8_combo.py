@@ -143,14 +143,14 @@ def test_grid_lists():
         assert fs == ["tasks_15_gridprep.txt", "tasks_20_gridK2K1.txt", "tasks_30_gridK4K3.txt", "tasks_70_phaseB.txt"], fs
         g = open(os.path.join(td, "tasks", "tasks_20_gridK2K1.txt")).read().splitlines()
         lad = [x for x in g if x and not x.startswith("#")]
-        assert len(lad) == 2 * 2 * (4 * 3 + 6), len(lad)              # K2, K1 x Lref, LD x (members x rules + comparators)
+        assert len(lad) == 2 * 2 * (5 * 3 + 6), len(lad)              # K2, K1 x Lref, LD x (5 members x rules + comparators)
         assert lad[0].split()[0].startswith("G1_K2_HERM31_Lref_RL")
         assert "AFTER=gridprep:test_spec;gridprep:test_partA;gridprep:test_rl_coef" in lad[0]
     G = GR.grid()
     cnt = {}
     for x in G:
         cnt[x["block"]] = cnt.get(x["block"], 0) + 1
-    assert cnt == {"G1": 96, "G2": 48, "G3": 96, "G4": 48, "G5": 45, "G6": 5}, cnt
+    assert cnt == {"G1": 120, "G2": 48, "G3": 120, "G4": 60, "G5": 57, "G6": 5}, cnt
     assert not any(x["block"] == "G5" and x["scheme"] == "HERM31" and x["rules"] == "RL" and x["case"] != "K4" for x in G)
     assert not any(x["scheme"] == "ETDRK4" and x["lin"] in ("Llock", "Lfrozen") for x in G)
     assert GR.rungs("K4", "S3") == GR.rungs("K2", "S3")

@@ -32,8 +32,8 @@ GRID_CONTRACT = """
 Env the driver gives every grid task: S8_CHEAP=on S8_PRICE_FPAIR=on S8_CHEAP_PRICES={ROOT}/prices S8_CHEAP_MAX_RUN_S=1200
 S8_BLOCK_ALG=auto (pre iff S8_COMBO_GATES/partA/test.json ok, else off) S8_COMBO_GATES=<grid root>/tests
 """
-MEMBERS = ("HERM31", "HERM33", "HERM44", "HERM71")
-NEW = ("HERM33", "HERM44", "HERM71")
+MEMBERS = ("HERM31", "HERM33", "HERM44", "HERM71", "HERM62")                  # HERM(6,2): SPEC_4
+NEW = ("HERM33", "HERM44", "HERM71", "HERM62")
 COMPS = ("SBDF4", "SBDF5", "AdamsPade5_i", "ARK4", "ARK5", "ETDRK4")
 RULES = ("RL", "R1", "R2")
 CASES = ("K1", "K2", "K3", "K4")
@@ -43,13 +43,18 @@ S3R = (0.6, 0.45, 0.3165, 0.22, 0.158, 0.11, 0.079, 0.056, 0.04, 0.028)         
 C18 = tuple(sorted(set(S3R) | {9.6, 7.2, 4.8, 3.6, 2.4, 1.8, 1.2, 0.9}))          # Phase C rungs, N >= 8
 RUNGS = {"B12": (B12, 8), "C18": (C18, 8), "S3": (S3R, 20)}
 CAP_S = 1200.0
-# alone wall per run (s) = a + b N.  FFT linear parts (L_ref, L_D): laptop CPU walls ~ L40S for 64^2 (cheaper REPORT 6):
-# HERM(3,1) 90 + 0.32 N (Phase B evidence), members 75 + 1.1 N, comparators 45 + 0.55 N.  L_lock / L_frozen: the arms job
-# 35142046 (L40S, 12 in parallel; a_cache_L0mu fit 89 + 0.638 N, 26 runs): HERM(3,1) 89 + 0.64 N (a SHARED wall, used as
-# the alone upper bound); new members x 2.5 on the per-step part (2-3 shifted solves and more passes, ASSUMED);
-# comparators x 1.5 (ASSUMED).
-COST = {("FFT", "HERM31"): (90.0, 0.32), ("FFT", "member"): (75.0, 1.1), ("FFT", "comp"): (45.0, 0.55),
-        ("LOCK", "HERM31"): (89.0, 0.64), ("LOCK", "member"): (89.0, 1.6), ("LOCK", "comp"): (89.0, 0.96)}
+# alone wall per run (s) = a + b N, reconciled 29 Dec with the cheaper agent's s8_cheap_tasks3.py (ef01e586).  FFT linear
+# parts (L_ref, L_D), laptop CPU walls ~ L40S for 64^2 (cheaper REPORT 6), one run inside a ladder process (compile
+# shared): members HERM(3,3), HERM(4,4) 45 + 0.45 N, HERM(7,1) 50 + 0.55 N, HERM(6,2) 50 + 0.5 N; comparators 35 + 0.25 N
+# (Adams-Pade 0.30, ARK5 0.33, ETDRK4 0.22) -- checked against the measured cheaper runs (members 62-80 s at N = 14-35
+# incl. start, comparators 59-77 s at N = 112).  HERM(3,1): 90 + 0.32 N (Phase B laptop runs at N = 945-1889; the cheaper
+# fit 66 + 0.25 N is from N <= 35 only) -- the conservative one.  L_lock / L_frozen: the arms job 35142046 (L40S, 12 in
+# parallel; a_cache_L0mu fit 89 + 0.638 N, 26 runs): HERM(3,1) 89 + 0.64 N (a SHARED wall, used as the alone upper bound);
+# new members x 2.5 on the per-step part (2-3 shifted solves and more passes, ASSUMED); comparators x 1.5 (ASSUMED).
+FFT_COST = {"HERM31": (90.0, 0.32), "HERM33": (45.0, 0.45), "HERM44": (45.0, 0.45), "HERM71": (50.0, 0.55),
+            "HERM62": (50.0, 0.5), "SBDF4": (35.0, 0.25), "SBDF5": (35.0, 0.25), "AdamsPade5_i": (35.0, 0.3),
+            "ARK4": (35.0, 0.25), "ARK5": (35.0, 0.33), "ETDRK4": (35.0, 0.22)}
+COST = {("LOCK", "HERM31"): (89.0, 0.64), ("LOCK", "member"): (89.0, 1.6), ("LOCK", "comp"): (89.0, 0.96)}
 SHARE_FFT = 1.5            # shared / alone on the card for FFT runs (ASSUMED); L_lock fit is already shared
 N_EFF = 10.9               # arms job: 31.0 h of shared run walls in 2.85 h at width 12
 
@@ -70,9 +75,11 @@ def rungs(case, rs):
 
 
 def run_cost(lin, scheme, N):
-    fam = "FFT" if lin in ("Lref", "LD") else "LOCK"
+    if lin in ("Lref", "LD"):
+        a, b = FFT_COST[scheme]
+        return a + b * N
     kind = "HERM31" if scheme == "HERM31" else ("member" if scheme in MEMBERS else "comp")
-    a, b = COST[(fam, kind)]
+    a, b = COST[("LOCK", kind)]
     return a + b * N
 
 
@@ -80,7 +87,7 @@ def ladder(block, case, scheme, lin, rules, tol, rs, nn, gates):
     name = "%s_%s_%s_%s_%s_t%s" % (block, case, scheme, lin, rules, ("%g" % tol).replace("-", "m"))
     rr = rungs(case, rs)
     est = [run_cost(lin, scheme, N) for _, N in rr]
-    kept = [e for e in est if e * (1.0 if lin in ("Llock", "Lfrozen") else SHARE_FFT) <= CAP_S]
+    kept = [e for e in est if e <= CAP_S]                        # cap on the alone estimate (= s8_cheap_tasks3.py)
     return dict(name=name, block=block, case=case, scheme=scheme, lin=lin, rules=rules, tol=tol, rs=rs, nn=nn, gates=gates,
                 n_rungs=len(rr), n_rungs_cap=len(kept), n_capped=len(rr) - len(kept), est_alone_s=sum(kept),
                 est_shared_s=sum(kept) * (1.0 if lin in ("Llock", "Lfrozen") else SHARE_FFT),
@@ -176,7 +183,9 @@ def write_lists(root, groot, outb):
     if on:
         files["tasks_15_gridprep.txt"] = prep
     names = {15: "gridprep", 20: "gridK2K1", 30: "gridK4K3", 40: "gridG3", 50: "gridH31G6", 60: "gridnew"}
-    for nn in sorted(on & {20, 30, 40, 50, 60}):
+    provided = set(int(os.path.basename(f)[6:8]) for f in os.listdir(os.path.join(HERE, "tasks"))
+                   if f.startswith("tasks_") and f.endswith(".txt")) if os.path.isdir(os.path.join(HERE, "tasks")) else set()
+    for nn in sorted((on & {20, 30, 40, 50, 60}) - provided):  # a group with a code-provided list is not generated
         L = ["# SPEC_3_rev2 grid, section 4 group %d" % nn] + hdr
         for x in G:
             if x["nn"] != nn:
