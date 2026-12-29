@@ -857,6 +857,24 @@ def work(ledger, pr, counted=("main", "pass", "pred", "est", "einv", "fallback",
     return dict(C=C, C_start=start, split=split, unpriced=sorted(miss))
 
 
+def start_march_work(e, pr):
+    """work of the start levels made by the locked HERM(3,1) march at dt/8 (start_levels: the march's OWN ledger,
+    snapshot at the end of the start, all its components), in f units.  Not in C (spec 7: start cost separate).
+    The member's own 'start' component (f, J f of the start levels) is in work()['C_start'] already."""
+    st = (e.get("start") or {})
+    led = st.get("ledger") or {}
+    if not led or e.get("arm") == "H0":
+        return 0.0
+    w = 0.0
+    for ck, n in led.items():
+        if not n:
+            continue
+        c = price_key(ck.split("|")[-1], pr)
+        if c is not None:
+            w += n * c / pr["f"]
+    return w
+
+
 # ================================================================================================ one run
 def _ns(**kw):
     class A:
@@ -1163,6 +1181,8 @@ def cmd_run(a):
     if pr:
         end["work"] = work(end.get("ledger") or {}, pr["prices"])
         end["work"]["table"] = pp
+        end["work"]["C_start_march"] = start_march_work(end, pr["prices"])
+        end["work"]["C_start"] = end["work"]["C_start"] + end["work"]["C_start_march"]
         if end.get("counted_steps"):
             end["work"]["per_step"] = end["work"]["C"] / max(1, end["counted_steps"])
     wjson(os.path.join(a.out, "end.json"), end)
@@ -1385,13 +1405,24 @@ COLS = ("arm", "arm_label", "case", "variant", "courant", "courant_actual", "N",
         "unpriced", "path")
 
 
+def _winpath(p):
+    """a /mnt/c/... path written under WSL, read from Windows python (and vice versa no change)"""
+    if os.name == "nt" and p.startswith("/mnt/") and len(p) > 6:
+        return p[5].upper() + ":" + p[6:]
+    return p
+
+
 def _sumkey(led, key):
     return sum(v for k, v in led.items() if k.split("|")[-1].split("[")[0] == key and not k.split("|")[-2] == "start")
 
 
 def row_of(e, path):
     led = e.get("ledger") or {}
-    w = e.get("work") or {}
+    w = dict(e.get("work") or {})
+    if w and "C_start_march" not in w and w.get("table") and os.path.isfile(_winpath(w["table"])):
+        pr = rjson(_winpath(w["table"]))["prices"]          # end records written before the start-march fix
+        w["C_start_march"] = start_march_work(e, pr)
+        w["C_start"] = (w.get("C_start") or 0.0) + w["C_start_march"]
     sp = w.get("split") or {}
     cnt = e.get("counters") or {}
     su = e.get("setup") or {}
