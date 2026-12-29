@@ -1,0 +1,1087 @@
+"""s8_locked.py -- SPEC_3_rev2 (HERM_partI_cheaper_20261229) section 2.5 and blocks G4, G5, G6, + SPEC_4 (HERM(6,2)): the
+HERM(r,p) members on the LOCKED linear part L_lock = L_lambda0 + L_mu (GMRES + multigrid shifted solves, the arms job's
+set-up reuse ON) and on L_frozen; the comparators on L_lock for case K4.  ADDITIVE: a new module; no existing file is
+edited, nothing is patched at import.  Every new behaviour is behind the switch S8_LOCKED (default OFF: every command
+except 'st3-child' refuses, and 'st3-child' is s8_stage3.child unchanged -- the identity check).
+
+LINEAR PARTS (--lin)
+  Llock    L_lambda0 + L_mu formed at the iterate, re-formed before every pass (the lock), set-up reuse ON (s8_arms switch
+           (a): the momentum symbol S and its shifted inverses cached per full step).
+  Lfrozen  the same L, formed ONCE per step at u_n and kept for the predictor and every pass of the step; re-formed at the
+           next step (one set-up per step).  HERM(3,1) RL: install_frozen (one wrapper on rhem3._solve_g7: the attempt's
+           setup(.) returns the step's L(u_n) -- reused from the rational predictor when it formed it -- instead of
+           re-forming).  Fallback pieces stay as locked (they re-form L as the lock does) -- declared.
+SCHEMES (--scheme)
+  HERM31 + RL           the locked rhem3 scheme of the arms job's set-up reuse arm (s8_arms.herm_build_arm('a_cache'):
+                        lock 6, g10p, Section 7.4 pieces, tol_p 1e-7, B 19), marched by march3 as Stage 3.  Its predictor is
+                        the lock's (quintic, guarded, rational fallback) -- DECLARED: identical to the arms job's runs on
+                        K1 - K3, which SPEC_3_rev2 3 says are this cell; the Part I predictor of 2.2 equals the lock's
+                        rational predictor (checked exactly, s8_locked_pf.check_predictor).
+  HERM31 + R1 | R2, HERM33, HERM44, HERM71, HERM62 (any rule set)
+                        class LockMember (below): the member's step equation in the vector form of s8_locked_pf (E^-1 and
+                        every E^-1 weight by partial fractions over the zeros of E, one shifted solve per real zero and
+                        per conjugate pair, shared by all data: Pade (2,3) 1 r + 1 c, (3,4) 2 c, (4,5) 1 r + 2 c), the
+                        solves through the locked scheme's own counted solve (warm start, inexact tolerance on passes
+                        k >= 1 as g10p, ledger keys of Stage 3), f and J f by the scheme's counted primitives (J f by the
+                        locked finite difference).
+  SBDF4 SBDF5 AdamsPade5_i ARK4 (G6, --rules none)   s8_stage3._run_comparator unchanged (Stage 3's methods, solves,
+                        HERM(1,2) ramp start, records) on the K4 context; ARK5: not run (Stage 3 dropped it: failed the
+                        Stage 0 verification; s8_methods.ARK5 exists but has no Stage 3 run) unless S8_G6_ARK5=on.
+RULE SETS (2.2): RL = Part I predictor of the member (s8_locked_pf.partI_predictor, exact), theta 0.1, no pass-0 rate test
+  (rate 1 = the lock); R1 / R2 = the three-level predictor of SPEC.md 2.3, theta 1 / 2, pass-0 relative stop with the last
+  measured rate of the previous step clipped to [0.001, 0.98] (the cheaper branch's reading, s8_cheap.HermRP.step).
+  Everything else locked: floor 3e-10 (1 + |u^(0)|), reject q > 1 from pass 2, relative stop F(q) |d| <= theta e_ref
+  (e_ref = the indicator of the last accepted full step at this dt), the exit rule (hermlocked.exit_target /
+  passes_needed, B = 19), 60-pass cap, fallback = the locked halves pieces (rhem3._onestep_1d, HERM(1,2), dt/32 limit).
+INDICATOR: e = h |E^-1 chi(X) eta| (SPEC.md 2.2; chi as typed), by partial fractions, L = the L of the stopping pass.
+PREDICTOR L: L formed at u_n (both linear parts).  START (members): the levels t_1 .. t_(m-1) by the locked HERM(3,1) on
+  L_lock at dt/8 (march3, ramp start), every 8th kept (SPEC.md 2.1 on the locked L), f and J f at each kept level; all of
+  it start cost (its own ledger, and component 'start' of the run's ledger), outside C.
+RUNGS: the Stage 3 rungs (Courant 0.6 .. 0.028, N >= 20) of the case (K4: K2's), ascending; the ladder stops at its first
+  failed rung (SPEC.md 4: not finished, eps_T > 1e-1, HERM fall-back share > 5 %); a rung whose run would pass 20 min
+  (estimate, or the run's own wall cap S8_CHEAP_MAX_RUN_S) is skipped and recorded.
+Commands (python -B s8_locked.py <cmd>):
+  grid-ladder --name N --case K --scheme S --lin Llock|Lfrozen --rules RL|R1|R2|none --tol 3e-10 --budget 19 --rungs S3
+              --out ROOT                         (the combo GRID_CONTRACT; ROOT/runs/N_C<c>/end.json, ROOT/ladders/N.json)
+  rung   (one rung; called by grid-ladder in a child process)
+  grid-test --test pf|frozen|a4 --out DIR [--members ...] [--case K2] [--courant C]
+  st3-child --out OUT --task T                    (switches off: s8_stage3.child, nothing else)
+  lists  --groot GROOT --out DIR                  (the task-list files of G4, G5, G6)"""
+import argparse
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import s8_stage3 as S3  # noqa: E402  (sets the Stage 3 sys.path; pure python at import)
+import s8_locked_pf as PF  # noqa: E402
+
+PY = sys.executable
+ENABLE = os.environ.get("S8_LOCKED", "").strip().lower() in ("1", "on", "yes")
+G6_ARK5 = os.environ.get("S8_G6_ARK5", "").strip().lower() in ("1", "on", "yes")
+PART = "lambda0+mu"
+LINS = ("Llock", "Lfrozen")
+RULES = ("RL", "R1", "R2")
+THETA = {"RL": 0.1, "R1": 1.0, "R2": 2.0}
+QCLIP = (0.001, 0.98)
+TOL = 3.0e-10
+B_LOCK = 19
+PASS_CAP = 60
+MEMBERS = ("HERM31", "HERM33", "HERM44", "HERM71", "HERM62")
+NEW = ("HERM33", "HERM44", "HERM71", "HERM62")
+COMPS = ("SBDF4", "SBDF5", "AdamsPade5_i", "ARK4", "ARK5")
+CASES = ("K1", "K2", "K3", "K4")
+CASE_D = {"K1": 2.0, "K2": 10.0, "K3": 50.0, "K4": 10.0}
+ERR_FAIL, FB_FAIL = 1e-1, 0.05
+MAX_RUN_S = float(os.environ.get("S8_CHEAP_MAX_RUN_S", "1200"))
+REL = "experiments/S5_3d/section8_20261228/"
+# wall per run (s) = a + b N on the L40S, the combo size model (s8_combo_grid.COST, LOCK rows: the arms job a_cache fit for
+# HERM(3,1); members x 2.5 on the per-step part, comparators x 1.5 -- ASSUMED there, kept here); members also pay the start
+COST = {"HERM31": (89.0, 0.64), "member": (89.0, 1.6), "comp": (89.0, 0.96)}
+START_PER_LEVEL_S = 8 * 0.64                       # the dt/8 march: 8 HERM(3,1) sub-steps per kept level (estimate)
+
+
+def say(m):
+    print("[s8_locked %s] %s" % (time.strftime("%H:%M:%S"), m), flush=True)
+
+
+def wjson(p, o):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".tmp%d" % os.getpid()
+    with open(tmp, "w") as fh:
+        json.dump(o, fh, indent=1, default=str)
+    os.replace(tmp, p)
+
+
+def rjson(p, d=None):
+    try:
+        with open(p) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return d
+
+
+def need_on():
+    if not ENABLE:
+        raise SystemExit("s8_locked: this command needs S8_LOCKED=on (default OFF)")
+
+
+class WallLimit(Exception):
+    pass
+
+
+class Deadline(Exception):
+    pass
+
+
+def _deadline():
+    dl = float(os.environ.get("S8_DEADLINE", "0") or 0)
+    if dl and time.time() > dl:
+        raise Deadline("job deadline (S8_DEADLINE)")
+
+
+# ================================================================================================ cases and rungs
+def stage3_rungs(case):
+    """the Stage 3 rungs of the case (K4: K2's): s8_stage3.build_plan on the staged Stage 2 coefficients (S8_COEF)"""
+    import s8_stage2 as S2
+    co = json.load(open(os.environ["S8_COEF"]))
+    cal = (co.get("calib") or {})["2:R"]
+    plan = S3.build_plan(co["coefficients"], cal, PART, n_scale=S2.N_SCALE)
+    return [dict(r) for r in plan["cases"]["%g" % CASE_D[case]]["rungs"]]
+
+
+def make_case(case, root):
+    import s8_cheap as SC
+    return SC.make_case(case, root)
+
+
+def stage_inputs(d):
+    """the production options record the locked scheme checks against (pa_run.scheme_checked): S8_HERM_OPTS_JSON"""
+    src = os.environ.get("S8_HERM_OPTS_JSON")
+    dst = os.path.join(d, "inputs", "herm_scheme_options.json")
+    if src and not os.path.isfile(dst):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(src, dst)
+
+
+class NS:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+# ================================================================================================ schemes
+def arm_name(budget):
+    """the s8_arms arm with set-up reuse ON at budget B (19 = 'a_cache'; 40 / 80 registered here, SPEC_3_rev2 2.4 reruns)"""
+    import s8_arms as AR
+    if int(budget) == B_LOCK:
+        return "a_cache"
+    nm = "a_cache_B%d" % int(budget)
+    if nm not in AR.ARMS:
+        AR.ARMS[nm] = dict(cache=True, tol=None, budget=int(budget), parts=(PART,), rows="all", bundle=True,
+                           production=False)
+    return nm
+
+
+def build_scheme(a, cx, budget=B_LOCK, frozen=False):
+    import s8_arms as AR
+    sch, prob, chk = AR.herm_build_arm(arm_name(budget))(a, cx, PART)
+    if frozen:
+        install_frozen(sch)
+    return sch, prob, chk
+
+
+def install_frozen(sch):
+    """L_frozen on the locked rhem3 scheme: every full-step attempt uses L (and r) formed at u_n for every pass.  The
+    rational predictor (if it ran) already formed L(u_n): that one is reused; else L(u_n) is formed once."""
+    if getattr(sch, "s8_frozen", None) is not None:
+        return sch
+    orig = sch._solve_g7
+    rec = sch.s8_frozen = dict(attempts=0, formed=0, reused_pred=0, setup_calls=0)
+
+    def _solve_g7(uP, uR, uQ, st, Sd, setup, use, G, un, *rest, **kw):
+        rec["attempts"] += 1
+        box = {}
+        if isinstance(Sd[0], dict) and Sd[0].get("Lpt") is un:
+            box["d"] = Sd[0]
+            rec["reused_pred"] += 1
+
+        def fsetup(Lu):
+            rec["setup_calls"] += 1
+            if "d" not in box:
+                box["d"] = setup(un)
+                rec["formed"] += 1
+            return box["d"]
+        return orig(uP, uR, uQ, st, Sd, fsetup, use, G, un, *rest, **kw)
+    sch._solve_g7 = _solve_g7
+    return sch
+
+
+def install_pred_probe(sch):
+    """record only: the predictor u^P of every full-step attempt (the argument of _solve_g7), as host bytes"""
+    import numpy as np
+    orig = sch._solve_g7
+    sch.s8_pred_probe = []
+
+    def _solve_g7(uP, *rest, **kw):
+        sch.s8_pred_probe.append(np.asarray(uP).copy())
+        return orig(uP, *rest, **kw)
+    sch._solve_g7 = _solve_g7
+    return sch
+
+
+# ================================================================================================ the member on the locked L
+def levels_needed(name, rules):
+    m = PF.member(name)
+    js = list(m["EW"]) + list(m["EWd"]) + list(m["eta_N"]) + list(m["eta_D"])
+    pc = PF.partI_predictor(m["r"]) if rules == "RL" else PF.three_level_predictor()
+    js += [j for c in pc for (_k, j) in c]
+    return 1 - min(j for j in js if j <= 0)
+
+
+class LockMember:
+    """HERM(r,p) on L_lock / L_frozen by partial fractions (module docstring).  sch: the locked HERM(3,1) scheme of this run
+    (primitives, ledger, pieces); every count goes to sch.led"""
+
+    def __init__(self, sch, name, rules, frozen, budget=B_LOCK):
+        assert rules in RULES, rules
+        self.sch, self.p, self.name, self.rules, self.frozen = sch, sch.p, name, rules, bool(frozen)
+        self.jnp = sch.p.xp
+        self.B = int(budget)
+        self.theta = THETA[rules]
+        self.relaxed = rules != "RL"
+        self.T = {"pass": PF.table(name, "pass"), "est": PF.table(name, "est"),
+                  "pred": PF.table(name, "pred_RL" if rules == "RL" else "pred_3L")}
+        self.nlev = levels_needed(name, rules)
+        self.cache = getattr(sch, "s8_setup_cache", None)
+        self.e_ref = {}
+        self.q_carry = 1.0
+        self.qs, self.steps = [], []
+        self.cnt = dict(steps=0, passes=0, rejected=0, fell_back=0, stop_floor=0, stop_theta=0, stop_theta_pass0=0,
+                        reject_rate=0, reject_exit=0, reject_cap=0, reject_nonfinite=0, reject_inadmissible=0, L_form=0)
+        self.last_pred = None
+
+    # -- counted helpers
+    def _V(self, kind, n, k=1):
+        self.sch._V(kind, n, k)
+
+    def norm(self, v):
+        return float(self.p.norm(v))
+
+    def setL(self, u):
+        self.cnt["L_form"] += 1
+        self.sch.setL(u)
+
+    def level(self, u, t, fu=None):
+        sch = self.sch
+        if fu is None:
+            fu = sch.f(u, t)
+        J = sch.jvp(u, fu, t) + sch.ft(u, t)
+        self._V("axpy", int(u.size))
+        return dict(u=u, f=fu, J=J)
+
+    def vecs(self, lev):
+        out = {}
+        for j, L_ in lev.items():
+            out[("u", j)], out[("f", j)], out[("J", j)] = L_["u"], L_["f"], L_["J"]
+        return out
+
+    def combine(self, tab, vecs, h, keep=None):
+        """(c0 part, [b_k per pole]) of the atoms of tab (filter keep(key)); real for c0 and real poles, complex else"""
+        c0, bs = None, [None] * len(tab.poles)
+        n = None
+        for key, (hp, a0, cks) in tab.atoms.items():
+            if keep is not None and not keep(key):
+                continue
+            v = vecs[key]
+            n = int(v.size)
+            s = float(h) ** hp
+            if a0 != 0.0:
+                self._V("scale" if c0 is None else "axpy", n)
+                c0 = (s * a0) * v if c0 is None else c0 + (s * a0) * v
+            for i, (kind, _g) in enumerate(tab.poles):
+                c = s * cks[i]
+                if kind == "r":
+                    t = c.real * v
+                    self._V("axpy", n)
+                else:
+                    t = c * v
+                    self._V("caxpy", n)
+                bs[i] = t if bs[i] is None else bs[i] + t
+        return c0, bs
+
+    def apply(self, tab, c0, bs, h, n):
+        """c0 + sum_real y_k + sum_pairs 2 Re y_k, y_k = (I - g_k h L)^-1 b_k with the scheme's current L"""
+        out = c0
+        for (kind, g), b in zip(tab.poles, bs):
+            if b is None:
+                continue
+            y = self.sch.solve(float(g.real) if kind == "r" else complex(g), b, h)
+            t = y if kind == "r" else 2.0 * self.jnp.real(y)
+            if kind == "c":
+                self._V("vop", n)
+            out = t if out is None else out + t
+            self._V("axpy", n)
+        return out
+
+    @staticmethod
+    def _add(a, b):
+        if a is None:
+            return b
+        if b is None:
+            return a
+        return a + b
+
+    # -- one step
+    def predict(self, hist, h, t):
+        """u^(0): the rule set's predictor with L formed at u_n (component 'pred')"""
+        sch = self.sch
+        lev = {j: hist[-1 + j] for j in range(0, -self.nlev, -1)}
+        n = int(lev[0]["u"].size)
+        with sch.led.component("pred"):
+            self.setL(lev[0]["u"])
+            Ln = sch.L
+            c0, bs = self.combine(self.T["pred"], self.vecs(lev), h)
+            u = self.apply(self.T["pred"], c0, bs, h, n)
+        self.last_pred = u
+        return u, Ln, lev
+
+    def step(self, hist, h, t):
+        from integrators.scheme import rhem3 as R3
+        from integrators.scheme import hermlocked as HL
+        sch, p, jnp = self.sch, self.p, self.jnp
+        if self.cache is not None:
+            self.cache.reset()                              # the arms' set-up cache: per full step (rhem3._step_body rule)
+        tn1 = t + h
+        u, Ln, lev = self.predict(hist, h, t)
+        n = int(u.size)
+        tab = self.T["pass"]
+        V = self.vecs(lev)
+        with sch.led.component("pass"):
+            c0h, bh = self.combine(tab, V, h, keep=lambda key: key[1] <= 0)
+        nu = 1.0 + self.norm(u)
+        e_ref = self.e_ref.get(float(h))
+        q0 = min(QCLIP[1], max(QCLIP[0], self.q_carry)) if self.relaxed else 1.0
+        theta = self.theta
+        rec = dict(t=tn1, dt=h, passes=[], e_ref=e_ref, q0=q0)
+        nd_prev, reason, ok, kind = None, None, False, None
+        inexact = sch.o.get("inexact") == "on"
+        fk = sch.floor_knobs
+        for k in range(PASS_CAP):
+            self.cnt["passes"] += 1
+            with sch.led.component("pass"):
+                if self.frozen:
+                    sch.L, sch.Lpoint = Ln, lev[0]["u"]
+                else:
+                    self.setL(u)                            # the lock: L re-formed at the iterate before every pass
+                if inexact and k >= 1:                      # rhem3._G_at (g10 switch 4)
+                    tt = fk["inexact_eta"] * float(nd_prev) / float(nu)
+                    sch._itol = max(fk["inexact_floor"], min(fk["inexact_cap"], tt)) if math.isfinite(tt) else \
+                        fk["inexact_floor"]
+                try:
+                    fu = sch.f(u, tn1)
+                    Ju = sch.jvp(u, fu, tn1) + sch.ft(u, tn1)
+                    c0n, bn = self.combine(tab, {("u", 1): u, ("f", 1): fu, ("J", 1): Ju}, h, keep=lambda key: key[1] == 1)
+                    phi = self.apply(tab, self._add(c0h, c0n), [self._add(x, y) for x, y in zip(bh, bn)], h, n)
+                finally:
+                    sch._itol = None
+                d = phi - u
+                self._V("axpy", n)
+                nd = self.norm(d)
+            q = (nd / nd_prev) if (nd_prev is not None and nd_prev > 0) else None
+            rec["passes"].append(dict(k=k, d=nd, q=q))
+            if q is not None:
+                self.qs.append(q)
+            if not math.isfinite(nd) or not bool(jnp.all(jnp.isfinite(phi))):
+                reason = "nonfinite"
+                self.cnt["reject_nonfinite"] += 1
+                break
+            u = phi
+            if nd <= TOL * nu:
+                ok, kind = True, "floor"
+                break
+            if k == 0 and self.relaxed and e_ref is not None and R3.fac_g7(q0) * nd <= theta * e_ref:
+                ok, kind = True, "theta_pass0"
+                break
+            if k >= 2 and q is not None:
+                if q > 1.0:
+                    reason = "rate_gt1"
+                    self.cnt["reject_rate"] += 1
+                    break
+                if e_ref is not None and R3.fac_g7(q) * nd <= theta * e_ref:
+                    ok, kind = True, "theta"
+                    break
+                tg = HL.exit_target(TOL * nu, e_ref, q, theta)
+                pn = HL.passes_needed(nd, q, tg)
+                if k + pn > self.B:
+                    reason = "pass_budget"
+                    self.cnt["reject_exit"] += 1
+                    break
+            nd_prev = nd
+        else:
+            reason = "pass_cap"
+            self.cnt["reject_cap"] += 1
+        if ok and not p.admissible(u):
+            ok, reason = False, "inadmissible"
+            self.cnt["reject_inadmissible"] += 1
+        lastq = [x["q"] for x in rec["passes"] if x["q"] is not None]
+        if lastq and math.isfinite(lastq[-1]):
+            self.q_carry = lastq[-1]
+        rec.update(npass=len(rec["passes"]), stop=(kind if ok else None), reject=reason)
+        if not ok:
+            self.cnt["rejected"] += 1
+            return None, rec
+        self.cnt["stop_" + kind] += 1
+        with sch.led.component("est"):
+            new = self.level(u, tn1)
+            V2 = dict(V)
+            V2.update({("u", 1): new["u"], ("f", 1): new["f"], ("J", 1): new["J"]})
+            c0e, be = self.combine(self.T["est"], V2, h)
+            ev = self.apply(self.T["est"], c0e, be, h, n)
+            e = self.norm(ev)
+        if math.isfinite(e) and e > 0:
+            self.e_ref[float(h)] = e
+        rec["e"] = e
+        self.cnt["steps"] += 1
+        return new, rec
+
+    def fallback(self, hist, h, t):
+        """the locked fallback of rhem3._step_1d (halves: two HERM(1,2) pieces by sch._onestep_1d, Section 7.4 rule,
+        halving to dt/32) -- s8_cheap.HermRP.fallback's body on this run's scheme; then f, J f at the level"""
+        from integrators.scheme import rhem3 as R3
+        sch = self.sch
+        un, um, uq = hist[-1]["u"], hist[-2]["u"], hist[-3]["u"]
+        sch._den = "Q23"
+        sch._sub_kind = "fallback"
+        sch._subnet_live = True
+        sch._last_st = {}
+        sch._fb = {"t_n": float(t), "dt": float(h), "un": un, "um": um, "uq": uq, "fn": None, "fm": None, "fq": None,
+                   "uP": None}
+        if sch.o["piece_stop"] == "relative":
+            sch._fb.update(sch._piece_eref({}, {"e_prev": None}, h))
+        u, tt = un, t
+        try:
+            with sch._tag("substep"):
+                for frac in R3.FALLBACK_SCHEDULES[sch.o["fallback_schedule"]]:
+                    u = sch._onestep_1d(u, tt, frac * h)
+                    tt += frac * h
+        finally:
+            sch._subnet_live = False
+            sch._fb = None
+        self.cnt["fell_back"] += 1
+        p = self.p
+        if not bool(self.jnp.all(self.jnp.isfinite(u))) or float(p.norm(u)) > 1e6 * (1.0 + float(p.norm(un))):
+            raise R3.StepFail("run failed: the fallback result is non-finite or blown up")
+        return self.level(u, t + h)
+
+
+# ================================================================================================ A4 (outside the loop)
+class A4Check:
+    """the member's step equation of an accepted full step recomputed OUTSIDE the solver loop on a fresh, uncounted
+    problem: L_lock formed at the accepted state u_(n+1) (and, second number, at the stopping pass's point), polynomials
+    of X by Horner with L.apply, N = f - L u, h N' = h (J f - L f) with J f by the locked finite difference (and by the
+    exact jvp); R = E(X) u - [P u_n + h sum EW N + h sum EWd h N']; reported |E^-1 R| / (1 + |u|) (E^-1 by the partial
+    fractions with the fresh L's solves) against 3e-10, and |R| / |E(X) u|"""
+
+    def __init__(self, cx, name):
+        import s8_linear as SL
+        self.prob = SL.make_prob(cx, PART)
+        self.m = PF.member(name)
+        self.Einv = PF.table(name, "einv")
+        self.rows = []
+
+    def _poly(self, L, cs, v, h):
+        out = float(cs[-1]) * v
+        for c in reversed(cs[:-1]):
+            out = h * L.apply(out) + float(c) * v
+        return out
+
+    def check(self, hist, u, h, t, Lpt=None):
+        from integrators.scheme import rhem3 as R3
+        import jax.numpy as jnp
+        p, m = self.prob, self.m
+        f = lambda x: p.f(x, 0.0)                                           # noqa: E731
+
+        def jfd(x, fx):
+            eps = R3.FD_EPS * (1.0 + float(p.norm(x))) / float(p.norm(fx))
+            return (p.f(x + eps * fx, 0.0) - fx) * (1.0 / eps)
+        lev = {1: u}
+        for j in list(m["EW"]) + list(m["EWd"]):
+            if j <= 0:
+                lev[j] = hist[-1 + j]["u"]
+        out = {}
+        for lab, pt in (("Lnew", u), ("Lstop", Lpt)):
+            if pt is None:
+                continue
+            L = p.Lmake(pt)
+            for tag, jf in (("fd", jfd), ("exact", lambda x, fx: p.jvp(x, fx, 0.0))):
+                N, D = {}, {}
+                for j, x in lev.items():
+                    fx = f(x)
+                    N[j] = fx - L.apply(x)
+                    D[j] = h * (jf(x, fx) - L.apply(fx))
+                rhs = self._poly(L, m["P"], lev[0], h)
+                for j, c in m["EW"].items():
+                    rhs = rhs + h * self._poly(L, c, N[j], h)
+                for j, c in m["EWd"].items():
+                    rhs = rhs + h * self._poly(L, c, D[j], h)
+                Eu = self._poly(L, m["E"], u, h)
+                R = Eu - rhs
+                hp, a0, cks = self.Einv.atoms[("v", 0)]
+                G = a0 * R
+                for i, (kind, g) in enumerate(self.Einv.poles):
+                    if kind == "r":
+                        y, _ = L.solve(float(g.real), cks[i].real * R, h)
+                    else:
+                        y, _ = L.solve(complex(g), cks[i] * R.astype(jnp.complex128), h)
+                        y = 2.0 * jnp.real(y)
+                    G = G + y
+                out["%s_%s" % (lab, tag)] = dict(rel_R=float(p.norm(R)) / float(p.norm(Eu)),
+                                                 G_over_1pu=float(p.norm(G)) / (1.0 + float(p.norm(u))))
+        self.rows.append(dict(t=float(t + h), **{k + "_" + kk: v for k, d in out.items() for kk, v in d.items()}))
+
+
+# ================================================================================================ start (members)
+def start_levels(a, cx, h, nlev, budget=B_LOCK):
+    """states at t_0 .. t_(nlev-1) by the locked HERM(3,1) on L_lock (set-up reuse on) at h/8, march3 ramp start, every
+    8th level kept.  -> (states, record with the start scheme's own ledger)"""
+    from integrators.scheme import march3
+    sch, prob, chk = build_scheme(a, cx, budget)
+    if not chk["ok"]:
+        raise RuntimeError("start scheme refused: %s" % chk["why"])
+    w0 = time.time()
+    states = {0: cx.S.u}
+    h8 = h / 8.0
+    if nlev > 1:
+        def keep(S, *_):
+            j = S["t"] / h
+            if abs(j - round(j)) <= 1e-9 * max(1.0, j) and round(j) >= 1:
+                states[int(round(j))] = S["u"]
+        res = march3.march(sch, cx.S.u, 0.0, h8, (nlev - 1) * h, start="ramp1d", on_start=keep, on_step=keep)
+        if res["status"] not in ("ok", "ok_halved") or any(j not in states for j in range(nlev)):
+            raise RuntimeError("start march %s (levels %s)" % (res["status"], sorted(states)))
+        st = res["status"]
+    else:
+        st = "ok"
+    return [states[j] for j in range(nlev)], dict(nlev=nlev, dt8=h8, status=st, wall_s=time.time() - w0,
+                                                  ledger=S3.led_counts(sch.led), scheme="locked HERM(3,1), L_lock, "
+                                                  "set-up reuse, march3 ramp1d at dt/8, every 8th level kept")
+
+
+# ================================================================================================ one rung
+def eps_T(U, case, root):
+    import numpy as np
+    import s8_cheap as SC
+    return SC.eps_T(np, U, case, root)
+
+
+def run_member(a, cx, info, r, root):
+    import numpy as np
+    import jax.numpy as jnp
+    from integrators.scheme import rhem3 as R3
+    w0 = time.time()
+    h, N = float(r["dt"]), int(r["N"])
+    sch, prob, chk = build_scheme(a, cx, a.budget, frozen=False)
+    if not chk["ok"]:
+        return dict(status="refused", reason=chk["why"])
+    mem = LockMember(sch, a.scheme, a.rules, a.lin == "Lfrozen", a.budget)
+    nlev = mem.nlev
+    try:
+        states, srec = start_levels(a, cx, h, nlev, a.budget)
+    except RuntimeError as ex:
+        return dict(status="failed", reason="start: %s" % ex, wall_s=time.time() - w0)
+    with sch.led.component("start"):
+        hist = [mem.level(u, j * h) for j, u in enumerate(states)]
+    k0 = nlev - 1
+    t = k0 * h
+    nsteps = N if not a.maxsteps else min(N, k0 + a.maxsteps)
+    a4 = A4Check(cx, a.scheme) if a.a4 else None
+    status, reason = "ok", None
+    stf = open(os.path.join(a.out, "steps.jsonl"), "w", buffering=1)
+    try:
+        for k in range(k0 + 1, nsteps + 1):
+            if time.time() - w0 > MAX_RUN_S:
+                raise WallLimit("run wall above %g s at step %d" % (MAX_RUN_S, k))
+            _deadline()
+            new, rec = mem.step(hist, h, t)
+            if new is None:
+                new = mem.fallback(hist, h, t)
+                rec["kind"] = "fallback"
+            else:
+                rec["kind"] = "full"
+                if a4 is not None and len(a4.rows) < 10:
+                    a4.check(hist, new["u"], h, t, Lpt=sch.Lpoint)
+            stf.write(json.dumps({kk: rec.get(kk) for kk in ("t", "kind", "npass", "stop", "reject", "e", "e_ref", "q0")},
+                                 default=str) + "\n")
+            hist.append(new)
+            del hist[:-(nlev + 1)]
+            t = k * h
+            if a4 is not None and a.a4_only and len(a4.rows) >= 10:
+                break
+            if not bool(jnp.all(jnp.isfinite(new["u"]))):
+                raise R3.StepFail("non-finite level")
+    except R3.StepFail as ex:
+        status, reason = "failed", "fallback failed: %s" % ex
+    except WallLimit as ex:
+        status, reason = "skipped_wall", str(ex)
+    stf.close()
+    counted = max(1, (k - k0) if status != "ok" else (nsteps - k0))
+    U = hist[-1]["u"]
+    end = dict(status=status, reason=reason, t_reached=t, ledger=S3.led_counts(sch.led), counters=dict(mem.cnt),
+               counted_steps=nsteps - k0, start=srec, start_levels=nlev, v3cnt=dict(sch.v3cnt),
+               setup_cache=(mem.cache.record() if mem.cache is not None else None),
+               q_median=(sorted(mem.qs)[len(mem.qs) // 2] if mem.qs else None), q_max=(max(mem.qs) if mem.qs else None),
+               passes_per_step=mem.cnt["passes"] / counted, fallback_share=mem.cnt["fell_back"] / counted,
+               budget_rejections=mem.cnt["reject_exit"], a4=(a4.rows if a4 else None),
+               pf=dict(poles=[(k_, str(g)) for k_, g in mem.T["pass"].poles], solves_per_action=mem.T["pass"].n_solves()),
+               wall_s=time.time() - w0)
+    if status == "ok" and end["fallback_share"] > FB_FAIL:
+        end.update(status="failed", reason="fallback share %.3f > 5 %%" % end["fallback_share"])
+    return end, U
+
+
+def run_h31(a, cx, info, r, root):
+    """HERM(3,1) RL: the arms job's set-up reuse scheme (Llock) or the same + install_frozen (Lfrozen), march3 as Stage 3"""
+    import numpy as np
+    from integrators.scheme import march3
+    w0 = time.time()
+    h, N = float(r["dt"]), int(r["N"])
+    sch, prob, chk = build_scheme(a, cx, a.budget, frozen=(a.lin == "Lfrozen"))
+    if not chk["ok"]:
+        return dict(status="refused", reason=chk["why"]), None
+    tf = float(r["t_f"])
+    if a.maxsteps:
+        tf = min(tf, (3 + a.maxsteps) * h)
+    box = dict(n=0)
+
+    def on_step(S, rec, u_prev):
+        box["n"] += 1
+        _deadline()
+        if time.time() - w0 > MAX_RUN_S:
+            raise WallLimit("run wall above %g s" % MAX_RUN_S)
+    status, res, reason = "running", None, None
+    try:
+        res = march3.march(sch, cx.S.u, 0.0, h, tf, start="ramp1d", on_step=on_step)
+        status = res["status"]
+        reason = res.get("fail_reason")
+    except WallLimit as ex:
+        status, reason = "skipped_wall", str(ex)
+    ok = res is not None and status in ("ok", "ok_halved")
+    hd = os.path.join(a.out, "hl")
+    rok, rerr = S3._hl_records(sch, hd, status, cx, a.name, PART, counted=(N - 3 if ok and not a.maxsteps else None))
+    hs = S3.herm_summary(os.path.join(hd, "hl_records")) if rok else dict(error=rerr)
+    counted = max(1, N - 3)
+    try:
+        fb = float(hs.get("steps_fell_back") or 0) / counted
+    except (TypeError, ValueError):
+        fb = None
+    end = dict(status=("ok" if ok else status), march_status=status, reason=reason, t_reached=(res or {}).get("t"),
+               ledger=S3.led_counts(sch.led), v3cnt=dict(sch.v3cnt), herm=hs, counted_steps=N - 3,
+               frozen=getattr(sch, "s8_frozen", None),
+               setup_cache=(sch.s8_setup_cache.record() if getattr(sch, "s8_setup_cache", None) else None),
+               budget_rejections=int(sch.v3cnt.get("r4_pass_budget", 0)), fallback_share=fb,
+               passes_per_step=hs.get("Nbar_k"), q_median=hs.get("q_full_median"), q_max=hs.get("q_full_max"),
+               predictor="lock 6 (quintic, guarded; rational on the first step)", wall_s=time.time() - w0)
+    if end["status"] == "ok" and fb is not None and fb > FB_FAIL:
+        end.update(status="failed", reason="fallback share %.3f > 5 %%" % fb)
+    return end, (res["u"] if ok else None)
+
+
+def run_comparator(a, cx, info, r, root):
+    """G6: s8_stage3._run_comparator on the K4 context (Stage 3's methods, solves, ramp start, records), its rows under
+    OUT/s3 (row ids carry D10 = K2's rungs; the case is the folder's)"""
+    import numpy as np
+    import s8_methods as SM
+    from integrators.baseline import ark4 as A4
+    w0 = time.time()
+    s3 = os.path.join(a.out, "s3")
+    stage_inputs(s3)
+    an = NS(out=s3, task="g6:%s:%s" % (a.case, a.scheme))
+    c = dict(D=CASE_D[a.case], case=a.case, mu=info["mu"], lambda0=info["lambda0"])
+    r = dict(r)
+    if a.maxsteps:
+        S3.MAXSTEPS = int(a.maxsteps)
+    if a.scheme == "ARK4":
+        rc = S3._run_comparator(an, None, cx, c, r, "ARK4", PART, lambda p: A4.ARK4(p))
+    elif a.scheme == "ARK5":
+        rc = S3._run_comparator(an, None, cx, c, r, "ARK5", PART, lambda p: SM.make("ARK5", p))
+    else:
+        levels, rrec = S3.ramp(an, None, cx, c, r, PART)
+        rr = dict(t_levels=rrec.get("t_levels"), sha256=rrec.get("sha256"), ledger_start=rrec.get("ledger_start"),
+                  wall_s=rrec.get("wall_s"), loaded=rrec.get("loaded"))
+        rc = S3._run_comparator(an, None, cx, c, r, a.scheme, PART, lambda p: SM.make(a.scheme, p), start_levels=levels,
+                                ramp_rec=rr)
+    rid = S3.row_id(c["D"], PART, a.scheme, r["i"])
+    e = rjson(os.path.join(s3, "runs", rid, "end.json"))
+    if e is None:
+        return dict(status="crash_or_wall", reason="no terminal end.json (rc %s)" % rc, wall_s=time.time() - w0), None
+    U = None
+    if e.get("status") == "ok":
+        U = np.load(os.path.join(s3, "runs", rid, e["attempt_dir"], "state_tf.npy"))
+    end = dict(status=("ok" if e["status"] == "ok" else "failed"), reason=e.get("end_cause"), s3_row=rid,
+               s3_end=os.path.relpath(os.path.join(s3, "runs", rid, "end.json"), a.out), ledger=e.get("ledger"),
+               gmres=e.get("gmres"), steps_done=e.get("steps_done"), budget_rejections=0, fallback_share=None,
+               wall_s=time.time() - w0)
+    return end, U
+
+
+def cmd_rung(a):
+    """one rung -> OUT/end.json (terminal; never overwritten).  Exit 0 = terminal, 4 = deadline"""
+    need_on()
+    import numpy as np
+    import lk_ctx as LC
+    LC.enable_x64()
+    if os.path.isfile(os.path.join(a.out, "end.json")):
+        return 0
+    os.makedirs(a.out, exist_ok=True)
+    stage_inputs(a.out)
+    cx, info = make_case(a.case, a.root)
+    rg = [x for x in stage3_rungs(a.case) if abs(x["courant"] - a.courant) < 1e-12]
+    if not rg:
+        raise SystemExit("s8_locked: no Stage 3 rung at Courant %g" % a.courant)
+    r = rg[0]
+    meta = dict(name=a.name, case=a.case, scheme=a.scheme, lin=a.lin, rules=a.rules, budget=a.budget, tol=TOL, rung=r,
+                info={k: v for k, v in info.items() if k != "ic_check"}, argv=sys.argv,
+                switches=dict(S8_LOCKED=ENABLE, S8_G6_ARK5=G6_ARK5), utc=time.strftime("%FT%TZ", time.gmtime()))
+    wjson(os.path.join(a.out, "meta.json"), meta)
+    U = None
+    try:
+        if a.scheme in COMPS:
+            end, U = run_comparator(a, cx, info, r, a.root)
+        elif a.scheme == "HERM31" and a.rules == "RL":
+            end, U = run_h31(a, cx, info, r, a.root)
+        else:
+            res = run_member(a, cx, info, r, a.root)
+            end, U = res if isinstance(res, tuple) else (res, None)
+    except Deadline as ex:
+        say("deadline: %s" % ex)
+        return 4
+    if U is not None and end.get("status") == "ok":
+        np.save(os.path.join(a.out, "state_tf.npy"), np.asarray(U))
+        end.update(eps_T(U, a.case, a.root))
+        if end.get("eps_T") is not None and end["eps_T"] > ERR_FAIL:
+            end.update(status="failed", reason="eps_T %.3g > 1e-1" % end["eps_T"])
+    end.update(name=a.name, courant=r["courant"], courant_actual=r["courant_actual"], N=r["N"], dt=r["dt"], t_f=r["t_f"],
+               case=a.case, scheme=a.scheme, lin=a.lin, rules=a.rules, budget=a.budget, tol=TOL,
+               block_alg="off (shifted solves; no FFT blocks on the locked L)", maxsteps=a.maxsteps or None,
+               utc=time.strftime("%FT%TZ", time.gmtime()))
+    if a.maxsteps or a.a4_only:
+        wjson(os.path.join(a.out, "end_smoke.json"), end)       # a smoke / A4-only run never writes the done marker
+    else:
+        wjson(os.path.join(a.out, "end.json"), end)
+    say("rung %s C %g: %s %s eps_T %s wall %.0f s" % (a.name, r["courant"], end["status"], end.get("reason") or "",
+                                                       end.get("eps_T"), end.get("wall_s", 0)))
+    return 0
+
+
+# ================================================================================================ ladder
+def est_run_s(scheme, rules, N, nlev=1):
+    if scheme in COMPS:
+        a_, b_ = COST["comp"]
+    elif scheme == "HERM31" and rules == "RL":
+        a_, b_ = COST["HERM31"]
+    else:
+        a_, b_ = COST["member"]
+        a_ += START_PER_LEVEL_S * nlev
+    return a_ + b_ * N
+
+
+def rung_failed(e):
+    return e.get("status") not in ("ok", "skipped_wall", "skipped_est")
+
+
+def cmd_ladder(a):
+    need_on()
+    if a.lin not in LINS:
+        raise SystemExit("s8_locked: --lin must be Llock or Lfrozen (got %s)" % a.lin)
+    if a.rungs != "S3":
+        raise SystemExit("s8_locked: the locked linear parts use the Stage 3 rungs (--rungs S3)")
+    if abs(float(a.tol) - TOL) > 1e-20 and a.scheme not in COMPS:
+        raise SystemExit("s8_locked: G4 / G5 / G6 run at tol 3e-10 only")
+    if a.scheme in COMPS and (a.case != "K4" or a.lin != "Llock" or a.rules != "none"):
+        raise SystemExit("s8_locked: comparators run here only on K4 / Llock (G6)")
+    if a.scheme == "ARK5" and not G6_ARK5:
+        lad = os.path.join(a.out, "ladders", "%s.json" % a.name)
+        if not os.path.isfile(lad):
+            wjson(lad, dict(name=a.name, stopped="not_run_failed_verification", rungs=[],
+                            why="ARK5 was dropped in Stage 3 (failed the Stage 0 1-D heat slope verification); no Stage "
+                                "3 run exists; S8_G6_ARK5=on runs s8_methods.ARK5"))
+        return 0
+    if a.scheme not in COMPS and a.rules not in RULES:
+        raise SystemExit("s8_locked: --rules RL|R1|R2 for HERM members")
+    lad = os.path.join(a.out, "ladders", "%s.json" % a.name)
+    if os.path.isfile(lad):
+        return 0
+    rungs = sorted([r for r in stage3_rungs(a.case) if r["status"] == "run"], key=lambda r: r["courant"])
+    nlev = levels_needed(a.scheme, a.rules) if (a.scheme in MEMBERS and not (a.scheme == "HERM31" and a.rules == "RL")) else 1
+    rows, stopped, rate = [], None, None
+    for r in rungs:
+        rd = os.path.join(a.out, "runs", "%s_C%g" % (a.name, r["courant"]))
+        ep = os.path.join(rd, "end.json")
+        e = rjson(ep)
+        if e is None:
+            est = est_run_s(a.scheme, a.rules, r["N"], nlev) if rate is None else rate[0] + rate[1] * r["N"]
+            if est > MAX_RUN_S:
+                e = dict(status="skipped_est", reason="estimated %.0f s > %.0f s (20-min rule)" % (est, MAX_RUN_S),
+                         courant=r["courant"], N=r["N"], est_s=est)
+                wjson(ep, e)
+            else:
+                dl = float(os.environ.get("S8_DEADLINE", "0") or 0)
+                if dl and time.time() + 1.5 * est > dl:
+                    say("deadline: rung %g not started" % r["courant"])
+                    return 4
+                cmd = [PY, "-B", os.path.abspath(__file__), "rung", "--name", a.name, "--case", a.case, "--scheme",
+                       a.scheme, "--lin", a.lin, "--rules", a.rules, "--budget", str(a.budget), "--courant",
+                       repr(r["courant"]), "--root", a.out, "--out", rd]
+                try:
+                    rc = subprocess.run(cmd, timeout=MAX_RUN_S + 900).returncode
+                except subprocess.TimeoutExpired:
+                    rc = None
+                    e = dict(status="skipped_wall", reason="killed at %.0f s (20-min rule + set-up margin)"
+                             % (MAX_RUN_S + 900), courant=r["courant"], N=r["N"])
+                    wjson(ep, e)
+                if rc == 4:
+                    return 4
+                e = rjson(ep)
+                if e is None:
+                    say("rung %g: no end.json (rc %s): ladder stops for a retry" % (r["courant"], rc))
+                    return 3
+                if e.get("status") == "ok" and e.get("wall_s"):
+                    b_ = float(e["wall_s"]) / max(1, int(r["N"]))
+                    rate = (0.0, b_)
+        rows.append(dict(courant=r["courant"], N=r["N"], status=e.get("status"), reason=e.get("reason"),
+                         eps_T=e.get("eps_T"), budget_rejections=e.get("budget_rejections"),
+                         fallback_share=e.get("fallback_share"), passes_per_step=e.get("passes_per_step")))
+        if rung_failed(e):
+            stopped = "failed at Courant %g: %s" % (r["courant"], e.get("reason") or e.get("status"))
+            break
+    wjson(lad, dict(name=a.name, case=a.case, scheme=a.scheme, lin=a.lin, rules=a.rules, budget=a.budget, rungs=rows,
+                    stopped=stopped or "all rungs done", utc=time.strftime("%FT%TZ", time.gmtime())))
+    return 0
+
+
+# ================================================================================================ tests
+def test_pf(a):
+    res = PF.check_all()
+    wjson(os.path.join(a.out, "pf.json"), res)
+    return res["ok"], dict(pf_ok=res["ok"], pf_worst_rel_term_scale=res["worst_rel"], pf_literal_ok=res["literal_ok"],
+                           predictor_ok=res["predictor"]["ok"], herm31_pred_equals_locked=res["predictor"][
+                               "herm31_equals_locked"], herm62_exact=res["predictor"]["herm62_exact"]["ok"])
+
+
+def test_a4(a, members):
+    """A4 for each member on L_lock (RL): 10 accepted steps, recomputed outside the loop; bar 3e-10"""
+    out, ok = {}, True
+    for m in members:
+        d = os.path.join(a.out, "a4_%s" % m)
+        cmd = [PY, "-B", os.path.abspath(__file__), "rung", "--name", "A4_%s" % m, "--case", a.case, "--scheme", m,
+               "--lin", "Llock", "--rules", a.rules, "--budget", "19", "--courant", repr(a.courant), "--root", a.root,
+               "--out", d, "--a4", "--a4-only"]
+        rc = subprocess.run(cmd).returncode
+        e = rjson(os.path.join(d, "end_smoke.json")) or {}
+        rows = e.get("a4") or []
+        mx = max((x.get("Lnew_fd_G_over_1pu", float("inf")) for x in rows), default=None)
+        mxs = max((x.get("Lstop_fd_G_over_1pu", float("nan")) for x in rows), default=None)
+        mxe = max((x.get("Lnew_exact_G_over_1pu", float("nan")) for x in rows), default=None)
+        good = rc == 0 and len(rows) >= 10 and mx is not None and mx <= 3e-10
+        ok = ok and good
+        out[m] = dict(ok=good, rc=rc, n=len(rows), max_G_over_1pu_Lnew_fd=mx, max_Lstop_fd=mxs, max_Lnew_exact=mxe,
+                      status=e.get("status"), reason=e.get("reason"), fell_back=(e.get("counters") or {}).get("fell_back"))
+    return ok, out
+
+
+def test_frozen(a):
+    """G4 check: on one step the predictor u^P of L_frozen == the locked predictor, bit for bit.  (1) HERM(3,1) RL on the
+    rhem3 path: two schemes (lock, frozen) from u(0), march3 ramp start, first full step; u^P bytes compared.  (2) the
+    member path: one start, two LockMember (lock, frozen), predict() bytes compared."""
+    import numpy as np
+    import lk_ctx as LC
+    from integrators.scheme import march3
+    LC.enable_x64()
+    os.makedirs(a.out, exist_ok=True)
+    stage_inputs(a.out)
+    cx, info = make_case(a.case, a.root)
+    r = [x for x in stage3_rungs(a.case) if abs(x["courant"] - a.courant) < 1e-12][0]
+    h = float(r["dt"])
+    res = {}
+
+    class Stop(Exception):
+        pass
+    preds = {}
+    for lin in LINS:
+        sch, prob, chk = build_scheme(NS(out=a.out), cx, B_LOCK, frozen=(lin == "Lfrozen"))
+        install_pred_probe(sch)
+
+        def on_step(S, rec, u_prev):
+            raise Stop()
+        try:
+            march3.march(sch, cx.S.u, 0.0, h, r["t_f"], start="ramp1d", on_step=on_step)
+        except Stop:
+            pass
+        preds[lin] = (sch.s8_pred_probe[0] if sch.s8_pred_probe else None, getattr(sch, "s8_frozen", None))
+    p0, p1 = preds["Llock"][0], preds["Lfrozen"][0]
+    same = p0 is not None and p1 is not None and p0.tobytes() == p1.tobytes()
+    res["herm31_rhem3"] = dict(bitwise_equal=same, max_abs_diff=(float(np.max(np.abs(p0 - p1))) if p0 is not None and
+                                                                  p1 is not None else None), frozen_record=preds["Lfrozen"][1])
+    nm = a.members[0] if a.members else "HERM44"
+    sch, prob, chk = build_scheme(NS(out=a.out), cx, B_LOCK)
+    ml = LockMember(sch, nm, "RL", False)
+    states, _ = start_levels(NS(out=a.out), cx, h, ml.nlev)
+    hist = [ml.level(u, j * h) for j, u in enumerate(states)]
+    t = (ml.nlev - 1) * h
+    sch2, _p2, _c2 = build_scheme(NS(out=a.out), cx, B_LOCK)
+    mf = LockMember(sch2, nm, "RL", True)
+    u0, _, _ = ml.predict(hist, h, t)
+    u1, _, _ = mf.predict(hist, h, t)
+    b0, b1 = np.asarray(u0), np.asarray(u1)
+    res["member_%s" % nm] = dict(bitwise_equal=b0.tobytes() == b1.tobytes(), max_abs_diff=float(np.max(np.abs(b0 - b1))))
+    ok = all(v["bitwise_equal"] for v in res.values())
+    return ok, res
+
+
+def cmd_test(a):
+    need_on()
+    os.makedirs(a.out, exist_ok=True)
+    if os.path.isfile(os.path.join(a.out, "test.json")):
+        return 0
+    w0 = time.time()
+    if a.test == "pf":
+        ok, rec = test_pf(a)
+        ok4, rec4 = test_a4(a, a.members or list(NEW))
+        rec["a4"] = rec4
+        ok = ok and ok4
+    elif a.test == "a4":
+        ok, rec = test_a4(a, a.members or list(NEW))
+    elif a.test == "frozen":
+        ok, rec = test_frozen(a)
+    else:
+        raise SystemExit("s8_locked: unknown test %s" % a.test)
+    wjson(os.path.join(a.out, "test.json"), dict(test=a.test, ok=ok, rec=rec, wall_s=time.time() - w0,
+                                                 utc=time.strftime("%FT%TZ", time.gmtime())))
+    say("test %s: %s" % (a.test, "OK" if ok else "FAILED"))
+    return 0
+
+
+def cmd_st3_child(a):
+    """identity path: s8_stage3.child with nothing of this module installed (refused while S8_LOCKED is on)"""
+    if ENABLE:
+        raise SystemExit("s8_locked st3-child is the switches-off identity path (unset S8_LOCKED)")
+    return S3.main(["child", "--out", a.out, "--task", a.task])
+
+
+# ================================================================================================ task lists
+def ladder_name(block, case, scheme, lin, rules, tol):
+    return "%s_%s_%s_%s_%s_t%s" % (block, case, scheme, lin, rules, ("%g" % tol).replace("-", "m"))
+
+
+K_D = {"K1": 89.39, "K2": 17.88, "K3": 3.576, "K4": 17.88}      # t_f s0 / dx (s8_combo_grid.K_D; K4 on K2's rungs)
+S3R = (0.6, 0.45, 0.3165, 0.22, 0.158, 0.11, 0.079, 0.056, 0.04, 0.028)
+
+
+def ladder_est(case, scheme, rules):
+    nlev = levels_needed(scheme, rules) if scheme in MEMBERS else 1
+    tot = 0.0
+    for C in S3R:
+        N = int(math.ceil(K_D[case] / C - 1e-9))
+        if N < 20:
+            continue
+        e = est_run_s(scheme, rules, N, nlev)
+        if e <= MAX_RUN_S:
+            tot += e
+    return tot
+
+
+def grid(members=MEMBERS):
+    L = []
+    for case in ("K2", "K1", "K4", "K3"):
+        for s in members:
+            nn = 50 if s == "HERM31" else 60
+            for lin, blk in (("Lfrozen", "G4"), ("Llock", "G5")):
+                for r in RULES:
+                    if blk == "G5" and s == "HERM31" and r == "RL" and case != "K4":
+                        continue                    # = the arms job's set-up reuse arm (SPEC_3_rev2 3): not rerun
+                    L.append(dict(block=blk, case=case, scheme=s, lin=lin, rules=r, tol=TOL, nn=nn,
+                                  name=ladder_name(blk, case, s, lin, r, TOL), est=ladder_est(case, s, r)))
+    for s in ("SBDF4", "SBDF5", "AdamsPade5_i", "ARK4", "ARK5"):
+        L.append(dict(block="G6", case="K4", scheme=s, lin="Llock", rules="none", tol=0.0, nn=50,
+                      name=ladder_name("G6", "K4", s, "Llock", "none", 0.0),
+                      est=(0.0 if (s == "ARK5" and not G6_ARK5) else ladder_est("K4", s, "none"))))
+    return L
+
+
+def cmd_lists(a):
+    """tasks_50_gridH31G6.txt (G4 + G5 HERM(3,1), G6) and tasks_60_gridnew.txt (G4 + G5 new members incl. HERM(6,2)),
+    TASKLIST_FORMAT (combo 56cd04d0), code-provided lists of groups 50 / 60 (s8_combo_grid then does not generate them;
+    combo 700ffb90).  ROOT = the combo grid root 'grid' (cases/K4.json and ref/K4_h, ref/K4_h2 of gridprep live there)"""
+    G = grid()
+    hdr = ["#@ ROOT %s" % a.groot,
+           "#@ ENV S8_LOCKED=on S8_CHEAP=on S8_CHEAP_MAX_RUN_S=1200 S8_COMBO_GATES={ROOT}/tests"]
+    entry = REL + "s8_locked.py"
+    gates = ["test_lock_pf OUT=tests/lock_pf DONE=test.json PHASE=alone GATE=1 EST=2400 %s grid-test --test pf --case K2 "
+             "--courant 0.3165 --root {ROOT} --out {OUT}" % entry,
+             "test_lock_frozen OUT=tests/lock_frozen DONE=test.json PHASE=alone GATE=1 EST=600 %s grid-test --test frozen "
+             "--case K2 --courant 0.3165 --root {ROOT} --out {OUT}" % entry]
+    k4 = ["gridprep:case_K4", "gridprep:ref_K4_h", "gridprep:ref_K4_h2"]
+    files = {}
+    for nn, nm, title in ((50, "gridH31G6", "G4 + G5 HERM(3,1) and G6 (SPEC_3_rev2 4 item 6)"),
+                          (60, "gridnew", "G4 + G5 new members incl. HERM(6,2) (SPEC_3_rev2 4 item 7, SPEC_4)")):
+        lines = ["# SPEC_3_rev2 %s; entry s8_locked.py (branch section8-locked-members-20261229)" % title] + hdr
+        if nn == 50:
+            lines += gates
+        n, est = 0, 0.0
+        for x in G:
+            if x["nn"] != nn:
+                continue
+            aft = []
+            if x["lin"] == "Lfrozen":
+                aft.append("gridH31G6:test_lock_frozen")
+            if x["scheme"] in NEW:
+                aft.append("gridH31G6:test_lock_pf")
+            if x["case"] == "K4":
+                aft += k4
+            lines.append("%s OUT=ladders DONE=%s.json%s EST=%.0f %s grid-ladder --name %s --case %s --scheme %s --lin %s "
+                         "--rules %s --tol %s --budget 19 --rungs S3 --out {ROOT}"
+                         % (x["name"], x["name"], (" AFTER=" + ";".join(aft)) if aft else "", max(60.0, x["est"]), entry,
+                            x["name"], x["case"], x["scheme"], x["lin"], x["rules"], "%g" % x["tol"]))
+            n += 1
+            est += x["est"]
+        lines.insert(1, "# %d ladders, sum of EST %.1f h (alone-equivalent upper bound, combo cost model)" % (n, est / 3600))
+        files["tasks_%d_%s.txt" % (nn, nm)] = lines
+    os.makedirs(a.out, exist_ok=True)
+    for k, v in files.items():
+        with open(os.path.join(a.out, k), "w", newline="\n") as fh:
+            fh.write("\n".join(v) + "\n")
+    summ = {}
+    for x in G:
+        s = summ.setdefault(x["block"], dict(n=0, est_h=0.0))
+        s["n"] += 1
+        s["est_h"] += x["est"] / 3600.0
+    print(json.dumps(dict(files=sorted(files), blocks=summ), indent=1))
+    return 0
+
+
+# ================================================================================================ main
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=("grid-ladder", "rung", "grid-test", "st3-child", "lists"))
+    ap.add_argument("--name", default=None)
+    ap.add_argument("--case", default="K2", choices=CASES)
+    ap.add_argument("--scheme", default="HERM44")
+    ap.add_argument("--lin", default="Llock")
+    ap.add_argument("--rules", default="RL")
+    ap.add_argument("--tol", type=float, default=TOL)
+    ap.add_argument("--budget", type=int, default=B_LOCK)
+    ap.add_argument("--rungs", default="S3")
+    ap.add_argument("--courant", type=float, default=0.3165)
+    ap.add_argument("--root", default=None)
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--task", default=None)
+    ap.add_argument("--test", default=None)
+    ap.add_argument("--members", default=None)
+    ap.add_argument("--groot", default="grid")             # the combo grid root (relative to the combo ROOT)
+    ap.add_argument("--maxsteps", type=int, default=0)
+    ap.add_argument("--a4", action="store_true")
+    ap.add_argument("--a4-only", dest="a4_only", action="store_true")
+    a = ap.parse_args(argv)
+    if a.members:
+        a.members = [x for x in a.members.replace(";", ",").split(",") if x]
+    if a.cmd == "grid-ladder":
+        return cmd_ladder(a)
+    if a.cmd == "rung":
+        a.root = a.root or os.path.dirname(os.path.dirname(os.path.abspath(a.out)))
+        return cmd_rung(a)
+    if a.cmd == "grid-test":
+        a.root = a.root or os.path.dirname(os.path.dirname(os.path.abspath(a.out)))
+        return cmd_test(a)
+    if a.cmd == "st3-child":
+        return cmd_st3_child(a)
+    return cmd_lists(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
