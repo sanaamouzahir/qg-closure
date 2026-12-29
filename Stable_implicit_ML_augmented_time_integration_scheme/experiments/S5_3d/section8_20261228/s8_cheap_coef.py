@@ -103,11 +103,84 @@ def herm71():
                 eta_D={1: F(1, 5040), 0: F(1, 720)}, source="SPEC 2.1 / 2.2")
 
 
-MEMBERS = {"HERM31": herm31, "HERM33": herm33, "HERM44": herm44, "HERM71": herm71}
+def herm62():
+    """SPEC_4 section 2 (typed as given there)"""
+    return dict(name="HERM(6,2)", r=6, p=2, order=9, pade=(4, 5), P=list(P45), E=list(E45),
+                EW={1: _poly(F(2398441, 6048000), F(-3258869, 27216000), F(514091, 27216000), F(-5, 3024), F(1, 15120)),
+                    0: _poly(F(9852103, 18144000), F(1898083, 27216000), F(643, 75600), F(1, 3024)),
+                    -1: _poly(F(2309, 30240), F(-869, 120960), F(1, 2016)),
+                    -2: _poly(F(-2231, 108864), F(2, 945), F(-1, 6804)),
+                    -3: _poly(F(4001, 725760), F(-643, 1088640), F(1, 24192)),
+                    -4: _poly(F(-6241, 6048000), F(341, 3024000), F(-1, 126000)),
+                    -5: _poly(F(1279, 13608000), F(-283, 27216000), F(1, 1360800))},
+                EWd={1: _poly(F(-6031, 129600), F(2311, 226800), F(-181, 151200), F(1, 15120)),
+                     0: _poly(F(8563, 43200), F(-2669, 453600), F(17, 15120))},
+                chi=_poly(F(1579, 140), F(-829, 630), F(2, 21)),
+                eta_N={1: F(-79, 28800), 0: F(-77, 7200), -1: F(11, 1152), -2: F(1, 216), -3: F(-1, 1152),
+                       -4: F(1, 7200), -5: F(-1, 86400)},
+                eta_D={1: F(1, 1440), 0: F(1, 120), -1: F(1, 96)}, source="SPEC_4 2")
+
+
+MEMBERS = {"HERM31": herm31, "HERM33": herm33, "HERM44": herm44, "HERM71": herm71, "HERM62": herm62}
 
 # predictor 2.3 (data at s = 0, -1, -2; N^P at s = 1, dtN'^P = dt N'(1))
 PRED_N = {"N": {0: F(-18), -1: F(9), -2: F(10)}, "D": {0: F(9), -1: F(18), -2: F(3)}}
 PRED_D = {"N": {0: F(-57), -1: F(24), -2: F(33)}, "D": {0: F(24), -1: F(57), -2: F(10)}}
+
+
+def pred_part1(r):
+    """SPEC_3_rev2 2.2 rule set RL: Part I, Section 7.1 predictor of HERM(r, p): the polynomial P of degree <= r through the
+    values N at s = 1-r, ..., 0 and the derivative dt N' at s = 0 (r + 1 conditions, exact rationals); N^P = P(1),
+    dt N'^P = P'(1).  Returns {"N": {"N": {j: c}, "D": {0: c}}, "D": {...}} in the PRED_N / PRED_D layout."""
+    nodes = list(range(1 - r, 1))
+    n = r + 1
+    A = [[F(s) ** k for k in range(n)] for s in nodes] + [[F(k) * F(0) ** (k - 1) if k >= 1 else F(0) for k in range(n)]]
+    A[-1] = [F(1) if k == 1 else F(0) for k in range(n)]                # d/ds s^k at 0
+    inv = _inv_exact(A)                                                 # coefficients a = inv @ data
+    ev = [F(1)] * n                                                     # s^k at 1
+    dv = [F(k) for k in range(n)]                                       # k s^(k-1) at 1
+    cN = [sum(ev[k] * inv[k][i] for k in range(n)) for i in range(n)]
+    cD = [sum(dv[k] * inv[k][i] for k in range(n)) for i in range(n)]
+    return {"N": {"N": {j: cN[i] for i, j in enumerate(nodes)}, "D": {0: cN[-1]}},
+            "D": {"N": {j: cD[i] for i, j in enumerate(nodes)}, "D": {0: cD[-1]}}}
+
+
+def _inv_exact(A):
+    n = len(A)
+    M = [list(row) + [F(int(i == j)) for j in range(n)] for i, row in enumerate(A)]
+    for c in range(n):
+        piv = next(i for i in range(c, n) if M[i][c] != 0)
+        M[c], M[piv] = M[piv], M[c]
+        pv = M[c][c]
+        M[c] = [x / pv for x in M[c]]
+        for i in range(n):
+            if i != c and M[i][c] != 0:
+                f = M[i][c]
+                M[i] = [x - f * y for x, y in zip(M[i], M[c])]
+    return [row[n:] for row in M]
+
+
+def check_pred_part1():
+    """HERM(3,1): (-1/2, 3, -3/2, 3) on (N_(n-2), N_(n-1), N_n, dt N'_n) and (-5/4, 7, -23/4, 11/2); plus exactness on
+    polynomials of degree <= r for every member's r"""
+    p = pred_part1(3)
+    got = ([p["N"]["N"][j] for j in (-2, -1, 0)] + [p["N"]["D"][0]], [p["D"]["N"][j] for j in (-2, -1, 0)] + [p["D"]["D"][0]])
+    want = ([F(-1, 2), F(3), F(-3, 2), F(3)], [F(-5, 4), F(7), F(-23, 4), F(11, 2)])
+    ok = got == want
+    ex = {}
+    for r in (3, 4, 7):
+        q = pred_part1(r)
+        e_ok = True
+        for k in range(r + 1):
+            g = lambda s: F(s) ** k                                     # noqa: E731
+            dg = (lambda s: F(k) * F(s) ** (k - 1)) if k else (lambda s: F(0))
+            vN = sum(c * g(j) for j, c in q["N"]["N"].items()) + q["N"]["D"][0] * dg(0)
+            vD = sum(c * g(j) for j, c in q["D"]["N"].items()) + q["D"]["D"][0] * dg(0)
+            e_ok = e_ok and vN == g(1) and vD == dg(1)
+        ex[r] = e_ok
+    return dict(ok=ok and all(ex.values()), herm31=dict(got=[[str(x) for x in v] for v in got]), exact=ex,
+                coeffs={r: {k: {kk: {str(j): str(c) for j, c in vv.items()} for kk, vv in v.items()}
+                            for k, v in pred_part1(r).items()} for r in (3, 4, 7)})
 
 
 def levels_needed(m):

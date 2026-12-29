@@ -54,3 +54,32 @@ if __name__ == "__main__":
     for f in (test_t2, test_levels, test_switch_off, test_tasks_order):
         f()
         print("ok", f.__name__)
+
+
+class _Slow:
+    """an array leaf whose computation finishes only when waited on (stands in for an asynchronous device array)"""
+    def __init__(self, s):
+        self.s, self.done = s, False
+
+    def block_until_ready(self):
+        import time
+        time.sleep(self.s)
+        self.done = True
+        return self
+
+
+def test_timeit_waits_on_tuple_and_refuses_host_values():
+    """INCIDENT 29 Dec (lev_blk): the price timer must wait on EVERY array leaf of a tuple result, and must refuse a
+    result with no leaf to wait on (it would be timed at dispatch)"""
+    import s8_cheap as SC
+    a, b = _Slow(0.05), _Slow(0.03)
+    t = SC._timeit(lambda: (a, (b, 1.0)), 1)
+    assert a.done and b.done, "timer did not wait on every leaf of a tuple result"
+    assert t >= 0.08 * 0.95, t
+    import pytest
+    assert SC._timeit(lambda: 1.0, 1) >= 0.0                 # host numbers are synchronous: accepted
+    assert SC._timeit(lambda: (True, [2.0]), 1) >= 0.0
+    with pytest.raises(TypeError):                           # nothing to wait on
+        SC._timeit(lambda: None, 1)
+    with pytest.raises(TypeError):                           # an opaque object (e.g. an operator holding arrays)
+        SC._timeit(lambda: (a, object()), 1)
