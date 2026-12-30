@@ -1,0 +1,9 @@
+# G7 gates (group 66; 30 Dec: the laptop gate queue g7c/q3.sh moved into the combined job): partial fractions + L_lambda0 shifted solves, A4, the L_ref A3 identity pair, the locked identity pair, HERM(3,1)/RL pre OFF bit-identical to 9d3b20cd; every G7 ladder (group 65) comes AFTER all of them
+# 5 gates, sum of EST 2.00 h (alone-equivalent upper bound; pf / a4 as in the G7 list; pairs: production-size Stage 3 / s8_cheap runs of 14 - 90 steps x 2 - 4 operands at <= 1 s / step + stage + compile)
+#@ ROOT grid
+#@ ENV S8_LOCKED=on S8_CHEAP=on S8_CHEAP_MAX_RUN_S=1200 S8_COMBO_GATES={ROOT}/tests
+test_g7_pf OUT=tests/g7_pf DONE=test.json PHASE=alone GATE=1 EST=1200 experiments/S5_3d/section8_20261228/s8_locked.py grid-test --test g7_pf --points K2:0.028,K2:0.6 --root {ROOT} --out {OUT}
+test_g7_a4 OUT=tests/g7_a4 DONE=test.json PHASE=alone GATE=1 EST=2400 experiments/S5_3d/section8_20261228/s8_locked.py grid-test --test g7_a4 --points K2:0.028,K2:0.6:3:1:opt,K1:0.3165:6:1:opt --root {ROOT} --out {OUT}
+test_g7_lref_a3 OUT=tests/g7_lref_a3 DONE=test.json GATE=1 EST=1800 experiments/S5_3d/section8_20261228/s8_g7gates.py pair --kind lref_a3 --out {OUT}
+test_g7_locked_pair OUT=tests/g7_locked_pair DONE=test.json GATE=1 EST=900 experiments/S5_3d/section8_20261228/s8_g7gates.py pair --kind locked_pair --out {OUT}
+test_g7_h31_preoff OUT=tests/g7_h31_preoff DONE=test.json GATE=1 EST=900 experiments/S5_3d/section8_20261228/s8_g7gates.py pair --kind h31_preoff --out {OUT} --before-tree /home/sanaamz/s5_trees/9d3b20cd/Stable_implicit_ML_augmented_time_integration_scheme --before-sha 9d3b20cddc0ba6a44133919ab834aa457c3e0b33

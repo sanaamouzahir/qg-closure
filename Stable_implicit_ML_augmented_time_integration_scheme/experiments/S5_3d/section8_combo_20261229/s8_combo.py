@@ -200,13 +200,14 @@ def cmd_budget(a):
 def list_files(root):
     """ROOT/tasks lists + the code folder's lists.  A code-folder list of a grid group (NN 15 - 69: 65 = G7) is read only when its
     group is switched on in ROOT/GRID_ON (group 15 with any grid group), so GRID_ON is the one switch for the grid and a
-    segment that sees the new tree but no GRID_ON yet runs without the grid."""
+    segment that sees the new tree but no GRID_ON yet runs without the grid.  30 Dec: group 66 (the G7 gates) also comes
+    with 65 -- every 65 ladder is AFTER the 66 gates, and an AFTER to an unloaded list would stop the segment."""
     import s8_combo_grid as GR
     on = GR.grid_on(root)
     here = []
     for p in glob.glob(os.path.join(HERE, "tasks", "tasks_[0-9][0-9]_*.txt")):
         nn = int(os.path.basename(p)[6:8])
-        if 15 <= nn <= 69 and not (nn in on or (nn == 15 and on)):
+        if 15 <= nn <= 69 and not (nn in on or (nn == 15 and on) or (nn == 66 and 65 in on)):
             continue
         here.append(p)
     fs = glob.glob(os.path.join(root, "tasks", "tasks_[0-9][0-9]_*.txt")) + here

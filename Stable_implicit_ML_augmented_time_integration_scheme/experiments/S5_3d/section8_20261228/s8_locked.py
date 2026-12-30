@@ -52,7 +52,7 @@ Commands (python -B s8_locked.py <cmd>):
   rung   (one rung; called by grid-ladder in a child process)
   grid-test --test pf|frozen|frozen_member|a4|g7_pf|g7_a4 --out DIR [--members ...] [--case K2] [--courant C]
   st3-child --out OUT --task T                    (switches off: s8_stage3.child, nothing else)
-  lists  --groot GROOT --out DIR                  (the task-list files of G4, G5, G6; G7 = group 65)"""
+  lists  --groot GROOT --out DIR                  (the task-list files of G4, G5, G6; G7 = group 65, its gates 66)"""
 import argparse
 import json
 import math
@@ -1032,6 +1032,14 @@ def test_a4(a, members, lin="Llock", case=None, courant=None, tag="", maxsteps=0
 G7_SOLVE_BAR = 1e-8          # shifted-solve true residual and E^-1 (partial fractions vs product of factors), relative
 
 
+def apply_split(apply, y, jnp):
+    """L y for complex y by a REAL linear operator L: L Re y + i L Im y (exact).  The locked JH.L3D.apply is a jax.jvp
+    with a real primal and refuses a complex tangent (TypeError; the G7 pf gate crashed on it, laptop 30 Dec 17:05 UTC)"""
+    if not jnp.iscomplexobj(y):
+        return apply(y)
+    return apply(jnp.real(y)) + 1j * apply(jnp.imag(y))
+
+
 def test_l0_solves(a, members, case=None, courant=None):
     """G7 gate, shifted solves on L_lambda0 (the locked JH.L3D at u(0) of the case, the rung's dt): for every member,
     (1) each pole's solve (I - g dt L) y = b (real g; complex g with complex data): true residual / |b|; (2) E(dt L)^-1 v by
@@ -1055,7 +1063,7 @@ def test_l0_solves(a, members, case=None, courant=None):
 
     def solve(g, b):
         y, _ = L.solve(g, b, h)
-        res = (y - complex(g) * h * L.apply(y) if isinstance(g, complex) else y - g * h * L.apply(y)) - b
+        res = (y - complex(g) * h * apply_split(L.apply, y, jnp) if isinstance(g, complex) else y - g * h * L.apply(y)) - b
         return y, nrm(res) / max(nrm(b), 1e-300)
 
     def product(Ecoef, pl, b):
@@ -1564,28 +1572,64 @@ G7_POINTS_PF = "K2:0.028,K2:0.6"
 G7_POINTS_A4 = "K2:0.028,K2:0.6:3:1:opt,K1:0.3165:6:1:opt"
 
 
+# 30 Dec (Sanaa: the laptop tests move to the cluster): the G7 gates are group 66 (campaign g7gates, tasks_66_g7gates.txt),
+# loaded whenever 65 is on (s8_combo.list_files); every group-65 ladder comes AFTER all of them (a failed / given-up gate
+# skips the ladders, listed in done/pool_*.json).  pf + a4 = the laptop q3.sh gates (were the two in-list gates of 65);
+# the three pairs = the laptop iv_run.sh / ident.sh / h31id.sh, run by s8_g7gates.py on the deployed tree
+G7_CAMP = "g7gates"
+G7_GATE_LINES = (   # name, OUT, PHASE, EST (s), entry, args
+    ("test_g7_pf", "tests/g7_pf", "alone", 1200, "s8_locked.py",
+     "grid-test --test g7_pf --points %s --root {ROOT} --out {OUT}" % G7_POINTS_PF),
+    ("test_g7_a4", "tests/g7_a4", "alone", 2400, "s8_locked.py",
+     "grid-test --test g7_a4 --points %s --root {ROOT} --out {OUT}" % G7_POINTS_A4),
+    ("test_g7_lref_a3", "tests/g7_lref_a3", "pool", 1800, "s8_g7gates.py", "pair --kind lref_a3 --out {OUT}"),
+    ("test_g7_locked_pair", "tests/g7_locked_pair", "pool", 900, "s8_g7gates.py", "pair --kind locked_pair --out {OUT}"),
+    ("test_g7_h31_preoff", "tests/g7_h31_preoff", "pool", 900, "s8_g7gates.py",
+     "pair --kind h31_preoff --out {OUT} --before-tree {BEFORE} --before-sha {BEFORE_SHA}"),
+)
+G7_GATES = tuple("%s:%s" % (G7_CAMP, x[0]) for x in G7_GATE_LINES)
+# the 'before' operand of the pre-OFF check: the deployed tree of 9d3b20cd (the preflight fix; job 35296809's tree, no
+# pre branch).  Path on ORCD: $HOME/s5_trees/<sha8> (the deploy convention of submit_s8_combo.sh); s8_g7gates checks
+# its COMMIT.txt and refuses (gate FAILED, recorded) when it is not that commit
+H31_BEFORE_SHA = "9d3b20cddc0ba6a44133919ab834aa457c3e0b33"
+H31_BEFORE_TREE = "/home/sanaamz/s5_trees/9d3b20cd/Stable_implicit_ML_augmented_time_integration_scheme"
+
+
+def g7_gate_list(groot):
+    """group 66 (tasks_66_g7gates.txt): the five G7 gates, GATE=1, results in {ROOT}/tests/<gate>/test.json"""
+    lines = ["# G7 gates (group 66; 30 Dec: the laptop gate queue g7c/q3.sh moved into the combined job): partial fractions + "
+             "L_lambda0 shifted solves, A4, the L_ref A3 identity pair, the locked identity pair, HERM(3,1)/RL pre OFF "
+             "bit-identical to %s; every G7 ladder (group 65) comes AFTER all of them" % H31_BEFORE_SHA[:8],
+             "# 5 gates, sum of EST %.2f h (alone-equivalent upper bound; pf / a4 as in the G7 list; pairs: production-size "
+             "Stage 3 / s8_cheap runs of 14 - 90 steps x 2 - 4 operands at <= 1 s / step + stage + compile)"
+             % (sum(x[3] for x in G7_GATE_LINES) / 3600.0),
+             "#@ ROOT %s" % groot,
+             "#@ ENV S8_LOCKED=on S8_CHEAP=on S8_CHEAP_MAX_RUN_S=1200 S8_COMBO_GATES={ROOT}/tests"]
+    for name, out, phase, est, ent, args in G7_GATE_LINES:
+        lines.append("%s OUT=%s DONE=test.json%s GATE=1 EST=%d %s%s %s"
+                     % (name, out, " PHASE=alone" if phase == "alone" else "", est, REL, ent,
+                        args.replace("{BEFORE_SHA}", H31_BEFORE_SHA).replace("{BEFORE}", H31_BEFORE_TREE)))
+    return lines
+
+
 def g7_list(groot):
     entry = REL + "s8_locked.py"
     lines = ["# SPEC_8 1 block G7: HERM(3,3) (4,4) (6,2) (7,1) on L_lambda0 (conduction only, formed at the iterate, re-formed "
              "every pass; viscosity in the remainder), RL / R1 / R2, K1 - K3; entry s8_locked.py (branch "
-             "section8-g7-20261229)",
+             "section8-g7-20261229); its gates are group 66 (tasks_66_g7gates.txt, loaded with this list)",
              "#@ ROOT %s" % groot,
-             "#@ ENV S8_LOCKED=on S8_CHEAP=on S8_CHEAP_MAX_RUN_S=1200 S8_COMBO_GATES={ROOT}/tests",
-             "test_g7_pf OUT=tests/g7_pf DONE=test.json PHASE=alone GATE=1 EST=1200 %s grid-test --test g7_pf --points %s "
-             "--root {ROOT} --out {OUT}" % (entry, G7_POINTS_PF),
-             "test_g7_a4 OUT=tests/g7_a4 DONE=test.json PHASE=alone GATE=1 EST=2400 %s grid-test --test g7_a4 --points %s "
-             "--root {ROOT} --out {OUT}" % (entry, G7_POINTS_A4)]
+             "#@ ENV S8_LOCKED=on S8_CHEAP=on S8_CHEAP_MAX_RUN_S=1200 S8_COMBO_GATES={ROOT}/tests"]
     n, est = 0, 0.0
     for x in grid_g7():
-        aft = ["gridG7:%s" % g for g in G7_GATES]
+        aft = list(G7_GATES)
         lines.append("%s OUT=ladders DONE=%s.json AFTER=%s EST=%.0f %s grid-ladder --name %s --case %s --scheme %s --lin %s "
                      "--rules %s --tol %s --budget 19 --rungs S3 --out {ROOT}"
                      % (x["name"], x["name"], ";".join(aft), max(60.0, x["est"]), entry, x["name"], x["case"], x["scheme"],
                         x["lin"], x["rules"], "%g" % x["tol"]))
         n += 1
         est += x["est"]
-    lines.insert(1, "# %d ladders, sum of EST %.1f h + gates %.2f h (alone-equivalent upper bound, combo cost model; L_lambda0 "
-                    "member rate ASSUMED 2.5 s / step)" % (n, est / 3600, 3600 / 3600.0))
+    lines.insert(1, "# %d ladders, sum of EST %.1f h (alone-equivalent upper bound, combo cost model; L_lambda0 member rate "
+                    "ASSUMED 2.5 s / step); gates: group 66" % (n, est / 3600))
     return lines
 
 
@@ -1633,6 +1677,7 @@ def cmd_lists(a):
         lines.insert(1, "# %d ladders, sum of EST %.1f h (alone-equivalent upper bound, combo cost model)" % (n, est / 3600))
         files["tasks_%d_%s.txt" % (nn, nm)] = lines
     files["tasks_65_gridG7.txt"] = g7_list(a.groot)
+    files["tasks_66_g7gates.txt"] = g7_gate_list(a.groot)
     os.makedirs(a.out, exist_ok=True)
     for k, v in files.items():
         with open(os.path.join(a.out, k), "w", newline="\n") as fh:

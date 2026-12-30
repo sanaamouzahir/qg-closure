@@ -123,6 +123,11 @@ K2_B1 OUT=ladders DONE=K2_B1.json AFTER=A4_B1 EST=3000 experiments/S5_3d/section
 - `ROOT/GRID_ON`: the SPEC_3_rev2 grid groups switched on, e.g. `20 30` (15 gridprep comes with any group). Main adds a
   group only after its code is merged on the combo branch, its gates pass, the bit-identity tests pass on the merged tree
   and the tree is deployed. Each segment re-reads it; existing list files are never rewritten.
+  30 Dec (the laptop tests move to the cluster): group 66 = the G7 gates (`tasks_66_g7gates.txt`: partial fractions +
+  L_lambda0 solves, A4, the L_ref A3 identity pair, the locked identity pair, HERM(3,1)/RL pre OFF bit-identical to
+  9d3b20cd; s8_locked.py grid-test + s8_g7gates.py pair), loaded with 65 or on its own; every group-65 ladder is AFTER all
+  five (a failed or given-up gate skips them, listed). Group 67 = the q measurement (`tasks_67_qfix.txt`, s8_qfix.py;
+  ROOT `qfix`), independent. 65 / 66 / 67 are OFF until listed here.
 - `ROOT/EXPECT_MORE`: present = code still pending. When no task is left, the segment writes interim tables and ends
   WITHOUT requeue (no idle segments); main resubmits `--resume` after the next deploy. Main removes the file when the
   grid is complete; the next segment with no task left then runs the end price set and the final post.

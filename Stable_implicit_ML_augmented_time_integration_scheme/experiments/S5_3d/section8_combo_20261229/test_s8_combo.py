@@ -296,8 +296,8 @@ def test_g7_lists_recost_work():
         wl(td)
         g7 = [t for t in SC.load_all(td) if t["nn"] == 65]
         lad = [t for t in g7 if "grid-ladder" in t["args"]]
-        assert len(lad) == 36 and len(g7) == 38, (len(lad), len(g7))
-        assert all(set(t["after"]) >= {"gridG7:test_g7_pf", "gridG7:test_g7_a4"} for t in lad)
+        assert len(lad) == 36 and len(g7) == 36, (len(lad), len(g7))       # 30 Dec: the gates are group 66
+        assert all(set(t["after"]) >= {"g7gates:test_g7_pf", "g7gates:test_g7_a4"} for t in lad)
         assert all(t["args"][t["args"].index("--lin") + 1] == "Llock_l0" for t in lad)
     with tempfile.TemporaryDirectory() as td:
         og = os.path.join(td, "grid")
@@ -351,6 +351,105 @@ def test_g7_lists_recost_work():
         assert abs(float(h["C"]) - 20.0) < 1e-12 and abs(float(h["ratio_same_lin"]) - 2.0) < 1e-12, h
     print("ok test_g7_lists_recost_work (group 65 gated by GRID_ON, Llock_l0 re-priced on the Stage 3 L_lambda0 set, "
           "beside the Stage 3 L_lambda0 comparators)")
+
+
+G66 = ("g7gates:test_g7_pf", "g7gates:test_g7_a4", "g7gates:test_g7_lref_a3", "g7gates:test_g7_locked_pair",
+       "g7gates:test_g7_h31_preoff")
+
+
+def test_orcdtests_groups():
+    """30 Dec (laptop tests -> cluster): groups 66 (G7 gates) and 67 (q measurement).  (1) the real code lists: OFF by
+    default and with the current GRID_ON (15 20 30 40 50 60); 66 loads with 65 (else the 65 AFTERs would stop the
+    segment) or alone; every 65 ladder is AFTER all five 66 gates; 67 loads only when listed and has no AFTER on 65 / 66
+    (K4 points after gridprep:case_K4 only); the committed 67 list = the generator; (2) the driver on a fake entry with the
+    real dependency structure: one failed 66 gate -> every 65 ladder dep-skipped (recorded), 67 runs; a 66 gate that
+    crashes twice -> given up -> ladders skipped; all gates ok -> the ladders run"""
+    sys.path.insert(0, HERE)
+    import s8_combo as SC
+    import s8_combo_grid as GR
+    import s8_qfix as Q
+    wl = lambda td: GR.write_lists(td, os.path.join(td, "grid"), os.path.join(td, "phaseB"))    # noqa: E731
+
+    def load(on):
+        with tempfile.TemporaryDirectory() as td:
+            if on is not None:
+                with open(os.path.join(td, "GRID_ON"), "w") as fh:
+                    fh.write(on + "\n")
+            wl(td)
+            return SC.load_all(td)
+    for on in (None, "15 20 30 40 50 60"):
+        assert not [t for t in load(on) if t["nn"] in (65, 66, 67)], on          # default: 65 / 66 / 67 OFF
+    ts = load("15 20 30 40 50 60 66")
+    assert sorted(t["id"] for t in ts if t["nn"] == 66) == sorted(G66) and not [t for t in ts if t["nn"] in (65, 67)]
+    ts = load("15 20 30 40 50 60 65")
+    by = {t["id"]: t for t in ts}
+    assert all(g in by and by[g]["gate"] and by[g]["done_rel"] == ["test.json"] for g in G66)
+    lad = [t for t in ts if t["nn"] == 65]
+    assert len(lad) == 36 and all(set(t["after"]) == set(G66) for t in lad)
+    assert not [t for t in ts if t["nn"] == 67]
+    assert {by[g]["phase"] for g in G66} == {"alone", "pool"}
+    h = by["g7gates:test_g7_h31_preoff"]
+    assert h["args"][h["args"].index("--before-tree") + 1].endswith("s5_trees/9d3b20cd/"
+                                                                     "Stable_implicit_ML_augmented_time_integration_scheme")
+    assert all(by[g]["croot"].endswith(os.sep + "grid") or by[g]["croot"].endswith("/grid") for g in G66)
+    ts = load("15 20 30 40 50 60 67")
+    q = [t for t in ts if t["nn"] == 67]
+    ids = set(t["id"] for t in ts)
+    assert len(q) == 38 and not [t for t in ts if t["nn"] in (65, 66)]
+    assert all(not t["gate"] and set(t["after"]) <= {"gridprep:case_K4"} and set(t["after"]) <= ids for t in q)
+    assert all(("--case K4" in " ".join(t["args"])) == bool(t["after"]) for t in q)
+    names = [t["name"] for t in q]
+    assert sum(n.startswith("qfix_K4_") for n in names) == 2 and sum(n.startswith("qfix_K3_") for n in names) == 16
+    assert sum(n.startswith("qfix_K1_") for n in names) == 16 and sum(n.startswith("qfix_KH_") for n in names) == 3
+    assert names.count("qfix_overlap_K4_LD_HERM31_C0.61") == 1 and "qfix_K4_LD_HERM62_C1.02" in names
+    assert "qfix_K4_Lref_HERM31_C1.28" in names and len(Q.LAPTOP_DONE) == 14
+    assert not [n for n in names if n[len("qfix_"):] in Q.LAPTOP_DONE]        # the 14 laptop points are not redone
+    kh = [t for t in q if "KH" in t["name"]]
+    assert all("--kh-n" in t["args"] and t["args"][t["args"].index("--kh-n") + 1] == "256" for t in kh)
+    assert sorted(float(t["args"][t["args"].index("--courant") + 1]) for t in kh) == [0.47, 0.61, 0.70]
+    assert all(t["croot"].endswith("qfix") for t in q)
+    with open(os.path.join(HERE, "tasks", "tasks_67_qfix.txt")) as fh:
+        assert fh.read() == "\n".join(Q.orcd_list()) + "\n"                  # the committed list = the generator
+    assert abs(Q.orcd_est("K4", "LD", "HERM31", 0.47) - (90 + 0.32 * (20 + 121))) < 1e-9     # N = 39
+    # (2) the dependency rule on the driver, fake entry, the real structure (5 gates -> ladders; qfix independent)
+    for case in ("one_gate_fails", "gate_crashes", "all_ok"):
+        with tempfile.TemporaryDirectory() as td:
+            code, root = os.path.join(td, "code"), os.path.join(td, "root")
+            os.makedirs(code)
+            os.makedirs(os.path.join(root, "tasks"))
+            with open(os.path.join(code, "fake.py"), "w") as fh:
+                fh.write(FAKE)
+            g = ["#@ ROOT grid"]
+            for gid in G66:
+                n = gid.split(":")[1]
+                cmd = "ok --out {OUT} --file test.json"
+                if n == "test_g7_locked_pair" and case == "one_gate_fails":
+                    cmd = "gatefail --out {OUT}"
+                if n == "test_g7_h31_preoff" and case == "gate_crashes":
+                    cmd = "crash --out {OUT}"
+                g.append("%s OUT=tests/%s DONE=test.json GATE=1 EST=1 fake.py %s" % (n, n, cmd))
+            lad = ["#@ ROOT grid"] + ["L%d OUT=ladders DONE=L%d.json AFTER=%s EST=1 fake.py ok --out {ROOT}/ladders --file "
+                                      "L%d.json" % (i, i, ";".join(G66), i) for i in range(3)]
+            qf = ["#@ ROOT qfix", "q1 OUT=q1 DONE=qfix.json EST=1 fake.py ok --out {OUT} --file qfix.json"]
+            for nm, L in (("tasks_65_gridG7.txt", lad), ("tasks_66_g7gates.txt", g), ("tasks_67_qfix.txt", qf)):
+                with open(os.path.join(root, "tasks", nm), "w") as fh:
+                    fh.write("\n".join(L) + "\n")
+            for _ in range(3):
+                r = run(root, code, "pool", "--width", "3")
+            d = [json.load(open(os.path.join(root, "done", f))) for f in sorted(os.listdir(os.path.join(root, "done")))
+                 if f.startswith("pool_")][-1]
+            lads = [os.path.isfile(os.path.join(root, "grid", "ladders", "L%d.json" % i)) for i in range(3)]
+            assert os.path.isfile(os.path.join(root, "qfix", "q1", "qfix.json")), case          # 67 independent
+            if case == "all_ok":
+                assert all(lads) and not d["dep_skipped"] and r.returncode == 0, (case, d)
+            else:
+                assert not any(lads), (case, lads)
+                assert set(d["dep_skipped"]) == {"gridG7:L%d" % i for i in range(3)}, (case, d)
+                bad = "g7gates:test_g7_locked_pair" if case == "one_gate_fails" else "g7gates:test_g7_h31_preoff"
+                assert all(bad in v for v in d["dep_skipped"].values()), d
+                assert d["given_up"] == ([bad] if case == "gate_crashes" else []), d
+    print("ok test_orcdtests_groups (65 / 66 / 67 OFF by default; 66 with 65; every G7 ladder AFTER the 5 gates; a failed "
+          "or given-up gate skips the ladders; 67 (38 points) independent; committed lists = generators)")
 
 
 def test_preflight():
@@ -641,6 +740,7 @@ if __name__ == "__main__":
     test_budget_grid()
     test_grid_lists()
     test_g7_lists_recost_work()
+    test_orcdtests_groups()
     test_preflight()
     test_preflight_deployed_artifact()
     print("test_s8_combo: all ok")

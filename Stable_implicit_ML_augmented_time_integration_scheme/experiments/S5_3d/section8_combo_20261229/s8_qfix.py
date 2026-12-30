@@ -8,6 +8,7 @@ runners are imported, never edited) and OFF by default: every command refuses un
                                [--kh-tf 8] [--kh-snap STATE_AT_TF2.npy]
     python -B s8_qfix.py lists --work ROOT/work/work_herm.csv --out FILE      (task lines, 3 Courant numbers per cell)
     python -B s8_qfix.py collect --root DIR --csv FILE
+    python -B s8_qfix.py orcd-list --out tasks/tasks_67_qfix.txt              (group 67 of the combo job, 30 Dec)
 
 HOW (one point)
   1. The member's normal run at that Courant (the lane's own run_member: Lref / LD by s8_cheap.HermRP, Llock / Lfrozen by
@@ -508,9 +509,90 @@ def cmd_collect(a):
     return 0
 
 
+# ------------------------------------------------------------------------------------------------ ORCD list (group 67)
+# 30 Dec (Sanaa: the laptop tests move to the cluster): the rest of the laptop q queue (scratchpad qf3/list.txt, 48
+# points; the 14 K4 L_D points with a laptop qfix.json stay laptop records) + KH-2D conduction only at the PRODUCTION
+# 256 grid (ORCD has the memory; no reduced grid), as ONE combo list, group 67 (tasks_67_qfix.txt), not a gate.
+# L_D Courant numbers = 0.75 / 0.97 / 1.12 x each member's d = 2 boundary (MEMBER_COURANT_LIMITS 0.627 / 0.903 / 0.990 /
+# 0.724 / 0.912), as on the laptop; L_ref: HERM(3,1) at 1.28 per case.  KH: HERM(3,1) on L_cond at the same 0.75 / 0.97
+# / 1.12 x the KH-2D boundary 0.625 (coded acoustic symbol).  One overlap point (K4 L_D HERM(3,1) 0.61, done on the
+# laptop) is rerun on the card: the laptop-vs-card consistency check of the 14 kept laptop points (L003).
+ORCD_LD = {"HERM31": (0.47, 0.61, 0.70), "HERM33": (0.68, 0.88, 1.01), "HERM44": (0.74, 0.96, 1.11),
+           "HERM71": (0.54, 0.70, 0.81), "HERM62": (0.68, 0.88, 1.02)}
+ORCD_LREF = 1.28
+ORCD_KH = (0.47, 0.61, 0.70)
+KH_BOUNDARY = 0.625
+LAPTOP_DONE = tuple("K4_LD_%s_C%.2f" % (m, c) for m, cs in sorted(ORCD_LD.items()) for c in cs
+                    if not (m == "HERM62" and abs(c - 1.02) < 1e-12))          # the 14 laptop K4 points (qf3/root)
+OVERLAP = ("K4", "LD", "HERM31", 0.61)
+K_D = {"K1": 89.39, "K2": 17.88, "K3": 3.576, "K4": 17.88}           # = s8_combo_grid.K_D
+FFT_COST = {"HERM31": (90.0, 0.32), "HERM33": (45.0, 0.45), "HERM44": (45.0, 0.45), "HERM71": (50.0, 0.55),
+            "HERM62": (50.0, 0.5)}                                     # = s8_combo_grid.FFT_COST (alone wall a + b N)
+KH_EST_S = 1800.0          # ASSUMED: the SSP-RK3 march to t_f/2 = 4 at 256^2 is not measured on the card
+
+
+def orcd_points():
+    """(name, case, lin, member, courant, overlap) of group 67, in run order K4 (rest), K3, K1, KH"""
+    out = []
+    for case in ("K4", "K3", "K1"):
+        for m in MEMBERS:
+            for c in ORCD_LD[m]:
+                key = "%s_LD_%s_C%.2f" % (case, m, c)
+                ov = (case, "LD", m, c) == OVERLAP
+                if key in LAPTOP_DONE and not ov:
+                    continue
+                out.append((("qfix_overlap_" if ov else "qfix_") + key, case, "LD", m, c, ov))
+        out.append(("qfix_%s_Lref_HERM31_C%.2f" % (case, ORCD_LREF), case, "Lref", "HERM31", ORCD_LREF, False))
+    for c in ORCD_KH:
+        out.append(("qfix_KH_Lcond_HERM31_C%.2f_n256" % c, "KH", "Lcond", "HERM31", c, False))
+    return out
+
+
+def orcd_est(case, lin, member, c):
+    """alone wall upper bound (s), the combo cost model (s8_combo_grid.FFT_COST: a + b N): the run to t_f/2 (N/2 steps)
+    + the 121 map applications of the measurement counted as one step each (upper bound: a map = one pass <= one step).
+    Check: K4 HERM(3,1) 0.47 -> 135 s; laptop CPU measured 149 s (the cost model's '64^2 laptop CPU ~ L40S')"""
+    if case == "KH":
+        return KH_EST_S
+    a, b = FFT_COST[member]
+    N = int(math.ceil(K_D[case] / c - 1e-9))
+    return a + b * (int(math.ceil(N / 2.0)) + 2 * NPASS + 1)
+
+
+def orcd_list():
+    entry = "experiments/S5_3d/section8_combo_20261229/s8_qfix.py"
+    pts = orcd_points()
+    tot = sum(orcd_est(p[1], p[2], p[3], p[4]) for p in pts)
+    lines = ["# q measurement (SPEC_5 2, s8_qfix.py with the plateau rule of 7dc0300a), group 67: the rest of the laptop q queue "
+             "(K4 rest, K3, K1) + KH-2D conduction only at the production 256 grid (compare with the KH-2D boundary %g); "
+             "independent of every other group (no gate, no dependant)" % KH_BOUNDARY,
+             "# %d points (%d overlap with the laptop), sum of EST %.2f h (alone upper bound: combo cost model FFT_COST a + b "
+             "(N/2 + 121); KH %d s each ASSUMED)" % (len(pts), sum(1 for p in pts if p[5]), tot / 3600.0, KH_EST_S),
+             "#@ ROOT qfix",
+             "#@ ENV S8_QFIX=on S8_LOCKED=on S8_CHEAP=on S8_CHEAP_PRICES={ROOT}/../grid/prices/prices"]
+    for nm, case, lin, m, c, ov in pts:
+        est = orcd_est(case, lin, m, c)
+        if case == "KH":
+            lines.append("%s OUT=%s DONE=qfix.json EST=%.0f LANE=3d %s point --case KH --lin Lcond --member %s --courant %.2f "
+                         "--kh-n 256 --out {OUT} --root {ROOT}" % (nm, nm, est, entry, m, c))
+        else:
+            lines.append("%s OUT=%s DONE=qfix.json%s EST=%.0f %s point --case %s --lin %s --member %s --courant %.2f "
+                         "--out {OUT} --root {ROOT}/../grid" % (nm, nm, " AFTER=gridprep:case_K4" if case == "K4" else "",
+                                                               max(120.0, est), entry, case, lin, m, c))
+    return lines
+
+
+def cmd_orcd_list(a):
+    lines = orcd_list()
+    with open(a.out, "w", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+    say("orcd-list: %d task lines -> %s" % (sum(1 for x in lines if not x.startswith("#")), a.out))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("point", "lists", "collect"))
+    ap.add_argument("cmd", choices=("point", "lists", "collect", "orcd-list"))
     ap.add_argument("--case")
     ap.add_argument("--lin")
     ap.add_argument("--member", choices=MEMBERS)
@@ -528,7 +610,7 @@ def main(argv=None):
     ap.add_argument("--kh-tf", type=float, default=8.0)
     ap.add_argument("--kh-snap")
     a = ap.parse_args(argv)
-    return dict(point=cmd_point, lists=cmd_lists, collect=cmd_collect)[a.cmd](a)
+    return {"point": cmd_point, "lists": cmd_lists, "collect": cmd_collect, "orcd-list": cmd_orcd_list}[a.cmd](a)
 
 
 if __name__ == "__main__":

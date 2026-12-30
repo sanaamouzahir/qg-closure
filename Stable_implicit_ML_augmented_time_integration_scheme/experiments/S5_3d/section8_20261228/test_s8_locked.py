@@ -72,10 +72,25 @@ def test_g7_grid_list_limits():
     assert len(SL.grid()) == 122                                    # G4 - G6 unchanged
     L = SL.g7_list("grid")
     lad = [x for x in L if x and not x.startswith("#") and "grid-ladder" in x]
-    assert len(lad) == 36 and all("AFTER=gridG7:test_g7_pf;gridG7:test_g7_a4" in x for x in lad)
-    assert sum(1 for x in L if x.startswith("test_g7_")) == 2 and "#@ ROOT grid" in L
-    assert any("--points K2:0.028,K2:0.6 " in x for x in L) and \
-        any("--points K2:0.028,K2:0.6:3:1:opt,K1:0.3165:6:1:opt " in x for x in L)
+    gates = ("g7gates:test_g7_pf", "g7gates:test_g7_a4", "g7gates:test_g7_lref_a3", "g7gates:test_g7_locked_pair",
+             "g7gates:test_g7_h31_preoff")
+    assert SL.G7_GATES == gates
+    assert len(lad) == 36 and all(" AFTER=%s " % ";".join(gates) in x for x in lad)    # 30 Dec: all five group-66 gates
+    assert not [x for x in L if x.startswith("test_")] and "#@ ROOT grid" in L          # gates moved to group 66
+    G66 = SL.g7_gate_list("grid")
+    t66 = [x for x in G66 if x and not x.startswith("#")]
+    assert [x.split()[0] for x in t66] == [g.split(":")[1] for g in gates] and "#@ ROOT grid" in G66
+    assert all(" GATE=1 " in x and " DONE=test.json " in x and " OUT=tests/" in x for x in t66)
+    assert any("--points K2:0.028,K2:0.6 " in x for x in t66) and \
+        any("--points K2:0.028,K2:0.6:3:1:opt,K1:0.3165:6:1:opt " in x for x in t66)
+    assert sum(" PHASE=alone " in x for x in t66) == 2                  # pf / a4 as before; the pairs share the pool
+    h = [x for x in t66 if x.startswith("test_g7_h31_preoff ")][0]
+    assert "--before-tree %s --before-sha %s" % (SL.H31_BEFORE_TREE, SL.H31_BEFORE_SHA) in h
+    assert SL.H31_BEFORE_SHA.startswith("9d3b20cd") and SL.H31_BEFORE_TREE.split("/")[-2] == "9d3b20cd"
+    with open(os.path.join(HERE, "..", "section8_combo_20261229", "tasks", "tasks_65_gridG7.txt")) as fh:
+        assert fh.read() == "\n".join(L) + "\n"                          # the committed lists = the generator
+    with open(os.path.join(HERE, "..", "section8_combo_20261229", "tasks", "tasks_66_g7gates.txt")) as fh:
+        assert fh.read() == "\n".join(G66) + "\n"
 
     class P:
         points, case, courant = "K2:0.028,K2:0.6:3:1:opt", "K2", 0.028
@@ -103,6 +118,95 @@ def test_g7_grid_list_limits():
             raise AssertionError("ladder ran with the switch off")
         except SystemExit as ex:
             assert "S8_LOCKED=on" in str(ex)
+
+
+def test_apply_split_complex():
+    """30 Dec: the G7 pf gate's residual check applied the real L (a jax.jvp, real primal) to a complex vector and crashed
+    (laptop g7c, TypeError).  apply_split: L Re y + i L Im y for complex y, the plain call for real y"""
+    import numpy as np
+    import s8_locked as SL
+    A = np.array([[2.0, -1.0, 0.0], [0.5, 3.0, 1.0], [0.0, 1.0, -4.0]])
+
+    def apply(v):
+        if np.iscomplexobj(v):
+            raise TypeError("complex tangent")
+        return A @ v
+    y = np.array([1.0 + 2.0j, -0.5 + 0.25j, 3.0 - 1.0j])
+    assert np.array_equal(SL.apply_split(apply, y, np), A @ y)
+    x = np.array([1.0, 2.0, 3.0])
+    assert np.array_equal(SL.apply_split(apply, x, np), A @ x) and not np.iscomplexobj(SL.apply_split(apply, x, np))
+
+
+FAKE_ST3 = r'''import json, os, sys
+a = sys.argv[1:]
+if a and a[0] == "stage3":
+    a = a[1:]
+ph = a[0]
+kv = dict(zip(a[1::2], a[2::2]))
+out = kv["--out"]
+if ph == "stage":
+    os.makedirs(os.path.join(out, "inputs"), exist_ok=True)
+    json.dump({"ok": True}, open(os.path.join(out, "plan.json"), "w"))
+    sys.exit(0)
+if os.environ.get("S8_LOCKED"):
+    sys.exit("switch on")
+rid = "D_%s_r" % os.environ["S8_PART"].replace("+", "p")
+d = os.path.join(out, "runs", rid, "a1")
+os.makedirs(d, exist_ok=True)
+bad = os.environ.get("FAKE_DIFFER", "") and os.path.basename(sys.argv[0]) == os.environ["FAKE_DIFFER"]
+open(os.path.join(d, "state_tf.npy"), "wb").write(b"STATE" + (b"x" if bad else b"") + kv["--task"].encode())
+json.dump({"status": "ok", "N": 30, "counters": {"n_pass": 7}, "ledger": {"f": 3}, "wall_s": os.getpid()},
+          open(os.path.join(out, "runs", rid, "end.json"), "w"))
+'''
+
+
+def test_g7gates_pairs_fake_entries():
+    """s8_g7gates.py on fake entries (no jax): the operands are separate processes in separate folders, the verdict
+    compares the files they wrote; identical -> ok, a different state -> FAILED with the shas; the switch S8_LOCKED is
+    scrubbed for the operands; a missing / wrong before tree -> FAILED (never a degenerate pass); test.json never
+    overwritten; a rerun after a crash starts a fresh try<k>"""
+    import json
+    import subprocess
+    import tempfile
+    rel = os.path.join("experiments", "S5_3d", "section8_20261228")
+    with tempfile.TemporaryDirectory() as td:
+        code = os.path.join(td, "tree")
+        os.makedirs(os.path.join(code, rel))
+        for f in ("s8_stage3.py", "s8_lref_entry.py", "s8_locked.py"):
+            with open(os.path.join(code, rel, f), "w") as fh:
+                fh.write(FAKE_ST3)
+        env = dict(os.environ, S5_CODE_ROOT=code, S8_LOCKED="on", S8_DEADLINE="0")
+        env.pop("SLURM_JOB_ID", None)
+
+        def gate(kind, out, extra=(), **kw):
+            e = dict(env, **kw)
+            p = subprocess.run([sys.executable, "-B", os.path.join(HERE, "s8_g7gates.py"), "pair", "--kind", kind,
+                                "--out", out] + list(extra), env=e, capture_output=True, text=True)
+            assert p.returncode == 0, (p.stdout, p.stderr)
+            return json.load(open(os.path.join(out, "test.json")))
+        r = gate("lref_a3", os.path.join(td, "g1"))
+        assert r["ok"] and len(r["pairs"]) == 2 and all(p["same_state"] for p in r["pairs"]), r
+        assert r["pairs"][0]["a"]["dir"] != r["pairs"][0]["b"]["dir"]
+        assert r["pairs"][0]["differing_other_keys"] == []                 # wall_s differs: noise, not listed
+        r = gate("locked_pair", os.path.join(td, "g2"), FAKE_DIFFER="s8_locked.py")
+        assert not r["ok"] and "final states differ" in r["why"][0], r      # the via-locked operand wrote another state
+        p = r["pairs"][0]
+        assert p["a"]["state_sha256"] != p["b"]["state_sha256"] and p["a"]["state"] == p["b"]["state"]
+        r2 = gate("locked_pair", os.path.join(td, "g2"))                    # marker exists: not rerun, not overwritten
+        assert r2 == r
+        r = gate("h31_preoff", os.path.join(td, "g3"), ["--before-tree", os.path.join(td, "nope")])
+        assert not r["ok"] and "is not commit" in r["why"][0], r
+        os.makedirs(os.path.join(td, "g4", "try1"))
+        r = gate("h31_preoff", os.path.join(td, "g4"), ["--before-tree", code])
+        assert r["attempt"] == 2 and not r["ok"], r                         # crash kept, fresh try; own tree refused
+    import s8_g7gates as GG
+    import s8_locked as SL
+    assert GG.TASK_A3 == "herm:50:8" and GG.TASK_LOCKED == "herm:10:0" and GG.H31 == dict(arm="H0", case="K2",
+                                                                                            courant="1.28")
+    assert "S8_LOCKED" in GG.SCRUB and "S8_BLOCK_ALG" in GG.SCRUB and "S8_H31_BLOCKS" in GG.SCRUB
+    e = GG.tree_env({"S5_CODE_ROOT": "/t/new", "PYTHONPATH": "/x:/t/new/experiments", "Q": "1"}, "/t/new", "/t/old")
+    assert e == {"S5_CODE_ROOT": "/t/old", "PYTHONPATH": "/x:/t/old/experiments", "Q": "1"}
+    assert SL.H31_BEFORE_SHA == "9d3b20cddc0ba6a44133919ab834aa457c3e0b33"
 
 
 def test_switch_off_import_side_effect_free():
