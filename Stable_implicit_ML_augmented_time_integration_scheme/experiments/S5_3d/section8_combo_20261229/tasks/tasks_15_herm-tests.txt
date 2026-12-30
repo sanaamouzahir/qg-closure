@@ -3,7 +3,7 @@
 # prices (alone, job start and end) and the tests (SPEC.md, SPEC_2 Part A, SPEC_2 Part B A4 on L_D, SPEC_3_rev2 2.2 RL coefficients)
 price_K2 OUT=prices DONE=prices/prices.json PHASE=price EST=300 experiments/S5_3d/section8_20261228/s8_cheap.py price --case K2 --out {PRICES}
 test_rl_coef OUT=tests/rl_coef DONE=test.json EST=5 LANE=2d experiments/S5_3d/section8_20261228/s8_cheap.py grid-test --test rl_coef --out {OUT}
-test_partA OUT=tests/partA DONE=test.json EST=2400 LANE=2d experiments/S5_3d/section8_20261228/s8_cheap.py grid-test --test partA --out {OUT}
+test_partA OUT=tests/partA DONE=test.json EST=4200 LANE=2d experiments/S5_3d/section8_20261228/s8_cheap.py grid-test --test partA --out {OUT}
 test_a4_LD OUT=tests/a4_LD DONE=test.json EST=300 LANE=2d experiments/S5_3d/section8_20261228/s8_cheap.py grid-test --test a4_LD --out {OUT}
 test_spec OUT=tests/spec DONE=test.json EST=400 LANE=2d experiments/S5_3d/section8_20261228/s8_cheap.py grid-test --test spec --out {OUT}
-test_block_choice OUT=tests/block_choice DONE=test.json AFTER=price_K2;test_partA EST=1800 LANE=2d experiments/S5_3d/section8_20261228/s8_cheap.py grid-test --test block_choice --out {OUT}
+test_block_choice OUT=tests/block_choice DONE=test.json AFTER=price_K2;test_partA EST=2100 LANE=2d experiments/S5_3d/section8_20261228/s8_cheap.py grid-test --test block_choice --out {OUT}

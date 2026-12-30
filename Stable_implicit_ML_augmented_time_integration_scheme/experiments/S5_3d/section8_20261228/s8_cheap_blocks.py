@@ -73,16 +73,22 @@ def choose(scheme):
     except (OSError, ValueError):
         bc = None
     rec = dict(file=fp, scheme=scheme, rule="min(off, pre) per scheme, fixed for the whole grid; pre only if partA ok")
+    h31 = scheme == "HERM31_RL"                  # SPEC_9 1: the locked HERM(3,1) has its own partA verdict
     if not bc:
         mode, rec["why"] = "off", "block_choice.json missing or unreadable"
-    elif not bc.get("partA_ok"):
+        rec["reason"] = "pre_not_gated"
+    elif h31 and "partA_h31_rl_ok" not in bc:
+        mode, rec["why"], rec["reason"] = "off", "this block_choice.json predates the locked pre form", "pre_not_built"
+    elif h31 and not bc.get("partA_h31_rl_ok"):
+        mode, rec["why"], rec["reason"] = "off", "the locked pre form's partA rows did not pass", "pre_not_gated"
+    elif not h31 and not bc.get("partA_ok"):
         mode, rec["why"] = "off", "partA not ok on this card: every scheme off"
     elif scheme not in (bc.get("schemes") or {}):
         mode, rec["why"] = "off", "scheme not calibrated"
     else:
         sc = bc["schemes"][scheme]
         mode = sc.get("choice") or "off"
-        rec.update(C_off=sc.get("C_off"), C_pre=sc.get("C_pre"), why=sc.get("why"))
+        rec.update(C_off=sc.get("C_off"), C_pre=sc.get("C_pre"), why=sc.get("why"), reason=sc.get("reason"))
     rec["choice"] = mode
     BLOCKS, BLOCKS_SRC, CHOICE_REC = mode, "S8_BLOCK_ALG=auto_min (%s: %s)" % (fp, rec["why"]), rec
     return mode, rec
