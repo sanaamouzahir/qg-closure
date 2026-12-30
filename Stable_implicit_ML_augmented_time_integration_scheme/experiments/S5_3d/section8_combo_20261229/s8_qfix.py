@@ -97,11 +97,12 @@ def gmean(xs):
     return math.exp(sum(math.log(x) for x in xs) / len(xs)) if xs else None
 
 
-def plateau(dl, rl, q_pow, nlast=NLAST):
+def plateau(dl, rl, q_pow, ns, nlast=NLAST):
     """the map's own noise plateau in the literal sequence (INCIDENT 29 Dec: the a-priori floor 1e3 eps (1 + |u*|) sat
     10 - 60x below the real noise of one map application, so q_spec read 1.000 unflagged on every converging K2 point).
-    Plateau = the last 10 updates within a factor 2 of each other, their mean ratio within 5 % of 1 AND more than 0.05 above
-    q_pow (a real slow rate near 1 is not a plateau).  Returns (plateau level or None, number of the last nlast ratios
+    Plateau = the last 10 updates within a factor 2 of each other, their mean ratio within 5 % of 1, more than 0.05 above
+    q_pow (a real slow rate near 1 is not a plateau) AND at most 1e-10 (1 + |u*|) (round-off size; a stall at a larger
+    level, e.g. from a fallback base state, is not noise).  Returns (plateau level or None, number of the last nlast ratios
     whose update is <= 2 x the plateau, q_spec over the other ratios or None)."""
     tail = dl[-10:]
     if q_pow is None or len(tail) < 10 or min(tail) <= 0 or max(tail) / min(tail) >= 2.0:
@@ -110,6 +111,8 @@ def plateau(dl, rl, q_pow, nlast=NLAST):
     if not (abs(g10 - 1.0) < 0.05 and g10 - q_pow > 0.05):
         return None, 0, gmean(rl[-nlast:])
     lev = sorted(tail)[5]
+    if lev > 1e-10 * (1.0 + ns):
+        return None, 0, gmean(rl[-nlast:])
     last = rl[-nlast:]
     off = len(dl) - len(last)                                   # the update index of each of the last ratios
     keep = [x for j, x in enumerate(last) if dl[off + j] > 2.0 * lev]
@@ -202,7 +205,7 @@ def measure(Phi, u0, norm, fallback_u, setL_base=None, step_iter=None, npass=NPA
     out.update(q_pow=gmean(gl), pow_g=g, pow_last10_spread=((max(g[-10:]) / min(g[-10:])) if
                                                              (len(g) >= 10 and all(g[-10:])) else None),
                norm_ustar=ns, fixed_point_residual=float(norm(P0 - ustar)) / (1.0 + ns))
-    lev, npl, qcl = plateau(out["spec_d"], out["spec_ratios"], out["q_pow"], nlast)
+    lev, npl, qcl = plateau(out["spec_d"], out["spec_ratios"], out["q_pow"], ns, nlast)
     out.update(noise_plateau=lev, n_plateau_last30=npl, q_spec_clean=qcl,
                roundoff_flag=bool(out["n_floor_last30"] or npl))
     return out
