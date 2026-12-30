@@ -83,3 +83,27 @@ def test_timeit_waits_on_tuple_and_refuses_host_values():
         SC._timeit(lambda: None, 1)
     with pytest.raises(TypeError):                           # an opaque object (e.g. an operator holding arrays)
         SC._timeit(lambda: (a, object()), 1)
+
+
+def test_order_tol_switch():
+    """S8_ORDER_TOL (order study only): OFF by default leaves the lock's 3e-10; ON is refused by the locked HERM(3,1)
+    path and by grid-ladder (run in a subprocess so this process keeps the switch off)"""
+    import subprocess
+    import s8_cheap as SC
+    assert SC.ORDER_TOL is None and SC.RUN["tol"] == SC.TOL == 3.0e-10
+    import tempfile
+    tmp = tempfile.mkdtemp()
+    code = ("import s8_cheap as SC, types, os\n"
+            "assert SC.ORDER_TOL == 3e-12\n"
+            "for f, a in ((SC.cmd_run, dict(arm='H0', case='K2', out=os.path.join(%r, 'x'))" % tmp + ",),\n"
+            "             (SC.cmd_grid_ladder, dict(lin='Lref', scheme='HERM44', rules='R1', case='K2'))):\n"
+            "    try:\n"
+            "        f(types.SimpleNamespace(**a))\n"
+            "    except SystemExit as e:\n"
+            "        assert 'S8_ORDER_TOL' in str(e), e\n"
+            "        continue\n"
+            "    raise AssertionError('not refused')\n"
+            "assert SC.RUN['tol'] == 3e-10\n")
+    env = dict(os.environ, S8_ORDER_TOL="3e-12", S8_CHEAP="on")
+    r = subprocess.run([sys.executable, "-B", "-c", code], cwd=HERE, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-2000:]

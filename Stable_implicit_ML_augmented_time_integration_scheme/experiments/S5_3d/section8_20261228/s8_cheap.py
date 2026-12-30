@@ -81,6 +81,13 @@ THETA_LOCK = 0.1
 QCLIP = (0.001, 0.98)
 LAMBDA0 = 7.08
 MAX_RUN_S = float(os.environ.get("S8_CHEAP_MAX_RUN_S", "1200"))   # rule 4: no single run above 20 min
+# ORDER STUDY ONLY (SPEC_11 / SPEC_12 2.4, 29 Dec): S8_ORDER_TOL = '' (default, OFF) | a full-step tolerance (e.g. 3e-12)
+# for the member runs of `run` (generic member path only; the locked HERM(3,1) path refuses it; grid-ladder refuses it).
+# OFF: nothing is read or changed (RUN keeps the lock's 3e-10).  Never for cost tables.
+_OT = os.environ.get("S8_ORDER_TOL", "").strip()
+ORDER_TOL = float(_OT) if _OT else None
+if ORDER_TOL is not None and not (0.0 < ORDER_TOL < 1.0):
+    raise SystemExit("s8_cheap: S8_ORDER_TOL=%r is not a tolerance in (0, 1)" % _OT)
 
 ARMS = {
     "H0": dict(kind="h31", label="HERM(3,1) locked (R3a)"),
@@ -1277,6 +1284,11 @@ def cmd_run(a):
     if os.path.isfile(os.path.join(a.out, "end.json")):
         print("done already:", a.out)
         return 0
+    if ORDER_TOL is not None:                    # order study switch (OFF by default; see ORDER_TOL)
+        if ARMS[a.arm]["kind"] != "member":
+            raise SystemExit("s8_cheap: S8_ORDER_TOL is for the generic member path only (arm %s is %s)"
+                             % (a.arm, ARMS[a.arm]["kind"]))
+        RUN["tol"] = ORDER_TOL
     run_lock(a.out)
     root = a.root or os.path.dirname(os.path.dirname(os.path.abspath(a.out)))
     variant = ARMS[a.arm]["variant"] if "variant" in ARMS[a.arm] else a.variant
@@ -1299,6 +1311,8 @@ def cmd_run(a):
     r = rung(cx, a.courant, info["t_f"], a.N)
     meta = dict(arm=a.arm, arm_def=ARMS[a.arm], case=a.case, info=info, rung=r, variant=variant, argv=sys.argv,
                 utc=time.strftime("%FT%TZ", time.gmtime()), switches=dict(S8_CHEAP=ENABLE, S8_PRICE_FPAIR=PRICE_FPAIR, S8_BLOCKS=BLOCKS))
+    if ORDER_TOL is not None:
+        meta["switches"]["S8_ORDER_TOL"] = ORDER_TOL
     wjson(os.path.join(a.out, "meta.json"), meta)
     kind = ARMS[a.arm]["kind"]
     fn = dict(h31=run_h31, member=run_member, ms=run_onestep_or_ms, os=run_onestep_or_ms)[kind]
@@ -1851,6 +1865,8 @@ def cmd_grid_ladder(a):
         return 2
     arm = grid_arm(a.scheme, a.rules)
     require_on(arm, a.case)
+    if ORDER_TOL is not None:
+        raise SystemExit("s8_cheap grid-ladder: S8_ORDER_TOL is an order-study switch, never for the grid")
     if BK.AUTO_MIN:                              # one path per scheme for the whole grid (block_choice.json)
         global BLOCKS
         if ARMS[arm]["kind"] == "h31":
