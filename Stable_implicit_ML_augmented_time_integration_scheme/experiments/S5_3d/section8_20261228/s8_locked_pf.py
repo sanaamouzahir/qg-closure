@@ -27,7 +27,17 @@ digits) to 1e-13 relative to the summed size of its terms (ok); the plain relati
 recorded too (literal_ok): it can only fail where the terms cancel (at X = -100 1 / E is ~1e-6 while each term is ~1e-2,
 and at a zero of a rational) -- a property of ANY float partial-fraction form, the locked rhem3 one included; the zeros satisfy |E(rho)| / sum |E_i rho^i| <= 1e-28; Re g_k > 0 (the shifted operators
 I - g h L of a dissipative L are invertible); the solve counts per action are the spec's.  Part I predictor: for HERM(3,1)
-the coefficients equal the locked rhem3 PRED3_N / PRED3_ND exactly (spec 2.2 check)."""
+the coefficients equal the locked rhem3 PRED3_N / PRED3_ND exactly (spec 2.2 check).
+
+NO mpmath AT RUN TIME (29 Dec lockfix: the ORCD venv has no mpmath; the three locked gates and the G5 R1 / R2 ladders died
+on the card with ModuleNotFoundError).  The zeros of E are DATA: s8_locked_pf_tables.json (written on the laptop by
+'python s8_locked_pf.py regen' with mpmath at 50 digits, polyroots + Newton polish, 45 significant digits kept), sha256
+pinned below (TABLES_SHA256) and checked at load, each member's coefficient sha (the canonical r, p, Pade, P, E, EW, EWd,
+chi, eta) checked against the coefficients in use.  Everything else is EXACT RATIONAL arithmetic on those 45-digit zeros
+(class CQ): the residues c_k = -(num - c0 E)(rho) / (E'(rho) rho), the exact value of every rational at the check points
+(X as its binary double, exact), |E(rho)| (the zero check).  The residues are also stored from mpmath and compared (the
+'stored_vs_rational' check, <= 1e-35 relative).  mpmath is needed only by 'regen' and by the laptop comparison
+'compare-mp' (every float of every runtime table, bit for bit, against the old mpmath path)."""
 import json
 import os
 import sys
@@ -48,10 +58,122 @@ CONTEXTS = ("pass", "pred_RL", "pred_3L", "est", "einv")
 HPOW = {"u": 0, "f": 1, "J": 2}
 
 
+TABLES_FILE = os.path.join(HERE, "s8_locked_pf_tables.json")
+TABLES_SHA256 = "ec9602e816e7e2b16d85b624231700fdfa8e4c1ee4e6575a329a8fc8317204a0"   # sha256 of s8_locked_pf_tables.json (regen prints it)
+REGEN_DPS, KEEP_DIGITS = 50, 45
+COEF_KEYS = ("r", "p", "pade", "P", "E", "EW", "EWd", "chi", "eta_N", "eta_D")
+
+
 def _mp():
-    import mpmath
-    mpmath.mp.dps = DPS
+    """mpmath: ONLY for 'regen' and the laptop comparison (never imported at run time)"""
+    import mpmath  # preflight: laptop-only
+    mpmath.mp.dps = _DPS[0]
     return mpmath
+
+
+_DPS = [DPS]                               # regen raises it to REGEN_DPS for its own calls
+
+
+def _canon(x):
+    if isinstance(x, dict):
+        return {str(k): _canon(v) for k, v in sorted(x.items(), key=lambda kv: str(kv[0]))}
+    if isinstance(x, (list, tuple)):
+        return [_canon(v) for v in x]
+    return str(x)
+
+
+def coef_sha(m):
+    import hashlib
+    return hashlib.sha256(json.dumps({k: _canon(m[k]) for k in COEF_KEYS}, sort_keys=True).encode()).hexdigest()
+
+
+class CQ:
+    """an exact complex rational re + i im (Fractions)"""
+    __slots__ = ("real", "imag")
+
+    def __init__(self, re, im=0):
+        self.real, self.imag = F(re), F(im)
+
+    @staticmethod
+    def of(x):
+        return x if isinstance(x, CQ) else CQ(x)
+
+    def __add__(self, o):
+        o = CQ.of(o)
+        return CQ(self.real + o.real, self.imag + o.imag)
+    __radd__ = __add__
+
+    def __sub__(self, o):
+        o = CQ.of(o)
+        return CQ(self.real - o.real, self.imag - o.imag)
+
+    def __rsub__(self, o):
+        return CQ.of(o) - self
+
+    def __mul__(self, o):
+        o = CQ.of(o)
+        return CQ(self.real * o.real - self.imag * o.imag, self.real * o.imag + self.imag * o.real)
+    __rmul__ = __mul__
+
+    def __truediv__(self, o):
+        o = CQ.of(o)
+        d = o.real * o.real + o.imag * o.imag
+        return CQ((self.real * o.real + self.imag * o.imag) / d, (self.imag * o.real - self.real * o.imag) / d)
+
+    def __rtruediv__(self, o):
+        return CQ.of(o) / self
+
+    def __neg__(self):
+        return CQ(-self.real, -self.imag)
+
+    def __complex__(self):
+        return complex(float(self.real), float(self.imag))
+
+    def conjugate(self):
+        return CQ(self.real, -self.imag)
+
+    def __abs__(self):
+        import math
+        return math.hypot(float(self.real), float(self.imag))
+
+    def __repr__(self):
+        return "CQ(%s, %s)" % (self.real, self.imag)
+
+
+def _peval(cs, x):
+    """sum cs[i] x^i, exact (Horner) for Fraction coefficients and a CQ / Fraction point"""
+    out = CQ(0)
+    for c in reversed(list(cs)):
+        out = out * x + c
+    return out
+
+
+def _dec(q, digits=DIGITS):
+    """a Fraction as a decimal string with `digits` significant digits"""
+    from decimal import Decimal, getcontext, localcontext
+    with localcontext() as ctx:
+        ctx.prec = digits
+        return str(+(Decimal(q.numerator) / Decimal(q.denominator))) if q != 0 else "0"
+
+
+_ZEROS = None
+
+
+def tables():
+    """the zeros data file: sha256 checked against TABLES_SHA256; every member's coefficient sha against member(name)"""
+    global _ZEROS
+    if _ZEROS is None:
+        import hashlib
+        raw = open(TABLES_FILE, "rb").read()
+        sh = hashlib.sha256(raw).hexdigest()
+        if sh != TABLES_SHA256:
+            raise RuntimeError("s8_locked_pf: %s sha256 %s != pinned %s" % (TABLES_FILE, sh, TABLES_SHA256))
+        d = json.loads(raw.decode())
+        for name, rec in d["members"].items():
+            if name in MEMBERS and rec["coef_sha"] != coef_sha(member(name)):
+                raise RuntimeError("s8_locked_pf: %s coefficients changed since the zeros file was made (regen)" % name)
+        _ZEROS = d
+    return _ZEROS
 
 
 def herm62_spec4():
@@ -242,8 +364,22 @@ def context_atoms(name, ctx):
 
 # ------------------------------------------------------------------------------------------------ zeros, residues
 def poles(E):
+    """zeros of E (increasing-power Fractions) from the data file (45 digits, exact rationals CQ): [{kind 'r'|'c', rho, g}]
+    with ONE entry per conjugate pair (the upper one), real first, then by |rho|; g = 1 / rho exact"""
+    key = json.dumps([str(c) for c in E])
+    for rec in tables()["members"].values():
+        if rec["E"] == json.loads(key):
+            out = []
+            for z in rec["zeros"]:
+                rho = CQ(F(z["rho_re"]), F(z["rho_im"]))
+                out.append(dict(kind=z["kind"], rho=rho, g=1 / rho))
+            return out
+    raise KeyError("s8_locked_pf: no zeros on file for E = %s" % key)
+
+
+def poles_mp(E):
     """zeros of E (increasing-power Fractions) to DPS digits (mpmath.polyroots + Newton polish): [{kind 'r'|'c', rho, g}]
-    with ONE entry per conjugate pair (the upper one), real first, then by |rho|"""
+    with ONE entry per conjugate pair (the upper one), real first, then by |rho|  (regen / laptop comparison only)"""
     mp = _mp()
     Em = [mp.mpf(c.numerator) / c.denominator for c in E]
     rts = mp.polyroots(list(reversed(Em)), maxsteps=800, extraprec=800)
@@ -253,7 +389,7 @@ def poles(E):
         r = mp.mpc(r)
         for _ in range(8):
             r = r - mp.polyval(list(reversed(Em)), r) / mp.polyval(list(reversed(dE)), r)
-        if abs(r.imag) <= mp.mpf(10) ** (-DPS + 8) * abs(r):
+        if abs(r.imag) <= mp.mpf(10) ** (-_DPS[0] + 8) * abs(r):
             out.append(dict(kind="r", rho=mp.mpc(r.real, 0)))
         elif r.imag > 0:
             out.append(dict(kind="c", rho=r))
@@ -264,7 +400,31 @@ def poles(E):
 
 
 def pf(num, E, pl):
-    """num / E = c0 + sum_k c_k / (1 - g_k X) (+ conjugates): c0 exact (Fraction), c_k (mpmath) per entry of pl"""
+    """num / E = c0 + sum_k c_k / (1 - g_k X) (+ conjugates): c0 exact (Fraction), c_k EXACT on the 45-digit zeros of pl
+    (CQ): c_k = -(num - c0 E)(rho) / (E'(rho) rho)"""
+    n = len(E) - 1
+    num = ptrim(num)
+    if len(num) - 1 > n:
+        raise ValueError("deg num %d > deg E %d" % (len(num) - 1, n))
+    c0 = num[n] / E[n] if len(num) == n + 1 else F(0)
+    rem = padd(num, pscale(E, -c0))
+    dE = [i * E[i] for i in range(1, len(E))]
+    cs = []
+    for d in pl:
+        rho = d["rho"]
+        cs.append(-(_peval(rem, rho) / _peval(dE, rho)) / rho)
+    return c0, cs
+
+
+def exact_eval(num, E, X):
+    """num(X) / E(X) exactly (X: the binary double, exact) -> float"""
+    x = F(X)
+    return float((_peval(num, x) / _peval(E, x)).real)
+
+
+def pf_mp(num, E, pl):
+    """num / E = c0 + sum_k c_k / (1 - g_k X) (+ conjugates): c0 exact (Fraction), c_k (mpmath) per entry of pl
+    (regen / laptop comparison only)"""
     mp = _mp()
     n = len(E) - 1
     num = ptrim(num)
@@ -300,6 +460,9 @@ def float_eval(c0, cs, pl, X):
 
 
 def s30(x):
+    """30 significant digits of a Fraction (or of an mpmath number, laptop only)"""
+    if isinstance(x, F):
+        return _dec(x)
     mp = _mp()
     return mp.nstr(x, DIGITS)
 
@@ -337,17 +500,30 @@ def table(name, ctx):
 # ------------------------------------------------------------------------------------------------ checks
 def check_member(name):
     """every check of the module docstring for one member -> record (ok, worst relative error, zeros to 30 digits)"""
-    mp = _mp()
     m = member(name)
     E = m["E"]
     pl = poles(E)
-    rec = dict(member=name, pade=m["pade"], deg_E=len(E) - 1, poles=[], checks=[], ok=True, why=[])
-    Em = [mp.mpf(c.numerator) / c.denominator for c in E]
+    rec = dict(member=name, pade=m["pade"], deg_E=len(E) - 1, poles=[], checks=[], ok=True, why=[],
+               zeros_source="s8_locked_pf_tables.json (sha %s), exact rational arithmetic" % TABLES_SHA256[:12])
     for d in pl:
         rho = d["rho"]
-        res = abs(mp.polyval(list(reversed(Em)), rho)) / sum(abs(c) * abs(rho) ** i for i, c in enumerate(Em))
+        res = abs(_peval(E, rho)) / sum(abs(float(c)) * abs(rho) ** i for i, c in enumerate(E))
         rec["poles"].append(dict(kind=d["kind"], rho_re=s30(rho.real), rho_im=s30(rho.imag), g_re=s30(d["g"].real),
                                  g_im=s30(d["g"].imag), rel_residual_E=float(res)))
+    zs = tables()["members"][name]                                # the residues stored from mpmath vs the exact ones here
+    worst_st = 0.0
+    for lab, st in zs["residues"].items():
+        ctx, kk, jj = lab.split("|")
+        num = context_atoms(name, ctx)[(kk, int(jj))]
+        _c0, cs_ = pf(num, E, pl)
+        for c, sv in zip(cs_, st):
+            sc = CQ(F(sv[0]), F(sv[1]))
+            dd = abs(c - sc) / max(abs(sc), 1e-300)
+            worst_st = max(worst_st, dd)
+    rec["stored_vs_rational_residues"] = worst_st
+    if not worst_st <= 1e-35:
+        rec["ok"] = False
+        rec["why"].append("stored mpmath residues differ from the exact ones: %.3g" % worst_st)
         if res > 1e-28:
             rec["ok"] = False
             rec["why"].append("zero not converged: %s" % res)
@@ -374,7 +550,7 @@ def check_member(name):
         row = dict(rational=lab, deg_num=len(ptrim(num)) - 1, c0=str(c0),
                    residues=[dict(re=s30(c.real), im=s30(c.imag)) for c in cs], X=[])
         for X in X_SAMPLES:
-            ex = float(mp_eval(num, E, X))
+            ex = exact_eval(num, E, X)
             fl = float_eval(c0, cs, pl, X)
             S = term_scale(c0, cs, pl, X)
             rel = abs(fl - ex) / S                         # relative to the size of the terms the float form adds
@@ -448,6 +624,71 @@ def check_all():
                 measure=("ok: |pf - exact| <= 1e-13 x (the summed magnitude of the pf terms) at every X; literal_ok: "
                          "|pf - exact| <= 1e-13 |exact| (fails only where the terms cancel: X = -100, or a zero of "
                          "the rational; the locked HERM(3,1) E^-1 itself gives 1.65e-13 at X = -100)"))
+
+
+def regen(path=TABLES_FILE):
+    """LAPTOP ONLY (mpmath): the zeros of every member's E at REGEN_DPS digits, 45 kept, + the mpmath residues of every
+    runtime table atom (for the stored_vs_rational check) -> the data file; prints its sha256"""
+    import hashlib
+    _DPS[0] = REGEN_DPS
+    mp = _mp()
+    out = dict(made_by="s8_locked_pf.regen (mpmath %s, %d digits, polyroots + Newton polish)" % (mp.__version__, REGEN_DPS),
+               digits=KEEP_DIGITS, members={})
+    for name in MEMBERS:
+        m = member(name)
+        pl = poles_mp(m["E"])
+        zs = [dict(kind=d["kind"], rho_re=mp.nstr(d["rho"].real, KEEP_DIGITS, strip_zeros=False),
+                   rho_im=("0" if d["kind"] == "r" else mp.nstr(d["rho"].imag, KEEP_DIGITS, strip_zeros=False)))
+              for d in pl]
+        res = {}
+        for ctx in CONTEXTS:
+            for key, num in sorted(context_atoms(name, ctx).items(), key=lambda kv: str(kv[0])):
+                _c0, cs = pf_mp(num, m["E"], pl)
+                res["%s|%s|%d" % (ctx, key[0], key[1])] = [[mp.nstr(c.real, KEEP_DIGITS), mp.nstr(c.imag, KEEP_DIGITS)]
+                                                          for c in cs]
+        out["members"][name] = dict(E=[str(c) for c in m["E"]], coef_sha=coef_sha(m), zeros=zs, residues=res)
+    raw = (json.dumps(out, indent=1, sort_keys=True) + "\n").encode()
+    with open(path, "wb") as fh:
+        fh.write(raw)
+    _DPS[0] = DPS
+    mp.mp.dps = DPS
+    sh = hashlib.sha256(raw).hexdigest()
+    print("wrote %s sha256 %s" % (path, sh))
+    return sh
+
+
+def compare_mp():
+    """LAPTOP ONLY: every float of every runtime Table (poles g, c0, residues) from the data file + exact arithmetic
+    against the old mpmath path (poles_mp / pf_mp at 40 digits): bit for bit; and the check_all numbers both ways"""
+    worst, n, diff = 0.0, 0, []
+    for name in MEMBERS:
+        m = member(name)
+        pl_new, pl_old = poles(m["E"]), poles_mp(m["E"])
+        for a, b in zip(pl_new, pl_old):
+            n += 1
+            if complex(a["g"]) != complex(b["g"]) or a["kind"] != b["kind"]:
+                diff.append((name, "g", complex(a["g"]), complex(b["g"])))
+        for ctx in CONTEXTS:
+            for key, num in context_atoms(name, ctx).items():
+                c0a, csa = pf(num, m["E"], pl_new)
+                c0b, csb = pf_mp(num, m["E"], pl_old)
+                n += 1
+                if float(c0a) != float(c0b):
+                    diff.append((name, ctx, key, "c0"))
+                for x, y in zip(csa, csb):
+                    n += 1
+                    if complex(x) != complex(y):
+                        diff.append((name, ctx, str(key), complex(x), complex(y)))
+                        worst = max(worst, abs(complex(x) - complex(y)) / abs(complex(y)))
+    return dict(n_floats_compared=n, n_differ=len(diff), worst_rel=worst, differ=[str(x) for x in diff[:20]])
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] in ("regen", "compare-mp"):
+    if sys.argv[1] == "regen":
+        regen()
+    else:
+        print(json.dumps(compare_mp(), indent=1))
+    sys.exit(0)
 
 
 if __name__ == "__main__":

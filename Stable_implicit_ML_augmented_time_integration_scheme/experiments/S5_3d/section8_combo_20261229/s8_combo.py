@@ -137,6 +137,10 @@ def cmd_lists(a):
     and the Phase B leftovers (s8_combo_grid.py; Phase C and the 28 Dec cheaper ladders are replaced by the grid,
     SPEC_3_rev2 section 1), and the re-pricing (group 80)"""
     _need_on()
+    if os.environ.get("S8_COMBO_PREFLIGHT", "on") != "off":     # import preflight of the deployed code list (STOP on a miss)
+        import s8_combo_preflight as PFL
+        if PFL.main(["--root", a.root, "--code", CODE]) != 0:
+            raise SystemExit("s8_combo: import preflight FAILED (ROOT/log/preflight_*.json): STOP before any task")
     td = os.path.join(a.root, "tasks")
     os.makedirs(td, exist_ok=True)
     import s8_combo_grid as GR
