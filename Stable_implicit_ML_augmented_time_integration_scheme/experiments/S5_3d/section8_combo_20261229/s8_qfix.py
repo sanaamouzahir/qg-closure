@@ -28,6 +28,8 @@ HOW (one point)
   4. q_spec (SPEC_5 2, literal): v_0 = u* + delta_0, |delta_0| = 1e-6 |u*| (a seeded random direction), v_(k+1) = Phi(v_k)
      for k = 0 .. 59; d_k = |v_(k+1) - v_k|; q_spec = geometric mean of the last 30 ratios d_k / d_(k-1).  Ratios taken
      after d has fallen to the round-off floor (1e3 eps_mach (1 + |u*|)) are flagged (n_floor_last30): they are noise.
+     The map's own noise plateau is detected from the sequence (plateau(); n_plateau_last30, noise_plateau,
+     q_spec_clean = q_spec over the unflagged ratios, None if all are flagged; roundoff_flag = either flag).
   5. q_pow (the same map, renormalised power iteration -- robust above q = 1 and below the floor): delta_(k+1) =
      (Phi(u* + delta_k) - Phi(u*)) |delta_0| / |...|, g_k = |Phi(u* + delta_k) - Phi(u*)| / |delta_k|; q_pow = geometric
      mean of the last 30 g_k (60 map applications plus one).
@@ -93,6 +95,28 @@ def need_on():
 def gmean(xs):
     xs = [x for x in xs if x is not None and math.isfinite(x) and x > 0]
     return math.exp(sum(math.log(x) for x in xs) / len(xs)) if xs else None
+
+
+def plateau(dl, rl, q_pow, ns, nlast=NLAST):
+    """the map's own noise plateau in the literal sequence (INCIDENT 29 Dec: the a-priori floor 1e3 eps (1 + |u*|) sat
+    10 - 60x below the real noise of one map application, so q_spec read 1.000 unflagged on every converging K2 point).
+    Plateau = the last 10 updates within a factor 2 of each other, their mean ratio within 5 % of 1, more than 0.05 above
+    q_pow (a real slow rate near 1 is not a plateau) AND at most 1e-10 (1 + |u*|) (round-off size; a stall at a larger
+    level, e.g. from a fallback base state, is not noise).  Returns (plateau level or None, number of the last nlast ratios
+    whose update is <= 2 x the plateau, q_spec over the other ratios or None)."""
+    tail = dl[-10:]
+    if q_pow is None or len(tail) < 10 or min(tail) <= 0 or max(tail) / min(tail) >= 2.0:
+        return None, 0, gmean(rl[-nlast:])
+    g10 = math.exp(sum(math.log(tail[i + 1] / tail[i]) for i in range(9)) / 9)
+    if not (abs(g10 - 1.0) < 0.05 and g10 - q_pow > 0.05):
+        return None, 0, gmean(rl[-nlast:])
+    lev = sorted(tail)[5]
+    if lev > 1e-10 * (1.0 + ns):
+        return None, 0, gmean(rl[-nlast:])
+    last = rl[-nlast:]
+    off = len(dl) - len(last)                                   # the update index of each of the last ratios
+    keep = [x for j, x in enumerate(last) if dl[off + j] > 2.0 * lev]
+    return lev, len(last) - len(keep), gmean(keep)
 
 
 def scalar_pred(member, w):
@@ -181,6 +205,9 @@ def measure(Phi, u0, norm, fallback_u, setL_base=None, step_iter=None, npass=NPA
     out.update(q_pow=gmean(gl), pow_g=g, pow_last10_spread=((max(g[-10:]) / min(g[-10:])) if
                                                              (len(g) >= 10 and all(g[-10:])) else None),
                norm_ustar=ns, fixed_point_residual=float(norm(P0 - ustar)) / (1.0 + ns))
+    lev, npl, qcl = plateau(out["spec_d"], out["spec_ratios"], out["q_pow"], ns, nlast)
+    out.update(noise_plateau=lev, n_plateau_last30=npl, q_spec_clean=qcl,
+               roundoff_flag=bool(out["n_floor_last30"] or npl))
     return out
 
 
@@ -462,7 +489,7 @@ def cmd_lists(a):
     return 0
 
 
-COLS = ("case", "lin", "member", "courant", "courant_actual", "status", "base", "q_spec", "n_floor_last30", "q_pow",
+COLS = ("case", "lin", "member", "courant", "courant_actual", "status", "base", "q_spec", "n_floor_last30", "n_plateau_last30", "q_spec_clean", "q_pow",
         "pow_last10_spread", "step_q_median", "step_passes", "run_q_median", "pred_q", "pred_w", "fixed_point_residual",
         "worst_solve_rel_true", "t_step_end", "dt", "wall_s", "path")
 
