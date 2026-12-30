@@ -37,7 +37,12 @@ def herm_rows(out, T, prices, problems):
         try: C2, nk, nk0 = SP1.recompute_C(e.get('raw_ledger') or {}, pr[0])
         except Exception as ex: problems.append(f"{t['id']}: C recompute failed: {ex}")
         C = fnum(e.get('C_recost')); S = fnum(e.get('C_start_recost'))
-        pa = sum(int(r.get(k) or 0) for k in ('passes_accepted_full_steps', 'passes_rejected_attempts', 'passes_pieces'))
+        # run_row = hl_records.write_run's row: its key is 'passes_accepted_full' (the in-memory row's 'passes_accepted_full_steps'
+        # is renamed there); v2's st1_post reads the in-memory name and counts 0 accepted full-step passes (29 Dec, INCIDENT_LOG)
+        pa = sum(int(r.get(k) or 0) for k in ('passes_accepted_full', 'passes_rejected_attempts', 'passes_pieces'))
+        if 'passes_accepted_full' not in r: problems.append(f"{t['id']}: run row has no passes_accepted_full")
+        if r.get('passes_total') is not None and pa + int(r.get('passes_start') or 0) != int(r['passes_total']):
+            problems.append(f"{t['id']}: passes after the start {pa} + start {r.get('passes_start')} != passes_total {r['passes_total']}")
         cs = int(r.get('counted_steps') or 0); st = e.get('s8_start') or {}
         rows.append(dict(source='package v3', cell=short(t['cell']), case=CASE_WORDS[keyof(t['cell'])], fam=keyof(t['cell']), M=int(t['M']),
                          scheme=t['scheme'], member=t['member'], rules=t['rules'], series=t.get('series'), rung=t.get('rung'), N=int(t['N']),
