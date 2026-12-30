@@ -18,7 +18,7 @@ Outputs in DEST (ROOT/work):
   work_runs.csv     every run, losers and failures included (status column), with C_combo and C_runner, the error, and
                     for HERM runs: mean passes per counted step, the largest passes in one full-step attempt, the median
                     observed rate q, the fallback (halved) steps.
-  work_matched.csv  per (d, case, D, lin, scheme, rules, source) and eps in {1e-6, 1e-8, 1e-10}: C(eps) = the smallest
+  work_matched.csv  per (d, case, D, lin, scheme, rules, tol, source) and eps in {1e-6, 1e-8, 1e-10}: C(eps) = the smallest
                     C_combo over the group's ok runs with error <= eps ('cheapest_below', the Stage 3 rule);
                     C_loglog = log-log interpolation of C between the bracketing ok rungs (error just above / just below
                     eps), when both exist; ratio_same_lin = C(eps) / min C(eps) over all groups with the same (d, case, D,
@@ -36,6 +36,7 @@ import glob
 import json
 import math
 import os
+import re
 import sys
 import time
 
@@ -44,12 +45,14 @@ CASE_OF_D = {2.0: "K1", 10.0: "K2", 50.0: "K3"}
 D_OF_CASE = {"K1": 2.0, "K2": 10.0, "K3": 50.0, "K4": 10.0}
 PART_LIN = {"lambda0+mu": "Llock", "lambda0": "Llock_l0"}
 STAGE_DIM = {"3": 2, "4": 3}
-COLS = ("source", "d", "case", "D", "lin", "scheme", "rules", "courant", "courant_actual", "N", "dt", "status", "err",
+TOL_DEFAULT = 3.0e-10              # full-step tolerance of every run but the G3 tolerance ladders
+COLS = ("source", "d", "case", "D", "lin", "scheme", "rules", "tol", "courant", "courant_actual", "N", "dt", "status", "err",
         "C_combo", "C_runner", "C_start", "unpriced", "passes_mean", "passes_max_full_attempt", "passes_max_step",
         "q_median", "q_max", "fallback_steps", "counted_steps", "run", "path")
-MCOLS = ("d", "case", "D", "lin", "scheme", "rules", "source", "eps", "C", "courant_at_C", "err_at_C", "N_at_C", "how",
+KEYF = ("d", "case", "D", "lin", "scheme", "rules", "tol", "source")
+MCOLS = ("d", "case", "D", "lin", "scheme", "rules", "tol", "source", "eps", "C", "courant_at_C", "err_at_C", "N_at_C", "how",
          "C_loglog", "ratio_same_lin", "best_same_lin", "ratio_all", "best_all", "n_ok", "n_runs", "why")
-HCOLS = ("d", "case", "D", "lin", "scheme", "rules", "source", "courant_max_no_fallback", "courant_min_with_fallback",
+HCOLS = ("d", "case", "D", "lin", "scheme", "rules", "tol", "source", "courant_max_no_fallback", "courant_min_with_fallback",
          "fallback_steps_by_courant", "passes_mean_by_courant", "q_median_by_courant", "passes_max_by_courant")
 
 
@@ -135,6 +138,16 @@ def put_C(row, rc, key, runner_C):
 
 
 # ------------------------------------------------------------------------------------------------ sources
+def ladder_tol(name, lad):
+    """full-step tolerance of a grid ladder: its ladder file's 'tol', else the G3 name suffix _t<a>em<bb>, else 3e-10
+    (the ladder file is written when the ladder stops, so a running ladder has none yet)"""
+    t = fin((lad or {}).get("tol"))
+    if t is not None:
+        return t
+    m = re.search(r"_t(\d+)em(\d+)$", name or "")
+    return float("%se-%s" % m.groups()) if m else TOL_DEFAULT
+
+
 def rows_phaseb(csvp, rc):
     out = []
     if not csvp or not os.path.isfile(csvp):
@@ -149,7 +162,7 @@ def rows_phaseb(csvp, rc):
             d = os.path.dirname(winpath(r["path"]))
             e = rjson(os.path.join(d, "end.json"), {})
             hm = herm_of(e)
-            row = dict(source="phaseB", d=2, case=case, D=D, lin="Lref", scheme="HERM31", rules=r.get("arm"),
+            row = dict(source="phaseB", d=2, case=case, D=D, lin="Lref", scheme="HERM31", rules=r.get("arm"), tol=TOL_DEFAULT,
                        courant=fin(r.get("courant")), courant_actual=fin(r.get("courant_actual")), N=r.get("N"),
                        dt=fin(r.get("dt")), status=r.get("status"), err=fin(r.get("eps_T")), C_start=fin(r.get("C_start")),
                        passes_mean=fin(r.get("Nbar_k")), passes_max_full_attempt=hm["passes_max_full_attempt"],
@@ -185,6 +198,7 @@ def rows_grid(gdir, rc):
             hm = herm_of(rjson(os.path.join(d, e["s3_end"]), {}))
         cnt = e.get("counters") or {}
         row = dict(source="grid", d=2, case=case, D=D_OF_CASE.get(case), lin=lin, scheme=sch, rules=rules,
+                   tol=ladder_tol(name, L),
                    courant=fin(e.get("courant", r.get("courant"))), courant_actual=fin(e.get("courant_actual",
                                                                                                 r.get("courant_actual"))),
                    N=e.get("N", r.get("N")), dt=fin(e.get("dt", r.get("dt"))), status=e.get("status"), err=fin(e.get("eps_T")),
@@ -224,7 +238,7 @@ def rows_stage(st, csvp, rc, s4outs):
             hm = herm_of(e)
             h = is_herm(r.get("method"))
             row = dict(source="stage%s" % st, d=dim, case=case, D=D, lin=PART_LIN.get(r.get("part"), r.get("part")),
-                       scheme=r.get("method"), rules=("RL" if h else "none"), courant=fin(r.get("courant")),
+                       scheme=r.get("method"), rules=("RL" if h else "none"), tol=TOL_DEFAULT, courant=fin(r.get("courant")),
                        courant_actual=fin(r.get("courant_actual")), N=r.get("N"), dt=fin(r.get("dt")),
                        status=r.get("status"), err=fin(r.get("err_l2")), C_start=fin(r.get("C_start")),
                        passes_mean=fin(r.get("mean_iter_per_step")) if h else None,
@@ -242,7 +256,9 @@ def rows_stage(st, csvp, rc, s4outs):
 
 # ------------------------------------------------------------------------------------------------ tables
 def gkey(r):
-    return (r["d"], r["case"], r["D"], r["lin"], r["scheme"], r["rules"], r["source"])
+    """group of a ladder: the full-step tolerance is part of it (fix 29 Dec: the G3 3e-9 / 3e-8 / 3e-7 ladders were
+    pooled with the 3e-10 ladder of the same member and rule set)"""
+    return tuple(r[k] for k in KEYF)
 
 
 def matched(rows):
@@ -254,7 +270,7 @@ def matched(rows):
         ok = [r for r in rs if r["status"] == "ok" and r["err"] is not None]
         for eps in TARGETS:
             below = [r for r in ok if r["err"] <= eps and r["C_combo"] is not None and r["C_combo"] > 0]
-            m = dict(zip(("d", "case", "D", "lin", "scheme", "rules", "source"), k), eps=eps, n_ok=len(ok), n_runs=len(rs))
+            m = dict(zip(KEYF, k), eps=eps, n_ok=len(ok), n_runs=len(rs))
             if below:
                 b = min(below, key=lambda r: r["C_combo"])
                 m.update(C=b["C_combo"], courant_at_C=b["courant"], err_at_C=b["err"], N_at_C=b["N"], how="cheapest_below")
@@ -275,7 +291,7 @@ def matched(rows):
             out.append(m)
 
     def lab(m):
-        return "%s/%s/%s" % (m["scheme"], m["rules"], m["source"])
+        return "%s/%s/%s" % (m["scheme"], m["rules"], m["source"]) + ("" if m["tol"] == TOL_DEFAULT else "/tol %g" % m["tol"])
     for eps in TARGETS:
         cur = [m for m in out if m["eps"] == eps]
         for m in cur:
@@ -303,7 +319,7 @@ def herm_limits(rows):
 
         def ser(f):
             return ";".join("%g:%s" % (r["courant"], ("" if r[f] is None else "%.4g" % r[f])) for r in ok)
-        out.append(dict(zip(("d", "case", "D", "lin", "scheme", "rules", "source"), k),
+        out.append(dict(zip(KEYF, k),
                         courant_max_no_fallback=(max(nofb) if nofb else None),
                         courant_min_with_fallback=(min(fb) if fb else None),
                         fallback_steps_by_courant=ser("fallback_steps"), passes_mean_by_courant=ser("passes_mean"),
@@ -330,7 +346,7 @@ def build(root, phaseb=None, grid=None, stages=(), s4outs=(), recost=None, dest=
     rows = rows_phaseb(phaseb, rc) + rows_grid(grid, rc)
     for st, p in stages:
         rows += rows_stage(st, p, rc, s4outs)
-    rows.sort(key=lambda r: (str(r["d"]), str(r["case"]), str(r["lin"]), str(r["scheme"]), str(r["rules"]),
+    rows.sort(key=lambda r: (str(r["d"]), str(r["case"]), str(r["lin"]), str(r["scheme"]), str(r["rules"]), r["tol"],
                              r["courant"] if r["courant"] is not None else -1.0))
     M = matched(rows)
     H = herm_limits(rows)

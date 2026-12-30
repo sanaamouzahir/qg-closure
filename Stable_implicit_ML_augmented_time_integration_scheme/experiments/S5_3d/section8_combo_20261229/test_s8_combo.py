@@ -326,6 +326,14 @@ def test_paper_tables():
         assert a["observed_max_without_halving"].startswith("none") and abs(float(a["observed_min_with_halving"]) -
                                                                              2 * 0.15 / 0.3165) < 1e-5, a
         assert L[("b", "HERM44", "Lfrozen", "K2")]["observed_min_with_halving"] == "no run"
+        for x in L.values():                                                  # never a numeric boundary on L_ref
+            if x["lin"] == "Lref":
+                assert x["boundary"] == P.BOUNDARY_NA, x
+                try:
+                    float(x["boundary"])
+                    raise AssertionError("numeric boundary on Lref: %r" % x)
+                except ValueError:
+                    pass
         Wk = {(x["lin"], x["scheme"], x["case"]): x for x in csv.DictReader(open(os.path.join(td, "paper",
                                                                                               "work_paper_d2.csv")))}
         h = Wk[("Llock", "HERM31", "K1")]
@@ -337,6 +345,24 @@ def test_paper_tables():
         F = list(csv.DictReader(open(os.path.join(td, "paper", "fig_ladders_d2_D10.csv"))))
         assert all(f["status"] == "no run" for f in F) and len(F) == 4 * 10, len(F)   # no D = 10 run in this fixture
     print("ok test_paper_tables (limits, no run, work at 1e-8 inside the measured range, ratio to the cheapest)")
+
+
+def test_work_groups_split_by_tolerance():
+    """fix 29 Dec: a G3 tolerance ladder (3e-9) is its own work_matched group, never pooled with the 3e-10 ladder of the
+    same member / rule set; the tolerance comes from the ladder file, else the _t<a>em<bb> name suffix"""
+    sys.path.insert(0, HERE)
+    import s8_combo_work as W
+    assert W.ladder_tol("G3_K2_HERM44_Lref_R1_t3em09", {}) == 3e-9 and W.ladder_tol("x", {"tol": 3e-8}) == 3e-8
+    assert W.ladder_tol("G1_K2_HERM44_Lref_R1", None) == W.TOL_DEFAULT
+
+    def row(tol, C, err, cou):
+        return dict(d=2, case="K2", D=10.0, lin="Lref", scheme="HERM44", rules="R1", tol=tol, source="grid",
+                    status="ok", err=err, C_combo=C, courant=cou, N=10)
+    R = [row(3e-10, 200.0, 5e-9, 0.6), row(3e-10, 300.0, 5e-11, 0.3), row(3e-9, 50.0, 9e-9, 0.6)]
+    M = [m for m in W.matched(R) if m["eps"] == 1e-8]
+    by = {m["tol"]: m for m in M}
+    assert len(M) == 2 and by[3e-10]["C"] == 200.0 and by[3e-9]["C"] == 50.0, M   # pooled, 3e-10 would read 50
+    print("ok test_work_groups_split_by_tolerance")
 
 
 def test_paper_boundaries_match_member_limits():
@@ -355,6 +381,10 @@ def test_paper_boundaries_match_member_limits():
             assert P.BOUNDARY_COURANT[x["member"]] == x["C_star"], x
     for m in P.MEMBERS:
         assert P.BOUNDARY_REAL_AXIS[m] == j["checks"]["axis_limits|%s" % m]["real_axis"], m
+    for m in P.MEMBERS:                                   # the z_L = 0 boundary never stands on L_ref (acoustics in L)
+        for tab in ("a", "b"):
+            assert P.boundary(tab, m, "Lref") == P.BOUNDARY_NA
+            assert isinstance(P.boundary(tab, m, "Llock"), float)
     print("ok test_paper_boundaries_match_member_limits")
 
 
@@ -368,6 +398,7 @@ if __name__ == "__main__":
     test_work_tables()
     test_paper_tables()
     test_paper_boundaries_match_member_limits()
+    test_work_groups_split_by_tolerance()
     test_driver_full()
     test_budget_grid()
     test_grid_lists()

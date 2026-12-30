@@ -23,7 +23,9 @@ Outputs in DEST (ROOT/paper):
                         of a run with a halved step (a step that fell back to pieces, any status); 'observed_max_without_
                         halving' = the largest value of an ok run with no halved step.  'boundary' = |Phi'| = 1 from (6.1):
                         table b the d = 2 Courant limit C* (64 x 64 modes, coded alpha, U/s0 = 0.072); table a the
-                        real-axis value r of |Phi'(-r)| = 1 (the viscous modes alone, z = -dt rho(L_mu)).
+                        real-axis value r of |Phi'(-r)| = 1 (the viscous modes only, z = -dt rho(L_mu)).  Both are
+                        the boundary with NO acoustic term in L (z_L = 0); on Lref (acoustics in L) the column says
+                        'not applicable (acoustics in L)'.
   work_paper_d2.csv     Section 8.5.  work C at eps_T = 1e-8 (the job's recost: one card model, alone; C after the
                         start), ratio_case = C / the cheapest C of the same level D over all schemes, rule sets and the four
                         linear parts, ratio_same_lin = the same within the linear part.  role main = D 10, supplement = D 2, 50.
@@ -36,7 +38,6 @@ import argparse
 import csv
 import json
 import os
-import re
 import sys
 import time
 
@@ -61,6 +62,7 @@ NO_RUN = "no run"
 LIMITS_SHA256 = "2256cffc4015e98b7cad195c1f61bec01b3eebde6088a91e5acce8b7e6ba10a1"
 BOUNDARY_COURANT = {"HERM31": 0.6265700074643101, "HERM33": 0.9032469282192682, "HERM44": 0.9897339618995737,
                     "HERM62": 0.9118793462000736, "HERM71": 0.7237009318167905}
+ACOUSTIC_IN_L = ("Lref",)          # linear parts whose L holds the acoustics (the z_L = 0 boundary does not apply)
 BOUNDARY_REAL_AXIS = {"HERM31": 1.3967410943708607, "HERM33": 2.015872172088725, "HERM44": 2.2098250012406475,
                       "HERM62": 2.0354623491893347, "HERM71": 1.6150060111188784}
 
@@ -78,21 +80,8 @@ def _g(x):
     return "" if x is None else ("%.6g" % x if isinstance(x, float) else x)
 
 
-def tol_of(row, ladders):
-    """full-step tolerance of a row: the grid ladder file's 'tol', else the G3 name suffix _t<a>em<bb>, else the default"""
-    if row["source"] != "grid":
-        return TOL_DEFAULT
-    name = str(row.get("run") or "").rsplit("_C", 1)[0]
-    t = W.fin((ladders.get(name) or {}).get("tol"))
-    if t is not None:
-        return t
-    m = re.search(r"_t(\d+)em(\d+)$", name)
-    return float("%se-%s" % m.groups()) if m else TOL_DEFAULT
-
-
 def enrich(rows, ladders, stage_extra):
     for r in rows:
-        r["tol"] = tol_of(r, ladders)
         e = W.rjson(os.path.join(r["path"], "end.json"), {}) if (r["source"] == "grid" and r.get("path")) else {}
         fb, cs = r.get("fallback_steps"), r.get("counted_steps")
         sh = W.fin(e.get("fallback_share"))
@@ -137,6 +126,24 @@ def _rungs(rs, q):
                     for r in sorted(rs, key=lambda r: (r[q] if r[q] is not None else -1.0)))
 
 
+BOUNDARY_NA = "not applicable (acoustics in L)"
+
+
+def boundary(tab, m, lin):
+    """the |Phi'| = 1 boundary of the cell.  C* (and r) are the boundary with NO acoustic term in L (z_L = 0, acoustics in
+    the remainder): it holds for Llock, Lfrozen, Llock_l0.  On L_ref the acoustics are in L (z_L != 0): not applicable"""
+    if lin in ACOUSTIC_IN_L:
+        return BOUNDARY_NA
+    return BOUNDARY_REAL_AXIS[m] if tab == "a" else BOUNDARY_COURANT[m]
+
+
+def boundary_what(tab, lin):
+    if lin in ACOUSTIC_IN_L:
+        return "the z_L = 0 boundary does not apply: L_ref holds the acoustics, conduction and viscosity"
+    return ("real-axis |Phi'| = 1 (viscous modes only)" if tab == "a" else
+            "|Phi'| = 1 from (6.1), no acoustic term in L (z_L = 0): d = 2 C* (64x64 modes, coded alpha, U/s0 0.072)")
+
+
 def ran(r):
     """a run that ran (plan rows 'not_run_*' and wall-cap skips 'skipped_*' did not)"""
     st = str(r.get("status") or "")
@@ -156,9 +163,7 @@ def limits(rows):
                         g = [r for r in g_all if ran(r)]
                         o = dict(table=tab, member=m, lin=lin, linear_part=lname, rules=ru, D=D, case=case,
                                  quantity=("dt rho(L_mu) at t = 0" if tab == "a" else "Courant (Taylor-Green)"),
-                                 boundary=(BOUNDARY_REAL_AXIS[m] if tab == "a" else BOUNDARY_COURANT[m]),
-                                 boundary_what=("|Phi'(-r)| = 1, real axis (viscous modes alone)" if tab == "a" else
-                                                "|Phi'| = 1 from (6.1), d = 2 C* (64x64 modes, coded alpha, U/s0 0.072)"),
+                                 boundary=boundary(tab, m, lin), boundary_what=boundary_what(tab, lin),
                                  n_runs=len(g), source=";".join(sorted(set(r["source"] for r in g))))
                         if not g:
                             o.update(observed_max_without_halving=NO_RUN, observed_min_with_halving=NO_RUN,
@@ -203,8 +208,7 @@ def work(rows):
                         o.update(rules="", work=NO_RUN, how=NO_RUN, n_ok=0, n_runs=0)
                         out.append(o)
                         continue
-                    g = [r for r in rows if W.gkey(r) == (m["d"], m["case"], m["D"], m["lin"], m["scheme"], m["rules"],
-                                                          m["source"])]
+                    g = [r for r in rows if W.gkey(r) == tuple(m[k] for k in W.KEYF)]
                     errs = [r["err"] for r in g if r["status"] == "ok" and r["err"] is not None]
                     o.update(rules=m["rules"], source=m["source"], n_ok=m["n_ok"], n_runs=m["n_runs"],
                              C_cheapest_below=m.get("C"), err_at_C_cheapest_below=m.get("err_at_C"),
@@ -298,7 +302,12 @@ def build(root, grid=None, stages=(), s4outs=(), recost=None, dest=None):
                              work=len(Wk), work_with_value=sum(1 for o in Wk if isinstance(o["work"], float)),
                              fig=len(F), fig_no_run=sum(1 for o in F if o.get("status") == NO_RUN)),
                 boundaries=dict(file="HERM_partII_member_limits_20261229/member_limits.json", sha256=LIMITS_SHA256,
-                                courant=BOUNDARY_COURANT, real_axis=BOUNDARY_REAL_AXIS),
+                                courant=BOUNDARY_COURANT,
+                                courant_what="|Phi'| = 1 from (6.1) with no acoustic term in L (z_L = 0): table b on "
+                                             "Llock, Lfrozen, Llock_l0",
+                                real_axis=BOUNDARY_REAL_AXIS,
+                                real_axis_what="real-axis |Phi'| = 1 (viscous modes only): table a",
+                                not_applicable={k: BOUNDARY_NA for k in ACOUSTIC_IN_L}),
                 definitions=__doc__)
     with open(os.path.join(dest, "paper.json"), "w") as fh:
         json.dump(info, fh, indent=1, default=str)
