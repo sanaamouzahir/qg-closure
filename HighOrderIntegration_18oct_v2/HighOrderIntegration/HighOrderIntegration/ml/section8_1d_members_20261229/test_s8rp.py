@@ -230,8 +230,8 @@ def t_start(out, key='F1_n1', Tf=1.5, Ns=(160, 320)):
         for N in Ns:
             dt = Tf / N; s, _ = RP.build_scheme(eq, member=mem, rules='R1')
             kept = s.practical_start(0.0, eq.u0(), dt)
-            times_ok = [abs(t - j * dt) <= 1e-12 for j, (t, _u) in enumerate(kept)] and len(kept) == s.s8m['levels']
-            e[N] = dict(max_err=max(err(u, t) for t, u in kept[1:]), times_ok=bool(all(times_ok)),
+            times_ok = all(abs(t - j * dt) <= 1e-12 for j, (t, _u) in enumerate(kept)) and len(kept) == s.s8m['levels']
+            e[N] = dict(max_err=max(err(u, t) for t, u in kept[1:]), times_ok=bool(times_ok),
                         u0_exact=kept[0][1].tobytes() == np.asarray(eq.u0()).tobytes(), sub_steps=s.s8_start['sub_steps'])
         order = math.log(e[Ns[0]]['max_err'] / e[Ns[1]]['max_err']) / math.log(Ns[1] / Ns[0])
         r = dict(member=mem, case=key, M=M, per_N=e, order=order,

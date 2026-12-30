@@ -18,11 +18,19 @@ def main(argv):
     V._pkgpaths()
     import s8_identity as I, s8_herm31new as S, s8_hermrp as RP, hermes_core as CO
     from HighOrderIntegration.benchmark import protocols as PR
+    import hermes_cases as HC
     I.M = 256
     rows = []; ratio = {}
-    for c in [c for c in P3.cells() if c['M'] == 256]:
+    keys = argv[2].split(',') if len(argv) > 2 and argv[2] else None
+    prev = os.path.join(out, 'calibration_log_rows.jsonl')
+    if keys and os.path.isfile(prev):              # resume: keep the rows of the other cases from the earlier pass (same code)
+        for line in open(prev):
+            r = json.loads(line)
+            if r['case'] not in keys:
+                rows.append(r); ratio.setdefault(r['case'], {}).setdefault(r['variant'], []).append(r['ratio_to_HERM31new'])
+    for c in [c for c in P3.cells() if c['M'] == 256 and (not keys or c['key'] in keys)]:
         key = c['key']; Ns = P3.herm_N(c); ncal = sorted({Ns[len(Ns) // 2], Ns[-1]})
-        eq = I.make_eq(key, c['T_f'])
+        eq = HC.make_eq(c['case'])                 # the plan's own case dict (M 256, T_f): covers F9, which s8_identity.PART1 lacks
         for N in ncal:
             base = None
             for (m, r) in P3.variants():
@@ -43,6 +51,7 @@ def main(argv):
                            err_l2=e2, fail=fail, steps=int(s.c.nsteps), fallbacks=int(s.c.nsubfb), passes=int(s.c.nnewton),
                            start_wall_s=st.get('wall_s'), start_sub_steps=st.get('sub_steps'))
                 rows.append(row); print(json.dumps(row), flush=True)
+                with open(prev, 'a') as fh: fh.write(json.dumps(row) + '\n')
                 ratio.setdefault(key, {}).setdefault(lab, []).append(row['ratio_to_HERM31new'])
     with open(os.path.join(out, 'calibration_runs.csv'), 'w', newline='') as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
