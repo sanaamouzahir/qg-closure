@@ -10,8 +10,11 @@ kinds
              (s8_herm31new, piece exit on): bit-identical states, Counters, ledger and step log, F1_n1 N 80 and F3_sindecay_n0 N 160,
              M 256 (no fallback / fallbacks); and the switch OFF (member None) bit-identical too;
          (d) price coverage of every new variant (4 members x 3 rule sets + HERM31 R1 / R2): one short run per family at M 256 and the
-             smallest HERM N, its ledger keys priced by the recost table of every M of the family.
-  herm   one HERM run of one variant: HERM31/RL = st1_task.k_herm unchanged (the v2 run); any other variant = the same code with
+             smallest HERM N, its ledger keys priced by the recost table of every M of the family;
+         (e) the shipped s8rp_core.py = the generator's output from the imported pinned hermlocked.py;
+         (f) every variant once through the production path (hl_driver.run_one + recorder + check_run, as a herm task): F1_n1 M 256
+             N 80, status completed and no failed record check.
+  herm  one HERM run of one variant: HERM31/RL = st1_task.k_herm unchanged (the v2 run); any other variant = the same code with
          hl_driver.build_scheme replaced by s8_hermrp.build_scheme(member, rules) for this process; records + the start record of the
          member (s8_start: the dt/8 march of the new HERM(3,1); outside C) + run kind (all full steps / mixed).
   cmp    st1_task.k_cmp unchanged (CO.Store -> hermes_core._one -> REGISTRY[scheme]; ETDRK4 is the lab's registry entry)."""
@@ -89,6 +92,24 @@ def k_gate3(t):
         if not row['ok']: why.append(f"generic HERM31/RL identity {key} N {N}: generic {row['generic_bit_identical']} ({row['generic_first_diff']}), "
                                       f"switch off {row['off_bit_identical']} ({row['off_first_diff']})")
     if not any(r['fallbacks'] > 0 for r in res['identity_generic']): why.append('generic identity gate: no run with fallbacks')
+    # (f) every variant through the PRODUCTION path (hl_driver.run_one with its recorder + hl_records.check_run), as a herm task
+    #     runs it: F1_n1 M 256 N 80 (added 29 Dec: the member checks above use plain advance and missed a recorder failure)
+    res['run_one_variants'] = []
+    import tempfile
+    c1 = P3.P1.make_case('F1_n1', P3.GATE_M, P3.P1.CASES['F1_n1'][3])
+    pdir1 = t['price_dir']
+    for (m, r) in P3.variants():
+        if (m, r) == ('HERM31', 'RL'): continue                   # = the v2 run_one identity above
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                e = k_herm3(dict(member=m, rules=r, scheme=P3.label(m, r), case=c1, N=80, dir=d, piece_tol=P3.PROD_PIECE_TOL,
+                                 price_dir=pdir1, rung='gate'))
+                okv = e.get('status') == 'completed' and not e.get('checks_failed')
+                res['run_one_variants'].append(dict(variant=P3.variant(m, r), status=e.get('status'), checks_failed=e.get('checks_failed'),
+                                                    err_l2=(e.get('run_row') or {}).get('err_T_rel_l2'), C=e.get('C_recost'), ok=okv))
+            except Exception as ex:
+                okv = False; res['run_one_variants'].append(dict(variant=P3.variant(m, r), ok=False, error=f'{type(ex).__name__}: {ex}'))
+        if not okv: why.append(f'run_one {P3.variant(m, r)} F1_n1 M 256 N 80: {res["run_one_variants"][-1]}')
     res['prices_members'] = []
     fams = {}
     for c in t['cells']: fams.setdefault(c['family'], []).append(c)
@@ -146,6 +167,18 @@ def k_herm3(t):
     pf = R.price_fields(s, rec, prices, int(case['M']))
     row.update({k: v for k, v in pf.items() if not k.startswith('_')}); row['price_table_id'], row['price_table_sha256'] = ppath, psha
     checks = R.check_run(s, rec, row, float(case['kw']['T']), N, dict(s.hl_flags), prices)
+    # the one record check tied to HERM(3,1)'s start: 'step rows = counted steps (N - 3)' (the lock ramp covers 3 levels). A member
+    # with m levels starts at level m - 1, so it has N - (m - 1) counted steps; that check is re-evaluated with the member's own start
+    # length (the original row is kept in checks.json, marked replaced). HERM(3,1) R1 / R2 keep the lock ramp: unchanged.
+    if t['member'] != 'HERM31':
+        nst = N - (s.s8m['levels'] - 1); new = []
+        for n, o, d in checks:
+            if n == 'step rows = counted steps (N - 3)':
+                new.append((n + ' [replaced for this member]', True, f'original: {o} {d}'))   # hl_records adds it only on a completed run
+                new.append((f'step rows = counted steps (N - {s.s8m["levels"] - 1}, member start)', len(rec.steps) == nst,
+                            f'{len(rec.steps)} vs {nst}'))
+            else: new.append((n, o, d))
+        checks = new
     sr = R.write_run(t['dir'], rec, row)
     write_json(os.path.join(t['dir'], 'checks.json'), [dict(check=n, ok=o, detail=d) for n, o, d in checks])
     fails = [n for n, o, _ in checks if not o]

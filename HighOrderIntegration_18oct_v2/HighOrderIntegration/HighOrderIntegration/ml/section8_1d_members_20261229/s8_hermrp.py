@@ -42,6 +42,16 @@ if HERE not in sys.path: sys.path.insert(0, HERE)
 import s8_cheap_coef as CF  # noqa: E402  (byte copy of the d = 2 module; WFILE re-pointed to the byte copy of the json)
 CF.WFILE = os.path.join(HERE, 'rhem3_Q23.json')
 
+def __getattr__(name):
+    """hl_records.HLRecorder looks up exit_rejects / BUDGET in the module of the scheme's class (sys.modules[type(s).__module__]),
+    as s8_herm31new re-exports them: the locked ones, unchanged (record only). Lazy, so that importing this module does not import
+    the package (fix of 29 Dec: run_one failed with 'module s8_hermrp has no attribute exit_rejects' on every generic run)."""
+    if name in ('exit_rejects', 'BUDGET'):
+        from HighOrderIntegration.integrators.sanaa import hermlocked as H
+        return getattr(H, name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+
+
 MEMBERS = ('HERM31', 'HERM33', 'HERM44', 'HERM62', 'HERM71')
 NEW_MEMBERS = ('HERM33', 'HERM44', 'HERM62', 'HERM71')
 RULES = {'RL': dict(pred='part1', theta=0.1, q0='lock'), 'R1': dict(pred='2.3', theta=1.0, q0='carried'),
