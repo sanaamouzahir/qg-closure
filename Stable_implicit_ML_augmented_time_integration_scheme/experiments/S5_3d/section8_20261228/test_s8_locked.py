@@ -55,6 +55,16 @@ def test_g7_grid_list_limits():
     lad = [x for x in L if x and not x.startswith("#") and "grid-ladder" in x]
     assert len(lad) == 36 and all("AFTER=gridG7:test_g7_pf;gridG7:test_g7_a4" in x for x in lad)
     assert sum(1 for x in L if x.startswith("test_g7_")) == 2 and "#@ ROOT grid" in L
+    assert any("--points K2:0.028,K2:0.6 " in x for x in L) and \
+        any("--points K2:0.028,K2:0.6:3:1:opt,K1:0.3165:6:1:opt " in x for x in L)
+
+    class P:
+        points, case, courant = "K2:0.028,K2:0.6:3:1:opt", "K2", 0.028
+    assert SL.g7_points(P()) == [("K2", 0.028, 0, 10, False), ("K2", 0.6, 3, 1, True)]
+    for n in SL.NEW:                                                 # pinned coefficient sha = s8_cheap_coef's
+        rec = SL.member_record(n, "R1")
+        assert rec["coef_sha"] == SL.COEF_SHA[n] == rec["coef_sha_s8_cheap_coef"], n
+        assert n != "HERM62" or rec["coef_sha_spec4_typed"] == SL.COEF_SHA[n]
     assert SL.G7_LIMIT == {"HERM33": 2.02, "HERM44": 2.21, "HERM62": 2.04, "HERM71": 1.62, "HERM31": 1.40}
     rows = [dict(courant=0.028, status="ok", fell_back=0, dt_rho_Lmu_t0=0.88),
             dict(courant=0.04, status="skipped_est", fell_back=None),

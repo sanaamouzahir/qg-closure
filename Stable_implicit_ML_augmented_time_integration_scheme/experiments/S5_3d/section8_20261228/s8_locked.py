@@ -241,6 +241,58 @@ def install_pred_probe(sch):
 
 
 # ================================================================================================ the member on the locked L
+# the member coefficients (r, p, Pade, P, E, EW, EWd, chi, eta) as produced by s8_cheap_coef at section8-g7-20261229:
+# sha256 of the canonical json (coef_sha), PINNED here.  s8_locked_pf.member(name) IS s8_cheap_coef.MEMBERS[name]() (it
+# falls back to its own SPEC_4 typed HERM62 only when s8_cheap_coef lacks HERM62), so the recomputed-sha comparison is the
+# same producer (recorded, a tautology); the independent checks (L008) are the pinned sha and, for HERM62, SPEC_4's typed
+# copy s8_locked_pf.herm62_spec4().  Every LockMember asserts both
+COEF_KEYS = ("r", "p", "pade", "P", "E", "EW", "EWd", "chi", "eta_N", "eta_D")
+COEF_SHA = {"HERM33": "57f64dffd28e7dfb33afb516daf38ed28118a51e5d220c512f24b06e9704b2d9",
+            "HERM44": "c8498c0bf180ca7ba6057d1e7deeb2c42b3e201b8e24ca002f9071598d42a579",
+            "HERM62": "3d727471efc1703a7c5deb6a3c99a6b7a672eaac6bda18a0e43e83bd111339e6",
+            "HERM71": "68726cb744953d85ec788acf985575a4be04212df2468d7b14600bfccef8e0ab"}
+
+
+def _canon(x):
+    if isinstance(x, dict):
+        return {str(k): _canon(v) for k, v in sorted(x.items(), key=lambda kv: str(kv[0]))}
+    if isinstance(x, (list, tuple)):
+        return [_canon(v) for v in x]
+    return str(x)
+
+
+def coef_sha(m, keys=COEF_KEYS):
+    import hashlib
+    return hashlib.sha256(json.dumps({k: _canon(m[k]) for k in keys}, sort_keys=True).encode()).hexdigest()
+
+
+def member_record(name, rules):
+    """the member this run integrates: its coefficient sha (asserted against the pinned value and against
+    s8_cheap_coef.MEMBERS, the independent producer) and the sha of the predictor coefficients of the rule set"""
+    m = PF.member(name)
+    sh = coef_sha(m)
+    sh_cf = coef_sha(PF.CF.MEMBERS[name]()) if name in PF.CF.MEMBERS else None
+    sh_typed = coef_sha(PF.herm62_spec4()) if name == "HERM62" else None
+    if name in COEF_SHA:
+        assert sh == COEF_SHA[name], "s8_locked: %s coefficients sha %s != pinned %s" % (name, sh, COEF_SHA[name])
+        assert sh_cf == sh, "s8_locked: %s coefficients differ from s8_cheap_coef (%s vs %s)" % (name, sh, sh_cf)
+    if sh_typed is not None:
+        assert sh_typed == sh, "s8_locked: HERM62 differs from SPEC_4's typed copy (%s vs %s)" % (sh_typed, sh)
+    pc = PF.partI_predictor(m["r"]) if rules == "RL" else PF.three_level_predictor()
+    import hashlib
+    return dict(name=name, r=m["r"], p=m["p"], pade=list(m["pade"]), coef_sha=sh, coef_sha_s8_cheap_coef=sh_cf,
+                coef_sha_pinned=COEF_SHA.get(name), coef_sha_spec4_typed=sh_typed,
+                independence="s8_locked_pf.member = s8_cheap_coef.MEMBERS (same producer: coef_sha_s8_cheap_coef is a "
+                             "tautology); independent: coef_sha_pinned (fixed in s8_locked.py at section8-g7-20261229) and, "
+                             "for HERM62, coef_sha_spec4_typed (SPEC_4 typed copy)",
+                predictor=("partI_predictor(r=%d)" % m["r"] if rules == "RL" else
+                                                               "three_level_predictor"),
+                predictor_sha=hashlib.sha256(json.dumps(_canon(pc), sort_keys=True).encode()).hexdigest(),
+                tables="s8_locked_pf.table(%s, pass | est | %s): weights, Pade E zeros and predictor of THIS member; "
+                       "the HERM(3,1) scheme object supplies only f, J f, the shifted solve of the linear part, the "
+                       "ledger and the locked fallback pieces" % (name, "pred_RL" if rules == "RL" else "pred_3L"))
+
+
 def levels_needed(name, rules):
     m = PF.member(name)
     js = list(m["EW"]) + list(m["EWd"]) + list(m["eta_N"]) + list(m["eta_D"])
@@ -260,6 +312,7 @@ class LockMember:
         self.B = int(budget)
         self.theta = THETA[rules]
         self.relaxed = rules != "RL"
+        self.member = member_record(name, rules)           # asserts the coefficient sha (pinned + s8_cheap_coef)
         self.T = {"pass": PF.table(name, "pass"), "est": PF.table(name, "est"),
                   "pred": PF.table(name, "pred_RL" if rules == "RL" else "pred_3L")}
         self.nlev = levels_needed(name, rules)
@@ -628,6 +681,7 @@ def run_member(a, cx, info, r, root):
                 rec["kind"] = "full"
                 if a4 is not None and len(a4.rows) < 10:
                     a4.check(hist, new["u"], h, t, Lpt=sch.Lpoint)
+                    a4.rows[-1]["npass"] = rec.get("npass")
             stf.write(json.dumps({kk: rec.get(kk) for kk in ("t", "kind", "npass", "stop", "reject", "e", "e_ref", "q0")},
                                  default=str) + "\n")
             hist.append(new)
@@ -650,7 +704,9 @@ def run_member(a, cx, info, r, root):
                q_median=(sorted(mem.qs)[len(mem.qs) // 2] if mem.qs else None), q_max=(max(mem.qs) if mem.qs else None),
                passes_per_step=mem.cnt["passes"] / counted, fallback_share=mem.cnt["fell_back"] / counted,
                budget_rejections=mem.cnt["reject_exit"], a4=(a4.rows if a4 else None),
+               a4_steps=([dict(t=x["t"], npass=x.get("npass")) for x in a4.rows] if a4 else None),
                pf=dict(poles=[(k_, str(g)) for k_, g in mem.T["pass"].poles], solves_per_action=mem.T["pass"].n_solves()),
+               member=mem.member,
                wall_s=time.time() - w0)
     if part == "lambda0":                               # G7 record (after the wall): rho(L_mu) at u(0) and at the end
         end.update(part=part, scalar_limit_dt_rho_Lmu=G7_LIMIT.get(a.scheme),
@@ -943,32 +999,40 @@ def test_pf(a):
                                "herm31_equals_locked"], herm62_exact=res["predictor"]["herm62_exact"]["ok"])
 
 
-def test_a4(a, members, lin="Llock"):
-    """A4 for each member on L_lock (RL; G7: on L_lambda0, lin Llock_l0): 10 accepted steps, recomputed outside the loop
-    on the run's own linear part; bar 3e-10"""
+def test_a4(a, members, lin="Llock", case=None, courant=None, tag="", maxsteps=0, min_rows=10, optional=False):
+    """A4 for each member on L_lock (RL; G7: on L_lambda0, lin Llock_l0): 10 accepted steps (min_rows within maxsteps
+    steps when given), recomputed outside the loop on the run's own linear part; bar 3e-10"""
     out, ok = {}, True
+    case = case or a.case
+    courant = a.courant if courant is None else courant
     for m in members:
-        d = os.path.join(a.out, "a4_%s" % m)
-        cmd = [PY, "-B", os.path.abspath(__file__), "rung", "--name", "A4_%s" % m, "--case", a.case, "--scheme", m,
-               "--lin", lin, "--rules", a.rules, "--budget", "19", "--courant", repr(a.courant), "--root", a.root,
-               "--out", d, "--a4", "--a4-only"]
+        d = os.path.join(a.out, "a4_%s%s" % (m, tag))
+        cmd = [PY, "-B", os.path.abspath(__file__), "rung", "--name", "A4_%s" % m, "--case", case, "--scheme", m,
+               "--lin", lin, "--rules", a.rules, "--budget", "19", "--courant", repr(courant), "--root", a.root,
+               "--out", d, "--a4", "--a4-only"] + (["--maxsteps", str(int(maxsteps))] if maxsteps else [])
         rc = subprocess.run(cmd).returncode
         e = rjson(os.path.join(d, "end_smoke.json")) or {}
         rows = e.get("a4") or []
         mx = max((x.get("Lnew_fd_G_over_1pu", float("inf")) for x in rows), default=None)
         mxs = max((x.get("Lstop_fd_G_over_1pu", float("nan")) for x in rows), default=None)
         mxe = max((x.get("Lnew_exact_G_over_1pu", float("nan")) for x in rows), default=None)
-        good = rc == 0 and len(rows) >= 10 and mx is not None and mx <= 3e-10
+        good = rc == 0 and len(rows) >= min_rows and mx is not None and mx <= 3e-10
+        note = None
+        if optional and rc == 0 and not rows:             # an optional (stiff) point with no accepted full step: recorded
+            good, note = True, "no full step accepted (expected: past the scalar limit)"
         ok = ok and good
         out[m] = dict(ok=good, rc=rc, n=len(rows), max_G_over_1pu_Lnew_fd=mx, max_Lstop_fd=mxs, max_Lnew_exact=mxe,
-                      status=e.get("status"), reason=e.get("reason"), fell_back=(e.get("counters") or {}).get("fell_back"))
+                      status=e.get("status"), reason=e.get("reason"), fell_back=(e.get("counters") or {}).get("fell_back"),
+                      case=case, courant=courant, min_rows=min_rows, maxsteps=maxsteps or None,
+                      passes=[x.get("npass") for x in (e.get("a4_steps") or [])], member=e.get("member"),
+                      dt_rho_Lmu_t0=e.get("dt_rho_Lmu_t0"), optional=optional, note=note)
     return ok, out
 
 
 G7_SOLVE_BAR = 1e-8          # shifted-solve true residual and E^-1 (partial fractions vs product of factors), relative
 
 
-def test_l0_solves(a, members):
+def test_l0_solves(a, members, case=None, courant=None):
     """G7 gate, shifted solves on L_lambda0 (the locked JH.L3D at u(0) of the case, the rung's dt): for every member,
     (1) each pole's solve (I - g dt L) y = b (real g; complex g with complex data): true residual / |b|; (2) E(dt L)^-1 v by
     the partial fractions of s8_locked_pf (c0 v + real terms + 2 Re of the pair terms) against the product of the
@@ -978,8 +1042,10 @@ def test_l0_solves(a, members):
     tolerance by |num|).  v = f(u(0)).  Bars: (1), (2) <= 1e-8 (the GMRES true-residual tolerance S5_SOLVE_TOL is 1e-12 in the job)"""
     import jax.numpy as jnp
     import s8_linear as SL
-    cx, info = make_case(a.case, a.root)
-    r = [x for x in stage3_rungs(a.case) if abs(x["courant"] - a.courant) < 1e-12][0]
+    case = case or a.case
+    courant = a.courant if courant is None else courant
+    cx, info = make_case(case, a.root)
+    r = [x for x in stage3_rungs(case) if abs(x["courant"] - courant) < 1e-12][0]
     h = float(r["dt"])
     prob = SL.make_prob(cx, "lambda0")
     u0 = cx.S.u
@@ -1020,7 +1086,7 @@ def test_l0_solves(a, members):
         for c in reversed(cs[:-1]):
             out = h * L.apply(out) + float(c) * b
         return out
-    out, ok = dict(case=a.case, courant=r["courant"], dt=h, bar=G7_SOLVE_BAR, members={}), True
+    out, ok = dict(case=case, courant=r["courant"], dt=h, bar=G7_SOLVE_BAR, members={}), True
     for m in members:
         mm = PF.member(m)
         E = mm["E"]
@@ -1392,11 +1458,18 @@ def cmd_test(a):
         ok, rec = test_a4(a, a.members or list(NEW))
     elif a.test == "g7_pf":                                       # G7 gate 1: the pf tables + shifted solves on L_lambda0
         ok, rec = test_pf(a)
-        ok2, rec2 = test_l0_solves(a, a.members or list(NEW))
-        rec["l0_solves"] = rec2
-        ok = ok and ok2
+        rec["l0_solves"] = {}
+        for c_, C_, _ms, _mr, _op in g7_points(a):
+            ok2, rec2 = test_l0_solves(a, a.members or list(NEW), c_, C_)
+            rec["l0_solves"]["%s_C%g" % (c_, C_)] = rec2
+            ok = ok and ok2
     elif a.test == "g7_a4":                                       # G7 gate 2: A4 of every member on L_lambda0
-        ok, rec = test_a4(a, a.members or list(NEW), lin="Llock_l0")
+        ok, rec = True, {}
+        for c_, C_, ms, mr, op in g7_points(a):
+            ok2, rec2 = test_a4(a, a.members or list(NEW), lin="Llock_l0", case=c_, courant=C_,
+                                tag="_%s_C%g" % (c_, C_), maxsteps=ms, min_rows=mr, optional=op)
+            rec["%s_C%g" % (c_, C_)] = rec2
+            ok = ok and ok2
     elif a.test == "frozen":
         ok, rec = test_frozen(a)
     elif a.test == "frozen_member":
@@ -1407,6 +1480,20 @@ def cmd_test(a):
                                                  utc=time.strftime("%FT%TZ", time.gmtime())))
     say("test %s: %s" % (a.test, "OK" if ok else "FAILED"))
     return 0
+
+
+def g7_points(a):
+    """the G7 gate points: --points 'K2:0.028,K2:0.6:3:1:opt' = case:courant[:maxsteps:min_rows[:opt]] (default:
+    --case/--courant, 10 accepted steps).  opt (A4 only): a member with no accepted full step there is recorded as
+    'no full step accepted (expected: past the scalar limit)', not a failure; the residual bar holds for every row"""
+    if not a.points:
+        return [(a.case, a.courant, 0, 10, False)]
+    out = []
+    for x in a.points.split(","):
+        f = x.split(":")
+        out.append((f[0], float(f[1]), int(f[2]) if len(f) > 2 else 0, int(f[3]) if len(f) > 3 else 10,
+                    len(f) > 4 and f[4] == "opt"))
+    return out
 
 
 def cmd_st3_child(a):
@@ -1469,6 +1556,12 @@ def grid_g7():
 
 
 G7_GATES = ("test_g7_pf", "test_g7_a4")
+# gate points: K2 at Courant 0.028 (10 accepted steps) and the stiffest G7 rung, K2 at 0.6 (dt rho(L_lambda0) 19.4,
+# dt rho(L_mu) 18.8; A4: the accepted full steps of the first 3); A4 also at K1 0.3165 (dt rho(L_lambda0) 10.3,
+# dt rho(L_mu) 2.0: the stiff A4 point when K2 0.6 accepts no full step -- main's ruling 29 Dec).  Both stiff points
+# 'opt': a member with no accepted full step there is recorded, it does not block the ladders
+G7_POINTS_PF = "K2:0.028,K2:0.6"
+G7_POINTS_A4 = "K2:0.028,K2:0.6:3:1:opt,K1:0.3165:6:1:opt"
 
 
 def g7_list(groot):
@@ -1478,10 +1571,10 @@ def g7_list(groot):
              "section8-g7-20261229)",
              "#@ ROOT %s" % groot,
              "#@ ENV S8_LOCKED=on S8_CHEAP=on S8_CHEAP_MAX_RUN_S=1200 S8_COMBO_GATES={ROOT}/tests",
-             "test_g7_pf OUT=tests/g7_pf DONE=test.json PHASE=alone GATE=1 EST=900 %s grid-test --test g7_pf --case K2 "
-             "--courant 0.028 --root {ROOT} --out {OUT}" % entry,
-             "test_g7_a4 OUT=tests/g7_a4 DONE=test.json PHASE=alone GATE=1 EST=1500 %s grid-test --test g7_a4 --case K2 "
-             "--courant 0.028 --root {ROOT} --out {OUT}" % entry]
+             "test_g7_pf OUT=tests/g7_pf DONE=test.json PHASE=alone GATE=1 EST=1200 %s grid-test --test g7_pf --points %s "
+             "--root {ROOT} --out {OUT}" % (entry, G7_POINTS_PF),
+             "test_g7_a4 OUT=tests/g7_a4 DONE=test.json PHASE=alone GATE=1 EST=2400 %s grid-test --test g7_a4 --points %s "
+             "--root {ROOT} --out {OUT}" % (entry, G7_POINTS_A4)]
     n, est = 0, 0.0
     for x in grid_g7():
         aft = ["gridG7:%s" % g for g in G7_GATES]
@@ -1492,7 +1585,7 @@ def g7_list(groot):
         n += 1
         est += x["est"]
     lines.insert(1, "# %d ladders, sum of EST %.1f h + gates %.2f h (alone-equivalent upper bound, combo cost model; L_lambda0 "
-                    "member rate ASSUMED 2.5 s / step)" % (n, est / 3600, 2400 / 3600.0))
+                    "member rate ASSUMED 2.5 s / step)" % (n, est / 3600, 3600 / 3600.0))
     return lines
 
 
@@ -1571,6 +1664,7 @@ def main(argv=None):
     ap.add_argument("--task", default=None)
     ap.add_argument("--test", default=None)
     ap.add_argument("--members", default=None)
+    ap.add_argument("--points", default=None)               # G7 gates: case:courant[:maxsteps:min_rows],...
     ap.add_argument("--groot", default="grid")             # the combo grid root (relative to the combo ROOT)
     ap.add_argument("--maxsteps", type=int, default=0)
     ap.add_argument("--a4", action="store_true")

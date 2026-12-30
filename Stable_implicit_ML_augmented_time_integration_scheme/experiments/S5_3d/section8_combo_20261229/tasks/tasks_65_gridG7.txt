@@ -1,9 +1,9 @@
 # SPEC_8 1 block G7: HERM(3,3) (4,4) (6,2) (7,1) on L_lambda0 (conduction only, formed at the iterate, re-formed every pass; viscosity in the remainder), RL / R1 / R2, K1 - K3; entry s8_locked.py (branch section8-g7-20261229)
-# 36 ladders, sum of EST 28.2 h + gates 0.67 h (alone-equivalent upper bound, combo cost model; L_lambda0 member rate ASSUMED 2.5 s / step)
+# 36 ladders, sum of EST 28.2 h + gates 1.00 h (alone-equivalent upper bound, combo cost model; L_lambda0 member rate ASSUMED 2.5 s / step)
 #@ ROOT grid
 #@ ENV S8_LOCKED=on S8_CHEAP=on S8_CHEAP_MAX_RUN_S=1200 S8_COMBO_GATES={ROOT}/tests
-test_g7_pf OUT=tests/g7_pf DONE=test.json PHASE=alone GATE=1 EST=900 experiments/S5_3d/section8_20261228/s8_locked.py grid-test --test g7_pf --case K2 --courant 0.028 --root {ROOT} --out {OUT}
-test_g7_a4 OUT=tests/g7_a4 DONE=test.json PHASE=alone GATE=1 EST=1500 experiments/S5_3d/section8_20261228/s8_locked.py grid-test --test g7_a4 --case K2 --courant 0.028 --root {ROOT} --out {OUT}
+test_g7_pf OUT=tests/g7_pf DONE=test.json PHASE=alone GATE=1 EST=1200 experiments/S5_3d/section8_20261228/s8_locked.py grid-test --test g7_pf --points K2:0.028,K2:0.6 --root {ROOT} --out {OUT}
+test_g7_a4 OUT=tests/g7_a4 DONE=test.json PHASE=alone GATE=1 EST=2400 experiments/S5_3d/section8_20261228/s8_locked.py grid-test --test g7_a4 --points K2:0.028,K2:0.6:3:1:opt,K1:0.3165:6:1:opt --root {ROOT} --out {OUT}
 G7_K2_HERM33_Llock_l0_RL_t3em10 OUT=ladders DONE=G7_K2_HERM33_Llock_l0_RL_t3em10.json AFTER=gridG7:test_g7_pf;gridG7:test_g7_a4 EST=3486 experiments/S5_3d/section8_20261228/s8_locked.py grid-ladder --name G7_K2_HERM33_Llock_l0_RL_t3em10 --case K2 --scheme HERM33 --lin Llock_l0 --rules RL --tol 3e-10 --budget 19 --rungs S3 --out {ROOT}
 G7_K2_HERM33_Llock_l0_R1_t3em10 OUT=ladders DONE=G7_K2_HERM33_Llock_l0_R1_t3em10.json AFTER=gridG7:test_g7_pf;gridG7:test_g7_a4 EST=3486 experiments/S5_3d/section8_20261228/s8_locked.py grid-ladder --name G7_K2_HERM33_Llock_l0_R1_t3em10 --case K2 --scheme HERM33 --lin Llock_l0 --rules R1 --tol 3e-10 --budget 19 --rungs S3 --out {ROOT}
 G7_K2_HERM33_Llock_l0_R2_t3em10 OUT=ladders DONE=G7_K2_HERM33_Llock_l0_R2_t3em10.json AFTER=gridG7:test_g7_pf;gridG7:test_g7_a4 EST=3486 experiments/S5_3d/section8_20261228/s8_locked.py grid-ladder --name G7_K2_HERM33_Llock_l0_R2_t3em10 --case K2 --scheme HERM33 --lin Llock_l0 --rules R2 --tol 3e-10 --budget 19 --rungs S3 --out {ROOT}
