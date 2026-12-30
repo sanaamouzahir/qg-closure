@@ -90,11 +90,11 @@ def test_order_tol_switch():
     path and by grid-ladder (run in a subprocess so this process keeps the switch off)"""
     import subprocess
     import s8_cheap as SC
-    assert SC.ORDER_TOL is None and SC.RUN["tol"] == SC.TOL == 3.0e-10
+    assert SC.ORDER_TOL is None and SC.ORDER_JF is None and SC.RUN["tol"] == SC.TOL == 3.0e-10
     import tempfile
     tmp = tempfile.mkdtemp()
     code = ("import s8_cheap as SC, types, os\n"
-            "assert SC.ORDER_TOL == 3e-12\n"
+            "assert SC.ORDER_TOL == 3e-12 and SC.ORDER_JF == 'exact'\n"
             "for f, a in ((SC.cmd_run, dict(arm='H0', case='K2', out=os.path.join(%r, 'x'))" % tmp + ",),\n"
             "             (SC.cmd_grid_ladder, dict(lin='Lref', scheme='HERM44', rules='R1', case='K2'))):\n"
             "    try:\n"
@@ -104,6 +104,6 @@ def test_order_tol_switch():
             "        continue\n"
             "    raise AssertionError('not refused')\n"
             "assert SC.RUN['tol'] == 3e-10\n")
-    env = dict(os.environ, S8_ORDER_TOL="3e-12", S8_CHEAP="on")
+    env = dict(os.environ, S8_ORDER_TOL="3e-12", S8_ORDER_JF="exact", S8_CHEAP="on")
     r = subprocess.run([sys.executable, "-B", "-c", code], cwd=HERE, env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[-2000:]

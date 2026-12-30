@@ -88,6 +88,13 @@ _OT = os.environ.get("S8_ORDER_TOL", "").strip()
 ORDER_TOL = float(_OT) if _OT else None
 if ORDER_TOL is not None and not (0.0 < ORDER_TOL < 1.0):
     raise SystemExit("s8_cheap: S8_ORDER_TOL=%r is not a tolerance in (0, 1)" % _OT)
+# ORDER STUDY ONLY: S8_ORDER_JF = '' (default, OFF: the locked finite-difference J f) | 'exact' (J f by the problem's exact
+# jvp, charged as 'jv', generic member path only).  Reason (laptop, 29 Dec): with the FD J f the plain iteration stalls
+# above 3e-12 (1 + |u|) (round-off noise of the one-sided difference, q -> 1, pass-budget / rate rejections, 83 % fallback
+# at K2 Courant 0.9), so a tighter stop needs the exact tangent.  Never for cost tables.
+ORDER_JF = os.environ.get("S8_ORDER_JF", "").strip().lower() or None
+if ORDER_JF not in (None, "exact"):
+    raise SystemExit("s8_cheap: S8_ORDER_JF=%r (allowed: '' or 'exact')" % ORDER_JF)
 
 ARMS = {
     "H0": dict(kind="h31", label="HERM(3,1) locked (R3a)"),
@@ -474,6 +481,9 @@ class HermRP:
     def jf_fd(self, u, fu):
         """rhem3._jvp_fd's formula (locked jf 'fd'): eps = sqrt(eps_mach) (1 + |u|) / |f|; one f + 2 norms + 2 axpy + 1 scale"""
         from integrators.scheme import rhem3 as R3
+        if ORDER_JF == "exact":                  # order-study switch (OFF by default; see ORDER_JF)
+            self.led.charge("jv")
+            return self.p.jvp(u, fu)
         self.led.charge("norm", 2)
         nv = float(self.p.norm(fu))
         if nv == 0.0:
@@ -1284,11 +1294,12 @@ def cmd_run(a):
     if os.path.isfile(os.path.join(a.out, "end.json")):
         print("done already:", a.out)
         return 0
-    if ORDER_TOL is not None:                    # order study switch (OFF by default; see ORDER_TOL)
+    if ORDER_TOL is not None or ORDER_JF is not None:   # order study switches (OFF by default; see ORDER_TOL, ORDER_JF)
         if ARMS[a.arm]["kind"] != "member":
             raise SystemExit("s8_cheap: S8_ORDER_TOL is for the generic member path only (arm %s is %s)"
                              % (a.arm, ARMS[a.arm]["kind"]))
-        RUN["tol"] = ORDER_TOL
+        if ORDER_TOL is not None:
+            RUN["tol"] = ORDER_TOL
     run_lock(a.out)
     root = a.root or os.path.dirname(os.path.dirname(os.path.abspath(a.out)))
     variant = ARMS[a.arm]["variant"] if "variant" in ARMS[a.arm] else a.variant
@@ -1313,6 +1324,8 @@ def cmd_run(a):
                 utc=time.strftime("%FT%TZ", time.gmtime()), switches=dict(S8_CHEAP=ENABLE, S8_PRICE_FPAIR=PRICE_FPAIR, S8_BLOCKS=BLOCKS))
     if ORDER_TOL is not None:
         meta["switches"]["S8_ORDER_TOL"] = ORDER_TOL
+    if ORDER_JF is not None:
+        meta["switches"]["S8_ORDER_JF"] = ORDER_JF
     wjson(os.path.join(a.out, "meta.json"), meta)
     kind = ARMS[a.arm]["kind"]
     fn = dict(h31=run_h31, member=run_member, ms=run_onestep_or_ms, os=run_onestep_or_ms)[kind]
@@ -1865,8 +1878,8 @@ def cmd_grid_ladder(a):
         return 2
     arm = grid_arm(a.scheme, a.rules)
     require_on(arm, a.case)
-    if ORDER_TOL is not None:
-        raise SystemExit("s8_cheap grid-ladder: S8_ORDER_TOL is an order-study switch, never for the grid")
+    if ORDER_TOL is not None or ORDER_JF is not None:
+        raise SystemExit("s8_cheap grid-ladder: S8_ORDER_TOL / S8_ORDER_JF are order-study switches, never for the grid")
     if BK.AUTO_MIN:                              # one path per scheme for the whole grid (block_choice.json)
         global BLOCKS
         if ARMS[arm]["kind"] == "h31":
