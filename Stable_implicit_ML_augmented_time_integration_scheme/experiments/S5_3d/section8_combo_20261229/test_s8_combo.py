@@ -297,13 +297,32 @@ def _pf_run(td, rootd, env):
     return p, r
 
 
+def deploy_payload(code, rev):
+    """deploy.sh's payload at rev (its step 1): every file tracked under integrators ml3d experiments/S5_3d (no
+    __pycache__) + the single files of experiments/S5_3d/deploy_extra.txt; paths relative to the scheme root"""
+    out = subprocess.run(["git", "ls-tree", "-r", "--name-only", rev, "--", "integrators", "ml3d", "experiments/S5_3d"],
+                         cwd=code, check=True, capture_output=True, text=True).stdout.split("\n")
+    out = [f for f in out if f and "/__pycache__/" not in f]
+    ex = subprocess.run(["git", "show", "%s:./experiments/S5_3d/deploy_extra.txt" % rev], cwd=code, check=True,
+                        capture_output=True, text=True).stdout
+    for ln in ex.splitlines():
+        ln = ln.split("#")[0].strip()
+        if ln and ln not in out:
+            out.append(ln)
+    return out
+
+
 def test_preflight_deployed_artifact():
-    """30 Dec preflight-fix (L011: a gate is tested against the PRODUCTION artifact, never the full checkout): the tree
-    is built from EXACTLY the code-list files at the tree commit (git archive of S8_PF_REV, default HEAD) plus the list
-    itself; the artifact's preflight passes there (on a python without jax only the jax family misses); the 5 repo-local
-    not-deployed names of job 35176223 segment 1 are WARN and found in the INTEGRATORS_EXPERIMENTS overlay; an injected
-    function-level missing third-party import is FATAL; an injected module-scope import of a missing repo-local module is
-    FATAL; the shipped repo manifest equals git ls-tree of the commit"""
+    """30 Dec preflight-fix (L011: a gate is tested against the PRODUCTION artifact, never the full checkout).  The
+    artifact = deploy.sh's payload at the tree commit (S8_PF_REV, default HEAD): its .py files (the only files the
+    preflight's tree_modules reads) + every code-list file + the list, by git archive of that commit.  NOTE: the code
+    list alone is NOT the deployed set (deploy.sh ships all of integrators ml3d experiments/S5_3d + deploy_extra.txt;
+    lk_phys, section9, integrators/, ml3d/ are imported at module scope or as packages and are not in the list).
+    Asserts: every code-list file is in the payload, the 5 names of job 35176223 segment 1 are not; the artifact's
+    preflight passes (on a python without jax only the jax family misses); those 5 are WARN, function scope, and found
+    in the INTEGRATORS_EXPERIMENTS overlay; an injected function-level missing third-party import is FATAL; an injected
+    module-scope import of a missing repo-local module is FATAL; no manifest = the 5 FATAL again; the shipped repo
+    manifest equals git ls-tree of the commit"""
     import io
     import importlib.util
     import tarfile
@@ -313,7 +332,11 @@ def test_preflight_deployed_artifact():
     lst = subprocess.run(["git", "show", "%s:./%s" % (rev, lst_rel)], cwd=code, check=True, capture_output=True,
                          text=True).stdout
     files = [ln.strip() for ln in lst.splitlines() if ln.strip() and not ln.startswith("#")]
-    tar = subprocess.run(["git", "archive", "--format=tar", rev, "--", lst_rel] + files, cwd=code, check=True,
+    pay = deploy_payload(code, rev)
+    assert set(files) <= set(pay), set(files) - set(pay)
+    assert not [f for f in pay if os.path.basename(f)[:-3] in PF_WARN_EXPECTED and f.endswith(".py")]
+    art = sorted(set([f for f in pay if f.endswith(".py")] + files + [lst_rel]))
+    tar = subprocess.run(["git", "archive", "--format=tar", rev, "--"] + art, cwd=code, check=True,
                          capture_output=True).stdout
     ls = subprocess.run(["git", "ls-tree", "-r", "--name-only", rev, "--", "."], cwd=code, check=True,
                         capture_output=True, text=True).stdout.split()
@@ -325,7 +348,7 @@ def test_preflight_deployed_artifact():
             tf.extractall(td)
         got = sorted(os.path.relpath(os.path.join(d, f), td).replace(os.sep, "/")
                      for d, _, fs in os.walk(td) for f in fs)
-        assert got == sorted(set(files + [lst_rel])), set(got) ^ set(files + [lst_rel])   # exactly the artifact
+        assert got == art, set(got) ^ set(art)                                # exactly the artifact
         with open(os.path.join(td, "experiments/S5_3d/section8_combo_20261229/s8_combo_repo_modules.txt")) as fh:
             man = [ln.strip() for ln in fh if ln.strip() and not ln.startswith("#")]
         assert man == sorted(f for f in ls if f.endswith(".py")), "repo manifest stale: --write-repo-modules"
@@ -376,9 +399,9 @@ def test_preflight_deployed_artifact():
         os.remove(os.path.join(td, "experiments/S5_3d/section8_combo_20261229/s8_combo_repo_modules.txt"))
         p, r = run("noman")
         assert {m["module"] for m in r["missing"]} - jaxfam == PF_WARN_EXPECTED and not r["warn"], r["missing"]
-    print("ok test_preflight_deployed_artifact (rev %s: %d code-list files only; %d repo-local WARN in the overlay; "
-          "third-party in a function FATAL; module-scope repo-local FATAL; no manifest = all FATAL)" % (rev, len(files),
-                                                                                                     n_warn))
+    print("ok test_preflight_deployed_artifact (rev %s: deploy payload, %d files in the artifact, %d code-list; %d "
+          "repo-local WARN found in the overlay; third-party in a function FATAL; module-scope repo-local FATAL; no "
+          "manifest = all FATAL)" % (rev, len(art), len(files), n_warn))
 
 
 def test_paper_tables():
