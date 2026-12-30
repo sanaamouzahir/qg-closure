@@ -283,6 +283,81 @@ def test_preflight():
     print("ok test_preflight (nested import caught, optional / laptop-only kept non-fatal, code list resolves)")
 
 
+def test_paper_tables():
+    """SPEC_12 2: the paper's d = 2 tables from the same stage records (s8_combo_paper): halving limits (never-run rows
+    left out), 'no run' cells, work at 1e-8 only by s8_combo_work's log-log rule inside a measured range, ratio to the
+    cheapest of the level; the work/ outputs of s8_combo_work are not touched"""
+    import csv
+    sys.path.insert(0, HERE)
+    import s8_combo_paper as P
+    with tempfile.TemporaryDirectory() as td:
+        sc = os.path.join(td, "S3", "report", "runs.csv")
+        os.makedirs(os.path.dirname(sc))
+        cols = ("id", "D", "part", "method", "courant", "courant_actual", "N", "dt", "status", "err_l2", "C", "C_start",
+                "mean_iter_per_step", "q_full_median", "q_full_max", "steps_halved", "full_steps_kept", "dt_rho_Lmu_t0")
+        R = [("h0", 2, "lambda0+mu", "HERM31", 0.6, 0.6, 10, 0.1, "ok", 5e-8, 100, 1, 8, 0.7, 1.2, 9, 0, 2 * 0.6 / 0.3165),
+             ("h1", 2, "lambda0+mu", "HERM31", 0.3, 0.3, 20, 0.05, "ok", 5e-9, 150, 1, 4, 0.4, 0.5, 0, 20, 2 * 0.3 / 0.3165),
+             ("h2", 2, "lambda0+mu", "HERM31", 0.15, 0.15, 40, 0.025, "ok", 5e-11, 260, 1, 2, 0.2, 0.3, 0, 40, ""),
+             ("h3", 2, "lambda0+mu", "HERM31", 0.9, 0.9, 6, 0.2, "not_run_N_below_8", "", "", "", "", "", "", "", "", ""),
+             ("s0", 2, "lambda0+mu", "SBDF4", 0.3, 0.3, 20, 0.05, "ok", 2e-9, 50, 1, "", "", "", "", "", ""),
+             ("s1", 2, "lambda0+mu", "SBDF4", 0.15, 0.15, 40, 0.025, "ok", 1e-11, 90, 1, "", "", "", "", "", ""),
+             ("l0", 2, "lambda0", "HERM31", 0.15, 0.15, 40, 0.025, "ok", 1e-9, 300, 1, 2, 0.2, 0.3, 3, 37, ""),
+             ("e0", 2, "lambda0", "ETDRK4", 0.3, 0.3, 20, 0.05, "ok", 3e-9, 25, 1, "", "", "", "", "", "")]
+        with open(sc, "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(cols)
+            w.writerows(R)
+        rp = os.path.join(td, "recost.csv")
+        with open(rp, "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(("block", "path", "C_runner", "C_combo", "unpriced"))
+            for r in R:
+                w.writerow(("S3", "%s#%s" % (sc, r[0]), r[10], r[10], ""))
+        info = P.build(td, stages=[("3", sc)], recost=rp, dest=os.path.join(td, "paper"))
+        assert not os.path.exists(os.path.join(td, "work"))                     # s8_combo_work's folder untouched
+        assert info["left_out"] == {"scheme ETDRK4 not in the paper": 1}, info["left_out"]
+        assert info["checks"]["dt_rho_Lmu_identity_max_rel"] < 1e-12, info["checks"]
+        L = {(x["table"], x["member"], x["lin"], x["case"]): x for x in
+             csv.DictReader(open(os.path.join(td, "paper", "limits_paper_d2.csv")))}
+        x = L[("b", "HERM31", "Llock", "K1")]
+        assert (float(x["observed_max_without_halving"]), float(x["observed_min_with_halving"])) == (0.3, 0.6), x
+        assert x["n_runs"] == "3" and x["consistent"] == "yes" and abs(float(x["boundary"]) - 0.62657) < 1e-5, x
+        a = L[("a", "HERM31", "Llock_l0", "K1")]
+        assert a["observed_max_without_halving"].startswith("none") and abs(float(a["observed_min_with_halving"]) -
+                                                                             2 * 0.15 / 0.3165) < 1e-5, a
+        assert L[("b", "HERM44", "Lfrozen", "K2")]["observed_min_with_halving"] == "no run"
+        Wk = {(x["lin"], x["scheme"], x["case"]): x for x in csv.DictReader(open(os.path.join(td, "paper",
+                                                                                              "work_paper_d2.csv")))}
+        h = Wk[("Llock", "HERM31", "K1")]
+        c = 150 * (100 / 150) ** (math_log(2) / math_log(10))                # log-log between (5e-9, 150) and (5e-8, 100)
+        assert abs(float(h["work"]) - c) < 1e-9 * c and h["role"] == "supplement", h
+        s = Wk[("Llock", "SBDF4", "K1")]
+        assert s["work"] == "out of range" and s["ratio_case"] == "", s       # both SBDF4 runs below 1e-8
+        assert abs(float(h["ratio_case"]) - 1.0) < 1e-12 and Wk[("Lref", "ARK5", "K2")]["work"] == "no run"
+        F = list(csv.DictReader(open(os.path.join(td, "paper", "fig_ladders_d2_D10.csv"))))
+        assert all(f["status"] == "no run" for f in F) and len(F) == 4 * 10, len(F)   # no D = 10 run in this fixture
+    print("ok test_paper_tables (limits, no run, work at 1e-8 inside the measured range, ratio to the cheapest)")
+
+
+def test_paper_boundaries_match_member_limits():
+    """the |Phi'| = 1 boundaries of s8_combo_paper = member_limits.json (laptop only: skipped where the file is absent)"""
+    sys.path.insert(0, HERE)
+    import hashlib
+    import s8_combo_paper as P
+    p = "C:/Users/mouza/Downloads/HERM_partII_member_limits_20261229/member_limits.json"
+    if not os.path.isfile(p):
+        print("skip test_paper_boundaries_match_member_limits (no member_limits.json here)")
+        return
+    assert hashlib.sha256(open(p, "rb").read()).hexdigest() == P.LIMITS_SHA256
+    j = json.load(open(p))
+    for x in j["rows"]:
+        if x["alpha_mode"] == "soft" and x["U_over_s0"] == 0.072 and x["population"].startswith("d2_64"):
+            assert P.BOUNDARY_COURANT[x["member"]] == x["C_star"], x
+    for m in P.MEMBERS:
+        assert P.BOUNDARY_REAL_AXIS[m] == j["checks"]["axis_limits|%s" % m]["real_axis"], m
+    print("ok test_paper_boundaries_match_member_limits")
+
+
 def math_log(x):
     import math
     return math.log(x)
@@ -291,6 +366,8 @@ def math_log(x):
 if __name__ == "__main__":
     test_qfix_measure()
     test_work_tables()
+    test_paper_tables()
+    test_paper_boundaries_match_member_limits()
     test_driver_full()
     test_budget_grid()
     test_grid_lists()

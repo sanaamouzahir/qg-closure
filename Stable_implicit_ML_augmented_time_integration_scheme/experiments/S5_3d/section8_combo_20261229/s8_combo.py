@@ -906,6 +906,13 @@ def cmd_work(a):
     s4 = [x for x in os.environ.get("S8_COMBO_S4_OUTS", "").split(";") if x]
     W.build(a.root, phaseb=(os.path.join(ob, "runs.csv") if ob else None), grid=(og or None), stages=st, s4outs=s4,
             recost=os.path.join(a.root, "recost", "recost.csv"))
+    if os.environ.get("S8_COMBO_PAPER", "on") != "off":   # SPEC_12 2: the paper's d = 2 tables -> ROOT/paper/ (new files
+        try:                                            # only; work/ untouched; never changes this function's rc)
+            import s8_combo_paper as P
+            P.build(a.root, grid=(og or None), stages=st, s4outs=s4, recost=os.path.join(a.root, "recost", "recost.csv"))
+        except Exception as ex:                          # noqa: BLE001  (a report table; recorded, never fatal)
+            os.makedirs(os.path.join(a.root, "paper"), exist_ok=True)
+            wjson(os.path.join(a.root, "paper", "paper_error.json"), dict(error="%s: %s" % (type(ex).__name__, ex), utc=utc()))
     return 0
 
 
