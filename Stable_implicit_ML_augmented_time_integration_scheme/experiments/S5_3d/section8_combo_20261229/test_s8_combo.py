@@ -247,11 +247,29 @@ def test_qfix_measure():
         assert abs(res["q_pow"] - rho) < 1e-6 * rho, (rho, res["q_pow"])
         if rho < 1:
             assert res["base"] == "fixed_point" and abs(res["step_q_median"] - rho) < 0.2, res["step_q_median"]
-            assert res["n_floor_last30"] > 0                         # 1e-6 x 0.6^60: the literal ratios reach round-off
+            assert res["n_floor_last30"] > 0 and res["roundoff_flag"]  # 1e-6 x 0.6^60: the literal ratios reach round-off
         else:
             assert res["base"] == "fallback"
             assert abs(res["q_spec"] - rho) < 1e-6 * rho, res["q_spec"]
-    print("ok test_qfix_measure (q_pow = rho to 1e-6 for rho 0.6 and 1.3; floor flagged; fallback base above 1)")
+            assert res["n_plateau_last30"] == 0 and not res["roundoff_flag"]   # a growing mode: never a plateau
+    for rho in (0.6, 0.97):                                           # a noisy map: plateau above the eps floor
+        Qm, _ = np.linalg.qr(rng.standard_normal((n, n)))
+        D = np.diag(np.r_[np.zeros(2), 0.3 * rng.random(n - 2)])
+        D[0, 0], D[0, 1], D[1, 0], D[1, 1] = 0.0, rho, -rho, 0.0
+        A = Qm @ D @ Qm.T
+        b = rng.standard_normal(n)
+        ufix = np.linalg.solve(np.eye(n) - A, b)
+        nz = np.random.default_rng(11)
+        Phi = lambda u, A=A, b=b, nz=nz: A @ u + b + 1e-11 * nz.standard_normal(n)   # noqa: E731
+        res = Q.measure(Phi, ufix + 1e-3, lambda v: float(np.linalg.norm(v)), lambda: ufix.copy())
+        assert abs(res["q_pow"] - rho) < 1e-2, (rho, res["q_pow"])
+        if rho == 0.6:                                                # 1e-6 |u| x 0.6^k hits 1e-11 noise by k ~ 15
+            assert res["n_floor_last30"] == 0 and res["n_plateau_last30"] == 30, res["n_plateau_last30"]
+            assert res["q_spec_clean"] is None and res["roundoff_flag"] and abs(res["q_spec"] - 1) < 0.05
+        else:                                                         # a real slow rate near 1: never a plateau
+            assert res["n_plateau_last30"] == 0 and abs(res["q_spec"] - rho) < 0.02, res["q_spec"]
+    print("ok test_qfix_measure (q_pow = rho to 1e-6 for rho 0.6 and 1.3; floor flagged; fallback base above 1; "
+          "noise plateau flagged at rho 0.6, not at the real slow rate 0.97)")
 
 
 def test_preflight():
