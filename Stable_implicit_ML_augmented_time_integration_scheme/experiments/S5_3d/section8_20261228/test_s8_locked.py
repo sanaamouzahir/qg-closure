@@ -61,6 +61,50 @@ def test_grid_sizes():
     assert sum(1 for x in G if x["scheme"] == "HERM62") == 24
 
 
+def test_g7_grid_list_limits():
+    """SPEC_8 1: G7 = 4 members x RL/R1/R2 x K1-K3 on Llock_l0 (36), every ladder after both G7 gates; the ladder
+    summary picks the largest ok rung with no fallback step; the switch refuses the ladder when off; scalar limits"""
+    import tempfile
+    import s8_locked as SL
+    G = SL.grid_g7()
+    assert len(G) == 36 and {x["scheme"] for x in G} == set(SL.NEW) and {x["case"] for x in G} == {"K1", "K2", "K3"}
+    assert all(x["lin"] == "Llock_l0" and x["nn"] == 65 and x["est"] > 0 for x in G)
+    assert len(SL.grid()) == 122                                    # G4 - G6 unchanged
+    L = SL.g7_list("grid")
+    lad = [x for x in L if x and not x.startswith("#") and "grid-ladder" in x]
+    assert len(lad) == 36 and all("AFTER=gridG7:test_g7_pf;gridG7:test_g7_a4" in x for x in lad)
+    assert sum(1 for x in L if x.startswith("test_g7_")) == 2 and "#@ ROOT grid" in L
+    assert any("--points K2:0.028,K2:0.6 " in x for x in L) and \
+        any("--points K2:0.028,K2:0.6:3:1:opt,K1:0.3165:6:1:opt " in x for x in L)
+
+    class P:
+        points, case, courant = "K2:0.028,K2:0.6:3:1:opt", "K2", 0.028
+    assert SL.g7_points(P()) == [("K2", 0.028, 0, 10, False), ("K2", 0.6, 3, 1, True)]
+    for n in SL.NEW:                                                 # pinned coefficient sha = s8_cheap_coef's
+        rec = SL.member_record(n, "R1")
+        assert rec["coef_sha"] == SL.COEF_SHA[n] == rec["coef_sha_s8_cheap_coef"], n
+        assert n != "HERM62" or rec["coef_sha_spec4_typed"] == SL.COEF_SHA[n]
+    assert SL.G7_LIMIT == {"HERM33": 2.02, "HERM44": 2.21, "HERM62": 2.04, "HERM71": 1.62, "HERM31": 1.40}
+    rows = [dict(courant=0.028, status="ok", fell_back=0, dt_rho_Lmu_t0=0.88),
+            dict(courant=0.04, status="skipped_est", fell_back=None),
+            dict(courant=0.056, status="ok", fell_back=0, dt_rho_Lmu_t0=1.76),
+            dict(courant=0.079, status="failed", fell_back=40, dt_rho_Lmu_t0=2.49)]
+    r = SL.g7_limits("HERM44", rows)
+    assert r["courant_max_no_fallback"] == 0.056 and r["dt_rho_Lmu_t0_at_max_no_fallback"] == 1.76
+    assert r["courant_min_with_fallback"] == 0.079 and r["scalar_limit_dt_rho_Lmu"] == 2.21
+    assert SL.est_run_s("HERM44", "RL", 100, 4, "lambda0") == 89.0 + 4 * 8.0 + 250.0
+    assert SL.est_run_s("HERM44", "RL", 100, 4) == 89.0 + 4 * 8 * 0.64 + 160.0          # the L_lock model unchanged
+    os.environ.pop("S8_LOCKED", None)
+    import importlib
+    importlib.reload(SL)
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            SL.main(["grid-ladder", "--name", "x", "--case", "K2", "--scheme", "HERM44", "--lin", "Llock_l0", "--out", d])
+            raise AssertionError("ladder ran with the switch off")
+        except SystemExit as ex:
+            assert "S8_LOCKED=on" in str(ex)
+
+
 def test_switch_off_import_side_effect_free():
     os.environ.pop("S8_LOCKED", None)
     import importlib

@@ -254,6 +254,87 @@ def test_qfix_measure():
     print("ok test_qfix_measure (q_pow = rho to 1e-6 for rho 0.6 and 1.3; floor flagged; fallback base above 1)")
 
 
+def test_g7_lists_recost_work():
+    """SPEC_8 1 (G7, group 65): the code list is read only when 65 is in GRID_ON; its runs (lin Llock_l0) are re-priced
+    with the Stage 3 L_lambda0 set; the work table puts them beside the Stage 3 L_lambda0 comparators under Llock_l0"""
+    import csv
+    import json
+    sys.path.insert(0, HERE)
+    import s8_combo as SC
+    import s8_combo_grid as GR
+    import s8_combo_work as W
+    wl = lambda td: GR.write_lists(td, os.path.join(td, "grid"), os.path.join(td, "phaseB"))    # noqa: E731
+    with tempfile.TemporaryDirectory() as td:
+        wl(td)
+        assert not any(t["nn"] == 65 for t in SC.load_all(td))      # no GRID_ON: group 65 off
+    with tempfile.TemporaryDirectory() as td:
+        with open(os.path.join(td, "GRID_ON"), "w") as fh:
+            fh.write("15 20 30 40 50 60\n")
+        wl(td)
+        assert not any(t["nn"] == 65 for t in SC.load_all(td))      # every other group on: 65 still off
+    with tempfile.TemporaryDirectory() as td:
+        with open(os.path.join(td, "GRID_ON"), "w") as fh:
+            fh.write("15 20 30 40 50 60 65\n")
+        wl(td)
+        g7 = [t for t in SC.load_all(td) if t["nn"] == 65]
+        lad = [t for t in g7 if "grid-ladder" in t["args"]]
+        assert len(lad) == 36 and len(g7) == 38, (len(lad), len(g7))
+        assert all(set(t["after"]) >= {"gridG7:test_g7_pf", "gridG7:test_g7_a4"} for t in lad)
+        assert all(t["args"][t["args"].index("--lin") + 1] == "Llock_l0" for t in lad)
+    with tempfile.TemporaryDirectory() as td:
+        og = os.path.join(td, "grid")
+        rd = os.path.join(og, "runs", "G7_K2_HERM44_Llock_l0_RL_t3em10_C0.028")
+        os.makedirs(rd)
+        os.makedirs(os.path.join(og, "ladders"))
+        json.dump(dict(status="ok", lin="Llock_l0", case="K2", scheme="HERM44", rules="RL", courant=0.028, N=639,
+                       dt=0.01, eps_T=5e-9, ledger={"pass|f": 10, "pass|solve_r": 5}, counters=dict(fell_back=0)),
+                  open(os.path.join(rd, "end.json"), "w"))
+        json.dump(dict(name="G7_K2_HERM44_Llock_l0_RL_t3em10", case="K2", scheme="HERM44", lin="Llock_l0", rules="RL"),
+                  open(os.path.join(og, "ladders", "G7_K2_HERM44_Llock_l0_RL_t3em10.json"), "w"))
+        os.makedirs(os.path.join(td, "prices"))
+        json.dump({"sets": {"reprice:S3_L0_D10": {"prices_shared_cf": {"f": 1.0, "solve_r": 2.0}},
+                            "reprice:S3_L0mu_D10": {"prices_shared_cf": {"f": 1.0, "solve_r": 4.0}}}},
+                  open(os.path.join(td, "prices", "combo_prices.json"), "w"))
+        sc = os.path.join(td, "S3", "report", "runs.csv")
+        os.makedirs(os.path.dirname(sc))
+        cols = ("id", "D", "part", "method", "courant", "courant_actual", "N", "dt", "status", "err_l2", "C", "C_start",
+                "counts_json")
+        cj = json.dumps({"pass|f": 10})
+        R = [("%s%d" % (m, i), 10, "lambda0", m, c, c, 20, 0.05, "ok", e, 0, 1, cj)
+             for i, (m, c, e) in enumerate((("SBDF4", 0.3, 5e-9), ("SBDF5", 0.3, 4e-9), ("AdamsPade5_i", 0.3, 3e-9),
+                                            ("ARK4", 0.3, 6e-9)))]
+        with open(sc, "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(cols)
+            w.writerows(R)
+        env0 = {k: os.environ.get(k) for k in ("OUTG", "OUTB", "S8_COMBO_STAGE_CSV")}
+        os.environ.update(OUTG=og, OUTB=os.path.join(td, "nob"), S8_COMBO_STAGE_CSV="3=%s" % sc)
+        try:
+            class A:
+                root = td
+            SC.cmd_recost(A())
+        finally:
+            for k, v in env0.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        rc = list(csv.DictReader(open(os.path.join(td, "recost", "recost.csv"))))
+        g = [r for r in rc if r["block"] == "grid"]
+        assert len(g) == 1 and abs(float(g[0]["C_combo"]) - 20.0) < 1e-12, g      # L_lambda0 set (L0mu would give 30)
+        assert sum(r["block"] == "S3" for r in rc) == 4
+        W.build(td, grid=og, stages=[("3", sc)], recost=os.path.join(td, "recost", "recost.csv"),
+                dest=os.path.join(td, "work"))
+        M = [m for m in csv.DictReader(open(os.path.join(td, "work", "work_matched.csv")))
+             if m["lin"] == "Llock_l0" and float(m["eps"]) == 1e-8 and m["case"] == "K2"]
+        sch = sorted(m["scheme"] for m in M)
+        assert sch == ["ARK4", "AdamsPade5_i", "HERM44", "SBDF4", "SBDF5"], sch
+        h = [m for m in M if m["scheme"] == "HERM44"][0]
+        assert abs(float(h["C"]) - 20.0) < 1e-12 and abs(float(h["ratio_same_lin"]) - 2.0) < 1e-12, h
+    print("ok test_g7_lists_recost_work (group 65 gated by GRID_ON, Llock_l0 re-priced on the Stage 3 L_lambda0 set, "
+          "beside the Stage 3 L_lambda0 comparators)")
+
+
 def test_preflight():
     """lockfix 29 Dec: the import preflight finds a missing module imported INSIDE a function (the mpmath class), keeps
     try/except ImportError and '# preflight: laptop-only' imports non-fatal, resolves tree modules; the real code list
@@ -541,6 +622,7 @@ if __name__ == "__main__":
     test_driver_full()
     test_budget_grid()
     test_grid_lists()
+    test_g7_lists_recost_work()
     test_preflight()
     test_preflight_deployed_artifact()
     print("test_s8_combo: all ok")

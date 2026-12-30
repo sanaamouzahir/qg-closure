@@ -7,7 +7,7 @@ task writes exactly where its own job wrote, so every collect / post script work
 OFF): every command except 'lists --check' and 'dry' refuses to act when it is off.
 Lists ('lists' writes them into ROOT/tasks/ once; an existing file is never rewritten): the SPEC_3_rev2 grid
 (HERM_partI_cheaper_20261229/SPEC_3_rev2.md; s8_combo_grid.py: 15 gridprep = prices, K4 case + reference, the test gates;
-20 G1+G2 K2, K1 / 30 G1+G2 K4, K3 / 40 G3 / 50 G4+G5 HERM(3,1), G6 / 60 G4+G5 new members / 70 Phase B leftovers) and
+20 G1+G2 K2, K1 / 30 G1+G2 K4, K3 / 40 G3 / 50 G4+G5 HERM(3,1), G6 / 60 G4+G5 new members / 65 G7 members on L_lambda0 (SPEC_8 1) / 70 Phase B leftovers) and
 80 reprice (f-paired prices of every Stage 3 and Stage 4 key, both linear parts; s8_combo_price.py).  95 budget: the
 B = 40 / 80 reruns appended by 'budget' after the pool (SPEC_3_rev2 2.4).  Phase C and the 28 Dec cheaper ladders are
 replaced by the grid (SPEC_3_rev2 1).  D = 0.01 is dropped (S8_COMBO_DROP_D, default "0.01"; principle 5).  Further
@@ -59,7 +59,8 @@ STAGE3_D = (2.0, 10.0, 50.0)
 STAGE4_D = (0.01, 2.0, 10.0, 50.0)
 PARTS = ("lambda0", "lambda0+mu")
 PK = {"lambda0": "L0", "lambda0+mu": "L0mu"}
-LOCKED_LIN = ("Llock", "Lfrozen")                 # grid linear parts run by the locked-L lane (Stage-3-style ledgers)
+LOCKED_LIN = ("Llock", "Lfrozen", "Llock_l0")     # grid linear parts run by the locked-L lane (Stage-3-style ledgers)
+LOCKED_PK = {"Llock": "L0mu", "Lfrozen": "L0mu", "Llock_l0": "L0"}   # -> the Stage 3 reprice set of the same linear part
 GRID_D = {"K1": 2.0, "K2": 10.0, "K3": 50.0, "K4": 10.0}
 KEYS = ("OUT", "DONE", "AFTER", "EST", "LANE", "PHASE", "PCOPY", "GATE")
 KV = re.compile(r"^[A-Z][A-Z0-9_]*=")
@@ -197,7 +198,7 @@ def cmd_budget(a):
 
 # ================================================================================================ list parsing
 def list_files(root):
-    """ROOT/tasks lists + the code folder's lists.  A code-folder list of a grid group (NN 15 - 60) is read only when its
+    """ROOT/tasks lists + the code folder's lists.  A code-folder list of a grid group (NN 15 - 69: 65 = G7) is read only when its
     group is switched on in ROOT/GRID_ON (group 15 with any grid group), so GRID_ON is the one switch for the grid and a
     segment that sees the new tree but no GRID_ON yet runs without the grid."""
     import s8_combo_grid as GR
@@ -205,7 +206,7 @@ def list_files(root):
     here = []
     for p in glob.glob(os.path.join(HERE, "tasks", "tasks_[0-9][0-9]_*.txt")):
         nn = int(os.path.basename(p)[6:8])
-        if 15 <= nn <= 60 and not (nn in on or (nn == 15 and on)):
+        if 15 <= nn <= 69 and not (nn in on or (nn == 15 and on)):
             continue
         here.append(p)
     fs = glob.glob(os.path.join(root, "tasks", "tasks_[0-9][0-9]_*.txt")) + here
@@ -831,7 +832,7 @@ def cmd_recost(a):
         e = rjson(e_p, {})
         if e.get("lin") in LOCKED_LIN:          # the locked-L lane's runs: Stage-3-style ledger -> Stage 3 L_lock prices
             add("grid", os.path.dirname(e_p), (e.get("work") or {}).get("C"), e.get("ledger"),
-                pr("reprice:S3_L0mu_D%g" % GRID_D.get(e.get("case"), 10.0)))
+                pr("reprice:S3_%s_D%g" % (LOCKED_PK[e["lin"]], GRID_D.get(e.get("case"), 10.0))))
             continue
         add("grid", os.path.dirname(e_p), (e.get("work") or {}).get("C"), e.get("ledger"), pr("gridprep:price_K2"), cheap=True)
     for spec in [x for x in os.environ.get("S8_COMBO_STAGE_CSV", "").split(";") if x]:
