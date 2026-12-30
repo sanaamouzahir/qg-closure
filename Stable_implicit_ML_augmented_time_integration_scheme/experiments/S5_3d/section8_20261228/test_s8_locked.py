@@ -16,6 +16,25 @@ def test_pf_all():
     assert res["predictor"]["herm62_exact"]["ok"]
 
 
+def test_pf_without_mpmath_and_bitwise_equal():
+    """lockfix 29 Dec: check_all runs with mpmath blocked (the ORCD venv has none); the data file's sha is pinned; every
+    runtime table float equals the old mpmath path bit for bit (laptop: needs mpmath, else skipped)"""
+    import subprocess
+    code = ("import sys; sys.modules['mpmath'] = None; sys.path.insert(0, %r); import s8_locked_pf as PF; "
+            "r = PF.check_all(); assert r['ok'], r['predictor']['why']; "
+            "assert all(m['stored_vs_rational_residues'] <= 1e-35 for m in r['members']); print('OK', r['worst_rel'])" % HERE)
+    out = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True)
+    assert out.returncode == 0 and out.stdout.startswith("OK"), out.stderr[-2000:]
+    import s8_locked_pf as PF
+    try:
+        import mpmath  # noqa: F401  # preflight: laptop-only
+    except ImportError:
+        import pytest
+        pytest.skip("no mpmath here (the laptop comparison needs it)")
+    c = PF.compare_mp()
+    assert c["n_differ"] == 0 and c["n_floats_compared"] > 900, c
+
+
 def test_pass_atoms_sum_to_step_equation():
     """sum over the pass atoms at u = f = J = 1 (all levels) equals (P + sum EW (1 - X) + sum EWd (1 - X)) / E exactly"""
     from fractions import Fraction as F

@@ -254,6 +254,35 @@ def test_qfix_measure():
     print("ok test_qfix_measure (q_pow = rho to 1e-6 for rho 0.6 and 1.3; floor flagged; fallback base above 1)")
 
 
+def test_preflight():
+    """lockfix 29 Dec: the import preflight finds a missing module imported INSIDE a function (the mpmath class), keeps
+    try/except ImportError and '# preflight: laptop-only' imports non-fatal, resolves tree modules; the real code list
+    passes here"""
+    sys.path.insert(0, HERE)
+    import s8_combo_preflight as P
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "pkg"))
+        with open(os.path.join(td, "pkg", "localmod.py"), "w") as fh:
+            fh.write("X = 1\n")
+        with open(os.path.join(td, "pkg", "a.py"), "w") as fh:
+            fh.write("import os\nimport localmod\n\ndef f():\n    import no_such_module_zz\n\n"
+                     "try:\n    import no_such_opt_zz\nexcept ImportError:\n    pass\n\n"
+                     "def g():\n    import no_such_laptop_zz  # preflight: laptop-only\n")
+        with open(os.path.join(td, "list.txt"), "w") as fh:
+            fh.write("# list\npkg/a.py\n")
+        r = P.check(td, os.path.join(td, "list.txt"))
+        assert not r["ok"] and [m["module"] for m in r["missing"]] == ["no_such_module_zz"], r["missing"]
+        assert sorted(m["module"] for m in r["optional_missing"]) == ["no_such_laptop_zz", "no_such_opt_zz"]
+    code = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+    r = P.check(code, os.path.join(HERE, "s8_combo_code_files.txt"))
+    import importlib.util
+    if importlib.util.find_spec("jax") is not None:                  # the job's kind of python: everything resolves
+        assert r["ok"], r["missing"]
+    else:                                                             # a python without jax: only the jax family misses
+        assert {m["module"] for m in r["missing"]} <= {"jax", "jaxlib", "jaxfluids"}, r["missing"]
+    print("ok test_preflight (nested import caught, optional / laptop-only kept non-fatal, code list resolves)")
+
+
 def math_log(x):
     import math
     return math.log(x)
@@ -265,4 +294,5 @@ if __name__ == "__main__":
     test_driver_full()
     test_budget_grid()
     test_grid_lists()
+    test_preflight()
     print("test_s8_combo: all ok")
