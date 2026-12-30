@@ -67,13 +67,14 @@ BOUNDARY_REAL_AXIS = {"HERM31": 1.3967410943708607, "HERM33": 2.015872172088725,
                       "HERM62": 2.0354623491893347, "HERM71": 1.6150060111188784}
 
 LCOLS = ("table", "member", "lin", "linear_part", "rules", "D", "case", "quantity", "boundary", "boundary_what",
+         "flag_runs_tol_unknown",
          "observed_max_without_halving", "observed_min_with_halving", "courant_at_max_without", "courant_at_min_with",
          "consistent", "n_runs", "rungs", "source")
 WCOLS = ("role", "D", "case", "lin", "linear_part", "scheme", "kind", "rules", "eps_T_target", "work", "ratio_case",
          "cheapest_case", "ratio_same_lin", "cheapest_same_lin", "how", "C_cheapest_below", "err_at_C_cheapest_below",
-         "eps_T_range_ok_runs", "n_ok", "n_runs", "source", "note")
+         "eps_T_range_ok_runs", "n_ok", "n_runs", "source", "note", "flag_runs_tol_unknown")
 FCOLS = ("D", "case", "scheme", "kind", "rules", "lin", "linear_part", "courant", "courant_actual", "dt", "N", "C",
-         "eps_T", "share_halved", "halved_steps", "counted_steps", "status", "source", "run")
+         "eps_T", "share_halved", "halved_steps", "counted_steps", "status", "source", "run", "flag_runs_tol_unknown")
 
 
 def _g(x):
@@ -112,7 +113,9 @@ def select(rows):
             why = "linear part %s not in the paper" % r["lin"]
         elif r["scheme"] not in MEMBERS + COMPETING:
             why = "scheme %s not in the paper" % r["scheme"]
-        elif abs(r["tol"] / TOL_DEFAULT - 1.0) > 1e-9:
+        elif r["tol_source"] == "default":
+            why = "MEMBER RUN WITH NO TOLERANCE RECORD (tol_source default: no ladder file, no name suffix)"
+        elif r["tol"] is not None and abs(r["tol"] / TOL_DEFAULT - 1.0) > 1e-9:
             why = "full-step tolerance %g != 3e-10" % r["tol"]
         if why:
             out[why] = out.get(why, 0) + 1
@@ -150,14 +153,18 @@ def ran(r):
     return bool(st) and not st.startswith(("not_run", "skipped"))
 
 
-def limits(rows):
+TOL_UNKNOWN = "tolerance not recorded (flagged: not used)"
+
+
+def limits(rows, unk=()):
     out = []
     for m in MEMBERS:
         for lin, lname in PAPER_LIN:
             for tab, q in ((("a", "dt_rho_Lmu"), ("b", "courant")) if lin == "Llock_l0" else (("b", "courant"),)):
                 for case, D in CASES:
                     rs = [r for r in rows if (r["scheme"], r["lin"], r["case"]) == (m, lin, case)]
-                    rules = sorted(set(r["rules"] for r in rs)) or [""]
+                    us = [r for r in unk if (r["scheme"], r["lin"], r["case"]) == (m, lin, case)]
+                    rules = sorted(set(r["rules"] for r in rs + us)) or [""]
                     for ru in rules:
                         g_all = [r for r in rs if r["rules"] == ru]
                         g = [r for r in g_all if ran(r)]
@@ -166,7 +173,8 @@ def limits(rows):
                                  boundary=boundary(tab, m, lin), boundary_what=boundary_what(tab, lin),
                                  n_runs=len(g), source=";".join(sorted(set(r["source"] for r in g))))
                         if not g:
-                            o.update(observed_max_without_halving=NO_RUN, observed_min_with_halving=NO_RUN,
+                            t = TOL_UNKNOWN if any(r["rules"] == ru for r in us) else NO_RUN
+                            o.update(observed_max_without_halving=t, observed_min_with_halving=t,
                                      rungs=_rungs(g_all, q))
                             out.append(o)
                             continue
@@ -190,7 +198,7 @@ def limits(rows):
     return out
 
 
-def work(rows):
+def work(rows, unk=()):
     M = [m for m in W.matched(rows) if m["eps"] == EPS_WORK]
     by = {}
     for m in M:
@@ -199,13 +207,21 @@ def work(rows):
     for case, D in CASES:
         for lin, lname in PAPER_LIN:
             for s in MEMBERS + COMPETING:
-                ms = by.get((case, lin, s)) or [None]
-                for m in ms:
+                ms = by.get((case, lin, s)) or []
+                have = set(m["rules"] for m in ms)
+                extra = sorted(set(r["rules"] for r in unk if (r["case"], r["lin"], r["scheme"]) == (case, lin, s)) - have)
+                for m in (ms + [dict(_unk=ru) for ru in extra]) or [None]:
                     kind = "member" if s in MEMBERS else "competing method"
                     o = dict(role=("main" if D == 10.0 else "supplement"), D=D, case=case, lin=lin, linear_part=lname,
                              scheme=s, kind=kind, eps_T_target=EPS_WORK)
                     if m is None:
                         o.update(rules="", work=NO_RUN, how=NO_RUN, n_ok=0, n_runs=0)
+                        out.append(o)
+                        continue
+                    if "_unk" in m:
+                        o.update(rules=m["_unk"], work=TOL_UNKNOWN, how="every run of this rule set has tol_source "
+                                                                       "default (no ladder file, no name suffix)",
+                                 n_ok=0, n_runs=0)
                         out.append(o)
                         continue
                     g = [r for r in rows if W.gkey(r) == tuple(m[k] for k in W.KEYF)]
@@ -287,7 +303,19 @@ def build(root, grid=None, stages=(), s4outs=(), recost=None, dest=None):
     keep, left_out = select(rows)
     chk = [abs(r["dt_rho_Lmu_rec"] / r["dt_rho_Lmu_calc"] - 1.0) for r in keep
            if r["dt_rho_Lmu_rec"] is not None and r["dt_rho_Lmu_calc"]]
-    L, Wk, F = limits(keep), work(keep), fig(keep)
+    unk = [r for r in rows if r["tol_source"] == "default" and r["d"] == 2]
+    L, Wk, F = limits(keep, unk), work(keep, unk), fig(keep)
+
+    def nunk(o, rules=True):
+        n = sum(1 for r in unk if (r["scheme"], r["lin"], r["case"]) == (o.get("member") or o.get("scheme"), o["lin"],
+                                                                          o["case"]) and (not rules or not o.get("rules")
+                                                                                          or r["rules"] == o["rules"]))
+        return n or None
+    for o in L + Wk:
+        o["flag_runs_tol_unknown"] = nunk(o)
+    for o in F:
+        if o.get("status") == NO_RUN:
+            o["flag_runs_tol_unknown"] = nunk(o, rules=False)
     W.wcsv(os.path.join(dest, "limits_paper_d2.csv"), LCOLS, [{k: _g(v) if k != "rungs" else v for k, v in o.items()}
                                                               for o in L])
     W.wcsv(os.path.join(dest, "work_paper_d2.csv"), WCOLS, Wk)
@@ -295,6 +323,11 @@ def build(root, grid=None, stages=(), s4outs=(), recost=None, dest=None):
     info = dict(utc=time.strftime("%FT%TZ", time.gmtime()),
                 sources=dict(grid=grid, stages=list(stages), recost=recost, recost_rows=len(rc), n_ladders=len(ladders)),
                 n_rows_read=len(rows), n_rows_used=len(keep), left_out=left_out,
+                tol_source={k: sum(1 for r in rows if r["tol_source"] == k) for k in sorted(set(r["tol_source"] for r in rows))},
+                n_rows_tol_default=len(unk), rows_tol_default=sorted(r["run"] for r in unk),
+                tol_source_rule="ladder_file | name_suffix | default (no record: the row is NOT used and its cell is "
+                                "flagged, column flag_runs_tol_unknown) | stage_spec (Stage 3, 3e-10) | locked_path | "
+                                "not applicable (competing methods: no full-step iteration)",
                 checks=dict(dt_rho_Lmu_identity_n=len(chk), dt_rho_Lmu_identity_max_rel=(max(chk) if chk else None),
                             limits_inconsistent=[(o["member"], o["lin"], o["rules"], o["case"], o["table"]) for o in L
                                                  if str(o.get("consistent", "")).startswith("NO")]),

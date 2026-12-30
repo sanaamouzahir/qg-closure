@@ -46,13 +46,14 @@ D_OF_CASE = {"K1": 2.0, "K2": 10.0, "K3": 50.0, "K4": 10.0}
 PART_LIN = {"lambda0+mu": "Llock", "lambda0": "Llock_l0"}
 STAGE_DIM = {"3": 2, "4": 3}
 TOL_DEFAULT = 3.0e-10              # full-step tolerance of every run but the G3 tolerance ladders
-COLS = ("source", "d", "case", "D", "lin", "scheme", "rules", "tol", "courant", "courant_actual", "N", "dt", "status", "err",
+TOL_NA = "not applicable"          # tol_source of a scheme without a full-step iteration tolerance (competing methods)
+COLS = ("source", "d", "case", "D", "lin", "scheme", "rules", "tol", "tol_source", "courant", "courant_actual", "N", "dt", "status", "err",
         "C_combo", "C_runner", "C_start", "unpriced", "passes_mean", "passes_max_full_attempt", "passes_max_step",
         "q_median", "q_max", "fallback_steps", "counted_steps", "run", "path")
-KEYF = ("d", "case", "D", "lin", "scheme", "rules", "tol", "source")
-MCOLS = ("d", "case", "D", "lin", "scheme", "rules", "tol", "source", "eps", "C", "courant_at_C", "err_at_C", "N_at_C", "how",
+KEYF = ("d", "case", "D", "lin", "scheme", "rules", "tol", "tol_source", "source")
+MCOLS = ("d", "case", "D", "lin", "scheme", "rules", "tol", "tol_source", "source", "eps", "C", "courant_at_C", "err_at_C", "N_at_C", "how",
          "C_loglog", "ratio_same_lin", "best_same_lin", "ratio_all", "best_all", "n_ok", "n_runs", "why")
-HCOLS = ("d", "case", "D", "lin", "scheme", "rules", "tol", "source", "courant_max_no_fallback", "courant_min_with_fallback",
+HCOLS = ("d", "case", "D", "lin", "scheme", "rules", "tol", "tol_source", "source", "courant_max_no_fallback", "courant_min_with_fallback",
          "fallback_steps_by_courant", "passes_mean_by_courant", "q_median_by_courant", "passes_max_by_courant")
 
 
@@ -139,13 +140,17 @@ def put_C(row, rc, key, runner_C):
 
 # ------------------------------------------------------------------------------------------------ sources
 def ladder_tol(name, lad):
-    """full-step tolerance of a grid ladder: its ladder file's 'tol', else the G3 name suffix _t<a>em<bb>, else 3e-10
-    (the ladder file is written when the ladder stops, so a running ladder has none yet)"""
+    """(full-step tolerance, tol_source) of a grid HERM ladder: 'ladder_file' (its ladder file's 'tol'), else 'name_suffix'
+    (the G3 suffix _t<a>em<bb>), else 'default': NO record of the tolerance (a ladder file is written only when the ladder
+    stops; a ladder cut by the deadline has none).  A 'default' row gets tol None, so it forms its own flagged group and is
+    never pooled with a 3e-10 group under a neutral key (lesson L010)"""
     t = fin((lad or {}).get("tol"))
     if t is not None:
-        return t
+        return t, "ladder_file"
     m = re.search(r"_t(\d+)em(\d+)$", name or "")
-    return float("%se-%s" % m.groups()) if m else TOL_DEFAULT
+    if m:
+        return float("%se-%s" % m.groups()), "name_suffix"
+    return None, "default"
 
 
 def rows_phaseb(csvp, rc):
@@ -163,6 +168,7 @@ def rows_phaseb(csvp, rc):
             e = rjson(os.path.join(d, "end.json"), {})
             hm = herm_of(e)
             row = dict(source="phaseB", d=2, case=case, D=D, lin="Lref", scheme="HERM31", rules=r.get("arm"), tol=TOL_DEFAULT,
+                       tol_source="locked_path",
                        courant=fin(r.get("courant")), courant_actual=fin(r.get("courant_actual")), N=r.get("N"),
                        dt=fin(r.get("dt")), status=r.get("status"), err=fin(r.get("eps_T")), C_start=fin(r.get("C_start")),
                        passes_mean=fin(r.get("Nbar_k")), passes_max_full_attempt=hm["passes_max_full_attempt"],
@@ -198,7 +204,7 @@ def rows_grid(gdir, rc):
             hm = herm_of(rjson(os.path.join(d, e["s3_end"]), {}))
         cnt = e.get("counters") or {}
         row = dict(source="grid", d=2, case=case, D=D_OF_CASE.get(case), lin=lin, scheme=sch, rules=rules,
-                   tol=ladder_tol(name, L),
+                   tol=None, tol_source=TOL_NA,
                    courant=fin(e.get("courant", r.get("courant"))), courant_actual=fin(e.get("courant_actual",
                                                                                                 r.get("courant_actual"))),
                    N=e.get("N", r.get("N")), dt=fin(e.get("dt", r.get("dt"))), status=e.get("status"), err=fin(e.get("eps_T")),
@@ -210,6 +216,8 @@ def rows_grid(gdir, rc):
                    fallback_steps=fin(cnt.get("fell_back")) if cnt.get("fell_back") is not None else hm["fallback_steps"],
                    counted_steps=fin(e.get("counted_steps")) if e.get("counted_steps") is not None else hm["counted_steps"],
                    run=os.path.basename(d), path=d)
+        if is_herm(sch):
+            row["tol"], row["tol_source"] = ladder_tol(name, L)
         if not is_herm(sch):
             for k in ("passes_mean", "passes_max_full_attempt", "passes_max_step", "q_median", "q_max", "fallback_steps"):
                 row[k] = None
@@ -238,7 +246,8 @@ def rows_stage(st, csvp, rc, s4outs):
             hm = herm_of(e)
             h = is_herm(r.get("method"))
             row = dict(source="stage%s" % st, d=dim, case=case, D=D, lin=PART_LIN.get(r.get("part"), r.get("part")),
-                       scheme=r.get("method"), rules=("RL" if h else "none"), tol=TOL_DEFAULT, courant=fin(r.get("courant")),
+                       scheme=r.get("method"), rules=("RL" if h else "none"), tol=(TOL_DEFAULT if h else None),
+                       tol_source=("stage_spec" if h else TOL_NA), courant=fin(r.get("courant")),
                        courant_actual=fin(r.get("courant_actual")), N=r.get("N"), dt=fin(r.get("dt")),
                        status=r.get("status"), err=fin(r.get("err_l2")), C_start=fin(r.get("C_start")),
                        passes_mean=fin(r.get("mean_iter_per_step")) if h else None,
@@ -291,7 +300,9 @@ def matched(rows):
             out.append(m)
 
     def lab(m):
-        return "%s/%s/%s" % (m["scheme"], m["rules"], m["source"]) + ("" if m["tol"] == TOL_DEFAULT else "/tol %g" % m["tol"])
+        return "%s/%s/%s" % (m["scheme"], m["rules"], m["source"]) + (
+            "" if (m["tol"] == TOL_DEFAULT or m["tol_source"] == TOL_NA) else "/tol %s" % (
+                "%g" % m["tol"] if m["tol"] is not None else "UNKNOWN"))
     for eps in TARGETS:
         cur = [m for m in out if m["eps"] == eps]
         for m in cur:
@@ -346,7 +357,7 @@ def build(root, phaseb=None, grid=None, stages=(), s4outs=(), recost=None, dest=
     rows = rows_phaseb(phaseb, rc) + rows_grid(grid, rc)
     for st, p in stages:
         rows += rows_stage(st, p, rc, s4outs)
-    rows.sort(key=lambda r: (str(r["d"]), str(r["case"]), str(r["lin"]), str(r["scheme"]), str(r["rules"]), r["tol"],
+    rows.sort(key=lambda r: (str(r["d"]), str(r["case"]), str(r["lin"]), str(r["scheme"]), str(r["rules"]), (r["tol"] if r["tol"] is not None else -1.0),
                              r["courant"] if r["courant"] is not None else -1.0))
     M = matched(rows)
     H = herm_limits(rows)
@@ -356,6 +367,9 @@ def build(root, phaseb=None, grid=None, stages=(), s4outs=(), recost=None, dest=
     info = dict(utc=time.strftime("%FT%TZ", time.gmtime()), sources=src, n_runs=len(rows),
                 n_runs_by_source={s: sum(1 for r in rows if r["source"] == s) for s in sorted(set(r["source"] for r in rows))},
                 n_runs_without_C_combo=sum(1 for r in rows if r["C_combo"] is None),
+                n_runs_tol_source={k: sum(1 for r in rows if r["tol_source"] == k) for k in
+                                   sorted(set(r["tol_source"] for r in rows))},
+                runs_tol_unknown=sorted(r["run"] for r in rows if r["tol_source"] == "default"),
                 n_matched_cells=len(M), n_matched_with_C=sum(1 for m in M if m.get("C") is not None),
                 targets=TARGETS, definitions=__doc__)
     with open(os.path.join(dest, "work.json"), "w") as fh:

@@ -352,16 +352,25 @@ def test_work_groups_split_by_tolerance():
     same member / rule set; the tolerance comes from the ladder file, else the _t<a>em<bb> name suffix"""
     sys.path.insert(0, HERE)
     import s8_combo_work as W
-    assert W.ladder_tol("G3_K2_HERM44_Lref_R1_t3em09", {}) == 3e-9 and W.ladder_tol("x", {"tol": 3e-8}) == 3e-8
-    assert W.ladder_tol("G1_K2_HERM44_Lref_R1", None) == W.TOL_DEFAULT
+    assert W.ladder_tol("G3_K2_HERM44_Lref_R1_t3em09", {}) == (3e-9, "name_suffix")
+    assert W.ladder_tol("G3_K2_HERM44_Lref_R1_t3em09", {"tol": 3e-9}) == (3e-9, "ladder_file")
+    assert W.ladder_tol("G1_K2_HERM44_Lref_R1", None) == (None, "default")       # no record: never a silent 3e-10
 
-    def row(tol, C, err, cou):
-        return dict(d=2, case="K2", D=10.0, lin="Lref", scheme="HERM44", rules="R1", tol=tol, source="grid",
-                    status="ok", err=err, C_combo=C, courant=cou, N=10)
-    R = [row(3e-10, 200.0, 5e-9, 0.6), row(3e-10, 300.0, 5e-11, 0.3), row(3e-9, 50.0, 9e-9, 0.6)]
+    def row(tol, C, err, cou, src="ladder_file"):
+        return dict(d=2, case="K2", D=10.0, lin="Lref", scheme="HERM44", rules="R1", tol=tol, tol_source=src,
+                    source="grid", status="ok", err=err, C_combo=C, courant=cou, N=10)
+    R = [row(3e-10, 200.0, 5e-9, 0.6), row(3e-10, 300.0, 5e-11, 0.3), row(3e-9, 50.0, 9e-9, 0.6),
+         row(None, 40.0, 8e-9, 0.6, "default")]
     M = [m for m in W.matched(R) if m["eps"] == 1e-8]
     by = {m["tol"]: m for m in M}
-    assert len(M) == 2 and by[3e-10]["C"] == 200.0 and by[3e-9]["C"] == 50.0, M   # pooled, 3e-10 would read 50
+    assert len(M) == 3 and by[3e-10]["C"] == 200.0 and by[3e-9]["C"] == 50.0, M   # pooled, 3e-10 would read 50 / 40
+    assert by[None]["tol_source"] == "default" and by[None]["C"] == 40.0          # its own, flagged group
+    import s8_combo_paper as P                     # the paper tables never use it: the cell says so instead
+    u = dict(row(None, 40.0, 8e-9, 0.6, "default"), rules="R2", run="x_C0.6", halved_steps=0, dt_rho_Lmu=1.0)
+    L = [x for x in P.limits([], [u]) if (x["member"], x["lin"], x["case"]) == ("HERM44", "Lref", "K2")]
+    assert len(L) == 1 and L[0]["observed_min_with_halving"] == P.TOL_UNKNOWN and L[0]["rules"] == "R2", L
+    Wk = [x for x in P.work([], [u]) if (x["scheme"], x["lin"], x["case"]) == ("HERM44", "Lref", "K2")]
+    assert len(Wk) == 1 and Wk[0]["work"] == P.TOL_UNKNOWN, Wk
     print("ok test_work_groups_split_by_tolerance")
 
 
