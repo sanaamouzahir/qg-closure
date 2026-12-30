@@ -323,9 +323,7 @@ def test_preflight_deployed_artifact():
     in the INTEGRATORS_EXPERIMENTS overlay; an injected function-level missing third-party import is FATAL; an injected
     module-scope import of a missing repo-local module is FATAL; no manifest = the 5 FATAL again; the shipped repo
     manifest equals git ls-tree of the commit"""
-    import io
     import importlib.util
-    import tarfile
     rev = os.environ.get("S8_PF_REV", "HEAD")
     code = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
     lst_rel = "experiments/S5_3d/section8_combo_20261229/s8_combo_code_files.txt"
@@ -336,16 +334,27 @@ def test_preflight_deployed_artifact():
     assert set(files) <= set(pay), set(files) - set(pay)
     assert not [f for f in pay if os.path.basename(f)[:-3] in PF_WARN_EXPECTED and f.endswith(".py")]
     art = sorted(set([f for f in pay if f.endswith(".py")] + files + [lst_rel]))
-    tar = subprocess.run(["git", "archive", "--format=tar", rev, "--"] + art, cwd=code, check=True,
-                         capture_output=True).stdout
+    pre = subprocess.run(["git", "rev-parse", "--show-prefix"], cwd=code, check=True, capture_output=True,
+                         text=True).stdout.strip()
+    blobs = subprocess.run(["git", "cat-file", "--batch"], cwd=code, check=True, capture_output=True,
+                           input="".join("%s:%s%s\n" % (rev, pre, f) for f in art).encode()).stdout
     ls = subprocess.run(["git", "ls-tree", "-r", "--name-only", rev, "--", "."], cwd=code, check=True,
                         capture_output=True, text=True).stdout.split()
     jax_ok = importlib.util.find_spec("jax") is not None
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "S5_CODE_ROOT")}
     env["INTEGRATORS_EXPERIMENTS"] = os.path.join(code, "experiments")      # the overlay role: the full checkout's
     with tempfile.TemporaryDirectory() as td:
-        with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
-            tf.extractall(td)
+        k = 0
+        for f in art:                                    # the committed bytes of each artifact file (git cat-file)
+            nl = blobs.index(b"\n", k)
+            hdr = blobs[k:nl].split()
+            assert hdr[1] == b"blob", (f, hdr)
+            n = int(hdr[2])
+            os.makedirs(os.path.dirname(os.path.join(td, f)), exist_ok=True)
+            with open(os.path.join(td, f), "wb") as fh:
+                fh.write(blobs[nl + 1:nl + 1 + n])
+            k = nl + 1 + n + 1
+        assert k == len(blobs)
         got = sorted(os.path.relpath(os.path.join(d, f), td).replace(os.sep, "/")
                      for d, _, fs in os.walk(td) for f in fs)
         assert got == art, set(got) ^ set(art)                                # exactly the artifact
