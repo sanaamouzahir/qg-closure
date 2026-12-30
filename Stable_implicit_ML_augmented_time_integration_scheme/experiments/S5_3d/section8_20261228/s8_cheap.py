@@ -1200,6 +1200,20 @@ def _frozen_hook():
     S3_._cheap_frozen = True
 
 
+H31P_MODE = dict(mode="off", pre=[])
+
+
+def h31_mode():
+    """the path of the LOCKED HERM(3,1) (SPEC_9 1): S8_H31_BLOCKS (off | pre) if set, else the process path BLOCKS
+    ('pre' -> pre; 'eig' has no locked form -> off); default off = the locked code untouched (bit-identical)"""
+    v = (os.environ.get("S8_H31_BLOCKS") or "").strip().lower()
+    if v:
+        if v not in ("off", "pre"):
+            raise SystemExit("s8_cheap: S8_H31_BLOCKS must be off | pre (got %r)" % v)
+        return v
+    return "pre" if BLOCKS == "pre" else "off"
+
+
 def run_h31(a, cx, info, r, root, variant):
     """H0 = s8_lref_phase.cmd_run (arm R3a: locked HERM(3,1) on L_ref) UNCHANGED; for K4 its make_case is this module's"""
     import s8_lref_phase as LP
@@ -1239,10 +1253,23 @@ def run_h31(a, cx, info, r, root, variant):
         def herm_build_box(a_, cx_, part):
             r_ = hb0(a_, cx_, part)
             S3_._cheap_box["sch"] = r_[0]
+            if H31P_MODE.get("mode") == "pre":       # SPEC_9 1: pre form of the locked path (s8_h31pre; off = untouched)
+                import s8_h31pre as H31P
+                H31P.install(r_[0])
+                H31P_MODE["pre"].append(r_[0])
             return r_
         S3_.herm_build = herm_build_box
         S3_._cheap_box = {}
     S3_._cheap_box.clear()
+    H31P_MODE["mode"] = h31_mode()
+    H31P_MODE["pre"] = []
+    probe = float(os.environ.get("S8_ROUNDOFF_PROBE", "0") or 0)
+    from integrators.scheme import march3 as M3_
+    m_keep = M3_.march
+    if probe:                                    # the locked path's round-off probe: the initial state x (1 + probe)
+        def march_probe(sch, u0, *ar, **kw):
+            return m_keep(sch, u0 * (1.0 + probe), *ar, **kw)
+        M3_.march = march_probe
     b_keep = HLk.BUDGET
     if RUN["budget"]:
         HLk.BUDGET = int(RUN["budget"])          # SPEC_3_rev2 2.4 reruns (B = 40, 80); read by install_exit_rule at build
@@ -1250,9 +1277,16 @@ def run_h31(a, cx, info, r, root, variant):
         LP.main(argv)
     finally:
         HLk.BUDGET = b_keep
+        M3_.march = m_keep
     sch_ = S3_._cheap_box.get("sch")
     box["budget_rejections"] = (getattr(sch_, "v3cnt", {}) or {}).get("r4_pass_budget") if sch_ is not None else None
     box["budget"] = int(RUN["budget"] or b_keep)
+    if H31P_MODE["mode"] == "pre":
+        import s8_h31pre as H31P
+        box["blocks"] = "pre (locked path, s8_h31pre)"
+        box["h31pre"] = [H31P.record(x) for x in H31P_MODE["pre"]]
+    if probe:
+        box["roundoff_probe"] = dict(what="initial state x (1 + probe)", probe=probe)
     e = rjson(os.path.join(sub, "end.json"), {})
     hs = e.get("herm") or {}
     ok = e.get("ok")
@@ -1307,6 +1341,12 @@ def cmd_run(a):
     end.setdefault("predictor", "locked_quintic" if kind == "h31" else (("partI_poly" if ad_.get("pred") == "part1" else
                                                                          "three_level") if kind == "member" else None))
     end.setdefault("blocks", BLOCKS if kind != "h31" else "off (locked path)")
+    if kind == "h31":                            # SPEC_9 1: the locked path says which path it ran and why
+        cr = BK.CHOICE_REC or {}
+        end["h31_choice"] = dict(choice=H31P_MODE.get("mode", "off"),
+                                 reason=(cr.get("reason") if BK.AUTO_MIN else
+                                         ("requested" if H31P_MODE.get("mode") == "pre" else "off_requested")),
+                                 src=("block_choice.json HERM31_RL" if BK.AUTO_MIN else "S8_H31_BLOCKS / S8_BLOCKS"))
     if BK.CHOICE_REC is not None:
         end["block_choice"] = BK.CHOICE_REC
     U = end.pop("U", None)
@@ -1853,8 +1893,9 @@ def cmd_grid_ladder(a):
     require_on(arm, a.case)
     if BK.AUTO_MIN:                              # one path per scheme for the whole grid (block_choice.json)
         global BLOCKS
-        if ARMS[arm]["kind"] == "h31":
-            BK.CHOICE_REC = dict(scheme=a.scheme, choice="off", why="HERM(3,1) RL = the locked path (no pre form)")
+        if ARMS[arm]["kind"] == "h31":           # SPEC_9 1: the locked path's own entry HERM31_RL (its own gate)
+            BLOCKS, _ = BK.choose("HERM31_RL")
+            BK.CHOICE_REC["rules"] = "RL"
         else:
             BLOCKS, _ = BK.choose(a.scheme)
     RUN["tol"] = float(a.tol) if (a.tol and float(a.tol) > 0) else TOL
@@ -1923,16 +1964,28 @@ def _cmp_dirs(da, db):
     import numpy as np
     ea, eb = rjson(os.path.join(da, "end.json"), {}), rjson(os.path.join(db, "end.json"), {})
     out = dict(a=da, b=db, status=[ea.get("status"), eb.get("status")], eps_T=[ea.get("eps_T"), eb.get("eps_T")])
+    def _sd(d):                                  # the locked path (run_h31) keeps state and steps in lref_phase/
+        return os.path.join(d, "lref_phase") if (not os.path.isfile(os.path.join(d, "steps.jsonl")) and
+                                                 os.path.isfile(os.path.join(d, "lref_phase", "steps.jsonl"))) else d
+    da_, db_ = _sd(da), _sd(db)
     pa, pb = os.path.join(da, "state_tf.npy"), os.path.join(db, "state_tf.npy")
+    if not (os.path.isfile(pa) and os.path.isfile(pb)):
+        pa, pb = os.path.join(da_, "state_tf.npy"), os.path.join(db_, "state_tf.npy")
     if os.path.isfile(pa) and os.path.isfile(pb):
         Ua, Ub = np.load(pa), np.load(pb)
         out["rel_diff"] = float(np.linalg.norm(Ua - Ub) / np.linalg.norm(Ua))
         out["bit_identical"] = bool(np.array_equal(Ua, Ub))
-    sa, sb = os.path.join(da, "steps.jsonl"), os.path.join(db, "steps.jsonl")
+    sa, sb = os.path.join(da_, "steps.jsonl"), os.path.join(db_, "steps.jsonl")
     if os.path.isfile(sa) and os.path.isfile(sb):
         na = [json.loads(x).get("npass") for x in open(sa)]
         nb = [json.loads(x).get("npass") for x in open(sb)]
         out["same_passes"] = na == nb
+        if da_ != da:                            # locked path: also the step kind, stop and fallback of every step
+            ka = [tuple(json.loads(x).get(k) for k in ("kind", "npass", "stop", "substep_fallback", "status")) for x in open(sa)]
+            kb = [tuple(json.loads(x).get(k) for k in ("kind", "npass", "stop", "substep_fallback", "status")) for x in open(sb)]
+            out["same_steps"] = ka == kb
+            out["same_passes"] = out["same_passes"] and ka == kb
+            out["n_steps_records"] = [len(ka), len(kb)]
     return out
 
 
@@ -2000,7 +2053,30 @@ def cmd_grid_test(a):
                 ch = "pre" if (good and cp < co) else "off"
                 sch[scheme] = dict(C_off=co, C_pre=cp, choice=ch, calib=r,
                                    why=("cheaper on this card" if good else "calibration incomplete: off"))
-        bc = dict(partA_ok=pa_ok, partA_file=gp, subset=sorted(_grid_subset()) if _grid_subset() else None, prices=os.environ.get("S8_CHEAP_PRICES"), schemes=sch,
+        h31_ok = bool(pj.get("ok_h31_rl") or (_grid_subset() and pj.get("ok_h31_rl_on_subset")))
+        if not h31_ok:
+            sch["HERM31_RL"] = dict(choice="off", reason="pre_not_gated", C_off=None, C_pre=None,
+                                    why="locked HERM(3,1) pre form: its partA rows (K2, Courant 0.64 / 1.28, L_ref / L_D) "
+                                        "did not pass on this card (or partA missing)")
+        elif not _grid_subset() or "HERM31_RL" in _grid_subset():
+            r = {}
+            for blk in ("off", "pre"):
+                d = os.path.join(out, "runs", "HERM31_RL_K2_C0.64_%s" % blk)
+                if not os.path.isfile(os.path.join(d, "end.json")):
+                    _sub(["run", "--arm", "gHERM31_RL", "--case", "K2", "--courant", "0.64", "--out", d, "--root", out,
+                          "--maxsteps", "12"], {"S8_BLOCKS": blk})
+                e = rjson(os.path.join(d, "end.json"), {}) or {}
+                w, n = e.get("work") or {}, e.get("counted_steps") or 0
+                r[blk] = dict(status=e.get("status"), C_per_step=(w.get("C") / n if (w.get("C") and n) else None),
+                              unpriced=w.get("unpriced"), passes_per_step=e.get("passes_per_step"), path=d)
+            co, cp = r["off"]["C_per_step"], r["pre"]["C_per_step"]
+            good = (r["pre"]["status"] == "ok" and r["off"]["status"] == "ok" and co and cp
+                    and not r["pre"]["unpriced"] and not r["off"]["unpriced"])
+            ch = "pre" if (good and cp < co) else "off"
+            sch["HERM31_RL"] = dict(C_off=co, C_pre=cp, choice=ch, calib=r,
+                                    reason=("cheaper" if good else "calibration_incomplete"),
+                                    why=("cheaper on this card" if good else "calibration incomplete: off"))
+        bc = dict(partA_ok=pa_ok, partA_h31_rl_ok=h31_ok, partA_file=gp, subset=sorted(_grid_subset()) if _grid_subset() else None, prices=os.environ.get("S8_CHEAP_PRICES"), schemes=sch,
                   utc=time.strftime("%FT%TZ", time.gmtime()),
                   rule="per scheme min(off, pre) of counted work per step (K2 L_ref, 12 steps, this card's prices); "
                        "fixed for the whole grid; pre only if partA ok")
@@ -2016,29 +2092,34 @@ def cmd_grid_test(a):
             t3[arm] = (rjson(os.path.join(d, "T3.json"), {}) or {}).get("max_fd")
         res.update(A4=t3, ok=all(v is not None and v <= TOL for v in t3.values()))
     elif a.test == "partA":
-        runs = [(m, C) for m in ("H1", "H3", "H4", "H31G", "H6") for C in (0.64, 1.28)] + \
-               [(c, 0.16) for c in ("C1", "C2", "C3", "C4", "C5", "C6")]
+        runs = [(m, C, "a") for m in ("H1", "H3", "H4", "H31G", "H6") for C in (0.64, 1.28)] + \
+               [(c, 0.16, "a") for c in ("C1", "C2", "C3", "C4", "C5", "C6")] + \
+               [("H0", C, v) for v in ("a", "r2") for C in (0.64, 1.28)]       # SPEC_9 1: LOCKED HERM(3,1), RL
         sub = _grid_subset()
         if sub:
-            runs = [(x, C) for x, C in runs if "%s@%g" % (x, C) in sub]
+            runs = [(x, C, v) for x, C, v in runs if "%s%s@%g" % (x, "" if v == "a" else v, C) in sub]
         rows = []
-        for arm, C in runs:
+        for arm, C, v in runs:
             dd = {}
+            tag = "" if v == "a" else "_" + v
             for blk in ("off", "pre"):
-                dd[blk] = os.path.join(out, "runs", "%s_K2_C%g_%s" % (arm, C, blk))
+                dd[blk] = os.path.join(out, "runs", "%s%s_K2_C%g_%s" % (arm, tag, C, blk))
                 if not os.path.isfile(os.path.join(dd[blk], "end.json")):
-                    _sub(["run", "--arm", arm, "--case", "K2", "--courant", "%g" % C, "--out", dd[blk], "--root", out],
-                         {"S8_BLOCKS": blk})
-            rows.append(dict(arm=arm, courant=C, **_cmp_dirs(dd["off"], dd["pre"])))
+                    _sub(["run", "--arm", arm, "--case", "K2", "--courant", "%g" % C, "--out", dd[blk], "--root", out,
+                          "--variant", v], {"S8_BLOCKS": blk})
+            rows.append(dict(arm=arm, courant=C, variant=v, **_cmp_dirs(dd["off"], dd["pre"])))
         for x in rows:                           # each row against its OWN round-off floor (member and Courant)
             x["pass_1e-11"] = bool(x.get("rel_diff") is not None and x["rel_diff"] <= 1e-11)
             x["floor"] = None
-            if x.get("rel_diff") is not None and x["rel_diff"] > 1e-11:
-                dp = os.path.join(out, "runs", "%s_K2_C%g_off_probe1e-15" % (x["arm"], x["courant"]))
+            if x.get("rel_diff") is not None and (x["rel_diff"] > 1e-11 or x["arm"] == "H0"):   # locked rows: always
+                tag = "" if x["variant"] == "a" else "_" + x["variant"]
+                dp = os.path.join(out, "runs", "%s%s_K2_C%g_off_probe1e-15" % (x["arm"], tag, x["courant"]))
                 if not os.path.isfile(os.path.join(dp, "end.json")):
                     _sub(["run", "--arm", x["arm"], "--case", "K2", "--courant", "%g" % x["courant"], "--out", dp, "--root",
-                          out], {"S8_BLOCKS": "off", "S8_ROUNDOFF_PROBE": "1e-15"})
-                x["floor"] = _cmp_dirs(x["a"], dp).get("rel_diff")
+                          out, "--variant", x["variant"]], {"S8_BLOCKS": "off", "S8_ROUNDOFF_PROBE": "1e-15"})
+                cp_ = _cmp_dirs(x["a"], dp)
+                x["floor"] = cp_.get("rel_diff")
+                x["probe_same_passes"] = cp_.get("same_passes")     # does the off path's own 1e-15 probe keep its passes?
             x["bar"] = max(1e-11, 2.0 * (x["floor"] or 0.0))
         t3 = {}
         for arm in [x for x in ("H1", "H3", "H4", "H6") if not sub or "T3@" + x in sub]:
@@ -2047,11 +2128,26 @@ def cmd_grid_test(a):
             t3[arm] = (rjson(os.path.join(d, "T3.json"), {}) or {}).get("max_fd")
         for x in rows:
             ep = x["eps_T"]
+            if x["arm"] == "H0":                 # SPEC_9 1 (locked path): pre must reproduce off, including a failed off
+                x["ok"] = bool(x["status"][0] == x["status"][1] and x.get("same_passes") is True
+                               and x.get("rel_diff") is not None and x["rel_diff"] <= x["bar"]
+                               and (ep[0] is None) == (ep[1] is None)
+                               and (ep[0] is None or abs(ep[0] - ep[1]) <= 0.05 * ep[0] + x["bar"]))
+                x["rule"] = "same status as off, same passes (and step kind / stop / fallback) at every step, final state " \
+                            "within max(1e-11, 2 x the locked off path's own 1e-15-probe floor), eps_T to 2 digits"
+                continue
             x["ok"] = bool(x["status"] == ["ok", "ok"] and x.get("same_passes", True) and x.get("rel_diff") is not None
                            and x["rel_diff"] <= x["bar"] and ep[0] and ep[1] and abs(ep[0] - ep[1]) <= 0.05 * ep[0] + x["bar"])
+        gen = [x for x in rows if x["arm"] != "H0"]
+        h0 = [x for x in rows if x["arm"] == "H0"]
+        t3ok = all(v is not None and v <= TOL for v in t3.values())
         res.update(rows=rows, T3_pre=t3, subset=sorted(sub) if sub else None,
-                   ok=bool(not sub and all(x["ok"] for x in rows) and all(v is not None and v <= TOL for v in t3.values())),
-                   ok_on_subset=bool(all(x["ok"] for x in rows) and all(v is not None and v <= TOL for v in t3.values())),
+                   ok=bool(not sub and all(x["ok"] for x in gen) and t3ok),
+                   ok_on_subset=bool(all(x["ok"] for x in gen) and t3ok),
+                   # SPEC_9 1: the locked HERM(3,1) pre form has its OWN verdict (it never blocks the other schemes);
+                   # floor = the locked path's own round-off floor (initial state x (1 + 1e-15)), same row
+                   ok_h31_rl=bool(not sub and len(h0) == 4 and all(x["ok"] for x in h0)),
+                   ok_h31_rl_on_subset=bool(h0 and all(x["ok"] for x in h0)),
                    rule="pass: same passes at every step, final states within max(1e-11, 2 x the off path's own round-off "
                         "floor of the SAME member and Courant (start levels x (1 + 1e-15)), measured for every row above "
                         "1e-11), eps_T to 2 digits; T3 with pre <= 3e-10.  pass_1e-11 = the literal bar (recorded)")

@@ -82,11 +82,11 @@ def build(root):
                "SPEC_3_rev2 2.2 RL coefficients)"]
     t.append(fmt_line("price_K2", [("OUT", "prices"), ("DONE", "prices/prices.json"), ("PHASE", "price"), ("EST", 300)],
                       ["price", "--case", "K2", "--out", "{PRICES}"]))
-    for tn, e in (("rl_coef", 5), ("partA", 2400), ("a4_LD", 300), ("spec", 400)):
+    for tn, e in (("rl_coef", 5), ("partA", 4200), ("a4_LD", 300), ("spec", 400)):
         t.append(fmt_line("test_" + tn, [("OUT", "tests/" + tn), ("DONE", "test.json"), ("EST", e), ("LANE", "2d")],
                           ["grid-test", "--test", tn, "--out", "{OUT}"]))
     t.append(fmt_line("test_block_choice", [("OUT", "tests/block_choice"), ("DONE", "test.json"),
-                                            ("AFTER", "price_K2;test_partA"), ("EST", 1800), ("LANE", "2d")],
+                                            ("AFTER", "price_K2;test_partA"), ("EST", 2100), ("LANE", "2d")],
                       ["grid-test", "--test", "block_choice", "--out", "{OUT}"]))
     files["tasks_15_herm-tests.txt"] = t
     size = dict(ladders=0, rungs=0, est_s=0)
