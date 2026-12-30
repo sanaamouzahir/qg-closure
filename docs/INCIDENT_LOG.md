@@ -2532,3 +2532,18 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Action: run_roots() substitutes @RUN@ with the one stored run holding cases/<label>, or STOPs. The job moves to 1 GPU. Rerun only the 2 failed labels (tree 74e2392e, job 32653011).
 - Also: the first independent sha manifest was built with Windows autocrlf, so 2 CRLF-sensitive files differed. Rebuilt with core.autocrlf=false; 80/80 OK. Manifests must be built with -c core.autocrlf=false.
 - Standing rule: a new measurement entry must take case roots through the same function the production job uses, never from raw config templates. A CPU-only job must first confirm that every label's entry path runs without a GPU.
+
+## 2026-12-30 -- combo job 35176223 segment 1 stopped in 15 s: import preflight false positive (gate tested on the full checkout)
+- **Symptom:** segment 1 (30 Dec 02:30 EST, tree f042e70b) ended before any task. The new import preflight (s8_combo_preflight.py, lockfix 40a8ccee) reported e6_core, e6_scheme, e17_gpu, e2_wrapper, x3_heatpc as missing in ctx16.py, lk_ctx.py, lk_mg.py, pa_ctx.py, pa_ctx_s8.py and jaxfluids_heat.py. Slurm state FAILED, exit 2, no requeue. Segment 0 (tree 1c32750a, same imports) had run 407 tasks with rc 0.
+- **Root cause:**
+  - The 5 modules are repo files outside the deployed tree (experiments/E6_scheme_ml_free, E17_tgv_linear_weights, cost_step_count_run_stats, X3_numerics_lane). They are not in deploy.sh's paths nor in deploy_extra.txt.
+  - They ARE used by the job. They load at run time from the experiments overlay $INTEGRATORS_EXPERIMENTS (il2_env.sh: the ladder's scratch exp/). The code puts those folders on sys.path itself (ctx16._paths, lk_mg.X3D, jaxfluids_heat.experiments_dir) inside the functions that build every context. The preflight looks only at the deployed tree and the python's sys.path at start, so it cannot see them.
+  - The laptop test ran the preflight on the full checkout, where the 5 files exist. The gate's test input was not the production artifact (lesson L011).
+- **Action (declared change, branch preflight-fix-20261230):**
+  - An unresolved, non-optional import is now FATAL if it is at module scope (it always runs), or if it is inside a function and is not a repo module (the mpmath class).
+  - It is WARN ("repo-local, not deployed") if it is inside a function and its name is a .py of the git repo. The repo list is s8_combo_repo_modules.txt (from git ls-files, now in the code list). For each WARN the record says whether the file exists under $INTEGRATORS_EXPERIMENTS (one stat per path, no walk).
+  - Optional (try-guarded / laptop-only) imports are unchanged. With no manifest, every unresolved import is FATAL again (fail-safe).
+  - New test test_preflight_deployed_artifact builds deploy.sh's payload at the commit (its .py files + every code-list file, read with git cat-file) and runs the artifact's own preflight in a child python. It asserts: pass, with only the jax family missing on a python without jax; the 5 names are WARN and found in the overlay; an injected function-level missing third-party import is FATAL; an injected module-scope repo-local import is FATAL; with no manifest the 5 are FATAL; the manifest equals git ls-tree.
+  - Note: the code list alone is not the deployed set. lk_phys, section9, integrators/ and ml3d/ are imported but not listed, so a list-only tree fails at module scope.
+  - Not deployed, not resubmitted (main decides).
+- **Standing rule:** a preflight / gate is tested against the deployed file set (the deploy payload at the commit), never the full checkout. A module the job loads from outside the deployed tree must be named, with the env path it comes from, in the gate's record.
