@@ -283,6 +283,104 @@ def test_preflight():
     print("ok test_preflight (nested import caught, optional / laptop-only kept non-fatal, code list resolves)")
 
 
+PF_WARN_EXPECTED = {"e6_core", "e6_scheme", "e17_gpu", "e2_wrapper", "x3_heatpc"}
+
+
+def _pf_run(td, rootd, env):
+    """the artifact's own preflight, in a child python run like the job's (script dir on sys.path, no -I)"""
+    kc = os.path.join(td, "experiments", "S5_3d", "section8_combo_20261229")
+    p = subprocess.run([sys.executable, "-B", "-E", "-s", os.path.join(kc, "s8_combo_preflight.py"), "--root", rootd,
+                        "--code", td], cwd=td, env=env, capture_output=True, text=True)
+    js = [f for f in os.listdir(os.path.join(rootd, "log")) if f.startswith("preflight_")]
+    with open(os.path.join(rootd, "log", js[0])) as fh:
+        r = json.load(fh)
+    return p, r
+
+
+def test_preflight_deployed_artifact():
+    """30 Dec preflight-fix (L011: a gate is tested against the PRODUCTION artifact, never the full checkout): the tree
+    is built from EXACTLY the code-list files at the tree commit (git archive of S8_PF_REV, default HEAD) plus the list
+    itself; the artifact's preflight passes there (on a python without jax only the jax family misses); the 5 repo-local
+    not-deployed names of job 35176223 segment 1 are WARN and found in the INTEGRATORS_EXPERIMENTS overlay; an injected
+    function-level missing third-party import is FATAL; an injected module-scope import of a missing repo-local module is
+    FATAL; the shipped repo manifest equals git ls-tree of the commit"""
+    import io
+    import importlib.util
+    import tarfile
+    rev = os.environ.get("S8_PF_REV", "HEAD")
+    code = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+    lst_rel = "experiments/S5_3d/section8_combo_20261229/s8_combo_code_files.txt"
+    lst = subprocess.run(["git", "show", "%s:./%s" % (rev, lst_rel)], cwd=code, check=True, capture_output=True,
+                         text=True).stdout
+    files = [ln.strip() for ln in lst.splitlines() if ln.strip() and not ln.startswith("#")]
+    tar = subprocess.run(["git", "archive", "--format=tar", rev, "--", lst_rel] + files, cwd=code, check=True,
+                         capture_output=True).stdout
+    ls = subprocess.run(["git", "ls-tree", "-r", "--name-only", rev, "--", "."], cwd=code, check=True,
+                        capture_output=True, text=True).stdout.split()
+    jax_ok = importlib.util.find_spec("jax") is not None
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "S5_CODE_ROOT")}
+    env["INTEGRATORS_EXPERIMENTS"] = os.path.join(code, "experiments")      # the overlay role: the full checkout's
+    with tempfile.TemporaryDirectory() as td:
+        with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
+            tf.extractall(td)
+        got = sorted(os.path.relpath(os.path.join(d, f), td).replace(os.sep, "/")
+                     for d, _, fs in os.walk(td) for f in fs)
+        assert got == sorted(set(files + [lst_rel])), set(got) ^ set(files + [lst_rel])   # exactly the artifact
+        with open(os.path.join(td, "experiments/S5_3d/section8_combo_20261229/s8_combo_repo_modules.txt")) as fh:
+            man = [ln.strip() for ln in fh if ln.strip() and not ln.startswith("#")]
+        assert man == sorted(f for f in ls if f.endswith(".py")), "repo manifest stale: --write-repo-modules"
+
+        def run(tag):
+            rootd = os.path.join(td + "_" + tag)
+            os.makedirs(rootd)
+            try:
+                return _pf_run(td, rootd, env)
+            finally:
+                import shutil
+                shutil.rmtree(rootd, ignore_errors=True)
+        p, r = run("base")
+        jaxfam = {"jax", "jaxlib", "jaxfluids"}
+        if jax_ok:
+            assert p.returncode == 0 and r["ok"], (p.stdout, r["missing"])
+        else:
+            assert {m["module"] for m in r["missing"]} <= jaxfam, r["missing"]
+        assert {m["module"] for m in r["warn"]} == PF_WARN_EXPECTED, r["warn"]
+        assert all(m["scope"] == "function" and m["overlay"] for m in r["warn"]), r["warn"]
+        assert r["repo_manifest"] and r["repo_manifest"] > 1000
+        n_warn = len(r["warn"])
+        # injection 1: a function-level missing THIRD-PARTY import (the mpmath class) -> FATAL
+        f1 = os.path.join(td, "experiments/S5_3d/lecoanet_kh2d/lk_mg.py")
+        src1 = open(f1, encoding="utf-8").read()
+        with open(f1, "w", encoding="utf-8") as fh:
+            fh.write(src1 + "\n\ndef _injected():\n    import no_such_thirdparty_zz\n")
+        p, r = run("inj1")
+        bad = [m for m in r["missing"] if m["module"] not in jaxfam]
+        assert p.returncode == 1 and not r["ok"], p.stdout
+        assert [(m["module"], m["scope"]) for m in bad] == [("no_such_thirdparty_zz", "function")], bad
+        assert "third-party" in bad[0]["why"]
+        with open(f1, "w", encoding="utf-8") as fh:
+            fh.write(src1)
+        # injection 2: a MODULE-SCOPE import of a missing repo-local module -> FATAL (module scope always executes)
+        f2 = os.path.join(td, "experiments/S5_3d/code/ctx16.py")
+        src2 = open(f2, encoding="utf-8").read()
+        with open(f2, "w", encoding="utf-8") as fh:
+            fh.write("import e6_scheme\n" + src2)
+        p, r = run("inj2")
+        bad = [m for m in r["missing"] if m["module"] not in jaxfam]
+        assert p.returncode == 1 and not r["ok"], p.stdout
+        assert [(m["module"], m["scope"], m["line"]) for m in bad] == [("e6_scheme", "module", 1)], bad
+        assert "module scope" in bad[0]["why"] and len(r["warn"]) == n_warn      # function-level ones stay WARN
+        with open(f2, "w", encoding="utf-8") as fh:
+            fh.write(src2)
+        # no manifest -> fail-safe: the 5 repo-local names are FATAL again (29 Dec behaviour)
+        os.remove(os.path.join(td, "experiments/S5_3d/section8_combo_20261229/s8_combo_repo_modules.txt"))
+        p, r = run("noman")
+        assert {m["module"] for m in r["missing"]} - jaxfam == PF_WARN_EXPECTED and not r["warn"], r["missing"]
+    print("ok test_preflight_deployed_artifact (rev %s: %d code-list files only; %d repo-local WARN in the overlay; "
+          "third-party in a function FATAL; module-scope repo-local FATAL; no manifest = all FATAL)" % (rev, len(files),
+                                                                                                     n_warn))
+
+
 def test_paper_tables():
     """SPEC_12 2: the paper's d = 2 tables from the same stage records (s8_combo_paper): halving limits (never-run rows
     left out), 'no run' cells, work at 1e-8 only by s8_combo_work's log-log rule inside a measured range, ratio to the
@@ -412,4 +510,5 @@ if __name__ == "__main__":
     test_budget_grid()
     test_grid_lists()
     test_preflight()
+    test_preflight_deployed_artifact()
     print("test_s8_combo: all ok")
